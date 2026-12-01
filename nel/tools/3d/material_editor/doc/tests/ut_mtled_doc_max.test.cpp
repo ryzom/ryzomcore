@@ -403,6 +403,130 @@ TEST_F(CUTMtledDocMaxCorpus, VertexColorsAndAllGeometryNodes)
 		std::cout << "note: no shape with vertex colours among the files, the vertex colour rule is not exercised here" << std::endl;
 }
 
+// The flags that follow the shader type are driven by controllers in most NeL materials of the characters: they are
+// no remark about the material (no load note), and the parameters still know they are not stored constants; a
+// value a controller drives that the build reads keeps its note
+TEST_F(CUTMtledDocMaxCorpus, TheFlagsThatFollowTheShaderTypeAreNoRemark)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "interfaces/anims_max/cp_hof_select.max");
+	ASSERT_TRUE(doc);
+	uint driven = 0, read = 0;
+	const std::vector<TNodeId> ids = doc->nodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const CMaterialNode *n = doc->node(ids[i]);
+		if (n->kind() != NodeNel)
+			continue;
+		if (!n->params().isConstant(P_bLightMap))
+			++driven;
+		for (const SProblem &p : n->problems())
+		{
+			for (TParamId flag : { P_bLightMap, P_bNormalShader, P_bSpecular, P_bUserColor, P_bWater, P_bPerPixelLightingShader })
+				EXPECT_FALSE(p.Text.startsWith(QString::fromStdString(paramInfo(flag).Name + ":"))) << p.Text.toStdString();
+			read += p.Text.startsWith("iShader:") ? 1 : 0;
+		}
+	}
+	EXPECT_GT(driven, 0u) << "no NeL material of the file has a controller on bLightMap";
+	EXPECT_GT(read, 0u) << "the note of iShader, driven by a controller whose value is read, is gone";
+	session.close(doc);
+}
+
+// A texture slot that holds a texmap the editor does not read (a Reflect/Refract cube map, a Mix) marks its material
+// with what the slot holds and that the view shows no texture for it
+TEST_F(CUTMtledDocMaxCorpus, ATexmapTheEditorDoesNotReadIsSaid)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	const struct
+	{
+		const char *File;
+		const char *Words;
+		bool Remedy;
+	} cases[] = { { "stuff/generique/agents/accessories/ge_mission_snowman.max", "holds a Reflect/Refract cube map, which the editor does not read: the view shows no texture for this slot", false },
+		{ CORPUS_STATIC_MESH, "holds a Mix texmap, from which no texture is built: the view shows none for this slot", true } };
+	for (const auto &c : cases)
+	{
+		SCOPED_TRACE(c.File);
+		CDocument *doc = open(session, c.File);
+		ASSERT_TRUE(doc);
+		uint marks = 0;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size(); ++i)
+			for (const SProblem &p : doc->node(ids[i])->problems())
+				if (p.Text.contains(c.Words) && p.Remedy.isEmpty() != c.Remedy)
+					++marks;
+		EXPECT_EQ(1u, marks);
+		session.close(doc);
+	}
+}
+
+// What the evaluation of a mesh leaves out, which the exporter tells on its standard error only, is said by the node
+// (what the export makes of it, in the Scene panel) and in the load messages: a modifier it does not evaluate, a
+// spline it does not turn into a mesh
+TEST_F(CUTMtledDocMaxCorpus, WhatTheEvaluationLeavesOutIsSaid)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	const struct
+	{
+		const char *File;
+		const char *Node;
+		const char *Words;
+	} cases[] = { { "stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_tournegauche.max", nullptr, "without its Edit Spline modifier, which the editor does not evaluate" },
+		{ "stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente1.max", "Circle01", "the editor does not evaluate its Circle spline" } };
+	for (const auto &c : cases)
+	{
+		SCOPED_TRACE(c.File);
+		CDocument *doc = open(session, c.File);
+		ASSERT_TRUE(doc);
+		uint nodes = 0;
+		const std::vector<TSceneNodeId> ids = doc->sceneNodeIds();
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			const SSceneNode *node = doc->sceneNode(ids[i]);
+			if (node->ExportText.contains(c.Words) && (!c.Node || node->Name == c.Node))
+				++nodes;
+		}
+		EXPECT_GT(nodes, 0u);
+		uint messages = 0;
+		for (const SProblem &p : doc->messages())
+			messages += p.Text.contains(c.Words) ? 1 : 0;
+		EXPECT_GT(messages, 0u);
+		session.close(doc);
+	}
+}
+
+// A node whose shape has no vertex (an open spline converts to an empty mesh) says so in what the export makes of
+// it, which the Scene panel shows; a spline that gives a surface does not
+TEST_F(CUTMtledDocMaxCorpus, AShapeWithoutAVertexIsSaid)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_engarde.max");
+	ASSERT_TRUE(doc);
+	uint empty = 0, full = 0;
+	const std::vector<TSceneNodeId> ids = doc->sceneNodeIds();
+	for (size_t i = 0; i < ids.size(); ++i)
+	{
+		const SSceneNode *node = doc->sceneNode(ids[i]);
+		if (node->Name == "Line04" || node->Name == "Line05" || node->Name == "Line06")
+		{
+			EXPECT_TRUE(node->ExportText.contains("without a vertex: an open spline gives no surface")) << node->ExportText.toStdString();
+			++empty;
+		}
+		else if (node->Name == "Line01")
+		{
+			EXPECT_FALSE(node->ExportText.contains("without a vertex")) << node->ExportText.toStdString();
+			++full;
+		}
+	}
+	EXPECT_EQ(3u, empty);
+	EXPECT_EQ(1u, full);
+	session.close(doc);
+}
+
 TEST_F(CUTMtledDocMaxCorpus, WaterShapesFromTheParameters)
 {
 	// the shape the view shows for a water, made from the parameters, is the shape process's water
@@ -563,7 +687,7 @@ TEST(CUTMtledDocMax, ALoadInTheBackgroundDoesNotStopTheWindow)
 	EXPECT_EQ(1, slow.entered());
 	// what the window would do with the shared build meanwhile does not wait: a save of the open model
 	EXPECT_FALSE(loadedBackend->save(*loaded, error));
-	EXPECT_TRUE(error.contains("a model loads in the background, or the lightmap preview reads a scene")) << error.toStdString();
+	EXPECT_TRUE(error.contains("another file is loading in the background, or the lightmap preview is reading the scene")) << error.toStdString();
 	// the load goes on: both models open, one after the other
 	slow.release();
 	EXPECT_TRUE(waitFor([doc, second]() { return doc->isLoaded() && second->isLoaded(); }, 60000));

@@ -192,7 +192,9 @@ bool evalAndBuildMesh(INode &node, SNodeTMCache &tmCache,
 	std::string name = nodeName(node);
 	SEvalMesh mesh;
 	std::vector<std::string> warnings;
-	if (!evalNodeMesh(node, mesh, &warnings))
+	const bool evaluated = evalNodeMesh(node, mesh, &warnings);
+	stats.EvalWarnings.insert(stats.EvalWarnings.end(), warnings.begin(), warnings.end());
+	if (!evaluated)
 	{
 		stats.skip("mesh-eval");
 		return false;
@@ -838,17 +840,24 @@ static bool hasNoShapeBuilder(const NLMISC::CClassId &cid)
 
 namespace {
 
-// The caller's material parameters for the time of one build
+// The caller's material parameters and value check for the time of one build
 struct CMaterialParamsScope
 {
 	const IMaterialParamsSource *Previous;
+	bool PreviousCheck;
 
-	explicit CMaterialParamsScope(const IMaterialParamsSource *source)
+	CMaterialParamsScope(const IMaterialParamsSource *source, bool checkValues)
 	    : Previous(materialParamsSource())
+	    , PreviousCheck(materialValueCheck())
 	{
 		setMaterialParamsSource(source);
+		setMaterialValueCheck(checkValues);
 	}
-	~CMaterialParamsScope() { setMaterialParamsSource(Previous); }
+	~CMaterialParamsScope()
+	{
+		setMaterialParamsSource(Previous);
+		setMaterialValueCheck(PreviousCheck);
+	}
 };
 
 } // namespace
@@ -859,7 +868,9 @@ void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &opt
 	out.Skipped.clear();
 	if (!scene.Scene)
 		return;
-	CMaterialParamsScope paramsScope(options.MaterialParams);
+	CMaterialParamsScope paramsScope(options.MaterialParams, options.CheckMaterialValues);
+	// the NeL Materials checked against the definition the scene's file stores, when it was loaded with it
+	MATBUILD::CMaterialConfigScope configScope(scene.Config);
 	CSceneClassContainer *ssc = scene.Scene->container();
 	SSceneNodes nodes;
 	collectSceneNodes(ssc, nodes);
@@ -900,6 +911,7 @@ void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &opt
 			skipped.NodeName = nodeName(node);
 			skipped.Node = &node;
 			skipped.Reason = stats.LastSkipReason.empty() ? std::string("no-shape") : stats.LastSkipReason;
+			skipped.EvalWarnings = stats.EvalWarnings;
 			out.Skipped.push_back(skipped);
 			continue;
 		}
@@ -915,6 +927,7 @@ void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &opt
 		built.ExportedByShapeProcess = exported;
 		built.HasDefaultAnimation = SHAPEANIM::isAnimToBeExported(node);
 		built.Materials.swap(info.Materials);
+		built.EvalWarnings.swap(stats.EvalWarnings);
 	}
 }
 
@@ -1075,7 +1088,9 @@ bool collectLightmapScene(PMAXLOAD::SLoadedMax &scene, const std::string &projec
 	out = NL3D::CLightmapScene();
 	if (!scene.Scene)
 		return false;
-	CMaterialParamsScope paramsScope(options.MaterialParams);
+	CMaterialParamsScope paramsScope(options.MaterialParams, options.CheckMaterialValues);
+	// the NeL Materials checked against the definition the scene's file stores, when it was loaded with it
+	MATBUILD::CMaterialConfigScope configScope(scene.Config);
 	CSceneClassContainer *ssc = scene.Scene->container();
 	SNodeTMCache tmCache;
 	tmCache.SceneRoot = nullptr;

@@ -45,6 +45,7 @@
 #include "ui/lighting_panel.h"
 #include "ui/lighting_controller.h"
 #include "viewport/lightmap_preview.h"
+#include "viewport/zone_light_preview.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
 #include "widgets/spinner.h"
@@ -78,9 +79,9 @@ const int s_Spacing = 6;
 /// The File set scrolls beyond this height.
 const int s_FileRowsHeight = 180;
 const char *s_ColourNames[3] = { "Diffuse", "Ambient", "Specular" };
-const char *s_LightmapsTip = "On: LightMap materials take their lightmaps, calculated in the background from the static lights (the file's lightmap "
-                             "lights and the Scene lights switched on), each layer switched without a calculation; lightmapped surfaces take only the "
-                             "camera light besides, as in the game. Off: LightMap materials are drawn as Normal materials lit by every light switched on.";
+const char *s_LightmapsTip = "On: LightMap materials show their lightmaps, calculated in the background from the lightmap lights of the file "
+                             "and the Scene lights that are on; lightmapped surfaces take only the camera light besides, as in the game. Off: "
+                             "LightMap materials are drawn as Normal materials lit by every light that is on.";
 
 QColor toQColor(const NLMISC::CRGBA &colour)
 {
@@ -128,18 +129,17 @@ QString roleText(TLightRole role)
 	switch (role)
 	{
 	case RoleSun:
-		return "It is the scene's sun: NeL's one directional light, light 0 of every model.";
+		return "It is the scene's sun: the one directional light, which lights every model.";
 	case RoleFarPoint:
-		return QString("Another light is the sun, which NeL has once per scene: this one is a point light %1 scene radii away along its direction, "
-		               "and counts against the lights per model.")
+		return QString("Another light is the sun, which a scene has only once: this one is drawn as a point light %1 scene radii away along its "
+		               "direction, and counts against the lights per model.")
 		    .arg(FarDistance);
 	case RolePoint:
-		return "A point light model: the lighting manager gives it to the models whose pivot it reaches, up to the lights per model.";
+		return "A point light: it lights the models whose pivot it reaches, up to the lights per model.";
 	case RoleSpot:
-		return "A spot light model: the lighting manager gives it to the models whose pivot it reaches, up to the lights per model.";
+		return "A spot light: it lights the models whose pivot it reaches, up to the lights per model.";
 	case RoleAmbientPoint:
-		return "An ambient-only point light model: its color goes to the ambient of what it reaches (in the engine's light table mode only through "
-		       "the lights it merges).";
+		return "An ambient-only point light: its color is added to the ambient of the models whose pivot it reaches.";
 	case RoleAmbient:
 		return "An ambient light without position: its color is added to the ambient of the sun.";
 	case RoleLightmapOnly:
@@ -299,7 +299,7 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 	m_PerModel->setRange(1, SLighting::MostLightsPerModel);
 	m_PerModel->setSingleStep(1);
 	m_PerModel->setFixedWidth(s_SpinnerWidth);
-	m_PerModel->setToolTip(QString("The point lights NeL gives one model (the scene's MaxLightContribution; the game keeps %1, the engine allows %2). The "
+	m_PerModel->setToolTip(QString("The most point lights one model takes (the game uses %1, the engine allows %2). The "
 	                               "light of the others that reach it is merged into its ambient.")
 	        .arg(SLighting::GameLightsPerModel)
 	        .arg(SLighting::MostLightsPerModel));
@@ -321,13 +321,13 @@ CLightingPanel::CLightingPanel(CLightingController *controller, QWidget *colourP
 		switch (set)
 		{
 		case LightSetView:
-			entry.Check->setToolTip("Attached to the camera: they keep their side of the model when the view turns");
+			entry.Check->setToolTip("Attached to the camera: they keep their side of the scene when the view turns");
 			break;
 		case LightSetScene:
-			entry.Check->setToolTip("Static in the world, placed around the model's box: the sun, a fill and a back light");
+			entry.Check->setToolTip("Fixed in the world around the scene: the sun, a fill and a back light");
 			break;
 		default:
-			entry.Check->setToolTip("The lights stored in the model, as the game lights with them; they are on whenever a model opens");
+			entry.Check->setToolTip("The lights stored in the file, used as the game uses them; they are switched on whenever a scene opens");
 			break;
 		}
 		entry.Rows = new QWidget();
@@ -448,7 +448,7 @@ void CLightingPanel::rebuildFileRows()
 	m_FileScroll->setVerticalScrollBarPolicy(scrolls ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
 	// the scroll bar comes beside the rows, not over their last columns
 	m_FileScroll->setFixedWidth(m_Sets[LightSetFile].Rows->sizeHint().width() + (scrolls ? style()->pixelMetric(QStyle::PM_ScrollBarExtent) : 0));
-	m_Sets[LightSetFile].Check->setToolTip(QString("The lights stored in the model, as the game lights with them; they are on whenever a model opens.%1")
+	m_Sets[LightSetFile].Check->setToolTip(QString("The lights stored in the file, used as the game uses them; they are switched on whenever a scene opens.%1")
 	        .arg(m_Controller->fileLimits().isEmpty() ? QString() : "\n\n" + m_Controller->fileLimits()));
 	refresh();
 }
@@ -792,11 +792,11 @@ void CLightingPanel::refreshLightmaps()
 	CLightmapPreview *preview = m_Controller->lightmapPreview();
 	m_Lightmaps->setChecked(lighting.Lightmaps);
 	QString unavailable;
-	const bool available = preview && preview->available(&unavailable);
-	// a model that gives no lightmap scene: the switch is disabled, with the reason
+	const bool available = preview && m_Controller->lightmapsAvailable(&unavailable);
+	// a model with neither a lightmap receiver nor landscape zones to light: the switch is disabled, with what each misses
 	m_Lightmaps->setEnabled(available);
 	m_Lightmaps->setToolTip(available ? QString::fromLatin1(s_LightmapsTip) : QString("%1\n\n%2").arg(QString::fromLatin1(s_LightmapsTip), unavailable));
-	QString status = preview ? preview->status().Text : QString("The view has no lightmap preview (no model session).");
+	QString status = preview ? preview->status().Text : QString("The view has no lightmap preview.");
 	if (preview && lighting.Lightmaps && preview->status().State != LightmapUnavailable && preview->status().State != LightmapNoModel)
 		status += " " + preview->layerRule();
 	QString details = preview ? preview->limits() : QString();
@@ -806,6 +806,14 @@ void CLightingPanel::refreshLightmaps()
 		status += QString(" %1 (the tooltip has the list).").arg(preview->status().Notes.size() == 1 ? QString("A problem of the scene") : QString("Problems of the scene"));
 		details += (details.isEmpty() ? QString() : QString("\n\n")) + preview->status().Notes.join("\n");
 	}
+	// the landscape's lumels under the shapes' lightmaps, as in the status bar (CLightingController::lightmapStatusLines); a scene
+	// whose landscape alone is lit says nothing of the shapes
+	CZoneLightPreview *zones = m_Controller->zoneLightPreview();
+	const QString landscape = zones ? zones->status().Text : QString();
+	if (preview && lighting.Lightmaps && !preview->available() && zones && zones->available())
+		status = landscape;
+	else if (!landscape.isEmpty())
+		status += "\n" + landscape;
 	// the receivers whose calculation failed, each with its reason: in the tooltip, and all of them behind "Show them"
 	QStringList failed;
 	if (preview && lighting.Lightmaps)
@@ -819,7 +827,8 @@ void CLightingPanel::refreshLightmaps()
 		details += (details.isEmpty() ? QString() : QString("\n\n")) + QString("Receivers that failed:\n") + failed.mid(0, 20).join("\n")
 		    + (failed.size() > 20 ? QString("\n... and %1 more").arg(failed.size() - 20) : QString());
 		m_LightmapStatus->setTextFormat(Qt::RichText);
-		m_LightmapStatus->setText(status.toHtmlEscaped() + QString(" <a href=\"failed\">%1</a>").arg(m_LightmapFailures->isHidden() ? QString("Show them") : QString("Hide them")));
+		m_LightmapStatus->setText(status.toHtmlEscaped().replace("\n", "<br>")
+		    + QString(" <a href=\"failed\">%1</a>").arg(m_LightmapFailures->isHidden() ? QString("Show them") : QString("Hide them")));
 	}
 	else
 	{
@@ -853,8 +862,8 @@ void CLightingPanel::refreshLightmaps()
 			QFont bold = title->font();
 			bold.setBold(true);
 			title->setFont(bold);
-			title->setToolTip("The layers of the lightmaps, one per light group and animated light of their lights: switched and tinted as the "
-			                  "game switches its light groups, without a calculation");
+			title->setToolTip("One layer per light group and animated light of the lights: each is switched and tinted as the "
+			                  "game switches its light groups, without calculating again");
 			m_LayersGrid->addWidget(title, 0, ColumnIndent, 1, ColumnAzimuth, Qt::AlignLeft);
 		}
 		for (size_t i = 0; i < layers.size(); ++i)

@@ -472,7 +472,7 @@ void CLightmapPreview::probe(SDoc &doc)
 	doc.Probed = true;
 	doc.ContentRevision = doc.Document->contentRevision();
 	const SLightmapSource source = m_Factory(doc.Document);
-	doc.Unavailable = source.Source ? QString() : (source.Reason.isEmpty() ? QString("This model gives no lightmap scene.") : source.Reason);
+	doc.Unavailable = source.Source ? QString() : (source.Reason.isEmpty() ? QString("Nothing in this scene can be lightmapped.") : source.Reason);
 	doc.Limits = source.Source ? fromStd(source.Source->limits()) : QString();
 }
 
@@ -574,7 +574,7 @@ void CLightmapPreview::startRun(SDoc &doc)
 		SLightmapSource source = m_Factory(doc.Document);
 		if (!source.Source)
 		{
-			doc.Unavailable = source.Reason.isEmpty() ? QString("This model gives no lightmap scene.") : source.Reason;
+			doc.Unavailable = source.Reason.isEmpty() ? QString("Nothing in this scene can be lightmapped.") : source.Reason;
 			doc.Pending = false;
 			schedule();
 			return;
@@ -790,7 +790,7 @@ void CLightmapPreview::lightmapMessage(uint64 work, const std::shared_ptr<SLight
 				// the runs of the shown model are cancelled by a change (which asks for the next) or by the switch
 				// (which makes them of another generation): one that ends so is said, not left as if it ran
 				doc->Status.State = LightmapFailed;
-				doc->Status.Reason = "the calculation was cancelled without a change that calculates again";
+				doc->Status.Reason = "the calculation was cancelled; switch Lightmaps off and on to calculate again";
 			}
 		}
 		if (doc->Pending && shown && enabled() && !m_Settle.isActive())
@@ -1103,14 +1103,14 @@ SLightmapLightUse CLightmapPreview::lightUse(const SLight &light) const
 		use.Use = LightmapUseBaked;
 		use.Layer = layer->Id;
 		use.Label = layer->Editor ? QString("baked") : QString("group %1").arg(layer->Group);
-		use.Tip = QString("Baked into the lightmap layer %1 (%2 light%3).").arg(layer->Name).arg(layer->LightIds.size()).arg(layer->LightIds.size() == 1 ? "" : "s");
+		use.Tip = QString("Baked into the lightmap layer %1 (%2 light%3).").arg(layer->Name, QString::number(layer->LightIds.size()), layer->LightIds.size() == 1 ? QString() : QString("s"));
 		if (!light.Enabled)
 			use.Tip += " Switched off, alone in its layer: the layer is not drawn, without a calculation.";
 		else if (layer->LightIds.size() > 1 && !layer->Editor)
-			use.Tip += " It shares the layer: its check calculates again the receivers it reaches (the lightmapper recalculates them whole).";
+			use.Tip += " It shares the layer: its check calculates again the receivers it reaches.";
 		else if (layer->Editor && layer->Id != "scene")
-			use.Tip += " Its check switches the layer and its diffuse color tints it without a calculation (it is baked white); its ambient and specular "
-			           "colors do not reach lightmaps. A change of its direction or distance calculates again.";
+			use.Tip += " Its check switches the layer and its diffuse color tints it without calculating again; its ambient and specular "
+			           "colors do not reach lightmaps, and a change of its direction or distance calculates again.";
 		if (light.Set == LightSetFile && light.Realtime && light.Enabled)
 			use.Tip += " As a realtime light it also lights dynamically what has no lightmaps.";
 		else if (light.Set == LightSetScene && light.Enabled)
@@ -1313,7 +1313,7 @@ void CLightmapPreview::updateStatus(SDoc &doc)
 	if (s.Unlit)
 		others += QString(", %1 without lightmaps").arg(s.Unlit);
 	if (s.Deferred)
-		others += QString(", %1 multi-LOD not lightmapped yet").arg(s.Deferred);
+		others += QString(", %1 multi-LOD not lightmapped").arg(s.Deferred);
 	if (s.Failed)
 		others += QString(", %1 failed").arg(s.Failed);
 	switch (s.State)
@@ -1322,7 +1322,7 @@ void CLightmapPreview::updateStatus(SDoc &doc)
 		s.Text = "Lightmaps off: LightMap materials are drawn as their Normal stand-ins.";
 		break;
 	case LightmapUnavailable:
-		s.Text = QString("Lightmaps: none for this model. %1").arg(s.Reason);
+		s.Text = QString("Lightmaps: none for this scene. %1").arg(s.Reason);
 		break;
 	case LightmapWaiting:
 		s.Text = "Lightmaps: calculating again when the changes settle.";

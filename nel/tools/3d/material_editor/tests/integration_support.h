@@ -68,8 +68,6 @@ extern const char *Water;
 extern const char *MultiBitmap;
 /// A skinned character part with Multi/Sub-Objects.
 extern const char *Character;
-/// The file both exporters stop on (exit 3).
-extern const char *Crash;
 }
 
 /// NEL_GRAPHICS_DIR without a trailing slash, empty when it is not set or not a folder.

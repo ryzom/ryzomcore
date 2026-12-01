@@ -52,6 +52,7 @@
 #include <QRegularExpression>
 #include <QResizeEvent>
 #include <QSplitter>
+#include <QTabBar>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QToolBar>
@@ -61,6 +62,7 @@
 #include <QVBoxLayout>
 
 #include "ui/main_window.h"
+#include "doc/path_text.h"
 #include "editor_settings.h"
 #include "icons.h"
 #include "theme.h"
@@ -71,13 +73,19 @@
 #include "ui/materials_panel.h"
 #include "ui/model_formats.h"
 #include "ui/panel_frame.h"
+#include "ui/panoply_selector.h"
+#include "ui/scene_file_commands.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
+#include "widgets/severity_colours.h"
+#include "ui/messages_panel.h"
 
 #include <nel/misc/debug.h>
+
+#include "shared_widgets/command_log.h"
 
 namespace {
 
@@ -90,9 +98,20 @@ const char *s_CentreName = "centre";
 /// Proportions of the default layout, in percent.
 const int s_LeftColumn = 25;
 const int s_RightColumn = 30;
+/// The share of the centre column the panel of the bottom tabs opens at, the first time, in percent.
+const int s_BottomPanelShare = 28;
 
 /// View > Lighting > File Lights lists this many lights of a file; the panel lists them all.
 const int s_FileLightsInMenu = 40;
+
+/// The command line of the Log tab.
+const char *s_CommandLineTip = "A command of the editor, as the console of a NeL program runs it: Enter runs it, its output comes in the log. 'help' lists "
+                               "the commands, 'help <command>' says what one does; Tab completes a name, Shift+Tab goes to the next one that fits; Up and "
+                               "Down go through the commands entered.";
+
+/// View > Lighting > Lightmaps while it has something to light.
+const char *s_LightmapsActionTip = "Show LightMap materials with their lightmaps and the landscape zones with their lumels, calculated in the background. "
+                                   "Off, LightMap materials are drawn as Normal materials lit by the lights.";
 
 /// The entries of the start page's list of recent files.
 const int s_RecentOnStartPage = 6;
@@ -168,7 +187,7 @@ QString startMessageHtml(const QString &message, const QString &file, const QFon
 	{
 		const QRegularExpressionMatch match = it.next();
 		html += plainHtml(text.mid(at, match.capturedStart() - at));
-		html += "'<nobr>" + metrics.elidedText(match.captured(1), Qt::ElideMiddle, width).toHtmlEscaped() + "</nobr>'";
+		html += "'<nobr>" + NLMTLDOC::shownPathForm(metrics.elidedText(match.captured(1), Qt::ElideMiddle, width), match.captured(1)).toHtmlEscaped() + "</nobr>'";
 		at = match.capturedEnd();
 	}
 	html += plainHtml(text.mid(at));
@@ -241,6 +260,7 @@ void CMainWindow::setSession(IDocumentSession *session)
 		connect(m_Controller->scene(), &CSceneBinding::documentShown, m_Lighting, &CLightingController::setDocument);
 		connect(m_Controller, &CSessionController::sceneChanged, this, &CMainWindow::updateSceneView);
 	}
+	m_FileCommands->setController(m_Controller);
 	updateSceneView();
 }
 
@@ -252,7 +272,7 @@ void CMainWindow::createActions()
 	m_OpenAction = new QAction(Icons::open(), "&Open...", this);
 	m_OpenAction->setObjectName("openAction");
 	m_OpenAction->setShortcut(QKeySequence::Open);
-	m_OpenAction->setToolTip("Open a .max file or a model (glTF, FBX, OBJ...): it replaces the scene that is open; its project is found from it");
+	m_OpenAction->setToolTip("Open a .max file or a model (glTF, FBX, OBJ...) in place of the scene that is open");
 	connect(m_OpenAction, &QAction::triggered, this, &CMainWindow::showOpenDialog);
 
 	m_CloseSceneAction = new QAction(Icons::closeScene(), "&Close Scene", this);
@@ -278,6 +298,9 @@ void CMainWindow::createActions()
 	m_RevertAction->setEnabled(false);
 	connect(m_RevertAction, &QAction::triggered, this, &CMainWindow::revertRequested);
 
+	// Save As glTF, the place of the NeL data, Export Scene (their state follows the controller, setSession)
+	m_FileCommands = new CSceneFileCommands(this, m_Settings);
+
 	m_ExitAction = new QAction("E&xit", this);
 	m_ExitAction->setShortcut(QKeySequence::Quit);
 	connect(m_ExitAction, &QAction::triggered, this, &QWidget::close);
@@ -300,9 +323,9 @@ void CMainWindow::createActions()
 	m_RemoveMaterialAction->setEnabled(false);
 
 	// the view keys work in the view (as in the Zone Painter); the menu shows them
-	m_FrameAction = new QAction(Icons::frame(), "&Frame All\tZ", this);
+	m_FrameAction = new QAction(Icons::frame(), "&Frame All", this);
 	m_FrameAction->setObjectName("frameAllAction");
-	m_FrameAction->setToolTip("Frame the whole scene (Z in the view)");
+	m_FrameAction->setToolTip("Frame the whole scene (Z in the view: the selection, or everything)");
 	connect(m_FrameAction, &QAction::triggered, this, [this]() { m_Viewport->frameAll(); });
 	m_FrameSelectionAction = new QAction(Icons::frameSelection(), "Frame &Selection", this);
 	m_FrameSelectionAction->setObjectName("frameSelectionAction");
@@ -317,7 +340,7 @@ void CMainWindow::createActions()
 	m_GridAction->setObjectName("gridAction");
 	m_GridAction->setCheckable(true);
 	m_GridAction->setShortcut(QKeySequence(Qt::Key_G));
-	m_GridAction->setToolTip("The grid in the plane z = 0 (G in the view)");
+	m_GridAction->setToolTip("Show a grid on the ground plane, z = 0 (G in the view)");
 	// the state of the action is the option: a click, a key, setChecked (the endpoint, a test) all show or hide the grid
 	connect(m_GridAction, &QAction::toggled, this, [this](bool on) {
 		if (on == m_ViewportOptions.Grid)
@@ -327,17 +350,113 @@ void CMainWindow::createActions()
 		applyViewportOptions(options);
 	});
 
-	m_PlayAction = new QAction(Icons::play(), "&Play Animation", this);
+	m_PlayAction = new QAction(Icons::play(), "Pl&ay Animation", this);
 	m_PlayAction->setObjectName("playAction");
 	m_PlayAction->setCheckable(true);
 	m_PlayAction->setEnabled(false);
-	m_PlayAction->setToolTip("The model has no animation to play");
+	m_PlayAction->setToolTip("The scene has no animation to play");
+	// what moves by itself while the animation plays, besides the animations of the model: under Play (the menu of its
+	// button, View > While Playing)
+	m_WhilePlayingMenu = new QMenu("&While Playing", this);
+	m_WhilePlayingMenu->setObjectName("whilePlayingMenu");
+	// a check for each row of the table (CSceneBinding::playedKindTable): water, ...
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		QAction *check = m_WhilePlayingMenu->addAction(row.Text);
+		const QString name = QString::fromUtf8(row.Name);
+		check->setObjectName("play" + name.left(1).toUpper() + name.mid(1) + "Action");
+		check->setData(name);
+		check->setCheckable(true);
+		check->setChecked(true);
+		check->setToolTip(row.ToolTip);
+		m_WhilePlayingActions.append(check);
+	}
+	m_WhilePlayingMenu->setToolTipsVisible(true);
 
 	m_HighlightAction = new QAction("&Highlight Selection", this);
 	m_HighlightAction->setObjectName("highlightAction");
 	m_HighlightAction->setCheckable(true);
 	m_HighlightAction->setChecked(true);
 	m_HighlightAction->setToolTip("The selected nodes, or the selected material, flash in the view when the selection changes");
+
+	m_OutlineAction = new QAction("Selection &Outline", this);
+	m_OutlineAction->setObjectName("outlineAction");
+	m_OutlineAction->setCheckable(true);
+	m_OutlineAction->setChecked(true);
+	m_OutlineAction->setToolTip("Outline the selected nodes, also through what is in front of them");
+	connect(m_OutlineAction, &QAction::toggled, this, [this](bool on) {
+		if (on == m_ViewportOptions.Outline)
+			return;
+		SViewportOptions options = m_ViewportOptions;
+		options.Outline = on;
+		applyViewportOptions(options);
+	});
+
+	// the display switches: each entry is the option, as the grid's action is
+	QActionGroup *surfaces = new QActionGroup(this);
+	const char *surfaceTexts[SurfaceModeCount] = { "&Shaded", "Shaded + &Wireframe\tF4", "Wire&frame\tF3" };
+	const char *surfaceTips[SurfaceModeCount] = { "Show the surfaces with their materials",
+		"Show the surfaces with their triangle edges on top, for the mapping and the mesh density (F4)",
+		"Show the triangle edges alone, the ones at the back too (F3 switches back to shaded)" };
+	const QIcon surfaceIcons[SurfaceModeCount] = { Icons::surfaceShaded(), Icons::surfaceShadedWire(), Icons::surfaceWire() };
+	for (int i = 0; i < SurfaceModeCount; ++i)
+	{
+		const TSurfaceMode mode = (TSurfaceMode)i;
+		QAction *action = new QAction(surfaceIcons[i], surfaceTexts[i], surfaces);
+		action->setObjectName(QString("surfaceAction_%1").arg(QString::fromLatin1(surfaceModeName(mode))));
+		action->setCheckable(true);
+		action->setToolTip(surfaceTips[i]);
+		connect(action, &QAction::toggled, this, [this, mode](bool on) {
+			if (!on || mode == m_ViewportOptions.Surface)
+				return;
+			SViewportOptions options = m_ViewportOptions;
+			options.Surface = mode;
+			applyViewportOptions(options);
+		});
+		m_SurfaceActions[i] = action;
+	}
+	QActionGroup *textures = new QActionGroup(this);
+	const char *texturesTexts[TextureModeCount] = { "&Textured", "&Checker", "Textures &Off" };
+	const char *texturesTips[TextureModeCount] = { "Show the textures",
+		"Show a colored checker at the size of each texture, 64 texels a cell, for the density, stretching and turned or mirrored "
+		"mapping. Cut-outs, transparency and the specular and user color masks stay.",
+		"Hide the textures: the material colors, vertex colors and lighting show (lightmaps stay). Cut-outs, transparency and the "
+		"specular and user color masks stay." };
+	const QIcon texturesIcons[TextureModeCount] = { Icons::texturesShown(), Icons::texturesChecker(), Icons::texturesOff() };
+	for (int i = 0; i < TextureModeCount; ++i)
+	{
+		const TTextureMode mode = (TTextureMode)i;
+		QAction *action = new QAction(texturesIcons[i], texturesTexts[i], textures);
+		action->setObjectName(QString("texturesAction_%1").arg(QString::fromLatin1(textureModeName(mode))));
+		action->setCheckable(true);
+		action->setToolTip(texturesTips[i]);
+		connect(action, &QAction::toggled, this, [this, mode](bool on) {
+			if (!on || mode == m_ViewportOptions.Textures)
+				return;
+			SViewportOptions options = m_ViewportOptions;
+			options.Textures = mode;
+			applyViewportOptions(options);
+		});
+		m_TexturesActions[i] = action;
+	}
+	// the keys of the modelling program: F3 between the wireframe and the shaded view it came from, F4 the edges over the
+	// surfaces on and off
+	m_WireframeKeyAction = new QAction(this);
+	m_WireframeKeyAction->setObjectName("wireframeKeyAction");
+	m_WireframeKeyAction->setShortcut(QKeySequence(Qt::Key_F3));
+	connect(m_WireframeKeyAction, &QAction::triggered, this, [this]() {
+		SViewportOptions options = m_ViewportOptions;
+		options.Surface = options.Surface == SurfaceWire ? m_LastShaded : SurfaceWire;
+		applyViewportOptions(options);
+	});
+	m_EdgedFacesKeyAction = new QAction(this);
+	m_EdgedFacesKeyAction->setObjectName("edgedFacesKeyAction");
+	m_EdgedFacesKeyAction->setShortcut(QKeySequence(Qt::Key_F4));
+	connect(m_EdgedFacesKeyAction, &QAction::triggered, this, [this]() {
+		SViewportOptions options = m_ViewportOptions;
+		options.Surface = options.Surface == SurfaceShadedWire ? SurfaceShaded : SurfaceShadedWire;
+		applyViewportOptions(options);
+	});
 
 	m_BackgroundAction = new QAction(Icons::background(), "&Background Color...", this);
 	m_BackgroundAction->setToolTip("Background color of the view");
@@ -402,8 +521,9 @@ void CMainWindow::createPanels()
 	// centre: the view (or the start page), the timeline strip, Multi/Sub-Object
 	m_Viewport = new CViewportWidget();
 	m_Viewport->setDriverChoice(m_ActiveDriver);
-	// F and G are keys of the view, as Z is: the tree, the sample grids and the fields keep their type-ahead
-	for (QAction *action : { m_FrameSelectionAction, m_GridAction })
+	// F, G, F3 and F4 are keys of the view, as Z is: the tree, the sample grids and the fields keep their type-ahead, and a
+	// combo box F4 opening its list (the View menu shows F3 and F4 with its entries)
+	for (QAction *action : { m_FrameSelectionAction, m_GridAction, m_WireframeKeyAction, m_EdgedFacesKeyAction })
 	{
 		action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
 		m_Viewport->addAction(action);
@@ -438,6 +558,7 @@ void CMainWindow::createPanels()
 	m_Centre->setStretchFactor(0, 1);
 	m_Centre->setStretchFactor(1, 0);
 	m_Centre->setStretchFactor(2, 0);
+	QWidget *centreColumn = createBottomTabs();
 
 	// right: Material
 	m_RolloutStates.reset(new NLMTLUI::CSettingsRolloutStateStore(m_Settings->store()));
@@ -450,7 +571,7 @@ void CMainWindow::createPanels()
 	m_Columns->setObjectName("columnsSplitter");
 	m_Columns->setChildrenCollapsible(false);
 	m_Columns->addWidget(m_Left);
-	m_Columns->addWidget(m_Centre);
+	m_Columns->addWidget(centreColumn);
 	m_Columns->addWidget(m_MaterialFrame);
 	// a larger window gives its room to the view
 	m_Columns->setStretchFactor(0, 0);
@@ -460,6 +581,167 @@ void CMainWindow::createPanels()
 
 	connect(m_Viewport, &CViewportWidget::driverReady, this, &CMainWindow::onDriverReady);
 	connect(m_Viewport, &CViewportWidget::driverFailed, this, &CMainWindow::onDriverFailed);
+	connect(m_Viewport, &CViewportWidget::viewProblem, this, [this](const QString &text) { showError(text); });
+}
+
+QWidget *CMainWindow::createBottomTabs()
+{
+	// the tabs of the messages of the scene's load and of the log, under the view, the timeline and Multi/Sub-Object: the bar
+	// stays at the bottom of the column, the panel of the tab opens above it in a splitter of its own, so that
+	// Multi/Sub-Object coming and going moves the view's lower edge alone and the panel keeps its height
+	m_MessagesPanel = new CMessagesPanel();
+	// the log as the tools' console shows it, its time and level per line, a line for the commands of the editor
+	m_LogPanel = new NLQT::CCommandLogDisplayer(nullptr);
+	m_LogPanel->setObjectName("logPanel");
+	m_LogPanel->layout()->setContentsMargins(0, 0, 0, 0);
+	m_LogPanel->layout()->setSpacing(2);
+	m_LogPanel->setShowTime(true);
+	m_LogPanel->setShowSource(false);
+	m_LogPanel->setFixedFont(true);
+	m_LogPanel->commandInput()->setPlaceholderText("command (help lists them)");
+	m_LogPanel->commandInput()->setToolTip(s_CommandLineTip);
+	m_BottomStack = new QStackedWidget();
+	m_BottomStack->setObjectName("bottomPanel");
+	m_BottomStack->addWidget(m_MessagesPanel);
+	m_BottomStack->addWidget(m_LogPanel);
+	m_BottomStack->setMinimumHeight(90);
+	m_BottomStack->hide();
+	m_CentreBottom = new QSplitter(Qt::Vertical);
+	m_CentreBottom->setObjectName("bottomSplitter");
+	m_CentreBottom->setChildrenCollapsible(false);
+	m_CentreBottom->addWidget(m_Centre);
+	m_CentreBottom->addWidget(m_BottomStack);
+	m_CentreBottom->setStretchFactor(0, 1);
+	m_CentreBottom->setStretchFactor(1, 0);
+
+	m_BottomTabs = new QTabBar();
+	m_BottomTabs->setObjectName("bottomTabs");
+	m_BottomTabs->setShape(QTabBar::RoundedSouth);
+	m_BottomTabs->setExpanding(false);
+	m_BottomTabs->setDrawBase(false);
+	// a click on a tab leaves the keys to the view
+	m_BottomTabs->setFocusPolicy(Qt::NoFocus);
+	m_BottomTabs->addTab("Messages");
+	m_BottomTabs->addTab("Log");
+	m_BottomTabs->setTabToolTip(BottomLog,
+	    "The log of the editor since the window opened, each line with its time and in the colour of its level (the log file has every line), and a "
+	    "command line: a command of the editor typed there runs at Enter, its output in the log ('help' lists the commands, Tab completes a name, Up and "
+	    "Down go through those entered). The menu of the log copies, clears, and switches wrapping, times and where each line was logged.");
+	m_BottomToggle = new QToolButton();
+	m_BottomToggle->setObjectName("bottomToggle");
+	m_BottomToggle->setAutoRaise(true);
+	m_BottomToggle->setFocusPolicy(Qt::NoFocus);
+	QWidget *strip = new QWidget();
+	strip->setObjectName("bottomStrip");
+	QHBoxLayout *stripLayout = new QHBoxLayout(strip);
+	stripLayout->setContentsMargins(0, 0, 2, 0);
+	stripLayout->setSpacing(0);
+	stripLayout->addWidget(m_BottomTabs);
+	stripLayout->addStretch(1);
+	stripLayout->addWidget(m_BottomToggle);
+
+	QWidget *column = new QWidget();
+	column->setObjectName("centreColumn");
+	QVBoxLayout *columnLayout = new QVBoxLayout(column);
+	columnLayout->setContentsMargins(0, 0, 0, 0);
+	columnLayout->setSpacing(0);
+	columnLayout->addWidget(m_CentreBottom, 1);
+	columnLayout->addWidget(strip);
+
+	// a click on a tab opens the panel there; on the tab that is open, it closes the panel
+	connect(m_BottomTabs, &QTabBar::tabBarClicked, this, [this](int index) {
+		if (index < 0)
+			return;
+		if (!isBottomPanelShown())
+		{
+			m_BottomTabs->setCurrentIndex(index);
+			setBottomPanelShown(true);
+		}
+		else if (index == m_BottomTabs->currentIndex())
+		{
+			setBottomPanelShown(false);
+		}
+	});
+	connect(m_BottomTabs, &QTabBar::currentChanged, this, [this](int index) {
+		m_BottomStack->setCurrentIndex(index);
+		m_Settings->setBottomPanelTab(index);
+	});
+	connect(m_BottomToggle, &QToolButton::clicked, this, [this]() { setBottomPanelShown(!isBottomPanelShown()); });
+	connect(m_MessagesPanel, &CMessagesPanel::messagesChanged, this, &CMainWindow::updateBottomTabs);
+	updateBottomTabs();
+	updateBottomToggle();
+	return column;
+}
+
+bool CMainWindow::isBottomPanelShown() const
+{
+	return !m_BottomStack->isHidden();
+}
+
+void CMainWindow::setBottomPanelShown(bool shown)
+{
+	if (shown != isBottomPanelShown())
+	{
+		if (!shown)
+		{
+			// its height for the next time
+			const QList<int> sizes = m_CentreBottom->sizes();
+			if (sizes.size() == 2 && sizes[1] > 0)
+				m_BottomHeight = sizes[1];
+			m_BottomStack->hide();
+		}
+		else
+		{
+			m_BottomStack->show();
+			placeBottomPanel();
+		}
+		m_Settings->setBottomPanelShown(shown);
+	}
+	updateBottomToggle();
+}
+
+void CMainWindow::showBottomTab(TBottomTab tab)
+{
+	m_BottomTabs->setCurrentIndex(tab);
+	setBottomPanelShown(true);
+}
+
+void CMainWindow::placeBottomPanel()
+{
+	// before the window is laid out the splitter has no height: the layout's restore places it
+	const int total = m_CentreBottom->height() - m_CentreBottom->handleWidth();
+	if (!m_LayoutRestored || total <= 0)
+		return;
+	const int minimum = m_BottomStack->minimumHeight();
+	const int height = qBound(minimum, m_BottomHeight > 0 ? m_BottomHeight : total * s_BottomPanelShare / 100, qMax(minimum, total * 3 / 4));
+	m_CentreBottom->setSizes(QList<int>() << total - height << height);
+}
+
+void CMainWindow::updateBottomToggle()
+{
+	const bool shown = isBottomPanelShown();
+	m_BottomToggle->setArrowType(shown ? Qt::DownArrow : Qt::UpArrow);
+	m_BottomToggle->setToolTip(shown ? QString("Close the panel of the tabs; the tabs stay, with their counts.")
+	                                 : QString("Open the panel of the tab: the messages of the scene's load, or the log."));
+}
+
+void CMainWindow::updateBottomTabs()
+{
+	const int total = m_MessagesPanel->messages().size();
+	const QString counts = m_MessagesPanel->countText();
+	const QString scene = m_MessagesPanel->scene();
+	m_BottomTabs->setTabText(BottomMessages, total ? QString("Messages (%1)").arg(total) : QString("Messages"));
+	m_BottomTabs->setTabIcon(BottomMessages, total ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), palette()) : QIcon());
+	m_BottomTabs->setTabToolTip(BottomMessages, total ? QString("What opening %1 said: %2.").arg(scene, counts) : QString("What opening the scene said: its errors, warnings and notes."));
+	if (!m_LoadMessages)
+		return;
+	// the status bar's line: a load that left warnings or notes says so, and leads to them
+	const bool said = m_MessagesPanel->count(ProblemWarning) + m_MessagesPanel->count(ProblemInformation) > 0;
+	const QString name = m_LoadMessages->fontMetrics().elidedText(scene, Qt::ElideMiddle, 260);
+	m_LoadMessages->setText(said ? QString("%1 opened with %2").arg(name, counts) : QString());
+	m_LoadMessages->setIcon(said ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), palette()) : QIcon());
+	m_LoadMessages->setToolTip(said ? QString("Opening %1 said %2: a click shows them in the Messages tab under the view.").arg(scene, counts) : QString());
+	m_LoadMessages->setVisible(said);
 }
 
 void CMainWindow::createStartPage()
@@ -548,13 +830,24 @@ void CMainWindow::setStartPage(const QString &title, const QString &file, const 
 	m_StartTitle->setText(title);
 	// the path as the window shows paths (shownPath), elided in the middle; whole in the tooltip
 	const QString path = file.isEmpty() ? QString() : shownPath(file);
-	setFormat(m_StartPath, [path](const QFontMetrics &metrics, int width) { return metrics.elidedText(path, Qt::ElideMiddle, width); });
-	m_StartPath->setToolTip(file.isEmpty() ? QString() : QDir::toNativeSeparators(CProject::normalisePath(file)));
+	const QString full = file.isEmpty() ? QString() : CProject::normalisePath(file);
+	setFormat(m_StartPath, [path, full](const QFontMetrics &metrics, int width) { return NLMTLDOC::shownPathForm(metrics.elidedText(path, Qt::ElideMiddle, width), full); });
+	m_StartPath->setToolTip(file.isEmpty() ? QString() : NLMTLDOC::pathInText(CProject::normalisePath(file)));
 	m_StartPath->setVisible(!path.isEmpty());
 	m_StartMessage = message;
 	setFormat(m_StartText, [message, file](const QFontMetrics &metrics, int width) { return startMessageHtml(message, file, metrics, width); });
 	// a message about a file says it whole in the tooltip (the paths in it may be elided)
 	m_StartText->setToolTip(file.isEmpty() ? QString() : message);
+}
+
+QAction *CMainWindow::whilePlayingAction(const QString &name) const
+{
+	for (QAction *check : m_WhilePlayingActions)
+	{
+		if (check->data().toString() == name)
+			return check;
+	}
+	return nullptr;
 }
 
 void CMainWindow::createMenus()
@@ -569,6 +862,14 @@ void CMainWindow::createMenus()
 	file->addSeparator();
 	file->addAction(m_SaveAction);
 	file->addAction(m_RevertAction);
+	file->addSeparator();
+	for (QAction *action : m_FileCommands->menuActions())
+	{
+		if (action)
+			file->addAction(action);
+		else
+			file->addSeparator();
+	}
 	file->addSeparator();
 	file->addAction(m_ExitAction);
 
@@ -587,7 +888,18 @@ void CMainWindow::createMenus()
 	view->addSeparator();
 	view->addAction(m_GridAction);
 	view->addAction(m_HighlightAction);
+	view->addAction(m_OutlineAction);
+	QMenu *surfaces = view->addMenu(Icons::surfaceShadedWire(), "S&urfaces");
+	surfaces->setObjectName("surfacesMenu");
+	for (QAction *action : m_SurfaceActions)
+		surfaces->addAction(action);
+	QMenu *textures = view->addMenu(Icons::texturesChecker(), "Te&xtures");
+	textures->setObjectName("texturesMenu");
+	for (QAction *action : m_TexturesActions)
+		textures->addAction(action);
+	view->addSeparator();
 	view->addAction(m_PlayAction);
+	view->addMenu(m_WhilePlayingMenu);
 	view->addSeparator();
 	view->addAction(m_BackgroundAction);
 	m_LightingMenu = view->addMenu(Icons::lighting(), "&Lighting");
@@ -619,16 +931,46 @@ void CMainWindow::createToolBar()
 	toolBar->addAction(m_FrameAction);
 	toolBar->addAction(m_FrameSelectionAction);
 	toolBar->addAction(m_GridAction);
+	// the display switches, each a button with its entries, showing the one chosen
+	m_SurfaceButton = new QToolButton();
+	m_SurfaceButton->setObjectName("surfaceButton");
+	m_SurfaceButton->setToolTip("Surfaces: shaded, shaded + wireframe (F4), wireframe (F3)");
+	m_SurfaceButton->setPopupMode(QToolButton::InstantPopup);
+	m_SurfaceButton->setAutoRaise(true);
+	QMenu *surfaces = new QMenu(m_SurfaceButton);
+	for (QAction *action : m_SurfaceActions)
+		surfaces->addAction(action);
+	m_SurfaceButton->setMenu(surfaces);
+	toolBar->addWidget(m_SurfaceButton);
+	m_TexturesButton = new QToolButton();
+	m_TexturesButton->setObjectName("texturesButton");
+	m_TexturesButton->setToolTip("Textures: textured, checker or off");
+	m_TexturesButton->setPopupMode(QToolButton::InstantPopup);
+	m_TexturesButton->setAutoRaise(true);
+	QMenu *textures = new QMenu(m_TexturesButton);
+	for (QAction *action : m_TexturesActions)
+		textures->addAction(action);
+	m_TexturesButton->setMenu(textures);
+	toolBar->addWidget(m_TexturesButton);
+	updateDisplayButtons();
 	toolBar->addAction(m_BackgroundAction);
 	m_LightingButton = new QToolButton();
 	m_LightingButton->setObjectName("lightingButton");
 	m_LightingButton->setIcon(Icons::lighting());
 	m_LightingButton->setText("Lighting");
-	m_LightingButton->setToolTip("Lighting: the presets and every light of the view, of the scene and of the file");
+	m_LightingButton->setToolTip("Open the Lighting panel: the presets and every light of the view, of the scene and of the file");
 	m_LightingButton->setAutoRaise(true);
 	connect(m_LightingButton, &QToolButton::clicked, this, &CMainWindow::showLightingPanel);
 	toolBar->addWidget(m_LightingButton);
-	toolBar->addAction(m_PlayAction);
+	toolBar->addSeparator();
+	// Play, with what moves while it plays in the menu of its arrow
+	m_PlayButton = new QToolButton();
+	m_PlayButton->setObjectName("playButton");
+	m_PlayButton->setDefaultAction(m_PlayAction);
+	m_PlayButton->setMenu(m_WhilePlayingMenu);
+	m_PlayButton->setPopupMode(QToolButton::MenuButtonPopup);
+	m_PlayButton->setAutoRaise(true);
+	toolBar->addWidget(m_PlayButton);
 	toolBar->addSeparator();
 	QLabel *label = new QLabel(" Texture set ");
 	toolBar->addWidget(label);
@@ -643,27 +985,43 @@ void CMainWindow::createToolBar()
 	toolBar->addWidget(m_TextureSet);
 	connect(m_TextureSet, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
 	    [this](int index) { m_Viewport->core().selectTextureSet((uint)qMax(0, index)); });
+	toolBar->addWidget(new QLabel(" Panoply "));
+	m_Panoply = new CPanoplySelector();
+	toolBar->addWidget(m_Panoply);
 }
 
 void CMainWindow::createStatusBar()
 {
 	m_ErrorIcon = new QLabel();
-	m_ErrorIcon->setPixmap(Icons::light(QColor(0xD0, 0x30, 0x30), 12));
+	m_ErrorIcon->setObjectName("errorIcon");
+	m_ErrorIcon->setPixmap(Icons::light(NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error), 12));
 	m_ErrorLabel = new QLabel();
 	m_ErrorLabel->setObjectName("errorLabel");
 	m_ErrorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_ErrorMore = new QLabel();
+	m_ErrorMore->setObjectName("errorMore");
 	m_DismissError = new QToolButton();
+	m_DismissError->setObjectName("dismissError");
 	m_DismissError->setText("Dismiss");
 	m_DismissError->setAutoRaise(true);
-	connect(m_DismissError, &QToolButton::clicked, this, &CMainWindow::clearError);
+	connect(m_DismissError, &QToolButton::clicked, this, &CMainWindow::dismissError);
 	m_LightmapStatus = new QLabel();
 	m_LightmapStatus->setObjectName("lightmapStatus");
 	m_LightmapStatus->hide();
+	m_LoadMessages = new QToolButton();
+	m_LoadMessages->setObjectName("loadMessagesButton");
+	m_LoadMessages->setAutoRaise(true);
+	m_LoadMessages->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+	m_LoadMessages->setFocusPolicy(Qt::NoFocus);
+	connect(m_LoadMessages, &QToolButton::clicked, this, [this]() { showBottomTab(BottomMessages); });
+	statusBar()->addPermanentWidget(m_LoadMessages);
 	statusBar()->addPermanentWidget(m_LightmapStatus);
 	statusBar()->addPermanentWidget(m_ErrorIcon);
 	statusBar()->addPermanentWidget(m_ErrorLabel);
+	statusBar()->addPermanentWidget(m_ErrorMore);
 	statusBar()->addPermanentWidget(m_DismissError);
 	clearError();
+	updateBottomTabs();
 }
 
 void CMainWindow::setLightmapStatus(const QString &text)
@@ -713,12 +1071,24 @@ void CMainWindow::restoreLayout()
 		if (sizes.size() == entry.Splitter->count())
 			entry.Splitter->setSizes(sizes);
 	}
+	// the tabs under the view as they were left
+	m_BottomHeight = m_Settings->bottomPanelHeight();
+	m_BottomTabs->setCurrentIndex(m_Settings->bottomPanelTab());
+	if (m_Settings->bottomPanelShown() || isBottomPanelShown())
+	{
+		m_BottomStack->show();
+		placeBottomPanel();
+	}
+	updateBottomToggle();
 }
 
 void CMainWindow::resetLayout()
 {
 	m_Settings->clearLayout();
 	applyDefaultSizes();
+	m_BottomHeight = 0;
+	if (isBottomPanelShown())
+		placeBottomPanel();
 	showHint("The panels are back in the proportions of the default layout.");
 }
 
@@ -728,6 +1098,9 @@ void CMainWindow::saveLayout()
 	m_Settings->setSplitterSizes(s_ColumnsName, m_Columns->sizes());
 	m_Settings->setSplitterSizes(s_LeftName, m_Left->sizes());
 	m_Settings->setSplitterSizes(s_CentreName, m_Centre->sizes());
+	const int bottom = isBottomPanelShown() ? m_CentreBottom->sizes().value(1) : m_BottomHeight;
+	if (bottom > 0)
+		m_Settings->setBottomPanelHeight(bottom);
 }
 
 void CMainWindow::closeEvent(QCloseEvent *event)
@@ -748,6 +1121,11 @@ void CMainWindow::changeEvent(QEvent *event)
 	QMainWindow::changeEvent(event);
 	if (event->type() == QEvent::ActivationChange && isActiveWindow())
 		emit windowActivated();
+	// a theme change: the marks of the Messages tab, of the status bar's line and of its error line in the colours of the new palette
+	if (event->type() == QEvent::PaletteChange && m_MessagesPanel)
+		updateBottomTabs();
+	if (event->type() == QEvent::PaletteChange && m_ErrorIcon)
+		m_ErrorIcon->setPixmap(Icons::light(NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error), 12));
 }
 
 bool CMainWindow::eventFilter(QObject *watched, QEvent *event)
@@ -804,13 +1182,13 @@ void CMainWindow::updateTitle()
 	// the scene and its folder in the project, then the program and the project
 	QString title = "NeL Material Editor";
 	if (m_Project.isValid())
-		title += " - " + QDir::toNativeSeparators(m_Project.root().isEmpty() ? m_Project.graphics() : m_Project.root());
+		title += " - " + NLMTLDOC::pathInText(m_Project.root().isEmpty() ? m_Project.graphics() : m_Project.root());
 	const QString scene = !m_DocumentPath.isEmpty() ? m_DocumentPath : (m_Controller ? m_Controller->scenePath() : QString());
 	const bool loading = m_DocumentPath.isEmpty() && m_Controller && m_Controller->sceneState() == CSessionController::SceneLoading;
 	if (!m_DocumentPath.isEmpty() || loading)
 	{
 		const QString relative = m_Project.relativePath(QFileInfo(scene).absolutePath());
-		const QString folder = relative.isNull() ? QDir::toNativeSeparators(QFileInfo(scene).absolutePath()) : QDir::toNativeSeparators(relative);
+		const QString folder = relative.isNull() ? NLMTLDOC::pathInText(QFileInfo(scene).absolutePath()) : NLMTLDOC::pathInText(relative);
 		const QString name = loading ? QString("Opening %1").arg(QFileInfo(scene).fileName()) : QFileInfo(scene).fileName() + "[*]";
 		title = folder.isEmpty() ? QString("%1 - %2").arg(name, title) : QString("%1 (%2) - %3").arg(name, folder, title);
 	}
@@ -856,14 +1234,18 @@ bool CMainWindow::isTimelineVisible() const
 void CMainWindow::setProject(const CProject &project)
 {
 	const bool changed = !project.sameAs(m_Project) || project.isValid() != m_Project.isValid();
+	// the noted forms of the other project's files stood for its paths: the texts the window shows note theirs again
+	if (changed)
+		NLMTLDOC::forgetNotedPaths();
 	m_Project = project;
 	m_MaterialPanel->setPathBase(project.root(), project.graphics());
 	updateTitle();
 	if (!changed)
 		return;
+	updateRecentMenu();
 	if (project.isValid())
-		showHint(project.root().isEmpty() ? QString("Graphics folder %1 (no project root)").arg(QDir::toNativeSeparators(project.graphics()))
-		                                  : QString("Project %1").arg(QDir::toNativeSeparators(project.root())),
+		showHint(project.root().isEmpty() ? QString("Graphics folder %1 (no project root)").arg(NLMTLDOC::pathInText(project.graphics()))
+		                                  : QString("Project %1").arg(NLMTLDOC::pathInText(project.root())),
 		    8000);
 	emit projectChanged();
 }
@@ -960,12 +1342,14 @@ bool CMainWindow::openFile(const QString &path, QString &error)
 QString CMainWindow::shownPath(const QString &file) const
 {
 	// in the project: from its graphics folder or its root; else from the current folder when the file lies in it
+	// a relative form is noted with the file it stands for: one of a file outside the project is no text to give as it is
+	const QString full = CProject::normalisePath(file);
 	if (m_Project.isValid() && !m_Project.relativePath(file).isNull())
-		return m_Project.displayPath(file);
+		return NLMTLDOC::shownPathForm(m_Project.displayPath(file), full);
 	const QString fromCurrent = CProject::relativeTo(QDir::currentPath(), file);
 	if (!fromCurrent.isEmpty())
-		return QDir::toNativeSeparators(fromCurrent);
-	return QDir::toNativeSeparators(CProject::normalisePath(file));
+		return NLMTLDOC::shownPathForm(QDir::toNativeSeparators(fromCurrent), full);
+	return NLMTLDOC::pathInText(full);
 }
 
 void CMainWindow::addRecentFile(const QString &path)
@@ -989,12 +1373,12 @@ void CMainWindow::updateRecentMenu()
 	{
 		++number;
 		const bool exists = QFileInfo(file).isFile();
-		QString text = QDir::toNativeSeparators(file);
-		text = m_RecentMenu->fontMetrics().elidedText(text, Qt::ElideMiddle, 520).replace('&', "&&");
+		QString text = NLMTLDOC::pathInText(file);
+		text = NLMTLDOC::shownPathForm(m_RecentMenu->fontMetrics().elidedText(text, Qt::ElideMiddle, 520), file).replace('&', "&&");
 		if (number < 10)
 			text = QString("&%1 %2").arg(number).arg(text);
 		QAction *action = m_RecentMenu->addAction(exists ? text : QString("%1 (not found)").arg(text));
-		action->setToolTip(exists ? QDir::toNativeSeparators(file) : QString("%1 does not exist any more").arg(QDir::toNativeSeparators(file)));
+		action->setToolTip(exists ? NLMTLDOC::pathInText(file) : QString("%1 does not exist any more").arg(NLMTLDOC::pathInText(file)));
 		action->setStatusTip(action->toolTip());
 		action->setEnabled(exists);
 		action->setData(file);
@@ -1038,28 +1422,30 @@ void CMainWindow::updateRecentMenu()
 		heading->setFont(bold);
 		m_StartRecentRows->addWidget(heading);
 	}
-	for (const QString &file : shown)
+	for (int index = 0; index < shown.size(); ++index)
 	{
+		const QString file = shown[index];
 		CFittedLabel *row = new CFittedLabel(m_StartRecent);
 		row->setObjectName("startRecentRow");
 		row->setAlignment(Qt::AlignHCenter);
 		row->setTextFormat(Qt::RichText);
 		row->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
 		row->setMinimumWidth(40);
-		const QString native = QDir::toNativeSeparators(file);
+		const QString native = NLMTLDOC::pathInText(file);
 		row->setToolTip(native);
-		const QString link = QUrl::fromLocalFile(file).toString();
+		// the link names the row, never the file: the text of the window holds no path in a URL (the row keeps its file)
+		const QString link = QString("recent:%1").arg(index);
 		const QString name = QFileInfo(file).fileName();
-		const QString folder = QDir::toNativeSeparators(QFileInfo(file).absolutePath());
+		const QString folder = NLMTLDOC::pathInText(QFileInfo(file).absolutePath());
 		row->setFormat([link, name, folder](const QFontMetrics &metrics, int width) {
 			const int room = width - metrics.horizontalAdvance(name) - metrics.horizontalAdvance(QString("  "));
-			const QString elided = room > metrics.horizontalAdvance(QString("...")) ? metrics.elidedText(folder, Qt::ElideMiddle, room) : QString();
+			const QString elided = room > metrics.horizontalAdvance(QString("...")) ? NLMTLDOC::shownPathForm(metrics.elidedText(folder, Qt::ElideMiddle, room), folder) : QString();
 			return QString("<a href=\"%1\">%2</a>&nbsp;&nbsp;<span style=\"color:#808080\">%3</span>")
 			    .arg(link.toHtmlEscaped(), name.toHtmlEscaped(), elided.toHtmlEscaped());
 		});
-		connect(row, &QLabel::linkActivated, this, [this](const QString &target) {
+		connect(row, &QLabel::linkActivated, this, [this, file](const QString &) {
 			QString error;
-			if (!openFile(QUrl(target).toLocalFile(), error) && !error.isEmpty())
+			if (!openFile(file, error) && !error.isEmpty())
 				showError(error);
 		});
 		m_StartRecentRows->addWidget(row);
@@ -1089,7 +1475,7 @@ void CMainWindow::updateSceneView()
 		else
 			setStartPage("No scene is open", QString(),
 			    "Open a .max file or a model (glTF, GLB, FBX, OBJ, ...) with File > Open (Ctrl+O) or File > Open Recent, or drop it on the "
-			    "window. The project is found from the file: the folder above it that holds '.nel'.");
+			    "window. Its project is the nearest folder above it that holds '.nel'.");
 		m_ScenePanel->setEmptyText(state == CSessionController::SceneLoading ? QString("Opening %1...").arg(name)
 		                                                                     : QString("No scene is open. File > Open opens a .max file or a model; its nodes are listed here."));
 	}
@@ -1166,11 +1552,34 @@ void CMainWindow::onDriverFailed(const QString &message)
 
 void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 {
+	const bool changed = options != m_ViewportOptions;
 	m_ViewportOptions = options;
+	if (options.Surface != SurfaceWire)
+		m_LastShaded = options.Surface;
 	m_Viewport->setOptions(options);
 	m_GridAction->setChecked(options.Grid);
+	m_OutlineAction->setChecked(options.Outline);
+	m_SurfaceActions[options.Surface]->setChecked(true);
+	m_TexturesActions[options.Textures]->setChecked(true);
+	updateDisplayButtons();
 	if (m_Settings->viewportOptions() != options)
 		m_Settings->setViewportOptions(options);
+	if (changed)
+		emit viewportOptionsChanged();
+}
+
+void CMainWindow::updateDisplayButtons()
+{
+	if (m_SurfaceButton)
+	{
+		m_SurfaceButton->setIcon(m_SurfaceActions[m_ViewportOptions.Surface]->icon());
+		m_SurfaceButton->setText(m_SurfaceActions[m_ViewportOptions.Surface]->text().section('\t', 0, 0).remove('&'));
+	}
+	if (m_TexturesButton)
+	{
+		m_TexturesButton->setIcon(m_TexturesActions[m_ViewportOptions.Textures]->icon());
+		m_TexturesButton->setText(m_TexturesActions[m_ViewportOptions.Textures]->text().section('\t', 0, 0).remove('&'));
+	}
 }
 
 void CMainWindow::chooseBackground()
@@ -1222,7 +1631,7 @@ void CMainWindow::createLightingMenu()
 	m_LightmapsAction = menu->addAction("Light&maps");
 	m_LightmapsAction->setObjectName("lightmapsAction");
 	m_LightmapsAction->setCheckable(true);
-	m_LightmapsAction->setToolTip("LightMap materials with their lightmaps, calculated in the background (off: their Normal stand-ins lit by the lights)");
+	m_LightmapsAction->setToolTip(s_LightmapsActionTip);
 	connect(m_LightmapsAction, &QAction::triggered, this, [this](bool checked) { m_Lighting->setLightmaps(checked); });
 	menu->addSeparator();
 	m_PresetGroup = new QActionGroup(this);
@@ -1299,9 +1708,9 @@ void CMainWindow::updateLightingMenu()
 	}
 	m_LightmapsAction->setChecked(lighting.Lightmaps);
 	QString unavailable;
-	const bool available = !m_Lighting->lightmapPreview() || m_Lighting->lightmapPreview()->available(&unavailable);
+	const bool available = m_Lighting->lightmapsAvailable(&unavailable);
 	m_LightmapsAction->setEnabled(available);
-	m_LightmapsAction->setToolTip(available ? QString("LightMap materials with their lightmaps, calculated in the background (off: their Normal stand-ins lit by the lights)") : unavailable);
+	m_LightmapsAction->setToolTip(available ? QString::fromLatin1(s_LightmapsActionTip) : unavailable);
 	// the preset the lighting matches; none checked when it matches none
 	const int preset = m_Lighting->preset();
 	const QList<QAction *> presets = m_PresetGroup->actions();
@@ -1333,27 +1742,82 @@ void CMainWindow::showHint(const QString &text, int timeout)
 
 void CMainWindow::showError(const QString &text, const QString &shown)
 {
-	m_ErrorText = shown.isEmpty() ? text : shown;
 	nlwarning("Material editor: %s", text.toUtf8().constData());
-	const QString firstLine = m_ErrorText.section('\n', 0, 0);
-	m_ErrorLabel->setText(m_ErrorLabel->fontMetrics().elidedText(firstLine, Qt::ElideRight, 600));
-	m_ErrorLabel->setToolTip(text);
-	m_ErrorIcon->show();
-	m_ErrorLabel->show();
-	m_DismissError->show();
+	const SPendingError error = { shown.isEmpty() ? text : shown, text };
+	// said again: the same message, on top
+	for (int i = m_Errors.size() - 1; i >= 0; --i)
+	{
+		if (m_Errors[i].Shown == error.Shown)
+			m_Errors.removeAt(i);
+	}
+	m_Errors.append(error);
+	while (m_Errors.size() > MaxPendingErrors)
+		m_Errors.removeFirst();
+	showPendingErrors();
+}
+
+void CMainWindow::dismissError()
+{
+	if (!m_Errors.isEmpty())
+		m_Errors.removeLast();
+	showPendingErrors();
 }
 
 void CMainWindow::clearError()
 {
-	m_ErrorText.clear();
-	m_ErrorLabel->clear();
-	m_ErrorLabel->setToolTip(QString());
-	m_ErrorIcon->hide();
-	m_ErrorLabel->hide();
-	m_DismissError->hide();
+	m_Errors.clear();
+	showPendingErrors();
+}
+
+void CMainWindow::showPendingErrors()
+{
+	if (m_Errors.isEmpty())
+	{
+		m_ErrorLabel->clear();
+		m_ErrorLabel->setToolTip(QString());
+		m_ErrorMore->clear();
+		m_ErrorMore->setToolTip(QString());
+		m_ErrorIcon->hide();
+		m_ErrorLabel->hide();
+		m_ErrorMore->hide();
+		m_DismissError->hide();
+		return;
+	}
+	const SPendingError &top = m_Errors.last();
+	m_ErrorLabel->setText(m_ErrorLabel->fontMetrics().elidedText(top.Shown.section('\n', 0, 0), Qt::ElideRight, 600));
+	m_ErrorLabel->setToolTip(top.Text);
+	const int earlier = m_Errors.size() - 1;
+	if (earlier > 0)
+	{
+		// the messages it was shown over, the newest first: each comes back as the one above it is dismissed
+		QStringList lines;
+		for (int i = earlier - 1; i >= 0; --i)
+			lines << m_Errors[i].Shown.section('\n', 0, 0);
+		m_ErrorMore->setText(QString("+%1").arg(earlier));
+		m_ErrorMore->setToolTip(QString("Earlier messages, not dismissed yet (Dismiss shows the one before):\n%1").arg(lines.join("\n")));
+		m_DismissError->setToolTip("Dismiss this message: the one before it is shown again");
+	}
+	else
+	{
+		m_ErrorMore->clear();
+		m_ErrorMore->setToolTip(QString());
+		m_DismissError->setToolTip("Dismiss this message (the log of the editor keeps it)");
+	}
+	m_ErrorIcon->show();
+	m_ErrorLabel->show();
+	m_ErrorMore->setVisible(earlier > 0);
+	m_DismissError->show();
 }
 
 QString CMainWindow::errorText() const
 {
-	return m_ErrorText;
+	return m_Errors.isEmpty() ? QString() : m_Errors.last().Shown;
+}
+
+QStringList CMainWindow::pendingErrors() const
+{
+	QStringList list;
+	for (int i = m_Errors.size() - 1; i >= 0; --i)
+		list << m_Errors[i].Shown;
+	return list;
 }

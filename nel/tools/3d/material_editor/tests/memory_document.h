@@ -111,6 +111,7 @@ public:
 	QString readOnlyReason() const override;
 	QString useText() const override;
 	QStringList problems() const override;
+	QVector<int> problemLevels() const override;
 	STextureResolution resolveTexture(const std::string &authored) const override;
 	bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const override;
 	void requestEdit(const NLMTL::CParamKey &key, const NLMTL::CParamValue &value, const SInteraction &interaction) override;
@@ -202,6 +203,8 @@ public:
 	QVector<TMaterialId> subMaterialIds(TMaterialId multi) const;
 	void setReadOnly(TMaterialId id, const QString &reason);
 	void setProblem(TMaterialId id, const QString &problem);
+	/// Problems of a material with their levels (TProblemLevel), shown before those its values give.
+	void setLeveledProblems(TMaterialId id, const QStringList &problems, const QVector<int> &levels);
 	/// The texture rules: a project's graphics folder (and its texture search paths).
 	bool setGraphicsFolder(const QString &graphics, const QStringList &textureFolders, QString &error);
 	const CMemoryTextureResolver &resolver() const { return m_Resolver; }
@@ -225,6 +228,8 @@ public:
 	void setSaveRefusal(const QString &reason) { m_SaveRefusal = reason; }
 	void setStructureEditable(bool editable) { m_StructureEditable = editable; }
 	void setTextureKindChangeable(bool changeable) { m_KindChangeable = changeable; }
+	/// What its load said (loadMessages), as a backend would give it.
+	void setLoadMessages(const QVector<SLoadMessage> &messages) { m_LoadMessages = messages; }
 	/// The file changed on disk (as a stat would find it at the next checkDisk).
 	void simulateDiskChange(bool changed);
 
@@ -249,6 +254,9 @@ public:
 	bool isChangedOnDisk() const override { return m_ChangedOnDisk; }
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
+	QVector<SLoadMessage> loadMessages() const override { return m_LoadMessages; }
+	/// How many times previewNodes() was asked for (it copies every node).
+	int previewNodesCalls() const { return m_PreviewNodesCalls; }
 
 	// --- used by the commands and the targets
 	struct SChange
@@ -278,6 +286,8 @@ private:
 		QVector<SSubMaterialSlot> Slots;
 		QString ReadOnlyReason;
 		QString Problem;
+		QStringList LeveledProblems;
+		QVector<int> Levels;
 		std::unique_ptr<CMemoryEditTarget> Target;
 	};
 
@@ -294,6 +304,7 @@ private:
 	QStringList materialProblems(TMaterialId id) const;
 
 	QString m_Path;
+	QVector<SLoadMessage> m_LoadMessages;
 	CMemoryMaterialList *m_List;
 	CMemoryScene *m_Scene;
 	QUndoStack *m_UndoStack;
@@ -309,6 +320,7 @@ private:
 	QVector<TMaterialId> m_TopLevel;
 	TMaterialId m_NextId = 1;
 	QMap<quint32, SNode> m_Nodes;
+	mutable int m_PreviewNodesCalls = 0;
 	quint32 m_NextNode = 1;
 	std::function<NL3D::IShape *(quint32)> m_Rebuilder;
 	QVector<SEditRequest> m_Requests;

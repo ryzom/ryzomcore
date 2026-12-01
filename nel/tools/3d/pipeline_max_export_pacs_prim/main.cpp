@@ -55,6 +55,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 #include <nel/misc/file.h>
 #include <nel/misc/o_xml.h>
@@ -281,6 +282,8 @@ int pmbExportPacsPrimForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 #ifndef PMB_PACS_PRIM_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	if (argc < 3)
 	{
 		std::cerr << "usage: pipeline_max_export_pacs_prim <input.max> <output.pacs_prim>\n";
@@ -299,11 +302,15 @@ int main(int argc, char **argv)
 	try
 	{
 		file.serialBuffer(&bytes[0], (uint)bytes.size());
-		file.close();
+		if (!file.close())
+		{
+			std::cerr << "ERROR: " << argv[2] << " is not written completely\n";
+			return 1;
+		}
 	}
 	catch (const NLMISC::Exception &e)
 	{
-		std::cerr << "ERROR: write failed: " << e.what() << "\n";
+		std::cerr << "ERROR: write failed for " << argv[2] << ": " << e.what() << "\n";
 		return 1;
 	}
 	return 0;

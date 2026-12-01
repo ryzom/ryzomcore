@@ -47,20 +47,22 @@ using NLMISC::CJsonValue;
 
 namespace NLMTLCTRL {
 
-CJsonValue messagesJson(const std::vector<NLMTLDOC::SProblem> &messages)
+CJsonValue messagesJson(CEditorCtrl &ctrl, const std::vector<NLMTLDOC::SProblem> &messages)
 {
 	CJsonValue list = CJsonValue::array();
 	for (const NLMTLDOC::SProblem &problem : messages)
 	{
 		CJsonValue m = CJsonValue::object();
 		m.set("severity", problem.Severity == NLMTLDOC::SeverityError ? "error" : (problem.Severity == NLMTLDOC::SeverityWarning ? "warning" : "info"));
-		m.set("text", toJson(problem.Text));
+		m.set("text", windowJson(ctrl, problem.Text));
 		if (!problem.Remedy.isEmpty())
-			m.set("remedy", toJson(problem.Remedy));
+			m.set("remedy", windowJson(ctrl, problem.Remedy));
 		if (problem.HasKey)
 			m.set("key", keyName(problem.Key));
 		if (!problem.File.isEmpty())
-			m.set("file", toJson(problem.File));
+			m.set("file", windowJson(ctrl, problem.File));
+		if (!problem.Node.isEmpty())
+			m.set("node", windowJson(ctrl, problem.Node));
 		list.push(m);
 	}
 	return list;
@@ -81,7 +83,7 @@ const char *loadStateName(NLMTLDOC::TLoadState state)
 }
 
 /// Answers with the stack of the document as it is now
-CJsonValue stackJson(IEditorDocument *document, uint maxEntries)
+CJsonValue stackJson(CEditorCtrl &ctrl, IEditorDocument *document, uint maxEntries)
 {
 	QUndoStack *stack = document->undoStack();
 	CJsonValue r = CJsonValue::object();
@@ -93,8 +95,8 @@ CJsonValue stackJson(IEditorDocument *document, uint maxEntries)
 	r.set("clean", stack->isClean());
 	r.set("can_undo", stack->canUndo());
 	r.set("can_redo", stack->canRedo());
-	r.set("undo_text", toJson(stack->undoText()));
-	r.set("redo_text", toJson(stack->redoText()));
+	r.set("undo_text", windowJson(ctrl, stack->undoText()));
+	r.set("redo_text", windowJson(ctrl, stack->redoText()));
 	CJsonValue entries = CJsonValue::array();
 	// the newest ones, as the stack grows from its start
 	const int first = qMax(0, stack->count() - (int)maxEntries);
@@ -102,7 +104,7 @@ CJsonValue stackJson(IEditorDocument *document, uint maxEntries)
 	{
 		CJsonValue e = CJsonValue::object();
 		e.set("index", (sint32)(i + 1));
-		e.set("text", toJson(stack->text(i)));
+		e.set("text", windowJson(ctrl, stack->text(i)));
 		e.set("done", i < stack->index());
 		entries.push(e);
 	}
@@ -131,13 +133,13 @@ void replyOpened(CEditorCtrl &ctrl, CCtrlCall &call, IEditorDocument *document, 
 		r.set("nodes", (uint32)scene->nodeIds().size());
 	r.set("project", toJson(ctrl.window()->project().root().isEmpty() ? ctrl.window()->project().graphics() : ctrl.window()->project().root()));
 	if (!document->loadSummary().isEmpty())
-		r.set("summary", toJson(document->loadSummary()));
+		r.set("summary", windowJson(ctrl, document->loadSummary()));
 	if (NLMTLDOC::CDocument *doc = docOf(ctrl, document))
 	{
 		r.set("kind", doc->kind() == NLMTLDOC::DocumentMax ? "max" : "assimp");
-		r.set("messages", messagesJson(doc->messages()));
+		r.set("messages", messagesJson(ctrl, doc->messages()));
 		if (doc->readOnly())
-			r.set("read_only", toJson(doc->readOnlyReason()));
+			r.set("read_only", windowJson(ctrl, doc->readOnlyReason()));
 	}
 	r.set("waited_ms", (sint64)state.Timer.elapsed());
 	call.reply(r);
@@ -150,9 +152,10 @@ bool unsavedEdits(CEditorCtrl &ctrl, CCtrlCall &call, CSessionController::TUnsav
 	unsaved = CSessionController::UnsavedRefuse;
 	if (!argBool(call, "discard", false))
 		return true;
-	if (!ctrl.isTrusted())
+	if (!ctrl.isContentTrusted())
 	{
-		call.fail("discard drops unsaved work: only a trusted endpoint (--ctrl-trusted) may; save the edits (by the user), or undo them (doc.undo) first");
+		call.fail("discard drops unsaved work: only while the content of the endpoint is trusted (--ctrl-trusted); save the edits (by the user), or undo them "
+		          "(doc.undo) first");
 		return false;
 	}
 	unsaved = CSessionController::UnsavedDiscard;
@@ -165,22 +168,22 @@ void methodOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 	state.Timer.start();
 	QString error;
 	const QString given = argText(call, "path");
-	const bool trusted = ctrl.isTrusted();
-	// a network share or a device namespace: never for an untrusted caller
-	if (!trusted && (QDir::fromNativeSeparators(given).startsWith("//") || given.startsWith("\\\\")))
+	const bool trustedContent = ctrl.isContentTrusted();
+	// a network share or a device namespace: never while the content is untrusted
+	if (!trustedContent && (QDir::fromNativeSeparators(given).startsWith("//") || given.startsWith("\\\\")))
 	{
-		call.fail("an untrusted endpoint opens no network or device path: give a file of a project");
+		call.fail("an endpoint with untrusted content opens no network or device path: give a file of a project");
 		return;
 	}
 	if (!filePath(ctrl, given, state.Path, error))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
-	// outside the graphics folder of the project in use, an untrusted caller gets one answer for a file that is not
-	// there, one that is no model and one in no project: it learns nothing of the disk beyond the project
+	// outside the graphics folder of the project in use, while the content is untrusted, one answer for a file that is not
+	// there, one that is no model and one in no project: nothing of the disk beyond the project
 	const CProject &project = ctrl.window()->project();
-	const bool told = trusted || (project.isValid() && project.containsPath(state.Path));
+	const bool told = trustedContent || (project.isValid() && project.containsPath(state.Path));
 	const QString unopenable = QString("'%1' is no model file of a project that the editor opens (%2 files in a project's graphics folder)")
 	                               .arg(given, modelFileExtensions().join(", "));
 	const QFileInfo info(state.Path);
@@ -193,7 +196,7 @@ void methodOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 		why = unopenable;
 	if (!why.isEmpty())
 	{
-		call.fail(toUtf8(why));
+		failCall(ctrl, call, why);
 		return;
 	}
 	CSessionController::TUnsavedEdits unsaved;
@@ -201,14 +204,14 @@ void methodOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	state.TimeoutMs = argInt(call, "timeout_ms", 50000);
 	// as File > Open: in place of the scene, its project found from the file (or the one the command line states); the
-	// recent files of the user are the user's, a trusted caller acts as the user
-	if (!ctrl.controller()->openScene(state.Path, unsaved, &error, trusted ? CSessionController::RecentFilesAdd : CSessionController::RecentFilesKeep))
+	// recent files are the user's, and an opening that untrusted content may have steered leaves nothing there
+	if (!ctrl.controller()->openScene(state.Path, unsaved, &error, trustedContent ? CSessionController::RecentFilesAdd : CSessionController::RecentFilesKeep))
 	{
 		CJsonValue details = CJsonValue::object().set("path", toJson(QDir::toNativeSeparators(state.Path)));
 		const QStringList dirty = ctrl.controller()->dirtyFiles();
 		if (!dirty.isEmpty())
 			details.set("unsaved", toJson(dirty));
-		call.fail(toUtf8(error.isEmpty() ? QString("'%1' was not opened").arg(argText(call, "path")) : error), details);
+		failCall(ctrl, call, error.isEmpty() ? QString("'%1' was not opened").arg(argText(call, "path")) : error, details);
 	}
 }
 
@@ -227,8 +230,7 @@ void pollOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	if (!ours)
 	{
-		call.fail(toUtf8(QString("'%1' was replaced by another scene before it opened (%2)")
-		        .arg(QDir::toNativeSeparators(state.Path), controller->scenePath().isEmpty() ? QString("none is open") : relativeToGraphics(ctrl, controller->scenePath()))));
+		failCall(ctrl, call, QString("'%1' was replaced by another scene before it opened (%2)").arg(QDir::toNativeSeparators(state.Path), controller->scenePath().isEmpty() ? QString("none is open") : relativeToGraphics(ctrl, controller->scenePath())));
 		return;
 	}
 	if (controller->sceneState() == CSessionController::SceneFailed)
@@ -236,18 +238,16 @@ void pollOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 		CJsonValue details = CJsonValue::object();
 		details.set("path", toJson(relativeToGraphics(ctrl, state.Path)));
 		if (NLMTLDOC::CDocument *doc = ctrl.documents()->document(state.Path))
-			details.set("messages", messagesJson(doc->messages()));
-		call.fail(toUtf8(QString("'%1' failed to open: %2").arg(relativeToGraphics(ctrl, state.Path), controller->sceneDetail())), details);
+			details.set("messages", messagesJson(ctrl, doc->messages()));
+		failCall(ctrl, call, QString("'%1' failed to open: %2").arg(relativeToGraphics(ctrl, state.Path), controller->sceneDetail()), details);
 		return;
 	}
 	if (state.Timer.elapsed() >= state.TimeoutMs)
 	{
 		const QString stage = controller->sceneDetail();
-		call.fail(toUtf8(QString("'%1' did not finish loading within %2 ms%3; the load goes on: wait for its document_opened or document_failed event (ctrl.events with "
-		                         "kinds and wait_ms), or call doc.open again with a longer timeout_ms")
-		        .arg(relativeToGraphics(ctrl, state.Path))
-		        .arg(state.TimeoutMs)
-		        .arg(stage.isEmpty() ? QString() : " (" + stage + ")")));
+		failCall(ctrl, call, QString("'%1' did not finish loading within %2 ms%3; the load goes on: wait for its document_opened or document_failed event (ctrl.events with "
+		                             "kinds and wait_ms), or call doc.open again with a longer timeout_ms")
+		                         .arg(relativeToGraphics(ctrl, state.Path), QString::number(state.TimeoutMs), stage.isEmpty() ? QString() : " (" + stage + ")"));
 	}
 }
 
@@ -266,12 +266,12 @@ void methodClose(CEditorCtrl &ctrl, CCtrlCall &call)
 		QString error;
 		if (!filePath(ctrl, given, path, error))
 		{
-			call.fail(toUtf8(error));
+			failCall(ctrl, call, error);
 			return;
 		}
 		if (!CProject::samePath(controller->scenePath(), path))
 		{
-			call.fail(toUtf8(QString("'%1' is not the open scene (%2 is)").arg(given, relativeToGraphics(ctrl, controller->scenePath()))));
+			failCall(ctrl, call, QString("'%1' is not the open scene (%2 is)").arg(given, relativeToGraphics(ctrl, controller->scenePath())));
 			return;
 		}
 	}
@@ -282,14 +282,14 @@ void methodClose(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString error;
 	if (!controller->closeScene(unsaved, &error))
 	{
-		call.fail(toUtf8(error), CJsonValue::object().set("unsaved", toJson(controller->dirtyFiles())));
+		failCall(ctrl, call, error, CJsonValue::object().set("unsaved", toJson(controller->dirtyFiles())));
 		return;
 	}
 	call.reply(CJsonValue::object().set("closed", toJson(relativeToGraphics(ctrl, path))));
 }
 
 /// Where the NeL data is kept, as the selector of the Material panel shows it
-CJsonValue storageJson(IEditorDocument *document)
+CJsonValue storageJson(CEditorCtrl &ctrl, IEditorDocument *document)
 {
 	const IEditorDocument::SStorageState storage = document->storageState();
 	CJsonValue s = CJsonValue::object().set("shown", storage.Shown);
@@ -298,20 +298,17 @@ CJsonValue storageJson(IEditorDocument *document)
 		s.set("place", storage.InFile ? "file" : "sidecar");
 		s.set("can_switch", storage.Enabled);
 		if (!storage.Enabled && !storage.Reason.isEmpty())
-			s.set("reason", toJson(storage.Reason));
+			s.set("reason", windowJson(ctrl, storage.Reason));
 		if (!storage.Note.isEmpty())
-			s.set("note", toJson(storage.Note));
+			s.set("note", windowJson(ctrl, storage.Note));
 	}
 	return s;
 }
 
 /// What the last save said besides its result (IEditorDocument::saveNotes), one line each
-CJsonValue saveNotesJson(IEditorDocument *document)
+CJsonValue saveNotesJson(CEditorCtrl &ctrl, IEditorDocument *document)
 {
-	CJsonValue notes = CJsonValue::array();
-	for (const QString &line : document->saveNotes())
-		notes.push(toJson(line));
-	return notes;
+	return windowJson(ctrl, document->saveNotes());
 }
 
 CJsonValue savedJson(CEditorCtrl &ctrl, IEditorDocument *document, bool wasDirty)
@@ -320,7 +317,7 @@ CJsonValue savedJson(CEditorCtrl &ctrl, IEditorDocument *document, bool wasDirty
 	r.set("path", toJson(relativeToGraphics(ctrl, document->path())));
 	r.set("written", wasDirty);
 	r.set("dirty", document->isDirty());
-	r.set("notes", saveNotesJson(document));
+	r.set("notes", saveNotesJson(ctrl, document));
 	if (NLMTLDOC::CDocument *doc = docOf(ctrl, document))
 	{
 		// the files the save wrote (or removed: a sidecar left with nothing), as the backend names them: the
@@ -349,7 +346,7 @@ void methodSave(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString reason;
 	if (!document->canSave(reason))
 	{
-		call.fail(toUtf8(QString("'%1' cannot be saved: %2").arg(relativeToGraphics(ctrl, document->path()), reason)));
+		failCall(ctrl, call, QString("'%1' cannot be saved: %2").arg(relativeToGraphics(ctrl, document->path()), reason));
 		return;
 	}
 	const bool wasDirty = document->isDirty();
@@ -358,10 +355,10 @@ void methodSave(CEditorCtrl &ctrl, CCtrlCall &call)
 	const bool ok = ctrl.controller()->saveActive(error);
 	if (!ok)
 	{
-		CJsonValue details = CJsonValue::object().set("changed_on_disk", document->isChangedOnDisk()).set("notes", saveNotesJson(document));
+		CJsonValue details = CJsonValue::object().set("changed_on_disk", document->isChangedOnDisk()).set("notes", saveNotesJson(ctrl, document));
 		if (document->isChangedOnDisk())
 			error += " The file changed on disk since it was loaded: doc.resolve_disk_change reloads it or writes over it.";
-		call.fail(toUtf8(error), details);
+		failCall(ctrl, call, error, details);
 		return;
 	}
 	call.reply(savedJson(ctrl, document, wasDirty));
@@ -400,7 +397,7 @@ void methodRevert(CEditorCtrl &ctrl, CCtrlCall &call, bool needChange)
 	{
 		if (state.WasDirty && !discard)
 			error += ": discard: true drops them";
-		call.fail(toUtf8(error), CJsonValue::object().set("unsaved", state.WasDirty));
+		failCall(ctrl, call, error, CJsonValue::object().set("unsaved", state.WasDirty));
 		return;
 	}
 	// the call waits for the load (pollRevert)
@@ -417,8 +414,8 @@ void pollRevert(CEditorCtrl &ctrl, CCtrlCall &call)
 		CJsonValue details = CJsonValue::object();
 		details.set("path", toJson(relativeToGraphics(ctrl, state.Path)));
 		if (NLMTLDOC::CDocument *doc = ctrl.documents()->document(state.Path))
-			details.set("messages", messagesJson(doc->messages()));
-		call.fail(toUtf8(QString("'%1' was not loaded again: %2").arg(relativeToGraphics(ctrl, state.Path), ctrl.failureReason(state.Path))), details);
+			details.set("messages", messagesJson(ctrl, doc->messages()));
+		failCall(ctrl, call, QString("'%1' was not loaded again: %2").arg(relativeToGraphics(ctrl, state.Path), ctrl.failureReason(state.Path)), details);
 		return;
 	}
 	IEditorDocument *document = ctrl.session()->document(state.Path);
@@ -434,21 +431,20 @@ void pollRevert(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	}
 	if (state.Timer.elapsed() >= state.TimeoutMs)
-		call.fail(toUtf8(QString("'%1' did not finish loading again within %2 ms; the load goes on: wait for its document_reloaded or document_failed event, "
-		                         "or call app.state to see the state of the scene")
-		        .arg(relativeToGraphics(ctrl, state.Path))
-		        .arg(state.TimeoutMs)));
+		failCall(ctrl, call, QString("'%1' did not finish loading again within %2 ms; the load goes on: wait for its document_reloaded or document_failed event, "
+		                             "or call app.state to see the state of the scene")
+		                         .arg(relativeToGraphics(ctrl, state.Path), QString::number(state.TimeoutMs)));
 }
 
 /// What an overwrite does to the version on disk now, for a model whose file changed on disk (CDocument::overwriteConsequence)
-void setOverwriteConsequence(CJsonValue &r, IEditorDocument *document)
+void setOverwriteConsequence(CEditorCtrl &ctrl, CJsonValue &r, IEditorDocument *document)
 {
 	if (!document->isChangedOnDisk() || document->isWritableAgain())
 		return;
 	const QString consequence = document->overwriteConsequence();
 	if (consequence.isEmpty())
 		return;
-	r.set("overwrite_consequence", toJson(consequence));
+	r.set("overwrite_consequence", windowJson(ctrl, consequence));
 	r.set("overwrite_without_copy", document->overwriteWithoutCopy());
 }
 
@@ -472,11 +468,11 @@ void methodResolveDisk(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString error;
 	// what it does to the version on disk now, said before it is done
 	CJsonValue consequence = CJsonValue::object();
-	setOverwriteConsequence(consequence, document);
+	setOverwriteConsequence(ctrl, consequence, document);
 	// the scene, as Overwrite of the bar of the Material panel
 	if (!ctrl.controller()->overwriteActive(error))
 	{
-		call.fail(toUtf8(error), consequence);
+		failCall(ctrl, call, error, consequence);
 		return;
 	}
 	CJsonValue r = savedJson(ctrl, document, true);
@@ -498,7 +494,7 @@ void methodCheckDisk(CEditorCtrl &ctrl, CCtrlCall &call)
 	                   .set("path", toJson(relativeToGraphics(ctrl, document->path())))
 	                   .set("changed_on_disk", document->isChangedOnDisk())
 	                   .set("writable_again", document->isWritableAgain());
-	setOverwriteConsequence(r, document);
+	setOverwriteConsequence(ctrl, r, document);
 	call.reply(r);
 }
 
@@ -519,10 +515,10 @@ void methodUndoRedo(CEditorCtrl &ctrl, CCtrlCall &call, bool undo)
 	}
 	if (done == 0)
 	{
-		call.fail(undo ? "there is nothing to undo" : "there is nothing to redo", stackJson(document, 20));
+		call.fail(undo ? "there is nothing to undo" : "there is nothing to redo", stackJson(ctrl, document, 20));
 		return;
 	}
-	CJsonValue r = stackJson(document, 20);
+	CJsonValue r = stackJson(ctrl, document, 20);
 	r.set("steps", (sint32)done);
 	r.set("dirty", document->isDirty());
 	call.reply(r);
@@ -539,7 +535,7 @@ void methodCapabilities(CEditorCtrl &ctrl, CCtrlCall &call)
 	const bool canSave = document->canSave(reason);
 	r.set("can_save", canSave);
 	if (!canSave)
-		r.set("save_unavailable", toJson(reason));
+		r.set("save_unavailable", windowJson(ctrl, reason));
 	r.set("dirty", document->isDirty());
 	r.set("changed_on_disk", document->isChangedOnDisk());
 	if (NLMTLDOC::CDocument *doc = docOf(ctrl, document))
@@ -550,7 +546,7 @@ void methodCapabilities(CEditorCtrl &ctrl, CCtrlCall &call)
 			r.set("sidecar", toJson(relativeToGraphics(ctrl, doc->sidecarPath())));
 		r.set("read_only", doc->readOnly());
 		if (doc->readOnly())
-			r.set("read_only_reason", toJson(doc->readOnlyReason()));
+			r.set("read_only_reason", windowJson(ctrl, doc->readOnlyReason()));
 		struct SCapability
 		{
 			const char *Name;
@@ -565,13 +561,13 @@ void methodCapabilities(CEditorCtrl &ctrl, CCtrlCall &call)
 		{
 			CJsonValue e = CJsonValue::object().set("available", capability.Can);
 			if (!capability.Can && !capability.Reason->isEmpty())
-				e.set("reason", toJson(*capability.Reason));
+				e.set("reason", windowJson(ctrl, *capability.Reason));
 			list.set(capability.Name, e);
 		}
 		r.set("capabilities", list);
-		r.set("messages", messagesJson(doc->messages()));
+		r.set("messages", messagesJson(ctrl, doc->messages()));
 	}
-	r.set("storage", storageJson(document));
+	r.set("storage", storageJson(ctrl, document));
 	call.reply(r);
 }
 
@@ -586,12 +582,12 @@ void methodStorage(CEditorCtrl &ctrl, CCtrlCall &call)
 	const bool chosen = ctrl.controller()->chooseStorage(inFile, CSessionController::StorageChosenByEndpoint, error);
 	if (!chosen)
 	{
-		call.fail(toUtf8(error.isEmpty() ? QString("the place of the NeL data was not changed") : error), CJsonValue::object().set("storage", storageJson(document)));
+		failCall(ctrl, call, error.isEmpty() ? QString("the place of the NeL data was not changed") : error, CJsonValue::object().set("storage", storageJson(ctrl, document)));
 		return;
 	}
 	CJsonValue r = CJsonValue::object();
 	r.set("path", toJson(relativeToGraphics(ctrl, document->path())));
-	r.set("storage", storageJson(document));
+	r.set("storage", storageJson(ctrl, document));
 	r.set("dirty", document->isDirty());
 	call.reply(r);
 }
@@ -608,23 +604,23 @@ CJsonValue sceneJson(CEditorCtrl &ctrl)
 	d.set("path", toJson(relativeToGraphics(ctrl, controller->scenePath())));
 	d.set("state", states[controller->sceneState()]);
 	if (controller->sceneState() == CSessionController::SceneLoading)
-		d.set("stage", toJson(controller->sceneDetail()));
+		d.set("stage", windowJson(ctrl, controller->sceneDetail()));
 	if (controller->sceneState() == CSessionController::SceneFailed)
-		d.set("error", toJson(controller->sceneDetail()));
+		d.set("error", windowJson(ctrl, controller->sceneDetail()));
 	if (NLMTLDOC::CDocument *doc = ctrl.documents()->document(controller->scenePath()))
 	{
 		d.set("kind", doc->kind() == NLMTLDOC::DocumentMax ? "max" : "assimp");
 		d.set("load_state", loadStateName(doc->loadState()));
 		d.set("dirty", doc->isDirty());
 		if (doc->readOnly())
-			d.set("read_only_reason", toJson(doc->readOnlyReason()));
+			d.set("read_only_reason", windowJson(ctrl, doc->readOnlyReason()));
 		if (!doc->sidecarPath().isEmpty())
 			d.set("sidecar", toJson(relativeToGraphics(ctrl, doc->sidecarPath())));
 	}
 	if (IEditorDocument *document = controller->activeDocument())
 	{
 		d.set("changed_on_disk", document->isChangedOnDisk());
-		setOverwriteConsequence(d, document);
+		setOverwriteConsequence(ctrl, d, document);
 		d.set("materials", (uint32)document->materials()->topLevel().size());
 		d.set("all_materials", (uint32)document->materials()->allMaterials().size());
 		if (IEditorScene *scene = document->scene())
@@ -653,7 +649,8 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    "written and read back, the files the backend wrote or removed in the answer (files) with the place of the NeL data (storage) where a choice applies. "
 	    "The answer (or the details of a refusal) has the notes of the save, as the Material panel lists them: what it kept as it was and why, what it could not keep in "
 	    "step, where the NeL data moved. Refused with the reason when the model cannot be saved, when its file changed on disk since the load (then "
-	    "doc.resolve_disk_change), and for a .max file while another model loads in the background (save again when it has opened). Privileged: it writes the model "
+	    "doc.resolve_disk_change), for a .max file while another model loads in the background (save again when it has opened), and for a model while its export "
+	    "reads it where it is (save again when it has ended). Privileged: it writes the model "
 	    "files.",
 	    documentArgs(), MethodPrivileged, [c](CCtrlCall &call) { methodSave(*c, call); });
 	addMethod(ctrl, "doc.revert", "Loads a model again from disk as Revert does, dropping its edits and its undo history: in the background as an open (the probe child, then a thread of "
@@ -685,7 +682,7 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    [c](CCtrlCall &call) {
 		    IEditorDocument *document = callDocument(*c, call);
 		    if (document)
-			    call.reply(stackJson(document, (uint)argInt(call, "max_entries", 200)));
+			    call.reply(stackJson(*c, document, (uint)argInt(call, "max_entries", 200)));
 	    });
 	addMethod(ctrl, "doc.capabilities",
 	    "What a model can do, each with the reason when it cannot: saving, renaming materials, editing sub-materials, adding materials, converting Standard materials, "

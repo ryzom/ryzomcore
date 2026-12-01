@@ -43,11 +43,13 @@
 #include <QToolTip>
 
 #include "ui/material_rollouts.h"
+#include "doc/path_text.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
 #include "widgets/elided_label.h"
 #include "widgets/map_button.h"
 #include "widgets/rollout.h"
+#include "widgets/severity_colours.h"
 #include "widgets/spinner.h"
 
 #include <nel/misc/common.h>
@@ -1267,12 +1269,14 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 	{
 		button->setNone();
 		button->setError(QString());
+		button->setNote(QString());
 		button->setKind(CMapButton::KindOther, false);
 		button->setExpandable(false);
 		return;
 	}
 	const NLMTL::CMaterialParams &params = m_Target->params();
 	const NLMTL::CTextureSlot &texture = params.Slots[slot];
+	QString note;
 	QString error;
 	QString kindReason;
 	const bool kindChangeable = m_Target->canChangeTexture(slot, STextureChange::SetKind, kindReason);
@@ -1282,9 +1286,11 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 		const QString path = resolvedFile(texture.File, &error);
 		const QString authored = fromStd(texture.File);
 		const QString fileName = QFileInfo(QString(authored).replace('\\', '/')).fileName();
-		button->setMap(fromStd(texture.Name), fileName, path.isEmpty() ? QString() : QDir::toNativeSeparators(path));
+		button->setMap(fromStd(texture.Name), fileName, path.isEmpty() ? QString() : NLMTLDOC::pathInText(path));
 		button->setError(texture.File.empty() ? QString("Texture %1 has a bitmap without a file.").arg(slot + 1) : error);
 		button->setKind(CMapButton::KindBitmap, kindChangeable, kindReason);
+		if (m_TextureNote && !path.isEmpty())
+			note = m_TextureNote(path);
 		break;
 	}
 	case NLMTL::TexMapMultiBitmap: {
@@ -1301,6 +1307,12 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 				first = path;
 			if (k == 0)
 				firstFound = fileError.isEmpty();
+			if (m_TextureNote && !path.isEmpty())
+			{
+				const QString line = m_TextureNote(path);
+				if (!line.isEmpty())
+					note += (note.isEmpty() ? QString() : QString("\n")) + QString("ID %1: %2").arg(k + 1).arg(line);
+			}
 			if (fileError.isEmpty())
 				continue;
 			// what the view draws for that texture set instead: as the game, the file of ID 1 (and
@@ -1309,7 +1321,7 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 			                                              : QString("The view shows ID 1 for this set, as the game does.");
 			errors << QString("ID %1: %2 %3").arg(k + 1).arg(fileError, instead);
 		}
-		button->setMap(fromStd(texture.Name), QStringLiteral("Nel Multi Bitmap"), first.isEmpty() ? QString() : QDir::toNativeSeparators(first));
+		button->setMap(fromStd(texture.Name), QStringLiteral("Nel Multi Bitmap"), first.isEmpty() ? QString() : NLMTLDOC::pathInText(first));
 		button->setError(errors.join("\n"));
 		button->setKind(CMapButton::KindMultiBitmap, kindChangeable, kindReason);
 		break;
@@ -1321,7 +1333,7 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 		break;
 	case NLMTL::TexMapUnsupported:
 		button->setMap(fromStd(texture.Name), fromStd(texture.ClassName));
-		button->setError(QString("Texture %1 is a %2, which the exporter does not build: the slot draws nothing.").arg(slot + 1).arg(fromStd(texture.ClassName)));
+		button->setError(QString("Texture %1 is a %2, which the export does not support: the slot draws nothing in the game.").arg(QString::number(slot + 1), fromStd(texture.ClassName)));
 		button->setKind(CMapButton::KindOther, false);
 		break;
 	default:
@@ -1345,10 +1357,18 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 	QString why;
 	const bool explain = texture.Kind == NLMTL::TexMapNone && m_Target->readOnlyReason().isEmpty() && !m_Target->canChangeTexture(slot, STextureChange::SetFile, why);
 	button->setHint(explain ? why : fromStd(NLMTL::paramInfo(NLMTL::textureParam(slot)).Tooltip));
+	button->setNote(note);
 	const bool placeable = texture.Kind == NLMTL::TexMapBitmap || texture.Kind == NLMTL::TexMapMultiBitmap;
 	button->setExpandable(placeable);
 	button->setExpanded(placeable && m_PlacementOpen[slot]);
 	updatePlacementRows();
+}
+
+void CMaterialRollouts::refreshTextureNotes()
+{
+	for (uint slot = 0; slot < NLMTL::NumTextureSlots; ++slot)
+		refreshMapButton(slot);
+	refreshMultiBitmap();
 }
 
 void CMaterialRollouts::refreshMultiBitmap()
@@ -1375,9 +1395,11 @@ void CMaterialRollouts::refreshMultiBitmap()
 		const QString path = resolvedFile(texture.MultiFiles[k], &error);
 		field->setProperty("resolvedPath", path);
 		QPalette palette = field->palette();
-		palette.setColor(QPalette::Text, (!authored.isEmpty() && path.isEmpty()) ? QColor(200, 30, 30) : QApplication::palette().color(QPalette::Text));
+		palette.setColor(QPalette::Text, (!authored.isEmpty() && path.isEmpty()) ? NLMTLUI::severityColour(QApplication::palette(), NLMTLUI::TSeverity::Error) : QApplication::palette().color(QPalette::Text));
 		field->setPalette(palette);
-		field->setToolTip(authored.isEmpty() ? QString("ID %1 has no file: Get chooses one, or drop a texture file here").arg(k + 1) : (path.isEmpty() ? error : QDir::toNativeSeparators(path)));
+		const QString note = m_TextureNote && !path.isEmpty() ? m_TextureNote(path) : QString();
+		field->setToolTip(authored.isEmpty() ? QString("ID %1 has no file: Get chooses one, or drop a texture file here").arg(k + 1)
+		                                     : (path.isEmpty() ? error : NLMTLDOC::pathInText(path) + (note.isEmpty() ? QString() : "\n" + note)));
 		m_MultiGet[k]->setEnabled(editable);
 		m_MultiGet[k]->setToolTip(editable ? QString("Select the texture of ID %1").arg(k + 1) : reason);
 		m_MultiView[k]->setEnabled(!path.isEmpty());
@@ -1415,9 +1437,8 @@ void CMaterialRollouts::updateEnabled()
 			if (coord >= 0 && !texture.Tracks[coord].Keys.empty())
 			{
 				enabled = false;
-				reason = QString("%1 is animated in the file (%2 keys): the editor shows it and plays it (Play Animation), but does not edit its keys yet.")
-				             .arg(fromStd(NLMTL::texFieldInfo(binding.Key.Field).Label))
-				             .arg(texture.Tracks[coord].Keys.size());
+				reason = QString("%1 is animated in the file (%2 keys): View > Play Animation plays it; its keys cannot be edited here.")
+				             .arg(fromStd(NLMTL::texFieldInfo(binding.Key.Field).Label), QString::number(texture.Tracks[coord].Keys.size()));
 			}
 		}
 		else

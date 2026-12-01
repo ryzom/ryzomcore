@@ -42,6 +42,7 @@
 #include <QUrl>
 
 #include "widgets/qt_compat.h"
+#include "widgets/severity_colours.h"
 
 namespace NLMTLUI {
 
@@ -105,14 +106,18 @@ void CMapButton::setHint(const QString &hint)
 	updateToolTip();
 }
 
+void CMapButton::setNote(const QString &note)
+{
+	if (note == m_Note)
+		return;
+	m_Note = note;
+	updateToolTip();
+}
+
 void CMapButton::updateToolTip()
 {
-	if (!m_Error.isEmpty())
-		setToolTip(m_Error);
-	else if (!m_File.isEmpty())
-		setToolTip(m_File);
-	else
-		setToolTip(m_Hint);
+	const QString tip = !m_Error.isEmpty() ? m_Error : (!m_File.isEmpty() ? m_File : m_Hint);
+	setToolTip(m_Note.isEmpty() ? tip : (tip.isEmpty() ? m_Note : tip + "\n" + m_Note));
 }
 
 QSize CMapButton::sizeHint() const
@@ -163,9 +168,8 @@ void CMapButton::paintEvent(QPaintEvent *event)
 	}
 	if (hasError())
 	{
-		// a red that reads on both the light and the dark palette
-		const bool dark = palette().color(QPalette::Button).lightness() < 128;
-		textColor = dark ? QColor(255, 130, 130) : QColor(190, 30, 30);
+		// the editor's error red, for the light or the dark palette
+		textColor = severityColour(palette(), TSeverity::Error);
 		painter.setPen(QPen(textColor, 1));
 		painter.setBrush(Qt::NoBrush);
 		painter.drawRect(rect().adjusted(1, 1, -2, -2));

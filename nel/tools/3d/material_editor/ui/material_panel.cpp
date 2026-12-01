@@ -28,6 +28,7 @@
 #include "ui/edit_interfaces.h"
 #include "ui/material_rollouts.h"
 #include "widgets/rollout.h"
+#include "widgets/severity_colours.h"
 #include "widgets/rollout_layout.h"
 
 #include <QAction>
@@ -247,10 +248,9 @@ void CMaterialPanel::setSaveNotes(const QStringList &lines)
 
 void CMaterialPanel::updateState()
 {
-	// the reason and the warnings in amber, the errors in red, information in the text colour
-	const bool dark = palette().color(QPalette::Window).lightness() < 128;
-	const QString amber = dark ? QString("#f0c060") : QString("#905800");
-	const QString red = dark ? QString("#ff9090") : QString("#b02020");
+	// the reason and the warnings in amber, the errors in red, information in the text colour (the editor's severities)
+	const QString amber = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Warning).name();
+	const QString red = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error).name();
 	QStringList lines;
 	QStringList html;
 	QStringList tips;
@@ -450,8 +450,8 @@ void CMaterialPanel::setStorage(const IEditorDocument::SStorageState &state)
 		m_StorageSelector->setCurrentIndex(state.InFile ? 0 : 1);
 	}
 	m_StorageSelector->setEnabled(state.Shown && state.Enabled);
-	m_StorageSelector->setToolTip(state.Enabled ? QString("Where saving writes the NeL data of the model's materials: into the extras of the "
-	                                                      "glTF file itself, or into its sidecar '<model>.nel.gltf'. Switching moves the data "
+	m_StorageSelector->setToolTip(state.Enabled ? QString("Where saving writes the NeL data of the model's materials: into the "
+	                                                      "glTF file itself, or into its sidecar '<model>.nel.gltf' beside it. Switching moves the data "
 	                                                      "on the next save.")
 	                                            : state.Reason);
 	m_StorageNote->setText(state.Note);

@@ -43,12 +43,18 @@
 
 class CEditorSettings;
 class CLightingController;
+namespace NLQT {
+class CCommandLogDisplayer;
+}
 class CLightingPopup;
+class CMessagesPanel;
 class CSessionController;
 class IDocumentSession;
 class CMaterialPanel;
 class CMaterialsPanel;
 class CPanelFrame;
+class CPanoplySelector;
+class CSceneFileCommands;
 class CScenePanel;
 class CViewportWidget;
 class QAction;
@@ -60,6 +66,7 @@ class QMimeData;
 class QPushButton;
 class QSplitter;
 class QStackedWidget;
+class QTabBar;
 class QToolButton;
 class QUndoGroup;
 class QVBoxLayout;
@@ -148,10 +155,35 @@ public:
 	void setTimelineVisible(bool visible);
 	bool isTimelineVisible() const;
 
+	/// The tabs at the bottom of the centre column: the messages of the last load of the scene, and the log of the editor.
+	/// Their bar stays under the view; the panel of the tab shown opens above the bar, in a splitter of its own under the
+	/// view, the timeline and Multi/Sub-Object, or is closed with the bar alone left (the default). Nothing opens it by
+	/// itself: a message that comes shows as a count on its tab.
+	enum TBottomTab
+	{
+		BottomMessages = 0,
+		BottomLog = 1
+	};
+	CMessagesPanel *messagesPanel() const { return m_MessagesPanel; }
+	/// The Log tab: the tools' console (NLQT::CCommandLogDisplayer), NeL's log of the editor and a line for its commands.
+	NLQT::CCommandLogDisplayer *logPanel() const { return m_LogPanel; }
+	QTabBar *bottomTabs() const { return m_BottomTabs; }
+	QStackedWidget *bottomPanel() const { return m_BottomStack; }
+	QToolButton *bottomToggle() const { return m_BottomToggle; }
+	/// The splitter of the centre (centreSplitter) above the panel of the tabs.
+	QSplitter *bottomSplitter() const { return m_CentreBottom; }
+	/// The panel of the tabs open or closed (the bar stays); the settings keep it, and its height.
+	void setBottomPanelShown(bool shown);
+	bool isBottomPanelShown() const;
+	/// Opens the panel at a tab.
+	void showBottomTab(TBottomTab tab);
+
 	/// The session of the models: the window opens and shows the scene through it (CSessionController).
 	/// The session is not owned and must outlive the window's use of it.
 	void setSession(IDocumentSession *session);
 	CSessionController *controller() const { return m_Controller; }
+	/// File > Save As glTF, Save NeL Data in Sidecar / in Model File, Export Scene, Export Scene and Lightmaps.
+	CSceneFileCommands *fileCommands() const { return m_FileCommands; }
 	/// The scene in the title bar, with the mark of unsaved edits; an empty path shows none.
 	void setDocumentTitle(const QString &path, bool modified);
 
@@ -168,10 +200,27 @@ public:
 	QAction *frameSelectionAction() const { return m_FrameSelectionAction; }
 	QAction *gridAction() const { return m_GridAction; }
 	QAction *playAction() const { return m_PlayAction; }
+	/// What moves by itself while the animation plays: View > While Playing, the menu of the Play button
+	QMenu *whilePlayingMenu() const { return m_WhilePlayingMenu; }
+	/// Its checks, one for each row of CSceneBinding::playedKindTable() in its order; the name of the row is the data of
+	/// the action
+	const QList<QAction *> &whilePlayingActions() const { return m_WhilePlayingActions; }
+	/// The check of a row by its name ("water"), or none
+	QAction *whilePlayingAction(const QString &name) const;
+	QToolButton *playButton() const { return m_PlayButton; }
 	QAction *highlightAction() const { return m_HighlightAction; }
+	/// View > Selection Outline, and the entries of View > Surfaces and View > Textures (the actions are the options: their
+	/// checked state, the keys F3 and F4, the tool buttons, the endpoint and the settings all go through them).
+	QAction *outlineAction() const { return m_OutlineAction; }
+	QAction *surfaceAction(TSurfaceMode mode) const { return m_SurfaceActions[mode]; }
+	QAction *texturesAction(TTextureMode mode) const { return m_TexturesActions[mode]; }
+	QToolButton *surfaceButton() const { return m_SurfaceButton; }
+	QToolButton *texturesButton() const { return m_TexturesButton; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
-	/// The background and the grid of the view, as the View menu sets them; a change is applied to the view
-	/// and the settings as that menu does.
+	/// The Panoply drop-down beside it (the panoply colors of the view).
+	CPanoplySelector *panoplySelector() const { return m_Panoply; }
+	/// The background, the grid, the display switches and the outline of the view, as the View menu sets them; a change is
+	/// applied to the view and the settings as that menu does.
 	const SViewportOptions &viewportOptions() const { return m_ViewportOptions; }
 	void setViewportOptions(const SViewportOptions &options) { applyViewportOptions(options); }
 	/// The lights of the view: the Lighting panel under the toolbar's lighting button, and View >
@@ -188,13 +237,25 @@ public:
 	/// The line of the lightmap preview in the status bar (its state and progress); empty hides it.
 	void setLightmapStatus(const QString &text);
 	QLabel *lightmapStatusLabel() const { return m_LightmapStatus; }
+	/// The status bar's line of a load that left warnings or notes: the scene and the counts; a click opens the Messages tab.
+	/// Hidden when the last load left none (its errors are the error line's).
+	QToolButton *loadMessagesButton() const { return m_LoadMessages; }
 	/// View > Lighting > Lightmaps, the switch of the Lighting panel for the keyboard.
 	QAction *lightmapsAction() const { return m_LightmapsAction; }
-	/// Stays until cleared or replaced; also written to the log, whole. shown, when given, is the text the status line
-	/// shows (its paths as the window shows them, shownPath); the tooltip has the whole text.
+	/// Stays until dismissed; also written to the log, whole. shown, when given, is the text the status line shows (its paths
+	/// as the window shows them, shownPath); the tooltip has the whole text. An error shown over one not dismissed yet does
+	/// not replace it: the messages not dismissed are kept, the newest shown, "+n" beside it with the others in its tooltip
+	/// (the same text again moves to the top; the oldest go past MaxPendingErrors, the log has them).
 	void showError(const QString &text, const QString &shown = QString());
+	/// The Dismiss button: the message shown goes, the one it was shown over comes back.
+	void dismissError();
+	/// Every message goes.
 	void clearError();
+	/// The message shown; empty when none.
 	QString errorText() const;
+	/// The messages not dismissed yet, the newest (the one shown) first.
+	QStringList pendingErrors() const;
+	static constexpr int MaxPendingErrors = 32;
 
 	/// A picture of the whole window in device pixels, with the frame of the 3D view drawn into the
 	/// view's place (a grab of the widgets alone has nothing there: the driver draws its window
@@ -213,6 +274,8 @@ signals:
 	void projectChanged();
 	/// The window became the active window (files may have changed on disk meanwhile).
 	void windowActivated();
+	/// The options of the view changed (viewportOptions).
+	void viewportOptionsChanged();
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
@@ -233,6 +296,13 @@ private:
 	void createMenus();
 	void createToolBar();
 	void createStatusBar();
+	/// The tab bar, the panel and the splitter at the bottom of the centre column; returns the column.
+	QWidget *createBottomTabs();
+	/// The texts of the tabs and the status bar's line after the messages of the scene.
+	void updateBottomTabs();
+	void updateBottomToggle();
+	/// The panel of the tabs at the height it had, else at s_BottomPanelShare of the column.
+	void placeBottomPanel();
 	void restoreLayout();
 	void applyDefaultSizes();
 	void onDriverReady();
@@ -242,6 +312,8 @@ private:
 	/// What the start page says: a title, the file it is about (none: empty) and a message.
 	void setStartPage(const QString &title, const QString &file, const QString &message);
 	void applyViewportOptions(const SViewportOptions &options);
+	/// The tool buttons of the display switches show the mode chosen.
+	void updateDisplayButtons();
 	void chooseBackground();
 	void createLightingMenu();
 	/// The switches of View > Lighting after the lighting.
@@ -281,6 +353,14 @@ private:
 	bool m_DriverFailed = false;
 	CPanelFrame *m_TimelineFrame = nullptr;
 	CPanelFrame *m_MultiSubFrame = nullptr;
+	QSplitter *m_CentreBottom = nullptr;
+	QStackedWidget *m_BottomStack = nullptr;
+	QTabBar *m_BottomTabs = nullptr;
+	QToolButton *m_BottomToggle = nullptr;
+	CMessagesPanel *m_MessagesPanel = nullptr;
+	NLQT::CCommandLogDisplayer *m_LogPanel = nullptr;
+	/// The height of the panel of the tabs when it was last open; 0 for none yet.
+	int m_BottomHeight = 0;
 	CMaterialPanel *m_MaterialPanel = nullptr;
 	std::unique_ptr<NLMTLUI::CSettingsRolloutStateStore> m_RolloutStates;
 	CPanelFrame *m_MaterialFrame = nullptr;
@@ -300,7 +380,19 @@ private:
 	QAction *m_FrameSelectionAction = nullptr;
 	QAction *m_GridAction = nullptr;
 	QAction *m_PlayAction = nullptr;
+	QMenu *m_WhilePlayingMenu = nullptr;
+	QList<QAction *> m_WhilePlayingActions;
+	QToolButton *m_PlayButton = nullptr;
 	QAction *m_HighlightAction = nullptr;
+	QAction *m_OutlineAction = nullptr;
+	QAction *m_SurfaceActions[SurfaceModeCount] = { nullptr, nullptr, nullptr };
+	QAction *m_TexturesActions[TextureModeCount] = { nullptr, nullptr, nullptr };
+	QAction *m_WireframeKeyAction = nullptr;
+	QAction *m_EdgedFacesKeyAction = nullptr;
+	QToolButton *m_SurfaceButton = nullptr;
+	QToolButton *m_TexturesButton = nullptr;
+	/// The shaded mode F3 goes back to from the wireframe.
+	TSurfaceMode m_LastShaded = SurfaceShaded;
 	QAction *m_ViewUndoAction = nullptr;
 	QAction *m_ViewRedoAction = nullptr;
 	QAction *m_BackgroundAction = nullptr;
@@ -318,16 +410,28 @@ private:
 	QAction *m_AboutAction = nullptr;
 	QMenu *m_RecentMenu = nullptr;
 	QComboBox *m_TextureSet = nullptr;
+	CPanoplySelector *m_Panoply = nullptr;
 
 	// status bar
 	QLabel *m_ErrorIcon = nullptr;
 	QLabel *m_ErrorLabel = nullptr;
 	QLabel *m_LightmapStatus = nullptr;
+	QToolButton *m_LoadMessages = nullptr;
 	QAction *m_LightmapsAction = nullptr;
 	QToolButton *m_DismissError = nullptr;
-	QString m_ErrorText;
+	QLabel *m_ErrorMore = nullptr;
+	/// The messages not dismissed: what the line shows and the whole text (its tooltip), the newest last.
+	struct SPendingError
+	{
+		QString Shown;
+		QString Text;
+	};
+	QList<SPendingError> m_Errors;
+	/// The status bar's part after a change of m_Errors.
+	void showPendingErrors();
 
 	CSessionController *m_Controller = nullptr;
+	CSceneFileCommands *m_FileCommands = nullptr;
 	QString m_DocumentPath;
 	bool m_DocumentModified = false;
 };

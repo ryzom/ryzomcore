@@ -25,6 +25,7 @@
  */
 
 #include "document.h"
+#include "doc/path_text.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -35,6 +36,7 @@
 #include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 #include <nel/3d/material.h>
+#include <nel/3d/flare_shape.h>
 #include <nel/3d/texture_cube.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
@@ -74,21 +76,7 @@ QString keyName(const CParamKey &key)
 /// its control with what heads its row, "color" for a color, the rollout of a combiner stage.
 QString keyLabel(const CParamKey &key)
 {
-	if (key.isTexField())
-		return QString("%1 of texture slot %2").arg(fromUtf8(texFieldInfo(key.Field).Label)).arg(paramInfo(key.Param).Slot + 1);
-	const CParamInfo &info = paramInfo(key.Param);
-	QString label = fromUtf8(info.Label);
-	if (label.isEmpty())
-		return fromUtf8(info.Name);
-	if (!info.RowLabel.empty())
-		label = fromUtf8(info.RowLabel) + " " + label;
-	else if (!info.Group.empty() && (info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4))
-		label = fromUtf8(info.Group) + " " + label;
-	if (info.Type == ParamColor && !label.endsWith("Color", Qt::CaseInsensitive))
-		label += " color";
-	if (info.Rollout == RolloutSlot1 || info.Rollout == RolloutSlot2 || info.Rollout == RolloutSlot3 || info.Rollout == RolloutSlot4)
-		label = QString("%1 of NeL Slot %2").arg(label).arg(info.Slot + 1);
-	return label;
+	return fromUtf8(paramLabel(key));
 }
 
 /// The texture of a stage with its files given by the resolver (copies; the material's own textures
@@ -302,23 +290,21 @@ bool CDocument::canEditParam(TNodeId id, const CParamKey &key, QString *reason) 
 		else if (key.isTexField() && (uint)key.Field >= (uint)NumTexFields)
 			why = "Unknown texmap field.";
 		else if (key.isTexField() && texFieldInfo(key.Field).ReadOnly)
-			why = QString("%1 is read from the file only.").arg(keyName(key));
+			why = QString("%1 is read from the file only.").arg(keyLabel(key));
 		else if (info.Since > params.Version)
-			why = QString("%1 came with version %2 of the NeL Material script; this material is of version %3, which the file keeps.")
-			          .arg(fromUtf8(info.Name))
-			          .arg(info.Since)
-			          .arg(params.Version);
+			why = QString("%1 came with version %2 of the NeL Material script; this material is of the older version %3 and has no such parameter.")
+			          .arg(keyLabel(key), QString::number(info.Since), QString::number(params.Version));
 		else if ((info.Flags & FlagDerived) != 0)
-			why = QString("%1 follows the shader type: set the shader type.").arg(fromUtf8(info.Name));
+			why = QString("%1 follows the shader type: set the shader type.").arg(keyLabel(key));
 		else if (!params.isConstant(key.Param) && !(m_Backend && m_Backend->writesControllerValues()))
 		{
 			for (size_t i = 0; i < params.Notes.size(); ++i)
 				if (params.Notes[i].Param == key.Param)
-					why = QString("%1 is %2; it is shown read-only.").arg(fromUtf8(info.Name), fromUtf8(params.Notes[i].Text));
+					why = QString("%1 is %2; it is shown read-only.").arg(keyLabel(key), fromUtf8(params.Notes[i].Text));
 		}
 		// What a save can write is the backend's to say
 		if (why.isEmpty() && m_Backend && !m_Backend->canEditParam(*this, id, key, &why) && why.isEmpty())
-			why = QString("%1 cannot be written back into the file.").arg(keyName(key));
+			why = QString("%1 cannot be written back into the file.").arg(keyLabel(key));
 	}
 	if (why.isEmpty())
 		return true;
@@ -448,6 +434,27 @@ bool CDocument::flushRebuild(QString *error)
 	return true;
 }
 
+std::map<std::string, std::string> CDocument::zoneCasterTextureFiles(QStringList &missing) const
+{
+	std::map<std::string, std::string> files;
+	missing.clear();
+	if (!m_Session || !m_Session->initialised())
+		return files;
+	CAssetTextureResolver resolver(m_Session->assetPaths(), std::vector<std::string>());
+	for (const SDocZoneCaster &caster : m_ZoneCasters)
+	{
+		for (const std::string &name : caster.AlphaTextures)
+		{
+			const std::string file = resolver.textureFileName(name);
+			if (!file.empty())
+				files[name] = file;
+			else if (!missing.contains(QString("'%1' of '%2'").arg(fromUtf8(name), caster.Name)))
+				missing << QString("'%1' of '%2'").arg(fromUtf8(name), caster.Name);
+		}
+	}
+	return files;
+}
+
 NL3D::CAnimation *CDocument::buildDefaultAnimation(int shape) const
 {
 	if (!m_Backend || m_LoadState != LoadLoaded || shape < 0 || shape >= (int)m_Shapes.size() || !m_Shapes[shape].HasAnimation)
@@ -473,9 +480,9 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 	                                                    .arg(besideModel ? QString(" or beside the model") : QString());
 	if (r.ok())
 	{
-		const QString found = QDir::toNativeSeparators(fromUtf8(r.Relative.empty() ? r.Path : r.Relative));
+		const QString found = pathInText(fromUtf8(r.Relative.empty() ? r.Path : r.Relative));
 		if (r.Rule == NLPIPELINE::CAssetPathResult::RuleOtherExtension)
-			text = QString("'%1' is not at the path the material stores; '%2' beside it, another extension of it, is used.").arg(name, fromUtf8(NLMISC::CFile::getFilename(r.Path)));
+			text = QString("'%1' is not at the path the material stores; '%2' beside it, with another extension, is used.").arg(name, fromUtf8(NLMISC::CFile::getFilename(r.Path)));
 		else if (path)
 			text = QString("'%1' is not at the path the material stores; it is found by its name: '%2'.").arg(name, found);
 		else
@@ -494,7 +501,7 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 		remedy = "Rename them so that their names differ by more than case.";
 		break;
 	case NLPIPELINE::CAssetPathResult::FailureOutsideGraphics:
-		text = QString("'%1' is not looked for: the material stores a path outside the graphics folder (%2).").arg(name, QDir::toNativeSeparators(authored));
+		text = QString("'%1' is not looked for: the material stores a path outside the graphics folder (%2).").arg(name, pathInText(authored));
 		remedy = "Copy the file into the graphics folder and choose it again.";
 		break;
 	case NLPIPELINE::CAssetPathResult::FailureParentComponent:
@@ -508,9 +515,9 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 	case NLPIPELINE::CAssetPathResult::FailureNotFound:
 	case NLPIPELINE::CAssetPathResult::FailureUnknownPrefix:
 		if (r.PathFailure == NLPIPELINE::CAssetPathResult::FailureUnknownPrefix)
-			text = QString("'%1' is not found: the material stores a path the editor cannot place in the graphics folder (%2), and %3.").arg(name, QDir::toNativeSeparators(authored), inFolders);
+			text = QString("'%1' is not found: the material stores a path the editor cannot place in the graphics folder (%2), and %3.").arg(name, pathInText(authored), inFolders);
 		else if (path)
-			text = QString("'%1' is not found: it is not at the path the material stores (%2), and %3.").arg(name, QDir::toNativeSeparators(authored), inFolders);
+			text = QString("'%1' is not found: it is not at the path the material stores (%2), and %3.").arg(name, pathInText(authored), inFolders);
 		else
 			text = QString("'%1' is not found: the material stores its name only, and %2.").arg(name, inFolders);
 		remedy = "Choose the texture again, or add the file to a texture folder.";
@@ -520,6 +527,15 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 		remedy = fromUtf8(r.Remedy);
 		break;
 	}
+}
+
+/// plainTextureProblem for a texture a flare names: the flare stores it, and the editor does not choose it
+void plainFlareTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &authored, int textureFolders, QString &text, QString &remedy)
+{
+	plainTextureProblem(r, authored, textureFolders, false, text, remedy);
+	text.replace("the material stores", "the flare stores");
+	if (r.Failure == NLPIPELINE::CAssetPathResult::FailureNotFound || r.Failure == NLPIPELINE::CAssetPathResult::FailureUnknownPrefix)
+		remedy = "Add the file to a texture folder of graphics/nel.cfg.";
 }
 
 } // namespace
@@ -707,7 +723,7 @@ bool CDocument::buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMateria
 		if (!m_Backend || !m_Backend->fixedMaterial(id, fixed))
 		{
 			if (error)
-				*error = QString("The material '%1' has no built material.").arg(n->name());
+				*error = QString("The material '%1' cannot be drawn: no NeL material is made from it.").arg(n->name());
 			return false;
 		}
 		material = fixed;
@@ -964,7 +980,7 @@ bool CDocument::applyTexMapKind(CTextureSlot &s, uint slot, TTexMapKind kind, QS
 	if (s.Kind == TexMapUnsupported && kind != TexMapNone)
 	{
 		if (error)
-			*error = QString("Texture slot %1 holds a texmap of a class the exporter does not build: clear it first.").arg(slot + 1);
+			*error = QString("Texture slot %1 holds a texmap the export does not support: clear it first.").arg(slot + 1);
 		return false;
 	}
 	if (kind == TexMapNone)
@@ -1524,7 +1540,7 @@ bool CDocument::expandAssignment(TSceneNodeId id, sint primitive, TNodeId materi
 	else if (n->Primitives.empty() && primitive >= 0)
 		why = QString("'%1' has one material, not one per primitive.").arg(n->Name);
 	else if (primitive >= (sint)n->Primitives.size())
-		why = QString("'%1' has %2 primitives: there is no primitive %3 (they are counted from 1).").arg(n->Name).arg(n->Primitives.size()).arg(primitive + 1);
+		why = QString("'%1' has %2 primitives: there is no primitive %3 (they are counted from 1).").arg(n->Name, QString::number(n->Primitives.size()), QString::number(primitive + 1));
 	if (!why.isEmpty())
 	{
 		if (error)
@@ -1651,7 +1667,7 @@ bool CDocument::assignMaterial(const std::vector<TSceneNodeId> &nodes, TNodeId m
 		target = QString("primitive %1 of %2").arg(primitive + 1).arg(target);
 	QString text = material == NoNode ? QString("Remove the material of %1").arg(target) : QString("Assign '%1' to %2").arg(node(material)->name(), target);
 	if (!sharing.isEmpty())
-		text += QString(" (the mesh is shared: %1 take%2 it too)").arg(sharing.join(", ")).arg(sharing.size() == 1 ? "s" : "");
+		text += QString(" (the mesh is shared: %1 take%2 it too)").arg(sharing.join(", "), sharing.size() == 1 ? QString("s") : QString());
 	m_UndoStack->push(new CAssignMaterialCommand(this, before, after, text));
 	return true;
 }
@@ -1890,7 +1906,7 @@ void CDocument::setProbing()
 QString CDocument::loadStageText() const
 {
 	if (m_LoadState == LoadProbing)
-		return "Loading in a child process";
+		return "Checking the file";
 	if (m_LoadState == LoadLoading)
 		return "Reading the scene and building its shapes";
 	return QString();
@@ -1912,6 +1928,11 @@ void CDocument::setFailed(const QString &message, const std::vector<SProblem> &m
 	m_LoadedNodes.clear();
 	m_TopLevel.clear();
 	m_Shapes.clear();
+	m_Zones.clear();
+	m_ZoneBank.reset();
+	m_ZoneBankProblem.clear();
+	m_ZoneBankFile.clear();
+	m_ZoneCasters.clear();
 	m_SceneNodes.clear();
 	m_LoadedSceneNodes.clear();
 	m_SceneTopLevel.clear();
@@ -1940,6 +1961,11 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	}
 	m_TopLevel = result.TopLevel;
 	m_Shapes = result.Shapes;
+	m_Zones = result.Zones;
+	m_ZoneBank = result.ZoneBank;
+	m_ZoneBankProblem = result.ZoneBankProblem;
+	m_ZoneBankFile = result.ZoneBankFile;
+	m_ZoneCasters = result.ZoneCasters;
 	m_SceneNodes.clear();
 	for (size_t i = 0; i < result.SceneNodes.size(); ++i)
 		m_SceneNodes[result.SceneNodes[i].Id] = result.SceneNodes[i];
@@ -1968,7 +1994,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 			m_Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("'%1' is left from a save of '%2' that did not end, and the editor does not read it: compare it with the file, "
 			            "then remove it.")
-			        .arg(QDir::toNativeSeparators(fromUtf8(one)), QDir::toNativeSeparators(file))));
+			        .arg(pathInText(fromUtf8(one)), pathInText(file))));
 	}
 	// The stamps of the files as they were before the backend read them: a change while the load runs
 	// is a change since the load (the next save sees it), not taken for what was read
@@ -1981,6 +2007,34 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_ReadStamps.clear();
 	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		refreshTextureProblems(it->second);
+	// the textures of the flares, which no material holds: a file not found is said as for a material
+	if (m_Session && m_Session->initialised())
+	{
+		CAssetTextureResolver resolver(m_Session->assetPaths(), std::vector<std::string>());
+		for (const SDocShape &shape : m_Shapes)
+		{
+			const NL3D::CFlareShape *flare = dynamic_cast<const NL3D::CFlareShape *>((NL3D::IShape *)shape.Shape);
+			for (uint k = 0; flare && k < NL3D::MaxFlareNum; ++k)
+			{
+				const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(flare->getTexture(k));
+				if (!file || file->getFileName().empty())
+					continue;
+				const NLPIPELINE::CAssetPathResult &r = resolver.resolve(file->getFileName());
+				if (r.ok())
+					continue;
+				SProblem problem;
+				problem.Severity = SeverityError;
+				problem.Source = ProblemTexture;
+				problem.File = fromUtf8(file->getFileName());
+				QString text, remedy;
+				plainFlareTextureProblem(r, problem.File, (int)m_Session->assetPaths().textureFolders().size(), text, remedy);
+				problem.Text = QString("Texture %1 of the flare '%2': %3").arg(k + 1).arg(shape.Name, text);
+				problem.Remedy = remedy;
+				problem.Detail = QString("Flare '%1', texture %2, '%3': %4").arg(shape.Name, QString::number(k + 1), problem.File, fromUtf8(r.Message));
+				m_Messages.push_back(problem);
+			}
+		}
+	}
 	m_LoadedNodes = m_Nodes;
 	m_LoadState = LoadLoaded;
 }

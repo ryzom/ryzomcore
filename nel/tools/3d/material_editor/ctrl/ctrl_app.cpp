@@ -31,6 +31,7 @@
 #include <QGuiApplication>
 #include <QSettings>
 #include <QStatusBar>
+#include <QTabBar>
 
 #include "ctrl/ctrl_method.h"
 #include "ctrl/editor_ctrl.h"
@@ -42,7 +43,9 @@
 #include "project.h"
 #include "theme.h"
 #include "ui/main_window.h"
+#include "ui/messages_panel.h"
 #include "ui/session_controller.h"
+#include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 
 #include <nel/misc/ctrl_endpoint.h>
@@ -85,18 +88,18 @@ CJsonValue viewJson(CEditorCtrl &ctrl)
 	view.set("driver", viewportDriverName(viewport->driverChoice()));
 	view.set("hidden_window", viewport->drawsIntoHiddenWindow());
 	if (!viewport->problem().isEmpty())
-		view.set("problem", toJson(viewport->problem()));
+		view.set("problem", windowJson(ctrl, viewport->problem()));
 	view.set("width", (uint32)viewport->core().width());
 	view.set("height", (uint32)viewport->core().height());
 	view.set("frame", (uint64)ctrl.frame());
 	return view;
 }
 
-/// A path of the settings as the caller may see it: as it is for a trusted one; for another one of the graphics folder
-/// of the project in use only, relative to it (null otherwise)
+/// A path of the settings as the endpoint gives it: as it is while its content is trusted; otherwise one of the graphics
+/// folder of the project in use only, relative to it (null otherwise)
 CJsonValue settingsPath(CEditorCtrl &ctrl, const QString &path)
 {
-	if (ctrl.isTrusted())
+	if (ctrl.isContentTrusted())
 		return toJson(path);
 	const CProject &project = ctrl.window()->project();
 	if (path.isEmpty() || !project.isValid() || !project.containsPath(path))
@@ -119,13 +122,14 @@ void methodInfo(CEditorCtrl &ctrl, CCtrlCall &call)
 #endif
 	r.set("qt", qVersion());
 	r.set("platform", toJson(QGuiApplication::platformName()));
-	// the files of the machine outside the project: for a trusted caller
-	if (ctrl.isTrusted())
+	// the files of the machine outside the project: while the content is trusted (a session that untrusted content steers
+	// would carry them elsewhere)
+	if (ctrl.isContentTrusted())
 		r.set("executable", toJson(QDir::toNativeSeparators(QCoreApplication::applicationFilePath())));
 	r.set("endpoint", toJson(ctrl.options().Name));
-	r.set("trusted", ctrl.isTrusted());
+	r.set("trusted", ctrl.isContentTrusted());
 	r.set("offscreen", ctrl.options().Offscreen);
-	if (ctrl.isTrusted() && !ctrl.options().LogPath.isEmpty())
+	if (ctrl.isContentTrusted() && !ctrl.options().LogPath.isEmpty())
 		r.set("log", toJson(QDir::toNativeSeparators(ctrl.options().LogPath)));
 	r.set("view", viewJson(ctrl));
 	call.reply(r);
@@ -148,7 +152,7 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 	// the project follows the file opened, unless the command line states it
 	r.set("project_follows_opened_file", !ctrl.app()->statedProject().isStated());
 	if (ctrl.app()->statedProject().isStated() && !ctrl.app()->statedProject().isValid())
-		r.set("project_problem", toJson(ctrl.app()->statedProject().problem()));
+		r.set("project_problem", windowJson(ctrl, ctrl.app()->statedProject().problem()));
 
 	// one scene at a time
 	r.set("scene", sceneJson(ctrl));
@@ -190,12 +194,19 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("loading", toJson(loading));
 	r.set("busy", !loading.isEmpty());
 	r.set("dirty", toJson(dirty));
-	r.set("error", toJson(window->errorText()));
-	r.set("status", toJson(window->statusBar()->currentMessage()));
-	r.set("title", toJson(window->windowTitle()));
+	// the texts of the window, as every text of it an answer gives (windowText)
+	r.set("error", windowJson(ctrl, window->errorText()));
+	// the errors it was shown over, not dismissed yet: each comes back as the one above it is dismissed
+	r.set("earlier_errors", windowJson(ctrl, window->pendingErrors().mid(1)));
+	r.set("status", windowJson(ctrl, window->statusBar()->currentMessage()));
+	r.set("title", windowJson(ctrl, window->windowTitle()));
 	QWidget *modal = CEditorCtrl::modalDialog();
-	r.set("dialog", modal ? toJson(CEditorCtrl::describe(modal)) : CJsonValue());
+	r.set("dialog", modal ? windowJson(ctrl, CEditorCtrl::describe(modal)) : CJsonValue());
 	r.set("view", viewJson(ctrl));
+	// the export or Save As glTF that runs or ran last (doc.export_state)
+	r.set("export", exportStateJson(ctrl));
+	// the counts of the Messages tab (app.messages has its lines)
+	r.set("messages", messagesTabJson(ctrl, 0));
 	r.set("quitting", ctrl.isQuitting());
 	call.reply(r);
 }
@@ -204,12 +215,17 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	CEditorSettings *settings = ctrl.settings();
 	CJsonValue r = CJsonValue::object();
-	if (ctrl.isTrusted())
+	if (ctrl.isContentTrusted())
 		r.set("store", toJson(QDir::toNativeSeparators(settings->store()->fileName())));
 	r.set("driver", viewportDriverName(settings->driver()));
 	r.set("driver_of_this_run", viewportDriverName(ctrl.window()->viewport()->driverChoice()));
 	r.set("theme", themeName(settings->theme()));
 	r.set("highlight_selection", settings->highlightSelection());
+	// what moves by itself while the animation plays (View > While Playing)
+	CJsonValue whilePlaying = CJsonValue::object();
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+		whilePlaying.set(row.Name, settings->whilePlaying(QString::fromUtf8(row.Name)));
+	r.set("while_playing", whilePlaying);
 	const SViewportOptions options = settings->viewportOptions();
 	CJsonValue view = CJsonValue::object();
 	view.set("background", colourJson(options.Background));
@@ -244,7 +260,7 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 	kept.set("lights", lights);
 	view.set("lighting", kept);
 	r.set("view", view);
-	// the files and folders: for an untrusted caller those of the project in use alone
+	// the files and folders: while the content is untrusted, those of the project in use alone
 	CJsonValue recent = CJsonValue::array();
 	for (const QString &file : settings->recentFiles())
 	{
@@ -256,6 +272,7 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("open_folder", settingsPath(ctrl, settings->openFolder()));
 	r.set("open_dialog_folder", settingsPath(ctrl, ctrl.window()->openDialogFolder()));
 	r.set("texture_dialog_folder", settingsPath(ctrl, settings->textureDialogFolder()));
+	r.set("texture_dialog_split_channels", settings->textureDialogSplitChannels());
 	call.reply(r);
 }
 
@@ -293,8 +310,7 @@ void methodQuit(CEditorCtrl &ctrl, CCtrlCall &call, bool discard)
 	const QStringList dirty = ctrl.controller() ? ctrl.controller()->dirtyFiles() : QStringList();
 	if (!dirty.isEmpty() && !discard)
 	{
-		call.fail(toUtf8(QString("%1 %2 unsaved edits: save them (doc.save), drop them (doc.revert), or quit with app.quit_discarding")
-		                  .arg(dirty.join(", "), dirty.size() == 1 ? "has" : "have")),
+		failCall(ctrl, call, QString("%1 %2 unsaved edits: save them (doc.save), drop them (doc.revert), or quit with app.quit_discarding").arg(dirty.join(", "), dirty.size() == 1 ? "has" : "have"),
 		    CJsonValue::object().set("unsaved", toJson(dirty)));
 		return;
 	}
@@ -308,33 +324,79 @@ void methodQuit(CEditorCtrl &ctrl, CCtrlCall &call, bool discard)
 
 } // namespace
 
+CJsonValue messagesTabJson(CEditorCtrl &ctrl, int max)
+{
+	CMainWindow *window = ctrl.window();
+	CMessagesPanel *panel = window->messagesPanel();
+	CJsonValue r = CJsonValue::object();
+	r.set("scene", panel->scene().isEmpty() ? CJsonValue() : windowJson(ctrl, panel->scene()));
+	r.set("errors", (sint32)panel->count(ProblemError));
+	r.set("warnings", (sint32)panel->count(ProblemWarning));
+	r.set("notes", (sint32)panel->count(ProblemInformation));
+	r.set("open", window->isBottomPanelShown() && window->bottomTabs()->currentIndex() == CMainWindow::BottomMessages);
+	if (max <= 0)
+		return r;
+	CJsonValue list = CJsonValue::array();
+	const QVector<SLoadMessage> &messages = panel->messages();
+	for (int i = 0; i < messages.size() && i < max; ++i)
+	{
+		const SLoadMessage &message = messages[i];
+		CJsonValue m = CJsonValue::object();
+		m.set("level", message.Level == ProblemError ? "error" : (message.Level == ProblemWarning ? "warning" : "note"));
+		m.set("about", windowJson(ctrl, message.subject()));
+		m.set("text", windowJson(ctrl, message.Text));
+		if (!message.Detail.isEmpty())
+			m.set("detail", windowJson(ctrl, message.Detail));
+		if (!message.Node.isEmpty())
+			m.set("node", windowJson(ctrl, message.Node));
+		if (message.Material != 0)
+			m.set("material", (uint64)message.Material);
+		list.push(m);
+	}
+	r.set("messages", list);
+	if (messages.size() > max)
+		r.set("truncated", true);
+	return r;
+}
+
 void registerAppMethods(CEditorCtrl &ctrl)
 {
 	CEditorCtrl *c = &ctrl;
 	addMethod(ctrl, "app.info",
-	    "What runs: the program, its version and build, Qt and its platform, the name of the endpoint, whether it is trusted (--ctrl-trusted), whether it runs without a "
-	    "screen (--offscreen), the executable and the log file (for a trusted caller), and the 3D view (driver, ready or why not, size in pixels).",
+	    "What runs: the program, its version and build, Qt and its platform, the name of the endpoint, whether its content is trusted (--ctrl-trusted), whether it runs without a "
+	    "screen (--offscreen), the executable and the log file (while the content is trusted), and the 3D view (driver, ready or why not, size in pixels).",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodInfo(*c, call); });
 	addMethod(ctrl, "app.state",
 	    "The state of the editor: the project in use (root, graphics folder; null before a file is opened; whether it follows the file opened or the command "
 	    "line states it), the scene (one at a time: its path, state loading with its stage, open, or failed with the reason, kind, unsaved edits, nodes and "
 	    "materials), the shown one, the material of the Material panel, the selected nodes and the current material, what loads (busy), the files with unsaved "
-	    "edits, the error of the status bar and its passing message, the title, a dialog that takes the input, the view, and whether the editor is quitting. Paths "
+	    "edits, the error of the status bar and its passing message, the counts of the Messages tab (app.messages), the title, a dialog that takes the input, the view, and whether the editor is quitting. Paths "
 	    "are relative to the graphics folder.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodState(*c, call); });
 	addMethod(ctrl, "app.settings",
-	    "The settings of the editor as it keeps them: the store (the user's, or --settings; for a trusted caller), the driver saved for the next start and the one of "
-	    "this run, the theme, the highlight of the selection, the view (background, the lighting it keeps; colors as [r, g, b] 0 to 255), the recent files of File > "
-	    "Open Recent, the last folder of File > Open and the one it starts in now, the last folder of the Select Texture dialog. For an untrusted caller the files and "
+	    "The settings of the editor as it keeps them: the store (the user's, or --settings; while the content is trusted), the driver saved for the next start and the one of "
+	    "this run, the theme, the highlight of the selection, what moves while the animation plays (while_playing: each check of View > While Playing by its "
+	    "name, water), the view (background, the lighting it keeps; colors as [r, g, b] 0 to 255), the recent files of File > "
+	    "Open Recent, the last folder of File > Open and the one it starts in now, the last folder of the Select Texture dialog and its Split RGB and Alpha "
+	    "(texture_dialog_split_channels). While the content is untrusted the files and "
 	    "folders are those of the graphics folder of the project in use alone, relative to it (null for a folder outside it).",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodSettings(*c, call); });
 	addMethod(ctrl, "app.window_size", "Resizes the window as a user drags its border, for pictures of the window at a size (ui.grab) and of the view (view.screenshot); answers with the sizes once it "
 	                                   "is laid out. The size is the window's own, so it is saved as the window's geometry when the editor closes.",
 	    CSchema().integer("width", "The width in pixels, 640 to 7680.", 640, 7680, true).integer("height", "The height in pixels, 400 to 4320.", 400, 4320, true), 0, [c](CCtrlCall &call) { methodWindowSize(*c, call); }, [c](CCtrlCall &call) { pollWindowSize(*c, call); });
+	addMethod(ctrl, "app.messages",
+	    "The Messages tab under the view, as it lists them: the scene of the last load, its errors, warnings and notes counted, whether the tab is open, and each "
+	    "line in its order (errors, warnings, notes; the model as a whole before its materials) with its level, what it is about (Scene, Node '...', Material "
+	    "'...'), its text and detail, and the node's name or the material's id it names. The list is replaced at each load (a revert too) and emptied when the "
+	    "scene closes; the event messages_changed tells it, with the counts.",
+	    CSchema().integer("max", "The most lines, 1 to 5000 (500 by default).", 1, 5000), MethodReadOnly | MethodWithDialog,
+	    [c](CCtrlCall &call) { call.reply(messagesTabJson(*c, (int)argInt(call, "max", 500))); });
 	addMethod(ctrl, "app.dismiss_error",
-	    "Clears the error of the status bar, as its Dismiss button does; the log keeps it.", CSchema(), 0, [c](CCtrlCall &call) {
-		    c->window()->clearError();
-		    call.reply(CJsonValue::object().set("error", ""));
+	    "Dismisses the error the status bar shows, as its Dismiss button does: the one it was shown over, not dismissed yet, is shown again (the answer's error); "
+	    "the log keeps them all.",
+	    CSchema(), 0, [c](CCtrlCall &call) {
+		    c->window()->dismissError();
+		    call.reply(CJsonValue::object().set("error", windowJson(*c, c->window()->errorText())).set("earlier_errors", (sint32)qMax(0, c->window()->pendingErrors().size() - 1)));
 	    });
 	addMethod(ctrl, "app.quit",
 	    "Closes the window and ends the editor, as its close button does, when no model has unsaved edits; it refuses with their list otherwise (save them, revert them, "

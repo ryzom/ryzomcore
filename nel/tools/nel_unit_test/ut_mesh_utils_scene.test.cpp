@@ -57,6 +57,7 @@
 #include <windows.h>
 #endif
 
+#include "../3d/mesh_utils/gltf_nel_scene.h"
 #include "../3d/mesh_utils/mesh_utils.h"
 #include "../3d/mesh_utils/scene_context.h"
 #include "../3d/nel_gltf/gltf_material.h"
@@ -513,9 +514,17 @@ TEST_F(CUTMeshUtilsScene, ANodeThatGivesNoShapeFailsTheExport)
 	EXPECT_TRUE(usableFileName("Box01 .shape", why));
 	EXPECT_TRUE(usableFileName("console.shape", why));
 	EXPECT_TRUE(usableFileName("com10.shape", why));
-	const char *bad[] = { "a/b.shape", "a\\b.shape", "a|b.shape", "a\x01.shape", "nul.shape", "LPT3.shape", "com0.shape", "aux .shape", "\xC3.shape", "" };
+	// dots, spaces and letters of any language are names like any other (the rule every tool uses)
+	const char *good[] = { "Tour d'\xC3\xA9t\xC3\xA9.v2.shape", "a..b.shape", "..shape", "\xE5\xA1\x94.ig", "fy_acc_planche_a_1.shape" };
+	for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); ++i)
+		EXPECT_TRUE(NLMISC::CFile::isUsableFileName(good[i])) << good[i];
+	const char *bad[] = { "a/b.shape", "a\\b.shape", "a|b.shape", "a\x01.shape", "nul.shape", "LPT3.shape", "com0.shape", "aux .shape", "\xC3.shape", "",
+		"..\\..\\esc_p1.shape", "c:esc.shape", "com\xC2\xB9.shape", "\xC0\xAF.shape", "\xED\xA0\x80.shape" };
 	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
+	{
 		EXPECT_FALSE(usableFileName(bad[i], why)) << bad[i];
+		EXPECT_FALSE(NLMISC::CFile::isUsableFileName(bad[i])) << bad[i];
+	}
 	EXPECT_EQ("a\\x01b", printableName(std::string("a\x01") + "b"));
 	EXPECT_EQ("\\xC3x", printableName("\xC3x"));
 }
@@ -1384,6 +1393,47 @@ TEST_F(CUTMeshUtilsScene, FileOfTheMaxConverterThroughTheAssimpImport)
 	EXPECT_EQ(materialBytes(unlitMaterial()), materialBytes(shapeMaterial(scene, "N0")));
 }
 
+TEST_F(CUTMeshUtilsScene, TheExactRouteRefusesNamesThatCannotNameAFile)
+{
+	// A file of the converter whose names would put files into other folders, beside names that are fine
+	const std::string blob = "\"data\":\"4e454c00\"";
+	const std::string json = "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"a.max\",\"nel_igs\":[{\"name\":\"..\\\\..\\\\escape_ig\","
+	    + blob + "},{\"name\":\"Tour d'\xC3\xA9t\xC3\xA9.v2\"," + blob + "}],\"nel_anim\":{\"name\":\"nul\"," + blob
+	    + "},\"nel_vegets\":[{\"name\":\"a/escape_veget\"," + blob + "}],\"nel_swt\":{\"name\":\"c:escape\"," + blob
+	    + "},\"nel_zones\":[{\"name\":\"zones/../../escape.zone\"," + blob + "},{\"name\":\"other/escape.zone\"," + blob
+	    + "},{\"name\":\"zones/fine.zone\"," + blob + "}]}},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+	    + "\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_shape\":true,\"nel_shape_name\":\"../../escape_shape\"}}]}";
+	m_Scratch.write("conv/a.gltf", json);
+	CMeshUtilsSettings settings;
+	settings.SourceFilePath = m_Scratch.dir() + "conv/a.gltf";
+	settings.DestinationDirectoryPath = m_Scratch.mkdir("out/x/shape");
+	testing::internal::CaptureStderr();
+	const int ret = exportNelGltfScene(settings);
+	const std::string err = testing::internal::GetCapturedStderr();
+	EXPECT_EQ(EXIT_FAILURE, ret) << err;
+	const char *expected[] = { "ERROR: node 'Box': its shape name '../../escape_shape' cannot name its shape file, as it holds '/'",
+		"ERROR: instance group '..\\..\\escape_ig': its name cannot name its file, as it holds '\\'",
+		"ERROR: animation 'nul': its name cannot name its file, as it is the name of a device on Windows",
+		"ERROR: nel_vegets 'a/escape_veget': its name cannot name its file, as it holds '/'",
+		"ERROR: nel_swt 'c:escape': its name cannot name its file, as it holds ':'",
+		"ERROR: zone 'zones/../../escape.zone': its name cannot name its file, as it holds '/'",
+		"ERROR: zone 'other/escape.zone': it is neither zones/<name>.zone nor zoneligos/<name>.ligozone" };
+	for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i)
+		EXPECT_NE(std::string::npos, err.find(expected[i])) << expected[i] << "\n"
+		                                                    << err;
+
+	// the names that are fine are written, nothing of the others anywhere
+	EXPECT_TRUE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + "Tour d'\xC3\xA9t\xC3\xA9.v2.ig"));
+	EXPECT_TRUE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + "zones/fine.zone"));
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(m_Scratch.dir(), true, false, true, files, nullptr, true);
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		EXPECT_EQ(std::string::npos, NLMISC::CFile::getFilename(files[i]).find("escape")) << files[i];
+		EXPECT_NE("nul.anim", NLMISC::CFile::getFilename(files[i])) << files[i];
+	}
+}
+
 TEST_F(CUTMeshUtilsScene, AFolderWithAGltfAndAnObjModelOfOneName)
 {
 	// tree.gltf has tree.nel.gltf, tree.obj has tree.obj.nel.gltf: each import reads its own
@@ -1606,6 +1656,109 @@ TEST_F(CUTMeshUtilsScene, TheWrapModesOfATextureAreTheSamplers)
 		ASSERT_TRUE(texture);
 		EXPECT_EQ(modes[i][0] == 33071 ? NL3D::ITexture::Clamp : NL3D::ITexture::Repeat, texture->getWrapS());
 		EXPECT_EQ(modes[i][1] == 33071 ? NL3D::ITexture::Clamp : NL3D::ITexture::Repeat, texture->getWrapT());
+	}
+}
+
+namespace {
+
+// One triangle with two sets of texture coordinates, as a glTF stores them (V down from the top of the picture)
+const float s_UvTrianglePositions[3][3] = { { 0.f, 0.f, 0.f }, { 1.f, 0.f, 0.f }, { 0.f, 1.f, 0.f } };
+const float s_UvTriangleUv0[3][2] = { { 0.f, 0.f }, { 1.f, 0.25f }, { 0.5f, 1.f } };
+const float s_UvTriangleUv1[3][2] = { { 0.25f, 0.75f }, { -0.5f, 2.f }, { 0.75f, 0.5f } };
+
+/// The triangle with TEXCOORD_0 and TEXCOORD_1, its node alone at the top of the file; assetExtras goes into "asset"
+std::string uvTriangleGltf(const std::string &assetExtras)
+{
+	// positions, normals, TEXCOORD_0, TEXCOORD_1, indices (uint16, padded)
+	const float normals[3][3] = { { 0.f, 0.f, 1.f }, { 0.f, 0.f, 1.f }, { 0.f, 0.f, 1.f } };
+	const uint16 indices[4] = { 0, 1, 2, 0 };
+	std::string bin;
+	bin.append((const char *)s_UvTrianglePositions, sizeof(s_UvTrianglePositions));
+	bin.append((const char *)normals, sizeof(normals));
+	bin.append((const char *)s_UvTriangleUv0, sizeof(s_UvTriangleUv0));
+	bin.append((const char *)s_UvTriangleUv1, sizeof(s_UvTriangleUv1));
+	bin.append((const char *)indices, sizeof(indices));
+	return "{\"asset\":{\"version\":\"2.0\"" + assetExtras + "},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"Tri\",\"mesh\":0}],"
+	    + "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2,\"TEXCOORD_1\":3},\"indices\":4,\"material\":0}]}],"
+	    + "\"materials\":[{\"name\":\"M\"}],\"buffers\":[{\"byteLength\":" + NLMISC::toString((uint)bin.size())
+	    + ",\"uri\":\"data:application/octet-stream;base64," + NLMISC::base64::encode(bin) + "\"}],"
+	    + "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},"
+	    + "{\"buffer\":0,\"byteOffset\":72,\"byteLength\":24},{\"buffer\":0,\"byteOffset\":96,\"byteLength\":24},"
+	    + "{\"buffer\":0,\"byteOffset\":120,\"byteLength\":6}],"
+	    + "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},"
+	    + "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"},"
+	    + "{\"bufferView\":3,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"},{\"bufferView\":4,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}]}";
+}
+
+/// The texture coordinates of a stage at the vertex of the built mesh at a position
+bool uvAt(const NL3D::IShape *shape, const NLMISC::CVector &position, uint8 stage, NLMISC::CUV &uv)
+{
+	const NL3D::CMesh *mesh = dynamic_cast<const NL3D::CMesh *>(shape);
+	if (!mesh)
+		return false;
+	const NL3D::CVertexBuffer &vb = mesh->getVertexBuffer();
+	if (!(vb.getVertexFormat() & (NL3D::CVertexBuffer::TexCoord0Flag << stage)))
+		return false;
+	NL3D::CVertexBufferRead vba;
+	vb.lock(vba);
+	for (uint i = 0; i < vb.getNumVertices(); ++i)
+	{
+		if ((*vba.getVertexCoordPointer(i) - position).norm() < 1e-6f)
+		{
+			uv = *vba.getTexCoordPointer(i, stage);
+			return true;
+		}
+	}
+	return false;
+}
+
+} // namespace
+
+TEST_F(CUTMeshUtilsScene, TextureCoordinatesComeInTheVOfNel)
+{
+	// NeL's V goes down from the top of the picture, as a glTF's does; assimp gives V up from the bottom (it turns a
+	// glTF's over as it reads it, and keeps an OBJ's, which goes up already): the build takes it back with 1 - v.
+	// With -v, every coordinate was one unit off: the same texel while the texture repeats, but with the texture
+	// clamped in V the top row of the picture all over the faces
+	m_Scratch.write("uv.gltf", uvTriangleGltf(""));
+	// a glTF of the .max converter, which writes NeL's coordinates as they are, through this route (the view of the
+	// material editor)
+	m_Scratch.write("uv_converter.gltf", uvTriangleGltf(",\"extras\":{\"nel_source\":\"a.max\",\"nel_igs\":[]}"));
+	const char *gltfFiles[] = { "uv.gltf", "uv_converter.gltf" };
+	for (size_t f = 0; f < sizeof(gltfFiles) / sizeof(gltfFiles[0]); ++f)
+	{
+		SCOPED_TRACE(gltfFiles[f]);
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor(gltfFiles[f]))) << scene.error();
+		ASSERT_EQ(1u, scene.shapes().size());
+		for (uint v = 0; v < 3; ++v)
+		{
+			SCOPED_TRACE(v);
+			const NLMISC::CVector position(s_UvTrianglePositions[v][0], s_UvTrianglePositions[v][1], s_UvTrianglePositions[v][2]);
+			NLMISC::CUV uv;
+			ASSERT_TRUE(uvAt(scene.shapes()[0].Shape, position, 0, uv));
+			EXPECT_EQ(s_UvTriangleUv0[v][0], uv.U);
+			EXPECT_EQ(s_UvTriangleUv0[v][1], uv.V);
+			// the second set (a lightmap's) the same way
+			ASSERT_TRUE(uvAt(scene.shapes()[0].Shape, position, 1, uv));
+			EXPECT_EQ(s_UvTriangleUv1[v][0], uv.U);
+			EXPECT_EQ(s_UvTriangleUv1[v][1], uv.V);
+		}
+	}
+
+	// an OBJ's V goes up: NeL's is 1 - v
+	m_Scratch.write("uv.obj", "o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0.25\nvt -0.5 2\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1\n");
+	const float objNel[3][2] = { { 0.f, 1.f }, { 1.f, 0.75f }, { -0.5f, -1.f } };
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("uv.obj"))) << scene.error();
+	ASSERT_EQ(1u, scene.shapes().size());
+	for (uint v = 0; v < 3; ++v)
+	{
+		SCOPED_TRACE(v);
+		NLMISC::CUV uv;
+		ASSERT_TRUE(uvAt(scene.shapes()[0].Shape, NLMISC::CVector(s_UvTrianglePositions[v][0], s_UvTrianglePositions[v][1], s_UvTrianglePositions[v][2]), 0, uv));
+		EXPECT_EQ(objNel[v][0], uv.U);
+		EXPECT_EQ(objNel[v][1], uv.V);
 	}
 }
 

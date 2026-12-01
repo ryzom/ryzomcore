@@ -46,6 +46,12 @@ CEditorApp::CEditorApp(CEditorSettings *settings, TViewportDriver driver, QObjec
 	m_Window.reset(new CMainWindow(settings, driver));
 	m_Window->setSession(m_Session.get());
 	m_Window->controller()->setProjectResolver(this);
+	// the panoply colors of the view: the panoply settings of the session's project
+	m_Window->controller()->setPanoplySource([this]() { return m_Documents->panoplySettings(); });
+	// a probe cache that cannot be written is said once, in the status bar and the log, as the thumbnail cache is:
+	// the results are kept in memory and the files are checked again at every start
+	CMainWindow *window = m_Window.get();
+	connect(m_Documents.get(), &NLMTLDOC::CSession::probeCacheProblem, window, [window](const QString &message) { window->showError(message); });
 	// settings that could not be used are said where they are seen, and logged (a program of the
 	// window system has no console for qWarning)
 	const QStringList settingProblems = settings->takeProblems();
@@ -134,7 +140,7 @@ bool CEditorApp::useProject(const CProject &project, QString *error)
 	if (!ok)
 	{
 		const QString message = QString("The models of %1 cannot be opened: %2")
-		                            .arg(QDir::toNativeSeparators(project.graphics()), sessionError.isEmpty() ? QString("the document model cannot use the project.") : sessionError);
+		                            .arg(QDir::toNativeSeparators(project.graphics()), sessionError.isEmpty() ? QString("the project cannot be used, and no reason was given.") : sessionError);
 		m_Window->showError(message);
 		if (error)
 			*error = message;

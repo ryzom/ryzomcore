@@ -26,6 +26,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <thread>
 #include <vector>
 
@@ -33,6 +34,11 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+
+#include <nel/misc/types_nl.h>
+
+#include <nel/misc/bitmap.h>
+#include <nel/misc/file.h>
 
 #include "test_images.h"
 #include "test_support.h"
@@ -136,8 +142,10 @@ TEST(CUTMtlThumbnailCache, sizeAndTimeAreStoredInThePngTextChunks)
 	EXPECT_EQ(QString::number(QFileInfo(path).size()), cached.text(QStringLiteral("NL_ASSET_SIZE")));
 	EXPECT_EQ(QString::number(QFileInfo(path).lastModified().toSecsSinceEpoch()), cached.text(QStringLiteral("NL_ASSET_MODIFICATION")));
 	EXPECT_EQ(QStringLiteral("128"), cached.text(QStringLiteral("NL_THUMBNAIL_SIZE")));
-	EXPECT_EQ(QStringLiteral("1"), cached.text(QStringLiteral("NL_THUMBNAIL_VERSION")));
+	EXPECT_EQ(QStringLiteral("3"), cached.text(QStringLiteral("NL_THUMBNAIL_VERSION")));
 	EXPECT_EQ(QStringLiteral("64x32"), cached.text(QStringLiteral("NL_SOURCE_SIZE")));
+	EXPECT_EQ(QStringLiteral("1"), cached.text(QStringLiteral("NL_SOURCE_ALPHA"))) << "the picture of writePng has an alpha channel";
+	EXPECT_EQ(QStringLiteral("1"), cached.text(QStringLiteral("NL_SOURCE_COLOR"))) << "and color channels";
 }
 
 TEST(CUTMtlThumbnailCache, aChangedSizeInvalidatesTheThumbnail)
@@ -322,8 +330,10 @@ TEST(CUTMtlThumbnailCache, compressedDdsIsDecodedBeforeItIsResampled)
 	EXPECT_TRUE(f.Cache.thumbnail(f.source(QStringLiteral("big.dds"))).FromCache);
 }
 
-TEST(CUTMtlThumbnailCache, eightBitPicturesAreConvertedToRgba)
+TEST(CUTMtlThumbnailCache, eightBitGreyPicturesAreAlphaTextures)
 {
+	// as a material gets them: NeL reads a grey picture of 8 bits as an alpha texture, whose color the OpenGL and
+	// Direct3D drivers draw black
 	SFixture f;
 	ASSERT_TRUE(writeGrayPng(f.source(QStringLiteral("grey.png")), 64, 64, 100));
 	ASSERT_TRUE(writeGrayTga(f.source(QStringLiteral("grey.tga")), 64, 64, 200));
@@ -334,13 +344,16 @@ TEST(CUTMtlThumbnailCache, eightBitPicturesAreConvertedToRgba)
 		ASSERT_FALSE(thumbnail.Broken) << qPrintable(thumbnail.Error);
 		EXPECT_EQ(QImage::Format_RGBA8888, thumbnail.Image.format());
 		EXPECT_EQ(QSize(64, 64), thumbnail.Image.size());
+		EXPECT_TRUE(thumbnail.HasAlpha);
+		EXPECT_FALSE(thumbnail.HasColor);
 		const QColor pixel = thumbnail.Image.pixelColor(10, 10);
-		EXPECT_EQ(pixel.red(), pixel.green());
-		EXPECT_EQ(pixel.red(), pixel.blue());
-		EXPECT_EQ(255, pixel.alpha()) << "a grey picture is a picture, not an alpha mask";
+		EXPECT_EQ(0, pixel.red() + pixel.green() + pixel.blue()) << "an alpha texture has no color";
 	}
-	EXPECT_NEAR(100, f.Cache.thumbnail(f.source(QStringLiteral("grey.png"))).Image.pixelColor(3, 3).red(), 2);
-	EXPECT_NEAR(200, f.Cache.thumbnail(f.source(QStringLiteral("grey.tga"))).Image.pixelColor(3, 3).red(), 2);
+	EXPECT_NEAR(100, f.Cache.thumbnail(f.source(QStringLiteral("grey.png"))).Image.pixelColor(3, 3).alpha(), 2);
+	EXPECT_NEAR(200, f.Cache.thumbnail(f.source(QStringLiteral("grey.tga"))).Image.pixelColor(3, 3).alpha(), 2);
+	const SThumbnail cached = f.Cache.thumbnail(f.source(QStringLiteral("grey.png")));
+	EXPECT_TRUE(cached.FromCache);
+	EXPECT_FALSE(cached.HasColor) << "and from the cache file the same";
 }
 
 TEST(CUTMtlThumbnailCache, everyFormatTheBitmapLoaderKnowsHasAThumbnail)
@@ -494,6 +507,342 @@ TEST(CUTMtlThumbnailCache, manyThreadsMakeAndShareThumbnails)
 		EXPECT_TRUE(f.Cache.thumbnail(file).FromCache);
 	}
 	EXPECT_TRUE(f.Errors.isEmpty()) << (f.Errors.isEmpty() ? "" : qPrintable(f.Errors[0]));
+}
+
+namespace {
+
+/// A picture whose left half is transparent with a color of its own, the right half opaque in another color
+QImage halfTransparent(int width, int height, const QColor &under, const QColor &opaque)
+{
+	QImage image(width, height, QImage::Format_RGBA8888);
+	for (int y = 0; y < height; ++y)
+	{
+		uchar *line = image.scanLine(y);
+		for (int x = 0; x < width; ++x)
+		{
+			const QColor &c = x < width / 2 ? under : opaque;
+			line[x * 4 + 0] = uchar(c.red());
+			line[x * 4 + 1] = uchar(c.green());
+			line[x * 4 + 2] = uchar(c.blue());
+			line[x * 4 + 3] = x < width / 2 ? 0 : 255;
+		}
+	}
+	return image;
+}
+
+/// The bytes red, green, blue, alpha of a pixel
+QVector<int> bytesAt(const QImage &image, int x, int y)
+{
+	const QImage rgba = image.convertToFormat(QImage::Format_RGBA8888);
+	const uchar *p = rgba.constScanLine(y) + x * 4;
+	return QVector<int>() << p[0] << p[1] << p[2] << p[3];
+}
+
+QString bytesText(const QVector<int> &bytes)
+{
+	QStringList parts;
+	for (int b : bytes)
+		parts << QString::number(b);
+	return parts.join(QLatin1Char(','));
+}
+
+} // namespace
+
+TEST(CUTMtlThumbnailCache, theColorAndTheAlphaAreResampledApart)
+{
+	// smooth scaling of RGBA multiplies the color by the alpha: the color under transparent texels is lost, and a low
+	// alpha darkens it. Apart, each keeps what is stored.
+	const QImage source = halfTransparent(256, 256, QColor(255, 0, 255), QColor(0, 128, 255));
+	const QImage small = CThumbnailCache::resample(source, 128);
+	ASSERT_EQ(QSize(128, 128), small.size());
+	EXPECT_EQ(QImage::Format_RGBA8888, small.format());
+	EXPECT_EQ((QVector<int>() << 255 << 0 << 255 << 0), bytesAt(small, 20, 64)) << qPrintable(bytesText(bytesAt(small, 20, 64)));
+	EXPECT_EQ((QVector<int>() << 0 << 128 << 255 << 255), bytesAt(small, 108, 64)) << qPrintable(bytesText(bytesAt(small, 108, 64)));
+
+	const QImage color = CThumbnailCache::colorPicture(small);
+	EXPECT_EQ(QImage::Format_RGBX8888, color.format());
+	EXPECT_EQ((QVector<int>() << 255 << 0 << 255 << 255), bytesAt(color, 20, 64)) << "the stored color, opaque";
+	EXPECT_EQ((QVector<int>() << 0 << 128 << 255 << 255), bytesAt(color, 108, 64));
+	const QImage alpha = CThumbnailCache::alphaPicture(small);
+	EXPECT_EQ(QImage::Format_Grayscale8, alpha.format());
+	EXPECT_EQ(0, qGray(alpha.pixel(20, 64)));
+	EXPECT_EQ(255, qGray(alpha.pixel(108, 64)));
+
+	// one color under an alpha that runs from 0 to 255: the color stays the same everywhere
+	QImage ramp(300, 40, QImage::Format_RGBA8888);
+	for (int y = 0; y < ramp.height(); ++y)
+		for (int x = 0; x < ramp.width(); ++x)
+			ramp.setPixelColor(x, y, QColor(200, 100, 50, x * 255 / (ramp.width() - 1)));
+	const QImage scaledRamp = CThumbnailCache::resample(ramp, 128);
+	ASSERT_EQ(QSize(128, 17), scaledRamp.size()) << "the aspect stays";
+	for (int x = 0; x < scaledRamp.width(); x += 9)
+	{
+		const QVector<int> p = bytesAt(scaledRamp, x, 8);
+		EXPECT_NEAR(200, p[0], 1) << x;
+		EXPECT_NEAR(100, p[1], 1) << x;
+		EXPECT_NEAR(50, p[2], 1) << x;
+	}
+	EXPECT_LT(bytesAt(scaledRamp, 0, 8)[3], 8);
+	EXPECT_GT(bytesAt(scaledRamp, 127, 8)[3], 247);
+
+	// a picture that is not larger is copied as it is
+	const QImage tiny = halfTransparent(16, 8, QColor(10, 20, 30), QColor(40, 50, 60));
+	const QImage copied = CThumbnailCache::resample(tiny, 128);
+	EXPECT_EQ(tiny.size(), copied.size());
+	EXPECT_EQ((QVector<int>() << 10 << 20 << 30 << 0), bytesAt(copied, 1, 1));
+	EXPECT_EQ((QVector<int>() << 40 << 50 << 60 << 255), bytesAt(copied, 12, 1));
+}
+
+TEST(CUTMtlThumbnailCache, theColorUnderTransparentTexelsIsKeptInTheCache)
+{
+	SFixture f;
+	// a 32 bit TGA larger than a thumbnail, and one smaller
+	ASSERT_TRUE(writeRgbaPicture(f.source(QStringLiteral("large.tga")), halfTransparent(512, 256, QColor(255, 0, 255), QColor(0, 128, 255)), false, 32));
+	ASSERT_TRUE(writeRgbaPicture(f.source(QStringLiteral("small.png")), halfTransparent(64, 64, QColor(250, 200, 0), QColor(0, 60, 0)), true, 32));
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		SCOPED_TRACE(pass == 0 ? "made" : "from the cache");
+		const SThumbnail large = f.Cache.thumbnail(f.source(QStringLiteral("large.tga")));
+		ASSERT_FALSE(large.Broken) << qPrintable(large.Error);
+		EXPECT_EQ(pass == 1, large.FromCache);
+		EXPECT_TRUE(large.HasAlpha);
+		ASSERT_EQ(QSize(128, 64), large.Image.size());
+		EXPECT_EQ((QVector<int>() << 255 << 0 << 255 << 255), bytesAt(CThumbnailCache::colorPicture(large.Image), 20, 32));
+		EXPECT_EQ(0, qGray(CThumbnailCache::alphaPicture(large.Image).pixel(20, 32)));
+		EXPECT_EQ((QVector<int>() << 0 << 128 << 255 << 255), bytesAt(CThumbnailCache::colorPicture(large.Image), 108, 32));
+		EXPECT_EQ(255, qGray(CThumbnailCache::alphaPicture(large.Image).pixel(108, 32)));
+
+		const SThumbnail small = f.Cache.thumbnail(f.source(QStringLiteral("small.png")));
+		ASSERT_FALSE(small.Broken) << qPrintable(small.Error);
+		EXPECT_TRUE(small.HasAlpha);
+		EXPECT_EQ((QVector<int>() << 250 << 200 << 0 << 0), bytesAt(small.Image, 5, 5)) << qPrintable(bytesText(bytesAt(small.Image, 5, 5)));
+		EXPECT_EQ((QVector<int>() << 0 << 60 << 0 << 255), bytesAt(small.Image, 60, 5));
+	}
+}
+
+TEST(CUTMtlThumbnailCache, whatHasAnAlphaChannel)
+{
+	SFixture f;
+	const QImage picture = halfTransparent(32, 32, QColor(255, 0, 0), QColor(0, 0, 255));
+	ASSERT_TRUE(writeRgbaPicture(f.source(QStringLiteral("rgba.tga")), picture, false, 32));
+	ASSERT_TRUE(writeRgbaPicture(f.source(QStringLiteral("rgb.tga")), picture, false, 24));
+	ASSERT_TRUE(writeRgbaPicture(f.source(QStringLiteral("rgba.png")), picture, true, 32));
+	ASSERT_TRUE(writeRgbaPicture(f.source(QStringLiteral("rgb.png")), picture, true, 24));
+	ASSERT_TRUE(writeGrayPng(f.source(QStringLiteral("grey.png")), 32, 32, 90));
+	ASSERT_TRUE(writeGrayTga(f.source(QStringLiteral("grey.tga")), 32, 32, 90));
+	ASSERT_TRUE(writeGrayAlphaPng(f.source(QStringLiteral("grey_alpha.png")), 32, 32, 90, 30));
+	ASSERT_TRUE(writeDxt1Dds(f.source(QStringLiteral("dxt1.dds")), 32, 32, 0xf800));
+	// a DXT1 block of three colors whose texels are all the fourth, transparent one: with the alpha depth in the
+	// header it is a DXT1 with alpha, without it the drivers draw that texel black
+	const char transparentBlock[8] = { char(0x00), char(0xf8), char(0x00), char(0xf8), char(0xff), char(0xff), char(0xff), char(0xff) };
+	ASSERT_TRUE(writeDxtDds(f.source(QStringLiteral("dxt1_alpha.dds")), 32, 32, "DXT1", QByteArray(transparentBlock, 8), 1));
+	ASSERT_TRUE(writeDxtDds(f.source(QStringLiteral("dxt1_no_alpha.dds")), 32, 32, "DXT1", QByteArray(transparentBlock, 8), 0));
+	// DXT3: an explicit alpha of 8 of 15 for every texel, a red color; DXT5: alpha 200, a green color
+	QByteArray dxt3(8, char(0x88));
+	dxt3.append(QByteArray::fromHex("00f800f800000000"));
+	ASSERT_TRUE(writeDxtDds(f.source(QStringLiteral("dxt3.dds")), 32, 32, "DXT3", dxt3));
+	QByteArray dxt5 = QByteArray::fromHex("c8c8000000000000");
+	dxt5.append(QByteArray::fromHex("e007e00700000000"));
+	ASSERT_TRUE(writeDxtDds(f.source(QStringLiteral("dxt5.dds")), 32, 32, "DXT5", dxt5));
+	// a grey JPEG, as Qt writes it (NeL reads JPEG only)
+	QImage greyJpeg(32, 32, QImage::Format_Grayscale8);
+	greyJpeg.fill(QColor(90, 90, 90));
+	const bool jpeg = greyJpeg.save(f.source(QStringLiteral("grey.jpg")), "JPG", 100);
+
+	const struct
+	{
+		const char *Name;
+		bool HasAlpha;
+		bool HasColor;
+		int Alpha; ///< the alpha of texel (2, 2)
+	} cases[] = {
+		{ "rgba.tga", true, true, 0 },
+		{ "rgb.tga", false, true, 255 },
+		{ "rgba.png", true, true, 0 },
+		{ "rgb.png", false, true, 255 },
+		// a grey picture is an alpha texture: its grey is the alpha
+		{ "grey.png", true, false, 90 },
+		{ "grey.tga", true, false, 90 },
+		{ "grey.jpg", true, false, 90 },
+		{ "grey_alpha.png", true, true, 30 },
+		{ "dxt1.dds", false, true, 255 },
+		{ "dxt1_alpha.dds", true, true, 0 },
+		{ "dxt1_no_alpha.dds", false, true, 255 },
+		{ "dxt3.dds", true, true, 136 },
+		{ "dxt5.dds", true, true, 200 },
+	};
+	for (const auto &c : cases)
+	{
+		SCOPED_TRACE(c.Name);
+		if (!jpeg && QString::fromLatin1(c.Name).endsWith(QLatin1String(".jpg")))
+			continue;
+		const SThumbnail thumbnail = f.Cache.thumbnail(f.source(QString::fromLatin1(c.Name)));
+		ASSERT_FALSE(thumbnail.Broken) << qPrintable(thumbnail.Error);
+		EXPECT_EQ(c.HasAlpha, thumbnail.HasAlpha);
+		EXPECT_EQ(c.HasColor, thumbnail.HasColor);
+		EXPECT_NEAR(c.Alpha, bytesAt(thumbnail.Image, 2, 2)[3], 2);
+		// and the same from the cache file
+		const SThumbnail again = f.Cache.thumbnail(f.source(QString::fromLatin1(c.Name)));
+		EXPECT_TRUE(again.FromCache);
+		EXPECT_EQ(c.HasAlpha, again.HasAlpha);
+		EXPECT_EQ(c.HasColor, again.HasColor);
+	}
+	EXPECT_TRUE(jpeg) << "Qt wrote no JPEG: the grey JPEG was not tried";
+	EXPECT_EQ((QVector<int>() << 0 << 0 << 0 << 90), bytesAt(f.Cache.thumbnail(f.source(QStringLiteral("grey.tga"))).Image, 2, 2)) << "black, as the drivers draw it";
+	// the stored color of the texels, opaque or not
+	EXPECT_EQ((QVector<int>() << 255 << 0 << 0 << 0), bytesAt(f.Cache.thumbnail(f.source(QStringLiteral("rgba.tga"))).Image, 2, 2));
+	EXPECT_EQ((QVector<int>() << 255 << 0 << 0 << 255), bytesAt(f.Cache.thumbnail(f.source(QStringLiteral("rgb.tga"))).Image, 2, 2)) << "24 bits: the color, opaque";
+	EXPECT_EQ((QVector<int>() << 90 << 90 << 90 << 30), bytesAt(f.Cache.thumbnail(f.source(QStringLiteral("grey_alpha.png"))).Image, 2, 2));
+	EXPECT_EQ((QVector<int>() << 0 << 0 << 0 << 255), bytesAt(f.Cache.thumbnail(f.source(QStringLiteral("dxt1_no_alpha.dds"))).Image, 2, 2)) << "the fourth color is black, and opaque";
+	const QVector<int> dxt3Texel = bytesAt(f.Cache.thumbnail(f.source(QStringLiteral("dxt3.dds"))).Image, 2, 2);
+	EXPECT_GT(dxt3Texel[0], 240) << "the color as stored, not multiplied by its alpha";
+	const QVector<int> dxt5Texel = bytesAt(f.Cache.thumbnail(f.source(QStringLiteral("dxt5.dds"))).Image, 2, 2);
+	EXPECT_GT(dxt5Texel[1], 240);
+}
+
+TEST(CUTMtlThumbnailCache, aCacheFileOfAnOlderVersionIsMadeAgain)
+{
+	SFixture f;
+	const QString path = f.source(QStringLiteral("wall.png"));
+	ASSERT_TRUE(writeRgbaPicture(path, halfTransparent(256, 256, QColor(255, 0, 255), QColor(0, 128, 255)), true, 32));
+	ASSERT_FALSE(f.Cache.thumbnail(path).Broken);
+	const QString cacheFile = f.Cache.cacheFilePath(path);
+
+	// the cache file as version 1 wrote it: the color multiplied by the alpha, nothing said of the alpha channel
+	QImage old;
+	ASSERT_TRUE(old.load(cacheFile, "PNG"));
+	QImage written = old.convertToFormat(QImage::Format_RGBA8888);
+	for (const QString &key : old.textKeys())
+		written.setText(key, old.text(key));
+	written.setText(QStringLiteral("NL_THUMBNAIL_VERSION"), QStringLiteral("1"));
+	written.setText(QStringLiteral("NL_SOURCE_ALPHA"), QString());
+	written.setText(QStringLiteral("NL_SOURCE_COLOR"), QString());
+	ASSERT_TRUE(written.save(cacheFile, "PNG"));
+	const SThumbnail again = f.Cache.thumbnail(path);
+	EXPECT_FALSE(again.FromCache) << "a file of version 1 is made again";
+	EXPECT_TRUE(again.HasAlpha);
+	QImage replaced;
+	ASSERT_TRUE(replaced.load(cacheFile, "PNG"));
+	EXPECT_EQ(QStringLiteral("3"), replaced.text(QStringLiteral("NL_THUMBNAIL_VERSION")));
+	EXPECT_TRUE(f.Cache.thumbnail(path).FromCache);
+
+	// of the version, but without the alpha or the color channels said, or with a value that is not 0 or 1: made again
+	// as well
+	for (const QString &channels : { QStringLiteral("NL_SOURCE_ALPHA"), QStringLiteral("NL_SOURCE_COLOR") })
+		for (const QString &value : { QString(), QStringLiteral("yes") })
+		{
+			QImage cached;
+			ASSERT_TRUE(cached.load(cacheFile, "PNG"));
+			QImage rewritten = cached.convertToFormat(QImage::Format_RGBA8888);
+			for (const QString &key : cached.textKeys())
+				rewritten.setText(key, key == channels ? value : cached.text(key));
+			ASSERT_TRUE(rewritten.save(cacheFile, "PNG"));
+			EXPECT_FALSE(f.Cache.thumbnail(path).FromCache) << qPrintable(channels) << " " << qPrintable(value);
+		}
+	EXPECT_TRUE(f.Errors.isEmpty());
+}
+
+TEST(CUTMtlThumbnailCache, texturesOfTheGraphicsFolderSayWhetherTheyHaveAnAlphaChannel)
+{
+	const QString graphics = qEnvironmentVariable("NEL_GRAPHICS_DIR");
+	if (graphics.isEmpty() || !QFileInfo(graphics).isDir())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics folder is not available";
+
+	// what the file stores, read from its header here (a PNG's color type, a TGA's depth and image type); a grey
+	// picture is an alpha texture without color
+	const auto stored = [](const QString &file, bool &known, bool &color) -> bool {
+		const QByteArray head = readBytes(file).left(32);
+		known = false;
+		color = true;
+		if (file.endsWith(QLatin1String(".png"), Qt::CaseInsensitive) && head.size() >= 26)
+		{
+			const int type = uchar(head[25]);
+			// a palette may have transparency in a chunk of its own: not judged from the header; a grey picture has an
+			// alpha channel either way (its grey, or a transparency chunk that makes it grey with alpha), its color is
+			// not judged
+			known = type != 3;
+			color = type != 0;
+			return type == 0 || type == 4 || type == 6;
+		}
+		if (file.endsWith(QLatin1String(".tga"), Qt::CaseInsensitive) && head.size() >= 18)
+		{
+			const int imageType = uchar(head[2]);
+			known = true;
+			color = imageType != 3 && imageType != 11;
+			return !color || ((imageType == 2 || imageType == 10) && uchar(head[16]) == 32);
+		}
+		return false;
+	};
+
+	SFixture f;
+	QStringList files;
+	// folders of the formats: RGBA and RGB PNGs, 24 and 32 bit TGAs (RLE among them), grey PNGs and TGAs
+	for (const char *folder : { "stuff/tryker/agents/_textures/monster", "stuff/matis/decors/_textures/batiments", "interfaces/r2_decals", "interfaces/v3_outgame/fullscreen", "interfaces/v3_outgame/3d", "landscape/ligo/desert" })
+	{
+		QDirIterator it(QDir(graphics).filePath(QString::fromLatin1(folder)), QStringList() << QStringLiteral("*.png") << QStringLiteral("*.tga"), QDir::Files);
+		int taken = 0;
+		while (it.hasNext() && taken < 12)
+		{
+			files << it.next();
+			++taken;
+		}
+	}
+	ASSERT_FALSE(files.isEmpty()) << "no textures under " << qPrintable(graphics);
+
+	int withAlpha = 0;
+	int without = 0;
+	for (const QString &file : files)
+	{
+		SCOPED_TRACE(qPrintable(file));
+		const SThumbnail thumbnail = f.Cache.thumbnail(file);
+		ASSERT_FALSE(thumbnail.Broken) << qPrintable(thumbnail.Error);
+		bool known = false;
+		bool color = true;
+		const bool expected = stored(file, known, color);
+		if (known)
+			EXPECT_EQ(expected, thumbnail.HasAlpha);
+		if (known && file.endsWith(QLatin1String(".tga"), Qt::CaseInsensitive))
+			EXPECT_EQ(color, thumbnail.HasColor);
+		(thumbnail.HasAlpha ? withAlpha : without) += 1;
+		if (!thumbnail.HasAlpha)
+		{
+			const QImage alpha = CThumbnailCache::alphaPicture(thumbnail.Image);
+			for (int y = 0; y < alpha.height(); y += 7)
+				for (int x = 0; x < alpha.width(); x += 7)
+					ASSERT_EQ(255, qGray(alpha.pixel(x, y))) << "a texture without an alpha channel is opaque";
+		}
+
+		// the color is the stored color: against NeL's own reading of the file, as a material gets it, where the
+		// thumbnail is not scaled
+		if (std::max(thumbnail.SourceSize.width(), thumbnail.SourceSize.height()) <= CThumbnailCache::DefaultSize)
+		{
+			NLMISC::CIFile stream;
+			ASSERT_TRUE(stream.open(file.toUtf8().constData()));
+			NLMISC::CBitmap bitmap;
+			ASSERT_TRUE(bitmap.loadUntrusted(stream, CThumbnailCache::MaxSourceSize));
+			ASSERT_TRUE(bitmap.convertToType(NLMISC::CBitmap::RGBA));
+			const QImage color = CThumbnailCache::colorPicture(thumbnail.Image);
+			const QImage alpha = CThumbnailCache::alphaPicture(thumbnail.Image);
+			ASSERT_EQ(QSize(int(bitmap.getWidth()), int(bitmap.getHeight())), color.size());
+			const uint8 *pixels = bitmap.getPixels().getPtr();
+			for (int y = 0; y < color.height(); ++y)
+				for (int x = 0; x < color.width(); ++x)
+				{
+					const uint8 *p = pixels + (y * color.width() + x) * 4;
+					const uchar *q = color.constScanLine(y) + x * 4;
+					if (thumbnail.HasColor)
+						ASSERT_TRUE(p[0] == q[0] && p[1] == q[1] && p[2] == q[2]) << x << "," << y;
+					else
+						ASSERT_TRUE(q[0] == 0 && q[1] == 0 && q[2] == 0) << x << "," << y;
+					if (thumbnail.HasAlpha)
+						ASSERT_EQ(int(p[3]), int(alpha.constScanLine(y)[x])) << x << "," << y;
+				}
+		}
+	}
+	EXPECT_GT(withAlpha, 0);
+	EXPECT_GT(without, 0);
+	RecordProperty("with_alpha", withAlpha);
+	RecordProperty("without_alpha", without);
 }
 
 TEST(CUTMtlThumbnailCache, brokenImageIsDrawnAtTheSizeAsked)

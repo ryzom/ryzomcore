@@ -47,6 +47,7 @@ class IMaterialEditTarget;
 
 namespace NLMTLDOC {
 class CDocument;
+class CNotedPaths;
 struct SProblem;
 }
 
@@ -94,8 +95,8 @@ enum TMethodFlag
 {
 	/// Changes nothing: any connection may call it, without the lease.
 	MethodReadOnly = 0x1,
-	/// Writes model files, drops unsaved edits, or reaches every control of the window: only in an
-	/// endpoint started with --ctrl-trusted.
+	/// Writes model files, drops unsaved edits, or reaches every control of the window: only while the
+	/// content of the endpoint is trusted (--ctrl-trusted), as untrusted content could steer a session to it.
 	MethodPrivileged = 0x2,
 	/// Runs while a modal dialog is open (it answers the dialog, or only reads). The others, as the
 	/// controls of the window behind such a dialog, refuse then with its title.
@@ -186,6 +187,41 @@ bool graphicsPath(CEditorCtrl &ctrl, const QString &given, QString &absolute, QS
 /// The path of a file relative to the graphics folder, or the path itself outside it.
 QString relativeToGraphics(CEditorCtrl &ctrl, const QString &path);
 
+/// A place on disk that the texts of an endpoint with untrusted content name instead of giving: its path and its name ("<the export
+/// folder>").
+struct SNamedPlace
+{
+	QString Path;
+	QString Name;
+	/// The project: a form of a path in it that is relative to it (CProject::displayPath) is given as it is.
+	bool Project = false;
+};
+/// text without the places on disk outside the graphics folder: every absolute path in it that lies in graphics stays as it is;
+/// one in a named place becomes the name of the place and the rest of the path below it (the longest place first); any other
+/// becomes "<a path outside the graphics folder>". Separators either way, the letter case as the system compares paths. The
+/// text is first split into its whole paths, by the paths and forms noted (the window wrote them through NLMTLDOC::pathInText
+/// and shownPathForm: found by their spelling where a path may start and a name ends, reaching on through the rest of a path
+/// below them) and by a guess where a path starts (a drive, a share, a device path, a root, a file: URL) and ends (its closing
+/// quote, or the end of its last part) together; each whole path is then judged once (a noted form by the path it stands
+/// for). A rich text keeps its markup: its tags are no paths, the values of their attributes and the text between them are read
+/// as above.
+QString withoutOutsidePaths(const QString &text, const QString &graphics, const std::vector<SNamedPlace> &places,
+    const NLMTLDOC::CNotedPaths *noted = nullptr);
+/// The places the endpoint names: the folder of the window's last export, the folder of the editor (its tools), the
+/// per-user folder (settings, log, caches), the temporary folder, the home folder, the project in use.
+std::vector<SNamedPlace> namedPlaces(CEditorCtrl &ctrl);
+/// A text of the window as the endpoint gives it: as it is while its content is trusted, withoutOutsidePaths otherwise (a
+/// session that untrusted content steers would carry the machine's places elsewhere; README.md, Trusted content). Every
+/// text of the window an answer or an event gives goes through it: the status line and its error, the
+/// results, notes, messages and refusals of the commands, the texts of the view's calculations, the words of a dialog and
+/// the texts and tooltips of the widgets.
+QString windowText(CEditorCtrl &ctrl, const QString &text);
+NLMISC::CJsonValue windowJson(CEditorCtrl &ctrl, const QString &text);
+NLMISC::CJsonValue windowJson(CEditorCtrl &ctrl, const QStringList &texts);
+/// Fails the call with a message, which goes through windowText (a refusal often says what a command of the window said),
+/// and what is known about it.
+void failCall(CEditorCtrl &ctrl, NLMISC::CCtrlCall &call, const QString &message, const NLMISC::CJsonValue &details = NLMISC::CJsonValue());
+
 /// The open scene: the call's "path" (relative to the graphics folder or absolute) must name it when given;
 /// null after failing the call with the reason.
 IEditorDocument *callDocument(CEditorCtrl &ctrl, NLMISC::CCtrlCall &call);
@@ -218,8 +254,9 @@ CSchema materialArgs(CSchema schema = CSchema());
 /// The scene as app.state and doc.open give it: its path, state (loading with its stage, open, failed with
 /// the reason), kind, unsaved edits, why it is read-only; null without one
 NLMISC::CJsonValue sceneJson(CEditorCtrl &ctrl);
-/// Messages of a document or a material: severity, text, remedy, the key and the file they are about
-NLMISC::CJsonValue messagesJson(const std::vector<NLMTLDOC::SProblem> &messages);
+/// Messages of a document or a material: severity, text, remedy, the key and the file they are about (texts of the
+/// window: windowText)
+NLMISC::CJsonValue messagesJson(CEditorCtrl &ctrl, const std::vector<NLMTLDOC::SProblem> &messages);
 
 // ---------------------------------------------------------------------------------------------
 // The method groups
@@ -231,6 +268,14 @@ void registerMaterialMethods(CEditorCtrl &ctrl);
 void registerSceneMethods(CEditorCtrl &ctrl);
 void registerViewMethods(CEditorCtrl &ctrl);
 void registerUiMethods(CEditorCtrl &ctrl);
+/// doc.save_as, doc.save_nel_data, doc.export_plan, doc.export, doc.export_state, doc.export_cancel (ctrl_export.cpp)
+void registerExportMethods(CEditorCtrl &ctrl);
+/// The export or Save As glTF that runs or ran last, as doc.export_state and app.state give it
+NLMISC::CJsonValue exportStateJson(CEditorCtrl &ctrl);
+/// The Messages tab under the view, as app.messages, app.state and the event messages_changed give it: the scene they are of,
+/// the counts, whether the tab is open, and at most max of its lines (none for 0) with what each is about (texts of the window:
+/// windowText)
+NLMISC::CJsonValue messagesTabJson(CEditorCtrl &ctrl, int max);
 
 } // namespace NLMTLCTRL
 

@@ -126,7 +126,7 @@ bool rebuildWaterShape(const NL3D::CWaterShape &built, const CMaterialParams &pa
 		if (!slot.Enabled || !holdsTexMap(slot))
 		{
 			error = NLMISC::toString("Texture slot %u of a water material must be enabled and hold a map (the environment in slot 1, the bump in "
-			                         "slot 5, the displacement in slot 6): the shape process builds no water shape without it.",
+			                         "slot 5, the displacement in slot 6): the export makes no water shape without it.",
 			    required[i] + 1);
 			return false;
 		}
@@ -136,8 +136,8 @@ bool rebuildWaterShape(const NL3D::CWaterShape &built, const CMaterialParams &pa
 	NLMISC::CSmartPtr<NL3D::ITexture> displace = slotTexture(params.Slots[s_Displace], resolver);
 	if (!envAbove || !bump || !displace)
 	{
-		error = "The environment, bump or displacement map of the water material is no bitmap or multi bitmap with a file: the shape process "
-		        "builds no water shape.";
+		error = "The environment, bump or displacement map of the water material is not a bitmap or multi bitmap with a file: the export "
+		        "makes no water shape.";
 		return false;
 	}
 	NLMISC::CSmartPtr<NL3D::ITexture> envUnder = holdsTexMap(params.Slots[s_EnvUnder]) ? blendedTexture(params, s_EnvUnder, s_EnvUnderBlend, resolver)

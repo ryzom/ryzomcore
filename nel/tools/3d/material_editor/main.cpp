@@ -36,6 +36,7 @@
 #include "command_line.h"
 #include "ctrl/editor_ctrl.h"
 #include "doc/probe.h"
+#include "viewport/zone_light_preview.h"
 #include "doc/session.h"
 #include "doc/user_folders.h"
 #include "editor_app.h"
@@ -104,7 +105,16 @@ int writeIcons(const QString &directory)
 /// The caches keep their bounds: what is too old, then the oldest past their size, go at each start (in the log).
 void evictCaches()
 {
+	evictZoneLightCache();
 	const QDateTime now = QDateTime::currentDateTime();
+	// the staging folders of Save As glTF that an editor that stopped left
+	const QString saveAs = NLMTLDOC::saveAsCacheFolder();
+	const NLMTLDOC::SCacheEviction staged = NLMTLDOC::evictFolders(saveAs, NLMTLDOC::CacheFolderDays, now);
+	if (staged.Removed)
+		nlinfo("Material editor: %d folders of Save As glTF older than %d day (%lld bytes) left by an editor that stopped are removed from '%s'", staged.Removed,
+		    NLMTLDOC::CacheFolderDays, (long long)staged.RemovedBytes, saveAs.toUtf8().constData());
+	for (const QString &folder : staged.Errors)
+		nlwarning("Material editor: the folder of Save As glTF '%s' cannot be removed", folder.toUtf8().constData());
 	const struct
 	{
 		const char *Name;
@@ -191,6 +201,11 @@ int main(int argc, char *argv[])
 	}
 	if (!commandLine.WriteIcon.isEmpty())
 		return writeIcons(commandLine.WriteIcon);
+	if (!commandLine.ZoneLight.isEmpty())
+	{
+		// the child process that lights the zones of the lightmap preview (viewport/zone_light_preview.h)
+		return runZoneLightChild(commandLine.ZoneLight);
+	}
 	if (!commandLine.Probe.isEmpty())
 	{
 		// the child process that loads a file for the editor (doc/probe.h); it writes no log (the first
@@ -267,7 +282,7 @@ int main(int argc, char *argv[])
 	{
 		NLMTLCTRL::SCtrlOptions options;
 		options.Name = commandLine.CtrlName;
-		options.Trusted = commandLine.CtrlTrusted;
+		options.TrustedContent = commandLine.CtrlTrustedContent;
 		options.Offscreen = commandLine.Offscreen;
 		options.LogPath = logged ? QString::fromUtf8(logPath.c_str()) : QString();
 		ctrl.reset(new NLMTLCTRL::CEditorCtrl(&editor, &settings));

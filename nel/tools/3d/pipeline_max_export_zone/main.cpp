@@ -30,6 +30,9 @@
 // RPatchMesh 0x4001 + vertex-mapper deltas 0x1130 applied against the base patch, replicating
 // EditPatchData::Apply + EPVertMapper::UpdateAndApplyDeltas).
 //
+// The zones are built in memory by zone_export.cpp (library pipeline_max_export_zone_lib, which the
+// NeL Material Editor shares to show the zones of a scene); this file writes them.
+//
 // The .zone is written as serial version 4 (the reference era; current CZone::serial writes 5,
 // which differs from 4 only in the version byte itself — verified by roundtripping reference
 // zones through the current serializer).
@@ -53,6 +56,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 
 // MSVC 9.0 (VS2008) has no C99 snprintf; _snprintf is equivalent for our fixed-size formatting.
@@ -61,7 +65,6 @@
 #endif
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
-#include <nel/misc/mem_stream.h>
 #include <nel/misc/o_xml.h>
 #include <nel/misc/path.h>
 
@@ -71,9 +74,7 @@
 #include <nel/3d/zone_symmetrisation.h>
 
 #include <nel/ligo/ligo_config.h>
-#include <nel/ligo/ligo_error.h>
 #include <nel/ligo/zone_bank.h>
-#include <nel/ligo/zone_template.h>
 
 #include "../pipeline_max/storage_ole.h"
 
@@ -120,118 +121,43 @@ using namespace PIPELINE::MAX::BUILTIN;
 using namespace PIPELINE::MAX::NELPATCH;
 using namespace MAXMATH;
 
-// Patch-state eval + RPO->CPatchInfo conversion: shared with the standalone zone painter.
-// Header-only static implementation unit included at the exact position the code occupied
-// here (zone x87 tier is TU-sensitive; see the header doc).
+// Patch-state eval + RPO->CPatchInfo conversion: shared with the standalone zone painter (the
+// debug modes, the survey and the viewing proxies below; the export itself is zone_export.cpp).
 #include "../pipeline_max_export_common/patch_eval.h"
+
+#include "zone_export.h"
 
 static bool g_verbose = false;
 
 // ---------------------------------------------------------------------------------------------
-// AppData access (same shape as the other exporters).
-
-// Shared script AppData readers (pipeline_max_export_common/appdata_util) — formerly
-// file-local copies here (the local Int variant parsed via sscanf; fromString is equivalent
-// over the decimal-string values this convention stores).
-using APPDATA::getScriptAppData;
-using APPDATA::getScriptAppDataInt;
-
-static bool hasScriptAppData(CSceneClass *sc, uint32 subId)
-{
-	std::string s;
-	return getScriptAppData(sc, subId, s);
-}
-
-// ---------------------------------------------------------------------------------------------
 // Zone writing: current CZone::serial writes version 5; the references are version 4, and the
 // two encodings differ only in the version byte (verified by reference roundtrip). Serialize
-// to memory and write the version byte as 4.
+// to memory and write the version byte as 4 (MAXZONE::serialZoneV4).
 
 static bool writeZoneV4(NL3D::CZone &zone, const std::string &path)
 {
-	NLMISC::CMemStream mem;
-	nlassert(!mem.isReading());
-	zone.serial(mem);
-	if (mem.length() < 1) return false;
-	std::vector<uint8> buf(mem.buffer(), mem.buffer() + mem.length());
-	if (buf[0] != 5)
-	{
-		fprintf(stderr, "WARNING: unexpected CZone serial version %u, version byte left untouched\n", buf[0]);
-	}
-	else
-	{
-		buf[0] = 4;
-	}
+	std::vector<uint8> buf;
+	std::string warning;
+	if (!MAXZONE::serialZoneV4(zone, buf, warning)) return false;
+	if (!warning.empty())
+		fprintf(stderr, "%s\n", warning.c_str());
 	NLMISC::COFile f;
 	if (!f.open(path)) return false;
-	f.serialBuffer(nlVectorData(buf), (uint)buf.size());
-	return true;
+	try
+	{
+		f.serialBuffer(nlVectorData(buf), (uint)buf.size());
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		fprintf(stderr, "ERROR: writing %s: %s\n", path.c_str(), e.what());
+		return false;
+	}
+	// the close writes what is buffered, and says in a warning when it cannot
+	return f.close();
 }
 
 // ---------------------------------------------------------------------------------------------
-// Ligozone: zone template mask (CMaxToLigo::buildZoneTemplate replication) or square mask, and
-// the CZoneBankElement categories protocol of NeLLigoExportZone.
-
-static bool buildZoneMask(const SEvalPatch &ep, const Matrix3M &objectTM, bool symmetry,
-                          const NLLIGO::CLigoConfig &config, std::vector<bool> &mask, uint &width, uint &height,
-                          std::string &err)
-{
-	// Vertices in world space
-	std::vector<NLMISC::CVector> vertices(ep.Pm.Verts.size());
-	for (size_t i = 0; i < ep.Pm.Verts.size(); ++i)
-	{
-		Point3M v = { ep.Pm.Verts[i].Pos[0], ep.Pm.Verts[i].Pos[1], ep.Pm.Verts[i].Pos[2] };
-		v = transformPoint(v, objectTM);
-		vertices[i].x = v.x;
-		vertices[i].y = v.y;
-		vertices[i].z = v.z;
-	}
-	// Open edges
-	std::vector<std::pair<uint, uint> > indexes;
-	for (size_t e = 0; e < ep.Pm.Edges.size(); ++e)
-	{
-		const SPmEdge &edge = ep.Pm.Edges[e];
-		if (edge.Patches.size() < 2)
-		{
-			if (symmetry)
-				indexes.push_back(std::pair<uint, uint>((uint)edge.V2, (uint)edge.V1));
-			else
-				indexes.push_back(std::pair<uint, uint>((uint)edge.V1, (uint)edge.V2));
-		}
-	}
-	NLLIGO::CZoneTemplate zoneTemplate;
-	NLLIGO::CLigoError errors;
-	if (!zoneTemplate.build(vertices, indexes, config, errors))
-	{
-		err = NLMISC::toString("zone template build failed (main error %d)", (int)errors.MainError);
-		return false;
-	}
-	zoneTemplate.getMask(mask, width, height);
-	return true;
-}
-
-// getSquareMask replication (ligo plugin script.cpp): bounding box over the built zone's patch
-// vertices, all cells filled.
-static void buildSquareMask(const std::vector<NL3D::CPatchInfo> &patchinfo, float cellSize,
-                            std::vector<bool> &mask, uint &width, uint &height)
-{
-	sint maxX = 1;
-	sint maxY = 1;
-	for (size_t i = 0; i < patchinfo.size(); ++i)
-	{
-		for (uint v = 0; v < 4; ++v)
-		{
-			sint positionX = (sint)((patchinfo[i].Patch.Vertices[v].x + cellSize / 2) / cellSize);
-			sint positionY = (sint)((patchinfo[i].Patch.Vertices[v].y + cellSize / 2) / cellSize);
-			if (positionX > maxX) maxX = positionX;
-			if (positionY > maxY) maxY = positionY;
-		}
-	}
-	width = (uint)maxX;
-	height = (uint)maxY;
-	mask.clear();
-	mask.resize(width * height, true);
-}
+// Ligozone: the CZoneBankElement categories protocol of NeLLigoExportZone.
 
 static std::string toLowerAsciiStr(const std::string &s)
 {
@@ -274,90 +200,18 @@ static bool writeLigozone(const std::vector<std::pair<std::string, std::string> 
 		fprintf(stderr, "ERROR: writing %s: %s\n", path.c_str(), e.what());
 		return false;
 	}
-	return true;
+	// the close writes what is buffered, and says in a warning when it cannot
+	return outputLigoZone.close();
 }
 
-
-// ---------------------------------------------------------------------------------------------
-// Transition scheme tables (nel_ligo_export.ms).
-
-static const bool TransitionScale[9] = { false, false, false, false, true, false, false, false, false };
-static const int TransitionRot[9]    = { 2, 1, 3, 0, 1, 3, 0, 0, 0 };
-static const float TransitionPos[9][3] = {
-	{ 0, 0, 0 }, { -1, 0, 0 }, { -1, -1, 0 }, { -1, -2, 0 }, { 0, -2, 0 },
-	{ 0, -3, 0 }, { -1, -3, 0 }, { -2, -3, 0 }, { -3, -3, 0 }
-};
-// TransitionIds[y][x], -1 = undefined; y rows of variable length (x < len)
-static const int TransitionIdsRow0[] = { 1, 2 };
-static const int TransitionIdsRow1[] = { -1, 3 };
-static const int TransitionIdsRow2[] = { 5, 4 };
-static const int TransitionIdsRow3[] = { 6, 7, 8, 9 };
-static const int *TransitionIds[4] = { TransitionIdsRow0, TransitionIdsRow1, TransitionIdsRow2, TransitionIdsRow3 };
-static const int TransitionIdsLen[4] = { 2, 2, 2, 4 };
-static const char *TransitionType[9] = { "CornerA", "CornerA", "Flat", "CornerA", "CornerB", "CornerB", "Flat", "Flat", "CornerB" };
-static const int TransitionNumBis[9] = { 5, 4, 2, 3, 7, 6, 0, 1, 8 };
-
-// buildTransitionMatrix (MAXScript float ops): zero the translation, optional mirror
-// (post-multiply scale [-1,1,1]), optional rotateZ (90*rot degrees), then translate to
-// TransitionPos*cellSize + original position.
-static Matrix3M buildTransitionMatrix(const Matrix3M &mt, int transitionZone, float cellSize)
+static void printMessages(const MAXZONE::TZoneMessages &messages)
 {
-	Matrix3M copyMt = mt;
-	float backupPos[3] = { copyMt.m[3][0], copyMt.m[3][1], copyMt.m[3][2] };
-	copyMt.m[3][0] = copyMt.m[3][1] = copyMt.m[3][2] = 0.0f;
-
-	if (TransitionScale[transitionZone])
-	{
-		// scale copyMt [-1,1,1]: post-multiply by diag(-1,1,1) -> negate column 0
-		for (int i = 0; i < 4; ++i)
-			copyMt.m[i][0] = -copyMt.m[i][0];
-	}
-
-	if (TransitionRot[transitionZone] != 0)
-	{
-		// rotateZ copyMt (90*rot): post-multiply by RotateZMatrix(degrees)
-		double rad = (double)(90 * TransitionRot[transitionZone]) * 3.14159265358979323846 / 180.0;
-		float c = (float)cos(rad);
-		float s = (float)sin(rad);
-		Matrix3M rz = Matrix3M::identity();
-		rz.m[0][0] = c; rz.m[0][1] = s;
-		rz.m[1][0] = -s; rz.m[1][1] = c;
-		copyMt = copyMt * rz;
-	}
-
-	// translate copyMt (TransitionPos*cellSize + backupPos)
-	copyMt.m[3][0] = TransitionPos[transitionZone][0] * cellSize + backupPos[0];
-	copyMt.m[3][1] = TransitionPos[transitionZone][1] * cellSize + backupPos[1];
-	copyMt.m[3][2] = TransitionPos[transitionZone][2] * cellSize + backupPos[2];
-	return copyMt;
-}
-
-// Node world bbox center over the evaluated patch's control points (MAXScript node.center
-// equivalent for the 160m cell classification).
-static bool nodeCenter(const SEvalPatch &ep, const Matrix3M &objectTM, float center[3])
-{
-	if (ep.Pm.Verts.empty()) return false;
-	float bbMin[3] = { 0, 0, 0 }, bbMax[3] = { 0, 0, 0 };
-	bool first = true;
-	for (size_t i = 0; i < ep.Pm.Verts.size(); ++i)
-	{
-		Point3M v = { ep.Pm.Verts[i].Pos[0], ep.Pm.Verts[i].Pos[1], ep.Pm.Verts[i].Pos[2] };
-		v = transformPoint(v, objectTM);
-		float p[3] = { v.x, v.y, v.z };
-		for (int a = 0; a < 3; ++a)
-		{
-			if (first || p[a] < bbMin[a]) bbMin[a] = p[a];
-			if (first || p[a] > bbMax[a]) bbMax[a] = p[a];
-		}
-		first = false;
-	}
-	for (int a = 0; a < 3; ++a)
-		center[a] = (bbMin[a] + bbMax[a]) * 0.5f;
-	return true;
+	for (size_t i = 0; i < messages.size(); ++i)
+		fprintf(stderr, "%s\n", messages[i].c_str());
 }
 
 // ---------------------------------------------------------------------------------------------
-// Ligo protocol driver.
+// Ligo protocol driver: the bricks MAXZONE::buildLigoZones makes, written.
 
 struct SLigoOutputs
 {
@@ -365,308 +219,70 @@ struct SLigoOutputs
 	std::string ZoneLigosDir; // <out>/zoneligos
 };
 
-static bool exportLigoBrick(const SEvalPatch &ep, const Matrix3M &objectTM,
-                            bool symmetry, int rotate, bool useBoundingBox, bool passable,
-                            const std::vector<std::pair<std::string, std::string> > &categories,
-                            const NLLIGO::CLigoConfig &config, SExportContext &ctx,
-                            const SLigoOutputs &out, const std::string &name, std::string &err)
+static bool writeLigoBrick(MAXZONE::SExportedZone &brick, const SLigoOutputs &out, std::string &err)
 {
-	// The zone
-	std::vector<NL3D::CPatchInfo> patchinfo;
-	if (!exportZoneToPatchInfo(ep, objectTM, 0, symmetry, rotate, config.CellSize, config.Snap, ctx, patchinfo, err))
-		return false;
-
-	// The mask
-	std::vector<bool> mask;
-	uint width, height;
-	if (useBoundingBox)
-	{
-		buildSquareMask(patchinfo, config.CellSize, mask, width, height);
-	}
-	else
-	{
-		if (!buildZoneMask(ep, objectTM, symmetry, config, mask, width, height, err))
-			return false;
-	}
-
 	// The .zone
 	NL3D::CZone zone;
-	zone.build(0, patchinfo, std::vector<NL3D::CBorderVertex>());
-	std::string zonePath = out.ZonesDir + "/" + name + ".zone";
+	zone.build(0, brick.Patches, std::vector<NL3D::CBorderVertex>());
+	std::string zonePath = out.ZonesDir + "/" + brick.Name + ".zone";
 	if (!writeZoneV4(zone, zonePath)) { err = "cannot write " + zonePath; return false; }
 
 	// The .ligozone
-	std::vector<std::pair<std::string, std::string> > cats = categories;
-	cats.push_back(std::pair<std::string, std::string>("passable", passable ? "yes" : "no"));
-	std::string ligozonePath = out.ZoneLigosDir + "/" + name + ".ligozone";
-	if (!writeLigozone(cats, mask, width, height, ligozonePath)) { err = "cannot write " + ligozonePath; return false; }
+	std::string ligozonePath = out.ZoneLigosDir + "/" + brick.Name + ".ligozone";
+	if (!writeLigozone(brick.Categories, brick.Mask, brick.MaskWidth, brick.MaskHeight, ligozonePath))
+	{
+		err = "cannot write " + ligozonePath;
+		return false;
+	}
 
 	if (g_verbose) printf("OK %s (%s)\n", zonePath.c_str(), ligozonePath.c_str());
 	return true;
 }
 
-// tokenize a filename base by '-'
-static void tokenize(const std::string &s, std::vector<std::string> &tokens)
-{
-	tokens.clear();
-	std::string::size_type pos = 0;
-	while (pos <= s.size())
-	{
-		std::string::size_type dash = s.find('-', pos);
-		if (dash == std::string::npos) { tokens.push_back(s.substr(pos)); break; }
-		tokens.push_back(s.substr(pos, dash - pos));
-		pos = dash + 1;
-	}
-}
-
 static int exportLigoFile(const std::string &inputBase, CScene &scene, const NLLIGO::CLigoConfig &config,
-                          SExportContext &ctx, const SLigoOutputs &out)
+    const std::string &bankPath, const SLigoOutputs &out)
 {
-	std::vector<std::string> tokens;
-	tokenize(inputBase, tokens);
-
-	std::vector<SZoneNode> nodes;
-	collectZoneNodes(scene, nodes);
-	SNodeTMCache tmCache;
-
-	if (tokens.size() == 3 && tokens[0] == "zonematerial")
+	std::vector<MAXZONE::SExportedZone> bricks;
+	MAXZONE::TZoneMessages messages;
+	int rc = MAXZONE::buildLigoZones(inputBase, scene, config, bankPath, bricks, messages);
+	printMessages(messages);
+	// a brick that is not written fails the file, the others are written (a transition names the brick)
+	const bool transition = MAXZONE::ligoProtocol(inputBase) == MAXZONE::LigoTransition;
+	for (size_t i = 0; i < bricks.size(); ++i)
 	{
-		// Single brick: the one non-frozen patch.
-		std::vector<SZoneNode> sel;
-		for (size_t i = 0; i < nodes.size(); ++i)
-			if (!nodes[i].Frozen) sel.push_back(nodes[i]);
-		if (sel.size() > 1)
-		{
-			fprintf(stderr, "ERROR: %s: multiple NelPatchMesh (%u), can't export\n", inputBase.c_str(), (uint)sel.size());
-			return 1;
-		}
-		if (sel.empty())
-		{
-			fprintf(stderr, "WARNING: %s: no NelPatchMesh to export\n", inputBase.c_str());
-			return 0;
-		}
-		CNodeImpl *node = sel[0].Node;
-		SEvalPatch ep;
 		std::string err;
-		if (!evalNodePatch(node, ep, err))
+		if (!writeLigoBrick(bricks[i], out, err))
 		{
-			fprintf(stderr, "ERROR: %s: %s\n", inputBase.c_str(), err.c_str());
-			return 1;
+			fprintf(stderr, "ERROR: %s: %s\n", transition ? bricks[i].Name.c_str() : inputBase.c_str(), err.c_str());
+			rc = 1;
+			if (!transition)
+				break;
 		}
-		Matrix3M objectTM = getObjectTM(node, tmCache);
-		bool symmetry = getScriptAppDataInt(node, NEL3D_APPDATA_ZONE_SYMMETRY, 0) != 0;
-		int rotate = getScriptAppDataInt(node, NEL3D_APPDATA_ZONE_ROTATE, 0);
-		bool useBB = getScriptAppDataInt(node, NEL3D_APPDATA_LIGO_USE_BOUNDINGBOX, 0) != 0;
-		bool passable = hasScriptAppData(node, NEL3D_APPDATA_LIGO_PASSABLE);
-		std::vector<std::pair<std::string, std::string> > cats;
-		cats.push_back(std::pair<std::string, std::string>("zone", tokens[1] + "-" + tokens[2]));
-		cats.push_back(std::pair<std::string, std::string>("material", tokens[1]));
-		if (!exportLigoBrick(ep, objectTM, symmetry, rotate, useBB, passable, cats, config, ctx, out,
-		                     tokens[1] + "-" + tokens[2], err))
-		{
-			fprintf(stderr, "ERROR: %s: %s\n", inputBase.c_str(), err.c_str());
-			return 1;
-		}
-		return 0;
 	}
-	else if (tokens.size() == 4 && tokens[0] == "zonetransition")
-	{
-		// Nine bricks from the transition scheme grid.
-		int rc = 0;
-		// Classify the non-frozen patches on the grid.
-		CNodeImpl *transitionZone[9] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
-		for (size_t i = 0; i < nodes.size(); ++i)
-		{
-			if (nodes[i].Frozen) continue;
-			CNodeImpl *node = nodes[i].Node;
-			SEvalPatch ep;
-			std::string err;
-			if (!evalNodePatch(node, ep, err))
-			{
-				fprintf(stderr, "ERROR: %s: %s\n", inputBase.c_str(), err.c_str());
-				return 1;
-			}
-			Matrix3M objectTM = getObjectTM(node, tmCache);
-			float center[3];
-			if (!nodeCenter(ep, objectTM, center))
-			{
-				fprintf(stderr, "ERROR: %s: empty patch\n", inputBase.c_str());
-				return 1;
-			}
-			int x = (int)(center[0] / config.CellSize);
-			int y = (int)(center[1] / config.CellSize);
-			if (y < 0 || y >= 4 || x < 0 || x >= TransitionIdsLen[y] || TransitionIds[y][x] < 0)
-			{
-				fprintf(stderr, "ERROR: %s: node '%s' is not at a transition scheme position (cell %d,%d)\n",
-				        inputBase.c_str(), ucstring(node->userName()).toUtf8().c_str(), x, y);
-				return 1;
-			}
-			transitionZone[TransitionIds[y][x] - 1] = node;
-		}
-		for (int zone = 0; zone < 9; ++zone)
-		{
-			std::string zoneBaseName = tokens[1] + "-" + tokens[2] + "-" + tokens[3] + "-" + NLMISC::toString(zone);
-			CNodeImpl *node = transitionZone[zone];
-			if (!node) continue;
-			SEvalPatch ep;
-			std::string err;
-			if (!evalNodePatch(node, ep, err))
-			{
-				fprintf(stderr, "ERROR: %s: %s\n", zoneBaseName.c_str(), err.c_str());
-				rc = 1;
-				continue;
-			}
-			// The transformed instance: node TM through the transition matrix; the appdata
-			// symmetry/rotate the maxscript sets on the instance.
-			Matrix3M nodeTM = getNodeTM(node, tmCache);
-			Matrix3M instTM = buildTransitionMatrix(nodeTM, zone, config.CellSize);
-			// objectTM = offset * instance node TM
-			Matrix3M objectTM;
-			{
-				// re-derive the offset from the node, then compose with the transformed node TM
-				SNodeTMCache dummy;
-				// offsetTM * nodeTM == getObjectTM; extract offset by objectTM * inverse(nodeTM)
-				Matrix3M objTM = getObjectTM(node, tmCache);
-				Matrix3M offset = objTM * inverseM3(nodeTM);
-				objectTM = offset * instTM;
-			}
-			bool symmetry = TransitionScale[zone];
-			int rotate = TransitionRot[zone];
-			bool useBB = getScriptAppDataInt(node, NEL3D_APPDATA_LIGO_USE_BOUNDINGBOX, 0) != 0;
-			bool passable = hasScriptAppData(node, NEL3D_APPDATA_LIGO_PASSABLE);
-			std::vector<std::pair<std::string, std::string> > cats;
-			cats.push_back(std::pair<std::string, std::string>("zone", zoneBaseName));
-			cats.push_back(std::pair<std::string, std::string>("transname", tokens[1] + "-" + tokens[2]));
-			cats.push_back(std::pair<std::string, std::string>("transtype", TransitionType[zone]));
-			cats.push_back(std::pair<std::string, std::string>("transnum", NLMISC::toString(TransitionNumBis[zone])));
-			if (!exportLigoBrick(ep, objectTM, symmetry, rotate, useBB, passable, cats, config, ctx, out,
-			                     zoneBaseName, err))
-			{
-				fprintf(stderr, "ERROR: %s: %s\n", zoneBaseName.c_str(), err.c_str());
-				rc = 1;
-			}
-		}
-		return rc;
-	}
-	else if (tokens.size() == 2 && tokens[0] == "zonespecial")
-	{
-		std::vector<SZoneNode> sel;
-		for (size_t i = 0; i < nodes.size(); ++i)
-			if (!nodes[i].Frozen) sel.push_back(nodes[i]);
-		if (sel.size() > 1)
-		{
-			fprintf(stderr, "ERROR: %s: multiple NelPatchMesh (%u), can't export\n", inputBase.c_str(), (uint)sel.size());
-			return 1;
-		}
-		if (sel.empty())
-		{
-			fprintf(stderr, "WARNING: %s: no NelPatchMesh to export\n", inputBase.c_str());
-			return 0;
-		}
-		CNodeImpl *node = sel[0].Node;
-		SEvalPatch ep;
-		std::string err;
-		if (!evalNodePatch(node, ep, err))
-		{
-			fprintf(stderr, "ERROR: %s: %s\n", inputBase.c_str(), err.c_str());
-			return 1;
-		}
-		Matrix3M objectTM = getObjectTM(node, tmCache);
-		bool symmetry = getScriptAppDataInt(node, NEL3D_APPDATA_ZONE_SYMMETRY, 0) != 0;
-		int rotate = getScriptAppDataInt(node, NEL3D_APPDATA_ZONE_ROTATE, 0);
-		bool useBB = getScriptAppDataInt(node, NEL3D_APPDATA_LIGO_USE_BOUNDINGBOX, 0) != 0;
-		bool passable = hasScriptAppData(node, NEL3D_APPDATA_LIGO_PASSABLE);
-		std::vector<std::pair<std::string, std::string> > cats;
-		cats.push_back(std::pair<std::string, std::string>("zone", tokens[1]));
-		cats.push_back(std::pair<std::string, std::string>("material", "special"));
-		if (!exportLigoBrick(ep, objectTM, symmetry, rotate, useBB, passable, cats, config, ctx, out,
-		                     tokens[1], err))
-		{
-			fprintf(stderr, "ERROR: %s: %s\n", inputBase.c_str(), err.c_str());
-			return 1;
-		}
-		return 0;
-	}
-
-	fprintf(stderr, "WARNING: %s: not a zonematerial/zonetransition/zonespecial file, nothing to do\n", inputBase.c_str());
-	return 0;
+	return rc;
 }
 
 // ---------------------------------------------------------------------------------------------
-// Direct zone export (processes/zone, ExportRykolZone with findID).
+// Direct zone export (processes/zone, ExportRykolZone with findID): the zone MAXZONE::buildDirectZone
+// makes, written.
 
-static bool findID(const std::string &name, int &zoneId)
+static int exportDirectZone(CScene &scene, const std::string &outPath, const std::string &bankPath, int zoneIdOverride)
 {
-	// Node name "NUM_AB..." split by '_': NameTab[1] = number, NameTab[2] = two letters.
-	std::vector<std::string> parts;
-	std::string::size_type pos = 0;
-	while (pos <= name.size())
+	MAXZONE::SExportedZone exported;
+	MAXZONE::TZoneMessages messages;
+	int rc = MAXZONE::buildDirectZone(scene, bankPath, zoneIdOverride, exported, messages);
+	printMessages(messages);
+	if (rc != 0)
+		return rc;
+	NL3D::CZone zone;
+	zone.build(exported.ZoneId, exported.Patches, std::vector<NL3D::CBorderVertex>());
+	if (!writeZoneV4(zone, outPath))
 	{
-		std::string::size_type us = name.find('_', pos);
-		if (us == std::string::npos) { parts.push_back(name.substr(pos)); break; }
-		parts.push_back(name.substr(pos, us - pos));
-		pos = us + 1;
+		fprintf(stderr, "ERROR: cannot write %s\n", outPath.c_str());
+		return 1;
 	}
-	if (parts.size() < 2 || parts[1].size() < 2) return false;
-	char l1 = parts[1][0], l2 = parts[1][1];
-	if (l1 < 'A' || l1 > 'Z' || l2 < 'A' || l2 > 'Z') return false;
-	int num = 0;
-	if (sscanf(parts[0].c_str(), "%d", &num) != 1) return false;
-	int alphaSub = ((l1 - 'A') * 26 + (l2 - 'A' + 1)) - 1;
-	zoneId = (num - 1) * 256 + alphaSub;
-	return true;
-}
-
-static int exportDirectZone(CScene &scene, const std::string &outPath, SExportContext &ctx, int zoneIdOverride)
-{
-	std::vector<SZoneNode> nodes;
-	collectZoneNodes(scene, nodes);
-	SNodeTMCache tmCache;
-
-	for (size_t i = 0; i < nodes.size(); ++i)
-	{
-		CNodeImpl *node = nodes[i].Node;
-		// ExportRykolZone: don't-export appdata check
-		if (getScriptAppDataInt(node, NEL3D_APPDATA_DONOTEXPORT, 0)) continue;
-
-		int zoneId = zoneIdOverride;
-		if (zoneId < 0)
-		{
-			if (!findID(ucstring(node->userName()).toUtf8(), zoneId))
-			{
-				fprintf(stderr, "ERROR: cannot derive zone id from node name '%s'\n", ucstring(node->userName()).toUtf8().c_str());
-				continue;
-			}
-		}
-
-		SEvalPatch ep;
-		std::string err;
-		if (!evalNodePatch(node, ep, err))
-		{
-			fprintf(stderr, "ERROR: node '%s': %s\n", ucstring(node->userName()).toUtf8().c_str(), err.c_str());
-			continue;
-		}
-		Matrix3M objectTM = getObjectTM(node, tmCache);
-		bool symmetry = getScriptAppDataInt(node, NEL3D_APPDATA_ZONE_SYMMETRY, 0) != 0;
-		int rotate = getScriptAppDataInt(node, NEL3D_APPDATA_ZONE_ROTATE, 0);
-		std::vector<NL3D::CPatchInfo> patchinfo;
-		if (!exportZoneToPatchInfo(ep, objectTM, zoneId, symmetry, rotate, 160.0f, 1.0f, ctx, patchinfo, err))
-		{
-			fprintf(stderr, "ERROR: node '%s': %s\n", ucstring(node->userName()).toUtf8().c_str(), err.c_str());
-			continue;
-		}
-		NL3D::CZone zone;
-		zone.build(zoneId, patchinfo, std::vector<NL3D::CBorderVertex>());
-		if (!writeZoneV4(zone, outPath))
-		{
-			fprintf(stderr, "ERROR: cannot write %s\n", outPath.c_str());
-			return 1;
-		}
-		if (g_verbose) printf("OK %s (zone id %d)\n", outPath.c_str(), zoneId);
-		return 0;
-	}
-	fprintf(stderr, "WARNING: no zone found in project\n");
-	return 2;
+	if (g_verbose) printf("OK %s (zone id %d)\n", outPath.c_str(), exported.ZoneId);
+	return 0;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -814,7 +430,6 @@ static int surveyFile(const std::string &inputBase, CScene &scene)
 {
 	std::vector<SZoneNode> nodes;
 	collectZoneNodes(scene, nodes);
-	SNodeTMCache tmCache;
 	uint unfrozen = 0;
 	for (size_t i = 0; i < nodes.size(); ++i)
 	{
@@ -825,10 +440,7 @@ static int surveyFile(const std::string &inputBase, CScene &scene)
 		if (!nodes[i].Frozen) ++unfrozen;
 		float center[3] = { 0, 0, 0 };
 		if (ok)
-		{
-			Matrix3M objectTM = getObjectTM(node, tmCache);
-			nodeCenter(ep, objectTM, center);
-		}
+			MAXZONE::patchNodeCenter(node, center);
 		printf("  node '%s'%s: %s", ucstring(node->userName()).toUtf8().c_str(),
 		       nodes[i].Frozen ? " FROZEN" : "", ok ? "ok" : ("FAIL " + err).c_str());
 		if (ok)
@@ -887,22 +499,12 @@ int pmbExportZonesForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 {
 	// Ligo protocol names only (same filename dispatch as exportLigoFile)
 	std::string inputBase = NLMISC::CFile::getFilenameWithoutExtension(maxPath);
-	{
-		std::vector<std::string> tokens;
-		tokenize(inputBase, tokens);
-		bool ligoName = (tokens.size() == 3 && tokens[0] == "zonematerial")
-			|| (tokens.size() == 4 && tokens[0] == "zonetransition")
-			|| (tokens.size() == 2 && tokens[0] == "zonespecial");
-		if (!ligoName)
-			return 0;
-	}
+	if (MAXZONE::ligoProtocol(inputBase) == MAXZONE::LigoNone)
+		return 0;
 
 	NL3D::registerSerial3d(); // internally guarded
 
 	CScene &scene = *lm.Scene;
-
-	SExportContext ctx;
-	ctx.BankPath = bankPath;
 
 	// Authored patch sets for the viewing proxies — every RklPatch node as the artist sees it
 	// (frozen ones are the neighbor-reference bricks; flagged so viewers can dim them)
@@ -944,7 +546,7 @@ int pmbExportZonesForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 	out.ZoneLigosDir = tmpDir + "/zoneligos";
 	NLMISC::CFile::createDirectoryTree(out.ZonesDir);
 	NLMISC::CFile::createDirectoryTree(out.ZoneLigosDir);
-	int rc = exportLigoFile(inputBase, scene, config, ctx, out);
+	int rc = exportLigoFile(inputBase, scene, config, bankPath, out);
 	pmbCollectDirFiles(out.ZonesDir, "zones/", filesOut);
 	pmbCollectDirFiles(out.ZoneLigosDir, "zoneligos/", filesOut);
 	::remove(out.ZonesDir.c_str());
@@ -958,6 +560,8 @@ int pmbExportZonesForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 #ifndef PMB_ZONE_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	// Parse args
 	std::string input;
 	std::string ligoOut;
@@ -1038,9 +642,6 @@ int main(int argc, char **argv)
 		scene.parse(VersionUnknown);
 	}
 
-	SExportContext ctx;
-	ctx.BankPath = bankPath;
-
 	std::string inputBase = NLMISC::CFile::getFilenameWithoutExtension(input);
 
 	int rc = 0;
@@ -1070,11 +671,11 @@ int main(int argc, char **argv)
 		out.ZoneLigosDir = ligoOut + "/zoneligos";
 		NLMISC::CFile::createDirectoryTree(out.ZonesDir);
 		NLMISC::CFile::createDirectoryTree(out.ZoneLigosDir);
-		rc = exportLigoFile(inputBase, scene, config, ctx, out);
+		rc = exportLigoFile(inputBase, scene, config, bankPath, out);
 	}
 	else
 	{
-		rc = exportDirectZone(scene, zoneOut, ctx, zoneIdOverride);
+		rc = exportDirectZone(scene, zoneOut, bankPath, zoneIdOverride);
 	}
 
 	return rc;

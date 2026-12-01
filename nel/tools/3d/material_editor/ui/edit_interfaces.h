@@ -39,6 +39,10 @@
 
 #include <nel/misc/matrix.h>
 #include <nel/misc/smart_ptr.h>
+#include <nel/3d/zone.h>
+
+#include <map>
+#include <memory>
 
 #include "nel_material/material_catalogue.h"
 #include "nel_material/material_logic.h"
@@ -248,6 +252,28 @@ enum TProblemLevel
 	ProblemError
 };
 
+/// One message of the load of a model (IEditorDocument::loadMessages), for the Messages tab and the log.
+struct SLoadMessage
+{
+	TProblemLevel Level = ProblemInformation;
+	/// The message and what to do about it, in plain words.
+	QString Text;
+	/// What the path rules said in full, for the tooltip; may be empty.
+	QString Detail;
+	/// The node of the scene it is about, by its name in the file; empty when none.
+	QString Node;
+	/// The material it is about, and its name; 0 when none.
+	TMaterialId Material = 0;
+	QString MaterialName;
+
+	/// What it is about, in words: "Material 'Rock'", "Node 'Patch01'", else "Scene".
+	QString subject() const;
+	bool operator==(const SLoadMessage &o) const
+	{
+		return Level == o.Level && Text == o.Text && Detail == o.Detail && Node == o.Node && Material == o.Material && MaterialName == o.MaterialName;
+	}
+};
+
 /// One material of the material list.
 struct SMaterialEntry
 {
@@ -325,6 +351,9 @@ public:
 		Q_UNUSED(id);
 		return QString();
 	}
+	/// Why the list is empty, when the scene says more than that it has no material (a scene of landscape
+	/// zones only); empty otherwise.
+	virtual QString emptyText() const { return QString(); }
 	/// Any material of the document, sub-materials included; false for an unknown id.
 	virtual bool entry(TMaterialId id, SMaterialEntry &out) const = 0;
 	/// The slots of a Multi/Sub-Object; empty for another material.
@@ -365,6 +394,28 @@ struct SPreviewNode
 	std::vector<TMaterialId> Materials;
 	/// The node has a default animation (buildNodeAnimation).
 	bool HasAnimation = false;
+};
+
+/// The view nodes of the landscape zones start here (those of shapes are below it).
+const quint32 ZoneViewNodeBase = 0x80000000u;
+
+/// A landscape zone of the model in the view (the zone the zone export builds of a patch node).
+struct SPreviewZone
+{
+	/// The view node: ZoneViewNodeBase + the zone's index.
+	quint32 Id = 0;
+	QString Name;
+	/// The patches CZone::build takes, bound within the zone of id ZoneId.
+	std::vector<NL3D::CPatchInfo> Patches;
+	sint32 ZoneId = 0;
+};
+
+/// A mesh that casts shadows on the zones when they are lit (the zone lighter's casters), its shape serialised.
+struct SPreviewCaster
+{
+	QString Name;
+	NLMISC::CMatrix Matrix;
+	std::shared_ptr<const std::vector<uint8>> Shape;
 };
 
 /**
@@ -475,6 +526,23 @@ public:
 
 	/// The nodes the view shows.
 	virtual std::vector<SPreviewNode> previewNodes() const = 0;
+	/// The landscape zones the view shows, and the tile bank they are drawn with (null when there is none:
+	/// landscapeProblem says why, and the view shows the zones in a way that cannot be taken for the landscape).
+	virtual std::vector<SPreviewZone> previewZones() const { return std::vector<SPreviewZone>(); }
+	/// Whether previewZones() has any, without making them.
+	virtual bool hasPreviewZones() const { return !previewZones().empty(); }
+	virtual const NL3D::CTileBank *landscapeBank() const { return nullptr; }
+	virtual QString landscapeProblem() const { return QString(); }
+	/// The source file of the tile bank.
+	virtual QString landscapeBankFile() const { return QString(); }
+	/// The meshes that cast shadows on the zones when they are lit.
+	virtual std::vector<SPreviewCaster> zoneCasters() const { return std::vector<SPreviewCaster>(); }
+	/// The files of their alpha-test textures by the names the shapes give them; missing: those not found.
+	virtual std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const
+	{
+		missing.clear();
+		return std::map<std::string, std::string>();
+	}
 	/// The default animation of a node (texture matrix tracks included); the caller owns it. Null
 	/// when the node has none.
 	virtual NL3D::CAnimation *buildNodeAnimation(quint32 node) const;
@@ -483,6 +551,10 @@ public:
 	/// the details (what the path rules said), for the tooltip of the status bar and the log. The window
 	/// shows it once, the materials say the rest.
 	virtual QString loadSummary() const { return QString(); }
+	/// Every message of the last load, the errors first, then the warnings, then the notes; in each, those about the model as
+	/// a whole before those of its materials (in the order of the file). The Messages tab of the window lists them, and the
+	/// log has them at their levels.
+	virtual QVector<SLoadMessage> loadMessages() const { return QVector<SLoadMessage>(); }
 	/// What the last save said besides its result, one line each, whether it wrote or failed (what it
 	/// kept as it was and why, what it could not keep in step); empty before a save, after one with
 	/// nothing to say and after a revert. saveNotesChanged() tells a change.

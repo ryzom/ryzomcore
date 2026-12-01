@@ -19,6 +19,7 @@
 #include "nel/misc/file.h"
 #include "nel/3d/quad_tree.h"
 #include "nel/3d/zone.h"
+#include <algorithm>
 #include <vector>
 #include <set>
 #include <iostream>
@@ -144,6 +145,16 @@ bool getZoneCoordByName(const char * name, uint16& x, uint16& y)
 	return true;
 }
 
+/*******************************************************************\
+                        orderZoneRange()
+\*******************************************************************/
+void orderZoneRange(uint16 &firstX, uint16 &firstY, uint16 &lastX, uint16 &lastY)
+{
+	if (lastX < firstX)
+		std::swap(firstX, lastX);
+	if (lastY < firstY)
+		std::swap(firstY, lastY);
+}
 
 /*******************************************************************\
 						getLettersFromNum()

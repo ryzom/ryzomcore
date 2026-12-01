@@ -15,8 +15,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 
-#ifndef _COLOR_MODIFIER_H
-#define _COLOR_MODIFIER_H
+#ifndef NLPANOPLY_COLOR_MODIFIER_H
+#define NLPANOPLY_COLOR_MODIFIER_H
 
 #include "nel/misc/types_nl.h"
 #include <vector>
@@ -26,6 +26,9 @@ namespace NLMISC
 {
 	class CBitmap;
 }
+
+/// The color math of the panoply, which panoply_maker, the panoply preview tool and the material editor share
+namespace NLPANOPLY {
 
 /// This describes how colors of a bitmap must be modified, and provides methos for doing so
 struct CColorModifier
@@ -61,5 +64,7 @@ struct CColorModifier
 };
 
 typedef std::vector<CColorModifier> TColorModifierVect;
+
+} // namespace NLPANOPLY
 
 #endif

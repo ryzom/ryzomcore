@@ -27,6 +27,7 @@
 #include "test_images.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include <QFile>
 
@@ -105,6 +106,13 @@ bool writeGrayTga(const QString &path, int width, int height, int value)
 
 bool writeDxt1Dds(const QString &path, int width, int height, quint16 color565)
 {
+	// both colours the same, every texel the first: one flat colour
+	const char block[8] = { char(color565 & 255), char(color565 >> 8), char(color565 & 255), char(color565 >> 8), 0, 0, 0, 0 };
+	return writeDxtDds(path, width, height, "DXT1", QByteArray(block, 8));
+}
+
+bool writeDxtDds(const QString &path, int width, int height, const char *fourCC, const QByteArray &block, quint32 alphaBits)
+{
 	QByteArray dds(4 + 124, 0);
 	dds.replace(0, 4, "DDS ");
 	auto put32 = [&dds](int pos, quint32 value) {
@@ -116,20 +124,41 @@ bool writeDxt1Dds(const QString &path, int width, int height, quint16 color565)
 	put32(4 + 1 * 4, 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000); // caps, height, width, pixel format, linear size
 	put32(4 + 2 * 4, quint32(height));
 	put32(4 + 3 * 4, quint32(width));
-	put32(4 + 4 * 4, quint32(blocks * 8));
+	put32(4 + 4 * 4, quint32(blocks * block.size()));
 	put32(4 + 6 * 4, 1); // one level
 	put32(4 + 18 * 4, 32); // size of the pixel format
 	put32(4 + 19 * 4, 0x4); // it is a four character code
-	dds.replace(4 + 20 * 4, 4, "DXT1");
+	dds.replace(4 + 20 * 4, 4, fourCC);
+	put32(4 + 21 * 4, alphaBits); // the bit count of the pixel format, which NeL reads as the alpha depth of a DXT1
 	put32(4 + 26 * 4, 0x1000); // texture
 	QByteArray data;
 	for (int i = 0; i < blocks; ++i)
-	{
-		// both colours the same, every texel the first: one flat colour
-		char block[8] = { char(color565 & 255), char(color565 >> 8), char(color565 & 255), char(color565 >> 8), 0, 0, 0, 0 };
-		data.append(block, 8);
-	}
+		data.append(block);
 	return writeBytes(path, dds + data);
+}
+
+bool writeRgbaPicture(const QString &path, const QImage &image, bool png, int depth)
+{
+	const QImage rgba = image.convertToFormat(QImage::Format_RGBA8888);
+	NLMISC::CBitmap bitmap;
+	bitmap.resize(uint32(rgba.width()), uint32(rgba.height()), NLMISC::CBitmap::RGBA);
+	uint8 *pixels = bitmap.getPixels().getPtr();
+	for (int y = 0; y < rgba.height(); ++y)
+		memcpy(pixels + size_t(y) * rgba.width() * 4, rgba.constScanLine(y), size_t(rgba.width()) * 4);
+	return writeBitmap(path, bitmap, png, uint32(depth));
+}
+
+bool writeGrayAlphaPng(const QString &path, int width, int height, int gray, int alpha)
+{
+	NLMISC::CBitmap bitmap;
+	bitmap.resize(uint32(width), uint32(height), NLMISC::CBitmap::AlphaLuminance);
+	uint8 *pixels = bitmap.getPixels().getPtr();
+	for (int i = 0; i < width * height; ++i)
+	{
+		pixels[i * 2] = uint8(gray);
+		pixels[i * 2 + 1] = uint8(alpha);
+	}
+	return writeBitmap(path, bitmap, true, 16);
 }
 
 bool writeBytes(const QString &path, const QByteArray &bytes)

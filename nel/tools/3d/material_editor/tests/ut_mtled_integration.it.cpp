@@ -70,6 +70,7 @@
 
 #include "doc/document.h"
 #include "doc/material_node.h"
+#include "doc/probe.h"
 #include "doc/session.h"
 #include "doc/sidecar.h"
 
@@ -177,6 +178,34 @@ TEST(CUTMtledIntegration, opensGeneratedModelsAndTheRepositorySample)
 	EXPECT_FALSE(f.window()->saveAction()->isEnabled());
 	EXPECT_TRUE(f.window()->saveAction()->toolTip().contains(".max")) << f.window()->saveAction()->toolTip().toStdString();
 	saveReview(f.window()->grabWindow(), "integration_street.png");
+}
+
+// The results of checking files before they load cannot be kept on disk: the window says so once, in its status bar
+// and the log, and the files still open
+TEST(CUTMtledIntegration, aProbeCacheThatCannotBeWrittenIsSaid)
+{
+	CEditorFixture f;
+	f.Project.writeObjModel("props/crate.obj");
+	f.Project.writeGltfModel("props/pair.gltf");
+	// a file where the folder of the cache should be
+	const QString blocker = f.Project.scratch().filePath("blocker");
+	{
+		QFile file(blocker);
+		ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+		file.write("x");
+	}
+	f.app()->documents()->setProbeCacheFolder(blocker + "/probe");
+	START_OR_FAIL(f);
+	EXPECT_TRUE(f.window()->errorText().isEmpty());
+
+	OPEN_OR_FAIL(f, "props/crate.obj");
+	const QString said = f.window()->errorText();
+	EXPECT_TRUE(said.contains(QDir::toNativeSeparators(blocker + "/probe"))) << said.toStdString();
+	EXPECT_TRUE(said.contains("checked again")) << said.toStdString();
+	// once: another file that is checked says nothing more
+	f.window()->clearError();
+	OPEN_OR_FAIL(f, "props/pair.gltf");
+	EXPECT_TRUE(f.window()->errorText().isEmpty()) << f.window()->errorText().toStdString();
 }
 
 TEST(CUTMtledIntegration, opensCorpusFilesOfEveryKind)
@@ -712,21 +741,23 @@ TEST(CUTMtledIntegration, timingsOfTheSamplesOfTheLargestFile)
 
 TEST(CUTMtledIntegration, aFileTheLibrariesStopOnLeavesTheSessionAlive)
 {
-	CORPUS_OR_SKIP();
 	CEditorFixture f;
-	COPY_OR_FAIL(f, NLMTLCORPUS::Crash);
-	const QString obj = f.Project.writeObjModel(QFileInfo(NLMTLCORPUS::Crash).path() + "/crate.obj");
+	// the switch of the tests stops the probe child as the libraries do on a file
+	f.Project.writeObjModel("props/stopped.obj");
+	f.Project.writeObjModel("props/crate.obj");
 	START_OR_FAIL(f);
 	QString error;
-	EXPECT_FALSE(f.open(NLMTLCORPUS::Crash, error));
-	const QString path = f.Project.file(NLMTLCORPUS::Crash);
+	qputenv(NLMTLDOC::ProbeStopVariable, "1");
+	EXPECT_FALSE(f.open("props/stopped.obj", error));
+	qunsetenv(NLMTLDOC::ProbeStopVariable);
+	const QString path = f.Project.file("props/stopped.obj");
 	EXPECT_EQ(f.controller()->sceneState(), CSessionController::SceneFailed);
 	EXPECT_EQ(f.controller()->scenePath(), path);
-	EXPECT_TRUE(f.controller()->sceneDetail().contains("stopped the probe process")) << f.controller()->sceneDetail().toStdString();
+	EXPECT_TRUE(f.controller()->sceneDetail().contains("would stop the editor")) << f.controller()->sceneDetail().toStdString();
 	EXPECT_TRUE(f.window()->errorText().contains(QFileInfo(path).fileName())) << f.window()->errorText().toStdString();
 	EXPECT_EQ(f.active(), (IEditorDocument *)nullptr);
 	// the session goes on: the next model opens
-	OPEN_OR_FAIL(f, QFileInfo(NLMTLCORPUS::Crash).path() + "/crate.obj");
+	OPEN_OR_FAIL(f, "props/crate.obj");
 	EXPECT_NE(f.material("Wood"), 0u);
 }
 
@@ -1131,8 +1162,8 @@ TEST(CUTMtledIntegration, messagesOfAMaxFileSayWhatToDo)
 	f.settle();
 	QString reason;
 	EXPECT_FALSE(f.target()->canChangeTexture(empty, STextureChange::SetFile, reason));
-	EXPECT_TRUE(reason.startsWith(QString("Texture %1 has no map yet").arg(empty + 1))) << reason.toStdString();
-	EXPECT_TRUE(reason.contains("added to the slot in 3ds Max")) << reason.toStdString();
+	EXPECT_TRUE(reason.startsWith(QString("Texture %1 has no map:").arg(empty + 1))) << reason.toStdString();
+	EXPECT_TRUE(reason.contains("add a Bitmap to the slot in 3ds Max")) << reason.toStdString();
 	EXPECT_EQ(f.rollouts()->mapButton(empty)->toolTip(), reason);
 	// a click on its button says so in the status bar (the click as the button sends it: a slot that is switched off
 	// leaves its button disabled)
@@ -1175,7 +1206,7 @@ TEST(CUTMtledIntegration, messagesOfAMaxFileSayWhatToDo)
 	ASSERT_TRUE(animatedSpinner);
 	EXPECT_FALSE(animatedSpinner->isEnabled());
 	EXPECT_TRUE(animatedSpinner->toolTip().contains("is animated in the file")) << animatedSpinner->toolTip().toStdString();
-	EXPECT_TRUE(animatedSpinner->toolTip().contains("does not edit its keys yet")) << animatedSpinner->toolTip().toStdString();
+	EXPECT_TRUE(animatedSpinner->toolTip().contains("its keys cannot be edited here")) << animatedSpinner->toolTip().toStdString();
 	EXPECT_FALSE(animatedSpinner->toolTip().contains("timeline")) << animatedSpinner->toolTip().toStdString();
 }
 
@@ -1464,7 +1495,7 @@ TEST(CUTMtledIntegration, waterEditsShowInTheView)
 	EXPECT_NE(shown, (NL3D::IShape *)doc->shapes()[waterShape].Shape) << "a shape of the view's own";
 	EXPECT_TRUE(dynamic_cast<CPreviewTextureFile *>(shown->getHeightMap(1)) || dynamic_cast<CPlaceholderTexture *>(shown->getHeightMap(1))
 	    || dynamic_cast<CPreviewMultiTexture *>(shown->getHeightMap(1)));
-	EXPECT_TRUE(f.target()->problems().filter("not built").isEmpty()) << f.target()->problems().join("\n").toStdString();
+	EXPECT_TRUE(f.target()->problems().filter("cannot show the water").isEmpty()) << f.target()->problems().join("\n").toStdString();
 
 	// the sample shows the environment map of the water, not its stages modulated to black
 	{
@@ -1495,7 +1526,7 @@ TEST(CUTMtledIntegration, waterEditsShowInTheView)
 	EXPECT_TRUE(refused.isEmpty()) << refused.toStdString();
 	EXPECT_FALSE(f.params().Slots[5].Enabled);
 	EXPECT_EQ(scene->instanceOfNode((quint32)waterShape + 1), 0u);
-	EXPECT_FALSE(f.target()->problems().filter("not built").isEmpty());
+	EXPECT_FALSE(f.target()->problems().filter("cannot show the water").isEmpty());
 	// undone: the water is back as loaded
 	f.window()->undoAction()->trigger();
 	f.window()->undoAction()->trigger();

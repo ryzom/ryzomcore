@@ -1010,7 +1010,8 @@ public:
 	std::vector<std::pair<std::string, std::vector<std::string>>> Receivers;
 	void receiverDone(CMeshLightmapper::CReceiverResult &result) override
 	{
-		SLMWRITER::writeLightmapFiles(result, Dir, Project, false);
+		std::string error;
+		EXPECT_TRUE(SLMWRITER::writeLightmapFiles(result, Dir, Project, false, error)) << error;
 		std::vector<std::string> names;
 		for (const CMeshLightmapper::CLayer &layer : result.Layers)
 		{
@@ -1550,12 +1551,11 @@ TEST(CUTMtledLightmaps, animationPlaysWhileTheLightmapsCome)
 	ASSERT_TRUE(binding->isAnimationPlaying());
 	const int builds = binding->animationBuilds();
 	EXPECT_GT(builds, 0);
-	CViewportCore &core = f.window()->viewport()->core();
 	f.frame();
-	const double before = core.animationTime();
+	const double before = binding->animationTime();
 	f.settle(200);
 	f.frame();
-	EXPECT_GT(core.animationTime(), before);
+	EXPECT_GT(binding->animationTime(), before);
 	EXPECT_GT(gate.Waiting.load(), 0);
 	EXPECT_EQ(preview->status().State, LightmapCollecting);
 
@@ -1565,7 +1565,7 @@ TEST(CUTMtledLightmaps, animationPlaysWhileTheLightmapsCome)
 	qint64 longest = 0;
 	int frames = 0;
 	bool forward = true;
-	double last = core.animationTime();
+	double last = binding->animationTime();
 	QElapsedTimer total;
 	total.start();
 	while (total.elapsed() < 120000)
@@ -1576,8 +1576,8 @@ TEST(CUTMtledLightmaps, animationPlaysWhileTheLightmapsCome)
 		f.frame();
 		longest = std::max(longest, turn.elapsed());
 		++frames;
-		forward = forward && core.animationTime() >= last;
-		last = core.animationTime();
+		forward = forward && binding->animationTime() >= last;
+		last = binding->animationTime();
 		if (!preview->runningWorks() && preview->status().State == LightmapDone)
 			break;
 	}
@@ -1709,12 +1709,19 @@ TEST(CUTMtledLightmaps, aGenericModelHasNone)
 	QString reason;
 	EXPECT_FALSE(preview->available(&reason));
 	EXPECT_TRUE(reason.contains("carries no lightmap scene")) << reason.toStdString();
+	// nor landscape zones: the switch has nothing to light, and says what each of the two misses
+	QString both;
+	EXPECT_FALSE(f.window()->lighting()->lightmapsAvailable(&both));
+	EXPECT_TRUE(both.startsWith("Lightmaps has nothing to light in this scene. Shapes: A model file carries no lightmap scene")) << both.toStdString();
+	EXPECT_TRUE(both.endsWith(" Landscape: The scene has no landscape zones.")) << both.toStdString();
 	f.window()->showLightingPanel();
 	QApplication::processEvents();
 	CLightingPanel *panel = f.window()->lightingPopup()->panel();
 	EXPECT_FALSE(panel->lightmapsCheck()->isEnabled());
 	EXPECT_TRUE(panel->lightmapsCheck()->toolTip().contains("carries no lightmap scene"));
+	EXPECT_TRUE(panel->lightmapsCheck()->toolTip().contains("Landscape: The scene has no landscape zones.")) << panel->lightmapsCheck()->toolTip().toStdString();
 	EXPECT_FALSE(f.window()->lightmapsAction()->isEnabled());
+	EXPECT_EQ(f.window()->lightmapsAction()->toolTip(), both);
 	f.window()->lighting()->setLightmaps(true);
 	QApplication::processEvents();
 	QApplication::processEvents();

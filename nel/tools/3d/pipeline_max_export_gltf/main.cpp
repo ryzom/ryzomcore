@@ -36,6 +36,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 
 // MSVC 9.0 (VS2008) has no C99 snprintf; _snprintf is equivalent for our fixed-size formatting.
@@ -340,8 +341,12 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
                       SExportStats &stats)
 {
 	SLoadedMax lm;
-	if (!loadMaxFile(maxPath, lm))
+	if (!loadMaxFile(maxPath, lm, true))
 		return 1;
+	// The NeL Materials are checked against the definition the file stores (its Config stream), by every flow
+	MATBUILD::CMaterialConfigScope configScope(lm.Config);
+	// A node whose material is not read fails the run once the file is written (exit code 1, an error)
+	bool unreadMaterials = false;
 
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
@@ -456,6 +461,29 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		// slave nodes.
 		if (!isSlave && !shapeProcessSelectsNode(node, cid))
 			continue;
+
+		// A NeL Material whose stored data does not match the definition the file stores is not read: no mesh of a
+		// node with it, nor of a LOD slave of such a node (built with its parent's materials); the default material
+		// in its place would be a guess
+		{
+			INode *withMaterials = &node;
+			if (isSlave)
+			{
+				std::map<std::string, INode *>::iterator so = slaveOwner.find(NLMISC::toLowerAscii(name));
+				if (so != slaveOwner.end())
+					withMaterials = so->second;
+			}
+			std::string unreadMaterial, mismatch;
+			if (nodeMaterialBlocksMismatch(*withMaterials, unreadMaterial, mismatch))
+			{
+				extras->setString("nel_skip_class", "unread-material");
+				stats.skip("unread-material");
+				fprintf(stderr, "ERROR: node '%s': it is not carried: %s\n", name.c_str(),
+				    unreadMaterialText(unreadMaterial, mismatch).c_str());
+				unreadMaterials = true;
+				continue;
+			}
+		}
 
 		// Special shape classes — same dispatch order as buildShapeForNode. Water/remanence/
 		// flare build through the SAME class builders the direct route uses; the built shape
@@ -1139,11 +1167,13 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	}
 	if (g_verbose)
 		printf("OK %s\n", outPath.c_str());
-	return 0;
+	return unreadMaterials ? 1 : 0;
 }
 
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	NLMISC::CApplicationContext appContext;
 	NL3D::registerSerial3d();
 

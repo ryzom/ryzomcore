@@ -770,8 +770,9 @@ public:
 	uint32 m_LeaseHolder;
 	// (CT writes, AT reads) whether any connection holds it
 	volatile bool m_LeaseHeld;
-	// (MT writes before the thread starts, CT reads) whether the content of the process is trusted
+	// (MT writes before the thread starts, CT reads) whether the content of the process is trusted, and who writes it
 	bool m_Trusted;
+	std::string m_ContentSource;
 
 	virtual void getName(std::string &result) const NL_OVERRIDE
 	{
@@ -982,6 +983,16 @@ public:
 		}
 	}
 
+	/// The content source in a record or a hello: the endpoint's own, or none when the program set none, whatever the
+	/// identity of the process holds under that key
+	void setContentSourceOf(CJsonValue &identity) const
+	{
+		if (m_ContentSource.empty())
+			identity.erase("content_source");
+		else
+			identity.set("content_source", m_ContentSource);
+	}
+
 	CJsonValue helloIdentity(uint32 connection)
 	{
 		CJsonValue id;
@@ -991,6 +1002,7 @@ public:
 		}
 		// the endpoint's own, never what the identity of the process says
 		id.set("trusted", m_Trusted);
+		setContentSourceOf(id);
 		id.set("connection", connection);
 		return id;
 	}
@@ -1928,8 +1940,8 @@ CCtrlEndpoint::CCtrlEndpoint()
 	m_Impl->m_Methods.push_back(info);
 	info.Name = "ctrl.methods";
 	info.Description = "The methods of this endpoint, filtered by name prefix or a word of the name or description; schemas only when asked. Each says whether it is read-only, whether it "
-	                   "is privileged (Lua, action handlers, commands, database writes), and whether it is available: a privileged method runs only when the endpoint is trusted "
-	                   "(trusted in the answer; a process started with --ctrl-trusted).";
+	                   "is privileged (Lua, action handlers, commands, database writes), and whether it is available: a privileged method runs only when the content of the endpoint is "
+	                   "trusted (trusted in the answer; a process started with --ctrl-trusted).";
 	info.Schema = CCtrlSchema().str("prefix", "Only names starting with this.").str("contains", "Only methods whose name or description contains this.").boolean("schemas", "Include the argument schemas.");
 	m_Impl->m_Methods.push_back(info);
 	info.Name = "ctrl.lease";
@@ -1950,7 +1962,7 @@ CCtrlEndpoint::CCtrlEndpoint()
 	ICtrlMethod *runCommand = new CEndpointMethod(this, &CCtrlEndpoint::runRunCommandMethod, "ctrl.run_command",
 	    "Runs a command, or reads or sets a variable, of the command registry, with the arguments as a list: they reach the command as given, nothing is parsed. Returns whether it "
 	    "succeeded, what it wrote to its log (the first 5000 lines, 4 MB at most; truncated and output_lines say when there was more), and what it showed elsewhere meanwhile (the chat "
-	    "of a client). Privileged: it runs only when the endpoint is trusted.",
+	    "of a client). Privileged: it runs only when the content of the endpoint is trusted.",
 	    CCtrlSchema().str("command", "The command or variable, instance.command for a member command.", true).strings("args", "The arguments, one per entry."), false);
 	// a command can do whatever the process can
 	runCommand->setPrivileged(true);
@@ -2041,6 +2053,32 @@ void CCtrlEndpoint::setTrusted(bool trusted)
 bool CCtrlEndpoint::isTrusted() const
 {
 	return m_Impl->m_Trusted;
+}
+
+void CCtrlEndpoint::setContentSource(const std::string &phrase)
+{
+	// read by the channel thread without a lock, as the trust
+	nlassertex(!m_Started, ("CTRL: the content source of the endpoint '%s' is set after its start", m_Name.c_str()));
+	nlassertex(isValidContentSource(phrase), ("CTRL: the content source of the endpoint '%s' is not one line of printable ASCII of at most %u bytes without '<' or '>'", m_Name.c_str(), (uint)MaxContentSourceSize));
+	m_Impl->m_ContentSource = phrase;
+}
+
+const std::string &CCtrlEndpoint::getContentSource() const
+{
+	return m_Impl->m_ContentSource;
+}
+
+bool CCtrlEndpoint::isValidContentSource(const std::string &phrase)
+{
+	if (phrase.size() > (size_t)MaxContentSourceSize)
+		return false;
+	for (size_t i = 0; i < phrase.size(); ++i)
+	{
+		const unsigned char c = (unsigned char)phrase[i];
+		if (c < 0x20 || c > 0x7e || c == '<' || c == '>')
+			return false;
+	}
+	return true;
 }
 
 bool CCtrlEndpoint::start(const std::string &name, const CJsonValue &identity, std::string &error)
@@ -2294,6 +2332,7 @@ void CCtrlEndpoint::writeRecord(const std::string &state)
 	}
 	// the endpoint's own, never what the identity of the process says
 	record.set("trusted", m_Impl->m_Trusted);
+	m_Impl->setContentSourceOf(record);
 	record.set("state", state);
 	record.set("updated", getCtrlTimeMs());
 	std::string error;

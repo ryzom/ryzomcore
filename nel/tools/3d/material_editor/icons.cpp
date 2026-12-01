@@ -829,6 +829,115 @@ QPixmap paintGrid(int size)
 	return pixmap;
 }
 
+/// The wire of a ball: its outline, two meridians and two parallels.
+void paintBallWire(QPainter &painter, const QRectF &ball, const QColor &colour, qreal width)
+{
+	painter.setRenderHint(QPainter::Antialiasing);
+	painter.setBrush(Qt::NoBrush);
+	painter.setPen(QPen(colour, width));
+	painter.drawEllipse(ball);
+	const QPointF c = ball.center();
+	const qreal rx = ball.width() / 2, ry = ball.height() / 2;
+	painter.drawEllipse(c, rx * 0.45, ry);
+	painter.drawLine(QPointF(c.x(), ball.top()), QPointF(c.x(), ball.bottom()));
+	painter.drawEllipse(c, rx, ry * 0.4);
+}
+
+QPixmap paintSurfaceShaded(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath ball;
+	ball.addEllipse(QRectF(1.5 * unit, 1.5 * unit, 13 * unit, 13 * unit));
+	paintGlossy(painter, ball, s_CubeBlue, unit);
+	return pixmap;
+}
+
+QPixmap paintSurfaceShadedWire(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	const QRectF rect(1.5 * unit, 1.5 * unit, 13 * unit, 13 * unit);
+	QPainterPath ball;
+	ball.addEllipse(rect);
+	paintGlossy(painter, ball, s_CubeBlue, unit);
+	paintBallWire(painter, rect.adjusted(0.5 * unit, 0.5 * unit, -0.5 * unit, -0.5 * unit), QColor(0x1E, 0x2A, 0x3C), qMax(1.0, 0.6 * unit));
+	return pixmap;
+}
+
+QPixmap paintSurfaceWire(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	paintBallWire(painter, QRectF(1.5 * unit, 1.5 * unit, 13 * unit, 13 * unit), s_Slate, qMax(1.0, 0.8 * unit));
+	return pixmap;
+}
+
+QPixmap paintTexturesShown(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	// a picture: the sky, a sun and a hill
+	QPainterPath frame;
+	frame.addRoundedRect(QRectF(1 * unit, 2 * unit, 14 * unit, 12 * unit), unit, unit);
+	paintGlossy(painter, frame, QColor(0x5B, 0x9B, 0xD5), unit);
+	QPainterPath hill;
+	hill.moveTo(1.8 * unit, 13.2 * unit);
+	hill.lineTo(1.8 * unit, 10.5 * unit);
+	hill.quadTo(6 * unit, 6.5 * unit, 9.5 * unit, 9.5 * unit);
+	hill.quadTo(12 * unit, 8 * unit, 14.2 * unit, 9.8 * unit);
+	hill.lineTo(14.2 * unit, 13.2 * unit);
+	hill.closeSubpath();
+	paintGlossy(painter, hill, s_MaterialGreen, unit * 0.6);
+	QPainterPath sun;
+	sun.addEllipse(QRectF(9.8 * unit, 3.6 * unit, 3 * unit, 3 * unit));
+	paintGlossy(painter, sun, s_BulbYellow, unit * 0.5);
+	return pixmap;
+}
+
+QPixmap paintTexturesChecker(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	// the colours of the view's checker, light and dark cells
+	const QColor corners[4] = { QColor(226, 136, 64), QColor(196, 58, 172), QColor(40, 112, 168), QColor(44, 156, 76) };
+	const qreal cell = 14 * unit / 3;
+	for (int y = 0; y < 3; ++y)
+	{
+		for (int x = 0; x < 3; ++x)
+		{
+			const qreal u = x / 2.0, v = y / 2.0;
+			const QColor top = QColor::fromRgbF(corners[0].redF() * (1 - u) + corners[1].redF() * u, corners[0].greenF() * (1 - u) + corners[1].greenF() * u,
+			    corners[0].blueF() * (1 - u) + corners[1].blueF() * u);
+			const QColor bottom = QColor::fromRgbF(corners[2].redF() * (1 - u) + corners[3].redF() * u, corners[2].greenF() * (1 - u) + corners[3].greenF() * u,
+			    corners[2].blueF() * (1 - u) + corners[3].blueF() * u);
+			QColor colour = QColor::fromRgbF(top.redF() * (1 - v) + bottom.redF() * v, top.greenF() * (1 - v) + bottom.greenF() * v, top.blueF() * (1 - v) + bottom.blueF() * v);
+			if ((x + y) & 1)
+				colour = colour.darker(170);
+			QPainterPath square;
+			square.addRect(QRectF(1 * unit + x * cell, 1 * unit + y * cell, cell, cell));
+			paintGlossy(painter, square, colour, unit * 0.4);
+		}
+	}
+	return pixmap;
+}
+
+QPixmap paintTexturesOff(int size)
+{
+	QPixmap pixmap = blank(size);
+	QPainter painter(&pixmap);
+	const qreal unit = size / 16.0;
+	QPainterPath frame;
+	frame.addRoundedRect(QRectF(1 * unit, 2 * unit, 14 * unit, 12 * unit), unit, unit);
+	paintGlossy(painter, frame, s_Metal, unit);
+	return pixmap;
+}
+
 } // namespace
 
 namespace Icons {
@@ -1057,6 +1166,42 @@ QIcon frameSelection()
 QIcon grid()
 {
 	static const QIcon s_Icon = iconOf(paintGrid);
+	return s_Icon;
+}
+
+QIcon surfaceShaded()
+{
+	static const QIcon s_Icon = iconOf(paintSurfaceShaded);
+	return s_Icon;
+}
+
+QIcon surfaceShadedWire()
+{
+	static const QIcon s_Icon = iconOf(paintSurfaceShadedWire);
+	return s_Icon;
+}
+
+QIcon surfaceWire()
+{
+	static const QIcon s_Icon = iconOf(paintSurfaceWire);
+	return s_Icon;
+}
+
+QIcon texturesShown()
+{
+	static const QIcon s_Icon = iconOf(paintTexturesShown);
+	return s_Icon;
+}
+
+QIcon texturesChecker()
+{
+	static const QIcon s_Icon = iconOf(paintTexturesChecker);
+	return s_Icon;
+}
+
+QIcon texturesOff()
+{
+	static const QIcon s_Icon = iconOf(paintTexturesOff);
 	return s_Icon;
 }
 

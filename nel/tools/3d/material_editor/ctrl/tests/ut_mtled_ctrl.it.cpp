@@ -1,7 +1,7 @@
 /**
  * \file ut_mtled_ctrl.it.cpp
  * \brief The method groups app, project, doc, material and view of the control endpoint, its events,
- * its trust gate and its lease, on the editor running in the test process with a real session:
+ * what it refuses while its content is untrusted and its lease, on the editor running in the test process with a real session:
  * generated models, the repository's street.max, and with NEL_GRAPHICS_DIR files of the graphics
  * checkout. Every step goes through the endpoint, from a client on a thread of its own.
  * \author Jan Boon (Kaetemi)
@@ -28,24 +28,45 @@
  */
 
 #include <QColor>
+#include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QLabel>
+#include <QPlainTextEdit>
+#include <QMessageBox>
 #include <QSettings>
+#include <QStatusBar>
 #include <QThread>
 
+#include "doc/path_text.h"
+#include "ctrl/ctrl_method.h"
 #include "ctrl_test_support.h"
+#include "doc/document.h"
+#include "doc/export_tools.h"
+#include "doc/user_folders.h"
+#include "integration_support.h"
+#include "ui/lighting_controller.h"
+#include "shared_widgets/command_log.h"
+#include "ui/main_window.h"
+#include "ui/scene_file_commands.h"
+#include "ui/session_controller.h"
+#include "viewport/viewport_widget.h"
+#include "viewport/zone_light_preview.h"
 
 #ifdef NL_MTLED_WITH_MAX
 #include "doc/backend_max.h"
 #endif
 
 #include <nel/misc/common.h>
+#include <nel/misc/debug.h>
 #include <nel/misc/json.h>
 #include <nel/misc/time_nl.h>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -342,7 +363,7 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 
 TEST(MtledCtrl, TheProjectFollowsTheOpenedFile)
 {
-	// untrusted: a trusted endpoint needs the project on the command line
+	// untrusted content: --ctrl-trusted needs the project on the command line
 	CCtrlFixture f(false);
 	f.Editor.Project.writeObjModel("models/crate.obj");
 	const QString other = f.Editor.Project.scratch().filePath("other");
@@ -533,8 +554,11 @@ TEST(MtledCtrl, View)
 		EXPECT_LT(differingPixels(plain, screenshot(client)), 20);
 
 		// background and lights, as View > Background Colour and the Lighting panel
+		const uint64 backgroundFrom = nextEvent(client);
 		const CJsonValue lit = ok(client, "view.lighting", json("{\"background\": [200, 30, 30], \"sets\": {\"view\": false}}"));
 		EXPECT_EQ(lit.get("background").toString(), "[200,30,30]");
+		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "view_options_changed" }, backgroundFrom, 5000), "view_options_changed", "\"background\":[200,30,30]"))
+		    << "the event carries the background";
 		EXPECT_EQ(lit.get("lighting").get("sets").get("view").getString(), "off");
 		const QImage red = screenshot(client);
 		EXPECT_EQ(QColor(red.pixel(1, 1)).red(), 200);
@@ -810,6 +834,580 @@ TEST(MtledCtrl, TheNelDataOfAGltfAndTheMesh)
 	});
 }
 
+/// Save As glTF, the place of the NeL data with a save, and Export Scene through the endpoint: the plan, the export in the
+/// background with its events and its result, the copy that the editor continues on, the refusals.
+TEST(MtledCtrl, SaveAsTheNelDataAndTheExport)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	const QString out = f.Editor.Project.scratch().filePath("export_out");
+	QDir().mkpath(out);
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	bool tool = false;
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\"}"), 70000);
+		// what an export would run, for any caller
+		const CJsonValue plan = ok(client, "doc.export_plan");
+		ASSERT_EQ(plan.get("steps").size(), 1u) << plan.toString();
+		EXPECT_EQ(plan.get("steps").at(0).get("tool").getString(), "mesh_export");
+		EXPECT_EQ(plan.get("kind").getString(), "assimp");
+		EXPECT_TRUE(refused(client, "doc.export_plan", json("{\"lightmaps\": true}")).find("no lightmap setup") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.export", json("{\"folder\": \"relative/out\"}")).find("absolute") != std::string::npos);
+		tool = plan.get("steps").at(0).get("installed").getBool();
+		// with trusted content the endpoint gives where the tool is
+		EXPECT_TRUE(plan.get("steps").at(0).has("tool_path")) << plan.toString();
+		const uint64 from = nextEvent(client);
+		if (tool)
+		{
+			// the export, waited for; its events
+			CJsonValue args = CJsonValue::object();
+			args.set("folder", QDir::toNativeSeparators(out).toStdString());
+			args.set("timeout_ms", (sint32)120000);
+			const CJsonValue state = ok(client, "doc.export", args, 130000);
+			EXPECT_FALSE(state.get("running").getBool()) << state.toString();
+			EXPECT_EQ(state.get("kind").getString(), "export");
+			ASSERT_EQ(state.get("results").size(), 1u) << state.toString();
+			EXPECT_EQ(state.get("results").at(0).get("status").getString(), "written") << state.toString();
+			EXPECT_TRUE(state.get("files").size() > 0) << state.toString();
+			EXPECT_TRUE(state.get("text").getString().find("exported into") != std::string::npos);
+			const CJsonValue list = events(client, { "export_started", "export_progress", "export_finished" }, from, 5000);
+			EXPECT_TRUE(hasEvent(list, "export_started")) << list.toString();
+			EXPECT_TRUE(hasEvent(list, "export_finished")) << list.toString();
+			EXPECT_EQ(ok(client, "app.state").get("export").get("kind").getString(), "export");
+			EXPECT_EQ(ok(client, "doc.export_state").get("files").size(), state.get("files").size());
+			EXPECT_TRUE(refused(client, "doc.export_cancel").find("no export") != std::string::npos);
+		}
+		// the place of the NeL data, with a save
+		ok(client, "material.select", json("{\"name\": \"Red\"}"));
+		ok(client, "material.set", json("{\"values\": {\"bTwoSided\": false}}"));
+		EXPECT_TRUE(refused(client, "doc.export", json("{\"folder\": \"C:/nowhere\"}")).find("unsaved edits") != std::string::npos);
+		const bool rememberedBefore = f.Editor.settings().nelDataInFile();
+		const CJsonValue saved = ok(client, "doc.save_nel_data", json("{\"place\": \"file\"}"));
+		EXPECT_EQ(saved.get("place").getString(), "file");
+		EXPECT_FALSE(saved.get("dirty").getBool()) << saved.toString();
+		EXPECT_EQ(f.Editor.settings().nelDataInFile(), rememberedBefore) << "the endpoint changes the model, not the user's default";
+		EXPECT_EQ(ok(client, "doc.capabilities").get("storage").get("place").getString(), "file");
+		EXPECT_TRUE(refused(client, "doc.save_nel_data", json("{\"place\": \"file\"}")).find("already") != std::string::npos);
+		// Save As glTF: the copy opens in place of the scene, with a history of its own
+		ok(client, "material.set", json("{\"values\": {\"bTwoSided\": true}}"));
+		const CJsonValue copied = ok(client, "doc.save_as", json("{\"path\": \"models/copy.gltf\"}"), 130000);
+		EXPECT_TRUE(copied.get("opened").getBool()) << copied.toString();
+		EXPECT_EQ(ok(client, "app.state").get("scene").get("path").getString(), "models/copy.gltf");
+		EXPECT_EQ(ok(client, "doc.undo_stack").get("count").getInt(-1), 0);
+		EXPECT_FALSE(ok(client, "app.state").get("scene").get("dirty").getBool());
+		// the refusals: an existing file without overwrite, the open file
+		EXPECT_TRUE(refused(client, "doc.save_as", json("{\"path\": \"models/quads.gltf\"}")).find("confirm replacing it") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.save_as", json("{\"path\": \"models/copy.gltf\", \"overwrite\": true}")).find("the open file") != std::string::npos);
+		EXPECT_TRUE(refused(client, "doc.save_as", json("{\"path\": \"models/copy.obj\"}")).find("not a .gltf") != std::string::npos);
+	});
+	EXPECT_TRUE(QFileInfo::exists(f.Editor.Project.file("models/copy.gltf")));
+	if (!tool)
+		GTEST_SKIP() << "the export through the endpoint was not run: mesh_export is not beside the test (WITH_ASSIMP builds it)";
+}
+
+/// An endpoint with untrusted content follows an export of the user: the folder relative to the graphics folder or null, the tools by
+/// name, the commands and the result without places on disk outside the graphics folder.
+TEST(MtledCtrl, AnEndpointWithUntrustedContentGivesTheExportWithoutPlacesOutsideTheProject)
+{
+	CCtrlFixture f(false);
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	// a folder outside the graphics folder, and the folder of the tools
+	const QString out = f.Editor.Project.scratch().filePath("export_untrusted");
+	QDir().mkpath(out);
+	const std::string places[] = { QDir::cleanPath(out).toStdString(), QDir::toNativeSeparators(QDir::cleanPath(out)).toStdString(),
+		QDir::cleanPath(NLMTLDOC::exportToolFolder()).toStdString(), QDir::toNativeSeparators(QDir::cleanPath(NLMTLDOC::exportToolFolder())).toStdString() };
+	const auto expectNoPlace = [&places](const CJsonValue &answer) {
+		const std::string text = answer.toString();
+		for (const std::string &p : places)
+		{
+			// the JSON text escapes the backslashes of a path
+			std::string escaped;
+			for (char c : p)
+				escaped += c == '\\' ? std::string("\\\\") : std::string(1, c);
+			EXPECT_EQ(std::string::npos, text.find(escaped)) << p << " in " << text;
+		}
+	};
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\"}"), 70000);
+		const CJsonValue plan = ok(client, "doc.export_plan");
+		ASSERT_EQ(plan.get("steps").size(), 1u) << plan.toString();
+		EXPECT_EQ(plan.get("steps").at(0).get("tool").getString(), "mesh_export");
+		EXPECT_TRUE(plan.get("steps").at(0).has("installed")) << plan.toString();
+		EXPECT_FALSE(plan.get("steps").at(0).has("tool_path")) << plan.toString();
+		expectNoPlace(plan);
+	});
+	// the user exports from the window
+	if (!QFileInfo(NLMTLDOC::exportToolPath("mesh_export")).isFile())
+		GTEST_SKIP() << "mesh_export is not beside the test (WITH_ASSIMP builds it)";
+	CSceneFileCommands *commands = f.Editor.window()->fileCommands();
+	ASSERT_TRUE(commands->startExport(out, false, false, error)) << error.toStdString();
+	ASSERT_TRUE(waitUntil([commands]() { return !commands->running(); }, 120000));
+	ASSERT_EQ(0, commands->job()->result().failedCount()) << commands->resultText().toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		const CJsonValue state = ok(client, "doc.export_state");
+		EXPECT_EQ(state.get("kind").getString(), "export");
+		EXPECT_TRUE(state.has("folder") && state.get("folder").isNull()) << state.toString();
+		ASSERT_EQ(state.get("results").size(), 1u) << state.toString();
+		EXPECT_EQ(state.get("results").at(0).get("command").getString().find("mesh_export "), 0u) << state.toString();
+		EXPECT_TRUE(state.get("text").getString().find("exported into '<the export folder>'") != std::string::npos) << state.toString();
+		EXPECT_TRUE(state.get("files").size() > 0) << state.toString();
+		expectNoPlace(state);
+		// the status line says the export's result as the window does, its folder named
+		const CJsonValue app = ok(client, "app.state");
+		EXPECT_NE(std::string::npos, app.get("status").getString().find("exported into '<the export folder>'")) << app.toString();
+		expectNoPlace(app);
+		const CJsonValue started = events(client, { "export_started" }, 0, 2000);
+		ASSERT_TRUE(hasEvent(started, "export_started")) << started.toString();
+		expectNoPlace(started);
+		const CJsonValue status = events(client, { "status", "error_shown" }, 0, 2000);
+		EXPECT_TRUE(hasEvent(status, "status", "exported into")) << status.toString();
+		expectNoPlace(status);
+	});
+}
+
+namespace {
+
+/// The places of disk an answer must not give, in the forms the JSON text of an answer writes them: forward and native
+/// separators, the backslashes escaped; lower case, compared with the answer in lower case (the letter case of paths
+/// differs on Windows)
+std::vector<std::string> placeForms(const QStringList &places)
+{
+	std::vector<std::string> forms;
+	for (const QString &place : places)
+	{
+		if (place.isEmpty())
+			continue;
+		const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(place));
+		for (const QString &p : { clean, QDir::toNativeSeparators(clean) })
+		{
+			std::string escaped;
+			for (char c : p.toLower().toStdString())
+				escaped += c == '\\' ? std::string("\\\\") : std::string(1, c);
+			forms.push_back(escaped);
+		}
+	}
+	return forms;
+}
+
+void expectNoPlace(const std::vector<std::string> &forms, const CJsonValue &answer, const char *what)
+{
+	std::string text = answer.toString();
+	std::transform(text.begin(), text.end(), text.begin(), [](char c) { return (char)tolower((unsigned char)c); });
+	for (const std::string &p : forms)
+		EXPECT_EQ(std::string::npos, text.find(p)) << what << ": " << p << " in " << answer.toString().substr(0, 4000);
+}
+
+} // namespace
+
+/// The rule of the texts of the window while the content is untrusted, on texts as the window writes them.
+TEST(MtledCtrlText, PathsOutsideTheGraphicsFolderAreTakenOutAndNamed)
+{
+	const QString graphics = "C:/work/My Project/graphics";
+	const std::vector<NLMTLCTRL::SNamedPlace> places = { { "D:/exports/village", "<the export folder>" }, { "C:/Program Files/NeL", "<the folder of the editor>" },
+		{ "C:/Users/Jan Boon/AppData/Local/NeL", "<the per-user folder of the editor>" }, { "C:/Users/Jan Boon/AppData/Local/Temp", "<the temporary folder>" },
+		{ "C:/Users/Jan Boon", "<the home folder>" }, { "C:/work/My Project", "<the project>" } };
+	const auto clean = [&](const char *text) { return NLMTLCTRL::withoutOutsidePaths(QString::fromUtf8(text), graphics, places).toStdString(); };
+	// in the graphics folder: as it is, either separator, either letter case on Windows
+	EXPECT_EQ("Saved 'C:\\work\\My Project\\graphics\\props\\door.max'.", clean("Saved 'C:\\work\\My Project\\graphics\\props\\door.max'."));
+	EXPECT_EQ("C:/work/My Project/graphics/props/door.max is open", clean("C:/work/My Project/graphics/props/door.max is open"));
+	// the named places, with the rest of the path below them; quoted or bare, with spaces in their names
+	EXPECT_EQ("door.max exported into '<the export folder>' in 3.2 s: 41 files written.", clean("door.max exported into 'D:\\exports\\village' in 3.2 s: 41 files written."));
+	EXPECT_EQ("'<the export folder>\\shape\\door.shape' is read-only", clean("'D:\\exports\\village\\shape\\door.shape' is read-only"));
+	EXPECT_EQ("The landscape lighting cannot start <the folder of the editor>\\nl_material_editor.exe: no such file",
+	    clean("The landscape lighting cannot start C:\\Program Files\\NeL\\nl_material_editor.exe: no such file"));
+	EXPECT_EQ("the cache folder '<the per-user folder of the editor>/cache/zone_light/12-1' cannot be written",
+	    clean("the cache folder 'C:/Users/Jan Boon/AppData/Local/NeL/cache/zone_light/12-1' cannot be written"));
+	EXPECT_EQ("staged in <the temporary folder>\\nl_1", clean("staged in C:\\Users\\Jan Boon\\AppData\\Local\\Temp\\nl_1"));
+	EXPECT_EQ("<the home folder>\\Desktop\\notes.txt", clean("C:\\Users\\Jan Boon\\Desktop\\notes.txt"));
+	EXPECT_EQ("read from <the project>\\workspace\\common\\process.py", clean("read from C:\\work\\My Project\\workspace\\common\\process.py"));
+	// any other place: taken out whole, also unquoted with spaces in its folders, a share, a root, another drive
+	EXPECT_EQ("'<a path outside the graphics folder>' is not found", clean("'E:\\other project\\graphics\\crate.png' is not found"));
+	EXPECT_EQ("<a path outside the graphics folder> is missing", clean("C:\\Program Files (x86)\\Windows Kits\\10\\bin\\rc.exe is missing"));
+	EXPECT_EQ("on <a path outside the graphics folder>, then", clean("on \\\\server\\share\\textures, then"));
+	EXPECT_EQ("in <a path outside the graphics folder>.", clean("in /home/jan/ryzom/textures."));
+	// a folder whose name starts with a place's name, and a way back up out of a place, are other places
+	EXPECT_EQ("<a path outside the graphics folder>", clean("D:\\exports\\village2\\x.shape"));
+	EXPECT_EQ("'<a path outside the graphics folder>'", clean("'C:\\work\\My Project\\graphics\\..\\..\\secret.txt'"));
+	EXPECT_EQ("'<the project>\\graphics2\\x.max'", clean("'C:\\work\\My Project\\graphics2\\x.max'"));
+#ifdef Q_OS_WIN
+	EXPECT_EQ("c:\\WORK\\my project\\GRAPHICS\\a.max", clean("c:\\WORK\\my project\\GRAPHICS\\a.max"));
+	EXPECT_EQ("'<the export folder>'", clean("'d:\\EXPORTS\\Village'"));
+#endif
+	// no path: as it is
+	for (const char *text : { "see https://wiki.ryzom.dev/a/b", "shape/door.shape and/or 1/2", "Ctrl+Shift+A: Assign", "a ratio of 3 / 4", "" })
+		EXPECT_EQ(std::string(text), clean(text));
+}
+
+/// The reviewer's cases of the guess (R2 delta, L1 and L2), file: URLs, device paths, rich text, and the paths the editor noted
+/// (pathInText), which are replaced by their exact spelling whatever they hold
+TEST(MtledCtrlText, ThePathsOfAMessageAreTakenOutWhateverTheyHoldAndMarkupStays)
+{
+	const QString graphics = "C:/work/My Project/graphics";
+	const std::vector<NLMTLCTRL::SNamedPlace> places = { { "C:/work/My Project", "<the project>" } };
+	const auto clean = [&](const QString &text, const std::vector<QString> &noted = std::vector<QString>()) {
+		NLMTLDOC::CNotedPaths registry;
+		for (const QString &n : noted)
+			registry.notePath(n);
+		return NLMTLCTRL::withoutOutsidePaths(text, graphics, places, &registry).toStdString();
+	};
+	const std::string outside = "<a path outside the graphics folder>";
+	// an apostrophe, a comma and a semicolon inside the names of an unquoted path
+	EXPECT_EQ(outside, clean("C:\\temp\\outside place\\Jan's projects\\secret door.max"));
+	EXPECT_EQ(outside, clean("C:\\temp\\outside place\\Client A, Inc\\maps\\secret client.max"));
+	EXPECT_EQ(outside + " is open", clean("D:\\a; b\\maps\\x.max is open"));
+	// the comma and the apostrophe of the sentence still end it
+	EXPECT_EQ(outside + ", and " + outside, clean("C:\\one\\a.max, and C:\\two\\b.max"));
+	// a quoted path ends at its closing quote, not at an apostrophe inside it
+	EXPECT_EQ("'" + outside + "' is not found", clean("'E:\\Jan's files\\secret\\crate.png' is not found"));
+	// device paths and a path from the root of the current drive
+	EXPECT_EQ(outside + " is locked", clean("\\\\?\\C:\\Users\\Jan\\secret.max is locked"));
+	EXPECT_EQ(outside, clean("\\\\.\\C:\\Users\\Jan\\secret.max"));
+	EXPECT_EQ(outside, clean("\\\\?\\UNC\\server\\share\\secret.max"));
+	EXPECT_EQ("\\\\?\\C:\\work\\My Project\\graphics\\a.max", clean("\\\\?\\C:\\work\\My Project\\graphics\\a.max"));
+	EXPECT_EQ("in " + outside, clean("in \\Users\\Jan\\secret.max"));
+	// file: URLs, their percent encoding decoded
+	EXPECT_EQ("<a href=\"" + outside + "\">secret door.max</a>",
+	    clean("<a href=\"file:///C:/temp/outside%20place/Jan's%20projects/secret%20door.max\">secret door.max</a>"));
+	EXPECT_EQ("open " + outside, clean("open file:///D:/secret/x.max"));
+	EXPECT_EQ("open file:///C:/work/My%20Project/graphics/a.max", clean("open file:///C:/work/My%20Project/graphics/a.max"));
+	// rich text: the tags stay, the text between them and the values of their attributes are read
+	EXPECT_EQ("<a href=\"recent:0\">secret door.max</a>&nbsp;&nbsp;<span style=\"color:#808080\">" + outside + "</span>",
+	    clean("<a href=\"recent:0\">secret door.max</a>&nbsp;&nbsp;<span style=\"color:#808080\">C:\\temp\\outside place\\Jan's projects\\maps</span>"));
+	// the guess cannot tell a last folder name without a separator from the sentence: the window notes the forms it shows, with
+	// the path each stands for
+	NLMTLDOC::CNotedPaths forms;
+	forms.noteForm(QString::fromUtf8("C:\\temp\\\xE2\x80\xA6\\Jan's projects"), "C:\\temp\\outside place\\Jan's projects");
+	EXPECT_EQ("<span>" + outside + "</span>",
+	    NLMTLCTRL::withoutOutsidePaths(QString::fromUtf8("<span>C:\\temp\\\xE2\x80\xA6\\Jan's projects</span>"), graphics, places, &forms).toStdString());
+	EXPECT_EQ("<b>bold</b> and <i>a/b</i>", clean("<b>bold</b> and <i>a/b</i>"));
+	// a noted path is replaced by its exact spelling, whatever it holds, and its place still named
+	const std::vector<QString> noted = { "C:\\odd; name, here\\it's\\x 'y'.max", "C:\\work\\My Project\\notes\\a, b.txt" };
+	EXPECT_EQ("saved " + outside + "; done", clean("saved C:\\odd; name, here\\it's\\x 'y'.max; done", noted));
+	EXPECT_EQ("<the project>\\notes\\a, b.txt", clean("C:\\work\\My Project\\notes\\a, b.txt", noted));
+	EXPECT_EQ("[" + outside + "]", clean("[C:\\odd; name, here\\it's\\x 'y'.max]", noted));
+}
+
+/// What the window notes and how the rule finds it (R2 delta, N2): only absolute paths longer than their root and forms with the
+/// path they stand for (never a bare name); found where a path may start and a name ends, never inside a longer name; reaching
+/// on through the rest of a path below them; the text split into its whole paths by the noted ones and the guess together and
+/// each whole path judged once
+TEST(MtledCtrlText, NotedPathsAreFoundAtTheirBoundsAndEachWholePathIsJudgedOnce)
+{
+	const QString graphics = "C:/work/My Project/graphics";
+	const std::vector<NLMTLCTRL::SNamedPlace> places = { { "C:/work/My Project", "<the project>", true }, { "D:/exports/village", "<the export folder>" } };
+	const std::string outside = "<a path outside the graphics folder>";
+	NLMTLDOC::CNotedPaths noted;
+	const auto clean = [&](const QString &text) { return NLMTLCTRL::withoutOutsidePaths(text, graphics, places, &noted).toStdString(); };
+	// not noted: a root, a share alone, a relative path, a bare name (the start page's form of a file at the graphics root)
+	noted.notePath("D:\\");
+	noted.notePath("\\\\server\\share\\");
+	noted.notePath("relative\\folder");
+	noted.noteForm("door.gltf", "C:\\work\\My Project\\graphics\\door.gltf");
+	noted.noteForm("D:\\", "D:\\");
+	EXPECT_EQ(0, noted.pathCount());
+	EXPECT_EQ(0, noted.formCount());
+	// a recent file at the root of a drive notes the file, not the drive: a line naming another folder of the drive gives
+	// nothing of it (the review: "<a path outside the graphics folder>other project\textures\a.png")
+	noted.notePath("D:\\test.max");
+	noted.notePath(QDir::toNativeSeparators(QFileInfo("D:/test.max").absolutePath()));
+	EXPECT_EQ(1, noted.pathCount());
+	EXPECT_EQ("ERROR: cannot open " + outside, clean("ERROR: cannot open D:\\other project\\textures\\a.png"));
+	EXPECT_EQ("ERROR: cannot open " + outside, clean("ERROR: cannot open D:\\test.max"));
+	// the title of a file at the root of the graphics folder (reproduced by the review): its name as it is, the project named
+	noted.notePath("C:\\work\\My Project");
+	EXPECT_EQ("door.gltf[*] - NeL Material Editor - <the project>", clean("door.gltf[*] - NeL Material Editor - C:\\work\\My Project"));
+	// a path below a noted folder is one path, judged whole: in the graphics folder as it is (the folder tooltips of Select
+	// Texture, a tool's line), elsewhere in the project named with the rest below it
+	EXPECT_EQ("C:\\work\\My Project\\graphics\\textures\\trees", clean("C:\\work\\My Project\\graphics\\textures\\trees"));
+	EXPECT_EQ("'C:\\work\\My Project\\graphics\\textures\\trees' holds 3 textures", clean("'C:\\work\\My Project\\graphics\\textures\\trees' holds 3 textures"));
+	EXPECT_EQ("<the project>\\workspace\\common\\process.py", clean("C:\\work\\My Project\\workspace\\common\\process.py"));
+#ifdef Q_OS_WIN
+	EXPECT_EQ("c:/work/my project/GRAPHICS/b.max", clean("c:/work/my project/GRAPHICS/b.max"));
+#endif
+	// a noted folder is not the start of a folder of a longer name: that one is judged whole
+	noted.notePath("D:\\proj");
+	noted.notePath("D:\\exports\\village");
+	EXPECT_EQ(outside, clean("D:\\project2\\x.png"));
+	EXPECT_EQ(outside + " is open", clean("D:\\proj old\\x.png is open"));
+	EXPECT_EQ(outside, clean("D:\\proj(2)\\x.png"));
+	EXPECT_EQ(outside, clean("D:\\exports\\village2\\x.shape"));
+	EXPECT_EQ("<the export folder>\\shape\\x.shape", clean("D:\\exports\\village\\shape\\x.shape"));
+	EXPECT_EQ(outside, clean("C:\\work\\My Project2\\graphics\\x.max"));
+	// relative forms: one of a file in the project stays as it is; one of a file elsewhere (from the current folder) names its
+	// folders, and is taken out
+	noted.noteForm("textures\\door.png", "C:\\work\\My Project\\graphics\\textures\\door.png");
+	noted.noteForm("workspace\\common\\process.py", "C:\\work\\My Project\\workspace\\common\\process.py");
+	noted.noteForm("secret client\\maps\\door.max", "E:\\clients\\secret client\\maps\\door.max");
+	EXPECT_EQ(3, noted.formCount());
+	EXPECT_EQ("Opened textures\\door.png.", clean("Opened textures\\door.png."));
+	EXPECT_EQ("read workspace\\common\\process.py", clean("read workspace\\common\\process.py"));
+	EXPECT_EQ("Opened " + outside + ".", clean("Opened secret client\\maps\\door.max."));
+	EXPECT_EQ("Opened " + outside, clean("Opened secret client\\maps\\door.max\\..\\x"));
+	// inside a longer name a form is not found ("mysecret client" is no form the window showed)
+	EXPECT_EQ("mysecret client\\maps\\door.max", clean("mysecret client\\maps\\door.max"));
+	// an elided form: as it is for a path of the graphics folder, taken out for a path outside
+	noted.noteForm(QString::fromUtf8("C:\\work\\\xE2\x80\xA6\\textures"), "C:\\work\\My Project\\graphics\\textures");
+	noted.noteForm(QString::fromUtf8("E:\\clients\\\xE2\x80\xA6\\maps"), "E:\\clients\\secret client\\maps");
+	EXPECT_EQ(QString::fromUtf8("<span>C:\\work\\\xE2\x80\xA6\\textures</span>").toStdString(), clean(QString::fromUtf8("<span>C:\\work\\\xE2\x80\xA6\\textures</span>")));
+	EXPECT_EQ("<span>" + outside + "</span>", clean(QString::fromUtf8("<span>E:\\clients\\\xE2\x80\xA6\\maps</span>")));
+	// the same path noted and written twice, and a path the window did not note beside them: each whole path once
+	noted.notePath("C:\\odd, name\\it's\\x.max");
+	EXPECT_EQ(outside + " and " + outside + ", then C:\\work\\My Project\\graphics\\a.max",
+	    clean("C:\\odd, name\\it's\\x.max and C:\\odd, name\\it's\\x.max, then C:\\work\\My Project\\graphics\\a.max"));
+	// a form noted again stands for the path of its last noting; forgotten, nothing is found
+	noted.noteForm("textures\\door.png", "E:\\clients\\textures\\door.png");
+	EXPECT_EQ("Opened " + outside + ".", clean("Opened textures\\door.png."));
+	noted.forget();
+	EXPECT_EQ(0, noted.pathCount() + noted.formCount());
+	EXPECT_EQ("Opened textures\\door.png.", clean("Opened textures\\door.png."));
+}
+
+/// The noted paths and forms are bounded each on their own, the least recently noted going first; any thread
+TEST(MtledCtrlText, TheNotedPathsKeepTheMostRecentlyNotedAndTakeAnyThread)
+{
+	NLMTLDOC::CNotedPaths noted(3, 2);
+	NLMTLDOC::SNotedMatch match;
+	noted.notePath("C:\\a\\one");
+	noted.notePath("C:\\a\\two");
+	noted.notePath("C:\\a\\three");
+	noted.notePath("C:\\a\\one");
+	noted.notePath("C:\\a\\four");
+	EXPECT_EQ(3, noted.pathCount());
+	EXPECT_TRUE(noted.match("C:\\a\\one", 0, match));
+	EXPECT_FALSE(noted.match("C:\\a\\two", 0, match));
+	EXPECT_TRUE(noted.match("C:\\a\\four is", 0, match));
+	EXPECT_EQ(9, match.Length);
+	EXPECT_FALSE(match.Form);
+	noted.noteForm("x\\y", "C:\\a\\x\\y");
+	noted.noteForm("x\\z", "C:\\a\\x\\z");
+	noted.noteForm("x\\w", "C:\\a\\x\\w");
+	EXPECT_EQ(2, noted.formCount());
+	EXPECT_EQ(3, noted.pathCount());
+	EXPECT_FALSE(noted.match("x\\y", 0, match));
+	ASSERT_TRUE(noted.match("x\\w", 0, match));
+	EXPECT_TRUE(match.Form);
+	EXPECT_TRUE(match.Relative);
+	EXPECT_EQ("C:\\a\\x\\w", match.Path.toStdString());
+	// a path noted at every redraw keeps its place and the bound
+	for (int i = 0; i < 5000; ++i)
+		noted.notePath("C:\\a\\one");
+	EXPECT_EQ(3, noted.pathCount());
+	EXPECT_TRUE(noted.match("C:\\a\\four", 0, match));
+	// threads noting while another finds
+	NLMTLDOC::CNotedPaths shared;
+	std::vector<std::thread> threads;
+	for (int t = 0; t < 4; ++t)
+	{
+		threads.push_back(std::thread([&shared, t]() {
+			for (int i = 0; i < 5000; ++i)
+				shared.notePath(QString("C:\\thread_%1\\file_%2.max").arg(t).arg(i));
+		}));
+	}
+	int found = 0;
+	for (int i = 0; i < 5000; ++i)
+		found += shared.match(QString("C:\\thread_0\\file_%1.max").arg(i), 0, match) ? 1 : 0;
+	for (std::thread &thread : threads)
+		thread.join();
+	EXPECT_EQ(NLMTLDOC::MaxNotedPaths, shared.pathCount());
+	EXPECT_GE(found, 0);
+}
+
+/// The cost of the rule with a full registry, on a typical text and on a large one (R2 delta, N2: every call copied and sorted
+/// every noted path and compared each at every place of the text; measured before at 0.5 ms and 12 s on this machine)
+TEST(MtledCtrlText, TheRuleStaysCheapWithAFullRegistry)
+{
+	const QString graphics = "C:/bench/project/graphics";
+	const std::vector<NLMTLCTRL::SNamedPlace> places = { { "C:/bench/project", "<the project>", true }, { "C:/Users/Jan/AppData/Local/Temp", "<the temporary folder>" } };
+	NLMTLDOC::CNotedPaths noted;
+	for (int i = 0; i < NLMTLDOC::MaxNotedPaths; ++i)
+		noted.notePath(QString("C:/bench/project/graphics/textures/folder_%1/texture_%2.dds").arg(i / 64).arg(i));
+	for (int i = 0; i < NLMTLDOC::MaxNotedForms; ++i)
+		noted.noteForm(QString::fromUtf8("C:\\bench\\project\\\xE2\x80\xA6\\folder_%1").arg(i), QString("C:/bench/project/graphics/textures/folder_%1").arg(i));
+	ASSERT_EQ(NLMTLDOC::MaxNotedPaths, noted.pathCount());
+	ASSERT_EQ(NLMTLDOC::MaxNotedForms, noted.formCount());
+	const QString typical = "'C:\\bench\\project\\graphics\\textures\\folder_3\\texture_200.dds' is not found in the texture folders of nel.cfg";
+	QString large;
+	for (int i = 0; i < 2000; ++i)
+		large += QString("  shape: C:\\bench\\project\\graphics\\textures\\folder_%1\\texture_%2.dds written, read from D:\\other place\\maps\\m_%2.max\n").arg(i / 64).arg(i);
+	QElapsedTimer timer;
+	timer.start();
+	const int n = 200;
+	QString typicalOut;
+	for (int i = 0; i < n; ++i)
+		typicalOut = NLMTLCTRL::withoutOutsidePaths(typical, graphics, places, &noted);
+	const double typicalMs = timer.nsecsElapsed() / 1e6 / n;
+	timer.restart();
+	const QString largeOut = NLMTLCTRL::withoutOutsidePaths(large, graphics, places, &noted);
+	const double largeMs = timer.nsecsElapsed() / 1e6;
+	printf("the rule: typical %d characters %.4f ms a call; large %d characters %.1f ms\n", (int)typical.size(), typicalMs, (int)large.size(), largeMs);
+	EXPECT_EQ(typical.toStdString(), typicalOut.toStdString());
+	EXPECT_EQ(-1, largeOut.indexOf("other place"));
+	EXPECT_EQ(2000, largeOut.count("<a path outside the graphics folder>"));
+	EXPECT_EQ(2000, largeOut.count("C:\\bench\\project\\graphics\\textures\\folder_"));
+	// bounds far above what a machine of the build takes, far below what the earlier registry took
+	EXPECT_LT(typicalMs, 5.0);
+	EXPECT_LT(largeMs, 2000.0);
+}
+
+/// Every text of the window an endpoint with untrusted content gives comes without the places of disk outside the graphics
+/// folder (README.md, Trusted content): the status line and its error, the title, the words of a dialog, the texts and tooltips of the widgets (ui.tree,
+/// ui.dialogs), the messages of the scene and of its materials, and the events that carry them; a path in the graphics folder
+/// stays.
+TEST(MtledCtrl, AnEndpointWithUntrustedContentGivesTheTextsOfTheWindowWithoutPlacesOutsideTheGraphicsFolder)
+{
+	CCtrlFixture f(false);
+	const QString otherProject = QDir::cleanPath(f.Editor.Project.scratch().filePath("other project"));
+	const QString otherTexture = otherProject + "/graphics/props/crate.png";
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	CMainWindow *window = f.Editor.window();
+	// the places: the export folder (outside the project), the folder of the editor and its tools, the per-user folder, the
+	// temporary and home folders, the other project
+	const QString exportFolder = QDir::cleanPath(f.Editor.Project.scratch().filePath("export of texts"));
+	const QString editor = QDir::cleanPath(QCoreApplication::applicationDirPath());
+	const QString user = QDir::cleanPath(NLMTLDOC::userFolder());
+	const QString temp = QDir::cleanPath(QDir::tempPath());
+	const std::vector<std::string> forms = placeForms({ exportFolder, editor, NLMTLDOC::exportToolFolder(), user, temp, QDir::homePath(), otherProject });
+	const QString inside = QDir::toNativeSeparators(f.Editor.Project.file("models/quads.gltf"));
+	const QString text = QString("Exported into '%1' with %2 (the log: %3; staged in %4); the texture '%5'; the scene %6")
+	                         .arg(QDir::toNativeSeparators(exportFolder + "/shape"), QDir::toNativeSeparators(editor + "/shape_lightmapper.exe"),
+	                             QDir::toNativeSeparators(user + "/nl_material_editor.log"), temp + "/nl_export_1", otherTexture, inside);
+	uint64 before = 0;
+	f.run([&](CCtrlTestClient &client) {
+		expectNoPlace(forms, ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\"}"), 70000), "doc.open");
+		before = nextEvent(client);
+	});
+	// the user gives a material a texture of another project by its absolute path: the messages of the material say it
+	NLMTLDOC::CDocument *doc = f.Editor.document();
+	ASSERT_TRUE(doc);
+	NLMTLDOC::TNodeId red = NLMTLDOC::NoNode;
+	for (NLMTLDOC::TNodeId id : doc->materialList())
+	{
+		if (doc->node(id)->name() == "Red")
+			red = id;
+	}
+	ASSERT_NE(NLMTLDOC::NoNode, red);
+	ASSERT_TRUE(doc->setTexMapFile(red, 0, QDir::toNativeSeparators(otherTexture).toStdString(), &error)) << error.toStdString();
+	f.Editor.settle(100);
+	f.run([&](CCtrlTestClient &client) {
+		expectNoPlace(forms, ok(client, "doc.capabilities"), "doc.capabilities");
+		expectNoPlace(forms, ok(client, "doc.undo_stack"), "doc.undo_stack");
+		const CJsonValue tree = ok(client, "material.tree");
+		expectNoPlace(forms, tree, "material.tree");
+		const CJsonValue get = ok(client, "material.get", CJsonValue::object().set("material", materialId(tree, "Red")));
+		expectNoPlace(forms, get, "material.get");
+		// the texture of the other project is said, named, not given
+		EXPECT_NE(std::string::npos, get.get("problems").toString().find("<a path outside the graphics folder>")) << get.get("problems").toString();
+		expectNoPlace(forms, events(client, { "undo_changed", "material_changed" }, before, 3000), "the events of the edit");
+	});
+	// the status line, its error, the title, a label and its tooltip
+	uint64 from = 0;
+	f.run([&](CCtrlTestClient &client) { from = nextEvent(client); });
+	window->showHint(text, 120000);
+	window->showError(text);
+	const QString title = window->windowTitle();
+	window->setWindowTitle(text);
+	QLabel *label = new QLabel(text, window->statusBar());
+	label->setObjectName("pathsLabel");
+	label->setToolTip(text);
+	window->statusBar()->addWidget(label);
+	label->show();
+	f.Editor.settle(50);
+	f.run([&](CCtrlTestClient &client) {
+		const CJsonValue state = ok(client, "app.state");
+		expectNoPlace(forms, state, "app.state");
+		EXPECT_NE(std::string::npos, state.get("status").getString().find("'<a path outside the graphics folder>' with <the folder of the editor>"))
+		    << state.get("status").getString();
+		// a path in the graphics folder stays
+		EXPECT_NE(std::string::npos, state.get("error").getString().find(inside.toStdString())) << state.get("error").getString();
+		expectNoPlace(forms, ok(client, "ctrl.state"), "ctrl.state");
+		const CJsonValue shown = events(client, { "status", "error_shown" }, from, 5000);
+		EXPECT_TRUE(hasEvent(shown, "status")) << shown.toString();
+		EXPECT_TRUE(hasEvent(shown, "error_shown")) << shown.toString();
+		expectNoPlace(forms, shown, "the events status and error_shown");
+		const CJsonValue labelTree = ok(client, "ui.tree", json("{\"root\": \"pathsLabel\", \"depth\": 0}"));
+		EXPECT_NE(std::string::npos, labelTree.toString().find("tooltip")) << labelTree.toString();
+		expectNoPlace(forms, labelTree, "ui.tree of a label");
+		expectNoPlace(forms, ok(client, "ui.tree", json("{\"depth\": 3}")), "ui.tree of the window");
+	});
+	window->setWindowTitle(title);
+	delete label;
+	// a dialog of the window: its title and words
+	QMessageBox *box = new QMessageBox(QMessageBox::Warning, QString("Export into %1").arg(QDir::toNativeSeparators(exportFolder)), text, QMessageBox::Ok, window);
+	box->setWindowModality(Qt::ApplicationModal);
+	box->show();
+	f.Editor.settle(50);
+	f.run([&](CCtrlTestClient &client) {
+		const CJsonValue dialogs = ok(client, "ui.dialogs");
+		EXPECT_NE(std::string::npos, dialogs.toString().find("Exported into")) << dialogs.toString();
+		expectNoPlace(forms, dialogs, "ui.dialogs");
+		expectNoPlace(forms, ok(client, "app.state"), "app.state with a dialog");
+		expectNoPlace(forms, ok(client, "ctrl.state"), "ctrl.state with a dialog");
+		const CJsonValue opened = events(client, { "dialog_opened" }, from, 5000);
+		EXPECT_TRUE(hasEvent(opened, "dialog_opened")) << opened.toString();
+		expectNoPlace(forms, opened, "the event dialog_opened");
+	});
+	box->close();
+	delete box;
+}
+
+#ifdef NL_MTLED_WITH_MAX
+/// The texts of the view's calculations: a lighting of the landscape that fails in the per-user cache folder says the
+/// folder by its name while the content of the endpoint is untrusted, in view.state and in its event.
+TEST(MtledCtrl, AnEndpointWithUntrustedContentGivesTheLandscapeLightingFailureWithoutThePerUserFolder)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f(false);
+	QString error;
+	ASSERT_TRUE(f.start(error, false)) << error.toStdString();
+	if (!f.Editor.viewReady())
+		GTEST_SKIP() << f.Editor.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.Editor.openFile(corpusGraphics() + "/landscape/ligo/jungle/max/zonematerial-jungle-1.max", error)) << error.toStdString();
+	// a per-user folder where the cache folder of the lighting cannot be made: the failure names the folder
+	const QByteArray userBefore = qgetenv("NL_MTLED_USER_DIR");
+	const QString user = QDir::cleanPath(f.Editor.Project.scratch().filePath("unwritable user"));
+	QDir().mkpath(user);
+	{
+		QFile blocker(user + "/cache");
+		ASSERT_TRUE(blocker.open(QIODevice::WriteOnly));
+		blocker.write("a file where the cache folder would be");
+	}
+	qputenv("NL_MTLED_USER_DIR", QDir::toNativeSeparators(user).toUtf8());
+	CZoneLightPreview *preview = f.Editor.controller()->zoneLighting();
+	uint64 from = 0;
+	f.run([&](CCtrlTestClient &client) {
+		from = nextEvent(client);
+		// a scene of zones alone: no lightmap receiver, and the switch is there for its landscape
+		const CJsonValue lightmaps = ok(client, "view.state").get("lighting").get("lightmaps");
+		EXPECT_TRUE(lightmaps.get("available").getBool()) << lightmaps.toString();
+		EXPECT_FALSE(lightmaps.has("unavailable")) << lightmaps.toString();
+	});
+	SLighting lighting = f.Editor.window()->lighting()->lighting();
+	lighting.Lightmaps = true;
+	f.Editor.window()->lighting()->setLighting(lighting);
+	const bool failed = waitUntil([preview]() { return preview->status().State == "failed"; }, 30000);
+	const QStringList failures = preview->status().Failures;
+	const std::vector<std::string> forms = placeForms({ user });
+	f.run([&](CCtrlTestClient &client) {
+		const CJsonValue state = ok(client, "view.state");
+		expectNoPlace(forms, state, "view.state");
+		const CJsonValue lit = state.get("landscape").get("lighting");
+		EXPECT_NE(std::string::npos, lit.toString().find("<the per-user folder of the editor>")) << lit.toString();
+		const CJsonValue finished = events(client, { "landscape_lighting_finished" }, from, 10000);
+		EXPECT_TRUE(hasEvent(finished, "landscape_lighting_finished")) << finished.toString();
+		expectNoPlace(forms, finished, "the event landscape_lighting_finished");
+	});
+	qputenv("NL_MTLED_USER_DIR", userBefore);
+	ASSERT_TRUE(failed) << preview->status().State.toStdString();
+	EXPECT_TRUE(failures.join(" ").contains(user)) << "the failure names the folder in the window: " << failures.join(" ").toStdString();
+}
+#endif
+
 namespace {
 
 /// A list of one node id, for the arguments of the scene methods
@@ -1024,6 +1622,51 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		const QImage withGrid = screenshot(client);
 		EXPECT_FALSE(withGrid == picture) << "the grid shows";
 		EXPECT_FALSE(ok(client, "view.grid", json("{\"enabled\": false}")).get("enabled").getBool());
+		// the display switches and the outline of the selected node (selected above)
+		const std::string dirtyBefore = ok(client, "app.state").get("dirty").toString();
+		const CJsonValue display = ok(client, "view.display");
+		EXPECT_EQ(display.get("surface").getString(), "shaded") << display.toString();
+		EXPECT_EQ(display.get("textures").getString(), "textured");
+		EXPECT_TRUE(display.get("outline").getBool());
+		EXPECT_EQ(display.get("outlined_view_nodes").size(), 1u) << display.toString();
+		EXPECT_EQ(display.get("checker_cell_texels").getInt(0), 64) << "the trame's cells";
+		EXPECT_EQ(display.get("textures_without_alpha").getInt(-1), 0);
+		EXPECT_TRUE(display.get("textures_problem").getString().empty());
+		const QImage outlined = screenshot(client);
+		EXPECT_EQ(ok(client, "view.state").get("outlined_in_last_frame").getInt(0), 1);
+		const CJsonValue changed = ok(client, "view.display", json("{\"surface\": \"wire\", \"textures\": \"checker\", \"outline\": false}"));
+		EXPECT_EQ(changed.get("surface").getString(), "wire") << changed.toString();
+		EXPECT_EQ(changed.get("textures").getString(), "checker");
+		EXPECT_FALSE(changed.get("outline").getBool());
+		const CJsonValue viewState = ok(client, "view.state");
+		EXPECT_EQ(viewState.get("surface").getString(), "wire") << viewState.toString();
+		EXPECT_EQ(viewState.get("textures").getString(), "checker");
+		const QImage wired = screenshot(client);
+		EXPECT_FALSE(wired == outlined) << "the wireframe shows";
+		EXPECT_EQ(ok(client, "view.state").get("outlined_in_last_frame").getInt(0), 0) << "the outline off";
+		EXPECT_EQ(ok(client, "view.display").get("textures_shown").getString(), "checker") << "the materials of the view follow at the frame";
+		EXPECT_FALSE(refused(client, "view.display", json("{\"surface\": \"solid\"}")).empty());
+		EXPECT_EQ(ok(client, "view.state").get("surface").getString(), "wire") << "a refused call changes nothing";
+		ok(client, "view.display", json("{\"surface\": \"shaded\", \"textures\": \"textured\", \"outline\": true}"));
+		// the left button as in the window: a drag from empty space pans, a drag from the node selects it without panning
+		const std::string atStart = ok(client, "view.camera").get("position").toString();
+		ok(client, "scene.select", json("{\"nodes\": []}"));
+		const CJsonValue panned = ok(client, "view.pan", json("{\"left\": true, \"x\": 2, \"y\": 2, \"dx\": 60, \"dy\": 10}"));
+		EXPECT_NE(panned.get("position").toString(), atStart) << panned.toString();
+		EXPECT_EQ(ok(client, "app.state").get("selected_nodes").size(), 0u);
+		ok(client, "view.history", json("{\"step\": \"previous\"}"));
+		const CJsonValue fromNode = ok(client, "view.pan", CJsonValue::object().set("left", true).set("x", (sint32)pickedX).set("y", (sint32)pickedY).set("dx", (sint32)60));
+		EXPECT_EQ(fromNode.get("position").toString(), atStart) << "a drag that starts on a node does not pan";
+		EXPECT_EQ(ok(client, "app.state").get("selected_nodes").size(), 1u) << "it selects the node";
+		EXPECT_FALSE(refused(client, "view.pan", json("{\"left\": true, \"fast\": true, \"dx\": 10}")).empty());
+		EXPECT_FALSE(refused(client, "view.pan", json("{\"left\": true, \"x\": 5, \"dx\": 10}")).empty()) << "x without y";
+		EXPECT_FALSE(refused(client, "view.pan", json("{\"x\": 5, \"y\": 5, \"dx\": 10}")).empty()) << "a point without left";
+		// the selected node framed (F), then the model (Frame All)
+		EXPECT_FALSE(ok(client, "view.frame", json("{\"selection\": true}")).get("target").isNull());
+		ok(client, "scene.select", json("{\"nodes\": []}"));
+		EXPECT_TRUE(refused(client, "view.frame", json("{\"selection\": true}")).find("No node is selected") != std::string::npos);
+		ok(client, "view.frame");
+		EXPECT_EQ(ok(client, "app.state").get("dirty").toString(), dirtyBefore) << "no display switch is an edit";
 
 		// a .max file of Scene version 0x2004 in place of the glTF, whose undone assignment is dropped (discard): its tree,
 		// and assignments refused with the reason
@@ -1045,7 +1688,7 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 	});
 }
 
-TEST(MtledCtrl, TrustGate)
+TEST(MtledCtrl, WhatAnEndpointWithUntrustedContentRefuses)
 {
 	// what an endpoint without --ctrl-trusted refuses, and that it still looks and edits in memory
 	std::set<std::string> privileged;
@@ -1078,17 +1721,18 @@ TEST(MtledCtrl, TrustGate)
 				}
 			}
 			for (const char *name : { "doc.save", "doc.revert", "doc.resolve_disk_change", "app.quit_discarding", "ui.click", "ui.type", "ui.spinner_drag",
-			         "ui.choose", "ui.key", "ui.action", "ui.menu", "ui.texture_dialog_do", "ui.color_dialog_do", "ctrl.run_command" })
+			         "ui.choose", "ui.key", "ui.action", "ui.menu", "ui.texture_dialog_do", "ui.color_dialog_do", "ctrl.run_command", "doc.save_as",
+			         "doc.save_nel_data", "doc.export", "doc.export_cancel" })
 				EXPECT_TRUE(privileged.count(name)) << name << " is not privileged";
 			for (const std::string &name : privileged)
 			{
 				const std::string error = refused(client, name, CJsonValue::object());
 				EXPECT_TRUE(error.find("runs only in a process started with --ctrl-trusted") != std::string::npos) << name << ": " << error;
 			}
-			// looking, and editing in memory, need no trust
+			// looking, and editing in memory, need no trusted content
 			ok(client, "doc.open", json("{\"path\": \"models/barrel.obj\"}"), 70000);
 			ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
-			// what lies outside the project stays with a trusted caller: the executable, the log, the store of the
+			// what lies outside the project is given only while the content is trusted: the executable, the log, the store of the
 			// settings, the recent files and folders elsewhere
 			const CJsonValue info = ok(client, "app.info");
 			EXPECT_FALSE(info.has("executable")) << info.toString();
@@ -1099,7 +1743,7 @@ TEST(MtledCtrl, TrustGate)
 			EXPECT_EQ(settings.get("recent_files").at(0).getString(), "models/crate.obj");
 			ok(client, "material.select", json("{\"name\": \"Wood\"}"));
 			ok(client, "material.set", json("{\"values\": {\"bTwoSided\": true}}"));
-			// beyond the project an untrusted caller learns nothing of the disk: one answer for a file that is not
+			// beyond the project, while the content is untrusted, nothing of the disk is given: one answer for a file that is not
 			// there, one that is no model and a model in no project; no network or device path
 			const QString outside = f.Editor.Project.scratch().filePath("outside");
 			QDir().mkpath(outside);
@@ -1129,7 +1773,7 @@ TEST(MtledCtrl, TrustGate)
 			EXPECT_TRUE(ok(client, "ui.rollout", json("{\"title\": \"NeL Textures\", \"open\": true}")).get("open").getBool());
 			ok(client, "doc.undo");
 		});
-		// the openings of an untrusted caller are not the user's recent files, and a rollout it opened or closed is not
+		// the openings while the content is untrusted are not the user's recent files, and a rollout ui.rollout opened or closed is not
 		// kept for the next start
 		EXPECT_EQ(f.Editor.settings().recentFiles(), recentBefore);
 		store->beginGroup("rollouts");
@@ -1137,7 +1781,7 @@ TEST(MtledCtrl, TrustGate)
 		store->endGroup();
 	}
 	ASSERT_FALSE(privileged.empty());
-	// the same methods are not refused for trust in a trusted endpoint (they may want other arguments)
+	// the same methods are not refused for the content when it is trusted (they may want other arguments)
 	CCtrlFixture f(true);
 	f.Editor.Project.writeObjModel("models/crate.obj");
 	QString error;
@@ -1242,6 +1886,86 @@ TEST(MtledCtrl, GraphicsCheckout)
 	});
 }
 
+TEST(MtledCtrl, PanoplyColors)
+{
+	const QString corpus = corpusGraphics();
+	if (corpus.isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	const QString panoplySource = QFileInfo(corpus).absolutePath() + "/leveldesign/workspace/common/characters_maps_hr";
+	if (!QFileInfo(panoplySource + "/directories.py").isFile())
+		GTEST_SKIP() << "the test root has no panoply settings";
+	CCtrlFixture f;
+	QString error;
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(NLMTLCORPUS::Character, error)) << error.toStdString();
+	// the panoply settings of the test root's workspace, and the masks of the character's textures
+	const QString panoplyTarget = f.Editor.Project.root() + "/leveldesign/workspace/common/characters_maps_hr";
+	QDir().mkpath(panoplyTarget);
+	ASSERT_TRUE(QFile::copy(QFileInfo(corpus).absolutePath() + "/leveldesign/workspace/projects.py", f.Editor.Project.root() + "/leveldesign/workspace/projects.py"));
+	for (const QString &file : QDir(panoplySource).entryList(QStringList() << "*.py" << "*.cfg", QDir::Files))
+		QFile::copy(panoplySource + "/" + file, panoplyTarget + "/" + file);
+	for (const QString &relative : f.Editor.Project.copiedFiles())
+	{
+		const QFileInfo info(relative);
+		for (const char *mask : { "skin", "user" })
+		{
+			const QString maskRelative = info.path() + "/mask/" + info.completeBaseName() + "_" + mask + "." + info.suffix().toLower();
+			if (!QFileInfo(corpus + "/" + maskRelative).isFile())
+				continue;
+			QDir().mkpath(QFileInfo(f.Editor.Project.file(maskRelative)).absolutePath());
+			QFile::copy(corpus + "/" + maskRelative, f.Editor.Project.file(maskRelative));
+		}
+	}
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	const std::string character = NLMTLCORPUS::Character;
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", character).set("timeout_ms", 150000), 160000);
+		// what the scene offers, in view.state
+		CJsonValue panoply = ok(client, "view.state").get("panoply");
+		ASSERT_TRUE(panoply.get("available").getBool()) << panoply.toString();
+		EXPECT_FALSE(panoply.get("enabled").getBool());
+		EXPECT_EQ(panoply.get("variant").getString(), "Off");
+		ASSERT_EQ(panoply.get("slots").size(), 2u) << panoply.toString();
+		EXPECT_EQ(panoply.get("slots").at(1).get("mask").getString(), "user");
+		EXPECT_EQ(panoply.get("slots").at(1).get("title").getString(), "User color");
+		EXPECT_EQ(panoply.get("slots").at(1).get("colors").size(), 8u);
+		const QImage off = screenshot(client);
+
+		// a color: the answer at once, the calculation in the background, then the event
+		const uint64 from = nextEvent(client);
+		panoply = ok(client, "view.panoply", json("{\"colors\": {\"user\": \"U5\"}}"));
+		EXPECT_TRUE(panoply.get("enabled").getBool());
+		EXPECT_EQ(panoply.get("variant").getString(), "FY U5");
+		EXPECT_TRUE(hasEvent(events(client, { "panoply_finished" }, from, 60000), "panoply_finished", "FY U5"));
+		EXPECT_TRUE(hasEvent(events(client, { "panoply_changed" }, from, 1000), "panoply_changed", "FY U5"));
+		panoply = ok(client, "view.state").get("panoply");
+		int shown = 0;
+		for (uint i = 0; i < panoply.get("textures").size(); ++i)
+		{
+			const CJsonValue &texture = panoply.get("textures").at(i);
+			if (texture.get("masks").size() == 0)
+				continue;
+			EXPECT_EQ(texture.get("state").getString(), "shown") << texture.toString();
+			EXPECT_EQ(texture.get("panoply").getString(), "common/characters_maps_hr/directories.py:55");
+			const std::string variant = texture.get("variant_file").getString();
+			EXPECT_TRUE(variant.size() > 7 && variant.substr(variant.size() - 7) == "_U5.tga") << variant;
+			++shown;
+		}
+		EXPECT_GT(shown, 0);
+		EXPECT_GT(differingPixels(off, screenshot(client), 24), 100);
+
+		// the arguments are checked before anything changes
+		EXPECT_TRUE(refused(client, "view.panoply", json("{\"colors\": {\"user\": \"U9\"}}")).find("must be one of U1, U2") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.panoply", json("{\"colors\": {\"user\": 5}}")).find("must be one of") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.panoply", json("{\"colors\": {\"wings\": \"W1\"}}")).find("do not have") != std::string::npos);
+		EXPECT_TRUE(refused(client, "view.panoply", json("{\"enabled\": \"yes\"}")).find("enabled") != std::string::npos);
+		EXPECT_EQ(ok(client, "view.state").get("panoply").get("variant").getString(), "FY U5");
+
+		// off: the textures as they are
+		EXPECT_EQ(ok(client, "view.panoply", json("{\"enabled\": false}")).get("variant").getString(), "Off");
+		EXPECT_LT(differingPixels(off, screenshot(client), 8), 50);
+	});
+}
+
 TEST(MtledCtrl, AnimationKeys)
 {
 	if (corpusGraphics().isEmpty())
@@ -1277,6 +2001,28 @@ TEST(MtledCtrl, AnimationKeys)
 		EXPECT_TRUE(ok(client, "view.animation", json("{\"play\": true}")).get("animation").get("playing").getBool());
 		EXPECT_TRUE(refused(client, "view.animation", json("{\"time\": 0.5}")).find("stop it first") != std::string::npos);
 		ok(client, "view.animation", json("{\"play\": false}"));
+		EXPECT_DOUBLE_EQ(ok(client, "view.animation", json("{\"time\": 0.5}")).get("animation").get("time").getNumber(), 0.5);
+
+		// what moves with the real time: the flares and the fades of the shadows while nothing plays, what moves by itself
+		// while the animation plays, the water as View > While Playing > Water says; the settings keep the check
+		CJsonValue animation = ok(client, "view.state").get("animation");
+		EXPECT_TRUE(animation.get("water").getBool());
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\"]");
+		const uint64 from = nextEvent(client);
+		animation = ok(client, "view.animation", json("{\"play\": true}")).get("animation");
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\",\"particles\",\"water\",\"wind\",\"lightmaps\",\"trails\"]");
+		animation = ok(client, "view.animation", json("{\"water\": false}")).get("animation");
+		EXPECT_FALSE(animation.get("water").getBool());
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\",\"particles\",\"wind\",\"lightmaps\",\"trails\"]");
+		EXPECT_FALSE(ok(client, "app.settings").get("while_playing").get("water").getBool());
+		const CJsonValue changes = events(client, { "animation_changed" }, from, 5000);
+		EXPECT_TRUE(hasEvent(changes, "animation_changed", "\"playing\":true,\"water\":true")) << changes.toString();
+		EXPECT_TRUE(hasEvent(changes, "animation_changed", "\"playing\":true,\"water\":false")) << changes.toString();
+		animation = ok(client, "view.animation", json("{\"play\": false, \"water\": true}")).get("animation");
+		EXPECT_TRUE(animation.get("water").getBool());
+		EXPECT_FALSE(animation.get("playing").getBool());
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\"]");
+		EXPECT_TRUE(ok(client, "app.settings").get("while_playing").get("water").getBool());
 		ok(client, "view.animation", json("{\"time\": 0.5}"));
 
 		// the keys replaced as one undo step, then taken back
@@ -1312,5 +2058,150 @@ TEST(MtledCtrl, AnimationKeys)
 		ok(client, "doc.undo");
 		const CJsonValue back = ok(client, "material.tracks", CJsonValue::object().set("material", animated)).get("tracks").at(0);
 		EXPECT_EQ(back.get("keys").toString(), track.get("keys").toString());
+	});
+}
+
+/// The Messages tab through the endpoint: app.messages lists what the tab lists, app.state counts them, the event messages_changed
+/// tells a load and a close; ui.tree reaches the lines of the tab, its tab bar and the text of the log as window text, so an endpoint
+/// whose content is untrusted gives a place of the log outside the graphics folder by its name only
+TEST(MtledCtrl, TheMessagesTabAndTheLogThroughAnEndpointWithUntrustedContent)
+{
+	CCtrlFixture f(false);
+	f.Editor.Project.writeObjModel("models/crate.obj");
+	// a save that did not end left a file beside the model: a warning of its load
+	{
+		QFile left(f.Editor.Project.file("models/crate.obj.saving1"));
+		ASSERT_TRUE(left.open(QIODevice::WriteOnly));
+		left.write("half a save");
+	}
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		EXPECT_FALSE(client.hello().get("trusted").getBool());
+		const uint64 from = nextEvent(client);
+		ok(client, "doc.open", json("{\"path\": \"models/crate.obj\", \"timeout_ms\": 60000}"), 70000);
+		const CJsonValue tab = ok(client, "app.messages");
+		EXPECT_EQ(tab.get("scene").getString(), "crate.obj") << tab.toString();
+		EXPECT_EQ(tab.get("warnings").getInt(0), 1) << tab.toString();
+		EXPECT_FALSE(tab.get("open").getBool());
+		bool left = false;
+		for (uint i = 0; i < tab.get("messages").size(); ++i)
+		{
+			const CJsonValue &m = tab.get("messages").at(i);
+			left = left || (m.get("level").getString() == "warning" && m.get("about").getString() == "Scene" && m.get("text").getString().find("is left from a save") != std::string::npos);
+		}
+		EXPECT_TRUE(left) << tab.toString();
+		EXPECT_EQ(ok(client, "app.state").get("messages").get("warnings").getInt(0), 1);
+		const CJsonValue changed = events(client, std::vector<std::string> { "messages_changed" }, from, 10000);
+		EXPECT_TRUE(hasEvent(changed, "messages_changed", "crate.obj")) << changed.toString();
+	});
+	// a line of the log that names a place outside the graphics folder: the window shows it whole
+	const QString outside = QDir::cleanPath(QDir::tempPath() + "/nl_mtled_outside/notes.txt");
+	nlinfo("A line of the test about '%s'", QDir::toNativeSeparators(outside).toUtf8().constData());
+	CMainWindow *window = f.Editor.window();
+	QCoreApplication::processEvents();
+	EXPECT_TRUE(window->logPanel()->output()->toPlainText().contains(QDir::toNativeSeparators(outside)));
+	window->showBottomTab(CMainWindow::BottomLog);
+	f.run([&](CCtrlTestClient &client) {
+		EXPECT_TRUE(ok(client, "app.messages", json("{\"max\": 1}")).get("open").getBool() == false) << "the Log tab is open, not the Messages tab";
+		const CJsonValue log = ok(client, "ui.tree", json("{\"root\": \"commandLogOutput\", \"depth\": 0}"));
+		EXPECT_NE(std::string::npos, log.toString().find("A line of the test about")) << log.toString().substr(0, 2000);
+		expectNoPlace(placeForms({ outside }), log, "the text of the log in ui.tree");
+		// the Messages tab with the count of its lines
+		const CJsonValue counts = ok(client, "app.messages", json("{\"max\": 1}"));
+		const sint64 total = counts.get("errors").getInt(0) + counts.get("warnings").getInt(0) + counts.get("notes").getInt(0);
+		const CJsonValue bar = ok(client, "ui.tree", json("{\"root\": \"bottomTabs\", \"depth\": 0}"));
+		EXPECT_NE(std::string::npos, bar.toString().find(NLMISC::toString("\"Messages (%d)\"", (int)total))) << bar.toString();
+	});
+	window->showBottomTab(CMainWindow::BottomMessages);
+	f.run([&](CCtrlTestClient &client) {
+		EXPECT_TRUE(ok(client, "app.messages").get("open").getBool());
+		const CJsonValue rows = ok(client, "ui.tree", json("{\"root\": \"messagesTree\", \"depth\": 0}"));
+		EXPECT_NE(std::string::npos, rows.toString().find("is left from a save")) << rows.toString().substr(0, 2000);
+		// the close empties the tab
+		const uint64 from = nextEvent(client);
+		ok(client, "doc.close");
+		const CJsonValue closed = ok(client, "app.messages");
+		EXPECT_TRUE(closed.get("scene").isNull()) << closed.toString();
+		EXPECT_EQ(closed.get("messages").size(), 0u);
+		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "messages_changed" }, from, 10000), "messages_changed"));
+	});
+	window->setBottomPanelShown(false);
+}
+
+/// The start page of an endpoint with untrusted content (R2 delta, M1): its recent files outside the project, in folders whose
+/// names hold an apostrophe and a comma, reach ui.tree without their paths: the links name the rows (recent:<n>), the folders
+/// and the tooltips are paths the window noted
+TEST(MtledCtrl, TheStartPageGivesNoPathOfARecentFileOutsideTheProject)
+{
+	CCtrlFixture f(false);
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	const QString outside = QDir::cleanPath(f.Editor.Project.scratch().filePath("outside place"));
+	const QStringList files = { outside + "/Jan's projects/secret door.max", outside + "/Client A, Inc/maps/secret client.max" };
+	for (const QString &file : files)
+	{
+		QDir().mkpath(QFileInfo(file).absolutePath());
+		QFile write(file);
+		ASSERT_TRUE(write.open(QIODevice::WriteOnly));
+	}
+	CMainWindow *window = f.Editor.window();
+	for (const QString &file : files)
+		window->addRecentFile(file);
+	window->updateRecentMenu();
+	QCoreApplication::processEvents();
+	QCoreApplication::processEvents();
+	ASSERT_EQ(window->startRecentRows().size(), 2);
+	EXPECT_TRUE(window->startRecentRows().first()->text().contains("href=\"recent:")) << window->startRecentRows().first()->text().toStdString();
+	EXPECT_FALSE(window->startRecentRows().first()->text().contains("file:")) << window->startRecentRows().first()->text().toStdString();
+	const std::vector<std::string> forms = placeForms({ outside });
+	f.run([&](CCtrlTestClient &client) {
+		const CJsonValue tree = ok(client, "ui.tree", json("{\"root\": \"startPage\", \"depth\": 6}"));
+		EXPECT_NE(std::string::npos, tree.toString().find("startRecentRow")) << tree.toString().substr(0, 2000);
+		expectNoPlace(forms, tree, "ui.tree of the start page");
+		for (const char *piece : { "Jan's projects", "Client A, Inc", "outside place" })
+			EXPECT_EQ(std::string::npos, tree.toString().find(piece)) << piece << " in " << tree.toString().substr(0, 3000);
+		EXPECT_EQ(std::string::npos, tree.toString().find("<<a path")) << "a closing tag taken for a path";
+		EXPECT_TRUE(ok(client, "app.settings").get("recent_files").toString().find("secret") == std::string::npos);
+	});
+	// a link still opens its file (the row keeps it): the file is no model the editor reads, and says so
+	emit window->startRecentRows().first()->linkActivated("recent:0");
+	QCoreApplication::processEvents();
+	EXPECT_NE(-1, window->errorText().indexOf("secret client.max")) << window->errorText().toStdString();
+}
+
+/// The review's cases of N2 through an endpoint with untrusted content: the title of a file at the root of the graphics folder
+/// (the start page showed its bare name), a path of the project the window did not note (a folder of the graphics folder, as
+/// the folder tooltips of Select Texture write it), and a recent file at the root of a drive beside a line naming another
+/// folder of that drive (a drive this machine does not have: what the window notes of a recent file is the point, not the disk)
+TEST(MtledCtrl, TheNotedPathsOfTheWindowHideNothingOfTheProjectAndLeaveNoPieceOfAPathOutside)
+{
+	CCtrlFixture f(false);
+	f.Editor.Project.writeGltfModel("door.gltf");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	CMainWindow *window = f.Editor.window();
+	window->addRecentFile("Q:/test.max");
+	window->updateRecentMenu();
+	QLabel *probe = new QLabel(window);
+	probe->setObjectName("notedPathsProbe");
+	const QString trees = QDir::toNativeSeparators(f.Editor.Project.graphics() + "/textures/trees");
+	probe->setText(trees);
+	probe->setToolTip("ERROR: cannot open Q:\\other project\\textures\\a.png");
+	probe->show();
+	QCoreApplication::processEvents();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"door.gltf\"}"), 70000);
+		const std::string title = ok(client, "app.state").get("title").getString();
+		EXPECT_EQ(0u, title.find("door.gltf")) << title;
+		EXPECT_EQ(std::string::npos, title.find("<a path outside")) << title;
+		EXPECT_NE(std::string::npos, title.find("<the project>")) << title;
+		const CJsonValue tree = ok(client, "ui.tree", json("{\"root\": \"notedPathsProbe\", \"depth\": 1}"));
+		const std::string text = tree.toString();
+		EXPECT_NE(std::string::npos, text.find(CJsonValue(trees.toStdString()).toString())) << text;
+		EXPECT_NE(std::string::npos, text.find("ERROR: cannot open <a path outside the graphics folder>\"")) << text;
+		EXPECT_EQ(std::string::npos, text.find("other project")) << text;
+		const CJsonValue menu = ok(client, "ui.tree", json("{\"root\": \"startPage\", \"depth\": 6}"));
+		EXPECT_EQ(std::string::npos, menu.toString().find("Q:")) << menu.toString().substr(0, 2000);
 	});
 }

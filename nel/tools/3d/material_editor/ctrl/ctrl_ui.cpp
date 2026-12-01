@@ -37,6 +37,11 @@
 #include <QDialog>
 #include <QKeySequence>
 #include <QLabel>
+#include <QPlainTextEdit>
+#include <QTextEdit>
+#include <QTabBar>
+#include <QTextBlock>
+#include <QTextDocument>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QToolButton>
@@ -231,7 +236,7 @@ CJsonValue colourJson(const QColor &colour)
 /// The rows an item view shows, in the order shown (a tree as it is unfolded), at most max: the text of each
 /// column, the row's depth, whether it is selected; for the Scene tree its node, kind, whether the view shows
 /// it and whether it uses the material marked
-CJsonValue itemRowsJson(QAbstractItemView *view, int max)
+CJsonValue itemRowsJson(CEditorCtrl &ctrl, QAbstractItemView *view, int max)
 {
 	CJsonValue rows = CJsonValue::array();
 	QAbstractItemModel *model = view->model();
@@ -249,7 +254,7 @@ CJsonValue itemRowsJson(QAbstractItemView *view, int max)
 		QStringList columns;
 		for (int column = 0; column < model->columnCount(index.parent()); ++column)
 			columns << index.sibling(index.row(), column).data().toString();
-		r.set("text", toJson(columns.size() == 1 ? columns.first() : columns.join(" | ")));
+		r.set("text", windowJson(ctrl, columns.size() == 1 ? columns.first() : columns.join(" | ")));
 		if (tree)
 			r.set("depth", depth);
 		if (selection && selection->isSelected(index))
@@ -277,7 +282,7 @@ CJsonValue itemRowsJson(QAbstractItemView *view, int max)
 }
 
 /// What a widget shows and holds, without its children
-CJsonValue widgetJson(QWidget *widget, const QHash<QWidget *, SPanelControl> &panel, bool geometry)
+CJsonValue widgetJson(CEditorCtrl &ctrl, QWidget *widget, const QHash<QWidget *, SPanelControl> &panel, bool geometry)
 {
 	CJsonValue w = CJsonValue::object();
 	w.set("id", toJson(widgetId(widget)));
@@ -285,7 +290,7 @@ CJsonValue widgetJson(QWidget *widget, const QHash<QWidget *, SPanelControl> &pa
 	if (!widget->objectName().isEmpty())
 		w.set("name", toJson(widget->objectName()));
 	if (widget->isWindow() && !widget->windowTitle().isEmpty())
-		w.set("title", toJson(widget->windowTitle()));
+		w.set("title", windowJson(ctrl, widget->windowTitle()));
 	const QHash<QWidget *, SPanelControl>::const_iterator control = panel.constFind(widget);
 	if (control != panel.constEnd())
 	{
@@ -294,66 +299,66 @@ CJsonValue widgetJson(QWidget *widget, const QHash<QWidget *, SPanelControl> &pa
 		if (!control->Control.isEmpty())
 			w.set("control", toJson(control->Control));
 		if (!control->Caption.isEmpty())
-			w.set("label", toJson(control->Caption));
+			w.set("label", windowJson(ctrl, control->Caption));
 		if (!control->Rollout.isEmpty())
-			w.set("rollout", toJson(control->Rollout));
+			w.set("rollout", windowJson(ctrl, control->Rollout));
 	}
 	if (NLMTLUI::CSpinner *spinner = qobject_cast<NLMTLUI::CSpinner *>(widget))
 	{
 		w.set("value", spinner->value());
-		w.set("text", toJson(spinner->lineEdit()->text()));
+		w.set("text", windowJson(ctrl, spinner->lineEdit()->text()));
 		w.set("range", CJsonValue::object().set("min", spinner->minimum()).set("max", spinner->maximum()).set("step", spinner->singleStep()));
 	}
 	else if (NLMTLUI::CColorSwatch *swatch = qobject_cast<NLMTLUI::CColorSwatch *>(widget))
 	{
 		w.set("value", colourJson(swatch->color()));
 		if (!swatch->label().isEmpty())
-			w.set("label", toJson(swatch->label()));
+			w.set("label", windowJson(ctrl, swatch->label()));
 	}
 	else if (NLMTLUI::CMapButton *map = qobject_cast<NLMTLUI::CMapButton *>(widget))
 	{
-		w.set("text", toJson(map->displayText()));
+		w.set("text", windowJson(ctrl, map->displayText()));
 		if (!map->file().isEmpty())
-			w.set("file", toJson(map->file()));
+			w.set("file", windowJson(ctrl, map->file()));
 		if (map->hasError())
-			w.set("error", toJson(map->errorMessage()));
+			w.set("error", windowJson(ctrl, map->errorMessage()));
 		w.set("expanded", map->isExpanded());
 	}
 	else if (NLMTLUI::CRollout *rollout = qobject_cast<NLMTLUI::CRollout *>(widget))
 	{
-		w.set("title", toJson(rollout->title()));
+		w.set("title", windowJson(ctrl, rollout->title()));
 		w.set("open", rollout->isOpen());
 	}
 	else if (NLMTLUI::CGroupBox *group = qobject_cast<NLMTLUI::CGroupBox *>(widget))
 	{
-		w.set("title", toJson(group->title()));
+		w.set("title", windowJson(ctrl, group->title()));
 	}
 	else if (NLMTLUI::CElidedLabel *label = qobject_cast<NLMTLUI::CElidedLabel *>(widget))
 	{
-		w.set("text", toJson(label->text()));
+		w.set("text", windowJson(ctrl, label->text()));
 	}
 	else if (QAbstractButton *button = qobject_cast<QAbstractButton *>(widget))
 	{
-		w.set("text", toJson(plainText(button->text())));
+		w.set("text", windowJson(ctrl, plainText(button->text())));
 		if (button->isCheckable())
 			w.set("checked", button->isChecked());
 	}
 	else if (QLabel *label = qobject_cast<QLabel *>(widget))
 	{
 		if (!label->text().isEmpty())
-			w.set("text", toJson(label->text()));
+			w.set("text", windowJson(ctrl, label->text()));
 	}
 	else if (QLineEdit *edit = qobject_cast<QLineEdit *>(widget))
 	{
-		w.set("text", toJson(edit->echoMode() == QLineEdit::Normal ? edit->text() : QString(edit->text().size(), '*')));
+		w.set("text", windowJson(ctrl, edit->echoMode() == QLineEdit::Normal ? edit->text() : QString(edit->text().size(), '*')));
 	}
 	else if (QComboBox *combo = qobject_cast<QComboBox *>(widget))
 	{
 		w.set("value", (sint32)combo->currentIndex());
-		w.set("text", toJson(combo->currentText()));
+		w.set("text", windowJson(ctrl, combo->currentText()));
 		CJsonValue items = CJsonValue::array();
 		for (int i = 0; i < combo->count() && i < 64; ++i)
-			items.push(toJson(combo->itemText(i)));
+			items.push(windowJson(ctrl, combo->itemText(i)));
 		w.set("items", items);
 	}
 	else if (QAbstractItemView *view = qobject_cast<QAbstractItemView *>(widget))
@@ -362,9 +367,9 @@ CJsonValue widgetJson(QWidget *widget, const QHash<QWidget *, SPanelControl> &pa
 		{
 			w.set("rows", (sint32)view->model()->rowCount(view->rootIndex()));
 			if (view->currentIndex().isValid())
-				w.set("current", toJson(view->currentIndex().data().toString()));
+				w.set("current", windowJson(ctrl, view->currentIndex().data().toString()));
 			// the rows shown, first ones first (the Scene tree as unfolded, the slots of a grid of the Materials panel)
-			w.set("shown_rows", itemRowsJson(view, 40));
+			w.set("shown_rows", itemRowsJson(ctrl, view, 40));
 		}
 	}
 	else if (QSplitter *splitter = qobject_cast<QSplitter *>(widget))
@@ -376,14 +381,34 @@ CJsonValue widgetJson(QWidget *widget, const QHash<QWidget *, SPanelControl> &pa
 	}
 	else if (QStatusBar *status = qobject_cast<QStatusBar *>(widget))
 	{
-		w.set("text", toJson(status->currentMessage()));
+		w.set("text", windowJson(ctrl, status->currentMessage()));
+	}
+	else if (QTabBar *tabs = qobject_cast<QTabBar *>(widget))
+	{
+		// the tabs (the Messages tab with its count), the one shown
+		CJsonValue list = CJsonValue::array();
+		for (int i = 0; i < tabs->count(); ++i)
+			list.push(windowJson(ctrl, tabs->tabText(i)));
+		w.set("tabs", list);
+		w.set("current", (sint32)tabs->currentIndex());
+	}
+	else if (qobject_cast<QPlainTextEdit *>(widget) || qobject_cast<QTextEdit *>(widget))
+	{
+		// the last lines of a text (the Log tab, a list of failures): the log of the window is window text
+		QPlainTextEdit *plain = qobject_cast<QPlainTextEdit *>(widget);
+		const QTextDocument *document = plain ? plain->document() : qobject_cast<QTextEdit *>(widget)->document();
+		w.set("lines", (sint32)document->blockCount());
+		QStringList last;
+		for (QTextBlock block = document->lastBlock(); block.isValid() && last.size() < 40; block = block.previous())
+			last.prepend(block.text());
+		w.set("text", windowJson(ctrl, last.join("\n")));
 	}
 	if (!widget->isEnabled())
 		w.set("enabled", false);
 	if (!widget->isVisible())
 		w.set("visible", false);
 	if (!widget->toolTip().isEmpty())
-		w.set("tooltip", toJson(widget->toolTip()));
+		w.set("tooltip", windowJson(ctrl, widget->toolTip()));
 	if (widget->hasFocus())
 		w.set("focus", true);
 	if (geometry)
@@ -406,10 +431,10 @@ struct STreeBudget
 };
 
 /// The node of a widget with its children down to a depth; every node, the cut ones too, counts once
-CJsonValue treeJson(QWidget *widget, const QHash<QWidget *, SPanelControl> &panel, int depth, bool visibleOnly, bool geometry, STreeBudget &budget)
+CJsonValue treeJson(CEditorCtrl &ctrl, QWidget *widget, const QHash<QWidget *, SPanelControl> &panel, int depth, bool visibleOnly, bool geometry, STreeBudget &budget)
 {
 	--budget.Left;
-	CJsonValue node = widgetJson(widget, panel, geometry);
+	CJsonValue node = widgetJson(ctrl, widget, panel, geometry);
 	const QList<QWidget *> children = widget->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly);
 	if (children.isEmpty())
 		return node;
@@ -428,7 +453,7 @@ CJsonValue treeJson(QWidget *widget, const QHash<QWidget *, SPanelControl> &pane
 			budget.Truncated = true;
 			break;
 		}
-		list.push(treeJson(child, panel, depth - 1, visibleOnly, geometry, budget));
+		list.push(treeJson(ctrl, child, panel, depth - 1, visibleOnly, geometry, budget));
 	}
 	if (list.size() > 0)
 		node.set("children", list);
@@ -566,13 +591,13 @@ CJsonValue afterJson(CEditorCtrl &ctrl, QWidget *widget)
 {
 	CJsonValue r = CJsonValue::object();
 	if (widget)
-		r.set("widget", widgetJson(widget, panelControls(ctrl), false));
+		r.set("widget", widgetJson(ctrl, widget, panelControls(ctrl), false));
 	if (CSessionController *controller = ctrl.controller())
 	{
 		if (IEditorDocument *active = controller->activeDocument())
 		{
 			if (active->undoStack())
-				r.set("undo_text", toJson(active->undoStack()->undoText()));
+				r.set("undo_text", windowJson(ctrl, active->undoStack()->undoText()));
 			r.set("dirty", active->isDirty());
 		}
 	}
@@ -646,13 +671,13 @@ void methodTree(CEditorCtrl &ctrl, CCtrlCall &call)
 		}
 		if (!root)
 		{
-			call.fail(toUtf8(error));
+			failCall(ctrl, call, error);
 			return;
 		}
 	}
 	STreeBudget budget;
 	budget.Left = (uint)argInt(call, "max", 300);
-	const CJsonValue tree = treeJson(root, panelControls(ctrl), (int)argInt(call, "depth", 4), argBool(call, "visible_only", true), argBool(call, "geometry", true), budget);
+	const CJsonValue tree = treeJson(ctrl, root, panelControls(ctrl), (int)argInt(call, "depth", 4), argBool(call, "visible_only", true), argBool(call, "geometry", true), budget);
 	CJsonValue r = CJsonValue::object();
 	r.set("tree", tree);
 	r.set("truncated", budget.Truncated);
@@ -675,7 +700,7 @@ void methodPanelControls(CEditorCtrl &ctrl, CCtrlCall &call)
 		QWidget *widget = rollouts->control(key);
 		if (!widget || (shownOnly && !widget->isVisible()))
 			continue;
-		CJsonValue c = widgetJson(widget, map, false);
+		CJsonValue c = widgetJson(ctrl, widget, map, false);
 		// a control in a closed rollout is not shown: ui.rollout opens it
 		c.set("shown", widget->isVisible());
 		controls.push(c);
@@ -688,20 +713,20 @@ void methodPanelControls(CEditorCtrl &ctrl, CCtrlCall &call)
 	for (QPushButton *button : list)
 	{
 		if (button && (!shownOnly || button->isVisible()))
-			buttons.push(widgetJson(button, map, false).set("shown", button->isVisible()));
+			buttons.push(widgetJson(ctrl, button, map, false).set("shown", button->isVisible()));
 	}
 	CJsonValue rolloutList = CJsonValue::array();
 	for (int i = 0; i < CMaterialRollouts::RolloutCount; ++i)
 	{
 		NLMTLUI::CRollout *rollout = rollouts->rollout((CMaterialRollouts::TRolloutId)i);
 		if (rollout)
-			rolloutList.push(CJsonValue::object().set("title", toJson(rollout->title())).set("open", rollout->isOpen()).set("shown", rollout->isVisible()));
+			rolloutList.push(CJsonValue::object().set("title", windowJson(ctrl, rollout->title())).set("open", rollout->isOpen()).set("shown", rollout->isVisible()));
 	}
 	CJsonValue r = CJsonValue::object();
-	r.set("title", toJson(panel->title()));
+	r.set("title", windowJson(ctrl, panel->title()));
 	if (!panel->useLabel()->isHidden())
-		r.set("uses", toJson(panel->useLabel()->text()));
-	r.set("message", toJson(panel->messageText()));
+		r.set("uses", windowJson(ctrl, panel->useLabel()->text()));
+	r.set("message", windowJson(ctrl, panel->messageText()));
 	r.set("disk_bar", panel->isDiskBarVisible());
 	r.set("rollouts", rolloutList);
 	r.set("controls", controls);
@@ -730,7 +755,7 @@ void methodGrab(CEditorCtrl &ctrl, CCtrlCall &call)
 		}
 		if (!target)
 		{
-			call.fail(toUtf8(error));
+			failCall(ctrl, call, error);
 			return;
 		}
 	}
@@ -763,7 +788,7 @@ void methodGrab(CEditorCtrl &ctrl, CCtrlCall &call)
 		}
 	}
 	if (!viewError.isEmpty())
-		r.set("view_error", toJson(viewError));
+		r.set("view_error", windowJson(ctrl, viewError));
 	r.set("device_pixel_ratio", image.devicePixelRatio());
 	replyWithImage(call, image, r);
 }
@@ -780,7 +805,7 @@ void methodSample(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString error;
 	if (!document->materials()->previewMaterial(id, material, error))
 	{
-		call.fail(toUtf8("the material has no sample: " + error));
+		failCall(ctrl, call, "the material has no sample: " + error);
 		return;
 	}
 	CViewportWidget *view = ctrl.window()->viewport();
@@ -792,13 +817,13 @@ void methodSample(CEditorCtrl &ctrl, CCtrlCall &call)
 	const QImage image = view->samples().renderImage(material, (int)argInt(call, "size", 128), error);
 	if (image.isNull())
 	{
-		call.fail(toUtf8("the sample could not be drawn: " + error));
+		failCall(ctrl, call, "the sample could not be drawn: " + error);
 		return;
 	}
 	replyWithImage(call, image, CJsonValue::object().set("material", (uint64)id));
 }
 
-CJsonValue buttonsJson(QWidget *dialog)
+CJsonValue buttonsJson(CEditorCtrl &ctrl, QWidget *dialog)
 {
 	CJsonValue list = CJsonValue::array();
 	for (QAbstractButton *button : dialog->findChildren<QAbstractButton *>())
@@ -806,7 +831,7 @@ CJsonValue buttonsJson(QWidget *dialog)
 		if (!button->isVisible() || button->text().isEmpty())
 			continue;
 		CJsonValue b = CJsonValue::object();
-		b.set("text", toJson(plainText(button->text())));
+		b.set("text", windowJson(ctrl, plainText(button->text())));
 		b.set("id", toJson(widgetId(button)));
 		if (!button->isEnabled())
 			b.set("enabled", false);
@@ -825,7 +850,7 @@ void methodDialogs(CEditorCtrl &ctrl, CCtrlCall &call)
 		CJsonValue d = CJsonValue::object();
 		d.set("id", toJson(widgetId(top)));
 		d.set("class", top->metaObject()->className());
-		d.set("title", toJson(top->windowTitle()));
+		d.set("title", windowJson(ctrl, top->windowTitle()));
 		d.set("modal", top == CEditorCtrl::modalDialog());
 		if (qobject_cast<NLMTLUI::CTextureSelectDialog *>(top))
 			d.set("kind", "select_texture");
@@ -834,7 +859,7 @@ void methodDialogs(CEditorCtrl &ctrl, CCtrlCall &call)
 		else if (QMessageBox *box = qobject_cast<QMessageBox *>(top))
 		{
 			d.set("kind", "message_box");
-			d.set("text", toJson(box->text()));
+			d.set("text", windowJson(ctrl, box->text()));
 		}
 		else if (QMenu *menu = qobject_cast<QMenu *>(top))
 		{
@@ -844,7 +869,7 @@ void methodDialogs(CEditorCtrl &ctrl, CCtrlCall &call)
 			{
 				if (action->isSeparator() || !action->isVisible())
 					continue;
-				CJsonValue a = CJsonValue::object().set("text", toJson(plainText(action->text())));
+				CJsonValue a = CJsonValue::object().set("text", windowJson(ctrl, plainText(action->text())));
 				if (!action->isEnabled())
 					a.set("enabled", false);
 				items.push(a);
@@ -855,10 +880,10 @@ void methodDialogs(CEditorCtrl &ctrl, CCtrlCall &call)
 			d.set("kind", "popup");
 		else
 			d.set("kind", "dialog");
-		d.set("buttons", buttonsJson(top));
+		d.set("buttons", buttonsJson(ctrl, top));
 		list.push(d);
 	}
-	call.reply(CJsonValue::object().set("dialogs", list).set("modal", CEditorCtrl::modalDialog() ? toJson(CEditorCtrl::describe(CEditorCtrl::modalDialog())) : CJsonValue()));
+	call.reply(CJsonValue::object().set("dialogs", list).set("modal", CEditorCtrl::modalDialog() ? windowJson(ctrl, CEditorCtrl::describe(CEditorCtrl::modalDialog())) : CJsonValue()));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -870,14 +895,14 @@ void methodClick(CEditorCtrl &ctrl, CCtrlCall &call)
 	QWidget *target = findTarget(ctrl, call, error);
 	if (!target)
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	const QPoint pos = callPoint(call, target);
 	QWidget *hit = nullptr;
 	if (!reachPoint(target, pos, hit, error))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	const QString button = argText(call, "button", "left");
@@ -942,13 +967,13 @@ void methodType(CEditorCtrl &ctrl, CCtrlCall &call)
 	QWidget *target = findTarget(ctrl, call, error);
 	if (!target)
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	QLineEdit *edit = fieldOf(target);
 	if (!edit)
 	{
-		call.fail(toUtf8(QString("%1 has no text field to type into").arg(CEditorCtrl::describe(target))));
+		failCall(ctrl, call, QString("%1 has no text field to type into").arg(CEditorCtrl::describe(target)));
 		return;
 	}
 	const QString text = argText(call, "text");
@@ -963,7 +988,7 @@ void methodType(CEditorCtrl &ctrl, CCtrlCall &call)
 	QWidget *hit = nullptr;
 	if (!reachPoint(edit, edit->rect().center(), hit, error))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	TInputJob job(new SInputJob());
@@ -981,7 +1006,7 @@ void methodSpinnerDrag(CEditorCtrl &ctrl, CCtrlCall &call)
 	NLMTLUI::CSpinner *spinner = target ? qobject_cast<NLMTLUI::CSpinner *>(target) : nullptr;
 	if (!spinner)
 	{
-		call.fail(toUtf8(target ? QString("%1 is not a spinner").arg(CEditorCtrl::describe(target)) : error));
+		failCall(ctrl, call, target ? QString("%1 is not a spinner").arg(CEditorCtrl::describe(target)) : error);
 		return;
 	}
 	const bool down = argText(call, "arrow", "up") == "down";
@@ -989,7 +1014,7 @@ void methodSpinnerDrag(CEditorCtrl &ctrl, CCtrlCall &call)
 	QWidget *hit = nullptr;
 	if (!reachPoint(spinner, from, hit, error))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	const int pixels = (int)argInt(call, "pixels", 0);
@@ -1026,7 +1051,7 @@ void methodChoose(CEditorCtrl &ctrl, CCtrlCall &call)
 	QComboBox *combo = target ? qobject_cast<QComboBox *>(target) : nullptr;
 	if (!combo)
 	{
-		call.fail(toUtf8(target ? QString("%1 is not a drop-down list").arg(CEditorCtrl::describe(target)) : error));
+		failCall(ctrl, call, target ? QString("%1 is not a drop-down list").arg(CEditorCtrl::describe(target)) : error);
 		return;
 	}
 	int index = -1;
@@ -1039,13 +1064,13 @@ void methodChoose(CEditorCtrl &ctrl, CCtrlCall &call)
 		QStringList items;
 		for (int i = 0; i < combo->count(); ++i)
 			items << combo->itemText(i);
-		call.fail(toUtf8(QString("the drop-down has no such item; its items are: %1").arg(items.join(", "))));
+		failCall(ctrl, call, QString("the drop-down has no such item; its items are: %1").arg(items.join(", ")));
 		return;
 	}
 	QWidget *hit = nullptr;
 	if (!reachPoint(combo, combo->rect().center(), hit, error))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	TInputJob job(new SInputJob());
@@ -1124,7 +1149,7 @@ void methodKey(CEditorCtrl &ctrl, CCtrlCall &call)
 	const QString name = argText(call, "key");
 	if (!parseKeyName(name, key, modifiers))
 	{
-		call.fail(toUtf8(QString("'%1' is not a key: a name as Z, Ctrl+S, Shift+Z, Escape, Return, Tab, Up, F2").arg(name)));
+		failCall(ctrl, call, QString("'%1' is not a key: a name as Z, Ctrl+S, Shift+Z, Escape, Return, Tab, Up, F2").arg(name));
 		return;
 	}
 	QWidget *target = nullptr;
@@ -1153,13 +1178,13 @@ void methodKey(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	if (!target)
 	{
-		call.fail(toUtf8(error.isEmpty() ? QString("no such widget is shown") : error));
+		failCall(ctrl, call, error.isEmpty() ? QString("no such widget is shown") : error);
 		return;
 	}
 	QWidget *modal = CEditorCtrl::modalDialog();
 	if (modal && target->window() != modal && !QApplication::activePopupWidget())
 	{
-		call.fail(toUtf8(QString("the dialog %1 takes the input: the key goes to it or nowhere").arg(CEditorCtrl::describe(modal))));
+		failCall(ctrl, call, QString("the dialog %1 takes the input: the key goes to it or nowhere").arg(CEditorCtrl::describe(modal)));
 		return;
 	}
 	QString text = argText(call, "text");
@@ -1260,18 +1285,18 @@ void methodAction(CEditorCtrl &ctrl, CCtrlCall &call)
 	QAction *action = findAction(ctrl, argText(call, "action"), error);
 	if (!action)
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	if (!action->isEnabled())
 	{
-		call.fail(toUtf8(QString("'%1' is disabled%2").arg(plainText(action->text()), action->toolTip().isEmpty() ? QString() : ": " + action->toolTip())));
+		failCall(ctrl, call, QString("'%1' is disabled%2").arg(plainText(action->text()), action->toolTip().isEmpty() ? QString() : ": " + action->toolTip()));
 		return;
 	}
 	const CJsonValue &checked = call.getArgs().get("checked");
 	if (checked.isBool() && !action->isCheckable())
 	{
-		call.fail(toUtf8(QString("'%1' is not an on/off entry").arg(plainText(action->text()))));
+		failCall(ctrl, call, QString("'%1' is not an on/off entry").arg(plainText(action->text())));
 		return;
 	}
 	TInputJob job(new SInputJob());
@@ -1300,7 +1325,7 @@ void methodAction(CEditorCtrl &ctrl, CCtrlCall &call)
 		j.Result = afterJson(*c, nullptr);
 		if (guarded)
 		{
-			j.Result.set("action", toJson(plainText(guarded->text())));
+			j.Result.set("action", windowJson(*c, plainText(guarded->text())));
 			if (guarded->isCheckable())
 				j.Result.set("checked", guarded->isChecked());
 		}
@@ -1331,12 +1356,12 @@ void methodMenu(CEditorCtrl &ctrl, CCtrlCall &call)
 			if (!action->isSeparator() && action->isVisible())
 				items << plainText(action->text());
 		}
-		call.fail(toUtf8(QString("the menu has no entry '%1'; its entries are: %2").arg(item, items.join(", "))));
+		failCall(ctrl, call, QString("the menu has no entry '%1'; its entries are: %2").arg(item, items.join(", ")));
 		return;
 	}
 	if (!found->isEnabled())
 	{
-		call.fail(toUtf8(QString("'%1' is disabled%2").arg(item, found->toolTip().isEmpty() || found->toolTip() == plainText(found->text()) ? QString() : ": " + found->toolTip())));
+		failCall(ctrl, call, QString("'%1' is disabled%2").arg(item, found->toolTip().isEmpty() || found->toolTip() == plainText(found->text()) ? QString() : ": " + found->toolTip()));
 		return;
 	}
 	TInputJob job(new SInputJob());
@@ -1371,7 +1396,7 @@ void methodRollout(CEditorCtrl &ctrl, CCtrlCall &call)
 		NLMTLUI::CRolloutStack *stack = ctrl.window()->materialPanel()->rolloutStack();
 		for (int i = 0; i < stack->count(); ++i)
 			titles << stack->rolloutAt(i)->title();
-		call.fail(toUtf8(QString("no rollout '%1' in the Material panel; its rollouts are: %2").arg(title, titles.join(", "))));
+		failCall(ctrl, call, QString("no rollout '%1' in the Material panel; its rollouts are: %2").arg(title, titles.join(", ")));
 		return;
 	}
 	const bool open = argBool(call, "open", true);
@@ -1382,7 +1407,7 @@ void methodRollout(CEditorCtrl &ctrl, CCtrlCall &call)
 		call.fail("the rollout did not open or close");
 		return;
 	}
-	call.reply(CJsonValue::object().set("title", toJson(title)).set("open", rollout->isOpen()));
+	call.reply(CJsonValue::object().set("title", windowJson(ctrl, title)).set("open", rollout->isOpen()));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1407,31 +1432,31 @@ void methodTextureDialog(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	}
 	CJsonValue r = CJsonValue::object();
-	r.set("title", toJson(dialog->windowTitle()));
+	r.set("title", windowJson(ctrl, dialog->windowTitle()));
 	CJsonValue folders = CJsonValue::array();
 	for (int row = 0; row < dialog->folderRowCount(); ++row)
 	{
 		CJsonValue f = CJsonValue::object();
 		f.set("row", (sint32)row);
-		f.set("text", toJson(dialog->folderText(row)));
+		f.set("text", windowJson(ctrl, dialog->folderText(row)));
 		if (!dialog->folderGroup(row).isEmpty())
-			f.set("group", toJson(dialog->folderGroup(row)));
+			f.set("group", windowJson(ctrl, dialog->folderGroup(row)));
 		if (!dialog->folderMarks(row).isEmpty())
-			f.set("marks", toJson(dialog->folderMarks(row)));
+			f.set("marks", windowJson(ctrl, dialog->folderMarks(row)));
 		if (dialog->isFolderRowHidden(row))
 			f.set("hidden", true);
 		if (row == dialog->browseRow())
 			f.set("browse", true);
 		folders.push(f);
 	}
-	r.set("groups", toJson(dialog->groups()));
+	r.set("groups", windowJson(ctrl, dialog->groups()));
 	r.set("folders", folders);
 	r.set("current_folder_row", (sint32)dialog->currentFolderRow());
-	r.set("folder_filter", toJson(dialog->folderFilterEdit()->text()));
-	r.set("notes", toJson(dialog->notes()));
+	r.set("folder_filter", windowJson(ctrl, dialog->folderFilterEdit()->text()));
+	r.set("notes", windowJson(ctrl, dialog->notes()));
 	r.set("not_understood", (sint32)dialog->noteDetails().size());
-	r.set("directory", toJson(relativeToGraphics(ctrl, dialog->currentDirectory())));
-	r.set("filter", toJson(dialog->filterEdit()->text()));
+	r.set("directory", windowJson(ctrl, relativeToGraphics(ctrl, dialog->currentDirectory())));
+	r.set("filter", windowJson(ctrl, dialog->filterEdit()->text()));
 	NLMTLUI::CTextureBrowser *browser = dialog->browser();
 	NLMTLUI::CTextureListModel *model = browser->textureModel();
 	QSortFilterProxyModel *proxy = browser->filterModel();
@@ -1441,18 +1466,24 @@ void methodTextureDialog(CEditorCtrl &ctrl, CCtrlCall &call)
 	{
 		const QModelIndex source = proxy->mapToSource(proxy->index(row, 0));
 		CJsonValue f = CJsonValue::object();
-		f.set("name", toJson(source.data(Qt::DisplayRole).toString()));
+		f.set("name", windowJson(ctrl, source.data(Qt::DisplayRole).toString()));
 		if (source.data(NLMTLUI::CTextureListModel::BrokenRole).toBool())
 			f.set("broken", true);
 		if (!source.data(NLMTLUI::CTextureListModel::LoadedRole).toBool())
 			f.set("thumbnail", "not made yet");
+		else if (!source.data(NLMTLUI::CTextureListModel::BrokenRole).toBool())
+		{
+			f.set("alpha", source.data(NLMTLUI::CTextureListModel::HasAlphaRole).toBool());
+			f.set("color", source.data(NLMTLUI::CTextureListModel::HasColorRole).toBool());
+		}
 		files.push(f);
 	}
+	r.set("split_channels", dialog->splitChannels());
 	r.set("files", files);
 	r.set("file_count", (sint32)proxy->rowCount());
 	r.set("listed", (sint32)model->rowCount());
 	const QModelIndex current = browser->currentIndex();
-	r.set("selected", current.isValid() ? toJson(current.data(Qt::DisplayRole).toString()) : CJsonValue());
+	r.set("selected", current.isValid() ? windowJson(ctrl, current.data(Qt::DisplayRole).toString()) : CJsonValue());
 	r.set("select_enabled", dialog->selectButton()->isEnabled());
 	call.reply(r);
 }
@@ -1511,7 +1542,7 @@ void methodTextureDialogDo(CEditorCtrl &ctrl, CCtrlCall &call)
 		}
 		if (!found.isValid())
 		{
-			call.fail(toUtf8(QString("the grid shows no file '%1' (ui.texture_dialog lists them; a filter may hide it)").arg(name)));
+			failCall(ctrl, call, QString("the grid shows no file '%1' (ui.texture_dialog lists them; a filter may hide it)").arg(name));
 			return;
 		}
 		browser->scrollTo(found);
@@ -1520,6 +1551,13 @@ void methodTextureDialogDo(CEditorCtrl &ctrl, CCtrlCall &call)
 	else if (action == "filter")
 	{
 		typeSteps(*job, dialog->filterEdit(), argText(call, "text"), true, false);
+	}
+	else if (action == "split_channels")
+	{
+		// a click on the switch when it is not as asked (without checked, a click)
+		QCheckBox *box = dialog->splitChannelsCheck();
+		if (argBool(call, "checked", !box->isChecked()) != box->isChecked())
+			job = clickJob(ctrl, box, box->rect().center(), Qt::LeftButton, Qt::NoModifier, false);
 	}
 	else if (action == "accept" || action == "cancel")
 	{
@@ -1539,8 +1577,9 @@ void methodTextureDialogDo(CEditorCtrl &ctrl, CCtrlCall &call)
 		if (guarded && guarded->isVisible())
 		{
 			const QModelIndex current = guarded->browser()->currentIndex();
-			r.set("selected", current.isValid() ? toJson(current.data(Qt::DisplayRole).toString()) : CJsonValue());
-			r.set("directory", toJson(relativeToGraphics(*c, guarded->currentDirectory())));
+			r.set("selected", current.isValid() ? windowJson(*c, current.data(Qt::DisplayRole).toString()) : CJsonValue());
+			r.set("directory", windowJson(*c, relativeToGraphics(*c, guarded->currentDirectory())));
+			r.set("split_channels", guarded->splitChannels());
 		}
 		j.Result = r;
 	};
@@ -1560,12 +1599,12 @@ NLMTLUI::CColorSelectorDialog *colorDialog()
 	return nullptr;
 }
 
-CJsonValue colorDialogJson(NLMTLUI::CColorSelectorDialog *dialog)
+CJsonValue colorDialogJson(CEditorCtrl &ctrl, NLMTLUI::CColorSelectorDialog *dialog)
 {
 	CJsonValue r = CJsonValue::object();
-	r.set("title", toJson(dialog->windowTitle()));
+	r.set("title", windowJson(ctrl, dialog->windowTitle()));
 	if (dialog->target())
-		r.set("swatch", toJson(dialog->target()->label()));
+		r.set("swatch", windowJson(ctrl, dialog->target()->label()));
 	r.set("color", colourJson(dialog->color()));
 	r.set("original", colourJson(dialog->originalColor()));
 	CJsonValue channels = CJsonValue::object();
@@ -1585,7 +1624,7 @@ void methodColorDialog(CEditorCtrl &ctrl, CCtrlCall &call)
 		call.fail("the Color Selector is not open: a click on a color swatch opens it (ui.click param cDiffuse)");
 		return;
 	}
-	call.reply(colorDialogJson(dialog));
+	call.reply(colorDialogJson(ctrl, dialog));
 }
 
 void methodColorDialogDo(CEditorCtrl &ctrl, CCtrlCall &call)
@@ -1604,7 +1643,7 @@ void methodColorDialogDo(CEditorCtrl &ctrl, CCtrlCall &call)
 		const CJsonValue &value = call.getArgs().get("value");
 		if (value.size() != 3)
 		{
-			call.fail(toUtf8(action + " needs value, three numbers 0 to 255"));
+			failCall(ctrl, call, action + " needs value, three numbers 0 to 255");
 			return;
 		}
 		// typed into the three spinners, as a user types them
@@ -1628,7 +1667,7 @@ void methodColorDialogDo(CEditorCtrl &ctrl, CCtrlCall &call)
 		CJsonValue r = afterJson(*c, nullptr);
 		r.set("dialog_open", guarded && guarded->isVisible());
 		if (guarded && guarded->isVisible())
-			r.set("selector", colorDialogJson(guarded));
+			r.set("selector", colorDialogJson(*c, guarded));
 		j.Result = r;
 	};
 	startInput(ctrl, call, job);
@@ -1648,8 +1687,8 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    "The widgets of the window (or of a dialog, or under one widget: root, an id or an object name) as a tree: id (the path to give back to the other ui "
 	    "methods), class, object name, text or value, enabled, visible, tooltip, focus, rectangle in pixels of its window; the controls of the Material panel with "
 	    "their parameter, script control id, caption and rollout; the rows of a list or a tree with their text, a row of the Scene panel with its node id and "
-	    "for a primitive its index in the node, from 0, as scene.nodes gives it (the row's text counts from 1). depth and max bound it; truncated says when they "
-	    "cut it.",
+	    "for a primitive its index in the node, from 0, as scene.nodes gives it (the row's text counts from 1); the tabs of a tab bar and the one shown (bottomTabs: "
+	    "Messages, Log); the last 40 lines of a text view and its count of lines (commandLogOutput: the Log tab, whose command line is commandLogInput). depth and max bound it; truncated says when they cut it.",
 	    CSchema()
 	        .str("root", "Where the tree starts: an id or an object name (the window by default).", false, 2048)
 	        .integer("depth", "Levels under the root, 0 to 40 (4 by default).", 0, 40)
@@ -1664,7 +1703,7 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    CSchema().boolean("shown_only", "Only the controls shown now."), looking, [c](CCtrlCall &call) { methodPanelControls(*c, call); });
 	addMethod(ctrl, "ui.grab",
 	    "A picture of the window as the user sees it, the frame of the 3D view drawn into its place (the default), or of one widget or dialog (a panel by name: "
-	    "scenePanel, materialsPanel, materialPanel, multiSubPanel, startPage...). Picture pixels times scale are pixels of the window.",
+	    "scenePanel, materialsPanel, materialPanel, multiSubPanel, bottomPanel, startPage...). Picture pixels times scale are pixels of the window.",
 	    imageArgs(targetArgs()), looking, [c](CCtrlCall &call) { methodGrab(*c, call); });
 	addMethod(ctrl, "ui.sample", "The sample sphere of a material as the Materials grid draws it, at a size in pixels (the view's driver draws it; at most the view's size).",
 	    imageArgs(materialArgs()).integer("size", "The side of the sample, 16 to 1024 (128 by default).", 16, 1024), looking,
@@ -1703,12 +1742,15 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    "The Select Texture dialog that is open: its groups (the projects of the build workspace, the one that exports the model first; the texture search paths "
 	    "of nel.cfg), its folders by row with their group, their marks (map, uncompressed, panoply, water, missing) and whether the filter of the folders hides "
 	    "them (the row of the free browse entry marked), what it says about the folders (notes; the number of workspace entries not understood), the folder "
-	    "shown, the filters, the files of the grid (broken ones marked), the selected file, and whether Select is enabled.",
+	    "shown, the filters, whether Split RGB and Alpha is on (split_channels), the files of the grid (broken ones marked; once a thumbnail is made, whether "
+	    "the file has an alpha channel and color channels: a grey picture is read as an alpha texture without color), the selected file, and whether Select is "
+	    "enabled.",
 	    CSchema().integer("max", "The most files listed, 1 to 5000 (500 by default).", 1, 5000), looking, [c](CCtrlCall &call) { methodTextureDialog(*c, call); });
 	addMethod(ctrl, "ui.texture_dialog_do", "Acts in the Select Texture dialog as a user does: folder (a click on a row of the folder list, its group opened), folder_filter (typed into the filter of "
 	                                        "the folders), refresh (Refresh: the folders read again), file (a click on a file of the grid), open_file (a double click: "
-	                                        "select and close), filter (typed into the filter of the file names), accept (Select), cancel (Cancel). Privileged.",
-	    CSchema().choice("action", "folder|folder_filter|refresh|file|open_file|filter|accept|cancel", "What to do.", true).integer("row", "The row of the folder list, from 0 (ui.texture_dialog lists them).", 0, 10000).str("file", "The file of the grid by its name.", false, 256).str("text", "The filter.", false, 256), input, [c](CCtrlCall &call) { methodTextureDialogDo(*c, call); }, pollInputStep, cancelInputStep);
+	                                        "select and close), filter (typed into the filter of the file names), split_channels (a click on Split RGB and Alpha when it "
+	                                        "is not as checked says; without checked, a click), accept (Select), cancel (Cancel). Privileged.",
+	    CSchema().choice("action", "folder|folder_filter|refresh|file|open_file|filter|split_channels|accept|cancel", "What to do.", true).integer("row", "The row of the folder list, from 0 (ui.texture_dialog lists them).", 0, 10000).str("file", "The file of the grid by its name.", false, 256).str("text", "The filter.", false, 256).boolean("checked", "For split_channels: the color and the alpha side by side (true) or the textures with their alpha (false)."), input, [c](CCtrlCall &call) { methodTextureDialogDo(*c, call); }, pollInputStep, cancelInputStep);
 	addMethod(ctrl, "ui.color_dialog",
 	    "The Color Selector that is open: the swatch it edits, its color and the one it opened with ([r, g, b] 0 to 255), and the values of its six spinners.",
 	    CSchema(), looking, [c](CCtrlCall &call) { methodColorDialog(*c, call); });

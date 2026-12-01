@@ -41,6 +41,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 #include <nel/misc/app_context.h>
 #include <nel/misc/common.h>
@@ -152,9 +153,11 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	// preloaded = the caller's already-parsed scene (the glTF writer parses each .max once and
 	// feeds every process flow the same instance); standalone runs load their own.
 	SLoadedMax lmLocal;
-	if (!preloaded && !loadMaxFile(maxPath, lmLocal))
+	if (!preloaded && !loadMaxFile(maxPath, lmLocal, true))
 		return 1;
 	SLoadedMax &lm = preloaded ? *preloaded : lmLocal;
+	// The NeL Materials are checked against the definition the file stores (its Config stream)
+	MATBUILD::CMaterialConfigScope configScope(lm.Config);
 
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
@@ -177,6 +180,9 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	MAXSHAPE::SBuildOptions buildOptions;
 	buildOptions.ExportLighting = exportLighting;
 	buildOptions.PrintHarnessTags = true;
+	// A file of a node that its name cannot name, or of one whose material is not read, fails the run once every
+	// other file is written, as in the other export tools: exit code 1 (an error), the error lines naming each node
+	int ret = 0;
 
 	// Per node
 	for (uint i = 0; i < allNodes.size(); ++i)
@@ -192,7 +198,35 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 		// Coarse mesh in the LOD set?
 		bool haveCoarse = MAXSHAPE::nodeHasCoarseLod(node, nodes);
 
-		std::string outPath = (haveCoarse ? outDirCoarse : outDir) + "/" + NLMISC::toLowerAscii(name) + ".shape";
+		// The shape file is named after the node: a name that cannot name a file in the output folder is an error of
+		// the node (the lightmap scene of the glTF writer names no file)
+		const std::string shapeFile = NLMISC::toLowerAscii(name) + ".shape";
+		std::string unusable;
+		if (!lmOnly && !NLMISC::CFile::isUsableFileName(shapeFile, &unusable))
+		{
+			fprintf(stderr, "ERROR: node '%s': its name cannot name its shape file (%s): rename the node\n", name.c_str(), unusable.c_str());
+			++stats.Build.Skipped;
+			++stats.Build.SkipReasons["unusable-name"];
+			ret = 1;
+			continue;
+		}
+		// A NeL Material of the node whose stored data does not match the definition the file stores is not read:
+		// no shape of the node (the default material in its place would be a guess), and the run fails. Its LOD
+		// slaves are built with its materials. The lightmap scene of the glTF writer leaves the node out, and the
+		// writer says why.
+		std::string unreadMaterial, mismatch;
+		if (MATBUILD::nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
+		{
+			if (!lmOnly)
+			{
+				fprintf(stderr, "ERROR: node '%s': its shape file is not written: %s\n", name.c_str(), MATBUILD::unreadMaterialText(unreadMaterial, mismatch).c_str());
+				ret = 1;
+			}
+			++stats.Build.Skipped;
+			++stats.Build.SkipReasons["unread-material"];
+			continue;
+		}
+		std::string outPath = (haveCoarse ? outDirCoarse : outDir) + "/" + shapeFile;
 
 		if (lmc)
 			lmc->CurrentCoarse = haveCoarse;
@@ -228,7 +262,9 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			}
 			else
 			{
+				// a file that is not written fails the run once the others are written
 				fprintf(stderr, "ERROR: shape serialization failed for %s: %s\n", outPath.c_str(), serr.c_str());
+				ret = 1;
 			}
 		}
 		delete shape;
@@ -253,6 +289,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			// save() so the bytes cannot diverge from the direct --lm-scene write (the shape
 			// serializer above takes the same detour for CMemStream's seek limitation).
 			std::string tmpPath = NLMISC::CPath::getTemporaryDirectory() + NLMISC::toString("pipeline_max_export_shape.%d.lmscene.tmp", (int)PMB_GETPID());
+			// a lightmap scene that is not made fails the run, as a file that is not written
 			try
 			{
 				lmc->Scene.save(tmpPath);
@@ -264,13 +301,20 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 						ifile.serialBuffer(&(*lmSceneBytesOut)[0], (uint)lmSceneBytesOut->size());
 					ifile.close();
 				}
+				else
+				{
+					fprintf(stderr, "ERROR: lmscene serialization failed for %s: %s cannot be read back\n", maxPath.c_str(), tmpPath.c_str());
+					ret = 1;
+				}
 				NLMISC::CFile::deleteFile(tmpPath);
 			}
 			catch (const NLMISC::Exception &e)
 			{
 				lmSceneBytesOut->clear();
+				NLMISC::CFile::deleteFile(tmpPath);
 				fprintf(stderr, "ERROR: lmscene serialization failed for %s: %s\n",
 				        maxPath.c_str(), e.what());
+				ret = 1;
 			}
 		}
 		else
@@ -287,6 +331,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			catch (const NLMISC::Exception &e)
 			{
 				fprintf(stderr, "ERROR: cannot write %s: %s\n", scenePath.c_str(), e.what());
+				ret = 1;
 			}
 		}
 	}
@@ -305,6 +350,22 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			if (!SHAPEANIM::isAnimToBeExported(node))
 				continue;
 			std::string name = nodeName(node);
+			// the animation file is named after the node as it is: a name that cannot name a file is the node's error
+			std::string unusable;
+			if (!NLMISC::CFile::isUsableFileName(name + ".anim", &unusable))
+			{
+				fprintf(stderr, "ERROR: node '%s': its name cannot name its animation file (%s): rename the node\n", name.c_str(), unusable.c_str());
+				ret = 1;
+				continue;
+			}
+			// the material tracks are read from the material's blocks: none of a material that is not read
+			std::string unreadMaterial, mismatch;
+			if (MATBUILD::nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
+			{
+				fprintf(stderr, "ERROR: node '%s': its animation file is not written: %s\n", name.c_str(), MATBUILD::unreadMaterialText(unreadMaterial, mismatch).c_str());
+				ret = 1;
+				continue;
+			}
 			NL3D::CAnimation animation;
 			uint nTracks = SHAPEANIM::buildNodeAnim(node, animation);
 			// Always write when the node is flagged — empty NEL_ANIM files exist in the
@@ -312,20 +373,38 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			// no exportable keyed controllers.
 			(void)nTracks;
 			std::string animPath = animDir + "/" + name + ".anim"; // raw node name, like the reference
+			// a file that is not written fails the run once the others are written
 			try
 			{
 				NLMISC::COFile f;
-				if (f.open(animPath)) { animation.serial(f); f.close(); ++stats.AnimExported; }
-				else fprintf(stderr, "ERROR: cannot open %s for writing\n", animPath.c_str());
+				if (!f.open(animPath))
+				{
+					fprintf(stderr, "ERROR: cannot open %s for writing\n", animPath.c_str());
+					ret = 1;
+				}
+				else
+				{
+					animation.serial(f);
+					if (f.close())
+					{
+						++stats.AnimExported;
+					}
+					else
+					{
+						fprintf(stderr, "ERROR: %s is not written completely\n", animPath.c_str());
+						ret = 1;
+					}
+				}
 			}
 			catch (const NLMISC::Exception &e)
 			{
 				fprintf(stderr, "ERROR: anim serialization failed for %s: %s\n", animPath.c_str(), e.what());
+				ret = 1;
 			}
 		}
 	}
 
-	return 0;
+	return ret;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1354,6 +1433,8 @@ int pmbExportLmSceneForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm
 #ifndef PMB_SHAPE_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	NLMISC::CApplicationContext appContext;
 	NL3D::registerSerial3d();
 

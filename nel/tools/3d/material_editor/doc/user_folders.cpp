@@ -25,6 +25,7 @@
  */
 
 #include "user_folders.h"
+#include "doc/path_text.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -113,6 +114,11 @@ QString probeWorkingFolder(QString *error)
 	return inUserFolder("nl_material_editor_probe/", error);
 }
 
+QString saveAsCacheFolder(QString *error)
+{
+	return inUserFolder("cache/save_as/", error);
+}
+
 QRegularExpression probeCacheNames()
 {
 	return QRegularExpression("^[0-9a-f]{40}\\.probe(\\..*)?$");
@@ -160,7 +166,7 @@ SCacheEviction evictCache(const QString &folder, const QRegularExpression &names
 		}
 		if (!QFile::remove(entry.Path))
 		{
-			result.Errors << QDir::toNativeSeparators(entry.Path);
+			result.Errors << pathInText(entry.Path);
 			++result.Kept;
 			result.KeptBytes += entry.Bytes;
 			continue;
@@ -168,6 +174,41 @@ SCacheEviction evictCache(const QString &folder, const QRegularExpression &names
 		++result.Removed;
 		result.RemovedBytes += entry.Bytes;
 		total -= entry.Bytes;
+	}
+	return result;
+}
+
+SCacheEviction evictFolders(const QString &folder, int maxDays, const QDateTime &now)
+{
+	SCacheEviction result;
+	if (folder.isEmpty() || !QFileInfo(folder).isDir())
+		return result;
+	const QDateTime oldest = now.addDays(-maxDays);
+	const QFileInfoList folders = QDir(folder).entryInfoList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+	for (const QFileInfo &info : folders)
+	{
+		qint64 bytes = 0;
+		QDirIterator it(info.absoluteFilePath(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+		while (it.hasNext())
+		{
+			it.next();
+			bytes += it.fileInfo().size();
+		}
+		if (info.lastModified() >= oldest)
+		{
+			++result.Kept;
+			result.KeptBytes += bytes;
+			continue;
+		}
+		if (!QDir(info.absoluteFilePath()).removeRecursively())
+		{
+			result.Errors << pathInText(info.absoluteFilePath());
+			++result.Kept;
+			result.KeptBytes += bytes;
+			continue;
+		}
+		++result.Removed;
+		result.RemovedBytes += bytes;
 	}
 	return result;
 }

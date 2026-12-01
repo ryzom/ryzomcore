@@ -34,20 +34,28 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/material_rollouts.h
   ui/materials_panel.cpp
   ui/materials_panel.h
+  ui/messages_panel.cpp
+  ui/messages_panel.h
   ui/model_formats.cpp
   ui/model_formats.h
   ui/multi_sub_panel.cpp
   ui/multi_sub_panel.h
   ui/panel_frame.cpp
   ui/panel_frame.h
+  ui/panoply_selector.cpp
+  ui/panoply_selector.h
   ui/sample_cache.cpp
   ui/sample_cache.h
+  ui/scene_file_commands.cpp
+  ui/scene_file_commands.h
   ui/scene_panel.cpp
   ui/scene_panel.h
   ui/scene_tree_model.cpp
   ui/scene_tree_model.h
   ui/session_controller.cpp
   ui/session_controller.h
+  viewport/display_modes.cpp
+  viewport/display_modes.h
   viewport/file_lights.cpp
   viewport/file_lights.h
   viewport/hidden_window.cpp
@@ -65,6 +73,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ../shape_lightmapper/lightmap_writer.h
   viewport/nav_input.cpp
   viewport/nav_input.h
+  viewport/panoply_view.cpp
+  viewport/panoply_view.h
   viewport/preview_material.cpp
   viewport/preview_material.h
   viewport/sample_renderer.cpp
@@ -79,12 +89,17 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   viewport/viewport_options.h
   viewport/viewport_widget.cpp
   viewport/viewport_widget.h
+  viewport/zone_light_preview.cpp
+  viewport/zone_light_preview.h
+  viewport/zone_view.cpp
+  viewport/zone_view.h
 )
 
 ADD_LIBRARY(nl_material_editor_lib STATIC ${NL_MATERIAL_EDITOR_SOURCES})
 # "nel_material/..." for the NeL Material library beside this directory
 TARGET_INCLUDE_DIRECTORIES(nl_material_editor_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
-TARGET_LINK_LIBRARIES(nl_material_editor_lib PUBLIC nl_material_editor_widgets nel_material NeL::misc NeL::3d NeL::pipeline Qt::Core Qt::Gui Qt::Widgets)
+# the Log tab is the tools' console (shared_widgets/command_log.h)
+TARGET_LINK_LIBRARIES(nl_material_editor_lib PUBLIC nl_material_editor_widgets nel_material shared_widgets NeL::misc NeL::3d NeL::pipeline Qt::Core Qt::Gui Qt::Widgets)
 TARGET_COMPILE_FEATURES(nl_material_editor_lib PUBLIC cxx_std_17)
 NL_DEFAULT_PROPS(nl_material_editor_lib "NeL, Tools, 3D: Material Editor Library")
 

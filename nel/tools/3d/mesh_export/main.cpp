@@ -27,6 +27,8 @@
 
 int main(int argc, char *argv[])
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	NLMISC::CApplicationContext app;
 
 	NLMISC::CCmdArgs args;

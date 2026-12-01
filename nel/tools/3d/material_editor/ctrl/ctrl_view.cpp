@@ -39,12 +39,15 @@
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
 #include "viewport/lightmap_preview.h"
+#include "viewport/panoply_view.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
+#include "viewport/zone_light_preview.h"
 
 #include <nel/misc/matrix.h>
 #include <nel/misc/vector.h>
 
+#include <algorithm>
 #include <cmath>
 
 using NLMISC::CCtrlCall;
@@ -87,6 +90,27 @@ double rounded(float value)
 	return QString::number(value, 'g', 6).toDouble();
 }
 
+/// The kinds of animation of the scene that flags name (NL3D::UScene::TAnimateFlag), by name
+CJsonValue animateKindsJson(uint32 flags)
+{
+	struct SKind
+	{
+		NL3D::UScene::TAnimateFlag Flag;
+		const char *Name;
+	};
+	static const SKind kinds[] = { { NL3D::UScene::AnimateFlares, "flares" }, { NL3D::UScene::AnimateShadowFades, "shadow_fades" },
+		{ NL3D::UScene::AnimateParticles, "particles" }, { NL3D::UScene::AnimateWater, "water" }, { NL3D::UScene::AnimateWind, "wind" },
+		{ NL3D::UScene::AnimateAutoAnimations, "auto_animations" }, { NL3D::UScene::AnimateLightmaps, "lightmaps" },
+		{ NL3D::UScene::AnimateTrails, "trails" } };
+	CJsonValue names = CJsonValue::array();
+	for (const SKind &kind : kinds)
+	{
+		if (flags & kind.Flag)
+			names.push(CJsonValue(kind.Name));
+	}
+	return names;
+}
+
 const char *setStateName(TLightSetState state)
 {
 	switch (state)
@@ -108,6 +132,11 @@ CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
 {
 	CLightmapPreview *preview = ctrl.window()->lighting()->lightmapPreview();
 	lightmaps.set("enabled", ctrl.window()->lighting()->lighting().Lightmaps);
+	// whether the switch has something to light: a lightmap receiver, or landscape zones with their tile bank
+	QString unavailable;
+	lightmaps.set("available", ctrl.window()->lighting()->lightmapsAvailable(&unavailable));
+	if (!unavailable.isEmpty())
+		lightmaps.set("unavailable", windowJson(ctrl, unavailable));
 	if (!preview)
 	{
 		lightmaps.set("state", "unavailable");
@@ -116,9 +145,9 @@ CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
 	}
 	const SLightmapStatus &status = preview->status();
 	lightmaps.set("state", lightmapStateName(status.State));
-	lightmaps.set("text", toJson(status.Text));
+	lightmaps.set("text", windowJson(ctrl, status.Text));
 	if (!status.Reason.isEmpty())
-		lightmaps.set("reason", toJson(status.Reason));
+		lightmaps.set("reason", windowJson(ctrl, status.Reason));
 	lightmaps.set("receivers_done", (uint32)status.Done);
 	lightmaps.set("receivers_total", (uint32)status.Total);
 	lightmaps.set("fraction", rounded(status.Fraction));
@@ -132,11 +161,11 @@ CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
 		lightmaps.set("done_seconds", QString::number(status.DoneSeconds, 'f', 3).toDouble());
 	const char *modes[] = { "unknown", "separate", "shared", "none" };
 	lightmaps.set("scene_lights", modes[(int)preview->sceneMode()]);
-	lightmaps.set("layer_rule", toJson(preview->layerRule()));
+	lightmaps.set("layer_rule", windowJson(ctrl, preview->layerRule()));
 	lightmaps.set("lightmaps_per_material", (uint32)ctrl.window()->viewport()->core().lightmapsPerMaterial());
 	lightmaps.set("threads", (uint32)preview->threadCount());
 	if (!preview->limits().isEmpty())
-		lightmaps.set("limits", toJson(preview->limits()));
+		lightmaps.set("limits", windowJson(ctrl, preview->limits()));
 	CJsonValue layers = CJsonValue::array();
 	for (const SLightmapLayerState &layer : preview->layers())
 	{
@@ -169,7 +198,7 @@ CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
 	{
 		shown += receiver.Shown ? 1 : 0;
 		if (!receiver.Reason.isEmpty() && unlit.size() < 64)
-			unlit.push(CJsonValue::object().set("node", toJson(receiver.Node)).set("status", toJson(receiver.Status)).set("reason", toJson(receiver.Reason)));
+			unlit.push(CJsonValue::object().set("node", toJson(receiver.Node)).set("status", toJson(receiver.Status)).set("reason", windowJson(ctrl, receiver.Reason)));
 	}
 	lightmaps.set("receivers_shown", shown);
 	lightmaps.set("receiver_notes", unlit);
@@ -277,7 +306,7 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 			if (!use.Layer.empty())
 				u.set("layer", use.Layer);
 			if (!use.Tip.isEmpty())
-				u.set("tip", toJson(use.Tip));
+				u.set("tip", windowJson(ctrl, use.Tip));
 			l.set("lightmap_use", u);
 		}
 		lights.push(l);
@@ -292,8 +321,8 @@ CJsonValue lightingJson(CEditorCtrl &ctrl)
 	lightmapPreviewJson(ctrl, lightmaps);
 	r.set("lightmaps", lightmaps);
 	r.set("lights", lights);
-	r.set("file_message", toJson(controller->fileMessage()));
-	r.set("file_limits", toJson(controller->fileLimits()));
+	r.set("file_message", windowJson(ctrl, controller->fileMessage()));
+	r.set("file_limits", windowJson(ctrl, controller->fileLimits()));
 	CJsonValue engine = CJsonValue::object();
 	engine.set("frame_drawn", reportUsable);
 	if (reportUsable)
@@ -318,7 +347,7 @@ bool requireView(CEditorCtrl &ctrl, CCtrlCall &call)
 	CViewportWidget *view = viewport(ctrl);
 	if (!view->isReady())
 	{
-		call.fail(toUtf8(view->problem().isEmpty() ? QString("the 3D view has no driver yet: wait for the state ready (app.info says why not)") : view->problem()));
+		failCall(ctrl, call, view->problem().isEmpty() ? QString("the 3D view has no driver yet: wait for the state ready (app.info says why not)") : view->problem());
 		return false;
 	}
 	if (!view->isVisible())
@@ -370,7 +399,7 @@ void methodScreenshot(CEditorCtrl &ctrl, CCtrlCall &call)
 	const QImage frame = sized ? view->grabFrameAt(QSize((int)argInt(call, "width", 0), (int)argInt(call, "height", 0)), &error) : view->grabFrame(&error);
 	if (frame.isNull())
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	CJsonValue r = CJsonValue::object();
@@ -418,8 +447,21 @@ void methodFrame(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	if (!requireView(ctrl, call))
 		return;
-	// View > Frame All, as Z in the view
-	ctrl.window()->frameAction()->trigger();
+	if (argBool(call, "selection", false))
+	{
+		// View > Frame Selection, as F in the view
+		QString error;
+		if (!ctrl.controller() || !ctrl.controller()->frameSelection(&error))
+		{
+			failCall(ctrl, call, error.isEmpty() ? QString("the window has no session yet: wait for the state ready") : error);
+			return;
+		}
+	}
+	else
+	{
+		// View > Frame All
+		ctrl.window()->frameAction()->trigger();
+	}
 	call.reply(cameraJson(ctrl));
 }
 
@@ -437,21 +479,44 @@ void methodHistory(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(cameraJson(ctrl));
 }
 
+bool viewPoint(CEditorCtrl &ctrl, CCtrlCall &call, int &x, int &y);
+
 /// A drag of the middle button in the view with modifiers, as the navigation of the Zone Painter takes it
 void methodNavigate(CEditorCtrl &ctrl, CCtrlCall &call, Qt::KeyboardModifiers modifiers, bool vertical)
 {
 	if (!requireView(ctrl, call))
 		return;
 	CViewportWidget *view = viewport(ctrl);
-	const QPoint centre = view->rect().center();
+	QPoint centre = view->rect().center();
 	const QPoint delta(vertical ? 0 : (int)argInt(call, "dx", 0), (int)argInt(call, "dy", 0));
 	if (call.getArgs().get("fast").getBool(false))
 		modifiers |= Qt::ControlModifier;
 	if (call.getArgs().get("one_axis").getBool(false))
 		modifiers |= Qt::ShiftModifier;
+	// a drag of the left button from empty space, as on a touchpad without a middle button (from a point of the view)
+	const bool left = call.getArgs().get("left").getBool(false);
+	const bool atX = !call.getArgs().get("x").isNull(), atY = !call.getArgs().get("y").isNull();
+	if (atX != atY || ((atX || atY) && !left))
+	{
+		call.fail("x and y go together, with left: the point a drag of the left button starts at");
+		return;
+	}
+	if (atX)
+	{
+		int x = 0, y = 0;
+		if (!viewPoint(ctrl, call, x, y))
+			return;
+		const qreal ratio = view->devicePixelRatioF();
+		centre = QPoint(qRound(x / ratio), qRound(y / ratio));
+	}
+	if (left && modifiers != Qt::NoModifier)
+	{
+		call.fail("left takes neither fast nor one_axis: a left drag pans from empty space without modifiers (the modified ones select)");
+		return;
+	}
 	{
 		CEditorCtrl::CInjectScope scope(ctrl);
-		sendDrag(view, centre, centre + delta, Qt::MiddleButton, modifiers);
+		sendDrag(view, centre, centre + delta, left ? Qt::LeftButton : Qt::MiddleButton, modifiers);
 	}
 	call.reply(cameraJson(ctrl));
 }
@@ -543,6 +608,65 @@ void methodClick(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(r);
 }
 
+/// The panoply colors of the view, as the Panoply drop-down shows them.
+CJsonValue panoplyJson(CEditorCtrl &ctrl)
+{
+	CJsonValue r = CJsonValue::object();
+	CSessionController *controller = ctrl.controller();
+	if (!controller)
+		return r;
+	const CPanoplyView *panoply = controller->panoply();
+	r.set("available", panoply->available());
+	if (!panoply->available())
+		r.set("reason", windowJson(ctrl, panoply->unavailableReason()));
+	r.set("enabled", panoply->enabled());
+	r.set("variant", windowJson(ctrl, panoply->variantText()));
+	CJsonValue colorSlots = CJsonValue::array();
+	for (const CPanoplyView::SSlot &slot : panoply->colorSlots())
+	{
+		CJsonValue colors = CJsonValue::array();
+		for (const std::string &color : slot.Colors)
+			colors.push(CJsonValue(color));
+		colorSlots.push(CJsonValue::object().set("mask", CJsonValue(slot.Mask)).set("title", windowJson(ctrl, slot.Title)).set("colors", colors).set("chosen", CJsonValue(slot.Chosen)));
+	}
+	r.set("slots", colorSlots);
+	// the colors as chosen and kept by the settings, masks the scene does not have included
+	CJsonValue kept = CJsonValue::object();
+	for (NLMTLDOC::TPanoplyChoice::const_iterator it = panoply->colors().begin(); it != panoply->colors().end(); ++it)
+		kept.set(it->first, CJsonValue(it->second));
+	r.set("colors", kept);
+	// the panoply settings whose folders cannot be told
+	CJsonValue unknown = CJsonValue::array();
+	for (const QString &line : panoply->unknownSettings())
+		unknown.push(windowJson(ctrl, line));
+	r.set("unknown_settings", unknown);
+	r.set("calculating", (sint32)panoply->calculating());
+	r.set("failed", (sint32)panoply->failed());
+	r.set("cache_bytes", (sint64)panoply->cacheBytes());
+	r.set("cache_limit_bytes", (sint64)CPanoplyView::CacheBytes);
+	r.set("text", windowJson(ctrl, panoply->stateText()));
+	CJsonValue textures = CJsonValue::array();
+	static const char *s_States[] = { "source", "calculating", "shown", "failed" };
+	for (const CPanoplyView::STexture &texture : panoply->textures())
+	{
+		CJsonValue t = CJsonValue::object();
+		t.set("file", windowJson(ctrl, relativeToGraphics(ctrl, texture.File)));
+		if (!texture.Panoply.isEmpty())
+			t.set("panoply", windowJson(ctrl, texture.Panoply));
+		t.set("masks", windowJson(ctrl, texture.Masks));
+		if (!texture.Variant.isEmpty())
+			t.set("variant_file", windowJson(ctrl, texture.Variant));
+		t.set("state", s_States[texture.State]);
+		if (!texture.Reason.isEmpty())
+			t.set("reason", windowJson(ctrl, texture.Reason));
+		if (!texture.Note.isEmpty())
+			t.set("note", windowJson(ctrl, texture.Note));
+		textures.push(t);
+	}
+	r.set("textures", textures);
+	return r;
+}
+
 CJsonValue stateJson(CEditorCtrl &ctrl)
 {
 	CMainWindow *window = ctrl.window();
@@ -552,8 +676,14 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	r.set("lighting", lightingJson(ctrl));
 	r.set("texture_set", (sint32)window->textureSetCombo()->currentIndex());
 	r.set("texture_set_shown", (sint32)window->textureSetCombo()->currentIndex() + 1);
+	r.set("panoply", panoplyJson(ctrl));
 	r.set("highlight", window->highlightAction()->isChecked());
 	r.set("grid", options.Grid);
+	// the display switches and the selection outline (view.display has the details)
+	r.set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface))));
+	r.set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures))));
+	r.set("outline", options.Outline);
+	r.set("outlined_in_last_frame", (uint32)window->viewport()->core().outlinedInLastFrame());
 	// the selection of nodes of the shown model and its current material (scene.select)
 	if (CSessionController *controller = ctrl.controller())
 	{
@@ -568,11 +698,50 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 			selection.set("current_material", (uint64)model->currentMaterial());
 			selection.set("flashing", controller->scene()->isFlashingNodes());
 			r.set("selection", selection);
+			// the landscape zones of the patch nodes: drawn with the tile bank, or without one (the reason)
+			if (!model->zones().empty())
+			{
+				CJsonValue landscape = CJsonValue::object();
+				landscape.set("tile_bank", model->zoneBank() != nullptr);
+				if (!model->zoneBankProblem().isEmpty())
+					landscape.set("problem", windowJson(ctrl, model->zoneBankProblem()));
+				CJsonValue zones = CJsonValue::array();
+				for (size_t z = 0; z < model->zones().size(); ++z)
+				{
+					const NLMTLDOC::SDocZone &zone = model->zones()[z];
+					CJsonValue entry = CJsonValue::object();
+					entry.set("node", (uint32)zone.SceneNode);
+					entry.set("name", toJson(zone.Name));
+					entry.set("patches", (uint32)zone.Patches.size());
+					entry.set("exported", zone.Exported);
+					entry.set("shown", !zone.Patches.empty() && controller->scene()->isNodeVisible(ZoneViewNodeBase + (quint32)z));
+					zones.push(entry);
+				}
+				landscape.set("zones", zones);
+				// the lumels of the lightmap preview (the zone lighter)
+				const CZoneLightPreview::SStatus &lit = controller->zoneLighting()->status();
+				CJsonValue lighting = CJsonValue::object();
+				lighting.set("state", toJson(lit.State));
+				lighting.set("zones_done", (uint32)lit.Done);
+				lighting.set("zones_total", (uint32)lit.Total);
+				lighting.set("casters", (uint32)lit.Casters);
+				lighting.set("seconds", lit.Seconds);
+				lighting.set("failures", windowJson(ctrl, lit.Failures));
+				lighting.set("text", windowJson(ctrl, lit.Text));
+				landscape.set("lighting", lighting);
+				r.set("landscape", landscape);
+			}
 		}
 	}
 	CJsonValue animation = CJsonValue::object();
 	animation.set("available", window->playAction()->isEnabled());
 	animation.set("playing", window->playAction()->isChecked());
+	// View > While Playing: a member for each check
+	for (const QAction *check : window->whilePlayingActions())
+		animation.set(toUtf8(check->data().toString()), check->isChecked());
+	// the kinds of animation of the scene that move now, with the real time
+	animation.set("moving", animateKindsJson(window->viewport()->core().animateFlags()));
+	animation.set("time", 0.0);
 	if (CSessionController *controller = ctrl.controller())
 	{
 		double begin = 0.0, end = 0.0;
@@ -583,8 +752,8 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 			range.push(CJsonValue(end));
 			animation.set("range_seconds", range);
 		}
+		animation.set("time", controller->scene()->animationTime());
 	}
-	animation.set("time", window->viewport()->core().animationTime());
 	r.set("animation", animation);
 	r.set("camera", cameraJson(ctrl));
 	return r;
@@ -866,7 +1035,7 @@ void methodLighting(CEditorCtrl &ctrl, CCtrlCall &call)
 		QString refused;
 		if (!preview->setLayer(layerIds[i], layerEnabled[i] >= 0 ? &on : nullptr, layerColours[i].first ? &layerColours[i].second : nullptr, refused))
 		{
-			call.fail(toUtf8(refused));
+			failCall(ctrl, call, refused);
 			return;
 		}
 	}
@@ -881,15 +1050,74 @@ void methodTextureSet(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(stateJson(ctrl));
 }
 
+void methodPanoply(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	CSessionController *controller = ctrl.controller();
+	if (!controller)
+	{
+		call.fail("The window has no scene controller.");
+		return;
+	}
+	const CPanoplyView *panoply = controller->panoply();
+	const CJsonValue &enabled = call.getArgs().get("enabled");
+	const CJsonValue &colors = call.getArgs().get("colors");
+	// every argument is checked before anything is applied
+	NLMTLDOC::TPanoplyChoice chosen;
+	if (colors.isObject())
+	{
+		for (const auto &member : colors.members())
+		{
+			const CPanoplyView::SSlot *slot = nullptr;
+			for (const CPanoplyView::SSlot &s : panoply->colorSlots())
+				if (s.Mask == member.first)
+					slot = &s;
+			if (!slot)
+			{
+				std::string offered;
+				for (const CPanoplyView::SSlot &s : panoply->colorSlots())
+					offered += (offered.empty() ? "" : ", ") + s.Mask;
+				call.fail(panoply->available() ? "colors names the mask '" + member.first + "', which the textures of the scene do not have (they have " + offered + ")"
+				                               : "colors names the mask '" + member.first + "': " + toUtf8(panoply->unavailableReason()));
+				return;
+			}
+			if (!member.second.isString() || std::find(slot->Colors.begin(), slot->Colors.end(), member.second.getString()) == slot->Colors.end())
+			{
+				std::string offered;
+				for (const std::string &c : slot->Colors)
+					offered += (offered.empty() ? "" : ", ") + c;
+				call.fail("the color of '" + member.first + "' must be one of " + offered);
+				return;
+			}
+			chosen[member.first] = member.second.getString();
+		}
+	}
+	const bool on = enabled.isBool() ? enabled.getBool() : (colors.isObject() && !chosen.empty() ? true : panoply->enabled());
+	if (on && !panoply->available() && (enabled.isBool() || !chosen.empty()))
+	{
+		failCall(ctrl, call, panoply->unavailableReason());
+		return;
+	}
+	// the Panoply drop-down of the toolbar: kept by the settings as there
+	controller->choosePanoply(on, chosen);
+	call.reply(panoplyJson(ctrl));
+}
+
 void methodAnimation(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	QAction *play = ctrl.window()->playAction();
+	// the checks of View > While Playing, by their names
+	for (QAction *check : ctrl.window()->whilePlayingActions())
+	{
+		const CJsonValue &on = call.getArgs().get(toUtf8(check->data().toString()));
+		if (on.isBool())
+			check->setChecked(on.getBool());
+	}
 	const CJsonValue &playing = call.getArgs().get("play");
 	if (playing.isBool())
 	{
 		if (playing.getBool() && !play->isEnabled())
 		{
-			call.fail(toUtf8(play->toolTip()));
+			failCall(ctrl, call, play->toolTip());
 			return;
 		}
 		// View > Play Animation
@@ -964,7 +1192,9 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    "reaches none as it is (lightmaps: light, rule, note), and every light: id, set, name, "
 	    "kind, switch, role in the NeL scene, colors, place, attenuation, the models it lit in the last frame), the texture set (texture_set: the engine's index "
 	    "from 0; texture_set_shown: as the toolbar shows it, from 1), the highlight of the selection, "
-	    "the animation (available, playing, its range and time in seconds) and the camera.",
+	    "the animation (available, playing, a member for each check of View > While Playing by its name (water), moving: the kinds of animation of the scene that move now with the real "
+	    "time, of flares, shadow_fades, particles, water, wind, auto_animations, lightmaps, trails; its range and the time of the animations in seconds) and "
+	    "the camera.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { call.reply(stateJson(*c)); });
 	addMethod(ctrl, "view.camera",
 	    "The camera: position, direction, up, the target the navigation orbits and its distance, the projection, the size of the view, and the box of the scene.",
@@ -976,8 +1206,11 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	        .numbers("position", "Where the camera is, [x, y, z] in metres.", 3, 3, -1.0e6, 1.0e6, true)
 	        .numbers("target", "What it looks at, [x, y, z] in metres.", 3, 3, -1.0e6, 1.0e6, true),
 	    0, [c](CCtrlCall &call) { methodSetCamera(*c, call); });
-	addMethod(ctrl, "view.frame", "Frames the whole model, as View > Frame All (Z in the view), keeping the direction of the view.", CSchema(), 0,
-	    [c](CCtrlCall &call) { methodFrame(*c, call); });
+	addMethod(ctrl, "view.frame",
+	    "Frames the whole model, as View > Frame All, keeping the direction of the view; selection: true frames the selected nodes, as View > Frame "
+	    "Selection (F in the view), refused with the reason when none is selected or they draw nothing. Z in the view frames the selected nodes, or the "
+	    "whole model when none is selected.",
+	    CSchema().boolean("selection", "Frame the selected nodes."), 0, [c](CCtrlCall &call) { methodFrame(*c, call); });
 	addMethod(ctrl, "view.history", "Steps through the view history, as Shift+Z (previous) and Shift+Y (next) in the view.",
 	    CSchema().choice("step", "previous|next", "Which way.", true), 0, [c](CCtrlCall &call) { methodHistory(*c, call); });
 	addMethod(ctrl, "view.orbit",
@@ -985,12 +1218,17 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    CSchema().integer("dx", "Pixels to the right.", -4000, 4000).integer("dy", "Pixels down.", -4000, 4000), 0,
 	    [c](CCtrlCall &call) { methodNavigate(*c, call, Qt::AltModifier, false); });
 	addMethod(ctrl, "view.pan",
-	    "Pans the camera as a drag of the middle button in the view does (fast: with Ctrl; one_axis: with Shift, along one axis), by dx, dy pixels.",
+	    "Pans the camera as a drag of the middle button in the view does (fast: with Ctrl; one_axis: with Shift, along one axis), by dx, dy pixels; "
+	    "left: a drag of the left button instead, from x, y (device pixels; the centre by default), which pans when it starts on empty space and "
+	    "otherwise selects the node it starts on without panning, as in the window.",
 	    CSchema()
 	        .integer("dx", "Pixels to the right.", -4000, 4000)
 	        .integer("dy", "Pixels down.", -4000, 4000)
 	        .boolean("fast", "With Ctrl: a faster pan.")
-	        .boolean("one_axis", "With Shift: along one axis."),
+	        .boolean("one_axis", "With Shift: along one axis.")
+	        .boolean("left", "A drag of the left button, from empty space.")
+	        .integer("x", "With left: the column it starts at, from the left.", 0, 65535)
+	        .integer("y", "With left: the row it starts at, from the top.", 0, 65535),
 	    0, [c](CCtrlCall &call) { methodNavigate(*c, call, Qt::NoModifier, false); });
 	addMethod(ctrl, "view.dolly", "Moves the camera toward its target or away, as Ctrl+Alt and a drag of the middle button do, by a drag of dy pixels.",
 	    CSchema().integer("dy", "Pixels of the drag, down moves away.", -4000, 4000, true), 0,
@@ -1005,7 +1243,7 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    "Sets the background and the lighting of the view as View > Background Color and the Lighting panel do (the settings keep the built-in lights and the "
 	    "Lightmaps switch; the lights of the file are on whenever a model opens), in this order: reset, preset, ambient, lights_per_model, sets, lights, "
 	    "lightmaps, layers. Everything is checked first: a refused argument applies nothing. Answers with view.state, whose lighting.lightmaps has the light that "
-	    "reaches lightmapped surfaces (the panel's LM marker) and the engine's rule, the switch, the state of the calculation (off, no_model, unavailable with "
+	    "reaches lightmapped surfaces (the panel's LM marker) and the engine's rule, the switch and whether it has something to light (available: a lightmap receiver, or landscape zones with their tile bank; unavailable says what each misses), the state of the calculation of the shapes' lightmaps (off, no_model, unavailable with "
 	    "the reason, waiting, collecting, preparing, calculating with receivers done and total, done, failed with the reason), the layer rule, the "
 	    "layers (id, name, group, animated light, lights, on or off, color, the factor drawn now) and the receivers shown; every light has its lightmap_use "
 	    "(baked into a layer, baking, dynamic, reaches_lightmaps, not_used, no_room, off). The event lightmaps_finished tells the end of a calculation.",
@@ -1033,11 +1271,31 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	                                    "index is the engine's set index, from 0; the drop-down and the IDs of the Multi Bitmap rollout count from 1 (index 0 is set 1, "
 	                                    "the file of ID 1).",
 	    CSchema().integer("index", "The engine's set index, 0 to 7 (the toolbar shows it as 1 to 8).", 0, 7, true), 0, [c](CCtrlCall &call) { methodTextureSet(*c, call); });
+	addMethod(ctrl, "view.panoply",
+	    "The panoply colors of the view, as the Panoply drop-down of the toolbar: the character textures in a color variant as the build's panoply makes it "
+	    "(the panoply settings of the project's build workspace), calculated in the background. enabled turns them on or off; colors chooses a color per "
+	    "mask of the scene ({\"skin\": \"FY\", \"user\": \"U3\"}; a mask not named keeps its color). Answers with the state (view.state's panoply): "
+	    "whether the scene offers colors and why not, the slots with their colors and the one shown, the variant, the textures with the panoply that takes "
+	    "each, their masks, the file the panoply writes for the colors and their state (source, calculating, shown, failed with the reason). The event "
+	    "panoply_finished tells when the textures of the scene are calculated; panoply_changed when what is offered or chosen changes.",
+	    CSchema()
+	        .boolean("enabled", "The colors on (true) or off (false); without it, on when colors are given.")
+	        .object("colors", "Per mask of the scene (view.state panoply.slots[].mask), one of its colors."),
+	    0, [c](CCtrlCall &call) { methodPanoply(*c, call); });
+	// a switch for each check of View > While Playing, by its name
+	CSchema animationSchema = CSchema().boolean("play", "Play (true) or stop (false).").number("time", "The time to show, in seconds.", -1.0e6, 1.0e6);
+	for (const SPlayedKind &row : CSceneBinding::playedKindTable())
+	{
+		const std::string description = std::string("View > While Playing > ") + toUtf8(QString::fromUtf8(row.Text).remove('&')) + " on or off.";
+		animationSchema.boolean(row.Name, description.c_str());
+	}
 	addMethod(ctrl, "view.animation",
-	    "Plays or stops the default animations of the model as View > Play Animation (refused with the reason when it has none), or evaluates them at a time in "
-	    "seconds while they do not play.",
-	    CSchema().boolean("play", "Play (true) or stop (false).").number("time", "The time to show, in seconds.", -1.0e6, 1.0e6), 0,
-	    [c](CCtrlCall &call) { methodAnimation(*c, call); });
+	    "Plays or stops the default animations of the scene and what moves by itself in it as View > Play Animation (refused with the reason when it has "
+	    "nothing to move), or evaluates the animations at a time in seconds while they do not play; the name of a check of View > While Playing (water) "
+	    "turns it on or off. The scene moves with the real time: its flares and the fades of its shadows always, what moves by itself (water, particles, "
+	    "wind, animated lightmaps, trails) while the animation plays, each kind with a check when its check is on; view.state says which "
+	    "(animation.moving). The event animation_changed tells a change of Play or of a check.",
+	    animationSchema, 0, [c](CCtrlCall &call) { methodAnimation(*c, call); });
 	addMethod(ctrl, "view.highlight", "Turns View > Highlight Selection on or off, and flashes a material of the shown model as a selection does.",
 	    CSchema().boolean("enabled", "The highlight on or off.").integer("flash", "A material id to flash now.", 1, 4294967295.0), 0,
 	    [c](CCtrlCall &call) { methodHighlight(*c, call); });

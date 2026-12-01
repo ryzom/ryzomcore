@@ -64,9 +64,11 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
+#include <nel/misc/path.h>
 #include <nel/misc/vector.h>
 #include <nel/misc/matrix.h>
 #include <nel/misc/aabbox.h>
@@ -794,6 +796,8 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 #ifndef PMB_CMB_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	bool ligoMode = false;
 	std::vector<std::string> args;
 	for (int i = 1; i < argc; ++i)
@@ -830,17 +834,29 @@ int main(int argc, char **argv)
 	int rc = pmbExportCmbsForGltf(inputPath, lm, ligoMode, files);
 	if (rc != 0) return rc;
 	bool hadError = false;
-	int written = 0;
+	// a group whose name cannot name its file, and a file that is not written, fail the run once the other groups are
+	// written, as in the other export tools (exit code 1, an error), even when other groups were written
 	for (size_t i = 0; i < files.size(); ++i)
 	{
+		// the file is named after the instance group: a name that cannot name a file in the output folder is an error
+		std::string unusable;
+		if (!NLMISC::CFile::isUsableFileName(files[i].first + ".cmb", &unusable))
+		{
+			std::cerr << "ERROR: instance group '" << files[i].first << "': its name cannot name its collision file (" << unusable << "): rename it on its nodes\n";
+			hadError = true;
+			continue;
+		}
 		std::string outPath = outputDir + "/" + files[i].first + ".cmb";
 		NLMISC::COFile file;
 		if (!file.open(outPath)) { std::cerr << "ERROR: cannot open output " << outPath << "\n"; hadError = true; continue; }
 		try
 		{
 			file.serialBuffer(&files[i].second[0], (uint)files[i].second.size());
-			file.close();
-			++written;
+			if (!file.close())
+			{
+				std::cerr << "ERROR: " << outPath << " is not written completely\n";
+				hadError = true;
+			}
 		}
 		catch (const NLMISC::Exception &e)
 		{
@@ -848,8 +864,7 @@ int main(int argc, char **argv)
 			hadError = true;
 		}
 	}
-	if (hadError && written == 0) return 1;
-	return 0;
+	return hadError ? 1 : 0;
 }
 #endif /* PMB_CMB_NO_MAIN */
 

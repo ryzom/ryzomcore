@@ -829,13 +829,13 @@ void	CMeshVPWindTree::initInstance(CMeshBaseInstance *mbi)
 inline void			CMeshVPWindTree::setupPerMesh(IDriver *driver, CScene *scene)
 {
 	// process current times and current power. Only one time per render() and per CMeshVPWindTree.
-	if(scene->getCurrentTime() != _LastSceneTime)
+	if (scene->getCurrentTime(UScene::AnimateWind) != _LastSceneTime)
 	{
 		// Get info from scene
 		float	windPower= scene->getGlobalWindPower();
 
-		float	dt= (float)(scene->getCurrentTime() - _LastSceneTime);
-		_LastSceneTime= scene->getCurrentTime();
+		float dt = (float)(scene->getCurrentTime(UScene::AnimateWind) - _LastSceneTime);
+		_LastSceneTime = scene->getCurrentTime(UScene::AnimateWind);
 
 		// Update each boneLevel time according to frequency.
 		uint i;

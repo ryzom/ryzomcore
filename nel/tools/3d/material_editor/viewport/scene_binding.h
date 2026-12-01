@@ -29,6 +29,7 @@
 #define NL_MATERIAL_EDITOR_SCENE_BINDING_H
 
 #include "ui/edit_interfaces.h"
+#include "viewport/display_modes.h"
 
 #include <QElapsedTimer>
 #include <QMap>
@@ -40,12 +41,14 @@
 #include <nel/misc/smart_ptr.h>
 
 #include <nel/3d/material.h>
+#include <nel/3d/u_scene.h>
 
 #include <map>
 #include <memory>
 #include <set>
 #include <vector>
 
+class CPanoplyView;
 class CViewportCore;
 
 namespace NLMISC {
@@ -57,7 +60,26 @@ namespace NL3D {
 class CAnimationSet;
 class CChannelMixer;
 class CMeshBaseInstance;
+class IShape;
 }
+
+/**
+ * What moves by itself in the view while the animation plays, a check each under Play (View > While Playing, the menu
+ * of the arrow of the toolbar's Play button), on until it is taken off: the kinds of animation of the scene it moves
+ * (NL3D::UScene::TAnimateFlag, of CSceneBinding::AmbientKinds), its name (the settings' view/whilePlaying/<name>, the
+ * argument of view.animation, the member of view.state's animation, of app.settings' while_playing and of the event
+ * animation_changed, the script's play-<name>), the text and tooltip of its check, and the shapes of the view it
+ * moves (Play is there for them). A row of CSceneBinding::playedKinds() is all a new check takes.
+ */
+struct SPlayedKind
+{
+	uint32 Kinds;
+	const char *Name;
+	const char *Text;
+	const char *ToolTip;
+	/// Whether a shape the view shows moves with these kinds
+	bool (*Moves)(const NL3D::IShape &shape);
+};
 
 /**
  * Shows the nodes of a document in a CViewportCore and keeps their materials live: when a material
@@ -70,7 +92,9 @@ class CMeshBaseInstance;
  * The selected material can flash for a moment in the view. pick() draws the scene once with one
  * flat colour per material into the back buffer and reads the pixel. The default animations of the
  * nodes (texture matrix tracks among them) play through NL3D's channel mixer and the animated
- * materials of the instances.
+ * materials of the instances, on the time of the timeline. The scene itself moves with the real time
+ * (CViewportCore::setAnimateFlags): flares fade in a still view, and what moves by itself (the water)
+ * moves while the animation plays.
  */
 class CSceneBinding : public QObject
 {
@@ -161,13 +185,59 @@ public:
 	void setTextureSet(uint index);
 	uint textureSet() const { return m_TextureSet; }
 
-	/// Whether a node of the document has a default animation.
+	/// The nodes the selection outline goes around (the selected ones): the view outlines the instance each shows, a hidden
+	/// node none (CViewportCore::setOutlinedInstances, kept up to date before every frame).
+	void setOutlinedNodes(const QVector<quint32> &nodes);
+	const QVector<quint32> &outlinedNodes() const { return m_OutlinedNodes; }
+	/// The Textures switch of the view's options as the materials of the view show it now: it follows the options at the next
+	/// frame (beforeFrame), every material of the view built again with it (display_modes.h). Never an edit of the document.
+	TTextureMode shownTextures() const { return m_ShownTextures; }
+	/// The stand-ins of the Textures switch: what they know of the textures of the scene (the alpha kept, the textures beyond
+	/// its budget).
+	const CTextureModes &textureModes() const { return m_TextureModes; }
+	/// The bound of the alpha the stand-ins keep (CTextureModes::AlphaBudgetTexels unless set).
+	void setTextureAlphaBudget(uint64 texels) { m_TextureModes.setAlphaBudget(texels); }
+	void applyTextureMode();
+	/// Shows every built material again (the Textures switch, another texture set).
+	void reassignAll();
+	/// The panoply colors (panoply_view.h): every material shown passes through it after the texture set; null for
+	/// none. refreshShownTextures assigns the built materials again when its variants come.
+	void setPanoply(const CPanoplyView *panoply) { m_Panoply = panoply; }
+	void refreshShownTextures();
+	/// The texture files of the built materials (every file of a multi bitmap), absolute.
+	QStringList textureFiles() const;
+
+	/// Whether a node of the document has a default animation: read from the document once per load, rebuild of nodes,
+	/// change of its animations or of a material (a generic model's animations are keys of its materials), not per frame.
 	bool hasAnimation() const;
+	/// Plays the animations of the nodes, and moves what moves by itself in the view (the played kinds); stopped, the
+	/// animations are back at their start and only the kinds of CViewportCore::StillKinds move.
 	void setAnimationPlaying(bool playing);
 	bool isAnimationPlaying() const { return m_Playing; }
 	/// Evaluates the animations at a time, in seconds (the timeline; the tests); the time loops over
 	/// the length of each animation.
 	void evaluateAnimation(double seconds);
+	/// The time the animations of the nodes were last evaluated at, in seconds: 0 when a model is shown and when Play
+	/// stops.
+	double animationTime() const { return m_AnimationTime; }
+
+	/// What moves by itself in the view while the animation plays, besides the animations of the nodes: the kinds of
+	/// NL3D::UScene::TAnimateFlag that a game's scene moves on its own. The automatic animation of a shape is the
+	/// animation of its node here, which the timeline plays: the view leaves it out of the scene's time, so that the
+	/// scene does not set the time of the node's mixer.
+	static constexpr uint32 AmbientKinds = NL3D::UScene::AnimateParticles | NL3D::UScene::AnimateWater | NL3D::UScene::AnimateWind
+	    | NL3D::UScene::AnimateLightmaps | NL3D::UScene::AnimateTrails;
+	/// The ambient kinds that move while the animation plays (the checks under Play in the window); all of them by
+	/// default.
+	void setPlayedKinds(uint32 kinds);
+	uint32 playedKinds() const { return m_PlayedKinds; }
+	/// The checks under Play in the window, one row each (SPlayedKind).
+	static const std::vector<SPlayedKind> &playedKindTable();
+	/// The kinds of the rows of playedKindTable() whose shapes the view shows (whether their checks are on or off).
+	uint32 shownPlayedKinds() const;
+	/// Whether Play moves anything in the view: the animations of the nodes, or a shape that a check that is on moves.
+	/// animationAvailable tells a change.
+	bool playable() const;
 	/// The times the animations of the shown nodes cover, in seconds; false when there is none.
 	bool animationRange(double &begin, double &end);
 	/// For the tests: the animations taken from the document (once per node and load of the model, again
@@ -183,6 +253,11 @@ signals:
 	void animationAvailable(bool available);
 	/// The document shown, or none: after setDocument, a revert or a reload, and when it goes.
 	void documentShown(IEditorDocument *document);
+	/// Something the view does not show as it should, said for the user (once, when it is new): textures shown without their
+	/// alpha in Checker and Textures Off.
+	void viewProblem(const QString &text);
+	/// A material was built again (its textures may have changed).
+	void materialsBuilt();
 
 private:
 	struct SNodeInstance
@@ -194,6 +269,10 @@ private:
 		/// The lightmapped shape the node shows and its instance; the stand-in's instance is hidden then.
 		NLMISC::CSmartPtr<NL3D::IShape> Lightmapped;
 		uint32 LightmappedInstance = 0;
+		/// A landscape zone: its id in the view's landscape; Landscape when the landscape draws it, Instance then
+		/// being the mesh of its patches that only the pick frames draw (without a tile bank the mesh shows it).
+		uint16 ZoneView = 0;
+		bool Landscape = false;
 		/// The instance drawn.
 		uint32 shown() const { return LightmappedInstance ? LightmappedInstance : Instance; }
 	};
@@ -231,6 +310,9 @@ private:
 	void applyVisibility(quint32 node);
 	void stopNodeFlash();
 	void addNode(const SPreviewNode &node);
+	/// The landscape zones of the document: in the view's landscape with the document's tile bank, else as the
+	/// mesh of their patches in the checks of a texture not found.
+	void addZones();
 	void buildMaterial(TMaterialId id);
 	void assign(TMaterialId id, const NL3D::CMaterial &material);
 	/// The material a place of a lightmapped node shows for the document's material: its lightmap build
@@ -238,6 +320,9 @@ private:
 	bool lightmappedMaterial(const SNodeInstance &node, uint index, TMaterialId id, NL3D::CMaterial &shown);
 	const SNodeInstance *nodeOfInstance(uint32 instance) const;
 	NL3D::CMaterial withTextureSet(const NL3D::CMaterial &material) const;
+	/// A material as the view shows it: its texture set, then the Textures switch.
+	NL3D::CMaterial shownMaterial(const NL3D::CMaterial &material);
+	void updateOutline();
 	NL3D::CMeshBaseInstance *meshInstance(uint32 instance) const;
 	void onMaterialChanged(TMaterialId id);
 	void onNodesRebuilt(const QVector<quint32> &nodes);
@@ -269,7 +354,12 @@ private:
 	/// build keeps the error material.
 	QMap<TMaterialId, NL3D::CMaterial> m_BuiltLightmap;
 	uint m_TextureSet = 0;
+	const CPanoplyView *m_Panoply = nullptr;
 	int m_AssignCount = 0;
+	TTextureMode m_ShownTextures = TexturesShown;
+	CTextureModes m_TextureModes;
+	std::string m_ReportedTextureProblem;
+	QVector<quint32> m_OutlinedNodes;
 
 	bool m_HighlightEnabled = true;
 	TMaterialId m_Flash = 0;
@@ -284,7 +374,13 @@ private:
 	std::set<quint32> m_HiddenNodes;
 
 	bool m_Playing = false;
+	/// hasAnimation() as last read from the document; -1 when it is to be read again.
+	mutable int m_HasAnimation = -1;
 	QElapsedTimer m_PlayClock;
+	double m_AnimationTime = 0.0;
+	uint32 m_PlayedKinds = AmbientKinds;
+	/// The kinds of animation the view moves after Play and the played kinds (CViewportCore::setAnimateFlags).
+	void applyAnimateFlags();
 	std::vector<std::unique_ptr<SAnimation>> m_Animations;
 	int m_AnimationBuilds = 0;
 	int m_AnimationBinds = 0;

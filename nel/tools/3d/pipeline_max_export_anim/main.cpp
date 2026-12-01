@@ -29,6 +29,7 @@
 // for the COM and the biped.getNode(#larm/#rarm/#spine/#tail) first links (clavicles, spine
 // base, tail base), like the reference's mustExportBipedBonePos set.
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
@@ -1429,7 +1430,7 @@ static int dumpBipedSamples(INode &root, CSceneClassContainer *ssc, const char *
 		g_rig = &it->second;
 		evals.push_back(new BIPANIM::CBipedAnimEval(it->first, it->second, bones, boneOf));
 	}
-	FILE *fp = fopen(outPath, "w");
+	FILE *fp = NLMISC::nlfopen(outPath, "w");
 	if (!fp) { std::cerr << "ERROR: cannot open " << outPath << "\n"; return 1; }
 	std::map<INode *, BIPANIM::SBipNodeState> state;
 	for (double f = 0.0; f <= maxFrame + 1e-9; f += 0.25)
@@ -1570,7 +1571,7 @@ static int runDumpRig(const char *path, const char *outPath)
 	std::vector<SBipedSysDump> da;
 	collectBipedSysDumps(a.Scene->container(), da);
 
-	FILE *fp = outPath ? fopen(outPath, "w") : stdout;
+	FILE *fp = outPath ? NLMISC::nlfopen(outPath, "w") : stdout;
 	if (!fp) { std::cerr << "ERROR: cannot open " << outPath << " for writing\n"; return 1; }
 	fprintf(fp, "DUMP-RIG %s (%zu sysobjs)\n", path, da.size());
 	for (size_t i = 0; i < da.size(); ++i)
@@ -1617,7 +1618,7 @@ static int runDiffRig(const char *pathA, const char *pathB, const char *outPath)
 	collectBipedSysDumps(a.Scene->container(), da);
 	collectBipedSysDumps(b.Scene->container(), db);
 
-	FILE *fp = fopen(outPath, "w");
+	FILE *fp = NLMISC::nlfopen(outPath, "w");
 	if (!fp) { std::cerr << "ERROR: cannot open " << outPath << " for writing\n"; return 1; }
 	fprintf(fp, "DIFF-RIG A=%s (%zu sysobjs) B=%s (%zu sysobjs)\n", pathA, da.size(), pathB, db.size());
 	diffBipedSysDumps(da, db, fp);
@@ -1705,6 +1706,8 @@ int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 #ifndef PMB_ANIM_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	if (argc >= 5 && std::string(argv[1]) == "--diff-rig")
 		return runDiffRig(argv[2], argv[3], argv[4]);
 	if (argc >= 3 && std::string(argv[1]) == "--dump-rig")
@@ -1847,11 +1850,15 @@ int main(int argc, char **argv)
 			return 1;
 		}
 		animFile.serial(file);
-		file.close();
+		if (!file.close())
+		{
+			std::cerr << "ERROR: " << animOut << " is not written completely\n";
+			return 1;
+		}
 	}
 	catch (const NLMISC::Exception &e)
 	{
-		std::cerr << "ERROR: serial failed: " << e.what() << "\n";
+		std::cerr << "ERROR: serial failed for " << animOut << ": " << e.what() << "\n";
 		return 1;
 	}
 

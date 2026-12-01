@@ -95,7 +95,7 @@ bool IMaterialList::previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &mat
 
 bool IMaterialEditTarget::canConvertToNel(QString &reason) const
 {
-	reason = QStringLiteral("Converting a Standard material comes with the structural edits of the model files.");
+	reason = QStringLiteral("A Standard material cannot be converted here.");
 	return false;
 }
 
@@ -128,6 +128,15 @@ QString SMaterialEntry::kindName(TKind kind)
 	default:
 		return QStringLiteral("NeL Material");
 	}
+}
+
+QString SLoadMessage::subject() const
+{
+	if (Material != 0)
+		return QString("Material '%1'").arg(MaterialName);
+	if (!Node.isEmpty())
+		return QString("Node '%1'").arg(Node);
+	return QStringLiteral("Scene");
 }
 
 bool IEditorDocument::isDirty() const

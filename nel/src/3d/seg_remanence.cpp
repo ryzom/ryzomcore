@@ -293,11 +293,11 @@ void CSegRemanence::render(IDriver *drv, CMaterial &mat)
 		if (!_Stopping)
 		{
 			if (_UnrollRatio != 1.f)
-			_UnrollRatio = std::min(1.f, _UnrollRatio + scene->getEllapsedTime() / (srs->getNumSlices() * _SliceTime));
+				_UnrollRatio = std::min(1.f, _UnrollRatio + scene->getEllapsedTime(UScene::AnimateTrails) / (srs->getNumSlices() * _SliceTime));
 		}
 		else
 		{
-			_UnrollRatio = std::max(0.f, _UnrollRatio - srs->getRollupRatio() * scene->getEllapsedTime() / (srs->getNumSlices() * _SliceTime));
+			_UnrollRatio = std::max(0.f, _UnrollRatio - srs->getRollupRatio() * scene->getEllapsedTime(UScene::AnimateTrails) / (srs->getNumSlices() * _SliceTime));
 			if (_UnrollRatio == 0.f)
 			{
 				_Stopping = false;
@@ -567,7 +567,7 @@ void CSegRemanence::traverseAnimDetail()
 			}
 			_LastSampleFrame = frameId;
 			setupFromShape();
-			samplePos(scene->getCurrentTime());
+			samplePos(scene->getCurrentTime(UScene::AnimateTrails));
 		}
 
 		/////////////////////////////////////////////////////////////////////////////

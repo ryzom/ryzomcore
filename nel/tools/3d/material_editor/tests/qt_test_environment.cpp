@@ -34,6 +34,7 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <string>
 
 namespace {
 
@@ -50,7 +51,22 @@ public:
 			FAIL() << "NL_MTLED_USER_DIR or NEL_CTRL_REGISTRY is not set: the tests keep the per-user files of the editor (settings, log, "
 			          "caches) and the records of the control endpoints in folders of their own, never in the user's. Run them through "
 			          "ctest, which sets both, or set them to scratch folders.";
-		qputenv("QT_QPA_PLATFORM", "offscreen");
+		// A test of the view in native windows runs this program again on the windows platform (MTLED_TEST_NATIVE_CHILD), with
+		// only the tests that keep every window inside a native window that is never shown (CUTMtledNativeView); any
+		// other test would show its windows on the desktop there
+		const bool nativeChild = qEnvironmentVariableIsSet("MTLED_TEST_NATIVE_CHILD");
+		if (nativeChild)
+		{
+			const ::testing::UnitTest *tests = ::testing::UnitTest::GetInstance();
+			for (int s = 0; s < tests->total_test_suite_count(); ++s)
+			{
+				const ::testing::TestSuite *suite = tests->GetTestSuite(s);
+				if (suite->test_to_run_count() > 0 && std::string(suite->name()) != "CUTMtledNativeView")
+					FAIL() << "MTLED_TEST_NATIVE_CHILD runs the tests of CUTMtledNativeView only, on the windows platform: " << suite->name()
+					       << " would show its windows on the desktop there.";
+			}
+		}
+		qputenv("QT_QPA_PLATFORM", nativeChild ? "windows" : "offscreen");
 		qputenv("NL_REPORT_TOOL", "0");
 #ifdef Q_OS_WIN
 		// the offscreen platform finds no font by itself; the system's, so the pictures of the window

@@ -44,6 +44,8 @@ struct SCommandLine
 	QString Driver;
 	/// --probe <file>: load one file in this process and report on it (the child process of the editor)
 	QString Probe;
+	/// --zone-light <request>: light the zones of a request (the child process of the lightmap preview of zones)
+	QString ZoneLight;
 	/// --script <file>: run the commands of the file without showing the window
 	QString Script;
 	/// --write-icon <dir>: write the application icon as PNG files and exit
@@ -56,9 +58,10 @@ struct SCommandLine
 	/// CtrlName; the name is taken with '=' only, so the file to open is never read as it
 	bool CtrlListen = false;
 	QString CtrlName;
-	/// --ctrl-trusted: the endpoint runs its privileged methods (saving, dropping edits, input to every
-	/// control); nothing but this option says so
-	bool CtrlTrusted = false;
+	/// --ctrl-trusted: the files of the project the command line names (--root, --graphics) come from authors the user
+	/// trusts, so what the editor shows cannot steer a tool that reads it, and the endpoint runs its privileged methods
+	/// (saving, dropping edits, input to every control); nothing but this option says so
+	bool CtrlTrustedContent = false;
 	/// --offscreen: the offscreen Qt platform; read from the raw arguments before the application exists
 	bool Offscreen = false;
 	/// --help

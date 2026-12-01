@@ -85,7 +85,7 @@ CJsonValue modelJson(CEditorCtrl &ctrl, const QString &path)
 	}
 	m.set("state", toJson(state));
 	if (!detail.isEmpty())
-		m.set("detail", toJson(detail));
+		m.set("detail", windowJson(ctrl, detail));
 	return m;
 }
 
@@ -123,17 +123,17 @@ bool callFolder(CEditorCtrl &ctrl, CCtrlCall &call, QString &folder)
 	QString error;
 	if (!graphicsPath(ctrl, given, folder, error))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return false;
 	}
 	if (!QFileInfo(folder).isDir())
 	{
-		call.fail(toUtf8(QString("'%1' is not a folder of the graphics folder").arg(given)));
+		failCall(ctrl, call, QString("'%1' is not a folder of the graphics folder").arg(given));
 		return false;
 	}
 	if (QFileInfo(folder).fileName().startsWith('.') && folder != ctrl.window()->project().graphics())
 	{
-		call.fail(toUtf8(QString("'%1' starts with a dot: such folders are left out").arg(given)));
+		failCall(ctrl, call, QString("'%1' starts with a dot: such folders are left out").arg(given));
 		return false;
 	}
 	return true;
@@ -152,10 +152,11 @@ void methodInfo(CEditorCtrl &ctrl, CCtrlCall &call)
 	if (!project.foundFrom().isEmpty())
 		r.set("found_from", toJson(relativeToGraphics(ctrl, project.foundFrom())));
 	if (stated.isStated() && !stated.isValid())
-		r.set("problem", toJson(stated.problem()));
+		r.set("problem", windowJson(ctrl, stated.problem()));
 	r.set("rule", "the project root of a file is the nearest folder above it that holds '.nel'; its models lie in '<root>/graphics'");
-	r.set("texture_folders", toJson(ctrl.documents()->textureFolders()));
-	r.set("texture_folder_errors", toJson(ctrl.documents()->textureFolderErrors()));
+	// the folders as the Select Texture dialog shows them: a text of the window
+	r.set("texture_folders", windowJson(ctrl, ctrl.documents()->textureFolders()));
+	r.set("texture_folder_errors", windowJson(ctrl, ctrl.documents()->textureFolderErrors()));
 	call.reply(r);
 }
 
@@ -250,7 +251,7 @@ void methodSearch(CEditorCtrl &ctrl, CCtrlCall &call)
 	search.Pattern = QRegularExpression(QRegularExpression::wildcardToRegularExpression(wildcard), QRegularExpression::CaseInsensitiveOption);
 	if (!search.Pattern.isValid())
 	{
-		call.fail(toUtf8(QString("the pattern '%1' cannot be read: %2").arg(pattern, search.Pattern.errorString())));
+		failCall(ctrl, call, QString("the pattern '%1' cannot be read: %2").arg(pattern, search.Pattern.errorString()));
 		return;
 	}
 	search.Max = (uint)argInt(call, "max", 200);
@@ -268,7 +269,7 @@ void methodTextureFolders(CEditorCtrl &ctrl, CCtrlCall &call)
 		QString error;
 		if (!graphicsPath(ctrl, given, model, error))
 		{
-			call.fail(toUtf8(error));
+			failCall(ctrl, call, error);
 			return;
 		}
 	}
@@ -282,16 +283,16 @@ void methodTextureFolders(CEditorCtrl &ctrl, CCtrlCall &call)
 	for (const NLMTLUI::STextureFolder &folder : ctrl.session()->textureFolders(model))
 	{
 		CJsonValue f = CJsonValue::object();
-		f.set("display", toJson(folder.DisplayPath));
-		f.set("path", toJson(relativeToGraphics(ctrl, folder.AbsolutePath)));
+		f.set("display", windowJson(ctrl, folder.DisplayPath));
+		f.set("path", windowJson(ctrl, relativeToGraphics(ctrl, folder.AbsolutePath)));
 		f.set("exists", QFileInfo(folder.AbsolutePath).isDir());
 		f.set("group", toJson(folder.Group));
 		if (folder.ModelProject)
 			f.set("model_project", true);
-		f.set("marks", toJson(folder.Marks));
+		f.set("marks", windowJson(ctrl, folder.Marks));
 		if (folder.Missing)
 			f.set("missing", true);
-		f.set("where", toJson(folder.ToolTip));
+		f.set("where", windowJson(ctrl, folder.ToolTip));
 		folders.push(f);
 		if (!folder.Group.isEmpty() && !groups.contains(folder.Group))
 			groups << folder.Group;
@@ -299,12 +300,12 @@ void methodTextureFolders(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("model", model.isEmpty() ? CJsonValue() : toJson(relativeToGraphics(ctrl, model)));
 	r.set("groups", toJson(groups));
 	r.set("folders", folders);
-	r.set("browse_base", toJson(relativeToGraphics(ctrl, ctrl.session()->textureBrowseBase())));
-	r.set("errors", toJson(ctrl.documents()->textureFolderErrors()));
+	r.set("browse_base", windowJson(ctrl, relativeToGraphics(ctrl, ctrl.session()->textureBrowseBase())));
+	r.set("errors", windowJson(ctrl, ctrl.documents()->textureFolderErrors()));
 	// the build workspace the groups come from, and what the dialog says about it
 	const NLMTLDOC::SWorkspace &workspace = ctrl.documents()->workspaceFolders().workspace();
 	CJsonValue w = CJsonValue::object();
-	w.set("folder", toJson(workspace.Folder));
+	w.set("folder", windowJson(ctrl, workspace.Folder));
 	w.set("exists", workspace.Exists);
 	w.set("projects", (sint32)workspace.Projects.size());
 	CJsonValue counts = CJsonValue::object();
@@ -314,8 +315,8 @@ void methodTextureFolders(CEditorCtrl &ctrl, CCtrlCall &call)
 	w.set("read_ms", (sint64)workspace.ReadMs);
 	r.set("workspace", w);
 	const IDocumentSession::STextureFolderNotes notes = ctrl.session()->textureFolderNotes();
-	r.set("messages", toJson(notes.Messages));
-	r.set("not_understood", toJson(notes.Details));
+	r.set("messages", windowJson(ctrl, notes.Messages));
+	r.set("not_understood", windowJson(ctrl, notes.Details));
 	call.reply(r);
 }
 

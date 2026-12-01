@@ -111,6 +111,29 @@ TEST_F(CUTMtledDocProbe, GoodBadAndMissingFiles)
 	EXPECT_EQ(SProbeResult::NotStarted, none.Outcome);
 }
 
+TEST_F(CUTMtledDocProbe, AProjectFileWithWindowsLineEnds)
+{
+	// the project's configuration is read in the child before the probe's lines, and what reads it writes a carriage
+	// return for each line end of Windows: the probe's line comes after them
+	m_Project.write("nel.cfg", "Identifier = \"NL_UT_CRLF\";\r\nDatabaseTextureSearchPaths = { \"props\" };\r\n");
+	CProbe probe;
+	configure(probe, m_Project.graphics(), m_Project.root());
+	SProbeResult good = probe.run(QString::fromStdString(m_Good));
+	EXPECT_EQ(SProbeResult::Ok, good.Outcome) << good.Message.toStdString() << "\n"
+	                                          << good.Output.toStdString();
+	EXPECT_TRUE(good.Message.contains("2 shapes")) << good.Message.toStdString();
+#ifdef NL_MTLED_WITH_MAX
+	// a .max file without a sidecar or a referenced file: the probe's line is its first
+	std::string bytes;
+	ASSERT_TRUE(readFileBytes(std::string(NEL_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max", bytes));
+	const std::string street = m_Project.write("props/street.max", bytes);
+	SProbeResult max = probe.run(QString::fromStdString(street));
+	EXPECT_EQ(SProbeResult::Ok, max.Outcome) << max.Message.toStdString() << "\n"
+	                                         << max.Output.toStdString();
+	EXPECT_TRUE(max.Message.contains("8 shapes")) << max.Message.toStdString();
+#endif
+}
+
 TEST_F(CUTMtledDocProbe, CacheByPathSizeAndTime)
 {
 	CProbe probe;
@@ -202,35 +225,22 @@ TEST_F(CUTMtledDocProbe, TheChildWritesNothingBesideTheModelOrInTheCurrentFolder
 	// the editor's current folder may be the folder of the model it opens (the graphics folder): the
 	// child neither logs there nor leaves the files of a stop of the libraries there
 	const QString models = QString::fromStdString(m_Project.graphics() + "/props");
-	QStringList files = QStringList() << QString::fromStdString(m_Good);
-	if (!graphicsDir().empty())
-	{
-		const std::string crash = graphicsDir() + "stuff/matis/agents/actors/female/ma_hof_armor01.max";
-		if (NLMISC::CFile::fileExists(crash))
-		{
-			const std::string copy = m_Project.graphics() + "/props/crash.max";
-			ASSERT_TRUE(NLMISC::CFile::copyFile(copy, crash));
-			files << QString::fromStdString(copy);
-		}
-	}
+	const std::string stopped = m_Project.write("props/stopped.obj", objText(false));
 	const QStringList before = QDir(models).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
 	const QString current = QDir::currentPath();
 	ASSERT_TRUE(QDir::setCurrent(models));
 	CProbe probe;
 	configure(probe, m_Project.graphics(), m_Project.root());
-	for (const QString &file : files)
-	{
-		SProbeResult result = probe.run(file);
-		if (file.endsWith("crash.max"))
-			EXPECT_EQ(SProbeResult::Crashed, result.Outcome) << result.Message.toStdString();
-		else
-			EXPECT_TRUE(result.ok()) << result.Message.toStdString();
-	}
+	SProbeResult good = probe.run(QString::fromStdString(m_Good));
+	EXPECT_TRUE(good.ok()) << good.Message.toStdString();
+	// a child the libraries stop (the switch of the tests)
+	qputenv(ProbeStopVariable, "1");
+	SProbeResult stop = probe.run(QString::fromStdString(stopped));
+	qunsetenv(ProbeStopVariable);
+	EXPECT_EQ(SProbeResult::Crashed, stop.Outcome) << stop.Message.toStdString();
 	QDir::setCurrent(current);
 	EXPECT_EQ(before, QDir(models).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name))
 	    << "files appeared beside the model";
-	if (files.size() < 2)
-		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the file the libraries stop on was not tried";
 }
 
 TEST_F(CUTMtledDocProbe, ACacheFolderThatCannotBeWritten)
@@ -329,6 +339,37 @@ TEST_F(CUTMtledDocProbe, TheSessionProbesBeforeItLoads)
 
 TEST_F(CUTMtledDocProbe, AFileTheLibrariesStopOn)
 {
+	// the switch of the tests stops the child as the libraries do on a file (nlerror or an assertion)
+	const std::string stopped = m_Project.write("props/stopped.obj", objText(false));
+	CSession session;
+	session.setProbing(true);
+	ASSERT_TRUE(session.useProject(QString::fromStdString(m_Project.root()), QString::fromStdString(m_Project.graphics())));
+	session.setProbeExecutable(MTLED_EDITOR_EXE);
+	qputenv(ProbeStopVariable, "1");
+	SProbeResult result = session.probe()->run(QString::fromStdString(stopped));
+	EXPECT_EQ(SProbeResult::Crashed, result.Outcome) << result.Message.toStdString();
+	// no line of the probe, an exit code of their own
+	EXPECT_NE(ProbeExitOk, result.ExitCode);
+	EXPECT_NE(ProbeExitFailed, result.ExitCode);
+	EXPECT_TRUE(result.Message.contains("exit code")) << result.Message.toStdString();
+	// The session opens it as a failed document and goes on
+	CDocument *doc = session.open(QString::fromStdString(stopped), OpenBlocking);
+	qunsetenv(ProbeStopVariable);
+	ASSERT_TRUE(doc);
+	EXPECT_EQ(LoadFailed, doc->loadState());
+	EXPECT_TRUE(doc->lastMessage().contains("would stop the editor")) << doc->lastMessage().toStdString();
+	EXPECT_TRUE(doc->nodeIds().empty());
+	CDocument *next = session.open(QString::fromStdString(m_Good), OpenBlocking);
+	ASSERT_TRUE(next);
+	EXPECT_TRUE(next->isLoaded()) << next->lastMessage().toStdString();
+	EXPECT_FALSE(next->nodeIds().empty());
+}
+
+// The file of the graphics folder whose NeL materials do not match the definition it stores, and which stopped the
+// load before (a value NeL stops on, read from them by position): the child opens it (each such material is built as
+// the default material and marked)
+TEST_F(CUTMtledDocProbe, AFileWithValuesNeLStopsOnOpens)
+{
 	const std::string graphics = graphicsDir();
 	if (graphics.empty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
@@ -340,22 +381,10 @@ TEST_F(CUTMtledDocProbe, AFileTheLibrariesStopOn)
 	ASSERT_TRUE(session.useProject(QString::fromStdString(root), QString::fromStdString(graphics)));
 	session.setProbeExecutable(MTLED_EDITOR_EXE);
 	SProbeResult result = session.probe()->run(QString::fromStdString(file));
-	EXPECT_EQ(SProbeResult::Crashed, result.Outcome) << result.Message.toStdString();
-	// The libraries stop the process (nlerror or an assertion): no line of the probe, an exit code of their own
-	EXPECT_NE(ProbeExitOk, result.ExitCode);
-	EXPECT_NE(ProbeExitFailed, result.ExitCode);
-	EXPECT_TRUE(result.Message.contains("exit code")) << result.Message.toStdString();
-	std::cout << "the probe of ma_hof_armor01.max: " << result.Message.toStdString() << std::endl;
-	// The session opens it as a failed document and goes on
+	EXPECT_EQ(SProbeResult::Ok, result.Outcome) << result.Message.toStdString();
 	CDocument *doc = session.open(QString::fromStdString(file), OpenBlocking);
 	ASSERT_TRUE(doc);
-	EXPECT_EQ(LoadFailed, doc->loadState());
-	EXPECT_TRUE(doc->lastMessage().contains("stopped the probe")) << doc->lastMessage().toStdString();
-	EXPECT_TRUE(doc->nodeIds().empty());
-	CDocument *next = session.open(QString::fromStdString(graphics + "landscape/water/datasreusable/chute/chutea.max"), OpenBlocking);
-	ASSERT_TRUE(next);
-	EXPECT_TRUE(next->isLoaded()) << next->lastMessage().toStdString();
-	EXPECT_FALSE(next->nodeIds().empty());
+	EXPECT_TRUE(doc->isLoaded()) << doc->lastMessage().toStdString();
 }
 
 #endif

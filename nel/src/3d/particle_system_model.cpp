@@ -687,7 +687,7 @@ void	CParticleSystemModel::doAnimate()
 		{
 			// Always pass real elapsed time; CParticleSystem::step(Anim) deduplicates via frame ID
 			CScene *scene = ps->getScene();
-			setEllapsedTime(scene->getEllapsedTime() * getEllapsedTimeRatio());
+			setEllapsedTime(scene->getEllapsedTime(UScene::AnimateParticles) * getEllapsedTimeRatio());
 		}
 	}
 	{

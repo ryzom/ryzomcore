@@ -39,17 +39,26 @@
 #include <QStringList>
 
 #include <functional>
+#include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 class CEditorSettings;
 class CLightmapPreview;
+class CZoneLightPreview;
 class CMainWindow;
 class CMultiSubPanel;
+class CPanoplyView;
 class CSampleCache;
 class CSceneBinding;
 class QMimeData;
+class QTimer;
 class QUndoStack;
+
+namespace NLMTLDOC {
+struct SPanoplySettings;
+}
 
 namespace NLMTLUI {
 class CTextureSelectDialog;
@@ -157,6 +166,16 @@ public:
 	CSceneBinding *scene() const { return m_Scene; }
 	/// The lightmap preview of the view (the Lightmaps switch of the lighting).
 	CLightmapPreview *lightmaps() const { return m_Lightmaps; }
+	/// The panoply colors of the view (the Panoply drop-down of the toolbar), kept by the settings.
+	CPanoplyView *panoply() const { return m_Panoply; }
+	/// The panoply settings of the project in use (CEditorApp: those of the session's project); without a source the
+	/// view has none.
+	typedef std::function<std::shared_ptr<const NLMTLDOC::SPanoplySettings>()> TPanoplySource;
+	void setPanoplySource(const TPanoplySource &source);
+	/// The panoply colors as the drop-down chooses them (on or off, a color per mask), kept by the settings.
+	void choosePanoply(bool enabled, const std::map<std::string, std::string> &colors);
+	/// The lightmap preview of the landscape zones (the zone lighter).
+	CZoneLightPreview *zoneLighting() const { return m_ZoneLighting; }
 	CSampleCache *samples() const { return m_Samples; }
 	CMultiSubPanel *multiSubPanel() const { return m_MultiSub; }
 
@@ -176,9 +195,29 @@ public:
 	// --- nodes
 	/// Selects nodes (the view flashes them, the current material follows), as the Scene panel does.
 	void selectNodes(const std::vector<quint32> &nodes, TMaterialId material = 0);
-	/// A click in the view at a pixel (device pixels): the node and the sub-material of the face; with
-	/// toggle (Ctrl) the node joins or leaves the selection; empty space clears it.
-	void clickView(const QPoint &pixel, bool toggle);
+	/// What a left click in the view does to the selection, from the keys held: as the navigation listener reserves the
+	/// modified left button for selection (Ctrl+Left adds, Alt+Left subtracts) and as the Scene panel takes Ctrl (a node in or
+	/// out) and Shift (the selection extended).
+	enum TPick
+	{
+		/// No key: the node alone (nothing clears the selection).
+		PickReplace,
+		/// Ctrl: the node in, or out when it is selected.
+		PickToggle,
+		/// Shift: the node added.
+		PickAdd,
+		/// Alt: the node taken away.
+		PickRemove
+	};
+	/// The pick of the keys held: Alt before Ctrl before Shift; Meta (the Control key of macOS) picks nothing of its own.
+	static TPick pickOf(Qt::KeyboardModifiers modifiers);
+	/// A click in the view at a pixel (device pixels): the node and the sub-material of the face, as pick says; empty space
+	/// clears the selection without a key and keeps it with one.
+	void clickView(const QPoint &pixel, TPick pick = PickReplace);
+	/// A press of the left button in the view (CViewportWidget::setPressHandler): on a node it selects it as a click does,
+	/// with modifiers it is a click wherever it is; false for empty space without modifiers (the view pans, or the release
+	/// of a click clears the selection).
+	bool pressView(const QPoint &pixel, Qt::KeyboardModifiers modifiers);
 	/// Frames the selected nodes in the view (View > Frame Selection); false with the reason.
 	bool frameSelection(QString *error = nullptr);
 	/// Shows or hides nodes in the view (the editor's own state, never saved).
@@ -227,6 +266,13 @@ public:
 	QStringList dirtyFiles() const;
 
 	void setCloseQuestion(const TCloseQuestion &question) { m_CloseQuestion = question; }
+	/// Whether a save of a file waits now, with the reason (a job reads the file where it is): File > Save, the save of the
+	/// question on closing and Overwrite refuse with it, and Save is disabled with it as its tooltip. Set by the window's
+	/// file commands (CSceneFileCommands), which call refreshSaveState when it changes.
+	typedef std::function<bool(const QString &path, QString &reason)> TSaveHold;
+	void setSaveHold(const TSaveHold &hold) { m_SaveHold = hold; }
+	bool saveHeld(const QString &path, QString &reason) const { return m_SaveHold && m_SaveHold(path, reason); }
+	void refreshSaveState() { updateActions(); }
 	/// Asked before Revert or Reload drops the unsaved edits of a model (the file name, the number of
 	/// steps since the last save): true drops them. A message box by default; the tests answer.
 	typedef std::function<bool(const QString &file, int steps)> TRevertQuestion;
@@ -259,6 +305,11 @@ private:
 	void onLoadProgress(const QString &path, const QString &message);
 	void onLoadFinished(const QString &path);
 	void onLoadFailed(const QString &path, const QString &reason);
+	/// The messages of a load of the scene: into the log at their levels, and into the Messages tab in place of those
+	/// of the load before.
+	void showLoadMessages(const QString &path, const QVector<SLoadMessage> &messages);
+	/// A line of the Messages tab about a node or a material: it is selected.
+	void onMessageChosen(const SLoadMessage &message);
 	void onDocumentClosed(const QString &path);
 	void adopt(IEditorDocument *document);
 	void activate(IEditorDocument *document);
@@ -270,10 +321,14 @@ private:
 	void onCurrentMaterialChanged(TMaterialId id);
 	void onAssignmentChanged();
 	void onViewClicked(const QPoint &pixel, Qt::KeyboardModifiers modifiers);
+	/// What a pick of the view does to the selection (clickView, pressView).
+	void applyPick(bool hit, quint32 view, TMaterialId material, TPick pick);
 	/// The view's nodes of the selected nodes (a LOD with the shape of its node).
 	QVector<quint32> selectedViewNodes() const;
 	void updateDirty(IEditorDocument *document);
 	void updateActions();
+	/// The tooltip of Play: what it moves, or why it moves nothing
+	QString playToolTip() const;
 	/// Assign to Selection and Remove Material, enabled per the document's answers.
 	void updateAssignActions();
 	void forgetAssignChecks();
@@ -282,11 +337,16 @@ private:
 	void updateStorage();
 	/// The information line of the LightMap materials follows the Lightmaps switch.
 	void updateViewLightmaps();
+	/// The line of the Lighting panel: the state of the shapes' lightmaps and of the landscape's lumels.
+	void updateLightmapStatus();
 	/// What the last save of a document said besides its result (IEditorDocument::saveNotes), in the
 	/// status line; the Material panel follows saveNotesChanged.
 	void showSaveNotes(IEditorDocument *document);
 	void onWindowActivated();
 	void onDriverReady();
+	/// The textures of the shown scene and the panoply settings of its project to the panoply colors.
+	void updatePanoplyScene();
+	void keepPanoplyChoice();
 	bool saveDocument(IEditorDocument *document, QString &error);
 	/// What the question about the unsaved edits of the scene answers (or the endpoint's choice).
 	bool settleUnsavedEdits(TUnsavedEdits unsaved, QString *error);
@@ -303,6 +363,11 @@ private:
 	CMultiSubPanel *m_MultiSub;
 	CSceneBinding *m_Scene;
 	CLightmapPreview *m_Lightmaps;
+	CPanoplyView *m_Panoply;
+	TPanoplySource m_PanoplySource;
+	/// The materials are built in bursts: the panoply takes the textures once per turn of the event loop.
+	QTimer *m_PanoplyTimer;
+	CZoneLightPreview *m_ZoneLighting;
 	QPointer<IEditorDocument> m_Active;
 
 	QString m_ScenePath;
@@ -357,6 +422,7 @@ private:
 
 	ITextureChooser *m_Chooser;
 	TCloseQuestion m_CloseQuestion;
+	TSaveHold m_SaveHold;
 	TRevertQuestion m_RevertQuestion;
 	std::unique_ptr<NLMTLUI::CThumbnailCache> m_Thumbnails;
 	QString m_ThumbnailFolder;

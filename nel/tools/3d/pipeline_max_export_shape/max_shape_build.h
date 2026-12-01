@@ -95,6 +95,10 @@ struct SBuildStats
 	std::map<std::string, uint> SkipReasons;
 	/// The reason of the last skip, for a caller that builds one node at a time.
 	std::string LastSkipReason;
+	/// What the mesh evaluation of the nodes built so far left out (MESHEVAL::evalNodeMesh's warnings: a
+	/// modifier it does not evaluate, a spline class it does not convert), for a caller that builds one node at a
+	/// time.
+	std::vector<std::string> EvalWarnings;
 
 	SBuildStats()
 	    : Skipped(0)
@@ -229,6 +233,8 @@ struct SBuiltShape
 	bool HasDefaultAnimation;
 	/// The built materials in build order.
 	std::vector<SBuiltMaterial> Materials;
+	/// What the mesh evaluation left out of the shape (SBuildStats::EvalWarnings).
+	std::vector<std::string> EvalWarnings;
 
 	SBuiltShape()
 	    : Node(nullptr)
@@ -247,6 +253,8 @@ struct SSkippedNode
 	INode *Node;
 	/// The reason ("mesh-eval", "skinned-physique", "water", "no-shape-builder", ...).
 	std::string Reason;
+	/// What the mesh evaluation could not evaluate (SBuildStats::EvalWarnings).
+	std::vector<std::string> EvalWarnings;
 
 	SSkippedNode()
 	    : Node(nullptr)
@@ -267,10 +275,14 @@ struct SSceneBuildOptions : public SBuildOptions
 	/// material objects' own (MATBUILD::IMaterialParamsSource; the water shape builder still reads
 	/// the objects). NULL builds every material from the scene.
 	const MATBUILD::IMaterialParamsSource *MaterialParams;
+	/// Check the values of the NeL materials before they are built (MATBUILD::setMaterialValueCheck): a material
+	/// NeL would stop on is built as the default material. False (the exporters) builds them as they always were.
+	bool CheckMaterialValues;
 
 	SSceneBuildOptions()
 	    : AllGeometryNodes(false)
 	    , MaterialParams(nullptr)
+	    , CheckMaterialValues(false)
 	{
 	}
 };
@@ -284,7 +296,9 @@ struct SSceneShapes
 /// Builds the shapes of a loaded scene in memory, in node order. Writes no file. The shapes do
 /// not point into the scene; Node and the material pointers do, and stay valid as long as the
 /// caller keeps the scene. Referenced files (XRef sources, interface files) are loaded through
-/// the cache of PMAXLOAD under the database root (setDatabaseRoot).
+/// the cache of PMAXLOAD under the database root (setDatabaseRoot). With scene.Config (loaded with
+/// loadConfig), a NeL Material whose blocks do not match the definition it stores is built as the
+/// default material (MATBUILD::setMaterialConfig).
 void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &options, SSceneShapes &out);
 
 /// The node's default animation as the exporter writes it (transform, material texture matrix
@@ -334,12 +348,15 @@ struct SLightmapSceneOptions
 	const NLMISC::CAtomicInt *Cancel;
 	/// The steps done (may be NULL)
 	ILightmapSceneProgress *Progress;
+	/// As SSceneBuildOptions::CheckMaterialValues
+	bool CheckMaterialValues;
 
 	SLightmapSceneOptions()
 	    : ExportLighting(true)
 	    , MaterialParams(nullptr)
 	    , Cancel(nullptr)
 	    , Progress(nullptr)
+	    , CheckMaterialValues(false)
 	{
 	}
 };

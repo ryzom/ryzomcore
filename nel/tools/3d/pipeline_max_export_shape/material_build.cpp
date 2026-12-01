@@ -47,6 +47,7 @@
 #include <nel/3d/texture_multi_file.h>
 #include <nel/3d/texture_cube.h>
 
+#include "../pipeline_max/config.h"
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max/builtin/mtl_base.h"
@@ -107,6 +108,95 @@ uint16 nelParamIdFor(CSceneClass *mtl, NLMTL::TParamId id)
 {
 	sint pid = NLMTL::scriptParamId(id, nelMaterialScriptVersion(mtl));
 	return pid < 0 ? (uint16)0xffff : (uint16)pid;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The NeL Material definition the file stores, to check the blocks of its materials against
+
+namespace {
+
+struct CStoredNelDefinition
+{
+	const CConfig *Config;
+	bool Have;
+	SScriptClassDef Def;
+
+	CStoredNelDefinition()
+	    : Config(nullptr)
+	    , Have(false)
+	{
+	}
+};
+
+CStoredNelDefinition s_StoredNel;
+
+} // namespace
+
+void setMaterialConfig(const CConfig *config)
+{
+	s_StoredNel.Config = config;
+	s_StoredNel.Def = SScriptClassDef();
+	std::string err;
+	// a file that stores no definition of the script: nothing to check against
+	s_StoredNel.Have = config && CNelMaterial::definition(*config, s_StoredNel.Def, err);
+}
+
+const CConfig *materialConfig()
+{
+	return s_StoredNel.Config;
+}
+
+CMaterialConfigScope::CMaterialConfigScope(const CConfig *config)
+    : m_Previous(materialConfig())
+{
+	setMaterialConfig(config);
+}
+
+CMaterialConfigScope::~CMaterialConfigScope()
+{
+	setMaterialConfig(m_Previous);
+}
+
+bool nelMaterialBlocksMismatch(CSceneClass *mtl, std::string &why)
+{
+	CNelMaterial *nel = dynamic_cast<CNelMaterial *>(mtl);
+	if (!nel || !s_StoredNel.Have || !NLMTL::hasParamTable(nelMaterialScriptVersion(mtl)))
+		return false;
+	// the blocks the definition declares, at its references, with its parameters and their stored types; then
+	// the blocks the reader by position takes for the catalogue's are those same ones
+	if (!nel->checkBlocks(s_StoredNel.Def, why))
+		return true;
+	if (!nel->checkPositionalBlocks(s_StoredNel.Def, (uint)NLMTL::NumBlocks, why))
+		return true;
+	return false;
+}
+
+bool nodeMaterialBlocksMismatch(INode &node, std::string &material, std::string &why)
+{
+	CSceneClass *mtl = materialOf(node);
+	if (!mtl)
+		return false;
+	// the sub-materials the build uses (buildMaterials), the material itself for any other
+	std::vector<CSceneClass *> subs;
+	if (isMultiMaterial(mtl))
+		compactSubMaterials(mtl, subs, nullptr);
+	if (subs.empty())
+		subs.push_back(mtl);
+	for (size_t i = 0; i < subs.size(); ++i)
+	{
+		if (nelMaterialBlocksMismatch(subs[i], why))
+		{
+			material = materialName(subs[i]);
+			return true;
+		}
+	}
+	return false;
+}
+
+std::string unreadMaterialText(const std::string &material, const std::string &why)
+{
+	return "its material '" + material + "' is not read: its stored data does not match the NeL Material definition stored in the file (" + why
+	    + "). Open the file in the modelling program and save it, which rewrites the material";
 }
 
 bool isMultiMaterial(CSceneClass *mtl)
@@ -236,7 +326,7 @@ static void extractTexMap(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::v
 	// Crop values come from the bitmap (the one a NeL Multi Bitmap extends).
 	bool apply;
 	if (bitmap && bitmap->cropApply(apply)) slot.CropApply = apply;
-	else messages.push_back("bmtex without apply param");
+	else messages.push_back("a bitmap of a texture slot stores no crop Apply switch: its crop is not applied");
 	if (bitmap)
 	{
 		bitmap->cropValue(CBitmapTex::CropU, slot.CropU);
@@ -316,7 +406,11 @@ static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version
 		if (nelControllerValueAt0(id, controller, v))
 		{
 			NLMTL::setParam(params, id, v);
-			params.addNote(id, "controller-backed (" + ucstring(controller->classDesc()->displayName()).toUtf8() + " controller): its value at tick 0 is used");
+			// "a Bezier Float controller", "an On/Off controller"
+			const std::string name = ucstring(controller->classDesc()->displayName()).toUtf8();
+			const bool vowel = !name.empty() && std::strchr("AEIOUaeiou", name[0]) != NULL;
+			params.addNote(id, std::string(vowel ? "driven by an " : "driven by a ") + name + " controller: its value at frame 0 is used",
+			    NLMTL::NoteControllerRead);
 			return;
 		}
 		const COnOffController *onOff = dynamic_cast<const COnOffController *>(controller);
@@ -327,7 +421,8 @@ static void readScalarParam(const std::vector<SPB2Block> &blocks, uint32 version
 	{
 		// Anything else takes the fallback the material builder always used.
 		NLMTL::setParam(params, id, r.ExportFallback);
-		params.addNote(id, std::string(p ? "controller-backed (animated): its value at tick 0 is not read, the exporter uses " : "not stored in the file: the exporter uses ") + r.ExportFallback.toString());
+		params.addNote(id, std::string(p ? "driven by a controller that is not read: the exporter uses " : "not stored in the file: the exporter uses ") + r.ExportFallback.toString(),
+		    p ? NLMTL::NoteControllerNotRead : NLMTL::NoteNotStored);
 		return;
 	}
 	switch (r.Type)
@@ -346,7 +441,7 @@ bool extractNelMaterialBlocks(const std::vector<SPB2Block> &blocks, uint32 versi
 {
 	if (!NLMTL::hasParamTable(version))
 	{
-		messages.push_back(NLMISC::toString("NeL Material script version %u has no parameter table (versions 14 and 15 do)", version));
+		messages.push_back(NLMISC::toString("NeL Material script version %u is not one the exporter reads (it reads versions 14 and 15)", version));
 		return false;
 	}
 	params = NLMTL::CMaterialParams();
@@ -378,6 +473,14 @@ bool extractNelMaterial(CSceneClass *mtl, NLMTL::CMaterialParams &params, std::v
 	if (!isNelMaterial(mtl))
 	{
 		messages.push_back("not a NeL Material");
+		return false;
+	}
+	// blocks that do not match the definition the file stores would be decoded into other values than the modelling
+	// program reads from them: none is read
+	std::string mismatch;
+	if (nelMaterialBlocksMismatch(mtl, mismatch))
+	{
+		messages.push_back("its stored data does not match the NeL Material definition stored in the file (" + mismatch + "), so its values are not read");
 		return false;
 	}
 	std::vector<SPB2Block> blocks;
@@ -718,6 +821,40 @@ static const NLMTL::CMaterialParams *sourceParams(CSceneClass *mtl)
 	return s_ParamsSource && isNelMaterial(mtl) ? s_ParamsSource->materialParams(mtl) : nullptr;
 }
 
+static bool s_ValueCheck = false;
+
+void setMaterialValueCheck(bool check)
+{
+	s_ValueCheck = check;
+}
+
+bool materialValueCheck()
+{
+	return s_ValueCheck;
+}
+
+// Builds a NeL material from its parameters; with the value check on, a material whose values NeL would stop on
+// is built as the default material instead, and the values are told on standard error
+static void buildNelParams(const NLMTL::CMaterialParams &params, const std::string &name, bool exportLighting, CMaterial &material,
+    SMaterialInfo &materialInfo)
+{
+	NLMTL::CBuildOptions options;
+	options.ExportLighting = exportLighting;
+	// Without the check, the material reaches NL3D as it always did, its asserts included
+	options.CheckValues = s_ValueCheck;
+	NLMTL::CBuildReport report;
+	if (!NLMTL::buildMaterial(params, NLMTL::CBaseNameResolver(), options, material, materialInfo, &report))
+	{
+		for (size_t i = 0; i < report.Errors.size(); ++i)
+			fprintf(stderr, "ERROR: material '%s': %s; the material is built as the default material\n", name.c_str(), report.Errors[i].c_str());
+		material = CMaterial();
+		materialInfo = SMaterialInfo();
+		buildDefaultMaterial(material, materialInfo, name);
+		return;
+	}
+	printMessages(name, report.Warnings);
+}
+
 void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CSceneClass *mtl, bool exportLighting)
 {
 	if (!isNelMaterial(mtl))
@@ -729,12 +866,7 @@ void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CScene
 	if (const NLMTL::CMaterialParams *held = sourceParams(mtl))
 	{
 		// Built as the parameters read from the object would be
-		NLMTL::CBuildOptions options;
-		options.ExportLighting = exportLighting;
-		options.CheckValues = false;
-		NLMTL::CBuildReport report;
-		NLMTL::buildMaterial(*held, NLMTL::CBaseNameResolver(), options, material, materialInfo, &report);
-		printMessages(held->Name, report.Warnings);
+		buildNelParams(*held, held->Name, exportLighting, material, materialInfo);
 		return;
 	}
 
@@ -762,6 +894,16 @@ void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CScene
 	std::vector<std::string> messages;
 	if (!extractNelMaterial(mtl, params, messages))
 	{
+		std::string mismatch;
+		if (nelMaterialBlocksMismatch(mtl, mismatch))
+		{
+			// (the exporters export no file of a node with such a material: MATBUILD::nodeMaterialBlocksMismatch)
+			fprintf(stderr, "ERROR: material '%s': %s; the material is built as the default material. Open the file in the modelling "
+			                "program and save it, which rewrites the material\n",
+			    mtlName.c_str(), messages.back().c_str());
+			buildDefaultMaterial(material, materialInfo, mtlName);
+			return;
+		}
 		// The parameter ids of a NeL Material depend on its script version; reading a version
 		// without a table with another version's ids gives wrong values (v15 materials were read
 		// with the v14 ids before the tables were split).
@@ -772,14 +914,7 @@ void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CScene
 		return;
 	}
 	printMessages(mtlName, messages);
-
-	NLMTL::CBuildOptions options;
-	options.ExportLighting = exportLighting;
-	// The material reaches NL3D as it always did, its asserts included.
-	options.CheckValues = false;
-	NLMTL::CBuildReport report;
-	NLMTL::buildMaterial(params, NLMTL::CBaseNameResolver(), options, material, materialInfo, &report);
-	printMessages(mtlName, report.Warnings);
+	buildNelParams(params, mtlName, exportLighting, material, materialInfo);
 }
 
 // ---------------------------------------------------------------------------------------------

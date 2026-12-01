@@ -38,6 +38,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 #include <nel/misc/app_context.h>
 #include <nel/misc/common.h>
@@ -285,6 +286,8 @@ int pmbExportVegetsForGltf(PMAXLOAD::SLoadedMax &lm, bool exportLighting,
 #ifndef PMB_VEGET_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	NLMISC::CApplicationContext appContext;
 	NL3D::registerSerial3d();
 
@@ -349,23 +352,41 @@ int main(int argc, char **argv)
 	int ret = pmbExportVegetsForGltf(lm, exportLighting, files, skipped);
 	for (size_t i = 0; i < files.size(); ++i)
 	{
+		// the file is named after the node: a name that cannot name a file in the output folder is the node's error
+		std::string unusable;
+		if (!NLMISC::CFile::isUsableFileName(files[i].first + ".veget", &unusable))
+		{
+			fprintf(stderr, "ERROR: veget '%s': its name cannot name its file (%s): rename the node\n", files[i].first.c_str(), unusable.c_str());
+			++skipped;
+			// the run fails once the other files are written (exit code 1, an error)
+			ret = 1;
+			continue;
+		}
 		std::string outPath = outDir + "/" + files[i].first + ".veget";
+		// a file that is not written fails the run once the others are written
 		NLMISC::COFile file;
 		if (!file.open(outPath))
 		{
 			fprintf(stderr, "ERROR: cannot open %s for writing\n", outPath.c_str());
 			++skipped;
+			ret = 1;
 			continue;
 		}
 		try
 		{
 			file.serialBuffer(&files[i].second[0], (uint)files[i].second.size());
-			file.close();
+			if (!file.close())
+			{
+				fprintf(stderr, "ERROR: %s is not written completely\n", outPath.c_str());
+				++skipped;
+				ret = 1;
+			}
 		}
 		catch (const NLMISC::Exception &e)
 		{
 			fprintf(stderr, "ERROR: write failed for %s: %s\n", outPath.c_str(), e.what());
 			++skipped;
+			ret = 1;
 		}
 	}
 	printf("EXPORTED %u vegets, %u skipped\n", (uint)files.size(), skipped);

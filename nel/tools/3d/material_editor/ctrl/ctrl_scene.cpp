@@ -96,7 +96,7 @@ CJsonValue materialRef(const NLMTLDOC::CDocument &model, NLMTLDOC::TNodeId id)
 	return CJsonValue::object().set("id", (uint64)id).set("name", toJson(model.node(id)->name()));
 }
 
-CJsonValue nodeJson(const NLMTLDOC::CDocument &model, const NLMTLDOC::SSceneNode &n, bool children)
+CJsonValue nodeJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const NLMTLDOC::SSceneNode &n, bool children)
 {
 	CJsonValue j = CJsonValue::object();
 	j.set("id", (uint32)n.Id);
@@ -121,10 +121,10 @@ CJsonValue nodeJson(const NLMTLDOC::CDocument &model, const NLMTLDOC::SSceneNode
 	for (const char *flag : NLMTLDOC::sceneExportNames(n.Export))
 		exportFlags.push(CJsonValue(flag));
 	j.set("export", exportFlags);
-	j.set("export_text", toJson(n.ExportText));
+	j.set("export_text", windowJson(ctrl, n.ExportText));
 	// why a node with meshes gives no shape, as the import says it
 	if (!n.Problem.isEmpty())
-		j.set("problem", toJson(n.Problem));
+		j.set("problem", windowJson(ctrl, n.Problem));
 	if (n.LodOf != NLMTLDOC::NoSceneNode)
 		j.set("lod_of", (uint32)n.LodOf).set("lod", (uint32)n.Lod);
 	if (!n.InstanceGroup.isEmpty())
@@ -155,7 +155,7 @@ CJsonValue nodeJson(const NLMTLDOC::CDocument &model, const NLMTLDOC::SSceneNode
 	j.set("shapes", shapes);
 	j.set("takes_material", n.TakesMaterial);
 	if (!n.TakesMaterial)
-		j.set("material_unavailable", toJson(n.MaterialUnavailable));
+		j.set("material_unavailable", windowJson(ctrl, n.MaterialUnavailable));
 	if (model.isSelected(n.Id))
 		j.set("selected", true);
 	return j;
@@ -186,7 +186,7 @@ void methodNodes(CEditorCtrl &ctrl, CCtrlCall &call)
 			continue;
 		if (matching++ < offset || nodes.size() >= limit)
 			continue;
-		nodes.push(nodeJson(*model, n, children));
+		nodes.push(nodeJson(ctrl, *model, n, children));
 	}
 	CJsonValue top = CJsonValue::array();
 	for (NLMTLDOC::TSceneNodeId id : model->sceneTopLevel())
@@ -309,11 +309,11 @@ void methodList(CEditorCtrl &ctrl, CCtrlCall &call)
 		m.set("kind", NLMTLDOC::nodeKindName(n->kind()));
 		m.set("top_level", std::find(top.begin(), top.end(), id) != top.end());
 		m.set("uses", usesJson(*model, id));
-		m.set("use_text", toJson(model->materialUseText(id)));
+		m.set("use_text", windowJson(ctrl, model->materialUseText(id)));
 		QString why;
 		m.set("editable", model->canEdit(id, &why));
 		if (!why.isEmpty())
-			m.set("read_only_reason", toJson(why));
+			m.set("read_only_reason", windowJson(ctrl, why));
 		if (model->currentMaterial() == id)
 			m.set("current", true);
 		materials.push(m);
@@ -353,7 +353,7 @@ void methodAssign(CEditorCtrl &ctrl, CCtrlCall &call)
 				material = id;
 		if (material == NLMTLDOC::NoNode)
 		{
-			call.fail(toUtf8(QString("there is no material '%1' in the model").arg(argText(call, "name"))));
+			failCall(ctrl, call, QString("there is no material '%1' in the model").arg(argText(call, "name")));
 			return;
 		}
 	}
@@ -371,7 +371,7 @@ void methodAssign(CEditorCtrl &ctrl, CCtrlCall &call)
 			QString why;
 			CJsonValue c = CJsonValue::object().set("node", (uint32)id).set("allowed", model->canAssignMaterial(id, primitive, material, &why));
 			if (!why.isEmpty())
-				c.set("reason", toJson(why));
+				c.set("reason", windowJson(ctrl, why));
 			checks.push(c);
 		}
 		call.reply(CJsonValue::object().set("checks", checks));
@@ -381,18 +381,18 @@ void methodAssign(CEditorCtrl &ctrl, CCtrlCall &call)
 	const int before = model->undoStack()->index();
 	if (!model->assignMaterial(nodes, material, primitive, &error))
 	{
-		call.fail(toUtf8(error));
+		failCall(ctrl, call, error);
 		return;
 	}
 	CJsonValue r = CJsonValue::object();
 	r.set("changed", model->undoStack()->index() != before);
-	r.set("undo_text", toJson(model->undoStack()->undoText()));
+	r.set("undo_text", windowJson(ctrl, model->undoStack()->undoText()));
 	r.set("dirty", model->isDirty());
 	CJsonValue result = CJsonValue::array();
 	for (NLMTLDOC::TSceneNodeId id : nodes)
-		result.push(nodeJson(*model, *model->sceneNode(id), false));
+		result.push(nodeJson(ctrl, *model, *model->sceneNode(id), false));
 	r.set("nodes", result);
-	r.set("uses", toJson(material != NLMTLDOC::NoNode ? model->materialUseText(material) : QString()));
+	r.set("uses", windowJson(ctrl, material != NLMTLDOC::NoNode ? model->materialUseText(material) : QString()));
 	call.reply(r);
 }
 
@@ -404,7 +404,7 @@ bool viewReady(CEditorCtrl &ctrl, CCtrlCall &call)
 	CViewportWidget *view = ctrl.window()->viewport();
 	if (!view->isReady())
 	{
-		call.fail(toUtf8(view->problem().isEmpty() ? QString("the 3D view has no driver yet: wait for the state ready (app.info says why not)") : view->problem()));
+		failCall(ctrl, call, view->problem().isEmpty() ? QString("the 3D view has no driver yet: wait for the state ready (app.info says why not)") : view->problem());
 		return false;
 	}
 	if (!ctrl.controller())
@@ -532,6 +532,55 @@ void methodGrid(CEditorCtrl &ctrl, CCtrlCall &call)
 	        .set("lines", (uint32)lines));
 }
 
+CJsonValue displayJson(CEditorCtrl &ctrl)
+{
+	CMainWindow *window = ctrl.window();
+	const SViewportOptions &options = window->viewportOptions();
+	const CViewportCore &core = window->viewport()->core();
+	CJsonValue outlined = CJsonValue::array();
+	CJsonValue shown, alphaTexels, alphaBudget((uint64)CTextureModes::AlphaBudgetTexels), withoutAlpha, texturesProblem;
+	if (CSessionController *controller = ctrl.controller())
+	{
+		for (quint32 view : controller->scene()->outlinedNodes())
+			outlined.push(CJsonValue((uint32)view));
+		shown = toJson(QString::fromLatin1(textureModeName(controller->scene()->shownTextures())));
+		const CTextureModes &modes = controller->scene()->textureModes();
+		alphaTexels = CJsonValue((uint64)modes.alphaTexels());
+		alphaBudget = CJsonValue((uint64)modes.alphaBudget());
+		withoutAlpha = CJsonValue((uint32)modes.droppedAlpha());
+		texturesProblem = windowJson(ctrl, QString::fromUtf8(modes.problem().c_str()));
+	}
+	return CJsonValue::object()
+	    .set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface))))
+	    .set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures))))
+	    .set("textures_shown", shown)
+	    .set("checker_cell_texels", (uint32)CCheckerTexture::CellTexels)
+	    .set("alpha_texels_kept", alphaTexels)
+	    .set("alpha_texels_budget", alphaBudget)
+	    .set("textures_without_alpha", withoutAlpha)
+	    .set("textures_problem", texturesProblem)
+	    .set("outline", options.Outline)
+	    .set("outlined_view_nodes", outlined)
+	    .set("outlined_in_last_frame", (uint32)core.outlinedInLastFrame())
+	    .set("outline_thickness", (double)core.outlineThickness())
+	    .set("outline_problem", windowJson(ctrl, QString::fromUtf8(core.outlineProblem().c_str())));
+}
+
+void methodDisplay(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	CMainWindow *window = ctrl.window();
+	SViewportOptions options = window->viewportOptions();
+	// the schema took only the names of the modes
+	if (!call.getArgs().get("surface").isNull())
+		surfaceModeFromName(toUtf8(argText(call, "surface")), options.Surface);
+	if (!call.getArgs().get("textures").isNull())
+		textureModeFromName(toUtf8(argText(call, "textures")), options.Textures);
+	if (!call.getArgs().get("outline").isNull())
+		options.Outline = argBool(call, "outline", options.Outline);
+	window->setViewportOptions(options);
+	call.reply(displayJson(ctrl));
+}
+
 } // namespace
 
 void registerSceneMethods(CEditorCtrl &ctrl)
@@ -566,14 +615,14 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "material.list",
 	    "Every material of a model, for the Materials panel: the materials of the nodes, each sub-material of a Multi/Sub-Object as an entry of its own "
 	    "(the object of the slot), then the materials no node uses; each with its id, name, kind, whether it is top level, its uses (on nodes or "
-	    "primitives, sub-material of a Multi/Sub-Object at a position and stored slot, held by the material editor's sample slots, the scene "
+	    "primitives, sub-material of a Multi/Sub-Object at a position and stored slot, held by the sample slots of the modelling program's material editor, the scene "
 	    "material library, another object or the model file), the uses in words, whether it takes edits and why not, and whether it is current.",
 	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodList(*c, call); });
 	addMethod(ctrl, "material.assign",
 	    "Assigns a material of the model to nodes (nodes, else the selected ones) as one undo step: material (an id) or name, or none: true to take "
 	    "the material away; primitive for one primitive of a model read through assimp (a glTF: the nodes that show the same mesh take it too). "
 	    "Refused with the reason when the file cannot hold it (check: true answers per node whether it would be allowed and why not). The edit is "
-	    "in memory: doc.save (trusted) writes it.",
+	    "in memory: doc.save (with trusted content) writes it.",
 	    documentArgs(CSchema()
 	            .numbers("nodes", "The node ids (default: the selection).", 0, 100000, 1, 4294967295.0)
 	            .integer("material", "The material id.", 0, 4294967295.0)
@@ -607,6 +656,19 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "The grid in the plane z = 0 (enabled: on or off; the setting keeps it): answers whether it is on, its step (a power of ten, 10 to 100 cells "
 	    "across the scene), its centre, half extent and lines each way.",
 	    CSchema().boolean("enabled", "The grid on or off."), 0, [c](CCtrlCall &call) { methodGrid(*c, call); });
+	addMethod(ctrl, "view.display",
+	    "The display switches of the view, as View > Surfaces, View > Textures and View > Selection Outline set them (the settings keep them; "
+	    "nothing of the model changes): surface shaded, shaded_wire (the edges of the triangles over the surfaces) or wire (the edges alone); "
+	    "textures textured, checker (a checker at the size of each texture, cells of checker_cell_texels texels) or off; outline on or off. "
+	    "Answers them with the nodes the outline goes around, how many instances the last frame outlined (a pick, as a press in the view "
+	    "makes, draws a frame of its own without the outline: 0 until the view draws again), the outline's thickness and problem, and what "
+	    "the stand-ins of Checker and Textures Off keep of the textures' alpha: alpha_texels_kept against alpha_texels_budget, "
+	    "textures_without_alpha (beyond the budget) and textures_problem (what the status bar said of them).",
+	    CSchema()
+	        .choice("surface", "shaded|shaded_wire|wire", "How the surfaces are drawn.")
+	        .choice("textures", "textured|checker|off", "What the textures show.")
+	        .boolean("outline", "The selection outline on or off."),
+	    0, [c](CCtrlCall &call) { methodDisplay(*c, call); });
 }
 
 } // namespace NLMTLCTRL

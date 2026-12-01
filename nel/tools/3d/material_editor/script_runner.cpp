@@ -157,7 +157,7 @@ CScriptRunner::CScriptRunner(CMainWindow *window, QObject *parent)
 		});
 		// the revert of a script is asked for by the script: its edits go
 		controller->setRevertQuestion([this](const QString &file, int steps) {
-			print(QString("revert-question: %1 (%2 steps)").arg(file).arg(steps));
+			print(QString("revert-question: %1 (%2 steps)").arg(file, QString::number(steps)));
 			return true;
 		});
 	}
@@ -480,6 +480,21 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		}
 		play->setChecked(argument == "on");
 		return true;
+	}
+
+	// a check of View > While Playing by its name: play-water
+	if (name.startsWith("play-"))
+	{
+		if (QAction *check = m_Window->whilePlayingAction(name.mid(5)))
+		{
+			if (argument != "on" && argument != "off")
+			{
+				error = QString("expected: %1 <on|off>").arg(name);
+				return false;
+			}
+			check->setChecked(argument == "on");
+			return true;
+		}
 	}
 
 	if (name == "animation-time")

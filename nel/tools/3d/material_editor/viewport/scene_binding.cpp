@@ -26,8 +26,10 @@
  */
 
 #include "viewport/scene_binding.h"
+#include "viewport/panoply_view.h"
 #include "viewport/preview_material.h"
 #include "viewport/viewport_core.h"
+#include "viewport/zone_view.h"
 
 #include <nel/misc/bitmap.h>
 #include <nel/misc/common.h>
@@ -41,11 +43,17 @@
 #include <nel/3d/mesh_multi_lod_instance.h>
 #include <nel/3d/texture_mem.h>
 #include <nel/3d/transform_shape.h>
+#include <nel/3d/water_shape.h>
 
 #include <algorithm>
 #include <cmath>
 
 namespace {
+
+bool isWater(const NL3D::IShape &shape)
+{
+	return dynamic_cast<const NL3D::CWaterShape *>(&shape) != nullptr;
+}
 
 /// The colour of the flash.
 const NLMISC::CRGBA s_FlashColour(255, 170, 40);
@@ -120,6 +128,13 @@ NLMISC::CRGBA mix(const NLMISC::CRGBA &a, const NLMISC::CRGBA &b, float t)
 	return result;
 }
 
+/// The time of the slot of an animation from begin to end at a time of the timeline (from 0): it loops over its length
+NL3D::TAnimationTime loopedTime(double begin, double end, double seconds)
+{
+	const double length = end - begin;
+	return (NL3D::TAnimationTime)(length > 0.0 ? begin + std::fmod(std::max(0.0, seconds), length) : begin);
+}
+
 } // namespace
 
 CSceneBinding::CSceneBinding(CViewportCore *core, QObject *parent)
@@ -141,8 +156,10 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 		if (m_Document->materials())
 			disconnect(m_Document->materials(), nullptr, this, nullptr);
 	}
+	// what was hidden or outlined was of the other model
+	if (document != m_Document)
+		m_OutlinedNodes.clear();
 	m_Document = document;
-	// what was hidden was of the other model
 	m_HiddenNodes.clear();
 	if (document)
 	{
@@ -153,6 +170,7 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 		connect(document, &IEditorDocument::contentReplaced, this, &CSceneBinding::load);
 		connect(document, &IEditorDocument::animationsChanged, this, [this]() {
 			// taken again from the document, which read them again
+			m_HasAnimation = -1;
 			const bool taken = !m_Animations.empty();
 			releaseAnimations();
 			if (taken || m_Playing)
@@ -170,7 +188,10 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 void CSceneBinding::unload()
 {
 	releaseAnimations();
+	m_HasAnimation = -1;
 	m_Playing = false;
+	m_AnimationTime = 0.0;
+	applyAnimateFlags();
 	m_Flash = 0;
 	// the places hold materials of the instances that go
 	m_FlashNodes.clear();
@@ -181,6 +202,7 @@ void CSceneBinding::unload()
 	m_Built.clear();
 	m_BuiltLightmap.clear();
 	m_Core->clear();
+	updateOutline();
 }
 
 void CSceneBinding::load()
@@ -199,17 +221,24 @@ void CSceneBinding::load()
 	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
 	for (const SPreviewNode &node : nodes)
 		addNode(node);
+	addZones();
 	// a new model: the three-quarter view on all of it
 	m_Core->resetView();
+	// the sizes of its textures read again, the Textures switch as it is now
+	m_TextureModes.clear();
+	m_ShownTextures = m_Core->options().Textures;
 	refreshMaterials();
-	const bool animated = hasAnimation();
-	if (playing && animated)
+	updateOutline();
+	// Play moves the animations of the nodes and what moves by itself (the checks under Play)
+	const bool available = playable();
+	if (playing && available)
 	{
 		m_Playing = true;
 		setupAnimations();
 		m_PlayClock.start();
+		applyAnimateFlags();
 	}
-	emit animationAvailable(animated);
+	emit animationAvailable(available);
 	emit documentShown(m_Document);
 }
 
@@ -225,12 +254,49 @@ void CSceneBinding::addNode(const SPreviewNode &node)
 	applyVisibility(node.Id);
 }
 
+void CSceneBinding::addZones()
+{
+	const std::vector<SPreviewZone> zones = m_Document->previewZones();
+	if (zones.empty())
+		return;
+	const NL3D::CTileBank *bank = m_Document->landscapeBank();
+	m_Core->setLandscapeBank(bank);
+	// the mesh of the patches: drawn by the pick frames only when the landscape shows the zone, else in the checks
+	// of a texture not found, unlit, so that it cannot be taken for the landscape
+	NL3D::CMaterial material;
+	material.initUnlit();
+	material.setDoubleSided(true);
+	if (!bank)
+		material.setTexture(0, new CPlaceholderTexture());
+	uint16 viewId = 1;
+	for (const SPreviewZone &zone : zones)
+	{
+		SNodeInstance &entry = m_Nodes[zone.Id];
+		entry.Instance = m_Core->addInstance(buildZoneMesh(zone.Patches, material), NLMISC::CMatrix::Identity);
+		entry.Materials.assign(1, 0);
+		entry.Name = zone.Name;
+		entry.ZoneView = viewId;
+		entry.Landscape = bank != nullptr;
+		if (bank)
+			m_Core->setLandscapeZone(viewId, zone.Patches, zone.ZoneId);
+		++viewId;
+		applyVisibility(zone.Id);
+	}
+}
+
 void CSceneBinding::applyVisibility(quint32 node)
 {
 	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
 	if (it == m_Nodes.end())
 		return;
 	const bool visible = !m_HiddenNodes.count(node);
+	if (it->second.Landscape)
+	{
+		// the landscape draws the zone, its mesh is for the pick frames
+		m_Core->setInstanceVisible(it->second.Instance, false);
+		m_Core->setLandscapeZoneVisible(it->second.ZoneView, visible);
+		return;
+	}
 	// a lightmapped node shows its lightmapped shape, its stand-in stays hidden
 	if (it->second.LightmappedInstance)
 	{
@@ -250,6 +316,8 @@ void CSceneBinding::setNodeVisible(quint32 node, bool visible)
 	else
 		m_HiddenNodes.insert(node);
 	applyVisibility(node);
+	// a hidden node has no outline
+	updateOutline();
 }
 
 bool CSceneBinding::isNodeVisible(quint32 node) const
@@ -293,6 +361,8 @@ bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL
 	if (shape)
 		entry.LightmappedInstance = m_Core->addInstance(shape, entry.Matrix);
 	applyVisibility(node);
+	// the outline goes around the instance shown now
+	updateOutline();
 	QVector<TMaterialId> touched;
 	for (TMaterialId id : entry.Materials)
 	{
@@ -328,7 +398,8 @@ std::vector<std::pair<quint32, QString>> CSceneBinding::shownNodes() const
 {
 	std::vector<std::pair<quint32, QString>> nodes;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
-		nodes.push_back(std::make_pair(it->first, it->second.Name));
+		if (it->second.ZoneView == 0)
+			nodes.push_back(std::make_pair(it->first, it->second.Name));
 	return nodes;
 }
 
@@ -364,7 +435,7 @@ bool CSceneBinding::lightmappedMaterial(const SNodeInstance &node, uint index, T
 			m_BuiltLightmap[id] = built;
 		}
 	}
-	shown = withTextureSet(m_BuiltLightmap[id]);
+	shown = shownMaterial(m_BuiltLightmap[id]);
 	if (shown.getShader() != NL3D::CMaterial::LightMap)
 		return true;
 	if (!shown.getTexture(0))
@@ -421,6 +492,58 @@ NL3D::CMeshBaseInstance *CSceneBinding::meshInstance(uint32 instance) const
 	return dynamic_cast<NL3D::CMeshBaseInstance *>(handle.getObjectPtr());
 }
 
+NL3D::CMaterial CSceneBinding::shownMaterial(const NL3D::CMaterial &material)
+{
+	NL3D::CMaterial shown = withTextureSet(material);
+	m_TextureModes.apply(shown, m_ShownTextures);
+	return shown;
+}
+
+void CSceneBinding::applyTextureMode()
+{
+	m_ShownTextures = m_Core->options().Textures;
+	// a flash holds the materials it tints as they were shown: they are shown again as the switch makes them
+	stopFlash();
+	stopNodeFlash();
+	reassignAll();
+}
+
+void CSceneBinding::reassignAll()
+{
+	// every material of the view: the stand-ins' budget counts the textures they show now (with the textures shown, what was
+	// read of them is kept for the next switch)
+	const bool pass = m_ShownTextures != TexturesShown;
+	if (pass)
+		m_TextureModes.beginPass();
+	for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = m_Built.constBegin(); it != m_Built.constEnd(); ++it)
+		assign(it.key(), it.value());
+	if (pass)
+		m_TextureModes.endPass();
+}
+
+void CSceneBinding::setOutlinedNodes(const QVector<quint32> &nodes)
+{
+	m_OutlinedNodes = nodes;
+	updateOutline();
+}
+
+void CSceneBinding::updateOutline()
+{
+	// a zone the landscape draws is outlined through the mesh of its patches, which the view keeps hidden
+	std::vector<uint32> instances, standIns;
+	for (quint32 node : m_OutlinedNodes)
+	{
+		std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
+		if (it == m_Nodes.end() || m_HiddenNodes.count(node))
+			continue;
+		if (it->second.Landscape)
+			standIns.push_back(it->second.Instance);
+		else
+			instances.push_back(it->second.shown());
+	}
+	m_Core->setOutlinedInstances(instances, standIns);
+}
+
 NL3D::CMaterial CSceneBinding::withTextureSet(const NL3D::CMaterial &material) const
 {
 	// as CMeshBaseInstance::selectTextureSet does with the shape's materials
@@ -431,7 +554,37 @@ NL3D::CMaterial CSceneBinding::withTextureSet(const NL3D::CMaterial &material) c
 		if (texture && texture->isSelectable())
 			result.setTexture((uint8)stage, texture->buildNonSelectableVersion(m_TextureSet));
 	}
+	// the textures in the panoply colors chosen
+	if (m_Panoply)
+		m_Panoply->apply(result);
 	return result;
+}
+
+QStringList CSceneBinding::textureFiles() const
+{
+	QStringList files;
+	for (const QMap<TMaterialId, NL3D::CMaterial> *built : { &m_Built, &m_BuiltLightmap })
+	{
+		for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = built->constBegin(); it != built->constEnd(); ++it)
+		{
+			for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+			{
+				NL3D::ITexture *texture = it.value().getTexture((uint8)stage);
+				if (const CPreviewTextureFile *file = dynamic_cast<const CPreviewTextureFile *>(texture))
+					files << QString::fromUtf8(file->path().c_str());
+				else if (const CPreviewMultiTexture *multi = dynamic_cast<const CPreviewMultiTexture *>(texture))
+				{
+					for (uint i = 0; i < multi->entryCount(); ++i)
+					{
+						if (!multi->entryPath(i).empty())
+							files << QString::fromUtf8(multi->entryPath(i).c_str());
+					}
+				}
+			}
+		}
+	}
+	files.removeDuplicates();
+	return files;
 }
 
 void CSceneBinding::assign(TMaterialId id, const NL3D::CMaterial &material)
@@ -452,7 +605,7 @@ void CSceneBinding::assign(TMaterialId id, const NL3D::CMaterial &material)
 	}
 	if (places.isEmpty())
 		return;
-	const NL3D::CMaterial shown = withTextureSet(material);
+	const NL3D::CMaterial shown = shownMaterial(material);
 	for (const QPair<uint32, uint> &place : places)
 	{
 		NL3D::CMeshBaseInstance *instance = meshInstance(place.first);
@@ -491,6 +644,7 @@ void CSceneBinding::buildMaterial(TMaterialId id)
 	}
 	m_Built[id] = material;
 	assign(id, material);
+	emit materialsBuilt();
 }
 
 void CSceneBinding::refreshMaterials()
@@ -522,6 +676,7 @@ void CSceneBinding::refreshMaterials()
 
 void CSceneBinding::onMaterialChanged(TMaterialId id)
 {
+	m_HasAnimation = -1;
 	m_BuiltLightmap.remove(id);
 	if (m_Flash == id)
 		stopFlash();
@@ -547,6 +702,7 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 {
 	if (!m_Document)
 		return;
+	m_HasAnimation = -1;
 	// a flash of these nodes holds places of the instances that go
 	for (quint32 id : rebuilt)
 		if (m_FlashNodes.contains(id))
@@ -585,6 +741,8 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 	}
 	if (m_Playing || !m_Animations.empty())
 		setupAnimations();
+	// the nodes built again show other instances
+	updateOutline();
 }
 
 TMaterialId CSceneBinding::pick(int x, int y)
@@ -683,11 +841,18 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode>
 	};
 	std::vector<SSaved> saved;
 	std::vector<NL3D::UInstance> hidden;
+	// the zones the landscape draws are picked by the meshes of their patches, which take the depth in its place
+	std::vector<uint32> zoneMeshes;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{
 		// a hidden node is not drawn, not picked
 		if (m_HiddenNodes.count(it->first))
 			continue;
+		if (it->second.Landscape)
+		{
+			m_Core->setInstanceVisible(it->second.Instance, true);
+			zoneMeshes.push_back(it->second.Instance);
+		}
 		NL3D::CMeshBaseInstance *instance = meshInstance(it->second.shown());
 		if (!instance)
 		{
@@ -717,15 +882,22 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode>
 		// the pick colours are opaque: a mesh whose materials all blend is drawn in the opaque pass too
 		updatePasses(instance);
 	}
-	// the view of the drawing as the user sees it, on black, without the grid
+	// the view of the drawing as the user sees it, on black, without the grid, the edges of the wireframe and the outline:
+	// the faces are picked in every display mode
 	const SViewportOptions options = m_Core->options();
 	SViewportOptions flat = options;
 	flat.Background = NLMISC::CRGBA::Black;
 	flat.Grid = false;
+	flat.Surface = SurfaceShaded;
+	flat.Outline = false;
 	m_Core->setOptions(flat);
+	m_Core->setLandscapeVisible(false);
 	const bool drawn = m_Core->render(false);
 	if (drawn)
 		m_Core->readBack(frame);
+	m_Core->setLandscapeVisible(true);
+	for (uint32 mesh : zoneMeshes)
+		m_Core->setInstanceVisible(mesh, false);
 	m_Core->setOptions(options);
 	for (const SSaved &entry : saved)
 		entry.Instance->Materials[entry.Index] = entry.Material;
@@ -884,18 +1056,33 @@ void CSceneBinding::stopFlash()
 		assign(id, m_Built[id]);
 }
 
+void CSceneBinding::refreshShownTextures()
+{
+	// as a switch of the Textures mode: the stand-ins take the new variants, and their budget counts what is shown
+	reassignAll();
+}
+
 void CSceneBinding::setTextureSet(uint index)
 {
 	m_TextureSet = index;
 	// the materials no document material is bound to take the set from their shape; the bound ones
 	// from their built material
 	m_Core->selectTextureSet(index);
-	for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = m_Built.constBegin(); it != m_Built.constEnd(); ++it)
-		assign(it.key(), it.value());
+	reassignAll();
 }
 
 void CSceneBinding::beforeFrame()
 {
+	// the Textures switch changed since the materials were shown (the window, the endpoint)
+	if (m_Core->options().Textures != m_ShownTextures)
+		applyTextureMode();
+	// what the stand-ins could not keep, once it is new
+	if (m_TextureModes.problem() != m_ReportedTextureProblem)
+	{
+		m_ReportedTextureProblem = m_TextureModes.problem();
+		if (!m_ReportedTextureProblem.empty())
+			emit viewProblem(QString::fromUtf8(m_ReportedTextureProblem.c_str()));
+	}
 	if (m_Flash != 0)
 	{
 		const qint64 elapsed = m_FlashClock.elapsed();
@@ -951,13 +1138,18 @@ bool CSceneBinding::hasAnimation() const
 {
 	if (!m_Document)
 		return false;
-	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
-	for (const SPreviewNode &node : nodes)
+	// every frame of Play asks while no animation of a node is set up (water alone moves): the nodes are copied once
+	if (m_HasAnimation < 0)
 	{
-		if (node.HasAnimation)
-			return true;
+		m_HasAnimation = 0;
+		const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
+		for (const SPreviewNode &node : nodes)
+		{
+			if (node.HasAnimation)
+				m_HasAnimation = 1;
+		}
 	}
-	return false;
+	return m_HasAnimation != 0;
 }
 
 void CSceneBinding::releaseAnimations()
@@ -1015,6 +1207,9 @@ void CSceneBinding::bindAnimation(SAnimation &entry)
 	// the view placed it with)
 	handle.getObjectPtr()->registerToChannelMixer(entry.Mixer, "");
 	entry.Mixer->setSlotAnimation(0, entry.AnimationId);
+	// at the time of the timeline from the start: the scene sets the time of no mixer of the view, not even of a shape that
+	// plays its animation by itself
+	entry.Mixer->setSlotTime(0, loopedTime(entry.Begin, entry.End, m_AnimationTime));
 	// a node that a flash tints waits until it ends
 	if (m_HeldAnimations.count(entry.Node))
 		entry.Mixer->setSlotWeight(0, 0.f);
@@ -1074,6 +1269,54 @@ void CSceneBinding::setAnimationPlaying(bool playing)
 		// the nodes change)
 		evaluateAnimation(0.0);
 	}
+	applyAnimateFlags();
+}
+
+const std::vector<SPlayedKind> &CSceneBinding::playedKindTable()
+{
+	static const std::vector<SPlayedKind> table = {
+		{ NL3D::UScene::AnimateWater, "water", "&Water", "Water moves while the animation plays: its bump and displace maps scroll at the speeds of its material", isWater },
+	};
+	return table;
+}
+
+uint32 CSceneBinding::shownPlayedKinds() const
+{
+	if (!m_Document)
+		return 0;
+	uint32 shown = 0;
+	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
+	for (const SPreviewNode &node : nodes)
+	{
+		for (const SPlayedKind &row : playedKindTable())
+		{
+			if (node.Shape && row.Moves(*node.Shape))
+				shown |= row.Kinds;
+		}
+	}
+	return shown;
+}
+
+bool CSceneBinding::playable() const
+{
+	return hasAnimation() || (shownPlayedKinds() & m_PlayedKinds) != 0;
+}
+
+void CSceneBinding::setPlayedKinds(uint32 kinds)
+{
+	kinds &= AmbientKinds;
+	if (kinds == m_PlayedKinds)
+		return;
+	m_PlayedKinds = kinds;
+	applyAnimateFlags();
+	// a check taken off can leave Play nothing to move, a check put back can give it something
+	if (m_Document)
+		emit animationAvailable(playable());
+}
+
+void CSceneBinding::applyAnimateFlags()
+{
+	m_Core->setAnimateFlags(CViewportCore::StillKinds | (m_Playing ? m_PlayedKinds : 0));
 }
 
 bool CSceneBinding::animationRange(double &begin, double &end)
@@ -1097,29 +1340,14 @@ void CSceneBinding::evaluateAnimation(double seconds)
 	if (m_Animations.empty() && m_Document && hasAnimation())
 		setupAnimations();
 	// A shape that plays its animation by itself (the automatic animation of a waterfall) takes the
-	// time of the scene, which only goes forward: a time before the last one is reached a whole
-	// number of the longest animation later, the same place in an animation of that length (or of a
-	// length that divides it); the others take the time of their slot
-	double period = 0.0;
-	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
-	{
-		if (entry->Set)
-			period = std::max(period, entry->End - entry->Begin);
-	}
-	double sceneTime = std::max(0.0, seconds);
-	const double last = m_Core->animationTime();
-	if (period > 0.0 && sceneTime < last)
-		sceneTime += std::ceil((last - sceneTime) / period - 1e-9) * period;
-	m_Core->setAnimationTime(std::max(sceneTime, last));
+	// time of its slot as the others: the view leaves the automatic animations out of the scene's time
+	// (AmbientKinds), so the scene does not set the time of the mixer
+	m_AnimationTime = std::max(0.0, seconds);
 	for (const std::unique_ptr<SAnimation> &entry : m_Animations)
 	{
 		if (!entry->Mixer)
 			continue;
-		const double length = entry->End - entry->Begin;
-		double time = entry->Begin;
-		if (length > 0.0)
-			time = entry->Begin + std::fmod(std::max(0.0, seconds), length);
-		entry->Mixer->setSlotTime(0, (NL3D::TAnimationTime)time);
+		entry->Mixer->setSlotTime(0, loopedTime(entry->Begin, entry->End, m_AnimationTime));
 		// the transform channels; the detail ones (the animated materials) are evaluated by the scene
 		// for the instances it draws
 		entry->Mixer->eval(false);

@@ -33,6 +33,8 @@
 #include <QThread>
 
 #include "integration_support.h"
+
+#include "viewport/zone_light_preview.h"
 #include "project.h"
 #include "ui/document_binding.h"
 #include "ui/main_window.h"
@@ -45,6 +47,10 @@
 #include "doc/material_node.h"
 #include "doc/session.h"
 
+#include <nel/3d/flare_shape.h>
+#include <nel/3d/mesh.h>
+#include <nel/3d/texture_file.h>
+
 #include <set>
 
 namespace NLMTLCORPUS {
@@ -54,7 +60,6 @@ const char *Waterfall = "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfa
 const char *Water = "landscape/water/meshes/lacustre/r2_lacustre/water_r2_lacustre.max";
 const char *MultiBitmap = "stuff/fyros/decors/vegetations/sans_croisillon/fy_s2_papaleaf_a.max";
 const char *Character = "stuff/fyros/agents/actors/male/fy_hom_armor01.max";
-const char *Crash = "stuff/matis/agents/actors/female/ma_hof_armor01.max";
 }
 
 namespace {
@@ -260,11 +265,6 @@ bool CIntegrationProject::copyCorpusFile(const QString &relative, QString &error
 		return false;
 	}
 	m_Copied << relative;
-	if (relative == QLatin1String(NLMTLCORPUS::Crash))
-	{
-		// the libraries stop the process on it: it is never loaded here
-		return true;
-	}
 
 	// the textures its materials name, as the checkout's path rules find them
 	const QString corpusRoot = CProject::findRoot(corpus);
@@ -282,6 +282,16 @@ bool CIntegrationProject::copyCorpusFile(const QString &relative, QString &error
 	std::set<std::string> strings;
 	for (NLMTLDOC::TNodeId id : document->nodeIds())
 		textureStrings(document->node(id)->params(), strings);
+	// and the textures of its flares, which no material holds
+	for (const NLMTLDOC::SDocShape &shape : document->shapes())
+	{
+		const NL3D::CFlareShape *flare = dynamic_cast<const NL3D::CFlareShape *>((NL3D::IShape *)shape.Shape);
+		for (uint k = 0; flare && k < NL3D::MaxFlareNum; ++k)
+		{
+			if (const NL3D::CTextureFile *texture = dynamic_cast<const NL3D::CTextureFile *>(flare->getTexture(k)))
+				strings.insert(texture->getFileName());
+		}
+	}
 	QStringList folders;
 	for (const QString &folder : session.textureFolders())
 		folders << CProject::normalisePath(folder);
@@ -343,6 +353,8 @@ CEditorFixture::CEditorFixture(TViewportDriver driver)
 	m_App->documents()->setProbeCacheFolder(QString());
 	m_App->documents()->probe()->setWorkingFolder(Project.scratch().filePath("probe_work/"));
 	controller()->setTextureChooser(&m_Chooser);
+	// the zones of the lightmap preview are lit by a child process of the editor, not of the test
+	controller()->zoneLighting()->setExecutable(MTLED_EDITOR_EXE);
 	// Revert and Reload drop the edits as asked; the thumbnails of the real dialog go to the scratch
 	controller()->setRevertQuestion([](const QString &, int) { return true; });
 	// another file replaces the scene with its edits dropped, never a dialog (the tests of the question set their own)

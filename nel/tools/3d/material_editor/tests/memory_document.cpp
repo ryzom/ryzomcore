@@ -387,14 +387,24 @@ QString CMemoryEditTarget::readOnlyReason() const
 	if (!material->ReadOnlyReason.isEmpty())
 		return material->ReadOnlyReason;
 	if (material->Params.Kind == NLMTL::MaterialOther)
-		return QStringLiteral("A Standard material: the editor edits NeL materials. Convert it to a NeL Material in the modelling program (Convert to "
-		                      "NeL Material comes with the structural edits).");
+		return QStringLiteral("A Standard material: the editor edits NeL Materials. Make it a NeL Material in 3ds Max "
+		                      "to edit it here.");
 	return material->ReadOnlyReason;
 }
 
 QStringList CMemoryEditTarget::problems() const
 {
 	return m_Document->materialProblems(m_Id);
+}
+
+QVector<int> CMemoryEditTarget::problemLevels() const
+{
+	// the leveled ones, then the others as errors
+	const CMemoryDocument::SMaterial *entry = m_Document->material(m_Id);
+	QVector<int> levels = entry ? entry->Levels : QVector<int>();
+	while (levels.size() < m_Document->materialProblems(m_Id).size())
+		levels.append(ProblemError);
+	return levels;
 }
 
 STextureResolution CMemoryEditTarget::resolveTexture(const std::string &authored) const
@@ -421,7 +431,7 @@ bool CMemoryEditTarget::canChangeTexture(uint slot, STextureChange::TKind kind, 
 	case STextureChange::SetKind:
 		if (!m_Document->m_KindChangeable)
 		{
-			reason = QStringLiteral("This file's texmaps cannot be converted between Bitmap and Multi Bitmap yet (a structural edit).");
+			reason = QStringLiteral("The editor does not change a Bitmap into a Multi Bitmap in this file: change it in 3ds Max.");
 			return false;
 		}
 		if (texture.Kind != NLMTL::TexMapBitmap && texture.Kind != NLMTL::TexMapMultiBitmap)
@@ -641,7 +651,7 @@ bool CMemoryMaterialList::canEditStructure(TMaterialId multi, QString &reason) c
 	Q_UNUSED(multi);
 	if (!m_Document->m_StructureEditable)
 	{
-		reason = QStringLiteral("Adding, removing and switching sub-materials comes with the structural edits.");
+		reason = QStringLiteral("The editor does not add, remove or switch sub-materials: change them in 3ds Max.");
 		return false;
 	}
 	return true;
@@ -823,6 +833,18 @@ void CMemoryDocument::setReadOnly(TMaterialId id, const QString &reason)
 	if (SMaterial *entry = material(id))
 	{
 		entry->ReadOnlyReason = reason;
+		if (entry->Target)
+			emit entry->Target->stateChanged();
+		emit m_List->listChanged();
+	}
+}
+
+void CMemoryDocument::setLeveledProblems(TMaterialId id, const QStringList &problems, const QVector<int> &levels)
+{
+	if (SMaterial *entry = material(id))
+	{
+		entry->LeveledProblems = problems;
+		entry->Levels = levels;
 		if (entry->Target)
 			emit entry->Target->stateChanged();
 		emit m_List->listChanged();
@@ -1098,6 +1120,7 @@ QStringList CMemoryDocument::materialProblems(TMaterialId id) const
 	const SMaterial *entry = material(id);
 	if (!entry)
 		return problems;
+	problems << entry->LeveledProblems;
 	if (!entry->Problem.isEmpty())
 		problems << entry->Problem;
 	if (entry->Params.Kind != NLMTL::MaterialNel)
@@ -1285,6 +1308,7 @@ void CMemoryDocument::checkDisk()
 
 std::vector<SPreviewNode> CMemoryDocument::previewNodes() const
 {
+	++m_PreviewNodesCalls;
 	std::vector<SPreviewNode> nodes;
 	for (QMap<quint32, SNode>::const_iterator it = m_Nodes.constBegin(); it != m_Nodes.constEnd(); ++it)
 		nodes.push_back(it.value().Node);
@@ -1296,7 +1320,7 @@ std::vector<SPreviewNode> CMemoryDocument::previewNodes() const
 
 CMemorySession::CMemorySession(QObject *parent)
     : IDocumentSession(parent)
-    , m_NoLoader(QStringLiteral("This build of the editor has no model loader yet: models cannot be opened."))
+    , m_NoLoader(QStringLiteral("This build of the editor cannot open models."))
 {
 }
 

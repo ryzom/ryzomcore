@@ -165,14 +165,15 @@ bool controlState(const IMaterialEditTarget *target, const NLMTL::CParamKey &key
 CJsonValue resolutionJson(const IMaterialEditTarget *target, CEditorCtrl &ctrl, const std::string &authored)
 {
 	CJsonValue r = CJsonValue::object();
-	r.set("authored", authored);
+	// the file as the material stores it, which the panel shows: a text of the window
+	r.set("authored", windowJson(ctrl, fromUtf8(authored)));
 	if (authored.empty())
 		return r;
 	const STextureResolution resolution = target->resolveTexture(authored);
 	if (resolution.ok())
-		r.set("resolved", toJson(relativeToGraphics(ctrl, resolution.Path)));
+		r.set("resolved", windowJson(ctrl, relativeToGraphics(ctrl, resolution.Path)));
 	if (!resolution.Message.isEmpty())
-		r.set("message", toJson(resolution.Message));
+		r.set("message", windowJson(ctrl, resolution.Message));
 	return r;
 }
 
@@ -181,7 +182,8 @@ CJsonValue keyJson(CEditorCtrl &ctrl, const IMaterialEditTarget *target, const N
 	CJsonValue p = CJsonValue::object();
 	p.set("name", keyName(key));
 	const NLMTL::CParamValue value = NLMTL::getValue(target->params(), key);
-	p.set("value", valueToJson(value));
+	// a text value (a file the material stores) as the panel shows it
+	p.set("value", value.type() == NLMTL::CParamValue::TypeString ? windowJson(ctrl, fromUtf8(value.asString())) : valueToJson(value));
 	bool visible = true;
 	QString reason;
 	const bool hasControl = rollouts(ctrl)->control(key) != nullptr;
@@ -190,7 +192,7 @@ CJsonValue keyJson(CEditorCtrl &ctrl, const IMaterialEditTarget *target, const N
 	if (!hasControl)
 		p.set("reason", "it has no control of its own in the Material panel");
 	else if (!enabled)
-		p.set("reason", toJson(reason));
+		p.set("reason", windowJson(ctrl, reason));
 	if (!visible)
 		p.set("visible", false);
 	if (key.isTexField())
@@ -252,13 +254,13 @@ CJsonValue keyJson(CEditorCtrl &ctrl, const IMaterialEditTarget *target, const N
 	return p;
 }
 
-CJsonValue changeJson(const IMaterialEditTarget *target, uint slot, STextureChange::TKind kind)
+CJsonValue changeJson(CEditorCtrl &ctrl, const IMaterialEditTarget *target, uint slot, STextureChange::TKind kind)
 {
 	QString reason;
 	const bool can = target->canChangeTexture(slot, kind, reason);
 	CJsonValue c = CJsonValue::object().set("available", can);
 	if (!can)
-		c.set("reason", toJson(reason));
+		c.set("reason", windowJson(ctrl, reason));
 	return c;
 }
 
@@ -309,16 +311,16 @@ CJsonValue slotJson(CEditorCtrl &ctrl, const IMaterialEditTarget *target, uint s
 	if (animated.size() > 0)
 		s.set("animated", animated);
 	CJsonValue changes = CJsonValue::object();
-	changes.set("set_file", changeJson(target, slot, STextureChange::SetFile));
-	changes.set("clear", changeJson(target, slot, STextureChange::Clear));
-	changes.set("set_kind", changeJson(target, slot, STextureChange::SetKind));
-	changes.set("set_multi_file", changeJson(target, slot, STextureChange::SetMultiFile));
-	changes.set("clear_multi_file", changeJson(target, slot, STextureChange::ClearMultiFile));
+	changes.set("set_file", changeJson(ctrl, target, slot, STextureChange::SetFile));
+	changes.set("clear", changeJson(ctrl, target, slot, STextureChange::Clear));
+	changes.set("set_kind", changeJson(ctrl, target, slot, STextureChange::SetKind));
+	changes.set("set_multi_file", changeJson(ctrl, target, slot, STextureChange::SetMultiFile));
+	changes.set("clear_multi_file", changeJson(ctrl, target, slot, STextureChange::ClearMultiFile));
 	s.set("changes", changes);
 	return s;
 }
 
-CJsonValue problemsJson(const IMaterialEditTarget *target)
+CJsonValue problemsJson(CEditorCtrl &ctrl, const IMaterialEditTarget *target)
 {
 	const QStringList problems = target->problems();
 	const QVector<int> levels = target->problemLevels();
@@ -328,7 +330,7 @@ CJsonValue problemsJson(const IMaterialEditTarget *target)
 		const int level = i < levels.size() ? levels[i] : ProblemError;
 		CJsonValue p = CJsonValue::object();
 		p.set("level", level == ProblemInformation ? "info" : (level == ProblemWarning ? "warning" : "error"));
-		p.set("text", toJson(problems[i]));
+		p.set("text", windowJson(ctrl, problems[i]));
 		list.push(p);
 	}
 	return list;
@@ -344,7 +346,7 @@ CJsonValue entryJson(CEditorCtrl &ctrl, IEditorDocument *document, const SMateri
 	if (entry.ReadOnly)
 		m.set("read_only", true);
 	if (!entry.Problem.isEmpty())
-		m.set("problem", toJson(entry.Problem));
+		m.set("problem", windowJson(ctrl, entry.Problem));
 	m.set("revision", (uint64)entry.Revision);
 	if (entry.Parent != 0)
 	{
@@ -374,13 +376,13 @@ CJsonValue entryJson(CEditorCtrl &ctrl, IEditorDocument *document, const SMateri
 		const bool editable = list->canEditStructure(entry.Id, reason);
 		m.set("structure_editable", editable);
 		if (!editable)
-			m.set("structure_reason", toJson(reason));
+			m.set("structure_reason", windowJson(ctrl, reason));
 	}
 	else if (IMaterialEditTarget *target = list->editTarget(entry.Id))
 	{
 		if (!target->readOnlyReason().isEmpty())
-			m.set("read_only_reason", toJson(target->readOnlyReason()));
-		const CJsonValue problems = problemsJson(target);
+			m.set("read_only_reason", windowJson(ctrl, target->readOnlyReason()));
+		const CJsonValue problems = problemsJson(ctrl, target);
 		if (problems.size() > 0)
 			m.set("problems", problems);
 	}
@@ -449,7 +451,7 @@ void methodSelect(CEditorCtrl &ctrl, CCtrlCall &call)
 	CJsonValue r = CJsonValue::object();
 	r.set("selected", (uint64)ctrl.controller()->editedMaterial());
 	r.set("name", toJson(entry.Name));
-	r.set("title", toJson(ctrl.window()->materialPanel()->title()));
+	r.set("title", windowJson(ctrl, ctrl.window()->materialPanel()->title()));
 	call.reply(r);
 }
 
@@ -465,12 +467,12 @@ void methodGet(CEditorCtrl &ctrl, CCtrlCall &call)
 	CJsonValue r = CJsonValue::object();
 	r.set("material", (uint64)id);
 	r.set("name", params.Name);
-	r.set("title", toJson(target->title()));
+	r.set("title", windowJson(ctrl, target->title()));
 	r.set("kind", params.Kind == NLMTL::MaterialNel ? "nel" : "other");
 	r.set("script_version", params.Version);
 	if (!target->readOnlyReason().isEmpty())
-		r.set("read_only_reason", toJson(target->readOnlyReason()));
-	r.set("problems", problemsJson(target));
+		r.set("read_only_reason", windowJson(ctrl, target->readOnlyReason()));
+	r.set("problems", problemsJson(ctrl, target));
 	const NLMTL::CEnableState state = target->enableState();
 	r.set("alpha_presets", state.AlphaPresets);
 	r.set("stage_presets", state.StagePresets);
@@ -524,7 +526,7 @@ CJsonValue editResult(CEditorCtrl &ctrl, IEditorDocument *document, IMaterialEdi
 	r.set("values", values);
 	if (QUndoStack *stack = document->undoStack())
 	{
-		r.set("undo_text", toJson(stack->undoText()));
+		r.set("undo_text", windowJson(ctrl, stack->undoText()));
 		r.set("undo_index", (sint32)stack->index());
 	}
 	r.set("dirty", document->isDirty());
@@ -541,7 +543,7 @@ void methodSet(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	if (!target->readOnlyReason().isEmpty())
 	{
-		call.fail(toUtf8("the material cannot be edited: " + target->readOnlyReason()));
+		failCall(ctrl, call, "the material cannot be edited: " + target->readOnlyReason());
 		return;
 	}
 	// every change is checked before the first one is made, as the panel offers only what it takes
@@ -710,7 +712,7 @@ void methodPreset(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	if (!refusal.reason().isEmpty())
 	{
-		call.fail(toUtf8("the preset was refused: " + refusal.reason()));
+		failCall(ctrl, call, "the preset was refused: " + refusal.reason());
 		return;
 	}
 	call.reply(editResult(ctrl, document, target, id, keys));
@@ -741,14 +743,14 @@ void methodShader(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString reason;
 	if (!controlState(target, key, visible, reason))
 	{
-		call.fail(toUtf8("the shader type cannot be changed now: " + reason));
+		failCall(ctrl, call, "the shader type cannot be changed now: " + reason);
 		return;
 	}
 	CRefusal refusal(target);
 	target->requestPreset(PresetShaderType, value.asInt());
 	if (!refusal.reason().isEmpty())
 	{
-		call.fail(toUtf8("the shader type was refused: " + refusal.reason()));
+		failCall(ctrl, call, "the shader type was refused: " + refusal.reason());
 		return;
 	}
 	std::vector<NLMTL::CParamKey> keys;
@@ -773,24 +775,24 @@ void methodTexture(CEditorCtrl &ctrl, CCtrlCall &call)
 		const QString given = argText(call, "file");
 		if (given.isEmpty())
 		{
-			call.fail(toUtf8(action + " needs file, relative to the graphics folder (project.texture_folders lists the folders the dialog offers)"));
+			failCall(ctrl, call, action + " needs file, relative to the graphics folder (project.texture_folders lists the folders the dialog offers)");
 			return;
 		}
 		QString error;
 		if (!graphicsPath(ctrl, given, change.AbsolutePath, error))
 		{
-			call.fail(toUtf8(error));
+			failCall(ctrl, call, error);
 			return;
 		}
 		const QFileInfo info(change.AbsolutePath);
 		if (!info.isFile())
 		{
-			call.fail(toUtf8(QString("'%1' is not a file").arg(given)));
+			failCall(ctrl, call, QString("'%1' is not a file").arg(given));
 			return;
 		}
 		if (!NLMTLUI::CTextureListModel::isSupportedFile(info.fileName()))
 		{
-			call.fail(toUtf8(QString("'%1' is not a texture file the Select Texture dialog lists (%2)").arg(given, NLMTLUI::CTextureListModel::supportedExtensions().join(", "))));
+			failCall(ctrl, call, QString("'%1' is not a texture file the Select Texture dialog lists (%2)").arg(given, NLMTLUI::CTextureListModel::supportedExtensions().join(", ")));
 			return;
 		}
 		change.Kind = action == "set_file" ? STextureChange::SetFile : STextureChange::SetMultiFile;
@@ -818,7 +820,7 @@ void methodTexture(CEditorCtrl &ctrl, CCtrlCall &call)
 	{
 		if (call.getArgs().get("index").isNull())
 		{
-			call.fail(toUtf8(action + " needs index, the ID of the file in the multi bitmap (1 to 8)"));
+			failCall(ctrl, call, action + " needs index, the ID of the file in the multi bitmap (1 to 8)");
 			return;
 		}
 		change.MultiIndex = (int)argInt(call, "index", 1) - 1;
@@ -831,19 +833,19 @@ void methodTexture(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString reason;
 	if (!target->canChangeTexture(change.Slot, change.Kind, reason))
 	{
-		call.fail(toUtf8(QString("texture %1 cannot change so: %2").arg(change.Slot + 1).arg(reason)));
+		failCall(ctrl, call, QString("texture %1 cannot change so: %2").arg(change.Slot + 1).arg(reason));
 		return;
 	}
 	CRefusal refusal(target);
 	target->requestTextureChange(change);
 	if (!refusal.reason().isEmpty())
 	{
-		call.fail(toUtf8(QString("the change of texture %1 was refused: %2").arg(change.Slot + 1).arg(refusal.reason())));
+		failCall(ctrl, call, QString("the change of texture %1 was refused: %2").arg(change.Slot + 1).arg(refusal.reason()));
 		return;
 	}
 	CJsonValue r = slotJson(ctrl, target, change.Slot, false);
 	if (QUndoStack *stack = document->undoStack())
-		r.set("undo_text", toJson(stack->undoText()));
+		r.set("undo_text", windowJson(ctrl, stack->undoText()));
 	r.set("dirty", document->isDirty());
 	call.reply(r);
 }
@@ -865,18 +867,18 @@ void methodRename(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString error;
 	if (!doc->rename((NLMTLDOC::TNodeId)id, argText(call, "new_name"), &error))
 	{
-		call.fail(toUtf8("the material was not renamed: " + error));
+		failCall(ctrl, call, "the material was not renamed: " + error);
 		return;
 	}
 	SMaterialEntry entry;
 	document->materials()->entry(id, entry);
 	CJsonValue r = CJsonValue::object().set("material", (uint64)id).set("name", toJson(entry.Name));
-	r.set("undo_text", toJson(document->undoStack()->undoText()));
+	r.set("undo_text", windowJson(ctrl, document->undoStack()->undoText()));
 	r.set("dirty", document->isDirty());
 	call.reply(r);
 }
 
-CJsonValue trackJson(uint slot, uint coord, const NLMTL::CParamTrack &track, const NLMTLDOC::CDocument *doc, TMaterialId id)
+CJsonValue trackJson(CEditorCtrl &ctrl, uint slot, uint coord, const NLMTL::CParamTrack &track, const NLMTLDOC::CDocument *doc, TMaterialId id)
 {
 	CJsonValue t = CJsonValue::object();
 	t.set("slot", slot + 1);
@@ -888,7 +890,7 @@ CJsonValue trackJson(uint slot, uint coord, const NLMTL::CParamTrack &track, con
 	const bool editable = doc ? doc->canEditTrack((NLMTLDOC::TNodeId)id, slot, (NLMTL::TTexMatCoord)coord, &reason) : track.Interpolation == NLMTL::CParamTrack::Linear;
 	t.set("editable", editable);
 	if (!editable && !reason.isEmpty())
-		t.set("reason", toJson(reason));
+		t.set("reason", windowJson(ctrl, reason));
 	if (!track.ControllerClass.empty())
 		t.set("controller", track.ControllerClass);
 	if (track.HasRange)
@@ -926,7 +928,7 @@ void methodTracks(CEditorCtrl &ctrl, CCtrlCall &call)
 		{
 			const NLMTL::CParamTrack &track = target->params().Slots[slot].Tracks[coord];
 			if (!track.empty())
-				tracks.push(trackJson(slot, coord, track, doc, id));
+				tracks.push(trackJson(ctrl, slot, coord, track, doc, id));
 		}
 	}
 	CJsonValue r = CJsonValue::object().set("material", (uint64)id).set("tracks", tracks).set("ticks_per_second", s_TicksPerSecond);
@@ -959,7 +961,7 @@ void methodSetTrack(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString why;
 	if (!doc->canEditTrack((NLMTLDOC::TNodeId)id, slot, (NLMTL::TTexMatCoord)coord, &why))
 	{
-		call.fail(toUtf8("the keys of the track cannot be edited: " + why));
+		failCall(ctrl, call, "the keys of the track cannot be edited: " + why);
 		return;
 	}
 	NLMTL::CParamTrack track = current;
@@ -988,11 +990,11 @@ void methodSetTrack(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString error;
 	if (!doc->setTrack((NLMTLDOC::TNodeId)id, slot, (NLMTL::TTexMatCoord)coord, track, 0, &error))
 	{
-		call.fail(toUtf8("the keys were refused: " + error));
+		failCall(ctrl, call, "the keys were refused: " + error);
 		return;
 	}
-	CJsonValue r = trackJson(slot, coord, target->params().Slots[slot].Tracks[coord], doc, id);
-	r.set("undo_text", toJson(document->undoStack()->undoText()));
+	CJsonValue r = trackJson(ctrl, slot, coord, target->params().Slots[slot].Tracks[coord], doc, id);
+	r.set("undo_text", windowJson(ctrl, document->undoStack()->undoText()));
 	r.set("dirty", document->isDirty());
 	call.reply(r);
 }
@@ -1007,14 +1009,14 @@ void methodConvert(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString reason;
 	if (!target->canConvertToNel(reason))
 	{
-		call.fail(toUtf8("the material cannot be converted: " + reason));
+		failCall(ctrl, call, "the material cannot be converted: " + reason);
 		return;
 	}
 	CRefusal refusal(target);
 	target->requestConvertToNel();
 	if (!refusal.reason().isEmpty())
 	{
-		call.fail(toUtf8("the conversion was refused: " + refusal.reason()));
+		failCall(ctrl, call, "the conversion was refused: " + refusal.reason());
 		return;
 	}
 	SMaterialEntry entry;
@@ -1051,7 +1053,7 @@ void methodSubEnabled(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString reason;
 	if (!list->canEditStructure(multi, reason))
 	{
-		call.fail(toUtf8("the slots of this Multi/Sub-Object cannot be switched: " + reason));
+		failCall(ctrl, call, "the slots of this Multi/Sub-Object cannot be switched: " + reason);
 		return;
 	}
 	const bool enabled = argBool(call, "enabled", true);
@@ -1097,14 +1099,14 @@ CJsonValue textureJson(CEditorCtrl &ctrl, NL3D::ITexture *texture)
 	if (CPreviewTextureFile *file = dynamic_cast<CPreviewTextureFile *>(texture))
 	{
 		t.set("kind", "file");
-		t.set("file", file->path().empty() ? CJsonValue("(placeholder: the texture does not resolve)") : toJson(relativeToGraphics(ctrl, fromUtf8(file->path()))));
+		t.set("file", file->path().empty() ? CJsonValue("(placeholder: the texture does not resolve)") : windowJson(ctrl, relativeToGraphics(ctrl, fromUtf8(file->path()))));
 	}
 	else if (CPreviewMultiTexture *multi = dynamic_cast<CPreviewMultiTexture *>(texture))
 	{
 		t.set("kind", "multi_file");
 		CJsonValue files = CJsonValue::array();
 		for (uint i = 0; i < multi->entryCount(); ++i)
-			files.push(toJson(relativeToGraphics(ctrl, fromUtf8(multi->entryPath(i)))));
+			files.push(windowJson(ctrl, relativeToGraphics(ctrl, fromUtf8(multi->entryPath(i)))));
 		t.set("files", files);
 	}
 	else if (NL3D::CTextureFile *file = dynamic_cast<NL3D::CTextureFile *>(texture))
@@ -1143,7 +1145,7 @@ void methodBuilt(CEditorCtrl &ctrl, CCtrlCall &call)
 	QString error;
 	if (!document->materials()->previewMaterial(id, material, error))
 	{
-		call.fail(toUtf8("the material is not built: " + error));
+		failCall(ctrl, call, "the material is not built: " + error);
 		return;
 	}
 	CJsonValue r = CJsonValue::object();

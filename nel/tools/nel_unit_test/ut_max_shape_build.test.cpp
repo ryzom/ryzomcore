@@ -328,6 +328,49 @@ TEST(CUTMaxShapeBuild, StreetSampleIsWhatTheExporterWrites)
 	expectSameAsExporter(s_Street, "", scratch, "out");
 }
 
+TEST(CUTMaxShapeBuild, TheExporterRefusesANodeNameThatCannotNameItsFile)
+{
+	// A copy of the sample with a node renamed (the name is stored once, as UTF-16, of the same length) so that its
+	// shape would be written two folders up
+	CScratchDir scratch("max_shape_build_unusable_name");
+	std::vector<uint8> bytes = fileBytes(s_Street);
+	ASSERT_FALSE(bytes.empty());
+	const char *from = "Sphere01", *to = "..\\..\\e1";
+	std::vector<uint8> a, b;
+	for (size_t i = 0; from[i]; ++i)
+	{
+		a.push_back((uint8)from[i]);
+		a.push_back(0);
+		b.push_back((uint8)to[i]);
+		b.push_back(0);
+	}
+	std::vector<uint8>::iterator at = std::search(bytes.begin(), bytes.end(), a.begin(), a.end());
+	ASSERT_TRUE(at != bytes.end());
+	ASSERT_TRUE(std::search(at + 1, bytes.end(), a.begin(), a.end()) == bytes.end());
+	std::copy(b.begin(), b.end(), at);
+	const std::string maxPath = scratch.dir() + "renamed.max";
+	{
+		FILE *f = NLMISC::nlfopen(maxPath, "wb");
+		ASSERT_TRUE(f != nullptr);
+		fwrite(&bytes[0], 1, bytes.size(), f);
+		fclose(f);
+	}
+	const std::string outDir = scratch.mkdir("x/y/out");
+	std::string output;
+	// the node's file is not written, the others are, and the run fails (an error, as in the other export tools)
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "\"" + maxPath + "\" \"" + outDir + "\"", output));
+	EXPECT_NE(std::string::npos, output.find("ERROR: node '..\\..\\e1': its name cannot name its shape file (it holds '\\', which a file name cannot hold on "
+	                                         "every system): rename the node"))
+	    << output;
+	EXPECT_NE(std::string::npos, output.find("SKIPCLASS unusable-name 1")) << output;
+	// the other nodes are exported, nothing of the renamed one anywhere
+	EXPECT_TRUE(NLMISC::CFile::fileExists(outDir + "sphere02.shape")) << output;
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(scratch.dir(), true, false, true, files, nullptr, true);
+	for (size_t i = 0; i < files.size(); ++i)
+		EXPECT_NE("e1.shape", NLMISC::CFile::getFilename(files[i])) << files[i];
+}
+
 TEST(CUTMaxShapeBuild, OnlyNodes)
 {
 	MAXSHAPE::setDatabaseRoot("");

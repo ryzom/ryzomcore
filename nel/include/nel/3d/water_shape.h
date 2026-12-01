@@ -294,6 +294,9 @@ private:
 	bool								_EnvMapCalcReflectivity;
 	bool								_HeightMapTouch[2];
 	float								_HeightMapNormalizationFactor[2];
+	// Registered in the water pool manager by envMapUpdate() (the main thread, where a model shows the shape): the
+	// destructor of a shape no model showed, as one deleted by the loading thread, touches no global
+	bool m_InWaterPool;
 
 	static uint32							_XScreenGridSize; // size with y rotation = 0
 	static uint32							_YScreenGridSize;

@@ -19,6 +19,7 @@ target_link_libraries(nel_ligo_test
 add_test_executable(nel_misc_test
         ut_misc_base64.test.cpp
         ut_misc_bitmap.test.cpp
+        ut_misc_cmd_args.test.cpp
         ut_misc_co_task.test.cpp
         ut_misc_command.test.cpp
         ut_misc_common.test.cpp
@@ -51,12 +52,22 @@ target_compile_definitions(nel_misc_test
 if (WITH_3D)
     add_test_executable(nel_3d_test
             ut_3d_glsl_block_struct_reads.test.cpp
+            ut_3d_mesh_scene.test.cpp
             ut_3d_point_light.test.cpp
+            ut_3d_scene_animate.test.cpp
+            ut_3d_shape_bank.test.cpp
+            ut_3d_skeleton_shape.test.cpp
             ut_3d_skyline_packer.test.cpp
+            ut_pipeline_scratch.h
     )
     target_link_libraries(nel_3d_test
             PRIVATE
             NeL::3d
+    )
+    # The shape bank tests read their files from here
+    target_compile_definitions(nel_3d_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_3d_test_scratch/"
     )
 
     # The 3D drivers on the graphics card of the machine: a driver this build does not have is skipped, a driver it
@@ -213,6 +224,22 @@ if (TARGET shape_lightmapper)
             PRIVATE
             NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_3d_lightmapper_test_scratch/"
             SLM_TOOL="$<TARGET_FILE:shape_lightmapper>"
+    )
+endif ()
+
+# The helpers of the zone tools (their shared sources, compiled in as the tools do)
+require_test_target(nel_zone_tools_test zone_dependencies "the 3D tools (WITH_NEL_TOOLS with WITH_3D)" "${NL_UT_TOOLS_3D}"
+        "the tests of the zone tools")
+if (TARGET zone_dependencies)
+    add_test_executable(nel_zone_tools_test
+            ut_3d_zone_range.test.cpp
+            ../3d/zone_lib/zone_utility.cpp
+            ../3d/zone_lib/zone_utility.h
+    )
+    target_link_libraries(nel_zone_tools_test
+            PRIVATE
+            NeL::misc
+            NeL::3d
     )
 endif ()
 
