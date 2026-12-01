@@ -27,7 +27,7 @@ class CSysInfoWidget : public QWidget, public Ui::sys_info_widget
 {
 	Q_OBJECT
 public:
-	CSysInfoWidget( QWidget *parent = NULL );
+	CSysInfoWidget(QWidget *parent = nullptr);
 	virtual ~CSysInfoWidget();
 
 };

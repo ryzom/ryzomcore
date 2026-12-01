@@ -98,6 +98,8 @@ void wrap(QAbstractButton *button)
 	CButtonTextLabel *textLabel = new CButtonTextLabel(button, container);
 	textLabel->setObjectName(button->objectName() + QStringLiteral("Text"));
 	textLabel->setText(button->text());
+	// the label names the button for a screen reader, and a '&' of its text is the shortcut of the button
+	textLabel->setBuddy(button);
 	textLabel->setProperty(Localize::KeyProperty, button->property(Localize::KeyProperty));
 	button->setProperty(Localize::KeyProperty, QVariant());
 	button->setProperty(s_LabelProperty, QVariant::fromValue(static_cast<QObject *>(textLabel)));
@@ -115,23 +117,14 @@ void wrap(QAbstractButton *button)
 
 void wrapAll(QWidget *page)
 {
-	// the widgets of the page in the order of the Tab key, which a widget loses when it moves into another one
-	QList<QWidget *> chain;
-	for (QWidget *widget = page->nextInFocusChain(); widget != nullptr && widget != page; widget = widget->nextInFocusChain())
-	{
-		if (page->isAncestorOf(widget))
-			chain << widget;
-	}
-
+	// The order of the Tab key stays the one of the form: a button that moves into another widget of its window
+	// keeps its place in that order
 	const QList<QAbstractButton *> buttons = page->findChildren<QAbstractButton *>();
 	for (QAbstractButton *button : buttons)
 	{
 		if (qobject_cast<QCheckBox *>(button) != nullptr || qobject_cast<QRadioButton *>(button) != nullptr)
 			wrap(button);
 	}
-
-	for (int i = 1; i < chain.size(); ++i)
-		QWidget::setTabOrder(chain[i - 1], chain[i]);
 }
 
 QLabel *label(const QAbstractButton *button)

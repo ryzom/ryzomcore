@@ -27,7 +27,7 @@ class CSysInfoOpenGLWidget : public QWidget, public Ui::sys_info_opengl_widget
 {
 	Q_OBJECT
 public:
-	CSysInfoOpenGLWidget( QWidget *parent = NULL );
+	CSysInfoOpenGLWidget(QWidget *parent = nullptr);
 	virtual ~CSysInfoOpenGLWidget();
 
 };

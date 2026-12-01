@@ -27,7 +27,7 @@ class CSysInfoD3DWidget : public QWidget, public Ui::sys_info_d3d_widget
 {
 	Q_OBJECT
 public:
-	CSysInfoD3DWidget( QWidget *parent = NULL );
+	CSysInfoD3DWidget(QWidget *parent = nullptr);
 	virtual ~CSysInfoD3DWidget();
 };
 

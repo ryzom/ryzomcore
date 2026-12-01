@@ -3,14 +3,54 @@ ADD_EXECUTABLE(ryzom_configuration_qt WIN32)
 # The texts of the tool are those of the game (the uiConfig* entries of the .uxt files), so it has no translations of
 # its own. The texts of Qt itself (the context menu of an edit field) follow the language of the game through the
 # qtbase translations of the Qt installation, which go into the resources of the tool: nothing more to deploy.
+# Where the translations of Qt are is asked of the Qt the tool is built with: a distribution or a package manager has
+# them elsewhere than under <prefix>/translations (/usr/share/qt5/translations, /usr/share/qt6/translations).
+SET(CLIENT_CONFIG_QT_TRANSLATIONS_DIR)
+IF(TARGET Qt6::Core)
+  # QT6_INSTALL_PREFIX and QT6_INSTALL_TRANSLATIONS (Qt6/QtInstallPaths.cmake) come with the package of Qt 6 itself
+  IF(NOT DEFINED QT6_INSTALL_TRANSLATIONS)
+    FIND_PACKAGE(Qt6 QUIET COMPONENTS Core)
+  ENDIF()
+  IF(DEFINED QT6_INSTALL_TRANSLATIONS)
+    IF(IS_ABSOLUTE "${QT6_INSTALL_TRANSLATIONS}")
+      SET(CLIENT_CONFIG_QT_TRANSLATIONS_DIR "${QT6_INSTALL_TRANSLATIONS}")
+    ELSE()
+      SET(CLIENT_CONFIG_QT_TRANSLATIONS_DIR "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_TRANSLATIONS}")
+    ENDIF()
+  ENDIF()
+ELSEIF(TARGET Qt5::qmake)
+  GET_TARGET_PROPERTY(CLIENT_CONFIG_QMAKE Qt5::qmake IMPORTED_LOCATION)
+  IF(CLIENT_CONFIG_QMAKE)
+    EXECUTE_PROCESS(COMMAND "${CLIENT_CONFIG_QMAKE}" -query QT_INSTALL_TRANSLATIONS
+      OUTPUT_VARIABLE CLIENT_CONFIG_QT_TRANSLATIONS_DIR
+      RESULT_VARIABLE CLIENT_CONFIG_QMAKE_RESULT
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET)
+    IF(NOT CLIENT_CONFIG_QMAKE_RESULT EQUAL 0)
+      SET(CLIENT_CONFIG_QT_TRANSLATIONS_DIR)
+    ENDIF()
+  ENDIF()
+ENDIF()
+IF(CLIENT_CONFIG_QT_TRANSLATIONS_DIR)
+  FILE(TO_CMAKE_PATH "${CLIENT_CONFIG_QT_TRANSLATIONS_DIR}" CLIENT_CONFIG_QT_TRANSLATIONS_DIR)
+ENDIF()
+# A Qt that was moved after it was built (the one of the externals) tells the place it was built for: its
+# translations are then under the prefix it is found in
+IF(NOT CLIENT_CONFIG_QT_TRANSLATIONS_DIR OR NOT IS_DIRECTORY "${CLIENT_CONFIG_QT_TRANSLATIONS_DIR}")
+  SET(CLIENT_CONFIG_QT_TRANSLATIONS_DIR "${QT_TRANSLATIONS_DIR}")
+ENDIF()
+
 SET(CLIENT_CONFIG_QT_TRANSLATIONS "<RCC>\n    <qresource prefix=\"/qt_translations\">\n")
 FOREACH(CLIENT_CONFIG_LANGUAGE en fr de ru es ja)
-  SET(CLIENT_CONFIG_QM "${QT_TRANSLATIONS_DIR}/qtbase_${CLIENT_CONFIG_LANGUAGE}.qm")
+  SET(CLIENT_CONFIG_QM "${CLIENT_CONFIG_QT_TRANSLATIONS_DIR}/qtbase_${CLIENT_CONFIG_LANGUAGE}.qm")
   IF(EXISTS "${CLIENT_CONFIG_QM}")
     FILE(TO_CMAKE_PATH "${CLIENT_CONFIG_QM}" CLIENT_CONFIG_QM)
+    # the path is text of an XML file
+    STRING(REPLACE "&" "&amp;" CLIENT_CONFIG_QM "${CLIENT_CONFIG_QM}")
+    STRING(REPLACE "<" "&lt;" CLIENT_CONFIG_QM "${CLIENT_CONFIG_QM}")
     STRING(APPEND CLIENT_CONFIG_QT_TRANSLATIONS "        <file alias=\"qtbase_${CLIENT_CONFIG_LANGUAGE}.qm\">${CLIENT_CONFIG_QM}</file>\n")
   ELSE()
-    MESSAGE(STATUS "Ryzom Configuration Qt: Qt has no qtbase_${CLIENT_CONFIG_LANGUAGE}.qm in ${QT_TRANSLATIONS_DIR}, its own texts are in English in that language")
+    MESSAGE(WARNING "Ryzom Configuration Qt: Qt has no qtbase_${CLIENT_CONFIG_LANGUAGE}.qm in '${CLIENT_CONFIG_QT_TRANSLATIONS_DIR}', its own texts (the context menu of a field) are in English in that language")
   ENDIF()
 ENDFOREACH()
 STRING(APPEND CLIENT_CONFIG_QT_TRANSLATIONS "    </qresource>\n</RCC>\n")

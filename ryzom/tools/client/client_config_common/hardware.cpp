@@ -29,11 +29,6 @@
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
-#else
-// the drivers of a build without the configuration header (as nel/src/3d/dru.cpp)
-#ifdef NL_OS_WINDOWS
-#define NL_DIRECT3D_AVAILABLE
-#endif
 #endif
 
 #include <algorithm>

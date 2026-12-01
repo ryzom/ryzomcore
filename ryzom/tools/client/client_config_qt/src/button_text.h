@@ -36,7 +36,7 @@ namespace ButtonText {
 /// the Tab key stays the one of the form.
 void wrapAll(QWidget *page);
 
-/// The label of a button, NULL for a button that has none
+/// The label of a button, nullptr for a button that has none
 QLabel *label(const QAbstractButton *button);
 
 /// Sets the text of a button: of its label when it has one

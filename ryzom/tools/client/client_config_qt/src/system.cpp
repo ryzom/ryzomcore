@@ -56,7 +56,7 @@ void CSystem::detectHardware()
 	for (int i = 0; i < 3; ++i)
 	{
 		const char *value = reinterpret_cast<const char *>(functions->glGetString(names[i]));
-		if (value != NULL)
+		if (value != nullptr)
 			strings[i] = value;
 	}
 

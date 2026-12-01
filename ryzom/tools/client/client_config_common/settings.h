@@ -84,7 +84,9 @@ struct CTrackRange
  * - in full screen the video mode and its label are enabled, in a window the width, the height, the position and
  *   their labels are;
  * - with the sound off, every other control of the sound page is disabled;
- * - only the drivers that are installed are shown (CHardware).
+ * - only the drivers that are installed are shown (CHardware);
+ * - the configuration counts as changed when the player changes something: a click on the driver that is selected
+ *   already, or the choice of the language or of the video mode that is selected already, is no change.
  */
 struct CSettings
 {
