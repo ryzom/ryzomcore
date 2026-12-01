@@ -15,6 +15,7 @@
 // biped bones are reconstructed from the figure-mode records on their Biped (0x9155) system
 // object (see the reconstruction section below and pipeline_max_design.md).
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 
 // MSVC 9.0 (VS2008) has no C99 snprintf; _snprintf is equivalent for our fixed-size formatting.
@@ -485,7 +486,7 @@ static void writeGltf(const std::string &path, const std::vector<Bone> &bones)
 		if (bones[i].FatherId >= 0)
 			children[(size_t)bones[i].FatherId].push_back(i);
 
-	FILE *fp = fopen(path.c_str(), "w");
+	FILE *fp = NLMISC::nlfopen(path, "w");
 	if (!fp) { std::cerr << "cannot open " << path << " for writing\n"; return; }
 
 	fprintf(fp,
@@ -601,6 +602,8 @@ int pmbExportSkelForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 #ifndef PMB_SKEL_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	// Args: [--double] [--gltf <path>] [--allow-biped-degraded] <input.max> <output.skel>
 	//   --double                 world-matrix accumulation in double instead of float
 	//   --gltf <path>            also write a glTF 2.0 skeleton-only file next to the .skel; used for
@@ -713,7 +716,7 @@ int main(int argc, char **argv)
 		if (dot != std::string::npos) base = base.substr(0, dot);
 		if (maxscriptOut)
 		{
-			FILE *fp = fopen(maxscriptOut, "w");
+			FILE *fp = NLMISC::nlfopen(maxscriptOut, "w");
 			if (!fp) { std::cerr << "cannot open " << maxscriptOut << " for writing\n"; return 1; }
 			bool ok = writeMaxscriptFragment(fp, base);
 			fclose(fp);
@@ -721,7 +724,7 @@ int main(int argc, char **argv)
 		}
 		if (manifestOut)
 		{
-			FILE *fp = fopen(manifestOut, "w");
+			FILE *fp = NLMISC::nlfopen(manifestOut, "w");
 			if (!fp) { std::cerr << "cannot open " << manifestOut << " for writing\n"; return 1; }
 			writeManifestDump(fp, base);
 			fclose(fp);
@@ -731,7 +734,7 @@ int main(int argc, char **argv)
 
 	if (rigDumpOut)
 	{
-		FILE *fp = fopen(rigDumpOut, "w");
+		FILE *fp = NLMISC::nlfopen(rigDumpOut, "w");
 		if (!fp) { std::cerr << "cannot open " << rigDumpOut << " for writing\n"; return 1; }
 		writeRigDump(fp);
 		fclose(fp);

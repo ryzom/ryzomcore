@@ -38,6 +38,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 #include <nel/misc/app_context.h>
 #include <nel/misc/common.h>
@@ -285,6 +286,8 @@ int pmbExportVegetsForGltf(PMAXLOAD::SLoadedMax &lm, bool exportLighting,
 #ifndef PMB_VEGET_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	NLMISC::CApplicationContext appContext;
 	NL3D::registerSerial3d();
 

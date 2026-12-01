@@ -46,6 +46,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/common.h>
 #include <nel/misc/types_nl.h>
 #include "gltf_build.h"
 
@@ -926,7 +927,7 @@ bool CGltfBuilder::save(const std::string &gltfPath)
 	std::string json;
 	m_Root.write(json);
 
-	FILE *fp = fopen(gltfPath.c_str(), "wb");
+	FILE *fp = NLMISC::nlfopen(gltfPath, "wb");
 	if (!fp)
 		return false;
 	bool ok = fwrite(json.data(), 1, json.size(), fp) == json.size();
@@ -934,7 +935,7 @@ bool CGltfBuilder::save(const std::string &gltfPath)
 	if (!ok)
 		return false;
 
-	fp = fopen(binPath.c_str(), "wb");
+	fp = NLMISC::nlfopen(binPath, "wb");
 	if (!fp)
 		return false;
 	ok = m_Bin.empty() || fwrite(&m_Bin[0], 1, m_Bin.size(), fp) == m_Bin.size();
