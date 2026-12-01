@@ -133,6 +133,22 @@ CClientConfigDialog::CClientConfigDialog(QWidget *parent)
 	connect(CategoryStackedWidget->widget(CLIENT_CONFIG::PageGeneral), SIGNAL(languageSelected(const QString &)),
 	    this, SLOT(onLanguageSelected(const QString &)));
 
+	// The order of the Tab key: the tree, the page, the buttons. The widgets of the pages are made after the
+	// buttons of the form, and would come after them.
+	QList<QWidget *> pageWidgets;
+	for (QWidget *widget = CategoryStackedWidget->nextInFocusChain(); widget != CategoryStackedWidget; widget = widget->nextInFocusChain())
+	{
+		if (CategoryStackedWidget->isAncestorOf(widget) && (widget->focusPolicy() & Qt::TabFocus))
+			pageWidgets << widget;
+	}
+	QWidget *previous = treeWidget;
+	for (QWidget *widget : pageWidgets)
+	{
+		setTabOrder(previous, widget);
+		previous = widget;
+	}
+	setTabOrder(previous, okButton);
+
 #ifndef Q_OS_WIN
 	// The About box is in the system menu of the window on Windows (showEvent). Elsewhere it is in the context menu
 	// of the dialog, and on F1.

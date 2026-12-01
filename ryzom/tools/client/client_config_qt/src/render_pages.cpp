@@ -211,6 +211,37 @@ QList<CMisfit> findMisfits(CClientConfigDialog &dialog, CLIENT_CONFIG::TPage pag
 	return misfits;
 }
 
+/// The places of the widgets of a window as it is laid out, in the units of the form: one line for each widget
+/// that has a name and is shown, with whether it is enabled. For comparing the two tools by numbers.
+void reportGeometry(QWidget *window, const QString &language, const QString &page, QTextStream &geometry)
+{
+	const QList<QWidget *> children = window->findChildren<QWidget *>();
+	for (QWidget *child : children)
+	{
+		QString name = child->objectName();
+		if (name.isEmpty() || name.startsWith(QLatin1String("qt_")) || !child->isVisibleTo(window))
+			continue;
+		QPoint position = child->mapTo(window, QPoint(0, 0));
+		geometry << language << "\t" << page << "\t" << name << "\t" << position.x() << "\t" << position.y() << "\t"
+		         << child->width() << "\t" << child->height() << "\t" << (child->isEnabled() ? 1 : 0) << "\n";
+	}
+}
+
+/// The same for the rows of the tree, each under the text key of its page
+void reportTreeGeometry(CClientConfigDialog &dialog, const QString &language, const QString &page, QTextStream &geometry)
+{
+	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
+	{
+		QTreeWidgetItem *item = dialog.pageItem((CLIENT_CONFIG::TPage)i);
+		if (item->isHidden())
+			continue;
+		QRect itemRect = dialog.treeWidget->visualItemRect(item);
+		QPoint position = dialog.treeWidget->viewport()->mapTo(&dialog, itemRect.topLeft());
+		geometry << language << "\t" << page << "\t" << CLIENT_CONFIG::Pages[i].TextKey << "\t" << position.x() << "\t" << position.y() << "\t"
+		         << itemRect.width() << "\t" << itemRect.height() << "\t1\n";
+	}
+}
+
 bool grabTo(QWidget *widget, const QString &fileName, QTextStream &report)
 {
 	prepare(widget);
@@ -248,6 +279,15 @@ int renderPages(CClientConfigDialog &dialog, const QString &directory, const QSt
 	reportFonts(dialog, report);
 	report << "\nPictures (the size of the dialog in the units of its form)\n";
 
+	QFile geometryFile(dir.filePath(QStringLiteral("render_geometry.txt")));
+	if (!geometryFile.open(QIODevice::WriteOnly | QIODevice::Text))
+	{
+		Localize::error(nullptr, QStringLiteral("Can't write '%1'").arg(geometryFile.fileName()), false);
+		return 1;
+	}
+	QTextStream geometry(&geometryFile);
+	geometry << "language\tpage\twidget\tx\ty\twidth\theight\tenabled\n";
+
 	QStringList codes = languages;
 	if (codes.isEmpty())
 		codes << QString::fromUtf8(NLMISC::CI18N::getCurrentLanguageCode().c_str());
@@ -271,6 +311,8 @@ int renderPages(CClientConfigDialog &dialog, const QString &directory, const QSt
 			dialog.showPage(page);
 			QString fileName = QStringLiteral("%1_%2_%3.png").arg(code).arg(i).arg(QLatin1String(s_PageNames[i]));
 			ok = grabTo(&dialog, dir.filePath(fileName), report) && ok;
+			reportGeometry(&dialog, code, QLatin1String(s_PageNames[i]), geometry);
+			reportTreeGeometry(dialog, code, QLatin1String(s_PageNames[i]), geometry);
 
 			const QList<CMisfit> misfits = findMisfits(dialog, page);
 			for (const CMisfit &misfit : misfits)
@@ -285,6 +327,7 @@ int renderPages(CClientConfigDialog &dialog, const QString &directory, const QSt
 
 		QDialog *about = dialog.createAboutDialog();
 		ok = grabTo(about, dir.filePath(QStringLiteral("%1_about.png").arg(code)), report) && ok;
+		reportGeometry(about, code, QStringLiteral("about"), geometry);
 		delete about;
 	}
 

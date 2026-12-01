@@ -27,7 +27,9 @@ class CClientConfigDialog;
  @details The dialog is never shown. For each language, the files <language>_<number>_<page>.png and
           <language>_about.png are written into the directory. render_pages.txt lists them with the size of the
           dialog and its fonts, then every text that does not fit its place (cut, elided, or wrapped onto more
-          lines than it has room for) with its language, page and text key.
+          lines than it has room for) with its language, page and text key. render_geometry.txt lists the place of
+          every widget of every page, in the units of the form: the MFC tool writes the same file, and the two
+          compare line by line.
  @param dialog     -  the dialog, built and not shown
  @param directory  -  where the pictures go; it is made when missing
  @param languages  -  the languages to render, empty for the one that is loaded
