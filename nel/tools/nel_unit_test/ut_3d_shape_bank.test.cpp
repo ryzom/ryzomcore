@@ -48,6 +48,9 @@
 #include <nel/3d/shape.h>
 #include <nel/3d/shape_bank.h>
 #include <nel/3d/skeleton_shape.h>
+#include <nel/3d/texture_blend.h>
+#include <nel/3d/water_pool_manager.h>
+#include <nel/3d/water_shape.h>
 
 #include <chrono>
 #include <string>
@@ -336,6 +339,43 @@ TEST(CUT3DShapeStream, theShapeClassesCutAnywhereAreRefusedWithoutACrash)
 			EXPECT_EQ(nullptr, ss.getShapePointer()) << length;
 		}
 	}
+}
+
+TEST(CUT3DShapeStream, aWaterShapeNoModelShowedTouchesNoGlobalWhenItGoes)
+{
+	// water whose environment maps are blend textures, as the game's water has: the shapes a model shows are in the
+	// water pool manager's list, which the main thread changes; one deleted by the loading thread must not reach it
+	NLMISC::CSmartPtr<NL3D::CWaterShape> water = new NL3D::CWaterShape();
+	NLMISC::CPolygon2D square;
+	square.Vertices.push_back(NLMISC::CVector2f(0.f, 0.f));
+	square.Vertices.push_back(NLMISC::CVector2f(1.f, 0.f));
+	square.Vertices.push_back(NLMISC::CVector2f(1.f, 1.f));
+	square.Vertices.push_back(NLMISC::CVector2f(0.f, 1.f));
+	water->setShape(square);
+	water->setEnvMap(0, new NL3D::CTextureBlend());
+	water->setEnvMap(1, new NL3D::CTextureBlend());
+	const std::string bytes = shapeBytes(water);
+	const uint32 unregistrations = NL3D::GetWaterPoolManager().getNumUnregistrations();
+	// cut anywhere (also after its environment maps), the shape read so far is deleted
+	CWarnings quiet;
+	for (size_t length = 8; length < bytes.size(); ++length)
+	{
+		NLMISC::CMemStream s(true);
+		s.fill((const uint8 *)bytes.data(), (uint32)length);
+		NL3D::CShapeStream ss;
+		EXPECT_THROW(ss.serial(s), NLMISC::EStream) << length;
+	}
+	// whole, read and let go without a model showing it
+	{
+		NLMISC::CMemStream s(true);
+		s.fill((const uint8 *)bytes.data(), (uint32)bytes.size());
+		NL3D::CShapeStream ss;
+		ss.serial(s);
+		NLMISC::CSmartPtr<NL3D::IShape> read = ss.getShapePointer();
+		ASSERT_TRUE(dynamic_cast<NL3D::CWaterShape *>((NL3D::IShape *)read));
+	}
+	water = nullptr;
+	EXPECT_EQ(unregistrations, NL3D::GetWaterPoolManager().getNumUnregistrations());
 }
 
 TEST(CUT3DShapeBank, aRefusedFileIsReadOnceAndSaysItsErrorOnce)
