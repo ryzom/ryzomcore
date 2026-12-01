@@ -27,85 +27,271 @@
 #include "doc/path_text.h"
 
 #include <QDir>
-#include <QMutex>
 #include <QMutexLocker>
-#include <QSet>
 
 #include <algorithm>
-#include <deque>
+#include <vector>
 
 namespace NLMTLDOC {
 
 namespace {
 
-/// A ring of noted texts, the oldest first, and the same as a set
-struct SRing
+bool isSeparator(QChar c)
 {
-	std::deque<QString> Order;
-	QSet<QString> Texts;
+	return c == '/' || c == '\\';
+}
 
-	void add(const QString &text, int max)
+/// A character as the lookup compares it: separators either way and the letter case ignored where the system's paths ignore it
+QChar keyChar(QChar c)
+{
+#ifdef Q_OS_WIN
+	return c == '/' ? QChar('\\') : c.toLower();
+#else
+	return c;
+#endif
+}
+
+/// The length of a share's root ("server\share\") from where its server's name starts
+int shareRootLength(const QString &path, int from)
+{
+	int i = from;
+	while (i < path.size() && !isSeparator(path[i]))
+		++i;
+	if (i < path.size())
+		++i;
+	while (i < path.size() && !isSeparator(path[i]))
+		++i;
+	if (i < path.size())
+		++i;
+	return i;
+}
+
+/// The length of the root of a path ("C:\", "\\server\share\", "\\?\C:\", "/"), 0 for a relative one ("C:folder" included)
+int rootLength(const QString &path)
+{
+	int prefix = 0;
+	if (path.size() >= 4 && path[0] == '\\' && path[1] == '\\' && (path[2] == '?' || path[2] == '.') && path[3] == '\\')
 	{
-		if (Texts.contains(text))
-			return;
-		Texts.insert(text);
-		Order.push_back(text);
-		while ((int)Order.size() > max)
-		{
-			Texts.remove(Order.front());
-			Order.pop_front();
-		}
+		prefix = 4;
+		if (path.mid(4, 4).compare("UNC\\", Qt::CaseInsensitive) == 0)
+			return shareRootLength(path, 8);
 	}
-};
+	if (path.size() >= prefix + 3 && path[prefix].unicode() < 128 && path[prefix].isLetter() && path[prefix + 1] == ':' && isSeparator(path[prefix + 2]))
+		return prefix + 3;
+	if (prefix > 0)
+		return 0;
+	if (path.size() >= 2 && isSeparator(path[0]) && isSeparator(path[1]))
+		return shareRootLength(path, 2);
+	if (!path.isEmpty() && isSeparator(path[0]))
+		return 1;
+	return 0;
+}
 
-struct SNoted
+/// A path as the lookup compares it, without the separators that end it (a folder is the same with or without one)
+QString keyOf(const QString &text)
 {
-	QMutex Mutex;
-	SRing Paths;
-	SRing Forms;
-};
+	int length = text.size();
+	const int root = rootLength(text);
+	while (length > root && isSeparator(text[length - 1]))
+		--length;
+	QString key(length, Qt::Uninitialized);
+	for (int i = 0; i < length; ++i)
+		key[i] = keyChar(text[i]);
+	return key;
+}
 
-SNoted &noted()
+quint32 startOf(QChar a, QChar b)
 {
-	static SNoted s_Noted;
-	return s_Noted;
+	return (quint32(a.unicode()) << 16) | b.unicode();
+}
+
+/// Whether the character at pos goes on with the name before it: a letter, a digit, a character names hold, a dot inside a
+/// name ("door.max"; not the one that ends a sentence)
+bool continuesName(const QString &text, int pos)
+{
+	if (pos >= text.size())
+		return false;
+	const QChar c = text[pos];
+	if (c.isLetterOrNumber() || c == '_' || c == '-' || c == '~' || c == '$' || c == '#' || c == '@')
+		return true;
+	return c == '.' && pos + 1 < text.size() && (text[pos + 1].isLetterOrNumber() || text[pos + 1] == '_');
 }
 
 } // namespace
 
+CNotedPaths::CNotedPaths(int maxPaths, int maxForms)
+    : m_MaxPaths(maxPaths)
+    , m_MaxForms(maxForms)
+{
+}
+
+void CNotedPaths::notePath(const QString &path)
+{
+	const QString text = QDir::toNativeSeparators(path);
+	// a relative path names no place, a root alone ("D:\") would be found at the start of every path on its drive
+	const int root = rootLength(text);
+	if (root == 0 || keyOf(text).size() <= root)
+		return;
+	QMutexLocker lock(&m_Mutex);
+	add(text, text, false);
+}
+
+void CNotedPaths::noteForm(const QString &form, const QString &path)
+{
+	const QString native = QDir::toNativeSeparators(path);
+	if (form == native)
+	{
+		notePath(native);
+		return;
+	}
+	const int root = rootLength(native);
+	if (root == 0 || keyOf(native).size() <= root)
+		return;
+	// a bare name (a file's name, an elided one) names no folder
+	if (!form.contains('\\') && !form.contains('/'))
+		return;
+	QMutexLocker lock(&m_Mutex);
+	add(form, native, true);
+}
+
+void CNotedPaths::forget()
+{
+	QMutexLocker lock(&m_Mutex);
+	m_Entries.clear();
+	m_Starts.clear();
+	m_MaxLength = 0;
+	m_PathOrder.clear();
+	m_FormOrder.clear();
+	m_PathCount = 0;
+	m_FormCount = 0;
+}
+
+void CNotedPaths::add(const QString &text, const QString &path, bool form)
+{
+	const QString key = keyOf(text);
+	if (key.size() < 2)
+		return;
+	QHash<QString, SEntry>::iterator it = m_Entries.find(key);
+	if (it == m_Entries.end())
+	{
+		it = m_Entries.insert(key, SEntry());
+		it->Form = form;
+		++m_Starts[startOf(key[0], key[1])];
+		m_MaxLength = std::max(m_MaxLength, (int)key.size());
+		++(form ? m_FormCount : m_PathCount);
+	}
+	else if (it->Form != form)
+	{
+		--(it->Form ? m_FormCount : m_PathCount);
+		++(form ? m_FormCount : m_PathCount);
+	}
+	it->Path = path;
+	it->Form = form;
+	it->Relative = form && rootLength(text) == 0;
+	it->Stamp = ++m_Stamp;
+	std::deque<std::pair<QString, quint64>> &order = form ? m_FormOrder : m_PathOrder;
+	const int max = form ? m_MaxForms : m_MaxPaths;
+	order.push_back(std::make_pair(key, it->Stamp));
+	// the least recently noted go
+	while ((form ? m_FormCount : m_PathCount) > max && !order.empty())
+	{
+		const std::pair<QString, quint64> oldest = order.front();
+		order.pop_front();
+		QHash<QString, SEntry>::const_iterator o = m_Entries.constFind(oldest.first);
+		if (o != m_Entries.constEnd() && o->Stamp == oldest.second && o->Form == form)
+			remove(oldest.first);
+	}
+	// a key noted again leaves its older stamps behind: the order is made again from the entries now and then
+	if ((int)order.size() > 4 * max + 64)
+	{
+		std::vector<std::pair<quint64, QString>> live;
+		for (QHash<QString, SEntry>::const_iterator e = m_Entries.constBegin(); e != m_Entries.constEnd(); ++e)
+		{
+			if (e->Form == form)
+				live.push_back(std::make_pair(e->Stamp, e.key()));
+		}
+		std::sort(live.begin(), live.end());
+		order.clear();
+		for (const std::pair<quint64, QString> &l : live)
+			order.push_back(std::make_pair(l.second, l.first));
+	}
+}
+
+void CNotedPaths::remove(const QString &key)
+{
+	QHash<QString, SEntry>::iterator it = m_Entries.find(key);
+	if (it == m_Entries.end())
+		return;
+	--(it->Form ? m_FormCount : m_PathCount);
+	QHash<quint32, int>::iterator start = m_Starts.find(startOf(key[0], key[1]));
+	if (start != m_Starts.end() && --start.value() <= 0)
+		m_Starts.erase(start);
+	m_Entries.erase(it);
+}
+
+bool CNotedPaths::match(const QString &text, int pos, SNotedMatch &match) const
+{
+	const int n = text.size();
+	if (pos < 0 || pos + 1 >= n)
+		return false;
+	QMutexLocker lock(&m_Mutex);
+	if (m_Entries.isEmpty() || !m_Starts.contains(startOf(keyChar(text[pos]), keyChar(text[pos + 1]))))
+		return false;
+	const int limit = std::min(n - pos, m_MaxLength);
+	QString window(limit, Qt::Uninitialized);
+	for (int i = 0; i < limit; ++i)
+		window[i] = keyChar(text[pos + i]);
+	// the longest first, only where a name ends
+	for (int length = limit; length >= 2; --length)
+	{
+		if (continuesName(text, pos + length))
+			continue;
+		QHash<QString, SEntry>::const_iterator it = m_Entries.constFind(window.left(length));
+		if (it == m_Entries.constEnd())
+			continue;
+		match.Length = length;
+		match.Path = it->Path;
+		match.Form = it->Form;
+		match.Relative = it->Relative;
+		return true;
+	}
+	return false;
+}
+
+int CNotedPaths::pathCount() const
+{
+	QMutexLocker lock(&m_Mutex);
+	return m_PathCount;
+}
+
+int CNotedPaths::formCount() const
+{
+	QMutexLocker lock(&m_Mutex);
+	return m_FormCount;
+}
+
+CNotedPaths &notedPaths()
+{
+	static CNotedPaths s_Noted;
+	return s_Noted;
+}
+
 QString pathInText(const QString &path)
 {
 	const QString text = QDir::toNativeSeparators(path);
-	// a relative path names nothing outside the project by itself: only an absolute one is noted
-	if (text.size() < 3 || !QDir::isAbsolutePath(QDir::fromNativeSeparators(text)))
-		return text;
-	SNoted &n = noted();
-	QMutexLocker lock(&n.Mutex);
-	n.Paths.add(text, MaxNotedPaths);
+	notedPaths().notePath(text);
 	return text;
 }
 
-QString shownPathForm(const QString &form)
+QString shownPathForm(const QString &form, const QString &path)
 {
-	if (form.size() < 3)
-		return form;
-	SNoted &n = noted();
-	QMutexLocker lock(&n.Mutex);
-	n.Forms.add(form, MaxNotedForms);
+	notedPaths().noteForm(form, path);
 	return form;
 }
 
-std::vector<QString> notedPaths()
+void forgetNotedPaths()
 {
-	SNoted &n = noted();
-	std::vector<QString> paths;
-	{
-		QMutexLocker lock(&n.Mutex);
-		paths.assign(n.Paths.Order.begin(), n.Paths.Order.end());
-		paths.insert(paths.end(), n.Forms.Order.begin(), n.Forms.Order.end());
-	}
-	std::stable_sort(paths.begin(), paths.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
-	return paths;
+	notedPaths().forget();
 }
 
 } // namespace NLMTLDOC

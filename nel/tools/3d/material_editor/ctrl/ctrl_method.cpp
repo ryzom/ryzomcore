@@ -731,8 +731,21 @@ struct SRule
 {
 	QString Inside;
 	std::vector<SNamedPlace> Named;
-	std::vector<QString> Noted;
+	const NLMTLDOC::CNotedPaths *Noted = nullptr;
 };
+
+/// The length of place in path when path is the place or a path below it (its separators either way, its letter case as the
+/// system's paths); 0 otherwise: a folder whose name starts with the place's name ("D:\proj" and "D:\project2", "D:\proj old")
+/// is another one
+int insidePlace(const QString &path, const QString &place)
+{
+	const int length = placeAt(path, 0, place);
+	if (length == 0)
+		return 0;
+	if (length < path.size() && !isSeparator(path[length]) && !isSeparator(place[place.size() - 1]))
+		return 0;
+	return length;
+}
 
 /// A whole path as the rule gives it: as it is in the graphics folder, a place's name and the rest below it, else the words that
 /// say a path outside the graphics folder was there
@@ -747,7 +760,7 @@ QString replacePath(const SRule &rule, const QString &path)
 		return path;
 	for (const SNamedPlace &p : rule.Named)
 	{
-		const int length = placeAt(body, 0, p.Path);
+		const int length = insidePlace(body, p.Path);
 		if (length == 0)
 			continue;
 		const QString rest = body.mid(length);
@@ -759,9 +772,33 @@ QString replacePath(const SRule &rule, const QString &path)
 	return QString::fromLatin1("<a path outside the graphics folder>");
 }
 
-/// The guess under the noted paths, for a text whose paths nothing marks (a tool's output, a message of a library): where a path
-/// starts and where it ends, a file: URL as the path it names
-QString guessedPaths(const SRule &rule, const QString &text)
+/// A form of a noted path as the rule gives it (the form and what follows it below the path): as it is when its path is in
+/// the graphics folder, or when it is relative to the project and its path in the project (a relative form names no place
+/// above the project); else what replacePath makes of the path it stands for (a form of a path elsewhere shows names of folders
+/// outside the project)
+QString replaceForm(const SRule &rule, const QString &span, const NLMTLDOC::SNotedMatch &match)
+{
+	const QString path = match.Path + span.mid(match.Length);
+	const QString replaced = replacePath(rule, path);
+	if (replaced == path)
+		return span;
+	if (match.Relative && !path.contains(".."))
+	{
+		for (const SNamedPlace &p : rule.Named)
+		{
+			if (p.Project && insidePlace(path, p.Path) > 0)
+				return span;
+		}
+	}
+	return replaced;
+}
+
+/// A text without markup, split into its paths by the paths the window noted (NLMTLDOC::pathInText, shownPathForm) and by the
+/// guess together, each whole path then given once as the rule gives it. A noted path is found by its spelling where a path may
+/// start and where a name ends, and reaches through the rest of a path that follows it (a path below a noted folder is one
+/// path). The guess finds the rest: where a path starts (a drive, a share, a device path, a root, a file: URL) and where it ends
+/// (its closing quote, the end of its last part).
+QString plainPaths(const SRule &rule, const QString &text)
 {
 	if (!text.contains(':') && !text.contains('/') && !text.contains('\\'))
 		return text;
@@ -770,8 +807,13 @@ QString guessedPaths(const SRule &rule, const QString &text)
 	int pos = 0;
 	while (pos < text.size())
 	{
+		if (pos > 0 && continuesWord(text[pos - 1]))
+		{
+			r += text[pos++];
+			continue;
+		}
 		// a file: URL ("file:///C:/Users/Jan%20Boon/a.max"): the path it names, percent encoding and all
-		if ((pos == 0 || !continuesWord(text[pos - 1])) && text.mid(pos, 5).compare("file:", Qt::CaseInsensitive) == 0)
+		if (text.mid(pos, 5).compare("file:", Qt::CaseInsensitive) == 0)
 		{
 			// it ends at a space or markup, or at the quote it opened with (an apostrophe inside it is part of a name)
 			const QChar quote = pos > 0 && (text[pos - 1] == '\'' || text[pos - 1] == '`') ? text[pos - 1] : QChar('"');
@@ -788,62 +830,42 @@ QString guessedPaths(const SRule &rule, const QString &text)
 				continue;
 			}
 		}
-		if (rootAt(text, pos) == 0)
+		const bool rooted = rootAt(text, pos) > 0;
+		NLMTLDOC::SNotedMatch match;
+		const bool noted = rule.Noted && rule.Noted->match(text, pos, match);
+		if (!noted && !rooted)
 		{
 			r += text[pos++];
 			continue;
 		}
-		int end = pathEnd(text, pos);
-		// a path in the graphics folder or a named place reaches at least to the end of the place
-		const int graphicsLength = placeAt(text, pos, rule.Inside);
-		if (graphicsLength > 0)
-			end = std::max(end, pos + graphicsLength);
-		for (const SNamedPlace &p : rule.Named)
+		// where the path ends: the noted path's end, and as far as the guess reads a path on from there (a sibling folder with a
+		// longer name, a file below a noted folder); a form reaches on only through a separator (it is all a label shows)
+		int end = noted ? pos + match.Length : pos;
+		const bool below = noted && end < text.size() && isSeparator(text[end]);
+		if (rooted && (!noted || !match.Form || below))
+			end = std::max(end, pathEnd(text, pos));
+		else if (below)
+			end = std::max(end, pathEnd(text, pos));
+		if (rooted && !noted)
 		{
-			const int length = placeAt(text, pos, p.Path);
-			if (length > 0)
+			// a path in the graphics folder or a named place reaches at least to the end of the place
+			const int graphicsLength = placeAt(text, pos, rule.Inside);
+			if (graphicsLength > 0)
+				end = std::max(end, pos + graphicsLength);
+			for (const SNamedPlace &p : rule.Named)
 			{
-				end = std::max(end, pos + length);
-				break;
+				const int length = placeAt(text, pos, p.Path);
+				if (length > 0)
+				{
+					end = std::max(end, pos + length);
+					break;
+				}
 			}
 		}
-		r += replacePath(rule, text.mid(pos, end - pos));
+		const QString span = text.mid(pos, end - pos);
+		r += noted && match.Form ? replaceForm(rule, span, match) : replacePath(rule, span);
 		pos = end;
 	}
-	return r;
-}
-
-/// A text without markup: the paths the editor noted (pathInText) replaced where they are, exactly; the rest by the guess
-QString plainPaths(const SRule &rule, const QString &text)
-{
-	if (!text.contains(':') && !text.contains('/') && !text.contains('\\'))
-		return text;
-	QString r;
-	int free = 0;
-	int pos = 0;
-	while (pos < text.size())
-	{
-		// the longest noted path that starts here
-		const QString *found = nullptr;
-		for (const QString &noted : rule.Noted)
-		{
-			if (text.size() - pos >= noted.size() && text.mid(pos, noted.size()).compare(noted, Qt::CaseSensitive) == 0)
-			{
-				found = &noted;
-				break;
-			}
-		}
-		if (!found)
-		{
-			++pos;
-			continue;
-		}
-		r += guessedPaths(rule, text.mid(free, pos - free));
-		r += replacePath(rule, *found);
-		pos += found->size();
-		free = pos;
-	}
-	r += guessedPaths(rule, text.mid(free));
 	return r;
 }
 
@@ -900,7 +922,7 @@ QString richPaths(const SRule &rule, const QString &text)
 
 } // namespace
 
-QString withoutOutsidePaths(const QString &text, const QString &graphics, const std::vector<SNamedPlace> &places, const std::vector<QString> &noted)
+QString withoutOutsidePaths(const QString &text, const QString &graphics, const std::vector<SNamedPlace> &places, const NLMTLDOC::CNotedPaths *noted)
 {
 	if (!text.contains(':') && !text.contains('/') && !text.contains('\\'))
 		return text;
@@ -910,16 +932,10 @@ QString withoutOutsidePaths(const QString &text, const QString &graphics, const 
 	for (const SNamedPlace &p : places)
 	{
 		if (!p.Path.isEmpty())
-			rule.Named.push_back(SNamedPlace { QDir::cleanPath(QDir::fromNativeSeparators(p.Path)), p.Name });
+			rule.Named.push_back(SNamedPlace { QDir::cleanPath(QDir::fromNativeSeparators(p.Path)), p.Name, p.Project });
 	}
 	std::stable_sort(rule.Named.begin(), rule.Named.end(), [](const SNamedPlace &a, const SNamedPlace &b) { return a.Path.size() > b.Path.size(); });
-	// the noted paths the text holds, the longest first
-	for (const QString &n : noted)
-	{
-		if (text.contains(n))
-			rule.Noted.push_back(n);
-	}
-	std::stable_sort(rule.Noted.begin(), rule.Noted.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
+	rule.Noted = noted;
 	return Qt::mightBeRichText(text) ? richPaths(rule, text) : plainPaths(rule, text);
 }
 
@@ -939,8 +955,8 @@ std::vector<SNamedPlace> namedPlaces(CEditorCtrl &ctrl)
 	add(NLMTLDOC::userFolder(), "<the per-user folder of the editor>");
 	add(QDir::tempPath(), "<the temporary folder>");
 	add(QDir::homePath(), "<the home folder>");
-	if (window && window->project().isValid())
-		add(window->project().root(), "<the project>");
+	if (window && window->project().isValid() && !window->project().root().isEmpty())
+		places.push_back(SNamedPlace { window->project().root(), QString::fromLatin1("<the project>"), true });
 	return places;
 }
 
@@ -951,7 +967,7 @@ QString windowText(CEditorCtrl &ctrl, const QString &text)
 		return text;
 	CMainWindow *window = ctrl.window();
 	const QString graphics = window && window->project().isValid() ? window->project().graphics() : QString();
-	return withoutOutsidePaths(text, graphics, namedPlaces(ctrl), NLMTLDOC::notedPaths());
+	return withoutOutsidePaths(text, graphics, namedPlaces(ctrl), &NLMTLDOC::notedPaths());
 }
 
 CJsonValue windowJson(CEditorCtrl &ctrl, const QString &text)

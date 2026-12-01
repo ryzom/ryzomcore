@@ -47,6 +47,7 @@ class IMaterialEditTarget;
 
 namespace NLMTLDOC {
 class CDocument;
+class CNotedPaths;
 struct SProblem;
 }
 
@@ -192,16 +193,20 @@ struct SNamedPlace
 {
 	QString Path;
 	QString Name;
+	/// The project: a form of a path in it that is relative to it (CProject::displayPath) is given as it is.
+	bool Project = false;
 };
 /// text without the places on disk outside the graphics folder: every absolute path in it that lies in graphics stays as it is;
 /// one in a named place becomes the name of the place and the rest of the path below it (the longest place first); any other
 /// becomes "<a path outside the graphics folder>". Separators either way, the letter case as the system compares paths. The
-/// paths noted (the editor wrote them through NLMTLDOC::pathInText) are found by their exact spelling; the rest of the text is
-/// read by a guess where a path starts (a drive, a share, a device path, a root, a file: URL) and ends (its closing quote, or
-/// the end of its last part). A rich text keeps its markup: its tags are no paths, the values of their attributes and the text
-/// between them are read as above.
+/// text is first split into its whole paths, by the paths and forms noted (the window wrote them through NLMTLDOC::pathInText
+/// and shownPathForm: found by their spelling where a path may start and a name ends, reaching on through the rest of a path
+/// below them) and by a guess where a path starts (a drive, a share, a device path, a root, a file: URL) and ends (its closing
+/// quote, or the end of its last part) together; each whole path is then judged once (a noted form by the path it stands
+/// for). A rich text keeps its markup: its tags are no paths, the values of their attributes and the text between them are read
+/// as above.
 QString withoutOutsidePaths(const QString &text, const QString &graphics, const std::vector<SNamedPlace> &places,
-    const std::vector<QString> &noted = std::vector<QString>());
+    const NLMTLDOC::CNotedPaths *noted = nullptr);
 /// The places the endpoint names: the folder of the window's last export, the folder of the editor (its tools), the
 /// per-user folder (settings, log, caches), the temporary folder, the home folder, the project in use.
 std::vector<SNamedPlace> namedPlaces(CEditorCtrl &ctrl);

@@ -866,18 +866,25 @@ consequence of that:
   stays as it is; one in a place the endpoint names becomes that name with the rest of the path below it (`<the export
   folder>`, `<the folder of the editor>`, `<the per-user folder of the editor>`, `<the temporary folder>`, `<the home
   folder>`, `<the project>` for the rest of the project root, the longest first); any other becomes `<a path outside the
-  graphics folder>`. The rule needs no guess for the paths the editor writes: every message, tooltip and label that
-  holds a path writes it through `NLMTLDOC::pathInText` (`doc/path_text.h`), which notes it, and the forms the window
-  draws of it (elided to a width) through `shownPathForm`; the rule replaces those by their exact spelling, whatever the
-  names in them hold (apostrophes, commas, semicolons, spaces). The rest of a text, what tools and libraries say, is
-  read by a guess where a path starts (a drive, a share, a device path `\\?\`, a root, a `file:` URL with its percent
-  encoding) and where it ends; the markup of a rich text is never taken for a path, and its links name what they open by
-  an index (`recent:<n>` on the start page), never by a path. Of an export, the folder relative to the graphics folder
-  (null outside it, in `doc.export_state`, `app.state` and the event `export_started`), the tools by name with
-  `installed` (no path), their arguments and commands without the places outside the graphics folder, and the leftover
-  staging folders by name. `app.info` leaves out the executable and the log, and `app.settings` the store and every
-  recent file and folder outside the graphics folder of the project in use (the others relative to it). The root and the
-  graphics folder of the project in use are given as they are (`project.info`, `app.state`).
+  graphics folder>`. The rule splits a text into its whole paths before it judges any, by two means together: the paths
+  the editor writes, which every message, tooltip and label that holds a path writes through `NLMTLDOC::pathInText`
+  (`doc/path_text.h`; noted when absolute and longer than its root, never a drive or a share alone), and the forms the
+  window shows of them (elided to a width, relative to the project or to the current folder) through `shownPathForm`,
+  noted with the path each stands for (never a bare name); and a guess, for what tools and libraries say, where a path
+  starts (a drive, a share, a device path `\\?\`, a root, a `file:` URL with its percent encoding) and where it ends. A
+  noted path is found by its spelling where a path may start and a name ends, whatever its names hold (apostrophes,
+  commas, semicolons, spaces) and never inside a longer name (`D:\proj` is not in `D:\project2`), and it reaches on
+  through the rest of a path below it. Each whole path is then judged once, a form by the path it stands for: a relative
+  form of a file in the project as it is, a form of a path elsewhere as that path. The noted paths are kept in a table
+  built as they are noted (a text costs a few lookups where a path may start), the 4096 noted least recently going first
+  and the forms apart (256), all forgotten when the project changes. The markup of a rich text is never taken for a
+  path, and its links name what they open by an index (`recent:<n>` on the start page), never by a path. Of an export,
+  the folder relative to the graphics folder (null outside it, in `doc.export_state`, `app.state` and the event
+  `export_started`), the tools by name with `installed` (no path), their arguments and commands without the places
+  outside the graphics folder, and the leftover staging folders by name. `app.info` leaves out the executable and the
+  log, and `app.settings` the store and every recent file and folder outside the graphics folder of the project in use
+  (the others relative to it). The root and the graphics folder of the project in use are given as they are
+  (`project.info`, `app.state`).
 - `doc.open` opens no network or device path, so that a steered session cannot make the editor reach another machine,
   and outside the graphics folder of the project in use it gives one answer for a file that is not there, one that is no
   model and one in no project, so that nothing of the disk beyond the project is told. Without a project stated on the

@@ -30,6 +30,7 @@
 #include <QColor>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
@@ -39,6 +40,7 @@
 #include <QStatusBar>
 #include <QThread>
 
+#include "doc/path_text.h"
 #include "ctrl/ctrl_method.h"
 #include "ctrl_test_support.h"
 #include "doc/document.h"
@@ -1046,7 +1048,10 @@ TEST(MtledCtrlText, ThePathsOfAMessageAreTakenOutWhateverTheyHoldAndMarkupStays)
 	const QString graphics = "C:/work/My Project/graphics";
 	const std::vector<NLMTLCTRL::SNamedPlace> places = { { "C:/work/My Project", "<the project>" } };
 	const auto clean = [&](const QString &text, const std::vector<QString> &noted = std::vector<QString>()) {
-		return NLMTLCTRL::withoutOutsidePaths(text, graphics, places, noted).toStdString();
+		NLMTLDOC::CNotedPaths registry;
+		for (const QString &n : noted)
+			registry.notePath(n);
+		return NLMTLCTRL::withoutOutsidePaths(text, graphics, places, &registry).toStdString();
 	};
 	const std::string outside = "<a path outside the graphics folder>";
 	// an apostrophe, a comma and a semicolon inside the names of an unquoted path
@@ -1071,15 +1076,180 @@ TEST(MtledCtrlText, ThePathsOfAMessageAreTakenOutWhateverTheyHoldAndMarkupStays)
 	// rich text: the tags stay, the text between them and the values of their attributes are read
 	EXPECT_EQ("<a href=\"recent:0\">secret door.max</a>&nbsp;&nbsp;<span style=\"color:#808080\">" + outside + "</span>",
 	    clean("<a href=\"recent:0\">secret door.max</a>&nbsp;&nbsp;<span style=\"color:#808080\">C:\\temp\\outside place\\Jan's projects\\maps</span>"));
-	// the guess cannot tell a last folder name without a separator from the sentence: the window notes the forms it shows
-	const std::vector<QString> elided = { QString::fromUtf8("C:\\temp\\\xE2\x80\xA6\\Jan's projects") };
-	EXPECT_EQ("<span>" + outside + "</span>", clean(QString::fromUtf8("<span>C:\\temp\\\xE2\x80\xA6\\Jan's projects</span>"), elided));
+	// the guess cannot tell a last folder name without a separator from the sentence: the window notes the forms it shows, with
+	// the path each stands for
+	NLMTLDOC::CNotedPaths forms;
+	forms.noteForm(QString::fromUtf8("C:\\temp\\\xE2\x80\xA6\\Jan's projects"), "C:\\temp\\outside place\\Jan's projects");
+	EXPECT_EQ("<span>" + outside + "</span>",
+	    NLMTLCTRL::withoutOutsidePaths(QString::fromUtf8("<span>C:\\temp\\\xE2\x80\xA6\\Jan's projects</span>"), graphics, places, &forms).toStdString());
 	EXPECT_EQ("<b>bold</b> and <i>a/b</i>", clean("<b>bold</b> and <i>a/b</i>"));
 	// a noted path is replaced by its exact spelling, whatever it holds, and its place still named
 	const std::vector<QString> noted = { "C:\\odd; name, here\\it's\\x 'y'.max", "C:\\work\\My Project\\notes\\a, b.txt" };
 	EXPECT_EQ("saved " + outside + "; done", clean("saved C:\\odd; name, here\\it's\\x 'y'.max; done", noted));
 	EXPECT_EQ("<the project>\\notes\\a, b.txt", clean("C:\\work\\My Project\\notes\\a, b.txt", noted));
 	EXPECT_EQ("[" + outside + "]", clean("[C:\\odd; name, here\\it's\\x 'y'.max]", noted));
+}
+
+/// What the window notes and how the rule finds it (R2 delta, N2): only absolute paths longer than their root and forms with the
+/// path they stand for (never a bare name); found where a path may start and a name ends, never inside a longer name; reaching
+/// on through the rest of a path below them; the text split into its whole paths by the noted ones and the guess together and
+/// each whole path judged once
+TEST(MtledCtrlText, NotedPathsAreFoundAtTheirBoundsAndEachWholePathIsJudgedOnce)
+{
+	const QString graphics = "C:/work/My Project/graphics";
+	const std::vector<NLMTLCTRL::SNamedPlace> places = { { "C:/work/My Project", "<the project>", true }, { "D:/exports/village", "<the export folder>" } };
+	const std::string outside = "<a path outside the graphics folder>";
+	NLMTLDOC::CNotedPaths noted;
+	const auto clean = [&](const QString &text) { return NLMTLCTRL::withoutOutsidePaths(text, graphics, places, &noted).toStdString(); };
+	// not noted: a root, a share alone, a relative path, a bare name (the start page's form of a file at the graphics root)
+	noted.notePath("D:\\");
+	noted.notePath("\\\\server\\share\\");
+	noted.notePath("relative\\folder");
+	noted.noteForm("door.gltf", "C:\\work\\My Project\\graphics\\door.gltf");
+	noted.noteForm("D:\\", "D:\\");
+	EXPECT_EQ(0, noted.pathCount());
+	EXPECT_EQ(0, noted.formCount());
+	// a recent file at the root of a drive notes the file, not the drive: a line naming another folder of the drive gives
+	// nothing of it (the review: "<a path outside the graphics folder>other project\textures\a.png")
+	noted.notePath("D:\\test.max");
+	noted.notePath(QDir::toNativeSeparators(QFileInfo("D:/test.max").absolutePath()));
+	EXPECT_EQ(1, noted.pathCount());
+	EXPECT_EQ("ERROR: cannot open " + outside, clean("ERROR: cannot open D:\\other project\\textures\\a.png"));
+	EXPECT_EQ("ERROR: cannot open " + outside, clean("ERROR: cannot open D:\\test.max"));
+	// the title of a file at the root of the graphics folder (reproduced by the review): its name as it is, the project named
+	noted.notePath("C:\\work\\My Project");
+	EXPECT_EQ("door.gltf[*] - NeL Material Editor - <the project>", clean("door.gltf[*] - NeL Material Editor - C:\\work\\My Project"));
+	// a path below a noted folder is one path, judged whole: in the graphics folder as it is (the folder tooltips of Select
+	// Texture, a tool's line), elsewhere in the project named with the rest below it
+	EXPECT_EQ("C:\\work\\My Project\\graphics\\textures\\trees", clean("C:\\work\\My Project\\graphics\\textures\\trees"));
+	EXPECT_EQ("'C:\\work\\My Project\\graphics\\textures\\trees' holds 3 textures", clean("'C:\\work\\My Project\\graphics\\textures\\trees' holds 3 textures"));
+	EXPECT_EQ("<the project>\\workspace\\common\\process.py", clean("C:\\work\\My Project\\workspace\\common\\process.py"));
+#ifdef Q_OS_WIN
+	EXPECT_EQ("c:/work/my project/GRAPHICS/b.max", clean("c:/work/my project/GRAPHICS/b.max"));
+#endif
+	// a noted folder is not the start of a folder of a longer name: that one is judged whole
+	noted.notePath("D:\\proj");
+	noted.notePath("D:\\exports\\village");
+	EXPECT_EQ(outside, clean("D:\\project2\\x.png"));
+	EXPECT_EQ(outside + " is open", clean("D:\\proj old\\x.png is open"));
+	EXPECT_EQ(outside, clean("D:\\proj(2)\\x.png"));
+	EXPECT_EQ(outside, clean("D:\\exports\\village2\\x.shape"));
+	EXPECT_EQ("<the export folder>\\shape\\x.shape", clean("D:\\exports\\village\\shape\\x.shape"));
+	EXPECT_EQ(outside, clean("C:\\work\\My Project2\\graphics\\x.max"));
+	// relative forms: one of a file in the project stays as it is; one of a file elsewhere (from the current folder) names its
+	// folders, and is taken out
+	noted.noteForm("textures\\door.png", "C:\\work\\My Project\\graphics\\textures\\door.png");
+	noted.noteForm("workspace\\common\\process.py", "C:\\work\\My Project\\workspace\\common\\process.py");
+	noted.noteForm("secret client\\maps\\door.max", "E:\\clients\\secret client\\maps\\door.max");
+	EXPECT_EQ(3, noted.formCount());
+	EXPECT_EQ("Opened textures\\door.png.", clean("Opened textures\\door.png."));
+	EXPECT_EQ("read workspace\\common\\process.py", clean("read workspace\\common\\process.py"));
+	EXPECT_EQ("Opened " + outside + ".", clean("Opened secret client\\maps\\door.max."));
+	EXPECT_EQ("Opened " + outside, clean("Opened secret client\\maps\\door.max\\..\\x"));
+	// inside a longer name a form is not found ("mysecret client" is no form the window showed)
+	EXPECT_EQ("mysecret client\\maps\\door.max", clean("mysecret client\\maps\\door.max"));
+	// an elided form: as it is for a path of the graphics folder, taken out for a path outside
+	noted.noteForm(QString::fromUtf8("C:\\work\\\xE2\x80\xA6\\textures"), "C:\\work\\My Project\\graphics\\textures");
+	noted.noteForm(QString::fromUtf8("E:\\clients\\\xE2\x80\xA6\\maps"), "E:\\clients\\secret client\\maps");
+	EXPECT_EQ(QString::fromUtf8("<span>C:\\work\\\xE2\x80\xA6\\textures</span>").toStdString(), clean(QString::fromUtf8("<span>C:\\work\\\xE2\x80\xA6\\textures</span>")));
+	EXPECT_EQ("<span>" + outside + "</span>", clean(QString::fromUtf8("<span>E:\\clients\\\xE2\x80\xA6\\maps</span>")));
+	// the same path noted and written twice, and a path the window did not note beside them: each whole path once
+	noted.notePath("C:\\odd, name\\it's\\x.max");
+	EXPECT_EQ(outside + " and " + outside + ", then C:\\work\\My Project\\graphics\\a.max",
+	    clean("C:\\odd, name\\it's\\x.max and C:\\odd, name\\it's\\x.max, then C:\\work\\My Project\\graphics\\a.max"));
+	// a form noted again stands for the path of its last noting; forgotten, nothing is found
+	noted.noteForm("textures\\door.png", "E:\\clients\\textures\\door.png");
+	EXPECT_EQ("Opened " + outside + ".", clean("Opened textures\\door.png."));
+	noted.forget();
+	EXPECT_EQ(0, noted.pathCount() + noted.formCount());
+	EXPECT_EQ("Opened textures\\door.png.", clean("Opened textures\\door.png."));
+}
+
+/// The noted paths and forms are bounded each on their own, the least recently noted going first; any thread
+TEST(MtledCtrlText, TheNotedPathsKeepTheMostRecentlyNotedAndTakeAnyThread)
+{
+	NLMTLDOC::CNotedPaths noted(3, 2);
+	NLMTLDOC::SNotedMatch match;
+	noted.notePath("C:\\a\\one");
+	noted.notePath("C:\\a\\two");
+	noted.notePath("C:\\a\\three");
+	noted.notePath("C:\\a\\one");
+	noted.notePath("C:\\a\\four");
+	EXPECT_EQ(3, noted.pathCount());
+	EXPECT_TRUE(noted.match("C:\\a\\one", 0, match));
+	EXPECT_FALSE(noted.match("C:\\a\\two", 0, match));
+	EXPECT_TRUE(noted.match("C:\\a\\four is", 0, match));
+	EXPECT_EQ(9, match.Length);
+	EXPECT_FALSE(match.Form);
+	noted.noteForm("x\\y", "C:\\a\\x\\y");
+	noted.noteForm("x\\z", "C:\\a\\x\\z");
+	noted.noteForm("x\\w", "C:\\a\\x\\w");
+	EXPECT_EQ(2, noted.formCount());
+	EXPECT_EQ(3, noted.pathCount());
+	EXPECT_FALSE(noted.match("x\\y", 0, match));
+	ASSERT_TRUE(noted.match("x\\w", 0, match));
+	EXPECT_TRUE(match.Form);
+	EXPECT_TRUE(match.Relative);
+	EXPECT_EQ("C:\\a\\x\\w", match.Path.toStdString());
+	// a path noted at every redraw keeps its place and the bound
+	for (int i = 0; i < 5000; ++i)
+		noted.notePath("C:\\a\\one");
+	EXPECT_EQ(3, noted.pathCount());
+	EXPECT_TRUE(noted.match("C:\\a\\four", 0, match));
+	// threads noting while another finds
+	NLMTLDOC::CNotedPaths shared;
+	std::vector<std::thread> threads;
+	for (int t = 0; t < 4; ++t)
+	{
+		threads.push_back(std::thread([&shared, t]() {
+			for (int i = 0; i < 5000; ++i)
+				shared.notePath(QString("C:\\thread_%1\\file_%2.max").arg(t).arg(i));
+		}));
+	}
+	int found = 0;
+	for (int i = 0; i < 5000; ++i)
+		found += shared.match(QString("C:\\thread_0\\file_%1.max").arg(i), 0, match) ? 1 : 0;
+	for (std::thread &thread : threads)
+		thread.join();
+	EXPECT_EQ(NLMTLDOC::MaxNotedPaths, shared.pathCount());
+	EXPECT_GE(found, 0);
+}
+
+/// The cost of the rule with a full registry, on a typical text and on a large one (R2 delta, N2: every call copied and sorted
+/// every noted path and compared each at every place of the text; measured before at 0.5 ms and 12 s on this machine)
+TEST(MtledCtrlText, TheRuleStaysCheapWithAFullRegistry)
+{
+	const QString graphics = "C:/bench/project/graphics";
+	const std::vector<NLMTLCTRL::SNamedPlace> places = { { "C:/bench/project", "<the project>", true }, { "C:/Users/Jan/AppData/Local/Temp", "<the temporary folder>" } };
+	NLMTLDOC::CNotedPaths noted;
+	for (int i = 0; i < NLMTLDOC::MaxNotedPaths; ++i)
+		noted.notePath(QString("C:/bench/project/graphics/textures/folder_%1/texture_%2.dds").arg(i / 64).arg(i));
+	for (int i = 0; i < NLMTLDOC::MaxNotedForms; ++i)
+		noted.noteForm(QString::fromUtf8("C:\\bench\\project\\\xE2\x80\xA6\\folder_%1").arg(i), QString("C:/bench/project/graphics/textures/folder_%1").arg(i));
+	ASSERT_EQ(NLMTLDOC::MaxNotedPaths, noted.pathCount());
+	ASSERT_EQ(NLMTLDOC::MaxNotedForms, noted.formCount());
+	const QString typical = "'C:\\bench\\project\\graphics\\textures\\folder_3\\texture_200.dds' is not found in the texture folders of nel.cfg";
+	QString large;
+	for (int i = 0; i < 2000; ++i)
+		large += QString("  shape: C:\\bench\\project\\graphics\\textures\\folder_%1\\texture_%2.dds written, read from D:\\other place\\maps\\m_%2.max\n").arg(i / 64).arg(i);
+	QElapsedTimer timer;
+	timer.start();
+	const int n = 200;
+	QString typicalOut;
+	for (int i = 0; i < n; ++i)
+		typicalOut = NLMTLCTRL::withoutOutsidePaths(typical, graphics, places, &noted);
+	const double typicalMs = timer.nsecsElapsed() / 1e6 / n;
+	timer.restart();
+	const QString largeOut = NLMTLCTRL::withoutOutsidePaths(large, graphics, places, &noted);
+	const double largeMs = timer.nsecsElapsed() / 1e6;
+	printf("the rule: typical %d characters %.4f ms a call; large %d characters %.1f ms\n", (int)typical.size(), typicalMs, (int)large.size(), largeMs);
+	EXPECT_EQ(typical.toStdString(), typicalOut.toStdString());
+	EXPECT_EQ(-1, largeOut.indexOf("other place"));
+	EXPECT_EQ(2000, largeOut.count("<a path outside the graphics folder>"));
+	EXPECT_EQ(2000, largeOut.count("C:\\bench\\project\\graphics\\textures\\folder_"));
+	// bounds far above what a machine of the build takes, far below what the earlier registry took
+	EXPECT_LT(typicalMs, 5.0);
+	EXPECT_LT(largeMs, 2000.0);
 }
 
 /// Every text of the window an endpoint with untrusted content gives comes without the places of disk outside the graphics
@@ -1998,4 +2168,40 @@ TEST(MtledCtrl, TheStartPageGivesNoPathOfARecentFileOutsideTheProject)
 	emit window->startRecentRows().first()->linkActivated("recent:0");
 	QCoreApplication::processEvents();
 	EXPECT_NE(-1, window->errorText().indexOf("secret client.max")) << window->errorText().toStdString();
+}
+
+/// The review's cases of N2 through an endpoint with untrusted content: the title of a file at the root of the graphics folder
+/// (the start page showed its bare name), a path of the project the window did not note (a folder of the graphics folder, as
+/// the folder tooltips of Select Texture write it), and a recent file at the root of a drive beside a line naming another
+/// folder of that drive (a drive this machine does not have: what the window notes of a recent file is the point, not the disk)
+TEST(MtledCtrl, TheNotedPathsOfTheWindowHideNothingOfTheProjectAndLeaveNoPieceOfAPathOutside)
+{
+	CCtrlFixture f(false);
+	f.Editor.Project.writeGltfModel("door.gltf");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	CMainWindow *window = f.Editor.window();
+	window->addRecentFile("Q:/test.max");
+	window->updateRecentMenu();
+	QLabel *probe = new QLabel(window);
+	probe->setObjectName("notedPathsProbe");
+	const QString trees = QDir::toNativeSeparators(f.Editor.Project.graphics() + "/textures/trees");
+	probe->setText(trees);
+	probe->setToolTip("ERROR: cannot open Q:\\other project\\textures\\a.png");
+	probe->show();
+	QCoreApplication::processEvents();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"door.gltf\"}"), 70000);
+		const std::string title = ok(client, "app.state").get("title").getString();
+		EXPECT_EQ(0u, title.find("door.gltf")) << title;
+		EXPECT_EQ(std::string::npos, title.find("<a path outside")) << title;
+		EXPECT_NE(std::string::npos, title.find("<the project>")) << title;
+		const CJsonValue tree = ok(client, "ui.tree", json("{\"root\": \"notedPathsProbe\", \"depth\": 1}"));
+		const std::string text = tree.toString();
+		EXPECT_NE(std::string::npos, text.find(CJsonValue(trees.toStdString()).toString())) << text;
+		EXPECT_NE(std::string::npos, text.find("ERROR: cannot open <a path outside the graphics folder>\"")) << text;
+		EXPECT_EQ(std::string::npos, text.find("other project")) << text;
+		const CJsonValue menu = ok(client, "ui.tree", json("{\"root\": \"startPage\", \"depth\": 6}"));
+		EXPECT_EQ(std::string::npos, menu.toString().find("Q:")) << menu.toString().substr(0, 2000);
+	});
 }

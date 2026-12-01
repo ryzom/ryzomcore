@@ -1,7 +1,7 @@
 /**
  * \file path_text.h
  * \brief A path as a message of the editor writes it, noted as a path: the rule of the control endpoint for a session whose
- * content is untrusted finds it in a text by its exact spelling, without guessing where it ends.
+ * content is untrusted finds it in a text by its spelling, without guessing where it ends.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -28,28 +28,104 @@
 #ifndef NL_MATERIAL_EDITOR_DOC_PATH_TEXT_H
 #define NL_MATERIAL_EDITOR_DOC_PATH_TEXT_H
 
+#include <QHash>
+#include <QMutex>
 #include <QString>
 
-#include <vector>
+#include <deque>
 
 namespace NLMTLDOC {
 
+const int MaxNotedPaths = 4096;
+const int MaxNotedForms = 256;
+
+/// A noted path or form found at a place of a text (CNotedPaths::match).
+struct SNotedMatch
+{
+	/// Its length in the text.
+	int Length = 0;
+	/// The absolute path it stands for, native separators: the path itself, or the path a form shows.
+	QString Path;
+	/// A form the window shows of the path (elided in its middle, or relative to the project or the current folder).
+	bool Form = false;
+	/// A form without a root: relative to the project (CProject::displayPath) or to the current folder.
+	bool Relative = false;
+};
+
 /**
- * The path as a text of the editor shows it (native separators), and the same text noted as a path when it is absolute: every
- * message, tooltip and label that holds a path writes it through here. The text is the path and nothing else (no mark in it,
- * so a path copied from the window stays a path). Any thread.
+ * The paths the texts of the editor hold, noted as they are written, found again by their spelling (separators either way,
+ * the letter case as the system compares paths). Only an absolute path longer than its root is noted (a drive or a share
+ * alone names no place); a form of a path (elided, relative) is noted with the path it stands for, and only when it holds a
+ * separator (a bare name names no folder). The paths noted least recently go first past MaxNotedPaths, the forms past
+ * MaxNotedForms, each kept on its own so that the forms a label makes at every width never push the paths out. The lookup
+ * structure is kept as paths are noted: a match costs a few hash lookups where a path may start. Any thread.
+ */
+class CNotedPaths
+{
+public:
+	explicit CNotedPaths(int maxPaths = MaxNotedPaths, int maxForms = MaxNotedForms);
+
+	/// Notes an absolute path (as a text shows it); a relative path or a root is not noted.
+	void notePath(const QString &path);
+	/// Notes a form of an absolute path; a form that is the path itself is noted as the path.
+	void noteForm(const QString &form, const QString &path);
+	/// Forgets every path and form (another project: the forms of its files mean other paths).
+	void forget();
+
+	/// The longest noted path or form at pos of text that ends where a name ends there (at the end of the text, a space, a
+	/// separator, punctuation, a quote, markup: never inside a longer name, "D:\proj" is not in "D:\project2"); false when none.
+	bool match(const QString &text, int pos, SNotedMatch &match) const;
+
+	/// How many paths and forms are noted.
+	int pathCount() const;
+	int formCount() const;
+
+private:
+	struct SEntry
+	{
+		QString Path;
+		bool Form = false;
+		bool Relative = false;
+		quint64 Stamp = 0;
+	};
+
+	void add(const QString &text, const QString &path, bool form);
+	void remove(const QString &key);
+
+	mutable QMutex m_Mutex;
+	const int m_MaxPaths;
+	const int m_MaxForms;
+	/// By key (the text as the lookup compares it)
+	QHash<QString, SEntry> m_Entries;
+	/// The first two characters of the keys, with how many keys start with them: most places of a text are no start of one
+	QHash<quint32, int> m_Starts;
+	/// The longest key so far
+	int m_MaxLength = 0;
+	/// The keys as they were noted, the oldest first, each with the stamp of that noting (an older stamp is a key noted again
+	/// since, skipped)
+	std::deque<std::pair<QString, quint64>> m_PathOrder;
+	std::deque<std::pair<QString, quint64>> m_FormOrder;
+	int m_PathCount = 0;
+	int m_FormCount = 0;
+	quint64 m_Stamp = 0;
+};
+
+/// The paths and forms the window's texts hold, for the process.
+CNotedPaths &notedPaths();
+
+/**
+ * The path as a text of the editor shows it (native separators), noted (notedPaths) when it is absolute and longer than its
+ * root: every message, tooltip and label that holds a path writes it through here. The text is the path and nothing else (no
+ * mark in it, so a path copied from the window stays a path). Any thread.
  */
 QString pathInText(const QString &path);
 
-/// A form of a path the window draws (a path elided in its middle to a width), noted as pathInText notes a path, in a ring of
-/// its own: the forms a label makes at every width never push the paths themselves out. Returns the form.
-QString shownPathForm(const QString &form);
+/// A form the window shows of a path (elided in its middle to a width, or relative to the project or the current folder), noted
+/// with the path it stands for (notedPaths). Returns the form.
+QString shownPathForm(const QString &form, const QString &path);
 
-/// The absolute paths written through pathInText (the most recent MaxNotedPaths) and the forms of shownPathForm (the most
-/// recent MaxNotedForms), as they were written, the longest first.
-std::vector<QString> notedPaths();
-const int MaxNotedPaths = 4096;
-const int MaxNotedForms = 256;
+/// Forgets the noted paths and forms (the project changed).
+void forgetNotedPaths();
 
 } // namespace NLMTLDOC
 
