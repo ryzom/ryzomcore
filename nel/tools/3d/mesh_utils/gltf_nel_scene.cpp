@@ -59,6 +59,7 @@
 #include "../nel_gltf/shape_export_bytes.h"
 #include "../nel_gltf/mesh_shape_build.h"
 #include "../nel_gltf/hex_blob.h"
+#include "../nel_gltf/gltf_node_props.h"
 
 #include "mesh_utils.h"
 #include "scene_context.h"
@@ -665,6 +666,115 @@ IMeshGeom *buildGeomForSlot(const SGltfDoc &doc, const CJsonValue &slotExtras,
 	return buildMeshGeom(mb, numMaxMaterial, wantMrm, parameters);
 }
 
+// A value the build reads of a node: the property the node stores, or the table's default, in a file that carries
+// the properties of its nodes (fromProps); else the value the converter wrote for the build, in a file written
+// before it did.
+bool nodeBool(const CJsonValue &extras, bool fromProps, NLSCENEPROPS::TNodeProp prop, const char *key, bool def)
+{
+	return fromProps ? NLSCENEPROPS::nodePropBool(NLGLTF::CGltfNodeProps(&extras), prop) : extras.getBool(key, def);
+}
+
+float nodeFloat(const CJsonValue &extras, bool fromProps, NLSCENEPROPS::TNodeProp prop, const char *key, double def)
+{
+	return fromProps ? NLSCENEPROPS::nodePropFloat(NLGLTF::CGltfNodeProps(&extras), prop) : (float)extras.getDouble(key, def);
+}
+
+// The properties of a node whose value in effect is not the one the file was converted with
+void changedNodeProps(const CJsonValue *extras, std::vector<NLSCENEPROPS::TNodeProp> &out)
+{
+	out.clear();
+	const NLGLTF::CGltfNodeProps now(extras);
+	const NLGLTF::CGltfNodeProps converted(extras, NLGLTF::NodePropsConvertedMember);
+	for (uint p = 0; p < (uint)NLSCENEPROPS::NodePropCount; ++p)
+		if (!(NLSCENEPROPS::nodePropValue(now, (NLSCENEPROPS::TNodeProp)p) == NLSCENEPROPS::nodePropValue(converted, (NLSCENEPROPS::TNodeProp)p)))
+			out.push_back((NLSCENEPROPS::TNodeProp)p);
+}
+
+// "the NeL property '<key>' of the node '<name>' was <value> when the file was converted and is <value> now"
+std::string changedPropText(const CJsonValue &node, NLSCENEPROPS::TNodeProp prop)
+{
+	const CJsonValue *extras = node.get("extras");
+	return "the NeL property '" + std::string(NLSCENEPROPS::nodePropDesc(prop).Key) + "' of the node '" + printableName(node.getString("name", "")) + "' was "
+	    + NLSCENEPROPS::nodePropValue(NLGLTF::CGltfNodeProps(extras, NLGLTF::NodePropsConvertedMember), prop).toString() + " when the file was converted and is "
+	    + NLSCENEPROPS::nodePropValue(NLGLTF::CGltfNodeProps(extras), prop).toString() + " now";
+}
+
+// Whether a changed property of a node may give the file an output of a kind it does not hold yet (kind: one
+// NLSCENEPROPS::TKeptOutput): with the change the node is set up as the process of that kind takes a node, as far
+// as its own properties and its place in the tree say (topLevel: it has no parent node). Each case is the test the
+// process itself makes before it builds; what its build then makes of the node, only that build can tell, so a
+// node that passes here may still give nothing.
+bool mayGiveKeptOutput(const CJsonValue *extras, bool topLevel, NLSCENEPROPS::TNodeProp prop, uint32 kind)
+{
+	using namespace NLSCENEPROPS;
+	const NLGLTF::CGltfNodeProps now(extras);
+	const bool flaggedOffChanged = prop == DontExport;
+	const bool flaggedOff = nodePropBool(now, DontExport);
+	switch (kind)
+	{
+	case KeptInstanceGroups:
+		// (a node without a group name is in no group)
+		return (prop == InstanceGroup || flaggedOffChanged) && !nodePropString(now, InstanceGroup).empty();
+	case KeptCollision:
+		// (a node flagged Collision Exterior alone is selected and gives the mesh no geometry)
+		return (prop == Collision || prop == CollisionExterior) && nodePropBool(now, Collision);
+	case KeptVegetables:
+		// (the vegetable process: a node at the top of the scene, flagged, and not flagged not to export)
+		return (prop == Vegetable || flaggedOffChanged) && topLevel && nodePropBool(now, Vegetable) && !flaggedOff;
+	case KeptCharacterLods:
+		// (the character LOD process: the same of its own flag)
+		return (prop == CharacterLod || flaggedOffChanged) && topLevel && nodePropBool(now, CharacterLod) && !flaggedOff;
+	case KeptSkeletonWeights:
+		return prop == ExportSwt && nodePropBool(now, ExportSwt);
+	case KeptAnimation:
+		return prop == ExportNodeAnimation && nodePropBool(now, ExportNodeAnimation);
+	case KeptShapeAnimations:
+		// (the shape process writes the default animation of a node flagged for it that none of the three switches
+		// keeps out: SHAPEANIM::isAnimToBeExported)
+		return (prop == AutomaticAnimation || flaggedOffChanged || prop == Collision || prop == CollisionExterior) && nodePropBool(now, AutomaticAnimation)
+		    && !flaggedOff && !nodePropBool(now, Collision) && !nodePropBool(now, CollisionExterior);
+	// (no property makes a PACS primitive of a node; a skeleton comes with its root, a zone with its node)
+	case KeptPacsPrimitives:
+		return false;
+	case KeptSkeleton:
+		return prop == SkeletonRoot;
+	case KeptZones:
+		return flaggedOffChanged;
+	case KeptLightmapScene:
+		// a node with LightMap materials becomes a receiver once it is a shape. (A light gives a file without a
+		// receiver no lightmap scene: the scene is written for its receivers.)
+		return (flaggedOffChanged || prop == Collision || prop == CollisionExterior || prop == AccelType) && extras && extras->getBool("nel_lightmap", false);
+	// (a kind this function does not know: any change that may change it may give one)
+	default:
+		return true;
+	}
+}
+
+// The first changed property of a node that the build of the shapes does not read from the node
+// (NLSCENEPROPS::nodePropBuiltFromGltf); NodePropCount when there is none
+NLSCENEPROPS::TNodeProp firstChangeNotBuilt(const std::vector<NLSCENEPROPS::TNodeProp> &changed, bool wholeShape)
+{
+	// (a property the shape process does not read changes no shape, in the .max file as here). A shape the file
+	// holds whole as the conversion made it (a water surface, a remanence, a flare) follows the switches that
+	// select its node, and no other property.
+	for (size_t i = 0; i < changed.size(); ++i)
+	{
+		if (!NLSCENEPROPS::nodePropReadByShapeProcess(changed[i]))
+			continue;
+		if (wholeShape ? !NLSCENEPROPS::nodePropSelectsShape(changed[i]) : !NLSCENEPROPS::nodePropBuiltFromGltf(changed[i]))
+			return changed[i];
+	}
+	return NLSCENEPROPS::NodePropCount;
+}
+
+// Whether the shape of a node is one the file holds whole (its bytes, or the parameters of a water surface, a
+// remanence or a flare)
+bool isWholeShape(const CJsonValue &extras)
+{
+	const std::string shapeClass = extras.getString("nel_shape_class", "");
+	return !extras.getString("nel_shape_blob", "").empty() || shapeClass == "water" || shapeClass == "remanence" || shapeClass == "flare";
+}
+
 // A node whose shape the file's data cannot build (damaged or outdated data, not a class the route
 // leaves out on purpose): an error of the export, with the place
 void nodeNotBuilt(const CMeshUtilsSettings &settings, SStats &stats, int &ret, const char *kind, const std::string &name, const std::string &why)
@@ -738,12 +848,111 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		const CJsonValue *asset = doc.Json.get("asset");
 		const CJsonValue *assetExtras = asset ? asset->get("extras") : NULL;
 		layout = assetExtras ? (int)assetExtras->getInt("nel_layout", 1) : 1;
-		if (layout > 2)
+		if (layout > NLGLTF::NelDataLayout)
 		{
-			fprintf(stderr, "ERROR: %s: the file has the layout %d of the NeL data, and this build reads up to the layout 2: it is written by a newer "
+			fprintf(stderr, "ERROR: %s: the file has the layout %d of the NeL data, and this build reads up to the layout %d: it is written by a newer "
 			                "converter than this tool. Nothing of it is written\n",
-			    settings.SourceFilePath.c_str(), layout);
+			    settings.SourceFilePath.c_str(), layout, NLGLTF::NelDataLayout);
 			return EXIT_FAILURE;
+		}
+	}
+
+	// A file whose nodes carry the NeL properties they store (layout 3 of the NeL data): the properties
+	// are what this build reads, as the exporters read them from the .max file, so that a switch set in the glTF
+	// does what it does there. What the file holds only as it was built at the conversion follows no change: a
+	// node keeps its properties as they were then (nel_props_converted), and where one differs now
+	//   - an output the file carries as bytes (instance groups, collision, animation, ...) is not written when a
+	//     changed property may change it (nodePropKeptOutputs): an error per such kind the file has, with the change;
+	//   - the shape of a node is built only when every change of the node that the shape process reads at all
+	//     (nodePropReadByShapeProcess) is of a property this build reads from the node (nodePropBuiltFromGltf): an
+	//     error of the node else.
+	bool carriesProps = false;
+	uint32 staleOutputs = 0;
+	std::vector<std::vector<NLSCENEPROPS::TNodeProp> > changedOfNode(nodes ? nodes->size() : 0);
+	{
+		const CJsonValue *asset = doc.Json.get("asset");
+		const CJsonValue *assetExtras = asset ? asset->get("extras") : NULL;
+		carriesProps = layout >= 3;
+		// A file of the layout before carries the properties of its nodes already, and its build inputs alone are
+		// what this build and the editor's import read of it: said once, so that an edit of them is not expected to count
+		if (!carriesProps)
+		{
+			uint withProps = 0;
+			for (size_t ni = 0; nodes && ni < nodes->size(); ++ni)
+			{
+				const CJsonValue *nodeExtras = nodes->at(ni)->get("extras");
+				withProps += nodeExtras && nodeExtras->get(NLGLTF::NodePropsMember) ? 1 : 0;
+			}
+			if (withProps)
+				fprintf(stderr, "WARNING: %s: the file has the layout %d of the NeL data: the NeL properties of its nodes (nel_props, on %u nodes) are "
+				                "not read from it, and a change of them changes nothing. Convert the .max file again for a file whose "
+				                "properties count\n",
+				    settings.SourceFilePath.c_str(), layout, withProps);
+		}
+		for (size_t ni = 0; carriesProps && nodes && ni < nodes->size(); ++ni)
+			changedNodeProps(nodes->at(ni)->get("extras"), changedOfNode[ni]);
+		struct SKept
+		{
+			const char *Key;
+			uint32 Kind;
+			const char *What;
+		};
+		static const SKept kept[] = {
+			{ "nel_igs", NLSCENEPROPS::KeptInstanceGroups, "the instance groups" }, { "nel_anim", NLSCENEPROPS::KeptAnimation, "the animation" },
+			{ "nel_vegets", NLSCENEPROPS::KeptVegetables, "the vegetables" }, { "nel_clods", NLSCENEPROPS::KeptCharacterLods, "the character LODs" },
+			{ "nel_cmbs", NLSCENEPROPS::KeptCollision, "the collision meshes" }, { "nel_swt", NLSCENEPROPS::KeptSkeletonWeights, "the skeleton weights" },
+			{ "nel_pacs_prim", NLSCENEPROPS::KeptPacsPrimitives, "the PACS primitives" }, { "nel_skel", NLSCENEPROPS::KeptSkeleton, "the skeleton" },
+			{ "nel_lmscene", NLSCENEPROPS::KeptLightmapScene, "the lightmap scene" }, { "nel_zones", NLSCENEPROPS::KeptZones, "the zones" },
+			{ "nel_shape_anims", NLSCENEPROPS::KeptShapeAnimations, "the default animations of the shapes" }
+		};
+		// (the nodes that are a child of another: the others are at the top of the scene)
+		std::vector<bool> childNode(nodes ? nodes->size() : 0, false);
+		for (size_t ni = 0; carriesProps && nodes && ni < nodes->size(); ++ni)
+		{
+			const CJsonValue *children = nodes->at(ni)->get("children");
+			for (size_t c = 0; children && children->isArray() && c < children->size(); ++c)
+			{
+				const sint64 child = children->at(c)->isInt() ? children->at(c)->asInt() : -1;
+				if (child >= 0 && (size_t)child < childNode.size())
+					childNode[(size_t)child] = true;
+			}
+		}
+		for (size_t k = 0; carriesProps && k < sizeof(kept) / sizeof(kept[0]); ++k)
+		{
+			// (an output the caller does not ask for is not missed)
+			if (kept[k].Kind == NLSCENEPROPS::KeptShapeAnimations && settings.ShapeAnimDirectoryPath.empty())
+				continue;
+			// the file has this kind: any change that may change it; it has none: a change that may give it one
+			const bool has = assetExtras->get(kept[k].Key) != NULL;
+			uint changes = 0;
+			std::string first;
+			for (size_t ni = 0; nodes && ni < nodes->size(); ++ni)
+			{
+				for (size_t c = 0; c < changedOfNode[ni].size(); ++c)
+				{
+					if (!(NLSCENEPROPS::nodePropKeptOutputs(changedOfNode[ni][c]) & kept[k].Kind))
+						continue;
+					if (!has && !mayGiveKeptOutput(nodes->at(ni)->get("extras"), !childNode[ni], changedOfNode[ni][c], kept[k].Kind))
+						continue;
+					if (!changes)
+						first = changedPropText(*nodes->at(ni), changedOfNode[ni][c]);
+					++changes;
+				}
+			}
+			if (!changes)
+				continue;
+			staleOutputs |= kept[k].Kind;
+			const std::string more = changes > 1 ? NLMISC::toString(" (%u such properties differ in all)", changes) : std::string();
+			if (has)
+				fprintf(stderr, "ERROR: %s: %s: not written. That data of this file was made from the .max file when it was converted, and %s%s. "
+				                "A build from the glTF does not make it from the nodes yet: set the property in the .max file and convert it again\n",
+				    settings.SourceFilePath.c_str(), kept[k].What, first.c_str(), more.c_str());
+			else
+				fprintf(stderr, "ERROR: %s: %s: this file holds none, and %s%s, which sets the node up for that data. Whether the scene then has "
+				                "some is for the build of that data to tell, and a build from the glTF does not make it from the nodes yet: set the "
+				                "property in the .max file and convert it again\n",
+				    settings.SourceFilePath.c_str(), kept[k].What, first.c_str(), more.c_str());
+			ret = EXIT_FAILURE;
 		}
 	}
 
@@ -753,7 +962,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	{
 		const CJsonValue *asset = doc.Json.get("asset");
 		const CJsonValue *aex = asset ? asset->get("extras") : NULL;
-		const CJsonValue *igs = aex ? aex->get("nel_igs") : NULL;
+		const CJsonValue *igs = aex && !(staleOutputs & NLSCENEPROPS::KeptInstanceGroups) ? aex->get("nel_igs") : NULL;
 		std::string igDir = settings.IGDirectoryPath.empty() ? outDir
 			: CPath::standardizePath(settings.IGDirectoryPath, true);
 		if (igs && igs->size())
@@ -789,7 +998,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	{
 		const CJsonValue *asset = doc.Json.get("asset");
 		const CJsonValue *aex = asset ? asset->get("extras") : NULL;
-		const CJsonValue *anim = aex ? aex->get("nel_anim") : NULL;
+		const CJsonValue *anim = aex && !(staleOutputs & NLSCENEPROPS::KeptAnimation) ? aex->get("nel_anim") : NULL;
 		if (anim)
 		{
 			std::string name = anim->getString("name", "");
@@ -817,6 +1026,69 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		}
 	}
 
+	// The default animations of the shapes (nel_shape_anims): one file per node flagged for automatic animation, named
+	// after the node, as the shape process writes them. Written where the caller names their folder, as the shape
+	// export writes them only with its animation folder.
+	if (!settings.ShapeAnimDirectoryPath.empty())
+	{
+		const CJsonValue *asset = doc.Json.get("asset");
+		const CJsonValue *aex = asset ? asset->get("extras") : NULL;
+		const CJsonValue *anims = aex && !(staleOutputs & NLSCENEPROPS::KeptShapeAnimations) ? aex->get("nel_shape_anims") : NULL;
+		// A file of a layout before the third was written by a converter that carried no default animation, whatever
+		// the scene has. Where its nodes say that the scene has some, they are missing from this export, which the
+		// export of the .max file writes: said, as what else such a file lacks is said.
+		if (!carriesProps && !(aex && aex->get("nel_shape_anims")))
+		{
+			uint flagged = 0;
+			std::string first;
+			for (size_t ni = 0; nodes && ni < nodes->size(); ++ni)
+			{
+				const CJsonValue *nodeExtras = nodes->at(ni)->get("extras");
+				if (!nodeExtras
+				    || (!nodeExtras->getBool("nel_auto_anim", false) && !NLSCENEPROPS::nodePropBool(NLGLTF::CGltfNodeProps(nodeExtras), NLSCENEPROPS::AutomaticAnimation)))
+					continue;
+				if (!flagged)
+					first = printableName(nodes->at(ni)->getString("name", ""));
+				++flagged;
+			}
+			if (flagged)
+			{
+				// (an output the file cannot give, as a kept output a change made stale: the shapes of these nodes
+				// keep their automatic animation, and the export of the .max file writes the animations)
+				fprintf(stderr, "ERROR: %s: the default animations of the objects: not written. The file has the layout %d of the NeL data, "
+				                "written by a converter that did not carry them, and %u of its nodes are flagged for automatic animation (the "
+				                "first: '%s'). Convert the .max file again for a file that holds them\n",
+				    settings.SourceFilePath.c_str(), layout, flagged, first.c_str());
+				ret = EXIT_FAILURE;
+			}
+		}
+		const std::string animDir = CPath::standardizePath(settings.ShapeAnimDirectoryPath, true);
+		if (anims && anims->size())
+			CFile::createDirectoryTree(animDir);
+		for (size_t i = 0; anims && i < anims->size(); ++i)
+		{
+			const CJsonValue *e = anims->at(i);
+			const std::string name = e->getString("name", "");
+			std::vector<uint8> bytes;
+			if (name.empty() || !hexToBytes(e->getString("data", ""), bytes) || bytes.empty())
+			{
+				fprintf(stderr, "ERROR: bad nel_shape_anims entry %u\n", (uint)i);
+				ret = EXIT_FAILURE;
+				continue;
+			}
+			if (!usableOutputName(name + ".anim", "default animation", name, ret))
+				continue;
+			std::string werr;
+			if (writeBlobFile(animDir + name + ".anim", bytes, &werr))
+				++stats.Anims;
+			else
+			{
+				fprintf(stderr, "ERROR: %s%s.anim: %s\n", animDir.c_str(), name.c_str(), werr.c_str());
+				ret = EXIT_FAILURE;
+			}
+		}
+	}
+
 	// Per-node process blob lists (full parity): nel_vegets -> <name>.veget, nel_clods ->
 	// <name>.clod — exact bytes verbatim.
 	{
@@ -825,8 +1097,11 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		};
 		const CJsonValue *asset = doc.Json.get("asset");
 		const CJsonValue *aex = asset ? asset->get("extras") : NULL;
+		static const uint32 kListKinds[3] = { NLSCENEPROPS::KeptVegetables, NLSCENEPROPS::KeptCharacterLods, NLSCENEPROPS::KeptCollision };
 		for (uint li = 0; aex && li < 3; ++li)
 		{
+			if (staleOutputs & kListKinds[li])
+				continue;
 			const CJsonValue *list = aex->get(kLists[li].Key);
 			for (size_t vi = 0; list && vi < list->size(); ++vi)
 			{
@@ -864,8 +1139,12 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		};
 		const CJsonValue *asset = doc.Json.get("asset");
 		const CJsonValue *aex = asset ? asset->get("extras") : NULL;
+		static const uint32 kSingleKinds[4] = { NLSCENEPROPS::KeptSkeletonWeights, NLSCENEPROPS::KeptPacsPrimitives, NLSCENEPROPS::KeptSkeleton,
+			NLSCENEPROPS::KeptLightmapScene };
 		for (uint si = 0; aex && si < 4; ++si)
 		{
+			if (staleOutputs & kSingleKinds[si])
+				continue;
 			const CJsonValue *entry = aex->get(kSingles[si].Key);
 			if (!entry)
 				continue;
@@ -898,7 +1177,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	{
 		const CJsonValue *asset = doc.Json.get("asset");
 		const CJsonValue *aex = asset ? asset->get("extras") : NULL;
-		const CJsonValue *zones = aex ? aex->get("nel_zones") : NULL;
+		const CJsonValue *zones = aex && !(staleOutputs & NLSCENEPROPS::KeptZones) ? aex->get("nel_zones") : NULL;
 		std::string zoneDir = settings.ZoneDirectoryPath.empty() ? outDir
 			: CPath::standardizePath(settings.ZoneDirectoryPath, true);
 		for (size_t i = 0; zones && i < zones->size(); ++i)
@@ -949,9 +1228,31 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	{
 		const CJsonValue *node = nodes->at(ni);
 		const CJsonValue *extras = node->get("extras");
-		if (!extras || !extras->getBool("nel_shape", false))
+		if (!extras)
 			continue;
 		std::string name = node->getString("name", "");
+		if (carriesProps)
+		{
+			// A node with the data of a shape gives one unless a switch of its own says otherwise, as the shape
+			// process selects a node of the .max file (SCENELIB::shapeProcessSwitchedOff)
+			if (!extras->get("nel_shape_name"))
+				continue;
+			// (a node its switches keep out gives no shape whatever else changed on it: nothing of it is refused)
+			if (NLSCENEPROPS::nodeShapeSwitch(NLGLTF::CGltfNodeProps(extras)) != NLSCENEPROPS::NodeGivesShape)
+				continue;
+			const NLSCENEPROPS::TNodeProp notBuilt = firstChangeNotBuilt(changedOfNode[ni], isWholeShape(*extras));
+			if (notBuilt != NLSCENEPROPS::NodePropCount)
+			{
+				fprintf(stderr, "ERROR: %s: the shape of the node '%s' is not written: %s, and a build from the glTF does not read that property "
+				                "from the node yet (what it gave is in the data of the conversion): set it in the .max file and convert it again\n",
+				    settings.SourceFilePath.c_str(), printableName(name).c_str(), changedPropText(*node, notBuilt).c_str());
+				stats.skip("property-changed");
+				ret = EXIT_FAILURE;
+				continue;
+			}
+		}
+		else if (!extras->getBool("nel_shape", false))
+			continue;
 		std::string shapeName = extras->getString("nel_shape_name", NLMISC::toLowerAscii(name));
 		// the shape file is named after the node (its shape name): a name that cannot name it is an error of the node
 		{
@@ -1022,7 +1323,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			// the wrong ones
 			nodeNotBuilt(settings, stats, ret, "layout",
 			    name, NLMISC::toString("it is a multi-LOD shape, and the file has the layout %d of the NeL data, in which the LOD nodes do not carry their own materials "
-			                           "(this build reads the layout 2). Convert the .max file again",
+			                           "(the layouts from 2 have them). Convert the .max file again",
 			              layout));
 			continue;
 		}
@@ -1046,6 +1347,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			// drops that slot the same way.
 			std::vector<std::pair<const CJsonValue *, const CJsonValue *> > slots;
 			std::string stagedSlot;
+			std::string changedSlot;
 			{
 				const CJsonValue *jmesh = node->get("mesh");
 				const CJsonValue *mesh = (jmesh && jmesh->isNumber() && meshes) ? meshes->at((size_t)jmesh->asInt()) : NULL;
@@ -1073,6 +1375,11 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					continue;
 				}
 				const CJsonValue *slave = nodes->at(it->second);
+				if (carriesProps && firstChangeNotBuilt(changedOfNode[it->second], false) != NLSCENEPROPS::NodePropCount)
+				{
+					changedSlot = changedPropText(*slave, firstChangeNotBuilt(changedOfNode[it->second], false));
+					break;
+				}
 				const CJsonValue *jmesh = slave->get("mesh");
 				const CJsonValue *mesh = (jmesh && jmesh->isNumber() && meshes) ? meshes->at((size_t)jmesh->asInt()) : NULL;
 				if (!mesh)
@@ -1084,6 +1391,15 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					continue;
 				}
 				slots.push_back(std::make_pair(slave, mesh));
+			}
+			if (!changedSlot.empty())
+			{
+				fprintf(stderr, "ERROR: %s: the shape of the node '%s' is not written: %s, and a build from the glTF does not read that property "
+				                "from the node yet (what it gave is in the data of the conversion): set it in the .max file and convert it again\n",
+				    settings.SourceFilePath.c_str(), printableName(name).c_str(), changedSlot.c_str());
+				stats.skip("property-changed");
+				ret = EXIT_FAILURE;
+				continue;
 			}
 			if (!stagedSlot.empty())
 			{
@@ -1102,7 +1418,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			try
 			{
 				CMeshMultiLod::CMeshMultiLodBuild mlBuild;
-				mlBuild.StaticLod = !extras->getBool("nel_lod_dynamic_mesh", false);
+				mlBuild.StaticLod = !nodeBool(*extras, carriesProps, NLSCENEPROPS::LodDynamicMesh, "nel_lod_dynamic_mesh", false);
 				// The base of the shape as the direct route builds it: that of the node with the LOD list, to which
 				// each LOD node adds its own materials, after those the base holds, for the faces of its slot. The
 				// node's own mesh carries its materials; a node without one (its mesh was not evaluated) carries them
@@ -1148,12 +1464,12 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 						numMaterials = (uint)base.Materials.size();
 					}
 					CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
-					slot.DistMax = (float)sx->getDouble("nel_lod_dist_max", 1000.0);
-					slot.BlendLength = (float)sx->getDouble("nel_lod_blend_length", 0.0);
+					slot.DistMax = nodeFloat(*sx, carriesProps, NLSCENEPROPS::LodDistMax, "nel_lod_dist_max", 1000.0);
+					slot.BlendLength = nodeFloat(*sx, carriesProps, NLSCENEPROPS::LodBlendLength, "nel_lod_blend_length", 0.0);
 					slot.Flags = 0;
-					if (sx->getBool("nel_lod_blend_in", false))
+					if (nodeBool(*sx, carriesProps, NLSCENEPROPS::LodBlendIn, "nel_lod_blend_in", false))
 						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendIn;
-					if (sx->getBool("nel_lod_blend_out", false))
+					if (nodeBool(*sx, carriesProps, NLSCENEPROPS::LodBlendOut, "nel_lod_blend_out", false))
 						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
 					if (sx->getBool("nel_lod_coarse_mesh", false))
 						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
@@ -1253,7 +1569,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			}
 		}
 
-		if (extras->getBool("nel_animated_materials", false))
+		if (nodeBool(*extras, carriesProps, NLSCENEPROPS::AnimatedMaterials, "nel_animated_materials", false))
 		{
 			for (uint i = 0; i < matNames.size(); ++i)
 			{
@@ -1262,10 +1578,10 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					meshBase->setAnimatedMaterial((uint)dstMatId, matNames[i]);
 			}
 		}
-		if (extras->getBool("nel_auto_anim", false))
+		if (nodeBool(*extras, carriesProps, NLSCENEPROPS::AutomaticAnimation, "nel_auto_anim", false))
 			meshBase->setAutoAnim(true);
 		if (lodCount == 0) // a multi-lod shape keeps the dist max its build takes from the last lod
-			meshBase->setDistMax((float)extras->getDouble("nel_lod_dist_max", 1000.0));
+			meshBase->setDistMax(nodeFloat(*extras, carriesProps, NLSCENEPROPS::LodDistMax, "nel_lod_dist_max", 1000.0));
 
 		std::string outPath = (extras->getBool("nel_coarse", false) ? coarseDir : outDir)
 			+ shapeName + ".shape";

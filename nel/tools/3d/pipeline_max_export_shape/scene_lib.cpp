@@ -140,8 +140,17 @@ bool startsWithBip(const std::string &s)
 
 bool shapeProcessSelectsNode(INode &node, const NLMISC::CClassId &cid)
 {
-	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+	return shapeProcessConsidersNode(node, cid) && !shapeProcessSwitchedOff(node);
+}
 
+bool shapeProcessSwitchedOff(INode &node)
+{
+	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+	return NLSCENEPROPS::nodeShapeSwitch(NODEPROPS::CMaxNodeProps(n)) != NLSCENEPROPS::NodeGivesShape;
+}
+
+bool shapeProcessConsidersNode(INode &node, const NLMISC::CClassId &cid)
+{
 	// Skeleton parts
 	if (startsWithBip(nodeName(node)) || startsWithBip(nodeName(*rootOf(&node))))
 		return false;
@@ -155,20 +164,6 @@ bool shapeProcessSelectsNode(INode &node, const NLMISC::CClassId &cid)
 	// Target objects ((0x1020,0), light/camera look-at anchors) never yield reference
 	// shapes (0 of 3518 references) — the reference exporter produces nothing for them.
 	if (cid == CLASSID_TARGET)
-		return false;
-
-	// Accelerator?
-	{
-		// a portal or a cluster: the kind is two bits of the entry, and its other bits are options
-		if (NODEPROPS::nodePropInt(n, NLSCENEPROPS::AccelType) != 0)
-			return false;
-	}
-
-	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::DontExport))
-		return false;
-	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::Collision))
-		return false;
-	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::CollisionExterior))
 		return false;
 
 	return true;

@@ -146,6 +146,12 @@ bool startsWithBip(const std::string &s);
 // gate entirely on both routes (they are resolved by name from their parent). Shared by the
 // direct shape exporter and the glTF writer — the selection must never drift between routes.
 bool shapeProcessSelectsNode(INode &node, const NLMISC::CClassId &cid);
+/// The two parts of that selection. What the node is: no part of a skeleton, and an object of a class the
+/// shape process builds (no patch, particle system, PACS primitive or target). And the node's own switches:
+/// flagged not to export, a collision mesh, a portal or a cluster. A node the process considers gives a shape
+/// unless a switch of its own says otherwise.
+bool shapeProcessConsidersNode(INode &node, const NLMISC::CClassId &cid);
+bool shapeProcessSwitchedOff(INode &node);
 
 // ---------------------------------------------------------------------------------------------
 // Old-style ParamBlock (superclass 0x8) params

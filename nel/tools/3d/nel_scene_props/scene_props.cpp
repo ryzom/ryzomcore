@@ -395,6 +395,252 @@ void nodePropItems(TNodeProp prop, std::vector<std::string> &items)
 	split(nodePropDesc(prop).Items, '|', items);
 }
 
+bool nodePropReadByShapeProcess(TNodeProp prop)
+{
+	switch (prop)
+	{
+	// read by the processes of other outputs alone
+	case CharacterLod:
+	case OcclusionModel:
+	case OpenOcclusionModel:
+	case SoundGroup:
+	case EnvironmentFx:
+	case InstanceShape:
+	case InstanceName:
+	case InstanceGroup:
+	case DontAddToScene:
+	case DontCastShadowInterior:
+	case DontCastShadowExterior:
+	case Vegetable:
+	case VegetableAlphaBlend:
+	case VegetableAlphaBlendOnLighted:
+	case VegetableAlphaBlendOffLighted:
+	case VegetableAlphaBlendOffDoubleSided:
+	case VegetableForceBestSidedLighting:
+	case VegetableBendCenter:
+	case VegetableBendFactor:
+	case FloatingObject:
+	case ExportSwt:
+	case ExportSwtWeight:
+	case ZoneSymmetry:
+	case ZoneRotate:
+	case BoneScale:
+	case BoneScaleNameExt:
+	case SkeletonRoot:
+	case BoneUnheritScale:
+	case ExportNodeAnimation:
+	case AnimationPrefixName:
+	case ExportNoteTrack:
+	case ExportSssTrack:
+	// read for the lightmap scene alone (the receivers, the lights, the compensation colors): the shape the shape
+	// process writes is the one before its lightmaps
+	case LumelSizeMul:
+	case SoftShadowRadius:
+	case SoftShadowConeLength:
+	case RealtimeLight:
+	case SunLight:
+	case LightmapLight:
+	case LightGroup:
+	case RealtimeAmbientAddSun:
+	case LmcEnabled:
+	case LmcAmbientAlways:
+	case LmcAmbientSun:
+	case LmcAmbientNight:
+	case LmcDiffuseAlways:
+	case LmcDiffuseSun:
+	case LmcDiffuseNight:
+	// read for the default animation of a node alone
+	case AnimatedLight:
+	case AnimatedLightName:
+	// read by no process yet: the wind tree program and the radial normals are not built
+	case WindFrequencyScale:
+	case WindDistanceScale:
+	case WindFrequency0:
+	case WindFrequency1:
+	case WindFrequency2:
+	case WindFrequencyWindFactor0:
+	case WindFrequencyWindFactor1:
+	case WindFrequencyWindFactor2:
+	case WindDistXY0:
+	case WindDistXY1:
+	case WindDistXY2:
+	case WindDistZ0:
+	case WindDistZ1:
+	case WindDistZ2:
+	case WindBias0:
+	case WindBias1:
+	case WindBias2:
+	case WindSpecular:
+	case RadialNormal28:
+	case RadialNormal29:
+	case RadialNormal30:
+	case RadialNormal31:
+		return false;
+	default:
+		return true;
+	}
+}
+
+bool nodePropBuiltFromGltf(TNodeProp prop)
+{
+	switch (prop)
+	{
+	// the switches that select a node for a shape
+	case DontExport:
+	case AccelType:
+	case Collision:
+	case CollisionExterior:
+		return true;
+	case LodBlendIn:
+	case LodBlendOut:
+	case LodDynamicMesh:
+	case LodDistMax:
+	case LodBlendLength:
+	case AnimatedMaterials:
+	case AutomaticAnimation:
+		return true;
+	default:
+		return false;
+	}
+}
+
+TNodeShapeSwitch nodeShapeSwitch(const INodePropSource &source)
+{
+	// (a portal or a cluster: the kind is two bits of the entry, and its other bits are options)
+	if (nodePropInt(source, AccelType) != 0)
+		return NodeAccelerator;
+	if (nodePropBool(source, CollisionExterior))
+		return NodeCollisionMeshExterior;
+	if (nodePropBool(source, Collision))
+		return NodeCollisionMesh;
+	if (nodePropBool(source, DontExport))
+		return NodeFlaggedOff;
+	return NodeGivesShape;
+}
+
+bool nodePropSelectsShape(TNodeProp prop)
+{
+	return prop == DontExport || prop == AccelType || prop == Collision || prop == CollisionExterior;
+}
+
+uint32 nodePropKeptOutputs(TNodeProp prop)
+{
+	switch (prop)
+	{
+	// the skeleton export reads the bones and nothing else of the table
+	case BoneLodDistance:
+	case BoneScale:
+	case BoneScaleNameExt:
+	case SkeletonRoot:
+	case BoneUnheritScale:
+		return KeptSkeleton | KeptAnimation;
+	case ExportSwt:
+	case ExportSwtWeight:
+		return KeptSkeletonWeights;
+	case ZoneSymmetry:
+	case ZoneRotate:
+		return KeptZones;
+	// (the vegetable process leaves a character LOD out)
+	case CharacterLod:
+		return KeptCharacterLods | KeptVegetables;
+	case Vegetable:
+	case VegetableAlphaBlend:
+	case VegetableAlphaBlendOnLighted:
+	case VegetableAlphaBlendOffLighted:
+	case VegetableAlphaBlendOffDoubleSided:
+	case VegetableForceBestSidedLighting:
+	case VegetableBendCenter:
+	case VegetableBendFactor:
+		return KeptVegetables;
+	case ExportNodeAnimation:
+	case AnimationPrefixName:
+	case ExportNoteTrack:
+	case ExportSssTrack:
+		return KeptAnimation;
+	// the node is a vegetable, a character LOD or a zone only when it is not flagged off; an instance, a receiver
+	// and an occluder of the lightmaps only as a shape; its default animation is written only then
+	case DontExport:
+		return KeptInstanceGroups | KeptLightmapScene | KeptVegetables | KeptCharacterLods | KeptZones | KeptShapeAnimations;
+	// a collision mesh is no instance and no shape, its file is named after the instance group, and it has no
+	// default animation
+	case Collision:
+	case CollisionExterior:
+		return KeptInstanceGroups | KeptLightmapScene | KeptCollision | KeptShapeAnimations;
+	case InstanceGroup:
+		return KeptInstanceGroups | KeptLightmapScene | KeptCollision;
+	// the animation process prefixes the tracks of a node with its instance name
+	case InstanceName:
+		return KeptInstanceGroups | KeptLightmapScene | KeptAnimation;
+	// the material tracks of the animation and of the default animation of a shape
+	case AnimatedMaterials:
+		return KeptInstanceGroups | KeptLightmapScene | KeptAnimation | KeptShapeAnimations;
+	case AutomaticAnimation:
+		return KeptInstanceGroups | KeptLightmapScene | KeptShapeAnimations;
+	// the light tracks of the default animation
+	case AnimatedLight:
+	case AnimatedLightName:
+		return KeptInstanceGroups | KeptLightmapScene | KeptShapeAnimations;
+	// read by no process yet (the radial normals are not built): no output depends on them
+	case RadialNormal28:
+	case RadialNormal29:
+	case RadialNormal30:
+	case RadialNormal31:
+		return 0;
+	default:
+		break;
+	}
+	if (prop >= NodePropCount)
+		return KeptAll;
+	// what the mesh build of the shape library reads (buildBaseMeshInterface, buildMeshInterface, buildMRMParameters):
+	// the vegetable and character LOD exporters build their meshes with it too. The vertex program type puts the
+	// vertex colors into the mesh, from which a vegetable takes its bend weights; the others are named in the same
+	// sources, and what the two builds make of them is not sorted.
+	switch (prop)
+	{
+	case VertexProgram:
+	case CameraCollision:
+	case LightLocalAttenuation:
+	case LodCoarseMesh:
+	case MrmSteps:
+	case MrmDivisor:
+	case MrmSkinReduction:
+	case MrmDistFinest:
+	case MrmDistMiddle:
+	case MrmDistCoarsest:
+		return KeptInstanceGroups | KeptLightmapScene | KeptVegetables | KeptCharacterLods;
+	default:
+		break;
+	}
+	// every other row that is sorted: read by the shape process, the instance group process or the lightmaps
+	switch (nodePropDesc(prop).Rollout)
+	{
+	case RolloutLod:
+	case RolloutAccelerator:
+	case RolloutInstance:
+	case RolloutLighting:
+	case RolloutLmc:
+	case RolloutVertexProgram:
+		return KeptInstanceGroups | KeptLightmapScene;
+	default:
+		break;
+	}
+	switch (prop)
+	{
+	case InterfaceFile:
+	case InterfaceThreshold:
+	case InterfaceNormalsFromScene:
+	case Remanence:
+	case RemanenceShiftingTexture:
+	case RemanenceSliceNumber:
+	case RemanenceSamplingPeriod:
+	case RemanenceRollupRatio:
+	case FloatingObject:
+		return KeptInstanceGroups | KeptLightmapScene;
+	default:
+		return KeptAll;
+	}
+}
+
 CPropValue nodePropDefault(TNodeProp prop)
 {
 	const SNodePropDesc &desc = nodePropDesc(prop);

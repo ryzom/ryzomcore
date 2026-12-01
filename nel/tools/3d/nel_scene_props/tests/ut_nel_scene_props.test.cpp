@@ -32,7 +32,11 @@
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 
+#include <cctype>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
 #include <map>
 #include <set>
 #include <string>
@@ -307,6 +311,245 @@ TEST(NelSceneProps, ValuesAndWhatAPropertyTakes)
 	EXPECT_EQ(CPropValue::fromStringList(names).toString(), "[\"lod\", \"lod\"]");
 	EXPECT_TRUE(CPropValue::fromInt(1) != CPropValue::fromBool(true));
 	EXPECT_TRUE(CPropValue::fromFloat(1.f) == CPropValue::fromFloat(1.f));
+}
+
+/// The text of a source file.
+std::string textOf(const std::string &path)
+{
+	std::string text;
+	NLMISC::CIFile file;
+	if (!file.open(path)) return text;
+	text.resize(file.getFileSize());
+	if (!text.empty()) file.serialBuffer((uint8 *)&text[0], (uint)text.size());
+	return text;
+}
+
+/// Every word of a text that starts with a prefix, the prefix left out (a word: letters, digits, '_').
+void wordsAfter(const std::string &text, const char *prefix, std::set<std::string> &words)
+{
+	const size_t length = strlen(prefix);
+	for (size_t at = text.find(prefix); at != std::string::npos; at = text.find(prefix, at + 1))
+	{
+		size_t end = at + length;
+		while (end < text.size() && (isalnum((unsigned char)text[end]) || text[end] == '_'))
+			++end;
+		words.insert(text.substr(at + length, end - at - length));
+	}
+}
+
+TEST(NelSceneProps, ARowTheShapeProcessDoesNotReadIsInNoneOfItsSources)
+{
+	// The shape process: the shape exporter's library and what it shares with the other exporters. The header of
+	// the entry numbers and the reader of the table name every row.
+	std::vector<std::string> files;
+	const char *const folders[] = { "/pipeline_max_export_shape", "/pipeline_max_export_common" };
+	for (size_t d = 0; d < sizeof(folders) / sizeof(folders[0]); ++d)
+	{
+		std::error_code ec;
+		for (std::filesystem::directory_iterator it(std::string(NEL_SCENE_PROPS_TOOLS_DIR) + folders[d], ec), end; !ec && it != end; it.increment(ec))
+			files.push_back(it->path().generic_string());
+	}
+	std::set<std::string> defines, names;
+	uint sources = 0;
+	for (size_t f = 0; f < files.size(); ++f)
+	{
+		const std::string name = std::filesystem::path(files[f]).filename().generic_string();
+		const std::string ext = std::filesystem::path(files[f]).extension().generic_string();
+		if ((ext != ".cpp" && ext != ".h") || name == "export_ids.h" || name == "node_props.h" || name == "node_props.cpp")
+			continue;
+		// (the lightmap scene and the default animations are outputs of their own, held by the test of the kept outputs)
+		if (name.compare(0, 15, "lm_scene_build.") == 0 || name.compare(0, 11, "anim_build.") == 0)
+			continue;
+		const std::string text = textOf(files[f]);
+		ASSERT_FALSE(text.empty()) << files[f];
+		wordsAfter(text, "NEL3D_APPDATA_", defines);
+		wordsAfter(text, "NLSCENEPROPS::", names);
+		++sources;
+	}
+	ASSERT_GT(sources, 20u) << "the sources of the shape process were not found under " << NEL_SCENE_PROPS_TOOLS_DIR;
+	ASSERT_GT(defines.size(), 15u);
+	// by the entry: a source that names the entry of a row reads the row (and every row of the same entry)
+	const std::map<std::string, double> ids = numberDefines(NEL_SCENE_PROPS_EXPORT_IDS);
+	std::set<uint32> entries;
+	for (std::set<std::string>::const_iterator it = defines.begin(); it != defines.end(); ++it)
+	{
+		std::map<std::string, double>::const_iterator id = ids.find("NEL3D_APPDATA_" + *it);
+		if (id != ids.end())
+			entries.insert((uint32)id->second);
+	}
+	// by the name: the rows that are said not to be read, with their names
+#define NL_ROW(x) { #x, x }
+	const struct
+	{
+		const char *Name;
+		TNodeProp Prop;
+	} notRead[] = {
+		NL_ROW(CharacterLod), NL_ROW(OcclusionModel), NL_ROW(OpenOcclusionModel), NL_ROW(SoundGroup), NL_ROW(EnvironmentFx), NL_ROW(InstanceShape),
+		NL_ROW(InstanceName), NL_ROW(InstanceGroup), NL_ROW(DontAddToScene), NL_ROW(DontCastShadowInterior), NL_ROW(DontCastShadowExterior),
+		NL_ROW(Vegetable), NL_ROW(VegetableAlphaBlend), NL_ROW(VegetableAlphaBlendOnLighted), NL_ROW(VegetableAlphaBlendOffLighted),
+		NL_ROW(VegetableAlphaBlendOffDoubleSided), NL_ROW(VegetableForceBestSidedLighting), NL_ROW(VegetableBendCenter), NL_ROW(VegetableBendFactor),
+		NL_ROW(FloatingObject), NL_ROW(ExportSwt), NL_ROW(ExportSwtWeight), NL_ROW(ZoneSymmetry), NL_ROW(ZoneRotate),
+		NL_ROW(BoneScale), NL_ROW(BoneScaleNameExt), NL_ROW(SkeletonRoot), NL_ROW(BoneUnheritScale), NL_ROW(ExportNodeAnimation),
+		NL_ROW(AnimationPrefixName), NL_ROW(ExportNoteTrack), NL_ROW(ExportSssTrack), NL_ROW(WindFrequencyScale), NL_ROW(WindDistanceScale),
+		NL_ROW(WindFrequency0), NL_ROW(WindFrequency1), NL_ROW(WindFrequency2), NL_ROW(WindFrequencyWindFactor0), NL_ROW(WindFrequencyWindFactor1),
+		NL_ROW(WindFrequencyWindFactor2), NL_ROW(WindDistXY0), NL_ROW(WindDistXY1), NL_ROW(WindDistXY2), NL_ROW(WindDistZ0), NL_ROW(WindDistZ1),
+		NL_ROW(WindDistZ2), NL_ROW(WindBias0), NL_ROW(WindBias1), NL_ROW(WindBias2), NL_ROW(WindSpecular), NL_ROW(RadialNormal28), NL_ROW(RadialNormal29),
+		NL_ROW(RadialNormal30), NL_ROW(RadialNormal31), NL_ROW(LumelSizeMul), NL_ROW(SoftShadowRadius), NL_ROW(SoftShadowConeLength),
+		NL_ROW(RealtimeLight), NL_ROW(SunLight), NL_ROW(LightmapLight), NL_ROW(LightGroup), NL_ROW(RealtimeAmbientAddSun), NL_ROW(LmcEnabled),
+		NL_ROW(LmcAmbientAlways), NL_ROW(LmcAmbientSun), NL_ROW(LmcAmbientNight), NL_ROW(LmcDiffuseAlways), NL_ROW(LmcDiffuseSun),
+		NL_ROW(LmcDiffuseNight), NL_ROW(AnimatedLight), NL_ROW(AnimatedLightName)
+	};
+#undef NL_ROW
+	std::set<int> listed;
+	for (size_t i = 0; i < sizeof(notRead) / sizeof(notRead[0]); ++i)
+	{
+		const SNodePropDesc &d = nodePropDesc(notRead[i].Prop);
+		EXPECT_FALSE(nodePropReadByShapeProcess(notRead[i].Prop)) << d.Key;
+		EXPECT_FALSE(names.count(notRead[i].Name)) << "a source of the shape process names the row " << notRead[i].Name << " (" << d.Key
+		                                           << "): the shape process reads it";
+		EXPECT_FALSE(d.MaxSubId && entries.count(d.MaxSubId)) << "a source of the shape process names the entry " << d.MaxSubId << " of the row "
+		                                                      << d.Key << ": the shape process reads it";
+		listed.insert((int)notRead[i].Prop);
+	}
+	uint read = 0;
+	for (int p = 0; p < (int)NodePropCount; ++p)
+	{
+		// a row that is not read is one of this list: a row that leaves the readers is checked here
+		if (!nodePropReadByShapeProcess((TNodeProp)p))
+			EXPECT_TRUE(listed.count(p)) << nodePropDesc((TNodeProp)p).Key << " is said not to be read, and is not in the list of this test";
+		else
+			++read;
+		// what the build from a glTF reads from the node is what the shape process reads
+		if (nodePropBuiltFromGltf((TNodeProp)p))
+			EXPECT_TRUE(nodePropReadByShapeProcess((TNodeProp)p)) << nodePropDesc((TNodeProp)p).Key;
+	}
+	EXPECT_EQ(read + listed.size(), (size_t)NodePropCount);
+	std::cout << sources << " sources, " << entries.size() << " entries named; " << read << " rows read, " << listed.size() << " not" << std::endl;
+}
+
+TEST(NelSceneProps, ARowAProcessReadsHasThatProcessInItsKeptOutputs)
+{
+	// The sources of each process that writes an output a converted glTF holds as bytes: the folder of its
+	// exporter, or the files of the shape library that build it. A row whose entry or name they name has that
+	// output in its mask (nodePropKeptOutputs): a change of it in the glTF must not pass that output as current.
+	struct SProcess
+	{
+		const char *Path;
+		// (a file name must start with it; NULL: every source of the folder)
+		const char *Prefix;
+		uint32 Kind;
+	};
+	const SProcess processes[] = {
+		{ "/pipeline_max_export_anim", NULL, KeptAnimation }, { "/pipeline_max_export_ig", NULL, KeptInstanceGroups },
+		{ "/pipeline_max_export_cmb", NULL, KeptCollision }, { "/pipeline_max_export_skel", NULL, KeptSkeleton },
+		{ "/pipeline_max_export_swt", NULL, KeptSkeletonWeights }, { "/pipeline_max_export_veget", NULL, KeptVegetables },
+		{ "/pipeline_max_export_clod", NULL, KeptCharacterLods }, { "/pipeline_max_export_zone", NULL, KeptZones },
+		{ "/pipeline_max_export_pacs_prim", NULL, KeptPacsPrimitives }, { "/pipeline_max_export_shape", "lm_scene_build.", KeptLightmapScene },
+		{ "/pipeline_max_export_shape", "anim_build.", KeptShapeAnimations }, { "/pipeline_max_export_common", "biped_rig.", KeptSkeleton }
+	};
+	const std::map<std::string, double> ids = numberDefines(NEL_SCENE_PROPS_EXPORT_IDS);
+#define NL_ROW(x) { #x, x }
+	// the rows these sources name by their names
+	const struct
+	{
+		const char *Name;
+		TNodeProp Prop;
+	} named[] = { NL_ROW(DontExport), NL_ROW(Collision), NL_ROW(CollisionExterior), NL_ROW(CharacterLod), NL_ROW(Vegetable),
+		NL_ROW(LmcAmbientAlways), NL_ROW(LmcDiffuseAlways), NL_ROW(LodCoarseMesh) };
+#undef NL_ROW
+	uint checked = 0;
+	for (size_t p = 0; p < sizeof(processes) / sizeof(processes[0]); ++p)
+	{
+		std::set<std::string> defines, names;
+		uint sources = 0;
+		std::error_code ec;
+		const std::string folder = std::string(NEL_SCENE_PROPS_TOOLS_DIR) + processes[p].Path;
+		std::vector<std::string> files;
+		for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+		{
+			const std::string name = it->path().filename().generic_string();
+			const std::string ext = it->path().extension().generic_string();
+			if ((ext != ".cpp" && ext != ".h") || (processes[p].Prefix && name.compare(0, strlen(processes[p].Prefix), processes[p].Prefix) != 0))
+				continue;
+			files.push_back(it->path().generic_string());
+		}
+		// An exporter builds with sources of other folders too (the vegetable and character LOD exporters with the
+		// mesh build of the shape library): what its CMakeLists.txt names of them, "../<folder>/<file>", is read with
+		// its own. (Not for a process that is a part of a folder: that one is named by its files above.)
+		if (!processes[p].Prefix)
+		{
+			const std::string cmake = textOf(folder + "/CMakeLists.txt");
+			ASSERT_FALSE(cmake.empty()) << folder << "/CMakeLists.txt";
+			for (size_t at = cmake.find("../"); at != std::string::npos; at = cmake.find("../", at + 3))
+			{
+				size_t last = at + 3;
+				while (last < cmake.size() && (isalnum((unsigned char)cmake[last]) || cmake[last] == '_' || cmake[last] == '/' || cmake[last] == '.'))
+					++last;
+				const std::string rel = cmake.substr(at, last - at);
+				const bool source = rel.size() > 4 && (rel.compare(rel.size() - 4, 4, ".cpp") == 0 || rel.compare(rel.size() - 2, 2, ".h") == 0);
+				if (source && rel.find("..", 3) == std::string::npos)
+					files.push_back(folder + "/" + rel);
+			}
+		}
+		for (size_t f = 0; f < files.size(); ++f)
+		{
+			const std::string text = textOf(files[f]);
+			ASSERT_FALSE(text.empty()) << files[f];
+			wordsAfter(text, "NEL3D_APPDATA_", defines);
+			wordsAfter(text, "NLSCENEPROPS::", names);
+			++sources;
+		}
+		ASSERT_GT(sources, 0u) << processes[p].Path << " has no sources: the test checks nothing of it";
+		for (std::set<std::string>::const_iterator it = defines.begin(); it != defines.end(); ++it)
+		{
+			std::map<std::string, double>::const_iterator id = ids.find("NEL3D_APPDATA_" + *it);
+			if (id == ids.end())
+				continue;
+			for (int r = 0; r < (int)NodePropCount; ++r)
+			{
+				const SNodePropDesc &d = nodePropDesc((TNodeProp)r);
+				// (the names of a LOD list are the entries after its count)
+				const bool ofTheEntry = d.MaxSubId == (uint32)id->second || (r == (int)LodNames && *it == "LOD_NAME");
+				if (!ofTheEntry)
+					continue;
+				EXPECT_TRUE((nodePropKeptOutputs((TNodeProp)r) & processes[p].Kind) != 0)
+				    << "the sources of " << processes[p].Path << " name the entry NEL3D_APPDATA_" << *it << " of the row " << d.Key
+				    << ", and the row has not their output in its mask";
+				++checked;
+			}
+		}
+		for (std::set<std::string>::const_iterator it = names.begin(); it != names.end(); ++it)
+		{
+			// (the types, functions and other enumerations of the table are no rows: a function starts with a small
+			// letter)
+			static const char *const others[] = { "TNodeProp", "NodePropCount", "CPropValue", "INodePropSource", "SNodePropDesc",
+				"SNodeNameReference", "TKeptOutput", "TRollout", "TPropType" };
+			bool other = it->empty() || islower((unsigned char)(*it)[0]) || it->compare(0, 4, "Prop") == 0 || it->compare(0, 7, "Rollout") == 0
+			    || it->compare(0, 4, "Kept") == 0 || (it->compare(0, 3, "Max") == 0 && it->size() > 3 && isupper((unsigned char)(*it)[3]));
+			for (size_t o = 0; o < sizeof(others) / sizeof(others[0]); ++o)
+				other = other || *it == others[o];
+			// (what nodeShapeSwitch answers is no row either: the sources of the shape library ask it)
+			static const char *const switches[] = { "TNodeShapeSwitch", "NodeGivesShape", "NodeFlaggedOff", "NodeCollisionMesh",
+				"NodeCollisionMeshExterior", "NodeAccelerator" };
+			for (size_t o = 0; o < sizeof(switches) / sizeof(switches[0]); ++o)
+				other = other || *it == switches[o];
+			if (other)
+				continue;
+			bool known = false;
+			for (size_t n = 0; n < sizeof(named) / sizeof(named[0]); ++n)
+			{
+				if (*it != named[n].Name)
+					continue;
+				known = true;
+				EXPECT_TRUE((nodePropKeptOutputs(named[n].Prop) & processes[p].Kind) != 0)
+				    << "the sources of " << processes[p].Path << " name the row " << *it << ", and the row has not their output in its mask";
+				++checked;
+			}
+			EXPECT_TRUE(known) << "the sources of " << processes[p].Path << " name NLSCENEPROPS::" << *it << ": add it to the rows of this test";
+		}
+	}
+	EXPECT_GT(checked, 40u);
+	std::cout << checked << " rows held against the sources of the processes" << std::endl;
 }
 
 TEST(NelSceneProps, ANodeIsReadWithTheDefaultsOfTheExport)

@@ -40,8 +40,19 @@
 
 namespace NLGLTF {
 
+/// The layout of the NeL data of a glTF of the .max converter, which the converter writes into the asset of the
+/// file as "nel_layout": what a reader asks to tell a file it cannot build from as it would build from a file of
+/// its own time. 1 (a file without the member): the first. 2: the mesh of a LOD node names the materials of its
+/// own node. 3: the properties the nodes store (NodePropsMember) are what a build reads, NodePropsConvertedMember
+/// keeps them as they were converted, and a node its own switches keep out of the export has the data of a shape.
+const int NelDataLayout = 3;
+
 /// The member of the NeL data of a node that holds the properties it stores.
 extern const char *const NodePropsMember;
+/// The member that holds them as they were when the file was converted from its .max file: what the file
+/// holds only as an output built then (an instance group, a collision mesh) is as these say, not as
+/// NodePropsMember says once that was edited.
+extern const char *const NodePropsConvertedMember;
 
 /// A value in the JSON form of its type: a switch as true or false, an integer and the number of an
 /// enumeration as an integer, a float as a number (an infinity or a NaN, which JSON has no number
@@ -61,6 +72,8 @@ public:
 	/// \a nodeData: the NeL data of the node (the extras of the glTF node, or the entry of the node
 	/// in a sidecar). NULL, or data without the member: the node stores nothing.
 	explicit CGltfNodeProps(const CJsonValue *nodeData);
+	/// The same over another member of the node's data (NodePropsConvertedMember).
+	CGltfNodeProps(const CJsonValue *nodeData, const char *member);
 
 	virtual bool stored(NLSCENEPROPS::TNodeProp prop, NLSCENEPROPS::CPropValue &value) const;
 	/// Whether the node has a member for the property, whatever it holds.
@@ -74,6 +87,7 @@ private:
 /// The member is not written for a node that stores nothing. Returns the number of properties
 /// written.
 uint writeNodeProps(const NLSCENEPROPS::INodePropSource &source, CJsonValue &nodeData);
+uint writeNodeProps(const NLSCENEPROPS::INodePropSource &source, CJsonValue &nodeData, const char *member);
 
 } /* namespace NLGLTF */
 

@@ -66,6 +66,7 @@
 #include "../pipeline_max_export_shape/material_build.h"
 #include "../pipeline_max_export_shape/mesh_build.h"
 #include "../pipeline_max_export_shape/interface_build.h"
+#include "../pipeline_max_export_shape/anim_build.h"
 #include "../pipeline_max_export_shape/water_build.h"
 #include "../pipeline_max_export_shape/remanence_build.h"
 #include "../pipeline_max_export_shape/flare_build.h"
@@ -388,9 +389,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	CGltfBuilder b;
 	b.assetExtras()->setString("nel_source", NLMISC::CFile::getFilename(maxPath));
 	// The layout of the NeL data of the file, for a reader to tell a file it cannot build from as it would build
-	// from this one (gltf_nel_scene, NelGltfLayout). 2: the mesh of a LOD node names the materials of its own node
-	// (before: those of the node with the LOD list, by number).
-	b.assetExtras()->setInt("nel_layout", 2);
+	// from this one (NLGLTF::NelDataLayout says what each number means)
+	b.assetExtras()->setInt("nel_layout", NLGLTF::NelDataLayout);
 
 	// Pass 1: every scene node becomes a glTF node (bit-exact TRS extras). TRS + world matrices
 	// come from a hierarchy walk so biped rig nodes get their figure-mode rest pose — see
@@ -449,6 +449,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		{
 			NODEPROPS::CMaxNodeProps stored(n);
 			NLGLTF::writeNodeProps(stored, *extras);
+			NLGLTF::writeNodeProps(stored, *extras, NLGLTF::NodePropsConvertedMember);
 			// a byte of a stored text that is no character of the file's code page is carried as '_': said, as the
 			// text of the glTF is then not the bytes of the .max file
 			for (uint p = 0; p < (uint)NLSCENEPROPS::NodePropCount; ++p)
@@ -482,7 +483,11 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		// gate). LOD slaves bypass it entirely: the direct multilod branch resolves slaves by
 		// name and takes them straight to the mesh eval — no bip/classid/appdata checks on
 		// slave nodes.
-		if (!isSlave && !shapeProcessSelectsNode(node, cid))
+		// A node that would give a shape but for a switch of its own (flagged not to export, a collision mesh, a
+		// portal or a cluster) is carried in full, as a shape node is, with nel_shape false: the file holds what the
+		// .max file holds, and the switch decides in the file as it does there.
+		const bool exported = isSlave || shapeProcessSelectsNode(node, cid);
+		if (!exported && !shapeProcessConsidersNode(node, cid))
 			continue;
 
 		// A NeL Material whose stored data does not match the definition the file stores is not read: no mesh of a
@@ -609,7 +614,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 				fprintf(stderr, "SKIP gltf '%s': %s\n", name.c_str(), serr.c_str());
 				continue;
 			}
-			extras->setBool("nel_shape", true);
+			extras->setBool("nel_shape", exported);
 			extras->setString("nel_shape_name", NLMISC::toLowerAscii(name));
 			extras->setString("nel_shape_class", specialClass);
 
@@ -860,8 +865,9 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		if (!haveMesh && (lodCount == 0 || shapeSuppressed))
 			continue;
 
-		// Exportable shape node
-		extras->setBool("nel_shape", true);
+		// A node with the data of a shape: nel_shape_name. Whether the shape is written is the node's own switches
+		// (nel_shape repeats them for a reader that does not know the properties)
+		extras->setBool("nel_shape", exported);
 		extras->setString("nel_shape_name", NLMISC::toLowerAscii(name));
 
 		bool haveCoarse = false;
@@ -913,6 +919,36 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			embedBlobList(b, "nel_igs", igs);
 			stats.Igs = (uint)igs.size();
 		}
+	}
+
+	// Default animations: what the shape process writes of each node flagged for automatic animation (its pass over
+	// every node of the scene: SHAPEANIM::isAnimToBeExported, buildNodeAnim), one file per node, named after the
+	// node. Carried as the bytes of each, as the animation of the file is.
+	{
+		std::vector<std::pair<std::string, std::vector<uint8> > > shapeAnims;
+		for (uint i = 0; i < allNodes.size(); ++i)
+		{
+			INode &node = *allNodes[i];
+			if (!SHAPEANIM::isAnimToBeExported(node))
+				continue;
+			const std::string name = nodeName(node);
+			// (the material tracks are read from the material's blocks: none of a material that is not read)
+			std::string unreadMaterial, mismatch;
+			if (nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
+			{
+				fprintf(stderr, "ERROR: node '%s': its default animation is not carried: %s\n", name.c_str(),
+				    unreadMaterialText(unreadMaterial, mismatch).c_str());
+				unreadMaterials = true;
+				continue;
+			}
+			NL3D::CAnimation animation;
+			SHAPEANIM::buildNodeAnim(node, animation);
+			NLMISC::CMemStream ms(false);
+			animation.serial(ms);
+			shapeAnims.push_back(std::make_pair(name, std::vector<uint8>(ms.buffer(), ms.buffer() + ms.length())));
+		}
+		if (!shapeAnims.empty())
+			embedBlobList(b, "nel_shape_anims", shapeAnims);
 	}
 
 	// Animation: the anim process's whole-file flow ($Bip01-first + EXPORT_NODE_ANIMATION

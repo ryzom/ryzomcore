@@ -354,6 +354,65 @@ void nodePropItems(TNodeProp prop, std::vector<std::string> &items);
 /// The value the export uses when a node stores nothing.
 CPropValue nodePropDefault(TNodeProp prop);
 
+class INodePropSource;
+
+/// Whether the shape process reads the property of a node for its shape: what selects the node for a shape, and
+/// what its shape is made of. Its lightmap scene and the default animation of a node are outputs of their own
+/// (nodePropKeptOutputs). A change of another property changes no shape, in a .max file as in a glTF. A row added
+/// to the table is read until it is sorted; a test holds the rows that are not against the sources of the shape
+/// process.
+bool nodePropReadByShapeProcess(TNodeProp prop);
+
+/// Whether the build of the shapes from a glTF of the .max converter reads the property from the node, so that a
+/// change of it in the glTF changes the shapes as the same change in the .max file does. False for a property
+/// that went into the data of the conversion (the mesh, an output the file carries as it was written): a change
+/// of it is refused by that build, with the property named, where the shape process reads the property
+/// (nodePropReadByShapeProcess). A row added to the table is false until its reader is written.
+bool nodePropBuiltFromGltf(TNodeProp prop);
+/// What keeps a node that has the makings of a shape from giving one, by its own switches, as the shape process
+/// reads them (0: nothing does). One function for every reader of the switches: the build from a .max file, the
+/// build from a glTF and an editor's import say the same of a node.
+enum TNodeShapeSwitch
+{
+	NodeGivesShape = 0,
+	NodeFlaggedOff,
+	NodeCollisionMesh,
+	NodeCollisionMeshExterior,
+	NodeAccelerator
+};
+TNodeShapeSwitch nodeShapeSwitch(const INodePropSource &source);
+
+/// Whether the property is one of the switches of a node that select it for a shape or keep it out (flagged not to
+/// export, a collision mesh, a portal or a cluster): all that the build from a glTF reads from the node of a shape
+/// it holds whole as the conversion made it (a water surface, a remanence, a flare).
+bool nodePropSelectsShape(TNodeProp prop);
+
+/// The outputs of an export that a glTF of the .max converter holds as the bytes the export of the .max file wrote
+/// at the conversion (a mask).
+enum TKeptOutput
+{
+	KeptInstanceGroups = 0x1,
+	KeptCollision = 0x2,
+	KeptPacsPrimitives = 0x4,
+	KeptSkeleton = 0x8,
+	KeptSkeletonWeights = 0x10,
+	KeptAnimation = 0x20,
+	KeptVegetables = 0x40,
+	KeptCharacterLods = 0x80,
+	KeptZones = 0x100,
+	KeptLightmapScene = 0x200,
+	/// The default animations the shape process writes of the nodes flagged for automatic animation
+	KeptShapeAnimations = 0x400,
+	KeptAll = 0x7ff
+};
+/// Which of those a change of the property on a node may change: the build from the glTF does not write them once
+/// such a property differs from what the file was converted with. An output is left out of the mask of a row only
+/// where its process does not read the row; a row added to the table has every output until it is sorted. A test
+/// holds the masks against the sources each process is built from (the folder of its exporter with what its
+/// CMakeLists.txt names of other folders, or the files of the shape library that build it): a row whose entry or
+/// name they name has that process's output. What a process reads through a library it links is not scanned.
+uint32 nodePropKeptOutputs(TNodeProp prop);
+
 /// Whether a value can be stored for a property: the type fits, a number is inside the range, a
 /// list has at most LodNamesMax names. False with the reason in plain words.
 bool nodePropAccepts(TNodeProp prop, const CPropValue &value, std::string &why);

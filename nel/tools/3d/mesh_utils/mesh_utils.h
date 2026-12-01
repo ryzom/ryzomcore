@@ -57,6 +57,9 @@ struct CMeshUtilsSettings
 	std::string IGDirectoryPath;
 	// Animation (.anim) output (nel-extras glTF import route; empty = same as destination).
 	std::string AnimDirectoryPath;
+	// Default animations of the shapes (.anim, one per node flagged for automatic animation; nel-extras glTF import
+	// route). Empty: they are not written, as the shape export writes them only where it is given their folder.
+	std::string ShapeAnimDirectoryPath;
 	// Ligo zone output root (zones/ + zoneligos/ re-emitted under it; empty = destination).
 	std::string ZoneDirectoryPath;
 	// Materials sidecar .gltf files (assimp route only): materials-only glTFs carrying nel_*

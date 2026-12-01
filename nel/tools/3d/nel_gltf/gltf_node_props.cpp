@@ -34,6 +34,7 @@ using namespace NLSCENEPROPS;
 namespace NLGLTF {
 
 const char *const NodePropsMember = "nel_props";
+const char *const NodePropsConvertedMember = "nel_props_converted";
 
 void propValueToJson(const CPropValue &value, CJsonValue &json)
 {
@@ -182,6 +183,14 @@ CGltfNodeProps::CGltfNodeProps(const CJsonValue *nodeData)
 		m_Props = props;
 }
 
+CGltfNodeProps::CGltfNodeProps(const CJsonValue *nodeData, const char *member)
+    : m_Props(NULL)
+{
+	const CJsonValue *props = nodeData && nodeData->isObject() ? nodeData->get(member) : NULL;
+	if (props && props->isObject())
+		m_Props = props;
+}
+
 bool CGltfNodeProps::hasEntry(TNodeProp prop) const
 {
 	return m_Props && prop < NodePropCount && m_Props->get(nodePropDesc(prop).Key) != NULL;
@@ -197,6 +206,11 @@ bool CGltfNodeProps::stored(TNodeProp prop, CPropValue &value) const
 
 uint writeNodeProps(const INodePropSource &source, CJsonValue &nodeData)
 {
+	return writeNodeProps(source, nodeData, NodePropsMember);
+}
+
+uint writeNodeProps(const INodePropSource &source, CJsonValue &nodeData, const char *member)
+{
 	uint written = 0;
 	CJsonValue *props = NULL;
 	for (uint p = 0; p < (uint)NodePropCount; ++p)
@@ -205,7 +219,7 @@ uint writeNodeProps(const INodePropSource &source, CJsonValue &nodeData)
 		if (!source.stored((TNodeProp)p, value))
 			continue;
 		if (!props)
-			props = nodeData.setObject(NodePropsMember);
+			props = nodeData.setObject(member);
 		propValueToJson(value, *props->set(nodePropDesc((TNodeProp)p).Key));
 		++written;
 	}
