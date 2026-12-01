@@ -1928,8 +1928,8 @@ CCtrlEndpoint::CCtrlEndpoint()
 	m_Impl->m_Methods.push_back(info);
 	info.Name = "ctrl.methods";
 	info.Description = "The methods of this endpoint, filtered by name prefix or a word of the name or description; schemas only when asked. Each says whether it is read-only, whether it "
-	                   "is privileged (Lua, action handlers, commands, database writes), and whether it is available: a privileged method runs only when the endpoint is trusted "
-	                   "(trusted in the answer; a process started with --ctrl-trusted).";
+	                   "is privileged (Lua, action handlers, commands, database writes), and whether it is available: a privileged method runs only when the content of the endpoint is "
+	                   "trusted (trusted in the answer; a process started with --ctrl-trusted).";
 	info.Schema = CCtrlSchema().str("prefix", "Only names starting with this.").str("contains", "Only methods whose name or description contains this.").boolean("schemas", "Include the argument schemas.");
 	m_Impl->m_Methods.push_back(info);
 	info.Name = "ctrl.lease";
@@ -1950,7 +1950,7 @@ CCtrlEndpoint::CCtrlEndpoint()
 	ICtrlMethod *runCommand = new CEndpointMethod(this, &CCtrlEndpoint::runRunCommandMethod, "ctrl.run_command",
 	    "Runs a command, or reads or sets a variable, of the command registry, with the arguments as a list: they reach the command as given, nothing is parsed. Returns whether it "
 	    "succeeded, what it wrote to its log (the first 5000 lines, 4 MB at most; truncated and output_lines say when there was more), and what it showed elsewhere meanwhile (the chat "
-	    "of a client). Privileged: it runs only when the endpoint is trusted.",
+	    "of a client). Privileged: it runs only when the content of the endpoint is trusted.",
 	    CCtrlSchema().str("command", "The command or variable, instance.command for a member command.", true).strings("args", "The arguments, one per entry."), false);
 	// a command can do whatever the process can
 	runCommand->setPrivileged(true);
