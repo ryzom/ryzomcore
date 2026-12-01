@@ -397,6 +397,16 @@ QStringList CMemoryEditTarget::problems() const
 	return m_Document->materialProblems(m_Id);
 }
 
+QVector<int> CMemoryEditTarget::problemLevels() const
+{
+	// the leveled ones, then the others as errors
+	const CMemoryDocument::SMaterial *entry = m_Document->material(m_Id);
+	QVector<int> levels = entry ? entry->Levels : QVector<int>();
+	while (levels.size() < m_Document->materialProblems(m_Id).size())
+		levels.append(ProblemError);
+	return levels;
+}
+
 STextureResolution CMemoryEditTarget::resolveTexture(const std::string &authored) const
 {
 	return m_Document->m_Resolver.resolve(authored);
@@ -829,6 +839,18 @@ void CMemoryDocument::setReadOnly(TMaterialId id, const QString &reason)
 	}
 }
 
+void CMemoryDocument::setLeveledProblems(TMaterialId id, const QStringList &problems, const QVector<int> &levels)
+{
+	if (SMaterial *entry = material(id))
+	{
+		entry->LeveledProblems = problems;
+		entry->Levels = levels;
+		if (entry->Target)
+			emit entry->Target->stateChanged();
+		emit m_List->listChanged();
+	}
+}
+
 void CMemoryDocument::setProblem(TMaterialId id, const QString &problem)
 {
 	if (SMaterial *entry = material(id))
@@ -1098,6 +1120,7 @@ QStringList CMemoryDocument::materialProblems(TMaterialId id) const
 	const SMaterial *entry = material(id);
 	if (!entry)
 		return problems;
+	problems << entry->LeveledProblems;
 	if (!entry->Problem.isEmpty())
 		problems << entry->Problem;
 	if (entry->Params.Kind != NLMTL::MaterialNel)

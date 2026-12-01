@@ -25,10 +25,10 @@
  */
 
 #include "ui/material_panel.h"
-#include "theme.h"
 #include "ui/edit_interfaces.h"
 #include "ui/material_rollouts.h"
 #include "widgets/rollout.h"
+#include "widgets/severity_colours.h"
 #include "widgets/rollout_layout.h"
 
 #include <QAction>
@@ -248,9 +248,9 @@ void CMaterialPanel::setSaveNotes(const QStringList &lines)
 
 void CMaterialPanel::updateState()
 {
-	// the reason and the warnings in amber, the errors in red, information in the text colour
-	const QString amber = messageColour(palette(), ToneWarning).name();
-	const QString red = messageColour(palette(), ToneError).name();
+	// the reason and the warnings in amber, the errors in red, information in the text colour (the editor's severities)
+	const QString amber = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Warning).name();
+	const QString red = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error).name();
 	QStringList lines;
 	QStringList html;
 	QStringList tips;

@@ -79,6 +79,7 @@
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
+#include "widgets/severity_colours.h"
 #include "ui/messages_panel.h"
 
 #include <nel/misc/debug.h>
@@ -729,7 +730,7 @@ void CMainWindow::updateBottomTabs()
 	const QString counts = m_MessagesPanel->countText();
 	const QString scene = m_MessagesPanel->scene();
 	m_BottomTabs->setTabText(BottomMessages, total ? QString("Messages (%1)").arg(total) : QString("Messages"));
-	m_BottomTabs->setTabIcon(BottomMessages, total ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), m_BottomTabs->palette()) : QIcon());
+	m_BottomTabs->setTabIcon(BottomMessages, total ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), palette()) : QIcon());
 	m_BottomTabs->setTabToolTip(BottomMessages, total ? QString("What opening %1 said: %2.").arg(scene, counts) : QString("What opening the scene said: its errors, warnings and notes."));
 	if (!m_LoadMessages)
 		return;
@@ -737,7 +738,7 @@ void CMainWindow::updateBottomTabs()
 	const bool said = m_MessagesPanel->count(ProblemWarning) + m_MessagesPanel->count(ProblemInformation) > 0;
 	const QString name = m_LoadMessages->fontMetrics().elidedText(scene, Qt::ElideMiddle, 260);
 	m_LoadMessages->setText(said ? QString("%1 opened with %2").arg(name, counts) : QString());
-	m_LoadMessages->setIcon(said ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), m_LoadMessages->palette()) : QIcon());
+	m_LoadMessages->setIcon(said ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), palette()) : QIcon());
 	m_LoadMessages->setToolTip(said ? QString("Opening %1 said %2: a click shows them in the Messages tab under the view.").arg(scene, counts) : QString());
 	m_LoadMessages->setVisible(said);
 }
@@ -990,7 +991,8 @@ void CMainWindow::createToolBar()
 void CMainWindow::createStatusBar()
 {
 	m_ErrorIcon = new QLabel();
-	m_ErrorIcon->setPixmap(Icons::light(QColor(0xD0, 0x30, 0x30), 12));
+	m_ErrorIcon->setObjectName("errorIcon");
+	m_ErrorIcon->setPixmap(Icons::light(NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error), 12));
 	m_ErrorLabel = new QLabel();
 	m_ErrorLabel->setObjectName("errorLabel");
 	m_ErrorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -1117,9 +1119,11 @@ void CMainWindow::changeEvent(QEvent *event)
 	QMainWindow::changeEvent(event);
 	if (event->type() == QEvent::ActivationChange && isActiveWindow())
 		emit windowActivated();
-	// a theme change: the marks of the Messages tab and of the status bar's line in the colours of the new palette
+	// a theme change: the marks of the Messages tab, of the status bar's line and of its error line in the colours of the new palette
 	if (event->type() == QEvent::PaletteChange && m_MessagesPanel)
 		updateBottomTabs();
+	if (event->type() == QEvent::PaletteChange && m_ErrorIcon)
+		m_ErrorIcon->setPixmap(Icons::light(NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error), 12));
 }
 
 bool CMainWindow::eventFilter(QObject *watched, QEvent *event)

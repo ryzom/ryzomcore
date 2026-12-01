@@ -40,6 +40,8 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QStatusBar>
+#include <QTextCharFormat>
+#include <QTextCursor>
 #include <QTimer>
 #include <QUndoGroup>
 #include <QUndoStack>
@@ -58,6 +60,7 @@
 #include "editor_settings.h"
 #include "project.h"
 #include "ui/document_binding.h"
+#include "widgets/severity_colours.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
 
@@ -969,11 +972,43 @@ void CSceneFileCommands::cancel()
 		m_Job->cancel();
 }
 
-QString CSceneFileCommands::resultText() const
+QString CSceneFileCommands::resultText(std::vector<NLMTLDOC::TSeverity> *severities) const
 {
+	if (severities)
+		severities->clear();
 	if (!m_Job || m_JobKind != JobExport || !m_Job->result().Finished)
 		return QString();
-	return exportResultText(m_Source, m_Plan, m_Job->result(), m_Folder, m_Leftovers);
+	return exportResultText(m_Source, m_Plan, m_Job->result(), m_Folder, m_Leftovers, severities);
+}
+
+void CSceneFileCommands::renderResult()
+{
+	if (!m_ResultText)
+		return;
+	std::vector<NLMTLDOC::TSeverity> severities;
+	const QStringList lines = resultText(&severities).split(QChar('\n'));
+	m_ResultText->clear();
+	QTextCursor cursor(m_ResultText->document());
+	cursor.beginEditBlock();
+	for (int i = 0; i < lines.size(); ++i)
+	{
+		if (i > 0)
+			cursor.insertBlock();
+		const NLMTLDOC::TSeverity severity = i < (int)severities.size() ? severities[i] : NLMTLDOC::SeverityInfo;
+		QTextCharFormat format;
+		if (severity != NLMTLDOC::SeverityInfo)
+			format.setForeground(NLMTLUI::severityColour(m_ResultText->palette(),
+			    severity == NLMTLDOC::SeverityError ? NLMTLUI::TSeverity::Error : NLMTLUI::TSeverity::Warning));
+		cursor.insertText(lines[i], format);
+	}
+	cursor.endEditBlock();
+}
+
+bool CSceneFileCommands::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == m_ResultText && event->type() == QEvent::PaletteChange)
+		renderResult();
+	return QObject::eventFilter(watched, event);
 }
 
 void CSceneFileCommands::showResult()
@@ -989,6 +1024,7 @@ void CSceneFileCommands::showResult()
 		m_ResultText->setObjectName("exportResultText");
 		m_ResultText->setReadOnly(true);
 		m_ResultText->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+		m_ResultText->installEventFilter(this);
 		layout->addWidget(m_ResultText);
 		QDialogButtonBox *buttons = new QDialogButtonBox(m_ResultWindow);
 		m_OpenFolder = buttons->addButton("Show in Folder", QDialogButtonBox::ActionRole);
@@ -1004,7 +1040,7 @@ void CSceneFileCommands::showResult()
 		m_ResultWindow->resize(760, 520);
 	}
 	m_ResultWindow->setWindowTitle(QString("Export of %1").arg(nameOf(m_Source)));
-	m_ResultText->setPlainText(resultText());
+	renderResult();
 	m_ResultWindow->show();
 	m_ResultWindow->raise();
 }

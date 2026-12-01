@@ -38,7 +38,9 @@
 #include <QFileInfo>
 #include <QMenu>
 #include <QMenuBar>
+#include <QApplication>
 #include <QPlainTextEdit>
+#include <QTextBlock>
 #include <QStatusBar>
 #include <QUndoStack>
 
@@ -47,9 +49,12 @@
 #include "doc/sidecar.h"
 #include "doc/user_folders.h"
 #include "integration_support.h"
+#include "test_tree.h"
 #include "ui/main_window.h"
 #include "ui/scene_file_commands.h"
 #include "ui/session_controller.h"
+#include "theme.h"
+#include "widgets/severity_colours.h"
 
 #include "../../nel_material/material_logic.h"
 
@@ -241,6 +246,33 @@ TEST_F(CFileCommandsTest, exportSceneAsksAboutUnsavedEditsRemembersTheFolderAndS
 	EXPECT_EQ(c->resultText().toStdString(), text->toPlainText().toStdString());
 	EXPECT_NE(-1, text->toPlainText().indexOf("exported into")) << text->toPlainText().toStdString();
 	EXPECT_NE(-1, text->toPlainText().indexOf("texture folders")) << "what is needed beside the shapes to look at them";
+	// its errors red and its warnings amber, the editor's severities, also after a theme change; pictures for review
+	for (const TTheme theme : { ThemeLight, ThemeDark })
+	{
+		applyTheme(theme);
+		QApplication::processEvents();
+		std::vector<NLMTLDOC::TSeverity> severities;
+		const QStringList lines = c->resultText(&severities).split(QChar('\n'));
+		ASSERT_EQ((size_t)lines.size(), severities.size());
+		ASSERT_EQ(text->document()->blockCount(), lines.size());
+		int coloured = 0;
+		for (int i = 0; i < lines.size(); ++i)
+		{
+			const QTextBlock block = text->document()->findBlockByNumber(i);
+			if (lines[i].isEmpty() || !block.begin().fragment().isValid())
+				continue;
+			const QColor shown = block.begin().fragment().charFormat().foreground().color();
+			if (severities[i] == NLMTLDOC::SeverityError)
+				EXPECT_EQ(shown, NLMTLUI::severityColour(text->palette(), NLMTLUI::TSeverity::Error)) << lines[i].toStdString();
+			else if (severities[i] == NLMTLDOC::SeverityWarning)
+				EXPECT_EQ(shown, NLMTLUI::severityColour(text->palette(), NLMTLUI::TSeverity::Warning)) << lines[i].toStdString();
+			coloured += severities[i] != NLMTLDOC::SeverityInfo ? 1 : 0;
+		}
+		printf("export result: %d of %d lines coloured as errors or warnings\n", coloured, (int)lines.size());
+		c->resultWindow()->grab().save(QString("%1/severities_export_result_%2.png").arg(testOutputDir(), theme == ThemeLight ? "light" : "dark"));
+	}
+	applyTheme(ThemeSystem);
+	QApplication::processEvents();
 	// the next export starts in the folder of the last one
 	m_ChooserStart.clear();
 	m_Folder.clear();

@@ -48,6 +48,8 @@
 #include <QTabBar>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QStatusBar>
+#include <QImage>
 #include <QUndoGroup>
 #include <QUndoStack>
 #include <QUrl>
@@ -64,12 +66,17 @@
 #include "ui/messages_panel.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
+#include "theme.h"
+#include "widgets/severity_colours.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
 
 #include <nel/misc/debug.h>
 
 #include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstdlib>
 
 namespace {
 
@@ -746,5 +753,102 @@ TEST(CUTMtledWindow, theLogTabIsTheConsoleWithItsCommandLine)
 	QKeyEvent up(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
 	QApplication::sendEvent(log->commandInput(), &up);
 	EXPECT_EQ(log->commandInput()->text(), QString("toUpper console"));
+	window.close();
+}
+
+namespace {
+
+/// How far a colour is from another, the largest difference of a channel
+int colourDistance(const QColor &a, const QColor &b)
+{
+	return std::max(std::abs(a.red() - b.red()), std::max(std::abs(a.green() - b.green()), std::abs(a.blue() - b.blue())));
+}
+
+/// The colour in the middle of a mark (the glossy light of Icons::light, close to its colour there)
+QColor markColour(const QIcon &icon)
+{
+	const QImage image = icon.pixmap(12, 12).toImage();
+	return image.pixelColor(image.width() / 2, image.height() / 2);
+}
+
+/// The panel of the tabs and their bar, as the window shows them
+QImage bottomArea(CMainWindow &window)
+{
+	QWidget *column = window.bottomTabs()->parentWidget()->parentWidget();
+	const int top = window.bottomPanel()->mapTo(column, QPoint(0, 0)).y();
+	return column->grab(QRect(0, top, column->width(), column->height() - top)).toImage();
+}
+
+} // namespace
+
+/// The editor's severities take colours of their own, apart from NeL's log levels: red errors, amber warnings, notes in the text
+/// colour, on the marks of the Messages tab, of its tab, of the status bar's lines and in the Material panel; again after a theme
+/// change. Review pictures in the light and the dark theme.
+TEST(CUTMtledWindow, theEditorsSeveritiesTakeTheirOwnColoursInBothThemes)
+{
+	CWindowFixture fixture;
+	CMemorySession session;
+	const QString path = fixture.scratch().filePath("project/graphics/characters/fyros/fy_hof_armor.max");
+	CMemoryDocument *document = createDemoDocument(path);
+	const TMaterialId stone = document->findMaterial("stone_wall");
+	ASSERT_NE(stone, 0u);
+	SLoadMessage error = loadMessage(ProblemError, "Texture 'stone_wall.tga' is not found in the texture folders of the project.");
+	error.Material = stone;
+	error.MaterialName = "stone_wall";
+	SLoadMessage warning = loadMessage(ProblemWarning, "The zones are shown in a check pattern, without their tiles: no tile bank was found.");
+	SLoadMessage note = loadMessage(ProblemInformation, "Node 'stone_ball' gives no shape: it is a helper.");
+	note.Node = "stone_ball";
+	document->setLoadMessages(QVector<SLoadMessage>() << error << warning << note);
+	document->setLeveledProblems(stone, QStringList() << "The texture 'stone_wall.tga' is not found." << "The alpha of the diffuse texture is not used by this shader.",
+	    QVector<int>() << ProblemError << ProblemWarning);
+	session.addDocument(document);
+	CMainWindow window(&fixture.settings(), ViewportOpenGl);
+	window.setSession(&session);
+	showAt(window, 1280, 800);
+	QString openError;
+	ASSERT_TRUE(window.openFile(path, openError)) << openError.toStdString();
+	processEvents(6);
+	window.showBottomTab(CMainWindow::BottomMessages);
+	window.controller()->selectMaterial(stone);
+	window.showError("A message of the status bar's error line.");
+	processEvents();
+	QTreeWidget *tree = window.messagesPanel()->tree();
+	ASSERT_EQ(tree->topLevelItemCount(), 3);
+	QLabel *errorIcon = window.findChild<QLabel *>("errorIcon");
+	ASSERT_TRUE(errorIcon);
+	QLabel *materialMessage = window.findChild<QLabel *>("materialMessage");
+	ASSERT_TRUE(materialMessage);
+
+	const struct STheme
+	{
+		TTheme Theme;
+		const char *Name;
+	} themes[2] = { { ThemeLight, "light" }, { ThemeDark, "dark" } };
+	for (const STheme &theme : themes)
+	{
+		SCOPED_TRACE(theme.Name);
+		applyTheme(theme.Theme);
+		processEvents();
+		const QPalette palette = tree->palette();
+		const QColor red = NLMTLUI::severityColour(palette, NLMTLUI::TSeverity::Error);
+		const QColor amber = NLMTLUI::severityColour(palette, NLMTLUI::TSeverity::Warning);
+		const QColor text = palette.color(QPalette::Text);
+		EXPECT_LT(colourDistance(markColour(tree->topLevelItem(0)->icon(0)), red), 40) << markColour(tree->topLevelItem(0)->icon(0)).name().toStdString();
+		EXPECT_LT(colourDistance(markColour(tree->topLevelItem(1)->icon(0)), amber), 40) << markColour(tree->topLevelItem(1)->icon(0)).name().toStdString();
+		EXPECT_LT(colourDistance(markColour(tree->topLevelItem(2)->icon(0)), text), 40) << markColour(tree->topLevelItem(2)->icon(0)).name().toStdString();
+		EXPECT_LT(colourDistance(markColour(window.bottomTabs()->tabIcon(CMainWindow::BottomMessages)), red), 40) << "the tab marks the worst";
+		EXPECT_LT(colourDistance(markColour(window.loadMessagesButton()->icon()), red), 40);
+		EXPECT_LT(colourDistance(markColour(QIcon(errorIcon->pixmap())), red), 40);
+		// the Material panel's error and warning in their colours
+		const QString html = materialMessage->text();
+		EXPECT_NE(html.indexOf(QString("color:%1").arg(red.name())), -1) << html.toStdString();
+		EXPECT_NE(html.indexOf(QString("color:%1").arg(amber.name())), -1) << html.toStdString();
+		bottomArea(window).save(QString("%1/severities_messages_%2.png").arg(testOutputDir(), theme.Name));
+		window.statusBar()->grab().save(QString("%1/severities_status_bar_%2.png").arg(testOutputDir(), theme.Name));
+		window.materialPanel()->grab(QRect(0, 0, window.materialPanel()->width(), 200)).save(QString("%1/severities_material_panel_%2.png").arg(testOutputDir(), theme.Name));
+	}
+	applyTheme(ThemeSystem);
+	processEvents();
+	window.setSession(nullptr);
 	window.close();
 }

@@ -167,7 +167,11 @@ QString exportFolderOf(const QString &kind);
 /// not, the notes of the plan, and the staging folders an export that did not end left in the folder. folder is the
 /// folder as the text names it (an endpoint with untrusted content gives it relative to the graphics folder); the leftovers
 /// are named by their folder names.
-QString exportResultText(const QString &source, const SExportPlan &plan, const SToolJobResult &result, const QString &folder, const QStringList &leftovers);
+/// severities, when given, gets the severity of each line of the text: an error (what failed, what the tools reported as errors and
+/// what was not written), a warning (what the tools said besides, what was left undone or not removed, the folders left), else
+/// a note; the window colours them.
+QString exportResultText(const QString &source, const SExportPlan &plan, const SToolJobResult &result, const QString &folder, const QStringList &leftovers,
+    std::vector<TSeverity> *severities = nullptr);
 
 /// The tile bank of the ecosystem of a ligo brick, the one the document draws its zones with (findZoneBank:
 /// 'landscape/_texture_tiles/<ecosystem>/<ecosystem>.bank' of the graphics folder, for a file of

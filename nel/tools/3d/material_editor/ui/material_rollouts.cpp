@@ -48,6 +48,7 @@
 #include "widgets/elided_label.h"
 #include "widgets/map_button.h"
 #include "widgets/rollout.h"
+#include "widgets/severity_colours.h"
 #include "widgets/spinner.h"
 
 #include <nel/misc/common.h>
@@ -1393,7 +1394,7 @@ void CMaterialRollouts::refreshMultiBitmap()
 		const QString path = resolvedFile(texture.MultiFiles[k], &error);
 		field->setProperty("resolvedPath", path);
 		QPalette palette = field->palette();
-		palette.setColor(QPalette::Text, (!authored.isEmpty() && path.isEmpty()) ? QColor(200, 30, 30) : QApplication::palette().color(QPalette::Text));
+		palette.setColor(QPalette::Text, (!authored.isEmpty() && path.isEmpty()) ? NLMTLUI::severityColour(QApplication::palette(), NLMTLUI::TSeverity::Error) : QApplication::palette().color(QPalette::Text));
 		field->setPalette(palette);
 		const QString note = m_TextureNote && !path.isEmpty() ? m_TextureNote(path) : QString();
 		field->setToolTip(authored.isEmpty() ? QString("ID %1 has no file: Get chooses one, or drop a texture file here").arg(k + 1)

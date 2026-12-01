@@ -1432,3 +1432,51 @@ TEST(CUTMtledDocExport, aFolderWhoseNameLooksLikeAPlaceholderGetsTheFilesItself)
 		EXPECT_TRUE(e == "root" || e == QFileInfo(out).fileName()) << e.toStdString();
 	EXPECT_TRUE(QDir(out).entryList(QStringList() << (CToolJob::stagingPrefix() + "*"), QDir::Dirs | QDir::Hidden).isEmpty());
 }
+
+/// The result of an export gives each line its severity, for the window: what failed, what the tools reported as errors and what
+/// was not written an error, what the tools said besides a warning, the rest a note; a message of several lines keeps them in step
+TEST(CUTMtledDocExport, theResultTextGivesEachLineItsSeverity)
+{
+	SExportPlan plan;
+	SToolStep shapes;
+	shapes.Title = "Shapes";
+	plan.Steps.push_back(shapes);
+	SToolStep groups;
+	groups.Title = "Instance groups";
+	plan.Steps.push_back(groups);
+	SToolJobResult result;
+	result.Finished = true;
+	SStepResult written;
+	written.Status = SStepResult::Written;
+	written.Files << "shape/crate.shape";
+	written.Errors << "node 'Box02': no mesh to export";
+	written.Warnings << "texture 'bark.dds' not found\nin the texture folders";
+	SStepResult failed;
+	failed.Status = SStepResult::Failed;
+	failed.Error = "the tool ended with the code 1";
+	result.Steps.push_back(written);
+	result.Steps.push_back(failed);
+	result.NotMoved << "shape/barrel.shape: in use by another program";
+	std::vector<TSeverity> severities;
+	const QString text = exportResultText("C:/project/graphics/crate.max", plan, result, "C:/out", QStringList(), &severities);
+	const QStringList lines = text.split(QChar('\n'));
+	ASSERT_EQ((size_t)lines.size(), severities.size()) << text.toStdString();
+	const auto severityOf = [&lines, &severities](const QString &start) {
+		for (int i = 0; i < lines.size(); ++i)
+			if (lines[i].trimmed().startsWith(start))
+				return (int)severities[i];
+		return -1;
+	};
+	EXPECT_EQ(severityOf("crate.max exported"), (int)SeverityError) << "a step failed";
+	EXPECT_EQ(severityOf("Shapes:"), (int)SeverityError) << "its tool reported errors";
+	EXPECT_EQ(severityOf("shape/crate.shape"), (int)SeverityInfo);
+	EXPECT_EQ(severityOf("node 'Box02': no mesh to export"), (int)SeverityError);
+	EXPECT_EQ(severityOf("Instance groups:"), (int)SeverityError);
+	EXPECT_EQ(severityOf("What the tools said"), (int)SeverityWarning);
+	EXPECT_EQ(severityOf("texture 'bark.dds' not found"), (int)SeverityWarning);
+	EXPECT_EQ(severityOf("in the texture folders"), (int)SeverityWarning) << "the second line of a message keeps its severity";
+	EXPECT_EQ(severityOf("Not written:"), (int)SeverityError);
+	EXPECT_EQ(severityOf("shape/barrel.shape: in use"), (int)SeverityError);
+	// the same words without the severities
+	EXPECT_EQ(exportResultText("C:/project/graphics/crate.max", plan, result, "C:/out", QStringList()).toStdString(), text.toStdString());
+}
