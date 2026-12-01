@@ -64,6 +64,7 @@
 #include "../../pipeline_max/builtin/multi_mtl.h"
 #include "../../pipeline_max/builtin/node_impl.h"
 #include "../../pipeline_max_export_common/appdata_util.h"
+#include "../../pipeline_max_export_common/node_props.h"
 #include "../../pipeline_max_export_common/export_ids.h"
 #include "../../pipeline_max_export_shape/lm_scene_build.h"
 #include "../../pipeline_max_export_shape/max_shape_build.h"
@@ -1136,18 +1137,17 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		}
 		else if (s.Kind != SceneNodeHelper && s.Kind != SceneNodeCamera && s.Kind != SceneNodeOther)
 		{
-			if (APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_DONOTEXPORT, "") == "1")
+			if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::DontExport))
 			{
 				s.Export |= ExportFlaggedOff;
 				what << "flagged not to export";
 			}
-			if (APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_COLLISION, "") == "1" || APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_COLLISION_EXTERIOR, "") == "1")
+			if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::Collision) || NODEPROPS::nodePropBool(n, NLSCENEPROPS::CollisionExterior))
 			{
 				s.Export |= ExportCollision;
 				what << "a collision mesh";
 			}
-			const std::string accel = APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_ACCEL, "");
-			if (!accel.empty() && accel != "0" && accel != "32")
+			if (NODEPROPS::nodePropInt(n, NLSCENEPROPS::AccelType) != 0)
 			{
 				s.Export |= ExportAccelerator;
 				what << "a portal or cluster";

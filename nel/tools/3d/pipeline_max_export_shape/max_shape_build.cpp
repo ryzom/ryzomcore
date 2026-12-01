@@ -263,7 +263,7 @@ static uint8 lodSlotFlags(CNodeImpl *n)
 		flags |= NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendIn;
 	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendOut))
 		flags |= NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodCoarseMesh))
 		flags |= NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
 	return flags;
 }
@@ -526,7 +526,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		lmRecv.NodeName = name;
 		lmRecv.BaseBuild = buildBaseMesh;
 		lmRecv.MultiLod = lodCount > 0;
-		lmRecv.StaticLod = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_DYNAMIC_MESH, "") != "1";
+		lmRecv.StaticLod = !NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodDynamicMesh);
 		lmRecv.WantMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0;
 		if (lmRecv.WantMrm)
 		{
@@ -558,7 +558,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		// the LOD-slave gate in exportFile that keeps slaves from producing their own .shape).
 		NL3D::CMeshMultiLod::CMeshMultiLodBuild mlBuild;
 		mlBuild.BaseMesh = buildBaseMesh;
-		mlBuild.StaticLod = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_DYNAMIC_MESH, "") != "1";
+		mlBuild.StaticLod = !NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodDynamicMesh);
 
 		uint numMaterials = (uint)buildBaseMesh.Materials.size();
 		bool anyOk = false;
@@ -953,7 +953,7 @@ bool nodeHasCoarseLod(INode &node, const SSceneNodes &nodes)
 		std::map<std::string, INode *>::const_iterator lodIt = nodes.NodesByName.find(NLMISC::toLowerAscii(nm));
 		if (lodIt == nodes.NodesByName.end()) continue;
 		CNodeImpl *lodNode = dynamic_cast<CNodeImpl *>(lodIt->second);
-		if (getScriptAppDataStr(lodNode, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
+		if (NODEPROPS::nodePropBool(lodNode, NLSCENEPROPS::LodCoarseMesh))
 			haveCoarse = true;
 	}
 	return haveCoarse;

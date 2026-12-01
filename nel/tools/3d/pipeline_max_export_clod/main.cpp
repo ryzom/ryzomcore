@@ -71,6 +71,7 @@
 #include "../pipeline_max_export_common/max_scene.h"
 #include "../pipeline_max_export_common/physique_skin.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/node_props.h"
 
 #include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/builtin/i_node.h"
@@ -117,12 +118,12 @@ static bool isToBeExported(INode &node)
 	    || cid == CLASSID_PACS_CYL)
 		return false;
 
-	// DONOTEXPORT
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_DONOTEXPORT, "") == "1")
+	// A node flagged not to export gives no product
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::DontExport))
 		return false;
 
-	// CHARACTER_LOD must be "1" (maxscript isLodCharacter)
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_CHARACTER_LOD, "") != "1")
+	// The export script takes the nodes whose Export as Lod character entry is 1
+	if (!NODEPROPS::nodePropBool(n, NLSCENEPROPS::CharacterLod))
 		return false;
 
 	return true;

@@ -783,7 +783,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			extras->setBool("nel_lod_blend_in", true);
 		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendOut))
 			extras->setBool("nel_lod_blend_out", true);
-		if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
+		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodCoarseMesh))
 			extras->setBool("nel_lod_coarse_mesh", true);
 		if (getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0))
 		{
@@ -829,11 +829,11 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 				{
 					std::map<std::string, INode *>::iterator lodIt = nodesByName.find(NLMISC::toLowerAscii(nm));
 					if (lodIt != nodesByName.end()
-						&& getScriptAppDataStr(dynamic_cast<CNodeImpl *>(lodIt->second), NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
+					    && NODEPROPS::nodePropBool(dynamic_cast<CNodeImpl *>(lodIt->second), NLSCENEPROPS::LodCoarseMesh))
 						haveCoarse = true;
 				}
 			}
-			if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_DYNAMIC_MESH, "") == "1")
+			if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodDynamicMesh))
 				extras->setBool("nel_lod_dynamic_mesh", true);
 		}
 		extras->setBool("nel_coarse", haveCoarse);

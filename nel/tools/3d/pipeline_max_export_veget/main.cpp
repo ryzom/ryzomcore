@@ -64,6 +64,7 @@
 #include "../pipeline_max_export_common/db_path.h"
 #include "../pipeline_max_export_common/max_scene.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/node_props.h"
 
 #include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/builtin/i_node.h"
@@ -114,13 +115,11 @@ static bool isToBeExported(INode &node)
 	if (cid.a() == CLASSID_PARTA_NEL_PS)
 		return false;
 
-	// Reference gates on VEGETABLE appdata == "1"
-	std::string veg = getScriptAppDataStr(n, NEL3D_APPDATA_VEGETABLE, "");
-	if (veg != "1") return false;
+	// The export script takes the nodes whose Vegetable entry is 1
+	if (!NODEPROPS::nodePropBool(n, NLSCENEPROPS::Vegetable)) return false;
 
-	// Reference does not explicitly skip DONOTEXPORT in isToBeExported (the maxscript checks it
-	// before the VEGETABLE check), so honor it here for parity.
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_DONOTEXPORT, "") == "1")
+	// A node flagged not to export gives no product (the script tests it before the Vegetable entry)
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::DontExport))
 		return false;
 
 	return true;
