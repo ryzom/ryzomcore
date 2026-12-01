@@ -56,9 +56,21 @@ class CJsonValue;
 /// defaults are those of a node without any). Each Has flag says that the place gave the key.
 struct CNodeProperties
 {
-	/// nel_shape: the meshes of the node build a shape (default true).
+	/// nel_shape: the meshes of the node build a shape (default true). The NeL properties the node stores
+	/// (nel_props, by the property table) decide over it: a node flagged not to export, a collision mesh, a
+	/// portal or a cluster gives no shape, as the shape process leaves such a node of a .max file out.
 	bool HasShape;
 	bool Shape;
+	/// Why Shape is false.
+	enum TNotExported
+	{
+		ExportedNode = 0,
+		FlaggedOff,
+		CollisionMesh,
+		CollisionMeshExterior,
+		Accelerator
+	};
+	uint8 NotExported;
 	/// nel_instance_name: the node is an instance placed by its name, not a shape of its own.
 	bool HasInstanceName;
 	std::string InstanceName;
@@ -75,6 +87,7 @@ struct CNodeProperties
 	CNodeProperties()
 	    : HasShape(false)
 	    , Shape(true)
+	    , NotExported(ExportedNode)
 	    , HasInstanceName(false)
 	    , HasSkeletonRoot(false)
 	    , SkeletonRoot(false)
@@ -91,8 +104,14 @@ struct CNodeProperties
 /// Reads the node keys of one extras object: the keys of the vocabulary above it has, with their Has
 /// flags; its other nel_* keys go to notRead. False for a key of the wrong type: key receives it and
 /// expected what it takes.
+/// \a converterLayout: the layout of the NeL data of a file a converter wrote (asset.extras.nel_layout), -1 for
+/// any other place (a sidecar, a model that is no converter's). Whether a node gives a shape is decided as the
+/// build from that file decides it: in a converter's file of layout 3 and later by the node's properties alone
+/// (NLSCENEPROPS::nodeShapeSwitch; nel_shape is the converter's mark of what they said at the conversion), in one of
+/// before by nel_shape alone (its properties are not read), elsewhere by the properties with nel_shape as the
+/// older name of Don't export.
 bool readNodeKeys(const NLGLTF::CJsonValue &extras, CNodeProperties &properties, std::set<std::string> &notRead, std::string &key,
-    std::string &expected);
+    std::string &expected, int converterLayout = -1);
 
 /// The properties of a node that two places give: every key over has replaces the one of into. The order
 /// of the places is the rule of mesh_utils.h (meshUtilsMaterialSource): the model's sidecar over the

@@ -49,15 +49,18 @@ namespace NL3D {
 
 struct CNodeContext
 {
-	CNodeContext() :
-		InternalNode(NULL),
-		IsBone(false)
+	CNodeContext()
+	    : InternalNode(NULL)
+	    , IsBone(false)
+	    , NotExported(0)
 	{
 
 	}
 
 	const NL_NODE_INTERNAL_TYPE *InternalNode;
 	bool IsBone;
+	/// Why its shape is built for a view only (CNodeProperties::TNotExported; 0: an exported shape)
+	uint8 NotExported;
 
 	// NLMISC::CMatrix Transform; // TODO
 	NLMISC::CSmartPtr<NL3D::IShape> Shape;

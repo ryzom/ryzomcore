@@ -75,6 +75,10 @@ struct CMeshUtilsSettings
 	// working skeleton, and to measure the accuracy floor of that path.
 	// See wiki: nel_gltf_extras.md.
 	bool IgnoreNelExtras;
+	/// Build also the shape of a node with meshes that writes none because of a switch of its own (flagged not
+	/// to export, a collision mesh, a portal or a cluster): CMeshUtilsShape::NotExported says which. For a view
+	/// that shows the whole scene; exportSceneFiles refuses a scene built so.
+	bool UnexportedShapes;
 
 	// A caller that decides the NeL materials of the scene itself (see IMeshUtilsMaterialHook); NULL for the
 	// exporters. Not owned.
@@ -222,9 +226,13 @@ struct CMeshUtilsShape
 	NLMISC::CMatrix WorldMatrix;
 	std::vector<CMeshUtilsShapeSlot> Slots;
 	sint Node; ///< the node it is built from, an index in CMeshUtilsScene::nodes() (-1 when that has none)
+	/// Why the export writes no file of this shape (CNodeProperties::TNotExported; 0: it writes one). Not 0 only
+	/// in a scene built with CMeshUtilsSettings::UnexportedShapes.
+	uint8 NotExported;
 
 	CMeshUtilsShape()
 	    : Node(-1)
+	    , NotExported(0)
 	{
 	}
 };
@@ -302,9 +310,13 @@ struct CMeshUtilsNode
 	bool Bone; ///< a bone of the skeleton
 	sint FileNode; ///< a glTF paired with the import: the node of the file, else -1
 	sint FileMesh; ///< the glTF mesh of that node, -1 without one; its primitives are Meshes in order
+	/// A node with meshes that writes no shape because of a switch of its own: which (CNodeProperties::TNotExported;
+	/// 0: none of them)
+	uint8 NotExported;
 
 	CMeshUtilsNode()
 	    : Parent(-1)
+	    , NotExported(0)
 	    , Light(false)
 	    , Camera(false)
 	    , Bone(false)

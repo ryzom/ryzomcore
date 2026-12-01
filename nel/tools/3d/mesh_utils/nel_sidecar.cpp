@@ -34,6 +34,7 @@
 #include <nel/pipeline/tool_logger.h>
 
 #include "../nel_gltf/json_value.h"
+#include "../nel_gltf/gltf_node_props.h"
 
 using namespace NLMISC;
 using NLGLTF::CJsonValue;
@@ -55,7 +56,8 @@ const CNodeProperties *findNodeProperties(const TNodePropertiesMap &nodes, const
 	return it == nodes.end() ? NULL : &it->second;
 }
 
-bool readNodeKeys(const CJsonValue &extras, CNodeProperties &properties, std::set<std::string> &notRead, std::string &key, std::string &expected)
+bool readNodeKeys(const CJsonValue &extras, CNodeProperties &properties, std::set<std::string> &notRead, std::string &key, std::string &expected,
+    int converterLayout)
 {
 	for (uint m = 0; m < (uint)extras.members().size(); ++m)
 	{
@@ -122,6 +124,12 @@ bool readNodeKeys(const CJsonValue &extras, CNodeProperties &properties, std::se
 				expected = "a number";
 			}
 		}
+		else if (key == NLGLTF::NodePropsMember || key == NLGLTF::NodePropsConvertedMember)
+		{
+			// read below, through the property table
+			if (!value.isObject())
+				expected = "an object";
+		}
 		else if (key.compare(0, 4, "nel_") == 0)
 		{
 			notRead.insert(key);
@@ -130,6 +138,28 @@ bool readNodeKeys(const CJsonValue &extras, CNodeProperties &properties, std::se
 			return false;
 	}
 	key.clear();
+	// The switches that keep a node with meshes from giving a shape, from the properties the node stores
+	if (converterLayout >= 3 || (converterLayout < 0 && extras.get(NLGLTF::NodePropsMember)))
+	{
+		const NLGLTF::CGltfNodeProps props(&extras);
+		// (the values of the two enumerations are the same, in the same order)
+		uint8 why = (uint8)NLSCENEPROPS::nodeShapeSwitch(props);
+		// a place that is no converter's file: nel_shape is the older name of Don't export, where the properties
+		// have no entry for it
+		if (why == CNodeProperties::ExportedNode && converterLayout < 0 && !props.hasEntry(NLSCENEPROPS::DontExport) && properties.HasShape
+		    && !properties.Shape)
+			why = CNodeProperties::FlaggedOff;
+		if (converterLayout >= 3 || why != CNodeProperties::ExportedNode || props.hasEntry(NLSCENEPROPS::DontExport))
+		{
+			properties.HasShape = true;
+			properties.Shape = why == CNodeProperties::ExportedNode;
+		}
+		properties.NotExported = why;
+	}
+	else
+	{
+		properties.NotExported = properties.HasShape && !properties.Shape ? CNodeProperties::FlaggedOff : CNodeProperties::ExportedNode;
+	}
 	return true;
 }
 
@@ -139,6 +169,7 @@ void mergeNodeProperties(const CNodeProperties &over, CNodeProperties &into)
 	{
 		into.HasShape = true;
 		into.Shape = over.Shape;
+		into.NotExported = over.NotExported;
 	}
 	if (over.HasInstanceName)
 	{

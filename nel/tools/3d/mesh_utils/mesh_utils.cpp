@@ -135,6 +135,7 @@ private:
 
 CMeshUtilsSettings::CMeshUtilsSettings()
     : IgnoreNelExtras(false)
+    , UnexportedShapes(false)
     , MaterialHook(NULL)
     , ModelSidecar(true)
     , ModelExtras(true)
@@ -195,7 +196,7 @@ static void importRootShape(CMeshUtilsContext &context, const aiNode *node)
 	const std::string name = context.SceneRootName;
 	// what the model's NeL data makes of it first: a node that writes no shape file needs no name of its own
 	const CNodeProperties properties = nodePropertiesOf(context, node, name);
-	if (!properties.Shape)
+	if (!properties.Shape && !context.Settings.UnexportedShapes)
 	{
 		nldebug("Shape '%s' not built: nel_shape is false", name.c_str());
 		return;
@@ -231,6 +232,7 @@ static void importRootShape(CMeshUtilsContext &context, const aiNode *node)
 	nldebug("Shape '%s' found containing '%u' meshes on the root node", name.c_str(), node->mNumMeshes);
 	context.RootNode.InternalNode = node;
 	context.RootName = name;
+	context.RootNode.NotExported = properties.Shape ? 0 : (properties.NotExported ? properties.NotExported : (uint8)CNodeProperties::FlaggedOff);
 	buildNodeShape(context, node, name, context.RootNode);
 }
 
@@ -241,7 +243,7 @@ static void importNodeShape(CMeshUtilsContext &context, const aiNode *node)
 {
 	const std::string name = node->mName.C_Str();
 	const CNodeProperties properties = nodePropertiesOf(context, node, name);
-	if (!properties.Shape)
+	if (!properties.Shape && !context.Settings.UnexportedShapes)
 	{
 		nldebug("Shape '%s' not built: nel_shape is false", name.c_str());
 		return;
@@ -286,6 +288,7 @@ static void importNodeShape(CMeshUtilsContext &context, const aiNode *node)
 		return;
 	}
 	nldebug("Shape '%s' found containing '%u' meshes", name.c_str(), node->mNumMeshes);
+	nodeContext.NotExported = properties.Shape ? 0 : (properties.NotExported ? properties.NotExported : (uint8)CNodeProperties::FlaggedOff);
 	buildNodeShape(context, node, name, nodeContext);
 }
 
@@ -615,6 +618,11 @@ static bool collectNodes(const CMeshUtilsContext &context, const aiNode *node, s
 			n.Camera = n.Camera || scene->mCameras[c]->mName == node->mName;
 		TNodeContextMap::const_iterator nc = context.Nodes.find(node->mName.C_Str());
 		n.Bone = root ? context.RootNode.IsBone : nc != context.Nodes.end() && nc->second.InternalNode == node && nc->second.IsBone;
+		if (node->mNumMeshes)
+		{
+			const CNodeProperties properties = nodePropertiesOf(context, node, n.Name);
+			n.NotExported = properties.Shape ? 0 : (properties.NotExported ? properties.NotExported : (uint8)CNodeProperties::FlaggedOff);
+		}
 		std::map<const void *, uint>::const_iterator fileNode = context.ModelFileNodeIndex.find(node);
 		if (fileNode != context.ModelFileNodeIndex.end())
 		{
@@ -1090,6 +1098,7 @@ static void addBuiltShape(CMeshUtilsScene::CImpl &impl, const std::string &name,
 	CMeshUtilsShape &shape = impl.Shapes.back();
 	shape.Name = name;
 	shape.Shape = nodeContext.Shape;
+	shape.NotExported = nodeContext.NotExported;
 	std::map<const aiNode *, uint>::const_iterator node = impl.NodeIndex.find(nodeContext.InternalNode);
 	if (node != impl.NodeIndex.end())
 		shape.Node = (sint)node->second;
@@ -1167,6 +1176,13 @@ bool exportSceneFiles(CMeshUtilsScene &meshUtilsScene)
 		return false;
 	}
 	CMeshUtilsContext &context = impl.Context;
+
+	// A scene built with the shapes of the nodes the export does not write is for a view
+	if (impl.Settings.UnexportedShapes)
+	{
+		impl.Error = "The scene was built with the shapes of the nodes that are not exported (for a view): it is not exported";
+		return false;
+	}
 
 	// A node that gives no shape fails the export, before anything is written: nothing is skipped silently
 	if (!context.NodeIssues.empty())

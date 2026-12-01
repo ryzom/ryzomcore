@@ -271,6 +271,12 @@ bool exportContentOf(const CDocument &document, SExportContent &content, QString
 				content.ConverterGltf = extras && extras->isObject() && extras->get("nel_source");
 				const NLGLTF::CJsonValue *scene = content.ConverterGltf ? extras->get("nel_lmscene") : nullptr;
 				content.LightmapScene = scene && scene->isObject();
+				if (content.ConverterGltf)
+				{
+					content.ConverterLayout = (int)extras->getInt("nel_layout", 1);
+					const NLGLTF::CJsonValue *shapeAnims = extras->get("nel_shape_anims");
+					content.ShapeAnimations = shapeAnims && shapeAnims->isArray() && shapeAnims->size() != 0;
+				}
 				if (content.LightmapScene)
 					content.LightmapSceneName = QString::fromUtf8(scene->getString("name", std::string()).c_str());
 				if (content.ConverterGltf)
@@ -497,7 +503,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		{
 			// the exact route writes every process's files: each kind into its folder
 			mesh.Arguments << "-d" << "{stage:out}" << "--coarse-dst" << "{stage:coarse}" << "--ig-dst" << "{stage:ig}" << "--anim-dst" << "{stage:anim}"
-			               << "--zone-dst" << "{stage:zone}" << "{source}";
+			               << "--shape-anim-dst" << "{stage:shape_anim}" << "--zone-dst" << "{stage:zone}" << "{source}";
 			const char *kinds[][3] = { { "shape", "shape", "Shapes" }, { "veget", "veget", "Vegetables" }, { "clod", "clod", "Character LODs" },
 				{ "cmb", "cmb", "Collision meshes" }, { "swt", "swt", "Skeleton weight template" }, { "pacs_prim", "pacs_prim", "PACS primitives" },
 				{ "skel", "skel", "Skeleton" } };
@@ -509,6 +515,7 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 			mesh.Outputs.push_back(output("coarse", "shape_coarse", QStringList() << "shape"));
 			mesh.Outputs.push_back(output("ig", "ig", QStringList() << "ig"));
 			mesh.Outputs.push_back(output("anim", "anim", QStringList() << "anim"));
+			mesh.Outputs.push_back(output("shape_anim", "shape_anim", QStringList() << "anim"));
 			mesh.Outputs.push_back(output("zone/zones", "zone", QStringList() << "zone"));
 			mesh.Outputs.push_back(output("zone/zoneligos", "zoneligo", QStringList() << "ligozone"));
 			mesh.Outputs.push_back(output("out", QString(), QStringList() << "lmscene"));
@@ -517,8 +524,15 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 			plan.Kinds.push_back(kind("anim", "Animation", true, "From the glTF."));
 			plan.Kinds.push_back(kind("zone", "Zones", true, "From the glTF."));
 			plan.Kinds.push_back(kind("zoneligo", "Ligo zones", true, "From the glTF."));
-			plan.Kinds.push_back(kind("shape_anim", "Default animations of the objects", false,
-			    "A glTF saved from a .max file does not hold the default animations of its objects: export the .max file for them."));
+			if (content.ShapeAnimations)
+				plan.Kinds.push_back(kind("shape_anim", "Default animations of the objects", true, "From the glTF."));
+			else if (content.ConverterLayout >= 3)
+				plan.Kinds.push_back(kind("shape_anim", "Default animations of the objects", false,
+				    "The glTF holds none: no object was flagged for automatic animation, and exported, when it was saved from the .max file."));
+			else
+				plan.Kinds.push_back(kind("shape_anim", "Default animations of the objects", false,
+				    "This glTF was saved by an earlier version of the editor, which did not keep the default animations of the objects: "
+				    "save the .max file as glTF again for them."));
 		}
 		mesh.KeepOnFailure = content.ConverterGltf;
 		plan.Steps.push_back(mesh);

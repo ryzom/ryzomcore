@@ -259,7 +259,9 @@ bool readModelExtrasBytes(const std::string &bytes, const std::string &path, CMo
 		material.Built = built;
 	}
 
-	// The nodes
+	// The nodes. (In a converter's file what a node's properties decide follows the layout of its NeL data, as in
+	// the build from that file: readNodeKeys.)
+	const int converterLayout = extras.NelSource ? (int)assetExtras->getInt("nel_layout", 1) : -1;
 	const CJsonValue *nodes = root.get("nodes");
 	if (nodes && !nodes->isArray())
 	{
@@ -303,7 +305,7 @@ bool readModelExtrasBytes(const std::string &bytes, const std::string &path, CMo
 			continue;
 		std::set<std::string> nodeNotRead;
 		std::string key, expected;
-		if (!readNodeKeys(*ex, node.Properties, nodeNotRead, key, expected))
+		if (!readNodeKeys(*ex, node.Properties, nodeNotRead, key, expected, converterLayout))
 		{
 			tellSidecarProblem(logger, sourceFilePath, true, nodeWhere(path, i, node) + ": " + key + " is not " + expected + ": repair it", messages);
 			return false;

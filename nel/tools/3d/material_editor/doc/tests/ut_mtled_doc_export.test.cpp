@@ -1158,6 +1158,93 @@ TEST_F(CUTMtledDocExportCorpus, defaultAnimationsVegetablesCharacterLodsAndCoars
 	EXPECT_TRUE(has("shape_coarse/ma_milestone.shape"));
 }
 
+// Save As glTF of a .max file keeps the nodes the file's own switches keep out of the export: a face flagged not to
+// export, the collision meshes, portals and cluster of a building. The glTF, loaded as the window loads a scene, has
+// the shapes of the .max file with what each is to the export: the same Exported and the same Everything.
+TEST_F(CUTMtledDocExportCorpus, aGltfSavedFromAMaxFileHasTheSameExportedAndEverything)
+{
+	const char *files[] = { "stuff/fyros/agents/actors/male/fy_hom_armor00.max", "stuff/fyros/decors/constructions/fy_cn_smokehouse.max" };
+	SDocumentOptions everything;
+	everything.AllGeometryNodes = true;
+	m_Session.setOptions(everything);
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		CDocument *doc = open(files[f]);
+		if (!doc)
+			GTEST_SKIP() << files[f] << " is not in the graphics checkout";
+		// what each shape of the .max file is to the export, by the name of its node. A water shape, a flare and
+		// a remanence are in the glTF as their parameters, without a mesh a viewer reads: the editor, which reads a
+		// glTF through the import, has no shape of them (a known limit of its view of a glTF, counted here).
+		std::map<std::string, TShapeRole> ofMax;
+		uint withoutMesh = 0;
+		for (const SDocShape &shape : doc->shapes())
+		{
+			if (shape.ClassName == "water" || shape.ClassName == "flare" || shape.ClassName == "remanence")
+				++withoutMesh;
+			else
+				ofMax[NLMISC::toLowerAscii(shape.Name.toStdString())] = shape.Role;
+		}
+		SExportContent content;
+		QString error;
+		ASSERT_TRUE(exportContentOf(*doc, content, error));
+		CScratchProject project(NLMISC::toString("doc_export_everything_%u", (uint)f).c_str());
+		const QString folder = QString::fromStdString(project.graphics()) + "/saved";
+		QDir().mkpath(folder);
+		CToolJob convert(folder, gltfConverterSteps(content));
+		convert.setSource(content.File, true);
+		convert.setKeepStaging(true);
+		ASSERT_TRUE(runJob(convert, 600000));
+		ASSERT_EQ(SStepResult::Written, convert.result().Steps[0].Status) << convert.result().Steps[0].Error.toStdString();
+		const QString staged = convert.stagePath(0, "gltf");
+		const QString stem = QFileInfo(QString::fromUtf8(files[f])).completeBaseName().toLower();
+		std::string bytes;
+		ASSERT_TRUE(readFileBytes((staged + "/" + stem + ".gltf").toStdString(), bytes));
+		const QString target = folder + "/" + stem + ".gltf";
+		QStringList written;
+		ASSERT_TRUE(writeGltfCopyFiles(bytes, staged, target, std::function<bool(const QString &, QString &)>(), written, error)) << error.toStdString();
+		convert.discardStaging();
+		m_Session.close(doc);
+
+		CSession session;
+		session.setOptions(everything);
+		ASSERT_TRUE(project.initSession(session));
+		CDocument *gltf = session.open(target, OpenBlocking);
+		ASSERT_TRUE(gltf && gltf->isLoaded()) << (gltf ? gltf->lastMessage().toStdString() : std::string());
+		std::map<std::string, TShapeRole> ofGltf;
+		for (const SDocShape &shape : gltf->shapes())
+			ofGltf[NLMISC::toLowerAscii(shape.Name.toStdString())] = shape.Role;
+		uint exported = 0, others = 0;
+		for (std::map<std::string, TShapeRole>::const_iterator it = ofMax.begin(); it != ofMax.end(); ++it)
+		{
+			std::map<std::string, TShapeRole>::const_iterator other = ofGltf.find(it->first);
+			if (other == ofGltf.end())
+			{
+				ADD_FAILURE() << "the shape '" << it->first << "' of the .max file (role " << (int)it->second << ") is not in the glTF";
+				continue;
+			}
+			EXPECT_EQ((int)it->second, (int)other->second) << "the shape '" << it->first << "' is another thing to the export in the glTF";
+			if (it->second == ShapeExported)
+				++exported;
+			else
+				++others;
+		}
+		for (std::map<std::string, TShapeRole>::const_iterator it = ofGltf.begin(); it != ofGltf.end(); ++it)
+			EXPECT_TRUE(ofMax.count(it->first)) << "the glTF has the shape '" << it->first << "' (role " << (int)it->second << "), the .max file has none";
+		EXPECT_GT(exported, 0u);
+		EXPECT_GT(others, 0u) << "the file has no node its switches keep out of the export: it shows nothing here";
+		std::cout << files[f] << ": " << exported << " exported shapes, " << others << " for Everything alone, " << withoutMesh
+		          << " shapes without a mesh in the glTF (water, flare, remanence)" << std::endl;
+		// and the words of a node the export leaves out say why
+		bool flaggedOrCollision = false;
+		for (TSceneNodeId id : gltf->sceneNodeIds())
+			flaggedOrCollision = flaggedOrCollision || (gltf->sceneNode(id)->Export & (ExportFlaggedOff | ExportCollision | ExportAccelerator)) != 0;
+		EXPECT_TRUE(flaggedOrCollision);
+		session.close(gltf);
+	}
+	m_Session.setOptions(SDocumentOptions());
+}
+
 TEST_F(CUTMtledDocExportCorpus, aConverterGltfUnderAnotherNameExportsAsTheToolsWithItsLightmaps)
 {
 	// Save As glTF of a .max file: the converter's glTF, written under another name with its buffer named after it

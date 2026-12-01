@@ -952,10 +952,16 @@ bool CDocumentBindingScene::assign(const std::vector<quint32> &nodes, TMaterialI
 
 QString CDocumentBindingScene::everythingUnavailable() const
 {
+	// a .max file, and a model with nodes its NeL properties keep out of the export (a glTF saved from a .max file
+	// carries those of the .max file): Everything shows them
 	NLMTLDOC::CDocument *doc = m_Owner->document();
-	if (doc && doc->kind() != NLMTLDOC::DocumentMax)
-		return QString("This kind of file holds only what it exports: Everything adds the nodes of a .max file that the export writes no shape of.");
-	return QString();
+	if (!doc || doc->kind() == NLMTLDOC::DocumentMax)
+		return QString();
+	for (const NLMTLDOC::SDocShape &shape : doc->shapes())
+		if (shape.Role != NLMTLDOC::ShapeExported)
+			return QString();
+	return QString("Every node of this file that has a mesh is exported: Everything has nothing to add here. It adds the nodes that are flagged "
+	               "not to export, the collision meshes, the portals and the clusters.");
 }
 
 bool CDocumentBindingScene::nodeDraws(quint32 node, bool everything) const

@@ -70,6 +70,11 @@ struct SExportContent
 	/// A glTF written by the .max converter (asset.extras.nel_source), and whether it carries a lightmap scene.
 	bool ConverterGltf = false;
 	bool LightmapScene = false;
+	/// Of such a glTF: the layout of its NeL data (asset.extras.nel_layout, 1 for a file without it), and whether it
+	/// carries default animations of its objects (nel_shape_anims). A converter of the third layout writes them for
+	/// every object flagged for automatic animation; one of before wrote none, whatever the scene has.
+	int ConverterLayout = 1;
+	bool ShapeAnimations = false;
 	/// The name mesh_export gives the lightmap scene it writes ('<name>.lmscene': the name of its blob, the stem of
 	/// the .max file in lower case).
 	QString LightmapSceneName;

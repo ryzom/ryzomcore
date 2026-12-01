@@ -693,6 +693,8 @@ bool CAssimpBackend::importModel(CMeshUtilsScene &scene, QString &error)
 	CMeshUtilsSettings settings;
 	settings.SourceFilePath = m_Path;
 	settings.MaterialHook = this;
+	// the shapes of the nodes the model's own switches keep out of the export, for a view that shows everything
+	settings.UnexportedShapes = m_Context.Options.AllGeometryNodes;
 	// The import reads the model's sidecar and its own NeL data as the shape process does (the node
 	// properties decide which nodes give shapes); what is damaged is left out (load() said why)
 	settings.ModelSidecar = m_UseModelSidecar;
@@ -1103,6 +1105,24 @@ void CAssimpBackend::takeShape(const CMeshUtilsShape &ms, SDocShape &d) const
 	d.Shape = ms.Shape;
 	d.WorldMatrix = ms.WorldMatrix;
 	d.ClassName = "mesh";
+	switch (ms.NotExported)
+	{
+	case CNodeProperties::ExportedNode:
+		d.Role = ShapeExported;
+		break;
+	case CNodeProperties::CollisionMesh:
+		d.Role = ShapeCollision;
+		break;
+	case CNodeProperties::CollisionMeshExterior:
+		d.Role = ShapeCollisionExterior;
+		break;
+	case CNodeProperties::Accelerator:
+		d.Role = ShapeAccelerator;
+		break;
+	default:
+		d.Role = ShapeNotExported;
+		break;
+	}
 	d.Materials.clear();
 	d.UsedNodes.clear();
 	d.SkipReason.clear();
@@ -1204,15 +1224,39 @@ void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &r
 		QStringList what;
 		for (size_t sh = 0; sh < shapes.size(); ++sh)
 		{
-			// the shape built from this node (a later node of the same name builds none)
+			// the shape built from this node (a later node of the same name builds none); a node the model's own
+			// switches keep out of the export has one for the view that shows everything only
 			if (shapes[sh].Node == (sint)i && !n.Meshes.empty())
 			{
 				s.Shapes.push_back((int)sh);
-				s.Export |= ExportShape;
-				what << "a shape";
+				if (!shapes[sh].NotExported)
+				{
+					s.Export |= ExportShape;
+					what << "a shape";
+				}
 			}
 		}
-		if (!n.Meshes.empty() && s.Shapes.empty())
+		// what keeps a node with meshes out of the export, as the node's NeL properties say it (the same words
+		// whether its shape for the view was built or not)
+		switch (n.NotExported)
+		{
+		case CNodeProperties::FlaggedOff:
+			s.Export |= ExportFlaggedOff;
+			what << "flagged not to export";
+			break;
+		case CNodeProperties::CollisionMesh:
+		case CNodeProperties::CollisionMeshExterior:
+			s.Export |= ExportCollision;
+			what << "a collision mesh";
+			break;
+		case CNodeProperties::Accelerator:
+			s.Export |= ExportAccelerator;
+			what << "a portal or cluster";
+			break;
+		default:
+			break;
+		}
+		if (!n.Meshes.empty() && s.Shapes.empty() && !n.NotExported)
 		{
 			s.Export |= ExportNoShape;
 			// why, as the import says it of the node of this name (an unusable or repeated name, meshes a NeL mesh
