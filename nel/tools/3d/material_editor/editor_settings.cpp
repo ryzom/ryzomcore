@@ -416,6 +416,36 @@ void CEditorSettings::setTextureDialogSplitChannels(bool split)
 	m_Store->setValue("textureDialog/splitChannels", split);
 }
 
+bool CEditorSettings::bottomPanelShown() const
+{
+	return m_Store->value("view/bottomPanel/shown", false).toBool();
+}
+
+void CEditorSettings::setBottomPanelShown(bool shown)
+{
+	m_Store->setValue("view/bottomPanel/shown", shown);
+}
+
+int CEditorSettings::bottomPanelTab() const
+{
+	return qBound(0, m_Store->value("view/bottomPanel/tab", 0).toInt(), 1);
+}
+
+void CEditorSettings::setBottomPanelTab(int tab)
+{
+	m_Store->setValue("view/bottomPanel/tab", tab);
+}
+
+int CEditorSettings::bottomPanelHeight() const
+{
+	return qMax(0, m_Store->value("splitters/bottomPanelHeight", 0).toInt());
+}
+
+void CEditorSettings::setBottomPanelHeight(int height)
+{
+	m_Store->setValue("splitters/bottomPanelHeight", height);
+}
+
 bool CEditorSettings::highlightSelection() const
 {
 	return m_Store->value("view/highlightSelection", true).toBool();

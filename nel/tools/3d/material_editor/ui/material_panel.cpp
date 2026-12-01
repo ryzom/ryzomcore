@@ -25,6 +25,7 @@
  */
 
 #include "ui/material_panel.h"
+#include "theme.h"
 #include "ui/edit_interfaces.h"
 #include "ui/material_rollouts.h"
 #include "widgets/rollout.h"
@@ -248,9 +249,8 @@ void CMaterialPanel::setSaveNotes(const QStringList &lines)
 void CMaterialPanel::updateState()
 {
 	// the reason and the warnings in amber, the errors in red, information in the text colour
-	const bool dark = palette().color(QPalette::Window).lightness() < 128;
-	const QString amber = dark ? QString("#f0c060") : QString("#905800");
-	const QString red = dark ? QString("#ff9090") : QString("#b02020");
+	const QString amber = messageColour(palette(), ToneWarning).name();
+	const QString red = messageColour(palette(), ToneError).name();
 	QStringList lines;
 	QStringList html;
 	QStringList tips;

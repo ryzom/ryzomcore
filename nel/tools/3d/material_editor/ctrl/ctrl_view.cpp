@@ -132,6 +132,11 @@ CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
 {
 	CLightmapPreview *preview = ctrl.window()->lighting()->lightmapPreview();
 	lightmaps.set("enabled", ctrl.window()->lighting()->lighting().Lightmaps);
+	// whether the switch has something to light: a lightmap receiver, or landscape zones with their tile bank
+	QString unavailable;
+	lightmaps.set("available", ctrl.window()->lighting()->lightmapsAvailable(&unavailable));
+	if (!unavailable.isEmpty())
+		lightmaps.set("unavailable", windowJson(ctrl, unavailable));
 	if (!preview)
 	{
 		lightmaps.set("state", "unavailable");
@@ -1238,7 +1243,7 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    "Sets the background and the lighting of the view as View > Background Color and the Lighting panel do (the settings keep the built-in lights and the "
 	    "Lightmaps switch; the lights of the file are on whenever a model opens), in this order: reset, preset, ambient, lights_per_model, sets, lights, "
 	    "lightmaps, layers. Everything is checked first: a refused argument applies nothing. Answers with view.state, whose lighting.lightmaps has the light that "
-	    "reaches lightmapped surfaces (the panel's LM marker) and the engine's rule, the switch, the state of the calculation (off, no_model, unavailable with "
+	    "reaches lightmapped surfaces (the panel's LM marker) and the engine's rule, the switch and whether it has something to light (available: a lightmap receiver, or landscape zones with their tile bank; unavailable says what each misses), the state of the calculation of the shapes' lightmaps (off, no_model, unavailable with "
 	    "the reason, waiting, collecting, preparing, calculating with receivers done and total, done, failed with the reason), the layer rule, the "
 	    "layers (id, name, group, animated light, lights, on or off, color, the factor drawn now) and the receivers shown; every light has its lightmap_use "
 	    "(baked into a layer, baking, dynamic, reaches_lightmaps, not_used, no_room, off). The event lightmaps_finished tells the end of a calculation.",

@@ -61,6 +61,8 @@ CJsonValue messagesJson(CEditorCtrl &ctrl, const std::vector<NLMTLDOC::SProblem>
 			m.set("key", keyName(problem.Key));
 		if (!problem.File.isEmpty())
 			m.set("file", windowJson(ctrl, problem.File));
+		if (!problem.Node.isEmpty())
+			m.set("node", windowJson(ctrl, problem.Node));
 		list.push(m);
 	}
 	return list;

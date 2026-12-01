@@ -37,6 +37,10 @@
 #include <QDialog>
 #include <QKeySequence>
 #include <QLabel>
+#include <QPlainTextEdit>
+#include <QTabBar>
+#include <QTextBlock>
+#include <QTextDocument>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QToolButton>
@@ -377,6 +381,25 @@ CJsonValue widgetJson(CEditorCtrl &ctrl, QWidget *widget, const QHash<QWidget *,
 	else if (QStatusBar *status = qobject_cast<QStatusBar *>(widget))
 	{
 		w.set("text", windowJson(ctrl, status->currentMessage()));
+	}
+	else if (QTabBar *tabs = qobject_cast<QTabBar *>(widget))
+	{
+		// the tabs (the Messages tab with its count), the one shown
+		CJsonValue list = CJsonValue::array();
+		for (int i = 0; i < tabs->count(); ++i)
+			list.push(windowJson(ctrl, tabs->tabText(i)));
+		w.set("tabs", list);
+		w.set("current", (sint32)tabs->currentIndex());
+	}
+	else if (QPlainTextEdit *text = qobject_cast<QPlainTextEdit *>(widget))
+	{
+		// the last lines of a text (the Log tab, a list of failures): the log of the window is window text
+		const int lines = text->document()->blockCount();
+		w.set("lines", (sint32)lines);
+		QStringList last;
+		for (QTextBlock block = text->document()->lastBlock(); block.isValid() && last.size() < 40; block = block.previous())
+			last.prepend(block.text());
+		w.set("text", windowJson(ctrl, last.join("\n")));
 	}
 	if (!widget->isEnabled())
 		w.set("enabled", false);
@@ -1662,8 +1685,8 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    "The widgets of the window (or of a dialog, or under one widget: root, an id or an object name) as a tree: id (the path to give back to the other ui "
 	    "methods), class, object name, text or value, enabled, visible, tooltip, focus, rectangle in pixels of its window; the controls of the Material panel with "
 	    "their parameter, script control id, caption and rollout; the rows of a list or a tree with their text, a row of the Scene panel with its node id and "
-	    "for a primitive its index in the node, from 0, as scene.nodes gives it (the row's text counts from 1). depth and max bound it; truncated says when they "
-	    "cut it.",
+	    "for a primitive its index in the node, from 0, as scene.nodes gives it (the row's text counts from 1); the tabs of a tab bar and the one shown (bottomTabs: "
+	    "Messages, Log); the last 40 lines of a text view and its count of lines (logView: the Log tab). depth and max bound it; truncated says when they cut it.",
 	    CSchema()
 	        .str("root", "Where the tree starts: an id or an object name (the window by default).", false, 2048)
 	        .integer("depth", "Levels under the root, 0 to 40 (4 by default).", 0, 40)
@@ -1678,7 +1701,7 @@ void registerUiMethods(CEditorCtrl &ctrl)
 	    CSchema().boolean("shown_only", "Only the controls shown now."), looking, [c](CCtrlCall &call) { methodPanelControls(*c, call); });
 	addMethod(ctrl, "ui.grab",
 	    "A picture of the window as the user sees it, the frame of the 3D view drawn into its place (the default), or of one widget or dialog (a panel by name: "
-	    "scenePanel, materialsPanel, materialPanel, multiSubPanel, startPage...). Picture pixels times scale are pixels of the window.",
+	    "scenePanel, materialsPanel, materialPanel, multiSubPanel, bottomPanel, startPage...). Picture pixels times scale are pixels of the window.",
 	    imageArgs(targetArgs()), looking, [c](CCtrlCall &call) { methodGrab(*c, call); });
 	addMethod(ctrl, "ui.sample", "The sample sphere of a material as the Materials grid draws it, at a size in pixels (the view's driver draws it; at most the view's size).",
 	    imageArgs(materialArgs()).integer("size", "The side of the sample, 16 to 1024 (128 by default).", 16, 1024), looking,

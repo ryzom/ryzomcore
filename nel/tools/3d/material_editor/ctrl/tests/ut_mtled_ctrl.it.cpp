@@ -33,6 +33,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QMessageBox>
 #include <QSettings>
 #include <QStatusBar>
@@ -45,6 +46,7 @@
 #include "doc/user_folders.h"
 #include "integration_support.h"
 #include "ui/lighting_controller.h"
+#include "ui/log_panel.h"
 #include "ui/main_window.h"
 #include "ui/scene_file_commands.h"
 #include "ui/session_controller.h"
@@ -56,6 +58,7 @@
 #endif
 
 #include <nel/misc/common.h>
+#include <nel/misc/debug.h>
 #include <nel/misc/json.h>
 #include <nel/misc/time_nl.h>
 
@@ -1164,7 +1167,13 @@ TEST(MtledCtrl, AnEndpointWithUntrustedContentGivesTheLandscapeLightingFailureWi
 	qputenv("NL_MTLED_USER_DIR", QDir::toNativeSeparators(user).toUtf8());
 	CZoneLightPreview *preview = f.Editor.controller()->zoneLighting();
 	uint64 from = 0;
-	f.run([&](CCtrlTestClient &client) { from = nextEvent(client); });
+	f.run([&](CCtrlTestClient &client) {
+		from = nextEvent(client);
+		// a scene of zones alone: no lightmap receiver, and the switch is there for its landscape
+		const CJsonValue lightmaps = ok(client, "view.state").get("lighting").get("lightmaps");
+		EXPECT_TRUE(lightmaps.get("available").getBool()) << lightmaps.toString();
+		EXPECT_FALSE(lightmaps.has("unavailable")) << lightmaps.toString();
+	});
 	SLighting lighting = f.Editor.window()->lighting()->lighting();
 	lighting.Lightmaps = true;
 	f.Editor.window()->lighting()->setLighting(lighting);
@@ -1837,4 +1846,72 @@ TEST(MtledCtrl, AnimationKeys)
 		const CJsonValue back = ok(client, "material.tracks", CJsonValue::object().set("material", animated)).get("tracks").at(0);
 		EXPECT_EQ(back.get("keys").toString(), track.get("keys").toString());
 	});
+}
+
+/// The Messages tab through the endpoint: app.messages lists what the tab lists, app.state counts them, the event messages_changed
+/// tells a load and a close; ui.tree reaches the lines of the tab, its tab bar and the text of the log as window text, so an endpoint
+/// whose content is untrusted gives a place of the log outside the graphics folder by its name only
+TEST(MtledCtrl, TheMessagesTabAndTheLogThroughAnEndpointWithUntrustedContent)
+{
+	CCtrlFixture f(false);
+	f.Editor.Project.writeObjModel("models/crate.obj");
+	// a save that did not end left a file beside the model: a warning of its load
+	{
+		QFile left(f.Editor.Project.file("models/crate.obj.saving1"));
+		ASSERT_TRUE(left.open(QIODevice::WriteOnly));
+		left.write("half a save");
+	}
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		EXPECT_FALSE(client.hello().get("trusted").getBool());
+		const uint64 from = nextEvent(client);
+		ok(client, "doc.open", json("{\"path\": \"models/crate.obj\", \"timeout_ms\": 60000}"), 70000);
+		const CJsonValue tab = ok(client, "app.messages");
+		EXPECT_EQ(tab.get("scene").getString(), "crate.obj") << tab.toString();
+		EXPECT_EQ(tab.get("warnings").getInt(0), 1) << tab.toString();
+		EXPECT_FALSE(tab.get("open").getBool());
+		bool left = false;
+		for (uint i = 0; i < tab.get("messages").size(); ++i)
+		{
+			const CJsonValue &m = tab.get("messages").at(i);
+			left = left || (m.get("level").getString() == "warning" && m.get("about").getString() == "Scene" && m.get("text").getString().find("is left from a save") != std::string::npos);
+		}
+		EXPECT_TRUE(left) << tab.toString();
+		EXPECT_EQ(ok(client, "app.state").get("messages").get("warnings").getInt(0), 1);
+		const CJsonValue changed = events(client, std::vector<std::string> { "messages_changed" }, from, 10000);
+		EXPECT_TRUE(hasEvent(changed, "messages_changed", "crate.obj")) << changed.toString();
+	});
+	// a line of the log that names a place outside the graphics folder: the window shows it whole
+	const QString outside = QDir::cleanPath(QDir::tempPath() + "/nl_mtled_outside/notes.txt");
+	nlinfo("A line of the test about '%s'", QDir::toNativeSeparators(outside).toUtf8().constData());
+	CMainWindow *window = f.Editor.window();
+	window->logPanel()->flush();
+	EXPECT_TRUE(window->logPanel()->view()->toPlainText().contains(QDir::toNativeSeparators(outside)));
+	window->showBottomTab(CMainWindow::BottomLog);
+	f.run([&](CCtrlTestClient &client) {
+		EXPECT_TRUE(ok(client, "app.messages", json("{\"max\": 1}")).get("open").getBool() == false) << "the Log tab is open, not the Messages tab";
+		const CJsonValue log = ok(client, "ui.tree", json("{\"root\": \"logView\", \"depth\": 0}"));
+		EXPECT_NE(std::string::npos, log.toString().find("A line of the test about")) << log.toString().substr(0, 2000);
+		expectNoPlace(placeForms({ outside }), log, "the text of the log in ui.tree");
+		// the Messages tab with the count of its lines
+		const CJsonValue counts = ok(client, "app.messages", json("{\"max\": 1}"));
+		const sint64 total = counts.get("errors").getInt(0) + counts.get("warnings").getInt(0) + counts.get("notes").getInt(0);
+		const CJsonValue bar = ok(client, "ui.tree", json("{\"root\": \"bottomTabs\", \"depth\": 0}"));
+		EXPECT_NE(std::string::npos, bar.toString().find(NLMISC::toString("\"Messages (%d)\"", (int)total))) << bar.toString();
+	});
+	window->showBottomTab(CMainWindow::BottomMessages);
+	f.run([&](CCtrlTestClient &client) {
+		EXPECT_TRUE(ok(client, "app.messages").get("open").getBool());
+		const CJsonValue rows = ok(client, "ui.tree", json("{\"root\": \"messagesTree\", \"depth\": 0}"));
+		EXPECT_NE(std::string::npos, rows.toString().find("is left from a save")) << rows.toString().substr(0, 2000);
+		// the close empties the tab
+		const uint64 from = nextEvent(client);
+		ok(client, "doc.close");
+		const CJsonValue closed = ok(client, "app.messages");
+		EXPECT_TRUE(closed.get("scene").isNull()) << closed.toString();
+		EXPECT_EQ(closed.get("messages").size(), 0u);
+		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "messages_changed" }, from, 10000), "messages_changed"));
+	});
+	window->setBottomPanelShown(false);
 }

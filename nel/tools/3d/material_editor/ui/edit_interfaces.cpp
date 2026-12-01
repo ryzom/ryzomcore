@@ -130,6 +130,15 @@ QString SMaterialEntry::kindName(TKind kind)
 	}
 }
 
+QString SLoadMessage::subject() const
+{
+	if (Material != 0)
+		return QString("Material '%1'").arg(MaterialName);
+	if (!Node.isEmpty())
+		return QString("Node '%1'").arg(Node);
+	return QStringLiteral("Scene");
+}
+
 bool IEditorDocument::isDirty() const
 {
 	QUndoStack *stack = const_cast<IEditorDocument *>(this)->undoStack();

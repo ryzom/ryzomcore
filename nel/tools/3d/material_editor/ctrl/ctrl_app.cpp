@@ -31,6 +31,7 @@
 #include <QGuiApplication>
 #include <QSettings>
 #include <QStatusBar>
+#include <QTabBar>
 
 #include "ctrl/ctrl_method.h"
 #include "ctrl/editor_ctrl.h"
@@ -42,6 +43,7 @@
 #include "project.h"
 #include "theme.h"
 #include "ui/main_window.h"
+#include "ui/messages_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
@@ -203,6 +205,8 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("view", viewJson(ctrl));
 	// the export or Save As glTF that runs or ran last (doc.export_state)
 	r.set("export", exportStateJson(ctrl));
+	// the counts of the Messages tab (app.messages has its lines)
+	r.set("messages", messagesTabJson(ctrl, 0));
 	r.set("quitting", ctrl.isQuitting());
 	call.reply(r);
 }
@@ -320,6 +324,41 @@ void methodQuit(CEditorCtrl &ctrl, CCtrlCall &call, bool discard)
 
 } // namespace
 
+CJsonValue messagesTabJson(CEditorCtrl &ctrl, int max)
+{
+	CMainWindow *window = ctrl.window();
+	CMessagesPanel *panel = window->messagesPanel();
+	CJsonValue r = CJsonValue::object();
+	r.set("scene", panel->scene().isEmpty() ? CJsonValue() : windowJson(ctrl, panel->scene()));
+	r.set("errors", (sint32)panel->count(ProblemError));
+	r.set("warnings", (sint32)panel->count(ProblemWarning));
+	r.set("notes", (sint32)panel->count(ProblemInformation));
+	r.set("open", window->isBottomPanelShown() && window->bottomTabs()->currentIndex() == CMainWindow::BottomMessages);
+	if (max <= 0)
+		return r;
+	CJsonValue list = CJsonValue::array();
+	const QVector<SLoadMessage> &messages = panel->messages();
+	for (int i = 0; i < messages.size() && i < max; ++i)
+	{
+		const SLoadMessage &message = messages[i];
+		CJsonValue m = CJsonValue::object();
+		m.set("level", message.Level == ProblemError ? "error" : (message.Level == ProblemWarning ? "warning" : "note"));
+		m.set("about", windowJson(ctrl, message.subject()));
+		m.set("text", windowJson(ctrl, message.Text));
+		if (!message.Detail.isEmpty())
+			m.set("detail", windowJson(ctrl, message.Detail));
+		if (!message.Node.isEmpty())
+			m.set("node", windowJson(ctrl, message.Node));
+		if (message.Material != 0)
+			m.set("material", (uint64)message.Material);
+		list.push(m);
+	}
+	r.set("messages", list);
+	if (messages.size() > max)
+		r.set("truncated", true);
+	return r;
+}
+
 void registerAppMethods(CEditorCtrl &ctrl)
 {
 	CEditorCtrl *c = &ctrl;
@@ -331,7 +370,7 @@ void registerAppMethods(CEditorCtrl &ctrl)
 	    "The state of the editor: the project in use (root, graphics folder; null before a file is opened; whether it follows the file opened or the command "
 	    "line states it), the scene (one at a time: its path, state loading with its stage, open, or failed with the reason, kind, unsaved edits, nodes and "
 	    "materials), the shown one, the material of the Material panel, the selected nodes and the current material, what loads (busy), the files with unsaved "
-	    "edits, the error of the status bar and its passing message, the title, a dialog that takes the input, the view, and whether the editor is quitting. Paths "
+	    "edits, the error of the status bar and its passing message, the counts of the Messages tab (app.messages), the title, a dialog that takes the input, the view, and whether the editor is quitting. Paths "
 	    "are relative to the graphics folder.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodState(*c, call); });
 	addMethod(ctrl, "app.settings",
@@ -345,6 +384,13 @@ void registerAppMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "app.window_size", "Resizes the window as a user drags its border, for pictures of the window at a size (ui.grab) and of the view (view.screenshot); answers with the sizes once it "
 	                                   "is laid out. The size is the window's own, so it is saved as the window's geometry when the editor closes.",
 	    CSchema().integer("width", "The width in pixels, 640 to 7680.", 640, 7680, true).integer("height", "The height in pixels, 400 to 4320.", 400, 4320, true), 0, [c](CCtrlCall &call) { methodWindowSize(*c, call); }, [c](CCtrlCall &call) { pollWindowSize(*c, call); });
+	addMethod(ctrl, "app.messages",
+	    "The Messages tab under the view, as it lists them: the scene of the last load, its errors, warnings and notes counted, whether the tab is open, and each "
+	    "line in its order (errors, warnings, notes; the model as a whole before its materials) with its level, what it is about (Scene, Node '...', Material "
+	    "'...'), its text and detail, and the node's name or the material's id it names. The list is replaced at each load (a revert too) and emptied when the "
+	    "scene closes; the event messages_changed tells it, with the counts.",
+	    CSchema().integer("max", "The most lines, 1 to 5000 (500 by default).", 1, 5000), MethodReadOnly | MethodWithDialog,
+	    [c](CCtrlCall &call) { call.reply(messagesTabJson(*c, (int)argInt(call, "max", 500))); });
 	addMethod(ctrl, "app.dismiss_error",
 	    "Dismisses the error the status bar shows, as its Dismiss button does: the one it was shown over, not dismissed yet, is shown again (the answer's error); "
 	    "the log keeps them all.",

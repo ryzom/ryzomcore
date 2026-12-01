@@ -305,6 +305,11 @@ private:
 	void onLoadProgress(const QString &path, const QString &message);
 	void onLoadFinished(const QString &path);
 	void onLoadFailed(const QString &path, const QString &reason);
+	/// The messages of a load of the scene: into the log at their levels, and into the Messages tab in place of those
+	/// of the load before.
+	void showLoadMessages(const QString &path, const QVector<SLoadMessage> &messages);
+	/// A line of the Messages tab about a node or a material: it is selected.
+	void onMessageChosen(const SLoadMessage &message);
 	void onDocumentClosed(const QString &path);
 	void adopt(IEditorDocument *document);
 	void activate(IEditorDocument *document);

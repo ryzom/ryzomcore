@@ -263,6 +263,10 @@ void registerUiMethods(CEditorCtrl &ctrl);
 void registerExportMethods(CEditorCtrl &ctrl);
 /// The export or Save As glTF that runs or ran last, as doc.export_state and app.state give it
 NLMISC::CJsonValue exportStateJson(CEditorCtrl &ctrl);
+/// The Messages tab under the view, as app.messages, app.state and the event messages_changed give it: the scene they are of,
+/// the counts, whether the tab is open, and at most max of its lines (none for 0) with what each is about (texts of the window:
+/// windowText)
+NLMISC::CJsonValue messagesTabJson(CEditorCtrl &ctrl, int max);
 
 } // namespace NLMTLCTRL
 

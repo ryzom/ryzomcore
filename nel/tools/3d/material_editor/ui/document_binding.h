@@ -195,6 +195,7 @@ public:
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
 	std::vector<SPreviewZone> previewZones() const override;
+	bool hasPreviewZones() const override;
 	const NL3D::CTileBank *landscapeBank() const override;
 	QString landscapeProblem() const override;
 	QString landscapeBankFile() const override;
@@ -202,6 +203,7 @@ public:
 	std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
+	QVector<SLoadMessage> loadMessages() const override;
 	QStringList saveNotes() const override;
 	quint64 contentRevision() const override { return m_ContentRevision; }
 	SStorageState storageState() const override;

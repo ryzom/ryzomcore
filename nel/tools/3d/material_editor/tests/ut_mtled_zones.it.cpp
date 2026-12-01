@@ -29,7 +29,12 @@
 #include "doc/document.h"
 #include "ui/edit_interfaces.h"
 #include "ui/lighting_controller.h"
+#include "ui/lighting_panel.h"
+#include "ui/log_panel.h"
+#include "ui/messages_panel.h"
+#include "theme.h"
 #include "ui/session_controller.h"
+#include "viewport/lightmap_preview.h"
 #include "viewport/scene_binding.h"
 #include "ui/main_window.h"
 #include "viewport/viewport_core.h"
@@ -40,10 +45,17 @@
 #include <nel/3d/landscape.h>
 #include <nel/misc/time_nl.h>
 
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
 #include <QDir>
 #include <QFileInfo>
 #include <QImage>
 #include <QLabel>
+#include <QStackedWidget>
+#include <QStatusBar>
+#include <QTabBar>
+#include <QToolButton>
 
 #include <algorithm>
 #include <cstdlib>
@@ -73,6 +85,15 @@ quint32 firstZone(CEditorFixture &f, quint32 &patchNode)
 	const NLMTLDOC::CDocument *doc = f.document();
 	patchNode = doc && !doc->zones().empty() ? doc->zones()[0].SceneNode : 0;
 	return ZoneViewNodeBase;
+}
+
+/// The panel of the tabs under the view and their bar, as the window shows them
+QImage bottomPicture(CMainWindow *window)
+{
+	QWidget *column = window->bottomTabs()->parentWidget()->parentWidget();
+	const int top = window->bottomPanel()->isHidden() ? window->bottomTabs()->parentWidget()->mapTo(column, QPoint(0, 0)).y()
+	                                                  : window->bottomPanel()->mapTo(column, QPoint(0, 0)).y();
+	return column->grab(QRect(0, top, column->width(), column->height() - top)).toImage();
 }
 
 const char *driverName(TViewportDriver driver)
@@ -163,6 +184,26 @@ TEST(CUTMtledZones, withoutATileBankTheZonesShowInChecks)
 	for (const NLMTLDOC::SProblem &problem : doc->messages())
 		said = said || problem.Text.contains("The zones are shown in a check pattern");
 	EXPECT_TRUE(said);
+	// the window says it: in the Messages tab, a warning about the scene; in the log, a warning; in the status bar, a line that
+	// leads to the tab (the error line has nothing of it)
+	CMessagesPanel *panel = f.window()->messagesPanel();
+	int bank = -1;
+	for (int i = 0; i < panel->messages().size(); ++i)
+		if (panel->messages()[i].Text.startsWith("The zones are shown in a check pattern"))
+			bank = i;
+	ASSERT_GE(bank, 0) << panel->countText().toStdString();
+	EXPECT_EQ(panel->messages()[bank].Level, ProblemWarning);
+	EXPECT_EQ(panel->messages()[bank].subject(), QString("Scene"));
+	EXPECT_EQ(panel->scene(), QString("testzone.max"));
+	f.window()->logPanel()->flush();
+	bool logged = false;
+	for (const CLogPanel::SLine &line : f.window()->logPanel()->lines())
+		logged = logged || (line.Tone == ToneWarning && line.Text.contains("Load of testzone.max, warning (Scene): The zones are shown in a check pattern"));
+	EXPECT_TRUE(logged);
+	EXPECT_TRUE(f.window()->loadMessagesButton()->isVisible());
+	EXPECT_TRUE(f.window()->loadMessagesButton()->text().startsWith("testzone.max opened with ")) << f.window()->loadMessagesButton()->text().toStdString();
+	EXPECT_FALSE(f.window()->errorText().contains("check pattern")) << f.window()->errorText().toStdString();
+	EXPECT_FALSE(f.window()->isBottomPanelShown());
 	CSceneBinding *scene = f.controller()->scene();
 	// the zones alone (the file has a water plane and foam meshes over them)
 	for (const std::pair<quint32, QString> &node : scene->shownNodes())
@@ -410,6 +451,65 @@ TEST(CUTMtledZones, theLightmapPreviewLightsTheLandscapeWithTheShadowsOfTheMeshe
 	EXPECT_EQ(preview->status().State.toStdString(), "off");
 }
 
+/// A scene of landscape zones alone has no lightmap receiver, and the Lightmaps switch is there for its zones: the menu entry and the
+/// switch of the Lighting panel are enabled, turning it on lights the zones, and the status bar and the panel say the landscape's line
+/// without the shapes' "none for this scene"
+TEST(CUTMtledZones, theLightmapsSwitchLightsTheZonesOfASceneWithoutLightmapReceivers)
+{
+	CEditorFixture f;
+	ZONES_SETUP(f, PlainZone);
+	CViewportCore &core = f.window()->viewport()->core();
+	CLightingController *lighting = f.window()->lighting();
+	ASSERT_TRUE(lighting->lightmapPreview());
+	ASSERT_TRUE(f.document()->zoneBank() != nullptr) << f.document()->zoneBankProblem().toStdString();
+	// nothing of the shapes to lightmap, the landscape to light
+	QString shapes;
+	EXPECT_FALSE(lighting->lightmapPreview()->available(&shapes));
+	EXPECT_EQ(shapes.toStdString(), "No material of the model has the LightMap shader.");
+	QString landscape;
+	EXPECT_TRUE(lighting->zoneLightPreview()->available(&landscape)) << landscape.toStdString();
+	QString reason;
+	EXPECT_TRUE(lighting->lightmapsAvailable(&reason)) << reason.toStdString();
+	QAction *action = f.window()->lightmapsAction();
+	EXPECT_TRUE(action->isEnabled()) << action->toolTip().toStdString();
+	EXPECT_TRUE(action->toolTip().contains("the landscape zones with their lumels")) << action->toolTip().toStdString();
+	f.window()->showLightingPanel();
+	QApplication::processEvents();
+	CLightingPanel *panel = f.window()->lightingPopup()->panel();
+	EXPECT_TRUE(panel->lightmapsCheck()->isEnabled()) << panel->lightmapsCheck()->toolTip().toStdString();
+
+	// on, from the menu as a user does: the zones are lit
+	CZoneLightPreview *preview = f.controller()->zoneLighting();
+	EXPECT_EQ(darkLumels(core, 1, 255), 0u);
+	action->trigger();
+	EXPECT_TRUE(lighting->lighting().Lightmaps);
+	ASSERT_TRUE(waitUntil([preview]() { return preview->status().State == "done" || preview->status().State == "failed"; }, 900000))
+	    << preview->status().State.toStdString();
+	EXPECT_EQ(preview->status().State.toStdString(), "done") << preview->status().Failures.join("; ").toStdString();
+	EXPECT_GE(preview->status().Total, 1u);
+	EXPECT_EQ(preview->status().Done, preview->status().Total);
+	EXPECT_TRUE(preview->status().Failures.isEmpty()) << preview->status().Failures.join("; ").toStdString();
+	EXPECT_TRUE(core.landscapeStaticLighting());
+	EXPECT_GT(darkLumels(core, 1, 255), 0u) << "the lumels of the zone are not those of a lighting";
+	f.settle(100);
+	// the status bar and the panel: the landscape's line, without the shapes' "none for this scene"
+	const QString bar = f.window()->lightmapStatusLabel()->toolTip();
+	EXPECT_TRUE(bar.startsWith("Landscape: ")) << bar.toStdString();
+	EXPECT_FALSE(bar.contains("none for this scene")) << bar.toStdString();
+	const QString line = panel->lightmapStatus()->text();
+	EXPECT_TRUE(line.startsWith("Landscape: ")) << line.toStdString();
+	EXPECT_FALSE(line.contains("none for this scene")) << line.toStdString();
+	f.window()->lightingPopup()->panel()->grab().save(reviewZonesDir() + "/lightmaps_zones_alone_panel.png");
+
+	// off again: the zone as the export writes it
+	action->trigger();
+	f.settle(200);
+	EXPECT_FALSE(core.landscapeStaticLighting());
+	EXPECT_EQ(preview->status().State.toStdString(), "off");
+	EXPECT_TRUE(action->isEnabled());
+	f.window()->lightingPopup()->hide();
+}
+
 TEST(CUTMtledZones, orbitingRelightsTheLandscapeOnlyAtRest)
 {
 	// the default lighting: the View Key, which turns with the camera, is the sun
@@ -452,6 +552,40 @@ TEST(CUTMtledZones, aLandscapeLightingThatCannotStartFailsWithTheReason)
 	EXPECT_TRUE(preview->status().Failures.join(" ").contains("The landscape lighting could not start: ")) << preview->status().Failures.join(" ").toStdString();
 	// the program is the editor itself, whose place on disk the text does not give
 	EXPECT_FALSE(preview->status().Failures.join(" ").contains("no_such_editor")) << preview->status().Failures.join(" ").toStdString();
+}
+
+/// The tabs under the view for review: the messages of a scene of zones without its tile bank and of the jungle zone with its
+/// bank, then the log, in the light and the dark theme
+TEST(CUTMtledZones, reviewPicturesOfTheMessagesAndTheLog)
+{
+	const char *files[] = { NoBank, PlainZone };
+	for (const char *file : files)
+	{
+		CEditorFixture f;
+		ZONES_SETUP(f, file);
+		const QString name = QFileInfo(QString::fromUtf8(file)).completeBaseName();
+		CMainWindow *window = f.window();
+		window->resize(1280, 800);
+		f.settle(100);
+		window->showBottomTab(CMainWindow::BottomMessages);
+		f.settle(100);
+		EXPECT_FALSE(window->messagesPanel()->messages().isEmpty()) << name.toStdString();
+		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_messages_%1_light.png").arg(name));
+		window->showBottomTab(CMainWindow::BottomLog);
+		f.settle(100);
+		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_log_%1_light.png").arg(name));
+		applyTheme(ThemeDark);
+		f.settle(100);
+		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_log_%1_dark.png").arg(name));
+		window->showBottomTab(CMainWindow::BottomMessages);
+		f.settle(100);
+		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_messages_%1_dark.png").arg(name));
+		applyTheme(ThemeSystem);
+		window->setBottomPanelShown(false);
+		f.settle(100);
+		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_closed_%1.png").arg(name));
+		window->statusBar()->grab().save(reviewZonesDir() + QString("/tabs_status_bar_%1.png").arg(name));
+	}
 }
 
 TEST(CUTMtledZones, reviewPictures)

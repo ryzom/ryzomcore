@@ -24,6 +24,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/lighting_controller.h
   ui/lighting_panel.cpp
   ui/lighting_panel.h
+  ui/log_panel.cpp
+  ui/log_panel.h
   ui/main_window.cpp
   ui/main_window.h
   ui/material_list_model.cpp
@@ -34,6 +36,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/material_rollouts.h
   ui/materials_panel.cpp
   ui/materials_panel.h
+  ui/messages_panel.cpp
+  ui/messages_panel.h
   ui/model_formats.cpp
   ui/model_formats.h
   ui/multi_sub_panel.cpp

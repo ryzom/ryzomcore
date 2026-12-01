@@ -117,6 +117,15 @@ public:
 	bool highlightSelection() const;
 	void setHighlightSelection(bool highlight);
 
+	/// The panel under the view, the Messages and Log tabs: shown, or its tab bar alone (the default), and the tab shown
+	/// (0 Messages, 1 Log). Its height when shown is a size of the layout (Reset Layout forgets it); 0 when never set.
+	bool bottomPanelShown() const;
+	void setBottomPanelShown(bool shown);
+	int bottomPanelTab() const;
+	void setBottomPanelTab(int tab);
+	int bottomPanelHeight() const;
+	void setBottomPanelHeight(int height);
+
 	/// What moves by itself while the animation plays (View > While Playing), by name ("water"); on when never set. A
 	/// value that is not a switch is a problem (takeProblems), and on is taken.
 	bool whilePlaying(const QString &kind) const;

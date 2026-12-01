@@ -27,6 +27,7 @@
 #include "theme.h"
 
 #include <QApplication>
+#include <QColor>
 #include <QGuiApplication>
 #include <QPalette>
 #include <QStyleFactory>
@@ -99,4 +100,16 @@ void applyTheme(TTheme theme)
 		scheme = Qt::ColorScheme::Dark;
 	QGuiApplication::styleHints()->setColorScheme(scheme);
 #endif
+}
+
+QColor messageColour(const QPalette &palette, TMessageTone tone)
+{
+	const bool dark = palette.color(QPalette::Window).lightness() < 128;
+	switch (tone)
+	{
+	case ToneDetail: return dark ? QColor(0x9a, 0x9a, 0x9a) : QColor(0x6a, 0x6a, 0x6a);
+	case ToneWarning: return dark ? QColor(0xf0, 0xc0, 0x60) : QColor(0x90, 0x58, 0x00);
+	case ToneError: return dark ? QColor(0xff, 0x90, 0x90) : QColor(0xb0, 0x20, 0x20);
+	default: return palette.color(QPalette::Text);
+	}
 }

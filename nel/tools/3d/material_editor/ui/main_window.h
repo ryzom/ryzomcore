@@ -44,6 +44,8 @@
 class CEditorSettings;
 class CLightingController;
 class CLightingPopup;
+class CLogPanel;
+class CMessagesPanel;
 class CSessionController;
 class IDocumentSession;
 class CMaterialPanel;
@@ -62,6 +64,7 @@ class QMimeData;
 class QPushButton;
 class QSplitter;
 class QStackedWidget;
+class QTabBar;
 class QToolButton;
 class QUndoGroup;
 class QVBoxLayout;
@@ -150,6 +153,28 @@ public:
 	void setTimelineVisible(bool visible);
 	bool isTimelineVisible() const;
 
+	/// The tabs at the bottom of the centre column: the messages of the last load of the scene, and the log of the editor.
+	/// Their bar stays under the view; the panel of the tab shown opens above the bar, in a splitter of its own under the
+	/// view, the timeline and Multi/Sub-Object, or is closed with the bar alone left (the default). Nothing opens it by
+	/// itself: a message that comes shows as a count on its tab.
+	enum TBottomTab
+	{
+		BottomMessages = 0,
+		BottomLog = 1
+	};
+	CMessagesPanel *messagesPanel() const { return m_MessagesPanel; }
+	CLogPanel *logPanel() const { return m_LogPanel; }
+	QTabBar *bottomTabs() const { return m_BottomTabs; }
+	QStackedWidget *bottomPanel() const { return m_BottomStack; }
+	QToolButton *bottomToggle() const { return m_BottomToggle; }
+	/// The splitter of the centre (centreSplitter) above the panel of the tabs.
+	QSplitter *bottomSplitter() const { return m_CentreBottom; }
+	/// The panel of the tabs open or closed (the bar stays); the settings keep it, and its height.
+	void setBottomPanelShown(bool shown);
+	bool isBottomPanelShown() const;
+	/// Opens the panel at a tab.
+	void showBottomTab(TBottomTab tab);
+
 	/// The session of the models: the window opens and shows the scene through it (CSessionController).
 	/// The session is not owned and must outlive the window's use of it.
 	void setSession(IDocumentSession *session);
@@ -209,6 +234,9 @@ public:
 	/// The line of the lightmap preview in the status bar (its state and progress); empty hides it.
 	void setLightmapStatus(const QString &text);
 	QLabel *lightmapStatusLabel() const { return m_LightmapStatus; }
+	/// The status bar's line of a load that left warnings or notes: the scene and the counts; a click opens the Messages tab.
+	/// Hidden when the last load left none (its errors are the error line's).
+	QToolButton *loadMessagesButton() const { return m_LoadMessages; }
 	/// View > Lighting > Lightmaps, the switch of the Lighting panel for the keyboard.
 	QAction *lightmapsAction() const { return m_LightmapsAction; }
 	/// Stays until dismissed; also written to the log, whole. shown, when given, is the text the status line shows (its paths
@@ -265,6 +293,13 @@ private:
 	void createMenus();
 	void createToolBar();
 	void createStatusBar();
+	/// The tab bar, the panel and the splitter at the bottom of the centre column; returns the column.
+	QWidget *createBottomTabs();
+	/// The texts of the tabs and the status bar's line after the messages of the scene.
+	void updateBottomTabs();
+	void updateBottomToggle();
+	/// The panel of the tabs at the height it had, else at s_BottomPanelShare of the column.
+	void placeBottomPanel();
 	void restoreLayout();
 	void applyDefaultSizes();
 	void onDriverReady();
@@ -315,6 +350,14 @@ private:
 	bool m_DriverFailed = false;
 	CPanelFrame *m_TimelineFrame = nullptr;
 	CPanelFrame *m_MultiSubFrame = nullptr;
+	QSplitter *m_CentreBottom = nullptr;
+	QStackedWidget *m_BottomStack = nullptr;
+	QTabBar *m_BottomTabs = nullptr;
+	QToolButton *m_BottomToggle = nullptr;
+	CMessagesPanel *m_MessagesPanel = nullptr;
+	CLogPanel *m_LogPanel = nullptr;
+	/// The height of the panel of the tabs when it was last open; 0 for none yet.
+	int m_BottomHeight = 0;
 	CMaterialPanel *m_MaterialPanel = nullptr;
 	std::unique_ptr<NLMTLUI::CSettingsRolloutStateStore> m_RolloutStates;
 	CPanelFrame *m_MaterialFrame = nullptr;
@@ -370,6 +413,7 @@ private:
 	QLabel *m_ErrorIcon = nullptr;
 	QLabel *m_ErrorLabel = nullptr;
 	QLabel *m_LightmapStatus = nullptr;
+	QToolButton *m_LoadMessages = nullptr;
 	QAction *m_LightmapsAction = nullptr;
 	QToolButton *m_DismissError = nullptr;
 	QLabel *m_ErrorMore = nullptr;

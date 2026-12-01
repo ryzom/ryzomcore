@@ -1153,6 +1153,16 @@ std::vector<SPreviewZone> CDocumentBindingDocument::previewZones() const
 	return zones;
 }
 
+bool CDocumentBindingDocument::hasPreviewZones() const
+{
+	if (!m_Document)
+		return false;
+	for (const NLMTLDOC::SDocZone &zone : m_Document->zones())
+		if (!zone.Patches.empty())
+			return true;
+	return false;
+}
+
 const NL3D::CTileBank *CDocumentBindingDocument::landscapeBank() const
 {
 	return m_Document ? m_Document->zoneBank() : nullptr;
@@ -1245,7 +1255,7 @@ QString CDocumentBindingDocument::loadSummary() const
 			parts << problemText(problem);
 	}
 	if (errors > 1)
-		parts << QString("(%1 more errors, shown with each material)").arg(errors - 1);
+		parts << QString("(%1 more errors in the Messages tab)").arg(errors - 1);
 	// files, each counted once however many fields and materials name it; the first in plain words, the rules'
 	// own messages of all of them under the line (the tooltip of the status bar and the log)
 	QSet<QString> files;
@@ -1285,6 +1295,45 @@ QString CDocumentBindingDocument::loadSummary() const
 		return QString();
 	const QString line = QString("%1: %2").arg(QFileInfo(path()).fileName(), parts.join(' '));
 	return details.isEmpty() ? line : line + "\n" + details.join("\n");
+}
+
+QVector<SLoadMessage> CDocumentBindingDocument::loadMessages() const
+{
+	QVector<SLoadMessage> messages;
+	if (!m_Document)
+		return messages;
+	const auto levelOf = [](const NLMTLDOC::SProblem &problem) {
+		return problem.Severity == NLMTLDOC::SeverityError ? ProblemError : (problem.Severity == NLMTLDOC::SeverityWarning ? ProblemWarning : ProblemInformation);
+	};
+	const auto messageOf = [&levelOf](const NLMTLDOC::SProblem &problem) {
+		SLoadMessage message;
+		message.Level = levelOf(problem);
+		message.Text = problemText(problem);
+		message.Detail = problem.Detail;
+		message.Node = problem.Node;
+		return message;
+	};
+	for (int level = ProblemError; level >= ProblemInformation; --level)
+	{
+		// the model as a whole, then each material
+		for (const NLMTLDOC::SProblem &problem : m_Document->messages())
+			if (levelOf(problem) == level)
+				messages.append(messageOf(problem));
+		for (NLMTLDOC::TNodeId id : m_Document->nodeIds())
+		{
+			const NLMTLDOC::CMaterialNode *node = m_Document->node(id);
+			for (const NLMTLDOC::SProblem &problem : node->problems())
+			{
+				if (levelOf(problem) != level)
+					continue;
+				SLoadMessage message = messageOf(problem);
+				message.Material = (TMaterialId)id;
+				message.MaterialName = node->name();
+				messages.append(message);
+			}
+		}
+	}
+	return messages;
 }
 
 NLMISC::CSmartPtr<NL3D::IShape> CDocumentBindingDocument::waterShape(int shape) const

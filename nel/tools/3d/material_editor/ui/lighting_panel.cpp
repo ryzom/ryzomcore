@@ -45,6 +45,7 @@
 #include "ui/lighting_panel.h"
 #include "ui/lighting_controller.h"
 #include "viewport/lightmap_preview.h"
+#include "viewport/zone_light_preview.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
 #include "widgets/spinner.h"
@@ -791,8 +792,8 @@ void CLightingPanel::refreshLightmaps()
 	CLightmapPreview *preview = m_Controller->lightmapPreview();
 	m_Lightmaps->setChecked(lighting.Lightmaps);
 	QString unavailable;
-	const bool available = preview && preview->available(&unavailable);
-	// a model that gives no lightmap scene: the switch is disabled, with the reason
+	const bool available = preview && m_Controller->lightmapsAvailable(&unavailable);
+	// a model with neither a lightmap receiver nor landscape zones to light: the switch is disabled, with what each misses
 	m_Lightmaps->setEnabled(available);
 	m_Lightmaps->setToolTip(available ? QString::fromLatin1(s_LightmapsTip) : QString("%1\n\n%2").arg(QString::fromLatin1(s_LightmapsTip), unavailable));
 	QString status = preview ? preview->status().Text : QString("The view has no lightmap preview.");
@@ -805,6 +806,14 @@ void CLightingPanel::refreshLightmaps()
 		status += QString(" %1 (the tooltip has the list).").arg(preview->status().Notes.size() == 1 ? QString("A problem of the scene") : QString("Problems of the scene"));
 		details += (details.isEmpty() ? QString() : QString("\n\n")) + preview->status().Notes.join("\n");
 	}
+	// the landscape's lumels under the shapes' lightmaps, as in the status bar (CLightingController::lightmapStatusLines); a scene
+	// whose landscape alone is lit says nothing of the shapes
+	CZoneLightPreview *zones = m_Controller->zoneLightPreview();
+	const QString landscape = zones ? zones->status().Text : QString();
+	if (preview && lighting.Lightmaps && !preview->available() && zones && zones->available())
+		status = landscape;
+	else if (!landscape.isEmpty())
+		status += "\n" + landscape;
 	// the receivers whose calculation failed, each with its reason: in the tooltip, and all of them behind "Show them"
 	QStringList failed;
 	if (preview && lighting.Lightmaps)
@@ -818,7 +827,8 @@ void CLightingPanel::refreshLightmaps()
 		details += (details.isEmpty() ? QString() : QString("\n\n")) + QString("Receivers that failed:\n") + failed.mid(0, 20).join("\n")
 		    + (failed.size() > 20 ? QString("\n... and %1 more").arg(failed.size() - 20) : QString());
 		m_LightmapStatus->setTextFormat(Qt::RichText);
-		m_LightmapStatus->setText(status.toHtmlEscaped() + QString(" <a href=\"failed\">%1</a>").arg(m_LightmapFailures->isHidden() ? QString("Show them") : QString("Hide them")));
+		m_LightmapStatus->setText(status.toHtmlEscaped().replace("\n", "<br>")
+		    + QString(" <a href=\"failed\">%1</a>").arg(m_LightmapFailures->isHidden() ? QString("Show them") : QString("Hide them")));
 	}
 	else
 	{

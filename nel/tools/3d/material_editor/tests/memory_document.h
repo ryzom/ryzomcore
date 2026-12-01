@@ -225,6 +225,8 @@ public:
 	void setSaveRefusal(const QString &reason) { m_SaveRefusal = reason; }
 	void setStructureEditable(bool editable) { m_StructureEditable = editable; }
 	void setTextureKindChangeable(bool changeable) { m_KindChangeable = changeable; }
+	/// What its load said (loadMessages), as a backend would give it.
+	void setLoadMessages(const QVector<SLoadMessage> &messages) { m_LoadMessages = messages; }
 	/// The file changed on disk (as a stat would find it at the next checkDisk).
 	void simulateDiskChange(bool changed);
 
@@ -249,6 +251,7 @@ public:
 	bool isChangedOnDisk() const override { return m_ChangedOnDisk; }
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
+	QVector<SLoadMessage> loadMessages() const override { return m_LoadMessages; }
 	/// How many times previewNodes() was asked for (it copies every node).
 	int previewNodesCalls() const { return m_PreviewNodesCalls; }
 
@@ -296,6 +299,7 @@ private:
 	QStringList materialProblems(TMaterialId id) const;
 
 	QString m_Path;
+	QVector<SLoadMessage> m_LoadMessages;
 	CMemoryMaterialList *m_List;
 	CMemoryScene *m_Scene;
 	QUndoStack *m_UndoStack;

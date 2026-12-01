@@ -36,6 +36,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 
 #include <string>
 #include <vector>
@@ -43,6 +44,7 @@
 class CEditorSettings;
 class CLightmapPreview;
 class CViewportCore;
+class CZoneLightPreview;
 class IEditorDocument;
 
 /**
@@ -96,10 +98,22 @@ public:
 	/// null while there is none.
 	void setLightmapPreview(CLightmapPreview *preview);
 	CLightmapPreview *lightmapPreview() const { return m_Preview; }
+	/// The lighting of the landscape zones (the session controller's), which the same switch drives; null while there is none.
+	void setZoneLightPreview(CZoneLightPreview *preview);
+	CZoneLightPreview *zoneLightPreview() const { return m_ZonePreview; }
+	/// Whether the Lightmaps switch has something to light in the shown model: a lightmap receiver
+	/// (CLightmapPreview::available) or landscape zones with their tile bank (CZoneLightPreview::available). False with
+	/// what is missing of each; true while there is no lightmap preview.
+	bool lightmapsAvailable(QString *reason = nullptr) const;
+	/// The calculations of the switch in one line each, the shapes' lightmaps then the landscape's lumels: the status bar
+	/// and the Lighting panel show them together. The shapes' line goes while the switch is off, and for a scene whose
+	/// landscape alone is lit.
+	QStringList lightmapStatusLines() const;
 
 signals:
 	void lightingChanged();
-	/// The lightmap preview's state, progress or layers changed (CLightmapPreview::changed).
+	/// The lightmap preview's state, progress or layers changed (CLightmapPreview::changed), or the landscape
+	/// lighting's (CZoneLightPreview::changed).
 	void lightmapsChanged();
 	/// A calculation of the shown model ended: "done" or "failed" (CLightmapPreview::finished).
 	void lightmapsFinished(const QString &state);
@@ -113,8 +127,9 @@ private:
 
 	CEditorSettings *m_Settings;
 	CViewportCore *m_Core;
-	/// Set and cleared by the session controller that owns it.
+	/// Set and cleared by the session controller that owns them.
 	CLightmapPreview *m_Preview = nullptr;
+	CZoneLightPreview *m_ZonePreview = nullptr;
 	SLighting m_Lighting;
 	QString m_FileMessage;
 	QString m_FileLimits;

@@ -52,6 +52,7 @@
 #include <QRegularExpression>
 #include <QResizeEvent>
 #include <QSplitter>
+#include <QTabBar>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QToolBar>
@@ -78,6 +79,8 @@
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
+#include "ui/log_panel.h"
+#include "ui/messages_panel.h"
 
 #include <nel/misc/debug.h>
 
@@ -92,9 +95,15 @@ const char *s_CentreName = "centre";
 /// Proportions of the default layout, in percent.
 const int s_LeftColumn = 25;
 const int s_RightColumn = 30;
+/// The share of the centre column the panel of the bottom tabs opens at, the first time, in percent.
+const int s_BottomPanelShare = 28;
 
 /// View > Lighting > File Lights lists this many lights of a file; the panel lists them all.
 const int s_FileLightsInMenu = 40;
+
+/// View > Lighting > Lightmaps while it has something to light.
+const char *s_LightmapsActionTip = "Show LightMap materials with their lightmaps and the landscape zones with their lumels, calculated in the background. "
+                                   "Off, LightMap materials are drawn as Normal materials lit by the lights.";
 
 /// The entries of the start page's list of recent files.
 const int s_RecentOnStartPage = 6;
@@ -541,6 +550,7 @@ void CMainWindow::createPanels()
 	m_Centre->setStretchFactor(0, 1);
 	m_Centre->setStretchFactor(1, 0);
 	m_Centre->setStretchFactor(2, 0);
+	QWidget *centreColumn = createBottomTabs();
 
 	// right: Material
 	m_RolloutStates.reset(new NLMTLUI::CSettingsRolloutStateStore(m_Settings->store()));
@@ -553,7 +563,7 @@ void CMainWindow::createPanels()
 	m_Columns->setObjectName("columnsSplitter");
 	m_Columns->setChildrenCollapsible(false);
 	m_Columns->addWidget(m_Left);
-	m_Columns->addWidget(m_Centre);
+	m_Columns->addWidget(centreColumn);
 	m_Columns->addWidget(m_MaterialFrame);
 	// a larger window gives its room to the view
 	m_Columns->setStretchFactor(0, 0);
@@ -564,6 +574,154 @@ void CMainWindow::createPanels()
 	connect(m_Viewport, &CViewportWidget::driverReady, this, &CMainWindow::onDriverReady);
 	connect(m_Viewport, &CViewportWidget::driverFailed, this, &CMainWindow::onDriverFailed);
 	connect(m_Viewport, &CViewportWidget::viewProblem, this, [this](const QString &text) { showError(text); });
+}
+
+QWidget *CMainWindow::createBottomTabs()
+{
+	// the tabs of the messages of the scene's load and of the log, under the view, the timeline and Multi/Sub-Object: the bar
+	// stays at the bottom of the column, the panel of the tab opens above it in a splitter of its own, so that
+	// Multi/Sub-Object coming and going moves the view's lower edge alone and the panel keeps its height
+	m_MessagesPanel = new CMessagesPanel();
+	m_LogPanel = new CLogPanel();
+	m_BottomStack = new QStackedWidget();
+	m_BottomStack->setObjectName("bottomPanel");
+	m_BottomStack->addWidget(m_MessagesPanel);
+	m_BottomStack->addWidget(m_LogPanel);
+	m_BottomStack->setMinimumHeight(90);
+	m_BottomStack->hide();
+	m_CentreBottom = new QSplitter(Qt::Vertical);
+	m_CentreBottom->setObjectName("bottomSplitter");
+	m_CentreBottom->setChildrenCollapsible(false);
+	m_CentreBottom->addWidget(m_Centre);
+	m_CentreBottom->addWidget(m_BottomStack);
+	m_CentreBottom->setStretchFactor(0, 1);
+	m_CentreBottom->setStretchFactor(1, 0);
+
+	m_BottomTabs = new QTabBar();
+	m_BottomTabs->setObjectName("bottomTabs");
+	m_BottomTabs->setShape(QTabBar::RoundedSouth);
+	m_BottomTabs->setExpanding(false);
+	m_BottomTabs->setDrawBase(false);
+	// a click on a tab leaves the keys to the view
+	m_BottomTabs->setFocusPolicy(Qt::NoFocus);
+	m_BottomTabs->addTab("Messages");
+	m_BottomTabs->addTab("Log");
+	m_BottomTabs->setTabToolTip(BottomLog, "The log of the editor since the window opened, each line in the colour of its level; the log file has every line.");
+	m_BottomToggle = new QToolButton();
+	m_BottomToggle->setObjectName("bottomToggle");
+	m_BottomToggle->setAutoRaise(true);
+	m_BottomToggle->setFocusPolicy(Qt::NoFocus);
+	QWidget *strip = new QWidget();
+	strip->setObjectName("bottomStrip");
+	QHBoxLayout *stripLayout = new QHBoxLayout(strip);
+	stripLayout->setContentsMargins(0, 0, 2, 0);
+	stripLayout->setSpacing(0);
+	stripLayout->addWidget(m_BottomTabs);
+	stripLayout->addStretch(1);
+	stripLayout->addWidget(m_BottomToggle);
+
+	QWidget *column = new QWidget();
+	column->setObjectName("centreColumn");
+	QVBoxLayout *columnLayout = new QVBoxLayout(column);
+	columnLayout->setContentsMargins(0, 0, 0, 0);
+	columnLayout->setSpacing(0);
+	columnLayout->addWidget(m_CentreBottom, 1);
+	columnLayout->addWidget(strip);
+
+	// a click on a tab opens the panel there; on the tab that is open, it closes the panel
+	connect(m_BottomTabs, &QTabBar::tabBarClicked, this, [this](int index) {
+		if (index < 0)
+			return;
+		if (!isBottomPanelShown())
+		{
+			m_BottomTabs->setCurrentIndex(index);
+			setBottomPanelShown(true);
+		}
+		else if (index == m_BottomTabs->currentIndex())
+		{
+			setBottomPanelShown(false);
+		}
+	});
+	connect(m_BottomTabs, &QTabBar::currentChanged, this, [this](int index) {
+		m_BottomStack->setCurrentIndex(index);
+		m_Settings->setBottomPanelTab(index);
+	});
+	connect(m_BottomToggle, &QToolButton::clicked, this, [this]() { setBottomPanelShown(!isBottomPanelShown()); });
+	connect(m_MessagesPanel, &CMessagesPanel::messagesChanged, this, &CMainWindow::updateBottomTabs);
+	updateBottomTabs();
+	updateBottomToggle();
+	return column;
+}
+
+bool CMainWindow::isBottomPanelShown() const
+{
+	return !m_BottomStack->isHidden();
+}
+
+void CMainWindow::setBottomPanelShown(bool shown)
+{
+	if (shown != isBottomPanelShown())
+	{
+		if (!shown)
+		{
+			// its height for the next time
+			const QList<int> sizes = m_CentreBottom->sizes();
+			if (sizes.size() == 2 && sizes[1] > 0)
+				m_BottomHeight = sizes[1];
+			m_BottomStack->hide();
+		}
+		else
+		{
+			m_BottomStack->show();
+			placeBottomPanel();
+		}
+		m_Settings->setBottomPanelShown(shown);
+	}
+	updateBottomToggle();
+}
+
+void CMainWindow::showBottomTab(TBottomTab tab)
+{
+	m_BottomTabs->setCurrentIndex(tab);
+	setBottomPanelShown(true);
+}
+
+void CMainWindow::placeBottomPanel()
+{
+	// before the window is laid out the splitter has no height: the layout's restore places it
+	const int total = m_CentreBottom->height() - m_CentreBottom->handleWidth();
+	if (!m_LayoutRestored || total <= 0)
+		return;
+	const int minimum = m_BottomStack->minimumHeight();
+	const int height = qBound(minimum, m_BottomHeight > 0 ? m_BottomHeight : total * s_BottomPanelShare / 100, qMax(minimum, total * 3 / 4));
+	m_CentreBottom->setSizes(QList<int>() << total - height << height);
+}
+
+void CMainWindow::updateBottomToggle()
+{
+	const bool shown = isBottomPanelShown();
+	m_BottomToggle->setArrowType(shown ? Qt::DownArrow : Qt::UpArrow);
+	m_BottomToggle->setToolTip(shown ? QString("Close the panel of the tabs; the tabs stay, with their counts.")
+	                                 : QString("Open the panel of the tab: the messages of the scene's load, or the log."));
+}
+
+void CMainWindow::updateBottomTabs()
+{
+	const int total = m_MessagesPanel->messages().size();
+	const QString counts = m_MessagesPanel->countText();
+	const QString scene = m_MessagesPanel->scene();
+	m_BottomTabs->setTabText(BottomMessages, total ? QString("Messages (%1)").arg(total) : QString("Messages"));
+	m_BottomTabs->setTabIcon(BottomMessages, total ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel()) : QIcon());
+	m_BottomTabs->setTabToolTip(BottomMessages, total ? QString("What opening %1 said: %2.").arg(scene, counts) : QString("What opening the scene said: its errors, warnings and notes."));
+	if (!m_LoadMessages)
+		return;
+	// the status bar's line: a load that left warnings or notes says so, and leads to them
+	const bool said = m_MessagesPanel->count(ProblemWarning) + m_MessagesPanel->count(ProblemInformation) > 0;
+	const QString name = m_LoadMessages->fontMetrics().elidedText(scene, Qt::ElideMiddle, 260);
+	m_LoadMessages->setText(said ? QString("%1 opened with %2").arg(name, counts) : QString());
+	m_LoadMessages->setIcon(said ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel()) : QIcon());
+	m_LoadMessages->setToolTip(said ? QString("Opening %1 said %2: a click shows them in the Messages tab under the view.").arg(scene, counts) : QString());
+	m_LoadMessages->setVisible(said);
 }
 
 void CMainWindow::createStartPage()
@@ -828,12 +986,20 @@ void CMainWindow::createStatusBar()
 	m_LightmapStatus = new QLabel();
 	m_LightmapStatus->setObjectName("lightmapStatus");
 	m_LightmapStatus->hide();
+	m_LoadMessages = new QToolButton();
+	m_LoadMessages->setObjectName("loadMessagesButton");
+	m_LoadMessages->setAutoRaise(true);
+	m_LoadMessages->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+	m_LoadMessages->setFocusPolicy(Qt::NoFocus);
+	connect(m_LoadMessages, &QToolButton::clicked, this, [this]() { showBottomTab(BottomMessages); });
+	statusBar()->addPermanentWidget(m_LoadMessages);
 	statusBar()->addPermanentWidget(m_LightmapStatus);
 	statusBar()->addPermanentWidget(m_ErrorIcon);
 	statusBar()->addPermanentWidget(m_ErrorLabel);
 	statusBar()->addPermanentWidget(m_ErrorMore);
 	statusBar()->addPermanentWidget(m_DismissError);
 	clearError();
+	updateBottomTabs();
 }
 
 void CMainWindow::setLightmapStatus(const QString &text)
@@ -883,12 +1049,24 @@ void CMainWindow::restoreLayout()
 		if (sizes.size() == entry.Splitter->count())
 			entry.Splitter->setSizes(sizes);
 	}
+	// the tabs under the view as they were left
+	m_BottomHeight = m_Settings->bottomPanelHeight();
+	m_BottomTabs->setCurrentIndex(m_Settings->bottomPanelTab());
+	if (m_Settings->bottomPanelShown() || isBottomPanelShown())
+	{
+		m_BottomStack->show();
+		placeBottomPanel();
+	}
+	updateBottomToggle();
 }
 
 void CMainWindow::resetLayout()
 {
 	m_Settings->clearLayout();
 	applyDefaultSizes();
+	m_BottomHeight = 0;
+	if (isBottomPanelShown())
+		placeBottomPanel();
 	showHint("The panels are back in the proportions of the default layout.");
 }
 
@@ -898,6 +1076,9 @@ void CMainWindow::saveLayout()
 	m_Settings->setSplitterSizes(s_ColumnsName, m_Columns->sizes());
 	m_Settings->setSplitterSizes(s_LeftName, m_Left->sizes());
 	m_Settings->setSplitterSizes(s_CentreName, m_Centre->sizes());
+	const int bottom = isBottomPanelShown() ? m_CentreBottom->sizes().value(1) : m_BottomHeight;
+	if (bottom > 0)
+		m_Settings->setBottomPanelHeight(bottom);
 }
 
 void CMainWindow::closeEvent(QCloseEvent *event)
@@ -1415,7 +1596,7 @@ void CMainWindow::createLightingMenu()
 	m_LightmapsAction = menu->addAction("Light&maps");
 	m_LightmapsAction->setObjectName("lightmapsAction");
 	m_LightmapsAction->setCheckable(true);
-	m_LightmapsAction->setToolTip("Show LightMap materials with their lightmaps, calculated in the background. Off, they are drawn as Normal materials lit by the lights.");
+	m_LightmapsAction->setToolTip(s_LightmapsActionTip);
 	connect(m_LightmapsAction, &QAction::triggered, this, [this](bool checked) { m_Lighting->setLightmaps(checked); });
 	menu->addSeparator();
 	m_PresetGroup = new QActionGroup(this);
@@ -1492,9 +1673,9 @@ void CMainWindow::updateLightingMenu()
 	}
 	m_LightmapsAction->setChecked(lighting.Lightmaps);
 	QString unavailable;
-	const bool available = !m_Lighting->lightmapPreview() || m_Lighting->lightmapPreview()->available(&unavailable);
+	const bool available = m_Lighting->lightmapsAvailable(&unavailable);
 	m_LightmapsAction->setEnabled(available);
-	m_LightmapsAction->setToolTip(available ? QString("Show LightMap materials with their lightmaps, calculated in the background. Off, they are drawn as Normal materials lit by the lights.") : unavailable);
+	m_LightmapsAction->setToolTip(available ? QString::fromLatin1(s_LightmapsActionTip) : unavailable);
 	// the preset the lighting matches; none checked when it matches none
 	const int preset = m_Lighting->preset();
 	const QList<QAction *> presets = m_PresetGroup->actions();
