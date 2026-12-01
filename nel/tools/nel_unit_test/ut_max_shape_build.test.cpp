@@ -43,6 +43,7 @@
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/lightmap_scene.h>
@@ -76,6 +77,7 @@
 #include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/db_path.h"
 #include "../3d/nel_gltf/shape_export_bytes.h"
+#include "../3d/nel_gltf/mesh_shape_build.h"
 #include "../3d/pipeline_max/scene.h"
 #include "../3d/pipeline_max/builtin/i_node.h"
 #include "../3d/pipeline_max/builtin/reference_maker.h"
@@ -159,42 +161,59 @@ std::vector<std::string> checkShape(const MAXSHAPE::SBuiltShape &s)
 	if (MAXSHAPE::classOfShape(s.Shape) != s.Class)
 		problems.push_back(where + "class does not match the shape");
 
-	// Scene side: the node material, or the compacted sub-materials of its Multi/Sub-Object
-	CSceneClass *nodeMaterial = SCENELIB::materialOf(*s.Node);
-	std::vector<CSceneClass *> subs;
-	std::vector<sint> slots;
-	if (MATSCENE::isMultiMaterial(nodeMaterial))
-		MATSCENE::compactSubMaterials(nodeMaterial, subs, &slots);
-	if (s.Class != MAXSHAPE::ShapeFlare)
+	// Scene side: the node material, or the compacted sub-materials of its Multi/Sub-Object. The materials of a
+	// multi-LOD shape come in runs: those of the node, then those of each LOD node that gave a slot (LodNode), each run
+	// against the material of its own node.
+	size_t first = 0;
+	while (first < s.Materials.size() || first == 0)
 	{
-		size_t expected = !nodeMaterial ? 1 : (subs.empty() ? 1 : subs.size());
-		if (s.Materials.size() != expected)
-			problems.push_back(where + NLMISC::toString("%u built materials, the scene gives %u", (uint)s.Materials.size(), (uint)expected));
-	}
-	for (size_t k = 0; k < s.Materials.size(); ++k)
-	{
-		const MAXSHAPE::SBuiltMaterial &m = s.Materials[k];
-		std::string mk = where + NLMISC::toString("material %u: ", (uint)k);
-		if (!nodeMaterial)
+		INode *owner = first < s.Materials.size() && s.Materials[first].LodNode ? s.Materials[first].LodNode : s.Node;
+		size_t count = 0;
+		while (first + count < s.Materials.size() && (s.Materials[first + count].LodNode ? s.Materials[first + count].LodNode : s.Node) == owner)
+			++count;
+		if (first == 0 && owner != s.Node)
+			problems.push_back(where + "the materials of the node do not come first");
+		if (first > 0 && s.Class != MAXSHAPE::ShapeMultiLod)
+			problems.push_back(where + "materials of a LOD node in a shape that is no multi-LOD shape");
+		CSceneClass *nodeMaterial = SCENELIB::materialOf(*owner);
+		std::vector<CSceneClass *> subs;
+		std::vector<sint> slots;
+		if (MATSCENE::isMultiMaterial(nodeMaterial))
+			MATSCENE::compactSubMaterials(nodeMaterial, subs, &slots);
+		if (s.Class != MAXSHAPE::ShapeFlare)
 		{
-			if (m.SceneMaterial || m.MultiMaterial || m.SubMaterialSlot != -1 || m.Name != "Default")
-				problems.push_back(mk + "a node without a material maps to the default material only");
+			size_t expected = !nodeMaterial ? 1 : (subs.empty() ? 1 : subs.size());
+			if (count != expected)
+				problems.push_back(where + NLMISC::toString("%u built materials from %u on, the scene gives %u", (uint)count, (uint)first, (uint)expected));
 		}
-		else if (!subs.empty())
+		for (size_t k = 0; k < count; ++k)
 		{
-			if (m.MultiMaterial != nodeMaterial)
-				problems.push_back(mk + "not mapped to the node's Multi/Sub-Object");
-			else if (k >= subs.size() || m.SceneMaterial != subs[k] || m.SubMaterialSlot != slots[k])
-				problems.push_back(mk + "not the compacted sub-material of its build index");
-			else if (dynamic_cast<CReferenceMaker *>(nodeMaterial)->getReference(m.SubMaterialSlot + 1) != dynamic_cast<CReferenceMaker *>(m.SceneMaterial))
-				problems.push_back(mk + "the slot does not hold the scene material");
+			const MAXSHAPE::SBuiltMaterial &m = s.Materials[first + k];
+			std::string mk = where + NLMISC::toString("material %u: ", (uint)(first + k));
+			if (!nodeMaterial)
+			{
+				if (m.SceneMaterial || m.MultiMaterial || m.SubMaterialSlot != -1 || m.Name != "Default")
+					problems.push_back(mk + "a node without a material maps to the default material only");
+			}
+			else if (!subs.empty())
+			{
+				if (m.MultiMaterial != nodeMaterial)
+					problems.push_back(mk + "not mapped to the node's Multi/Sub-Object");
+				else if (k >= subs.size() || m.SceneMaterial != subs[k] || m.SubMaterialSlot != slots[k])
+					problems.push_back(mk + "not the compacted sub-material of its build index");
+				else if (dynamic_cast<CReferenceMaker *>(nodeMaterial)->getReference(m.SubMaterialSlot + 1) != dynamic_cast<CReferenceMaker *>(m.SceneMaterial))
+					problems.push_back(mk + "the slot does not hold the scene material");
+			}
+			else if (m.SceneMaterial != nodeMaterial || m.MultiMaterial || m.SubMaterialSlot != -1)
+			{
+				problems.push_back(mk + "not mapped to the node material");
+			}
+			if (m.SceneMaterial && m.SceneMaterial->classDesc()->superClassId() != 0xc00)
+				problems.push_back(mk + "the scene object is not a material");
 		}
-		else if (m.SceneMaterial != nodeMaterial || m.MultiMaterial || m.SubMaterialSlot != -1)
-		{
-			problems.push_back(mk + "not mapped to the node material");
-		}
-		if (m.SceneMaterial && m.SceneMaterial->classDesc()->superClassId() != 0xc00)
-			problems.push_back(mk + "the scene object is not a material");
+		if (count == 0)
+			break;
+		first += count;
 	}
 
 	// Shape side: applying the mapping gives the shape's material list
@@ -699,6 +718,101 @@ TEST_F(CUTMaxShapeCorpus, AllGeometryNodes)
 		if (!all.Shapes[i].ExportedByShapeProcess)
 			++notExported;
 	EXPECT_EQ(all.Shapes.size() - exported.Shapes.size(), notExported);
+	freeScene(lm);
+}
+
+// The render passes of a slot are those of the materials of its own node: the range of the base its node gave
+TEST(CUTMaxShapeBuild, TheOpacityFlagsOfASlotAreThoseOfItsOwnMaterials)
+{
+	typedef NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot TSlot;
+	std::vector<NL3D::CMaterial> materials(4);
+	for (size_t i = 0; i < materials.size(); ++i)
+		materials[i].initUnlit();
+	// two blended materials of the node with the LOD list, then an opaque one of a LOD node, then a blended one
+	materials[0].setBlend(true);
+	materials[1].setBlend(true);
+	materials[3].setBlend(true);
+	EXPECT_EQ((uint8)TSlot::IsTransparent, NLGLTF::lodSlotOpacityFlags(materials, 0, 2));
+	EXPECT_EQ((uint8)TSlot::IsOpaque, NLGLTF::lodSlotOpacityFlags(materials, 2, 1));
+	EXPECT_EQ((uint8)(TSlot::IsOpaque | TSlot::IsTransparent), NLGLTF::lodSlotOpacityFlags(materials, 2, 2));
+	EXPECT_EQ((uint8)(TSlot::IsOpaque | TSlot::IsTransparent), NLGLTF::lodSlotOpacityFlags(materials, 0, 4));
+	// a range past the end takes what there is, an empty one nothing
+	EXPECT_EQ((uint8)TSlot::IsTransparent, NLGLTF::lodSlotOpacityFlags(materials, 3, 5));
+	EXPECT_EQ((uint8)0, NLGLTF::lodSlotOpacityFlags(materials, 4, 1));
+	EXPECT_EQ((uint8)0, NLGLTF::lodSlotOpacityFlags(materials, 1, 0));
+}
+
+// Each LOD node of a multi-LOD shape gives the shape its own materials, after those of the node with the LOD list,
+// and the faces of its slot use them. The coarse LOD of this plant has a material of its own, an opaque one with a
+// texture of its own, where those of the plant are blended: the shape has the materials of the plant and that one
+// after them, as the shape of the reference exporter has.
+TEST_F(CUTMaxShapeCorpus, TheSlotsOfAMultiLodShapeHaveTheMaterialsOfTheirNodes)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "stuff/fyros/decors/vegetations/fy_s2_papaleaf_a.max", lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	const MAXSHAPE::SBuiltShape *built = NULL;
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		if (shapes.Shapes[i].Class == MAXSHAPE::ShapeMultiLod)
+			built = &shapes.Shapes[i];
+	ASSERT_TRUE(built) << "the file gives no multi-LOD shape";
+	NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)built->Shape);
+	ASSERT_TRUE(ml);
+	ASSERT_EQ(2u, ml->getNumSlotMesh());
+	// the materials of the node, then the one of its LOD node, each at its place in the shape
+	uint own = 0, ofLod = 0;
+	CSceneClass *lodMaterial = NULL;
+	for (size_t k = 0; k < built->Materials.size(); ++k)
+	{
+		const MAXSHAPE::SBuiltMaterial &m = built->Materials[k];
+		EXPECT_EQ((sint)k, m.ShapeMaterial);
+		if (m.LodNode)
+		{
+			++ofLod;
+			EXPECT_NE(built->Node, m.LodNode);
+			lodMaterial = m.SceneMaterial;
+		}
+		else
+		{
+			++own;
+			EXPECT_EQ(0u, ofLod) << "the materials of the node come first";
+		}
+	}
+	EXPECT_EQ(2u, own);
+	ASSERT_EQ(1u, ofLod);
+	ASSERT_EQ(own + ofLod, ml->getNbMaterial());
+	const uint ofTheLod = own;
+	ASSERT_TRUE(lodMaterial);
+	for (size_t k = 0; k < own; ++k)
+		EXPECT_NE(lodMaterial, built->Materials[k].SceneMaterial) << "the LOD node has a material of its own";
+	EXPECT_FALSE(ml->getMaterial(ofTheLod).getBlend());
+	NL3D::CTextureFile *texture = dynamic_cast<NL3D::CTextureFile *>(ml->getMaterial(ofTheLod).getTexture(0));
+	ASSERT_TRUE(texture);
+	EXPECT_EQ("fy_nothing.png", NLMISC::toLowerAscii(texture->getFileName()));
+	// the faces of the coarse slot use the material of its node, those of the first slot the materials of the node
+	// with the LOD list
+	bool coarse = false;
+	NL3D::CMeshGeom *first = dynamic_cast<NL3D::CMeshGeom *>(ml->getSlotMesh(0, coarse));
+	ASSERT_TRUE(first);
+	EXPECT_FALSE(coarse);
+	uint passes = 0;
+	for (uint b = 0; b < first->getNbMatrixBlock(); ++b)
+		for (uint p = 0; p < first->getNbRdrPass(b); ++p, ++passes)
+		{
+			EXPECT_LT(first->getRdrPassMaterial(b, p), ofTheLod);
+			EXPECT_TRUE(ml->getMaterial(first->getRdrPassMaterial(b, p)).getBlend());
+		}
+	EXPECT_GT(passes, 0u);
+	NL3D::CMeshGeom *second = dynamic_cast<NL3D::CMeshGeom *>(ml->getSlotMesh(1, coarse));
+	ASSERT_TRUE(second);
+	EXPECT_TRUE(coarse);
+	passes = 0;
+	for (uint b = 0; b < second->getNbMatrixBlock(); ++b)
+		for (uint p = 0; p < second->getNbRdrPass(b); ++p, ++passes)
+			EXPECT_EQ(ofTheLod, second->getRdrPassMaterial(b, p));
+	EXPECT_GT(passes, 0u);
 	freeScene(lm);
 }
 

@@ -285,7 +285,8 @@ static void fillMeshMaterials(INode &node, const NL3D::CMeshBase::CMeshBaseBuild
 			m.MultiMaterial = sceneMaterials[k].Multi;
 			m.SubMaterialSlot = sceneMaterials[k].Slot;
 		}
-		m.ShapeMaterial = k < materialRemap.size() ? materialRemap[k] : -1;
+		// (its place in the base: after the materials of the slots before it, for a LOD node of a multi-LOD shape)
+		m.ShapeMaterial = maxBaseBuild.FirstMaterial + k < materialRemap.size() ? materialRemap[maxBaseBuild.FirstMaterial + k] : -1;
 		if (k < maxBaseBuild.MaterialInfo.size())
 			m.Name = maxBaseBuild.MaterialInfo[k].MaterialName;
 		if (maxBaseBuild.FirstMaterial + k < buildBaseMesh.Materials.size())
@@ -452,9 +453,9 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 
 	// Multi-lod object detection (LOD_NAME_COUNT > 0 = the node has LOD slaves — LOD 0 is the
 	// node itself + up to 9 slaves resolved by NAME from the LOD_NAME + i appdata; each slave
-	// contributes ONE MeshGeom slot to a CMeshMultiLod. Materials, transform and shadow flags
-	// live at the base level and come from the parent node; slave matIDs get clamped through
-	// buildMeshInterface's `% numMaterials` so a slave with fewer materials is safe).
+	// contributes ONE MeshGeom slot to a CMeshMultiLod. The materials live at the base level: those of
+	// the node, then those each slave adds for its own faces. The default transform and the camera
+	// collision are those of the node.
 	// Note: multi-lod + Physique is rare in the corpus; we still apply skinning per slot when
 	// the parent/slave carries Physique (hasPhysique covers the parent; slaves re-detect).
 	uint lodCount = (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
@@ -480,8 +481,8 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		}
 	}
 
-	// Base mesh (materials, flags, default transform) — parent-authoritative for the whole
-	// multi-lod, and the sole build for the single-mesh path.
+	// Base mesh (materials, flags, default transform) of the node: the start of the base of a
+	// multi-lod, which its slots add to, and the sole build for the single-mesh path.
 	Matrix3M localTM = getLocalMatrix(node, tmCache);
 	SMaxMeshBaseBuild maxBaseBuild;
 	NL3D::CMeshBase::CMeshBaseBuild buildBaseMesh;
@@ -550,6 +551,10 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 	NL3D::CMeshBase *meshBase = nullptr;
 	std::vector<sint> materialRemap;
 	bool anySkinned = false;
+	// a multi-LOD shape: the names of the materials of its base in order (those of the node with the LOD list, then
+	// those of each slot), and the materials each LOD node gave
+	std::vector<std::string> lodMaterialNames;
+	std::vector<std::pair<INode *, SMaxMeshBaseBuild> > lodSlotBases;
 
 	if (lodCount > 0)
 	{
@@ -557,11 +562,22 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		// nodes named in the LOD_NAME + i appdata (case-insensitive lookup — same discipline as
 		// the LOD-slave gate in exportFile that keeps slaves from producing their own .shape).
 		NL3D::CMeshMultiLod::CMeshMultiLodBuild mlBuild;
-		mlBuild.BaseMesh = buildBaseMesh;
 		mlBuild.StaticLod = !NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodDynamicMesh);
 
+		// The base of the shape holds the materials of the node with the LOD list, then those of every LOD node that
+		// gives a mesh, each after the ones before it, and the faces of a slot name the materials of its own node
+		// there: the reference exporter plugin builds the base once per slot (buildMeshGeom calls
+		// buildBaseMeshInterface, which appends). A LOD node that has the material of the node with the LOD list
+		// adds the same materials a second time.
 		uint numMaterials = (uint)buildBaseMesh.Materials.size();
 		bool anyOk = false;
+		// what the shape keeps of the node with the LOD list, whatever a slot puts into the base after it
+		const NLMISC::CVector lod0Scale = buildBaseMesh.DefaultScale;
+		const NLMISC::CQuat lod0RotQuat = buildBaseMesh.DefaultRotQuat;
+		const NLMISC::CVector lod0Pos = buildBaseMesh.DefaultPos;
+		const NL3D::CMeshBase::TCameraCollisionGenerate lod0CollisionMeshGeneration = buildBaseMesh.CollisionMeshGeneration;
+		for (uint i = 0; i < maxBaseBuild.MaterialInfo.size(); ++i)
+			lodMaterialNames.push_back(maxBaseBuild.MaterialInfo[i].MaterialName);
 
 		// LOD 0 = the parent node itself
 		{
@@ -591,6 +607,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 					lmGeom.BlendLength = slot.BlendLength;
 					lmGeom.SlotFlags = slot.Flags;
 					lmGeom.FirstMaterial = maxBaseBuild.FirstMaterial;
+					lmGeom.NumMaterials = (uint32)maxBaseBuild.MaterialInfo.size();
 					lmGeom.GeomMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !coarse0;
 					if (lmGeom.GeomMrm)
 					{
@@ -638,12 +655,52 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			const bool slaveCoarse = isCoarseMeshSlot(sn);
 			if (slaveCoarse)
 				slavePhys = false;
+			// The mesh of the node first: a node that gives none adds nothing to the base (the reference builds the
+			// base of a slot once its object has given a mesh)
+			SEvalMesh slaveMesh;
+			{
+				std::vector<std::string> warnings;
+				const bool evaluated = evalNodeMesh(*slave, slaveMesh, &warnings);
+				stats.EvalWarnings.insert(stats.EvalWarnings.end(), warnings.begin(), warnings.end());
+				if (!evaluated)
+				{
+					stats.skip("mesh-eval");
+					continue;
+				}
+			}
+			// A material of the LOD node that is not read (MATBUILD::nodeMaterialBlocksMismatch): no shape, as for
+			// a material of the node with the LOD list, which the exporters ask before the build; the default
+			// material in its place would be a guess. Only a LOD node that gives a mesh is asked: the reference
+			// does not read the materials of another.
+			{
+				std::string unreadMaterial, mismatch;
+				if (MATBUILD::nodeMaterialBlocksMismatch(*slave, unreadMaterial, mismatch))
+				{
+					if (!lmOnly)
+						fprintf(stderr, "ERROR: node '%s': its shape is not built: its LOD '%s': %s\n", name.c_str(), nodeName(*slave).c_str(),
+						    MATBUILD::unreadMaterialText(unreadMaterial, mismatch).c_str());
+					for (size_t s = 0; s < mlBuild.LodMeshes.size(); ++s)
+						delete mlBuild.LodMeshes[s].MeshGeom;
+					stats.skip("unread-material");
+					return nullptr;
+				}
+			}
+			// The base as the reference builds it for this slot: the materials of the node after those the base
+			// holds, and the flags of the node over those of the slot before it (the lighting attenuation of the
+			// shape and the names of its morph targets are so those the slots leave). The default transform and the
+			// camera collision are put back after the slots. A node that gives no slot leaves the base as it was.
+			SMaxMeshBaseBuild slaveBase;
+			NL3D::CMeshBase::CMeshBaseBuild slotBaseMesh = buildBaseMesh;
+			buildBaseMeshInterface(slotBaseMesh, slaveBase, *slave, tmCache, localTM, exportLighting);
 			NL3D::CMesh::CMeshBuild buildMesh;
-			if (!evalAndBuildMesh(*slave, tmCache, buildBaseMesh, maxBaseBuild, buildMesh, stats,
-			                      slavePhys))
-				continue;
+			buildMeshInterface(slaveMesh, buildMesh, slotBaseMesh, slaveBase, *slave, tmCache, slavePhys);
 			if (slavePhys && !tryApplyPhysique(*slave, buildMesh, sMods, sApps, ssc, stats))
 				continue;
+			buildBaseMesh = slotBaseMesh;
+			numMaterials = (uint)buildBaseMesh.Materials.size();
+			for (uint m = 0; m < slaveBase.MaterialInfo.size(); ++m)
+				lodMaterialNames.push_back(slaveBase.MaterialInfo[m].MaterialName);
+			lodSlotBases.push_back(std::make_pair(slave, slaveBase));
 			anySkinned |= slavePhys;
 			tryApplyInterface(*slave, buildMesh, tmCache, slavePhys);
 			if (slaveCoarse)
@@ -651,9 +708,9 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
 			slot.DistMax = getScriptAppDataFloat(sn, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
 			slot.BlendLength = NODEPROPS::nodePropFloat(sn, NLSCENEPROPS::LodBlendLength);
-			// a slot is built against the materials of the node with the LOD list
+			// the render passes of the slot are those of the materials of its own node
 			slot.Flags = lodSlotFlags(sn)
-			    | NLGLTF::lodSlotOpacityFlags(buildBaseMesh.Materials, maxBaseBuild.FirstMaterial, (uint)maxBaseBuild.MaterialInfo.size());
+			    | NLGLTF::lodSlotOpacityFlags(buildBaseMesh.Materials, slaveBase.FirstMaterial, (uint)slaveBase.MaterialInfo.size());
 			if (lmCollect && !slavePhys)
 			{
 				NL3D::CLightmapReceiverGeom lmGeom;
@@ -662,7 +719,8 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				lmGeom.DistMax = slot.DistMax;
 				lmGeom.BlendLength = slot.BlendLength;
 				lmGeom.SlotFlags = slot.Flags;
-				lmGeom.FirstMaterial = maxBaseBuild.FirstMaterial;
+				lmGeom.FirstMaterial = slaveBase.FirstMaterial;
+				lmGeom.NumMaterials = (uint32)slaveBase.MaterialInfo.size();
 				lmGeom.GeomMrm = getScriptAppDataInt(sn, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !slaveCoarse;
 				if (lmGeom.GeomMrm)
 				{
@@ -689,14 +747,27 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			return nullptr;
 		}
 
+		// the default transform and the camera collision of the shape are those of the node with the LOD list
+		buildBaseMesh.DefaultScale = lod0Scale;
+		buildBaseMesh.DefaultRotQuat = lod0RotQuat;
+		buildBaseMesh.DefaultPos = lod0Pos;
+		buildBaseMesh.CollisionMeshGeneration = lod0CollisionMeshGeneration;
+		mlBuild.BaseMesh = buildBaseMesh;
+		if (lmCollect)
+		{
+			// the receiver's base is the one the shape is built with: with the materials of the slots
+			lmRecv.BaseBuild = buildBaseMesh;
+			lmRecv.MaterialNames = lodMaterialNames;
+		}
+
 		NL3D::CMeshMultiLod *ml = new NL3D::CMeshMultiLod;
 		ml->build(mlBuild);
 		// No optimizeMaterialUsage on CMeshMultiLod — the base material list is fixed and shared
 		// across every LOD's MeshGeom, so we can't drop unreferenced ones without walking every
 		// per-LOD index buffer for its actual material use. Fill an identity remap for the
 		// animated-material path below.
-		materialRemap.resize(maxBaseBuild.NumMaterials);
-		for (uint i = 0; i < maxBaseBuild.NumMaterials; ++i)
+		materialRemap.resize(buildBaseMesh.Materials.size());
+		for (uint i = 0; i < materialRemap.size(); ++i)
 			materialRemap[i] = (sint)i;
 		meshBase = ml;
 	}
@@ -720,6 +791,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			lmGeom.NodeName = name;
 			lmGeom.MeshBuild = buildMesh; // pre-build copy (CMesh::build mutates VertLink etc.)
 			lmGeom.FirstMaterial = maxBaseBuild.FirstMaterial;
+			lmGeom.NumMaterials = (uint32)maxBaseBuild.MaterialInfo.size();
 			LMSCENE::fillGeomAppData(lmGeom, n, *lmc, name);
 			lmRecv.Geoms.push_back(lmGeom);
 		}
@@ -767,12 +839,22 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 	// Animated materials
 	if (getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_ANIMATED_MATERIALS, 0) != 0)
 	{
-		for (uint i = 0; i < maxBaseBuild.NumMaterials; i++)
+		if (lodCount > 0)
 		{
-			std::string matName = maxBaseBuild.MaterialInfo[i].MaterialName;
-			sint dstMatId = materialRemap[i];
-			if (dstMatId >= 0)
-				meshBase->setAnimatedMaterial(dstMatId, matName);
+			// every material of the base, those of the slots too, by the name its node gave it (the reference
+			// collects the names of every slot's materials in one list, in the order of the base)
+			for (uint i = 0; i < lodMaterialNames.size() && i < materialRemap.size(); i++)
+				meshBase->setAnimatedMaterial(i, lodMaterialNames[i]);
+		}
+		else
+		{
+			for (uint i = 0; i < maxBaseBuild.NumMaterials; i++)
+			{
+				std::string matName = maxBaseBuild.MaterialInfo[i].MaterialName;
+				sint dstMatId = materialRemap[i];
+				if (dstMatId >= 0)
+					meshBase->setAnimatedMaterial(dstMatId, matName);
+			}
 		}
 	}
 
@@ -795,6 +877,17 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		info->Class = classOfShape(meshBase);
 		info->Skinned = anySkinned;
 		fillMeshMaterials(node, buildBaseMesh, maxBaseBuild, materialRemap, info->Materials);
+		// the materials the LOD nodes gave a multi-LOD shape follow, each with the node it is of
+		for (size_t s = 0; s < lodSlotBases.size(); ++s)
+		{
+			std::vector<SBuiltMaterial> slotMaterials;
+			fillMeshMaterials(*lodSlotBases[s].first, buildBaseMesh, lodSlotBases[s].second, materialRemap, slotMaterials);
+			for (size_t m = 0; m < slotMaterials.size(); ++m)
+			{
+				slotMaterials[m].LodNode = lodSlotBases[s].first;
+				info->Materials.push_back(slotMaterials[m]);
+			}
+		}
 	}
 
 	return meshBase;

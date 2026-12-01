@@ -220,8 +220,10 @@ public:
 		CMesh::CMeshBuild MeshBuild;
 		/// Kept layers, in stage order
 		std::vector<CLayer> Layers;
-		/// First material of the geometry's span (CLightmapReceiverGeom::FirstMaterial)
+		/// First material of the geometry's span (CLightmapReceiverGeom::FirstMaterial) and their number
+		/// (CLightmapReceiverGeom::NumMaterials; 0: to the end of the base)
 		uint32 FirstMaterial;
+		uint32 NumMaterials;
 		CStats Stats;
 
 		CReceiverResult();

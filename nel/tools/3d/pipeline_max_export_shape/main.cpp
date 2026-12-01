@@ -211,9 +211,9 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			continue;
 		}
 		// A NeL Material of the node whose stored data does not match the definition the file stores is not read:
-		// no shape of the node (the default material in its place would be a guess), and the run fails. Its LOD
-		// slaves are built with its materials. The lightmap scene of the glTF writer leaves the node out, and the
-		// writer says why.
+		// no shape of the node (the default material in its place would be a guess), and the run fails. The same
+		// for a material of a LOD of the node that gives a slot, which the build asks (it knows which give one).
+		// The lightmap scene of the glTF writer leaves the node out, and the writer says why.
 		std::string unreadMaterial, mismatch;
 		if (MATBUILD::nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
 		{
@@ -231,9 +231,15 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 		if (lmc)
 			lmc->CurrentCoarse = haveCoarse;
 
+		const uint unreadBefore = stats.Build.SkipReasons["unread-material"];
 		NL3D::IShape *shape = MAXSHAPE::buildNodeShape(node, tmCache, nodes, buildOptions, stats.Build, ssc, lmc, lmOnly, nullptr);
 		if (!shape)
+		{
+			// a material of a LOD of the node is not read (the build said which): an error of the run, as above
+			if (stats.Build.SkipReasons["unread-material"] != unreadBefore && !lmOnly)
+				ret = 1;
 			continue;
+		}
 		if (lmOnly)
 		{
 			// Collection happened inside the build; no shape file output in this mode.

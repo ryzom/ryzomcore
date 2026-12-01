@@ -2685,6 +2685,7 @@ CMeshLightmapper::CReceiverResult::CReceiverResult()
     : Receiver(0)
     , Status(StatusFailed)
     , FirstMaterial(0)
+    , NumMaterials(0)
 {
 }
 
@@ -2695,11 +2696,13 @@ void CMeshLightmapper::CReceiverResult::applyToBaseBuild(CMeshBase::CMeshBaseBui
 		return;
 	CMeshBase::CMeshBaseBuild *pMBB = &baseBuild;
 	uint32 i;
+	// the materials of the geometry: its span of the base, not those the geometries of later slots added
+	const uint32 materialsEnd = NumMaterials ? std::min((uint32)pMBB->Materials.size(), FirstMaterial + NumMaterials) : (uint32)pMBB->Materials.size();
 	for (uint32 l = 0; l < Layers.size(); ++l)
 	{
 		const CLayer &layer = Layers[l];
 		// Setup all material of the object
-		for (i = FirstMaterial; i < pMBB->Materials.size(); ++i)
+		for (i = FirstMaterial; i < materialsEnd; ++i)
 			if (pMBB->Materials[i].getShader() == CMaterial::LightMap)
 			{
 				pMBB->Materials[i].setLightMap(layer.Stage, layer.Texture);
@@ -2720,7 +2723,7 @@ void CMeshLightmapper::CReceiverResult::applyToBaseBuild(CMeshBase::CMeshBaseBui
 	}
 
 	// Build the mesh with the build interface
-	for (i = FirstMaterial; i < pMBB->Materials.size(); ++i)
+	for (i = FirstMaterial; i < materialsEnd; ++i)
 		if (pMBB->Materials[i].getShader() == CMaterial::LightMap)
 		{
 			pMBB->Materials[i].setLighting(false);
@@ -2899,6 +2902,7 @@ bool computeReceiver(const CRTScene &rtScene, uint32 receiver, const CMeshLightm
 
 	const CLightmapReceiverGeom &geom = recv.Geoms[0];
 	result.FirstMaterial = geom.FirstMaterial;
+	result.NumMaterials = geom.NumMaterials;
 	result.MeshBuild = geom.MeshBuild;
 	TTicks t0 = CTime::getPerformanceTime();
 	try
@@ -3111,6 +3115,7 @@ void makeFailedResult(const CLightmapScene &scene, uint32 receiver, TWorkFailure
 		if (!recv.Geoms.empty() && !recv.MultiLod)
 		{
 			result.FirstMaterial = recv.Geoms[0].FirstMaterial;
+			result.NumMaterials = recv.Geoms[0].NumMaterials;
 			result.MeshBuild = recv.Geoms[0].MeshBuild;
 			geometry = true;
 		}

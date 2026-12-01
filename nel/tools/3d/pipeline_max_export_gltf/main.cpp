@@ -296,8 +296,8 @@ struct SMorphMeshNode
 // buildBSList (mesh_build, shared with the direct route): Morpher blend-shape targets,
 // consumed only by the single-mesh MRM branch exactly like the direct route.
 
-// Base-mesh context of an export node (materials + base build); LOD slaves build their meshes
-// against their PARENT's context, exactly like the direct route's multi-lod path.
+// Base-mesh context of an export node (materials + base build). A LOD node of another node has its
+// own: its mesh names its own materials, as the slot of the multi-LOD shape does.
 struct SBaseCtx
 {
 	bool Ok;
@@ -386,6 +386,10 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 
 	CGltfBuilder b;
 	b.assetExtras()->setString("nel_source", NLMISC::CFile::getFilename(maxPath));
+	// The layout of the NeL data of the file, for a reader to tell a file it cannot build from as it would build
+	// from this one (gltf_nel_scene, NelGltfLayout). 2: the mesh of a LOD node names the materials of its own node
+	// (before: those of the node with the LOD list, by number).
+	b.assetExtras()->setInt("nel_layout", 2);
 
 	// Pass 1: every scene node becomes a glTF node (bit-exact TRS extras). TRS + world matrices
 	// come from a hierarchy walk so biped rig nodes get their figure-mode rest pose — see
@@ -464,19 +468,43 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			continue;
 
 		// A NeL Material whose stored data does not match the definition the file stores is not read: no mesh of a
-		// node with it, nor of a LOD slave of such a node (built with its parent's materials); the default material
-		// in its place would be a guess
+		// node with it; the default material in its place would be a guess. A LOD node is asked for its own
+		// materials when it gives a mesh (the materials of one that gives none are not read, as in the direct
+		// route), and is not carried when the node that lists it has such a material, as that node gives no shape.
+		// The build from the glTF writes no multi-LOD shape with a slot that is not carried for this reason.
 		{
-			INode *withMaterials = &node;
+			std::string unreadMaterial, mismatch;
+			INode *owner = NULL;
 			if (isSlave)
 			{
 				std::map<std::string, INode *>::iterator so = slaveOwner.find(NLMISC::toLowerAscii(name));
 				if (so != slaveOwner.end())
-					withMaterials = so->second;
+					owner = so->second;
 			}
-			std::string unreadMaterial, mismatch;
-			if (nodeMaterialBlocksMismatch(*withMaterials, unreadMaterial, mismatch))
+			if (owner && nodeMaterialBlocksMismatch(*owner, unreadMaterial, mismatch))
 			{
+				extras->setString("nel_skip_class", "unread-material");
+				stats.skip("unread-material");
+				fprintf(stderr, "ERROR: node '%s': it is not carried: it is a LOD of the node '%s', which gives no shape: %s\n", name.c_str(),
+				    nodeName(*owner).c_str(), unreadMaterialText(unreadMaterial, mismatch).c_str());
+				unreadMaterials = true;
+				continue;
+			}
+			if (nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
+			{
+				bool givesMesh = true;
+				if (isSlave)
+				{
+					SEvalMesh probe;
+					std::vector<std::string> probeWarnings;
+					givesMesh = evalNodeMesh(node, probe, &probeWarnings);
+				}
+				if (!givesMesh)
+				{
+					extras->setString("nel_skip_class", "mesh-eval");
+					stats.skip("mesh-eval");
+					continue;
+				}
 				extras->setString("nel_skip_class", "unread-material");
 				stats.skip("unread-material");
 				fprintf(stderr, "ERROR: node '%s': it is not carried: %s\n", name.c_str(),
@@ -615,19 +643,15 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			}
 		}
 
-		// Base context: the node itself, or the owning parent for a LOD slave
-		INode *ctxNode = &node;
-		if (isSlave)
+		// Base context: the node's own, for a LOD node of another node too. The slot of the multi-LOD shape is built
+		// with the materials of its own node, which the build of the shape puts after those of the node with the LOD
+		// list (gltf_nel_scene, as the direct route does).
+		if (isSlave && slaveOwner.find(NLMISC::toLowerAscii(name)) == slaveOwner.end())
 		{
-			std::map<std::string, INode *>::iterator so = slaveOwner.find(NLMISC::toLowerAscii(name));
-			if (so == slaveOwner.end())
-			{
-				stats.skip("slave-orphan");
-				continue;
-			}
-			ctxNode = so->second;
+			stats.skip("slave-orphan");
+			continue;
 		}
-		SBaseCtx *ctx = baseCtxFor(ctxNode, tmCache, exportLighting, b, ctxCache);
+		SBaseCtx *ctx = baseCtxFor(&node, tmCache, exportLighting, b, ctxCache);
 		if (!ctx)
 		{
 			extras->setString("nel_skip_class", "material");
@@ -772,7 +796,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		extras->setInt("nel_collision_mesh_gen", (sint64)ctx->Bbm.CollisionMeshGeneration);
 		if (ctx->HasLightMap)
 			extras->setBool("nel_lightmap", true);
-		if (!ctx->Bbm.BSNames.empty() && ctxNode == &node)
+		if (!ctx->Bbm.BSNames.empty())
 		{
 			extras->setBool("nel_has_morpher", true);
 			CJsonValue *bsn = extras->setArray("nel_bs_names");
@@ -826,6 +850,14 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		if (lodCount > 0)
 		{
 			extras->setInt("nel_lod_count", lodCount);
+			// The materials of the node start the base of the shape. Its mesh carries them (nel_materials); a node
+			// whose mesh was not evaluated carries them itself, for the shape its LOD nodes still give
+			if (!haveMesh)
+			{
+				CJsonValue *mats = extras->setArray("nel_base_materials");
+				for (size_t m = 0; m < ctx->GltfMats.size(); ++m)
+					mats->pushInt(ctx->GltfMats[m]);
+			}
 			for (uint l = 0; l < lodCount && l < 10; ++l)
 			{
 				std::string nm = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "");

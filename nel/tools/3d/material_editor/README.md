@@ -181,6 +181,10 @@ of text: shape, LOD of another node, collision or PACS primitive, accelerator, l
 sun, skeleton, zone, particle system, instance group, not exported), its material (a `.max` node) or the
 materials of its primitives (a model read through assimp, with the mesh and primitive of the file each
 comes from), the shapes the document built from it, and whether it takes a material and why not.
+A LOD of another node gives the multi-LOD shape of that node its own materials, after those of the node
+with the LOD list, for the faces of its slot (`MAXSHAPE::SBuiltMaterial::LodNode`, as the exporters build
+it): the material of a LOD node is a material of the top level, the shape's slots are bound to it, and
+an edit of it rebuilds that shape.
 
 | Part | What |
 |---|---|

@@ -1109,8 +1109,16 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 	std::map<const INode *, const MAXSHAPE::SBuiltShape *> built;
 	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
 		built[shapes.Shapes[i].Node] = &shapes.Shapes[i];
+	// the LOD nodes whose slot is in a shape the export writes: they give that shape their own materials
+	std::set<const INode *> lodNodesInShapes;
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		if (shapes.Shapes[i].ExportedByShapeProcess)
+			for (size_t k = 0; k < shapes.Shapes[i].Materials.size(); ++k)
+				if (shapes.Shapes[i].Materials[k].LodNode)
+					lodNodesInShapes.insert(shapes.Shapes[i].Materials[k].LodNode);
 	// the LOD slaves, by the names their parents give them
 	std::map<const INode *, std::pair<const INode *, uint>> lodOf;
+	std::map<const INode *, std::vector<const INode *>> lodListers;
 	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
 	{
 		CNodeImpl *n = dynamic_cast<CNodeImpl *>(nodes.AllNodes[i]);
@@ -1119,8 +1127,12 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		{
 			const std::string name = APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "");
 			std::map<std::string, INode *>::const_iterator slave = name.empty() ? nodes.NodesByName.end() : nodes.NodesByName.find(NLMISC::toLowerAscii(name));
-			if (slave != nodes.NodesByName.end() && !lodOf.count(slave->second))
+			if (slave == nodes.NodesByName.end())
+				continue;
+			if (!lodOf.count(slave->second))
 				lodOf[slave->second] = std::make_pair(nodes.AllNodes[i], l + 1);
+			// (more than one node may list it: its slot is in the shape of each)
+			lodListers[slave->second].push_back(nodes.AllNodes[i]);
 		}
 	}
 
@@ -1175,10 +1187,26 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			s.Export |= ExportLod;
 			s.LodOf = idOf[lod->second.first];
 			s.Lod = lod->second.second;
-			what << QString("LOD %1 of '%2', with its materials").arg(s.Lod).arg(fromUtf8(SCENELIB::nodeName(*(INode *)lod->second.first)));
-			std::map<const INode *, std::vector<int>>::const_iterator parentShapes = shapesOf.find(lod->second.first);
-			if (parentShapes != shapesOf.end())
-				s.Shapes.insert(s.Shapes.end(), parentShapes->second.begin(), parentShapes->second.end());
+			// its slot has the materials of the node itself when the shape was built with it; they are other ones
+			// than the lister's unless the two nodes have one material
+			QString lodWords = QString("LOD %1 of '%2'").arg(s.Lod).arg(fromUtf8(SCENELIB::nodeName(*(INode *)lod->second.first)));
+			if (lodNodesInShapes.count(node))
+				lodWords += SCENELIB::materialOf(*node) != SCENELIB::materialOf(*(INode *)lod->second.first) ? QString(", with its own materials")
+				                                                                                             : QString(", with the same material");
+			const std::vector<const INode *> &listers = lodListers[node];
+			if (listers.size() > 1)
+				lodWords += QString(" (%1 nodes list it)").arg(listers.size());
+			what << lodWords;
+			// the shapes of every node that lists it: an edit of its material rebuilds each
+			for (size_t p = 0; p < listers.size(); ++p)
+			{
+				std::map<const INode *, std::vector<int>>::const_iterator parentShapes = shapesOf.find(listers[p]);
+				if (parentShapes == shapesOf.end())
+					continue;
+				for (size_t k = 0; k < parentShapes->second.size(); ++k)
+					if (std::find(s.Shapes.begin(), s.Shapes.end(), parentShapes->second[k]) == s.Shapes.end())
+						s.Shapes.push_back(parentShapes->second[k]);
+			}
 		}
 		std::map<const INode *, std::string>::const_iterator skip = skipped.find(node);
 		const bool triedByExport = skip != skipped.end() && MAXSHAPE::shapeProcessExportsNode(*node, nodes);
@@ -1194,7 +1222,7 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			                                    "not)")
 			                          : QString("the editor does not evaluate %1"))
 			            .arg(wordList(left->second));
-		s.ShapeProcess = (b != built.end() && !viewOnly) || triedByExport;
+		s.ShapeProcess = (b != built.end() && !viewOnly) || triedByExport || lodNodesInShapes.count(node) != 0;
 		if (s.Kind == SceneNodeLight)
 		{
 			if (APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_LIGHTMAP_LIGHT, 1) == 1)
@@ -1536,8 +1564,8 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		indexOf[container->getByStorageIndex(i)] = i;
 
 	// The materials of every node, in node order; those of the nodes the shape process considers (it builds
-	// them or says why not) are the top level. A NeL Material is read when its blocks match the definition the
-	// file stores.
+	// them or says why not, and the LOD nodes whose slots it builds into the shape of another node) are the top
+	// level. A NeL Material is read when its blocks match the definition the file stores.
 	MATBUILD::CMaterialConfigScope configScope(m_Scene.Config);
 	CNodeMaker maker(result, m_NodeOf, m_MaterialOf, m_Fixed, indexOf, m_SaveUnavailable.isEmpty() ? m_LoadedWriter.get() : nullptr);
 	result.TopLevelFromNodes = true;
@@ -1548,8 +1576,15 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	{
 		std::set<INode *> considered;
 		for (size_t i = 0; i < shapes.Shapes.size(); ++i)
-			if (shapes.Shapes[i].ExportedByShapeProcess)
-				considered.insert(shapes.Shapes[i].Node);
+		{
+			if (!shapes.Shapes[i].ExportedByShapeProcess)
+				continue;
+			considered.insert(shapes.Shapes[i].Node);
+			// the LOD nodes of a multi-LOD shape give it their own materials, for the faces of their slots
+			for (size_t k = 0; k < shapes.Shapes[i].Materials.size(); ++k)
+				if (shapes.Shapes[i].Materials[k].LodNode)
+					considered.insert(shapes.Shapes[i].Materials[k].LodNode);
+		}
 		for (size_t i = 0; i < shapes.Skipped.size(); ++i)
 			if (!skippedUnexported[i])
 				considered.insert(shapes.Skipped[i].Node);

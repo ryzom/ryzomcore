@@ -144,6 +144,10 @@ public:
 	// array (materials before it belong to other content and are not touched by the
 	// lightmap material setup).
 	uint32						FirstMaterial;
+	// The number of materials of the span: the materials after it belong to the geometries of
+	// later LOD slots, which each add their own. 0: to the end of the array (a scene written
+	// before the count was).
+	uint32 NumMaterials;
 
 	// Occluder node names excluded from this geometry's raytrace world (the source
 	// scene's LOD relationships: every LOD-slave in the scene plus the nodes this

@@ -158,12 +158,14 @@ CLightmapReceiverGeom::CLightmapReceiverGeom()
 		LmcDiffuse[i] = NLMISC::CRGBA::White;
 	}
 	FirstMaterial = 0;
+	NumMaterials = 0;
 }
 
 // ***************************************************************************
 void CLightmapReceiverGeom::serial(NLMISC::IStream &f)
 {
-	(void)f.serialVersion(0);
+	// Version 1: NumMaterials
+	sint ver = f.serialVersion(1);
 
 	f.serial(NodeName);
 	f.serial(MeshBuild);
@@ -188,6 +190,10 @@ void CLightmapReceiverGeom::serial(NLMISC::IStream &f)
 	}
 
 	f.serial(FirstMaterial);
+	if (ver >= 1)
+		f.serial(NumMaterials);
+	else
+		NumMaterials = 0;
 
 	f.serialCont(ExcludeOccluders);
 }

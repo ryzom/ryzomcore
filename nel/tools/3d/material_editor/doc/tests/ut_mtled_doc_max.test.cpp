@@ -413,6 +413,39 @@ TEST_F(CUTMtledDocMaxCorpus, VertexColorsAndAllGeometryNodes)
 		std::cout << "note: no shape with vertex colours among the files, the vertex colour rule is not exercised here" << std::endl;
 }
 
+// A LOD node gives the multi-LOD shape of the node that lists it its own materials, for the faces of its slot: the
+// material of the coarse LOD of this plant is a material of the top level, the last material of the shape is bound
+// to it, and the words of the LOD node say so
+TEST_F(CUTMtledDocMaxCorpus, TheMaterialOfALodNodeIsInTheShapeOfItsParent)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "stuff/fyros/decors/vegetations/fy_s2_papaleaf_a.max");
+	ASSERT_TRUE(doc);
+	TSceneNodeId lod = NoSceneNode;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+		if (doc->sceneNode(id)->Export & ExportLod)
+			lod = id;
+	ASSERT_NE(NoSceneNode, lod) << "the file has no LOD node";
+	const SSceneNode &lodNode = *doc->sceneNode(lod);
+	EXPECT_TRUE(lodNode.ExportText.contains("with its own materials")) << toUtf8(lodNode.ExportText);
+	ASSERT_NE(NoNode, lodNode.Material);
+	const SSceneNode *parent = doc->sceneNode(lodNode.LodOf);
+	ASSERT_TRUE(parent);
+	EXPECT_NE(parent->Material, lodNode.Material) << "the LOD has a material of its own in this file";
+	const std::vector<TNodeId> topLevel = doc->topLevel();
+	EXPECT_NE(topLevel.end(), std::find(topLevel.begin(), topLevel.end(), lodNode.Material)) << "the material of the LOD node is exported";
+	// the shape of the parent: its materials are those of the parent, then that of the LOD node
+	ASSERT_FALSE(parent->Shapes.empty());
+	const SDocShape &shape = doc->shapes()[parent->Shapes[0]];
+	ASSERT_GE(shape.Materials.size(), 2u);
+	for (size_t m = 0; m < shape.Materials.size(); ++m)
+		EXPECT_NE(NoNode, shape.Materials[m]) << "material " << m << " of the shape is bound to no material of the file";
+	EXPECT_EQ(lodNode.Material, shape.Materials.back());
+	EXPECT_NE(shape.UsedNodes.end(), std::find(shape.UsedNodes.begin(), shape.UsedNodes.end(), lodNode.Material));
+	session.close(doc);
+}
+
 // A load with the geometry the export writes no shape of, as the window loads, adds shapes to the scene of the
 // exported nodes and changes nothing else of it: each shape says what it is to the export, the exported shapes are
 // those of the other load in their order, and the top level, what the export makes of every node and the warnings

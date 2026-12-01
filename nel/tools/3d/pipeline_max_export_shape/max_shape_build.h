@@ -155,12 +155,16 @@ struct SBuiltMaterial
 	std::string Name;
 	/// The material as built, before the optimisation.
 	NL3D::CMaterial Material;
+	/// The LOD node the material is of, in a multi-LOD shape: each LOD node gives the shape its own materials, after
+	/// those of the node with the LOD list (and of the LOD nodes before it). NULL for a material of the node itself.
+	INode *LodNode;
 
 	SBuiltMaterial()
 	    : SceneMaterial(nullptr)
 	    , MultiMaterial(nullptr)
 	    , SubMaterialSlot(-1)
 	    , ShapeMaterial(-1)
+	    , LodNode(nullptr)
 	{
 	}
 };

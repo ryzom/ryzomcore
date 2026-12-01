@@ -552,13 +552,14 @@ bool reconstructBsList(const SGltfDoc &doc, const CJsonValue &mex, const CMesh::
 	return true;
 }
 
-bool reconstructBaseBuild(const SGltfDoc &doc, const CJsonValue &node, const CJsonValue &mesh,
-                          CMeshBase::CMeshBaseBuild &bbm, std::vector<std::string> &matNames,
-                          std::string *err)
+/// (mesh: the mesh of the node, NULL for the node with the LOD list of a multi-LOD shape that has none)
+bool reconstructBaseBuild(const SGltfDoc &doc, const CJsonValue &node, const CJsonValue *mesh,
+    CMeshBase::CMeshBaseBuild &bbm, std::vector<std::string> &matNames,
+    std::string *err)
 {
 	const CJsonValue *extras = node.get("extras");
-	const CJsonValue *mex = mesh.get("extras");
-	if (!extras || !mex)
+	const CJsonValue *mex = mesh ? mesh->get("extras") : NULL;
+	if (!extras || (mesh && !mex))
 	{
 		if (err) *err = "missing extras";
 		return false;
@@ -589,12 +590,13 @@ bool reconstructBaseBuild(const SGltfDoc &doc, const CJsonValue &node, const CJs
 		}
 	}
 
-	// Materials
-	const CJsonValue *mats = mex->get("nel_materials");
+	// Materials: those of the mesh, or, for a node without a mesh that is the node with the LOD list of a
+	// multi-LOD shape, those the node itself carries
+	const CJsonValue *mats = mex ? mex->get("nel_materials") : extras->get("nel_base_materials");
 	const CJsonValue *gltfMats = doc.Json.get("materials");
 	if (!mats)
 	{
-		if (err) *err = "mesh without nel_materials";
+		if (err) *err = mex ? "mesh without nel_materials" : "node without a mesh and without nel_base_materials";
 		return false;
 	}
 	bbm.Materials.resize(mats->size());
@@ -639,12 +641,23 @@ void mrmParamsFromExtras(const CJsonValue &extras, CMRMParameters &parameters)
 
 // IMeshGeom for one multilod slot — the slot node's own nel_lod_mrm extras pick the branch;
 // the geom build itself is the shared NLGLTF::buildMeshGeom the direct route calls too.
+// firstMaterial: where the materials of the slot's node start in the base of the shape (the faces of
+// the mesh name them from 0).
 IMeshGeom *buildGeomForSlot(const SGltfDoc &doc, const CJsonValue &slotExtras,
-                            const CJsonValue &mesh, uint numMaxMaterial, std::string *err)
+    const CJsonValue &mesh, uint numMaxMaterial, uint firstMaterial, std::string *err)
 {
 	CMesh::CMeshBuild mb;
 	if (!reconstructMeshBuild(doc, mesh, slotExtras, mb, err))
 		return NULL;
+	for (size_t f = 0; f < mb.Faces.size(); ++f)
+	{
+		mb.Faces[f].MaterialId += (sint32)firstMaterial;
+		if (mb.Faces[f].MaterialId < 0 || (uint)mb.Faces[f].MaterialId >= numMaxMaterial)
+		{
+			if (err) *err = "a face of the slot names a material its node does not have";
+			return NULL;
+		}
+	}
 	bool wantMrm = slotExtras.getBool("nel_lod_mrm", false);
 	CMRMParameters parameters;
 	if (wantMrm)
@@ -719,6 +732,20 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	const CJsonValue *nodes = doc.Json.get("nodes");
 	const CJsonValue *meshes = doc.Json.get("meshes");
 	int ret = EXIT_SUCCESS;
+	// The layout of the NeL data (the converter writes it into the asset; a file without it is of the first)
+	int layout = 1;
+	{
+		const CJsonValue *asset = doc.Json.get("asset");
+		const CJsonValue *assetExtras = asset ? asset->get("extras") : NULL;
+		layout = assetExtras ? (int)assetExtras->getInt("nel_layout", 1) : 1;
+		if (layout > 2)
+		{
+			fprintf(stderr, "ERROR: %s: the file has the layout %d of the NeL data, and this build reads up to the layout 2: it is written by a newer "
+			                "converter than this tool. Nothing of it is written\n",
+			    settings.SourceFilePath.c_str(), layout);
+			return EXIT_FAILURE;
+		}
+	}
 
 	// Instance groups: the asset-level nel_igs blob list carries each CInstanceGroup's exact
 	// serial stream (dual representation — the per-node nel_ig_name tags are the editable
@@ -988,6 +1015,17 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		}
 
 		uint lodCount = (uint)extras->getInt("nel_lod_count", 0);
+		if (lodCount > 0 && layout < 2)
+		{
+			// The meshes of the LOD nodes of such a file name the materials of the node with the LOD list by number:
+			// the materials of the LOD nodes themselves are not in the file, and the shape built from it would have
+			// the wrong ones
+			nodeNotBuilt(settings, stats, ret, "layout",
+			    name, NLMISC::toString("it is a multi-LOD shape, and the file has the layout %d of the NeL data, in which the LOD nodes do not carry their own materials "
+			                           "(this build reads the layout 2). Convert the .max file again",
+			              layout));
+			continue;
+		}
 
 		CMeshBase *meshBase = NULL;
 		std::vector<sint> materialRemap;
@@ -997,7 +1035,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		{
 			// CMeshMultiLod assembly — mirrors buildShapeForNode's multilod branch: LOD 0 is
 			// this node's own mesh, LOD 1..count the slave nodes named by nel_lod_name_<i>
-			// (case-insensitive), every slot encoded in the PARENT's material context by the
+			// (case-insensitive), every slot encoded with the materials of its own node by the
 			// writer. Slot order feeds CMeshMultiLod::build unchanged (it sorts by DistMax
 			// itself); no optimizeMaterialUsage (fixed shared material list — identity remap).
 
@@ -1065,18 +1103,50 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			{
 				CMeshMultiLod::CMeshMultiLodBuild mlBuild;
 				mlBuild.StaticLod = !extras->getBool("nel_lod_dynamic_mesh", false);
-				// Base build in the parent's material context — any slot mesh carries the
-				// parent's nel_materials (the writer encodes slaves against the parent ctx)
-				if (!reconstructBaseBuild(doc, *node, *slots[0].second, mlBuild.BaseMesh, matNames, &err))
+				// The base of the shape as the direct route builds it: that of the node with the LOD list, to which
+				// each LOD node adds its own materials, after those the base holds, for the faces of its slot. The
+				// node's own mesh carries its materials; a node without one (its mesh was not evaluated) carries them
+				// itself.
+				CMeshBase::CMeshBaseBuild &base = mlBuild.BaseMesh;
+				if (!reconstructBaseBuild(doc, *node, slots[0].first == node ? slots[0].second : NULL, base, matNames, &err))
 				{
 					nodeNotBuilt(settings, stats, ret, "base-build", name, err);
 					continue;
 				}
-				uint numMaterials = (uint)mlBuild.BaseMesh.Materials.size();
+				// what the shape keeps of the node with the LOD list, whatever a slot puts into the base after it
+				const CVector lod0Scale = base.DefaultScale;
+				const CQuat lod0RotQuat = base.DefaultRotQuat;
+				const CVector lod0Pos = base.DefaultPos;
+				const CMeshBase::TCameraCollisionGenerate lod0CollisionMeshGeneration = base.CollisionMeshGeneration;
+				uint numMaterials = (uint)base.Materials.size();
 				bool slotFail = false;
 				for (size_t s = 0; s < slots.size(); ++s)
 				{
 					const CJsonValue *sx = slots[s].first->get("extras");
+					// the materials of the slot's node: those of the base for the node with the LOD list, its own
+					// after them for a LOD node, with the flags of its node over those of the slot before it
+					uint firstMaterial = 0;
+					uint slotMaterials = numMaterials;
+					if (slots[s].first != node)
+					{
+						CMeshBase::CMeshBaseBuild slotBase;
+						std::vector<std::string> slotNames;
+						if (!reconstructBaseBuild(doc, *slots[s].first, slots[s].second, slotBase, slotNames, &err))
+						{
+							slotFail = true;
+							break;
+						}
+						firstMaterial = (uint)base.Materials.size();
+						slotMaterials = (uint)slotBase.Materials.size();
+						base.Materials.insert(base.Materials.end(), slotBase.Materials.begin(), slotBase.Materials.end());
+						matNames.insert(matNames.end(), slotNames.begin(), slotNames.end());
+						base.bCastShadows = slotBase.bCastShadows;
+						base.bRcvShadows = slotBase.bRcvShadows;
+						base.UseLightingLocalAttenuation = slotBase.UseLightingLocalAttenuation;
+						base.BSNames.insert(base.BSNames.end(), slotBase.BSNames.begin(), slotBase.BSNames.end());
+						base.DefaultBSFactors.insert(base.DefaultBSFactors.end(), slotBase.DefaultBSFactors.begin(), slotBase.DefaultBSFactors.end());
+						numMaterials = (uint)base.Materials.size();
+					}
 					CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
 					slot.DistMax = (float)sx->getDouble("nel_lod_dist_max", 1000.0);
 					slot.BlendLength = (float)sx->getDouble("nel_lod_blend_length", 0.0);
@@ -1087,9 +1157,9 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
 					if (sx->getBool("nel_lod_coarse_mesh", false))
 						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
-					// the render passes of the slot, from the materials of the base mesh as the direct route sets them
-					slot.Flags |= NLGLTF::lodSlotOpacityFlags(mlBuild.BaseMesh.Materials, 0, numMaterials);
-					slot.MeshGeom = buildGeomForSlot(doc, *sx, *slots[s].second, numMaterials, &err);
+					// the render passes of the slot, from the materials of its node as the direct route sets them
+					slot.Flags |= NLGLTF::lodSlotOpacityFlags(base.Materials, firstMaterial, slotMaterials);
+					slot.MeshGeom = buildGeomForSlot(doc, *sx, *slots[s].second, numMaterials, firstMaterial, &err);
 					if (!slot.MeshGeom)
 					{
 						slotFail = true;
@@ -1104,6 +1174,10 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					nodeNotBuilt(settings, stats, ret, "mesh-build", name, err);
 					continue;
 				}
+				base.DefaultScale = lod0Scale;
+				base.DefaultRotQuat = lod0RotQuat;
+				base.DefaultPos = lod0Pos;
+				base.CollisionMeshGeneration = lod0CollisionMeshGeneration;
 				CMeshMultiLod *ml = new CMeshMultiLod;
 				ml->build(mlBuild);
 				materialRemap.resize(numMaterials);
@@ -1130,7 +1204,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			}
 
 			CMeshBase::CMeshBaseBuild bbm;
-			if (!reconstructBaseBuild(doc, *node, *mesh, bbm, matNames, &err))
+			if (!reconstructBaseBuild(doc, *node, mesh, bbm, matNames, &err))
 			{
 				nodeNotBuilt(settings, stats, ret, "base-build", name, err);
 				continue;
