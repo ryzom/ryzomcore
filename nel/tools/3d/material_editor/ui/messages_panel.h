@@ -57,14 +57,16 @@ public:
 	QString countText() const;
 	/// The most serious level of the messages; ProblemInformation also when there is none.
 	TProblemLevel worstLevel() const;
-	/// The mark of a level: a red, amber or blue light.
-	static QIcon levelIcon(TProblemLevel level);
+	/// The mark of a level on a palette: a light in the colour of the log's lines of that level (messageColour).
+	static QIcon levelIcon(TProblemLevel level, const QPalette &palette);
 
 	QLabel *header() const { return m_Header; }
 	QTreeWidget *tree() const { return m_Tree; }
 
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override;
+	/// A theme change: the marks in the colours of the new palette.
+	void changeEvent(QEvent *event) override;
 
 signals:
 	/// The list changed: a load, a close.

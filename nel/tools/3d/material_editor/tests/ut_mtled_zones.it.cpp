@@ -30,7 +30,7 @@
 #include "ui/edit_interfaces.h"
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
-#include "ui/log_panel.h"
+#include "shared_widgets/command_log.h"
 #include "ui/messages_panel.h"
 #include "theme.h"
 #include "ui/session_controller.h"
@@ -51,7 +51,9 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QImage>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTabBar>
@@ -195,10 +197,10 @@ TEST(CUTMtledZones, withoutATileBankTheZonesShowInChecks)
 	EXPECT_EQ(panel->messages()[bank].Level, ProblemWarning);
 	EXPECT_EQ(panel->messages()[bank].subject(), QString("Scene"));
 	EXPECT_EQ(panel->scene(), QString("testzone.max"));
-	f.window()->logPanel()->flush();
+	QApplication::processEvents();
 	bool logged = false;
-	for (const CLogPanel::SLine &line : f.window()->logPanel()->lines())
-		logged = logged || (line.Tone == ToneWarning && line.Text.contains("Load of testzone.max, warning (Scene): The zones are shown in a check pattern"));
+	for (const NLQT::CCommandLog::SLine &line : f.window()->logPanel()->lines())
+		logged = logged || (line.Type == NLMISC::CLog::NL_LOG_WARNING && line.Plain.contains("Load of testzone.max, warning (Scene): The zones are shown in a check pattern"));
 	EXPECT_TRUE(logged);
 	EXPECT_TRUE(f.window()->loadMessagesButton()->isVisible());
 	EXPECT_TRUE(f.window()->loadMessagesButton()->text().startsWith("testzone.max opened with ")) << f.window()->loadMessagesButton()->text().toStdString();
@@ -572,7 +574,16 @@ TEST(CUTMtledZones, reviewPicturesOfTheMessagesAndTheLog)
 		EXPECT_FALSE(window->messagesPanel()->messages().isEmpty()) << name.toStdString();
 		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_messages_%1_light.png").arg(name));
 		window->showBottomTab(CMainWindow::BottomLog);
+		// two commands of the editor typed in the console, as a user does
+		for (const char *command : { "help sleep", "stohr 3725" })
+		{
+			window->logPanel()->commandInput()->setText(QString::fromLatin1(command));
+			QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+			QApplication::sendEvent(window->logPanel()->commandInput(), &press);
+		}
+		window->logPanel()->commandInput()->setText("displayFil");
 		f.settle(100);
+		EXPECT_TRUE(window->logPanel()->output()->toPlainText().contains("> stohr 3725"));
 		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_log_%1_light.png").arg(name));
 		applyTheme(ThemeDark);
 		f.settle(100);

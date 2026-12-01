@@ -46,7 +46,7 @@
 #include "doc/user_folders.h"
 #include "integration_support.h"
 #include "ui/lighting_controller.h"
-#include "ui/log_panel.h"
+#include "shared_widgets/command_log.h"
 #include "ui/main_window.h"
 #include "ui/scene_file_commands.h"
 #include "ui/session_controller.h"
@@ -1886,12 +1886,12 @@ TEST(MtledCtrl, TheMessagesTabAndTheLogThroughAnEndpointWithUntrustedContent)
 	const QString outside = QDir::cleanPath(QDir::tempPath() + "/nl_mtled_outside/notes.txt");
 	nlinfo("A line of the test about '%s'", QDir::toNativeSeparators(outside).toUtf8().constData());
 	CMainWindow *window = f.Editor.window();
-	window->logPanel()->flush();
-	EXPECT_TRUE(window->logPanel()->view()->toPlainText().contains(QDir::toNativeSeparators(outside)));
+	QCoreApplication::processEvents();
+	EXPECT_TRUE(window->logPanel()->output()->toPlainText().contains(QDir::toNativeSeparators(outside)));
 	window->showBottomTab(CMainWindow::BottomLog);
 	f.run([&](CCtrlTestClient &client) {
 		EXPECT_TRUE(ok(client, "app.messages", json("{\"max\": 1}")).get("open").getBool() == false) << "the Log tab is open, not the Messages tab";
-		const CJsonValue log = ok(client, "ui.tree", json("{\"root\": \"logView\", \"depth\": 0}"));
+		const CJsonValue log = ok(client, "ui.tree", json("{\"root\": \"commandLogOutput\", \"depth\": 0}"));
 		EXPECT_NE(std::string::npos, log.toString().find("A line of the test about")) << log.toString().substr(0, 2000);
 		expectNoPlace(placeForms({ outside }), log, "the text of the log in ui.tree");
 		// the Messages tab with the count of its lines

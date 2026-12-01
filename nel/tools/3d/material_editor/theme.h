@@ -47,15 +47,13 @@ void applyTheme(TTheme theme);
 /// How serious a message is, for its colour.
 enum TMessageTone
 {
-	/// A detail of the log (NeL's debug lines).
-	ToneDetail,
 	ToneInformation,
 	ToneWarning,
 	ToneError
 };
 
-/// The colour of a message of a tone on a palette, for a light and a dark theme: the text colour for information, amber for a
-/// warning, red for an error, a muted grey for a detail.
+/// The colour of a message of a tone on a palette, the one set of the window: the colours of the lines of the log of those
+/// levels (NLQT::logTypeColor, the tools' console, as servdash's console derives them for a light and a dark palette).
 QColor messageColour(const QPalette &palette, TMessageTone tone);
 
 #endif // NL_MATERIAL_EDITOR_THEME_H

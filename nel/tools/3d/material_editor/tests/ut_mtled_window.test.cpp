@@ -33,7 +33,9 @@
 #include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -55,7 +57,7 @@
 #include "project.h"
 #include "test_events.h"
 #include "test_tree.h"
-#include "ui/log_panel.h"
+#include "shared_widgets/command_log.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
 #include "ui/main_window.h"
@@ -64,6 +66,8 @@
 #include "ui/session_controller.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
+
+#include <nel/misc/debug.h>
 
 #include <gtest/gtest.h>
 
@@ -482,14 +486,23 @@ TEST(CUTMtledWindow, panelsForTheLaterStages)
 
 namespace {
 
-/// The line of the log panel that holds a text, with its tone; -1 when none
-int logTone(CLogPanel *log, const QString &text)
+/// The type of the log of the line of the Log tab that holds a text; -1 when none
+int logType(NLQT::CCommandLogDisplayer *log, const QString &text)
 {
-	log->flush();
-	for (const CLogPanel::SLine &line : log->lines())
-		if (line.Text.contains(text))
-			return (int)line.Tone;
+	QApplication::processEvents();
+	for (const NLQT::CCommandLog::SLine &line : log->lines())
+		if (line.Plain.contains(text))
+			return (int)line.Type;
 	return -1;
+}
+
+/// Enter in a line edit, as the keyboard gives it
+void pressEnter(QWidget *target)
+{
+	QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+	QApplication::sendEvent(target, &press);
+	QKeyEvent release(QEvent::KeyRelease, Qt::Key_Return, Qt::NoModifier);
+	QApplication::sendEvent(target, &release);
 }
 
 SLoadMessage loadMessage(TProblemLevel level, const QString &text)
@@ -573,11 +586,11 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	EXPECT_EQ(line->text(), QString("fy_hof_armor.max opened with 1 error, 1 warning, 1 note"));
 
 	// the log: each at its level (an error of a load is a warning of NeL's log that says error)
-	CLogPanel *log = window.logPanel();
-	EXPECT_EQ(logTone(log, "Load of fy_hof_armor.max, error (Material 'stone_wall'): " + error.Text), (int)ToneWarning);
-	EXPECT_EQ(logTone(log, "Load of fy_hof_armor.max, warning (Scene): " + warning.Text + " [" + warning.Detail + "]"), (int)ToneWarning);
-	EXPECT_EQ(logTone(log, "Load of fy_hof_armor.max, note (Node 'stone_ball'): " + note.Text), (int)ToneInformation);
-	EXPECT_TRUE(log->view()->toPlainText().contains("note (Node 'stone_ball')"));
+	NLQT::CCommandLogDisplayer *log = window.logPanel();
+	EXPECT_EQ(logType(log, "Load of fy_hof_armor.max, error (Material 'stone_wall'): " + error.Text), (int)NLMISC::CLog::NL_LOG_WARNING);
+	EXPECT_EQ(logType(log, "Load of fy_hof_armor.max, warning (Scene): " + warning.Text + " [" + warning.Detail + "]"), (int)NLMISC::CLog::NL_LOG_WARNING);
+	EXPECT_EQ(logType(log, "Load of fy_hof_armor.max, note (Node 'stone_ball'): " + note.Text), (int)NLMISC::CLog::NL_LOG_INFO);
+	EXPECT_TRUE(log->output()->toPlainText().contains("note (Node 'stone_ball')"));
 
 	// the line of the status bar opens the tab
 	line->click();
@@ -607,7 +620,7 @@ TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
 	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMessages), QString("Messages (1)"));
 	EXPECT_EQ(line->text(), QString("canopy.max opened with 1 warning"));
 	EXPECT_EQ(tree->topLevelItemCount(), 1);
-	EXPECT_EQ(logTone(log, "Load of canopy.max, warning (Scene): The micro-vegetation of the tiles is not shown."), (int)ToneWarning);
+	EXPECT_EQ(logType(log, "Load of canopy.max, warning (Scene): The micro-vegetation of the tiles is not shown."), (int)NLMISC::CLog::NL_LOG_WARNING);
 
 	// the close empties them
 	ASSERT_TRUE(window.controller()->closeScene());
@@ -695,4 +708,43 @@ TEST(CUTMtledWindow, theTabsUnderTheViewKeepTheirPlace)
 		EXPECT_NEAR((double)window.bottomPanel()->height() / window.bottomSplitter()->height(), 0.28, 0.03);
 		window.close();
 	}
+}
+
+/// The Log tab is the tools' console: each line with its time and level, without where it was logged, in a font of even widths;
+/// a command typed in its line runs at Enter, the line and its output in the log, and Up brings it back
+TEST(CUTMtledWindow, theLogTabIsTheConsoleWithItsCommandLine)
+{
+	CWindowFixture fixture;
+	CMainWindow window(&fixture.settings(), ViewportOpenGl);
+	window.setProject(fixture.project());
+	showAt(window, 1280, 800);
+	NLQT::CCommandLogDisplayer *log = window.logPanel();
+	EXPECT_EQ(window.bottomPanel()->widget(CMainWindow::BottomLog), log);
+	EXPECT_TRUE(log->showTime());
+	EXPECT_FALSE(log->showSource());
+	EXPECT_TRUE(log->fixedFont());
+	EXPECT_TRUE(window.bottomTabs()->tabToolTip(CMainWindow::BottomLog).contains("command line")) << window.bottomTabs()->tabToolTip(CMainWindow::BottomLog).toStdString();
+	EXPECT_TRUE(log->commandInput()->toolTip().contains("'help' lists the commands")) << log->commandInput()->toolTip().toStdString();
+	window.showBottomTab(CMainWindow::BottomLog);
+	processEvents();
+	// a line of the log: its time apart, its level and its message
+	nlinfo("A line of the window test for the Log tab");
+	QApplication::processEvents();
+	ASSERT_FALSE(log->lines().empty());
+	const NLQT::CCommandLog::SLine &logged = log->lines().back();
+	EXPECT_EQ(logged.Plain, QString("INF A line of the window test for the Log tab"));
+	EXPECT_EQ(logged.Time.size(), 8) << logged.Time.toStdString();
+	// a command of the editor
+	log->commandInput()->setText("toUpper console");
+	pressEnter(log->commandInput());
+	processEvents();
+	EXPECT_TRUE(log->commandInput()->text().isEmpty());
+	EXPECT_GE(logType(log, "> toUpper console"), 0);
+	EXPECT_GE(logType(log, "CONSOLE"), 0);
+	EXPECT_TRUE(log->output()->toPlainText().contains("> toUpper console"));
+	// Up brings it back
+	QKeyEvent up(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
+	QApplication::sendEvent(log->commandInput(), &up);
+	EXPECT_EQ(log->commandInput()->text(), QString("toUpper console"));
+	window.close();
 }

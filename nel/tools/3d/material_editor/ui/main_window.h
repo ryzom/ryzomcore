@@ -43,8 +43,10 @@
 
 class CEditorSettings;
 class CLightingController;
+namespace NLQT {
+class CCommandLogDisplayer;
+}
 class CLightingPopup;
-class CLogPanel;
 class CMessagesPanel;
 class CSessionController;
 class IDocumentSession;
@@ -163,7 +165,8 @@ public:
 		BottomLog = 1
 	};
 	CMessagesPanel *messagesPanel() const { return m_MessagesPanel; }
-	CLogPanel *logPanel() const { return m_LogPanel; }
+	/// The Log tab: the tools' console (NLQT::CCommandLogDisplayer), NeL's log of the editor and a line for its commands.
+	NLQT::CCommandLogDisplayer *logPanel() const { return m_LogPanel; }
 	QTabBar *bottomTabs() const { return m_BottomTabs; }
 	QStackedWidget *bottomPanel() const { return m_BottomStack; }
 	QToolButton *bottomToggle() const { return m_BottomToggle; }
@@ -355,7 +358,7 @@ private:
 	QTabBar *m_BottomTabs = nullptr;
 	QToolButton *m_BottomToggle = nullptr;
 	CMessagesPanel *m_MessagesPanel = nullptr;
-	CLogPanel *m_LogPanel = nullptr;
+	NLQT::CCommandLogDisplayer *m_LogPanel = nullptr;
 	/// The height of the panel of the tabs when it was last open; 0 for none yet.
 	int m_BottomHeight = 0;
 	CMaterialPanel *m_MaterialPanel = nullptr;

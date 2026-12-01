@@ -26,6 +26,7 @@
 
 #include "ui/messages_panel.h"
 #include "icons.h"
+#include "theme.h"
 
 #include <QEvent>
 #include <QHeaderView>
@@ -38,6 +39,8 @@ namespace {
 
 /// The index of its message on a line of a message (the groups have none)
 const int MessageRole = Qt::UserRole + 1;
+/// The level of a group
+const int LevelRole = Qt::UserRole + 2;
 
 /// The widest the About column starts at: a long material name wraps there
 const int MaxSubjectWidth = 260;
@@ -128,11 +131,23 @@ TProblemLevel CMessagesPanel::worstLevel() const
 	return worst;
 }
 
-QIcon CMessagesPanel::levelIcon(TProblemLevel level)
+QIcon CMessagesPanel::levelIcon(TProblemLevel level, const QPalette &palette)
 {
-	// the red of the status bar's error, an amber, a blue that is no warning
-	const QColor colour = level == ProblemError ? QColor(0xD0, 0x30, 0x30) : (level == ProblemWarning ? QColor(0xE0, 0xA0, 0x20) : QColor(0x50, 0x80, 0xC0));
-	return QIcon(Icons::light(colour, 12));
+	// the window's one set of colours: those of the log's lines
+	const TMessageTone tone = level == ProblemError ? ToneError : (level == ProblemWarning ? ToneWarning : ToneInformation);
+	return QIcon(Icons::light(messageColour(palette, tone), 12));
+}
+
+void CMessagesPanel::changeEvent(QEvent *event)
+{
+	QWidget::changeEvent(event);
+	if (event->type() != QEvent::PaletteChange)
+		return;
+	for (int t = 0; t < m_Tree->topLevelItemCount(); ++t)
+	{
+		QTreeWidgetItem *top = m_Tree->topLevelItem(t);
+		top->setIcon(0, levelIcon((TProblemLevel)top->data(0, LevelRole).toInt(), palette()));
+	}
 }
 
 void CMessagesPanel::rebuild()
@@ -161,7 +176,8 @@ void CMessagesPanel::rebuild()
 			continue;
 		QTreeWidgetItem *top = new QTreeWidgetItem(m_Tree);
 		top->setText(0, QString("%1 (%2)").arg(n == 1 ? group.One : group.Many).arg(n));
-		top->setIcon(0, levelIcon(group.Level));
+		top->setIcon(0, levelIcon(group.Level, palette()));
+		top->setData(0, LevelRole, (int)group.Level);
 		QFont bold = top->font(0);
 		bold.setBold(true);
 		top->setFont(0, bold);
