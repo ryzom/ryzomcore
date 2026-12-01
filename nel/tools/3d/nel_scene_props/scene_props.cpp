@@ -284,6 +284,9 @@ const SNodePropDesc s_Table[] = {
 	{ ExportSwtWeight, "skeleton.weight", PropFloat, "0", 0, 1, B + 612, 0, MaxValue, NULL, false, BN, RolloutMisc, "Skeleton template weight", "Weight (0 to 1)", "" },
 	{ ZoneSymmetry, "ligo.symmetry", PropBool, "0", 0, 0, 1266703979, 0, MaxNonZero, NULL, false, P, RolloutMisc, "Ligoscape", "Symmetry", "" },
 	{ ZoneRotate, "ligo.rotate", PropInt, "0", 0, 3, 1266703978, 0, MaxValue, NULL, false, P, RolloutMisc, "Ligoscape", "Rotation", "" },
+	// (no control of the node properties dialog has it: the zone export and the ligo plugin read it, and take the
+	// mask of the zone from its bounding box when it is on)
+	{ ZoneUseBoundingBox, "ligo.use_bounding_box", PropBool, "0", 0, 0, 1342141818, 0, MaxNonZero, NULL, false, P, RolloutMisc, "Ligoscape", "Mask from the bounding box", "" },
 	{ BoneScale, "bone.scale", PropBool, "0", 0, 0, B + 619, 0, MaxEqualsOne, NULL, false, BN, RolloutMisc, "Bone Scale", "Enable", "" },
 	{ BoneScaleNameExt, "bone.scale_name_ext", PropString, "", 0, 0, B + 620, 0, MaxValue, NULL, false, BN, RolloutMisc, "Bone Scale", "Bone reference name extension", "" },
 	// a model read through assimp only: a .max file finds the skeleton by the name Bip01 and takes the scale
@@ -424,6 +427,7 @@ bool nodePropReadByShapeProcess(TNodeProp prop)
 	case ExportSwtWeight:
 	case ZoneSymmetry:
 	case ZoneRotate:
+	case ZoneUseBoundingBox:
 	case BoneScale:
 	case BoneScaleNameExt:
 	case SkeletonRoot:
@@ -539,6 +543,7 @@ uint32 nodePropKeptOutputs(TNodeProp prop)
 		return KeptSkeletonWeights;
 	case ZoneSymmetry:
 	case ZoneRotate:
+	case ZoneUseBoundingBox:
 		return KeptZones;
 	// (the vegetable process leaves a character LOD out)
 	case CharacterLod:

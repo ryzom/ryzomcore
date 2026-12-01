@@ -34,6 +34,7 @@
 #include <nel/misc/types_nl.h>
 
 #include <string>
+#include <vector>
 
 #include "json_value.h"
 #include "../nel_scene_props/scene_props.h"
@@ -53,6 +54,15 @@ extern const char *const NodePropsMember;
 /// holds only as an output built then (an instance group, a collision mesh) is as these say, not as
 /// NodePropsMember says once that was edited.
 extern const char *const NodePropsConvertedMember;
+
+/// The member that holds the entries of the node that are no value of a row of the table, as the .max file
+/// stores them: one member per entry, named by the number of the entry, with its bytes in hexadecimal. An entry no
+/// row has (a later row may read it), and an entry of a row whose text is no value of the row's type or has no
+/// terminator (the value in effect is the default, in both files; the text is kept here). Nothing reads the
+/// member: it keeps what the node holds.
+extern const char *const NodePropsRawMember;
+/// Writes one such entry.
+void writeRawNodeEntry(CJsonValue &nodeData, uint32 subId, const std::vector<uint8> &bytes);
 
 /// A value in the JSON form of its type: a switch as true or false, an integer and the number of an
 /// enumeration as an integer, a float as a number (an infinity or a NaN, which JSON has no number

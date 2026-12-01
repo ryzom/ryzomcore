@@ -59,6 +59,19 @@ public:
 	virtual bool stored(NLSCENEPROPS::TNodeProp prop, NLSCENEPROPS::CPropValue &value) const;
 	/// Whether the node has the entry of the property, whatever it holds.
 	bool hasEntry(NLSCENEPROPS::TNodeProp prop) const;
+	/// An entry of the NeL scripts on the node that stored() gives nothing of.
+	struct SUnreadEntry
+	{
+		uint32 SubId;
+		/// The row the entry is of, when it has one: its text is then no value of the row's type, or has no
+		/// terminator (which every reader takes as no text). NodePropCount: no row of the table has the entry.
+		NLSCENEPROPS::TNodeProp Row;
+		/// The entry as the file stores it.
+		std::vector<uint8> Bytes;
+	};
+	/// Every such entry, in the order of their numbers: what a reader that carries the node elsewhere has to carry
+	/// as it is, or say that it leaves out.
+	void unreadEntries(std::vector<SUnreadEntry> &entries) const;
 	/// The number of bytes of the stored text of a property (a text, or the names of a list) that are no
 	/// characters of the code page the file stores text in: stored() gives the replacement character '_'
 	/// for each. A reader that carries the text elsewhere says so when this is not 0.

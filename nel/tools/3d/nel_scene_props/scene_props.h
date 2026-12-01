@@ -208,6 +208,7 @@ enum TNodeProp
 	ExportSwtWeight,
 	ZoneSymmetry,
 	ZoneRotate,
+	ZoneUseBoundingBox,
 	BoneScale,
 	BoneScaleNameExt,
 	SkeletonRoot,

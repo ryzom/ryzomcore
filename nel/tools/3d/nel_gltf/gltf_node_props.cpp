@@ -26,6 +26,10 @@
 
 #include "gltf_node_props.h"
 
+#include <nel/misc/common.h>
+
+#include "hex_blob.h"
+
 #include <limits>
 #include <vector>
 
@@ -35,6 +39,12 @@ namespace NLGLTF {
 
 const char *const NodePropsMember = "nel_props";
 const char *const NodePropsConvertedMember = "nel_props_converted";
+const char *const NodePropsRawMember = "nel_props_raw";
+
+void writeRawNodeEntry(CJsonValue &nodeData, uint32 subId, const std::vector<uint8> &bytes)
+{
+	nodeData.ensureObject(NodePropsRawMember)->setString(NLMISC::toString(subId).c_str(), bytesToHex(bytes));
+}
 
 void propValueToJson(const CPropValue &value, CJsonValue &json)
 {

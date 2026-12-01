@@ -79,6 +79,7 @@
 #include "../3d/nel_gltf/shape_export_bytes.h"
 #include "../3d/nel_gltf/mesh_shape_build.h"
 #include "../3d/nel_gltf/gltf_node_props.h"
+#include "../3d/nel_gltf/hex_blob.h"
 #include "../3d/pipeline_max_export_common/node_props.h"
 #include "../3d/pipeline_max/scene.h"
 #include "../3d/pipeline_max/builtin/i_node.h"
@@ -826,8 +827,10 @@ TEST_F(CUTMaxShapeCorpus, TheConverterWritesThePropertiesTheNodesStore)
 {
 	using namespace NLSCENEPROPS;
 	CScratchDir scratch("max_shape_build_gltf_props");
-	const char *files[] = { CORPUS_MULTI_LOD, CORPUS_MULTI_SUB, "stuff/fyros/decors/constructions/fy_cn_smokehouse.max" };
-	uint storingInAll = 0;
+	// (the ligo brick has entries no row of the table has)
+	const char *files[] = { CORPUS_MULTI_LOD, CORPUS_MULTI_SUB, "stuff/fyros/decors/constructions/fy_cn_smokehouse.max",
+		"landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max" };
+	uint storingInAll = 0, rawInAll = 0;
 	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
 	{
 		SCOPED_TRACE(files[f]);
@@ -875,12 +878,27 @@ TEST_F(CUTMaxShapeCorpus, TheConverterWritesThePropertiesTheNodesStore)
 			if (stored)
 				++storing;
 			values += stored;
+			// what the node holds that is no value of a row of the table is in the glTF as it is stored: every
+			// entry of the node is a property of nel_props or an entry of nel_props_raw
+			std::vector<NODEPROPS::CMaxNodeProps::SUnreadEntry> unread;
+			fromMax.unreadEntries(unread);
+			const NLGLTF::CJsonValue *gltfExtras = gltfNode->get("extras");
+			const NLGLTF::CJsonValue *raw = gltfExtras ? gltfExtras->get(NLGLTF::NodePropsRawMember) : NULL;
+			EXPECT_EQ(unread.size(), raw ? raw->size() : (size_t)0) << "node '" << name << "'";
+			for (size_t u = 0; u < unread.size(); ++u)
+			{
+				const std::string key = NLMISC::toString(unread[u].SubId);
+				EXPECT_EQ(NLGLTF::bytesToHex(unread[u].Bytes), raw ? raw->getString(key.c_str(), "(no such entry)") : std::string("(no member)"))
+				    << "node '" << name << "', entry " << key;
+				++rawInAll;
+			}
 		}
 		storingInAll += storing;
 		std::cout << index << " nodes, " << storing << " of them store properties, " << values << " stored values" << std::endl;
 		freeScene(lm);
 	}
 	EXPECT_GT(storingInAll, 0u) << "no node of the files stores a property: the test compares nothing";
+	std::cout << rawInAll << " entries that are no value of a row, carried as stored" << std::endl;
 }
 
 // The storage alone, on the nodes of .max files (the converter's own output is the test above): what a node

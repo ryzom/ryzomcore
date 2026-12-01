@@ -209,7 +209,7 @@ TEST(NelSceneProps, EntryNumbersAreTheExportersNumbers)
 		{ "NEL3D_APPDATA_INSTANCE_SHAPE", InstanceShape }, { "NEL3D_APPDATA_OCC_MODEL", OcclusionModel }, { "NEL3D_APPDATA_OPEN_OCC_MODEL", OpenOcclusionModel },
 		{ "NEL3D_APPDATA_SOUND_GROUP", SoundGroup }, { "NEL3D_APPDATA_ENV_FX", EnvironmentFx }, { "NEL3D_APPDATA_LM_ANIMATED_LIGHT", AnimatedLightName },
 		{ "NEL3D_APPDATA_LM_ANIMATED", AnimatedLight }, { "NEL3D_APPDATA_LM_LIGHT_GROUP", LightGroup }, { "NEL3D_APPDATA_ZONE_ROTATE", ZoneRotate },
-		{ "NEL3D_APPDATA_ZONE_SYMMETRY", ZoneSymmetry }
+		{ "NEL3D_APPDATA_ZONE_SYMMETRY", ZoneSymmetry }, { "NEL3D_APPDATA_LIGO_USE_BOUNDINGBOX", ZoneUseBoundingBox }
 	};
 	for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i)
 	{
@@ -388,7 +388,7 @@ TEST(NelSceneProps, ARowTheShapeProcessDoesNotReadIsInNoneOfItsSources)
 		NL_ROW(InstanceName), NL_ROW(InstanceGroup), NL_ROW(DontAddToScene), NL_ROW(DontCastShadowInterior), NL_ROW(DontCastShadowExterior),
 		NL_ROW(Vegetable), NL_ROW(VegetableAlphaBlend), NL_ROW(VegetableAlphaBlendOnLighted), NL_ROW(VegetableAlphaBlendOffLighted),
 		NL_ROW(VegetableAlphaBlendOffDoubleSided), NL_ROW(VegetableForceBestSidedLighting), NL_ROW(VegetableBendCenter), NL_ROW(VegetableBendFactor),
-		NL_ROW(FloatingObject), NL_ROW(ExportSwt), NL_ROW(ExportSwtWeight), NL_ROW(ZoneSymmetry), NL_ROW(ZoneRotate),
+		NL_ROW(FloatingObject), NL_ROW(ExportSwt), NL_ROW(ExportSwtWeight), NL_ROW(ZoneSymmetry), NL_ROW(ZoneRotate), NL_ROW(ZoneUseBoundingBox),
 		NL_ROW(BoneScale), NL_ROW(BoneScaleNameExt), NL_ROW(SkeletonRoot), NL_ROW(BoneUnheritScale), NL_ROW(ExportNodeAnimation),
 		NL_ROW(AnimationPrefixName), NL_ROW(ExportNoteTrack), NL_ROW(ExportSssTrack), NL_ROW(WindFrequencyScale), NL_ROW(WindDistanceScale),
 		NL_ROW(WindFrequency0), NL_ROW(WindFrequency1), NL_ROW(WindFrequency2), NL_ROW(WindFrequencyWindFactor0), NL_ROW(WindFrequencyWindFactor1),

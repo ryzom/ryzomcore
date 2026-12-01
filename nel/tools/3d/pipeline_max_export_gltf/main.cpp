@@ -436,6 +436,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 
 	// Pass 2: meshes + per-node NeL appdata on the shape-process node selection
 	TBaseCtxCache ctxCache;
+	// the entries of the nodes that are no value of a row of the property table: (entry, row or NodePropCount) -> count
+	std::map<std::pair<uint32, uint>, uint> rawEntries;
 	std::vector<SMorphMeshNode> morphNodes;
 	for (uint i = 0; i < allNodes.size(); ++i)
 	{
@@ -450,6 +452,17 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			NODEPROPS::CMaxNodeProps stored(n);
 			NLGLTF::writeNodeProps(stored, *extras);
 			NLGLTF::writeNodeProps(stored, *extras, NLGLTF::NodePropsConvertedMember);
+			// what the node holds that is no value of a row of the table is carried as it is stored, and counted
+			// by kind for the message after the nodes
+			{
+				std::vector<NODEPROPS::CMaxNodeProps::SUnreadEntry> unread;
+				stored.unreadEntries(unread);
+				for (size_t u = 0; u < unread.size(); ++u)
+				{
+					NLGLTF::writeRawNodeEntry(*extras, unread[u].SubId, unread[u].Bytes);
+					++rawEntries[std::make_pair(unread[u].SubId, (uint)unread[u].Row)];
+				}
+			}
 			// a byte of a stored text that is no character of the file's code page is carried as '_': said, as the
 			// text of the glTF is then not the bytes of the .max file
 			for (uint p = 0; p < (uint)NLSCENEPROPS::NodePropCount; ++p)
@@ -904,6 +917,20 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			extras->setBool("nel_animated_materials", true);
 		if (getScriptAppDataInt(n, NEL3D_APPDATA_AUTOMATIC_ANIMATION, 0))
 			extras->setBool("nel_auto_anim", true);
+	}
+
+	// What the nodes hold that no tool reads through the property table, by kind: carried in nel_props_raw
+	for (std::map<std::pair<uint32, uint>, uint>::const_iterator it = rawEntries.begin(); it != rawEntries.end(); ++it)
+	{
+		const char *plural = it->second == 1 ? "" : "s";
+		if (it->first.second < (uint)NLSCENEPROPS::NodePropCount)
+			fprintf(stderr, "WARNING: the text in the entry %u of the NeL property '%s' is no value of it, or has no end (on %u node%s): the default "
+			                "applies, as in the .max file, and the entry is carried as it is stored (nel_props_raw)\n",
+			    it->first.first, NLSCENEPROPS::nodePropDesc((NLSCENEPROPS::TNodeProp)it->first.second).Key, it->second, plural);
+		else
+			fprintf(stderr, "WARNING: the entry %u of the NeL scripts is no NeL property of the property table (on %u node%s): it is carried as it "
+			                "is stored (nel_props_raw), and no tool reads it from the glTF\n",
+			    it->first.first, it->second, plural);
 	}
 
 	// Instance groups: the ig process's full flow over this file (selection order, XRef

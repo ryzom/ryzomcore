@@ -27,6 +27,8 @@
 #include <nel/misc/types_nl.h>
 #include "node_props.h"
 
+#include <algorithm>
+
 #include <nel/misc/common.h>
 #include <nel/misc/debug.h>
 
@@ -86,6 +88,40 @@ bool CMaxNodeProps::entryInt(uint32 subId, sint32 &value) const
 {
 	std::string text;
 	return entryText(subId, text) && STORAGE::CAppData::scriptTextToInt(text, value);
+}
+
+void CMaxNodeProps::unreadEntries(std::vector<SUnreadEntry> &entries) const
+{
+	entries.clear();
+	STORAGE::CAppData *ad = existingAppData(m_Node);
+	if (!ad)
+		return;
+	const STORAGE::CAppData::TMap &all = ad->entries();
+	for (STORAGE::CAppData::TMap::const_iterator it = all.begin(); it != all.end(); ++it)
+	{
+		if (!(it->first.ClassId == STORAGE::CAppData::ScriptClassId) || it->first.SuperClassId != STORAGE::CAppData::ScriptSuperClassId)
+			continue;
+		const uint32 subId = it->first.SubId;
+		// the rows the entry is of: read when one of them gives a value
+		std::vector<TNodeProp> rows;
+		nodePropsOfMaxEntry(subId, rows);
+		const TNodeProp list = nodePropOfMaxEntry(subId);
+		if (list != NodePropCount && std::find(rows.begin(), rows.end(), list) == rows.end())
+			rows.push_back(list);
+		bool read = false;
+		for (size_t r = 0; r < rows.size() && !read; ++r)
+		{
+			CPropValue value;
+			read = stored(rows[r], value);
+		}
+		if (read)
+			continue;
+		SUnreadEntry e;
+		e.SubId = subId;
+		e.Row = rows.empty() ? NodePropCount : rows[0];
+		ad->getScriptBytes(subId, e.Bytes);
+		entries.push_back(e);
+	}
 }
 
 uint CMaxNodeProps::undefinedTextBytes(TNodeProp prop) const
