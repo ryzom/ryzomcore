@@ -536,6 +536,11 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 					break;
 				}
 		}
+		// a coarse mesh slot has no skin, is never MRM and has the vertex format of the coarse mesh manager,
+		// as the direct route builds it
+		const bool coarseSlot = isCoarseMeshSlot(n);
+		if (coarseSlot)
+			hasPhysique = false;
 		if (skipClass)
 		{
 			extras->setString("nel_skip_class", skipClass);
@@ -679,6 +684,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 							tmCache);
 						extras->setBool("nel_interface", true);
 					}
+					if (coarseSlot)
+						mb.VertexFlags = coarseMeshVertexFormat();
 
 					// MRM morph targets — the direct route consumes bsList only in the
 					// single-mesh wantMrm branch (multilod slots and plain meshes never do)
@@ -785,7 +792,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			extras->setBool("nel_lod_blend_out", true);
 		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodCoarseMesh))
 			extras->setBool("nel_lod_coarse_mesh", true);
-		if (getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0))
+		if (getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) && !coarseSlot)
 		{
 			extras->setBool("nel_lod_mrm", true);
 			NL3D::CMRMParameters params;

@@ -248,7 +248,7 @@ static NL3D::IMeshGeom *buildMeshGeomFor(INode &node, NL3D::CMesh::CMeshBuild &b
 {
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 	NL3D::CMRMParameters parameters;
-	bool wantMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0;
+	bool wantMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !isCoarseMeshSlot(n);
 	if (wantMrm)
 		buildMRMParameters(n, parameters);
 	return NLGLTF::buildMeshGeom(buildMesh, numMaxMaterial, wantMrm, parameters);
@@ -566,13 +566,17 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		// LOD 0 = the parent node itself
 		{
 			NL3D::CMesh::CMeshBuild buildMesh;
+			const bool coarse0 = isCoarseMeshSlot(n);
+			const bool skin0 = hasPhysique && !coarse0;
 			if (evalAndBuildMesh(node, tmCache, buildBaseMesh, maxBaseBuild, buildMesh, stats,
-			                     hasPhysique))
+			        skin0))
 			{
-				if (hasPhysique && !tryApplyPhysique(node, buildMesh, mods, modApps, ssc, stats))
+				if (skin0 && !tryApplyPhysique(node, buildMesh, mods, modApps, ssc, stats))
 					return nullptr;
-				anySkinned |= hasPhysique;
-				tryApplyInterface(node, buildMesh, tmCache, hasPhysique);
+				anySkinned |= skin0;
+				tryApplyInterface(node, buildMesh, tmCache, skin0);
+				if (coarse0)
+					buildMesh.VertexFlags = coarseMeshVertexFormat();
 				NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
 				slot.DistMax = getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
 				slot.BlendLength = NODEPROPS::nodePropFloat(n, NLSCENEPROPS::LodBlendLength);
@@ -586,7 +590,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 					lmGeom.BlendLength = slot.BlendLength;
 					lmGeom.SlotFlags = slot.Flags;
 					lmGeom.FirstMaterial = maxBaseBuild.FirstMaterial;
-					lmGeom.GeomMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0;
+					lmGeom.GeomMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !coarse0;
 					if (lmGeom.GeomMrm)
 					{
 						NL3D::CMRMParameters gp;
@@ -631,6 +635,9 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				if (PHYSIQUESKIN::isPhysiqueModifier(sMods[mi]) || PHYSIQUESKIN::isSkinModifier(sMods[mi])) { slavePhys = true; break; }
 			if (options.SkinnedRigid)
 				slavePhys = false;
+			const bool slaveCoarse = isCoarseMeshSlot(sn);
+			if (slaveCoarse)
+				slavePhys = false;
 			NL3D::CMesh::CMeshBuild buildMesh;
 			if (!evalAndBuildMesh(*slave, tmCache, buildBaseMesh, maxBaseBuild, buildMesh, stats,
 			                      slavePhys))
@@ -639,6 +646,8 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				continue;
 			anySkinned |= slavePhys;
 			tryApplyInterface(*slave, buildMesh, tmCache, slavePhys);
+			if (slaveCoarse)
+				buildMesh.VertexFlags = coarseMeshVertexFormat();
 			NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
 			slot.DistMax = getScriptAppDataFloat(sn, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
 			slot.BlendLength = NODEPROPS::nodePropFloat(sn, NLSCENEPROPS::LodBlendLength);
@@ -652,7 +661,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				lmGeom.BlendLength = slot.BlendLength;
 				lmGeom.SlotFlags = slot.Flags;
 				lmGeom.FirstMaterial = maxBaseBuild.FirstMaterial;
-				lmGeom.GeomMrm = getScriptAppDataInt(sn, NEL3D_APPDATA_LOD_MRM, 0) != 0;
+				lmGeom.GeomMrm = getScriptAppDataInt(sn, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !slaveCoarse;
 				if (lmGeom.GeomMrm)
 				{
 					NL3D::CMRMParameters gp;

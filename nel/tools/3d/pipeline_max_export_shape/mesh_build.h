@@ -68,6 +68,14 @@ void buildMeshInterface(const MESHEVAL::SEvalMesh &mesh, NL3D::CMesh::CMeshBuild
 // buildMRMParameters replication (appdata-driven).
 void buildMRMParameters(CSceneClass *node, NL3D::CMRMParameters &params);
 
+// A coarse mesh slot (the Coarse mesh switch of a LOD node) is drawn by the coarse mesh manager, which takes
+// meshes of one vertex format. As the reference exporter plugin does, such a slot is built without skin, never
+// as MRM, and in that format.
+bool isCoarseMeshSlot(CSceneClass *node);
+// The vertex format of a coarse mesh slot (NL3D_COARSEMESH_VERTEX_FORMAT_EXPORT): the position and the first
+// texture coordinate.
+sint32 coarseMeshVertexFormat();
+
 // Morpher blend-shape targets — the reference's getBSMeshBuild (export_mesh.cpp:1192): for each
 // non-NULL Morpher ref 101+i, evaluate the TARGET node through the non-skinned mesh path with
 // finalSpace = the SOURCE node's NodeTM when the source is skinned (else Identity) — landing the
