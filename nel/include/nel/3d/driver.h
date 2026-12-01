@@ -1709,6 +1709,9 @@ public:
 	 * The report is complete once a display is set. After a display that was refused it says so, with the warnings
 	 * of the driver as the reason, and has what the driver chose before it gave up. Before any display it only
 	 * names the driver.
+	 *
+	 * It asks the driver every query it has and builds every text: for a page of information or a log, not for
+	 * every frame.
 	 */
 	void getDriverReport(CDriverReport &report);
 	// @}
@@ -1812,6 +1815,8 @@ protected:
 		IDriver &m_Driver;
 		CDisplayReportScope *m_Outer;
 		NLMISC::IDisplayer *m_Warnings;
+		/// The log the warnings are taken from
+		NLMISC::CLog *m_Log;
 	};
 	friend class CDisplayReportScope;
 

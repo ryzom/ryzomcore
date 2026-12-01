@@ -103,7 +103,9 @@ TEST(CUT3DDriverReport, textForm)
 	    "feature\tfeature\tA feature\tno\twhy not\n"
 	    "limit\tlimit\tA limit\t42\t\n"
 	    "extension\tGL_A\n"
-	    "extension\tGL_B\n");
+	    "extension\tGL_B\n"
+	    "driver_report_end\n");
+	EXPECT_STREQ(CDriverReport::getEndLine(), "driver_report_end");
 
 	// read again, with line ends of another system and a line of a later version among them
 	std::string other;
@@ -113,8 +115,11 @@ TEST(CUT3DDriverReport, textForm)
 			other += "\r";
 		other += text[i];
 	}
+	std::string::size_type endLine = other.find("driver_report_end");
+	other.insert(endLine, "something\tof a later version\r\n");
 	CDriverReport read;
-	EXPECT_TRUE(read.fromText(other + "something\tof a later version\r\n"));
+	EXPECT_TRUE(read.fromText(other + "feature\tafter_the_end\tAfter the end\tyes\t\r\n"));
+	EXPECT_EQ(read.find("after_the_end"), nullptr);
 	EXPECT_EQ(read.DisplayState, CDriverReport::DisplayRefused);
 	EXPECT_EQ(read.DisplayFailure, report.DisplayFailure);
 	ASSERT_EQ(read.Entries.size(), 4u);
@@ -135,19 +140,61 @@ TEST(CUT3DDriverReport, textForm)
 		EXPECT_EQ(back.DisplayState, one.DisplayState);
 	}
 
+	// A text that was cut is no whole report, whatever it has: one of a driver that starts, cut before its last
+	// line, is not taken for the report of a driver that starts
+	CDriverReport cut;
+	EXPECT_FALSE(cut.fromText(text.substr(0, text.find("driver_report_end"))));
+	EXPECT_FALSE(cut.fromText("display\tstarted\t\nfeature\tbloom\tBloom\tyes\t\ndriver_report_en"));
+	CDriverReport whole;
+	EXPECT_TRUE(whole.fromText("display\tstarted\t\nfeature\tbloom\tBloom\tyes\t\ndriver_report_end"));
+	EXPECT_EQ(whole.DisplayState, CDriverReport::DisplayStarted);
+
+	// a display state of a later version is left out as a line of a later kind is: the rest is read
+	CDriverReport later;
+	later.DisplayState = CDriverReport::DisplayRefused;
+	EXPECT_TRUE(later.fromText("display\tsuspended\tsomething new\nfeature\tbloom\tBloom\tyes\t\ndriver_report_end\n"));
+	EXPECT_EQ(later.DisplayState, CDriverReport::DisplayRefused);
+	EXPECT_TRUE(later.isYes("bloom"));
+
 	// what is no report, and lines that are none of one
 	CDriverReport none;
 	EXPECT_FALSE(none.fromText(""));
-	EXPECT_FALSE(none.fromText("feature\tfeature\tA feature\tno\twhy not\n"));
+	EXPECT_FALSE(none.fromText("driver_report_end\n"));
+	EXPECT_FALSE(none.fromText("feature\tfeature\tA feature\tno\twhy not\ndriver_report_end\n"));
 	EXPECT_EQ(none.Entries.size(), 1u);
 	EXPECT_FALSE(none.addTextLine("display\tsomething else"));
 	EXPECT_FALSE(none.addTextLine("display"));
 	EXPECT_FALSE(none.addTextLine("feature\t\tno key\tyes"));
-	EXPECT_FALSE(none.addTextLine("feature\tkey\tno value"));
+	EXPECT_FALSE(none.addTextLine("feature\tno label"));
 	EXPECT_FALSE(none.addTextLine("extension\t"));
 	EXPECT_FALSE(none.addTextLine(""));
 	EXPECT_EQ(none.Entries.size(), 1u);
+	// a value and a reason that are empty need not be written
+	EXPECT_TRUE(none.addTextLine("identity\tversion\tVersion"));
+	ASSERT_NE(none.find("version"), nullptr);
+	EXPECT_EQ(none.find("version")->Value, "");
 
 	EXPECT_EQ(CDriverReport::unescapeField(CDriverReport::escapeField("a\tb\nc\\d\\n")), "a\tb\nc\\d\\n");
 	EXPECT_EQ(CDriverReport::escapeField("line\r\nend"), "line\\nend");
+	EXPECT_EQ(CDriverReport::trimLineEnd("a line  \r\n"), "a line");
+	EXPECT_EQ(CDriverReport::trimLineEnd("\n"), "");
+}
+
+TEST(CUT3DDriverReport, textFormBounds)
+{
+	// a text of any length does not grow the report beyond what a report has
+	std::string text = "display\tstarted\t\n";
+	for (uint i = 0; i < 3000; ++i)
+		text += "capability\tkey_" + std::to_string(i) + "\tA label\tyes\t\n";
+	for (uint i = 0; i < 20000; ++i)
+		text += "extension\tGL_" + std::to_string(i) + "\n";
+	text += "capability\tkey_7\tA label\tno\tread again\n";
+	text += "driver_report_end\n";
+	CDriverReport report;
+	EXPECT_TRUE(report.fromText(text));
+	EXPECT_EQ(report.Entries.size(), (size_t)CDriverReport::MaxTextEntries);
+	EXPECT_EQ(report.Extensions.size(), (size_t)CDriverReport::MaxTextExtensions);
+	// a line that is there is still replaced
+	EXPECT_EQ(report.getValue("key_7"), "no");
+	EXPECT_EQ(report.find("key_2999"), nullptr);
 }

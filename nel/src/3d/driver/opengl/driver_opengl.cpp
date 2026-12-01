@@ -455,11 +455,14 @@ void CDriverGL::fillDriverReport(CDriverReport &report) const
 	// the water of the engine (supportWaterShader)
 	if (!supportWaterShader())
 		report.setReason("water_shader", "the water is drawn flat, with its texture only: the context has no vertex programs, or none of GL_ARB_fragment_program, GL_ATI_fragment_shader and GL_NV_texture_shader");
-	if (const char *clipMissing = vertexProgramClipPlanesMissing())
+	else if (const char *clipMissing = vertexProgramClipPlanesMissing())
 		report.setReason("water_scene_reflections", std::string("the water reflects its environment map: ") + clipMissing);
 	// checkForPerPixelLightingSupport
-	if (!supportPerPixelLighting(true))
-		report.setReason("per_pixel_lighting", "these meshes are lit per vertex instead: it needs vertex programs, cube map textures, GL_NV_texture_env_combine4 or GL_ATI_texture_env_combine3, and two texture stages (three without specular)");
+	if (!report.isYes("per_pixel_lighting"))
+	{
+		const CDriverReportEntry *lighting = report.find("per_pixel_lighting");
+		report.setReason("per_pixel_lighting", (lighting ? lighting->Reason : std::string()) + ": it needs vertex programs that the device runs itself, cube map textures, GL_NV_texture_env_combine4 or GL_ATI_texture_env_combine3, and two texture stages with specular, three without");
+	}
 }
 
 // --------------------------------------------------
@@ -689,6 +692,18 @@ bool CDriverGL::setupDisplay()
 	// Init fragment shaders if present
 	//===========================================================
 	initFragmentShaders();
+#ifndef USE_OPENGLES
+	// (initFragmentShaders records the fragment programs it loads for the water; this is the water without them)
+	if (ARBWaterShader[0] == 0 && ATIWaterShaderHandle == 0)
+	{
+		if (_Extensions.NVTextureShader && supportWaterShader())
+			recordDecision("water_programs", "Programs of the water", "GL_NV_texture_shader", "the context has no fragment programs for the water");
+		else if (_Extensions.NVTextureShader)
+			recordDecision("water_programs", "Programs of the water", "none", "the context has GL_NV_texture_shader for the water, and no vertex programs to draw it with");
+		else
+			recordDecision("water_programs", "Programs of the water", "none", "the context has none of GL_ARB_fragment_program, GL_ATI_fragment_shader and GL_NV_texture_shader");
+	}
+#endif
 
 	// Activate the default texture environnments for all stages.
 	//===========================================================
@@ -825,10 +840,15 @@ bool CDriverGL::setupDisplay()
 
 	// The planar reflections of the water need vertex programs that clip (CWaterReflectionManager asks
 	// supportVertexProgramClipPlanes): said once, for the context
-	if (const char *clipMissing = vertexProgramClipPlanesMissing())
+	// (as the report tells the water that reflects the scene: with the water of the engine, and planes that clip)
+	const bool vertexPrograms = _Extensions.NVVertexProgram || _Extensions.ARBVertexProgram || _Extensions.EXTVertexShader;
+	if (!supportWaterShader())
+		recordDecision("water_reflection", "Reflection in the water", "none", "the water is drawn flat, with its texture only");
+	else if (const char *clipMissing = vertexProgramClipPlanesMissing())
 		recordDecision("water_reflection", "Reflection in the water", "the environment map", std::string("not the scene on this context: ") + clipMissing);
 	else
-		recordDecision("water_reflection", "Reflection in the water", "the scene, where the application asks for it", "the vertex programs of this context clip");
+		recordDecision("water_reflection", "Reflection in the water", "the scene, where the application asks for it",
+		    vertexPrograms ? "the vertex programs of this context clip" : "the context draws without vertex programs, and clips as it always did");
 
 	// Get initial VBL interval
 	_Interval = getSwapVBLInterval();

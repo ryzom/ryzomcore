@@ -588,9 +588,7 @@ protected:
 	{
 		if (args.ThreadId != m_ThreadId || message == nullptr)
 			return;
-		std::string line = message;
-		while (!line.empty() && (line[line.size() - 1] == '\n' || line[line.size() - 1] == '\r' || line[line.size() - 1] == ' '))
-			line.resize(line.size() - 1);
+		std::string line = CDriverReport::trimLineEnd(message);
 		if (line.empty())
 			return;
 		// an extension that a driver looks for and does without is no reason of a refusal
@@ -664,14 +662,19 @@ IDriver::CDisplayReportScope::CDisplayReportScope(IDriver &driver)
     : m_Driver(driver)
     , m_Outer(driver.m_ReportScope)
     , m_Warnings(nullptr)
+    , m_Log(nullptr)
 {
 	// a setDisplay that calls another one of the driver is one display
 	if (m_Outer != nullptr)
 		return;
 	m_Driver.m_ReportScope = this;
 	m_Driver.m_Report.clear();
+	// The logs may not be there yet (a driver that is linked into the program and has logged nothing so far). The
+	// warnings are taken whatever the application filters out of its log: the reason of a refusal is among them.
+	NLMISC::createDebug();
+	m_Log = NLMISC::WarningLog;
 	m_Warnings = new CDisplayWarnings();
-	NLMISC::WarningLog->addDisplayer(m_Warnings);
+	m_Log->addDisplayer(m_Warnings, true);
 }
 
 // ***************************************************************************
@@ -679,7 +682,7 @@ IDriver::CDisplayReportScope::~CDisplayReportScope()
 {
 	if (m_Outer != nullptr)
 		return;
-	NLMISC::WarningLog->removeDisplayer(m_Warnings);
+	m_Log->removeDisplayer(m_Warnings);
 	if (m_Driver.m_Report.DisplayState != CDriverReport::DisplayStarted)
 	{
 		m_Driver.m_Report.DisplayState = CDriverReport::DisplayRefused;
@@ -742,10 +745,20 @@ void IDriver::getDriverReport(CDriverReport &report)
 		report.addYesNo(CDriverReportEntry::Feature, "bloom", "Bloom", bloom,
 		    bloom ? "" : "the driver cannot draw the scene into a texture and filter it on this device");
 
-		// CFXAA draws when the driver has the render targets of the bloom and textures of any size
+		// CFXAA draws when the driver has the render targets of the bloom, textures of any size, and one of the
+		// profiles its pixel program is written in
 		const bool anySize = supportNonPowerOfTwoTextures();
-		report.addYesNo(CDriverReportEntry::Feature, "fxaa", "FXAA antialiasing", bloom && anySize,
-		    (bloom && anySize) ? "" : (bloom ? "needs textures whose sizes are not powers of two" : "needs what the bloom needs"));
+		const bool fxaaProgram = supportPixelProgram(IProgram::glsl300esf) || supportPixelProgram(IProgram::glsl330f)
+		    || supportPixelProgram(IProgram::arbfp1) || supportPixelProgram(IProgram::ps_2_0);
+		const bool fxaa = bloom && anySize && fxaaProgram;
+		const char *fxaaReason = "";
+		if (!bloom)
+			fxaaReason = "needs what the bloom needs";
+		else if (!anySize)
+			fxaaReason = "needs textures whose sizes are not powers of two";
+		else if (!fxaaProgram)
+			fxaaReason = "the driver takes none of the pixel programs of the filter (glsl300esf, glsl330f, arbfp1, ps_2_0)";
+		report.addYesNo(CDriverReportEntry::Feature, "fxaa", "FXAA antialiasing", fxaa, fxaaReason);
 
 		// CSkeletonModel and CMeshMRM skin and geomorph on the graphics card with a program insert and the bones in
 		// a uniform block (UDriver::supportGPUSkinning)
@@ -764,11 +777,21 @@ void IDriver::getDriverReport(CDriverReport &report)
 		report.addYesNo(CDriverReportEntry::Feature, "water_scene_reflections", "Water that reflects the scene", waterShader && clip,
 		    (waterShader && clip) ? "" : (waterShader ? "the water reflects its environment map: the vertex programs of this device do not clip" : "needs the water with waves and reflections"));
 
-		// CMeshVPPerPixelLight, and the materials with the per pixel lighting shaders
-		const bool pplSpecular = supportPerPixelLighting(true);
-		const bool pplNoSpecular = supportPerPixelLighting(false);
-		report.add(CDriverReportEntry::Feature, "per_pixel_lighting", "Per-pixel lighting of the meshes made for it", pplSpecular ? "yes" : (pplNoSpecular ? "without specular" : "no"),
-		    pplSpecular ? "" : "these meshes are lit per vertex instead");
+		// CMeshVPPerPixelLight, for a device that runs the vertex programs itself, with or without specular as the
+		// mesh asks; and the materials with the per pixel lighting shaders
+		const bool pplPrograms = !isVertexProgramEmulated();
+		const bool pplSpecular = pplPrograms && supportPerPixelLighting(true);
+		const bool pplNoSpecular = pplPrograms && supportPerPixelLighting(false);
+		if (pplSpecular && pplNoSpecular)
+			report.add(CDriverReportEntry::Feature, "per_pixel_lighting", "Per-pixel lighting of the meshes made for it", "yes");
+		else if (pplSpecular)
+			report.add(CDriverReportEntry::Feature, "per_pixel_lighting", "Per-pixel lighting of the meshes made for it", "with specular only",
+			    "the meshes that ask for it without specular are lit per vertex instead");
+		else if (pplNoSpecular)
+			report.add(CDriverReportEntry::Feature, "per_pixel_lighting", "Per-pixel lighting of the meshes made for it", "without specular",
+			    "the meshes that ask for it with specular are lit per vertex instead");
+		else
+			report.add(CDriverReportEntry::Feature, "per_pixel_lighting", "Per-pixel lighting of the meshes made for it", "no", "these meshes are lit per vertex instead");
 
 		// CFlareModel does not draw without the queries: reading the depth buffer back is too slow
 		const bool queries = supportOcclusionQuery();
@@ -831,7 +854,9 @@ void IDriver::getDriverReport(CDriverReport &report)
 		else
 			report.add(CDriverReportEntry::Limit, "anisotropic_filter_maximum", "Anisotropic filter", NLMISC::toString("up to %ux", anisotropy));
 		const uint maxVertices = getMaxVerticesByVertexBufferHard();
-		if (maxVertices == std::numeric_limits<uint32>::max())
+		if (!supportVertexBufferHard())
+			report.add(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", "none", "the driver has no vertex buffers in the memory of the device");
+		else if (maxVertices == std::numeric_limits<uint32>::max())
 			report.add(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", "no limit");
 		else
 			report.addNumber(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", maxVertices);

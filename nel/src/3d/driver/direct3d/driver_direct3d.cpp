@@ -1503,7 +1503,10 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	CDisplayReportScope reportScope(*this);
 
 	if (!_D3D)
+	{
+		nlwarning("3D: The driver has no Direct3D 9 object: the display cannot be set");
 		return false;
+	}
 #ifndef NL_NO_ASM
 	CFpuRestorer fpuRestorer;
 #endif
@@ -1515,12 +1518,13 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 		D3DADAPTER_IDENTIFIER9 identifier;
 		if (_D3D->GetAdapterIdentifier((_Adapter == 0xffffffff) ? D3DADAPTER_DEFAULT : (UINT)_Adapter, 0, &identifier) == D3D_OK)
 		{
-			recordReportEntry(CDriverReportEntry::Identity, "adapter", "Adapter", identifier.Description);
-			recordReportEntry(CDriverReportEntry::Identity, "adapter_driver", "Driver of the adapter", identifier.Driver);
+			// (the texts of the adapter are in the code page of the system)
+			recordReportEntry(CDriverReportEntry::Identity, "adapter", "Adapter", NLMISC::mbcsToUtf8(identifier.Description));
+			recordReportEntry(CDriverReportEntry::Identity, "adapter_driver", "Driver of the adapter", NLMISC::mbcsToUtf8(identifier.Driver));
 			recordReportEntry(CDriverReportEntry::Identity, "adapter_driver_version", "Version of the driver of the adapter",
 			    NLMISC::toString("%u.%u.%u.%u", (uint)HIWORD(identifier.DriverVersion.HighPart), (uint)LOWORD(identifier.DriverVersion.HighPart),
 			        (uint)HIWORD(identifier.DriverVersion.LowPart), (uint)LOWORD(identifier.DriverVersion.LowPart)));
-			recordReportEntry(CDriverReportEntry::Identity, "adapter_device", "Display device", identifier.DeviceName);
+			recordReportEntry(CDriverReportEntry::Identity, "adapter_device", "Display device", NLMISC::mbcsToUtf8(identifier.DeviceName));
 		}
 	}
 
@@ -1681,8 +1685,11 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 
 	// Check some caps
 	D3DCAPS9 caps;
+	// (for the report of the driver, which tells of the caps only what was read)
+	bool capsRead = false;
 	if (_DeviceInterface->GetDeviceCaps(&caps) == D3D_OK)
 	{
+		capsRead = true;
 		_TextureCubeSupported = (caps.TextureCaps & D3DPTEXTURECAPS_CUBEMAP) != 0;
 		_NbNeLTextureStages = (caps.MaxSimultaneousTextures<IDRV_MAT_MAXTEXTURES)?caps.MaxSimultaneousTextures:IDRV_MAT_MAXTEXTURES;
 		_MADOperatorSupported = (caps.TextureOpCaps & D3DTEXOPCAPS_MULTIPLYADD) != 0;
@@ -1720,7 +1727,11 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	// If 16 bits vertices only, build a vb for quads rendering
 	if (_MaxVertexIndex <= 0xffff)
 	{
-		if (!buildQuadIndexBuffer()) return false;
+		if (!buildQuadIndexBuffer())
+		{
+			nlwarning("3D: The display is refused: the index buffer the driver draws quads with cannot be created");
+			return false;
+		}
 	}
 
 	// test for occlusion query support
@@ -1748,12 +1759,21 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	_PixelProgramVersion = _DisableHardwareVertexProgram ? 0x0000 : caps.PixelShaderVersion & 0xffff;
 	nldebug("Pixel Program Version: %i.%i", (uint32)((_PixelProgramVersion & 0xFF00) >> 8), (uint32)(_PixelProgramVersion & 0xFF));
 	_PixelProgram = _PixelProgramVersion >= 0x0101;
-	recordReportEntry(CDriverReportEntry::Limit, "vertex_shader_version", "Vertex shader version of the device",
-	    NLMISC::toString("%u.%u", (uint)((caps.VertexShaderVersion & 0xFF00) >> 8), (uint)(caps.VertexShaderVersion & 0xFF)));
-	recordReportEntry(CDriverReportEntry::Limit, "pixel_shader_version", "Pixel shader version of the device",
-	    NLMISC::toString("%u.%u", (uint)((caps.PixelShaderVersion & 0xFF00) >> 8), (uint)(caps.PixelShaderVersion & 0xFF)));
+	if (capsRead)
+	{
+		recordReportEntry(CDriverReportEntry::Limit, "vertex_shader_version", "Vertex shader version of the device",
+		    NLMISC::toString("%u.%u", (uint)((caps.VertexShaderVersion & 0xFF00) >> 8), (uint)(caps.VertexShaderVersion & 0xFF)));
+		recordReportEntry(CDriverReportEntry::Limit, "pixel_shader_version", "Pixel shader version of the device",
+		    NLMISC::toString("%u.%u", (uint)((caps.PixelShaderVersion & 0xFF00) >> 8), (uint)(caps.PixelShaderVersion & 0xFF)));
+	}
+	else
+	{
+		recordDecision("device_caps", "Capabilities of the device", "not known",
+		    "the device does not tell them (GetDeviceCaps): one texture stage, no pixel shaders, no cube map textures, no textures of any size, no anisotropic filter, indices of 16 bits");
+	}
 	if (_DisableHardwareVertexProgram)
-		recordDecision("shaders", "Vertex and pixel shaders", "not used", "switched off by the application (disableHardwareVertexProgram)");
+		recordDecision("engine_programs", "Vertex and pixel programs of the engine", "not used",
+		    "switched off by the application (disableHardwareVertexProgram); the effects of the driver, the water among them, still use the shaders of the device");
 	if (_DisableHardwarePixelShader)
 	{
 		// The driver draws without pixel shaders: the materials of the normal shader emulate their texture
@@ -1771,7 +1791,8 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	if (_MaxLight > 0xFF)
 	{
 		_MaxLight = 3;
-		recordDecision("lights_at_a_time", "Lights lit at a time", "3", NLMISC::toString("the device tells no bound that can be one (%u)", (uint)caps.MaxActiveLights));
+		recordDecision("lights_at_a_time", "Lights lit at a time", "3",
+		    capsRead ? NLMISC::toString("the device tells no bound that can be one (%u)", (uint)caps.MaxActiveLights) : std::string("the device tells no bound"));
 	}
 	// the driver has slots for MaxLight lights: setLights() and the other calls enable and disable lights up to
 	// this bound, and the engine is told it
@@ -1780,7 +1801,8 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	if ((m_Diagnostics & DiagnosticFewerLights) && _MaxLight > 3)
 	{
 		_MaxLight = 3;
-		recordDecision("lights_at_a_time", "Lights lit at a time", "3", NLMISC::toString("as the diagnostics of the driver ask (the device lights %u)", (uint)caps.MaxActiveLights));
+		recordDecision("lights_at_a_time", "Lights lit at a time", "3",
+		    capsRead ? NLMISC::toString("as the diagnostics of the driver ask (the device lights %u)", (uint)caps.MaxActiveLights) : std::string("as the diagnostics of the driver ask"));
 	}
 
 	if (_PixelProgram)
@@ -1816,7 +1838,8 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 		recordDecision("index_size", "Indices", "16 bits", "the device has no 32 bit indices: quads are drawn through an index buffer of the driver");
 
 	// what the textures can be
-	recordReportEntry(CDriverReportEntry::Limit, "texture_size", "Largest texture", NLMISC::toString("%ux%u", (uint)caps.MaxTextureWidth, (uint)caps.MaxTextureHeight));
+	if (capsRead)
+		recordReportEntry(CDriverReportEntry::Limit, "texture_size", "Largest texture", NLMISC::toString("%ux%u", (uint)caps.MaxTextureWidth, (uint)caps.MaxTextureHeight));
 	{
 		const bool dxtc = isTextureFormatOk(adapter, _Rasterizer, D3DFMT_DXT1, adapterFormat) && isTextureFormatOk(adapter, _Rasterizer, D3DFMT_DXT3, adapterFormat)
 		    && isTextureFormatOk(adapter, _Rasterizer, D3DFMT_DXT5, adapterFormat);
@@ -1958,7 +1981,11 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 
 	// Begin now
 	//nldebug("BeginScene");
-	if (!beginScene()) return false;
+	if (!beginScene())
+	{
+		nlwarning("3D: The display is refused: the device does not begin a scene");
+		return false;
+	}
 
 	// Done
 	reportScope.started();

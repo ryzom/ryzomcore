@@ -737,10 +737,6 @@ public:
 	virtual bool			supportVertexProgramClipPlanes() const;
 	/// Why the vertex programs of this context do not clip, NULL when they do (supportVertexProgramClipPlanes)
 	const char *vertexProgramClipPlanesMissing() const;
-	// What the context of the display is, for the report of the driver (IDriver::getDriverReport): its names, its
-	// limits and its extensions
-	void recordContextForReport();
-	virtual void fillDriverReport(CDriverReport &report) const NL_OVERRIDE;
 
 	GfxMode						_CurrentMode;
 	sint32						_WindowX;
@@ -1810,6 +1806,13 @@ protected:
 	// is the window active ,
 	bool					_WndActive;
 	uint64					_SwapBufferCounter;
+
+	// What the context of the display is, for the report of the driver (IDriver::getDriverReport): its names, its
+	// limits and its extensions
+	void recordContextForReport();
+	// What only this driver knows of its display, for that report
+	virtual void fillDriverReport(CDriverReport &report) const;
+
 public:
 	void incrementResetCounter() { ++_ResetCounter; }
 	bool isWndActive() const { return _WndActive; }

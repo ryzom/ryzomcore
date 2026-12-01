@@ -2217,8 +2217,11 @@ public:
 	bool isDepthFormatOk(UINT adapter, D3DDEVTYPE rasterizer, D3DFORMAT DepthFormat, D3DFORMAT AdapterFormat, D3DFORMAT BackBufferFormat);
 	bool isTextureFormatOk(UINT adapter, D3DDEVTYPE rasterizer, D3DFORMAT TextureFormat, D3DFORMAT AdapterFormat);
 
+protected:
 	// What only this driver knows of its display, for the report of the driver (IDriver::getDriverReport)
-	virtual void fillDriverReport(CDriverReport &report) const NL_OVERRIDE;
+	virtual void fillDriverReport(CDriverReport &report) const;
+
+public:
 	bool fillPresentParameter (D3DPRESENT_PARAMETERS &parameters, D3DFORMAT &adapterFormat, const GfxMode& mode, const D3DDISPLAYMODE &adapterMode);
 
 	// *** Texture helper

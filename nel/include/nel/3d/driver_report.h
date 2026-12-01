@@ -134,15 +134,26 @@ public:
 	 *     display <tab> not_set | started | refused <tab> why it was refused
 	 *     identity | feature | capability | limit | decision <tab> key <tab> label <tab> value <tab> reason
 	 *     extension <tab> name
+	 *     driver_report_end
 	 *
-	 * A tab, a line break and a backslash inside a field are written \t, \n and \\.
+	 * A tab, a line break and a backslash inside a field are written \t, \n and \\. The last line tells that the
+	 * report is whole.
 	 */
 	std::string toText() const;
-	/// Adds what a text of toText has to the report. A line of a kind this version does not know is left out.
-	/// Returns false when the text has no display line: it is not a report.
+	/// Adds what a text of toText has to the report. A line of a kind this version does not know is left out, and
+	/// so is a display state it does not know. Returns true for a whole report: a text with its display line and
+	/// its last line. A text that was cut is not one, whatever it has.
 	bool fromText(const std::string &text);
-	/// Reads one line of the text form. False for a line that is not one of a report.
+	/// Reads one line of the text form. False for a line that is not one of a report, or that this version does not
+	/// know. No more lines are taken than a report can have (MaxTextEntries, MaxTextExtensions).
 	bool addTextLine(const std::string &line);
+	/// The last line of the text form
+	static const char *getEndLine();
+	enum
+	{
+		MaxTextEntries = 1024,
+		MaxTextExtensions = 8192
+	};
 
 	/// "identity", "feature", "capability", "limit", "decision"
 	static const char *getKindName(CDriverReportEntry::TKind kind);
@@ -151,6 +162,8 @@ public:
 	/// A field of the text form: with the tabs, the line breaks and the backslashes written out
 	static std::string escapeField(const std::string &field);
 	static std::string unescapeField(const std::string &field);
+	/// A line of text without the line end and the spaces at its end
+	static std::string trimLineEnd(const std::string &line);
 	// @}
 
 private:

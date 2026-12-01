@@ -676,6 +676,8 @@ bool	registerGlExtensions(CGlExtensions &ext)
 	const char	*nglVersion= (const char *)glGetString (GL_VERSION);
 	sint	a=0, b=0;
 
+	// (for the log of the extensions)
+	ext.GLVersion = nglVersion ? nglVersion : "";
 	sscanf(nglVersion, "%d.%d", &a, &b);
 	if ((a < 3) || ((a == 3) && (b < 3)))
 	{

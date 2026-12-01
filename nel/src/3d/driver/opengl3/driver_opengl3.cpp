@@ -936,6 +936,9 @@ bool CDriverGL3::setupDisplay()
 	// IDriver::DiagnosticPerMaterialPrograms: the display draws with the programs generated for each material, as a
 	// reference of what the combined ones draw; nothing failed, so nothing is said but that
 	const char *combinedReason = "the programs of the driver, each for many materials";
+	// (the diagnostics that are not followed: the reason of the choice when the combined programs are built, and
+	// said by itself when the display is refused before that)
+	const char *diagnosticsNotFollowed = nullptr;
 	if (m_Diagnostics & DiagnosticPerMaterialPrograms)
 	{
 		if (m_SupportSSO)
@@ -944,7 +947,10 @@ bool CDriverGL3::setupDisplay()
 			recordDecision("material_programs", "Programs of the materials", "generated for each material", "as the diagnostics of the driver ask");
 		}
 		else
-			combinedReason = "the diagnostics of the driver ask for the programs generated for each material, which need separable programs";
+		{
+			diagnosticsNotFollowed = "the diagnostics of the driver ask for the programs generated for each material, which need separable programs";
+			combinedReason = diagnosticsNotFollowed;
+		}
 	}
 	if (m_UseMegaShaders)
 	{
@@ -957,6 +963,8 @@ bool CDriverGL3::setupDisplay()
 		{
 			if (!m_SupportSSO)
 			{
+				if (diagnosticsNotFollowed)
+					nlinfo("3D: Programs of the materials: combined (%s)", diagnosticsNotFollowed);
 				refuseDisplayForCombinedProgram(failed);
 				return false;
 			}
@@ -980,6 +988,8 @@ bool CDriverGL3::setupDisplay()
 		{
 			if (!m_SupportSSO)
 			{
+				if (diagnosticsNotFollowed)
+					nlinfo("3D: Programs of the materials: combined (%s)", diagnosticsNotFollowed);
 				refuseDisplayForCombinedProgram("linked");
 				return false;
 			}

@@ -348,10 +348,11 @@ TEST(DriverProbe, ReportTextForm)
 	    "extension\tGL_A\n"
 	    "extension\tGL_B\n"
 	    "extension\tGL_C\n"
-	    "extension\tWGL_A\n");
+	    "extension\tWGL_A\n"
+	    "driver_report_end\n");
 
 	NL3D::CDriverReport read;
-	EXPECT_TRUE(read.fromText(text + "something\tof a later version\n"));
+	EXPECT_TRUE(read.fromText("something\tof a later version\n" + text));
 	EXPECT_EQ(read.DisplayState, NL3D::CDriverReport::DisplayRefused);
 	EXPECT_EQ(read.DisplayFailure, report.DisplayFailure);
 	ASSERT_EQ(read.Entries.size(), 3u);
@@ -365,7 +366,9 @@ TEST(DriverProbe, ReportTextForm)
 
 	// a text without the line of the display is no report
 	NL3D::CDriverReport none;
-	EXPECT_FALSE(none.fromText("feature\tfeature\tA feature\tno\twhy not\n"));
+	EXPECT_FALSE(none.fromText("feature\tfeature\tA feature\tno\twhy not\ndriver_report_end\n"));
+	// nor is one that was cut
+	EXPECT_FALSE(none.fromText(text.substr(0, text.size() - 4)));
 	EXPECT_FALSE(none.fromText(""));
 	EXPECT_FALSE(none.addTextLine("display\tsomething else"));
 	EXPECT_FALSE(none.addTextLine("feature\t\tno key\tyes"));

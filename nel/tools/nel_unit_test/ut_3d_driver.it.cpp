@@ -423,7 +423,19 @@ void testDriverReport(CDriverIT<D> &)
 
 	// the lines of the features are what the queries of the driver tell the engine
 	EXPECT_EQ(report.isYes("bloom"), drv->supportBloomEffect());
-	EXPECT_EQ(report.isYes("fxaa"), drv->supportBloomEffect() && drv->supportNonPowerOfTwoTextures());
+	// the antialiasing filter (CFXAA) needs what the bloom needs, and a profile its pixel program is written in: the
+	// line of the feature holds with the lines of the report it rests on
+	if (report.isYes("fxaa"))
+	{
+		EXPECT_TRUE(report.isYes("bloom"));
+		EXPECT_TRUE(report.isYes("non_power_of_two_textures"));
+		const std::string pixelProfiles = " " + report.getValue("pixel_program_profiles") + " ";
+		EXPECT_TRUE(pixelProfiles.find(" glsl300esf ") != std::string::npos || pixelProfiles.find(" glsl330f ") != std::string::npos
+		    || pixelProfiles.find(" arbfp1 ") != std::string::npos || pixelProfiles.find(" ps_2_0 ") != std::string::npos)
+		    << pixelProfiles;
+	}
+	// every driver of the tests draws it on a device of today
+	EXPECT_TRUE(report.isYes("fxaa")) << report.getValue("fxaa");
 	EXPECT_EQ(report.isYes("gpu_skinning"), drv->supportVertexProgram(IProgram::glsl3vi) && drv->supportLargeUBOArrays());
 	EXPECT_EQ(report.isYes("water_shader"), drv->supportWaterShader());
 	EXPECT_EQ(report.isYes("water_scene_reflections"), drv->supportWaterShader() && drv->supportVertexProgramClipPlanes());

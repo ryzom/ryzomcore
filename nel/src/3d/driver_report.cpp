@@ -34,24 +34,7 @@ const char *const s_KindNames[CDriverReportEntry::KindCount] = { "identity", "fe
 const char *const s_DisplayStateNames[CDriverReport::DisplayStateCount] = { "not_set", "started", "refused" };
 const char *const s_DisplayLine = "display";
 const char *const s_ExtensionLine = "extension";
-
-/// The fields of a line of the text form, as they are written
-void splitFields(const std::string &line, std::vector<std::string> &fields)
-{
-	fields.clear();
-	std::string::size_type start = 0;
-	for (;;)
-	{
-		std::string::size_type tab = line.find('\t', start);
-		if (tab == std::string::npos)
-		{
-			fields.push_back(line.substr(start));
-			return;
-		}
-		fields.push_back(line.substr(start, tab - start));
-		start = tab + 1;
-	}
-}
+const char *const s_EndLine = "driver_report_end";
 
 } // anonymous namespace
 
@@ -217,6 +200,21 @@ std::string CDriverReport::unescapeField(const std::string &field)
 }
 
 // ***************************************************************************
+std::string CDriverReport::trimLineEnd(const std::string &line)
+{
+	std::string::size_type end = line.size();
+	while (end > 0 && (line[end - 1] == '\n' || line[end - 1] == '\r' || line[end - 1] == ' '))
+		--end;
+	return line.substr(0, end);
+}
+
+// ***************************************************************************
+const char *CDriverReport::getEndLine()
+{
+	return s_EndLine;
+}
+
+// ***************************************************************************
 std::string CDriverReport::toText() const
 {
 	std::string text;
@@ -247,18 +245,19 @@ std::string CDriverReport::toText() const
 		text += escapeField(Extensions[i]);
 		text += '\n';
 	}
+	text += s_EndLine;
+	text += '\n';
 	return text;
 }
 
 // ***************************************************************************
 bool CDriverReport::addTextLine(const std::string &line)
 {
-	std::string text = line;
-	while (!text.empty() && (text[text.size() - 1] == '\r' || text[text.size() - 1] == '\n'))
-		text.resize(text.size() - 1);
-
+	// the fields as they are written; a field that is not there is empty
 	std::vector<std::string> fields;
-	splitFields(text, fields);
+	NLMISC::explode(trimLineEnd(line), std::string("\t"), fields, false);
+	if (fields.empty())
+		return false;
 	if (fields[0] == s_DisplayLine)
 	{
 		if (fields.size() < 2)
@@ -276,7 +275,7 @@ bool CDriverReport::addTextLine(const std::string &line)
 	}
 	if (fields[0] == s_ExtensionLine)
 	{
-		if (fields.size() < 2 || fields[1].empty())
+		if (fields.size() < 2 || fields[1].empty() || Extensions.size() >= (size_t)MaxTextExtensions)
 			return false;
 		std::string name = unescapeField(fields[1]);
 		std::vector<std::string>::iterator it = std::lower_bound(Extensions.begin(), Extensions.end(), name);
@@ -288,11 +287,14 @@ bool CDriverReport::addTextLine(const std::string &line)
 	{
 		if (fields[0] != s_KindNames[i])
 			continue;
-		if (fields.size() < 4 || fields[1].empty())
+		if (fields.size() < 3 || fields[1].empty())
 			return false;
 		std::string key = unescapeField(fields[1]);
+		if (Entries.size() >= (size_t)MaxTextEntries && find(key) == nullptr)
+			return false;
 		std::string label = unescapeField(fields[2]);
-		add((CDriverReportEntry::TKind)i, key.c_str(), label.c_str(), unescapeField(fields[3]), fields.size() > 4 ? unescapeField(fields[4]) : std::string());
+		add((CDriverReportEntry::TKind)i, key.c_str(), label.c_str(), fields.size() > 3 ? unescapeField(fields[3]) : std::string(),
+		    fields.size() > 4 ? unescapeField(fields[4]) : std::string());
 		return true;
 	}
 	return false;
@@ -301,21 +303,30 @@ bool CDriverReport::addTextLine(const std::string &line)
 // ***************************************************************************
 bool CDriverReport::fromText(const std::string &text)
 {
+	const std::string displayStart = std::string(s_DisplayLine) + "\t";
 	bool hasDisplay = false;
+	bool hasEnd = false;
 	std::string::size_type start = 0;
-	while (start < text.size())
+	while (start < text.size() && !hasEnd)
 	{
 		std::string::size_type end = text.find('\n', start);
 		if (end == std::string::npos)
 			end = text.size();
-		std::string line = text.substr(start, end - start);
-		if (line.compare(0, strlen(s_DisplayLine) + 1, std::string(s_DisplayLine) + "\t") == 0)
-			hasDisplay = addTextLine(line) || hasDisplay;
+		std::string line = trimLineEnd(text.substr(start, end - start));
+		if (line == s_EndLine)
+		{
+			hasEnd = true;
+		}
 		else
+		{
+			// a display line of a state that this version does not know is one of a report all the same
+			if (line.compare(0, displayStart.size(), displayStart) == 0)
+				hasDisplay = true;
 			addTextLine(line);
+		}
 		start = end + 1;
 	}
-	return hasDisplay;
+	return hasDisplay && hasEnd;
 }
 
 } // NL3D
