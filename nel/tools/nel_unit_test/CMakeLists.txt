@@ -282,11 +282,12 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             NeL::pipeline
     )
     # The exporter the in-memory build is compared with, and the in-repository sample scene
-    add_dependencies(nel_max_shape_build_test pipeline_max_export_shape)
+    add_dependencies(nel_max_shape_build_test pipeline_max_export_shape pipeline_max_export_gltf)
     target_compile_definitions(nel_max_shape_build_test
             PRIVATE
             NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_max_shape_build_test_scratch/"
             PMB_SHAPE_EXPORTER="$<TARGET_FILE:pipeline_max_export_shape>"
+            PMB_GLTF_CONVERTER="$<TARGET_FILE:pipeline_max_export_gltf>"
             NEL_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
     )
 endif ()

@@ -86,6 +86,7 @@
 
 #include "gltf_build.h"
 #include "../nel_gltf/gltf_special_shape.h"
+#include "../nel_gltf/gltf_node_props.h"
 #include "../nel_gltf/shape_export_bytes.h"
 #include "../nel_gltf/hex_blob.h"
 
@@ -442,6 +443,23 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 		std::string name = nodeName(node);
 		CJsonValue *extras = b.nodeExtras(nodeIdx[&node]);
+
+		// The NeL properties the node stores, whatever the node is and whether the export writes anything of it: the
+		// file keeps the stored-or-default state of every node of the scene (gltf_node_props, by the property table)
+		{
+			NODEPROPS::CMaxNodeProps stored(n);
+			NLGLTF::writeNodeProps(stored, *extras);
+			// a byte of a stored text that is no character of the file's code page is carried as '_': said, as the
+			// text of the glTF is then not the bytes of the .max file
+			for (uint p = 0; p < (uint)NLSCENEPROPS::NodePropCount; ++p)
+			{
+				const uint undefined = stored.undefinedTextBytes((NLSCENEPROPS::TNodeProp)p);
+				if (undefined)
+					fprintf(stderr, "WARNING: node '%s': %u bytes of the text of its NeL property '%s' are no characters of the code page of the file: "
+					                "each is carried as '_'\n",
+					    name.c_str(), undefined, NLSCENEPROPS::nodePropDesc((NLSCENEPROPS::TNodeProp)p).Key);
+			}
+		}
 
 		// IG membership tag (artist-visible; the byte-exact ig data rides the asset-level
 		// nel_igs blob — see below)

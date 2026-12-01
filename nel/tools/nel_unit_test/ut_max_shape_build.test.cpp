@@ -78,8 +78,11 @@
 #include "../3d/pipeline_max_export_common/db_path.h"
 #include "../3d/nel_gltf/shape_export_bytes.h"
 #include "../3d/nel_gltf/mesh_shape_build.h"
+#include "../3d/nel_gltf/gltf_node_props.h"
+#include "../3d/pipeline_max_export_common/node_props.h"
 #include "../3d/pipeline_max/scene.h"
 #include "../3d/pipeline_max/builtin/i_node.h"
+#include "../3d/pipeline_max/builtin/node_impl.h"
 #include "../3d/pipeline_max/builtin/reference_maker.h"
 #include "../3d/pipeline_max/builtin/geom_object.h"
 #include "../3d/pipeline_max/builtin/storage/geom_buffers.h"
@@ -814,6 +817,129 @@ TEST_F(CUTMaxShapeCorpus, TheSlotsOfAMultiLodShapeHaveTheMaterialsOfTheirNodes)
 			EXPECT_EQ(ofTheLod, second->getRdrPassMaterial(b, p));
 	EXPECT_GT(passes, 0u);
 	freeScene(lm);
+}
+
+// The glTF the converter writes of a .max file: every node of the scene is a node of the glTF, in the order of the
+// file, and carries in its nel_props what the node stores: for every node and every row of the property table the
+// glTF reader gives what the .max reader gives, stored or not, and so the same value in effect
+TEST_F(CUTMaxShapeCorpus, TheConverterWritesThePropertiesTheNodesStore)
+{
+	using namespace NLSCENEPROPS;
+	CScratchDir scratch("max_shape_build_gltf_props");
+	const char *files[] = { CORPUS_MULTI_LOD, CORPUS_MULTI_SUB, "stuff/fyros/decors/constructions/fy_cn_smokehouse.max" };
+	uint storingInAll = 0;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		const std::string outDir = scratch.mkdir(NLMISC::toString("out%u", (uint)f));
+		ASSERT_EQ(0, NLMISC::launchProgramAndWaitForResult(PMB_GLTF_CONVERTER, "--db \"" + m_Graphics + "\" \"" + m_Graphics + files[f] + "\" \"" + outDir + "\"", false));
+		const std::string gltfPath = outDir + NLMISC::CFile::getFilenameWithoutExtension(files[f]) + ".gltf";
+		const std::vector<uint8> bytes = fileBytes(gltfPath);
+		ASSERT_FALSE(bytes.empty()) << gltfPath;
+		NLGLTF::CJsonValue doc;
+		std::string error;
+		ASSERT_TRUE(doc.parse(std::string((const char *)&bytes[0], bytes.size()), &error)) << error;
+		const NLGLTF::CJsonValue *gltfNodes = doc.get("nodes");
+		ASSERT_TRUE(gltfNodes && gltfNodes->isArray());
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + files[f], lm));
+		CSceneClassContainer *container = lm.Scene->container();
+		size_t index = 0;
+		uint storing = 0, values = 0;
+		for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+		{
+			CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+			if (!node)
+				continue;
+			ASSERT_LT(index, gltfNodes->size()) << "the glTF has fewer nodes than the scene";
+			const NLGLTF::CJsonValue *gltfNode = gltfNodes->at(index++);
+			const std::string name = ucstring(node->userName()).toUtf8();
+			const std::string gltfName = gltfNode->getString("name", "");
+			// (the second node of a name is written with a suffix)
+			EXPECT_TRUE(gltfName == name || gltfName == name + "_Second") << gltfName << " for " << name;
+			const NODEPROPS::CMaxNodeProps fromMax(node);
+			const NLGLTF::CGltfNodeProps fromGltf(gltfNode->get("extras"));
+			uint stored = 0;
+			for (uint p = 0; p < (uint)NodePropCount; ++p)
+			{
+				const TNodeProp prop = (TNodeProp)p;
+				CPropValue a, b;
+				const bool inMax = fromMax.stored(prop, a);
+				const bool inGltf = fromGltf.stored(prop, b);
+				if (inMax != inGltf || (inMax && !(a == b)) || !(nodePropValue(fromMax, prop) == nodePropValue(fromGltf, prop)))
+					ADD_FAILURE() << "node '" << name << "': " << nodePropDesc(prop).Key << ": " << (inMax ? a.toString() : "not stored") << " in the .max file, "
+					              << (inGltf ? b.toString() : "not stored") << " in the glTF the converter wrote";
+				if (inMax)
+					++stored;
+			}
+			if (stored)
+				++storing;
+			values += stored;
+		}
+		storingInAll += storing;
+		std::cout << index << " nodes, " << storing << " of them store properties, " << values << " stored values" << std::endl;
+		freeScene(lm);
+	}
+	EXPECT_GT(storingInAll, 0u) << "no node of the files stores a property: the test compares nothing";
+}
+
+// The storage alone, on the nodes of .max files (the converter's own output is the test above): what a node
+// stores, written by writeNodeProps into the NeL data of a glTF node and read back through the text of the file,
+// is for every row of the property table what the .max reader gives, stored or not
+TEST_F(CUTMaxShapeCorpus, TheStoredPropertiesOfMaxNodesGoThroughTheGltfStorage)
+{
+	using namespace NLSCENEPROPS;
+	const char *files[] = { CORPUS_MULTI_LOD, CORPUS_MULTI_SUB, CORPUS_SKINNED, CORPUS_XREF, "stuff/fyros/decors/constructions/fy_cn_smokehouse.max" };
+	uint nodes = 0, storing = 0, values = 0;
+	std::set<uint> rowsSeen;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + files[f], lm));
+		CSceneClassContainer *container = lm.Scene->container();
+		for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+		{
+			CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+			if (!node)
+				continue;
+			++nodes;
+			const NODEPROPS::CMaxNodeProps fromMax(node);
+			NLGLTF::CJsonValue root;
+			NLGLTF::CJsonValue *extras = root.setObject("extras");
+			const uint written = NLGLTF::writeNodeProps(fromMax, *extras);
+			if (written)
+				++storing;
+			std::string text;
+			root.write(text);
+			NLGLTF::CJsonValue read;
+			std::string error;
+			ASSERT_TRUE(read.parse(text, &error)) << error;
+			const NLGLTF::CGltfNodeProps fromGltf(read.get("extras"));
+			uint stored = 0;
+			for (uint p = 0; p < (uint)NodePropCount; ++p)
+			{
+				const TNodeProp prop = (TNodeProp)p;
+				CPropValue a, b;
+				const bool inMax = fromMax.stored(prop, a);
+				const bool inGltf = fromGltf.stored(prop, b);
+				if (inMax != inGltf || (inMax && !(a == b)) || !(nodePropValue(fromMax, prop) == nodePropValue(fromGltf, prop)))
+					ADD_FAILURE() << "a node: " << nodePropDesc(prop).Key << ": " << (inMax ? a.toString() : "not stored") << " in the .max file, "
+					              << (inGltf ? b.toString() : "not stored") << " in the glTF";
+				if (inMax)
+				{
+					++stored;
+					rowsSeen.insert(p);
+				}
+			}
+			EXPECT_EQ(written, stored);
+			values += stored;
+		}
+		freeScene(lm);
+	}
+	EXPECT_GT(storing, 0u);
+	std::cout << nodes << " nodes, " << storing << " of them store properties, " << values << " stored values of " << rowsSeen.size() << " of the "
+	          << (uint)NodePropCount << " rows" << std::endl;
 }
 
 TEST_F(CUTMaxShapeCorpus, EditablePolyMapChannels)

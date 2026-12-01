@@ -32,6 +32,7 @@
 
 #include "../pipeline_max/builtin/animatable.h"
 #include "../pipeline_max/builtin/storage/app_data.h"
+#include "../pipeline_max/stored_text.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -85,6 +86,29 @@ bool CMaxNodeProps::entryInt(uint32 subId, sint32 &value) const
 {
 	std::string text;
 	return entryText(subId, text) && STORAGE::CAppData::scriptTextToInt(text, value);
+}
+
+uint CMaxNodeProps::undefinedTextBytes(TNodeProp prop) const
+{
+	const SNodePropDesc &d = nodePropDesc(prop);
+	if (d.Type != PropString && d.Type != PropStringList)
+		return 0;
+	std::vector<SStoredEntry> entries;
+	storedEntries(prop, entries);
+	uint undefined = 0;
+	for (size_t i = 0; i < entries.size(); ++i)
+	{
+		if (!entries[i].Stored)
+			continue;
+		// (the text of an entry ends at its first NUL)
+		std::string bytes;
+		for (size_t b = 0; b < entries[i].Bytes.size() && entries[i].Bytes[b]; ++b)
+			bytes += (char)entries[i].Bytes[b];
+		uint replaced = 0;
+		PIPELINE::MAX::storedTextToUtf8(bytes, &replaced);
+		undefined += replaced;
+	}
+	return undefined;
 }
 
 bool CMaxNodeProps::hasEntry(TNodeProp prop) const

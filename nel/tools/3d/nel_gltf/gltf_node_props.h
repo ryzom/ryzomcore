@@ -1,0 +1,82 @@
+/**
+ * \file gltf_node_props.h
+ * \brief The NeL properties of a scene node in the NeL data of a glTF node (its extras, or the entry
+ * of the node in a sidecar): the member "nel_props" holds one member per property the node stores,
+ * named by the key of the property table (nel_scene_props), in the JSON form of its type. A
+ * property without a member has the table's default, as a node of a .max file without the entry
+ * has: the stored-or-default state of a node is the same in both kinds of file.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Fable 5.2
+ */
+
+/*
+ * Copyright (C) 2026  by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE.  If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_GLTF_NODE_PROPS_H
+#define NL_GLTF_NODE_PROPS_H
+
+#include <nel/misc/types_nl.h>
+
+#include <string>
+
+#include "json_value.h"
+#include "../nel_scene_props/scene_props.h"
+
+namespace NLGLTF {
+
+/// The member of the NeL data of a node that holds the properties it stores.
+extern const char *const NodePropsMember;
+
+/// A value in the JSON form of its type: a switch as true or false, an integer and the number of an
+/// enumeration as an integer, a float as a number (an infinity or a NaN, which JSON has no number
+/// for, as the string "inf", "-inf" or "nan"), a text as a string, a color as [r, g, b] (with a
+/// fourth number when its alpha is not 255), a list of names as an array of strings.
+void propValueToJson(const NLSCENEPROPS::CPropValue &value, CJsonValue &json);
+
+/// The value of a property from its JSON form. False when the JSON is no value of the type of the
+/// property's row (a text where a number is read): the default applies then, as for an entry of a
+/// .max file that is no value of the type.
+bool propValueFromJson(NLSCENEPROPS::TNodeProp prop, const CJsonValue &json, NLSCENEPROPS::CPropValue &value);
+
+/// The properties a glTF node stores.
+class CGltfNodeProps : public NLSCENEPROPS::INodePropSource
+{
+public:
+	/// \a nodeData: the NeL data of the node (the extras of the glTF node, or the entry of the node
+	/// in a sidecar). NULL, or data without the member: the node stores nothing.
+	explicit CGltfNodeProps(const CJsonValue *nodeData);
+
+	virtual bool stored(NLSCENEPROPS::TNodeProp prop, NLSCENEPROPS::CPropValue &value) const;
+	/// Whether the node has a member for the property, whatever it holds.
+	bool hasEntry(NLSCENEPROPS::TNodeProp prop) const;
+
+private:
+	const CJsonValue *m_Props;
+};
+
+/// Writes every property \a source stores into the NeL data of a node, in the order of the table.
+/// The member is not written for a node that stores nothing. Returns the number of properties
+/// written.
+uint writeNodeProps(const NLSCENEPROPS::INodePropSource &source, CJsonValue &nodeData);
+
+} /* namespace NLGLTF */
+
+#endif /* #ifndef NL_GLTF_NODE_PROPS_H */
+
+/* end of file */

@@ -59,6 +59,10 @@ public:
 	virtual bool stored(NLSCENEPROPS::TNodeProp prop, NLSCENEPROPS::CPropValue &value) const;
 	/// Whether the node has the entry of the property, whatever it holds.
 	bool hasEntry(NLSCENEPROPS::TNodeProp prop) const;
+	/// The number of bytes of the stored text of a property (a text, or the names of a list) that are no
+	/// characters of the code page the file stores text in: stored() gives the replacement character '_'
+	/// for each. A reader that carries the text elsewhere says so when this is not 0.
+	uint undefinedTextBytes(NLSCENEPROPS::TNodeProp prop) const;
 
 	/// Whether a value can be stored: the catalogue takes it (NLSCENEPROPS::nodePropAccepts), a
 	/// .max file stores the property, and the entry can be written (CAppData::scriptStringWritable:

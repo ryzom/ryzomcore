@@ -37,6 +37,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,7 @@
 
 #include "../3d/mesh_utils/mesh_utils.h"
 #include "../3d/nel_gltf/gltf_json_patch.h"
+#include "../3d/nel_gltf/gltf_node_props.h"
 #include "../3d/nel_gltf/json_value.h"
 
 using NLGLTF::CJsonValue;
@@ -240,6 +242,193 @@ TEST(CUTNelGltfJson, ThePlaceOfAFault)
 	EXPECT_TRUE(has(err, "line 3, column 9")) << err;
 	const std::string number = refusal("[1,\n1e999]");
 	EXPECT_TRUE(has(number, "line 2, column 1")) << number;
+}
+
+namespace {
+
+/// A node that stores what a test puts there.
+class CTestNodeProps : public NLSCENEPROPS::INodePropSource
+{
+public:
+	std::vector<bool> Has;
+	std::vector<NLSCENEPROPS::CPropValue> Values;
+	CTestNodeProps()
+	    : Has(NLSCENEPROPS::NodePropCount, false)
+	    , Values(NLSCENEPROPS::NodePropCount)
+	{
+	}
+	virtual bool stored(NLSCENEPROPS::TNodeProp prop, NLSCENEPROPS::CPropValue &value) const
+	{
+		if (!Has[prop])
+			return false;
+		value = Values[prop];
+		return true;
+	}
+};
+
+/// A value of the type of a row that is not its default (\a variant: another one of them).
+NLSCENEPROPS::CPropValue otherValue(NLSCENEPROPS::TNodeProp prop, uint variant)
+{
+	using namespace NLSCENEPROPS;
+	const SNodePropDesc &desc = nodePropDesc(prop);
+	const CPropValue def = nodePropDefault(prop);
+	switch (desc.Type)
+	{
+	case PropBool:
+		return CPropValue::fromBool(!def.asBool());
+	case PropInt: {
+		sint32 v = def.asInt() + 1 + (sint32)variant;
+		if (desc.Min != 0 || desc.Max != 0)
+			v = v > (sint32)desc.Max ? (sint32)desc.Min : v;
+		return CPropValue::fromInt(v);
+	}
+	case PropEnum: {
+		std::vector<std::string> items;
+		nodePropItems(prop, items);
+		return CPropValue::fromInt(items.empty() ? def.asInt() + 1 : (def.asInt() + 1 + (sint32)variant) % (sint32)items.size());
+	}
+	case PropFloat: {
+		// a value that is no short decimal, to see that the float survives as it is
+		float v = def.asFloat() + 0.1f + 0.37f * (float)variant;
+		if ((desc.Min != 0 || desc.Max != 0) && v > (float)desc.Max)
+			v = (float)desc.Min + 0.1f;
+		return CPropValue::fromFloat(v);
+	}
+	case PropString:
+		// (every control character JSON escapes, a quote, a backslash, a letter outside ASCII)
+		return CPropValue::fromString(variant ? "a \"name\" with\tsigns \xc3\xa9, a back\\slash\r\n\x01\x08\x0c\x1f and \x7f" : "name");
+	case PropColor:
+		return CPropValue::fromColor(NLMISC::CRGBA(12, 200, (uint8)(34 + variant), variant ? 128 : 255));
+	case PropStringList: {
+		std::vector<std::string> names;
+		for (uint i = 0; i < variant * 2; ++i)
+			names.push_back(NLMISC::toString("lod_%u", i));
+		return CPropValue::fromStringList(names);
+	}
+	}
+	return CPropValue();
+}
+
+} // namespace
+
+// The NeL properties of a node in the NeL data of a glTF node, for every row of the property table (a row added to
+// the table is covered here): what a node stores is written, comes back through the text of the file as the same
+// value, and a property it does not store has the default, as in a .max file
+TEST(CUTNelGltfNodeProps, EveryRowOfTheTableGoesThroughTheFile)
+{
+	using namespace NLSCENEPROPS;
+	for (uint variant = 0; variant < 2; ++variant)
+	{
+		CTestNodeProps node;
+		for (uint p = 0; p < (uint)NodePropCount; ++p)
+		{
+			node.Has[p] = true;
+			node.Values[p] = otherValue((TNodeProp)p, variant);
+			ASSERT_NE(CPropValue::TypeNone, node.Values[p].type()) << nodePropDesc((TNodeProp)p).Key << ": the test knows no value of its type";
+		}
+		CJsonValue root;
+		CJsonValue *extras = root.setObject("extras");
+		extras->setBool("nel_shape", true);
+		EXPECT_EQ((uint)NodePropCount, NLGLTF::writeNodeProps(node, *extras));
+		EXPECT_TRUE(extras->getBool("nel_shape", false)) << "the other members of the node's data stay";
+		std::string text;
+		root.write(text);
+		CJsonValue read;
+		std::string error;
+		ASSERT_TRUE(read.parse(text, &error)) << error;
+		const NLGLTF::CGltfNodeProps props(read.get("extras"));
+		for (uint p = 0; p < (uint)NodePropCount; ++p)
+		{
+			const TNodeProp prop = (TNodeProp)p;
+			SCOPED_TRACE(nodePropDesc(prop).Key);
+			EXPECT_TRUE(props.hasEntry(prop));
+			CPropValue value;
+			ASSERT_TRUE(props.stored(prop, value));
+			EXPECT_TRUE(value == node.Values[p]) << value.toString() << " for " << node.Values[p].toString();
+			EXPECT_TRUE(nodePropValue(props, prop) == node.Values[p]);
+		}
+	}
+	// a node that stores nothing: no member, and every property at its default
+	CTestNodeProps empty;
+	CJsonValue root;
+	CJsonValue *extras = root.setObject("extras");
+	EXPECT_EQ(0u, NLGLTF::writeNodeProps(empty, *extras));
+	EXPECT_FALSE(extras->get(NLGLTF::NodePropsMember));
+	const NLGLTF::CGltfNodeProps none(extras);
+	const NLGLTF::CGltfNodeProps noData(NULL);
+	for (uint p = 0; p < (uint)NodePropCount; ++p)
+	{
+		CPropValue value;
+		EXPECT_FALSE(none.hasEntry((TNodeProp)p));
+		EXPECT_FALSE(none.stored((TNodeProp)p, value));
+		EXPECT_TRUE(nodePropValue(none, (TNodeProp)p) == nodePropDefault((TNodeProp)p)) << nodePropDesc((TNodeProp)p).Key;
+		EXPECT_TRUE(nodePropValue(noData, (TNodeProp)p) == nodePropDefault((TNodeProp)p));
+	}
+}
+
+// A member that is no value of the type of its row is no stored value: the default applies, as for an entry of a
+// .max file that holds a text where a number is read; the member itself is seen
+TEST(CUTNelGltfNodeProps, AMemberOfAnotherTypeGivesTheDefault)
+{
+	using namespace NLSCENEPROPS;
+	CJsonValue extras;
+	std::string error;
+	ASSERT_TRUE(extras.parse("{\"nel_props\": {\"lod.dist_max\": \"far\", \"instance.dont_export\": 1, \"lod.names\": [\"a\", 2], "
+	                         "\"lmc.ambient.sun\": [1, 2], \"mrm.steps\": 2.5, \"lod.blend_in\": false, \"not.a.property\": true}}",
+	    &error))
+	    << error;
+	const NLGLTF::CGltfNodeProps props(&extras);
+	const TNodeProp wrong[] = { LodDistMax, DontExport, LodNames, LmcAmbientSun, MrmSteps };
+	for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); ++i)
+	{
+		SCOPED_TRACE(nodePropDesc(wrong[i]).Key);
+		CPropValue value;
+		EXPECT_TRUE(props.hasEntry(wrong[i]));
+		EXPECT_FALSE(props.stored(wrong[i], value));
+		EXPECT_TRUE(nodePropValue(props, wrong[i]) == nodePropDefault(wrong[i]));
+	}
+	CPropValue value;
+	ASSERT_TRUE(props.stored(LodBlendIn, value));
+	EXPECT_FALSE(value.asBool());
+	EXPECT_EQ(NodePropCount, findNodeProp("not.a.property"));
+}
+
+// A float a node stores that is no finite number (the text "1e39" of a .max entry reads as an infinite float) is
+// carried by name, as JSON has no number for it, and comes back as it was; a number outside the range of an integer
+// is no stored value of an integer row
+TEST(CUTNelGltfNodeProps, FloatsThatAreNoFiniteNumbersAndNumbersOutOfRange)
+{
+	using namespace NLSCENEPROPS;
+	const float specials[] = { std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() };
+	const char *names[] = { "inf", "-inf", "nan" };
+	for (uint i = 0; i < 3; ++i)
+	{
+		CTestNodeProps node;
+		node.Has[LodDistMax] = true;
+		node.Values[LodDistMax] = CPropValue::fromFloat(specials[i]);
+		CJsonValue root;
+		CJsonValue *extras = root.setObject("extras");
+		EXPECT_EQ(1u, NLGLTF::writeNodeProps(node, *extras));
+		std::string text;
+		root.write(text);
+		EXPECT_NE(std::string::npos, text.find(std::string("\"lod.dist_max\":\"") + names[i] + "\"")) << text;
+		CJsonValue read;
+		ASSERT_TRUE(read.parse(text));
+		CPropValue value;
+		ASSERT_TRUE(NLGLTF::CGltfNodeProps(read.get("extras")).stored(LodDistMax, value));
+		const float f = value.asFloat();
+		if (i == 2)
+			EXPECT_TRUE(f != f);
+		else
+			EXPECT_TRUE(f == specials[i]);
+	}
+	CJsonValue extras;
+	ASSERT_TRUE(extras.parse("{\"nel_props\": {\"mrm.steps\": 1e300, \"mrm.divisor\": -3000000000, \"lod.dist_max\": \"far\"}}"));
+	const NLGLTF::CGltfNodeProps props(&extras);
+	CPropValue value;
+	EXPECT_FALSE(props.stored(MrmSteps, value));
+	EXPECT_FALSE(props.stored(MrmDivisor, value));
+	EXPECT_FALSE(props.stored(LodDistMax, value)) << "another text than the three names is no float";
 }
 
 /* end of file */
