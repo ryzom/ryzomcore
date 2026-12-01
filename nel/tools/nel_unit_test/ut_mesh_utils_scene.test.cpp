@@ -1659,4 +1659,107 @@ TEST_F(CUTMeshUtilsScene, TheWrapModesOfATextureAreTheSamplers)
 	}
 }
 
+namespace {
+
+// One triangle with two sets of texture coordinates, as a glTF stores them (V down from the top of the picture)
+const float s_UvTrianglePositions[3][3] = { { 0.f, 0.f, 0.f }, { 1.f, 0.f, 0.f }, { 0.f, 1.f, 0.f } };
+const float s_UvTriangleUv0[3][2] = { { 0.f, 0.f }, { 1.f, 0.25f }, { 0.5f, 1.f } };
+const float s_UvTriangleUv1[3][2] = { { 0.25f, 0.75f }, { -0.5f, 2.f }, { 0.75f, 0.5f } };
+
+/// The triangle with TEXCOORD_0 and TEXCOORD_1, its node alone at the top of the file; assetExtras goes into "asset"
+std::string uvTriangleGltf(const std::string &assetExtras)
+{
+	// positions, normals, TEXCOORD_0, TEXCOORD_1, indices (uint16, padded)
+	const float normals[3][3] = { { 0.f, 0.f, 1.f }, { 0.f, 0.f, 1.f }, { 0.f, 0.f, 1.f } };
+	const uint16 indices[4] = { 0, 1, 2, 0 };
+	std::string bin;
+	bin.append((const char *)s_UvTrianglePositions, sizeof(s_UvTrianglePositions));
+	bin.append((const char *)normals, sizeof(normals));
+	bin.append((const char *)s_UvTriangleUv0, sizeof(s_UvTriangleUv0));
+	bin.append((const char *)s_UvTriangleUv1, sizeof(s_UvTriangleUv1));
+	bin.append((const char *)indices, sizeof(indices));
+	return "{\"asset\":{\"version\":\"2.0\"" + assetExtras + "},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"Tri\",\"mesh\":0}],"
+	    + "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2,\"TEXCOORD_1\":3},\"indices\":4,\"material\":0}]}],"
+	    + "\"materials\":[{\"name\":\"M\"}],\"buffers\":[{\"byteLength\":" + NLMISC::toString((uint)bin.size())
+	    + ",\"uri\":\"data:application/octet-stream;base64," + NLMISC::base64::encode(bin) + "\"}],"
+	    + "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},"
+	    + "{\"buffer\":0,\"byteOffset\":72,\"byteLength\":24},{\"buffer\":0,\"byteOffset\":96,\"byteLength\":24},"
+	    + "{\"buffer\":0,\"byteOffset\":120,\"byteLength\":6}],"
+	    + "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},"
+	    + "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"},"
+	    + "{\"bufferView\":3,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"},{\"bufferView\":4,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}]}";
+}
+
+/// The texture coordinates of a stage at the vertex of the built mesh at a position
+bool uvAt(const NL3D::IShape *shape, const NLMISC::CVector &position, uint8 stage, NLMISC::CUV &uv)
+{
+	const NL3D::CMesh *mesh = dynamic_cast<const NL3D::CMesh *>(shape);
+	if (!mesh)
+		return false;
+	const NL3D::CVertexBuffer &vb = mesh->getVertexBuffer();
+	if (!(vb.getVertexFormat() & (NL3D::CVertexBuffer::TexCoord0Flag << stage)))
+		return false;
+	NL3D::CVertexBufferRead vba;
+	vb.lock(vba);
+	for (uint i = 0; i < vb.getNumVertices(); ++i)
+	{
+		if ((*vba.getVertexCoordPointer(i) - position).norm() < 1e-6f)
+		{
+			uv = *vba.getTexCoordPointer(i, stage);
+			return true;
+		}
+	}
+	return false;
+}
+
+} // namespace
+
+TEST_F(CUTMeshUtilsScene, TextureCoordinatesComeInTheVOfNel)
+{
+	// NeL's V goes down from the top of the picture, as a glTF's does; assimp gives V up from the bottom (it turns a
+	// glTF's over as it reads it, and keeps an OBJ's, which goes up already): the build takes it back with 1 - v.
+	// With -v, every coordinate was one unit off: the same texel while the texture repeats, but with the texture
+	// clamped in V the top row of the picture all over the faces
+	m_Scratch.write("uv.gltf", uvTriangleGltf(""));
+	// a glTF of the .max converter, which writes NeL's coordinates as they are, through this route (the view of the
+	// material editor)
+	m_Scratch.write("uv_converter.gltf", uvTriangleGltf(",\"extras\":{\"nel_source\":\"a.max\",\"nel_igs\":[]}"));
+	const char *gltfFiles[] = { "uv.gltf", "uv_converter.gltf" };
+	for (size_t f = 0; f < sizeof(gltfFiles) / sizeof(gltfFiles[0]); ++f)
+	{
+		SCOPED_TRACE(gltfFiles[f]);
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor(gltfFiles[f]))) << scene.error();
+		ASSERT_EQ(1u, scene.shapes().size());
+		for (uint v = 0; v < 3; ++v)
+		{
+			SCOPED_TRACE(v);
+			const NLMISC::CVector position(s_UvTrianglePositions[v][0], s_UvTrianglePositions[v][1], s_UvTrianglePositions[v][2]);
+			NLMISC::CUV uv;
+			ASSERT_TRUE(uvAt(scene.shapes()[0].Shape, position, 0, uv));
+			EXPECT_EQ(s_UvTriangleUv0[v][0], uv.U);
+			EXPECT_EQ(s_UvTriangleUv0[v][1], uv.V);
+			// the second set (a lightmap's) the same way
+			ASSERT_TRUE(uvAt(scene.shapes()[0].Shape, position, 1, uv));
+			EXPECT_EQ(s_UvTriangleUv1[v][0], uv.U);
+			EXPECT_EQ(s_UvTriangleUv1[v][1], uv.V);
+		}
+	}
+
+	// an OBJ's V goes up: NeL's is 1 - v
+	m_Scratch.write("uv.obj", "o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0.25\nvt -0.5 2\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1\n");
+	const float objNel[3][2] = { { 0.f, 1.f }, { 1.f, 0.75f }, { -0.5f, -1.f } };
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("uv.obj"))) << scene.error();
+	ASSERT_EQ(1u, scene.shapes().size());
+	for (uint v = 0; v < 3; ++v)
+	{
+		SCOPED_TRACE(v);
+		NLMISC::CUV uv;
+		ASSERT_TRUE(uvAt(scene.shapes()[0].Shape, NLMISC::CVector(s_UvTrianglePositions[v][0], s_UvTrianglePositions[v][1], s_UvTrianglePositions[v][2]), 0, uv));
+		EXPECT_EQ(objNel[v][0], uv.U);
+		EXPECT_EQ(objNel[v][1], uv.V);
+	}
+}
+
 /* end of file */

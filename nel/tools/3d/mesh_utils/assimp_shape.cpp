@@ -74,9 +74,13 @@ inline CRGBA convColor(const aiColor4D &ac)
 	return CRGBA(ac.r * 255.99f, ac.g * 255.99f, ac.b * 255.99f, ac.a * 255.99f);
 }
 
+// A texture coordinate from assimp to NeL: assimp gives V up from the bottom of the picture whatever the format (its
+// glTF importer turns the file's V over, an OBJ's goes up already, and the import asks for no aiProcess_FlipUVs),
+// NeL's V goes down from the top, as the exporters of the .max files make it. -v would be the same texel only while
+// the texture repeats
 inline CUVW convUvw(const aiVector3D &av)
 {
-	return CUVW(av.x, -av.y, av.z); // UH OH COORDINATE CONVERSION ?! ONLY FOR TEXTURES !!
+	return CUVW(av.x, 1.0f - av.y, av.z);
 }
 
 inline CQuat convQuat(const aiQuaternion &aq)
