@@ -1,7 +1,7 @@
 /**
  * \file ut_mtled_ctrl.it.cpp
  * \brief The method groups app, project, doc, material and view of the control endpoint, its events,
- * its trust gate and its lease, on the editor running in the test process with a real session:
+ * what it refuses while its content is untrusted and its lease, on the editor running in the test process with a real session:
  * generated models, the repository's street.max, and with NEL_GRAPHICS_DIR files of the graphics
  * checkout. Every step goes through the endpoint, from a client on a thread of its own.
  * \author Jan Boon (Kaetemi)
@@ -358,7 +358,7 @@ TEST(MtledCtrl, AppProjectAndDocuments)
 
 TEST(MtledCtrl, TheProjectFollowsTheOpenedFile)
 {
-	// untrusted: a trusted endpoint needs the project on the command line
+	// untrusted content: --ctrl-trusted needs the project on the command line
 	CCtrlFixture f(false);
 	f.Editor.Project.writeObjModel("models/crate.obj");
 	const QString other = f.Editor.Project.scratch().filePath("other");
@@ -850,7 +850,7 @@ TEST(MtledCtrl, SaveAsTheNelDataAndTheExport)
 		EXPECT_TRUE(refused(client, "doc.export_plan", json("{\"lightmaps\": true}")).find("no lightmap setup") != std::string::npos);
 		EXPECT_TRUE(refused(client, "doc.export", json("{\"folder\": \"relative/out\"}")).find("absolute") != std::string::npos);
 		tool = plan.get("steps").at(0).get("installed").getBool();
-		// a trusted caller learns where the tool is
+		// with trusted content the endpoint gives where the tool is
 		EXPECT_TRUE(plan.get("steps").at(0).has("tool_path")) << plan.toString();
 		const uint64 from = nextEvent(client);
 		if (tool)
@@ -901,9 +901,9 @@ TEST(MtledCtrl, SaveAsTheNelDataAndTheExport)
 		GTEST_SKIP() << "the export through the endpoint was not run: mesh_export is not beside the test (WITH_ASSIMP builds it)";
 }
 
-/// An untrusted caller follows an export of the user: the folder relative to the graphics folder or null, the tools by
+/// An endpoint with untrusted content follows an export of the user: the folder relative to the graphics folder or null, the tools by
 /// name, the commands and the result without places on disk outside the graphics folder.
-TEST(MtledCtrl, AnUntrustedCallerSeesTheExportWithoutPlacesOutsideTheProject)
+TEST(MtledCtrl, AnEndpointWithUntrustedContentGivesTheExportWithoutPlacesOutsideTheProject)
 {
 	CCtrlFixture f(false);
 	f.Editor.Project.writeGltfModel("models/quads.gltf");
@@ -997,7 +997,7 @@ void expectNoPlace(const std::vector<std::string> &forms, const CJsonValue &answ
 
 } // namespace
 
-/// The rule of the texts of the window for an untrusted caller, on texts as the window writes them.
+/// The rule of the texts of the window while the content is untrusted, on texts as the window writes them.
 TEST(MtledCtrlText, PathsOutsideTheGraphicsFolderAreTakenOutAndNamed)
 {
 	const QString graphics = "C:/work/My Project/graphics";
@@ -1036,11 +1036,11 @@ TEST(MtledCtrlText, PathsOutsideTheGraphicsFolderAreTakenOutAndNamed)
 		EXPECT_EQ(std::string(text), clean(text));
 }
 
-/// Every text of the window reaches an untrusted caller without the places of disk outside the graphics folder (README.md,
-/// Trust): the status line and its error, the title, the words of a dialog, the texts and tooltips of the widgets (ui.tree,
+/// Every text of the window an endpoint with untrusted content gives comes without the places of disk outside the graphics
+/// folder (README.md, Trusted content): the status line and its error, the title, the words of a dialog, the texts and tooltips of the widgets (ui.tree,
 /// ui.dialogs), the messages of the scene and of its materials, and the events that carry them; a path in the graphics folder
 /// stays.
-TEST(MtledCtrl, AnUntrustedCallerGetsTheTextsOfTheWindowWithoutPlacesOutsideTheGraphicsFolder)
+TEST(MtledCtrl, AnEndpointWithUntrustedContentGivesTheTextsOfTheWindowWithoutPlacesOutsideTheGraphicsFolder)
 {
 	CCtrlFixture f(false);
 	const QString otherProject = QDir::cleanPath(f.Editor.Project.scratch().filePath("other project"));
@@ -1141,8 +1141,8 @@ TEST(MtledCtrl, AnUntrustedCallerGetsTheTextsOfTheWindowWithoutPlacesOutsideTheG
 
 #ifdef NL_MTLED_WITH_MAX
 /// The texts of the view's calculations: a lighting of the landscape that fails in the per-user cache folder says the
-/// folder by its name to an untrusted caller, in view.state and in its event.
-TEST(MtledCtrl, AnUntrustedCallerGetsTheLandscapeLightingFailureWithoutThePerUserFolder)
+/// folder by its name while the content of the endpoint is untrusted, in view.state and in its event.
+TEST(MtledCtrl, AnEndpointWithUntrustedContentGivesTheLandscapeLightingFailureWithoutThePerUserFolder)
 {
 	if (corpusGraphics().isEmpty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
@@ -1466,7 +1466,7 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 	});
 }
 
-TEST(MtledCtrl, TrustGate)
+TEST(MtledCtrl, WhatAnEndpointWithUntrustedContentRefuses)
 {
 	// what an endpoint without --ctrl-trusted refuses, and that it still looks and edits in memory
 	std::set<std::string> privileged;
@@ -1507,10 +1507,10 @@ TEST(MtledCtrl, TrustGate)
 				const std::string error = refused(client, name, CJsonValue::object());
 				EXPECT_TRUE(error.find("runs only in a process started with --ctrl-trusted") != std::string::npos) << name << ": " << error;
 			}
-			// looking, and editing in memory, need no trust
+			// looking, and editing in memory, need no trusted content
 			ok(client, "doc.open", json("{\"path\": \"models/barrel.obj\"}"), 70000);
 			ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
-			// what lies outside the project stays with a trusted caller: the executable, the log, the store of the
+			// what lies outside the project is given only while the content is trusted: the executable, the log, the store of the
 			// settings, the recent files and folders elsewhere
 			const CJsonValue info = ok(client, "app.info");
 			EXPECT_FALSE(info.has("executable")) << info.toString();
@@ -1521,7 +1521,7 @@ TEST(MtledCtrl, TrustGate)
 			EXPECT_EQ(settings.get("recent_files").at(0).getString(), "models/crate.obj");
 			ok(client, "material.select", json("{\"name\": \"Wood\"}"));
 			ok(client, "material.set", json("{\"values\": {\"bTwoSided\": true}}"));
-			// beyond the project an untrusted caller learns nothing of the disk: one answer for a file that is not
+			// beyond the project, while the content is untrusted, nothing of the disk is given: one answer for a file that is not
 			// there, one that is no model and a model in no project; no network or device path
 			const QString outside = f.Editor.Project.scratch().filePath("outside");
 			QDir().mkpath(outside);
@@ -1551,7 +1551,7 @@ TEST(MtledCtrl, TrustGate)
 			EXPECT_TRUE(ok(client, "ui.rollout", json("{\"title\": \"NeL Textures\", \"open\": true}")).get("open").getBool());
 			ok(client, "doc.undo");
 		});
-		// the openings of an untrusted caller are not the user's recent files, and a rollout it opened or closed is not
+		// the openings while the content is untrusted are not the user's recent files, and a rollout ui.rollout opened or closed is not
 		// kept for the next start
 		EXPECT_EQ(f.Editor.settings().recentFiles(), recentBefore);
 		store->beginGroup("rollouts");
@@ -1559,7 +1559,7 @@ TEST(MtledCtrl, TrustGate)
 		store->endGroup();
 	}
 	ASSERT_FALSE(privileged.empty());
-	// the same methods are not refused for trust in a trusted endpoint (they may want other arguments)
+	// the same methods are not refused for the content when it is trusted (they may want other arguments)
 	CCtrlFixture f(true);
 	f.Editor.Project.writeObjModel("models/crate.obj");
 	QString error;

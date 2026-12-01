@@ -68,13 +68,13 @@ const char *statusName(SStepResult::TStatus status)
 	}
 }
 
-/// A folder or file as the caller may see it: as it is for a trusted endpoint; for another one, relative to the graphics
+/// A folder or file as the endpoint gives it: as it is while its content is trusted; otherwise relative to the graphics
 /// folder of the project in use when it lies there, else empty (null in the answers)
 QString visiblePath(CEditorCtrl &ctrl, const QString &path)
 {
 	if (path.isEmpty())
 		return QString();
-	if (ctrl.isTrusted())
+	if (ctrl.isContentTrusted())
 		return QDir::toNativeSeparators(path);
 	const CProject &project = ctrl.window()->project();
 	const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
@@ -90,11 +90,11 @@ CJsonValue pathJson(CEditorCtrl &ctrl, const QString &path)
 	return shown.isEmpty() ? CJsonValue() : toJson(shown);
 }
 
-/// An argument of a tool as the caller may see it: for an untrusted endpoint, a path relative to the graphics folder, or
+/// An argument of a tool as the endpoint gives it: while its content is untrusted, a path relative to the graphics folder, or
 /// '<a folder outside the graphics folder>' (the placeholders of the staging folder as the plan writes them)
 QString visibleArgument(CEditorCtrl &ctrl, const QString &argument)
 {
-	if (ctrl.isTrusted() || !QDir::isAbsolutePath(argument))
+	if (ctrl.isContentTrusted() || !QDir::isAbsolutePath(argument))
 		return argument;
 	const QString shown = visiblePath(ctrl, argument);
 	return shown.isEmpty() ? QString("<a folder outside the graphics folder>") : shown;
@@ -117,7 +117,7 @@ CJsonValue planJson(CEditorCtrl &ctrl, const SExportContent &content, const SExp
 	r.set("snapshot", plan.Snapshot);
 	CJsonValue options = CJsonValue::object();
 	options.set("project", toJson(plan.Options.Project));
-	options.set("file", ctrl.isTrusted() ? toJson(plan.Options.File) : pathJson(ctrl, plan.Options.File));
+	options.set("file", ctrl.isContentTrusted() ? toJson(plan.Options.File) : pathJson(ctrl, plan.Options.File));
 	options.set("export_lighting", plan.Options.ExportLighting);
 	options.set("shadow", plan.Options.Shadow);
 	options.set("lighting_limit", (sint32)plan.Options.LightingLimit);
@@ -148,8 +148,8 @@ CJsonValue planJson(CEditorCtrl &ctrl, const SExportContent &content, const SExp
 		j.set("tool", toJson(s.Tool));
 		QString path, missing;
 		j.set("installed", findExportTool(s.Tool, path, missing));
-		// where the editor's program lies: for a trusted endpoint
-		if (ctrl.isTrusted())
+		// where the editor's program lies: while the content is trusted
+		if (ctrl.isContentTrusted())
 			j.set("tool_path", toJson(path));
 		if (!missing.isEmpty())
 			j.set("missing", toJson(windowText(ctrl, missing)));
@@ -164,11 +164,11 @@ CJsonValue planJson(CEditorCtrl &ctrl, const SExportContent &content, const SExp
 	return r;
 }
 
-/// The command line of a step as the caller may see it: the whole line for a trusted endpoint; else the tool's name and
+/// The command line of a step as the endpoint gives it: the whole line while its content is trusted; else the tool's name and
 /// its arguments as the plan writes them, without the places on disk outside the graphics folder
 QString visibleCommand(CEditorCtrl &ctrl, const SToolStep &step, const SStepResult &result)
 {
-	if (ctrl.isTrusted() || result.Command.isEmpty())
+	if (ctrl.isContentTrusted() || result.Command.isEmpty())
 		return result.Command;
 	QStringList parts;
 	parts << step.Tool;
@@ -252,13 +252,13 @@ CJsonValue exportStateJson(CEditorCtrl &ctrl)
 	r.set("not_removed", windowJson(ctrl, result.NotRemoved));
 	if (commands->jobKind() == CSceneFileCommands::JobExport)
 	{
-		// the folders an export that did not finish left: by their place for a trusted endpoint, by name otherwise
+		// the folders an export that did not finish left: by their place while the content is trusted, by name otherwise
 		QStringList leftovers;
 		for (const QString &l : job->leftovers())
-			leftovers << (ctrl.isTrusted() ? QDir::toNativeSeparators(l) : QFileInfo(l).fileName());
+			leftovers << (ctrl.isContentTrusted() ? QDir::toNativeSeparators(l) : QFileInfo(l).fileName());
 		r.set("leftovers", toJson(leftovers));
 		const QString shown = visiblePath(ctrl, commands->lastFolder());
-		r.set("text", toJson(ctrl.isTrusted() ? commands->resultText() : windowText(ctrl, exportResultText(commands->lastSource(), commands->lastPlan(), result, shown.isEmpty() ? QString("<the export folder>") : shown, job->leftovers()))));
+		r.set("text", toJson(ctrl.isContentTrusted() ? commands->resultText() : windowText(ctrl, exportResultText(commands->lastSource(), commands->lastPlan(), result, shown.isEmpty() ? QString("<the export folder>") : shown, job->leftovers()))));
 	}
 	return r;
 }
@@ -465,7 +465,8 @@ void registerExportMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "doc.export_plan",
 	    "What File > Export Scene (lightmaps: Export Scene and Lightmaps) would run for the scene: the kinds of output and whether each applies (the reason "
 	    "when not), the folder of the chosen folder each goes into, the tools with their arguments and whether they are installed beside the editor (the "
-	    "path of each for a trusted endpoint; an untrusted one gets the arguments without places outside the graphics folder), the shape options of the "
+	    "path of each while the content of the endpoint is trusted; with untrusted content, the arguments without places outside the graphics folder), the "
+	    "shape options of the "
 	    "lightmaps and the workspace project they come from, and the notes (what is needed beside the outputs to look at them).",
 	    CSchema().boolean("lightmaps", "The plan of Export Scene and Lightmaps."), MethodReadOnly, [c](CCtrlCall &call) { methodExportPlan(*c, call); });
 	addMethod(ctrl, "doc.export", "Exports the scene as File > Export Scene does, into folder (absolute, existing), each kind of output into its folder there; lightmaps also runs "
@@ -476,7 +477,8 @@ void registerExportMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "doc.export_state",
 	    "The export or Save As glTF that runs or ran last: what it is, the step that runs and its last line, and at the end per step its status (written, "
 	    "nothing, failed with the reason and the tool's error lines, cancelled, not_run), the files written (relative to the folder), what the tools said "
-	    "and left undone, and the result in words as the result window shows it. An untrusted endpoint gets the folder relative to the graphics folder "
+	    "and left undone, and the result in words as the result window shows it. An endpoint with untrusted content gives the folder relative to the graphics "
+	    "folder "
 	    "(null outside it), the commands with the tool's name and no place outside the graphics folder, and the leftover folders by name.",
 	    CSchema(), MethodReadOnly, [c](CCtrlCall &call) { methodExportState(*c, call); });
 	addMethod(ctrl, "doc.export_cancel", "Cancels the export or Save As glTF that runs: the tool is stopped and nothing of it is written. Privileged.", CSchema(),

@@ -2,7 +2,7 @@
  * \file ut_mtled_ctrl_process.it.cpp
  * \brief The control endpoint of the editor as a program: nl_material_editor --offscreen
  * --ctrl-listen=<name> driven through nel_mcp speaking MCP (initialize, tools/list, tools/call), the
- * trust rules of nel_mcp's profile, two editors at once, a caller that goes away in the middle of a
+ * rules of nel_mcp's profile on trusted content, two editors at once, a caller that goes away in the middle of a
  * call, malformed and oversized requests, and what the command line refuses. Every program is
  * started with the registry of the tests and killed when its test ends, however it ends.
  * \author Jan Boon (Kaetemi)
@@ -79,13 +79,13 @@ QString profileOf(const SProject &p, const CJsonValue &programs)
 	return path;
 }
 
-CJsonValue editorEntry(const SProject &p, bool trusted)
+CJsonValue editorEntry(const SProject &p, bool trustedContent)
 {
 	CJsonValue args = CJsonValue::array();
 	args.push(CJsonValue("--offscreen"));
 	args.push(CJsonValue(("--root=" + p.Project.root()).toStdString()));
 	args.push(CJsonValue(("--settings=" + p.Settings).toStdString()));
-	if (trusted)
+	if (trustedContent)
 		args.push(CJsonValue("--ctrl-trusted"));
 	CJsonValue entry = CJsonValue::object();
 	entry.set("program", MTLED_EDITOR_EXE);
@@ -224,7 +224,7 @@ TEST(MtledCtrlProcess, DrivenThroughNelMcp)
 	EXPECT_TRUE(t.Text.find("app.quit was called") != std::string::npos) << t.Text;
 }
 
-TEST(MtledCtrlProcess, NelMcpTrustRules)
+TEST(MtledCtrlProcess, NelMcpTrustedContentRules)
 {
 	SProject p;
 	CPidGuard guard;
@@ -245,8 +245,8 @@ TEST(MtledCtrlProcess, NelMcpTrustRules)
 	std::string requestError;
 	ASSERT_FALSE(mcp.request("initialize", json("{\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}}"), 10000, requestError).isNull()) << requestError;
 
-	// trust comes from the program entry only, written exactly
-	const std::string name = uniqueName("untrusted");
+	// trusted content comes from the program entry only, written exactly
+	const std::string name = uniqueName("untrusted_content");
 	CMcpClient::STool t = mcp.tool("launch", CJsonValue::object().set("program", "editor").set("name", name).set("args", json("[\"--ctrl-trusted\"]")));
 	EXPECT_TRUE(t.IsError);
 	EXPECT_TRUE(t.Text.find("ctrl-trusted") != std::string::npos) << t.Text;
@@ -259,7 +259,7 @@ TEST(MtledCtrlProcess, NelMcpTrustRules)
 
 	t = mcp.tool("launch", CJsonValue::object().set("program", "editor").set("name", name).set("wait_seconds", 90), 100000);
 	ASSERT_FALSE(t.IsError) << t.Text;
-	// an untrusted instance: what it gives comes framed as content
+	// an instance with untrusted content: what it gives comes framed as content
 	EXPECT_TRUE(t.Text.find("<shard_content id=") != std::string::npos) << t.Text;
 	const std::string::size_type open = t.Text.find('{');
 	CJsonValue launch;
@@ -276,7 +276,7 @@ TEST(MtledCtrlProcess, NelMcpTrustRules)
 	EXPECT_TRUE(t.IsError);
 	t = mcp.tool("run_command", CJsonValue::object().set("instance", name).set("command", "help"));
 	EXPECT_TRUE(t.IsError);
-	// looking needs no trust
+	// looking needs no trusted content
 	t = mcp.tool("call_method", callArgs(name, "view.screenshot", json("{\"max_size\": 256}")));
 	EXPECT_FALSE(t.IsError) << t.Text;
 	EXPECT_EQ(t.Images.size(), 1u);

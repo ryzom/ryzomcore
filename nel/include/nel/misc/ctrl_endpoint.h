@@ -107,9 +107,11 @@ public:
 	const CJsonValue &getSchema() const { return m_Schema; }
 	bool isReadOnly() const { return m_ReadOnly; }
 
-	/// A privileged method makes the process do what its user cannot through its interface (arbitrary script, arbitrary
-	/// action handlers, commands, raw database writes): it runs only in an endpoint whose content is trusted (see
-	/// CCtrlEndpoint::setTrusted). Set before CCtrlEndpoint::addMethod, which takes it with the method.
+	/// A privileged method does what a session that reads the content of the process must not do while that content is
+	/// untrusted, as the content could steer it: what the user cannot do through the interface (arbitrary script, arbitrary
+	/// action handlers, commands, raw database writes), and whatever else the program counts there (the NeL Material Editor:
+	/// writing files, dropping unsaved work, every control of its window). It runs only in an endpoint whose content is
+	/// trusted (see CCtrlEndpoint::setTrusted). Set before CCtrlEndpoint::addMethod, which takes it with the method.
 	void setPrivileged(bool privileged) { m_Privileged = privileged; }
 	bool isPrivileged() const { return m_Privileged; }
 
@@ -192,11 +194,13 @@ private:
  * when nobody holds it; the lease is released when that connection closes or gives it back, which
  * it cannot while such a call of its own is not answered.
  *
- * Trust: what a process shows may be written by others (the players and web pages of a shard), and
- * a tool that reads it takes it in. The content of an endpoint is untrusted unless whoever started
- * the process says otherwise (setTrusted, from its command line); an untrusted endpoint refuses the
- * privileged methods (ICtrlMethod::setPrivileged), ctrl.run_command among them. The record and the
- * hello say "trusted", so a tool knows how to take what the endpoint gives.
+ * Trust is about the content: what a process shows may be written by others (a remote shard, the
+ * people on it and its web pages; the files of a project), and a tool that reads it takes it in, so
+ * a session that reads it can be steered by it. The content of an endpoint is untrusted unless whoever
+ * started the process says otherwise (setTrusted, from its command line); while it is, the endpoint
+ * refuses the privileged methods (ICtrlMethod::setPrivileged), ctrl.run_command among them. It says
+ * nothing of whoever opens the endpoint, which is no question of trust. The record and the hello say
+ * "trusted" (of the content), so a tool knows how to take what the endpoint gives.
  *
  * One endpoint a process: the log of the process goes to one ring.
  *

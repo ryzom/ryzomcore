@@ -48,7 +48,7 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   file, the rule and the remedy. The window starts without a project when the command line names no
   file: it shows how to open one. `--root <dir>` (the nearest folder with `.nel` from there up) and
   `--graphics <dir>` state one project for the whole run instead (a layout without `.nel`): a file
-  outside its graphics folder is refused with the reason. `--ctrl-trusted` needs one of them. Nothing is
+  outside its graphics folder is refused with the reason. `--ctrl-trusted`, which says that the files of that project come from authors you trust, needs one of them. Nothing is
   created: no `.nel`, nothing in the graphics folder.
 - The texture folders come from `DatabaseTextureSearchPaths` of `graphics/nel.cfg` (that file, not
   one of a folder above). Without the file, or with one its reader refuses, the window says so once
@@ -105,7 +105,7 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   alike, with the place: it fails at once with the reason, never on the time limit of the child. The
   tests set `NL_MTLED_PROBE_STOP` to have the child stop after the load as the libraries do
   (`nlerror`); the editor never sets it.
-- `--ctrl-listen` and `--ctrl-trusted`: the control endpoint (see Control endpoint).
+- `--ctrl-listen` and `--ctrl-trusted`: the control endpoint and whether the files of the project come from authors you trust (see Control endpoint, Trusted content).
 - `--zone-light <request>` is the child process of the lightmap preview of landscape zones (see Lightmaps): it
   lights the zones of a request file of the per-user cache and writes each beside it.
 - Per-user files (`doc/user_folders.h`): the log (`nl_material_editor.log`), the probe results
@@ -785,7 +785,7 @@ marks the privileged ones. Besides the endpoint's own (`ctrl.identity`, `ctrl.st
 
 | Group | Methods |
 |---|---|
-| `app` | `info` (version, build, Qt, endpoint, trust, view), `state` (the project in use and whether it follows the file opened; the scene: its path, state `loading` with its stage, `open` or `failed` with the reason, kind, unsaved edits, read-only reason, materials, nodes; the selected nodes, the current and the edited material, busy, error and the earlier errors not dismissed, status line, dialog), `settings`, `window_size`, `dismiss_error`, `quit` (refused while the scene has unsaved edits), `quit_discarding` (P) |
+| `app` | `info` (version, build, Qt, endpoint, whether its content is trusted, view), `state` (the project in use and whether it follows the file opened; the scene: its path, state `loading` with its stage, `open` or `failed` with the reason, kind, unsaved edits, read-only reason, materials, nodes; the selected nodes, the current and the edited material, busy, error and the earlier errors not dismissed, status line, dialog), `settings`, `window_size`, `dismiss_error`, `quit` (refused while the scene has unsaved edits), `quit_discarding` (P) |
 | `project` | `info` (the project in use: root, graphics folder, whether the command line states it, the file it was found from, the texture folders of `nel.cfg`; null before a file is opened), `list` (the folders and models of a folder of its graphics folder, the scene's state among them), `search` (models by name pattern, in slices), `texture_folders` (the folders of the Select Texture dialog in its groups, the workspace read, what was not understood) |
 | `doc` | `open` (a file, absolute or relative to the graphics folder of the project in use, in place of the scene, as File > Open: its project found from it; refused while the scene has unsaved edits unless `discard` (P), never a dialog; answers when it is shown or failed, with the messages, or after `timeout_ms`), `close` (the scene, as Close Scene; refused with unsaved edits unless `discard`), `save` (P: the files the backend wrote, the place of the NeL data, the notes of the save as the Material panel lists them; refused for a model while its export reads it), `revert` (P: loads in the background as an open, answers when loaded again or failed, or after `timeout_ms`; a scene with unsaved edits is refused unless `discard`), `resolve_disk_change` (reload, refused with unsaved edits unless `discard`, or overwrite; P), `check_disk`, `undo`, `redo`, `undo_stack` (entries, index, clean index), `capabilities` (with the reasons; the storage selector of the Material panel), `storage` (where a glTF keeps its NeL data, as that selector: one undo step), `save_nel_data` (P: Save NeL Data in Sidecar or in Model File, the selector's step for the document only and a save), `save_as` (P: Save As glTF to a path, `overwrite` to replace a file; a `.max` scene with unsaved edits and a scene changed on disk are refused, never a question; answers when the new file is open, with the `notes` of the conversion, or after `timeout_ms`), `export_plan` (what Export Scene, `lightmaps` Export Scene and Lightmaps, would run: the kinds and why each applies or not, their folders, the tools with their arguments and whether they are installed, the shape options and their project, the notes), `export` (P: into an absolute `folder`; refused with unsaved edits, while the scene changed on disk, for names that cannot name their files and while a job runs; answers at once or when it ended within `timeout_ms`), `export_state` (the job that runs or ran last: per step its status, files, errors, warnings and what it left undone, the older lightmaps removed and not removed, and the result in words), `export_cancel` (P). `doc.list`, `doc.activate` and `doc.save_all` went with the several open models: `app.state` gives the scene, and the job of an export or Save As in `export`. |
 | `material` | `tree` (ids, names, kinds, Multi/Sub-Object slots, problems), `select`, `get` (every parameter by the catalogue's names: value, enabled now or why not, a part of the mesh of a model file among the reasons, range, items; the texture slots; the problems, the line that the view shows a LightMap material without its lightmaps among them), `set` (several values, one undo step, the refusals of the panel), `preset`, `shader`, `texture` (a file, none, the kind, the files of a multi bitmap), `rename`, `tracks` (whether each track can be edited, the reason when not), `set_track`, `convert`, `sub_material_enabled`, `built` (the NeL material the view shows), `list` (every material of the file with its uses and whether it takes edits), `assign` (nodes, else the selection; a material by id or name, or `none`; a primitive by its index in the node, from 0, as `scene.nodes` gives it, which the window counts from 1; `check` answers per node whether it would be allowed and why not; an edit in memory, saved by `doc.save`) |
@@ -822,47 +822,64 @@ pressed, moved and released in one call, so nothing is left held, and input whos
 before it was delivered is dropped. Pictures come as PNG (or JPEG) data of the answer, which nel_mcp
 turns into MCP images.
 
-### Trust
+### Trusted content
 
-Whoever opens the endpoint acts as the user. What the editor shows (material and texture names, paths,
-messages) comes from the files of the graphics folder, which others wrote, so it is untrusted unless the
-command line says otherwise: `--ctrl-trusted`, given alone (a value stops the editor), only with
-`--ctrl-listen` and with the project on the command line (`--root` or `--graphics`), so that the folder a
-trusted endpoint saves into is never chosen by a file to open. Nothing else sets it: not the settings, a
-variable, a method, nor nel_mcp's `launch`.
+`--ctrl-trusted` says one thing: the files of the project the command line names (`--root` or `--graphics`) come from
+authors you trust, so what the editor shows of them (material and texture names, paths, messages) cannot steer a tool
+that reads it. It is given alone (a value stops the editor), only with `--ctrl-listen`, and only with the project stated,
+so that a file to open never brings in the files of another project. Nothing else says it: not the settings, a variable,
+a method, nor nel_mcp's `launch`. Without it the content is untrusted: anyone with access to the project may have written
+its files, and a session that reads them, a model above all, can be steered by what they hold. It is a statement about
+the content, not about whoever opens the endpoint; the endpoint's record and hello carry it as `trusted`.
 
-The privileged methods, which an untrusted endpoint refuses with the reason, are those that write the
-model files or drop unsaved work, and those that reach every control of the window (Save and the
-question on closing among them): `doc.save`, `doc.save_nel_data`, `doc.save_as`, `doc.export`, `doc.export_cancel`, `doc.revert`, `doc.resolve_disk_change`, the `discard` of `doc.open` and `doc.close`,
-`app.quit_discarding`, the ui input (`ui.click`, `ui.type`, `ui.spinner_drag`, `ui.choose`, `ui.key`,
-`ui.action`, `ui.menu`, `ui.texture_dialog_do`, `ui.color_dialog_do`) and `ctrl.run_command`. An
-untrusted endpoint still looks at the scene (state, parameters, pictures, the widget tree), opens and
-closes a scene without unsaved edits, and edits in memory through the API (`material.*`, undo and redo), which no file sees
-until a trusted session or the user saves. It writes no file: it asks what an export would run (`doc.export_plan`) and
-follows a job of the user (`doc.export_state`, the events), but exports, saves as and cancels nothing. A trusted caller
-acts as the user: Save As writes only a file the editor opens (in the project the command line states, as every
-trusted endpoint has one), an export writes only into the absolute folder it names, and below it into the staging
-folder and the folders of the kinds. Of an export, an untrusted endpoint gets the folder relative to the graphics folder
-(null outside it, in `doc.export_state`, `app.state` and the event `export_started`), the tools by name with `installed`
-(no path), their arguments and commands without the places outside the graphics folder, the leftover staging folders by
-name. Every text of the window an untrusted endpoint gives goes through one rule (`windowText` in `ctrl/ctrl_method.h`): the status line
-and its error, the title, the results, notes, messages and refusals of the commands, the texts of the view's calculations (the
-lighting of the landscape and of the lightmaps, the panoply), the file a material stores, the words of a dialog and the texts and
-tooltips of the widgets (`ui.*`), and the events that carry them. A path in the graphics folder of the project in use stays as it
-is; one in a place the endpoint names becomes that name with the rest of the path below it (`<the export folder>`, `<the folder of
-the editor>`, `<the per-user folder of the editor>`, `<the temporary folder>`, `<the home folder>`, `<the project>` for the rest of
-the project root, the longest first); any other becomes `<a path outside the graphics folder>`. The root and the graphics folder
-of the project in use are given as they are (`project.info`, `app.state`).
-`app.info` leaves out the executable and the log, and
-`app.settings` the store and every recent file and folder outside the graphics folder of the project in use
-(the others relative to it). Without a project stated on the command line (`--root`, `--graphics`), the
-project follows the file opened: an untrusted `doc.open` opens a model of any project on disk, and the
-answers say what lies in that project, by design; with one stated, a file outside it is refused. What it does is not the user's: a file it
-opens does not go into File > Open Recent, and `ui.rollout` opens or closes a rollout for this run only,
-without input to the window and without the state kept for the next start. Otherwise the settings store is
-written as the window writes it (its layout when it closes, the view options and the lighting a method changes). What the window would start outside itself, the file manager of
-Show in Folder, is not started for input of the endpoint nor in a run with `--offscreen`; the status bar,
-the log and the event `program_not_started` say so.
+While the content is untrusted, the endpoint keeps out of reach what a steered session could misuse; each of these is a
+consequence of that:
+
+- The privileged methods are refused with the reason, as a steered session must not write files, drop work or run
+  things: those that write the model files or drop unsaved work, and those that reach every control of the window (Save
+  and the question on closing among them): `doc.save`, `doc.save_nel_data`, `doc.save_as`, `doc.export`,
+  `doc.export_cancel`, `doc.revert`, `doc.resolve_disk_change`, the `discard` of `doc.open` and `doc.close`,
+  `app.quit_discarding`, the ui input (`ui.click`, `ui.type`, `ui.spinner_drag`, `ui.choose`, `ui.key`, `ui.action`,
+  `ui.menu`, `ui.texture_dialog_do`, `ui.color_dialog_do`) and `ctrl.run_command`. What remains: the endpoint looks at
+  the scene (state, parameters, pictures, the widget tree), opens and closes a scene without unsaved edits, and edits in
+  memory through the API (`material.*`, undo and redo), which no file sees until the user saves; it gives what an export
+  would run (`doc.export_plan`) and follows a job of the user (`doc.export_state`, the events), but exports, saves as and
+  cancels nothing.
+- Nothing of the machine beyond the project is given, as a steered session could carry it elsewhere. Every text of the
+  window goes through one rule (`windowText` in `ctrl/ctrl_method.h`): the status line and its error, the title, the
+  results, notes, messages and refusals of the commands, the texts of the view's calculations (the lighting of the
+  landscape and of the lightmaps, the panoply), the file a material stores, the words of a dialog and the texts and
+  tooltips of the widgets (`ui.*`), and the events that carry them. A path in the graphics folder of the project in use
+  stays as it is; one in a place the endpoint names becomes that name with the rest of the path below it (`<the export
+  folder>`, `<the folder of the editor>`, `<the per-user folder of the editor>`, `<the temporary folder>`, `<the home
+  folder>`, `<the project>` for the rest of the project root, the longest first); any other becomes `<a path outside the
+  graphics folder>`. Of an export, the folder relative to the graphics folder (null outside it, in `doc.export_state`,
+  `app.state` and the event `export_started`), the tools by name with `installed` (no path), their arguments and commands
+  without the places outside the graphics folder, and the leftover staging folders by name. `app.info` leaves out the
+  executable and the log, and `app.settings` the store and every recent file and folder outside the graphics folder of the
+  project in use (the others relative to it). The root and the graphics folder of the project in use are given as they
+  are (`project.info`, `app.state`).
+- `doc.open` opens no network or device path, so that a steered session cannot make the editor reach another machine,
+  and outside the graphics folder of the project in use it gives one answer for a file that is not there, one that is no
+  model and one in no project, so that nothing of the disk beyond the project is told. Without a project stated on the
+  command line the project follows the file opened: a model of any project on disk opens, and the answers say what lies in
+  that project, by design; with one stated, a file outside it is refused.
+- A file the endpoint opens does not go into File > Open Recent, so that a steered session leaves no entry there that
+  would lead the user to a file of its choosing. The settings store is otherwise written as the window writes it (its
+  layout when it closes, the view options and the lighting a method changes).
+
+With trusted content the endpoint acts as the user and nothing is withheld: Save As writes only a file the editor opens
+(in the project the command line states), an export writes only into the absolute folder it names, and below it into the
+staging folder and the folders of the kinds.
+
+### For every session
+
+Whatever the content, and whoever opens the endpoint: a method that changes something takes the lease, so one session
+drives the editor at a time; `ui.rollout` opens or closes a rollout for this run only, without input to the window and
+without the state kept for the next start (what the panel keeps is the user's own choice); what the window would start
+outside itself, the file manager of Show in Folder, is not started for input of the endpoint nor in a run with
+`--offscreen`, and the status bar, the log and the event `program_not_started` say so. No option changes these: they are
+not questions of trust.
 
 ### Under nel_mcp
 
@@ -887,10 +904,10 @@ environment of the entry puts the log and the caches in a folder of their own as
 }
 ```
 
-A program entry is trusted when its `args` hold `--ctrl-trusted` exactly. nel_mcp refuses an entry with
-another form of it, `--ctrl-trusted` in the `args` of a `launch`, an option among those `args` for a
-trusted entry, and an `env` that sets `NEL_CTRL_REGISTRY` (the program would record itself where nel_mcp
-does not look). The results of an untrusted editor come in nel_mcp's frame of content.
+A program entry says that the content of its editor is trusted when its `args` hold `--ctrl-trusted` exactly. nel_mcp refuses an entry with
+another form of it, `--ctrl-trusted` in the `args` of a `launch`, an option among those `args` for an
+entry with trusted content, and an `env` that sets `NEL_CTRL_REGISTRY` (the program would record itself where nel_mcp
+does not look). The results of an editor whose content is not trusted come in nel_mcp's frame of content.
 
 ## Tests
 
@@ -979,11 +996,11 @@ does not look). The results of an untrusted editor come in nel_mcp's frame of co
   test process (its real session and window on the offscreen platform, the steps on a thread of their
   own reaching the editor through the pipe only, as a tool does), on generated models, the repository's
   `street.max` and, with `NEL_GRAPHICS_DIR`, files of the graphics checkout; Save As glTF, the NeL data with a save and
-  the export with its events and result; the trust gate, the lease,
+  the export with its events and result; what an endpoint with untrusted content refuses, the lease,
   the argument checks, a call during a load (held in the `.max` backend by `CMaxBackend::setLoadHookForTests`,
   so that it never races the load), the project that follows the file opened; and the editor as a program: driven through `nel_mcp` over
   its standard input and output (initialize, tools/list, launch, call_method, pictures, save, quit),
-  nel_mcp's trust rules, two editors at once, a caller that goes away during a call, malformed and
+  nel_mcp's rules on trusted content, two editors at once, a caller that goes away during a call, malformed and
   oversized requests, and what the command line refuses. The endpoints are recorded in `registry/` of
   the test's build folder (`NEL_CTRL_REGISTRY`), never in the user's registry, and every program a test
   starts is killed when the test ends. It depends on `nl_material_editor`, `nel_mcp` and the drivers.

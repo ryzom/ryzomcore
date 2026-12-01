@@ -93,11 +93,11 @@ CJsonValue viewJson(CEditorCtrl &ctrl)
 	return view;
 }
 
-/// A path of the settings as the caller may see it: as it is for a trusted one; for another one of the graphics folder
-/// of the project in use only, relative to it (null otherwise)
+/// A path of the settings as the endpoint gives it: as it is while its content is trusted; otherwise one of the graphics
+/// folder of the project in use only, relative to it (null otherwise)
 CJsonValue settingsPath(CEditorCtrl &ctrl, const QString &path)
 {
-	if (ctrl.isTrusted())
+	if (ctrl.isContentTrusted())
 		return toJson(path);
 	const CProject &project = ctrl.window()->project();
 	if (path.isEmpty() || !project.isValid() || !project.containsPath(path))
@@ -120,13 +120,14 @@ void methodInfo(CEditorCtrl &ctrl, CCtrlCall &call)
 #endif
 	r.set("qt", qVersion());
 	r.set("platform", toJson(QGuiApplication::platformName()));
-	// the files of the machine outside the project: for a trusted caller
-	if (ctrl.isTrusted())
+	// the files of the machine outside the project: while the content is trusted (a session that untrusted content steers
+	// would carry them elsewhere)
+	if (ctrl.isContentTrusted())
 		r.set("executable", toJson(QDir::toNativeSeparators(QCoreApplication::applicationFilePath())));
 	r.set("endpoint", toJson(ctrl.options().Name));
-	r.set("trusted", ctrl.isTrusted());
+	r.set("trusted", ctrl.isContentTrusted());
 	r.set("offscreen", ctrl.options().Offscreen);
-	if (ctrl.isTrusted() && !ctrl.options().LogPath.isEmpty())
+	if (ctrl.isContentTrusted() && !ctrl.options().LogPath.isEmpty())
 		r.set("log", toJson(QDir::toNativeSeparators(ctrl.options().LogPath)));
 	r.set("view", viewJson(ctrl));
 	call.reply(r);
@@ -191,7 +192,7 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("loading", toJson(loading));
 	r.set("busy", !loading.isEmpty());
 	r.set("dirty", toJson(dirty));
-	// the texts of the window, as every text of it goes to the caller (windowText)
+	// the texts of the window, as every text of it an answer gives (windowText)
 	r.set("error", windowJson(ctrl, window->errorText()));
 	// the errors it was shown over, not dismissed yet: each comes back as the one above it is dismissed
 	r.set("earlier_errors", windowJson(ctrl, window->pendingErrors().mid(1)));
@@ -210,7 +211,7 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 {
 	CEditorSettings *settings = ctrl.settings();
 	CJsonValue r = CJsonValue::object();
-	if (ctrl.isTrusted())
+	if (ctrl.isContentTrusted())
 		r.set("store", toJson(QDir::toNativeSeparators(settings->store()->fileName())));
 	r.set("driver", viewportDriverName(settings->driver()));
 	r.set("driver_of_this_run", viewportDriverName(ctrl.window()->viewport()->driverChoice()));
@@ -255,7 +256,7 @@ void methodSettings(CEditorCtrl &ctrl, CCtrlCall &call)
 	kept.set("lights", lights);
 	view.set("lighting", kept);
 	r.set("view", view);
-	// the files and folders: for an untrusted caller those of the project in use alone
+	// the files and folders: while the content is untrusted, those of the project in use alone
 	CJsonValue recent = CJsonValue::array();
 	for (const QString &file : settings->recentFiles())
 	{
@@ -323,8 +324,8 @@ void registerAppMethods(CEditorCtrl &ctrl)
 {
 	CEditorCtrl *c = &ctrl;
 	addMethod(ctrl, "app.info",
-	    "What runs: the program, its version and build, Qt and its platform, the name of the endpoint, whether it is trusted (--ctrl-trusted), whether it runs without a "
-	    "screen (--offscreen), the executable and the log file (for a trusted caller), and the 3D view (driver, ready or why not, size in pixels).",
+	    "What runs: the program, its version and build, Qt and its platform, the name of the endpoint, whether its content is trusted (--ctrl-trusted), whether it runs without a "
+	    "screen (--offscreen), the executable and the log file (while the content is trusted), and the 3D view (driver, ready or why not, size in pixels).",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodInfo(*c, call); });
 	addMethod(ctrl, "app.state",
 	    "The state of the editor: the project in use (root, graphics folder; null before a file is opened; whether it follows the file opened or the command "
@@ -334,11 +335,11 @@ void registerAppMethods(CEditorCtrl &ctrl)
 	    "are relative to the graphics folder.",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodState(*c, call); });
 	addMethod(ctrl, "app.settings",
-	    "The settings of the editor as it keeps them: the store (the user's, or --settings; for a trusted caller), the driver saved for the next start and the one of "
+	    "The settings of the editor as it keeps them: the store (the user's, or --settings; while the content is trusted), the driver saved for the next start and the one of "
 	    "this run, the theme, the highlight of the selection, what moves while the animation plays (while_playing: each check of View > While Playing by its "
 	    "name, water), the view (background, the lighting it keeps; colors as [r, g, b] 0 to 255), the recent files of File > "
 	    "Open Recent, the last folder of File > Open and the one it starts in now, the last folder of the Select Texture dialog and its Split RGB and Alpha "
-	    "(texture_dialog_split_channels). For an untrusted caller the files and "
+	    "(texture_dialog_split_channels). While the content is untrusted the files and "
 	    "folders are those of the graphics folder of the project in use alone, relative to it (null for a folder outside it).",
 	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodSettings(*c, call); });
 	addMethod(ctrl, "app.window_size", "Resizes the window as a user drags its border, for pictures of the window at a size (ui.grab) and of the view (view.screenshot); answers with the sizes once it "

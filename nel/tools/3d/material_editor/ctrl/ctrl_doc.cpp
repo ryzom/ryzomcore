@@ -150,9 +150,10 @@ bool unsavedEdits(CEditorCtrl &ctrl, CCtrlCall &call, CSessionController::TUnsav
 	unsaved = CSessionController::UnsavedRefuse;
 	if (!argBool(call, "discard", false))
 		return true;
-	if (!ctrl.isTrusted())
+	if (!ctrl.isContentTrusted())
 	{
-		call.fail("discard drops unsaved work: only a trusted endpoint (--ctrl-trusted) may; save the edits (by the user), or undo them (doc.undo) first");
+		call.fail("discard drops unsaved work: only while the content of the endpoint is trusted (--ctrl-trusted); save the edits (by the user), or undo them "
+		          "(doc.undo) first");
 		return false;
 	}
 	unsaved = CSessionController::UnsavedDiscard;
@@ -165,11 +166,11 @@ void methodOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 	state.Timer.start();
 	QString error;
 	const QString given = argText(call, "path");
-	const bool trusted = ctrl.isTrusted();
-	// a network share or a device namespace: never for an untrusted caller
-	if (!trusted && (QDir::fromNativeSeparators(given).startsWith("//") || given.startsWith("\\\\")))
+	const bool trustedContent = ctrl.isContentTrusted();
+	// a network share or a device namespace: never while the content is untrusted
+	if (!trustedContent && (QDir::fromNativeSeparators(given).startsWith("//") || given.startsWith("\\\\")))
 	{
-		call.fail("an untrusted endpoint opens no network or device path: give a file of a project");
+		call.fail("an endpoint with untrusted content opens no network or device path: give a file of a project");
 		return;
 	}
 	if (!filePath(ctrl, given, state.Path, error))
@@ -177,10 +178,10 @@ void methodOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 		failCall(ctrl, call, error);
 		return;
 	}
-	// outside the graphics folder of the project in use, an untrusted caller gets one answer for a file that is not
-	// there, one that is no model and one in no project: it learns nothing of the disk beyond the project
+	// outside the graphics folder of the project in use, while the content is untrusted, one answer for a file that is not
+	// there, one that is no model and one in no project: nothing of the disk beyond the project
 	const CProject &project = ctrl.window()->project();
-	const bool told = trusted || (project.isValid() && project.containsPath(state.Path));
+	const bool told = trustedContent || (project.isValid() && project.containsPath(state.Path));
 	const QString unopenable = QString("'%1' is no model file of a project that the editor opens (%2 files in a project's graphics folder)")
 	                               .arg(given, modelFileExtensions().join(", "));
 	const QFileInfo info(state.Path);
@@ -201,8 +202,8 @@ void methodOpen(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	state.TimeoutMs = argInt(call, "timeout_ms", 50000);
 	// as File > Open: in place of the scene, its project found from the file (or the one the command line states); the
-	// recent files of the user are the user's, a trusted caller acts as the user
-	if (!ctrl.controller()->openScene(state.Path, unsaved, &error, trusted ? CSessionController::RecentFilesAdd : CSessionController::RecentFilesKeep))
+	// recent files are the user's, and an opening that untrusted content may have steered leaves nothing there
+	if (!ctrl.controller()->openScene(state.Path, unsaved, &error, trustedContent ? CSessionController::RecentFilesAdd : CSessionController::RecentFilesKeep))
 	{
 		CJsonValue details = CJsonValue::object().set("path", toJson(QDir::toNativeSeparators(state.Path)));
 		const QStringList dirty = ctrl.controller()->dirtyFiles();

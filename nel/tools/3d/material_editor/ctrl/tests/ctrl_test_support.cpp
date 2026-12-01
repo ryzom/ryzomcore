@@ -122,13 +122,13 @@ QImage decodeImage(const std::string &bytes)
 // ---------------------------------------------------------------------------------------------
 // CCtrlFixture
 
-CCtrlFixture::CCtrlFixture(bool trusted)
-    : m_Trusted(trusted)
+CCtrlFixture::CCtrlFixture(bool trustedContent)
+    : m_TrustedContent(trustedContent)
     , m_Store(Editor.Project.scratch().filePath("settings.ini"), QSettings::IniFormat)
     , m_Settings(&m_Store)
 {
 	testRegistry();
-	m_Name = uniqueName(trusted ? "trusted" : "untrusted");
+	m_Name = uniqueName(trustedContent ? "trusted_content" : "untrusted_content");
 }
 
 CCtrlFixture::~CCtrlFixture()
@@ -144,7 +144,7 @@ bool CCtrlFixture::start(QString &error, bool stateProject)
 		return false;
 	NLMTLCTRL::SCtrlOptions options;
 	options.Name = QString::fromStdString(m_Name);
-	options.Trusted = m_Trusted;
+	options.TrustedContent = m_TrustedContent;
 	options.Offscreen = true;
 	m_Ctrl.reset(new NLMTLCTRL::CEditorCtrl(Editor.app(), &m_Settings));
 	return m_Ctrl->start(options, error);
@@ -242,12 +242,12 @@ bool CChildProcess::waitEnded(int timeoutMs)
 	return false;
 }
 
-bool startEditor(CChildProcess &child, const QString &project, const QString &settings, const std::string &name, bool trusted, QString &error, const QStringList &more)
+bool startEditor(CChildProcess &child, const QString &project, const QString &settings, const std::string &name, bool trustedContent, QString &error, const QStringList &more)
 {
 	QStringList arguments;
 	arguments << "--offscreen"
 	          << "--root=" + project << "--settings=" + settings << "--ctrl-listen=" + QString::fromStdString(name);
-	if (trusted)
+	if (trustedContent)
 		arguments << "--ctrl-trusted";
 	arguments << more;
 	return child.start(MTLED_EDITOR_EXE, arguments, project, error);

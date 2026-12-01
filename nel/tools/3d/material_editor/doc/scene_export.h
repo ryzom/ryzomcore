@@ -165,7 +165,7 @@ QString exportFolderOf(const QString &kind);
 /// wrote nothing or failed, what it left undone, and the error lines of its tool (per node where it names them), the
 /// kinds that do not apply and why, the tools' warnings, the files not put in place and the older lightmaps removed or
 /// not, the notes of the plan, and the staging folders an export that did not end left in the folder. folder is the
-/// folder as the text names it (the endpoint's untrusted callers get it relative to the graphics folder); the leftovers
+/// folder as the text names it (an endpoint with untrusted content gives it relative to the graphics folder); the leftovers
 /// are named by their folder names.
 QString exportResultText(const QString &source, const SExportPlan &plan, const SToolJobResult &result, const QString &folder, const QStringList &leftovers);
 

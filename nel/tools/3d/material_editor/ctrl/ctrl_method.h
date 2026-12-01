@@ -94,8 +94,8 @@ enum TMethodFlag
 {
 	/// Changes nothing: any connection may call it, without the lease.
 	MethodReadOnly = 0x1,
-	/// Writes model files, drops unsaved edits, or reaches every control of the window: only in an
-	/// endpoint started with --ctrl-trusted.
+	/// Writes model files, drops unsaved edits, or reaches every control of the window: only while the
+	/// content of the endpoint is trusted (--ctrl-trusted), as untrusted content could steer a session to it.
 	MethodPrivileged = 0x2,
 	/// Runs while a modal dialog is open (it answers the dialog, or only reads). The others, as the
 	/// controls of the window behind such a dialog, refuse then with its title.
@@ -186,7 +186,7 @@ bool graphicsPath(CEditorCtrl &ctrl, const QString &given, QString &absolute, QS
 /// The path of a file relative to the graphics folder, or the path itself outside it.
 QString relativeToGraphics(CEditorCtrl &ctrl, const QString &path);
 
-/// A place on disk that the texts for an untrusted caller name instead of giving: its path and its name ("<the export
+/// A place on disk that the texts of an endpoint with untrusted content name instead of giving: its path and its name ("<the export
 /// folder>").
 struct SNamedPlace
 {
@@ -201,8 +201,9 @@ QString withoutOutsidePaths(const QString &text, const QString &graphics, const 
 /// The places the endpoint names: the folder of the window's last export, the folder of the editor (its tools), the
 /// per-user folder (settings, log, caches), the temporary folder, the home folder, the project in use.
 std::vector<SNamedPlace> namedPlaces(CEditorCtrl &ctrl);
-/// A text of the window for the caller: as it is for a trusted endpoint, withoutOutsidePaths for another one (README.md,
-/// Trust). Every text of the window an answer or an event gives goes through it: the status line and its error, the
+/// A text of the window as the endpoint gives it: as it is while its content is trusted, withoutOutsidePaths otherwise (a
+/// session that untrusted content steers would carry the machine's places elsewhere; README.md, Trusted content). Every
+/// text of the window an answer or an event gives goes through it: the status line and its error, the
 /// results, notes, messages and refusals of the commands, the texts of the view's calculations, the words of a dialog and
 /// the texts and tooltips of the widgets.
 QString windowText(CEditorCtrl &ctrl, const QString &text);
