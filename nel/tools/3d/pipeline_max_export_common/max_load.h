@@ -94,6 +94,14 @@ bool loadMaxFile(const std::string &path, SLoadedMax &lm, bool loadConfig = fals
 // file cannot be read or parsed at all. Free with freeLoadedMax.
 bool loadMaxDocument(const std::string &path, SLoadedMax &lm, std::string &err);
 
+// What to say of a loaded file whose Scene version the library does not know
+// (PIPELINE::MAX::CSceneClass::layoutVersionKnown): such a file is read all the same, as the versions
+// it knows are, and a load of it fails only where it fails. Empty for a version the library knows.
+// loadMaxFile and loadMaxDocument print it as a warning, before the scene is parsed (so that a file whose parse
+// stops the tool has said why it may); a tool with a window shows it.
+std::string unsupportedVersionWarning(const SLoadedMax &lm);
+std::string unsupportedVersionWarning(uint16 version);
+
 // Free what loadMaxFile or loadMaxDocument put in lm (not the struct itself) and clear it. Never
 // for the results of loadMaxFileCached (the cache owns those).
 void freeLoadedMax(SLoadedMax &lm);

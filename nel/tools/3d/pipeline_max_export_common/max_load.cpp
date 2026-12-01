@@ -55,6 +55,42 @@ CSceneClassRegistry *sceneRegistry()
 	return fullSceneClassRegistry();
 }
 
+std::string unsupportedVersionWarning(const SLoadedMax &lm)
+{
+	return lm.Scene ? unsupportedVersionWarning(lm.Scene->version()) : std::string();
+}
+
+std::string unsupportedVersionWarning(uint16 version)
+{
+	std::string why;
+	if (CSceneClass::layoutVersionKnown(version, why)) return std::string();
+	return NLMISC::toString("the Scene version 0x%04x is not supported: the library knows how the versions 0x200e and 0x2012 store a scene. The file is read "
+	                        "as those are; what this version stores another way is read wrongly or not at all, and none of it was verified on a file of "
+	                        "this version",
+	    (uint32)version);
+}
+
+namespace {
+
+void warnUnsupportedVersion(const std::string &path, uint16 version)
+{
+	const std::string warning = unsupportedVersionWarning(version);
+	if (!warning.empty()) fprintf(stderr, "WARNING: %s: %s\n", path.c_str(), warning.c_str());
+}
+
+// The Scene version of a file from the head of its Scene stream (the id of the stream's container), before anything
+// of it is parsed; false when the file has no such stream
+bool sceneVersionOfFile(const std::string &path, uint16 &version)
+{
+	CStorageOleIn in;
+	std::vector<uint8> b;
+	if (!in.open(path) || !in.readStream("Scene", b) || b.size() < 2) return false;
+	version = (uint16)(b[0] | ((uint16)b[1] << 8));
+	return true;
+}
+
+} /* anonymous namespace */
+
 bool loadMaxFile(const std::string &path, SLoadedMax &lm, bool loadConfig)
 {
 	CStorageOleIn in;
@@ -69,7 +105,20 @@ bool loadMaxFile(const std::string &path, SLoadedMax &lm, bool loadConfig)
 	bool ok = true;
 	{ std::vector<uint8> b; if (in.readStream("DllDirectory", b)) { CStorageStream st(b); dll->serial(st); dll->parse(VersionUnknown); } else ok = false; }
 	if (ok) { std::vector<uint8> b; if (in.readStream("ClassDirectory3", b)) { CStorageStream st(b); cd->serial(st); cd->parse(VersionUnknown); } else ok = false; }
-	if (ok) { std::vector<uint8> b; if (in.readStream("Scene", b)) { CStorageStream st(b); scene->serial(st); scene->parse(VersionUnknown); } else ok = false; }
+	// the version is known once the stream is read, and said before the parse, which may stop on a file of another version
+	if (ok)
+	{
+		std::vector<uint8> b;
+		if (in.readStream("Scene", b))
+		{
+			CStorageStream st(b);
+			scene->serial(st);
+			warnUnsupportedVersion(path, scene->version());
+			scene->parse(VersionUnknown);
+		}
+		else
+			ok = false;
+	}
 	if (!ok)
 	{
 		fprintf(stderr, "WARNING: missing streams in %s\n", path.c_str());
@@ -99,6 +148,9 @@ bool loadMaxFile(const std::string &path, SLoadedMax &lm, bool loadConfig)
 
 bool loadMaxDocument(const std::string &path, SLoadedMax &lm, std::string &err)
 {
+	// said before the document parses the scene (its load does both)
+	uint16 version = 0;
+	if (sceneVersionOfFile(path, version)) warnUnsupportedVersion(path, version);
 	CMaxDocument *doc = new CMaxDocument(sceneRegistry());
 	// A file another program was writing while it was read is read again, then refused: it is not
 	// opened without its document for a reason that passes

@@ -181,6 +181,13 @@ TEST(CUTMtledDocMax, StreetSample)
 	EXPECT_FALSE(doc->shapes().empty());
 	uint nel = 0, places = 0;
 	checkMaxDocument(doc, nel, places);
+	// The sample was saved by a version the library does not know (Scene version 0x2004): it loads, with a warning
+	// that says so
+	uint versionWarnings = 0;
+	for (const SProblem &message : doc->messages())
+		if (message.Severity == SeverityWarning && message.Text.contains("does not support (Scene version 0x2004)"))
+			++versionWarnings;
+	EXPECT_EQ(1u, versionWarnings);
 	// The sample's nodes have no material: each shape has the default material, which no node is
 	for (size_t s = 0; s < doc->shapes().size(); ++s)
 	{

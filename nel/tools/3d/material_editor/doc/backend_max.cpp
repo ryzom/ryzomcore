@@ -1389,6 +1389,16 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		}
 	}
 	m_DiskImage = m_LoadedImage;
+	// a file of a version the library does not know is read all the same, and the scene says so
+	if (!PMAXLOAD::unsupportedVersionWarning(m_Scene).empty())
+	{
+		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+		    QString("This file was last saved by a version of 3ds Max the editor does not support (Scene version 0x%1). It is read the way a file of "
+		            "3ds Max 9 or 3ds Max 2010 is read: what its version stores in another way is shown wrongly or not at all, and nothing here was "
+		            "checked on a file of that version. Compare the scene with what 3ds Max shows before relying on it.")
+		        .arg(m_Scene.Scene->version(), 4, 16, QChar('0'))));
+		nlwarning("Material editor: '%s': %s", path.c_str(), PMAXLOAD::unsupportedVersionWarning(m_Scene).c_str());
+	}
 	if (s_LoadHook)
 		s_LoadHook();
 	// The file as loaded, parsed again for the writer's capability queries
