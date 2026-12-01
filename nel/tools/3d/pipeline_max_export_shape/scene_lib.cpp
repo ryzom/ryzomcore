@@ -138,6 +138,43 @@ bool startsWithBip(const std::string &s)
 	return s.size() >= 3 && s.compare(0, 3, "Bip") == 0;
 }
 
+const char *nodeObjectKind(CSceneClass *base)
+{
+	if (!base)
+		return "other";
+	const NLMISC::CClassId cid = base->classDesc()->classId();
+	switch (base->classDesc()->superClassId())
+	{
+	case SCLASS_GEOMOBJECT:
+		// (the object of a part of a biped)
+		if (cid == NLMISC::CClassId(0x00009125, 0x00000000))
+			return "bone";
+		if (cid == CLASSID_RPO)
+			return "patch";
+		if (cid.a() == CLASSID_PARTA_NEL_PS)
+			return "particles";
+		if (cid.a() == CLASSID_PARTA_NEL_FLARE)
+			return "flare";
+		if (cid == PMAX_EXPORT_IDS::CLASSID_PACS_BOX)
+			return "pacs_box";
+		if (cid == PMAX_EXPORT_IDS::CLASSID_PACS_CYL)
+			return "pacs_cylinder";
+		if (cid == CLASSID_TARGET)
+			return "target";
+		return "mesh";
+	case SCLASS_SHAPE:
+		return "shape";
+	case SCLASS_LIGHT:
+		return "light";
+	case SCLASS_CAMERA:
+		return "camera";
+	case SCLASS_HELPER:
+		return "helper";
+	default:
+		return "other";
+	}
+}
+
 bool shapeProcessSelectsNode(INode &node, const NLMISC::CClassId &cid)
 {
 	return shapeProcessConsidersNode(node, cid) && !shapeProcessSwitchedOff(node);

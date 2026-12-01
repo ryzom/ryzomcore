@@ -313,10 +313,16 @@ struct CMeshUtilsNode
 	/// A node with meshes that writes no shape because of a switch of its own: which (CNodeProperties::TNotExported;
 	/// 0: none of them)
 	uint8 NotExported;
+	/// What the object of the node was in the file a converter made this one from, where the file says it
+	/// (CNodeProperties::ObjectKind, ObjectClassName, XRef)
+	std::string ObjectKind;
+	std::string ObjectClassName;
+	bool XRef;
 
 	CMeshUtilsNode()
 	    : Parent(-1)
 	    , NotExported(0)
+	    , XRef(false)
 	    , Light(false)
 	    , Camera(false)
 	    , Bone(false)

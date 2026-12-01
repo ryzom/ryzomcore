@@ -618,10 +618,13 @@ static bool collectNodes(const CMeshUtilsContext &context, const aiNode *node, s
 			n.Camera = n.Camera || scene->mCameras[c]->mName == node->mName;
 		TNodeContextMap::const_iterator nc = context.Nodes.find(node->mName.C_Str());
 		n.Bone = root ? context.RootNode.IsBone : nc != context.Nodes.end() && nc->second.InternalNode == node && nc->second.IsBone;
-		if (node->mNumMeshes)
 		{
 			const CNodeProperties properties = nodePropertiesOf(context, node, n.Name);
-			n.NotExported = properties.Shape ? 0 : (properties.NotExported ? properties.NotExported : (uint8)CNodeProperties::FlaggedOff);
+			if (node->mNumMeshes)
+				n.NotExported = properties.Shape ? 0 : (properties.NotExported ? properties.NotExported : (uint8)CNodeProperties::FlaggedOff);
+			n.ObjectKind = properties.ObjectKind;
+			n.ObjectClassName = properties.ObjectClassName;
+			n.XRef = properties.XRef;
 		}
 		std::map<const void *, uint>::const_iterator fileNode = context.ModelFileNodeIndex.find(node);
 		if (fileNode != context.ModelFileNodeIndex.end())

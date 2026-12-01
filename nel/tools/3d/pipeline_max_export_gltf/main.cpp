@@ -486,6 +486,25 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		std::vector<CSceneClass *> mods;
 		std::vector<CStorageContainer *> modApps;
 		CSceneClass *base = baseObjectOf(node, &mods, &modApps);
+		// what the node's object is: a node without a mesh says nothing of it else (a light, a camera, a helper, a
+		// bone, a PACS primitive, a particle system), and the class as the modelling program names it
+		extras->setString("nel_class", nodeObjectKind(base));
+		if (base)
+		{
+			// (the name the file's own class directory has for the class, where it has the class: the object of
+			// another file is of a class of that file)
+			uint16 classIndex;
+			if (lm.Cd && lm.Cd->findIndex(base->classDesc()->superClassId(), base->classDesc()->classId(), classIndex) && lm.Cd->get(classIndex))
+				extras->setString("nel_class_name", lm.Cd->get(classIndex)->displayName().toUtf8());
+			else
+				extras->setString("nel_class_name", ucstring(base->classDesc()->displayName()).toUtf8());
+		}
+		// (an object of another file is in the glTF as it was at the conversion: the node says that it was one)
+		{
+			const CNodeImpl *impl = dynamic_cast<const CNodeImpl *>(&node);
+			if (impl && impl->showsXRefObject())
+				extras->setBool("nel_xref", true);
+		}
 		if (!isGeometryOrShape(base))
 			continue;
 		NLMISC::CClassId cid = base->classDesc()->classId();

@@ -70,6 +70,27 @@ namespace NLMTLDOC {
 
 namespace {
 
+/// The kind of a node by the word a converter's file has for its object (SCENELIB::nodeObjectKind), as the kinds
+/// of a node of a .max file are told.
+TSceneNodeKind kindOfObjectWord(const std::string &word)
+{
+	static const struct
+	{
+		const char *Word;
+		TSceneNodeKind Kind;
+	} kinds[] = {
+		{ "mesh", SceneNodeMesh }, { "patch", SceneNodePatch }, { "shape", SceneNodeShape }, { "light", SceneNodeLight },
+		{ "camera", SceneNodeCamera }, { "helper", SceneNodeHelper }, { "bone", SceneNodeBone }, { "particles", SceneNodeParticles },
+		{ "target", SceneNodeTarget }, { "flare", SceneNodeNelObject }, { "pacs_box", SceneNodeNelObject }, { "pacs_cylinder", SceneNodeNelObject }
+	};
+	for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); ++i)
+	{
+		if (word == kinds[i].Word)
+			return kinds[i].Kind;
+	}
+	return SceneNodeOther;
+}
+
 /// Gives a file the modification time it had (milliseconds since the epoch).
 bool setModificationTime(const QString &path, qint64 msecs)
 {
@@ -1187,7 +1208,13 @@ void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &r
 		for (size_t c = 0; c < n.Children.size(); ++c)
 			s.Children.push_back((TSceneNodeId)n.Children[c] + 1);
 		s.Name = fromUtf8(n.Name);
-		if (!n.Meshes.empty())
+		if (!n.ObjectKind.empty())
+		{
+			// a file a converter made from a scene says what the object of each node was
+			s.Kind = n.XRef ? SceneNodeXRef : kindOfObjectWord(n.ObjectKind);
+			s.ClassName = fromUtf8(n.ObjectClassName.empty() ? n.ObjectKind : n.ObjectClassName);
+		}
+		else if (!n.Meshes.empty())
 		{
 			s.Kind = SceneNodeMesh;
 			s.ClassName = "mesh";

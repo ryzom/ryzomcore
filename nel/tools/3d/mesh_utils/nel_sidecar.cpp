@@ -130,6 +130,26 @@ bool readNodeKeys(const CJsonValue &extras, CNodeProperties &properties, std::se
 			if (!value.isObject())
 				expected = "an object";
 		}
+		else if (key == NLGLTF::NodePropsRawMember)
+		{
+			// kept as it is: nothing reads it
+			if (!value.isObject())
+				expected = "an object";
+		}
+		else if (key == "nel_class" || key == "nel_class_name")
+		{
+			if (value.isString())
+				(key == "nel_class" ? properties.ObjectKind : properties.ObjectClassName) = value.asString();
+			else
+				expected = "a string";
+		}
+		else if (key == "nel_xref")
+		{
+			if (value.isBool())
+				properties.XRef = value.asBool();
+			else
+				expected = "true or false";
+		}
 		else if (key.compare(0, 4, "nel_") == 0)
 		{
 			notRead.insert(key);
@@ -190,6 +210,12 @@ void mergeNodeProperties(const CNodeProperties &over, CNodeProperties &into)
 	{
 		into.HasLodDisableDistance = true;
 		into.LodDisableDistance = over.LodDisableDistance;
+	}
+	if (!over.ObjectKind.empty())
+	{
+		into.ObjectKind = over.ObjectKind;
+		into.ObjectClassName = over.ObjectClassName;
+		into.XRef = over.XRef;
 	}
 }
 

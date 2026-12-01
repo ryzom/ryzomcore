@@ -831,6 +831,9 @@ TEST_F(CUTMaxShapeCorpus, TheConverterWritesThePropertiesTheNodesStore)
 	const char *files[] = { CORPUS_MULTI_LOD, CORPUS_MULTI_SUB, "stuff/fyros/decors/constructions/fy_cn_smokehouse.max",
 		"landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max" };
 	uint storingInAll = 0, rawInAll = 0;
+	std::set<std::string> kinds;
+	// (the objects of other files resolve under the root the converter is given)
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
 	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
 	{
 		SCOPED_TRACE(files[f]);
@@ -860,6 +863,15 @@ TEST_F(CUTMaxShapeCorpus, TheConverterWritesThePropertiesTheNodesStore)
 			const std::string gltfName = gltfNode->getString("name", "");
 			// (the second node of a name is written with a suffix)
 			EXPECT_TRUE(gltfName == name || gltfName == name + "_Second") << gltfName << " for " << name;
+			// every node says what its object is, with or without a mesh
+			{
+				const NLGLTF::CJsonValue *nodeExtras = gltfNode->get("extras");
+				const std::string kind = nodeExtras ? nodeExtras->getString("nel_class", "") : std::string();
+				EXPECT_FALSE(kind.empty()) << "node '" << name << "' does not say what its object is";
+				EXPECT_EQ(std::string(SCENELIB::nodeObjectKind(SCENELIB::baseObjectOf(*node))), kind) << "node '" << name << "'";
+				EXPECT_EQ(node->showsXRefObject(), nodeExtras && nodeExtras->getBool("nel_xref", false)) << "node '" << name << "'";
+				kinds.insert(kind);
+			}
 			const NODEPROPS::CMaxNodeProps fromMax(node);
 			const NLGLTF::CGltfNodeProps fromGltf(gltfNode->get("extras"));
 			uint stored = 0;
@@ -899,6 +911,14 @@ TEST_F(CUTMaxShapeCorpus, TheConverterWritesThePropertiesTheNodesStore)
 	}
 	EXPECT_GT(storingInAll, 0u) << "no node of the files stores a property: the test compares nothing";
 	std::cout << rawInAll << " entries that are no value of a row, carried as stored" << std::endl;
+	MAXSHAPE::setDatabaseRoot("");
+	// the files have more kinds of node than meshes: each is told
+	EXPECT_TRUE(kinds.count("mesh"));
+	EXPECT_GT(kinds.size(), 2u);
+	std::string all;
+	for (std::set<std::string>::const_iterator it = kinds.begin(); it != kinds.end(); ++it)
+		all += *it + " ";
+	std::cout << "kinds of node: " << all << std::endl;
 }
 
 // The storage alone, on the nodes of .max files (the converter's own output is the test above): what a node

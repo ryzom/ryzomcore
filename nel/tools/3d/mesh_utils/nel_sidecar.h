@@ -83,6 +83,13 @@ struct CNodeProperties
 	bool UnheritScale;
 	bool HasLodDisableDistance;
 	float LodDisableDistance;
+	/// nel_class, nel_class_name, nel_xref: what the object of the node was in the file a converter made this
+	/// one from (SCENELIB::nodeObjectKind: "light", "helper", "bone", "pacs_box", ...; the name of its class; an
+	/// object of another file). Empty and false: the file does not say. For what a node is shown as: no build
+	/// reads them.
+	std::string ObjectKind;
+	std::string ObjectClassName;
+	bool XRef;
 
 	CNodeProperties()
 	    : HasShape(false)
@@ -95,6 +102,7 @@ struct CNodeProperties
 	    , UnheritScale(false)
 	    , HasLodDisableDistance(false)
 	    , LodDisableDistance(0.f)
+	    , XRef(false)
 	{
 	}
 	/// The place gave at least one key.

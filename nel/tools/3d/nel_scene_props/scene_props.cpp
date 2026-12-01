@@ -562,10 +562,11 @@ uint32 nodePropKeptOutputs(TNodeProp prop)
 	case ExportNoteTrack:
 	case ExportSssTrack:
 		return KeptAnimation;
-	// the node is a vegetable, a character LOD or a zone only when it is not flagged off; an instance, a receiver
-	// and an occluder of the lightmaps only as a shape; its default animation is written only then
+	// the node is a vegetable, a character LOD or a zone only when it is not flagged off; a receiver and an
+	// occluder of the lightmaps only as a shape; its default animation is written only then. (The instance group
+	// process does not read the switch: a node with a group name is an instance of it either way.)
 	case DontExport:
-		return KeptInstanceGroups | KeptLightmapScene | KeptVegetables | KeptCharacterLods | KeptZones | KeptShapeAnimations;
+		return KeptLightmapScene | KeptVegetables | KeptCharacterLods | KeptZones | KeptShapeAnimations;
 	// a collision mesh is no instance and no shape, its file is named after the instance group, and it has no
 	// default animation
 	case Collision:

@@ -1185,6 +1185,17 @@ TEST_F(CUTMtledDocExportCorpus, aGltfSavedFromAMaxFileHasTheSameExportedAndEvery
 			else
 				ofMax[NLMISC::toLowerAscii(shape.Name.toStdString())] = shape.Role;
 		}
+		// and what each node is, by its name (a name two nodes have is left out: the glTF renames the second)
+		std::map<std::string, TSceneNodeKind> kindOfMax;
+		std::set<std::string> twice;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			const std::string name = doc->sceneNode(id)->Name.toStdString();
+			if (!kindOfMax.insert(std::make_pair(name, doc->sceneNode(id)->Kind)).second)
+				twice.insert(name);
+		}
+		for (const std::string &name : twice)
+			kindOfMax.erase(name);
 		SExportContent content;
 		QString error;
 		ASSERT_TRUE(exportContentOf(*doc, content, error));
@@ -1240,6 +1251,27 @@ TEST_F(CUTMtledDocExportCorpus, aGltfSavedFromAMaxFileHasTheSameExportedAndEvery
 		for (TSceneNodeId id : gltf->sceneNodeIds())
 			flaggedOrCollision = flaggedOrCollision || (gltf->sceneNode(id)->Export & (ExportFlaggedOff | ExportCollision | ExportAccelerator)) != 0;
 		EXPECT_TRUE(flaggedOrCollision);
+		// a node of the glTF is what it is in the .max file: a light, a helper, a bone, a NeL object, with or
+		// without a mesh
+		std::map<std::string, TSceneNodeKind> kindOfGltf;
+		for (TSceneNodeId id : gltf->sceneNodeIds())
+			kindOfGltf[gltf->sceneNode(id)->Name.toStdString()] = gltf->sceneNode(id)->Kind;
+		std::set<int> kinds;
+		uint same = 0;
+		for (std::map<std::string, TSceneNodeKind>::const_iterator it = kindOfMax.begin(); it != kindOfMax.end(); ++it)
+		{
+			std::map<std::string, TSceneNodeKind>::const_iterator other = kindOfGltf.find(it->first);
+			if (other == kindOfGltf.end())
+			{
+				ADD_FAILURE() << "the node '" << it->first << "' of the .max file is not in the glTF";
+				continue;
+			}
+			EXPECT_EQ((int)it->second, (int)other->second) << "the node '" << it->first << "' is of another kind in the glTF";
+			kinds.insert((int)it->second);
+			++same;
+		}
+		EXPECT_GT(kinds.size(), 1u) << "every node of the file is of one kind: it shows nothing here";
+		std::cout << same << " nodes of " << kinds.size() << " kinds" << std::endl;
 		session.close(gltf);
 	}
 	m_Session.setOptions(SDocumentOptions());

@@ -710,20 +710,26 @@ bool mayGiveKeptOutput(const CJsonValue *extras, bool topLevel, NLSCENEPROPS::TN
 	const NLGLTF::CGltfNodeProps now(extras);
 	const bool flaggedOffChanged = prop == DontExport;
 	const bool flaggedOff = nodePropBool(now, DontExport);
+	// what the object of the node is (nel_class), for the processes that take or leave a node by it
+	const std::string objectClass = extras ? extras->getString("nel_class", "") : std::string();
 	switch (kind)
 	{
 	case KeptInstanceGroups:
-		// (a node without a group name is in no group)
-		return (prop == InstanceGroup || flaggedOffChanged) && !nodePropString(now, InstanceGroup).empty();
+		// (the instance group process: a node with a group name whose object is geometry, a light or a helper; it
+		// does not read the switch that keeps a node out of the export)
+		return prop == InstanceGroup && !nodePropString(now, InstanceGroup).empty() && objectClass != "shape" && objectClass != "camera"
+		    && objectClass != "other" && !objectClass.empty();
 	case KeptCollision:
 		// (a node flagged Collision Exterior alone is selected and gives the mesh no geometry)
 		return (prop == Collision || prop == CollisionExterior) && nodePropBool(now, Collision);
 	case KeptVegetables:
-		// (the vegetable process: a node at the top of the scene, flagged, and not flagged not to export)
-		return (prop == Vegetable || flaggedOffChanged) && topLevel && nodePropBool(now, Vegetable) && !flaggedOff;
+		// (the vegetable process: a node at the top of the scene, flagged, and not flagged not to export; no
+		// particle system)
+		return (prop == Vegetable || flaggedOffChanged) && topLevel && nodePropBool(now, Vegetable) && !flaggedOff && objectClass != "particles";
 	case KeptCharacterLods:
-		// (the character LOD process: the same of its own flag)
-		return (prop == CharacterLod || flaggedOffChanged) && topLevel && nodePropBool(now, CharacterLod) && !flaggedOff;
+		// (the character LOD process: the same of its own flag; no patch, particle system or PACS primitive)
+		return (prop == CharacterLod || flaggedOffChanged) && topLevel && nodePropBool(now, CharacterLod) && !flaggedOff && objectClass != "patch"
+		    && objectClass != "particles" && objectClass != "pacs_box" && objectClass != "pacs_cylinder";
 	case KeptSkeletonWeights:
 		return prop == ExportSwt && nodePropBool(now, ExportSwt);
 	case KeptAnimation:
@@ -733,13 +739,14 @@ bool mayGiveKeptOutput(const CJsonValue *extras, bool topLevel, NLSCENEPROPS::TN
 		// keeps out: SHAPEANIM::isAnimToBeExported)
 		return (prop == AutomaticAnimation || flaggedOffChanged || prop == Collision || prop == CollisionExterior) && nodePropBool(now, AutomaticAnimation)
 		    && !flaggedOff && !nodePropBool(now, Collision) && !nodePropBool(now, CollisionExterior);
-	// (no property makes a PACS primitive of a node; a skeleton comes with its root, a zone with its node)
+	// (no property makes a PACS primitive of a node; the skeleton process takes the node named Bip01 and reads no
+	// switch of it; a zone comes with its node)
 	case KeptPacsPrimitives:
-		return false;
 	case KeptSkeleton:
-		return prop == SkeletonRoot;
+		return false;
 	case KeptZones:
-		return flaggedOffChanged;
+		// (a zone is made of a patch node)
+		return flaggedOffChanged && objectClass == "patch";
 	case KeptLightmapScene:
 		// a node with LightMap materials becomes a receiver once it is a shape. (A light gives a file without a
 		// receiver no lightmap scene: the scene is written for its receivers.)

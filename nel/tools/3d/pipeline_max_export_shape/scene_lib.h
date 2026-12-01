@@ -153,6 +153,13 @@ bool shapeProcessSelectsNode(INode &node, const NLMISC::CClassId &cid);
 bool shapeProcessConsidersNode(INode &node, const NLMISC::CClassId &cid);
 bool shapeProcessSwitchedOff(INode &node);
 
+/// What the object of a node is, in one word, for a file that carries the node without its object (the glTF of
+/// the converter): "mesh" (any geometry that is none of the following), "bone" (a part of a biped), "patch",
+/// "particles", "flare", "pacs_box", "pacs_cylinder", "target", "shape" (a spline shape), "light", "camera",
+/// "helper", "other" (\a base NULL, or a class of another kind). \a base: the object below the modifiers
+/// (baseObjectOf).
+const char *nodeObjectKind(CSceneClass *base);
+
 // ---------------------------------------------------------------------------------------------
 // Old-style ParamBlock (superclass 0x8) params
 
