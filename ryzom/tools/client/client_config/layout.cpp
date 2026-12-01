@@ -142,9 +142,9 @@ CFormMetrics::CFormMetrics()
 
 void CFormMetrics::init()
 {
-	HDC screen = ::GetDC(NULL);
+	HDC screen = ::GetDC(nullptr);
 	m_Dpi = ::GetDeviceCaps(screen, LOGPIXELSY);
-	::ReleaseDC(NULL, screen);
+	::ReleaseDC(nullptr, screen);
 
 	// The font of the system for messages and dialogs, which the Qt tool has for every text
 	NONCLIENTMETRICSW metrics;
@@ -192,7 +192,7 @@ int CFormMetrics::toUnits(int pixels) const
 
 void CFormMetrics::setFont(CWnd *window)
 {
-	if (m_Font.GetSafeHandle() == NULL)
+	if (m_Font.GetSafeHandle() == nullptr)
 		return;
 	window->SendMessage(WM_SETFONT, (WPARAM)m_Font.GetSafeHandle(), FALSE);
 	window->SendMessageToDescendants(WM_SETFONT, (WPARAM)m_Font.GetSafeHandle(), FALSE, TRUE, FALSE);
@@ -202,11 +202,11 @@ void CFormMetrics::setFont(CWnd *window)
 
 std::string CFormMetrics::describeFont(HFONT font) const
 {
-	if (font == NULL)
+	if (font == nullptr)
 		font = (HFONT)::GetStockObject(SYSTEM_FONT);
 
 	// what the system makes of the font
-	HDC dc = ::CreateCompatibleDC(NULL);
+	HDC dc = ::CreateCompatibleDC(nullptr);
 	HGDIOBJ old = ::SelectObject(dc, font);
 	wchar_t face[LF_FACESIZE];
 	face[0] = 0;
@@ -243,7 +243,7 @@ CSize CFormLayout::measure(CWnd *control, TMeasure how, int widthPixels) const
 {
 	CString text = getMeasuredText(control);
 
-	HDC dc = ::CreateCompatibleDC(NULL);
+	HDC dc = ::CreateCompatibleDC(nullptr);
 	HFONT font = (HFONT)control->SendMessage(WM_GETFONT);
 	HGDIOBJ old = ::SelectObject(dc, font ? (HGDIOBJ)font : ::GetStockObject(SYSTEM_FONT));
 
@@ -302,7 +302,7 @@ int CFormLayout::textHeight(CWnd *control, int x, int width) const
 CSize CFormLayout::labelSizeHint(CWnd *control) const
 {
 	// What a line and an average character of the font take, in units
-	HDC dc = ::CreateCompatibleDC(NULL);
+	HDC dc = ::CreateCompatibleDC(nullptr);
 	HFONT font = (HFONT)control->SendMessage(WM_GETFONT);
 	HGDIOBJ old = ::SelectObject(dc, font ? (HGDIOBJ)font : ::GetStockObject(SYSTEM_FONT));
 	TEXTMETRICW tm;
@@ -341,7 +341,7 @@ CSize CFormLayout::measureLines(CWnd *control, int widthPixels) const
 	if (!(isClass(control, L"Static") && (control->GetStyle() & SS_NOPREFIX)))
 		text.Remove(L'&');
 
-	HDC dc = ::CreateCompatibleDC(NULL);
+	HDC dc = ::CreateCompatibleDC(nullptr);
 	HFONT font = (HFONT)control->SendMessage(WM_GETFONT);
 	HGDIOBJ old = ::SelectObject(dc, font ? (HGDIOBJ)font : ::GetStockObject(SYSTEM_FONT));
 	TEXTMETRICW tm;
@@ -367,10 +367,10 @@ int CFormLayout::designLines(CWnd *control, int width) const
 	// the font of the control, at a size where a pixel is next to nothing
 	HFONT font = (HFONT)control->SendMessage(WM_GETFONT);
 	LOGFONTW logFont;
-	if (font == NULL || ::GetObjectW(font, sizeof(logFont), &logFont) != sizeof(logFont))
+	if (font == nullptr || ::GetObjectW(font, sizeof(logFont), &logFont) != sizeof(logFont))
 		return measure(control, MeasureWrapped, FormMetrics.toPixels(width)).cy / linePixels(control);
 
-	HDC dc = ::CreateCompatibleDC(NULL);
+	HDC dc = ::CreateCompatibleDC(nullptr);
 	HGDIOBJ old = ::SelectObject(dc, font);
 	TEXTMETRICW tm;
 	memset(&tm, 0, sizeof(tm));
@@ -397,7 +397,7 @@ int CFormLayout::designLines(CWnd *control, int width) const
 
 int CFormLayout::linePixels(CWnd *control) const
 {
-	HDC dc = ::CreateCompatibleDC(NULL);
+	HDC dc = ::CreateCompatibleDC(nullptr);
 	HFONT font = (HFONT)control->SendMessage(WM_GETFONT);
 	HGDIOBJ old = ::SelectObject(dc, font ? (HGDIOBJ)font : ::GetStockObject(SYSTEM_FONT));
 	TEXTMETRICW tm;
@@ -449,7 +449,7 @@ int CFormLayout::fitLines(CWnd *control, int x, int width, int &pixelWidth) cons
 
 int CFormLayout::checkTextIndentPixels(CWnd *control) const
 {
-	HDC dc = ::CreateCompatibleDC(NULL);
+	HDC dc = ::CreateCompatibleDC(nullptr);
 	HFONT font = (HFONT)control->SendMessage(WM_GETFONT);
 	HGDIOBJ old = ::SelectObject(dc, font ? (HGDIOBJ)font : ::GetStockObject(SYSTEM_FONT));
 
@@ -461,7 +461,7 @@ int CFormLayout::checkTextIndentPixels(CWnd *control) const
 		UINT type = control->GetStyle() & BS_TYPEMASK;
 		bool radio = type == BS_RADIOBUTTON || type == BS_AUTORADIOBUTTON;
 		SIZE size;
-		if (SUCCEEDED(::GetThemePartSize(theme, dc, radio ? s_ThemePartRadioButton : s_ThemePartCheckBox, s_ThemeStateUncheckedNormal, NULL, TS_DRAW, &size)))
+		if (SUCCEEDED(::GetThemePartSize(theme, dc, radio ? s_ThemePartRadioButton : s_ThemePartCheckBox, s_ThemeStateUncheckedNormal, nullptr, TS_DRAW, &size)))
 			box = size.cx;
 		::CloseThemeData(theme);
 	}
@@ -502,7 +502,7 @@ void CFormLayout::setCell(CWnd *control, int x, int y, int width, int height)
 
 void CFormLayout::move(CWnd *control, const CRect &pixels)
 {
-	control->SetWindowPos(NULL, pixels.left, pixels.top, pixels.Width(), pixels.Height(), SWP_NOZORDER | SWP_NOACTIVATE);
+	control->SetWindowPos(nullptr, pixels.left, pixels.top, pixels.Width(), pixels.Height(), SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 // ***************************************************************************
@@ -589,13 +589,12 @@ void CFormLayout::placeCombo(CWnd *control, int x, int y, int width, int height)
 
 	// The height of the field follows the height of its item. What the field has around its item is known once
 	// it has one.
-	int wanted = pixels.Height();
+	// (the list keeps the height of its own when it is given another one: what it was given is not what it has)
+	int wanted = FormMetrics.toPixels(m_OriginY + y + height) - FormMetrics.toPixels(m_OriginY + y);
 	int itemHeight = (int)control->SendMessage(CB_GETITEMHEIGHT, (WPARAM)-1, 0);
-	CRect actual;
-	control->GetWindowRect(&actual);
-	if (itemHeight != CB_ERR && actual.Height() != wanted)
+	if (itemHeight != CB_ERR && pixels.Height() != wanted)
 	{
-		int frame = actual.Height() - itemHeight;
+		int frame = pixels.Height() - itemHeight;
 		if (wanted > frame)
 			control->SendMessage(CB_SETITEMHEIGHT, (WPARAM)-1, wanted - frame);
 	}

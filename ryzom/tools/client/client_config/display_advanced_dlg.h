@@ -36,10 +36,10 @@ class CDisplayAdvancedDlg : public CBaseDialog
 {
 	// Construction
 public:
-	CDisplayAdvancedDlg(CWnd *pParent = NULL); // standard constructor
+	CDisplayAdvancedDlg(CWnd *pParent = nullptr); // standard constructor
 
-	virtual void save(CLIENT_CONFIG::CSettings &settings) const;
-	virtual void layout();
+	virtual void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
+	virtual void layout() NL_OVERRIDE;
 
 	// Dialog Data
 	//{{AFX_DATA(CDisplayAdvancedDlg)
@@ -48,7 +48,7 @@ public:
 
 	// Implementation
 protected:
-	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings);
+	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
 
 	// Generated message map functions
 	//{{AFX_MSG(CDisplayAdvancedDlg)

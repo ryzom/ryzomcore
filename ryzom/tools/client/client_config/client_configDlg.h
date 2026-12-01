@@ -46,7 +46,7 @@
 class CAboutDlg : public CDialog
 {
 public:
-	CAboutDlg(CWnd *pParent = NULL);
+	CAboutDlg(CWnd *pParent = nullptr);
 
 	// Dialog Data
 	//{{AFX_DATA(CAboutDlg)
@@ -56,14 +56,18 @@ public:
 	// Implementation
 protected:
 	//{{AFX_MSG(CAboutDlg)
-	virtual BOOL OnInitDialog();
+	virtual BOOL OnInitDialog() NL_OVERRIDE;
 	afx_msg void OnDestroy();
 	afx_msg void OnPaint();
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
 
+public:
+	/// The place of the icon, which the dialog paints, in pixels
+	CRect getIconRect() const;
+
 private:
-	/// The icon of the tool, which the dialog paints
+	/// The icon of the tool, at the size it has on this display
 	HICON m_Icon;
 };
 
@@ -75,7 +79,7 @@ class CClient_configDlg : public CDialog
 {
 	// Construction
 public:
-	CClient_configDlg(CWnd *pParent = NULL); // standard constructor
+	CClient_configDlg(CWnd *pParent = nullptr); // standard constructor
 	virtual ~CClient_configDlg();
 
 	// Controls
@@ -106,7 +110,7 @@ public:
 	/// The page that is shown
 	CLIENT_CONFIG::TPage getCurrentPage() const { return m_CurrentPage; }
 
-	/// The item of a page in the tree, NULL for a page this computer does not have
+	/// The item of a page in the tree, nullptr for a page this computer does not have
 	HTREEITEM getPageItem(CLIENT_CONFIG::TPage page) const { return m_Items[page]; }
 
 	/// Puts the tool in a language, as the language list of the general page does, without the configuration
@@ -138,20 +142,21 @@ public:
 protected:
 	// Generated message map functions
 	//{{AFX_MSG(CClient_configDlg)
-	virtual BOOL OnInitDialog();
+	virtual BOOL OnInitDialog() NL_OVERRIDE;
 	afx_msg void OnSysCommand(UINT nID, LPARAM lParam);
 	afx_msg void OnPaint();
 	afx_msg LRESULT OnPrintClient(WPARAM wParam, LPARAM lParam);
 	afx_msg LRESULT OnShown(WPARAM wParam, LPARAM lParam);
 	afx_msg HCURSOR OnQueryDragIcon();
+	afx_msg void OnDestroy();
 	afx_msg void OnApply();
 	afx_msg void OnDefault();
 	afx_msg void OnLaunch();
 	afx_msg void OnSelchangedTree(NMHDR *pNMHDR, LRESULT *pResult);
 	//}}AFX_MSG
 public:
-	virtual void OnCancel();
-	virtual void OnOK();
+	virtual void OnCancel() NL_OVERRIDE;
+	virtual void OnOK() NL_OVERRIDE;
 	DECLARE_MESSAGE_MAP()
 
 private:
@@ -159,7 +164,7 @@ private:
 	struct CPicture
 	{
 		CPicture()
-		    : Bitmap(NULL)
+		    : Bitmap(nullptr)
 		    , Width(0)
 		    , Height(0)
 		    , Alpha(false)
@@ -202,6 +207,7 @@ private:
 	bool isOKToQuit();
 
 	HICON m_hIcon;
+	HICON m_hSmallIcon;
 	CLIENT_CONFIG::CSettings m_Settings;
 	bool m_Modified;
 	CLIENT_CONFIG::TPage m_CurrentPage;

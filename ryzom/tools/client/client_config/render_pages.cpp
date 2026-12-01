@@ -16,6 +16,10 @@
 
 #include "StdAfx.h"
 #include "render_pages.h"
+
+// not in a final build (see client_config.cpp)
+#if !FINAL_VERSION
+
 #include "client_config.h"
 #include "client_configDlg.h"
 #include "layout.h"
@@ -185,12 +189,12 @@ bool grab(CWnd *window, const std::string &fileName, FILE *report)
 	info.bmiHeader.biPlanes = 1;
 	info.bmiHeader.biBitCount = 32;
 	info.bmiHeader.biCompression = BI_RGB;
-	void *bits = NULL;
-	HBITMAP section = ::CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &bits, NULL, 0);
+	void *bits = nullptr;
+	HBITMAP section = ::CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
 	bool saved = false;
 	if (section && bits)
 	{
-		HDC dc = ::CreateCompatibleDC(NULL);
+		HDC dc = ::CreateCompatibleDC(nullptr);
 		HGDIOBJ old = ::SelectObject(dc, section);
 		BOOL printed = ::PrintWindow(window->GetSafeHwnd(), dc, PW_CLIENTONLY);
 		::GdiFlush();
@@ -226,12 +230,23 @@ bool grab(CWnd *window, const std::string &fileName, FILE *report)
 	return saved;
 }
 
-/// One line of the places: the cell in the units of the form, then the window itself in pixels
-void reportPlace(FILE *geometry, const std::string &language, const char *page, const char *name, const CRect &cell, bool enabled, const CRect &pixels)
+/// One line of the places, as the Qt tool writes it: the place in the units of the form
+void reportPlace(FILE *geometry, const std::string &language, const char *page, const char *name, const CRect &cell, bool enabled)
 {
-	fprintf(geometry, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", language.c_str(), page, name,
-	    (int)cell.left, (int)cell.top, (int)cell.Width(), (int)cell.Height(), enabled ? 1 : 0,
-	    (int)pixels.left, (int)pixels.top, (int)pixels.Width(), (int)pixels.Height());
+	fprintf(geometry, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\n", language.c_str(), page, name,
+	    (int)cell.left, (int)cell.top, (int)cell.Width(), (int)cell.Height(), enabled ? 1 : 0);
+}
+
+/// The place of a control: the cell it was given, or where it is
+void reportControl(FILE *geometry, const std::string &language, const char *page, const char *name, CWnd *window, CWnd *dialog, bool enabled)
+{
+	CRect pixels;
+	window->GetWindowRect(&pixels);
+	dialog->ScreenToClient(&pixels);
+	CRect cell;
+	if (!CFormLayout::getCell(window->GetSafeHwnd(), cell))
+		cell = CRect(toUnits(pixels.left), toUnits(pixels.top), toUnits(pixels.right), toUnits(pixels.bottom));
+	reportPlace(geometry, language, page, name, cell, enabled);
 }
 
 CRect unitsOf(const CRect &pixels)
@@ -245,10 +260,10 @@ void reportGeometry(CClient_configDlg &dialog, const std::string &language, CLIE
 	const char *pageName = s_PageNames[page];
 
 	// what the dialog paints, and the place of the page
-	reportPlace(geometry, language, pageName, "leftBitmapLabel", unitsOf(dialog.getPictureRect()), true, dialog.getPictureRect());
-	reportPlace(geometry, language, pageName, "topleftIcon", unitsOf(dialog.getIconRect()), true, dialog.getIconRect());
-	reportPlace(geometry, language, pageName, "categoryLabel", unitsOf(dialog.getTitleRect()), true, dialog.getTitleRect());
-	reportPlace(geometry, language, pageName, "CategoryStackedWidget", unitsOf(dialog.getPageRect()), true, dialog.getPageRect());
+	reportPlace(geometry, language, pageName, "leftBitmapLabel", unitsOf(dialog.getPictureRect()), true);
+	reportPlace(geometry, language, pageName, "topleftIcon", unitsOf(dialog.getIconRect()), true);
+	reportPlace(geometry, language, pageName, "categoryLabel", unitsOf(dialog.getTitleRect()), true);
+	reportPlace(geometry, language, pageName, "CategoryStackedWidget", unitsOf(dialog.getPageRect()), true);
 
 	for (size_t i = 0; i < s_ControlNameCount; ++i)
 	{
@@ -257,19 +272,13 @@ void reportGeometry(CClient_configDlg &dialog, const std::string &language, CLIE
 			continue;
 		CWnd *parent = control.Page == s_NoPage ? (CWnd *)&dialog : (CWnd *)dialog.Dialogs[control.Page];
 		CWnd *window = parent->GetDlgItem(control.Id);
-		if (window == NULL || !(window->GetStyle() & WS_VISIBLE))
+		if (window == nullptr || !(window->GetStyle() & WS_VISIBLE))
 			continue;
 
-		CRect pixels;
-		window->GetWindowRect(&pixels);
-		dialog.ScreenToClient(&pixels);
-		CRect cell;
-		if (!CFormLayout::getCell(window->GetSafeHwnd(), cell))
-			cell = unitsOf(pixels);
 		bool enabled = window->IsWindowEnabled() != FALSE;
 		if (control.Page != s_NoPage)
 			enabled = enabled && dialog.Dialogs[control.Page]->isLabelEnabled(control.Id);
-		reportPlace(geometry, language, pageName, control.Name, cell, enabled, pixels);
+		reportControl(geometry, language, pageName, control.Name, window, &dialog, enabled);
 	}
 
 	// the rows of the tree, each under the text key of its page: from its text to the right of the tree
@@ -278,14 +287,14 @@ void reportGeometry(CClient_configDlg &dialog, const std::string &language, CLIE
 	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
 	{
 		HTREEITEM item = dialog.getPageItem((CLIENT_CONFIG::TPage)i);
-		if (item == NULL)
+		if (item == nullptr)
 			continue;
 		CRect row;
 		dialog.Tree.GetItemRect(item, &row, TRUE);
 		row.right = treeClient.right;
 		dialog.Tree.ClientToScreen(&row);
 		dialog.ScreenToClient(&row);
-		reportPlace(geometry, language, pageName, CLIENT_CONFIG::Pages[i].TextKey, unitsOf(row), true, row);
+		reportPlace(geometry, language, pageName, CLIENT_CONFIG::Pages[i].TextKey, unitsOf(row), true);
 	}
 }
 
@@ -298,7 +307,7 @@ BOOL CALLBACK collectFontProc(HWND window, LPARAM lParam)
 	std::string kind = NLMISC::wideToUtf8(className);
 	// a control without a font has no text (a slider, the icon of the About box)
 	HFONT font = (HFONT)::SendMessageW(window, WM_GETFONT, 0, 0);
-	if (font == NULL)
+	if (font == nullptr)
 		return TRUE;
 	std::vector<std::string> &kinds = fonts[FormMetrics.describeFont(font)];
 	if (std::find(kinds.begin(), kinds.end(), kind) == kinds.end())
@@ -352,26 +361,26 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 	std::string path = NLMISC::CPath::standardizePath(directory);
 	if (!NLMISC::CFile::isDirectory(path) && !NLMISC::CFile::createDirectoryTree(path))
 	{
-		Localize::error(NULL, NLMISC::utf8ToWide("Can't make the directory '" + directory + "' for the pictures of the pages"), false);
+		Localize::error(nullptr, NLMISC::utf8ToWide("Can't make the directory '" + directory + "' for the pictures of the pages"), false);
 		return 1;
 	}
 
 	FILE *report = NLMISC::nlfopen(path + "render_pages.txt", "w");
 	FILE *geometry = NLMISC::nlfopen(path + "render_geometry.txt", "w");
-	if (report == NULL || geometry == NULL)
+	if (report == nullptr || geometry == nullptr)
 	{
 		if (report)
 			fclose(report);
 		if (geometry)
 			fclose(geometry);
-		Localize::error(NULL, NLMISC::utf8ToWide("Can't write render_pages.txt and render_geometry.txt in '" + directory + "'"), false);
+		Localize::error(nullptr, NLMISC::utf8ToWide("Can't write render_pages.txt and render_geometry.txt in '" + directory + "'"), false);
 		return 1;
 	}
 
 	// The pictures are those of windows that are not the active one, as the ones of the Qt tool are: another
 	// window of the desktop of the rendering is, each time a picture is taken
 	CWnd active;
-	if (active.CreateEx(0, AfxRegisterWndClass(0), L"", WS_POPUP, 0, 0, 16, 16, NULL, NULL))
+	if (active.CreateEx(0, AfxRegisterWndClass(0), L"", WS_POPUP, 0, 0, 16, 16, nullptr, nullptr))
 		active.ShowWindow(SW_SHOW);
 	else
 		nlwarning("Can't create a window to be the active one, the pictures are those of the active dialog");
@@ -379,7 +388,7 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 	fprintf(report, "MFC, scale %g\n", (double)FormMetrics.getDpi() / 96.0);
 	reportFonts(dialog, report);
 	fprintf(report, "\nPictures (the size of the dialog in the units of its form)\n");
-	fprintf(geometry, "language\tpage\twidget\tx\ty\twidth\theight\tenabled\tleft\ttop\tpixelwidth\tpixelheight\n");
+	fprintf(geometry, "language\tpage\twidget\tx\ty\twidth\theight\tenabled\n");
 
 	std::vector<std::string> codes = languages;
 	if (codes.empty())
@@ -403,7 +412,7 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 				continue;
 			dialog.showPage(page);
 			std::string fileName = NLMISC::toString("%s_%d_%s.png", code.c_str(), i, s_PageNames[i]);
-			if (active.GetSafeHwnd() != NULL)
+			if (active.GetSafeHwnd() != nullptr)
 				active.SetActiveWindow();
 			ok = grab(&dialog, path + fileName, report) && ok;
 			reportGeometry(dialog, code, page, geometry);
@@ -413,9 +422,13 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 		if (about.Create(CAboutDlg::IDD, &dialog))
 		{
 			about.ShowWindow(SW_SHOWNA);
-			if (active.GetSafeHwnd() != NULL)
+			if (active.GetSafeHwnd() != nullptr)
 				active.SetActiveWindow();
 			ok = grab(&about, path + code + "_about.png", report) && ok;
+			reportPlace(geometry, code, "about", "aboutIcon", unitsOf(about.getIconRect()), true);
+			reportControl(geometry, code, "about", "aboutVersionLabel", about.GetDlgItem(IDC_ABOUT_VERSION), &about, true);
+			reportControl(geometry, code, "about", "aboutCopyrightLabel", about.GetDlgItem(IDC_ABOUT_COPYRIGHT), &about, true);
+			reportControl(geometry, code, "about", "aboutOkButton", about.GetDlgItem(IDOK), &about, true);
 			about.DestroyWindow();
 		}
 		else
@@ -431,3 +444,5 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 }
 
 // ***************************************************************************
+
+#endif // !FINAL_VERSION

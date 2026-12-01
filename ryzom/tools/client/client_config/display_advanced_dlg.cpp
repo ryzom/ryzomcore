@@ -30,7 +30,7 @@
 // CDisplayAdvancedDlg dialog
 // ***************************************************************************
 
-CDisplayAdvancedDlg::CDisplayAdvancedDlg(CWnd *pParent /*=NULL*/)
+CDisplayAdvancedDlg::CDisplayAdvancedDlg(CWnd *pParent /*=nullptr*/)
     : CBaseDialog(CDisplayAdvancedDlg::IDD, pParent)
 {
 	//{{AFX_DATA_INIT(CDisplayAdvancedDlg)

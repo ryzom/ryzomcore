@@ -36,9 +36,9 @@ class CDisplayInformationD3DDlg : public CBaseDialog
 {
 	// Construction
 public:
-	CDisplayInformationD3DDlg(CWnd *pParent = NULL); // standard constructor
+	CDisplayInformationD3DDlg(CWnd *pParent = nullptr); // standard constructor
 
-	virtual void layout();
+	virtual void layout() NL_OVERRIDE;
 
 	// Dialog Data
 	//{{AFX_DATA(CDisplayInformationD3DDlg)
@@ -49,7 +49,7 @@ public:
 protected:
 	// Generated message map functions
 	//{{AFX_MSG(CDisplayInformationD3DDlg)
-	virtual BOOL OnInitDialog();
+	virtual BOOL OnInitDialog() NL_OVERRIDE;
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
 };

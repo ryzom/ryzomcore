@@ -38,7 +38,7 @@ const int s_Values[s_RowCount] = { IDC_SYS_INFO_OS, IDC_SYS_INFO_CPU, IDC_SYS_IN
 // CSystemInformationDlg dialog
 // ***************************************************************************
 
-CSystemInformationDlg::CSystemInformationDlg(CWnd *pParent /*=NULL*/)
+CSystemInformationDlg::CSystemInformationDlg(CWnd *pParent /*=nullptr*/)
     : CBaseDialog(CSystemInformationDlg::IDD, pParent)
 {
 	//{{AFX_DATA_INIT(CSystemInformationDlg)

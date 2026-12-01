@@ -55,7 +55,7 @@ const CSliderControls s_Sliders[] = {
 // CDisplayDetailsDlg dialog
 // ***************************************************************************
 
-CDisplayDetailsDlg::CDisplayDetailsDlg(CWnd *pParent /*=NULL*/)
+CDisplayDetailsDlg::CDisplayDetailsDlg(CWnd *pParent /*=nullptr*/)
     : CBaseDialog(CDisplayDetailsDlg::IDD, pParent)
 {
 	//{{AFX_DATA_INIT(CDisplayDetailsDlg)

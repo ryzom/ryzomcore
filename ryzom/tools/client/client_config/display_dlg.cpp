@@ -52,7 +52,7 @@ const int s_FieldMargin = 1;
 // CDisplayDlg dialog
 // ***************************************************************************
 
-CDisplayDlg::CDisplayDlg(CWnd *pParent /*=NULL*/)
+CDisplayDlg::CDisplayDlg(CWnd *pParent /*=nullptr*/)
     : CBaseDialog(CDisplayDlg::IDD, pParent)
     , m_Driver(CLIENT_CONFIG::Driver3DOther)
     , m_FullScreen(true)
@@ -79,6 +79,7 @@ BEGIN_MESSAGE_MAP(CDisplayDlg, CBaseDialog)
 	ON_EN_CHANGE(IDC_POSITION_X, OnChangeNumber)
 	ON_EN_CHANGE(IDC_POSITION_Y, OnChangeNumber)
 	ON_CBN_SELCHANGE(IDC_MODE, OnSelchangeMode)
+	ON_CBN_CLOSEUP(IDC_MODE, OnSelchangeMode)
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 // clang-format on
@@ -128,6 +129,7 @@ void CDisplayDlg::loadSettings(const CLIENT_CONFIG::CSettings &settings)
 	// a driver of the file that is not installed leaves every button unchecked
 	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
 		CheckDlgButton(s_DriverButtons[i], i == settings.Driver3D ? BST_CHECKED : BST_UNCHECKED);
+	setRadioTabStop(s_DriverButtons, CLIENT_CONFIG::Driver3DCount);
 	m_Driver = settings.Driver3D;
 
 	CheckDlgButton(IDC_FULLSCREEN, settings.FullScreen ? BST_CHECKED : BST_UNCHECKED);
@@ -295,7 +297,9 @@ void CDisplayDlg::OnChangeNumber()
 
 void CDisplayDlg::OnSelchangeMode()
 {
-	// the choice of the mode that is selected changes nothing
+	// the choice is the one the list closes with, and the choice of the mode that is selected changes nothing
+	if (::SendDlgItemMessageW(m_hWnd, IDC_MODE, CB_GETDROPPEDSTATE, 0, 0))
+		return;
 	sint mode = (sint)::SendDlgItemMessageW(m_hWnd, IDC_MODE, CB_GETCURSEL, 0, 0);
 	if (isLoading() || mode == m_Mode)
 		return;

@@ -36,9 +36,9 @@ class CSystemInformationDlg : public CBaseDialog
 {
 	// Construction
 public:
-	CSystemInformationDlg(CWnd *pParent = NULL); // standard constructor
+	CSystemInformationDlg(CWnd *pParent = nullptr); // standard constructor
 
-	virtual void layout();
+	virtual void layout() NL_OVERRIDE;
 
 	// Dialog Data
 	//{{AFX_DATA(CSystemInformationDlg)
@@ -49,7 +49,7 @@ public:
 protected:
 	// Generated message map functions
 	//{{AFX_MSG(CSystemInformationDlg)
-	virtual BOOL OnInitDialog();
+	virtual BOOL OnInitDialog() NL_OVERRIDE;
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
 };

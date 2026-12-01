@@ -152,6 +152,25 @@ void CBaseDialog::setText(int id, const std::string &text)
 
 // ***************************************************************************
 
+void CBaseDialog::setRadioTabStop(const int *ids, int count)
+{
+	int stop = -1;
+	for (int i = 0; i < count; ++i)
+	{
+		if (IsDlgButtonChecked(ids[i]) == BST_CHECKED)
+			stop = i;
+	}
+	for (int i = 0; i < count && stop < 0; ++i)
+	{
+		if (GetDlgItem(ids[i])->GetStyle() & WS_VISIBLE)
+			stop = i;
+	}
+	for (int i = 0; i < count; ++i)
+		GetDlgItem(ids[i])->ModifyStyle(i == stop ? 0 : WS_TABSTOP, i == stop ? WS_TABSTOP : 0);
+}
+
+// ***************************************************************************
+
 int CBaseDialog::layoutInfoRows(CFormLayout &form, const int *labelIds, const int *valueIds, int count, int x, int y, int width)
 {
 	// what the texts of each column ask for

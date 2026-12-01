@@ -19,8 +19,6 @@
 
 #include "client_config_common/localization.h"
 
-#include <cstdio>
-
 namespace Localize {
 
 // ***************************************************************************
@@ -28,22 +26,38 @@ namespace Localize {
 namespace {
 
 bool s_Headless = false;
+bool s_OtherDesktop = false;
 
 /// The text key of each control that has one
 std::map<HWND, std::string> s_Keys;
 
-/// The texts the buttons of the message box that opens get
-HHOOK s_MessageBoxHook = NULL;
-std::wstring s_ButtonOK;
-std::wstring s_ButtonYes;
-std::wstring s_ButtonNo;
+/// A message box of the system that is opening, with the texts of the game for its buttons
+struct CMessageBoxTexts
+{
+	CMessageBoxTexts()
+	    : Hook(nullptr)
+	    , Owner(nullptr)
+	{
+	}
+	HHOOK Hook;
+	HWND Owner;
+	std::wstring OK;
+	std::wstring Yes;
+	std::wstring No;
+};
+
+/// The box that is opening, nullptr once it is there: the hook of a thread has no argument of its own
+CMessageBoxTexts *s_OpeningBox = nullptr;
+
+bool isClass(HWND window, const wchar_t *name)
+{
+	wchar_t className[64];
+	return ::GetClassNameW(window, className, 64) && _wcsicmp(className, name) == 0;
+}
 
 bool isGroupBox(HWND window)
 {
-	wchar_t className[64];
-	if (!::GetClassNameW(window, className, 64) || _wcsicmp(className, L"Button") != 0)
-		return false;
-	return (::GetWindowLongW(window, GWL_STYLE) & BS_TYPEMASK) == BS_GROUPBOX;
+	return isClass(window, L"Button") && (::GetWindowLongW(window, GWL_STYLE) & BS_TYPEMASK) == BS_GROUPBOX;
 }
 
 void registerKey(HWND window)
@@ -84,33 +98,65 @@ BOOL CALLBACK applyProc(HWND window, LPARAM /* lParam */)
 	return TRUE;
 }
 
-/// The message box of the system has the button texts of the system, in its language. The texts of the game go
-/// on its buttons when it appears.
+/**
+ * The message box of the system has the button texts of the system, in its language. The texts of the game go on
+ * its buttons when it appears: it is the first dialog that is activated after MessageBox is called, and the hook
+ * goes with it, so that no other window is ever taken for the box (the buttons of the tool have ids of their own,
+ * but the dialog that gets the keyboard back when the box closes is a dialog as well).
+ */
 LRESULT CALLBACK messageBoxProc(int code, WPARAM wParam, LPARAM lParam)
 {
-	if (code == HCBT_ACTIVATE)
+	CMessageBoxTexts *box = s_OpeningBox;
+	if (box == nullptr)
+		return ::CallNextHookEx(nullptr, code, wParam, lParam);
+
+	HHOOK hook = box->Hook;
+	HWND window = (HWND)wParam;
+	if (code != HCBT_ACTIVATE || window == box->Owner || !isClass(window, L"#32770"))
+		return ::CallNextHookEx(hook, code, wParam, lParam);
+
+	if (!box->OK.empty())
 	{
-		HWND box = (HWND)wParam;
-		if (!s_ButtonOK.empty() && ::GetDlgItem(box, IDOK))
-			::SetDlgItemTextW(box, IDOK, s_ButtonOK.c_str());
-		if (!s_ButtonYes.empty() && ::GetDlgItem(box, IDYES))
-			::SetDlgItemTextW(box, IDYES, s_ButtonYes.c_str());
-		if (!s_ButtonNo.empty() && ::GetDlgItem(box, IDNO))
-			::SetDlgItemTextW(box, IDNO, s_ButtonNo.c_str());
+		// the only button of a box is its OK button under the id of Cancel
+		if (::GetDlgItem(window, IDOK))
+			::SetDlgItemTextW(window, IDOK, box->OK.c_str());
+		else if (::GetDlgItem(window, IDCANCEL))
+			::SetDlgItemTextW(window, IDCANCEL, box->OK.c_str());
 	}
-	return ::CallNextHookEx(s_MessageBoxHook, code, wParam, lParam);
+	if (!box->Yes.empty() && ::GetDlgItem(window, IDYES))
+		::SetDlgItemTextW(window, IDYES, box->Yes.c_str());
+	if (!box->No.empty() && ::GetDlgItem(window, IDNO))
+		::SetDlgItemTextW(window, IDNO, box->No.c_str());
+
+	// the box is there
+	s_OpeningBox = nullptr;
+	box->Hook = nullptr;
+	LRESULT result = ::CallNextHookEx(hook, code, wParam, lParam);
+	::UnhookWindowsHookEx(hook);
+	return result;
 }
 
-int messageBox(CWnd *parent, const std::wstring &message, const std::wstring &title, UINT type)
+int messageBox(CWnd *parent, const std::wstring &message, const std::wstring &title, UINT type, CMessageBoxTexts &box)
 {
-	s_MessageBoxHook = ::SetWindowsHookExW(WH_CBT, messageBoxProc, NULL, ::GetCurrentThreadId());
-	int result = ::MessageBoxW(parent ? parent->GetSafeHwnd() : NULL, message.c_str(), title.c_str(), type);
-	if (s_MessageBoxHook)
+	// a box that opens while another one is (a message of the tool while it asks something) has its own
+	CMessageBoxTexts *previous = s_OpeningBox;
+	box.Owner = parent ? parent->GetSafeHwnd() : nullptr;
+	s_OpeningBox = &box;
+	box.Hook = ::SetWindowsHookExW(WH_CBT, messageBoxProc, nullptr, ::GetCurrentThreadId());
+	int result = ::MessageBoxW(box.Owner, message.c_str(), title.c_str(), type);
+	if (box.Hook)
 	{
-		::UnhookWindowsHookEx(s_MessageBoxHook);
-		s_MessageBoxHook = NULL;
+		::UnhookWindowsHookEx(box.Hook);
+		box.Hook = nullptr;
 	}
+	s_OpeningBox = previous;
 	return result;
+}
+
+/// On another virtual desktop a box without a window of the tool to own it would show on the desktop shown
+bool hasNoDesktop(CWnd *parent)
+{
+	return s_OtherDesktop && (parent == nullptr || parent->GetSafeHwnd() == nullptr || !parent->IsWindowVisible());
 }
 
 } /* anonymous namespace */
@@ -189,6 +235,13 @@ bool isHeadless()
 
 // ***************************************************************************
 
+void setOtherDesktop(bool otherDesktop)
+{
+	s_OtherDesktop = otherDesktop;
+}
+
+// ***************************************************************************
+
 bool question(CWnd *parent, const std::wstring &message)
 {
 	if (s_Headless)
@@ -196,11 +249,16 @@ bool question(CWnd *parent, const std::wstring &message)
 		nlinfo("Question answered with yes: %s", NLMISC::wideToUtf8(message).c_str());
 		return true;
 	}
+	if (hasNoDesktop(parent))
+	{
+		nlwarning("A question for the user, not shown on the desktop shown, answered no: %s", NLMISC::wideToUtf8(message).c_str());
+		return false;
+	}
 
-	s_ButtonOK.clear();
-	s_ButtonYes = text("uiYes");
-	s_ButtonNo = text("uiNo");
-	return messageBox(parent, message, plainText("uiConfigTitle"), MB_YESNO | MB_ICONQUESTION) == IDYES;
+	CMessageBoxTexts box;
+	box.Yes = text("uiYes");
+	box.No = text("uiNo");
+	return messageBox(parent, message, plainText("uiConfigTitle"), MB_YESNO | MB_ICONQUESTION, box) == IDYES;
 }
 
 // ***************************************************************************
@@ -208,7 +266,7 @@ bool question(CWnd *parent, const std::wstring &message)
 void error(CWnd *parent, const std::wstring &message, bool localized)
 {
 	nlwarning("%s", NLMISC::wideToUtf8(message).c_str());
-	if (s_Headless)
+	if (s_Headless || hasNoDesktop(parent))
 	{
 		// there may be no log file: the tool writes none while it only renders its pages
 		fprintf(stderr, "%s\n", NLMISC::wideToUtf8(message).c_str());
@@ -216,10 +274,10 @@ void error(CWnd *parent, const std::wstring &message, bool localized)
 	}
 
 	// before the texts of the game are loaded, the message box is the one of the system as it is
-	s_ButtonOK = localized ? text("uiConfigOK") : std::wstring();
-	s_ButtonYes.clear();
-	s_ButtonNo.clear();
-	messageBox(parent, message, localized ? plainText("uiConfigTitle") : std::wstring(L"Ryzom Configuration"), MB_OK | MB_ICONWARNING);
+	CMessageBoxTexts box;
+	if (localized)
+		box.OK = text("uiConfigOK");
+	messageBox(parent, message, localized ? plainText("uiConfigTitle") : std::wstring(L"Ryzom Configuration"), MB_OK | MB_ICONWARNING, box);
 }
 
 // ***************************************************************************

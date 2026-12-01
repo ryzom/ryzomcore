@@ -48,6 +48,11 @@ void apply(CWnd *root);
 void setHeadless(bool headless);
 bool isHeadless();
 
+/// The tool is on another virtual desktop than the one shown (--desktop): a message or a question that has no
+/// window of the tool to belong to would show on the desktop shown. It goes to the log, and the question is
+/// answered with no, as the client does there.
+void setOtherDesktop(bool otherDesktop);
+
 /// A question with the buttons Yes and No, in the language that is loaded
 bool question(CWnd *parent, const std::wstring &message);
 

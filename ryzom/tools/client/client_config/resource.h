@@ -19,9 +19,9 @@
 // Used by client_config.rc
 //
 #define IDCANCEL2                       4
-#define ID_APPLY                        4
-#define ID_DEFAULT                      5
-#define ID_LAUNCH                       6
+#define ID_APPLY                        1300
+#define ID_DEFAULT                      1301
+#define ID_LAUNCH                       1302
 #define IDM_ABOUTBOX                    0x0010
 #define IDD_ABOUTBOX                    100
 #define IDS_ABOUTBOX                    101

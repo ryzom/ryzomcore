@@ -44,7 +44,7 @@ class CBaseDialog : public CDialog
 {
 public:
 	/// Constructor
-	CBaseDialog(uint id, CWnd *pParent = NULL);
+	CBaseDialog(uint id, CWnd *pParent = nullptr);
 
 	/// Shows the settings
 	void load(const CLIENT_CONFIG::CSettings &settings);
@@ -63,8 +63,8 @@ public:
 	bool isLabelEnabled(int id) const;
 
 	/// On ok
-	virtual void OnOK();
-	virtual void OnCancel();
+	virtual void OnOK() NL_OVERRIDE;
+	virtual void OnCancel() NL_OVERRIDE;
 
 protected:
 	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings);
@@ -86,12 +86,16 @@ protected:
 	/// text embossed: the label stays enabled, and has the grey of a text that is disabled.
 	void enableLabel(int id, bool enabled);
 
+	/// Gives the Tab key its stop in a group of radio buttons: the one that is checked, and the first one that is
+	/// shown when none is (a driver of the file that is not installed), so that the group can still be reached
+	void setRadioTabStop(const int *ids, int count);
+
 	/// Places the rows of an information page: a label and its value side by side, each row as high as the
 	/// taller of the two. The two columns share the width, unless the texts of one ask for more than its half:
 	/// then it has what they ask for, and the other one the rest. Returns where the rows end.
 	int layoutInfoRows(CFormLayout &form, const int *labelIds, const int *valueIds, int count, int x, int y, int width);
 
-	virtual BOOL OnInitDialog();
+	virtual BOOL OnInitDialog() NL_OVERRIDE;
 	afx_msg void OnDestroy();
 	afx_msg HBRUSH OnCtlColor(CDC *pDC, CWnd *pWnd, UINT nCtlColor);
 	DECLARE_MESSAGE_MAP()

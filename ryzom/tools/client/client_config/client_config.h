@@ -65,8 +65,8 @@ public:
 	// ClassWizard generated virtual function overrides
 	//{{AFX_VIRTUAL(CClientConfigApp)
 public:
-	virtual BOOL InitInstance();
-	virtual int ExitInstance();
+	virtual BOOL InitInstance() NL_OVERRIDE;
+	virtual int ExitInstance() NL_OVERRIDE;
 	//}}AFX_VIRTUAL
 
 	// Implementation

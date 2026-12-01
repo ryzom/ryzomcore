@@ -39,10 +39,10 @@ class CSoundDlg : public CBaseDialog
 {
 	// Construction
 public:
-	CSoundDlg(CWnd *pParent = NULL); // standard constructor
+	CSoundDlg(CWnd *pParent = nullptr); // standard constructor
 
-	virtual void save(CLIENT_CONFIG::CSettings &settings) const;
-	virtual void layout();
+	virtual void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
+	virtual void layout() NL_OVERRIDE;
 
 	// Dialog Data
 	//{{AFX_DATA(CSoundDlg)
@@ -51,13 +51,13 @@ public:
 
 	// Implementation
 protected:
-	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings);
-	virtual void retranslateTexts();
+	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
+	virtual void retranslateTexts() NL_OVERRIDE;
 
 	// Generated message map functions
 	//{{AFX_MSG(CSoundDlg)
 	afx_msg void OnSoundOn();
-	virtual BOOL OnInitDialog();
+	virtual BOOL OnInitDialog() NL_OVERRIDE;
 	afx_msg void OnDriver();
 	afx_msg void OnEax();
 	afx_msg void OnForceSoundSoft();

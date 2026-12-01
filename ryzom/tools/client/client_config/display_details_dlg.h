@@ -40,10 +40,10 @@ class CDisplayDetailsDlg : public CBaseDialog
 {
 	// Construction
 public:
-	CDisplayDetailsDlg(CWnd *pParent = NULL); // standard constructor
+	CDisplayDetailsDlg(CWnd *pParent = nullptr); // standard constructor
 
-	virtual void save(CLIENT_CONFIG::CSettings &settings) const;
-	virtual void layout();
+	virtual void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
+	virtual void layout() NL_OVERRIDE;
 
 	// Dialog Data
 	//{{AFX_DATA(CDisplayDetailsDlg)
@@ -52,12 +52,12 @@ public:
 
 	// Implementation
 protected:
-	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings);
-	virtual void retranslateTexts();
+	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
+	virtual void retranslateTexts() NL_OVERRIDE;
 
 	// Generated message map functions
 	//{{AFX_MSG(CDisplayDetailsDlg)
-	virtual BOOL OnInitDialog();
+	virtual BOOL OnInitDialog() NL_OVERRIDE;
 	afx_msg void OnHScroll(UINT nSBCode, UINT nPos, CScrollBar *pScrollBar);
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()

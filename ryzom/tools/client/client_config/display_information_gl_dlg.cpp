@@ -41,7 +41,7 @@ const int s_TextMargin = 2;
 // CDisplayInformationGlDlg dialog
 // ***************************************************************************
 
-CDisplayInformationGlDlg::CDisplayInformationGlDlg(CWnd *pParent /*=NULL*/)
+CDisplayInformationGlDlg::CDisplayInformationGlDlg(CWnd *pParent /*=nullptr*/)
     : CBaseDialog(CDisplayInformationGlDlg::IDD, pParent)
 {
 	//{{AFX_DATA_INIT(CDisplayInformationGlDlg)

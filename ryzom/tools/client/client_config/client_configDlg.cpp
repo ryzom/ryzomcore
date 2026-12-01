@@ -74,12 +74,18 @@ CRect toPixels(int x, int y, int width, int height)
 	return CRect(FormMetrics.toPixels(x), FormMetrics.toPixels(y), FormMetrics.toPixels(x + width), FormMetrics.toPixels(y + height));
 }
 
+/// Shows a window without activating it
+void showWithoutActivating(void *context)
+{
+	((CWnd *)context)->ShowWindow(SW_SHOWNA);
+}
+
 /// Gives a dialog the size of a client area in the units of the form, and puts it in the middle
 void setClientSize(CDialog *dialog, int width, int height)
 {
 	CRect rect(0, 0, FormMetrics.toPixels(width), FormMetrics.toPixels(height));
 	::AdjustWindowRectEx(&rect, dialog->GetStyle(), FALSE, dialog->GetExStyle());
-	dialog->SetWindowPos(NULL, 0, 0, rect.Width(), rect.Height(), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+	dialog->SetWindowPos(nullptr, 0, 0, rect.Width(), rect.Height(), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 	dialog->CenterWindow();
 }
 
@@ -91,7 +97,7 @@ void setClientSize(CDialog *dialog, int width, int height)
 
 CAboutDlg::CAboutDlg(CWnd *pParent)
     : CDialog(CAboutDlg::IDD, pParent)
-    , m_Icon(NULL)
+    , m_Icon(nullptr)
 {
 	//{{AFX_DATA_INIT(CAboutDlg)
 	//}}AFX_DATA_INIT
@@ -123,8 +129,9 @@ BOOL CAboutDlg::OnInitDialog()
 	::SetDlgItemTextW(m_hWnd, IDC_ABOUT_VERSION, nlUtf8ToWide(CLIENT_CONFIG::getAboutVersionText()));
 	::SetDlgItemTextW(m_hWnd, IDC_ABOUT_COPYRIGHT, nlUtf8ToWide(CLIENT_CONFIG::getAboutCopyrightText()));
 
-	// the icon of 32 pixels, which the dialog paints at the scale of the display as the Qt tool does
-	m_Icon = (HICON)::LoadImageW(AfxGetResourceHandle(), MAKEINTRESOURCEW(IDR_MAINFRAME), IMAGE_ICON, s_AboutIconSize, s_AboutIconSize, LR_DEFAULTCOLOR);
+	// the icon at the size it has on this display
+	CRect iconRect = getIconRect();
+	m_Icon = (HICON)::LoadImageW(AfxGetResourceHandle(), MAKEINTRESOURCEW(IDR_MAINFRAME), IMAGE_ICON, iconRect.Width(), iconRect.Height(), LR_DEFAULTCOLOR);
 
 	// The layout of the Qt tool: the icon, the two texts and OK side by side at the top, as far apart as the two
 	// texts are from each other. The dialog is as large as they need.
@@ -159,7 +166,7 @@ void CAboutDlg::OnDestroy()
 	if (m_Icon)
 	{
 		::DestroyIcon(m_Icon);
-		m_Icon = NULL;
+		m_Icon = nullptr;
 	}
 	CDialog::OnDestroy();
 }
@@ -171,26 +178,36 @@ void CAboutDlg::OnPaint()
 	CPaintDC dc(this); // device context for painting
 	if (m_Icon)
 	{
-		CRect rect = toPixels(FORM::DialogMargin, FORM::DialogMargin, s_AboutIconSize, s_AboutIconSize);
-		::DrawIconEx(dc.GetSafeHdc(), rect.left, rect.top, m_Icon, rect.Width(), rect.Height(), 0, NULL, DI_NORMAL);
+		CRect rect = getIconRect();
+		::DrawIconEx(dc.GetSafeHdc(), rect.left, rect.top, m_Icon, rect.Width(), rect.Height(), 0, nullptr, DI_NORMAL);
 	}
+}
+
+// ***************************************************************************
+
+CRect CAboutDlg::getIconRect() const
+{
+	return toPixels(FORM::DialogMargin, FORM::DialogMargin, s_AboutIconSize, s_AboutIconSize);
 }
 
 // ***************************************************************************
 // CClient_configDlg dialog
 // ***************************************************************************
 
-CClient_configDlg::CClient_configDlg(CWnd *pParent /*=NULL*/)
+CClient_configDlg::CClient_configDlg(CWnd *pParent /*=nullptr*/)
     : CDialog(CClient_configDlg::IDD, pParent)
     , m_Modified(false)
     , m_CurrentPage(CLIENT_CONFIG::PageGeneral)
-    , m_SplashScreen(NULL)
+    , m_SplashScreen(nullptr)
 {
 	//{{AFX_DATA_INIT(CClient_configDlg)
 	// NOTE: the ClassWizard will add member initialization here
 	//}}AFX_DATA_INIT
 	// Note that LoadIcon does not require a subsequent DestroyIcon in Win32
 	m_hIcon = AfxGetApp()->LoadIcon(IDR_MAINFRAME);
+	// the small one of the title bar, which the system would make from the large one otherwise
+	m_hSmallIcon = (HICON)::LoadImageW(AfxGetResourceHandle(), MAKEINTRESOURCEW(IDR_MAINFRAME), IMAGE_ICON,
+	    ::GetSystemMetrics(SM_CXSMICON), ::GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR | LR_SHARED);
 
 	// Init dialog pointers
 	Dialogs[CLIENT_CONFIG::PageGeneral] = &GeneralDlg;
@@ -203,7 +220,7 @@ CClient_configDlg::CClient_configDlg(CWnd *pParent /*=NULL*/)
 	Dialogs[CLIENT_CONFIG::PageDirect3DInfo] = &DisplayInformationD3DDlg;
 
 	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
-		m_Items[i] = NULL;
+		m_Items[i] = nullptr;
 }
 
 // ***************************************************************************
@@ -231,6 +248,7 @@ BEGIN_MESSAGE_MAP(CClient_configDlg, CDialog)
 	ON_MESSAGE(WM_PRINTCLIENT, OnPrintClient)
 	ON_MESSAGE(s_ShownMessage, OnShown)
 	ON_WM_QUERYDRAGICON()
+	ON_WM_DESTROY()
 	ON_BN_CLICKED(ID_APPLY, OnApply)
 	ON_BN_CLICKED(ID_DEFAULT, OnDefault)
 	ON_BN_CLICKED(ID_LAUNCH, OnLaunch)
@@ -254,7 +272,7 @@ BOOL CClient_configDlg::OnInitDialog()
 	ASSERT(IDM_ABOUTBOX < 0xF000);
 
 	CMenu *pSysMenu = GetSystemMenu(FALSE);
-	if (pSysMenu != NULL)
+	if (pSysMenu != nullptr)
 	{
 		pSysMenu->AppendMenu(MF_SEPARATOR);
 		pSysMenu->AppendMenu(MF_STRING, IDM_ABOUTBOX, L"");
@@ -263,7 +281,7 @@ BOOL CClient_configDlg::OnInitDialog()
 	// Set the icon for this dialog.  The framework does this automatically
 	//  when the application's main window is not a dialog
 	SetIcon(m_hIcon, TRUE); // Set big icon
-	SetIcon(m_hIcon, FALSE); // Set small icon
+	SetIcon(m_hSmallIcon ? m_hSmallIcon : m_hIcon, FALSE); // Set small icon
 
 	// The dialog has the size of the form of the Qt tool in every language, and the user can't change it: the
 	// texts wrap in their places
@@ -279,7 +297,7 @@ BOOL CClient_configDlg::OnInitDialog()
 
 	// The tree, in the look of the lists of the system
 	nlverify(Tree.SubclassDlgItem(IDC_TREE1, this));
-	::SetWindowTheme(Tree.GetSafeHwnd(), L"Explorer", NULL);
+	::SetWindowTheme(Tree.GetSafeHwnd(), L"Explorer", nullptr);
 	Tree.SendMessage(TVM_SETITEMHEIGHT, FormMetrics.toPixels(FORM::TreeRowHeight), 0);
 	// the tree of the system has some pixels of its own before the text of a row
 	Tree.SendMessage(TVM_SETINDENT, FormMetrics.toPixels(FORM::TreeIndent) - s_TreeTextMargin, 0);
@@ -308,7 +326,7 @@ BOOL CClient_configDlg::OnInitDialog()
 	}
 	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
 	{
-		if (m_Items[i] != NULL && Tree.ItemHasChildren(m_Items[i]))
+		if (m_Items[i] != nullptr && Tree.ItemHasChildren(m_Items[i]))
 			Tree.Expand(m_Items[i], TVE_EXPAND);
 	}
 
@@ -327,23 +345,49 @@ BOOL CClient_configDlg::OnInitDialog()
 
 	setModified(false);
 
-	// Nothing takes the keyboard while the pages are only rendered into pictures
+	// The dialog is shown once it is made (OnShown), unless its pages are only rendered into pictures
 	if (!Localize::isHeadless())
-	{
-		Tree.SetFocus();
 		PostMessage(s_ShownMessage);
-	}
 
 	return FALSE; // return TRUE  unless you set the focus to a control
 }
 
 // ***************************************************************************
 
+void CClient_configDlg::OnDestroy()
+{
+	Localize::unregisterKeys(this);
+	CFormLayout::forget(this);
+	CDialog::OnDestroy();
+}
+
+// ***************************************************************************
+
 LRESULT CClient_configDlg::OnShown(WPARAM /* wParam */, LPARAM /* lParam */)
 {
-	if (m_SplashScreen != NULL && m_SplashScreen->GetSafeHwnd() != NULL)
+	// The dialog is shown first; then the splash screen goes, and the tool tells what it has to, as the Qt tool does
+	const CLIENT_CONFIG::CStartup &startup = theApp.getSystem().Startup;
+	if (startup.HasDesktop)
+	{
+		// on the virtual desktop it was asked for, without being activated
+		std::string error;
+		if (!CLIENT_CONFIG::showWindowOnDesktop(startup, m_hWnd, showWithoutActivating, this, error))
+		{
+			Localize::error(nullptr, NLMISC::utf8ToWide(error), false);
+			EndDialog(IDABORT);
+			return 0;
+		}
+	}
+	else
+	{
+		ShowWindow(SW_SHOW);
+		Tree.SetFocus();
+	}
+	UpdateWindow();
+
+	if (m_SplashScreen != nullptr && m_SplashScreen->GetSafeHwnd() != nullptr)
 		m_SplashScreen->DestroyWindow();
-	m_SplashScreen = NULL;
+	m_SplashScreen = nullptr;
 
 	reportConfigProblems();
 	return 0;
@@ -372,7 +416,7 @@ bool CClient_configDlg::hasPage(CLIENT_CONFIG::TPage page) const
 
 void CClient_configDlg::showPage(CLIENT_CONFIG::TPage page)
 {
-	if (m_Items[page] != NULL)
+	if (m_Items[page] != nullptr)
 		Tree.SelectItem(m_Items[page]);
 }
 
@@ -422,7 +466,7 @@ void CClient_configDlg::retranslate()
 
 	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
 	{
-		if (m_Items[i] != NULL)
+		if (m_Items[i] != nullptr)
 			Tree.SetItemText(m_Items[i], Localize::plainText(CLIENT_CONFIG::Pages[i].TextKey).c_str());
 	}
 
@@ -532,7 +576,7 @@ void CClient_configDlg::loadPicture(CPicture &picture, uint resourceId)
 	// as a section, whose pixels can be reached: a picture of 32 bits has an alpha channel
 	picture.Bitmap = (HBITMAP)::LoadImageW(AfxGetResourceHandle(), MAKEINTRESOURCEW(resourceId), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
 	DIBSECTION section;
-	if (picture.Bitmap == NULL || ::GetObjectW(picture.Bitmap, sizeof(section), &section) != sizeof(section))
+	if (picture.Bitmap == nullptr || ::GetObjectW(picture.Bitmap, sizeof(section), &section) != sizeof(section))
 	{
 		nlwarning("Can't load the picture %u of the resources (%s)", resourceId, NLMISC::formatErrorMessage(NLMISC::getLastError()).c_str());
 		return;
@@ -557,7 +601,7 @@ void CClient_configDlg::loadPicture(CPicture &picture, uint resourceId)
 
 void CClient_configDlg::drawPicture(CDC &dc, const CPicture &picture, const CRect &rect)
 {
-	if (picture.Bitmap == NULL)
+	if (picture.Bitmap == nullptr)
 		return;
 
 	CDC memory;
@@ -614,7 +658,7 @@ void CClient_configDlg::OnPaint()
 LRESULT CClient_configDlg::OnPrintClient(WPARAM wParam, LPARAM /* lParam */)
 {
 	CDC *dc = CDC::FromHandle((HDC)wParam);
-	if (dc != NULL)
+	if (dc != nullptr)
 		paintForm(*dc);
 	return 0;
 }

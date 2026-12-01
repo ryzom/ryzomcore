@@ -36,10 +36,10 @@ class CGeneralDlg : public CBaseDialog
 {
 	// Construction
 public:
-	CGeneralDlg(CWnd *pParent = NULL); // standard constructor
+	CGeneralDlg(CWnd *pParent = nullptr); // standard constructor
 
-	virtual void save(CLIENT_CONFIG::CSettings &settings) const;
-	virtual void layout();
+	virtual void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
+	virtual void layout() NL_OVERRIDE;
 
 	// Dialog Data
 	//{{AFX_DATA(CGeneralDlg)
@@ -48,13 +48,13 @@ public:
 
 	// Implementation
 protected:
-	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings);
+	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
 
 	// Generated message map functions
 	//{{AFX_MSG(CGeneralDlg)
 	afx_msg void OnSleep();
 	afx_msg void OnSaveConfig();
-	virtual BOOL OnInitDialog();
+	virtual BOOL OnInitDialog() NL_OVERRIDE;
 	afx_msg void OnSelchangeLanguage();
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()

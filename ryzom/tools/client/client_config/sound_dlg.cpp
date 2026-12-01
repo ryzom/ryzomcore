@@ -43,7 +43,7 @@ const int s_DriverButtons[CLIENT_CONFIG::SoundDriverCount] = {
 // CSoundDlg dialog
 // ***************************************************************************
 
-CSoundDlg::CSoundDlg(CWnd *pParent /*=NULL*/)
+CSoundDlg::CSoundDlg(CWnd *pParent /*=nullptr*/)
     : CBaseDialog(CSoundDlg::IDD, pParent)
     , m_Driver(CLIENT_CONFIG::SoundDriverOther)
     , m_TrackPosition(0)
@@ -97,6 +97,7 @@ void CSoundDlg::loadSettings(const CLIENT_CONFIG::CSettings &settings)
 	// a driver of the file that is not installed leaves every button unchecked
 	for (int i = 0; i < CLIENT_CONFIG::SoundDriverCount; ++i)
 		CheckDlgButton(s_DriverButtons[i], i == settings.SoundDriver ? BST_CHECKED : BST_UNCHECKED);
+	setRadioTabStop(s_DriverButtons, CLIENT_CONFIG::SoundDriverCount);
 	m_Driver = settings.SoundDriver;
 
 	CheckDlgButton(IDC_SOUND_ON, settings.SoundOn ? BST_CHECKED : BST_UNCHECKED);

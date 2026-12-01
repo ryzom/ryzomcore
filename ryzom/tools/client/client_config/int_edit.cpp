@@ -48,7 +48,10 @@ sint32 CIntEdit::getValue() const
 {
 	CString text;
 	GetWindowText(text);
-	return (sint32)_wtoi(text);
+	sint32 value = 0;
+	if (!NLMISC::fromString(NLMISC::wideToUtf8((LPCWSTR)text), value))
+		value = 0;
+	return value;
 }
 
 // ***************************************************************************

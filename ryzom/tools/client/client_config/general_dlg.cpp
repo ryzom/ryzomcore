@@ -32,7 +32,7 @@
 // CGeneralDlg dialog
 // ***************************************************************************
 
-CGeneralDlg::CGeneralDlg(CWnd *pParent /*=NULL*/)
+CGeneralDlg::CGeneralDlg(CWnd *pParent /*=nullptr*/)
     : CBaseDialog(CGeneralDlg::IDD, pParent)
     , m_Language(-1)
 {
@@ -48,6 +48,7 @@ BEGIN_MESSAGE_MAP(CGeneralDlg, CBaseDialog)
 	ON_BN_CLICKED(IDC_SLEEP, OnSleep)
 	ON_BN_CLICKED(IDC_SAVE_CONFIG, OnSaveConfig)
 	ON_CBN_SELCHANGE(IDC_LANGUAGE, OnSelchangeLanguage)
+	ON_CBN_CLOSEUP(IDC_LANGUAGE, OnSelchangeLanguage)
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
 // clang-format on
@@ -153,6 +154,9 @@ void CGeneralDlg::OnSaveConfig()
 
 void CGeneralDlg::OnSelchangeLanguage()
 {
+	// while the list is open, the player is looking through it: the choice is the one the list closes with
+	if (::SendDlgItemMessageW(m_hWnd, IDC_LANGUAGE, CB_GETDROPPEDSTATE, 0, 0))
+		return;
 	int index = (int)::SendDlgItemMessageW(m_hWnd, IDC_LANGUAGE, CB_GETCURSEL, 0, 0);
 	if (isLoading() || index < 0 || index >= (int)m_LanguageCodes.size() || index == m_Language)
 		return;

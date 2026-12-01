@@ -40,10 +40,10 @@ class CDisplayDlg : public CBaseDialog
 {
 	// Construction
 public:
-	CDisplayDlg(CWnd *pParent = NULL); // standard constructor
+	CDisplayDlg(CWnd *pParent = nullptr); // standard constructor
 
-	virtual void save(CLIENT_CONFIG::CSettings &settings) const;
-	virtual void layout();
+	virtual void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
+	virtual void layout() NL_OVERRIDE;
 
 	// Dialog Data
 	//{{AFX_DATA(CDisplayDlg)
@@ -56,12 +56,12 @@ public:
 
 	// Implementation
 protected:
-	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings);
-	virtual void retranslateTexts();
+	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
+	virtual void retranslateTexts() NL_OVERRIDE;
 
 	// Generated message map functions
 	//{{AFX_MSG(CDisplayDlg)
-	virtual BOOL OnInitDialog();
+	virtual BOOL OnInitDialog() NL_OVERRIDE;
 	afx_msg void OnDriver();
 	afx_msg void OnFullscreen();
 	afx_msg void OnChangeNumber();

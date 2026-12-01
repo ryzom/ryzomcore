@@ -38,7 +38,7 @@ const int s_Values[s_RowCount] = { IDC_D3D_DESCRIPTION, IDC_D3D_DRIVER, IDC_D3D_
 // CDisplayInformationD3DDlg dialog
 // ***************************************************************************
 
-CDisplayInformationD3DDlg::CDisplayInformationD3DDlg(CWnd *pParent /*=NULL*/)
+CDisplayInformationD3DDlg::CDisplayInformationD3DDlg(CWnd *pParent /*=nullptr*/)
     : CBaseDialog(CDisplayInformationD3DDlg::IDD, pParent)
 {
 	//{{AFX_DATA_INIT(CDisplayInformationD3DDlg)

@@ -33,19 +33,26 @@
 #include "nel/misc/cmd_args.h"
 #include "nel/misc/report.h"
 
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+
+// The controls of the system in their current look. The linker puts this into the manifest it makes, whichever way
+// the build then embeds that manifest (CMakeLists.txt).
+#ifdef _MSC_VER
+#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+#endif
+
 // ***************************************************************************
 
 namespace {
-
-const char *const s_RenderPagesArg = "render-pages";
-const char *const s_RenderLanguageArg = "render-language";
 
 /// The picture the tool shows while it looks at the computer
 class CSplashScreen : public CWnd
 {
 public:
 	CSplashScreen()
-	    : m_Bitmap(NULL)
+	    : m_Bitmap(nullptr)
 	{
 	}
 
@@ -59,7 +66,7 @@ public:
 	void show()
 	{
 		m_Bitmap = (HBITMAP)::LoadImageW(AfxGetResourceHandle(), MAKEINTRESOURCEW(IDB_SLASH_SCREEN), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
-		if (m_Bitmap == NULL)
+		if (m_Bitmap == nullptr)
 		{
 			nlwarning("Can't load the picture of the splash screen (%s)", NLMISC::formatErrorMessage(NLMISC::getLastError()).c_str());
 			return;
@@ -70,7 +77,7 @@ public:
 		int height = FormMetrics.toPixels(bitmap.bmHeight);
 		int x = (::GetSystemMetrics(SM_CXSCREEN) - width) / 2;
 		int y = (::GetSystemMetrics(SM_CYSCREEN) - height) / 2;
-		if (!CreateEx(WS_EX_TOOLWINDOW, AfxRegisterWndClass(0, ::LoadCursor(NULL, IDC_ARROW)), L"", WS_POPUP, x, y, width, height, NULL, NULL))
+		if (!CreateEx(WS_EX_TOOLWINDOW, AfxRegisterWndClass(0, ::LoadCursor(nullptr, IDC_ARROW)), L"", WS_POPUP, x, y, width, height, nullptr, nullptr))
 		{
 			nlwarning("Can't create the window of the splash screen (%s)", NLMISC::formatErrorMessage(NLMISC::getLastError()).c_str());
 			return;
@@ -107,19 +114,53 @@ BEGIN_MESSAGE_MAP(CSplashScreen, CWnd)
 END_MESSAGE_MAP()
 // clang-format on
 
-/// The desktop the pages are rendered on
-const wchar_t *const s_RenderDesktopName = L"RyzomConfigurationRenderPages";
-
-/// The tool was started to render its pages into pictures
-bool isRenderOnly()
+/// An error before the tool has its texts: in English, as its message says where the texts are looked for
+int fail(const std::string &error)
 {
-	std::wstring commandLine = ::GetCommandLineW();
-	return commandLine.find(L"--" + NLMISC::utf8ToWide(s_RenderPagesArg)) != std::wstring::npos;
+	Localize::error(nullptr, NLMISC::utf8ToWide(error), false);
+	return 1;
 }
 
-/// The tool runs on the desktop the pages are rendered on
+// --render-pages renders every page of the tool into a picture without showing it, for the developers of the tools:
+// it is not in a final build, as the development features of the client are not. A player has no use for it, and
+// the tool starts itself on a desktop of its own for it, which is what security software looks out for.
+#if !FINAL_VERSION
+
+const char *const s_RenderPagesArg = "render-pages";
+const char *const s_RenderLanguageArg = "render-language";
+
+/// The desktop the pages are rendered on, and what tells the tool that it was started there to render them
+const wchar_t *const s_RenderDesktopName = L"RyzomConfigurationRenderPages";
+const wchar_t *const s_RenderDesktopVariable = L"RYZOM_CONFIGURATION_RENDER_DESKTOP";
+
+/// How long the rendering may take, in milliseconds
+const DWORD s_RenderTimeout = 10 * 60 * 1000;
+
+/// The tool was started to render its pages into pictures: one of its arguments says so
+bool isRenderOnly()
+{
+	bool renderOnly = false;
+	int argc = 0;
+	LPWSTR *argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
+	if (argv == nullptr)
+		return false;
+	std::wstring option = L"--" + NLMISC::utf8ToWide(s_RenderPagesArg);
+	for (int i = 1; i < argc; ++i)
+	{
+		std::wstring argument = argv[i];
+		if (argument == option || argument.compare(0, option.size() + 1, option + L"=") == 0)
+			renderOnly = true;
+	}
+	::LocalFree(argv);
+	return renderOnly;
+}
+
+/// The tool is the one that was started on the desktop the pages are rendered on, by runOnRenderDesktop
 bool isOnRenderDesktop()
 {
+	wchar_t marker[8];
+	if (::GetEnvironmentVariableW(s_RenderDesktopVariable, marker, 8) == 0)
+		return false;
 	wchar_t name[128];
 	name[0] = 0;
 	DWORD needed = 0;
@@ -132,31 +173,78 @@ bool isOnRenderDesktop()
  * The pages are rendered into pictures on a desktop of their own, which is never the one on the screen: there the
  * windows of the tool are shown, so that every control draws itself as it does for the player (a list that is not
  * shown leaves its text out), and nothing appears on the desktop of the user. A program is on the desktop it is
- * started on: the tool starts itself again there, with the arguments it has, and waits for it.
+ * started on: the tool starts itself again there, with the arguments it has, and waits for it. That one ends with
+ * this one, and is stopped when it takes too long.
  * Returns the exit code of the tool.
  */
 int runOnRenderDesktop()
 {
-	HDESK desktop = ::CreateDesktopW(s_RenderDesktopName, NULL, NULL, 0, GENERIC_ALL, NULL);
-	if (desktop == NULL)
+	// started again already, and not where it was started for: no third time
+	wchar_t marker[8];
+	if (::GetEnvironmentVariableW(s_RenderDesktopVariable, marker, 8) != 0)
+	{
+		fprintf(stderr, "The tool was started to render its pages, and is not on the desktop they are rendered on\n");
+		return 1;
+	}
+
+	wchar_t program[4096];
+	DWORD programLength = ::GetModuleFileNameW(nullptr, program, 4096);
+	if (programLength == 0 || programLength >= 4096)
+	{
+		fprintf(stderr, "Can't tell the file of the tool: %s\n", NLMISC::formatErrorMessage(NLMISC::getLastError()).c_str());
+		return 1;
+	}
+
+	HDESK desktop = ::CreateDesktopW(s_RenderDesktopName, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+	if (desktop == nullptr)
 	{
 		fprintf(stderr, "Can't create the desktop the pages are rendered on: %s\n", NLMISC::formatErrorMessage(NLMISC::getLastError()).c_str());
 		return 1;
 	}
 
+	// the tool that renders ends when this one does, however this one ends
+	HANDLE job = ::CreateJobObjectW(nullptr, nullptr);
+	if (job)
+	{
+		JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+		memset(&limits, 0, sizeof(limits));
+		limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+		::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+	}
+
+	// it writes its errors where this one does, when that is somewhere
 	std::wstring commandLine = ::GetCommandLineW();
 	std::wstring desktopName = s_RenderDesktopName;
 	STARTUPINFOW startup;
 	memset(&startup, 0, sizeof(startup));
 	startup.cb = sizeof(startup);
 	startup.lpDesktop = &desktopName[0];
+	startup.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
+	startup.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
+	startup.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
+	bool hasOutput = (startup.hStdOutput != nullptr && startup.hStdOutput != INVALID_HANDLE_VALUE)
+	    || (startup.hStdError != nullptr && startup.hStdError != INVALID_HANDLE_VALUE);
+	if (hasOutput)
+		startup.dwFlags |= STARTF_USESTDHANDLES;
+
 	PROCESS_INFORMATION process;
 	memset(&process, 0, sizeof(process));
 	DWORD exitCode = 1;
-	if (::CreateProcessW(NULL, &commandLine[0], NULL, NULL, TRUE, 0, NULL, NULL, &startup, &process))
+	::SetEnvironmentVariableW(s_RenderDesktopVariable, L"1");
+	if (::CreateProcessW(program, &commandLine[0], nullptr, nullptr, hasOutput ? TRUE : FALSE, CREATE_SUSPENDED, nullptr, nullptr, &startup, &process))
 	{
-		::WaitForSingleObject(process.hProcess, INFINITE);
-		::GetExitCodeProcess(process.hProcess, &exitCode);
+		if (job)
+			::AssignProcessToJobObject(job, process.hProcess);
+		::ResumeThread(process.hThread);
+		if (::WaitForSingleObject(process.hProcess, s_RenderTimeout) == WAIT_OBJECT_0)
+		{
+			::GetExitCodeProcess(process.hProcess, &exitCode);
+		}
+		else
+		{
+			::TerminateProcess(process.hProcess, 1);
+			fprintf(stderr, "The rendering of the pages did not end in %u seconds: stopped\n", (uint)(s_RenderTimeout / 1000));
+		}
 		::CloseHandle(process.hThread);
 		::CloseHandle(process.hProcess);
 	}
@@ -164,16 +252,14 @@ int runOnRenderDesktop()
 	{
 		fprintf(stderr, "Can't start the tool on the desktop the pages are rendered on: %s\n", NLMISC::formatErrorMessage(NLMISC::getLastError()).c_str());
 	}
+	::SetEnvironmentVariableW(s_RenderDesktopVariable, nullptr);
+	if (job)
+		::CloseHandle(job);
 	::CloseDesktop(desktop);
 	return (int)exitCode;
 }
 
-/// An error before the tool has its texts: in English, as its message says where the texts are looked for
-int fail(const std::string &error)
-{
-	Localize::error(NULL, NLMISC::utf8ToWide(error), false);
-	return 1;
-}
+#endif // !FINAL_VERSION
 
 } /* anonymous namespace */
 
@@ -195,10 +281,18 @@ END_MESSAGE_MAP()
 // CClientConfigApp construction
 
 CClientConfigApp::CClientConfigApp()
-    : m_System(NULL)
+    : m_System(nullptr)
     , m_ExitCode(0)
 {
 	// Place all significant initialization in InitInstance
+
+	// The tool scales its dialog with the display itself, as the Qt tool does. The manifest of the tool says so
+	// where the build embeds it; this says it as well, before the tool has a window, for the builds that do not.
+	HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
+	typedef BOOL(WINAPI * TSetProcessDPIAware)(void);
+	TSetProcessDPIAware setProcessDPIAware = user32 ? (TSetProcessDPIAware)::GetProcAddress(user32, "SetProcessDPIAware") : nullptr;
+	if (setProcessDPIAware)
+		setProcessDPIAware();
 }
 
 // ***************************************************************************
@@ -227,9 +321,12 @@ BOOL CClientConfigApp::InitInstance()
 	}
 	catch (const NLMISC::Exception &e)
 	{
+		// the dialog is gone with what was thrown
+		m_pMainWnd = nullptr;
 		m_ExitCode = fail(e.what());
 	}
-	m_System = NULL;
+	m_pMainWnd = nullptr;
+	m_System = nullptr;
 
 	// Since the dialog has been closed, return FALSE so that we exit the
 	//  application, rather than start the application's message pump.
@@ -248,15 +345,18 @@ int CClientConfigApp::ExitInstance()
 
 int CClientConfigApp::run()
 {
+	bool renderOnly = false;
+#if !FINAL_VERSION
 	// The pages rendered into pictures: nothing is shown, no message and no report window of NeL either, and
 	// nothing is written where the configuration is: no log file in the directory the tool is started from, no
 	// client.cfg, no lock file. This is known before anything of NeL is logged.
-	bool renderOnly = isRenderOnly();
+	renderOnly = isRenderOnly();
 	if (renderOnly && !isOnRenderDesktop())
 		return runOnRenderDesktop();
+#endif
 
 	NLMISC::CApplicationContext applicationContext;
-	NLMISC::createDebug(NULL, !renderOnly);
+	NLMISC::createDebug(nullptr, !renderOnly);
 	Localize::setHeadless(renderOnly);
 	if (renderOnly)
 		NLMISC::setReportToolEnabled(false);
@@ -265,8 +365,10 @@ int CClientConfigApp::run()
 	NLMISC::CCmdArgs args;
 	args.setDescription("Ryzom Configuration");
 	CLIENT_CONFIG::addArgs(args);
+#if !FINAL_VERSION
 	args.addArg("", s_RenderPagesArg, "directory", "Render every page into a picture in this directory and quit, without showing a window and without writing a configuration");
 	args.addArg("", s_RenderLanguageArg, "code", "A language of the rendered pages, or all (default: the language of the configuration)", false);
+#endif
 	if (!args.parseCommandLine())
 		return 1;
 
@@ -277,19 +379,28 @@ int CClientConfigApp::run()
 	m_System = &system;
 	CLIENT_CONFIG::readArgs(args, system.Startup);
 
+	// On another virtual desktop (--desktop) the tool has no splash screen, no window of it is ever activated, and
+	// what it has to say before its dialog is there goes to the log
+	bool otherDesktop = system.Startup.HasDesktop && !renderOnly;
+	if (otherDesktop)
+	{
+		CLIENT_CONFIG::stayOffDesktopShown();
+		Localize::setOtherDesktop(true);
+	}
+
 	// one configuration tool at a time, the Qt one or the MFC one
 	CLIENT_CONFIG::CSingleInstance singleInstance;
 	if (!renderOnly && !singleInstance.acquire())
 		return 0;
 
 	CSplashScreen splash;
-	if (!renderOnly)
+	if (!renderOnly && !otherDesktop)
 	{
 		splash.show();
 
 		// Display the window
 		MSG msg;
-		while (::PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+		while (::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
 		{
 			::TranslateMessage(&msg);
 			::DispatchMessageW(&msg);
@@ -311,6 +422,7 @@ int CClientConfigApp::run()
 	CClient_configDlg dlg;
 	m_pMainWnd = &dlg;
 
+#if !FINAL_VERSION
 	if (renderOnly)
 	{
 		std::vector<std::string> languages;
@@ -329,22 +441,36 @@ int CClientConfigApp::run()
 			}
 		}
 		std::vector<std::string> directory = args.getLongArg(s_RenderPagesArg);
+		int result;
 		if (directory.empty())
-			return fail("--render-pages needs the directory for the pictures");
-
-		// the dialog is shown on the desktop of the rendering, which the screen never shows
-		if (!dlg.Create(CClient_configDlg::IDD, NULL))
-			return fail("Can't create the dialog of the tool");
-		dlg.ShowWindow(SW_SHOW);
-		int result = renderPages(dlg, directory.front(), languages);
-		dlg.DestroyWindow();
+		{
+			result = fail("--render-pages needs the directory for the pictures");
+		}
+		else if (!dlg.Create(CClient_configDlg::IDD, nullptr))
+		{
+			result = fail("Can't create the dialog of the tool");
+		}
+		else
+		{
+			// the dialog is shown on the desktop of the rendering, which the screen never shows
+			dlg.ShowWindow(SW_SHOW);
+			result = renderPages(dlg, directory.front(), languages);
+			dlg.DestroyWindow();
+		}
+		m_pMainWnd = nullptr;
 		return result;
 	}
+#endif
 
 	// the splash screen goes once the dialog is shown
 	dlg.setSplashScreen(&splash);
-	dlg.DoModal();
-	return 0;
+	INT_PTR result = dlg.DoModal();
+	m_pMainWnd = nullptr;
+	if (result == -1)
+		return fail("Can't create the dialog of the tool");
+
+	// the dialog could not be shown where it was asked to (--desktop): the log has why
+	return result == IDABORT ? 1 : 0;
 }
 
 // ***************************************************************************

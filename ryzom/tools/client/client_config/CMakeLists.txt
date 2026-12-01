@@ -38,14 +38,25 @@ SET(SRC
         client_config.rc
         res/client_config.rc2
         res/client_config.ico
-        # the controls of the system in their current look, and the scale of the display
-        client_config.manifest
 )
+
+# The tool needs the controls of the system in their current look (Common Controls 6) and tells the system that it
+# scales its dialog itself. How that gets into the program depends on the linker:
+# - the current compilers merge client_config.manifest, a source of the target, into the manifest of the program;
+# - the oldest compiler of the tools has no such merge, and the manifest that is embedded is the one its linker
+#   makes (NL_EMBED_SXS_MANIFEST_MT): the dependency on Common Controls 6 is a linker comment in client_config.cpp,
+#   which that manifest has, and the tool declares itself DPI aware when it starts;
+# - where that manifest is embedded as a resource (NL_EMBED_SXS_MANIFEST_RC), it is client_config_vc90.manifest,
+#   the stock one with the same additions.
+IF(MSVC AND NOT MSVC_VERSION LESS 1600)
+  LIST(APPEND SRC client_config.manifest)
+ENDIF()
 
 SOURCE_GROUP("" FILES ${SRC})
 
 SET(CMAKE_MFC_FLAG 2)
 ADD_EXECUTABLE(ryzom_configuration WIN32 ${SRC})
+SET_TARGET_PROPERTIES(ryzom_configuration PROPERTIES NL_SXS_MANIFEST_MFC TRUE NL_SXS_MANIFEST_FILE ${CMAKE_CURRENT_SOURCE_DIR}/client_config_vc90.manifest)
 SET_TARGET_PROPERTIES(ryzom_configuration PROPERTIES NL_MFC_UNICODE_APP ON) # unicode MFC GUI: pre-VS2010 links need the explicit wWinMain entry (see NL_DEFAULT_PROPS)
 # built in a tree with Qt, of which it has nothing
 SET_TARGET_PROPERTIES(ryzom_configuration PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)

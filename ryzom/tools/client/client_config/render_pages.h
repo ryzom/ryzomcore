@@ -20,6 +20,13 @@
 #include <string>
 #include <vector>
 
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+
+// not in a final build (see client_config.cpp)
+#if !FINAL_VERSION
+
 class CClient_configDlg;
 
 /**
@@ -38,6 +45,8 @@ class CClient_configDlg;
  * \return the exit code of the tool: 0 when every picture was written
  */
 int renderPages(CClient_configDlg &dialog, const std::string &directory, const std::vector<std::string> &languages);
+
+#endif // !FINAL_VERSION
 
 #endif // NL_RENDER_PAGES_H
 
