@@ -8,6 +8,7 @@ NL_TARGET_LIB(pipeline_max_export_common
 
 TARGET_LINK_LIBRARIES(pipeline_max_export_common
 	pipeline_max
+	nel_scene_props
 	NeL::misc
 	NeL::3d
 )

@@ -796,10 +796,16 @@ bool CDocument::validateNewParams(TNodeId id, const CMaterialParams &after, QStr
 	return true;
 }
 
-bool CDocument::pushParamsCommand(TNodeId id, const CMaterialParams &after, int interaction, const QString &text, bool macro, QString *error)
+bool CDocument::pushParamsCommand(TNodeId id, const CMaterialParams &edited, int interaction, const QString &name, bool macro, QString *error)
 {
 	if (!checkEditable(id, error))
 		return false;
+	// The value of the edit is the text as the file stores it: a field shows what the file holds
+	CMaterialParams after = edited;
+	QStringList replaced;
+	if (m_Backend)
+		m_Backend->storedParams(*this, id, after, &replaced);
+	const QString text = replaced.isEmpty() ? name : QString("%1 (a character the file cannot store was replaced by '_')").arg(name);
 	const CMaterialParams &before = node(id)->params();
 	SParamsDiff diff = diffParams(before, after);
 	diff.NameChanged = false;
@@ -815,11 +821,50 @@ bool CDocument::pushParamsCommand(TNodeId id, const CMaterialParams &after, int 
 			*error = why.isEmpty() ? QString("The edit cannot be written back into the file.") : why;
 		return false;
 	}
+	if (!replaced.isEmpty())
+	{
+		SReplacedText r;
+		r.Id = id;
+		for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
+			for (uint k = 0; k < NLMTL::NumMultiBitmapFiles; ++k)
+				if (after.Slots[s].MultiFiles[k] != edited.Slots[s].MultiFiles[k])
+				{
+					r.Where.push_back(std::make_pair(s, k));
+					r.Stored.push_back(after.Slots[s].MultiFiles[k]);
+				}
+		r.Lines = replaced;
+		m_Replaced.push_back(r);
+	}
 	if (macro)
 		m_UndoStack->push(new CParamMacroCommand(this, id, before, after, text));
 	else
 		m_UndoStack->push(new CSetParamsCommand(this, id, before, after, interaction, text));
 	return true;
+}
+
+QStringList CDocument::replacedNotes() const
+{
+	QStringList res;
+	for (size_t i = 0; i < m_Replaced.size(); ++i)
+	{
+		// an edit that was undone, or a text typed over since, is not told
+		const CMaterialNode *n = node(m_Replaced[i].Id);
+		if (!n)
+			continue;
+		bool still = true;
+		for (size_t w = 0; still && w < m_Replaced[i].Where.size(); ++w)
+			if (n->params().Slots[m_Replaced[i].Where[w].first].MultiFiles[m_Replaced[i].Where[w].second] != m_Replaced[i].Stored[w])
+				still = false;
+		if (!still)
+			continue;
+		for (int l = 0; l < m_Replaced[i].Lines.size(); ++l)
+		{
+			const QString line = QString("'%1': %2").arg(n->name(), m_Replaced[i].Lines[l]);
+			if (!res.contains(line))
+				res << line;
+		}
+	}
+	return res;
 }
 
 static bool checkValue(const CParamKey &key, const CParamValue &value, QString *error)
@@ -2216,8 +2261,10 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 			edited.insert(it->first);
 	QString failure;
 	const bool done = m_Backend->save(*this, mode == SaveOverwrite, failure);
-	// what the save said besides its result, whether it wrote or not
-	setSaveNotes(m_Backend->saveNotes());
+	// what the save said besides its result, whether it wrote or not, and the texts the file's form changed
+	setSaveNotes(m_Backend->saveNotes() + replacedNotes());
+	if (done)
+		m_Replaced.clear();
 	if (!done)
 	{
 		if (error)

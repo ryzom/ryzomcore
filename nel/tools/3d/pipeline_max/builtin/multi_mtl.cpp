@@ -36,6 +36,7 @@
 
 // Project includes
 #include "param_block_2.h"
+#include "../stored_text.h"
 
 using namespace std;
 
@@ -165,11 +166,11 @@ bool CMultiMtl::slotEnabled(uint slot, bool &on) const
 	return true;
 }
 
-bool CMultiMtl::slotName(uint slot, std::string &bytes) const
+bool CMultiMtl::slotName(uint slot, std::string &utf8) const
 {
 	const CParamBlock2::SParam *p = slotTab(paramsBlock(), PMB_MULTI_NAMES_PARAM, CParamBlock2::TYPE_STRING);
 	if (!p || slot >= p->TabS.size()) return false;
-	bytes = p->TabS[slot];
+	utf8 = storedTextToUtf8(p->TabS[slot]);
 	return true;
 }
 

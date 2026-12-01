@@ -97,7 +97,8 @@ public:
 	//@{
 	CParamBlock2 *paramsBlock() const;
 	bool slotEnabled(uint slot, bool &on) const;
-	bool slotName(uint slot, std::string &bytes) const;
+	/// The name of a slot, as UTF-8 (the file stores it as 8-bit characters, read as Windows-1252)
+	bool slotName(uint slot, std::string &utf8) const;
 	bool slotMaterialId(uint slot, sint32 &id) const;
 	//@}
 

@@ -72,6 +72,7 @@
 #include "../pipeline_max_export_common/physique_skin.h"
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/node_props.h"
 #include "../pipeline_max_export_zone/pmb_zone_gltf.h"
 
 #include <nel/3d/shape.h>
@@ -535,6 +536,11 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 					break;
 				}
 		}
+		// a coarse mesh slot has no skin, is never MRM and has the vertex format of the coarse mesh manager,
+		// as the direct route builds it
+		const bool coarseSlot = isCoarseMeshSlot(n);
+		if (coarseSlot)
+			hasPhysique = false;
 		if (skipClass)
 		{
 			extras->setString("nel_skip_class", skipClass);
@@ -678,6 +684,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 							tmCache);
 						extras->setBool("nel_interface", true);
 					}
+					if (coarseSlot)
+						mb.VertexFlags = coarseMeshVertexFormat();
 
 					// MRM morph targets — the direct route consumes bsList only in the
 					// single-mesh wantMrm branch (multilod slots and plain meshes never do)
@@ -777,14 +785,14 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 
 		// LOD slot data (used whether this node is a multilod LOD0, a plain mesh, or a slave)
 		extras->setDouble("nel_lod_dist_max", getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f));
-		extras->setDouble("nel_lod_blend_length", getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_BLEND_LENGTH, 0.f));
-		if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_BLEND_IN, "") == "1")
+		extras->setDouble("nel_lod_blend_length", NODEPROPS::nodePropFloat(n, NLSCENEPROPS::LodBlendLength));
+		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendIn))
 			extras->setBool("nel_lod_blend_in", true);
-		if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_BLEND_OUT, "") == "1")
+		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendOut))
 			extras->setBool("nel_lod_blend_out", true);
-		if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
+		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodCoarseMesh))
 			extras->setBool("nel_lod_coarse_mesh", true);
-		if (getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0))
+		if (getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) && !coarseSlot)
 		{
 			extras->setBool("nel_lod_mrm", true);
 			NL3D::CMRMParameters params;
@@ -828,11 +836,11 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 				{
 					std::map<std::string, INode *>::iterator lodIt = nodesByName.find(NLMISC::toLowerAscii(nm));
 					if (lodIt != nodesByName.end()
-						&& getScriptAppDataStr(dynamic_cast<CNodeImpl *>(lodIt->second), NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
+					    && NODEPROPS::nodePropBool(dynamic_cast<CNodeImpl *>(lodIt->second), NLSCENEPROPS::LodCoarseMesh))
 						haveCoarse = true;
 				}
 			}
-			if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_DYNAMIC_MESH, "") == "1")
+			if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodDynamicMesh))
 				extras->setBool("nel_lod_dynamic_mesh", true);
 		}
 		extras->setBool("nel_coarse", haveCoarse);

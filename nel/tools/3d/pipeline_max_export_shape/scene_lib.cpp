@@ -55,6 +55,7 @@
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/node_props.h"
 #include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max/builtin/storage/app_data.h"
 #include "../pipeline_max/builtin/control_keyframer.h"
@@ -158,16 +159,16 @@ bool shapeProcessSelectsNode(INode &node, const NLMISC::CClassId &cid)
 
 	// Accelerator?
 	{
-		std::string accel = getScriptAppDataStr(n, NEL3D_APPDATA_ACCEL, "");
-		if (!accel.empty() && accel != "0" && accel != "32")
+		// a portal or a cluster: the kind is two bits of the entry, and its other bits are options
+		if (NODEPROPS::nodePropInt(n, NLSCENEPROPS::AccelType) != 0)
 			return false;
 	}
 
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_DONOTEXPORT, "") == "1")
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::DontExport))
 		return false;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_COLLISION, "") == "1")
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::Collision))
 		return false;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_COLLISION_EXTERIOR, "") == "1")
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::CollisionExterior))
 		return false;
 
 	return true;

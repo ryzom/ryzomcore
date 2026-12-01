@@ -246,8 +246,30 @@ TEST(PipelineMaxWrite, ParamBlock2StringsAndTabs)
 	EXPECT_TRUE(pb.findParam(3)->StringNull);
 	EXPECT_TRUE(pb.selfTestReencode(err)) << err;
 
+	// A text outside ASCII is stored in the Windows-1252 code page; a character that code page cannot
+	// hold is stored as the replacement character, which the write counts. The text reads back as stored.
+	uint replaced = 7;
+	EXPECT_TRUE(pb.setString(0, "caf\xc3\xa9", err, &replaced)) << err;
+	EXPECT_EQ(replaced, 0u);
+	ASSERT_TRUE(pb.getString(0, s));
+	EXPECT_EQ(s, "caf\xe9");
+	ASSERT_TRUE(pb.getText(0, s));
+	EXPECT_EQ(s, "caf\xc3\xa9");
+	EXPECT_TRUE(pb.setString(0, "\xc5\x82\xc3\xb3"
+	                            "d\xc5\xba",
+	    err, &replaced))
+	    << err;
+	EXPECT_EQ(replaced, 2u);
+	ASSERT_TRUE(pb.getText(0, s));
+	EXPECT_EQ(s, "_\xc3\xb3"
+	             "d_");
+	ASSERT_TRUE(pb.tabText(1, 0, s));
+	EXPECT_EQ(s, "xyz");
+	EXPECT_FALSE(pb.tabText(1, 3, s));
+	EXPECT_FALSE(pb.tabText(0, 0, s));
+	EXPECT_TRUE(pb.setString(0, "abcd", err)) << err;
+
 	// Refused edits change nothing.
-	EXPECT_FALSE(pb.setString(0, "caf\xc3\xa9", err));
 	EXPECT_FALSE(pb.setString(0, std::string("a\0b", 3), err));
 	EXPECT_FALSE(pb.setString(1, "tab", err));
 	EXPECT_FALSE(pb.setTabBool(2, 2, true));

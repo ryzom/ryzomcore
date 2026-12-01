@@ -68,7 +68,9 @@ class CStdUVGen;
  *   a separate asset stream that is not decoded: such a path is not readable here and not
  *   writable.
  * - the legacy file name follows the path when it holds the same path (case-insensitively): it
- *   is 8-bit text of a code page the file does not record, so it only takes 7-bit ASCII.
+ *   is 8-bit text of a code page the file does not record, which is taken to be Windows-1252
+ *   (stored_text.h), so a character of the path that code page cannot hold is the replacement
+ *   character there. The path itself is UTF-16 and holds every character.
  *
  * Raw chunks stay authoritative (overlay, as CMtlBase): nothing is claimed; the edits rewrite the
  * path chunk and the parameter records in place.
@@ -153,8 +155,8 @@ public:
 	bool path(std::string &utf8, std::string &err) const;
 	/// The stored path bytes (UTF-16), for undo; NULL when there is no path child
 	const std::vector<uint8> *pathBytes() const;
-	/// Whether setPath takes the path: the PathInline layout, valid UTF-8 without NUL, and the
-	/// legacy file name rule
+	/// Whether setPath takes the path: the PathInline layout, valid UTF-8 without NUL, and a legacy
+	/// file name that follows must be writable
 	bool canSetPath(const std::string &utf8, std::string &why) const;
 	/// Rewrite the path; the legacy file name follows when it held the same path
 	bool setPath(const std::string &utf8, std::string &err);

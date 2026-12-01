@@ -50,6 +50,7 @@
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/physique_skin.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/node_props.h"
 #include "mesh_eval.h"
 #include "material_build.h"
 #include "material_scene.h"
@@ -247,7 +248,7 @@ static NL3D::IMeshGeom *buildMeshGeomFor(INode &node, NL3D::CMesh::CMeshBuild &b
 {
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 	NL3D::CMRMParameters parameters;
-	bool wantMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0;
+	bool wantMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !isCoarseMeshSlot(n);
 	if (wantMrm)
 		buildMRMParameters(n, parameters);
 	return NLGLTF::buildMeshGeom(buildMesh, numMaxMaterial, wantMrm, parameters);
@@ -257,11 +258,12 @@ static NL3D::IMeshGeom *buildMeshGeomFor(INode &node, NL3D::CMesh::CMeshBuild &b
 static uint8 lodSlotFlags(CNodeImpl *n)
 {
 	uint8 flags = 0;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_BLEND_IN, "") == "1")
+	// a slot blends in and out unless its node says otherwise, as the reference exporter plugin reads it
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendIn))
 		flags |= NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendIn;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_BLEND_OUT, "") == "1")
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendOut))
 		flags |= NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodCoarseMesh))
 		flags |= NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
 	return flags;
 }
@@ -524,7 +526,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		lmRecv.NodeName = name;
 		lmRecv.BaseBuild = buildBaseMesh;
 		lmRecv.MultiLod = lodCount > 0;
-		lmRecv.StaticLod = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_DYNAMIC_MESH, "") != "1";
+		lmRecv.StaticLod = !NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodDynamicMesh);
 		lmRecv.WantMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0;
 		if (lmRecv.WantMrm)
 		{
@@ -556,7 +558,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		// the LOD-slave gate in exportFile that keeps slaves from producing their own .shape).
 		NL3D::CMeshMultiLod::CMeshMultiLodBuild mlBuild;
 		mlBuild.BaseMesh = buildBaseMesh;
-		mlBuild.StaticLod = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_DYNAMIC_MESH, "") != "1";
+		mlBuild.StaticLod = !NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodDynamicMesh);
 
 		uint numMaterials = (uint)buildBaseMesh.Materials.size();
 		bool anyOk = false;
@@ -564,16 +566,20 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		// LOD 0 = the parent node itself
 		{
 			NL3D::CMesh::CMeshBuild buildMesh;
+			const bool coarse0 = isCoarseMeshSlot(n);
+			const bool skin0 = hasPhysique && !coarse0;
 			if (evalAndBuildMesh(node, tmCache, buildBaseMesh, maxBaseBuild, buildMesh, stats,
-			                     hasPhysique))
+			        skin0))
 			{
-				if (hasPhysique && !tryApplyPhysique(node, buildMesh, mods, modApps, ssc, stats))
+				if (skin0 && !tryApplyPhysique(node, buildMesh, mods, modApps, ssc, stats))
 					return nullptr;
-				anySkinned |= hasPhysique;
-				tryApplyInterface(node, buildMesh, tmCache, hasPhysique);
+				anySkinned |= skin0;
+				tryApplyInterface(node, buildMesh, tmCache, skin0);
+				if (coarse0)
+					buildMesh.VertexFlags = coarseMeshVertexFormat();
 				NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
 				slot.DistMax = getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
-				slot.BlendLength = getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_BLEND_LENGTH, 0.f);
+				slot.BlendLength = NODEPROPS::nodePropFloat(n, NLSCENEPROPS::LodBlendLength);
 				slot.Flags = lodSlotFlags(n);
 				if (lmCollect)
 				{
@@ -584,7 +590,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 					lmGeom.BlendLength = slot.BlendLength;
 					lmGeom.SlotFlags = slot.Flags;
 					lmGeom.FirstMaterial = maxBaseBuild.FirstMaterial;
-					lmGeom.GeomMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0;
+					lmGeom.GeomMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !coarse0;
 					if (lmGeom.GeomMrm)
 					{
 						NL3D::CMRMParameters gp;
@@ -629,6 +635,9 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				if (PHYSIQUESKIN::isPhysiqueModifier(sMods[mi]) || PHYSIQUESKIN::isSkinModifier(sMods[mi])) { slavePhys = true; break; }
 			if (options.SkinnedRigid)
 				slavePhys = false;
+			const bool slaveCoarse = isCoarseMeshSlot(sn);
+			if (slaveCoarse)
+				slavePhys = false;
 			NL3D::CMesh::CMeshBuild buildMesh;
 			if (!evalAndBuildMesh(*slave, tmCache, buildBaseMesh, maxBaseBuild, buildMesh, stats,
 			                      slavePhys))
@@ -637,9 +646,11 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				continue;
 			anySkinned |= slavePhys;
 			tryApplyInterface(*slave, buildMesh, tmCache, slavePhys);
+			if (slaveCoarse)
+				buildMesh.VertexFlags = coarseMeshVertexFormat();
 			NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
 			slot.DistMax = getScriptAppDataFloat(sn, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
-			slot.BlendLength = getScriptAppDataFloat(sn, NEL3D_APPDATA_LOD_BLEND_LENGTH, 0.f);
+			slot.BlendLength = NODEPROPS::nodePropFloat(sn, NLSCENEPROPS::LodBlendLength);
 			slot.Flags = lodSlotFlags(sn);
 			if (lmCollect && !slavePhys)
 			{
@@ -650,7 +661,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				lmGeom.BlendLength = slot.BlendLength;
 				lmGeom.SlotFlags = slot.Flags;
 				lmGeom.FirstMaterial = maxBaseBuild.FirstMaterial;
-				lmGeom.GeomMrm = getScriptAppDataInt(sn, NEL3D_APPDATA_LOD_MRM, 0) != 0;
+				lmGeom.GeomMrm = getScriptAppDataInt(sn, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !slaveCoarse;
 				if (lmGeom.GeomMrm)
 				{
 					NL3D::CMRMParameters gp;
@@ -951,7 +962,7 @@ bool nodeHasCoarseLod(INode &node, const SSceneNodes &nodes)
 		std::map<std::string, INode *>::const_iterator lodIt = nodes.NodesByName.find(NLMISC::toLowerAscii(nm));
 		if (lodIt == nodes.NodesByName.end()) continue;
 		CNodeImpl *lodNode = dynamic_cast<CNodeImpl *>(lodIt->second);
-		if (getScriptAppDataStr(lodNode, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
+		if (NODEPROPS::nodePropBool(lodNode, NLSCENEPROPS::LodCoarseMesh))
 			haveCoarse = true;
 	}
 	return haveCoarse;

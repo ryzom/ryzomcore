@@ -61,8 +61,9 @@ class CBitmapTex;
  * - one parameter block with the eight file names bitmap1FileName..bitmap8FileName, ids 0..7,
  *   STRING records: the first positional block whose parameter 0 is a string (the block a reader
  *   by position finds), which the stored definition must also give for a write;
- * - the names are 8-bit text of the code page of the machine that saved the file, which the
- *   file does not record: only 7-bit ASCII is written.
+ * - the names are 8-bit text of a code page the file does not record, which is taken to be
+ *   Windows-1252 (stored_text.h): read as such, and written as such with the replacement
+ *   character for what it cannot hold.
  */
 class CNelMultiBitmap : public CTexmap
 {
@@ -99,8 +100,9 @@ public:
 	CBitmapTex *bitmap() const;
 	/// The block of the file names (see the class comment), NULL when none
 	CParamBlock2 *fileNamesBlock() const;
-	/// File name k (0..7) as stored (8-bit bytes); false when it is not a constant string
-	bool fileName(uint k, std::string &bytes) const;
+	/// File name k (0..7) as UTF-8 (the stored 8-bit characters read as Windows-1252); false when
+	/// it is not a constant string
+	bool fileName(uint k, std::string &utf8) const;
 	/// Every object an edit of the texmap's values writes, each with the one object that holds
 	/// it: the bitmap (held by this texmap) and what its edits write, the block of the file names
 	void editedObjects(std::vector<std::pair<CSceneClass *, CSceneClass *> > &objectAndOwner) const;
@@ -109,9 +111,12 @@ public:
 	//! \name Write
 	//@{
 	/// Whether file name k takes utf8: bitmap<k + 1>FileName through the stored definition must be
-	/// parameter k of fileNamesBlock, stored as a constant string, and utf8 7-bit ASCII
+	/// parameter k of fileNamesBlock, stored as a constant string, and utf8 without a NUL
 	bool canSetFileName(const SScriptClassDef &def, uint k, const std::string &utf8, std::string &why) const;
-	bool setFileName(const SScriptClassDef &def, uint k, const std::string &utf8, std::string &err);
+	/// Writes file name k in the form the file stores it; \a replaced, when given, receives the
+	/// number of characters Windows-1252 cannot hold, which were written as the replacement
+	/// character (fileName gives the name as stored)
+	bool setFileName(const SScriptClassDef &def, uint k, const std::string &utf8, std::string &err, uint *replaced = NULL);
 	//@}
 
 private:

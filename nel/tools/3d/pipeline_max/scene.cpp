@@ -30,6 +30,8 @@
 #include <nel/misc/types_nl.h>
 #include "scene.h"
 
+#include "storage_stream.h"
+
 // STL includes
 #include <iostream>
 
@@ -124,7 +126,13 @@ IStorageObject *CScene::createChunkById(uint16 id, bool container)
 ////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////
 
-CSceneClassContainer::CSceneClassContainer(CScene *scene, const CSceneClassRegistry *sceneClassRegistry, CDllDirectory *dllDirectory, CClassDirectory3 *classDirectory3) : m_Scene(scene), m_SceneClassRegistry(sceneClassRegistry), m_DllDirectory(dllDirectory), m_ClassDirectory3(classDirectory3), m_BuiltinScene(nullptr)
+CSceneClassContainer::CSceneClassContainer(CScene *scene, const CSceneClassRegistry *sceneClassRegistry, CDllDirectory *dllDirectory, CClassDirectory3 *classDirectory3)
+    : m_Scene(scene)
+    , m_SceneClassRegistry(sceneClassRegistry)
+    , m_DllDirectory(dllDirectory)
+    , m_ClassDirectory3(classDirectory3)
+    , m_BuiltinScene(nullptr)
+    , m_ParseVersion(0)
 {
 
 }
@@ -147,6 +155,7 @@ void CSceneClassContainer::toString(std::ostream &ostream, const std::string &pa
 void CSceneClassContainer::parse(uint16 version, uint filter)
 {
 	// Temporary 'readonly' implementation, not modifying m_Chunks!
+	m_ParseVersion = version;
 	m_StorageObjectByIndex.resize(m_Chunks.size());
 	TStorageObjectIterator it = m_Chunks.begin();
 	for (std::vector<CSceneClass *>::size_type i = 0; i < m_StorageObjectByIndex.size(); ++i)
@@ -210,6 +219,54 @@ uint32 CSceneClassContainer::getOrCreateStorageIndex(CSceneClass *storageObject)
 		throw EStorage(msg.c_str());
 	}
 	return it->second;
+}
+
+CSceneClass *CSceneClassContainer::appendObject(uint16 classIndex, const std::vector<uint8> &content, std::string &why)
+{
+	if (m_StorageObjectByIndex.empty() || m_Chunks.size() != m_StorageObjectByIndex.size())
+	{
+		why = "the scene is not parsed";
+		return nullptr;
+	}
+	if (!CSceneClass::layoutVersionKnown(m_Scene->version(), why)) return nullptr;
+	// The classes that make new objects are proven on the files of one version; a file of the later known version
+	// takes edits of the values it has, and no new object
+	if (m_Scene->version() != Version9)
+	{
+		why = NLMISC::toString("objects are added to files of the Scene version 0x%04x only; this file is of the later version 0x%04x, where the values of what "
+		                       "the file has can be edited",
+		    (uint32)Version9, (uint32)m_Scene->version());
+		return nullptr;
+	}
+	if (classIndex != 0x2032 && classIndex != 0x2033 && !m_ClassDirectory3->hasIndex(classIndex))
+	{
+		why = NLMISC::toString("the class directory of the file has no class %u", (uint32)classIndex);
+		return nullptr;
+	}
+	CSceneClass *object = static_cast<CSceneClass *>(createChunkById(classIndex, true));
+	try
+	{
+		std::vector<uint8> bytes = content;
+		CStorageStream stream(bytes);
+		object->serial(stream);
+	}
+	catch (const std::exception &e)
+	{
+		why = std::string("the content of the object does not read as chunks: ") + e.what();
+		delete object;
+		return nullptr;
+	}
+	// before the scene object, the last of the file
+	TStorageObjectIterator last = m_Chunks.end();
+	--last;
+	m_Chunks.insert(last, TStorageObjectWithId(classIndex, object));
+	m_StorageObjectByIndex.insert(m_StorageObjectByIndex.end() - 1, object);
+	m_StorageObjectToIndex.clear();
+	for (std::vector<CSceneClass *>::size_type i = 0; i < m_StorageObjectByIndex.size(); ++i)
+		m_StorageObjectToIndex[m_StorageObjectByIndex[i]] = (uint32)i;
+	// its references resolve against the objects as they are numbered now
+	object->parse(m_ParseVersion);
+	return object;
 }
 
 bool CSceneClassContainer::findStorageIndex(const CSceneClass *storageObject, uint32 &index) const

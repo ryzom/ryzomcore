@@ -2447,6 +2447,14 @@ int main(int argc, char **argv)
 	bool doUvgenDump = false;
 	bool doWriteForms = false;
 	bool doMtlCensus = false;
+	bool doNelCensus = false;
+	bool doLayoutCensus = false;
+	bool doObjectDump = false;
+	bool doTextCensus = false;
+	bool doAppDataStructural = false;
+	bool doNelObjectTest = false;
+	bool doNelWriteSamples = false;
+	bool doNelCloneTest = false;
 	bool doMtlNullSave = false;
 	bool doMtlEditTest = false;
 	std::string tempDir;
@@ -2478,6 +2486,14 @@ int main(int argc, char **argv)
 		else if (a == "--uvgen-dump") doUvgenDump = true;
 		else if (a == "--write-forms") doWriteForms = true;
 		else if (a == "--mtl-census") doMtlCensus = true;
+		else if (a == "--nel-census") doNelCensus = true;
+		else if (a == "--layout-census") doLayoutCensus = true;
+		else if (a == "--object-dump") doObjectDump = true;
+		else if (a == "--text-census") doTextCensus = true;
+		else if (a == "--appdata-structural-test") doAppDataStructural = true;
+		else if (a == "--nel-object-test") doNelObjectTest = true;
+		else if (a == "--nel-write-samples") doNelWriteSamples = true;
+		else if (a == "--nel-clone-test") doNelCloneTest = true;
 		else if (a == "--mtl-null-save") doMtlNullSave = true;
 		else if (a == "--mtl-edit-test") doMtlEditTest = true;
 		else if (a == "--temp-dir" && i + 1 < argc) tempDir = argv[++i];
@@ -2505,6 +2521,17 @@ int main(int argc, char **argv)
 			if (tempPrefix[i] == '\\') tempPrefix[i] = '/';
 		if (tempPrefix[tempPrefix.size() - 1] != '/') tempPrefix += '/';
 		g_tempPath = tempPrefix + "pipeline_max_corpus_test." + NLMISC::toString((sint32)PMCT_GETPID()) + ".tmp";
+	}
+	if (doNelWriteSamples)
+	{
+		if (tempDir.empty())
+		{
+			std::cerr << "--nel-write-samples needs --temp-dir <folder the samples go to>\n";
+			return 2;
+		}
+		// The document helper's file operations (NLMISC::CFile) need a NeL context.
+		NLMISC::CApplicationContext appContext;
+		return nelWriteSamples(maxFile, tempPrefix);
 	}
 	if (doMtlNullSave || doMtlEditTest)
 	{
@@ -2535,6 +2562,20 @@ int main(int argc, char **argv)
 
 	if (doMtlCensus)
 		return mtlCensus(maxFile, in, &reg, verbose);
+	if (doNelCensus)
+		return nelCensus(maxFile, in, &reg, verbose);
+	if (doLayoutCensus)
+		return layoutCensus(maxFile, in, &reg, verbose);
+	if (doObjectDump)
+		return objectDump(maxFile, in, &reg, verbose);
+	if (doTextCensus)
+		return textCensus(maxFile, in, &reg, verbose);
+	if (doAppDataStructural)
+		return appDataStructuralTest(maxFile, in, &reg, verbose);
+	if (doNelObjectTest)
+		return nelObjectTest(maxFile, in, &reg, verbose);
+	if (doNelCloneTest)
+		return nelCloneTest(maxFile, in, &reg, verbose);
 
 	if (doPb2SelfTest)
 	{

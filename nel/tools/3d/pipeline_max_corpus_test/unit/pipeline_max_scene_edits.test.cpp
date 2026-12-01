@@ -45,11 +45,13 @@
 
 #include "../../pipeline_max/storage_stream.h"
 #include "../../pipeline_max/storage_object.h"
+#include "../../pipeline_max/stored_text.h"
 #include "../../pipeline_max/class_directory_3.h"
 #include "../../pipeline_max/dll_directory.h"
 #include "../../pipeline_max/config.h"
 #include "../../pipeline_max/scene.h"
 #include "../../pipeline_max/full_registry.h"
+#include "../../pipeline_max/builtin/storage/app_data.h"
 #include "../../pipeline_max/builtin/node_impl.h"
 #include "../../pipeline_max/builtin/root_node.h"
 #include "../../pipeline_max/builtin/scene_impl.h"
@@ -61,6 +63,7 @@
 #include "../../pipeline_max/builtin/param_block_2.h"
 #include "../../pipeline_max/builtin/scripted_plugin.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
+#include "../../pipeline_max_export_common/node_props.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -664,6 +667,617 @@ TEST(PipelineMaxSceneEdits, NelMaterialTextureReferences)
 		EXPECT_FALSE(mtl->setTexture(def, 0, nullptr, why));
 		EXPECT_NE(why.find("flat array of 0, without reference slot 0"), std::string::npos) << why;
 		EXPECT_EQ(s.write(), stream);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Application data of a node
+
+namespace {
+
+struct SEntry
+{
+	uint32 SubId;
+	std::string Text;
+	SEntry(uint32 subId, const std::string &text)
+	    : SubId(subId)
+	    , Text(text)
+	{
+	}
+};
+
+/// The application data chunk of script entries, as the modelling program stores it: the count, then one
+/// container per entry with its key (class, superclass, sub-id, size) and its terminated text
+TBytes appDataChunk(const std::vector<SEntry> &entries)
+{
+	std::vector<TBytes> children;
+	children.push_back(leaf(0x0100, u32((uint32)entries.size())));
+	for (size_t i = 0; i < entries.size(); ++i)
+	{
+		TBytes value(entries[i].Text.begin(), entries[i].Text.end());
+		value.push_back(0);
+		TBytes key;
+		put32(key, STORAGE::CAppData::ScriptClassId.a());
+		put32(key, STORAGE::CAppData::ScriptClassId.b());
+		put32(key, STORAGE::CAppData::ScriptSuperClassId);
+		put32(key, entries[i].SubId);
+		put32(key, (uint32)value.size());
+		children.push_back(cont(0x0110, { leaf(0x0120, key), leaf(0x0130, value) }));
+	}
+	return cont(0x2150, children);
+}
+
+/// A scene whose node (5) stores these chunks before its references
+std::vector<SObject> appDataScene(const std::vector<TBytes> &before)
+{
+	std::vector<SObject> o = sceneStart();
+	o.push_back(SObject(CStdMat2::ClassId, CStdMat2::SuperClassId));
+	o.push_back(SObject(CStdMat2::ClassId, CStdMat2::SuperClassId));
+	std::vector<TBytes> node = before;
+	node.push_back(refsMap(pairs(1, 1, 6, 1)));
+	node.push_back(leaf(0x09ce, u32(0x0c)));
+	TBytes parent;
+	put32(parent, 0);
+	put32(parent, 0);
+	node.push_back(leaf(0x0960, parent));
+	node.push_back(leaf(0x0962, utf16("Box01")));
+	o.push_back(SObject(CNodeImpl::ClassId, CNodeImpl::SuperClassId, node));
+	o.push_back(sceneObject());
+	return o;
+}
+
+TBytes appDataStream(const std::vector<TBytes> &before, uint16 version = Version9)
+{
+	TBytes cd, stream;
+	sceneBytes(version, appDataScene(before), cd, stream);
+	return stream;
+}
+
+TBytes appDataDirectory()
+{
+	TBytes cd, stream;
+	sceneBytes(Version9, appDataScene(std::vector<TBytes>()), cd, stream);
+	return cd;
+}
+
+const uint32 s_DontExport = 1423062565, s_IgName = 1423062564, s_DistMax = 1423062552;
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxSceneEdits, AppDataOnANodeThatHasNone)
+{
+	// The chunk is made as the first chunk of the node, before its references: where every node of the
+	// graphics repository that has one stores it, and where the modelling program puts it on a node that
+	// had none (probe H_storage_steps, step 01)
+	const TBytes plain = appDataStream({});
+	const TBytes want = appDataStream({ appDataChunk({ SEntry(s_DontExport, "1") }) });
+	{
+		CMemoryScene s(appDataDirectory(), plain);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node);
+		EXPECT_EQ(node->existingAppData(), nullptr);
+		ASSERT_TRUE(node->appData()->setScriptString(s_DontExport, "1"));
+		EXPECT_FALSE(node->appData()->storedInFile());
+		EXPECT_EQ(s.write(), want);
+	}
+	// read again: the entry is there; taken out again, the node is stored as it was, without a chunk
+	{
+		CMemoryScene s(appDataDirectory(), want);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node && node->existingAppData());
+		std::string text, why;
+		EXPECT_TRUE(node->existingAppData()->getScriptString(s_DontExport, text));
+		EXPECT_EQ(text, "1");
+		EXPECT_TRUE(node->existingAppData()->storedInFile());
+		EXPECT_EQ(s.write(), want);
+	}
+	{
+		CMemoryScene s(appDataDirectory(), plain);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node);
+		std::string why;
+		ASSERT_TRUE(node->appData()->setScriptString(s_DontExport, "1"));
+		ASSERT_TRUE(node->appData()->eraseScriptString(s_DontExport, why)) << why;
+		EXPECT_EQ(s.write(), plain);
+	}
+	// after the chunk 0x2140 of a node that has one
+	{
+		const TBytes other = leaf(0x2140, u32(7));
+		CMemoryScene s(appDataDirectory(), appDataStream({ other }));
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node);
+		ASSERT_TRUE(node->appData()->setScriptString(s_IgName, "street"));
+		EXPECT_EQ(s.write(), appDataStream({ other, appDataChunk({ SEntry(s_IgName, "street") }) }));
+	}
+}
+
+TEST(PipelineMaxSceneEdits, AppDataEntriesAddedChangedAndErased)
+{
+	const TBytes one = appDataStream({ appDataChunk({ SEntry(s_DontExport, "1") }) });
+	// a new entry goes after the stored ones (the modelling program appends, step 02 of the probe); a value
+	// of another length changes the sizes above it only
+	{
+		CMemoryScene s(appDataDirectory(), one);
+		STORAGE::CAppData *ad = dynamic_cast<CNodeImpl *>(s.object(s_Node))->existingAppData();
+		ASSERT_TRUE(ad);
+		ASSERT_TRUE(ad->setScriptString(s_IgName, "probe_ig"));
+		ASSERT_TRUE(ad->setScriptString(s_DontExport, "0"));
+		ASSERT_TRUE(ad->setScriptString(s_DistMax, "250.5"));
+		EXPECT_TRUE(ad->hasScriptEntry(s_DistMax));
+		EXPECT_EQ(ad->getScriptFloat(s_DistMax, 0.0f), 250.5f);
+		EXPECT_EQ(ad->getScriptInt(s_DontExport, 7), 0);
+		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(s_DontExport, "0"), SEntry(s_IgName, "probe_ig"), SEntry(s_DistMax, "250.5") }) }));
+	}
+	// an entry in the middle taken out: the others keep their order
+	{
+		CMemoryScene s(appDataDirectory(), appDataStream({ appDataChunk({ SEntry(s_DontExport, "0"), SEntry(s_IgName, "probe_ig"), SEntry(s_DistMax, "250.5") }) }));
+		STORAGE::CAppData *ad = dynamic_cast<CNodeImpl *>(s.object(s_Node))->existingAppData();
+		ASSERT_TRUE(ad);
+		std::string why;
+		ASSERT_TRUE(ad->eraseScriptString(s_IgName, why)) << why;
+		EXPECT_FALSE(ad->hasScriptEntry(s_IgName));
+		// an entry that is not there: nothing to do
+		EXPECT_TRUE(ad->eraseScriptString(s_IgName, why));
+		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(s_DontExport, "0"), SEntry(s_DistMax, "250.5") }) }));
+	}
+	// the last entry of a chunk the file stores taken out: the chunk stays, empty, as the modelling program
+	// stores a node whose entries were all deleted (step 03 of the probe)
+	{
+		CMemoryScene s(appDataDirectory(), one);
+		STORAGE::CAppData *ad = dynamic_cast<CNodeImpl *>(s.object(s_Node))->existingAppData();
+		ASSERT_TRUE(ad);
+		std::string why;
+		ASSERT_TRUE(ad->eraseScriptString(s_DontExport, why)) << why;
+		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({}) }));
+	}
+}
+
+TEST(PipelineMaxSceneEdits, AnEmptyAppDataChunkIsReadAndKept)
+{
+	const TBytes empty = appDataStream({ appDataChunk({}) });
+	{
+		CMemoryScene s(appDataDirectory(), empty);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node && node->existingAppData());
+		EXPECT_TRUE(node->existingAppData()->entries().empty());
+		EXPECT_EQ(s.write(), empty);
+	}
+	{
+		CMemoryScene s(appDataDirectory(), empty);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node && node->existingAppData());
+		ASSERT_TRUE(node->existingAppData()->setScriptString(s_DontExport, "1"));
+		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(s_DontExport, "1") }) }));
+	}
+}
+
+TEST(PipelineMaxSceneEdits, AppDataRefusals)
+{
+	// a file of a Scene version the edits were not checked on: nothing is written, nothing erased
+	{
+		TBytes cd, stream;
+		sceneBytes(0x2004, appDataScene({ appDataChunk({ SEntry(s_DontExport, "1") }) }), cd, stream);
+		CMemoryScene s(cd, stream);
+		STORAGE::CAppData *ad = dynamic_cast<CNodeImpl *>(s.object(s_Node))->existingAppData();
+		ASSERT_TRUE(ad);
+		std::string why;
+		EXPECT_FALSE(ad->setScriptString(s_DontExport, "0"));
+		EXPECT_FALSE(ad->eraseScriptString(s_DontExport, why));
+		EXPECT_NE(why.find("0x2004"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), stream);
+	}
+	// a text with a NUL is not a value of an entry
+	{
+		CMemoryScene s(appDataDirectory(), appDataStream({}));
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node);
+		EXPECT_FALSE(node->appData()->setScriptString(s_IgName, std::string("a\0b", 3)));
+		EXPECT_EQ(s.write(), appDataStream({}));
+	}
+}
+
+TEST(PipelineMaxSceneEdits, ScriptValueTexts)
+{
+	typedef STORAGE::CAppData A;
+	EXPECT_EQ(A::scriptTextOfInt(32), "32");
+	EXPECT_EQ(A::scriptTextOfInt(-1), "-1");
+	EXPECT_EQ(A::scriptTextOfFloat(1000.0f), "1000");
+	EXPECT_EQ(A::scriptTextOfFloat(0.1f), "0.1");
+	EXPECT_EQ(A::scriptTextOfFloat(1.4f), "1.4");
+	EXPECT_EQ(A::scriptTextOfFloat(0.005f), "0.005");
+	EXPECT_EQ(A::scriptTextOfColor(39, 57, 97, 255), "39 57 97 255");
+	sint32 i = 0;
+	EXPECT_TRUE(A::scriptTextToInt("32", i));
+	EXPECT_EQ(i, 32);
+	EXPECT_FALSE(A::scriptTextToInt("street", i));
+	float f = 0.0f;
+	EXPECT_TRUE(A::scriptTextToFloat("250.5", f));
+	EXPECT_EQ(f, 250.5f);
+	// what the dialog wrote under a locale with a decimal comma (47 950 bone distances and 254 interface
+	// thresholds of the graphics repository): the reference exporter plugin reads the comma as a point
+	EXPECT_TRUE(A::scriptTextToFloat("10,000000", f));
+	EXPECT_EQ(f, 10.0f);
+	EXPECT_TRUE(A::scriptTextToFloat("0,100000", f));
+	EXPECT_EQ(f, 0.1f);
+	EXPECT_TRUE(A::scriptTextToFloat("0.005", f));
+	EXPECT_EQ(f, 0.005f);
+	EXPECT_TRUE(A::scriptTextToFloat(" -1.5e2x", f));
+	EXPECT_EQ(f, -150.0f);
+	EXPECT_TRUE(A::scriptTextToFloat("1.0", f));
+	EXPECT_EQ(f, 1.0f);
+	EXPECT_TRUE(A::scriptTextToFloat("5.", f));
+	EXPECT_EQ(f, 5.0f);
+	EXPECT_TRUE(A::scriptTextToFloat(".5", f));
+	EXPECT_EQ(f, 0.5f);
+	f = 3.0f;
+	EXPECT_FALSE(A::scriptTextToFloat("", f));
+	EXPECT_FALSE(A::scriptTextToFloat("<different values>", f));
+	EXPECT_FALSE(A::scriptTextToFloat("-", f));
+	EXPECT_EQ(f, 3.0f);
+	// every float written reads back as itself
+	const float values[] = { 0.0f, 1.0f, 0.02f, 1.4f, 15.0f, 0.1f, 200.0f, 1e-5f, 123456.7f, -0.25f };
+	for (size_t k = 0; k < sizeof(values) / sizeof(values[0]); ++k)
+	{
+		float back = -1.0f;
+		ASSERT_TRUE(A::scriptTextToFloat(A::scriptTextOfFloat(values[k]), back));
+		// "%g" keeps six digits: the value read back is the one a second write gives again
+		EXPECT_EQ(A::scriptTextOfFloat(back), A::scriptTextOfFloat(values[k]));
+	}
+	uint8 c[4] = { 1, 2, 3, 4 };
+	A::scriptTextToColor("39 57 97 255", c);
+	EXPECT_EQ(c[0], 39);
+	EXPECT_EQ(c[1], 57);
+	EXPECT_EQ(c[2], 97);
+	EXPECT_EQ(c[3], 255);
+	A::scriptTextToColor("12 34", c);
+	EXPECT_EQ(c[0], 12);
+	EXPECT_EQ(c[1], 34);
+	EXPECT_EQ(c[2], 255);
+	EXPECT_EQ(c[3], 255);
+	A::scriptTextToColor("300 -5 0 0", c);
+	EXPECT_EQ(c[0], 255);
+	EXPECT_EQ(c[1], 0);
+	EXPECT_EQ(c[3], 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The text of 8-bit strings
+
+TEST(PipelineMaxSceneEdits, StoredTextIsReadAsWindows1252)
+{
+	uint replaced = 7;
+	// ASCII is the text
+	EXPECT_EQ(storedTextToUtf8("fy_s1_baobab_a.shape", &replaced), "fy_s1_baobab_a.shape");
+	EXPECT_EQ(replaced, 0u);
+	EXPECT_TRUE(storedTextIsAscii("fy_s1_baobab_a.shape"));
+	EXPECT_EQ(storedTextToUtf8(std::string()), std::string());
+	// a letter of the code page
+	EXPECT_EQ(storedTextToUtf8("poign\xe9"
+	                           "e",
+	              &replaced),
+	    "poign\xc3\xa9"
+	    "e");
+	EXPECT_EQ(replaced, 0u);
+	EXPECT_FALSE(storedTextIsAscii("poign\xe9"
+	                               "e"));
+	// the bytes 0x80 to 0x9f are the characters Windows-1252 puts there, not control characters
+	EXPECT_EQ(storedTextToUtf8("\x80\x8c\x9c\x99"), "\xe2\x82\xac\xc5\x92\xc5\x93\xe2\x84\xa2");
+	// nothing is detected from the bytes: two bytes that would be one letter in UTF-8 are the two
+	// letters they are in Windows-1252 ("A" with tilde, the copyright sign)
+	EXPECT_EQ(storedTextToUtf8("caf\xc3\xa9", &replaced), "caf\xc3\x83\xc2\xa9");
+	EXPECT_EQ(replaced, 0u);
+	// the five bytes Windows-1252 does not define are the replacement character, and counted
+	EXPECT_EQ(storedTextToUtf8("a\x81"
+	                           "b\x8d\x8f\x90\x9d"
+	                           "c",
+	              &replaced),
+	    "a_b____c");
+	EXPECT_EQ(replaced, 5u);
+	EXPECT_EQ(StoredTextReplacement, '_');
+	// every byte has a text, and every byte Windows-1252 defines comes back from its text
+	for (uint b = 1; b < 256; ++b)
+	{
+		const std::string bytes(1, (char)b);
+		uint r = 0, w = 0;
+		const std::string text = storedTextToUtf8(bytes, &r);
+		ASSERT_FALSE(text.empty()) << b;
+		const bool undefined = b == 0x81 || b == 0x8d || b == 0x8f || b == 0x90 || b == 0x9d;
+		EXPECT_EQ(r, undefined ? 1u : 0u) << b;
+		if (!undefined)
+		{
+			EXPECT_EQ(utf8ToStoredText(text, &w), bytes) << b;
+			EXPECT_EQ(w, 0u) << b;
+		}
+	}
+}
+
+TEST(PipelineMaxSceneEdits, TextIsStoredAsWindows1252)
+{
+	uint replaced = 7;
+	EXPECT_EQ(utf8ToStoredText("lantern_01.ps", &replaced), "lantern_01.ps");
+	EXPECT_EQ(replaced, 0u);
+	EXPECT_EQ(utf8ToStoredText("c\xc3\xa9r\xc3\xa9monie", &replaced), "c\xe9r\xe9monie");
+	EXPECT_EQ(replaced, 0u);
+	// the euro sign and the ligature are in the code page, at 0x80 and 0x9c
+	EXPECT_EQ(utf8ToStoredText("\xe2\x82\xac \xc5\x93uvre", &replaced), "\x80 \x9cuvre");
+	EXPECT_EQ(replaced, 0u);
+	// a character the code page does not have is the replacement character, one for one character
+	// whatever its length in UTF-8: a Polish letter, a CJK character, an emoji
+	EXPECT_EQ(utf8ToStoredText("a\xc5\x82"
+	                           "b\xe4\xb8\xad"
+	                           "c\xf0\x9f\x98\x80"
+	                           "d",
+	              &replaced),
+	    "a_b_c_d");
+	EXPECT_EQ(replaced, 3u);
+	// what was replaced reads back as the replacement: the text shown after the edit
+	EXPECT_EQ(storedTextToUtf8(utf8ToStoredText("\xc5\x82\xc3\xb3"
+	                                            "d\xc5\xba")),
+	    "_\xc3\xb3"
+	    "d_");
+	// bytes that are no UTF-8 (a lone continuation byte, a cut sequence, an overlong form) are replaced
+	// as well, one for each byte
+	EXPECT_EQ(utf8ToStoredText("a\xa9"
+	                           "b",
+	              &replaced),
+	    "a_b");
+	EXPECT_EQ(replaced, 1u);
+	EXPECT_EQ(utf8ToStoredText("a\xc3", &replaced), "a_");
+	EXPECT_EQ(replaced, 1u);
+	EXPECT_EQ(utf8ToStoredText("\xc0\xaf", &replaced), "__");
+	EXPECT_EQ(replaced, 2u);
+	// a control character of the C1 range has no byte either (the bytes there are other characters)
+	EXPECT_EQ(utf8ToStoredText("\xc2\x81", &replaced), "_");
+	EXPECT_EQ(replaced, 1u);
+}
+
+TEST(PipelineMaxSceneEdits, ScriptEntryText)
+{
+	// an entry stored by the modelling program on a machine of the French code page, and one whose value
+	// goes on after its terminator (the interface file entries of the corpus do)
+	const uint32 interfaceFile = 1423062700;
+	const std::string tail("a.max\0\xff\x81zz", 10);
+	const TBytes stored = appDataStream({ appDataChunk({ SEntry(s_IgName, "\xe9"
+	                                                                      "curie"),
+	    SEntry(interfaceFile, tail) }) });
+	{
+		CMemoryScene s(appDataDirectory(), stored);
+		STORAGE::CAppData *ad = dynamic_cast<CNodeImpl *>(s.object(s_Node))->existingAppData();
+		ASSERT_TRUE(ad);
+		std::string text, bytes;
+		ASSERT_TRUE(ad->getScriptText(s_IgName, text));
+		EXPECT_EQ(text, "\xc3\xa9"
+		                "curie");
+		ASSERT_TRUE(ad->getScriptString(s_IgName, bytes));
+		EXPECT_EQ(bytes, "\xe9"
+		                 "curie");
+		// the text ends at the first NUL, as the reference exporter plugin reads the value
+		ASSERT_TRUE(ad->getScriptText(interfaceFile, text));
+		EXPECT_EQ(text, "a.max");
+		EXPECT_FALSE(ad->getScriptText(s_DistMax, text));
+		// reading rewrites nothing
+		EXPECT_EQ(s.write(), stored);
+	}
+	// a text typed now is stored in the code page; what it cannot hold is replaced and counted
+	{
+		CMemoryScene s(appDataDirectory(), stored);
+		STORAGE::CAppData *ad = dynamic_cast<CNodeImpl *>(s.object(s_Node))->existingAppData();
+		ASSERT_TRUE(ad);
+		std::string text, bytes;
+		uint replaced = 7;
+		ASSERT_TRUE(ad->setScriptText(s_IgName, "for\xc3\xaat_\xc5\x82", &replaced));
+		EXPECT_EQ(replaced, 1u);
+		ASSERT_TRUE(ad->getScriptString(s_IgName, bytes));
+		EXPECT_EQ(bytes, "for\xeat__");
+		ASSERT_TRUE(ad->getScriptText(s_IgName, text));
+		EXPECT_EQ(text, "for\xc3\xaat__");
+		EXPECT_FALSE(ad->setScriptText(s_IgName, std::string("a\0b", 3)));
+		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(s_IgName, "for\xeat__"), SEntry(interfaceFile, tail) }) }));
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// The NeL properties of a node through the catalogue
+
+TEST(PipelineMaxSceneEdits, NodePropertiesAreReadAsTheExportReadsThem)
+{
+	using namespace NLSCENEPROPS;
+	const uint32 lodCount = 1423062537, accel = 1423062561, collision = 1423062613, blendLength = 1423062553, lmcSun = 1423062640;
+	const TBytes stored = appDataStream({ appDataChunk({ SEntry(s_IgName, "fy_inn"), SEntry(s_DontExport, "2"), SEntry(collision, "2"), SEntry(s_DistMax, "250,5"),
+	    SEntry(accel, "34"), SEntry(lodCount, "2"), SEntry(lodCount + 1, "tree_lod1"), SEntry(lodCount + 2, "tree_lod2"), SEntry(lodCount + 3, "left over"),
+	    SEntry(lmcSun, "10 20 30 255"), SEntry(blendLength, "soon") }) });
+	CMemoryScene s(appDataDirectory(), stored);
+	CSceneClass *node = s.object(s_Node);
+	NODEPROPS::CMaxNodeProps props(node);
+	EXPECT_EQ(NODEPROPS::nodePropString(node, InstanceGroup), "fy_inn");
+	// a switch the reference tests for "not 0", and one it tests for "1"
+	EXPECT_TRUE(NODEPROPS::nodePropBool(node, DontExport));
+	EXPECT_FALSE(NODEPROPS::nodePropBool(node, Collision));
+	// a decimal comma, as a dialog on a machine of that locale wrote it
+	EXPECT_EQ(NODEPROPS::nodePropFloat(node, LodDistMax), 250.5f);
+	// the parts of the accelerator entry: a cluster, clusterized, audible like visible (the bit is stored the other way round)
+	EXPECT_EQ(NODEPROPS::nodePropInt(node, AccelType), 2);
+	EXPECT_TRUE(NODEPROPS::nodePropBool(node, AccelClusterize));
+	EXPECT_FALSE(NODEPROPS::nodePropBool(node, AccelDynamicPortal));
+	EXPECT_TRUE(NODEPROPS::nodePropBool(node, AccelAudibleLikeVisible));
+	// the list has as many names as its count says
+	std::vector<std::string> names;
+	NODEPROPS::nodePropStringList(node, LodNames, names);
+	ASSERT_EQ(names.size(), 2u);
+	EXPECT_EQ(names[0], "tree_lod1");
+	EXPECT_EQ(names[1], "tree_lod2");
+	EXPECT_EQ(NODEPROPS::nodePropColor(node, LmcAmbientSun), NLMISC::CRGBA(10, 20, 30));
+	// a text where a number is read: the default of the export, and the entry is there all the same
+	CPropValue value;
+	EXPECT_FALSE(props.stored(LodBlendLength, value));
+	EXPECT_TRUE(props.hasEntry(LodBlendLength));
+	EXPECT_EQ(NODEPROPS::nodePropFloat(node, LodBlendLength), 5.f);
+	// nothing stored: the defaults of the reference exporter plugin
+	EXPECT_FALSE(props.hasEntry(LodBlendIn));
+	EXPECT_TRUE(NODEPROPS::nodePropBool(node, LodBlendIn));
+	EXPECT_TRUE(NODEPROPS::nodePropBool(node, RealtimeLight));
+	EXPECT_EQ(NODEPROPS::nodePropString(node, OcclusionModel), "no occlusion");
+	// a property a .max file does not store
+	EXPECT_FALSE(props.stored(SkeletonRoot, value));
+	// an object that carries no entries, and none at all
+	EXPECT_TRUE(NODEPROPS::nodePropBool(s.object(s_MatA), LodBlendOut));
+	EXPECT_EQ(NODEPROPS::nodePropFloat(NULL, LodDistMax), 1000.f);
+	EXPECT_EQ(s.write(), stored);
+}
+
+TEST(PipelineMaxSceneEdits, NodePropertiesAreWrittenAsTheScriptsWriteThem)
+{
+	using namespace NLSCENEPROPS;
+	const uint32 lodCount = 1423062537, accel = 1423062561, lmcSun = 1423062640;
+	const TBytes none = appDataStream(std::vector<TBytes>());
+	CMemoryScene s(appDataDirectory(), none);
+	CSceneClass *node = s.object(s_Node);
+	NODEPROPS::CMaxNodeProps props(node);
+	std::string why;
+	uint replaced = 7;
+	// a part of the accelerator entry on a node without one: the other parts as the export reads them
+	ASSERT_TRUE(props.set(AccelDynamicPortal, CPropValue::fromBool(true), why)) << why;
+	ASSERT_TRUE(props.set(AccelType, CPropValue::fromInt(1), why)) << why;
+	ASSERT_TRUE(props.set(AccelAudibleLikeVisible, CPropValue::fromBool(false), why)) << why;
+	EXPECT_EQ(NODEPROPS::nodePropInt(node, AccelType), 1);
+	EXPECT_TRUE(NODEPROPS::nodePropBool(node, AccelClusterize));
+	EXPECT_FALSE(NODEPROPS::nodePropBool(node, AccelAudibleLikeVisible));
+	// a part has no entry of its own: taking it out sets it to its default
+	ASSERT_TRUE(props.erase(AccelDynamicPortal, why)) << why;
+	EXPECT_FALSE(NODEPROPS::nodePropBool(node, AccelDynamicPortal));
+	ASSERT_TRUE(props.set(LodNames, CPropValue::fromStringList({ "tree_lod1", "tree_lod2" }), why, &replaced)) << why;
+	EXPECT_EQ(replaced, 0u);
+	ASSERT_TRUE(props.set(LodDistMax, CPropValue::fromFloat(12.5f), why)) << why;
+	ASSERT_TRUE(props.set(LodBlendIn, CPropValue::fromBool(false), why)) << why;
+	ASSERT_TRUE(props.set(LmcAmbientSun, CPropValue::fromColor(NLMISC::CRGBA(1, 2, 3)), why)) << why;
+	// a text is stored in the code page of the file; what that cannot hold is replaced, and counted
+	ASSERT_TRUE(props.set(InstanceGroup, CPropValue::fromString("for\xc3\xaat_\xc5\x82"), why, &replaced)) << why;
+	EXPECT_EQ(replaced, 1u);
+	EXPECT_EQ(NODEPROPS::nodePropString(node, InstanceGroup), "for\xc3\xaat__");
+	// refused: a value of another type, outside the range, a property of another kind of file
+	EXPECT_FALSE(props.set(LodDistMax, CPropValue::fromInt(3), why));
+	EXPECT_FALSE(props.set(LodDistMax, CPropValue::fromFloat(-2.f), why));
+	EXPECT_FALSE(props.set(LightGroup, CPropValue::fromInt(9), why));
+	EXPECT_FALSE(props.set(SkeletonRoot, CPropValue::fromBool(true), why));
+	EXPECT_NE(why.find("skeleton.root"), std::string::npos) << why;
+	EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(accel, "97"), SEntry(lodCount + 1, "tree_lod1"), SEntry(lodCount + 2, "tree_lod2"), SEntry(lodCount, "2"), SEntry(s_DistMax, "12.5"), SEntry(1423062548, "0"), SEntry(lmcSun, "1 2 3 255"), SEntry(s_IgName, "for\xeat__") }) }));
+}
+
+TEST(PipelineMaxSceneEdits, NodePropertiesTakenOutGiveTheFileBack)
+{
+	using namespace NLSCENEPROPS;
+	const TBytes none = appDataStream(std::vector<TBytes>());
+	CMemoryScene s(appDataDirectory(), none);
+	NODEPROPS::CMaxNodeProps props(s.object(s_Node));
+	std::string why;
+	ASSERT_TRUE(props.set(InstanceGroup, CPropValue::fromString("fy_inn"), why)) << why;
+	ASSERT_TRUE(props.set(LodNames, CPropValue::fromStringList({ "a", "b", "c" }), why)) << why;
+	ASSERT_TRUE(props.set(AccelClusterize, CPropValue::fromBool(false), why)) << why;
+	ASSERT_TRUE(props.erase(InstanceGroup, why)) << why;
+	ASSERT_TRUE(props.erase(LodNames, why)) << why;
+	// a part of an entry goes back to its default; the entry itself is taken out through one of its parts
+	// only by the caller that knows every part is at its default again
+	ASSERT_TRUE(props.erase(AccelClusterize, why)) << why;
+	EXPECT_TRUE(props.hasEntry(AccelClusterize));
+	EXPECT_TRUE(props.erase(InstanceGroup, why));
+	EXPECT_TRUE(props.erase(SkeletonRoot, why));
+	EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(1423062561, "32") }) }));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Objects added to a scene
+
+TEST(PipelineMaxSceneEdits, AnObjectAddedBeforeTheSceneObject)
+{
+	TBytes cd, stream;
+	sceneBytes(Version9, nodeScene(refsMap(pairs(1, 1, 6, 1))), cd, stream);
+	{
+		CMemoryScene s(cd, stream);
+		CSceneClassContainer *container = s.scene().container();
+		const uint32 count = container->storageObjectCount();
+		std::string why;
+		// a Standard material (class 3 of the directory) without a chunk of its own
+		CSceneClass *added = container->appendObject(3, TBytes(), why);
+		ASSERT_TRUE(added) << why;
+		EXPECT_TRUE(dynamic_cast<CStdMat2 *>(added));
+		// it takes the index the scene object had, which moves up by one; the others keep theirs
+		EXPECT_EQ(container->storageObjectCount(), count + 1);
+		EXPECT_EQ(s.object(count - 1), added);
+		EXPECT_TRUE(dynamic_cast<CSceneImpl *>(s.object(count)));
+		EXPECT_EQ(container->scene(), s.object(count));
+		uint32 index = 0;
+		EXPECT_TRUE(container->findStorageIndex(added, index));
+		EXPECT_EQ(index, count - 1);
+		// the node takes it as its material: a reference to an object stored after the node
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node);
+		ASSERT_TRUE(node->setMaterial(dynamic_cast<CReferenceMaker *>(added), why)) << why;
+		// written: the objects of the file in their places, the new one, the scene object last
+		const std::vector<SObject> want = nodeScene(refsMap(pairs(1, 1, 3, (sint32)(count - 1), 6, 1)));
+		std::vector<TBytes> chunks;
+		for (size_t i = 0; i + 1 < want.size(); ++i) chunks.push_back(cont((uint16)i, want[i].Chunks));
+		chunks.push_back(cont(3, std::vector<TBytes>()));
+		chunks.push_back(cont((uint16)(want.size() - 1), want.back().Chunks));
+		const TBytes written = s.write();
+		EXPECT_EQ(written, cont(Version9, chunks));
+		// read again: the node has the added material
+		CMemoryScene again(cd, written);
+		CNodeImpl *back = dynamic_cast<CNodeImpl *>(again.object(s_Node));
+		ASSERT_TRUE(back);
+		EXPECT_EQ(back->material(), again.object(count - 1));
+		EXPECT_EQ(again.write(), written);
+	}
+	// an object with content, which refers to the one added before it
+	{
+		CMemoryScene s(cd, stream);
+		CSceneClassContainer *container = s.scene().container();
+		const uint32 count = container->storageObjectCount();
+		std::string why;
+		ASSERT_TRUE(container->appendObject(3, TBytes(), why)) << why;
+		TBytes parent;
+		put32(parent, 0);
+		put32(parent, 0);
+		TBytes content;
+		const TBytes parts[] = { refsMap(pairs(1, 1, 3, (sint32)(count - 1), 6, 1)), leaf(0x09ce, u32(0x0c)), leaf(0x0960, parent), leaf(0x0962, utf16("Box02")) };
+		for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) content.insert(content.end(), parts[i].begin(), parts[i].end());
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(container->appendObject((uint16)s_Node, content, why));
+		ASSERT_TRUE(node) << why;
+		EXPECT_EQ(node->material(), s.object(count - 1));
+		EXPECT_EQ(node->userName(), ucstring("Box02"));
+		EXPECT_EQ(node->parent(), dynamic_cast<INode *>(s.object(0)));
+		const TBytes written = s.write();
+		CMemoryScene again(cd, written);
+		EXPECT_EQ(again.scene().container()->storageObjectCount(), count + 2);
+		EXPECT_EQ(again.write(), written);
+	}
+	// refused: a class the directory has not, and nothing changes
+	{
+		CMemoryScene s(cd, stream);
+		std::string why;
+		EXPECT_FALSE(s.scene().container()->appendObject(99, TBytes(), why));
+		EXPECT_NE(why.find("no class 99"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), stream);
+	}
+	// refused: a file of a Scene version the edits were not checked on
+	{
+		TBytes cdOld, old;
+		sceneBytes(0x2004, nodeScene(refsMap(pairs(1, 1, 6, 1))), cdOld, old);
+		CMemoryScene s(cdOld, old);
+		std::string why;
+		EXPECT_FALSE(s.scene().container()->appendObject(3, TBytes(), why));
+		EXPECT_NE(why.find("0x2004"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), old);
+	}
+	// refused: a file of the later known version, whose values can be edited and which takes no new object
+	{
+		TBytes cdLater, later;
+		sceneBytes(Version2010, nodeScene(refsMap(pairs(1, 1, 6, 1))), cdLater, later);
+		CMemoryScene s(cdLater, later);
+		std::string why;
+		EXPECT_FALSE(s.scene().container()->appendObject(3, TBytes(), why));
+		EXPECT_NE(why.find("0x2012"), std::string::npos) << why;
+		EXPECT_NE(why.find("0x200e"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), later);
 	}
 }
 

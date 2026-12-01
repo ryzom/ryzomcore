@@ -30,6 +30,8 @@
 #include <nel/misc/types_nl.h>
 #include "param_block_2.h"
 
+#include "../stored_text.h"
+
 // STL includes
 #include <cstring>
 #include <sstream>
@@ -471,6 +473,22 @@ bool CParamBlock2::getString(uint16 id, std::string &out) const
 	return true;
 }
 
+bool CParamBlock2::getText(uint16 id, std::string &utf8) const
+{
+	std::string bytes;
+	if (!getString(id, bytes)) return false;
+	utf8 = storedTextToUtf8(bytes);
+	return true;
+}
+
+bool CParamBlock2::tabText(uint16 id, uint index, std::string &utf8) const
+{
+	const SParam *p = findParam(id);
+	if (!p || !p->IsTab || index >= p->TabS.size()) return false;
+	utf8 = storedTextToUtf8(p->TabS[index]);
+	return true;
+}
+
 CReferenceMaker *CParamBlock2::refValue(const SParam &param) const
 {
 	if (!param.RefBacked || param.RefSlot < 0) return nullptr;
@@ -721,15 +739,6 @@ bool CParamBlock2::setColor(uint16 id, const float c[3])
 	return true;
 }
 
-bool CParamBlock2::stringToUtf8(const std::string &bytes, std::string &out)
-{
-	out.clear();
-	for (std::string::size_type i = 0; i < bytes.size(); ++i)
-		if ((uint8)bytes[i] >= 0x80 || bytes[i] == '\0') return false;
-	out = bytes;
-	return true;
-}
-
 // Replace the payload of a STRING / FILENAME record: { u32 length including the terminator,
 // bytes, 0 }, or { 0xffffffff } for a null string. Everything before the payload (the record
 // header and flag byte) is kept.
@@ -753,8 +762,9 @@ bool CParamBlock2::writeStringPayload(SParam &p, const std::string &bytes, bool 
 	return true;
 }
 
-bool CParamBlock2::setString(uint16 id, const std::string &utf8, std::string &err)
+bool CParamBlock2::setString(uint16 id, const std::string &utf8, std::string &err, uint *replaced)
 {
+	if (replaced) *replaced = 0;
 	SParam *p = findParamMutable(id);
 	if (!p)
 	{
@@ -772,21 +782,15 @@ bool CParamBlock2::setString(uint16 id, const std::string &utf8, std::string &er
 		return false;
 	}
 	if (!canWrite(id, err)) return false;
-	for (std::string::size_type i = 0; i < utf8.size(); ++i)
+	if (utf8.find('\0') != std::string::npos)
 	{
-		if (utf8[i] == '\0')
-		{
-			err = "the string contains a NUL character";
-			return false;
-		}
-		if ((uint8)utf8[i] >= 0x80)
-		{
-			err = "the string contains characters outside 7-bit ASCII: .max strings of this kind are 8-bit text in the code page of the machine that saved the file, which the file does not record; use ASCII characters only";
-			return false;
-		}
+		err = "the string contains a NUL character";
+		return false;
 	}
-	const bool null = utf8.empty() && p->StringNull;
-	if (!writeStringPayload(*p, utf8, null))
+	// the text in the form the file stores it: what the code page cannot hold is replaced
+	const std::string bytes = utf8ToStoredText(utf8, replaced);
+	const bool null = bytes.empty() && p->StringNull;
+	if (!writeStringPayload(*p, bytes, null))
 	{
 		err = "parameter " + NLMISC::toString(id) + " has an unexpected record layout";
 		return false;

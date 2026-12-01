@@ -1291,7 +1291,7 @@ TEST_F(CUTMtledDocMaxSave, TheNotesOfASlotsFile)
 	session.close(doc);
 }
 
-TEST_F(CUTMtledDocMaxSave, MultiBitmapNamesAndTheAsciiRule)
+TEST_F(CUTMtledDocMaxSave, MultiBitmapNamesAndTheStoredText)
 {
 	CSession session;
 	ASSERT_TRUE(init(session));
@@ -1321,17 +1321,39 @@ TEST_F(CUTMtledDocMaxSave, MultiBitmapNamesAndTheAsciiRule)
 	expectReloadEquals(doc);
 	expectExportMatches(doc);
 
-	// A name outside ASCII: the model refuses it, naming the material and the string
-	const std::vector<uint8> saved = bytesOf(copy);
+	// A name with a letter of the Windows-1252 code page: the file keeps these names as 8-bit text of that
+	// code page, so the name is stored and reads back
+	const CParamKey key(textureParam(slot), (TTexField)(TexFieldMultiFile1 + 1));
 	const std::string name = "caf\xc3\xa9.tga";
-	const int stackIndex = doc->undoStack()->index();
-	EXPECT_FALSE(doc->setParam(id, CParamKey(textureParam(slot), (TTexField)(TexFieldMultiFile1 + 1)), CParamValue::fromString(name), 0, &error));
-	EXPECT_EQ(stackIndex, doc->undoStack()->index());
-	EXPECT_TRUE(error.contains(doc->node(id)->name())) << error.toStdString();
-	EXPECT_TRUE(error.contains(QString::fromUtf8(name.c_str()))) << error.toStdString();
-	EXPECT_TRUE(error.contains("ASCII")) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, key, CParamValue::fromString(name), 0, &error)) << error.toStdString();
+	EXPECT_EQ(name, doc->node(id)->params().Slots[slot].MultiFiles[1]);
+	EXPECT_FALSE(doc->undoStack()->undoText().contains("replaced")) << doc->undoStack()->undoText().toStdString();
+	expectSaveOk(doc);
+	for (int i = 0; i < doc->saveNotes().size(); ++i)
+		EXPECT_FALSE(doc->saveNotes()[i].contains("is stored as")) << doc->saveNotes()[i].toStdString();
+	expectReloadEquals(doc);
+
+	// A letter that code page does not have is stored as '_': the value of the edit is the text as stored,
+	// the undo step says that a character was replaced, and so does the save
+	const std::string other = "\xc5\x82\xc3\xb3"
+	                          "d\xc5\xba.tga";
+	const std::string stored = "_\xc3\xb3"
+	                           "d_.tga";
+	ASSERT_TRUE(doc->setParam(id, key, CParamValue::fromString(other), 0, &error)) << error.toStdString();
+	EXPECT_EQ(stored, doc->node(id)->params().Slots[slot].MultiFiles[1]);
+	EXPECT_TRUE(doc->undoStack()->undoText().contains("replaced")) << doc->undoStack()->undoText().toStdString();
 	EXPECT_TRUE(backend->unwritableChanges(*doc).isEmpty());
-	EXPECT_TRUE(bytesOf(copy) == saved);
+	expectSaveOk(doc);
+	bool told = false;
+	for (int i = 0; i < doc->saveNotes().size(); ++i)
+		told = told || (doc->saveNotes()[i].contains(doc->node(id)->name()) && doc->saveNotes()[i].contains(QString::fromUtf8(stored.c_str())));
+	EXPECT_TRUE(told) << doc->saveNotes().join("\n").toStdString();
+	expectReloadEquals(doc);
+	// the text typed over: the next save has nothing to tell
+	ASSERT_TRUE(doc->setParam(id, key, CParamValue::fromString("e3_plain.tga"), 0, &error)) << error.toStdString();
+	expectSaveOk(doc);
+	for (int i = 0; i < doc->saveNotes().size(); ++i)
+		EXPECT_FALSE(doc->saveNotes()[i].contains("is stored as")) << doc->saveNotes()[i].toStdString();
 	expectUndoAllGivesOriginal(doc, original);
 }
 

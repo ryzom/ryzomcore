@@ -113,6 +113,10 @@ public:
 	/// Read a script entry's string value. Returns false when the entry is absent or the
 	/// payload lacks the trailing NUL the convention requires.
 	bool getScriptString(uint32 subId, std::string &out);
+	/// The text of a script entry, as UTF-8: the characters before the first NUL of its value (the
+	/// reference exporter plugin reads the value as a C string), which the file stores as 8-bit
+	/// characters of a code page, read as Windows-1252 (stored_text.h). False as getScriptString.
+	bool getScriptText(uint32 subId, std::string &utf8);
 	/// Create-or-overwrite a script entry with the null-terminated string convention — the
 	/// write half of programmatic export-flag editing (e.g. toggling DONOTEXPORT). The entry
 	/// value re-serializes through the normal entry build, so the rewrite stays byte-exact for
@@ -122,9 +126,52 @@ public:
 	/// owner in a scene of a version whose layouts the edits were not checked on
 	/// (CSceneClass::layoutVersionKnown).
 	bool setScriptString(uint32 subId, const std::string &value);
+	/// Stores a text as a script entry in the form the file takes it: Windows-1252, and a character
+	/// it cannot hold as the replacement character, counted in \a replaced when given (the caller
+	/// then shows the text as stored, getScriptText, and says so). The rules of setScriptString.
+	bool setScriptText(uint32 subId, const std::string &utf8, uint *replaced = NULL);
 	/// Whether setScriptString can write a script entry (the form and the version above); why otherwise
 	bool scriptStringWritable(uint32 subId, std::string &why) const;
+	/// Whether the script entry is stored (whatever its form)
+	bool hasScriptEntry(uint32 subId) const;
+	/// Takes a script entry out (the reverse of a setScriptString that made it). True when it is gone,
+	/// also when it was not there; false with why, and nothing changed, under the rules of
+	/// scriptStringWritable (an entry in a form the reader would not give back is not dropped either:
+	/// the write that puts it back could not make it again). An AppData read from a file stays in the
+	/// file when its last entry goes, as an empty one (the form the modelling program itself stores
+	/// after the last entry of a node was deleted); one made by CAnimatable::appData() goes with its
+	/// last entry, so that the object is stored as it was before.
+	bool eraseScriptString(uint32 subId, std::string &why);
 	//@}
+
+	//! \name The values of the NeL export script entries as text
+	//! The forms the node properties dialog of the reference exporter plugin writes and reads
+	//! (plugin_max/nel_mesh_lib/export_script.cpp): an integer as "%d", a float as "%g" with a
+	//! point, a color as "%d %d %d %d" (red, green, blue, alpha). Reading: an integer by its
+	//! leading digits; a float after the first comma of the text was made a point (entries the
+	//! dialog wrote under a locale with a decimal comma: "10,000000"); a color component that is
+	//! missing is 255, each clamped to 0..255. Neither direction depends on the locale of the
+	//! process.
+	//@{
+	static std::string scriptTextOfInt(sint32 value);
+	static std::string scriptTextOfFloat(float value);
+	static std::string scriptTextOfColor(uint8 r, uint8 g, uint8 b, uint8 a);
+	/// False when the text does not start with an integer
+	static bool scriptTextToInt(const std::string &text, sint32 &value);
+	/// False when the text does not start with a number
+	static bool scriptTextToFloat(const std::string &text, float &value);
+	/// The four components, 255 for each the text does not give
+	static void scriptTextToColor(const std::string &text, uint8 rgba[4]);
+	/// The entry as an integer or a float; def when it is absent, stored in another form than a
+	/// terminated string, or does not start with a number
+	sint32 getScriptInt(uint32 subId, sint32 def);
+	float getScriptFloat(uint32 subId, float def);
+	/// The entry as a color; false, and rgba untouched, when it is absent or stored in another form
+	bool getScriptColor(uint32 subId, uint8 rgba[4]);
+	//@}
+
+	/// Whether this AppData was read from a file (parse), as opposed to made by init()
+	inline bool storedInFile() const { return m_StoredInFile; }
 
 	/// The object whose AppData this is (set by CAnimatable), for the version check of the edits;
 	/// NULL for an AppData read on its own
@@ -140,6 +187,7 @@ protected:
 private:
 	TMap m_Entries;
 	const CSceneClass *m_Owner;
+	bool m_StoredInFile;
 	/// Entries in original file order (or creation order for authored entries). build() writes
 	/// entries in this order, not m_Entries' key-sorted order, so files whose exporter didn't
 	/// insert entries in (ClassId,SuperClassId,SubId) order still round-trip byte-identically.

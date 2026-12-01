@@ -60,9 +60,11 @@
 #include "param_diff.h"
 
 #include "../../pipeline_max/max_document.h"
+#include "../../pipeline_max/stored_text.h"
 #include "../../pipeline_max/builtin/multi_mtl.h"
 #include "../../pipeline_max/builtin/node_impl.h"
 #include "../../pipeline_max_export_common/appdata_util.h"
+#include "../../pipeline_max_export_common/node_props.h"
 #include "../../pipeline_max_export_common/export_ids.h"
 #include "../../pipeline_max_export_shape/lm_scene_build.h"
 #include "../../pipeline_max_export_shape/max_shape_build.h"
@@ -1135,18 +1137,17 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		}
 		else if (s.Kind != SceneNodeHelper && s.Kind != SceneNodeCamera && s.Kind != SceneNodeOther)
 		{
-			if (APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_DONOTEXPORT, "") == "1")
+			if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::DontExport))
 			{
 				s.Export |= ExportFlaggedOff;
 				what << "flagged not to export";
 			}
-			if (APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_COLLISION, "") == "1" || APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_COLLISION_EXTERIOR, "") == "1")
+			if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::Collision) || NODEPROPS::nodePropBool(n, NLSCENEPROPS::CollisionExterior))
 			{
 				s.Export |= ExportCollision;
 				what << "a collision mesh";
 			}
-			const std::string accel = APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_ACCEL, "");
-			if (!accel.empty() && accel != "0" && accel != "32")
+			if (NODEPROPS::nodePropInt(n, NLSCENEPROPS::AccelType) != 0)
 			{
 				s.Export |= ExportAccelerator;
 				what << "a portal or cluster";
@@ -2205,6 +2206,34 @@ bool CMaxBackend::canEditTrack(const CDocument &document, TNodeId id, uint slot,
 {
 	(void)document;
 	return trackWritable(id, slot, coord, reason);
+}
+
+void CMaxBackend::storedParams(const CDocument &document, TNodeId id, NLMTL::CMaterialParams &params, QStringList *replaced) const
+{
+	(void)document;
+	(void)id;
+	// the file names of a NeL Multi Bitmap are 8-bit text in the file (the path of a Bitmap and the names of
+	// materials are UTF-16, which holds every character)
+	for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
+	{
+		NLMTL::CTextureSlot &slot = params.Slots[s];
+		if (slot.Kind != NLMTL::TexMapMultiBitmap)
+			continue;
+		for (uint k = 0; k < NLMTL::NumMultiBitmapFiles; ++k)
+		{
+			uint count = 0;
+			const std::string stored = PIPELINE::MAX::storedTextToUtf8(PIPELINE::MAX::utf8ToStoredText(slot.MultiFiles[k], &count));
+			if (stored == slot.MultiFiles[k])
+				continue;
+			if (replaced && count)
+				*replaced << QString("Texture %1, file %2: '%3' is stored as '%4' (the file keeps this text in the Windows-1252 code page; what it "
+				                     "cannot hold is replaced by '_').")
+				                 .arg(s + 1)
+				                 .arg(k + 1)
+				                 .arg(fromUtf8(slot.MultiFiles[k]), fromUtf8(stored));
+			slot.MultiFiles[k] = stored;
+		}
+	}
 }
 
 bool CMaxBackend::canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const

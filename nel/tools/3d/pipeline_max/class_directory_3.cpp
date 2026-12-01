@@ -242,6 +242,11 @@ const CClassEntry *CClassDirectory3::get(uint16 index) const
 	return m_Entries[index];
 }
 
+bool CClassDirectory3::hasIndex(uint16 index) const
+{
+	return !m_ChunksOwnsPointers && index < m_Entries.size();
+}
+
 // Parallel to CDllDirectory
 void CClassDirectory3::reset()
 {

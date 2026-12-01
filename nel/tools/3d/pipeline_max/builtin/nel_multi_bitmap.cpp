@@ -35,6 +35,7 @@
 // Project includes
 #include "../config.h"
 #include "param_block_2.h"
+#include "../stored_text.h"
 #include "bitmap_tex.h"
 
 using namespace std;
@@ -121,12 +122,12 @@ CParamBlock2 *CNelMultiBitmap::fileNamesBlock() const
 	return nullptr;
 }
 
-bool CNelMultiBitmap::fileName(uint k, std::string &bytes) const
+bool CNelMultiBitmap::fileName(uint k, std::string &utf8) const
 {
 	CParamBlock2 *pb2 = fileNamesBlock();
 	const CParamBlock2::SParam *p = pb2 && k < NumFileNames ? pb2->findParam((uint16)k) : nullptr;
 	if (!p || !p->HasConstant) return false;
-	bytes = p->S;
+	utf8 = storedTextToUtf8(p->S);
 	return true;
 }
 
@@ -170,25 +171,23 @@ bool CNelMultiBitmap::canSetFileName(const SScriptClassDef &def, uint k, const s
 	CParamBlock2 *pb2;
 	uint16 id;
 	if (!fileNameRecord(def, k, pb2, id, why)) return false;
-	for (std::string::size_type i = 0; i < utf8.size(); ++i)
+	if (utf8.find('\0') != std::string::npos)
 	{
-		if (utf8[i] == '\0' || (uint8)utf8[i] >= 0x80)
-		{
-			why = "'" + utf8 + "' has characters outside 7-bit ASCII; NeL Multi Bitmap file names are 8-bit text of the code page of the machine that saved the file, which the file does not record: use ASCII characters only";
-			return false;
-		}
+		why = "the file name holds a NUL character";
+		return false;
 	}
 	return true;
 }
 
-bool CNelMultiBitmap::setFileName(const SScriptClassDef &def, uint k, const std::string &utf8, std::string &err)
+bool CNelMultiBitmap::setFileName(const SScriptClassDef &def, uint k, const std::string &utf8, std::string &err, uint *replaced)
 {
+	if (replaced) *replaced = 0;
 	if (!canSetFileName(def, k, utf8, err)) return false;
 	CParamBlock2 *pb2;
 	uint16 id;
 	fileNameRecord(def, k, pb2, id, err);
 	if (!pb2->canWrite(id, err)) return false;
-	return pb2->setString(id, utf8, err);
+	return pb2->setString(id, utf8, err, replaced);
 }
 
 } /* namespace BUILTIN */

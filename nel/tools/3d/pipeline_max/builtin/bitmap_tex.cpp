@@ -39,6 +39,7 @@
 // Project includes
 #include "param_block.h"
 #include "param_block_2.h"
+#include "../stored_text.h"
 #include "std_uv_gen.h"
 
 using namespace std;
@@ -59,6 +60,13 @@ namespace BUILTIN {
 namespace {
 
 // Strict UTF-8 to UTF-16 (no NUL): decoding and encoding again must give the same bytes.
+// Whether the legacy file name (8-bit) holds a path (UTF-8): the same text, without regard to case,
+// where the path is taken in the form the 8-bit text can hold it.
+bool legacyHoldsPath(const std::string &legacyBytes, const std::string &pathUtf8)
+{
+	return NLMISC::nlstricmp(storedTextToUtf8(legacyBytes), storedTextToUtf8(utf8ToStoredText(pathUtf8))) == 0;
+}
+
 bool utf8ToUtf16(const std::string &utf8, ucstring &out, std::string &err)
 {
 	out = NLMISC::CUtfStringView(utf8).toUtf16();
@@ -87,13 +95,6 @@ std::string utf16BytesToUtf8(const std::vector<uint8> &raw)
 	while (!us.empty() && us[us.size() - 1] == 0)
 		us.resize(us.size() - 1);
 	return us.toUtf8();
-}
-
-bool isAscii(const std::string &s)
-{
-	for (std::string::size_type i = 0; i < s.size(); ++i)
-		if ((uint8)s[i] >= 0x80) return false;
-	return true;
 }
 
 } /* anonymous namespace */
@@ -358,12 +359,7 @@ bool CBitmapTex::canSetPath(const std::string &utf8, std::string &why) const
 	std::string oldPath, err;
 	path(oldPath, err);
 	const CParamBlock2::SParam *p16 = paramsBlock()->findParam(PMB_BMTEX_FILENAME_PARAM);
-	const bool follows = p16 && !p16->IsTab && p16->HasConstant && !p16->StringNull && !p16->S.empty() && NLMISC::nlstricmp(p16->S, oldPath) == 0;
-	if (follows && !isAscii(utf8))
-	{
-		why = "the path has characters outside 7-bit ASCII, which the legacy file name parameter (8-bit text of an unrecorded code page) that follows the path cannot hold";
-		return false;
-	}
+	const bool follows = p16 && !p16->IsTab && p16->HasConstant && !p16->StringNull && !p16->S.empty() && legacyHoldsPath(p16->S, oldPath);
 	if (follows && !paramsBlock()->canWrite(PMB_BMTEX_FILENAME_PARAM, why)) return false;
 	return true;
 }
@@ -380,7 +376,7 @@ bool CBitmapTex::setPath(const std::string &utf8, std::string &err)
 	const CParamBlock2::SParam *p16 = pb2->findParam(PMB_BMTEX_FILENAME_PARAM);
 	const bool updateLegacy = p16 && !p16->IsTab && p16->HasConstant && !p16->StringNull && !p16->S.empty()
 	    && (p16->baseType() == CParamBlock2::TYPE_FILENAME || p16->baseType() == CParamBlock2::TYPE_STRING)
-	    && NLMISC::nlstricmp(p16->S, oldPath) == 0;
+	    && legacyHoldsPath(p16->S, oldPath);
 	if (updateLegacy && !pb2->setString(PMB_BMTEX_FILENAME_PARAM, utf8, err)) return false;
 	CStorageRaw *raw = pathChunk();
 	raw->Value.resize(us.size() * 2);
