@@ -261,7 +261,9 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			}
 			else
 			{
+				// a file that is not written fails the run once the others are written
 				fprintf(stderr, "ERROR: shape serialization failed for %s: %s\n", outPath.c_str(), serr.c_str());
+				ret = 1;
 			}
 		}
 		delete shape;
@@ -286,6 +288,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			// save() so the bytes cannot diverge from the direct --lm-scene write (the shape
 			// serializer above takes the same detour for CMemStream's seek limitation).
 			std::string tmpPath = NLMISC::CPath::getTemporaryDirectory() + NLMISC::toString("pipeline_max_export_shape.%d.lmscene.tmp", (int)PMB_GETPID());
+			// a lightmap scene that is not made fails the run, as a file that is not written
 			try
 			{
 				lmc->Scene.save(tmpPath);
@@ -297,13 +300,20 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 						ifile.serialBuffer(&(*lmSceneBytesOut)[0], (uint)lmSceneBytesOut->size());
 					ifile.close();
 				}
+				else
+				{
+					fprintf(stderr, "ERROR: lmscene serialization failed for %s: %s cannot be read back\n", maxPath.c_str(), tmpPath.c_str());
+					ret = 1;
+				}
 				NLMISC::CFile::deleteFile(tmpPath);
 			}
 			catch (const NLMISC::Exception &e)
 			{
 				lmSceneBytesOut->clear();
+				NLMISC::CFile::deleteFile(tmpPath);
 				fprintf(stderr, "ERROR: lmscene serialization failed for %s: %s\n",
 				        maxPath.c_str(), e.what());
+				ret = 1;
 			}
 		}
 		else
@@ -320,6 +330,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			catch (const NLMISC::Exception &e)
 			{
 				fprintf(stderr, "ERROR: cannot write %s: %s\n", scenePath.c_str(), e.what());
+				ret = 1;
 			}
 		}
 	}
@@ -361,15 +372,33 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			// no exportable keyed controllers.
 			(void)nTracks;
 			std::string animPath = animDir + "/" + name + ".anim"; // raw node name, like the reference
+			// a file that is not written fails the run once the others are written
 			try
 			{
 				NLMISC::COFile f;
-				if (f.open(animPath)) { animation.serial(f); f.close(); ++stats.AnimExported; }
-				else fprintf(stderr, "ERROR: cannot open %s for writing\n", animPath.c_str());
+				if (!f.open(animPath))
+				{
+					fprintf(stderr, "ERROR: cannot open %s for writing\n", animPath.c_str());
+					ret = 1;
+				}
+				else
+				{
+					animation.serial(f);
+					if (f.close())
+					{
+						++stats.AnimExported;
+					}
+					else
+					{
+						fprintf(stderr, "ERROR: %s is not written completely\n", animPath.c_str());
+						ret = 1;
+					}
+				}
 			}
 			catch (const NLMISC::Exception &e)
 			{
 				fprintf(stderr, "ERROR: anim serialization failed for %s: %s\n", animPath.c_str(), e.what());
+				ret = 1;
 			}
 		}
 	}

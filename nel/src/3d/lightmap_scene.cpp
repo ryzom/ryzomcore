@@ -298,7 +298,9 @@ void CLightmapScene::save(const std::string &path)
 	if (!f.open(path))
 		throw EFileNotOpened(path);
 	serial(f);
-	f.close();
+	// what the close writes last may fail too: the file is not complete
+	if (!f.close())
+		throw EWriteError(path);
 }
 
 // ***************************************************************************

@@ -929,8 +929,10 @@ bool CGltfBuilder::save(const std::string &gltfPath)
 	FILE *fp = fopen(gltfPath.c_str(), "wb");
 	if (!fp)
 		return false;
+	// the close writes what is buffered: a close that fails leaves the file incomplete too
 	bool ok = fwrite(json.data(), 1, json.size(), fp) == json.size();
-	fclose(fp);
+	if (fclose(fp) != 0)
+		ok = false;
 	if (!ok)
 		return false;
 
@@ -938,7 +940,8 @@ bool CGltfBuilder::save(const std::string &gltfPath)
 	if (!fp)
 		return false;
 	ok = m_Bin.empty() || fwrite(&m_Bin[0], 1, m_Bin.size(), fp) == m_Bin.size();
-	fclose(fp);
+	if (fclose(fp) != 0)
+		ok = false;
 	return ok;
 }
 

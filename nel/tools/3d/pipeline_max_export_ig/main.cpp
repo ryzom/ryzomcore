@@ -1850,6 +1850,36 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 }
 
 // ---------------------------------------------------------------------------------------------
+// Writes an instance group file. False, with an error line that names the file, when it cannot be opened or is not
+// written completely: the caller fails the run once its other files are written.
+static bool writeIgFile(NL3D::CInstanceGroup &ig, const std::string &outPath)
+{
+	try
+	{
+		NLMISC::COFile file;
+		if (!file.open(outPath))
+		{
+			std::cerr << "ERROR: cannot open output " << outPath << "\n";
+			return false;
+		}
+		ig.serial(file);
+		if (!file.close())
+		{
+			std::cerr << "ERROR: " << outPath << " is not written completely\n";
+			return false;
+		}
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		std::cerr << "ERROR: serial failed for " << outPath << ": " << e.what() << "\n";
+		return false;
+	}
+	if (g_verbose)
+		printf("OK %s (%u instances)\n", outPath.c_str(), ig.getNumInstance());
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Ligo brick file classification and export (see the ligo brick export block above for the
 // per-mode contract). Returns 0 on success (including "nothing to export"), 1 on error — a
 // tagThisFile=false in the maxscript. Writes one <name>.ig per exported instance group directly
@@ -1905,19 +1935,8 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 			NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, igNames[i], /*lowercaseCompare*/ true, -1, cellSize, stats, /*includeXRefFirst*/ true);
 			if (!ig) continue;
 			std::string outPath = NLMISC::CPath::standardizePath(outDir, true) + igNames[i] + ".ig";
-			try
-			{
-				NLMISC::COFile file;
-				if (!file.open(outPath)) { std::cerr << "ERROR: cannot open output " << outPath << "\n"; delete ig; return 1; }
-				ig->serial(file);
-				file.close();
-				if (g_verbose) printf("OK %s (%u instances)\n", outPath.c_str(), ig->getNumInstance());
-			}
-			catch (const NLMISC::Exception &e)
-			{
-				std::cerr << "ERROR: serial failed for " << outPath << ": " << e.what() << "\n";
+			if (!writeIgFile(*ig, outPath))
 				ret = 1;
-			}
 			delete ig;
 		}
 		return ret;
@@ -1936,19 +1955,8 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 			NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, zoneBaseName, /*lowercaseCompare*/ true, zone, cellSize, stats, /*includeXRefFirst*/ true);
 			if (!ig) continue;
 			std::string outPath = NLMISC::CPath::standardizePath(outDir, true) + NLMISC::toLowerAscii(zoneBaseName) + ".ig";
-			try
-			{
-				NLMISC::COFile file;
-				if (!file.open(outPath)) { std::cerr << "ERROR: cannot open output " << outPath << "\n"; delete ig; return 1; }
-				ig->serial(file);
-				file.close();
-				if (g_verbose) printf("OK %s (%u instances)\n", outPath.c_str(), ig->getNumInstance());
-			}
-			catch (const NLMISC::Exception &e)
-			{
-				std::cerr << "ERROR: serial failed for " << outPath << ": " << e.what() << "\n";
+			if (!writeIgFile(*ig, outPath))
 				ret = 1;
-			}
 			delete ig;
 		}
 		return ret;
@@ -2659,25 +2667,9 @@ int main(int argc, char **argv)
 		if (!ig) continue;
 
 		std::string outPath = NLMISC::CPath::standardizePath(outDir, true) + igName + ".ig";
-		try
-		{
-			NLMISC::COFile file;
-			if (!file.open(outPath))
-			{
-				std::cerr << "ERROR: cannot open output " << outPath << "\n";
-				delete ig;
-				return 1;
-			}
-			ig->serial(file);
-			file.close();
-			if (g_verbose)
-				printf("OK %s (%u instances)\n", outPath.c_str(), ig->getNumInstance());
-		}
-		catch (const NLMISC::Exception &e)
-		{
-			std::cerr << "ERROR: serial failed for " << outPath << ": " << e.what() << "\n";
+		// a file that is not written fails the run once the others are written
+		if (!writeIgFile(*ig, outPath))
 			ret = 1;
-		}
 		delete ig;
 	}
 

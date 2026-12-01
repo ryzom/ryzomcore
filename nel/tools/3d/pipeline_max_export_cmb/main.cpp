@@ -831,10 +831,8 @@ int main(int argc, char **argv)
 	int rc = pmbExportCmbsForGltf(inputPath, lm, ligoMode, files);
 	if (rc != 0) return rc;
 	bool hadError = false;
-	// a group whose name cannot name its file fails the run once the other groups are written, as in the other export
-	// tools (exit code 1, an error), even when other groups were written
-	bool refusedName = false;
-	int written = 0;
+	// a group whose name cannot name its file, and a file that is not written, fail the run once the other groups are
+	// written, as in the other export tools (exit code 1, an error), even when other groups were written
 	for (size_t i = 0; i < files.size(); ++i)
 	{
 		// the file is named after the instance group: a name that cannot name a file in the output folder is an error
@@ -843,7 +841,6 @@ int main(int argc, char **argv)
 		{
 			std::cerr << "ERROR: instance group '" << files[i].first << "': its name cannot name its collision file (" << unusable << "): rename it on its nodes\n";
 			hadError = true;
-			refusedName = true;
 			continue;
 		}
 		std::string outPath = outputDir + "/" + files[i].first + ".cmb";
@@ -852,8 +849,11 @@ int main(int argc, char **argv)
 		try
 		{
 			file.serialBuffer(&files[i].second[0], (uint)files[i].second.size());
-			file.close();
-			++written;
+			if (!file.close())
+			{
+				std::cerr << "ERROR: " << outPath << " is not written completely\n";
+				hadError = true;
+			}
 		}
 		catch (const NLMISC::Exception &e)
 		{
@@ -861,8 +861,7 @@ int main(int argc, char **argv)
 			hadError = true;
 		}
 	}
-	if (refusedName || (hadError && written == 0)) return 1;
-	return 0;
+	return hadError ? 1 : 0;
 }
 #endif /* PMB_CMB_NO_MAIN */
 

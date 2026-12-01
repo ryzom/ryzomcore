@@ -360,22 +360,30 @@ int main(int argc, char **argv)
 			continue;
 		}
 		std::string outPath = outDir + "/" + files[i].first + ".veget";
+		// a file that is not written fails the run once the others are written
 		NLMISC::COFile file;
 		if (!file.open(outPath))
 		{
 			fprintf(stderr, "ERROR: cannot open %s for writing\n", outPath.c_str());
 			++skipped;
+			ret = 1;
 			continue;
 		}
 		try
 		{
 			file.serialBuffer(&files[i].second[0], (uint)files[i].second.size());
-			file.close();
+			if (!file.close())
+			{
+				fprintf(stderr, "ERROR: %s is not written completely\n", outPath.c_str());
+				++skipped;
+				ret = 1;
+			}
 		}
 		catch (const NLMISC::Exception &e)
 		{
 			fprintf(stderr, "ERROR: write failed for %s: %s\n", outPath.c_str(), e.what());
 			++skipped;
+			ret = 1;
 		}
 	}
 	printf("EXPORTED %u vegets, %u skipped\n", (uint)files.size(), skipped);

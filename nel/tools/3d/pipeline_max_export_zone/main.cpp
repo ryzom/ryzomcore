@@ -142,8 +142,17 @@ static bool writeZoneV4(NL3D::CZone &zone, const std::string &path)
 		fprintf(stderr, "%s\n", warning.c_str());
 	NLMISC::COFile f;
 	if (!f.open(path)) return false;
-	f.serialBuffer(nlVectorData(buf), (uint)buf.size());
-	return true;
+	try
+	{
+		f.serialBuffer(nlVectorData(buf), (uint)buf.size());
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		fprintf(stderr, "ERROR: writing %s: %s\n", path.c_str(), e.what());
+		return false;
+	}
+	// the close writes what is buffered, and says in a warning when it cannot
+	return f.close();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -190,7 +199,8 @@ static bool writeLigozone(const std::vector<std::pair<std::string, std::string> 
 		fprintf(stderr, "ERROR: writing %s: %s\n", path.c_str(), e.what());
 		return false;
 	}
-	return true;
+	// the close writes what is buffered, and says in a warning when it cannot
+	return outputLigoZone.close();
 }
 
 static void printMessages(const MAXZONE::TZoneMessages &messages)

@@ -166,11 +166,15 @@ int main(int argc, char **argv)
 	try
 	{
 		file.serialBuffer(&bytes[0], (uint)bytes.size());
-		file.close();
+		if (!file.close())
+		{
+			std::cerr << "ERROR: " << argv[2] << " is not written completely\n";
+			return 1;
+		}
 	}
 	catch (const NLMISC::Exception &e)
 	{
-		std::cerr << "ERROR: write failed: " << e.what() << "\n";
+		std::cerr << "ERROR: write failed for " << argv[2] << ": " << e.what() << "\n";
 		return 1;
 	}
 	return 0;

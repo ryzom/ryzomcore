@@ -1847,11 +1847,15 @@ int main(int argc, char **argv)
 			return 1;
 		}
 		animFile.serial(file);
-		file.close();
+		if (!file.close())
+		{
+			std::cerr << "ERROR: " << animOut << " is not written completely\n";
+			return 1;
+		}
 	}
 	catch (const NLMISC::Exception &e)
 	{
-		std::cerr << "ERROR: serial failed: " << e.what() << "\n";
+		std::cerr << "ERROR: serial failed for " << animOut << ": " << e.what() << "\n";
 		return 1;
 	}
 
