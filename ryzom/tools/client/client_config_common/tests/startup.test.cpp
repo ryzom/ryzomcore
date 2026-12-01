@@ -60,6 +60,31 @@ TEST(Startup, TheConfigurationIsWhereTheToolIsStartedFromWhenTheDefaultOneIsTher
 	EXPECT_EQ(runPath.substr(runPath.size() - 3), "/5/");
 }
 
+TEST(Startup, TheClientIsStartedWithTheProfileAndTheDesktopOfTheTool)
+{
+	CLIENT_CONFIG::CStartup startup;
+	EXPECT_TRUE(CLIENT_CONFIG::getClientArguments(startup).empty());
+
+	startup.HasProfile = true;
+	startup.Profile = "2";
+	std::vector<std::string> arguments = CLIENT_CONFIG::getClientArguments(startup);
+	ASSERT_EQ(2u, arguments.size());
+	EXPECT_EQ("-p", arguments[0]);
+	EXPECT_EQ("2", arguments[1]);
+
+	startup.HasDesktop = true;
+	startup.Desktop = "Desktop of the tests";
+	arguments = CLIENT_CONFIG::getClientArguments(startup);
+	ASSERT_EQ(3u, arguments.size());
+	EXPECT_EQ("--desktop=Desktop of the tests", arguments[2]);
+
+	startup.HasProfile = false;
+	startup.Desktop = "2";
+	arguments = CLIENT_CONFIG::getClientArguments(startup);
+	ASSERT_EQ(1u, arguments.size());
+	EXPECT_EQ("--desktop=2", arguments[0]);
+}
+
 TEST(Startup, AMissingConfigurationIsMade)
 {
 	CStartup startup = makeGameDirectory("startup_create");

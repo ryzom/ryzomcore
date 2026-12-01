@@ -89,11 +89,19 @@ namespace {
 
 HHOOK s_NoActivateHook = nullptr;
 
-/// Refuses every activation of a window of the thread
+/// Refuses the activations of a window of the thread that the program asks for. The user's are let through: a
+/// click on the window, and what is activated while a window of this thread is the one the user works in.
 LRESULT CALLBACK noActivateProc(int code, WPARAM wParam, LPARAM lParam)
 {
 	if (code == HCBT_ACTIVATE)
-		return 1;
+	{
+		const CBTACTIVATESTRUCT *activate = (const CBTACTIVATESTRUCT *)lParam;
+		bool byMouse = activate != nullptr && activate->fMouse;
+		HWND foreground = GetForegroundWindow();
+		bool amongOurs = foreground != nullptr && GetWindowThreadProcessId(foreground, nullptr) == GetCurrentThreadId();
+		if (!byMouse && !amongOurs)
+			return 1;
+	}
 	return CallNextHookEx(s_NoActivateHook, code, wParam, lParam);
 }
 
@@ -123,7 +131,8 @@ bool showWindowOnDesktop(const CStartup &startup, void *window, void (*show)(voi
 	HWND hwnd = (HWND)window;
 	if (startup.Desktop.empty())
 	{
-		error = "--desktop names no virtual desktop. Give its number (1 for the first one) or the name it was given in the task view: --desktop=<desktop>";
+		error = "The tool cannot show its window on another virtual desktop: --desktop names none. Give its number (1 for the first one) or the name it was "
+		        "given in the task view: --desktop=<desktop>";
 		return false;
 	}
 
@@ -131,7 +140,10 @@ bool showWindowOnDesktop(const CStartup &startup, void *window, void (*show)(voi
 	// that the window is not shown yet.
 	uint number = 0;
 	if (!CSystemUtils::moveWindowToDesktop(hwnd, startup.Desktop, number, error) && number == 0)
+	{
+		error = "The tool cannot show its window on the virtual desktop it was asked for (--desktop): " + error;
 		return false;
+	}
 
 	// off the screen, beyond the monitors on the right, until the system has moved it
 	RECT rect;
@@ -146,7 +158,8 @@ bool showWindowOnDesktop(const CStartup &startup, void *window, void (*show)(voi
 	{
 		// it does not stay on the desktop shown
 		ShowWindow(hwnd, SW_HIDE);
-		error = toString("The system did not move the window to the virtual desktop %u ('%s', --desktop): %s", number, startup.Desktop.c_str(), moveError.c_str());
+		error = toString("The tool cannot show its window on the virtual desktop it was asked for (--desktop): the system did not move it to the virtual desktop %u ('%s'): %s",
+		    number, startup.Desktop.c_str(), moveError.c_str());
 		return false;
 	}
 	SetWindowPos(hwnd, nullptr, rect.left, rect.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -264,16 +277,24 @@ std::string getClientFileName(const CStartup &startup)
 #endif
 }
 
-bool launchClient(const CStartup &startup)
+std::vector<std::string> getClientArguments(const CStartup &startup)
 {
-	std::string clientFileName = getClientFileName(startup);
-
 	std::vector<std::string> arguments;
 	if (startup.HasProfile)
 	{
 		arguments.push_back("-p");
 		arguments.push_back(startup.Profile);
 	}
+	// the client shows where the tool does: it has the same option, with the value after '='
+	if (startup.HasDesktop)
+		arguments.push_back("--desktop=" + startup.Desktop);
+	return arguments;
+}
+
+bool launchClient(const CStartup &startup)
+{
+	std::string clientFileName = getClientFileName(startup);
+	std::vector<std::string> arguments = getClientArguments(startup);
 
 #ifndef NL_OS_WINDOWS
 	// a client that was unpacked without its permissions

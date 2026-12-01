@@ -181,6 +181,11 @@ bool grab(CWnd *window, const std::string &fileName, FILE *report)
 	CRect client;
 	window->GetClientRect(&client);
 
+	// The marks of the keyboard (the underlined letters of the shortcuts, the focus rectangle) are shown or not by
+	// what the user last did, with the keyboard or with the mouse: the pictures are without them, as those of the
+	// Qt tool are
+	window->SendMessage(WM_UPDATEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEACCEL | UISF_HIDEFOCUS), 0);
+
 	BITMAPINFO info;
 	memset(&info, 0, sizeof(info));
 	info.bmiHeader.biSize = sizeof(info.bmiHeader);

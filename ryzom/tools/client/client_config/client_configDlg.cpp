@@ -74,10 +74,11 @@ CRect toPixels(int x, int y, int width, int height)
 	return CRect(FormMetrics.toPixels(x), FormMetrics.toPixels(y), FormMetrics.toPixels(x + width), FormMetrics.toPixels(y + height));
 }
 
-/// Shows a window without activating it
+/// Shows a window without activating it. Not with ShowWindow, whose first call in a program may take the way
+/// the program was asked to show, and activate.
 void showWithoutActivating(void *context)
 {
-	((CWnd *)context)->ShowWindow(SW_SHOWNA);
+	((CWnd *)context)->SetWindowPos(nullptr, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
 }
 
 /// Gives a dialog the size of a client area in the units of the form, and puts it in the middle
@@ -383,7 +384,8 @@ LRESULT CClient_configDlg::OnShown(WPARAM /* wParam */, LPARAM /* lParam */)
 		ShowWindow(SW_SHOW);
 		Tree.SetFocus();
 	}
-	UpdateWindow();
+	// the dialog and its controls are painted before the splash screen goes
+	RedrawWindow(nullptr, nullptr, RDW_UPDATENOW | RDW_ALLCHILDREN);
 
 	if (m_SplashScreen != nullptr && m_SplashScreen->GetSafeHwnd() != nullptr)
 		m_SplashScreen->DestroyWindow();

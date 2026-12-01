@@ -37,9 +37,10 @@
 #include "config.h"
 #endif
 
-// The controls of the system in their current look. The linker puts this into the manifest it makes, whichever way
-// the build then embeds that manifest (CMakeLists.txt).
-#ifdef _MSC_VER
+// The controls of the system in their current look, for the oldest compiler of the tools: its linker does not merge
+// client_config.manifest, and puts this into the manifest it makes (CMakeLists.txt). The current compilers merge
+// that file, which says the same.
+#if defined(_MSC_VER) && _MSC_VER < 1600
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #endif
 
@@ -121,20 +122,7 @@ int fail(const std::string &error)
 	return 1;
 }
 
-// --render-pages renders every page of the tool into a picture without showing it, for the developers of the tools:
-// it is not in a final build, as the development features of the client are not. A player has no use for it, and
-// the tool starts itself on a desktop of its own for it, which is what security software looks out for.
-#if !FINAL_VERSION
-
 const char *const s_RenderPagesArg = "render-pages";
-const char *const s_RenderLanguageArg = "render-language";
-
-/// The desktop the pages are rendered on, and what tells the tool that it was started there to render them
-const wchar_t *const s_RenderDesktopName = L"RyzomConfigurationRenderPages";
-const wchar_t *const s_RenderDesktopVariable = L"RYZOM_CONFIGURATION_RENDER_DESKTOP";
-
-/// How long the rendering may take, in milliseconds
-const DWORD s_RenderTimeout = 10 * 60 * 1000;
 
 /// The tool was started to render its pages into pictures: one of its arguments says so
 bool isRenderOnly()
@@ -154,6 +142,20 @@ bool isRenderOnly()
 	::LocalFree(argv);
 	return renderOnly;
 }
+
+// --render-pages renders every page of the tool into a picture without showing it, for the developers of the tools:
+// it is not in a final build, as the development features of the client are not. A player has no use for it, and
+// the tool starts itself on a desktop of its own for it, which is what security software looks out for.
+#if !FINAL_VERSION
+
+const char *const s_RenderLanguageArg = "render-language";
+
+/// The desktop the pages are rendered on, and what tells the tool that it was started there to render them
+const wchar_t *const s_RenderDesktopName = L"RyzomConfigurationRenderPages";
+const wchar_t *const s_RenderDesktopVariable = L"RYZOM_CONFIGURATION_RENDER_DESKTOP";
+
+/// How long the rendering may take, in milliseconds
+const DWORD s_RenderTimeout = 10 * 60 * 1000;
 
 /// The tool is the one that was started on the desktop the pages are rendered on, by runOnRenderDesktop
 bool isOnRenderDesktop()
@@ -209,7 +211,16 @@ int runOnRenderDesktop()
 		JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
 		memset(&limits, 0, sizeof(limits));
 		limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-		::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+		if (!::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+		{
+			fprintf(stderr, "The tool that renders the pages is not tied to this one, and may outlive it: %s\n", NLMISC::formatErrorMessage(NLMISC::getLastError()).c_str());
+			::CloseHandle(job);
+			job = nullptr;
+		}
+	}
+	else
+	{
+		fprintf(stderr, "The tool that renders the pages is not tied to this one, and may outlive it: %s\n", NLMISC::formatErrorMessage(NLMISC::getLastError()).c_str());
 	}
 
 	// it writes its errors where this one does, when that is somewhere
@@ -219,11 +230,17 @@ int runOnRenderDesktop()
 	memset(&startup, 0, sizeof(startup));
 	startup.cb = sizeof(startup);
 	startup.lpDesktop = &desktopName[0];
-	startup.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
-	startup.hStdOutput = ::GetStdHandle(STD_OUTPUT_HANDLE);
-	startup.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
-	bool hasOutput = (startup.hStdOutput != nullptr && startup.hStdOutput != INVALID_HANDLE_VALUE)
-	    || (startup.hStdError != nullptr && startup.hStdError != INVALID_HANDLE_VALUE);
+	HANDLE standard[3] = { ::GetStdHandle(STD_INPUT_HANDLE), ::GetStdHandle(STD_OUTPUT_HANDLE), ::GetStdHandle(STD_ERROR_HANDLE) };
+	for (int i = 0; i < 3; ++i)
+	{
+		// a handle the tool does not have is none for the other one either
+		if (standard[i] == INVALID_HANDLE_VALUE)
+			standard[i] = nullptr;
+	}
+	startup.hStdInput = standard[0];
+	startup.hStdOutput = standard[1];
+	startup.hStdError = standard[2];
+	bool hasOutput = startup.hStdOutput != nullptr || startup.hStdError != nullptr;
 	if (hasOutput)
 		startup.dwFlags |= STARTF_USESTDHANDLES;
 
@@ -233,17 +250,24 @@ int runOnRenderDesktop()
 	::SetEnvironmentVariableW(s_RenderDesktopVariable, L"1");
 	if (::CreateProcessW(program, &commandLine[0], nullptr, nullptr, hasOutput ? TRUE : FALSE, CREATE_SUSPENDED, nullptr, nullptr, &startup, &process))
 	{
-		if (job)
-			::AssignProcessToJobObject(job, process.hProcess);
+		if (job && !::AssignProcessToJobObject(job, process.hProcess))
+			fprintf(stderr, "The tool that renders the pages is not tied to this one, and may outlive it: %s\n", NLMISC::formatErrorMessage(NLMISC::getLastError()).c_str());
 		::ResumeThread(process.hThread);
-		if (::WaitForSingleObject(process.hProcess, s_RenderTimeout) == WAIT_OBJECT_0)
+		DWORD waited = ::WaitForSingleObject(process.hProcess, s_RenderTimeout);
+		if (waited == WAIT_OBJECT_0)
 		{
 			::GetExitCodeProcess(process.hProcess, &exitCode);
 		}
-		else
+		else if (waited == WAIT_TIMEOUT)
 		{
 			::TerminateProcess(process.hProcess, 1);
 			fprintf(stderr, "The rendering of the pages did not end in %u seconds: stopped\n", (uint)(s_RenderTimeout / 1000));
+		}
+		else
+		{
+			std::string waitError = NLMISC::formatErrorMessage(NLMISC::getLastError());
+			::TerminateProcess(process.hProcess, 1);
+			fprintf(stderr, "Can't wait for the tool that renders the pages (%s): stopped\n", waitError.c_str());
 		}
 		::CloseHandle(process.hThread);
 		::CloseHandle(process.hProcess);
@@ -290,7 +314,9 @@ CClientConfigApp::CClientConfigApp()
 	// where the build embeds it; this says it as well, before the tool has a window, for the builds that do not.
 	HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
 	typedef BOOL(WINAPI * TSetProcessDPIAware)(void);
-	TSetProcessDPIAware setProcessDPIAware = user32 ? (TSetProcessDPIAware)::GetProcAddress(user32, "SetProcessDPIAware") : nullptr;
+	TSetProcessDPIAware setProcessDPIAware = nullptr;
+	if (user32)
+		setProcessDPIAware = (TSetProcessDPIAware)::GetProcAddress(user32, "SetProcessDPIAware");
 	if (setProcessDPIAware)
 		setProcessDPIAware();
 }
@@ -345,14 +371,20 @@ int CClientConfigApp::ExitInstance()
 
 int CClientConfigApp::run()
 {
-	bool renderOnly = false;
+	bool renderOnly = isRenderOnly();
 #if !FINAL_VERSION
 	// The pages rendered into pictures: nothing is shown, no message and no report window of NeL either, and
 	// nothing is written where the configuration is: no log file in the directory the tool is started from, no
 	// client.cfg, no lock file. This is known before anything of NeL is logged.
-	renderOnly = isRenderOnly();
 	if (renderOnly && !isOnRenderDesktop())
 		return runOnRenderDesktop();
+#else
+	// not in this build: said and refused, and never taken for a start of the tool itself
+	if (renderOnly)
+	{
+		fprintf(stderr, "--%s is not part of a final build of the tool\n", s_RenderPagesArg);
+		return 1;
+	}
 #endif
 
 	NLMISC::CApplicationContext applicationContext;

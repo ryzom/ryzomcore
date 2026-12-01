@@ -24,6 +24,7 @@
 #include "nel/misc/file.h"
 
 #include <string>
+#include <vector>
 
 namespace NLMISC {
 class CCmdArgs;
@@ -47,8 +48,8 @@ struct CStartup
 	std::string Profile;
 	/// --desktop=<desktop>, the virtual desktop the tool shows on (Windows): its number, 1 for the first one, or the
 	/// name it was given in the task view. As the client with the same option, the tool then has no splash screen,
-	/// and none of its windows is ever activated: activating a window on a desktop that is not shown switches the
-	/// screen to that desktop.
+	/// and never activates a window of its own: activating a window on a desktop that is not shown switches the
+	/// screen to that desktop. The user activates it, with a click on it, once that desktop is shown.
 	bool HasDesktop;
 	std::string Desktop;
 	/// The directory the tool was started from
@@ -65,8 +66,10 @@ void readArgs(const NLMISC::CCmdArgs &args, CStartup &startup);
 
 /**
  * For a tool that is asked to show on another virtual desktop (CStartup::HasDesktop), before it makes its first
- * window: from here on no window of the calling thread is activated, whatever asks for it (a dialog or a message
- * box that opens), and a crash leaves its report file without the window of the report tool.
+ * window: from here on the program does not activate a window of the calling thread, whatever in it asks for it (a
+ * dialog or a message box that opens), and a crash leaves its report file without the window of the report tool.
+ * The user does: a click on a window of the tool activates it, and while a window of the tool is the one the user
+ * works in, its other windows are activated as usual (a box that opens, the dialog when the box closes).
  */
 void stayOffDesktopShown();
 
@@ -108,7 +111,10 @@ bool canLaunchClient();
 /// The client beside the tool, under the file name the build gives it
 std::string getClientFileName(const CStartup &startup);
 
-/// Starts the client, with the profile of the tool
+/// The arguments the client is started with: the profile of the tool, and its virtual desktop
+std::vector<std::string> getClientArguments(const CStartup &startup);
+
+/// Starts the client, with the profile of the tool, on the virtual desktop of the tool
 bool launchClient(const CStartup &startup);
 
 /**

@@ -37,7 +37,7 @@
 #include <QSplashScreen>
 
 #include <clocale>
-#include <cstring>
+#include <cstdio>
 
 // The import macros end without a semicolon, and the formatter reads the declarations after them as their
 // continuation: off up to the function
@@ -64,11 +64,12 @@ NLMISC::CCmdArgs Args;
 
 namespace {
 
+const char *const s_RenderPagesArg = "render-pages";
+
 // --render-pages renders every page of the tool into a picture without showing it, for the developers of the tools:
 // it is not in a final build, as the development features of the client are not. A player has no use for it, and
 // the MFC tool starts itself on a desktop of its own for it, which is what security software looks out for.
 #if !FINAL_VERSION
-const char *const s_RenderPagesArg = "render-pages";
 const char *const s_RenderLanguageArg = "render-language";
 #endif
 
@@ -119,12 +120,18 @@ int main(int argc, char **argv)
 	// nothing is written where the configuration is: no log file in the directory the tool is started from, no
 	// client.cfg, no lock file. This is known before anything of NeL is logged.
 	bool renderOnly = false;
-#if !FINAL_VERSION
 	for (size_t i = 1; i < arguments.size(); ++i)
 	{
 		std::string option = std::string("--") + s_RenderPagesArg;
 		if (arguments[i] == option || arguments[i].compare(0, option.size() + 1, option + "=") == 0)
 			renderOnly = true;
+	}
+#if FINAL_VERSION
+	// not in this build: said and refused, and never taken for a start of the tool itself
+	if (renderOnly)
+	{
+		fprintf(stderr, "--%s is not part of a final build of the tool\n", s_RenderPagesArg);
+		return 1;
 	}
 #endif
 
