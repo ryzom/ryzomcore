@@ -113,6 +113,10 @@ public:
 	/// Read a script entry's string value. Returns false when the entry is absent or the
 	/// payload lacks the trailing NUL the convention requires.
 	bool getScriptString(uint32 subId, std::string &out);
+	/// The text of a script entry, as UTF-8: the characters before the first NUL of its value (the
+	/// reference exporter plugin reads the value as a C string), which the file stores as 8-bit
+	/// characters of a code page, read as Windows-1252 (stored_text.h). False as getScriptString.
+	bool getScriptText(uint32 subId, std::string &utf8);
 	/// Create-or-overwrite a script entry with the null-terminated string convention — the
 	/// write half of programmatic export-flag editing (e.g. toggling DONOTEXPORT). The entry
 	/// value re-serializes through the normal entry build, so the rewrite stays byte-exact for
@@ -122,6 +126,10 @@ public:
 	/// owner in a scene of a version whose layouts the edits were not checked on
 	/// (CSceneClass::layoutVersionKnown).
 	bool setScriptString(uint32 subId, const std::string &value);
+	/// Stores a text as a script entry in the form the file takes it: Windows-1252, and a character
+	/// it cannot hold as the replacement character, counted in \a replaced when given (the caller
+	/// then shows the text as stored, getScriptText, and says so). The rules of setScriptString.
+	bool setScriptText(uint32 subId, const std::string &utf8, uint *replaced = NULL);
 	/// Whether setScriptString can write a script entry (the form and the version above); why otherwise
 	bool scriptStringWritable(uint32 subId, std::string &why) const;
 	/// Whether the script entry is stored (whatever its form)

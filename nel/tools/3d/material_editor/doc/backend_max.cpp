@@ -60,6 +60,7 @@
 #include "param_diff.h"
 
 #include "../../pipeline_max/max_document.h"
+#include "../../pipeline_max/stored_text.h"
 #include "../../pipeline_max/builtin/multi_mtl.h"
 #include "../../pipeline_max/builtin/node_impl.h"
 #include "../../pipeline_max_export_common/appdata_util.h"
@@ -2205,6 +2206,34 @@ bool CMaxBackend::canEditTrack(const CDocument &document, TNodeId id, uint slot,
 {
 	(void)document;
 	return trackWritable(id, slot, coord, reason);
+}
+
+void CMaxBackend::storedParams(const CDocument &document, TNodeId id, NLMTL::CMaterialParams &params, QStringList *replaced) const
+{
+	(void)document;
+	(void)id;
+	// the file names of a NeL Multi Bitmap are 8-bit text in the file (the path of a Bitmap and the names of
+	// materials are UTF-16, which holds every character)
+	for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
+	{
+		NLMTL::CTextureSlot &slot = params.Slots[s];
+		if (slot.Kind != NLMTL::TexMapMultiBitmap)
+			continue;
+		for (uint k = 0; k < NLMTL::NumMultiBitmapFiles; ++k)
+		{
+			uint count = 0;
+			const std::string stored = PIPELINE::MAX::storedTextToUtf8(PIPELINE::MAX::utf8ToStoredText(slot.MultiFiles[k], &count));
+			if (stored == slot.MultiFiles[k])
+				continue;
+			if (replaced && count)
+				*replaced << QString("Texture %1, file %2: '%3' is stored as '%4' (the file keeps this text in the Windows-1252 code page; what it "
+				                     "cannot hold is replaced by '_').")
+				                 .arg(s + 1)
+				                 .arg(k + 1)
+				                 .arg(fromUtf8(slot.MultiFiles[k]), fromUtf8(stored));
+			slot.MultiFiles[k] = stored;
+		}
+	}
 }
 
 bool CMaxBackend::canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const

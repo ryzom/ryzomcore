@@ -353,6 +353,18 @@ public:
 		(void)reason;
 		return true;
 	}
+	/// The parameters as the file will hold them. A kind of file that stores a text in a form that cannot
+	/// hold every character (a .max file keeps the file names of a NeL Multi Bitmap as 8-bit characters of
+	/// the Windows-1252 code page, and what that cannot hold as '_') changes such a text to the text as
+	/// stored, and adds one line per text in which a character was replaced. The document takes the result
+	/// as the value of the edit, so that a field shows what the file holds, and tells the user.
+	virtual void storedParams(const CDocument &document, TNodeId id, NLMTL::CMaterialParams &params, QStringList *replaced) const
+	{
+		(void)document;
+		(void)id;
+		(void)params;
+		(void)replaced;
+	}
 	/// Whether a save would write the material under a new name.
 	/// Whether a material may take a name: the backend's rule, as its materials are bound (by reference in a .max file,
 	/// where any name the writer stores will do; by name where a sidecar binds them, whose backend refuses renames).

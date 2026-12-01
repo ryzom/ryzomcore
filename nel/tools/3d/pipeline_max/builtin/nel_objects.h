@@ -238,15 +238,17 @@ public:
 	virtual bool inherits(const NLMISC::CClassId classId) const NL_OVERRIDE;
 	virtual const ISceneClassDesc *classDesc() const NL_OVERRIDE;
 
-	/// The file as the parameter stores it (the bytes of the file, 8-bit); false when the block or the
-	/// parameter is missing
-	bool fileName(std::string &out) const;
+	/// The file of the parameter, as UTF-8 (the file stores it as 8-bit characters, read as
+	/// Windows-1252); false when the block or the parameter is missing
+	bool fileName(std::string &utf8) const;
 	/// Whether setFileName can write: the parameter is a constant string, and the object's entry 1970
 	/// is absent or in the form the library writes; why otherwise
 	bool canSetFileName(std::string &why) const;
-	/// Writes the file into the parameter and into entry 1970 of the object, as the script does
-	/// (ASCII only: the code page of other bytes is that of the machine that saved the file)
-	bool setFileName(const std::string &fileName, std::string &why);
+	/// Writes the file into the parameter and into entry 1970 of the object, as the script does, in
+	/// the form the file stores text (Windows-1252); \a replaced, when given, receives the number of
+	/// characters that form cannot hold, which were written as the replacement character (fileName
+	/// gives the name as stored)
+	bool setFileName(const std::string &utf8, std::string &why, uint *replaced = NULL);
 	/// User parameter 0..3; false when it is missing or animated
 	bool userParam(uint index, float &value) const;
 	bool canSetUserParam(uint index, std::string &why) const;

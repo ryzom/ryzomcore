@@ -27,7 +27,7 @@ SKIP_CODE = 77
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 EXAMPLES = 4
 # mode: the flag of pipeline_max_corpus_test and the prefix of its lines
-MODES = {'nel': ('--nel-census', 'N '), 'layout': ('--layout-census', 'L '), 'appdata': ('--appdata-structural-test', 'A '), 'objects': ('--nel-object-test', 'O '), 'clone': ('--nel-clone-test', 'K ')}
+MODES = {'nel': ('--nel-census', 'N '), 'layout': ('--layout-census', 'L '), 'appdata': ('--appdata-structural-test', 'A '), 'objects': ('--nel-object-test', 'O '), 'clone': ('--nel-clone-test', 'K '), 'text': ('--text-census', 'X ')}
 
 
 def list_max(root):
@@ -49,7 +49,7 @@ def list_max(root):
 
 def run_one(exe, path, mode):
 	try:
-		r = subprocess.run([exe, MODES[mode][0], path], capture_output=True, text=True, errors='replace', timeout=900)
+		r = subprocess.run([exe, MODES[mode][0], path], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=900)
 	except subprocess.TimeoutExpired:
 		return path, None, '', 'TIMEOUT'
 	return path, r.returncode, r.stdout, r.stderr
@@ -63,7 +63,7 @@ def main():
 	ap.add_argument('--out', required=True)
 	ap.add_argument('--match', default='')
 	ap.add_argument('--limit', type=int, default=0)
-	ap.add_argument('--mode', default='nel', choices=sorted(MODES), help='nel: --nel-census (lines "N "); layout: --layout-census (lines "L "); appdata: --appdata-structural-test (lines "A "); objects: --nel-object-test (lines "O "); clone: --nel-clone-test (lines "K ")')
+	ap.add_argument('--mode', default='nel', choices=sorted(MODES), help='nel: --nel-census (lines "N "); layout: --layout-census (lines "L "); appdata: --appdata-structural-test (lines "A "); objects: --nel-object-test (lines "O "); clone: --nel-clone-test (lines "K "); text: --text-census (lines "X ", every string that is not pure ASCII, listed with its file in strings.tsv)')
 	args = ap.parse_args()
 	if not args.graphics or not os.path.isdir(args.graphics):
 		print('SKIP: no graphics folder (set NEL_GRAPHICS_DIR)')
@@ -84,6 +84,7 @@ def main():
 	counts = collections.defaultdict(dict)
 	failed = []
 	objects = []
+	strings = []
 	done = 0
 	with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
 		prefix = MODES[args.mode][1]
@@ -97,6 +98,12 @@ def main():
 				if not line.startswith(prefix):
 					continue
 				body = line[2:]
+				if args.mode == 'text':
+					# every string with its file; counted by storage and kind
+					if body == 'done':
+						continue
+					strings.append(rel + '\t' + body)
+					body = ' '.join(body.split(' ')[:2])
 				n = 1
 				cut = body.rfind(' n=')
 				if cut >= 0:
@@ -124,6 +131,9 @@ def main():
 		json.dump({'files': len(files), 'failed': len(failed), 'counts': counts}, f)
 	with open(os.path.join(args.out, 'nelobjects.txt'), 'w', encoding='utf-8') as f:
 		f.write('\n'.join(objects) + '\n')
+	if args.mode == 'text':
+		with open(os.path.join(args.out, 'strings.tsv'), 'w', encoding='utf-8', newline='\n') as f:
+			f.write('\n'.join(strings) + ('\n' if strings else ''))
 	with open(os.path.join(args.out, 'failed.txt'), 'w', encoding='utf-8') as f:
 		f.write('\n'.join(failed) + ('\n' if failed else ''))
 	print('files=%d failed=%d tags=%d nelobjects=%d' % (len(files), len(failed), len(counts), len(objects)))

@@ -65,6 +65,11 @@ int layoutCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, P
 /// be read.
 int objectDump(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
 
+/// --text-census: print one line per string of the file that is not pure ASCII (lines "X "): the
+/// strings stored as UTF-16, the strings stored as 8-bit characters with the text the library reads
+/// them as, and the chunks the library does not read as text that look like text. text_census.cpp
+int textCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
+
 /// --appdata-structural-test: script application data written to nodes that had none, added to and
 /// changed on nodes that had some, read back from the written Scene stream with every other object
 /// unchanged, and taken off again. Prints "A result=ok ..." or "A result=fail ... what=..."; a file of

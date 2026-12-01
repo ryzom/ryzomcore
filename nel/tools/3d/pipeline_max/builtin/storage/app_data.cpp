@@ -31,6 +31,7 @@
 #include "app_data.h"
 
 #include "../../scene_class.h"
+#include "../../stored_text.h"
 
 #include <nel/misc/common.h>
 
@@ -364,6 +365,23 @@ bool CAppData::getScriptString(uint32 subId, std::string &out)
 	if (raw->Value.empty() || raw->Value[raw->Value.size() - 1] != '\0') return false;
 	out = std::string(raw->Value.begin(), raw->Value.end() - 1);
 	return true;
+}
+
+bool CAppData::getScriptText(uint32 subId, std::string &utf8)
+{
+	std::string bytes;
+	if (!getScriptString(subId, bytes)) return false;
+	const std::string::size_type nul = bytes.find('\0');
+	if (nul != std::string::npos) bytes.resize(nul);
+	utf8 = storedTextToUtf8(bytes);
+	return true;
+}
+
+bool CAppData::setScriptText(uint32 subId, const std::string &utf8, uint *replaced)
+{
+	if (replaced) *replaced = 0;
+	if (utf8.find('\0') != std::string::npos) return false;
+	return setScriptString(subId, utf8ToStoredText(utf8, replaced));
 }
 
 bool CAppData::scriptStringWritable(uint32 subId, std::string &why) const

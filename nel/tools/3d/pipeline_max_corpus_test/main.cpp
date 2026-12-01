@@ -2450,6 +2450,7 @@ int main(int argc, char **argv)
 	bool doNelCensus = false;
 	bool doLayoutCensus = false;
 	bool doObjectDump = false;
+	bool doTextCensus = false;
 	bool doAppDataStructural = false;
 	bool doNelObjectTest = false;
 	bool doNelWriteSamples = false;
@@ -2488,6 +2489,7 @@ int main(int argc, char **argv)
 		else if (a == "--nel-census") doNelCensus = true;
 		else if (a == "--layout-census") doLayoutCensus = true;
 		else if (a == "--object-dump") doObjectDump = true;
+		else if (a == "--text-census") doTextCensus = true;
 		else if (a == "--appdata-structural-test") doAppDataStructural = true;
 		else if (a == "--nel-object-test") doNelObjectTest = true;
 		else if (a == "--nel-write-samples") doNelWriteSamples = true;
@@ -2566,6 +2568,8 @@ int main(int argc, char **argv)
 		return layoutCensus(maxFile, in, &reg, verbose);
 	if (doObjectDump)
 		return objectDump(maxFile, in, &reg, verbose);
+	if (doTextCensus)
+		return textCensus(maxFile, in, &reg, verbose);
 	if (doAppDataStructural)
 		return appDataStructuralTest(maxFile, in, &reg, verbose);
 	if (doNelObjectTest)

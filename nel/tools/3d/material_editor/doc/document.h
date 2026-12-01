@@ -521,6 +521,8 @@ private:
 	void scheduleRebuild(TNodeId id);
 	void runScheduledRebuild();
 	void setSaveNotes(const QStringList &notes);
+	/// The lines of m_Replaced whose text the material still has.
+	QStringList replacedNotes() const;
 
 	CSession *m_Session;
 	QString m_Path;
@@ -532,6 +534,18 @@ private:
 	TLoadState m_LoadState;
 	std::vector<SProblem> m_Messages;
 	QStringList m_SaveNotes;
+	/// The texts of this session in which the file's form replaced a character (IBackend::storedParams): the
+	/// material, its parameters with the text as stored, and the line that says it. The next save tells the
+	/// lines whose text is still there; a revert and a new file forget them.
+	struct SReplacedText
+	{
+		TNodeId Id;
+		/// Texture slot, file of the multi bitmap, and the text as stored
+		std::vector<std::pair<uint, uint>> Where;
+		std::vector<std::string> Stored;
+		QStringList Lines;
+	};
+	std::vector<SReplacedText> m_Replaced;
 	QString m_ReadOnlyReason;
 	/// m_ReadOnlyReason is the model file being read-only on disk alone (SLoadResult::ReadOnlyOnDisk).
 	bool m_ReadOnlyOnDisk = false;

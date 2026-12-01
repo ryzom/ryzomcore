@@ -48,7 +48,8 @@ bool getScriptAppData(CSceneClass *sc, uint32 subId, std::string &out)
 	// side effect (appData() is the authoring accessor).
 	STORAGE::CAppData *ad = anim->existingAppData();
 	if (!ad) return false;
-	return ad->getScriptString(subId, out);
+	// the text of the entry: the characters before the first NUL, read as the library reads 8-bit text
+	return ad->getScriptText(subId, out);
 }
 
 std::string getScriptAppDataStr(CSceneClass *sc, uint32 subId, const std::string &def)

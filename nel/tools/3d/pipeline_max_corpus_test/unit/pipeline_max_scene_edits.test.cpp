@@ -45,6 +45,7 @@
 
 #include "../../pipeline_max/storage_stream.h"
 #include "../../pipeline_max/storage_object.h"
+#include "../../pipeline_max/stored_text.h"
 #include "../../pipeline_max/class_directory_3.h"
 #include "../../pipeline_max/dll_directory.h"
 #include "../../pipeline_max/config.h"
@@ -936,6 +937,142 @@ TEST(PipelineMaxSceneEdits, ScriptValueTexts)
 	EXPECT_EQ(c[0], 255);
 	EXPECT_EQ(c[1], 0);
 	EXPECT_EQ(c[3], 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The text of 8-bit strings
+
+TEST(PipelineMaxSceneEdits, StoredTextIsReadAsWindows1252)
+{
+	uint replaced = 7;
+	// ASCII is the text
+	EXPECT_EQ(storedTextToUtf8("fy_s1_baobab_a.shape", &replaced), "fy_s1_baobab_a.shape");
+	EXPECT_EQ(replaced, 0u);
+	EXPECT_TRUE(storedTextIsAscii("fy_s1_baobab_a.shape"));
+	EXPECT_EQ(storedTextToUtf8(std::string()), std::string());
+	// a letter of the code page
+	EXPECT_EQ(storedTextToUtf8("poign\xe9"
+	                           "e",
+	              &replaced),
+	    "poign\xc3\xa9"
+	    "e");
+	EXPECT_EQ(replaced, 0u);
+	EXPECT_FALSE(storedTextIsAscii("poign\xe9"
+	                               "e"));
+	// the bytes 0x80 to 0x9f are the characters Windows-1252 puts there, not control characters
+	EXPECT_EQ(storedTextToUtf8("\x80\x8c\x9c\x99"), "\xe2\x82\xac\xc5\x92\xc5\x93\xe2\x84\xa2");
+	// nothing is detected from the bytes: two bytes that would be one letter in UTF-8 are the two
+	// letters they are in Windows-1252 ("A" with tilde, the copyright sign)
+	EXPECT_EQ(storedTextToUtf8("caf\xc3\xa9", &replaced), "caf\xc3\x83\xc2\xa9");
+	EXPECT_EQ(replaced, 0u);
+	// the five bytes Windows-1252 does not define are the replacement character, and counted
+	EXPECT_EQ(storedTextToUtf8("a\x81"
+	                           "b\x8d\x8f\x90\x9d"
+	                           "c",
+	              &replaced),
+	    "a_b____c");
+	EXPECT_EQ(replaced, 5u);
+	EXPECT_EQ(StoredTextReplacement, '_');
+	// every byte has a text, and every byte Windows-1252 defines comes back from its text
+	for (uint b = 1; b < 256; ++b)
+	{
+		const std::string bytes(1, (char)b);
+		uint r = 0, w = 0;
+		const std::string text = storedTextToUtf8(bytes, &r);
+		ASSERT_FALSE(text.empty()) << b;
+		const bool undefined = b == 0x81 || b == 0x8d || b == 0x8f || b == 0x90 || b == 0x9d;
+		EXPECT_EQ(r, undefined ? 1u : 0u) << b;
+		if (!undefined)
+		{
+			EXPECT_EQ(utf8ToStoredText(text, &w), bytes) << b;
+			EXPECT_EQ(w, 0u) << b;
+		}
+	}
+}
+
+TEST(PipelineMaxSceneEdits, TextIsStoredAsWindows1252)
+{
+	uint replaced = 7;
+	EXPECT_EQ(utf8ToStoredText("lantern_01.ps", &replaced), "lantern_01.ps");
+	EXPECT_EQ(replaced, 0u);
+	EXPECT_EQ(utf8ToStoredText("c\xc3\xa9r\xc3\xa9monie", &replaced), "c\xe9r\xe9monie");
+	EXPECT_EQ(replaced, 0u);
+	// the euro sign and the ligature are in the code page, at 0x80 and 0x9c
+	EXPECT_EQ(utf8ToStoredText("\xe2\x82\xac \xc5\x93uvre", &replaced), "\x80 \x9cuvre");
+	EXPECT_EQ(replaced, 0u);
+	// a character the code page does not have is the replacement character, one for one character
+	// whatever its length in UTF-8: a Polish letter, a CJK character, an emoji
+	EXPECT_EQ(utf8ToStoredText("a\xc5\x82"
+	                           "b\xe4\xb8\xad"
+	                           "c\xf0\x9f\x98\x80"
+	                           "d",
+	              &replaced),
+	    "a_b_c_d");
+	EXPECT_EQ(replaced, 3u);
+	// what was replaced reads back as the replacement: the text shown after the edit
+	EXPECT_EQ(storedTextToUtf8(utf8ToStoredText("\xc5\x82\xc3\xb3"
+	                                            "d\xc5\xba")),
+	    "_\xc3\xb3"
+	    "d_");
+	// bytes that are no UTF-8 (a lone continuation byte, a cut sequence, an overlong form) are replaced
+	// as well, one for each byte
+	EXPECT_EQ(utf8ToStoredText("a\xa9"
+	                           "b",
+	              &replaced),
+	    "a_b");
+	EXPECT_EQ(replaced, 1u);
+	EXPECT_EQ(utf8ToStoredText("a\xc3", &replaced), "a_");
+	EXPECT_EQ(replaced, 1u);
+	EXPECT_EQ(utf8ToStoredText("\xc0\xaf", &replaced), "__");
+	EXPECT_EQ(replaced, 2u);
+	// a control character of the C1 range has no byte either (the bytes there are other characters)
+	EXPECT_EQ(utf8ToStoredText("\xc2\x81", &replaced), "_");
+	EXPECT_EQ(replaced, 1u);
+}
+
+TEST(PipelineMaxSceneEdits, ScriptEntryText)
+{
+	// an entry stored by the modelling program on a machine of the French code page, and one whose value
+	// goes on after its terminator (the interface file entries of the corpus do)
+	const uint32 interfaceFile = 1423062700;
+	const std::string tail("a.max\0\xff\x81zz", 10);
+	const TBytes stored = appDataStream({ appDataChunk({ SEntry(s_IgName, "\xe9"
+	                                                                      "curie"),
+	    SEntry(interfaceFile, tail) }) });
+	{
+		CMemoryScene s(appDataDirectory(), stored);
+		STORAGE::CAppData *ad = dynamic_cast<CNodeImpl *>(s.object(s_Node))->existingAppData();
+		ASSERT_TRUE(ad);
+		std::string text, bytes;
+		ASSERT_TRUE(ad->getScriptText(s_IgName, text));
+		EXPECT_EQ(text, "\xc3\xa9"
+		                "curie");
+		ASSERT_TRUE(ad->getScriptString(s_IgName, bytes));
+		EXPECT_EQ(bytes, "\xe9"
+		                 "curie");
+		// the text ends at the first NUL, as the reference exporter plugin reads the value
+		ASSERT_TRUE(ad->getScriptText(interfaceFile, text));
+		EXPECT_EQ(text, "a.max");
+		EXPECT_FALSE(ad->getScriptText(s_DistMax, text));
+		// reading rewrites nothing
+		EXPECT_EQ(s.write(), stored);
+	}
+	// a text typed now is stored in the code page; what it cannot hold is replaced and counted
+	{
+		CMemoryScene s(appDataDirectory(), stored);
+		STORAGE::CAppData *ad = dynamic_cast<CNodeImpl *>(s.object(s_Node))->existingAppData();
+		ASSERT_TRUE(ad);
+		std::string text, bytes;
+		uint replaced = 7;
+		ASSERT_TRUE(ad->setScriptText(s_IgName, "for\xc3\xaat_\xc5\x82", &replaced));
+		EXPECT_EQ(replaced, 1u);
+		ASSERT_TRUE(ad->getScriptString(s_IgName, bytes));
+		EXPECT_EQ(bytes, "for\xeat__");
+		ASSERT_TRUE(ad->getScriptText(s_IgName, text));
+		EXPECT_EQ(text, "for\xc3\xaat__");
+		EXPECT_FALSE(ad->setScriptText(s_IgName, std::string("a\0b", 3)));
+		EXPECT_EQ(s.write(), appDataStream({ appDataChunk({ SEntry(s_IgName, "for\xeat__"), SEntry(interfaceFile, tail) }) }));
+	}
 }
 
 // ---------------------------------------------------------------------------------------------

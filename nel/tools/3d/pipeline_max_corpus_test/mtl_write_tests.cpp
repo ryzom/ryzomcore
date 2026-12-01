@@ -48,6 +48,7 @@
 #include "../pipeline_max/storage_ole.h"
 #include "../pipeline_max/storage_stream.h"
 #include "../pipeline_max/storage_object.h"
+#include "../pipeline_max/stored_text.h"
 #include "../pipeline_max/config.h"
 #include "../pipeline_max/scene.h"
 #include "../pipeline_max/builtin/mtl_base.h"
@@ -310,13 +311,12 @@ public:
 					if (p.IsTab || !p.HasConstant || !p.Chunk || p.PayloadOff == 0) continue;
 					if (p.baseType() != CParamBlock2::TYPE_STRING && p.baseType() != CParamBlock2::TYPE_FILENAME) continue;
 					if (pass == 0 && p.S.empty()) continue;
-					std::string u;
-					if (!CParamBlock2::stringToUtf8(p.S, u) && !p.S.empty()) continue;
+					if (p.S.find('\0') != std::string::npos) continue;
 					m_Index = i;
 					m_Id = p.Id;
 					m_Old = p.S;
 					m_OldNull = p.StringNull;
-					m_New = p.S.empty() ? std::string("R:\\graphics\\edit_test.tga") : p.S + "_edit";
+					m_New = p.S.empty() ? std::string("R:\\graphics\\edit_test.tga") : PIPELINE::MAX::storedTextToUtf8(p.S) + "_edit";
 					Objects.insert(i);
 					Leaves.insert(p.Chunk->Value.size() >= 15 ? 0x000e : 0x000a);
 					Leaves.insert(0x000e);
@@ -333,18 +333,16 @@ public:
 		if (!pb2) return false;
 		if (forward)
 		{
-			// A non-ASCII string must be refused, and leave the value as it was.
-			std::string e2;
-			if (pb2->setString(m_Id, "caf\xc3\xa9", e2))
+			// A text outside ASCII is stored as Windows-1252, and a character that code page cannot
+			// hold as the replacement character, which the write counts.
+			uint replaced = 0;
+			if (!pb2->setString(m_Id, "caf\xc3\xa9\xc5\x82", err, &replaced)) return false;
+			std::string bytes, text;
+			pb2->getString(m_Id, bytes);
+			pb2->getText(m_Id, text);
+			if (replaced != 1 || bytes != "caf\xe9_" || text != "caf\xc3\xa9_")
 			{
-				err = "a non-ASCII string was accepted";
-				return false;
-			}
-			std::string cur;
-			pb2->getString(m_Id, cur);
-			if (cur != m_Old)
-			{
-				err = "a refused string changed the value";
+				err = "a text outside ASCII was not stored as Windows-1252 with one replacement";
 				return false;
 			}
 			return pb2->setString(m_Id, m_New, err);
@@ -355,7 +353,7 @@ public:
 	{
 		CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(object(doc, m_Index));
 		std::string s;
-		if (pb2 && pb2->getString(m_Id, s) && s == m_New) return true;
+		if (pb2 && pb2->getText(m_Id, s) && s == m_New) return true;
 		err = "string reads back as '" + s + "'";
 		return false;
 	}

@@ -207,7 +207,14 @@ public:
 	bool getInt(uint16 id, sint32 &out) const;
 	bool getBool(uint16 id, bool &out) const;
 	bool getColor(uint16 id, float out[3]) const;
+	/// A string or file name constant as stored: the 8-bit characters, without the terminator.
 	bool getString(uint16 id, std::string &out) const;
+	/// The text of a string or file name constant, as UTF-8: the stored 8-bit characters read as
+	/// Windows-1252 (stored_text.h). False as getString.
+	bool getText(uint16 id, std::string &utf8) const;
+	/// The text of element \a index of a string or file name tab, the same way; false when the
+	/// parameter or the element is not there.
+	bool tabText(uint16 id, uint index, std::string &utf8) const;
 
 	/// Value at t=0 — like getFloat/getColor, but a ParamBlock2 parameter may be an inline
 	/// constant OR controller-backed (animated). These return the inline constant when present,
@@ -254,19 +261,17 @@ public:
 	bool setColor(uint16 id, const float c[3]);
 
 	/// STRING / FILENAME constant. The stored form is { u32 length including the terminator,
-	/// bytes, 0 }. The bytes are 8-bit characters of the code page of the machine that saved the
-	/// file, which the file does not record: only 7-bit ASCII is written, a string with any other
-	/// character (or an embedded NUL, or invalid UTF-8) is refused with err set. An empty string
-	/// keeps the null form (length -1) when the parameter was stored null. The record grows or
-	/// shrinks; its header bytes are kept.
-	bool setString(uint16 id, const std::string &utf8, std::string &err);
+	/// bytes, 0 }. The bytes are 8-bit characters of a code page, which is taken to be
+	/// Windows-1252 (stored_text.h): the text is written in that form, and a character it cannot
+	/// hold is written as the replacement character, counted in \a replaced when given (the caller
+	/// then shows the text as stored, getText, and says so). A text with a NUL is refused with err
+	/// set. An empty string keeps the null form (length -1) when the parameter was stored null.
+	/// The record grows or shrinks; its header bytes are kept.
+	bool setString(uint16 id, const std::string &utf8, std::string &err, uint *replaced = NULL);
 	/// Write the stored bytes as getString returned them (and the null form when \a null), for
 	/// restoring a value read from the same file. Refuses an embedded NUL, and a record canWrite
 	/// refuses.
 	bool setStringRaw(uint16 id, const std::string &bytes, bool null, std::string &err);
-	/// True when the string decodes as 7-bit ASCII (the only 8-bit content that has the same
-	/// meaning in every code page); out receives it as UTF-8. False (out empty) otherwise.
-	static bool stringToUtf8(const std::string &bytes, std::string &out);
 
 	/// Fixed-size tab elements, written in place (the element must be stored as an inline
 	/// constant, flag 0x40). BOOL tabs take 0/1, reference kinds (TEXMAP/MTL/NODE/REFTARG tabs,

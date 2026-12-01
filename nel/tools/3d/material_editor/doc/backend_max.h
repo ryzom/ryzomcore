@@ -139,6 +139,7 @@ public:
 	bool canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const override;
 	bool writesControllerValues() const override { return true; }
 	bool canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const override;
+	void storedParams(const CDocument &document, TNodeId id, NLMTL::CMaterialParams &params, QStringList *replaced) const override;
 	bool canRename(const CDocument &document, TNodeId id, const QString &name, QString *reason) const override;
 
 	/// A hook for the tests alone, which the editor never sets: called by load() while it holds the shared build's

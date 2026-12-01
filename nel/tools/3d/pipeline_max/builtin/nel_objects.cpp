@@ -396,10 +396,10 @@ const ISceneClassDesc *CNelParticleSystem::classDesc() const
 	return &NelParticleSystemClassDesc;
 }
 
-bool CNelParticleSystem::fileName(std::string &out) const
+bool CNelParticleSystem::fileName(std::string &utf8) const
 {
 	CParamBlock2 *pb2 = paramBlock();
-	return pb2 && pb2->getString(ParamFileName, out);
+	return pb2 && pb2->getText(ParamFileName, utf8);
 }
 
 bool CNelParticleSystem::canSetFileName(std::string &why) const
@@ -416,20 +416,18 @@ bool CNelParticleSystem::canSetFileName(std::string &why) const
 	return layoutVersionKnown(why);
 }
 
-bool CNelParticleSystem::setFileName(const std::string &name, std::string &why)
+bool CNelParticleSystem::setFileName(const std::string &name, std::string &why, uint *replaced)
 {
+	if (replaced) *replaced = 0;
 	if (!canSetFileName(why)) return false;
-	for (std::string::size_type i = 0; i < name.size(); ++i)
+	if (name.find('\0') != std::string::npos)
 	{
-		if ((uint8)name[i] >= 0x80 || name[i] == '\0')
-		{
-			why = "the file name holds a character outside ASCII, whose stored form depends on the machine that saved the file";
-			return false;
-		}
+		why = "the file name holds a NUL character";
+		return false;
 	}
-	if (!paramBlock()->setString(ParamFileName, name, why)) return false;
+	if (!paramBlock()->setString(ParamFileName, name, why, replaced)) return false;
 	// the script keeps the same text as entry 1970 of the object: the instance shape of the node
-	if (!appData()->setScriptString(InstanceShapeEntry, name))
+	if (!appData()->setScriptText(InstanceShapeEntry, name))
 	{
 		why = "the application data entry 1970 of the particle system was not written";
 		return false;
