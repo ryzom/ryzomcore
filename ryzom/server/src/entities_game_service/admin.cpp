@@ -3197,7 +3197,8 @@ static uint countCommandsInLine(const std::string &line)
 		bool emptyArg = true;
 		if (line[i] == '"')
 		{
-			// quoted argument, ';' is not a separator inside
+			// quoted argument, ';' is not a separator inside; it is an argument even when it is empty
+			emptyArg = false;
 			for (++i;; ++i)
 			{
 				if (i == size)
