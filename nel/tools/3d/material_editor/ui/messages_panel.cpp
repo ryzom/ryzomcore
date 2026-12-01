@@ -26,7 +26,7 @@
 
 #include "ui/messages_panel.h"
 #include "icons.h"
-#include "theme.h"
+#include "widgets/severity_colours.h"
 
 #include <QEvent>
 #include <QHeaderView>
@@ -133,9 +133,9 @@ TProblemLevel CMessagesPanel::worstLevel() const
 
 QIcon CMessagesPanel::levelIcon(TProblemLevel level, const QPalette &palette)
 {
-	// the window's one set of colours: those of the log's lines
-	const TMessageTone tone = level == ProblemError ? ToneError : (level == ProblemWarning ? ToneWarning : ToneInformation);
-	return QIcon(Icons::light(messageColour(palette, tone), 12));
+	// the editor's severities, apart from the colours of NeL's log levels
+	const NLMTLUI::TSeverity severity = level == ProblemError ? NLMTLUI::TSeverity::Error : (level == ProblemWarning ? NLMTLUI::TSeverity::Warning : NLMTLUI::TSeverity::Note);
+	return QIcon(Icons::light(NLMTLUI::severityColour(palette, severity), 12));
 }
 
 void CMessagesPanel::changeEvent(QEvent *event)

@@ -25,6 +25,7 @@
  */
 
 #include "export_tools.h"
+#include "doc/path_text.h"
 
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
@@ -58,7 +59,6 @@ namespace NLMTLDOC {
 namespace {
 
 QString s_ToolFolder;
-int s_TakeAnyPath = -1;
 /// The staging folders of this process so far (their names are made unique with it).
 uint s_StagingSerial = 0;
 /// What a step keeps of the output of its tool.
@@ -66,7 +66,7 @@ const int s_MaxOutput = 4 * 1024 * 1024;
 
 QString native(const QString &path)
 {
-	return QDir::toNativeSeparators(path);
+	return pathInText(path);
 }
 
 /// A file moved over another (or into a free place), inside one folder tree; false with the reason. A read-only file
@@ -132,40 +132,6 @@ bool findExportTool(const QString &tool, QString &path, QString &error)
 		return true;
 	error = QString("The export tool %1 is missing: the editor looks for it at '%2'. Install the NeL tools with the editor, then try again.").arg(tool, native(path));
 	return false;
-}
-
-bool exportToolsTakeAnyPath()
-{
-	if (s_TakeAnyPath >= 0)
-		return s_TakeAnyPath != 0;
-#ifdef Q_OS_WIN
-	return GetACP() == CP_UTF8;
-#else
-	return true;
-#endif
-}
-
-void setExportToolsTakeAnyPath(int take)
-{
-	s_TakeAnyPath = take;
-}
-
-bool exportToolPathUsable(const QString &path, QString &error)
-{
-	if (exportToolsTakeAnyPath())
-		return true;
-	for (const QChar c : path)
-	{
-		if (c.unicode() >= 0x80)
-		{
-			error = QString("The export tools cannot read the path '%1': on this system they get their paths in its code page, which has no room for "
-			                "the letter '%2'. Use folders whose names hold only ASCII letters, or set Windows to use UTF-8 for programs (Region "
-			                "settings, 'Beta: Use Unicode UTF-8 for worldwide language support').")
-			            .arg(native(path), QString(c));
-			return false;
-		}
-	}
-	return true;
 }
 
 int SToolJobResult::failedCount() const
@@ -294,24 +260,6 @@ bool CToolJob::start(QString &error)
 		            .arg(missing.size())
 		            .arg(missing.join("', '"));
 		return false;
-	}
-	// every path the tools are given, as they can read it (the staging folder is inside the target, or the folder set for it)
-	{
-		static const QRegularExpression placeholder("\\{(source|stage:[^}]*|stage-of:\\d+:[^}]*)\\}");
-		QStringList paths;
-		paths << m_Target << m_Source << exportToolFolder();
-		if (!m_StagingParent.isEmpty())
-			paths << m_StagingParent;
-		for (const SToolStep &step : m_Steps)
-		{
-			for (const QString &a : step.Arguments)
-				paths << QString(a).remove(placeholder);
-		}
-		for (const QString &p : paths)
-		{
-			if (!exportToolPathUsable(p, error))
-				return false;
-		}
 	}
 	// what stopped exports left behind: named, never taken
 	const QStringList entries = QDir(m_Target).entryList(QStringList() << (stagingPrefix() + "*"), QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);

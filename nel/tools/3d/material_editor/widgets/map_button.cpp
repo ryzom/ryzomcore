@@ -42,6 +42,7 @@
 #include <QUrl>
 
 #include "widgets/qt_compat.h"
+#include "widgets/severity_colours.h"
 
 namespace NLMTLUI {
 
@@ -167,9 +168,8 @@ void CMapButton::paintEvent(QPaintEvent *event)
 	}
 	if (hasError())
 	{
-		// a red that reads on both the light and the dark palette
-		const bool dark = palette().color(QPalette::Button).lightness() < 128;
-		textColor = dark ? QColor(255, 130, 130) : QColor(190, 30, 30);
+		// the editor's error red, for the light or the dark palette
+		textColor = severityColour(palette(), TSeverity::Error);
 		painter.setPen(QPen(textColor, 1));
 		painter.setBrush(Qt::NoBrush);
 		painter.drawRect(rect().adjusted(1, 1, -2, -2));

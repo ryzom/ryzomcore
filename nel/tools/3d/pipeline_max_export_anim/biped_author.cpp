@@ -1495,14 +1495,25 @@ int runAuthorJump(const char *skelMax, const char *idleMax, const char *outMax)
 				NLMISC::COFile of(tempPath);
 				wr.Scene->serial(of, 0);
 			}
-			std::ifstream ifs(tempPath.c_str(), std::ios::binary);
-			ifs.seekg(0, std::ios::end);
-			std::streampos end = ifs.tellg();
-			ifs.seekg(0);
-			sceneBytes.resize((size_t)end);
-			if ((size_t)end) ifs.read((char *)nlVectorData(sceneBytes), (std::streamsize)end);
+			// a path in UTF-8, as the tool's arguments are
+			FILE *in = NLMISC::nlfopen(tempPath, "rb");
+			if (in)
+			{
+				fseek(in, 0, SEEK_END);
+				const long end = ftell(in);
+				fseek(in, 0, SEEK_SET);
+				sceneBytes.resize(end > 0 ? (size_t)end : 0);
+				if (!sceneBytes.empty() && fread(nlVectorData(sceneBytes), 1, sceneBytes.size(), in) != sceneBytes.size())
+					sceneBytes.clear();
+				fclose(in);
+			}
 		}
-		remove(tempPath.c_str());
+		NLMISC::CFile::deleteFile(tempPath);
+		if (sceneBytes.empty())
+		{
+			fprintf(stderr, "ERROR: the scene written to '%s' cannot be read back\n", tempPath.c_str());
+			return 1;
+		}
 		// time-slider range: 0..LAST_FRAME, slider parked at 0 (the reference assets set the
 		// range to their key span — fy_hom_emot_bye carries exactly 12000). Patch BEFORE the
 		// streams are handed to the OLE writer.

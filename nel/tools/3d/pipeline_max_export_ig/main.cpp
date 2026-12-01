@@ -41,6 +41,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 #include <nel/misc/algo.h>
 #include <nel/misc/app_context.h>
@@ -2467,6 +2468,8 @@ int pmbExportIgsForGltf(PMAXLOAD::SLoadedMax &lm,
 #ifndef PMB_IG_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	if (!NLMISC::INelContext::isContextInitialised())
 		new NLMISC::CApplicationContext();
 

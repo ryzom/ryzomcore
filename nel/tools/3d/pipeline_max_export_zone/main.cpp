@@ -56,6 +56,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 
 // MSVC 9.0 (VS2008) has no C99 snprintf; _snprintf is equivalent for our fixed-size formatting.
@@ -559,6 +560,8 @@ int pmbExportZonesForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 #ifndef PMB_ZONE_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	// Parse args
 	std::string input;
 	std::string ligoOut;

@@ -25,6 +25,7 @@
  */
 
 #include "scene_export.h"
+#include "doc/path_text.h"
 
 #include <nel/misc/common.h>
 #include <nel/misc/path.h>
@@ -56,7 +57,7 @@ namespace {
 
 QString native(const QString &path)
 {
-	return QDir::toNativeSeparators(path);
+	return pathInText(path);
 }
 
 /// The key of a path as the system compares them.
@@ -806,22 +807,37 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 	return true;
 }
 
-QString exportResultText(const QString &source, const SExportPlan &plan, const SToolJobResult &result, const QString &folder, const QStringList &leftovers)
+QString exportResultText(const QString &source, const SExportPlan &plan, const SToolJobResult &result, const QString &folder, const QStringList &leftovers,
+    std::vector<TSeverity> *severities)
 {
 	QStringList lines;
+	std::vector<TSeverity> marks;
+	// a message of several lines: each with its severity, so the lines of the text and their severities stay in step
+	const auto add = [&lines, &marks](const QString &line, TSeverity severity) {
+		for (const QString &part : line.split(QChar('\n')))
+		{
+			lines << part;
+			marks.push_back(severity);
+		}
+	};
+	const auto addAll = [&add](const QStringList &more, TSeverity severity) {
+		for (const QString &line : more)
+			add(line, severity);
+	};
 	const QString name = QFileInfo(source).fileName();
 	const int failed = result.failedCount();
 	const double seconds = (double)result.Milliseconds / 1000.0;
 	if (result.Cancelled)
-		lines << QString("The export of %1 was cancelled: nothing was written into '%2'.").arg(name, native(folder));
+		add(QString("The export of %1 was cancelled: nothing was written into '%2'.").arg(name, native(folder)), SeverityWarning);
 	else if (!result.Error.isEmpty())
-		lines << QString("%1 was not exported: %2").arg(name, result.Error);
+		add(QString("%1 was not exported: %2").arg(name, result.Error), SeverityError);
 	else
-		lines << QString("%1 exported into '%2' in %3 s: %4 %5 written%6.")
-		             .arg(name, native(folder), QString::number(seconds, 'f', 1), QString::number(result.Files.size()),
-		                 result.Files.size() == 1 ? QString("file") : QString("files"),
-		                 failed ? QString(", %1 of its %2 steps failed").arg(failed).arg(result.Steps.size()) : QString());
-	lines << QString();
+		add(QString("%1 exported into '%2' in %3 s: %4 %5 written%6.")
+		        .arg(name, native(folder), QString::number(seconds, 'f', 1), QString::number(result.Files.size()),
+		            result.Files.size() == 1 ? QString("file") : QString("files"),
+		            failed ? QString(", %1 of its %2 steps failed").arg(failed).arg(result.Steps.size()) : QString()),
+		    failed ? SeverityError : SeverityInfo);
+	add(QString(), SeverityInfo);
 	const int maxListed = 40;
 	const auto count = [](int n, const char *one, const char *many) { return QString("%1 %2").arg(n).arg(n == 1 ? one : many); };
 	for (size_t i = 0; i < plan.Steps.size() && i < result.Steps.size(); ++i)
@@ -829,6 +845,7 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 		const SToolStep &step = plan.Steps[i];
 		const SStepResult &r = result.Steps[i];
 		QString head = QString("%1: ").arg(step.Title);
+		TSeverity headSeverity = SeverityInfo;
 		switch (r.Status)
 		{
 		case SStepResult::Written:
@@ -838,6 +855,8 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 				head += r.Files.isEmpty() ? QString("its files were replaced by a later step.") : count(r.Files.size(), "file.", "files.");
 			if (!r.Errors.isEmpty())
 				head += QString(" The tool reported %1 (below): what they name is not written.").arg(count(r.Errors.size(), "error", "errors"));
+			if (!r.NotMoved.isEmpty() || !r.Errors.isEmpty())
+				headSeverity = SeverityError;
 			break;
 		case SStepResult::Nothing:
 			head += r.Error.isEmpty() ? QString("nothing of this kind in the file.") : QString("nothing of this kind in the file (%1).").arg(r.Error);
@@ -845,6 +864,7 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 		case SStepResult::Failed:
 			head += r.Partial ? QString("failed for some objects, %1 written: %2").arg(count(r.Files.size(), "file", "files"), r.Error)
 			                  : QString("failed, nothing of it was written: %1").arg(r.Error);
+			headSeverity = SeverityError;
 			break;
 		case SStepResult::Cancelled:
 			head += "cancelled.";
@@ -860,16 +880,19 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 			            .arg(r.Undone.size() == 1 ? QString("1 object with LODs is") : QString("%1 objects with LODs are").arg(r.Undone.size()));
 		else if (!r.Undone.isEmpty())
 			head += QString(" %1 (below).").arg(count(r.Undone.size(), "thing was left undone", "things were left undone"));
-		lines << head;
+		if (!r.Undone.isEmpty() && headSeverity == SeverityInfo)
+			headSeverity = SeverityWarning;
+		add(head, headSeverity);
 		for (int f = 0; f < r.Files.size() && f < maxListed; ++f)
-			lines << "    " + r.Files[f];
+			add("    " + r.Files[f], SeverityInfo);
 		if (r.Files.size() > maxListed)
-			lines << QString("    and %1 more").arg(r.Files.size() - maxListed);
+			add(QString("    and %1 more").arg(r.Files.size() - maxListed), SeverityInfo);
+		// the errors the tool reported, then what it left undone
 		const QStringList problems = r.Errors + r.Undone;
 		for (int e = 0; e < problems.size() && e < maxListed; ++e)
-			lines << "    " + problems[e];
+			add("    " + problems[e], e < r.Errors.size() ? SeverityError : SeverityWarning);
 		if (problems.size() > maxListed)
-			lines << QString("    and %1 more (the log of the editor has them all)").arg(problems.size() - maxListed);
+			add(QString("    and %1 more (the log of the editor has them all)").arg(problems.size() - maxListed), r.Errors.isEmpty() ? SeverityWarning : SeverityError);
 	}
 	QStringList skipped;
 	for (const SExportKind &k : plan.Kinds)
@@ -878,7 +901,11 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 			skipped << QString("    %1: %2").arg(k.Title, k.Reason);
 	}
 	if (!skipped.isEmpty())
-		lines << QString() << "Not exported for this file:" << skipped;
+	{
+		add(QString(), SeverityInfo);
+		add("Not exported for this file:", SeverityInfo);
+		addAll(skipped, SeverityInfo);
+	}
 	QStringList warnings;
 	for (const SStepResult &r : result.Steps)
 	{
@@ -887,25 +914,44 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 	}
 	if (!warnings.isEmpty())
 	{
-		lines << QString() << QString("What the tools said (%1):").arg(warnings.size());
-		lines << warnings.mid(0, 200);
+		add(QString(), SeverityInfo);
+		add(QString("What the tools said (%1):").arg(warnings.size()), SeverityWarning);
+		addAll(warnings.mid(0, 200), SeverityWarning);
 		if (warnings.size() > 200)
-			lines << QString("    and %1 more (the log of the editor has them all)").arg(warnings.size() - 200);
+			add(QString("    and %1 more (the log of the editor has them all)").arg(warnings.size() - 200), SeverityWarning);
 	}
 	if (!result.NotMoved.isEmpty())
-		lines << QString() << "Not written:" << result.NotMoved;
+	{
+		add(QString(), SeverityInfo);
+		add("Not written:", SeverityError);
+		addAll(result.NotMoved, SeverityError);
+	}
 	if (!result.Removed.isEmpty())
-		lines << QString() << "Older lightmaps of these objects, removed:" << result.Removed;
+	{
+		add(QString(), SeverityInfo);
+		add("Older lightmaps of these objects, removed:", SeverityInfo);
+		addAll(result.Removed, SeverityInfo);
+	}
 	if (!result.NotRemoved.isEmpty())
-		lines << QString() << "Older lightmaps of these objects, not removed:" << result.NotRemoved;
+	{
+		add(QString(), SeverityInfo);
+		add("Older lightmaps of these objects, not removed:", SeverityWarning);
+		addAll(result.NotRemoved, SeverityWarning);
+	}
 	if (!plan.Notes.isEmpty())
-		lines << QString() << plan.Notes;
+	{
+		add(QString(), SeverityInfo);
+		addAll(plan.Notes, SeverityInfo);
+	}
 	if (!leftovers.isEmpty())
 	{
-		lines << QString() << "Folders left in it by an export that did not finish (they hold no output: remove them):";
+		add(QString(), SeverityInfo);
+		add("Folders left in it by an export that did not finish (they hold no output: remove them):", SeverityWarning);
 		for (const QString &l : leftovers)
-			lines << "    " + QFileInfo(l).fileName();
+			add("    " + QFileInfo(l).fileName(), SeverityWarning);
 	}
+	if (severities)
+		severities->swap(marks);
 	return lines.join('\n');
 }
 

@@ -26,10 +26,7 @@
 
 #include "theme.h"
 
-#include "shared_widgets/command_log.h"
-
 #include <QApplication>
-#include <QColor>
 #include <QGuiApplication>
 #include <QPalette>
 #include <QStyleFactory>
@@ -102,14 +99,4 @@ void applyTheme(TTheme theme)
 		scheme = Qt::ColorScheme::Dark;
 	QGuiApplication::styleHints()->setColorScheme(scheme);
 #endif
-}
-
-QColor messageColour(const QPalette &palette, TMessageTone tone)
-{
-	switch (tone)
-	{
-	case ToneWarning: return NLQT::logTypeColor(NLMISC::CLog::NL_LOG_WARNING, palette);
-	case ToneError: return NLQT::logTypeColor(NLMISC::CLog::LOG_ERROR, palette);
-	default: return NLQT::logTypeColor(NLMISC::CLog::NL_LOG_INFO, palette);
-	}
 }

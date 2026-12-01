@@ -36,6 +36,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 
 // MSVC 9.0 (VS2008) has no C99 snprintf; _snprintf is equivalent for our fixed-size formatting.
@@ -1171,6 +1172,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	NLMISC::CApplicationContext appContext;
 	NL3D::registerSerial3d();
 

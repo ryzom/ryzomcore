@@ -25,6 +25,7 @@
  */
 
 #include "document.h"
+#include "doc/path_text.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -479,7 +480,7 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 	                                                    .arg(besideModel ? QString(" or beside the model") : QString());
 	if (r.ok())
 	{
-		const QString found = QDir::toNativeSeparators(fromUtf8(r.Relative.empty() ? r.Path : r.Relative));
+		const QString found = pathInText(fromUtf8(r.Relative.empty() ? r.Path : r.Relative));
 		if (r.Rule == NLPIPELINE::CAssetPathResult::RuleOtherExtension)
 			text = QString("'%1' is not at the path the material stores; '%2' beside it, with another extension, is used.").arg(name, fromUtf8(NLMISC::CFile::getFilename(r.Path)));
 		else if (path)
@@ -500,7 +501,7 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 		remedy = "Rename them so that their names differ by more than case.";
 		break;
 	case NLPIPELINE::CAssetPathResult::FailureOutsideGraphics:
-		text = QString("'%1' is not looked for: the material stores a path outside the graphics folder (%2).").arg(name, QDir::toNativeSeparators(authored));
+		text = QString("'%1' is not looked for: the material stores a path outside the graphics folder (%2).").arg(name, pathInText(authored));
 		remedy = "Copy the file into the graphics folder and choose it again.";
 		break;
 	case NLPIPELINE::CAssetPathResult::FailureParentComponent:
@@ -514,9 +515,9 @@ void plainTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QString &a
 	case NLPIPELINE::CAssetPathResult::FailureNotFound:
 	case NLPIPELINE::CAssetPathResult::FailureUnknownPrefix:
 		if (r.PathFailure == NLPIPELINE::CAssetPathResult::FailureUnknownPrefix)
-			text = QString("'%1' is not found: the material stores a path the editor cannot place in the graphics folder (%2), and %3.").arg(name, QDir::toNativeSeparators(authored), inFolders);
+			text = QString("'%1' is not found: the material stores a path the editor cannot place in the graphics folder (%2), and %3.").arg(name, pathInText(authored), inFolders);
 		else if (path)
-			text = QString("'%1' is not found: it is not at the path the material stores (%2), and %3.").arg(name, QDir::toNativeSeparators(authored), inFolders);
+			text = QString("'%1' is not found: it is not at the path the material stores (%2), and %3.").arg(name, pathInText(authored), inFolders);
 		else
 			text = QString("'%1' is not found: the material stores its name only, and %2.").arg(name, inFolders);
 		remedy = "Choose the texture again, or add the file to a texture folder.";
@@ -1993,7 +1994,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 			m_Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("'%1' is left from a save of '%2' that did not end, and the editor does not read it: compare it with the file, "
 			            "then remove it.")
-			        .arg(QDir::toNativeSeparators(fromUtf8(one)), QDir::toNativeSeparators(file))));
+			        .arg(pathInText(fromUtf8(one)), pathInText(file))));
 	}
 	// The stamps of the files as they were before the backend read them: a change while the load runs
 	// is a change since the load (the next save sees it), not taken for what was read

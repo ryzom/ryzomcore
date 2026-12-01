@@ -31,6 +31,7 @@
 #include <QUndoStack>
 
 #include "ui/document_binding.h"
+#include "doc/path_text.h"
 #include "viewport/preview_material.h"
 
 #include "doc/document.h"
@@ -1026,7 +1027,7 @@ bool CDocumentBindingDocument::save(QString &error)
 		return true;
 	case NLMTLDOC::SaveConflict:
 		if (error.isEmpty())
-			error = QString("'%1' changed on disk since it was loaded: reload it, or overwrite it with the edits.").arg(QDir::toNativeSeparators(path()));
+			error = QString("'%1' changed on disk since it was loaded: reload it, or overwrite it with the edits.").arg(NLMTLDOC::pathInText(path()));
 		checkDisk();
 		if (!m_ChangedOnDisk)
 		{

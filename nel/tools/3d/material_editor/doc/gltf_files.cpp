@@ -25,6 +25,7 @@
  */
 
 #include "gltf_files.h"
+#include "doc/path_text.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -244,7 +245,7 @@ bool samePath(const QString &a, const QString &b)
 
 QString readOnlyText(const QString &file)
 {
-	return QString("'%1' is read-only: make it writable (or check it out), then save again.").arg(QDir::toNativeSeparators(file));
+	return QString("'%1' is read-only: make it writable (or check it out), then save again.").arg(pathInText(file));
 }
 
 /// Another glTF of the folder (besides except) that names file as one of its buffers or images; empty when none does.
@@ -364,7 +365,7 @@ bool writeGltfCopyFiles(const std::string &bytes, const QString &sourceFolder, c
 		}
 		if (!readFileBytes(from.toUtf8().constData(), content[i]))
 		{
-			error = QString("The buffer '%1' of the glTF cannot be read: check that it is there and not locked, then save again.").arg(QDir::toNativeSeparators(from));
+			error = QString("The buffer '%1' of the glTF cannot be read: check that it is there and not locked, then save again.").arg(pathInText(from));
 			return false;
 		}
 		if (samePath(to, target))
@@ -422,14 +423,14 @@ bool writeGltfCopyFiles(const std::string &bytes, const QString &sourceFolder, c
 	std::string back;
 	if (!readFileBytes(target.toUtf8().constData(), back) || back != out)
 	{
-		error = QString("'%1' does not hold what was written after the save: check the disk and save again.").arg(QDir::toNativeSeparators(target));
+		error = QString("'%1' does not hold what was written after the save: check the disk and save again.").arg(pathInText(target));
 		return false;
 	}
 	for (size_t i = 0; i < buffers.size(); ++i)
 	{
 		if (!readFileBytes(places[(int)i].toUtf8().constData(), back) || back != content[i])
 		{
-			error = QString("'%1' does not hold what was written after the save: check the disk and save again.").arg(QDir::toNativeSeparators(places[(int)i]));
+			error = QString("'%1' does not hold what was written after the save: check the disk and save again.").arg(pathInText(places[(int)i]));
 			return false;
 		}
 	}

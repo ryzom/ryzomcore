@@ -54,6 +54,19 @@
 #include "../../../nel_gltf/gltf_json_patch.h"
 #include "../../../nel_gltf/json_value.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef NOGDI
+#define NOGDI
+#endif
+#include <windows.h>
+#endif
+
 using namespace NLMTLDOC;
 using namespace MTLEDTEST;
 
@@ -298,6 +311,78 @@ std::map<QString, QByteArray> pipelineOutputs(const SExportContent &c, bool ligh
 		take(work + "/" + kind, kind, kind == std::string("pacs_prim") ? QString("pacs_prim") : QString(kind));
 	return out;
 }
+
+/// A folder name in letters that no code page but UTF-8 holds together (Greek and Japanese).
+const char *const s_ForeignName = "\xCE\xB1\xCE\xB2\xCE\xB3_\xE6\x97\xA5\xE6\x9C\xAC";
+
+#ifdef _WIN32
+BOOL CALLBACK onManifestLanguage(HMODULE, LPCWSTR, LPCWSTR, WORD language, LONG_PTR languages)
+{
+	reinterpret_cast<std::vector<WORD> *>(languages)->push_back(language);
+	return TRUE;
+}
+#endif
+
+/// Copies of the tools in a folder that run with the code page of en-US (1252) whatever the system's, on Windows by the
+/// activeCodePage of their manifest: the code page main() gets its arguments in on most systems of Western Europe and the
+/// Americas, in which the letters of s_ForeignName are not. Elsewhere plain copies.
+bool copyToolsWithCodePage(const std::vector<SToolStep> &steps, const QString &folder, QString &error)
+{
+	QDir().mkpath(folder);
+	for (const SToolStep &step : steps)
+	{
+		const QString from = exportToolPath(step.Tool);
+		const QString to = QDir(folder).filePath(QFileInfo(from).fileName());
+		if (QFileInfo::exists(to))
+			continue;
+		if (!QFile::copy(from, to))
+		{
+			error = QString("'%1' cannot be copied to '%2'").arg(from, to);
+			return false;
+		}
+#ifdef _WIN32
+		const std::wstring path = QDir::toNativeSeparators(to).toStdWString();
+		// the manifest the copy has, in whatever language, makes way for one with the code page
+		std::vector<WORD> languages;
+		HMODULE module = LoadLibraryExW(path.c_str(), NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+		if (module)
+		{
+			EnumResourceLanguagesW(module, RT_MANIFEST, MAKEINTRESOURCEW(1), onManifestLanguage, (LONG_PTR)&languages);
+			FreeLibrary(module);
+		}
+		static const char manifest[] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+		                               "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\n"
+		                               "<trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges>"
+		                               "<requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/></requestedPrivileges></security></trustInfo>\n"
+		                               "<application xmlns=\"urn:schemas-microsoft-com:asm.v3\"><windowsSettings>"
+		                               "<activeCodePage xmlns=\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\">en-US</activeCodePage>"
+		                               "</windowsSettings></application>\n"
+		                               "</assembly>\n";
+		HANDLE update = BeginUpdateResourceW(path.c_str(), FALSE);
+		bool updated = update != NULL;
+		for (size_t i = 0; updated && i < languages.size(); ++i)
+			updated = UpdateResourceW(update, RT_MANIFEST, MAKEINTRESOURCEW(1), languages[i], NULL, 0) != FALSE;
+		updated = updated
+		    && UpdateResourceW(update, RT_MANIFEST, MAKEINTRESOURCEW(1), MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), (LPVOID)manifest, sizeof(manifest) - 1)
+		        != FALSE;
+		if (update != NULL && !EndUpdateResourceW(update, updated ? FALSE : TRUE))
+			updated = false;
+		if (!updated)
+		{
+			error = QString("'%1' cannot be given a manifest (error %2)").arg(to).arg((qulonglong)GetLastError());
+			return false;
+		}
+#endif
+	}
+	return true;
+}
+
+/// The tools of the jobs come from a folder for as long as it lives.
+struct SToolFolderScope
+{
+	explicit SToolFolderScope(const QString &folder) { setExportToolFolder(folder); }
+	~SToolFolderScope() { setExportToolFolder(QString()); }
+};
 
 bool runJob(CToolJob &job, int msecs)
 {
@@ -669,27 +754,6 @@ TEST(CUTMtledDocExport, theConversionOfSaveAsGetsTheArgumentsOfTheExport)
 	EXPECT_TRUE(stepOf(plan, "shape")->Arguments.contains("--no-lighting"));
 }
 
-TEST(CUTMtledDocExport, aPathTheToolsCannotReadIsRefusedBeforeAnythingIsWritten)
-{
-	CScratchProject project("doc_export_code_page");
-	const QString out = QString::fromStdString(project.scratch().mkdir(std::string("export_\xC3\xA9t\xC3\xA9")));
-	SExportPlan plan;
-	QString error;
-	ASSERT_TRUE(planSceneExport(maxContent(QString::fromStdString(project.graphics()) + "/a.max"), false, plan, error));
-	// a system whose code page is not UTF-8: a letter outside ASCII does not reach the tools
-	setExportToolsTakeAnyPath(0);
-	CToolJob job(out, plan.Steps);
-	const bool started = job.start(error);
-	setExportToolsTakeAnyPath(-1);
-	if (!started && error.indexOf("is missing") >= 0)
-		GTEST_SKIP() << "the export tools are not built beside the test";
-	EXPECT_FALSE(started);
-	EXPECT_NE(-1, error.indexOf("cannot read the path")) << error.toStdString();
-	EXPECT_NE(-1, error.indexOf(QString::fromUtf8("'\xC3\xA9'"))) << error.toStdString();
-	EXPECT_TRUE(QDir(out).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty());
-	EXPECT_TRUE(exportToolPathUsable("C:/plain/ascii", error));
-}
-
 #ifdef NL_MTLED_WITH_MAX
 TEST(CUTMtledDocExport, aMaxSceneWithRenamedObjectsIsRefusedAndTheToolWritesNothingOfThem)
 {
@@ -794,10 +858,19 @@ protected:
 		ASSERT_TRUE(exportContentOf(*doc, content, error)) << error.toStdString();
 		ASSERT_TRUE(planSceneExport(content, lightmaps, plan, error)) << error.toStdString();
 		CScratchProject scratch(name);
-		const QString out = QString::fromStdString(scratch.scratch().mkdir("export"));
+		const QString out = QString::fromStdString(scratch.scratch().mkdir(m_ForeignFolders ? std::string("export_") + s_ForeignName : std::string("export")));
 		CToolJob job(out, plan.Steps);
 		job.setSource(content.File, plan.Snapshot);
-		ASSERT_TRUE(runJob(job, 1800000)) << rel;
+		{
+			std::unique_ptr<SToolFolderScope> codePage;
+			if (m_ForeignFolders)
+			{
+				const QString tools = QString::fromStdString(scratch.scratch().mkdir("tools_cp1252"));
+				ASSERT_TRUE(copyToolsWithCodePage(plan.Steps, tools, error)) << error.toStdString();
+				codePage.reset(new SToolFolderScope(tools));
+			}
+			ASSERT_TRUE(runJob(job, 1800000)) << rel;
+		}
 		const SToolJobResult &result = job.result();
 		EXPECT_FALSE(result.Cancelled);
 		EXPECT_TRUE(result.Error.isEmpty()) << result.Error.toStdString();
@@ -868,6 +941,8 @@ protected:
 	std::string m_Root;
 	CSession m_Session;
 	std::map<QString, QByteArray> m_Last;
+	/// compare exports into a folder named in s_ForeignName with the tools in the code page of en-US (copyToolsWithCodePage)
+	bool m_ForeignFolders = false;
 };
 
 TEST_F(CUTMtledDocExportCorpus, aBuildingWithLightmaps)
@@ -1152,6 +1227,50 @@ TEST_F(CUTMtledDocExportCorpus, aConverterGltfUnderAnotherNameExportsAsTheToolsW
 	}
 }
 
+TEST_F(CUTMtledDocExportCorpus, theToolsTakePathsWithLettersTheirCodePageLacks)
+{
+	// R2 delta, M2: an export into a folder, and a Save As glTF staged in a per-user folder, whose names hold letters the code
+	// page of the tools lacks (they run with the code page of en-US whatever the system's): the tools read and write their
+	// paths whole, and write what they write into plain folders
+	m_ForeignFolders = true;
+	compare("stuff/matis/decors/constructions/ma_acc_ascenseur.max", true, "doc_export_code_page");
+	EXPECT_TRUE(has("shape/ma_acc_ascenseur.shape"));
+	CDocument *doc = open("stuff/matis/decors/constructions/ma_acc_ascenseur.max");
+	if (!doc)
+		return;
+	SExportContent content;
+	QString error;
+	ASSERT_TRUE(exportContentOf(*doc, content, error)) << error.toStdString();
+	CScratchProject scratch("doc_export_code_page_save_as");
+	const QString target = QString::fromStdString(scratch.scratch().mkdir(std::string("graphics_") + s_ForeignName));
+	const QString cache = QString::fromStdString(scratch.scratch().mkdir(std::string("user_") + s_ForeignName + "/cache/save_as"));
+	const std::vector<SToolStep> steps = gltfConverterSteps(content);
+	const QString tools = QString::fromStdString(scratch.scratch().mkdir("tools_cp1252"));
+	ASSERT_TRUE(copyToolsWithCodePage(steps, tools, error)) << error.toStdString();
+	CToolJob convert(target, steps);
+	convert.setSource(content.File, true);
+	convert.setKeepStaging(true);
+	convert.setStagingParent(cache);
+	{
+		SToolFolderScope codePage(tools);
+		ASSERT_TRUE(runJob(convert, 600000));
+	}
+	const SStepResult &step = convert.result().Steps[0];
+	ASSERT_EQ(SStepResult::Written, step.Status) << step.Error.toStdString() << "\n"
+	                                             << step.Output.toStdString();
+	const QString staged = convert.stagePath(0, "gltf");
+	EXPECT_TRUE(staged.startsWith(QDir::cleanPath(cache) + "/")) << staged.toStdString();
+	ASSERT_TRUE(QFileInfo::exists(staged + "/ma_acc_ascenseur.gltf")) << step.Output.toStdString();
+	std::string bytes;
+	ASSERT_TRUE(readFileBytes((staged + "/ma_acc_ascenseur.gltf").toStdString(), bytes));
+	QStringList written;
+	ASSERT_TRUE(writeGltfCopyFiles(bytes, staged, target + "/Lift Copy.gltf", std::function<bool(const QString &, QString &)>(), written, error))
+	    << error.toStdString();
+	convert.discardStaging();
+	EXPECT_EQ(2, written.size());
+	m_Session.close(doc);
+}
+
 TEST_F(CUTMtledDocExportCorpus, aCancelInTheMiddleWritesNothing)
 {
 	// the lightmaps of the forge take long: the cancel comes while they are calculated
@@ -1431,4 +1550,52 @@ TEST(CUTMtledDocExport, aFolderWhoseNameLooksLikeAPlaceholderGetsTheFilesItself)
 	for (const QString &e : entries)
 		EXPECT_TRUE(e == "root" || e == QFileInfo(out).fileName()) << e.toStdString();
 	EXPECT_TRUE(QDir(out).entryList(QStringList() << (CToolJob::stagingPrefix() + "*"), QDir::Dirs | QDir::Hidden).isEmpty());
+}
+
+/// The result of an export gives each line its severity, for the window: what failed, what the tools reported as errors and what
+/// was not written an error, what the tools said besides a warning, the rest a note; a message of several lines keeps them in step
+TEST(CUTMtledDocExport, theResultTextGivesEachLineItsSeverity)
+{
+	SExportPlan plan;
+	SToolStep shapes;
+	shapes.Title = "Shapes";
+	plan.Steps.push_back(shapes);
+	SToolStep groups;
+	groups.Title = "Instance groups";
+	plan.Steps.push_back(groups);
+	SToolJobResult result;
+	result.Finished = true;
+	SStepResult written;
+	written.Status = SStepResult::Written;
+	written.Files << "shape/crate.shape";
+	written.Errors << "node 'Box02': no mesh to export";
+	written.Warnings << "texture 'bark.dds' not found\nin the texture folders";
+	SStepResult failed;
+	failed.Status = SStepResult::Failed;
+	failed.Error = "the tool ended with the code 1";
+	result.Steps.push_back(written);
+	result.Steps.push_back(failed);
+	result.NotMoved << "shape/barrel.shape: in use by another program";
+	std::vector<TSeverity> severities;
+	const QString text = exportResultText("C:/project/graphics/crate.max", plan, result, "C:/out", QStringList(), &severities);
+	const QStringList lines = text.split(QChar('\n'));
+	ASSERT_EQ((size_t)lines.size(), severities.size()) << text.toStdString();
+	const auto severityOf = [&lines, &severities](const QString &start) {
+		for (int i = 0; i < lines.size(); ++i)
+			if (lines[i].trimmed().startsWith(start))
+				return (int)severities[i];
+		return -1;
+	};
+	EXPECT_EQ(severityOf("crate.max exported"), (int)SeverityError) << "a step failed";
+	EXPECT_EQ(severityOf("Shapes:"), (int)SeverityError) << "its tool reported errors";
+	EXPECT_EQ(severityOf("shape/crate.shape"), (int)SeverityInfo);
+	EXPECT_EQ(severityOf("node 'Box02': no mesh to export"), (int)SeverityError);
+	EXPECT_EQ(severityOf("Instance groups:"), (int)SeverityError);
+	EXPECT_EQ(severityOf("What the tools said"), (int)SeverityWarning);
+	EXPECT_EQ(severityOf("texture 'bark.dds' not found"), (int)SeverityWarning);
+	EXPECT_EQ(severityOf("in the texture folders"), (int)SeverityWarning) << "the second line of a message keeps its severity";
+	EXPECT_EQ(severityOf("Not written:"), (int)SeverityError);
+	EXPECT_EQ(severityOf("shape/barrel.shape: in use"), (int)SeverityError);
+	// the same words without the severities
+	EXPECT_EQ(exportResultText("C:/project/graphics/crate.max", plan, result, "C:/out", QStringList()).toStdString(), text.toStdString());
 }

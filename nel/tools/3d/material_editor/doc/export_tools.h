@@ -53,15 +53,6 @@ QString exportToolPath(const QString &tool);
 /// The file of a tool when it is there; false with the reason (the path it is expected at, the remedy).
 bool findExportTool(const QString &tool, QString &path, QString &error);
 
-/// Whether the tools read the paths they are given whatever letters they hold: their command line comes in the code page
-/// of the system, which on Windows is UTF-8 only when the system is set so. False there otherwise: a path with a letter
-/// outside ASCII does not reach them as it is.
-bool exportToolsTakeAnyPath();
-/// For the tests: 1 or 0 decides exportToolsTakeAnyPath, -1 goes back to the system.
-void setExportToolsTakeAnyPath(int take);
-/// A path the tools cannot be given (exportToolsTakeAnyPath): false with the reason and the remedy.
-bool exportToolPathUsable(const QString &path, QString &error);
-
 /// One folder a step writes into (inside its staging folder) and where its files go in the target folder.
 struct SStepOutput
 {

@@ -111,6 +111,7 @@ public:
 	QString readOnlyReason() const override;
 	QString useText() const override;
 	QStringList problems() const override;
+	QVector<int> problemLevels() const override;
 	STextureResolution resolveTexture(const std::string &authored) const override;
 	bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const override;
 	void requestEdit(const NLMTL::CParamKey &key, const NLMTL::CParamValue &value, const SInteraction &interaction) override;
@@ -202,6 +203,8 @@ public:
 	QVector<TMaterialId> subMaterialIds(TMaterialId multi) const;
 	void setReadOnly(TMaterialId id, const QString &reason);
 	void setProblem(TMaterialId id, const QString &problem);
+	/// Problems of a material with their levels (TProblemLevel), shown before those its values give.
+	void setLeveledProblems(TMaterialId id, const QStringList &problems, const QVector<int> &levels);
 	/// The texture rules: a project's graphics folder (and its texture search paths).
 	bool setGraphicsFolder(const QString &graphics, const QStringList &textureFolders, QString &error);
 	const CMemoryTextureResolver &resolver() const { return m_Resolver; }
@@ -283,6 +286,8 @@ private:
 		QVector<SSubMaterialSlot> Slots;
 		QString ReadOnlyReason;
 		QString Problem;
+		QStringList LeveledProblems;
+		QVector<int> Levels;
 		std::unique_ptr<CMemoryEditTarget> Target;
 	};
 

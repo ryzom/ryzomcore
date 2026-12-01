@@ -25,6 +25,7 @@
  */
 
 #include "probe.h"
+#include "doc/path_text.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -322,7 +323,7 @@ void CProbe::store(const QString &file, const SProbeResult &result)
 	{
 		reportCacheError(QString("The folder '%1', where the editor keeps the results of checking files before they load, cannot be created: "
 		                         "each file is checked again after every start of the editor. Check the rights of the per-user NeL folder.")
-		        .arg(QDir::toNativeSeparators(m_CacheFolder)));
+		        .arg(pathInText(m_CacheFolder)));
 		return;
 	}
 	QSaveFile record(recordPath(file));
@@ -338,7 +339,7 @@ void CProbe::store(const QString &file, const SProbeResult &result)
 	if (!ok)
 		reportCacheError(QString("The results of checking files before they load cannot be saved in '%1' (%2): each file is checked again after "
 		                         "every start of the editor. Check the rights of the folder and the free space.")
-		        .arg(QDir::toNativeSeparators(m_CacheFolder), record.errorString()));
+		        .arg(pathInText(m_CacheFolder), record.errorString()));
 }
 
 QStringList CProbe::arguments(const QString &file) const
@@ -379,7 +380,7 @@ SProbeResult CProbe::resultOf(QProcess &process, bool timedOut) const
 	if (process.error() == QProcess::FailedToStart)
 	{
 		r.Outcome = SProbeResult::NotStarted;
-		r.Message = QString("'%1' cannot be started: %2").arg(QDir::toNativeSeparators(m_Settings.Executable), process.errorString());
+		r.Message = QString("'%1' cannot be started: %2").arg(pathInText(m_Settings.Executable), process.errorString());
 		return r;
 	}
 	if (timedOut)

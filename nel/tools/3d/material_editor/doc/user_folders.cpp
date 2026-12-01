@@ -25,6 +25,7 @@
  */
 
 #include "user_folders.h"
+#include "doc/path_text.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -165,7 +166,7 @@ SCacheEviction evictCache(const QString &folder, const QRegularExpression &names
 		}
 		if (!QFile::remove(entry.Path))
 		{
-			result.Errors << QDir::toNativeSeparators(entry.Path);
+			result.Errors << pathInText(entry.Path);
 			++result.Kept;
 			result.KeptBytes += entry.Bytes;
 			continue;
@@ -201,7 +202,7 @@ SCacheEviction evictFolders(const QString &folder, int maxDays, const QDateTime 
 		}
 		if (!QDir(info.absoluteFilePath()).removeRecursively())
 		{
-			result.Errors << QDir::toNativeSeparators(info.absoluteFilePath());
+			result.Errors << pathInText(info.absoluteFilePath());
 			++result.Kept;
 			result.KeptBytes += bytes;
 			continue;

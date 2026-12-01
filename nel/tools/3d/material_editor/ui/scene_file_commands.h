@@ -149,7 +149,8 @@ public:
 	const NLMTLDOC::SExportPlan &lastPlan() const { return m_Plan; }
 	const QString &lastFolder() const { return m_Folder; }
 	const QString &lastSource() const { return m_Source; }
-	QString resultText() const;
+	/// severities, when given, gets the severity of each line (exportResultText).
+	QString resultText(std::vector<NLMTLDOC::TSeverity> *severities = nullptr) const;
 	/// The target of the Save As that runs or ran last, and what came of it (empty: written).
 	const QString &saveAsTarget() const { return m_SaveAsTarget; }
 	const QString &saveAsError() const { return m_SaveAsError; }
@@ -196,6 +197,9 @@ private:
 	bool openSaved(const QString &target, const QString &source, const QStringList &written, const QStringList &notes, bool askAboutEdits, bool sourceChanged,
 	    bool byEndpoint, QString &error);
 	void showResult();
+	/// The result in the window, its errors red and its warnings amber (NLMTLUI::severityColour), again when the theme changes.
+	void renderResult();
+	bool eventFilter(QObject *watched, QEvent *event) override;
 	/// The message of a Save As once its glTF is shown.
 	void onSceneChanged();
 	/// Follows the disk state and the reloads of the scene shown (the commands refuse a scene changed on disk).

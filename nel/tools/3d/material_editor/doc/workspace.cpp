@@ -25,6 +25,7 @@
  */
 
 #include "workspace.h"
+#include "doc/path_text.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -2000,7 +2001,7 @@ SWorkspace readWorkspace(const QString &workspaceFolder)
 			unread.Project = project.Name;
 			if (!f.open(QIODevice::ReadOnly))
 			{
-				workspace.Errors << QString("'%1' cannot be read: %2").arg(QDir::toNativeSeparators(file), f.errorString());
+				workspace.Errors << QString("'%1' cannot be read: %2").arg(pathInText(file), f.errorString());
 				unread.Reason = QString("it cannot be read: %1").arg(f.errorString());
 				workspace.Unread.push_back(unread);
 				continue;
@@ -2020,7 +2021,7 @@ SWorkspace readWorkspace(const QString &workspaceFolder)
 			QString error;
 			if (!parseWorkspaceDirectories(f.read(WorkspaceFileBytes), project, workspace.Skipped, error))
 			{
-				workspace.Errors << QString("'%1', %2: reading stops there; the folders above it are listed").arg(QDir::toNativeSeparators(file), error);
+				workspace.Errors << QString("'%1', %2: reading stops there; the folders above it are listed").arg(pathInText(file), error);
 				project.Incomplete = error;
 			}
 			// the workspace keeps its first WorkspaceEntries entries in all
@@ -2143,10 +2144,10 @@ STextureFolderList CWorkspaceFolders::list(const QString &modelPath)
 		                   "build workspace (<root>/leveldesign/workspace).";
 	else if (!m_Workspace.Exists)
 		result.Messages << QString("No build workspace: '%1' does not exist, so the folders are the texture search paths of graphics/nel.cfg.")
-		                       .arg(QDir::toNativeSeparators(m_Workspace.Folder));
+		                       .arg(pathInText(m_Workspace.Folder));
 	else if (m_Workspace.Projects.empty())
 		result.Messages << QString("The build workspace '%1' holds no directories.py, so the folders are the texture search paths of graphics/nel.cfg.")
-		                       .arg(QDir::toNativeSeparators(m_Workspace.Folder));
+		                       .arg(pathInText(m_Workspace.Folder));
 	for (const QString &error : m_Workspace.Errors)
 		result.Messages << error;
 	if (!m_Workspace.Skipped.empty())

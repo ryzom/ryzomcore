@@ -43,11 +43,13 @@
 #include <QToolTip>
 
 #include "ui/material_rollouts.h"
+#include "doc/path_text.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
 #include "widgets/elided_label.h"
 #include "widgets/map_button.h"
 #include "widgets/rollout.h"
+#include "widgets/severity_colours.h"
 #include "widgets/spinner.h"
 
 #include <nel/misc/common.h>
@@ -1284,7 +1286,7 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 		const QString path = resolvedFile(texture.File, &error);
 		const QString authored = fromStd(texture.File);
 		const QString fileName = QFileInfo(QString(authored).replace('\\', '/')).fileName();
-		button->setMap(fromStd(texture.Name), fileName, path.isEmpty() ? QString() : QDir::toNativeSeparators(path));
+		button->setMap(fromStd(texture.Name), fileName, path.isEmpty() ? QString() : NLMTLDOC::pathInText(path));
 		button->setError(texture.File.empty() ? QString("Texture %1 has a bitmap without a file.").arg(slot + 1) : error);
 		button->setKind(CMapButton::KindBitmap, kindChangeable, kindReason);
 		if (m_TextureNote && !path.isEmpty())
@@ -1319,7 +1321,7 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 			                                              : QString("The view shows ID 1 for this set, as the game does.");
 			errors << QString("ID %1: %2 %3").arg(k + 1).arg(fileError, instead);
 		}
-		button->setMap(fromStd(texture.Name), QStringLiteral("Nel Multi Bitmap"), first.isEmpty() ? QString() : QDir::toNativeSeparators(first));
+		button->setMap(fromStd(texture.Name), QStringLiteral("Nel Multi Bitmap"), first.isEmpty() ? QString() : NLMTLDOC::pathInText(first));
 		button->setError(errors.join("\n"));
 		button->setKind(CMapButton::KindMultiBitmap, kindChangeable, kindReason);
 		break;
@@ -1393,11 +1395,11 @@ void CMaterialRollouts::refreshMultiBitmap()
 		const QString path = resolvedFile(texture.MultiFiles[k], &error);
 		field->setProperty("resolvedPath", path);
 		QPalette palette = field->palette();
-		palette.setColor(QPalette::Text, (!authored.isEmpty() && path.isEmpty()) ? QColor(200, 30, 30) : QApplication::palette().color(QPalette::Text));
+		palette.setColor(QPalette::Text, (!authored.isEmpty() && path.isEmpty()) ? NLMTLUI::severityColour(QApplication::palette(), NLMTLUI::TSeverity::Error) : QApplication::palette().color(QPalette::Text));
 		field->setPalette(palette);
 		const QString note = m_TextureNote && !path.isEmpty() ? m_TextureNote(path) : QString();
 		field->setToolTip(authored.isEmpty() ? QString("ID %1 has no file: Get chooses one, or drop a texture file here").arg(k + 1)
-		                                     : (path.isEmpty() ? error : QDir::toNativeSeparators(path) + (note.isEmpty() ? QString() : "\n" + note)));
+		                                     : (path.isEmpty() ? error : NLMTLDOC::pathInText(path) + (note.isEmpty() ? QString() : "\n" + note)));
 		m_MultiGet[k]->setEnabled(editable);
 		m_MultiGet[k]->setToolTip(editable ? QString("Select the texture of ID %1").arg(k + 1) : reason);
 		m_MultiView[k]->setEnabled(!path.isEmpty());

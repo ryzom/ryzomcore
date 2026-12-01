@@ -1039,6 +1039,49 @@ TEST(MtledCtrlText, PathsOutsideTheGraphicsFolderAreTakenOutAndNamed)
 		EXPECT_EQ(std::string(text), clean(text));
 }
 
+/// The reviewer's cases of the guess (R2 delta, L1 and L2), file: URLs, device paths, rich text, and the paths the editor noted
+/// (pathInText), which are replaced by their exact spelling whatever they hold
+TEST(MtledCtrlText, ThePathsOfAMessageAreTakenOutWhateverTheyHoldAndMarkupStays)
+{
+	const QString graphics = "C:/work/My Project/graphics";
+	const std::vector<NLMTLCTRL::SNamedPlace> places = { { "C:/work/My Project", "<the project>" } };
+	const auto clean = [&](const QString &text, const std::vector<QString> &noted = std::vector<QString>()) {
+		return NLMTLCTRL::withoutOutsidePaths(text, graphics, places, noted).toStdString();
+	};
+	const std::string outside = "<a path outside the graphics folder>";
+	// an apostrophe, a comma and a semicolon inside the names of an unquoted path
+	EXPECT_EQ(outside, clean("C:\\temp\\outside place\\Jan's projects\\secret door.max"));
+	EXPECT_EQ(outside, clean("C:\\temp\\outside place\\Client A, Inc\\maps\\secret client.max"));
+	EXPECT_EQ(outside + " is open", clean("D:\\a; b\\maps\\x.max is open"));
+	// the comma and the apostrophe of the sentence still end it
+	EXPECT_EQ(outside + ", and " + outside, clean("C:\\one\\a.max, and C:\\two\\b.max"));
+	// a quoted path ends at its closing quote, not at an apostrophe inside it
+	EXPECT_EQ("'" + outside + "' is not found", clean("'E:\\Jan's files\\secret\\crate.png' is not found"));
+	// device paths and a path from the root of the current drive
+	EXPECT_EQ(outside + " is locked", clean("\\\\?\\C:\\Users\\Jan\\secret.max is locked"));
+	EXPECT_EQ(outside, clean("\\\\.\\C:\\Users\\Jan\\secret.max"));
+	EXPECT_EQ(outside, clean("\\\\?\\UNC\\server\\share\\secret.max"));
+	EXPECT_EQ("\\\\?\\C:\\work\\My Project\\graphics\\a.max", clean("\\\\?\\C:\\work\\My Project\\graphics\\a.max"));
+	EXPECT_EQ("in " + outside, clean("in \\Users\\Jan\\secret.max"));
+	// file: URLs, their percent encoding decoded
+	EXPECT_EQ("<a href=\"" + outside + "\">secret door.max</a>",
+	    clean("<a href=\"file:///C:/temp/outside%20place/Jan's%20projects/secret%20door.max\">secret door.max</a>"));
+	EXPECT_EQ("open " + outside, clean("open file:///D:/secret/x.max"));
+	EXPECT_EQ("open file:///C:/work/My%20Project/graphics/a.max", clean("open file:///C:/work/My%20Project/graphics/a.max"));
+	// rich text: the tags stay, the text between them and the values of their attributes are read
+	EXPECT_EQ("<a href=\"recent:0\">secret door.max</a>&nbsp;&nbsp;<span style=\"color:#808080\">" + outside + "</span>",
+	    clean("<a href=\"recent:0\">secret door.max</a>&nbsp;&nbsp;<span style=\"color:#808080\">C:\\temp\\outside place\\Jan's projects\\maps</span>"));
+	// the guess cannot tell a last folder name without a separator from the sentence: the window notes the forms it shows
+	const std::vector<QString> elided = { QString::fromUtf8("C:\\temp\\\xE2\x80\xA6\\Jan's projects") };
+	EXPECT_EQ("<span>" + outside + "</span>", clean(QString::fromUtf8("<span>C:\\temp\\\xE2\x80\xA6\\Jan's projects</span>"), elided));
+	EXPECT_EQ("<b>bold</b> and <i>a/b</i>", clean("<b>bold</b> and <i>a/b</i>"));
+	// a noted path is replaced by its exact spelling, whatever it holds, and its place still named
+	const std::vector<QString> noted = { "C:\\odd; name, here\\it's\\x 'y'.max", "C:\\work\\My Project\\notes\\a, b.txt" };
+	EXPECT_EQ("saved " + outside + "; done", clean("saved C:\\odd; name, here\\it's\\x 'y'.max; done", noted));
+	EXPECT_EQ("<the project>\\notes\\a, b.txt", clean("C:\\work\\My Project\\notes\\a, b.txt", noted));
+	EXPECT_EQ("[" + outside + "]", clean("[C:\\odd; name, here\\it's\\x 'y'.max]", noted));
+}
+
 /// Every text of the window an endpoint with untrusted content gives comes without the places of disk outside the graphics
 /// folder (README.md, Trusted content): the status line and its error, the title, the words of a dialog, the texts and tooltips of the widgets (ui.tree,
 /// ui.dialogs), the messages of the scene and of its materials, and the events that carry them; a path in the graphics folder
@@ -1914,4 +1957,45 @@ TEST(MtledCtrl, TheMessagesTabAndTheLogThroughAnEndpointWithUntrustedContent)
 		EXPECT_TRUE(hasEvent(events(client, std::vector<std::string> { "messages_changed" }, from, 10000), "messages_changed"));
 	});
 	window->setBottomPanelShown(false);
+}
+
+/// The start page of an endpoint with untrusted content (R2 delta, M1): its recent files outside the project, in folders whose
+/// names hold an apostrophe and a comma, reach ui.tree without their paths: the links name the rows (recent:<n>), the folders
+/// and the tooltips are paths the window noted
+TEST(MtledCtrl, TheStartPageGivesNoPathOfARecentFileOutsideTheProject)
+{
+	CCtrlFixture f(false);
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	const QString outside = QDir::cleanPath(f.Editor.Project.scratch().filePath("outside place"));
+	const QStringList files = { outside + "/Jan's projects/secret door.max", outside + "/Client A, Inc/maps/secret client.max" };
+	for (const QString &file : files)
+	{
+		QDir().mkpath(QFileInfo(file).absolutePath());
+		QFile write(file);
+		ASSERT_TRUE(write.open(QIODevice::WriteOnly));
+	}
+	CMainWindow *window = f.Editor.window();
+	for (const QString &file : files)
+		window->addRecentFile(file);
+	window->updateRecentMenu();
+	QCoreApplication::processEvents();
+	QCoreApplication::processEvents();
+	ASSERT_EQ(window->startRecentRows().size(), 2);
+	EXPECT_TRUE(window->startRecentRows().first()->text().contains("href=\"recent:")) << window->startRecentRows().first()->text().toStdString();
+	EXPECT_FALSE(window->startRecentRows().first()->text().contains("file:")) << window->startRecentRows().first()->text().toStdString();
+	const std::vector<std::string> forms = placeForms({ outside });
+	f.run([&](CCtrlTestClient &client) {
+		const CJsonValue tree = ok(client, "ui.tree", json("{\"root\": \"startPage\", \"depth\": 6}"));
+		EXPECT_NE(std::string::npos, tree.toString().find("startRecentRow")) << tree.toString().substr(0, 2000);
+		expectNoPlace(forms, tree, "ui.tree of the start page");
+		for (const char *piece : { "Jan's projects", "Client A, Inc", "outside place" })
+			EXPECT_EQ(std::string::npos, tree.toString().find(piece)) << piece << " in " << tree.toString().substr(0, 3000);
+		EXPECT_EQ(std::string::npos, tree.toString().find("<<a path")) << "a closing tag taken for a path";
+		EXPECT_TRUE(ok(client, "app.settings").get("recent_files").toString().find("secret") == std::string::npos);
+	});
+	// a link still opens its file (the row keeps it): the file is no model the editor reads, and says so
+	emit window->startRecentRows().first()->linkActivated("recent:0");
+	QCoreApplication::processEvents();
+	EXPECT_NE(-1, window->errorText().indexOf("secret client.max")) << window->errorText().toStdString();
 }

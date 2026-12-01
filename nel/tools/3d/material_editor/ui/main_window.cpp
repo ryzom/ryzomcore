@@ -62,6 +62,7 @@
 #include <QVBoxLayout>
 
 #include "ui/main_window.h"
+#include "doc/path_text.h"
 #include "editor_settings.h"
 #include "icons.h"
 #include "theme.h"
@@ -79,6 +80,7 @@
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
+#include "widgets/severity_colours.h"
 #include "ui/messages_panel.h"
 
 #include <nel/misc/debug.h>
@@ -185,7 +187,7 @@ QString startMessageHtml(const QString &message, const QString &file, const QFon
 	{
 		const QRegularExpressionMatch match = it.next();
 		html += plainHtml(text.mid(at, match.capturedStart() - at));
-		html += "'<nobr>" + metrics.elidedText(match.captured(1), Qt::ElideMiddle, width).toHtmlEscaped() + "</nobr>'";
+		html += "'<nobr>" + NLMTLDOC::shownPathForm(metrics.elidedText(match.captured(1), Qt::ElideMiddle, width)).toHtmlEscaped() + "</nobr>'";
 		at = match.capturedEnd();
 	}
 	html += plainHtml(text.mid(at));
@@ -729,7 +731,7 @@ void CMainWindow::updateBottomTabs()
 	const QString counts = m_MessagesPanel->countText();
 	const QString scene = m_MessagesPanel->scene();
 	m_BottomTabs->setTabText(BottomMessages, total ? QString("Messages (%1)").arg(total) : QString("Messages"));
-	m_BottomTabs->setTabIcon(BottomMessages, total ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), m_BottomTabs->palette()) : QIcon());
+	m_BottomTabs->setTabIcon(BottomMessages, total ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), palette()) : QIcon());
 	m_BottomTabs->setTabToolTip(BottomMessages, total ? QString("What opening %1 said: %2.").arg(scene, counts) : QString("What opening the scene said: its errors, warnings and notes."));
 	if (!m_LoadMessages)
 		return;
@@ -737,7 +739,7 @@ void CMainWindow::updateBottomTabs()
 	const bool said = m_MessagesPanel->count(ProblemWarning) + m_MessagesPanel->count(ProblemInformation) > 0;
 	const QString name = m_LoadMessages->fontMetrics().elidedText(scene, Qt::ElideMiddle, 260);
 	m_LoadMessages->setText(said ? QString("%1 opened with %2").arg(name, counts) : QString());
-	m_LoadMessages->setIcon(said ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), m_LoadMessages->palette()) : QIcon());
+	m_LoadMessages->setIcon(said ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), palette()) : QIcon());
 	m_LoadMessages->setToolTip(said ? QString("Opening %1 said %2: a click shows them in the Messages tab under the view.").arg(scene, counts) : QString());
 	m_LoadMessages->setVisible(said);
 }
@@ -828,8 +830,8 @@ void CMainWindow::setStartPage(const QString &title, const QString &file, const 
 	m_StartTitle->setText(title);
 	// the path as the window shows paths (shownPath), elided in the middle; whole in the tooltip
 	const QString path = file.isEmpty() ? QString() : shownPath(file);
-	setFormat(m_StartPath, [path](const QFontMetrics &metrics, int width) { return metrics.elidedText(path, Qt::ElideMiddle, width); });
-	m_StartPath->setToolTip(file.isEmpty() ? QString() : QDir::toNativeSeparators(CProject::normalisePath(file)));
+	setFormat(m_StartPath, [path](const QFontMetrics &metrics, int width) { return NLMTLDOC::shownPathForm(metrics.elidedText(path, Qt::ElideMiddle, width)); });
+	m_StartPath->setToolTip(file.isEmpty() ? QString() : NLMTLDOC::pathInText(CProject::normalisePath(file)));
 	m_StartPath->setVisible(!path.isEmpty());
 	m_StartMessage = message;
 	setFormat(m_StartText, [message, file](const QFontMetrics &metrics, int width) { return startMessageHtml(message, file, metrics, width); });
@@ -990,7 +992,8 @@ void CMainWindow::createToolBar()
 void CMainWindow::createStatusBar()
 {
 	m_ErrorIcon = new QLabel();
-	m_ErrorIcon->setPixmap(Icons::light(QColor(0xD0, 0x30, 0x30), 12));
+	m_ErrorIcon->setObjectName("errorIcon");
+	m_ErrorIcon->setPixmap(Icons::light(NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error), 12));
 	m_ErrorLabel = new QLabel();
 	m_ErrorLabel->setObjectName("errorLabel");
 	m_ErrorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -1117,9 +1120,11 @@ void CMainWindow::changeEvent(QEvent *event)
 	QMainWindow::changeEvent(event);
 	if (event->type() == QEvent::ActivationChange && isActiveWindow())
 		emit windowActivated();
-	// a theme change: the marks of the Messages tab and of the status bar's line in the colours of the new palette
+	// a theme change: the marks of the Messages tab, of the status bar's line and of its error line in the colours of the new palette
 	if (event->type() == QEvent::PaletteChange && m_MessagesPanel)
 		updateBottomTabs();
+	if (event->type() == QEvent::PaletteChange && m_ErrorIcon)
+		m_ErrorIcon->setPixmap(Icons::light(NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error), 12));
 }
 
 bool CMainWindow::eventFilter(QObject *watched, QEvent *event)
@@ -1176,13 +1181,13 @@ void CMainWindow::updateTitle()
 	// the scene and its folder in the project, then the program and the project
 	QString title = "NeL Material Editor";
 	if (m_Project.isValid())
-		title += " - " + QDir::toNativeSeparators(m_Project.root().isEmpty() ? m_Project.graphics() : m_Project.root());
+		title += " - " + NLMTLDOC::pathInText(m_Project.root().isEmpty() ? m_Project.graphics() : m_Project.root());
 	const QString scene = !m_DocumentPath.isEmpty() ? m_DocumentPath : (m_Controller ? m_Controller->scenePath() : QString());
 	const bool loading = m_DocumentPath.isEmpty() && m_Controller && m_Controller->sceneState() == CSessionController::SceneLoading;
 	if (!m_DocumentPath.isEmpty() || loading)
 	{
 		const QString relative = m_Project.relativePath(QFileInfo(scene).absolutePath());
-		const QString folder = relative.isNull() ? QDir::toNativeSeparators(QFileInfo(scene).absolutePath()) : QDir::toNativeSeparators(relative);
+		const QString folder = relative.isNull() ? NLMTLDOC::pathInText(QFileInfo(scene).absolutePath()) : NLMTLDOC::pathInText(relative);
 		const QString name = loading ? QString("Opening %1").arg(QFileInfo(scene).fileName()) : QFileInfo(scene).fileName() + "[*]";
 		title = folder.isEmpty() ? QString("%1 - %2").arg(name, title) : QString("%1 (%2) - %3").arg(name, folder, title);
 	}
@@ -1234,8 +1239,8 @@ void CMainWindow::setProject(const CProject &project)
 	if (!changed)
 		return;
 	if (project.isValid())
-		showHint(project.root().isEmpty() ? QString("Graphics folder %1 (no project root)").arg(QDir::toNativeSeparators(project.graphics()))
-		                                  : QString("Project %1").arg(QDir::toNativeSeparators(project.root())),
+		showHint(project.root().isEmpty() ? QString("Graphics folder %1 (no project root)").arg(NLMTLDOC::pathInText(project.graphics()))
+		                                  : QString("Project %1").arg(NLMTLDOC::pathInText(project.root())),
 		    8000);
 	emit projectChanged();
 }
@@ -1336,8 +1341,8 @@ QString CMainWindow::shownPath(const QString &file) const
 		return m_Project.displayPath(file);
 	const QString fromCurrent = CProject::relativeTo(QDir::currentPath(), file);
 	if (!fromCurrent.isEmpty())
-		return QDir::toNativeSeparators(fromCurrent);
-	return QDir::toNativeSeparators(CProject::normalisePath(file));
+		return NLMTLDOC::pathInText(fromCurrent);
+	return NLMTLDOC::pathInText(CProject::normalisePath(file));
 }
 
 void CMainWindow::addRecentFile(const QString &path)
@@ -1361,12 +1366,12 @@ void CMainWindow::updateRecentMenu()
 	{
 		++number;
 		const bool exists = QFileInfo(file).isFile();
-		QString text = QDir::toNativeSeparators(file);
-		text = m_RecentMenu->fontMetrics().elidedText(text, Qt::ElideMiddle, 520).replace('&', "&&");
+		QString text = NLMTLDOC::pathInText(file);
+		text = NLMTLDOC::shownPathForm(m_RecentMenu->fontMetrics().elidedText(text, Qt::ElideMiddle, 520)).replace('&', "&&");
 		if (number < 10)
 			text = QString("&%1 %2").arg(number).arg(text);
 		QAction *action = m_RecentMenu->addAction(exists ? text : QString("%1 (not found)").arg(text));
-		action->setToolTip(exists ? QDir::toNativeSeparators(file) : QString("%1 does not exist any more").arg(QDir::toNativeSeparators(file)));
+		action->setToolTip(exists ? NLMTLDOC::pathInText(file) : QString("%1 does not exist any more").arg(NLMTLDOC::pathInText(file)));
 		action->setStatusTip(action->toolTip());
 		action->setEnabled(exists);
 		action->setData(file);
@@ -1410,28 +1415,30 @@ void CMainWindow::updateRecentMenu()
 		heading->setFont(bold);
 		m_StartRecentRows->addWidget(heading);
 	}
-	for (const QString &file : shown)
+	for (int index = 0; index < shown.size(); ++index)
 	{
+		const QString file = shown[index];
 		CFittedLabel *row = new CFittedLabel(m_StartRecent);
 		row->setObjectName("startRecentRow");
 		row->setAlignment(Qt::AlignHCenter);
 		row->setTextFormat(Qt::RichText);
 		row->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
 		row->setMinimumWidth(40);
-		const QString native = QDir::toNativeSeparators(file);
+		const QString native = NLMTLDOC::pathInText(file);
 		row->setToolTip(native);
-		const QString link = QUrl::fromLocalFile(file).toString();
+		// the link names the row, never the file: the text of the window holds no path in a URL (the row keeps its file)
+		const QString link = QString("recent:%1").arg(index);
 		const QString name = QFileInfo(file).fileName();
-		const QString folder = QDir::toNativeSeparators(QFileInfo(file).absolutePath());
+		const QString folder = NLMTLDOC::pathInText(QFileInfo(file).absolutePath());
 		row->setFormat([link, name, folder](const QFontMetrics &metrics, int width) {
 			const int room = width - metrics.horizontalAdvance(name) - metrics.horizontalAdvance(QString("  "));
-			const QString elided = room > metrics.horizontalAdvance(QString("...")) ? metrics.elidedText(folder, Qt::ElideMiddle, room) : QString();
+			const QString elided = room > metrics.horizontalAdvance(QString("...")) ? NLMTLDOC::shownPathForm(metrics.elidedText(folder, Qt::ElideMiddle, room)) : QString();
 			return QString("<a href=\"%1\">%2</a>&nbsp;&nbsp;<span style=\"color:#808080\">%3</span>")
 			    .arg(link.toHtmlEscaped(), name.toHtmlEscaped(), elided.toHtmlEscaped());
 		});
-		connect(row, &QLabel::linkActivated, this, [this](const QString &target) {
+		connect(row, &QLabel::linkActivated, this, [this, file](const QString &) {
 			QString error;
-			if (!openFile(QUrl(target).toLocalFile(), error) && !error.isEmpty())
+			if (!openFile(file, error) && !error.isEmpty())
 				showError(error);
 		});
 		m_StartRecentRows->addWidget(row);

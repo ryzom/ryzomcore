@@ -1962,16 +1962,28 @@ std::string CFileContainer::getTemporaryDirectory()
 	static std::string path;
 	if (path.empty())
 	{
+		std::string tempDir;
+
+#ifdef NL_OS_WINDOWS
+		// in UTF-8: getenv gives the variable in the code page of the system, without the letters that page lacks
+		const wchar_t *temp = _wgetenv(L"TEMP");
+		const wchar_t *tmp = _wgetenv(L"TMP");
+
+		if (temp)
+			tempDir = wideToUtf8(temp);
+
+		if (tempDir.empty() && tmp)
+			tempDir = wideToUtf8(tmp);
+#else
 		const char *temp = getenv("TEMP");
 		const char *tmp = getenv("TMP");
-
-		std::string tempDir;
 
 		if (temp)
 			tempDir = temp;
 
 		if (tempDir.empty() && tmp)
 			tempDir = tmp;
+#endif
 
 #ifdef NL_OS_UNIX
 		if (tempDir.empty())

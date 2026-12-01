@@ -26,6 +26,7 @@
  */
 
 #include "viewport/panoply_view.h"
+#include "doc/path_text.h"
 
 #include "viewport/preview_material.h"
 
@@ -241,7 +242,7 @@ void CPanoplyView::updateSlots()
 	}
 	if (!m_Settings->WorkspaceExists)
 	{
-		m_Reason = QString("The project has no build workspace (%1), where the panoply settings are.").arg(QDir::toNativeSeparators(m_Settings->Workspace));
+		m_Reason = QString("The project has no build workspace (%1), where the panoply settings are.").arg(NLMTLDOC::pathInText(m_Settings->Workspace));
 		return;
 	}
 	if (m_Settings->Entries.empty())
@@ -454,12 +455,12 @@ void CPanoplyView::applyScan(const QString &key, const NLMTLDOC::STexturePanoply
 	if (stop.StopAt >= 0 && stop.StopAt < index)
 	{
 		wanted.Error = QString("The build stops at '%1', before this texture: %2 This texture gets no colors from that build; the game has none, or those of an earlier build.")
-		                   .arg(QDir::toNativeSeparators(scan.Files[stop.StopAt]), stop.Reason);
+		                   .arg(NLMTLDOC::pathInText(scan.Files[stop.StopAt]), stop.Reason);
 		return;
 	}
 	if (stop.UnknownFrom >= 0 && stop.UnknownFrom < index)
 		wanted.Note = QString("Whether the build gets to this texture cannot be told: at '%1', before it, %2")
-		                  .arg(QDir::toNativeSeparators(scan.Files[stop.UnknownFrom]), stop.UnknownReason);
+		                  .arg(NLMTLDOC::pathInText(scan.Files[stop.UnknownFrom]), stop.UnknownReason);
 	// a file the build writes later under the name of this texture's variant: the game has that one
 	std::map<QString, std::vector<SLater>>::const_iterator later = scan.Later.find(key);
 	if (later == scan.Later.end())
@@ -481,7 +482,7 @@ void CPanoplyView::applyScan(const QString &key, const NLMTLDOC::STexturePanoply
 	if (!over.isEmpty())
 		wanted.Note += (wanted.Note.isEmpty() ? QString() : QString(" "))
 		    + QString("The build writes %1 again after this texture, from '%2': the game has those colors, unless the build stops before it.")
-		          .arg(wanted.Job.FileName, QDir::toNativeSeparators(over));
+		          .arg(wanted.Job.FileName, NLMTLDOC::pathInText(over));
 }
 
 CPanoplyView::SScan CPanoplyView::scanPanoply(const SJob &job)
@@ -617,11 +618,11 @@ void CPanoplyView::run()
 		}
 		catch (const std::bad_alloc &)
 		{
-			error = QString("There is not enough memory to calculate the colors of '%1'.").arg(QDir::toNativeSeparators(job.Job.Texture));
+			error = QString("There is not enough memory to calculate the colors of '%1'.").arg(NLMTLDOC::pathInText(job.Job.Texture));
 		}
 		catch (const std::exception &e)
 		{
-			error = QString("The colors of '%1' cannot be calculated: %2").arg(QDir::toNativeSeparators(job.Job.Texture), QString::fromUtf8(e.what()));
+			error = QString("The colors of '%1' cannot be calculated: %2").arg(NLMTLDOC::pathInText(job.Job.Texture), QString::fromUtf8(e.what()));
 		}
 		std::shared_ptr<const NLMISC::CBitmap> result;
 		if (ok)
