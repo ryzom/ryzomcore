@@ -29,7 +29,8 @@ if ($data && isset($data['parsed']) && count($data['parsed']) >= 1) {
 			$users[] = array($name[0]);
 	}
 	if (count($argv) > 1 && $argv[1] == "raw") {
-		echo $name[0].' ';
+		foreach(array_merge($priv_users, $users) as $u)
+			echo $u[0].' ';
 	} else {
 		echo '<font color="lightgreen">'.count($priv_users).' Users with Privs</font><br />';
 		foreach($priv_users as $u)
