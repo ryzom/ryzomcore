@@ -127,6 +127,9 @@ struct SProblem
 	/// What the path rules said in full (the rule, the graphics folder, the folders looked in), for a
 	/// tooltip and the log; Text says it in plain words.
 	QString Detail;
+	/// The node of the scene a message of the model is about, by its name in the file, when it is about one (a node
+	/// that gives no shape, a patch): the Messages tab of the window selects it.
+	QString Node;
 
 	SProblem()
 	    : Severity(SeverityInfo)
@@ -145,7 +148,7 @@ struct SProblem
 	bool operator==(const SProblem &o) const
 	{
 		return Severity == o.Severity && Source == o.Source && Text == o.Text && Remedy == o.Remedy && HasKey == o.HasKey
-		    && (!HasKey || Key == o.Key) && File == o.File && Detail == o.Detail;
+		    && (!HasKey || Key == o.Key) && File == o.File && Detail == o.Detail && Node == o.Node;
 	}
 };
 

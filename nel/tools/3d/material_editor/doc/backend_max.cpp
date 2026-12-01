@@ -720,23 +720,26 @@ public:
 
 	void notPrsController(const std::string &node, const std::string &classId) override
 	{
-		add("tm\t" + node, QString("The patch '%1' is placed without a position, rotation and scale of its own: its transform controller %2 is not one "
-		                           "the export reads, so the export, and the view, take none. Give it a Position/Rotation/Scale controller in 3ds Max.")
-		                       .arg(fromUtf8(node), fromUtf8(classId)));
+		add("tm\t" + node, node, QString("The patch '%1' is placed without a position, rotation and scale of its own: its transform controller %2 is not one "
+		                                 "the export reads, so the export, and the view, take none. Give it a Position/Rotation/Scale controller in 3ds Max.")
+		                             .arg(fromUtf8(node), fromUtf8(classId)));
 	}
 
 	void passedModifier(const std::string &node, const std::string &classId) override
 	{
-		add("modifier\t" + node + "\t" + classId, QString("A modifier %1 on the patch '%2' is not a NeL patch modifier: the export, and the view, leave it out, so the "
-		                                                  "zone is the patch without it. Collapse it into the patch, or remove it, in 3ds Max.")
-		                                              .arg(fromUtf8(classId), fromUtf8(node)));
+		add("modifier\t" + node + "\t" + classId, node, QString("A modifier %1 on the patch '%2' is not a NeL patch modifier: the export, and the view, leave it out, so the "
+		                                                        "zone is the patch without it. Collapse it into the patch, or remove it, in 3ds Max.")
+		                                                    .arg(fromUtf8(classId), fromUtf8(node)));
 	}
 
 private:
-	void add(const std::string &key, const QString &text)
+	void add(const std::string &key, const std::string &node, const QString &text)
 	{
 		if (m_Said.insert(key).second)
+		{
 			Problems.push_back(SProblem(SeverityWarning, ProblemLoad, text));
+			Problems.back().Node = fromUtf8(node);
+		}
 	}
 
 	std::set<std::string> m_Said;
@@ -863,6 +866,7 @@ void CMaxBackend::readZones(SLoadResult &result)
 			{
 				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 				    QString("The patch '%1' gives no zone to show: %2.").arg(doc.Name, fromUtf8(error))));
+				result.Messages.back().Node = doc.Name;
 				doc.Patches.clear();
 			}
 		}
@@ -915,6 +919,7 @@ void CMaxBackend::readZones(SLoadResult &result)
 		{
 			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("The patch '%1' cannot be shown: %2. Repair it in 3ds Max.").arg(fromUtf8(ucstring(patch.Node->userName()).toUtf8()), broken)));
+			result.Messages.back().Node = fromUtf8(ucstring(patch.Node->userName()).toUtf8());
 			doc.Patches.clear();
 		}
 		if (doc.Patches.empty())
@@ -1479,8 +1484,11 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		result.Shapes.push_back(d);
 	}
 	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
+	{
 		result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
 		    QString("Node '%1' gives no shape: %2.").arg(fromUtf8(shapes.Skipped[i].NodeName), skipWords(shapes.Skipped[i].Reason))));
+		result.Messages.back().Node = fromUtf8(shapes.Skipped[i].NodeName);
+	}
 	// the modifiers and objects the evaluation of a mesh left out, which the exporter tells on its standard error only
 	for (size_t i = 0; i < shapes.Shapes.size() + shapes.Skipped.size(); ++i)
 	{
@@ -1494,6 +1502,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		                    "does an export from 3ds Max, but the export leaves it out as the view does.")
 		                .arg(name, wordList(left))
 		          : QString("Node '%1' gives no shape: the editor does not evaluate %2.").arg(name, wordList(left))));
+		result.Messages.back().Node = name;
 	}
 
 	// The materials no node uses: what holds every material (the material editor's sample slots, the scene

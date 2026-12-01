@@ -47,6 +47,7 @@
 #include "ui/document_binding.h"
 #include "ui/lighting_controller.h"
 #include "ui/main_window.h"
+#include "ui/messages_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/zone_light_preview.h"
 #include "viewport/lightmap_preview.h"
@@ -314,6 +315,8 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 	connect(documentSession, &IDocumentSession::loadProgress, this, [this](const QString &path, const QString &message) {
 		addEvent("load_progress", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, path))).set("message", windowJson(*this, message)));
 	});
+	// the Messages tab: replaced at each load, emptied at a close
+	connect(window()->messagesPanel(), &CMessagesPanel::messagesChanged, this, [this]() { addEvent("messages_changed", messagesTabJson(*this, 0)); });
 	connect(documentSession, &IDocumentSession::loadFinished, this, [this](const QString &path) {
 		IEditorDocument *document = session()->document(path);
 		CJsonValue data = CJsonValue::object().set("path", toJson(relativeToGraphics(*this, path)));

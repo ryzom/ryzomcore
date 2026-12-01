@@ -203,6 +203,7 @@ public:
 	std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
+	QVector<SLoadMessage> loadMessages() const override;
 	QStringList saveNotes() const override;
 	quint64 contentRevision() const override { return m_ContentRevision; }
 	SStorageState storageState() const override;

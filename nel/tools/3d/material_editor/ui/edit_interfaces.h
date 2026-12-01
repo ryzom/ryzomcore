@@ -252,6 +252,28 @@ enum TProblemLevel
 	ProblemError
 };
 
+/// One message of the load of a model (IEditorDocument::loadMessages), for the Messages tab and the log.
+struct SLoadMessage
+{
+	TProblemLevel Level = ProblemInformation;
+	/// The message and what to do about it, in plain words.
+	QString Text;
+	/// What the path rules said in full, for the tooltip; may be empty.
+	QString Detail;
+	/// The node of the scene it is about, by its name in the file; empty when none.
+	QString Node;
+	/// The material it is about, and its name; 0 when none.
+	TMaterialId Material = 0;
+	QString MaterialName;
+
+	/// What it is about, in words: "Material 'Rock'", "Node 'Patch01'", else "Scene".
+	QString subject() const;
+	bool operator==(const SLoadMessage &o) const
+	{
+		return Level == o.Level && Text == o.Text && Detail == o.Detail && Node == o.Node && Material == o.Material && MaterialName == o.MaterialName;
+	}
+};
+
 /// One material of the material list.
 struct SMaterialEntry
 {
@@ -529,6 +551,10 @@ public:
 	/// the details (what the path rules said), for the tooltip of the status bar and the log. The window
 	/// shows it once, the materials say the rest.
 	virtual QString loadSummary() const { return QString(); }
+	/// Every message of the last load, the errors first, then the warnings, then the notes; in each, those about the model as
+	/// a whole before those of its materials (in the order of the file). The Messages tab of the window lists them, and the
+	/// log has them at their levels.
+	virtual QVector<SLoadMessage> loadMessages() const { return QVector<SLoadMessage>(); }
 	/// What the last save said besides its result, one line each, whether it wrote or failed (what it
 	/// kept as it was and why, what it could not keep in step); empty before a save, after one with
 	/// nothing to say and after a revert. saveNotesChanged() tells a change.

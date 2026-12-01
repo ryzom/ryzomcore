@@ -496,7 +496,8 @@ int driversBuilt()
 /// column of the window's kind (the view or a start page in a stack, above a panel, in a splitter), every window of it inside a
 /// native window that is never shown. However the view gets its size, the driver draws at the size of its native window: the first
 /// show, the view shown again in place of the start page after the panel below hid meanwhile (the opening of a model whose
-/// current material is not a Multi/Sub-Object), the panel shown again, the splitter moved.
+/// current material is not a Multi/Sub-Object), the panel shown again, the splitter moved, and the panel of the tabs under the
+/// column (in a splitter of its own above the bar of the tabs) opened, moved and closed.
 TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
 {
 #ifdef NL_OS_WINDOWS
@@ -523,9 +524,24 @@ TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
 		column.windowHandle()->setParent(QWindow::fromWinId((WId)host.child()));
 		QVBoxLayout *layout = new QVBoxLayout(&column);
 		layout->setContentsMargins(0, 0, 0, 0);
+		layout->setSpacing(0);
+		// the window's column: the splitter of the view and the panel below it, above the panel of the tabs, above the bar of
+		// the tabs
+		QSplitter *tabsSplitter = new QSplitter(Qt::Vertical);
+		tabsSplitter->setChildrenCollapsible(false);
+		layout->addWidget(tabsSplitter, 1);
+		QWidget *tabBar = new QWidget();
+		tabBar->setFixedHeight(24);
+		layout->addWidget(tabBar);
 		QSplitter *splitter = new QSplitter(Qt::Vertical);
 		splitter->setChildrenCollapsible(false);
-		layout->addWidget(splitter);
+		tabsSplitter->addWidget(splitter);
+		QWidget *tabPanel = new QWidget();
+		tabPanel->setMinimumHeight(90);
+		tabPanel->hide();
+		tabsSplitter->addWidget(tabPanel);
+		tabsSplitter->setStretchFactor(0, 1);
+		tabsSplitter->setStretchFactor(1, 0);
 		QStackedWidget *stack = new QStackedWidget();
 		CViewportWidget *view = new CViewportWidget();
 		view->setDriverChoice(driver);
@@ -588,6 +604,18 @@ TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
 		column.resize(700, 600);
 		settle();
 		check("the column resized");
+		const int beforeTabs = clientSize(view->winId()).height();
+		tabPanel->show();
+		settle();
+		EXPECT_LT(clientSize(view->winId()).height(), beforeTabs) << "the panel of the tabs takes its room from the view";
+		check("the panel of the tabs opened");
+		tabsSplitter->setSizes(QList<int>() << 350 << 200);
+		settle();
+		check("the panel of the tabs moved");
+		tabPanel->hide();
+		settle();
+		EXPECT_EQ(clientSize(view->winId()).height(), beforeTabs) << "the view takes the room of the panel of the tabs back";
+		check("the panel of the tabs closed");
 		if (!HasFailure())
 			std::cout << "[ CHECKED  ] " << viewportDriverName(driver) << std::endl;
 	}

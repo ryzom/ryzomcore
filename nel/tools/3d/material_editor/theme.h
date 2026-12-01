@@ -27,6 +27,9 @@
 #ifndef NL_MATERIAL_EDITOR_THEME_H
 #define NL_MATERIAL_EDITOR_THEME_H
 
+class QColor;
+class QPalette;
+
 enum TTheme
 {
 	ThemeSystem = 0,
@@ -40,5 +43,19 @@ void applyStyle();
 /// Sets the palette of the theme on the application. The system palette is the one the application
 /// had on the first call.
 void applyTheme(TTheme theme);
+
+/// How serious a message is, for its colour.
+enum TMessageTone
+{
+	/// A detail of the log (NeL's debug lines).
+	ToneDetail,
+	ToneInformation,
+	ToneWarning,
+	ToneError
+};
+
+/// The colour of a message of a tone on a palette, for a light and a dark theme: the text colour for information, amber for a
+/// warning, red for an error, a muted grey for a detail.
+QColor messageColour(const QPalette &palette, TMessageTone tone);
 
 #endif // NL_MATERIAL_EDITOR_THEME_H

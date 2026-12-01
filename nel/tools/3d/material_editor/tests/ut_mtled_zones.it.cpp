@@ -30,6 +30,9 @@
 #include "ui/edit_interfaces.h"
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
+#include "ui/log_panel.h"
+#include "ui/messages_panel.h"
+#include "theme.h"
 #include "ui/session_controller.h"
 #include "viewport/lightmap_preview.h"
 #include "viewport/scene_binding.h"
@@ -49,6 +52,10 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QLabel>
+#include <QStackedWidget>
+#include <QStatusBar>
+#include <QTabBar>
+#include <QToolButton>
 
 #include <algorithm>
 #include <cstdlib>
@@ -78,6 +85,15 @@ quint32 firstZone(CEditorFixture &f, quint32 &patchNode)
 	const NLMTLDOC::CDocument *doc = f.document();
 	patchNode = doc && !doc->zones().empty() ? doc->zones()[0].SceneNode : 0;
 	return ZoneViewNodeBase;
+}
+
+/// The panel of the tabs under the view and their bar, as the window shows them
+QImage bottomPicture(CMainWindow *window)
+{
+	QWidget *column = window->bottomTabs()->parentWidget()->parentWidget();
+	const int top = window->bottomPanel()->isHidden() ? window->bottomTabs()->parentWidget()->mapTo(column, QPoint(0, 0)).y()
+	                                                  : window->bottomPanel()->mapTo(column, QPoint(0, 0)).y();
+	return column->grab(QRect(0, top, column->width(), column->height() - top)).toImage();
 }
 
 const char *driverName(TViewportDriver driver)
@@ -168,6 +184,26 @@ TEST(CUTMtledZones, withoutATileBankTheZonesShowInChecks)
 	for (const NLMTLDOC::SProblem &problem : doc->messages())
 		said = said || problem.Text.contains("The zones are shown in a check pattern");
 	EXPECT_TRUE(said);
+	// the window says it: in the Messages tab, a warning about the scene; in the log, a warning; in the status bar, a line that
+	// leads to the tab (the error line has nothing of it)
+	CMessagesPanel *panel = f.window()->messagesPanel();
+	int bank = -1;
+	for (int i = 0; i < panel->messages().size(); ++i)
+		if (panel->messages()[i].Text.startsWith("The zones are shown in a check pattern"))
+			bank = i;
+	ASSERT_GE(bank, 0) << panel->countText().toStdString();
+	EXPECT_EQ(panel->messages()[bank].Level, ProblemWarning);
+	EXPECT_EQ(panel->messages()[bank].subject(), QString("Scene"));
+	EXPECT_EQ(panel->scene(), QString("testzone.max"));
+	f.window()->logPanel()->flush();
+	bool logged = false;
+	for (const CLogPanel::SLine &line : f.window()->logPanel()->lines())
+		logged = logged || (line.Tone == ToneWarning && line.Text.contains("Load of testzone.max, warning (Scene): The zones are shown in a check pattern"));
+	EXPECT_TRUE(logged);
+	EXPECT_TRUE(f.window()->loadMessagesButton()->isVisible());
+	EXPECT_TRUE(f.window()->loadMessagesButton()->text().startsWith("testzone.max opened with ")) << f.window()->loadMessagesButton()->text().toStdString();
+	EXPECT_FALSE(f.window()->errorText().contains("check pattern")) << f.window()->errorText().toStdString();
+	EXPECT_FALSE(f.window()->isBottomPanelShown());
 	CSceneBinding *scene = f.controller()->scene();
 	// the zones alone (the file has a water plane and foam meshes over them)
 	for (const std::pair<quint32, QString> &node : scene->shownNodes())
@@ -516,6 +552,40 @@ TEST(CUTMtledZones, aLandscapeLightingThatCannotStartFailsWithTheReason)
 	EXPECT_TRUE(preview->status().Failures.join(" ").contains("The landscape lighting could not start: ")) << preview->status().Failures.join(" ").toStdString();
 	// the program is the editor itself, whose place on disk the text does not give
 	EXPECT_FALSE(preview->status().Failures.join(" ").contains("no_such_editor")) << preview->status().Failures.join(" ").toStdString();
+}
+
+/// The tabs under the view for review: the messages of a scene of zones without its tile bank and of the jungle zone with its
+/// bank, then the log, in the light and the dark theme
+TEST(CUTMtledZones, reviewPicturesOfTheMessagesAndTheLog)
+{
+	const char *files[] = { NoBank, PlainZone };
+	for (const char *file : files)
+	{
+		CEditorFixture f;
+		ZONES_SETUP(f, file);
+		const QString name = QFileInfo(QString::fromUtf8(file)).completeBaseName();
+		CMainWindow *window = f.window();
+		window->resize(1280, 800);
+		f.settle(100);
+		window->showBottomTab(CMainWindow::BottomMessages);
+		f.settle(100);
+		EXPECT_FALSE(window->messagesPanel()->messages().isEmpty()) << name.toStdString();
+		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_messages_%1_light.png").arg(name));
+		window->showBottomTab(CMainWindow::BottomLog);
+		f.settle(100);
+		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_log_%1_light.png").arg(name));
+		applyTheme(ThemeDark);
+		f.settle(100);
+		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_log_%1_dark.png").arg(name));
+		window->showBottomTab(CMainWindow::BottomMessages);
+		f.settle(100);
+		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_messages_%1_dark.png").arg(name));
+		applyTheme(ThemeSystem);
+		window->setBottomPanelShown(false);
+		f.settle(100);
+		bottomPicture(window).save(reviewZonesDir() + QString("/tabs_closed_%1.png").arg(name));
+		window->statusBar()->grab().save(reviewZonesDir() + QString("/tabs_status_bar_%1.png").arg(name));
+	}
 }
 
 TEST(CUTMtledZones, reviewPictures)

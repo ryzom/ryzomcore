@@ -50,6 +50,7 @@
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
+#include "ui/messages_panel.h"
 #include "ui/model_formats.h"
 #include "ui/multi_sub_panel.h"
 #include "ui/panoply_selector.h"
@@ -64,6 +65,7 @@
 #include "widgets/texture_select_dialog.h"
 #include "widgets/thumbnail_cache.h"
 
+#include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 
 #include <nel/3d/material.h>
@@ -203,6 +205,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	connect(m_Session, &IDocumentSession::loadFinished, this, &CSessionController::onLoadFinished);
 	connect(m_Session, &IDocumentSession::loadFailed, this, &CSessionController::onLoadFailed);
 	connect(m_Session, &IDocumentSession::documentClosed, this, &CSessionController::onDocumentClosed);
+	connect(m_Window->messagesPanel(), &CMessagesPanel::messageChosen, this, &CSessionController::onMessageChosen);
 
 	// the Materials panel: a material of the file; the Multi/Sub-Object panel: a slot of the one shown
 	CMaterialsPanel *materials = m_Window->materialsPanel();
@@ -420,6 +423,9 @@ void CSessionController::setSceneState(TSceneState state, const QString &detail)
 {
 	m_SceneState = state;
 	m_SceneDetail = detail;
+	// no scene, no message of its load
+	if (state == SceneNone)
+		m_Window->messagesPanel()->clearMessages();
 	emit sceneChanged();
 }
 
@@ -567,6 +573,58 @@ void CSessionController::onLoadFinished(const QString &path)
 	m_Window->showHint(QString("%1 open").arg(fileNameOf(path)), 5000);
 	if (!summary.isEmpty())
 		m_Window->showError(summary);
+	// every message, the warnings and notes too: the Messages tab, a line of the status bar that leads there, the log
+	showLoadMessages(path, document->loadMessages());
+}
+
+void CSessionController::showLoadMessages(const QString &path, const QVector<SLoadMessage> &messages)
+{
+	const QString scene = fileNameOf(path);
+	for (const SLoadMessage &message : messages)
+	{
+		// an error of a load is no fatal error of the editor: a warning of NeL's log that says it is an error
+		QString text = message.Text;
+		if (!message.Detail.isEmpty())
+			text += QString(" [%1]").arg(QString(message.Detail).replace('\n', "; "));
+		const QByteArray line = QString("Load of %1, %2 (%3): %4")
+		                            .arg(scene, message.Level == ProblemError ? QString("error") : (message.Level == ProblemWarning ? QString("warning") : QString("note")),
+		                                message.subject(), text)
+		                            .toUtf8();
+		if (message.Level == ProblemInformation)
+			nlinfo("%s", line.constData());
+		else
+			nlwarning("%s", line.constData());
+	}
+	m_Window->messagesPanel()->setMessages(scene, messages);
+}
+
+void CSessionController::onMessageChosen(const SLoadMessage &message)
+{
+	if (!m_Active)
+		return;
+	if (message.Material != 0)
+	{
+		if (!selectMaterial(message.Material))
+			m_Window->showHint(QString("The material '%1' is not in the Materials panel.").arg(message.MaterialName), 5000);
+		return;
+	}
+	IEditorScene *scene = activeScene();
+	if (!scene || message.Node.isEmpty())
+		return;
+	// the nodes of that name (a name the file gives twice selects both)
+	std::vector<quint32> nodes;
+	for (quint32 id : scene->nodeIds())
+	{
+		const NLMTLDOC::SSceneNode *node = scene->node(id);
+		if (node && node->Name == message.Node)
+			nodes.push_back(id);
+	}
+	if (nodes.empty())
+	{
+		m_Window->showHint(QString("No node of the scene is named '%1'.").arg(message.Node), 5000);
+		return;
+	}
+	scene->selectNodes(nodes);
 }
 
 void CSessionController::onLoadFailed(const QString &path, const QString &reason)
@@ -574,6 +632,17 @@ void CSessionController::onLoadFailed(const QString &path, const QString &reason
 	if (!sameFile(path, m_ScenePath))
 		return;
 	m_Window->showError(QString("%1 cannot be opened: %2").arg(fileNameOf(path), reason));
+	// the Messages tab: what the failed load said, at least why it failed
+	IEditorDocument *failed = m_Session->document(path);
+	QVector<SLoadMessage> messages = failed ? failed->loadMessages() : QVector<SLoadMessage>();
+	if (messages.isEmpty())
+	{
+		SLoadMessage why;
+		why.Level = ProblemError;
+		why.Text = QString("The scene cannot be opened: %1").arg(reason);
+		messages << why;
+	}
+	showLoadMessages(path, messages);
 	// the shown model whose revert failed: shown no more, as a model that failed to open
 	activate(nullptr);
 	setSceneState(SceneFailed, reason);
@@ -643,6 +712,9 @@ void CSessionController::adopt(IEditorDocument *document)
 		// a revert or a reload is done: the model's mark, and the panels on its new content
 		updateDirty(guarded);
 		m_Window->showHint(QString("%1 loaded again from disk").arg(fileNameOf(guarded->path())), 5000);
+		// what that load said, in place of what the one before said
+		if (sameFile(guarded->path(), m_ScenePath))
+			showLoadMessages(guarded->path(), guarded->loadMessages());
 		if (guarded == m_Active)
 			activate(guarded);
 	});

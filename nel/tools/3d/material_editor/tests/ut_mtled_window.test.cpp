@@ -36,12 +36,16 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QSet>
 #include <QSettings>
+#include <QPlainTextEdit>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QTabBar>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QUndoGroup>
 #include <QUndoStack>
 #include <QUrl>
@@ -51,9 +55,11 @@
 #include "project.h"
 #include "test_events.h"
 #include "test_tree.h"
+#include "ui/log_panel.h"
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
 #include "ui/main_window.h"
+#include "ui/messages_panel.h"
 #include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/viewport_widget.h"
@@ -472,4 +478,221 @@ TEST(CUTMtledWindow, panelsForTheLaterStages)
 	window.grab().save(QString("%1/window_panels.png").arg(testOutputDir()));
 	window.materialsPanel()->setList(nullptr);
 	window.close();
+}
+
+namespace {
+
+/// The line of the log panel that holds a text, with its tone; -1 when none
+int logTone(CLogPanel *log, const QString &text)
+{
+	log->flush();
+	for (const CLogPanel::SLine &line : log->lines())
+		if (line.Text.contains(text))
+			return (int)line.Tone;
+	return -1;
+}
+
+SLoadMessage loadMessage(TProblemLevel level, const QString &text)
+{
+	SLoadMessage message;
+	message.Level = level;
+	message.Text = text;
+	return message;
+}
+
+} // namespace
+
+/// What a load says: one message of each level shows in the Messages tab, the errors first, with the counts, and in the log at
+/// its level; the status bar has one line that leads to the tab; nothing opens the panel or moves the view by itself; a line about
+/// a node or a material selects it; the list is replaced at the next load and emptied at the close
+TEST(CUTMtledWindow, theMessagesOfALoadShowInTheMessagesTabAndTheLog)
+{
+	CWindowFixture fixture;
+	CMemorySession session;
+	const QString a = fixture.scratch().filePath("project/graphics/characters/fyros/fy_hof_armor.max");
+	const QString b = fixture.scratch().filePath("project/graphics/landscape/canopy.max");
+	CMemoryDocument *first = createDemoDocument(a);
+	const TMaterialId stone = first->findMaterial("stone_wall");
+	ASSERT_NE(stone, 0u);
+	SLoadMessage error = loadMessage(ProblemError, "Texture 'stone_wall.tga' is not found in the texture folders of the project.");
+	error.Material = stone;
+	error.MaterialName = "stone_wall";
+	SLoadMessage warning = loadMessage(ProblemWarning, "The zones are shown in a check pattern, without their tiles: no tile bank was found.");
+	warning.Detail = "The rule of the tile bank, as the path rules say it in full.";
+	SLoadMessage note = loadMessage(ProblemInformation, "Node 'stone_ball' gives no shape: it is a helper.");
+	note.Node = "stone_ball";
+	first->setLoadMessages(QVector<SLoadMessage>() << error << warning << note);
+	session.addDocument(first);
+	CMemoryDocument *second = createDemoDocument(b);
+	second->setLoadMessages(QVector<SLoadMessage>() << loadMessage(ProblemWarning, "The micro-vegetation of the tiles is not shown."));
+	session.addDocument(second);
+	CMainWindow window(&fixture.settings(), ViewportOpenGl);
+	window.setSession(&session);
+	showAt(window, 1280, 800);
+
+	// the tabs under the view, their panel closed
+	CMessagesPanel *panel = window.messagesPanel();
+	QTabBar *tabs = window.bottomTabs();
+	EXPECT_FALSE(window.isBottomPanelShown());
+	EXPECT_TRUE(tabs->isVisible());
+	ASSERT_EQ(tabs->count(), 2);
+	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMessages), QString("Messages"));
+	EXPECT_EQ(tabs->tabText(CMainWindow::BottomLog), QString("Log"));
+	EXPECT_FALSE(window.loadMessagesButton()->isVisible());
+	EXPECT_TRUE(panel->header()->text().startsWith("No scene is open.")) << panel->header()->text().toStdString();
+	const int viewHeight = window.viewportArea()->height();
+
+	QString openError;
+	ASSERT_TRUE(window.openFile(a, openError)) << openError.toStdString();
+	processEvents(6);
+	// the three, errors first, counted; the panel stays closed and the view keeps its height
+	ASSERT_EQ(panel->messages().size(), 3);
+	EXPECT_EQ(panel->scene(), QString("fy_hof_armor.max"));
+	EXPECT_EQ(panel->countText(), QString("1 error, 1 warning, 1 note"));
+	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMessages), QString("Messages (3)"));
+	EXPECT_FALSE(tabs->tabIcon(CMainWindow::BottomMessages).isNull());
+	EXPECT_FALSE(window.isBottomPanelShown());
+	EXPECT_EQ(window.viewportArea()->height(), viewHeight);
+	QTreeWidget *tree = panel->tree();
+	ASSERT_EQ(tree->topLevelItemCount(), 3);
+	EXPECT_EQ(tree->topLevelItem(0)->text(0), QString("Error (1)"));
+	EXPECT_EQ(tree->topLevelItem(1)->text(0), QString("Warning (1)"));
+	EXPECT_EQ(tree->topLevelItem(2)->text(0), QString("Note (1)"));
+	// each line says what it is about
+	EXPECT_EQ(tree->topLevelItem(0)->child(0)->text(0), QString("Material 'stone_wall'"));
+	EXPECT_EQ(tree->topLevelItem(0)->child(0)->text(1), error.Text);
+	EXPECT_EQ(tree->topLevelItem(1)->child(0)->text(0), QString("Scene"));
+	EXPECT_TRUE(tree->topLevelItem(1)->child(0)->toolTip(1).contains(warning.Detail));
+	EXPECT_EQ(tree->topLevelItem(2)->child(0)->text(0), QString("Node 'stone_ball'"));
+	EXPECT_TRUE(panel->header()->text().startsWith("Opening fy_hof_armor.max said 1 error, 1 warning, 1 note.")) << panel->header()->text().toStdString();
+
+	// the status bar: the error line as before, and one line about the load that leads to the tab
+	EXPECT_FALSE(window.errorText().contains("stone_wall")) << "the memory document gives no summary of its own";
+	QToolButton *line = window.loadMessagesButton();
+	EXPECT_TRUE(line->isVisible());
+	EXPECT_EQ(line->text(), QString("fy_hof_armor.max opened with 1 error, 1 warning, 1 note"));
+
+	// the log: each at its level (an error of a load is a warning of NeL's log that says error)
+	CLogPanel *log = window.logPanel();
+	EXPECT_EQ(logTone(log, "Load of fy_hof_armor.max, error (Material 'stone_wall'): " + error.Text), (int)ToneWarning);
+	EXPECT_EQ(logTone(log, "Load of fy_hof_armor.max, warning (Scene): " + warning.Text + " [" + warning.Detail + "]"), (int)ToneWarning);
+	EXPECT_EQ(logTone(log, "Load of fy_hof_armor.max, note (Node 'stone_ball'): " + note.Text), (int)ToneInformation);
+	EXPECT_TRUE(log->view()->toPlainText().contains("note (Node 'stone_ball')"));
+
+	// the line of the status bar opens the tab
+	line->click();
+	processEvents();
+	EXPECT_TRUE(window.isBottomPanelShown());
+	EXPECT_EQ(tabs->currentIndex(), (int)CMainWindow::BottomMessages);
+	EXPECT_EQ(window.bottomPanel()->currentWidget(), panel);
+	EXPECT_LT(window.viewportArea()->height(), viewHeight);
+	window.grab().save(QString("%1/window_messages_tab.png").arg(testOutputDir()));
+
+	// a line about a node selects it in the scene, one about a material selects the material
+	tree->setCurrentItem(tree->topLevelItem(2)->child(0));
+	processEvents();
+	IEditorScene *scene = window.controller()->activeScene();
+	ASSERT_TRUE(scene);
+	ASSERT_EQ(scene->selectedNodes().size(), 1u);
+	EXPECT_EQ(scene->node(scene->selectedNodes().front())->Name, QString("stone_ball"));
+	tree->setCurrentItem(tree->topLevelItem(0)->child(0));
+	processEvents();
+	EXPECT_EQ(window.controller()->selectedMaterial(), stone);
+
+	// the next load replaces them
+	ASSERT_TRUE(window.openFile(b, openError)) << openError.toStdString();
+	processEvents(6);
+	ASSERT_EQ(panel->messages().size(), 1);
+	EXPECT_EQ(panel->scene(), QString("canopy.max"));
+	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMessages), QString("Messages (1)"));
+	EXPECT_EQ(line->text(), QString("canopy.max opened with 1 warning"));
+	EXPECT_EQ(tree->topLevelItemCount(), 1);
+	EXPECT_EQ(logTone(log, "Load of canopy.max, warning (Scene): The micro-vegetation of the tiles is not shown."), (int)ToneWarning);
+
+	// the close empties them
+	ASSERT_TRUE(window.controller()->closeScene());
+	processEvents();
+	EXPECT_TRUE(panel->messages().isEmpty());
+	EXPECT_TRUE(panel->scene().isEmpty());
+	EXPECT_EQ(tabs->tabText(CMainWindow::BottomMessages), QString("Messages"));
+	EXPECT_FALSE(line->isVisible());
+	EXPECT_TRUE(panel->header()->text().startsWith("No scene is open.")) << panel->header()->text().toStdString();
+	window.setSession(nullptr);
+	window.close();
+}
+
+/// The tabs under the view keep their place: the bar at the bottom of the centre column, the panel above it at its own height
+/// whether Multi/Sub-Object shows or not; a click on a tab opens the panel there, one on the open tab closes it; the settings keep
+/// whether it is open, the tab and its height
+TEST(CUTMtledWindow, theTabsUnderTheViewKeepTheirPlace)
+{
+	CWindowFixture fixture;
+	{
+		CMainWindow window(&fixture.settings(), ViewportOpenGl);
+		window.setProject(fixture.project());
+		showAt(window, 1280, 800);
+		QTabBar *tabs = window.bottomTabs();
+		QWidget *bar = tabs->parentWidget();
+		const int barTop = bar->mapTo(&window, QPoint(0, 0)).y();
+		// closed: the view reaches the bar
+		EXPECT_FALSE(window.isBottomPanelShown());
+		EXPECT_EQ(window.bottomToggle()->arrowType(), Qt::UpArrow);
+		// a click on the Log tab opens the panel there, at its share of the column
+		QWidget *focus = QApplication::focusWidget();
+		const QRect logTab = tabs->tabRect(CMainWindow::BottomLog);
+		QMouseEvent press(QEvent::MouseButtonPress, QPointF(logTab.center()), tabs->mapToGlobal(QPointF(logTab.center())), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(tabs, &press);
+		QMouseEvent release(QEvent::MouseButtonRelease, QPointF(logTab.center()), tabs->mapToGlobal(QPointF(logTab.center())), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+		QApplication::sendEvent(tabs, &release);
+		processEvents();
+		EXPECT_TRUE(window.isBottomPanelShown());
+		EXPECT_EQ(tabs->currentIndex(), (int)CMainWindow::BottomLog);
+		EXPECT_EQ(window.bottomPanel()->currentWidget(), window.logPanel());
+		EXPECT_EQ(window.bottomToggle()->arrowType(), Qt::DownArrow);
+		EXPECT_EQ(bar->mapTo(&window, QPoint(0, 0)).y(), barTop) << "the bar moved";
+		const int panelHeight = window.bottomPanel()->height();
+		const int column = window.bottomSplitter()->height();
+		EXPECT_NEAR((double)panelHeight / column, 0.28, 0.03);
+		EXPECT_EQ(QApplication::focusWidget(), focus) << "a tab took the focus";
+		// Multi/Sub-Object comes and goes: the panel keeps its height, the bar its place, the view gives the room
+		const int viewOpen = window.viewportArea()->height();
+		window.setMultiSubVisible(true);
+		processEvents();
+		EXPECT_EQ(window.bottomPanel()->height(), panelHeight);
+		EXPECT_EQ(bar->mapTo(&window, QPoint(0, 0)).y(), barTop);
+		EXPECT_LT(window.viewportArea()->height(), viewOpen);
+		window.grab().save(QString("%1/window_tabs_multisub.png").arg(testOutputDir()));
+		window.setMultiSubVisible(false);
+		processEvents();
+		EXPECT_EQ(window.bottomPanel()->height(), panelHeight);
+		EXPECT_EQ(window.viewportArea()->height(), viewOpen);
+		// the panel made taller by its splitter, then closed with a click on the open tab: the view gets the room back
+		window.bottomSplitter()->setSizes(QList<int>() << column - window.bottomSplitter()->handleWidth() - 260 << 260);
+		processEvents();
+		QApplication::sendEvent(tabs, &press);
+		QApplication::sendEvent(tabs, &release);
+		processEvents();
+		EXPECT_FALSE(window.isBottomPanelShown());
+		EXPECT_GT(window.viewportArea()->height(), viewOpen);
+		EXPECT_EQ(bar->mapTo(&window, QPoint(0, 0)).y(), barTop);
+		window.close();
+	}
+	EXPECT_FALSE(fixture.settings().bottomPanelShown());
+	EXPECT_EQ(fixture.settings().bottomPanelTab(), 1);
+	EXPECT_EQ(fixture.settings().bottomPanelHeight(), 260);
+	{
+		// opened again at the tab and the height it had
+		fixture.settings().setBottomPanelShown(true);
+		CMainWindow window(&fixture.settings(), ViewportOpenGl);
+		window.setProject(fixture.project());
+		showAt(window, 1280, 800);
+		EXPECT_TRUE(window.isBottomPanelShown());
+		EXPECT_EQ(window.bottomTabs()->currentIndex(), (int)CMainWindow::BottomLog);
+		EXPECT_EQ(window.bottomPanel()->height(), 260);
+		// Reset Layout: its height goes back to its share
+		window.resetLayout();
+		processEvents();
+		EXPECT_NEAR((double)window.bottomPanel()->height() / window.bottomSplitter()->height(), 0.28, 0.03);
+		window.close();
+	}
 }
