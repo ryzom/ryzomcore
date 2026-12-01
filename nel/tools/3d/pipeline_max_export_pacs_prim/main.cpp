@@ -131,7 +131,8 @@ bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrim
 	const bool isBox = prim->isBox();
 
 	CNelPacsPrimitive::SValues values;
-	if (!prim->values(values, err)) return false;
+	// (an Absorbtion ratio a controller drives: its value at tick 0, as the sizes below)
+	if (!prim->values(values, err, true)) return false;
 	const sint32 reaction = values.Reaction;
 	const bool enterTrigger = values.EnterTrigger, exitTrigger = values.ExitTrigger, overlapTrigger = values.OverlapTrigger;
 	const sint32 collisionMask = values.CollisionMask, occlusionMask = values.OcclusionMask;
@@ -139,9 +140,15 @@ bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrim
 	const float absorbtion = values.Absorbtion;
 	const sint32 userData0 = values.UserData[0], userData1 = values.UserData[1], userData2 = values.UserData[2], userData3 = values.UserData[3];
 
-	// The sizes of the primitive: a box 0 length, 1 width, 2 height; a cylinder 0 radius, 1 height
+	// The sizes of the primitive: a box 0 length, 1 width, 2 height; a cylinder 0 radius, 1 height. A size a controller
+	// drives is read at tick 0, the time the node's matrix below is read at (the reference exporter plugin reads both
+	// at the scene's current time)
 	float size[3];
-	if (!prim->size(size, err)) return false;
+	bool sizeAnimated = false;
+	if (!prim->sizeAt0(size, err, &sizeAnimated)) return false;
+	if (sizeAnimated)
+		fprintf(stderr, "WARNING: PACS primitive '%s': its size is animated; the size at tick 0 is exported (of a Bezier track the key at or before it)\n",
+		    ucstring(node.userName()).toUtf8().c_str());
 
 	float height, length0, length1, orientation;
 	NLMISC::CMatrix mt;

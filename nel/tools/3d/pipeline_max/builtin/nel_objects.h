@@ -150,8 +150,9 @@ public:
 	/// A box (length, width, height), else a cylinder (radius, height)
 	virtual bool isBox() const = 0;
 
-	/// The twelve parameters; false with why when the block or one of them is missing
-	bool values(SValues &out, std::string &why) const;
+	/// The twelve parameters; false with why when the block or one of them is missing or is no stored constant.
+	/// With \a at0, as an export reads them: an Absorbtion ratio a controller drives is its value at tick 0
+	bool values(SValues &out, std::string &why, bool at0 = false) const;
 	/// Whether every parameter is a constant the block writes; why otherwise
 	bool canSetValues(std::string &why) const;
 	/// Writes the parameters that differ from the stored ones. False with why, and nothing written, when
@@ -159,8 +160,14 @@ public:
 	/// user data 0..65535, Absorbtion 0..1)
 	bool setValues(const SValues &values, std::string &why);
 
-	/// The size: a box length, width, height; a cylinder radius, height (the third is not used)
+	/// The size: a box length, width, height; a cylinder radius, height (the third is not used). False with why for a
+	/// size an animation controller drives: an edit has one value to show and to write
 	bool size(float out[3], std::string &why) const;
+	/// The size as an export reads it, at tick 0, the time the export tools read the node's matrix at: the stored
+	/// value, or for a size a controller drives its value there (the reference exporter plugin evaluates the size at
+	/// the scene's current time when it exports). A Bezier track gives the value of its key at or before tick 0,
+	/// not the curve between two keys. \a animated, when given, receives whether a controller drives a size
+	bool sizeAt0(float out[3], std::string &why, bool *animated = NULL) const;
 	bool canSetSize(std::string &why) const;
 	/// Writes the sizes that differ. False with why for a size that is not positive
 	bool setSize(const float size[3], std::string &why);

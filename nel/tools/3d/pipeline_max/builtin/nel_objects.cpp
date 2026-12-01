@@ -175,7 +175,7 @@ CNelPacsPrimitive::~CNelPacsPrimitive()
 {
 }
 
-bool CNelPacsPrimitive::values(SValues &out, std::string &why) const
+bool CNelPacsPrimitive::values(SValues &out, std::string &why, bool at0) const
 {
 	CParamBlock2 *pb2 = paramBlock();
 	if (!pb2)
@@ -192,12 +192,12 @@ bool CNelPacsPrimitive::values(SValues &out, std::string &why) const
 	ok = pb2->getInt(ParamCollisionMask, v.CollisionMask) && ok;
 	ok = pb2->getInt(ParamOcclusionMask, v.OcclusionMask) && ok;
 	ok = pb2->getBool(ParamObstacle, v.Obstacle) && ok;
-	ok = pb2->getFloat(ParamAbsorbtion, v.Absorbtion) && ok;
+	ok = (at0 ? pb2->getFloatAt0(ParamAbsorbtion, v.Absorbtion) : pb2->getFloat(ParamAbsorbtion, v.Absorbtion)) && ok;
 	for (uint i = 0; i < 4; ++i)
 		ok = pb2->getInt((uint16)(ParamUserData0 + i), v.UserData[i]) && ok;
 	if (!ok)
 	{
-		why = "the parameter block of the PACS primitive lacks one of its twelve parameters";
+		why = "one of the twelve parameters of the PACS primitive is missing from its parameter block, or is not stored as a value (a controller drives it)";
 		return false;
 	}
 	out = v;
@@ -276,6 +276,33 @@ bool CNelPacsPrimitive::size(float out[3], std::string &why) const
 			why = NLMISC::toString("size %u of the primitive is missing or driven by an animation controller", i);
 			return false;
 		}
+	}
+	out[0] = s[0];
+	out[1] = s[1];
+	out[2] = s[2];
+	return true;
+}
+
+bool CNelPacsPrimitive::sizeAt0(float out[3], std::string &why, bool *animated) const
+{
+	if (animated) *animated = false;
+	CParamBlock *pb = delegateParamBlock();
+	if (!pb)
+	{
+		why = "the object has no primitive with a parameter block under it";
+		return false;
+	}
+	const uint count = isBox() ? 3 : 2;
+	float s[3] = { 0.0f, 0.0f, 0.0f };
+	for (uint i = 0; i < count; ++i)
+	{
+		if (!pb->getFloatAt0((sint32)i, s[i]))
+		{
+			why = NLMISC::toString("size %u of the primitive is missing, or driven by a controller that gives no value at tick 0", i);
+			return false;
+		}
+		const CParamBlock::SParam *p = pb->findParam((sint32)i);
+		if (animated && p && p->Animated) *animated = true;
 	}
 	out[0] = s[0];
 	out[1] = s[1];
