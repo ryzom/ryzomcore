@@ -175,6 +175,47 @@
 #define IDC_DRV3D_AUTO                  1100
 #define IDC_DIRECT3D                    1101
 #define IDC_OPENGL                      1102
+#define IDC_LANGUAGE_TEXT               1200
+#define IDC_ADVANCED_GROUP              1201
+#define IDC_DRIVER_GROUP                1202
+#define IDC_DRIVER_TEXT                 1203
+#define IDC_OPENGL3                     1204
+#define IDC_OPENGLES3                   1205
+#define IDC_PARAMETERS_GROUP            1206
+#define IDC_WINDOWED_TEXT               1207
+#define IDC_LANDSCAPE_GROUP             1208
+#define IDC_LANDSCAPE_TEXT              1209
+#define IDC_CHARACTER_GROUP             1210
+#define IDC_CHARACTER_TEXT              1211
+#define IDC_FX_GROUP                    1212
+#define IDC_FX_TEXT                     1213
+#define IDC_TEXTURE_GROUP               1214
+#define IDC_TEXTURE_TEXT                1215
+#define IDC_ADVANCED_TEXT               1216
+#define IDC_SOUND_DRIVER_GROUP          1217
+#define IDC_SOUND_AUTO                  1218
+#define IDC_SOUND_OPENAL                1219
+#define IDC_SOUND_XAUDIO2               1220
+#define IDC_SOUND_DSOUND                1221
+#define IDC_SOUND_FMOD                  1222
+#define IDC_SOUND_PARAMETERS_GROUP      1223
+#define IDC_SYS_INFO_GROUP              1224
+#define IDC_SYS_INFO_OS_TEXT            1225
+#define IDC_SYS_INFO_CPU_TEXT           1226
+#define IDC_SYS_INFO_PHY_MEM_TEXT       1227
+#define IDC_SYS_INFO_VIDEO_TEXT         1228
+#define IDC_SYS_INFO_VIDEO_DRIVER_TEXT  1229
+#define IDC_GL_GROUP                    1230
+#define IDC_GL_VENDOR_TEXT              1231
+#define IDC_GL_RENDERER_TEXT            1232
+#define IDC_GL_VERSION_TEXT             1233
+#define IDC_EXTENSION_TEXT              1234
+#define IDC_D3D_GROUP                   1235
+#define IDC_D3D_DESCRIPTION_TEXT        1236
+#define IDC_D3D_DRIVER_TEXT             1237
+#define IDC_D3D_DRIVER_VERSION_TEXT     1238
+#define IDC_ABOUT_VERSION               1240
+#define IDC_ABOUT_COPYRIGHT             1241
 
 // Next default values for new objects
 // 
@@ -182,7 +223,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        156
 #define _APS_NEXT_COMMAND_VALUE         32771
-#define _APS_NEXT_CONTROL_VALUE         1063
+#define _APS_NEXT_CONTROL_VALUE         1242
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -24,37 +27,26 @@
 //
 
 #include "base_dialog.h"
+#include "resource.h"
 
 /////////////////////////////////////////////////////////////////////////////
 // CSystemInformationDlg dialog
 
 class CSystemInformationDlg : public CBaseDialog
 {
-// Construction
+	// Construction
 public:
-	CSystemInformationDlg(CWnd* pParent = NULL);   // standard constructor
+	CSystemInformationDlg(CWnd *pParent = NULL); // standard constructor
 
-// Dialog Data
+	virtual void layout();
+
+	// Dialog Data
 	//{{AFX_DATA(CSystemInformationDlg)
 	enum { IDD = IDD_SYSTEM_INFO };
-	CStatic	VideoCtrl;
-	CStatic	PhysicalMemoryCtrl;
-	CStatic	VideoDriverCtrl;
-	CStatic	OSCtrl;
-	CStatic	CPUCtrl;
 	//}}AFX_DATA
 
-
-// Overrides
-	// ClassWizard generated virtual function overrides
-	//{{AFX_VIRTUAL(CSystemInformationDlg)
-	protected:
-	virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV support
-	//}}AFX_VIRTUAL
-
-// Implementation
+	// Implementation
 protected:
-
 	// Generated message map functions
 	//{{AFX_MSG(CSystemInformationDlg)
 	virtual BOOL OnInitDialog();

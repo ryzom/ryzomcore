@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -23,54 +26,56 @@
 // display_details_dlg.h : header file
 //
 
+#include "base_dialog.h"
+#include "resource.h"
+
 // ***************************************************************************
 // CDisplayDetailsDlg dialog
 // ***************************************************************************
 
+/**
+ * The sliders are the levels of client_config_common/settings.h, which knows the variables behind them.
+ */
 class CDisplayDetailsDlg : public CBaseDialog
 {
-// Construction
+	// Construction
 public:
-	CDisplayDetailsDlg(CWnd* pParent = NULL);   // standard constructor
+	CDisplayDetailsDlg(CWnd *pParent = NULL); // standard constructor
 
-// Dialog Data
+	virtual void save(CLIENT_CONFIG::CSettings &settings) const;
+	virtual void layout();
+
+	// Dialog Data
 	//{{AFX_DATA(CDisplayDetailsDlg)
 	enum { IDD = IDD_DISPLAY_DETAILS };
-	CSliderCtrl	LandscapeQuality;
-	CSliderCtrl	CharacterQuality;
-	CSliderCtrl	FXQuality;
-	CSliderCtrl	TextureQuality;
-	CStatic		CharacterQualityValue;
-	CStatic		FXQualityValue;
-	CStatic		LandscapeQualityValue;
-	CStatic		TextureQualityValue;
-	int		CharacterQualityInt;
-	int		FXQualityInt;
-	int		LandscapeQualityInt;
-	int		TextureQualityInt;
 	//}}AFX_DATA
 
-	// 2, only for HD texture installed
-	int		MaxTextureQuality;
-
-	void updateState ();
-
-// Overrides
-	// ClassWizard generated virtual function overrides
-	//{{AFX_VIRTUAL(CDisplayDetailsDlg)
-	protected:
-	virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV support
-	//}}AFX_VIRTUAL
-
-// Implementation
+	// Implementation
 protected:
+	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings);
+	virtual void retranslateTexts();
 
 	// Generated message map functions
 	//{{AFX_MSG(CDisplayDetailsDlg)
 	virtual BOOL OnInitDialog();
-	afx_msg void OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar);
+	afx_msg void OnHScroll(UINT nSBCode, UINT nPos, CScrollBar *pScrollBar);
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
+
+private:
+	/// The sliders: landscape, characters, FX, textures
+	enum
+	{
+		SliderCount = 4
+	};
+
+	sint getSlider(int slider) const;
+
+	/// Sets the names of the levels beside the sliders
+	void updateLabels();
+
+	/// Where the sliders are, to tell a slider that moved from one that was only touched
+	sint m_Position[SliderCount];
 };
 
 //{{AFX_INSERT_LOCATION}}

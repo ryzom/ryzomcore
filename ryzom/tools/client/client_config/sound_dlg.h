@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -23,60 +26,62 @@
 // sound_dlg.h : header file
 //
 
+#include "base_dialog.h"
+#include "resource.h"
+
+#include "client_config_common/settings.h"
+
 // ***************************************************************************
 // CSoundDlg dialog
 // ***************************************************************************
 
 class CSoundDlg : public CBaseDialog
 {
-// Construction
+	// Construction
 public:
-	CSoundDlg(CWnd* pParent = NULL);   // standard constructor
+	CSoundDlg(CWnd *pParent = NULL); // standard constructor
 
-// Dialog Data
+	virtual void save(CLIENT_CONFIG::CSettings &settings) const;
+	virtual void layout();
+
+	// Dialog Data
 	//{{AFX_DATA(CSoundDlg)
 	enum { IDD = IDD_SOUND };
-	CStatic	TextSB;
-	CStatic	TextEAX;
-	CStatic	TextFMod;
-	CStatic	TextForceSoundSoft;
-	CButton	EAXCtrl;
-	CButton	FModCtrl;
-	CButton	ForceSoundSoftCtrl;
-	BOOL	SoundOn;
-	BOOL	EAX;
-	BOOL	FMod;
-	BOOL	ForceSoundSoft;
-	CSliderCtrl	SoundQuality;
-	CStatic		SoundQualityValue;
-	int			SoundQualityInt;
 	//}}AFX_DATA
 
-	void updateState ();
-
-	void		setAsNumSoundBuffer(uint sb);
-	uint		getAsNumSoundBuffer() const;
-	
-// Overrides
-	// ClassWizard generated virtual function overrides
-	//{{AFX_VIRTUAL(CSoundDlg)
-	protected:
-	virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV support
-	//}}AFX_VIRTUAL
-
-// Implementation
+	// Implementation
 protected:
+	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings);
+	virtual void retranslateTexts();
 
 	// Generated message map functions
 	//{{AFX_MSG(CSoundDlg)
 	afx_msg void OnSoundOn();
 	virtual BOOL OnInitDialog();
+	afx_msg void OnDriver();
 	afx_msg void OnEax();
-	afx_msg void OnFMod();
 	afx_msg void OnForceSoundSoft();
-	afx_msg void OnHScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar);
+	afx_msg void OnHScroll(UINT nSBCode, UINT nPos, CScrollBar *pScrollBar);
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
+
+private:
+	/// The driver that is selected, SoundDriverOther when none is
+	CLIENT_CONFIG::TSoundDriver currentDriver() const;
+
+	sint getTrackPosition() const;
+
+	/// Updates the text beside the tracks slider
+	void updateTracksLabel();
+
+	/// Enables the other controls when the sound is on
+	void updateState();
+
+	/// What is selected, to tell a click that changes it from a click on what is selected already
+	CLIENT_CONFIG::TSoundDriver m_Driver;
+	sint m_TrackPosition;
+	/// The places of the tracks slider
+	CLIENT_CONFIG::CTrackRange m_Range;
 };
 
 //{{AFX_INSERT_LOCATION}}

@@ -1,0 +1,433 @@
+// Ryzom - MMORPG Framework <https://wiki.ryzom.dev/>
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#include "StdAfx.h"
+#include "render_pages.h"
+#include "client_config.h"
+#include "client_configDlg.h"
+#include "layout.h"
+#include "localize.h"
+
+#include "nel/misc/bitmap.h"
+#include "nel/misc/file.h"
+#include "nel/misc/i18n.h"
+#include "nel/misc/path.h"
+
+#include <cstdio>
+
+// ***************************************************************************
+
+namespace {
+
+/// The names of the pages in the file names, indexed by TPage
+const char *s_PageNames[CLIENT_CONFIG::PageCount] = {
+	"general",
+	"display",
+	"display_details",
+	"display_advanced",
+	"sound",
+	"system_info",
+	"opengl_info",
+	"direct3d_info"
+};
+
+/// The page of the controls of the dialog itself
+const sint s_NoPage = -1;
+
+/// A control under the name its widget has in the forms of the Qt tool, so that the places of the two tools
+/// compare line by line. A check box or radio button of the Qt tool is a container with the button and its text.
+struct CControlName
+{
+	sint Page;
+	int Id;
+	const char *Name;
+};
+
+// clang-format off
+const CControlName s_ControlNames[] = {
+	{ s_NoPage, IDC_TREE1, "treeWidget" },
+	{ s_NoPage, IDOK, "okButton" },
+	{ s_NoPage, IDCANCEL, "cancelButton" },
+	{ s_NoPage, ID_APPLY, "applyButton" },
+	{ s_NoPage, ID_DEFAULT, "defaultButton" },
+	{ s_NoPage, ID_LAUNCH, "playButton" },
+
+	{ CLIENT_CONFIG::PageGeneral, IDC_LANGUAGE_TEXT, "languageLabel" },
+	{ CLIENT_CONFIG::PageGeneral, IDC_LANGUAGE, "languageComboBox" },
+	{ CLIENT_CONFIG::PageGeneral, IDC_SAVE_CONFIG, "saveConfigOnQuitCheckBoxContainer" },
+	{ CLIENT_CONFIG::PageGeneral, IDC_ADVANCED_GROUP, "advancedGroupBox" },
+	{ CLIENT_CONFIG::PageGeneral, IDC_SLEEP, "lowPriorityProcessCheckBoxContainer" },
+
+	{ CLIENT_CONFIG::PageDisplay, IDC_DRIVER_GROUP, "driverGroupBox" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_DRIVER_TEXT, "videoDriverLabel" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_DRV3D_AUTO, "autoRadioButtonContainer" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_OPENGL, "openglRadioButtonContainer" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_OPENGL3, "opengl3RadioButtonContainer" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_DIRECT3D, "direct3dRadioButtonContainer" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_OPENGLES3, "opengles3RadioButtonContainer" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_PARAMETERS_GROUP, "parametersGroupBox" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_WINDOWED_TEXT, "windowedLabel" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_FULLSCREEN, "fullscreenRadioButtonContainer" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_DISPLAY_FS_TEXT0, "videoModeLabel" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_MODE, "videomodeComboBox" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_WINDOW, "windowedRadioButtonContainer" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_DISPLAY_WND_TEXT0, "widthLabel" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_WIDTH, "widthLineEdit" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_DISPLAY_WND_TEXT1, "heightLabel" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_HEIGHT, "heightLineEdit" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_DISPLAY_WND_TEXT2, "xLabel" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_POSITION_X, "xpositionLineEdit" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_DISPLAY_WND_TEXT3, "yLabel" },
+	{ CLIENT_CONFIG::PageDisplay, IDC_POSITION_Y, "ypositionLineEdit" },
+
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_LANDSCAPE_GROUP, "landscapeGroupBox" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_LANDSCAPE_TEXT, "landscapeLabel" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_LANDSCAPE_QUALITY, "landscapeSlider" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_LANDSCAPE_QUALITY_VALUE, "landscapeValLabel" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_CHARACTER_GROUP, "charactersGroupBox" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_CHARACTER_TEXT, "charactersLabel" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_CHARACTER_QUALITY, "charactersSlider" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_CHARACTER_QUALITY_VALUE, "characterValLabel" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_FX_GROUP, "fxGroupBox" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_FX_TEXT, "fxLabel" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_FX_QUALITY, "fxSlider" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_FX_QUALITY_VALUE, "fxValLabel" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_TEXTURE_GROUP, "texturesGroupBox" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_TEXTURE_TEXT, "texturesLabel" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_TEXTURE_QUALITY, "texturesSlider" },
+	{ CLIENT_CONFIG::PageDisplayDetails, IDC_TEXTURE_QUALITY_VALUE, "texturesValLabel" },
+
+	{ CLIENT_CONFIG::PageDisplayAdvanced, IDC_ADVANCED_TEXT, "label" },
+	{ CLIENT_CONFIG::PageDisplayAdvanced, IDC_FORCE_DXTC, "texcompressionCheckBoxContainer" },
+	{ CLIENT_CONFIG::PageDisplayAdvanced, IDC_DISABLE_VERTEX_PROGRAM, "vertexshaderCheckBoxContainer" },
+	{ CLIENT_CONFIG::PageDisplayAdvanced, IDC_DISABLE_AGP_VERTICES, "verticesagpCheckBoxContainer" },
+	{ CLIENT_CONFIG::PageDisplayAdvanced, IDC_DISABLE_TEXTURE_SHADERS, "pixelshadersCheckBoxContainer" },
+
+	{ CLIENT_CONFIG::PageSound, IDC_SOUND_DRIVER_GROUP, "driverGroupBox" },
+	{ CLIENT_CONFIG::PageSound, IDC_SOUND_AUTO, "autoRadioButtonContainer" },
+	{ CLIENT_CONFIG::PageSound, IDC_SOUND_OPENAL, "openalRadioButtonContainer" },
+	{ CLIENT_CONFIG::PageSound, IDC_SOUND_XAUDIO2, "xaudio2RadioButtonContainer" },
+	{ CLIENT_CONFIG::PageSound, IDC_SOUND_DSOUND, "directsoundRadioButtonContainer" },
+	{ CLIENT_CONFIG::PageSound, IDC_SOUND_FMOD, "fmodRadioButtonContainer" },
+	{ CLIENT_CONFIG::PageSound, IDC_SOUND_PARAMETERS_GROUP, "parametersGroupBox" },
+	{ CLIENT_CONFIG::PageSound, IDC_SOUND_ON, "soundCheckBoxContainer" },
+	{ CLIENT_CONFIG::PageSound, IDC_EAX, "eaxCheckBoxContainer" },
+	{ CLIENT_CONFIG::PageSound, IDC_FORCESOUNDSOFT, "softwareCheckBoxContainer" },
+	{ CLIENT_CONFIG::PageSound, IDC_SOUND_TEXT_SB, "soundTracksLabel" },
+	{ CLIENT_CONFIG::PageSound, IDC_SOUND_QUALITY, "tracksSlider" },
+	{ CLIENT_CONFIG::PageSound, IDC_SOUND_QUALITY_VALUE, "tracksLabel" },
+
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_GROUP, "groupBox" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_OS_TEXT, "label" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_OS, "osLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_CPU_TEXT, "label_3" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_CPU, "cpuLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_PHY_MEM_TEXT, "label_5" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_PHY_MEM, "ramLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_VIDEO_TEXT, "label_7" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_VIDEO, "gfxcardLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_VIDEO_DRIVER_TEXT, "label_9" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_VIDEO_DRIVER, "gfxdriverLabel" },
+
+	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_GROUP, "groupBox" },
+	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_VENDOR_TEXT, "label" },
+	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_VENDOR, "vendorLabel" },
+	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_RENDERER_TEXT, "label_3" },
+	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_RENDERER, "rendererLabel" },
+	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_VERSION_TEXT, "label_5" },
+	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_GL_VERSION, "versionLabel" },
+	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_EXTENSION_TEXT, "label_7" },
+	{ CLIENT_CONFIG::PageOpenGLInfo, IDC_EXTENSION, "extensionsBox" },
+
+	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_GROUP, "groupBox" },
+	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_DESCRIPTION_TEXT, "label" },
+	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_DESCRIPTION, "descriptionLabel" },
+	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_DRIVER_TEXT, "label_3" },
+	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_DRIVER, "driverLabel" },
+	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_DRIVER_VERSION_TEXT, "label_5" },
+	{ CLIENT_CONFIG::PageDirect3DInfo, IDC_D3D_DRIVER_VERSION, "versionLabel" },
+};
+// clang-format on
+
+const size_t s_ControlNameCount = sizeof(s_ControlNames) / sizeof(s_ControlNames[0]);
+
+/// Pixels in the units of the form, to the nearest
+int toUnits(int pixels)
+{
+	return MulDiv(pixels, 96, FormMetrics.getDpi());
+}
+
+/// Has the client area of a window draw itself into a picture, with the windows in it. The window is shown, on
+/// a desktop that is not: the system has it paint as it does on the screen, the borders of its controls included.
+bool grab(CWnd *window, const std::string &fileName, FILE *report)
+{
+	CRect client;
+	window->GetClientRect(&client);
+
+	BITMAPINFO info;
+	memset(&info, 0, sizeof(info));
+	info.bmiHeader.biSize = sizeof(info.bmiHeader);
+	info.bmiHeader.biWidth = client.Width();
+	info.bmiHeader.biHeight = -client.Height();
+	info.bmiHeader.biPlanes = 1;
+	info.bmiHeader.biBitCount = 32;
+	info.bmiHeader.biCompression = BI_RGB;
+	void *bits = NULL;
+	HBITMAP section = ::CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &bits, NULL, 0);
+	bool saved = false;
+	if (section && bits)
+	{
+		HDC dc = ::CreateCompatibleDC(NULL);
+		HGDIOBJ old = ::SelectObject(dc, section);
+		BOOL printed = ::PrintWindow(window->GetSafeHwnd(), dc, PW_CLIENTONLY);
+		::GdiFlush();
+		::SelectObject(dc, old);
+		::DeleteDC(dc);
+
+		NLMISC::CBitmap bitmap;
+		bitmap.resize(client.Width(), client.Height(), NLMISC::CBitmap::RGBA);
+		uint8 *dst = &bitmap.getPixels(0)[0];
+		for (int y = 0; y < client.Height(); ++y)
+		{
+			const uint8 *src = (const uint8 *)bits + (size_t)y * client.Width() * 4;
+			for (int x = 0; x < client.Width(); ++x, src += 4, dst += 4)
+			{
+				dst[0] = src[2];
+				dst[1] = src[1];
+				dst[2] = src[0];
+				dst[3] = 255;
+			}
+		}
+
+		NLMISC::COFile file;
+		if (printed && file.open(fileName))
+			saved = bitmap.writePNG(file, 24);
+	}
+	if (section)
+		::DeleteObject(section);
+
+	fprintf(report, "%s\t%dx%d", NLMISC::CFile::getFilename(fileName).c_str(), toUnits(client.Width()), toUnits(client.Height()));
+	if (!saved)
+		fprintf(report, "\tNOT WRITTEN");
+	fprintf(report, "\n");
+	return saved;
+}
+
+/// One line of the places: the cell in the units of the form, then the window itself in pixels
+void reportPlace(FILE *geometry, const std::string &language, const char *page, const char *name, const CRect &cell, bool enabled, const CRect &pixels)
+{
+	fprintf(geometry, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", language.c_str(), page, name,
+	    (int)cell.left, (int)cell.top, (int)cell.Width(), (int)cell.Height(), enabled ? 1 : 0,
+	    (int)pixels.left, (int)pixels.top, (int)pixels.Width(), (int)pixels.Height());
+}
+
+CRect unitsOf(const CRect &pixels)
+{
+	return CRect(toUnits(pixels.left), toUnits(pixels.top), toUnits(pixels.right), toUnits(pixels.bottom));
+}
+
+/// The places of the controls of the page that is shown, and of what the dialog has around it
+void reportGeometry(CClient_configDlg &dialog, const std::string &language, CLIENT_CONFIG::TPage page, FILE *geometry)
+{
+	const char *pageName = s_PageNames[page];
+
+	// what the dialog paints, and the place of the page
+	reportPlace(geometry, language, pageName, "leftBitmapLabel", unitsOf(dialog.getPictureRect()), true, dialog.getPictureRect());
+	reportPlace(geometry, language, pageName, "topleftIcon", unitsOf(dialog.getIconRect()), true, dialog.getIconRect());
+	reportPlace(geometry, language, pageName, "categoryLabel", unitsOf(dialog.getTitleRect()), true, dialog.getTitleRect());
+	reportPlace(geometry, language, pageName, "CategoryStackedWidget", unitsOf(dialog.getPageRect()), true, dialog.getPageRect());
+
+	for (size_t i = 0; i < s_ControlNameCount; ++i)
+	{
+		const CControlName &control = s_ControlNames[i];
+		if (control.Page != s_NoPage && control.Page != page)
+			continue;
+		CWnd *parent = control.Page == s_NoPage ? (CWnd *)&dialog : (CWnd *)dialog.Dialogs[control.Page];
+		CWnd *window = parent->GetDlgItem(control.Id);
+		if (window == NULL || !(window->GetStyle() & WS_VISIBLE))
+			continue;
+
+		CRect pixels;
+		window->GetWindowRect(&pixels);
+		dialog.ScreenToClient(&pixels);
+		CRect cell;
+		if (!CFormLayout::getCell(window->GetSafeHwnd(), cell))
+			cell = unitsOf(pixels);
+		bool enabled = window->IsWindowEnabled() != FALSE;
+		if (control.Page != s_NoPage)
+			enabled = enabled && dialog.Dialogs[control.Page]->isLabelEnabled(control.Id);
+		reportPlace(geometry, language, pageName, control.Name, cell, enabled, pixels);
+	}
+
+	// the rows of the tree, each under the text key of its page: from its text to the right of the tree
+	CRect treeClient;
+	dialog.Tree.GetClientRect(&treeClient);
+	for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
+	{
+		HTREEITEM item = dialog.getPageItem((CLIENT_CONFIG::TPage)i);
+		if (item == NULL)
+			continue;
+		CRect row;
+		dialog.Tree.GetItemRect(item, &row, TRUE);
+		row.right = treeClient.right;
+		dialog.Tree.ClientToScreen(&row);
+		dialog.ScreenToClient(&row);
+		reportPlace(geometry, language, pageName, CLIENT_CONFIG::Pages[i].TextKey, unitsOf(row), true, row);
+	}
+}
+
+BOOL CALLBACK collectFontProc(HWND window, LPARAM lParam)
+{
+	std::map<std::string, std::vector<std::string> > &fonts = *(std::map<std::string, std::vector<std::string> > *)lParam;
+	wchar_t className[64];
+	if (!::GetClassNameW(window, className, 64))
+		return TRUE;
+	std::string kind = NLMISC::wideToUtf8(className);
+	// a control without a font has no text (a slider, the icon of the About box)
+	HFONT font = (HFONT)::SendMessageW(window, WM_GETFONT, 0, 0);
+	if (font == NULL)
+		return TRUE;
+	std::vector<std::string> &kinds = fonts[FormMetrics.describeFont(font)];
+	if (std::find(kinds.begin(), kinds.end(), kind) == kinds.end())
+		kinds.push_back(kind);
+	return TRUE;
+}
+
+/// The fonts of the dialog, one line for each font with the kinds of controls that have it: all the texts are meant
+/// to be in the message font of the system, the page name in the title bar and the pages at the top of the tree
+/// apart
+void reportFonts(CClient_configDlg &dialog, FILE *report)
+{
+	std::map<std::string, std::vector<std::string> > fonts;
+	::EnumChildWindows(dialog.GetSafeHwnd(), collectFontProc, (LPARAM)&fonts);
+	fonts[FormMetrics.describeFont((HFONT)FormMetrics.getTitleFont().GetSafeHandle())].push_back("page name in the title bar");
+
+	// the tree draws the pages at its top in the bold of its font
+	std::string treeFont = FormMetrics.describeFont((HFONT)dialog.Tree.SendMessage(WM_GETFONT));
+	fonts[treeFont].push_back("page under another in the tree");
+	fonts[treeFont + " bold"].push_back("page at the top of the tree");
+
+	CAboutDlg about;
+	if (about.Create(CAboutDlg::IDD, &dialog))
+	{
+		std::map<std::string, std::vector<std::string> > aboutFonts;
+		::EnumChildWindows(about.GetSafeHwnd(), collectFontProc, (LPARAM)&aboutFonts);
+		for (std::map<std::string, std::vector<std::string> >::const_iterator it = aboutFonts.begin(); it != aboutFonts.end(); ++it)
+		{
+			for (size_t i = 0; i < it->second.size(); ++i)
+				fonts[it->first].push_back("About box " + it->second[i]);
+		}
+		about.DestroyWindow();
+	}
+
+	fprintf(report, "\nFonts\n");
+	for (std::map<std::string, std::vector<std::string> >::const_iterator it = fonts.begin(); it != fonts.end(); ++it)
+	{
+		std::string kinds;
+		for (size_t i = 0; i < it->second.size(); ++i)
+			kinds += (i ? ", " : "") + it->second[i];
+		fprintf(report, "%s\t%s\n", it->first.c_str(), kinds.c_str());
+	}
+}
+
+} /* anonymous namespace */
+
+// ***************************************************************************
+
+int renderPages(CClient_configDlg &dialog, const std::string &directory, const std::vector<std::string> &languages)
+{
+	std::string path = NLMISC::CPath::standardizePath(directory);
+	if (!NLMISC::CFile::isDirectory(path) && !NLMISC::CFile::createDirectoryTree(path))
+	{
+		Localize::error(NULL, NLMISC::utf8ToWide("Can't make the directory '" + directory + "' for the pictures of the pages"), false);
+		return 1;
+	}
+
+	FILE *report = NLMISC::nlfopen(path + "render_pages.txt", "w");
+	FILE *geometry = NLMISC::nlfopen(path + "render_geometry.txt", "w");
+	if (report == NULL || geometry == NULL)
+	{
+		if (report)
+			fclose(report);
+		if (geometry)
+			fclose(geometry);
+		Localize::error(NULL, NLMISC::utf8ToWide("Can't write render_pages.txt and render_geometry.txt in '" + directory + "'"), false);
+		return 1;
+	}
+
+	// The pictures are those of windows that are not the active one, as the ones of the Qt tool are: another
+	// window of the desktop of the rendering is, each time a picture is taken
+	CWnd active;
+	if (active.CreateEx(0, AfxRegisterWndClass(0), L"", WS_POPUP, 0, 0, 16, 16, NULL, NULL))
+		active.ShowWindow(SW_SHOW);
+	else
+		nlwarning("Can't create a window to be the active one, the pictures are those of the active dialog");
+
+	fprintf(report, "MFC, scale %g\n", (double)FormMetrics.getDpi() / 96.0);
+	reportFonts(dialog, report);
+	fprintf(report, "\nPictures (the size of the dialog in the units of its form)\n");
+	fprintf(geometry, "language\tpage\twidget\tx\ty\twidth\theight\tenabled\tleft\ttop\tpixelwidth\tpixelheight\n");
+
+	std::vector<std::string> codes = languages;
+	if (codes.empty())
+		codes.push_back(NLMISC::CI18N::getCurrentLanguageCode());
+
+	bool ok = true;
+	for (size_t language = 0; language < codes.size(); ++language)
+	{
+		const std::string &code = codes[language];
+		if (!dialog.showLanguage(code))
+		{
+			fprintf(report, "%s\tNO TEXTS\n", code.c_str());
+			ok = false;
+			continue;
+		}
+
+		for (int i = 0; i < CLIENT_CONFIG::PageCount; ++i)
+		{
+			CLIENT_CONFIG::TPage page = (CLIENT_CONFIG::TPage)i;
+			if (!dialog.hasPage(page))
+				continue;
+			dialog.showPage(page);
+			std::string fileName = NLMISC::toString("%s_%d_%s.png", code.c_str(), i, s_PageNames[i]);
+			if (active.GetSafeHwnd() != NULL)
+				active.SetActiveWindow();
+			ok = grab(&dialog, path + fileName, report) && ok;
+			reportGeometry(dialog, code, page, geometry);
+		}
+
+		CAboutDlg about;
+		if (about.Create(CAboutDlg::IDD, &dialog))
+		{
+			about.ShowWindow(SW_SHOWNA);
+			if (active.GetSafeHwnd() != NULL)
+				active.SetActiveWindow();
+			ok = grab(&about, path + code + "_about.png", report) && ok;
+			about.DestroyWindow();
+		}
+		else
+		{
+			fprintf(report, "%s_about.png\tNOT WRITTEN\n", code.c_str());
+			ok = false;
+		}
+	}
+
+	fclose(report);
+	fclose(geometry);
+	return ok ? 0 : 1;
+}
+
+// ***************************************************************************

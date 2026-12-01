@@ -21,485 +21,338 @@
 // display_dlg.cpp : implementation file
 // ***************************************************************************
 
-#include "stdafx.h"
+#include "StdAfx.h"
 #include "client_config.h"
 #include "display_dlg.h"
-#include "cfg_file.h"
 
-using namespace std;
-using namespace NLMISC;
-using namespace NL3D;
+#include "client_config_common/settings.h"
 
 // ***************************************************************************
 
-std::vector<string>		GLExtensions;
-std::string				GLRenderer;
-std::string				GLVendor;
-std::string				GLVersion;
-std::string				D3DDescription;
-std::string				D3DDeviceName;
-std::string				D3DDriver;
-std::string				D3DDriverVersion;
-std::string				D3DVendor;
+namespace {
 
-uint					VideoMemory;
-uint					HardwareSoundBuffer;
-uint64					SystemMemory;
-uint					CPUFrequency;
+/// The buttons of the drivers, indexed by TDriver3D
+const int s_DriverButtons[CLIENT_CONFIG::Driver3DCount] = {
+	IDC_DRV3D_AUTO,
+	IDC_OPENGL,
+	IDC_OPENGL3,
+	IDC_DIRECT3D,
+	IDC_OPENGLES3
+};
 
-bool GetGLInformation ()
-{
-	// *** INIT VARIABLES
+/// The rows of this page are closer than those of the other pages
+const int s_RowSpacing = 3;
 
-	GLExtensions.clear ();
-	GLRenderer = "";
-	GLVendor = "";
-	GLVersion = "";
+/// Between the border of a number field and its text
+const int s_FieldMargin = 1;
 
-	// *** INIT OPENGL
-
-	// Register a window class
-	WNDCLASS		wc;
-	memset(&wc,0,sizeof(wc));
-	wc.style			= CS_HREDRAW | CS_VREDRAW ;//| CS_DBLCLKS;
-	wc.lpfnWndProc		= DefWindowProc;
-	wc.cbClsExtra		= 0;
-	wc.cbWndExtra		= 0;
-	wc.hInstance		= GetModuleHandle(NULL);
-	wc.hIcon			= (HICON)NULL;
-	wc.hCursor			= LoadCursor(NULL,IDC_ARROW);
-	wc.hbrBackground	= WHITE_BRUSH;
-	wc.lpszClassName	= "RyzomGetGlInformation";
-	wc.lpszMenuName		= NULL;
-	if ( !RegisterClass(&wc) ) 
-		return false;
-
-	// Create a window
-	ULONG	WndFlags = WS_OVERLAPPEDWINDOW+WS_CLIPCHILDREN+WS_CLIPSIBLINGS;
-	RECT	WndRect;
-	WndRect.left=0;
-	WndRect.top=0;
-	WndRect.right=100;
-	WndRect.bottom=100;
-	HWND hWnd = CreateWindow (	"RyzomGetGlInformation",
-		"",
-		WndFlags,
-		CW_USEDEFAULT,CW_USEDEFAULT,
-		WndRect.right,WndRect.bottom,
-		NULL,
-		NULL,
-		GetModuleHandle(NULL),
-		NULL);
-	if (!hWnd) 
-		return false;
-
-	HDC hDC = GetDC(hWnd);
-
-	// Remove current gl context
-	wglMakeCurrent (hDC, NULL);
-
-	// Select pixel format
-	int depth = GetDeviceCaps (hDC, BITSPIXEL);
-	PIXELFORMATDESCRIPTOR	pfd;
-	memset(&pfd,0,sizeof(pfd));
-	pfd.nSize        = sizeof(pfd);
-	pfd.nVersion     = 1;
-	pfd.dwFlags      = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
-	pfd.iPixelType   = PFD_TYPE_RGBA;
-	pfd.cColorBits   = (char)depth;
-	if(depth<=16)
-		pfd.cDepthBits   = 16;
-	else
-	{
-		pfd.cDepthBits = 24;
-		pfd.cAlphaBits	= 8;
-	}
-	pfd.iLayerType	  = PFD_MAIN_PLANE;
-	int pf=ChoosePixelFormat(hDC, &pfd);
-	if (!pf)
-		return false;
-	if ( !SetPixelFormat(hDC, pf, &pfd) ) 
-		return false;
-
-	// Create final context
-	HGLRC hRC = wglCreateContext (hDC);
-	wglMakeCurrent(hDC, hRC);
-
-	// *** GET INFORMATION
-
-	GLVendor = (const char *) glGetString (GL_VENDOR);
-	GLRenderer = (const char *) glGetString (GL_RENDERER);
-	GLVersion = (const char *) glGetString (GL_VERSION);
-
-	// Get extension string
-	string glext = (char*)glGetString(GL_EXTENSIONS);
-	const char *token = strtok ( (char*)glext.c_str (), " ");
-	while( token != NULL )
-	{
-		GLExtensions.push_back (token);
-		token = strtok( NULL, " ");
-	}
-
-	// Get proc adress
-	typedef	const char*	(APIENTRY * PFNWGFGETEXTENSIONSSTRINGARB) (HDC);
-	PFNWGFGETEXTENSIONSSTRINGARB wglGetExtensionsStringARB;
-	if ((wglGetExtensionsStringARB=(PFNWGFGETEXTENSIONSSTRINGARB)wglGetProcAddress("wglGetExtensionsStringARB")))
-	{
-		// Get extension string
-		glext = wglGetExtensionsStringARB (hDC);
-		token = strtok ( (char*)glext.c_str (), " ");
-		while( token != NULL )
-		{
-			GLExtensions.push_back (token);
-			token = strtok( NULL, " ");
-		}
-	}
-
-	// *** RELEASE OPENGL
-
-	if (hRC)
-		wglDeleteContext(hRC);
-	if (hWnd&&hDC)
-	{
-		ReleaseDC (hWnd,hDC);
-		DestroyWindow (hWnd);
-	}
-
-	// Done
-	return true;
-}
-
-// ***************************************************************************
-
-bool GetD3DInformation (NL3D::IDriver *d3dDriver)
-{
-	IDriver::CAdapter desc;
-	if (d3dDriver->getAdapter (0xffffffff, desc))
-	{
-		D3DDescription = desc.Description;
-		D3DDeviceName = desc.DeviceName;
-		D3DDriver = desc.Driver;
-		D3DDriverVersion = toString ((uint16)(desc.DriverVersion>>48))+"."+
-			toString ((uint16)(desc.DriverVersion>>32))+"."+
-			toString ((uint16)(desc.DriverVersion>>16))+"."+
-			toString ((uint16)(desc.DriverVersion&0xffff));
-		D3DVendor = desc.Vendor;		
-		return true;
-	}
-	return false;
-}
-
-// ***************************************************************************
-
-bool GetVideoMemory ()
-{
-	VideoMemory = 0;
-	bool ret = false;
-
-	// Initialise Direct Draw
-	IDirectDraw *dd;
-	HRESULT result = DirectDrawCreate(NULL, &dd, NULL);
-	if (result == DD_OK)
-	{
-		DDCAPS caps;
-		memset (&caps, 0, sizeof(DDCAPS));
-		caps.dwSize = sizeof(DDCAPS);
-		dd->GetCaps (&caps, NULL);
-		VideoMemory = caps.dwVidMemTotal;
-		ret = true;
-		dd->Release ();
-	}
-
-	// Can't get it
-	return ret;
-}
-
-// ***************************************************************************
-
-bool GetHardwareSoundBuffer ()
-{
-	bool ret = false;
-	HardwareSoundBuffer = 0;
-
-	// The DirectSound object
-#if (DIRECTSOUND_VERSION >= 0x0800)
-    LPDIRECTSOUND8 _DirectSound;
-#else
-	LPDIRECTSOUND _DirectSound;
-#endif
-
-#if (DIRECTSOUND_VERSION >= 0x0800)
-	if (DirectSoundCreate8(NULL, &_DirectSound, NULL) == DS_OK)
-#else
-	if (DirectSoundCreate(NULL, &_DirectSound, NULL) == DS_OK)
-#endif
-	{
-		DSCAPS caps;
-		memset (&caps, 0, sizeof (DSCAPS));
-		caps.dwSize = sizeof (DSCAPS);
-
-		HRESULT result = _DirectSound->GetCaps (&caps);
-		if (result == DS_OK)
-		{
-			HardwareSoundBuffer = caps.dwFreeHw3DStaticBuffers;
-			ret = true;
-		}
-		_DirectSound->Release ();
-	}
-	return ret;
-}
-
-// ***************************************************************************
-
-bool GetSystemInformation (IDriver *d3dDriver)
-{
-	bool result = GetGLInformation ();
-	result |= GetD3DInformation (d3dDriver);
-	result |= GetVideoMemory ();
-	result |= GetHardwareSoundBuffer ();
-	SystemMemory = CSystemInfo::totalPhysicalMemory ();
-	CPUFrequency = (uint)(CSystemInfo::getProcessorFrequency () / (uint64)1000000);
-	return result;
-}
-// ***************************************************************************
-
-std::vector<CVideoMode>		VideoModes[2];
-
-// ***************************************************************************
-
-void RegisterVideoModes (uint driverId, IDriver *driver)
-{
-	vector<GfxMode> modes;
-	driver->getModes (modes);
-
-	uint i;
-	VideoModes[driverId].clear();
-	for (i=0; i<modes.size(); i++)
-	{
-		// Keep only 32 bits
-		if ((modes[i].Depth == 32) && (modes[i].Width >= 800) && (modes[i].Width >= 600))
-		{
-			// Add this mode
-			CVideoMode mode;
-			mode.Width = modes[i].Width;
-			mode.Height = modes[i].Height;
-			mode.ColorDepth = modes[i].Depth;
-			mode.Frequency = modes[i].Frequency;
-			VideoModes[driverId].push_back (mode);
-		}
-	}
-}
+} /* anonymous namespace */
 
 // ***************************************************************************
 // CDisplayDlg dialog
 // ***************************************************************************
 
-CDisplayDlg::CDisplayDlg(CWnd* pParent /*=NULL*/)
-	: CBaseDialog(CDisplayDlg::IDD, pParent)
+CDisplayDlg::CDisplayDlg(CWnd *pParent /*=NULL*/)
+    : CBaseDialog(CDisplayDlg::IDD, pParent)
+    , m_Driver(CLIENT_CONFIG::Driver3DOther)
+    , m_FullScreen(true)
+    , m_Mode(-1)
 {
 	//{{AFX_DATA_INIT(CDisplayDlg)
-	DriverChoiceMode = DrvChooseUnknwown;
-	Windowed = -1;
-	Width = 0;
-	Height = 0;
-	Mode = -1;
-	PositionX = 0;
-	PositionY = 0;
 	//}}AFX_DATA_INIT
 }
 
 // ***************************************************************************
 
-void CDisplayDlg::DoDataExchange(CDataExchange* pDX)
-{
-	CDialog::DoDataExchange(pDX);
-	//{{AFX_DATA_MAP(CDisplayDlg)
-	DDX_Control(pDX, IDC_DISPLAY_FS_TEXT0, TextFS0);
-	DDX_Control(pDX, IDC_DISPLAY_WND_TEXT0, TextWnd0);
-	DDX_Control(pDX, IDC_DISPLAY_WND_TEXT1, TextWnd1);
-	DDX_Control(pDX, IDC_DISPLAY_WND_TEXT2, TextWnd2);
-	DDX_Control(pDX, IDC_DISPLAY_WND_TEXT3, TextWnd3);
-	DDX_Control(pDX, IDC_POSITION_Y, PositionYCtrl);
-	DDX_Control(pDX, IDC_POSITION_X, PositionXCtrl);
-	DDX_Control(pDX, IDC_HEIGHT, HeightCtrl);
-	DDX_Control(pDX, IDC_WIDTH, WidthCtrl);
-	DDX_Control(pDX, IDC_MODE, ModeCtrl);
-	DDX_Radio(pDX, IDC_DRV3D_AUTO, DriverChoiceMode);
-	DDX_Radio(pDX, IDC_FULLSCREEN, Windowed);
-	DDX_Text(pDX, IDC_WIDTH, Width);
-	DDX_Text(pDX, IDC_HEIGHT, Height);
-	DDX_CBIndex(pDX, IDC_MODE, Mode);
-	DDX_Text(pDX, IDC_POSITION_X, PositionX);
-	DDX_Text(pDX, IDC_POSITION_Y, PositionY);
-	//}}AFX_DATA_MAP
-}
-
-// ***************************************************************************
-
-BEGIN_MESSAGE_MAP(CDisplayDlg, CDialog)
+// clang-format off
+BEGIN_MESSAGE_MAP(CDisplayDlg, CBaseDialog)
 	//{{AFX_MSG_MAP(CDisplayDlg)
+	ON_BN_CLICKED(IDC_DRV3D_AUTO, OnDriver)
+	ON_BN_CLICKED(IDC_OPENGL, OnDriver)
+	ON_BN_CLICKED(IDC_OPENGL3, OnDriver)
+	ON_BN_CLICKED(IDC_DIRECT3D, OnDriver)
+	ON_BN_CLICKED(IDC_OPENGLES3, OnDriver)
 	ON_BN_CLICKED(IDC_FULLSCREEN, OnFullscreen)
-	ON_BN_CLICKED(IDC_WINDOW, OnWindow)
-	ON_BN_CLICKED(IDC_DIRECT3D, OnDirect3d)
-	ON_BN_CLICKED(IDC_DRV3D_AUTO, OnDrv3DAuto)
-	ON_EN_CHANGE(IDC_HEIGHT, OnChangeHeight)
-	ON_BN_CLICKED(IDC_OPENGL, OnOpengl)
-	ON_EN_CHANGE(IDC_POSITION_X, OnChangePositionX)
-	ON_EN_CHANGE(IDC_WIDTH, OnChangeWidth)
-	ON_EN_CHANGE(IDC_POSITION_Y, OnChangePositionY)
+	ON_BN_CLICKED(IDC_WINDOW, OnFullscreen)
+	ON_EN_CHANGE(IDC_WIDTH, OnChangeNumber)
+	ON_EN_CHANGE(IDC_HEIGHT, OnChangeNumber)
+	ON_EN_CHANGE(IDC_POSITION_X, OnChangeNumber)
+	ON_EN_CHANGE(IDC_POSITION_Y, OnChangeNumber)
 	ON_CBN_SELCHANGE(IDC_MODE, OnSelchangeMode)
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
+// clang-format on
 
 // ***************************************************************************
 // CDisplayDlg message handlers
 // ***************************************************************************
 
-void CDisplayDlg::OnFullscreen() 
+BOOL CDisplayDlg::OnInitDialog()
 {
-	UpdateData (TRUE);
-	updateState ();
-	UpdateData (FALSE);
-	InvalidateConfig ();
-}
+	CBaseDialog::OnInitDialog();
 
-// ***************************************************************************
+	// the size of a window, and its position, which is negative on a screen at the left of the main one
+	WidthCtrl.SubclassDlgItem(IDC_WIDTH, this);
+	WidthCtrl.setRange(5, false);
+	HeightCtrl.SubclassDlgItem(IDC_HEIGHT, this);
+	HeightCtrl.setRange(5, false);
+	PositionXCtrl.SubclassDlgItem(IDC_POSITION_X, this);
+	PositionXCtrl.setRange(5, true);
+	PositionYCtrl.SubclassDlgItem(IDC_POSITION_Y, this);
+	PositionYCtrl.setRange(5, true);
 
-void CDisplayDlg::OnWindow() 
-{
-	UpdateData (TRUE);
-	updateState ();
-	UpdateData (FALSE);
-	InvalidateConfig ();
-}
+	// the number is as near to the border of its field as in the Qt tool
+	CIntEdit *fields[4] = { &WidthCtrl, &HeightCtrl, &PositionXCtrl, &PositionYCtrl };
+	int margin = FormMetrics.toPixels(s_FieldMargin);
+	for (int i = 0; i < 4; ++i)
+		fields[i]->SetMargins(margin, margin);
 
-// ***************************************************************************
-
-void CDisplayDlg::updateState ()
-{
-	ModeCtrl.EnableWindow (Windowed == 0);
-	TextFS0.EnableWindow (Windowed == 0);
-	WidthCtrl.EnableWindow (Windowed == 1);
-	HeightCtrl.EnableWindow (Windowed == 1);
-	PositionXCtrl.EnableWindow (Windowed == 1);
-	PositionYCtrl.EnableWindow (Windowed == 1);
-	TextWnd0.EnableWindow (Windowed == 1);
-	TextWnd1.EnableWindow (Windowed == 1);
-	TextWnd2.EnableWindow (Windowed == 1);
-	TextWnd3.EnableWindow (Windowed == 1);
-
-	// Fill the combobox values
-	ModeCtrl.ResetContent ();
-	uint i;
-	if (DriverChoiceMode != DrvChooseUnknwown)
+	// the drivers that are installed
+	const CLIENT_CONFIG::CHardware &hardware = theApp.getSystem().Hardware;
+	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
 	{
-		TDriver actualDriver = getActualDriver();
-		for (i=0; i<VideoModes[actualDriver].size (); i++)
-		{
-			ucstring videoMode = toString (VideoModes[actualDriver][i].Width) + "x" + toString (VideoModes[actualDriver][i].Height) + 
-				" " + toString (VideoModes[actualDriver][i].ColorDepth) + " " + CI18N::get ("uiConfigBits") + " " + 
-				toString (VideoModes[actualDriver][i].Frequency) + " " + CI18N::get ("uiConfigHz");
-
-			// hulud : Don't know how to set a wide string in a combo box...
-			ModeCtrl.SendMessage (CB_INSERTSTRING, -1, (LPARAM)(videoMode.toString().c_str()));
-		}
+		bool installed = hardware.isDriver3DInstalled((CLIENT_CONFIG::TDriver3D)i);
+		CWnd *button = GetDlgItem(s_DriverButtons[i]);
+		button->ShowWindow(installed ? SW_SHOWNA : SW_HIDE);
+		button->EnableWindow(installed);
 	}
 
-	// Select the string
-	ModeCtrl.SetCurSel (Mode);
-}
-
-// ***************************************************************************
-
-BOOL CDisplayDlg::OnInitDialog() 
-{
-	CDialog::OnInitDialog();
-
-	updateState ();
-
-	return TRUE;  // return TRUE unless you set the focus to a control
+	return TRUE; // return TRUE unless you set the focus to a control
 	// EXCEPTION: OCX Property Pages should return FALSE
 }
 
 // ***************************************************************************
 
-void CDisplayDlg::OnDirect3d() 
+void CDisplayDlg::loadSettings(const CLIENT_CONFIG::CSettings &settings)
 {
-	UpdateData (TRUE);
-	updateState ();
-	UpdateData (FALSE);
-	InvalidateConfig ();
-}
+	// a driver of the file that is not installed leaves every button unchecked
+	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
+		CheckDlgButton(s_DriverButtons[i], i == settings.Driver3D ? BST_CHECKED : BST_UNCHECKED);
+	m_Driver = settings.Driver3D;
 
-// ***************************************************************************
-void CDisplayDlg::OnDrv3DAuto()
-{
-	UpdateData (TRUE);
-	updateState ();
-	UpdateData (FALSE);
-	InvalidateConfig ();
-}
+	CheckDlgButton(IDC_FULLSCREEN, settings.FullScreen ? BST_CHECKED : BST_UNCHECKED);
+	CheckDlgButton(IDC_WINDOW, settings.FullScreen ? BST_UNCHECKED : BST_CHECKED);
+	m_FullScreen = settings.FullScreen;
 
-// ***************************************************************************
+	updateVideoModes(settings.VideoMode);
 
-void CDisplayDlg::OnChangeHeight() 
-{
-	InvalidateConfig ();
-}
+	WidthCtrl.setValue(settings.Width);
+	HeightCtrl.setValue(settings.Height);
+	PositionXCtrl.setValue(settings.PositionX);
+	PositionYCtrl.setValue(settings.PositionY);
 
-// ***************************************************************************
-
-void CDisplayDlg::OnOpengl() 
-{
-	UpdateData (TRUE);
-	updateState ();
-	UpdateData (FALSE);
-	InvalidateConfig ();
+	updateState();
 }
 
 // ***************************************************************************
 
-void CDisplayDlg::OnChangePositionX() 
+void CDisplayDlg::save(CLIENT_CONFIG::CSettings &settings) const
 {
-	InvalidateConfig ();
+	settings.Driver3D = currentDriver();
+	settings.FullScreen = IsDlgButtonChecked(IDC_FULLSCREEN) == BST_CHECKED;
+	settings.VideoMode = (sint)::SendDlgItemMessageW(m_hWnd, IDC_MODE, CB_GETCURSEL, 0, 0);
+	settings.Width = WidthCtrl.getValue();
+	settings.Height = HeightCtrl.getValue();
+	settings.PositionX = PositionXCtrl.getValue();
+	settings.PositionY = PositionYCtrl.getValue();
 }
 
 // ***************************************************************************
 
-void CDisplayDlg::OnChangeWidth() 
+void CDisplayDlg::retranslateTexts()
 {
-	InvalidateConfig ();
+	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
+		setText(s_DriverButtons[i], CLIENT_CONFIG::getDriver3DText((CLIENT_CONFIG::TDriver3D)i));
+
+	// the texts of the modes
+	updateVideoModes((sint)::SendDlgItemMessageW(m_hWnd, IDC_MODE, CB_GETCURSEL, 0, 0));
 }
 
 // ***************************************************************************
 
-void CDisplayDlg::OnChangePositionY() 
+void CDisplayDlg::layout()
 {
-	InvalidateConfig ();
-}
+	CFormLayout form = getLayout();
+	const int x = FORM::PageMargin;
+	const int width = FORM::PageWidth - 2 * FORM::PageMargin;
+	const int innerX = x + FORM::GroupLeft;
+	const int innerWidth = width - FORM::GroupLeft - FORM::GroupRight;
+	const CLIENT_CONFIG::CHardware &hardware = theApp.getSystem().Hardware;
+	int y = FORM::PageMargin;
 
-// ***************************************************************************
+	// *** The driver: a text, and the drivers that are installed under it
 
-void CDisplayDlg::OnSelchangeMode() 
-{
-	InvalidateConfig ();
-}
-
-// ***************************************************************************
-CDisplayDlg::TDriver CDisplayDlg::getActualDriver() const
-{
-	switch(DriverChoiceMode)
+	int groupY = y;
+	y += FORM::GroupTop;
+	y += form.placeText(GetDlgItem(IDC_DRIVER_TEXT), innerX, y, innerWidth);
+	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
 	{
-		case DrvChooseOpenGL: return OpenGL;
-		case DrvChooseDirect3D: return Direct3D;
-		default:		
-		{				
-			// D3D better on ATI Radeon cards
-			std::string deviceName;
-			uint64 drvVersion;
-			CSystemInfo::getVideoInfo(deviceName, drvVersion);
-			return strstr(toLower(deviceName).c_str(), "radeon") != NULL ? Direct3D : OpenGL;
-		}		
+		if (hardware.isDriver3DInstalled((CLIENT_CONFIG::TDriver3D)i))
+			y += s_RowSpacing + form.placeCheck(GetDlgItem(s_DriverButtons[i]), innerX, y + s_RowSpacing, innerWidth);
 	}
-	return OpenGL;
+	y += FORM::GroupBottom;
+	form.place(GetDlgItem(IDC_DRIVER_GROUP), x, groupY, width, y - groupY);
+	y += FORM::Spacing;
+
+	// *** The parameters: full screen with its video mode, or a window with its size and position
+
+	groupY = y;
+	y += FORM::GroupTop;
+	y += form.placeText(GetDlgItem(IDC_WINDOWED_TEXT), innerX, y, innerWidth) + s_RowSpacing;
+	y += form.placeCheck(GetDlgItem(IDC_FULLSCREEN), innerX, y, innerWidth) + s_RowSpacing;
+	y += form.placeText(GetDlgItem(IDC_DISPLAY_FS_TEXT0), innerX, y, innerWidth) + s_RowSpacing;
+	form.placeCombo(GetDlgItem(IDC_MODE), innerX, y, innerWidth, FORM::FieldHeight);
+	y += FORM::FieldHeight + s_RowSpacing;
+	y += form.placeCheck(GetDlgItem(IDC_WINDOW), innerX, y, innerWidth) + s_RowSpacing;
+
+	// Two rows of two fields. The labels of a column are as wide as the widest of them asks for, the fields share
+	// what is left.
+	CWnd *labels[2][2] = {
+		{ GetDlgItem(IDC_DISPLAY_WND_TEXT0), GetDlgItem(IDC_DISPLAY_WND_TEXT1) },
+		{ GetDlgItem(IDC_DISPLAY_WND_TEXT2), GetDlgItem(IDC_DISPLAY_WND_TEXT3) }
+	};
+	CWnd *fields[2][2] = {
+		{ &WidthCtrl, &HeightCtrl },
+		{ &PositionXCtrl, &PositionYCtrl }
+	};
+	int labelWidth[2] = { 0, 0 };
+	for (int row = 0; row < 2; ++row)
+	{
+		for (int column = 0; column < 2; ++column)
+			labelWidth[column] = std::max(labelWidth[column], (int)form.labelSizeHint(labels[row][column]).cx);
+	}
+	int fieldsWidth = innerWidth - 3 * s_RowSpacing - labelWidth[0] - labelWidth[1];
+	int fieldWidth[2];
+	fieldWidth[0] = (fieldsWidth + 1) / 2;
+	fieldWidth[1] = fieldsWidth - fieldWidth[0];
+	int labelX[2];
+	labelX[0] = innerX;
+	labelX[1] = innerX + labelWidth[0] + s_RowSpacing + fieldWidth[0] + s_RowSpacing;
+	int rowHeight[2] = { FORM::FieldHeight, FORM::FieldHeight };
+	for (int row = 0; row < 2; ++row)
+	{
+		for (int column = 0; column < 2; ++column)
+			rowHeight[row] = std::max(rowHeight[row], form.textHeight(labels[row][column], labelX[column], labelWidth[column]));
+	}
+	for (int row = 0; row < 2; ++row)
+	{
+		int columnX = innerX;
+		for (int column = 0; column < 2; ++column)
+		{
+			form.placeLabel(labels[row][column], columnX, y, labelWidth[column], rowHeight[row]);
+			columnX += labelWidth[column] + s_RowSpacing;
+			form.place(fields[row][column], columnX, y + (rowHeight[row] - FORM::FieldHeight) / 2, fieldWidth[column], FORM::FieldHeight);
+			columnX += fieldWidth[column] + s_RowSpacing;
+		}
+		y += rowHeight[row] + (row == 0 ? s_RowSpacing : 0);
+	}
+
+	y += FORM::GroupBottom;
+	form.place(GetDlgItem(IDC_PARAMETERS_GROUP), x, groupY, width, y - groupY);
 }
+
+// ***************************************************************************
+
+void CDisplayDlg::OnDriver()
+{
+	// a click on the driver that is selected changes nothing
+	if (currentDriver() == m_Driver)
+		return;
+
+	// the mode that was selected, in the list of the driver that is selected now
+	const CLIENT_CONFIG::CHardware &hardware = theApp.getSystem().Hardware;
+	const std::vector<CLIENT_CONFIG::CVideoMode> &modes = hardware.getVideoModes(m_Driver);
+	m_Driver = currentDriver();
+	sint selected = -1;
+	if (m_Mode >= 0 && m_Mode < (sint)modes.size())
+		selected = hardware.findVideoMode(m_Driver, modes[m_Mode]);
+
+	updateVideoModes(selected);
+	changed();
+}
+
+// ***************************************************************************
+
+void CDisplayDlg::OnFullscreen()
+{
+	bool fullScreen = IsDlgButtonChecked(IDC_FULLSCREEN) == BST_CHECKED;
+	if (fullScreen == m_FullScreen)
+		return;
+	m_FullScreen = fullScreen;
+
+	updateState();
+	changed();
+}
+
+// ***************************************************************************
+
+void CDisplayDlg::OnChangeNumber()
+{
+	changed();
+}
+
+// ***************************************************************************
+
+void CDisplayDlg::OnSelchangeMode()
+{
+	// the choice of the mode that is selected changes nothing
+	sint mode = (sint)::SendDlgItemMessageW(m_hWnd, IDC_MODE, CB_GETCURSEL, 0, 0);
+	if (isLoading() || mode == m_Mode)
+		return;
+	m_Mode = mode;
+	changed();
+}
+
+// ***************************************************************************
+
+CLIENT_CONFIG::TDriver3D CDisplayDlg::currentDriver() const
+{
+	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
+	{
+		if (IsDlgButtonChecked(s_DriverButtons[i]) == BST_CHECKED)
+			return (CLIENT_CONFIG::TDriver3D)i;
+	}
+	return CLIENT_CONFIG::Driver3DOther;
+}
+
+// ***************************************************************************
+
+void CDisplayDlg::updateVideoModes(sint selected)
+{
+	const std::vector<CLIENT_CONFIG::CVideoMode> &modes = theApp.getSystem().Hardware.getVideoModes(currentDriver());
+
+	// Fill the combobox values
+	CWnd *list = GetDlgItem(IDC_MODE);
+	list->SendMessage(WM_SETREDRAW, FALSE, 0);
+	list->SendMessage(CB_RESETCONTENT, 0, 0);
+	for (size_t i = 0; i < modes.size(); ++i)
+		list->SendMessage(CB_ADDSTRING, 0, (LPARAM)nlUtf8ToWide(CLIENT_CONFIG::getVideoModeText(modes[i])));
+
+	// Select the string
+	m_Mode = selected < (sint)modes.size() ? selected : -1;
+	list->SendMessage(CB_SETCURSEL, (WPARAM)m_Mode, 0);
+	list->SendMessage(WM_SETREDRAW, TRUE, 0);
+	list->Invalidate();
+}
+
+// ***************************************************************************
+
+void CDisplayDlg::updateState()
+{
+	bool fullScreen = IsDlgButtonChecked(IDC_FULLSCREEN) == BST_CHECKED;
+	bool windowed = IsDlgButtonChecked(IDC_WINDOW) == BST_CHECKED;
+
+	enableLabel(IDC_DISPLAY_FS_TEXT0, fullScreen);
+	GetDlgItem(IDC_MODE)->EnableWindow(fullScreen);
+
+	enableLabel(IDC_DISPLAY_WND_TEXT0, windowed);
+	WidthCtrl.EnableWindow(windowed);
+	enableLabel(IDC_DISPLAY_WND_TEXT1, windowed);
+	HeightCtrl.EnableWindow(windowed);
+	enableLabel(IDC_DISPLAY_WND_TEXT2, windowed);
+	PositionXCtrl.EnableWindow(windowed);
+	enableLabel(IDC_DISPLAY_WND_TEXT3, windowed);
+	PositionYCtrl.EnableWindow(windowed);
+}
+
+// ***************************************************************************
