@@ -132,6 +132,19 @@
        </layout>
       </item>
       <item>
+       <widget class="QLabel" name="gpuNoteLabel">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigDriverGpuNote</string>
+        </property>
+        <property name="text">
+         <string>Windows selects the graphics card per program: the game may run on another one than this tool.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
        <widget class="QLabel" name="reportTextLabel">
         <property name="uxtKey" stdset="0">
          <string notr="true">uiConfigDriverReport</string>

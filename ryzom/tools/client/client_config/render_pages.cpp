@@ -176,6 +176,7 @@ const CControlName s_DriverControlNames[] = {
 	{ s_DriverPage, IDC_DRV_ROW2, "row2Label" },
 	{ s_DriverPage, IDC_DRV_ROW3_TEXT, "row3TextLabel" },
 	{ s_DriverPage, IDC_DRV_ROW3, "row3Label" },
+	{ s_DriverPage, IDC_DRV_GPU_NOTE, "gpuNoteLabel" },
 	{ s_DriverPage, IDC_DRV_REPORT_TEXT, "reportTextLabel" },
 	{ s_DriverPage, IDC_DRV_REPORT, "reportBox" },
 };

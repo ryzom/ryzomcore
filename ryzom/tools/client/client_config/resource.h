@@ -217,6 +217,7 @@
 #define IDC_DRV_ROW3                    1311
 #define IDC_DRV_REPORT_TEXT             1312
 #define IDC_DRV_REPORT                  1313
+#define IDC_DRV_GPU_NOTE                1324
 #define IDC_SYS_INFO_AUTO_TEXT          1314
 #define IDC_SYS_INFO_AUTO               1315
 #define IDC_SYS_INFO_OPENGL_TEXT        1316
@@ -234,7 +235,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        157
 #define _APS_NEXT_COMMAND_VALUE         32771
-#define _APS_NEXT_CONTROL_VALUE         1324
+#define _APS_NEXT_CONTROL_VALUE         1325
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

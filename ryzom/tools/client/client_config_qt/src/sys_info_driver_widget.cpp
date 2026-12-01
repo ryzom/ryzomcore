@@ -34,6 +34,11 @@ CSysInfoDriverWidget::CSysInfoDriverWidget(CLIENT_CONFIG::TDriver3D driver, QWid
 	QLabel *const rowLabels[CLIENT_CONFIG::DriverPageRowCount] = { row1TextLabel, row2TextLabel, row3TextLabel };
 	for (uint i = 0; i < CLIENT_CONFIG::DriverPageRowCount; ++i)
 		rowLabels[i]->setProperty(Localize::KeyProperty, QLatin1String(CLIENT_CONFIG::getDriverPageRowKey(driver, i)));
+
+#ifndef Q_OS_WIN
+	// the note is about a setting of Windows
+	gpuNoteLabel->hide();
+#endif
 }
 
 CSysInfoDriverWidget::~CSysInfoDriverWidget()

@@ -44,6 +44,12 @@
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #endif
 
+// The programs that probe the 3D drivers are this program: on a computer with two graphics cards they run where the
+// client runs, which exports the same (client.cpp)
+extern "C" {
+__declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
+}
+
 // ***************************************************************************
 
 namespace {

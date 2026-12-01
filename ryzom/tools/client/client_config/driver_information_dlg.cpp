@@ -129,6 +129,7 @@ void CDriverInformationDlg::layout()
 
 	// the report has what the rows above it leave
 	int y = layoutInfoRows(form, s_Labels, s_Values, s_RowCount, innerX, FORM::PageMargin + FORM::GroupTop, innerWidth) + FORM::Spacing;
+	y += form.placeText(GetDlgItem(IDC_DRV_GPU_NOTE), innerX, y, innerWidth) + FORM::Spacing;
 	y += form.placeText(GetDlgItem(IDC_DRV_REPORT_TEXT), innerX, y, innerWidth) + FORM::Spacing;
 	CWnd *report = GetDlgItem(IDC_DRV_REPORT);
 	form.place(report, innerX, y, innerWidth, bottom - y);
