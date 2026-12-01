@@ -137,6 +137,7 @@ public:
 	bool canEditMaterial(const CDocument &document, TNodeId id, QString *reason) const override;
 	bool canEditParam(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, QString *reason) const override;
 	bool canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const override;
+	bool paramRange(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, float &minimum, float &maximum) const override;
 	bool writesControllerValues() const override { return true; }
 	bool canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const override;
 	void storedParams(const CDocument &document, TNodeId id, NLMTL::CMaterialParams &params, QStringList *replaced) const override;

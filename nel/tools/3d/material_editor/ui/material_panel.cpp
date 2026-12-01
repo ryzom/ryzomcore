@@ -165,6 +165,14 @@ CMaterialPanel::CMaterialPanel(NLMTLUI::IRolloutStateStore *store, QWidget *pare
 		if (m_Target)
 			m_Target->requestConvertToNel();
 	});
+	// a Standard material edited in place: what the export makes of it
+	m_StandardInfo = new QLabel(this);
+	m_StandardInfo->setObjectName("standardInfo");
+	m_StandardInfo->setWordWrap(true);
+	m_StandardInfo->setContentsMargins(6, 2, 6, 2);
+	m_StandardInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_StandardInfo->hide();
+	layout->addWidget(m_StandardInfo);
 
 	m_Placeholder = new QLabel("Select a material in the Materials panel or in the view.", this);
 	m_Placeholder->setObjectName("materialPlaceholder");
@@ -307,6 +315,7 @@ void CMaterialPanel::updateState()
 		setTitle(QString());
 		m_Placeholder->show();
 		m_Convert->hide();
+		m_StandardInfo->hide();
 		m_Use->hide();
 		m_Rollouts->setRolloutsVisible(false);
 		return;
@@ -320,9 +329,17 @@ void CMaterialPanel::updateState()
 	QString renameReason;
 	const bool renamable = m_Target->canRename(renameReason);
 	setNameEditable(renamable, renamable ? QString("The name of the material: type another one and press Enter to rename it (one undo step)") : renameReason);
-	// a material of another class has no NeL parameters to show
+	// a material of another class has no NeL parameters to show; a Standard material that is edited in place shows the
+	// values the export reads of it, and what the export makes of them
 	const bool nel = m_Target->params().Kind == NLMTL::MaterialNel;
-	m_Rollouts->setRolloutsVisible(nel);
+	QString exportText;
+	const bool standard = !nel && m_Target->isStandardInPlace(&exportText);
+	m_Rollouts->setStandardOnly(standard);
+	m_Rollouts->setRolloutsVisible(nel || standard);
+	m_StandardInfo->setText(QString("A Standard material. The export reads the values below, and its Diffuse, Opacity and Specular maps, which are "
+	                                "changed in 3ds Max. %1")
+	        .arg(exportText));
+	m_StandardInfo->setVisible(standard);
 	// the conversion where the document can make it; its reason is in the message area otherwise
 	QString why;
 	const bool convertible = !nel && m_Target->canConvertToNel(why);

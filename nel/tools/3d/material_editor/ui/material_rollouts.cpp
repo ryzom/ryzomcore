@@ -1130,11 +1130,40 @@ void CMaterialRollouts::setRolloutsVisible(bool visible)
 	m_RolloutsVisible = visible;
 	for (int id = 0; id < RolloutCount; ++id)
 	{
-		if (id == RolloutMultiBitmap)
+		if (m_StandardOnly)
+			m_Rollouts[id].Rollout->setVisible(visible && id == RolloutBasic);
+		else if (id == RolloutMultiBitmap)
 			m_Rollouts[id].Rollout->setVisible(visible && m_MultiSlot >= 0);
 		else
 			m_Rollouts[id].Rollout->setVisible(visible);
 	}
+}
+
+void CMaterialRollouts::setStandardOnly(bool standardOnly)
+{
+	if (m_BasicTitle.isEmpty())
+		m_BasicTitle = m_Rollouts[RolloutBasic].Rollout->title();
+	m_StandardOnly = standardOnly;
+	m_Rollouts[RolloutBasic].Rollout->setTitle(standardOnly ? QString("Standard Material") : m_BasicTitle);
+	// the first line of the rollout names the NeL Material and its documentation: not on the page of a Standard material
+	for (const char *name : { "lblNlbpA", "lblNlbpB" })
+		if (QWidget *label = layout(RolloutBasic)->widget(QString::fromLatin1(name)))
+			label->setVisible(!standardOnly);
+	// the percent spinners of the rollout take the ranges of the material shown: a Standard material has those of
+	// 3ds Max (a Specular Level up to 999), a NeL Material those of its script
+	for (NLMTL::TParamId id : { NLMTL::P_pOpacity, NLMTL::P_pSpecularLevel, NLMTL::P_pGlossiness, NLMTL::P_pSelfIllumAmount })
+	{
+		const NLMTL::CParamInfo &info = NLMTL::paramInfo(id);
+		float lowest = info.RangeMin, highest = info.RangeMax;
+		if (standardOnly && m_Target)
+			m_Target->paramRange(NLMTL::CParamKey(id), lowest, highest);
+		if (NLMTLUI::CSpinner *spinner = qobject_cast<NLMTLUI::CSpinner *>(layout(RolloutBasic)->widget(fromStd(info.Control))))
+			spinner->setRange(std::floor(lowest * 100.f + 0.5f), std::floor(highest * 100.f + 0.5f));
+	}
+	// (the values were put into the controls with the ranges of the material shown before)
+	if (m_Target)
+		refresh();
+	setRolloutsVisible(m_RolloutsVisible);
 }
 
 void CMaterialRollouts::refresh()
@@ -1377,7 +1406,7 @@ void CMaterialRollouts::refreshMultiBitmap()
 	if (!rollout)
 		return;
 	const bool shown = m_Target && m_MultiSlot >= 0 && m_Target->params().Slots[m_MultiSlot].Kind == NLMTL::TexMapMultiBitmap;
-	rollout->setVisible(shown && m_RolloutsVisible);
+	rollout->setVisible(shown && m_RolloutsVisible && !m_StandardOnly);
 	if (!shown)
 		return;
 	const NLMTL::CTextureSlot &texture = m_Target->params().Slots[m_MultiSlot];

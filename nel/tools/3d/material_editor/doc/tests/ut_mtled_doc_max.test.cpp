@@ -385,8 +385,9 @@ TEST_F(CUTMtledDocMaxCorpus, VertexColorsAndAllGeometryNodes)
 			const SDocShape &shape = doc->shapes()[s];
 			for (size_t m = 0; m < shape.Materials.size() && !found; ++m)
 			{
+				// (a Standard material is built by the exporter's path from the scene: every edit of it builds its shapes)
 				const TNodeId id = shape.Materials[m];
-				if (id == NoNode || !doc->canEditParam(id, CParamKey(P_cDiffuse)))
+				if (id == NoNode || doc->node(id)->kind() != NodeNel || !doc->canEditParam(id, CParamKey(P_cDiffuse)))
 					continue;
 				std::vector<SMaterialChange> changes;
 				QMetaObject::Connection c = QObject::connect(doc, &CDocument::materialChanged, [&changes](const SMaterialChange &change) { changes.push_back(change); });

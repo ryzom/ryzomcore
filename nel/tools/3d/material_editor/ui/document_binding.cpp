@@ -547,6 +547,45 @@ bool CDocumentEditTarget::canConvertToNel(QString &reason) const
 	return true;
 }
 
+bool CDocumentEditTarget::paramRange(const NLMTL::CParamKey &key, float &minimum, float &maximum) const
+{
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	// only where the material has a range of its own
+	return node && node->kind() == NLMTLDOC::NodeStandard && doc->paramRange(m_Node, key, minimum, maximum);
+}
+
+bool CDocumentEditTarget::isStandardInPlace(QString *exportText) const
+{
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	if (!node || node->kind() != NLMTLDOC::NodeStandard || !doc->capabilities().CanEditStandard || !node->readOnlyReason().isEmpty())
+		return false;
+	if (exportText)
+	{
+		// what the export's own path builds of the material as it is now
+		exportText->clear();
+		NL3D::CMaterial built;
+		if (doc->buildMaterial(m_Node, NLMTLDOC::TexturesAsExported, built))
+		{
+			QStringList parts;
+			parts << (built.getShader() == NL3D::CMaterial::Specular ? QString("the Specular shader (it has a specular map, which itself is not exported)")
+			                                                         : QString("the Normal shader"));
+			parts << (built.getAlphaTest() ? QString("alpha tested (an opacity below 99, or an Opacity map beside a Diffuse map that is a Bitmap; the alpha is "
+			                                         "that of the diffuse texture and the opacity)")
+			                               : QString("not alpha tested (an opacity of 99 or more, and no Opacity map beside a Diffuse map that is a Bitmap)"));
+			QString texture;
+			if (const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(built.getTexture(0)))
+				texture = QString::fromUtf8(file->getFileName().c_str());
+			else if (const NL3D::CTextureMultiFile *multi = dynamic_cast<const NL3D::CTextureMultiFile *>(built.getTexture(0)))
+				texture = multi->getNumFileName() > 0 ? QString::fromUtf8(multi->getFileName(0).c_str()) : QString();
+			parts << (texture.isEmpty() ? QString("no texture (no diffuse map that is a Bitmap)") : QString("the texture '%1' from its diffuse map").arg(texture));
+			*exportText = QString("The export makes of it: %1.").arg(parts.join(", "));
+		}
+	}
+	return true;
+}
+
 void CDocumentEditTarget::requestConvertToNel()
 {
 	NLMTLDOC::CDocument *doc = document();

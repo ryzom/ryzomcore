@@ -48,7 +48,15 @@ NLMTL::CEnableState IMaterialEditTarget::enableState() const
 		state.VertexProgram = false;
 		return state;
 	}
-	return NLMTL::enableState(params());
+	NLMTL::CEnableState state = NLMTL::enableState(params());
+	// the presets and the vertex program are the NeL Material's
+	if (params().Kind != NLMTL::MaterialNel)
+	{
+		state.AlphaPresets = false;
+		state.StagePresets = false;
+		state.VertexProgram = false;
+	}
+	return state;
 }
 
 bool IMaterialEditTarget::canEditParam(const NLMTL::CParamKey &key, QString &reason) const
@@ -107,6 +115,20 @@ bool IMaterialEditTarget::canConvertToNel(QString &reason) const
 
 void IMaterialEditTarget::requestConvertToNel()
 {
+}
+
+bool IMaterialEditTarget::isStandardInPlace(QString *exportText) const
+{
+	Q_UNUSED(exportText);
+	return false;
+}
+
+bool IMaterialEditTarget::paramRange(const NLMTL::CParamKey &key, float &minimum, float &maximum) const
+{
+	Q_UNUSED(key);
+	Q_UNUSED(minimum);
+	Q_UNUSED(maximum);
+	return false;
 }
 
 bool IMaterialEditTarget::canRename(QString &reason) const

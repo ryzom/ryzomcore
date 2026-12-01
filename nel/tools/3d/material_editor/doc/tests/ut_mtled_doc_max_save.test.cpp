@@ -1532,6 +1532,289 @@ TEST_F(CUTMtledDocMaxSave, ANameAnotherMaterialHas)
 	expectReloadEquals(doc);
 }
 
+// A Standard material is edited in place: its values are those the file stores; an edit of one shows in the material
+// the view builds, in the saved file as the exporter builds it, and after a reload; the file keeps a Standard
+// material; what a Standard material has not is refused with the way to it; every edit undone and saved gives the
+// file back
+TEST_F(CUTMtledDocMaxSave, StandardMaterialEditedInPlace)
+{
+	const char *files[] = { "sfx/meshtoparticle/beama.max", "sfx/meshtoparticle/nrgcircle.max", "stuff/fyros/decors/constructions/fy_cn_smokehouse.max",
+		SAVE_STATIC, SAVE_MULTI_SUB };
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = nullptr;
+	TNodeId id = NoNode;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && id == NoNode; ++f)
+	{
+		doc = openCopy(session, files[f], copy);
+		ASSERT_TRUE(doc);
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+			if (doc->node(ids[i])->kind() == NodeStandard && doc->canEdit(ids[i]) && !doc->shapesUsing(ids[i]).empty())
+				id = ids[i];
+		if (id == NoNode)
+			session.close(doc);
+		else
+			std::cout << "  " << files[f] << ": Standard material '" << toUtf8(doc->node(id)->name()) << "'" << std::endl;
+	}
+	ASSERT_NE(NoNode, id) << "none of the files has a Standard material on a shape that takes edits";
+	EXPECT_TRUE(doc->capabilities().CanEditStandard);
+	const std::vector<uint8> original = bytesOf(copy);
+	const CMaterialParams before = doc->node(id)->params();
+	EXPECT_EQ(MaterialOther, before.Kind);
+	// the values of the document are those of the file, which the exporter's material is built from
+	NL3D::CMaterial builtBefore;
+	ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, builtBefore));
+	EXPECT_EQ(before.bTwoSided, builtBefore.getDoubleSided());
+	EXPECT_NEAR(before.cDiffuse.R * 255.f, (float)builtBefore.getDiffuse().R, 1.f);
+	EXPECT_NEAR(before.pOpacity * 255.f, (float)builtBefore.getDiffuse().A, 1.f);
+
+	// refused: what only a NeL Material has, with the way to it
+	QString error;
+	EXPECT_FALSE(doc->canEditParam(id, CParamKey(P_bAlphaBlend), &error));
+	EXPECT_TRUE(error.contains("make the material a NeL Material in 3ds Max")) << error.toStdString();
+	EXPECT_FALSE(doc->setParam(id, CParamKey(P_bUnlighted), CParamValue::fromBool(true), 0, &error));
+	EXPECT_FALSE(doc->convertStandard(id, &error));
+	EXPECT_TRUE(error.contains("is made a NeL Material in 3ds Max")) << error.toStdString();
+
+	// a color, a factor and a switch
+	const CColorF diffuse(0.25f, 0.5f, 0.75f);
+	ASSERT_TRUE(doc->canEditParam(id, CParamKey(P_cDiffuse), &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_cDiffuse), CParamValue::fromColor(diffuse), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_pOpacity), CParamValue::fromFloat(0.5f), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!before.bTwoSided), 0, &error)) << error.toStdString();
+	// the specular values, in the ranges 3ds Max has for a Standard material: a Specular Level above 100 percent is
+	// one, which the control of a NeL Material does not take
+	float lowest = 0.f, highest = 0.f;
+	EXPECT_TRUE(doc->paramRange(id, CParamKey(P_pSpecularLevel), lowest, highest));
+	EXPECT_NEAR(9.99f, highest, 0.0001f);
+	EXPECT_TRUE(doc->paramRange(id, CParamKey(P_pGlossiness), lowest, highest));
+	EXPECT_NEAR(1.f, highest, 0.0001f);
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_pSpecularLevel), CParamValue::fromFloat(1.5f), 0, &error)) << error.toStdString();
+	EXPECT_FALSE(doc->setParam(id, CParamKey(P_pSpecularLevel), CParamValue::fromFloat(12.f), 0, &error));
+	EXPECT_TRUE(error.contains("outside 0 to 9.99")) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_pGlossiness), CParamValue::fromFloat(0.9f), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_cSpecular), CParamValue::fromColor(CColorF(0.2f, 0.4f, 0.6f)), 0, &error)) << error.toStdString();
+	// the self-illumination: by its color
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bUseSelfIllumColor), CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_cSelfIllumColor), CParamValue::fromColor(CColorF(0.1f, 0.2f, 0.3f)), 0, &error)) << error.toStdString();
+	// a preset of the NeL Material is no edit of a Standard material
+	EXPECT_FALSE(doc->applyAlphaPreset(id, AlphaPresetBlend, &error));
+	EXPECT_TRUE(error.contains("a setting of a NeL Material")) << error.toStdString();
+	{
+		// nor is any other way to a setting of a NeL Material: the stage presets, the shader, a kind of texmap, a file
+		// of a texmap, a track; none of them is an undo step
+		const int steps = doc->undoStack()->count();
+		EXPECT_FALSE(doc->applyStagePreset(id, 1, &error));
+		EXPECT_FALSE(doc->setShaderType(id, 2, &error));
+		EXPECT_FALSE(doc->setTexMapKind(id, 1, TexMapBitmap, &error));
+		EXPECT_FALSE(doc->setTexMapFile(id, 0, "another.tga", &error));
+		CParamTrack track;
+		track.Keys.resize(2);
+		track.Keys[1].Time = 160;
+		track.Keys[1].Value = 1.f;
+		EXPECT_FALSE(doc->setTrack(id, 0, TexMatUOffset, track, 0, &error));
+		std::vector<CParamChange> both;
+		both.push_back(CParamChange(CParamKey(P_cDiffuse), CParamValue::fromColor(CColorF(0.3f, 0.3f, 0.3f))));
+		both.push_back(CParamChange(CParamKey(P_bAlphaTest), CParamValue::fromBool(true)));
+		EXPECT_FALSE(doc->setParams(id, both, 0, QString(), &error)) << "a step with one value a Standard material has not is refused as a whole";
+		EXPECT_EQ(steps, doc->undoStack()->count());
+	}
+	EXPECT_FALSE(doc->canEditParam(id, CParamKey(textureParam(0), TexFieldUOffset), &error));
+	EXPECT_TRUE(error.contains("The Diffuse map of a Standard material is not changed here")) << error.toStdString();
+	// and its name
+	const QString oldName = doc->node(id)->name();
+	const QString newName = oldName + " renamed";
+	ASSERT_TRUE(doc->canRename(id, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->rename(id, newName, &error)) << error.toStdString();
+	EXPECT_TRUE(doc->isDirty());
+	EXPECT_TRUE(doc->rebuildPending()) << "the view's material is built by the exporter's path from the scene";
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	NL3D::CMaterial built;
+	ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, built));
+	EXPECT_EQ(!before.bTwoSided, built.getDoubleSided());
+	EXPECT_NEAR(0.25f * 255.f, (float)built.getDiffuse().R, 1.f);
+	EXPECT_NEAR(0.75f * 255.f, (float)built.getDiffuse().B, 1.f);
+	EXPECT_NEAR(127.5f, (float)built.getDiffuse().A, 1.f);
+	// the specular color times its level, the shininess from the glossiness, the emissive color
+	EXPECT_NEAR(std::min(255.f, 0.4f * 1.5f * 255.f), (float)built.getSpecular().G, 1.5f);
+	EXPECT_NEAR(std::pow(2.f, 0.9f * 10.f) * 4.f, built.getShininess(), 0.5f);
+	EXPECT_NEAR(0.2f * 255.f, (float)built.getEmissive().G, 1.f);
+	// undone and done again: the same material
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	doc->undoStack()->redo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	NL3D::CMaterial redone;
+	ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, redone));
+	EXPECT_TRUE(materialBytes(built) == materialBytes(redone));
+	EXPECT_TRUE(built.getAlphaTest()) << "an opacity below 99 % is alpha tested";
+	// the shapes that show it have the material
+	for (int shape : doc->shapesUsing(id))
+	{
+		const SDocShape &s = doc->shapes()[shape];
+		NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(s.Shape.getPtr());
+		for (size_t m = 0; mesh && m < s.Materials.size(); ++m)
+			if (s.Materials[m] == id)
+				EXPECT_TRUE(materialBytes(built) == materialBytes(mesh->getMaterial((uint)m))) << toUtf8(s.Name);
+	}
+
+	// saved: the file still holds a Standard material, with the values, and the exporter builds the same
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	EXPECT_EQ(NodeStandard, doc->node(id)->kind());
+	expectExportMatches(doc);
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(copy, err)) << err;
+		CMaxBackend *backend = maxBackend(doc);
+		uint32 index = 0;
+		ASSERT_TRUE(backend->storageIndex(id, index));
+		const PIPELINE::MAX::BUILTIN::CStdMat2 *standard = dynamic_cast<const PIPELINE::MAX::BUILTIN::CStdMat2 *>(file.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(standard) << "the saved material is no Standard material any more";
+		CMaterialParams stored;
+		CMaxMaterialWriter::readStandardValues(standard, stored);
+		EXPECT_NEAR(0.5f, stored.pOpacity, 0.0001f);
+		EXPECT_NEAR(0.5f, stored.cDiffuse.G, 0.0001f);
+		EXPECT_EQ(!before.bTwoSided, stored.bTwoSided);
+		EXPECT_NEAR(1.5f, stored.pSpecularLevel, 0.0001f);
+		EXPECT_NEAR(0.9f, stored.pGlossiness, 0.0001f);
+		EXPECT_TRUE(stored.bUseSelfIllumColor);
+		EXPECT_NEAR(0.3f, stored.cSelfIllumColor.B, 0.0001f);
+		EXPECT_EQ(toUtf8(newName), standard->name());
+		// what is no Standard material to edit in place, with the reason: an object of another class, and the
+		// Standard material under a NeL Material
+		CMaxMaterialWriter writer(file);
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		std::string reason;
+		bool otherClass = false, underNel = false;
+		for (uint32 i = 0; i < container->storageObjectCount() && !(otherClass && underNel); ++i)
+		{
+			if (PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(container->getByStorageIndex(i)))
+			{
+				if (!otherClass)
+				{
+					EXPECT_FALSE(writer.standardWritable(i, reason));
+					EXPECT_NE(std::string::npos, reason.find("not of the Standard class")) << reason;
+					otherClass = true;
+				}
+				uint32 under = 0;
+				if (!underNel && nel->delegate() && container->findStorageIndex(nel->delegate(), under))
+				{
+					EXPECT_FALSE(writer.standardWritable(under, reason));
+					EXPECT_NE(std::string::npos, reason.find("under the NeL Material")) << reason;
+					EXPECT_FALSE(writer.standardValueWritable(under, P_cDiffuse, reason));
+					underNel = true;
+				}
+			}
+		}
+		EXPECT_TRUE(otherClass && underNel) << "the file has no NeL Material to try the refusals on";
+
+		// a value a controller drives (made here: the stored value marked as not a constant, which is how the file
+		// stores an animated one): it takes no edit, the other values of the material do, and a read leaves it
+		// to what the caller gave, the value the export uses
+		EXPECT_TRUE(writer.standardValueWritable(index, P_cDiffuse, reason)) << reason;
+		PIPELINE::MAX::BUILTIN::CParamBlock2::SParam *diffuse = const_cast<PIPELINE::MAX::BUILTIN::CParamBlock2::SParam *>(
+		    PIPELINE::MAX::BUILTIN::CStdMat2::valueParamOf(standard, PIPELINE::MAX::BUILTIN::CStdMat2::Diffuse));
+		ASSERT_TRUE(diffuse);
+		diffuse->HasConstant = false;
+		EXPECT_FALSE(writer.standardValueWritable(index, P_cDiffuse, reason));
+		EXPECT_NE(std::string::npos, reason.find("controller drives it")) << reason;
+		EXPECT_TRUE(writer.standardValueWritable(index, P_cSpecular, reason)) << reason;
+		CMaterialParams driven;
+		CMaxMaterialWriter::standardExportDefaults(driven);
+		CMaxMaterialWriter::readStandardValues(standard, driven);
+		EXPECT_NEAR(0.5f, driven.cDiffuse.R, 0.0001f) << "the grey the export uses for a diffuse color that is no constant";
+		EXPECT_NEAR(0.4f, driven.cSpecular.G, 0.0001f);
+		diffuse->HasConstant = true;
+
+		// a part of the material that another object uses too (made here: another Standard material takes the first
+		// reference of this one, its block of the extended parameters or its shader, as its own)
+		PIPELINE::MAX::BUILTIN::CStdMat2 *other = NULL;
+		for (uint32 i = 0; i < container->storageObjectCount() && !other; ++i)
+			if (i != index)
+				other = dynamic_cast<PIPELINE::MAX::BUILTIN::CStdMat2 *>(container->getByStorageIndex(i));
+		std::vector<std::pair<PIPELINE::MAX::CSceneClass *, PIPELINE::MAX::CSceneClass *>> parts;
+		standard->writtenObjects(parts);
+		ASSERT_FALSE(parts.empty());
+		if (other)
+		{
+			uint slot = 0;
+			bool found = false;
+			for (uint r = 0; r < standard->nbReferences() && !found; ++r)
+				if (standard->getReference(r) == parts[0].first)
+				{
+					slot = r;
+					found = true;
+				}
+			ASSERT_TRUE(found);
+			ASSERT_LT(slot, other->nbReferences());
+			PIPELINE::MAX::BUILTIN::CReferenceMaker *own = other->getReference(slot);
+			other->setReference(slot, dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(parts[0].first));
+			{
+				CMaxMaterialWriter shared(file);
+				EXPECT_FALSE(shared.standardWritable(index, reason));
+				EXPECT_NE(std::string::npos, reason.find("a part of it is also used by")) << reason;
+			}
+			other->setReference(slot, own);
+		}
+		else
+			std::cout << "the file has one Standard material only: the refusal of a shared part was not tried" << std::endl;
+	}
+
+	// every edit undone and saved: the file as it was
+	expectUndoAllGivesOriginal(doc, original);
+	session.close(doc);
+}
+
+// Writes the files a probe of the modelling program opens (max_probes, the written-file batches): a Standard material
+// edited in place, and a NeL Material whose basic values were edited, which the save mirrors into the Standard
+// material under it. Disabled: run with MTLED_PROBE_OUT naming the folder that takes them.
+TEST_F(CUTMtledDocMaxSave, DISABLED_WrittenFilesForTheProbe)
+{
+	const char *out = getenv("MTLED_PROBE_OUT");
+	if (!out || !*out)
+		GTEST_SKIP() << "MTLED_PROBE_OUT is not set";
+	const std::string folder = NLMISC::CPath::standardizePath(out, true);
+	const CColorF color(0.25f, 0.5f, 0.75f);
+	struct SCase
+	{
+		const char *File;
+		TNodeKind Kind;
+		const char *Name;
+	};
+	const SCase cases[] = { { "stuff/fyros/decors/constructions/fy_cn_smokehouse.max", NodeStandard, "standard_in_place.max" },
+		{ SAVE_STATIC, NodeNel, "nel_values_mirrored.max" } };
+	for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+	{
+		CSession session;
+		ASSERT_TRUE(init(session));
+		std::string copy;
+		CDocument *doc = openCopy(session, cases[c].File, copy);
+		ASSERT_TRUE(doc);
+		TNodeId id = NoNode;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+			if (doc->node(ids[i])->kind() == cases[c].Kind && doc->canEditParam(ids[i], CParamKey(P_cDiffuse)) && !doc->shapesUsing(ids[i]).empty())
+				id = ids[i];
+		ASSERT_NE(NoNode, id) << cases[c].File;
+		const CMaterialParams before = doc->node(id)->params();
+		QString error;
+		ASSERT_TRUE(doc->setParam(id, CParamKey(P_cDiffuse), CParamValue::fromColor(color), 0, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->setParam(id, CParamKey(P_pOpacity), CParamValue::fromFloat(0.5f), 0, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!before.bTwoSided), 0, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->setParam(id, CParamKey(P_pSpecularLevel), CParamValue::fromFloat(0.4f), 0, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		expectSaveOk(doc);
+		ASSERT_TRUE(copyTo(copy, folder + cases[c].Name)) << folder;
+		std::cout << "  " << cases[c].Name << ": material '" << toUtf8(doc->node(id)->name()) << "' of " << cases[c].File << ", Diffuse 64 128 191, Opacity 50, 2-Sided "
+		          << (before.bTwoSided ? "off" : "on") << ", Specular Level 40" << std::endl;
+		session.close(doc);
+	}
+}
+
 TEST_F(CUTMtledDocMaxSave, RenameAndAnimationTrackNames)
 {
 	CSession session;

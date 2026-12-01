@@ -371,6 +371,9 @@ struct SBackendCapabilities
 	/// Turn a Standard material into a NeL material.
 	bool CanConvertStandard;
 	QString ConvertStandardUnavailable;
+	/// Edit a Standard material in place: the values the export reads of it (IBackend::canEditMaterial and
+	/// canEditParam say which material and which values). Without it a Standard material is shown read-only.
+	bool CanEditStandard;
 	/// Choose where the NeL data of the materials is kept (IBackend::metadataStorage: a glTF model in
 	/// itself or in its sidecar; the query says per model whether it can move and why not).
 	bool CanChooseStorage;
@@ -382,6 +385,7 @@ struct SBackendCapabilities
 	    , CanEditSubMaterials(false)
 	    , CanAddMaterial(false)
 	    , CanConvertStandard(false)
+	    , CanEditStandard(false)
 	    , CanChooseStorage(false)
 	{
 	}

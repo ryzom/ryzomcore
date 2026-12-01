@@ -32,6 +32,7 @@
 #include <QElapsedTimer>
 #include <QImage>
 #include <QLabel>
+#include <QPushButton>
 #include <QSettings>
 #include <QToolButton>
 #include <QUndoStack>
@@ -58,7 +59,11 @@
 #include "viewport/test_sphere.h"
 #include "viewport/viewport_core.h"
 #include "viewport/viewport_widget.h"
+#include "widgets/rollout.h"
+#include "widgets/rollout_layout.h"
+#include "widgets/spinner.h"
 
+#include <nel/misc/aabbox.h>
 #include <nel/misc/bitmap.h>
 
 #include <nel/3d/material.h>
@@ -2036,4 +2041,128 @@ TEST(CUTMtledReviewDisplay, smokehouse)
 	two.push_back(1);
 	two.push_back(3);
 	reviewDisplay("stuff/fyros/decors/constructions/fy_cn_smokehouse.max", "smokehouse", two, true);
+}
+
+// The Material page of a Standard material of a .max file: the short page, the NeL Basic Parameters alone under
+// the title Standard Material, with what the export makes of the material; an edit there is one undo step that the
+// view's material follows; Convert is not offered and says how it is done
+TEST(CUTMtledReviewDisplay, standardMaterialPage)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/constructions/fy_cn_smokehouse.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	// a node whose material is a Standard material that takes edits
+	quint32 node = 0;
+	NLMTLDOC::TNodeId material = NLMTLDOC::NoNode;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const NLMTLDOC::SSceneNode *n = doc->sceneNode(id);
+		const NLMTLDOC::CMaterialNode *m = n->Material != NLMTLDOC::NoNode ? doc->node(n->Material) : nullptr;
+		if (m && m->kind() == NLMTLDOC::NodeStandard && doc->canEdit(n->Material) && (n->Export & NLMTLDOC::ExportShape))
+		{
+			node = (quint32)id;
+			material = n->Material;
+			break;
+		}
+	}
+	ASSERT_NE(0u, node) << "no exported node with a Standard material that takes edits";
+	f.controller()->selectNodes(std::vector<quint32>(1, node));
+	f.settle(300);
+	CMaterialPanel *panel = window->materialPanel();
+	CMaterialRollouts *rollouts = panel->rollouts();
+	IMaterialEditTarget *target = f.controller()->activeDocument()->materials()->editTarget((TMaterialId)material);
+	ASSERT_TRUE(target);
+	EXPECT_TRUE(target->readOnlyReason().isEmpty()) << target->readOnlyReason().toStdString();
+	QString exportText;
+	EXPECT_TRUE(target->isStandardInPlace(&exportText));
+	EXPECT_TRUE(exportText.startsWith("The export makes of it: the ")) << exportText.toStdString();
+
+	// the short page
+	EXPECT_TRUE(rollouts->standardOnly());
+	EXPECT_TRUE(rollouts->rollout(CMaterialRollouts::RolloutBasic)->isVisibleTo(panel));
+	EXPECT_EQ(QString("Standard Material"), rollouts->rollout(CMaterialRollouts::RolloutBasic)->title());
+	QWidget *nelLine = rollouts->layout(CMaterialRollouts::RolloutBasic)->widget("lblNlbpA");
+	ASSERT_TRUE(nelLine) << "the line that names the NeL Material in its first rollout";
+	EXPECT_FALSE(nelLine->isVisibleTo(panel));
+	for (int id = CMaterialRollouts::RolloutMaterial; id < CMaterialRollouts::RolloutCount; ++id)
+		EXPECT_FALSE(rollouts->rollout((CMaterialRollouts::TRolloutId)id)->isVisibleTo(panel)) << id;
+	EXPECT_TRUE(panel->standardInfo()->isVisibleTo(panel));
+	EXPECT_TRUE(panel->standardInfo()->text().contains(exportText));
+	EXPECT_FALSE(panel->convertButton()->isVisibleTo(panel)) << "a .max file takes no new material yet";
+	QString why;
+	EXPECT_FALSE(target->canConvertToNel(why));
+	EXPECT_TRUE(why.contains("in 3ds Max")) << why.toStdString();
+	// its values take edits, the others say what they are
+	EXPECT_TRUE(target->canEditParam(NLMTL::CParamKey(NLMTL::P_cDiffuse), why)) << why.toStdString();
+	EXPECT_FALSE(target->canEditParam(NLMTL::CParamKey(NLMTL::P_bAlphaBlend), why));
+	EXPECT_TRUE(why.contains("a setting of a NeL Material")) << why.toStdString();
+	EXPECT_TRUE(window->grabWindow().save(QString("%1/standard_material_page.png").arg(reviewDisplayDir())));
+
+	// an edit: one undo step; the material the view shows follows once the scene took the value
+	NL3D::CMaterial before;
+	ASSERT_TRUE(f.controller()->activeDocument()->materials()->previewMaterial((TMaterialId)material, before, error)) << error.toStdString();
+	const int steps = doc->undoStack()->count();
+	target->requestEdit(NLMTL::CParamKey(NLMTL::P_cDiffuse), NLMTL::CParamValue::fromColor(NLMTL::CColorF(0.1f, 0.9f, 0.2f)), SInteraction());
+	EXPECT_EQ(steps + 1, doc->undoStack()->count());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	NL3D::CMaterial after;
+	ASSERT_TRUE(f.controller()->activeDocument()->materials()->previewMaterial((TMaterialId)material, after, error)) << error.toStdString();
+	EXPECT_NEAR(0.9f * 255.f, (float)after.getDiffuse().G, 1.f);
+	EXPECT_NE(before.getDiffuse().G, after.getDiffuse().G);
+	EXPECT_TRUE(f.frame().save(QString("%1/standard_material_edited.png").arg(reviewDisplayDir())));
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	ASSERT_TRUE(f.controller()->activeDocument()->materials()->previewMaterial((TMaterialId)material, after, error)) << error.toStdString();
+	EXPECT_EQ(before.getDiffuse(), after.getDiffuse());
+	EXPECT_FALSE(doc->isDirty());
+
+	// the Specular Level of a Standard material goes to 999 percent in 3ds Max, its Glossiness to 100: the spinners of
+	// the page have those ranges (the controls of a NeL Material stop at 100 and 80), and show such a value as it is
+	NLMTLUI::CSpinner *level = qobject_cast<NLMTLUI::CSpinner *>(rollouts->layout(CMaterialRollouts::RolloutBasic)->widget("spSpecularLevel"));
+	NLMTLUI::CSpinner *glossiness = qobject_cast<NLMTLUI::CSpinner *>(rollouts->layout(CMaterialRollouts::RolloutBasic)->widget("spGlossiness"));
+	ASSERT_TRUE(level && glossiness);
+	EXPECT_EQ(999.0, level->maximum());
+	EXPECT_EQ(100.0, glossiness->maximum());
+	if (target->canEditParam(NLMTL::CParamKey(NLMTL::P_pSpecularLevel), why))
+	{
+		target->requestEdit(NLMTL::CParamKey(NLMTL::P_pSpecularLevel), NLMTL::CParamValue::fromFloat(1.93f), SInteraction());
+		f.settle(100);
+		EXPECT_NEAR(1.93f, target->params().pSpecularLevel, 0.0001f);
+		EXPECT_EQ(193, level->intValue());
+		// shown again from another material: the value is put in after the ranges
+		f.controller()->selectNodes(std::vector<quint32>());
+		f.settle(100);
+		f.controller()->selectNodes(std::vector<quint32>(1, node));
+		f.settle(300);
+		EXPECT_EQ(193, level->intValue());
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	}
+	else
+		ADD_FAILURE() << "the Specular Level of the material takes no edit: " << why.toStdString();
+	// a NeL Material shown after it has the ranges of its script again
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const NLMTLDOC::SSceneNode *n = doc->sceneNode(id);
+		const NLMTLDOC::CMaterialNode *m = n->Material != NLMTLDOC::NoNode ? doc->node(n->Material) : nullptr;
+		if (m && m->kind() == NLMTLDOC::NodeNel && (n->Export & NLMTLDOC::ExportShape))
+		{
+			f.controller()->selectNodes(std::vector<quint32>(1, (quint32)id));
+			f.settle(300);
+			EXPECT_FALSE(rollouts->standardOnly());
+			EXPECT_EQ(100.0, level->maximum());
+			EXPECT_EQ(80.0, glossiness->maximum());
+			break;
+		}
+	}
 }

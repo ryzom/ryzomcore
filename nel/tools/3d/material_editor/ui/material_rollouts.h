@@ -117,8 +117,12 @@ public:
 	void setTextureNote(const TTextureNote &note) { m_TextureNote = note; }
 	void refreshTextureNotes();
 
-	/// Shows or hides all rollouts (a Standard material shows none).
+	/// Shows or hides all rollouts (a material that is not edited shows none).
 	void setRolloutsVisible(bool visible);
+	/// The short page of a Standard material that is edited in place: of the rollouts shown, the NeL Basic Parameters
+	/// alone, under the title "Standard Material" (they are the values the export reads of a Standard material).
+	void setStandardOnly(bool standardOnly);
+	bool standardOnly() const { return m_StandardOnly; }
 
 	NLMTLUI::CRollout *rollout(TRolloutId id) const;
 	NLMTLUI::CRolloutLayout *layout(TRolloutId id) const;
@@ -238,6 +242,9 @@ private:
 	QPushButton *m_MultiView[NLMTL::NumMultiBitmapFiles];
 	quint64 m_DropGesture = 0;
 	bool m_RolloutsVisible = true;
+	bool m_StandardOnly = false;
+	/// The title of the NeL Basic Parameters as the script has it
+	QString m_BasicTitle;
 	/// The control of the request being sent (a refusal arrives during the send).
 	QPointer<QWidget> m_Requesting;
 	/// The bursts of the other spinners are being ended (a request of another control)

@@ -320,6 +320,18 @@ public:
 		(void)reason;
 		return true;
 	}
+	/// The range of a number of a material where it is another than the catalogue's (a Standard material
+	/// has the ranges of the modelling program, not those of the NeL Material's controls); false keeps the
+	/// catalogue's.
+	virtual bool paramRange(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, float &minimum, float &maximum) const
+	{
+		(void)document;
+		(void)id;
+		(void)key;
+		(void)minimum;
+		(void)maximum;
+		return false;
+	}
 	/// One parameter or texmap field of a material, whatever its value (for TexFieldKind: clearing
 	/// the slot).
 	virtual bool canEditParam(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, QString *reason) const

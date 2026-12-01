@@ -523,9 +523,13 @@ bool CMaxMaterialWriter::nameWritable(uint32 index, std::string &reason) const
 	{
 		if (!materialCheck(index, reason)) return false;
 	}
+	else if (standardMaterial(index))
+	{
+		if (!standardWritable(index, reason)) return false;
+	}
 	else if (!dynamic_cast<CMultiMtl *>(sc))
 	{
-		reason = "only NeL Materials and Multi/Sub-Objects are renamed here";
+		reason = "only NeL Materials, Standard materials and Multi/Sub-Objects are renamed here";
 		return false;
 	}
 	else if (!fileWritable(reason))
@@ -568,6 +572,232 @@ bool CMaxMaterialWriter::writeName(uint32 index, const std::string &name, bool a
 	}
 	if (apply) forgetReads();
 	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// A Standard material edited in place
+
+bool CMaxMaterialWriter::isStandardValue(TParamId id)
+{
+	for (size_t i = 0; i < sizeof(s_Mirrors) / sizeof(s_Mirrors[0]); ++i)
+		if (s_Mirrors[i].Param == id) return true;
+	return false;
+}
+
+bool CMaxMaterialWriter::standardValueRange(TParamId id, float &minimum, float &maximum)
+{
+	switch (id)
+	{
+	case P_pSpecularLevel:
+		minimum = 0.f;
+		maximum = 9.99f;
+		return true;
+	case P_pGlossiness:
+	case P_pOpacity:
+	case P_pSelfIllumAmount:
+		minimum = 0.f;
+		maximum = 1.f;
+		return true;
+	default:
+		return false;
+	}
+}
+
+void CMaxMaterialWriter::standardExportDefaults(CMaterialParams &params)
+{
+	// what the Standard path of the exporters starts each value from before it reads the stored constant
+	params.bTwoSided = false;
+	params.cAmbient = CColorF(0.f, 0.f, 0.f);
+	params.cDiffuse = CColorF(0.5f, 0.5f, 0.5f);
+	params.pOpacity = 0.f;
+	params.cSpecular = CColorF(0.f, 0.f, 0.f);
+	params.pSpecularLevel = 0.f;
+	params.pGlossiness = 0.f;
+	params.cSelfIllumColor = CColorF(0.f, 0.f, 0.f);
+	params.pSelfIllumAmount = 0.f;
+	params.bUseSelfIllumColor = false;
+}
+
+CStdMat2 *CMaxMaterialWriter::standardMaterial(uint32 index) const
+{
+	return dynamic_cast<CStdMat2 *>(object(index));
+}
+
+bool CMaxMaterialWriter::standardWritable(uint32 index, std::string &reason) const
+{
+	CStdMat2 *material = standardMaterial(index);
+	if (!material)
+	{
+		reason = "the material is not of the Standard class";
+		return false;
+	}
+	if (!fileWritable(reason)) return false;
+	if (!m_EditReason.empty())
+	{
+		reason = m_EditReason;
+		return false;
+	}
+	// the Standard material under a NeL Material follows the values of that material
+	const std::vector<SReferrer> &uses = m_Uses.referrers(material);
+	for (size_t i = 0; i < uses.size(); ++i)
+	{
+		const CNelMaterial *nel = dynamic_cast<const CNelMaterial *>(uses[i].Owner);
+		if (nel && nel->delegate() == material)
+		{
+			reason = "it is the Standard material under the NeL Material '" + nel->name() + "', which sets its values";
+			return false;
+		}
+	}
+	// its blocks, its Texmaps object and its shader are its own
+	std::vector<std::pair<CSceneClass *, CSceneClass *>> parts;
+	material->writtenObjects(parts);
+	std::string shared;
+	if (!ownedOnly(parts, shared))
+	{
+		reason = shared;
+		return false;
+	}
+	return true;
+}
+
+bool CMaxMaterialWriter::standardValueWritable(uint32 index, TParamId id, std::string &reason) const
+{
+	if (!standardWritable(index, reason)) return false;
+	for (size_t i = 0; i < sizeof(s_Mirrors) / sizeof(s_Mirrors[0]); ++i)
+		if (s_Mirrors[i].Param == id) return standardMaterial(index)->canSetValue(s_Mirrors[i].Value, reason);
+	reason = "the export reads no such value of a Standard material";
+	return false;
+}
+
+namespace {
+
+/// A value of a Standard material as stored, in the type of the parameter of the same meaning; false when it is
+/// not stored as a constant
+bool storedStandardValue(const CStdMat2 *material, const SMirror &m, const CParamValue &like, CParamValue &value)
+{
+	const CParamBlock2::SParam *p = CStdMat2::valueParamOf(material, m.Value);
+	if (!p || !p->HasConstant) return false;
+	switch (like.type())
+	{
+	case CParamValue::TypeBool:
+		value = CParamValue::fromBool(p->I != 0);
+		return true;
+	case CParamValue::TypeFloat:
+		value = CParamValue::fromFloat(p->F[0]);
+		return true;
+	case CParamValue::TypeColor:
+		value = CParamValue::fromColor(CColorF(p->F[0], p->F[1], p->F[2]));
+		return true;
+	default:
+		return false;
+	}
+}
+
+} // namespace
+
+bool CMaxMaterialWriter::standardValues(uint32 index, CMaterialParams &params, std::string &err) const
+{
+	const CStdMat2 *material = standardMaterial(index);
+	if (!material)
+	{
+		err = "the material is not of the Standard class";
+		return false;
+	}
+	readStandardValues(material, params);
+	return true;
+}
+
+void CMaxMaterialWriter::readStandardValues(const CStdMat2 *material, CMaterialParams &params)
+{
+	for (size_t i = 0; i < sizeof(s_Mirrors) / sizeof(s_Mirrors[0]); ++i)
+	{
+		CParamValue value;
+		if (storedStandardValue(material, s_Mirrors[i], getParam(params, s_Mirrors[i].Param), value)) setParam(params, s_Mirrors[i].Param, value);
+	}
+}
+
+std::vector<std::string> CMaxMaterialWriter::standardDifferences(const CMaterialParams &a, const CMaterialParams &b)
+{
+	std::vector<std::string> differences;
+	for (size_t i = 0; i < sizeof(s_Mirrors) / sizeof(s_Mirrors[0]); ++i)
+		if (!sameValue(getParam(a, s_Mirrors[i].Param), getParam(b, s_Mirrors[i].Param))) differences.push_back(CStdMat2::valueName(s_Mirrors[i].Value));
+	return differences;
+}
+
+bool CMaxMaterialWriter::setStandardValues(CStdMat2 *material, const CMaterialParams &values, std::string &err)
+{
+	for (size_t i = 0; i < sizeof(s_Mirrors) / sizeof(s_Mirrors[0]); ++i)
+	{
+		const SMirror &m = s_Mirrors[i];
+		const CParamValue v = getParam(values, m.Param);
+		CParamValue stored;
+		// a value that is not stored as a constant is none of the document's either (standardValues leaves it)
+		if (!storedStandardValue(material, m, v, stored) || sameValue(stored, v)) continue;
+		std::string why;
+		bool ok = material->canSetValue(m.Value, why);
+		if (ok)
+		{
+			const float c[3] = { v.asColor().R, v.asColor().G, v.asColor().B };
+			switch (v.type())
+			{
+			case CParamValue::TypeBool: ok = material->setBool(m.Value, v.asBool(), why); break;
+			case CParamValue::TypeFloat: ok = material->setFloat(m.Value, v.asFloat(), why); break;
+			case CParamValue::TypeColor: ok = material->setColor(m.Value, c, why); break;
+			default:
+				why = "a value of another kind";
+				ok = false;
+				break;
+			}
+		}
+		if (!ok)
+		{
+			err = std::string("the ") + CStdMat2::valueName(m.Value) + " of the Standard material cannot be written: " + why;
+			return false;
+		}
+	}
+	return true;
+}
+
+bool CMaxMaterialWriter::writeStandard(uint32 index, const CMaterialParams &after, bool apply, std::vector<std::string> &problems)
+{
+	const std::string label = materialLabel(index);
+	std::string reason;
+	if (!standardWritable(index, reason))
+	{
+		problems.push_back(label + ": " + reason);
+		return false;
+	}
+	CStdMat2 *material = standardMaterial(index);
+	const size_t problemsBefore = problems.size();
+	for (size_t i = 0; i < sizeof(s_Mirrors) / sizeof(s_Mirrors[0]); ++i)
+	{
+		const SMirror &m = s_Mirrors[i];
+		const CParamValue v = getParam(after, m.Param);
+		CParamValue stored;
+		if (!storedStandardValue(material, m, v, stored))
+			continue;
+		if (sameValue(stored, v)) continue;
+		if (!material->canSetValue(m.Value, reason)) problems.push_back(label + ": the " + CStdMat2::valueName(m.Value) + " cannot be written: " + reason);
+	}
+	if (problems.size() != problemsBefore) return false;
+	if (!apply) return true;
+	if (!setStandardValues(material, after, reason))
+	{
+		problems.push_back(label + ": " + reason);
+		return false;
+	}
+	forgetReads();
+	// read back
+	CMaterialParams back = after;
+	standardValues(index, back, reason);
+	for (size_t i = 0; i < sizeof(s_Mirrors) / sizeof(s_Mirrors[0]); ++i)
+	{
+		CParamValue stored;
+		if (!storedStandardValue(material, s_Mirrors[i], getParam(after, s_Mirrors[i].Param), stored)) continue;
+		if (!sameValue(getParam(back, s_Mirrors[i].Param), getParam(after, s_Mirrors[i].Param)))
+			problems.push_back(label + ": the " + CStdMat2::valueName(s_Mirrors[i].Value) + " does not read back as it was written");
+	}
+	return problems.size() == problemsBefore;
 }
 
 // ---------------------------------------------------------------------------------------------

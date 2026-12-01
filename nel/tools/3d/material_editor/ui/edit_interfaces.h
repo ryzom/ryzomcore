@@ -221,6 +221,14 @@ public:
 	/// edit); false with the reason. The default: not available.
 	virtual bool canConvertToNel(QString &reason) const;
 	virtual void requestConvertToNel();
+	/// The material is a Standard material that is edited in place: its page is the short one, with the values the
+	/// export reads of it, which are the NeL Basic Parameters of a NeL Material (canEditParam takes those and refuses
+	/// the others). exportText, when given, receives what the export makes of the material as it is, in a sentence
+	/// for the page. The default: it is none.
+	virtual bool isStandardInPlace(QString *exportText = nullptr) const;
+	/// The range of a number of this material where it is another than the catalogue's (a Standard material has the
+	/// ranges of 3ds Max, not those of the NeL Material's controls); false keeps the catalogue's. The default: false.
+	virtual bool paramRange(const NLMTL::CParamKey &key, float &minimum, float &maximum) const;
 
 	/// The name of the material alone (title() says where a sub-material is).
 	virtual QString name() const { return title(); }

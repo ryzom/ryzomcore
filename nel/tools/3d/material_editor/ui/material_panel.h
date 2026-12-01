@@ -99,6 +99,8 @@ public:
 	QLabel *diskText() const { return m_DiskText; }
 	/// "Convert to NeL Material", shown for a Standard material.
 	QPushButton *convertButton() const { return m_Convert; }
+	/// What the export makes of a Standard material that is edited in place (hidden for any other material).
+	QLabel *standardInfo() const { return m_StandardInfo; }
 
 	CMaterialRollouts *rollouts() const { return m_Rollouts; }
 	NLMTLUI::CRolloutStack *rolloutStack() const { return m_Stack; }
@@ -156,6 +158,7 @@ private:
 	CMaterialRollouts *m_Rollouts;
 	QLabel *m_Placeholder;
 	QLabel *m_Use;
+	QLabel *m_StandardInfo;
 	QString m_Root;
 	QString m_Graphics;
 };

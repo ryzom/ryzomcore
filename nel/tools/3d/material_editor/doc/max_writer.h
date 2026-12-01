@@ -141,6 +141,41 @@ public:
 	/// apply may leave part of the edit in the scene: the document is not to be saved then.
 	bool writeMaterial(uint32 index, const NLMTL::CMaterialParams &after, bool apply, std::vector<std::string> &problems,
 	    std::vector<std::string> &notes);
+	// -----------------------------------------------------------------------------------------
+	// A Standard material edited in place: the values the export reads of it, which are the values
+	// the NeL Material script copies into the Standard material under a NeL Material
+
+	/// Whether a parameter of the catalogue is one of those values (2-Sided, the three colors, the
+	/// specular level, the glossiness, the opacity, the self-illumination switch, color and amount).
+	static bool isStandardValue(NLMTL::TParamId id);
+	/// The range the modelling program has for a value of a Standard material, where it is another than
+	/// the range of the NeL Material's control of the same parameter (as fractions: the Specular Level
+	/// goes to 999 percent there, the Glossiness to 100); false for a value without one.
+	static bool standardValueRange(NLMTL::TParamId id, float &minimum, float &maximum);
+	/// The values the export's Standard path uses for the values a Standard material does not store as
+	/// constants (a controller drives them): what a parameter set shows for those.
+	static void standardExportDefaults(NLMTL::CMaterialParams &params);
+	/// A Standard material at a storage index that is edited in place: an object of the Standard class
+	/// that is not the material under a NeL Material (that one follows its NeL Material), in a file the
+	/// edits were checked on, whose blocks and shader no other object uses.
+	bool standardWritable(uint32 index, std::string &reason) const;
+	/// One of its values: stored as a constant its setter takes (CStdMat2::canSetValue).
+	bool standardValueWritable(uint32 index, NLMTL::TParamId id, std::string &reason) const;
+	/// The values as the file stores them, into the parameters of the same meaning; the other
+	/// parameters are left as they are, and so is a value that is not stored as a constant.
+	bool standardValues(uint32 index, NLMTL::CMaterialParams &params, std::string &err) const;
+	/// The same of a Standard material object (of any scene).
+	static void readStandardValues(const PIPELINE::MAX::BUILTIN::CStdMat2 *material, NLMTL::CMaterialParams &params);
+	/// The values of two parameter sets that differ, by the name the Standard material has for each; empty when
+	/// they are the same.
+	static std::vector<std::string> standardDifferences(const NLMTL::CMaterialParams &a, const NLMTL::CMaterialParams &b);
+	/// The values of a Standard material object set from parameters: those that differ from the stored
+	/// ones are written. False with the value and the reason at the first that cannot be.
+	static bool setStandardValues(PIPELINE::MAX::BUILTIN::CStdMat2 *material, const NLMTL::CMaterialParams &values, std::string &err);
+	/// Every value that differs from the file's and cannot be written goes to problems. With apply, and
+	/// no problem, they are written and read back against after.
+	bool writeStandard(uint32 index, const NLMTL::CMaterialParams &after, bool apply, std::vector<std::string> &problems);
+
 	/// Starts a check or a write of a whole document: forgets which texmaps the previous one edited
 	/// in place or pointed slots at (a check and the write after it must see the same conflicts).
 	void beginPass();
@@ -212,6 +247,8 @@ private:
 	PIPELINE::MAX::BUILTIN::CNelMaterial *nelMaterial(uint32 index) const;
 	/// The material's Standard delegate (reference 0), NULL when it is none
 	PIPELINE::MAX::BUILTIN::CStdMat2 *delegateOf(uint32 index) const;
+	/// The Standard material at a storage index, NULL for an object of another class
+	PIPELINE::MAX::BUILTIN::CStdMat2 *standardMaterial(uint32 index) const;
 	/// Whether only that slot (and the maps of the material's own Standard delegate) uses the slot's texmap.
 	bool slotExclusive(uint32 index, uint slot, std::string &reason) const;
 	/// Whether an in-place edit of the slot's texmap changes nothing outside the material: the objects it writes

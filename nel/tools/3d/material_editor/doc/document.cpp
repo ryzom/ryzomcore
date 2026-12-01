@@ -257,7 +257,7 @@ bool CDocument::canEdit(TNodeId id, QString *reason) const
 		why = n->readOnlyReason();
 	else if (n->kind() == NodeMultiSub)
 		why = "A Multi/Sub-Object has no parameters of its own: select one of its sub-materials.";
-	else if (n->kind() == NodeStandard)
+	else if (n->kind() == NodeStandard && !m_Capabilities.CanEditStandard)
 		why = "A material of another class than the NeL Material is shown read-only.";
 	else if (n->kind() == NodeUnsupported)
 		why = "The material cannot be read.";
@@ -268,6 +268,28 @@ bool CDocument::canEdit(TNodeId id, QString *reason) const
 	if (reason)
 		*reason = why;
 	return false;
+}
+
+bool CDocument::paramRange(TNodeId id, const CParamKey &key, float &minimum, float &maximum) const
+{
+	bool has = false;
+	if (key.isTexField())
+	{
+		const CTexFieldInfo &info = texFieldInfo(key.Field);
+		has = info.HasRange;
+		minimum = info.RangeMin;
+		maximum = info.RangeMax;
+	}
+	else
+	{
+		const CParamInfo &info = paramInfo(key.Param);
+		has = info.HasRange && !info.isDropDown();
+		minimum = info.RangeMin;
+		maximum = info.RangeMax;
+	}
+	if (m_Backend && m_Backend->paramRange(*this, id, key, minimum, maximum))
+		has = true;
+	return has;
 }
 
 bool CDocument::canEditParam(TNodeId id, const CParamKey &key, QString *reason) const
@@ -417,6 +439,18 @@ bool CDocument::flushRebuild(QString *error)
 			*error = failure;
 		emit rebuildFailed(failure);
 		return false;
+	}
+	// a Standard material is built by the backend from the values the rebuild gave it: what shows it follows now
+	for (size_t i = 0; i < nodes.size(); ++i)
+	{
+		const CMaterialNode *n = node(nodes[i]);
+		if (!n || n->kind() != NodeStandard)
+			continue;
+		mutableNode(nodes[i])->bumpRevision();
+		SMaterialChange change;
+		change.Node = nodes[i];
+		change.Rebuild = RebuildMaterial;
+		emit materialChanged(change);
 	}
 	QList<int> indices;
 	for (size_t i = 0; i < updates.size(); ++i)
@@ -811,6 +845,22 @@ bool CDocument::pushParamsCommand(TNodeId id, const CMaterialParams &edited, int
 	diff.NameChanged = false;
 	if (diff.empty())
 		return true;
+	// a Standard material takes the values the export reads of it and nothing else, whatever asked for the edit (a
+	// preset, a kind of texmap, a track)
+	if (node(id)->kind() == NodeStandard)
+	{
+		QString why;
+		for (size_t i = 0; i < diff.Edits.size() && why.isEmpty(); ++i)
+			canEditParam(id, diff.Edits[i].Key, &why);
+		if (why.isEmpty() && !diff.Tracks.empty())
+			why = "A Standard material has no animated texture placement here: change it in 3ds Max.";
+		if (!why.isEmpty())
+		{
+			if (error)
+				*error = why;
+			return false;
+		}
+	}
 	if (!validateNewParams(id, after, error))
 		return false;
 	// No edit a save would refuse is taken
@@ -867,7 +917,8 @@ QStringList CDocument::replacedNotes() const
 	return res;
 }
 
-static bool checkValue(const CParamKey &key, const CParamValue &value, QString *error)
+/// (document and id: the material the value is for, whose range may be another than the catalogue's)
+static bool checkValue(const CParamKey &key, const CParamValue &value, QString *error, const CDocument *document, TNodeId id)
 {
 	QString why;
 	if (key.isTexField())
@@ -893,8 +944,11 @@ static bool checkValue(const CParamKey &key, const CParamValue &value, QString *
 		else if (info.HasRange && (value.type() == CParamValue::TypeFloat || value.type() == CParamValue::TypeInt) && !info.isDropDown())
 		{
 			float v = value.type() == CParamValue::TypeFloat ? value.asFloat() : (float)value.asInt();
-			if (v < info.RangeMin || v > info.RangeMax)
-				why = QString("%1 is %2, outside %3 to %4.").arg(keyName(key)).arg(v).arg(info.RangeMin).arg(info.RangeMax);
+			float lowest = info.RangeMin, highest = info.RangeMax;
+			if (document)
+				document->paramRange(id, key, lowest, highest);
+			if (v < lowest || v > highest)
+				why = QString("%1 is %2, outside %3 to %4.").arg(keyName(key)).arg(v).arg(lowest).arg(highest);
 		}
 	}
 	if (why.isEmpty())
@@ -932,7 +986,7 @@ bool CDocument::setParams(TNodeId id, const std::vector<CParamChange> &changes, 
 				*error = QString("%1 is set by its own edit (the shader type, the stage preset or the texmap kind), not with others.").arg(keyName(key));
 			return false;
 		}
-		if (!checkValue(key, changes[i].Value, error))
+		if (!checkValue(key, changes[i].Value, error, this, id))
 			return false;
 		std::string err;
 		if (!setValue(after, key, changes[i].Value, &err))
@@ -1068,7 +1122,7 @@ bool CDocument::setTexMapFile(TNodeId id, uint slot, const std::string &file, QS
 	if (s.Kind != TexMapBitmap && s.Kind != TexMapMultiBitmap && !applyTexMapKind(s, slot, TexMapBitmap, error))
 		return false;
 	const CParamValue value = CParamValue::fromString(file);
-	if (!checkValue(fileKey, value, error))
+	if (!checkValue(fileKey, value, error, this, id))
 		return false;
 	std::string err;
 	if (!setValue(after, fileKey, value, &err))

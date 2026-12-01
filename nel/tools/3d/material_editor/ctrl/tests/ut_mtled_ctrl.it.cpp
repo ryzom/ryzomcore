@@ -1927,6 +1927,62 @@ TEST(MtledCtrl, GraphicsCheckout)
 	});
 }
 
+// A Standard material of a .max file, edited in place: it has no script version and none of the presets of a NeL
+// Material, its Specular Level and Glossiness have the ranges 3ds Max has for them, a value above 100 percent is
+// taken, and a setting of a NeL Material is refused as that
+TEST(MtledCtrl, AStandardMaterialEditedInPlace)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	QString error;
+	const QString file = "stuff/fyros/decors/constructions/fy_cn_smokehouse.max";
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", file.toStdString()).set("timeout_ms", 150000), 160000);
+		// the materials of the top level that are no Multi/Sub-Object, and the sub-materials of those that are
+		const CJsonValue list = ok(client, "material.tree");
+		std::vector<sint64> ids;
+		for (uint i = 0; i < list.get("materials").size(); ++i)
+		{
+			const CJsonValue &m = list.get("materials").at(i);
+			if (m.get("kind").getString() != "Multi/Sub-Object")
+				ids.push_back(m.get("id").getInt(0));
+			for (uint k = 0; k < m.get("slots").size(); ++k)
+				if (m.get("slots").at(k).get("material").getInt(0) != 0)
+					ids.push_back(m.get("slots").at(k).get("material").getInt(0));
+		}
+		bool standard = false;
+		for (size_t i = 0; i < ids.size() && !standard; ++i)
+		{
+			const sint64 id = ids[i];
+			const CJsonValue got = ok(client, "material.get", CJsonValue::object().set("material", id).set("keys", json("[\"pSpecularLevel\", \"pGlossiness\"]")));
+			if (!got.get("standard_in_place").getBool() || !got.get("read_only_reason").isNull() || !got.get("params").at(0).get("enabled").getBool())
+				continue;
+			standard = true;
+			EXPECT_EQ(got.get("kind").getString(), "other") << got.toString();
+			EXPECT_TRUE(got.get("script_version").isNull()) << got.toString();
+			EXPECT_FALSE(got.get("stage_presets").getBool()) << got.toString();
+			EXPECT_FALSE(got.get("alpha_presets").getBool()) << got.toString();
+			ASSERT_EQ(got.get("params").size(), 2u) << got.toString();
+			EXPECT_NEAR(got.get("params").at(0).get("range").get("max").getNumber(), 9.99, 0.0001) << got.toString();
+			EXPECT_NEAR(got.get("params").at(1).get("range").get("max").getNumber(), 1.0, 0.0001) << got.toString();
+			ok(client, "material.set", CJsonValue::object().set("material", id).set("values", json("{\"pSpecularLevel\": 1.93}")));
+			const CJsonValue set = ok(client, "material.get", CJsonValue::object().set("material", id).set("keys", json("[\"pSpecularLevel\"]")));
+			EXPECT_NEAR(set.get("params").at(0).get("value").getNumber(), 1.93, 0.0001) << set.toString();
+			const std::string outside = refused(client, "material.set", CJsonValue::object().set("material", id).set("values", json("{\"pSpecularLevel\": 12.0}")));
+			EXPECT_TRUE(outside.find("outside 0 to 9.99") != std::string::npos) << outside;
+			ok(client, "doc.undo");
+			const std::string notStandard = refused(client, "material.set", CJsonValue::object().set("material", id).set("values", json("{\"bAlphaTest\": true}")));
+			EXPECT_TRUE(notStandard.find("a setting of a NeL Material") != std::string::npos) << notStandard;
+		}
+		EXPECT_TRUE(standard) << "the building has no Standard material that is edited in place: " << list.toString().substr(0, 600);
+		// a .max file: Everything applies
+		EXPECT_TRUE(ok(client, "view.display").get("everything_unavailable").getString().empty());
+	});
+}
+
 TEST(MtledCtrl, PanoplyColors)
 {
 	const QString corpus = corpusGraphics();

@@ -82,6 +82,8 @@ public:
 	void requestTextureChange(const STextureChange &change) override;
 	bool canConvertToNel(QString &reason) const override;
 	void requestConvertToNel() override;
+	bool isStandardInPlace(QString *exportText = nullptr) const override;
+	bool paramRange(const NLMTL::CParamKey &key, float &minimum, float &maximum) const override;
 	QString name() const override;
 	bool canRename(QString &reason) const override;
 	void requestRename(const QString &name) override;

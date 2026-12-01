@@ -235,7 +235,12 @@ CJsonValue keyJson(CEditorCtrl &ctrl, const IMaterialEditTarget *target, const N
 	if (!info.Control.empty())
 		p.set("control", info.Control);
 	if (info.HasRange)
-		p.set("range", CJsonValue::object().set("min", (double)info.RangeMin).set("max", (double)info.RangeMax).set("step", (double)info.Step));
+	{
+		// (a Standard material has the ranges of the modelling program for some of its values)
+		float lowest = info.RangeMin, highest = info.RangeMax;
+		target->paramRange(key, lowest, highest);
+		p.set("range", CJsonValue::object().set("min", (double)lowest).set("max", (double)highest).set("step", (double)info.Step));
+	}
 	if (info.Type == NLMTL::ParamPercent)
 		p.set("unit", "fraction 0 to 1 (the panel shows percent)");
 	else if (info.Type == NLMTL::ParamColor)
@@ -469,7 +474,10 @@ void methodGet(CEditorCtrl &ctrl, CCtrlCall &call)
 	r.set("name", params.Name);
 	r.set("title", windowJson(ctrl, target->title()));
 	r.set("kind", params.Kind == NLMTL::MaterialNel ? "nel" : "other");
-	r.set("script_version", params.Version);
+	// (the version of the NeL Material script: a material of another class has none)
+	if (params.Kind == NLMTL::MaterialNel)
+		r.set("script_version", params.Version);
+	r.set("standard_in_place", target->isStandardInPlace());
 	if (!target->readOnlyReason().isEmpty())
 		r.set("read_only_reason", windowJson(ctrl, target->readOnlyReason()));
 	r.set("problems", problemsJson(ctrl, target));
@@ -1209,7 +1217,9 @@ void registerMaterialMethods(CEditorCtrl &ctrl)
 	    "version, a part of the mesh of a model file: the map channel, the crop, the placement without an exported texture matrix, the vertex color and alpha, the "
 	    "lightmap channel, with what to do instead), its label, rollout, range, items and tooltip; the eight texture slots with their texmap, files and how they "
 	    "resolve, placement, animated coordinates, and which texture changes are possible; the problems of the material, the information that the view shows a "
-	    "LightMap material without its lightmaps among them. keys narrows it to some names, rollout to one rollout; details false leaves out labels and ranges.",
+	    "LightMap material without its lightmaps among them. keys narrows it to some names, rollout to one rollout; details false leaves out labels and ranges. "
+	    "standard_in_place says that it is a Standard material of a .max file, edited as it is: it has no script_version, only the values the export reads of "
+	    "it take edits, and their ranges are those 3ds Max has for a Standard material.",
 	    materialArgs()
 	        .strings("keys", "Only these parameters: names of the catalogue, or <texture parameter>.<field> (tTexture_1.uOffset).", 400)
 	        .str("rollout", "Only the parameters of this rollout, by its title (NeL Basic Parameters...).", false, 128)
