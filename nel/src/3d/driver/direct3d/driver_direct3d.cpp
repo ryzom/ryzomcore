@@ -2560,7 +2560,7 @@ bool CDriverD3D::getModes(std::vector<GfxMode> &modes)
 				gfxMode.Width=(uint16)mode.Width;
 				gfxMode.Height=(uint16)mode.Height;
 				gfxMode.Depth=depth[f];
-				gfxMode.Frequency=(uint8)mode.RefreshRate;
+				gfxMode.Frequency = mode.RefreshRate;
 				modes.push_back (gfxMode);
 			}
 		}
@@ -2579,7 +2579,7 @@ bool CDriverD3D::getCurrentScreenMode(GfxMode &gfxMode)
 	gfxMode.Width = (uint16)mode.Width;
 	gfxMode.Height = (uint16)mode.Height;
 	gfxMode.Depth = ((mode.Format==D3DFMT_A8R8G8B8)||(mode.Format==D3DFMT_X8R8G8B8))?32:16;
-	gfxMode.Frequency = (uint8)mode.RefreshRate;
+	gfxMode.Frequency = mode.RefreshRate;
 
 	return true;
 }
