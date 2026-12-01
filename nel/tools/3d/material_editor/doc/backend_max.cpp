@@ -2422,7 +2422,7 @@ std::unique_ptr<ILightmapSceneSource> CMaxBackend::lightmapSceneSource(const CDo
 	}
 	if (!lightmapped)
 	{
-		reason = "No material of the model has the LightMap shader: it has nothing to lightmap.";
+		reason = "No material of the model has the LightMap shader.";
 		return std::unique_ptr<ILightmapSceneSource>();
 	}
 	std::unique_ptr<CMaxLightmapSource> source(new CMaxLightmapSource());

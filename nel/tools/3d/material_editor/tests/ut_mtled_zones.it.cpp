@@ -29,7 +29,9 @@
 #include "doc/document.h"
 #include "ui/edit_interfaces.h"
 #include "ui/lighting_controller.h"
+#include "ui/lighting_panel.h"
 #include "ui/session_controller.h"
+#include "viewport/lightmap_preview.h"
 #include "viewport/scene_binding.h"
 #include "ui/main_window.h"
 #include "viewport/viewport_core.h"
@@ -40,6 +42,9 @@
 #include <nel/3d/landscape.h>
 #include <nel/misc/time_nl.h>
 
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
 #include <QDir>
 #include <QFileInfo>
 #include <QImage>
@@ -408,6 +413,65 @@ TEST(CUTMtledZones, theLightmapPreviewLightsTheLandscapeWithTheShadowsOfTheMeshe
 	EXPECT_FALSE(core.landscapeStaticLighting());
 	EXPECT_EQ(darkLumels(core, 1, 255), 0u);
 	EXPECT_EQ(preview->status().State.toStdString(), "off");
+}
+
+/// A scene of landscape zones alone has no lightmap receiver, and the Lightmaps switch is there for its zones: the menu entry and the
+/// switch of the Lighting panel are enabled, turning it on lights the zones, and the status bar and the panel say the landscape's line
+/// without the shapes' "none for this scene"
+TEST(CUTMtledZones, theLightmapsSwitchLightsTheZonesOfASceneWithoutLightmapReceivers)
+{
+	CEditorFixture f;
+	ZONES_SETUP(f, PlainZone);
+	CViewportCore &core = f.window()->viewport()->core();
+	CLightingController *lighting = f.window()->lighting();
+	ASSERT_TRUE(lighting->lightmapPreview());
+	ASSERT_TRUE(f.document()->zoneBank() != nullptr) << f.document()->zoneBankProblem().toStdString();
+	// nothing of the shapes to lightmap, the landscape to light
+	QString shapes;
+	EXPECT_FALSE(lighting->lightmapPreview()->available(&shapes));
+	EXPECT_EQ(shapes.toStdString(), "No material of the model has the LightMap shader.");
+	QString landscape;
+	EXPECT_TRUE(lighting->zoneLightPreview()->available(&landscape)) << landscape.toStdString();
+	QString reason;
+	EXPECT_TRUE(lighting->lightmapsAvailable(&reason)) << reason.toStdString();
+	QAction *action = f.window()->lightmapsAction();
+	EXPECT_TRUE(action->isEnabled()) << action->toolTip().toStdString();
+	EXPECT_TRUE(action->toolTip().contains("the landscape zones with their lumels")) << action->toolTip().toStdString();
+	f.window()->showLightingPanel();
+	QApplication::processEvents();
+	CLightingPanel *panel = f.window()->lightingPopup()->panel();
+	EXPECT_TRUE(panel->lightmapsCheck()->isEnabled()) << panel->lightmapsCheck()->toolTip().toStdString();
+
+	// on, from the menu as a user does: the zones are lit
+	CZoneLightPreview *preview = f.controller()->zoneLighting();
+	EXPECT_EQ(darkLumels(core, 1, 255), 0u);
+	action->trigger();
+	EXPECT_TRUE(lighting->lighting().Lightmaps);
+	ASSERT_TRUE(waitUntil([preview]() { return preview->status().State == "done" || preview->status().State == "failed"; }, 900000))
+	    << preview->status().State.toStdString();
+	EXPECT_EQ(preview->status().State.toStdString(), "done") << preview->status().Failures.join("; ").toStdString();
+	EXPECT_GE(preview->status().Total, 1u);
+	EXPECT_EQ(preview->status().Done, preview->status().Total);
+	EXPECT_TRUE(preview->status().Failures.isEmpty()) << preview->status().Failures.join("; ").toStdString();
+	EXPECT_TRUE(core.landscapeStaticLighting());
+	EXPECT_GT(darkLumels(core, 1, 255), 0u) << "the lumels of the zone are not those of a lighting";
+	f.settle(100);
+	// the status bar and the panel: the landscape's line, without the shapes' "none for this scene"
+	const QString bar = f.window()->lightmapStatusLabel()->toolTip();
+	EXPECT_TRUE(bar.startsWith("Landscape: ")) << bar.toStdString();
+	EXPECT_FALSE(bar.contains("none for this scene")) << bar.toStdString();
+	const QString line = panel->lightmapStatus()->text();
+	EXPECT_TRUE(line.startsWith("Landscape: ")) << line.toStdString();
+	EXPECT_FALSE(line.contains("none for this scene")) << line.toStdString();
+	f.window()->lightingPopup()->panel()->grab().save(reviewZonesDir() + "/lightmaps_zones_alone_panel.png");
+
+	// off again: the zone as the export writes it
+	action->trigger();
+	f.settle(200);
+	EXPECT_FALSE(core.landscapeStaticLighting());
+	EXPECT_EQ(preview->status().State.toStdString(), "off");
+	EXPECT_TRUE(action->isEnabled());
+	f.window()->lightingPopup()->hide();
 }
 
 TEST(CUTMtledZones, orbitingRelightsTheLandscapeOnlyAtRest)

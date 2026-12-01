@@ -125,6 +125,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	connect(m_Scene, &CSceneBinding::documentShown, m_Lightmaps, &CLightmapPreview::setDocument);
 	// the lumels of the landscape zones, with the same switch
 	m_ZoneLighting = new CZoneLightPreview(m_Window->lighting(), m_Scene, &m_Window->viewport()->core(), this);
+	m_Window->lighting()->setZoneLightPreview(m_ZoneLighting);
 	connect(m_Scene, &CSceneBinding::documentShown, m_ZoneLighting, &CZoneLightPreview::setDocument);
 	connect(m_ZoneLighting, &CZoneLightPreview::changed, this, [this]() {
 		updateLightmapStatus();
@@ -323,12 +324,7 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 void CSessionController::updateLightmapStatus()
 {
 	// the shapes' lightmaps, then the landscape's lumels
-	QStringList lines;
-	if (m_Lightmaps->enabled() && !m_Lightmaps->status().Text.isEmpty())
-		lines << m_Lightmaps->status().Text;
-	if (!m_ZoneLighting->status().Text.isEmpty())
-		lines << m_ZoneLighting->status().Text;
-	m_Window->setLightmapStatus(lines.join(QChar('\n')));
+	m_Window->setLightmapStatus(m_Window->lighting()->lightmapStatusLines().join(QChar('\n')));
 }
 
 CSessionController::~CSessionController()
@@ -337,6 +333,7 @@ CSessionController::~CSessionController()
 	m_Lightmaps->shutdown();
 	m_ZoneLighting->shutdown();
 	m_Window->lighting()->setLightmapPreview(nullptr);
+	m_Window->lighting()->setZoneLightPreview(nullptr);
 	m_Window->setLightmapStatus(QString());
 	m_Window->materialPanel()->setTarget(nullptr);
 	m_Window->materialPanel()->rollouts()->setTextureChooser(nullptr);

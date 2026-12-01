@@ -507,6 +507,8 @@ public:
 	/// The landscape zones the view shows, and the tile bank they are drawn with (null when there is none:
 	/// landscapeProblem says why, and the view shows the zones in a way that cannot be taken for the landscape).
 	virtual std::vector<SPreviewZone> previewZones() const { return std::vector<SPreviewZone>(); }
+	/// Whether previewZones() has any, without making them.
+	virtual bool hasPreviewZones() const { return !previewZones().empty(); }
 	virtual const NL3D::CTileBank *landscapeBank() const { return nullptr; }
 	virtual QString landscapeProblem() const { return QString(); }
 	/// The source file of the tile bank.

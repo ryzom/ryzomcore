@@ -195,6 +195,7 @@ public:
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
 	std::vector<SPreviewZone> previewZones() const override;
+	bool hasPreviewZones() const override;
 	const NL3D::CTileBank *landscapeBank() const override;
 	QString landscapeProblem() const override;
 	QString landscapeBankFile() const override;

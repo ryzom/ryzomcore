@@ -1164,7 +1164,13 @@ TEST(MtledCtrl, AnEndpointWithUntrustedContentGivesTheLandscapeLightingFailureWi
 	qputenv("NL_MTLED_USER_DIR", QDir::toNativeSeparators(user).toUtf8());
 	CZoneLightPreview *preview = f.Editor.controller()->zoneLighting();
 	uint64 from = 0;
-	f.run([&](CCtrlTestClient &client) { from = nextEvent(client); });
+	f.run([&](CCtrlTestClient &client) {
+		from = nextEvent(client);
+		// a scene of zones alone: no lightmap receiver, and the switch is there for its landscape
+		const CJsonValue lightmaps = ok(client, "view.state").get("lighting").get("lightmaps");
+		EXPECT_TRUE(lightmaps.get("available").getBool()) << lightmaps.toString();
+		EXPECT_FALSE(lightmaps.has("unavailable")) << lightmaps.toString();
+	});
 	SLighting lighting = f.Editor.window()->lighting()->lighting();
 	lighting.Lightmaps = true;
 	f.Editor.window()->lighting()->setLighting(lighting);

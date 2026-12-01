@@ -34,6 +34,7 @@
 #include "viewport/file_lights.h"
 #include "viewport/lightmap_preview.h"
 #include "viewport/viewport_core.h"
+#include "viewport/zone_light_preview.h"
 
 #include <nel/misc/debug.h>
 
@@ -201,6 +202,51 @@ void CLightingController::setLightmapPreview(CLightmapPreview *preview)
 		connect(preview, &CLightmapPreview::finished, this, &CLightingController::lightmapsFinished);
 	}
 	emit lightmapsChanged();
+}
+
+void CLightingController::setZoneLightPreview(CZoneLightPreview *preview)
+{
+	if (m_ZonePreview)
+		disconnect(m_ZonePreview, nullptr, this, nullptr);
+	m_ZonePreview = preview;
+	if (preview)
+		connect(preview, &CZoneLightPreview::changed, this, &CLightingController::lightmapsChanged);
+	emit lightmapsChanged();
+}
+
+bool CLightingController::lightmapsAvailable(QString *reason) const
+{
+	QString shapes;
+	if (!m_Preview || m_Preview->available(&shapes))
+	{
+		if (reason)
+			reason->clear();
+		return true;
+	}
+	QString landscape;
+	if (m_ZonePreview && m_ZonePreview->available(&landscape))
+	{
+		if (reason)
+			reason->clear();
+		return true;
+	}
+	// what each of the two calculations misses
+	if (reason)
+		*reason = m_ZonePreview ? QString("Lightmaps has nothing to light in this scene. Shapes: %1 Landscape: %2").arg(shapes, landscape) : shapes;
+	return false;
+}
+
+QStringList CLightingController::lightmapStatusLines() const
+{
+	QStringList lines;
+	const bool shapes = m_Preview && m_Preview->available();
+	const bool landscape = m_ZonePreview && m_ZonePreview->available();
+	// a scene whose landscape alone is lit: "none for this scene" of the shapes says nothing then
+	if (m_Preview && m_Preview->enabled() && !m_Preview->status().Text.isEmpty() && (shapes || !landscape))
+		lines << m_Preview->status().Text;
+	if (m_ZonePreview && !m_ZonePreview->status().Text.isEmpty())
+		lines << m_ZonePreview->status().Text;
+	return lines;
 }
 
 void CLightingController::setDocument(IEditorDocument *document)

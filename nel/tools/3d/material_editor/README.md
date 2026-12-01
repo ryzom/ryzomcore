@@ -522,6 +522,13 @@ the file is read once and the lights are those of the load the view shows.
 The Lighting panel's Lightmaps switch (View > Lighting > Lightmaps; the settings keep it,
 `lighting/lightmaps`) shows LightMap materials with their lightmaps instead of their Normal stand-ins
 (`viewport/lightmap_preview.h`). Off, the view is exactly what it was before it was switched on.
+It drives two calculations, the shapes' lightmaps and the lumels of the landscape zones (both below), and is
+available when the shown model has something for either: a lightmap receiver, or landscape zones with their tile
+bank (`CLightingController::lightmapsAvailable`). Disabled, its tooltip says what each of the two misses
+("Lightmaps has nothing to light in this scene. Shapes: ... Landscape: ..."). The status bar and the panel's status
+line show the two together, the shapes' line above the landscape's (`CLightingController::lightmapStatusLines`); a
+scene whose landscape alone is lit shows the landscape's line alone. `view.state` says it as `lighting.lightmaps.available`
+and `unavailable`.
 
 - **The calculation.** The shown model's document gives its lightmap scene
   (`NLMTLDOC::ILightmapSceneSource`, `doc/backend.h`): for a `.max` file what

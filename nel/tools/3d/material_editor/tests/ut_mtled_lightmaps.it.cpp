@@ -1709,12 +1709,19 @@ TEST(CUTMtledLightmaps, aGenericModelHasNone)
 	QString reason;
 	EXPECT_FALSE(preview->available(&reason));
 	EXPECT_TRUE(reason.contains("carries no lightmap scene")) << reason.toStdString();
+	// nor landscape zones: the switch has nothing to light, and says what each of the two misses
+	QString both;
+	EXPECT_FALSE(f.window()->lighting()->lightmapsAvailable(&both));
+	EXPECT_TRUE(both.startsWith("Lightmaps has nothing to light in this scene. Shapes: A model file carries no lightmap scene")) << both.toStdString();
+	EXPECT_TRUE(both.endsWith(" Landscape: The scene has no landscape zones.")) << both.toStdString();
 	f.window()->showLightingPanel();
 	QApplication::processEvents();
 	CLightingPanel *panel = f.window()->lightingPopup()->panel();
 	EXPECT_FALSE(panel->lightmapsCheck()->isEnabled());
 	EXPECT_TRUE(panel->lightmapsCheck()->toolTip().contains("carries no lightmap scene"));
+	EXPECT_TRUE(panel->lightmapsCheck()->toolTip().contains("Landscape: The scene has no landscape zones.")) << panel->lightmapsCheck()->toolTip().toStdString();
 	EXPECT_FALSE(f.window()->lightmapsAction()->isEnabled());
+	EXPECT_EQ(f.window()->lightmapsAction()->toolTip(), both);
 	f.window()->lighting()->setLightmaps(true);
 	QApplication::processEvents();
 	QApplication::processEvents();

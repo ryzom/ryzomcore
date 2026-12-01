@@ -1153,6 +1153,16 @@ std::vector<SPreviewZone> CDocumentBindingDocument::previewZones() const
 	return zones;
 }
 
+bool CDocumentBindingDocument::hasPreviewZones() const
+{
+	if (!m_Document)
+		return false;
+	for (const NLMTLDOC::SDocZone &zone : m_Document->zones())
+		if (!zone.Patches.empty())
+			return true;
+	return false;
+}
+
 const NL3D::CTileBank *CDocumentBindingDocument::landscapeBank() const
 {
 	return m_Document ? m_Document->zoneBank() : nullptr;

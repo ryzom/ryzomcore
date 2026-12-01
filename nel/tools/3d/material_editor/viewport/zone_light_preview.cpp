@@ -291,12 +291,26 @@ void CZoneLightPreview::setDocument(IEditorDocument *document)
 	m_Status = SStatus();
 	m_Core->setLandscapeStaticLighting(false);
 	onLightingChanged();
+	// whether the Lightmaps switch has zones to light follows the model shown, whether the switch is on or not
+	emit changed();
+}
+
+bool CZoneLightPreview::available(QString *reason) const
+{
+	QString why;
+	if (!m_Document || !m_Document->hasPreviewZones())
+		why = "The scene has no landscape zones.";
+	else if (!m_Document->landscapeBank())
+		why = QString("The landscape zones are not lit without their tile bank. %1").arg(m_Document->landscapeProblem());
+	if (reason)
+		*reason = why;
+	return why.isEmpty();
 }
 
 void CZoneLightPreview::onLightingChanged()
 {
 	const SLighting &lighting = m_Lighting->lighting();
-	const bool zones = m_Document && !m_Document->previewZones().empty();
+	const bool zones = m_Document && m_Document->hasPreviewZones();
 	const bool on = lighting.Lightmaps && zones && m_Document->landscapeBank();
 	if (!on)
 	{

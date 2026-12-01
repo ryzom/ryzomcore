@@ -95,6 +95,9 @@ public:
 	/// The time the changes settle in before a calculation starts, in milliseconds (250 by default).
 	void setSettleDelay(int msecs) { m_Settle.setInterval(msecs); }
 	const SStatus &status() const { return m_Status; }
+	/// Whether the shown model has landscape zones to light, with their tile bank (asked whether the switch is on or not);
+	/// false with what is missing (CLightingController::lightmapsAvailable).
+	bool available(QString *reason = nullptr) const;
 	/// Stops the child process; shutdown also removes its files.
 	void cancel();
 	void shutdown();

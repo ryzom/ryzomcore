@@ -96,6 +96,10 @@ const int s_RightColumn = 30;
 /// View > Lighting > File Lights lists this many lights of a file; the panel lists them all.
 const int s_FileLightsInMenu = 40;
 
+/// View > Lighting > Lightmaps while it has something to light.
+const char *s_LightmapsActionTip = "Show LightMap materials with their lightmaps and the landscape zones with their lumels, calculated in the background. "
+                                   "Off, LightMap materials are drawn as Normal materials lit by the lights.";
+
 /// The entries of the start page's list of recent files.
 const int s_RecentOnStartPage = 6;
 
@@ -1415,7 +1419,7 @@ void CMainWindow::createLightingMenu()
 	m_LightmapsAction = menu->addAction("Light&maps");
 	m_LightmapsAction->setObjectName("lightmapsAction");
 	m_LightmapsAction->setCheckable(true);
-	m_LightmapsAction->setToolTip("Show LightMap materials with their lightmaps, calculated in the background. Off, they are drawn as Normal materials lit by the lights.");
+	m_LightmapsAction->setToolTip(s_LightmapsActionTip);
 	connect(m_LightmapsAction, &QAction::triggered, this, [this](bool checked) { m_Lighting->setLightmaps(checked); });
 	menu->addSeparator();
 	m_PresetGroup = new QActionGroup(this);
@@ -1492,9 +1496,9 @@ void CMainWindow::updateLightingMenu()
 	}
 	m_LightmapsAction->setChecked(lighting.Lightmaps);
 	QString unavailable;
-	const bool available = !m_Lighting->lightmapPreview() || m_Lighting->lightmapPreview()->available(&unavailable);
+	const bool available = m_Lighting->lightmapsAvailable(&unavailable);
 	m_LightmapsAction->setEnabled(available);
-	m_LightmapsAction->setToolTip(available ? QString("Show LightMap materials with their lightmaps, calculated in the background. Off, they are drawn as Normal materials lit by the lights.") : unavailable);
+	m_LightmapsAction->setToolTip(available ? QString::fromLatin1(s_LightmapsActionTip) : unavailable);
 	// the preset the lighting matches; none checked when it matches none
 	const int preset = m_Lighting->preset();
 	const QList<QAction *> presets = m_PresetGroup->actions();
