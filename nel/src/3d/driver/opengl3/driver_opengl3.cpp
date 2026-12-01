@@ -429,10 +429,11 @@ CDriverGL3::~CDriverGL3()
 }
 
 // --------------------------------------------------
-// The text of the compiler of a shader that setupDisplay compiles to learn what the context has, a log line for each of
-// its lines
-static void logProbeText(const std::string &text)
+// The text of the compiler of a shader that setupDisplay compiles to learn what the context has, on one line: the
+// end of the reason of what the driver chose from it
+static std::string probeTextReason(const std::string &text)
 {
+	std::string reason;
 	std::vector<std::string> lines;
 	explode(text, std::string("\n"), lines, true);
 	for (size_t i = 0; i < lines.size(); ++i)
@@ -440,9 +441,12 @@ static void logProbeText(const std::string &text)
 		std::string line = lines[i];
 		while (!line.empty() && (line[line.size() - 1] == '\r' || line[line.size() - 1] == ' '))
 			line.resize(line.size() - 1);
-		if (!line.empty())
-			nlinfo("3D:   %s", line.c_str());
+		if (line.empty())
+			continue;
+		reason += reason.empty() ? ", the compiler says: " : " / ";
+		reason += line;
 	}
+	return reason.empty() ? std::string(", the compiler gives no text") : reason;
 }
 
 // --------------------------------------------------
@@ -498,12 +502,12 @@ uint32 CDriverGL3::countCombinedPrograms() const
 }
 
 // --------------------------------------------------
-void CDriverGL3::reportCombinedProgramError(const char *kind, const char *consequence)
+std::string CDriverGL3::describeCombinedProgramError(const char *kind, const char *consequence)
 {
 	const char *renderer = (const char *)glGetString(GL_RENDERER);
 	const char *version = (const char *)glGetString(GL_VERSION);
-	nlwarning("3D: The combined %s program %s that this context needs cannot be built: %s. Renderer %s, version %s. %s. "
-	          "Update the graphics driver; if the warning stays, report it with this log and the name of the graphics card",
+	return NLMISC::toString("The combined %s program %s that this context needs cannot be built: %s. Renderer %s, version %s. %s. "
+	                        "Update the graphics driver; if the warning stays, report it with this log and the name of the graphics card",
 	    kind, m_CombinedProgramName.empty() ? "(unnamed)" : ("'" + m_CombinedProgramName + "'").c_str(),
 	    m_CombinedProgramError.empty() ? "no compiler text (see the log above)" : m_CombinedProgramError.c_str(),
 	    renderer ? renderer : "unknown", version ? version : "unknown", consequence);
@@ -537,6 +541,54 @@ void CDriverGL3::refuseDisplayForCombinedProgram(const char *kind)
 	// what the display made so far goes with it, as when a display is released
 	_Initialized = true;
 	release();
+}
+
+// --------------------------------------------------
+void CDriverGL3::recordContextForReport()
+{
+	// (the display is refused when the context is not the one the driver requires, also when there is none: the
+	// report then has what there is to tell)
+	const char *vendor = (const char *)glGetString(GL_VENDOR);
+	const char *renderer = (const char *)glGetString(GL_RENDERER);
+	const char *version = (const char *)glGetString(GL_VERSION);
+	recordReportEntry(CDriverReportEntry::Identity, "vendor", "Vendor", vendor ? vendor : "");
+	recordReportEntry(CDriverReportEntry::Identity, "renderer", "Renderer", renderer ? renderer : "");
+	recordReportEntry(CDriverReportEntry::Identity, "version", "Version", version ? version : "");
+	const char *language = (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION);
+	recordReportEntry(CDriverReportEntry::Identity, "shading_language_version", "Shading language version", language ? language : "");
+
+	GLint maxTextureSize = 0;
+	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
+	recordReportEntry(CDriverReportEntry::Limit, "texture_size", "Largest texture", NLMISC::toString("%dx%d", (sint)maxTextureSize, (sint)maxTextureSize));
+	recordReportEntry(CDriverReportEntry::Limit, "pixel_program_textures", "Textures of a pixel program", NLMISC::toString("%d", (sint)_Extensions.MaxFragmentTextureImageUnits));
+	recordReportEntry(CDriverReportEntry::Capability, "texture_compression_s3tc", "S3TC texture compression (DXTC)", _Extensions.EXTTextureCompressionS3TC ? "yes" : "no",
+	    _Extensions.EXTTextureCompressionS3TC ? "" : "the compressed textures of the game are decompressed when they are loaded, and take more memory");
+	recordReportEntry(CDriverReportEntry::Capability, "buffer_storage", "Buffer storage that stays mapped", _Extensions.ARBBufferStorage ? "yes" : "no");
+
+	// the extensions of the context, and those of its window system. A context that is not the one the driver
+	// requires (the display is about to be refused) may not have the function that lists them.
+	std::vector<std::string> lists;
+	GLint numExt = 0;
+	if (_Extensions.GLCore)
+		glGetIntegerv(GL_NUM_EXTENSIONS, &numExt);
+	for (GLint i = 0; i < numExt; ++i)
+	{
+		const char *name = (const char *)nglGetStringi(GL_EXTENSIONS, i);
+		if (name)
+			lists.push_back(name);
+	}
+#if NL3D_GL3_EGL
+	const char *windowSystem = eglQueryString(m_EglDisplay, EGL_EXTENSIONS);
+#elif defined(NL_OS_WINDOWS)
+	const char *windowSystem = nwglGetExtensionsStringARB ? nwglGetExtensionsStringARB(_hDC) : nullptr;
+#elif defined(NL_OS_UNIX) && !defined(NL_OS_MAC) && !defined(__EMSCRIPTEN__)
+	const char *windowSystem = glXQueryExtensionsString(_dpy, DefaultScreen(_dpy));
+#else
+	const char *windowSystem = nullptr;
+#endif
+	if (windowSystem)
+		lists.push_back(windowSystem);
+	recordExtensions(lists);
 }
 
 bool CDriverGL3::setupDisplay()
@@ -583,13 +635,15 @@ bool CDriverGL3::setupDisplay()
 	if (_Extensions.IsANGLE) // only if ANGLE is detected via GL_RENDERER
 		_MaxLightTableSize = NL_OPENGL3_REDUCED_LIGHT_TABLE;
 #endif
-	nlinfo("3D: Light table size: %d (ANGLE: %s, Windows: %s, Android: %s)",
-	    _MaxLightTableSize,
-	    _Extensions.IsANGLE ? "yes" : "no",
-	    _Extensions.IsWindowsPlatform ? "yes" : "no",
-	    _Extensions.IsAndroidPlatform ? "yes" : "no");
+	recordDecision("light_table", "Light table", NLMISC::toString("%u lights", (uint)_MaxLightTableSize),
+	    NLMISC::toString("%s; ANGLE: %s, Windows: %s, Android: %s",
+	        _MaxLightTableSize == NL_OPENGL3_MAX_LIGHT_TABLE_CAPACITY ? "the whole table" : "a smaller table, as ANGLE links the programs that read the whole one too slowly",
+	        _Extensions.IsANGLE ? "yes" : "no",
+	        _Extensions.IsWindowsPlatform ? "yes" : "no",
+	        _Extensions.IsAndroidPlatform ? "yes" : "no"));
 
 	// Check required extensions!!
+	recordContextForReport();
 	if (!_Extensions.GLCore)
 	{
 		nlwarning("Missing required GL 3.30 Core features. Update your driver");
@@ -600,7 +654,7 @@ bool CDriverGL3::setupDisplay()
 		if (_Extensions.ARBSeparateShaderObjects && (m_Diagnostics & DiagnosticNoSeparablePrograms))
 		{
 			m_SupportSSO = false;
-			nlinfo("3D: the driver does as on a context without separable programs, as its diagnostics ask");
+			recordDecision("separable_programs", "Separable programs", "not used", "the driver does as on a context without them, as its diagnostics ask");
 		}
 		else if (!_Extensions.ARBSeparateShaderObjects)
 		{
@@ -612,9 +666,18 @@ bool CDriverGL3::setupDisplay()
 			}
 			else
 			{
-				nlwarning("Missing recommended GL extension: GL_ARB_separate_shader_objects. Update your driver");
+				recordDecision("separable_programs", "Separable programs", "no",
+				    "missing recommended GL extension: GL_ARB_separate_shader_objects, the driver draws with its linked programs only. Update your driver", true);
 			}
 		}
+		else
+		{
+			recordDecision("separable_programs", "Separable programs", "yes", "GL_ARB_separate_shader_objects");
+		}
+	}
+	else
+	{
+		recordDecision("separable_programs", "Separable programs", "no", "an OpenGL ES context has none");
 	}
 #ifndef USE_OPENGLES3
 	// The shading language of the linked programs. Their text is OpenGL ES 3.00, the language of the
@@ -637,20 +700,21 @@ bool CDriverGL3::setupDisplay()
 		if (!_Extensions.ARBES3Compatibility)
 		{
 			m_LinkedDesktopGLSL = true;
-			nlinfo("3D: the linked programs are compiled as GLSL 3.30, the context has no OpenGL ES 3.00 shading language (OpenGL 4.3 or GL_ARB_ES3_compatibility)");
+			recordDecision("linked_program_language", "Shading language of the linked programs", "GLSL 3.30",
+			    "the context has no OpenGL ES 3.00 shading language (OpenGL 4.3 or GL_ARB_ES3_compatibility)");
 		}
 		else if (!supportESShaderClipDistance(esLog))
 		{
 			m_LinkedDesktopGLSL = true;
-			nlinfo("3D: the linked programs are compiled as GLSL 3.30, the OpenGL ES 3.00 shaders of this context have no gl_ClipDistance (GL_EXT_clip_cull_distance): a shader that requires it does not compile%s",
-			    esLog.empty() ? ", the compiler gives no text" : ", the compiler says:");
-			logProbeText(esLog);
+			recordDecision("linked_program_language", "Shading language of the linked programs", "GLSL 3.30",
+			    "the OpenGL ES 3.00 shaders of this context have no gl_ClipDistance (GL_EXT_clip_cull_distance): a shader that requires it does not compile" + probeTextReason(esLog));
 		}
 		else
 		{
 			m_LinkedDesktopGLSL = false;
-			nlinfo("3D: the linked programs are compiled in the OpenGL ES 3.00 shading language, with gl_ClipDistance from GL_EXT_clip_cull_distance");
+			recordDecision("linked_program_language", "Shading language of the linked programs", "OpenGL ES 3.00", "with gl_ClipDistance from GL_EXT_clip_cull_distance");
 		}
+		recordDecision("clip_planes", "Clip planes", "in the vertex programs", "gl_ClipDistance");
 	}
 #else
 	// An OpenGL ES context: the vertex programs write the clip distances where the ES shaders have
@@ -660,14 +724,14 @@ bool CDriverGL3::setupDisplay()
 		std::string esLog;
 		m_PPClipPlanes = !supportESShaderClipDistance(esLog);
 		_DriverGLStates.setPPClipPlanes(m_PPClipPlanes);
+		recordDecision("linked_program_language", "Shading language of the linked programs", "OpenGL ES 3.00", "the shading language of the context");
 		if (m_PPClipPlanes)
 		{
-			nlinfo("3D: clip planes in the pixel programs, the shaders of this context have no gl_ClipDistance (GL_EXT_clip_cull_distance): a shader that requires it does not compile%s",
-			    esLog.empty() ? ", the compiler gives no text" : ", the compiler says:");
-			logProbeText(esLog);
+			recordDecision("clip_planes", "Clip planes", "in the pixel programs",
+			    "the shaders of this context have no gl_ClipDistance (GL_EXT_clip_cull_distance): a shader that requires it does not compile" + probeTextReason(esLog));
 		}
 		else
-			nlinfo("3D: clip planes through gl_ClipDistance (GL_EXT_clip_cull_distance)");
+			recordDecision("clip_planes", "Clip planes", "in the vertex programs", "gl_ClipDistance from GL_EXT_clip_cull_distance");
 	}
 #endif
 
@@ -812,9 +876,11 @@ bool CDriverGL3::setupDisplay()
 		}
 #endif
 		if (_StreamMode)
-			nlinfo("3D: stream mode, the uniform blocks, the indices of the draws and the vertices of the stream vertex buffers are written into stream buffers");
+			recordDecision("buffer_mode", "Buffer mode", "stream",
+			    "the uniform blocks, the indices of the draws and the vertices of the stream vertex buffers are written into stream buffers");
 		else
-			nlinfo("3D: per-buffer mode, the uniform blocks, the indices of the draws and the stream vertex buffers have GL buffers of their own: %s", reason);
+			recordDecision("buffer_mode", "Buffer mode", "per-buffer",
+			    std::string("the uniform blocks, the indices of the draws and the stream vertex buffers have GL buffers of their own: ") + reason);
 	}
 
 	// The uniform buffer ranges that change for a draw go out in one call where the context
@@ -823,12 +889,13 @@ bool CDriverGL3::setupDisplay()
 	_DriverGLStates.enableMultiBind(_Extensions.ARBMultiBind);
 	// (ranges are only bound in stream mode)
 	if (_StreamMode)
-		nlinfo("3D: uniform buffer ranges are bound %s", _Extensions.ARBMultiBind ? "several in one call (glBindBuffersRange)" : "one per call, the context has no glBindBuffersRange (OpenGL 4.4 or GL_ARB_multi_bind)");
+		recordDecision("uniform_range_binding", "Uniform buffer ranges", _Extensions.ARBMultiBind ? "bound several in one call" : "bound one per call",
+		    _Extensions.ARBMultiBind ? "glBindBuffersRange" : "the context has no glBindBuffersRange (OpenGL 4.4 or GL_ARB_multi_bind)");
 #else
 	_DriverGLStates.enableMultiBind(false);
 #ifndef USE_OPENGLES3
 	if (_StreamMode)
-		nlinfo("3D: uniform buffer ranges are bound one per call, NL3D_GL3_MULTI_BIND is 0");
+		recordDecision("uniform_range_binding", "Uniform buffer ranges", "bound one per call", "NL3D_GL3_MULTI_BIND is 0");
 #endif
 #endif
 
@@ -837,9 +904,10 @@ bool CDriverGL3::setupDisplay()
 	if (_StreamMode)
 	{
 #if NL3D_GL3_PERSISTENT_VERTEX_BUFFERS
-		nlinfo("3D: the vertex buffers of the FullRewrite and UnsynchronizedWrite usages have storage that stays mapped");
+		recordDecision("rewritten_vertex_buffers", "Vertex buffers that are rewritten", "storage that stays mapped", "the vertex buffers of the FullRewrite and UnsynchronizedWrite usages");
 #else
-		nlinfo("3D: the vertex buffers of the FullRewrite and UnsynchronizedWrite usages are mapped for every lock, NL3D_GL3_PERSISTENT_VERTEX_BUFFERS is 0");
+		recordDecision("rewritten_vertex_buffers", "Vertex buffers that are rewritten", "mapped for every lock",
+		    "the vertex buffers of the FullRewrite and UnsynchronizedWrite usages, NL3D_GL3_PERSISTENT_VERTEX_BUFFERS is 0");
 #endif
 	}
 #endif
@@ -849,9 +917,10 @@ bool CDriverGL3::setupDisplay()
 	if (_StreamMode)
 	{
 #if NL3D_GL3_TEXTURE_UPLOAD_STREAM
-		nlinfo("3D: the pixels of the rectangles of textures that are updated in part are written into a stream buffer");
+		recordDecision("partial_texture_updates", "Textures that are updated in part", "through a stream buffer", "the pixels of the rectangles are written into a stream buffer");
 #else
-		nlinfo("3D: the pixels of the rectangles of textures that are updated in part go through a buffer that is mapped for each, NL3D_GL3_TEXTURE_UPLOAD_STREAM is 0");
+		recordDecision("partial_texture_updates", "Textures that are updated in part", "through a buffer mapped for each",
+		    "the pixels of the rectangles go through a buffer that is mapped for each, NL3D_GL3_TEXTURE_UPLOAD_STREAM is 0");
 #endif
 	}
 #endif
@@ -866,15 +935,16 @@ bool CDriverGL3::setupDisplay()
 	m_CombinedProgramName.clear();
 	// IDriver::DiagnosticPerMaterialPrograms: the display draws with the programs generated for each material, as a
 	// reference of what the combined ones draw; nothing failed, so nothing is said but that
+	const char *combinedReason = "the programs of the driver, each for many materials";
 	if (m_Diagnostics & DiagnosticPerMaterialPrograms)
 	{
 		if (m_SupportSSO)
 		{
 			m_UseMegaShaders = false;
-			nlinfo("3D: the display draws with the programs generated for each material, as the diagnostics of the driver ask");
+			recordDecision("material_programs", "Programs of the materials", "generated for each material", "as the diagnostics of the driver ask");
 		}
 		else
-			nlinfo("3D: the diagnostics of the driver ask for the programs generated for each material, which need separable programs: the display draws with the combined ones");
+			combinedReason = "the diagnostics of the driver ask for the programs generated for each material, which need separable programs";
 	}
 	if (m_UseMegaShaders)
 	{
@@ -890,11 +960,12 @@ bool CDriverGL3::setupDisplay()
 				refuseDisplayForCombinedProgram(failed);
 				return false;
 			}
-			reportCombinedProgramError(failed, "The driver draws with the programs it generates for each material instead, which are slower");
+			recordDecision("material_programs", "Programs of the materials", "generated for each material",
+			    describeCombinedProgramError(failed, "The driver draws with the programs it generates for each material instead, which are slower"), true);
 			m_UseMegaShaders = false;
 		}
 		else
-			nlinfo("GL3: Mega shaders initialized");
+			recordDecision("material_programs", "Programs of the materials", "combined", combinedReason);
 	}
 	// Without the combined programs nothing is linked (a program of the user is linked with a combined one, or with a
 	// program of the user, by setupUserLinkedPrograms, which the draws of the programs generated for each material do
@@ -912,11 +983,12 @@ bool CDriverGL3::setupDisplay()
 				refuseDisplayForCombinedProgram("linked");
 				return false;
 			}
-			reportCombinedProgramError("linked", "The driver draws with the separable combined programs instead");
+			recordDecision("combined_program_linking", "Combined programs", "separable programs in a pipeline",
+			    describeCombinedProgramError("linked", "The driver draws with the separable combined programs instead"), true);
 			m_LinkedMegaShaders = false;
 		}
 		else
-			nlinfo("GL3: Linked mega shaders initialized");
+			recordDecision("combined_program_linking", "Combined programs", "linked programs", "the vertex and the pixel program of a draw are one linked program");
 	}
 
 	_PPLExponent = 1.f;

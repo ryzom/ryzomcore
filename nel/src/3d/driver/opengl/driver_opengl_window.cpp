@@ -742,6 +742,9 @@ bool CDriverGL::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool re
 {
 	H_AUTO_OGL(CDriverGL_setDisplay)
 
+	// the report of the driver has this display as refused, unless the end of this function is reached
+	CDisplayReportScope reportScope(*this);
+
 	if (!mode.OffScreen)
 		NLMISC::INelContext::getInstance().setWindowedApplication(true);
 
@@ -1394,6 +1397,7 @@ bool CDriverGL::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool re
 	if (show || !_CurrentMode.Windowed)
 		showWindow(true);
 
+	reportScope.started();
 	return true;
 }
 

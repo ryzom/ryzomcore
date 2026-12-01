@@ -387,6 +387,110 @@ void testStartup(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// The report of the driver (IDriver::getDriverReport): what the driver draws through, what the application gets, what
+// the device can do, and what the driver chose for its display, each choice logged once
+
+template <TTestDriver D>
+void testDriverReport(CDriverIT<D> &)
+{
+	CTestDriver *d = CDriverIT<D>::s_Driver;
+	IDriver *drv = d->driver();
+	CDriverReport report;
+	drv->getDriverReport(report);
+	saveText(report.toText(), toString("%s_report.txt", testDriverName(D)));
+	std::cout << "  the report of the driver is in " << testDriverName(D) << "_report.txt: " << report.Entries.size() << " lines, "
+	          << report.Extensions.size() << " extensions" << std::endl;
+
+	EXPECT_EQ(report.DisplayState, CDriverReport::DisplayStarted);
+	EXPECT_TRUE(report.DisplayFailure.empty()) << report.DisplayFailure;
+	EXPECT_EQ(report.getValue("driver"), drv->getDriverInformation());
+
+	// every line has its key once, a label and a value, and the lines are by kind
+	std::set<std::string> keys;
+	uint decisions = 0;
+	for (size_t i = 0; i < report.Entries.size(); ++i)
+	{
+		const CDriverReportEntry &entry = report.Entries[i];
+		EXPECT_TRUE(keys.insert(entry.Key).second) << entry.Key << " is there twice";
+		EXPECT_FALSE(entry.Key.empty());
+		EXPECT_FALSE(entry.Label.empty()) << entry.Key;
+		EXPECT_FALSE(entry.Value.empty()) << entry.Key;
+		if (i > 0)
+			EXPECT_LE(report.Entries[i - 1].Kind, entry.Kind) << entry.Key;
+		if (entry.Kind == CDriverReportEntry::Decision)
+			++decisions;
+	}
+
+	// the lines of the features are what the queries of the driver tell the engine
+	EXPECT_EQ(report.isYes("bloom"), drv->supportBloomEffect());
+	EXPECT_EQ(report.isYes("fxaa"), drv->supportBloomEffect() && drv->supportNonPowerOfTwoTextures());
+	EXPECT_EQ(report.isYes("gpu_skinning"), drv->supportVertexProgram(IProgram::glsl3vi) && drv->supportLargeUBOArrays());
+	EXPECT_EQ(report.isYes("water_shader"), drv->supportWaterShader());
+	EXPECT_EQ(report.isYes("water_scene_reflections"), drv->supportWaterShader() && drv->supportVertexProgramClipPlanes());
+	EXPECT_EQ(report.isYes("lens_flares"), drv->supportOcclusionQuery());
+	EXPECT_EQ(report.isYes("monitor_colors"), drv->supportMonitorColorProperties());
+	EXPECT_EQ(report.getValue("texture_stages"), toString("%u", drv->getNbTextureStages()));
+	// a feature that is not there says why
+	for (size_t i = 0; i < report.Entries.size(); ++i)
+	{
+		const CDriverReportEntry &entry = report.Entries[i];
+		if (entry.Kind == CDriverReportEntry::Feature && entry.Value != "yes")
+			EXPECT_FALSE(entry.Reason.empty()) << entry.Key << " is '" << entry.Value << "' without a reason";
+	}
+
+	// each driver has its device and its choices
+	EXPECT_GT(decisions, 0u);
+	if (D == TestDriverDirect3d)
+	{
+		EXPECT_FALSE(report.getValue("adapter").empty());
+		EXPECT_FALSE(report.getValue("vertex_processing").empty());
+		EXPECT_TRUE(report.Extensions.empty());
+	}
+	else
+	{
+		EXPECT_FALSE(report.getValue("renderer").empty());
+		EXPECT_FALSE(report.getValue("version").empty());
+		EXPECT_GT(report.Extensions.size(), 10u);
+		EXPECT_TRUE(std::is_sorted(report.Extensions.begin(), report.Extensions.end()));
+	}
+	if (D == TestDriverOpenGl)
+	{
+		EXPECT_FALSE(report.getValue("vertex_buffers").empty());
+		EXPECT_FALSE(report.getValue("vertex_programs").empty());
+	}
+	if (D == TestDriverOpenGl3 || D == TestDriverOpenGlEs3)
+	{
+		EXPECT_EQ(report.getValue("material_programs"), "combined");
+		EXPECT_EQ(report.getValue("combined_program_linking"), "linked programs");
+		EXPECT_FALSE(report.getValue("buffer_mode").empty());
+		EXPECT_FALSE(report.getValue("linked_program_language").empty());
+		EXPECT_FALSE(report.getValue("clip_planes").empty());
+		IDriver::CProgramStats stats;
+		ASSERT_TRUE(drv->getProgramStats(stats));
+		EXPECT_EQ(report.getValue("clip_planes") == "in the pixel programs", stats.PixelClipPlanes);
+	}
+
+	// a choice is logged once when the display is set, as the report has it
+	const std::vector<CLogCapture::CLine> &startup = d->startupLog();
+	for (size_t i = 0; i < report.Entries.size(); ++i)
+	{
+		const CDriverReportEntry &entry = report.Entries[i];
+		if (entry.Kind != CDriverReportEntry::Decision)
+			continue;
+		const std::string line = "3D: " + entry.Label + ": " + entry.Value;
+		uint count = 0;
+		for (size_t j = 0; j < startup.size(); ++j)
+			count += startup[j].Text.find(line) != std::string::npos ? 1 : 0;
+		EXPECT_EQ(count, 1u) << "'" << line << "' in the log of the display";
+	}
+
+	// the text form holds all of it
+	CDriverReport read;
+	EXPECT_TRUE(read.fromText(report.toText()));
+	EXPECT_EQ(read.toText(), report.toText());
+}
+
+// ***************************************************************************
 // A frame is drawn and read back
 
 template <TTestDriver D>
@@ -3102,9 +3206,37 @@ void testLesserContexts(CDriverIT<D> &)
 			EXPECT_EQ(countLines(startup, CLog::LOG_WARNING, nullptr), 1u) << "one warning says why the display is refused:\n"
 			                                                               << formatLog(startup);
 			EXPECT_EQ(countLines(startup, CLog::LOG_WARNING, "The display is refused"), 1u);
+			// and the report of the driver has it, with what the driver chose before it gave up
+			CDriverReport refused;
+			own.driver()->getDriverReport(refused);
+			EXPECT_EQ(refused.DisplayState, CDriverReport::DisplayRefused);
+			EXPECT_NE(refused.DisplayFailure.find("The display is refused"), std::string::npos) << refused.DisplayFailure;
+			EXPECT_EQ(refused.DisplayFailure.find('\n'), std::string::npos) << "the one warning is the reason: " << refused.DisplayFailure;
+			EXPECT_FALSE(refused.getValue("driver").empty());
+			EXPECT_EQ(refused.find("bloom"), nullptr) << "a display that is refused gives nothing";
+			if (lesser.Diagnostics & IDriver::DiagnosticNoSeparablePrograms)
+				EXPECT_EQ(refused.getValue("separable_programs"), "not used");
 			continue;
 		}
 		ASSERT_TRUE(opened) << error;
+		{
+			CDriverReport lesserReport;
+			own.driver()->getDriverReport(lesserReport);
+			EXPECT_EQ(lesserReport.DisplayState, CDriverReport::DisplayStarted);
+			if (lesser.Diagnostics & IDriver::DiagnosticNoSeparablePrograms)
+				EXPECT_EQ(lesserReport.getValue("separable_programs"), "not used");
+			if (lesser.Diagnostics & IDriver::DiagnosticFailCombinedVertexProgram)
+				EXPECT_EQ(lesserReport.getValue("material_programs"), "generated for each material");
+			else
+				EXPECT_EQ(lesserReport.getValue("material_programs"), "combined");
+			if (lesser.Diagnostics & IDriver::DiagnosticFailLinkedProgram)
+			{
+				EXPECT_EQ(lesserReport.getValue("combined_program_linking"), "separable programs in a pipeline");
+				// the warning is the reason of the choice
+				ASSERT_NE(lesserReport.find("combined_program_linking"), nullptr);
+				EXPECT_NE(lesserReport.find("combined_program_linking")->Reason.find(lesser.Warning), std::string::npos);
+			}
+		}
 		EXPECT_EQ(countLines(startup, CLog::LOG_WARNING, nullptr), lesser.Warning ? 1u : 0u) << formatLog(startup);
 		if (lesser.Warning)
 			EXPECT_EQ(countLines(startup, CLog::LOG_WARNING, lesser.Warning), 1u) << "one warning says what the driver draws with";
@@ -3727,10 +3859,9 @@ void testLinkedVersionLines(CDriverIT<D> &)
 	}
 
 	// another #version line: refused where the driver compiles the linked programs as GLSL 3.30
-	bool desktopGlsl = false;
-	const std::vector<CLogCapture::CLine> &startup = CDriverIT<D>::s_Driver->startupLog();
-	for (size_t i = 0; i < startup.size(); ++i)
-		desktopGlsl = desktopGlsl || startup[i].Text.find("the linked programs are compiled as GLSL 3.30") != std::string::npos;
+	CDriverReport driverReport;
+	drv->getDriverReport(driverReport);
+	const bool desktopGlsl = driverReport.getValue("linked_program_language") == "GLSL 3.30";
 	if (!desktopGlsl)
 	{
 		std::cout << "  this context compiles the linked programs in its OpenGL ES shading language: the refusal of another #version line is not checked" << std::endl;
@@ -3848,6 +3979,7 @@ void testProgramVariants(CDriverIT<D> &)
 	TEST_F(CUTDriverOpenGlEs3, name) { function(*this); }
 
 NL_DRIVER_TEST(startup, testStartup)
+NL_DRIVER_TEST(driverReport, testDriverReport)
 NL_DRIVER_TEST(programVariants, testProgramVariants)
 NL_DRIVER_TEST(lesserContexts, testLesserContexts)
 NL_DRIVER_TEST(displayAgain, testDisplayAgain)

@@ -737,6 +737,10 @@ public:
 	virtual bool			supportVertexProgramClipPlanes() const;
 	/// Why the vertex programs of this context do not clip, NULL when they do (supportVertexProgramClipPlanes)
 	const char *vertexProgramClipPlanesMissing() const;
+	// What the context of the display is, for the report of the driver (IDriver::getDriverReport): its names, its
+	// limits and its extensions
+	void recordContextForReport();
+	virtual void fillDriverReport(CDriverReport &report) const NL_OVERRIDE;
 
 	GfxMode						_CurrentMode;
 	sint32						_WindowX;

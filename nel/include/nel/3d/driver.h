@@ -40,6 +40,7 @@
 #include "nel/misc/mutex.h"
 #include "nel/3d/primitive_profile.h"
 #include "nel/3d/uniform_buffer.h"
+#include "nel/3d/driver_report.h"
 
 #include <vector>
 #include <list>
@@ -1697,6 +1698,21 @@ public:
 	// @}
 	// clang-format on
 
+	/// \name Driver report, for the user and for support
+	// @{
+	/** What the driver tells of itself (see CDriverReport): what it draws through, what the application gets with it
+	 * (each part of the rendering that depends on the driver, with the reason when it is missing or done a slower
+	 * way), what the device can do, its limits, and what the driver chose for its display with the reason of each
+	 * choice. The choices are those the driver logs when its display is set: it records each once, which logs it
+	 * and keeps it for this report.
+	 *
+	 * The report is complete once a display is set. After a display that was refused it says so, with the warnings
+	 * of the driver as the reason, and has what the driver chose before it gave up. Before any display it only
+	 * names the driver.
+	 */
+	void getDriverReport(CDriverReport &report);
+	// @}
+
 	/// \name Occlusion query mechanism
 	// @{
 	// Test whether this device supports the occlusion query mechanism
@@ -1772,8 +1788,60 @@ protected:
 	static void				getMonitorWorkAreas(std::vector<NLMISC::CRect> &monitors);
 #endif
 
+	/// \name Driver report, for the drivers
+	// @{
+	/** Stands around the whole of setDisplay, as a variable of it: what the driver recorded for the display before
+	 * is forgotten, and when setDisplay ends without started() having been called, by a return or by an exception,
+	 * the report says that the display was refused. The reason is what the driver said while it tried: the
+	 * warnings that the thread of setDisplay logged, the last ones, without those of the extensions the driver
+	 * looked for and does without.
+	 */
+	class CDisplayReportScope
+	{
+	public:
+		CDisplayReportScope(IDriver &driver);
+		~CDisplayReportScope();
+
+		/// The display is set
+		void started();
+
+	private:
+		CDisplayReportScope(const CDisplayReportScope &);
+		CDisplayReportScope &operator=(const CDisplayReportScope &);
+
+		IDriver &m_Driver;
+		CDisplayReportScope *m_Outer;
+		NLMISC::IDisplayer *m_Warnings;
+	};
+	friend class CDisplayReportScope;
+
+	/** A choice the driver makes for its display where it has more than one way, or what it does to go around a
+	 * fault of a device: logged here, once ("3D: label: value (reason)", as a warning when the choice is one the
+	 * user should know of, as a lesser way to draw), and kept for the report. A choice recorded again under its
+	 * key replaces the one before.
+	 * \param key the name of the choice for programs, which stays the same between versions ("buffer_mode")
+	 * \param label what is chosen, in English ("Buffer mode")
+	 * \param value what the driver chose, in English and short ("per-buffer")
+	 * \param reason why, and what it means for what is drawn, in English
+	 */
+	void recordDecision(const char *key, const char *label, const std::string &value, const std::string &reason = std::string(), bool warning = false);
+	/// What the driver knows of its device or of itself when its display is set, kept for the report as it is: not
+	/// logged
+	void recordReportEntry(CDriverReportEntry::TKind kind, const char *key, const char *label, const std::string &value, const std::string &reason = std::string());
+	/// The extensions of the graphics API that the context of the display has, as lists of names separated by spaces
+	void recordExtensions(const std::vector<std::string> &lists);
+	/// Adds to the report what only the driver knows of a display that is set: its own capabilities and limits, and
+	/// the reasons of the features it does not give. The lines the drivers have in common are in the report already.
+	virtual void fillDriverReport(CDriverReport &report) const { (void)report; }
+	// @}
+
 private:
 	bool					_StaticMemoryToVRAM;
+
+	/// What the display recorded: its state, the choices of the driver, what the driver said of its device
+	CDriverReport m_Report;
+	/// The scope of the setDisplay that runs, if any
+	CDisplayReportScope *m_ReportScope;
 };
 
 // --------------------------------------------------

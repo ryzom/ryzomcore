@@ -678,6 +678,9 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 {
 	H_AUTO_OGL(CDriverGL3_setDisplay)
 
+	// the report of the driver has this display as refused, unless the end of this function is reached
+	CDisplayReportScope reportScope(*this);
+
 	if (!mode.OffScreen)
 		NLMISC::INelContext::getInstance().setWindowedApplication(true);
 
@@ -1294,6 +1297,7 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 	if (show || !_CurrentMode.Windowed)
 		showWindow(true);
 
+	reportScope.started();
 	return true;
 }
 
@@ -2797,12 +2801,12 @@ bool CDriverGL3::createEglContext()
 			EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE,
 			EGL_NONE
 		};
-		nlinfo("3D: EGL is ANGLE, with its Direct3D 11 renderer");
+		recordDecision("egl_display", "EGL display", "ANGLE with its Direct3D 11 renderer", "asked for by name: the default of ANGLE can be Direct3D 9, which has no OpenGL ES 3.0");
 		display = getPlatformDisplay(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, displayAttribs);
 	}
 	else
 	{
-		nlinfo("3D: EGL is not ANGLE with Direct3D, its default display is used");
+		recordDecision("egl_display", "EGL display", "the default display", "EGL is not ANGLE with Direct3D");
 		display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
 	}
 	if (display == EGL_NO_DISPLAY)
@@ -2821,6 +2825,7 @@ bool CDriverGL3::createEglContext()
 	const char *eglVendor = eglQueryString(m_EglDisplay, EGL_VENDOR);
 	const char *eglVersion = eglQueryString(m_EglDisplay, EGL_VERSION);
 	nlinfo("3D: EGL %d.%d, vendor '%s', version '%s'", (sint)major, (sint)minor, eglVendor ? eglVendor : "", eglVersion ? eglVersion : "");
+	recordReportEntry(CDriverReportEntry::Identity, "egl", "EGL", NLMISC::toString("%d.%d, vendor '%s', version '%s'", (sint)major, (sint)minor, eglVendor ? eglVendor : "", eglVersion ? eglVersion : ""));
 
 	if (!eglBindAPI(EGL_OPENGL_ES_API))
 	{
@@ -2981,6 +2986,8 @@ bool CDriverGL3::createContext()
 		wglMakeCurrent(_hDC,_hRC);
 		nldebug("Register WGL extensions");
 		registerWGlExtensions(_Extensions, _hDC);
+		if (!_Extensions.WGLARBCreateContextProfile)
+			recordDecision("context", "Context", "the context the system gives", "it has no WGL_ARB_create_context_profile to ask for a core profile with");
 	}
 
 	if (_Extensions.WGLARBCreateContextProfile)
@@ -3005,6 +3012,7 @@ bool CDriverGL3::createContext()
 		_hRC = nwglCreateContextAttribsARB(_hDC, 0, attribList);
 		if (!_hRC)
 			return false;
+		recordDecision("context", "Context", (m_Diagnostics & DiagnosticDebugOutput) ? "OpenGL 3.3 core profile, debug context" : "OpenGL 3.3 core profile", "asked for through WGL_ARB_create_context_profile");
 
 		nldebug("Make current %p", _hRC);
 		wglMakeCurrent(_hDC,_hRC);

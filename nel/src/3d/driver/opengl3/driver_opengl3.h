@@ -2081,13 +2081,16 @@ private:
 	std::string m_CombinedProgramName;
 	// What a display chooses for itself is chosen again for each display (setupDisplay)
 	void initDisplayChoices();
+	// What the context of the display is, for the report of the driver (IDriver::getDriverReport): its names, its
+	// limits and its extensions
+	void recordContextForReport();
 	// The combined programs go with the display that built them (release, initDisplayChoices)
 	void releaseCombinedPrograms();
 	// The combined programs the display holds (getProgramStats)
 	uint32 countCombinedPrograms() const;
 	// The warning of setupDisplay when a combined program this context needs cannot be built and the context
 	// draws otherwise
-	void reportCombinedProgramError(const char *kind, const char *consequence);
+	std::string describeCombinedProgramError(const char *kind, const char *consequence);
 	// The error of setupDisplay when a combined program this context needs cannot be built and the context has
 	// nothing else to draw with
 	void refuseDisplayForCombinedProgram(const char *kind);

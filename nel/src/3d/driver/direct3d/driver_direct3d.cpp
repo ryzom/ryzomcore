@@ -1499,6 +1499,9 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	if (!mode.OffScreen)
 		NLMISC::INelContext::getInstance().setWindowedApplication(true);
 
+	// the report of the driver has this display as refused, unless the end of this function is reached
+	CDisplayReportScope reportScope(*this);
+
 	if (!_D3D)
 		return false;
 #ifndef NL_NO_ASM
@@ -1506,6 +1509,20 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 #endif
 	// Release the driver if already setuped
 	release ();
+
+	// the adapter, which is known without a device: the report has it also when the display is refused
+	{
+		D3DADAPTER_IDENTIFIER9 identifier;
+		if (_D3D->GetAdapterIdentifier((_Adapter == 0xffffffff) ? D3DADAPTER_DEFAULT : (UINT)_Adapter, 0, &identifier) == D3D_OK)
+		{
+			recordReportEntry(CDriverReportEntry::Identity, "adapter", "Adapter", identifier.Description);
+			recordReportEntry(CDriverReportEntry::Identity, "adapter_driver", "Driver of the adapter", identifier.Driver);
+			recordReportEntry(CDriverReportEntry::Identity, "adapter_driver_version", "Version of the driver of the adapter",
+			    NLMISC::toString("%u.%u.%u.%u", (uint)HIWORD(identifier.DriverVersion.HighPart), (uint)LOWORD(identifier.DriverVersion.HighPart),
+			        (uint)HIWORD(identifier.DriverVersion.LowPart), (uint)LOWORD(identifier.DriverVersion.LowPart)));
+			recordReportEntry(CDriverReportEntry::Identity, "adapter_device", "Display device", identifier.DeviceName);
+		}
+	}
 
 	// Should be initialized
 	nlassert (!_WindowClass.empty());
@@ -1642,7 +1659,17 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 				release();
 				return false;
 			}
+			recordDecision("vertex_processing", "Vertex processing", "software",
+			    "the device cannot be created with hardware vertex processing (see the warnings before): the vertices are transformed on the processor, which is slower");
 		}
+		else
+		{
+			recordDecision("vertex_processing", "Vertex processing", "hardware", "the device cannot be created as a pure device (see the warning before)");
+		}
+	}
+	else
+	{
+		recordDecision("vertex_processing", "Vertex processing", "hardware, pure device");
 	}
 
 	// Without pixel shaders: in a build with NL_DISABLE_HARDWARE_PIXEL_SHADER, or for the diagnostics of the driver
@@ -1721,6 +1748,12 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	_PixelProgramVersion = _DisableHardwareVertexProgram ? 0x0000 : caps.PixelShaderVersion & 0xffff;
 	nldebug("Pixel Program Version: %i.%i", (uint32)((_PixelProgramVersion & 0xFF00) >> 8), (uint32)(_PixelProgramVersion & 0xFF));
 	_PixelProgram = _PixelProgramVersion >= 0x0101;
+	recordReportEntry(CDriverReportEntry::Limit, "vertex_shader_version", "Vertex shader version of the device",
+	    NLMISC::toString("%u.%u", (uint)((caps.VertexShaderVersion & 0xFF00) >> 8), (uint)(caps.VertexShaderVersion & 0xFF)));
+	recordReportEntry(CDriverReportEntry::Limit, "pixel_shader_version", "Pixel shader version of the device",
+	    NLMISC::toString("%u.%u", (uint)((caps.PixelShaderVersion & 0xFF00) >> 8), (uint)(caps.PixelShaderVersion & 0xFF)));
+	if (_DisableHardwareVertexProgram)
+		recordDecision("shaders", "Vertex and pixel shaders", "not used", "switched off by the application (disableHardwareVertexProgram)");
 	if (_DisableHardwarePixelShader)
 	{
 		// The driver draws without pixel shaders: the materials of the normal shader emulate their texture
@@ -1730,12 +1763,16 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 		_PixelProgramVersion = 0;
 		_PixelProgram = false;
 		_PixelShaderVersion = 0;
-		nlinfo("D3D: the driver draws without pixel shaders (NL_DISABLE_HARDWARE_PIXEL_SHADER, or the diagnostics of the driver)");
+		recordDecision("pixel_shaders", "Pixel shaders", "not used", "NL_DISABLE_HARDWARE_PIXEL_SHADER, or the diagnostics of the driver");
 	}
 	_MaxVerticesByVertexBufferHard = caps.MaxVertexIndex;
 	_MaxLight = caps.MaxActiveLights;
 
-	if(_MaxLight > 0xFF) _MaxLight = 3;
+	if (_MaxLight > 0xFF)
+	{
+		_MaxLight = 3;
+		recordDecision("lights_at_a_time", "Lights lit at a time", "3", NLMISC::toString("the device tells no bound that can be one (%u)", (uint)caps.MaxActiveLights));
+	}
 	// the driver has slots for MaxLight lights: setLights() and the other calls enable and disable lights up to
 	// this bound, and the engine is told it
 	if (_MaxLight > MaxLight)
@@ -1743,7 +1780,7 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	if ((m_Diagnostics & DiagnosticFewerLights) && _MaxLight > 3)
 	{
 		_MaxLight = 3;
-		nlinfo("D3D: the device lights 3 lights at a time, as the diagnostics of the driver ask (it lights %u)", (uint)caps.MaxActiveLights);
+		recordDecision("lights_at_a_time", "Lights lit at a time", "3", NLMISC::toString("as the diagnostics of the driver ask (the device lights %u)", (uint)caps.MaxActiveLights));
 	}
 
 	if (_PixelProgram)
@@ -1756,6 +1793,8 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 		// emulation of per stage constant through diffuse
 		_MaxNumPerStageConstantLighted = 1;
 		_MaxNumPerStageConstantUnlighted = 2;
+		recordDecision("stage_constants", "Constant colours of the texture stages", "one for a lit material, two for an unlit one",
+		    "without pixel shaders the constant of a stage is emulated through the diffuse colour");
 	}
 
 	if (_DisableHardwarePixelShader && _NbNeLTextureStages > 3) // yes, 3 is not a bug
@@ -1764,7 +1803,27 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 		// Radeon with 3 stages cases : let the third stage to ensure availability of the EMBM feature
 		// There is a special fix in CMaterial::isSupportedByDriver to force the number of stages to 2 for the radeons
 		_NbNeLTextureStages = 2;
+		recordDecision("texture_stages_used", "Texture stages used", "2", "without pixel shaders the constant colours of more stages cannot be emulated");
 	}
+
+	// faults of devices that the driver goes around (see the two places that test _IsGeforce)
+	if (_IsGeforce)
+		recordDecision("geforce_state_resets", "States set again for every draw", "the material of unlit draws, the texture coordinate indices",
+		    "the device is taken for a GeForce (no N-patches, and pixel shaders of version 2.0 or later, or before 1.4), whose drivers lost these states");
+
+	// the indices
+	if (_MaxVertexIndex <= 0xffff)
+		recordDecision("index_size", "Indices", "16 bits", "the device has no 32 bit indices: quads are drawn through an index buffer of the driver");
+
+	// what the textures can be
+	recordReportEntry(CDriverReportEntry::Limit, "texture_size", "Largest texture", NLMISC::toString("%ux%u", (uint)caps.MaxTextureWidth, (uint)caps.MaxTextureHeight));
+	{
+		const bool dxtc = isTextureFormatOk(adapter, _Rasterizer, D3DFMT_DXT1, adapterFormat) && isTextureFormatOk(adapter, _Rasterizer, D3DFMT_DXT3, adapterFormat)
+		    && isTextureFormatOk(adapter, _Rasterizer, D3DFMT_DXT5, adapterFormat);
+		recordReportEntry(CDriverReportEntry::Capability, "texture_compression_s3tc", "S3TC texture compression (DXTC)", dxtc ? "yes" : "no",
+		    dxtc ? "" : "the compressed textures of the game are decompressed when they are loaded, and take more memory");
+	}
+	recordReportEntry(CDriverReportEntry::Capability, "cube_map_textures", "Cube map textures", _TextureCubeSupported ? "yes" : "no");
 
 	// *** Check textures caps
 	uint j;
@@ -1902,7 +1961,21 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	if (!beginScene()) return false;
 
 	// Done
+	reportScope.started();
 	return true;
+}
+
+// ***************************************************************************
+void CDriverD3D::fillDriverReport(CDriverReport &report) const
+{
+	// what the queries of the driver rest on, as the reasons of the features the device does not give
+	if (!supportBloomEffect())
+		report.setReason("bloom", _DisableHardwareVertexProgram ? "needs vertex shaders, which the application switched off" : "needs vertex shaders, which the device does not have");
+	if (!supportWaterShader())
+		report.setReason("water_shader", _DisableHardwarePixelShader ? "the water is drawn flat, with its texture only: the driver draws without pixel shaders" : "the water is drawn flat, with its texture only: the device has no pixel shaders of version 1.1");
+	report.setReason("per_pixel_lighting", "these meshes are lit per vertex instead: this driver does not have it");
+	if (!supportCloudRenderSinglePass())
+		report.setReason("cloud_single_pass", "the clouds are drawn in several passes, without pixel shaders");
 }
 
 // ***************************************************************************
