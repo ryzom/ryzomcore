@@ -866,17 +866,18 @@ consequence of that:
   stays as it is; one in a place the endpoint names becomes that name with the rest of the path below it (`<the export
   folder>`, `<the folder of the editor>`, `<the per-user folder of the editor>`, `<the temporary folder>`, `<the home
   folder>`, `<the project>` for the rest of the project root, the longest first); any other becomes `<a path outside the
-  graphics folder>`. The rule needs no guess for the paths the editor writes: every message, tooltip and label that holds a
-  path writes it through `NLMTLDOC::pathInText` (`doc/path_text.h`), which notes it, and the forms the window draws of it
-  (elided to a width) through `shownPathForm`; the rule replaces those by their exact spelling, whatever the names in them
-  hold (apostrophes, commas, semicolons, spaces). The rest of a text, what tools and libraries say, is read by a guess where
-  a path starts (a drive, a share, a device path `\\?\`, a root, a `file:` URL with its percent encoding) and where it ends;
-  the markup of a rich text is never taken for a path. Of an export, the folder relative to the graphics folder (null outside it, in `doc.export_state`,
-  `app.state` and the event `export_started`), the tools by name with `installed` (no path), their arguments and commands
-  without the places outside the graphics folder, and the leftover staging folders by name. `app.info` leaves out the
-  executable and the log, and `app.settings` the store and every recent file and folder outside the graphics folder of the
-  project in use (the others relative to it). The root and the graphics folder of the project in use are given as they
-  are (`project.info`, `app.state`).
+  graphics folder>`. The rule needs no guess for the paths the editor writes: every message, tooltip and label that
+  holds a path writes it through `NLMTLDOC::pathInText` (`doc/path_text.h`), which notes it, and the forms the window
+  draws of it (elided to a width) through `shownPathForm`; the rule replaces those by their exact spelling, whatever the
+  names in them hold (apostrophes, commas, semicolons, spaces). The rest of a text, what tools and libraries say, is
+  read by a guess where a path starts (a drive, a share, a device path `\\?\`, a root, a `file:` URL with its percent
+  encoding) and where it ends; the markup of a rich text is never taken for a path, and its links name what they open by
+  an index (`recent:<n>` on the start page), never by a path. Of an export, the folder relative to the graphics folder
+  (null outside it, in `doc.export_state`, `app.state` and the event `export_started`), the tools by name with
+  `installed` (no path), their arguments and commands without the places outside the graphics folder, and the leftover
+  staging folders by name. `app.info` leaves out the executable and the log, and `app.settings` the store and every
+  recent file and folder outside the graphics folder of the project in use (the others relative to it). The root and the
+  graphics folder of the project in use are given as they are (`project.info`, `app.state`).
 - `doc.open` opens no network or device path, so that a steered session cannot make the editor reach another machine,
   and outside the graphics folder of the project in use it gives one answer for a file that is not there, one that is no
   model and one in no project, so that nothing of the disk beyond the project is told. Without a project stated on the

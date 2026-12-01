@@ -1415,8 +1415,9 @@ void CMainWindow::updateRecentMenu()
 		heading->setFont(bold);
 		m_StartRecentRows->addWidget(heading);
 	}
-	for (const QString &file : shown)
+	for (int index = 0; index < shown.size(); ++index)
 	{
+		const QString file = shown[index];
 		CFittedLabel *row = new CFittedLabel(m_StartRecent);
 		row->setObjectName("startRecentRow");
 		row->setAlignment(Qt::AlignHCenter);
@@ -1425,7 +1426,8 @@ void CMainWindow::updateRecentMenu()
 		row->setMinimumWidth(40);
 		const QString native = NLMTLDOC::pathInText(file);
 		row->setToolTip(native);
-		const QString link = QUrl::fromLocalFile(file).toString();
+		// the link names the row, never the file: the text of the window holds no path in a URL (the row keeps its file)
+		const QString link = QString("recent:%1").arg(index);
 		const QString name = QFileInfo(file).fileName();
 		const QString folder = NLMTLDOC::pathInText(QFileInfo(file).absolutePath());
 		row->setFormat([link, name, folder](const QFontMetrics &metrics, int width) {
@@ -1434,9 +1436,9 @@ void CMainWindow::updateRecentMenu()
 			return QString("<a href=\"%1\">%2</a>&nbsp;&nbsp;<span style=\"color:#808080\">%3</span>")
 			    .arg(link.toHtmlEscaped(), name.toHtmlEscaped(), elided.toHtmlEscaped());
 		});
-		connect(row, &QLabel::linkActivated, this, [this](const QString &target) {
+		connect(row, &QLabel::linkActivated, this, [this, file](const QString &) {
 			QString error;
-			if (!openFile(QUrl(target).toLocalFile(), error) && !error.isEmpty())
+			if (!openFile(file, error) && !error.isEmpty())
 				showError(error);
 		});
 		m_StartRecentRows->addWidget(row);

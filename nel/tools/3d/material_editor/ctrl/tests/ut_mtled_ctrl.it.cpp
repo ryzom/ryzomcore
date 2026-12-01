@@ -1958,3 +1958,44 @@ TEST(MtledCtrl, TheMessagesTabAndTheLogThroughAnEndpointWithUntrustedContent)
 	});
 	window->setBottomPanelShown(false);
 }
+
+/// The start page of an endpoint with untrusted content (R2 delta, M1): its recent files outside the project, in folders whose
+/// names hold an apostrophe and a comma, reach ui.tree without their paths: the links name the rows (recent:<n>), the folders
+/// and the tooltips are paths the window noted
+TEST(MtledCtrl, TheStartPageGivesNoPathOfARecentFileOutsideTheProject)
+{
+	CCtrlFixture f(false);
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	const QString outside = QDir::cleanPath(f.Editor.Project.scratch().filePath("outside place"));
+	const QStringList files = { outside + "/Jan's projects/secret door.max", outside + "/Client A, Inc/maps/secret client.max" };
+	for (const QString &file : files)
+	{
+		QDir().mkpath(QFileInfo(file).absolutePath());
+		QFile write(file);
+		ASSERT_TRUE(write.open(QIODevice::WriteOnly));
+	}
+	CMainWindow *window = f.Editor.window();
+	for (const QString &file : files)
+		window->addRecentFile(file);
+	window->updateRecentMenu();
+	QCoreApplication::processEvents();
+	QCoreApplication::processEvents();
+	ASSERT_EQ(window->startRecentRows().size(), 2);
+	EXPECT_TRUE(window->startRecentRows().first()->text().contains("href=\"recent:")) << window->startRecentRows().first()->text().toStdString();
+	EXPECT_FALSE(window->startRecentRows().first()->text().contains("file:")) << window->startRecentRows().first()->text().toStdString();
+	const std::vector<std::string> forms = placeForms({ outside });
+	f.run([&](CCtrlTestClient &client) {
+		const CJsonValue tree = ok(client, "ui.tree", json("{\"root\": \"startPage\", \"depth\": 6}"));
+		EXPECT_NE(std::string::npos, tree.toString().find("startRecentRow")) << tree.toString().substr(0, 2000);
+		expectNoPlace(forms, tree, "ui.tree of the start page");
+		for (const char *piece : { "Jan's projects", "Client A, Inc", "outside place" })
+			EXPECT_EQ(std::string::npos, tree.toString().find(piece)) << piece << " in " << tree.toString().substr(0, 3000);
+		EXPECT_EQ(std::string::npos, tree.toString().find("<<a path")) << "a closing tag taken for a path";
+		EXPECT_TRUE(ok(client, "app.settings").get("recent_files").toString().find("secret") == std::string::npos);
+	});
+	// a link still opens its file (the row keeps it): the file is no model the editor reads, and says so
+	emit window->startRecentRows().first()->linkActivated("recent:0");
+	QCoreApplication::processEvents();
+	EXPECT_NE(-1, window->errorText().indexOf("secret client.max")) << window->errorText().toStdString();
+}
