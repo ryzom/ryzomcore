@@ -28,6 +28,7 @@ add_test_executable(nl_material_editor_shell_test
   ut_mtled_lightmaps.it.cpp
   ut_mtled_navigation.test.cpp
   ut_mtled_panoply.it.cpp
+  ut_mtled_console.test.cpp
   ut_mtled_project.test.cpp
   ut_mtled_rollouts.test.cpp
   ut_mtled_scene.it.cpp

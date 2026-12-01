@@ -79,10 +79,11 @@
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
-#include "ui/log_panel.h"
 #include "ui/messages_panel.h"
 
 #include <nel/misc/debug.h>
+
+#include "shared_widgets/command_log.h"
 
 namespace {
 
@@ -100,6 +101,11 @@ const int s_BottomPanelShare = 28;
 
 /// View > Lighting > File Lights lists this many lights of a file; the panel lists them all.
 const int s_FileLightsInMenu = 40;
+
+/// The command line of the Log tab.
+const char *s_CommandLineTip = "A command of the editor, as the console of a NeL program runs it: Enter runs it, its output comes in the log. 'help' lists "
+                               "the commands, 'help <command>' says what one does; Tab completes a name, Shift+Tab goes to the next one that fits; Up and "
+                               "Down go through the commands entered.";
 
 /// View > Lighting > Lightmaps while it has something to light.
 const char *s_LightmapsActionTip = "Show LightMap materials with their lightmaps and the landscape zones with their lumels, calculated in the background. "
@@ -582,7 +588,16 @@ QWidget *CMainWindow::createBottomTabs()
 	// stays at the bottom of the column, the panel of the tab opens above it in a splitter of its own, so that
 	// Multi/Sub-Object coming and going moves the view's lower edge alone and the panel keeps its height
 	m_MessagesPanel = new CMessagesPanel();
-	m_LogPanel = new CLogPanel();
+	// the log as the tools' console shows it, its time and level per line, a line for the commands of the editor
+	m_LogPanel = new NLQT::CCommandLogDisplayer(nullptr);
+	m_LogPanel->setObjectName("logPanel");
+	m_LogPanel->layout()->setContentsMargins(0, 0, 0, 0);
+	m_LogPanel->layout()->setSpacing(2);
+	m_LogPanel->setShowTime(true);
+	m_LogPanel->setShowSource(false);
+	m_LogPanel->setFixedFont(true);
+	m_LogPanel->commandInput()->setPlaceholderText("command (help lists them)");
+	m_LogPanel->commandInput()->setToolTip(s_CommandLineTip);
 	m_BottomStack = new QStackedWidget();
 	m_BottomStack->setObjectName("bottomPanel");
 	m_BottomStack->addWidget(m_MessagesPanel);
@@ -606,7 +621,10 @@ QWidget *CMainWindow::createBottomTabs()
 	m_BottomTabs->setFocusPolicy(Qt::NoFocus);
 	m_BottomTabs->addTab("Messages");
 	m_BottomTabs->addTab("Log");
-	m_BottomTabs->setTabToolTip(BottomLog, "The log of the editor since the window opened, each line in the colour of its level; the log file has every line.");
+	m_BottomTabs->setTabToolTip(BottomLog,
+	    "The log of the editor since the window opened, each line with its time and in the colour of its level (the log file has every line), and a "
+	    "command line: a command of the editor typed there runs at Enter, its output in the log ('help' lists the commands, Tab completes a name, Up and "
+	    "Down go through those entered). The menu of the log copies, clears, and switches wrapping, times and where each line was logged.");
 	m_BottomToggle = new QToolButton();
 	m_BottomToggle->setObjectName("bottomToggle");
 	m_BottomToggle->setAutoRaise(true);
@@ -711,7 +729,7 @@ void CMainWindow::updateBottomTabs()
 	const QString counts = m_MessagesPanel->countText();
 	const QString scene = m_MessagesPanel->scene();
 	m_BottomTabs->setTabText(BottomMessages, total ? QString("Messages (%1)").arg(total) : QString("Messages"));
-	m_BottomTabs->setTabIcon(BottomMessages, total ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel()) : QIcon());
+	m_BottomTabs->setTabIcon(BottomMessages, total ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), m_BottomTabs->palette()) : QIcon());
 	m_BottomTabs->setTabToolTip(BottomMessages, total ? QString("What opening %1 said: %2.").arg(scene, counts) : QString("What opening the scene said: its errors, warnings and notes."));
 	if (!m_LoadMessages)
 		return;
@@ -719,7 +737,7 @@ void CMainWindow::updateBottomTabs()
 	const bool said = m_MessagesPanel->count(ProblemWarning) + m_MessagesPanel->count(ProblemInformation) > 0;
 	const QString name = m_LoadMessages->fontMetrics().elidedText(scene, Qt::ElideMiddle, 260);
 	m_LoadMessages->setText(said ? QString("%1 opened with %2").arg(name, counts) : QString());
-	m_LoadMessages->setIcon(said ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel()) : QIcon());
+	m_LoadMessages->setIcon(said ? CMessagesPanel::levelIcon(m_MessagesPanel->worstLevel(), m_LoadMessages->palette()) : QIcon());
 	m_LoadMessages->setToolTip(said ? QString("Opening %1 said %2: a click shows them in the Messages tab under the view.").arg(scene, counts) : QString());
 	m_LoadMessages->setVisible(said);
 }
@@ -1099,6 +1117,9 @@ void CMainWindow::changeEvent(QEvent *event)
 	QMainWindow::changeEvent(event);
 	if (event->type() == QEvent::ActivationChange && isActiveWindow())
 		emit windowActivated();
+	// a theme change: the marks of the Messages tab and of the status bar's line in the colours of the new palette
+	if (event->type() == QEvent::PaletteChange && m_MessagesPanel)
+		updateBottomTabs();
 }
 
 bool CMainWindow::eventFilter(QObject *watched, QEvent *event)
