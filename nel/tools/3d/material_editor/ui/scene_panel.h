@@ -104,6 +104,11 @@ public:
 	void setScene(IEditorScene *scene, IMaterialList *materials);
 	IEditorScene *scene() const;
 	void setDropChecker(const TDropChecker &checker) { m_DropChecker = checker; }
+	/// The switch at the top of the panel: what of the scene the view shows, the two entries of View > Show (the
+	/// window's actions, which are the option).
+	void setShowActions(QAction *exported, QAction *everything);
+	QToolButton *showExportedButton() const { return m_ShowExported; }
+	QToolButton *showEverythingButton() const { return m_ShowEverything; }
 	/// Whether the view shows a node (the show and hide column).
 	void setShownQuery(const std::function<bool(quint32)> &query);
 	/// The actions of the context menu besides the panel's own (Assign to Selection, Remove Material,
@@ -119,6 +124,9 @@ public:
 	void setMarkedMaterial(TMaterialId id);
 	/// The view showed or hid nodes.
 	void refreshShown();
+	/// Whether a node draws in the view as it is switched (CSceneTreeModel::setDrawsQuery), and that the switch changed.
+	void setDrawsQuery(const std::function<bool(quint32)> &query);
+	void refreshDraws();
 
 	void setFilter(const QString &text);
 	/// The kinds shown (CSceneTreeModel::TKindGroup bits); the settings keep them.
@@ -165,6 +173,8 @@ private:
 	CSceneTreeView *m_View;
 	QLineEdit *m_Filter;
 	QToolButton *m_KindsButton;
+	QToolButton *m_ShowExported;
+	QToolButton *m_ShowEverything;
 	QMenu *m_KindsMenu;
 	QToolButton *m_MeshesOnly;
 	QLabel *m_Summary;

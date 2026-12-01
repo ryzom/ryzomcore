@@ -394,6 +394,12 @@ struct SPreviewNode
 	std::vector<TMaterialId> Materials;
 	/// The node has a default animation (buildNodeAnimation).
 	bool HasAnimation = false;
+	/// What the shape is to the export: the view's switch Exported / Everything shows it by this (CSceneBinding).
+	NLMTLDOC::TShapeRole Role = NLMTLDOC::ShapeExported;
+	/// The file hides the node, and the export writes no shape of it: the view starts with it hidden, as the eye of
+	/// the Scene panel hides a node, so that Everything is the scene as the modelling program shows it. (The export
+	/// writes the shape of a hidden node like any other: an exported node is shown whether the file hides it or not.)
+	bool StartsHidden = false;
 };
 
 /// The view nodes of the landscape zones start here (those of shapes are below it).
@@ -464,6 +470,13 @@ public:
 	virtual QVector<quint32> viewNodes(quint32 node, bool lods) const = 0;
 	/// The node a view node is built for (a multi-LOD shape: the node whose LODs it holds); 0 when none.
 	virtual quint32 nodeOfViewNode(quint32 viewNode) const = 0;
+	/// Whether a node draws something in a view that shows the exported shapes (everything false) or everything
+	/// (NLMTLDOC::shapeRoleShown over its shapes, the multi-LOD shape a LOD is a part of among them). By default every
+	/// node with view nodes.
+	virtual bool nodeDraws(quint32 node, bool everything) const;
+	/// Why the view's switch to Everything has nothing to add for this scene (a model file holds only what it exports);
+	/// empty when it applies (a .max file).
+	virtual QString everythingUnavailable() const { return QString(); }
 
 signals:
 	/// The whole tree was replaced (a revert, a reload): every node may be another.

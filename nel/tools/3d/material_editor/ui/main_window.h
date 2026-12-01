@@ -214,6 +214,11 @@ public:
 	QAction *outlineAction() const { return m_OutlineAction; }
 	QAction *surfaceAction(TSurfaceMode mode) const { return m_SurfaceActions[mode]; }
 	QAction *texturesAction(TTextureMode mode) const { return m_TexturesActions[mode]; }
+	/// The entries of View > Show, which the switch of the Scene panel shows too: what of the scene the view shows.
+	QAction *showAction(TShowMode mode) const { return m_ShowActions[mode]; }
+	/// Everything has nothing to add for the scene shown (the reason; empty when it applies): its entry and button are
+	/// disabled with the reason as tooltip. The option itself stays as it is set, for the next .max file.
+	void setEverythingUnavailable(const QString &reason);
 	QToolButton *surfaceButton() const { return m_SurfaceButton; }
 	QToolButton *texturesButton() const { return m_TexturesButton; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
@@ -387,6 +392,9 @@ private:
 	QAction *m_OutlineAction = nullptr;
 	QAction *m_SurfaceActions[SurfaceModeCount] = { nullptr, nullptr, nullptr };
 	QAction *m_TexturesActions[TextureModeCount] = { nullptr, nullptr, nullptr };
+	QAction *m_ShowActions[ShowModeCount] = { nullptr, nullptr };
+	/// The tooltip of the Everything entry while it applies
+	QString m_EverythingTip;
 	QAction *m_WireframeKeyAction = nullptr;
 	QAction *m_EdgedFacesKeyAction = nullptr;
 	QToolButton *m_SurfaceButton = nullptr;

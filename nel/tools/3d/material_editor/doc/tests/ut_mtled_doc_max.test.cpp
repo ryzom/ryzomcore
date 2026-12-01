@@ -167,6 +167,8 @@ protected:
 #define CORPUS_WATER "landscape/water/meshes/desert/waterfyrosoasis.max"
 #define CORPUS_WATERFALL "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max"
 #define CORPUS_XREF "stuff/fyros/decors/constructions/fy_cn_hall_conseil/fy_hall_conseil.max"
+// a building with collision meshes, portals and clusters
+#define CORPUS_COLLISION "stuff/fyros/decors/constructions/fy_cn_smokehouse.max"
 
 } // namespace
 
@@ -356,15 +358,15 @@ TEST_F(CUTMtledDocMaxCorpus, VertexColorsAndAllGeometryNodes)
 {
 	CSession session;
 	ASSERT_TRUE(init(session));
-	// The exporter's selection, then every geometry node
-	CDocument *exported = open(session, CORPUS_MULTI_LOD);
+	// The exporter's selection, then with the geometry it writes no shape of
+	CDocument *exported = open(session, CORPUS_COLLISION);
 	ASSERT_TRUE(exported);
 	const size_t exportedShapes = exported->shapes().size();
 	session.close(exported);
 	SDocumentOptions options;
 	options.AllGeometryNodes = true;
 	session.setOptions(options);
-	CDocument *all = open(session, CORPUS_MULTI_LOD);
+	CDocument *all = open(session, CORPUS_COLLISION);
 	ASSERT_TRUE(all);
 	EXPECT_GT(all->shapes().size(), exportedShapes);
 	session.close(all);
@@ -408,6 +410,124 @@ TEST_F(CUTMtledDocMaxCorpus, VertexColorsAndAllGeometryNodes)
 	}
 	if (!found)
 		std::cout << "note: no shape with vertex colours among the files, the vertex colour rule is not exercised here" << std::endl;
+}
+
+// A load with the geometry the export writes no shape of, as the window loads, adds shapes to the scene of the
+// exported nodes and changes nothing else of it: each shape says what it is to the export, the exported shapes are
+// those of the other load in their order, and the top level, what the export makes of every node and the warnings
+// are the same. The LODs of a node and the parts of a skeleton get no shape of their own.
+TEST_F(CUTMtledDocMaxCorpus, EveryGeometryNodeAddsShapesAndKeepsTheScene)
+{
+	const char *character = "stuff/fyros/agents/actors/male/fy_hom_armor00.max";
+	// (the last one is an animation scene: most of its geometry is labels and frames the export does not write)
+	const char *files[] = { character, CORPUS_MULTI_LOD, CORPUS_COLLISION, CORPUS_XREF,
+		"stuff/zorai/agents/actors/male/animation/anims/zo_hom_assi_loop.max" };
+	uint collisions = 0, accelerators = 0;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		CSession session;
+		ASSERT_TRUE(init(session));
+		CDocument *exported = open(session, files[f]);
+		ASSERT_TRUE(exported);
+		const std::vector<TNodeId> topLevel = exported->topLevel();
+		std::vector<QString> shapeNames;
+		for (size_t s = 0; s < exported->shapes().size(); ++s)
+		{
+			EXPECT_EQ(ShapeExported, exported->shapes()[s].Role);
+			shapeNames.push_back(exported->shapes()[s].Name);
+		}
+		std::map<TSceneNodeId, SSceneNode> nodes;
+		for (TSceneNodeId id : exported->sceneNodeIds())
+			nodes[id] = *exported->sceneNode(id);
+		QStringList warnings;
+		for (const SProblem &message : exported->messages())
+			if (message.Severity != SeverityInfo)
+				warnings << message.Text;
+		session.close(exported);
+
+		SDocumentOptions options;
+		options.AllGeometryNodes = true;
+		session.setOptions(options);
+		CDocument *all = open(session, files[f]);
+		ASSERT_TRUE(all);
+		EXPECT_EQ(topLevel, all->topLevel());
+		std::vector<QString> exportedNames;
+		uint others = 0;
+		for (size_t s = 0; s < all->shapes().size(); ++s)
+		{
+			const SDocShape &shape = all->shapes()[s];
+			if (shape.Role == ShapeExported)
+			{
+				exportedNames.push_back(shape.Name);
+				continue;
+			}
+			++others;
+			// what the export writes no shape of is no shape of the shape process, and plays no default animation
+			const SSceneNode *node = all->sceneNode(all->nodeOfShape((int)s));
+			ASSERT_TRUE(node) << toUtf8(shape.Name);
+			EXPECT_EQ(0u, node->Export & ExportShape) << toUtf8(shape.Name);
+			EXPECT_FALSE(shape.HasAnimation) << toUtf8(shape.Name);
+			EXPECT_EQ(0u, node->Export & (ExportLod | ExportSkeleton)) << toUtf8(shape.Name);
+			switch (shape.Role)
+			{
+			case ShapeCollision:
+			case ShapeCollisionExterior:
+				EXPECT_NE(0u, node->Export & ExportCollision) << toUtf8(shape.Name);
+				++collisions;
+				break;
+			case ShapeAccelerator:
+				EXPECT_NE(0u, node->Export & ExportAccelerator) << toUtf8(shape.Name);
+				++accelerators;
+				break;
+			default:
+				EXPECT_EQ(ShapeNotExported, shape.Role);
+				break;
+			}
+		}
+		EXPECT_EQ(shapeNames, exportedNames);
+		// the LODs of the tree are in its multi-LOD shape alone
+		if (files[f] == std::string(CORPUS_MULTI_LOD))
+			EXPECT_EQ(0u, others);
+		else
+			EXPECT_GT(others, 0u) << "the file has no geometry the export writes no shape of: it tests nothing here";
+		ASSERT_EQ(nodes.size(), all->sceneNodeIds().size());
+		for (TSceneNodeId id : all->sceneNodeIds())
+		{
+			const SSceneNode &now = *all->sceneNode(id);
+			const SSceneNode &before = nodes[id];
+			QString difference;
+			EXPECT_TRUE(before.sameContent(now, &difference)) << toUtf8(now.Name) << ": " << toUtf8(difference);
+		}
+		QStringList warningsNow;
+		for (const SProblem &message : all->messages())
+			if (message.Severity != SeverityInfo)
+				warningsNow << message.Text;
+		EXPECT_EQ(warnings, warningsNow);
+
+		if (files[f] == character)
+		{
+			// the face of the character is flagged not to export: a shape for the view that shows everything
+			bool found = false;
+			for (size_t s = 0; s < all->shapes().size(); ++s)
+			{
+				if (all->shapes()[s].Name != "FY_HOM_visage")
+					continue;
+				found = true;
+				EXPECT_EQ(ShapeNotExported, all->shapes()[s].Role);
+				EXPECT_TRUE(all->shapes()[s].Shape);
+				const SSceneNode *node = all->sceneNode(all->nodeOfShape((int)s));
+				ASSERT_TRUE(node);
+				EXPECT_NE(0u, node->Export & ExportFlaggedOff);
+				EXPECT_FALSE(node->ShapeProcess);
+				EXPECT_EQ(QString("flagged not to export"), node->ExportText);
+			}
+			EXPECT_TRUE(found) << "no shape of FY_HOM_visage";
+		}
+		session.close(all);
+	}
+	EXPECT_GT(collisions, 0u) << "no collision mesh among the files";
+	EXPECT_GT(accelerators, 0u) << "no portal or cluster among the files";
 }
 
 // The flags that follow the shader type are driven by controllers in most NeL materials of the characters: they are

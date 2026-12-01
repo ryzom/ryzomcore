@@ -439,6 +439,28 @@ void CMainWindow::createActions()
 		});
 		m_TexturesActions[i] = action;
 	}
+	// what of the scene the view shows: the switch of the Scene panel, and View > Show
+	QActionGroup *shows = new QActionGroup(this);
+	const char *showTexts[ShowModeCount] = { "&Exported", "E&verything" };
+	const char *showTips[ShowModeCount] = { "Show what the game draws: the shapes the export writes",
+		"Show also the geometry the export writes no shape of: the nodes set to not export, the collision meshes, the portals and "
+		"clusters. A LOD is shown by the shape of its node; bones are not drawn." };
+	for (int i = 0; i < ShowModeCount; ++i)
+	{
+		const TShowMode mode = (TShowMode)i;
+		QAction *action = new QAction(showTexts[i], shows);
+		action->setObjectName(QString("showAction_%1").arg(QString::fromLatin1(showModeName(mode))));
+		action->setCheckable(true);
+		action->setToolTip(showTips[i]);
+		connect(action, &QAction::toggled, this, [this, mode](bool on) {
+			if (!on || mode == m_ViewportOptions.Show)
+				return;
+			SViewportOptions options = m_ViewportOptions;
+			options.Show = mode;
+			applyViewportOptions(options);
+		});
+		m_ShowActions[i] = action;
+	}
 	// the keys of the modelling program: F3 between the wireframe and the shaded view it came from, F4 the edges over the
 	// surfaces on and off
 	m_WireframeKeyAction = new QAction(this);
@@ -502,6 +524,7 @@ void CMainWindow::createPanels()
 {
 	// left: what is in the scene, above the materials of the scene
 	m_ScenePanel = new CScenePanel(m_Settings);
+	m_ScenePanel->setShowActions(m_ShowActions[ShowExported], m_ShowActions[ShowEverything]);
 	m_ScenePanel->setContextActions(QList<QAction *>() << m_AssignAction << m_RemoveMaterialAction << nullptr << m_FrameSelectionAction);
 	CPanelFrame *scene = new CPanelFrame("Scene", m_ScenePanel);
 	scene->setObjectName("scenePanel");
@@ -889,6 +912,11 @@ void CMainWindow::createMenus()
 	view->addAction(m_GridAction);
 	view->addAction(m_HighlightAction);
 	view->addAction(m_OutlineAction);
+	QMenu *show = view->addMenu("Sho&w");
+	show->setObjectName("showMenu");
+	show->setToolTipsVisible(true);
+	for (QAction *action : m_ShowActions)
+		show->addAction(action);
 	QMenu *surfaces = view->addMenu(Icons::surfaceShadedWire(), "S&urfaces");
 	surfaces->setObjectName("surfacesMenu");
 	for (QAction *action : m_SurfaceActions)
@@ -1561,11 +1589,21 @@ void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 	m_OutlineAction->setChecked(options.Outline);
 	m_SurfaceActions[options.Surface]->setChecked(true);
 	m_TexturesActions[options.Textures]->setChecked(true);
+	m_ShowActions[options.Show]->setChecked(true);
 	updateDisplayButtons();
 	if (m_Settings->viewportOptions() != options)
 		m_Settings->setViewportOptions(options);
 	if (changed)
 		emit viewportOptionsChanged();
+}
+
+void CMainWindow::setEverythingUnavailable(const QString &reason)
+{
+	QAction *everything = m_ShowActions[ShowEverything];
+	if (m_EverythingTip.isEmpty())
+		m_EverythingTip = everything->toolTip();
+	everything->setEnabled(reason.isEmpty());
+	everything->setToolTip(reason.isEmpty() ? m_EverythingTip : reason);
 }
 
 void CMainWindow::updateDisplayButtons()

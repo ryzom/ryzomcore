@@ -117,16 +117,36 @@ bool textureModeFromName(const std::string &name, TTextureMode &mode)
 	return false;
 }
 
+const char *showModeName(TShowMode mode)
+{
+	return mode == ShowEverything ? "everything" : "exported";
+}
+
+bool showModeFromName(const std::string &name, TShowMode &mode)
+{
+	for (int i = 0; i < ShowModeCount; ++i)
+	{
+		if (name == showModeName((TShowMode)i))
+		{
+			mode = (TShowMode)i;
+			return true;
+		}
+	}
+	return false;
+}
+
 SViewportOptions::SViewportOptions()
     : Background(78, 80, 84)
     , Grid(false)
     , Surface(SurfaceShaded)
     , Textures(TexturesShown)
     , Outline(true)
+    , Show(ShowExported)
 {
 }
 
 bool SViewportOptions::operator==(const SViewportOptions &other) const
 {
-	return Background == other.Background && Grid == other.Grid && Surface == other.Surface && Textures == other.Textures && Outline == other.Outline;
+	return Background == other.Background && Grid == other.Grid && Surface == other.Surface && Textures == other.Textures && Outline == other.Outline
+	    && Show == other.Show;
 }

@@ -252,7 +252,7 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 		background.push(CJsonValue((uint32)options.Background.R));
 		background.push(CJsonValue((uint32)options.Background.G));
 		background.push(CJsonValue((uint32)options.Background.B));
-		addEvent("view_options_changed", CJsonValue::object().set("grid", options.Grid).set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface)))).set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures)))).set("outline", options.Outline).set("background", background));
+		addEvent("view_options_changed", CJsonValue::object().set("grid", options.Grid).set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface)))).set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures)))).set("outline", options.Outline).set("show", toJson(QString::fromLatin1(showModeName(options.Show)))).set("background", background));
 	});
 	// the panoply colors: what is offered or chosen, and the end of a calculation
 	if (controller())

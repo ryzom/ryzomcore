@@ -39,6 +39,7 @@
 #include <QSettings>
 #include <QStatusBar>
 #include <QThread>
+#include <QToolButton>
 
 #include "doc/path_text.h"
 #include "ctrl/ctrl_method.h"
@@ -51,6 +52,7 @@
 #include "shared_widgets/command_log.h"
 #include "ui/main_window.h"
 #include "ui/scene_file_commands.h"
+#include "ui/scene_panel.h"
 #include "ui/session_controller.h"
 #include "viewport/viewport_widget.h"
 #include "viewport/zone_light_preview.h"
@@ -1648,6 +1650,22 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		EXPECT_FALSE(refused(client, "view.display", json("{\"surface\": \"solid\"}")).empty());
 		EXPECT_EQ(ok(client, "view.state").get("surface").getString(), "wire") << "a refused call changes nothing";
 		ok(client, "view.display", json("{\"surface\": \"shaded\", \"textures\": \"textured\", \"outline\": true}"));
+		// what of the scene the view shows, the switch of the Scene panel: every shape of this model is an exported one
+		EXPECT_EQ(display.get("show").getString(), "exported") << display.toString();
+		EXPECT_GT(display.get("view_nodes").getInt(0), 0);
+		EXPECT_EQ(display.get("view_nodes").getInt(-1), display.get("view_nodes_in_show").getInt(-2));
+		EXPECT_EQ(display.get("view_nodes").getInt(-1), display.get("view_nodes_drawn").getInt(-2));
+		const CJsonValue everything = ok(client, "view.display", json("{\"show\": \"everything\"}"));
+		EXPECT_EQ(everything.get("show").getString(), "everything") << everything.toString();
+		EXPECT_EQ(everything.get("view_nodes_in_show").getInt(-1), display.get("view_nodes").getInt(-2));
+		EXPECT_EQ(ok(client, "view.state").get("show").getString(), "everything");
+		EXPECT_FALSE(everything.get("everything_unavailable").getString().empty()) << "a model file holds only what it exports";
+		EXPECT_FALSE(f.Editor.window()->showAction(ShowEverything)->isEnabled());
+		EXPECT_TRUE(f.Editor.window()->showAction(ShowEverything)->isChecked()) << "View > Show and the switch of the Scene panel follow";
+		EXPECT_TRUE(f.Editor.window()->scenePanel()->showEverythingButton()->isChecked());
+		EXPECT_FALSE(refused(client, "view.display", json("{\"show\": \"all\"}")).empty());
+		EXPECT_EQ(ok(client, "view.display", json("{\"show\": \"exported\"}")).get("show").getString(), "exported");
+		EXPECT_EQ(ok(client, "app.state").get("dirty").toString(), dirtyBefore) << "the switch is no edit";
 		// the left button as in the window: a drag from empty space pans, a drag from the node selects it without panning
 		const std::string atStart = ok(client, "view.camera").get("position").toString();
 		ok(client, "scene.select", json("{\"nodes\": []}"));
@@ -1673,6 +1691,29 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		EXPECT_TRUE(refused(client, "doc.open", json("{\"path\": \"max/street.max\"}")).find("quads.gltf has unsaved edits") != std::string::npos);
 		ok(client, "doc.open", json("{\"path\": \"max/street.max\", \"discard\": true}"), 70000);
 		EXPECT_EQ(ok(client, "app.state").get("active").getString(), "max/street.max");
+		// a .max file with clusters and portals, which the export writes no shape of: Exported leaves them out,
+		// Everything shows them, and scene.nodes says what each shape is
+		{
+			const CJsonValue exported = ok(client, "view.display");
+			EXPECT_EQ(exported.get("show").getString(), "exported") << exported.toString();
+			EXPECT_TRUE(exported.get("everything_unavailable").getString().empty()) << exported.toString();
+			EXPECT_TRUE(f.Editor.window()->showAction(ShowEverything)->isEnabled());
+			const sint64 all = exported.get("view_nodes").getInt(0);
+			EXPECT_GT(all, exported.get("view_nodes_in_show").getInt(0)) << exported.toString();
+			EXPECT_EQ(exported.get("view_nodes_in_show").getInt(-1), exported.get("view_nodes_drawn").getInt(-2));
+			const CJsonValue everything = ok(client, "view.display", json("{\"show\": \"everything\"}"));
+			EXPECT_EQ(everything.get("view_nodes_in_show").getInt(-1), all) << everything.toString();
+			bool viewOnly = false;
+			const CJsonValue nodes = ok(client, "scene.nodes");
+			for (uint i = 0; i < nodes.get("nodes").size() && !viewOnly; ++i)
+			{
+				const CJsonValue &roles = nodes.get("nodes").at(i).get("shape_roles");
+				for (uint r = 0; r < roles.size() && !viewOnly; ++r)
+					viewOnly = roles.at(r).getString() == "accelerator";
+			}
+			EXPECT_TRUE(viewOnly) << "no shape of a portal or a cluster among the nodes";
+			ok(client, "view.display", json("{\"show\": \"exported\"}"));
+		}
 		const CJsonValue streetScene = ok(client, "scene.nodes", json("{\"kind\": \"mesh\"}"));
 		ASSERT_GT(streetScene.get("nodes").size(), 0u) << streetScene.toString();
 		const sint64 mesh = streetScene.get("nodes").at(0).get("id").getInt(0);

@@ -176,6 +176,31 @@ bool hasNoVertex(NL3D::IShape *shape)
 	return false;
 }
 
+/// What a built shape is to the export (TShapeRole: the first that applies, in its order)
+TShapeRole shapeRoleOf(INode &node, bool exported)
+{
+	if (exported)
+		return ShapeExported;
+	PIPELINE::MAX::BUILTIN::CNodeImpl *n = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(&node);
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::CollisionExterior))
+		return ShapeCollisionExterior;
+	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::Collision))
+		return ShapeCollision;
+	if (NODEPROPS::nodePropInt(n, NLSCENEPROPS::AccelType) != 0)
+		return ShapeAccelerator;
+	return ShapeNotExported;
+}
+
+/// The geometry the shape process does not write that the view shows no shape of either: a LOD of another node (the
+/// multi-LOD shape of that node shows it) and a part of a skeleton (a bone is no surface of the scene)
+bool leftOutOfTheView(INode &node, const MAXSHAPE::SSceneNodes &nodes)
+{
+	const std::string name = SCENELIB::nodeName(node);
+	if (nodes.LodSlaveNames.count(NLMISC::toLowerAscii(name)))
+		return true;
+	return SCENELIB::startsWithBip(name) || SCENELIB::startsWithBip(SCENELIB::nodeName(*SCENELIB::rootOf(&node)));
+}
+
 uint shapeMaterialCount(NL3D::IShape *shape)
 {
 	if (NL3D::CMeshBase *m = dynamic_cast<NL3D::CMeshBase *>(shape))
@@ -977,7 +1002,9 @@ void CMaxBackend::readZones(SLoadResult &result)
 	for (size_t i = 0; i < result.Shapes.size() && i < m_ShapeNodes.size(); ++i)
 	{
 		CNodeImpl *n = dynamic_cast<CNodeImpl *>(m_ShapeNodes[i]);
-		if (!n || !result.Shapes[i].Shape || result.Shapes[i].Skinned || APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_IGNAME, "").empty())
+		// an instance of a group is a shape the export writes
+		if (!n || !result.Shapes[i].Shape || result.Shapes[i].Role != ShapeExported || result.Shapes[i].Skinned
+		    || APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_IGNAME, "").empty())
 			continue;
 		uint32 flags = 0;
 		if (!n->renderFlags(flags))
@@ -1031,10 +1058,14 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
 	{
 		skipped[shapes.Skipped[i].Node] = shapes.Skipped[i].Reason;
-		leftOut[shapes.Skipped[i].Node] = evalWarningWords(m_Scene, shapes.Skipped[i].EvalWarnings);
+		// (what the build for the view alone left out of a node the export writes no shape of is none of the words of
+		// what the export makes of the node)
+		if (shapes.Skipped[i].Node && MAXSHAPE::shapeProcessExportsNode(*shapes.Skipped[i].Node, nodes))
+			leftOut[shapes.Skipped[i].Node] = evalWarningWords(m_Scene, shapes.Skipped[i].EvalWarnings);
 	}
 	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
-		leftOut[shapes.Shapes[i].Node] = evalWarningWords(m_Scene, shapes.Shapes[i].EvalWarnings);
+		if (shapes.Shapes[i].ExportedByShapeProcess)
+			leftOut[shapes.Shapes[i].Node] = evalWarningWords(m_Scene, shapes.Shapes[i].EvalWarnings);
 	std::map<const INode *, const MAXSHAPE::SBuiltShape *> built;
 	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
 		built[shapes.Shapes[i].Node] = &shapes.Shapes[i];
@@ -1079,12 +1110,14 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		// what the export makes of it
 		QStringList what;
 		std::map<const INode *, const MAXSHAPE::SBuiltShape *>::const_iterator b = built.find(node);
-		if (b != built.end())
+		// a node the shape process does not write, built for the view alone (a load of every geometry node), is none of
+		// the shape process: what it is to the export is said by its flags below
+		const bool viewOnly = b != built.end() && !b->second->ExportedByShapeProcess;
+		if (b != built.end() && !viewOnly)
 		{
 			// the class of the shape follows the material (a water material gives a water shape): the shape says it
-			if (b->second->ExportedByShapeProcess)
-				s.Export |= ExportShape;
-			what << (b->second->ExportedByShapeProcess ? QString("a shape") : QString("a shape shown in the view only (the shape export does not write it)"));
+			s.Export |= ExportShape;
+			what << QString("a shape");
 			if (hasNoVertex(b->second->Shape))
 			{
 				// an open spline gives no surface, unless a modifier the editor does not evaluate (an Extrude) gives one
@@ -1108,7 +1141,8 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 				s.Shapes.insert(s.Shapes.end(), parentShapes->second.begin(), parentShapes->second.end());
 		}
 		std::map<const INode *, std::string>::const_iterator skip = skipped.find(node);
-		if (skip != skipped.end())
+		const bool triedByExport = skip != skipped.end() && MAXSHAPE::shapeProcessExportsNode(*node, nodes);
+		if (triedByExport)
 		{
 			s.Export |= ExportNoShape;
 			what << QString("no shape: %1").arg(skipWords(skip->second));
@@ -1120,7 +1154,7 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			                                    "not)")
 			                          : QString("the editor does not evaluate %1"))
 			            .arg(wordList(left->second));
-		s.ShapeProcess = b != built.end() || skip != skipped.end();
+		s.ShapeProcess = (b != built.end() && !viewOnly) || triedByExport;
 		if (s.Kind == SceneNodeLight)
 		{
 			if (APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_LIGHTMAP_LIGHT, 1) == 1)
@@ -1434,12 +1468,27 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	options.ExportLighting = false;
 	// a material NeL would stop on is built as the default material, and marked (the exporters leave the check off)
 	options.CheckMaterialValues = true;
+	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
+	MAXSHAPE::SSceneNodes nodes;
+	MAXSHAPE::collectSceneNodes(container, nodes);
+	if (options.AllGeometryNodes)
+	{
+		// every node but those the view shows no shape of (the build takes the geometry among them)
+		for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
+			if (MAXSHAPE::shapeProcessExportsNode(*nodes.AllNodes[i], nodes) || !leftOutOfTheView(*nodes.AllNodes[i], nodes))
+				options.OnlyNodes.push_back(nodes.AllNodes[i]);
+		// no node at all: an empty list would be every node
+		if (options.OnlyNodes.empty())
+			options.AllGeometryNodes = false;
+		// a node the export writes no shape of is shown as its mesh: the levels of an MRM and its morph targets, which
+		// are most of the time such a node takes to build, are of no use to the view
+		options.UnexportedWithoutMrm = true;
+	}
 	MAXSHAPE::SSceneShapes shapes;
 	MAXSHAPE::buildSceneShapes(m_Scene, options, shapes);
 
 	// Every object by its storage index: a material's id is its index + 1, a save and the reload after it
 	// find the same objects by them
-	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
 	std::map<const CSceneClass *, uint32> indexOf;
 	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
 		indexOf[container->getByStorageIndex(i)] = i;
@@ -1450,14 +1499,18 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	MATBUILD::CMaterialConfigScope configScope(m_Scene.Config);
 	CNodeMaker maker(result, m_NodeOf, m_MaterialOf, m_Fixed, indexOf);
 	result.TopLevelFromNodes = true;
+	// the nodes the shape process does not write, which the build for the view tried too and gave no shape of
+	std::vector<bool> skippedUnexported(shapes.Skipped.size(), false);
+	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
+		skippedUnexported[i] = options.AllGeometryNodes && shapes.Skipped[i].Node && !MAXSHAPE::shapeProcessExportsNode(*shapes.Skipped[i].Node, nodes);
 	{
 		std::set<INode *> considered;
 		for (size_t i = 0; i < shapes.Shapes.size(); ++i)
-			considered.insert(shapes.Shapes[i].Node);
+			if (shapes.Shapes[i].ExportedByShapeProcess)
+				considered.insert(shapes.Shapes[i].Node);
 		for (size_t i = 0; i < shapes.Skipped.size(); ++i)
-			considered.insert(shapes.Skipped[i].Node);
-		MAXSHAPE::SSceneNodes nodes;
-		MAXSHAPE::collectSceneNodes(container, nodes);
+			if (!skippedUnexported[i])
+				considered.insert(shapes.Skipped[i].Node);
 		for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
 		{
 			CSceneClass *mtl = SCENELIB::materialOf(*nodes.AllNodes[i]);
@@ -1474,12 +1527,14 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		const MAXSHAPE::SBuiltShape &s = shapes.Shapes[i];
 		SDocShape d;
 		d.Name = fromUtf8(s.NodeName);
+		d.Role = shapeRoleOf(*s.Node, s.ExportedByShapeProcess);
 		d.Shape = s.Shape;
 		d.WorldMatrix = s.WorldMatrix;
 		d.Skinned = s.Skinned;
 		d.ClassName = MAXSHAPE::shapeClassName(s.Class);
 		d.VertexColors = hasVertexColors(s.Shape);
-		d.HasAnimation = s.HasDefaultAnimation;
+		// the shape process writes the default animation of the nodes it writes
+		d.HasAnimation = s.HasDefaultAnimation && s.ExportedByShapeProcess;
 		d.Materials.assign(shapeMaterialCount(s.Shape), NoNode);
 		for (size_t k = 0; k < s.Materials.size(); ++k)
 		{
@@ -1495,14 +1550,27 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		std::sort(d.UsedNodes.begin(), d.UsedNodes.end());
 		d.UsedNodes.erase(std::unique(d.UsedNodes.begin(), d.UsedNodes.end()), d.UsedNodes.end());
 		m_ShapeNodes.push_back(s.Node);
-		m_ShapeAnimated.push_back(s.HasDefaultAnimation);
+		m_ShapeAnimated.push_back(d.HasAnimation);
 		result.Shapes.push_back(d);
 	}
 	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
 	{
-		result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
-		    QString("Node '%1' gives no shape: %2.").arg(fromUtf8(shapes.Skipped[i].NodeName), skipWords(shapes.Skipped[i].Reason))));
-		result.Messages.back().Node = fromUtf8(shapes.Skipped[i].NodeName);
+		const QString name = fromUtf8(shapes.Skipped[i].NodeName);
+		if (!skippedUnexported[i])
+		{
+			result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad, QString("Node '%1' gives no shape: %2.").arg(name, skipWords(shapes.Skipped[i].Reason))));
+		}
+		else
+		{
+			// a class that never gives a shape (a PACS primitive, a particle system, a patch, a target) is no message: the
+			// Scene panel says what the node is
+			if (shapes.Skipped[i].Reason == "no-shape-builder")
+				continue;
+			result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
+			    QString("Node '%1', which the export writes no shape of, is not drawn when the view shows Everything: %2.")
+			        .arg(name, skipWords(shapes.Skipped[i].Reason))));
+		}
+		result.Messages.back().Node = name;
 	}
 	// the modifiers and objects the evaluation of a mesh left out, which the exporter tells on its standard error only
 	for (size_t i = 0; i < shapes.Shapes.size() + shapes.Skipped.size(); ++i)
@@ -1512,11 +1580,21 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		if (left.isEmpty())
 			continue;
 		const QString name = fromUtf8(shown ? shapes.Shapes[i].NodeName : shapes.Skipped[i - shapes.Shapes.size()].NodeName);
-		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-		    shown ? QString("Node '%1': the view shows its shape without %2, which the editor does not evaluate; 3ds Max shows it with it, and so "
-		                    "does an export from 3ds Max, but the export leaves it out as the view does.")
-		                .arg(name, wordList(left))
-		          : QString("Node '%1' gives no shape: the editor does not evaluate %2.").arg(name, wordList(left))));
+		const bool unexported = shown ? !shapes.Shapes[i].ExportedByShapeProcess : (bool)skippedUnexported[i - shapes.Shapes.size()];
+		QString text;
+		if (unexported)
+			text = shown ? QString("Node '%1', which the export writes no shape of: when the view shows Everything, it draws the node without %2, which "
+			                       "the editor does not evaluate; 3ds Max shows it with it.")
+			                   .arg(name, wordList(left))
+			             : QString("Node '%1', which the export writes no shape of, is not drawn when the view shows Everything: the editor does not "
+			                       "evaluate %2.")
+			                   .arg(name, wordList(left));
+		else
+			text = shown ? QString("Node '%1': the view shows its shape without %2, which the editor does not evaluate; 3ds Max shows it with it, and so "
+			                       "does an export from 3ds Max, but the export leaves it out as the view does.")
+			                   .arg(name, wordList(left))
+			             : QString("Node '%1' gives no shape: the editor does not evaluate %2.").arg(name, wordList(left));
+		result.Messages.push_back(SProblem(unexported ? SeverityInfo : SeverityWarning, ProblemLoad, text));
 		result.Messages.back().Node = name;
 	}
 
@@ -1680,6 +1758,8 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	std::vector<int> indices;
 	MAXSHAPE::SSceneBuildOptions options;
 	options.AllGeometryNodes = m_Context.Options.AllGeometryNodes;
+	// as the load built them
+	options.UnexportedWithoutMrm = options.AllGeometryNodes;
 	options.SkinnedRigid = true;
 	options.ExportLighting = false;
 	options.CheckMaterialValues = true;
@@ -1750,7 +1830,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 			d.Skinned = b.Skinned;
 			d.ClassName = MAXSHAPE::shapeClassName(b.Class);
 			d.VertexColors = hasVertexColors(b.Shape);
-			d.HasAnimation = b.HasDefaultAnimation;
+			d.HasAnimation = b.HasDefaultAnimation && b.ExportedByShapeProcess;
 			d.Materials.assign(shapeMaterialCount(b.Shape), NoNode);
 			d.UsedNodes.clear();
 			for (size_t k = 0; k < b.Materials.size(); ++k)

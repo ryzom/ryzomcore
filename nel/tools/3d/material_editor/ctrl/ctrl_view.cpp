@@ -684,6 +684,7 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	r.set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures))));
 	r.set("outline", options.Outline);
 	r.set("outlined_in_last_frame", (uint32)window->viewport()->core().outlinedInLastFrame());
+	r.set("show", toJson(QString::fromLatin1(showModeName(options.Show))));
 	// the selection of nodes of the shown model and its current material (scene.select)
 	if (CSessionController *controller = ctrl.controller())
 	{

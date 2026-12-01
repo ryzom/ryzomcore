@@ -218,9 +218,15 @@ void CSceneBinding::load()
 		emit documentShown(nullptr);
 		return;
 	}
+	m_ShownMode = m_Core->options().Show;
 	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
 	for (const SPreviewNode &node : nodes)
+	{
+		// what the file hides of the nodes the export does not write starts hidden, until its eye shows it
+		if (node.StartsHidden)
+			m_HiddenNodes.insert(node.Id);
 		addNode(node);
+	}
 	addZones();
 	// a new model: the three-quarter view on all of it
 	m_Core->resetView();
@@ -251,6 +257,7 @@ void CSceneBinding::addNode(const SPreviewNode &node)
 	entry.Materials = node.Materials;
 	entry.Name = node.Name;
 	entry.Matrix = node.Matrix;
+	entry.Role = node.Role;
 	applyVisibility(node.Id);
 }
 
@@ -289,7 +296,11 @@ void CSceneBinding::applyVisibility(quint32 node)
 	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
 	if (it == m_Nodes.end())
 		return;
-	const bool visible = !m_HiddenNodes.count(node);
+	const bool visible = isNodeDrawn(node);
+	// Frame All frames what the view shows
+	m_Core->setInstanceFramed(it->second.Instance, visible);
+	if (it->second.LightmappedInstance)
+		m_Core->setInstanceFramed(it->second.LightmappedInstance, visible);
 	if (it->second.Landscape)
 	{
 		// the landscape draws the zone, its mesh is for the pick frames
@@ -323,6 +334,39 @@ void CSceneBinding::setNodeVisible(quint32 node, bool visible)
 bool CSceneBinding::isNodeVisible(quint32 node) const
 {
 	return !m_HiddenNodes.count(node);
+}
+
+bool CSceneBinding::roleShown(NLMTLDOC::TShapeRole role) const
+{
+	return NLMTLDOC::shapeRoleShown(role, m_ShownMode == ShowEverything);
+}
+
+bool CSceneBinding::isNodeDrawn(quint32 node) const
+{
+	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
+	return it != m_Nodes.end() && !m_HiddenNodes.count(node) && roleShown(it->second.Role);
+}
+
+bool CSceneBinding::isNodeInShow(quint32 node) const
+{
+	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
+	return it != m_Nodes.end() && roleShown(it->second.Role);
+}
+
+void CSceneBinding::applyShowMode()
+{
+	const TShowMode mode = m_Core->options().Show;
+	if (mode == m_ShownMode)
+		return;
+	m_ShownMode = mode;
+	// a flash holds the materials of instances that may go out of the view
+	stopNodeFlash();
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		applyVisibility(it->first);
+	updateOutline();
+	// Play is there for what the view shows
+	emit animationAvailable(playable());
+	emit shownNodesChanged();
 }
 
 bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL3D::IShape> &shape, QString *error)
@@ -398,7 +442,7 @@ std::vector<std::pair<quint32, QString>> CSceneBinding::shownNodes() const
 {
 	std::vector<std::pair<quint32, QString>> nodes;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
-		if (it->second.ZoneView == 0)
+		if (it->second.ZoneView == 0 && it->second.Role == NLMTLDOC::ShapeExported)
 			nodes.push_back(std::make_pair(it->first, it->second.Name));
 	return nodes;
 }
@@ -534,7 +578,7 @@ void CSceneBinding::updateOutline()
 	for (quint32 node : m_OutlinedNodes)
 	{
 		std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
-		if (it == m_Nodes.end() || m_HiddenNodes.count(node))
+		if (it == m_Nodes.end() || !isNodeDrawn(node))
 			continue;
 		if (it->second.Landscape)
 			standIns.push_back(it->second.Instance);
@@ -562,11 +606,18 @@ NL3D::CMaterial CSceneBinding::withTextureSet(const NL3D::CMaterial &material) c
 
 QStringList CSceneBinding::textureFiles() const
 {
+	// the materials of the nodes the view shows (Exported or Everything), whether their eye hides them or not
+	std::set<TMaterialId> shown;
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		if (roleShown(it->second.Role))
+			shown.insert(it->second.Materials.begin(), it->second.Materials.end());
 	QStringList files;
 	for (const QMap<TMaterialId, NL3D::CMaterial> *built : { &m_Built, &m_BuiltLightmap })
 	{
 		for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = built->constBegin(); it != built->constEnd(); ++it)
 		{
+			if (!shown.count(it.key()))
+				continue;
 			for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
 			{
 				NL3D::ITexture *texture = it.value().getTexture((uint8)stage);
@@ -803,7 +854,7 @@ bool CSceneBinding::boundsOfNodes(const QVector<quint32> &nodes, NLMISC::CAABBox
 	for (quint32 id : nodes)
 	{
 		std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(id);
-		if (it != m_Nodes.end() && !m_HiddenNodes.count(id))
+		if (it != m_Nodes.end() && isNodeDrawn(id))
 			instances.push_back(it->second.shown());
 	}
 	return m_Core->instanceBounds(instances, box);
@@ -845,8 +896,8 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode>
 	std::vector<uint32> zoneMeshes;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 	{
-		// a hidden node is not drawn, not picked
-		if (m_HiddenNodes.count(it->first))
+		// a hidden node, and one the view's switch leaves out, is not drawn, not picked
+		if (!isNodeDrawn(it->first))
 			continue;
 		if (it->second.Landscape)
 		{
@@ -994,7 +1045,7 @@ void CSceneBinding::flashNodes(const QVector<quint32> &nodes)
 	for (quint32 id : nodes)
 	{
 		std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(id);
-		if (it == m_Nodes.end() || m_HiddenNodes.count(id) || m_FlashNodes.contains(id))
+		if (it == m_Nodes.end() || !isNodeDrawn(id) || m_FlashNodes.contains(id))
 			continue;
 		NL3D::CMeshBaseInstance *instance = meshInstance(it->second.shown());
 		if (!instance)
@@ -1076,6 +1127,8 @@ void CSceneBinding::beforeFrame()
 	// the Textures switch changed since the materials were shown (the window, the endpoint)
 	if (m_Core->options().Textures != m_ShownTextures)
 		applyTextureMode();
+	// and what of the scene is shown
+	applyShowMode();
 	// what the stand-ins could not keep, once it is new
 	if (m_TextureModes.problem() != m_ReportedTextureProblem)
 	{
@@ -1290,7 +1343,7 @@ uint32 CSceneBinding::shownPlayedKinds() const
 	{
 		for (const SPlayedKind &row : playedKindTable())
 		{
-			if (node.Shape && row.Moves(*node.Shape))
+			if (node.Shape && isNodeInShow(node.Id) && row.Moves(*node.Shape))
 				shown |= row.Kinds;
 		}
 	}

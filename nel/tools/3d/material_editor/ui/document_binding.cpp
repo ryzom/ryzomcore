@@ -911,6 +911,35 @@ bool CDocumentBindingScene::assign(const std::vector<quint32> &nodes, TMaterialI
 	return doc->assignMaterial(std::vector<NLMTLDOC::TSceneNodeId>(nodes.begin(), nodes.end()), (NLMTLDOC::TNodeId)material, (sint)primitive, &error);
 }
 
+QString CDocumentBindingScene::everythingUnavailable() const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (doc && doc->kind() != NLMTLDOC::DocumentMax)
+		return QString("This kind of file holds only what it exports: Everything adds the nodes of a .max file that the export writes no shape of.");
+	return QString();
+}
+
+bool CDocumentBindingScene::nodeDraws(quint32 node, bool everything) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::SSceneNode *n = doc ? doc->sceneNode((NLMTLDOC::TSceneNodeId)node) : nullptr;
+	if (!n)
+		return false;
+	// its own shapes, and for a LOD the multi-LOD shape of its node
+	for (int shape : n->Shapes)
+	{
+		if (shape >= 0 && shape < (int)doc->shapes().size() && NLMTLDOC::shapeRoleShown(doc->shapes()[shape].Role, everything))
+			return true;
+	}
+	// a patch shows its zone
+	for (size_t z = 0; z < doc->zones().size(); ++z)
+	{
+		if (doc->zones()[z].SceneNode == n->Id && !doc->zones()[z].Patches.empty())
+			return true;
+	}
+	return false;
+}
+
 QVector<quint32> CDocumentBindingScene::viewNodes(quint32 node, bool lods) const
 {
 	// the view shows a shape of the document as node shape + 1 (previewNodes)
@@ -1219,6 +1248,12 @@ std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 		// the index of a shape is stable for the life of the document
 		node.Id = (quint32)i + 1;
 		node.Name = shapes[i].Name;
+		node.Role = shapes[i].Role;
+		if (node.Role != NLMTLDOC::ShapeExported)
+		{
+			const NLMTLDOC::SSceneNode *sceneNode = m_Document->sceneNode(m_Document->nodeOfShape((int)i));
+			node.StartsHidden = sceneNode && sceneNode->Hidden;
+		}
 		node.Shape = shapes[i].Shape;
 		// a water shows the parameters of its material, as edited
 		if (m_Document->waterMaterial((int)i) != NLMTLDOC::NoNode)

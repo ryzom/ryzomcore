@@ -709,7 +709,10 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		if (hasPhysique && !tryApplyPhysique(node, buildMesh, mods, modApps, ssc, stats))
 			return nullptr;
 		anySkinned = hasPhysique;
-		tryApplyInterface(node, buildMesh, tmCache, hasPhysique);
+		// (a node built for a view alone is not welded to its interface: the weld sweeps the scene for every polygon
+		// of the interface, which was most of the time of such a node, for normals no exporter writes)
+		if (!options.NoMrm)
+			tryApplyInterface(node, buildMesh, tmCache, hasPhysique);
 
 		if (lmCollect)
 		{
@@ -727,7 +730,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		// this branch OR'd `!SkinWeights.empty()` in to force MRM for any skinned mesh, which
 		// mislabelled those two files as CMeshMRMSkinned and blew NL3D_MESH_SKIN_MANAGER_MAXVERTICES
 		// on their post-MRM VB (both are big ship meshes without LOD_MRM authored).
-		const bool wantMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0;
+		const bool wantMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !options.NoMrm;
 
 		NL3D::CMRMParameters parameters;
 		std::vector<NL3D::CMesh::CMeshBuild *> bsList;
@@ -917,7 +920,10 @@ void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &opt
 
 		SBuildStats stats;
 		SNodeShapeInfo info;
-		NL3D::IShape *shape = buildNodeShape(node, tmCache, nodes, options, stats, ssc, nullptr, false, &info);
+		SBuildOptions nodeOptions = options;
+		if (!exported && options.UnexportedWithoutMrm)
+			nodeOptions.NoMrm = true;
+		NL3D::IShape *shape = buildNodeShape(node, tmCache, nodes, nodeOptions, stats, ssc, nullptr, false, &info);
 		if (!shape)
 		{
 			SSkippedNode skipped;

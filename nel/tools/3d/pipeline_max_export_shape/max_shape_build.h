@@ -120,11 +120,17 @@ struct SBuildOptions
 	bool SkinnedRigid;
 	/// Print the MAPEXT and LIGHTMAP lines the exporter's corpus harness reads from stdout.
 	bool PrintHarnessTags;
+	/// Build a single mesh that is flagged for MRM as a plain mesh, without its morph targets and without the
+	/// weld to its interface mesh: the levels of an MRM, its targets and the sweep of the interface weld are
+	/// most of the time such a node takes, and a viewport that shows a node no exporter writes a shape of has
+	/// no use for them. The exporter builds them.
+	bool NoMrm;
 
 	SBuildOptions()
 	    : ExportLighting(true)
 	    , SkinnedRigid(false)
 	    , PrintHarnessTags(false)
+	    , NoMrm(false)
 	{
 	}
 };
@@ -269,6 +275,8 @@ struct SSceneBuildOptions : public SBuildOptions
 	/// particle systems, PACS primitives and look-at targets have no shape builder and are listed
 	/// as skipped. False builds exactly the nodes the exporter writes.
 	bool AllGeometryNodes;
+	/// With AllGeometryNodes: the nodes the shape process does not export are built with NoMrm.
+	bool UnexportedWithoutMrm;
 	/// Build only these nodes (empty: every node). For a rebuild after an edit.
 	std::vector<INode *> OnlyNodes;
 	/// Parameters the caller holds for NeL materials it edited: the build uses them instead of the
@@ -281,6 +289,7 @@ struct SSceneBuildOptions : public SBuildOptions
 
 	SSceneBuildOptions()
 	    : AllGeometryNodes(false)
+	    , UnexportedWithoutMrm(false)
 	    , MaterialParams(nullptr)
 	    , CheckMaterialValues(false)
 	{

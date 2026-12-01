@@ -143,6 +143,9 @@ public:
 	NL3D::UInstance instance(uint32 id) const;
 	/// Hides or shows an instance; it stays so when the driver comes again (init).
 	void setInstanceVisible(uint32 id, bool visible);
+	/// Whether sceneBounds counts an instance (Frame All, the first view of a scene): by default it does, shown or
+	/// hidden. What stands in for something drawn another way stays counted; what the view leaves out is not.
+	void setInstanceFramed(uint32 id, bool framed);
 	/// The shape of an id; null for an unknown id.
 	NL3D::IShape *shape(uint32 id) const;
 	std::vector<uint32> instanceIds() const;
@@ -281,6 +284,7 @@ private:
 		std::string BankName;
 		NL3D::UInstance Instance;
 		bool Hidden = false;
+		bool Framed = true;
 		/// The materials of the wireframe, one per material of the instance (drawWireframe), and the texture they were made with.
 		std::vector<NL3D::CMaterial> Wire;
 		NL3D::ITexture *WireTexture = nullptr;

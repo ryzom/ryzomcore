@@ -42,6 +42,11 @@ CEditorApp::CEditorApp(CEditorSettings *settings, TViewportDriver driver, QObjec
     : QObject(parent)
     , m_Documents(new NLMTLDOC::CSession())
 {
+	// every geometry node of a .max file is built, also those the shape export does not write: the view shows them when
+	// it is switched to Everything (View > Show), without loading the file again
+	NLMTLDOC::SDocumentOptions documentOptions;
+	documentOptions.AllGeometryNodes = true;
+	m_Documents->setOptions(documentOptions);
 	m_Session.reset(new CDocumentSessionBinding(m_Documents.get()));
 	m_Window.reset(new CMainWindow(settings, driver));
 	m_Window->setSession(m_Session.get());

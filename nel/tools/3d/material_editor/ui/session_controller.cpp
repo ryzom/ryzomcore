@@ -156,6 +156,8 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	connect(m_PanoplyTimer, &QTimer::timeout, this, &CSessionController::updatePanoplyScene);
 	connect(m_Scene, &CSceneBinding::materialsBuilt, m_PanoplyTimer, QOverload<>::of(&QTimer::start));
 	connect(m_Scene, &CSceneBinding::documentShown, m_PanoplyTimer, QOverload<>::of(&QTimer::start));
+	// the color slots are those of the textures the view shows
+	connect(m_Scene, &CSceneBinding::shownNodesChanged, m_PanoplyTimer, QOverload<>::of(&QTimer::start));
 	connect(m_Panoply, &CPanoplyView::variantsReady, m_Scene, &CSceneBinding::refreshShownTextures);
 	{
 		const QMap<QString, QString> kept = m_Settings->panoplyColors();
@@ -228,6 +230,19 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	});
 	connect(nodes, &CScenePanel::hint, this, [this](const QString &text) { m_Window->showHint(text, 6000); });
 	nodes->setShownQuery([this](quint32 node) { return isNodeShown(node); });
+	// the switch Exported / Everything of the view: which nodes draw, and the panel following it
+	nodes->setDrawsQuery([this](quint32 node) {
+		IEditorScene *scene = activeScene();
+		return scene && scene->nodeDraws(node, m_Window->viewportOptions().Show == ShowEverything);
+	});
+	connect(m_Window, &CMainWindow::viewportOptionsChanged, m_Scene, &CSceneBinding::applyShowMode);
+	connect(m_Scene, &CSceneBinding::shownNodesChanged, this, [this]() { m_Window->scenePanel()->refreshDraws(); });
+	// the eyes of the nodes the view starts hidden, and whether Everything has anything to add for this kind of file
+	connect(m_Scene, &CSceneBinding::documentShown, this, [this]() {
+		m_Window->scenePanel()->refreshShown();
+		IEditorScene *scene = activeScene();
+		m_Window->setEverythingUnavailable(scene ? scene->everythingUnavailable() : QString());
+	});
 	nodes->setDropChecker([this](quint32 node, int primitive, const QMimeData *data, QString &reason) {
 		IEditorScene *scene = activeScene();
 		const TMaterialId material = draggedMaterial(data);

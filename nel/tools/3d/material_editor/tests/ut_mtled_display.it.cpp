@@ -44,6 +44,10 @@
 #include "review_support.h"
 #include "test_tree.h"
 #include "ui/main_window.h"
+#include "ui/material_panel.h"
+#include "ui/material_rollouts.h"
+#include "ui/scene_panel.h"
+#include "ui/scene_tree_model.h"
 #include "ui/session_controller.h"
 #include "viewport/display_modes.h"
 #include "viewport/hidden_window.h"
@@ -1742,8 +1746,12 @@ std::vector<quint32> drawingNodes(CEditorFixture &f)
 	NLMTLDOC::CDocument *doc = f.document();
 	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
 	{
+		// the nodes the view draws when it shows the exported shapes
 		const NLMTLDOC::SSceneNode *node = doc->sceneNode(id);
-		if (node && !node->Shapes.empty())
+		bool draws = false;
+		for (size_t s = 0; node && s < node->Shapes.size() && !draws; ++s)
+			draws = doc->shapes()[node->Shapes[s]].Role == NLMTLDOC::ShapeExported;
+		if (draws)
 			nodes.push_back((quint32)id);
 	}
 	return nodes;
@@ -1834,6 +1842,174 @@ void reviewDisplay(const QString &file, const QString &name, const std::vector<i
 TEST(CUTMtledReviewDisplay, building)
 {
 	reviewDisplay(NLMTLCORPUS::Building, "building", std::vector<int>(1, 0), true);
+}
+
+// The switch Exported / Everything in the window, on a character whose face is flagged not to export: the switch of
+// the Scene panel and View > Show are one option; the view draws the face, picks and frames it only with Everything;
+// the Scene panel gives its node an eye and a place in Meshes Only only then; the settings keep the choice; nothing
+// of it is an edit, and nothing is loaded again
+TEST(CUTMtledReviewDisplay, exportedOrEverything)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/agents/actors/male/fy_hom_armor00.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CSceneBinding *binding = f.controller()->scene();
+	CScenePanel *panel = window->scenePanel();
+	quint32 face = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+		if (doc->sceneNode(id)->Name == "FY_HOM_visage")
+			face = (quint32)id;
+	ASSERT_NE(0u, face) << "the character has no node FY_HOM_visage";
+	ASSERT_NE(0u, doc->sceneNode(face)->Export & NLMTLDOC::ExportFlaggedOff);
+	const QVector<quint32> views = scene->viewNodes(face, false);
+	ASSERT_EQ(1, views.size()) << "the face has a shape of its own for the view";
+
+	// Exported: as the game draws it, without the face
+	EXPECT_EQ(ShowExported, window->viewportOptions().Show);
+	EXPECT_TRUE(window->showAction(ShowExported)->isChecked());
+	EXPECT_TRUE(panel->showExportedButton()->isChecked());
+	EXPECT_FALSE(panel->showEverythingButton()->isChecked());
+	EXPECT_FALSE(binding->isNodeDrawn(views[0]));
+	const QModelIndex row = panel->model()->indexOfNode(face);
+	ASSERT_TRUE(row.isValid());
+	const QModelIndex eye = row.sibling(row.row(), CSceneTreeModel::ColumnShown);
+	EXPECT_FALSE(eye.data(CSceneTreeModel::DrawsRole).toBool()) << "a node the view leaves out has no eye";
+	f.settle(300);
+	const QImage exported = f.frame();
+	ASSERT_FALSE(exported.isNull());
+	EXPECT_TRUE(exported.save(QString("%1/show_exported.png").arg(reviewDisplayDir())));
+	NLMISC::CAABBox exportedBox;
+	ASSERT_TRUE(window->viewport()->core().sceneBounds(exportedBox));
+	const bool dirty = doc->isDirty();
+	QUndoStack *undo = doc->undoStack();
+	const int undoSteps = undo->count();
+	const std::vector<NLMTLDOC::SDocShape> shapesBefore = doc->shapes();
+	panel->setMeshesOnly(true);
+	const int rowsExported = panel->model()->rowsShown();
+	EXPECT_FALSE(panel->model()->indexOfNode(face).isValid()) << "Meshes Only lists the nodes that draw";
+
+	// Everything, by the switch of the Scene panel: the face is drawn, with its eye, and the camera stays
+	const NLMISC::CVector camera = window->viewport()->core().navigation().getViewMatrix().getPos();
+	panel->showEverythingButton()->click();
+	EXPECT_EQ(ShowEverything, window->viewportOptions().Show);
+	EXPECT_TRUE(window->showAction(ShowEverything)->isChecked());
+	EXPECT_EQ(ShowEverything, binding->shownMode()) << "the view follows at once";
+	EXPECT_TRUE(binding->isNodeDrawn(views[0]));
+	EXPECT_GT(panel->model()->rowsShown(), rowsExported);
+	EXPECT_TRUE(panel->model()->indexOfNode(face).isValid());
+	panel->setMeshesOnly(false);
+	const QModelIndex rowNow = panel->model()->indexOfNode(face);
+	EXPECT_TRUE(rowNow.sibling(rowNow.row(), CSceneTreeModel::ColumnShown).data(CSceneTreeModel::DrawsRole).toBool());
+	EXPECT_TRUE(camera == window->viewport()->core().navigation().getViewMatrix().getPos());
+	f.settle(300);
+	const QImage everything = f.frame();
+	ASSERT_FALSE(everything.isNull());
+	EXPECT_TRUE(everything.save(QString("%1/show_everything.png").arg(reviewDisplayDir())));
+	EXPECT_FALSE(everything == exported) << "the face shows";
+	// the face is selected, outlined and framed as any node
+	f.controller()->selectNodes(std::vector<quint32>(1, face));
+	f.settle(300);
+	f.frame();
+	EXPECT_GT(window->viewport()->core().outlinedInLastFrame(), 0u);
+	EXPECT_TRUE(f.controller()->frameSelection(&error)) << error.toStdString();
+	// no edit, no load: the document is the one it was
+	EXPECT_EQ(dirty, doc->isDirty());
+	EXPECT_EQ(undoSteps, undo->count());
+	EXPECT_EQ(doc, f.document());
+	ASSERT_EQ(shapesBefore.size(), doc->shapes().size());
+	for (size_t s = 0; s < shapesBefore.size(); ++s)
+		EXPECT_EQ(shapesBefore[s].Revision, doc->shapes()[s].Revision);
+	EXPECT_EQ(ShowEverything, f.settings().viewportOptions().Show) << "the settings keep it";
+
+	// back, by View > Show
+	window->showAction(ShowExported)->trigger();
+	EXPECT_TRUE(panel->showExportedButton()->isChecked());
+	EXPECT_FALSE(binding->isNodeDrawn(views[0]));
+	f.settle(300);
+	f.frame();
+	EXPECT_EQ(0u, window->viewport()->core().outlinedInLastFrame()) << "a node the view leaves out has no outline";
+	EXPECT_FALSE(f.controller()->frameSelection(&error)) << "nor a place to frame";
+	EXPECT_EQ(ShowExported, f.settings().viewportOptions().Show);
+}
+
+// Everything is the scene as 3ds Max shows it: a node the file itself hides starts hidden when it is one the export
+// writes no shape of (the labels and the frames of an animation scene), with its eye off, and its eye shows it; a
+// node the export writes is shown whether the file hides it or not
+TEST(CUTMtledReviewDisplay, whatTheFileHidesStartsHidden)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/zorai/agents/actors/male/animation/anims/zo_hom_assi_loop.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CSceneBinding *binding = f.controller()->scene();
+	CScenePanel *panel = window->scenePanel();
+	EXPECT_TRUE(window->showAction(ShowEverything)->isEnabled());
+	window->showAction(ShowEverything)->trigger();
+	ASSERT_EQ(ShowEverything, binding->shownMode());
+	int hiddenViewOnly = 0, shownViewOnly = 0, exported = 0;
+	quint32 one = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const NLMTLDOC::SSceneNode *n = doc->sceneNode(id);
+		const QVector<quint32> views = scene->viewNodes((quint32)id, false);
+		if (views.isEmpty() || !scene->nodeDraws((quint32)id, true))
+			continue;
+		const bool viewOnly = !scene->nodeDraws((quint32)id, false);
+		if (viewOnly && n->Hidden)
+		{
+			++hiddenViewOnly;
+			one = (quint32)id;
+			for (quint32 view : views)
+				EXPECT_FALSE(binding->isNodeDrawn(view)) << n->Name.toStdString();
+			EXPECT_FALSE(f.controller()->isNodeShown((quint32)id)) << n->Name.toStdString();
+			const QModelIndex row = panel->model()->indexOfNode((quint32)id);
+			ASSERT_TRUE(row.isValid());
+			const QModelIndex eye = row.sibling(row.row(), CSceneTreeModel::ColumnShown);
+			EXPECT_TRUE(eye.data(CSceneTreeModel::DrawsRole).toBool()) << n->Name.toStdString() << ": it has an eye";
+			EXPECT_FALSE(eye.data(CSceneTreeModel::ShownRole).toBool()) << n->Name.toStdString() << ": the eye is off";
+		}
+		else
+		{
+			if (viewOnly)
+				++shownViewOnly;
+			else
+				++exported;
+			bool drawn = false;
+			for (quint32 view : views)
+				drawn = drawn || binding->isNodeDrawn(view);
+			EXPECT_TRUE(drawn) << n->Name.toStdString() << (n->Hidden ? " (an exported node the file hides)" : "");
+		}
+	}
+	EXPECT_GT(hiddenViewOnly, 0) << "the scene has no hidden node that the export does not write";
+	EXPECT_GT(shownViewOnly, 0);
+	std::cout << hiddenViewOnly << " nodes start hidden, " << shownViewOnly << " others of the view alone, " << exported << " exported" << std::endl;
+	// the eye shows one
+	ASSERT_NE(0u, one);
+	f.controller()->setNodesShown(std::vector<quint32>(1, one), true);
+	for (quint32 view : scene->viewNodes(one, false))
+		EXPECT_TRUE(binding->isNodeDrawn(view));
+	const QModelIndex row = panel->model()->indexOfNode(one);
+	EXPECT_TRUE(row.sibling(row.row(), CSceneTreeModel::ColumnShown).data(CSceneTreeModel::ShownRole).toBool());
+	EXPECT_FALSE(doc->isDirty());
 }
 
 TEST(CUTMtledReviewDisplay, character)

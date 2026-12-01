@@ -72,11 +72,25 @@ enum TTextureMode
 	TextureModeCount
 };
 
-/// The names in the settings and the control endpoint: shaded, shaded_wire, wire; textured, checker, off.
+/// What of the scene the view shows (the switch of the Scene panel, View > Show).
+enum TShowMode
+{
+	/// What the game draws: the shapes the export writes.
+	ShowExported = 0,
+	/// Also the geometry the export writes no shape of: a node flagged not to export, a collision mesh, a portal or a
+	/// cluster (not the parts of a skeleton nor the LODs of other nodes, which get no shape of their own).
+	ShowEverything,
+	ShowModeCount
+};
+
+/// The names in the settings and the control endpoint: shaded, shaded_wire, wire; textured, checker, off; exported,
+/// everything.
 const char *surfaceModeName(TSurfaceMode mode);
 bool surfaceModeFromName(const std::string &name, TSurfaceMode &mode);
 const char *textureModeName(TTextureMode mode);
 bool textureModeFromName(const std::string &name, TTextureMode &mode);
+const char *showModeName(TShowMode mode);
+bool showModeFromName(const std::string &name, TShowMode &mode);
 
 /// What the user sets on the view besides its lights (lighting.h): the background, the grid, the display switches and the
 /// selection outline.
@@ -89,6 +103,8 @@ struct SViewportOptions
 	TTextureMode Textures;
 	/// The outline around the silhouette of the selected nodes (CViewportCore::setOutlinedInstances), on by default.
 	bool Outline;
+	/// What of the scene is shown (CSceneBinding shows the nodes by it); the exported shapes by default.
+	TShowMode Show;
 
 	SViewportOptions();
 	bool operator==(const SViewportOptions &other) const;

@@ -236,12 +236,39 @@ struct SMaterialPlace
 	bool operator<(const SMaterialPlace &o) const { return Shape != o.Shape ? Shape < o.Shape : Material < o.Material; }
 };
 
+/// What a built shape of a document is to the export, which decides when the view shows it (the switch Exported /
+/// Everything of the Scene panel). A node that is several of these takes the first that applies, in this order.
+enum TShapeRole
+{
+	/// The shape process writes it: what the game draws.
+	ShapeExported = 0,
+	/// The geometry of a collision mesh (the collision process reads it; the game never draws it).
+	ShapeCollision,
+	/// The geometry of a collision mesh of the exterior.
+	ShapeCollisionExterior,
+	/// The geometry of a portal or a cluster.
+	ShapeAccelerator,
+	/// Any other geometry the shape process does not write: a node flagged not to export, a node of a class the
+	/// shape process leaves to another one.
+	ShapeNotExported,
+	ShapeRoleCount
+};
+
+/// Short names for messages and the control endpoint ("exported", "collision", "collision_exterior", "accelerator",
+/// "not_exported").
+const char *shapeRoleName(TShapeRole role);
+/// Whether the view shows a shape of a role: the exported ones always, the others when it shows everything.
+bool shapeRoleShown(TShapeRole role, bool everything);
+
 /// One built shape of a document: a node of the scene with its shape in memory. The index of a shape
 /// in CDocument::shapes() is stable for the life of the document; a rebuild replaces Shape.
 struct SDocShape
 {
 	/// The node name (also the file stem the exporters write it under).
 	QString Name;
+	/// What the shape is to the export. Only a load with SDocumentOptions::AllGeometryNodes gives shapes that
+	/// are not ShapeExported.
+	TShapeRole Role;
 	/// The shape, NULL when the last rebuild gave none (SkipReason says why). A rebuild makes a new
 	/// object; the old one is not changed.
 	NLMISC::CSmartPtr<NL3D::IShape> Shape;
@@ -269,7 +296,8 @@ struct SDocShape
 	bool HasAnimation;
 
 	SDocShape()
-	    : Skinned(false)
+	    : Role(ShapeExported)
+	    , Skinned(false)
 	    , VertexColors(false)
 	    , Revision(0)
 	    , HasAnimation(false)
@@ -389,8 +417,13 @@ struct SMetadataStorage
 /// How the documents of a session build their shapes.
 struct SDocumentOptions
 {
-	/// .max: build every geometry node (collision meshes, LOD slaves as shapes of their own, nodes
-	/// flagged not to export...), not only the nodes the shape exporter writes.
+	/// .max: build also the geometry the shape exporter writes no shape of (collision meshes, portals and
+	/// clusters, nodes flagged not to export...), but for the parts of a skeleton (a bone is no surface of the
+	/// scene, and a character's skeleton is hundreds of them) and the LODs of other nodes (the multi-LOD shape
+	/// of the node shows them). Each shape says what it is (SDocShape::Role); the materials of the top level,
+	/// the messages of the load and what the export makes of a node are those of the exported nodes either
+	/// way. The window loads so (CEditorApp), so that its view switches between Exported and Everything
+	/// without loading the file again.
 	bool AllGeometryNodes;
 
 	SDocumentOptions()

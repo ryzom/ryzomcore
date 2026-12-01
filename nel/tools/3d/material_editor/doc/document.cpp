@@ -2058,6 +2058,9 @@ void CDocument::takeLoadResult(SLoadResult &result)
 		CAssetTextureResolver resolver(m_Session->assetPaths(), std::vector<std::string>());
 		for (const SDocShape &shape : m_Shapes)
 		{
+			// (a flare the export does not write is no problem of the file)
+			if (shape.Role != ShapeExported)
+				continue;
 			const NL3D::CFlareShape *flare = dynamic_cast<const NL3D::CFlareShape *>((NL3D::IShape *)shape.Shape);
 			for (uint k = 0; flare && k < NL3D::MaxFlareNum; ++k)
 			{

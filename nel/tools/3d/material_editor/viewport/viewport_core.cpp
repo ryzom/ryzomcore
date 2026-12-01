@@ -1302,7 +1302,18 @@ void CViewportCore::frameBox(const NLMISC::CAABBox &box)
 
 bool CViewportCore::sceneBounds(NLMISC::CAABBox &box) const
 {
-	return instanceBounds(instanceIds(), box);
+	std::vector<uint32> ids;
+	for (std::map<uint32, SInstance>::const_iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
+		if (it->second.Framed)
+			ids.push_back(it->first);
+	return instanceBounds(ids, box);
+}
+
+void CViewportCore::setInstanceFramed(uint32 id, bool framed)
+{
+	std::map<uint32, SInstance>::iterator it = m_Instances.find(id);
+	if (it != m_Instances.end())
+		it->second.Framed = framed;
 }
 
 bool CViewportCore::instanceBounds(const std::vector<uint32> &ids, NLMISC::CAABBox &box) const

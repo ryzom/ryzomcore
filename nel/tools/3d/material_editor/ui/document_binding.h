@@ -162,6 +162,8 @@ public:
 	bool assign(const std::vector<quint32> &nodes, TMaterialId material, int primitive, QString &error) override;
 	QVector<quint32> viewNodes(quint32 node, bool lods) const override;
 	quint32 nodeOfViewNode(quint32 viewNode) const override;
+	bool nodeDraws(quint32 node, bool everything) const override;
+	QString everythingUnavailable() const override;
 
 private:
 	CDocumentBindingDocument *m_Owner;

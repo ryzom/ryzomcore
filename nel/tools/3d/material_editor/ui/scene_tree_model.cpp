@@ -240,7 +240,7 @@ void CSceneTreeModel::rebuild()
 			for (quint32 id : ids)
 			{
 				const NLMTLDOC::SSceneNode *n = m_Scene->node(id);
-				if (!n || n->Shapes.empty() || !kindShown(*n) || !matches(*n))
+				if (!n || !draws(*n) || !kindShown(*n) || !matches(*n))
 					continue;
 				addPrimitives(addItem(id, -1, -1, false));
 			}
@@ -287,8 +287,8 @@ void CSceneTreeModel::rebuild()
 		{
 			const SItem &item = m_Items[i];
 			const NLMTLDOC::SSceneNode *n = m_Scene->node(item.Node);
-			const bool draws = item.Primitive < 0 && n && !n->Shapes.empty();
-			if ((draws || item.DrawsBelow) && item.Parent >= 0)
+			const bool nodeDraws = item.Primitive < 0 && n && draws(*n);
+			if ((nodeDraws || item.DrawsBelow) && item.Parent >= 0)
 				m_Items[item.Parent].DrawsBelow = true;
 		}
 	}
@@ -515,6 +515,20 @@ bool CSceneTreeModel::shown(quint32 node) const
 	return !m_ShownQuery || m_ShownQuery(node);
 }
 
+bool CSceneTreeModel::draws(const NLMTLDOC::SSceneNode &node) const
+{
+	return !node.Shapes.empty() && (!m_DrawsQuery || m_DrawsQuery(node.Id));
+}
+
+void CSceneTreeModel::refreshDraws()
+{
+	// the flat list is the nodes that draw; the tree keeps its rows, and how it was folded
+	if (m_MeshesOnly)
+		rebuild();
+	else
+		refreshShown();
+}
+
 QVariant CSceneTreeModel::data(const QModelIndex &index, int role) const
 {
 	if (!index.isValid() || !m_Scene || (int)index.internalId() >= m_Items.size())
@@ -524,7 +538,7 @@ QVariant CSceneTreeModel::data(const QModelIndex &index, int role) const
 	const NLMTLDOC::SSceneNode *n = m_Scene->node(item.Node);
 	if (!n)
 		return QVariant();
-	const bool draws = !n->Shapes.empty();
+	const bool draws = this->draws(*n);
 	switch (role)
 	{
 	case Qt::DisplayRole:

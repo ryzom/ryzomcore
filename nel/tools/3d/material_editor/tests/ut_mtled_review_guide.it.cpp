@@ -485,14 +485,14 @@ QWidget *panelFrame(CEditorFixture &f, const char *name)
 	return f.window()->findChild<QWidget *>(name);
 }
 
-/// The first node of the scene of a kind that has a material, 0 when none.
+/// The first node of the scene of a kind that has a material and that the view draws (the exported shapes), 0 when none.
 quint32 meshWithMaterial(CEditorFixture &f)
 {
 	IEditorScene *scene = f.controller()->activeScene();
 	for (quint32 id : scene->nodeIds())
 	{
 		const NLMTLDOC::SSceneNode *node = scene->node(id);
-		if (node->Kind == NLMTLDOC::SceneNodeMesh && node->TakesMaterial && node->Material != 0 && !node->Shapes.empty())
+		if (node->Kind == NLMTLDOC::SceneNodeMesh && node->TakesMaterial && node->Material != 0 && scene->nodeDraws(id, false))
 			return id;
 	}
 	return 0;

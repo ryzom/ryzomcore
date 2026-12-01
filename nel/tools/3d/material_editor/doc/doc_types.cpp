@@ -33,6 +33,30 @@
 
 namespace NLMTLDOC {
 
+const char *shapeRoleName(TShapeRole role)
+{
+	switch (role)
+	{
+	case ShapeExported:
+		return "exported";
+	case ShapeCollision:
+		return "collision";
+	case ShapeCollisionExterior:
+		return "collision_exterior";
+	case ShapeAccelerator:
+		return "accelerator";
+	case ShapeNotExported:
+	case ShapeRoleCount:
+		break;
+	}
+	return "not_exported";
+}
+
+bool shapeRoleShown(TShapeRole role, bool everything)
+{
+	return role == ShapeExported || everything;
+}
+
 SFileStamp SFileStamp::of(const QString &path)
 {
 	SFileStamp stamp;

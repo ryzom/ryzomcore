@@ -283,6 +283,10 @@ SViewportOptions CEditorSettings::viewportOptions() const
 		m_Problems << QString("Settings: the textures '%1' in '%2' are not one of textured, checker, off; the view shows the textures until one is chosen")
 		                  .arg(textures, m_Store->fileName());
 	options.Outline = switchValue(m_Store, "viewport/outline", defaults.Outline, m_Problems);
+	const QString show = m_Store->value("viewport/show", QString(showModeName(defaults.Show))).toString();
+	if (!showModeFromName(show.toStdString(), options.Show))
+		m_Problems << QString("Settings: the view's '%1' in '%2' is not one of exported, everything; the view shows the exported shapes until one is chosen")
+		                  .arg(show, m_Store->fileName());
 	return options;
 }
 
@@ -293,6 +297,7 @@ void CEditorSettings::setViewportOptions(const SViewportOptions &options)
 	m_Store->setValue("viewport/surface", QString(surfaceModeName(options.Surface)));
 	m_Store->setValue("viewport/textures", QString(textureModeName(options.Textures)));
 	m_Store->setValue("viewport/outline", options.Outline);
+	m_Store->setValue("viewport/show", QString(showModeName(options.Show)));
 	emit changed();
 }
 

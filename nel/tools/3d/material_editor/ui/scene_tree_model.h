@@ -133,6 +133,11 @@ public:
 	void setShownQuery(const std::function<bool(quint32)> &query) { m_ShownQuery = query; }
 	/// The view showed or hid nodes: the column follows.
 	void refreshShown();
+	/// Whether a node with shapes draws something in the view as it is switched (Exported or Everything leaves the
+	/// shapes of some nodes out); every node with shapes by default.
+	void setDrawsQuery(const std::function<bool(quint32)> &query) { m_DrawsQuery = query; }
+	/// The view was switched: other nodes draw.
+	void refreshDraws();
 	/// The row a drag would drop on, highlighted; an invalid index highlights none.
 	void setDropTarget(const QModelIndex &index);
 
@@ -181,6 +186,7 @@ private:
 	QString toolTip(const NLMTLDOC::SSceneNode &node, int primitive) const;
 	bool marked(const NLMTLDOC::SSceneNode &node, int primitive) const;
 	bool shown(quint32 node) const;
+	bool draws(const NLMTLDOC::SSceneNode &node) const;
 
 	QPointer<IEditorScene> m_Scene;
 	QPointer<IMaterialList> m_Materials;
@@ -192,6 +198,7 @@ private:
 	/// The marked material and the Multi/Sub-Objects that hold it.
 	std::set<TMaterialId> m_Marked;
 	std::function<bool(quint32)> m_ShownQuery;
+	std::function<bool(quint32)> m_DrawsQuery;
 	int m_DropItem = -1;
 
 	QVector<SItem> m_Items;

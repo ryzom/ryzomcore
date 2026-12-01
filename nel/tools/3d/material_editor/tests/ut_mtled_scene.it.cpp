@@ -684,6 +684,122 @@ TEST(CUTMtledScene, pickingDirect3d)
 	pickingReturnsTheMaterialUnderAPixel(ViewportDirect3d);
 }
 
+/// The switch Exported / Everything: the geometry the export writes no shape of is drawn, picked, outlined and
+/// framed only when the view shows everything; nothing is built again and the camera stays
+void showExportedOrEverything(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CSceneFixture f(driver);
+	SCENE_OR_SKIP(f);
+	const TMaterialId red = f.Document.addMaterial(flatMaterial("exported", CColorF(0.8f, 0.2f, 0.2f)));
+	const TMaterialId green = f.Document.addMaterial(flatMaterial("flagged_off", CColorF(0.2f, 0.8f, 0.2f)));
+	const TMaterialId blue = f.Document.addMaterial(flatMaterial("collision", CColorF(0.2f, 0.2f, 0.8f)));
+	NLMISC::CMatrix matrix;
+	matrix.identity();
+	matrix.setPos(NLMISC::CVector(-0.6f, 0.f, 0.f));
+	const quint32 exported = f.Document.addNode("exported", buildSphereMesh(0.5f, 24, 12, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, red));
+	matrix.setPos(NLMISC::CVector(0.6f, 0.f, 0.f));
+	const quint32 flaggedOff = f.Document.addNode("flagged_off", buildSphereMesh(0.5f, 24, 12, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, green));
+	f.Document.setNodeRole(flaggedOff, NLMTLDOC::ShapeNotExported);
+	// far above, so that framing it changes the box of the scene
+	matrix.setPos(NLMISC::CVector(0.f, 0.f, 40.f));
+	const quint32 collision = f.Document.addNode("collision", buildSphereMesh(0.5f, 24, 12, testObjectMaterial()), matrix, std::vector<TMaterialId>(1, blue));
+	f.Document.setNodeRole(collision, NLMTLDOC::ShapeCollision);
+	f.Binding.setDocument(&f.Document);
+
+	// Exported, the default: the exported node alone
+	EXPECT_EQ(ShowExported, f.Binding.shownMode());
+	EXPECT_TRUE(f.Binding.isNodeDrawn(exported));
+	EXPECT_FALSE(f.Binding.isNodeDrawn(flaggedOff));
+	EXPECT_FALSE(f.Binding.isNodeInShow(flaggedOff));
+	EXPECT_TRUE(f.Binding.isNodeVisible(flaggedOff)) << "the eye of the Scene panel is not what leaves it out";
+	EXPECT_FALSE(f.Binding.isNodeDrawn(collision));
+	const QPoint left = f.pixelOf(NLMISC::CVector(-0.6f, 0.f, 0.f));
+	const QPoint right = f.pixelOf(NLMISC::CVector(0.6f, 0.f, 0.f));
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_NE(f.Core.options().Background, frame.getPixelColor(left.x(), left.y()));
+	EXPECT_EQ(f.Core.options().Background, frame.getPixelColor(right.x(), right.y()));
+	quint32 node = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	EXPECT_FALSE(f.Binding.pickPlace(right.x(), right.y(), node, index, material)) << "what is not shown is not picked";
+	// the first view is on the exported node alone: the nodes left out did not widen it
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(f.Core.sceneBounds(box));
+	EXPECT_NEAR(-0.6f, box.getCenter().x, 0.01f);
+	EXPECT_NEAR(0.5f, box.getHalfSize().z, 0.01f);
+	EXPECT_FALSE(f.Binding.boundsOfNodes(QVector<quint32>() << flaggedOff, box));
+	const NLMISC::CMatrix camera = f.Core.navigation().getViewMatrix();
+	// the nodes of the lightmap preview are the exported ones
+	EXPECT_EQ(1u, f.Binding.shownNodes().size());
+
+	// Everything: the node the export leaves out too, at the next frame of the view, with the instances the view
+	// has and without moving the camera
+	const uint32 instance = f.Binding.instanceOfNode(flaggedOff);
+	EXPECT_NE(0u, instance);
+	int changes = 0;
+	QObject::connect(&f.Binding, &CSceneBinding::shownNodesChanged, [&changes]() { ++changes; });
+	SViewportOptions options = f.Core.options();
+	options.Show = ShowEverything;
+	f.Core.setOptions(options);
+	f.Binding.beforeFrame();
+	EXPECT_EQ(1, changes);
+	EXPECT_EQ(ShowEverything, f.Binding.shownMode());
+	EXPECT_TRUE(f.Binding.isNodeDrawn(flaggedOff));
+	EXPECT_TRUE(f.Binding.isNodeDrawn(collision));
+	EXPECT_EQ(instance, f.Binding.instanceOfNode(flaggedOff)) << "the node was made again";
+	EXPECT_TRUE(camera.getPos() == f.Core.navigation().getViewMatrix().getPos());
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_NE(f.Core.options().Background, frame.getPixelColor(left.x(), left.y()));
+	EXPECT_NE(f.Core.options().Background, frame.getPixelColor(right.x(), right.y()));
+	savePicture(frame, QString("scene_show_everything_%1.png").arg(viewportDriverName(driver)));
+	ASSERT_TRUE(f.Binding.pickPlace(right.x(), right.y(), node, index, material));
+	EXPECT_EQ(flaggedOff, node);
+	EXPECT_EQ(green, material);
+	ASSERT_TRUE(f.Core.sceneBounds(box));
+	EXPECT_NEAR(0.f, box.getCenter().x, 0.01f) << "Frame All frames what is shown";
+	EXPECT_NEAR(20.5f, box.getHalfSize().z, 0.01f);
+	EXPECT_TRUE(f.Binding.boundsOfNodes(QVector<quint32>() << flaggedOff, box));
+	// hidden by its eye, a node is in the show, not drawn and not framed
+	f.Binding.setNodeVisible(collision, false);
+	EXPECT_TRUE(f.Binding.isNodeInShow(collision));
+	EXPECT_FALSE(f.Binding.isNodeDrawn(collision));
+	ASSERT_TRUE(f.Core.sceneBounds(box));
+	EXPECT_NEAR(0.5f, box.getHalfSize().z, 0.01f);
+	f.Binding.setNodeVisible(collision, true);
+
+	// and back
+	options.Show = ShowExported;
+	f.Core.setOptions(options);
+	f.Binding.applyShowMode();
+	EXPECT_EQ(2, changes);
+	EXPECT_FALSE(f.Binding.isNodeDrawn(flaggedOff));
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_EQ(f.Core.options().Background, frame.getPixelColor(right.x(), right.y()));
+	f.Binding.applyShowMode();
+	EXPECT_EQ(2, changes) << "nothing changed";
+#else
+	Q_UNUSED(driver);
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+TEST(CUTMtledScene, showExportedOrEverythingOpenGl)
+{
+	showExportedOrEverything(ViewportOpenGl);
+}
+
+TEST(CUTMtledScene, showExportedOrEverythingOpenGl3)
+{
+	showExportedOrEverything(ViewportOpenGl3);
+}
+
+TEST(CUTMtledScene, showExportedOrEverythingDirect3d)
+{
+	showExportedOrEverything(ViewportDirect3d);
+}
+
 TEST(CUTMtledScene, nodesInTheViewOpenGl)
 {
 	nodesInTheView(ViewportOpenGl);

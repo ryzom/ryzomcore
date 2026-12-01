@@ -162,6 +162,16 @@ public:
 	/// it stays hidden when it is built again or lightmapped, until another model is shown.
 	void setNodeVisible(quint32 node, bool visible);
 	bool isNodeVisible(quint32 node) const;
+	/// What of the scene the view shows (SViewportOptions::Show of the view's options): the shapes the export writes, or
+	/// with Everything also the geometry it writes no shape of (NLMTLDOC::TShapeRole). Follows the options at the next
+	/// frame, or at once through applyShowMode; nothing is built again, the camera stays. A node the switch leaves out is
+	/// not drawn, picked, outlined or framed.
+	TShowMode shownMode() const { return m_ShownMode; }
+	void applyShowMode();
+	/// Whether the switch shows a node, hidden or not; false for a node the view does not have.
+	bool isNodeInShow(quint32 node) const;
+	/// Whether the view draws a node: the switch shows it and it is not hidden.
+	bool isNodeDrawn(quint32 node) const;
 	/// The material drawn at every pixel of the view, row by row from the top, from one drawing;
 	/// empty without a driver.
 	std::vector<TMaterialId> pickAll();
@@ -204,7 +214,8 @@ public:
 	/// none. refreshShownTextures assigns the built materials again when its variants come.
 	void setPanoply(const CPanoplyView *panoply) { m_Panoply = panoply; }
 	void refreshShownTextures();
-	/// The texture files of the built materials (every file of a multi bitmap), absolute.
+	/// The texture files of the built materials of the nodes the view shows (Exported or Everything; every file of a
+	/// multi bitmap), absolute.
 	QStringList textureFiles() const;
 
 	/// Whether a node of the document has a default animation: read from the document once per load, rebuild of nodes,
@@ -258,6 +269,8 @@ signals:
 	void viewProblem(const QString &text);
 	/// A material was built again (its textures may have changed).
 	void materialsBuilt();
+	/// The switch Exported / Everything changed which nodes the view draws.
+	void shownNodesChanged();
 
 private:
 	struct SNodeInstance
@@ -273,6 +286,8 @@ private:
 		/// being the mesh of its patches that only the pick frames draw (without a tile bank the mesh shows it).
 		uint16 ZoneView = 0;
 		bool Landscape = false;
+		/// What the shape is to the export: the switch Exported / Everything shows it by this.
+		NLMTLDOC::TShapeRole Role = NLMTLDOC::ShapeExported;
 		/// The instance drawn.
 		uint32 shown() const { return LightmappedInstance ? LightmappedInstance : Instance; }
 	};
@@ -308,6 +323,7 @@ private:
 	/// receives what each colour stands for (colour c is codes[c - 1]).
 	bool drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode> &codes);
 	void applyVisibility(quint32 node);
+	bool roleShown(NLMTLDOC::TShapeRole role) const;
 	void stopNodeFlash();
 	void addNode(const SPreviewNode &node);
 	/// The landscape zones of the document: in the view's landscape with the document's tile bank, else as the
@@ -357,6 +373,7 @@ private:
 	const CPanoplyView *m_Panoply = nullptr;
 	int m_AssignCount = 0;
 	TTextureMode m_ShownTextures = TexturesShown;
+	TShowMode m_ShownMode = ShowExported;
 	CTextureModes m_TextureModes;
 	std::string m_ReportedTextureProblem;
 	QVector<quint32> m_OutlinedNodes;

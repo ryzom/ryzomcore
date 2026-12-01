@@ -150,9 +150,14 @@ CJsonValue nodeJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const N
 	}
 	// the view's nodes (view.pick, view.visibility): a shape is shown as node shape + 1
 	CJsonValue shapes = CJsonValue::array();
+	CJsonValue roles = CJsonValue::array();
 	for (int s : n.Shapes)
+	{
 		shapes.push(CJsonValue((sint32)s));
+		roles.push(toJson(QString::fromLatin1(s >= 0 && s < (int)model.shapes().size() ? NLMTLDOC::shapeRoleName(model.shapes()[s].Role) : "")));
+	}
 	j.set("shapes", shapes);
+	j.set("shape_roles", roles);
 	j.set("takes_material", n.TakesMaterial);
 	if (!n.TakesMaterial)
 		j.set("material_unavailable", windowJson(ctrl, n.MaterialUnavailable));
@@ -550,7 +555,32 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 		withoutAlpha = CJsonValue((uint32)modes.droppedAlpha());
 		texturesProblem = windowJson(ctrl, QString::fromUtf8(modes.problem().c_str()));
 	}
+	// what of the scene the view shows, and how many of its nodes it draws now
+	CJsonValue drawn, inShow, viewNodes, everythingUnavailable;
+	if (CSessionController *controller = ctrl.controller())
+	{
+		if (IEditorScene *scene = controller->activeScene())
+			everythingUnavailable = windowJson(ctrl, scene->everythingUnavailable());
+		if (IEditorDocument *shownDocument = controller->scene()->document())
+		{
+			uint32 countDrawn = 0, countInShow = 0, count = 0;
+			for (const SPreviewNode &node : shownDocument->previewNodes())
+			{
+				++count;
+				countInShow += controller->scene()->isNodeInShow(node.Id) ? 1 : 0;
+				countDrawn += controller->scene()->isNodeDrawn(node.Id) ? 1 : 0;
+			}
+			viewNodes = CJsonValue(count);
+			inShow = CJsonValue(countInShow);
+			drawn = CJsonValue(countDrawn);
+		}
+	}
 	return CJsonValue::object()
+	    .set("show", toJson(QString::fromLatin1(showModeName(options.Show))))
+	    .set("everything_unavailable", everythingUnavailable)
+	    .set("view_nodes", viewNodes)
+	    .set("view_nodes_in_show", inShow)
+	    .set("view_nodes_drawn", drawn)
 	    .set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface))))
 	    .set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures))))
 	    .set("textures_shown", shown)
@@ -577,6 +607,8 @@ void methodDisplay(CEditorCtrl &ctrl, CCtrlCall &call)
 		textureModeFromName(toUtf8(argText(call, "textures")), options.Textures);
 	if (!call.getArgs().get("outline").isNull())
 		options.Outline = argBool(call, "outline", options.Outline);
+	if (!call.getArgs().get("show").isNull())
+		showModeFromName(toUtf8(argText(call, "show")), options.Show);
 	window->setViewportOptions(options);
 	call.reply(displayJson(ctrl));
 }
@@ -591,7 +623,8 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "the same ids), name, kind (mesh, patch, shape, light, camera, helper, bone, particles, target, xref, nel_object, plain, other), class as the "
 	    "file names it, parent, children, whether the file hides it, what the NeL export makes of it (flags and text; problem: why a node with meshes gives no shape), its material (a .max node) or "
 	    "the materials of its primitives (a model read through assimp: each with its index in the node, from 0, and file_mesh and file_primitive, the "
-	    "indices of the file itself; the window counts the primitives of a node from 1), the shapes it builds, whether it takes a material and why "
+	    "indices of the file itself; the window counts the primitives of a node from 1), the shapes it builds and what each is to the export "
+	    "(shape_roles: exported, collision, collision_exterior, accelerator, not_exported; view.display's show), whether it takes a material and why "
 	    "not. Paged with "
 	    "offset and limit, filtered by a name part, a kind or a parent; the top level, the selection and the current material come with it.",
 	    documentArgs(CSchema()
@@ -657,14 +690,20 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "across the scene), its centre, half extent and lines each way.",
 	    CSchema().boolean("enabled", "The grid on or off."), 0, [c](CCtrlCall &call) { methodGrid(*c, call); });
 	addMethod(ctrl, "view.display",
-	    "The display switches of the view, as View > Surfaces, View > Textures and View > Selection Outline set them (the settings keep them; "
-	    "nothing of the model changes): surface shaded, shaded_wire (the edges of the triangles over the surfaces) or wire (the edges alone); "
+	    "The display switches of the view, as View > Show (the switch of the Scene panel), View > Surfaces, View > Textures and View > Selection "
+	    "Outline set them (the settings keep them; nothing of the model changes): show exported (what the game draws: the shapes the export "
+	    "writes) or everything (also the geometry of a .max file the export writes no shape of: nodes flagged not to export, collision meshes, "
+	    "portals and clusters; scene.nodes gives the role of each shape as shape_roles; a LOD is shown by the multi-LOD shape of its node, and "
+	    "the parts of a skeleton are not drawn; everything_unavailable says why it adds nothing for the scene shown, a model file, whose "
+	    "entry of the window is disabled then, while the option is kept), answered with the count of the view's nodes, of those the switch shows "
+	    "and of those drawn (not hidden either); surface shaded, shaded_wire (the edges of the triangles over the surfaces) or wire (the edges alone); "
 	    "textures textured, checker (a checker at the size of each texture, cells of checker_cell_texels texels) or off; outline on or off. "
 	    "Answers them with the nodes the outline goes around, how many instances the last frame outlined (a pick, as a press in the view "
 	    "makes, draws a frame of its own without the outline: 0 until the view draws again), the outline's thickness and problem, and what "
 	    "the stand-ins of Checker and Textures Off keep of the textures' alpha: alpha_texels_kept against alpha_texels_budget, "
 	    "textures_without_alpha (beyond the budget) and textures_problem (what the status bar said of them).",
 	    CSchema()
+	        .choice("show", "exported|everything", "What of the scene is shown.")
 	        .choice("surface", "shaded|shaded_wire|wire", "How the surfaces are drawn.")
 	        .choice("textures", "textured|checker|off", "What the textures show.")
 	        .boolean("outline", "The selection outline on or off."),

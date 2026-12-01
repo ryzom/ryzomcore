@@ -212,6 +212,9 @@ public:
 	/// node of the scene too (at the top, or under parent), whose material is that one (or the
 	/// Multi/Sub-Object its materials are the slots of).
 	quint32 addNode(const QString &name, NL3D::IShape *shape, const NLMISC::CMatrix &matrix, const std::vector<TMaterialId> &materials, quint32 parent = 0);
+	/// What the shape of a node is to the export (SPreviewNode::Role): the view's switch Exported / Everything shows it
+	/// by this.
+	void setNodeRole(quint32 node, NLMTLDOC::TShapeRole role) { m_Nodes[node].Node.Role = role; }
 	/// A node of the scene that draws nothing (a helper, a bone, a light), under parent (0: the top).
 	quint32 addSceneNode(const QString &name, NLMTLDOC::TSceneNodeKind kind, quint32 parent = 0);
 	/// Why a node of the scene gives no shape (SSceneNode::Problem), as an import says it.
