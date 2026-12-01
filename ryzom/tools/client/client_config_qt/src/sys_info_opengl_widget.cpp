@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -19,14 +22,21 @@
 
 #include "system.h"
 
-CSysInfoOpenGLWidget::CSysInfoOpenGLWidget( QWidget *parent ) :
-	QWidget( parent )
+CSysInfoOpenGLWidget::CSysInfoOpenGLWidget(QWidget *parent)
+    : QWidget(parent)
 {
-	setupUi( this );
-	vendorLabel->setText(QString::fromUtf8(CSystem::GetInstance().openglInfo.vendor.c_str()));
-	rendererLabel->setText(QString::fromUtf8( CSystem::GetInstance().openglInfo.renderer.c_str()));
-	versionLabel->setText(QString::fromUtf8( CSystem::GetInstance().openglInfo.driverVersion.c_str()));
-	extensionsBox->setPlainText(QString::fromUtf8( CSystem::GetInstance().openglInfo.extensions.c_str()));
+	setupUi(this);
+
+	const CLIENT_CONFIG::CHardware::COpenGLInfo &info = CSystem::GetInstance().Hardware.getOpenGLInfo();
+	vendorLabel->setText(QString::fromUtf8(info.Vendor.c_str()));
+	rendererLabel->setText(QString::fromUtf8(info.Renderer.c_str()));
+	versionLabel->setText(QString::fromUtf8(info.Version.c_str()));
+
+	// one extension per line, in the order of the library (sorted)
+	QStringList extensions;
+	for (size_t i = 0; i < info.Extensions.size(); ++i)
+		extensions << QString::fromUtf8(info.Extensions[i].c_str());
+	extensionsBox->setPlainText(extensions.join(QLatin1Char('\n')));
 }
 
 CSysInfoOpenGLWidget::~CSysInfoOpenGLWidget()

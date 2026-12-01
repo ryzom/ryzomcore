@@ -1,42 +1,47 @@
-FIND_PACKAGE(OpenGL REQUIRED)
-
-FILE(GLOB SRC src/*.cpp src/*.h resources/*.rc)
-
-FILE(GLOB CLIENT_CONFIG_UIS ui/*.ui)
-FILE(GLOB CLIENT_CONFIG_BASE_TRANS translations/qtbase_*.ts)
-FILE(GLOB CLIENT_CONFIG_TRANS translations/ryzom_configuration_*.ts)
-
-CONFIGURE_FILE(translations/translations.qrc ${CMAKE_CURRENT_BINARY_DIR}/translations.qrc COPYONLY)
-
-#  uncomment this line if you want to update original translations
-#  QT5_CREATE_TRANSLATION(CLIENT_CONFIG_QM ${CLIENT_CONFIG_UIS} ${SRC} ${CLIENT_CONFIG_TRANS} OPTIONS -I ${CMAKE_CURRENT_SOURCE_DIR})
-QT5_ADD_TRANSLATION(CLIENT_CONFIG_QM ${CLIENT_CONFIG_TRANS} ${CLIENT_CONFIG_BASE_TRANS})
-
-SOURCE_GROUP("Resources" FILES ${CLIENT_CONFIG_RCS})
-SOURCE_GROUP("Forms" FILES ${CLIENT_CONFIG_UIS})
-
 ADD_EXECUTABLE(ryzom_configuration_qt WIN32)
 
+# The texts of the tool are those of the game (the uiConfig* entries of the .uxt files), so there are no Qt
+# translations to build.
 target_sources(ryzom_configuration_qt
         PRIVATE
         resources/resources.qrc
         resources/client_config_qt.rc
-        ${CMAKE_CURRENT_BINARY_DIR}/translations.qrc
-        ${CLIENT_CONFIG_QM}
-        ${CLIENT_CONFIG_UIS}
+        ui/client_config_dialog.ui
+        ui/display_settings_advanced_widget.ui
+        ui/display_settings_details_widget.ui
+        ui/display_settings_widget.ui
+        ui/general_settings_widget.ui
+        ui/sound_settings_widget.ui
+        ui/sys_info_d3d_widget.ui
+        ui/sys_info_opengl_widget.ui
+        ui/sys_info_widget.ui
         src/client_config_dialog.cpp
-        src/config.cpp
+        src/client_config_dialog.h
         src/display_settings_advanced_widget.cpp
+        src/display_settings_advanced_widget.h
         src/display_settings_details_widget.cpp
+        src/display_settings_details_widget.h
         src/display_settings_widget.cpp
+        src/display_settings_widget.h
         src/general_settings_widget.cpp
+        src/general_settings_widget.h
+        src/localize.cpp
+        src/localize.h
         src/main.cpp
+        src/render_pages.cpp
+        src/render_pages.h
         src/sound_settings_widget.cpp
+        src/sound_settings_widget.h
         src/stdpch.cpp
+        src/stdpch.h
         src/sys_info_d3d_widget.cpp
+        src/sys_info_d3d_widget.h
         src/sys_info_opengl_widget.cpp
+        src/sys_info_opengl_widget.h
         src/sys_info_widget.cpp
+        src/sys_info_widget.h
         src/system.cpp
+        src/system.h
         src/widget_base.h
 )
 
@@ -50,22 +55,18 @@ set_property(TARGET ryzom_configuration_qt PROPERTY AUTOUIC_SEARCH_PATHS
         "${CMAKE_CURRENT_SOURCE_DIR}/ui"
 )
 
-IF (WITH_RYZOM_STEAM)
-    TARGET_COMPILE_DEFINITIONS(ryzom_configuration_qt PRIVATE RZ_USE_STEAM)
-ENDIF ()
-
 NL_DEFAULT_PROPS(ryzom_configuration_qt "Ryzom, Tools: Ryzom Configuration Qt")
 NL_ADD_RUNTIME_FLAGS(ryzom_configuration_qt)
 NL_ADD_LIB_SUFFIX(ryzom_configuration_qt)
+
+# Qt 5 and Qt 6, through the versionless targets
 TARGET_LINK_LIBRARIES(ryzom_configuration_qt
         PRIVATE
+        ryzom_client_config_common
         NeL::misc
-        NeL::3d
         Qt::Core
         Qt::Gui
-        Qt::OpenGL
         Qt::Widgets
-        OpenGL::GL
 )
 
 IF (WITH_PCH)

@@ -16,6 +16,9 @@
   <layout class="QVBoxLayout" name="verticalLayout_2">
    <item>
     <widget class="QGroupBox" name="groupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigOpenGL</string>
+     </property>
      <property name="title">
       <string>OpenGL</string>
      </property>
@@ -24,6 +27,9 @@
        <layout class="QGridLayout" name="gridLayout">
         <item row="0" column="0">
          <widget class="QLabel" name="label">
+          <property name="uxtKey" stdset="0">
+           <string notr="true">uiConfigVendor</string>
+          </property>
           <property name="text">
            <string>Vendor</string>
           </property>
@@ -59,6 +65,9 @@
         </item>
         <item row="1" column="0">
          <widget class="QLabel" name="label_3">
+          <property name="uxtKey" stdset="0">
+           <string notr="true">uiConfigRenderer</string>
+          </property>
           <property name="text">
            <string>Renderer</string>
           </property>
@@ -94,6 +103,9 @@
         </item>
         <item row="2" column="0">
          <widget class="QLabel" name="label_5">
+          <property name="uxtKey" stdset="0">
+           <string notr="true">uiConfigVersion</string>
+          </property>
           <property name="text">
            <string>Version</string>
           </property>
@@ -131,6 +143,9 @@
       </item>
       <item>
        <widget class="QLabel" name="label_7">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigExtensions</string>
+        </property>
         <property name="text">
          <string>Extensions</string>
         </property>

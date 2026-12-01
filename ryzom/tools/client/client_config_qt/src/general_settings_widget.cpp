@@ -20,78 +20,57 @@
 #include "stdpch.h"
 #include "general_settings_widget.h"
 
-#include "system.h"
-#include <QTranslator>
+#include "client_config_common/localization.h"
+#include "client_config_common/settings.h"
 
-#include <nel/misc/i18n.h>
-
-CGeneralSettingsWidget::CGeneralSettingsWidget( QWidget *parent ) :
-	CWidgetBase( parent )
+CGeneralSettingsWidget::CGeneralSettingsWidget(QWidget *parent)
+    : CWidgetBase(parent)
 {
-	setupUi( this );
-	load();
+	setupUi(this);
 
-	connect( languageComboBox, SIGNAL( currentIndexChanged( int ) ), this, SLOT( onSomethingChanged() ) );
-	connect( saveConfigOnQuitCheckBox, SIGNAL( stateChanged( int ) ), this, SLOT( onSomethingChanged() ) );
-	connect( lowPriorityProcessCheckBox, SIGNAL( stateChanged( int ) ), this, SLOT( onSomethingChanged() ) );
+	// the languages of the game, each under its own name
+	const std::vector<CLIENT_CONFIG::CLanguage> &languages = CLIENT_CONFIG::getLanguages();
+	for (size_t i = 0; i < languages.size(); ++i)
+		languageComboBox->addItem(QString::fromUtf8(languages[i].Name.c_str()), QString::fromUtf8(languages[i].Code.c_str()));
+
+	connect(languageComboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(onLanguageChanged(int)));
+	connect(saveConfigOnQuitCheckBox, SIGNAL(stateChanged(int)), this, SLOT(onSomethingChanged()));
+	connect(lowPriorityProcessCheckBox, SIGNAL(stateChanged(int)), this, SLOT(onSomethingChanged()));
 }
 
 CGeneralSettingsWidget::~CGeneralSettingsWidget()
 {
 }
 
-void CGeneralSettingsWidget::load()
+void CGeneralSettingsWidget::loadSettings(const CLIENT_CONFIG::CSettings &settings)
 {
-	CSystem &s = CSystem::GetInstance();
-
-	std::vector<std::string> codes = NLMISC::CI18N::getLanguageCodes();
-	std::vector<std::string> names = NLMISC::CI18N::getLanguageNames();
-
-	languageComboBox->clear();
-
-	for(uint i = 0; i < codes.size(); ++i)
+	QString languageCode = QString::fromUtf8(settings.LanguageCode.c_str());
+	int index = languageComboBox->findData(languageCode);
+	if (index < 0)
 	{
-		languageComboBox->addItem(QString::fromUtf8(names[i].c_str()), QString::fromUtf8(codes[i].c_str()));
+		// a language of the file the game does not have: it is shown as it is written, and stays until another
+		// one is chosen
+		languageComboBox->addItem(languageCode, languageCode);
+		index = languageComboBox->count() - 1;
 	}
+	languageComboBox->setCurrentIndex(index);
 
-	sint32 cbIndex = getIndexForLanguageCode( QString::fromUtf8( s.config.getString( "LanguageCode" ).c_str() ) );
-
-	if (cbIndex != -1)
-	{
-		languageComboBox->setCurrentIndex( cbIndex );
-	}
-
-	if (s.config.getInt("SaveConfig"))
-		saveConfigOnQuitCheckBox->setChecked( true );
-
-	if (s.config.getInt("ProcessPriority") == -1)
-		lowPriorityProcessCheckBox->setChecked(true);
-	else
-		lowPriorityProcessCheckBox->setChecked(false);
+	saveConfigOnQuitCheckBox->setChecked(settings.SaveConfig);
+	lowPriorityProcessCheckBox->setChecked(settings.LowPriority);
 }
 
-void CGeneralSettingsWidget::save()
+void CGeneralSettingsWidget::save(CLIENT_CONFIG::CSettings &settings) const
 {
-	CSystem &s = CSystem::GetInstance();
-
-	s.config.setString( "LanguageCode", std::string(languageComboBox->itemData(languageComboBox->currentIndex()).toString().toUtf8()));
-
-	if( saveConfigOnQuitCheckBox->isChecked() )
-		s.config.setInt( "SaveConfig", 1 );
-	else
-		s.config.setInt( "SaveConfig", 0 );
-
-	if( lowPriorityProcessCheckBox->isChecked() )
-		s.config.setInt( "ProcessPriority", -1 );
-	else
-		s.config.setInt( "ProcessPriority", 0 );
+	settings.LanguageCode = languageComboBox->itemData(languageComboBox->currentIndex()).toString().toUtf8().constData();
+	settings.SaveConfig = saveConfigOnQuitCheckBox->isChecked();
+	settings.LowPriority = lowPriorityProcessCheckBox->isChecked();
 }
 
-int CGeneralSettingsWidget::getIndexForLanguageCode(const QString &languageCode)
+void CGeneralSettingsWidget::onLanguageChanged(int index)
 {
-	for( sint32 i = 0; i < languageComboBox->count(); i++ )
-		if( languageCode.compare(languageComboBox->itemData(i).toString()) == 0 )
-			return i;
+	if (isLoading() || index < 0)
+		return;
 
-	return -1;
+	emit languageSelected(languageComboBox->itemData(index).toString());
+	emit changed();
 }

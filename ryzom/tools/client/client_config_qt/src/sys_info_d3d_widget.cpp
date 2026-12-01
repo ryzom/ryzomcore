@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -19,16 +22,15 @@
 
 #include "system.h"
 
-CSysInfoD3DWidget::CSysInfoD3DWidget( QWidget *parent ) :
-	QWidget( parent )
+CSysInfoD3DWidget::CSysInfoD3DWidget(QWidget *parent)
+    : QWidget(parent)
 {
-	setupUi( this );
+	setupUi(this);
 
-#ifdef Q_OS_WIN32
-	descriptionLabel->setText(QString::fromUtf8(CSystem::GetInstance().d3dInfo.device.c_str()));
-	driverLabel->setText(QString::fromUtf8(CSystem::GetInstance().d3dInfo.driver.c_str()));
-	versionLabel->setText(QString::fromUtf8(CSystem::GetInstance().d3dInfo.driverVersion.c_str()));
-#endif
+	const CLIENT_CONFIG::CHardware::CDirect3DInfo &info = CSystem::GetInstance().Hardware.getDirect3DInfo();
+	descriptionLabel->setText(QString::fromUtf8(info.Description.c_str()));
+	driverLabel->setText(QString::fromUtf8(info.Driver.c_str()));
+	versionLabel->setText(QString::fromUtf8(info.DriverVersion.c_str()));
 }
 
 CSysInfoD3DWidget::~CSysInfoD3DWidget()

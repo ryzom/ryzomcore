@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -18,232 +21,151 @@
 #include "display_settings_widget.h"
 
 #include "system.h"
-#include <QRegExpValidator>
 
-CDisplaySettingsWidget::CDisplaySettingsWidget( QWidget *parent ) :
-	CWidgetBase( parent )
+#include "client_config_common/settings.h"
+
+#include <QButtonGroup>
+#include <QIntValidator>
+
+CDisplaySettingsWidget::CDisplaySettingsWidget(QWidget *parent)
+    : CWidgetBase(parent)
 {
-	setupUi( this );
-	widthLineEdit->setValidator( new QRegExpValidator( QRegExp( "[0-9]{1,6}" ), widthLineEdit ) );
-	heightLineEdit->setValidator( new QRegExpValidator( QRegExp( "[0-9]{1,6}" ), heightLineEdit ) );
-	xpositionLineEdit->setValidator( new QRegExpValidator( QRegExp( "[0-9]{1,6}" ), xpositionLineEdit ) );
-	ypositionLineEdit->setValidator( new QRegExpValidator( QRegExp( "[0-9]{1,6}" ), ypositionLineEdit ) );
-	load();
+	setupUi(this);
 
-#ifndef Q_OS_WIN32
-	direct3dRadioButton->setEnabled(false);
-#endif
+	// the size of a window, and its position, which is negative on a screen at the left of the main one
+	widthLineEdit->setValidator(new QIntValidator(0, 99999, widthLineEdit));
+	heightLineEdit->setValidator(new QIntValidator(0, 99999, heightLineEdit));
+	xpositionLineEdit->setValidator(new QIntValidator(-99999, 99999, xpositionLineEdit));
+	ypositionLineEdit->setValidator(new QIntValidator(-99999, 99999, ypositionLineEdit));
 
-	connect( autoRadioButton, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
-	connect( openglRadioButton, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
-	connect( opengl3RadioButton, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
-	connect( direct3dRadioButton, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
-	connect( fullscreenRadioButton, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
-	connect( windowedRadioButton, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
-	connect( widthLineEdit, SIGNAL( textChanged( const QString & ) ), this, SLOT( onSomethingChanged() ) );
-	connect( heightLineEdit, SIGNAL( textChanged( const QString & ) ), this, SLOT( onSomethingChanged() ) );
-	connect( xpositionLineEdit, SIGNAL( textChanged( const QString & ) ), this, SLOT( onSomethingChanged() ) );
-	connect( ypositionLineEdit, SIGNAL( textChanged( const QString & ) ), this, SLOT( onSomethingChanged() ) );
-	connect( videomodeComboBox, SIGNAL( currentIndexChanged( int ) ), this, SLOT( onSomethingChanged() ) );
-	connect( autoRadioButton, SIGNAL( clicked( bool ) ), this, SLOT( updateVideoModes() ) );
-	connect( openglRadioButton, SIGNAL( clicked( bool ) ), this, SLOT( updateVideoModes() ) );
-	connect( opengl3RadioButton, SIGNAL( clicked( bool ) ), this, SLOT( updateVideoModes() ) );
-	connect( direct3dRadioButton, SIGNAL( clicked( bool ) ), this, SLOT( updateVideoModes() ) );
+	// the drivers that are installed
+	m_DriverGroup = new QButtonGroup(this);
+	m_DriverGroup->addButton(autoRadioButton, CLIENT_CONFIG::Driver3DAuto);
+	m_DriverGroup->addButton(openglRadioButton, CLIENT_CONFIG::Driver3DOpenGL);
+	m_DriverGroup->addButton(opengl3RadioButton, CLIENT_CONFIG::Driver3DOpenGL3);
+	m_DriverGroup->addButton(direct3dRadioButton, CLIENT_CONFIG::Driver3DDirect3D);
+	m_DriverGroup->addButton(opengles3RadioButton, CLIENT_CONFIG::Driver3DOpenGLES3);
+	const CLIENT_CONFIG::CHardware &hardware = CSystem::GetInstance().Hardware;
+	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
+		m_DriverGroup->button(i)->setVisible(hardware.isDriver3DInstalled((CLIENT_CONFIG::TDriver3D)i));
+
+	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
+	{
+		connect(m_DriverGroup->button(i), SIGNAL(clicked(bool)), this, SLOT(onDriverChanged()));
+	}
+	connect(fullscreenRadioButton, SIGNAL(clicked(bool)), this, SLOT(onWindowedChanged()));
+	connect(windowedRadioButton, SIGNAL(clicked(bool)), this, SLOT(onWindowedChanged()));
+	connect(widthLineEdit, SIGNAL(textChanged(const QString &)), this, SLOT(onSomethingChanged()));
+	connect(heightLineEdit, SIGNAL(textChanged(const QString &)), this, SLOT(onSomethingChanged()));
+	connect(xpositionLineEdit, SIGNAL(textChanged(const QString &)), this, SLOT(onSomethingChanged()));
+	connect(ypositionLineEdit, SIGNAL(textChanged(const QString &)), this, SLOT(onSomethingChanged()));
+	connect(videomodeComboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(onSomethingChanged()));
 }
 
 CDisplaySettingsWidget::~CDisplaySettingsWidget()
 {
 }
 
-void CDisplaySettingsWidget::load()
+void CDisplaySettingsWidget::loadSettings(const CLIENT_CONFIG::CSettings &settings)
 {
-	CSystem &s = CSystem::GetInstance();
+	// a driver of the file that is not installed leaves every button unchecked
+	m_DriverGroup->setExclusive(false);
+	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
+		m_DriverGroup->button(i)->setChecked(i == settings.Driver3D);
+	m_DriverGroup->setExclusive(true);
 
-	std::string driver = s.config.getString( "Driver3D" );
-	switch( getDriverFromConfigString( driver ) )
-	{
-	case DRV_AUTO:
-		autoRadioButton->setChecked( true );
-		break;
-	case DRV_OPENGL:
-		openglRadioButton->setChecked( true );
-		break;
-	case DRV_OPENGL3:
-		opengl3RadioButton->setChecked( true );
-		break;
-	case DRV_DIRECT3D:
-		direct3dRadioButton->setChecked( true );
-		break;
-	}
+	fullscreenRadioButton->setChecked(settings.FullScreen);
+	windowedRadioButton->setChecked(!settings.FullScreen);
 
-	updateVideoModes();
+	updateVideoModes(settings.VideoMode);
 
+	widthLineEdit->setText(QString::number(settings.Width));
+	heightLineEdit->setText(QString::number(settings.Height));
+	xpositionLineEdit->setText(QString::number(settings.PositionX));
+	ypositionLineEdit->setText(QString::number(settings.PositionY));
 
-	CVideoMode mode;
-	mode.width = s.config.getInt( "Width" );
-	mode.height = s.config.getInt( "Height" );
-	mode.depth = s.config.getInt( "Depth" );
-	mode.frequency = s.config.getInt( "Frequency" );
-
-	if( s.config.getInt( "FullScreen" ) == 1 )
-	{
-		fullscreenRadioButton->setChecked( true );
-		videomodeComboBox->setCurrentIndex( findVideoModeIndex( &mode ) );
-	}
-	else
-	{
-		windowedRadioButton->setChecked( true );
-	}
-
-	widthLineEdit->setText(QString::number(mode.width));
-	heightLineEdit->setText(QString::number(mode.height));
-	xpositionLineEdit->setText(QString::number(s.config.getInt("PositionX")));
-	ypositionLineEdit->setText(QString::number(s.config.getInt("PositionY")));
-
+	updateState();
 }
 
-void CDisplaySettingsWidget::save()
+void CDisplaySettingsWidget::save(CLIENT_CONFIG::CSettings &settings) const
 {
-	CSystem &s = CSystem::GetInstance();
-
-	if( openglRadioButton->isChecked() )
-		s.config.setString( "Driver3D", std::string( "OpenGL" ) );
-	else if( opengl3RadioButton->isChecked() )
-		s.config.setString( "Driver3D", std::string( "OpenGL3" ) );
-#ifdef Q_OS_WIN32
-	else if( direct3dRadioButton->isChecked() )
-		s.config.setString( "Driver3D", std::string( "Direct3D" ) );
-#endif
-	else
-		s.config.setString( "Driver3D", std::string( "Auto" ) );
-
-	if( fullscreenRadioButton->isChecked() )
-	{
-		s.config.setInt( "FullScreen", 1 );
-
-		sint32 index = videomodeComboBox->currentIndex();
-		CVideoMode mode;
-
-		// OpenGL should be available everywhere!
-#ifdef Q_OS_WIN32
-		if( direct3dRadioButton->isChecked() )
-			mode = s.d3dInfo.modes[ index ];
-		else
-#endif
-			mode = s.openglInfo.modes[ index ];
-
-		s.config.setInt( "Width", mode.width );
-		s.config.setInt( "Height", mode.height );
-		s.config.setInt( "Depth", mode.depth );
-		s.config.setInt( "Frequency", mode.frequency );
-
-	}
-	else
-	{
-		s.config.setInt( "FullScreen", 0 );
-		s.config.setInt( "Width", widthLineEdit->text().toInt() );
-		s.config.setInt( "Height", heightLineEdit->text().toInt() );
-	}
-
-	s.config.setInt( "PositionX", xpositionLineEdit->text().toInt() );
-	s.config.setInt( "PositionY", ypositionLineEdit->text().toInt() );
+	settings.Driver3D = currentDriver();
+	settings.FullScreen = fullscreenRadioButton->isChecked();
+	settings.VideoMode = videomodeComboBox->currentIndex();
+	settings.Width = widthLineEdit->text().toInt();
+	settings.Height = heightLineEdit->text().toInt();
+	settings.PositionX = xpositionLineEdit->text().toInt();
+	settings.PositionY = ypositionLineEdit->text().toInt();
 }
 
-void CDisplaySettingsWidget::updateVideoModes()
+void CDisplaySettingsWidget::retranslateTexts()
 {
-	CSystem &s = CSystem::GetInstance();
+	for (int i = 0; i < CLIENT_CONFIG::Driver3DCount; ++i)
+		m_DriverGroup->button(i)->setText(QString::fromUtf8(CLIENT_CONFIG::getDriver3DText((CLIENT_CONFIG::TDriver3D)i).c_str()));
 
+	// the texts of the modes
+	updateVideoModes(videomodeComboBox->currentIndex());
+}
+
+void CDisplaySettingsWidget::onDriverChanged()
+{
+	// the mode that was selected, in the list of the driver that is selected now
+	QVariant mode = videomodeComboBox->itemData(videomodeComboBox->currentIndex());
+	sint selected = -1;
+	if (mode.isValid())
+	{
+		const QList<QVariant> values = mode.toList();
+		CLIENT_CONFIG::CVideoMode videoMode(values[0].toUInt(), values[1].toUInt(), values[2].toUInt());
+		selected = CSystem::GetInstance().Hardware.findVideoMode(currentDriver(), videoMode);
+	}
+
+	updateVideoModes(selected);
+	emit changed();
+}
+
+void CDisplaySettingsWidget::onWindowedChanged()
+{
+	updateState();
+	emit changed();
+}
+
+CLIENT_CONFIG::TDriver3D CDisplaySettingsWidget::currentDriver() const
+{
+	// -1 without a checked button, which is Driver3DOther
+	return (CLIENT_CONFIG::TDriver3D)m_DriverGroup->checkedId();
+}
+
+void CDisplaySettingsWidget::updateVideoModes(sint selected)
+{
+	const std::vector<CLIENT_CONFIG::CVideoMode> &modes = CSystem::GetInstance().Hardware.getVideoModes(currentDriver());
+
+	// the list is filled by the widget, not by the user
+	bool blocked = videomodeComboBox->blockSignals(true);
 	videomodeComboBox->clear();
-
-	std::vector< CVideoMode >::iterator itr, iend;
-
-#ifdef Q_OS_WIN32
-	if( direct3dRadioButton->isChecked() )
+	for (size_t i = 0; i < modes.size(); ++i)
 	{
-		itr = s.d3dInfo.modes.begin();
-		iend = s.d3dInfo.modes.end();
+		QList<QVariant> values;
+		values << modes[i].Width << modes[i].Height << modes[i].Frequency;
+		videomodeComboBox->addItem(QString::fromUtf8(CLIENT_CONFIG::getVideoModeText(modes[i]).c_str()), values);
 	}
-	else
-#endif
-	{
-		// OpenGL should be available everywhere!
-		itr = s.openglInfo.modes.begin();
-		iend = s.openglInfo.modes.end();
-	}
-
-	while(itr != iend)
-	{
-		if (itr->frequency)
-		{
-			videomodeComboBox->addItem(QString("%1x%2 %3 bit @%4").arg(itr->width).arg(itr->height).arg(itr->depth).arg(itr->frequency));
-		}
-		else if (itr->width)
-		{
-			videomodeComboBox->addItem(QString("%1x%2 %3 bit").arg(itr->width).arg(itr->height).arg(itr->depth));
-		}
-		else
-		{
-			videomodeComboBox->addItem(tr("Auto"));
-		}
-
-		++itr;
-	}
+	videomodeComboBox->setCurrentIndex(selected < (sint)modes.size() ? selected : -1);
+	videomodeComboBox->blockSignals(blocked);
 }
 
-uint32 CDisplaySettingsWidget::findVideoModeIndex( CVideoMode *mode )
+void CDisplaySettingsWidget::updateState()
 {
-	//////////////////////////////////////////////////////////////////////////////////
-	// WARNING:
-	// This part relies on that the video mode combo box is filled as the following:
-	//
-	//| --------------------------------------|
-	//| Selected driver | Modes               |
-	//| --------------------------------------|
-	//| Auto            | OpenGL modes        |
-	//| OpenGL          | OpenGL modes        |
-	//| Direct3D        | Direct3D modes      |
-	//| --------------------------------------|
-	//
-	//
-	//////////////////////////////////////////////////////////////////////////////////
+	bool fullScreen = fullscreenRadioButton->isChecked();
+	bool windowed = windowedRadioButton->isChecked();
 
-	CVideoMode &m = *mode;
-	CSystem &s = CSystem::GetInstance();
+	videoModeLabel->setEnabled(fullScreen);
+	videomodeComboBox->setEnabled(fullScreen);
 
-#ifdef Q_OS_WIN32
-	if( direct3dRadioButton->isChecked() )
-	{
-		for( uint32 i = 0; i < s.d3dInfo.modes.size(); i++ )
-			if( s.d3dInfo.modes[ i ] == m )
-				return i;
-	}
-	else
-#endif
-	{
-		// Again OpenGL should be available everywhere!
-		for( uint32 i = 0; i < s.openglInfo.modes.size(); i++ )
-			if( s.openglInfo.modes[ i ] == m )
-				return i;
-	}
-
-	return 0;
-}
-
-E3DDriver CDisplaySettingsWidget::getDriverFromConfigString(std::string &str) const
-{
-	if( str.compare( "0" ) == 0 )
-		return DRV_AUTO;
-	if( str.compare( "1" ) == 0 )
-		return DRV_OPENGL;
-	if( str.compare( "2" ) == 0 )
-		return DRV_DIRECT3D;
-	if( str.compare( "OpenGL" ) == 0 )
-		return DRV_OPENGL;
-	if( str.compare( "OpenGL3" ) == 0 )
-		return DRV_OPENGL3;
-	if( str.compare( "Direct3D" ) == 0)
-		return DRV_DIRECT3D;
-
-
-	return DRV_AUTO;
+	widthLabel->setEnabled(windowed);
+	widthLineEdit->setEnabled(windowed);
+	heightLabel->setEnabled(windowed);
+	heightLineEdit->setEnabled(windowed);
+	xLabel->setEnabled(windowed);
+	xpositionLineEdit->setEnabled(windowed);
+	yLabel->setEnabled(windowed);
+	ypositionLineEdit->setEnabled(windowed);
 }

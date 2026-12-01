@@ -16,6 +16,9 @@
   <layout class="QVBoxLayout" name="verticalLayout">
    <item>
     <widget class="QGroupBox" name="groupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigDirect3D</string>
+     </property>
      <property name="title">
       <string>Direct3D</string>
      </property>
@@ -26,6 +29,9 @@
          <layout class="QGridLayout" name="gridLayout">
           <item row="0" column="0">
            <widget class="QLabel" name="label">
+            <property name="uxtKey" stdset="0">
+             <string notr="true">uiConfigDescription</string>
+            </property>
             <property name="text">
              <string>Description</string>
             </property>
@@ -61,6 +67,9 @@
           </item>
           <item row="1" column="0">
            <widget class="QLabel" name="label_3">
+            <property name="uxtKey" stdset="0">
+             <string notr="true">uiConfigDriverDesc</string>
+            </property>
             <property name="text">
              <string>Driver</string>
             </property>
@@ -96,6 +105,9 @@
           </item>
           <item row="2" column="0">
            <widget class="QLabel" name="label_5">
+            <property name="uxtKey" stdset="0">
+             <string notr="true">uiConfigDriverVersion</string>
+            </property>
             <property name="text">
              <string>Driver version</string>
             </property>

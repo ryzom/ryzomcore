@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -17,10 +20,19 @@
 #include "stdpch.h"
 
 #include "client_config_dialog.h"
+#include "localize.h"
+#include "render_pages.h"
 #include "system.h"
+
+#include "client_config_common/localization.h"
+
+#include "nel/misc/app_context.h"
 #include "nel/misc/cmd_args.h"
+#include "nel/misc/report.h"
 
 #include <QSplashScreen>
+
+#include <clocale>
 
 #ifdef QT_STATICPLUGIN
 
@@ -39,119 +51,101 @@
 
 NLMISC::CCmdArgs Args;
 
-int main(sint32 argc, char **argv)
+namespace {
+/// An error before the tool has its texts: in English, as its message says where the texts are looked for
+int fail(const std::string &error)
+{
+	Localize::error(NULL, QString::fromUtf8(error.c_str()), false);
+	return 1;
+}
+}
+
+int main(int argc, char **argv)
 {
 	QApplication app(argc, argv);
 
+	// Qt sets the locale of the user on some systems, and the configuration files are read and written with the
+	// numbers of the C locale
+	setlocale(LC_NUMERIC, "C");
+
 	NLMISC::CApplicationContext applicationContext;
-	
+
 	// parse command-line arguments
 	Args.setDescription("Ryzom Configuration");
-	Args.addArg("p", "profile", "id", "Use this profile to determine what directory to use by default");
+	CLIENT_CONFIG::addArgs(Args);
+	Args.addArg("", "render-pages", "directory", "Render every page into a picture in this directory and quit, without showing a window");
+	Args.addArg("", "render-language", "code", "A language of the rendered pages, or all (default: the language of the configuration)", false);
 
+#ifdef NL_OS_WINDOWS
+	// the command line of the system: the arguments of main() are in the code page of the system
+	if (!Args.parseCommandLine()) return 1;
+#else
 	if (!Args.parse(argc, argv)) return 1;
-
-	QApplication::setWindowIcon(QIcon(":/resources/welcome_icon.png"));
-	QPixmap pixmap(":/resources/splash_screen.png" );
-	QSplashScreen splash( pixmap );
-	splash.show();
-
-	QLocale locale = QLocale::system();
-
-	// load application translations
-	QTranslator localTranslator;
-	if (localTranslator.load(locale, "ryzom_configuration", "_", ":/translations"))
-	{
-		QApplication::installTranslator(&localTranslator);
-	}
-
-	// load Qt default translations
-	QTranslator qtTranslator;
-	if (qtTranslator.load(locale, "qtbase", "_", ":/translations"))
-	{
-		QApplication::installTranslator(&qtTranslator);
-	}
-
-	// Known cases:
-	// 1. Steam
-	// - Linux and Windows: all files in Steam folder
-	// - OS X: client.cfg in ~/Library/Application Support/Ryzom, client_default.cfg in Steam folder
-	// 2. Installer
-	// - Linux: client.cfg in ~/.ryzom/<config>/ client_default.cfg in ~/.ryzom/ryzom_live/
-	// - Windows: client.cfg in Roaming/Ryzom/<config>/ client_default.cfg in Local/Ryzom/ryzom_live/
-	// - OS X: client.cfg in ~/Library/Application Support/Ryzom/<config>/ client_default.cfg in ~/Library/Application Support/Ryzom/ryzom_live/
-
-	// default paths
-	std::string ryzomDir = NLMISC::CPath::standardizePath(NLMISC::CPath::getApplicationDirectory("Ryzom"));
-	std::string currentDir = Args.getStartupPath();
-	std::string executableDir = Args.getProgramPath();
-
-	std::string configFilename = "client.cfg";
-	std::string configPath;
-
-	// search client.cfg file in config directory (Ryzom Installer)
-	if (Args.haveArg("p"))
-	{
-		ryzomDir = NLMISC::CPath::standardizePath(ryzomDir + Args.getArg("p").front());
-
-		// client.cfg is always in profile directory if using -p argument
-		configPath = ryzomDir + configFilename;
-	}
-	else
-	{
-#ifdef NL_OS_MAC
-		// client.cfg is in ~/Library/Application Support/Ryzom under OS X
-		configPath = ryzomDir + configFilename;
-#else
-		// client.cfg is in current directory under other platforms
-		configPath = currentDir + configFilename;
-#endif
-	}
-
-	// if file doesn't exist, create it
-	if (!NLMISC::CFile::fileExists(configPath))
-	{
-		// we need the full path to client_default.cfg
-		std::string defaultConfigFilename = "client_default.cfg";
-		std::string defaultConfigPath;
-
-#ifdef NL_OS_MAC
-		// fix path inside bundle
-		defaultConfigPath = NLMISC::CPath::makePathAbsolute("../Resources", executableDir, true) + defaultConfigFilename;
-#else
-		// same path as executables
-		defaultConfigPath = executableDir + defaultConfigFilename;
 #endif
 
-		// test if default config exists in determined path
-		if (!NLMISC::CFile::fileExists(defaultConfigPath))
-		{
-			defaultConfigPath = currentDir + defaultConfigFilename;
+	// the pages rendered into pictures: nothing is shown, no message and no report window of NeL either
+	bool renderOnly = Args.haveLongArg("render-pages");
+	Localize::setHeadless(renderOnly);
+	if (renderOnly)
+		NLMISC::setReportToolEnabled(false);
 
-			// test if default config exists in current path
-			if (!NLMISC::CFile::fileExists(defaultConfigPath))
-			{
-				nlwarning("Unable to find %s", defaultConfigFilename.c_str());
-				return 1;
-			}
-		}
+	CSystem &system = CSystem::GetInstance();
+	CLIENT_CONFIG::readArgs(Args, system.Startup);
 
-		if (!CSystem::GetInstance().config.create(configPath, defaultConfigPath))
-		{
-			nlwarning("Unable to create %s", configPath.c_str());
-			return 1;
-		}
-	}
+	// one configuration tool at a time, the Qt one or the MFC one
+	CLIENT_CONFIG::CSingleInstance singleInstance;
+	if (!renderOnly && !singleInstance.acquire())
+		return 0;
 
-	if (!CSystem::GetInstance().config.load(configPath))
+	QApplication::setWindowIcon(QIcon(":/resources/client_config.ico"));
+	QPixmap pixmap(":/resources/splash_screen.png");
+	QSplashScreen splash(pixmap);
+	if (!renderOnly)
 	{
-		nlwarning("Unable to load %s", configPath.c_str());
-		return 1;
+		splash.show();
+		app.processEvents();
 	}
+
+	// Where client.cfg and client_default.cfg are is in client_config_common/startup.h. The texts are those of the
+	// game, found through the configuration.
+	std::string error;
+	if (!CLIENT_CONFIG::openConfig(system.Startup, system.Config, error))
+		return fail(error);
+
+	CLIENT_CONFIG::addTextSearchPaths(system.Config, system.Startup);
+	if (!CLIENT_CONFIG::loadLanguage(system.Config, system.Config.getString("LanguageCode"), error))
+		return fail(error);
+
+	system.detectHardware();
 
 	CClientConfigDialog d;
+
+	if (renderOnly)
+	{
+		QStringList languages;
+		const std::vector<std::string> renderLanguages = Args.getLongArg("render-language");
+		for (size_t i = 0; i < renderLanguages.size(); ++i)
+		{
+			if (renderLanguages[i] == "all")
+			{
+				const std::vector<CLIENT_CONFIG::CLanguage> &all = CLIENT_CONFIG::getLanguages();
+				for (size_t j = 0; j < all.size(); ++j)
+					languages << QString::fromUtf8(all[j].Code.c_str());
+			}
+			else
+			{
+				languages << QString::fromUtf8(renderLanguages[i].c_str());
+			}
+		}
+		std::vector<std::string> directory = Args.getLongArg("render-pages");
+		if (directory.empty())
+			return fail("--render-pages needs the directory for the pictures");
+		return renderPages(d, QString::fromUtf8(directory.front().c_str()), languages);
+	}
+
 	d.show();
-	splash.finish( &d );
+	splash.finish(&d);
+	d.reportConfigProblems();
 
 	return app.exec();
 }

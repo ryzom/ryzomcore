@@ -16,6 +16,9 @@
   <layout class="QVBoxLayout" name="verticalLayout">
    <item>
     <widget class="QLabel" name="languageLabel">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigLanguage</string>
+     </property>
      <property name="font">
       <font>
        <pointsize>8</pointsize>
@@ -27,23 +30,7 @@
     </widget>
    </item>
    <item>
-    <widget class="QComboBox" name="languageComboBox">
-     <item>
-      <property name="text">
-       <string>English</string>
-      </property>
-     </item>
-     <item>
-      <property name="text">
-       <string>French</string>
-      </property>
-     </item>
-     <item>
-      <property name="text">
-       <string>German</string>
-      </property>
-     </item>
-    </widget>
+    <widget class="QComboBox" name="languageComboBox"/>
    </item>
    <item>
     <spacer name="verticalSpacer">
@@ -63,6 +50,9 @@
    </item>
    <item>
     <widget class="QCheckBox" name="saveConfigOnQuitCheckBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigSaveConfig</string>
+     </property>
      <property name="text">
       <string>Save config file when quitting the game</string>
      </property>
@@ -83,6 +73,9 @@
    </item>
    <item>
     <widget class="QGroupBox" name="advancedGroupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigAdvanced</string>
+     </property>
      <property name="title">
       <string>Advanced</string>
      </property>
@@ -91,6 +84,9 @@
        <layout class="QHBoxLayout" name="horizontalLayout">
         <item>
          <widget class="QCheckBox" name="lowPriorityProcessCheckBox">
+          <property name="uxtKey" stdset="0">
+           <string notr="true">uiConfigSlowDown</string>
+          </property>
           <property name="text">
            <string>Slow down the game (process low priority)</string>
           </property>

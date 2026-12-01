@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -21,16 +24,9 @@
 #include "widget_base.h"
 #include <nel/misc/types_nl.h>
 
-struct CVideoMode;
+#include "client_config_common/hardware.h"
 
-enum E3DDriver
-{
-	DRV_AUTO,
-	DRV_OPENGL,
-	DRV_DIRECT3D,
-	DRV_GLES,
-	DRV_OPENGL3
-};
+class QButtonGroup;
 
 /**
  @brief The display settings page of the configuration tool
@@ -39,33 +35,44 @@ class CDisplaySettingsWidget : public CWidgetBase, public Ui::display_settings_w
 {
 	Q_OBJECT
 public:
-	CDisplaySettingsWidget( QWidget *parent = NULL );
+	CDisplaySettingsWidget(QWidget *parent = NULL);
 	virtual ~CDisplaySettingsWidget();
 
-	void load();
-	void save();
+	void save(CLIENT_CONFIG::CSettings &settings) const;
+
+protected:
+	void loadSettings(const CLIENT_CONFIG::CSettings &settings);
+	void retranslateTexts();
 
 private slots:
 	/**
-	 @brief Updates the video modes combo box, based on the current driver selection.
+	 @brief The user selected a driver: the video modes are those of that driver.
 	*/
-	void updateVideoModes();
+	void onDriverChanged();
+
+	/**
+	 @brief The user selected full screen or a window.
+	*/
+	void onWindowedChanged();
 
 private:
 	/**
-	 @brief  Finds the proper index for the video mode combobox
-	 @param  mode  -  the video mode read from config
-	 @return Returns the proper video mode index if found, returns 0 otherwise.
-    */
-	uint32 findVideoModeIndex( CVideoMode *mode );
-
+	 @brief The driver that is selected, Driver3DOther when none is.
+	*/
+	CLIENT_CONFIG::TDriver3D currentDriver() const;
 
 	/**
-	 @brief Retrieves the driver type from the config string.
-	 @param str  -  Reference to the driver string.
-	 @return Returns the driver type on success, rReturns E3DDriver::DRV_AUTO otherwise.
-    */
-	E3DDriver getDriverFromConfigString( std::string &str ) const;
+	 @brief Fills the video modes combo box with the modes of the selected driver.
+	 @param selected  -  the place in the list of the mode to select, -1 for none
+	*/
+	void updateVideoModes(sint selected);
+
+	/**
+	 @brief Enables the controls of the full screen mode or those of the window.
+	*/
+	void updateState();
+
+	QButtonGroup *m_DriverGroup;
 };
 
 #endif // DISPLAYSETTINGSWIDGET_H

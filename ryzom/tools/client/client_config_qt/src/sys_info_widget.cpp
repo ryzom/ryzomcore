@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -19,18 +22,17 @@
 
 #include "system.h"
 
-CSysInfoWidget::CSysInfoWidget( QWidget *parent ) :
-	QWidget( parent )
+CSysInfoWidget::CSysInfoWidget(QWidget *parent)
+    : QWidget(parent)
 {
-	setupUi( this );
+	setupUi(this);
 
-	osLabel->setText(QString::fromUtf8(CSystem::GetInstance().sysInfo.osName.c_str()));
-	cpuLabel->setText(QString::fromUtf8(CSystem::GetInstance().sysInfo.cpuName.c_str()));
-
-	ramLabel->setText(QString(tr("%1 MiB").arg(CSystem::GetInstance().sysInfo.totalRAM)));
-
-	gfxcardLabel->setText(QString::fromUtf8(CSystem::GetInstance().sysInfo.videoDevice.c_str()));
-	gfxdriverLabel->setText(QString::fromUtf8(CSystem::GetInstance().sysInfo.videoDriverVersion.c_str()));
+	const CLIENT_CONFIG::CHardware::CSystemInfo &info = CSystem::GetInstance().Hardware.getSystemInfo();
+	osLabel->setText(QString::fromUtf8(info.OS.c_str()));
+	cpuLabel->setText(QString::fromUtf8(info.CPU.c_str()));
+	ramLabel->setText(QString::fromUtf8(info.PhysicalMemory.c_str()));
+	gfxcardLabel->setText(QString::fromUtf8(info.VideoDevice.c_str()));
+	gfxdriverLabel->setText(QString::fromUtf8(info.VideoDriverVersion.c_str()));
 }
 
 CSysInfoWidget::~CSysInfoWidget()

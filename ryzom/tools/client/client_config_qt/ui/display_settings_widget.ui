@@ -16,12 +16,18 @@
   <layout class="QVBoxLayout" name="verticalLayout_2">
    <item>
     <widget class="QGroupBox" name="driverGroupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigDriver</string>
+     </property>
      <property name="title">
       <string>Driver</string>
      </property>
      <layout class="QVBoxLayout" name="verticalLayout_4">
       <item>
        <widget class="QLabel" name="videoDriverLabel">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigOpenGLOrD3D</string>
+        </property>
         <property name="text">
          <string>Specify if Ryzom is to be run in OpenGL or Direct3D:</string>
         </property>
@@ -44,7 +50,7 @@
       <item>
        <widget class="QRadioButton" name="opengl3RadioButton">
         <property name="text">
-         <string>OpenGL3</string>
+         <string>OpenGL 3</string>
         </property>
        </widget>
       </item>
@@ -55,17 +61,30 @@
         </property>
        </widget>
       </item>
+      <item>
+       <widget class="QRadioButton" name="opengles3RadioButton">
+        <property name="text">
+         <string>OpenGL ES 3</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>
    <item>
     <widget class="QGroupBox" name="parametersGroupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigParameters</string>
+     </property>
      <property name="title">
       <string>Parameters</string>
      </property>
      <layout class="QVBoxLayout" name="verticalLayout">
       <item>
        <widget class="QLabel" name="windowedLabel">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigWindowedOrFullscreen</string>
+        </property>
         <property name="text">
          <string>Specify if Ryzom is to be run in full screen or window mode:</string>
         </property>
@@ -73,6 +92,9 @@
       </item>
       <item>
        <widget class="QRadioButton" name="fullscreenRadioButton">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigFullscreen</string>
+        </property>
         <property name="text">
          <string>Full screen</string>
         </property>
@@ -80,6 +102,9 @@
       </item>
       <item>
        <widget class="QLabel" name="videoModeLabel">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigVideoMode</string>
+        </property>
         <property name="text">
          <string>Specify a video mode:</string>
         </property>
@@ -90,6 +115,9 @@
       </item>
       <item>
        <widget class="QRadioButton" name="windowedRadioButton">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigWindowed</string>
+        </property>
         <property name="text">
          <string>Windowed</string>
         </property>
@@ -99,6 +127,9 @@
        <layout class="QFormLayout" name="windowFormLayout">
         <item row="0" column="0">
          <widget class="QLabel" name="widthLabel">
+          <property name="uxtKey" stdset="0">
+           <string notr="true">uiConfigWidth</string>
+          </property>
           <property name="text">
            <string>Width</string>
           </property>
@@ -109,6 +140,9 @@
         </item>
         <item row="1" column="0">
          <widget class="QLabel" name="heightLabel">
+          <property name="uxtKey" stdset="0">
+           <string notr="true">uiConfigHeight</string>
+          </property>
           <property name="text">
            <string>Height</string>
           </property>
@@ -119,6 +153,9 @@
         </item>
         <item row="2" column="0">
          <widget class="QLabel" name="xLabel">
+          <property name="uxtKey" stdset="0">
+           <string notr="true">uiConfigPositionX</string>
+          </property>
           <property name="text">
            <string>X position</string>
           </property>
@@ -129,6 +166,9 @@
         </item>
         <item row="3" column="0">
          <widget class="QLabel" name="yLabel">
+          <property name="uxtKey" stdset="0">
+           <string notr="true">uiConfigPositionY</string>
+          </property>
           <property name="text">
            <string>Y position</string>
           </property>

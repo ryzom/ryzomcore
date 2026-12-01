@@ -3,6 +3,7 @@
 //
 // This source file has been modified by the following contributors:
 // Copyright (C) 2012  Laszlo KIS-ADAM (dfighter) <dfighter1985@gmail.com>
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
@@ -20,252 +21,65 @@
 #include "stdpch.h"
 #include "display_settings_details_widget.h"
 
-#include "system.h"
+#include "localize.h"
 
-CDisplaySettingsDetailsWidget::CDisplaySettingsDetailsWidget( QWidget *parent ) :
-	CWidgetBase( parent )
+#include "client_config_common/settings.h"
+
+CDisplaySettingsDetailsWidget::CDisplaySettingsDetailsWidget(QWidget *parent)
+    : CWidgetBase(parent)
 {
-	setupUi( this );
-	connect( landscapeSlider, SIGNAL( valueChanged( int ) ), this, SLOT( onLandscapeSliderChange( int ) ) );
-	connect( charactersSlider, SIGNAL( valueChanged( int ) ), this, SLOT( onCharactersSliderChange( int ) ) );
-	connect( fxSlider, SIGNAL( valueChanged( int ) ), this, SLOT( onFXSliderChange( int ) ) );
-	connect( texturesSlider, SIGNAL( valueChanged( int ) ), this, SLOT( onTexturesSliderChange( int ) ) );
-	load();
+	setupUi(this);
+
+	landscapeSlider->setRange(0, CLIENT_CONFIG::QualityCount - 1);
+	charactersSlider->setRange(0, CLIENT_CONFIG::QualityCount - 1);
+	fxSlider->setRange(0, CLIENT_CONFIG::QualityCount - 1);
+
+	connect(landscapeSlider, SIGNAL(valueChanged(int)), this, SLOT(onSliderChange()));
+	connect(charactersSlider, SIGNAL(valueChanged(int)), this, SLOT(onSliderChange()));
+	connect(fxSlider, SIGNAL(valueChanged(int)), this, SLOT(onSliderChange()));
+	connect(texturesSlider, SIGNAL(valueChanged(int)), this, SLOT(onSliderChange()));
 }
 
 CDisplaySettingsDetailsWidget::~CDisplaySettingsDetailsWidget()
 {
 }
 
-void CDisplaySettingsDetailsWidget::load()
+void CDisplaySettingsDetailsWidget::loadSettings(const CLIENT_CONFIG::CSettings &settings)
 {
-	CSystem &s = CSystem::GetInstance();
+	landscapeSlider->setValue(settings.Quality[CLIENT_CONFIG::DetailLandscape]);
+	charactersSlider->setValue(settings.Quality[CLIENT_CONFIG::DetailCharacters]);
+	fxSlider->setValue(settings.Quality[CLIENT_CONFIG::DetailFX]);
 
-	// landscape
-	landscapeSlider->setValue(getQualityPresetFloat("LandscapeTileNear"));
-	landscapeSlider->setValue(std::min(landscapeSlider->value(), getQualityPresetFloat("LandscapeThreshold")));
-	landscapeSlider->setValue(std::min(landscapeSlider->value(), getQualityPresetFloat("Vision")));
-	landscapeSlider->setValue(std::min(landscapeSlider->value(), getQualityPresetFloat("MicroVegetDensity")));
+	// the high level needs the high definition textures
+	texturesSlider->setRange(0, settings.MaxTextureQuality);
+	texturesSlider->setValue(settings.TextureQuality);
 
-	// FX
-	fxSlider->setValue(getQualityPresetInteger("FxNbMaxPoly"));
-
-	// characters
-	charactersSlider->setValue(getQualityPresetInteger("SkinNbMaxPoly"));
-	charactersSlider->setValue(std::min(charactersSlider->value(), getQualityPresetInteger("NbMaxSkeletonNotCLod")));
-	charactersSlider->setValue(std::min(charactersSlider->value(), getQualityPresetFloat("CharacterFarClip")));
-
-	int hdTextureInstalled = s.config.getInt("HDTextureInstalled");
-	if (hdTextureInstalled == 1)
-		texturesSlider->setMaximum(QUALITY_NORMAL);
-	else
-		texturesSlider->setMaximum(QUALITY_MEDIUM);
-
-	// Comment taken from the original config tool:
-	// NB: if the player changes its client.cfg, mixing HDEntityTexture=1 and DivideTextureSizeBy2=1, it will
-	// result to a low quality!
-	if (s.config.getInt("DivideTextureSizeBy2"))
-		texturesSlider->setValue( QUALITY_LOW );
-	else if( s.config.getInt("HDEntityTexture") && ( hdTextureInstalled == 1 ) )
-		texturesSlider->setValue( QUALITY_NORMAL );
-	else
-		texturesSlider->setValue( QUALITY_MEDIUM );
+	updateLabels();
 }
 
-void CDisplaySettingsDetailsWidget::save()
+void CDisplaySettingsDetailsWidget::save(CLIENT_CONFIG::CSettings &settings) const
 {
-	CSystem &s = CSystem::GetInstance();
-
-	// landscape
-	setFloatPreset("LandscapeTileNear", landscapeSlider->value());
-	setFloatPreset("LandscapeThreshold", landscapeSlider->value());
-	setFloatPreset("Vision", landscapeSlider->value());
-	setIntegerPreset("MicroVeget", landscapeSlider->value());
-	setFloatPreset("MicroVegetDensity", landscapeSlider->value());
-
-	// FX
-	setIntegerPreset("FxNbMaxPoly", fxSlider->value());
-	setIntegerPreset("Cloud", fxSlider->value());
-	setFloatPreset("CloudQuality", fxSlider->value());
-	setIntegerPreset("CloudUpdate", fxSlider->value());
-	setIntegerPreset("Shadows", fxSlider->value());
-	setIntegerPreset("FXAA", fxSlider->value());
-	setIntegerPreset("Bloom", fxSlider->value());
-	setIntegerPreset("SquareBloom", fxSlider->value());
-	setFloatPreset("DensityBloom", fxSlider->value());
-
-	// characters
-	setIntegerPreset("SkinNbMaxPoly", charactersSlider->value());
-	setIntegerPreset("NbMaxSkeletonNotCLod", charactersSlider->value());
-	setFloatPreset("CharacterFarClip", charactersSlider->value());
-
-	// misc
-	if( texturesSlider->value() == QUALITY_NORMAL )
-		s.config.setInt( "HDEntityTexture", 1 );
-	else if( texturesSlider->value() == QUALITY_LOW )
-		s.config.setInt( "DivideTextureSizeBy2", 1 );
+	settings.Quality[CLIENT_CONFIG::DetailLandscape] = landscapeSlider->value();
+	settings.Quality[CLIENT_CONFIG::DetailCharacters] = charactersSlider->value();
+	settings.Quality[CLIENT_CONFIG::DetailFX] = fxSlider->value();
+	settings.TextureQuality = texturesSlider->value();
 }
 
-void CDisplaySettingsDetailsWidget::onLandscapeSliderChange( int value )
+void CDisplaySettingsDetailsWidget::retranslateTexts()
 {
-	if( ( value < 0 ) || ( value > 3 ) )
-		return;
-
-	landscapeValLabel->setText( getQualityString( value ) );
-	emit changed();
+	updateLabels();
 }
 
-void CDisplaySettingsDetailsWidget::onCharactersSliderChange( int value )
+void CDisplaySettingsDetailsWidget::onSliderChange()
 {
-	if( ( value < 0 ) || ( value > 3 ) )
-		return;
-
-	characterValLabel->setText( getQualityString( value ) );
-	emit changed();
+	updateLabels();
+	onSomethingChanged();
 }
 
-void CDisplaySettingsDetailsWidget::onFXSliderChange( int value )
+void CDisplaySettingsDetailsWidget::updateLabels()
 {
-	if( ( value < 0 ) || ( value > 3 ) )
-		return;
-
-	fxValLabel->setText( getQualityString( value ) );
-	emit changed();
-}
-
-void CDisplaySettingsDetailsWidget::onTexturesSliderChange( int value )
-{
-	if( ( value < 0 ) || ( value > 3 ) )
-		return;
-
-	texturesValLabel->setText( getTextureQualityString( value ) );
-	emit changed();
-}
-
-float CDisplaySettingsDetailsWidget::getPresetFloat(const std::string &variable, sint preset)
-{
-	CSystem &s = CSystem::GetInstance();
-
-	// preset name
-	std::string varName = variable + NLMISC::toString("_ps%d", preset);
-
-	return s.config.getFloat(varName.c_str());
-}
-
-int CDisplaySettingsDetailsWidget::getPresetInteger(const std::string &variable, sint preset)
-{
-	CSystem &s = CSystem::GetInstance();
-
-	// preset name
-	std::string varName = variable + NLMISC::toString("_ps%d", preset);
-
-	return s.config.getInt(varName.c_str());
-}
-
-void CDisplaySettingsDetailsWidget::setFloatPreset(const std::string &variable, int preset)
-{
-	CSystem &s = CSystem::GetInstance();
-
-	// take value of the preset and set it to variable
-	s.config.setFloat(variable.c_str(), getPresetFloat(variable, preset));
-}
-
-void CDisplaySettingsDetailsWidget::setIntegerPreset(const std::string &variable, int preset)
-{
-	CSystem &s = CSystem::GetInstance();
-
-	// take value of the preset and set it to variable
-	s.config.setInt(variable.c_str(), getPresetInteger(variable, preset));
-}
-
-int CDisplaySettingsDetailsWidget::getQualityPresetFloat(const std::string &variable)
-{
-	CSystem &s = CSystem::GetInstance();
-
-	float value = s.config.getFloat(variable.c_str());
-
-	// ascending order
-	if (getPresetFloat(variable, 0) < getPresetFloat(variable, QUALITY_STEP-1))
-	{
-		uint32 i = 0;
-		while((i < QUALITY_STEP) && (getPresetFloat(variable, i) < value) )
-			i++;
-		return i;
-	}
-	// descending order
-	else
-	{
-		uint32 i = 0;
-		while((i < QUALITY_STEP) && (getPresetFloat(variable, i) > value))
-			i++;
-		return i;
-	}
-}
-
-int CDisplaySettingsDetailsWidget::getQualityPresetInteger(const std::string &variable)
-{
-	CSystem &s = CSystem::GetInstance();
-
-	float value = s.config.getFloat(variable.c_str());
-
-	// ascending order
-	if (getPresetFloat(variable, 0) < getPresetFloat(variable, QUALITY_STEP-1))
-	{
-		uint32 i = 0;
-		while((i < QUALITY_STEP) && (getPresetFloat(variable, i) < value) )
-			i++;
-		return i;
-	}
-	// descending order
-	else
-	{
-		uint32 i = 0;
-		while((i < QUALITY_STEP) && (getPresetFloat(variable, i) > value))
-			i++;
-		return i;
-	}
-}
-
-QString CDisplaySettingsDetailsWidget::getQualityString( uint32 quality )
-{
-	switch( quality )
-	{
-	case QUALITY_LOW:
-		return tr( "Low" );
-		break;
-	case QUALITY_MEDIUM:
-		return tr( "Medium" );
-		break;
-	case QUALITY_NORMAL:
-		return tr( "Normal" );
-		break;
-	case QUALITY_HIGH:
-		return tr( "High" );
-		break;
-	default:
-		return "";
-		break;
-	}
-}
-
-QString CDisplaySettingsDetailsWidget::getTextureQualityString( uint32 quality )
-{
-	switch( quality )
-	{
-	case TEXQUALITY_LOW:
-		return tr( "Low (32 MB)" );
-		break;
-
-	case TEXQUALITY_NORMAL:
-		return tr( "Normal (64 MB)" );
-		break;
-
-	case TEXQUALITY_HIGH:
-		return tr( "High (more than 128 MB)" );
-		break;
-
-	default:
-		return "";
-		break;
-	}
+	landscapeValLabel->setText(Localize::text(CLIENT_CONFIG::getQualityTextKey(landscapeSlider->value())));
+	characterValLabel->setText(Localize::text(CLIENT_CONFIG::getQualityTextKey(charactersSlider->value())));
+	fxValLabel->setText(Localize::text(CLIENT_CONFIG::getQualityTextKey(fxSlider->value())));
+	texturesValLabel->setText(Localize::text(CLIENT_CONFIG::getTextureQualityTextKey(texturesSlider->value())));
 }

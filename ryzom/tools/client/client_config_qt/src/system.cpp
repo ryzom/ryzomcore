@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -17,170 +20,55 @@
 #include "stdpch.h"
 #include "system.h"
 
-#include <nel/3d/driver.h>
-#include <nel/3d/dru.h>
-#include <QtOpenGL/QGLWidget>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
 
 CSystem::CSystem()
 {
-	GatherSysInfo();
-#ifdef Q_OS_WIN32
-	GatherD3DInfo();
-#endif
-	GatherOpenGLInfo();
 }
 
 CSystem::~CSystem()
 {
 }
 
-bool CSystem::parseDriverVersion(const std::string &device, uint64 driver, std::string &version)
+void CSystem::detectHardware()
 {
-	// file version
-	uint32 version1 = driver >> 48;
-	uint32 version2 = (driver >> 32) & 0xffff;
-	uint32 version3 = (driver >> 16) & 0xffff;
-	uint32 version4 = driver & 0xffff;
+	Hardware.detect();
 
-	if (device.find("NVIDIA") != std::string::npos)
-	{
-		// nvidia should be something like 9.18.13.2018 and 9.18.13.1422
-		// which respectively corresponds to drivers 320.18 and 314.22
-		uint32 nvVersionMajor = (version3 % 10) * 100 + (version4 / 100);
-		uint32 nvVersionMinor = version4 % 100;
+	if (CLIENT_CONFIG::CHardware::readsOpenGLInfo())
+		return;
 
-		version = NLMISC::toString("%u.%u", nvVersionMajor, nvVersionMinor);
-	}
-	else
+	// An OpenGL context of Qt on a surface that is never shown. The extensions are those of OpenGL: Qt does not
+	// tell the ones of the window system.
+	QOffscreenSurface surface;
+	surface.create();
+	QOpenGLContext context;
+	if (!surface.isValid() || !context.create() || !context.makeCurrent(&surface))
 	{
-		version = NLMISC::toString("%u.%u.%u.%u", version1, version2, version3, version4);
+		nlwarning("OpenGL information: can't create an OpenGL context");
+		return;
 	}
 
-	return true;
-}
-
-void CSystem::GatherSysInfo()
-{
-	std::string device;
-	uint64 driver;
-
-	if( NLMISC::CSystemInfo::getVideoInfo( device, driver ) )
+	QOpenGLFunctions *functions = context.functions();
+	std::string strings[3];
+	const GLenum names[3] = { GL_VENDOR, GL_RENDERER, GL_VERSION };
+	for (int i = 0; i < 3; ++i)
 	{
-		sysInfo.videoDevice = device;
-
-		CSystem::parseDriverVersion(device, driver, sysInfo.videoDriverVersion);
-	}
-	else
-	{
-		sysInfo.videoDevice = "video card";
-		sysInfo.videoDriverVersion = "0.0.0.0";
+		const char *value = reinterpret_cast<const char *>(functions->glGetString(names[i]));
+		if (value != NULL)
+			strings[i] = value;
 	}
 
-	sysInfo.osName   = NLMISC::CSystemInfo::getOS();
-	sysInfo.cpuName  = NLMISC::CSystemInfo::getProc();
-	sysInfo.totalRAM = NLMISC::CSystemInfo::totalPhysicalMemory();
-	sysInfo.totalRAM /= ( 1024 * 1024 );
-}
-
-#ifdef Q_OS_WIN32
-void CSystem::GatherD3DInfo()
-{
-	NL3D::IDriver *driver = NULL;
-	try
+	std::vector<std::string> extensions;
+	const QSet<QByteArray> contextExtensions = context.extensions();
+	for (const QByteArray &extension : contextExtensions)
 	{
-		driver = NL3D::CDRU::createD3DDriver();
-
-		NL3D::IDriver::CAdapter adapter;
-
-		if( driver->getAdapter( 0xffffffff, adapter ) )
-		{
-			d3dInfo.device        = adapter.Description;
-			d3dInfo.driver        = adapter.Driver;
-
-			CSystem::parseDriverVersion(d3dInfo.device, adapter.DriverVersion, d3dInfo.driverVersion);
-		}
-
-		GetVideoModes( d3dInfo.modes, driver );
-
-		driver->release();
+		if (!extension.isEmpty())
+			extensions.push_back(std::string(extension.constData(), (size_t)extension.size()));
 	}
 
-	catch(const NLMISC::Exception &e)
-	{
-		nlwarning("%s", e.what());
-	}
-}
-#endif
+	context.doneCurrent();
 
-void CSystem::GatherOpenGLInfo()
-{
-	QGLWidget *gl = new QGLWidget();
-
-	gl->makeCurrent();
-
-	const char *s = NULL;
-	s = reinterpret_cast< const char * >( glGetString( GL_VENDOR ) );
-	if( s != NULL )
-		openglInfo.vendor.assign( s );
-
-	s = reinterpret_cast< const char * >( glGetString( GL_RENDERER ) );
-	if( s != NULL )
-		openglInfo.renderer.assign( s );
-
-	s = reinterpret_cast< const char * >( glGetString( GL_VERSION ) );
-	if( s != NULL )
-		openglInfo.driverVersion.assign( s );
-
-	s = reinterpret_cast< const char * >( glGetString( GL_EXTENSIONS ) );
-	if( s != NULL )
-	{
-		openglInfo.extensions.assign( s );
-		for( std::string::iterator itr = openglInfo.extensions.begin(); itr != openglInfo.extensions.end(); ++itr )
-			if( *itr == ' ' )
-				*itr = '\n';
-	}
-
-	delete gl;
-
-	try
-	{
-		NL3D::IDriver *driver = NL3D::CDRU::createGlDriver();
-		driver->init(0);
-		GetVideoModes( openglInfo.modes, driver );
-		driver->release();
-	}
-	catch(const NLMISC::Exception &e)
-	{
-		nlwarning("%s", e.what());
-	}
-}
-
-void CSystem::GetVideoModes( std::vector< CVideoMode > &dst, NL3D::IDriver *driver ) const
-{
-	std::vector< NL3D::GfxMode > modes;
-	driver->getModes( modes );
-
-	{
-		// auto mode
-		CVideoMode mode;
-		mode.depth = 0;
-		mode.width = 0;
-		mode.height = 0;
-		mode.frequency = 0;
-		dst.push_back( mode );
-	}
-
-	for( std::vector< NL3D::GfxMode >::iterator itr = modes.begin(); itr != modes.end(); ++itr )
-	{
-		if( ( itr->Width >= 800 ) && ( itr->Height >= 600 ) && ( itr->Depth >= 16 ) )
-		{
-			CVideoMode mode;
-			mode.depth = itr->Depth;
-			mode.width = itr->Width;
-			mode.height = itr->Height;
-			mode.frequency = itr->Frequency;
-
-			dst.push_back( mode );
-		}
-	}
+	Hardware.setOpenGLInfo(strings[0], strings[1], strings[2], extensions);
 }
