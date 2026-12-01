@@ -1268,6 +1268,17 @@ TEST(PipelineMaxSceneEdits, AnObjectAddedBeforeTheSceneObject)
 		EXPECT_NE(why.find("0x2004"), std::string::npos) << why;
 		EXPECT_EQ(s.write(), old);
 	}
+	// refused: a file of the later known version, whose values can be edited and which takes no new object
+	{
+		TBytes cdLater, later;
+		sceneBytes(Version2010, nodeScene(refsMap(pairs(1, 1, 6, 1))), cdLater, later);
+		CMemoryScene s(cdLater, later);
+		std::string why;
+		EXPECT_FALSE(s.scene().container()->appendObject(3, TBytes(), why));
+		EXPECT_NE(why.find("0x2012"), std::string::npos) << why;
+		EXPECT_NE(why.find("0x200e"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), later);
+	}
 }
 
 /* end of file */

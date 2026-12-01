@@ -134,8 +134,9 @@ public:
 	/// The modelling program stores a new object before the objects that use it and numbers the file
 	/// again; this place is another order of the same objects (references to an object stored later are
 	/// common in the files it writes itself). Returns NULL with why, and nothing changed, when the scene
-	/// is of a version whose layouts are not known (CSceneClass::layoutVersionKnown), the class index is
-	/// not of the directory, or the content does not read as chunks.
+	/// is of a version whose layouts are not known (CSceneClass::layoutVersionKnown) or of the later known
+	/// version (objects are added to files of version 0x200e only, the one their classes are proven on),
+	/// the class index is not of the directory, or the content does not read as chunks.
 	CSceneClass *appendObject(uint16 classIndex, const std::vector<uint8> &content, std::string &why);
 
 	/// TODO: Evaluate the references tree to build new indexes.

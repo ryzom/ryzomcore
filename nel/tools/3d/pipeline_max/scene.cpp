@@ -229,6 +229,15 @@ CSceneClass *CSceneClassContainer::appendObject(uint16 classIndex, const std::ve
 		return nullptr;
 	}
 	if (!CSceneClass::layoutVersionKnown(m_Scene->version(), why)) return nullptr;
+	// The classes that make new objects are proven on the files of one version; a file of the later known version
+	// takes edits of the values it has, and no new object
+	if (m_Scene->version() != Version9)
+	{
+		why = NLMISC::toString("objects are added to files of the Scene version 0x%04x only; this file is of the later version 0x%04x, where the values of what "
+		                       "the file has can be edited",
+		    (uint32)Version9, (uint32)m_Scene->version());
+		return nullptr;
+	}
 	if (classIndex != 0x2032 && classIndex != 0x2033 && !m_ClassDirectory3->hasIndex(classIndex))
 	{
 		why = NLMISC::toString("the class directory of the file has no class %u", (uint32)classIndex);
