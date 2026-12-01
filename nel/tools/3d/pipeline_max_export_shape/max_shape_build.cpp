@@ -601,7 +601,6 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 						lmGeom.MrmDistanceMiddle = gp.DistanceMiddle;
 						lmGeom.MrmDistanceCoarsest = gp.DistanceCoarsest;
 					}
-					lmGeom.GeomMrm = lmRecv.WantMrm;
 			LMSCENE::fillGeomAppData(lmGeom, n, *lmc, name);
 					lmRecv.Geoms.push_back(lmGeom);
 				}

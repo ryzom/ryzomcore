@@ -537,8 +537,10 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 				}
 		}
 		// a coarse mesh slot has no skin, is never MRM and has the vertex format of the coarse mesh manager,
-		// as the direct route builds it
-		const bool coarseSlot = isCoarseMeshSlot(n);
+		// as the direct route builds it. Only a slot of a multi-LOD shape is one (the node with the LOD list and
+		// the nodes it names): a mesh on its own keeps its skin, its MRM and its format whatever the switch says
+		const uint lodCount = isSlave ? 0 : (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
+		const bool coarseSlot = (isSlave || lodCount > 0) && isCoarseMeshSlot(n);
 		if (coarseSlot)
 			hasPhysique = false;
 		if (skipClass)
@@ -632,8 +634,6 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			stats.skip("material");
 			continue;
 		}
-
-		uint lodCount = isSlave ? 0 : (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
 
 		// Mesh evaluation + CMeshBuild (identical calls to the direct route's evalAndBuildMesh).
 		// A failed eval or encode tags the node but does NOT abandon it: the direct route drops a
