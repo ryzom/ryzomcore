@@ -5,6 +5,7 @@
  * byte; what the export makes of a node following an edit; the names a property refers to.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -169,6 +170,66 @@ protected:
 			if (doc->sceneNode(id)->Name.compare(QString::fromUtf8(name), Qt::CaseInsensitive) == 0)
 				return id;
 		return NoSceneNode;
+	}
+
+	/// Meshes the export writes a shape of their own of, each with a name of its own, a material and no LOD list (at most
+	/// count of them, in the order of the file)
+	static std::vector<TSceneNodeId> plainMeshes(const CDocument *doc, size_t count)
+	{
+		std::vector<TSceneNodeId> meshes;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			const SSceneNode *n = doc->sceneNode(id);
+			if (n->Kind != SceneNodeMesh || !(n->Export & ExportShape) || n->LodOf != NoSceneNode || n->Shapes.size() != 1 || n->Material == NoNode
+			    || !doc->nodeProps(id)->value(LodNames).asStringList().empty() || doc->shapes()[n->Shapes[0]].Role != ShapeExported)
+				continue;
+			if (nodeNamed(doc, toUtf8(n->Name).c_str()) != id)
+				continue;
+			meshes.push_back(id);
+			if (meshes.size() == count)
+				break;
+		}
+		return meshes;
+	}
+
+	/// A copy of a file with these LOD lists on the nodes of these names, as the library writes them
+	static bool writeLodLists(const std::string &source, const std::string &target, const std::map<std::string, std::vector<std::string>> &lists)
+	{
+		if (NLMISC::CFile::fileExists(target))
+			NLMISC::CFile::deleteFile(target);
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		if (!file.load(source, err))
+		{
+			ADD_FAILURE() << source << ": " << err;
+			return false;
+		}
+		size_t written = 0;
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+		{
+			PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(it->second);
+			std::map<std::string, std::vector<std::string>>::const_iterator list = node ? lists.find(ucstring(node->userName()).toUtf8()) : lists.end();
+			if (list == lists.end())
+				continue;
+			if (!NODEPROPS::CMaxNodeProps(node).set(LodNames, CPropValue::fromStringList(list->second), err))
+			{
+				ADD_FAILURE() << list->first << ": " << err;
+				return false;
+			}
+			++written;
+		}
+		if (written != lists.size())
+		{
+			ADD_FAILURE() << written << " of the " << lists.size() << " LOD lists were written into " << target;
+			return false;
+		}
+		if (!file.saveCopy(target, err))
+		{
+			ADD_FAILURE() << target << ": " << err;
+			return false;
+		}
+		return true;
 	}
 
 	/// What the nodes of a saved file store, read by the library alone: by the name of the node (the first of a name)
@@ -862,7 +923,18 @@ TEST_F(CUTMtledDocNodeProps, ALodListThatLeadsBackToItsNode)
 		// neither gives a shape
 		EXPECT_FALSE(ring->sceneNode(id)->Export & ExportShape) << ring->sceneNode(id)->ExportText.toStdString();
 	}
-	// an edit that keeps the ring is refused, the one that opens it is taken
+	// the list the node holds already, set again: taken, it changes nothing (the ring is the file's, said on the list)
+	{
+		const int steps = ring->undoStack()->count();
+		const CPropValue same = CPropValue::fromStringList(std::vector<std::string>(1, treeName));
+		int changes = -1;
+		EXPECT_TRUE(ring->checkNodePropEdit(std::vector<TSceneNodeId>(1, lod), LodNames, &same, &error, &changes)) << error.toStdString();
+		EXPECT_EQ(0, changes);
+		EXPECT_TRUE(ring->setNodeProp(std::vector<TSceneNodeId>(1, lod), LodNames, same, 0, &error)) << error.toStdString();
+		EXPECT_EQ(steps, ring->undoStack()->count());
+		EXPECT_FALSE(ring->isDirty());
+	}
+	// an edit that changes the list and keeps the ring is refused, the one that opens it is taken
 	names.assign(1, treeName);
 	names.push_back("another_node");
 	EXPECT_FALSE(ring->setNodeProp(std::vector<TSceneNodeId>(1, lod), LodNames, CPropValue::fromStringList(names), 0, &error));
@@ -875,6 +947,153 @@ TEST_F(CUTMtledDocNodeProps, ALodListThatLeadsBackToItsNode)
 	EXPECT_EQ(tree, ring->sceneNode(lod)->LodOf);
 	session.close(ring);
 	NLMISC::CFile::deleteFile(ringCopy);
+
+	// a list given to two nodes, one of which is in a ring of the file and holds that list already: the other one takes it
+	// (as Make the Same over a selection with such a node does)
+	{
+		std::string building;
+		CDocument *doc = openCopy(session, PROPS_BUILDING, building);
+		ASSERT_TRUE(doc);
+		const std::vector<TSceneNodeId> meshes = plainMeshes(doc, 3);
+		ASSERT_EQ(3u, meshes.size()) << PROPS_BUILDING << " has three meshes with a shape of their own";
+		std::vector<std::string> names3;
+		for (TSceneNodeId id : meshes)
+			names3.push_back(toUtf8(doc->sceneNode(id)->Name));
+		session.close(doc);
+		const std::string ringFile = m_Scratch.dir() + "files/ring_" + NLMISC::CFile::getFilename(building);
+		std::map<std::string, std::vector<std::string>> lists;
+		lists[names3[0]] = std::vector<std::string>(1, names3[1]);
+		lists[names3[1]] = std::vector<std::string>(1, names3[0]);
+		ASSERT_TRUE(writeLodLists(building, ringFile, lists));
+		CDocument *rings = session.open(QString::fromStdString(ringFile), OpenBlocking);
+		ASSERT_TRUE(rings && rings->isLoaded()) << (rings ? rings->lastMessage().toStdString() : std::string());
+		const TSceneNodeId a = nodeNamed(rings, names3[0].c_str()), c = nodeNamed(rings, names3[2].c_str());
+		bool said = false;
+		for (const SNodePropProblem &problem : rings->nodePropProblems(a))
+			said = said || problem.Text.contains("ring");
+		EXPECT_TRUE(said);
+		std::vector<TSceneNodeId> both;
+		both.push_back(a);
+		both.push_back(c);
+		const CPropValue list = CPropValue::fromStringList(std::vector<std::string>(1, names3[1]));
+		int changes = -1;
+		EXPECT_TRUE(rings->checkNodePropEdit(both, LodNames, &list, &error, &changes)) << error.toStdString();
+		EXPECT_EQ(1, changes);
+		ASSERT_TRUE(rings->setNodeProp(both, LodNames, list, 0, &error)) << error.toStdString();
+		EXPECT_EQ(1, rings->undoStack()->count());
+		EXPECT_TRUE(rings->nodeProps(c)->value(LodNames) == list);
+		EXPECT_TRUE(rings->nodeProps(a)->value(LodNames) == list);
+		session.close(rings);
+		NLMISC::CFile::deleteFile(ringFile);
+	}
+}
+
+// A chain of LOD lists (A lists B, B lists C): the export gives B no shape of its own and builds the shape of A from the list
+// of A alone, so C is in no shape. A problem of the list of B, with the remedy, after the load and after the edit that makes
+// the chain (which is taken: the shape of A is still written); an error while C is in no shape, a warning once the list of A
+// names C, none once the list of B is empty
+TEST_F(CUTMtledDocNodeProps, ALodListOfALodIsReadByNoBuild)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_BUILDING, copy);
+	ASSERT_TRUE(doc);
+	const std::vector<TSceneNodeId> meshes = plainMeshes(doc, 3);
+	ASSERT_EQ(3u, meshes.size()) << PROPS_BUILDING << " has three meshes with a shape of their own";
+	const std::string nameA = toUtf8(doc->sceneNode(meshes[0])->Name), nameB = toUtf8(doc->sceneNode(meshes[1])->Name),
+	                  nameC = toUtf8(doc->sceneNode(meshes[2])->Name);
+	const TSceneNodeId a = meshes[0], b = meshes[1], c = meshes[2];
+	QString error;
+	const auto chainProblem = [](CDocument *d, TSceneNodeId id, const std::string &name) {
+		std::vector<SNodePropProblem> found;
+		for (const SNodePropProblem &problem : d->nodePropProblems(id))
+			if (problem.Prop == LodNames && toUtf8(problem.Name) == name && problem.Text.contains("does not read its LOD list"))
+				found.push_back(problem);
+		return found;
+	};
+
+	// the edit that makes the chain: taken, and said on the list of B
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, a), LodNames, CPropValue::fromStringList(std::vector<std::string>(1, nameB)), 0, &error))
+	    << error.toStdString();
+	EXPECT_TRUE(chainProblem(doc, b, nameC).empty());
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, b), LodNames, CPropValue::fromStringList(std::vector<std::string>(1, nameC)), 0, &error))
+	    << error.toStdString();
+	{
+		const std::vector<SNodePropProblem> found = chainProblem(doc, b, nameC);
+		ASSERT_EQ(1u, found.size());
+		EXPECT_EQ(SeverityError, found[0].Severity);
+		EXPECT_TRUE(found[0].Text.contains(QString("'%1' is in no shape").arg(QString::fromStdString(nameC)))) << found[0].Text.toStdString();
+		EXPECT_TRUE(found[0].Text.contains(QString("Put '%1' into the LOD list of '%2'").arg(QString::fromStdString(nameC), QString::fromStdString(nameA))))
+		    << found[0].Text.toStdString();
+	}
+	EXPECT_TRUE(chainProblem(doc, a, nameB).empty());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_FALSE(doc->sceneNode(c)->Export & ExportShape) << doc->sceneNode(c)->ExportText.toStdString();
+	EXPECT_TRUE(doc->shapes()[doc->sceneNode(a)->Shapes[0]].Shape != nullptr);
+	// what the export makes of C says which list names it, and that no build reads that list: it is no LOD of a shape
+	EXPECT_EQ(b, doc->sceneNode(c)->LodOf);
+	EXPECT_TRUE(doc->sceneNode(c)->ExportText.startsWith(
+	    QString("named by the LOD list of '%1', which no build reads ('%1' is a LOD itself): in no shape").arg(QString::fromStdString(nameB))))
+	    << doc->sceneNode(c)->ExportText.toStdString();
+	EXPECT_TRUE(doc->sceneNode(b)->ExportText.startsWith(QString("LOD 1 of '%1'").arg(QString::fromStdString(nameA)))) << doc->sceneNode(b)->ExportText.toStdString();
+	doc->undoStack()->undo();
+	EXPECT_TRUE(chainProblem(doc, b, nameC).empty());
+	session.close(doc);
+
+	// the chain written into a copy: the problem after the load
+	const std::string chainFile = m_Scratch.dir() + "files/chain_" + NLMISC::CFile::getFilename(copy);
+	std::map<std::string, std::vector<std::string>> lists;
+	lists[nameA] = std::vector<std::string>(1, nameB);
+	lists[nameB] = std::vector<std::string>(1, nameC);
+	ASSERT_TRUE(writeLodLists(copy, chainFile, lists));
+	CDocument *chain = session.open(QString::fromStdString(chainFile), OpenBlocking);
+	ASSERT_TRUE(chain && chain->isLoaded()) << (chain ? chain->lastMessage().toStdString() : std::string());
+	ASSERT_EQ(1u, chainProblem(chain, b, nameC).size());
+	EXPECT_EQ(SeverityError, chainProblem(chain, b, nameC)[0].Severity);
+	EXPECT_FALSE(chain->sceneNode(c)->Export & ExportShape) << chain->sceneNode(c)->ExportText.toStdString();
+	// C into the list of A: C is a LOD of A, the name in the list of B does nothing (a warning)
+	std::vector<std::string> both(1, nameB);
+	both.push_back(nameC);
+	ASSERT_TRUE(chain->setNodeProp(std::vector<TSceneNodeId>(1, a), LodNames, CPropValue::fromStringList(both), 0, &error)) << error.toStdString();
+	ASSERT_EQ(1u, chainProblem(chain, b, nameC).size());
+	EXPECT_EQ(SeverityWarning, chainProblem(chain, b, nameC)[0].Severity) << chainProblem(chain, b, nameC)[0].Text.toStdString();
+	chain->undoStack()->undo();
+	// the list of B emptied: no problem, and C gives its own shape again
+	ASSERT_TRUE(chain->setNodeProp(std::vector<TSceneNodeId>(1, b), LodNames, CPropValue::fromStringList(std::vector<std::string>()), 0, &error))
+	    << error.toStdString();
+	EXPECT_TRUE(chain->nodePropProblems(b).empty()) << chain->nodePropProblems(b)[0].Text.toStdString();
+	ASSERT_TRUE(chain->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(chain->sceneNode(c)->Export & ExportShape) << chain->sceneNode(c)->ExportText.toStdString();
+	chain->undoStack()->undo();
+
+	// The lists the other way round, the LOD before its node in the file: B lists A and C, A lists C. C is a LOD of the
+	// node whose list a build reads, B, though A names it first, and the name in the list of A does nothing (a warning)
+	std::vector<std::string> aAndC(1, nameA);
+	aAndC.push_back(nameC);
+	ASSERT_TRUE(chain->setNodeProp(std::vector<TSceneNodeId>(1, a), LodNames, CPropValue::fromStringList(std::vector<std::string>(1, nameC)), 0, &error))
+	    << error.toStdString();
+	ASSERT_TRUE(chain->setNodeProp(std::vector<TSceneNodeId>(1, b), LodNames, CPropValue::fromStringList(aAndC), 0, &error)) << error.toStdString();
+	ASSERT_EQ(1u, chainProblem(chain, a, nameC).size());
+	EXPECT_EQ(SeverityWarning, chainProblem(chain, a, nameC)[0].Severity) << chainProblem(chain, a, nameC)[0].Text.toStdString();
+	ASSERT_TRUE(chain->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ(b, chain->sceneNode(c)->LodOf);
+	EXPECT_EQ(2u, chain->sceneNode(c)->Lod);
+	EXPECT_TRUE(chain->sceneNode(c)->ExportText.startsWith(QString("LOD 2 of '%1'").arg(QString::fromStdString(nameB)))) << chain->sceneNode(c)->ExportText.toStdString();
+	EXPECT_TRUE(chain->sceneNode(a)->ExportText.startsWith(QString("LOD 1 of '%1'").arg(QString::fromStdString(nameB)))) << chain->sceneNode(a)->ExportText.toStdString();
+	// B flagged not to export gives no shape itself: no build reads its list either, so C is in no shape (an error that
+	// names B and why), until B exports again
+	ASSERT_TRUE(chain->setNodeProp(std::vector<TSceneNodeId>(1, b), DontExport, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_EQ(1u, chainProblem(chain, a, nameC).size());
+	EXPECT_EQ(SeverityError, chainProblem(chain, a, nameC)[0].Severity) << chainProblem(chain, a, nameC)[0].Text.toStdString();
+	EXPECT_TRUE(chainProblem(chain, a, nameC)[0].Text.contains(
+	    QString("'%1' lists '%2' too, but gives no shape itself (it is flagged not to export)").arg(QString::fromStdString(nameB), QString::fromStdString(nameC))))
+	    << chainProblem(chain, a, nameC)[0].Text.toStdString();
+	chain->undoStack()->undo();
+	ASSERT_EQ(1u, chainProblem(chain, a, nameC).size());
+	EXPECT_EQ(SeverityWarning, chainProblem(chain, a, nameC)[0].Severity) << chainProblem(chain, a, nameC)[0].Text.toStdString();
+	session.close(chain);
+	NLMISC::CFile::deleteFile(chainFile);
 }
 
 // The lights of the file follow an edit of the switches of a light: what the Lighting panel reads of them is the node

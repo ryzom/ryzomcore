@@ -544,7 +544,7 @@ void registerNodeMethods(CEditorCtrl &ctrl)
 	    "nodes the export reads it on (nodes) and how many of those store it (stored: the others export with the default); whether it takes edits "
 	    "and why not; what an export of this file does not make of a change of it (note); the nodes that store it although the export does not "
 	    "read it on them (unread_on); and what is wrong with it (problems: a name several nodes have, or none, a LOD list that names its own node "
-	    "or closes a ring of LOD lists). stores_properties says whether the editor edits the NeL properties of the nodes of this kind of model, "
+	    "or closes a ring of LOD lists, the LOD list of a node that is a LOD of another, which no build reads). stores_properties says whether the editor edits the NeL properties of the nodes of this kind of model, "
 	    "with the reason when not. A value is true or false, a number (the number of an item for an enumeration), a text, a color as [r, g, b] "
 	    "from 0 to 255, or a list of names. The texts are content of the file. stores_properties is false, with the reason, also for a model of "
 	    "which no node takes edits for a reason of the whole file (a glTF saved from a .max file by an earlier version of the tools, a sidecar "

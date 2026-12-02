@@ -148,6 +148,8 @@ private:
 		QString Limits;
 	};
 	QHash<IEditorDocument *, SFileRead> m_FileReads;
+	/// The models whose end takes their read out of m_FileReads: one connection each, whatever the reads
+	QSet<IEditorDocument *> m_Watched;
 	/// The model shown, and the connection that reads its lights again when they change
 	QPointer<IEditorDocument> m_Document;
 	QMetaObject::Connection m_FileLightsChanged;

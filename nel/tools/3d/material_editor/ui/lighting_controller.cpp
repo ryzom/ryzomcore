@@ -293,9 +293,16 @@ void CLightingController::setDocument(IEditorDocument *document)
 			else
 			{
 				m_FileMessage = lights.empty() ? QString("This file has no lights.") : QString();
-				// the lights of this load of the model, until it is loaded again or closed
-				if (!m_FileReads.contains(document))
-					connect(document, &QObject::destroyed, this, [this, document]() { m_FileReads.remove(document); });
+				// the lights of this load of the model, until it is loaded again or closed (a read again after an edit of a light
+				// keeps the connection the first read made)
+				if (!m_Watched.contains(document))
+				{
+					m_Watched.insert(document);
+					connect(document, &QObject::destroyed, this, [this, document]() {
+						m_FileReads.remove(document);
+						m_Watched.remove(document);
+					});
+				}
 				SFileRead &read = m_FileReads[document];
 				read.Content = document->contentRevision();
 				read.Lights = lights;

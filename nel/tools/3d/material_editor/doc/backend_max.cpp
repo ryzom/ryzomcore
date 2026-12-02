@@ -1107,15 +1107,27 @@ void CMaxBackend::readZones(SLoadResult &result)
 
 namespace {
 
-/// The LOD nodes of a scene by the names the LOD lists of its nodes give: of each the first node that lists it with
-/// its place in that list (from 1), and every node that lists it
+/// Whether a build reads the LOD list of a node: the shape process gives a node that a LOD list names no shape of its
+/// own, and builds a shape from the LOD list of its own node alone, so the list of a node that is a LOD itself is read
+/// for no shape
+bool lodListRead(INode &node, const MAXSHAPE::SSceneNodes &nodes)
+{
+	return nodes.LodSlaveNames.count(NLMISC::toLowerAscii(SCENELIB::nodeName(node))) == 0;
+}
+
+/// The LOD nodes of a scene by the names the LOD lists of its nodes give: of each the node that lists it with its place
+/// in that list (from 1), and every node that lists it. The node of a LOD is the first that lists it and whose list a
+/// build reads (lodListRead); where none does, the first that lists it
 void lodRelations(const MAXSHAPE::SSceneNodes &nodes, std::map<const INode *, std::pair<const INode *, uint>> &lodOf,
     std::map<const INode *, std::vector<const INode *>> &lodListers)
 {
 	using PIPELINE::MAX::BUILTIN::CNodeImpl;
+	// the LODs that a node whose list is read lists
+	std::set<const INode *> read;
 	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
 	{
 		CNodeImpl *n = dynamic_cast<CNodeImpl *>(nodes.AllNodes[i]);
+		const bool listRead = lodListRead(*nodes.AllNodes[i], nodes);
 		const uint count = (uint)APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
 		for (uint l = 0; l < count && l < 10; ++l)
 		{
@@ -1123,8 +1135,10 @@ void lodRelations(const MAXSHAPE::SSceneNodes &nodes, std::map<const INode *, st
 			std::map<std::string, INode *>::const_iterator slave = name.empty() ? nodes.NodesByName.end() : nodes.NodesByName.find(NLMISC::toLowerAscii(name));
 			if (slave == nodes.NodesByName.end())
 				continue;
-			if (!lodOf.count(slave->second))
+			if (!lodOf.count(slave->second) || (listRead && !read.count(slave->second)))
 				lodOf[slave->second] = std::make_pair(nodes.AllNodes[i], l + 1);
+			if (listRead)
+				read.insert(slave->second);
 			// (more than one node may list it: its slot is in the shape of each)
 			lodListers[slave->second].push_back(nodes.AllNodes[i]);
 		}
@@ -1270,9 +1284,19 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 			s.Export |= ExportLod;
 			s.LodOf = idOf[lod->second.first];
 			s.Lod = lod->second.second;
+			// a node that only the list of a LOD names (a chain of LOD lists, a ring, a node that lists itself) is a LOD by
+			// that name, without a shape of its own, and in no shape: no build reads such a list
+			INode *lister = (INode *)lod->second.first;
+			const QString listerName = fromUtf8(SCENELIB::nodeName(*lister));
+			QString lodWords;
+			if (lodListRead(*lister, nodes))
+				lodWords = QString("LOD %1 of '%2'").arg(s.Lod).arg(listerName);
+			else if (lister == node)
+				lodWords = QString("named by its own LOD list, which no build reads: in no shape");
+			else
+				lodWords = QString("named by the LOD list of '%1', which no build reads ('%1' is a LOD itself): in no shape").arg(listerName);
 			// its slot has the materials of the node itself when the shape was built with it; they are other ones
 			// than the lister's unless the two nodes have one material
-			QString lodWords = QString("LOD %1 of '%2'").arg(s.Lod).arg(fromUtf8(SCENELIB::nodeName(*(INode *)lod->second.first)));
 			if (lodNodesInShapes.count(node))
 				lodWords += SCENELIB::materialOf(*node) != SCENELIB::materialOf(*(INode *)lod->second.first) ? QString(", with its own materials")
 				                                                                                             : QString(", with the same material");

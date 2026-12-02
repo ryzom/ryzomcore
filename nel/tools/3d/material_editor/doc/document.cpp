@@ -2055,6 +2055,13 @@ public:
 		return out;
 	}
 
+	/// The nodes of a name (the case of the letters aside)
+	std::vector<TSceneNodeId> nodesOf(const std::string &name) const
+	{
+		std::map<std::string, std::vector<TSceneNodeId>>::const_iterator it = m_NodesOfName.find(NLMISC::toLowerAscii(name));
+		return it != m_NodesOfName.end() ? it->second : std::vector<TSceneNodeId>();
+	}
+
 	/// The ring of LOD lists that leads from a node back to it, in its order from the node: the node alone when its list
 	/// names itself; empty when there is none
 	std::vector<TSceneNodeId> ring(TSceneNodeId start, const std::vector<TSceneNodeId> &changed, const std::vector<std::string> &list) const
@@ -2282,6 +2289,11 @@ bool CDocument::planNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENE
 		QString why;
 		if (!canEditNodeProp(id, prop, &why))
 			return refuse(QString("'%1': %2").arg(n->Name, why));
+		const CNodePropValues *now = nodeProps(id);
+		// a node that exports with the value already, or stores nothing to take out, is left as it is: a ring of LOD lists it
+		// is in stays as the file has it (a problem of the file, said on its list), and refuses no edit that keeps it so
+		if (value ? now->value(prop) == *value : !now->state(prop).Stored)
+			continue;
 		if (lodLists)
 		{
 			const std::vector<TSceneNodeId> ring = lodLists->ring(id, targets, value->asStringList());
@@ -2294,10 +2306,6 @@ bool CDocument::planNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENE
 				                      "gives no shape of its own, so the export would write no shape of any of them.")
 				        .arg(sceneNode(ring[1])->Name, n->Name, nodeNameList(*this, ring)));
 		}
-		const CNodePropValues *now = nodeProps(id);
-		// a node that exports with the value already, or stores nothing to take out
-		if (value ? now->value(prop) == *value : !now->state(prop).Stored)
-			continue;
 		std::vector<std::pair<TNodeProp, SNodePropState>> after;
 		uint replaced = 0;
 		if (!m_Backend->nodePropEdit(*this, id, prop, value, after, &replaced, &why))
@@ -2373,8 +2381,10 @@ void CDocument::applyNodeProps(const std::vector<SNodePropChange> &changes, bool
 			nodes.append(c.Node);
 		if (!props.contains((int)c.Prop))
 			props.append((int)c.Prop);
+		// (the switches that keep a node out of the shapes: the list of such a node is read by no build, which the problems of
+		// the LOD lists that share a LOD with it say)
 		names = names || c.Prop == LodNames || c.Prop == RadialNormal28 || c.Prop == RadialNormal29 || c.Prop == RadialNormal30 || c.Prop == RadialNormal31
-		    || c.Prop == BoneScale || c.Prop == BoneScaleNameExt;
+		    || c.Prop == BoneScale || c.Prop == BoneScaleNameExt || nodePropSelectsShape(c.Prop);
 	}
 	if (refs.empty())
 		return;
@@ -2444,6 +2454,20 @@ void CDocument::refreshNodePropProblems()
 	// of its own, so the export writes no shape of any of them (and says nothing of it)
 	const CLodLists lodLists(*this);
 	const std::vector<TSceneNodeId> asStored;
+	// the nodes in a ring, and the nodes that list each node
+	std::set<TSceneNodeId> inRing;
+	std::map<TSceneNodeId, std::vector<TSceneNodeId>> listers;
+	for (std::map<TSceneNodeId, CNodePropValues>::const_iterator it = m_NodeProps.begin(); it != m_NodeProps.end(); ++it)
+	{
+		if (!sceneNode(it->first))
+			continue;
+		for (TSceneNodeId named : lodLists.named(it->first, asStored, std::vector<std::string>()))
+		{
+			std::vector<TSceneNodeId> &of = listers[named];
+			if (std::find(of.begin(), of.end(), it->first) == of.end())
+				of.push_back(it->first);
+		}
+	}
 	for (std::map<TSceneNodeId, CNodePropValues>::const_iterator it = m_NodeProps.begin(); it != m_NodeProps.end(); ++it)
 	{
 		const std::vector<std::string> list = it->second.value(LodNames).asStringList();
@@ -2452,6 +2476,7 @@ void CDocument::refreshNodePropProblems()
 		const std::vector<TSceneNodeId> ring = lodLists.ring(it->first, asStored, list);
 		if (ring.empty())
 			continue;
+		inRing.insert(it->first);
 		SNodePropProblem problem;
 		problem.Prop = LodNames;
 		problem.Severity = SeverityError;
@@ -2473,6 +2498,70 @@ void CDocument::refreshNodePropProblems()
 		std::vector<SNodePropProblem> &of = m_NodePropProblems[it->first];
 		if (std::find(of.begin(), of.end(), problem) == of.end())
 			of.push_back(problem);
+	}
+
+	// a LOD list of a node that another LOD list names (a chain: A lists B, B lists C): the shape process gives such a node no
+	// shape of its own and builds the shape of A with the LOD list of A alone, so the list of B is read by no build. A node it
+	// names gives no shape of its own either (a node a LOD list names is a LOD, whatever that list's node is): it is in no
+	// shape, unless the list of a node that gives one names it too
+	for (std::map<TSceneNodeId, CNodePropValues>::const_iterator it = m_NodeProps.begin(); it != m_NodeProps.end(); ++it)
+	{
+		const std::vector<std::string> list = it->second.value(LodNames).asStringList();
+		if (list.empty() || !sceneNode(it->first) || inRing.count(it->first))
+			continue;
+		std::vector<TSceneNodeId> masters = listers[it->first];
+		masters.erase(std::remove(masters.begin(), masters.end(), it->first), masters.end());
+		if (masters.empty())
+			continue;
+		const QString lodOf = QString("'%1' is a LOD of %2: the export gives it no shape of its own and does not read its LOD list")
+		                          .arg(sceneNode(it->first)->Name, nodeNameList(*this, masters));
+		for (const std::string &name : list)
+		{
+			// (a name no node has, or several have, is a problem of its own)
+			const std::vector<TSceneNodeId> named = lodLists.nodesOf(name);
+			if (named.size() != 1 || named[0] == it->first)
+				continue;
+			const TSceneNodeId lod = named[0];
+			// the nodes whose list the export builds and that name it: a node no LOD list names, in no ring, that its own
+			// switches do not keep out of the shapes (flagged not to export, a collision mesh, a portal or a cluster); and
+			// those that such a switch keeps out, whose list is read for no shape either
+			std::vector<TSceneNodeId> built, switchedOff;
+			for (TSceneNodeId lister : listers[lod])
+			{
+				if (lister == it->first || !listers[lister].empty() || inRing.count(lister))
+					continue;
+				(nodeShapeSwitch(*nodeProps(lister)) == NodeGivesShape ? built : switchedOff).push_back(lister);
+			}
+			SNodePropProblem problem;
+			problem.Prop = LodNames;
+			problem.Name = fromUtf8(name);
+			if (built.empty() && !switchedOff.empty())
+			{
+				const TNodeShapeSwitch kept = nodeShapeSwitch(*nodeProps(switchedOff[0]));
+				problem.Severity = SeverityError;
+				problem.Text = QString("%1, so '%2' is in no shape of the export: '%3' lists '%2' too, but gives no shape itself (%4). Put '%2' into the LOD "
+				                       "list of a node the export writes a shape of.")
+				                   .arg(lodOf, sceneNode(lod)->Name, sceneNode(switchedOff[0])->Name,
+				                       kept == NodeFlaggedOff ? QString("it is flagged not to export")
+				                                              : (kept == NodeAccelerator ? QString("it is a portal or a cluster") : QString("it is a collision mesh")));
+			}
+			else if (built.empty())
+			{
+				problem.Severity = SeverityError;
+				problem.Text = QString("%1, so '%2' is in no shape of the export. Put '%2' into the LOD list of %3, or take '%4' out of %5.")
+				                   .arg(lodOf, sceneNode(lod)->Name, masters.size() == 1 ? QString("'%1'").arg(sceneNode(masters[0])->Name) : QString("one of them"),
+				                       sceneNode(it->first)->Name, masters.size() == 1 ? QString("it") : QString("their LOD lists"));
+			}
+			else
+			{
+				problem.Severity = SeverityWarning;
+				problem.Text = QString("%1, so the name '%2' in it does nothing ('%3' is a LOD of %4 all the same).")
+				                   .arg(lodOf, fromUtf8(name), sceneNode(lod)->Name, nodeNameList(*this, built));
+			}
+			std::vector<SNodePropProblem> &of = m_NodePropProblems[it->first];
+			if (std::find(of.begin(), of.end(), problem) == of.end())
+				of.push_back(problem);
+		}
 	}
 }
 
