@@ -7,3 +7,5 @@ public_php/role_*
 public_php/admin/templates/default_c/*.php
 **/*.log
 public_php/setup.disabled
+public_php/admin/graphs_output/*
+!public_php/admin/graphs_output/placeholder

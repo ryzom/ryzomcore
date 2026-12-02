@@ -55,7 +55,12 @@ webPhpDir = os.path.join(NeLWebDir, "php")
 webNginxDir = os.path.join(NeLWebDir, "nginx")
 webPmaDir = os.path.join(NeLWebDir, "phpmyadmin")
 mysqlDataDir = os.path.join(shardDevDir, "mysql")
-for dir in [ webPhpDir, os.path.join(webNginxDir, "conf"), os.path.join(webNginxDir, "logs"), os.path.join(webNginxDir, "temp") ]:
+# The only folder that LOAD_FILE, LOAD DATA and SELECT ... INTO OUTFILE reach (secure-file-priv). Without it they
+# reach every file of the developer, for whoever reaches root over 127.0.0.1: other local processes, Docker
+# containers and WSL among them. (Root without a password can still move the server's own log files; only a root
+# password closes that.)
+mysqlFilesDir = os.path.join(shardDevDir, "mysql_files")
+for dir in [ webPhpDir, os.path.join(webNginxDir, "conf"), os.path.join(webNginxDir, "logs"), os.path.join(webNginxDir, "temp"), mysqlFilesDir ]:
 	pathlib.Path(dir).mkdir(parents=True, exist_ok=True)
 
 # Map of php.ini configuration lines to change
@@ -109,6 +114,9 @@ with open(phpIni, 'w') as fo:
 	fo.write('\n')
 	fo.write('; Added by configure_web.py: run only the script the path names\n')
 	fo.write('cgi.fix_pathinfo = 0\n')
+	# PHP messages go to a file of their own: through php-cgi they ended in nginx's error.log with the request line,
+	# and that line carries the password of a login (the access log leaves those requests out)
+	fo.write('error_log = "' + ForwardSlashes(os.path.join(webPhpDir, "php_errors.log")) + '"\n')
 
 # phpMyAdmin reads its configuration from its own folder and writes its cache there, so this root serves a copy of
 # the packaged one, refreshed when the package brings another release
@@ -190,6 +198,13 @@ nginxConf = [
 	"    default_type  application/octet-stream;",
 	"    sendfile        on;",
 	"    keepalive_timeout  65;",
+	"    # The game client sends its crypted password (which works as the password) and the session cookie of the",
+	"    # in-game mail and forum pages in the query string: such requests stay out of the access log.",
+	"    map $args $rc_loggable {",
+	"        \"~(^|&)(password|session_cookie|token|authkey)=\" 0;",
+	"        default 1;",
+	"    }",
+	"    access_log  logs/access.log  combined  if=$rc_loggable;",
 	"    map $host $rc_local_host {",
 	"        default      0;",
 	"        localhost    1;",
@@ -227,7 +242,7 @@ with open(os.path.join(webNginxDir, "conf", "nginx.conf"), 'w') as fo:
 # The service dashboard of the web stack, opened by web_on.bat
 nginxExe = os.path.join(NeLNginxDir, "nginx.exe")
 nginxPrefix = "-p " + EscapeArg(ForwardSlashes(webNginxDir) + "/") + " -c conf/nginx.conf"
-mysqldArgs = "--no-defaults --bind-address=127.0.0.1 --port=9040 --datadir=" + EscapeArg(mysqlDataDir) + " --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci --console --standalone"
+mysqldArgs = "--no-defaults --bind-address=127.0.0.1 --port=9040 --datadir=" + EscapeArg(mysqlDataDir) + " --secure-file-priv=" + EscapeArg(mysqlFilesDir) + " --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci --console --standalone"
 def TailLogArgs(path):
 	# one command string, so a path with spaces survives the argument parsing of powershell
 	return "-NoProfile -Command \"Get-Content -LiteralPath '" + path.replace("'", "''") + "' -Wait\""

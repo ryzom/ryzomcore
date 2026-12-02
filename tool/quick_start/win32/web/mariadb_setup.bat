@@ -9,7 +9,8 @@ if exist "%RC_MYSQL_DATA%\my.ini" goto :done
 @echo on
 "%RC_MARIADB_DIR%\bin\mysql_install_db" --default-user --datadir="%RC_MYSQL_DATA%"
 @if %errorlevel% neq 0 pause
-start "MariaDB Setup" "%RC_MARIADB_DIR%\bin\mysqld" --no-defaults --bind-address=127.0.0.1 --port=9040 --datadir="%RC_MYSQL_DATA%" --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci --standalone
+if not exist "%RC_ROOT%\pipeline\shard_dev\mysql_files" mkdir "%RC_ROOT%\pipeline\shard_dev\mysql_files"
+start "MariaDB Setup" "%RC_MARIADB_DIR%\bin\mysqld" --no-defaults --bind-address=127.0.0.1 --port=9040 --datadir="%RC_MYSQL_DATA%" --secure-file-priv="%RC_ROOT%\pipeline\shard_dev\mysql_files" --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci --standalone
 @if %errorlevel% neq 0 pause
 "%RC_MARIADB_DIR%\bin\mysqladmin" -P 9040 -u root --connect-timeout=2 --wait=30 ping
 @if %errorlevel% neq 0 pause
