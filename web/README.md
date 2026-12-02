@@ -4,7 +4,9 @@ The web side of a Ryzom Core shard. `public_php` is the web root: `setup` (insta
 
 ## Upgrade notes
 
-### The Ring forms
+### The Ring pages
+
+The Ring pages accept the login cookie from any address of the player. They used to refuse it when the web request left from another address than the login request: a login over IPv6 and the web over IPv4, a web host on IPv4 only, a pool of addresses at the provider, a development client that logs in through `localhost` and reaches the web through the LAN address.
 
 The forms of the Ring pages carry a token made with a secret of the server, `ring_form_secret` in the `setting` table of the NeL database. The pages make it the first time they need it, so the database user of the web pages needs INSERT on that table once; without it every Ring action is refused with a message that says so.
 
@@ -28,7 +30,7 @@ The login answer now gives the Ring page addresses with the scheme of the login 
 
 ### The web image: the client address and the access log
 
-The web image (`web/Dockerfile`) now runs with `TRUSTED_PROXY=off`: the client address that PHP sees is the address of the connection. Its base image takes the address from the `CF-Connecting-IP` header by default, for requests from any private address, so a request from the Docker host, the LAN or another container could choose the address it is seen with, and the login cookie is bound to that address. A site behind Cloudflare runs the container with `TRUSTED_PROXY=cloudflare`; that mode trusts the header from every private address again, so the published port must then be reachable by Cloudflare only, and the site installed before, or with the CLI. PHP-FPM in the image now takes FastCGI requests from the web server of the container only: it listened on every address, and a FastCGI client sets the client address and the PHP settings of its requests itself.
+The web image (`web/Dockerfile`) now runs with `TRUSTED_PROXY=off`: the client address that PHP sees is the address of the connection. Its base image takes the address from the `CF-Connecting-IP` header by default, for requests from any private address, so a request from the Docker host, the LAN or another container could choose the address it is seen with, and that address is what the login throttle counts and what the installer's local check and the stats viewer's network look at. A site behind Cloudflare runs the container with `TRUSTED_PROXY=cloudflare`; that mode trusts the header from every private address again, so the published port must then be reachable by Cloudflare only, and the site installed before, or with the CLI. PHP-FPM in the image now takes FastCGI requests from the web server of the container only: it listened on every address, and a FastCGI client sets the client address and the PHP settings of its requests itself.
 
 The access log of the image leaves out the requests that carry a credential in their query string: the game client sends its crypted password to `login/r2_login.php` that way, the in-game mail and forum pages get the session cookie that way, the install statistics viewer can take its token that way, and the client adds an `authkey` made from the login cookie to the pages of trusted web apps. The login script keeps its own log, without the password. A server set up by hand wants the same rule (`web/apache/ryzomcore.conf` for Apache), or a log format without the query string.
 

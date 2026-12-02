@@ -16,9 +16,6 @@
 		return $ret;
 	}
 
-	// the address binding of the login cookie (lowbias32, addressHash32)
-	require_once(dirname(__FILE__).'/address_hash.php');
-
 	function validateCookie(&$userId, &$domainId, &$charId)
 	{
 		global $DBHost, $DBPort, $RingDBUserName, $RingDBPassword, $RingDBName, $AcceptUnknownUser;
@@ -39,7 +36,7 @@
 			$ringDBName = $RingDBName;
 		}
 
-		// Distinct failure strings map cookie/IP/status state for an attacker.
+		// Distinct failure strings map cookie/status state for an attacker.
 		// Say the same thing to the client; keep detail for the server log only.
 		$authFailed = function ($detail) {
 			error_log('validateCookie: ' . $detail);
@@ -53,21 +50,15 @@
 		}
 		
 		// The first cookie field is CInetAddress::hash32() of the address
-		// the login request came from (see CLoginService::on_login). It
-		// stopped being the raw IPv4 when the engine went dual-stack, so
-		// recompute the same hash from this request's address and compare
-		// hashes. The cookie is this user's credential: never print it.
+		// the login request came from (see CLoginService::on_login). It is
+		// not compared with the address of this request: a player whose
+		// login and web requests leave from different addresses (IPv6 and
+		// IPv4, a web host on IPv4 only, an address pool) is the same
+		// player. The cookie is this user's credential: never print it.
 		$cookie = $_COOKIE["ryzomId"];
 		if (!is_string($cookie) || !preg_match('/^[0-9A-Fa-f]{8}\|/', $cookie))
 		{
 			return $authFailed('cookie malformed');
-		}
-		$cookieAddr = hexdec(substr($cookie, 0, 8));
-		$requestAddr = addressHash32($_SERVER["REMOTE_ADDR"]);
-
-		if ($requestAddr === false || $cookieAddr !== $requestAddr)
-		{
-			return $authFailed('cookie address mismatch');
 		}
 
 		// check the cookie in the database		
@@ -158,11 +149,11 @@
 	// The Ring pages act for the character of the login cookie, and the
 	// in-game browser sends that cookie with every request to this host,
 	// also with a form or a page refresh that a page of another site makes it
-	// send. Each form of these pages therefore carries this token. It is made
-	// with a secret of the server: the cookie reaches the trusted hosts and
-	// the logs, and whoever knows it could otherwise compute the token and
-	// have the player's own client post it, from the address the cookie is
-	// bound to.
+	// send. Each form of these pages therefore carries this token, which such
+	// a page cannot read. It is made with a secret of the server, so it cannot
+	// be computed from the cookie alone. The cookie itself is a bearer
+	// credential of the session: it is not bound to an address, and whoever
+	// holds it acts as the player until the player logs out.
 	function ringFormToken()
 	{
 		if (!isset($_COOKIE['ryzomId']) || !is_string($_COOKIE['ryzomId']))
