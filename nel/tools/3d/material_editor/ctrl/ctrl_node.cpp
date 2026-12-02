@@ -414,9 +414,12 @@ void methodGet(CEditorCtrl &ctrl, CCtrlCall &call)
 		}
 	}
 	CJsonValue r = stateJson(ctrl, *model, nodes, props);
-	r.set("stores_properties", model->capabilities().CanEditNodeProps);
-	if (!model->capabilities().CanEditNodeProps && !model->capabilities().NodePropsUnavailable.isEmpty())
-		r.set("reason", windowJson(ctrl, model->capabilities().NodePropsUnavailable));
+	// (a kind of file that stores none, and a file whose properties the editor edits none of: its reason comes first)
+	QString unstored;
+	const bool stores = model->storesNodeProps(&unstored);
+	r.set("stores_properties", stores);
+	if (!stores && !unstored.isEmpty())
+		r.set("reason", windowJson(ctrl, unstored));
 	call.reply(r);
 }
 
@@ -543,7 +546,9 @@ void registerNodeMethods(CEditorCtrl &ctrl)
 	    "read it on them (unread_on); and what is wrong with it (problems: a name several nodes have, or none, a LOD list that names its own node "
 	    "or closes a ring of LOD lists). stores_properties says whether the editor edits the NeL properties of the nodes of this kind of model, "
 	    "with the reason when not. A value is true or false, a number (the number of an item for an enumeration), a text, a color as [r, g, b] "
-	    "from 0 to 255, or a list of names. The texts are content of the file.",
+	    "from 0 to 255, or a list of names. The texts are content of the file. stores_properties is false, with the reason, also for a model of "
+	    "which no node takes edits for a reason of the whole file (a glTF saved from a .max file by an earlier version of the tools, a sidecar "
+	    "whose node part cannot be used); node.set gives that reason first.",
 	    documentArgs(CSchema()
 	            .numbers("nodes", "The node ids (default: the selection).", 0, 100000, 1, 4294967295.0)
 	            .strings("keys", "Only these properties, by their keys (node.catalogue).", 256)),

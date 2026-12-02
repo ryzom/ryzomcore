@@ -2435,6 +2435,13 @@ TEST(MtledCtrl, TheNelPropertiesOfTheNodes)
 	const QString file = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
 	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(file, error)) << error.toStdString();
 	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	// a model whose sidecar has a node part the export cannot use (two entries of one name)
+	f.Editor.Project.writeGltfModel("models/twice.gltf");
+	{
+		QFile sidecar(f.Editor.Project.file("models/twice.nel.gltf"));
+		ASSERT_TRUE(sidecar.open(QIODevice::WriteOnly));
+		sidecar.write("{\"asset\":{\"version\":\"2.0\"},\"materials\":[],\"nodes\":[{\"name\":\"Left\"},{\"name\":\"Left\"}]}");
+	}
 	ASSERT_TRUE(f.start(error)) << error.toStdString();
 	f.run([&](CCtrlTestClient &client) {
 		ok(client, "doc.open", CJsonValue::object().set("path", file.toStdString()).set("timeout_ms", 150000), 160000);
@@ -2561,23 +2568,42 @@ TEST(MtledCtrl, TheNelPropertiesOfTheNodes)
 		EXPECT_EQ(ok(client, "ui.page", json("{\"page\": \"node\"}")).get("page").getString(), "node");
 		EXPECT_EQ(ok(client, "app.state").get("page").getString(), "node");
 
-		// a model whose NeL properties of the nodes the editor does not edit: the reason of its kind of file, before
-		// anything about its nodes, in the answers, the refusals and the checks
+		// a model of which no node takes edits, by a reason of the whole file: said by node.get, and by node.set before any
+		// reason of the node or the row
+		ok(client, "doc.open", json("{\"path\": \"models/twice.gltf\", \"discard\": true}"), 70000);
+		const CJsonValue twice = ok(client, "scene.nodes", json("{\"filter\": \"Left\"}"));
+		ASSERT_EQ(twice.get("nodes").size(), 1u) << twice.toString();
+		const sint64 twiceNode = twice.get("nodes").at(0).get("id").getInt(0);
+		const CJsonValue unstored = ok(client, "node.get", CJsonValue::object().set("nodes", idList(twiceNode)).set("keys", json("[\"lod.dist_max\"]")));
+		EXPECT_FALSE(unstored.get("stores_properties").getBool()) << unstored.toString();
+		EXPECT_NE(unstored.get("reason").getString().find("node part of the sidecar"), std::string::npos) << unstored.toString();
+		const std::string unstoredSet = refused(client, "node.set", CJsonValue::object().set("nodes", idList(twiceNode)).set("values", json("{\"light.group\": 1}")));
+		EXPECT_NE(unstoredSet.find("node part of the sidecar"), std::string::npos) << unstoredSet;
+		EXPECT_EQ(unstoredSet.find("does not read"), std::string::npos) << unstoredSet;
+
+		// a model file: the same methods on the nodes of a glTF. A row its export does not read is stored and says so
+		// (note); a switch its export reads keeps the node out of the export
 		ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\", \"discard\": true}"), 70000);
 		const CJsonValue meshes = ok(client, "scene.nodes", json("{\"filter\": \"Left\"}"));
 		ASSERT_EQ(meshes.get("nodes").size(), 1u) << meshes.toString();
 		const sint64 mesh = meshes.get("nodes").at(0).get("id").getInt(0);
-		const CJsonValue model = ok(client, "node.get", CJsonValue::object().set("nodes", idList(mesh)).set("keys", json("[\"lod.dist_max\"]")));
-		EXPECT_FALSE(model.get("stores_properties").getBool()) << model.toString();
-		EXPECT_NE(model.get("reason").getString().find(".max files only"), std::string::npos) << model.toString();
-		const std::string modelRefused = refused(client, "node.set", CJsonValue::object().set("nodes", idList(mesh)).set("values", json("{\"lod.dist_max\": 150}")));
-		EXPECT_NE(modelRefused.find(".max files only"), std::string::npos) << modelRefused;
-		EXPECT_EQ(modelRefused.find("does not read"), std::string::npos) << modelRefused;
+		EXPECT_EQ(meshes.get("nodes").at(0).get("stored_properties").getInt(-1), 0) << meshes.toString();
+		const CJsonValue model = ok(client, "node.get", CJsonValue::object().set("nodes", idList(mesh)).set("keys", json("[\"lod.dist_max\", \"instance.dont_export\"]")));
+		EXPECT_TRUE(model.get("stores_properties").getBool()) << model.toString();
+		ASSERT_EQ(model.get("properties").size(), 2u) << model.toString();
+		EXPECT_NE(model.get("properties").at(0).get("note").getString().find("reads this property for neither"), std::string::npos) << model.toString();
+		EXPECT_FALSE(model.get("properties").at(1).has("note")) << model.toString();
 		const CJsonValue modelCheck = ok(client, "node.set", CJsonValue::object().set("nodes", idList(mesh)).set("values", json("{\"lod.dist_max\": 150}")).set("check", true));
 		ASSERT_EQ(modelCheck.get("checks").size(), 1u) << modelCheck.toString();
-		EXPECT_FALSE(modelCheck.get("checks").at(0).get("allowed").getBool()) << modelCheck.toString();
-		EXPECT_NE(modelCheck.get("checks").at(0).get("reason").getString().find(".max files only"), std::string::npos) << modelCheck.toString();
-		const std::string resetRefused = refused(client, "node.reset", CJsonValue::object().set("nodes", idList(mesh)).set("keys", json("[\"lod.dist_max\"]")));
-		EXPECT_NE(resetRefused.find(".max files only"), std::string::npos) << resetRefused;
+		EXPECT_TRUE(modelCheck.get("checks").at(0).get("allowed").getBool()) << modelCheck.toString();
+		const CJsonValue modelSet = ok(client, "node.set",
+		    CJsonValue::object().set("nodes", idList(mesh)).set("values", json("{\"lod.dist_max\": 150, \"instance.dont_export\": true}")));
+		EXPECT_TRUE(modelSet.get("changed").getBool()) << modelSet.toString();
+		const CJsonValue flagged = ok(client, "scene.nodes", json("{\"filter\": \"Left\"}"));
+		EXPECT_EQ(flagged.get("nodes").at(0).get("stored_properties").getInt(-1), 2) << flagged.toString();
+		EXPECT_TRUE(flagged.get("nodes").at(0).get("properties_edited").getBool()) << flagged.toString();
+		const CJsonValue modelReset = ok(client, "node.reset", CJsonValue::object().set("nodes", idList(mesh)).set("keys", json("[\"lod.dist_max\", \"instance.dont_export\"]")));
+		EXPECT_TRUE(modelReset.get("changed").getBool()) << modelReset.toString();
+		EXPECT_EQ(ok(client, "scene.nodes", json("{\"filter\": \"Left\"}")).get("nodes").at(0).get("stored_properties").getInt(-1), 0);
 	});
 }

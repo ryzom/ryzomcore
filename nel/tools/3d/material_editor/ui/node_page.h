@@ -114,6 +114,10 @@ public:
 		/// How many of those nodes there are, and how many store the row.
 		int Nodes = 0;
 		int Stored = 0;
+		/// What the export of this file does not make of a change of the row (a glTF saved from a .max file holds
+		/// outputs as they were written then; the export of another model reads few rows); empty when it follows
+		/// the row as in a .max file. A row with a note has its caption in the color of a warning.
+		QString Note;
 		QString ToolTip;
 	};
 	SRowState rowState(NLSCENEPROPS::TNodeProp prop) const;

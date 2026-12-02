@@ -114,6 +114,29 @@ protected:
 
 } // namespace
 
+// A kind of file that stores no NeL properties on its nodes says so before anything about the nodes: in the answer of
+// whether a row takes edits, in the refusal of an edit and in its check
+TEST_F(CUTMtledDocScene, AKindOfFileThatStoresNoNodePropertiesSaysSoFirst)
+{
+	ASSERT_FALSE(m_Doc->capabilities().CanEditNodeProps);
+	const std::vector<TSceneNodeId> node(1, (TSceneNodeId)1);
+	QString why;
+	EXPECT_FALSE(m_Doc->canEditNodeProp(1, NLSCENEPROPS::LodDistMax, &why));
+	EXPECT_TRUE(why.contains("stores no NeL properties")) << why.toStdString();
+	why.clear();
+	EXPECT_FALSE(m_Doc->setNodeProp(node, NLSCENEPROPS::LodDistMax, NLSCENEPROPS::CPropValue::fromFloat(150.f), 0, &why));
+	EXPECT_TRUE(why.contains("stores no NeL properties")) << why.toStdString();
+	EXPECT_FALSE(why.contains("does not read")) << why.toStdString();
+	why.clear();
+	const NLSCENEPROPS::CPropValue value = NLSCENEPROPS::CPropValue::fromFloat(150.f);
+	EXPECT_FALSE(m_Doc->checkNodePropEdit(node, NLSCENEPROPS::LodDistMax, &value, &why));
+	EXPECT_TRUE(why.contains("stores no NeL properties")) << why.toStdString();
+	why.clear();
+	EXPECT_FALSE(m_Doc->resetNodeProp(node, NLSCENEPROPS::LodDistMax, &why));
+	EXPECT_TRUE(why.contains("stores no NeL properties")) << why.toStdString();
+	EXPECT_FALSE(m_Doc->undoStack()->canUndo());
+}
+
 TEST_F(CUTMtledDocScene, TheTree)
 {
 	EXPECT_EQ(9u, m_Doc->sceneNodeIds().size());

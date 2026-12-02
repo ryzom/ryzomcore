@@ -496,4 +496,68 @@ TEST(CUTMtledNodePage, theLodListAndThePageOfTheListUsed)
 	EXPECT_FALSE(doc->isDirty());
 }
 
+// A node of a model file on the Node page: the rows of its kind as for a node of a .max file, a row the export of a
+// model file does not read with its caption marked and the reason in its tooltip, the header saying that there are such
+// rows, an edit through the control of a row that the words of the node follow, and a save
+TEST(CUTMtledNodePage, aNodeOfAGltfModel)
+{
+	CEditorFixture f;
+	QString error;
+	f.Project.writeGltfModel("props/quads.gltf");
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open("props/quads.gltf", error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	CNodePage *page = window->nodePage();
+	ASSERT_TRUE(doc->capabilities().CanEditNodeProps);
+	const quint32 node = nodeNamed(doc, "Left");
+	ASSERT_NE(0u, node);
+	f.controller()->selectNodes(std::vector<quint32>(1, node));
+	window->setEditPage(CMainWindow::PageNode);
+	f.settle(300);
+	EXPECT_EQ("Left", page->nameEdit()->text().toStdString());
+	EXPECT_EQ("LOD & MRM|Accelerator|Instance|Lighting|LMC|Vegetable|VertexProgram|Misc|Animation", page->rolloutTitles().join("|").toStdString());
+	ASSERT_TRUE(page->control(DontExport) != nullptr);
+	ASSERT_TRUE(page->control(LodDistMax) != nullptr);
+	EXPECT_TRUE(page->control(LightGroup) == nullptr);
+
+	// the switch the export of a model file reads: no note; a row it does not read: the note, in the tooltip too, and
+	// the header counts such rows
+	const CNodePage::SRowState flag = page->rowState(DontExport);
+	EXPECT_TRUE(flag.Enabled) << flag.Reason.toStdString();
+	EXPECT_TRUE(flag.Note.isEmpty()) << flag.Note.toStdString();
+	const CNodePage::SRowState distance = page->rowState(LodDistMax);
+	EXPECT_TRUE(distance.Enabled) << distance.Reason.toStdString();
+	EXPECT_TRUE(distance.Note.contains("reads this property for neither")) << distance.Note.toStdString();
+	EXPECT_TRUE(distance.ToolTip.contains("reads this property for neither")) << distance.ToolTip.toStdString();
+	EXPECT_TRUE(page->rowState(Collision).Note.contains("writes no collision mesh")) << page->rowState(Collision).Note.toStdString();
+	EXPECT_TRUE(page->messageText().contains("the export of this file does not follow a change of them")) << page->messageText().toStdString();
+
+	// the click on Don't export: one undo step, the words of the node follow, and the save writes it
+	QCheckBox *dontExport = qobject_cast<QCheckBox *>(page->control(DontExport));
+	ASSERT_TRUE(dontExport);
+	EXPECT_FALSE(dontExport->isChecked());
+	const int steps = doc->undoStack()->count();
+	dontExport->click();
+	EXPECT_EQ(steps + 1, doc->undoStack()->count());
+	EXPECT_TRUE(doc->nodeProps(node)->value(DontExport).asBool());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_TRUE(dontExport->isChecked());
+	EXPECT_TRUE(page->exportLabel()->text().contains("flagged not to export")) << page->exportLabel()->text().toStdString();
+	EXPECT_FALSE(f.controller()->activeDocument()->scene()->nodeDraws(node, false));
+	EXPECT_TRUE(window->grabWindow().save(QString("%1/node_page_gltf.png").arg(reviewNodeDir())));
+	ASSERT_EQ(NLMTLDOC::SaveOk, doc->save(NLMTLDOC::SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_FALSE(doc->isDirty());
+	EXPECT_FALSE(doc->nodePropsEdited(node));
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_FALSE(dontExport->isChecked());
+	EXPECT_TRUE(page->exportLabel()->text().startsWith("Export: a shape")) << page->exportLabel()->text().toStdString();
+	EXPECT_TRUE(doc->nodePropsEdited(node));
+}
+
 /* end of file */

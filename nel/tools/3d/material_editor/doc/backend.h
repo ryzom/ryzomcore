@@ -428,6 +428,10 @@ public:
 
 	//! \name The NeL properties of the nodes of the scene (SBackendCapabilities::CanEditNodeProps)
 	//@{
+	/// Why no node of this model takes property edits, where the kind of file stores them and this file is one whose
+	/// properties its export does not read or whose place of them the editor cannot use; empty when the nodes say it
+	/// each (canEditNodeProp). The document says it before any reason of a node or a row.
+	virtual QString nodePropsUnavailable() const { return QString(); }
 	/// Whether a save can store a property of a node (value: the value to store; NULL: the property taken out, so
 	/// that the default of its row applies again); reason names what the file cannot hold. The document checked its
 	/// own rules before (the row takes the value, the document takes edits).

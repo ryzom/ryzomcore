@@ -74,7 +74,7 @@ class CGltfExtrasPatch;
 
 namespace NLMTLDOC {
 
-class CAssimpBackend : public IBackend, public IMeshUtilsMaterialHook
+class CAssimpBackend : public IBackend, public IMeshUtilsMaterialHook, public IMeshUtilsNodePropsHook
 {
 public:
 	CAssimpBackend();
@@ -85,6 +85,10 @@ public:
 	bool load(const SLoadContext &context, SLoadResult &result) override;
 	uint32 refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const override;
 	bool rebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error) override;
+	/// With changed properties of nodes: the import is built again with the properties the document has (the hook of
+	/// the import, IMeshUtilsNodePropsHook), a node the properties keep out of the export or bring back changes the
+	/// role of its shape, loses it or gets one, and the nodes say again what the export makes of them.
+	TRebuildOutcome tryRebuild(const CDocument &document, const SRebuildRequest &request, SRebuildResult &result, QString &error) override;
 	bool save(const CDocument &document, QString &error) override;
 	QStringList writtenFiles() const override;
 	QStringList saveNotes() const override { return m_SaveNotes; }
@@ -128,8 +132,35 @@ public:
 	/// pair with the import, a material assimp did not import, and no material.
 	bool canAssignMaterial(const CDocument &document, TSceneNodeId node, sint primitive, TNodeId material, QString *reason) const override;
 
+	//! \name The NeL properties of the nodes
+	//@{
+	/// A glTF of the .max converter of a layout before the third (its export does not read the properties of its nodes),
+	/// a sidecar whose node part the export cannot use.
+	QString nodePropsUnavailable() const override { return m_NodePropsUnavailable; }
+	/// The properties of a node are kept as the member nel_props of its NeL data, by the keys of the property table
+	/// (NLGLTF::CGltfNodeProps), where the NeL data of the node is: in its entry of the sidecar, which binds it by
+	/// its name, or in its own extras in a glTF model file. A node without NeL data gets it where the NeL data of
+	/// the model is kept (metadataStorage). A glTF of the .max converter keeps it in the file. Refused, with the
+	/// reason: a node that has NeL data in both places, a node a sidecar cannot bind (no name, or the name of
+	/// several nodes, or a name that differs only by letter case from that of another node whose entry the save
+	/// writes), a node the editor cannot match to the file or write into, a converter's file of a layout whose
+	/// properties the export does not read, and in a converter's file the rows a .max file does not store.
+	bool canEditNodeProp(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+	    QString *reason) const override;
+	/// The value as given: the JSON of the file holds every character, and each row is a member of its own.
+	bool nodePropEdit(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+	    std::vector<std::pair<NLSCENEPROPS::TNodeProp, SNodePropState>> &after, uint *replaced, QString *reason) const override;
+	/// A glTF of the .max converter: what the export does not build from the node once the row is changed (the
+	/// shape of the node while its own switches let it give one, the multi-LOD shapes it is a level of, the outputs the
+	/// file holds as they were written at the conversion but those it writes all the same). Another model: that
+	/// its export, which builds shapes and a skeleton, does not read the row, or what it makes of it.
+	QString nodePropNote(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const override;
+	//@}
+
 	// IMeshUtilsMaterialHook
 	void bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMaterial &material) override;
+	// IMeshUtilsNodePropsHook: during a rebuild, the properties the document has for a node that takes edits
+	const NLSCENEPROPS::INodePropSource *nodeProps(sint fileNode, const std::string &name) override;
 
 	/// The node id of an assimp material index.
 	static TNodeId nodeIdOf(uint materialIndex) { return (TNodeId)(materialIndex + 1); }
@@ -275,6 +306,101 @@ private:
 	std::map<TNodeId, uint> m_FileOnlyMaterials;
 	/// What the last save kept as it was and why, the sidecar it removed (saveNotes).
 	QStringList m_SaveNotes;
+
+	/// Where the NeL properties of one node of the scene are, as the load or the last save found them.
+	struct SNodeStore
+	{
+		/// The node of the glTF file it is; -1 for another format and for an import that is not paired with the file.
+		sint FileNode = -1;
+		/// The name a sidecar binds it by (the name of the import; the stem of the file for a root without a name),
+		/// and how many nodes of the scene have it.
+		std::string Name;
+		uint NameCount = 0;
+		/// The model file holds NeL properties in the extras of the node; the sidecar has an entry of its name that does.
+		bool InFile = false;
+		bool InSidecar = false;
+		/// Why the extras of its node in the file cannot be edited; empty when they can.
+		std::string FileProblem;
+		/// A glTF of the converter: the node has the data of a shape, and that shape is one the file holds whole.
+		bool ShapeData = false;
+		bool WholeShape = false;
+		/// A glTF of the converter: the nodes whose multi-LOD shape the export builds with this node as a level
+		/// (nelGltfLodMasters).
+		std::vector<TSceneNodeId> LodMasters;
+	};
+	/// The stores of the nodes (by id - 1), and what each node stores in the files (m_SavedNodeProps).
+	std::vector<SNodeStore> m_NodeStores;
+	std::vector<CNodePropValues> m_SavedNodeProps;
+	std::map<sint, TSceneNodeId> m_NodeOfFileNode;
+	std::map<std::string, TSceneNodeId> m_NodeOfName;
+	/// Why no node of the model takes property edits (a converter's file of a layout before the third, NeL data
+	/// the import does not read); empty when they do.
+	QString m_NodePropsUnavailable;
+	/// A glTF of the converter: the layout of its NeL data, and per row the outputs it holds as they were written at the
+	/// conversion that its export leaves out once the row changed (nelGltfKeptOutputsChangedBy, a mask of
+	/// NLSCENEPROPS::TKeptOutput).
+	int m_ConverterLayout = -1;
+	std::vector<uint32> m_KeptOutputsChangedBy;
+	/// The rows each node stores, read from the JSON of the model file and of the sidecar (either NULL: none) as
+	/// the import reads them; stores, when given, receives where each node has them. Needs the FileNode and the
+	/// Name of m_NodeStores.
+	void readNodeRows(const NLGLTF::CJsonValue *fileRoot, const NLGLTF::CJsonValue *sidecarRoot, std::vector<CNodePropValues> &rows,
+	    std::vector<SNodeStore> *stores) const;
+	/// After the import of a load: m_NodeStores and the rows of the nodes, and of each node the kinds of rows the
+	/// export reads on it.
+	void loadNodeProps(const CMeshUtilsScene &scene, SLoadResult &result);
+	/// Where a save writes the properties of a node (inFile: the extras of its node in the model file, else its
+	/// entry in the sidecar); false with the reason when it can write them nowhere: in the sidecar also when another
+	/// node whose name differs only by letter case has an entry there, or gets one from the properties the document
+	/// gives it (the export refuses two such entries).
+	bool nodeWriteTarget(const CDocument &document, TSceneNodeId node, bool &inFile, QString *reason) const;
+	/// The nodes whose properties in the document are not those of the files, each with where they go. False, with
+	/// the reason, when one of them can be written nowhere. forCopy: every node goes into the file (writeGltfCopy).
+	bool changedNodeProps(const CDocument &document, bool forCopy, std::vector<TSceneNodeId> &toFile, std::vector<TSceneNodeId> &toSidecar,
+	    QString &error) const;
+	/// The older keys of the vocabulary of nodes (SNodePropDesc::SidecarKey) a save takes out where the rows they are
+	/// of are in nel_props now: per node, the keys.
+	typedef std::vector<std::pair<TSceneNodeId, std::vector<std::string>>> TMovedKeys;
+	/// Records the properties of nodes in a patch of the model file: the member nel_props written again, its members
+	/// that are no value of a row kept as they are written (NLGLTF::keptNodePropsMembers), the older keys taken out
+	/// (moved receives those whose rows the node stores).
+	bool patchNodeProps(const CDocument &document, const std::vector<TSceneNodeId> &nodes, NLGLTF::CGltfExtrasPatch &patch, TMovedKeys &moved,
+	    QString &error) const;
+	/// The root of the sidecar (SSidecarContent::RootJson, or none) with the properties of nodes in their entries,
+	/// as compact JSON: what writeSidecarText keeps of it is the nodes of the next sidecar. moved: as patchNodeProps.
+	bool sidecarRootWithNodes(const CDocument &document, const std::vector<TSceneNodeId> &nodes, std::string &root, TMovedKeys &moved,
+	    QString &error) const;
+	/// The note of a save that took older keys out of a file (fileName) where their rows are in nel_props now.
+	QString movedKeysNote(const CDocument &document, const QString &fileName, const TMovedKeys &moved) const;
+	/// Whether the text a save writes into the sidecar (after) holds every number of the sidecar as it is on disk
+	/// (before; empty: none) that the editor does not own, outside the entries of the materials: the sidecar is
+	/// written at the precision of a float, which would change a number that holds more (0.1 becomes 0.100000001) or
+	/// one beyond the range of a float (1e39 becomes 0.0). A value of a row is compared as the row reads it, and not
+	/// at all on the nodes the save writes (written: their rows are the document's, which the read-back verifies).
+	/// False, with the number, its place and what it would become in problem.
+	bool sidecarValuesKept(const std::string &before, const std::string &after, const std::vector<TSceneNodeId> &written, QString &problem) const;
+	/// Whether the properties the files would give every node are those of the document (fileBytes: the model
+	/// file, sidecarText: the sidecar, empty: none, and not read for a model whose sidecar the document does not
+	/// use); mismatch names the first that is not, and two roots of the skeleton the files would give. notYet: the
+	/// nodes a later step of the save writes, which are as the files had them.
+	bool nodePropsReadBack(const CDocument &document, const std::string &fileBytes, const std::string &sidecarText, const std::set<TSceneNodeId> &notYet,
+	    QString &mismatch) const;
+	/// The names of the node entries of the sidecar, by their letters in lower case (the reader of the export
+	/// refuses two entries whose names differ only by letter case).
+	std::map<std::string, std::string> m_SidecarNodeNames;
+	/// Reads m_NodeStores (where each node has its properties) and m_SavedNodeProps from the files as loaded or
+	/// last saved (m_ModelBytes, m_Sidecar).
+	void refreshNodeStores();
+	/// The files of a save (save: then the files hold the properties of the nodes).
+	bool saveFiles(const CDocument &document, QString &error);
+	/// After a save: the files hold what the document has.
+	void nodePropsSaved(const CDocument &document);
+	/// A node of the import as the document describes it (readSceneNodes), with the shapes of the document it
+	/// builds (docShape: per shape of the import, its index in the document's shapes, -1: none).
+	void describeNode(const CMeshUtilsScene &scene, size_t index, const std::vector<int> &docShape, const std::vector<std::string> &converted,
+	    SSceneNode &s) const;
+	/// What the extras of the nodes of a converter's file say of the shape process, per node of the file.
+	void convertedWords(std::vector<std::string> &converted, std::vector<SProblem> *messages) const;
 };
 
 } /* namespace NLMTLDOC */

@@ -952,6 +952,24 @@ void CNodePage::refreshHeader()
 		plain << why;
 		html << QString("<span style=\"color:%1\">%2</span>").arg(amber, why.toHtmlEscaped());
 	}
+	// the rows the export of this file does not follow, or not wholly
+	int noted = 0;
+	for (const SRow &row : m_Rows)
+	{
+		const std::vector<quint32> nodes = nodesOf(row.Prop);
+		if (!nodes.empty() && !m_Scene->nodePropNote(nodes[0], row.Prop).isEmpty())
+			++noted;
+	}
+	if (noted)
+	{
+		const QString line = noted == 1 ? QString("One property shown here has its caption in this color: the export of this file does not follow a change "
+		                                          "of it, or not wholly. Its tooltip says what the export leaves out.")
+		                                : QString("%1 of the properties shown here have their caption in this color: the export of this file does not "
+		                                          "follow a change of them, or not wholly. The tooltip of each says what the export leaves out.")
+		                                      .arg(noted);
+		plain << line;
+		html << QString("<span style=\"color:%1\">%2</span>").arg(amber, line.toHtmlEscaped());
+	}
 	for (quint32 id : m_Nodes)
 	{
 		if (m_Scene->node(id)->Kind != NLMTLDOC::SceneNodePatch)
@@ -1080,8 +1098,10 @@ void CNodePage::refreshRow(SRow &row)
 		}
 	}
 	const QString note = nodes.empty() ? QString() : m_Scene->nodePropNote(nodes[0], prop);
+	const QColor amberColor = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Warning);
 	if (!note.isEmpty())
-		tip << paragraph(note);
+		tip << QString("<p style=\"color:%1\">%2</p>").arg(amberColor.name(), note.toHtmlEscaped());
+	state.Note = note;
 	if (isUnbuilt(prop))
 		tip << paragraph("The export of this project does not use this value yet. It is kept in the file as it is set here.");
 	if (!enabled && !reason.isEmpty())
@@ -1215,6 +1235,20 @@ void CNodePage::refreshRow(SRow &row)
 		{
 			font.setItalic(state.Stored == 0);
 			row.Caption->setFont(font);
+		}
+		// a row the export of this file does not follow, or not wholly: its caption in the color of a warning (the
+		// tooltip says what the export leaves out, the header of the page that there are such rows)
+		QPalette marked;
+		if (!state.Note.isEmpty())
+		{
+			marked = row.Caption->parentWidget() ? row.Caption->parentWidget()->palette() : palette();
+			marked.setColor(QPalette::WindowText, amberColor);
+			marked.setColor(QPalette::ButtonText, amberColor);
+		}
+		if (row.Caption->property("nlNoted").toBool() != !state.Note.isEmpty())
+		{
+			row.Caption->setProperty("nlNoted", !state.Note.isEmpty());
+			row.Caption->setPalette(marked);
 		}
 	}
 }

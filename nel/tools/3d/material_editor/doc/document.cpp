@@ -1947,11 +1947,26 @@ QString CDocument::nodePropsUnavailable() const
 		return "The file is not loaded.";
 	if (readOnly())
 		return m_ReadOnlyReason;
-	if (!m_Capabilities.CanEditNodeProps)
-		return m_Capabilities.NodePropsUnavailable.isEmpty() ? QString("This kind of model stores no NeL properties on its nodes.") : m_Capabilities.NodePropsUnavailable;
+	QString why;
+	if (!storesNodeProps(&why))
+		return why;
 	if (!m_Backend)
 		return "The document has no backend.";
 	return QString();
+}
+
+bool CDocument::storesNodeProps(QString *reason) const
+{
+	QString why;
+	if (!m_Capabilities.CanEditNodeProps)
+		why = m_Capabilities.NodePropsUnavailable.isEmpty() ? QString("This kind of model stores no NeL properties on its nodes.") : m_Capabilities.NodePropsUnavailable;
+	else if (m_Backend)
+		why = m_Backend->nodePropsUnavailable();
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
 }
 
 bool CDocument::canEditNodeProp(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop, QString *reason) const
@@ -2243,6 +2258,24 @@ bool CDocument::planNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENE
 	std::unique_ptr<CLodLists> lodLists;
 	if (value && prop == LodNames)
 		lodLists.reset(new CLodLists(*this));
+	// One root of a skeleton: the export of a model takes the node flagged Skeleton root, from the model file or its sidecar
+	// alike, and refuses a second one (a kind of file that does not store the row refuses it per node, below)
+	if (value && prop == SkeletonRoot && value->asBool())
+	{
+		std::vector<TSceneNodeId> becoming;
+		for (TSceneNodeId id : targets)
+			if (!nodeProps(id)->value(SkeletonRoot).asBool() && canEditNodeProp(id, prop))
+				becoming.push_back(id);
+		for (TSceneNodeId id : becoming.empty() ? std::vector<TSceneNodeId>() : sceneNodeIds())
+		{
+			if (std::find(becoming.begin(), becoming.end(), id) == becoming.end() && nodeProps(id)->value(SkeletonRoot).asBool())
+				return refuse(QString("'%1' is the root of the skeleton already, and the export takes one root: take Skeleton root off '%1' first, then "
+				                      "make '%2' the root.")
+				        .arg(sceneNode(id)->Name, sceneNode(becoming[0])->Name));
+		}
+		if (becoming.size() > 1)
+			return refuse(QString("A skeleton has one root, and the export refuses a model with two: make one of %1 the root.").arg(nodeNameList(*this, becoming)));
+	}
 	for (TSceneNodeId id : targets)
 	{
 		const SSceneNode *n = sceneNode(id);

@@ -19,6 +19,7 @@ add_test_executable(nl_material_editor_doc_test
   ut_mtled_doc_max.test.cpp
   ut_mtled_doc_max_audit.test.cpp
   ut_mtled_doc_max_save.test.cpp
+  ut_mtled_doc_model_node_props.test.cpp
   ut_mtled_doc_node_props.test.cpp
   ut_mtled_doc_panoply.test.cpp
   ut_mtled_doc_probe.it.cpp

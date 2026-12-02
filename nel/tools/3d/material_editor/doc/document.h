@@ -250,6 +250,11 @@ public:
 	/// (capabilities().CanEditNodeProps) and can write this one on this node (IBackend::canEditNodeProp). The export
 	/// need not read the row on the node (nodePropApplies): a value such a node stores can be taken out.
 	bool canEditNodeProp(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop, QString *reason = nullptr) const;
+	/// Whether the editor edits the NeL properties of the nodes of this model at all: its kind of file stores them
+	/// (capabilities().CanEditNodeProps), and nothing of the whole file refuses them (IBackend::nodePropsUnavailable: a
+	/// glTF saved from a .max file by an earlier version of the tools, a sidecar whose node part cannot be used).
+	/// reason says why not; the edits give that reason before any other of a node or a row.
+	bool storesNodeProps(QString *reason = nullptr) const;
 	/// Whether an edit of setNodeProp (value) or resetNodeProp (value NULL) would be taken, without making it: the checks of
 	/// the edit itself, in their order (the document and its kind of file first, then the value, the nodes, what the file
 	/// can store), so that the answer is the edit's. False with the reason of the refusal. changes receives how many

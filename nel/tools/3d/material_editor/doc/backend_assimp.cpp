@@ -353,9 +353,8 @@ SBackendCapabilities CAssimpBackend::capabilities() const
 	c.ConvertStandardUnavailable = "The materials of a model file are NeL Materials here already.";
 	// a glTF in itself or in its sidecar: metadataStorage says per model
 	c.CanChooseStorage = true;
-	c.CanEditNodeProps = false;
-	c.NodePropsUnavailable = "The editor edits the NeL properties of the nodes of .max files only: those of this model stay as its files hold them. "
-	                         "Change them where the model is made (for a glTF saved from a .max file, in that file), then save or export the model again.";
+	// (canEditNodeProp says per node and row)
+	c.CanEditNodeProps = true;
 	return c;
 }
 
@@ -717,6 +716,8 @@ bool CAssimpBackend::importModel(CMeshUtilsScene &scene, QString &error)
 	CMeshUtilsSettings settings;
 	settings.SourceFilePath = m_Path;
 	settings.MaterialHook = this;
+	// (the properties of the nodes as the document has them, once it has them: nodeProps)
+	settings.NodePropsHook = this;
 	// the shapes of the nodes the model's own switches keep out of the export, for a view that shows everything
 	settings.UnexportedShapes = m_Context.Options.AllGeometryNodes;
 	// The import reads the model's sidecar and its own NeL data as the shape process does (the node
@@ -1126,6 +1127,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	for (size_t i = 0; i < issues.size(); ++i)
 		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, fromUtf8(issues[i].Message)));
 	readSceneNodes(scene, result);
+	loadNodeProps(scene, result);
 	result.Ok = true;
 	return true;
 }
@@ -1175,19 +1177,20 @@ void CAssimpBackend::takeShape(const CMeshUtilsShape &ms, SDocShape &d) const
 	d.HasAnimation = hasAnimatedMaterial(d.Shape);
 }
 
-void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &result) const
+void CAssimpBackend::convertedWords(std::vector<std::string> &converted, std::vector<SProblem> *messages) const
 {
 	// a glTF of the .max converter: what the extras of its nodes say of the shape process
-	std::vector<std::string> converted;
+	converted.clear();
 	if (m_NelSource)
 	{
 		std::string json, err;
 		NLGLTF::CJsonValue root;
 		if (!NLGLTF::gltfJsonText(m_ModelBytes, json, err) || !root.parse(json, &err))
 		{
-			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("The nodes of the file cannot be read for what the .max file they were saved from says of them (%1): the scene tree does not show it.")
-			        .arg(fromUtf8(err))));
+			if (messages)
+				messages->push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("The nodes of the file cannot be read for what the .max file they were saved from says of them (%1): the scene tree does not show it.")
+				        .arg(fromUtf8(err))));
 		}
 		else
 		{
@@ -1207,12 +1210,34 @@ void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &r
 			}
 		}
 	}
+}
+
+void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &result) const
+{
+	std::vector<std::string> converted;
+	convertedWords(converted, &result.Messages);
+	// (the shapes of the document are those of the import, in its order)
+	std::vector<int> docShape(scene.shapes().size());
+	for (size_t i = 0; i < docShape.size(); ++i)
+		docShape[i] = (int)i;
+	for (size_t i = 0; i < scene.nodes().size(); ++i)
+	{
+		SSceneNode s;
+		describeNode(scene, i, docShape, converted, s);
+		if (s.Parent == NoSceneNode)
+			result.SceneTopLevel.push_back(s.Id);
+		result.SceneNodes.push_back(s);
+	}
+}
+
+void CAssimpBackend::describeNode(const CMeshUtilsScene &scene, size_t i, const std::vector<int> &docShape, const std::vector<std::string> &converted,
+    SSceneNode &s) const
+{
 	const std::vector<CMeshUtilsNode> &nodes = scene.nodes();
 	const std::vector<CMeshUtilsShape> &shapes = scene.shapes();
-	for (size_t i = 0; i < nodes.size(); ++i)
 	{
 		const CMeshUtilsNode &n = nodes[i];
-		SSceneNode s;
+		s = SSceneNode();
 		s.Id = (TSceneNodeId)i + 1;
 		s.Parent = n.Parent >= 0 ? (TSceneNodeId)n.Parent + 1 : NoSceneNode;
 		for (size_t c = 0; c < n.Children.size(); ++c)
@@ -1261,13 +1286,16 @@ void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &r
 			s.Primitives.push_back(p);
 		}
 		QStringList what;
+		bool built = false;
 		for (size_t sh = 0; sh < shapes.size(); ++sh)
 		{
 			// the shape built from this node (a later node of the same name builds none); a node the model's own
 			// switches keep out of the export has one for the view that shows everything only
 			if (shapes[sh].Node == (sint)i && !n.Meshes.empty())
 			{
-				s.Shapes.push_back((int)sh);
+				built = true;
+				if (sh < docShape.size() && docShape[sh] >= 0)
+					s.Shapes.push_back(docShape[sh]);
 				if (!shapes[sh].NotExported)
 				{
 					s.Export |= ExportShape;
@@ -1295,7 +1323,7 @@ void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &r
 		default:
 			break;
 		}
-		if (!n.Meshes.empty() && s.Shapes.empty() && !n.NotExported)
+		if (!n.Meshes.empty() && !built && !n.NotExported)
 		{
 			s.Export |= ExportNoShape;
 			// why, as the import says it of the node of this name (an unusable or repeated name, meshes a NeL mesh
@@ -1318,9 +1346,12 @@ void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &r
 		s.ShapeProcess = !n.Meshes.empty();
 		if (!s.TakesMaterial)
 			s.MaterialUnavailable = QString("'%1' has no mesh: it has no primitive to take a material.").arg(s.Name);
-		if (s.Parent == NoSceneNode)
-			result.SceneTopLevel.push_back(s.Id);
-		result.SceneNodes.push_back(s);
+		// the rows of the property table the export reads on it. (In a model that is no file of a converter the
+		// skeleton is the node flagged as its root and every node under it: any node without an object may be made
+		// that root, so it has the rows of a bone.)
+		s.PropKinds = nodePropKinds(s.Kind, s.Export);
+		if (!m_NelSource && s.Kind == SceneNodePlain)
+			s.PropKinds |= NLSCENEPROPS::KindBone;
 	}
 }
 
@@ -1787,26 +1818,52 @@ bool putBack(const std::string &path, bool existed, const std::string &bytes, co
 
 bool CAssimpBackend::save(const CDocument &document, QString &error)
 {
+	if (!saveFiles(document, error))
+		return false;
+	nodePropsSaved(document);
+	return true;
+}
+
+bool CAssimpBackend::saveFiles(const CDocument &document, QString &error)
+{
 	m_SaveNotes.clear();
 	m_Written.clear();
+	// The properties of the nodes that changed, by where each node keeps them
+	std::vector<TSceneNodeId> nodesToFile, nodesToSidecar;
+	if (!changedNodeProps(document, false, nodesToFile, nodesToSidecar, error))
+		return false;
 	// The data goes into the model file, or out of it: the file is written (with the materials of its
 	// primitives); else the sidecar alone
 	if (m_Storage == StorageModelFile || m_SavedStorage == StorageModelFile)
 		return saveWithModelFile(document, error);
-	if (document.assignmentsSinceLoad().empty())
+	const bool assigned = !document.assignmentsSinceLoad().empty();
+	if (!assigned && nodesToFile.empty())
 		return saveSidecarOnly(document, error);
-	// The NeL data stays in the sidecar, the materials of the primitives go into the model file. An
-	// assignment changes no entry of the sidecar: without an edited material the model file alone is written
-	bool edited = false;
+	// The NeL data stays in the sidecar; the materials of the primitives go into the model file, and the properties
+	// of the nodes that have theirs there. Neither changes an entry of the sidecar: without an edited material, and
+	// without a node that has its properties in the sidecar, the model file alone is written
+	const QString nodeWords = nodesToFile.size() == 1 ? QString("a node") : QString("%1 nodes").arg(nodesToFile.size());
+	QString intoFile = "The material assignments were";
+	QString whyFile = "an assignment always goes into the model file";
+	if (assigned && !nodesToFile.empty())
+	{
+		intoFile = QString("The material assignments and the NeL properties of %1 were").arg(nodeWords);
+		whyFile = "an assignment always goes into the model file, and these nodes have their NeL data there";
+	}
+	else if (!assigned)
+	{
+		intoFile = QString("The NeL properties of %1 were").arg(nodeWords);
+		whyFile = nodesToFile.size() == 1 ? "this node has its NeL data there" : "these nodes have their NeL data there";
+	}
+	bool edited = !nodesToSidecar.empty();
 	for (TNodeId id : document.topLevel())
 		edited = edited || document.isEditedSinceLoad(id);
 	if (!edited)
 	{
 		if (!saveWithModelFile(document, error, true))
 			return false;
-		m_SaveNotes << QString("The material assignments were written into the model file '%1' (an assignment always goes into the model "
-		                       "file); the sidecar '%2' did not change.")
-		                   .arg(fileNameOf(m_Path), fileNameOf(m_SidecarPath));
+		m_SaveNotes << QString("%1 written into the model file '%2' (%3); the sidecar '%4' did not change.")
+		                   .arg(intoFile, fileNameOf(m_Path), whyFile, fileNameOf(m_SidecarPath));
 		return true;
 	}
 	// Else the model first, put back when the sidecar is not saved
@@ -1828,11 +1885,11 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 			readModelFile();
 			m_PrimitivesSaved = primitivesSavedBefore;
 			m_DiskMaterials = diskMaterialsBefore;
-			error += QString(" The materials of the primitives written into '%1' were put back.").arg(fromUtf8(m_Path));
+			error += QString(" What was written into '%1' was put back.").arg(fromUtf8(m_Path));
 		}
 		else
 		{
-			error += QString(" The materials of the primitives were written into '%1', and the file from before could not be put back (%2): check the disk.")
+			error += QString(" '%1' was written, and the file from before could not be put back (%2): check the disk.")
 			             .arg(fromUtf8(m_Path), fromUtf8(restoreError));
 		}
 		m_Sidecar = sidecarBefore;
@@ -1841,9 +1898,8 @@ bool CAssimpBackend::save(const CDocument &document, QString &error)
 	for (int i = 0; i < written.size(); ++i)
 		if (!m_Written.contains(written[i]))
 			m_Written << written[i];
-	m_SaveNotes << QString("Two files were written: the material assignments into the model file '%1' (an assignment always goes into the "
-	                       "model file), the NeL data of the materials into the sidecar '%2'.")
-	                   .arg(fileNameOf(m_Path), fileNameOf(m_SidecarPath));
+	m_SaveNotes << QString("Two files were written: %1 written into the model file '%2' (%3), the other NeL data into the sidecar '%4'.")
+	                   .arg(intoFile.left(1).toLower() + intoFile.mid(1), fileNameOf(m_Path), whyFile, fileNameOf(m_SidecarPath));
 	return true;
 }
 
@@ -1917,21 +1973,37 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 		}
 		materials.push_back(m);
 	}
-	if (!bindable)
+	// The properties of the nodes that keep theirs in the sidecar (those of the nodes that keep theirs in the model
+	// file were written with it: saveFiles)
+	std::vector<TSceneNodeId> nodesToFile, nodesToSidecar;
+	std::string root = m_Sidecar.RootJson;
+	TMovedKeys moved;
+	if (!changedNodeProps(document, false, nodesToFile, nodesToSidecar, error))
+		return false;
+	if (!nodesToSidecar.empty() && !sidecarRootWithNodes(document, nodesToSidecar, root, moved, error))
+		return false;
+	if (!bindable && nodesToSidecar.empty())
 	{
 		error = "The model has no material a sidecar entry can be bound to (they have no name, or names that repeat): nothing to save.";
 		return false;
 	}
-	if (materials.empty() && m_KeptEntries.empty() && !existed)
+	if (materials.empty() && m_KeptEntries.empty() && !existed && nodesToSidecar.empty())
 	{
 		// no edit changes a material, and there is no sidecar: there is nothing to write
 		return true;
 	}
 
 	std::string text, err;
-	if (!writeSidecarText(materials, m_KeptEntries, text, err, m_Sidecar.RootJson))
+	if (!writeSidecarText(materials, m_KeptEntries, text, err, root))
 	{
 		error = fromUtf8(err);
+		return false;
+	}
+	// a number the sidecar holds that the text written would change (the sidecar is written at the precision of a float)
+	QString changedValue;
+	if (existed && !sidecarValuesKept(before, text, nodesToSidecar, changedValue))
+	{
+		error = QString("The sidecar was not saved: %1. '%2' is as before.").arg(changedValue, fromUtf8(m_SidecarPath));
 		return false;
 	}
 
@@ -1953,10 +2025,11 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 	}
 	QString mismatch;
 	{
+		// (as the import reads the sidecar of a model, which may hold the properties of nodes and no material)
 		TMaterialMap loaded;
 		NLPIPELINE::CToolLogger logger;
-		std::vector<std::string> paths(1, written.name());
-		if (!loadMaterialSidecars(paths, loaded, logger, m_Path))
+		NLGLTF::CJsonValue json;
+		if (!json.parse(text) || !addSidecarMaterials(json, written.name(), loaded, logger, m_Path, false))
 		{
 			mismatch = "the export refuses the written sidecar";
 		}
@@ -2029,6 +2102,9 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 			}
 		}
 	}
+	// the properties of every node, as the export reads them from the two files
+	if (mismatch.isEmpty() && !nodesToSidecar.empty())
+		nodePropsReadBack(document, m_ModelBytes, text, std::set<TSceneNodeId>(), mismatch);
 	// the sidecar has not changed since the save began (another program may have saved it meanwhile)
 	if (mismatch.isEmpty())
 	{
@@ -2075,6 +2151,8 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 	// the next save starts from what is on disk now
 	parseSidecarText(text, "the sidecar '" + m_SidecarPath + "'", m_Sidecar);
 	m_Written << fromUtf8(m_SidecarPath);
+	if (!moved.empty())
+		m_SaveNotes << movedKeysNote(document, target.fileName(), moved);
 	return true;
 }
 
@@ -2165,6 +2243,8 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 	std::map<uint, SExpect> expected;
 	std::vector<SSidecarMaterial> sidecarMaterials;
 	bool sidecarChanged = false;
+	// (an entry of a material left the sidecar for the model file)
+	bool entriesMoved = false;
 	const std::vector<TNodeId> &top = document.topLevel();
 	// the materials of the primitives alone: the NeL data stays where it is (the sidecar's save follows)
 	for (size_t t = 0; t < top.size() && !primitivesOnly; ++t)
@@ -2260,7 +2340,10 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			expected[index] = expect;
 			// its sidecar entry would override the file: it goes (a copy leaves the sidecar of the model as it is)
 			if (entry && !copy)
+			{
 				sidecarChanged = true;
+				entriesMoved = true;
+			}
 		}
 		else
 		{
@@ -2333,6 +2416,21 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			}
 		}
 	}
+	// The NeL properties of the nodes: into the extras of the nodes that keep theirs in the file (a copy: of every
+	// node), into the entries of the sidecar of the others
+	std::vector<TSceneNodeId> nodesToFile, nodesToSidecar;
+	std::string sidecarRoot = m_Sidecar.RootJson;
+	TMovedKeys movedInFile, movedInSidecar;
+	if (!changedNodeProps(document, copy, nodesToFile, nodesToSidecar, error))
+		return false;
+	if (!nodesToFile.empty() && !patchNodeProps(document, nodesToFile, patch, movedInFile, error))
+		return false;
+	if (!nodesToSidecar.empty() && !primitivesOnly)
+	{
+		if (!sidecarRootWithNodes(document, nodesToSidecar, sidecarRoot, movedInSidecar, error))
+			return false;
+		sidecarChanged = true;
+	}
 	// The new model file, verified as the shape process and the editor read it
 	const bool modelChanged = !patch.edits().empty();
 	std::string newModel = m_ModelBytes;
@@ -2402,7 +2500,8 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 		{
 			const NLGLTF::SJsonMemberSpan &a = patch.root().Members[r];
 			const NLGLTF::SJsonMemberSpan &b = again.root().Members[r];
-			if ((sint)r == patch.materialsMember() || ((sint)r == patch.meshesMember() && !primitives.empty()))
+			if ((sint)r == patch.materialsMember() || ((sint)r == patch.meshesMember() && !primitives.empty())
+			    || ((sint)r == patch.nodesMember() && !nodesToFile.empty()))
 				continue;
 			if (patch.json().compare(a.KeyBegin, a.ValueEnd - a.KeyBegin, again.json(), b.KeyBegin, b.ValueEnd - b.KeyBegin) != 0)
 				mismatch = QString("the member '%1' of the file changed").arg(fromUtf8(a.Key));
@@ -2421,14 +2520,39 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			mismatch = "the binary chunk of the .glb changed";
 		if (mismatch.isEmpty() && !primitives.empty())
 			mismatch = primitivesMismatch(patch, again, primitives);
+		// the nodes that are not written, byte for byte
+		if (mismatch.isEmpty() && !nodesToFile.empty())
+		{
+			std::set<sint> writtenNodes;
+			for (TSceneNodeId id : nodesToFile)
+				writtenNodes.insert(m_NodeStores[id - 1].FileNode);
+			if (again.numNodes() != patch.numNodes())
+				mismatch = "the written file has another number of nodes";
+			for (uint i = 0; i < patch.numNodes() && mismatch.isEmpty(); ++i)
+			{
+				if (writtenNodes.count((sint)i))
+					continue;
+				const NLGLTF::SGltfNodeSpan &a = patch.node(i);
+				const NLGLTF::SGltfNodeSpan &b = again.node(i);
+				if (patch.json().compare(a.Begin, a.End - a.Begin, again.json(), b.Begin, b.End - b.Begin) != 0)
+					mismatch = QString("node %1 of the file changed although it was not written").arg(i);
+			}
+		}
 	}
+	// a copy holds the properties of every node (a sidecar with nodes refused it before)
+	if (mismatch.isEmpty() && copy && !nodesToFile.empty())
+		nodePropsReadBack(document, newModel, std::string(), std::set<TSceneNodeId>(), mismatch);
 	if (!mismatch.isEmpty())
 	{
 		error = copy ? QString("The copy was not written: %1.").arg(mismatch) : QString("'%1' was not saved: %2. It is as before.").arg(model, mismatch);
 		return false;
 	}
 	if (copy)
+	{
+		if (!movedInFile.empty())
+			m_SaveNotes << movedKeysNote(document, QFileInfo(fromUtf8(m_CopyTarget)).fileName(), movedInFile);
 		return writeCopyFiles(modelChanged ? newModel : m_ModelBytes, error);
+	}
 
 	// The new sidecar: what stays and what comes in; nothing left but an empty shell: it goes
 	const QFileInfo target(fromUtf8(m_SidecarPath));
@@ -2444,7 +2568,7 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 	bool deleteSidecar = false;
 	if (sidecarChanged)
 	{
-		if (!writeSidecarText(sidecarMaterials, m_KeptEntries, sidecarText, err, m_Sidecar.RootJson))
+		if (!writeSidecarText(sidecarMaterials, m_KeptEntries, sidecarText, err, sidecarRoot))
 		{
 			error = fromUtf8(err);
 			return false;
@@ -2458,6 +2582,13 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 		if (sidecarExisted && !target.isWritable())
 		{
 			error = QString("The sidecar '%1' is read-only: make it writable (or check it out), then save again.").arg(target.filePath());
+			return false;
+		}
+		// a number the sidecar holds that the text written would change (the sidecar is written at the precision of a float)
+		QString changedValue;
+		if (!deleteSidecar && sidecarExisted && !sidecarValuesKept(sidecarBefore, sidecarText, primitivesOnly ? std::vector<TSceneNodeId>() : nodesToSidecar, changedValue))
+		{
+			error = QString("Nothing was saved: %1. '%2' and its sidecar are as before.").arg(changedValue, model);
 			return false;
 		}
 	}
@@ -2489,6 +2620,15 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			if (!json.parse(sidecarText, &why) || !addSidecarMaterials(json, m_SidecarPath, loaded, logger, m_Path, false))
 				mismatch = "the export refuses the written sidecar";
 		}
+	}
+	// the properties of every node, as the export reads them from the two files as they will be
+	if (mismatch.isEmpty() && (!nodesToFile.empty() || (!nodesToSidecar.empty() && !primitivesOnly)))
+	{
+		std::set<TSceneNodeId> notYet;
+		if (primitivesOnly)
+			notYet.insert(nodesToSidecar.begin(), nodesToSidecar.end());
+		const std::string sidecarNow = sidecarChanged ? (deleteSidecar ? std::string() : sidecarText) : (sidecarExisted ? sidecarBefore : std::string());
+		nodePropsReadBack(document, modelChanged ? newModel : m_ModelBytes, sidecarNow, notYet, mismatch);
 	}
 	if (!mismatch.isEmpty())
 	{
@@ -2580,7 +2720,7 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 		else
 		{
 			parseSidecarText(sidecarText, "the sidecar '" + m_SidecarPath + "'", m_Sidecar);
-			if (toFile)
+			if (toFile && entriesMoved)
 				m_SaveNotes << QString("The sidecar '%1' keeps what else it holds; the entries of the model's materials moved into the model file.")
 				                   .arg(target.fileName());
 		}
@@ -2588,6 +2728,10 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 	}
 	if (!toFile && m_SavedStorage == StorageModelFile && modelChanged)
 		m_SaveNotes << QString("The NeL data of the materials moved into the sidecar '%1' and out of '%2'.").arg(target.fileName(), fileNameOf(m_Path));
+	if (!movedInFile.empty())
+		m_SaveNotes << movedKeysNote(document, fileNameOf(m_Path), movedInFile);
+	if (!movedInSidecar.empty() && sidecarChanged && !deleteSidecar)
+		m_SaveNotes << movedKeysNote(document, target.fileName(), movedInSidecar);
 	m_SavedStorage = m_Storage;
 	bool fileHas = false;
 	for (size_t e = 0; e < m_InFile.Entries.size(); ++e)
