@@ -147,6 +147,8 @@ const CControlName s_ControlNames[] = {
 	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_VIDEO, "gfxcardLabel" },
 	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_VIDEO_DRIVER_TEXT, "label_9" },
 	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_VIDEO_DRIVER, "gfxdriverLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_PRIMARY_TEXT, "primaryAdapterTextLabel" },
+	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_PRIMARY, "primaryAdapterLabel" },
 	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_AUTO_TEXT, "autoDriverTextLabel" },
 	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_AUTO, "autoDriverLabel" },
 	{ CLIENT_CONFIG::PageSystemInfo, IDC_SYS_INFO_OPENGL_TEXT, "openglTextLabel" },

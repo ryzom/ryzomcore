@@ -32,8 +32,6 @@ CSysInfoWidget::CSysInfoWidget(QWidget *parent)
 	osLabel->setText(QString::fromUtf8(info.OS.c_str()));
 	cpuLabel->setText(QString::fromUtf8(info.CPU.c_str()));
 	ramLabel->setText(QString::fromUtf8(info.PhysicalMemory.c_str()));
-	gfxcardLabel->setText(QString::fromUtf8(info.VideoDevice.c_str()));
-	gfxdriverLabel->setText(QString::fromUtf8(info.VideoDriverVersion.c_str()));
 
 	// a driver that is not installed has no row
 	openglTextLabel->setVisible(hardware.isDriver3DInstalled(CLIENT_CONFIG::Driver3DOpenGL));
@@ -61,6 +59,16 @@ void CSysInfoWidget::loadSettings(const CLIENT_CONFIG::CSettings & /* settings *
 void CSysInfoWidget::retranslateTexts()
 {
 	const CSystem &system = CSystem::GetInstance();
+
+	// The graphics card the game renders on, as the probes of the drivers tell it; and the primary display adapter
+	// in a row of its own when that is another device
+	CLIENT_CONFIG::CGameVideoDevice device;
+	system.Probes.getGameVideoDevice(system.Hardware, device);
+	gfxcardLabel->setText(QString::fromUtf8(device.Device.c_str()));
+	gfxdriverLabel->setText(QString::fromUtf8(device.DriverVersion.c_str()));
+	primaryAdapterLabel->setText(QString::fromUtf8(device.PrimaryAdapter.c_str()));
+	primaryAdapterTextLabel->setVisible(!device.PrimaryAdapter.empty());
+	primaryAdapterLabel->setVisible(!device.PrimaryAdapter.empty());
 
 	// the driver the game takes for Auto; no driver when none is installed
 	CLIENT_CONFIG::TDriver3D autoDriver = system.Hardware.getAutoDriver3D();

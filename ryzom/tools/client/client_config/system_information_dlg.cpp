@@ -28,10 +28,12 @@
 
 namespace {
 
-/// What the computer is, and the 3D driver the game takes for Auto
-const int s_RowCount = 6;
-const int s_Labels[s_RowCount] = { IDC_SYS_INFO_OS_TEXT, IDC_SYS_INFO_CPU_TEXT, IDC_SYS_INFO_PHY_MEM_TEXT, IDC_SYS_INFO_VIDEO_TEXT, IDC_SYS_INFO_VIDEO_DRIVER_TEXT, IDC_SYS_INFO_AUTO_TEXT };
-const int s_Values[s_RowCount] = { IDC_SYS_INFO_OS, IDC_SYS_INFO_CPU, IDC_SYS_INFO_PHY_MEM, IDC_SYS_INFO_VIDEO, IDC_SYS_INFO_VIDEO_DRIVER, IDC_SYS_INFO_AUTO };
+/// What the computer is, with the graphics card the game renders on; the primary display adapter, a row that is
+/// there when it is another device; and the 3D driver the game takes for Auto
+const int s_RowCount = 7;
+const int s_PrimaryRow = 5;
+const int s_Labels[s_RowCount] = { IDC_SYS_INFO_OS_TEXT, IDC_SYS_INFO_CPU_TEXT, IDC_SYS_INFO_PHY_MEM_TEXT, IDC_SYS_INFO_VIDEO_TEXT, IDC_SYS_INFO_VIDEO_DRIVER_TEXT, IDC_SYS_INFO_PRIMARY_TEXT, IDC_SYS_INFO_AUTO_TEXT };
+const int s_Values[s_RowCount] = { IDC_SYS_INFO_OS, IDC_SYS_INFO_CPU, IDC_SYS_INFO_PHY_MEM, IDC_SYS_INFO_VIDEO, IDC_SYS_INFO_VIDEO_DRIVER, IDC_SYS_INFO_PRIMARY, IDC_SYS_INFO_AUTO };
 
 /// Whether each 3D driver starts on this computer: a row for each driver that is installed
 const int s_DriverCount = 4;
@@ -74,8 +76,6 @@ BOOL CSystemInformationDlg::OnInitDialog()
 	setText(IDC_SYS_INFO_OS, info.OS);
 	setText(IDC_SYS_INFO_CPU, info.CPU);
 	setText(IDC_SYS_INFO_PHY_MEM, info.PhysicalMemory);
-	setText(IDC_SYS_INFO_VIDEO, info.VideoDevice);
-	setText(IDC_SYS_INFO_VIDEO_DRIVER, info.VideoDriverVersion);
 
 	// a driver that is not installed has no row
 	for (int i = 0; i < s_DriverCount; ++i)
@@ -94,6 +94,17 @@ BOOL CSystemInformationDlg::OnInitDialog()
 void CSystemInformationDlg::retranslateTexts()
 {
 	const CSystem &system = theApp.getSystem();
+
+	// The graphics card the game renders on, as the probes of the drivers tell it; and the primary display adapter
+	// in a row of its own when that is another device
+	CLIENT_CONFIG::CGameVideoDevice device;
+	system.Probes.getGameVideoDevice(system.Hardware, device);
+	setText(IDC_SYS_INFO_VIDEO, device.Device);
+	setText(IDC_SYS_INFO_VIDEO_DRIVER, device.DriverVersion);
+	setText(IDC_SYS_INFO_PRIMARY, device.PrimaryAdapter);
+	int show = device.PrimaryAdapter.empty() ? SW_HIDE : SW_SHOWNA;
+	GetDlgItem(IDC_SYS_INFO_PRIMARY_TEXT)->ShowWindow(show);
+	GetDlgItem(IDC_SYS_INFO_PRIMARY)->ShowWindow(show);
 
 	// the driver the game takes for Auto; no driver when none is installed
 	CLIENT_CONFIG::TDriver3D autoDriver = system.Hardware.getAutoDriver3D();
@@ -118,10 +129,13 @@ void CSystemInformationDlg::layout()
 	int labels[s_RowCount + s_DriverCount];
 	int values[s_RowCount + s_DriverCount];
 	int count = 0;
-	for (int i = 0; i < s_RowCount; ++i, ++count)
+	for (int i = 0; i < s_RowCount; ++i)
 	{
+		if (i == s_PrimaryRow && !(GetDlgItem(s_Values[i])->GetStyle() & WS_VISIBLE))
+			continue;
 		labels[count] = s_Labels[i];
 		values[count] = s_Values[i];
+		++count;
 	}
 	const CLIENT_CONFIG::CHardware &hardware = theApp.getSystem().Hardware;
 	for (int i = 0; i < s_DriverCount; ++i)

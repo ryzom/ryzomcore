@@ -509,6 +509,137 @@ TEST(DriverProbe, VideoModeListOfTheDisplayPage)
 	EXPECT_TRUE(probes.isIdle());
 }
 
+namespace /* anonymous */ {
+
+/// A probe whose driver starts on a device
+CDriverProbeResult startedOn(TDriver3D driver, const char *device, const char *version)
+{
+	CDriverProbeResult result;
+	readDriverProbeLine(result, "display\tstarted\t");
+	if (driver == Driver3DDirect3D)
+	{
+		readDriverProbeLine(result, std::string("identity\tadapter\tAdapter\t") + device + "\t");
+		readDriverProbeLine(result, std::string("identity\tadapter_driver_version\tVersion of the driver of the adapter\t") + version + "\t");
+	}
+	else
+	{
+		readDriverProbeLine(result, std::string("identity\trenderer\tRenderer\t") + device + "\t");
+		readDriverProbeLine(result, std::string("identity\tversion\tVersion\t") + version + "\t");
+	}
+	readDriverProbeLine(result, "driver_report_end");
+	endDriverProbe(result, true, 0, false, 60000);
+	return result;
+}
+
+typedef std::vector<std::pair<TDriver3D, const CDriverProbeResult *> > TResults;
+
+} /* anonymous namespace */
+
+TEST(DriverProbe, GraphicsCardOfTheGame)
+{
+	EXPECT_TRUE(isSameVideoDevice("NVIDIA GeForce RTX 5070 Laptop GPU", "NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2"));
+	EXPECT_TRUE(isSameVideoDevice("nvidia  geforce RTX 5070 laptop gpu ", "NVIDIA GeForce RTX 5070 Laptop GPU"));
+	EXPECT_TRUE(isSameVideoDevice("ANGLE (AMD, AMD Radeon(TM) 610M Direct3D11 vs_5_0 ps_5_0)", "AMD Radeon(TM) 610M"));
+	EXPECT_FALSE(isSameVideoDevice("AMD Radeon(TM) 610M", "NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2"));
+	EXPECT_FALSE(isSameVideoDevice("", "NVIDIA GeForce RTX 5070 Laptop GPU"));
+	EXPECT_FALSE(isSameVideoDevice("", ""));
+
+	// a computer with two graphics cards: the primary display adapter is the small one, the game renders on the other
+	CHardware::CSystemInfo system;
+	system.VideoDevice = "AMD Radeon(TM) 610M";
+	system.VideoDriverVersion = "32.0.21045.29003";
+	CDriverProbeResult opengl3 = startedOn(Driver3DOpenGL3, "NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2", "3.3.0 NVIDIA 582.05");
+	CDriverProbeResult direct3D = startedOn(Driver3DDirect3D, "NVIDIA GeForce RTX 5070 Laptop GPU", "32.0.15.8205");
+	CDriverProbeResult opengl = startedOn(Driver3DOpenGL, "NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2", "4.6.0 NVIDIA 582.05");
+	CDriverProbeResult checking;
+	checking.State = CDriverProbeResult::Checking;
+	CDriverProbeResult failed;
+	endDriverProbe(failed, true, 0xC0000005, false, 60000);
+	CGameVideoDevice device;
+
+	// Auto is OpenGL 3: its renderer, with the version of the driver as Direct3D has it for the same device
+	TResults results;
+	results.push_back(std::make_pair(Driver3DOpenGL3, &opengl3));
+	results.push_back(std::make_pair(Driver3DDirect3D, &direct3D));
+	results.push_back(std::make_pair(Driver3DOpenGL, &opengl));
+	buildGameVideoDevice(system, results, device);
+	EXPECT_FALSE(device.Checking);
+	EXPECT_EQ(device.Device, "NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2");
+	EXPECT_EQ(device.DriverVersion, "582.05");
+	EXPECT_EQ(device.PrimaryAdapter, "AMD Radeon(TM) 610M");
+
+	// while the probe of the driver of Auto runs, nothing is told of another one
+	results[0].second = &checking;
+	buildGameVideoDevice(system, results, device);
+	EXPECT_TRUE(device.Checking);
+	EXPECT_EQ(device.Device, "Checking...");
+	EXPECT_EQ(device.DriverVersion, "");
+	EXPECT_EQ(device.PrimaryAdapter, "");
+
+	// a driver of Auto that does not start: the next probe that names a card
+	results[0].second = &failed;
+	buildGameVideoDevice(system, results, device);
+	EXPECT_FALSE(device.Checking);
+	EXPECT_EQ(device.Device, "NVIDIA GeForce RTX 5070 Laptop GPU");
+	EXPECT_EQ(device.DriverVersion, "582.05");
+	EXPECT_EQ(device.PrimaryAdapter, "AMD Radeon(TM) 610M");
+	// which may run still
+	results[1].second = &checking;
+	buildGameVideoDevice(system, results, device);
+	EXPECT_TRUE(device.Checking);
+
+	// Direct3D on another device than the OpenGL driver, or not back yet: the version the OpenGL driver tells
+	CDriverProbeResult otherDirect3D = startedOn(Driver3DDirect3D, "AMD Radeon(TM) 610M", "32.0.21045.29003");
+	results[0].second = &opengl3;
+	results[1].second = &otherDirect3D;
+	buildGameVideoDevice(system, results, device);
+	EXPECT_EQ(device.Device, "NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2");
+	EXPECT_EQ(device.DriverVersion, "3.3.0 NVIDIA 582.05");
+	results[1].second = &checking;
+	buildGameVideoDevice(system, results, device);
+	EXPECT_FALSE(device.Checking);
+	EXPECT_EQ(device.DriverVersion, "3.3.0 NVIDIA 582.05");
+
+	// Auto is Direct3D: its adapter and the version of its driver
+	TResults direct3DFirst;
+	direct3DFirst.push_back(std::make_pair(Driver3DDirect3D, &direct3D));
+	direct3DFirst.push_back(std::make_pair(Driver3DOpenGL3, &opengl3));
+	buildGameVideoDevice(system, direct3DFirst, device);
+	EXPECT_EQ(device.Device, "NVIDIA GeForce RTX 5070 Laptop GPU");
+	EXPECT_EQ(device.DriverVersion, "582.05");
+	EXPECT_EQ(device.PrimaryAdapter, "AMD Radeon(TM) 610M");
+
+	// one graphics card: the primary display adapter is the card of the game, and has no row of its own
+	CHardware::CSystemInfo one;
+	one.VideoDevice = "NVIDIA GeForce RTX 5070 Laptop GPU";
+	one.VideoDriverVersion = "582.05";
+	results[0].second = &opengl3;
+	results[1].second = &direct3D;
+	buildGameVideoDevice(one, results, device);
+	EXPECT_EQ(device.Device, "NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2");
+	EXPECT_EQ(device.PrimaryAdapter, "");
+
+	// no probe tells (none started, or no driver is installed): what the system has, as before
+	results[0].second = &failed;
+	results[1].second = &failed;
+	results[2].second = &failed;
+	buildGameVideoDevice(system, results, device);
+	EXPECT_FALSE(device.Checking);
+	EXPECT_EQ(device.Device, "AMD Radeon(TM) 610M");
+	EXPECT_EQ(device.DriverVersion, "32.0.21045.29003");
+	EXPECT_EQ(device.PrimaryAdapter, "");
+	buildGameVideoDevice(system, TResults(), device);
+	EXPECT_EQ(device.Device, "AMD Radeon(TM) 610M");
+	EXPECT_EQ(device.PrimaryAdapter, "");
+
+	// with the probes themselves: nothing is installed before the computer is looked at
+	CDriverProbes probes;
+	CHardware hardware;
+	probes.getGameVideoDevice(hardware, device);
+	EXPECT_FALSE(device.Checking);
+	EXPECT_EQ(device.Device, "");
+}
+
 TEST(DriverProbe, ReportTextLines)
 {
 	// the lines of the text are broken between words, a word that is too long has a line of its own, and no line

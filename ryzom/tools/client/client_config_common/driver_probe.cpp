@@ -1392,6 +1392,86 @@ const CDriverProbeResult &CDriverProbes::getVideoModeResult(TDriver3D driver, co
 	return getResult(driver);
 }
 
+void CDriverProbes::getGameVideoDevice(const CHardware &hardware, CGameVideoDevice &device) const
+{
+	// the driver the client takes for Auto, then the others that are installed
+	static const TDriver3D s_Order[] = { Driver3DOpenGL3, Driver3DDirect3D, Driver3DOpenGL, Driver3DOpenGLES3 };
+	std::vector<std::pair<TDriver3D, const CDriverProbeResult *> > results;
+	TDriver3D autoDriver = hardware.getAutoDriver3D();
+	if (autoDriver != Driver3DAuto)
+		results.push_back(std::make_pair(autoDriver, &getResult(autoDriver)));
+	for (size_t i = 0; i < sizeof(s_Order) / sizeof(s_Order[0]); ++i)
+	{
+		if (s_Order[i] != autoDriver && hardware.isDriver3DInstalled(s_Order[i]))
+			results.push_back(std::make_pair(s_Order[i], &getResult(s_Order[i])));
+	}
+	buildGameVideoDevice(hardware.getSystemInfo(), results, device);
+}
+
+bool isSameVideoDevice(const std::string &name, const std::string &other)
+{
+	std::string first = toLowerAscii(collapseSpaces(name));
+	std::string second = toLowerAscii(collapseSpaces(other));
+	if (first.empty() || second.empty())
+		return false;
+	return first.find(second) != std::string::npos || second.find(first) != std::string::npos;
+}
+
+void buildGameVideoDevice(const CHardware::CSystemInfo &system, const std::vector<std::pair<TDriver3D, const CDriverProbeResult *> > &results, CGameVideoDevice &device)
+{
+	device = CGameVideoDevice();
+
+	const CDriverProbeResult *direct3D = nullptr;
+	for (size_t i = 0; i < results.size(); ++i)
+	{
+		if (results[i].first == Driver3DDirect3D)
+			direct3D = results[i].second;
+	}
+
+	for (size_t i = 0; i < results.size(); ++i)
+	{
+		const TDriver3D driver = results[i].first;
+		const CDriverProbeResult &result = *results[i].second;
+		if (result.State == CDriverProbeResult::Checking)
+		{
+			device.Checking = true;
+			device.Device = getText("uiConfigDriverChecking");
+			return;
+		}
+		// a driver that does not start, or that was not checked, tells nothing of the card the game renders on
+		if (result.State != CDriverProbeResult::Started)
+			continue;
+		std::string name = result.Report.getValue(driver == Driver3DDirect3D ? "adapter" : "renderer");
+		if (name.empty())
+			continue;
+
+		device.Device = name;
+		if (driver == Driver3DDirect3D)
+		{
+			device.DriverVersion = getDriverPageRowValue(Driver3DDirect3D, result, 2);
+		}
+		else
+		{
+			// the version of the driver as the system has it, which Direct3D tells, when that is of this device
+			if (direct3D != nullptr && isSameVideoDevice(direct3D->Report.getValue("adapter"), name))
+				device.DriverVersion = getDriverPageRowValue(Driver3DDirect3D, *direct3D, 2);
+			if (device.DriverVersion.empty())
+				device.DriverVersion = result.Report.getValue("version");
+		}
+		break;
+	}
+
+	if (device.Device.empty())
+	{
+		// no probe tells: what the system has
+		device.Device = system.VideoDevice;
+		device.DriverVersion = system.VideoDriverVersion;
+		return;
+	}
+	if (!system.VideoDevice.empty() && !isSameVideoDevice(system.VideoDevice, device.Device))
+		device.PrimaryAdapter = system.VideoDevice;
+}
+
 void buildVideoModeList(const CDriverProbeResult &result, const CVideoMode &mode, CVideoModeList &list)
 {
 	list.Modes.clear();

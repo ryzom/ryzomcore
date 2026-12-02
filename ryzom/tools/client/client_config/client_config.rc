@@ -242,16 +242,18 @@ BEGIN
     LTEXT           "",IDC_SYS_INFO_VIDEO,90,88,127,9,SS_NOPREFIX
     LTEXT           "uiConfigSystemInfoVideoDriver",IDC_SYS_INFO_VIDEO_DRIVER_TEXT,11,100,75,8
     LTEXT           "",IDC_SYS_INFO_VIDEO_DRIVER,90,100,127,8,SS_NOPREFIX
-    LTEXT           "uiConfigSystemInfoAutoDriver",IDC_SYS_INFO_AUTO_TEXT,11,112,75,8
-    LTEXT           "",IDC_SYS_INFO_AUTO,90,112,127,8,SS_NOPREFIX
-    LTEXT           "uiConfigSystemInfoOpenGL",IDC_SYS_INFO_OPENGL_TEXT,11,124,75,8
-    LTEXT           "",IDC_SYS_INFO_OPENGL,90,124,127,8,SS_NOPREFIX
-    LTEXT           "uiConfigSystemInfoOpenGL3",IDC_SYS_INFO_OPENGL3_TEXT,11,136,75,8
-    LTEXT           "",IDC_SYS_INFO_OPENGL3,90,136,127,8,SS_NOPREFIX
-    LTEXT           "uiConfigSystemInfoDirect3D",IDC_SYS_INFO_DIRECT3D_TEXT,11,148,75,8
-    LTEXT           "",IDC_SYS_INFO_DIRECT3D,90,148,127,8,SS_NOPREFIX
-    LTEXT           "uiConfigSystemInfoOpenGLES3",IDC_SYS_INFO_OPENGLES3_TEXT,11,160,75,8
-    LTEXT           "",IDC_SYS_INFO_OPENGLES3,90,160,127,8,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoPrimaryAdapter",IDC_SYS_INFO_PRIMARY_TEXT,11,112,75,8
+    LTEXT           "",IDC_SYS_INFO_PRIMARY,90,112,127,8,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoAutoDriver",IDC_SYS_INFO_AUTO_TEXT,11,124,75,8
+    LTEXT           "",IDC_SYS_INFO_AUTO,90,124,127,8,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoOpenGL",IDC_SYS_INFO_OPENGL_TEXT,11,136,75,8
+    LTEXT           "",IDC_SYS_INFO_OPENGL,90,136,127,8,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoOpenGL3",IDC_SYS_INFO_OPENGL3_TEXT,11,148,75,8
+    LTEXT           "",IDC_SYS_INFO_OPENGL3,90,148,127,8,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoDirect3D",IDC_SYS_INFO_DIRECT3D_TEXT,11,160,75,8
+    LTEXT           "",IDC_SYS_INFO_DIRECT3D,90,160,127,8,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoOpenGLES3",IDC_SYS_INFO_OPENGLES3_TEXT,11,172,75,8
+    LTEXT           "",IDC_SYS_INFO_OPENGLES3,90,172,127,8,SS_NOPREFIX
 END
 
 /////////////////////////////////////////////////////////////////////////////

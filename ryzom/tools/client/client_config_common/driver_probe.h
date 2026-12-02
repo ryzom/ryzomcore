@@ -23,6 +23,7 @@
 #include "hardware.h"
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace CLIENT_CONFIG {
@@ -73,6 +74,8 @@ bool findDriverProbeArg(const std::vector<std::string> &arguments, std::string &
  * To call first in the program, before anything of NeL is used.
  */
 int runDriverProbe(const std::string &driver);
+
+struct CGameVideoDevice;
 
 /// What is known of a driver on this computer
 struct CDriverProbeResult
@@ -182,6 +185,9 @@ public:
 	/// The result that has the video modes the display page offers for a driver: its own, and for Auto, or without
 	/// a driver (Driver3DOther), the one of the driver the client takes for Auto
 	const CDriverProbeResult &getVideoModeResult(TDriver3D driver, const CHardware &hardware) const;
+	/// The graphics card the game renders on, as the probes tell it (buildGameVideoDevice): the one of the driver
+	/// the client takes for Auto first, then those of the other drivers that are installed
+	void getGameVideoDevice(const CHardware &hardware, CGameVideoDevice &device) const;
 
 private:
 	CDriverProbes(const CDriverProbes &);
@@ -228,6 +234,35 @@ struct CVideoModeList
 void buildVideoModeList(const CDriverProbeResult &result, const CVideoMode &mode, CVideoModeList &list);
 /// Tells in the log what the display page lists for a driver. The tools call it when the list they show changes.
 void logVideoModeList(TDriver3D driver, const CVideoModeList &list);
+
+/**
+ * The graphics card the game renders on, for the system information page. The probes run on the card the game runs
+ * on, so the probe of the driver the client takes for Auto tells it: the adapter and the version of its driver for
+ * Direct3D, the renderer for an OpenGL driver, with the version of the driver as the Direct3D probe has it when that
+ * one names the same device, else as the OpenGL driver tells it. While that probe runs, the device is the text of
+ * that state. A driver that does not start tells nothing: the next probe that names a card does. Without any, the
+ * card is the primary display adapter of the system.
+ */
+struct CGameVideoDevice
+{
+	CGameVideoDevice()
+	    : Checking(false)
+	{
+	}
+
+	/// The probe that tells runs still: Device is "Checking..." in the language that is loaded
+	bool Checking;
+	std::string Device;
+	std::string DriverVersion;
+	/// The primary display adapter of the system, when it is another device than the one the game renders on (a
+	/// computer with two graphics cards); empty when it is the same one, or when the card of the game is not known
+	std::string PrimaryAdapter;
+};
+/// Tells if two names are of the same device: one has the other in it, whatever the case and the spaces (a renderer
+/// of OpenGL is the name of the adapter with more after it)
+bool isSameVideoDevice(const std::string &name, const std::string &other);
+/// What the probes tell of the card, in the order they are asked
+void buildGameVideoDevice(const CHardware::CSystemInfo &system, const std::vector<std::pair<TDriver3D, const CDriverProbeResult *> > &results, CGameVideoDevice &device);
 
 /// \name The texts of the pages of the drivers, in the language that is loaded. What the driver says itself (its
 /// labels, values and reasons, the names of its extensions) is English, as its log is.
