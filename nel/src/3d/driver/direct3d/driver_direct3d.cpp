@@ -1684,7 +1684,9 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 #endif
 
 	// Check some caps
+	// (zeroed: what the driver reads of them after a call that failed is defined)
 	D3DCAPS9 caps;
+	memset(&caps, 0, sizeof(caps));
 	// (for the report of the driver, which tells of the caps only what was read)
 	bool capsRead = false;
 	if (_DeviceInterface->GetDeviceCaps(&caps) == D3D_OK)
