@@ -230,10 +230,20 @@
 						// separators in any of them reframe the argument list.
 						if (!is_string($service_search_file_name) || !preg_match('/^[A-Za-z0-9._-]{1,64}$/', $service_search_file_name))
 							$file_name_error_msg = "Filename must be a plain name (letters, digits, ._- only).";
-						if (!is_string($service_search_start_date) || !preg_match('/^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$/', $service_search_start_date))
-							$start_date_error_msg = "Start date must look like YYYY-MM-DD.";
-						if ($service_search_end_date !== '' && (!is_string($service_search_end_date) || !preg_match('/^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$/', $service_search_end_date)))
-							$start_date_error_msg = "End date must look like YYYY-MM-DD.";
+						// The dates go to the log analyser in the forms it reads
+						// (tool_las_date_arg): a YYYY-MM-DD date used to reach it
+						// as is, which it read as a hexadecimal time near 1970.
+						$las_start_date = tool_las_date_arg($service_search_start_date);
+						$las_end_date = ($service_search_end_date === '') ? '' : tool_las_date_arg($service_search_end_date);
+						if ($las_start_date === null)
+							$start_date_error_msg = "Start date: " . TOOL_LAS_DATE_FORMS;
+						elseif ($las_end_date === null)
+							$start_date_error_msg = "End date: " . TOOL_LAS_DATE_FORMS;
+						else
+						{
+							$service_search_start_date = $las_start_date;
+							$service_search_end_date = $las_end_date;
+						}
 						if ($service_search_database !== '0' && $service_search_database !== '1' && $service_search_database !== 0 && $service_search_database !== 1)
 							$file_name_error_msg = "Invalid database selection.";
 						else

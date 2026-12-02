@@ -57,6 +57,37 @@
 		return null;
 	}
 
+	define('TOOL_LAS_DATE_FORMS', 'YYYY-MM-DD [hh:mm[:ss]], YYYY.MM.DD.hh.mm[.ss], +N or -N (from now for the start date, from the start date for the end date), #N (from now), with N in seconds or followed by d, h or m, or 8 hex digits.');
+
+	// A search date as the log analyser reads it (CTimestamp::fromString in
+	// pd_lib): YYYY.MM.DD.hh.mm[.ss], +N, -N or #N with a d, h or m unit, or 8
+	// hex digits; YYYY-MM-DD [hh:mm[:ss]] is turned into the first form. A
+	// calendar date must exist (the service walks a month table with the
+	// month). Null for anything else. The result is one word of a service
+	// command, so it never holds a space, a newline or a separator.
+	function tool_las_date_arg($date)
+	{
+		if (!is_string($date))
+			return null;
+		if (preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/D', $date, $m)
+			|| preg_match('/^(\d{4})\.(\d{1,2})\.(\d{1,2})\.(\d{1,2})\.(\d{1,2})(?:\.(\d{1,2}))?$/D', $date, $m))
+		{
+			$year = (int)$m[1];
+			$month = (int)$m[2];
+			$day = (int)$m[3];
+			$hour = isset($m[4]) ? (int)$m[4] : 0;
+			$minute = isset($m[5]) ? (int)$m[5] : 0;
+			$second = isset($m[6]) ? (int)$m[6] : 0;
+			if ($year < 1970 || !checkdate($month, $day, $year) || $hour > 23 || $minute > 59 || $second > 59)
+				return null;
+			return sprintf('%04d.%02d.%02d.%02d.%02d.%02d', $year, $month, $day, $hour, $minute, $second);
+		}
+		if (preg_match('/^[#+-]\d{1,9}[dDhHmM]?$/D', $date)
+			|| preg_match('/^[0-9A-Fa-f]{8}$/D', $date))
+			return $date;
+		return null;
+	}
+
 	function tool_las_parse_eids_to_array($eids)
 	{
 		$eids = trim($eids);
