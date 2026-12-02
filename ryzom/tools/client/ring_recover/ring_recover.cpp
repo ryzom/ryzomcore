@@ -75,9 +75,11 @@ string DirFilename = "ring_dir.gz";
 string NameOfThisApplication;
 
 // These paths are for the *gold* version
+// clang-format off
 const char*BaseURI[] = {	// don't forget the final /
-	"http://recover.ryzom.com:43434/ring/",
+	"https://recover.ryzom.com:43434/ring/",
 };
+// clang-format on
 
 /**
  * Download Timeout (in seconds)
@@ -178,7 +180,7 @@ void userFriendlyError( const string& explanation, bool hasDirectionsInExplanati
 			default: // ARContactSupport
 				break;
 			}
-			text += "contact technical support at http://atys.ryzom.com/?page=support\r\n\n";
+			text += "contact technical support at https://atys.ryzom.com/?page=support\r\n\n";
 			mbButtons = MB_OK;
 		}
 

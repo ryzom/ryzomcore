@@ -220,8 +220,9 @@ BOOL CLoginDlg::AuthWeb()
 
 			TRY
 			{
-				CHttpConnection*	phttp	= session.GetHttpConnection(_T(RYZOM_HOST));
-				CHttpFile*			pfile	= phttp->OpenRequest(CHttpConnection::HTTP_VERB_POST, "/betatest/betatest_login_valid.php");
+				// over https, as URL_LOGIN_WEB: the post carries the login and the digest
+				CHttpConnection *phttp = session.GetHttpConnection(_T(RYZOM_HOST), (INTERNET_PORT)INTERNET_DEFAULT_HTTPS_PORT);
+				CHttpFile *pfile = phttp->OpenRequest(CHttpConnection::HTTP_VERB_POST, "/betatest/betatest_login_valid.php", NULL, 1, NULL, NULL, INTERNET_FLAG_SECURE | INTERNET_FLAG_EXISTING_CONNECT);
 				if(pfile)
 				{
 					CString csHeaders = _T("Content-Type: application/x-www-form-urlencoded");

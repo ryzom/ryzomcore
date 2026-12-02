@@ -399,9 +399,14 @@ private:
 			if (!ServerPath.empty() && ServerPath[ServerPath.size()-1] != '/')
 				ServerPath += '/';
 
+			// the address without its user and password, for the messages, with its own scheme
 			std::string::size_type pos = ServerPath.find ("@");
 			if (pos != std::string::npos)
-				DisplayedServerPath = "http://" + ServerPath.substr (pos+1);
+			{
+				const std::string::size_type schemeEnd = ServerPath.find("://");
+				const std::string scheme = (schemeEnd != std::string::npos && schemeEnd < pos) ? ServerPath.substr(0, schemeEnd + 3) : std::string();
+				DisplayedServerPath = scheme + ServerPath.substr(pos + 1);
+			}
 			else
 				DisplayedServerPath = ServerPath;
 		}

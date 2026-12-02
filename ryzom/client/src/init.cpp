@@ -147,13 +147,13 @@ using namespace std;
 #define NVIDIA_RECOMMANDED_DRIVERS_STRING_TEST "nvidia"
 #define NVIDIA_RECOMMANDED_DRIVERS_STRING_NTEST "go"
 #define NVIDIA_RECOMMANDED_DRIVERS_VENDOR "NVIDIA"
-#define NVIDIA_RECOMMANDED_DRIVERS_URL "http://www.nvidia.com/drivers"
+#define NVIDIA_RECOMMANDED_DRIVERS_URL "https://www.nvidia.com/drivers/"
 
 // ATI recommanded drivers
 #define ATI_RECOMMANDED_DRIVERS UINT64_CONSTANT(0x0006000e000a191e)
 #define ATI_RECOMMANDED_DRIVERS_STRING_TEST "radeon"
 #define ATI_RECOMMANDED_DRIVERS_VENDOR "ATI Technologies Inc."
-#define ATI_RECOMMANDED_DRIVERS_URL "http://www.ati.com/support/driver.html"
+#define ATI_RECOMMANDED_DRIVERS_URL "https://www.amd.com/en/support/download/drivers.html"
 
 // ProgressBar steps in init / connection phase
 #define BAR_STEP_INIT_CONNECTION 17

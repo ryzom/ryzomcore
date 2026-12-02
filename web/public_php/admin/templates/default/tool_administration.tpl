@@ -25,7 +25,7 @@ Author: Anthony 'YoGiN' Powles &lt;<a href="mailto:yogin@nevrax.com?subject=Nevr
 {if $ie_check}
 <br>
 This part of the tool uses some features that Internet Explorer does NOT support.<br>
-Therefore, if you need to access them, i would recommend using <a href="http://www.mozilla.com/firefox/">Mozilla Firefox!</a>
+Therefore, if you need to access them, i would recommend using <a href="https://www.mozilla.com/firefox/">Mozilla Firefox!</a>
 {/if}
 
 <br><br>

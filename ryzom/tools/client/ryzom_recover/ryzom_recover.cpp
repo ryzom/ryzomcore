@@ -115,14 +115,16 @@ string NameOfThisApplication;
 };*/
 
 // These paths are for the *gold* version
+// clang-format off
 const char*BaseURI[] = {	// don't forget the final /
 	"http://213.208.119.221/recover4/",	// rspatch
 	"http://213.208.119.189/recover4/",	// rsweb
-	"http://recover.ryzom.com/recover4/",	// dns link
-	"http://recover.ryzom.com:43434/recover4/",	// dns link + other port
+	"https://recover.ryzom.com/recover4/",	// dns link
+	"https://recover.ryzom.com:43434/recover4/",	// dns link + other port
 	"ftp://anonymous:recover@recover.ryzom.com/recover4/",	// ftp dns link
 	"ftp://anonymous:recover@recover.ryzom.com:41414/recover4/",	// ftp dns link + other port
 };
+// clang-format on
 
 // These paths are for the test version
 /*const char*BaseURI[] = {	// don't forget the final /
@@ -230,7 +232,7 @@ void userFriendlyError( const string& explanation, bool hasDirectionsInExplanati
 			default: // ARContactSupport
 				break;
 			}
-			text += "contact technical support at http://atys.ryzom.com/?page=support\r\n\n";
+			text += "contact technical support at https://atys.ryzom.com/?page=support\r\n\n";
 			mbButtons = MB_OK;
 		}
 

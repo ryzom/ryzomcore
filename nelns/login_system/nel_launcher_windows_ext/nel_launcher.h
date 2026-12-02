@@ -21,14 +21,16 @@
 // CNel_launcherApp:
 // See nel_launcher.cpp for the implementation of this class
 //
+// clang-format off
 #define APP	(*((CNel_launcherApp*)AfxGetApp()))
 #define MAGIC_KEY_MD5	"#-#ryzom#-#"
 #define RYZOM_HOST		"ryzom-europe.goa.com"
-#define URL_LOGIN_WEB	"http://" RYZOM_HOST "/betatest/login.php"
+#define URL_LOGIN_WEB	"https://" RYZOM_HOST "/betatest/login.php"
 #define CONFIG_FILE		"nel_launcher.cfg"
 #define PATCH_BAT_FILE	"update_nel_launcher.bat"
 #define MSGBOX(sTitle, sMsg)	{	CMsgDlg dlgMsg(sTitle, sMsg); dlgMsg.DoModal();	}
 #define IS_WINNT		(APP.m_bWinNT)
+// clang-format on
 
 class CNel_launcherApp : public CWinApp
 {

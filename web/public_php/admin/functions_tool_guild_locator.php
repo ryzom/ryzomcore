@@ -173,7 +173,7 @@
 		if (!preg_match('/^[A-Za-z0-9._:-]+$/', $host))
 			return "Invalid MFS Web Host for this domain!";
 
-		$url = "http://". $host ."/admin.php";
+		$url = "https://". $host ."/admin.php";
 
 		// The MFS web endpoint historically accepted a hard-coded support
 		// identity with no password. Prefer a service token from config when
