@@ -71,7 +71,7 @@ inline size_t qHash(const CParamKey &key, size_t seed = 0)
 inline uint qHash(const CParamKey &key, uint seed = 0)
 #endif
 {
-	return ::qHash((uint)key.Param * 64u + (uint)key.Field, seed);
+	return ::qHash(((uint)key.Param * 64u + (uint)key.Field) * 8u + (uint)key.Standard, seed);
 }
 
 } // namespace NLMTL

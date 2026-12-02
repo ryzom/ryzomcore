@@ -472,6 +472,11 @@ inline std::string toUtf8(const QString &s)
 /// control with what heads its row, "color" for a color, the rollout of a combiner stage, the texture slot of a
 /// field of a texture slot; the name of the NeL Material script for a parameter that has no control.
 std::string paramLabel(const NLMTL::CParamKey &key);
+/// The same for a key of the maps of a Standard material that is edited in place, whose parameters hold its Diffuse
+/// map in texture slot 1 and its Specular map in texture slot 2: "Diffuse map" or "Specular map" for the enable or
+/// the texmap of such a slot, "U Tiling of the Diffuse map" for a field of it, "Opacity map" for the switch of the
+/// Opacity map; empty for any other key.
+std::string standardMapLabel(const NLMTL::CParamKey &key);
 
 } /* namespace NLMTLDOC */
 

@@ -39,6 +39,8 @@
 #include "ui/material_rollouts.h"
 #include "ui/session_controller.h"
 #include "viewport/preview_material.h"
+#include "widgets/rollout.h"
+#include "widgets/rollout_layout.h"
 #include "widgets/texture_browser.h"
 
 #include <nel/3d/material.h>
@@ -112,6 +114,36 @@ CMaterialRollouts *rollouts(CEditorCtrl &ctrl)
 	return ctrl.window()->materialPanel()->rollouts();
 }
 
+/// A key of the Maps of the page of a Standard material that is edited in place, as that page shows it: its label,
+/// the title of the Maps and the id of its control there. The document holds the Diffuse and the Specular map in
+/// texture slots 1 and 2, whose controls of the script's rollouts that page does not show.
+bool standardMapsKeyJson(CEditorCtrl &ctrl, const IMaterialEditTarget *target, const NLMTL::CParamKey &key, CJsonValue &p)
+{
+	const std::string label = target->isStandardInPlace() && !key.isTexField() ? NLMTLDOC::standardMapLabel(key) : std::string();
+	if (label.empty())
+		return false;
+	p.set("label", label);
+	if (key.isParam())
+		p.set("type", NLMTL::paramInfo(key.Param).Type == NLMTL::ParamTexMap ? "texture" : "bool");
+	else
+		p.set("type", "bool");
+	if (NLMTLUI::CRollout *maps = rollouts(ctrl)->standardMapsRollout())
+		p.set("rollout", toUtf8(maps->title()));
+	const QWidget *control = rollouts(ctrl)->standardMapsControl(key);
+	if (NLMTLUI::CRolloutLayout *layout = control ? rollouts(ctrl)->standardMapsLayout() : nullptr)
+	{
+		for (const QString &id : layout->ids())
+		{
+			if (layout->widget(id) == control)
+			{
+				p.set("control", toUtf8(id));
+				break;
+			}
+		}
+	}
+	return true;
+}
+
 /**
  * Whether the control of a key takes edits, as the Material panel decides it: the script's rules for
  * the current values, a texture slot that holds a bitmap for its placement, an animated coordinate
@@ -123,7 +155,12 @@ bool controlState(const IMaterialEditTarget *target, const NLMTL::CParamKey &key
 	const NLMTL::CMaterialParams &params = target->params();
 	bool enabled;
 	visible = true;
-	if (key.isTexField())
+	if (key.isStandardField())
+	{
+		// no rule of the script is about it: the document says whether it takes an edit
+		enabled = true;
+	}
+	else if (key.isTexField())
 	{
 		const int slot = NLMTL::paramInfo(key.Param).Slot;
 		const NLMTL::CTextureSlot &texture = params.Slots[slot];
@@ -195,6 +232,14 @@ CJsonValue keyJson(CEditorCtrl &ctrl, const IMaterialEditTarget *target, const N
 		p.set("reason", windowJson(ctrl, reason));
 	if (!visible)
 		p.set("visible", false);
+	if (details && standardMapsKeyJson(ctrl, target, key, p))
+		return p;
+	if (key.isStandardField())
+	{
+		if (details)
+			p.set("label", NLMTL::standardFieldInfo(key.Standard).Label);
+		return p;
+	}
 	if (key.isTexField())
 	{
 		const NLMTL::CTexFieldInfo &info = NLMTL::texFieldInfo(key.Field);
@@ -277,7 +322,9 @@ CJsonValue slotJson(CEditorCtrl &ctrl, const IMaterialEditTarget *target, uint s
 	CJsonValue s = CJsonValue::object();
 	s.set("slot", slot + 1);
 	s.set("param", NLMTL::paramInfo(NLMTL::textureParam(slot)).Name);
-	s.set("caption", state.SlotCaption[slot]);
+	// (a Standard material that is edited in place holds its Diffuse and Specular maps in slots 1 and 2)
+	const std::string map = target->isStandardInPlace() ? NLMTLDOC::standardMapLabel(NLMTL::CParamKey(NLMTL::textureParam(slot))) : std::string();
+	s.set("caption", map.empty() ? state.SlotCaption[slot] : map);
 	s.set("enabled", texture.Enabled);
 	s.set("texgen", texture.TexGen);
 	s.set("kind", texMapKindName(texture.Kind));
@@ -512,6 +559,22 @@ void methodGet(CEditorCtrl &ctrl, CCtrlCall &call)
 			continue;
 		list.push(keyJson(ctrl, target, NLMTL::CParamKey(info.Id), details));
 	}
+	// the values of a Standard material that no parameter of the script holds, and what its Opacity map slot holds
+	if (target->isStandardInPlace())
+	{
+		if (rolloutFilter.isEmpty())
+			for (uint f = 0; f < (uint)NLMTL::NumStandardFields; ++f)
+				list.push(keyJson(ctrl, target, NLMTL::CParamKey((NLMTL::TStandardField)f), details));
+		CJsonValue opacity = CJsonValue::object();
+		opacity.set("present", params.OpacityMap.Present);
+		opacity.set("enabled", params.OpacityMap.Enabled);
+		if (params.OpacityMap.Present)
+		{
+			opacity.set("class", windowJson(ctrl, fromUtf8(params.OpacityMap.ClassName)));
+			opacity.set("name", windowJson(ctrl, fromUtf8(params.OpacityMap.Name)));
+		}
+		r.set("opacity_map", opacity);
+	}
 	r.set("params", list);
 	if (rolloutFilter.isEmpty() || rolloutFilter == fromUtf8(NLMTL::rolloutTitle(NLMTL::RolloutTextures)))
 	{
@@ -577,7 +640,7 @@ void methodSet(CEditorCtrl &ctrl, CCtrlCall &call)
 			call.fail("there is no parameter '" + member.first + "' in the catalogue (a script parameter, or <texture parameter>.<field>; material.get lists them)");
 			return;
 		}
-		if (!change.Key.isTexField() && NLMTL::paramInfo(change.Key.Param).Type == NLMTL::ParamTexMap)
+		if (change.Key.isParam() && NLMTL::paramInfo(change.Key.Param).Type == NLMTL::ParamTexMap)
 		{
 			call.fail(member.first + " is a texture slot: its file and kind change with material.texture, its placement with " + member.first + ".<field>");
 			return;

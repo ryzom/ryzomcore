@@ -603,7 +603,7 @@ void CMaterialRollouts::buildRollouts(CRolloutStack *stack, double scale)
 			CRolloutLayout *inner = new CRolloutLayout(frame, scale);
 			inner->setFillWidth(true);
 			inner->setRolloutWidth(qRound((CRolloutLayout::LegacyWidth - 24) * inner->scale()));
-			buildPlacement(slot, inner);
+			buildPlacement(slot, inner, QString::number(slot + 1));
 			m_Placements[slot] = frame;
 			return frame;
 		});
@@ -672,9 +672,69 @@ void CMaterialRollouts::buildRollouts(CRolloutStack *stack, double scale)
 		// the script: the basic parameters open, the others rolled up
 		entry.Rollout = stack->addRollout(QString::fromUtf8(NLMTL::rolloutTitle(rollout)), entry.Panel, rollout == NLMTL::RolloutBasic);
 	}
+	// (after the rollouts of the script: the first control of a key is the one of the script's rollout)
+	buildStandardMaps(stack, scale);
 }
 
-void CMaterialRollouts::buildPlacement(uint slot, CRolloutLayout *l)
+void CMaterialRollouts::buildStandardMaps(CRolloutStack *stack, double scale)
+{
+	// The maps the export reads of a Standard material. The Diffuse map is the texture: it is edited with the controls
+	// of texture slot 1 of a NeL Material, where the document holds it. Of the Opacity and the Specular map the export
+	// reads only that there is one, switched on: the page has the switch, and says what the slot holds.
+	m_StandardMaps.Panel = newPanel(scale, &m_StandardMaps.Layout);
+	CRolloutLayout *l = m_StandardMaps.Layout;
+	m_BuildingStandardMaps = true;
+	auto check = [this, l](TStandardMap map, const QString &id, const QString &caption, const NLMTL::CParamKey &key, const QString &tip, const SAttrs &a) {
+		SBinding binding;
+		binding.Key = key;
+		binding.Kind = BindCheck;
+		binding.Widget = l->addCheckBox(id, caption, a);
+		binding.Widget->setToolTip(tip);
+		binding.OwnToolTip = true;
+		m_StandardChecks[map] = static_cast<QCheckBox *>(binding.Widget);
+		connectBinding(addBinding(binding));
+	};
+	l->addLabel("lblStdMapsFormat", "Texture format must be TGA or DDS for ingame usage.", attrs().right());
+	check(StandardMapDiffuse, "cbStdDiffuseMap", "Diffuse", NLMTL::CParamKey(NLMTL::enableSlotParam(0)),
+	    "The Diffuse map, switched on, is exported as the texture of the material when it is a Bitmap or a NeL Multi Bitmap.",
+	    attrs().width(90).left().across(2));
+	m_StandardDiffuse = l->addMapButton("mbStdDiffuseMap", attrs().width(200).left());
+	{
+		// (the control of the texmap of texture slot 1 on this page, as the map button of the NeL Textures is on a page
+		// of a NeL Material)
+		SBinding binding;
+		binding.Key = NLMTL::CParamKey(NLMTL::textureParam(0));
+		binding.Kind = BindMapButton;
+		binding.Widget = m_StandardDiffuse;
+		addBinding(binding);
+	}
+	connectMapButton(0, m_StandardDiffuse);
+	QFrame *frame = new QFrame();
+	frame->setObjectName("placement_std");
+	frame->setFrameShape(QFrame::StyledPanel);
+	frame->setFrameShadow(QFrame::Sunken);
+	CRolloutLayout *inner = new CRolloutLayout(frame, scale);
+	inner->setFillWidth(true);
+	inner->setRolloutWidth(qRound((CRolloutLayout::LegacyWidth - 24) * inner->scale()));
+	buildPlacement(0, inner, QStringLiteral("std"));
+	m_StandardPlacement = frame;
+	l->addWidget("placement_std", frame, attrs());
+	l->setCollapsed("placement_std", true);
+	check(StandardMapOpacity, "cbStdOpacityMap", "Opacity", NLMTL::CParamKey(NLMTL::StandardOpacityMapEnabled),
+	    "An Opacity map, switched on, makes the export alpha test the material when its Diffuse map is exported as the texture: the alpha "
+	    "tested is that of the diffuse texture. The Opacity map itself is not exported.",
+	    attrs().width(90).left().across(2));
+	m_StandardHolds[StandardMapOpacity] = l->addLabel("lblStdOpacityMap", QString(), attrs().left());
+	check(StandardMapSpecular, "cbStdSpecularMap", "Specular", NLMTL::CParamKey(NLMTL::enableSlotParam(1)),
+	    "A Specular map, switched on, makes the export give the material the Specular shader. The Specular map itself is not exported.",
+	    attrs().width(90).left().across(2));
+	m_StandardHolds[StandardMapSpecular] = l->addLabel("lblStdSpecularMap", QString(), attrs().left());
+	m_BuildingStandardMaps = false;
+	m_StandardMaps.Rollout = stack->addRollout(QStringLiteral("Maps"), m_StandardMaps.Panel, true);
+	m_StandardMaps.Rollout->hide();
+}
+
+void CMaterialRollouts::buildPlacement(uint slot, CRolloutLayout *l, const QString &n)
 {
 	// the texmap's Coordinates rollout in compact form, with the crop of its Bitmap Parameters
 	struct SField
@@ -709,7 +769,6 @@ void CMaterialRollouts::buildPlacement(uint slot, CRolloutLayout *l)
 		binding.Widget->setToolTip(fromStd(info.Label) + (angle ? QStringLiteral(" (degrees)") : QString()));
 		connectBinding(addBinding(binding));
 	};
-	const QString n = QString::number(slot + 1);
 	l->addLabel("lblPlaceHead_" + n, QString(), attrs().across(4));
 	l->addLabel("lblOffset_" + n, QStringLiteral("Offset"), attrs().center());
 	l->addLabel("lblTiling_" + n, QStringLiteral("Tiling"), attrs().center());
@@ -797,8 +856,10 @@ int CMaterialRollouts::addBinding(const SBinding &binding)
 	m_Bindings.append(binding);
 	if (binding.Widget)
 		m_Bindings.last().ToolTip = binding.Widget->toolTip();
-	if (!m_ByKey.contains(binding.Key))
-		m_ByKey.insert(binding.Key, index);
+	m_Bindings.last().StandardMaps = m_BuildingStandardMaps;
+	QHash<NLMTL::CParamKey, int> &byKey = m_BuildingStandardMaps ? m_StandardByKey : m_ByKey;
+	if (!byKey.contains(binding.Key))
+		byKey.insert(binding.Key, index);
 	return index;
 }
 
@@ -879,8 +940,7 @@ NLMTL::CParamValue CMaterialRollouts::gestureValueOfColour(const SBinding &bindi
 
 NLMTL::CParamValue CMaterialRollouts::valueOfSpinner(const SBinding &binding, double shown) const
 {
-	const NLMTL::CParamValue::TType type = binding.Key.isTexField() ? NLMTL::texFieldInfo(binding.Key.Field).Type
-	                                                                : NLMTL::valueTypeOf(NLMTL::paramInfo(binding.Key.Param).Type);
+	const NLMTL::CParamValue::TType type = NLMTL::paramKeyValueType(binding.Key);
 	if (type == NLMTL::CParamValue::TypeInt)
 		return NLMTL::CParamValue::fromInt((sint32)std::floor(shown + 0.5));
 	if (binding.IntegerFloat)
@@ -986,7 +1046,7 @@ void CMaterialRollouts::connectMapButton(uint slot, CMapButton *button)
 			setMultiBitmapSlot((int)slot);
 			CRollout *rollout = m_Rollouts[RolloutMultiBitmap].Rollout;
 			rollout->setOpen(true);
-			emit hint(QString("Texture %1 is a Multi Bitmap: its files are in the %2 rollout.").arg(slot + 1).arg(QString::fromLatin1(MultiBitmapTitle)));
+			emit hint(QString("%1 is a Multi Bitmap: its files are in the %2 rollout.").arg(slotWords(slot), QString::fromLatin1(MultiBitmapTitle)));
 			return;
 		}
 		selectTexture(slot, -1);
@@ -1002,9 +1062,8 @@ void CMaterialRollouts::connectMapButton(uint slot, CMapButton *button)
 			return;
 		if (m_Target->params().Slots[slot].Kind == NLMTL::TexMapMultiBitmap)
 		{
-			emit hint(QString("Texture %1 is a Multi Bitmap: drop the file on the field of one of its IDs in the %2 rollout, or use its Get.")
-			        .arg(slot + 1)
-			        .arg(QString::fromLatin1(MultiBitmapTitle)));
+			emit hint(QString("%1 is a Multi Bitmap: drop the file on the field of one of its IDs in the %2 rollout, or use its Get.")
+			        .arg(slotWords(slot), QString::fromLatin1(MultiBitmapTitle)));
 			return;
 		}
 		STextureChange change;
@@ -1039,7 +1098,17 @@ void CMaterialRollouts::changeTexture(const STextureChange &change)
 		emit hint(reason);
 		return;
 	}
-	request(m_MapButtons[change.Slot], [this, change]() { m_Target->requestTextureChange(change); });
+	request(shownMapButton(change.Slot), [this, change]() { m_Target->requestTextureChange(change); });
+}
+
+CMapButton *CMaterialRollouts::shownMapButton(uint slot) const
+{
+	return m_StandardOnly && slot == 0 && m_StandardDiffuse ? m_StandardDiffuse : m_MapButtons[slot];
+}
+
+QString CMaterialRollouts::slotWords(uint slot) const
+{
+	return m_StandardOnly && slot == 0 ? QString("The Diffuse map") : QString("Texture %1").arg(slot + 1);
 }
 
 QString CMaterialRollouts::resolvedFile(const std::string &authored, QString *error) const
@@ -1071,8 +1140,8 @@ void CMaterialRollouts::selectTexture(uint slot, int multiIndex)
 	}
 	const std::string &authored = multiIndex >= 0 ? texture.MultiFiles[multiIndex] : texture.File;
 	const QString current = resolvedFile(authored, nullptr);
-	const QString title = multiIndex >= 0 ? QString("Select Texture: Texture %1, ID %2").arg(slot + 1).arg(multiIndex + 1)
-	                                      : QString("Select Texture: Texture %1").arg(slot + 1);
+	const QString what = m_StandardOnly && slot == 0 ? QString("Diffuse map") : QString("Texture %1").arg(slot + 1);
+	const QString title = multiIndex >= 0 ? QString("Select Texture: %1, ID %2").arg(what).arg(multiIndex + 1) : QString("Select Texture: %1").arg(what);
 	QString chosen;
 	QWidget *parent = m_MapButtons[slot] ? m_MapButtons[slot]->window() : nullptr;
 	if (!m_Chooser->chooseTexture(parent, title, current, chosen) || chosen.isEmpty())
@@ -1137,6 +1206,9 @@ void CMaterialRollouts::setRolloutsVisible(bool visible)
 		else
 			m_Rollouts[id].Rollout->setVisible(visible);
 	}
+	m_StandardMaps.Rollout->setVisible(visible && m_StandardOnly);
+	// (the files of a Diffuse map that is a NeL Multi Bitmap, on the page of a Standard material too)
+	refreshMultiBitmap();
 }
 
 void CMaterialRollouts::setStandardOnly(bool standardOnly)
@@ -1171,6 +1243,7 @@ void CMaterialRollouts::refresh()
 	for (const SBinding &binding : m_Bindings)
 		refreshBinding(binding);
 	refreshMultiBitmap();
+	refreshStandardMaps();
 	updateEnabled();
 }
 
@@ -1217,8 +1290,10 @@ void CMaterialRollouts::onParamsChanged(const QVector<NLMTL::CParamKey> &keys)
 			int multi = -1;
 			for (const NLMTL::CParamKey &key : keys)
 			{
+				if (!key.isTexField())
+					continue;
 				const NLMTL::CParamInfo &info = NLMTL::paramInfo(key.Param);
-				if (key.isTexField() && info.Slot >= 0 && m_Target->params().Slots[info.Slot].Kind == NLMTL::TexMapMultiBitmap)
+				if (info.Slot >= 0 && m_Target->params().Slots[info.Slot].Kind == NLMTL::TexMapMultiBitmap)
 					multi = info.Slot;
 			}
 			for (uint i = 0; i < NLMTL::NumTextureSlots && multi < 0; ++i)
@@ -1230,6 +1305,7 @@ void CMaterialRollouts::onParamsChanged(const QVector<NLMTL::CParamKey> &keys)
 		}
 		refreshMultiBitmap();
 	}
+	refreshStandardMaps();
 	updateEnabled();
 }
 
@@ -1238,7 +1314,42 @@ void CMaterialRollouts::onStateChanged()
 	for (uint slot = 0; slot < NLMTL::NumTextureSlots; ++slot)
 		refreshMapButton(slot);
 	refreshMultiBitmap();
+	refreshStandardMaps();
 	updateEnabled();
+}
+
+QCheckBox *CMaterialRollouts::standardMapCheck(TStandardMap map) const
+{
+	return map >= 0 && map < StandardMapCount ? m_StandardChecks[map] : nullptr;
+}
+
+QString CMaterialRollouts::standardMapHolds(TStandardMap map) const
+{
+	return map >= 0 && map < StandardMapCount && m_StandardHolds[map] ? m_StandardHolds[map]->text() : QString();
+}
+
+void CMaterialRollouts::refreshStandardMaps()
+{
+	if (!m_StandardHolds[StandardMapOpacity])
+		return;
+	// what the Opacity and the Specular slot hold: the export reads only that there is a map
+	QString opacity, specular;
+	if (m_Target && m_StandardOnly)
+	{
+		const NLMTL::CMaterialParams &params = m_Target->params();
+		auto holds = [](bool present, const QString &kind, const std::string &name) {
+			if (!present)
+				return QString("No map");
+			return name.empty() ? kind : QString("%1 (%2)").arg(fromStd(name), kind);
+		};
+		opacity = holds(params.OpacityMap.Present, fromStd(params.OpacityMap.ClassName), params.OpacityMap.Name);
+		const NLMTL::CTextureSlot &slot = params.Slots[1];
+		const QString kind = slot.Kind == NLMTL::TexMapBitmap ? QString("Bitmap")
+		                                                      : (slot.Kind == NLMTL::TexMapMultiBitmap ? QString("NeL Multi Bitmap") : fromStd(slot.ClassName));
+		specular = holds(slot.Kind != NLMTL::TexMapNone, kind, slot.Name);
+	}
+	m_StandardHolds[StandardMapOpacity]->setText(opacity);
+	m_StandardHolds[StandardMapSpecular]->setText(specular);
 }
 
 void CMaterialRollouts::refreshBinding(const SBinding &binding)
@@ -1277,7 +1388,7 @@ void CMaterialRollouts::refreshBinding(const SBinding &binding)
 		break;
 	}
 	// a parameter that is not a stored constant says why it cannot be edited
-	if (!binding.Key.isTexField())
+	if (binding.Key.isParam() && !binding.OwnToolTip)
 	{
 		QString tooltip = fromStd(NLMTL::paramInfo(binding.Key.Param).Tooltip);
 		for (const NLMTL::CParamNote &note : params.Notes)
@@ -1291,7 +1402,13 @@ void CMaterialRollouts::refreshBinding(const SBinding &binding)
 
 void CMaterialRollouts::refreshMapButton(uint slot)
 {
-	CMapButton *button = m_MapButtons[slot];
+	refreshMapButtonWidget(m_MapButtons[slot], slot);
+	if (slot == 0)
+		refreshMapButtonWidget(m_StandardDiffuse, slot);
+}
+
+void CMaterialRollouts::refreshMapButtonWidget(CMapButton *button, uint slot)
+{
 	if (!button)
 		return;
 	if (!m_Target)
@@ -1305,6 +1422,8 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 	}
 	const NLMTL::CMaterialParams &params = m_Target->params();
 	const NLMTL::CTextureSlot &texture = params.Slots[slot];
+	// (what the texts of the button call the slot: the button of the Maps of a Standard material shows its Diffuse map)
+	const QString slotWords = button == m_StandardDiffuse ? QString("The Diffuse map") : QString("Texture %1").arg(slot + 1);
 	QString note;
 	QString error;
 	QString kindReason;
@@ -1316,7 +1435,7 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 		const QString authored = fromStd(texture.File);
 		const QString fileName = QFileInfo(QString(authored).replace('\\', '/')).fileName();
 		button->setMap(fromStd(texture.Name), fileName, path.isEmpty() ? QString() : NLMTLDOC::pathInText(path));
-		button->setError(texture.File.empty() ? QString("Texture %1 has a bitmap without a file.").arg(slot + 1) : error);
+		button->setError(texture.File.empty() ? QString("%1 has a bitmap without a file.").arg(slotWords) : error);
 		button->setKind(CMapButton::KindBitmap, kindChangeable, kindReason);
 		if (m_TextureNote && !path.isEmpty())
 			note = m_TextureNote(path);
@@ -1362,7 +1481,7 @@ void CMaterialRollouts::refreshMapButton(uint slot)
 		break;
 	case NLMTL::TexMapUnsupported:
 		button->setMap(fromStd(texture.Name), fromStd(texture.ClassName));
-		button->setError(QString("Texture %1 is a %2, which the export does not support: the slot draws nothing in the game.").arg(QString::number(slot + 1), fromStd(texture.ClassName)));
+		button->setError(QString("%1 is a %2, which the export does not support: the slot draws nothing in the game.").arg(slotWords, fromStd(texture.ClassName)));
 		button->setKind(CMapButton::KindOther, false);
 		break;
 	default:
@@ -1406,11 +1525,12 @@ void CMaterialRollouts::refreshMultiBitmap()
 	if (!rollout)
 		return;
 	const bool shown = m_Target && m_MultiSlot >= 0 && m_Target->params().Slots[m_MultiSlot].Kind == NLMTL::TexMapMultiBitmap;
-	rollout->setVisible(shown && m_RolloutsVisible && !m_StandardOnly);
+	// (of a Standard material the Diffuse map alone is edited, which is slot 1 there)
+	rollout->setVisible(shown && m_RolloutsVisible && (!m_StandardOnly || m_MultiSlot == 0));
 	if (!shown)
 		return;
 	const NLMTL::CTextureSlot &texture = m_Target->params().Slots[m_MultiSlot];
-	static_cast<CElidedLabel *>(m_MultiCaption)->setText(QString("Texture %1: %2").arg(m_MultiSlot + 1).arg(fromStd(texture.Name)));
+	static_cast<CElidedLabel *>(m_MultiCaption)->setText(QString("%1: %2").arg(slotWords((uint)m_MultiSlot), fromStd(texture.Name)));
 	QString reason;
 	const bool editable = m_Target->canChangeTexture((uint)m_MultiSlot, STextureChange::SetMultiFile, reason);
 	for (uint k = 0; k < NLMTL::NumMultiBitmapFiles; ++k)
@@ -1445,6 +1565,9 @@ void CMaterialRollouts::updatePlacementRows()
 		const bool open = m_PlacementOpen[slot] && m_MapButtons[slot] && m_MapButtons[slot]->isExpandable();
 		layout->setCollapsed(QString("placement_%1").arg(slot + 1), !open);
 	}
+	// the placement of the Diffuse map of a Standard material is that of slot 1, open or closed with it
+	if (m_StandardMaps.Layout && m_StandardDiffuse)
+		m_StandardMaps.Layout->setCollapsed("placement_std", !(m_PlacementOpen[0] && m_StandardDiffuse->isExpandable()));
 }
 
 void CMaterialRollouts::updateEnabled()
@@ -1456,7 +1579,12 @@ void CMaterialRollouts::updateEnabled()
 		bool enabled;
 		bool visible = true;
 		QString reason;
-		if (binding.Key.isTexField())
+		if (binding.Key.isStandardField())
+		{
+			// no rule of the script is about it: the document says whether it takes an edit
+			enabled = true;
+		}
+		else if (binding.Key.isTexField())
 		{
 			const int slot = NLMTL::paramInfo(binding.Key.Param).Slot;
 			const NLMTL::CTextureSlot &texture = params.Slots[slot];
@@ -1477,12 +1605,12 @@ void CMaterialRollouts::updateEnabled()
 		}
 		// what the document or its backend refuses for this parameter, with the reason
 		// (a map button asks canChangeTexture for each of its actions)
-		const bool mapButton = !binding.Key.isTexField() && NLMTL::paramInfo(binding.Key.Param).Type == NLMTL::ParamTexMap;
+		const bool mapButton = binding.Key.isParam() && NLMTL::paramInfo(binding.Key.Param).Type == NLMTL::ParamTexMap;
 		if (enabled && m_Target && !mapButton && !m_Target->canEditParam(binding.Key, reason))
 			enabled = false;
 		if (!reason.isEmpty())
 			binding.Widget->setToolTip(reason);
-		else if (binding.Key.isTexField())
+		else if (binding.Key.isTexField() || binding.OwnToolTip)
 			binding.Widget->setToolTip(binding.ToolTip);
 		binding.Widget->setEnabled(enabled);
 		if (binding.Caption)
@@ -1523,7 +1651,18 @@ CRolloutLayout *CMaterialRollouts::layout(TRolloutId id) const
 
 QWidget *CMaterialRollouts::control(const NLMTL::CParamKey &key) const
 {
-	const int index = m_ByKey.value(key, -1);
+	int index = m_StandardOnly ? m_StandardByKey.value(key, -1) : -1;
+	if (index < 0)
+		index = m_ByKey.value(key, -1);
+	// (a key only the Maps of a Standard material have: its control is there, shown or not)
+	if (index < 0)
+		index = m_StandardByKey.value(key, -1);
+	return index >= 0 ? m_Bindings[index].Widget : nullptr;
+}
+
+QWidget *CMaterialRollouts::standardMapsControl(const NLMTL::CParamKey &key) const
+{
+	const int index = m_StandardByKey.value(key, -1);
 	return index >= 0 ? m_Bindings[index].Widget : nullptr;
 }
 
@@ -1531,7 +1670,7 @@ int CMaterialRollouts::bindingCount(const NLMTL::CParamKey &key) const
 {
 	int count = 0;
 	for (const SBinding &binding : m_Bindings)
-		count += binding.Key == key ? 1 : 0;
+		count += binding.Key == key && !binding.StandardMaps ? 1 : 0;
 	return count;
 }
 
@@ -1539,7 +1678,8 @@ QVector<NLMTL::CParamKey> CMaterialRollouts::boundKeys() const
 {
 	QVector<NLMTL::CParamKey> keys;
 	for (const SBinding &binding : m_Bindings)
-		keys.append(binding.Key);
+		if (!binding.StandardMaps || (m_StandardOnly && !m_ByKey.contains(binding.Key)))
+			keys.append(binding.Key);
 	return keys;
 }
 
@@ -1570,6 +1710,8 @@ void CMaterialRollouts::setPlacementOpen(uint slot, bool open)
 	m_PlacementOpen[slot] = open;
 	if (m_MapButtons[slot])
 		m_MapButtons[slot]->setExpanded(open);
+	if (slot == 0 && m_StandardDiffuse)
+		m_StandardDiffuse->setExpanded(open);
 	updatePlacementRows();
 }
 

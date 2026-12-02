@@ -148,6 +148,10 @@ public:
 	/// Whether a parameter of the catalogue is one of those values (2-Sided, the three colors, the
 	/// specular level, the glossiness, the opacity, the self-illumination switch, color and amount).
 	static bool isStandardValue(NLMTL::TParamId id);
+	/// Whether a key is one of the maps the export reads of a Standard material: the enable of texture slot 1
+	/// (the Diffuse map) or 2 (the Specular map), a field of the texmap of slot 1, or the enable of the Opacity
+	/// map (NLMTL::StandardOpacityMapEnabled).
+	static bool isStandardMapKey(const NLMTL::CParamKey &key);
 	/// The range the modelling program has for a value of a Standard material, where it is another than
 	/// the range of the NeL Material's control of the same parameter (as fractions: the Specular Level
 	/// goes to 999 percent there, the Glossiness to 100); false for a value without one.
@@ -161,20 +165,45 @@ public:
 	bool standardWritable(uint32 index, std::string &reason) const;
 	/// One of its values: stored as a constant its setter takes (CStdMat2::canSetValue).
 	bool standardValueWritable(uint32 index, NLMTL::TParamId id, std::string &reason) const;
-	/// The values as the file stores them, into the parameters of the same meaning; the other
+	/// One of its maps (isStandardMapKey): the enable of a slot that holds a map, in the layout its setter
+	/// writes (CStdMat2::canSetMapEnabled); a field of the Diffuse map's texmap as a field of a texture slot
+	/// of a NeL Material is (a Bitmap or NeL Multi Bitmap nothing outside the material uses; any map slot of
+	/// the material itself may show it), but none while the Specular map shows the same texmap, and not its
+	/// name while the Opacity map does (the document holds what those two show). A map is not put into a
+	/// slot, taken out of it or replaced.
+	bool standardMapWritable(uint32 index, const NLMTL::CParamKey &key, std::string &reason) const;
+	/// The values and the maps as the file stores them, into the parameters of the same meaning; the other
 	/// parameters are left as they are, and so is a value that is not stored as a constant.
 	bool standardValues(uint32 index, NLMTL::CMaterialParams &params, std::string &err) const;
-	/// The same of a Standard material object (of any scene).
+	/// The values of a Standard material object (of any scene).
 	static void readStandardValues(const PIPELINE::MAX::BUILTIN::CStdMat2 *material, NLMTL::CMaterialParams &params);
-	/// The values of two parameter sets that differ, by the name the Standard material has for each; empty when
-	/// they are the same.
+	/// The maps the export's Standard path reads of a Standard material object (of any scene), as stored: the
+	/// Diffuse map into texture slot 1 (the texmap as a texture slot's is read, the enable of the map slot),
+	/// the Specular map into texture slot 2 the same way (the export reads of it only that there is one,
+	/// enabled), the Opacity map into CMaterialParams::OpacityMap (the same). The class of a map that is no
+	/// Bitmap and no NeL Multi Bitmap is the name the file has for it. messages (may be NULL) receives what
+	/// the reading finds wrong with the Diffuse map (a Bitmap without a crop Apply switch), after "Diffuse
+	/// map: " in a load message.
+	static void readStandardMaps(const PIPELINE::MAX::BUILTIN::CStdMat2 *material, NLMTL::CMaterialParams &params,
+	    std::vector<std::string> *messages = nullptr);
+	/// The values and maps of two parameter sets that differ, by the name the Standard material has for each;
+	/// empty when they are the same.
 	static std::vector<std::string> standardDifferences(const NLMTL::CMaterialParams &a, const NLMTL::CMaterialParams &b);
 	/// The values of a Standard material object set from parameters: those that differ from the stored
 	/// ones are written. False with the value and the reason at the first that cannot be.
 	static bool setStandardValues(PIPELINE::MAX::BUILTIN::CStdMat2 *material, const NLMTL::CMaterialParams &values, std::string &err);
-	/// Every value that differs from the file's and cannot be written goes to problems. With apply, and
-	/// no problem, they are written and read back against after.
-	bool writeStandard(uint32 index, const NLMTL::CMaterialParams &after, bool apply, std::vector<std::string> &problems);
+	/// The maps of a Standard material object of another parse of this writer's file (the scene a view
+	/// builds from) set from parameters: the enables that differ from the stored ones, and the fields of
+	/// the Diffuse map's texmap that do. What may be written is this writer's to say first
+	/// (standardMapWritable): no use by another object is checked here. False with the reason at the
+	/// first that cannot be written.
+	bool setStandardMaps(PIPELINE::MAX::BUILTIN::CStdMat2 *material, const NLMTL::CMaterialParams &values, std::string &err) const;
+	/// Every value and map that differs from the file's and cannot be written goes to problems. With
+	/// apply, and no problem, they are written and read back against after (of the Opacity map, whether
+	/// there is one and its enable: its name and class are not written). The Ambient map, which the
+	/// export does not read, is not written. notes receives what the save note says of a write.
+	bool writeStandard(uint32 index, const NLMTL::CMaterialParams &after, bool apply, std::vector<std::string> &problems,
+	    std::vector<std::string> &notes);
 
 	/// Starts a check or a write of a whole document: forgets which texmaps the previous one edited
 	/// in place or pointed slots at (a check and the write after it must see the same conflicts).
@@ -242,14 +271,26 @@ private:
 	/// empty when it has no keys
 	std::string controllerNote(uint32 index, NLMTL::TParamId id, const SScalar &s, bool derived) const;
 
+	/// The texmap of a texture slot of a NeL Material; of a Standard material, the map the export reads
+	/// as that slot (slot 0 the Diffuse map, slot 1 the Specular map)
 	PIPELINE::MAX::CSceneClass *slotTexmap(uint32 index, uint slot) const;
 	/// The NeL material at a storage index, NULL for another object
 	PIPELINE::MAX::BUILTIN::CNelMaterial *nelMaterial(uint32 index) const;
 	/// The material's Standard delegate (reference 0), NULL when it is none
 	PIPELINE::MAX::BUILTIN::CStdMat2 *delegateOf(uint32 index) const;
+	/// The Standard material whose maps show the slots of the material: the delegate of a NeL Material, a
+	/// Standard material itself
+	PIPELINE::MAX::BUILTIN::CStdMat2 *mapsHolder(uint32 index) const;
+	/// "material 'Wall', texture slot 1", or for a Standard material "material 'Wall', Diffuse map"
+	std::string slotLabel(uint32 index, uint slot) const;
+	/// The content of the slot's texmap as the file stores it
+	bool slotContent(uint32 index, uint slot, NLMTL::CTextureSlot &content, std::string &reason) const;
+	bool writeStandardMaps(uint32 index, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after, bool apply,
+	    std::vector<std::string> &problems, std::vector<std::string> &notes);
 	/// The Standard material at a storage index, NULL for an object of another class
 	PIPELINE::MAX::BUILTIN::CStdMat2 *standardMaterial(uint32 index) const;
-	/// Whether only that slot (and the maps of the material's own Standard delegate) uses the slot's texmap.
+	/// Whether only that slot (and the maps of the material's own Standard delegate) uses the slot's texmap; of
+	/// a Standard material itself, any of its own map slots may show it.
 	bool slotExclusive(uint32 index, uint slot, std::string &reason) const;
 	/// Whether an in-place edit of the slot's texmap changes nothing outside the material: the objects it writes
 	/// (the placement and its block and controllers with placement, the bitmap's block and the NeL Multi Bitmap's file

@@ -66,10 +66,7 @@ namespace {
 
 QString keyName(const CParamKey &key)
 {
-	std::string name = paramInfo(key.Param).Name;
-	if (key.isTexField())
-		name += "." + texFieldInfo(key.Field).Name;
-	return fromUtf8(name);
+	return fromUtf8(NLMTL::paramKeyName(key));
 }
 
 /// The name of an edit of one key, as Edit > Undo shows it ("Undo Diffuse color"): the label of
@@ -77,6 +74,15 @@ QString keyName(const CParamKey &key)
 QString keyLabel(const CParamKey &key)
 {
 	return fromUtf8(paramLabel(key));
+}
+
+/// The same for a key of a material: the parameters of a Standard material hold its Diffuse map in texture slot 1
+/// and its Specular map in texture slot 2, and an edit of one is named after the map ("Undo Diffuse map",
+/// "U Tiling of the Diffuse map").
+QString keyLabelOf(const CMaterialNode *node, const CParamKey &key)
+{
+	const std::string map = node && node->kind() == NodeStandard ? standardMapLabel(key) : std::string();
+	return map.empty() ? keyLabel(key) : fromUtf8(map);
 }
 
 /// The texture of a stage with its files given by the resolver (copies; the material's own textures
@@ -273,7 +279,12 @@ bool CDocument::canEdit(TNodeId id, QString *reason) const
 bool CDocument::paramRange(TNodeId id, const CParamKey &key, float &minimum, float &maximum) const
 {
 	bool has = false;
-	if (key.isTexField())
+	if (key.isStandardField())
+	{
+		// (a switch: no range)
+		return false;
+	}
+	else if (key.isTexField())
 	{
 		const CTexFieldInfo &info = texFieldInfo(key.Field);
 		has = info.HasRange;
@@ -297,7 +308,17 @@ bool CDocument::canEditParam(TNodeId id, const CParamKey &key, QString *reason) 
 	if (!canEdit(id, reason))
 		return false;
 	QString why;
-	if ((uint)key.Param >= (uint)ParamCount)
+	if (key.isStandardField())
+	{
+		// a value of a material that is no NeL Material: whether the file takes it is the backend's to say
+		if ((uint)key.Standard >= (uint)NumStandardFields)
+			why = "Unknown parameter.";
+		else if (node(id)->params().Kind == MaterialNel)
+			why = QString("%1 is a setting of a Standard material, which a NeL Material does not have.").arg(keyLabel(key));
+		else if (!(m_Backend && m_Backend->canEditParam(*this, id, key, &why)) && why.isEmpty())
+			why = QString("%1 cannot be written back into the file.").arg(keyLabel(key));
+	}
+	else if ((uint)key.Param >= (uint)ParamCount)
 	{
 		why = "Unknown parameter.";
 	}
@@ -312,7 +333,7 @@ bool CDocument::canEditParam(TNodeId id, const CParamKey &key, QString *reason) 
 		else if (key.isTexField() && (uint)key.Field >= (uint)NumTexFields)
 			why = "Unknown texmap field.";
 		else if (key.isTexField() && texFieldInfo(key.Field).ReadOnly)
-			why = QString("%1 is read from the file only.").arg(keyLabel(key));
+			why = QString("%1 is read from the file only.").arg(keyLabelOf(node(id), key));
 		else if (info.Since > params.Version)
 			why = QString("%1 came with version %2 of the NeL Material script; this material is of the older version %3 and has no such parameter.")
 			          .arg(keyLabel(key), QString::number(info.Since), QString::number(params.Version));
@@ -326,7 +347,7 @@ bool CDocument::canEditParam(TNodeId id, const CParamKey &key, QString *reason) 
 		}
 		// What a save can write is the backend's to say
 		if (why.isEmpty() && m_Backend && !m_Backend->canEditParam(*this, id, key, &why) && why.isEmpty())
-			why = QString("%1 cannot be written back into the file.").arg(keyLabel(key));
+			why = QString("%1 cannot be written back into the file.").arg(keyLabelOf(node(id), key));
 	}
 	if (why.isEmpty())
 		return true;
@@ -921,7 +942,13 @@ QStringList CDocument::replacedNotes() const
 static bool checkValue(const CParamKey &key, const CParamValue &value, QString *error, const CDocument *document, TNodeId id)
 {
 	QString why;
-	if (key.isTexField())
+	if (key.isStandardField())
+	{
+		const CParamValue::TType type = paramKeyValueType(key);
+		if (value.type() != type && !(type == CParamValue::TypeBool && value.type() == CParamValue::TypeInt))
+			why = QString("%1 takes another kind of value than %2.").arg(keyName(key), fromUtf8(value.toString()));
+	}
+	else if (key.isTexField())
 	{
 		const CTexFieldInfo &info = texFieldInfo(key.Field);
 		if (value.type() != info.Type && !(info.Type == CParamValue::TypeBool && value.type() == CParamValue::TypeInt))
@@ -967,7 +994,7 @@ bool CDocument::setParam(TNodeId id, const CParamKey &key, const CParamValue &va
 	if (key.isTexField() && key.Field == TexFieldKind && (uint)key.Param < (uint)ParamCount && paramInfo(key.Param).Type == ParamTexMap)
 		return setTexMapKind(id, (uint)paramInfo(key.Param).Slot, (TTexMapKind)value.asInt(), error);
 	std::vector<CParamChange> changes(1, CParamChange(key, value));
-	return setParams(id, changes, interaction, keyLabel(key), error);
+	return setParams(id, changes, interaction, keyLabelOf(node(id), key), error);
 }
 
 bool CDocument::setParams(TNodeId id, const std::vector<CParamChange> &changes, int interaction, const QString &text, QString *error)
@@ -998,7 +1025,7 @@ bool CDocument::setParams(TNodeId id, const std::vector<CParamChange> &changes, 
 	}
 	QString undoText = text;
 	if (undoText.isEmpty())
-		undoText = changes.size() == 1 ? keyLabel(changes[0].Key) : QString("%1 parameters").arg(changes.size());
+		undoText = changes.size() == 1 ? keyLabelOf(node(id), changes[0].Key) : QString("%1 parameters").arg(changes.size());
 	return pushParamsCommand(id, after, interaction, undoText, false, error);
 }
 

@@ -336,8 +336,8 @@ void CMaterialPanel::updateState()
 	const bool standard = !nel && m_Target->isStandardInPlace(&exportText);
 	m_Rollouts->setStandardOnly(standard);
 	m_Rollouts->setRolloutsVisible(nel || standard);
-	m_StandardInfo->setText(QString("A Standard material. The export reads the values below, and its Diffuse, Opacity and Specular maps, which are "
-	                                "changed in 3ds Max. %1")
+	m_StandardInfo->setText(QString("A Standard material. The export reads the values below, its Diffuse map, and whether it has an Opacity and a "
+	                                "Specular map that are switched on. %1")
 	        .arg(exportText));
 	m_StandardInfo->setVisible(standard);
 	// the conversion where the document can make it; its reason is in the message area otherwise

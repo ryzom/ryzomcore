@@ -55,27 +55,13 @@ namespace {
 /// A key of the catalogue by name: a script parameter, or "<texmap parameter>.<field>".
 bool parseKey(const QString &name, NLMTL::CParamKey &key)
 {
-	const int dot = name.indexOf('.');
-	NLMTL::TParamId param;
-	if (!NLMTL::findParam(name.left(dot < 0 ? name.size() : dot).toUtf8().constData(), param))
-		return false;
-	if (dot < 0)
-	{
-		key = NLMTL::CParamKey(param);
-		return true;
-	}
-	NLMTL::TTexField field;
-	if (!NLMTL::findTexField(name.mid(dot + 1).toUtf8().constData(), field))
-		return false;
-	key = NLMTL::CParamKey(param, field);
-	return true;
+	return NLMTL::findParamKey(name.toUtf8().constData(), key);
 }
 
 /// A value of the type of a key: true/false, a number, r,g,b in 0..1, or a text.
 bool parseValue(const NLMTL::CParamKey &key, const QString &text, NLMTL::CParamValue &value)
 {
-	const NLMTL::CParamValue::TType type
-	    = key.isTexField() ? NLMTL::texFieldInfo(key.Field).Type : NLMTL::valueTypeOf(NLMTL::paramInfo(key.Param).Type);
+	const NLMTL::CParamValue::TType type = NLMTL::paramKeyValueType(key);
 	bool ok = true;
 	switch (type)
 	{

@@ -216,9 +216,12 @@ const char *s_StandardReadOnly = "This material is not a NeL Material: the view 
 /// Why a value of the catalogue is not edited on a Standard material
 QString notOfAStandard(const NLMTL::CParamKey &key)
 {
-	// the first texture slot of the catalogue is what the Standard material's Diffuse map exports as: it has that
-	if (key.isTexField() && key.Param == NLMTL::textureParam(0))
-		return QString("The Diffuse map of a Standard material is not changed here: change it in 3ds Max. (%1)").arg(fromUtf8(paramLabel(key)));
+	// the second texture slot of the catalogue is where the Specular map of a Standard material is shown, of which
+	// the export reads only that there is one, switched on
+	if (key.isTexField() && key.Param == NLMTL::textureParam(1))
+		return QString("The export reads of the Specular map of a Standard material only that there is one, switched on: the map itself is "
+		               "changed in 3ds Max. (%1)")
+		    .arg(fromUtf8(standardMapLabel(key)));
 	return QString("%1 is a setting of a NeL Material, which a Standard material does not have. To use it, make the material a NeL Material in 3ds Max.")
 	    .arg(fromUtf8(paramLabel(key)));
 }
@@ -281,20 +284,29 @@ struct CNodeMaker
 		const PIPELINE::MAX::BUILTIN::CStdMat2 *standard = dynamic_cast<const PIPELINE::MAX::BUILTIN::CStdMat2 *>(mtl);
 		if (editable && standard && Writer && index != IndexOf.end() && Writer->standardWritable(index->second, why))
 		{
-			// its parameters are the values the file stores and the textures the export takes of its maps; the rest
-			// of a NeL Material's parameters is none of its own and stays at the defaults (what the built material
-			// would give for them follows the values, the alpha test the opacity: it is said where it is shown,
-			// from the material as built then)
+			// its parameters are the values the file stores and the maps the export reads of it, as the file stores
+			// them: the Diffuse map in texture slot 1, the Specular map in texture slot 2, the Opacity map in a
+			// place of its own. The rest of a NeL Material's parameters is none of its own and stays at the defaults
+			// (what the built material would give for them follows the values, the alpha test the opacity and the
+			// Opacity map: it is said where it is shown, from the material as built then)
 			NLMTL::CMaterialParams own = NLMTL::newMaterialParams(toUtf8(node.name()));
 			own.Kind = NLMTL::MaterialOther;
 			for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
-				own.Slots[s] = params.Slots[s];
+			{
+				own.Slots[s].Enabled = false;
+				own.Slots[s].TexGen = false;
+				own.Slots[s].resetTexMap();
+			}
 			// (a value a controller drives is none the file stores as a value: it shows what the export uses for it)
 			CMaxMaterialWriter::standardExportDefaults(own);
 			CMaxMaterialWriter::readStandardValues(standard, own);
+			std::vector<std::string> messages;
+			CMaxMaterialWriter::readStandardMaps(standard, own, &messages);
 			node.setParams(own);
 			node.setName(node.name());
 			node.setReadOnlyReason(QString());
+			for (size_t i = 0; i < messages.size(); ++i)
+				node.addProblem(SProblem(SeverityWarning, ProblemLoad, QString("Diffuse map: %1").arg(fromUtf8(messages[i]))));
 			return;
 		}
 		node.setParams(params);
@@ -1441,8 +1453,8 @@ SBackendCapabilities CMaxBackend::capabilities() const
 	                           "assign it to its objects there.";
 	c.CanConvertStandard = false;
 	c.ConvertStandardUnavailable = "A Standard material of a .max file is made a NeL Material in 3ds Max: in its Material Editor, change the type from "
-	                               "Standard to NeL Material and keep the old material as sub-material. The values the export reads of a Standard "
-	                               "material are edited here as they are.";
+	                               "Standard to NeL Material and keep the old material as sub-material. The values and the maps the export reads of "
+	                               "a Standard material are edited here as they are.";
 	c.CanEditStandard = true;
 	c.CanChooseStorage = false;
 	c.ChooseStorageUnavailable = "A .max file holds its NeL materials itself.";
@@ -1906,7 +1918,9 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		CSceneClass *mtl = m_MaterialOf[standards[i]];
 		PIPELINE::MAX::BUILTIN::CStdMat2 *standard = dynamic_cast<PIPELINE::MAX::BUILTIN::CStdMat2 *>(mtl);
 		std::string why;
-		if (!standard || !CMaxMaterialWriter::setStandardValues(standard, document.node(standards[i])->params(), why))
+		if (!standard || !CMaxMaterialWriter::setStandardValues(standard, document.node(standards[i])->params(), why)
+		    || !(m_LoadedWriter ? m_LoadedWriter->setStandardMaps(standard, document.node(standards[i])->params(), why)
+		                        : (why = "the file takes no edits", false)))
 		{
 			error = QString("The Standard material '%1' cannot take its values in the view: %2.")
 			            .arg(document.node(standards[i])->name(), standard ? fromUtf8(why) : QString("it is no Standard material"));
@@ -2039,7 +2053,7 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 		}
 		else if (n->kind() == NodeStandard && n->readOnlyReason().isEmpty())
 		{
-			// a Standard material edited in place: its name, and the values the export reads of it
+			// a Standard material edited in place: its name, and the values and maps the export reads of it
 			const NLMTL::CMaterialParams &params = ids[i] == overrideId && overrideParams ? *overrideParams : n->params();
 			if (n->name() != loaded->second.Name)
 				writer.writeName(si->second, toUtf8(n->name()), apply, wp);
@@ -2051,7 +2065,7 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 				continue;
 			}
 			if (!CMaxMaterialWriter::standardDifferences(file, params).empty())
-				writer.writeStandard(si->second, params, apply, wp);
+				writer.writeStandard(si->second, params, apply, wp, wn);
 		}
 		else if (n->name() != loaded->second.Name)
 		{
@@ -2244,11 +2258,14 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 				differences << QString("'%1': the name reads back as '%2'").arg(n->name(), fromUtf8(MATBUILD::materialName(sc)));
 			if (n->kind() == NodeStandard && n->readOnlyReason().isEmpty())
 			{
-				// a Standard material edited in place reads back with the values of the document
+				// a Standard material edited in place reads back with the values and the maps of the document
 				const PIPELINE::MAX::BUILTIN::CStdMat2 *standard = dynamic_cast<const PIPELINE::MAX::BUILTIN::CStdMat2 *>(sc);
 				NLMTL::CMaterialParams read = n->params();
 				if (standard)
+				{
 					CMaxMaterialWriter::readStandardValues(standard, read);
+					CMaxMaterialWriter::readStandardMaps(standard, read);
+				}
 				const std::vector<std::string> d = standard ? CMaxMaterialWriter::standardDifferences(read, n->params()) : std::vector<std::string>(1, "the material");
 				for (size_t k = 0; k < d.size(); ++k)
 					differences << QString("'%1': %2 does not read back as it was written").arg(n->name(), fromUtf8(d[k]));
@@ -2460,8 +2477,9 @@ bool CMaxBackend::canEditParam(const CDocument &document, TNodeId id, const NLMT
 	const CMaterialNode *n = document.node(id);
 	if (n && n->kind() == NodeStandard)
 	{
-		// the values the export reads of a Standard material, and nothing else
-		if (key.isTexField() || !CMaxMaterialWriter::isStandardValue(key.Param))
+		// the values and the maps the export reads of a Standard material, and nothing else
+		const bool value = key.isParam() && CMaxMaterialWriter::isStandardValue(key.Param);
+		if (!value && !CMaxMaterialWriter::isStandardMapKey(key))
 		{
 			if (reason)
 				*reason = notOfAStandard(key);
@@ -2471,7 +2489,15 @@ bool CMaxBackend::canEditParam(const CDocument &document, TNodeId id, const NLMT
 		std::string why = m_SaveUnavailable.isEmpty() ? std::string("the material is not one the file was loaded with") : toUtf8(m_SaveUnavailable);
 		if (!m_LoadedWriter || !m_SaveUnavailable.isEmpty() || !storageIndex(id, index))
 			return answer(false, why, reason);
-		return answer(m_LoadedWriter->standardValueWritable(index, key.Param, why), why, reason);
+		if (value)
+			return answer(m_LoadedWriter->standardValueWritable(index, key.Param, why), why, reason);
+		return answer(m_LoadedWriter->standardMapWritable(index, key, why), why, reason);
+	}
+	if (key.isStandardField())
+	{
+		if (reason)
+			*reason = QString("%1 is a setting of a Standard material, which this material is not.").arg(fromUtf8(paramLabel(key)));
+		return false;
 	}
 	return paramWritable(id, key, reason);
 }
@@ -2479,12 +2505,20 @@ bool CMaxBackend::canEditParam(const CDocument &document, TNodeId id, const NLMT
 bool CMaxBackend::paramRange(const CDocument &document, TNodeId id, const NLMTL::CParamKey &key, float &minimum, float &maximum) const
 {
 	const CMaterialNode *n = document.node(id);
-	return n && n->kind() == NodeStandard && !key.isTexField() && CMaxMaterialWriter::standardValueRange(key.Param, minimum, maximum);
+	return n && n->kind() == NodeStandard && key.isParam() && CMaxMaterialWriter::standardValueRange(key.Param, minimum, maximum);
 }
 
 bool CMaxBackend::canEditTrack(const CDocument &document, TNodeId id, uint slot, NLMTL::TTexMatCoord coord, QString *reason) const
 {
-	(void)document;
+	const CMaterialNode *n = document.node(id);
+	if (n && n->kind() == NodeStandard)
+	{
+		// (the export's Standard path builds no texture matrix animation: the keys of a map of it are nothing it reads)
+		if (reason)
+			*reason = QString("The export does not animate the texture of a Standard material. To animate it, make the material a NeL Material in "
+			                  "3ds Max.");
+		return false;
+	}
 	return trackWritable(id, slot, coord, reason);
 }
 

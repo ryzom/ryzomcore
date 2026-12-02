@@ -65,8 +65,14 @@
 #include <nel/misc/path.h>
 #include <nel/3d/animation.h>
 #include <nel/3d/material.h>
+#include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base.h>
+#include <nel/3d/mesh_geom.h>
+#include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/shape.h>
+#include <nel/3d/texture_file.h>
+#include <nel/3d/vertex_buffer.h>
 #include <nel/pipeline/asset_paths.h>
 
 #include "doc/document.h"
@@ -111,6 +117,7 @@ const std::string s_Street = std::string(NEL_REPO_SOURCE) + "nel/samples/3d/clus
 #define SAVE_WATERFALL "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max"
 #define SAVE_DERIVED "stuff/tryker/agents/accessories/tr_wea_petit_bouclier.max"
 #define SAVE_WATER "landscape/water/meshes/lacustre/tryker_newbie/watertryker_nb.max"
+#define SAVE_STANDARD_MAPS "stuff/fyros/agents/actors/male/animation/anims/fy_hom_pa_mort.max"
 
 std::vector<uint8> bytesOf(const std::string &path)
 {
@@ -1013,8 +1020,9 @@ PIPELINE::MAX::BUILTIN::CBitmapTex *delegateCopy(PIPELINE::MAX::CMaxDocument &d,
 
 // A texmap whose placement is named by one of its own parameter blocks, and shared with the copy of it the Standard
 // material under the NeL material shows (cp_hof_select.max: every NeL Multi Bitmap slot of the characters): its file
-// names and its placement are written, only objects of the edited material change, and a file the copy shows follows
-// the slot, so that the modelling program's viewport shows the slot's texture
+// names, its placement and its crop are written, only objects of the edited material change, and the file and the
+// crop the copy shows follow the slot, so that the modelling program's viewport shows the slot's texture as cropped;
+// the copy keeps its name
 TEST_F(CUTMtledDocMaxSave, ATexmapSharedWithinItsMaterialIsEdited)
 {
 	CSession session;
@@ -1047,15 +1055,31 @@ TEST_F(CUTMtledDocMaxSave, ATexmapSharedWithinItsMaterialIsEdited)
 		}
 	}
 	ASSERT_NE(NoNode, id) << "no NeL Multi Bitmap slot shown through a copy";
+	std::string copyName;
+	{
+		PIPELINE::MAX::CMaxDocument d;
+		std::string err;
+		ASSERT_TRUE(d.load(copy, err)) << err;
+		copyName = delegateCopy(d, index, slot)->name();
+	}
 	QString why;
 	const CParamKey file1(textureParam(slot), TexFieldMultiFile1), preview(textureParam(slot), TexFieldFile), offset(textureParam(slot), TexFieldUOffset);
+	const CParamKey cropU(textureParam(slot), TexFieldCropU), cropApply(textureParam(slot), TexFieldCropApply);
 	ASSERT_TRUE(backend->paramWritable(id, file1, &why)) << why.toStdString();
 	ASSERT_TRUE(backend->paramWritable(id, preview, &why)) << why.toStdString();
 	ASSERT_TRUE(backend->paramWritable(id, offset, &why)) << why.toStdString();
+	ASSERT_TRUE(backend->paramWritable(id, cropU, &why)) << why.toStdString();
+	ASSERT_TRUE(backend->paramWritable(id, cropApply, &why)) << why.toStdString();
+	const bool applied = doc->node(id)->params().Slots[slot].CropApply;
 	ASSERT_TRUE(doc->setParam(id, file1, CParamValue::fromString("e1_set1.tga"), 0, &why)) << why.toStdString();
 	ASSERT_TRUE(doc->setParam(id, preview, CParamValue::fromString("R:\\graphics\\e1_test\\e1_preview.tga"), 0, &why)) << why.toStdString();
 	ASSERT_TRUE(doc->setParam(id, offset, CParamValue::fromFloat(0.25f), 0, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setParam(id, cropU, CParamValue::fromFloat(0.125f), 0, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setParam(id, cropApply, CParamValue::fromBool(!applied), 0, &why)) << why.toStdString();
 	expectSaveOk(doc);
+	// (the copy showed the crop of the slot: no note says it showed another)
+	for (const QString &note : doc->saveNotes())
+		EXPECT_FALSE(note.contains("showed another crop")) << note.toStdString();
 	std::set<uint32> edited;
 	edited.insert(index);
 	expectLocal(originalCopy, copy, edited);
@@ -1068,6 +1092,13 @@ TEST_F(CUTMtledDocMaxSave, ATexmapSharedWithinItsMaterialIsEdited)
 		ASSERT_TRUE(shown) << "the copy shares the placement still";
 		ASSERT_TRUE(shown->path(path, err)) << err;
 		EXPECT_EQ("R:\\graphics\\e1_test\\e1_preview.tga", path) << "the copy the delegate shows follows the file of the slot";
+		float u = 0.f;
+		bool apply = applied;
+		ASSERT_TRUE(shown->cropValue(PIPELINE::MAX::BUILTIN::CBitmapTex::CropU, u));
+		EXPECT_FLOAT_EQ(0.125f, u) << "the copy the delegate shows follows the crop of the slot";
+		ASSERT_TRUE(shown->cropApply(apply));
+		EXPECT_EQ(!applied, apply);
+		EXPECT_EQ(copyName, shown->name()) << "the copy keeps its name";
 	}
 	expectUndoAllGivesOriginal(doc, original);
 	session.close(doc);
@@ -1621,8 +1652,12 @@ TEST_F(CUTMtledDocMaxSave, StandardMaterialEditedInPlace)
 		EXPECT_FALSE(doc->setParams(id, both, 0, QString(), &error)) << "a step with one value a Standard material has not is refused as a whole";
 		EXPECT_EQ(steps, doc->undoStack()->count());
 	}
+	// (this material has no Diffuse map: its fields have nothing to be written into; the Specular map itself is
+	// never edited)
 	EXPECT_FALSE(doc->canEditParam(id, CParamKey(textureParam(0), TexFieldUOffset), &error));
-	EXPECT_TRUE(error.contains("The Diffuse map of a Standard material is not changed here")) << error.toStdString();
+	EXPECT_TRUE(error.contains("holds no texmap")) << error.toStdString();
+	EXPECT_FALSE(doc->canEditParam(id, CParamKey(textureParam(1), TexFieldUOffset), &error));
+	EXPECT_TRUE(error.contains("only that there is one, switched on")) << error.toStdString();
 	// and its name
 	const QString oldName = doc->node(id)->name();
 	const QString newName = oldName + " renamed";
@@ -1769,6 +1804,442 @@ TEST_F(CUTMtledDocMaxSave, StandardMaterialEditedInPlace)
 	session.close(doc);
 }
 
+namespace {
+
+/// The file name the built material has for its first texture, empty without one
+std::string firstTextureOf(const NL3D::CMaterial &material)
+{
+	NL3D::ITexture *texture = const_cast<NL3D::CMaterial &>(material).getTexture(0);
+	if (const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(texture))
+		return NLMISC::toLowerAscii(file->getFileName());
+	return std::string();
+}
+
+/// The texture coordinates of every vertex of a mesh shape (of its first level when it has several), channel after
+/// channel; empty for a shape of another class
+std::vector<float> shapeUVs(NL3D::IShape *shape)
+{
+	const NL3D::CVertexBuffer *vb = nullptr;
+	if (NL3D::CMesh *m = dynamic_cast<NL3D::CMesh *>(shape))
+		vb = &m->getVertexBuffer();
+	else if (NL3D::CMeshMRM *m = dynamic_cast<NL3D::CMeshMRM *>(shape))
+		vb = &m->getVertexBuffer();
+	else if (NL3D::CMeshMultiLod *m = dynamic_cast<NL3D::CMeshMultiLod *>(shape))
+	{
+		bool coarse = false;
+		const NL3D::IMeshGeom *g = m->getNumSlotMesh() > 0 ? m->getSlotMesh(0, coarse) : nullptr;
+		if (const NL3D::CMeshGeom *mg = dynamic_cast<const NL3D::CMeshGeom *>(g))
+			vb = &mg->getVertexBuffer();
+		else if (const NL3D::CMeshMRMGeom *mg = dynamic_cast<const NL3D::CMeshMRMGeom *>(g))
+			vb = &mg->getVertexBuffer();
+	}
+	std::vector<float> uvs;
+	if (!vb)
+		return uvs;
+	NL3D::CVertexBufferRead read;
+	vb->lock(read);
+	for (uint8 stage = 0; stage < NL3D::CVertexBuffer::MaxStage; ++stage)
+	{
+		if ((vb->getVertexFormat() & (NL3D::CVertexBuffer::TexCoord0Flag << stage)) == 0)
+			continue;
+		for (uint v = 0; v < vb->getNumVertices(); ++v)
+		{
+			const NLMISC::CUV *uv = read.getTexCoordPointer(v, stage);
+			uvs.push_back(uv->U);
+			uvs.push_back(uv->V);
+		}
+	}
+	return uvs;
+}
+
+} // namespace
+
+// The maps of a Standard material are edited in place: the Diffuse map is in texture slot 1 of its parameters as the
+// file stores it (the authored path, the placement, the enable of the map slot), and its file, its placement and its
+// enable are written into the Bitmap and the map slot; the enables of the Opacity and the Specular map are written
+// alone; each shows in the material the export's path builds, in the saved file and after a reload, and every edit
+// undone and saved gives the file back
+TEST_F(CUTMtledDocMaxSave, StandardMapsEditedInPlace)
+{
+	// (most scenes of the graphics folder keep their Standard materials in the sample slots: these two have some on
+	// their meshes, with a Diffuse map that is a Bitmap)
+	const char *files[] = { SAVE_STANDARD_MAPS, "stuff/zorai/agents/actors/female/animation/anims/zo_hof_fus_course.max" };
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = nullptr;
+	TNodeId id = NoNode;
+	QString error;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && id == NoNode; ++f)
+	{
+		doc = openCopy(session, files[f], copy);
+		ASSERT_TRUE(doc);
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+		{
+			const CMaterialNode *n = doc->node(ids[i]);
+			if (n->kind() == NodeStandard && doc->canEdit(ids[i]) && !doc->shapesUsing(ids[i]).empty() && n->params().Slots[0].Kind == TexMapBitmap
+			    && n->params().Slots[0].Enabled && !n->params().OpacityMap.Present && doc->canEditParam(ids[i], CParamKey(textureParam(0), TexFieldFile))
+			    && doc->canEditParam(ids[i], CParamKey(textureParam(0), TexFieldUTiling)))
+				id = ids[i];
+		}
+		if (id == NoNode)
+			session.close(doc);
+		else
+			std::cout << "  " << files[f] << ": Standard material '" << toUtf8(doc->node(id)->name()) << "'" << std::endl;
+	}
+	ASSERT_NE(NoNode, id) << "none of the files has a Standard material on a shape with a Diffuse Bitmap of its own and no Opacity map";
+	const std::vector<uint8> original = bytesOf(copy);
+	const CMaterialParams before = doc->node(id)->params();
+	EXPECT_EQ(MaterialOther, before.Kind);
+	// the Diffuse map of the document is the Bitmap as the file stores it: the path as authored, which the exporter's
+	// material names by its file name
+	NL3D::CMaterial builtBefore;
+	ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, builtBefore));
+	const std::string authored = before.Slots[0].File;
+	ASSERT_FALSE(authored.empty());
+	EXPECT_EQ(NLMISC::toLowerAscii(NLMISC::CFile::getFilename(authored)), firstTextureOf(builtBefore));
+	EXPECT_NE(std::string::npos, authored.find_first_of("\\/")) << "the document holds the file name of the built material, not the path the file stores: " << authored;
+
+	// what is not written: a map put into a slot, taken out or replaced, and the Specular map itself
+	EXPECT_FALSE(doc->setTexMapKind(id, 0, TexMapNone, &error));
+	EXPECT_TRUE(error.contains("take it out or replace it")) << error.toStdString();
+	EXPECT_FALSE(doc->setTexMapKind(id, 0, TexMapMultiBitmap, &error));
+	if (before.Slots[1].Kind == TexMapNone)
+	{
+		EXPECT_FALSE(doc->canEditParam(id, CParamKey(enableSlotParam(1)), &error));
+		EXPECT_TRUE(error.contains("Specular map slot holds no map")) << error.toStdString();
+	}
+	// (a slot without a map has nothing to switch)
+	EXPECT_FALSE(doc->setParam(id, CParamKey(StandardOpacityMapEnabled), CParamValue::fromBool(!before.OpacityMap.Enabled), 0, &error));
+	EXPECT_TRUE(error.contains("Opacity map slot holds no map")) << error.toStdString();
+
+	// the Diffuse map switched off: the material has no texture
+	ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(0)), CParamValue::fromBool(false), 0, &error)) << error.toStdString();
+	// (the step is named after the map, not after the texture slot of a NeL Material the document holds it in)
+	EXPECT_EQ(QString("Diffuse map"), doc->undoStack()->undoText());
+	EXPECT_TRUE(doc->rebuildPending());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	NL3D::CMaterial built;
+	ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, built));
+	EXPECT_TRUE(firstTextureOf(built).empty());
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, built));
+	EXPECT_TRUE(materialBytes(builtBefore) == materialBytes(built)) << "the undo of the switch gives the material of before";
+
+	// another file and another tiling for the Diffuse map
+	const std::string::size_type cut = authored.find_last_of("\\/");
+	const std::string other = authored.substr(0, cut + 1) + "mtled_other_diffuse.tga";
+	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldFile), CParamValue::fromString(other), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldUTiling), CParamValue::fromFloat(before.Slots[0].UTiling + 1.f), 0, &error))
+	    << error.toStdString();
+	EXPECT_EQ(QString("U Tiling of the Diffuse map"), doc->undoStack()->undoText());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, built));
+	EXPECT_EQ("mtled_other_diffuse.tga", firstTextureOf(built));
+	// the shapes that show it have the material
+	for (int shape : doc->shapesUsing(id))
+	{
+		const SDocShape &s = doc->shapes()[shape];
+		NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(s.Shape.getPtr());
+		for (size_t m = 0; mesh && m < s.Materials.size(); ++m)
+			if (s.Materials[m] == id)
+				EXPECT_EQ("mtled_other_diffuse.tga", firstTextureOf(mesh->getMaterial((uint)m))) << toUtf8(s.Name);
+	}
+
+	// saved: the file holds the Bitmap with the file and the tiling, the map slots with their enables, and the
+	// exporter builds the same from it
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	EXPECT_EQ(NodeStandard, doc->node(id)->kind());
+	expectExportMatches(doc);
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(copy, err)) << err;
+		CMaxBackend *backend = maxBackend(doc);
+		uint32 index = 0;
+		ASSERT_TRUE(backend->storageIndex(id, index));
+		const PIPELINE::MAX::BUILTIN::CStdMat2 *standard = dynamic_cast<const PIPELINE::MAX::BUILTIN::CStdMat2 *>(file.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(standard) << "the saved material is no Standard material any more";
+		CMaterialParams stored;
+		CMaxMaterialWriter::readStandardMaps(standard, stored);
+		EXPECT_EQ(other, stored.Slots[0].File);
+		EXPECT_NEAR(before.Slots[0].UTiling + 1.f, stored.Slots[0].UTiling, 0.0001f);
+		EXPECT_TRUE(stored.Slots[0].Enabled);
+		EXPECT_FALSE(stored.OpacityMap.Present);
+		EXPECT_EQ(before.OpacityMap.Enabled, stored.OpacityMap.Enabled);
+		EXPECT_EQ(before.Slots[1].Enabled, stored.Slots[1].Enabled);
+		// the map slots hold the maps they held
+		bool enabledNow = false, enabledThen = false;
+		PIPELINE::MAX::CSceneClass *now = nullptr, *then = nullptr;
+		PIPELINE::MAX::CMaxDocument first;
+		ASSERT_TRUE(first.loadImage(copy, original, err, true)) << err;
+		const PIPELINE::MAX::BUILTIN::CStdMat2 *was = dynamic_cast<const PIPELINE::MAX::BUILTIN::CStdMat2 *>(first.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(was);
+		for (uint slot = 0; slot < PIPELINE::MAX::BUILTIN::CStdMat2::mapCountOf(standard); ++slot)
+		{
+			ASSERT_TRUE(PIPELINE::MAX::BUILTIN::CStdMat2::mapOf(standard, slot, enabledNow, now));
+			ASSERT_TRUE(PIPELINE::MAX::BUILTIN::CStdMat2::mapOf(was, slot, enabledThen, then));
+			uint32 a = 0, b = 0;
+			EXPECT_EQ(now != nullptr, then != nullptr) << slot;
+			if (now && then)
+			{
+				ASSERT_TRUE(file.scene()->container()->findStorageIndex(now, a));
+				ASSERT_TRUE(first.scene()->container()->findStorageIndex(then, b));
+				EXPECT_EQ(a, b) << "map slot " << slot;
+			}
+			EXPECT_EQ(enabledThen, enabledNow) << "map slot " << slot;
+		}
+	}
+
+	// every edit undone and saved: the file as it was
+	expectUndoAllGivesOriginal(doc, original);
+	session.close(doc);
+}
+
+// The switch of the Opacity map of a Standard material: the export alpha tests the material when the Opacity map is on
+// beside a Diffuse map that is exported, so the switch shows in the material the export's path builds; it is written
+// into the enable of the map slot, and the map stays in its slot. (Of the 248,557 Standard materials of the graphics
+// folder that are not under a NeL Material, 23 have an Opacity map, and none has a Specular map.)
+TEST_F(CUTMtledDocMaxSave, StandardOpacityMapSwitchedInPlace)
+{
+	const char *files[] = { "stuff/tryker/vegetations/tr_tr_fleurcollier_a.max", "sfx/meshtoparticle/flymesh.max", "sfx/3dsmax_projects/varynx_shootimpact.max",
+		"stuff/zorai/agents/actors/female/animation/anims/zo_hof_sit_init.max" };
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = nullptr;
+	TNodeId id = NoNode;
+	QString error;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && id == NoNode; ++f)
+	{
+		doc = openCopy(session, files[f], copy);
+		if (!doc)
+			continue;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		// (a material on a shape first; one of the sample slots else, which no shape shows)
+		for (int pass = 0; pass < 2 && id == NoNode; ++pass)
+			for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+			{
+				const CMaterialNode *n = doc->node(ids[i]);
+				if (n->kind() == NodeStandard && doc->canEdit(ids[i]) && n->params().OpacityMap.Present && (pass == 1 || !doc->shapesUsing(ids[i]).empty())
+				    && doc->canEditParam(ids[i], CParamKey(StandardOpacityMapEnabled)))
+					id = ids[i];
+			}
+		if (id == NoNode)
+			session.close(doc);
+		else
+			std::cout << "  " << files[f] << ": Standard material '" << toUtf8(doc->node(id)->name()) << "', "
+			          << (doc->shapesUsing(id).empty() ? "on no shape" : "on a shape") << ", Opacity map: " << doc->node(id)->params().OpacityMap.ClassName
+			          << (doc->node(id)->params().OpacityMap.Enabled ? ", on" : ", off") << std::endl;
+	}
+	ASSERT_NE(NoNode, id) << "none of the files has a Standard material with an Opacity map whose switch is written";
+	const std::vector<uint8> original = bytesOf(copy);
+	const CMaterialParams before = doc->node(id)->params();
+	NL3D::CMaterial builtBefore;
+	ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, builtBefore));
+	// what the export makes of the material as it is: alpha tested by its opacity, or by the Opacity map beside a
+	// Diffuse map that gives the texture
+	const bool textured = !firstTextureOf(builtBefore).empty();
+	const bool opaque = before.pOpacity >= 0.99f;
+	EXPECT_EQ(!opaque || (textured && before.OpacityMap.Enabled), builtBefore.getAlphaTest());
+
+	ASSERT_TRUE(doc->setParam(id, CParamKey(StandardOpacityMapEnabled), CParamValue::fromBool(!before.OpacityMap.Enabled), 0, &error)) << error.toStdString();
+	EXPECT_EQ(QString("Opacity map"), doc->undoStack()->undoText());
+	EXPECT_TRUE(doc->rebuildPending());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	NL3D::CMaterial built;
+	ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, built));
+	EXPECT_EQ(!opaque || (textured && !before.OpacityMap.Enabled), built.getAlphaTest());
+	if (opaque && textured)
+		EXPECT_NE(builtBefore.getAlphaTest(), built.getAlphaTest()) << "the switch of the Opacity map is the alpha test of an opaque, textured material";
+
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	expectExportMatches(doc);
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(copy, err)) << err;
+		CMaxBackend *backend = maxBackend(doc);
+		uint32 index = 0;
+		ASSERT_TRUE(backend->storageIndex(id, index));
+		const PIPELINE::MAX::BUILTIN::CStdMat2 *standard = dynamic_cast<const PIPELINE::MAX::BUILTIN::CStdMat2 *>(file.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(standard);
+		CMaterialParams stored;
+		CMaxMaterialWriter::readStandardMaps(standard, stored);
+		EXPECT_TRUE(stored.OpacityMap.Present);
+		EXPECT_EQ(!before.OpacityMap.Enabled, stored.OpacityMap.Enabled);
+		EXPECT_EQ(before.OpacityMap.ClassName, stored.OpacityMap.ClassName);
+		EXPECT_EQ(before.OpacityMap.Name, stored.OpacityMap.Name);
+		EXPECT_EQ(before.Slots[0].Enabled, stored.Slots[0].Enabled);
+		EXPECT_EQ(before.Slots[0].File, stored.Slots[0].File);
+	}
+	expectUndoAllGivesOriginal(doc, original);
+	session.close(doc);
+}
+
+// An edit of the placement or the crop of the Diffuse map of a Standard material builds the shapes that show the
+// material again, and those of the view are the exporter's of the saved file, byte for byte, UVs included: after a U
+// tiling, and after a crop, which the export puts into the UVs of the mesh (its Standard path writes no texture
+// matrix). Of the placement the mesh build of the export takes nothing (pipeline_max_export_shape/mesh_build.cpp, the
+// UVs of a channel: the crop alone), and the view neither, so the U tiling leaves the UVs as they are in both.
+TEST_F(CUTMtledDocMaxSave, StandardDiffuseEditsGiveTheExportersShapes)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, "stuff/tryker/vegetations/tr_tr_fleurcollier_a.max", copy);
+	ASSERT_TRUE(doc);
+	TNodeId id = NoNode;
+	std::vector<int> shapes;
+	for (TNodeId n : doc->nodeIds())
+	{
+		const CMaterialNode *m = doc->node(n);
+		if (m->kind() != NodeStandard || !doc->canEdit(n) || m->params().Slots[0].Kind != TexMapBitmap || !m->params().Slots[0].Enabled
+		    || !doc->canEditParam(n, CParamKey(textureParam(0), TexFieldUTiling)) || !doc->canEditParam(n, CParamKey(textureParam(0), TexFieldCropApply))
+		    || !doc->canEditParam(n, CParamKey(textureParam(0), TexFieldCropW)))
+			continue;
+		// (a skinned shape is built rigid in the view: compared byte for byte are the others)
+		for (int s : doc->shapesUsing(n))
+			if (doc->shapes()[s].Shape && !doc->shapes()[s].Skinned && !shapeUVs(doc->shapes()[s].Shape).empty())
+				shapes.push_back(s);
+		if (!shapes.empty())
+		{
+			id = n;
+			break;
+		}
+	}
+	ASSERT_NE(NoNode, id) << "no Standard material with a Diffuse Bitmap whose tiling and crop take edits on a mesh that is not skinned";
+	std::cout << "  Standard material '" << toUtf8(doc->node(id)->name()) << "' on " << shapes.size() << " shape(s)" << std::endl;
+	const std::vector<uint8> original = bytesOf(copy);
+	// the view's shapes of the material, by the name of their files, and their UVs
+	const auto viewShapes = [&](std::map<std::string, std::string> &bytes, std::map<std::string, std::vector<float>> &uvs) {
+		bytes.clear();
+		uvs.clear();
+		for (int s : shapes)
+		{
+			const SDocShape &shape = doc->shapes()[s];
+			const std::string name = NLMISC::toLowerAscii(toUtf8(shape.Name)) + ".shape";
+			bytes[name] = shapeBytes(shape.Shape);
+			uvs[name] = shapeUVs(shape.Shape);
+		}
+	};
+	// saved and exported: the exporter's shapes are the view's
+	const auto expectExportIsView = [&](const char *edit) {
+		SCOPED_TRACE(edit);
+		std::map<std::string, std::string> bytes;
+		std::map<std::string, std::vector<float>> uvs;
+		viewShapes(bytes, uvs);
+		expectSaveOk(doc);
+		SExport ex;
+		ASSERT_TRUE(runExporter(copy, m_Scratch.dir() + "export/", true, ex)) << ex.Output.toStdString();
+		for (std::map<std::string, std::string>::const_iterator it = bytes.begin(); it != bytes.end(); ++it)
+		{
+			std::map<std::string, std::string>::const_iterator exported = ex.Shapes.find(it->first);
+			ASSERT_TRUE(exported != ex.Shapes.end()) << it->first << " is not exported";
+			NLMISC::CSmartPtr<NL3D::IShape> shape = loadShape(exported->second);
+			ASSERT_TRUE(shape) << it->first;
+			EXPECT_TRUE(shapeUVs(shape) == uvs[it->first]) << it->first << ": the exporter's UVs are not the view's";
+			// (the exporter writes the stream versions of the game's older readers: read, and written as this process
+			// writes)
+			EXPECT_TRUE(shapeBytes(shape) == it->second) << it->first << ": the exporter's shape of the saved file is not the one the view built";
+		}
+	};
+	std::map<std::string, std::string> loadedBytes;
+	std::map<std::string, std::vector<float>> loadedUVs;
+	viewShapes(loadedBytes, loadedUVs);
+
+	QString error;
+	const CTextureSlot diffuse = doc->node(id)->params().Slots[0];
+	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldUTiling), CParamValue::fromFloat(diffuse.UTiling * 2.f + 1.f), 0, &error))
+	    << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	expectExportIsView("U tiling");
+
+	// the crop: the UVs of the shapes are cut to it
+	if (!diffuse.CropApply)
+		ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldCropApply), CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldCropW), CParamValue::fromFloat(diffuse.CropW == 0.5f ? 0.25f : 0.5f), 0, &error))
+	    << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	std::map<std::string, std::string> croppedBytes;
+	std::map<std::string, std::vector<float>> croppedUVs;
+	viewShapes(croppedBytes, croppedUVs);
+	EXPECT_TRUE(croppedUVs != loadedUVs) << "the view's shapes have the UVs of the load after the crop";
+	expectExportIsView("crop");
+
+	expectUndoAllGivesOriginal(doc, original);
+	session.close(doc);
+}
+
+// The Diffuse map of a Standard material whose texmap another map slot of the material shows too: an edit of the
+// Diffuse map changes that map with it. Where the document holds what that map shows, the edit is refused with that
+// reason before it is made, not by the save: the Specular map (its texmap as a whole), the Opacity map (its name).
+// No Standard material of the graphics folder shares its Diffuse map so: the file is made from one whose Opacity map
+// is a map of its own. (Of the Specular map no such file is made: in the Standard materials with a Diffuse Bitmap
+// that are not under a NeL Material, of the first 3,000 files of the folder by name, the Specular map slot stores
+// nothing a map put there needs.)
+TEST_F(CUTMtledDocMaxSave, StandardDiffuseSharedWithTheOpacityMap)
+{
+	const std::string copy = m_Scratch.dir() + "files/shared_diffuse.max";
+	ASSERT_TRUE(copyTo(m_Graphics + "stuff/tryker/vegetations/tr_tr_fleurcollier_a.max", copy));
+	uint32 index = 0;
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(copy, err)) << err;
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		PIPELINE::MAX::BUILTIN::CStdMat2 *standard = nullptr;
+		PIPELINE::MAX::CSceneClass *diffuse = nullptr;
+		for (uint32 i = 0; i < container->storageObjectCount() && !standard; ++i)
+		{
+			PIPELINE::MAX::BUILTIN::CStdMat2 *s = dynamic_cast<PIPELINE::MAX::BUILTIN::CStdMat2 *>(container->getByStorageIndex(i));
+			bool on = false;
+			PIPELINE::MAX::CSceneClass *opacity = nullptr;
+			if (!s || !PIPELINE::MAX::BUILTIN::CStdMat2::mapOf(s, PIPELINE::MAX::BUILTIN::CStdMat2::MapDiffuse, on, diffuse) || !diffuse
+			    || !dynamic_cast<PIPELINE::MAX::BUILTIN::CBitmapTex *>(diffuse) || !PIPELINE::MAX::BUILTIN::CStdMat2::mapOf(s, PIPELINE::MAX::BUILTIN::CStdMat2::MapOpacity, on, opacity)
+			    || !opacity || opacity == diffuse)
+				continue;
+			standard = s;
+			index = i;
+		}
+		ASSERT_TRUE(standard) << "no Standard material with a Diffuse Bitmap and an Opacity map of its own";
+		ASSERT_TRUE(standard->setMap(PIPELINE::MAX::BUILTIN::CStdMat2::MapOpacity, diffuse, true, err)) << err;
+		PIPELINE::MAX::CMaxDocument::SSaveOptions options;
+		options.KeepBackup = false;
+		ASSERT_TRUE(file.save(err, options)) << err;
+	}
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	const TNodeId id = (TNodeId)index + 1;
+	ASSERT_TRUE(doc->node(id) && doc->node(id)->kind() == NodeStandard && doc->canEdit(id));
+	const std::vector<uint8> original = bytesOf(copy);
+	const CTextureSlot diffuse = doc->node(id)->params().Slots[0];
+	EXPECT_EQ(diffuse.Name, doc->node(id)->params().OpacityMap.Name);
+	QString error;
+	// the name: the page shows the name of the Opacity map
+	EXPECT_FALSE(doc->canEditParam(id, CParamKey(textureParam(0), TexFieldName), &error));
+	EXPECT_TRUE(error.contains("the Opacity map shows the same map as the Diffuse map")) << error.toStdString();
+	EXPECT_FALSE(doc->setParam(id, CParamKey(textureParam(0), TexFieldName), CParamValue::fromString(diffuse.Name + " renamed"), 0, &error));
+	// another file: the Opacity map shows it too, which the export does not read of it; the save reads the material back
+	const std::string::size_type cut = diffuse.File.find_last_of("\\/");
+	const std::string other = diffuse.File.substr(0, cut + 1) + "mtled_shared_diffuse.tga";
+	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldFile), CParamValue::fromString(other), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_pGlossiness), CParamValue::fromFloat(doc->node(id)->params().pGlossiness == 0.5f ? 0.25f : 0.5f), 0, &error))
+	    << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << "the view builds the material again after the edit of the shared map: " << error.toStdString();
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	expectUndoAllGivesOriginal(doc, original);
+	session.close(doc);
+}
+
 // Writes the files a probe of the modelling program opens (max_probes, the written-file batches): a Standard material
 // edited in place, and a NeL Material whose basic values were edited, which the save mirrors into the Standard
 // material under it. Disabled: run with MTLED_PROBE_OUT naming the folder that takes them.
@@ -1811,6 +2282,73 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_WrittenFilesForTheProbe)
 		ASSERT_TRUE(copyTo(copy, folder + cases[c].Name)) << folder;
 		std::cout << "  " << cases[c].Name << ": material '" << toUtf8(doc->node(id)->name()) << "' of " << cases[c].File << ", Diffuse 64 128 191, Opacity 50, 2-Sided "
 		          << (before.bTwoSided ? "off" : "on") << ", Specular Level 40" << std::endl;
+		session.close(doc);
+	}
+}
+
+// Writes the files of the probe batch of the maps of a Standard material edited in place (max_probes, the third
+// written-file batch): the Diffuse map switched off, the Diffuse map with another file and another tiling, and an
+// Opacity map switched off. Disabled: run with MTLED_PROBE_OUT naming the folder that takes them.
+TEST_F(CUTMtledDocMaxSave, DISABLED_WrittenMapFilesForTheProbe)
+{
+	const char *out = getenv("MTLED_PROBE_OUT");
+	if (!out || !*out)
+		GTEST_SKIP() << "MTLED_PROBE_OUT is not set";
+	const std::string folder = NLMISC::CPath::standardizePath(out, true);
+	struct SCase
+	{
+		const char *File;
+		const char *Name;
+		// 0: the Diffuse map switched off; 1: its file and U tiling; 2: the Opacity map switched off
+		int What;
+	};
+	const SCase cases[] = { { SAVE_STANDARD_MAPS, "standard_diffuse_off.max", 0 }, { SAVE_STANDARD_MAPS, "standard_diffuse_file.max", 1 },
+		{ "stuff/tryker/vegetations/tr_tr_fleurcollier_a.max", "standard_opacity_off.max", 2 } };
+	for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+	{
+		CSession session;
+		ASSERT_TRUE(init(session));
+		std::string copy;
+		CDocument *doc = openCopy(session, cases[c].File, copy);
+		ASSERT_TRUE(doc);
+		TNodeId id = NoNode;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		for (size_t i = 0; i < ids.size() && id == NoNode; ++i)
+		{
+			const CMaterialNode *n = doc->node(ids[i]);
+			if (n->kind() != NodeStandard || !doc->canEdit(ids[i]) || doc->shapesUsing(ids[i]).empty())
+				continue;
+			const CMaterialParams &p = n->params();
+			if (cases[c].What == 2 ? (p.OpacityMap.Present && p.OpacityMap.Enabled && doc->canEditParam(ids[i], CParamKey(StandardOpacityMapEnabled)))
+			                       : (p.Slots[0].Kind == TexMapBitmap && p.Slots[0].Enabled && doc->canEditParam(ids[i], CParamKey(textureParam(0), TexFieldFile))))
+				id = ids[i];
+		}
+		ASSERT_NE(NoNode, id) << cases[c].File;
+		const CMaterialParams before = doc->node(id)->params();
+		QString error;
+		std::string what;
+		if (cases[c].What == 0)
+		{
+			ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(0)), CParamValue::fromBool(false), 0, &error)) << error.toStdString();
+			what = "Diffuse map switched off (was on; its Bitmap '" + before.Slots[0].Name + "' stays in the slot)";
+		}
+		else if (cases[c].What == 1)
+		{
+			const std::string::size_type cut = before.Slots[0].File.find_last_of("\\/");
+			const std::string other = before.Slots[0].File.substr(0, cut + 1) + "mtled_probe_other.tga";
+			ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldFile), CParamValue::fromString(other), 0, &error)) << error.toStdString();
+			ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldUTiling), CParamValue::fromFloat(2.5f), 0, &error)) << error.toStdString();
+			what = "Diffuse map: file '" + other + "' (was '" + before.Slots[0].File + "'), U tiling 2.5 (was " + NLMISC::toString(before.Slots[0].UTiling) + ")";
+		}
+		else
+		{
+			ASSERT_TRUE(doc->setParam(id, CParamKey(StandardOpacityMapEnabled), CParamValue::fromBool(false), 0, &error)) << error.toStdString();
+			what = "Opacity map switched off (was on; the map '" + before.OpacityMap.Name + "', " + before.OpacityMap.ClassName + ", stays in the slot)";
+		}
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		expectSaveOk(doc);
+		ASSERT_TRUE(copyTo(copy, folder + cases[c].Name)) << folder;
+		std::cout << "  " << cases[c].Name << ": material '" << toUtf8(doc->node(id)->name()) << "' of " << cases[c].File << ": " << what << std::endl;
 		session.close(doc);
 	}
 }
@@ -3345,6 +3883,295 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusWritability)
 		for (std::map<std::string, uint>::const_iterator r = it->second.Reasons.begin(); r != it->second.Reasons.end(); ++r)
 			std::cout << "WRITABILITY   " << r->second << " x " << r->first << std::endl;
 	}
+}
+
+// What the page of a Standard material can write of its maps, over a sample of the folder (same options as the
+// property test): per key the Standard materials where it can, and the reasons where it cannot, with the first files
+// of each kind of map. Opens the files of the folder read-only; prints a table.
+TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusStandardMaps)
+{
+	const SPropertyOptions opt = propertyOptions();
+	std::vector<std::string> all;
+	{
+		std::vector<std::string> found;
+		NLMISC::CPath::getPathContent(m_Graphics, true, false, true, found);
+		for (size_t i = 0; i < found.size(); ++i)
+			if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(found[i])) == "max") all.push_back(found[i].substr(m_Graphics.size()));
+		std::sort(all.begin(), all.end());
+	}
+	std::mt19937 pick(opt.Seed);
+	std::shuffle(all.begin(), all.end(), pick);
+	std::map<std::string, STally> keys;
+	std::map<std::string, std::vector<std::string>> examples;
+	STally materials;
+	uint withStandard = 0, opened = 0;
+	for (size_t f = 0; f < all.size() && withStandard < opt.Count; ++f)
+	{
+		CSession session;
+		ASSERT_TRUE(init(session));
+		CDocument *doc = session.open(QString::fromStdString(m_Graphics + all[f]), OpenBlocking);
+		if (!doc || !doc->isLoaded())
+		{
+			if (doc) session.close(doc);
+			continue;
+		}
+		++opened;
+		const std::vector<TNodeId> ids = doc->nodeIds();
+		bool any = false;
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			const CMaterialNode *n = doc->node(ids[i]);
+			if (n->kind() != NodeStandard) continue;
+			QString why;
+			const bool editable = doc->canEdit(ids[i], &why);
+			materials.add(editable, why);
+			if (!editable) continue;
+			any = true;
+			const CMaterialParams &p = n->params();
+			const bool onShape = !doc->shapesUsing(ids[i]).empty();
+			std::string kinds;
+			const char *names[3] = { "diffuse", "specular", "opacity" };
+			const CParamKey enables[3] = { CParamKey(enableSlotParam(0)), CParamKey(enableSlotParam(1)), CParamKey(StandardOpacityMapEnabled) };
+			const bool present[3] = { p.Slots[0].Kind != TexMapNone, p.Slots[1].Kind != TexMapNone, p.OpacityMap.Present };
+			for (uint m = 0; m < 3; ++m)
+			{
+				if (!present[m]) continue;
+				const bool ok = doc->canEditParam(ids[i], enables[m], &why);
+				keys[std::string(names[m]) + ".enable"].add(ok, why);
+				if (ok && onShape) kinds += std::string(kinds.empty() ? "" : "+") + names[m];
+			}
+			if (p.Slots[0].Kind == TexMapBitmap || p.Slots[0].Kind == TexMapMultiBitmap)
+			{
+				const std::string kind = p.Slots[0].Kind == TexMapBitmap ? "bitmap" : "multi";
+				const bool file = doc->canEditParam(ids[i], CParamKey(textureParam(0), TexFieldFile), &why);
+				keys["diffuse." + kind + ".file"].add(file, why);
+				keys["diffuse." + kind + ".uTiling"].add(doc->canEditParam(ids[i], CParamKey(textureParam(0), TexFieldUTiling), &why), why);
+				keys["diffuse." + kind + ".cropApply"].add(doc->canEditParam(ids[i], CParamKey(textureParam(0), TexFieldCropApply), &why), why);
+				if (file && onShape) kinds += "+file";
+			}
+			else if (p.Slots[0].Kind != TexMapNone)
+				++keys["diffuse.other " + p.Slots[0].ClassName].Yes;
+			if (!kinds.empty() && examples[kinds].size() < 4) examples[kinds].push_back(all[f] + " '" + toUtf8(n->name()) + "'");
+		}
+		if (any) ++withStandard;
+		session.close(doc);
+	}
+	std::cout << "STANDARD MAPS files=" << opened << " with-editable-standard=" << withStandard << " standard-materials=" << (materials.Yes + materials.No)
+	          << " editable=" << materials.Yes << std::endl;
+	for (std::map<std::string, uint>::const_iterator it = materials.Reasons.begin(); it != materials.Reasons.end(); ++it)
+		std::cout << "STANDARD MAPS   material " << it->second << " x " << it->first << std::endl;
+	for (std::map<std::string, STally>::const_iterator it = keys.begin(); it != keys.end(); ++it)
+	{
+		std::cout << "STANDARD MAPS " << it->first << " " << it->second.Yes << "/" << (it->second.Yes + it->second.No) << std::endl;
+		for (std::map<std::string, uint>::const_iterator r = it->second.Reasons.begin(); r != it->second.Reasons.end(); ++r)
+			std::cout << "STANDARD MAPS   " << r->second << " x " << r->first << std::endl;
+	}
+	for (std::map<std::string, std::vector<std::string>>::const_iterator it = examples.begin(); it != examples.end(); ++it)
+		for (size_t i = 0; i < it->second.size(); ++i)
+			std::cout << "STANDARD MAPS example " << it->first << ": " << it->second[i] << std::endl;
+}
+
+namespace {
+
+/// The placement of the Bitmap of a texmap (of the Bitmap a NeL Multi Bitmap extends); NULL for another texmap
+const PIPELINE::MAX::BUILTIN::CStdUVGen *placementOf(PIPELINE::MAX::CSceneClass *texmap)
+{
+	PIPELINE::MAX::BUILTIN::CNelMultiBitmap *multi = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMultiBitmap *>(texmap);
+	PIPELINE::MAX::BUILTIN::CBitmapTex *bitmap = multi ? multi->bitmap() : dynamic_cast<PIPELINE::MAX::BUILTIN::CBitmapTex *>(texmap);
+	return bitmap ? bitmap->placement() : nullptr;
+}
+
+/// What a map of a Standard material shows of a texmap: 0 nothing, 1 the texmap itself, 2 a copy (another Bitmap with
+/// the same placement), 3 another map
+uint shownAs(PIPELINE::MAX::CSceneClass *shown, PIPELINE::MAX::CSceneClass *texmap)
+{
+	if (!shown) return 0;
+	if (shown == texmap) return 1;
+	const PIPELINE::MAX::BUILTIN::CBitmapTex *copy = dynamic_cast<const PIPELINE::MAX::BUILTIN::CBitmapTex *>(shown);
+	const PIPELINE::MAX::BUILTIN::CStdUVGen *placement = placementOf(texmap);
+	return copy && placement && copy->placement() == placement ? 2 : 3;
+}
+
+/// Whether a copy shows the crop and the name of the texmap it copies
+void copyDiffers(PIPELINE::MAX::CSceneClass *copy, PIPELINE::MAX::CSceneClass *texmap, bool &crop, bool &name)
+{
+	CTextureSlot a, b;
+	std::vector<std::string> said;
+	MATBUILD::extractTexMapObject(copy, a, said);
+	MATBUILD::extractTexMapObject(texmap, b, said);
+	crop = a.CropApply != b.CropApply || a.CropU != b.CropU || a.CropV != b.CropV || a.CropW != b.CropW || a.CropH != b.CropH;
+	name = a.Name != b.Name;
+}
+
+} // namespace
+
+// Which files of a sample of the folder hold a Standard material (no material under a NeL Material) with an Opacity
+// or a Specular map, read with the library alone (no shape is built): the counts, and the first files of each. Of
+// those with a Diffuse map: what their Ambient map shows of it (the same texmap, or a Bitmap with the same placement,
+// with the enable of the Diffuse map or another; the save writes no Ambient map of such a material, which none of the
+// folder has), and which other map slots show the Diffuse map's texmap. Of the NeL Materials: what the diffuse and the
+// ambient map of the Standard material under each show of texture slot 1, and whether a copy has the crop and the
+// name of the slot's texmap. And over every map slot of every Standard material, apart for those under a NeL
+// Material: the bit of the slot in the mask of the Texmaps object against whether the slot holds a map and whether
+// it is on, with the first slots where the bit is not the enable.
+TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusStandardMapsScan)
+{
+	const SPropertyOptions opt = propertyOptions();
+	std::vector<std::string> all;
+	{
+		std::vector<std::string> found;
+		NLMISC::CPath::getPathContent(m_Graphics, true, false, true, found);
+		for (size_t i = 0; i < found.size(); ++i)
+			if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(found[i])) == "max") all.push_back(found[i].substr(m_Graphics.size()));
+		std::sort(all.begin(), all.end());
+	}
+	std::mt19937 pick(opt.Seed);
+	std::shuffle(all.begin(), all.end(), pick);
+	uint files = 0, standards = 0, withDiffuse = 0, withOpacity = 0, withSpecular = 0, opacityOn = 0, specularOn = 0, printed = 0;
+	// [under a NeL Material][holds a map][is on][mask bit]
+	uint mask[2][2][2][2] = {};
+	uint slotsNotRead = 0, exceptions = 0;
+	// the Ambient map of a Standard material that has a Diffuse map: [shownAs][the enable of the Diffuse map]; of the
+	// copies, those with another crop or name
+	uint ambient[4][2] = {}, ambientCopyCrop = 0, ambientCopyName = 0, ambientPrinted = 0;
+	// the other map slots of such a material that show the Diffuse map's texmap, by slot
+	std::map<uint, uint> sharing;
+	uint sharingPrinted = 0;
+	// of the NeL Materials with a texmap in slot 1: what the diffuse ([0]) and the ambient map ([1]) of the Standard
+	// material under it show of it [shownAs]; of the copies, those with another crop or name
+	uint nelMaterials = 0, nelShown[2][4] = {}, nelCopyCrop[2] = {}, nelCopyName[2] = {}, nelPrinted = 0;
+	for (size_t f = 0; f < all.size() && files < opt.Count; ++f)
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		if (!file.load(m_Graphics + all[f], err) || !file.scene()) continue;
+		++files;
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		std::set<const PIPELINE::MAX::CSceneClass *> underNel;
+		PIPELINE::MAX::SScriptClassDef def;
+		std::string defError;
+		const bool haveDef = file.config() && PIPELINE::MAX::BUILTIN::CNelMaterial::definition(*file.config(), def, defError);
+		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		{
+			const PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<const PIPELINE::MAX::BUILTIN::CNelMaterial *>(container->getByStorageIndex(i));
+			if (!nel) continue;
+			underNel.insert(nel->delegate());
+			std::string slotError;
+			PIPELINE::MAX::CSceneClass *slot1 = haveDef ? dynamic_cast<PIPELINE::MAX::CSceneClass *>(nel->texture(def, 0, slotError)) : nullptr;
+			const PIPELINE::MAX::BUILTIN::CStdMat2 *del = nel->standardDelegate();
+			if (!slot1 || !del) continue;
+			++nelMaterials;
+			const uint maps[2] = { PIPELINE::MAX::BUILTIN::CStdMat2::MapDiffuse, PIPELINE::MAX::BUILTIN::CStdMat2::MapAmbient };
+			for (uint m = 0; m < 2; ++m)
+			{
+				bool on = false;
+				PIPELINE::MAX::CSceneClass *shown = nullptr;
+				if (!PIPELINE::MAX::BUILTIN::CStdMat2::mapOf(del, maps[m], on, shown)) shown = nullptr;
+				const uint as = shownAs(shown, slot1);
+				++nelShown[m][as];
+				if (as != 2) continue;
+				bool crop = false, name = false;
+				copyDiffers(shown, slot1, crop, name);
+				nelCopyCrop[m] += crop ? 1 : 0;
+				nelCopyName[m] += name ? 1 : 0;
+				if ((crop || name) && nelPrinted++ < 16)
+					std::cout << "STANDARD SCAN nel copy " << all[f] << " '" << nel->name() << "' " << (m == 0 ? "diffuse" : "ambient") << " map: a copy of texture slot 1 with "
+					          << (crop ? "another crop" : "the crop") << " and " << (name ? "another name" : "the name") << std::endl;
+			}
+		}
+		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		{
+			const PIPELINE::MAX::BUILTIN::CStdMat2 *standard = dynamic_cast<const PIPELINE::MAX::BUILTIN::CStdMat2 *>(container->getByStorageIndex(i));
+			if (!standard) continue;
+			const uint nelSide = underNel.count(standard) ? 1 : 0;
+			for (uint slot = 0; slot < PIPELINE::MAX::BUILTIN::CStdMat2::mapCountOf(standard); ++slot)
+			{
+				bool enabled = false, bit = false;
+				PIPELINE::MAX::CSceneClass *texmap = nullptr;
+				PIPELINE::MAX::BUILTIN::CReferenceMaker *reference = nullptr;
+				if (!standard->mapState(slot, enabled, texmap, reference, bit))
+				{
+					++slotsNotRead;
+					continue;
+				}
+				++mask[nelSide][texmap ? 1 : 0][enabled ? 1 : 0][bit ? 1 : 0];
+				if (enabled != bit && exceptions++ < 16)
+					std::cout << "STANDARD SCAN mask " << all[f] << " '" << standard->name() << "' slot " << slot << (texmap ? " holds a map" : " holds no map")
+					          << (enabled ? ", on" : ", off") << (bit ? ", bit set" : ", bit clear") << (nelSide ? " (under a NeL Material)" : "") << std::endl;
+			}
+			if (nelSide) continue;
+			++standards;
+			bool diffuseOn = false;
+			PIPELINE::MAX::CSceneClass *diffuse = nullptr;
+			if (PIPELINE::MAX::BUILTIN::CStdMat2::mapOf(standard, PIPELINE::MAX::BUILTIN::CStdMat2::MapDiffuse, diffuseOn, diffuse) && diffuse)
+			{
+				for (uint slot = 0; slot < PIPELINE::MAX::BUILTIN::CStdMat2::mapCountOf(standard); ++slot)
+				{
+					bool on = false;
+					PIPELINE::MAX::CSceneClass *shown = nullptr;
+					if (slot == PIPELINE::MAX::BUILTIN::CStdMat2::MapDiffuse || !PIPELINE::MAX::BUILTIN::CStdMat2::mapOf(standard, slot, on, shown)) continue;
+					if (slot == PIPELINE::MAX::BUILTIN::CStdMat2::MapAmbient)
+					{
+						const uint as = shownAs(shown, diffuse);
+						++ambient[as][shown && on == diffuseOn ? 1 : 0];
+						bool crop = false, name = false;
+						if (as == 2) copyDiffers(shown, diffuse, crop, name);
+						ambientCopyCrop += crop ? 1 : 0;
+						ambientCopyName += name ? 1 : 0;
+						if ((as == 1 || as == 2) && ambientPrinted++ < 16)
+							std::cout << "STANDARD SCAN ambient " << all[f] << " '" << standard->name() << "' shows " << (as == 1 ? "the Diffuse map's texmap" : "a copy of it")
+							          << (on == diffuseOn ? ", with its enable" : ", with another enable") << (crop ? ", another crop" : "") << (name ? ", another name" : "")
+							          << std::endl;
+						continue;
+					}
+					if (shown != diffuse) continue;
+					++sharing[slot];
+					if (sharingPrinted++ < 16)
+						std::cout << "STANDARD SCAN shared " << all[f] << " '" << standard->name() << "' the " << PIPELINE::MAX::BUILTIN::CStdMat2::mapName(slot)
+						          << " map (slot " << slot << ") shows the Diffuse map's texmap" << (on ? ", on" : ", off") << std::endl;
+				}
+			}
+			CMaterialParams p;
+			CMaxMaterialWriter::readStandardMaps(standard, p);
+			withDiffuse += p.Slots[0].Kind != TexMapNone ? 1 : 0;
+			withOpacity += p.OpacityMap.Present ? 1 : 0;
+			withSpecular += p.Slots[1].Kind != TexMapNone ? 1 : 0;
+			opacityOn += p.OpacityMap.Present && p.OpacityMap.Enabled ? 1 : 0;
+			specularOn += p.Slots[1].Kind != TexMapNone && p.Slots[1].Enabled ? 1 : 0;
+			if ((p.OpacityMap.Present || p.Slots[1].Kind != TexMapNone) && printed < 40)
+			{
+				++printed;
+				std::cout << "STANDARD SCAN " << all[f] << " '" << standard->name() << "' diffuse=" << (int)p.Slots[0].Kind << (p.Slots[0].Enabled ? " on" : " off")
+				          << " opacity=" << (p.OpacityMap.Present ? p.OpacityMap.ClassName : std::string("none")) << (p.OpacityMap.Enabled ? " on" : " off")
+				          << " specular=" << (int)p.Slots[1].Kind << (p.Slots[1].Enabled ? " on" : " off") << std::endl;
+			}
+		}
+	}
+	std::cout << "STANDARD SCAN files=" << files << " standard-materials=" << standards << " with-diffuse=" << withDiffuse << " with-opacity=" << withOpacity
+	          << " (on " << opacityOn << ") with-specular=" << withSpecular << " (on " << specularOn << ")" << std::endl;
+	const char *shownNames[4] = { "no map", "the same texmap", "a copy (a Bitmap with the same placement)", "another map" };
+	for (uint as = 0; as < 4; ++as)
+		std::cout << "STANDARD SCAN ambient of a Standard material with a Diffuse map: " << shownNames[as] << ": with the enable of the Diffuse map " << ambient[as][1]
+		          << ", with another " << ambient[as][0] << std::endl;
+	std::cout << "STANDARD SCAN ambient copies with another crop " << ambientCopyCrop << ", with another name " << ambientCopyName << std::endl;
+	for (std::map<uint, uint>::const_iterator it = sharing.begin(); it != sharing.end(); ++it)
+		std::cout << "STANDARD SCAN shared: the " << PIPELINE::MAX::BUILTIN::CStdMat2::mapName(it->first) << " map (slot " << it->first
+		          << ") shows the Diffuse map's texmap in " << it->second << " Standard materials" << std::endl;
+	std::cout << "STANDARD SCAN nel materials with a texmap in slot 1: " << nelMaterials << std::endl;
+	for (uint m = 0; m < 2; ++m)
+	{
+		for (uint as = 0; as < 4; ++as)
+			std::cout << "STANDARD SCAN nel " << (m == 0 ? "diffuse" : "ambient") << " map under it: " << shownNames[as] << " " << nelShown[m][as] << std::endl;
+		std::cout << "STANDARD SCAN nel " << (m == 0 ? "diffuse" : "ambient") << " copies with another crop " << nelCopyCrop[m] << ", with another name " << nelCopyName[m]
+		          << std::endl;
+	}
+	for (uint nelSide = 0; nelSide < 2; ++nelSide)
+		for (uint has = 0; has < 2; ++has)
+			for (uint on = 0; on < 2; ++on)
+				std::cout << "STANDARD SCAN mask slots of " << (nelSide ? "Standard materials under a NeL Material" : "the other Standard materials") << ", "
+				          << (has ? "with a map" : "without a map") << (on ? ", on" : ", off") << ": bit set " << mask[nelSide][has][on][1] << ", bit clear "
+				          << mask[nelSide][has][on][0] << std::endl;
+	std::cout << "STANDARD SCAN mask slots not read (no Texmaps object with a mask, or the slot is not stored): " << slotsNotRead << std::endl;
 }
 
 TEST(CUTMtledDocMaxSaveSample, TheFileVersionsTheWriterEdits)

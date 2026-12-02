@@ -355,9 +355,10 @@ bool CDocumentEditTarget::canChangeTexture(uint slot, STextureChange::TKind kind
 			// an empty slot of a .max file takes no new map: the writer's refusal of that (max_writer.cpp, "the slot holds
 			// no texmap") in the words of an artist; another refusal stays as it is
 			if (texture.Kind == NLMTL::TexMapNone && doc->kind() == NLMTLDOC::DocumentMax && reason.contains("the slot holds no texmap"))
-				reason = QString("Texture %1 has no map: add a Bitmap to the slot in 3ds Max, "
-				                 "then choose its file here.")
-				             .arg(slot + 1);
+				reason = isStandardInPlace() ? QString("The Diffuse map slot is empty: put a Bitmap into it in 3ds Max, then choose its file here.")
+				                             : QString("Texture %1 has no map: add a Bitmap to the slot in 3ds Max, "
+				                                       "then choose its file here.")
+				                                   .arg(slot + 1);
 			return false;
 		}
 		return true;
@@ -569,17 +570,39 @@ bool CDocumentEditTarget::isStandardInPlace(QString *exportText) const
 		if (doc->buildMaterial(m_Node, NLMTLDOC::TexturesAsExported, built))
 		{
 			QStringList parts;
-			parts << (built.getShader() == NL3D::CMaterial::Specular ? QString("the Specular shader (it has a specular map, which itself is not exported)")
+			parts << (built.getShader() == NL3D::CMaterial::Specular ? QString("the Specular shader (it has a Specular map that is switched on; the map itself "
+			                                                                   "is not exported)")
 			                                                         : QString("the Normal shader"));
-			parts << (built.getAlphaTest() ? QString("alpha tested (an opacity below 99, or an Opacity map beside a Diffuse map that is a Bitmap; the alpha is "
-			                                         "that of the diffuse texture and the opacity)")
-			                               : QString("not alpha tested (an opacity of 99 or more, and no Opacity map beside a Diffuse map that is a Bitmap)"));
+			parts << (built.getAlphaTest() ? QString("alpha tested (an opacity below 99, or an Opacity map that is switched on beside a Diffuse map that is "
+			                                         "switched on and is a Bitmap or a NeL Multi Bitmap; the alpha is that of the diffuse texture and the "
+			                                         "opacity)")
+			                               : QString("not alpha tested (an opacity of 99 or more, and no Opacity map that is switched on beside a Diffuse map "
+			                                         "that is switched on and is a Bitmap or a NeL Multi Bitmap)"));
 			QString texture;
 			if (const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(built.getTexture(0)))
 				texture = QString::fromUtf8(file->getFileName().c_str());
 			else if (const NL3D::CTextureMultiFile *multi = dynamic_cast<const NL3D::CTextureMultiFile *>(built.getTexture(0)))
 				texture = multi->getNumFileName() > 0 ? QString::fromUtf8(multi->getFileName(0).c_str()) : QString();
-			parts << (texture.isEmpty() ? QString("no texture (no diffuse map that is a Bitmap)") : QString("the texture '%1' from its diffuse map").arg(texture));
+			if (texture.isEmpty())
+			{
+				// why the export takes no texture of its Diffuse map
+				const NLMTL::CTextureSlot &diffuse = node->params().Slots[0];
+				QString why;
+				if (diffuse.Kind == NLMTL::TexMapNone)
+					why = "it has no Diffuse map";
+				else if (!diffuse.Enabled)
+					why = "its Diffuse map is switched off";
+				else if (diffuse.Kind == NLMTL::TexMapBitmap || diffuse.Kind == NLMTL::TexMapMultiBitmap)
+					why = "its Diffuse map has no file";
+				else
+					why = QString("its Diffuse map is a %1, of which the export takes no texture: only of a Bitmap or a NeL Multi Bitmap")
+					          .arg(QString::fromUtf8(diffuse.ClassName.c_str()));
+				parts << QString("no texture (%1)").arg(why);
+			}
+			else
+			{
+				parts << QString("the texture '%1' from its Diffuse map").arg(texture);
+			}
 			*exportText = QString("The export makes of it: %1.").arg(parts.join(", "));
 		}
 	}

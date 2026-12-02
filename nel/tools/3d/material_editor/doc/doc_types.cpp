@@ -73,6 +73,8 @@ SFileStamp SFileStamp::of(const QString &path)
 std::string paramLabel(const NLMTL::CParamKey &key)
 {
 	using namespace NLMTL;
+	if (key.isStandardField())
+		return standardFieldInfo(key.Standard).Label;
 	if (key.isTexField())
 		return texFieldInfo(key.Field).Label + " of texture slot " + NLMISC::toString(paramInfo(key.Param).Slot + 1);
 	const CParamInfo &info = paramInfo(key.Param);
@@ -89,6 +91,21 @@ std::string paramLabel(const NLMTL::CParamKey &key)
 	if (combiner)
 		label += " of NeL Slot " + NLMISC::toString(info.Slot + 1);
 	return label;
+}
+
+std::string standardMapLabel(const NLMTL::CParamKey &key)
+{
+	using namespace NLMTL;
+	if (key.isStandardField())
+		return standardFieldInfo(key.Standard).Label;
+	if ((uint)key.Param >= (uint)ParamCount)
+		return std::string();
+	const CParamInfo &info = paramInfo(key.Param);
+	const bool enable = !key.isTexField() && (key.Param == enableSlotParam(0) || key.Param == enableSlotParam(1));
+	if ((!enable && info.Type != ParamTexMap) || (info.Slot != 0 && info.Slot != 1))
+		return std::string();
+	const std::string map = info.Slot == 0 ? "Diffuse map" : "Specular map";
+	return key.isTexField() ? texFieldInfo(key.Field).Label + " of the " + map : map;
 }
 
 } /* namespace NLMTLDOC */

@@ -512,12 +512,13 @@ TEST(CUTMtledIntegration, theShaderTypeEnablesTheRightControls)
 		const CEnableState state = enableState(f.params());
 		for (const CParamKey &key : keys)
 		{
-			if (key.isTexField() || paramInfo(key.Param).Type == ParamTexMap)
+			// (the rules of the script are about its parameters other than the texmaps)
+			if (!key.isParam() || paramInfo(key.Param).Type == ParamTexMap)
 				continue;
 			QWidget *control = r->control(key);
 			QString reason;
 			const bool expectedEnabled = state.Enabled[key.Param] && f.target()->canEditParam(key, reason);
-			EXPECT_EQ(control->isEnabled(), expectedEnabled) << paramInfo(key.Param).Name;
+			EXPECT_EQ(control->isEnabled(), expectedEnabled) << paramKeyName(key);
 		}
 	}
 	// the water parameters take edits under the water shader only

@@ -27,6 +27,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QAction>
 #include <QColor>
 #include <QCoreApplication>
 #include <QDir>
@@ -1976,6 +1977,61 @@ TEST(MtledCtrl, AStandardMaterialEditedInPlace)
 			ok(client, "doc.undo");
 			const std::string notStandard = refused(client, "material.set", CJsonValue::object().set("material", id).set("values", json("{\"bAlphaTest\": true}")));
 			EXPECT_TRUE(notStandard.find("a setting of a NeL Material") != std::string::npos) << notStandard;
+			// its maps: the switch of the Opacity map is a value with a key of its own, listed with what the slot holds
+			const CJsonValue all = ok(client, "material.get", CJsonValue::object().set("material", id));
+			ASSERT_FALSE(all.get("opacity_map").isNull()) << all.toString().substr(0, 400);
+			bool listed = false;
+			for (uint p = 0; p < all.get("params").size(); ++p)
+				listed = listed || all.get("params").at(p).get("name").getString() == "standard.opacityMapEnabled";
+			EXPECT_TRUE(listed) << "material.get does not list the switch of the Opacity map";
+			// the switches of its maps are listed as the Maps of its page show them, where the document holds two of them
+			// in texture slots 1 and 2
+			const char *const switches[3][3] = { { "bEnableSlot_1", "Diffuse map", "cbStdDiffuseMap" }, { "bEnableSlot_2", "Specular map", "cbStdSpecularMap" },
+				{ "standard.opacityMapEnabled", "Opacity map", "cbStdOpacityMap" } };
+			for (const auto &expected : switches)
+			{
+				bool found = false;
+				for (uint p = 0; p < all.get("params").size(); ++p)
+				{
+					const CJsonValue &param = all.get("params").at(p);
+					if (param.get("name").getString() != expected[0])
+						continue;
+					found = true;
+					EXPECT_EQ(expected[1], param.get("label").getString()) << param.toString();
+					EXPECT_EQ("Maps", param.get("rollout").getString()) << param.toString();
+					EXPECT_EQ(expected[2], param.get("control").getString()) << param.toString();
+				}
+				EXPECT_TRUE(found) << expected[0];
+			}
+			// the panel shows the page of the material: the Maps are among its rollouts, and their controls have their ids
+			ok(client, "material.select", CJsonValue::object().set("material", id));
+			const CJsonValue panel = ok(client, "ui.panel_controls");
+			bool mapsListed = false;
+			for (uint r = 0; r < panel.get("rollouts").size(); ++r)
+				mapsListed = mapsListed || (panel.get("rollouts").at(r).get("title").getString() == "Maps" && panel.get("rollouts").at(r).get("shown").getBool());
+			EXPECT_TRUE(mapsListed) << panel.get("rollouts").toString();
+			const char *const controls[2][2] = { { "bEnableSlot_1", "cbStdDiffuseMap" }, { "tTexture_1", "mbStdDiffuseMap" } };
+			for (const auto &expected : controls)
+			{
+				bool found = false;
+				for (uint c = 0; c < panel.get("controls").size(); ++c)
+				{
+					const CJsonValue &control = panel.get("controls").at(c);
+					if (control.get("param").getString() != expected[0])
+						continue;
+					found = true;
+					EXPECT_EQ(expected[1], control.get("control").getString()) << control.toString();
+					EXPECT_EQ("Maps", control.get("rollout").getString()) << control.toString();
+				}
+				EXPECT_TRUE(found) << expected[0];
+			}
+			ok(client, "ui.grab", json("{\"control\": \"cbStdOpacityMap\"}"));
+			if (!all.get("opacity_map").get("present").getBool())
+			{
+				const std::string noMap = refused(client, "material.set",
+				    CJsonValue::object().set("material", id).set("values", json("{\"standard.opacityMapEnabled\": true}")));
+				EXPECT_TRUE(noMap.find("holds no map") != std::string::npos) << noMap;
+			}
 		}
 		EXPECT_TRUE(standard) << "the building has no Standard material that is edited in place: " << list.toString().substr(0, 600);
 		// a .max file: Everything applies

@@ -40,6 +40,7 @@
 
 #include <functional>
 
+class QCheckBox;
 class QLineEdit;
 class QPushButton;
 
@@ -119,17 +120,45 @@ public:
 
 	/// Shows or hides all rollouts (a material that is not edited shows none).
 	void setRolloutsVisible(bool visible);
-	/// The short page of a Standard material that is edited in place: of the rollouts shown, the NeL Basic Parameters
-	/// alone, under the title "Standard Material" (they are the values the export reads of a Standard material).
+	/// The short page of a Standard material that is edited in place: of the rollouts of the script, the NeL Basic
+	/// Parameters alone, under the title "Standard Material" (they are the values the export reads of a Standard
+	/// material), and after it the rollout Maps (the maps the export reads of it), which only this page shows.
 	void setStandardOnly(bool standardOnly);
 	bool standardOnly() const { return m_StandardOnly; }
 
+	/// The maps of the page of a Standard material, in the order of the rollout
+	enum TStandardMap
+	{
+		StandardMapDiffuse,
+		StandardMapOpacity,
+		StandardMapSpecular,
+		StandardMapCount
+	};
+	/// The rollout Maps of that page: the switch of each map, the map button of the Diffuse map with its placement
+	/// panel (the controls of texture slot 1, which is where a Standard material's Diffuse map is edited), and for
+	/// the Opacity and the Specular map what the slot holds.
+	NLMTLUI::CRollout *standardMapsRollout() const { return m_StandardMaps.Rollout; }
+	NLMTLUI::CRolloutLayout *standardMapsLayout() const { return m_StandardMaps.Layout; }
+	QCheckBox *standardMapCheck(TStandardMap map) const;
+	NLMTLUI::CMapButton *standardDiffuseButton() const { return m_StandardDiffuse; }
+	QWidget *standardPlacementPanel() const { return m_StandardPlacement; }
+	/// What the page says the Opacity or the Specular map slot holds
+	QString standardMapHolds(TStandardMap map) const;
+
 	NLMTLUI::CRollout *rollout(TRolloutId id) const;
 	NLMTLUI::CRolloutLayout *layout(TRolloutId id) const;
-	/// The control bound to a key (a parameter, or a texmap field of a slot); null when none.
+	/// The control bound to a key (a parameter, a texmap field of a slot, or a value of a Standard material) on
+	/// the page shown: on the page of a Standard material the control of its Maps where the key has one there
+	/// (the switches, the map button of the Diffuse map and its placement), else the control of the script's
+	/// rollouts, else the control of the Maps (a key only they have); null when none.
 	QWidget *control(const NLMTL::CParamKey &key) const;
-	/// How many controls are bound to a key.
+	/// The control of a key in the Maps of the page of a Standard material, whatever page is shown; null when the
+	/// key has none there.
+	QWidget *standardMapsControl(const NLMTL::CParamKey &key) const;
+	/// How many controls of the script's rollouts are bound to a key.
 	int bindingCount(const NLMTL::CParamKey &key) const;
+	/// The keys with a control: those of the script's rollouts, and on the page of a Standard material also the
+	/// keys only its Maps have (the switch of the Opacity map).
 	QVector<NLMTL::CParamKey> boundKeys() const;
 	QPushButton *alphaPresetButton(NLMTL::TAlphaPreset preset) const;
 	QPushButton *stagePresetButton() const { return m_StagePreset; }
@@ -183,6 +212,11 @@ private:
 		/// The tooltip of the control as it was made (a reason replaces it while the control cannot
 		/// be used).
 		QString ToolTip;
+		/// The control keeps that tooltip: the catalogue's is not about it (a switch of the Maps of a
+		/// Standard material).
+		bool OwnToolTip = false;
+		/// A control of the Maps of a Standard material, not of a rollout of the script.
+		bool StandardMaps = false;
 	};
 
 	struct SRolloutPanel
@@ -193,7 +227,9 @@ private:
 	};
 
 	void buildRollouts(NLMTLUI::CRolloutStack *stack, double scale);
-	void buildPlacement(uint slot, NLMTLUI::CRolloutLayout *layout);
+	void buildStandardMaps(NLMTLUI::CRolloutStack *stack, double scale);
+	/// (suffix: of the names of the controls, the number of the slot in the NeL Textures rollout)
+	void buildPlacement(uint slot, NLMTLUI::CRolloutLayout *layout, const QString &suffix);
 	void buildMultiBitmap(NLMTLUI::CRolloutLayout *layout);
 	int addBinding(const SBinding &binding);
 	void connectBinding(int index);
@@ -213,7 +249,16 @@ private:
 	NLMTL::CParamValue gestureValueOfSpinner(const SBinding &binding, double shown) const;
 	NLMTL::CParamValue gestureValueOfColour(const SBinding &binding, const QColor &colour) const;
 	void refreshBinding(const SBinding &binding);
+	/// The map buttons that show a slot: the one of the NeL Textures rollout, and for slot 1 the one of the Maps of
+	/// a Standard material
 	void refreshMapButton(uint slot);
+	void refreshMapButtonWidget(NLMTLUI::CMapButton *button, uint slot);
+	void refreshStandardMaps();
+	/// The map button of a slot on the page shown
+	NLMTLUI::CMapButton *shownMapButton(uint slot) const;
+	/// What the texts of the page shown call a slot: "Texture 1", or on the page of a Standard material, whose
+	/// Diffuse map is held in slot 1, "The Diffuse map"
+	QString slotWords(uint slot) const;
 	void refreshMultiBitmap();
 	void updateEnabled();
 	void updatePlacementRows();
@@ -229,6 +274,9 @@ private:
 	SRolloutPanel m_Rollouts[RolloutCount];
 	QVector<SBinding> m_Bindings;
 	QHash<NLMTL::CParamKey, int> m_ByKey;
+	/// The same for the controls of the Maps of a Standard material
+	QHash<NLMTL::CParamKey, int> m_StandardByKey;
+	bool m_BuildingStandardMaps = false;
 	QPushButton *m_AlphaPresets[3] = { nullptr, nullptr, nullptr };
 	QPushButton *m_StagePreset = nullptr;
 	QWidget *m_VertexProgram = nullptr;
@@ -243,6 +291,11 @@ private:
 	quint64 m_DropGesture = 0;
 	bool m_RolloutsVisible = true;
 	bool m_StandardOnly = false;
+	SRolloutPanel m_StandardMaps;
+	QCheckBox *m_StandardChecks[StandardMapCount] = { nullptr, nullptr, nullptr };
+	NLMTLUI::CMapButton *m_StandardDiffuse = nullptr;
+	QWidget *m_StandardPlacement = nullptr;
+	NLMTLUI::CElidedLabel *m_StandardHolds[StandardMapCount] = { nullptr, nullptr, nullptr };
 	/// The title of the NeL Basic Parameters as the script has it
 	QString m_BasicTitle;
 	/// The control of the request being sent (a refusal arrives during the send).

@@ -49,6 +49,19 @@ NLMTL::CEnableState IMaterialEditTarget::enableState() const
 		return state;
 	}
 	NLMTL::CEnableState state = NLMTL::enableState(params());
+	// the maps of a Standard material are none of the script's texture slots: its rules for those (a slot that is
+	// off greys its texture, a shader without the stage hides the slot) are not about them
+	if (isStandardInPlace())
+	{
+		for (uint slot = 0; slot < 2; ++slot)
+		{
+			for (NLMTL::TParamId id : { NLMTL::enableSlotParam(slot), NLMTL::textureParam(slot) })
+			{
+				state.Enabled[id] = true;
+				state.Visible[id] = true;
+			}
+		}
+	}
 	// the presets and the vertex program are the NeL Material's
 	if (params().Kind != NLMTL::MaterialNel)
 	{

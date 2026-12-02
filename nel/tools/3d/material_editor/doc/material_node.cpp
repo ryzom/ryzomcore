@@ -97,9 +97,7 @@ bool CMaterialNode::sameContent(const CMaterialNode &o, QString *difference) con
 		if (!diff.Edits.empty())
 		{
 			const SParamEdit &e = diff.Edits[0];
-			std::string name = NLMTL::paramInfo(e.Key.Param).Name;
-			if (e.Key.isTexField())
-				name += "." + NLMTL::texFieldInfo(e.Key.Field).Name;
+			const std::string name = NLMTL::paramKeyName(e.Key);
 			what = QString("%1 %2 / %3").arg(fromUtf8(name), fromUtf8(e.Old.toString()), fromUtf8(e.New.toString()));
 		}
 		else if (!diff.Tracks.empty())

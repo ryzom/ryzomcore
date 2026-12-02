@@ -28,6 +28,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QImage>
@@ -59,6 +60,7 @@
 #include "viewport/test_sphere.h"
 #include "viewport/viewport_core.h"
 #include "viewport/viewport_widget.h"
+#include "widgets/map_button.h"
 #include "widgets/rollout.h"
 #include "widgets/rollout_layout.h"
 #include "widgets/spinner.h"
@@ -2043,6 +2045,88 @@ TEST(CUTMtledReviewDisplay, smokehouse)
 	reviewDisplay("stuff/fyros/decors/constructions/fy_cn_smokehouse.max", "smokehouse", two, true);
 }
 
+// The Maps of the page of a Standard material whose Diffuse map is a Bitmap: the file on the map button, and the
+// switch of the map used as a user uses it
+TEST(CUTMtledReviewDisplay, standardMaterialMaps)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/agents/actors/male/animation/anims/fy_hom_pa_mort.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	// (a material a shape shows: the sub-material of a Multi/Sub-Object here, selected as in the Materials panel)
+	NLMTLDOC::TNodeId material = NLMTLDOC::NoNode;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		const NLMTLDOC::CMaterialNode *m = doc->node(id);
+		if (m->kind() == NLMTLDOC::NodeStandard && doc->canEdit(id) && !doc->shapesUsing(id).empty() && m->params().Slots[0].Kind == NLMTL::TexMapBitmap
+		    && m->params().Slots[0].Enabled)
+		{
+			material = id;
+			break;
+		}
+	}
+	ASSERT_NE(NLMTLDOC::NoNode, material) << "no Standard material on a shape that takes edits and has a Diffuse map that is a Bitmap, switched on";
+	ASSERT_TRUE(f.controller()->selectMaterial((TMaterialId)material));
+	f.settle(300);
+	CMaterialPanel *panel = window->materialPanel();
+	CMaterialRollouts *rollouts = panel->rollouts();
+	IMaterialEditTarget *target = f.controller()->activeDocument()->materials()->editTarget((TMaterialId)material);
+	ASSERT_TRUE(target);
+	ASSERT_TRUE(target->isStandardInPlace());
+	ASSERT_TRUE(rollouts->standardOnly());
+	ASSERT_TRUE(rollouts->standardMapsRollout()->isVisibleTo(panel));
+	rollouts->standardMapsRollout()->setOpen(true);
+	QCheckBox *diffuse = rollouts->standardMapCheck(CMaterialRollouts::StandardMapDiffuse);
+	NLMTLUI::CMapButton *button = rollouts->standardDiffuseButton();
+	ASSERT_TRUE(diffuse && button);
+	EXPECT_TRUE(diffuse->isChecked());
+	ASSERT_TRUE(diffuse->isEnabled()) << diffuse->toolTip().toStdString();
+	EXPECT_TRUE(button->isVisibleTo(panel));
+	EXPECT_TRUE(button->isExpandable());
+	// the controls of the keys the document holds the Diffuse map in are those of the Maps on this page
+	EXPECT_EQ((QWidget *)button, rollouts->control(NLMTL::CParamKey(NLMTL::textureParam(0))));
+	EXPECT_EQ((QWidget *)diffuse, rollouts->control(NLMTL::CParamKey(NLMTL::enableSlotParam(0))));
+	// the placement of the map opens under its row, with the values of the Bitmap
+	EXPECT_FALSE(rollouts->standardPlacementPanel()->isVisibleTo(panel));
+	rollouts->setPlacementOpen(0, true);
+	f.settle(100);
+	EXPECT_TRUE(rollouts->standardPlacementPanel()->isVisibleTo(panel));
+	QString why;
+	EXPECT_TRUE(target->canEditParam(NLMTL::CParamKey(NLMTL::textureParam(0), NLMTL::TexFieldUTiling), why)) << why.toStdString();
+	EXPECT_TRUE(target->canChangeTexture(0, STextureChange::SetFile, why)) << why.toStdString();
+	EXPECT_FALSE(target->canChangeTexture(0, STextureChange::Clear, why));
+	EXPECT_TRUE(why.contains("take it out or replace it")) << why.toStdString();
+	EXPECT_TRUE(window->grabWindow().save(QString("%1/standard_material_maps.png").arg(reviewDisplayDir())));
+
+	// the switch: one undo step, and the material the view shows loses its texture
+	NL3D::CMaterial textured;
+	ASSERT_TRUE(f.controller()->activeDocument()->materials()->previewMaterial((TMaterialId)material, textured, error)) << error.toStdString();
+	EXPECT_TRUE(textured.getTexture(0) != nullptr);
+	const int steps = doc->undoStack()->count();
+	diffuse->click();
+	EXPECT_EQ(steps + 1, doc->undoStack()->count());
+	EXPECT_FALSE(target->params().Slots[0].Enabled);
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	NL3D::CMaterial plain;
+	ASSERT_TRUE(f.controller()->activeDocument()->materials()->previewMaterial((TMaterialId)material, plain, error)) << error.toStdString();
+	EXPECT_TRUE(plain.getTexture(0) == nullptr);
+	EXPECT_FALSE(diffuse->isChecked());
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_TRUE(diffuse->isChecked());
+	EXPECT_FALSE(doc->isDirty());
+}
+
 // The Material page of a Standard material of a .max file: the short page, the NeL Basic Parameters alone under
 // the title Standard Material, with what the export makes of the material; an edit there is one undo step that the
 // view's material follows; Convert is not offered and says how it is done
@@ -2105,6 +2189,37 @@ TEST(CUTMtledReviewDisplay, standardMaterialPage)
 	EXPECT_TRUE(target->canEditParam(NLMTL::CParamKey(NLMTL::P_cDiffuse), why)) << why.toStdString();
 	EXPECT_FALSE(target->canEditParam(NLMTL::CParamKey(NLMTL::P_bAlphaBlend), why));
 	EXPECT_TRUE(why.contains("a setting of a NeL Material")) << why.toStdString();
+	// the Maps of the page: a switch for each map the export reads, the map button of the Diffuse map, and what the
+	// Opacity and the Specular slot hold
+	{
+		const NLMTL::CMaterialParams &shown = target->params();
+		ASSERT_TRUE(rollouts->standardMapsRollout());
+		EXPECT_TRUE(rollouts->standardMapsRollout()->isVisibleTo(panel));
+		EXPECT_EQ(QString("Maps"), rollouts->standardMapsRollout()->title());
+		rollouts->standardMapsRollout()->setOpen(true);
+		QCheckBox *diffuse = rollouts->standardMapCheck(CMaterialRollouts::StandardMapDiffuse);
+		QCheckBox *opacity = rollouts->standardMapCheck(CMaterialRollouts::StandardMapOpacity);
+		QCheckBox *specular = rollouts->standardMapCheck(CMaterialRollouts::StandardMapSpecular);
+		ASSERT_TRUE(diffuse && opacity && specular && rollouts->standardDiffuseButton());
+		EXPECT_EQ(shown.Slots[0].Enabled, diffuse->isChecked());
+		EXPECT_EQ(shown.OpacityMap.Enabled, opacity->isChecked());
+		EXPECT_EQ(shown.Slots[1].Enabled, specular->isChecked());
+		// on this page the control of a key is the one of the Maps
+		EXPECT_EQ((QWidget *)diffuse, rollouts->control(NLMTL::CParamKey(NLMTL::enableSlotParam(0))));
+		EXPECT_EQ((QWidget *)opacity, rollouts->control(NLMTL::CParamKey(NLMTL::StandardOpacityMapEnabled)));
+		EXPECT_TRUE(rollouts->boundKeys().contains(NLMTL::CParamKey(NLMTL::StandardOpacityMapEnabled)));
+		// a slot without a map has nothing to switch: its switch is disabled, with that reason
+		EXPECT_EQ(shown.Slots[0].Kind != NLMTL::TexMapNone, diffuse->isEnabled()) << diffuse->toolTip().toStdString();
+		EXPECT_EQ(shown.OpacityMap.Present, opacity->isEnabled()) << opacity->toolTip().toStdString();
+		EXPECT_EQ(shown.Slots[1].Kind != NLMTL::TexMapNone, specular->isEnabled()) << specular->toolTip().toStdString();
+		if (!shown.OpacityMap.Present)
+		{
+			EXPECT_EQ(QString("No map"), rollouts->standardMapHolds(CMaterialRollouts::StandardMapOpacity));
+			EXPECT_TRUE(opacity->toolTip().contains("holds no map")) << opacity->toolTip().toStdString();
+		}
+		EXPECT_TRUE(rollouts->standardDiffuseButton()->isVisibleTo(panel));
+		f.settle(100);
+	}
 	EXPECT_TRUE(window->grabWindow().save(QString("%1/standard_material_page.png").arg(reviewDisplayDir())));
 
 	// an edit: one undo step; the material the view shows follows once the scene took the value

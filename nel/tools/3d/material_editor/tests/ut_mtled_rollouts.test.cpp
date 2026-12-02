@@ -218,11 +218,21 @@ TEST(CUTMtledRollouts, everyParameterOfTheScriptHasOneControl)
 	}
 	// the script's rollouts in its order, the multi bitmap one under the textures
 	NLMTLUI::CRolloutStack *stack = f.Panel.rolloutStack();
-	ASSERT_EQ(stack->count(), 8);
+	ASSERT_EQ(stack->count(), 9);
 	const char *titles[] = { "NeL Basic Parameters", "NeL Material", "NeL Textures", "Additionnal bitmaps", "NeL Slot 1", "NeL Slot 2", "NeL Slot 3",
 		"NeL Slot 4" };
 	for (int i = 0; i < 8; ++i)
 		EXPECT_EQ(stack->rolloutAt(i)->title(), QString(titles[i]));
+	// after them the Maps of the page of a Standard material, which no page of a NeL Material shows: its controls
+	// are none of the script's (the switch of the Opacity map has no parameter of the script at all)
+	EXPECT_EQ(stack->rolloutAt(8)->title(), QString("Maps"));
+	EXPECT_EQ(stack->rolloutAt(8), f.rollouts()->standardMapsRollout());
+	EXPECT_FALSE(f.rollouts()->standardMapsRollout()->isVisibleTo(&f.Panel));
+	EXPECT_EQ(0, f.rollouts()->bindingCount(CParamKey(StandardOpacityMapEnabled)));
+	EXPECT_EQ(f.rollouts()->control(CParamKey(StandardOpacityMapEnabled)),
+	    (QWidget *)f.rollouts()->standardMapCheck(CMaterialRollouts::StandardMapOpacity));
+	EXPECT_FALSE(f.rollouts()->boundKeys().contains(CParamKey(StandardOpacityMapEnabled)));
+	EXPECT_NE(f.rollouts()->control(CParamKey(enableSlotParam(0))), (QWidget *)f.rollouts()->standardMapCheck(CMaterialRollouts::StandardMapDiffuse));
 	// the slot rollouts have the script's fifth "Texture" in the Arg0 lists of the right slots
 	EXPECT_EQ(f.control<QComboBox>(stageParam(0, StageRgbArg0))->count(), 4);
 	EXPECT_EQ(f.control<QComboBox>(stageParam(0, StageAlphaArg0))->count(), 5);
@@ -373,9 +383,10 @@ TEST(CUTMtledRollouts, enableStatesFollowTheShaderType)
 		const CEnableState state = enableState(f.params(f.Stone));
 		for (const CParamKey &key : r->boundKeys())
 		{
-			if (key.isTexField())
+			// (the rules of the script are about its parameters: not a texmap field, nor a value of a Standard material)
+			if (!key.isParam())
 				continue;
-			EXPECT_EQ(r->control(key)->isEnabled(), state.Enabled[key.Param]) << paramInfo(key.Param).Name;
+			EXPECT_EQ(r->control(key)->isEnabled(), state.Enabled[key.Param]) << paramKeyName(key);
 		}
 		EXPECT_EQ(r->alphaPresetButton(AlphaPresetBlend)->isEnabled(), state.AlphaPresets);
 		EXPECT_EQ(r->stagePresetButton()->isEnabled(), state.StagePresets);
@@ -432,7 +443,7 @@ TEST(CUTMtledRollouts, readOnlyAndStandardMaterials)
 	f.select(f.Locked);
 	EXPECT_TRUE(f.Panel.messageText().contains("read-only"));
 	for (const CParamKey &key : f.rollouts()->boundKeys())
-		EXPECT_FALSE(f.rollouts()->control(key)->isEnabled()) << paramInfo(key.Param).Name;
+		EXPECT_FALSE(f.rollouts()->control(key)->isEnabled()) << paramKeyName(key);
 	EXPECT_TRUE(f.rollouts()->rollout(CMaterialRollouts::RolloutMaterial)->isVisibleTo(&f.Panel));
 
 	// a Standard material: its reason, no rollouts, and no conversion where the document cannot make it: why not

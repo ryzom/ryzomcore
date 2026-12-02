@@ -78,6 +78,15 @@ SParamsDiff diffParams(const CMaterialParams &before, const CMaterialParams &aft
 			}
 		}
 	}
+	// the values of a material that is no NeL Material
+	for (uint f = 0; f < (uint)NumStandardFields; ++f)
+	{
+		CParamKey key((TStandardField)f);
+		CParamValue a = getValue(before, key);
+		CParamValue b = getValue(after, key);
+		if (a != b)
+			diff.Edits.push_back(SParamEdit(key, a, b));
+	}
 	if (before.Name != after.Name)
 	{
 		diff.NameChanged = true;
@@ -113,6 +122,9 @@ bool applyDiff(CMaterialParams &params, const SParamsDiff &diff, bool forward, s
 
 static bool needsShape(const CParamKey &key, const CMaterialParams &before, const CMaterialParams &after)
 {
+	// (a map of a Standard material: the export's own path builds the material again from the scene)
+	if (key.isStandardField())
+		return true;
 	if (key.isTexField())
 	{
 		switch (key.Field)
@@ -177,7 +189,7 @@ uint32 genericRebuild(const CMaterialParams &before, const CMaterialParams &afte
 
 bool bakedIntoVertexColors(const CParamKey &key)
 {
-	return !key.isTexField() && (key.Param == P_cDiffuse || key.Param == P_pOpacity);
+	return key.isParam() && (key.Param == P_cDiffuse || key.Param == P_pOpacity);
 }
 
 } /* namespace NLMTLDOC */

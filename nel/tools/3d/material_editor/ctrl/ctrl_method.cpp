@@ -1103,35 +1103,17 @@ IMaterialEditTarget *callTarget(CEditorCtrl &ctrl, CCtrlCall &call, IEditorDocum
 
 bool parseKey(const std::string &name, NLMTL::CParamKey &key)
 {
-	const std::string::size_type dot = name.find('.');
-	NLMTL::TParamId param;
-	if (!NLMTL::findParam(name.substr(0, dot), param))
-		return false;
-	if (dot == std::string::npos)
-	{
-		key = NLMTL::CParamKey(param);
-		return true;
-	}
-	if (NLMTL::paramInfo(param).Type != NLMTL::ParamTexMap)
-		return false;
-	NLMTL::TTexField field;
-	if (!NLMTL::findTexField(name.substr(dot + 1), field))
-		return false;
-	key = NLMTL::CParamKey(param, field);
-	return true;
+	return NLMTL::findParamKey(name, key);
 }
 
 std::string keyName(const NLMTL::CParamKey &key)
 {
-	std::string name = NLMTL::paramInfo(key.Param).Name;
-	if (key.isTexField())
-		name += "." + NLMTL::texFieldInfo(key.Field).Name;
-	return name;
+	return NLMTL::paramKeyName(key);
 }
 
 NLMTL::CParamValue::TType keyType(const NLMTL::CParamKey &key)
 {
-	return key.isTexField() ? NLMTL::texFieldInfo(key.Field).Type : NLMTL::valueTypeOf(NLMTL::paramInfo(key.Param).Type);
+	return NLMTL::paramKeyValueType(key);
 }
 
 CJsonValue valueToJson(const NLMTL::CParamValue &value)
@@ -1174,8 +1156,10 @@ bool valueFromJson(const NLMTL::CParamKey &key, const CJsonValue &json, NLMTL::C
 		return true;
 	case NLMTL::CParamValue::TypeInt: {
 		// a drop-down also takes the text of its item, a texmap kind its keyword
-		const std::vector<std::string> &items = key.isTexField() ? NLMTL::texFieldInfo(key.Field).Keywords : NLMTL::paramInfo(key.Param).Items;
-		const bool dropDown = key.isTexField() ? !items.empty() : NLMTL::paramInfo(key.Param).isDropDown();
+		static const std::vector<std::string> none;
+		const std::vector<std::string> &items = key.isStandardField() ? none
+		                                                              : (key.isTexField() ? NLMTL::texFieldInfo(key.Field).Keywords : NLMTL::paramInfo(key.Param).Items);
+		const bool dropDown = key.isParam() ? NLMTL::paramInfo(key.Param).isDropDown() : !items.empty();
 		if (json.isString() && dropDown)
 		{
 			for (size_t i = 0; i < items.size(); ++i)

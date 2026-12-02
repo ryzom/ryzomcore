@@ -138,6 +138,20 @@ bool setFloatAt0(CSceneClass *controller, float value, std::string &err)
 	return false;
 }
 
+/// The stored definition of the NeL Multi Bitmap script of a file, or why there is none
+struct SMultiDefinition
+{
+	bool Have;
+	const SScriptClassDef *Def;
+	const std::string *Error;
+};
+
+/// The fields of a texmap that differ between before and after, written into its objects (parts; copies:
+/// the bitmaps of the Standard material under a NeL Material that take the file and the crop with it). No use
+/// by another object is checked here. notes may be NULL.
+bool writeTexmapContent(const STexmapParts &parts, const std::vector<CBitmapTex *> &copies, const std::string &label, const SMultiDefinition &multiDef,
+    const CTextureSlot &before, const CTextureSlot &after, bool apply, std::vector<std::string> &problems, std::vector<std::string> *notes);
+
 /// The maps of the Standard delegate the script mirrors from the texture slots, each with the slot's
 /// enable (nel_material.ms, the rollout update and the texture handlers)
 struct SMapMirror
@@ -156,6 +170,88 @@ std::string displayName(const CSceneClass *sc)
 {
 	if (!sc) return "missing";
 	return ucstring(sc->classDesc()->displayName()).toUtf8();
+}
+
+/// The map slots of a Standard material whose enable the export's Standard path reads, in the order of
+/// standardEnable: the Diffuse map (the texture), the Specular map (its presence selects the Specular
+/// shader), the Opacity map (its presence beside a Diffuse map that is a bitmap switches alpha test on)
+struct SStandardEnable
+{
+	uint Map;
+	const char *Name;
+};
+const SStandardEnable s_StandardEnables[] = {
+	{ CStdMat2::MapDiffuse, "Diffuse" },
+	{ CStdMat2::MapSpecular, "Specular" },
+	{ CStdMat2::MapOpacity, "Opacity" },
+};
+const uint s_StandardEnableCount = sizeof(s_StandardEnables) / sizeof(s_StandardEnables[0]);
+
+/// Where the parameters of a Standard material hold the enable of each of those slots, and whether the slot
+/// holds a map
+bool standardEnable(const CMaterialParams &params, uint i)
+{
+	return i < 2 ? params.Slots[i].Enabled : params.OpacityMap.Enabled;
+}
+
+bool standardMapPresent(const CMaterialParams &params, uint i)
+{
+	return i < 2 ? params.Slots[i].Kind != TexMapNone : params.OpacityMap.Present;
+}
+
+/// The enables of before that differ in after, written into the Standard material. The Ambient map, which the
+/// export does not read, is not written (no Standard material of the graphics repository that is not under a NeL
+/// Material has one). label goes before each problem.
+bool writeStandardEnables(CStdMat2 *material, const CMaterialParams &before, const CMaterialParams &after, bool apply, const std::string &label,
+    std::vector<std::string> &problems)
+{
+	const size_t problemsBefore = problems.size();
+	for (uint i = 0; i < s_StandardEnableCount; ++i)
+	{
+		const bool value = standardEnable(after, i);
+		if (standardEnable(before, i) == value) continue;
+		const std::string what = label + "the enable of the " + s_StandardEnables[i].Name + " map";
+		std::string reason;
+		if (!material->canSetMapEnabled(s_StandardEnables[i].Map, reason)) problems.push_back(what + " cannot be written: " + reason);
+		else if (apply && !material->setMapEnabled(s_StandardEnables[i].Map, value, reason)) problems.push_back(what + " cannot be written: " + reason);
+	}
+	return problems.size() == problemsBefore;
+}
+
+/// Whether an edit of the Diffuse map's texmap leaves the other maps of the material that the document holds as it
+/// holds them: a Specular map that shows the same texmap would show any edit of it (the document holds the Specular
+/// map as it was), an Opacity map that shows it a new name (the page shows its name). Another map slot that shows it
+/// shows the edit too, which nothing reads. anyField: an edit of a field; name: of the name. reason says which map.
+bool diffuseEditAlone(const CStdMat2 *material, bool anyField, bool name, std::string &reason)
+{
+	bool on = false;
+	CSceneClass *diffuse = nullptr, *other = nullptr;
+	if (!CStdMat2::mapOf(material, CStdMat2::MapDiffuse, on, diffuse) || !diffuse) return true;
+	if (anyField && CStdMat2::mapOf(material, CStdMat2::MapSpecular, on, other) && other == diffuse)
+	{
+		reason = "the Specular map shows the same map as the Diffuse map, so an edit of the Diffuse map would change the Specular map too, which "
+		         "the editor does not change: give the Specular map a map of its own in 3ds Max";
+		return false;
+	}
+	if (name && CStdMat2::mapOf(material, CStdMat2::MapOpacity, on, other) && other == diffuse)
+	{
+		reason = "the Opacity map shows the same map as the Diffuse map, so a new name would rename the Opacity map too: rename it in 3ds Max";
+		return false;
+	}
+	return true;
+}
+
+bool sameTexmap(const CTextureSlot &a, const CTextureSlot &b);
+
+/// What of the maps of a Standard material differs between two parameter sets, by the name of each: of the Opacity
+/// map, whose name and class the editor does not write, only whether there is one
+void standardMapDifferences(const CMaterialParams &a, const CMaterialParams &b, std::vector<std::string> &differences)
+{
+	if (!sameTexmap(a.Slots[0], b.Slots[0])) differences.push_back("Diffuse map");
+	if (!sameTexmap(a.Slots[1], b.Slots[1])) differences.push_back("Specular map");
+	if (a.OpacityMap.Present != b.OpacityMap.Present) differences.push_back("Opacity map");
+	for (uint i = 0; i < s_StandardEnableCount; ++i)
+		if (standardEnable(a, i) != standardEnable(b, i)) differences.push_back(std::string("enable of the ") + s_StandardEnables[i].Name + " map");
 }
 
 /// "a Bezier Float controller", "an On/Off controller"
@@ -584,6 +680,13 @@ bool CMaxMaterialWriter::isStandardValue(TParamId id)
 	return false;
 }
 
+bool CMaxMaterialWriter::isStandardMapKey(const CParamKey &key)
+{
+	if (key.isStandardField()) return key.Standard == StandardOpacityMapEnabled;
+	if (key.isTexField()) return key.Param == textureParam(0);
+	return key.Param == enableSlotParam(0) || key.Param == enableSlotParam(1);
+}
+
 bool CMaxMaterialWriter::standardValueRange(TParamId id, float &minimum, float &maximum)
 {
 	switch (id)
@@ -669,6 +772,46 @@ bool CMaxMaterialWriter::standardValueWritable(uint32 index, TParamId id, std::s
 	return false;
 }
 
+bool CMaxMaterialWriter::standardMapWritable(uint32 index, const CParamKey &key, std::string &reason) const
+{
+	if (!standardWritable(index, reason)) return false;
+	if (!isStandardMapKey(key))
+	{
+		reason = "the export reads no such map of a Standard material";
+		return false;
+	}
+	const CStdMat2 *material = standardMaterial(index);
+	if (key.isTexField())
+	{
+		switch (key.Field)
+		{
+		case TexFieldKind:
+			reason = "the editor does not put a map into a slot of a Standard material of a .max file, take it out or replace it: change it in 3ds Max";
+			return false;
+		case TexFieldClassName:
+			reason = "the texmap class is read from the file only";
+			return false;
+		default:
+			if (key.Field >= TexFieldCubeFile1 && key.Field < TexFieldCubeFile1 + (int)NumCubeFaces)
+			{
+				reason = "cube maps are not written into .max files";
+				return false;
+			}
+			if (!diffuseEditAlone(material, true, key.Field == TexFieldName, reason)) return false;
+			return fieldWritable(index, 0, key.Field, reason);
+		}
+	}
+	const uint which = key.isStandardField() ? 2 : (key.Param == enableSlotParam(0) ? 0 : 1);
+	bool enabled = false;
+	CSceneClass *texmap = nullptr;
+	if (!CStdMat2::mapOf(material, s_StandardEnables[which].Map, enabled, texmap) || !texmap)
+	{
+		reason = std::string("the ") + s_StandardEnables[which].Name + " map slot holds no map, so there is nothing to switch on or off";
+		return false;
+	}
+	return material->canSetMapEnabled(s_StandardEnables[which].Map, reason);
+}
+
 namespace {
 
 /// A value of a Standard material as stored, in the type of the parameter of the same meaning; false when it is
@@ -704,7 +847,47 @@ bool CMaxMaterialWriter::standardValues(uint32 index, CMaterialParams &params, s
 		return false;
 	}
 	readStandardValues(material, params);
+	readStandardMaps(material, params);
 	return true;
+}
+
+void CMaxMaterialWriter::readStandardMaps(const CStdMat2 *material, CMaterialParams &params, std::vector<std::string> *messages)
+{
+	for (uint i = 0; i < s_StandardEnableCount; ++i)
+	{
+		bool enabled = false;
+		CSceneClass *texmap = nullptr;
+		if (!CStdMat2::mapOf(material, s_StandardEnables[i].Map, enabled, texmap))
+		{
+			enabled = false;
+			texmap = nullptr;
+		}
+		if (i < 2)
+		{
+			CTextureSlot &slot = params.Slots[i];
+			// (what the reading says of the texmap is in the words of a texture slot of a NeL Material: a bitmap without
+			// a crop Apply switch, the one thing it says, is said below in those of the Diffuse map)
+			std::vector<std::string> said;
+			MATBUILD::extractTexMapObject(texmap, slot, said);
+			slot.Enabled = enabled;
+			slot.TexGen = false;
+			// (the name the file has for the class: the page of a Standard material says what the slot holds)
+			if (slot.Kind == TexMapUnsupported) slot.ClassName = displayName(texmap);
+			const STexmapParts parts(texmap);
+			bool cropApply = false;
+			if (messages && i == 0 && parts.known() && !(parts.Bitmap && parts.Bitmap->cropApply(cropApply)))
+				messages->push_back("its Bitmap stores no crop Apply switch, so the export does not apply its crop");
+			continue;
+		}
+		params.OpacityMap = CStandardMap();
+		params.OpacityMap.Present = texmap != nullptr;
+		params.OpacityMap.Enabled = enabled;
+		if (texmap)
+		{
+			params.OpacityMap.ClassName = displayName(texmap);
+			params.OpacityMap.Name = MATBUILD::materialName(texmap);
+		}
+	}
 }
 
 void CMaxMaterialWriter::readStandardValues(const CStdMat2 *material, CMaterialParams &params)
@@ -721,6 +904,7 @@ std::vector<std::string> CMaxMaterialWriter::standardDifferences(const CMaterial
 	std::vector<std::string> differences;
 	for (size_t i = 0; i < sizeof(s_Mirrors) / sizeof(s_Mirrors[0]); ++i)
 		if (!sameValue(getParam(a, s_Mirrors[i].Param), getParam(b, s_Mirrors[i].Param))) differences.push_back(CStdMat2::valueName(s_Mirrors[i].Value));
+	standardMapDifferences(a, b, differences);
 	return differences;
 }
 
@@ -758,7 +942,63 @@ bool CMaxMaterialWriter::setStandardValues(CStdMat2 *material, const CMaterialPa
 	return true;
 }
 
-bool CMaxMaterialWriter::writeStandard(uint32 index, const CMaterialParams &after, bool apply, std::vector<std::string> &problems)
+bool CMaxMaterialWriter::setStandardMaps(CStdMat2 *material, const CMaterialParams &values, std::string &err) const
+{
+	CMaterialParams before = values;
+	readStandardMaps(material, before);
+	std::vector<std::string> problems;
+	if (!sameTexmap(before.Slots[0], values.Slots[0]))
+	{
+		bool enabled = false;
+		CSceneClass *texmap = nullptr;
+		if (before.Slots[0].Kind != values.Slots[0].Kind || !CStdMat2::mapOf(material, CStdMat2::MapDiffuse, enabled, texmap) || !texmap)
+		{
+			problems.push_back("the Diffuse map: a map is not put into the slot, taken out of it or replaced");
+		}
+		else
+		{
+			const SMultiDefinition multiDef = { m_HaveMultiDef, &m_MultiDef, &m_MultiDefError };
+			writeTexmapContent(STexmapParts(texmap), std::vector<CBitmapTex *>(), "the Diffuse map", multiDef, before.Slots[0], values.Slots[0], true, problems,
+			    nullptr);
+		}
+	}
+	if (!sameTexmap(before.Slots[1], values.Slots[1])) problems.push_back("the Specular map: the map itself is not written");
+	if (before.OpacityMap.Present != values.OpacityMap.Present) problems.push_back("the Opacity map: the map itself is not written");
+	if (problems.empty()) writeStandardEnables(material, before, values, true, std::string(), problems);
+	if (problems.empty()) return true;
+	err = problems[0];
+	return false;
+}
+
+bool CMaxMaterialWriter::writeStandardMaps(uint32 index, const CMaterialParams &before, const CMaterialParams &after, bool apply,
+    std::vector<std::string> &problems, std::vector<std::string> &notes)
+{
+	const std::string label = materialLabel(index);
+	const size_t problemsBefore = problems.size();
+	CStdMat2 *material = standardMaterial(index);
+	std::string reason;
+	if (!sameTexmap(before.Slots[0], after.Slots[0]))
+	{
+		if (before.Slots[0].Kind != after.Slots[0].Kind)
+			problems.push_back(label + ", Diffuse map: the editor does not put a map into a slot of a Standard material of a .max file, take it out or replace it: "
+			                           "change it in 3ds Max");
+		else if (!diffuseEditAlone(material, true, before.Slots[0].Name != after.Slots[0].Name, reason))
+			problems.push_back(label + ", Diffuse map: " + reason);
+		else
+			writeSlotInPlace(index, 0, before.Slots[0], after.Slots[0], apply, problems, true, &notes);
+	}
+	// the export reads of these two only that there is a map, enabled
+	if (!sameTexmap(before.Slots[1], after.Slots[1])) problems.push_back(label + ", Specular map: the map itself is not written, only its enable");
+	if (before.OpacityMap.Present != after.OpacityMap.Present) problems.push_back(label + ", Opacity map: the map itself is not written, only its enable");
+	for (uint i = 0; i < s_StandardEnableCount; ++i)
+		if (standardEnable(before, i) != standardEnable(after, i) && !standardMapPresent(after, i))
+			problems.push_back(label + ": the " + s_StandardEnables[i].Name + " map slot holds no map, so there is nothing to switch on or off");
+	if (problems.size() != problemsBefore) return false;
+	return writeStandardEnables(material, before, after, apply, label + ": ", problems);
+}
+
+bool CMaxMaterialWriter::writeStandard(uint32 index, const CMaterialParams &after, bool apply, std::vector<std::string> &problems,
+    std::vector<std::string> &notes)
 {
 	const std::string label = materialLabel(index);
 	std::string reason;
@@ -779,6 +1019,10 @@ bool CMaxMaterialWriter::writeStandard(uint32 index, const CMaterialParams &afte
 		if (sameValue(stored, v)) continue;
 		if (!material->canSetValue(m.Value, reason)) problems.push_back(label + ": the " + CStdMat2::valueName(m.Value) + " cannot be written: " + reason);
 	}
+	// the maps, against the file as it is
+	CMaterialParams fileMaps = after;
+	readStandardMaps(material, fileMaps);
+	writeStandardMaps(index, fileMaps, after, false, problems, notes);
 	if (problems.size() != problemsBefore) return false;
 	if (!apply) return true;
 	if (!setStandardValues(material, after, reason))
@@ -786,6 +1030,7 @@ bool CMaxMaterialWriter::writeStandard(uint32 index, const CMaterialParams &afte
 		problems.push_back(label + ": " + reason);
 		return false;
 	}
+	if (!writeStandardMaps(index, fileMaps, after, true, problems, notes)) return false;
 	forgetReads();
 	// read back
 	CMaterialParams back = after;
@@ -797,6 +1042,10 @@ bool CMaxMaterialWriter::writeStandard(uint32 index, const CMaterialParams &afte
 		if (!sameValue(getParam(back, s_Mirrors[i].Param), getParam(after, s_Mirrors[i].Param)))
 			problems.push_back(label + ": the " + CStdMat2::valueName(s_Mirrors[i].Value) + " does not read back as it was written");
 	}
+	std::vector<std::string> mapsBack;
+	standardMapDifferences(back, after, mapsBack);
+	for (size_t i = 0; i < mapsBack.size(); ++i)
+		problems.push_back(label + ": the " + mapsBack[i] + " does not read back as it was written");
 	return problems.size() == problemsBefore;
 }
 
@@ -1100,14 +1349,58 @@ bool CMaxMaterialWriter::writeDerivedFlags(uint32 index, const CMaterialParams &
 CSceneClass *CMaxMaterialWriter::slotTexmap(uint32 index, uint slot) const
 {
 	std::string err;
-	CNelMaterial *mtl = nelMaterial(index);
-	return mtl ? mtl->texture(m_NelDef, slot, err) : nullptr;
+	if (CNelMaterial *mtl = nelMaterial(index)) return mtl->texture(m_NelDef, slot, err);
+	// a Standard material: the maps the export reads as the slots (s_MapMirrors: the first map of each slot)
+	if (const CStdMat2 *standard = standardMaterial(index))
+	{
+		for (size_t m = 0; m < sizeof(s_MapMirrors) / sizeof(s_MapMirrors[0]); ++m)
+		{
+			if (s_MapMirrors[m].Slot != slot) continue;
+			bool enabled = false;
+			CSceneClass *texmap = nullptr;
+			return CStdMat2::mapOf(standard, s_MapMirrors[m].Map, enabled, texmap) ? texmap : nullptr;
+		}
+	}
+	return nullptr;
 }
 
 CStdMat2 *CMaxMaterialWriter::delegateOf(uint32 index) const
 {
 	CNelMaterial *mtl = nelMaterial(index);
 	return mtl ? mtl->standardDelegate() : nullptr;
+}
+
+CStdMat2 *CMaxMaterialWriter::mapsHolder(uint32 index) const
+{
+	if (CNelMaterial *mtl = nelMaterial(index)) return mtl->standardDelegate();
+	return standardMaterial(index);
+}
+
+std::string CMaxMaterialWriter::slotLabel(uint32 index, uint slot) const
+{
+	if (!nelMaterial(index) && standardMaterial(index) && slot < 2) return materialLabel(index) + (slot == 0 ? ", Diffuse map" : ", Specular map");
+	return materialLabel(index) + ", texture slot " + NLMISC::toString(slot + 1);
+}
+
+bool CMaxMaterialWriter::slotContent(uint32 index, uint slot, CTextureSlot &content, std::string &reason) const
+{
+	if (nelMaterial(index))
+	{
+		CMaterialParams params;
+		if (!fileParams(index, params, reason)) return false;
+		content = params.Slots[slot];
+		return true;
+	}
+	const CStdMat2 *standard = standardMaterial(index);
+	if (!standard || slot >= 2)
+	{
+		reason = "the material has no such map";
+		return false;
+	}
+	CMaterialParams params;
+	readStandardMaps(standard, params);
+	content = params.Slots[slot];
+	return true;
 }
 
 bool CMaxMaterialWriter::slotExclusive(uint32 index, uint slot, std::string &reason) const
@@ -1133,7 +1426,10 @@ bool CMaxMaterialWriter::slotExclusive(uint32 index, uint slot, std::string &rea
 	// modelling program)
 	std::vector<CReferrerIndex::TAllowedUse> own;
 	if (mtl && mtl->textureReference(m_NelDef, slot, textures, refSlot, err)) own.push_back(CReferrerIndex::TAllowedUse(textures, (sint32)refSlot));
-	CStdMat2 *del = delegateOf(index);
+	// (of a Standard material itself: its own maps, whichever of its map slots show the texmap, as the bump maps of
+	// some zone materials show their Diffuse map; standardMapWritable refuses an edit that a map the document holds,
+	// the Specular or the Opacity map, would show)
+	CStdMat2 *del = mapsHolder(index);
 	CSceneClass *delTexmaps = del && del->nbReferences() > 1 ? del->getReference(1) : nullptr;
 	if (delTexmaps) own.push_back(CReferrerIndex::TAllowedUse(delTexmaps, CReferrerIndex::AnySlot));
 	if (del && del->block(CStdMat2::BlockMaps)) own.push_back(CReferrerIndex::TAllowedUse(del->block(CStdMat2::BlockMaps), CReferrerIndex::AnySlot));
@@ -1164,7 +1460,9 @@ bool CMaxMaterialWriter::partsExclusive(uint32 index, uint slot, bool placementP
 	// slot: in the maps the script sets from this slot (s_MapMirrors: the diffuse and ambient maps from slot 1, the
 	// specular map from slot 2), a bitmap with the slot's placement that the delegate alone holds and whose parameter
 	// block it alone holds, in a delegate this material alone holds (as writeDelegateMaps requires). A use by one of
-	// them is the material's own; a file edit of the slot writes into them.
+	// them is the material's own; a file or crop edit of the slot writes into them. (A Standard material that is the
+	// material itself has none: a map of its own that shows another Bitmap with the placement of its Diffuse map uses
+	// that placement as another material would.)
 	CStdUVGen *placement = parts.placement();
 	std::set<const CSceneClass *> delegateOwn;
 	CStdMat2 *del = delegateOf(index);
@@ -1233,7 +1531,7 @@ bool CMaxMaterialWriter::partsExclusive(uint32 index, uint slot, bool placementP
 bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextureSlot &before, const CTextureSlot &after, bool apply,
     std::vector<std::string> &problems, bool track, std::vector<std::string> *notes)
 {
-	const std::string label = materialLabel(index) + ", texture slot " + NLMISC::toString(slot + 1);
+	const std::string label = slotLabel(index, slot);
 	const size_t problemsBefore = problems.size();
 	CSceneClass *texmap = slotTexmap(index, slot);
 	const STexmapParts parts(texmap);
@@ -1281,6 +1579,25 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 		problems.push_back(label + ": another slot was pointed at this texmap in the same save, with its values as they were");
 		return false;
 	}
+	const SMultiDefinition multiDef = { m_HaveMultiDef, &m_MultiDef, &m_MultiDefError };
+	writeTexmapContent(parts, copies, label, multiDef, before, after, apply, problems, notes);
+	if (track && problems.size() == problemsBefore)
+	{
+		// Recorded in a check as in a write, so that both see the same conflicts between slots
+		m_EditedTexmaps.insert(texmap);
+		if (apply) m_TexContent.erase(texmap);
+	}
+	return problems.size() == problemsBefore;
+}
+
+namespace {
+
+bool writeTexmapContent(const STexmapParts &parts, const std::vector<CBitmapTex *> &copies, const std::string &label, const SMultiDefinition &multiDef,
+    const CTextureSlot &before, const CTextureSlot &after, bool apply, std::vector<std::string> &problems, std::vector<std::string> *notes)
+{
+	const size_t problemsBefore = problems.size();
+	CSceneClass *texmap = parts.Texmap;
+	std::string reason, err;
 
 	// Name
 	if (before.Name != after.Name)
@@ -1331,10 +1648,10 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 	{
 		if (before.MultiFiles[k] == after.MultiFiles[k]) continue;
 		const std::string what = label + ", file " + NLMISC::toString(k + 1);
-		if (!m_HaveMultiDef) problems.push_back(what + ": " + m_MultiDefError);
+		if (!multiDef.Have) problems.push_back(what + ": " + *multiDef.Error);
 		else if (!parts.Multi) problems.push_back(what + ": the texmap holds no NeL Multi Bitmap file names");
-		else if (!parts.Multi->canSetFileName(m_MultiDef, k, after.MultiFiles[k], reason)) problems.push_back(what + ": " + reason);
-		else if (apply && !parts.Multi->setFileName(m_MultiDef, k, after.MultiFiles[k], err)) problems.push_back(what + ": " + err);
+		else if (!parts.Multi->canSetFileName(*multiDef.Def, k, after.MultiFiles[k], reason)) problems.push_back(what + ": " + reason);
+		else if (apply && !parts.Multi->setFileName(*multiDef.Def, k, after.MultiFiles[k], err)) problems.push_back(what + ": " + err);
 	}
 
 	// Placement
@@ -1373,9 +1690,11 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 	const float cropBefore[4] = { before.CropU, before.CropV, before.CropW, before.CropH };
 	const float cropAfter[4] = { after.CropU, after.CropV, after.CropW, after.CropH };
 	static const char *cropNames[4] = { "crop U", "crop V", "crop width", "crop height" };
+	bool cropChanged = before.CropApply != after.CropApply;
 	for (uint c = 0; c < 4; ++c)
 	{
 		if (sameFloat(cropBefore[c], cropAfter[c])) continue;
+		cropChanged = true;
 		const CBitmapTex::TCrop v = (CBitmapTex::TCrop)c;
 		if (!parts.Bitmap) problems.push_back(label + ": the texmap has no bitmap");
 		else if (!parts.Bitmap->canSetCropValue(v, reason)) problems.push_back(label + ": the " + cropNames[c] + ": " + reason);
@@ -1386,6 +1705,34 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 		if (!parts.Bitmap) problems.push_back(label + ": the texmap has no bitmap");
 		else if (!parts.Bitmap->canSetCropApply(reason)) problems.push_back(label + ": " + reason);
 		else if (apply && !parts.Bitmap->setCropApply(after.CropApply, err)) problems.push_back(label + ": " + err);
+	}
+	// the copies the Standard delegate shows take the crop as they take the file: each takes the slot's crop as a whole,
+	// and one that showed another crop than the slot before is brought in line too, which the save note says. (A copy
+	// keeps its own name: the copies of the files have names of their own.)
+	for (size_t k = 0; k < copies.size() && cropChanged; ++k)
+	{
+		const std::string what = label + ": the copy of the texmap the Standard material under the NeL Material shows";
+		bool shownApply = false;
+		const bool applyRead = copies[k]->cropApply(shownApply);
+		bool stale = !applyRead || shownApply != before.CropApply;
+		for (uint c = 0; c < 4; ++c)
+		{
+			const CBitmapTex::TCrop v = (CBitmapTex::TCrop)c;
+			float shown = 0.f;
+			const bool read = copies[k]->cropValue(v, shown);
+			stale = stale || !read || !sameFloat(shown, cropBefore[c]);
+			if (read && sameFloat(shown, cropAfter[c])) continue;
+			if (!copies[k]->canSetCropValue(v, reason)) problems.push_back(what + ", the " + cropNames[c] + ": " + reason);
+			else if (apply && !copies[k]->setCropValue(v, cropAfter[c], err)) problems.push_back(what + ", the " + cropNames[c] + ": " + err);
+		}
+		if (!applyRead || shownApply != after.CropApply)
+		{
+			if (!copies[k]->canSetCropApply(reason)) problems.push_back(what + ": " + reason);
+			else if (apply && !copies[k]->setCropApply(after.CropApply, err)) problems.push_back(what + ": " + err);
+		}
+		if (apply && stale && notes)
+			notes->push_back(label + ": the Standard material under the NeL Material showed another crop for this slot than the slot's; it now shows the "
+			                         "slot's crop too");
 	}
 
 	// Keys of the animated coordinates
@@ -1423,15 +1770,10 @@ bool CMaxMaterialWriter::writeSlotInPlace(uint32 index, uint slot, const CTextur
 			break;
 		}
 	}
-
-	if (track && problems.size() == problemsBefore)
-	{
-		// Recorded in a check as in a write, so that both see the same conflicts between slots
-		m_EditedTexmaps.insert(texmap);
-		if (apply) m_TexContent.erase(texmap);
-	}
 	return problems.size() == problemsBefore;
 }
+
+} // namespace
 
 const CTextureSlot &CMaxMaterialWriter::texmapContent(CSceneClass *texmap) const
 {
@@ -1604,9 +1946,8 @@ bool CMaxMaterialWriter::writeSlot(uint32 index, uint slot, const CTextureSlot &
 
 bool CMaxMaterialWriter::fieldWritable(uint32 index, uint slot, TTexField field, std::string &reason) const
 {
-	CMaterialParams params;
-	if (!fileParams(index, params, reason)) return false;
-	const CTextureSlot &before = params.Slots[slot];
+	CTextureSlot before;
+	if (!slotContent(index, slot, before, reason)) return false;
 	if (before.Kind != TexMapBitmap && before.Kind != TexMapMultiBitmap)
 	{
 		reason = std::string("the slot holds ") + kindName(before.Kind) + ": the editor edits the values of a bitmap or a NeL Multi Bitmap only";

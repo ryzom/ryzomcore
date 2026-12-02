@@ -178,6 +178,9 @@ QString presetText(TPresetKind kind)
 
 QString keyText(const NLMTL::CParamKey &key)
 {
+	// (a value of a Standard material is no parameter of the script)
+	if (key.isStandardField())
+		return fromStd(NLMTL::standardFieldInfo(key.Standard).Label);
 	const NLMTL::CParamInfo &info = NLMTL::paramInfo(key.Param);
 	if (key.isTexField())
 		return fromStd(NLMTL::texFieldInfo(key.Field).Label) + " " + QString::number(info.Slot + 1);
@@ -190,6 +193,9 @@ QString keyText(const NLMTL::CParamKey &key)
 
 bool keyAffectsShapes(const NLMTL::CParamKey &key)
 {
+	// (a map of a Standard material: the export's path builds it again from the scene, as the document's own rule)
+	if (key.isStandardField())
+		return true;
 	if (key.isTexField())
 	{
 		switch (key.Field)
@@ -486,7 +492,7 @@ void CMemoryEditTarget::requestEdit(const NLMTL::CParamKey &key, const NLMTL::CP
 	std::string error;
 	if (!NLMTL::setValue(check, key, value, &error))
 	{
-		nlwarning("Material editor: an edit of %s was refused: %s", NLMTL::paramInfo(key.Param).Name.c_str(), error.c_str());
+		nlwarning("Material editor: an edit of %s was refused: %s", NLMTL::paramKeyName(key).c_str(), error.c_str());
 		return;
 	}
 	m_Document->pushChanges(m_Id, keyText(key), QVector<CMemoryDocument::SChange>() << change,

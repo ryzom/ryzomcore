@@ -429,7 +429,8 @@ TEST(CUTMtledWindow, panelsForTheLaterStages)
 	// the Material panel: title and the rollouts of the script; saving is the File menu's and the toolbar's
 	CMaterialPanel *panel = window.materialPanel();
 	EXPECT_EQ(panel->title(), QString("No material selected"));
-	EXPECT_EQ(panel->rolloutStack()->count(), 8);
+	// (the eight of the script, and the Maps of a Standard material)
+	EXPECT_EQ(panel->rolloutStack()->count(), 9);
 	EXPECT_EQ(panel->findChild<QPushButton *>("saveButton"), (QPushButton *)nullptr);
 	EXPECT_EQ(panel->findChild<QPushButton *>("revertButton"), (QPushButton *)nullptr);
 	EXPECT_FALSE(window.saveAction()->toolTip().isEmpty());

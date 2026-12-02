@@ -193,14 +193,25 @@ struct SPanelControl
 	QString Rollout;
 };
 
+/// The rollouts of the Material panel with their layouts: those of the script, and the Maps of the page of a
+/// Standard material
+std::vector<std::pair<NLMTLUI::CRollout *, NLMTLUI::CRolloutLayout *>> panelRollouts(CMaterialRollouts *rollouts)
+{
+	std::vector<std::pair<NLMTLUI::CRollout *, NLMTLUI::CRolloutLayout *>> list;
+	for (int id = 0; id < CMaterialRollouts::RolloutCount; ++id)
+		list.push_back(std::make_pair(rollouts->rollout((CMaterialRollouts::TRolloutId)id), rollouts->layout((CMaterialRollouts::TRolloutId)id)));
+	list.push_back(std::make_pair(rollouts->standardMapsRollout(), rollouts->standardMapsLayout()));
+	return list;
+}
+
 QHash<QWidget *, SPanelControl> panelControls(CEditorCtrl &ctrl)
 {
 	QHash<QWidget *, SPanelControl> map;
 	CMaterialRollouts *rollouts = ctrl.window()->materialPanel()->rollouts();
-	for (int id = 0; id < CMaterialRollouts::RolloutCount; ++id)
+	for (const std::pair<NLMTLUI::CRollout *, NLMTLUI::CRolloutLayout *> &entry : panelRollouts(rollouts))
 	{
-		NLMTLUI::CRolloutLayout *layout = rollouts->layout((CMaterialRollouts::TRolloutId)id);
-		NLMTLUI::CRollout *rollout = rollouts->rollout((CMaterialRollouts::TRolloutId)id);
+		NLMTLUI::CRolloutLayout *layout = entry.second;
+		NLMTLUI::CRollout *rollout = entry.first;
 		if (!layout)
 			continue;
 		for (const QString &controlId : layout->ids())
@@ -490,11 +501,10 @@ QWidget *findTarget(CEditorCtrl &ctrl, const CCtrlCall &call, QString &error)
 	if (!controlId.isEmpty())
 	{
 		CMaterialRollouts *rollouts = ctrl.window()->materialPanel()->rollouts();
-		for (int i = 0; i < CMaterialRollouts::RolloutCount; ++i)
+		for (const std::pair<NLMTLUI::CRollout *, NLMTLUI::CRolloutLayout *> &entry : panelRollouts(rollouts))
 		{
-			NLMTLUI::CRolloutLayout *layout = rollouts->layout((CMaterialRollouts::TRolloutId)i);
-			if (layout && layout->widget(controlId))
-				return layout->widget(controlId);
+			if (entry.second && entry.second->widget(controlId))
+				return entry.second->widget(controlId);
 		}
 		error = QString("no control '%1' in the rollouts of the Material panel (ui.panel_controls lists them)").arg(controlId);
 		return nullptr;
@@ -716,9 +726,9 @@ void methodPanelControls(CEditorCtrl &ctrl, CCtrlCall &call)
 			buttons.push(widgetJson(ctrl, button, map, false).set("shown", button->isVisible()));
 	}
 	CJsonValue rolloutList = CJsonValue::array();
-	for (int i = 0; i < CMaterialRollouts::RolloutCount; ++i)
+	for (const std::pair<NLMTLUI::CRollout *, NLMTLUI::CRolloutLayout *> &entry : panelRollouts(rollouts))
 	{
-		NLMTLUI::CRollout *rollout = rollouts->rollout((CMaterialRollouts::TRolloutId)i);
+		NLMTLUI::CRollout *rollout = entry.first;
 		if (rollout)
 			rolloutList.push(CJsonValue::object().set("title", windowJson(ctrl, rollout->title())).set("open", rollout->isOpen()).set("shown", rollout->isVisible()));
 	}

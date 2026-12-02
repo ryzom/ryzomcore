@@ -1522,7 +1522,11 @@ QString CAssimpBackend::meshRemedy() const
 QString CAssimpBackend::meshSideReason(const CMaterialParams &params, const CParamKey &key) const
 {
 	QString what;
-	if (key.isTexField())
+	if (key.isStandardField())
+	{
+		// (no part of a mesh)
+	}
+	else if (key.isTexField())
 	{
 		const int slot = paramInfo(key.Param).Slot + 1;
 		if (key.Field == TexFieldMapChannel)
@@ -1564,6 +1568,14 @@ bool CAssimpBackend::canEditParam(const CDocument &document, TNodeId id, const C
 	const CMaterialNode *node = document.node(id);
 	if (!node)
 		return true;
+	if (key.isStandardField())
+	{
+		// (the maps of a Standard material of a .max file: a model has no such slot)
+		if (reason)
+			*reason = QString("%1 is a setting of a Standard material of a .max file, which a model file does not have.")
+			              .arg(fromUtf8(paramLabel(key)));
+		return false;
+	}
 	const QString why = meshSideReason(node->params(), key);
 	if (why.isEmpty())
 		return true;
@@ -2005,7 +2017,7 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 			{
 				QString what = "its script version";
 				if (!diff.Edits.empty())
-					what = fromUtf8(paramInfo(diff.Edits[0].Key.Param).Name);
+					what = fromUtf8(NLMTL::paramKeyName(diff.Edits[0].Key));
 				else if (!diff.Tracks.empty())
 					what = "an animation track";
 				else if (diff.NameChanged)
