@@ -96,11 +96,14 @@
 #include "../../../pipeline_max/max_document.h"
 #include "../../../pipeline_max/builtin/bitmap_tex.h"
 #include "../../../pipeline_max/builtin/control_on_off.h"
+#include "../../../pipeline_max/builtin/multi_mtl.h"
 #include "../../../pipeline_max/builtin/nel_mtl.h"
 #include "../../../pipeline_max/builtin/nel_multi_bitmap.h"
 #include "../../../pipeline_max/builtin/std_mat_2.h"
 #include "../../../pipeline_max/builtin/texmap_container.h"
 #include "../../../pipeline_max_export_shape/material_build.h"
+#include "../../../pipeline_max_export_shape/max_shape_build.h"
+#include "../../../pipeline_max_export_shape/scene_lib.h"
 
 using namespace NLMTL;
 using namespace NLMTLDOC;
@@ -4174,6 +4177,151 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusStandardMapsScan)
 				          << (has ? "with a map" : "without a map") << (on ? ", on" : ", off") << ": bit set " << mask[nelSide][has][on][1] << ", bit clear "
 				          << mask[nelSide][has][on][0] << std::endl;
 	std::cout << "STANDARD SCAN mask slots not read (no Texmaps object with a mask, or the slot is not stored): " << slotsNotRead << std::endl;
+}
+
+// How many maps of the folder have a placement (offset, tiling, angles) that is not the identity on a material whose
+// texture matrix is not exported: every Standard material that is under no NeL Material (its Diffuse map), and a NeL
+// Material without Export texture matrix (each texture slot that is on). The reference exporter plugin bakes such a
+// placement into the UVs of the mesh; the headless mesh build takes the crop alone. Read with the library alone (no
+// shape is built), apart for the materials of the nodes the shape process writes a shape of (the LODs of those nodes
+// count with them) and the others. MTLED_SAVE_PROPERTY: count=<files>, as for the other scans.
+TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusPlacementScan)
+{
+	using PIPELINE::MAX::CSceneClass;
+	const SPropertyOptions opt = propertyOptions();
+	std::vector<std::string> all;
+	{
+		std::vector<std::string> found;
+		NLMISC::CPath::getPathContent(m_Graphics, true, false, true, found);
+		for (size_t i = 0; i < found.size(); ++i)
+			if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(found[i])) == "max") all.push_back(found[i].substr(m_Graphics.size()));
+		std::sort(all.begin(), all.end());
+	}
+	// [a NeL Material][on a node the shape process writes]: materials with such a map, and the maps
+	uint files = 0, filesNotRead = 0, filesWith[2] = {}, materials[2][2] = {}, maps[2][2] = {}, mapsSeen[2][2] = {}, materialsSeen[2][2] = {};
+	// of the maps counted: which part of the placement is not the identity [offset][tiling][angles]
+	uint parts[2][2][2] = {};
+	// NeL Materials that export the texture matrix (their placement is the matrix of the material: not counted)
+	uint exported = 0, exportedMaps = 0, printed = 0;
+	const NLMTL::CTextureSlot identity;
+	for (size_t f = 0; f < all.size() && files < opt.Count; ++f)
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		if (!file.load(m_Graphics + all[f], err) || !file.scene())
+		{
+			++filesNotRead;
+			continue;
+		}
+		++files;
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		// the materials of the nodes the shape process writes a shape of, and of their LODs: through the Multi/Sub-Object
+		// materials down to the materials that are built
+		MAXSHAPE::SSceneNodes nodes;
+		MAXSHAPE::collectSceneNodes(container, nodes);
+		std::set<const CSceneClass *> onExported;
+		for (size_t n = 0; n < nodes.AllNodes.size(); ++n)
+		{
+			PIPELINE::MAX::BUILTIN::INode *node = nodes.AllNodes[n];
+			if (!node)
+				continue;
+			const bool lod = nodes.LodSlaveNames.count(NLMISC::toLowerAscii(SCENELIB::nodeName(*node))) != 0;
+			if (!lod && !MAXSHAPE::shapeProcessExportsNode(*node, nodes))
+				continue;
+			std::vector<CSceneClass *> open(1, SCENELIB::materialOf(*node));
+			while (!open.empty())
+			{
+				CSceneClass *mtl = open.back();
+				open.pop_back();
+				if (!mtl || !onExported.insert(mtl).second)
+					continue;
+				if (const PIPELINE::MAX::BUILTIN::CMultiMtl *multi = dynamic_cast<const PIPELINE::MAX::BUILTIN::CMultiMtl *>(mtl))
+				{
+					std::vector<PIPELINE::MAX::BUILTIN::CMtlBase *> subs;
+					multi->usedSubMaterials(subs, nullptr);
+					open.insert(open.end(), subs.begin(), subs.end());
+				}
+			}
+		}
+		std::set<const CSceneClass *> underNel;
+		bool fileHas[2] = { false, false };
+		const auto count = [&](bool nel, bool exportedNode, const std::string &name, const NLMTL::CMaterialParams &params, uint slotCount) {
+			uint here = 0;
+			++materialsSeen[nel][exportedNode];
+			for (uint s = 0; s < slotCount; ++s)
+			{
+				const NLMTL::CTextureSlot &slot = params.Slots[s];
+				if (!slot.Enabled || slot.Kind == NLMTL::TexMapNone)
+					continue;
+				++mapsSeen[nel][exportedNode];
+				const bool offset = slot.UOffset != identity.UOffset || slot.VOffset != identity.VOffset;
+				const bool tiling = slot.UTiling != identity.UTiling || slot.VTiling != identity.VTiling;
+				const bool angles = slot.UAngle != identity.UAngle || slot.VAngle != identity.VAngle || slot.WAngle != identity.WAngle;
+				if (!offset && !tiling && !angles)
+					continue;
+				++here;
+				++maps[nel][exportedNode];
+				++parts[offset][tiling][angles];
+				if (exportedNode && printed++ < 40)
+					std::cout << "PLACEMENT SCAN " << all[f] << " '" << name << "' " << (nel ? "NeL Material" : "Standard material") << " slot " << (s + 1) << " '"
+					          << slot.File << "': offset " << slot.UOffset << " " << slot.VOffset << ", tiling " << slot.UTiling << " " << slot.VTiling << ", angles "
+					          << slot.UAngle << " " << slot.VAngle << " " << slot.WAngle << std::endl;
+			}
+			if (here)
+			{
+				++materials[nel][exportedNode];
+				fileHas[exportedNode] = true;
+			}
+		};
+		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		{
+			CSceneClass *object = dynamic_cast<CSceneClass *>(container->getByStorageIndex(i));
+			const PIPELINE::MAX::BUILTIN::CNelMaterial *nel = dynamic_cast<const PIPELINE::MAX::BUILTIN::CNelMaterial *>(object);
+			if (!nel)
+				continue;
+			underNel.insert(nel->delegate());
+			NLMTL::CMaterialParams params;
+			std::vector<std::string> said;
+			if (!MATBUILD::extractNelMaterial(object, params, said))
+				continue;
+			if (params.bExportTextureMatrix)
+			{
+				++exported;
+				for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
+					exportedMaps += params.Slots[s].Enabled && params.Slots[s].Kind != NLMTL::TexMapNone ? 1 : 0;
+				continue;
+			}
+			count(true, onExported.count(object) != 0, nel->name(), params, NLMTL::NumTextureSlots);
+		}
+		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		{
+			CSceneClass *object = dynamic_cast<CSceneClass *>(container->getByStorageIndex(i));
+			const PIPELINE::MAX::BUILTIN::CStdMat2 *standard = dynamic_cast<const PIPELINE::MAX::BUILTIN::CStdMat2 *>(object);
+			if (!standard || underNel.count(standard))
+				continue;
+			// (the Diffuse map is texture slot 1: the one map the export reads the texture of)
+			NLMTL::CMaterialParams params;
+			CMaxMaterialWriter::readStandardMaps(standard, params);
+			count(false, onExported.count(object) != 0, standard->name(), params, 1);
+		}
+		filesWith[0] += fileHas[0] ? 1 : 0;
+		filesWith[1] += fileHas[1] ? 1 : 0;
+	}
+	std::cout << "PLACEMENT SCAN files=" << files << " (not read: " << filesNotRead << ") of " << m_Graphics << std::endl;
+	for (uint nel = 0; nel < 2; ++nel)
+		for (uint node = 0; node < 2; ++node)
+			std::cout << "PLACEMENT SCAN " << (nel ? "NeL Materials without Export texture matrix" : "Standard materials under no NeL Material")
+			          << (node ? ", on a node the shape process writes" : ", on no such node") << ": materials " << materialsSeen[nel][node] << ", their maps "
+			          << mapsSeen[nel][node] << "; maps with a placement that is not the identity " << maps[nel][node] << " in " << materials[nel][node]
+			          << " materials" << std::endl;
+	std::cout << "PLACEMENT SCAN files with such a map on a node the shape process writes: " << filesWith[1] << ", on no such node: " << filesWith[0] << std::endl;
+	for (uint o = 0; o < 2; ++o)
+		for (uint t = 0; t < 2; ++t)
+			for (uint a = 0; a < 2; ++a)
+				if (o || t || a)
+					std::cout << "PLACEMENT SCAN of these maps, those with" << (o ? " an offset" : " no offset") << (t ? ", a tiling" : ", no tiling")
+					          << (a ? ", an angle" : ", no angle") << ": " << parts[o][t][a] << std::endl;
+	std::cout << "PLACEMENT SCAN NeL Materials that export the texture matrix (not counted): " << exported << ", their maps " << exportedMaps << std::endl;
 }
 
 TEST(CUTMtledDocMaxSaveSample, TheFileVersionsTheWriterEdits)
