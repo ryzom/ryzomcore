@@ -50,13 +50,17 @@ bool isNoBreakBefore(wchar_t c)
 	{
 	case L')': case L']': case L'}': case L':': case L';': case L'!': case L'?': case L',': case L'.': case L'/':
 	case 0x00BB: case 0x2019: case 0x201D: // closing quotation marks
+	case 0x2025: case 0x2026: // two dot leader, ellipsis
 	case 0x3000: // ideographic space
+	case 0x3005: case 0x301C: case 0x309D: case 0x309E: case 0x30A0: case 0x30FD: case 0x30FE: // iteration marks, wave dash, double hyphen
 	case 0x3001: case 0x3002: case 0x3009: case 0x300B: case 0x300D: case 0x300F: case 0x3011: case 0x3015: case 0x3017: case 0x3019:
 	case 0x30FB: case 0x30FC: // middle dot, long vowel
 	case 0xFF01: case 0xFF09: case 0xFF0C: case 0xFF0E: case 0xFF1A: case 0xFF1B: case 0xFF1F: case 0xFF3D: case 0xFF5D:
 	// small hiragana and katakana
 	case 0x3041: case 0x3043: case 0x3045: case 0x3047: case 0x3049: case 0x3063: case 0x3083: case 0x3085: case 0x3087: case 0x308E: case 0x3095: case 0x3096:
 	case 0x30A1: case 0x30A3: case 0x30A5: case 0x30A7: case 0x30A9: case 0x30C3: case 0x30E3: case 0x30E5: case 0x30E7: case 0x30EE: case 0x30F5: case 0x30F6:
+	// halfwidth small katakana and long vowel
+	case 0xFF67: case 0xFF68: case 0xFF69: case 0xFF6A: case 0xFF6B: case 0xFF6C: case 0xFF6D: case 0xFF6E: case 0xFF6F: case 0xFF70:
 		return true;
 	default:
 		return false;
@@ -97,6 +101,9 @@ bool canBreakInWord(const CString &text, int wordStart, int pos)
 	const wchar_t before = text[pos - 1];
 	const wchar_t after = text[pos];
 	if (after >= 0xDC00 && after <= 0xDFFF)
+		return false;
+	// a sign with the tone of skin that changes it (U+1F3FB to U+1F3FF, each in two halves)
+	if (after == 0xD83C && pos + 1 < text.GetLength() && text[pos + 1] >= 0xDFFB && text[pos + 1] <= 0xDFFF)
 		return false;
 	// combining marks, variation selectors (those beyond the first plane start with 0xDB40), the joiner
 	if ((after >= 0x0300 && after <= 0x036F) || (after >= 0x20D0 && after <= 0x20FF) || (after >= 0x3099 && after <= 0x309A)
@@ -159,11 +166,14 @@ int wrapLines(HDC dc, const CString &text, double scale, double limit, double &w
 				}
 				if (inWord || wordEnd == wordStart)
 					break;
-				// a mark that no line starts with, after spaces: it stays with this word
+				// A mark that no line starts with, after spaces: it stays with this word. And what comes after a mark
+				// that opens stays with it, spaces between them or not.
 				int next = wordEnd;
 				while (next < length && text[next] == L' ')
 					++next;
-				if (next == wordEnd || next >= length || !isNoBreakBeforeAfterSpaces(text[next]))
+				if (next == wordEnd || next >= length || text[next] == L'\n')
+					break;
+				if (!isNoBreakBeforeAfterSpaces(text[next]) && !isNoBreakAfter(text[wordEnd - 1]))
 					break;
 				wordEnd = next;
 			}
