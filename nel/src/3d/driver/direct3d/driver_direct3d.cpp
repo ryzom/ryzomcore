@@ -1771,7 +1771,7 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	else
 	{
 		recordDecision("device_caps", "Capabilities of the device", "not known",
-		    "the device does not tell them (GetDeviceCaps): the driver takes every one of them as zero, in the lines that follow too");
+		    "the device does not tell them (GetDeviceCaps): the driver goes on with one texture stage, indices of 16 bits, no shaders, no cube map textures, no textures of any size and no anisotropic filter");
 	}
 	if (_DisableHardwareVertexProgram)
 		recordDecision("engine_programs", "Vertex and pixel programs of the engine", "not used",
