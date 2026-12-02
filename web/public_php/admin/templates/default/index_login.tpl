@@ -3,6 +3,10 @@
 
 <h2>Shard Administration Website</h2>
 
+{if $tool_login_error}
+<p><span class="alert">{$tool_login_error}</span></p>
+{/if}
+
 <table width="30%" border="0">
 <form action="index.php" method="post">
 	<tr>

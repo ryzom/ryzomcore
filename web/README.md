@@ -12,6 +12,10 @@ The forms of the Ring pages carry a token made with a secret of the server, `rin
 
 The install statistics viewer (`stats_query`) and the detailed error messages of `stats.php` and `login/client_install.php` no longer open to `192.168.1.*` by default: `$cfg['stats_query']['private_network']` is empty by default, and empty means no network. Set it in `config_user.php` for your own network: it is a regular expression matched against the client address, such as `'/^192\.168\.1\./'` (a range such as `192.168.1.0/24` matches nothing; behind a reverse proxy every visitor has the address of the proxy), or use the token (`$cfg['stats_query']['secret']`).
 
+### The shard admin tool
+
+Every form of the admin tool now carries a token of its session, and a post without it is refused ("Refused: this form was not sent from a page of this tool"). The rights of a user limited to some shards hold for the domain being viewed only (a shard of another domain no longer opened the services of this one). The log analyser lists and shows files only inside `NELTOOL_LAS_ROOT`, a new setting of `admin/config.php` (define it in `config_user.php`): a folder dedicated to the log files (the root of a file system is refused), never one of the web folders. It is empty by default, which turns the file view off, and a domain's LAS Admin Path must lie inside it. The restart notifications are sent only when `$restart_notification_emails` lists recipients and `NELTOOL_EMAIL_FROM` names the sender (both in `config_user.php`); they used to go to fixed addresses. The name of the shard admin account that the installer creates must be letters and digits, as the admin tool requires for the names of its users; the installer says so before it writes anything.
+
 ### Password guessing is limited by account and by address
 
 The setup version is now 16, and the upgrade (`setup/upgrade.php`, or `php setup_cli.php upgrade`) runs `nel_00009.sql`, which adds the table `login_failure` to the NeL database. Until the upgrade has run, the pages answer with the maintenance page and the login script with its maintenance message.

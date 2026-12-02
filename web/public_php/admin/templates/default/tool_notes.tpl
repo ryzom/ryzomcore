@@ -81,7 +81,7 @@
 
 	<td align="right" valign="top" width="50%">
 		<table width="100%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
-		<form action="tool_notes.php" method="post">
+		<form action="tool_notes.php" method="post"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<tr>
 			<th colspan="10">Notes Details</th>
 		</tr>

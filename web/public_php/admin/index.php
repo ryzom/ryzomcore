@@ -40,7 +40,7 @@
 	}
 
 	if (!tool_main_check_user_domain($view_domain_id))	$view_domain_id = null;
-	if (!tool_main_check_user_shard($view_shard_id))	$view_shard_id	= null;
+	if (!tool_main_check_user_shard($view_shard_id, $view_domain_id))	$view_shard_id	= null;
 
 	$current_refresh_rate = nt_auth_get_session_var('current_refresh_rate');
 
@@ -69,7 +69,7 @@
 	$tpl->assign('tool_shard_list',			$nel_user['access']['shards']);
 	$tpl->assign('tool_shard_selected',		$view_shard_id);
 
-	$tool_shard_filters	= tool_main_get_shard_ids($view_shard_id);
+	$tool_shard_filters	= tool_main_get_shard_ids($view_shard_id, $view_domain_id);
 	$tpl->assign('tool_shard_filters',		$tool_shard_filters);
 
 	$AS_Host 				= tool_main_get_domain_host($view_domain_id);

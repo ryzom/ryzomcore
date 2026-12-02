@@ -84,9 +84,23 @@
 			// serial the return value
 						$nbElem = 0;
 			$retMsg->serialUInt32($nbElem);
+			// each element takes at least the 4 bytes of its length: a count
+			// beyond what is left of the message would loop and fill memory
+			if ($nbElem > $retMsg->remaining() / 4)
+			{
+				$this->invokeError(__FUNCTION__, "Invalid response, ". $nbElem ." elements announced in ". $retMsg->remaining() ." bytes");
+				return false;
+			}
 			$retValue = array();
 			for ($i=0; $i<$nbElem;$i++)
 			{
+				// an earlier element may have taken the rest of the message:
+				// stop rather than read past its end for every element left
+				if ($retMsg->remaining() < 4)
+				{
+					$this->invokeError(__FUNCTION__, "Invalid response, the message ends at element ". $i ." of ". $nbElem);
+					return false;
+				}
 				$retMsg->serialString($item);
 				$retValue[] = $item;
 			}
@@ -133,9 +147,23 @@
 			// serial the return value
 						$nbElem = 0;
 			$retMsg->serialUInt32($nbElem);
+			// each element takes at least the 4 bytes of its length: a count
+			// beyond what is left of the message would loop and fill memory
+			if ($nbElem > $retMsg->remaining() / 4)
+			{
+				$this->invokeError(__FUNCTION__, "Invalid response, ". $nbElem ." elements announced in ". $retMsg->remaining() ." bytes");
+				return false;
+			}
 			$retValue = array();
 			for ($i=0; $i<$nbElem;$i++)
 			{
+				// an earlier element may have taken the rest of the message:
+				// stop rather than read past its end for every element left
+				if ($retMsg->remaining() < 4)
+				{
+					$this->invokeError(__FUNCTION__, "Invalid response, the message ends at element ". $i ." of ". $nbElem);
+					return false;
+				}
 				$retMsg->serialString($item);
 				$retValue[] = $item;
 			}
@@ -186,9 +214,23 @@
 			// serial the return value
 						$nbElem = 0;
 			$retMsg->serialUInt32($nbElem);
+			// each element takes at least the 4 bytes of its length: a count
+			// beyond what is left of the message would loop and fill memory
+			if ($nbElem > $retMsg->remaining() / 4)
+			{
+				$this->invokeError(__FUNCTION__, "Invalid response, ". $nbElem ." elements announced in ". $retMsg->remaining() ." bytes");
+				return false;
+			}
 			$retValue = array();
 			for ($i=0; $i<$nbElem;$i++)
 			{
+				// an earlier element may have taken the rest of the message:
+				// stop rather than read past its end for every element left
+				if ($retMsg->remaining() < 4)
+				{
+					$this->invokeError(__FUNCTION__, "Invalid response, the message ends at element ". $i ." of ". $nbElem);
+					return false;
+				}
 				$retMsg->serialString($item);
 				$retValue[] = $item;
 			}

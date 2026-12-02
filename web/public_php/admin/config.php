@@ -87,12 +87,26 @@
 	if (!defined('NELTOOL_MFS_SERVICE_TOKEN'))
 		define('NELTOOL_MFS_SERVICE_TOKEN', '');
 
+	// The log analyser lists, shows and hands out every file of a domain's
+	// LAS Admin Path (set under Admin, Domains). That path has to lie inside
+	// this directory of the web server, a dedicated folder for the log
+	// analyser files (never the root of a file system), and never inside
+	// the web tree. Empty turns the log analyser's file list and viewer off.
+	if (!defined('NELTOOL_LAS_ROOT'))
+		define('NELTOOL_LAS_ROOT', '');
+
 	$nel_user_group_levels	= array(array(	'level_id'		=>	0,
 											'level_name'	=>	'Normal'),
 									array(	'level_id'		=>	10,
 											'level_name'	=>	'Administrator'),
 									);
 
-	$restart_notification_emails = array('support@ryzom.dev');
+	// Restart sequence notifications: who gets them, and the From address
+	// they go out with. No recipient, or an empty From, sends no mail. Both
+	// may be set in the web configuration loaded above, which is kept.
+	if (!isset($restart_notification_emails))
+		$restart_notification_emails = array();
+	if (!defined('NELTOOL_EMAIL_FROM'))
+		define('NELTOOL_EMAIL_FROM', '');
 
 ?>

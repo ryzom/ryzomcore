@@ -4,7 +4,7 @@
 <br>
 
 <table width="30%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
-<form action="tool_preferences.php" method="post">
+<form action="tool_preferences.php" method="post"><input type="hidden" name="csrf" value="{$nel_csrf}">
 <tr>
 	<th colspan="2">My Preferences</th>
 </tr>
@@ -44,7 +44,7 @@
 
 <br>
 <table width="30%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
-<form action="tool_preferences.php" method="post">
+<form action="tool_preferences.php" method="post"><input type="hidden" name="csrf" value="{$nel_csrf}">
 <tr>
 	<th colspan="2">Default Application</th>
 </tr>

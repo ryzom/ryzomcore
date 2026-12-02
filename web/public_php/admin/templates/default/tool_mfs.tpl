@@ -78,7 +78,7 @@
 {/if}
 {/if}
 
-		<form action="tool_mfs.php" method="post" name="qlist">
+		<form action="tool_mfs.php" method="post" name="qlist"><input type="hidden" name="csrf" value="{$nel_csrf}">
 
 		<table width="100%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
 		<tr>

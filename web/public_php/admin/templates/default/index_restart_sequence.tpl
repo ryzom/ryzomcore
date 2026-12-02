@@ -70,7 +70,7 @@
 {*
  **** STEP 0 ****
  *}
-			<form action="index.php" method="post" name="restart0">
+			<form action="index.php" method="post" name="restart0"><input type="hidden" name="csrf" value="{$nel_csrf}">
 			<input type="hidden" name="restart_sequence_id" value="{$tool_restart_info.restart_sequence_id}">
 			<input type="hidden" name="restart_sequence_step" value="{$tool_restart_info.restart_sequence_step}">
 			<input type="hidden" name="restart_shard_id" value="{$tool_restart_shard_id}">
@@ -102,7 +102,7 @@
  **** STEP 1 ****
  *}
 
-			<form action="index.php" method="post" name="restart1">
+			<form action="index.php" method="post" name="restart1"><input type="hidden" name="csrf" value="{$nel_csrf}">
 			<input type="hidden" name="restart_sequence_id" value="{$tool_restart_info.restart_sequence_id}">
 			<input type="hidden" name="restart_sequence_step" value="{$tool_restart_info.restart_sequence_step}">
 			<input type="hidden" name="restart_shard_id" value="{$tool_restart_shard_id}">
@@ -145,7 +145,7 @@
  **** STEP 2 ****
  *}
 
-			<form action="index.php" method="post" name="restart2">
+			<form action="index.php" method="post" name="restart2"><input type="hidden" name="csrf" value="{$nel_csrf}">
 			<input type="hidden" name="restart_sequence_id" value="{$tool_restart_info.restart_sequence_id}">
 			<input type="hidden" name="restart_sequence_step" value="{$tool_restart_info.restart_sequence_step}">
 			<input type="hidden" name="restart_shard_id" value="{$tool_restart_shard_id}">
@@ -185,7 +185,7 @@
  **** STEP 3 ****
  *}
 
-			<form action="index.php" method="post" name="restart3">
+			<form action="index.php" method="post" name="restart3"><input type="hidden" name="csrf" value="{$nel_csrf}">
 			<input type="hidden" name="restart_sequence_id" value="{$tool_restart_info.restart_sequence_id}">
 			<input type="hidden" name="restart_sequence_step" value="{$tool_restart_info.restart_sequence_step}">
 			<input type="hidden" name="restart_shard_id" value="{$tool_restart_shard_id}">
@@ -222,7 +222,7 @@
  **** STEP 4 ****
  *}
 
-			<form action="index.php" method="post" name="restart4">
+			<form action="index.php" method="post" name="restart4"><input type="hidden" name="csrf" value="{$nel_csrf}">
 			<input type="hidden" name="restart_sequence_id" value="{$tool_restart_info.restart_sequence_id}">
 			<input type="hidden" name="restart_sequence_step" value="{$tool_restart_info.restart_sequence_step}">
 			<input type="hidden" name="restart_shard_id" value="{$tool_restart_shard_id}">

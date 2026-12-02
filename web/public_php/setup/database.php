@@ -173,6 +173,18 @@ function admin_account_error($login, $password, $email) {
 	return accountNewFieldsError($login, $email, $password, $password);
 }
 
+// What is wrong with the name of the shard admin tool's first user, as a
+// message, or '' when it can be used. tool_admin_users_add() takes letters
+// and digits only, and runs after config.php is written, where a refusal
+// leaves the install half done: the installers ask first, with that rule.
+function tools_admin_username_error($name) {
+	if (!is_string($name) || trim($name) === '')
+		return 'the admin username is empty';
+	if (!preg_match('/^[A-Za-z0-9]+$/D', trim($name)))
+		return 'the admin username may only hold letters and digits (A-Z, a-z, 0-9)';
+	return '';
+}
+
 // Create the administrator account. Install only, never part of an upgrade.
 // An account that already has the login or the e-mail address is left as it
 // is, and the step fails. The account gets a permission row for every domain

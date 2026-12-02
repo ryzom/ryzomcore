@@ -1,6 +1,14 @@
 <?php
 	
 	$SockTimeOut = 10;
+
+	// The largest message taken from the admin service. The size comes from
+	// the peer, and reading up to 4 GB of whatever it sends would exhaust
+	// the memory of the page long before; state lists and command results
+	// stay far below this. A constant, as this file may be included from
+	// inside a function.
+	if (!defined('NELTOOL_AS_MAX_MESSAGE_SIZE'))
+		define('NELTOOL_AS_MAX_MESSAGE_SIZE', 16 * 1024 * 1024);
 	
 	function debug($text)
 	{
@@ -35,6 +43,9 @@
 		}
 
 		function isReading () { return $this->InputStream; }
+
+		// bytes left to read; counts read from the message are held to it
+		function remaining () { return max(0, strlen($this->Buffer) - $this->Pos); }
 
 		function serialUInt8 (&$val)
 		{
@@ -85,6 +96,7 @@
 			{
 				$this->serialUInt32($size);
 				debug(sprintf ("read string : size = %u<br>\n", $size));
+				if ($size > $this->remaining()) $size = $this->remaining();
 				$val = substr ($this->Buffer, $this->Pos, $size);
 				debug(sprintf ("read string '%s'<br>\n", $val));
 				$this->Pos += strlen($val);
@@ -240,6 +252,11 @@
 			}
 			$size += ord($val);
 			debug(sprintf ("receive packet size '%d'<br>\n", $size));
+			if ($size > NELTOOL_AS_MAX_MESSAGE_SIZE)
+			{
+				error_log(sprintf("admin tool: a message of %u bytes from the admin service was refused, the limit is %u (NELTOOL_AS_MAX_MESSAGE_SIZE)", $size, NELTOOL_AS_MAX_MESSAGE_SIZE));
+				return false;
+			}
 			$fake = fread ($this->ConSock, 5);
 			$info = stream_get_meta_data($this->ConSock);
 			if ($info['timed_out']) 

@@ -52,7 +52,7 @@
 
 	<td align="right" valign="top" width="30%">
 		<table width="90%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
-		<form action="tool_administration.php?toolmode=applications" method="post">
+		<form action="tool_administration.php?toolmode=applications" method="post"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<tr>
 			<th colspan="10">Applications Details</th>
 		</tr>
@@ -97,7 +97,7 @@
 
 {if $tool_application_edit_data.application_id}
 				<input type="submit" name="toolaction" value="update">
-				<input type="submit" name="toolaction" value="delete" onclick="if (confirm('Are you sure you want to DELETE the application &lt; {$tool_application_edit_data.application_name} &gt; ?')) return true; return false;">
+				<input type="submit" name="toolaction" value="delete" onclick="if (confirm('Are you sure you want to DELETE the application &lt; {$tool_application_edit_data.application_name|escape:'javascript'|escape:'html'|smarty:nodefaults} &gt; ?')) return true; return false;">
 {else}
 				<input type="submit" name="toolaction" value="create">
 

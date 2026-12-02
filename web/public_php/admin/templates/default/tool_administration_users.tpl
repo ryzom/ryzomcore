@@ -56,7 +56,7 @@
 
 	<td align="right" valign="top" width="30%">
 		<table width="90%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
-		<form action="tool_administration.php?toolmode=users" method="post">
+		<form action="tool_administration.php?toolmode=users" method="post"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<tr>
 			<th colspan="10">Account Details</th>
 		</tr>
@@ -99,7 +99,7 @@
 
 {if $tool_user_edit_data.user_id}
 				<input type="submit" name="toolaction" value="update">
-				<input type="submit" name="toolaction" value="delete" onclick="if (confirm('Are you sure you want to DELETE the user &lt; {$tool_user_edit_data.user_name} &gt; ?')) return true; return false;">
+				<input type="submit" name="toolaction" value="delete" onclick="if (confirm('Are you sure you want to DELETE the user &lt; {$tool_user_edit_data.user_name|escape:'javascript'|escape:'html'|smarty:nodefaults} &gt; ?')) return true; return false;">
 {else}
 				<input type="submit" name="toolaction" value="create">
 
@@ -114,7 +114,7 @@
 
 		<br>
 		<table width="90%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
-		<form action="tool_administration.php?toolmode=users" method="post">
+		<form action="tool_administration.php?toolmode=users" method="post"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<tr>
 			<th colspan="10">Application Access</th>
 		</tr>
@@ -140,7 +140,7 @@
 
 		<br>
 		<table width="90%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
-		<form action="tool_administration.php?toolmode=users" method="post">
+		<form action="tool_administration.php?toolmode=users" method="post"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<tr>
 			<th colspan="10">Domain Access</th>
 		</tr>
@@ -166,7 +166,7 @@
 
 		<br>
 		<table width="90%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
-		<form action="tool_administration.php?toolmode=users" method="post">
+		<form action="tool_administration.php?toolmode=users" method="post"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<tr>
 			<th colspan="10">Shard Access {if $tool_domain_list[domain].domain_disabled}(group){/if}</th>
 		</tr>

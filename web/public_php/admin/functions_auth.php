@@ -95,7 +95,7 @@
 
 	function nt_auth_check_login($user, $passwd)
 	{
-		global $db;
+		global $db, $tpl;
 
 		$data = null;
 
@@ -113,6 +113,37 @@
 			}
 		}
 
+		// Failed logins are counted in the NeL database, like those of the
+		// game, the account tool and the setup (tools/login_throttle.php):
+		// by account and by address, however many sessions are used. An
+		// unknown name counts by address only. A refused attempt is not a
+		// guess and checks no password.
+		$throttle_db		= null;
+		$throttle_account	= $row ? 'tool:'. intval($row['user_id']) : '';
+		try
+		{
+			$throttle_db = nt_auth_throttle_db();
+			if ($throttle_db)
+			{
+				list($throttle_id, $throttle_refused) = loginThrottleBegin($throttle_db, $throttle_account);
+				if ($throttle_refused)
+				{
+					loginThrottleForget($throttle_db, $throttle_id);
+					$tpl->assign('tool_login_error', 'Too many failed logins: wait a few minutes and try again.');
+					return null;
+				}
+			}
+		}
+		catch (Throwable $e)
+		{
+			// before the setup upgrade that creates login_failure the site
+			// answers maintenance anyway; nothing is refused meanwhile. Not
+			// only PDOException: an error of the database extension throws
+			// Error, which would end every admin login.
+			error_log('admin tool login: the login throttle of the NeL database is not available: '. $e->getMessage());
+			$throttle_db = null;
+		}
+
 		if (!$row)
 		{
 			nt_auth_dummy_password_verify($passwd);
@@ -126,7 +157,52 @@
 			}
 			$data = $row;
 		}
+
+		if ($data && $throttle_db)
+		{
+			try
+			{
+				loginThrottleClear($throttle_db, $throttle_account);
+			}
+			catch (Throwable $e)
+			{
+				error_log('admin tool login: login throttle clear failed: '. $e->getMessage());
+			}
+		}
+
+		if (!$data)
+			$tpl->assign('tool_login_error', 'Wrong login or password.');
+
 		return $data;
+	}
+
+	/*
+	 * The NeL database ($cfg['db']['shard']) that holds the login throttle
+	 * table, with the throttle functions loaded. Null, logged, when php has
+	 * no PDO or the web configuration names no NeL database; a failing
+	 * connection throws for the caller to log. The connect timeout is the
+	 * one of getDatabase(), which other pages share and which sets none.
+	 */
+	function nt_auth_throttle_db()
+	{
+		global $cfg;
+
+		if (!class_exists('PDO'))
+		{
+			error_log('admin tool login: php has no PDO extension, failed logins are not counted');
+			return null;
+		}
+
+		if (!isset($cfg['db']['shard']['host'], $cfg['db']['shard']['port'], $cfg['db']['shard']['user'], $cfg['db']['shard']['pass'], $cfg['db']['shard']['name']))
+		{
+			error_log('admin tool login: no NeL database in the web configuration ($cfg[\'db\'][\'shard\']), failed logins are not counted');
+			return null;
+		}
+
+		require_once(dirname(dirname(__FILE__)) .'/tools/account_common.php');
+		require_once(dirname(dirname(__FILE__)) .'/tools/login_throttle.php');
+
+		return getDatabase($cfg['db']['shard']['host'], $cfg['db']['shard']['port'], $cfg['db']['shard']['user'], $cfg['db']['shard']['pass'], $cfg['db']['shard']['name']);
 	}
 
 	/*

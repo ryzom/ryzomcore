@@ -97,7 +97,7 @@
 		<tr>
 			<th colspan="10">Refresh</th>
 		</tr>
-		<form action="index.php?domain={$tool_domain_selected}&shard={$tool_shard_selected}" method="post" name="fcounter">
+		<form action="index.php?domain={$tool_domain_selected}&shard={$tool_shard_selected}" method="post" name="fcounter"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<tr>
 			<td>
 				<select name="services_refresh" style="width:100%;" onchange="this.form.submit();">
@@ -198,7 +198,7 @@
 	<td align="right" valign="top">
 {if $tool_domain_selected && $tool_shard_selected}
 		<table width="100%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
-		<form action="index.php" method="post">
+		<form action="index.php" method="post"><input type="hidden" name="csrf" value="{$nel_csrf}">
 {if $tool_annotation_info || $tool_has_lock}
 		<tr>
 			<th width="10%">Annotation</th>
@@ -281,7 +281,7 @@
 		</table>
 		<br>
 {/if}
-		<form action="index.php" method="post" name="qlist">
+		<form action="index.php" method="post" name="qlist"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<table width="100%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
 		<tr>
 			<td class="heads"><input class="check" type="checkbox" name="allbox" value="1" onclick="CheckAll();"></td>
@@ -392,7 +392,7 @@
 						<td width="20%"><input type="text" name="ws_motd_{$sname}" value="{$tool_shard_infos[$sname].motd}" maxlength="255" size="40" {if !$restriction_tool_main_ws}disabled{/if}></td>
 						<td width="20%">
 {if $restriction_tool_main_ws}
-							<input type="submit" name="ws_update" value="update WS" onclick="if (confirm('Are you sure you want to change the WS State for shard &lt;{$sname}&gt; ?')) {ldelim} this.form.ws_shard_name.value='{$sname}'; this.form.ws_shard_id.value='{$tool_shard_infos[$sname].shard_id}'; return true; {rdelim} else {ldelim} return false; {rdelim}">
+							<input type="submit" name="ws_update" value="update WS" onclick="if (confirm('Are you sure you want to change the WS State for shard &lt;{$sname|escape:'javascript'|escape:'html'|smarty:nodefaults}&gt; ?')) {ldelim} this.form.ws_shard_name.value='{$sname|escape:'javascript'|escape:'html'|smarty:nodefaults}'; this.form.ws_shard_id.value='{$tool_shard_infos[$sname].shard_id|escape:'javascript'|escape:'html'|smarty:nodefaults}'; return true; {rdelim} else {ldelim} return false; {rdelim}">
 {/if}
 						&nbsp;</td>
 						<td>&nbsp;</td>
@@ -452,8 +452,8 @@
 					<td width="10%">&nbsp;<b>{$tool_shard_run_list[shard]}</b></td>
 					<td width="10%">{if $sname != ""}<span class="{$tool_shard_orders[$sname]}">{$tool_shard_orders[$sname]|replace:'_':'&nbsp;'}</span>{/if}&nbsp;</td>
 					<td width="80%">
-						<input type="submit" name="shards_update" value="auto restart on"  onclick="if (confirm('Are you sure you want to set AUTO RESTART ON for shard &lt;{$tool_shard_run_list[shard]}&gt; ?')) {ldelim} this.form.shards_update_name.value='{$tool_shard_run_list[shard]}'; return true; {rdelim} else {ldelim} return false; {rdelim}">&nbsp;
-						<input type="submit" name="shards_update" value="auto restart off" onclick="if (confirm('Are you sure you want to set AUTO RESTART OFF for shard &lt;{$tool_shard_run_list[shard]}&gt; ?')) {ldelim} this.form.shards_update_name.value='{$tool_shard_run_list[shard]}'; return true; {rdelim} else {ldelim} return false; {rdelim}">&nbsp;
+						<input type="submit" name="shards_update" value="auto restart on"  onclick="if (confirm('Are you sure you want to set AUTO RESTART ON for shard &lt;{$sname|escape:'javascript'|escape:'html'|smarty:nodefaults}&gt; ?')) {ldelim} this.form.shards_update_name.value='{$sname|escape:'javascript'|escape:'html'|smarty:nodefaults}'; return true; {rdelim} else {ldelim} return false; {rdelim}">&nbsp;
+						<input type="submit" name="shards_update" value="auto restart off" onclick="if (confirm('Are you sure you want to set AUTO RESTART OFF for shard &lt;{$sname|escape:'javascript'|escape:'html'|smarty:nodefaults}&gt; ?')) {ldelim} this.form.shards_update_name.value='{$sname|escape:'javascript'|escape:'html'|smarty:nodefaults}'; return true; {rdelim} else {ldelim} return false; {rdelim}">&nbsp;
 					</td>
 				</tr>
 {/section}

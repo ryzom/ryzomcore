@@ -84,7 +84,7 @@
 {/if}
 
 
-		<form action="tool_event_entities.php" method="post" name="qlist">
+		<form action="tool_event_entities.php" method="post" name="qlist"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<table width="100%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
 		<tr>
 			<td class="heads"><input class="check" type="checkbox" name="allbox" value="1" onclick="CheckAll(document.qlist);"></td>
@@ -157,7 +157,7 @@
 
 {if $tool_entity_data}
 		<table width="100%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
-		<form action="tool_event_entities.php" method="post" name="elist">
+		<form action="tool_event_entities.php" method="post" name="elist"><input type="hidden" name="csrf" value="{$nel_csrf}">
 
 {assign var="entity_service" value="n/a"}
 {section name=entity loop=$tool_entity_data}
@@ -197,7 +197,6 @@
 		</tr>
 
 		<input type="hidden" name="requested_service_list" value="{$requested_service_list}">
-		<input type="hidden" name="csrf" value="{$nel_csrf}">
 		</form>
 		</table>
 {/if}

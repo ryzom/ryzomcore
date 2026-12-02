@@ -215,20 +215,31 @@
 		}
 	}
 
+	/*
+	 * Mail $emails (a list, or one address). Nothing goes out without a
+	 * recipient, or without the From address of admin/config.php
+	 * (NELTOOL_EMAIL_FROM): this used to fall back on the old operator's
+	 * own addresses, and told third parties about every restart.
+	 */
 	function nt_email($subject,$message,$emails=null)
 	{
+		if (!defined('NELTOOL_EMAIL_FROM') || (NELTOOL_EMAIL_FROM == ''))
+			return;
+
+		if (is_array($emails))
+			$emails = implode(', ', $emails);
+		if (!is_string($emails) || (trim($emails) == ''))
+			return;
+
 		if ($message !== '' && $subject !== '')
 		{
-			if ($emails === null)
-			{
-				$emails = 'vl@ryzom.com';
-			}
-			elseif (is_array($emails))
-			{
-				$emails = implode(', ', $emails);
-			}
+			// domain, shard and user names end up in the subject, and a
+			// line break there would start a header of its own
+			$subject	= str_replace(array("\r", "\n"), ' ', $subject);
+			$emails		= str_replace(array("\r", "\n"), '', $emails);
+			$from		= str_replace(array("\r", "\n"), '', NELTOOL_EMAIL_FROM);
 
-			$headers = "From: vl@ryzom.com\r\nReply-To: vl@ryzom.com\r\nX-Mailer: Shard Admin Tool\r\n";
+			$headers = "From: ". $from ."\r\nReply-To: ". $from ."\r\nX-Mailer: Shard Admin Tool\r\n";
 			mail($emails, $subject, $message, $headers);
 		}
 	}
@@ -240,6 +251,10 @@
 	 */
 	function nt_pack_request_data($data)
 	{
+		// the session token of a posted form is not carried along: packed
+		// data ends up in links, and from there in logs and referers
+		if (is_array($data))
+			unset($data['csrf']);
 		return base64_encode(json_encode($data));
 	}
 

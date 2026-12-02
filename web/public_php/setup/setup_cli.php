@@ -275,6 +275,17 @@ function run_install($opts)
 		exit(1);
 	}
 
+	// The shard admin user is created after config.php is written, and
+	// tool_admin_users_add() takes letters and digits only: ask first.
+	if ($roleService) {
+		require_once('setup/database.php');
+		$adminUserError = tools_admin_username_error($adminUser);
+		if ($adminUserError !== '') {
+			cli_err("--admin-user: " . $adminUserError . ".");
+			exit(1);
+		}
+	}
+
 	// 'admin' as the setup password and as the shard admin password is fine
 	// for a throwaway --dev shard and is exactly what nobody should end up
 	// running in front of players: the setup password is the gate on the

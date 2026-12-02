@@ -93,7 +93,7 @@
 		<tr>
 			<th colspan="10">Refresh</th>
 		</tr>
-		<form action="tool_player_locator.php?domain={$tool_domain_selected}&shard={$tool_shard_selected}" method="post" name="fcounter">
+		<form action="tool_player_locator.php?domain={$tool_domain_selected}&shard={$tool_shard_selected}" method="post" name="fcounter"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<tr>
 			<td>
 				<select name="services_refresh" style="width:100%;" onchange="this.form.submit();">
@@ -176,7 +176,7 @@
 {/if}
 
 
-		<form action="tool_player_locator.php" method="post" name="qlist">
+		<form action="tool_player_locator.php" method="post" name="qlist"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<table width="100%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
 		<tr>
 			<td class="heads"><input class="check" type="checkbox" name="allbox" value="1" onclick="CheckAll();"></td>

@@ -67,7 +67,7 @@
 	}
 
 	if (!tool_main_check_user_domain($view_domain_id))	$view_domain_id = null;
-	if (!tool_main_check_user_shard($view_shard_id))	$view_shard_id	= null;
+	if (!tool_main_check_user_shard($view_shard_id, $view_domain_id))	$view_shard_id	= null;
 
 	// the frames end up on an rrdtool command line further down, so only ever
 	// keep one of the values we offer
@@ -129,7 +129,7 @@
 	$tpl->assign('tool_shard_list',			$nel_user['access']['shards']);
 	$tpl->assign('tool_shard_selected',		$view_shard_id);
 
-	$tool_shard_filters	= tool_main_get_shard_ids($view_shard_id);
+	$tool_shard_filters	= tool_main_get_shard_ids($view_shard_id, $view_domain_id);
 	$tpl->assign('tool_shard_filters',		$tool_shard_filters);
 
 	if ($view_domain_id)

@@ -69,11 +69,18 @@
 		return false;
 	}
 
-	function tool_main_check_user_shard($shard_id)
+	/*
+	 * A shard on the user's list counts only in the domain it belongs to.
+	 * The domain and the shard of the view both come from the url, and a
+	 * shard of another domain the user has ('*' above all) would otherwise
+	 * stand for the domain being viewed: its filters, its locks and the
+	 * services they open.
+	 */
+	function tool_main_check_user_shard($shard_id, $domain_id)
 	{
 		global $nel_user;
 
-		if (!$shard_id) return false;
+		if (!$shard_id || !$domain_id) return false;
 
 		$us = $nel_user['access']['shards'];
 
@@ -82,7 +89,7 @@
 			reset($us);
 			foreach($us as $ushard)
 			{
-				if ($shard_id == $ushard['shard_id'])	return true;
+				if (($shard_id == $ushard['shard_id']) && ($domain_id == $ushard['shard_domain_id']))	return true;
 			}
 		}
 
@@ -415,6 +422,19 @@
 					continue;
 				}
 
+				// ShardName lands in the same onclick handlers (WS and auto
+				// restart buttons) and keys the shard filters: a row whose
+				// shard name is not a plain token is dropped like a bad alias.
+				// An empty one stays, it is the "unknown shard" of the filters.
+				if (isset($vars['ShardName']))
+				{
+					$vars['ShardName'] = trim($vars['ShardName']);
+					if (($vars['ShardName'] !== '') && !tool_main_valid_shard_token($vars['ShardName']))
+					{
+						continue;
+					}
+				}
+
 				// check is service is chain crashing
 				if (in_array('rt_chain_crashing', array_keys($vars['_flags_'])))
 				{
@@ -603,6 +623,8 @@
 			'shards_update' => true,
 			'ws_update' => true,
 			'toolaction' => true,
+			// a token in a link is never taken as the form's token
+			'csrf' => true,
 		);
 
 		foreach ($tmp_data as $key => $val)
@@ -787,15 +809,21 @@
 		return false;
 	}
 
-	function tool_main_get_shard_ids($shard_id)
+	/*
+	 * The AS shard names the user may see and command in the viewed domain,
+	 * from the view's shard; same domain pairing as tool_main_check_user_shard.
+	 */
+	function tool_main_get_shard_ids($shard_id, $domain_id)
 	{
 		global $nel_user;
 
 		$data = array();
+		if (!$shard_id || !$domain_id) return $data;
+
 		reset($nel_user['access']['shards']);
 		foreach($nel_user['access']['shards'] as $shards)
 		{
-			if ($shards['shard_id'] == $shard_id)
+			if (($shards['shard_id'] == $shard_id) && ($shards['shard_domain_id'] == $domain_id))
 			{
 				$shards_tmp = trim($shards['shard_as_id']);
 				if ($shards_tmp == '*')
@@ -1182,26 +1210,38 @@
 		// we need to check if the shard is *all*
 		// if its the case, we go for a lock domain instead
 
-		$sql = "SELECT * FROM ". NELDB_SHARD_TABLE ." WHERE shard_id=". intval($shard_id);
+		// The shard has to belong to the domain the lock is taken in. The
+		// pages check the pair too; a lock row on a shard of another domain
+		// would not meet the locks of the shard it stands for, and its '*'
+		// would lock the wrong domain.
+		$shard_row = null;
+		$sql = "SELECT * FROM ". NELDB_SHARD_TABLE ." WHERE shard_id=". intval($shard_id) ." AND shard_domain_id=". intval($domain_id);
 		if ($result = $db->sql_query($sql))
 		{
 			if ($db->sql_numrows($result))
 			{
 				$shard_row = $db->sql_fetchrow($result);
-
-				if ($shard_row['shard_as_id'] == "*")
-				{
-					// that is a domain lock, and it needs the domain lock
-					// right; the page only hides the button
-					if (!tool_admin_applications_check('tool_main_lock_domain'))
-					{
-						global $tpl;
-						$tpl->assign('tool_as_error', "Refused: this shard stands for every shard of the domain, and locking it locks the domain, which you have no right to do.");
-						return;
-					}
-					return tool_main_set_lock_domain($domain_id, $log);
-				}
 			}
+		}
+
+		if (!$shard_row)
+		{
+			global $tpl;
+			$tpl->assign('tool_as_error', "Refused: shard ". intval($shard_id) ." is not a shard of domain ". intval($domain_id) .".");
+			return;
+		}
+
+		if ($shard_row['shard_as_id'] == "*")
+		{
+			// that is a domain lock, and it needs the domain lock
+			// right; the page only hides the button
+			if (!tool_admin_applications_check('tool_main_lock_domain'))
+			{
+				global $tpl;
+				$tpl->assign('tool_as_error', "Refused: this shard stands for every shard of the domain, and locking it locks the domain, which you have no right to do.");
+				return;
+			}
+			return tool_main_set_lock_domain($domain_id, $log);
 		}
 
 		$data = tool_main_get_lock($domain_id, $shard_id);

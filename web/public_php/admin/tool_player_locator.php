@@ -41,7 +41,7 @@
 
 	// same gate as index.php: only domains/shards on this user's list
 	if (!tool_main_check_user_domain($view_domain_id))	$view_domain_id = null;
-	if (!tool_main_check_user_shard($view_shard_id))	$view_shard_id	= null;
+	if (!tool_main_check_user_shard($view_shard_id, $view_domain_id))	$view_shard_id	= null;
 
 	if (isset($NELTOOL['GET_VARS']['refdata']))
 	{
@@ -75,7 +75,7 @@
 	$tpl->assign('tool_shard_list',			$nel_user['access']['shards']);
 	$tpl->assign('tool_shard_selected',		$view_shard_id);
 
-	$tool_shard_filters	= tool_main_get_shard_ids($view_shard_id);
+	$tool_shard_filters	= tool_main_get_shard_ids($view_shard_id, $view_domain_id);
 	$tpl->assign('tool_shard_filters',		$tool_shard_filters);
 
 	if (tool_admin_applications_check('tool_player_locator_display_players'))		$tpl->assign('restriction_tool_player_locator_display_players',	true);

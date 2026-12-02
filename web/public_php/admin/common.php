@@ -79,6 +79,7 @@
 
 
 		// login and session process
+		$nt_login_post = false;
 		if (isset($NELTOOL['GET_VARS']['mode']) && ($NELTOOL['GET_VARS']['mode'] == 'logout'))
 		{
 			$nel_user = null;
@@ -92,6 +93,11 @@
 			// a deactivated or deleted account: forget it, or the login
 			// form shown below could never be used from this session
 			if (!$nel_user) nt_auth_unset_session_var('nelid');
+			// the login form sent from another tab of a session that is
+			// signed in already: the session stands, and the post is dropped
+			// as after a login rather than refused for lacking the token
+			elseif (isset($NELTOOL['POST_VARS']['action']) && ($NELTOOL['POST_VARS']['action'] === 'login'))
+				$nt_login_post = true;
 		}
 		// name[]=x would reach trim() as an array, a TypeError on php 8;
 		// anything but two strings is shown the login form again
@@ -99,6 +105,7 @@
 			&& is_string($NELTOOL['POST_VARS']['nel_login']) && is_string($NELTOOL['POST_VARS']['nel_passwd'])
 			&& ($NELTOOL['POST_VARS']['action'] == 'login'))
 		{
+			$nt_login_post = true;
 			$nel_user = nt_auth_check_login($NELTOOL['POST_VARS']['nel_login'], $NELTOOL['POST_VARS']['nel_passwd']);
 			if ($nel_user)
 			{
@@ -117,6 +124,25 @@
 		}
 
 		nt_common_add_debug('-- User authentification complete.');
+
+		// Every post but the login carries the session token: /admin shares
+		// its origin with pages players use, and SameSite=Lax does not stop
+		// those from posting here. The login post has no session to hold a
+		// token yet, so it takes nothing else along with it. The guild and
+		// entity actions check the same token again on their own.
+		$tpl->assign('nel_csrf', nt_csrf_token());
+		if ($nt_login_post)
+		{
+			$NELTOOL['POST_VARS'] = array();
+		}
+		elseif (isset($NELTOOL['SERVER_VARS']['REQUEST_METHOD']) && ($NELTOOL['SERVER_VARS']['REQUEST_METHOD'] === 'POST')
+			&& !nt_csrf_check(isset($NELTOOL['POST_VARS']['csrf']) ? $NELTOOL['POST_VARS']['csrf'] : ''))
+		{
+			header('HTTP/1.1 403 Forbidden');
+			$tpl->assign('tool_login_title', 'Refused');
+			$tpl->display('index_refused.tpl');
+			exit();
+		}
 
 		// some site settings
 

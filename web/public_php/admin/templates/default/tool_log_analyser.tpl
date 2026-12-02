@@ -107,7 +107,7 @@
 {/if}
 
 
-		<form action="tool_log_analyser.php" method="post" name="qlist">
+		<form action="tool_log_analyser.php" method="post" name="qlist"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<table width="100%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
 		<tr>
 			<td class="heads"><input class="check" type="checkbox" name="allbox" value="1" onclick="CheckAll();"></td>

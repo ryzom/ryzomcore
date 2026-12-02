@@ -194,6 +194,10 @@
 		$user_password	= trim($user_password);
 
 		if ($user_name == '')		return "/!\ Error: user name is empty!";
+		// same rule as tool_admin_users_update(): the name is printed in
+		// pages and scripts, and creating one that could not be edited
+		// afterwards made no sense either
+		if (!ereg("^([[:alnum:]]+)$",$user_name))	return "/!\ Error: invalid user name, only alpha numerical characters allowed!";
 		if ($user_password == '')	return "/!\ Error: password is empty!";
 
 		$user_exists = tool_admin_users_name_exist($user_name);

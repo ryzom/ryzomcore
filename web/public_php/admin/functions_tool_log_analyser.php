@@ -1,5 +1,104 @@
 <?php
 
+	/*
+	 * True when the real path $path is $dir or lies inside it.
+	 */
+	function tool_las_path_inside($path, $dir)
+	{
+		$dir = rtrim($dir, '/\\');
+		if (PHP_OS_FAMILY === 'Windows')
+		{
+			$path = strtolower($path);
+			$dir = strtolower($dir);
+		}
+		return ($path === $dir) || (strncmp($path, $dir . DIRECTORY_SEPARATOR, strlen($dir) + 1) === 0);
+	}
+
+	/*
+	 * The web tree: the directory that holds this tool, its private_php
+	 * sibling and the document root. They hold the configuration with every
+	 * database password, and no log analyser file.
+	 */
+	function tool_las_web_dirs()
+	{
+		$dirs = array();
+
+		$public = realpath(dirname(NELTOOL_SYSTEMBASE));
+		if ($public !== false)
+		{
+			$dirs[] = $public;
+			$private = realpath(dirname($public) .'/private_php');
+			if ($private !== false)	$dirs[] = $private;
+		}
+		if (!empty($_SERVER['DOCUMENT_ROOT']))
+		{
+			$doc = realpath($_SERVER['DOCUMENT_ROOT']);
+			if ($doc !== false)		$dirs[] = $doc;
+		}
+
+		return $dirs;
+	}
+
+	/*
+	 * Null when the real path $real may be listed and read by the log
+	 * analyser, otherwise the reason, naming the setting to change.
+	 */
+	function tool_las_path_refusal($real)
+	{
+		if (NELTOOL_LAS_ROOT == '')
+			return "NELTOOL_LAS_ROOT is empty in admin/config.php, which turns the log analyser files off. Set it to the directory that holds the LAS Admin Paths.";
+
+		$root = realpath(NELTOOL_LAS_ROOT);
+		if (($root === false) || !is_dir($root))
+			return "NELTOOL_LAS_ROOT in admin/config.php is not a directory on the web server: ". NELTOOL_LAS_ROOT;
+
+		// '/' or a drive root such as 'C:\' would put every file there is
+		// within reach of a domain setting
+		if (dirname($root) === $root)
+			return "NELTOOL_LAS_ROOT in admin/config.php is the root of a file system (". $root ."): it must be a dedicated folder for the log analyser files.";
+
+		if (!tool_las_path_inside($real, $root))
+			return "'". $real ."' is not inside NELTOOL_LAS_ROOT (". $root .") of admin/config.php. Change the LAS Admin Path of this domain under Admin, Domains.";
+
+		foreach (tool_las_web_dirs() as $web)
+		{
+			if (tool_las_path_inside($real, $web))
+				return "'". $real ."' is inside the web tree (". $web ."), which the log analyser never shows. Change the LAS Admin Path of this domain under Admin, Domains.";
+		}
+
+		return null;
+	}
+
+	/*
+	 * The LAS Admin Path of a domain as a real directory with a trailing
+	 * slash, or null with the reason in $error. Everything in it can be
+	 * read and downloaded through the log analyser, so it is held to
+	 * tool_las_path_refusal().
+	 */
+	function tool_las_admin_dir($path, &$error)
+	{
+		$error = null;
+
+		if ($path == '')
+		{
+			$error = "The LAS Admin Path of this domain is empty: there are no log analyser files to list.";
+			return null;
+		}
+
+		$real = realpath($path);
+		if (($real === false) || !is_dir($real))
+		{
+			$error = "The LAS Admin Path of this domain is not a directory on the web server: ". $path;
+			return null;
+		}
+
+		$error = tool_las_path_refusal($real);
+		if ($error !== null)
+			return null;
+
+		return rtrim($real, '/\\') .'/';
+	}
+
 	function tool_las_get_file_list($path)
 	{
 		if (substr($path,-1) != '/') $path .= '/';
@@ -13,6 +112,11 @@
 				// files only: the viewer opens what is listed here
 				if ($file != '.' && $file != '..' && is_file($path . $file))
 				{
+					// a link in the directory could lead out of it
+					$real = realpath($path . $file);
+					if (($real === false) || (tool_las_path_refusal($real) !== null))
+						continue;
+
 					if (!is_array($file_list)) $file_list = array();
 
 					$tmp = array(	'name'	=> $file,

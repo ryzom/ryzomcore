@@ -40,7 +40,7 @@
 	}
 
 	if (!tool_main_check_user_domain($view_domain_id))	$view_domain_id = null;
-	if (!tool_main_check_user_shard($view_shard_id))	$view_shard_id	= null;
+	if (!tool_main_check_user_shard($view_shard_id, $view_domain_id))	$view_shard_id	= null;
 
 	$tpl->assign('tool_domain_list',		$nel_user['access']['domains']);
 	$tpl->assign('tool_domain_selected',	$view_domain_id);
@@ -48,7 +48,7 @@
 	$tpl->assign('tool_shard_list',			$nel_user['access']['shards']);
 	$tpl->assign('tool_shard_selected',		$view_shard_id);
 
-	$tool_shard_filters	= tool_main_get_shard_ids($view_shard_id);
+	$tool_shard_filters	= tool_main_get_shard_ids($view_shard_id, $view_domain_id);
 	$tpl->assign('tool_shard_filters',		$tool_shard_filters);
 
 	//$nel_tool_notes_meta  = "<script type=\"text/javascript\" src=\"overlib/overlib_mini.js\" ></script>\n";
@@ -76,20 +76,20 @@
 
 		// The file list, which is also all the file viewer may open, comes
 		// from the LAS Admin Path only. An empty one used to be listed as
-		// '/', the root of the web server's filesystem.
+		// '/', the root of the web server's filesystem, and any other one
+		// could name the web tree with its configuration: it has to lie in
+		// NELTOOL_LAS_ROOT (admin/config.php), outside the web tree.
 		$tool_las_file_list	= null;
 		$tool_las_errors	= array();
-		if ($AS_LAS_AdminPath == '')
+		$tool_las_dir_error	= null;
+		$tool_las_admin_dir	= tool_las_admin_dir($AS_LAS_AdminPath, $tool_las_dir_error);
+		if ($tool_las_admin_dir === null)
 		{
-			$tool_las_errors[] = "The LAS Admin Path of this domain is empty: there are no log analyser files to list.";
-		}
-		elseif (!is_dir($AS_LAS_AdminPath))
-		{
-			$tool_las_errors[] = "The LAS Admin Path of this domain is not a directory on the web server: ". $AS_LAS_AdminPath;
+			$tool_las_errors[] = $tool_las_dir_error;
 		}
 		else
 		{
-			$tool_las_file_list = tool_las_get_file_list($AS_LAS_AdminPath);
+			$tool_las_file_list = tool_las_get_file_list($tool_las_admin_dir);
 		}
 		if ($AS_LAS_LocalPath == '')
 		{

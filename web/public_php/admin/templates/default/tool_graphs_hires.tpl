@@ -122,7 +122,7 @@
 		<tr>
 			<th colspan="10">Refresh</th>
 		</tr>
-		<form action="tool_graphs.php?toolmode={$toolmode}&domain={$tool_domain_selected}&shard={$tool_shard_selected}" method="post" name="fcounter">
+		<form action="tool_graphs.php?toolmode={$toolmode}&domain={$tool_domain_selected}&shard={$tool_shard_selected}" method="post" name="fcounter"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<tr>
 			<td>
 				<select name="services_refresh" style="width:100%;" onchange="this.form.submit();">

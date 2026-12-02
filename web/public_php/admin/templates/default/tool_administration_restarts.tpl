@@ -46,7 +46,7 @@
 
 	<td align="right" valign="top" width="30%">
 		<table width="90%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
-		<form action="tool_administration.php?toolmode=restarts" method="post">
+		<form action="tool_administration.php?toolmode=restarts" method="post"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<tr>
 			<th colspan="10">Restart Group Details</th>
 		</tr>
@@ -74,7 +74,7 @@
 
 {if $tool_restart_edit_data.restart_group_id}
 				<input type="submit" name="toolaction" value="update">
-				<input type="submit" name="toolaction" value="delete" onclick="if (confirm('Are you sure you want to DELETE the restart group &lt; {$tool_restart_edit_data.restart_group_name} &gt; ?')) return true; return false;">
+				<input type="submit" name="toolaction" value="delete" onclick="if (confirm('Are you sure you want to DELETE the restart group &lt; {$tool_restart_edit_data.restart_group_name|escape:'javascript'|escape:'html'|smarty:nodefaults} &gt; ?')) return true; return false;">
 {else}
 				<input type="submit" name="toolaction" value="create">
 
@@ -119,7 +119,7 @@
 
 	<td align="right" valign="top" width="30%">
 		<table width="90%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
-		<form action="tool_administration.php?toolmode=restarts" method="post">
+		<form action="tool_administration.php?toolmode=restarts" method="post"><input type="hidden" name="csrf" value="{$nel_csrf}">
 		<tr>
 			<th colspan="10">Restart Message Details</th>
 		</tr>
@@ -153,7 +153,7 @@
 
 {if $tool_message_edit_data.restart_message_id }
 				<input type="submit" name="toolaction" value="update message">
-				<input type="submit" name="toolaction" value="delete message" onclick="if (confirm('Are you sure you want to DELETE the restart message &lt; {$tool_message_edit_data.restart_message_name} &gt; ?')) return true; return false;">
+				<input type="submit" name="toolaction" value="delete message" onclick="if (confirm('Are you sure you want to DELETE the restart message &lt; {$tool_message_edit_data.restart_message_name|escape:'javascript'|escape:'html'|smarty:nodefaults} &gt; ?')) return true; return false;">
 {else}
 				<input type="submit" name="toolaction" value="create message">
 

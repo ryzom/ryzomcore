@@ -79,6 +79,12 @@ $shardWin = (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN');
 			printalert("danger", "Administrator Account: " . htmlentities($accountAdminError));
 			$continue = false;
 		}
+		// the shard admin user is created after config.php is written
+		$toolsAdminUsernameError = tools_admin_username_error(isset($_POST["toolsAdminUsername"]) ? $_POST["toolsAdminUsername"] : '');
+		if ($toolsAdminUsernameError !== '') {
+			printalert("danger", "Admin Username (shard tools): " . htmlentities($toolsAdminUsernameError));
+			$continue = false;
+		}
 	}
 
 	// The development shard is configured by a script that names its
@@ -487,7 +493,7 @@ $shardWin = (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN');
 						<div class="form-group">
 							<label for="toolsAdminUsername" class="col-sm-3 control-label">Admin Username</label>
 							<div class="col-sm-6">
-								<input type="text" class="form-control" id="toolsAdminUsername" name="toolsAdminUsername" value="admin">
+								<input type="text" class="form-control" id="toolsAdminUsername" name="toolsAdminUsername" value="admin" required pattern="[A-Za-z0-9]+" title="Letters and digits only (A-Z, a-z, 0-9)">
 							</div>
 						</div>
 						<div class="form-group">
