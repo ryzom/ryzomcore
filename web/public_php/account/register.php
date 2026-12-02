@@ -2,6 +2,10 @@
 
 // Account Management Tool - Registration Page
 
+// run through index.php only: opened directly, a page stops here
+if (!defined('NEL_ACCOUNT_TOOL'))
+	exit;
+
 $pageTitle = 'Create Account';
 
 // Sites that hand out accounts by other means can close this page from the
@@ -52,16 +56,16 @@ if (!$registrationOpen) {
 			} else {
 				$uid = $created['uid'];
 
-				// Log the user in immediately
+				// Log the user in immediately, from the row as it was stored,
+				// like any other sign in
 				accountActionClearFailures('register');
-				session_regenerate_id(true);
-				$_SESSION['account_uid'] = $uid;
-				$_SESSION['account_login'] = $login;
-				$_SESSION['account_email'] = $email;
-				// The session carries the privilege everything else gates
-				// on; leaving the key out is a session in a state no other
-				// entry point produces
-				$_SESSION['account_privilege'] = $defaultPriv;
+				$stmt = $db->prepare('SELECT UId, Login, Email, Privilege, Password FROM user WHERE UId = :uid');
+				$stmt->execute(array(':uid' => (int)$uid));
+				$user = $stmt->fetch();
+				if (!$user) {
+					redirect('login');
+				}
+				accountSignIn($user);
 				redirect('home');
 			}
 		} catch (PDOException $e) {

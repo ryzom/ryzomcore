@@ -3,6 +3,10 @@
 // Account Management Tool - Configuration
 // Reuses the shared config from the setup directory
 
+// run through index.php only: opened directly, a page stops here
+if (!defined('NEL_ACCOUNT_TOOL'))
+	exit;
+
 require_once(dirname(dirname(__FILE__)) . '/config.php');
 // the shared account name rule, enforced wherever an account is created
 require_once(dirname(dirname(__FILE__)) . '/tools/account_name.php');
@@ -311,11 +315,79 @@ function isValidPrivilegeSetting($value)
 }
 
 /**
+ * A short value that changes with the stored password hash, kept in the
+ * session of the account that signed in (see refreshAccountSession).
+ */
+function accountPasswordTag($passwordHash)
+{
+	return substr(hash('sha256', 'account-session:' . (string)$passwordHash), 0, 32);
+}
+
+/**
+ * Seconds a signed-in session lasts without a request, and in all.
+ */
+function accountSessionIdleLimit()
+{
+	return 3600;
+}
+
+function accountSessionLifetimeLimit()
+{
+	return 12 * 3600;
+}
+
+/**
+ * Give the session a new id and a new form token. Called whenever the
+ * session changes identity (sign in, registration, view as, exit view,
+ * password change), so a session id or form token known before the change
+ * is worth nothing after it.
+ */
+function accountRegenerateSession()
+{
+	session_regenerate_id(true);
+	unset($_SESSION['csrf_token']);
+}
+
+/**
+ * Put a signed-in account into a fresh session.
+ *
+ * @param array $user  Row from the `user` table (UId, Login, Email, Privilege, Password)
+ */
+function accountSignIn($user)
+{
+	accountRegenerateSession();
+	$_SESSION['account_uid'] = (int)$user['UId'];
+	$_SESSION['account_login'] = $user['Login'];
+	$_SESSION['account_email'] = $user['Email'];
+	$_SESSION['account_privilege'] = isset($user['Privilege']) ? $user['Privilege'] : '';
+	$_SESSION['account_password_tag'] = accountPasswordTag($user['Password']);
+	$_SESSION['account_signed_in_at'] = time();
+	$_SESSION['account_last_request_at'] = time();
+}
+
+/**
+ * False when a signed-in session has been idle or open for too long;
+ * otherwise notes this request.
+ */
+function accountSessionFresh()
+{
+	$now = time();
+	$signedInAt = isset($_SESSION['account_signed_in_at']) ? (int)$_SESSION['account_signed_in_at'] : 0;
+	$lastRequestAt = isset($_SESSION['account_last_request_at']) ? (int)$_SESSION['account_last_request_at'] : 0;
+	if ($now - $signedInAt > accountSessionLifetimeLimit() || $now - $lastRequestAt > accountSessionIdleLimit()) {
+		return false;
+	}
+	$_SESSION['account_last_request_at'] = $now;
+	return true;
+}
+
+/**
  * Reload Privilege (and identity fields) from the database into the session.
  * Privilege is otherwise sticky until re-login, so a demoted GM would keep
  * the admin UI for the life of the cookie.
  *
- * @return bool false if the account no longer exists
+ * @return bool false if the account no longer exists, or the password of
+ *              the account that signed in has changed since
  */
 function refreshAccountSession()
 {
@@ -327,10 +399,27 @@ function refreshAccountSession()
 		// When viewing as another user, refresh that account's privileges;
 		// the admin's own id lives in impersonate_admin_uid.
 		$uid = (int)$_SESSION['account_uid'];
-		$stmt = $db->prepare('SELECT UId, Login, Email, Privilege FROM user WHERE UId = :uid');
+		$stmt = $db->prepare('SELECT UId, Login, Email, Privilege, Password FROM user WHERE UId = :uid');
 		$stmt->execute(array(':uid' => $uid));
 		$user = $stmt->fetch();
 		if (!$user) {
+			return false;
+		}
+		// The session ends when the password of the account that signed in
+		// changes, so a session opened with a stolen password does not
+		// outlive the owner's new one.
+		$signedInPassword = $user['Password'];
+		if (isImpersonating()) {
+			$stmt = $db->prepare('SELECT Password FROM user WHERE UId = :uid');
+			$stmt->execute(array(':uid' => (int)$_SESSION['impersonate_admin_uid']));
+			$admin = $stmt->fetch();
+			if (!$admin) {
+				return false;
+			}
+			$signedInPassword = $admin['Password'];
+		}
+		if (!isset($_SESSION['account_password_tag']) || !is_string($_SESSION['account_password_tag'])
+			|| !hash_equals(accountPasswordTag($signedInPassword), $_SESSION['account_password_tag'])) {
 			return false;
 		}
 		$_SESSION['account_login'] = $user['Login'];
@@ -660,7 +749,7 @@ function stopImpersonation()
 	unset($_SESSION['impersonate_admin_uid']);
 	unset($_SESSION['impersonate_admin_login']);
 	unset($_SESSION['impersonate_admin_privilege']);
-	session_regenerate_id(true);
+	accountRegenerateSession();
 	return true;
 }
 
@@ -707,7 +796,8 @@ function csrfField()
  */
 function csrfValidate()
 {
-	if (empty($_POST['csrf_token']) || empty($_SESSION['csrf_token'])) {
+	if (empty($_POST['csrf_token']) || empty($_SESSION['csrf_token'])
+		|| !is_string($_POST['csrf_token']) || !is_string($_SESSION['csrf_token'])) {
 		return false;
 	}
 	return hash_equals($_SESSION['csrf_token'], $_POST['csrf_token']);

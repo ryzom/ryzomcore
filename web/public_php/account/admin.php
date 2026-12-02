@@ -16,6 +16,10 @@
 // The ring `shard` row is the exception: the shard unifier creates it itself
 // when a welcome service registers (nelns creates both shard and domain).
 
+// run through index.php only: opened directly, a page stops here
+if (!defined('NEL_ACCOUNT_TOOL'))
+	exit;
+
 $pageTitle = 'Admin';
 $uid = $_SESSION['account_uid'];
 $myPrivilege = isset($_SESSION['account_privilege']) ? $_SESSION['account_privilege'] : '';
@@ -26,7 +30,7 @@ $editUser = null;
 $editPerms = array();
 $domains = array();
 $shards = array();
-$searchQuery = isset($_GET['q']) ? trim($_GET['q']) : '';
+$searchQuery = isset($_GET['q']) && is_string($_GET['q']) ? trim($_GET['q']) : '';
 $editUid = isset($_GET['uid']) ? (int)$_GET['uid'] : 0;
 
 $editCanManage = false;
@@ -60,7 +64,7 @@ try {
 				if ($targetUser && startImpersonation($targetUser)) {
 					// Fresh session id after switching identity so the prior
 					// admin session cookie cannot be replayed as the target.
-					session_regenerate_id(true);
+					accountRegenerateSession();
 					header('Location: index.php?page=home');
 					exit;
 				} else {
@@ -235,9 +239,19 @@ try {
 	if ($searchQuery !== '') {
 		// Escape SQL LIKE wildcard characters in search input
 		$escapedQuery = str_replace(array('%', '_'), array('\\%', '\\_'), $searchQuery);
-		$stmt = $db->prepare('SELECT UId, Login, Email, Privilege, State FROM user WHERE Login LIKE :q OR Email LIKE :q2 ORDER BY Login LIMIT 50');
-		$stmt->execute(array(':q' => '%' . $escapedQuery . '%', ':q2' => '%' . $escapedQuery . '%'));
-		$users = $stmt->fetchAll();
+		$stmt = $db->prepare('SELECT UId, Login, Email, Privilege, State, (Login LIKE :q3) AS LoginMatch FROM user WHERE Login LIKE :q OR Email LIKE :q2 ORDER BY Login');
+		$stmt->execute(array(':q' => '%' . $escapedQuery . '%', ':q2' => '%' . $escapedQuery . '%', ':q3' => '%' . $escapedQuery . '%'));
+		// The list hides the e-mail of an account of equal or higher rank;
+		// such an account found by its e-mail alone is left out as well, or a
+		// growing search would spell that e-mail out. The 50 rows are counted
+		// after that, so a left out account does not show as a missing row.
+		$users = array();
+		while (count($users) < 50 && ($row = $stmt->fetch())) {
+			if ((int)$row['LoginMatch'] === 1 || canEditUser($row['Privilege'])) {
+				$users[] = $row;
+			}
+		}
+		$stmt->closeCursor();
 	} elseif (!$editUser) {
 		$stmt = $db->query('SELECT UId, Login, Email, Privilege, State FROM user ORDER BY UId LIMIT 50');
 		$users = $stmt->fetchAll();

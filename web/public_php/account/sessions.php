@@ -2,6 +2,10 @@
 
 // Account Management Tool - Ring Sessions Page
 
+// run through index.php only: opened directly, a page stops here
+if (!defined('NEL_ACCOUNT_TOOL'))
+	exit;
+
 $pageTitle = 'Sessions';
 $uid = $_SESSION['account_uid'];
 
@@ -253,8 +257,11 @@ try {
 				$participatingSessions = $stmt->fetchAll();
 			}
 
-			// Get open public sessions in this domain (not owned by this user, not mainland)
-			$stmt = $ringDb->prepare("SELECT s.session_id, s.session_type, s.title, s.description, s.state, s.owner, c.char_name as owner_name, s.subscription_slots, (SELECT COUNT(*) FROM session_participant sp WHERE sp.session_id = s.session_id) as participant_count FROM sessions s LEFT JOIN characters c ON s.owner = c.char_id WHERE s.session_type != 'st_mainland' AND s.state IN ('ss_open', 'ss_planned') AND s.owner NOT IN (SELECT char_id FROM characters WHERE user_id = :uid) ORDER BY s.session_id DESC LIMIT 50");
+			// Get open public sessions in this domain (not owned by this user):
+			// public animation sessions only, as the session browser of the
+			// game shows them; private sessions and the edit sessions in which
+			// scenarios are written stay with their owners and the invited
+			$stmt = $ringDb->prepare("SELECT s.session_id, s.session_type, s.title, s.description, s.state, s.owner, c.char_name as owner_name, s.subscription_slots, (SELECT COUNT(*) FROM session_participant sp WHERE sp.session_id = s.session_id) as participant_count FROM sessions s LEFT JOIN characters c ON s.owner = c.char_id WHERE s.session_type = 'st_anim' AND s.access_type = 'at_public' AND s.state IN ('ss_open', 'ss_planned') AND s.owner NOT IN (SELECT char_id FROM characters WHERE user_id = :uid) ORDER BY s.session_id DESC LIMIT 50");
 			$stmt->execute(array(':uid' => $uid));
 			$openSessions = $stmt->fetchAll();
 

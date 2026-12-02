@@ -2,6 +2,10 @@
 
 // Account Management Tool - Login Page
 
+// run through index.php only: opened directly, a page stops here
+if (!defined('NEL_ACCOUNT_TOOL'))
+	exit;
+
 $pageTitle = 'Sign In';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_submit'])) {
@@ -24,11 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_submit'])) {
 
 				if ($user && verifyPassword($password, $user['Password'])) {
 					accountLoginClearFailures();
-					session_regenerate_id(true);
-					$_SESSION['account_uid'] = (int)$user['UId'];
-					$_SESSION['account_login'] = $user['Login'];
-					$_SESSION['account_email'] = $user['Email'];
-					$_SESSION['account_privilege'] = isset($user['Privilege']) ? $user['Privilege'] : '';
+					accountSignIn($user);
 					redirect('home');
 				} else {
 					accountLoginRecordFailure();

@@ -2,6 +2,14 @@
 
 // Account Management Tool - Main Entry Point
 
+// Errors go to the server log: on the page they show visitors the paths of
+// the installation
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+
+// the page files run through this one only
+define('NEL_ACCOUNT_TOOL', 1);
+
 // This tool works on the login database that the service role installs, so
 // point an unconfigured host at setup instead of answering every page with a
 // database error.
@@ -18,9 +26,29 @@ if (!file_exists('../role_service')) {
 ini_set('session.cookie_httponly', '1');
 ini_set('session.use_only_cookies', '1');
 ini_set('session.cookie_samesite', 'Lax');
+// a session id that this server did not hand out is replaced, so nobody can
+// pick the id of a session that someone else then signs in with
+ini_set('session.use_strict_mode', '1');
+// a cookie of its own: the setup pages use PHPSESSID, and the end of a
+// session here would otherwise end the setup sign in of the same browser
+session_name('NELACCOUNTSID');
 if ((isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== '' && strtolower($_SERVER['HTTPS']) !== 'off')
 	|| (isset($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443)) {
 	ini_set('session.cookie_secure', '1');
+}
+
+// Every field of these pages is one value, except the access checkboxes of
+// the admin page; a field sent as a list (name[]=) would reach the string
+// functions as an array
+foreach (array($_GET, $_POST) as $input) {
+	foreach ($input as $name => $value) {
+		if (!is_string($value) && !($name === 'access_privilege' && is_array($value))) {
+			http_response_code(400);
+			header('Content-Type: text/plain; charset=utf-8');
+			echo "Bad request.\n";
+			exit;
+		}
+	}
 }
 
 session_start();
@@ -38,10 +66,15 @@ $logged_in = isset($_SESSION['account_uid']);
 
 // Privilege can change under a live session (demotion, promotion, ban).
 // Re-read it on every request so admin/dev gates stay honest.
+// A session also ends when it has been idle or open for too long, and when
+// the password of the account that signed in has changed.
 if ($logged_in) {
-	if (!refreshAccountSession()) {
+	if (!accountSessionFresh() || !refreshAccountSession()) {
 		$_SESSION = array();
 		session_destroy();
+		// a new, empty session for the sign in form and its token
+		session_start();
+		session_regenerate_id(true);
 		$logged_in = false;
 		$page = 'login';
 	}

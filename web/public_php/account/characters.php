@@ -2,6 +2,10 @@
 
 // Account Management Tool - Characters Page
 
+// run through index.php only: opened directly, a page stops here
+if (!defined('NEL_ACCOUNT_TOOL'))
+	exit;
+
 $pageTitle = 'Characters';
 $uid = $_SESSION['account_uid'];
 

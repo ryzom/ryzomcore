@@ -62,7 +62,9 @@ function accountPasswordMaxLength()
  */
 function accountPasswordAcceptable($password)
 {
-	if (!is_string($password)) {
+	// crypt() stops at a NUL byte: "\0\0\0\0\0\0\0\0" would pass the length
+	// rule and store the hash of an empty password
+	if (!is_string($password) || strpos($password, "\0") !== false) {
 		return false;
 	}
 	$len = strlen($password);

@@ -2,6 +2,10 @@
 
 // Account Management Tool - Account Settings Page
 
+// run through index.php only: opened directly, a page stops here
+if (!defined('NEL_ACCOUNT_TOOL'))
+	exit;
+
 $pageTitle = 'Settings';
 $uid = $_SESSION['account_uid'];
 
@@ -45,8 +49,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 					accountActionClearFailures('password');
 					// Password change invalidates the prior session id so a
 					// stolen cookie cannot keep using the account after the
-					// owner rotates credentials.
-					session_regenerate_id(true);
+					// owner rotates credentials; the other sessions of the
+					// account end at their next request (refreshAccountSession)
+					accountRegenerateSession();
+					$_SESSION['account_password_tag'] = accountPasswordTag($hashedPassword);
 					$success = 'Password updated successfully.';
 				} else {
 					accountActionRecordFailure('password');
