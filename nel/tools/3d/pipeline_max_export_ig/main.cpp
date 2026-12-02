@@ -1881,13 +1881,31 @@ static bool writeIgFile(NL3D::CInstanceGroup &ig, const std::string &outPath)
 }
 
 // ---------------------------------------------------------------------------------------------
+// What takes the instance groups of a ligo brick, each as it is built: the export writes each into its file, the
+// conversion to a glTF keeps the bytes of each. name: the name of the group's file, without the extension. False when
+// the group is not taken (the sink says why): the run fails once the other groups are taken.
+struct ILigoIgSink
+{
+	virtual ~ILigoIgSink() { }
+	virtual bool take(const std::string &name, NL3D::CInstanceGroup &ig) = 0;
+};
+
+// The sink of the export: one <name>.ig per instance group, directly in the output folder (no "igs" folder under
+// it: the folder is the one of the instance groups for the caller, as in the flow of an ordinary scene).
+struct CLigoIgFiles : public ILigoIgSink
+{
+	std::string OutDir;
+	virtual bool take(const std::string &name, NL3D::CInstanceGroup &ig) NL_OVERRIDE
+	{
+		return writeIgFile(ig, NLMISC::CPath::standardizePath(OutDir, true) + name + ".ig");
+	}
+};
+
 // Ligo brick file classification and export (see the ligo brick export block above for the
-// per-mode contract). Returns 0 on success (including "nothing to export"), 1 on error — a
-// tagThisFile=false in the maxscript. Writes one <name>.ig per exported instance group directly
-// into outDir (no "igs" subdirectory: outDir already denotes the igs output for the caller, same
-// convention as the standalone per-file mode).
+// per-mode contract). Returns 0 on success (including "nothing to export"), 1 on error (a file the export script
+// does not tag as exported). Gives each instance group it builds to the sink, under the name of its file.
 static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const std::string &inputBase,
-                         const std::string &outDir, float cellSize)
+    ILigoIgSink &sink, float cellSize)
 {
 	std::vector<std::string> tokens;
 	{
@@ -1935,8 +1953,7 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 			}
 			NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, igNames[i], /*lowercaseCompare*/ true, -1, cellSize, stats, /*includeXRefFirst*/ true);
 			if (!ig) continue;
-			std::string outPath = NLMISC::CPath::standardizePath(outDir, true) + igNames[i] + ".ig";
-			if (!writeIgFile(*ig, outPath))
+			if (!sink.take(igNames[i], *ig))
 				ret = 1;
 			delete ig;
 		}
@@ -1955,8 +1972,7 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 			std::string zoneBaseName = tokens[1] + "-" + tokens[2] + "-" + tokens[3] + "-" + NLMISC::toString(zone);
 			NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, zoneBaseName, /*lowercaseCompare*/ true, zone, cellSize, stats, /*includeXRefFirst*/ true);
 			if (!ig) continue;
-			std::string outPath = NLMISC::CPath::standardizePath(outDir, true) + NLMISC::toLowerAscii(zoneBaseName) + ".ig";
-			if (!writeIgFile(*ig, outPath))
+			if (!sink.take(NLMISC::toLowerAscii(zoneBaseName), *ig))
 				ret = 1;
 			delete ig;
 		}
@@ -2402,13 +2418,6 @@ static int infoIg(const char *path)
 // ---------------------------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------------------------
-// Entry point for the max2gltf writer (pipeline_max_export_gltf compiles this file with
-// PMB_IG_NO_MAIN): run exactly the standalone-mode flow — distinct-ig-name scan in scene order,
-// tree-walk-ordered selection, buildInstanceGroup — and hand back each built CInstanceGroup's
-// serialized bytes. The bytes ride the glTF as the lossless nel_igs blob (same dual-
-// representation rule as animation tracks: structural node tags for artists, the blob for the
-// byte-exact roundtrip). Loads the .max through this tool's own loader/registry — independent
-// of the caller's scene state. Returns the number of igs built, or -1 on load failure.
 // Companion setter for the entry below: the .ps shape search paths (the standalone tool's
 // --ps-path flag) — the FX-instance clusterize test resolves .ps shapes through these.
 void pmbIgAddPsSearchPath(const std::string &path)
@@ -2416,8 +2425,47 @@ void pmbIgAddPsSearchPath(const std::string &path)
 	g_psSearchPaths.push_back(path);
 }
 
-int pmbExportIgsForGltf(PMAXLOAD::SLoadedMax &lm,
-                        std::vector<std::pair<std::string, std::vector<uint8> > > &igsOut)
+// The bytes of an instance group as its file holds them, added to the list under the name of the file (without the
+// extension). False, with an error line, when the group does not serialize.
+static bool igToBytes(const std::string &name, NL3D::CInstanceGroup &ig,
+    std::vector<std::pair<std::string, std::vector<uint8> > > &out)
+{
+	try
+	{
+		NLMISC::CMemStream ms;
+		ig.serial(ms);
+		out.push_back(std::make_pair(name, std::vector<uint8>(ms.buffer(), ms.buffer() + ms.length())));
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		fprintf(stderr, "ERROR: ig serial failed for %s: %s\n", name.c_str(), e.what());
+		return false;
+	}
+	return true;
+}
+
+// The sink of the conversion to a glTF: the bytes of each instance group of a ligo brick.
+struct CLigoIgBytes : public ILigoIgSink
+{
+	std::vector<std::pair<std::string, std::vector<uint8> > > *Out;
+	virtual bool take(const std::string &name, NL3D::CInstanceGroup &ig) NL_OVERRIDE
+	{
+		return igToBytes(name, ig, *Out);
+	}
+};
+
+// Entry point for the conversion to a glTF (pipeline_max_export_gltf compiles this file with PMB_IG_NO_MAIN): the
+// flow of this tool over the scene the caller loaded, each instance group as the name of its file and the bytes the
+// file would hold. The bytes ride the glTF as the nel_igs list (the tags on the nodes are the view for an artist, the
+// list is what an export of the glTF writes). ligoMode: the flow of a ligo brick, by the name of the file at
+// inputPath and with the cell size, as this tool runs it with --ligo; else the flow of an ordinary scene. The two
+// differ in the names of the groups (lower case for a brick), in which nodes a group takes and in what order, and
+// for a transition in which groups are built and where their instances are: a brick converted by the flow of an
+// ordinary scene carries groups that are not the brick's.
+// Returns 0, or 1 when a group was not built or not taken (an error line says which and why): the list holds the
+// others, as the tool writes the other files before it fails.
+int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode, float cellSize,
+    std::vector<std::pair<std::string, std::vector<uint8> > > &igsOut)
 {
 	// The XRef machinery below resolves referenced scenes against g_registry — point it at the
 	// shared registry the caller's scene was parsed with.
@@ -2427,6 +2475,16 @@ int pmbExportIgsForGltf(PMAXLOAD::SLoadedMax &lm,
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
 	tmCache.SceneRoot = ssc->scene()->rootNode();
+
+	int ret = 0;
+	if (ligoMode)
+	{
+		CLigoIgBytes sink;
+		sink.Out = &igsOut;
+		ret = exportLigoIg(ssc, tmCache, NLMISC::CFile::getFilenameWithoutExtension(inputPath), sink, cellSize);
+		g_registry = prevReg;
+		return ret;
+	}
 
 	std::vector<std::string> igNames;
 	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
@@ -2447,22 +2505,13 @@ int pmbExportIgsForGltf(PMAXLOAD::SLoadedMax &lm,
 		                                            /*cellSize*/ 160.0f, stats,
 		                                            /*includeXRefFirst*/ false);
 		if (!ig) continue;
-		try
-		{
-			NLMISC::CMemStream ms;
-			ig->serial(ms);
-			std::vector<uint8> bytes(ms.buffer(), ms.buffer() + ms.length());
-			igsOut.push_back(std::make_pair(igNames[igIdx], bytes));
-		}
-		catch (const NLMISC::Exception &e)
-		{
-			fprintf(stderr, "ERROR: ig serial failed for %s: %s\n", igNames[igIdx].c_str(), e.what());
-		}
+		if (!igToBytes(igNames[igIdx], *ig, igsOut))
+			ret = 1;
 		delete ig;
 	}
 
 	g_registry = prevReg;
-	return (int)igsOut.size();
+	return ret;
 }
 
 #ifndef PMB_IG_NO_MAIN
@@ -2624,7 +2673,9 @@ int main(int argc, char **argv)
 	{
 		std::string inputBase = NLMISC::CFile::getFilenameWithoutExtension(maxFile);
 		NLMISC::CFile::createDirectoryTree(outDir);
-		return exportLigoIg(ssc, tmCache, inputBase, outDir, cellSize);
+		CLigoIgFiles files;
+		files.OutDir = outDir;
+		return exportLigoIg(ssc, tmCache, inputBase, files, cellSize);
 	}
 
 	// --- Scan all objects for distinct ig names, in scene order (ig_export.ms).

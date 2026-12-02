@@ -1416,6 +1416,82 @@ TEST_F(CUTMtledDocExportCorpus, aConverterGltfUnderAnotherNameExportsAsTheToolsW
 	}
 }
 
+// Save As glTF of a ligo brick. The instance group and collision tools have a flow of their own for a brick (their
+// --ligo): the instance groups under their names in lower case, with the objects of other files first, and for a
+// transition one per place of the brick. The glTF carries the groups of that flow: its export writes the instance
+// groups and the collision meshes the tools write of the .max file, by name and by bytes.
+TEST_F(CUTMtledDocExportCorpus, aGltfSavedFromALigoBrickExportsTheInstanceGroupsOfTheBrick)
+{
+	const char *const brick = "landscape/ligo/desert/max/zonematerial-converted-164_eg.max";
+	CDocument *doc = open(brick);
+	if (!doc)
+		GTEST_SKIP() << brick << " is not in the graphics checkout";
+	SExportContent content;
+	QString error;
+	ASSERT_TRUE(exportContentOf(*doc, content, error)) << error.toStdString();
+	CScratchProject project("doc_export_brick_gltf");
+	// what the tools write of the .max file
+	QString log;
+	const std::map<QString, QByteArray> ofMax = pipelineOutputs(content, false, QString::fromStdString(project.scratch().mkdir("direct_max")),
+	    QString::fromStdString(project.scratch().mkdir("direct_max_export")), log);
+	ASSERT_TRUE(ofMax.count("ig/converted-164_eg.ig")) << log.toStdString();
+
+	// its glTF, in a project, under the name of the brick
+	const QString target = QString::fromStdString(project.graphics()) + "/landscape/ligo/desert/max/zonematerial-converted-164_eg.gltf";
+	QDir().mkpath(QFileInfo(target).absolutePath());
+	CToolJob convert(QFileInfo(target).absolutePath(), gltfConverterSteps(content));
+	convert.setSource(content.File, true);
+	convert.setKeepStaging(true);
+	ASSERT_TRUE(runJob(convert, 600000));
+	ASSERT_EQ(SStepResult::Written, convert.result().Steps[0].Status) << convert.result().Steps[0].Error.toStdString();
+	const QString staged = convert.stagePath(0, "gltf");
+	std::string bytes;
+	ASSERT_TRUE(readFileBytes((staged + "/zonematerial-converted-164_eg.gltf").toStdString(), bytes));
+	QStringList written;
+	ASSERT_TRUE(writeGltfCopyFiles(bytes, staged, target, std::function<bool(const QString &, QString &)>(), written, error)) << error.toStdString();
+	convert.discardStaging();
+
+	// the export of the glTF
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *gltf = session.open(target, OpenBlocking);
+	ASSERT_TRUE(gltf && gltf->isLoaded()) << (gltf ? gltf->lastMessage().toStdString() : std::string());
+	SExportContent gc;
+	ASSERT_TRUE(exportContentOf(*gltf, gc, error)) << error.toStdString();
+	EXPECT_TRUE(gc.ConverterGltf);
+	SExportPlan plan;
+	ASSERT_TRUE(planSceneExport(gc, false, plan, error)) << error.toStdString();
+	const QString out = QString::fromStdString(project.scratch().mkdir("export"));
+	CToolJob job(out, plan.Steps);
+	job.setSource(gc.File, plan.Snapshot);
+	ASSERT_TRUE(runJob(job, 600000));
+	EXPECT_EQ(0, job.result().failedCount()) << exportResultText(gc.File, plan, job.result(), out, QStringList()).toStdString();
+	const std::map<QString, QByteArray> ofGltf = filesOf(out);
+	for (const char *kind : { "ig/", "cmb/" })
+	{
+		QStringList missing, extra, differ;
+		for (const auto &f : ofMax)
+		{
+			if (!f.first.startsWith(kind))
+				continue;
+			const auto g = ofGltf.find(f.first);
+			if (g == ofGltf.end())
+				missing << f.first;
+			else if (g->second != f.second)
+				differ << QString("%1 (%2 bytes of the .max file, %3 of the glTF)").arg(f.first).arg(f.second.size()).arg(g->second.size());
+		}
+		for (const auto &f : ofGltf)
+		{
+			if (f.first.startsWith(kind) && !ofMax.count(f.first))
+				extra << f.first;
+		}
+		EXPECT_TRUE(missing.isEmpty()) << "the export of the glTF does not write: " << missing.join(", ").toStdString();
+		EXPECT_TRUE(extra.isEmpty()) << "the export of the glTF writes beyond the tools: " << extra.join(", ").toStdString();
+		EXPECT_TRUE(differ.isEmpty()) << "not the bytes the tools write of the .max file: " << differ.join(", ").toStdString();
+	}
+	session.close(gltf);
+}
+
 TEST_F(CUTMtledDocExportCorpus, theToolsTakePathsWithLettersTheirCodePageLacks)
 {
 	// R2 delta, M2: an export into a folder, and a Save As glTF staged in a per-user folder, whose names hold letters the code

@@ -25,7 +25,7 @@ import gltf_props_route as routes
 def one(args):
 	bin_dir, graphics, env, work, n, rel = args
 	source = graphics + '/' + rel
-	ligo = '/ligo/' in ('/' + rel.lower())
+	ligo = routes.is_ligo_brick(rel)
 	dst = work + '/f%05d' % n
 	shutil.rmtree(dst, ignore_errors=True)
 	os.makedirs(dst)

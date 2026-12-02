@@ -75,6 +75,7 @@
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/node_props.h"
 #include "../pipeline_max_export_zone/pmb_zone_gltf.h"
+#include "../pipeline_max_export_zone/zone_export.h"
 
 #include <nel/3d/shape.h>
 #include <nel/3d/vertex_buffer.h>
@@ -112,15 +113,26 @@ static std::string g_zoneBank;
 static float g_zoneCellSize = 160.0f;
 static float g_zoneSnap = 1.0f;
 
+// A ligo brick is known by the name of its file, by the protocol of the ligo process (MAXZONE::ligoProtocol:
+// zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>): the reading the zone flow follows and by which
+// the Material Editor's export of a .max file gives the instance group and collision tools their --ligo. The
+// processes of the instance groups and of the collision meshes have a flow of their own for a brick.
+static bool isLigoBrick(const std::string &maxPath)
+{
+	return MAXZONE::ligoProtocol(NLMISC::CFile::getFilenameWithoutExtension(maxPath)) != MAXZONE::LigoNone;
+}
+
 // The per-process flows compiled in with their PMB_*_NO_MAIN guarded mains. Every flow
 // receives the SAME already-parsed scene (the writer parses each .max exactly once — the
 // pipeline_max parse-once design); the standalone tools load via PMAXLOAD::loadMaxFile and
 // call the identical flow.
 
-// From ../pipeline_max_export_ig/main.cpp: the ig process's full selection +
-// buildInstanceGroup flow, returning each ig's serialized bytes.
-int pmbExportIgsForGltf(PMAXLOAD::SLoadedMax &lm,
-                        std::vector<std::pair<std::string, std::vector<uint8> > > &igsOut);
+// From ../pipeline_max_export_ig/main.cpp: the flow of the instance group process over the file, each group as the
+// name of its file and its bytes. ligoMode: the flow of a ligo brick (the tool's --ligo), by the name of the file
+// and with the cell size of the zones. 0, or 1 when a group was not built or not taken (the flow's error lines say
+// which): the list holds the others.
+int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode, float cellSize,
+    std::vector<std::pair<std::string, std::vector<uint8> > > &igsOut);
 void pmbIgAddPsSearchPath(const std::string &path);
 
 // From ../pipeline_max_export_anim/main.cpp: the anim process's whole-file flow, returning the
@@ -150,9 +162,8 @@ int pmbExportClodsForGltf(PMAXLOAD::SLoadedMax &lm, bool exportLighting,
                           uint &skipped);
 
 // From ../pipeline_max_export_cmb/main.cpp: the cmb process's whole-file flow, one
-// (igname, .cmb bytes) pair per collision group. ligoMode follows the zone filename protocol
-// (zonematerial-/zonetransition-/zonespecial- sources take the --ligo path with XRef collision
-// resolution, like the build pipeline invokes it).
+// (igname, .cmb bytes) pair per collision group. ligoMode: the flow of a ligo brick (the tool's --ligo, with the
+// collision nodes that are objects of other files), for a file named as one (isLigoBrick).
 int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode,
                          std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut);
 
@@ -351,6 +362,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	MATBUILD::CMaterialConfigScope configScope(lm.Config);
 	// A node whose material is not read fails the run once the file is written (exit code 1, an error)
 	bool unreadMaterials = false;
+	// So does an instance group the flow of the instance groups did not build or give
+	bool missingIgs = false;
 
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
@@ -974,10 +987,16 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	// built CInstanceGroup serialized verbatim into the asset-level nel_igs blob list. The
 	// structural per-node nel_ig_name tags above are the artist-visible view; the blob is the
 	// byte-exact carrier (dual representation, same rule as animation tracks).
+	// A ligo brick goes through the flow of a brick, as the export of the .max file runs the tool with --ligo.
 	{
 		std::vector<std::pair<std::string, std::vector<uint8> > > igs;
-		int nIgs = pmbExportIgsForGltf(lm, igs);
-		if (nIgs > 0)
+		if (pmbExportIgsForGltf(maxPath, lm, isLigoBrick(maxPath), g_zoneCellSize, igs) != 0)
+		{
+			fprintf(stderr, "ERROR: %s: not every instance group of the file is in the glTF (the lines above say which is not, and why): it carries %u\n",
+			    maxPath.c_str(), (uint)igs.size());
+			missingIgs = true;
+		}
+		if (!igs.empty())
 		{
 			embedBlobList(b, "nel_igs", igs);
 			stats.Igs = (uint)igs.size();
@@ -1236,14 +1255,10 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	}
 
 	// Collision mesh builds (.cmb): per-igname outputs from the cmb process, in the nel_cmbs
-	// list. Ligo brick sources (zone filename protocol) take the --ligo path.
+	// list. A ligo brick goes through the flow of a brick (the tool's --ligo).
 	{
-		std::string stem = NLMISC::toLowerAscii(NLMISC::CFile::getFilenameWithoutExtension(maxPath));
-		bool ligoCmb = stem.compare(0, 13, "zonematerial-") == 0
-			|| stem.compare(0, 15, "zonetransition-") == 0
-			|| stem.compare(0, 12, "zonespecial-") == 0;
 		std::vector<std::pair<std::string, std::vector<uint8> > > cmbs;
-		if (pmbExportCmbsForGltf(maxPath, lm, ligoCmb, cmbs) == 0 && !cmbs.empty())
+		if (pmbExportCmbsForGltf(maxPath, lm, isLigoBrick(maxPath), cmbs) == 0 && !cmbs.empty())
 		{
 			embedBlobList(b, "nel_cmbs", cmbs);
 			stats.Others += (uint)cmbs.size();
@@ -1324,7 +1339,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	}
 	if (g_verbose)
 		printf("OK %s\n", outPath.c_str());
-	return unreadMaterials ? 1 : 0;
+	return (unreadMaterials || missingIgs) ? 1 : 0;
 }
 
 int main(int argc, char **argv)
