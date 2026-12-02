@@ -62,6 +62,16 @@
 #include <windows.h>
 #endif
 
+#ifdef Q_OS_WIN
+// Large scenes are heavy to draw: on a computer with two graphics cards the editor asks for the fast one, as the
+// client (client.cpp) and the configuration tools do. They are read from the exports of the executable itself.
+extern "C"
+{
+	__declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
+	__declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
+}
+#endif
+
 namespace {
 
 /// The editor is a program without a console; what its command line modes print goes to the console
