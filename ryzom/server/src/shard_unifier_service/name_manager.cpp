@@ -31,6 +31,7 @@
 
 #include "game_share/backup_service_interface.h"
 #include "game_share/utils.h"
+#include "server_share/mail_forum_validator.h"
 
 #include "name_manager.h"
 #include "database_mapping.h"
@@ -84,8 +85,32 @@ bool CNameManager::assignName(uint32 charId, const ucstring & ucName, uint32 hom
 		_ReleasedNames.insert((owner->UserId<<4)+owner->CharIndex);
 	}
 
-	if (_Names.getBToAMap().find(charSlot) != _Names.getBToAMap().end())
+	TNamesIndex::TBToAMap::const_iterator previous = _Names.getBToAMap().find(charSlot);
+	if (previous != _Names.getBToAMap().end())
 	{
+		// The character is associated to another name. Its mail and forum files are in a folder of its name and home
+		// mainland (the mail forum service's getUserDirectory): they go to the folder of the new name, or the next
+		// character to take the old name would read them.
+		const TFullName &previousName = previous->second;
+		if (previousName.HomeSessionId.asInt() == homeSessionId && previousName.Name != name)
+		{
+			if (CMailForumValidator::changeUserName(homeSessionId, previousName.Name, name))
+			{
+				nlinfo("NAMEMGR: char %u is renamed from '%s' to '%s' in home %u, its mail and forum files go with it", charId, previousName.Name.c_str(), name.c_str(), homeSessionId);
+			}
+			else
+			{
+				nlwarning("NAMEMGR: char %u is renamed from '%s' to '%s' in home %u, but no mail forum service got the rename (UseMailForum, MFSHost, or the "
+				          "service is down): its mail folder stays under the old name '%s'",
+				    charId, previousName.Name.c_str(), name.c_str(), homeSessionId, previousName.Name.c_str());
+			}
+		}
+		else if (previousName.HomeSessionId.asInt() != homeSessionId)
+		{
+			nlinfo("NAMEMGR: char %u goes from '%s' in home %u to '%s' in home %u: its mail and forum files stay in the folder of its old home",
+			    charId, previousName.Name.c_str(), previousName.HomeSessionId.asInt(), name.c_str(), homeSessionId);
+		}
+
 		// the character is associated to another name
 		_Names.removeWithB(charSlot);
 	}
@@ -567,7 +592,7 @@ void CNameManager::releaseGuildName(uint32 shardId, uint32 guildId)
 	TGuildIndex::iterator it(_GuildIndex.find(guildId));
 	if (it == _GuildIndex.end())
 	{
-		nlwarning("CNameManager::releaseGuildName : no guild %s registered in name manager", guildId);
+		nlwarning("CNameManager::releaseGuildName : no guild %u registered in name manager", guildId);
 		return;
 	}
 

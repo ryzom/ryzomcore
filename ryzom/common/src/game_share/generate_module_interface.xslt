@@ -2073,6 +2073,13 @@ namespace <xsl:value-of select="@name"/>
 				// not a persistent object, or removed object, just delet it
 				delete this;
 			}
+			else if (_ObjectState == NOPE::os_dirty &amp;&amp; !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: <xsl:value-of select="$className"/> %u is released with changes that are not in the database, they are lost", static_cast&lt;uint32&gt;(_<xsl:value-of select="$uniqueId"/>));
+				delete this;
+			}
 			else if (_ObjectState != NOPE::os_removed)
 			{
 				setPersistentState(NOPE::os_released);

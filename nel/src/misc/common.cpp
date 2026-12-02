@@ -828,6 +828,28 @@ void toUpperAscii(char *str)
 	}
 }
 
+std::string textForLog(const std::string &text, size_t maxBytes)
+{
+	size_t end = std::min(text.size(), maxBytes);
+	if (end < text.size())
+	{
+		// cut before the character the limit falls in
+		while (end > 0 && ((uint8)text[end] & 0xC0) == 0x80)
+			--end;
+	}
+
+	std::string res;
+	res.reserve(end + 24);
+	for (size_t i = 0; i < end; ++i)
+	{
+		uint8 c = (uint8)text[i];
+		res += (c < 0x20 || c == 0x7F) ? '?' : (char)c;
+	}
+	if (end < text.size())
+		res += toString("... (%u bytes)", (uint32)text.size());
+	return res;
+}
+
 std::string toHexa(const uint8 &b)
 {
 	return toString("%02hhx", b);

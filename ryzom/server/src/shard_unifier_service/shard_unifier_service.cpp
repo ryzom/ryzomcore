@@ -23,6 +23,7 @@
 #include "nel/misc/command.h"
 
 #include "game_share/singleton_registry.h"
+#include "server_share/mail_forum_validator.h"
 #include <time.h>
 //#include <sys/utime.h>
 
@@ -68,6 +69,15 @@ NLNET_SERVICE_MAIN(CShardUnifier, "SU", "shard_unifier_service", 43505, cbArrayS
 void CShardUnifier::init()
 {
 	CSingletonRegistry::getInstance()->init();
+
+	// the name manager moves the mail and forum files of a renamed character (MFSHost names the mail forum service of
+	// the domain): the connection is made now, so that it is there for the first rename
+	if (!CMailForumValidator::init())
+	{
+		nlwarning("SU : no mail forum service: MFSHost is not set in the configuration of the shard unifier. The mail and "
+		          "forum files of a renamed character stay in the folder of its old name, where the next character to take "
+		          "that name reads them");
+	}
 }
 
 bool CShardUnifier::update()

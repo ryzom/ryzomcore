@@ -76,6 +76,41 @@ namespace RSMGR
 		return secret;
 	}
 
+	// The text columns of the ring database (ring_domain_*.sql) that the session manager fills with what clients and
+	// web pages send: a strict sql_mode refuses a longer text, so it is cut to them before it is stored
+	static const uint32 s_SessionTitleChars = 40; // sessions.title
+	static const uint32 s_ScenarioTitleChars = 32; // scenario.title
+	static const uint32 s_ScenarioAuthorChars = 32; // scenario.author
+	static const uint32 s_SessionLogOwnerChars = 32; // session_log.owner
+	static const uint32 s_SessionLogGuildChars = 50; // session_log.guild_name
+	static const uint32 s_KnownUserCommentsChars = 255; // known_users.comments
+	static const uint32 s_JournalTextChars = 4096; // journal_entry.text (a text column, 64 KB)
+	// sessions.description and scenario.description are text columns too, but the session list a client receives
+	// holds the description of every session it shows
+	static const uint32 s_DescriptionChars = 1024;
+	// sessions.lang has 20 characters, scenario.language 11: a session gives its language to its scenario
+	static const uint32 s_LangChars = 11;
+	// the ratings the client sends (r2_ui_scenario_scores.lua), in tinyint columns of player_rating
+	static const uint32 s_MaxRating = 100;
+
+	// seconds a session server has to answer the creation of a session
+	static const uint32 s_PendingCreationTimeout = 60;
+
+	/// A language of a session is a code such as "en" or "other_lang": ASCII letters, digits, '_' and '-', at most
+	/// s_LangChars of them. None is a language too (the ring web pages send none).
+	static bool isValidSessionLang(const std::string &lang)
+	{
+		if (lang.size() > s_LangChars)
+			return false;
+		for (std::string::size_type i = 0; i < lang.size(); ++i)
+		{
+			const char c = lang[i];
+			if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+				return false;
+		}
+		return true;
+	}
+
 	class CRingSessionManager :
 		public CEmptyModuleServiceBehav<CEmptyModuleCommBehav<CEmptySocketBehav<CModuleBase> > >,
 		public CRingSessionManagerSkel,
@@ -146,6 +181,10 @@ namespace RSMGR
 			TSessionId	SessionId;
 			/// the web connection that wait the response
 			TSockId		From;
+			/// the session server asked to create the session
+			IModuleProxy	*Server;
+			/// when it was asked (seconds since 1970): a creation that gets no answer is dropped, see dropStaleCreations
+			uint32 CreationDate;
 		};
 		typedef list<TPendingSessionCreateInfo>	TPendingSessions;
 		/// The list of session pending create result from DSS
@@ -399,6 +438,10 @@ namespace RSMGR
 			// update the php interface
 			CRingSessionManagerWebItf::update();
 
+			// the creations a session server did not answer
+			if (!_PendingSessions.empty())
+				dropStaleCreations();
+
 //			// check for temporary assoc expiration
 //			uint32 now = CTime::getSecondsSince1970();
 //			TTemporaryShardAssocs::iterator first(_TemporaryShardAssocs.begin()), last(_TemporaryShardAssocs.end());
@@ -426,6 +469,20 @@ namespace RSMGR
 			if (it != _SessionServers.end())
 			{
 				nldebug("RSM : receive module down for session server '%s'", proxy->getModuleName().c_str());
+
+				// the creations asked of this server are not answered: the sessions stay planned and can be started again
+				for (TPendingSessions::iterator itPending = _PendingSessions.begin(); itPending != _PendingSessions.end();)
+				{
+					if (itPending->Server == proxy)
+					{
+						nlinfo("RSM : session server '%s' is down before it created session %u", proxy->getModuleName().c_str(), itPending->SessionId.asInt());
+						if (itPending->From != NULL)
+							invokeResult(itPending->From, (itPending->CharId) >> 4, 5, "Session server failure");
+						itPending = _PendingSessions.erase(itPending);
+					}
+					else
+						++itPending;
+				}
 
 				// lock any sessions that belong to this module (because we don't now if
 				// the session server if just unreachable or really dead)
@@ -645,6 +702,54 @@ namespace RSMGR
 		}
 
 
+		/** Drop the pending creations that no session server answered within s_PendingCreationTimeout: a session server
+		 *	does not answer every request (a session it has already, a type it does not host), and its answer can be
+		 *	lost. The web connection waiting for one has given up by then: it is not answered.
+		 */
+		void dropStaleCreations()
+		{
+			uint32 now = CTime::getSecondsSince1970();
+			for (TPendingSessions::iterator itPending = _PendingSessions.begin(); itPending != _PendingSessions.end();)
+			{
+				if (now > itPending->CreationDate + s_PendingCreationTimeout)
+				{
+					nlwarning("RSM : session server '%s' did not answer the creation of session %u of char %u within %u seconds: it can be started again",
+					    itPending->Server->getModuleName().c_str(), itPending->SessionId.asInt(), itPending->CharId, s_PendingCreationTimeout);
+					itPending = _PendingSessions.erase(itPending);
+				}
+				else
+				{
+					++itPending;
+				}
+			}
+		}
+
+		/// True while a session server has been asked to create the session and has not answered (see dropStaleCreations)
+		bool isCreationPending(TSessionId sessionId)
+		{
+			dropStaleCreations();
+			for (TPendingSessions::const_iterator itPending = _PendingSessions.begin(); itPending != _PendingSessions.end(); ++itPending)
+			{
+				if (itPending->SessionId == sessionId)
+					return true;
+			}
+			return false;
+		}
+
+		/** A text for a column of the ring database, cut to the column (see fitToColumn). What a client or a web page
+		 *	sends can be longer: the title of a scenario comes from its file, and a modified client sends anything.
+		 */
+		std::string fitRingColumn(const std::string &text, uint32 maxChars, const char *what, uint32 charId, TSessionId sessionId)
+		{
+			std::string fitted = MSW::fitToColumn(text, maxChars, _RingDb);
+			if (fitted != text)
+			{
+				nlinfo("RSM : the %s (char %u, session %u, %u bytes) does not fit its column of %u characters as it is, stored as '%s'",
+				    what, charId, sessionId.asInt(), (uint32)text.size(), maxChars, textForLog(fitted).c_str());
+			}
+			return fitted;
+		}
+
 		// check if a user has the needed privilege to access any session
 		bool hasSessionAccessPrivilege(uint32 userId)
 		{
@@ -829,6 +934,25 @@ namespace RSMGR
 					continue;
 				}
 
+				// a session runs on one session server, as in sessionCreated: one that another server hosts is closed
+				// on this one
+				TSessionServersIdx::const_iterator itHost(_SessionIndex.find(rsi.getSessionId()));
+				if (itHost != _SessionIndex.end() && itHost->second == sender)
+				{
+					nlwarning("registerDSS : '%s' lists session %u twice", sender->getModuleName().c_str(), static_cast<uint32>(rsi.getSessionId()));
+					continue;
+				}
+				if (itHost != _SessionIndex.end())
+				{
+					nlwarning("registerDSS : '%s' hosts session %u, which '%s' hosts already: asking '%s' to close it",
+					    sender->getModuleName().c_str(), static_cast<uint32>(rsi.getSessionId()),
+					    itHost->second->getModuleName().c_str(), sender->getModuleName().c_str());
+
+					CRingSessionManagerClientProxy smc(sender);
+					smc.closeSession(this, TSessionId(rsi.getSessionId()));
+					continue;
+				}
+
 				ssi.HostedSessions.insert(make_pair(rsi.getSessionId(), rsi));
 				ssi.NbTotalPlayingChars += rsi.getNbPlayingChars();
 
@@ -927,6 +1051,8 @@ restartLoop:
 
 				if (from != NULL)
 					invokeResult(from, (it3->CharId) >> 4, 5, "Session server failure");
+				if (it3 != _PendingSessions.end())
+					_PendingSessions.erase(it3);
 				return;
 			}
 
@@ -940,25 +1066,50 @@ restartLoop:
 					static_cast<uint32>(sessionInfo.getSessionId()));
 				if (from != NULL)
 					invokeResult(from, (it3->CharId) >> 4, 5, "Session server failure");
+				if (it3 != _PendingSessions.end())
+					_PendingSessions.erase(it3);
 				return;
 			}
 
 			CSessionPtr session = CSession::load(_RingDb, sessionInfo.getSessionId(), __FILE__, __LINE__);
 			if (session == NULL)
 			{
-				nlwarning("Module %s send sessionCreated for session %u, but session is unknown in db",
+				// (as registerDSS does for a session it does not know: one that was cancelled while it was created)
+				nlwarning("Module %s send sessionCreated for session %u, but session is unknown in db: asking it to close the session",
 					sender->getModuleName().c_str(),
 					static_cast<uint32>(sessionInfo.getSessionId()));
+				CRingSessionManagerClientProxy smc(sender);
+				smc.closeSession(this, sessionInfo.getSessionId());
 				if (from != NULL)
 					invokeResult(from, (it3->CharId) >> 4, 1, "Session not found");
+				if (it3 != _PendingSessions.end())
+					_PendingSessions.erase(it3);
+				return;
+			}
+
+			// A session runs on one session server. Another server that reports it too is told to close its copy,
+			// which it does not report back, as this one is not set on it.
+			TSessionServersIdx::const_iterator itHost(_SessionIndex.find(sessionInfo.getSessionId()));
+			if (itHost != _SessionIndex.end())
+			{
+				nlwarning("RSM : sessionCreated : '%s' reports session %u, which '%s' hosts already: asking '%s' to close it",
+				    sender->getModuleName().c_str(), static_cast<uint32>(sessionInfo.getSessionId()),
+				    itHost->second->getModuleName().c_str(), sender->getModuleName().c_str());
+				CRingSessionManagerClientProxy smc(sender);
+				smc.closeSession(this, sessionInfo.getSessionId());
+				if (it3 != _PendingSessions.end())
+				{
+					if (from != NULL)
+						invokeResult(from, (it3->CharId) >> 4, 5, "Session server failure");
+					_PendingSessions.erase(it3);
+				}
 				return;
 			}
 
 			// set session info
 			ssi.HostedSessions.insert(make_pair(sessionInfo.getSessionId(), sessionInfo));
 			// update the index
-			pair<TSessionServersIdx::iterator, bool> ret = _SessionIndex.insert(make_pair(sessionInfo.getSessionId(), sender));
-			nlassert(ret.second);
+			_SessionIndex.insert(make_pair(sessionInfo.getSessionId(), sender));
 
 			// update session database
 			session->setState(TSessionState::ss_open);
@@ -967,11 +1118,14 @@ restartLoop:
 			// save the changes
 			session->update(_RingDb);
 
-			if (from != NULL)
+			// the creation is done: its pending entry goes, whether or not the web connection that asked for it is
+			// still there to be answered
+			if (it3 != _PendingSessions.end())
 			{
 				/// callback the web that is waiting for session startup
 				// ok, the session is created
-				invokeResult(from, (it3->CharId)>>4, 0, "");
+				if (from != NULL)
+					invokeResult(from, (it3->CharId) >> 4, 0, "");
 
 				_PendingSessions.erase(it3);
 			}
@@ -1132,20 +1286,9 @@ restartLoop:
 			else
 			{
 				// create a new entry for the scenario
-				scenario = CScenario::createTransient(__FILE__, __LINE__);
-				scenario->setAnimMode(session->getAnimMode());
-				scenario->setAuthor(scenarioInfo.getScenarioAuthorName());
-				scenario->setDescription(session->getDescription());
-				scenario->setLanguage(session->getLang());
-				scenario->setLevel(session->getLevel());
-				scenario->setMD5(scenarioInfo.getScenarioKey());
-				scenario->setOrientation(session->getOrientation());
-				scenario->setRRPTotal(0);
-				scenario->setTitle(session->getTitle());
-				// (the free trial checks of an invitation and of a join read it, and the session list shows it)
-				scenario->setAllowFreeTrial(scenarioInfo.getTrialAllowed());
-
-				scenario->create(_RingDb);
+				scenario = createScenarioRecord(session, sessionId, scenarioInfo);
+				if (scenario == NULL)
+					return;
 			}
 
 			scenario->update(_RingDb);
@@ -1166,14 +1309,46 @@ restartLoop:
 			sessionLog->setObjectId(sessionId.asInt());
 			sessionLog->setScenarioId(scenario->getObjectId());
 			sessionLog->setLaunchDate(session->getStartDate());
-			sessionLog->setOwner(CShardNames::getInstance().makeFullName(animator->getCharName(), animator->getHomeMainlandSessionId()));
+			sessionLog->setOwner(fitRingColumn(CShardNames::getInstance().makeFullName(animator->getCharName(), animator->getHomeMainlandSessionId()), s_SessionLogOwnerChars, "session log owner", session->getOwnerId(), sessionId));
 			sessionLog->setParticipants("");
 			sessionLog->setRRPScored(0);
 			sessionLog->setScenarioPointScored(0);
 			sessionLog->setTimeTaken(0);
 			sessionLog->setGuildName("");
 
-			sessionLog->create(_RingDb);
+			if (!sessionLog->create(_RingDb))
+				nlwarning("RSM : scenarioStarted : the session log of session %u of char %u could not be stored", sessionId.asInt(), session->getOwnerId());
+		}
+
+		/** The record of a scenario key that has none yet, made from its session and the header of the start of the
+		 *	scenario, which the client of the animator sends: its texts are cut to their columns.
+		 *	\return NULL when the database refuses it
+		 */
+		CScenarioPtr createScenarioRecord(const CSessionPtr &session, TSessionId sessionId, const R2::TRunningScenarioInfo &scenarioInfo)
+		{
+			CScenarioPtr scenario = CScenario::createTransient(__FILE__, __LINE__);
+			uint32 ownerId = session->getOwnerId();
+			scenario->setAnimMode(session->getAnimMode());
+			scenario->setAuthor(fitRingColumn(scenarioInfo.getScenarioAuthorName(), s_ScenarioAuthorChars, "scenario author", ownerId, sessionId));
+			scenario->setDescription(fitRingColumn(session->getDescription(), s_DescriptionChars, "scenario description", ownerId, sessionId));
+			scenario->setLanguage(fitRingColumn(session->getLang(), s_LangChars, "scenario language", ownerId, sessionId));
+			scenario->setLevel(session->getLevel());
+			scenario->setMD5(scenarioInfo.getScenarioKey());
+			scenario->setOrientation(session->getOrientation());
+			scenario->setRRPTotal(0);
+			scenario->setTitle(fitRingColumn(session->getTitle(), s_ScenarioTitleChars, "scenario title", ownerId, sessionId));
+			// (the free trial checks of an invitation and of a join read it, and the session list shows it. A record that
+			// is there keeps what the latest start said: the info of an end is the one of the start of its session,
+			// which can be older.)
+			scenario->setAllowFreeTrial(scenarioInfo.getTrialAllowed());
+
+			if (!scenario->create(_RingDb))
+			{
+				nlwarning("RSM : the scenario record of session %u of char %u (key %s) could not be stored",
+				    sessionId.asInt(), ownerId, scenarioInfo.getScenarioKey().toString().c_str());
+				return CScenarioPtr();
+			}
+			return scenario;
 		}
 
 
@@ -1274,22 +1449,10 @@ restartLoop:
 			}
 			else
 			{
-				// create a new entry for the scenario
-				scenario = CScenario::createTransient(__FILE__, __LINE__);
-				scenario->setAnimMode(session->getAnimMode());
-				scenario->setAuthor(scenarioInfo.getScenarioAuthorName());
-				scenario->setDescription(session->getDescription());
-				scenario->setLanguage(session->getLang());
-				scenario->setLevel(session->getLevel());
-				scenario->setMD5(scenarioInfo.getScenarioKey());
-				scenario->setOrientation(session->getOrientation());
-				scenario->setRRPTotal(0);
-				scenario->setTitle(session->getTitle());
-				// (as scenarioStarted records it. A record that is there keeps what the latest start said: the info
-				// of an end is the one of the start of its session, which can be older.)
-				scenario->setAllowFreeTrial(scenarioInfo.getTrialAllowed());
-
-				scenario->create(_RingDb);
+				// create a new entry for the scenario, as scenarioStarted does
+				scenario = createScenarioRecord(session, sessionId, scenarioInfo);
+				if (scenario == NULL)
+					return;
 			}
 
 			CSString participantStr;
@@ -1357,23 +1520,26 @@ restartLoop:
 			// update the session log
 			sessionLog->setScenarioId(scenario->getObjectId());
 			sessionLog->setLaunchDate(session->getStartDate());
-			sessionLog->setOwner(CShardNames::getInstance().makeFullName(animator->getCharName(), animator->getHomeMainlandSessionId()));
+			sessionLog->setOwner(fitRingColumn(CShardNames::getInstance().makeFullName(animator->getCharName(), animator->getHomeMainlandSessionId()), s_SessionLogOwnerChars, "session log owner", session->getOwnerId(), sessionId));
 			sessionLog->setParticipants(participantStr);
 			sessionLog->setRRPScored(rrpScored);
 			sessionLog->setScenarioPointScored(scenarioPointScored);
 			sessionLog->setTimeTaken(timeTaken);
-			sessionLog->setGuildName(guildName);
+			sessionLog->setGuildName(fitRingColumn(guildName, s_SessionLogGuildChars, "session log guild name", session->getOwnerId(), sessionId));
 
+			bool stored;
 			if (sessionLog->getPersistentState() == NOPE::os_transient)
 			{
 				// new object, persist it
-				sessionLog->create(_RingDb);
+				stored = sessionLog->create(_RingDb);
 			}
 			else
 			{
 				// update the db
-				sessionLog->update(_RingDb);
+				stored = sessionLog->update(_RingDb);
 			}
+			if (!stored)
+				nlwarning("RSM : scenarioEnded : the session log of session %u of char %u could not be stored", sessionId.asInt(), session->getOwnerId());
 		}
 
 		/////////////////////////////////////////////////////////////
@@ -1727,6 +1893,19 @@ endOfWelcomeUserResult:
 			if (session == NULL) { return; }
 			if (session->getSessionType() == TSessionType::st_mainland)	 { return;}
 
+			// the start point is the owner's to set (the client sends it right after starting its session)
+			if (session->getOwnerId() != charId)
+			{
+				nlwarning("RSM : on_setSessionStartParams : char %u does not own session %u (owner %u): start point not set",
+				    charId, sessionId.asInt(), session->getOwnerId());
+				return;
+			}
+			if (session->getState() == TSessionState::ss_closed)
+			{
+				nlwarning("RSM : on_setSessionStartParams : session %u of char %u is closed: start point not set", sessionId.asInt(), charId);
+				return;
+			}
+
 			TSessionServersIdx::iterator it(_SessionIndex.find(sessionId));
 			if (it == _SessionIndex.end()) { return; }
 
@@ -1800,6 +1979,12 @@ endOfWelcomeUserResult:
 				scheduleSessionResult(from, charId, TSessionId(0), 7, "Invalid estimated duration");
 				return;
 			}
+			if (!isValidSessionLang(language))
+			{
+				nlwarning("RSM : on_scheduleSession : char %u sent the language '%s', which is not a language code: refused", charId, textForLog(language).c_str());
+				scheduleSessionResult(from, charId, TSessionId(0), 11, "Invalid language");
+				return;
+			}
 
 			// first, check for session already in hands of this character
 			CCharacterPtr character = CCharacter::load(_RingDb, charId, __FILE__, __LINE__);
@@ -1845,11 +2030,11 @@ endOfWelcomeUserResult:
 			CSessionPtr session = CSession::createTransient(__FILE__, __LINE__);
 			session->setOwnerId(charId);
 			session->setSessionType(st);
-			session->setTitle(sessionTitle);
+			session->setTitle(fitRingColumn(sessionTitle, s_SessionTitleChars, "session title", charId, TSessionId(0)));
 //			session->setPlanDate(plannedDate);
 			session->setPlanDate(0);	// not used now
 			session->setStartDate(0); // mean not started
-			session->setDescription(sessionDesc);
+			session->setDescription(fitRingColumn(sessionDesc, s_DescriptionChars, "session description", charId, TSessionId(0)));
 			session->setLevel(sl);
 			session->setRuleType(rt);
 			session->setAccessType(at);
@@ -1877,7 +2062,12 @@ endOfWelcomeUserResult:
 			session->setNewcomer(character->getNewcomer());
 
 			// store the session
-			session->create(_RingDb);
+			if (!session->create(_RingDb))
+			{
+				nlwarning("RSM : on_scheduleSession : the new session of char %u could not be stored", charId);
+				scheduleSessionResult(from, charId, TSessionId(0), 12, "Database failure");
+				return;
+			}
 
 			// ok, return the result to web
 			scheduleSessionResult(from, charId, TSessionId(session->getObjectId()), 0, "");
@@ -1888,10 +2078,12 @@ endOfWelcomeUserResult:
 			nldebug("RSM : getSessionInfo for session %u with char %u", sessionId.asInt(), charId);
 
 			CCharacterPtr character = CCharacter::load(_RingDb, charId, __FILE__, __LINE__);
+			// (the answers without info go to the requester as well, through the session browser, which routes them by
+			// its char id: the client waits for one)
 			if (character == NULL)
 			{
 				// unknown character
-				sessionInfoResult(from, 0, TSessionId(0), TRaceFilter(), TReligionFilter(), TGuildFilter(), TShardFilter(), TLevelFilter(), false, false, std::string(), TSessionOrientation(), std::string());
+				sessionInfoResult(from, charId, TSessionId(0), TRaceFilter(), TReligionFilter(), TGuildFilter(), TShardFilter(), TLevelFilter(), false, false, std::string(), TSessionOrientation(), std::string());
 				return;
 			}
 
@@ -1899,8 +2091,41 @@ endOfWelcomeUserResult:
 			if (session == NULL)
 			{
 				// unknown session
-				sessionInfoResult(from, 0, TSessionId(0), TRaceFilter(), TReligionFilter(), TGuildFilter(), TShardFilter(), TLevelFilter(), false, false, std::string(), TSessionOrientation(), std::string());
+				sessionInfoResult(from, charId, TSessionId(0), TRaceFilter(), TReligionFilter(), TGuildFilter(), TShardFilter(), TLevelFilter(), false, false, std::string(), TSessionOrientation(), std::string());
 				return;
+			}
+
+			// The filters and the description of a session are for the characters it is open to, as its list of
+			// characters is (the session browser's getCharList): its owner, whose client asks for them for the session
+			// its animator is in, a character with a participation in it, unless a character of its account is kicked
+			// from it, and an account with the session access privilege. Those of a public session are for anyone, as
+			// the session list shows them.
+			if (session->getOwnerId() != charId && session->getAccessType() != TAccessType::at_public)
+			{
+				bool participant = false;
+				bool kicked = false;
+				if (character->loadSessionParticipants(_RingDb, __FILE__, __LINE__))
+				{
+					for (uint i = 0; i < character->getSessionParticipants().size(); ++i)
+					{
+						const CSessionParticipantPtr &part = character->getSessionParticipants()[i];
+						if (part->getSessionId() == sessionId.asInt())
+						{
+							participant = true;
+							kicked = kicked || part->getKicked();
+						}
+					}
+				}
+				// (a failed look-up of the kicks of the account refuses)
+				if (participant && !kicked && !isAccountKickedFromSession(charId >> 4, sessionId, kicked))
+					kicked = true;
+				if ((!participant || kicked) && !hasSessionAccessPrivilege(charId >> 4))
+				{
+					nlwarning("RSM : on_getSessionInfo : char %u asks for the info of the private session %u, which is not open to it: refused",
+					    charId, sessionId.asInt());
+					sessionInfoResult(from, charId, TSessionId(0), TRaceFilter(), TReligionFilter(), TGuildFilter(), TShardFilter(), TLevelFilter(), false, false, std::string(), TSessionOrientation(), std::string());
+					return;
+				}
 			}
 
 			// ok, return the result to web
@@ -1917,6 +2142,7 @@ endOfWelcomeUserResult:
 		//                         3 : char don't own the session
 		//                         4 : session is closed, no update allowed
 		//                         5 : invalid parameter
+		//                         6 : the session could not be updated
 		virtual void on_updateSessionInfo(NLNET::TSockId from,
 			uint32 charId,
 			TSessionId sessionId,
@@ -1954,6 +2180,13 @@ endOfWelcomeUserResult:
 				invokeResult(from, charId>>4, 5, "Invalid parameters");
 				return;
 			}
+			if (!isValidSessionLang(language))
+			{
+				nlwarning("RSM : on_updateSessionInfo : char %u sent the language '%s' for session %u, which is not a language code: refused",
+				    charId, textForLog(language).c_str(), sessionId.asInt());
+				invokeResult(from, charId >> 4, 5, "Invalid language");
+				return;
+			}
 
 			CCharacterPtr character = CCharacter::load(_RingDb, charId, __FILE__, __LINE__);
 			if (character == NULL)
@@ -1988,8 +2221,8 @@ endOfWelcomeUserResult:
 			}
 
 			// ok, update the session content
-			session->setTitle(sessionTitle);
-			session->setDescription(sessionDesc);
+			session->setTitle(fitRingColumn(sessionTitle, s_SessionTitleChars, "session title", charId, sessionId));
+			session->setDescription(fitRingColumn(sessionDesc, s_DescriptionChars, "session description", charId, sessionId));
 			session->setLevel(level);
 			session->setEstimatedDuration(duration);
 			session->setSubscriptionSlots(subscriptionSlot);
@@ -2004,7 +2237,12 @@ endOfWelcomeUserResult:
 			session->setOrientation(orientation);
 
 			// save the changes
-			session->update(_RingDb);
+			if (!session->update(_RingDb))
+			{
+				nlwarning("RSM : on_updateSessionInfo : session %u of char %u could not be updated", sessionId.asInt(), charId);
+				invokeResult(from, charId >> 4, 6, "Database failure");
+				return;
+			}
 
 			// result ok
 			invokeResult(from, charId>>4, 0, "");
@@ -2017,6 +2255,7 @@ endOfWelcomeUserResult:
 		//                         2 : unknown session
 		//						   3 : char don't own the session
 		//						   4 : session not in planned state
+		//						   5 : the session is being started
 		virtual void on_cancelSession(NLNET::TSockId from, uint32 charId, TSessionId sessionId)
 		{
 			nldebug("RSM : web cancel planned session %u with char %u", sessionId.asInt(), charId);
@@ -2049,6 +2288,14 @@ endOfWelcomeUserResult:
 			{
 				// not planned
 				invokeResult(from, charId>>4, 4, "Session not in planned state");
+				return;
+			}
+
+			// a session whose creation a session server has been asked for is not removed under it
+			if (isCreationPending(sessionId))
+			{
+				nlwarning("RSM : on_cancelSession : session %u of char %u is being started: not cancelled", sessionId.asInt(), charId);
+				invokeResult(from, charId >> 4, 5, "Session is being started");
 				return;
 			}
 
@@ -2113,6 +2360,16 @@ endOfWelcomeUserResult:
 					invokeResult(from, charId>>4, 9, "Session is closed");
 				else
 					invokeResult(from, charId>>4, 4, "Session is already running");
+				return;
+			}
+
+			// A session whose start a session server has been asked for stays planned until that server answers:
+			// a second start would create it a second time.
+			if (isCreationPending(sessionId))
+			{
+				nlwarning("RSM : on_startSession : session %u of char %u is being started already: not started again",
+				    sessionId.asInt(), charId);
+				invokeResult(from, charId >> 4, 4, "Session is already running");
 				return;
 			}
 
@@ -2272,6 +2529,8 @@ endOfWelcomeUserResult:
 			psci.CharId = charId;
 			psci.From = from;
 			psci.SessionId = sessionId;
+			psci.Server = server;
+			psci.CreationDate = CTime::getSecondsSince1970();
 			_PendingSessions.push_back(psci);
 
 			// ask the session server to open the session
@@ -3011,13 +3270,18 @@ endOfWelcomeUserResult:
 		virtual void on_setKnownCharacterComments(NLNET::TSockId from, uint32 userId, uint32 charId, const std::string &relation, const std::string &comments)
 		{
 			nldebug("RSM : setKnownCharacterComments set comment '%s' on char %u knowns as '%s' of user %u",
-				comments.c_str(),
+				textForLog(comments).c_str(),
 				charId,
-				relation.c_str(),
+				textForLog(relation).c_str(),
 				userId);
 
 			TKnownUserRelation rel(relation);
-			BOMB_IF(rel == TKnownUserRelation::invalid_val, "RSM : setKnownCharacterComments : '"<<relation<<"' is an invalid relation", invokeResult(from, userId, 5, "invalid relation"); return);
+			if (rel == TKnownUserRelation::invalid_val)
+			{
+				nlwarning("RSM : setKnownCharacterComments : user %u sent '%s' for char %u, which is not a relation", userId, textForLog(relation).c_str(), charId);
+				invokeResult(from, userId, 5, "invalid relation");
+				return;
+			}
 
 			CRingUserPtr ru = CRingUser::load(_RingDb, userId, __FILE__, __LINE__);
 			BOMB_IF(ru == NULL, "RSM : setKnownCharacterComments : failed to load user "<<userId, invokeResult(from, userId, 1, "user not found"); return);
@@ -3038,8 +3302,13 @@ endOfWelcomeUserResult:
 				if (ku->getTargetCharacter() == charId && ku->getRelation() == rel)
 				{
 					// we found the relation, update the comment
-					ku->setComments(comments);
-					ku->update(_RingDb);
+					ku->setComments(fitRingColumn(comments, s_KnownUserCommentsChars, "comments on a known character", charId, TSessionId(0)));
+					if (!ku->update(_RingDb))
+					{
+						nlwarning("RSM : setKnownCharacterComments : the comments of user %u on char %u could not be stored", userId, charId);
+						invokeResult(from, userId, 4, "internal error");
+						return;
+					}
 
 					// result ok
 					invokeResult(from, userId, 0, "");
@@ -3078,6 +3347,8 @@ endOfWelcomeUserResult:
 		//				 11 : owner char is not animator in the session
 		//				 12 : newcomer flag missmatch
 		//				 13 : scenarion not started, can't validate invitation now
+		//				 14 : free trial characters are not allowed in the scenario
+		//				 15 : the requester (an animator) is kicked from the session
 		virtual void on_inviteCharacter(NLNET::TSockId from, uint32 ownerCharId, TSessionId sessionId, uint32 invitedCharId, const TSessionPartStatus  &charRole)
 		{
 			nldebug("RSM : web invite character %u as %s in session %u with char %u",
@@ -3206,6 +3477,8 @@ endOfWelcomeUserResult:
 
 						BOMB_IF(!ownerChar->loadSessionParticipants(_RingDb, __FILE__, __LINE__), "Failed to load participation for host character "<<ownerCharId, invokeResult(from, ownerCharId>>4, 8, "Failed to load participation for host character"); return);
 
+						// (a kick counts on any entry of the requester in the session, as at the join)
+						bool requesterKicked = false;
 						uint i=0;
 						for (; i<ownerChar->getSessionParticipants().size(); ++i)
 						{
@@ -3213,6 +3486,8 @@ endOfWelcomeUserResult:
 
 							if (sp->getSessionId() == sessionId.asInt())
 							{
+								requesterKicked = requesterKicked || sp->getKicked();
+
 								// we found it
 								if (sp->getStatus() != TSessionPartStatus::sps_anim_invited
 									&& sp->getStatus() != TSessionPartStatus::sps_animating)
@@ -3231,6 +3506,26 @@ endOfWelcomeUserResult:
 						{
 							// no participation found !
 							invokeResult(from, ownerCharId>>4, 11, "Requester character is not invited in session");
+							return;
+						}
+
+						// An animator that is kicked from the session invites nobody in it: the kick holds for its
+						// account, and an account with the session access privilege is not held back, as at the join
+						for (++i; i < ownerChar->getSessionParticipants().size() && !requesterKicked; ++i)
+						{
+							if (ownerChar->getSessionParticipantsByIndex(i)->getSessionId() == sessionId.asInt())
+								requesterKicked = ownerChar->getSessionParticipantsByIndex(i)->getKicked();
+						}
+						if (!requesterKicked)
+						{
+							BOMB_IF(!isAccountKickedFromSession(ownerCharId >> 4, sessionId, requesterKicked), "RSM : on_inviteCharacter : failed to look for the kicks of the account of char " << ownerCharId << " in session " << sessionId,
+							    invokeResult(from, ownerCharId >> 4, 8, "failed to look for the kicks of the account"); return);
+						}
+						if (requesterKicked && !hasSessionAccessPrivilege(ownerCharId >> 4))
+						{
+							nlwarning("RSM : on_inviteCharacter : char %u, an animator of session %u that is kicked from it (or another character of its account is), invites char %u: refused",
+							    ownerCharId, sessionId.asInt(), invitedCharId);
+							invokeResult(from, ownerCharId >> 4, 15, "Requester character is kicked from the session");
 							return;
 						}
 					}
@@ -3770,7 +4065,17 @@ endOfWelcomeUserResult:
 				}
 
 				CRingSessionManagerClientProxy ss(it->second);
-				TSessionServerInfo &ssi = _SessionServers[it->second];
+				// (the index and the sessions of each server agree, see sessionCreated and registerDSS: should they not,
+				// the join is answered)
+				TSessionServers::iterator itServer(_SessionServers.find(it->second));
+				if (itServer == _SessionServers.end() || itServer->second.HostedSessions.find(sessionId) == itServer->second.HostedSessions.end())
+				{
+					nlwarning("RSM : joinSession : char %u joins session %u, which its session server '%s' is not known to host",
+					    charId, sessionId.asInt(), it->second->getModuleName().c_str());
+					joinSessionResult(from, charId >> 4, sessionId, 4, "No server hosting the session", TSessionPartStatus::invalid_val);
+					return;
+				}
+				TSessionServerInfo &ssi = itServer->second;
 
 				// retrieve the welcome service
 				TWelcomeServices::iterator it3(_WelcomeServices.find(ssi.ShardId));
@@ -3799,9 +4104,8 @@ endOfWelcomeUserResult:
 
 				wspSwitch = new WS::CWelcomeServiceProxy( it3->second.WSModuleProxy );
 
-				// retrieve the session info
+				// retrieve the session info (found above)
 				TSessionServerInfo::THostedSessions::iterator it2(ssi.HostedSessions.find(sessionId));
-				nlassert(it2 != ssi.HostedSessions.end());
 
 				TRunningSessionInfo &rsi = it2->second;
 				instanceId = rsi.getInstanceId();
@@ -4144,7 +4448,12 @@ endOfWelcomeUserResult:
 
 			// if the session is closed, just change it to planned, and return an error to the client
 			CSessionPtr session = CSession::load(_RingDb, sessionId.asInt(), __FILE__, __LINE__);
-			nlassert(session != NULL);
+			if (session == NULL)
+			{
+				nlwarning("RSM : on_joinEditSession : the edit session %u of char %u could not be loaded", sessionId.asInt(), charId);
+				joinSessionResult(from, charId >> 4, sessionId, 11, "Failed to load the session", TSessionPartStatus::invalid_val);
+				return;
+			}
 			if (session->getState() != TSessionState::ss_open)
 			{
 				if (session->getState() == TSessionState::ss_locked)
@@ -4224,7 +4533,7 @@ endOfWelcomeUserResult:
 				// check if the char has the required rights
 				if (!hasSessionAccessPrivilege(userId))
 				{
-					STOP("RSM : on_kickCharacter : char "<<ownerCharId<<" don't own the session "<<sessionId);
+					nlwarning("RSM : on_kickCharacter : char %u does not own session %u, from which it kicks char %u: refused", ownerCharId, sessionId.asInt(), charId);
 					invokeResult(from, ownerCharId>>4, 5, "Owner char don't own the session");
 					return;
 				}
@@ -4291,7 +4600,7 @@ endOfWelcomeUserResult:
 				// check if the char has the required rights
 				if (!hasSessionAccessPrivilege(userId))
 				{
-					STOP("RSM : on_unkickCharacter : char "<<ownerCharId<<" don't own the session "<<sessionId);
+					nlwarning("RSM : on_unkickCharacter : char %u does not own session %u, in which it unkicks char %u: refused", ownerCharId, sessionId.asInt(), charId);
 					invokeResult(from, ownerCharId>>4, 5, "Owner char don't own the session");
 					return;
 				}
@@ -4490,7 +4799,7 @@ endOfWelcomeUserResult:
 		{
 			nldebug("RSM : setScenarioInfo char %u set scenario info for session %u", charId, sessionId.asInt());
 
-			nlstopex(("Deprecated"));
+			// Deprecated. The session browser passes it on from any client: it is answered as deprecated, as below.
 
 //			// load the user
 //			CCharacterPtr character = CCharacter::load(_RingDb, charId, __FILE__, __LINE__);
@@ -4541,6 +4850,7 @@ endOfWelcomeUserResult:
 		//                5 : user participation not found
 		//                6 : character not found
 		//                7 : invalid params
+		//                8 : the entry could not be stored
 		virtual void on_addJournalEntry(NLNET::TSockId from,
 			uint32 charId,
 			TSessionId sessionId,
@@ -4614,11 +4924,16 @@ endOfWelcomeUserResult:
 			journal->setSessionId(sessionId.asInt());
 			journal->setAuthor(charId);
 			journal->setType(type);
-			journal->setText(text);
+			journal->setText(fitRingColumn(text, s_JournalTextChars, "journal entry", charId, sessionId));
 			journal->setTimeStamp(NLMISC::CTime::getSecondsSince1970());
 
 			// store the journal entry
-			journal->create(_RingDb);
+			if (!journal->create(_RingDb))
+			{
+				nlwarning("RSM : addJournalEntry : the journal entry of char %u in session %u could not be stored", charId, sessionId.asInt());
+				invokeResult(from, charId >> 4, 8, "Database failure");
+				return;
+			}
 
 			// result ok
 			invokeResult(from, charId>>4, 0, "");
@@ -4628,7 +4943,7 @@ endOfWelcomeUserResult:
 		// invokeReturn : 0 : ok, rating set
 		//                1 : scenario not found
 		//                2 : char is not found
-		//                3 : char is not a participant of session
+		//                3 : char has not played in the session (it animated it, or never entered it as a player)
 		//                4 : no session log for the session
 		//                5 : char is banned from session
 		//                6 : session not found
@@ -4655,25 +4970,50 @@ endOfWelcomeUserResult:
 
 			BOMB_IF(!character->loadSessionParticipants(_RingDb, __FILE__, __LINE__),
 				"Failed to load session participation for char "<<charId, invokeResult(from, charId>>4, 3, "Failed to load participation"); return);
-			uint i=0;
-			for (i=0; i<character->getSessionParticipants().size(); ++i)
+			// A rating is a player's that entered the session: its participation has become sps_playing at its entry
+			// (welcomeUserResult), and stays so after it left, when the client still offers the rating. A subscription
+			// or an invitation that was never used does not count, nor does an animator's entry: the owner of a session
+			// a DM animates does not rate it, the owner of a masterless one plays it like the others. A kick counts on
+			// any entry, and for the account, as at the join.
+			bool played = false;
+			bool kicked = false;
+			for (uint i = 0; i < character->getSessionParticipants().size(); ++i)
 			{
 				const CSessionParticipantPtr &sp = character->getSessionParticipants()[i];
 				if (sp->getSessionId() == sessionId)
 				{
-					// we have found the participation
-
-					if (sp->getKicked() == true)
-					{
-						invokeResult(from, charId>>4, 5, "Char is banned from the session");
-						return;
-					}
-
-					break;
+					played = played || sp->getStatus() == TSessionPartStatus::sps_playing;
+					kicked = kicked || sp->getKicked();
 				}
 			}
-			BOMB_IF(i == character->getSessionParticipants().size(),
-				"No participation found for char "<<charId<<" in session "<<sessionId.asInt(), invokeResult(from, charId>>4, 3, "No participation found in session"); return);
+			if (!played)
+			{
+				nlwarning("RSM : setPlayerRating : char %u has not played in session %u: refused", charId, sessionId.asInt());
+				invokeResult(from, charId >> 4, 3, "No participation as a player found in session");
+				return;
+			}
+			if (!kicked)
+			{
+				BOMB_IF(!isAccountKickedFromSession(charId >> 4, sessionId, kicked), "RSM : setPlayerRating : failed to look for the kicks of the account of char " << charId << " in session " << sessionId,
+				    invokeResult(from, charId >> 4, 8, "Internal database error"); return);
+			}
+			if (kicked)
+			{
+				invokeResult(from, charId >> 4, 5, "Char is banned from the session");
+				return;
+			}
+
+			// the client sends ratings of 0 to 100
+			if (rateFun > s_MaxRating || rateDifficulty > s_MaxRating || rateAccessibility > s_MaxRating || rateOriginality > s_MaxRating || rateDirection > s_MaxRating)
+			{
+				nlwarning("RSM : setPlayerRating : char %u rates session %u with %u, %u, %u, %u, %u: the ratings above %u are taken as %u",
+				    charId, sessionId.asInt(), rateFun, rateDifficulty, rateAccessibility, rateOriginality, rateDirection, s_MaxRating, s_MaxRating);
+				rateFun = std::min(rateFun, s_MaxRating);
+				rateDifficulty = std::min(rateDifficulty, s_MaxRating);
+				rateAccessibility = std::min(rateAccessibility, s_MaxRating);
+				rateOriginality = std::min(rateOriginality, s_MaxRating);
+				rateDirection = std::min(rateDirection, s_MaxRating);
+			}
 
 			// retrieve the scenario data
 			CSessionLogPtr sessionLog = CSessionLog::load(_RingDb, sessionId.asInt(), __FILE__, __LINE__);
@@ -4720,7 +5060,7 @@ endOfWelcomeUserResult:
 			else
 			{
 				// just update the database
-				playerRating->update(_RingDb);
+				BOMB_IF(!playerRating->update(_RingDb), "RSM : setPlayerRating : failed to update the rating of char " << charId << " for session " << sessionId, invokeResult(from, charId >> 4, 8, "Internal database error"); return);
 			}
 
 			// ok, all done
