@@ -1080,6 +1080,17 @@ bool CDocumentBindingScene::nodePropEditChanges(const std::vector<quint32> &node
 	return false;
 }
 
+bool CDocumentBindingScene::resetNodeProps(const std::vector<quint32> &nodes, const std::vector<NLSCENEPROPS::TNodeProp> &props, QString &error)
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+	{
+		error = "No model is open.";
+		return false;
+	}
+	return doc->resetNodeProps(std::vector<NLMTLDOC::TSceneNodeId>(nodes.begin(), nodes.end()), props, &error);
+}
+
 std::vector<NLMTLDOC::SNodePropProblem> CDocumentBindingScene::nodePropProblems(quint32 node) const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();
@@ -1165,6 +1176,8 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
 	});
 	connect(document, &NLMTLDOC::CDocument::nodePropsChanged, m_Scene, [this](const QList<quint32> &nodes) { emit m_Scene->nodePropsChanged(nodes); });
 	connect(document, &NLMTLDOC::CDocument::sceneNodesChanged, m_Scene, &IEditorScene::nodesChanged);
+	// a save: no node has unsaved edits of its properties any more (the mark of the Scene panel)
+	connect(document, &NLMTLDOC::CDocument::saved, m_Scene, [this]() { emit m_Scene->nodesChanged(QList<quint32>()); });
 	connect(document, &NLMTLDOC::CDocument::fileLightsChanged, this, &IEditorDocument::fileLightsChanged);
 	connect(document, &NLMTLDOC::CDocument::materialChanged, this, &CDocumentBindingDocument::onMaterialChanged);
 	connect(document, &NLMTLDOC::CDocument::structureChanged, this, &CDocumentBindingDocument::onStructureChanged);

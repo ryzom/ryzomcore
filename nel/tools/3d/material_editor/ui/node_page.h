@@ -124,6 +124,13 @@ public:
 
 	/// Takes a row out of the selected nodes the export reads it on that store it (the Reset of the menu of its caption).
 	void requestReset(NLSCENEPROPS::TNodeProp prop);
+	/// Takes the three levels of a wind tree value ( first: its level 0) out of the selected nodes that store them,
+	/// as one undo step (the Reset of the menu of the name of the value). False when nothing changes: no node stores
+	/// one of them, or the nodes take no edit.
+	bool requestLevelsReset(NLSCENEPROPS::TNodeProp first);
+	/// The name of a wind tree value above its three levels ( first: its level 0); null while the page does not
+	/// show it.
+	QWidget *levelsLabel(NLSCENEPROPS::TNodeProp first) const { return m_LevelLabels.value((int)first, nullptr); }
 	/// Whether that Reset changes something, as its menu entry is offered: false with the reason (nothing is stored, the
 	/// file cannot take the row out and it holds its default already, the file takes no edit). keepsStored: the row stays
 	/// stored with its default (a file that keeps it in one entry with others).
@@ -166,6 +173,8 @@ private:
 	void send(NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value, const SInteraction &interaction);
 	void refused(NLSCENEPROPS::TNodeProp prop, const QString &error);
 	void showMenu(NLSCENEPROPS::TNodeProp prop, QWidget *widget, const QPoint &pos);
+	/// The menu of the name of a wind tree value: Reset to Default for its three levels, as one step.
+	void showLevelsMenu(NLSCENEPROPS::TNodeProp first, QWidget *widget, const QPoint &pos);
 	void onNodePropsChanged(const QList<quint32> &nodes);
 	SRow *rowOf(NLSCENEPROPS::TNodeProp prop);
 	const SRow *rowOf(NLSCENEPROPS::TNodeProp prop) const;
@@ -184,6 +193,8 @@ private:
 	NLMTLUI::CRolloutStack *m_Stack;
 	QVector<SRow> m_Rows;
 	QHash<int, int> m_RowOf;
+	/// The names of the wind tree values, by the row of their level 0
+	QHash<int, QWidget *> m_LevelLabels;
 	QWidget *m_UnreadRow;
 	QLabel *m_UnreadLabel;
 	QPushButton *m_UnreadButton;

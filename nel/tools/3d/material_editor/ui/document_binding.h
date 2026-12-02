@@ -172,6 +172,7 @@ public:
 	bool setNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value, const SInteraction &interaction,
 	    QString &error) override;
 	bool resetNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, QString &error) override;
+	bool resetNodeProps(const std::vector<quint32> &nodes, const std::vector<NLSCENEPROPS::TNodeProp> &props, QString &error) override;
 	/// CDocument::checkNodePropEdit: the checks of the edit itself
 	bool nodePropEditChanges(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value, QString &reason,
 	    bool *keepsStored = nullptr) const override;

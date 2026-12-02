@@ -47,6 +47,7 @@
 #include "ui/main_window.h"
 #include "ui/node_page.h"
 #include "ui/scene_panel.h"
+#include "ui/scene_tree_model.h"
 #include "ui/session_controller.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_widget.h"
@@ -548,16 +549,78 @@ TEST(CUTMtledNodePage, aNodeOfAGltfModel)
 	EXPECT_TRUE(dontExport->isChecked());
 	EXPECT_TRUE(page->exportLabel()->text().contains("flagged not to export")) << page->exportLabel()->text().toStdString();
 	EXPECT_FALSE(f.controller()->activeDocument()->scene()->nodeDraws(node, false));
+	// the Scene panel marks the node whose properties have unsaved edits, and no other
+	CSceneTreeModel *tree = window->scenePanel()->model();
+	const quint32 other = nodeNamed(doc, "Right");
+	ASSERT_NE(0u, other);
+	EXPECT_EQ("Left *", tree->data(tree->indexOfNode(node), Qt::DisplayRole).toString().toStdString());
+	EXPECT_TRUE(tree->data(tree->indexOfNode(node), Qt::ToolTipRole).toString().contains("unsaved edits"));
+	EXPECT_EQ("Right", tree->data(tree->indexOfNode(other), Qt::DisplayRole).toString().toStdString());
 	EXPECT_TRUE(window->grabWindow().save(QString("%1/node_page_gltf.png").arg(reviewNodeDir())));
 	ASSERT_EQ(NLMTLDOC::SaveOk, doc->save(NLMTLDOC::SaveIfUnchangedOnDisk, &error)) << error.toStdString();
 	EXPECT_FALSE(doc->isDirty());
 	EXPECT_FALSE(doc->nodePropsEdited(node));
+	f.settle(100);
+	EXPECT_EQ("Left", tree->data(tree->indexOfNode(node), Qt::DisplayRole).toString().toStdString());
+	EXPECT_FALSE(tree->data(tree->indexOfNode(node), Qt::ToolTipRole).toString().contains("unsaved edits"));
 	doc->undoStack()->undo();
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	f.settle(300);
 	EXPECT_FALSE(dontExport->isChecked());
 	EXPECT_TRUE(page->exportLabel()->text().startsWith("Export: a shape")) << page->exportLabel()->text().toStdString();
 	EXPECT_TRUE(doc->nodePropsEdited(node));
+	EXPECT_EQ("Left *", tree->data(tree->indexOfNode(node), Qt::DisplayRole).toString().toStdString()) << "the file holds the switch: its undo is an unsaved edit";
+}
+
+// The three levels of a wind tree value have no caption of their own: the name of the value above them takes the
+// levels the nodes store out of the file together, as one undo step
+TEST(CUTMtledNodePage, theLevelsOfAWindTreeValueAreResetTogether)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	CNodePage *page = f.window()->nodePage();
+	const quint32 node = nodeNamed(doc, "FY_Acc_Table_B_1");
+	ASSERT_NE(0u, node);
+	f.controller()->selectNodes(std::vector<quint32>(1, node));
+	f.window()->setEditPage(CMainWindow::PageNode);
+	f.settle(300);
+	ASSERT_TRUE(page->control(WindFrequency0) != nullptr);
+	ASSERT_TRUE(page->levelsLabel(WindFrequency0) != nullptr);
+	EXPECT_TRUE(page->levelsLabel(WindFrequency1) == nullptr) << "one name for the three levels";
+	// two of the levels given a value of their own
+	const auto other = [doc, node](TNodeProp prop, sint32 step) {
+		// (a level is a whole number from 0 to 100)
+		const sint32 value = doc->nodeProps(node)->value(prop).asInt() + step;
+		return CPropValue::fromInt(value > (sint32)nodePropDesc(prop).Max ? (sint32)nodePropDesc(prop).Min + step : value);
+	};
+	page->requestValue(WindFrequency0, other(WindFrequency0, 7));
+	page->requestValue(WindFrequency2, other(WindFrequency2, 3));
+	const NLMTLDOC::CNodePropValues before = *doc->nodeProps(node);
+	ASSERT_TRUE(before.state(WindFrequency0).Stored);
+	ASSERT_TRUE(before.state(WindFrequency2).Stored);
+	const int steps = doc->undoStack()->count();
+	EXPECT_TRUE(page->requestLevelsReset(WindFrequency0));
+	EXPECT_EQ(steps + 1, doc->undoStack()->count()) << "the three levels are one step";
+	for (uint level = 0; level < 3; ++level)
+		EXPECT_FALSE(doc->nodeProps(node)->state((TNodeProp)((uint)WindFrequency0 + level)).Stored) << level;
+	EXPECT_EQ(0, page->rowState(WindFrequency0).Stored);
+	// nothing is stored any more: nothing to do, and no step
+	EXPECT_FALSE(page->requestLevelsReset(WindFrequency0));
+	EXPECT_EQ(steps + 1, doc->undoStack()->count());
+	doc->undoStack()->undo();
+	EXPECT_TRUE(*doc->nodeProps(node) == before);
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	EXPECT_FALSE(doc->isDirty());
 }
 
 /* end of file */

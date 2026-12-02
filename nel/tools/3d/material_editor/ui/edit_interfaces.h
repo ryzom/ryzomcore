@@ -526,6 +526,12 @@ public:
 		Q_UNUSED(nodes);
 		return canEditNodeProp(0, prop, error);
 	}
+	/// Takes several properties out of the nodes as one undo step (the three levels of a wind tree value).
+	virtual bool resetNodeProps(const std::vector<quint32> &nodes, const std::vector<NLSCENEPROPS::TNodeProp> &props, QString &error)
+	{
+		Q_UNUSED(nodes);
+		return !props.empty() && canEditNodeProp(0, props[0], error);
+	}
 	/// Whether an edit (value; NULL: the property taken out, as resetNodeProp) would be taken and change something,
 	/// without making it: false with the reason (why it is refused, or why it changes nothing). keepsStored receives
 	/// whether the nodes keep the property stored after it (a file that holds it in one entry with others sets its

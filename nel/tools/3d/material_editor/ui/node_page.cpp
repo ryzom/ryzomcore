@@ -446,6 +446,7 @@ void CNodePage::buildRollouts(uint32 kinds)
 	m_Stack->clear();
 	m_Rows.clear();
 	m_RowOf.clear();
+	m_LevelLabels.clear();
 	m_BuiltKinds = kinds;
 	for (uint r = 0; r < (uint)RolloutCount; ++r)
 	{
@@ -542,7 +543,13 @@ void CNodePage::addRow(CRolloutLayout *layout, TNodeProp prop)
 			QString name = caption;
 			name.truncate(name.indexOf(", level"));
 			if (level == 0)
-				layout->addLabel(id + ":name", name + " (levels 0, 1, 2)", attrs().left());
+			{
+				// the name of the value stands for its three levels: its menu takes them out of the file together
+				QWidget *label = layout->addLabel(id + ":name", name + " (levels 0, 1, 2)", attrs().left());
+				m_LevelLabels.insert((int)prop, label);
+				label->setContextMenuPolicy(Qt::CustomContextMenu);
+				connect(label, &QWidget::customContextMenuRequested, this, [this, prop, label](const QPoint &pos) { showLevelsMenu(prop, label, pos); });
+			}
 			spinner = layout->addSpinner(id, QString(), spinnerSpec(desc), attrs().across(3));
 		}
 		else
@@ -726,6 +733,58 @@ void CNodePage::addRow(CRolloutLayout *layout, TNodeProp prop)
 	}
 	m_RowOf.insert((int)prop, m_Rows.size());
 	m_Rows.append(row);
+}
+
+void CNodePage::showLevelsMenu(TNodeProp first, QWidget *widget, const QPoint &pos)
+{
+	QMenu menu(widget);
+	menu.setToolTipsVisible(true);
+	QAction *reset = menu.addAction("Reset to Default");
+	// offered where it changes something: a level some selected node stores
+	bool changes = false;
+	QString why;
+	for (uint level = 0; level < 3; ++level)
+	{
+		QString reason;
+		if (resetChanges((TNodeProp)((uint)first + level), reason))
+			changes = true;
+		else if (why.isEmpty())
+			why = reason;
+	}
+	reset->setEnabled(changes);
+	reset->setToolTip(changes ? QString("Takes the three levels out of the file: the export uses the defaults again.") : why);
+	if (menu.exec(widget->mapToGlobal(pos)) == reset)
+		requestLevelsReset(first);
+}
+
+bool CNodePage::requestLevelsReset(TNodeProp first)
+{
+	if (!m_Scene || !isWindLevel(first))
+		return false;
+	// the nodes that store one of the levels, and the levels stored
+	std::vector<quint32> nodes;
+	std::vector<TNodeProp> props;
+	for (uint level = 0; level < 3; ++level)
+	{
+		const TNodeProp prop = (TNodeProp)((uint)first + level);
+		const std::vector<quint32> storing = storingNodes(prop);
+		if (storing.empty())
+			continue;
+		props.push_back(prop);
+		for (quint32 id : storing)
+			if (std::find(nodes.begin(), nodes.end(), id) == nodes.end())
+				nodes.push_back(id);
+	}
+	if (props.empty())
+		return false;
+	QString error;
+	const bool taken = m_Scene->resetNodeProps(nodes, props, error);
+	if (!taken)
+		refused(first, error);
+	for (TNodeProp prop : props)
+		if (SRow *row = rowOf(prop))
+			refreshRow(*row);
+	return taken;
 }
 
 void CNodePage::showMenu(TNodeProp prop, QWidget *widget, const QPoint &pos)

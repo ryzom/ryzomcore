@@ -131,6 +131,8 @@ void CSceneTreeModel::setScene(IEditorScene *scene, IMaterialList *materials)
 		});
 		// what the export makes of a node, read again after its properties changed
 		connect(scene, &IEditorScene::nodesChanged, this, [this]() { refreshAll(QVector<int>()); });
+		// the mark of a node whose NeL properties have unsaved edits
+		connect(scene, &IEditorScene::nodePropsChanged, this, [this]() { refreshAll(QVector<int>()); });
 		connect(scene, &QObject::destroyed, this, [this]() { rebuild(); });
 	}
 	if (materials)
@@ -477,6 +479,8 @@ QString CSceneTreeModel::toolTip(const NLMTLDOC::SSceneNode &node, int primitive
 	lines << QString("%1: %2").arg(kindLabel(node.Kind), node.ClassName.isEmpty() ? QString("(no class name)") : node.ClassName);
 	if (!node.ExportText.isEmpty())
 		lines << QString("Export: %1 (as the file was opened)").arg(node.ExportText);
+	if (m_Scene && m_Scene->nodePropsEdited(node.Id))
+		lines << QString("* Its NeL properties have unsaved edits (the Node page shows them).");
 	if (!node.Problem.isEmpty())
 		lines << node.Problem;
 	std::map<quint32, QString>::const_iterator problem = m_ViewProblems.find(node.Id);
@@ -545,7 +549,14 @@ QVariant CSceneTreeModel::data(const QModelIndex &index, int role) const
 	{
 	case Qt::DisplayRole:
 		if (index.column() == ColumnName)
-			return item.Primitive >= 0 ? QString("Primitive %1").arg(item.Primitive + 1) : (n->Name.isEmpty() ? QString("(no name)") : n->Name);
+		{
+			if (item.Primitive >= 0)
+				return QString("Primitive %1").arg(item.Primitive + 1);
+			// (a star after the name of a node whose NeL properties have unsaved edits, as the title of the window has
+			// one for a scene with unsaved edits)
+			const QString name = n->Name.isEmpty() ? QString("(no name)") : n->Name;
+			return m_Scene->nodePropsEdited(item.Node) ? name + " *" : name;
+		}
 		if (index.column() == ColumnMaterial)
 			return materialText(*n, item.Primitive);
 		return QVariant();
