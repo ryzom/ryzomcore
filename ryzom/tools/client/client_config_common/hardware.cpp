@@ -176,7 +176,7 @@ void CHardware::detect()
 {
 	detectSystemInfo();
 
-	// The 3D drivers whose library is there, or that are linked in. None is loaded: a driver runs only in the
+	// The 3D drivers whose library is there, or that are linked in. None is loaded: a 3D driver runs only in the
 	// programs that probe it (driver_probe.h), so that nothing of a driver can end the tool.
 	m_Driver3DInstalled[Driver3DOpenGL] = NL3D::CDRU::isGlDriverInstalled();
 	m_Driver3DInstalled[Driver3DOpenGL3] = NL3D::CDRU::isGl3DriverInstalled();
@@ -197,8 +197,9 @@ void CHardware::detect()
 
 void CHardware::detectSoundDrivers()
 {
-	// the drivers whose library NeL can load, or that are built in
-	std::vector<NLSOUND::ISoundDriver::TDriver> drivers = NLSOUND::ISoundDriver::getAvailableDrivers();
+	// The drivers whose library is there, or that are built in. None is loaded: as with the 3D drivers, nothing of
+	// a driver runs in the tool.
+	std::vector<NLSOUND::ISoundDriver::TDriver> drivers = NLSOUND::ISoundDriver::getInstalledDrivers();
 	for (size_t i = 0; i < drivers.size(); ++i)
 	{
 		// clang-format off

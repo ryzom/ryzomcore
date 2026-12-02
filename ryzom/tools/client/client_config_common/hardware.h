@@ -132,10 +132,10 @@ std::string collapseSpaces(const std::string &text);
  * information page. What a 3D driver does on this computer (its video modes, whether it starts its display, what it
  * chooses) is not looked at here: a tool neither loads nor creates a 3D driver itself, see driver_probe.h.
  *
- * A 3D driver is installed when its library is where NeL loads it from, or when it is linked into the tool
- * (NL3D::CDRU), a sound driver when NeL can load its library (or has it built in). Auto is always there: it stands
- * for the driver the client takes for it, which its build decides: OpenGL3 in a 64-bit build with that driver, else
- * Direct3D on Windows, else OpenGL.
+ * A driver is installed when its library is where NeL loads it from, or when it is linked into the tool
+ * (NL3D::CDRU, NLSOUND::ISoundDriver::getInstalledDrivers): the tool loads no driver, neither a 3D driver nor a sound
+ * driver. Auto is always there: for the 3D drivers it stands for the driver the client takes for it, which its build
+ * decides: OpenGL3 in a 64-bit build with that driver, else Direct3D on Windows, else OpenGL.
  */
 class CHardware
 {
@@ -151,7 +151,7 @@ public:
 
 	CHardware();
 
-	/// Looks at the computer. No 3D driver is loaded.
+	/// Looks at the computer. No driver is loaded.
 	void detect();
 
 	bool isDriver3DInstalled(TDriver3D driver) const;
