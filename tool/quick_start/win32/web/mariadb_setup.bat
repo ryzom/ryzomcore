@@ -17,8 +17,10 @@ start "MariaDB Setup" "%RC_MARIADB_DIR%\bin\mysqld" --no-defaults --bind-address
 @if %errorlevel% neq 0 pause
 "%RC_MARIADB_DIR%\bin\mysql" -P 9040 -u root -e "SELECT GROUP_CONCAT(QUOTE(user),'@',QUOTE(host)) INTO @accounts FROM mysql.user WHERE user = ''; EXECUTE IMMEDIATE IFNULL(CONCAT('DROP USER ', @accounts), 'DO 0');"
 @if %errorlevel% neq 0 pause
-@rem The database only listens on localhost, the shard user is limited to localhost as well
-"%RC_MARIADB_DIR%\bin\mysql" -P 9040 -u root -e "CREATE USER 'shard_dev'@'localhost' IDENTIFIED BY '%RC_MYSQL_PASSWORD%'; GRANT SELECT, INSERT, UPDATE, DELETE, FILE ON *.* TO 'shard_dev'@'localhost';"
+@rem The database only listens on localhost, the shard user is limited to localhost as well. It gets no FILE
+@rem privilege: nothing of the shard reads or writes files through the database, and with it a query could read
+@rem and write the files of this machine
+"%RC_MARIADB_DIR%\bin\mysql" -P 9040 -u root -e "CREATE USER 'shard_dev'@'localhost' IDENTIFIED BY '%RC_MYSQL_PASSWORD%'; GRANT SELECT, INSERT, UPDATE, DELETE ON *.* TO 'shard_dev'@'localhost';"
 @if %errorlevel% neq 0 pause
 "%RC_MARIADB_DIR%\bin\mysqladmin" -u root -P 9040 shutdown
 @if %errorlevel% neq 0 pause
