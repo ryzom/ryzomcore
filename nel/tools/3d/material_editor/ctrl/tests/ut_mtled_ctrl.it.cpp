@@ -2607,3 +2607,109 @@ TEST(MtledCtrl, TheNelPropertiesOfTheNodes)
 		EXPECT_EQ(ok(client, "scene.nodes", json("{\"filter\": \"Left\"}")).get("nodes").at(0).get("stored_properties").getInt(-1), 0);
 	});
 }
+
+// The name of a node through the endpoint: node.rename and its check, the LOD list that follows, the refusals with the
+// reasons of the check, one event per step (the rename, its undo, its redo), the name in scene.nodes, and a node of a model
+// file, which takes no other name
+TEST(MtledCtrl, TheNameOfANode)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	QString error;
+	const QString file = "stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max";
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(file, error)) << error.toStdString();
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", file.toStdString()).set("timeout_ms", 150000), 160000);
+		const auto idOf = [&](const char *name) {
+			const CJsonValue found = ok(client, "scene.nodes", CJsonValue::object().set("filter", std::string(name)));
+			for (uint i = 0; i < found.get("nodes").size(); ++i)
+				if (found.get("nodes").at(i).get("name").getString() == name)
+					return found.get("nodes").at(i).get("id").getInt(0);
+			ADD_FAILURE() << "no node " << name << ": " << found.toString().substr(0, 400);
+			return (sint64)0;
+		};
+		const sint64 tree = idOf("FY_S2_palmtree_A");
+		const sint64 lod = idOf("FY_S2_palmtreeA_X");
+		const auto rename = [&](sint64 node, const std::string &name) { return CJsonValue::object().set("node", node).set("name", name); };
+
+		// the check: taken, one reference follows; the refusals, by the check and by the call with the same reason
+		const CJsonValue check = ok(client, "node.rename", rename(lod, "tree_lod1").set("check", true));
+		EXPECT_TRUE(check.get("allowed").getBool()) << check.toString();
+		EXPECT_EQ(check.get("references").getInt(-1), 1) << check.toString();
+		// what the rename would change for the export beyond the name: of a mesh that gives no file, that another file may
+		// show it as an XRef object; of the tree, the file of its shape too
+		ASSERT_EQ(check.get("consequences").size(), 1u) << check.toString();
+		EXPECT_EQ(check.get("consequences").at(0).getString().find("Another file can show 'FY_S2_palmtreeA_X' as an XRef object"), 0u) << check.toString();
+		const CJsonValue treeCheck = ok(client, "node.rename", rename(tree, "palm_tree").set("check", true));
+		ASSERT_EQ(treeCheck.get("consequences").size(), 2u) << treeCheck.toString();
+		EXPECT_NE(treeCheck.get("consequences").at(0).getString().find("'palm_tree.shape' in place of 'fy_s2_palmtree_a.shape' (its shape)"), std::string::npos)
+		    << treeCheck.toString();
+		for (const char *name : { "", "fy_s2_palmtree_a" })
+		{
+			const std::string reason = refused(client, "node.rename", rename(lod, name));
+			const CJsonValue checked = ok(client, "node.rename", rename(lod, name).set("check", true));
+			EXPECT_FALSE(checked.get("allowed").getBool()) << name << ": " << checked.toString();
+			EXPECT_NE(reason.find(checked.get("reason").getString()), std::string::npos) << name << ": " << reason << " / " << checked.toString();
+		}
+		EXPECT_TRUE(refused(client, "node.rename", rename(lod, "fy_s2_palmtree_a")).find("Another node of the scene is named") != std::string::npos);
+		EXPECT_TRUE(refused(client, "node.rename", rename(tree, "a/b")).find("'/'") != std::string::npos);
+		EXPECT_TRUE(refused(client, "node.rename", rename(99999, "x")).find("no node 99999") != std::string::npos);
+
+		// the rename, its undo and its redo: one event each, no other event of the properties
+		const uint64 from = nextEvent(client);
+		const CJsonValue done = ok(client, "node.rename", rename(lod, "tree_lod1"));
+		EXPECT_TRUE(done.get("changed").getBool()) << done.toString();
+		EXPECT_EQ(done.get("node").get("name").getString(), "tree_lod1") << done.toString();
+		EXPECT_TRUE(done.get("node").get("name_edited").getBool()) << done.toString();
+		EXPECT_EQ(done.get("old_name").getString(), "FY_S2_palmtreeA_X") << done.toString();
+		EXPECT_EQ(done.get("references").getInt(-1), 1) << done.toString();
+		ASSERT_EQ(done.get("followed").size(), 1u) << done.toString();
+		EXPECT_EQ(done.get("followed").at(0).get("node").get("id").getInt(0), tree) << done.toString();
+		EXPECT_EQ(done.get("followed").at(0).get("key").getString(), "lod.names") << done.toString();
+		EXPECT_EQ(done.get("followed").at(0).get("value").at(0).getString(), "tree_lod1") << done.toString();
+		EXPECT_EQ(done.get("undo_text").getString(), "Rename 'FY_S2_palmtreeA_X' to 'tree_lod1' (and in 1 LOD list)") << done.toString();
+		// the call does not ask: it renames, and says what its check said
+		EXPECT_EQ(done.get("consequences").toString(), check.get("consequences").toString()) << done.toString();
+		EXPECT_TRUE(done.get("dirty").getBool()) << done.toString();
+		const CJsonValue listed = ok(client, "scene.nodes", json("{\"filter\": \"tree_lod1\"}"));
+		ASSERT_EQ(listed.get("nodes").size(), 1u) << listed.toString();
+		EXPECT_TRUE(listed.get("nodes").at(0).get("name_edited").getBool()) << listed.toString();
+		EXPECT_EQ(listed.get("nodes").at(0).get("saved_name").getString(), "FY_S2_palmtreeA_X") << listed.toString();
+		const CJsonValue lists = ok(client, "node.get", CJsonValue::object().set("nodes", idList(tree)).set("keys", json("[\"lod.names\"]")));
+		EXPECT_EQ(lists.get("properties").at(0).get("value").at(0).getString(), "tree_lod1") << lists.toString();
+		ok(client, "doc.undo");
+		ok(client, "doc.redo");
+		const uint64 to = nextEvent(client);
+		const CJsonValue renamed = events(client, std::vector<std::string>(1, "node_renamed"), from, 0);
+		EXPECT_EQ(renamed.size(), 3u) << "one for the rename, its undo and its redo: " << renamed.toString();
+		for (uint i = 0; i < renamed.size(); ++i)
+		{
+			EXPECT_LT((uint64)renamed.at(i).get("idx").getInt(0), to) << renamed.toString();
+			EXPECT_EQ(renamed.at(i).get("data").get("node").getInt(0), lod) << renamed.toString();
+			ASSERT_EQ(renamed.at(i).get("data").get("referrers").size(), 1u) << renamed.toString();
+			EXPECT_EQ(renamed.at(i).get("data").get("referrers").at(0).getInt(0), tree) << renamed.toString();
+		}
+		if (renamed.size() == 3u)
+		{
+			EXPECT_EQ(renamed.at(0).get("data").get("name").getString(), "tree_lod1") << renamed.toString();
+			EXPECT_EQ(renamed.at(1).get("data").get("name").getString(), "FY_S2_palmtreeA_X") << renamed.toString();
+		}
+		EXPECT_EQ(events(client, std::vector<std::string>(1, "node_properties_changed"), from, 0).size(), 0u);
+		// the same name again: nothing changes, and nothing is said
+		const CJsonValue same = ok(client, "node.rename", rename(lod, "tree_lod1"));
+		EXPECT_FALSE(same.get("changed").getBool()) << same.toString();
+		EXPECT_EQ(same.get("consequences").size(), 0u) << same.toString();
+
+		// a node of a model file takes no other name
+		ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\", \"discard\": true}"), 70000);
+		const CJsonValue meshes = ok(client, "scene.nodes", json("{\"filter\": \"Left\"}"));
+		ASSERT_EQ(meshes.get("nodes").size(), 1u) << meshes.toString();
+		const sint64 mesh = meshes.get("nodes").at(0).get("id").getInt(0);
+		EXPECT_TRUE(refused(client, "node.rename", rename(mesh, "Left2")).find("by their names") != std::string::npos);
+		const CJsonValue modelCheck = ok(client, "node.rename", rename(mesh, "Left2").set("check", true));
+		EXPECT_FALSE(modelCheck.get("allowed").getBool()) << modelCheck.toString();
+	});
+}

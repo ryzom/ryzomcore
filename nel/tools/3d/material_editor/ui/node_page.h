@@ -3,6 +3,7 @@
  * \brief The Node page of the right-hand panel: the NeL properties of the selected nodes of the scene.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -84,8 +85,23 @@ public:
 	/// The nodes shown: the selection of the scene.
 	const std::vector<quint32> &nodes() const { return m_Nodes; }
 
-	/// The name of the node (one node), or how many are selected with the first names.
+	/// The name of the node (one node), or how many are selected with the first names. For one node that takes a new name
+	/// (IEditorScene::canRenameNode) it is a field: Enter renames the node (one undo step with the references by name that
+	/// follow it), Esc gives the name back; a refusal is said in the status bar (hint) and at the field, which shows the name
+	/// the node has. Read-only otherwise: with the reason as its tooltip for a node that takes no name, with the names of the
+	/// nodes for several.
 	QLineEdit *nameEdit() const { return m_Name; }
+	/// Renames the node shown as the field does when its text is taken; false when it is not renamed: refused, with the
+	/// reason said as the field says it, or not wanted after all. A rename that changes more for the export than the name of
+	/// the node (IEditorScene::checkRenameNode gives the consequences) is asked first (setRenameQuestion), and is made when
+	/// the answer is yes.
+	bool requestRename(const QString &name);
+	/// The question before a rename that has consequences: the name the node has, the new one, and the consequences, a
+	/// sentence each; true renames. A message box with renameQuestionText by default; the tests answer.
+	typedef std::function<bool(const QString &from, const QString &to, const QStringList &consequences)> TRenameQuestion;
+	void setRenameQuestion(const TRenameQuestion &question) { m_RenameQuestion = question; }
+	/// The question as the message box asks it.
+	static QString renameQuestionText(const QString &from, const QString &to, const QStringList &consequences);
 	/// The class of the node, or how many kinds the selected nodes are.
 	QLabel *kindLabel() const { return m_Kind; }
 	/// What the export makes of the node.
@@ -147,8 +163,13 @@ public:
 	/// Takes the selection and every value from the scene again.
 	void refresh();
 
+protected:
+	bool eventFilter(QObject *watched, QEvent *event) override;
+	/// Another theme: the header takes the colours of the new palette
+	void changeEvent(QEvent *event) override;
+
 signals:
-	/// A passing message for the status bar (why an edit was refused).
+	/// A passing message for the status bar (why an edit or a rename was refused).
 	void hint(const QString &text);
 	/// The user asked for a node by a name of the LOD list.
 	void selectNodeRequested(quint32 node);
@@ -160,6 +181,8 @@ private:
 	void buildRollouts(uint32 kinds);
 	void addRow(NLMTLUI::CRolloutLayout *layout, NLSCENEPROPS::TNodeProp prop);
 	void refreshHeader();
+	/// The name field taken (Enter, or the focus leaving it with a text typed)
+	void commitName();
 	void refreshRows();
 	void refreshRow(SRow &row);
 	void refreshUnread();
@@ -203,6 +226,11 @@ private:
 	bool m_UnreadOpen = false;
 	/// The controls are being given their values: what they signal is no edit
 	bool m_Refreshing = false;
+	/// A rename of the name field is being made: the header it refreshes keeps no text typed
+	bool m_Renaming = false;
+	TRenameQuestion m_RenameQuestion;
+	/// The constructor made every widget of the page (a palette change before that has nothing to refresh)
+	bool m_Built = false;
 };
 
 #endif // NL_MATERIAL_EDITOR_NODE_PAGE_H

@@ -133,6 +133,17 @@ void CSceneTreeModel::setScene(IEditorScene *scene, IMaterialList *materials)
 		connect(scene, &IEditorScene::nodesChanged, this, [this]() { refreshAll(QVector<int>()); });
 		// the mark of a node whose NeL properties have unsaved edits
 		connect(scene, &IEditorScene::nodePropsChanged, this, [this]() { refreshAll(QVector<int>()); });
+		// a renamed node: its name and its mark, and those of the nodes whose properties followed it; with the name filter
+		// set, the rows themselves, as the node may match the filter now, or no longer
+		connect(scene, &IEditorScene::nodeRenamed, this, [this]() {
+			if (m_Filter.isEmpty())
+			{
+				refreshAll(QVector<int>());
+				return;
+			}
+			rebuild();
+			emit refiltered();
+		});
 		connect(scene, &QObject::destroyed, this, [this]() { rebuild(); });
 	}
 	if (materials)
@@ -481,6 +492,8 @@ QString CSceneTreeModel::toolTip(const NLMTLDOC::SSceneNode &node, int primitive
 		lines << QString("Export: %1 (as the file was opened)").arg(node.ExportText);
 	if (m_Scene && m_Scene->nodePropsEdited(node.Id))
 		lines << QString("* Its NeL properties have unsaved edits (the Node page shows them).");
+	if (m_Scene && m_Scene->nodeNameEdited(node.Id))
+		lines << QString("* It was renamed, and the file has its old name until a save.");
 	if (!node.Problem.isEmpty())
 		lines << node.Problem;
 	std::map<quint32, QString>::const_iterator problem = m_ViewProblems.find(node.Id);
@@ -552,10 +565,10 @@ QVariant CSceneTreeModel::data(const QModelIndex &index, int role) const
 		{
 			if (item.Primitive >= 0)
 				return QString("Primitive %1").arg(item.Primitive + 1);
-			// (a star after the name of a node whose NeL properties have unsaved edits, as the title of the window has
-			// one for a scene with unsaved edits)
+			// (a star after the name of a node whose NeL properties or name have unsaved edits, as the title of the window
+			// has one for a scene with unsaved edits)
 			const QString name = n->Name.isEmpty() ? QString("(no name)") : n->Name;
-			return m_Scene->nodePropsEdited(item.Node) ? name + " *" : name;
+			return m_Scene->nodePropsEdited(item.Node) || m_Scene->nodeNameEdited(item.Node) ? name + " *" : name;
 		}
 		if (index.column() == ColumnMaterial)
 			return materialText(*n, item.Primitive);

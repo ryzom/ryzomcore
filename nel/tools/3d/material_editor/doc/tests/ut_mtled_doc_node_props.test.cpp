@@ -2,7 +2,8 @@
  * \file ut_mtled_doc_node_props.test.cpp
  * \brief The NeL properties of the nodes of a .max file through the document: every row of the property
  * table stored, saved, read back by the library and by a load of its own, and taken out again byte for
- * byte; what the export makes of a node following an edit; the names a property refers to.
+ * byte; what the export makes of a node following an edit; the names a property refers to; the rename of a
+ * node with the references by name that follow it.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
  * \author Claude Opus 5.5
@@ -40,6 +41,8 @@
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
+#include <nel/misc/ucstring.h>
+#include <nel/misc/utf_string_view.h>
 #include <nel/pipeline/asset_paths.h>
 
 #include "doc/document.h"
@@ -54,6 +57,7 @@
 
 #include "../../../pipeline_max/max_document.h"
 #include "../../../pipeline_max/scene.h"
+#include "../../../pipeline_max/builtin/derived_object.h"
 #include "../../../pipeline_max/builtin/node_impl.h"
 #include "../../../pipeline_max_export_common/node_props.h"
 
@@ -68,6 +72,8 @@ namespace {
 #define PROPS_CHARACTER "stuff/matis/agents/actors/female/ma_hof_caster01.max"
 #define PROPS_LIGO "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max"
 #define PROPS_TREE "stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max"
+#define PROPS_SKELETON "stuff/fyros/agents/actors/female/animation/skeletons/fy_hof_skel_big.max"
+#define PROPS_MORPH "stuff/fyros/agents/actors/male/animation/anims_faciales/fy_hom_emot_sorry_face.max"
 
 std::vector<uint8> bytesOf(const std::string &path)
 {
@@ -230,6 +236,177 @@ protected:
 			return false;
 		}
 		return true;
+	}
+
+	/// A copy of a file with the node of a name renamed, as the library writes the name
+	static bool writeRenamed(const std::string &source, const std::string &target, const std::string &from, const std::string &to)
+	{
+		if (NLMISC::CFile::fileExists(target))
+			NLMISC::CFile::deleteFile(target);
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		if (!file.load(source, err))
+		{
+			ADD_FAILURE() << source << ": " << err;
+			return false;
+		}
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+		{
+			PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(it->second);
+			if (!node || ucstring(node->userName()).toUtf8() != from)
+				continue;
+			if (!node->setUserName(to, err) || !file.saveCopy(target, err))
+			{
+				ADD_FAILURE() << from << ": " << err;
+				return false;
+			}
+			return true;
+		}
+		ADD_FAILURE() << "no node " << from << " in " << source;
+		return false;
+	}
+
+	/// The rename and its check give the same answer: refused, with this in the reason; nothing changes
+	static void expectRenameRefused(CDocument *doc, TSceneNodeId id, const QString &name, const QString &says)
+	{
+		SCOPED_TRACE(name.toStdString());
+		QString checked, refused;
+		const int steps = doc->undoStack()->count();
+		const QString had = doc->sceneNode(id)->Name;
+		EXPECT_FALSE(doc->checkSceneNodeRename(id, name, &checked));
+		EXPECT_FALSE(doc->renameSceneNode(id, name, &refused));
+		EXPECT_EQ(refused.toStdString(), checked.toStdString());
+		EXPECT_TRUE(refused.contains(says)) << refused.toStdString();
+		EXPECT_EQ(steps, doc->undoStack()->count());
+		EXPECT_EQ(had, doc->sceneNode(id)->Name);
+	}
+
+	/// What the check of a rename says the rename changes for the export beyond the name; the rename is not made
+	static QStringList checkedConsequences(const CDocument *doc, TSceneNodeId id, const QString &name)
+	{
+		QString error;
+		QStringList consequences;
+		EXPECT_TRUE(doc->checkSceneNodeRename(id, name, &error, nullptr, &consequences)) << name.toStdString() << ": " << error.toStdString();
+		return consequences;
+	}
+
+	/// The rename made, with what it says it changes for the export beyond the name: the sentences its check gave
+	static QStringList renameWithConsequences(CDocument *doc, TSceneNodeId id, const QString &name)
+	{
+		const QStringList checked = checkedConsequences(doc, id, name);
+		QString error;
+		QStringList said;
+		EXPECT_TRUE(doc->renameSceneNode(id, name, &error, &said)) << name.toStdString() << ": " << error.toStdString();
+		EXPECT_EQ(checked.join("\n").toStdString(), said.join("\n").toStdString());
+		return said;
+	}
+
+	/// The sentences of a list that hold a text
+	static QStringList holding(const QStringList &sentences, const QString &part)
+	{
+		QStringList found;
+		for (const QString &sentence : sentences)
+			if (sentence.contains(part))
+				found << sentence;
+		return found;
+	}
+
+	/// Where a node is, in the words of a sentence about two nodes of one name
+	static QString whereOf(const CDocument *doc, TSceneNodeId id)
+	{
+		const SSceneNode *parent = doc->sceneNode(doc->sceneNode(id)->Parent);
+		return parent ? QString("under '%1'").arg(parent->Name) : QString("at the top of the scene");
+	}
+
+	/// The sentence that other files may show a node as an XRef object
+	static QString xrefSentence(const QString &from, const QString &to)
+	{
+		return QString("Another file can show '%1' as an XRef object, which finds the node by its name: the editor does not see such files, and their "
+		               "export no longer finds the node once it is renamed to '%2'.")
+		    .arg(from, to);
+	}
+
+	/// A copy of a file with the name of the node of a name stored as these UTF-16 code units, whatever they are, as the
+	/// library writes them
+	static bool writeNameUnits(const std::string &source, const std::string &target, const std::string &from, const ucstring &units)
+	{
+		if (NLMISC::CFile::fileExists(target))
+			NLMISC::CFile::deleteFile(target);
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		if (!file.load(source, err))
+		{
+			ADD_FAILURE() << source << ": " << err;
+			return false;
+		}
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+		{
+			PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(it->second);
+			if (!node || ucstring(node->userName()).toUtf8() != from)
+				continue;
+			if (!node->setUserNameUnits(units, err) || !file.saveCopy(target, err))
+			{
+				ADD_FAILURE() << from << ": " << err;
+				return false;
+			}
+			return true;
+		}
+		ADD_FAILURE() << "no node " << from << " in " << source;
+		return false;
+	}
+
+	/// The morph targets of the meshes of a file, read by the library alone as the exports find them (the node references
+	/// 101 and up of the morph modifier of the object of a node): the name of each target with the name of its mesh
+	static std::vector<std::pair<std::string, std::string>> libraryMorphTargets(const std::string &path)
+	{
+		using PIPELINE::MAX::BUILTIN::CDerivedObject;
+		using PIPELINE::MAX::BUILTIN::CNodeImpl;
+		using PIPELINE::MAX::BUILTIN::CReferenceMaker;
+		std::vector<std::pair<std::string, std::string>> targets;
+		PIPELINE::MAX::CMaxDocument document;
+		std::string err;
+		if (!document.load(path, err, false))
+		{
+			ADD_FAILURE() << path << ": " << err;
+			return targets;
+		}
+		PIPELINE::MAX::CSceneClassContainer *container = document.scene()->container();
+		for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+		{
+			CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+			CDerivedObject *derived = node ? dynamic_cast<CDerivedObject *>(node->getReference(1)) : nullptr;
+			for (uint m = 0; derived && m < derived->modifierCount(); ++m)
+			{
+				PIPELINE::MAX::CSceneClass *modifier = derived->modifier(m);
+				if (!modifier || modifier->classDesc()->classId() != NLMISC::CClassId(0x17bb6854, 0xa5cba2a3))
+					continue;
+				CReferenceMaker *morpher = dynamic_cast<CReferenceMaker *>(modifier);
+				for (uint t = 0; morpher && t < 100 && 101 + t < morpher->nbReferences(); ++t)
+					if (CNodeImpl *target = dynamic_cast<CNodeImpl *>(morpher->getReference(101 + t)))
+						targets.push_back(std::make_pair(ucstring(target->userName()).toUtf8(), ucstring(node->userName()).toUtf8()));
+			}
+		}
+		return targets;
+	}
+
+	/// The names of the nodes of a file by their UTF-16 code units, read by the library alone, in the order of the file
+	static std::vector<ucstring> libraryNames(const std::string &path)
+	{
+		std::vector<ucstring> names;
+		PIPELINE::MAX::CMaxDocument document;
+		std::string err;
+		if (!document.load(path, err, false))
+		{
+			ADD_FAILURE() << path << ": " << err;
+			return names;
+		}
+		PIPELINE::MAX::CSceneClassContainer *container = document.scene()->container();
+		for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+			if (PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(it->second))
+				names.push_back(node->userName());
+		return names;
 	}
 
 	/// What the nodes of a saved file store, read by the library alone: by the name of the node (the first of a name)
@@ -1184,6 +1361,1061 @@ TEST_F(CUTMtledDocNodeProps, TextIsShownAsStoredAndFileNamesAreChecked)
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	EXPECT_EQ("street", doc->sceneNode(id)->InstanceGroup.toStdString());
 	EXPECT_TRUE(doc->sceneNode(id)->Export & ExportInstanceGroup);
+	session.close(doc);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The names of the nodes
+
+// A node a LOD list names, the node with the list and the pivot of its radial normal group renamed: the rows that named them
+// take the new names in the same step, which says how many; the shapes and what the export makes of the nodes follow
+// without a reload; undo and redo; a save writes the names and reads them back, a load of its own has them; every step
+// undone and saved gives the file back byte for byte
+TEST_F(CUTMtledDocNodeProps, ANodeRenamedWithTheReferencesThatNameIt)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_TREE, copy);
+	ASSERT_TRUE(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	const TSceneNodeId tree = nodeNamed(doc, "FY_S2_palmtree_A");
+	const TSceneNodeId lod = nodeNamed(doc, "FY_S2_palmtreeA_X");
+	const TSceneNodeId pivot = nodeNamed(doc, "Dummy01");
+	ASSERT_NE(NoSceneNode, tree);
+	ASSERT_NE(NoSceneNode, lod);
+	ASSERT_NE(NoSceneNode, pivot);
+	const TNodeProp pivotRow = findNodeProp("radial_normal.29");
+	ASSERT_EQ("Dummy01", doc->nodeProps(tree)->value(pivotRow).asString());
+	ASSERT_EQ(tree, doc->sceneNode(lod)->LodOf);
+	ASSERT_FALSE(doc->sceneNode(tree)->Shapes.empty());
+	const int treeShape = doc->sceneNode(tree)->Shapes[0];
+	const QString treeClass = doc->shapes()[treeShape].ClassName;
+	ASSERT_TRUE(doc->shapes()[treeShape].Shape != nullptr);
+	int renamed = 0, props = 0;
+	QList<quint32> referrers;
+	QObject::connect(doc, &CDocument::sceneNodeRenamed, [&](quint32, const QList<quint32> &nodes, const QList<int> &) {
+		++renamed;
+		referrers = nodes;
+	});
+	QObject::connect(doc, &CDocument::nodePropsChanged, [&props]() { ++props; });
+	QString error;
+
+	// the LOD node: the check answers as the rename, one list follows. The node gives no file and its list follows it: the
+	// rename changes nothing else in this file, and says the one thing the editor cannot see, that another file may show the
+	// mesh as an XRef object
+	int references = -1;
+	QStringList notes;
+	EXPECT_TRUE(doc->checkSceneNodeRename(lod, "tree_lod1", &error, &references, &notes)) << error.toStdString();
+	EXPECT_EQ(1, references);
+	EXPECT_EQ(QStringList() << xrefSentence("FY_S2_palmtreeA_X", "tree_lod1"), notes) << notes.join("\n").toStdString();
+	EXPECT_EQ(0, doc->undoStack()->count());
+	notes.clear();
+	ASSERT_TRUE(doc->renameSceneNode(lod, "tree_lod1", &error, &notes)) << error.toStdString();
+	EXPECT_EQ(QStringList() << xrefSentence("FY_S2_palmtreeA_X", "tree_lod1"), notes) << notes.join("\n").toStdString();
+	EXPECT_EQ("Rename 'FY_S2_palmtreeA_X' to 'tree_lod1' (and in 1 LOD list)", doc->undoStack()->undoText().toStdString());
+	EXPECT_EQ(1, doc->undoStack()->count());
+	EXPECT_EQ("tree_lod1", toUtf8(doc->sceneNode(lod)->Name));
+	EXPECT_EQ(std::vector<std::string>(1, "tree_lod1"), doc->nodeProps(tree)->value(LodNames).asStringList());
+	EXPECT_TRUE(doc->nodePropProblems(tree).empty());
+	EXPECT_TRUE(doc->sceneNodeNameEdited(lod));
+	EXPECT_TRUE(doc->nodePropsEdited(tree));
+	// one signal for the step, with the node whose list followed
+	EXPECT_EQ(1, renamed);
+	EXPECT_EQ(0, props);
+	EXPECT_EQ(QList<quint32>() << tree, referrers);
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ(tree, doc->sceneNode(lod)->LodOf);
+	EXPECT_TRUE(doc->sceneNode(lod)->Export & ExportLod) << doc->sceneNode(lod)->ExportText.toStdString();
+	EXPECT_TRUE(doc->shapes()[treeShape].Shape != nullptr) << doc->shapes()[treeShape].SkipReason.toStdString();
+	EXPECT_EQ(treeClass.toStdString(), doc->shapes()[treeShape].ClassName.toStdString());
+
+	// the node with the list: its shape takes the name, the words of its LOD name it
+	ASSERT_TRUE(doc->renameSceneNode(tree, "palm_tree", &error)) << error.toStdString();
+	EXPECT_EQ("Rename 'FY_S2_palmtree_A' to 'palm_tree'", doc->undoStack()->undoText().toStdString());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ("palm_tree", toUtf8(doc->shapes()[treeShape].Name));
+	EXPECT_TRUE(doc->sceneNode(lod)->ExportText.contains("'palm_tree'")) << doc->sceneNode(lod)->ExportText.toStdString();
+	EXPECT_EQ(tree, doc->nodeOfShape(treeShape));
+
+	// the pivot: the radial normal group follows; a helper that nothing else knows by its name is renamed without a word
+	EXPECT_TRUE(renameWithConsequences(doc, pivot, "pivot01").isEmpty());
+	EXPECT_EQ("Rename 'Dummy01' to 'pivot01' (and in 1 radial normal group)", doc->undoStack()->undoText().toStdString());
+	EXPECT_EQ("pivot01", doc->nodeProps(tree)->value(pivotRow).asString());
+	EXPECT_TRUE(doc->nodePropProblems(tree).empty());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	const std::map<TSceneNodeId, CNodePropValues> edited = [&]() {
+		std::map<TSceneNodeId, CNodePropValues> all;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+			all[id] = *doc->nodeProps(id);
+		return all;
+	}();
+	// undo and redo of the last step
+	doc->undoStack()->undo();
+	EXPECT_EQ("Dummy01", toUtf8(doc->sceneNode(pivot)->Name));
+	EXPECT_EQ("Dummy01", doc->nodeProps(tree)->value(pivotRow).asString());
+	doc->undoStack()->redo();
+	EXPECT_EQ("pivot01", toUtf8(doc->sceneNode(pivot)->Name));
+	EXPECT_EQ("pivot01", doc->nodeProps(tree)->value(pivotRow).asString());
+	EXPECT_EQ(5, renamed);
+	EXPECT_EQ(0, props);
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+
+	// saved: the library reads the names and the rows that followed them, so does a load of its own; every stream but the
+	// Scene is the file's, its summary (which the modelling program writes anew at its saves) among them
+	std::vector<PIPELINE::MAX::CMaxDocument::TStream> streamsBefore, streamsAfter;
+	std::string streamError;
+	ASSERT_TRUE(PIPELINE::MAX::CMaxDocument::readFileStreams(copy, streamsBefore, streamError)) << streamError;
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_FALSE(doc->sceneNodeNameEdited(lod));
+	ASSERT_TRUE(PIPELINE::MAX::CMaxDocument::readFileStreams(copy, streamsAfter, streamError)) << streamError;
+	ASSERT_EQ(streamsBefore.size(), streamsAfter.size());
+	bool summary = false;
+	for (size_t i = 0; i < streamsBefore.size(); ++i)
+	{
+		summary = summary || streamsBefore[i].first == "\05DocumentSummaryInformation";
+		if (streamsBefore[i].first != "Scene")
+			EXPECT_TRUE(streamsBefore[i] == streamsAfter[i]) << "the stream " << streamsBefore[i].first << " changed";
+	}
+	EXPECT_TRUE(summary) << "the file has no summary stream";
+	const std::map<std::string, CNodePropValues> read = libraryRead(copy);
+	ASSERT_TRUE(read.count("palm_tree") && read.count("tree_lod1") && read.count("pivot01")) << "the saved file has not the names";
+	EXPECT_FALSE(read.count("FY_S2_palmtree_A") || read.count("FY_S2_palmtreeA_X") || read.count("Dummy01"));
+	EXPECT_EQ(std::vector<std::string>(1, "tree_lod1"), read.at("palm_tree").value(LodNames).asStringList());
+	EXPECT_EQ("pivot01", read.at("palm_tree").value(pivotRow).asString());
+	{
+		CSession other;
+		ASSERT_TRUE(init(other));
+		CDocument *reloaded = other.open(doc->path(), OpenBlocking);
+		ASSERT_TRUE(reloaded && reloaded->isLoaded());
+		ASSERT_EQ(doc->sceneNodeIds().size(), reloaded->sceneNodeIds().size());
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			EXPECT_EQ(doc->sceneNode(id)->Name, reloaded->sceneNode(id)->Name);
+			EXPECT_TRUE(*reloaded->nodeProps(id) == edited.at(id)) << "node " << toUtf8(doc->sceneNode(id)->Name);
+		}
+		EXPECT_EQ(tree, reloaded->sceneNode(lod)->LodOf);
+		EXPECT_TRUE(reloaded->nodePropProblems(tree).empty());
+		other.close(reloaded);
+	}
+	// every step undone: the names and the rows of the load, and the file from before, byte for byte
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	EXPECT_EQ("FY_S2_palmtree_A", toUtf8(doc->sceneNode(tree)->Name));
+	EXPECT_EQ("FY_S2_palmtreeA_X", toUtf8(doc->sceneNode(lod)->Name));
+	EXPECT_EQ(std::vector<std::string>(1, "FY_S2_palmtreeA_X"), doc->nodeProps(tree)->value(LodNames).asStringList());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ("FY_S2_palmtree_A", toUtf8(doc->shapes()[treeShape].Name));
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == original) << "the names put back and saved do not give the original file";
+	session.close(doc);
+}
+
+// Two nodes of one name that a LOD list names, and a radial normal group that names a name no node has: a rename of one of
+// the two to the name the group names resolves both, and the problems go (the LOD list and the group are not touched: they
+// named no node alone)
+TEST_F(CUTMtledDocNodeProps, ARenameResolvesANameTwoNodesShare)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_TREE, copy);
+	ASSERT_TRUE(doc);
+	session.close(doc);
+	// the pivot of the group written with the name of the LOD node, as the library writes it
+	const std::string twins = m_Scratch.dir() + "files/twins_" + NLMISC::CFile::getFilename(copy);
+	ASSERT_TRUE(writeRenamed(copy, twins, "Dummy01", "FY_S2_palmtreeA_X"));
+	doc = session.open(QString::fromStdString(twins), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const TSceneNodeId tree = nodeNamed(doc, "FY_S2_palmtree_A");
+	TSceneNodeId helper = NoSceneNode;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+		if (doc->sceneNode(id)->Kind == SceneNodeHelper && doc->sceneNode(id)->Name == "FY_S2_palmtreeA_X")
+			helper = id;
+	ASSERT_NE(NoSceneNode, tree);
+	ASSERT_NE(NoSceneNode, helper);
+	const auto problemOf = [&](TNodeProp prop, TSeverity severity) {
+		for (const SNodePropProblem &problem : doc->nodePropProblems(tree))
+			if (problem.Prop == prop && problem.Severity == severity)
+				return true;
+		return false;
+	};
+	const TNodeProp pivotRow = findNodeProp("radial_normal.29");
+	// the name two nodes have, which no export follows; the name no node has
+	EXPECT_TRUE(problemOf(LodNames, SeverityError));
+	EXPECT_TRUE(problemOf(pivotRow, SeverityWarning));
+	EXPECT_FALSE(doc->sceneNode(tree)->Export & ExportShape) << doc->sceneNode(tree)->ExportText.toStdString();
+	QString error;
+	int references = -1;
+	EXPECT_TRUE(doc->checkSceneNodeRename(helper, "Dummy01", &error, &references)) << error.toStdString();
+	EXPECT_EQ(0, references);
+	const TSceneNodeId mesh = [&]() {
+		for (TSceneNodeId id : doc->sceneNodeIds())
+			if (id != helper && doc->sceneNode(id)->Name == "FY_S2_palmtreeA_X")
+				return id;
+		return NoSceneNode;
+	}();
+	ASSERT_NE(NoSceneNode, mesh);
+	// (the words of a sentence about a name two nodes have)
+	const auto shared = [&](TSceneNodeId renamed, TSceneNodeId other) {
+		return QString("'FY_S2_palmtree_A' names 'FY_S2_palmtreeA_X' in its LOD list, a name two nodes have now ('FY_S2_palmtreeA_X' %1 and "
+		               "'FY_S2_palmtreeA_X' %2), so that no export follows it and builds no shape of 'FY_S2_palmtree_A'")
+		    .arg(whereOf(doc, renamed), whereOf(doc, other));
+	};
+	// the rename says both references that name other nodes after it, each with what the export then does: the name the two
+	// nodes shared is that of the mesh alone, the name no node had is that of the helper. The helper is no node an XRef
+	// object shows: nothing else is said
+	const QStringList said = renameWithConsequences(doc, helper, "Dummy01");
+	ASSERT_EQ(2, said.size()) << said.join("\n").toStdString();
+	EXPECT_EQ((shared(helper, mesh) + ": renamed to 'Dummy01', 'FY_S2_palmtreeA_X' leaves the name to the other node, which the export then builds into the "
+	                                  "shape of 'FY_S2_palmtree_A' as that LOD.")
+	              .toStdString(),
+	    said[0].toStdString());
+	EXPECT_EQ(QString("'FY_S2_palmtree_A' names 'Dummy01' as the pivot of its radial normals (%1), and no node has that name now: renamed to 'Dummy01', "
+	                  "'FY_S2_palmtreeA_X' is that pivot, which an export from 3ds Max then turns the normals of that smoothing group away from.")
+	              .arg(nodePropLabel(pivotRow))
+	              .toStdString(),
+	    said[1].toStdString());
+	EXPECT_EQ("Rename 'FY_S2_palmtreeA_X' to 'Dummy01'", doc->undoStack()->undoText().toStdString());
+	EXPECT_EQ(std::vector<std::string>(1, "FY_S2_palmtreeA_X"), doc->nodeProps(tree)->value(LodNames).asStringList());
+	EXPECT_TRUE(doc->nodePropProblems(tree).empty()) << doc->nodePropProblems(tree)[0].Text.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->sceneNode(tree)->Export & ExportShape) << doc->sceneNode(tree)->ExportText.toStdString();
+	EXPECT_EQ(tree, doc->sceneNode(nodeNamed(doc, "FY_S2_palmtreeA_X"))->LodOf);
+	// undone: the problems again
+	doc->undoStack()->undo();
+	EXPECT_TRUE(problemOf(LodNames, SeverityError));
+	EXPECT_TRUE(problemOf(pivotRow, SeverityWarning));
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_FALSE(doc->sceneNode(tree)->Export & ExportShape) << doc->sceneNode(tree)->ExportText.toStdString();
+
+	// The mesh renamed instead: the list names the helper alone, on which the export finds no mesh, and the mesh, a LOD by
+	// the name it shared, gets its own shape again. The rename says so, and the build of the editor does it
+	ASSERT_FALSE(doc->sceneNode(mesh)->Export & ExportShape) << doc->sceneNode(mesh)->ExportText.toStdString();
+	const QStringList freed = renameWithConsequences(doc, mesh, "palm_lod");
+	ASSERT_EQ(2, freed.size()) << freed.join("\n").toStdString();
+	EXPECT_EQ((shared(mesh, helper) + ": renamed to 'palm_lod', 'FY_S2_palmtreeA_X' leaves the name to the other node, on which the export then finds no mesh "
+	                                  "for the shape of 'FY_S2_palmtree_A'; 'FY_S2_palmtreeA_X' is no LOD by its name then, and the export writes a shape of "
+	                                  "its own of it again unless its other properties keep it out.")
+	              .toStdString(),
+	    freed[0].toStdString());
+	EXPECT_EQ(xrefSentence("FY_S2_palmtreeA_X", "palm_lod").toStdString(), freed[1].toStdString());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->sceneNode(mesh)->Export & ExportShape) << doc->sceneNode(mesh)->ExportText.toStdString();
+	EXPECT_TRUE(doc->sceneNode(tree)->Export & ExportShape) << doc->sceneNode(tree)->ExportText.toStdString();
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	session.close(doc);
+	NLMISC::CFile::deleteFile(twins);
+}
+
+// A rename to a name that a reference of the file holds and no node has: the reference names the renamed node after it. The
+// rename says so with what the export then does, its check gives the same sentences, and the build of the editor does what
+// they say: a mesh that a LOD list names by its new name is built into the shape of the node of the list and loses its own
+// shape, whose file is not among those the rename says the export writes; in the list of a node that is a LOD itself it is
+// in no shape; a pivot of radial normals is said without the case of its letters
+TEST_F(CUTMtledDocNodeProps, ARenameToANameAReferenceHoldsSaysWhatTheExportMakesOfIt)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_BUILDING, copy);
+	ASSERT_TRUE(doc);
+	const std::vector<TSceneNodeId> meshes = plainMeshes(doc, 3);
+	ASSERT_EQ(3u, meshes.size()) << PROPS_BUILDING << " has three meshes with a shape of their own";
+	const TSceneNodeId a = meshes[0], b = meshes[1], c = meshes[2];
+	const QString nameA = doc->sceneNode(a)->Name, nameB = doc->sceneNode(b)->Name, nameC = doc->sceneNode(c)->Name;
+	const QString shapeB = fromUtf8(NLMISC::toLowerAscii(toUtf8(nameB))) + ".shape", shapeC = fromUtf8(NLMISC::toLowerAscii(toUtf8(nameC))) + ".shape";
+	const std::vector<TSceneNodeId> onlyA(1, a), onlyB(1, b);
+	QString error;
+
+	// the LOD list of A names a node there is none of: a warning of the file, until B takes the name
+	ASSERT_TRUE(doc->setNodeProp(onlyA, LodNames, CPropValue::fromStringList(std::vector<std::string>(1, "future_lod")), 0, &error)) << error.toStdString();
+	ASSERT_EQ(1u, doc->nodePropProblems(a).size());
+	{
+		// (without a reference that names the node, the rename says the file of its shape under the new name)
+		const QStringList plain = checkedConsequences(doc, b, "another_name");
+		EXPECT_EQ(1, holding(plain, QString("'another_name.shape' in place of '%1' (its shape)").arg(shapeB)).size()) << plain.join("\n").toStdString();
+		EXPECT_TRUE(holding(plain, "LOD").isEmpty()) << plain.join("\n").toStdString();
+		const QStringList said = renameWithConsequences(doc, b, "Future_LOD");
+		EXPECT_TRUE(said.contains(QString("'%1' names 'future_lod' in its LOD list, and no node has that name now: renamed to 'Future_LOD', '%2' is the LOD it "
+		                                  "names, so the export builds it into the shape of '%1' and no longer writes its own shape ('%3').")
+		        .arg(nameA, nameB, shapeB)))
+		    << said.join("\n").toStdString();
+		EXPECT_TRUE(holding(said, "in place of").isEmpty()) << "a node that becomes a LOD writes no file under its new name: " << said.join("\n").toStdString();
+		// (the list named no node alone: it is not counted in the step, and keeps its text)
+		EXPECT_EQ(QString("Rename '%1' to 'Future_LOD'").arg(nameB).toStdString(), doc->undoStack()->undoText().toStdString());
+		EXPECT_EQ(std::vector<std::string>(1, "future_lod"), doc->nodeProps(a)->value(LodNames).asStringList());
+		EXPECT_TRUE(doc->nodePropProblems(a).empty());
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_EQ(a, doc->sceneNode(b)->LodOf);
+		EXPECT_FALSE(doc->sceneNode(b)->Export & ExportShape) << doc->sceneNode(b)->ExportText.toStdString();
+		ASSERT_FALSE(doc->sceneNode(a)->Shapes.empty());
+		EXPECT_TRUE(doc->shapes()[doc->sceneNode(a)->Shapes[0]].Shape != nullptr);
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_TRUE(doc->sceneNode(b)->Export & ExportShape) << doc->sceneNode(b)->ExportText.toStdString();
+	}
+
+	// the list of a node that is a LOD itself: A lists B, B lists the name. C takes it, and is in no shape
+	ASSERT_TRUE(doc->setNodeProp(onlyA, LodNames, CPropValue::fromStringList(std::vector<std::string>(1, toUtf8(nameB))), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setNodeProp(onlyB, LodNames, CPropValue::fromStringList(std::vector<std::string>(1, "future_lod")), 0, &error)) << error.toStdString();
+	{
+		const QStringList said = renameWithConsequences(doc, c, "future_lod");
+		EXPECT_TRUE(said.contains(QString("'%1' names 'future_lod' in its LOD list, and no node has that name now: renamed to 'future_lod', '%2' is the LOD it "
+		                                  "names, so the export no longer writes its own shape ('%3') and builds it into no other: '%1' is a LOD itself, and no "
+		                                  "build reads its LOD list.")
+		        .arg(nameB, nameC, shapeC)))
+		    << said.join("\n").toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_FALSE(doc->sceneNode(c)->Export & ExportShape) << doc->sceneNode(c)->ExportText.toStdString();
+		EXPECT_TRUE(doc->sceneNode(c)->ExportText.contains("which no build reads")) << doc->sceneNode(c)->ExportText.toStdString();
+		doc->undoStack()->undo();
+	}
+	doc->undoStack()->undo();
+	doc->undoStack()->undo();
+
+	// the pivot of a radial normal group, found without the case of the letters
+	const TNodeProp pivotRow = findNodeProp("radial_normal.29");
+	ASSERT_TRUE(doc->setNodeProp(onlyA, pivotRow, CPropValue::fromString("future_pivot"), 0, &error)) << error.toStdString();
+	{
+		const QStringList said = checkedConsequences(doc, c, "Future_Pivot");
+		EXPECT_TRUE(said.contains(QString("'%1' names 'future_pivot' as the pivot of its radial normals (%2), and no node has that name now: renamed to "
+		                                  "'Future_Pivot', '%3' is that pivot, which an export from 3ds Max then turns the normals of that smoothing group away "
+		                                  "from.")
+		        .arg(nameA, nodePropLabel(pivotRow), nameC)))
+		    << said.join("\n").toStdString();
+	}
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	session.close(doc);
+}
+
+// A name three nodes have, in a LOD list: the rename of one of them leaves the error of the file, which the rename says, and
+// the node it renames is no LOD by its name any more
+TEST_F(CUTMtledDocNodeProps, ARenameThatLeavesANameSeveralNodesHaveSaysThatTheErrorStays)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_BUILDING, copy);
+	ASSERT_TRUE(doc);
+	const std::vector<TSceneNodeId> meshes = plainMeshes(doc, 4);
+	ASSERT_EQ(4u, meshes.size()) << PROPS_BUILDING << " has four meshes with a shape of their own";
+	const std::string nameA = toUtf8(doc->sceneNode(meshes[0])->Name), nameB = toUtf8(doc->sceneNode(meshes[1])->Name),
+	                  nameC = toUtf8(doc->sceneNode(meshes[2])->Name), nameD = toUtf8(doc->sceneNode(meshes[3])->Name);
+	const TSceneNodeId a = meshes[0], d = meshes[3];
+	session.close(doc);
+	// A lists the name of B, and C and D have that name too, as the library writes them
+	const std::string step1 = m_Scratch.dir() + "files/three1_" + NLMISC::CFile::getFilename(copy);
+	const std::string step2 = m_Scratch.dir() + "files/three2_" + NLMISC::CFile::getFilename(copy);
+	const std::string three = m_Scratch.dir() + "files/three_" + NLMISC::CFile::getFilename(copy);
+	std::map<std::string, std::vector<std::string>> lists;
+	lists[nameA] = std::vector<std::string>(1, nameB);
+	ASSERT_TRUE(writeLodLists(copy, step1, lists));
+	ASSERT_TRUE(writeRenamed(step1, step2, nameC, nameB));
+	ASSERT_TRUE(writeRenamed(step2, three, nameD, nameB));
+	doc = session.open(QString::fromStdString(three), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	ASSERT_EQ(fromUtf8(nameB), doc->sceneNode(d)->Name);
+	const auto listError = [&]() {
+		for (const SNodePropProblem &problem : doc->nodePropProblems(a))
+			if (problem.Prop == LodNames && problem.Severity == SeverityError)
+				return true;
+		return false;
+	};
+	EXPECT_TRUE(listError());
+	EXPECT_FALSE(doc->sceneNode(d)->Export & ExportShape) << doc->sceneNode(d)->ExportText.toStdString();
+	QString error;
+	const QStringList said = renameWithConsequences(doc, d, "free_again");
+	EXPECT_TRUE(said.contains(QString("'%1' names '%2' in its LOD list, a name 3 nodes have now, so that no export follows it and builds no shape of '%1': renamed "
+	                                  "to 'free_again', '%2' is no longer one of them, but 2 nodes still have the name and the error of the file stays; '%2' is "
+	                                  "no LOD by its name then, and the export writes a shape of its own of it again unless its other properties keep it out.")
+	        .arg(fromUtf8(nameA), fromUtf8(nameB))))
+	    << said.join("\n").toStdString();
+	EXPECT_TRUE(listError()) << "two nodes still have the name the list holds";
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->sceneNode(d)->Export & ExportShape) << doc->sceneNode(d)->ExportText.toStdString();
+	EXPECT_FALSE(doc->sceneNode(a)->Export & ExportShape) << doc->sceneNode(a)->ExportText.toStdString();
+	session.close(doc);
+	NLMISC::CFile::deleteFile(step1);
+	NLMISC::CFile::deleteFile(step2);
+	NLMISC::CFile::deleteFile(three);
+}
+
+// Each refusal of a rename, by the check and by the rename with the same reason, and nothing changes: no name, the name of
+// another node in another case, a name that cannot name the shape file of the node, a LOD list that would name its own node
+// or close a ring; a name that cannot name a file for a node the export names none after is taken. A character a LOD list of
+// a .max file cannot hold: taken, said, and the save says it; refused where the list would name another node so
+TEST_F(CUTMtledDocNodeProps, TheRefusalsOfARenameAndWhatItSays)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_TREE, copy);
+	ASSERT_TRUE(doc);
+	const TSceneNodeId tree = nodeNamed(doc, "FY_S2_palmtree_A");
+	const TSceneNodeId lod = nodeNamed(doc, "FY_S2_palmtreeA_X");
+	const TSceneNodeId pivot = nodeNamed(doc, "Dummy01");
+	ASSERT_NE(NoSceneNode, tree);
+	ASSERT_NE(NoSceneNode, lod);
+	ASSERT_NE(NoSceneNode, pivot);
+	ASSERT_TRUE(doc->sceneNode(tree)->Export & ExportShape);
+	ASSERT_FALSE(doc->sceneNode(lod)->Export & ExportShape);
+	QString error;
+	expectRenameRefused(doc, lod, QString(), "needs a name");
+	expectRenameRefused(doc, lod, "fy_s2_palmtree_a", "Another node of the scene is named 'FY_S2_palmtree_A'");
+	expectRenameRefused(doc, tree, "fy_s2_palmtreea_x", "Another node of the scene is named 'FY_S2_palmtreeA_X'");
+	expectRenameRefused(doc, tree, "palm/tree", "its shape under it ('palm/tree.shape')");
+	expectRenameRefused(doc, tree, "palm/tree", "'/'");
+	expectRenameRefused(doc, tree, "NUL", "device");
+	// a half of a pair of UTF-16 units alone, a NUL character (which the library refuses for a name)
+	expectRenameRefused(doc, lod, QString(QChar(0xd800)) + "a", "no character on its own");
+	expectRenameRefused(doc, lod, QString("a") + QChar(0) + "b", "contains a NUL character");
+	// the name it has: taken, nothing happens
+	EXPECT_TRUE(doc->renameSceneNode(tree, "FY_S2_palmtree_A", &error)) << error.toStdString();
+	EXPECT_EQ(0, doc->undoStack()->count());
+	// the LOD node names no file: such a name is taken (the check alone)
+	int references = -1;
+	EXPECT_TRUE(doc->checkSceneNodeRename(lod, "lod:1", &error, &references)) << error.toStdString();
+	EXPECT_EQ(1, references);
+	// a ring: the list of the LOD node names a name the tree would take
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, lod), LodNames, CPropValue::fromStringList(std::vector<std::string>(1, "future_tree")), 0, &error))
+	    << error.toStdString();
+	expectRenameRefused(doc, tree, "future_tree", "would name each other in a ring");
+	doc->undoStack()->undo();
+	// its own list would name it
+	std::vector<std::string> self(1, "FY_S2_palmtreeA_X");
+	self.push_back("future_self");
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, tree), LodNames, CPropValue::fromStringList(self), 0, &error)) << error.toStdString();
+	expectRenameRefused(doc, tree, "future_self", "would name its own node");
+	doc->undoStack()->undo();
+	EXPECT_EQ(0, doc->undoStack()->index());
+
+	// a character outside Windows-1252: the list holds '_' for it and names no node, the rename says so and the save too
+	QStringList notes;
+	ASSERT_TRUE(doc->renameSceneNode(lod, "tree_lod\xe6\x97\xa5", &error, &notes)) << error.toStdString();
+	EXPECT_EQ("tree_lod\xe6\x97\xa5", toUtf8(doc->sceneNode(lod)->Name));
+	EXPECT_EQ(std::vector<std::string>(1, "tree_lod_"), doc->nodeProps(tree)->value(LodNames).asStringList());
+	EXPECT_TRUE(doc->undoStack()->undoText().contains("replaced by '_'")) << doc->undoStack()->undoText().toStdString();
+	ASSERT_EQ(2, notes.size()) << notes.join("\n").toStdString();
+	EXPECT_TRUE(notes[0].contains("Windows-1252") && notes[0].contains("'tree_lod_'")) << notes[0].toStdString();
+	EXPECT_EQ(xrefSentence("FY_S2_palmtreeA_X", "tree_lod\xe6\x97\xa5").toStdString(), notes[1].toStdString());
+	bool named = false;
+	for (const SNodePropProblem &problem : doc->nodePropProblems(tree))
+		named = named || (problem.Prop == LodNames && problem.Name == "tree_lod_");
+	EXPECT_TRUE(named);
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	bool said = false;
+	for (const QString &note : doc->saveNotes())
+		said = said || (note.contains("Windows-1252") && note.contains("tree_lod_"));
+	EXPECT_TRUE(said) << doc->saveNotes().join("\n").toStdString();
+	doc->undoStack()->undo();
+	// where '_' gives the name of another node, the list would name that node: refused
+	ASSERT_TRUE(doc->renameSceneNode(pivot, "tree_lod_", &error)) << error.toStdString();
+	expectRenameRefused(doc, lod, "tree_lod\xe6\x97\xa5", "names 'tree_lod_'");
+	doc->undoStack()->undo();
+
+	// an Instance shape that names the shape of the old name: said by the rename, and by the notes of the name after it
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, pivot), InstanceShape, CPropValue::fromString("Dummy01.shape"), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->renameSceneNode(pivot, "pivot01", &error, &notes)) << error.toStdString();
+	ASSERT_EQ(1, notes.size());
+	EXPECT_TRUE(notes[0].contains("Instance shape") && notes[0].contains("'Dummy01.shape'")) << notes[0].toStdString();
+	ASSERT_EQ(1, doc->sceneNodeNameNotes(pivot).size());
+	EXPECT_EQ(notes[0].toStdString(), doc->sceneNodeNameNotes(pivot)[0].toStdString());
+	doc->undoStack()->undo();
+	EXPECT_TRUE(doc->sceneNodeNameNotes(pivot).isEmpty());
+	session.close(doc);
+}
+
+// The root of a skeleton is the node named Bip01 at the top of the scene to the skeleton export, and the node the animation
+// export takes first; both find it without the case of the letters. A rename away from that name and one to it say what the
+// two exports then do, a change of the case alone says nothing of them, and a name that would make a second root at the top
+// of the scene is refused with the two nodes; under another node, such a name is the name of another node
+TEST_F(CUTMtledDocNodeProps, ARenameOfTheRootOfASkeletonSaysWhatItsExportsDo)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_SKELETON, copy);
+	ASSERT_TRUE(doc);
+	const TSceneNodeId root = nodeNamed(doc, "Bip01");
+	ASSERT_NE(NoSceneNode, root);
+	ASSERT_EQ("Bip01", toUtf8(doc->sceneNode(root)->Name));
+	ASSERT_EQ(NoSceneNode, doc->sceneNode(root)->Parent) << "Bip01 is at the top of the scene";
+	ASSERT_FALSE(doc->nodeProps(root)->value(ExportNodeAnimation).asBool());
+	// another node at the top of the scene that is no part of the skeleton by its name, and a node under another one, that
+	// take any name (most nodes of the file are bound to a node of their name by a bone scale reference)
+	TSceneNodeId top = NoSceneNode, inner = NoSceneNode;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const SSceneNode *n = doc->sceneNode(id);
+		if (id == root || !doc->checkSceneNodeRename(id, "a_name_of_the_test"))
+			continue;
+		if (n->Parent == NoSceneNode && top == NoSceneNode && !n->Name.startsWith("Bip"))
+			top = id;
+		if (n->Parent != NoSceneNode && inner == NoSceneNode)
+			inner = id;
+	}
+	ASSERT_NE(NoSceneNode, top) << "the file has no node at the top of the scene beside Bip01 that takes a name";
+	ASSERT_NE(NoSceneNode, inner) << "the file has no node under another one that takes a name";
+	const QString topName = doc->sceneNode(top)->Name, innerName = doc->sceneNode(inner)->Name;
+	QString error;
+	const QString skeletonTo = "The skeleton export writes the skeleton of the node named Bip01 at the top of the scene, whatever the case of the letters: "
+	                           "renamed to '%1', '%2' is that node, and the export writes a skeleton of it and the nodes under it.";
+	const QString animationTo = "The animation export takes the node named Bip01 first, whatever the case of the letters, with the nodes under it: renamed to "
+	                            "'%1', '%2' is that node, and the animation of this file holds its animation and that of the nodes under it.";
+
+	// a second root at the top of the scene: refused, in any case of the letters, with the node that is the root
+	for (const char *name : { "bip01", "BIP01" })
+	{
+		expectRenameRefused(doc, top, name, "the skeleton export writes the skeleton of the node named Bip01 at the top of the scene");
+		expectRenameRefused(doc, top, name, "'Bip01' is that node already");
+		expectRenameRefused(doc, top, name, "Rename 'Bip01' first, or choose another name.");
+	}
+	// under another node it is no root to the skeleton export: the name of another node, as any
+	expectRenameRefused(doc, inner, "bip01", "Another node of the scene is named 'Bip01'");
+	// the case of the letters alone: the same root to both exports
+	{
+		const QStringList said = checkedConsequences(doc, root, "BIP01");
+		EXPECT_TRUE(holding(said, "The skeleton export").isEmpty()) << said.join("\n").toStdString();
+		EXPECT_TRUE(holding(said, "The animation export").isEmpty()) << said.join("\n").toStdString();
+	}
+
+	// away from the name (its bone scale reference, which binds the name to that of another node, taken off first): no
+	// skeleton of this file, the animation without the node and those under it; the node is no part of a skeleton by its name
+	// any more, and other files name the bones
+	expectRenameRefused(doc, root, "Root01", "'Bip01_ref_scale' does not start with 'Root01'");
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, root), BoneScale, CPropValue::fromBool(false), 0, &error)) << error.toStdString();
+	const QStringList away = renameWithConsequences(doc, root, "Root01");
+	EXPECT_TRUE(away.contains("The skeleton export writes the skeleton of the node named Bip01 at the top of the scene: renamed to 'Root01', 'Bip01' is no "
+	                          "longer that node, and the export writes no skeleton of this file."))
+	    << away.join("\n").toStdString();
+	EXPECT_TRUE(away.contains("The animation export takes the node named Bip01 first, with the nodes under it: renamed to 'Root01', 'Bip01' is no longer that "
+	                          "node, and the animation of this file no longer holds its animation and that of the nodes under it (a node with Export node "
+	                          "animation on keeps its own)."))
+	    << away.join("\n").toStdString();
+	EXPECT_EQ(1, holding(away, "'Bip01' is a part of a skeleton: the skinned meshes and the animations of other files name the bones").size())
+	    << away.join("\n").toStdString();
+	EXPECT_EQ(1, holding(away, "A name that starts with Bip made 'Bip01' a part of a skeleton to the export, with the nodes under it: renamed to 'Root01' it is "
+	                           "none")
+	                 .size())
+	    << away.join("\n").toStdString();
+
+	// to the name, with no node of it left: in another case of the letters the root of the skeleton to both exports, and no
+	// part of a skeleton to the shape process, which takes the name by its case
+	{
+		const QStringList said = checkedConsequences(doc, top, "bip01");
+		EXPECT_TRUE(said.contains(skeletonTo.arg("bip01", topName))) << said.join("\n").toStdString();
+		EXPECT_TRUE(said.contains(animationTo.arg("bip01", topName))) << said.join("\n").toStdString();
+		EXPECT_TRUE(holding(said, "A name that starts with Bip makes").isEmpty()) << said.join("\n").toStdString();
+	}
+	// as it is written: a part of a skeleton to the shape process too
+	{
+		const QStringList said = checkedConsequences(doc, top, "Bip01");
+		EXPECT_TRUE(said.contains(skeletonTo.arg("Bip01", topName))) << said.join("\n").toStdString();
+		EXPECT_TRUE(said.contains(animationTo.arg("Bip01", topName))) << said.join("\n").toStdString();
+		EXPECT_EQ(1, holding(said, "A name that starts with Bip makes 'Bip01' a part of a skeleton to the export").size()) << said.join("\n").toStdString();
+	}
+	// under another node: the animation export alone takes it
+	{
+		const QStringList said = checkedConsequences(doc, inner, "BIP01");
+		EXPECT_TRUE(holding(said, "The skeleton export").isEmpty()) << said.join("\n").toStdString();
+		EXPECT_TRUE(said.contains(animationTo.arg("BIP01", innerName))) << said.join("\n").toStdString();
+	}
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	session.close(doc);
+
+	// A file with a second node of the name under another node, as the library writes it: the animation export takes the one
+	// at the top first, and with that one renamed away the other one, which the rename says; the skeleton export takes none
+	const std::string second = m_Scratch.dir() + "files/second_" + NLMISC::CFile::getFilename(copy);
+	ASSERT_TRUE(writeRenamed(copy, second, toUtf8(innerName), "bip01"));
+	doc = session.open(QString::fromStdString(second), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	ASSERT_EQ("Bip01", toUtf8(doc->sceneNode(root)->Name));
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, root), BoneScale, CPropValue::fromBool(false), 0, &error)) << error.toStdString();
+	{
+		const QStringList said = checkedConsequences(doc, root, "Root01");
+		EXPECT_EQ(1, holding(said, "and the export writes no skeleton of this file").size()) << said.join("\n").toStdString();
+		EXPECT_TRUE(said.contains("The animation export takes the node named Bip01 first, with the nodes under it: renamed to 'Root01', 'Bip01' is no longer "
+		                          "that node, and the export takes 'bip01' in its place."))
+		    << said.join("\n").toStdString();
+	}
+	session.close(doc);
+	NLMISC::CFile::deleteFile(second);
+}
+
+// A bone scale reference that names no node: the rename of another node to the name it holds says that the bone takes its
+// scale from that node then. The reference of the renamed bone itself is its own name with the extension, another name after
+// the rename: where that names one node the rename says which, and where it names several, which is an error of the file,
+// the rename says the error with the nodes and the remedy
+TEST_F(CUTMtledDocNodeProps, ARenameSaysTheNodeABoneScaleReferenceNamesAfterIt)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_SKELETON, copy);
+	ASSERT_TRUE(doc);
+	const TSceneNodeId bone = nodeNamed(doc, "sein_droit");
+	const TSceneNodeId light = nodeNamed(doc, "Omni01");
+	ASSERT_NE(NoSceneNode, bone);
+	ASSERT_NE(NoSceneNode, light);
+	ASSERT_NE(NoSceneNode, nodeNamed(doc, "sein_gauche_ref_scale"));
+	ASSERT_TRUE(doc->nodeProps(bone)->value(BoneScale).asBool());
+	const std::vector<TSceneNodeId> onlyBone(1, bone);
+	QString error;
+	// the reference of the bone names no node: 'sein_droit_new'
+	ASSERT_TRUE(doc->setNodeProp(onlyBone, BoneScaleNameExt, CPropValue::fromString("_new"), 0, &error)) << error.toStdString();
+	{
+		const QStringList said = checkedConsequences(doc, light, "Sein_Droit_New");
+		EXPECT_TRUE(said.contains("'sein_droit' takes its bone scale from the node named 'sein_droit_new' (its own name with its bone reference name extension), "
+		                          "and no node has that name now: renamed to 'Sein_Droit_New', 'Omni01' is that node, which an export from 3ds Max then measures "
+		                          "the scale of the bone against."))
+		    << said.join("\n").toStdString();
+	}
+	doc->undoStack()->undo();
+	// the reference of the renamed bone itself: 'sein_droit_scale' names no node, 'sein_gauche_ref_scale' names one
+	ASSERT_TRUE(doc->setNodeProp(onlyBone, BoneScaleNameExt, CPropValue::fromString("_scale"), 0, &error)) << error.toStdString();
+	{
+		const QStringList said = renameWithConsequences(doc, bone, "sein_gauche_ref");
+		EXPECT_TRUE(said.contains("'sein_droit' takes its bone scale from the node that its own name and its bone reference name extension name together, "
+		                          "'sein_droit_scale' now, a name no node has: renamed to 'sein_gauche_ref', it takes it from 'sein_gauche_ref_scale', which an "
+		                          "export from 3ds Max then measures the scale of the bone against."))
+		    << said.join("\n").toStdString();
+		// (the extension is kept: the reference named no node, and did not follow)
+		EXPECT_EQ("_scale", doc->nodeProps(bone)->value(BoneScaleNameExt).asString());
+		EXPECT_EQ("Rename 'sein_droit' to 'sein_gauche_ref'", doc->undoStack()->undoText().toStdString());
+		EXPECT_TRUE(doc->nodePropProblems(bone).empty());
+		doc->undoStack()->undo();
+	}
+	// ... and a name two nodes of the file have: the rename makes the reference an error of the file, and says so
+	{
+		uint twins = 0;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+			twins += doc->sceneNode(id)->Name == "Bip01 Head_ref_scale" ? 1 : 0;
+		ASSERT_EQ(2u, twins) << "the file has two nodes named 'Bip01 Head_ref_scale'";
+		const QStringList said = renameWithConsequences(doc, bone, "Bip01 Head_ref");
+		const QStringList shared = holding(said, "that is 'Bip01 Head_ref_scale', a name 2 nodes have ('Bip01 Head_ref_scale' under ");
+		ASSERT_EQ(1, shared.size()) << said.join("\n").toStdString();
+		EXPECT_TRUE(shared[0].startsWith("'sein_droit' takes its bone scale from the node that its own name and its bone reference name extension name together, "
+		                                 "'sein_droit_scale' now, a name no node has: renamed to 'Bip01 Head_ref', "))
+		    << shared[0].toStdString();
+		EXPECT_TRUE(shared[0].endsWith("which is an error of the file: no export follows a name several nodes have. Give each of these nodes a name of its own, or "
+		                               "choose another name for 'sein_droit'."))
+		    << shared[0].toStdString();
+		bool problem = false;
+		for (const SNodePropProblem &p : doc->nodePropProblems(bone))
+			problem = problem || (p.Prop == BoneScaleNameExt && p.Severity == SeverityError);
+		EXPECT_TRUE(problem) << "the reference names two nodes, and the bone has no problem of it";
+		doc->undoStack()->undo();
+	}
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	session.close(doc);
+}
+
+// What a rename changes outside the file is said: the files the export writes under the name of the node, old and new (its
+// shape in lower case, its vegetable, its character LOD, its default animation); the name of its instance in an instance
+// group when it has no Instance name, of a cluster, of a dynamic portal; and that another file may show the node as an XRef
+// object, which finds it without the case of the letters
+TEST_F(CUTMtledDocNodeProps, ARenameSaysTheFilesAndTheNamesOtherFilesKnowTheNodeBy)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_TABLE, copy);
+	ASSERT_TRUE(doc);
+	const TSceneNodeId id = nodeNamed(doc, "FY_Acc_Table_B_1");
+	ASSERT_NE(NoSceneNode, id);
+	ASSERT_TRUE(doc->sceneNode(id)->Export & ExportShape);
+	ASSERT_EQ(NoSceneNode, doc->sceneNode(id)->Parent) << "the table is at the top of the scene";
+	const std::vector<TSceneNodeId> one(1, id);
+	const QString files = "The export names files after the node: renamed to '%1', it writes %2; the files of an earlier export stay under the old name, and "
+	                      "what names them outside this file (a sheet, an instance group or a vegetable set of another file) does not follow the rename.";
+	QString error;
+
+	// the file of its shape, and the XRef objects of other files: nothing else
+	EXPECT_EQ((QStringList() << files.arg("desk", "'desk.shape' in place of 'fy_acc_table_b_1.shape' (its shape)") << xrefSentence("FY_Acc_Table_B_1", "desk"))
+	              .join("\n")
+	              .toStdString(),
+	    checkedConsequences(doc, id, "desk").join("\n").toStdString());
+	// every file the export names after a node
+	ASSERT_TRUE(doc->setNodeProp(one, Vegetable, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setNodeProp(one, CharacterLod, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setNodeProp(one, AutomaticAnimation, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		const QStringList said = checkedConsequences(doc, id, "Desk");
+		EXPECT_TRUE(said.contains(files.arg("Desk", "'desk.shape' in place of 'fy_acc_table_b_1.shape' (its shape), 'Desk.veget' in place of "
+		                                            "'FY_Acc_Table_B_1.veget' (its vegetable), 'Desk.clod' in place of 'FY_Acc_Table_B_1.clod' (its "
+		                                            "character LOD), 'Desk.anim' in place of 'FY_Acc_Table_B_1.anim' (its default animation)")))
+		    << said.join("\n").toStdString();
+	}
+	// the case of the letters alone: the shape keeps its file, the other files take the case, and an XRef object finds the node
+	{
+		const QStringList said = checkedConsequences(doc, id, "fy_acc_table_b_1");
+		EXPECT_EQ(files.arg("fy_acc_table_b_1", "'fy_acc_table_b_1.veget' in place of 'FY_Acc_Table_B_1.veget' (its vegetable), 'fy_acc_table_b_1.clod' in "
+		                                        "place of 'FY_Acc_Table_B_1.clod' (its character LOD), 'fy_acc_table_b_1.anim' in place of "
+		                                        "'FY_Acc_Table_B_1.anim' (its default animation)")
+		              .toStdString(),
+		    said.join("\n").toStdString());
+	}
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+
+	// an instance of an instance group without an Instance name: the export names it after the node
+	ASSERT_TRUE(doc->setNodeProp(one, InstanceGroup, CPropValue::fromString("street"), 0, &error)) << error.toStdString();
+	{
+		const QStringList said = checkedConsequences(doc, id, "desk");
+		EXPECT_TRUE(said.contains("'FY_Acc_Table_B_1' is in the instance group 'street' without an Instance name, so the export names its instance after the "
+		                          "node, 'desk' in place of 'FY_Acc_Table_B_1'; the game finds an instance by its name (the parts of a door, the flag and the "
+		                          "buildings of an outpost, what is played on an instance), and what names 'FY_Acc_Table_B_1' there does not follow the "
+		                          "rename."))
+		    << said.join("\n").toStdString();
+	}
+	// with an Instance name, the instance keeps it
+	ASSERT_TRUE(doc->setNodeProp(one, InstanceName, CPropValue::fromString("door_left"), 0, &error)) << error.toStdString();
+	EXPECT_TRUE(holding(checkedConsequences(doc, id, "desk"), "the instance group 'street'").isEmpty());
+	// a cluster is named after its node, whatever its Instance name
+	ASSERT_TRUE(doc->setNodeProp(one, AccelType, CPropValue::fromInt(2), 0, &error)) << error.toStdString();
+	{
+		const QStringList said = checkedConsequences(doc, id, "desk");
+		EXPECT_TRUE(said.contains("'FY_Acc_Table_B_1' is a cluster of the instance group 'street', and the export names a cluster after its node, 'desk' in "
+		                          "place of 'FY_Acc_Table_B_1'; what names the cluster outside this file does not follow the rename."))
+		    << said.join("\n").toStdString();
+	}
+	// a dynamic portal by its Instance name, else after its node
+	ASSERT_TRUE(doc->setNodeProp(one, AccelType, CPropValue::fromInt(1), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setNodeProp(one, AccelDynamicPortal, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+	EXPECT_TRUE(holding(checkedConsequences(doc, id, "desk"), "the instance group 'street'").isEmpty());
+	ASSERT_TRUE(doc->resetNodeProp(one, InstanceName, &error)) << error.toStdString();
+	{
+		const QStringList said = checkedConsequences(doc, id, "desk");
+		EXPECT_TRUE(said.contains("'FY_Acc_Table_B_1' is a dynamic portal of the instance group 'street' without an Instance name, so the export names the "
+		                          "portal after the node, 'desk' in place of 'FY_Acc_Table_B_1'; the game opens and closes a dynamic portal by its name, and "
+		                          "what names 'FY_Acc_Table_B_1' there does not follow the rename."))
+		    << said.join("\n").toStdString();
+	}
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	session.close(doc);
+}
+
+// A morph target gives its name to the blend shape of the mesh and to the animation track of the blend shape: the rename of a
+// target says so with the mesh and the names of the track, old and new; the targets are those the library reads as the
+// exports find them
+TEST_F(CUTMtledDocNodeProps, ARenameOfAMorphTargetSaysTheBlendShapeAndItsTrack)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_MORPH, copy);
+	ASSERT_TRUE(doc);
+	const std::vector<std::pair<std::string, std::string>> targets = libraryMorphTargets(copy);
+	ASSERT_FALSE(targets.empty()) << PROPS_MORPH << " has a mesh with morph targets";
+	// a target and its mesh that the document knows by names of their own
+	TSceneNodeId target = NoSceneNode, mesh = NoSceneNode;
+	std::set<std::string> targetNames;
+	for (const std::pair<std::string, std::string> &t : targets)
+	{
+		targetNames.insert(t.first);
+		uint targetCount = 0, meshCount = 0;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			targetCount += toUtf8(doc->sceneNode(id)->Name) == t.first ? 1 : 0;
+			meshCount += toUtf8(doc->sceneNode(id)->Name) == t.second ? 1 : 0;
+		}
+		if (target == NoSceneNode && targetCount == 1 && meshCount == 1)
+		{
+			target = nodeNamed(doc, t.first.c_str());
+			mesh = nodeNamed(doc, t.second.c_str());
+		}
+	}
+	ASSERT_NE(NoSceneNode, target) << "no morph target with a name of its own among the " << targets.size() << " of the file";
+	const QString targetName = doc->sceneNode(target)->Name, meshName = doc->sceneNode(mesh)->Name;
+	const QStringList said = checkedConsequences(doc, target, "renamed_target");
+	EXPECT_TRUE(said.contains(QString("'%1' is a morph target of '%2': the export names the blend shape after its target node, in the shape of '%2' and in the "
+	                                  "animation track of the blend shape, 'renamed_targetMorphFactor' in place of '%1MorphFactor'; the animations exported "
+	                                  "from other files name that track by the old name and do not follow the rename.")
+	        .arg(targetName, meshName)))
+	    << said.join("\n").toStdString();
+	// every target says it, and no other node does
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		QString why;
+		QStringList consequences;
+		if (!doc->checkSceneNodeRename(id, "another_name_of_the_test", &why, nullptr, &consequences))
+			continue;
+		EXPECT_EQ(targetNames.count(toUtf8(doc->sceneNode(id)->Name)) != 0, !holding(consequences, "is a morph target of").isEmpty())
+		    << toUtf8(doc->sceneNode(id)->Name) << ": " << consequences.join("\n").toStdString();
+	}
+	session.close(doc);
+}
+
+// The sequence of a LOD node through a rename: a node in the LOD list of another has no shape of its own; renamed, with the
+// list that follows it, it has none either, and the edit of its material and the assignment that follow leave its emptied
+// shape emptied, while the shape of the node of the list is built with it and reads its material
+TEST_F(CUTMtledDocNodeProps, ALodNodeRenamedHasNoShapeOfItsOwnThroughTheEditsOfItsMaterial)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_BUILDING, copy);
+	ASSERT_TRUE(doc);
+	const std::vector<TSceneNodeId> meshes = plainMeshes(doc, 2);
+	ASSERT_EQ(2u, meshes.size()) << "the file has two meshes with a shape of their own";
+	const TSceneNodeId master = meshes[0], lod = meshes[1];
+	const SSceneNode loaded = *doc->sceneNode(lod);
+	const int own = loaded.Shapes[0];
+	const int masterShape = doc->sceneNode(master)->Shapes[0];
+	const std::vector<TSceneNodeId> masterOnly(1, master);
+	TNodeId other = NoNode;
+	for (TNodeId id : doc->materialList())
+		if (other == NoNode && id != loaded.Material && doc->canAssignMaterial(lod, -1, id))
+			other = id;
+	ASSERT_NE(NoNode, other);
+	QString error;
+	// a LOD of the master: no shape of its own, in the shape of the master, which reads its material
+	const auto lodOfTheMaster = [&](const char *after) {
+		SCOPED_TRACE(after);
+		const SSceneNode *n = doc->sceneNode(lod);
+		EXPECT_EQ(master, n->LodOf);
+		EXPECT_TRUE(n->Export & ExportLod) << n->ExportText.toStdString();
+		EXPECT_FALSE(n->Export & ExportShape) << n->ExportText.toStdString();
+		EXPECT_TRUE(doc->shapes()[own].Shape == nullptr) << "the LOD node has a shape of its own again";
+		EXPECT_TRUE(std::find(n->Shapes.begin(), n->Shapes.end(), own) == n->Shapes.end()) << "the node still names its own shape";
+		EXPECT_EQ(NoSceneNode, doc->nodeOfShape(own));
+		EXPECT_TRUE(doc->shapes()[masterShape].Shape != nullptr) << doc->shapes()[masterShape].SkipReason.toStdString();
+		EXPECT_TRUE(std::find(n->Shapes.begin(), n->Shapes.end(), masterShape) != n->Shapes.end()) << "the shape of the master does not draw its LOD";
+		const std::vector<int> reading = doc->shapesUsing(n->Material);
+		EXPECT_TRUE(std::find(reading.begin(), reading.end(), masterShape) != reading.end()) << "the shape of the master does not read the material of its LOD";
+		EXPECT_TRUE(std::find(reading.begin(), reading.end(), own) == reading.end()) << "the emptied shape still reads the material";
+	};
+	ASSERT_TRUE(doc->setNodeProp(masterOnly, LodNames, CPropValue::fromStringList(std::vector<std::string>(1, toUtf8(loaded.Name))), 0, &error))
+	    << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	lodOfTheMaster("the LOD list edit");
+	// renamed: the list follows, the node stays the LOD it was
+	ASSERT_TRUE(doc->renameSceneNode(lod, "lod_renamed", &error)) << error.toStdString();
+	EXPECT_EQ(QString("Rename '%1' to 'lod_renamed' (and in 1 LOD list)").arg(loaded.Name).toStdString(), doc->undoStack()->undoText().toStdString());
+	EXPECT_EQ(std::vector<std::string>(1, "lod_renamed"), doc->nodeProps(master)->value(LodNames).asStringList());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	lodOfTheMaster("the rename");
+	// an edit of its material that builds the shapes again, and an assignment to it
+	ASSERT_TRUE(doc->rename(loaded.Material, "renamed by the test", &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	lodOfTheMaster("an edit of its material after the rename");
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, lod), other, -1, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	lodOfTheMaster("an assignment after the rename");
+	// every step undone, one by one: a LOD until the LOD edit itself is undone, its own shape then, as the load built it
+	for (int step = 0; step < 3; ++step)
+	{
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		lodOfTheMaster("an undo");
+	}
+	EXPECT_EQ(loaded.Name, doc->sceneNode(lod)->Name);
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_FALSE(doc->isDirty());
+	EXPECT_TRUE(doc->sceneNode(lod)->Export & ExportShape) << doc->sceneNode(lod)->ExportText.toStdString();
+	EXPECT_TRUE(doc->shapes()[own].Shape != nullptr) << doc->shapes()[own].SkipReason.toStdString();
+	QString difference;
+	EXPECT_TRUE(doc->sceneNode(lod)->sameContent(loaded, &difference)) << difference.toStdString();
+	session.close(doc);
+}
+
+// The lights of the file follow the rename of a light: what the Lighting panel reads of them has the light under its new
+// name, and under the name it had after the undo
+TEST_F(CUTMtledDocNodeProps, TheLightsOfTheFileFollowTheRenameOfALight)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_BUILDING, copy);
+	ASSERT_TRUE(doc);
+	CMaxBackend *backend = dynamic_cast<CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	// a light with a name of its own
+	TSceneNodeId light = NoSceneNode;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		if (light != NoSceneNode || doc->sceneNode(id)->Kind != SceneNodeLight)
+			continue;
+		uint count = 0;
+		for (TSceneNodeId o : doc->sceneNodeIds())
+			count += doc->sceneNode(o)->Name.compare(doc->sceneNode(id)->Name, Qt::CaseInsensitive) == 0 ? 1 : 0;
+		if (count == 1)
+			light = id;
+	}
+	ASSERT_NE(NoSceneNode, light) << PROPS_BUILDING << " has a light with a name of its own";
+	const QString had = doc->sceneNode(light)->Name;
+	const auto lightNames = [&]() {
+		std::vector<CMaxBackend::SFileLight> lights;
+		std::string err;
+		EXPECT_TRUE(backend->fileLights(lights, err)) << err;
+		std::multiset<std::string> names;
+		for (const CMaxBackend::SFileLight &l : lights)
+			names.insert(l.Name);
+		return names;
+	};
+	const std::multiset<std::string> before = lightNames();
+	ASSERT_EQ(1u, before.count(toUtf8(had)));
+	int told = 0;
+	QObject::connect(doc, &CDocument::fileLightsChanged, [&told]() { ++told; });
+	QString error;
+	// (a light is a node an XRef object of another file can show: said, and nothing else)
+	EXPECT_EQ(xrefSentence(had, "renamed_light").toStdString(), renameWithConsequences(doc, light, "renamed_light").join("\n").toStdString());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ(1, told);
+	std::multiset<std::string> renamed = before;
+	renamed.erase(toUtf8(had));
+	renamed.insert("renamed_light");
+	EXPECT_TRUE(lightNames() == renamed) << "the lights of the file do not have the light under its new name";
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ(2, told);
+	EXPECT_TRUE(lightNames() == before);
+	session.close(doc);
+}
+
+// A name the file stores as no text (a half of a pair of UTF-16 code units, a NUL in it): the document shows it as it reads
+// and says so with the load; a save of another edit leaves it in the file as it is stored; its node is renamed as any other
+// and the saved file has the new name; the undo of the rename, saved, gives the code units the file had, and every step
+// undone the file from before, byte for byte
+TEST_F(CUTMtledDocNodeProps, ANameThatIsNoTextStaysAsItIsStoredUntilItsNodeIsRenamed)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_TREE, copy);
+	ASSERT_TRUE(doc);
+	session.close(doc);
+	ucstring half, nul;
+	half.push_back('D');
+	half.push_back(0xd800);
+	half.push_back('y');
+	nul.push_back('D');
+	nul.push_back(0);
+	nul.push_back('y');
+	const ucstring stored[] = { half, nul };
+	const ucstring named = NLMISC::CUtfStringView(std::string("pivot_named")).toUtf16();
+	for (size_t v = 0; v < 2; ++v)
+	{
+		SCOPED_TRACE(v == 0 ? "a half of a pair of code units" : "a NUL");
+		const std::string file = m_Scratch.dir() + "files/" + (v == 0 ? "half_" : "nul_") + NLMISC::CFile::getFilename(copy);
+		if (NLMISC::CFile::fileExists(file + ".bak"))
+			NLMISC::CFile::deleteFile(file + ".bak");
+		ASSERT_TRUE(writeNameUnits(copy, file, "Dummy01", stored[v]));
+		const std::vector<uint8> original = bytesOf(file);
+		const std::vector<ucstring> names = libraryNames(file);
+		ASSERT_EQ(1, (int)std::count(names.begin(), names.end(), stored[v]));
+		doc = session.open(QString::fromStdString(file), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+		// shown as it reads, and said with the load, with the remedy. A half of a pair reads as a replacement character for
+		// each of the three bytes it is in UTF-8, which is the text of no such name; a NUL reads as itself
+		const QString shown = fromUtf8(ucstring(stored[v]).toUtf8());
+		EXPECT_EQ((v == 0 ? QString("D") + QString(3, QChar(0xfffd)) + "y" : QString("D") + QChar(0) + "y").toStdString(), shown.toStdString());
+		EXPECT_EQ(3 + (v == 0 ? 2 : 0), shown.size());
+		EXPECT_EQ(v == 1, toUtf8(shown) == ucstring(stored[v]).toUtf8());
+		TSceneNodeId node = NoSceneNode;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+			if (doc->sceneNode(id)->Name == shown)
+				node = id;
+		ASSERT_NE(NoSceneNode, node) << "no node is shown as the stored name reads";
+		bool said = false;
+		for (const SProblem &message : doc->messages())
+			said = said || (message.Text.contains("is no text as the file stores it") && message.Remedy.contains("Rename the node") && message.Node == shown);
+		EXPECT_TRUE(said) << "the load says nothing of the name";
+		// a save of another edit: the name stays as it is stored
+		const TSceneNodeId tree = nodeNamed(doc, "FY_S2_palmtree_A");
+		ASSERT_NE(NoSceneNode, tree);
+		QString error;
+		ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, tree), LodDistMax, CPropValue::fromFloat(123.f), 0, &error)) << error.toStdString();
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		EXPECT_TRUE(libraryNames(file) == names) << "the save of another edit wrote a name";
+		// the node takes a name of text as any other; saved, the file has it
+		QString why;
+		EXPECT_TRUE(doc->canRenameSceneNode(node, &why)) << why.toStdString();
+		ASSERT_TRUE(doc->renameSceneNode(node, "pivot_named", &error)) << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		{
+			std::vector<ucstring> want = names;
+			std::replace(want.begin(), want.end(), stored[v], named);
+			EXPECT_TRUE(libraryNames(file) == want) << "the saved file has not the new name in place of the stored one";
+		}
+		// the rename undone: the name as it reads, and saved, the code units the file had
+		doc->undoStack()->undo();
+		EXPECT_EQ(shown, doc->sceneNode(node)->Name);
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		EXPECT_TRUE(libraryNames(file) == names) << "the undo of the rename, saved, does not give the name the file had";
+		// redone and undone with every other step: the file from before
+		doc->undoStack()->redo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		while (doc->undoStack()->canUndo())
+			doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		EXPECT_TRUE(bytesOf(file) == original) << "every step undone and saved does not give the original file";
+		session.close(doc);
+		NLMISC::CFile::deleteFile(file);
+		if (NLMISC::CFile::fileExists(file + ".bak"))
+			NLMISC::CFile::deleteFile(file + ".bak");
+	}
+}
+
+// A bone scale reference is the bone's own name with an extension: a rename of the node it names takes the extension that
+// names it after, as does a rename of the bone; where no extension can, the rename is refused with the reason. The rename of a
+// bone says that other files name the bones of a skeleton
+TEST_F(CUTMtledDocNodeProps, ABoneScaleReferenceFollowsTheRename)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_SKELETON, copy);
+	ASSERT_TRUE(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	const TSceneNodeId bone = nodeNamed(doc, "Bip01 Spine");
+	const TSceneNodeId scale = nodeNamed(doc, "Bip01 Spine_ref_scale");
+	ASSERT_NE(NoSceneNode, bone);
+	ASSERT_NE(NoSceneNode, scale);
+	ASSERT_TRUE(doc->nodeProps(bone)->value(BoneScale).asBool());
+	ASSERT_EQ("_ref_scale", doc->nodeProps(bone)->value(BoneScaleNameExt).asString());
+	QString error;
+	// the node the bone names
+	QStringList notes;
+	ASSERT_TRUE(doc->renameSceneNode(scale, "Bip01 Spine_scaled", &error, &notes)) << error.toStdString();
+	EXPECT_EQ("Rename 'Bip01 Spine_ref_scale' to 'Bip01 Spine_scaled' (and in 1 bone scale)", doc->undoStack()->undoText().toStdString());
+	EXPECT_EQ("_scaled", doc->nodeProps(bone)->value(BoneScaleNameExt).asString());
+	EXPECT_TRUE(doc->nodePropProblems(bone).empty()) << doc->nodePropProblems(bone)[0].Text.toStdString();
+	doc->undoStack()->undo();
+	EXPECT_EQ("_ref_scale", doc->nodeProps(bone)->value(BoneScaleNameExt).asString());
+	expectRenameRefused(doc, scale, "Spine_ref", "does not start with 'Bip01 Spine'");
+	// the bone itself: its reference goes on naming the node
+	ASSERT_TRUE(doc->renameSceneNode(bone, "Bip01 Spin", &error, &notes)) << error.toStdString();
+	EXPECT_EQ("e_ref_scale", doc->nodeProps(bone)->value(BoneScaleNameExt).asString());
+	EXPECT_EQ("Rename 'Bip01 Spine' to 'Bip01 Spin' (and in 1 bone scale)", doc->undoStack()->undoText().toStdString());
+	bool skeleton = false;
+	for (const QString &note : notes)
+		skeleton = skeleton || note.contains("part of a skeleton");
+	EXPECT_TRUE(skeleton) << notes.join("\n").toStdString();
+	doc->undoStack()->undo();
+	expectRenameRefused(doc, bone, "Spine", "'Bip01 Spine_ref_scale' does not start with 'Spine'");
+	// saved with the reference followed, then undone and saved: the file from before
+	ASSERT_TRUE(doc->renameSceneNode(scale, "Bip01 Spine_scaled", &error)) << error.toStdString();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	const std::map<std::string, CNodePropValues> read = libraryRead(copy);
+	ASSERT_TRUE(read.count("Bip01 Spine") && read.count("Bip01 Spine_scaled"));
+	EXPECT_EQ("_scaled", read.at("Bip01 Spine").value(BoneScaleNameExt).asString());
+	doc->undoStack()->undo();
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == original) << "the name put back and saved does not give the original file";
 	session.close(doc);
 }
 

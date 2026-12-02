@@ -373,6 +373,36 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		return true;
 	}
 
+	if (name == "node-rename" || name == "try-node-rename")
+	{
+		// the one selected node, as the name field of the Node page renames it, without its question: what the rename changes
+		// for the export besides is printed. A refusal is an error of the script, but for the form that tries the rename,
+		// whose answer line says it; the name the node has already is said as such
+		IEditorScene *scene = m_Window->controller()->activeScene();
+		if (!scene || scene->selectedNodes().size() != 1)
+		{
+			error = "select one node first";
+			return false;
+		}
+		const quint32 node = scene->selectedNodes()[0];
+		const QString had = scene->node(node) ? scene->node(node)->Name : QString();
+		QString why;
+		QStringList consequences;
+		const bool taken = scene->renameNode(node, argument, why, &consequences);
+		if (!taken && name == "node-rename")
+		{
+			error = "refused: " + why;
+			return false;
+		}
+		if (!taken)
+			print("node-rename: refused: " + why);
+		else
+			print(had == argument ? QString("node-rename: unchanged: the node has this name already") : QString("node-rename: renamed"));
+		for (const QString &consequence : consequences)
+			print("node-rename: consequence: " + consequence);
+		return true;
+	}
+
 	if (name == "layout")
 	{
 		const QSplitter *splitters[] = { m_Window->columnsSplitter(), m_Window->leftSplitter(), m_Window->centreSplitter() };

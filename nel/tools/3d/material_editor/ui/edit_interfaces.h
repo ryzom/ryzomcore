@@ -560,6 +560,49 @@ public:
 	}
 	//@}
 
+	//! \name The names of the nodes: a rename is one undo step, with the references by name that follow it
+	//@{
+	/// Whether a node takes a new name at all; false with the reason (a model file binds its nodes by their names).
+	virtual bool canRenameNode(quint32 node, QString &reason) const
+	{
+		Q_UNUSED(node);
+		reason = "This model does not rename its nodes in the editor.";
+		return false;
+	}
+	/// Whether renameNode would take the name, by the checks of the rename itself; false with the reason. references
+	/// receives how many references by name would follow, consequences what the rename would change for the export beyond
+	/// the name of the node, a sentence each (NLMTLDOC::CDocument::renameSceneNode): the window asks with them before it
+	/// renames.
+	virtual bool checkRenameNode(quint32 node, const QString &name, QString &reason, int *references = nullptr, QStringList *consequences = nullptr) const
+	{
+		Q_UNUSED(name);
+		if (references)
+			*references = 0;
+		if (consequences)
+			consequences->clear();
+		return canRenameNode(node, reason);
+	}
+	/// Gives a node another name, one undo step with the references by name that named it; false with the reason (nothing
+	/// changes then). It does not ask: consequences receives what the rename changed for the export beyond the name.
+	virtual bool renameNode(quint32 node, const QString &name, QString &error, QStringList *consequences = nullptr)
+	{
+		return checkRenameNode(node, name, error, nullptr, consequences);
+	}
+	/// The name of the node differs from the file: a rename that is not saved.
+	virtual bool nodeNameEdited(quint32 node) const
+	{
+		Q_UNUSED(node);
+		return false;
+	}
+	/// What is to know of the name of a node as it is (its Instance shape names the shape of the name it had); empty when
+	/// nothing.
+	virtual QStringList nodeNameNotes(quint32 node) const
+	{
+		Q_UNUSED(node);
+		return QStringList();
+	}
+	//@}
+
 signals:
 	/// The whole tree was replaced (a revert, a reload): every node may be another.
 	void treeChanged();
@@ -572,6 +615,9 @@ signals:
 	/// What the export makes of these nodes was read again after their properties changed (SSceneNode::Export,
 	/// ExportText, LodOf, InstanceGroup and the shapes they build).
 	void nodesChanged(const QList<quint32> &nodes);
+	/// A node was renamed (an edit, its undo or redo): the node, and the nodes whose NeL properties named it and follow it
+	/// (no nodePropsChanged for the step).
+	void nodeRenamed(quint32 node, const QList<quint32> &referrers);
 };
 
 /**

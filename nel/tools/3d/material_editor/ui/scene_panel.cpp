@@ -265,6 +265,11 @@ CScenePanel::CScenePanel(CEditorSettings *settings, QWidget *parent)
 		applyExpansion();
 		updateSummary();
 	});
+	// a node renamed into the name filter or out of it: the selection of the scene is shown on the rows made again
+	connect(m_Model, &CSceneTreeModel::refiltered, this, [this]() {
+		if (scene())
+			showSelection(scene()->selectedNodes());
+	});
 	connect(m_View->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this]() { onSelectionChanged(); });
 	connect(m_View, &QTreeView::clicked, this, &CScenePanel::onClicked);
 	connect(m_View, &QWidget::customContextMenuRequested, this, &CScenePanel::onContextMenu);

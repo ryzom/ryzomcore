@@ -57,6 +57,13 @@ class CMainWindow;
  *                             `node-prop: <key>: refused: <reason>` and no error (a script that asks which rows a file
  *                             takes)
  *   node-prop-reset <key>     takes the property out of the selected nodes; the same answer lines
+ *   node-rename <name>        renames the one selected node as the name field of the Node page does (the references
+ *                             by name follow it), without its question; prints `node-rename: renamed`, or
+ *                             `node-rename: unchanged: <why>` for the name the node has, then a line
+ *                             `node-rename: consequence: <sentence>` for each thing the rename changes for the export
+ *                             beyond the name; a refusal is an error of the script
+ *   try-node-rename <name>    the same, where a refusal is the answer line `node-rename: refused: <reason>` and no
+ *                             error
  *   layout                    prints `layout: <splitter> <size> <size> ...` and
  *                             `window: <width> <height> <device pixel ratio>`
  *   grab <png file>           the window as an image, the frame of the 3D view in its place (never

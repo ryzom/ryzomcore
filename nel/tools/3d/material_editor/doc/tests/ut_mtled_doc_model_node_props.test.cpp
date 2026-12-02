@@ -1,9 +1,10 @@
 /**
  * \file ut_mtled_doc_model_node_props.test.cpp
  * \brief The NeL properties of the nodes of a model file (doc/backend_assimp_nodes.cpp): a glTF of the .max
- * converter, a glTF that keeps them in its own extras, a model with a sidecar.
+ * converter, a glTF that keeps them in its own extras, a model with a sidecar; a node of a model takes no other name.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -1394,6 +1395,49 @@ TEST_F(CUTMtledDocModelNodeProps, WhatCannotBeStoredIsRefusedAtTheEdit)
 		EXPECT_TRUE(why.contains("both hold NeL properties of 'A'")) << why.toStdString();
 		EXPECT_TRUE(doc->canEditNodeProp(nodeNamed(doc, "B"), DontExport, &why)) << why.toStdString();
 	}
+}
+
+// A node of a model file takes no other name: the model binds its nodes to their NeL data by their names, and a glTF saved
+// from a .max file binds to them so what it holds of the export of that file. The question whether the node takes a name, the
+// check and the rename say why, in the words of an artist, and nothing changes
+TEST_F(CUTMtledDocModelNodeProps, ANodeOfAModelFileIsNotRenamed)
+{
+	const auto refused = [](CDocument *doc, TSceneNodeId id, const char *says) {
+		QString why, checked, renamed;
+		EXPECT_FALSE(doc->canRenameSceneNode(id, &why));
+		EXPECT_TRUE(why.contains(QString::fromUtf8(says))) << why.toStdString();
+		EXPECT_FALSE(doc->checkSceneNodeRename(id, "renamed_by_the_test", &checked));
+		EXPECT_FALSE(doc->renameSceneNode(id, "renamed_by_the_test", &renamed));
+		EXPECT_EQ(why.toStdString(), checked.toStdString());
+		EXPECT_EQ(why.toStdString(), renamed.toStdString());
+		EXPECT_NE("renamed_by_the_test", toUtf8(doc->sceneNode(id)->Name));
+		EXPECT_EQ(0, doc->undoStack()->count());
+	};
+	{
+		CSession session;
+		CDocument *doc = open(session, threeNodes("props/names.gltf"));
+		ASSERT_TRUE(doc);
+		const TSceneNodeId a = nodeNamed(doc, "A");
+		ASSERT_NE(NoSceneNode, a);
+		refused(doc, a, "rename the node in the tool the model is made with");
+		session.close(doc);
+	}
+	// the smallest glTF of the converter with a mesh node
+	const std::vector<std::string> samples = converterSamples(3000000);
+	std::string sample;
+	for (size_t i = 0; i < samples.size() && sample.empty(); ++i)
+		if (fileText(samples[i]).find("\"nel_class\":\"mesh\"") != std::string::npos)
+			sample = samples[i];
+	if (sample.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR has no glTF of the .max converter with a mesh node up to 3 MB: the case of a glTF saved from a .max file is "
+		                "not run";
+	const std::string model = copyConverterFile(sample, m_Project.graphics() + "/converted/names");
+	CSession session;
+	CDocument *doc = open(session, model, true);
+	ASSERT_TRUE(doc);
+	ASSERT_FALSE(doc->sceneNodeIds().empty()) << sample;
+	refused(doc, doc->sceneNodeIds()[0], "Rename the node in the .max file and save that as glTF again");
+	session.close(doc);
 }
 
 /* end of file */

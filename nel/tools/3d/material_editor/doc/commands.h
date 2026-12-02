@@ -81,6 +81,7 @@ protected:
 	void applyMetadataStorage(bool inFile);
 	void applyAssignments(const std::vector<SMaterialAssignment> &assignments);
 	void applyNodeProps(const std::vector<SNodePropChange> &changes, bool forward);
+	void applySceneNodeName(TSceneNodeId id, const QString &name, const std::vector<SNodePropChange> &changes, bool forward);
 
 private:
 	CDocument *m_Document;
@@ -260,6 +261,24 @@ public:
 private:
 	std::vector<SNodePropChange> m_Changes;
 	int m_Interaction;
+};
+
+/// The name of a node of the scene (CDocument::renameSceneNode), with the NeL properties of the nodes whose references by
+/// name follow it: redo gives the node the new name and the properties their new states, undo the old ones. Never merges.
+class CRenameSceneNodeCommand : public CDocumentCommand
+{
+public:
+	CRenameSceneNodeCommand(CDocument *document, TSceneNodeId node, const QString &oldName, const QString &newName,
+	    const std::vector<SNodePropChange> &changes, const QString &text);
+	TSceneNodeId node() const { return m_Node; }
+	const std::vector<SNodePropChange> &changes() const { return m_Changes; }
+	void redo() override;
+	void undo() override;
+
+private:
+	TSceneNodeId m_Node;
+	QString m_Old, m_New;
+	std::vector<SNodePropChange> m_Changes;
 };
 
 /// A Standard material becomes a NeL material with the parameters shown for it.

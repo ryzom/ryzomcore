@@ -3,9 +3,11 @@
  * \brief The Node page of the window on .max files of the graphics folder: the rows the page shows for
  * the kinds of the selected nodes, an edit through a control as one undo step that the Scene panel and
  * the view follow, several nodes with mixed values, a value that is not stored and its Reset, the rules
- * that grey a row, the LOD list, and the values the export does not read on a node.
+ * that grey a row, the LOD list, the values the export does not read on a node, and the name field that renames
+ * a node.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -37,6 +39,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QStatusBar>
 #include <QUndoStack>
 
 #include "doc/document.h"
@@ -497,6 +500,185 @@ TEST(CUTMtledNodePage, theLodListAndThePageOfTheListUsed)
 	EXPECT_FALSE(doc->isDirty());
 }
 
+// The name field of the Node page renames one node of a .max file: Enter takes the name as one undo step that the LOD list
+// naming the node follows, the Scene panel marks the node and the view names its shape so; Esc gives the name back; a
+// refusal is said in the status bar and the field shows the name the node has; several nodes have no name to type. A rename
+// that changes more for the export than the name is asked first, with what it changes, and not made when the answer is no;
+// one that changes nothing else is not asked. The name filter of the Scene panel follows a rename
+TEST(CUTMtledNodePage, theNameFieldRenamesANode)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	CNodePage *page = window->nodePage();
+	const quint32 tree = nodeNamed(doc, "FY_S2_palmtree_A");
+	const quint32 lod = nodeNamed(doc, "FY_S2_palmtreeA_X");
+	ASSERT_NE(0u, tree);
+	ASSERT_NE(0u, lod);
+	window->setEditPage(CMainWindow::PageNode);
+	QString hint;
+	QObject::connect(page, &CNodePage::hint, [&hint](const QString &text) { hint = text; });
+	QLineEdit *name = page->nameEdit();
+	// the question before a rename that changes more than a name: what it was asked with, and the answer of the test
+	struct
+	{
+		int Count = 0;
+		QString From, To;
+		QStringList Consequences;
+		bool Answer = true;
+	} asked;
+	page->setRenameQuestion([&asked](const QString &from, const QString &to, const QStringList &consequences) {
+		++asked.Count;
+		asked.From = from;
+		asked.To = to;
+		asked.Consequences = consequences;
+		return asked.Answer;
+	});
+
+	f.controller()->selectNodes(std::vector<quint32>(1, lod));
+	f.settle(200);
+	EXPECT_EQ("FY_S2_palmtreeA_X", name->text().toStdString());
+	EXPECT_FALSE(name->isReadOnly()) << name->toolTip().toStdString();
+	EXPECT_TRUE(name->toolTip().contains("press Enter to rename it")) << name->toolTip().toStdString();
+	EXPECT_TRUE(name->toolTip().contains("asks first")) << name->toolTip().toStdString();
+	// the rename of a mesh changes more than its name (another file may show the mesh as an XRef object): asked first, with
+	// that, and not made when the answer is no; the field shows the name the node has
+	asked.Answer = false;
+	name->setFocus();
+	name->selectAll();
+	typeText(name, "tree_lod1");
+	keyClick(name, Qt::Key_Return);
+	EXPECT_EQ(1, asked.Count);
+	EXPECT_EQ("FY_S2_palmtreeA_X", asked.From.toStdString());
+	EXPECT_EQ("tree_lod1", asked.To.toStdString());
+	ASSERT_EQ(1, asked.Consequences.size()) << asked.Consequences.join("\n").toStdString();
+	EXPECT_TRUE(asked.Consequences[0].startsWith("Another file can show 'FY_S2_palmtreeA_X' as an XRef object")) << asked.Consequences[0].toStdString();
+	EXPECT_EQ(("Rename 'FY_S2_palmtreeA_X' to 'tree_lod1'? The export changes with the name:\n\n- " + asked.Consequences[0]).toStdString(),
+	    CNodePage::renameQuestionText(asked.From, asked.To, asked.Consequences).toStdString());
+	EXPECT_EQ(0, doc->undoStack()->count());
+	EXPECT_EQ("FY_S2_palmtreeA_X", doc->sceneNode(lod)->Name.toStdString());
+	EXPECT_EQ("FY_S2_palmtreeA_X", name->text().toStdString());
+	asked.Answer = true;
+	// typed, Enter, and the answer yes: one step, and the LOD list of the tree follows
+	name->setFocus();
+	name->selectAll();
+	typeText(name, "tree_lod1");
+	keyClick(name, Qt::Key_Return);
+	EXPECT_EQ(2, asked.Count);
+	EXPECT_EQ(1, doc->undoStack()->count());
+	EXPECT_EQ("Rename 'FY_S2_palmtreeA_X' to 'tree_lod1' (and in 1 LOD list)", doc->undoStack()->undoText().toStdString());
+	EXPECT_EQ("tree_lod1", doc->sceneNode(lod)->Name.toStdString());
+	EXPECT_EQ("tree_lod1", name->text().toStdString());
+	EXPECT_EQ(std::vector<std::string>(1, "tree_lod1"), doc->nodeProps(tree)->value(LodNames).asStringList());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	// the Scene panel: the new name, marked until a save
+	CSceneTreeModel *model = window->scenePanel()->model();
+	EXPECT_EQ("tree_lod1 *", model->data(model->indexOfNode(lod), Qt::DisplayRole).toString().toStdString());
+	EXPECT_TRUE(model->data(model->indexOfNode(lod), Qt::ToolTipRole).toString().contains("renamed")) << model->data(model->indexOfNode(lod), Qt::ToolTipRole).toString().toStdString();
+	// Esc gives the name back, nothing changes
+	name->setFocus();
+	name->selectAll();
+	typeText(name, "dropped");
+	keyClick(name, Qt::Key_Escape);
+	EXPECT_EQ("tree_lod1", name->text().toStdString());
+	EXPECT_EQ(1, doc->undoStack()->count());
+	// a refusal: the status bar says why, the field shows the name the node has
+	hint.clear();
+	name->setFocus();
+	name->selectAll();
+	typeText(name, "fy_s2_palmtree_a");
+	keyClick(name, Qt::Key_Return);
+	EXPECT_TRUE(hint.contains("Another node of the scene is named 'FY_S2_palmtree_A'")) << hint.toStdString();
+	EXPECT_TRUE(window->statusBar()->currentMessage().contains("Another node of the scene is named")) << window->statusBar()->currentMessage().toStdString();
+	EXPECT_EQ("tree_lod1", name->text().toStdString());
+	EXPECT_EQ(1, doc->undoStack()->count());
+	EXPECT_EQ(2, asked.Count) << "a name that is refused is not asked about";
+	// a name typed for one node is not taken for another one selected meanwhile
+	name->setFocus();
+	name->selectAll();
+	typeText(name, "typed_for_the_lod");
+	f.controller()->selectNodes(std::vector<quint32>(1, tree));
+	f.settle(100);
+	EXPECT_EQ("FY_S2_palmtree_A", name->text().toStdString());
+	keyClick(name, Qt::Key_Return);
+	EXPECT_EQ(1, doc->undoStack()->count());
+	f.controller()->selectNodes(std::vector<quint32>(1, lod));
+	f.settle(100);
+
+	// the tree: its LOD list shows the new name, and its shape in the view takes the tree's new name
+	f.controller()->selectNodes(std::vector<quint32>(1, tree));
+	f.settle(200);
+	QListWidget *list = page->control(LodNames) ? page->control(LodNames)->findChild<QListWidget *>("lodList") : nullptr;
+	ASSERT_TRUE(list);
+	ASSERT_EQ(1, list->count());
+	EXPECT_EQ("tree_lod1", list->item(0)->text().toStdString());
+	EXPECT_TRUE(page->requestRename("palm_tree"));
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_EQ("palm_tree", name->text().toStdString());
+	bool shown = false;
+	for (const std::pair<quint32, QString> &node : f.controller()->scene()->shownNodes())
+		shown = shown || node.second == "palm_tree";
+	EXPECT_TRUE(shown) << "the view does not name the shape of the tree after its new name";
+	EXPECT_TRUE(page->exportLabel()->text().startsWith("Export: a shape")) << page->exportLabel()->text().toStdString();
+	// (the tree gives a shape: the question had the file of the shape under its new name too)
+	EXPECT_EQ(3, asked.Count);
+	EXPECT_EQ(2, asked.Consequences.size()) << asked.Consequences.join("\n").toStdString();
+	EXPECT_TRUE(asked.Consequences.join("\n").contains("'palm_tree.shape' in place of 'fy_s2_palmtree_a.shape' (its shape)")) << asked.Consequences.join("\n").toStdString();
+
+	// a rename that changes nothing but the name, and the references that follow it, is not asked: the pivot of the radial
+	// normals of the tree, a helper
+	const quint32 pivot = nodeNamed(doc, "Dummy01");
+	ASSERT_NE(0u, pivot);
+	f.controller()->selectNodes(std::vector<quint32>(1, pivot));
+	f.settle(200);
+	EXPECT_TRUE(page->requestRename("pivot01"));
+	EXPECT_EQ(3, asked.Count);
+	EXPECT_EQ("pivot01", doc->sceneNode(pivot)->Name.toStdString());
+
+	// the name filter of the Scene panel follows a rename: a node renamed out of the filter leaves the rows, and is back with
+	// the name it had; the selection of the scene is shown on the rows made again
+	CScenePanel *panel = window->scenePanel();
+	f.controller()->selectNodes(std::vector<quint32>(1, lod));
+	f.settle(200);
+	panel->setFilter("tree_lod");
+	EXPECT_TRUE(model->indexOfNode(lod).isValid());
+	EXPECT_FALSE(model->indexOfNode(pivot).isValid());
+	EXPECT_TRUE(page->requestRename("far_palm"));
+	EXPECT_FALSE(model->indexOfNode(lod).isValid()) << "a node renamed out of the name filter is still listed";
+	doc->undoStack()->undo();
+	EXPECT_TRUE(model->indexOfNode(lod).isValid()) << "a node with a name of the name filter again is not listed";
+	EXPECT_TRUE(panel->selectedNodes() == std::vector<quint32>(1, lod)) << "the rows made again do not show the selection of the scene";
+	panel->setFilter("far_");
+	EXPECT_FALSE(model->indexOfNode(lod).isValid());
+	doc->undoStack()->redo();
+	EXPECT_TRUE(model->indexOfNode(lod).isValid()) << "a node renamed into the name filter is not listed";
+	panel->setFilter(QString());
+
+	// several nodes: the field has no name to take
+	f.controller()->selectNodes({ tree, lod });
+	f.settle(200);
+	EXPECT_TRUE(name->isReadOnly());
+	EXPECT_TRUE(name->text().startsWith("2 nodes")) << name->text().toStdString();
+	EXPECT_TRUE(window->grabWindow().save(QString("%1/node_page_renamed.png").arg(reviewNodeDir())));
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	EXPECT_FALSE(doc->isDirty());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(200);
+	EXPECT_EQ("FY_S2_palmtree_A", model->data(model->indexOfNode(tree), Qt::DisplayRole).toString().toStdString());
+}
+
 // A node of a model file on the Node page: the rows of its kind as for a node of a .max file, a row the export of a
 // model file does not read with its caption marked and the reason in its tooltip, the header saying that there are such
 // rows, an edit through the control of a row that the words of the node follow, and a save
@@ -519,6 +701,9 @@ TEST(CUTMtledNodePage, aNodeOfAGltfModel)
 	window->setEditPage(CMainWindow::PageNode);
 	f.settle(300);
 	EXPECT_EQ("Left", page->nameEdit()->text().toStdString());
+	// a model binds its nodes by their names: the name is read-only, and says why
+	EXPECT_TRUE(page->nameEdit()->isReadOnly());
+	EXPECT_TRUE(page->nameEdit()->toolTip().contains("by their names")) << page->nameEdit()->toolTip().toStdString();
 	EXPECT_EQ("LOD & MRM|Accelerator|Instance|Lighting|LMC|Vegetable|VertexProgram|Misc|Animation", page->rolloutTitles().join("|").toStdString());
 	ASSERT_TRUE(page->control(DontExport) != nullptr);
 	ASSERT_TRUE(page->control(LodDistMax) != nullptr);

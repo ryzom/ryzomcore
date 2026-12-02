@@ -459,6 +459,21 @@ void CEditorCtrl::watchDocument(IEditorDocument *document)
 				ids.push(CJsonValue((uint32)id));
 			addEvent("node_properties_changed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, guarded->path()))).set("nodes", ids));
 		});
+		// a rename, its undo or redo: one event for the step, with the nodes whose references by name followed it
+		connect(scene, &IEditorScene::nodeRenamed, this, [this, guarded](quint32 node, const QList<quint32> &referrers) {
+			if (!guarded || !guarded->scene())
+				return;
+			const NLMTLDOC::SSceneNode *n = guarded->scene()->node(node);
+			CJsonValue ids = CJsonValue::array();
+			for (quint32 id : referrers)
+				ids.push(CJsonValue((uint32)id));
+			addEvent("node_renamed",
+			    CJsonValue::object()
+			        .set("path", toJson(relativeToGraphics(*this, guarded->path())))
+			        .set("node", (uint32)node)
+			        .set("name", toJson(n ? n->Name : QString()))
+			        .set("referrers", ids));
+		});
 	}
 	IMaterialList *list = document->materials();
 	connect(list, &IMaterialList::materialChanged, this, [this, guarded](TMaterialId id, bool shapesAffected) {

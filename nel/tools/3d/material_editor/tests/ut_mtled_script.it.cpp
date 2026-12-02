@@ -367,6 +367,63 @@ TEST(CUTMtledScript, nodePropSaysWhatTheDocumentMadeOfTheEdit)
 	EXPECT_FALSE(run.Lines.contains("ok: quit"));
 }
 
+// node-rename says what the document made of the rename: renamed, with a line for each thing the rename changes for the
+// export beyond the name, or unchanged for the name the node has; a refusal ends the run as an error of the script, and
+// try-node-rename answers it and the run goes on
+TEST(CUTMtledScript, nodeRenameSaysWhatTheDocumentMadeOfTheRename)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CIntegrationProject project;
+	const QString file = "stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max";
+	QString error;
+	ASSERT_TRUE(project.copyCorpusFile(file, error)) << error.toStdString();
+	const SRun run = runEditor(project.scratch(),
+	    QStringList() << "open " + file
+	                  << "wait-loaded"
+	                  << "select-node FY_S2_palmtreeA_X"
+	                  << "node-rename FY_S2_palmtreeA_X"
+	                  << "try-node-rename fy_s2_palmtree_a"
+	                  << "node-rename tree_lod1"
+	                  << "expect-undo Undo Rename 'FY_S2_palmtreeA_X' to 'tree_lod1' (and in 1 LOD list)"
+	                  << "select-node FY_S2_palmtree_A"
+	                  << "node-rename palm_tree"
+	                  << "node-rename tree_lod1"
+	                  << "quit",
+	    QStringList() << "--root" << project.root());
+	EXPECT_EQ(run.ExitCode, 1) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
+	// the name the node has: taken, nothing changes, and said so
+	EXPECT_EQ(run.Lines.count("node-rename: unchanged: the node has this name already"), 1) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("ok: node-rename FY_S2_palmtreeA_X"));
+	// renamed twice, each with what it changes besides: of the LOD node that another file may show it as an XRef object, of
+	// the tree the file of its shape too
+	EXPECT_EQ(run.Lines.count("node-rename: renamed"), 2) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("ok: expect-undo Undo Rename 'FY_S2_palmtreeA_X' to 'tree_lod1' (and in 1 LOD list)")) << run.Lines.join('\n').toStdString();
+	int refused = 0, errors = 0, consequences = 0, xref = 0, shape = 0;
+	bool ended = false;
+	for (const QString &line : run.Lines)
+	{
+		refused += line.startsWith("node-rename: refused: Another node of the scene is named 'FY_S2_palmtree_A'") ? 1 : 0;
+		errors += line.startsWith("error: ") ? 1 : 0;
+		consequences += line.startsWith("node-rename: consequence: ") ? 1 : 0;
+		xref += line.startsWith("node-rename: consequence: Another file can show 'FY_S2_palmtreeA_X' as an XRef object") ? 1 : 0;
+		shape += line.startsWith("node-rename: consequence: The export names files after the node: renamed to 'palm_tree', it writes 'palm_tree.shape' in place "
+		                         "of 'fy_s2_palmtree_a.shape' (its shape)")
+		    ? 1
+		    : 0;
+		// the refusal of node-rename is the error that ends the run
+		ended = ended || line.startsWith("error: node-rename tree_lod1: refused: Another node of the scene is named 'tree_lod1'");
+	}
+	EXPECT_EQ(refused, 1) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("ok: try-node-rename fy_s2_palmtree_a"));
+	EXPECT_EQ(consequences, 3) << run.Lines.join('\n').toStdString();
+	EXPECT_EQ(xref, 1) << run.Lines.join('\n').toStdString();
+	EXPECT_EQ(shape, 1) << run.Lines.join('\n').toStdString();
+	EXPECT_EQ(errors, 1) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(ended) << run.Lines.join('\n').toStdString();
+	EXPECT_FALSE(run.Lines.contains("ok: quit"));
+}
+
 TEST(CUTMtledScript, closingWithUnsavedEditsAsksTheScript)
 {
 	CIntegrationProject project;

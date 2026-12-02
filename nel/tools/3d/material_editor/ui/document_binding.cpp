@@ -1103,6 +1103,51 @@ QString CDocumentBindingScene::nodePropNote(quint32 node, NLSCENEPROPS::TNodePro
 	return doc ? doc->nodePropNote((NLMTLDOC::TSceneNodeId)node, prop) : QString();
 }
 
+bool CDocumentBindingScene::canRenameNode(quint32 node, QString &reason) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+	{
+		reason = "No model is open.";
+		return false;
+	}
+	return doc->canRenameSceneNode((NLMTLDOC::TSceneNodeId)node, &reason);
+}
+
+bool CDocumentBindingScene::checkRenameNode(quint32 node, const QString &name, QString &reason, int *references, QStringList *consequences) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+	{
+		reason = "No model is open.";
+		return false;
+	}
+	return doc->checkSceneNodeRename((NLMTLDOC::TSceneNodeId)node, name, &reason, references, consequences);
+}
+
+bool CDocumentBindingScene::renameNode(quint32 node, const QString &name, QString &error, QStringList *consequences)
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+	{
+		error = "No model is open.";
+		return false;
+	}
+	return doc->renameSceneNode((NLMTLDOC::TSceneNodeId)node, name, &error, consequences);
+}
+
+bool CDocumentBindingScene::nodeNameEdited(quint32 node) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc && doc->sceneNodeNameEdited((NLMTLDOC::TSceneNodeId)node);
+}
+
+QStringList CDocumentBindingScene::nodeNameNotes(quint32 node) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc ? doc->sceneNodeNameNotes((NLMTLDOC::TSceneNodeId)node) : QStringList();
+}
+
 bool CDocumentBindingScene::nodeDraws(quint32 node, bool everything) const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();
@@ -1176,6 +1221,13 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
 	});
 	connect(document, &NLMTLDOC::CDocument::nodePropsChanged, m_Scene, [this](const QList<quint32> &nodes) { emit m_Scene->nodePropsChanged(nodes); });
 	connect(document, &NLMTLDOC::CDocument::sceneNodesChanged, m_Scene, &IEditorScene::nodesChanged);
+	connect(document, &NLMTLDOC::CDocument::sceneNodeRenamed, m_Scene, [this](quint32 node, const QList<quint32> &referrers, const QList<int> &) {
+		// the names the Material panel says where a material is used under
+		m_List->forgetUses();
+		for (std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>>::iterator it = m_Targets.begin(); it != m_Targets.end(); ++it)
+			emit it->second->stateChanged();
+		emit m_Scene->nodeRenamed(node, referrers);
+	});
 	// a save: no node has unsaved edits of its properties any more (the mark of the Scene panel)
 	connect(document, &NLMTLDOC::CDocument::saved, m_Scene, [this]() { emit m_Scene->nodesChanged(QList<quint32>()); });
 	connect(document, &NLMTLDOC::CDocument::fileLightsChanged, this, &IEditorDocument::fileLightsChanged);

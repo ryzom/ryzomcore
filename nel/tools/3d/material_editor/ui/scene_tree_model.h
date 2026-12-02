@@ -160,6 +160,11 @@ public:
 	QVariant headerData(int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
 	Qt::ItemFlags flags(const QModelIndex &index) const override;
 
+signals:
+	/// The rows were made again by the model itself: a node was renamed while the name filter is set, into the filter or out
+	/// of it. The selection the view had is that of the rows before.
+	void refiltered();
+
 private:
 	struct SItem
 	{

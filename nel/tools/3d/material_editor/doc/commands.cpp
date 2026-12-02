@@ -113,6 +113,11 @@ void CDocumentCommand::applyNodeProps(const std::vector<SNodePropChange> &change
 	m_Document->applyNodeProps(changes, forward);
 }
 
+void CDocumentCommand::applySceneNodeName(TSceneNodeId id, const QString &name, const std::vector<SNodePropChange> &changes, bool forward)
+{
+	m_Document->applySceneNodeName(id, name, changes, forward);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Parameters
 
@@ -499,6 +504,26 @@ void CSetNodePropsCommand::redo()
 void CSetNodePropsCommand::undo()
 {
 	applyNodeProps(m_Changes, false);
+}
+
+CRenameSceneNodeCommand::CRenameSceneNodeCommand(CDocument *document, TSceneNodeId node, const QString &oldName, const QString &newName,
+    const std::vector<SNodePropChange> &changes, const QString &text)
+    : CDocumentCommand(document, text)
+    , m_Node(node)
+    , m_Old(oldName)
+    , m_New(newName)
+    , m_Changes(changes)
+{
+}
+
+void CRenameSceneNodeCommand::redo()
+{
+	applySceneNodeName(m_Node, m_New, m_Changes, true);
+}
+
+void CRenameSceneNodeCommand::undo()
+{
+	applySceneNodeName(m_Node, m_Old, m_Changes, false);
 }
 
 } /* namespace NLMTLDOC */

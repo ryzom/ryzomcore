@@ -5,6 +5,7 @@
  * given to the import for the view, written back where the node keeps them and read back.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -464,6 +465,20 @@ bool CAssimpBackend::canEditNodeProp(const CDocument &document, TSceneNodeId nod
 		return true;
 	if (reason)
 		*reason = why;
+	return false;
+}
+
+bool CAssimpBackend::canRenameNode(const CDocument &document, TSceneNodeId node, const QString *name, QString *reason) const
+{
+	(void)document;
+	(void)node;
+	(void)name;
+	if (reason)
+		*reason = m_NelSource ? QString("A glTF saved from a .max file knows its nodes by their names: their NeL data, and what the file holds of the export "
+		                                "of the .max file (instance groups, collision, animations), are bound to them so. Rename the node in the .max file "
+		                                "and save that as glTF again.")
+		                      : QString("A model file binds its nodes to their NeL data, in the sidecar or in the file, by their names, so the editor does not "
+		                                "rename them: rename the node in the tool the model is made with, and export the model again.");
 	return false;
 }
 

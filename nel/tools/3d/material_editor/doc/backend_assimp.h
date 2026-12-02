@@ -155,6 +155,9 @@ public:
 	/// file holds as they were written at the conversion but those it writes all the same). Another model: that
 	/// its export, which builds shapes and a skeleton, does not read the row, or what it makes of it.
 	QString nodePropNote(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const override;
+	/// Refused: a model binds its nodes to their NeL data by their names, and a glTF saved from a .max file binds the outputs
+	/// of the export it holds to them so too; the name is changed where the model is made.
+	bool canRenameNode(const CDocument &document, TSceneNodeId node, const QString *name, QString *reason) const override;
 	//@}
 
 	// IMeshUtilsMaterialHook

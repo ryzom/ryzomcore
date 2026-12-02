@@ -1452,6 +1452,24 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		std::map<const CSceneClass *, uint32>::const_iterator index = indexOf.find(nodes.AllNodes[i]);
 		m_SceneNodeIndex.push_back(index != indexOf.end() ? index->second : NoStorageIndex);
 	}
+	// The nodes whose stored name is no text (a NUL in it, a half of a pair of UTF-16 code units): the document shows such a
+	// name as it reads and the file keeps it as it is stored, so that a save of other edits writes the bytes it had; a rename
+	// gives the node a name that is text
+	m_NameUnits.clear();
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(m_SceneNodeObjects[i]);
+		std::string why;
+		if (!n || n->userNameIsText(why))
+			continue;
+		const QString shown = fromUtf8(SCENELIB::nodeName(*n));
+		m_NameUnits[(TSceneNodeId)i + 1] = std::make_pair(shown, ucstring(n->userName()));
+		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+		    QString("The name of a node is no text as the file stores it (%1). It is shown as '%2', and stays in the file as it is stored.")
+		        .arg(fromUtf8(why), shown),
+		    QString("Rename the node to give it a name that is text.")));
+		result.Messages.back().Node = shown;
+	}
 	// what the shape build made of the nodes
 	m_NodeBuilds.assign(m_SceneNodeObjects.size(), SNodeBuild());
 	recordBuilds(shapes);
@@ -1635,6 +1653,8 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_LoadedEntries.clear();
 	m_ScenePropsPending.clear();
 	m_PropErrors.clear();
+	m_SceneNamesPending.clear();
+	m_RenamedNames.clear();
 	m_Context = context;
 	result = SLoadResult();
 	result.Files << context.Path;
@@ -2037,6 +2057,9 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	}
 	const std::vector<TNodeId> &nodes = request.Materials;
 	const bool props = !request.NodeProps.empty();
+	// nodes renamed: the scene the build reads takes their names, what the export makes of the nodes is read again
+	const bool renamed = !request.Renamed.empty() || !m_SceneNamesPending.empty() || !m_RenamedNames.empty();
+	const bool described = props || renamed;
 	// the shapes of the nodes whose material changed (a LOD's: the multi-LOD shape it is a part of)
 	std::set<int> assigned;
 	for (size_t i = 0; i < request.SceneNodes.size(); ++i)
@@ -2074,7 +2097,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		if (n && n->kind() == NodeStandard && n->readOnlyReason().isEmpty() && m_MaterialOf.count(nodes[i]))
 			standards.push_back(nodes[i]);
 	}
-	if (indexSet.empty() && standards.empty() && !props)
+	if (indexSet.empty() && standards.empty() && !described)
 		return RebuildDone;
 
 	std::unique_lock<std::mutex> lock(s_SharedBuild, std::defer_lock);
@@ -2108,7 +2131,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		MATBUILD::buildSceneMaterial(material, info, mtl, false);
 		m_Fixed[standards[i]] = material;
 	}
-	if (indexSet.empty() && !props)
+	if (indexSet.empty() && !described)
 		return RebuildDone;
 	// the scene the build reads has the materials the document assigns, as a saved file would
 	putAssignments(assignmentsByIndex(document));
@@ -2140,10 +2163,31 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		}
 		m_ScenePropsPending.clear();
 	}
+	// ... and the names of its nodes as the document has them
+	std::set<const INode *> renamedNodes;
+	for (std::set<TSceneNodeId>::const_iterator it = m_SceneNamesPending.begin(); it != m_SceneNamesPending.end(); ++it)
+	{
+		CNodeImpl *to = *it - 1 < m_SceneNodeObjects.size() ? dynamic_cast<CNodeImpl *>(m_SceneNodeObjects[*it - 1]) : nullptr;
+		const SSceneNode *s = document.sceneNode(*it);
+		std::string why;
+		if (!to || !s)
+			why = "the node is not in the scene";
+		else if (!hasName(*to, s->Name))
+			putName(*to, *it, s->Name, why);
+		if (!why.empty())
+		{
+			error = QString("The view cannot take the name of node %1: %2.").arg(QString::number(*it), fromUtf8(why));
+			return RebuildFailed;
+		}
+	}
+	m_SceneNamesPending.clear();
+	for (size_t i = 0; i < request.Renamed.size(); ++i)
+		if (request.Renamed[i] != NoSceneNode && request.Renamed[i] - 1 < m_SceneNodeObjects.size())
+			renamedNodes.insert(m_SceneNodeObjects[request.Renamed[i] - 1]);
 	// the nodes as the build reads them now
 	MAXSHAPE::SSceneNodes sceneNodes;
 	MAXSHAPE::collectSceneNodes(m_Scene.Scene->container(), sceneNodes);
-	if (props)
+	if (described)
 	{
 		// the nodes whose shape the changed properties are read for: the node itself, and the nodes that list it as a
 		// LOD (its slot is in their shape)
@@ -2160,6 +2204,20 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 			affected.insert(node);
 			const std::vector<const INode *> &listers = lodListers[node];
 			affected.insert(listers.begin(), listers.end());
+		}
+		// the nodes whose LOD list names a name a node had or has since the last rebuild: the list may find another node by it
+		// (a name several nodes had is one node's alone now, a name no node had names the renamed one)
+		if (!m_RenamedNames.empty())
+		{
+			for (size_t i = 0; i < sceneNodes.AllNodes.size(); ++i)
+			{
+				CNodeImpl *n = dynamic_cast<CNodeImpl *>(sceneNodes.AllNodes[i]);
+				const uint count = (uint)APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
+				for (uint l = 0; l < count && l < 10; ++l)
+					if (m_RenamedNames.count(NLMISC::toLowerAscii(APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, ""))))
+						affected.insert(sceneNodes.AllNodes[i]);
+			}
+			m_RenamedNames.clear();
 		}
 		std::map<const INode *, int> shapeOf;
 		for (size_t s = 0; s < m_ShapeNodes.size(); ++s)
@@ -2194,11 +2252,17 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 				fresh.push_back(i);
 			}
 		}
-		// the lights of the file follow the properties of a light (its switches, its group): the Lighting panel shows them
+		// the lights of the file follow the properties of a light (its switches, its group) and its name: the Lighting panel
+		// shows them
 		bool lights = false;
 		for (size_t i = 0; i < request.NodeProps.size() && !lights; ++i)
 		{
 			const SSceneNode *s = document.sceneNode(request.NodeProps[i].first);
+			lights = s && s->Kind == SceneNodeLight;
+		}
+		for (size_t i = 0; i < request.Renamed.size() && !lights; ++i)
+		{
+			const SSceneNode *s = document.sceneNode(request.Renamed[i]);
 			lights = s && s->Kind == SceneNodeLight;
 		}
 		if (lights)
@@ -2316,7 +2380,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 				if (shapes.Skipped[s].Node == node)
 					d.SkipReason = fromUtf8(shapes.Skipped[s].Reason);
 		}
-		if (props)
+		if (described)
 			animate((size_t)index, built && d.HasAnimation);
 		updates.push_back(TShapeUpdate(index, d));
 	}
@@ -2358,14 +2422,38 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 			break;
 		}
 	}
-	// what the export makes of the nodes now
-	if (props)
+	// a shape is named after its node: the shapes of a renamed node take its name (those built now, those emptied, the others)
+	if (!renamedNodes.empty())
 	{
-		std::vector<SSceneNode> described;
-		describeSceneNodes(described);
-		for (size_t i = 0; i < described.size(); ++i)
+		std::set<int> named;
+		for (size_t u = 0; u < updates.size(); ++u)
 		{
-			const SSceneNode &now = described[i];
+			const int index = updates[u].first;
+			if (index < 0 || index >= (int)m_ShapeNodes.size() || !renamedNodes.count(m_ShapeNodes[index]))
+				continue;
+			updates[u].second.Name = fromUtf8(SCENELIB::nodeName(*m_ShapeNodes[index]));
+			named.insert(index);
+		}
+		for (size_t s = 0; s < current.size() && s < m_ShapeNodes.size(); ++s)
+		{
+			if (!m_ShapeNodes[s] || !renamedNodes.count(m_ShapeNodes[s]) || named.count((int)s))
+				continue;
+			const QString name = fromUtf8(SCENELIB::nodeName(*m_ShapeNodes[s]));
+			if (current[s].Name == name)
+				continue;
+			SDocShape d = current[s];
+			d.Name = name;
+			updates.push_back(TShapeUpdate((int)s, d));
+		}
+	}
+	// what the export makes of the nodes now
+	if (described)
+	{
+		std::vector<SSceneNode> nodesNow;
+		describeSceneNodes(nodesNow);
+		for (size_t i = 0; i < nodesNow.size(); ++i)
+		{
+			const SSceneNode &now = nodesNow[i];
 			const SSceneNode *had = document.sceneNode(now.Id);
 			if (!had)
 				continue;
@@ -2525,6 +2613,106 @@ void CMaxBackend::nodePropsChanged(const CDocument &document, const std::vector<
 		}
 		m_ScenePropsPending.insert(*it);
 	}
+}
+
+bool CMaxBackend::canRenameNode(const CDocument &document, TSceneNodeId node, const QString *name, QString *reason) const
+{
+	QString why;
+	PIPELINE::MAX::BUILTIN::CNodeImpl *n = writtenNode(node);
+	const SSceneNode *s = document.sceneNode(node);
+	std::string err;
+	if (!m_SaveUnavailable.isEmpty())
+		why = m_SaveUnavailable;
+	else if (!n)
+		why = "The node is not an object of the file as it was loaded.";
+	else if (!(name ? n->canSetUserName(toUtf8(*name), err) : n->userNameWritable(err)))
+		why = QString("The name of '%1' cannot be written into the file: %2.").arg(s ? s->Name : QString::number(node), fromUtf8(err));
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+void CMaxBackend::nodeNamesChanged(const CDocument &document, const std::vector<TSceneNodeId> &nodes)
+{
+	for (TSceneNodeId id : nodes)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *n = writtenNode(id);
+		const SSceneNode *s = document.sceneNode(id);
+		if (!n || !s)
+		{
+			m_PropErrors << QString("Node %1 is not an object of the file as it was loaded: its name is not written.").arg(id);
+			continue;
+		}
+		const std::string had = SCENELIB::nodeName(*n);
+		const std::string now = toUtf8(s->Name);
+		std::string why;
+		if (!hasName(*n, s->Name) && !putName(*n, id, s->Name, why))
+		{
+			m_PropErrors << QString("The name '%1' of node %2 could not be brought in step with the edits: %3.").arg(s->Name, QString::number(id), fromUtf8(why));
+			nlwarning("Material editor: '%s': the name of node %u is not in step with the document: %s", toUtf8(m_Context.Path).c_str(), (uint)id, why.c_str());
+			continue;
+		}
+		// the names a LOD list may find another node by now, for the shapes of the next rebuild
+		m_RenamedNames.insert(NLMISC::toLowerAscii(had));
+		m_RenamedNames.insert(NLMISC::toLowerAscii(now));
+		m_SceneNamesPending.insert(id);
+	}
+}
+
+bool CMaxBackend::hasName(PIPELINE::MAX::BUILTIN::CNodeImpl &node, const QString &name)
+{
+	return fromUtf8(SCENELIB::nodeName(node)) == name;
+}
+
+bool CMaxBackend::putName(PIPELINE::MAX::BUILTIN::CNodeImpl &node, TSceneNodeId id, const QString &name, std::string &why) const
+{
+	// the name the document shows for a stored name that is no text: the code units of the file, which no text gives
+	std::map<TSceneNodeId, std::pair<QString, ucstring>>::const_iterator stored = m_NameUnits.find(id);
+	if (stored != m_NameUnits.end() && stored->second.first == name)
+		return node.setUserNameUnits(stored->second.second, why);
+	return node.setUserName(toUtf8(name), why);
+}
+
+std::vector<TSceneNodeId> CMaxBackend::morphTargetUsers(const CDocument &document, TSceneNodeId node) const
+{
+	(void)document;
+	using PIPELINE::MAX::BUILTIN::CDerivedObject;
+	using PIPELINE::MAX::BUILTIN::CReferenceMaker;
+	// The morph modifier, and where it holds its targets: the references 101 and up are the target nodes, a channel each
+	// (the mesh build names a blend shape after its target node, the animation builds name its track so)
+	static const NLMISC::CClassId morpherClass(0x17bb6854, 0xa5cba2a3);
+	const uint firstTarget = 101, channels = 100;
+	std::vector<TSceneNodeId> users;
+	const INode *target = node != NoSceneNode && node - 1 < m_SceneNodeObjects.size() ? m_SceneNodeObjects[node - 1] : nullptr;
+	if (!target)
+		return users;
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+	{
+		INode *user = m_SceneNodeObjects[i];
+		// the modifiers of its object, and of the objects that one derives from (an object of another file has no node
+		// of this one for a target)
+		CSceneClass *object = user ? dynamic_cast<CSceneClass *>(user->getReference(1)) : nullptr;
+		bool uses = false;
+		for (uint depth = 0; object && depth < 256 && !uses; ++depth)
+		{
+			CDerivedObject *derived = dynamic_cast<CDerivedObject *>(object);
+			if (!derived)
+				break;
+			for (uint m = 0; m < derived->modifierCount() && !uses; ++m)
+			{
+				CSceneClass *modifier = derived->modifier(m);
+				CReferenceMaker *morpher = modifier && modifier->classDesc()->classId() == morpherClass ? dynamic_cast<CReferenceMaker *>(modifier) : nullptr;
+				for (uint t = 0; morpher && t < channels && firstTarget + t < morpher->nbReferences() && !uses; ++t)
+					uses = dynamic_cast<INode *>(morpher->getReference(firstTarget + t)) == target;
+			}
+			object = derived->baseObject();
+		}
+		if (uses)
+			users.push_back((TSceneNodeId)i + 1);
+	}
+	return users;
 }
 
 void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes,
@@ -2729,6 +2917,8 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			collectChanges(document, writer, true, problems, notes);
 		}
 	}
+	// the name each node has in the file this save writes, by its code units: the read-back holds them against the file
+	std::vector<ucstring> savedNames;
 	// The NeL properties of the nodes: every entry the edits touched, as the nodes of the file as loaded hold it now
 	// (an entry whose properties are all as loaded has the bytes of the file again)
 	if (problems.isEmpty())
@@ -2760,6 +2950,23 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 				const SSceneNode *s = document.sceneNode(id);
 				problems << QString("node '%1': '%2' cannot be written: %3").arg(s ? s->Name : QString::number(id), nodePropLabel(it->first.second), fromUtf8(why));
 			}
+		}
+		// The names of the nodes: that of every node the document names otherwise than the file as loaded does (a name put
+		// back is the file's). No other name is written: a stored name that is no text, which the document shows as it
+		// reads, stays as it is stored
+		savedNames.assign(m_SceneNodeIndex.size(), ucstring());
+		for (size_t i = 0; i < m_SceneNodeIndex.size(); ++i)
+		{
+			const SSceneNode *s = document.sceneNode((TSceneNodeId)i + 1);
+			PIPELINE::MAX::BUILTIN::CNodeImpl *to = s && m_SceneNodeIndex[i] < container->storageObjectCount()
+			    ? dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(container->getByStorageIndex(m_SceneNodeIndex[i]))
+			    : nullptr;
+			if (!to)
+				continue;
+			std::string why;
+			if (!hasName(*to, s->Name) && !putName(*to, (TSceneNodeId)i + 1, s->Name, why))
+				problems << QString("node '%1': its name cannot be written: %2").arg(s->Name, fromUtf8(why));
+			savedNames[i] = to->userName();
 		}
 	}
 	if (!problems.isEmpty())
@@ -2882,6 +3089,10 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 				differences << QString("node '%1' is missing from the saved file").arg(document.sceneNode(id)->Name);
 				continue;
 			}
+			// its name, by its code units: those the save wrote for a node the document names otherwise than the file as
+			// loaded, and those the file was loaded with for every other node
+			if (i >= savedNames.size() || node->userName() != savedNames[i])
+				differences << QString("node '%1': its name reads back as '%2'").arg(document.sceneNode(id)->Name, fromUtf8(SCENELIB::nodeName(*node)));
 			const NODEPROPS::CMaxNodeProps props(node);
 			for (uint p = 0; p < (uint)NLSCENEPROPS::NodePropCount; ++p)
 			{
@@ -2946,8 +3157,9 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		mapNodes(m_Scene.Scene->container());
 		// the save holds the shared build
 		readSceneData();
-		// the scene read again has the properties of the nodes as they were written
+		// the scene read again has the properties and the names of the nodes as they were written
 		m_ScenePropsPending.clear();
+		m_SceneNamesPending.clear();
 	}
 	else
 	{

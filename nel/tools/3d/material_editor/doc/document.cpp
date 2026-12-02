@@ -405,16 +405,18 @@ void CDocument::retryQueuedRebuild()
 bool CDocument::flushRebuild(QString *error)
 {
 	m_RebuildTimer->stop();
-	if (m_PendingRebuild.empty() && m_PendingSceneRebuild.empty() && m_PendingPropRebuild.empty())
+	if (!rebuildPending())
 		return true;
 	SRebuildRequest request;
 	request.Materials.assign(m_PendingRebuild.begin(), m_PendingRebuild.end());
 	request.SceneNodes.assign(m_PendingSceneRebuild.begin(), m_PendingSceneRebuild.end());
 	request.NodeProps.assign(m_PendingPropRebuild.begin(), m_PendingPropRebuild.end());
+	request.Renamed.assign(m_PendingRenames.begin(), m_PendingRenames.end());
 	const std::vector<TNodeId> &nodes = request.Materials;
 	m_PendingRebuild.clear();
 	m_PendingSceneRebuild.clear();
 	m_PendingPropRebuild.clear();
+	m_PendingRenames.clear();
 	m_WaitingForBuild = false;
 	if (!m_Backend || m_LoadState != LoadLoaded)
 		return true;
@@ -449,6 +451,7 @@ bool CDocument::flushRebuild(QString *error)
 			m_PendingRebuild.insert(nodes.begin(), nodes.end());
 			m_PendingSceneRebuild.insert(request.SceneNodes.begin(), request.SceneNodes.end());
 			m_PendingPropRebuild.insert(request.NodeProps.begin(), request.NodeProps.end());
+			m_PendingRenames.insert(request.Renamed.begin(), request.Renamed.end());
 			m_WaitingForBuild = true;
 			if (error)
 				*error = failure;
@@ -463,8 +466,9 @@ bool CDocument::flushRebuild(QString *error)
 		// a save that makes the file give the import what it lacked), so the document's assignment is not
 		// lost for the view
 		m_PendingSceneRebuild.insert(request.SceneNodes.begin(), request.SceneNodes.end());
-		// and what the export makes of the nodes whose properties changed is read with it
+		// and what the export makes of the nodes whose properties or names changed is read with it
 		m_PendingPropRebuild.insert(request.NodeProps.begin(), request.NodeProps.end());
+		m_PendingRenames.insert(request.Renamed.begin(), request.Renamed.end());
 		if (error)
 			*error = failure;
 		emit rebuildFailed(failure);
@@ -2030,19 +2034,26 @@ QString nodeNameList(const CDocument &document, const std::vector<TSceneNodeId> 
 class CLodLists
 {
 public:
-	explicit CLodLists(const CDocument &document)
+	/// renamed: a node that has another name than the document gives it (the LOD lists as a rename leaves them)
+	explicit CLodLists(const CDocument &document, TSceneNodeId renamed = NoSceneNode, const QString &name = QString())
 	    : m_Document(document)
 	{
 		for (TSceneNodeId id : document.sceneNodeIds())
-			m_NodesOfName[NLMISC::toLowerAscii(toUtf8(document.sceneNode(id)->Name))].push_back(id);
+			m_NodesOfName[NLMISC::toLowerAscii(toUtf8(id == renamed ? name : document.sceneNode(id)->Name))].push_back(id);
 	}
+
+	/// The LOD list of a node in place of the one it holds
+	void setList(TSceneNodeId id, const std::vector<std::string> &list) { m_Lists[id] = list; }
 
 	/// The nodes the LOD list of a node names; the nodes of changed have list instead of their own
 	std::vector<TSceneNodeId> named(TSceneNodeId id, const std::vector<TSceneNodeId> &changed, const std::vector<std::string> &list) const
 	{
 		std::vector<std::string> own;
 		const bool replaced = std::find(changed.begin(), changed.end(), id) != changed.end();
-		if (!replaced)
+		std::map<TSceneNodeId, std::vector<std::string>>::const_iterator given = m_Lists.find(id);
+		if (!replaced && given != m_Lists.end())
+			own = given->second;
+		else if (!replaced)
 			if (const CNodePropValues *values = m_Document.nodeProps(id))
 				own = values->value(NLSCENEPROPS::LodNames).asStringList();
 		std::vector<TSceneNodeId> out;
@@ -2097,6 +2108,7 @@ public:
 private:
 	const CDocument &m_Document;
 	std::map<std::string, std::vector<TSceneNodeId>> m_NodesOfName;
+	std::map<TSceneNodeId, std::vector<std::string>> m_Lists;
 };
 
 } // namespace
@@ -2408,6 +2420,44 @@ void CDocument::applyNodeProps(const std::vector<SNodePropChange> &changes, bool
 	emit nodePropsChanged(nodes, props);
 }
 
+void CDocument::applySceneNodeName(TSceneNodeId id, const QString &name, const std::vector<SNodePropChange> &changes, bool forward)
+{
+	std::map<TSceneNodeId, SSceneNode>::iterator node = m_SceneNodes.find(id);
+	if (node == m_SceneNodes.end())
+		return;
+	node->second.Name = name;
+	QList<quint32> referrers;
+	QList<int> props;
+	std::vector<TNodePropRef> refs;
+	for (const SNodePropChange &c : changes)
+	{
+		if (!m_SceneNodes.count(c.Node))
+			continue;
+		CNodePropValues &values = m_NodeProps[c.Node];
+		values.setState(c.Prop, forward ? c.After : c.Before);
+		if (values.empty())
+			m_NodeProps.erase(c.Node);
+		refs.push_back(TNodePropRef(c.Node, c.Prop));
+		m_PendingPropRebuild.insert(TNodePropRef(c.Node, c.Prop));
+		if (!referrers.contains(c.Node))
+			referrers.append(c.Node);
+		if (!props.contains((int)c.Prop))
+			props.append((int)c.Prop);
+	}
+	if (m_Backend)
+	{
+		if (!refs.empty())
+			m_Backend->nodePropsChanged(*this, refs);
+		m_Backend->nodeNamesChanged(*this, std::vector<TSceneNodeId>(1, id));
+	}
+	m_PendingRenames.insert(id);
+	// the references by name of every node: an ambiguous name may be one node's alone now, a name no node had may name this one
+	refreshNodePropProblems();
+	if (!m_RebuildTimer->isActive())
+		m_RebuildTimer->start();
+	emit sceneNodeRenamed(id, referrers, props);
+}
+
 void CDocument::refreshNodePropProblems()
 {
 	using namespace NLSCENEPROPS;
@@ -2587,6 +2637,745 @@ QStringList CDocument::replacedNodeTextNotes() const
 			lines << r.Line;
 	}
 	return lines;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The names of the nodes of the scene
+
+namespace {
+
+/// A file the export writes under the name of a node: what it is, and its name for a name of the node
+struct SNamedFile
+{
+	QString What;
+	std::string File;
+};
+
+/// The files the export writes under the name of a node, for that name: its shape (a node the shape process writes a shape
+/// of; the name in lower case), its vegetable and its character LOD (a node of geometry at the top of the scene with
+/// Vegetable or Export as Lod character on, not flagged not to export), its default animation (Automatic animation on, not
+/// flagged not to export, no collision mesh)
+std::vector<SNamedFile> filesNamedAfter(const SSceneNode &node, const CNodePropValues &props, const std::string &name)
+{
+	using namespace NLSCENEPROPS;
+	std::vector<SNamedFile> files;
+	const bool flaggedOff = props.value(DontExport).asBool();
+	const bool topGeometry = node.Parent == NoSceneNode && (node.PropKinds & KindGeometry) && !flaggedOff;
+	SNamedFile file;
+	if (node.Export & ExportShape)
+	{
+		file.What = "its shape";
+		file.File = NLMISC::toLowerAscii(name) + ".shape";
+		files.push_back(file);
+	}
+	if (topGeometry && props.value(Vegetable).asBool())
+	{
+		file.What = "its vegetable";
+		file.File = name + ".veget";
+		files.push_back(file);
+	}
+	if (topGeometry && props.value(CharacterLod).asBool())
+	{
+		file.What = "its character LOD";
+		file.File = name + ".clod";
+		files.push_back(file);
+	}
+	if (!flaggedOff && props.value(AutomaticAnimation).asBool() && !props.value(Collision).asBool() && !props.value(CollisionExterior).asBool())
+	{
+		file.What = "its default animation";
+		file.File = name + ".anim";
+		files.push_back(file);
+	}
+	return files;
+}
+
+/// A reference by name in words, as the node that makes it has it ("its LOD list")
+QString referenceWords(NLSCENEPROPS::TNodeProp prop)
+{
+	if (prop == NLSCENEPROPS::LodNames)
+		return "its LOD list";
+	if (prop == NLSCENEPROPS::BoneScaleNameExt)
+		return "its bone scale reference";
+	return QString("its radial normals (%1)").arg(nodePropLabel(prop));
+}
+
+/// Whether a name is the one the skeleton and animation exports find the root of a skeleton by: Bip01, compared as they
+/// compare it (the lower case of NLMISC::toLower on both sides)
+bool namesSkeletonRoot(const std::string &name)
+{
+	return NLMISC::toLower(name) == "bip01";
+}
+
+/// Whether a name makes a node a part of a skeleton to the shape process, with the nodes under it when it is at the top of
+/// the scene: one that starts with Bip, in that case of the letters
+bool namesSkeletonPart(const std::string &name)
+{
+	return name.size() >= 3 && name.compare(0, 3, "Bip") == 0;
+}
+
+/// When the Instance shape of a node names the shape of a name another node had (of has: that node, now named name): what
+/// that is after the rename; empty when it names another shape
+QString instanceShapeNote(const SSceneNode &node, const CNodePropValues &props, TSceneNodeId of, const QString &oldName, const QString &name)
+{
+	const QString shape = fromUtf8(props.value(NLSCENEPROPS::InstanceShape).asString());
+	if (shape.isEmpty() || (shape.compare(oldName, Qt::CaseInsensitive) != 0 && shape.compare(oldName + ".shape", Qt::CaseInsensitive) != 0))
+		return QString();
+	const QString written = fromUtf8(NLMISC::toLowerAscii(toUtf8(name))) + ".shape";
+	if (node.Id == of)
+		return QString("The Instance shape of '%1' is '%2', the shape of the name '%3' it had: an instance group places that shape, not '%4', which the "
+		               "export writes of the node now. Set the Instance shape again if it is to follow the name.")
+		    .arg(name, shape, oldName, written);
+	return QString("The Instance shape of '%1' is '%2', the shape of '%3' by the name it had: an instance group places that shape, not '%4', which the "
+	               "export writes of '%3' now. Set the Instance shape of '%1' again if it is to follow the name.")
+	    .arg(node.Name, shape, name, written);
+}
+
+} // namespace
+
+QString CDocument::sceneNodeRenameUnavailable() const
+{
+	if (m_Reloading)
+		return "The file is being loaded again: it takes edits when the load is done.";
+	if (m_LoadState != LoadLoaded)
+		return "The file is not loaded.";
+	if (readOnly())
+		return m_ReadOnlyReason;
+	if (!m_Backend)
+		return "The document has no backend.";
+	return QString();
+}
+
+bool CDocument::canRenameSceneNode(TSceneNodeId id, QString *reason) const
+{
+	QString why = sceneNodeRenameUnavailable();
+	if (why.isEmpty() && !sceneNode(id))
+		why = QString("There is no node %1 in the scene.").arg(id);
+	else if (why.isEmpty() && !m_Backend->canRenameNode(*this, id, nullptr, &why) && why.isEmpty())
+		why = QString("'%1' cannot be renamed in this file.").arg(sceneNode(id)->Name);
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CDocument::checkSceneNodeRename(TSceneNodeId id, const QString &name, QString *reason, int *references, QStringList *consequences) const
+{
+	SNodeRenamePlan plan;
+	const bool taken = planSceneNodeRename(id, name, plan, reason);
+	if (references)
+		*references = taken ? plan.References : 0;
+	if (consequences)
+		*consequences = taken ? plan.Consequences : QStringList();
+	return taken;
+}
+
+bool CDocument::renameSceneNode(TSceneNodeId id, const QString &name, QString *error, QStringList *consequences)
+{
+	if (consequences)
+		consequences->clear();
+	SNodeRenamePlan plan;
+	if (!planSceneNodeRename(id, name, plan, error))
+		return false;
+	if (plan.From == plan.To)
+		return true;
+	if (consequences)
+		*consequences = plan.Consequences;
+	m_ReplacedNodeTexts.insert(m_ReplacedNodeTexts.end(), plan.ReplacedTexts.begin(), plan.ReplacedTexts.end());
+	m_UndoStack->push(new CRenameSceneNodeCommand(this, id, plan.From, plan.To, plan.Changes, plan.Text));
+	return true;
+}
+
+bool CDocument::sceneNodeNameEdited(TSceneNodeId id) const
+{
+	const SSceneNode *now = sceneNode(id);
+	const SSceneNode *loaded = loadedSceneNode(id);
+	return now && loaded && now->Name != loaded->Name;
+}
+
+QStringList CDocument::sceneNodeNameNotes(TSceneNodeId id) const
+{
+	QStringList notes;
+	const SSceneNode *now = sceneNode(id);
+	const SSceneNode *loaded = loadedSceneNode(id);
+	const CNodePropValues *props = nodeProps(id);
+	if (!now || !loaded || !props || now->Name == loaded->Name)
+		return notes;
+	const QString note = instanceShapeNote(*now, *props, id, loaded->Name, now->Name);
+	if (!note.isEmpty())
+		notes << note;
+	return notes;
+}
+
+bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeRenamePlan &plan, QString *error) const
+{
+	using namespace NLSCENEPROPS;
+	plan = SNodeRenamePlan();
+	const auto refuse = [error](const QString &why) {
+		if (error)
+			*error = why;
+		return false;
+	};
+	// the document, the node and whether its file takes a name for it, then the name
+	QString why;
+	if (!canRenameSceneNode(id, &why))
+		return refuse(why);
+	const SSceneNode *node = sceneNode(id);
+	plan.Node = id;
+	plan.From = node->Name;
+	plan.To = name;
+	if (name.isEmpty())
+		return refuse(QString("'%1' needs a name: the export names the files of a node after it.").arg(node->Name));
+	if (name == node->Name)
+		return true;
+	const std::string from = toUtf8(node->Name);
+	const std::string to = toUtf8(name);
+	// (a lone half of a pair of UTF-16 code units is no character: it would not come back as typed)
+	if (fromUtf8(to) != name)
+		return refuse(QString("'%1' holds a part of a character that is no character on its own: type the name again.").arg(name));
+	if (!m_Backend->canRenameNode(*this, id, &name, &why))
+		return refuse(why.isEmpty() ? QString("'%1' cannot take the name '%2' in this file.").arg(node->Name, name) : why);
+	// a second root of the skeleton: the skeleton export writes the skeleton of the node named Bip01 among the nodes at the top
+	// of the scene, found without the case of the letters, and with two of them nothing says which one it finds
+	if (node->Parent == NoSceneNode && namesSkeletonRoot(to) && !namesSkeletonRoot(from))
+	{
+		for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+		{
+			if (it->first == id || it->second.Parent != NoSceneNode || !namesSkeletonRoot(toUtf8(it->second.Name)))
+				continue;
+			return refuse(QString("'%1' cannot be named '%2': the skeleton export writes the skeleton of the node named Bip01 at the top of the scene, whatever "
+			                      "the case of its letters, and '%3' is that node already. With two of them, nothing says which one the export takes. Rename "
+			                      "'%3' first, or choose another name.")
+			        .arg(node->Name, name, it->second.Name));
+		}
+	}
+	// the name of another node, the case of the letters aside: the export writes the files of a node under its name, and a
+	// reference by name takes no case
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+	{
+		if (it->first == id || it->second.Name.compare(name, Qt::CaseInsensitive) != 0)
+			continue;
+		const SSceneNode *parent = sceneNode(it->second.Parent);
+		return refuse(QString("Another node of the scene is named '%1' (%2): the export names the files of a node after it, and two names that differ only by "
+		                      "the case of their letters name one file and are one name to a LOD list. Choose a name no other node has.")
+		        .arg(it->second.Name, parent ? QString("under '%1'").arg(parent->Name) : QString("at the top of the scene")));
+	}
+	// the files the export writes under the name of the node, which the export tools refuse a name for that cannot name them
+	const CNodePropValues &props = *nodeProps(id);
+	for (const SNamedFile &file : filesNamedAfter(*node, props, to))
+	{
+		std::string reason;
+		if (!NLMISC::CFile::isUsableFileName(file.File, &reason))
+			return refuse(QString("'%1' cannot be the name of '%2': the export writes %3 under it ('%4'), and %5.")
+			        .arg(name, node->Name, file.What, fromUtf8(file.File), fromUtf8(reason)));
+	}
+
+	// the references by name of the scene (NLSCENEPROPS::nodeNameReferences): the nodes in the order of the document
+	std::vector<TSceneNodeId> ids;
+	std::vector<std::string> names;
+	std::vector<const INodePropSource *> sources;
+	std::map<TSceneNodeId, size_t> indexOf;
+	size_t self = 0;
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+	{
+		if (it->first == id)
+			self = ids.size();
+		indexOf[it->first] = ids.size();
+		ids.push_back(it->first);
+		names.push_back(toUtf8(it->second.Name));
+		std::map<TSceneNodeId, CNodePropValues>::const_iterator stored = m_NodeProps.find(it->first);
+		sources.push_back(stored != m_NodeProps.end() ? &stored->second : nullptr);
+	}
+	std::vector<SNodeNameReference> before;
+	nodeNameReferences(names, sources, before);
+	// the rows of the references that named the node and no other one, or that the node makes by its own name (its bone scale
+	// reference), with the value that makes each name the same node after the rename; and that node, by the place of the
+	// reference
+	std::map<TNodePropRef, CPropValue> rows;
+	std::map<size_t, size_t> follows;
+	const std::string fromLower = NLMISC::toLowerAscii(from);
+	for (size_t r = 0; r < before.size(); ++r)
+	{
+		const SNodeNameReference &ref = before[r];
+		if (ref.Named.size() != 1)
+			continue;
+		const bool namesNode = ref.Named[0] == self;
+		const bool byOwnName = ref.Prop == BoneScaleNameExt && ref.Node == self;
+		if (!namesNode && !byOwnName)
+			continue;
+		follows[r] = ref.Named[0];
+		const TSceneNodeId namer = ids[ref.Node];
+		const CNodePropValues *values = nodeProps(namer);
+		const TNodePropRef key(namer, ref.Prop);
+		if (ref.Prop == LodNames)
+		{
+			std::vector<std::string> list = rows.count(key) ? rows[key].asStringList() : values->value(LodNames).asStringList();
+			for (std::string &entry : list)
+				if (NLMISC::toLowerAscii(entry) == fromLower)
+					entry = to;
+			rows[key] = CPropValue::fromStringList(list);
+		}
+		else if (ref.Prop == BoneScaleNameExt)
+		{
+			// the name of the bone with the extension: the extension that gives the name of the node it names after the rename
+			const std::string bone = byOwnName ? to : names[ref.Node];
+			const std::string target = namesNode ? to : names[ref.Named[0]];
+			const QString ext = fromUtf8(values->value(BoneScaleNameExt).asString());
+			if (target.size() <= bone.size() || NLMISC::toLowerAscii(target.substr(0, bone.size())) != NLMISC::toLowerAscii(bone))
+			{
+				if (byOwnName)
+					return refuse(QString("'%1' takes its bone scale from '%2', which it names by its own name and the extension '%3': '%2' does not start "
+					                      "with '%4', so no extension would name it after the rename. Choose a name that '%2' starts with, or set the "
+					                      "Bone Scale of '%1' otherwise first.")
+					        .arg(node->Name, fromUtf8(names[ref.Named[0]]), ext, name));
+				return refuse(QString("The bone '%1' takes its scale from '%2', which it names by its own name and the extension '%3': '%4' does not start "
+				                      "with '%1', so no extension would name the node after the rename. Choose a name that starts with '%1', or set the "
+				                      "Bone Scale of '%1' otherwise first.")
+				        .arg(fromUtf8(names[ref.Node]), node->Name, ext, name));
+			}
+			rows[key] = CPropValue::fromString(target.substr(bone.size()));
+		}
+		else
+		{
+			// the pivot of a radial normal group
+			rows[key] = CPropValue::fromString(to);
+		}
+	}
+	// the rows as the file will hold them (a .max file keeps them in the Windows-1252 code page, with '_' for what it has not)
+	std::map<TNodePropRef, SNodePropState> stored;
+	std::set<TNodePropRef> replacedRows;
+	for (std::map<TNodePropRef, CPropValue>::const_iterator it = rows.begin(); it != rows.end(); ++it)
+	{
+		const TSceneNodeId namer = it->first.first;
+		const TNodeProp prop = it->first.second;
+		const SSceneNode *n = sceneNode(namer);
+		const CNodePropValues *now = nodeProps(namer);
+		std::vector<std::pair<TNodeProp, SNodePropState>> after;
+		uint replaced = 0;
+		if (!m_Backend->nodePropEdit(*this, namer, prop, &it->second, after, &replaced, &why))
+		{
+			const QString reason = why.isEmpty() ? QString("the property cannot be written to the node") : why;
+			return refuse(QString("'%1' names '%2' in %3, and the file cannot take the new name there: %4%5 Change %3 in 3ds Max first, or rename the node there.")
+			        .arg(n->Name, node->Name, referenceWords(prop), reason, reason.endsWith('.') ? QString() : QString(".")));
+		}
+		for (const std::pair<TNodeProp, SNodePropState> &state : after)
+		{
+			SNodePropChange c;
+			c.Node = namer;
+			c.Prop = state.first;
+			c.Before = now->state(state.first);
+			c.After = state.second;
+			if (state.first == prop)
+				stored[it->first] = state.second;
+			if (c.Before != c.After)
+				plan.Changes.push_back(c);
+		}
+		if (!replaced)
+			continue;
+		replacedRows.insert(it->first);
+		SReplacedNodeText r;
+		r.Node = namer;
+		r.Prop = prop;
+		r.Stored = stored[it->first];
+		// the text the reference holds now: the entry of a list that took the name, the value of another row
+		std::string held = r.Stored.Value.asString();
+		if (prop == LodNames)
+		{
+			const std::vector<std::string> &given = it->second.asStringList();
+			const std::vector<std::string> &kept = r.Stored.Value.asStringList();
+			for (size_t i = 0; i < given.size() && i < kept.size(); ++i)
+			{
+				if (given[i] != to)
+					continue;
+				held = kept[i];
+				break;
+			}
+		}
+		r.Line = QString("'%1' holds the name '%2' in %3 as '%4': a .max file keeps that text in the Windows-1252 code page, which has not every character "
+		                 "of the name, so %3 names no node there now.")
+		             .arg(n->Name, name, referenceWords(prop), fromUtf8(held));
+		plan.ReplacedTexts.push_back(r);
+		plan.Consequences << r.Line;
+	}
+	// the references as the rename leaves them: each one that followed names its node after it, or no node where the file keeps
+	// the text otherwise (said in the consequences); never another node
+	std::vector<std::string> namesAfter = names;
+	std::vector<SNodeNameReference> after;
+	{
+		namesAfter[self] = to;
+		std::vector<CNodePropValues> valuesAfter(ids.size());
+		for (size_t i = 0; i < ids.size(); ++i)
+			if (sources[i])
+				valuesAfter[i] = *static_cast<const CNodePropValues *>(sources[i]);
+		for (const SNodePropChange &c : plan.Changes)
+			valuesAfter[indexOf[c.Node]].setState(c.Prop, c.After);
+		std::vector<const INodePropSource *> sourcesAfter;
+		for (size_t i = 0; i < ids.size(); ++i)
+			sourcesAfter.push_back(&valuesAfter[i]);
+		nodeNameReferences(namesAfter, sourcesAfter, after);
+		if (after.size() != before.size())
+			return refuse(QString("The references by name of the scene would not be the same after the rename of '%1' (%2 before, %3 after): it is not made.")
+			        .arg(node->Name, QString::number(before.size()), QString::number(after.size())));
+		for (std::map<size_t, size_t>::const_iterator f = follows.begin(); f != follows.end(); ++f)
+		{
+			const SNodeNameReference &ref = after[f->first];
+			if (ref.Named.size() == 1 && ref.Named[0] == f->second)
+				continue;
+			const bool replaced = replacedRows.count(TNodePropRef(ids[ref.Node], ref.Prop)) != 0;
+			if (replaced && ref.Named.empty())
+				continue;
+			QStringList others;
+			for (size_t n : ref.Named)
+				others << QString("'%1'").arg(fromUtf8(namesAfter[n]));
+			return refuse(replaced ? QString("With the name '%1', '%2' would hold '%3' in %4 (a .max file keeps that text in the Windows-1252 code page, which "
+			                                 "has not every character of the name), and that names %5. Choose a name of characters of that code page.")
+			                             .arg(name, fromUtf8(namesAfter[ref.Node]), fromUtf8(ref.Name), referenceWords(ref.Prop), others.join(", "))
+			                       : QString("With the name '%1', %2 of '%3' would name %4: it is not made.")
+			                             .arg(name, referenceWords(ref.Prop), fromUtf8(namesAfter[ref.Node]), others.isEmpty() ? QString("no node") : others.join(", ")));
+		}
+	}
+	// a LOD list that would name its own node, or close a ring of LOD lists: no shape of any of those nodes comes out of the
+	// export (the rings the file has already are its own, said on their lists)
+	{
+		const CLodLists now(*this);
+		CLodLists then(*this, id, name);
+		for (const SNodePropChange &c : plan.Changes)
+			if (c.Prop == LodNames)
+				then.setList(c.Node, c.After.Stored ? c.After.Value.asStringList() : std::vector<std::string>());
+		const std::vector<TSceneNodeId> none;
+		const std::vector<std::string> noList;
+		const auto nameAfter = [this, id, &name](TSceneNodeId n) { return n == id ? name : sceneNode(n)->Name; };
+		for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+		{
+			const std::vector<TSceneNodeId> ring = then.ring(it->first, none, noList);
+			if (ring.empty() || !now.ring(it->first, none, noList).empty())
+				continue;
+			if (ring.size() == 1)
+				return refuse(QString("With the name '%1', the LOD list of '%2' would name its own node: a node in a LOD list gives no shape of its own, so the "
+				                      "export would write no shape of '%2'. Take the name out of that list first, or choose another name.")
+				        .arg(name, nameAfter(ring[0])));
+			QStringList members;
+			for (TSceneNodeId n : ring)
+				members << QString("'%1'").arg(nameAfter(n));
+			const QString last = members.takeLast();
+			return refuse(QString("With the name '%1', the LOD lists of %2 and %3 would name each other in a ring: a node in a LOD list gives no shape of its "
+			                      "own, so the export would write no shape of any of them. Take a name out of one of these lists first, or choose another "
+			                      "name.")
+			        .arg(name, members.join(", "), last));
+		}
+	}
+
+	// the name of the step, and what the rename says besides
+	int lists = 0, pivots = 0, bones = 0;
+	for (const SNodePropChange &c : plan.Changes)
+	{
+		if (c.Prop == LodNames)
+			++lists;
+		else if (c.Prop == BoneScaleNameExt)
+			++bones;
+		else
+			++pivots;
+	}
+	plan.References = lists + pivots + bones;
+	QStringList parts;
+	if (lists)
+		parts << (lists == 1 ? QString("1 LOD list") : QString("%1 LOD lists").arg(lists));
+	if (pivots)
+		parts << (pivots == 1 ? QString("1 radial normal group") : QString("%1 radial normal groups").arg(pivots));
+	if (bones)
+		parts << (bones == 1 ? QString("1 bone scale") : QString("%1 bone scales").arg(bones));
+	plan.Text = QString("Rename '%1' to '%2'").arg(plan.From, plan.To);
+	if (!parts.isEmpty())
+	{
+		const QString last = parts.takeLast();
+		plan.Text += QString(" (and in %1)").arg(parts.isEmpty() ? last : QString("%1 and %2").arg(parts.join(", "), last));
+	}
+	if (!plan.ReplacedTexts.empty())
+		plan.Text += " (a character the file cannot store was replaced by '_' there)";
+
+	// What the rename changes for the export beyond the name of the node, a sentence each (a reference that followed into a
+	// text the file stores otherwise is said above). The words for what the export does are those of the export tools: the
+	// shape process for the LOD lists and the files, the skeleton and animation exports for the root of a skeleton, the
+	// instance group export for the names of a group, the reference exporter plugin for what the headless tools do not read
+	// (the pivots of radial normals, the bone scale references).
+	QStringList &said = plan.Consequences;
+	const auto where = [this](TSceneNodeId n) {
+		const SSceneNode *parent = sceneNode(sceneNode(n)->Parent);
+		return parent ? QString("under '%1'").arg(parent->Name) : QString("at the top of the scene");
+	};
+	// whether a LOD list names a node, by the references of the scene before or after the rename
+	const auto lodNamed = [](const std::vector<SNodeNameReference> &refs, size_t n) {
+		for (const SNodeNameReference &ref : refs)
+			if (ref.Prop == LodNames && std::find(ref.Named.begin(), ref.Named.end(), n) != ref.Named.end())
+				return true;
+		return false;
+	};
+	const bool lodAfter = lodNamed(after, self);
+	const bool geometry = (node->PropKinds & KindGeometry) != 0;
+	const bool shapeNow = (node->Export & ExportShape) != 0;
+	const QString ownShape = fromUtf8(NLMISC::toLowerAscii(from)) + ".shape";
+
+	// 1. The references by name that did not follow, as they named no node or several, and that name other nodes after the
+	// rename. The shape process gives a node that a LOD list names no shape of its own, builds the shape of the node of the
+	// list with the one node of each name of it, and builds no shape of a node whose list holds a name several nodes have.
+	for (size_t r = 0; r < before.size(); ++r)
+	{
+		const SNodeNameReference &was = before[r], &is = after[r];
+		if (follows.count(r) || was.Named == is.Named)
+			continue;
+		const QString namer = fromUtf8(names[was.Node]);
+		if (was.Prop == BoneScaleNameExt && was.Node == self)
+		{
+			// the bone scale reference of the node itself is its own name with the extension: another name after the rename
+			const QString start = QString("'%1' takes its bone scale from the node that its own name and its bone reference name extension name together, '%2' "
+			                              "now, a name %3: renamed to '%4', ")
+			                          .arg(node->Name, fromUtf8(was.Name),
+			                              was.Named.empty() ? QString("no node has") : QString("%1 nodes have").arg(was.Named.size()), name);
+			if (is.Named.size() == 1)
+			{
+				said << start + QString("it takes it from '%1', which an export from 3ds Max then measures the scale of the bone against.").arg(fromUtf8(is.Name));
+			}
+			else if (is.Named.size() > 1 && was.Named.empty())
+			{
+				QStringList nodes;
+				for (size_t n : is.Named)
+					nodes << QString("'%1' %2").arg(fromUtf8(namesAfter[n]), where(ids[n]));
+				said << start + QString("that is '%1', a name %2 nodes have (%3), which is an error of the file: no export follows a name several nodes have. Give "
+				                        "each of these nodes a name of its own, or choose another name for '%4'.")
+				                    .arg(fromUtf8(is.Name), QString::number(is.Named.size()), nodes.join("; "), node->Name);
+			}
+			continue;
+		}
+		const bool selfWas = std::find(was.Named.begin(), was.Named.end(), self) != was.Named.end();
+		const bool selfIs = std::find(is.Named.begin(), is.Named.end(), self) != is.Named.end();
+		QString head;
+		if (was.Prop == LodNames)
+			head = QString("'%1' names '%2' in its LOD list").arg(namer, fromUtf8(was.Name));
+		else if (was.Prop == BoneScaleNameExt)
+			head = QString("'%1' takes its bone scale from the node named '%2' (its own name with its bone reference name extension)").arg(namer, fromUtf8(was.Name));
+		else
+			head = QString("'%1' names '%2' as the pivot of its radial normals (%3)").arg(namer, fromUtf8(was.Name), nodePropLabel(was.Prop));
+		if (selfIs && !selfWas)
+		{
+			// a name no node had: it names this node after the rename
+			QString tail;
+			if (was.Prop == LodNames)
+			{
+				// (a node that is a LOD itself has its own list read by no build)
+				const bool listRead = !lodNamed(after, was.Node);
+				if (listRead && shapeNow)
+					tail = QString("'%1' is the LOD it names, so the export builds it into the shape of '%2' and no longer writes its own shape ('%3')")
+					           .arg(node->Name, namer, ownShape);
+				else if (listRead && geometry)
+					tail = QString("'%1' is the LOD it names, so the export builds it into the shape of '%2'").arg(node->Name, namer);
+				else if (listRead)
+					tail = QString("'%1' is the LOD it names, and the export finds no mesh on it for the shape of '%2'").arg(node->Name, namer);
+				else if (shapeNow)
+					tail = QString("'%1' is the LOD it names, so the export no longer writes its own shape ('%3') and builds it into no other: '%2' is a LOD "
+					               "itself, and no build reads its LOD list")
+					           .arg(node->Name, namer, ownShape);
+				else
+					tail = QString("'%1' is the LOD it names, in no shape of the export: '%2' is a LOD itself, and no build reads its LOD list").arg(node->Name, namer);
+			}
+			else if (was.Prop == BoneScaleNameExt)
+			{
+				tail = QString("'%1' is that node, which an export from 3ds Max then measures the scale of the bone against").arg(node->Name);
+			}
+			else
+			{
+				tail = QString("'%1' is that pivot, which an export from 3ds Max then turns the normals of that smoothing group away from").arg(node->Name);
+			}
+			said << QString("%1, and no node has that name now: renamed to '%2', %3.").arg(head, name, tail);
+		}
+		else if (selfWas && !selfIs)
+		{
+			// a name the node shared with others, which no export followed: one node less has it
+			const QString ownAgain = was.Prop == LodNames && !lodAfter && geometry
+			    ? QString("; '%1' is no LOD by its name then, and the export writes a shape of its own of it again unless its other properties keep it out")
+			          .arg(node->Name)
+			    : QString();
+			const QString notFollowed = was.Prop == LodNames ? QString("so that no export follows it and builds no shape of '%1'").arg(namer)
+			                                                 : QString("so that no export follows it");
+			if (is.Named.size() == 1)
+			{
+				const TSceneNodeId other = ids[is.Named[0]];
+				QString tail;
+				if (was.Prop == LodNames && (sceneNode(other)->PropKinds & KindGeometry))
+					tail = QString("which the export then builds into the shape of '%1' as that LOD").arg(namer);
+				else if (was.Prop == LodNames)
+					tail = QString("on which the export then finds no mesh for the shape of '%1'").arg(namer);
+				else if (was.Prop == BoneScaleNameExt)
+					tail = QString("which an export from 3ds Max then measures the scale of the bone against");
+				else
+					tail = QString("which is that pivot then");
+				said << QString("%1, a name two nodes have now ('%2' %3 and '%4' %5), %6: renamed to '%7', '%2' leaves the name to the other node, %8%9.")
+				            .arg(head, node->Name, where(id), sceneNode(other)->Name, where(other), notFollowed, name, tail, ownAgain);
+			}
+			else if (was.Prop == LodNames)
+			{
+				said << QString("%1, a name %2 nodes have now, %3: renamed to '%4', '%5' is no longer one of them, but %6 nodes still have the name and the "
+				                "error of the file stays%7.")
+				            .arg(head, QString::number(was.Named.size()), notFollowed, name, node->Name, QString::number(is.Named.size()), ownAgain);
+			}
+		}
+	}
+
+	// 2. An Instance shape that names the shape of the old name, which follows no rename (it names a shape, not a node)
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+	{
+		const QString note = instanceShapeNote(it->second, *nodeProps(it->first), id, plan.From, name);
+		if (!note.isEmpty())
+			said << note;
+	}
+
+	// 3. The skeleton. The skeleton export writes the skeleton of the node named Bip01 among the nodes at the top of the
+	// scene; the animation export takes that node first, with the nodes under it, and without one at the top the first node
+	// of that name anywhere, in the order of the file. Both find it without the case of the letters (namesSkeletonRoot).
+	const auto rootsOf = [&](const std::vector<std::string> &nodeNames, TSceneNodeId &skeleton, TSceneNodeId &animation) {
+		skeleton = animation = NoSceneNode;
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			if (!namesSkeletonRoot(nodeNames[i]))
+				continue;
+			if (skeleton == NoSceneNode && sceneNode(ids[i])->Parent == NoSceneNode)
+				skeleton = ids[i];
+			if (animation == NoSceneNode)
+				animation = ids[i];
+		}
+		if (skeleton != NoSceneNode)
+			animation = skeleton;
+	};
+	TSceneNodeId skeletonWas, animationWas, skeletonIs, animationIs;
+	rootsOf(names, skeletonWas, animationWas);
+	rootsOf(namesAfter, skeletonIs, animationIs);
+	if (skeletonWas == id && skeletonIs == NoSceneNode)
+		said << QString("The skeleton export writes the skeleton of the node named Bip01 at the top of the scene: renamed to '%1', '%2' is no longer that node, "
+		                "and the export writes no skeleton of this file.")
+		            .arg(name, node->Name);
+	else if (skeletonWas == id && skeletonIs != id)
+		said << QString("The skeleton export writes the skeleton of the node named Bip01 at the top of the scene: renamed to '%1', '%2' is no longer that node, "
+		                "and the export writes the skeleton of '%3' in its place.")
+		            .arg(name, node->Name, sceneNode(skeletonIs)->Name);
+	else if (skeletonWas != id && skeletonIs == id)
+		said << QString("The skeleton export writes the skeleton of the node named Bip01 at the top of the scene, whatever the case of the letters: renamed to "
+		                "'%1', '%2' is that node, and the export writes a skeleton of it and the nodes under it.")
+		            .arg(name, node->Name);
+	// (a node with Export node animation on is in the animation by that switch, whatever its name)
+	const bool animated = props.value(ExportNodeAnimation).asBool();
+	if (animationWas == id && animationIs == NoSceneNode && !animated)
+		said << QString("The animation export takes the node named Bip01 first, with the nodes under it: renamed to '%1', '%2' is no longer that node, and the "
+		                "animation of this file no longer holds its animation and that of the nodes under it (a node with Export node animation on keeps "
+		                "its own).")
+		            .arg(name, node->Name);
+	else if (animationWas == id && animationIs != id && animationIs != NoSceneNode)
+		said << QString("The animation export takes the node named Bip01 first, with the nodes under it: renamed to '%1', '%2' is no longer that node, and the "
+		                "export takes '%3' in its place.")
+		            .arg(name, node->Name, sceneNode(animationIs)->Name);
+	else if (animationWas != id && animationIs == id && !animated)
+		said << QString("The animation export takes the node named Bip01 first, whatever the case of the letters, with the nodes under it: renamed to '%1', "
+		                "'%2' is that node, and the animation of this file holds its animation and that of the nodes under it.")
+		            .arg(name, node->Name);
+	// a part of a skeleton: the bones are bound by their names to what other files export of the skeleton; and a name that
+	// starts with Bip, which makes a node a part of a skeleton to the shape process, with the nodes under it when it is at the
+	// top of the scene
+	const bool partWas = namesSkeletonPart(from), partIs = namesSkeletonPart(to);
+	const SSceneNode *top = node;
+	while (const SSceneNode *parent = sceneNode(top->Parent))
+		top = parent;
+	const bool underSkeleton = top != node && namesSkeletonPart(toUtf8(top->Name));
+	if (node->Export & ExportSkeleton)
+		said << QString("'%1' is a part of a skeleton: the skinned meshes and the animations of other files name the bones of a skeleton, and they do "
+		                "not follow a rename. Rename the bone in those files too.")
+		            .arg(node->Name);
+	if (!(node->Export & ExportSkeleton) && partIs)
+		said << QString("A name that starts with Bip makes '%1' a part of a skeleton to the export, with the nodes under it when it is at the top of "
+		                "the scene: it writes no shape of them.")
+		            .arg(name);
+	else if ((node->Export & ExportSkeleton) && partWas && !partIs && !underSkeleton)
+		said << (node->Parent == NoSceneNode && !node->Children.empty()
+		        ? QString("A name that starts with Bip made '%1' a part of a skeleton to the export, with the nodes under it: renamed to '%2' it is none, nor "
+		                  "are the nodes under it whose own names do not start with Bip, and the export writes a shape of each of them that is a mesh it "
+		                  "exports.")
+		              .arg(node->Name, name)
+		        : QString("A name that starts with Bip made '%1' a part of a skeleton to the export: renamed to '%2' it is none, and the export writes a shape "
+		                  "of it if it is a mesh it exports.")
+		              .arg(node->Name, name));
+
+	// 4. A morph target: the mesh build names a blend shape after its target node, and the animation builds name the track
+	// of the blend shape so
+	for (TSceneNodeId user : m_Backend->morphTargetUsers(*this, id))
+	{
+		if (const SSceneNode *mesh = sceneNode(user))
+			said << QString("'%1' is a morph target of '%2': the export names the blend shape after its target node, in the shape of '%2' and in the animation "
+			                "track of the blend shape, '%3MorphFactor' in place of '%1MorphFactor'; the animations exported from other files name that track by "
+			                "the old name and do not follow the rename.")
+			            .arg(node->Name, mesh->Name, name);
+	}
+
+	// 5. The files the export names after the node, which it writes under the new name (a node that a LOD list names, or that
+	// its name makes a part of a skeleton, gives no shape of its own: said above)
+	{
+		SSceneNode renamed = *node;
+		if (lodAfter || partIs)
+			renamed.Export &= ~(uint32)ExportShape;
+		const std::vector<SNamedFile> was = filesNamedAfter(*node, props, from), is = filesNamedAfter(renamed, props, to);
+		QStringList files;
+		for (const SNamedFile &old : was)
+			for (const SNamedFile &now : is)
+				if (old.What == now.What && old.File != now.File)
+					files << QString("'%1' in place of '%2' (%3)").arg(fromUtf8(now.File), fromUtf8(old.File), old.What);
+		if (!files.isEmpty())
+			said << QString("The export names files after the node: renamed to '%1', it writes %2; the files of an earlier export stay under the old name, and "
+			                "what names them outside this file (a sheet, an instance group or a vegetable set of another file) does not follow the rename.")
+			            .arg(name, files.join(", "));
+	}
+
+	// 6. The names the instance group export takes from the node: that of its instance when it has no Instance name (a mesh
+	// or a helper that is no portal, cluster or collision mesh), that of a cluster always, that of a dynamic portal without an
+	// Instance name. The game finds the instances and the dynamic portals of a group by these names.
+	const QString group = fromUtf8(props.value(InstanceGroup).asString());
+	if (!group.isEmpty())
+	{
+		const sint32 accelerator = props.value(AccelType).asInt();
+		const bool unnamed = props.value(InstanceName).asString().empty();
+		if (accelerator == 0 && unnamed && nodePropApplies(*node, InstanceName) && !props.value(Collision).asBool())
+			said << QString("'%1' is in the instance group '%2' without an Instance name, so the export names its instance after the node, '%3' in place of "
+			                "'%1'; the game finds an instance by its name (the parts of a door, the flag and the buildings of an outpost, what is played on "
+			                "an instance), and what names '%1' there does not follow the rename.")
+			            .arg(node->Name, group, name);
+		else if (accelerator == 2 && geometry)
+			said << QString("'%1' is a cluster of the instance group '%2', and the export names a cluster after its node, '%3' in place of '%1'; what names "
+			                "the cluster outside this file does not follow the rename.")
+			            .arg(node->Name, group, name);
+		else if (accelerator == 1 && props.value(AccelDynamicPortal).asBool() && unnamed && geometry)
+			said << QString("'%1' is a dynamic portal of the instance group '%2' without an Instance name, so the export names the portal after the node, "
+			                "'%3' in place of '%1'; the game opens and closes a dynamic portal by its name, and what names '%1' there does not follow the "
+			                "rename.")
+			            .arg(node->Name, group, name);
+	}
+
+	// 7. Other files. An XRef object finds the node it shows by the name of the node, without the case of the letters. The
+	// editor opens no other file to look for one, so this is said for every node of a kind whose object the export takes
+	// through an XRef object: geometry, a light, a NeL object, and a node that shows an object of another file itself.
+	if (NLMISC::toLowerAscii(from) != NLMISC::toLowerAscii(to))
+	{
+		switch (node->Kind)
+		{
+		case SceneNodeMesh:
+		case SceneNodeShape:
+		case SceneNodeLight:
+		case SceneNodeParticles:
+		case SceneNodeNelObject:
+		case SceneNodeXRef:
+			said << QString("Another file can show '%1' as an XRef object, which finds the node by its name: the editor does not see such files, and their "
+			                "export no longer finds the node once it is renamed to '%2'.")
+			            .arg(node->Name, name);
+			break;
+		default:
+			break;
+		}
+	}
+	return true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2840,6 +3629,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 			m_NodeProps[result.SceneNodes[i].Id] = result.NodeProps[i];
 	m_LoadedNodeProps = m_NodeProps;
 	m_PendingPropRebuild.clear();
+	m_PendingRenames.clear();
 	m_ReplacedNodeTexts.clear();
 	refreshNodePropProblems();
 	clearSelection();

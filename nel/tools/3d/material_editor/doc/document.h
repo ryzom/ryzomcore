@@ -295,6 +295,50 @@ public:
 	QString nodePropNote(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop) const;
 
 	// -----------------------------------------------------------------------------------------
+	// The names of the nodes of the scene (undoable commands)
+
+	/// Whether a node takes a new name at all: the document takes edits, and its backend writes the names of nodes and
+	/// this one's (IBackend::canRenameNode; a model file binds its nodes by their names). False with the reason. A given
+	/// name may still be refused (checkSceneNodeRename).
+	bool canRenameSceneNode(TSceneNodeId id, QString *reason = nullptr) const;
+	/// Whether renameSceneNode would take the name, without renaming: the checks of the rename itself, in their order. False
+	/// with the reason of the refusal. references receives how many references by name would take the new name (0 for the
+	/// name the node has), consequences what the rename would change for the export besides (renameSceneNode).
+	bool checkSceneNodeRename(TSceneNodeId id, const QString &name, QString *reason = nullptr, int *references = nullptr,
+	    QStringList *consequences = nullptr) const;
+	/// Gives a node of the scene another name, as one undo step named after it and the references that follow it ("Rename
+	/// 'RenLod1' to 'tree_lod1' (and in 1 LOD list)"). A reference by name that named the node and no other one
+	/// (NLSCENEPROPS::nodeNameReferences: a name of a LOD list, the pivot of a radial normal group, a bone scale reference)
+	/// names it after the step, and the bone scale reference of the node itself names the node it named: the rows of those
+	/// nodes take the new name in the same step. Refused with the reason, and nothing changes: an empty name; a name another
+	/// node of the scene has, the case of the letters aside (the files of the two would be one); a name that cannot name a
+	/// file, for a node the export names a file after (its shape, its vegetable, its character LOD, its default animation);
+	/// a reference that cannot follow (a bone scale reference that no extension makes name the node after the step, a row the
+	/// file cannot hold the new text in, a text the file stores otherwise that would name another node); a LOD list that would
+	/// name its own node or close a ring of LOD lists; a name that would make the node a second root of the skeleton (the
+	/// skeleton export takes the node named Bip01 at the top of the scene, whatever the case of the letters). Nothing happens
+	/// for the name the node has already. consequences receives what the rename changes for the export beyond the name of
+	/// the node, a sentence each that names the node, the property and what the export then does; a caller that asks the user
+	/// asks with them before the rename (checkSceneNodeRename gives the same list), one that does not gives them with its
+	/// answer:
+	/// - a reference by name that did not follow because it named no node or several, and names another set of nodes after
+	///   the rename (a LOD list entry that named no node names this one, which then gives no shape of its own; a name two
+	///   nodes shared is one node's alone); a reference that followed into a text the file stores otherwise and names no node;
+	/// - an Instance shape that names the shape of the old name;
+	/// - the root of the skeleton (the node named Bip01, to the skeleton and animation exports) renamed away or made, a part
+	///   of a skeleton whose bones other files name, a name that makes the node a part of a skeleton or no longer one;
+	/// - the meshes the node is a morph target of (the blend shape and its animation track are named after the target);
+	/// - the files the export names after the node, under their old and new names; the name of the instance, the cluster or
+	///   the dynamic portal of an instance group that the export takes from the node;
+	/// - that other files may show the node as an XRef object, which finds it by its name (the editor does not see them).
+	bool renameSceneNode(TSceneNodeId id, const QString &name, QString *error = nullptr, QStringList *consequences = nullptr);
+	/// The name of a node differs from the load or the last save.
+	bool sceneNodeNameEdited(TSceneNodeId id) const;
+	/// What is to know of the name of a node as it is now: its Instance shape names the shape of the name it had when the file
+	/// was loaded or last saved. Empty when nothing.
+	QStringList sceneNodeNameNotes(TSceneNodeId id) const;
+
+	// -----------------------------------------------------------------------------------------
 	// Shapes
 
 	/// The shapes of the file, built in memory (the .max shape build or the assimp import and build,
@@ -318,7 +362,7 @@ public:
 	/// The shapes whose build read the node (SDocShape::UsedNodes).
 	std::vector<int> shapesUsing(TNodeId id) const;
 	/// A shape rebuild is scheduled (it runs from the event loop).
-	bool rebuildPending() const { return !m_PendingRebuild.empty() || !m_PendingSceneRebuild.empty() || !m_PendingPropRebuild.empty(); }
+	bool rebuildPending() const { return !m_PendingRebuild.empty() || !m_PendingSceneRebuild.empty() || !m_PendingPropRebuild.empty() || !m_PendingRenames.empty(); }
 	/// The scheduled rebuild waits for the shared build another document's load holds in its thread
 	/// (IBackend::tryRebuildShapes): the shapes stay as they are, and it runs when a load ends
 	/// (CSession::sharedBuildReleased). The edit, its undo step and the panels are there already.
@@ -527,6 +571,10 @@ signals:
 	/// ExportText, LodOf, InstanceGroup, Shapes); a node may have gained a shape (shapes() grew) or lost its own
 	/// (shapesRebuilt tells the shapes).
 	void sceneNodesChanged(const QList<quint32> &nodes);
+	/// A node of the scene was renamed (a command done or undone), and the NeL properties of the nodes referrers that named
+	/// it changed with it (props: the rows, NLSCENEPROPS::TNodeProp): one signal for the step, no nodePropsChanged. What the
+	/// export makes of the nodes follows with the rebuild (sceneNodesChanged).
+	void sceneNodeRenamed(quint32 node, const QList<quint32> &referrers, const QList<int> &props);
 	/// The lights of the file were read again after properties of a light changed (the rebuild that follows the
 	/// edit): what the backend gives of them (CMaxBackend::fileLights) is as the nodes are now.
 	void fileLightsChanged();
@@ -575,6 +623,12 @@ private:
 	/// Gives properties of nodes the new state of each change (forward) or the old one (CSetNodePropsCommand): the
 	/// backend follows, the problems of the names are found again, the rebuild is scheduled.
 	void applyNodeProps(const std::vector<SNodePropChange> &changes, bool forward);
+	/// Gives a node a name, and the properties of the nodes that follow it the new state of each change (forward) or the old
+	/// one (CRenameSceneNodeCommand): the backend follows, the problems of the names are found again, the rebuild is
+	/// scheduled, sceneNodeRenamed tells the step.
+	void applySceneNodeName(TSceneNodeId id, const QString &name, const std::vector<SNodePropChange> &changes, bool forward);
+	/// Why no node takes a new name now (the state of the document); empty when they do
+	QString sceneNodeRenameUnavailable() const;
 	/// One edit of setNodeProp or resetNodeProp (value NULL: taken out), as planNodePropEdit makes it
 	/// (text: the name of the step when it is not that of this row alone)
 	bool pushNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value, int interaction,
@@ -665,6 +719,8 @@ private:
 	std::map<TSceneNodeId, std::vector<SNodePropProblem>> m_NodePropProblems;
 	/// The properties changed since the last rebuild: the rebuild reads what the export makes of the nodes again
 	std::set<TNodePropRef> m_PendingPropRebuild;
+	/// The nodes renamed since the last rebuild
+	std::set<TSceneNodeId> m_PendingRenames;
 	/// The texts of node properties of this session in which the file's form replaced a character: the next save
 	/// tells the lines whose text is still stored; a revert forgets them.
 	struct SReplacedNodeText
@@ -690,6 +746,24 @@ private:
 	/// order, then the states of the properties the backend says the nodes have after it. False with the reason.
 	bool planNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
 	    SNodePropPlan &plan, QString *error) const;
+	/// What a rename makes of the scene (planSceneNodeRename)
+	struct SNodeRenamePlan
+	{
+		TSceneNodeId Node = NoSceneNode;
+		QString From, To;
+		/// The rows of the nodes that name the node, as the file will hold them after the step
+		std::vector<SNodePropChange> Changes;
+		std::vector<SReplacedNodeText> ReplacedTexts;
+		/// How many references by name follow
+		int References = 0;
+		/// The name of the step
+		QString Text;
+		/// What the rename changes for the export beyond the name of the node (renameSceneNode)
+		QStringList Consequences;
+	};
+	/// A rename as renameSceneNode makes it, without making it: every check of the rename in its order, then the rows of the
+	/// nodes that follow it as the backend says the file holds them. False with the reason.
+	bool planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeRenamePlan &plan, QString *error) const;
 	/// While a call of several rows makes its steps: what they changed, told once at its end (endNodePropBatch)
 	int m_NodePropBatch = 0;
 	QList<quint32> m_BatchNodes;

@@ -157,9 +157,22 @@ public:
 	/// The nodes of the file as loaded take the entries of the document's values: an entry whose properties are all
 	/// as the file was loaded gets the bytes it was loaded with, so that undoing an edit leaves the file as it was.
 	void nodePropsChanged(const CDocument &document, const std::vector<TNodePropRef> &changed) override;
-	/// The properties of the request are put into the scene the build reads, the shapes that depend on them are
-	/// built again (a node may gain a shape or lose its own), and what the export makes of every node is read again.
+	/// The properties and the names of the request are put into the scene the build reads, the shapes that depend on them
+	/// are built again (a node may gain a shape or lose its own), the shapes of a renamed node take its name, and what the
+	/// export makes of every node is read again.
 	TRebuildOutcome tryRebuild(const CDocument &document, const SRebuildRequest &request, SRebuildResult &result, QString &error) override;
+	/// The name of a node is its name chunk, which the library writes as it is given (CNodeImpl::setUserName): refused for a
+	/// file the editor does not save, a node that was not read, a name the library does not take. A node whose stored name
+	/// is no text (a NUL in it, a half of a pair of UTF-16 code units) takes a name as any other: the document shows what
+	/// the stored name reads as, the file keeps it as it is stored until the node is renamed, and the undo of that rename
+	/// puts its code units back (m_NameUnits).
+	bool canRenameNode(const CDocument &document, TSceneNodeId node, const QString *name, QString *reason) const override;
+	/// The nodes of the file as loaded take the names of the document (a save writes the name of every node that the
+	/// document names otherwise than the file as loaded), and the scene of the view takes them at the next rebuild.
+	void nodeNamesChanged(const CDocument &document, const std::vector<TSceneNodeId> &nodes) override;
+	/// The nodes whose object has a morph modifier with the node among its targets, as the shape and animation exports
+	/// find the targets of a mesh.
+	std::vector<TSceneNodeId> morphTargetUsers(const CDocument &document, TSceneNodeId node) const override;
 
 	/// A hook for the tests alone, which the editor never sets: called by load() while it holds the shared build's
 	/// lock, after the file was read (NULL: none). It lets a test hold a load at that point.
@@ -323,8 +336,22 @@ private:
 	/// The entries of m_Loaded that the scene of the view (m_Scene) has not yet: a rebuild copies them under the
 	/// shared build.
 	std::set<TEntryKey> m_ScenePropsPending;
-	/// Entries that could not be brought in step with the document: a save refuses while there is one.
+	/// Entries that could not be brought in step with the document, and names: a save refuses while there is one.
 	mutable QStringList m_PropErrors;
+	/// The nodes whose name the scene of the view (m_Scene) has not yet: a rebuild gives it to them under the shared build
+	std::set<TSceneNodeId> m_SceneNamesPending;
+	/// The names nodes had and have since the last rebuild (lower case): the shapes whose LOD lists name one of them are built
+	/// again, a LOD list finding another node by such a name (a save that reads the scene again keeps them)
+	std::set<std::string> m_RenamedNames;
+	/// The nodes whose name is no text in the file as loaded (CNodeImpl::userNameIsText): the name the document shows for
+	/// it, which is what it reads as, and the code units the file stores. The file keeps them while the document shows that
+	/// name, and gets them back when a rename of the node is undone.
+	std::map<TSceneNodeId, std::pair<QString, ucstring>> m_NameUnits;
+	/// Whether a node of a scene of this file has the name the document gives its node: its stored name read as text.
+	static bool hasName(PIPELINE::MAX::BUILTIN::CNodeImpl &node, const QString &name);
+	/// Gives a node of a scene of this file the name the document gives the node of an id: the text of it, or the code units
+	/// of m_NameUnits where the document gives the name it shows for them. False with why as the library refuses.
+	bool putName(PIPELINE::MAX::BUILTIN::CNodeImpl &node, TSceneNodeId id, const QString &name, std::string &why) const;
 	double m_SceneReadSeconds = 0.0;
 	/// During a rebuild: the document whose parameters the build reads.
 	const CDocument *m_Building;

@@ -175,8 +175,12 @@ struct SRebuildRequest
 	/// NeL properties of scene nodes that changed: what the export makes of the nodes is read again, and the shapes
 	/// that depend on a changed property are built again (a node may gain a shape or lose its own).
 	std::vector<TNodePropRef> NodeProps;
+	/// Scene nodes whose name changed (a rename, its undo or redo): the scene the build reads takes the names of the
+	/// document, what the export makes of the nodes is read again, the shapes that depend on the names are built again
+	/// and the shapes of the nodes take their names.
+	std::vector<TSceneNodeId> Renamed;
 
-	bool empty() const { return Materials.empty() && SceneNodes.empty() && NodeProps.empty(); }
+	bool empty() const { return Materials.empty() && SceneNodes.empty() && NodeProps.empty() && Renamed.empty(); }
 };
 
 /// One rebuilt shape: its index in the document's shapes and its new content.
@@ -286,9 +290,9 @@ public:
 	{
 		return rebuildShapes(document, request, updates, error) ? RebuildDone : RebuildFailed;
 	}
-	/// tryRebuildShapes for a request that may hold changed node properties (SRebuildRequest::NodeProps), which
-	/// change more than the shapes the document has. The default builds the shapes of the request and leaves the
-	/// nodes as they are: a backend that stores node properties overrides it.
+	/// tryRebuildShapes for a request that may hold changed node properties or names (SRebuildRequest::NodeProps,
+	/// Renamed), which change more than the shapes the document has. The default builds the shapes of the request and
+	/// leaves the nodes as they are: a backend that stores node properties or renames nodes overrides it.
 	virtual TRebuildOutcome tryRebuild(const CDocument &document, const SRebuildRequest &request, SRebuildResult &result, QString &error)
 	{
 		return tryRebuildShapes(document, request, result.Updates, error);
@@ -475,6 +479,38 @@ public:
 		(void)node;
 		(void)prop;
 		return QString();
+	}
+	//@}
+
+	//! \name The names of the nodes of the scene
+	//@{
+	/// Whether a save can write a new name of a node (name NULL: whether the node takes a new name at all); reason says
+	/// why not, in the words of an artist. The document checked its own rules before (the name is not empty, no other node
+	/// has it, the files the export names after the node can have it). The default refuses.
+	virtual bool canRenameNode(const CDocument &document, TSceneNodeId node, const QString *name, QString *reason) const
+	{
+		(void)document;
+		(void)node;
+		(void)name;
+		if (reason)
+			*reason = "This kind of model does not rename its nodes in the editor.";
+		return false;
+	}
+	/// The document changed the names of these nodes (a rename done or undone): the backend brings what a save writes in
+	/// step with SSceneNode::Name.
+	virtual void nodeNamesChanged(const CDocument &document, const std::vector<TSceneNodeId> &nodes)
+	{
+		(void)document;
+		(void)nodes;
+	}
+	/// The nodes whose export names a node by its name without a NeL property that holds the name: the meshes it is a
+	/// morph target of (the export names the blend shape of their shape and its animation track after the target node).
+	/// A rename says so (CDocument::renameSceneNode). None by default.
+	virtual std::vector<TSceneNodeId> morphTargetUsers(const CDocument &document, TSceneNodeId node) const
+	{
+		(void)document;
+		(void)node;
+		return std::vector<TSceneNodeId>();
 	}
 	//@}
 

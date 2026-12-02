@@ -39,6 +39,7 @@
 #include "ui/document_binding.h"
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
+#include "ui/node_page.h"
 #include "ui/sample_cache.h"
 #include "ui/session_controller.h"
 #include "viewport/viewport_widget.h"
@@ -359,6 +360,9 @@ CEditorFixture::CEditorFixture(TViewportDriver driver)
 	controller()->setRevertQuestion([](const QString &, int) { return true; });
 	// another file replaces the scene with its edits dropped, never a dialog (the tests of the question set their own)
 	controller()->setCloseQuestion([](const QStringList &) { return CSessionController::CloseDiscard; });
+	// a rename that changes more than the name of its node is made as asked, never a dialog (the tests of the question set
+	// their own)
+	window()->nodePage()->setRenameQuestion([](const QString &, const QString &, const QStringList &) { return true; });
 	controller()->setThumbnailFolder(Project.scratch().filePath("thumbnails/"));
 }
 

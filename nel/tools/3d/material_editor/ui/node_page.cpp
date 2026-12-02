@@ -3,6 +3,7 @@
  * \brief The Node page of the right-hand panel: the NeL properties of the selected nodes of the scene.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -37,10 +38,12 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QToolTip>
 #include <QVBoxLayout>
@@ -206,6 +209,9 @@ CNodePage::CNodePage(NLMTLUI::IRolloutStateStore *store, QWidget *parent, double
 	QFont font = m_Name->font();
 	font.setBold(true);
 	m_Name->setFont(font);
+	// Enter takes a new name (as the focus leaving the field with a name typed does), Esc gives the name back
+	m_Name->installEventFilter(this);
+	connect(m_Name, &QLineEdit::editingFinished, this, &CNodePage::commitName);
 	layout->addWidget(m_Name);
 	m_Kind = new QLabel(this);
 	m_Kind->setObjectName("nodeKind");
@@ -265,6 +271,7 @@ CNodePage::CNodePage(NLMTLUI::IRolloutStateStore *store, QWidget *parent, double
 		m_UnreadOpen = !m_UnreadOpen;
 		refreshUnread();
 	});
+	m_Built = true;
 	refresh();
 }
 
@@ -287,6 +294,13 @@ void CNodePage::setScene(IEditorScene *scene)
 		connect(scene, &IEditorScene::selectionChanged, this, &CNodePage::refresh);
 		connect(scene, &IEditorScene::treeChanged, this, &CNodePage::refresh);
 		connect(scene, &IEditorScene::nodePropsChanged, this, &CNodePage::onNodePropsChanged);
+		// a rename: the name, the lists that follow it and the problems of the names, whichever node it was
+		connect(scene, &IEditorScene::nodeRenamed, this, [this]() {
+			if (m_Nodes.empty())
+				return;
+			refreshHeader();
+			refreshRows();
+		});
 		connect(scene, &IEditorScene::nodesChanged, this, [this](const QList<quint32> &nodes) {
 			for (quint32 id : nodes)
 			{
@@ -867,6 +881,104 @@ void CNodePage::requestValue(TNodeProp prop, const CPropValue &value)
 	send(prop, value, SInteraction::single());
 }
 
+QString CNodePage::renameQuestionText(const QString &from, const QString &to, const QStringList &consequences)
+{
+	return QString("Rename '%1' to '%2'? The export changes with the name:\n\n- %3").arg(from, to, consequences.join("\n\n- "));
+}
+
+bool CNodePage::requestRename(const QString &name)
+{
+	if (!m_Scene || m_Nodes.size() != 1)
+		return false;
+	IEditorScene *const scene = m_Scene;
+	const quint32 node = m_Nodes[0];
+	const SSceneNode *shown = scene->node(node);
+	const QString from = shown ? shown->Name : QString();
+	QString error;
+	QStringList consequences;
+	// what the rename would change for the export beyond the name of the node: asked before it is made
+	bool taken = scene->checkRenameNode(node, name, error, nullptr, &consequences);
+	if (taken && !consequences.isEmpty())
+	{
+		bool wanted = false;
+		if (m_RenameQuestion)
+		{
+			wanted = m_RenameQuestion(from, name, consequences);
+		}
+		else
+		{
+			// (the names are text of the file: shown as they are)
+			QMessageBox box(QMessageBox::Warning, "NeL Material Editor", renameQuestionText(from, name, consequences), QMessageBox::NoButton, window());
+			box.setTextFormat(Qt::PlainText);
+			QPushButton *rename = box.addButton("Rename", QMessageBox::AcceptRole);
+			box.addButton(QMessageBox::Cancel);
+			box.exec();
+			wanted = box.clickedButton() == rename;
+		}
+		// (the question ran the event loop: the page may show another node by now)
+		if (m_Scene != scene || m_Nodes.size() != 1 || m_Nodes[0] != node)
+			return false;
+		if (!wanted)
+		{
+			// the field shows the name the node has
+			m_Name->setModified(false);
+			refreshHeader();
+			return false;
+		}
+	}
+	if (taken)
+	{
+		// the header refreshed by the step shows the name the node has now
+		m_Renaming = true;
+		taken = scene->renameNode(node, name, error);
+		m_Renaming = false;
+	}
+	refreshHeader();
+	if (!taken)
+	{
+		// said in the status bar and at the field, which shows the name the node has
+		if (!error.isEmpty())
+		{
+			emit hint(error);
+			if (m_Name->isVisible())
+				QToolTip::showText(m_Name->mapToGlobal(QPoint(0, m_Name->height())), error, m_Name);
+		}
+		return false;
+	}
+	return true;
+}
+
+void CNodePage::commitName()
+{
+	if (m_Name->isReadOnly() || !m_Name->isModified() || !m_Scene || m_Nodes.size() != 1)
+		return;
+	const QString text = m_Name->text();
+	m_Name->setModified(false);
+	const SSceneNode *node = m_Scene->node(m_Nodes[0]);
+	if (!node || text == node->Name)
+		return;
+	requestRename(text);
+}
+
+void CNodePage::changeEvent(QEvent *event)
+{
+	QWidget::changeEvent(event);
+	if (event->type() == QEvent::PaletteChange && m_Built)
+		refreshHeader();
+}
+
+bool CNodePage::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == m_Name && event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape && m_Name->isModified())
+	{
+		// Esc gives the name back
+		m_Name->setModified(false);
+		refreshHeader();
+		return true;
+	}
+	return QWidget::eventFilter(watched, event);
+}
+
 std::vector<quint32> CNodePage::storingNodes(TNodeProp prop) const
 {
 	std::vector<quint32> nodes;
@@ -918,6 +1030,7 @@ void CNodePage::onNodePropsChanged(const QList<quint32> &nodes)
 
 void CNodePage::refresh()
 {
+	const std::vector<quint32> before = m_Nodes;
 	m_Nodes.clear();
 	uint32 kinds = 0;
 	bool props = false;
@@ -943,6 +1056,9 @@ void CNodePage::refresh()
 	m_Kind->setVisible(!m_Nodes.empty());
 	m_Export->setVisible(!m_Nodes.empty());
 	m_Stack->setVisible(!m_Nodes.empty() && !m_Rows.isEmpty());
+	// a name typed for other nodes is not one of these
+	if (m_Nodes != before)
+		m_Name->setModified(false);
 	refreshHeader();
 	refreshRows();
 	refreshUnread();
@@ -953,6 +1069,10 @@ void CNodePage::refreshHeader()
 	if (!m_Scene || m_Nodes.empty())
 	{
 		m_Name->clear();
+		m_Name->setModified(false);
+		m_Name->setReadOnly(true);
+		m_Name->setFrame(false);
+		m_Name->setToolTip(QString());
 		m_Kind->clear();
 		m_Export->clear();
 		m_MessageText.clear();
@@ -971,12 +1091,31 @@ void CNodePage::refreshHeader()
 		if (!exports.contains(n->ExportText))
 			exports << n->ExportText;
 	}
-	if (m_Nodes.size() == 1)
-		m_Name->setText(first->Name);
+	// the name of one node is a field when the node takes a new name; a name being typed stays until it is taken or dropped
+	QString renameReason;
+	const bool renamable = m_Nodes.size() == 1 && m_Scene->canRenameNode(m_Nodes[0], renameReason);
+	if (m_Renaming || !(m_Name->hasFocus() && m_Name->isModified() && renamable))
+	{
+		if (m_Nodes.size() == 1)
+			m_Name->setText(first->Name);
+		else
+			m_Name->setText(QString("%1 nodes: %2%3").arg(m_Nodes.size()).arg(QStringList(names.mid(0, 3)).join(", "), names.size() > 3 ? QString(", ...") : QString()));
+		m_Name->setModified(false);
+		m_Name->setCursorPosition(0);
+	}
+	m_Name->setReadOnly(!renamable);
+	m_Name->setFrame(renamable);
+	// a name that cannot be typed reads as a title, on the page's own background (as the name of a material)
+	QPalette field = m_Name->palette();
+	field.setColor(QPalette::Base, renamable ? palette().color(QPalette::Base) : palette().color(QPalette::Window));
+	m_Name->setPalette(field);
+	if (m_Nodes.size() > 1)
+		m_Name->setToolTip(names.join("\n"));
 	else
-		m_Name->setText(QString("%1 nodes: %2%3").arg(m_Nodes.size()).arg(QStringList(names.mid(0, 3)).join(", "), names.size() > 3 ? QString(", ...") : QString()));
-	m_Name->setCursorPosition(0);
-	m_Name->setToolTip(m_Nodes.size() > 1 ? names.join("\n") : QString());
+		m_Name->setToolTip(renamable ? QString("The name of the node: type another one and press Enter to rename it (one undo step; the LOD lists, radial normal "
+		                                       "groups and bone scales that name the node follow it, and a rename that changes more for the export than the "
+		                                       "name asks first), Esc gives the name back.")
+		                             : renameReason);
 	m_Kind->setText(classes.size() == 1 ? classes[0] : QString("%1 kinds").arg(classes.size()));
 	m_Kind->setToolTip(classes.size() > 1 ? classes.join("\n") : QString());
 	m_Export->setText(exports.size() == 1 ? QString("Export: %1").arg(exports[0]) : QString("Export: differs between the %1 nodes").arg(m_Nodes.size()));
@@ -986,6 +1125,15 @@ void CNodePage::refreshHeader()
 	const QString amber = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Warning).name();
 	const QString red = NLMTLUI::severityColour(palette(), NLMTLUI::TSeverity::Error).name();
 	QStringList html, plain;
+	// what to know of the name of one node (an Instance shape that names the shape of the name it had)
+	if (m_Nodes.size() == 1)
+	{
+		for (const QString &note : m_Scene->nodeNameNotes(m_Nodes[0]))
+		{
+			plain << note;
+			html << QString("<span style=\"color:%1\">%2</span>").arg(amber, note.toHtmlEscaped());
+		}
+	}
 	for (quint32 id : m_Nodes)
 	{
 		for (const NLMTLDOC::SNodePropProblem &problem : m_Scene->nodePropProblems(id))

@@ -3,11 +3,13 @@
  * \brief Control endpoint: the NeL properties of the nodes of the scene.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
+ * \author Claude Opus 5.5
  *
  * node.catalogue, node.get, node.set, node.reset: the rows of the property table (NLSCENEPROPS) on the
- * nodes of a model, as the Node page of the window shows and edits them. The edits are those of the
- * document (CDocument::setNodeProps, resetNodeProps): in memory, one undo step each, refused with the
- * reason where the page refuses.
+ * nodes of a model, as the Node page of the window shows and edits them; node.rename: the name of a node
+ * with the references by name that follow it. The edits are those of the document
+ * (CDocument::setNodeProps, resetNodeProps, renameSceneNode): in memory, one undo step each, refused with
+ * the reason where the page refuses.
  */
 
 /*
@@ -34,6 +36,7 @@
 
 #include <QUndoStack>
 
+#include "doc/commands.h"
 #include "doc/document.h"
 #include "doc/node_props.h"
 #include "ui/main_window.h"
@@ -285,7 +288,8 @@ CJsonValue nodeRefJson(const NLMTLDOC::CDocument &model, NLMTLDOC::TSceneNodeId 
 	    .set("name", toJson(n->Name))
 	    .set("kind", NLMTLDOC::sceneNodeKindName(n->Kind))
 	    .set("kinds", kindsJson(n->PropKinds))
-	    .set("edited", model.nodePropsEdited(id));
+	    .set("edited", model.nodePropsEdited(id))
+	    .set("name_edited", model.sceneNodeNameEdited(id));
 }
 
 /// One row over nodes: the value or the values, how many nodes store it, whether it takes edits
@@ -526,6 +530,72 @@ void methodReset(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(r);
 }
 
+void methodRename(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	NLMTLDOC::CDocument *model = nodeModel(ctrl, call);
+	if (!model)
+		return;
+	const sint64 id = call.getArgs().get("node").getInt(-1);
+	if (id <= 0 || !model->sceneNode((NLMTLDOC::TSceneNodeId)id))
+	{
+		call.fail(NLMISC::toString("node: there is no node %d in the scene (scene.nodes lists them)", (sint32)id));
+		return;
+	}
+	const NLMTLDOC::TSceneNodeId node = (NLMTLDOC::TSceneNodeId)id;
+	const QString name = argText(call, "name");
+	if (argBool(call, "check", false))
+	{
+		// the checks of the rename itself: the answer is the call's
+		QString why;
+		int references = 0;
+		QStringList consequences;
+		const bool allowed = model->checkSceneNodeRename(node, name, &why, &references, &consequences);
+		CJsonValue r = CJsonValue::object().set("allowed", allowed);
+		if (allowed)
+			r.set("references", (sint32)references).set("consequences", windowJson(ctrl, consequences));
+		else
+			r.set("reason", windowJson(ctrl, why));
+		call.reply(r);
+		return;
+	}
+	const QString before = model->sceneNode(node)->Name;
+	const int index = model->undoStack()->index();
+	// (the endpoint does not ask: it renames, and says what the rename changed for the export besides)
+	QString error;
+	QStringList consequences;
+	if (!model->renameSceneNode(node, name, &error, &consequences))
+	{
+		failCall(ctrl, call, error);
+		return;
+	}
+	// the node as it is now, and the nodes whose references by name followed it with their properties
+	CJsonValue r = CJsonValue::object();
+	r.set("node", nodeRefJson(*model, node));
+	r.set("old_name", toJson(before));
+	r.set("changed", model->undoStack()->index() != index);
+	CJsonValue followed = CJsonValue::array();
+	uint32 references = 0;
+	if (const NLMTLDOC::CRenameSceneNodeCommand *step = model->undoStack()->index() != index
+	        ? dynamic_cast<const NLMTLDOC::CRenameSceneNodeCommand *>(model->undoStack()->command(model->undoStack()->index() - 1))
+	        : nullptr)
+	{
+		for (const NLMTLDOC::SNodePropChange &c : step->changes())
+		{
+			followed.push(CJsonValue::object()
+			        .set("node", nodeRefJson(*model, c.Node))
+			        .set("key", nodePropDesc(c.Prop).Key)
+			        .set("value", propJson(model->nodeProps(c.Node)->value(c.Prop))));
+			++references;
+		}
+	}
+	r.set("references", references);
+	r.set("followed", followed);
+	r.set("consequences", windowJson(ctrl, consequences));
+	r.set("undo_text", windowJson(ctrl, model->undoStack()->undoText()));
+	r.set("dirty", model->isDirty());
+	call.reply(r);
+}
+
 } // namespace
 
 void registerNodeMethods(CEditorCtrl &ctrl)
@@ -576,6 +646,28 @@ void registerNodeMethods(CEditorCtrl &ctrl)
 	            .numbers("nodes", "The node ids (default: the selection).", 0, 100000, 1, 4294967295.0)
 	            .strings("keys", "The properties, by their keys (node.catalogue).", 256, true)),
 	    0, [c](CCtrlCall &call) { methodReset(*c, call); });
+	addMethod(ctrl, "node.rename",
+	    "Gives a node of the scene another name as one undo step, as the name field of the Node page does: the references by name that named the node "
+	    "and no other one (the names of LOD lists, the pivots of radial normal groups, the bone scale references) take the new name in the same step, "
+	    "and the bone scale reference of the node itself goes on naming the node it named. Refused with the reason, and nothing changes: an empty "
+	    "name, a name another node of the scene has (the case of the letters aside), a name that cannot name a file for a node the export names files "
+	    "after (its shape, vegetable, character LOD, default animation), a reference that cannot follow, a LOD list that would name its own node or "
+	    "close a ring of LOD lists, a name that would make the node a second root of the skeleton (Bip01 at the top of the scene, in any case of the "
+	    "letters), and a node of a model file (a model binds its nodes by their names). The call does not ask: it renames, and says in consequences "
+	    "what the rename changed for the export beyond the name of the node, a sentence each: a reference by name that named no node or several and "
+	    "names other nodes now (a mesh that a LOD list names loses its own shape), a list of the file that cannot hold a character of the name, an "
+	    "Instance shape that names the shape of the old name, the root or a part of a skeleton, a mesh the node is a morph target of, the files the "
+	    "export writes under the new name, the name of its instance, cluster or dynamic portal in an instance group, and that other files may show "
+	    "the node as an XRef object, which the editor does not see. check: true answers, by the checks of the rename itself, whether it would be "
+	    "taken (allowed) and why not (reason), how many references would follow (references) and the same consequences, without renaming. Answers "
+	    "with the node and its name, the name it had (old_name), whether a step was made (changed: false for the name the node has), the properties "
+	    "of the nodes that followed (followed: the node, the key and the value; references: their number), consequences, the undo text and whether "
+	    "the model has unsaved edits (dirty). A name is content of the file. The edit is in memory: doc.save (with trusted content) writes it.",
+	    documentArgs(CSchema()
+	            .number("node", "The node id (scene.nodes).", 1, 4294967295.0, true)
+	            .str("name", "The new name.", true)
+	            .boolean("check", "Only tell whether the rename would be taken.")),
+	    0, [c](CCtrlCall &call) { methodRename(*c, call); });
 	addMethod(ctrl, "ui.page",
 	    "The page of the panel at the right of the window: node (the NeL properties of the nodes selected in the scene) or material (the current "
 	    "material). With page it shows that page, as the switch in the header of the panel does (a click in the Scene panel shows the Node page, "
