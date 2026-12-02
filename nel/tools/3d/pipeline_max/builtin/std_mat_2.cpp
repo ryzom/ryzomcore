@@ -338,6 +338,39 @@ bool CStdMat2::setMap(uint slot, CSceneClass *texmap, bool enabled, std::string 
 	return tm->setMaskBit(slot, texmap != nullptr, err);
 }
 
+bool CStdMat2::canSetMapEnabled(uint slot, std::string &why) const
+{
+	if (!layoutVersionKnown(why)) return false;
+	const std::string label = std::string("the enable of the ") + mapName(slot) + " map (slot " + NLMISC::toString(slot) + ") of the Standard material: ";
+	CParamBlock2 *maps = block(BlockMaps);
+	const CParamBlock2::SParam *en = maps ? maps->findParam(PMB_STD_MAPS_ENABLES) : nullptr;
+	const bool tab = en && en->IsTab && en->TabComplete && en->baseType() == CParamBlock2::TYPE_BOOL && en->TabI.size() > slot && en->TabFlags.size() > slot
+	    && (en->TabFlags[slot] & 0x40) != 0;
+	if (!tab)
+	{
+		why = label + "the maps block does not hold its enable element in the known layout";
+		return false;
+	}
+	std::string record;
+	if (!maps->canWrite(PMB_STD_MAPS_ENABLES, record))
+	{
+		why = label + record;
+		return false;
+	}
+	return true;
+}
+
+bool CStdMat2::setMapEnabled(uint slot, bool enabled, std::string &err)
+{
+	if (!canSetMapEnabled(slot, err)) return false;
+	if (!block(BlockMaps)->setTabBool(PMB_STD_MAPS_ENABLES, slot, enabled))
+	{
+		err = std::string("the map table did not take the enable of the ") + mapName(slot) + " map";
+		return false;
+	}
+	return true;
+}
+
 bool CStdMat2::mapState(uint slot, bool &enabled, CSceneClass *&texmap, CReferenceMaker *&reference, bool &maskBit) const
 {
 	CTexmapContainer *tm = texmaps();

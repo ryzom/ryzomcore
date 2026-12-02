@@ -167,6 +167,16 @@ public:
 	/// script sets them on its delegate: the maps element (the storage index), the enable element, the
 	/// Texmaps reference and its mask bit (set when the slot holds a map) together
 	bool setMap(uint slot, CSceneClass *texmap, bool enabled, std::string &err);
+	/// Whether the enable of map slot \a slot can be written alone: the scene's version, and the enables
+	/// tab of the maps block complete, with the slot's element stored; why otherwise
+	bool canSetMapEnabled(uint slot, std::string &why) const;
+	/// The enable of map slot \a slot alone: its element of the enables tab. The map of the slot, its Texmaps
+	/// reference and the bit of the slot in the mask of the Texmaps object stay as they are. What that bit
+	/// means to the modelling program is not known (CTexmapContainer): in the corpus it is set where the
+	/// slot holds a map, which fits a mask of the slots that hold a map; whether it follows the enable
+	/// instead where the two differ has not been counted. Should it be a mask of the slots that are on, a
+	/// slot written here has its enable and its bit disagree
+	bool setMapEnabled(uint slot, bool enabled, std::string &err);
 	/// Map slot \a slot as stored: its enable, the texmap of its maps element, the Texmaps reference and
 	/// the mask bit; false when the slot is not stored in the layout canSetMap reads
 	bool mapState(uint slot, bool &enabled, CSceneClass *&texmap, CReferenceMaker *&reference, bool &maskBit) const;

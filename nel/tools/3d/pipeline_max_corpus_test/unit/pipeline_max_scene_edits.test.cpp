@@ -561,6 +561,65 @@ TEST(PipelineMaxSceneEdits, StandardMapSlotRefusals)
 	}
 }
 
+// The enable of a map slot written alone: its element of the enables tab changes, and nothing else. The map of the
+// slot, the reference of the Texmaps object and its mask stay, with a map in the slot and without one.
+TEST(PipelineMaxSceneEdits, StandardMapEnableAlone)
+{
+	TBytes cd, stream;
+	sceneBytes(Version9, standardScene(0x5, texmapRefs(s_TexX, -1, s_TexY), three(1, 0, 0), three(s_TexX, -1, s_TexY)), cd, stream);
+	std::string why;
+	TBytes edited;
+	{
+		CMemoryScene s(cd, stream);
+		CStdMat2 *std = dynamic_cast<CStdMat2 *>(s.object(s_Std));
+		ASSERT_TRUE(std);
+		// the specular map, held and off, goes on; the ambient map goes off; the empty diffuse slot goes on
+		ASSERT_TRUE(std->canSetMapEnabled(CStdMat2::MapSpecular, why)) << why;
+		ASSERT_TRUE(std->setMapEnabled(CStdMat2::MapSpecular, true, why)) << why;
+		ASSERT_TRUE(std->setMapEnabled(CStdMat2::MapAmbient, false, why)) << why;
+		ASSERT_TRUE(std->setMapEnabled(CStdMat2::MapDiffuse, true, why)) << why;
+		bool enabled, mask;
+		CSceneClass *texmap;
+		CReferenceMaker *ref;
+		ASSERT_TRUE(std->mapState(CStdMat2::MapSpecular, enabled, texmap, ref, mask));
+		EXPECT_TRUE(enabled && mask);
+		EXPECT_EQ(texmap, s.object(s_TexY));
+		EXPECT_EQ(ref, s.object(s_TexY));
+		ASSERT_TRUE(std->mapState(CStdMat2::MapDiffuse, enabled, texmap, ref, mask));
+		EXPECT_TRUE(enabled);
+		EXPECT_FALSE(mask);
+		EXPECT_EQ(texmap, nullptr);
+		edited = s.write();
+	}
+	TBytes cdWant, want;
+	sceneBytes(Version9, standardScene(0x5, texmapRefs(s_TexX, -1, s_TexY), three(0, 1, 1), three(s_TexX, -1, s_TexY)), cdWant, want);
+	EXPECT_EQ(edited, want) << "the three enables alone";
+	// set back: the bytes of before
+	{
+		CMemoryScene s(cd, edited);
+		CStdMat2 *std = dynamic_cast<CStdMat2 *>(s.object(s_Std));
+		ASSERT_TRUE(std);
+		ASSERT_TRUE(std->setMapEnabled(CStdMat2::MapSpecular, false, why)) << why;
+		ASSERT_TRUE(std->setMapEnabled(CStdMat2::MapAmbient, true, why)) << why;
+		ASSERT_TRUE(std->setMapEnabled(CStdMat2::MapDiffuse, false, why)) << why;
+		// a slot the tab does not hold
+		EXPECT_FALSE(std->canSetMapEnabled(CStdMat2::MapOpacity, why));
+		EXPECT_NE(why.find("the enable of the opacity map (slot 6)"), std::string::npos) << why;
+		EXPECT_FALSE(std->setMapEnabled(CStdMat2::MapOpacity, true, why));
+		EXPECT_EQ(s.write(), stream);
+	}
+	// another version of the scene
+	{
+		TBytes cdOld, old;
+		sceneBytes(Version3, standardScene(0x5, texmapRefs(s_TexX, -1, s_TexY), three(1, 0, 0), three(s_TexX, -1, s_TexY)), cdOld, old);
+		CMemoryScene s(cdOld, old);
+		CStdMat2 *std = dynamic_cast<CStdMat2 *>(s.object(s_Std));
+		EXPECT_FALSE(std->setMapEnabled(CStdMat2::MapSpecular, true, why));
+		EXPECT_NE(why.find("this file is 0x2004"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), old);
+	}
+}
+
 // ---------------------------------------------------------------------------------------------
 // The blocks of a scripted plugin against its stored definition, the textures of a NeL material
 
