@@ -42,7 +42,7 @@
 
 	//
 
-	$instance = str_replace(array('%%MAIL%%', '%%SELECTED_MAILS%%'),
+	$instance = fill_template(array('%%MAIL%%', '%%SELECTED_MAILS%%'),
 							array(isset($mails[0]) ? $mails[0] : '',  $selected_mails),
 							$confirm_delete_mail);
 

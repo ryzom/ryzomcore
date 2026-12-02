@@ -71,7 +71,7 @@ function create_mail(&$from, &$to, &$subject, &$content, &$cleancontent, &$index
 
 	read_template('mail.html', $mail);
 	
-	$inst_mailbox = str_replace(array('%%FROM%%', '%%UCFROM%%',   '%%DATE%%',         '%%SUBJECT%%',     '%%CONTENT%%', '%%CLEANCONTENT%%', '%%MAIL%%'),
+	$inst_mailbox = fill_template(array('%%FROM%%', '%%UCFROM%%',   '%%DATE%%',         '%%SUBJECT%%',     '%%CONTENT%%', '%%CLEANCONTENT%%', '%%MAIL%%'),
 								array($from,      ucfirst($from), displayable_date(), ucfirst($subject), $content,      $cleancontent,      $index),
 								$mail);
 
@@ -142,7 +142,7 @@ function build_mail_page($user)
 			$subject = ucfirst(displayable_string($m[1]));
 			$from = displayable_string($m[0]);
 
-			$inst_mail .= str_replace(array('%%FROM%%', '%%UCFROM%%',   '%%SUBJECT%%', '%%DATE%%', '%%USER%%',                                    '%%MAIL%%',                          '%%COLOR%%'),
+			$inst_mail .= fill_template(array('%%FROM%%', '%%UCFROM%%',   '%%SUBJECT%%', '%%DATE%%', '%%USER%%',                                    '%%MAIL%%',                          '%%COLOR%%'),
 									  array($from,      ucfirst($from), $subject,      $m[2],      htmlspecialchars($user, ENT_QUOTES), htmlspecialchars($m[4], ENT_QUOTES), $altern_color[$altern_index]),
 									  $mailbox_mail);
 
@@ -157,13 +157,13 @@ function build_mail_page($user)
 		for ($i=0; $i<$num_pages; ++$i)
 		{
 			$link = ($i == $page ? $i+1 : "<a href='mailbox.php?page=$i'>".($i+1)."</a>");
-			$links_str .= str_replace(array('%%LINK%%'),
+			$links_str .= fill_template(array('%%LINK%%'),
 									  array($link),
 									  $browse_link);
 		}
 		$link_next = (($page == $num_pages-1 || $num_pages <= 1) ? "mailbox.php?page=".$page : "mailbox.php?page=".($page+1));
 
-		$inst_mailbox = str_replace(array('%%MAILS%%', '%%PREVIOUS%%', '%%LINKS%%', '%%NEXT%%'),
+		$inst_mailbox = fill_template(array('%%MAILS%%', '%%PREVIOUS%%', '%%LINKS%%', '%%NEXT%%'),
 									array($inst_mail,  $link_previous, $links_str,  $link_next),
 									$mailbox_main);
 

@@ -37,6 +37,10 @@
 	global $mail_subject;
 	global $mail_content;
 
+	if ((isset($mail_subject) && strlen($mail_subject) > WEBIG_MAX_SUBJECT_BYTES)
+		|| (isset($mail_content) && strlen($mail_content) > WEBIG_MAX_CONTENT_BYTES))
+		die("ERROR: The mail is too long");
+
 	// The sender is whoever the session cookie authenticated, not whatever
 	// name came in with the request -- mail_from used to be read from the
 	// query string, so a player could send in game mail as any character.
@@ -57,10 +61,12 @@
 			$safe_to = displayable_string($mail_to);
 			$safe_subject = displayable_string($mail_subject);
 			$safe_content = displayable_string($mail_content);
-			$mail_subject = "<i>uiMFUndelivrableMail</i> '$safe_subject'";
-			$mail_cleansubject = clean_string($mail_subject);
-			$mail_content = "<i>uiMFUndelivrableMailTo</i> '$safe_to'.\n<i>uiMFUndelivrableMailCheck</i><br>\n<br>\n<i>uiMFMailContent</i><br>\n$safe_content";
-			$mail_cleancontent = "<i>uiMFUndelivrableMailTo</i> '$safe_to'.\n<i>uiMFUndelivrableMailCheck</i>\n\n<i>uiMFMailContent</i>\n$safe_content";
+			// in the mail page the quotes are written as &#39;: it puts these
+			// strings in value='...' attributes, which a plain ' would end
+			$mail_cleansubject = clean_string("<i>uiMFUndelivrableMail</i> '$safe_subject'");
+			$mail_subject = "<i>uiMFUndelivrableMail</i> &#39;$safe_subject&#39;";
+			$mail_content = "<i>uiMFUndelivrableMailTo</i> &#39;$safe_to&#39;.\n<i>uiMFUndelivrableMailCheck</i><br>\n<br>\n<i>uiMFMailContent</i><br>\n$safe_content";
+			$mail_cleancontent = "<i>uiMFUndelivrableMailTo</i> &#39;$safe_to&#39;.\n<i>uiMFUndelivrableMailCheck</i>\n\n<i>uiMFMailContent</i>\n$safe_content";
 			$mail_to = $mail_from;
 			$mail_from = '<i>uiMFMailServer</i>';
 		}

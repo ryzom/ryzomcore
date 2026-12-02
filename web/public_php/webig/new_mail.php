@@ -42,7 +42,7 @@
 	$e_login = htmlspecialchars((string)$user_login, ENT_QUOTES);
 	$e_to    = htmlspecialchars((string)$mail_to, ENT_QUOTES);
 
-	$instance = str_replace(array('%%FROM%%', '%%UCFROM%%',      '%%TO%%', '%%UCTO%%',     '%%SUBJECT%%',                              '%%CONTENT%%'),
+	$instance = fill_template(array('%%FROM%%', '%%UCFROM%%',      '%%TO%%', '%%UCTO%%',     '%%SUBJECT%%',                              '%%CONTENT%%'),
 							array($e_login,   ucfirst($e_login), $e_to,    ucfirst($e_to), ucfirst(displayable_string($mail_subject)), displayable_content($mail_content)),
 							$new_mail);
 

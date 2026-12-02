@@ -45,7 +45,7 @@
 	$e_thread  = htmlspecialchars((string)$thread, ENT_QUOTES);
 	$e_subject = htmlspecialchars((string)$subject, ENT_QUOTES);
 
-	$instance = str_replace(array('%%SENDER%%', '%%UCSENDER%%', 	'%%FORUM_POST%%', 	'%%FORUM%%', 									'%%UCFORUM%%', 												'%%THREAD%%', '%%SUBJECT%%'),
+	$instance = fill_template(array('%%SENDER%%', '%%UCSENDER%%', 	'%%FORUM_POST%%', 	'%%FORUM%%', 									'%%UCFORUM%%', 												'%%THREAD%%', '%%SUBJECT%%'),
 							array($e_login,     ucfirst($e_login), 	$e_forum, 			htmlspecialchars(nameToURL($forum), ENT_QUOTES),	htmlspecialchars(convert_forum_name($forum), ENT_QUOTES),	$e_thread,    $e_subject),
 							$new_post);
 

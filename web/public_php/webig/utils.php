@@ -54,6 +54,27 @@ function importParam($var, $secureValue = true)
 		//die("Missing arg '$var'");
 		unset($GLOBALS[$var]);
 	}
+
+	// every parameter of these pages is one value: a list (name[]=) would
+	// reach the string functions as an array
+	if (isset($GLOBALS[$var]) && !is_string($GLOBALS[$var]))
+		die("ERROR: Bad parameters");
+}
+
+// The longest subject and text a player can post, in bytes. A mail is kept
+// three times over in its file, and each post is rebuilt into the pages of
+// its thread, so the size of what is posted has to stop somewhere.
+// The subject fields take 128 characters (maxlength in the templates), at most
+// 4 bytes each in UTF-8, and a reply or a forward adds "Re: " or "Tr: ".
+define('WEBIG_MAX_SUBJECT_BYTES', 520);
+define('WEBIG_MAX_CONTENT_BYTES', 16384);
+
+// Puts the values in the %%NAME%% places of a template in one pass, with the
+// arguments of str_replace(): a value that itself holds %%CONTENT%% stays as
+// it is, where str_replace() with lists would fill it in again.
+function fill_template($places, $values, $template)
+{
+	return strtr($template, array_combine($places, $values));
 }
 
 // -------------------------------------
@@ -104,13 +125,15 @@ function read_index($file, &$header, &$array)
 
 	$f = fopen($file, 'r');
 
-	// read header
-	$header = fgets($f, 512);
-	
+	// read the header and the rows as whole lines: a long thread subject or
+	// post cut at a fixed length would make its tail read as another row,
+	// under any name
+	$header = fgets($f);
+
 	while (!feof($f))
 	{
 		// get a new line
-		$line = trim(fgets($f, 10240));
+		$line = trim((string)fgets($f));
 
 		// check line is not empty
 		if ($line == "")
@@ -188,7 +211,9 @@ function append_to_index($f, $line)
 {
 	fseek($f, 0, SEEK_END);
 
-	fwrite($f, $line, 8192);
+	// the whole row: the caps of the posting pages bound it, and a row cut
+	// here lost its date column
+	fwrite($f, $line);
 	fwrite($f, "\n");
 }
 

@@ -37,6 +37,10 @@
 	global $post_subject;
 	global $post_content;
 
+	if ((isset($post_subject) && strlen($post_subject) > WEBIG_MAX_SUBJECT_BYTES)
+		|| (isset($post_content) && strlen($post_content) > WEBIG_MAX_CONTENT_BYTES))
+		die("ERROR: The thread is too long");
+
 	check_character_belongs_to_guild($user_login, $post_to);
 
 	// The author is whoever the session cookie authenticated, not whatever

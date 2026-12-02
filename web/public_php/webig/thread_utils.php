@@ -72,13 +72,15 @@ function remove_thread($forum, $thread)
 
 	write_index($forum_dir.'forum.index', $header, $newarray);
 
-	$compare = 'thread_'.$thread;
-	$len = strlen($compare);
+	// the files of this thread only: thread_N.index and its pages
+	// thread_N.html, thread_N_P.html, not those of thread N0, N00 and so on
+	// (the callers keep $thread to digits)
+	$pattern = '/^thread_'.preg_quote((string)$thread, '/').'(_[0-9]+)?\.(index|html)$/';
 
 	if ($dir = @opendir($forum_dir))
 	{
 		while($file = readdir($dir))
-			if (!strncmp($file, $compare, $len))
+			if (preg_match($pattern, $file))
 				rename($forum_dir.$file, $forum_dir.'_'.$file);
 
 		closedir($dir);
@@ -319,7 +321,7 @@ function build_forum_page($forum)
 			$sender = displayable_string($t[0]);
 
 			// %%DATE%% is html this code generated itself, leave it alone
-			$inst_topic .= str_replace(array('%%SUBJECT%%',     '%%SENDER%%', '%%UCSENDER%%',   '%%NUMPOSTS%%',                      '%%DATE%%', '%%FORUM%%', 									'%%UCFORUM%%',              								'%%THREAD%%',                        '%%COLOR%%'),
+			$inst_topic .= fill_template(array('%%SUBJECT%%',     '%%SENDER%%', '%%UCSENDER%%',   '%%NUMPOSTS%%',                      '%%DATE%%', '%%FORUM%%', 									'%%UCFORUM%%',              								'%%THREAD%%',                        '%%COLOR%%'),
 									   array(ucfirst($subject), $sender,      ucfirst($sender), htmlspecialchars($t[3], ENT_QUOTES), $t[2],      htmlspecialchars(nameToURL($forum), ENT_QUOTES),	htmlspecialchars(convert_forum_name($forum), ENT_QUOTES),	htmlspecialchars($t[4], ENT_QUOTES), $altern_color[$altern_index]),
 									   $forum_topic);
 
@@ -334,7 +336,7 @@ function build_forum_page($forum)
 		for ($i=0; $i<$num_pages; ++$i)
 		{
 			$link = ($i == $page ? $i+1 : "<a href='forum.php?page=$i'>".($i+1)."</a>");
-			$links_str .= str_replace(array('%%LINK%%'),
+			$links_str .= fill_template(array('%%LINK%%'),
 									  array($link),
 									  $browse_link);
 		}
@@ -342,7 +344,7 @@ function build_forum_page($forum)
 
 		// replace in forum -- the forum is a guild name a player chose, so it
 		// gets escaped everywhere it lands in the page
-		$inst_forum = str_replace(array('%%TOPICS%%', '%%FORUM_POST%%', 						'%%FORUM%%', 									'%%UCFORUM%%',              								'%%PREVIOUS%%', '%%LINKS%%', '%%NEXT%%'),
+		$inst_forum = fill_template(array('%%TOPICS%%', '%%FORUM_POST%%', 						'%%FORUM%%', 									'%%UCFORUM%%',              								'%%PREVIOUS%%', '%%LINKS%%', '%%NEXT%%'),
 							   	  array($inst_topic,  htmlspecialchars($forum, ENT_QUOTES),	htmlspecialchars(nameToURL($forum), ENT_QUOTES),	htmlspecialchars(convert_forum_name($forum), ENT_QUOTES),	$link_previous, $links_str,  $link_next),
 							   	  $forum_main);
 
@@ -416,7 +418,7 @@ function build_thread_page($forum, $thread, &$num_posts)
 			$content = nl2br(displayable_content($p[1]));
 			$sender = displayable_string($p[0]);
 
-			$inst_post .= str_replace(array('%%FORUM%%', 										'%%UCFORUM%%',              								'%%SENDER%%', '%%UCSENDER%%',   '%%DATE%%', '%%CONTENT%%', '%%POST%%', '%%COLOR%%'),
+			$inst_post .= fill_template(array('%%FORUM%%', 										'%%UCFORUM%%',              								'%%SENDER%%', '%%UCSENDER%%',   '%%DATE%%', '%%CONTENT%%', '%%POST%%', '%%COLOR%%'),
 									  array(htmlspecialchars(nameToURL($forum), ENT_QUOTES),	htmlspecialchars(convert_forum_name($forum), ENT_QUOTES),	$sender,      ucfirst($sender), $p[2],      $content,      $post,      $altern_color[$altern_index]),
 									  $topic_post);
 
@@ -431,7 +433,7 @@ function build_thread_page($forum, $thread, &$num_posts)
 		for ($i=0; $i<$num_pages; ++$i)
 		{
 			$link = ($i == $page ? $i+1 : "<a href='thread.php?thread=$thread&page=$i'>".($i+1)."</a>");
-			$links_str .= str_replace(array('%%LINK%%'),
+			$links_str .= fill_template(array('%%LINK%%'),
 									  array($link),
 									  $browse_link);
 		}
@@ -441,7 +443,7 @@ function build_thread_page($forum, $thread, &$num_posts)
 		// went into the index unescaped, so escape it on the way back out
 		$safe_subject = ucfirst(displayable_string($thread_subject));
 
-		$inst_topic = str_replace(array('%%POSTS%%', '%%FORUM_POST%%', 						'%%FORUM%%', 									'%%UCFORUM%%', 												'%%THREAD%%', 									'%%PREVIOUS%%', '%%LINKS%%', '%%NEXT%%', '%%SUBJECT%%'),
+		$inst_topic = fill_template(array('%%POSTS%%', '%%FORUM_POST%%', 						'%%FORUM%%', 									'%%UCFORUM%%', 												'%%THREAD%%', 									'%%PREVIOUS%%', '%%LINKS%%', '%%NEXT%%', '%%SUBJECT%%'),
 							   	  array($inst_post,  htmlspecialchars($forum, ENT_QUOTES),	htmlspecialchars(nameToURL($forum), ENT_QUOTES),	htmlspecialchars(convert_forum_name($forum), ENT_QUOTES),	htmlspecialchars($thread, ENT_QUOTES), 		$link_previous, $links_str,  $link_next, $safe_subject),
 							   	  $topic_main);
 

@@ -37,7 +37,7 @@
 	$e_login = htmlspecialchars($user_login, ENT_QUOTES);
 	$e_forum = htmlspecialchars($forum, ENT_QUOTES);
 
-	$instance = str_replace(array('%%SENDER%%', '%%UCSENDER%%', 	'%%FORUM_POST%%', 	'%%FORUM%%', 									'%%UCFORUM%%'),
+	$instance = fill_template(array('%%SENDER%%', '%%UCSENDER%%', 	'%%FORUM_POST%%', 	'%%FORUM%%', 									'%%UCFORUM%%'),
 							array($e_login,  	ucfirst($e_login), 	$e_forum, 			htmlspecialchars(nameToURL($forum), ENT_QUOTES),	htmlspecialchars(convert_forum_name($forum), ENT_QUOTES)),
 							$new_thread);
 
