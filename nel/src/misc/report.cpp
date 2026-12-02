@@ -132,6 +132,19 @@ static void addReportArgument(std::string &params, std::vector<std::string> &arg
 	}
 }
 
+#ifdef NL_OS_WINDOWS
+// The tool beside the running program, by its full path, or an empty string when it is not there
+static std::string getReportToolBesideProgram()
+{
+	wchar_t program[MAX_PATH * 4];
+	const DWORD length = GetModuleFileNameW(NULL, program, (DWORD)(sizeof(program) / sizeof(program[0])));
+	if (length == 0 || length >= sizeof(program) / sizeof(program[0]))
+		return std::string();
+	const std::string tool = CFile::getPath(wideToUtf8(program, length)) + NL_CRASH_REPORT_TOOL;
+	return CFile::isExists(tool) ? tool : std::string();
+}
+#endif
+
 #ifdef NL_OS_UNIX
 // Starts the tool with these arguments and waits for its answer, which is its exit code. There is no shell in
 // between: every argument reaches the tool as it is, whatever characters a path, a title or an address has.
@@ -228,13 +241,14 @@ TReportResult report(const std::string &title, const std::string &subject, const
 		}
 	}
 
-	// The tool. On Windows it is started from the current directory. On Unix it is the one beside the running
-	// program, else the one in PATH, by its full path: a bare name is only looked for in PATH, and a file of
-	// that name in the current directory can be anything.
+	// The tool, by its full path: the one beside the running program, and on Unix else the one in PATH. Never the
+	// one in the current directory, where a file of that name can be anything: a program may run in a folder of the
+	// user's files (the client in profile mode, in its folder of %APPDATA%), and on Unix a bare name is only looked
+	// for in PATH.
 #ifdef NL_OS_UNIX
 	const std::string reportTool = getCrashReportToolPath();
 #else
-	const std::string reportTool = CFile::isExists(NL_CRASH_REPORT_TOOL) ? NL_CRASH_REPORT_TOOL : "";
+	const std::string reportTool = getReportToolBesideProgram();
 #endif
 
 	if (((INelContext::isContextInitialised()
@@ -261,8 +275,15 @@ TReportResult report(const std::string &title, const std::string &subject, const
 		if (synchronous)
 			addReportArgument(params, arguments, "-dev");
 
+		// -sendreport ticks the send box of the tool's -dev window, which a crash of a final build gets too (the
+		// exception handler of Windows reports synchronously): a final build's report is sent only when the player
+		// ticks it
+#if !FINAL_VERSION
 		if (sendReport)
 			addReportArgument(params, arguments, "-sendreport");
+#else
+		nlunreferenced(sendReport);
+#endif
 
 		if (synchronous)
 		{

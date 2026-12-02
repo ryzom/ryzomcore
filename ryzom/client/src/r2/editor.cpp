@@ -7933,6 +7933,47 @@ NLMISC_COMMAND(resetEditorAndReloadUI, "reset R2 editor, reload all scripts & xm
 	return true;
 }
 // *********************************************************************************************************
+// A file name made of a text of the scenario, which its author writes, so that the name is one file of the current
+// folder: the ASCII letters, digits, '-' and '_' of the text are kept, and so are its other characters that a file name
+// may have (CFile::isSafeFilename takes each alone); any other character (a space, a dot, a slash) becomes one '_', as
+// does each byte that starts no UTF-8 character. A Windows device name gets one '_' more.
+static std::string scenarioTextToFileName(const std::string &text)
+{
+	std::string name;
+	std::string::size_type i = 0;
+	while (i < text.size() && name.size() < 64)
+	{
+		const uint8 c = (uint8)text[i];
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_')
+		{
+			name += (char)c;
+			++i;
+			continue;
+		}
+		// the bytes of the character that starts here: its lead byte gives their number, and each byte after it must
+		// continue the character
+		std::string::size_type length = 1;
+		if (c >= 0xF0 && c <= 0xF7)
+			length = 4;
+		else if (c >= 0xE0 && c <= 0xEF)
+			length = 3;
+		else if (c >= 0xC0 && c <= 0xDF)
+			length = 2;
+		bool sequence = length > 1 && i + length <= text.size();
+		for (std::string::size_type k = 1; sequence && k < length; ++k)
+			sequence = ((uint8)text[i + k] & 0xC0) == 0x80;
+		if (!sequence)
+			length = 1;
+		const std::string character = text.substr(i, length);
+		name += (length > 1 && CFile::isSafeFilename(character, false)) ? character : std::string("_");
+		i += length;
+	}
+	if (CFile::hasWindowsDeviceName(name))
+		name += '_';
+	return name;
+}
+
+// *********************************************************************************************************
 // write scenario rtdata to a file for debugging or stress testing by simulator_service
 NLMISC_COMMAND(saveScenarioRtData, "save scenario RtData to file", "<filename>")
 {
@@ -7946,7 +7987,7 @@ NLMISC_COMMAND(saveScenarioRtData, "save scenario RtData to file", "<filename>")
 	std::string fileName = "outpout";
 	if( args.empty() )
 	{
-		// try to name file from title, then area+instance
+		// try to name file from title, then area+instance, with the characters of a file name only
 		R2::CObject *description = scenario->findAttr("Description");
 		if( description )
 		{
@@ -7964,17 +8005,19 @@ NLMISC_COMMAND(saveScenarioRtData, "save scenario RtData to file", "<filename>")
 			R2::CObject *instanceId = description->findAttr("InstanceId");
 			if( title )
 			{
-				string sTitle = title->toString();
+				string sTitle = scenarioTextToFileName(title->toString());
 				if( !sTitle.empty() )
 					fileName = sTitle;
 			}
 			else if( locationId && instanceId )
-				fileName = "area" + locationId->toString() + "_" + instanceId->toString();
+				fileName = scenarioTextToFileName("area" + locationId->toString() + "_" + instanceId->toString());
 		}
 	}
 	else	// filename given
 	{
-		fileName = args[0];
+		// one name in the current folder, which gets the extensions .rt.bin and .rt.txt
+		if (!checkCommandFileName("saveScenarioRtData", args[0], false, nullptr, fileName, log))
+			return true;
 	}
 
 	nlinfo("translating current scenario");
@@ -8025,9 +8068,12 @@ NLMISC_COMMAND(saveScenarioRtData, "save scenario RtData to file", "<filename>")
 NLMISC_COMMAND(dumpValidPositions, "dump valid position to create objects from the current camera viewpoint", "<filename>")
 {
 	if (args.size() != 1) return false;
+	std::string fileName;
+	// one name in the current folder, of a .tga image (the file is opened, and emptied, first)
+	if (!checkCommandFileName("dumpValidPositions", args[0], false, "tga", fileName, log)) return true;
 	try
 	{
-		COFile output(args[0]);
+		COFile output(fileName);
 		CBitmap result;
 		Driver->getBuffer(result);
 		if (result.getWidth() == 0 || result.getHeight() == 0) return false;

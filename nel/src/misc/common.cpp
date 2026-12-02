@@ -1995,7 +1995,10 @@ static bool openDocWithExtension (const std::string &document, const std::string
 	// clear LD_LIBRARY_PATH to avoid problems with Steam Runtime
 	if (previousEnv) setenv("LD_LIBRARY_PATH", "", 1);
 
-	bool res = launchProgram(command, document);
+	// the document is one argument, whatever it holds: launchProgram would split it at its spaces into several
+	std::vector<std::string> arguments;
+	arguments.push_back(document);
+	bool res = launchProgramArray(command, arguments);
 
 	// restore previous LD_LIBRARY_PATH
 	if (previousEnv) setenv("LD_LIBRARY_PATH", previousEnv, 1);
@@ -2013,6 +2016,19 @@ bool openURL(const std::string &url)
 	{
 		nlwarning("openURL: refused '%s', only http and https urls are opened", url.c_str());
 		return false;
+	}
+	// A url has its spaces, quotes and control characters percent-encoded. One that has them is not passed on: the
+	// command line of the browser that Windows makes of it puts the url between quotes, which a quote in it would end
+	for (std::string::size_type i = 0; i < url.size(); ++i)
+	{
+		const uint8 c = (uint8)url[i];
+		if (c <= 0x20 || c == 0x7F || c == '"')
+		{
+			nlwarning("openURL: refused '%s...', a url with a space, a quote or a control character (here at byte %u) is "
+			          "not opened: these are percent-encoded in a url",
+			    url.substr(0, i).c_str(), (uint)i);
+			return false;
+		}
 	}
 	return openDocWithExtension(url, "htm");
 }

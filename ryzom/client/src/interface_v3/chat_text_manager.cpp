@@ -26,6 +26,8 @@
 #include "chat_text_manager.h"
 #include "nel/gui/view_text.h"
 #include "nel/gui/group_paragraph.h"
+#include "nel/gui/lua_manager.h"
+#include "nel/gui/lua_object.h"
 #include "interface_manager.h"
 
 using namespace std;
@@ -170,8 +172,8 @@ static inline bool	isUrlTag(const string &s, string::size_type index, string::si
 		// advance index to url section if markdown style link is detected
 		if (s[i] == '(')
 		{
-			// scan for ')[http://'
-			while(i < textSize-9)
+			// scan for ')[http://' (written so that it does not wrap for a text shorter than that)
+			while (i + 9 < textSize)
 			{
 				if (s[i] == ')' && s[i+1] == '[')
 				{
@@ -233,7 +235,7 @@ static inline void getUrlTag(const string &s, string::size_type &index, string &
 	{
 		index++;
 		pos = index;
-		while(pos < textSize-9)
+		while (pos + 9 < textSize)
 		{
 			if (s[pos] == ')' && s[pos + 1] == '[')
 			{
@@ -429,7 +431,7 @@ CViewBase *CChatTextManager::createMsgTextComplex(const string &msg, NLMISC::CRG
 	bool hasUrl;
 	{
 		string s = toLowerAscii(msg);
-		hasUrl = (s.find("http://") || s.find("https://"));
+		hasUrl = s.find("http://") != string::npos || s.find("https://") != string::npos;
 	}
 
 	string::size_type pos = 0;
@@ -475,20 +477,10 @@ CViewBase *CChatTextManager::createMsgTextComplex(const string &msg, NLMISC::CRG
 					vt->setText(vt->LinkTitle);
 				}
 
-				if (url.find_first_of('\'') != string::npos)
-				{
-					string clean;
-					for(string::size_type i = 0; i< url.size(); ++i)
-					{
-						if (url[i] == '\'')
-							clean += "%27";
-						else
-							clean += url[i];
-					}
-					url = clean;
-				}
-				vt->setActionOnLeftClick("lua");
-				vt->setParamsOnLeftClick("game:chatUrl('" + url + "')");
+				// the address goes to the menu of the link as a value (CHandlerChatUrl): it comes from the chat, and
+				// is never made part of a script. The menu of a link shown by a title says where it goes.
+				vt->setActionOnLeftClick((title.empty() || title == url) ? "chat_url" : "chat_titled_url");
+				vt->setParamsOnLeftClick(url);
 
 				para->addChildLink(vt);
 
@@ -572,4 +564,43 @@ public:
 	}
 };
 REGISTER_ACTION_HANDLER( CHandlerCopyChat, "copy_chat");
+
+// ***************************************************************************
+// The menu of a link in a chat line, game:chatUrl(url, titled) of interaction.lua: the address is the parameter of
+// the action handler and goes to Lua as a value. A link shown by a title (markdown) has its menu show the address.
+static void openChatUrlMenu(const string &url, bool titled)
+{
+	CLuaState *ls = CLuaManager::getInstance().getLuaState();
+	if (ls == nullptr)
+		return;
+	CLuaStackRestorer lsr(ls, ls->getTop());
+	ls->push(url);
+	ls->push(titled);
+	ls->pushGlobalTable();
+	CLuaObject game(*ls);
+	game = game["game"];
+	game.callMethodByNameNoThrow("chatUrl", 2, 0);
+}
+
+// Called when a link in a chat line is clicked
+class CHandlerChatUrl : public IActionHandler
+{
+public:
+	virtual void execute(CCtrlBase * /* pCaller */, const string &params) NL_OVERRIDE
+	{
+		openChatUrlMenu(params, false);
+	}
+};
+REGISTER_ACTION_HANDLER(CHandlerChatUrl, "chat_url");
+
+// Called when a link in a chat line that is shown by a title is clicked
+class CHandlerChatTitledUrl : public IActionHandler
+{
+public:
+	virtual void execute(CCtrlBase * /* pCaller */, const string &params) NL_OVERRIDE
+	{
+		openChatUrlMenu(params, true);
+	}
+};
+REGISTER_ACTION_HANDLER(CHandlerChatTitledUrl, "chat_titled_url");
 

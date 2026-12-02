@@ -550,6 +550,26 @@ void	CNetworkConnection::setReplayingMode( bool onOff, const std::string& filena
 #endif
 
 
+// A path of the copy of the common files (shards.cfg) as it is compared: absolute, standardized, with one slash for a
+// run of them, and on Windows in lower case. Two spellings of one file (chat\chat_static.cdb, R:/code/...) must
+// compare equal, as the copy of a file onto itself would empty it.
+static string commonFileComparablePath(const string &path)
+{
+	const string absolute = CPath::makePathAbsolute(CPath::standardizePath(path, false), CPath::getCurrentPath(), true);
+	string result;
+	result.reserve(absolute.size());
+	for (string::size_type i = 0; i < absolute.size(); ++i)
+	{
+		// (the first two may be the slashes of a network share)
+		if (absolute[i] != '/' || i < 2 || result[result.size() - 1] != '/')
+			result += absolute[i];
+	}
+#ifdef NL_OS_WINDOWS
+	result = toLowerAscii(result);
+#endif
+	return result;
+}
+
 bool	CNetworkConnection::connect(string &result)
 {
 	if (_ConnectionState != NotConnected)
@@ -592,7 +612,7 @@ bool	CNetworkConnection::connect(string &result)
 					{
 						// ok, we found it, now overwrite files
 
-						string srcPath = CPath::standardizeDosPath(CPath::getFullPath(shards.asString(i+1)));
+						string srcPath = CPath::getFullPath(shards.asString(i + 1));
 
 						nlinfo ("srcPath = '%s'", srcPath.c_str());
 
@@ -600,23 +620,25 @@ bool	CNetworkConnection::connect(string &result)
 						for (uint j = 0; j < needToCopy.size(); j++)
 						{
 							string arg1 = srcPath + needToCopy.asString(j);
-							string dstPath = CPath::standardizeDosPath(CPath::getFullPath(CPath::lookup (CFile::getFilename (needToCopy.asString(j))), false));
+							string dstPath = CPath::getFullPath(CPath::lookup(CFile::getFilename(needToCopy.asString(j))), false);
 							try
 							{
 								if(arg1.empty () || dstPath.empty ())
 								{
 									nlinfo ("Can't copy, src or dst is empty");
 								}
-								if(arg1 != dstPath)
+								else if (commonFileComparablePath(arg1) != commonFileComparablePath(dstPath))
 								{
+									// The files are copied by the client, never by a shell, which would run a command
+									// hidden in their names. The copy goes to a file beside the destination, which then
+									// replaces it: a spelling of the source that the comparison missed leaves it whole.
 									nlinfo ("Copying '%s' into '%s'", arg1.c_str(), dstPath.c_str());
-									nlinfo ("executing 'copy /Y %s %s", arg1.c_str(), dstPath.c_str());
-									string str = "copy /Y " + arg1 + " " + dstPath;
-									int ret = system (str.c_str ());
-									//int ret = _spawnlp (_P_WAIT, "copy", "copy", "/Y", arg1.c_str(), dstPath.c_str(), NULL);
-									if (ret != 0)
+									const string tmpPath = dstPath + ".tmp";
+									if (!CFile::copyFile(tmpPath, arg1) || !CFile::replaceFile(dstPath, tmpPath))
 									{
-										nlwarning ("the copy command seems failed with the error code %d, errno %d: %s", ret, errno, strerror(errno));
+										nlwarning("Can't copy '%s' into '%s'", arg1.c_str(), dstPath.c_str());
+										if (CFile::fileExists(tmpPath))
+											CFile::deleteFile(tmpPath);
 									}
 								}
 								else

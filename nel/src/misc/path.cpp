@@ -2174,6 +2174,41 @@ bool CFile::isSafeFilename (const string &filename, bool allowSubdirs)
 	return true;
 }
 
+bool CFile::hasWindowsDeviceName(const string &path)
+{
+	string::size_type start = 0;
+	for (;;)
+	{
+		// a colon ends a name too: Windows takes "COM1:" as the device, and "C:COM1" names COM1 after a drive
+		string::size_type end = path.find_first_of("/\\:", start);
+		if (end == string::npos)
+			end = path.size();
+
+		// the name before the first dot, without the spaces that end it
+		string::size_type nameEnd = path.find('.', start);
+		if (nameEnd == string::npos || nameEnd > end)
+			nameEnd = end;
+		while (nameEnd > start && path[nameEnd - 1] == ' ')
+			--nameEnd;
+		const string name = toUpperAscii(path.substr(start, nameEnd - start));
+
+		if (name == "CON" || name == "PRN" || name == "AUX" || name == "NUL" || name == "CONIN$" || name == "CONOUT$")
+			return true;
+		if (name.size() >= 4 && (name.compare(0, 3, "COM") == 0 || name.compare(0, 3, "LPT") == 0))
+		{
+			// a digit, or a superscript one, two or three (U+00B9, U+00B2, U+00B3)
+			const string number = name.substr(3);
+			if ((number.size() == 1 && number[0] >= '0' && number[0] <= '9') || number == "\xC2\xB9" || number == "\xC2\xB2"
+			    || number == "\xC2\xB3")
+				return true;
+		}
+
+		if (end == path.size())
+			return false;
+		start = end + 1;
+	}
+}
+
 bool CFile::isNetworkOrDevicePath(const string &path)
 {
 #ifdef NL_OS_WINDOWS
@@ -3254,8 +3289,9 @@ std::string CPath::makePathAbsolute( const std::string &relativePath, const std:
 				// parent directory
 				if (token == "..")
 				{
-					// remove last directory
-					directoryParts.pop_back();
+					// remove last directory, but not the root: a ".." above it stays at the root
+					if (directoryParts.size() > 1)
+						directoryParts.pop_back();
 				}
 				else
 				{

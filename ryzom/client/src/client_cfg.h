@@ -364,6 +364,9 @@ struct CClientConfig
 	std::string		RingReleaseNotePath;
 	std::string		ReleaseNotePath;
 
+	/// The certificate of StartupHost is verified; a final build cannot turn this off
+	bool			StartupVerify;
+
 	std::vector<string>	WebIgTrustedDomains;
 	/// A trusted domain is only trusted over https; a final build cannot turn this off
 	bool			WebIgTrustedHttpsOnly;

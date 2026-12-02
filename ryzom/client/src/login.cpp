@@ -29,6 +29,7 @@
 #include "nel/misc/common.h"
 #include "nel/misc/debug.h"
 #include "nel/misc/path.h"
+#include "nel/misc/cmd_args.h"
 #include "nel/misc/thread.h"
 #include "nel/misc/big_file.h"
 #include "nel/misc/system_utils.h"
@@ -89,6 +90,7 @@ using namespace std;
 // ***************************************************************************
 
 extern bool SetMousePosFirstTime;
+extern NLMISC::CCmdArgs Args;
 
 vector<CShard> Shards;
 
@@ -176,7 +178,10 @@ bool CStartupHttpClient::connectToLogin()
 		return false;
 
 	setTimeout(s_LoginConnectTimeout, s_LoginRequestTimeout);
-	return verifyServer(ClientCfg.ConfigFile.getVar("StartupVerify").asBool(0));
+	// on unless a development build is told otherwise (StartupVerify, READ_BOOL_DEV)
+	if (!ClientCfg.StartupVerify)
+		nlwarning("StartupVerify is 0: the certificate of the login host is not verified (development build)");
+	return verifyServer(ClientCfg.StartupVerify);
 }
 
 CStartupHttpClient HttpClient;
@@ -1376,7 +1381,8 @@ class CAHOnGameConfiguration : public IActionHandler
 	{
 		nlinfo("CAHOnGameConfiguration called");
 
-		static string Configurator = "ryzom_configuration_rd.exe";
+		// beside the client, not in the current directory, which in profile mode is the user's folder of saved files
+		const string Configurator = Args.getProgramPath() + "ryzom_configuration_rd.exe";
 
 		if (!CFile::fileExists (Configurator))
 		{

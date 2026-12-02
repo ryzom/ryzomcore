@@ -48,6 +48,7 @@
 #include "nel/3d/material.h"
 // Misc
 #include "nel/misc/file.h"
+#include "nel/misc/path.h"
 #include "nel/misc/i_xml.h"
 #include "nel/misc/o_xml.h"
 #include "nel/misc/fast_floor.h"
@@ -474,6 +475,32 @@ void dump(const std::string &name)
 	else
 		nlwarning("dump: cannot open/create the file '%s.xml'.", name.c_str());
 }// dump //
+
+//-----------------------------------------------
+// checkCommandFileName :
+// The file name a command takes: one name in the current folder, or a relative path.
+//-----------------------------------------------
+bool checkCommandFileName(const char *command, const std::string &name, bool allowSubdirs, const char *extension, std::string &result, NLMISC::CLog &log)
+{
+	result = CFile::normalizeRelativePath(name);
+	if (!name.empty() && name[0] != '/' && name[0] != '\\' && CFile::isSafeFilename(result, allowSubdirs) && !CFile::hasWindowsDeviceName(result)
+	    && (extension == nullptr || toLowerAscii(CFile::getExtension(result)) == extension))
+		return true;
+
+	std::string rule = allowSubdirs ? "a relative path: no drive, no leading slash, no '.' or '..' folder" : "one name in the current folder: no folder, drive or slash";
+	std::string example = "my_file";
+	if (extension != nullptr)
+	{
+		rule += toString(", ending in .%s", extension);
+		example += toString(".%s", extension);
+	}
+	log.displayNL("%s: the file name '%s' is refused. It must be %s; at most 255 bytes of UTF-8; no control character "
+	              "and none of : * ? \" < > |; no space at the start or end of %s and no dot at its end; no device "
+	              "name such as CON, PRN, AUX, NUL, COM1 or LPT1. Give a name such as '%s'.",
+	    command, name.c_str(), rule.c_str(), allowSubdirs ? "a folder or name" : "the name", example.c_str());
+	result.clear();
+	return false;
+}
 
 
 //-----------------------------------------------

@@ -629,10 +629,18 @@ struct CFile
 	 * : * ? " < > |, the replacement character and the byte order mark, any "." or ".." segment,
 	 * a leading separator, and a leading or trailing space or trailing dot in any segment (Windows
 	 * strips those, so the file would get a different name). Longer than 255 bytes is rejected too.
-	 * Windows device names (CON, NUL, COM1, ...) are not checked.
+	 * Windows device names (CON, NUL, COM1, ...) are not checked: see hasWindowsDeviceName().
 	 * Call normalizeRelativePath() first when the input may contain backslashes or "./".
 	 */
 	static bool isSafeFilename (const std::string &filename, bool allowSubdirs);
+
+	/**
+	 * Return true when a segment of the path (between '/' or '\\') is a name Windows opens as a device whatever folder
+	 * and extension it has: CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9, COM and LPT followed by a superscript
+	 * 1, 2 or 3, CONIN$ and CONOUT$, in any case. Only the part of a segment before its first '.' counts, without its
+	 * trailing spaces ("nul .txt" is NUL). Checked on every system, as such a file cannot be used on Windows.
+	 */
+	static bool hasWindowsDeviceName(const std::string &path);
 
 	/**
 	 * Return true when Windows would not open a path as a local file: a network share (\\host\share, //host/share or

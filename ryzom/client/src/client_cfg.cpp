@@ -42,6 +42,8 @@
 #include "user_entity.h"
 #include "misc.h"
 #include "user_agent.h"
+// GUI.
+#include "nel/gui/lua_ihm.h"
 
 // 3D Interface.
 #include "nel/3d/u_driver.h"
@@ -448,6 +450,8 @@ CClientConfig::CClientConfig()
 	PatchletUrl.clear();
 #endif
 	PatchVersion.clear();
+
+	StartupVerify = true;
 
 	WebIgTrustedDomains.clear();
 	WebIgTrustedHttpsOnly = true;
@@ -1156,6 +1160,8 @@ void CClientConfig::setValues()
 	// GARBAGE PATCHLET SYSTEM //
 	READ_STRING_FV(PatchletUrl)
 #endif
+
+	READ_BOOL_DEV(StartupVerify); // a development shard may have a certificate of its own; a final build always verifies it
 
 	///////////
 	// WEBIG //
@@ -2005,6 +2011,8 @@ void CClientConfig::setValues()
 	READ_INT_FV(TPButtonH)
 
 	READ_STRING_FV(ScenarioSavePath)
+	// the Ring windows list this folder (getPathContent), which a player may have put outside the client's folder
+	NLGUI::CLuaIHM::setListableDirectory(ClientCfg.ScenarioSavePath);
 
 
 	ClientCfg.R2EDClippedEntityBlendTime = 0.18f;

@@ -30,6 +30,7 @@
 #include <QPushButton>
 #include <QHBoxLayout>
 #include <QCheckBox>
+#include <QUrl>
 
 CCrashReportWidget::CCrashReportWidget( QWidget *parent ) :
 QWidget( parent )
@@ -77,7 +78,17 @@ void CCrashReportWidget::setup( const std::vector< std::pair< std::string, std::
 		else
 		if( k == "host" )
 		{
-			m_socket->setURL( v.c_str() );
+			// the report holds the log of the program and the player's e-mail address: it is never sent in the clear
+			if (QUrl(QString::fromUtf8(v.c_str())).scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0)
+			{
+				m_socket->setURL(v.c_str());
+			}
+			else
+			{
+				QMessageBox::warning(this, tr("Report not sent"),
+				    tr("The report address %1 is not an https address: the report cannot be sent.")
+				        .arg(QString::fromUtf8(v.c_str())));
+			}
 		}
 		else
 		if( k == "title" )
@@ -126,6 +137,10 @@ void CCrashReportWidget::setup( const std::vector< std::pair< std::string, std::
 			m_ui.gridLayout->addWidget( m_ui.emailEdit, 6, 0, 1, 1 );
 
 			connect(cb, SIGNAL(stateChanged(int)), this, SLOT(onSendCBClicked()));
+			// ticked by -sendreport, which report() passes for the first report of a build that is not final: one
+			// click on a button sends it. report() of a final build does not pass it, so its player ticks the box. (The
+			// crash signal handler of Unix passes -sendreport too, but never -dev, and the window without -dev has
+			// no box: there -sendreport changes nothing.)
 			if (m_forceSend)
 				cb->setChecked(true);
 		}
@@ -154,15 +169,13 @@ void CCrashReportWidget::setup( const std::vector< std::pair< std::string, std::
 	{
 		hbl->addStretch();
 
-		// If -host is specified, offer the send function
+		// If -host is specified, offer the send function. Not sending is always offered: -sendreport does not take
+		// that choice away.
 		if( !m_socket->url().isEmpty() && !m_fileName.isEmpty() )
 		{
-			if (!m_forceSend)
-			{
-				QPushButton *cancelButton = new QPushButton(tr("Don't send report"), this);
-				connect(cancelButton, SIGNAL(clicked(bool)), this, SLOT(onCancelClicked()));
-				hbl->addWidget(cancelButton);
-			}
+			QPushButton *cancelButton = new QPushButton(tr("Don't send report"), this);
+			connect(cancelButton, SIGNAL(clicked(bool)), this, SLOT(onCancelClicked()));
+			hbl->addWidget(cancelButton);
 
 			QPushButton *sendButton = new QPushButton( tr( "Send report" ), this );
 			sendButton->setAutoDefault(true);

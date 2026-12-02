@@ -3200,6 +3200,17 @@ NLMISC_COMMAND(loadui, "Load an interface file", "<loadui [all]/interface.xml>")
 	if (args.size() != 1)
 		return false;
 
+	// A page's Lua may run this command, and the name reaches CPath::lookup, which opens a full path as it is: a
+	// network or device path is not opened, as Windows would send the user's credentials to its host, nor a device
+	// name (COM1 would wait on a serial port). A local path stays, for an interface file being edited.
+	if (CFile::isNetworkOrDevicePath(args[0]) || CFile::hasWindowsDeviceName(args[0]))
+	{
+		log.displayNL("loadui: '%s' is refused: a network path (\\\\host\\share), a device path (\\\\.\\, \\\\?\\) or a "
+		              "device name (CON, NUL, COM1, LPT1...) is not opened. Copy the file to this computer.",
+		    args[0].c_str());
+		return true;
+	}
+
 	CInterfaceManager *im = CInterfaceManager::getInstance();
 
 	std::vector<std::string> xmlFileNames;
