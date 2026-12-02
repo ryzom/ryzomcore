@@ -106,21 +106,14 @@ bool CPropValue::operator==(const CPropValue &o) const
 
 std::string CPropValue::toString() const
 {
-	char buf[64];
 	switch (m_Type)
 	{
 	case TypeNone: return "none";
 	case TypeBool: return m_Bool ? "true" : "false";
-	case TypeInt:
-		snprintf(buf, sizeof(buf), "%d", (int)m_Int);
-		return buf;
-	case TypeFloat:
-		snprintf(buf, sizeof(buf), "%.9g", (double)m_Float);
-		return buf;
+	case TypeInt: return NLMISC::toString("%d", (int)m_Int);
+	case TypeFloat: return NLMISC::toString("%.9g", (double)m_Float);
 	case TypeString: return "\"" + m_String + "\"";
-	case TypeColor:
-		snprintf(buf, sizeof(buf), "%u %u %u", (uint)m_Color.R, (uint)m_Color.G, (uint)m_Color.B);
-		return buf;
+	case TypeColor: return NLMISC::toString("%u %u %u", (uint)m_Color.R, (uint)m_Color.G, (uint)m_Color.B);
 	case TypeStringList: {
 		std::string r = "[";
 		for (size_t i = 0; i < m_List.size(); ++i)
