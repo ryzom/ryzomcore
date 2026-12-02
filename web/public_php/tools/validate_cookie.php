@@ -87,7 +87,7 @@
 		// recompute the same hash from this request's address and compare
 		// hashes. The cookie is this user's credential: never print it.
 		$cookie = $_COOKIE["ryzomId"];
-		if (!preg_match('/^[0-9A-Fa-f]{8}\|/', $cookie))
+		if (!is_string($cookie) || !preg_match('/^[0-9A-Fa-f]{8}\|/', $cookie))
 		{
 			return $authFailed('cookie malformed');
 		}
@@ -143,6 +143,38 @@
 			$slot = 0; // temp dev: use 0 as the "ring character"
 
 		return $slot & 0xf;
+	}
+
+	// The Ring pages act for the character of the login cookie, and the
+	// in-game browser sends that cookie with every request to this host,
+	// also with a form or a page refresh that a page of another site makes it
+	// send. Each form of these pages therefore carries this token, made from
+	// the cookie, which other sites do not know.
+	function ringFormToken()
+	{
+		if (!isset($_COOKIE['ryzomId']) || !is_string($_COOKIE['ryzomId']))
+			return '';
+		return hash_hmac('sha256', 'ring-form', $_COOKIE['ryzomId']);
+	}
+
+	function ringFormTokenField()
+	{
+		return "<input type='hidden' name='ringToken' value='".ringFormToken()."'>";
+	}
+
+	// Call after validateCookie() in every page that acts: anything else than
+	// a post from a form of these pages stops here.
+	function requireRingFormPost()
+	{
+		$token = ringFormToken();
+		if ($_SERVER['REQUEST_METHOD'] !== 'POST' || $token === ''
+			|| !isset($_POST['ringToken']) || !is_string($_POST['ringToken'])
+			|| !hash_equals($token, $_POST['ringToken']))
+		{
+			echo "This request did not come from a form of the Ring pages. Nothing was done.<br>";
+			echo '<a href="'.ringStartPage().'">Return to main</a>';
+			die();
+		}
 	}
 
 	// The address of the Ring start page for the character slot of this

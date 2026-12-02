@@ -32,9 +32,11 @@
 	}
 	else
 	{
-		// Cancel is a state change; refuse bare GET so a top-level navigation
-		// cannot trigger cancelSession(…, 0) with only the ryzomId cookie.
-		if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !isset($_POST['sessionId']))
+		// Cancel is a state change: only from a form of the Ring pages, so
+		// neither a navigation nor another site's form can cancel a session
+		// with only the ryzomId cookie.
+		requireRingFormPost();
+		if (!isset($_POST['sessionId']))
 		{
 			echo "Missing sessionId";
 			die();

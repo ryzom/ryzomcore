@@ -64,6 +64,7 @@ function joinSessionFromIdPost( $destSessionId )
 	}
 	else
 	{
+		requireRingFormPost();
 		joinSessionFromId($userId, $domainId, $destSessionId);
 	}
 }

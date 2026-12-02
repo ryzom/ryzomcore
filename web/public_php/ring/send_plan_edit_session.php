@@ -16,6 +16,7 @@
 		echo "<h1>Invalid cookie, please relog<H1>";
 		die;
 	}
+	requireRingFormPost();
 
 	planEditSession($charId, $domainId,
 		isset($_POST["session_type"]) ? $_POST["session_type"] : "",

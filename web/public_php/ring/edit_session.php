@@ -11,7 +11,9 @@
 		echo "Invalid cookie !";
 		die();
 	}
-	
+	// this plans, starts and joins a session: from the form of the start page only
+	requireRingFormPost();
+
 	echo "edit_session : user id = '".htmlspecialchars($userId, ENT_QUOTES)."', char = '".htmlspecialchars($charId, ENT_QUOTES)."', domain = '".htmlspecialchars($domainId, ENT_QUOTES)."'<br>";
 	
 	$domainInfo = getDomainInfo($domainId);

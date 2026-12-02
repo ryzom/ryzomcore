@@ -36,7 +36,8 @@
 	{
 		global $charSlot;
 		return "<input type='hidden' name='sessionId' value='".esc($sessionId)."'>"
-			 . "<input type='hidden' name='charSlot' value='".intval($charSlot)."'>";
+			 . "<input type='hidden' name='charSlot' value='".intval($charSlot)."'>"
+			 . ringFormTokenField();
 	}
 
 	$charName = '';
@@ -62,8 +63,10 @@
 	{
 		echo "No session. ";
 		echo "<a href='plan_edit_session.php?charSlot=".intval($charSlot)."'>Schedule one</a>, ";
-		echo "or <a href='edit_session.php?charSlot=".intval($charSlot)."'>launch the editor</a> ";
-		echo "(creates and starts your edit session in one step).<br>";
+		echo "or launch the editor, which creates and starts your edit session in one step: ";
+		echo "<form action='edit_session.php' method='post'>"
+			. "<input type='hidden' name='charSlot' value='".intval($charSlot)."'>".ringFormTokenField()
+			. "<input type='submit' value='Launch the editor'></form><br>";
 	}
 	else
 	{
@@ -185,6 +188,7 @@
 	echo "<form action='join_shard.php' method='post'>";
 	echo "<input type='hidden' name='ml' value='1'>";
 	echo "<input type='hidden' name='charSlot' value='".intval($charSlot)."'>";
+	echo ringFormTokenField();
 	echo "<input type='submit' value='Far TP to best mainland shard'>";
 	echo "</form>";
 
@@ -212,6 +216,7 @@
 					echo "<td><form action='join_shard.php' method='post'>"
 						. "<input type='hidden' name='destSessionId' value='".esc($row['FixedSessionId'])."'>"
 						. "<input type='hidden' name='charSlot' value='".intval($charSlot)."'>"
+						. ringFormTokenField()
 						. "<input type='submit' value='Teleport'".($row['Online'] ? "" : " disabled")."></form></td>";
 					echo "</tr>";
 				}

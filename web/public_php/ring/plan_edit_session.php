@@ -38,6 +38,7 @@
 	<?php /* keep the character slot across the post: without it the session
 	   is scheduled for slot 0, not the character that opened this page */ ?>
 	<input type='hidden' name='charSlot' value='<?php echo getCharSlot(); ?>'>
+	<?php echo ringFormTokenField(); ?>
 	<input type="submit" name="button" value="Schedule edition">
 </form>
 <br>
@@ -47,6 +48,7 @@
 	Session description : <input type="text" name="description" value="enter a description"><br>
 	<input type='hidden' name='session_type' value='st_anim'>
 	<input type='hidden' name='charSlot' value='<?php echo getCharSlot(); ?>'>
+	<?php echo ringFormTokenField(); ?>
 	<input type="submit" name="button" value="Schedule animation">
 </form>
 <br>	

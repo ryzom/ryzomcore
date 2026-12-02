@@ -41,6 +41,7 @@
 	
 	if (isset($_POST["execute"]))
 	{
+		requireRingFormPost();
 		// lookup in the database to convert character name into
 		global $DBHost, $DBPort, $RingDBUserName, $RingDBPassword;
 
@@ -119,6 +120,7 @@
 			// for an owner playing from any other character slot
 			echo "<input type='hidden' name='charSlot' value='".getCharSlot()."'>";
 			echo "<input type='hidden' name='execute'>";
+			echo ringFormTokenField();
 			echo "</form> ";
 		}
 	}

@@ -114,6 +114,7 @@ function joinMainlandPost()
 	}
 	else
 	{
+		requireRingFormPost();
 		joinMainland($userId, $domainId);
 	}
 }
@@ -131,6 +132,7 @@ function joinShardFromIdPost( $destSessionId )
 	}
 	else
 	{
+		requireRingFormPost();
 		joinShardFromId($userId, $domainId, $destSessionId);
 	}
 }
@@ -228,6 +230,7 @@ function displayAllShards(&$onlineShardsBySessionId)
 		echo "<form name='far_tp_".htmlspecialchars($rowShard['ShardId'], ENT_QUOTES)."' action='join_shard.php' method='post'>";
 		echo "<input type='hidden' name='destSessionId' value='".htmlspecialchars($mainlandSessionId, ENT_QUOTES)."' />";
 		echo "<input type='hidden' name='charSlot' value='".getCharSlot()."'>";
+		echo ringFormTokenField();
 		echo " ".htmlspecialchars($rowShard['Name'], ENT_QUOTES)." ".htmlspecialchars($rowShard['ShardId'], ENT_QUOTES)." (".($isOnline ? htmlspecialchars($onlineShardsBySessionId[$mainlandSessionId], ENT_QUOTES)." online)" : "offline)");
 		if ($isOnline)
 			echo "<input type='submit' name='button' value='Teleport' />";

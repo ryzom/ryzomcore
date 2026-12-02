@@ -15,7 +15,8 @@
 	}
 	else
 	{
-		if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !isset($_POST['sessionId']))
+		requireRingFormPost();
+		if (!isset($_POST['sessionId']))
 		{
 			echo "Missing sessionId";
 			die();
