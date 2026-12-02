@@ -29,6 +29,10 @@ env:
   CCACHE_DIR: "${{ github.workspace }}/.ccache"
   HUNTER_ROOT: "${{ github.workspace }}/.hunter"
 
+# The token of these jobs only reads the repository.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -41,9 +45,9 @@ jobs:
       run: |
         COMMIT_HASH=${{ github.sha }}
         echo "version=sha.${COMMIT_HASH:0:8}" >> "$GITHUB_OUTPUT"
-        echo "week=$(date +%YW%V)" >> "$GITHUB_OUTPUT"
+        echo "week=$(date +%GW%V)" >> "$GITHUB_OUTPUT"
 
-    - uses: lukka/get-cmake@latest
+    - uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
       with:
         cmakeVersion: 3.31.11
 

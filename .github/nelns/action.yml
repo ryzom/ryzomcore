@@ -33,13 +33,13 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: lukka/get-cmake@latest
+    - uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
       with:
         cmakeVersion: "^3.31.11"
 
     # only for vcpkg presets: another job restoring the vcpkg cache would save it again under a new key before
     # the vcpkg job had built what changed
-    - uses: lukka/run-vcpkg@v11
+    - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11.6
       if: contains(inputs.cmake-preset, 'vcpkg')
 
     - uses: actions/cache/restore@v5

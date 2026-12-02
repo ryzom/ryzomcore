@@ -2,3 +2,8 @@ public_php/config.php
 public_php/config_user.php
 public_php/db_version_*
 private_php/setup_install_key.txt
+public_php/is_installed
+public_php/role_*
+public_php/admin/templates/default_c/*.php
+**/*.log
+public_php/setup.disabled
