@@ -282,9 +282,14 @@ uint16 CPersistentDataRecord::addString(const string& name)
 	}
 }
 
+// what lookupString() gives for a string table without entries
+static const NLMISC::CSString s_NoString;
+
 const NLMISC::CSString& CPersistentDataRecord::lookupString(uint32 idx) const
 {
-	// note that the string table size is never less than 1 as entry 0 is pre-set with the 'invalid string' value
+	// note that the string table size is never less than 1 as entry 0 is pre-set with the 'invalid string' value,
+	// except after fromBuffer() read a buffer that has no strings
+	BOMB_IF(_StringTable.empty(), "Attempting to access an empty string table", return s_NoString);
 	BOMB_IF(idx>=_StringTable.size(),"Attempting to access past end of string table",return lookupString(0));
 	return _StringTable[idx];
 }
@@ -876,7 +881,8 @@ bool CPersistentDataRecord::fromBuffer(const char *src, uint32 bufferSize)
 
 	DROP_IF(version>0,"PDR ERROR: Wrong file format version!",clear();return false);
 	DROP_IF(totalSize!=bufferSize,"PDR ERROR: Invalid source data",clear();return false);
-	DROP_IF(totalSize!=offset+tokenCount*sizeof(TToken)+argCount*sizeof(uint32)+stringsSize,"PDR ERROR: Invalid source data",clear();return false);
+	// counted in 64 bits, a sum of counts from the buffer must not wrap around to the buffer size
+	DROP_IF((uint64)totalSize != (uint64)offset + (uint64)tokenCount * sizeof(TToken) + (uint64)argCount * sizeof(uint32) + stringsSize, "PDR ERROR: Invalid source data", clear(); return false);
 
 	// READ the tokens
 	{
@@ -892,9 +898,11 @@ bool CPersistentDataRecord::fromBuffer(const char *src, uint32 bufferSize)
 		READBUF(uint32,argCount,&_ArgTable[0]);
 	}
 
-	// READ the string table data
-	_StringTable.resize(stringCount);
+	// READ the string table data: each string takes at least its terminator, a count that does not fit
+	// in the string data is refused before the table is allocated
 	DROP_IF( (stringsSize==0) != (stringCount==0) , "PDR ERROR: Invalid string table parameters", clear(); return false);
+	DROP_IF(stringCount > stringsSize, "PDR ERROR: Invalid string table parameters", clear(); return false);
+	_StringTable.resize(stringCount);
 
 	if (stringCount!=0)
 	{
