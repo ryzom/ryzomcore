@@ -141,9 +141,10 @@ extern CFormMetrics FormMetrics;
  * Places the controls of a window. The places are in the units of the form and relative to the window, whose own
  * place in the dialog is given, so that every border falls on the pixel it has in the Qt tool.
  *
- * A text that takes several lines is broken here, at its spaces (and between the characters of a script that is
- * written without spaces), and the control is given the lines: the system breaks some scripts inside a word when it
- * fills the lines itself. The text of such a control has line breaks, and getText tells it without them.
+ * A text that takes several lines is broken here, where the Qt tool breaks it (at its spaces, between the characters
+ * of a script that is written without spaces, never before a mark that closes), and the control is given the lines:
+ * the system breaks some scripts inside a word when it fills the lines itself. The text of such a control has line
+ * breaks, and getText tells it without them.
  */
 class CFormLayout
 {
@@ -207,10 +208,13 @@ private:
 	struct CLines
 	{
 		CLines()
-		    : WidestPixels(0)
+		    : Prefix(false)
+		    , WidestPixels(0)
 		{
 		}
 
+		/// The control marks its shortcut in its text ("&", and "&&" for an ampersand)
+		bool Prefix;
 		/// The text of the control, without the marks of shortcuts
 		CString Text;
 		/// Where each of its characters is in the text of the control

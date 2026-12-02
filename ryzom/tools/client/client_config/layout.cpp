@@ -41,12 +41,82 @@ const int s_SliderAround = 4;
 /// The size of the font the design of a text is measured at: large enough for the rounding to pixels not to count
 const int s_DesignFontSize = 2048;
 
+/// A character no line starts with: the marks that close and those that end a clause or a sentence, the small kana
+/// and the sign of a long vowel (as the line breaking of Unicode has it, which the Qt tool follows)
+bool isNoBreakBefore(wchar_t c)
+{
+	// clang-format off
+	switch (c)
+	{
+	case L')': case L']': case L'}': case L':': case L';': case L'!': case L'?': case L',': case L'.': case L'/':
+	case 0x00BB: case 0x2019: case 0x201D: // closing quotation marks
+	case 0x3000: // ideographic space
+	case 0x3001: case 0x3002: case 0x3009: case 0x300B: case 0x300D: case 0x300F: case 0x3011: case 0x3015: case 0x3017: case 0x3019:
+	case 0x30FB: case 0x30FC: // middle dot, long vowel
+	case 0xFF01: case 0xFF09: case 0xFF0C: case 0xFF0E: case 0xFF1A: case 0xFF1B: case 0xFF1F: case 0xFF3D: case 0xFF5D:
+	// small hiragana and katakana
+	case 0x3041: case 0x3043: case 0x3045: case 0x3047: case 0x3049: case 0x3063: case 0x3083: case 0x3085: case 0x3087: case 0x308E: case 0x3095: case 0x3096:
+	case 0x30A1: case 0x30A3: case 0x30A5: case 0x30A7: case 0x30A9: case 0x30C3: case 0x30E3: case 0x30E5: case 0x30E7: case 0x30EE: case 0x30F5: case 0x30F6:
+		return true;
+	default:
+		return false;
+	}
+	// clang-format on
+}
+
+/// One of them that stays with the word before it also when spaces are between the two: the closing brackets, the
+/// marks that end a clause or a sentence, and the slash
+bool isNoBreakBeforeAfterSpaces(wchar_t c)
+{
+	return c == L')' || c == L']' || c == L'}' || c == L':' || c == L';' || c == L'!' || c == L'?' || c == L',' || c == L'.' || c == L'/';
+}
+
+/// A character no line ends with: the marks that open
+bool isNoBreakAfter(wchar_t c)
+{
+	// clang-format off
+	switch (c)
+	{
+	case L'(': case L'[': case L'{':
+	case 0x00AB: case 0x2018: case 0x201C: case 0x201E: // opening quotation marks
+	case 0x3008: case 0x300A: case 0x300C: case 0x300E: case 0x3010: case 0x3014: case 0x3016: case 0x3018:
+	case 0xFF08: case 0xFF3B: case 0xFF5B:
+		return true;
+	default:
+		return false;
+	}
+	// clang-format on
+}
+
+/// Tells if a line may end between two characters of a word, the one before pos and the one at pos: after a slash
+/// or a hyphen inside the word and before a letter, and between two characters of a script that is written without
+/// spaces; never before a mark that no line starts with or after one that no line ends with, nor inside a
+/// character (the two halves of one beyond the first plane, a letter and the marks that combine with it)
+bool canBreakInWord(const CString &text, int wordStart, int pos)
+{
+	const wchar_t before = text[pos - 1];
+	const wchar_t after = text[pos];
+	if (after >= 0xDC00 && after <= 0xDFFF)
+		return false;
+	// combining marks, variation selectors (those beyond the first plane start with 0xDB40), the joiner
+	if ((after >= 0x0300 && after <= 0x036F) || (after >= 0x20D0 && after <= 0x20FF) || (after >= 0x3099 && after <= 0x309A)
+	    || (after >= 0xFE00 && after <= 0xFE0F) || (after >= 0xFE20 && after <= 0xFE2F) || after == 0xDB40 || after == 0x200D || before == 0x200D)
+		return false;
+	if (isNoBreakBefore(after) || isNoBreakAfter(before))
+		return false;
+	if ((before == L'/' || before == L'-') && pos - 1 > wordStart && iswalpha(after))
+		return true;
+	// Chinese, Japanese and Korean characters, and the wide forms of the others
+	return before >= 0x2E80 || after >= 0x2E80;
+}
+
 /**
- * Fills lines with a text word by word, as the Qt tool fills them: a line ends at a space, after a slash or a hyphen
- * inside a word, and between two characters of a script that is written without spaces. A word wider than the limit
- * has a line of its own. The widths are
- * those of the font of the device context times a scale. Returns the number of lines, and the width of the widest
- * one; and each line, from a character of the text to the one after its last, when they are asked for.
+ * Fills lines with a text word by word, as the Qt tool fills them (the line breaking of Unicode, for what the texts
+ * of the tool have): a line ends at a space, and inside a word where canBreakInWord tells. A mark that closes or ends
+ * a clause stays with the word before it also after a space (the French " :"). A word wider than the limit has a line of
+ * its own. The widths are those of the font of the device context times a scale. Returns the number of lines, and
+ * the width of the widest one; and each line, from a character of the text to the one after its last, when they are
+ * asked for.
  */
 int wrapLines(HDC dc, const CString &text, double scale, double limit, double &widest, std::vector<std::pair<int, int> > *ranges = nullptr)
 {
@@ -75,15 +145,27 @@ int wrapLines(HDC dc, const CString &text, double scale, double limit, double &w
 				break;
 			}
 			int wordStart = wordEnd;
-			while (wordEnd < length && text[wordEnd] != L' ' && text[wordEnd] != L'\n')
+			for (;;)
 			{
-				++wordEnd;
-				// Chinese, Japanese and Korean characters, and the wide forms of the others
-				if (text[wordEnd - 1] >= 0x2E80 || (wordEnd < length && text[wordEnd] >= 0x2E80))
+				bool inWord = false;
+				while (wordEnd < length && text[wordEnd] != L' ' && text[wordEnd] != L'\n')
+				{
+					++wordEnd;
+					if (wordEnd < length && text[wordEnd] != L' ' && text[wordEnd] != L'\n' && canBreakInWord(text, wordStart, wordEnd))
+					{
+						inWord = true;
+						break;
+					}
+				}
+				if (inWord || wordEnd == wordStart)
 					break;
-				// after a slash or a hyphen inside a word, before a letter
-				if ((text[wordEnd - 1] == L'/' || text[wordEnd - 1] == L'-') && wordEnd - 1 > wordStart && wordEnd < length && iswalpha(text[wordEnd]))
+				// a mark that no line starts with, after spaces: it stays with this word
+				int next = wordEnd;
+				while (next < length && text[next] == L' ')
+					++next;
+				if (next == wordEnd || next >= length || !isNoBreakBeforeAfterSpaces(text[next]))
 					break;
+				wordEnd = next;
 			}
 			if (wordEnd == wordStart)
 			{
@@ -124,6 +206,31 @@ bool isClass(CWnd *window, const wchar_t *name)
 	if (!::GetClassNameW(window->GetSafeHwnd(), className, 64))
 		return false;
 	return _wcsicmp(className, name) == 0;
+}
+
+/// A text without the marks of shortcuts: "&&" is an ampersand, any other "&" marks the letter after it and takes no
+/// room. places gets where each character of the result is in the text.
+CString stripShortcutMarks(const CString &text, std::vector<int> *places)
+{
+	CString stripped;
+	for (int i = 0; i < text.GetLength(); ++i)
+	{
+		if (text[i] == L'&')
+		{
+			if (i + 1 >= text.GetLength() || text[i + 1] != L'&')
+				continue;
+			// (the ampersand is where the first of the two is)
+			stripped += L'&';
+			if (places)
+				places->push_back(i);
+			++i;
+			continue;
+		}
+		stripped += text[i];
+		if (places)
+			places->push_back(i);
+	}
+	return stripped;
 }
 
 /// Tells if a control is a check box or a radio button
@@ -273,15 +380,17 @@ void CFormLayout::breakLines(CWnd *control, bool design, int width, CLines &line
 {
 	// the mark of a shortcut takes no room
 	CString text = getText(control);
-	const bool prefix = !(isClass(control, L"Static") && (control->GetStyle() & SS_NOPREFIX));
-	lines.Text.Empty();
+	lines.Prefix = !(isClass(control, L"Static") && (control->GetStyle() & SS_NOPREFIX));
 	lines.Places.clear();
-	for (int i = 0; i < text.GetLength(); ++i)
+	if (lines.Prefix)
 	{
-		if (prefix && text[i] == L'&')
-			continue;
-		lines.Text += text[i];
-		lines.Places.push_back(i);
+		lines.Text = stripShortcutMarks(text, &lines.Places);
+	}
+	else
+	{
+		lines.Text = text;
+		for (int i = 0; i < text.GetLength(); ++i)
+			lines.Places.push_back(i);
 	}
 
 	HDC dc = ::CreateCompatibleDC(nullptr);
@@ -347,11 +456,21 @@ void CFormLayout::setLines(CWnd *control, const CLines &lines) const
 			broken += L'\n';
 		if (lines.Lines[i].second <= lines.Lines[i].first)
 			continue;
-		// (with the mark of a shortcut before its first character)
 		int first = lines.Places[lines.Lines[i].first];
-		while (first > 0 && original[first - 1] == L'&')
-			--first;
 		int last = lines.Places[lines.Lines[i].second - 1];
+		if (lines.Prefix)
+		{
+			// with the mark of a shortcut before its first character: an odd number of them before it, as two are
+			// an ampersand of the text before
+			int marks = 0;
+			while (first - marks > 0 && original[first - marks - 1] == L'&')
+				++marks;
+			if (marks % 2 == 1)
+				--first;
+			// and an ampersand at its end is whole, both of its two
+			if (original[last] == L'&')
+				++last;
+		}
 		broken += original.Mid(first, last + 1 - first);
 	}
 
@@ -488,7 +607,7 @@ CSize CFormLayout::measureLines(CWnd *control, int widthPixels) const
 
 	// the mark of a shortcut takes no room
 	if (!(isClass(control, L"Static") && (control->GetStyle() & SS_NOPREFIX)))
-		text.Remove(L'&');
+		text = stripShortcutMarks(text, nullptr);
 
 	HDC dc = ::CreateCompatibleDC(nullptr);
 	HFONT font = (HFONT)control->SendMessage(WM_GETFONT);

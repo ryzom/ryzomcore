@@ -37,10 +37,6 @@
 
 #include <QSplashScreen>
 
-#ifdef NL_OS_WINDOWS
-#include <qt_windows.h>
-#endif
-
 #include <clocale>
 #include <cstdio>
 
@@ -71,8 +67,9 @@ NLMISC::CCmdArgs Args;
 // client runs, which exports the same (client.cpp). The client and the tools always have the same set of these.
 extern "C"
 {
-	__declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
-	__declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
+	// (each a DWORD)
+	__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+	__declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 0x00000001;
 }
 #endif
 

@@ -421,6 +421,7 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 	bool ok = true;
 	std::vector<std::string> reportLines;
 	std::vector<std::string> brokenTexts;
+	std::vector<std::string> overlaps;
 	for (size_t language = 0; language < codes.size(); ++language)
 	{
 		const std::string &code = codes[language];
@@ -449,6 +450,32 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 			{
 				if ((control->GetStyle() & WS_VISIBLE) && control->GetDlgCtrlID() != IDC_DRV_REPORT && CFormLayout::isBrokenAgain(control))
 					brokenTexts.push_back(NLMISC::toString("%s\t%s\t%d\t%s", code.c_str(), s_PageNames[i], control->GetDlgCtrlID(), NLMISC::wideToUtf8((LPCWSTR)CFormLayout::getText(control)).c_str()));
+			}
+
+			// A label that is wider than its cell (a word that does not fit) must not lie over the control beside
+			// it: the controls of the page that overlap, but the frames of the groups, which hold the others, and
+			// the sliders, which are wider than their cells for their grooves to be where the Qt tool has them
+			std::vector<CWnd *> controls;
+			for (CWnd *control = dialog.Dialogs[page]->GetWindow(GW_CHILD); control != nullptr; control = control->GetWindow(GW_HWNDNEXT))
+			{
+				wchar_t className[64];
+				className[0] = 0;
+				::GetClassNameW(control->GetSafeHwnd(), className, 64);
+				const bool group = _wcsicmp(className, L"Button") == 0 && (control->GetStyle() & BS_TYPEMASK) == BS_GROUPBOX;
+				const bool slider = _wcsicmp(className, TRACKBAR_CLASSW) == 0;
+				if ((control->GetStyle() & WS_VISIBLE) && !group && !slider)
+					controls.push_back(control);
+			}
+			for (size_t a = 0; a < controls.size(); ++a)
+			{
+				for (size_t b = a + 1; b < controls.size(); ++b)
+				{
+					CRect first, second, both;
+					controls[a]->GetWindowRect(&first);
+					controls[b]->GetWindowRect(&second);
+					if (both.IntersectRect(&first, &second))
+						overlaps.push_back(NLMISC::toString("%s\t%s\t%d\t%d\t%dx%d", code.c_str(), s_PageNames[i], controls[a]->GetDlgCtrlID(), controls[b]->GetDlgCtrlID(), both.Width(), both.Height()));
+				}
 			}
 
 			// The report of a driver comes broken into lines that fit its box (getDriverReportText): a line the
@@ -492,6 +519,10 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 	fprintf(report, "\nTexts the system breaks again, maybe inside a word (language, page, control, text): %u\n", (uint)brokenTexts.size());
 	for (size_t i = 0; i < brokenTexts.size(); ++i)
 		fprintf(report, "%s\n", brokenTexts[i].c_str());
+
+	fprintf(report, "\nControls that overlap (language, page, control, control, size of what they share in pixels): %u\n", (uint)overlaps.size());
+	for (size_t i = 0; i < overlaps.size(); ++i)
+		fprintf(report, "%s\n", overlaps[i].c_str());
 
 	fprintf(report, "\nReports of the drivers (language, page, lines of the text, lines the box shows them on)\n");
 	for (size_t i = 0; i < reportLines.size(); ++i)
