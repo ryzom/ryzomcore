@@ -735,8 +735,8 @@ TEST(DriverProbe, LibraryOfASoundDriver)
 
 TEST(DriverProbe, ReportTextLines)
 {
-	// the lines of the text are broken between words, a word that is too long has a line of its own, and no line
-	// is longer than the box of the pages takes
+	// the lines of the text are broken between words, a word that is too long for a line is cut, and no line is
+	// longer than the box of the pages takes
 	CDriverProbeResult result = answered();
 	readDriverProbeLine(result, "display\tstarted\t");
 	readDriverProbeLine(result, "decision\ta\tA label of several words that goes on and on\ta value that does so as well, on and on\t"
@@ -750,8 +750,8 @@ TEST(DriverProbe, ReportTextLines)
 	    "  A label of several words that goes on and on: a\n"
 	    "      value that does so as well, on and on\n"
 	    "      a reason with\n"
-	    "      aWordThatIsLongerThanALineOfTheTextOfTheReportCanEverBe\n"
-	    "      in it, and with two\n"
+	    "      aWordThatIsLongerThanALineOfTheTextOfTheReport\n"
+	    "      CanEverBe in it, and with two\n"
 	    "      lines\n"
 	    // characters are counted, not bytes: three words of ten fit the line after the label, not two
 	    "  Accents: \xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9 \xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9 "
@@ -760,10 +760,26 @@ TEST(DriverProbe, ReportTextLines)
 	std::vector<std::string> lines;
 	NLMISC::explode(getDriverReportText(result), std::string("\n"), lines);
 	for (size_t i = 0; i < lines.size(); ++i)
-	{
-		if (lines[i].find("aWordThatIsLonger") == std::string::npos)
-			EXPECT_LE(lines[i].size(), (size_t)DriverReportLineLength + 30) << lines[i];
-	}
+		EXPECT_LE(lines[i].size(), (size_t)DriverReportLineLength + 30) << lines[i];
+
+	// the path of a file is cut after a separator, and where it has none in a line, where the line is full
+	CDriverProbeResult path = answered();
+	readDriverProbeLine(path, "display\trefused\tThe library of the driver is found at "
+	                          "'C:\\\\Program Files (x86)\\\\Some publisher\\\\A game with a long name\\\\and_a_folder_whose_name_goes_on_without_any_space_for_a_while\\\\nel_drv_opengl_win_r.dll', and does not load: it is damaged");
+	readDriverProbeLine(path, "driver_report_end");
+	endDriverProbe(path, true, 0, false, 60000);
+	EXPECT_EQ(getDriverReportText(path),
+	    "Why the driver does not start\n"
+	    "  The library of the driver is found at 'C:\\Program\n"
+	    "      Files (x86)\\Some publisher\\A game with a long\n"
+	    "      name\\\n"
+	    "      and_a_folder_whose_name_goes_on_without_any_sp\n"
+	    "      ace_for_a_while\\nel_drv_opengl_win_r.dll', and\n"
+	    "      does not load: it is damaged");
+	lines.clear();
+	NLMISC::explode(getDriverReportText(path), std::string("\n"), lines);
+	for (size_t i = 0; i < lines.size(); ++i)
+		EXPECT_LE(lines[i].size(), (size_t)DriverReportLineLength) << lines[i];
 }
 
 TEST(DriverProbe, LastLinesAreTheLastOnes)

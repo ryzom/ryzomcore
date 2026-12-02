@@ -478,24 +478,73 @@ size_t countCharacters(const std::string &text)
 	return count;
 }
 
+/// Cuts a word that is longer than a line can be into pieces that are not: after the last separator of a path that
+/// a piece can have, else where the piece is full. For the path of a file, which has no spaces to break at.
+void cutLongWord(const std::string &word, size_t maxLength, std::vector<std::string> &pieces)
+{
+	size_t start = 0;
+	while (start < word.size())
+	{
+		// as many characters as a piece can have, and the place after the last separator among them
+		size_t end = start;
+		size_t afterSeparator = 0;
+		size_t count = 0;
+		while (end < word.size() && count < maxLength)
+		{
+			const bool separator = word[end] == '\\' || word[end] == '/';
+			++end;
+			while (end < word.size() && ((uint8)word[end] & 0xC0) == 0x80)
+				++end;
+			++count;
+			if (separator)
+				afterSeparator = end;
+		}
+		if (end < word.size() && afterSeparator > start)
+			end = afterSeparator;
+		pieces.push_back(word.substr(start, end - start));
+		start = end;
+	}
+}
+
 /// Adds a text to the text of a report, each of its lines broken between words into lines of at most
 /// DriverReportLineLength characters, which start after indent spaces and continue after continuationIndent. A
-/// word that is longer has a line of its own.
+/// word that is longer than a line is cut (cutLongWord), so that no box has to break a line of the text again.
 void addReportLines(std::string &text, const std::string &added, size_t indent, size_t continuationIndent)
 {
 	std::vector<std::string> paragraphs;
 	explode(added, std::string("\n"), paragraphs, true);
 	for (size_t p = 0; p < paragraphs.size(); ++p)
 	{
+		// the words, and the pieces of those that are too long, each piece after the first on a line of its own
+		std::vector<std::string> spaced;
+		explode(paragraphs[p], std::string(" "), spaced, true);
 		std::vector<std::string> words;
-		explode(paragraphs[p], std::string(" "), words, true);
+		std::vector<bool> continues;
+		const size_t maxLength = DriverReportLineLength - std::max(indent, continuationIndent);
+		for (size_t w = 0; w < spaced.size(); ++w)
+		{
+			if (countCharacters(spaced[w]) <= maxLength)
+			{
+				words.push_back(spaced[w]);
+				continues.push_back(false);
+				continue;
+			}
+			std::vector<std::string> pieces;
+			cutLongWord(spaced[w], maxLength, pieces);
+			for (size_t i = 0; i < pieces.size(); ++i)
+			{
+				words.push_back(pieces[i]);
+				continues.push_back(i > 0);
+			}
+		}
+
 		std::string line(indent, ' ');
 		size_t length = indent;
 		bool empty = true;
 		for (size_t w = 0; w < words.size(); ++w)
 		{
 			size_t wordLength = countCharacters(words[w]);
-			if (!empty && length + 1 + wordLength > DriverReportLineLength)
+			if (!empty && (continues[w] || length + 1 + wordLength > DriverReportLineLength))
 			{
 				text += line + "\n";
 				line.assign(continuationIndent, ' ');
