@@ -130,6 +130,58 @@ std::string CLibrary::cleanLibName(const std::string &decoratedName)
 	return ret;
 }
 
+#ifdef NL_OS_WINDOWS
+
+// (a flag of LoadLibraryEx that the headers of the oldest compilers do not have)
+#ifndef LOAD_LIBRARY_AS_IMAGE_RESOURCE
+#define LOAD_LIBRARY_AS_IMAGE_RESOURCE 0x00000020
+#endif
+
+/// The file a library that is mapped as data comes from, empty when the system does not tell
+static std::string getMappedLibraryFile(HMODULE mapped)
+{
+	// (the handle of such a library is the address it is mapped at, with marks in its lowest bits)
+	void *address = (void *)((ULONG_PTR)mapped & ~(ULONG_PTR)3);
+	typedef DWORD(WINAPI * TGetMappedFileName)(HANDLE, LPVOID, LPWSTR, DWORD);
+	TGetMappedFileName getMappedFileName = nullptr;
+	HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+	if (kernel)
+		getMappedFileName = (TGetMappedFileName)GetProcAddress(kernel, "K32GetMappedFileNameW");
+	HMODULE psapi = nullptr;
+	if (!getMappedFileName)
+	{
+		// (where it was before Windows 7)
+		psapi = LoadLibraryW(L"psapi.dll");
+		if (psapi)
+			getMappedFileName = (TGetMappedFileName)GetProcAddress(psapi, "GetMappedFileNameW");
+	}
+	wchar_t device[4096];
+	DWORD length = getMappedFileName ? getMappedFileName(GetCurrentProcess(), address, device, 4096) : 0;
+	if (psapi)
+		FreeLibrary(psapi);
+	if (length == 0 || length >= 4096)
+		return std::string();
+
+	// The system names the file by the device of its drive: the drive that is that device
+	wchar_t drives[1024];
+	DWORD drivesLength = GetLogicalDriveStringsW(1024, drives);
+	if (drivesLength == 0 || drivesLength >= 1024)
+		return std::string();
+	for (const wchar_t *drive = drives; *drive; drive += wcslen(drive) + 1)
+	{
+		wchar_t name[3] = { drive[0], L':', 0 };
+		wchar_t target[1024];
+		if (!QueryDosDeviceW(name, target, 1024))
+			continue;
+		size_t targetLength = wcslen(target);
+		if (targetLength > 0 && _wcsnicmp(device, target, targetLength) == 0 && device[targetLength] == L'\\')
+			return wideToUtf8(std::wstring(name) + (device + targetLength));
+	}
+	return std::string();
+}
+
+#endif
+
 #ifdef NL_OS_UNIX
 /// The directories the system looks in for a library that this program loads by its name alone
 static void getSystemLibPaths(std::vector<std::string> &paths)
@@ -208,16 +260,31 @@ std::string CLibrary::findLibraryFile(const std::string &libName, bool addNelDec
 
 #ifdef NL_OS_WINDOWS
 	// The search of LoadLibrary itself: the file is mapped as data, so that nothing of it runs
-#ifndef LOAD_LIBRARY_AS_IMAGE_RESOURCE
-#define LOAD_LIBRARY_AS_IMAGE_RESOURCE 0x00000020
-#endif
-	HMODULE mapped = LoadLibraryExW(nlUtf8ToWide(libPath), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
-	if (mapped == nullptr)
+	std::wstring wideName = utf8ToWide(libPath);
+	HMODULE mapped = LoadLibraryExW(wideName.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+	DWORD error = mapped ? ERROR_SUCCESS : GetLastError();
+	if (mapped == nullptr && error == ERROR_INVALID_PARAMETER)
+	{
+		// (a system that does not know the second flag: before Windows Vista)
+		mapped = LoadLibraryExW(wideName.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
+		error = mapped ? ERROR_SUCCESS : GetLastError();
+	}
+	if (mapped != nullptr)
+	{
+		string file = getMappedLibraryFile(mapped);
+		FreeLibrary(mapped);
+		if (!file.empty())
+			return file;
+	}
+	else if (error == ERROR_MOD_NOT_FOUND || error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+	{
 		return string();
-	FreeLibrary(mapped);
-	// where it is: the directories of that search, asked for the name
+	}
+	// The file is there. It is one the system does not map (damaged, empty), which is found all the same, as a file
+	// in a path of the application is; or the system does not tell where it mapped it from: the directories of
+	// that search are asked for the name.
 	wchar_t found[4096];
-	DWORD length = SearchPathW(nullptr, nlUtf8ToWide(libPath), nullptr, 4096, found, nullptr);
+	DWORD length = SearchPathW(nullptr, wideName.c_str(), nullptr, 4096, found, nullptr);
 	if (length > 0 && length < 4096)
 		return wideToUtf8(found);
 	return libPath;

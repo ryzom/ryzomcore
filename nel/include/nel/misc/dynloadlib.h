@@ -144,7 +144,7 @@ public:
 	 *	The name is made and looked for as loadLibrary does (addNelDecoration, tryLibPath), then in the directories
 	 *	the system loads the libraries of this program from.
 	 *	Return the file, or an empty string when there is none. That a file is there does not tell that it loads:
-	 *	what it needs of the system is only known by loading it.
+	 *	a file that is damaged is found too, and what a library needs of the system is only known by loading it.
 	 */
 	static std::string findLibraryFile(const std::string &libName, bool addNelDecoration, bool tryLibPath);
 

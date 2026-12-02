@@ -705,9 +705,14 @@ bool CDriverGL::setupDisplay()
 	{
 		if (ARBWaterShader[4] != 0)
 			recordDecision("water_programs", "Programs of the water", "GL_NV_texture_shader", "and GL_ARB_fragment_program for the water whose reflectivity is calculated");
+		else if (ARBWaterShader[0] != 0)
+			recordDecision("water_programs", "Programs of the water", "GL_NV_texture_shader", "the fragment programs that are loaded are not used: those of the calculated reflectivity did not load");
+		else if (_Extensions.ARBFragmentProgram)
+			recordDecision("water_programs", "Programs of the water", "GL_NV_texture_shader", "the GL_ARB_fragment_program programs of the water did not load");
+		else if (_Extensions.ATIFragmentShader)
+			recordDecision("water_programs", "Programs of the water", "GL_NV_texture_shader", "GL_ATI_fragment_shader is not used where the texture shader is");
 		else
-			recordDecision("water_programs", "Programs of the water", "GL_NV_texture_shader",
-			    ARBWaterShader[0] != 0 ? "the fragment programs that are loaded are not used: those of the calculated reflectivity are not" : "the context has no fragment programs for the water");
+			recordDecision("water_programs", "Programs of the water", "GL_NV_texture_shader", "the context has no fragment programs for the water");
 	}
 	else if (ARBWaterShader[0] != 0)
 	{

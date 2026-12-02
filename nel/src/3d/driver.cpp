@@ -861,7 +861,7 @@ void IDriver::getDriverReport(CDriverReport &report)
 		else if (maxVertices == std::numeric_limits<uint32>::max())
 			report.add(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", "no limit", verticesReason);
 		else
-			report.add(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", NLMISC::toString("%u", maxVertices), verticesReason);
+			report.addNumber(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", maxVertices, verticesReason);
 
 		// what only the driver knows
 		fillDriverReport(report);
