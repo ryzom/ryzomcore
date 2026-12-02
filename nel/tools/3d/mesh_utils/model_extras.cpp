@@ -201,6 +201,18 @@ bool readModelExtrasBytes(const std::string &bytes, const std::string &path, CMo
 		if (key == "nel_source")
 			extras.NelSource = true;
 	}
+	// The layout of the NeL data of a glTF of the .max converter without the mark of such a file: a tool that saved it
+	// dropped nel_source of the asset, and its nodes would be read with the meaning another model gives their properties
+	if (!extras.NelSource && assetExtras && assetExtras->isObject() && assetExtras->get("nel_layout"))
+	{
+		tellSidecarProblem(logger, sourceFilePath, true,
+		    toString("The model '%s' has nel_layout in asset.extras, the layout of the NeL data of a glTF the .max converter makes, and no nel_source "
+		             "there: a tool that saved it dropped the mark of such a glTF, so the export would read the NeL properties of its nodes as those of "
+		             "another model. Convert the .max file to glTF again, or put nel_source back into asset.extras",
+		        path.c_str()),
+		    messages);
+		return false;
+	}
 
 	// The materials
 	const CJsonValue *materials = root.get("materials");
@@ -263,6 +275,7 @@ bool readModelExtrasBytes(const std::string &bytes, const std::string &path, CMo
 	// The nodes. (In a converter's file what a node's properties decide follows the layout of its NeL data, as in
 	// the build from that file: readNodeKeys.)
 	const int converterLayout = extras.NelSource ? (int)assetExtras->getInt("nel_layout", 1) : -1;
+	extras.ConverterLayout = converterLayout;
 	const CJsonValue *nodes = root.get("nodes");
 	if (nodes && !nodes->isArray())
 	{
@@ -313,6 +326,22 @@ bool readModelExtrasBytes(const std::string &bytes, const std::string &path, CMo
 		const CJsonValue *ex = n->get("extras");
 		if (!ex || !ex->isObject())
 			continue;
+		// The marks the .max converter writes on every node of a glTF it makes, which a tool that keeps the extras of the
+		// nodes keeps, in a file without nel_source: as above (an instance name keeps a node of another model from giving a
+		// shape, where in a glTF of the converter it names the node in its instance group)
+		const char *const marks[] = { NLGLTF::NodePropsConvertedMember, "nel_class" };
+		for (size_t k = 0; !extras.NelSource && k < sizeof(marks) / sizeof(marks[0]); ++k)
+		{
+			if (!ex->get(marks[k]))
+				continue;
+			tellSidecarProblem(logger, sourceFilePath, true,
+			    nodeWhere(path, i, node) + " has " + marks[k]
+			        + ", which the .max converter writes on the nodes of a glTF it makes, and the file has no nel_source in asset.extras: a tool that "
+			          "saved it dropped the mark of such a glTF, so the export would read the NeL properties of its nodes as those of another model. "
+			          "Convert the .max file to glTF again, or put nel_source back into asset.extras",
+			    messages);
+			return false;
+		}
 		std::set<std::string> nodeNotRead;
 		std::string key, expected;
 		if (!readNodeKeys(*ex, node.Properties, nodeNotRead, key, expected, converterLayout))
@@ -328,7 +357,9 @@ bool readModelExtrasBytes(const std::string &bytes, const std::string &path, CMo
 			if (root0 >= 0)
 			{
 				tellSidecarProblem(logger, sourceFilePath, true,
-				    toString("The model '%s' makes both node %u and node %u the skeleton root: keep nel_skeleton_root on one of them", path.c_str(), (uint)root0, i),
+				    toString("The model '%s' makes both node %u and node %u the skeleton root: keep Skeleton root (skeleton.root in nel_props, or the older "
+				             "nel_skeleton_root) on one of them",
+				        path.c_str(), (uint)root0, i),
 				    messages);
 				return false;
 			}

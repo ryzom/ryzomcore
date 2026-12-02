@@ -101,6 +101,9 @@ struct CModelExtras
 	bool Read;
 	/// asset.extras.nel_source: the file was written by the .max converter (its own route reads it).
 	bool NelSource;
+	/// The layout of the NeL data of such a file (asset.extras.nel_layout, 1 without the member); -1 for a file that
+	/// is no converter's.
+	int ConverterLayout;
 	std::vector<CModelFileMaterial> Materials;
 	std::vector<CModelFileNode> Nodes;
 	/// Per glTF mesh, per primitive: the material it uses, -1 for none.
@@ -113,6 +116,7 @@ struct CModelExtras
 	CModelExtras()
 	    : Read(false)
 	    , NelSource(false)
+	    , ConverterLayout(-1)
 	{
 	}
 	/// A material or the asset has nel_* keys, or a node has node keys.
@@ -125,11 +129,13 @@ struct CModelExtras
 
 /// Reads the NeL data of the model when it is a glTF (isGltfModelFile; another file gives Read false and
 /// true). What it tells goes to the tool log and to messages when given. A material whose built keys do
-/// not reconstruct, or whose nel_flags is not an integer, a node key of the wrong type, two skeleton
-/// roots: false, with the place and the remedy (the import stops, as it does for a sidecar: a damaged file
-/// never builds silently). An extras that is not an object is data of another tool and carries no NeL key.
-/// A material whose extras have nel_* keys but no nel_flags (a nel_material_script object only), and
-/// nel_* keys the assimp route does not read, are told as warnings (not for a file of the .max converter,
+/// not reconstruct, or whose nel_flags is not an integer, a node key of the wrong type (readNodeKeys), two
+/// skeleton roots, and the marks of a glTF of the .max converter (nel_layout in asset.extras, nel_class or
+/// nel_props_converted on a node) in a file without nel_source, which a tool dropped of it: false, with the
+/// place and the remedy (the import stops, as it does for a sidecar: a damaged file never builds silently). An
+/// extras that is not an object is data of another tool and carries no NeL key. A material whose extras have
+/// nel_* keys but no nel_flags (a nel_material_script object only), and nel_* keys the assimp route does not
+/// read (the members of nel_props among them), are told as warnings (not for a file of the .max converter,
 /// whose own route reads them).
 bool readModelExtras(const std::string &path, CModelExtras &extras, NLPIPELINE::CToolLogger &logger, const std::string &sourceFilePath,
     std::vector<std::string> *messages = NULL);

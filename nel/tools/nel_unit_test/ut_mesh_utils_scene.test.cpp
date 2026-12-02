@@ -778,6 +778,60 @@ TEST_F(CUTMeshUtilsScene, OwnSidecarMaterialsWinOverTheLibraries)
 	EXPECT_FALSE(mesh->getMaterial(1).isLighted());
 }
 
+// The properties of a node as nel_props in its sidecar entry do what the older keys do, and a caller that holds the rows
+// of the nodes itself (the hook of the import) decides in place of the files
+TEST_F(CUTMeshUtilsScene, NodePropertiesByTheTableAndTheHookOfACaller)
+{
+	m_Scratch.write("model.obj.nel.gltf",
+	    "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"name\":\"Plane\",\"extras\":{\"nel_props\":{\"instance.dont_export\":true,\"later.row\":1}}},"
+	    "{\"name\":\"Box\",\"extras\":{\"nel_props\":{\"instance.name\":\"box_01\",\"lod.dist_max\":80.0}}}]}");
+	{
+		CMeshUtilsScene scene;
+		ASSERT_TRUE(importAndBuild(scene, settingsFor("model.obj"))) << scene.error();
+		EXPECT_FALSE(findShape(scene, "Plane"));
+		EXPECT_FALSE(findShape(scene, "Box")) << "an instance name in the member keeps the node from giving a shape of its own";
+		// the members the import does not read are told once for the file, by their keys, as the other keys of a node are
+		ASSERT_EQ(1u, scene.messages().size());
+		EXPECT_TRUE(hasMessage(scene, "node keys the assimp route does not read: nel_props.later.row, nel_props.lod.dist_max")) << scene.messages()[0];
+	}
+	// a member of a row the import reads whose value is of another type stops the import, as its older key does
+	m_Scratch.write("model.obj.nel.gltf", "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"name\":\"Box\",\"extras\":{\"nel_props\":{\"instance.name\":3}}}]}");
+	{
+		CMeshUtilsScene scene;
+		EXPECT_FALSE(importScene(scene, settingsFor("model.obj")));
+		EXPECT_NE(std::string::npos, scene.error().find("node 'Box': nel_props.instance.name is not a string: repair it")) << scene.error();
+	}
+	m_Scratch.write("model.obj.nel.gltf",
+	    "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"name\":\"Plane\",\"extras\":{\"nel_props\":{\"instance.dont_export\":true}}},"
+	    "{\"name\":\"Box\",\"extras\":{\"nel_props\":{\"instance.name\":\"box_01\"}}}]}");
+	// the hook: Plane as its rows say (nothing stored: a shape), Box as the files say
+	class CHook : public IMeshUtilsNodePropsHook
+	{
+	public:
+		class CNothing : public NLSCENEPROPS::INodePropSource
+		{
+		public:
+			virtual bool stored(NLSCENEPROPS::TNodeProp, NLSCENEPROPS::CPropValue &) const { return false; }
+		};
+		virtual const NLSCENEPROPS::INodePropSource *nodeProps(sint fileNode, const std::string &name)
+		{
+			Asked.push_back(name);
+			EXPECT_EQ(-1, fileNode) << "a model that is no glTF has no node of a file";
+			return name == "Plane" ? &Nothing : NULL;
+		}
+		CNothing Nothing;
+		std::vector<std::string> Asked;
+	} hook;
+	CMeshUtilsSettings settings = settingsFor("model.obj");
+	settings.NodePropsHook = &hook;
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settings)) << scene.error();
+	EXPECT_TRUE(findShape(scene, "Plane"));
+	EXPECT_FALSE(findShape(scene, "Box"));
+	EXPECT_TRUE(std::find(hook.Asked.begin(), hook.Asked.end(), "Plane") != hook.Asked.end());
+	EXPECT_TRUE(std::find(hook.Asked.begin(), hook.Asked.end(), "Box") != hook.Asked.end());
+}
+
 TEST_F(CUTMeshUtilsScene, SidecarWithNodesOnly)
 {
 	// nel_shape false and an instance name keep a node from building a shape; a node without an
@@ -1391,6 +1445,69 @@ TEST_F(CUTMeshUtilsScene, FileOfTheMaxConverterThroughTheAssimpImport)
 	EXPECT_TRUE(scene.messages().empty()) << scene.messages()[0];
 	EXPECT_EQ(MeshUtilsSourceModelFile, scene.materials()[0].Source);
 	EXPECT_EQ(materialBytes(unlitMaterial()), materialBytes(shapeMaterial(scene, "N0")));
+}
+
+// A glTF of the .max converter that a tool saved without the mark of such a file (asset.extras.nel_source) is refused,
+// with the mark of the converter it still has and the remedy: its nodes would be read with the meaning another model
+// gives their properties (an instance name keeps a node of another model from giving a shape)
+TEST_F(CUTMeshUtilsScene, AGltfOfTheConverterThatLostItsMarkIsRefused)
+{
+	struct SCase
+	{
+		const char *NodeExtras;
+		const char *AssetExtras;
+		const char *Reason;
+	};
+	const SCase cases[] = {
+		{ "{\"nel_class\":\"mesh\",\"nel_props\":{\"instance.name\":\"crate_01\"}}", "", "node 0 'N0' has nel_class," },
+		{ "{\"nel_props\":{\"instance.name\":\"crate_01\"},\"nel_props_converted\":{}}", "", "node 0 'N0' has nel_props_converted," },
+		{ "{\"nel_props\":{\"instance.name\":\"crate_01\"}}", ",\"extras\":{\"nel_layout\":3}", "has nel_layout in asset.extras" },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		std::string json = gltf(nodesWithMeshes(1, std::vector<std::string>(1, cases[i].NodeExtras)), namedMaterial("A", ""), oneMeshPerMaterial(1), sceneNodes(1));
+		json.replace(json.find("{\"version\":\"2.0\"}"), 17, std::string("{\"version\":\"2.0\"") + cases[i].AssetExtras + "}");
+		m_Scratch.write("lost_mark.gltf", json);
+		CMeshUtilsScene scene;
+		EXPECT_FALSE(importScene(scene, settingsFor("lost_mark.gltf"))) << i;
+		EXPECT_NE(std::string::npos, scene.error().find(cases[i].Reason)) << i << ": " << scene.error();
+		EXPECT_NE(std::string::npos, scene.error().find("Convert the .max file to glTF again, or put nel_source back into asset.extras")) << scene.error();
+	}
+	// without a mark of the converter the file is a model of another tool, whose instance name places the node
+	m_Scratch.write("lost_mark.gltf", gltf(nodesWithMeshes(1, std::vector<std::string>(1, cases[2].NodeExtras)), namedMaterial("A", ""), oneMeshPerMaterial(1), sceneNodes(1)));
+	CMeshUtilsScene scene;
+	ASSERT_TRUE(importAndBuild(scene, settingsFor("lost_mark.gltf"))) << scene.error();
+	EXPECT_FALSE(findShape(scene, "N0"));
+}
+
+// What the export of a glTF of the converter leaves out once a property of a node changed: the outputs the file holds that
+// the property may change, but the zones of a ligo brick for Don't export; and the multi-LOD shapes a node is a level of
+TEST(CUTMeshUtilsGltfOfTheConverter, TheOutputsAChangeReachesAndTheShapesOfTheLevels)
+{
+	using namespace NLSCENEPROPS;
+	NLGLTF::CJsonValue zone, brick;
+	ASSERT_TRUE(zone.parse("{\"asset\":{\"extras\":{\"nel_source\":\"a.max\",\"nel_zones\":[{\"name\":\"zones/a\"}],\"nel_igs\":[]}}}"));
+	ASSERT_TRUE(brick.parse("{\"asset\":{\"extras\":{\"nel_source\":\"a.max\",\"nel_zones\":[{\"name\":\"zoneligos/a\"}],\"nel_igs\":[]}}}"));
+	EXPECT_EQ((uint32)KeptZones, nelGltfKeptOutputsChangedBy(zone, DontExport));
+	EXPECT_EQ(0u, nelGltfKeptOutputsChangedBy(brick, DontExport));
+	EXPECT_EQ((uint32)KeptInstanceGroups, nelGltfKeptOutputsChangedBy(brick, Collision));
+	EXPECT_EQ(0u, nelGltfKeptOutputsChangedBy(brick, BoneUnheritScale));
+	// the levels by the name of the scene, the case aside; a list that names a name two nodes have names none; a shape the
+	// file holds whole has no levels
+	NLGLTF::CJsonValue root;
+	ASSERT_TRUE(root.parse("{\"nodes\":["
+	                       "{\"name\":\"Master\",\"extras\":{\"nel_shape_name\":\"master\",\"nel_lod_count\":2,\"nel_lod_name_0\":\"lod1\",\"nel_lod_name_1\":\"LOD2\"}},"
+	                       "{\"name\":\"Lod1\"},{\"name\":\"renamed\",\"extras\":{\"nel_name\":\"Lod2\"}},"
+	                       "{\"name\":\"Other\",\"extras\":{\"nel_shape_name\":\"other\",\"nel_lod_count\":2,\"nel_lod_name_0\":\"Lod1\",\"nel_lod_name_1\":\"Twin\"}},"
+	                       "{\"name\":\"Twin\"},{\"name\":\"twin\"},"
+	                       "{\"name\":\"Whole\",\"extras\":{\"nel_shape_name\":\"whole\",\"nel_shape_class\":\"water\",\"nel_lod_count\":1,\"nel_lod_name_0\":\"Lod1\"}}]}"));
+	std::vector<std::vector<uint>> masters;
+	nelGltfLodMasters(root, masters);
+	ASSERT_EQ(7u, masters.size());
+	EXPECT_EQ(std::vector<uint>(1, 0), masters[1]);
+	EXPECT_EQ(std::vector<uint>(1, 0), masters[2]);
+	EXPECT_TRUE(masters[0].empty());
+	EXPECT_TRUE(masters[4].empty() && masters[5].empty());
 }
 
 TEST_F(CUTMeshUtilsScene, TheExactRouteRefusesNamesThatCannotNameAFile)

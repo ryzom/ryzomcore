@@ -30,6 +30,10 @@ class IShape;
 class CMaterial;
 }
 
+namespace NLSCENEPROPS {
+class INodePropSource;
+}
+
 class IMeshUtilsMaterialHook;
 
 /// Which files an import may open besides the model file itself: a model names other files (a glTF its buffers, an
@@ -42,6 +46,21 @@ public:
 	/// Whether the import may open a file it asks for (the path as assimp gives it: the reference of the model joined
 	/// to the folder of the model, or as the model names it); false with the reason.
 	virtual bool allowFile(const std::string &path, std::string &reason) const = 0;
+};
+
+/// A caller that holds the NeL properties of the nodes of the model itself (the material editor, whose document has
+/// them as they are edited, before a save writes them): the import asks it for each node, and what the rows of its
+/// answer say replaces what the sidecar and the model file give the node (applyNodeProps of nel_sidecar.h: whether
+/// the node gives a shape, and outside a file of a converter the instance name and the rows of the skeleton).
+class IMeshUtilsNodePropsHook
+{
+public:
+	virtual ~IMeshUtilsNodePropsHook() { }
+	/// The rows a node stores. \a fileNode: the node of a glTF model paired with the import (its index in the
+	/// "nodes" of the file), -1 when there is none. \a name: the name the rules of nodes know it by (the entries
+	/// of a sidecar bind by it; the stem of the model file for a scene root without a name that holds meshes).
+	/// NULL: the node is read from the places of the model, as without a hook.
+	virtual const NLSCENEPROPS::INodePropSource *nodeProps(sint fileNode, const std::string &name) = 0;
 };
 
 struct CMeshUtilsSettings
@@ -83,6 +102,9 @@ struct CMeshUtilsSettings
 	// A caller that decides the NeL materials of the scene itself (see IMeshUtilsMaterialHook); NULL for the
 	// exporters. Not owned.
 	IMeshUtilsMaterialHook *MaterialHook;
+	// A caller that holds the NeL properties of the nodes itself (see IMeshUtilsNodePropsHook); NULL for the
+	// exporters. Not owned.
+	IMeshUtilsNodePropsHook *NodePropsHook;
 
 	// The model's own NeL sidecar ('<model file name>.nel.gltf' beside it, nel_sidecar.h) is read (the
 	// default): its materials after those of MaterialSidecarPaths, so that they win, the properties of

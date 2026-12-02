@@ -71,6 +71,13 @@ CNodeProperties nodePropertiesOf(const CMeshUtilsContext &context, const void *n
 	const std::string ruleName = nodeRuleName(context, node, name);
 	if (const CNodeProperties *sidecar = ruleName.empty() ? NULL : findNodeProperties(context.NodeProperties, ruleName))
 		mergeNodeProperties(*sidecar, properties);
+	// a caller that holds the rows of the nodes itself: what they say, in place of what the places gave
+	if (context.Settings.NodePropsHook)
+	{
+		const sint fileNode = index != context.ModelFileNodeIndex.end() ? (sint)index->second : -1;
+		if (const NLSCENEPROPS::INodePropSource *rows = context.Settings.NodePropsHook->nodeProps(fileNode, ruleName))
+			applyNodeProps(*rows, context.ModelExtras.ConverterLayout, properties);
+	}
 	return properties;
 }
 

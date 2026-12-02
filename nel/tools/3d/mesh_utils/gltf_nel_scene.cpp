@@ -35,6 +35,7 @@
 #include <nel/misc/types_nl.h>
 #include "gltf_nel_scene.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -821,6 +822,23 @@ bool mayGiveKeptOutput(const CJsonValue *extras, bool topLevel, NLSCENEPROPS::TN
 	}
 }
 
+// The outputs the file carries as the bytes the export of the .max file wrote at the conversion: the member of
+// the asset extras of each kind, and its words in a message
+struct SKept
+{
+	const char *Key;
+	uint32 Kind;
+	const char *What;
+};
+const SKept s_Kept[] = {
+	{ "nel_igs", NLSCENEPROPS::KeptInstanceGroups, "the instance groups" }, { "nel_anim", NLSCENEPROPS::KeptAnimation, "the animation" },
+	{ "nel_vegets", NLSCENEPROPS::KeptVegetables, "the vegetables" }, { "nel_clods", NLSCENEPROPS::KeptCharacterLods, "the character LODs" },
+	{ "nel_cmbs", NLSCENEPROPS::KeptCollision, "the collision meshes" }, { "nel_swt", NLSCENEPROPS::KeptSkeletonWeights, "the skeleton weights" },
+	{ "nel_pacs_prim", NLSCENEPROPS::KeptPacsPrimitives, "the PACS primitives" }, { "nel_skel", NLSCENEPROPS::KeptSkeleton, "the skeleton" },
+	{ "nel_lmscene", NLSCENEPROPS::KeptLightmapScene, "the lightmap scene" }, { "nel_zones", NLSCENEPROPS::KeptZones, "the zones" },
+	{ "nel_shape_anims", NLSCENEPROPS::KeptShapeAnimations, "the default animations of the shapes" }
+};
+
 // The first changed property of a node that the build of the shapes does not read from the node
 // (NLSCENEPROPS::nodePropBuiltFromGltf); NodePropCount when there is none
 NLSCENEPROPS::TNodeProp firstChangeNotBuilt(const std::vector<NLSCENEPROPS::TNodeProp> &changed, bool wholeShape)
@@ -884,6 +902,89 @@ bool isNelGltfFile(const std::string &filePath)
 	const CJsonValue *asset = doc.Json.get("asset");
 	const CJsonValue *extras = asset ? asset->get("extras") : NULL;
 	return extras && extras->get("nel_source");
+}
+
+uint32 nelGltfKeptOutputs(const NLGLTF::CJsonValue &root)
+{
+	const CJsonValue *asset = root.get("asset");
+	const CJsonValue *assetExtras = asset ? asset->get("extras") : NULL;
+	uint32 mask = 0;
+	for (size_t k = 0; assetExtras && assetExtras->isObject() && k < sizeof(s_Kept) / sizeof(s_Kept[0]); ++k)
+		if (assetExtras->get(s_Kept[k].Key))
+			mask |= s_Kept[k].Kind;
+	return mask;
+}
+
+uint32 nelGltfKeptOutputsChangedBy(const NLGLTF::CJsonValue &root, NLSCENEPROPS::TNodeProp prop)
+{
+	uint32 mask = NLSCENEPROPS::nodePropKeptOutputs(prop) & nelGltfKeptOutputs(root);
+	// The zones of a ligo brick (zoneligos/<name>.ligozone): the brick flow of the zone process takes the patch of the
+	// file whether it is flagged not to export or not
+	if (prop == NLSCENEPROPS::DontExport && (mask & NLSCENEPROPS::KeptZones))
+	{
+		const CJsonValue *asset = root.get("asset");
+		const CJsonValue *assetExtras = asset ? asset->get("extras") : NULL;
+		const CJsonValue *zones = assetExtras ? assetExtras->get("nel_zones") : NULL;
+		for (size_t i = 0; zones && zones->isArray() && i < zones->size(); ++i)
+			if (zones->at(i)->getString("name", "").compare(0, 10, "zoneligos/") == 0)
+				mask &= ~(uint32)NLSCENEPROPS::KeptZones;
+	}
+	return mask;
+}
+
+void nelGltfLodMasters(const NLGLTF::CJsonValue &root, std::vector<std::vector<uint> > &masters)
+{
+	const CJsonValue *nodes = root.get("nodes");
+	const size_t count = nodes && nodes->isArray() ? nodes->size() : 0;
+	masters.assign(count, std::vector<uint>());
+	// the nodes by the name of the scene in lower case, as the export finds a level: the last node of a name, and how many
+	// have it
+	std::map<std::string, size_t> byLowerName;
+	std::map<std::string, uint> ofLowerName;
+	for (size_t ni = 0; ni < count; ++ni)
+	{
+		const CJsonValue *nodeExtras = nodes->at(ni)->get("extras");
+		const std::string own = nodes->at(ni)->getString("name", "");
+		const std::string lower = NLMISC::toLowerAscii(nodeExtras ? nodeExtras->getString("nel_name", own) : own);
+		byLowerName[lower] = ni;
+		++ofLowerName[lower];
+	}
+	for (size_t ni = 0; ni < count; ++ni)
+	{
+		const CJsonValue *extras = nodes->at(ni)->get("extras");
+		if (!extras || !extras->get("nel_shape_name") || isWholeShape(*extras))
+			continue;
+		std::vector<size_t> levels;
+		bool ambiguous = false;
+		const uint lodCount = (uint)extras->getInt("nel_lod_count", 0);
+		for (uint l = 0; l < lodCount && l < 10 && !ambiguous; ++l)
+		{
+			const std::string name = extras->getString(NLMISC::toString("nel_lod_name_%u", l).c_str(), "");
+			const std::string lower = NLMISC::toLowerAscii(name);
+			std::map<std::string, size_t>::const_iterator it = name.empty() ? byLowerName.end() : byLowerName.find(lower);
+			if (it == byLowerName.end())
+				continue;
+			// (a name several nodes have: the export builds no shape of the list)
+			ambiguous = ofLowerName[lower] > 1;
+			levels.push_back(it->second);
+		}
+		for (size_t l = 0; l < levels.size() && !ambiguous; ++l)
+			if (std::find(masters[levels[l]].begin(), masters[levels[l]].end(), (uint)ni) == masters[levels[l]].end())
+				masters[levels[l]].push_back((uint)ni);
+	}
+}
+
+void nelGltfKeptOutputWords(uint32 mask, std::vector<std::string> &words)
+{
+	words.clear();
+	for (size_t k = 0; k < sizeof(s_Kept) / sizeof(s_Kept[0]); ++k)
+		if (mask & s_Kept[k].Kind)
+			words.push_back(s_Kept[k].What);
+}
+
+bool nelGltfHoldsWholeShape(const NLGLTF::CJsonValue &nodeExtras)
+{
+	return isWholeShape(nodeExtras);
 }
 
 int exportNelGltfScene(const CMeshUtilsSettings &settings)
@@ -971,20 +1072,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		}
 		for (size_t ni = 0; carriesProps && nodes && ni < nodes->size(); ++ni)
 			changedNodeProps(nodes->at(ni)->get("extras"), changedOfNode[ni]);
-		struct SKept
-		{
-			const char *Key;
-			uint32 Kind;
-			const char *What;
-		};
-		static const SKept kept[] = {
-			{ "nel_igs", NLSCENEPROPS::KeptInstanceGroups, "the instance groups" }, { "nel_anim", NLSCENEPROPS::KeptAnimation, "the animation" },
-			{ "nel_vegets", NLSCENEPROPS::KeptVegetables, "the vegetables" }, { "nel_clods", NLSCENEPROPS::KeptCharacterLods, "the character LODs" },
-			{ "nel_cmbs", NLSCENEPROPS::KeptCollision, "the collision meshes" }, { "nel_swt", NLSCENEPROPS::KeptSkeletonWeights, "the skeleton weights" },
-			{ "nel_pacs_prim", NLSCENEPROPS::KeptPacsPrimitives, "the PACS primitives" }, { "nel_skel", NLSCENEPROPS::KeptSkeleton, "the skeleton" },
-			{ "nel_lmscene", NLSCENEPROPS::KeptLightmapScene, "the lightmap scene" }, { "nel_zones", NLSCENEPROPS::KeptZones, "the zones" },
-			{ "nel_shape_anims", NLSCENEPROPS::KeptShapeAnimations, "the default animations of the shapes" }
-		};
+		const SKept *const kept = s_Kept;
 		// (the nodes that are a child of another: the others are at the top of the scene)
 		std::vector<bool> childNode(nodes ? nodes->size() : 0, false);
 		for (size_t ni = 0; carriesProps && nodes && ni < nodes->size(); ++ni)
@@ -1008,15 +1096,13 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			const CJsonValue *nodeExtras = nodes->at(ni)->get("extras");
 			lightmapNodes += nodeExtras && nodeExtras->getBool("nel_lightmap", false) ? 1 : 0;
 		}
-		// The zones of a ligo brick (zoneligos/<name>.ligozone): the brick flow of the zone process takes the patch of
-		// the file whether it is flagged not to export or not
-		bool brickZones = false;
-		{
-			const CJsonValue *zones = assetExtras ? assetExtras->get("nel_zones") : NULL;
-			for (size_t i = 0; zones && zones->isArray() && i < zones->size(); ++i)
-				brickZones = brickZones || zones->at(i)->getString("name", "").compare(0, 10, "zoneligos/") == 0;
-		}
-		for (size_t k = 0; carriesProps && k < sizeof(kept) / sizeof(kept[0]); ++k)
+		// What a change of each row leaves out of the outputs the file holds (nelGltfKeptOutputsChangedBy: the zones of a
+		// ligo brick, which the brick flow of the zone process writes whether its patch is flagged not to export or not,
+		// stay; the editor says the same beside the row)
+		std::vector<uint32> keptChangedBy(carriesProps ? (size_t)NLSCENEPROPS::NodePropCount : 0, 0);
+		for (size_t p = 0; p < keptChangedBy.size(); ++p)
+			keptChangedBy[p] = nelGltfKeptOutputsChangedBy(doc.Json, (NLSCENEPROPS::TNodeProp)p);
+		for (size_t k = 0; carriesProps && k < sizeof(s_Kept) / sizeof(s_Kept[0]); ++k)
 		{
 			// (an output the caller does not ask for is not missed)
 			if (kept[k].Kind == NLSCENEPROPS::KeptShapeAnimations && settings.ShapeAnimDirectoryPath.empty())
@@ -1031,10 +1117,9 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				for (size_t c = 0; c < changedOfNode[ni].size(); ++c)
 				{
 					const NLSCENEPROPS::TNodeProp prop = changedOfNode[ni][c];
-					bool counts = (NLSCENEPROPS::nodePropKeptOutputs(prop) & kept[k].Kind) != 0
-					    && (has || mayGiveKeptOutput(nodes->at(ni)->get("extras"), !childNode[ni], prop, kept[k].Kind));
-					if (counts && has && kept[k].Kind == NLSCENEPROPS::KeptZones && prop == NLSCENEPROPS::DontExport && brickZones)
-						counts = false;
+					const bool counts = has ? (keptChangedBy[prop] & kept[k].Kind) != 0
+					                        : (NLSCENEPROPS::nodePropKeptOutputs(prop) & kept[k].Kind) != 0
+					        && mayGiveKeptOutput(nodes->at(ni)->get("extras"), !childNode[ni], prop, kept[k].Kind);
 					const bool byBuild = !counts && !has && kept[k].Kind == NLSCENEPROPS::KeptLightmapScene && lightmapNodes
 					    && NLSCENEPROPS::nodePropBuiltFromGltf(prop);
 					if (!counts && !byBuild)

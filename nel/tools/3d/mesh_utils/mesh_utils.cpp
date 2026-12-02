@@ -137,6 +137,7 @@ CMeshUtilsSettings::CMeshUtilsSettings()
     : IgnoreNelExtras(false)
     , UnexportedShapes(false)
     , MaterialHook(NULL)
+    , NodePropsHook(NULL)
     , ModelSidecar(true)
     , ModelExtras(true)
     , ProjectConfiguration(true)
@@ -1067,7 +1068,8 @@ bool importScene(CMeshUtilsScene &meshUtilsScene, const CMeshUtilsSettings &sett
 				firstWhere = where;
 				continue;
 			}
-			impl.Error = NLMISC::toString("%s (by %s) and %s (by %s) are both the skeleton root of '%s': keep nel_skeleton_root on one of them",
+			impl.Error = NLMISC::toString("%s (by %s) and %s (by %s) are both the skeleton root of '%s': keep Skeleton root (skeleton.root in nel_props, "
+			                              "or the older nel_skeleton_root) on one of them",
 			    first.c_str(), firstWhere.c_str(), shown.c_str(), where.c_str(), settings.SourceFilePath.c_str());
 			tlerror(context.ToolLogger, settings.SourceFilePath.c_str(), "%s", impl.Error.c_str());
 			return false;

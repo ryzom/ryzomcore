@@ -282,6 +282,39 @@ uint writeNodeProps(const INodePropSource &source, CJsonValue &nodeData, const c
 	return written;
 }
 
+void keptNodePropsMembers(const INodePropSource &source, const CJsonValue *before, std::vector<std::string> &keys)
+{
+	keys.clear();
+	const CJsonValue *had = before && before->isObject() ? before->get(NodePropsMember) : NULL;
+	for (size_t i = 0; had && had->isObject() && i < had->members().size(); ++i)
+	{
+		const std::string &key = had->members()[i].first;
+		const TNodeProp prop = findNodeProp(key);
+		CPropValue value;
+		// (a value of a row: the source says whether the node stores the row; a text that is no value of its row gives
+		// way to the value the source stores of the row)
+		if (prop != NodePropCount && (propValueFromJson(prop, *had->members()[i].second, value) || source.stored(prop, value)))
+			continue;
+		keys.push_back(key);
+	}
+}
+
+uint writeEditedNodeProps(const INodePropSource &source, const CJsonValue *before, CJsonValue &nodeData)
+{
+	uint written = writeNodeProps(source, nodeData, NodePropsMember);
+	std::vector<std::string> kept;
+	keptNodePropsMembers(source, before, kept);
+	const CJsonValue *had = kept.empty() ? NULL : before->get(NodePropsMember);
+	for (size_t i = 0; i < kept.size(); ++i)
+	{
+		std::string text;
+		had->get(kept[i].c_str())->write(text);
+		nodeData.ensureObject(NodePropsMember)->set(kept[i].c_str())->parse(text);
+		++written;
+	}
+	return written;
+}
+
 } /* namespace NLGLTF */
 
 /* end of file */

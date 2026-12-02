@@ -421,6 +421,7 @@ CGltfExtrasPatch::CGltfExtrasPatch()
     : m_HasMaterials(false)
     , m_MaterialsMember(-1)
     , m_MeshesMember(-1)
+    , m_NodesMember(-1)
 {
 }
 
@@ -440,6 +441,10 @@ bool CGltfExtrasPatch::init(const std::string &bytes, std::string &error)
 	m_Primitives.clear();
 	m_PrimitiveEdited.clear();
 	m_MeshesProblem.clear();
+	m_NodesMember = -1;
+	m_Nodes.clear();
+	m_NodeEdited.clear();
+	m_NodesProblem.clear();
 	if (!splitGltfBytes(m_Bytes, m_Container, error))
 		return false;
 	m_Json = m_Bytes.substr(m_Container.JsonBegin, m_Container.JsonEnd - m_Container.JsonBegin);
@@ -543,6 +548,43 @@ bool CGltfExtrasPatch::init(const std::string &bytes, std::string &error)
 		}
 	}
 
+	// The nodes: a member of another type than the glTF gives is data the patch does not edit (the materials are
+	// edited all the same)
+	if (m_Root.count("nodes") > 1)
+		m_NodesProblem = "the glTF root has the member \"nodes\" more than once";
+	m_NodesMember = m_NodesProblem.empty() ? m_Root.find("nodes") : -1;
+	if (m_NodesMember >= 0 && m_Root.Members[m_NodesMember].ValueKind != '[')
+	{
+		m_NodesProblem = "the glTF \"nodes\" member is not an array at " + placeOf(m_Json, m_Root.Members[m_NodesMember].ValueBegin);
+	}
+	else if (m_NodesMember >= 0)
+	{
+		std::vector<std::pair<size_t, size_t> > elements;
+		if (!scanner.scanArray(m_Root.Members[m_NodesMember].ValueBegin, elements, 1, error))
+			return false;
+		m_Nodes.resize(elements.size());
+		m_NodeEdited.resize(elements.size(), false);
+		for (size_t i = 0; i < elements.size(); ++i)
+		{
+			SGltfNodeSpan &n = m_Nodes[i];
+			n.Begin = elements[i].first;
+			n.End = elements[i].second;
+			n.IsObject = m_Json[n.Begin] == '{';
+			if (!n.IsObject)
+				continue;
+			if (!scanner.scanObject(n.Begin, n.Object, 2, true, error))
+				return false;
+			n.Extras = n.Object.find("extras");
+			n.DuplicateExtras = n.Object.count("extras") > 1;
+			if (n.Extras >= 0 && n.Object.Members[n.Extras].ValueKind == '{')
+			{
+				n.ExtrasIsObject = true;
+				if (!scanner.scanObject(n.Object.Members[n.Extras].ValueBegin, n.ExtrasObject, 3, true, error))
+					return false;
+			}
+		}
+	}
+
 	// The materials
 	const uint materialsCount = m_Root.count("materials");
 	if (materialsCount > 1)
@@ -619,33 +661,40 @@ std::string CGltfExtrasPatch::itemSeparatorOf(const SJsonObjectSpan &object) con
 	return m_Style.ItemSeparator;
 }
 
+std::string CGltfExtrasPatch::formatObject(const CJsonValue &value, const std::vector<std::string> &raw, bool pretty, const std::string &indent) const
+{
+	const std::vector<std::pair<std::string, CJsonValue *> > &members = value.members();
+	if (members.empty() && raw.empty())
+		return "{}";
+	std::string out = "{";
+	const size_t count = members.size() + raw.size();
+	for (size_t i = 0; i < count; ++i)
+	{
+		if (pretty)
+		{
+			out += i ? "," + m_Style.LineEnd : m_Style.LineEnd;
+			out += indent + m_Style.Indent;
+		}
+		else if (i)
+		{
+			out += m_Style.ItemSeparator;
+		}
+		if (i < members.size())
+			out += quoted(members[i].first) + m_Style.KeySeparator + formatValue(*members[i].second, pretty, indent + m_Style.Indent);
+		else
+			out += raw[i - members.size()];
+	}
+	if (pretty)
+		out += m_Style.LineEnd + indent;
+	out += '}';
+	return out;
+}
+
 std::string CGltfExtrasPatch::formatValue(const CJsonValue &value, bool pretty, const std::string &indent) const
 {
 	std::string out;
 	if (value.isObject())
-	{
-		const std::vector<std::pair<std::string, CJsonValue *> > &members = value.members();
-		if (members.empty())
-			return "{}";
-		out += '{';
-		for (size_t i = 0; i < members.size(); ++i)
-		{
-			if (pretty)
-			{
-				out += i ? "," + m_Style.LineEnd : m_Style.LineEnd;
-				out += indent + m_Style.Indent;
-			}
-			else if (i)
-			{
-				out += m_Style.ItemSeparator;
-			}
-			out += quoted(members[i].first) + m_Style.KeySeparator + formatValue(*members[i].second, pretty, indent + m_Style.Indent);
-		}
-		if (pretty)
-			out += m_Style.LineEnd + indent;
-		out += '}';
-		return out;
-	}
+		return formatObject(value, std::vector<std::string>(), pretty, indent);
 	if (value.isArray())
 	{
 		if (!value.size())
@@ -1032,9 +1081,233 @@ bool CGltfExtrasPatch::setPrimitiveMaterial(uint mesh, uint index, sint material
 	return true;
 }
 
+std::string CGltfExtrasPatch::nodeProblem(uint node) const
+{
+	if (!m_NodesProblem.empty())
+		return m_NodesProblem;
+	if (node >= m_Nodes.size())
+		return toString("the glTF has %u nodes, there is no node %u", (uint)m_Nodes.size(), node);
+	const SGltfNodeSpan &n = m_Nodes[node];
+	if (!n.IsObject)
+		return toString("node %u of the glTF is not an object at %s", node, placeOf(m_Json, n.Begin).c_str());
+	if (n.DuplicateExtras)
+		return toString("node %u of the glTF has the member \"extras\" more than once", node);
+	if (n.Extras >= 0 && !n.ExtrasIsObject)
+		return toString("the \"extras\" of node %u of the glTF is not an object at %s (data of another tool)", node,
+		    placeOf(m_Json, n.Object.Members[n.Extras].ValueBegin).c_str());
+	return std::string();
+}
+
+bool CGltfExtrasPatch::objectSpan(size_t pos, SJsonObjectSpan &object, std::string &error) const
+{
+	if (pos >= m_Json.size() || m_Json[pos] != '{')
+	{
+		error = "There is no object at " + placeOf(m_Json, pos);
+		return false;
+	}
+	// (a member of the extras of a node is at this depth: the root, the nodes, the node, its extras)
+	CScanner scanner(m_Json);
+	return scanner.scanObject(pos, object, 4, true, error);
+}
+
+bool CGltfExtrasPatch::setNodeExtrasMembers(uint node, const std::vector<std::pair<std::string, const CJsonValue *> > &members, std::string &error)
+{
+	return setNodeExtrasMembers(node, members, std::string(), std::vector<std::string>(), error);
+}
+
+bool CGltfExtrasPatch::setNodeExtrasMembers(uint node, const std::vector<std::pair<std::string, const CJsonValue *> > &members, const std::string &keepIn,
+    const std::vector<std::string> &keep, std::string &error)
+{
+	error = nodeProblem(node);
+	if (!error.empty())
+		return false;
+	if (m_NodeEdited[node])
+	{
+		error = toString("Node %u is edited twice in one patch", node);
+		return false;
+	}
+	for (size_t i = 0; i < members.size(); ++i)
+	{
+		for (size_t k = 0; k < i; ++k)
+		{
+			if (members[k].first == members[i].first)
+			{
+				error = toString("The member \"%s\" is given twice for node %u", members[i].first.c_str(), node);
+				return false;
+			}
+		}
+	}
+	const SGltfNodeSpan &n = m_Nodes[node];
+	// The members of the object of keepIn that stay as they are written: the texts that follow the members of its new value
+	std::vector<std::string> kept;
+	if (!keep.empty())
+	{
+		const CJsonValue *value = NULL;
+		bool given = false;
+		for (size_t i = 0; i < members.size(); ++i)
+		{
+			if (members[i].first == keepIn)
+			{
+				value = members[i].second;
+				given = true;
+			}
+		}
+		const sint at = n.Extras >= 0 ? n.ExtrasObject.find(keepIn) : -1;
+		if (!given || !value || !value->isObject() || at < 0 || n.ExtrasObject.count(keepIn) != 1 || n.ExtrasObject.Members[at].ValueKind != '{')
+		{
+			error = toString("The members of \"%s\" in the extras of node %u cannot be kept: the extras have no such object once, or it is given no "
+			                 "object in its place",
+			    keepIn.c_str(), node);
+			return false;
+		}
+		SJsonObjectSpan old;
+		if (!objectSpan(n.ExtrasObject.Members[at].ValueBegin, old, error))
+			return false;
+		for (size_t k = 0; k < keep.size(); ++k)
+		{
+			const sint member = old.find(keep[k]);
+			if (member < 0 || old.count(keep[k]) != 1 || value->get(keep[k].c_str()))
+			{
+				error = toString("The member \"%s\" of \"%s\" in the extras of node %u cannot be kept as it is written: %s", keep[k].c_str(), keepIn.c_str(), node,
+				    member < 0 ? "the object has no such member" : (old.count(keep[k]) != 1 ? "the object has it more than once" : "the new value has it too"));
+				return false;
+			}
+		}
+		// (in their order in the object)
+		for (size_t m = 0; m < old.Members.size(); ++m)
+			if (std::find(keep.begin(), keep.end(), old.Members[m].Key) != keep.end())
+				kept.push_back(m_Json.substr(old.Members[m].KeyBegin, old.Members[m].ValueEnd - old.Members[m].KeyBegin));
+	}
+	std::vector<SEdit> edits;
+	SEdit edit;
+	// the members that come in, in the order given, as an object
+	CJsonValue added(CJsonValue::Object);
+	if (n.Extras < 0)
+	{
+		// a node without extras: nothing to take out, or an extras with the members that come in
+		for (size_t i = 0; i < members.size(); ++i)
+		{
+			if (!members[i].second)
+				continue;
+			std::string text;
+			members[i].second->write(text);
+			added.set(members[i].first.c_str())->parse(text);
+		}
+		if (!added.members().empty())
+		{
+			std::string memberIndent;
+			const bool pretty = objectIsPretty(n.Object, memberIndent);
+			if (n.Object.Members.empty())
+			{
+				// the whole (empty) node
+				CJsonValue object(CJsonValue::Object);
+				std::string text;
+				added.write(text);
+				object.set("extras")->parse(text);
+				edit.Begin = n.Object.Begin;
+				edit.End = n.Object.End;
+				edit.Text = formatValue(object, m_Style.Pretty, lineIndentAt(n.Object.Begin));
+				edits.push_back(edit);
+			}
+			else
+			{
+				const std::string separator = pretty ? "," + m_Style.LineEnd + memberIndent : itemSeparatorOf(n.Object);
+				removeAndAppend(n.Object, std::vector<bool>(n.Object.Members.size(), false), separator + memberText("extras", added, pretty, memberIndent), 0,
+				    edits);
+			}
+		}
+	}
+	else
+	{
+		const SJsonObjectSpan &extras = n.ExtrasObject;
+		const SJsonMemberSpan &extrasMember = n.Object.Members[n.Extras];
+		std::string memberIndent;
+		const bool pretty = objectIsPretty(extras, memberIndent);
+		std::vector<bool> remove(extras.Members.size(), false);
+		bool anyKept = false, anyChange = false;
+		for (size_t i = 0; i < members.size(); ++i)
+		{
+			const std::string &key = members[i].first;
+			if (extras.count(key) > 1)
+			{
+				error = toString("The extras of node %u of the glTF have the member \"%s\" more than once: remove one of them", node, key.c_str());
+				return false;
+			}
+			const sint member = extras.find(key);
+			if (member >= 0 && members[i].second)
+			{
+				// the value of the member, at the indentation of its key (with the members it keeps as they are written)
+				edit.Begin = extras.Members[member].ValueBegin;
+				edit.End = extras.Members[member].ValueEnd;
+				edit.Text = key == keepIn && !kept.empty() ? formatObject(*members[i].second, kept, pretty, lineIndentAt(extras.Members[member].KeyBegin))
+				                                           : formatValue(*members[i].second, pretty, lineIndentAt(extras.Members[member].KeyBegin));
+				edits.push_back(edit);
+				anyChange = true;
+			}
+			else if (member >= 0)
+			{
+				remove[member] = true;
+				anyChange = true;
+			}
+			else if (members[i].second)
+			{
+				std::string text;
+				members[i].second->write(text);
+				added.set(key.c_str())->parse(text);
+				anyChange = true;
+			}
+		}
+		for (size_t i = 0; i < remove.size(); ++i)
+			anyKept = anyKept || !remove[i];
+		if (!anyChange)
+		{
+			// (nothing of it is in the node, and nothing comes in)
+		}
+		else if (anyKept)
+		{
+			std::string append;
+			for (size_t i = 0; i < added.members().size(); ++i)
+			{
+				append += pretty ? "," + m_Style.LineEnd + memberIndent : itemSeparatorOf(extras);
+				append += memberText(added.members()[i].first, *added.members()[i].second, pretty, memberIndent);
+			}
+			removeAndAppend(extras, remove, append, 0, edits);
+		}
+		else if (!added.members().empty())
+		{
+			// no member of the extras stays: the object is written again with the members that come in, laid out as
+			// it was (an empty one: as the node)
+			std::string nodeIndent;
+			edits.clear();
+			edit.Begin = extrasMember.ValueBegin;
+			edit.End = extrasMember.ValueEnd;
+			edit.Text = formatValue(added, extras.Members.empty() ? objectIsPretty(n.Object, nodeIndent) : pretty, lineIndentAt(extrasMember.KeyBegin));
+			edits.push_back(edit);
+		}
+		else if (n.Object.Members.size() == 1)
+		{
+			// nothing is left in the extras: the member "extras" goes
+			edit.Begin = n.Object.Begin + 1;
+			edit.End = n.Object.End - 1;
+			edit.Text.clear();
+			edits.push_back(edit);
+		}
+		else
+		{
+			std::vector<bool> removeExtras(n.Object.Members.size(), false);
+			removeExtras[n.Extras] = true;
+			removeAndAppend(n.Object, removeExtras, std::string(), 0, edits);
+		}
+	}
+	addEdits(edits);
+	m_NodeEdited[node] = true;
+	return true;
+}
+
 void CGltfExtrasPatch::clearEdits()
 {
 	m_Edits.clear();
+	m_NodeEdited.assign(m_Nodes.size(), false);
 	m_Edited.assign(m_Materials.size(), false);
 	for (size_t i = 0; i < m_PrimitiveEdited.size(); ++i)
 		m_PrimitiveEdited[i].assign(m_PrimitiveEdited[i].size(), false);

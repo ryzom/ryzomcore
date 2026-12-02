@@ -49,8 +49,40 @@ class CJsonValue;
 }
 
 #include "../nel_gltf/nel_sidecar_name.h"
+#include "../nel_gltf/gltf_node_props.h"
 
 // The name of the sidecar: NLGLTF::nelSidecarPathOf, NLGLTF::isNelSidecarFileName
+
+/// What one place (the entry of a node in a sidecar, or the node's own extras in a glTF model) gives a node of
+/// the rows of the NeL property table: the member nel_props, and, in a place that is no file of a converter, the
+/// older keys of the vocabulary as the rows they are (NLSCENEPROPS::SNodePropDesc::SidecarKey: nel_shape,
+/// nel_instance_name, nel_skeleton_root, nel_unheritScale, nel_lodDisableDistance) where nel_props has no entry of
+/// the row. A write goes to nel_props.
+class CPlaceNodeProps : public NLSCENEPROPS::INodePropSource
+{
+public:
+	/// \a extras: the NeL data of the node in the place (NULL: none). \a olderKeys: the older keys count (false
+	/// for a file of a converter, where nel_shape is the converter's mark and no property).
+	CPlaceNodeProps(const NLGLTF::CJsonValue *extras, bool olderKeys);
+
+	virtual bool stored(NLSCENEPROPS::TNodeProp prop, NLSCENEPROPS::CPropValue &value) const;
+	/// Whether the place has an entry for the row (in nel_props, or under its older key), whatever it holds.
+	bool hasEntry(NLSCENEPROPS::TNodeProp prop) const;
+	/// Whether the place holds the row under its older key alone.
+	bool underOlderKey(NLSCENEPROPS::TNodeProp prop) const;
+
+private:
+	const NLGLTF::CJsonValue *m_Extras;
+	NLGLTF::CGltfNodeProps m_Props;
+	bool m_OlderKeys;
+};
+
+/// Whether the import of a model that is no file of a converter reads a row of the table from the NeL data of a
+/// node: the switches that keep a node with meshes from giving a shape (NLSCENEPROPS::nodePropSelectsShape), the
+/// instance name (a node with one is placed as an instance and gives no shape of its own), and for the skeleton
+/// its root, the scale rule and the LOD distance of a bone. That route builds shapes and a skeleton, and nothing
+/// of the other rows.
+bool importReadsNodeProp(NLSCENEPROPS::TNodeProp prop);
 
 /// The properties a sidecar entry, or the node's own extras in a glTF model, gives one node (the
 /// defaults are those of a node without any). Each Has flag says that the place gave the key.
@@ -115,7 +147,10 @@ struct CNodeProperties
 
 /// Reads the node keys of one extras object: the keys of the vocabulary above it has, with their Has
 /// flags; its other nel_* keys go to notRead. False for a key of the wrong type: key receives it and
-/// expected what it takes.
+/// expected what it takes. In a place that is no file of a converter the members of nel_props are checked as
+/// well: a row the import reads (importReadsNodeProp) whose value is of another type is such a key
+/// ("nel_props.instance.name"), and the members of the other rows and those no row has go to notRead
+/// ("nel_props.lod.dist_max").
 /// \a converterLayout: the layout of the NeL data of a file a converter wrote (asset.extras.nel_layout), -1 for
 /// any other place (a sidecar, a model that is no converter's). Whether a node gives a shape is decided as the
 /// build from that file decides it: in a converter's file of layout 3 and later by the node's properties alone
@@ -124,6 +159,14 @@ struct CNodeProperties
 /// older name of Don't export.
 bool readNodeKeys(const NLGLTF::CJsonValue &extras, CNodeProperties &properties, std::set<std::string> &notRead, std::string &key,
     std::string &expected, int converterLayout = -1);
+
+/// Gives the properties of a node what the rows a source stores say, as readNodeKeys reads them from a place
+/// (\a converterLayout as there): whether the node gives a shape, by its switches; and outside a file of a
+/// converter the instance name, the skeleton root, the scale rule and the LOD distance of a bone. For a caller
+/// that holds the rows of the nodes itself (IMeshUtilsNodePropsHook): every one of these is as the source says
+/// after the call, whatever the places of the model gave. A file of a converter of a layout before the third is
+/// not read through its rows: nothing is changed for it.
+void applyNodeProps(const NLSCENEPROPS::INodePropSource &source, int converterLayout, CNodeProperties &properties);
 
 /// The properties of a node that two places give: every key over has replaces the one of into. The order
 /// of the places is the rule of mesh_utils.h (meshUtilsMaterialSource): the model's sidecar over the

@@ -106,6 +106,20 @@ private:
 uint writeNodeProps(const NLSCENEPROPS::INodePropSource &source, CJsonValue &nodeData);
 uint writeNodeProps(const NLSCENEPROPS::INodePropSource &source, CJsonValue &nodeData, const char *member);
 
+/// The same for a writer of edits, which keeps what it does not know: after the properties \a source stores, the
+/// members of the properties the node had (\a before: its NeL data as it was; NULL: none) that are no value of a
+/// row are written again, in their order: a key no row has, and a text that is no value of the type of its row while
+/// the source stores nothing for that row (keptNodePropsMembers). They are written as values, a number at the
+/// precision of a float (CJsonValue::write): a writer into a file keeps their text instead
+/// (CGltfExtrasPatch::setNodeExtrasMembers with the members to keep). A member that was a value of a row and that
+/// the source does not store is gone: the row was taken out. Returns the number of members written (0: no member).
+uint writeEditedNodeProps(const NLSCENEPROPS::INodePropSource &source, const CJsonValue *before, CJsonValue &nodeData);
+
+/// The keys of the members of the properties a node had (\a before: its NeL data as it was; NULL: none) that a
+/// writer of edits keeps after the properties \a source stores, in their order: a key no row has, and a text that
+/// is no value of the type of its row while the source stores nothing for that row.
+void keptNodePropsMembers(const NLSCENEPROPS::INodePropSource &source, const CJsonValue *before, std::vector<std::string> &keys);
+
 } /* namespace NLGLTF */
 
 #endif /* #ifndef NL_GLTF_NODE_PROPS_H */

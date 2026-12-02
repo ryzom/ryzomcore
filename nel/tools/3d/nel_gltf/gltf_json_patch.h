@@ -44,6 +44,7 @@
 #include <nel/misc/types_nl.h>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace NLGLTF {
@@ -174,6 +175,9 @@ struct SGltfMaterialSpan
 	}
 };
 
+/// One node of the "nodes" array as the tokenizer found it: the element and its "extras", as for a material.
+typedef SGltfMaterialSpan SGltfNodeSpan;
+
 /// One primitive of a mesh of the "meshes" array as the tokenizer found it.
 struct SGltfPrimitiveSpan
 {
@@ -193,10 +197,10 @@ struct SGltfPrimitiveSpan
 };
 
 /**
- * The edits of the material extras of one glTF file, and of the materials of its mesh primitives. init()
- * reads the bytes; setExtras() and setNelKeys() record edits (one per material), setPrimitiveMaterial()
- * one per primitive; apply() gives the new bytes. Offsets are in the JSON text (json()); for a .gltf they
- * are the offsets in the file.
+ * The edits of the material extras of one glTF file, of the materials of its mesh primitives and of the
+ * extras of its nodes. init() reads the bytes; setExtras() and setNelKeys() record edits (one per material),
+ * setPrimitiveMaterial() one per primitive, setNodeExtrasMembers() one per node; apply() gives the new bytes.
+ * Offsets are in the JSON text (json()); for a .gltf they are the offsets in the file.
  */
 class CGltfExtrasPatch
 {
@@ -267,6 +271,34 @@ public:
 	/// (see meshesProblem, a "material" given twice or of another type) or one edited already in this patch.
 	bool setPrimitiveMaterial(uint mesh, uint index, sint material, std::string &error);
 
+	/// The "nodes" member of the root, -1 without one, and its elements. nodesProblem says why the nodes cannot be
+	/// edited (the member given twice, or of another type than an array), empty when they can.
+	sint nodesMember() const { return m_NodesMember; }
+	uint numNodes() const { return (uint)m_Nodes.size(); }
+	const SGltfNodeSpan &node(uint index) const { return m_Nodes[index]; }
+	const std::string &nodesProblem() const { return m_NodesProblem; }
+	/// Why setNodeExtrasMembers cannot edit a node (it is not an object, its "extras" is given twice or is not an
+	/// object, there is no such node); empty when it can.
+	std::string nodeProblem(uint node) const;
+	/// Members of the extras of a node, each by its key: its value, or NULL for a member that goes. The value of a
+	/// member the extras have is replaced; one they have not is added after their other members, in the order
+	/// given (a node without extras gets one); a member that goes is taken out, and an extras that keeps nothing
+	/// goes with it. Every other byte stays, and a node that has none of the members that go is not touched. False,
+	/// with the reason, for a node this cannot edit (nodeProblem), a key given twice or that the extras have
+	/// twice, or a node edited already in this patch.
+	bool setNodeExtrasMembers(uint node, const std::vector<std::pair<std::string, const CJsonValue *> > &members, std::string &error);
+	/// The same, where the new value of the member keepIn, an object in the place of the object the extras have under
+	/// that key, is followed by members of the object it replaces, each by its text in the file (its key and its value
+	/// as they are written, every byte kept), in their order there: those whose keys keep names. For a writer that
+	/// keeps what it does not own of an object it writes again (keptNodePropsMembers of gltf_node_props.h). False, with
+	/// the reason, as above, and for a member of keep that the object replaced does not have once or that the new value
+	/// has too, and for a keepIn that is not an object the extras have and members give an object for.
+	bool setNodeExtrasMembers(uint node, const std::vector<std::pair<std::string, const CJsonValue *> > &members, const std::string &keepIn,
+	    const std::vector<std::string> &keep, std::string &error);
+	/// The members of the object whose '{' is at pos in the JSON text (a member of the extras of a node, say), as init
+	/// records those of the extras; false, with the reason, when there is no object there.
+	bool objectSpan(size_t pos, SJsonObjectSpan &object, std::string &error) const;
+
 	const std::vector<SEdit> &edits() const { return m_Edits; }
 	void clearEdits();
 
@@ -280,6 +312,9 @@ public:
 	std::string formatValue(const CJsonValue &value, bool pretty, const std::string &indent) const;
 
 private:
+	/// The text of an object in the layout of the file (formatValue), its members followed by the members of raw, each
+	/// a text "key": value as it is to be written.
+	std::string formatObject(const CJsonValue &value, const std::vector<std::string> &raw, bool pretty, const std::string &indent) const;
 	bool editable(uint material, std::string &error) const;
 	/// Whether the members of an object are on lines of their own, and the indentation of its members.
 	bool objectIsPretty(const SJsonObjectSpan &object, std::string &memberIndent) const;
@@ -310,6 +345,10 @@ private:
 	std::vector<std::vector<SGltfPrimitiveSpan> > m_Primitives;
 	std::vector<std::vector<bool> > m_PrimitiveEdited;
 	std::string m_MeshesProblem;
+	sint m_NodesMember;
+	std::vector<SGltfNodeSpan> m_Nodes;
+	std::vector<bool> m_NodeEdited;
+	std::string m_NodesProblem;
 };
 
 } /* namespace NLGLTF */

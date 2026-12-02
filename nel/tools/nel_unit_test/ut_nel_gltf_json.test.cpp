@@ -47,6 +47,7 @@
 #include "../3d/nel_gltf/gltf_json_patch.h"
 #include "../3d/nel_gltf/gltf_node_props.h"
 #include "../3d/nel_gltf/json_value.h"
+#include "../3d/mesh_utils/nel_sidecar.h"
 
 using NLGLTF::CJsonValue;
 
@@ -391,6 +392,305 @@ TEST(CUTNelGltfNodeProps, AMemberOfAnotherTypeGivesTheDefault)
 	ASSERT_TRUE(props.stored(LodBlendIn, value));
 	EXPECT_FALSE(value.asBool());
 	EXPECT_EQ(NodePropCount, findNodeProp("not.a.property"));
+}
+
+// A writer of edits writes what a node stores now in the order of the table, and keeps of the member the node had what
+// is no value of a row: a key no row has, a text that is no value of its row's type while nothing is stored for the row
+TEST(CUTNelGltfNodeProps, AWriterOfEditsKeepsWhatItDoesNotKnow)
+{
+	using namespace NLSCENEPROPS;
+	CJsonValue before;
+	ASSERT_TRUE(before.parse("{\"nel_props\": {\"later.row\": [1, 2], \"lod.dist_max\": \"far\", \"mrm.steps\": \"many\", \"instance.dont_export\": true, "
+	                         "\"lod.blend_in\": false}, \"nel_class\": \"mesh\"}"));
+	// what the node stores after the edits: Don't export taken out, Blend in kept, MRM steps given a value, a new row
+	class CSource : public INodePropSource
+	{
+	public:
+		virtual bool stored(TNodeProp prop, CPropValue &value) const
+		{
+			if (prop == LodBlendIn)
+				value = CPropValue::fromBool(false);
+			else if (prop == MrmSteps)
+				value = CPropValue::fromInt(7);
+			else if (prop == InstanceGroup)
+				value = CPropValue::fromString("street");
+			else
+				return false;
+			return true;
+		}
+	} source;
+	CJsonValue after(CJsonValue::Object);
+	EXPECT_EQ(5u, NLGLTF::writeEditedNodeProps(source, &before, after));
+	std::string text;
+	after.write(text);
+	EXPECT_EQ("{\"nel_props\":{\"lod.blend_in\":false,\"mrm.steps\":7,\"instance.group\":\"street\",\"later.row\":[1,2],\"lod.dist_max\":\"far\"}}", text);
+	// a node that stores nothing and had nothing but values of rows: no member
+	class CNothing : public INodePropSource
+	{
+	public:
+		virtual bool stored(TNodeProp, CPropValue &) const { return false; }
+	} nothing;
+	CJsonValue had, none(CJsonValue::Object);
+	ASSERT_TRUE(had.parse("{\"nel_props\": {\"instance.dont_export\": true}}"));
+	EXPECT_EQ(0u, NLGLTF::writeEditedNodeProps(nothing, &had, none));
+	EXPECT_FALSE(none.get(NLGLTF::NodePropsMember));
+	EXPECT_EQ(0u, NLGLTF::writeEditedNodeProps(nothing, NULL, none));
+}
+
+// The older keys of a node are the rows of their meaning in a place that is no file of a converter, where nel_props has
+// no entry of the row; the reader of a place takes the rows the import reads from either
+TEST(CUTNelGltfNodeProps, TheOlderKeysOfAPlaceAreTheRowsOfTheirMeaning)
+{
+	using namespace NLSCENEPROPS;
+	CJsonValue extras;
+	ASSERT_TRUE(extras.parse("{\"nel_shape\": false, \"nel_instance_name\": \"old\", \"nel_lodDisableDistance\": 12.5, \"nel_unheritScale\": true, "
+	                         "\"nel_props\": {\"instance.name\": \"new\", \"skeleton.root\": true, \"lod.dist_max\": 80.0}}"));
+	{
+		const CPlaceNodeProps place(&extras, true);
+		CPropValue value;
+		ASSERT_TRUE(place.stored(DontExport, value));
+		EXPECT_TRUE(value.asBool()) << "nel_shape false is Don't export on";
+		EXPECT_TRUE(place.underOlderKey(DontExport));
+		ASSERT_TRUE(place.stored(InstanceName, value));
+		EXPECT_EQ("new", value.asString()) << "the member over the older key";
+		EXPECT_FALSE(place.underOlderKey(InstanceName));
+		ASSERT_TRUE(place.stored(BoneLodDistance, value));
+		EXPECT_EQ(12.5f, value.asFloat());
+		ASSERT_TRUE(place.stored(BoneUnheritScale, value));
+		EXPECT_TRUE(value.asBool());
+		ASSERT_TRUE(place.stored(SkeletonRoot, value));
+		EXPECT_TRUE(value.asBool());
+		ASSERT_TRUE(place.stored(LodDistMax, value));
+		EXPECT_FALSE(place.hasEntry(LodBlendIn));
+	}
+	{
+		// in a file of a converter nel_shape is the converter's mark, no property
+		const CPlaceNodeProps place(&extras, false);
+		CPropValue value;
+		EXPECT_FALSE(place.stored(DontExport, value));
+		EXPECT_FALSE(place.hasEntry(BoneLodDistance));
+		ASSERT_TRUE(place.stored(InstanceName, value));
+		EXPECT_EQ("new", value.asString());
+	}
+	// the reader of a place
+	CNodeProperties properties;
+	std::set<std::string> notRead;
+	std::string key, expected;
+	ASSERT_TRUE(readNodeKeys(extras, properties, notRead, key, expected)) << key << " " << expected;
+	EXPECT_TRUE(properties.HasShape);
+	EXPECT_FALSE(properties.Shape);
+	EXPECT_EQ(CNodeProperties::FlaggedOff, properties.NotExported);
+	EXPECT_TRUE(properties.HasInstanceName);
+	EXPECT_EQ("new", properties.InstanceName);
+	EXPECT_TRUE(properties.HasSkeletonRoot && properties.SkeletonRoot);
+	EXPECT_TRUE(properties.HasUnheritScale && properties.UnheritScale);
+	EXPECT_TRUE(properties.HasLodDisableDistance);
+	EXPECT_EQ(12.5f, properties.LodDisableDistance);
+	// a row the import does not read is told by its member
+	EXPECT_EQ(1u, notRead.size());
+	EXPECT_EQ(1u, notRead.count("nel_props.lod.dist_max"));
+	// a member of a row the import reads that is no value of the row is refused, as the older key of another type is,
+	// whatever the older key says; in a file of a converter the import reads no such member
+	CJsonValue wrong;
+	ASSERT_TRUE(wrong.parse("{\"nel_instance_name\": \"old\", \"nel_props\": {\"instance.name\": 3}}"));
+	CNodeProperties other;
+	EXPECT_FALSE(readNodeKeys(wrong, other, notRead, key, expected));
+	EXPECT_EQ("nel_props.instance.name", key);
+	EXPECT_EQ("a string", expected);
+	EXPECT_TRUE(readNodeKeys(wrong, other, notRead, key, expected, 3)) << key << " " << expected;
+	EXPECT_EQ(1u, notRead.size());
+	// the rows a caller holds itself replace what the place gave
+	class CSource : public INodePropSource
+	{
+	public:
+		virtual bool stored(TNodeProp prop, CPropValue &value) const
+		{
+			if (prop != Collision)
+				return false;
+			value = CPropValue::fromBool(true);
+			return true;
+		}
+	} source;
+	applyNodeProps(source, -1, properties);
+	EXPECT_FALSE(properties.Shape);
+	EXPECT_EQ(CNodeProperties::CollisionMesh, properties.NotExported);
+	EXPECT_FALSE(properties.HasInstanceName);
+	EXPECT_TRUE(properties.InstanceName.empty());
+	EXPECT_FALSE(properties.SkeletonRoot);
+	// the rows the import of a model reads
+	uint read = 0;
+	for (uint p = 0; p < (uint)NodePropCount; ++p)
+		read += importReadsNodeProp((TNodeProp)p) ? 1 : 0;
+	EXPECT_EQ(8u, read);
+}
+
+// The extras of the nodes of a glTF are edited member by member: a member replaced, added or taken out, every other
+// byte kept, and a member taken out again gives the bytes from before
+TEST(CUTNelGltfNodeProps, TheExtrasOfANodeAreEditedMemberByMember)
+{
+	const std::string compact = "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"name\":\"A\",\"mesh\":0},{\"name\":\"B\",\"extras\":{\"other\":1,\"nel_shape\":false}},"
+	                            "{\"name\":\"C\",\"extras\":{\"nel_props\":{\"lod.dist_max\":80.0}}},{},7]}";
+	CJsonValue props, number;
+	ASSERT_TRUE(props.parse("{\"instance.dont_export\":true}"));
+	number.setInt(3);
+	typedef std::vector<std::pair<std::string, const CJsonValue *>> TMembers;
+	std::string err, out;
+	NLGLTF::CGltfExtrasPatch patch;
+	ASSERT_TRUE(patch.init(compact, err)) << err;
+	ASSERT_EQ(5u, patch.numNodes());
+	EXPECT_TRUE(patch.nodesProblem().empty());
+	EXPECT_TRUE(patch.nodeProblem(0).empty());
+	EXPECT_FALSE(patch.nodeProblem(4).empty()) << "a node that is no object";
+	EXPECT_FALSE(patch.nodeProblem(5).empty());
+	// A: no extras, gets one; B: a member added, one taken out; C: its only member taken out, the extras go; the empty
+	// node gets an extras
+	ASSERT_TRUE(patch.setNodeExtrasMembers(0, TMembers(1, std::make_pair(std::string("nel_props"), (const CJsonValue *)&props)), err)) << err;
+	TMembers ofB;
+	ofB.push_back(std::make_pair(std::string("nel_props"), (const CJsonValue *)&props));
+	ofB.push_back(std::make_pair(std::string("nel_shape"), (const CJsonValue *)NULL));
+	ofB.push_back(std::make_pair(std::string("nel_absent"), (const CJsonValue *)NULL));
+	ASSERT_TRUE(patch.setNodeExtrasMembers(1, ofB, err)) << err;
+	ASSERT_TRUE(patch.setNodeExtrasMembers(2, TMembers(1, std::make_pair(std::string("nel_props"), (const CJsonValue *)NULL)), err)) << err;
+	ASSERT_TRUE(patch.setNodeExtrasMembers(3, TMembers(1, std::make_pair(std::string("n"), (const CJsonValue *)&number)), err)) << err;
+	EXPECT_FALSE(patch.setNodeExtrasMembers(0, TMembers(), err)) << "a node is edited once in a patch";
+	EXPECT_FALSE(patch.setNodeExtrasMembers(4, TMembers(), err));
+	ASSERT_TRUE(patch.apply(out, err)) << err;
+	EXPECT_EQ("{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"name\":\"A\",\"mesh\":0,\"extras\":{\"nel_props\":{\"instance.dont_export\":true}}},"
+	          "{\"name\":\"B\",\"extras\":{\"other\":1,\"nel_props\":{\"instance.dont_export\":true}}},{\"name\":\"C\"},{\"extras\":{\"n\":3}},7]}",
+	    out);
+	// the way back: the bytes from before for A and C's neighbours, the value replaced in place
+	NLGLTF::CGltfExtrasPatch back;
+	ASSERT_TRUE(back.init(out, err)) << err;
+	ASSERT_TRUE(back.setNodeExtrasMembers(0, TMembers(1, std::make_pair(std::string("nel_props"), (const CJsonValue *)NULL)), err)) << err;
+	ASSERT_TRUE(back.setNodeExtrasMembers(1, TMembers(1, std::make_pair(std::string("nel_props"), (const CJsonValue *)&number)), err)) << err;
+	ASSERT_TRUE(back.setNodeExtrasMembers(3, TMembers(1, std::make_pair(std::string("n"), (const CJsonValue *)NULL)), err)) << err;
+	std::string again;
+	ASSERT_TRUE(back.apply(again, err)) << err;
+	EXPECT_EQ("{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"name\":\"A\",\"mesh\":0},{\"name\":\"B\",\"extras\":{\"other\":1,\"nel_props\":3}},{\"name\":\"C\"},{},7]}", again);
+
+	// a file laid out over lines: what is added follows its layout
+	const std::string pretty = "{\r\n  \"nodes\": [\r\n    {\r\n      \"name\": \"A\",\r\n      \"extras\": {\r\n        \"other\": 1\r\n      }\r\n    }\r\n  ]\r\n}\r\n";
+	NLGLTF::CGltfExtrasPatch lines;
+	ASSERT_TRUE(lines.init(pretty, err)) << err;
+	ASSERT_TRUE(lines.setNodeExtrasMembers(0, TMembers(1, std::make_pair(std::string("nel_props"), (const CJsonValue *)&props)), err)) << err;
+	ASSERT_TRUE(lines.apply(out, err)) << err;
+	EXPECT_EQ("{\r\n  \"nodes\": [\r\n    {\r\n      \"name\": \"A\",\r\n      \"extras\": {\r\n        \"other\": 1,\r\n        \"nel_props\": {\r\n          "
+	          "\"instance.dont_export\": true\r\n        }\r\n      }\r\n    }\r\n  ]\r\n}\r\n",
+	    out);
+	NLGLTF::CGltfExtrasPatch undone;
+	ASSERT_TRUE(undone.init(out, err)) << err;
+	ASSERT_TRUE(undone.setNodeExtrasMembers(0, TMembers(1, std::make_pair(std::string("nel_props"), (const CJsonValue *)NULL)), err)) << err;
+	ASSERT_TRUE(undone.apply(again, err)) << err;
+	EXPECT_EQ(pretty, again);
+
+	// what cannot be edited is said: the nodes of another type, an extras of another tool, a member given twice
+	NLGLTF::CGltfExtrasPatch odd;
+	ASSERT_TRUE(odd.init("{\"nodes\":[{\"extras\":5},{\"extras\":{\"a\":1,\"a\":2}}]}", err)) << err;
+	EXPECT_FALSE(odd.nodeProblem(0).empty());
+	EXPECT_FALSE(odd.setNodeExtrasMembers(0, TMembers(1, std::make_pair(std::string("a"), (const CJsonValue *)&number)), err));
+	EXPECT_FALSE(odd.setNodeExtrasMembers(1, TMembers(1, std::make_pair(std::string("a"), (const CJsonValue *)&number)), err));
+	EXPECT_NE(std::string::npos, err.find("more than once")) << err;
+	NLGLTF::CGltfExtrasPatch noArray;
+	ASSERT_TRUE(noArray.init("{\"nodes\":{}}", err)) << err;
+	EXPECT_FALSE(noArray.nodesProblem().empty());
+	EXPECT_FALSE(noArray.setNodeExtrasMembers(0, TMembers(), err));
+}
+
+// A writer of edits into a file keeps the members of the properties it does not know as they are written, every byte: a
+// number a float does not hold and one beyond the range of a float stay as they are, where the writer of values gives
+// them at the precision of a float
+TEST(CUTNelGltfNodeProps, AWriterIntoAFileKeepsTheTextOfWhatItDoesNotKnow)
+{
+	using namespace NLSCENEPROPS;
+	// what the node stores after the edits: Dist Max 150, MRM steps 7 (in the place of a text that is no value of the row),
+	// Don't export taken out
+	class CSource : public INodePropSource
+	{
+	public:
+		virtual bool stored(TNodeProp prop, CPropValue &value) const
+		{
+			if (prop == LodDistMax)
+				value = CPropValue::fromFloat(150.f);
+			else if (prop == MrmSteps)
+				value = CPropValue::fromInt(7);
+			else
+				return false;
+			return true;
+		}
+	} source;
+	class CNothing : public INodePropSource
+	{
+	public:
+		virtual bool stored(TNodeProp, CPropValue &) const { return false; }
+	} nothing;
+	typedef std::vector<std::pair<std::string, const CJsonValue *>> TMembers;
+	const std::string compact = "{\"nodes\":[{\"name\":\"A\",\"extras\":{\"nel_props\":{\"later.row\": 0.1,\"lod.dist_max\":80.0,\"big\" :1e39,"
+	                            "\"mrm.steps\":\"many\",\"instance.dont_export\":true},\"other\":1}}]}";
+	CJsonValue root;
+	ASSERT_TRUE(root.parse(compact));
+	const CJsonValue *extras = root.get("nodes")->at(0)->get("extras");
+	std::vector<std::string> kept;
+	NLGLTF::keptNodePropsMembers(source, extras, kept);
+	ASSERT_EQ(2u, kept.size());
+	EXPECT_EQ("later.row", kept[0]);
+	EXPECT_EQ("big", kept[1]);
+	// the writer of values
+	CJsonValue values(CJsonValue::Object);
+	EXPECT_EQ(4u, NLGLTF::writeEditedNodeProps(source, extras, values));
+	std::string text;
+	values.write(text);
+	EXPECT_EQ("{\"nel_props\":{\"lod.dist_max\":150.0,\"mrm.steps\":7,\"later.row\":0.100000001,\"big\":0.0}}", text);
+	// the patch: the properties stored, then the members kept by their text
+	CJsonValue props(CJsonValue::Object);
+	NLGLTF::writeNodeProps(source, props, NLGLTF::NodePropsMember);
+	std::string err, out;
+	NLGLTF::CGltfExtrasPatch patch;
+	ASSERT_TRUE(patch.init(compact, err)) << err;
+	ASSERT_TRUE(patch.setNodeExtrasMembers(0, TMembers(1, std::make_pair(std::string(NLGLTF::NodePropsMember), props.get(NLGLTF::NodePropsMember))),
+	    NLGLTF::NodePropsMember, kept, err))
+	    << err;
+	ASSERT_TRUE(patch.apply(out, err)) << err;
+	EXPECT_EQ("{\"nodes\":[{\"name\":\"A\",\"extras\":{\"nel_props\":{\"lod.dist_max\":150.0,\"mrm.steps\":7,\"later.row\": 0.1,\"big\" :1e39},\"other\":1}}]}", out);
+	// a node that stores no row: the members kept are its properties (the text of no value of its row among them)
+	std::vector<std::string> alone;
+	NLGLTF::keptNodePropsMembers(nothing, extras, alone);
+	ASSERT_EQ(3u, alone.size());
+	EXPECT_EQ("mrm.steps", alone[2]);
+	CJsonValue none(CJsonValue::Object);
+	NLGLTF::CGltfExtrasPatch empty;
+	ASSERT_TRUE(empty.init(compact, err)) << err;
+	ASSERT_TRUE(empty.setNodeExtrasMembers(0, TMembers(1, std::make_pair(std::string(NLGLTF::NodePropsMember), (const CJsonValue *)&none)), NLGLTF::NodePropsMember, alone, err))
+	    << err;
+	ASSERT_TRUE(empty.apply(out, err)) << err;
+	EXPECT_EQ("{\"nodes\":[{\"name\":\"A\",\"extras\":{\"nel_props\":{\"later.row\": 0.1,\"big\" :1e39,\"mrm.steps\":\"many\"},\"other\":1}}]}", out);
+
+	// a file laid out over lines: the members kept on lines of their own after the others
+	const std::string pretty = "{\r\n  \"nodes\": [\r\n    {\r\n      \"name\": \"A\",\r\n      \"extras\": {\r\n        \"nel_props\": {\r\n          \"later.row\": "
+	                           "0.1,\r\n          \"lod.dist_max\": 80.0\r\n        }\r\n      }\r\n    }\r\n  ]\r\n}\r\n";
+	ASSERT_TRUE(root.parse(pretty));
+	NLGLTF::keptNodePropsMembers(source, root.get("nodes")->at(0)->get("extras"), kept);
+	ASSERT_EQ(1u, kept.size());
+	NLGLTF::CGltfExtrasPatch lines;
+	ASSERT_TRUE(lines.init(pretty, err)) << err;
+	ASSERT_TRUE(lines.setNodeExtrasMembers(0, TMembers(1, std::make_pair(std::string(NLGLTF::NodePropsMember), props.get(NLGLTF::NodePropsMember))),
+	    NLGLTF::NodePropsMember, kept, err))
+	    << err;
+	ASSERT_TRUE(lines.apply(out, err)) << err;
+	EXPECT_EQ("{\r\n  \"nodes\": [\r\n    {\r\n      \"name\": \"A\",\r\n      \"extras\": {\r\n        \"nel_props\": {\r\n          \"lod.dist_max\": 150.0,\r\n"
+	          "          \"mrm.steps\": 7,\r\n          \"later.row\": 0.1\r\n        }\r\n      }\r\n    }\r\n  ]\r\n}\r\n",
+	    out);
+
+	// what cannot be kept is said, and nothing is edited: a member the object has not, one the new value has too, an object
+	// the extras have not
+	NLGLTF::CGltfExtrasPatch refused;
+	ASSERT_TRUE(refused.init(compact, err)) << err;
+	const TMembers members(1, std::make_pair(std::string(NLGLTF::NodePropsMember), props.get(NLGLTF::NodePropsMember)));
+	EXPECT_FALSE(refused.setNodeExtrasMembers(0, members, NLGLTF::NodePropsMember, std::vector<std::string>(1, "absent"), err));
+	EXPECT_NE(std::string::npos, err.find("the object has no such member")) << err;
+	EXPECT_FALSE(refused.setNodeExtrasMembers(0, members, NLGLTF::NodePropsMember, std::vector<std::string>(1, "lod.dist_max"), err));
+	EXPECT_NE(std::string::npos, err.find("the new value has it too")) << err;
+	EXPECT_FALSE(refused.setNodeExtrasMembers(0, members, "nel_absent", std::vector<std::string>(1, "later.row"), err));
+	EXPECT_TRUE(refused.edits().empty());
 }
 
 // A float a node stores that is no finite number (the text "1e39" of a .max entry reads as an infinite float) is
