@@ -29,7 +29,7 @@ function forget_cached_script($path) {
 }
 
 /**
- * Apply a set of values to the config.php template using str_replace.
+ * Apply a set of values to the config.php template, in one pass with strtr.
  *
  * @param string $template   The raw config.php template content.
  * @param array  $values     Associative array of placeholder => value.
@@ -39,9 +39,12 @@ function apply_config_values($template, $values) {
 	// Single pass: replacing one placeholder at a time meant a value that
 	// happened to contain %someOtherPlaceholder% (a password, a path) was
 	// itself substituted by a later round.
+	// Every placeholder of the template sits in a single-quoted string, where
+	// only \ and ' are special: addslashes() also put a \ before ", which
+	// stayed in the value, so a password with " in it was changed.
 	$pairs = array();
 	foreach ($values as $placeholder => $value) {
-		$pairs['%' . $placeholder . '%'] = addslashes((string)$value);
+		$pairs['%' . $placeholder . '%'] = strtr((string)$value, array('\\' => '\\\\', "'" => "\\'"));
 	}
 	return strtr($template, $pairs);
 }

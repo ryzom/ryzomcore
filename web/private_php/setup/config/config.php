@@ -37,8 +37,8 @@ $ALLOW_UNKNOWN = false;
 $CREATE_RING = true;
 
 // PHP server paths
-$PUBLIC_PHP_PATH = "%publicPhpDirectory%";
-$PRIVATE_PHP_PATH = "%privatePhpDirectory%";
+$PUBLIC_PHP_PATH = '%publicPhpDirectory%';
+$PRIVATE_PHP_PATH = '%privatePhpDirectory%';
 
 // Shard web storage (without final /)
 $USERS_DIR = '%domainUsersDir%';
