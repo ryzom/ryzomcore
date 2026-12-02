@@ -170,7 +170,7 @@
 		// leave the authority part of the URL. Parameters must be encoded
 		// so guild/shard/thread cannot inject extra form fields.
 		$host = trim((string)$host);
-		if (!preg_match('/^[A-Za-z0-9._:-]+$/', $host))
+		if (!preg_match('/^[A-Za-z0-9._:-]+$/D', $host))
 			return "Invalid MFS Web Host for this domain!";
 
 		$url = "https://". $host ."/admin.php";
@@ -373,6 +373,50 @@ AUTHOR: Scorp DATE: &lt;i&gt;date#06/10/06&lt;/i&gt; 03:56 POST: can we please m
 
 	function tool_gl_recover_thread($shard, $forum, $thread)
 	{
+	}
+
+	/*
+	 * The actions that links run (grade changes, recovering a forum thread)
+	 * end in a redirect to the guild's own page, and what happened is kept
+	 * for that page: shown there once, on that guild's page only, and not
+	 * after a minute.
+	 */
+	function tool_gl_result_key($service, $guild_shard_id, $guild_id)
+	{
+		return strtolower((string)$service) .':'. (int)$guild_shard_id .':'. (int)$guild_id;
+	}
+
+	function tool_gl_link_action_done($service, $guild_shard_id, $guild_id, $lines)
+	{
+		// the result is kept for the page the browser is sent to: the guild's,
+		// or the page without a guild when the link names no valid guild
+		$guild_page = 'tool_guild_locator.php';
+		$result_key = tool_gl_result_key('', 0, 0);
+		if (($guild_shard_id > 0) && ($guild_id > 0) && tool_main_valid_service_alias($service))
+		{
+			$guild_page .= '?services_gl=dumpguild&servicealias='. urlencode($service) .'&guildshardid='. (int)$guild_shard_id .'&guildid='. (int)$guild_id;
+			$result_key = tool_gl_result_key($service, $guild_shard_id, $guild_id);
+		}
+
+		nt_auth_set_session_var('tool_guild_result', array(
+			'guild'	=> $result_key,
+			'time'	=> time(),
+			'lines'	=> $lines));
+		header('Location: '. NELTOOL_SITEBASE . $guild_page, true, 303);
+		exit();
+	}
+
+	function tool_gl_take_result($service, $guild_shard_id, $guild_id)
+	{
+		$result = nt_auth_get_session_var('tool_guild_result');
+		if (!is_array($result) || !isset($result['guild'], $result['time'], $result['lines'])
+			|| ($result['guild'] !== tool_gl_result_key($service, $guild_shard_id, $guild_id)))
+			return null;
+
+		nt_auth_unset_session_var('tool_guild_result');
+		if ((time() - (int)$result['time']) > 60)
+			return null;
+		return $result['lines'];
 	}
 
 ?>

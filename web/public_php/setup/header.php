@@ -12,6 +12,9 @@ header("Content-Security-Policy: frame-ancestors 'self'");
 ini_set('session.cookie_httponly', '1');
 ini_set('session.use_only_cookies', '1');
 ini_set('session.cookie_samesite', 'Lax');
+// a session id that this server did not hand out is replaced, so nobody can
+// pick the id of a session that someone else then signs in with
+ini_set('session.use_strict_mode', '1');
 if ((isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== '' && strtolower($_SERVER['HTTPS']) !== 'off')
 	|| (isset($_SERVER['SERVER_PORT']) && $_SERVER['SERVER_PORT'] == 443)) {
 	ini_set('session.cookie_secure', '1');
@@ -40,7 +43,7 @@ if (file_exists(dirname(__DIR__) . '/setup.disabled')) {
 // outside the web root) and the visitor has typed it.
 function setup_addr_is_loopback($addr)
 {
-	return $addr === '::1' || preg_match('/^(::ffff:)?127\.[0-9]+\.[0-9]+\.[0-9]+$/', $addr) === 1;
+	return $addr === '::1' || preg_match('/^(::ffff:)?127\.[0-9]+\.[0-9]+\.[0-9]+$/D', $addr) === 1;
 }
 
 function setup_request_is_local()
@@ -114,10 +117,17 @@ function setup_install_gate_page($message, $showForm)
 <?php
 }
 
+// Which page runs, as the page that includes this header names itself. The
+// server's SCRIPT_NAME is not that: on some FastCGI setups it keeps what the
+// request put after the script, and the last part of /setup/index.php/auth.php
+// names a page that does not run. A page that does not say is none of the two
+// pages the gates below let through.
+$setupPage = defined('NEL_SETUP_PAGE') ? NEL_SETUP_PAGE : '';
+
 if (file_exists( '../config.php')) {
 	session_start();
 	if ((!isset($_SESSION['nelSetupAuthenticated'])) || $_SESSION['nelSetupAuthenticated'] != 1) {
-		if (basename($_SERVER["SCRIPT_NAME"]) != "auth.php") {
+		if ($setupPage !== "auth.php") {
 			header("Cache-Control: max-age=1");
 			header('Location: auth.php', true, 303);
 			throw new SystemExit();
@@ -148,7 +158,7 @@ if (file_exists( '../config.php')) {
 	// browser send arrives without the session, so without the token
 	if (!isset($_SESSION['nelSetupInstallToken']) || !is_string($_SESSION['nelSetupInstallToken']))
 		$_SESSION['nelSetupInstallToken'] = bin2hex(random_bytes(32));
-	if (basename($_SERVER["SCRIPT_NAME"]) != "install.php") {
+	if ($setupPage !== "install.php") {
 		header("Cache-Control: max-age=1");
 		header('Location: install.php', true, 303);
 		throw new SystemExit();

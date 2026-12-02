@@ -185,6 +185,27 @@ function tools_admin_username_error($name) {
 	return '';
 }
 
+// What is wrong with a database name given to the installers, as a message,
+// or '' when it can be used. The names go between backticks into CREATE
+// DATABASE and USE, where mysqli_real_escape_string() leaves a backtick as it
+// is, and the account tool refuses other names for a domain database
+// (isSafeDatabaseName in account/config.php): the same rule for all of them.
+function database_name_error($name) {
+	if (!is_string($name) || $name === '')
+		return 'the name is empty';
+	if (!preg_match('/^[A-Za-z0-9_$]{1,64}$/D', $name))
+		return "'" . $name . "' is not a database name the setup takes: 1 to 64 letters, digits, _ or $";
+	return '';
+}
+
+// The domain database name that both installers offer: ring_ and the domain
+// name, which is the host name unless given. Host names hold - and .
+// (DESKTOP-ABC123, web.example.com), which a database name does not: those
+// become _, so the default always passes database_name_error().
+function default_domain_database_name($domainName) {
+	return substr('ring_' . preg_replace('/[^A-Za-z0-9_]/', '_', (string)$domainName), 0, 64);
+}
+
 // Create the administrator account. Install only, never part of an upgrade.
 // An account that already has the login or the e-mail address is left as it
 // is, and the step fails. The account gets a permission row for every domain

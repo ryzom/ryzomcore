@@ -12,7 +12,8 @@
 <pre>DEBUG
 {php}
 global $nel_debug;
-foreach ($nel_debug as $dbgline) echo " • $dbgline\n";
+// the lines quote queries, posted values and what the services answered
+foreach ($nel_debug as $dbgline) echo " • ". htmlspecialchars((string)$dbgline, ENT_QUOTES | ENT_SUBSTITUTE) ."\n";
 {/php}</pre>
 {/if}
 

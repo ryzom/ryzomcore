@@ -8,6 +8,7 @@ class SystemExit extends Exception {}
 try {
 
 $pageTitle = "Setup";
+define('NEL_SETUP_PAGE', 'index.php'); // the setup gate goes by this, see header.php
 include('header.php');
 
 ?>

@@ -36,7 +36,8 @@
 {section name=onemenu loop=$nel_menu}
 					 <td height="22" class="boxed">
 {if $menu_style == 1 && !$iPhone}
-					 	<a href="{$nel_menu[onemenu].application_uri}" onmouseover="return overlib('{$nel_menu[onemenu].application_name}', LEFT, OFFSETY, 20, BGCOLOR, '#aaaaaa', FGCOLOR, '#cccccc');" onmouseout="return nd();" >
+{* overlib writes its text as html, and the browser decodes the attribute before the script runs: html for overlib, javascript for the string, html for the attribute *}
+					 	<a href="{$nel_menu[onemenu].application_uri}" onmouseover="return overlib('{$nel_menu[onemenu].application_name|escape:'html'|escape:'javascript'|escape:'html'|smarty:nodefaults}', LEFT, OFFSETY, 20, BGCOLOR, '#aaaaaa', FGCOLOR, '#cccccc');" onmouseout="return nd();" >
 					 	<img src="{if $nel_menu[onemenu].application_icon != ""}{$nel_menu[onemenu].application_icon}{else}{$unknown_menu}{/if}" border="0">
 					 	</a>
 {elseif $menu_style == 2 && !$iPhone}

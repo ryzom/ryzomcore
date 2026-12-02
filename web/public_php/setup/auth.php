@@ -8,6 +8,7 @@ class SystemExit extends Exception {}
 try {
 
 $pageTitle = "Authenticate";
+define('NEL_SETUP_PAGE', 'auth.php'); // the setup gate goes by this, see header.php
 include('header.php');
 
 require_once('config.php');

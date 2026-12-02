@@ -321,27 +321,27 @@
 {assign var="check_name" value=$tool_services_list[service].AliasName}
 		<tr class="{$trclass}">
 			<td><input class="check" type="checkbox" name="service_{$tool_services_list[service].AliasName}" value="{$tool_services_list[service].AliasName}" {if $tool_service_select_list.$check_name}checked{/if}></td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].AliasName}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].AliasName}</td>
 {if !$iPhone}
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{if $tool_services_list[service].ShardName != ""}{$tool_services_list[service].ShardName}{else}?{/if}{if $tool_services_list[service].ShardId != ""}/{$tool_services_list[service].ShardId}{/if}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{if $tool_services_list[service].ShardName != ""}{$tool_services_list[service].ShardName}{else}?{/if}{if $tool_services_list[service].ShardId != ""}/{$tool_services_list[service].ShardId}{/if}</td>
 {*<td>{$tool_services_list[service].LongName}</td>*}
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].ShortName}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].ShortName}</td>
 {*<td>{$tool_services_list[service].ServiceAlias}</td>*}
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].Hostname}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].RunningState}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].RunningOrders}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].RunningTags}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].Hostname}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].RunningState}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].RunningOrders}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].RunningTags}</td>
 {/if}
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].State}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].NoReportSince}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].StartCounter}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].State}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].NoReportSince}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].StartCounter}</td>
 {if !$iPhone}
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].UserSpeedLoop}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].UserSpeedLoop}</td>
 {/if}
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].TickSpeedLoop}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].ProcessUsedMemory}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].NbPlayers}</td>
-			<td nowrap onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].UpTime}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].TickSpeedLoop}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].ProcessUsedMemory}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].NbPlayers}</td>
+			<td nowrap onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].UpTime}</td>
 		</tr>
 {/if}
 {/section}

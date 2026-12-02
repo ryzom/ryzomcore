@@ -477,23 +477,28 @@
 	}
 
 	/*
-	 * Menu application_uri values are written into href and used for the
-	 * post-login redirect. Keep them relative to this site: no scheme
-	 * (javascript:, data:, http:), no protocol-relative //, no CR/LF.
+	 * Menu application_uri values are written into href, and the default
+	 * application's is the post-login redirect (nt_common_redirect follows
+	 * pages of this tool only). An address is a page of this tool or an
+	 * http(s) one: javascript:, data: and the other schemes run or show what
+	 * the address itself holds, and // is another site without a scheme.
+	 * Returns null for an address that is refused, so the caller can say so.
 	 */
 	function tool_admin_safe_app_uri($uri)
 	{
-		$uri = trim(str_replace(array("\r", "\n", "\0"), '', (string)$uri));
+		$uri = trim((string)$uri);
 		if ($uri === '')
 			return '';
+		if (strlen($uri) > 255)
+			return null;
+		if (preg_match('#^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?([/?\#][A-Za-z0-9._~/?=&%+:;,@!$*()\#-]*)?\z#i', $uri))
+			return $uri;
 		if (preg_match('#^[a-z][a-z0-9+.-]*:#i', $uri) || strpos($uri, '//') === 0)
-			return '';
+			return null;
 		if ($uri[0] === '/')
 			$uri = ltrim($uri, '/');
-		if ($uri === '' || !preg_match('#^[A-Za-z0-9._/?=&%+-]+$#', $uri))
-			return '';
-		if (strlen($uri) > 255)
-			$uri = substr($uri, 0, 255);
+		if ($uri === '' || !preg_match('#^[A-Za-z0-9._/?=&%+-]+\z#', $uri))
+			return null;
 		return $uri;
 	}
 
@@ -524,6 +529,7 @@
 		if ($application_name == '')	return "/!\ Error: application name is empty!";
 
 		$application_uri = tool_admin_safe_app_uri($application_uri);
+		if ($application_uri === null)	return "/!\ Error: invalid application uri, only a page of this tool or an http:// or https:// address is allowed!";
 		$application_icon = tool_admin_safe_app_icon($application_icon);
 
 		$application_exists = tool_admin_applications_name_exist($application_name);
@@ -581,6 +587,7 @@
 		if ($application_name == "")	return "/!\ Error: application name is empty!";
 
 		$application_uri = tool_admin_safe_app_uri($application_uri);
+		if ($application_uri === null)	return "/!\ Error: invalid application uri, only a page of this tool or an http:// or https:// address is allowed!";
 		$application_icon = tool_admin_safe_app_icon($application_icon);
 
 		$sql = "SELECT * FROM ". NELDB_APPLICATION_TABLE ." WHERE application_name='". $db->sql_escape_string($application_name) ."' AND application_id<>". intval($application_id);
@@ -1466,6 +1473,15 @@
 			reset($user_access['applications']);
 			foreach($user_access['applications'] as $appl_data)
 			{
+				// add and update check the address on the way in, but rows
+				// written before they did are still in the table, and the menu
+				// puts it into href, where a javascript: address runs on a click
+				if (($appl_data['application_visible'] == 1) && (tool_admin_safe_app_uri($appl_data['application_uri']) === null))
+				{
+					error_log('admin tool: application '. (int)$appl_data['application_id'] .' is left out of the menu, its uri is refused: a page of this tool or an http(s) address (Admin, Applications)');
+					continue;
+				}
+
 				if ($appl_data['application_visible'] == 1)
 				{
 					$user_check 	= tool_admin_applications_build_menu_check($appl_data['application_id'], $user_access['user_applications'], 'user_application_application_id');

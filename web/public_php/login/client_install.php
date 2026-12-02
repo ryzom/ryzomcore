@@ -62,13 +62,17 @@
 		$domain = getPost("domain", "");
 		
 
-		if ($domain == "")
+		// domain[]=x would reach the escaping below as an array, a TypeError
+		if (!is_string($domain) || $domain == "")
 		{
 			echo "0:wrong domain";
 			die2();
 		}
 		$domainName = getPost("domain");
 		$nelLink = mysqli_connect($DBHost, $DBUserName, $DBPassword, NULL, $DBPort) or die2 (__FILE__. " " .__LINE__." Can't connect to database host:$DBHost user:$DBUserName");
+		// the escaping below is done for the character set the connection uses
+		if (function_exists('nel_mysqli_set_charset'))
+			nel_mysqli_set_charset($nelLink);
 		mysqli_select_db ($nelLink, $DBName) or die2 (__FILE__. " " .__LINE__." Can't access to the table dbname:$DBName");
 
 		$domainName = mysqli_real_escape_string($nelLink, $domainName);

@@ -16,6 +16,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+	// what this page shows is for its operators: no cache keeps a copy
+	header('Cache-Control: no-store');
+
 	include_once('../login/config.php');
 	
 	// LOG database
@@ -116,7 +119,8 @@
 		// the failing query and the mysql error text are only for us
 		if ( stats_query_authorized() )
 		{
-			die($debug_str);
+			// this page is html, and the query holds what the request sent
+			die(htmlspecialchars($debug_str, ENT_QUOTES | ENT_SUBSTITUTE));
 		}
 		else
 		{

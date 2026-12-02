@@ -8,6 +8,7 @@ class SystemExit extends Exception {}
 try {
 
 $pageTitle = "Upgrade";
+define('NEL_SETUP_PAGE', 'upgrade.php'); // the setup gate goes by this, see header.php
 include('header.php');
 
 // Read config.php as it is on disk: right after an upgrade the opcode cache

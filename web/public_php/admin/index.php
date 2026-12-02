@@ -764,7 +764,7 @@
 					{
 						nt_common_add_debug('ws_update refused: invalid state');
 					}
-					else if (!is_string($shard_ws_su) || !preg_match('/^[A-Za-z0-9._:-]{1,64}$/', $shard_ws_su))
+					else if (!is_string($shard_ws_su) || !preg_match('/^[A-Za-z0-9._:-]{1,64}$/D', $shard_ws_su))
 					{
 						nt_common_add_debug('ws_update refused: invalid service name');
 					}

@@ -106,6 +106,14 @@ class BugReportGatherApp
 			// do not log the mysql error text; it often quotes the host/user
 			return;
 		}
+		// real_escape_string() escapes for the character set the connection
+		// says it uses, which has to be the one the server reads the query in
+		if( !$this->db->set_charset( 'utf8mb4' ) )
+		{
+			$this->logger->log( "Cannot set the connection character set :(" );
+			$this->db->close();
+			return;
+		}
 
 		$q = $this->buildQuery();
 		$result = $this->db->query( $q );

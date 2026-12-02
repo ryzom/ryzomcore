@@ -8,6 +8,7 @@ class SystemExit extends Exception {}
 try {
 
 $pageTitle = "Install";
+define('NEL_SETUP_PAGE', 'install.php'); // the setup gate goes by this, see header.php
 include('header.php');
 
 require_once('setup/version.php');
@@ -83,6 +84,23 @@ $shardWin = (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN');
 		$toolsAdminUsernameError = tools_admin_username_error(isset($_POST["toolsAdminUsername"]) ? $_POST["toolsAdminUsername"] : '');
 		if ($toolsAdminUsernameError !== '') {
 			printalert("danger", "Admin Username (shard tools): " . htmlentities($toolsAdminUsernameError));
+			$continue = false;
+		}
+	}
+
+	// The names of the databases this install creates, for the roles it
+	// installs, before anything is created
+	$databaseFields = array();
+	if ($roleService) {
+		$databaseFields['nelDatabase'] = 'NeL Database';
+		$databaseFields['toolDatabase'] = 'NeL Tools Database';
+	}
+	if ($roleDomain)
+		$databaseFields['domainDatabase'] = 'Domain Database';
+	foreach ($databaseFields as $field => $label) {
+		$databaseNameError = database_name_error(isset($_POST[$field]) ? $_POST[$field] : '');
+		if ($databaseNameError !== '') {
+			printalert("danger", htmlentities($label) . ": " . htmlentities($databaseNameError));
 			$continue = false;
 		}
 	}
@@ -365,7 +383,13 @@ $shardWin = (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN');
 				<a class="btn btn-primary" href="index.php">Continue</a>
 			</p>
 
-<?php } /* ENDOF: if (isset($_POST)) { */ else { /* TODO: Refill form on failure */ ?>
+<?php } /* ENDOF: if (isset($_POST)) { */ else { /* TODO: Refill form on failure */
+	// the domain is named after this host unless it is the development shard,
+	// and its database after the domain, as setup_cli.php does
+	require_once('database.php');
+	$defaultDomainName = $shardDev ? 'dev' : (string)gethostname();
+	$defaultDomainDatabase = default_domain_database_name($defaultDomainName);
+?>
 
 			<script>
 
@@ -563,13 +587,13 @@ $shardWin = (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN');
 						<div class="form-group">
 							<label for="nelDomainName" class="col-sm-3 control-label">Name</label>
 							<div class="col-sm-6">
-								<input type="text" class="form-control" id="nelDomainName" name="nelDomainName" value="<?php if ($shardDev) { print "dev"; } else { print gethostname(); } ?>">
+								<input type="text" class="form-control" id="nelDomainName" name="nelDomainName" value="<?php print htmlspecialchars($defaultDomainName, ENT_QUOTES); ?>">
 							</div>
 						</div>
 						<div class="form-group">
 							<label for="domainDatabase" class="col-sm-3 control-label">Database</label>
 							<div class="col-sm-6">
-								<input type="text" class="form-control" id="domainDatabase" name="domainDatabase" value="ring_<?php if ($shardDev) { print "dev"; } else { print gethostname(); } ?>">
+								<input type="text" class="form-control" id="domainDatabase" name="domainDatabase" value="<?php print htmlspecialchars($defaultDomainDatabase, ENT_QUOTES); ?>">
 							</div>
 						</div>
 						<div class="form-group">

@@ -1,6 +1,14 @@
 <?php
 
 	//error_reporting(E_ALL); // extreme debug info ;)
+	// PHP's messages name files, queries and the text the services sent back:
+	// they go to the error log, never into the page. The command line (the
+	// crons, and setup_cli.php, which includes this) keeps showing them.
+	if (PHP_SAPI !== 'cli')
+	{
+		ini_set('display_errors', '0');
+		ini_set('log_errors', '1');
+	}
 	set_time_limit(180); // 3 min time out
 
 	// add the path for the nel class files
@@ -111,6 +119,9 @@
 			{
 				// drop any session id the caller may have planted before auth
 				session_regenerate_id(true);
+				// and the form token of that session: a page that saw it before
+				// the sign in must not be able to post as the user afterwards
+				nt_auth_unset_session_var('nel_csrf');
 				nt_auth_set_session_var('nelid',$nel_user['user_id']);
 				nt_auth_set_logging_count($nel_user['user_id']);
 				$nel_user['new_login'] = true;

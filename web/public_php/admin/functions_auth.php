@@ -242,6 +242,9 @@
 		ini_set('session.cookie_httponly', '1');
 		ini_set('session.use_only_cookies', '1');
 		ini_set('session.cookie_samesite', 'Lax');
+		// a session id that this server did not hand out is replaced, so
+		// nobody can pick the id of a session that someone else signs in with
+		ini_set('session.use_strict_mode', '1');
 		if ((isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== '' && strtolower($_SERVER['HTTPS']) !== 'off')
 			|| (isset($_SERVER['SERVER_PORT']) && $_SERVER['SERVER_PORT'] == 443))
 		{
@@ -251,6 +254,16 @@
 		session_name(NELTOOL_SESSIONID);
 		session_cache_limiter('nocache');
 		session_start();
+
+		// pages of another site cannot show these in a frame and have them
+		// clicked, and a browser takes an answer for the type it is sent as
+		header('X-Frame-Options: SAMEORIGIN');
+		header("Content-Security-Policy: frame-ancestors 'self'");
+		header('X-Content-Type-Options: nosniff');
+		// the address of a page here can hold the form token and the names of
+		// shards, guilds and characters: no request it makes names the page
+		// (nothing in the web pages reads the Referer)
+		header('Referrer-Policy: no-referrer');
 
 		header("Expires: Mon, 01 May 2000 06:00:00 GMT");
 		header("Last-Modified: ". gmdate("D, d M Y H:i:s") ." GMT");

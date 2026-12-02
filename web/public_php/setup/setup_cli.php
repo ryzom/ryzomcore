@@ -16,7 +16,8 @@
  *   --sql-pass=PASS           SQL password (default: empty)
  *   --nel-db=NAME             NeL database name (default: nel)
  *   --tool-db=NAME            NeL Tool database name (default: nel_tool)
- *   --domain-db=NAME          Ring domain database name (default: ring_dev or ring_HOSTNAME)
+ *   --domain-db=NAME          Ring domain database name: letters, digits, _ or $ (default:
+ *                               ring_ and the domain name, other characters as _)
  *   --domain-name=NAME        Domain name (default: dev or HOSTNAME)
  *   --users-dir=PATH          Users directory for MFS (auto-detected)
  *   --setup-password=PASS     Setup password (required unless --dev)
@@ -201,8 +202,9 @@ Install options:
   --sql-pass=PASS           SQL password (default: empty)
   --nel-db=NAME             NeL database name (default: nel)
   --tool-db=NAME            NeL Tool database name (default: nel_tool)
-  --domain-db=NAME          Ring domain database name
-  --domain-name=NAME        Domain name
+  --domain-db=NAME          Ring domain database name: letters, digits, _ or $ (default:
+                              ring_ and the domain name, other characters as _)
+  --domain-name=NAME        Domain name (default: dev or the host name)
   --users-dir=PATH          Users directory for MFS
   --setup-password=PASS     Setup password (required unless --dev)
   --admin-user=USER         Shard admin username (default: admin)
@@ -245,7 +247,8 @@ function run_install($opts)
 	$nelDb = isset($opts['nel-db']) ? $opts['nel-db'] : 'nel';
 	$toolDb = isset($opts['tool-db']) ? $opts['tool-db'] : 'nel_tool';
 	$domainName = isset($opts['domain-name']) ? $opts['domain-name'] : ($isDev ? 'dev' : gethostname());
-	$domainDb = isset($opts['domain-db']) ? $opts['domain-db'] : 'ring_' . $domainName;
+	require_once('setup/database.php');
+	$domainDb = isset($opts['domain-db']) ? $opts['domain-db'] : default_domain_database_name($domainName);
 	$setupPass = isset($opts['setup-password']) ? $opts['setup-password'] : 'admin';
 	$adminUser = isset($opts['admin-user']) ? $opts['admin-user'] : 'admin';
 	$adminPass = isset($opts['admin-pass']) ? $opts['admin-pass'] : 'admin';
@@ -305,6 +308,26 @@ function run_install($opts)
 	} else if ($setupPass === 'admin' || $adminPass === 'admin') {
 		cli_warn("Development install: setup and/or admin password left at 'admin'.");
 	}
+
+	// The names of the databases this install creates, for the roles it
+	// installs, before anything is created
+	$databaseOptions = array();
+	if ($roleService) {
+		$databaseOptions['--nel-db'] = $nelDb;
+		$databaseOptions['--tool-db'] = $toolDb;
+	}
+	if ($roleDomain)
+		$databaseOptions['--domain-db'] = $domainDb;
+	$databaseNamesOk = true;
+	foreach ($databaseOptions as $option => $name) {
+		$databaseNameError = database_name_error($name);
+		if ($databaseNameError !== '') {
+			cli_err($option . ": " . $databaseNameError . ".");
+			$databaseNamesOk = false;
+		}
+	}
+	if (!$databaseNamesOk)
+		exit(1);
 
 	// The development shard is configured by a script that names its
 	// databases itself. Other names used to fail in that script, after

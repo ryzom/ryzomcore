@@ -188,6 +188,33 @@ def LocalHost(indent):
 		indent + "}",
 	]
 
+# Files that are never pages, wherever a script or a checkout put them: logs, template sources and their backups, perl
+# and shell scripts. A prefix location with ^~ skips the regular expressions of the server, so /admin and /setup repeat
+# this.
+def NotPages(indent):
+	return [
+		indent + "location ~* \\.(log|tpl|backup|pl|sh)$ {",
+		indent + "    return 404;",
+		indent + "}",
+	]
+
+# The parts of the admin tool that are no pages: its templates and the compiled copies that Smarty writes beside them
+# (php files), its cron and shell scripts, logs, and the libraries its pages include. The pages request neltool.css,
+# imgs/, overlib/ and the graph images. The graphs, which the admin tool writes, are served as images and as nothing
+# else, so a script there never runs.
+def AdminNotPages(indent):
+	return [
+		indent + "location ~* ^/admin/(templates|crons|scripts|logs|nel|smarty|jpgraph)(/|$) {",
+		indent + "    return 404;",
+		indent + "}",
+		indent + "location ^~ /admin/graphs_output/ {",
+		indent + "    location ~* ^/admin/graphs_output/[^/]+\\.(gif|png)$ {",
+	] + LocalHost(indent + "        ") + [
+		indent + "    }",
+		indent + "    return 404;",
+		indent + "}",
+	]
+
 nginxConf = [
 	"worker_processes  1;",
 	"events {",
@@ -199,9 +226,11 @@ nginxConf = [
 	"    sendfile        on;",
 	"    keepalive_timeout  65;",
 	"    # The game client sends its crypted password (which works as the password) and the session cookie of the",
-	"    # in-game mail and forum pages in the query string: such requests stay out of the access log.",
-	"    map $args $rc_loggable {",
-	"        \"~(^|&)(password|session_cookie|token|authkey)=\" 0;",
+	"    # in-game mail and forum pages in the query string, and the guild actions of the admin tool are links with its",
+	"    # form token (csrf): such requests stay out of the access log, and so do those whose Referer is such an address",
+	"    # (the in-game browser sends the address of the page that a link or a form was on).",
+	"    map \"$args $http_referer\" $rc_loggable {",
+	"        \"~(^|[?&])(password|session_cookie|token|authkey|csrf)=\" 0;",
 	"        default 1;",
 	"    }",
 	"    access_log  logs/access.log  combined  if=$rc_loggable;",
@@ -219,8 +248,9 @@ nginxConf = [
 	"        location ~ /\\.ht {",
 	"            deny  all;",
 	"        }",
-	"        # Logs are never served, wherever a script wrote one",
-	"        location ~* \\.log$ {",
+] + NotPages("        ") + [
+	"        # The mail library and the log folder of the login pages",
+	"        location ~* ^/login/(email|logs)(/|$) {",
 	"            return 404;",
 	"        }",
 	"        # The database console, the web admin and the installer are served to this machine only.",
@@ -234,7 +264,10 @@ nginxConf = [
 	"        }",
 ]
 for location in [ "/admin", "/setup" ]:
-	nginxConf += [ "        location ^~ " + location + " {" ] + LocalOnly("            ") + [ "            location ~ \\.php$ {" ] + LocalHost("                ") + FastCgi("                ") + [ "            }", "        }" ]
+	nginxConf += [ "        location ^~ " + location + " {" ] + LocalOnly("            ") + NotPages("            ")
+	if location == "/admin":
+		nginxConf += AdminNotPages("            ")
+	nginxConf += [ "            location ~ \\.php$ {" ] + LocalHost("                ") + FastCgi("                ") + [ "            }", "        }" ]
 nginxConf += [ "        location ~ \\.php$ {" ] + FastCgi("            ") + [ "        }", "    }", "}" ]
 with open(os.path.join(webNginxDir, "conf", "nginx.conf"), 'w') as fo:
 	fo.write("\n".join(nginxConf) + "\n")

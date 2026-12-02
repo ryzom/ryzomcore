@@ -11,8 +11,9 @@
 	define('NELTOOL_DBPASS', $cfg['db']['tool']['pass']);
 	define('NELTOOL_DBNAME', $cfg['db']['tool']['name']);
 
-	// site paths definitions
-	define('NELTOOL_SITEBASE',  dirname($_SERVER['PHP_SELF']) .'/');
+	// site paths definitions: the script's own path, as PHP_SELF also holds
+	// whatever the request put after it (index.php/anything)
+	define('NELTOOL_SITEBASE',  dirname($_SERVER['SCRIPT_NAME']) .'/');
 	define('NELTOOL_SYSTEMBASE', dirname(__FILE__) .'/');
 	define('NELTOOL_LOGBASE', NELTOOL_SYSTEMBASE .'/logs/');
 	define('NELTOOL_IMGBASE', NELTOOL_SYSTEMBASE .'/imgs/');

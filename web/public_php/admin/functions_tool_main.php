@@ -522,11 +522,12 @@
 
 	/*
 	 * Service aliases go into AES serviceCmd as the target module name.
-	 * Same charset as the welcome-service su check.
+	 * Same charset as the welcome-service su check. D: a bare $ would let a
+	 * trailing newline through, and the newline into the command.
 	 */
 	function tool_main_valid_service_alias($value)
 	{
-		return is_string($value) && preg_match('/^[A-Za-z0-9._:-]{1,64}$/', $value);
+		return is_string($value) && preg_match('/^[A-Za-z0-9._:-]{1,64}$/D', $value);
 	}
 
 	/*

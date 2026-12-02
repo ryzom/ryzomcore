@@ -49,7 +49,8 @@ function getNelDatabase()
  */
 function isSafeDatabaseName($name)
 {
-	return is_string($name) && (bool)preg_match('/^[A-Za-z0-9_$]{1,64}$/', $name);
+	// D: without it, $ also matches before a final newline ("ring_x\n")
+	return is_string($name) && (bool)preg_match('/^[A-Za-z0-9_$]{1,64}$/D', $name);
 }
 
 /**
@@ -292,7 +293,7 @@ function isValidPrivilegeSetting($value)
 		return false;
 	}
 	// Must look like :CODE:CODE: with only known codes
-	if (!preg_match('/^(:[A-Za-z0-9]+)+:$/', $value)) {
+	if (!preg_match('/^(:[A-Za-z0-9]+)+:$/D', $value)) {
 		return false;
 	}
 	foreach (parsePrivileges($value) as $code) {

@@ -212,20 +212,20 @@
 <!-- {$egs_counter} -->
 		<tr class="{$trclass}">
 			<td><input class="check" type="checkbox" name="service_{$tool_services_list[service].AliasName}" value="{$tool_services_list[service].AliasName}" {if $tool_service_select_list.$check_name || (!$tool_service_select_list && $tool_services_list[service]._flags_.rs_online)}checked{/if}></td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].AliasName}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{if $tool_services_list[service].ShardName != ""}{$tool_services_list[service].ShardName}{else}?{/if}{if $tool_services_list[service].ShardId != ""}/{$tool_services_list[service].ShardId}{/if}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].ShortName}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].Hostname}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].RunningState}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].RunningTags}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].State}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].NoReportSince}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].StartCounter}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].UserSpeedLoop}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].TickSpeedLoop}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].ProcessUsedMemory}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].NbPlayers}</td>
-			<td onclick="CheckToggle(document.qlist.service_{$tool_services_list[service].AliasName})" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].UpTime}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].AliasName}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{if $tool_services_list[service].ShardName != ""}{$tool_services_list[service].ShardName}{else}?{/if}{if $tool_services_list[service].ShardId != ""}/{$tool_services_list[service].ShardId}{/if}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].ShortName}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].Hostname}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].RunningState}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass1|smarty:nodefaults}>{$tool_services_list[service].RunningTags}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].State}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].NoReportSince}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].StartCounter}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].UserSpeedLoop}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].TickSpeedLoop}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].ProcessUsedMemory}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].NbPlayers}</td>
+			<td onclick="CheckToggle(document.qlist['service_{$tool_services_list[service].AliasName|escape:'javascript'|escape:'html'|smarty:nodefaults}'])" {$tdclass2|smarty:nodefaults}>{$tool_services_list[service].UpTime}</td>
 		</tr>
 {/if}
 {/section}
@@ -314,9 +314,9 @@
 			<td align="center">{$tool_locate_data[entity].posz}</td>
 {elseif $restriction_tool_player_locator_csr_relocate}
 			<td align="center" colspan="4">relocate:
-				<input type="submit" name="services_pl" value="ani" style="height:15px; font-size: 10px;" onclick="if (confirm('Are you sure you want to RELOCATE this character to the ANIRO shard ?')) {ldelim} this.form.relocate_shardid.value='101'; this.form.relocate_eid.value='{$tool_locate_data[entity].eid}'; this.form.submit(); {rdelim} else return false;">
-				<input type="submit" name="services_pl" value="ari" style="height:15px; font-size: 10px;" onclick="if (confirm('Are you sure you want to RELOCATE this character to the ARISPOTLE shard ?')) {ldelim} this.form.relocate_shardid.value='103'; this.form.relocate_eid.value='{$tool_locate_data[entity].eid}'; this.form.submit(); {rdelim} else return false;">
-				<input type="submit" name="services_pl" value="lea" style="height:15px; font-size: 10px;" onclick="if (confirm('Are you sure you want to RELOCATE this character to the LEANON shard ?')) {ldelim} this.form.relocate_shardid.value='102'; this.form.relocate_eid.value='{$tool_locate_data[entity].eid}'; this.form.submit(); {rdelim} else return false;">
+				<input type="submit" name="services_pl" value="ani" style="height:15px; font-size: 10px;" onclick="if (confirm('Are you sure you want to RELOCATE this character to the ANIRO shard ?')) {ldelim} this.form.relocate_shardid.value='101'; this.form.relocate_eid.value='{$tool_locate_data[entity].eid|escape:'javascript'|escape:'html'|smarty:nodefaults}'; this.form.submit(); {rdelim} else return false;">
+				<input type="submit" name="services_pl" value="ari" style="height:15px; font-size: 10px;" onclick="if (confirm('Are you sure you want to RELOCATE this character to the ARISPOTLE shard ?')) {ldelim} this.form.relocate_shardid.value='103'; this.form.relocate_eid.value='{$tool_locate_data[entity].eid|escape:'javascript'|escape:'html'|smarty:nodefaults}'; this.form.submit(); {rdelim} else return false;">
+				<input type="submit" name="services_pl" value="lea" style="height:15px; font-size: 10px;" onclick="if (confirm('Are you sure you want to RELOCATE this character to the LEANON shard ?')) {ldelim} this.form.relocate_shardid.value='102'; this.form.relocate_eid.value='{$tool_locate_data[entity].eid|escape:'javascript'|escape:'html'|smarty:nodefaults}'; this.form.submit(); {rdelim} else return false;">
 			</td>
 {else}
 			<td align="center">{$tool_locate_data[entity].session}</td>

@@ -228,7 +228,7 @@
 						// Filename, dates and database id all go into an AES
 						// service command as separate words. Spaces or path
 						// separators in any of them reframe the argument list.
-						if (!is_string($service_search_file_name) || !preg_match('/^[A-Za-z0-9._-]{1,64}$/', $service_search_file_name))
+						if (!is_string($service_search_file_name) || !preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $service_search_file_name))
 							$file_name_error_msg = "Filename must be a plain name (letters, digits, ._- only).";
 						// The dates go to the log analyser in the forms it reads
 						// (tool_las_date_arg): a YYYY-MM-DD date used to reach it

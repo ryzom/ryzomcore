@@ -16,6 +16,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+	// The answers are tags for the installer, never a page: a browser that is
+	// shown one (die2() prints the failing query to the private network) must
+	// not render what the request put into it.
+	header('Content-Type: text/plain; charset=utf-8');
+	header('X-Content-Type-Options: nosniff');
+
 	include_once('../login/config.php');
 	
 	// LOG database

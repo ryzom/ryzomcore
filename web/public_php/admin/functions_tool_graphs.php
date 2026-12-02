@@ -100,7 +100,7 @@
 	 */
 	function tool_graphs_safe_rd_basename($name)
 	{
-		return is_string($name) && preg_match('/^[A-Za-z0-9._-]+$/', $name);
+		return is_string($name) && preg_match('/^[A-Za-z0-9._-]+$/D', $name);
 	}
 
 	/*

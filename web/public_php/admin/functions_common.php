@@ -4,24 +4,27 @@
 	 * THIS FILE SHOULD ONLY INCLUDE SMALL USEFUL FUNCTIONS
 	 */
 
+	// D: the $ of POSIX ereg matches at the very end only, the one of pcre
+	// also before a final newline, which let "name\n" pass the name checks
+
 	if (!function_exists('ereg')) {
 		/** removed from php 7.0.0 */
 		function ereg($pattern, $line, &$match = array()) {
-			return preg_match('/'.$pattern.'/', $line, $match);
+			return preg_match('/'.$pattern.'/D', $line, $match);
 		}
 	}
 
 	if (!function_exists('eregi')) {
 		/** removed from php 7.0.0 */
 		function eregi($pattern, $line, &$match = array()) {
-			return preg_match('/'.$pattern.'/i', $line, $match);
+			return preg_match('/'.$pattern.'/iD', $line, $match);
 		}
 	}
 
 	if (!function_exists('ereg_replace')) {
 		/** removed from php 7.0.0 */
 		function ereg_replace($pattern, $replacement, $string) {
-			return preg_replace('/'.$pattern.'/', $replacement, $string);
+			return preg_replace('/'.$pattern.'/D', $replacement, $string);
 		}
 	}
 
