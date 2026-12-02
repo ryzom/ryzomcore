@@ -2936,7 +2936,7 @@ string checkLogin(const string &login, const string &password, const string &cli
 			res = res.substr(first + 2);
 		}
 
-		nldebug("res2: %s", res.c_str());
+		nldebug("res2: %u bytes", (uint)res.size()); // the answer holds the login cookie, a credential
 		if (res.empty())
 			return "Empty answer body from server (error code 70)";
 
@@ -3049,7 +3049,7 @@ string checkLogin(const string &login, const string &password, const string &cli
 			res = res.substr(first + 2);
 		}
 
-		nldebug("res2: %s", res.c_str());
+		nldebug("res2: %u bytes", (uint)res.size()); // the answer holds the login cookie, a credential
 		if (res.empty())
 			return "Empty answer body from server (error code 72)";
 
@@ -3185,7 +3185,7 @@ string selectShard(uint32 shardId, string &cookie, string &addr)
 		res = res.substr(first + 2);
 	}
 
-	nldebug("res2: %s", res.c_str());
+	nldebug("res2: %u bytes", (uint)res.size()); // the answer holds the login cookie, a credential
 
 	// a headers-only reply would otherwise fall through the parse below
 	// and come back as success with an empty cookie

@@ -67,7 +67,7 @@ public:
 		{
 			char cstr[8*3+2+1];
 			NLMISC::smprintf(cstr, 8*3+2+1, "%08X|%08X|%08X", _UserAddr, _UserKey, _UserId);
-			nlinfo ("LC: setToString %s -> %s", toString().c_str (), cstr);
+			// no log of the text: it is the credential of the user (every login made one)
 			return cstr;
 		}
 		else

@@ -71,6 +71,12 @@ TNewClientCallback NewClientCallback = nullptr;
 
 TNewCookieCallback NewCookieCallback = nullptr;
 
+/// The user id of a cookie for the logs: a cookie is a credential, the logs never show its value
+static uint32 cookieUserId(const CLoginCookie &cookie)
+{
+	return cookie.isValid() ? cookie.getUserId() : 0;
+}
+
 //////////////////////////////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////////////////////////////
 ///////////// CONNECTION TO THE WELCOME SERVICE //////////////////////////////////////////////////
@@ -94,7 +100,7 @@ void CLoginServer::refreshPendingList ()
 	{
 		if ((*it).Time < Time - TimeBeforeEraseCookie)
 		{
-			nlinfo("LS: Removing cookie '%s' because too old", (*it).Cookie.toString().c_str());
+			nlinfo("LS: Removing the cookie of user %u because too old", cookieUserId((*it).Cookie));
 			notifyWSRemovedPendingCookie((*it).Cookie);
 			it = PendingUsers.erase (it);
 		}
@@ -132,7 +138,7 @@ void cbWSChooseShard (CMessage &msgin, const std::string &/* serviceName */, TSe
 		if (pu.Cookie == cookie)
 		{
 			// the cookie already exists, erase it and return false
-			nlwarning ("LS: Cookie %s is already in the pending user list", cookie.toString().c_str());
+			nlwarning("LS: The cookie of user %u is already in the pending user list", cookieUserId(cookie));
 //			notifyWSRemovedPendingCookie((*it).Cookie);
 			PendingUsers.erase (it);
 			reason = "cookie already exists";
@@ -156,7 +162,7 @@ void cbWSChooseShard (CMessage &msgin, const std::string &/* serviceName */, TSe
 	if (it == PendingUsers.end ())
 	{
 		// add it to the awaiting client
-		nlinfo ("LS: New cookie %s (name '%s' priv '%s' extended '%s' instance %u slot %u) inserted in the pending user list (awaiting new client)", cookie.toString().c_str(), userName.c_str(), userPriv.c_str(), userExtended.c_str(), instanceId, charSlot);
+		nlinfo("LS: New cookie of user %u (name '%s' priv '%s' extended '%s' instance %u slot %u) inserted in the pending user list (awaiting new client)", cookieUserId(cookie), userName.c_str(), userPriv.c_str(), userExtended.c_str(), instanceId, charSlot);
 		PendingUsers.push_back (CPendingUser (cookie, userName, userPriv, userExtended, instanceId, charSlot));
 		reason.clear();
 
@@ -244,7 +250,7 @@ void cbShardValidation (CMessage &msgin, TSockId from, CCallbackNetBase &netbase
 
 	if (!reason.empty())
 	{
-		nlwarning ("LS: User (%s) is not in the pending user list (cookie:%s)", netbase.hostAddress(from).asString().c_str(), cookie.toString().c_str());
+		nlwarning("LS: User (%s) is not in the pending user list (cookie of user %u)", netbase.hostAddress(from).asString().c_str(), cookieUserId(cookie));
 		// disconnect him
 		netbase.disconnect (from);
 	}
@@ -441,7 +447,7 @@ string CLoginServer::isValidCookie (const CLoginCookie &lc, string &userName, st
 		CPendingUser &pu = *it;
 		if (pu.Cookie == lc)
 		{
-			nlinfo ("LS: Cookie '%s' is valid and pending (user %s), send the client connection to the WS", lc.toString ().c_str (), pu.UserName.c_str());
+			nlinfo("LS: The cookie of user %u is valid and pending (user %s), send the client connection to the WS", cookieUserId(lc), pu.UserName.c_str());
 
 			// warn the WS that the client effectively connected
 			uint8 con = 1;
@@ -570,7 +576,7 @@ NLMISC_CATEGORISED_COMMAND(nel, lsPending, "displays the list of all pending use
 	log.displayNL ("Display the %d pending users :", PendingUsers.size());
 	for (list<CPendingUser>::iterator it = PendingUsers.begin(); it != PendingUsers.end (); it++)
 	{
-		log.displayNL ("> %s %s", (*it).Cookie.toString().c_str(), (*it).UserName.c_str());
+		log.displayNL("> %u %s", cookieUserId((*it).Cookie), (*it).UserName.c_str());
 	}
 	log.displayNL ("End of the list");
 

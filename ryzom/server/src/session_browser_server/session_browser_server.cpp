@@ -642,20 +642,15 @@ public:
 	// online and still have the same cookie
 	virtual void on_authenticate(NLNET::TSockId from, uint32 userId, const NLNET::CLoginCookie &cookie)
 	{
-		nldebug("on_authenticate : connection %s : user %u send cookie %s",
-				from->getTcpSock()->remoteAddr().asString().c_str(),
-				userId,
-				cookie.toString().c_str());
+		// the cookie is a credential: the logs name the user and the address, never the cookie
+		nldebug("on_authenticate : connection %s : user %u sent a cookie", from->getTcpSock()->remoteAddr().asString().c_str(), userId);
 		// check with the database
 		CSString query;
 		query << "SELECT cookie, current_status FROM ring_users WHERE user_id = "<<userId;
 
 		if (!_RingDB.query(query))
 		{
-			nlinfo("Client from '%s' submited auth cookie '%s' for user %u, but DB request failed",
-				from->getTcpSock()->remoteAddr().asString().c_str(),
-				cookie.toString().c_str(),
-				userId);
+			nlinfo("Client from '%s' submited an auth cookie for user %u, but DB request failed", from->getTcpSock()->remoteAddr().asString().c_str(), userId);
 
 			// close the connection
 			_CallbackServer->disconnect(from);
@@ -665,11 +660,7 @@ public:
 		CUniquePtr<CStoreResult> result(_RingDB.storeResult());
 		if (result->getNumRows() != 1)
 		{
-			nlinfo("Client from '%s' submited auth cookie '%s' for user %u, but DB return %u row instead of 1",
-				from->getTcpSock()->remoteAddr().asString().c_str(),
-				cookie.toString().c_str(),
-				userId,
-				result->getNumRows());
+			nlinfo("Client from '%s' submited an auth cookie for user %u, but DB return %u row instead of 1", from->getTcpSock()->remoteAddr().asString().c_str(), userId, result->getNumRows());
 
 			// close the connection
 			_CallbackServer->disconnect(from);
@@ -686,11 +677,7 @@ public:
 		realCookie.setFromString(cookieStr);
 		if ((!realCookie.isValid()) || (realCookie != cookie))
 		{
-			nlinfo("Client from '%s' submited auth cookie '%s' for user %u, but cookie in DB is %s",
-				from->getTcpSock()->remoteAddr().asString().c_str(),
-				cookie.toString().c_str(),
-				userId,
-				realCookie.toString().c_str());
+			nlinfo("Client from '%s' submited an auth cookie for user %u, but it is not the cookie in DB", from->getTcpSock()->remoteAddr().asString().c_str(), userId);
 
 			// close the connection
 			_CallbackServer->disconnect(from);
@@ -699,10 +686,7 @@ public:
 		}
 		if (connStatus != "cs_online")
 		{	
-			nlinfo("Client from '%s' submited auth cookie '%s' for user %u, but user is not online",
-				from->getTcpSock()->remoteAddr().asString().c_str(),
-				cookie.toString().c_str(),
-				userId);
+			nlinfo("Client from '%s' submited an auth cookie for user %u, but user is not online", from->getTcpSock()->remoteAddr().asString().c_str(), userId);
 
 			// close the connection
 			_CallbackServer->disconnect(from);

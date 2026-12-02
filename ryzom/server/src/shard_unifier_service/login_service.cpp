@@ -226,10 +226,9 @@ namespace LS
 		//////////////////////////////////////////////////
 		virtual void pendingUserLost(NLNET::IModuleProxy *sender, const NLNET::CLoginCookie &cookie)
 		{
-			nldebug("LS:pendingUserLost : WS '%s' report that user %u with cookie %s did not connect in the allowed time",
+			nldebug("LS:pendingUserLost : WS '%s' report that user %u did not connect in the allowed time",
 				sender->getModuleName().c_str(),
-				cookie.getUserId(),
-				cookie.toString().c_str());
+				cookie.getUserId());
 
 			uint32 userId = cookie.getUserId();
 

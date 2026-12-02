@@ -445,7 +445,7 @@ void	CNetworkConnection::initCookie(const string &cookie, const string &addr)
 			nlinfo ("Set the cookie with the UserId %d set in config file", uid);
 		}
 
-		nlinfo ("Network initialisation with front end '%s' and cookie %s",_FrontendAddress.c_str(), _LoginCookie.toString().c_str ());
+		nlinfo ("Network initialisation with front end '%s' for user %u", _FrontendAddress.c_str(), (_LoginCookie.isValid() ? _LoginCookie.getUserId() : 0)); // the cookie is a credential: never in the log
 	}
 
 	_ConnectionState = NotConnected;
@@ -648,7 +648,7 @@ bool	CNetworkConnection::connect(string &result)
 		nlinfo ("There's no shards.cfg, or bad file format, can't copy common files");
 	}
 
-	nlinfo ("CNET[%p]: Connecting to '%s' with cookie '%s'", this, _FrontendAddress.c_str(), _LoginCookie.toString().c_str ());
+	nlinfo ("CNET[%p]: Connecting to '%s' for user %u", this, _FrontendAddress.c_str(), (_LoginCookie.isValid() ? _LoginCookie.getUserId() : 0));
 
 	// then connect to the frontend using the udp sock
 //ace faut faire la nouveau login client 	result = CLoginClient::connectToShard (_FrontendAddress, _Connection);
@@ -1185,7 +1185,7 @@ void	CNetworkConnection::sendSystemLogin()
 	}
 
 	statsSend( length );
-	nlinfo( "CNET[%p]: sent LOGIN cookie=%s", this, _LoginCookie.toString().c_str() );
+	nlinfo( "CNET[%p]: sent LOGIN for user %u", this, (_LoginCookie.isValid() ? _LoginCookie.getUserId() : 0) );
 	//nlinfo( "CNET[%p]: sent LOGIN cookie=%s at attempt %u at %u ms", this, _LoginCookie.toString().c_str(), nbAttempts, (uint32)(CTime::getLocalTime()-attemptStartTime) );
 }
 
