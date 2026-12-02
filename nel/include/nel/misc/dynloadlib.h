@@ -198,6 +198,9 @@ public:
 	 *	@see loadLibrary for a discusion about lib path
 	 */
 	static void addLibPath(const std::string &path);
+	/** Remove a library path that was added
+	 */
+	static void removeLibPath(const std::string &path);
 
 };
 

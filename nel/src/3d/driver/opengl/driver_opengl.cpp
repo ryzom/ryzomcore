@@ -454,7 +454,7 @@ void CDriverGL::fillDriverReport(CDriverReport &report) const
 	}
 	// the water of the engine (supportWaterShader)
 	if (!supportWaterShader())
-		report.setReason("water_shader", "the water is drawn flat, with its texture only: the context has no vertex programs, or none of GL_ARB_fragment_program, GL_ATI_fragment_shader and GL_NV_texture_shader");
+		report.setReason("water_shader", "the water is drawn flat, with its environment map as a texture: the context has no vertex programs, or none of GL_ARB_fragment_program, GL_ATI_fragment_shader and GL_NV_texture_shader");
 	else if (const char *clipMissing = vertexProgramClipPlanesMissing())
 		report.setReason("water_scene_reflections", std::string("the water reflects its environment map: ") + clipMissing);
 	// checkForPerPixelLightingSupport
@@ -693,15 +693,33 @@ bool CDriverGL::setupDisplay()
 	//===========================================================
 	initFragmentShaders();
 #ifndef USE_OPENGLES
-	// (initFragmentShaders records the fragment programs it loads for the water; this is the water without them)
-	if (ARBWaterShader[0] == 0 && ATIWaterShaderHandle == 0)
+	// What draws the water, as setupWaterPass picks it: the texture shader first where there is one, the fragment
+	// programs for the water whose reflectivity is calculated, and where there is no texture shader
+	if (!supportWaterShader())
 	{
-		if (_Extensions.NVTextureShader && supportWaterShader())
-			recordDecision("water_programs", "Programs of the water", "GL_NV_texture_shader", "the context has no fragment programs for the water");
-		else if (_Extensions.NVTextureShader)
-			recordDecision("water_programs", "Programs of the water", "none", "the context has GL_NV_texture_shader for the water, and no vertex programs to draw it with");
+		const bool forWater = _Extensions.NVTextureShader || _Extensions.ARBFragmentProgram || _Extensions.ATIFragmentShader;
+		recordDecision("water_programs", "Programs of the water", "none",
+		    forWater ? "the context has no vertex programs to draw the water with" : "the context has none of GL_ARB_fragment_program, GL_ATI_fragment_shader and GL_NV_texture_shader");
+	}
+	else if (_Extensions.NVTextureShader)
+	{
+		if (ARBWaterShader[4] != 0)
+			recordDecision("water_programs", "Programs of the water", "GL_NV_texture_shader", "and GL_ARB_fragment_program for the water whose reflectivity is calculated");
 		else
-			recordDecision("water_programs", "Programs of the water", "none", "the context has none of GL_ARB_fragment_program, GL_ATI_fragment_shader and GL_NV_texture_shader");
+			recordDecision("water_programs", "Programs of the water", "GL_NV_texture_shader",
+			    ARBWaterShader[0] != 0 ? "the fragment programs that are loaded are not used: those of the calculated reflectivity are not" : "the context has no fragment programs for the water");
+	}
+	else if (ARBWaterShader[0] != 0)
+	{
+		recordDecision("water_programs", "Programs of the water", "GL_ARB_fragment_program");
+	}
+	else if (ATIWaterShaderHandleNoDiffuseMap != 0)
+	{
+		recordDecision("water_programs", "Programs of the water", "GL_ATI_fragment_shader", "the context has no GL_ARB_fragment_program that loads them");
+	}
+	else
+	{
+		recordDecision("water_programs", "Programs of the water", "none", "the fragment programs of the water did not load (see the warnings before)", true);
 	}
 #endif
 
@@ -843,7 +861,7 @@ bool CDriverGL::setupDisplay()
 	// (as the report tells the water that reflects the scene: with the water of the engine, and planes that clip)
 	const bool vertexPrograms = _Extensions.NVVertexProgram || _Extensions.ARBVertexProgram || _Extensions.EXTVertexShader;
 	if (!supportWaterShader())
-		recordDecision("water_reflection", "Reflection in the water", "none", "the water is drawn flat, with its texture only");
+		recordDecision("water_reflection", "Reflection in the water", "the environment map", "the water is drawn flat, with its environment map as a texture");
 	else if (const char *clipMissing = vertexProgramClipPlanesMissing())
 		recordDecision("water_reflection", "Reflection in the water", "the environment map", std::string("not the scene on this context: ") + clipMissing);
 	else
@@ -2449,7 +2467,6 @@ void CDriverGL::initFragmentShaders()
 		}
 		if (ok)
 		{
-			recordDecision("water_programs", "Programs of the water", "GL_ARB_fragment_program");
 			// Calculated reflectivity variants (optional: such draws fall
 			// back to the flat reflection alpha if unavailable)
 			ARBWaterShader[4] = loadARBFragmentProgramStringNative(WaterCodeCalcNoDiffuseForARBFragmentProgram, _ForceNativeFragmentPrograms);
@@ -2494,7 +2511,6 @@ void CDriverGL::initFragmentShaders()
 		}
 		else
 		{
-			recordDecision("water_programs", "Programs of the water", "GL_ATI_fragment_shader", "the context has no GL_ARB_fragment_program that loads them");
 			glGetError();
 			// Water shader for R200 : we just add the 2 bump map contributions (du, dv). We then use this contribution to perturbate the envmap
 			nglBindFragmentShaderATI(ATIWaterShaderHandleNoDiffuseMap);

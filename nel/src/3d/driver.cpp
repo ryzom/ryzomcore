@@ -770,7 +770,7 @@ void IDriver::getDriverReport(CDriverReport &report)
 		// CWaterModel draws the water flat, with its texture only, without it
 		const bool waterShader = supportWaterShader();
 		report.addYesNo(CDriverReportEntry::Feature, "water_shader", "Water with waves and reflections", waterShader,
-		    waterShader ? "" : "the water is drawn flat, with its texture only");
+		    waterShader ? "" : "the water is drawn flat, with its environment map as a texture");
 
 		// CWaterReflectionManager draws the scene into the reflection only when the vertex programs clip
 		const bool clip = supportVertexProgramClipPlanes();
@@ -853,13 +853,15 @@ void IDriver::getDriverReport(CDriverReport &report)
 			report.add(CDriverReportEntry::Limit, "anisotropic_filter_maximum", "Anisotropic filter", "none");
 		else
 			report.add(CDriverReportEntry::Limit, "anisotropic_filter_maximum", "Anisotropic filter", NLMISC::toString("up to %ux", anisotropy));
+		// (the number the landscape asks before it grows its vegetation, whatever memory the buffers are in)
 		const uint maxVertices = getMaxVerticesByVertexBufferHard();
-		if (!supportVertexBufferHard())
-			report.add(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", "none", "the driver has no vertex buffers in the memory of the device");
+		const char *verticesReason = supportVertexBufferHard() ? "" : (maxVertices == 0 ? "the driver has no vertex buffers in the memory of the device" : "in main memory: the driver has no vertex buffers in the memory of the device");
+		if (maxVertices == 0)
+			report.add(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", "none", verticesReason);
 		else if (maxVertices == std::numeric_limits<uint32>::max())
-			report.add(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", "no limit");
+			report.add(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", "no limit", verticesReason);
 		else
-			report.addNumber(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", maxVertices);
+			report.add(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", NLMISC::toString("%u", maxVertices), verticesReason);
 
 		// what only the driver knows
 		fillDriverReport(report);

@@ -85,5 +85,9 @@ TEST_F(CUTMiscDynLibLoadTest, findLibraryFile)
 	// a name with a directory is that file
 	EXPECT_EQ(NLMISC::CLibrary::findLibraryFile(directory + fileName, false, false), directory + fileName);
 	EXPECT_TRUE(NLMISC::CLibrary::findLibraryFile(directory + "other_" + fileName, false, false).empty());
+
+	// a path that is removed is not looked in any more
+	NLMISC::CLibrary::removeLibPath(directory);
+	EXPECT_TRUE(NLMISC::CLibrary::findLibraryFile("nel_find_library_test", true, true).empty());
 	NLMISC::CFile::deleteFile(directory + fileName);
 }

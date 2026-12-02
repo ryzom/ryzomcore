@@ -134,8 +134,9 @@ std::string CLibrary::cleanLibName(const std::string &decoratedName)
 /// The directories the system looks in for a library that this program loads by its name alone
 static void getSystemLibPaths(std::vector<std::string> &paths)
 {
-	// (the C library of GNU has the request as a value, others as a macro)
-#if defined(__GLIBC__) || defined(RTLD_DI_SERINFO)
+	// (the C library of GNU has the request as a value, others as a macro; uClibc gives itself out as the one of
+	// GNU and has none of it)
+#if !defined(__UCLIBC__) && (defined(__GLIBC__) || defined(RTLD_DI_SERINFO))
 	// As the loader has them for this program: the paths the program was linked with, those of the environment, and
 	// those of the system
 	void *program = dlopen(nullptr, RTLD_LAZY);
@@ -206,11 +207,20 @@ std::string CLibrary::findLibraryFile(const std::string &libName, bool addNelDec
 		return CFile::isExists(libPath) ? libPath : string();
 
 #ifdef NL_OS_WINDOWS
-	// the directories LoadLibrary looks in
+	// The search of LoadLibrary itself: the file is mapped as data, so that nothing of it runs
+#ifndef LOAD_LIBRARY_AS_IMAGE_RESOURCE
+#define LOAD_LIBRARY_AS_IMAGE_RESOURCE 0x00000020
+#endif
+	HMODULE mapped = LoadLibraryExW(nlUtf8ToWide(libPath), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+	if (mapped == nullptr)
+		return string();
+	FreeLibrary(mapped);
+	// where it is: the directories of that search, asked for the name
 	wchar_t found[4096];
 	DWORD length = SearchPathW(nullptr, nlUtf8ToWide(libPath), nullptr, 4096, found, nullptr);
 	if (length > 0 && length < 4096)
 		return wideToUtf8(found);
+	return libPath;
 #elif defined(NL_OS_UNIX)
 	std::vector<std::string> paths;
 	getSystemLibPaths(paths);
@@ -247,6 +257,14 @@ void CLibrary::addLibPath(const std::string &path)
 	{
 		_LibPaths.push_back(newPath);
 	}
+}
+
+void CLibrary::removeLibPath(const std::string &path)
+{
+	string oldPath = CPath::standardizePath(path);
+	std::vector<std::string>::iterator it = std::find(_LibPaths.begin(), _LibPaths.end(), oldPath);
+	if (it != _LibPaths.end())
+		_LibPaths.erase(it);
 }
 
 CLibrary::CLibrary()
