@@ -482,6 +482,78 @@ TEST(NelMaterialCatalogue, TexMapFields)
 		EXPECT_EQ(texFieldInfo(texMatCoordField((TTexMatCoord)c)).TrackCoord, (sint)c);
 }
 
+// A value of a material that is no NeL Material has a key of its own kind: it is no row of the catalogue, and the
+// three kinds of key are named, found and typed in one place
+TEST(NelMaterialCatalogue, TheKeyOfAStandardFieldIsNoParameterOfTheScript)
+{
+	const CParamKey opacity(StandardOpacityMapEnabled);
+	EXPECT_TRUE(opacity.isStandardField());
+	EXPECT_FALSE(opacity.isTexField());
+	EXPECT_FALSE(opacity.isParam());
+	// (no id of a parameter: what takes the key for one refuses it instead of reading another parameter)
+	EXPECT_EQ((int)ParamCount, (int)opacity.Param);
+	EXPECT_TRUE(CParamKey(P_bAlphaTest).isParam());
+	EXPECT_FALSE(CParamKey(textureParam(0), TexFieldFile).isParam());
+	EXPECT_FALSE(opacity == CParamKey(P_bTwoSided));
+	EXPECT_TRUE(CParamKey(P_bTwoSided) < opacity || opacity < CParamKey(P_bTwoSided));
+
+	EXPECT_EQ("standard.opacityMapEnabled", paramKeyName(opacity));
+	EXPECT_EQ("bAlphaTest", paramKeyName(CParamKey(P_bAlphaTest)));
+	EXPECT_EQ("tTexture_1.file", paramKeyName(CParamKey(textureParam(0), TexFieldFile)));
+	CParamKey found;
+	ASSERT_TRUE(findParamKey("standard.opacityMapEnabled", found));
+	EXPECT_TRUE(found == opacity);
+	ASSERT_TRUE(findParamKey("tTexture_2.uTiling", found));
+	EXPECT_TRUE(found == CParamKey(textureParam(1), TexFieldUTiling));
+	ASSERT_TRUE(findParamKey("pOpacity", found));
+	EXPECT_TRUE(found == CParamKey(P_pOpacity));
+	EXPECT_FALSE(findParamKey("standard.noSuchField", found));
+	EXPECT_FALSE(findParamKey("pOpacity.file", found)) << "a field of a parameter that is no texmap";
+	EXPECT_FALSE(findParamKey("tTexture_1.noSuchField", found));
+	EXPECT_EQ(CParamValue::TypeBool, paramKeyValueType(opacity));
+	EXPECT_EQ(CParamValue::TypeFloat, paramKeyValueType(CParamKey(P_pOpacity)));
+	EXPECT_EQ(CParamValue::TypeString, paramKeyValueType(CParamKey(textureParam(0), TexFieldFile)));
+	// no name of the catalogue is taken for it
+	TParamId id;
+	EXPECT_FALSE(findParam("standard.opacityMapEnabled", id));
+
+	// the value: the enable of the Opacity map slot of the parameters, which their comparison counts
+	CMaterialParams p, q;
+	EXPECT_FALSE(p.OpacityMap.Present);
+	EXPECT_FALSE(getValue(p, opacity).asBool());
+	ASSERT_TRUE(setValue(p, opacity, CParamValue::fromBool(true)));
+	EXPECT_TRUE(p.OpacityMap.Enabled);
+	EXPECT_TRUE(getValue(p, opacity).asBool());
+	EXPECT_FALSE(p == q);
+	ASSERT_TRUE(setValue(p, opacity, CParamValue::fromInt(0)));
+	EXPECT_TRUE(p == q);
+	std::string err;
+	EXPECT_FALSE(setValue(p, opacity, CParamValue::fromFloat(1.f), &err));
+	EXPECT_NE(std::string::npos, err.find("standard.opacityMapEnabled")) << err;
+	q.OpacityMap.Present = true;
+	q.OpacityMap.ClassName = "Falloff";
+	EXPECT_FALSE(p == q);
+
+	// a place that takes the key apart as the key of a parameter of the script gets an answer that names none, and the
+	// program goes on: the row of no parameter, no value, and a refusal to set one
+	const CParamInfo &none = paramInfo(opacity.Param);
+	EXPECT_EQ("Unknown parameter", none.Label);
+	EXPECT_EQ(-1, none.Slot);
+	EXPECT_EQ(CParamValue::TypeNone, getParam(p, opacity.Param).type());
+	const CMaterialParams kept = p;
+	EXPECT_FALSE(setParam(p, opacity.Param, CParamValue::fromBool(true), &err));
+	EXPECT_NE(std::string::npos, err.find("no parameter of the NeL Material script")) << err;
+	EXPECT_TRUE(p == kept);
+	// a field of a texmap taken for one of that key: no value either, and refused
+	const CParamKey field(opacity.Param, TexFieldFile);
+	EXPECT_EQ(CParamValue::TypeNone, getValue(p, field).type());
+	EXPECT_FALSE(setValue(p, field, CParamValue::fromString("a.tga"), &err));
+	EXPECT_TRUE(p == kept);
+	// the other way: a key of the catalogue taken for one of a value of a Standard material
+	EXPECT_EQ("Unknown value", standardFieldInfo(CParamKey(P_bAlphaTest).Standard).Label);
+	EXPECT_EQ(CParamValue::TypeNone, standardFieldInfo(CParamKey(P_bAlphaTest).Standard).Type);
+}
+
 TEST(NelMaterialCatalogue, StageAndSlotHelpers)
 {
 	EXPECT_EQ(paramInfo(enableSlotParam(7)).Name, "bEnableSlot_8");

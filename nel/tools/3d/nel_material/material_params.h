@@ -305,6 +305,22 @@ struct CTextureSlot
 	bool operator!=(const CTextureSlot &o) const { return !(*this == o); }
 };
 
+/// A map slot of a Standard material that no texture slot of the script mirrors (the Opacity map). The
+/// export's Standard path reads of it only that there is a map, enabled; a material that is no NeL Material
+/// (Kind MaterialOther) says here what its slot holds. A NeL Material has no such slot: the state stays
+/// empty.
+struct CStandardMap
+{
+	bool Present; ///< the slot holds a map
+	bool Enabled; ///< the enable of the slot, as stored (a slot may be enabled without a map)
+	std::string ClassName; ///< the class of the map, as the file names it
+	std::string Name; ///< the name of the map
+
+	CStandardMap();
+	bool operator==(const CStandardMap &o) const;
+	bool operator!=(const CStandardMap &o) const { return !(*this == o); }
+};
+
 /// Parameters of one combiner stage (block slotN); drop-down values as stored (1-based).
 struct CStageParams
 {
@@ -455,6 +471,10 @@ public:
 
 	// slot1..slot4
 	CStageParams Stages[NumStages];
+
+	/// The Opacity map slot of a material that is no NeL Material (see CStandardMap); no parameter of
+	/// the script, so not in the catalogue: its enable is the key CParamKey(StandardOpacityMapEnabled).
+	CStandardMap OpacityMap;
 
 	/// Remarks about parameters read from a file (see CParamNote).
 	std::vector<CParamNote> Notes;

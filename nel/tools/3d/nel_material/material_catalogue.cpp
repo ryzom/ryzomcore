@@ -275,6 +275,13 @@ public:
 	sint Ids15[ParamCount];
 	uint Count14[NumBlocks];
 	uint Count15[NumBlocks];
+	CStandardFieldInfo StandardFields[NumStandardFields];
+	/// The row paramInfo answers for an id that names no parameter of the script (the Param of a key of another kind
+	/// taken for one): it names no parameter, and its value has no type, so getParam and setParam take nothing
+	CParamInfo NoParam;
+	CParamAccess NoParamAccess;
+	/// The row standardFieldInfo answers for an id that names no value of a Standard material
+	CStandardFieldInfo NoStandardField;
 
 	CCatalogue()
 	{
@@ -283,6 +290,8 @@ public:
 		buildParams();
 		buildTexFields();
 		buildIds();
+		buildStandardFields();
+		buildNoRows();
 	}
 
 private:
@@ -747,6 +756,35 @@ private:
 			Ids15[i] = r.Since <= 15 ? (sint)Count15[r.Block]++ : -1;
 		}
 	}
+
+	void buildStandardFields()
+	{
+		CStandardFieldInfo &opacity = StandardFields[StandardOpacityMapEnabled];
+		opacity.Id = StandardOpacityMapEnabled;
+		opacity.Name = "standard.opacityMapEnabled";
+		opacity.Type = CParamValue::TypeBool;
+		opacity.Label = "Opacity map";
+	}
+
+	void buildNoRows()
+	{
+		NoParam.Id = ParamCount;
+		NoParam.Name = "Unknown parameter";
+		NoParam.Block = NumBlocks;
+		NoParam.Type = ParamBool;
+		NoParam.HasRange = false;
+		NoParam.RangeMin = NoParam.RangeMax = NoParam.Step = 0.f;
+		NoParam.Label = "Unknown parameter";
+		NoParam.Rollout = NumRollouts;
+		NoParam.Since = 0;
+		NoParam.Flags = 0;
+		NoParam.Slot = -1;
+		NoParam.Access = &NoParamAccess;
+		NoStandardField.Id = NumStandardFields;
+		NoStandardField.Name = "Unknown value";
+		NoStandardField.Type = CParamValue::TypeNone;
+		NoStandardField.Label = "Unknown value";
+	}
 };
 
 // Built on the first use, which may come from two threads at once: a function-local static is not
@@ -777,8 +815,14 @@ const std::vector<CParamInfo> &paramCatalogue()
 
 const CParamInfo &paramInfo(TParamId id)
 {
-	nlassert((uint)id < (uint)ParamCount);
-	return catalogue().Params[id];
+	const CCatalogue &c = catalogue();
+	if ((uint)id < (uint)ParamCount) return c.Params[id];
+	// a key of another kind taken apart as the key of a parameter (the Param of a key of a TStandardField is
+	// ParamCount): an answer that names no parameter, not the end of the program
+	nlwarning("NeL Material catalogue: no parameter of the script has the id %u: a key of another kind was taken apart as the key of a parameter; "
+	          "the code that takes a key apart has to ask its kind first (CParamKey::isParam, isStandardField)",
+	    (uint)id);
+	return c.NoParam;
 }
 
 bool findParam(const std::string &name, TParamId &out)
@@ -913,6 +957,11 @@ CParamValue getParam(const CMaterialParams &params, TParamId id)
 
 bool setParam(CMaterialParams &params, TParamId id, const CParamValue &value, std::string *err)
 {
+	if ((uint)id >= (uint)ParamCount)
+	{
+		if (err) *err = NLMISC::toString("no parameter of the NeL Material script has the id %u", (uint)id);
+		return false;
+	}
 	const CParamInfo &r = paramInfo(id);
 	const CParamAccess &a = *r.Access;
 	CParamValue v = value;
@@ -1021,8 +1070,103 @@ bool setTexField(CTextureSlot &slot, TTexField id, const CParamValue &value, std
 	return true;
 }
 
+const CStandardFieldInfo &standardFieldInfo(TStandardField id)
+{
+	const CCatalogue &c = catalogue();
+	if ((uint)id < (uint)NumStandardFields) return c.StandardFields[id];
+	// a key of another kind taken for one of a value of a Standard material: an answer that names none
+	nlwarning("NeL Material catalogue: no value of a Standard material has the id %u: a key of another kind was taken apart as the key of one; the "
+	          "code that takes a key apart has to ask its kind first (CParamKey::isStandardField)",
+	    (uint)id);
+	return c.NoStandardField;
+}
+
+bool findStandardField(const std::string &name, TStandardField &out)
+{
+	const CCatalogue &c = catalogue();
+	for (uint i = 0; i < (uint)NumStandardFields; ++i)
+	{
+		if (c.StandardFields[i].Name != name) continue;
+		out = (TStandardField)i;
+		return true;
+	}
+	return false;
+}
+
+CParamValue getStandardField(const CMaterialParams &params, TStandardField id)
+{
+	switch (id)
+	{
+	case StandardOpacityMapEnabled: return CParamValue::fromBool(params.OpacityMap.Enabled);
+	default: return CParamValue();
+	}
+}
+
+bool setStandardField(CMaterialParams &params, TStandardField id, const CParamValue &value, std::string *err)
+{
+	if ((uint)id >= (uint)NumStandardFields)
+	{
+		if (err) *err = "no such value of a Standard material";
+		return false;
+	}
+	const CStandardFieldInfo &r = standardFieldInfo(id);
+	if (value.type() != r.Type && !(r.Type == CParamValue::TypeBool && value.type() == CParamValue::TypeInt))
+	{
+		if (err) *err = r.Name + " takes another kind of value than " + value.toString();
+		return false;
+	}
+	switch (id)
+	{
+	case StandardOpacityMapEnabled:
+		params.OpacityMap.Enabled = value.type() == CParamValue::TypeInt ? value.asInt() != 0 : value.asBool();
+		return true;
+	default:
+		return false;
+	}
+}
+
+std::string paramKeyName(const CParamKey &key)
+{
+	if (key.isStandardField()) return standardFieldInfo(key.Standard).Name;
+	std::string name = paramInfo(key.Param).Name;
+	if (key.isTexField()) name += "." + texFieldInfo(key.Field).Name;
+	return name;
+}
+
+bool findParamKey(const std::string &name, CParamKey &out)
+{
+	TStandardField standard;
+	if (findStandardField(name, standard))
+	{
+		out = CParamKey(standard);
+		return true;
+	}
+	const std::string::size_type dot = name.find('.');
+	TParamId param;
+	if (!findParam(name.substr(0, dot), param)) return false;
+	if (dot == std::string::npos)
+	{
+		out = CParamKey(param);
+		return true;
+	}
+	if (paramInfo(param).Type != ParamTexMap) return false;
+	TTexField field;
+	if (!findTexField(name.substr(dot + 1), field)) return false;
+	out = CParamKey(param, field);
+	return true;
+}
+
+CParamValue::TType paramKeyValueType(const CParamKey &key)
+{
+	if (key.isStandardField()) return standardFieldInfo(key.Standard).Type;
+	if (key.isTexField()) return texFieldInfo(key.Field).Type;
+	return valueTypeOf(paramInfo(key.Param).Type);
+}
+
 CParamValue getValue(const CMaterialParams &params, const CParamKey &key)
 {
+	if (key.isStandardField())
+		return getStandardField(params, key.Standard);
 	if (!key.isTexField())
 		return getParam(params, key.Param);
 	const CParamInfo &r = paramInfo(key.Param);
@@ -1032,6 +1176,8 @@ CParamValue getValue(const CMaterialParams &params, const CParamKey &key)
 
 bool setValue(CMaterialParams &params, const CParamKey &key, const CParamValue &value, std::string *err)
 {
+	if (key.isStandardField())
+		return setStandardField(params, key.Standard, value, err);
 	if (!key.isTexField())
 		return setParam(params, key.Param, value, err);
 	const CParamInfo &r = paramInfo(key.Param);

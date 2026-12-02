@@ -200,6 +200,9 @@ struct CParamInfo
 
 /// All parameter rows; index = TParamId.
 const std::vector<CParamInfo> &paramCatalogue();
+/// The row of a parameter. An id that names none (ParamCount: the Param of a key of another kind, which was
+/// taken apart without asking its kind first) answers a row named "Unknown parameter" whose value has no type
+/// (getParam gives none, setParam refuses it), with a warning in the log.
 const CParamInfo &paramInfo(TParamId id);
 /// Look up a parameter by its internal name (exact case).
 bool findParam(const std::string &name, TParamId &out);
@@ -223,10 +226,11 @@ sint scriptParamId(TParamId id, uint32 scriptVersion);
 /// Number of parameters of a block in a script version with a table (0 without a table).
 uint scriptBlockParamCount(TBlock block, uint32 scriptVersion);
 
-/// Typed generic access. getParam returns TypeNone for texmap parameters (use the texmap fields).
+/// Typed generic access. getParam returns TypeNone for texmap parameters (use the texmap fields) and for an id
+/// that names no parameter.
 CParamValue getParam(const CMaterialParams &params, TParamId id);
 /// Sets a parameter. The value type must match the parameter's (an Int is accepted for a Bool);
-/// on a mismatch nothing changes and err says why.
+/// on a mismatch, or an id that names no parameter, nothing changes and err says why.
 bool setParam(CMaterialParams &params, TParamId id, const CParamValue &value, std::string *err = nullptr);
 
 // ---------------------------------------------------------------------------------------------
@@ -290,37 +294,92 @@ CParamValue getTexField(const CTextureSlot &slot, TTexField id);
 bool setTexField(CTextureSlot &slot, TTexField id, const CParamValue &value, std::string *err = nullptr);
 
 // ---------------------------------------------------------------------------------------------
-// Addressing for edit commands: a parameter, or a field of the texmap of a tTexture_N parameter.
+// Values of a material that is no NeL Material which no parameter of the script holds. They are
+// not in the catalogue of parameters: nothing that goes through the parameters of the script
+// (the blocks of a .max file, the JSON form, the build) meets them.
+
+enum TStandardField
+{
+	StandardOpacityMapEnabled, ///< Bool: the enable of the Opacity map slot (CMaterialParams::OpacityMap)
+	NumStandardFields
+};
+
+struct CStandardFieldInfo
+{
+	TStandardField Id;
+	/// Name of the key ("standard.<field>").
+	std::string Name;
+	CParamValue::TType Type;
+	std::string Label;
+};
+
+/// The row of a value. An id that names none answers a row named "Unknown value" whose value has no type, with a
+/// warning in the log (as paramInfo).
+const CStandardFieldInfo &standardFieldInfo(TStandardField id);
+bool findStandardField(const std::string &name, TStandardField &out);
+CParamValue getStandardField(const CMaterialParams &params, TStandardField id);
+bool setStandardField(CMaterialParams &params, TStandardField id, const CParamValue &value, std::string *err = nullptr);
+
+// ---------------------------------------------------------------------------------------------
+// Addressing for edit commands: a parameter, a field of the texmap of a tTexture_N parameter, or a
+// value of a material that is no NeL Material (TStandardField).
 
 struct CParamKey
 {
+	/// ParamCount (no parameter of the script) for a key of a TStandardField.
 	TParamId Param;
 	/// NumTexFields for a script parameter; a field when Param is a tTexture_N parameter.
 	TTexField Field;
+	/// NumStandardFields for a key of the catalogue.
+	TStandardField Standard;
 
 	CParamKey()
 	    : Param(P_bTwoSided)
 	    , Field(NumTexFields)
+	    , Standard(NumStandardFields)
 	{
 	}
 	explicit CParamKey(TParamId param)
 	    : Param(param)
 	    , Field(NumTexFields)
+	    , Standard(NumStandardFields)
 	{
 	}
 	CParamKey(TParamId param, TTexField field)
 	    : Param(param)
 	    , Field(field)
+	    , Standard(NumStandardFields)
+	{
+	}
+	explicit CParamKey(TStandardField standard)
+	    : Param(ParamCount)
+	    , Field(NumTexFields)
+	    , Standard(standard)
 	{
 	}
 	bool isTexField() const { return Field != NumTexFields; }
-	bool operator==(const CParamKey &o) const { return Param == o.Param && Field == o.Field; }
+	bool isStandardField() const { return Standard != NumStandardFields; }
+	/// A parameter of the script itself (neither a texmap field nor a TStandardField): Param names a row of the
+	/// catalogue.
+	bool isParam() const { return Field == NumTexFields && Standard == NumStandardFields; }
+	bool operator==(const CParamKey &o) const { return Param == o.Param && Field == o.Field && Standard == o.Standard; }
 	bool operator!=(const CParamKey &o) const { return !(*this == o); }
-	bool operator<(const CParamKey &o) const { return Param != o.Param ? Param < o.Param : Field < o.Field; }
+	bool operator<(const CParamKey &o) const
+	{
+		if (Param != o.Param) return Param < o.Param;
+		if (Field != o.Field) return Field < o.Field;
+		return Standard < o.Standard;
+	}
 };
 
 CParamValue getValue(const CMaterialParams &params, const CParamKey &key);
 bool setValue(CMaterialParams &params, const CParamKey &key, const CParamValue &value, std::string *err = nullptr);
+/// The name of a key: the parameter's, "<texmap parameter>.<field>", or "standard.<field>".
+std::string paramKeyName(const CParamKey &key);
+/// The key of such a name; false when there is none.
+bool findParamKey(const std::string &name, CParamKey &out);
+/// The type of the value of a key.
+CParamValue::TType paramKeyValueType(const CParamKey &key);
 
 /// One assignment of a preset or a shader change (see material_logic.h).
 struct CParamChange

@@ -86,6 +86,17 @@ bool CTextureSlot::operator==(const CTextureSlot &o) const
 	return true;
 }
 
+CStandardMap::CStandardMap()
+    : Present(false)
+    , Enabled(false)
+{
+}
+
+bool CStandardMap::operator==(const CStandardMap &o) const
+{
+	return Present == o.Present && Enabled == o.Enabled && ClassName == o.ClassName && Name == o.Name;
+}
+
 CStageParams::CStageParams()
     : iRgbOperation(1)
     , iRgbBlendSource(1)
@@ -138,6 +149,7 @@ bool CMaterialParams::operator==(const CMaterialParams &o) const
 			return false;
 	for (uint s = 0; s < NumTextureSlots; ++s)
 		if (Slots[s] != o.Slots[s]) return false;
+	if (OpacityMap != o.OpacityMap) return false;
 	return Notes == o.Notes;
 }
 
