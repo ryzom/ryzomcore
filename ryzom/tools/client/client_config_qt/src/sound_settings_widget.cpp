@@ -93,8 +93,14 @@ void CSoundSettingsWidget::save(CLIENT_CONFIG::CSettings &settings) const
 
 void CSoundSettingsWidget::retranslateTexts()
 {
+	// the name of each driver, with a note for one whose library does not load on this computer, which is known
+	// once the program that tries it is back
+	const CLIENT_CONFIG::CDriverProbes &probes = CSystem::GetInstance().Probes;
 	for (int i = 0; i < CLIENT_CONFIG::SoundDriverCount; ++i)
-		ButtonText::setText(m_DriverGroup->button(i), QString::fromUtf8(CLIENT_CONFIG::getSoundDriverText((CLIENT_CONFIG::TSoundDriver)i).c_str()));
+	{
+		CLIENT_CONFIG::TSoundDriver driver = (CLIENT_CONFIG::TSoundDriver)i;
+		ButtonText::setText(m_DriverGroup->button(i), QString::fromUtf8(CLIENT_CONFIG::getSoundDriverLabel(driver, probes.getSoundResult(driver)).c_str()));
+	}
 
 	updateTracksLabel();
 }

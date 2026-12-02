@@ -53,6 +53,13 @@ struct CStartup;
  *     display, identity, feature, ... <tab> ...           the report (NL3D::CDriverReport::toText)
  *     driver_report_end                                   last: all is written (the last line of the report)
  *
+ * The sound drivers follow the rule of the 3D drivers: a tool loads none. Whether the library of a sound driver
+ * loads is asked of a program as well, started with --probe-driver=sound:<driver>: it loads the library, and no
+ * more (no driver is created, no device is opened), and writes instead of the report of a driver:
+ *
+ *     library <tab> loads | does_not_load <tab> reason    whether the library of the sound driver loads
+ *     driver_report_end
+ *
  * A line of another kind is what something else of the program wrote there, and is kept as a line of the log; so is
  * what the program wrote last without ending the line. A program that does not write the first line, or that tells
  * another version of the format or another driver than the one it was asked for, is not read.
@@ -65,10 +72,14 @@ extern const char *const DriverProbeArg;
 /// --probe-driver <driver>, and the driver it names. To ask before the tool does anything else.
 bool findDriverProbeArg(const std::vector<std::string> &arguments, std::string &driver);
 
+/// The name a sound driver is probed by: "sound:" and its name of getSoundDriverConfigName
+std::string getSoundProbeName(TSoundDriver driver);
+
 /**
  * The whole of a program that was started with --probe-driver: creates the driver (a name of
  * getDriver3DConfigName), writes its video modes, starts its display, writes its report to the standard output, and
- * ends the program: it does not return. No window is shown, no message box, and no file is written: no log, no
+ * ends the program: it does not return. For the name of a sound driver (getSoundProbeName) it loads the library of
+ * that driver, and writes whether it loads. No window is shown, no message box, and no file is written: no log, no
  * configuration, no lock. Nothing is released at the end: the program ends as it is once all is written, so that
  * nothing of the end of a driver can spoil what it told.
  * To call first in the program, before anything of NeL is used.
@@ -87,10 +98,11 @@ struct CDriverProbeResult
 		NotProbed = 0,
 		/// The program that probes it runs
 		Checking,
-		/// The driver set its display: Report is what it told
+		/// The driver set its display: Report is what it told. For a sound driver: its library loads.
 		Started,
 		/// The driver refused its display, or the program that probes it ended before the driver had its display
-		/// or was stopped: Failure says which, and Report and LastLines have what is known
+		/// or was stopped: Failure says which, and Report and LastLines have what is known. For a sound driver:
+		/// its library does not load.
 		DoesNotStart
 	};
 
@@ -165,10 +177,12 @@ public:
 	/// before start().
 	void setDesktop(const std::string &desktop);
 
-	/// Starts the program of the tool once for each 3D driver that is installed
+	/// Starts the program of the tool once for each 3D driver that is installed, and once for each sound driver
+	/// that is installed, where the drivers are libraries
 	void start(const CStartup &startup, const CHardware &hardware);
 	/// Starts a program for one driver, with the arguments it takes before the option of the probe. For the tests.
 	void startOne(TDriver3D driver, const std::string &program, const std::vector<std::string> &arguments, uint timeout);
+	void startOneSound(TSoundDriver driver, const std::string &program, const std::vector<std::string> &arguments, uint timeout);
 
 	/// Reads what the programs wrote, and looks whether they ended or run for too long. Does not wait.
 	/// True when something new is known: the video modes of a driver, or its result.
@@ -186,6 +200,10 @@ public:
 
 	/// For Driver3DAuto and Driver3DOther, a result that is not probed
 	const CDriverProbeResult &getResult(TDriver3D driver) const;
+	/// Whether the library of a sound driver loads: started when it does, does not start with the reason when it
+	/// does not. For SoundDriverAuto and SoundDriverOther, and in a build that has the drivers linked in, a result
+	/// that is not probed.
+	const CDriverProbeResult &getSoundResult(TSoundDriver driver) const;
 	/// The result that has the video modes the display page offers for a driver: its own, and for Auto, or without
 	/// a driver (Driver3DOther), the one of the driver the client takes for Auto
 	const CDriverProbeResult &getVideoModeResult(TDriver3D driver, const CHardware &hardware) const;
@@ -199,14 +217,21 @@ private:
 
 	struct CProcess;
 
-	bool readOutput(TDriver3D driver, bool atEnd);
-	void finishResult(TDriver3D driver, bool exited, uint32 exitCode, bool timedOut);
-	void leaveProcess(TDriver3D driver, bool end);
+	/// The programs are kept by slots: those of the 3D drivers first, then those of the sound drivers
+	enum
+	{
+		SlotCount = Driver3DCount + SoundDriverCount
+	};
+
+	void startSlot(uint slot, const std::string &name, const std::string &program, const std::vector<std::string> &arguments, uint timeout);
+	bool readOutput(uint slot, bool atEnd);
+	void finishResult(uint slot, bool exited, uint32 exitCode, bool timedOut);
+	void leaveProcess(uint slot, bool end);
 	void updateLeaving();
 	static void closeProcess(CProcess *process, bool end);
 
-	CDriverProbeResult m_Results[Driver3DCount];
-	CProcess *m_Processes[Driver3DCount];
+	CDriverProbeResult m_Results[SlotCount];
+	CProcess *m_Processes[SlotCount];
 	/// The programs the tool is done with, and that may still run
 	std::vector<CProcess *> m_Leaving;
 	std::string m_Desktop;
@@ -244,8 +269,9 @@ void logVideoModeList(TDriver3D driver, const CVideoModeList &list);
  * on, so the probe of the driver the client takes for Auto tells it: the adapter and the version of its driver for
  * Direct3D, the renderer for an OpenGL driver, with the version of the driver as the Direct3D probe has it when that
  * one names the same device, else as the OpenGL driver tells it. While that probe runs, the device is the text of
- * that state. A driver that does not start tells nothing: the next probe that names a card does. Without any, the
- * card is the primary display adapter of the system.
+ * that state. A driver that does not start tells nothing: the next probe that names a card does, those of the OpenGL
+ * drivers before the one of Direct3D. Without any, the card of the game is not known, and the primary display adapter
+ * of the system is told as that, not as the card of the game.
  */
 struct CGameVideoDevice
 {
@@ -256,15 +282,21 @@ struct CGameVideoDevice
 
 	/// The probe that tells runs still: Device is "Checking..." in the language that is loaded
 	bool Checking;
+	/// The card as a probe names it, with "(software renderer)" after it for a renderer that is no card; when no
+	/// probe names one (no driver started), the text that says that it is not known
 	std::string Device;
 	std::string DriverVersion;
 	/// The primary display adapter of the system, when it is another device than the one the game renders on (a
-	/// computer with two graphics cards); empty when it is the same one, or when the card of the game is not known
+	/// computer with two graphics cards), or when the card of the game is not known; empty when it is the same one,
+	/// and while the probe runs
 	std::string PrimaryAdapter;
 };
-/// Tells if two names are of the same device: one has the other in it, whatever the case and the spaces (a renderer
-/// of OpenGL is the name of the adapter with more after it)
+/// Tells if two names are of the same device, whatever the case and the spaces: the same name, or one is the other
+/// with more after it that starts with "/", " (" or "," (a renderer of OpenGL is the name of the adapter with more
+/// after it; "RTX 3060 Ti" is not "RTX 3060")
 bool isSameVideoDevice(const std::string &name, const std::string &other);
+/// Tells if a name is one of a renderer that draws on the processor
+bool isSoftwareRenderer(const std::string &name);
 /// What the probes tell of the card, in the order they are asked
 void buildGameVideoDevice(const CHardware::CSystemInfo &system, const std::vector<std::pair<TDriver3D, const CDriverProbeResult *> > &results, CGameVideoDevice &device);
 
@@ -286,6 +318,8 @@ std::string getDriverPageRowValue(TDriver3D driver, const CDriverProbeResult &re
 /// (DriverReportLineLength characters), so that the two tools have the same lines.
 std::string getDriverReportText(const CDriverProbeResult &result);
 const uint DriverReportLineLength = 52;
+/// The label of a sound driver on the sound page: its name, with a note after it when its library does not load
+std::string getSoundDriverLabel(TSoundDriver driver, const CDriverProbeResult &result);
 // @}
 
 } /* namespace CLIENT_CONFIG */

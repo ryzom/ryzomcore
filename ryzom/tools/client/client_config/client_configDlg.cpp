@@ -427,8 +427,9 @@ void CClient_configDlg::OnTimer(UINT_PTR nIDEvent)
 	CLIENT_CONFIG::CDriverProbes &probes = theApp.getSystem().Probes;
 	if (probes.update())
 	{
-		// the video modes of the driver that is selected
+		// the video modes of the driver that is selected, and the sound drivers whose library does not load
 		DisplayDlg.updateVideoModes();
+		Dialogs[CLIENT_CONFIG::PageSound]->retranslate();
 
 		// the information pages show what they have each time their texts are set, and are laid out for it
 		for (int i = CLIENT_CONFIG::PageSystemInfo; i < CLIENT_CONFIG::PageCount; ++i)

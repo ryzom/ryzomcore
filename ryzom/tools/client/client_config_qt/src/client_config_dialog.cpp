@@ -377,6 +377,11 @@ void CClientConfigDialog::onProbeTimer()
 		if (display != nullptr)
 			display->updateVideoModes();
 
+		// the sound drivers whose library does not load
+		CWidgetBase *sound = qobject_cast<CWidgetBase *>(CategoryStackedWidget->widget(CLIENT_CONFIG::PageSound));
+		if (sound != nullptr)
+			sound->retranslate();
+
 		// the information pages show what they have each time their texts are set
 		for (int i = CLIENT_CONFIG::PageSystemInfo; i < CategoryStackedWidget->count(); ++i)
 		{

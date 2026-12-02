@@ -566,7 +566,16 @@ TEST(DriverProbe, GraphicsCardOfTheGame)
 {
 	EXPECT_TRUE(isSameVideoDevice("NVIDIA GeForce RTX 5070 Laptop GPU", "NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2"));
 	EXPECT_TRUE(isSameVideoDevice("nvidia  geforce RTX 5070 laptop gpu ", "NVIDIA GeForce RTX 5070 Laptop GPU"));
-	EXPECT_TRUE(isSameVideoDevice("ANGLE (AMD, AMD Radeon(TM) 610M Direct3D11 vs_5_0 ps_5_0)", "AMD Radeon(TM) 610M"));
+	EXPECT_TRUE(isSameVideoDevice("NVIDIA GeForce RTX 3060", "NVIDIA GeForce RTX 3060 (0x2503)"));
+	EXPECT_TRUE(isSameVideoDevice("NVIDIA GeForce RTX 3060, PCIe", "NVIDIA GeForce RTX 3060"));
+	// more of a name is another name
+	EXPECT_FALSE(isSameVideoDevice("NVIDIA GeForce RTX 3060", "NVIDIA GeForce RTX 3060 Ti"));
+	EXPECT_FALSE(isSameVideoDevice("NVIDIA GeForce RTX 3060 Ti/PCIe/SSE2", "NVIDIA GeForce RTX 3060"));
+	EXPECT_FALSE(isSameVideoDevice("ANGLE (AMD, AMD Radeon(TM) 610M Direct3D11 vs_5_0 ps_5_0)", "AMD Radeon(TM) 610M"));
+	EXPECT_TRUE(isSoftwareRenderer("GDI Generic"));
+	EXPECT_TRUE(isSoftwareRenderer("llvmpipe (LLVM 20.1.2, 256 bits)"));
+	EXPECT_TRUE(isSoftwareRenderer("Microsoft Basic Display Adapter"));
+	EXPECT_FALSE(isSoftwareRenderer("NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2"));
 	EXPECT_FALSE(isSameVideoDevice("AMD Radeon(TM) 610M", "NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2"));
 	EXPECT_FALSE(isSameVideoDevice("", "NVIDIA GeForce RTX 5070 Laptop GPU"));
 	EXPECT_FALSE(isSameVideoDevice("", ""));
@@ -603,7 +612,7 @@ TEST(DriverProbe, GraphicsCardOfTheGame)
 	EXPECT_EQ(device.DriverVersion, "");
 	EXPECT_EQ(device.PrimaryAdapter, "");
 
-	// a driver of Auto that does not start: the next probe that names a card
+	// a driver of Auto that does not start: the next probe that names a card, in the order they are given
 	results[0].second = &failed;
 	buildGameVideoDevice(system, results, device);
 	EXPECT_FALSE(device.Checking);
@@ -614,6 +623,15 @@ TEST(DriverProbe, GraphicsCardOfTheGame)
 	results[1].second = &checking;
 	buildGameVideoDevice(system, results, device);
 	EXPECT_TRUE(device.Checking);
+
+	// a renderer that draws on the processor is told as one
+	CDriverProbeResult software = startedOn(Driver3DOpenGL3, "llvmpipe (LLVM 20.1.2, 256 bits)", "4.5 (Core Profile) Mesa 25.2.8");
+	results[0].second = &software;
+	results[1].second = &failed;
+	buildGameVideoDevice(system, results, device);
+	EXPECT_EQ(device.Device, "llvmpipe (LLVM 20.1.2, 256 bits) (software renderer)");
+	EXPECT_EQ(device.DriverVersion, "4.5 (Core Profile) Mesa 25.2.8");
+	EXPECT_EQ(device.PrimaryAdapter, "AMD Radeon(TM) 610M");
 
 	// Direct3D on another device than the OpenGL driver, or not back yet: the version the OpenGL driver tells
 	CDriverProbeResult otherDirect3D = startedOn(Driver3DDirect3D, "AMD Radeon(TM) 610M", "32.0.21045.29003");
@@ -646,25 +664,73 @@ TEST(DriverProbe, GraphicsCardOfTheGame)
 	EXPECT_EQ(device.Device, "NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2");
 	EXPECT_EQ(device.PrimaryAdapter, "");
 
-	// no probe tells (none started, or no driver is installed): what the system has, as before
+	// No probe tells (none started, or no driver is installed): the card of the game is not known, and what the
+	// system has is told as its primary display adapter, not as the card of the game
 	results[0].second = &failed;
 	results[1].second = &failed;
 	results[2].second = &failed;
 	buildGameVideoDevice(system, results, device);
 	EXPECT_FALSE(device.Checking);
-	EXPECT_EQ(device.Device, "AMD Radeon(TM) 610M");
-	EXPECT_EQ(device.DriverVersion, "32.0.21045.29003");
-	EXPECT_EQ(device.PrimaryAdapter, "");
+	EXPECT_EQ(device.Device, "Not known: no 3D driver started");
+	EXPECT_EQ(device.DriverVersion, "");
+	EXPECT_EQ(device.PrimaryAdapter, "AMD Radeon(TM) 610M");
 	buildGameVideoDevice(system, TResults(), device);
-	EXPECT_EQ(device.Device, "AMD Radeon(TM) 610M");
-	EXPECT_EQ(device.PrimaryAdapter, "");
+	EXPECT_EQ(device.Device, "Not known: no 3D driver started");
+	EXPECT_EQ(device.PrimaryAdapter, "AMD Radeon(TM) 610M");
 
 	// with the probes themselves: nothing is installed before the computer is looked at
 	CDriverProbes probes;
 	CHardware hardware;
 	probes.getGameVideoDevice(hardware, device);
 	EXPECT_FALSE(device.Checking);
-	EXPECT_EQ(device.Device, "");
+	EXPECT_EQ(device.Device, "Not known: no 3D driver started");
+	EXPECT_EQ(device.PrimaryAdapter, "");
+}
+
+TEST(DriverProbe, LibraryOfASoundDriver)
+{
+	EXPECT_EQ(getSoundProbeName(SoundDriverXAudio2), "sound:XAudio2");
+
+	// its library loads, as the display of a 3D driver starts
+	CDriverProbeResult loads;
+	loads.Driver = "sound:OpenAL";
+	readDriverProbeLine(loads, "ryzom_driver_probe\t1\tsound:OpenAL");
+	readDriverProbeLine(loads, "library\tloads");
+	readDriverProbeLine(loads, "driver_report_end");
+	endDriverProbe(loads, true, 0, false, 60000);
+	EXPECT_EQ(loads.State, CDriverProbeResult::Started);
+	EXPECT_EQ(getSoundDriverLabel(SoundDriverOpenAL, loads), "OpenAL");
+
+	// it does not, with what the system says of it
+	CDriverProbeResult fails;
+	fails.Driver = "sound:XAudio2";
+	readDriverProbeLine(fails, "ryzom_driver_probe\t1\tsound:XAudio2");
+	readDriverProbeLine(fails, "log\tWRN\tLoad library 'nel_drv_xaudio2_win_r.dll' failed: The specified module could not be found.");
+	readDriverProbeLine(fails, "library\tdoes_not_load\tThe library of the driver is found at 'C:\\\\game\\\\nel_drv_xaudio2_win_r.dll', and does not load: The specified module could not be found. (a library it needs is missing)");
+	readDriverProbeLine(fails, "driver_report_end");
+	endDriverProbe(fails, true, 0, false, 60000);
+	EXPECT_EQ(fails.State, CDriverProbeResult::DoesNotStart);
+	EXPECT_EQ(fails.Failure, "The library of the driver is found at 'C:\\game\\nel_drv_xaudio2_win_r.dll', and does not load: The specified module could not be found. (a library it needs is missing)");
+	EXPECT_EQ(getSoundDriverLabel(SoundDriverXAudio2, fails), "XAudio2 (does not load)");
+
+	// the program crashes while the library loads: it does not load either
+	CDriverProbeResult crashed;
+	readDriverProbeLine(crashed, "ryzom_driver_probe\t1\tsound:FMod");
+	endDriverProbe(crashed, true, 0xC0000005, false, 60000);
+	EXPECT_EQ(crashed.State, CDriverProbeResult::DoesNotStart);
+	EXPECT_EQ(getSoundDriverLabel(SoundDriverFMod, crashed), "FMod (does not load)");
+
+	// not checked, or not back yet: the name alone
+	CDriverProbeResult none;
+	EXPECT_EQ(getSoundDriverLabel(SoundDriverFMod, none), "FMod");
+	none.State = CDriverProbeResult::Checking;
+	EXPECT_EQ(getSoundDriverLabel(SoundDriverFMod, none), "FMod");
+	EXPECT_EQ(getSoundDriverLabel(SoundDriverAuto, none), "Auto");
+
+	CDriverProbes probes;
+	EXPECT_EQ(probes.getSoundResult(SoundDriverAuto).State, CDriverProbeResult::NotProbed);
+	EXPECT_EQ(probes.getSoundResult(SoundDriverOther).State, CDriverProbeResult::NotProbed);
+	EXPECT_EQ(probes.getSoundResult(SoundDriverOpenAL).State, CDriverProbeResult::NotProbed);
 }
 
 TEST(DriverProbe, ReportTextLines)
@@ -1026,6 +1092,28 @@ TEST(DriverProbe, ProgramsSideBySideAndStopped)
 		EXPECT_EQ(probes.getResult(Driver3DOpenGL).State, CDriverProbeResult::Checking);
 	}
 	EXPECT_LT(NLMISC::CTime::getLocalTime() - before, 30000);
+}
+
+TEST(DriverProbe, ProgramsOfTheSoundDrivers)
+{
+	// beside the program of a 3D driver, each with its own result
+	CDriverProbes probes;
+	std::vector<std::string> library, noLibrary, report;
+	library.push_back("--stub=library");
+	noLibrary.push_back("--stub=nolibrary");
+	report.push_back("--stub=report");
+	probes.startOneSound(SoundDriverOpenAL, CLIENT_CONFIG_TEST_PROBE_STUB, library, 20000);
+	probes.startOneSound(SoundDriverXAudio2, CLIENT_CONFIG_TEST_PROBE_STUB, noLibrary, 20000);
+	probes.startOne(Driver3DOpenGL, CLIENT_CONFIG_TEST_PROBE_STUB, report, 20000);
+	EXPECT_EQ(probes.getSoundResult(SoundDriverOpenAL).State, CDriverProbeResult::Checking);
+	EXPECT_FALSE(probes.isFinished());
+	probes.wait();
+	EXPECT_EQ(probes.getSoundResult(SoundDriverOpenAL).State, CDriverProbeResult::Started) << probes.getSoundResult(SoundDriverOpenAL).Failure;
+	EXPECT_EQ(probes.getSoundResult(SoundDriverXAudio2).State, CDriverProbeResult::DoesNotStart);
+	EXPECT_EQ(probes.getSoundResult(SoundDriverXAudio2).Failure, "The library of the driver is found at 'stub.dll', and does not load: it needs another one");
+	EXPECT_EQ(probes.getSoundResult(SoundDriverFMod).State, CDriverProbeResult::NotProbed);
+	EXPECT_EQ(probes.getResult(Driver3DOpenGL).State, CDriverProbeResult::Started);
+	EXPECT_EQ(getSoundDriverLabel(SoundDriverXAudio2, probes.getSoundResult(SoundDriverXAudio2)), "XAudio2 (does not load)");
 }
 
 TEST(DriverProbe, ProgramThatIsNotThere)

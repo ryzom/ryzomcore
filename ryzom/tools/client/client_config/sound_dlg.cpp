@@ -132,8 +132,11 @@ void CSoundDlg::save(CLIENT_CONFIG::CSettings &settings) const
 
 void CSoundDlg::retranslateTexts()
 {
+	// the name of each driver, with a note for one whose library does not load on this computer, which is known
+	// once the program that tries it is back
+	const CLIENT_CONFIG::CDriverProbes &probes = theApp.getSystem().Probes;
 	for (int i = 0; i < CLIENT_CONFIG::SoundDriverCount; ++i)
-		setText(s_DriverButtons[i], CLIENT_CONFIG::getSoundDriverText((CLIENT_CONFIG::TSoundDriver)i));
+		setText(s_DriverButtons[i], CLIENT_CONFIG::getSoundDriverLabel((CLIENT_CONFIG::TSoundDriver)i, probes.getSoundResult((CLIENT_CONFIG::TSoundDriver)i)));
 
 	updateTracksLabel();
 }

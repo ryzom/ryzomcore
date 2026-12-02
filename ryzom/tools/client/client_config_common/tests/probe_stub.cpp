@@ -33,6 +33,8 @@
 //     other       the output of report, of another driver than the one that was asked for
 //     unchecked   the video modes, and that the display is not started on this system
 //     noheader    the output of report without its first line
+//     library     of a sound driver: its library loads
+//     nolibrary   of a sound driver: its library does not load
 
 #include <cstdio>
 #include <cstdlib>
@@ -125,6 +127,16 @@ int main(int argc, char **argv)
 	}
 
 	put("ryzom_driver_probe\t1\t" + driver + "\n");
+	if (what == "library")
+	{
+		put(std::string(s_Log) + "library\tloads\n" + s_End);
+		return 0;
+	}
+	if (what == "nolibrary")
+	{
+		put(std::string(s_Log) + "library\tdoes_not_load\tThe library of the driver is found at 'stub.dll', and does not load: it needs another one\n" + s_End);
+		return 0;
+	}
 	if (what == "report")
 	{
 		put(s_Log);

@@ -30,6 +30,7 @@
 #include "nel/misc/time_nl.h"
 #include "nel/3d/driver.h"
 #include "nel/3d/dru.h"
+#include "nel/sound/driver/sound_driver.h"
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -77,6 +78,12 @@ const char *const s_LogLine = "log";
 const char *const s_ModeLine = "mode";
 const char *const s_ModesLine = "modes";
 const char *const s_NotCheckedLine = "not_checked";
+const char *const s_LibraryLine = "library";
+const char *const s_LibraryLoads = "loads";
+const char *const s_LibraryDoesNotLoad = "does_not_load";
+
+/// Before the name of a sound driver, in the name a driver is probed by
+const char *const s_SoundPrefix = "sound:";
 
 /// How many of the last lines of the log of a probe are kept
 const size_t s_MaxLastLines = 12;
@@ -173,16 +180,16 @@ protected:
 		// The warning of the loader of NeL that has the words of the system for a library that does not load
 		// (dynloadlib.cpp)
 #ifdef NL_OS_WINDOWS
-		static const char *const loaderWarning = "Load library '";
+		static const char *const s_LoaderWarning = "Load library '";
 #else
-		static const char *const loaderWarning = "Loading library ";
+		static const char *const s_LoaderWarning = "Loading library ";
 #endif
-		static const char *const failed = " failed: ";
-		if (args.LogType == CLog::LOG_WARNING && text.compare(0, strlen(loaderWarning), loaderWarning) == 0)
+		static const char *const s_Failed = " failed: ";
+		if (args.LogType == CLog::LOG_WARNING && text.compare(0, strlen(s_LoaderWarning), s_LoaderWarning) == 0)
 		{
-			std::string::size_type pos = text.find(failed);
+			std::string::size_type pos = text.find(s_Failed);
 			if (pos != std::string::npos)
-				m_LoadError = text.substr(pos + strlen(failed));
+				m_LoadError = text.substr(pos + strlen(s_Failed));
 		}
 	}
 
@@ -238,11 +245,28 @@ void quietProcess()
 	if (werSetFlags)
 		werSetFlags(faultReportingNoUi);
 #else
+	// A limit of 1 for the core file: none is written, and the system does not hand the crash to a program that
+	// collects them either, which it does at a limit of 0
 	struct rlimit noCore;
-	noCore.rlim_cur = 0;
-	noCore.rlim_max = 0;
+	noCore.rlim_cur = 1;
+	noCore.rlim_max = 1;
 	setrlimit(RLIMIT_CORE, &noCore);
 #endif
+}
+
+/// Writes lines to the standard output one by one: a line is written whole, so that no other writer of the program
+/// comes into the middle of it
+void writeLines(const std::string &text)
+{
+	std::string::size_type start = 0;
+	while (start < text.size())
+	{
+		std::string::size_type end = text.find('\n', start);
+		if (end == std::string::npos)
+			end = text.size() - 1;
+		writeOutput(text.substr(start, end + 1 - start));
+		start = end + 1;
+	}
 }
 
 /// Ends the program that probes at once, with nothing of it torn down: all it has to tell is written by now, and
@@ -294,7 +318,7 @@ void writeVideoModes(NL3D::IDriver *driver)
 		++count;
 	}
 	text += toString("%s\t%u\n", s_ModesLine, count);
-	writeOutput(text);
+	writeLines(text);
 }
 
 #ifdef NL_OS_WINDOWS
@@ -304,6 +328,65 @@ std::string systemErrorText(uint error)
 	return NL3D::CDriverReport::trimLineEnd(formatErrorMessage(error));
 }
 #endif
+
+/// Why a library that is there does not load, for the reason of a result: where it is, and what the system said
+std::string describeLoadFailure(const std::string &library, const std::string &systemError)
+{
+	std::string error = systemError;
+	// (the system leaves the place of the name of the file open in some of its texts)
+	strFindReplace(error, "%1", CFile::getFilename(library));
+#ifdef NL_OS_WINDOWS
+	// "The specified module (or procedure) could not be found" of a file that is found is said of what it needs
+	if (systemError == systemErrorText(ERROR_MOD_NOT_FOUND) || systemError == systemErrorText(ERROR_PROC_NOT_FOUND))
+		error += " (a library it needs is missing)";
+#endif
+	return "The library of the driver is found at '" + library + "', and does not load: " + error;
+}
+
+/// The whole of the probe of a sound driver: its library is loaded, and no more. Tells the line of the result.
+std::string probeSoundLibrary(const std::string &name, const CProbeLogDisplayer &logDisplayer)
+{
+#ifdef NL_STATIC
+	// the drivers are part of the program
+	(void)name;
+	(void)logDisplayer;
+	return toString("%s\t%s\n", s_LibraryLine, s_LibraryLoads);
+#else
+	NLSOUND::ISoundDriver::TDriver type = NLSOUND::ISoundDriver::DriverAuto;
+	// clang-format off
+	switch (getSoundDriverFromConfig(name))
+	{
+	case SoundDriverOpenAL:      type = NLSOUND::ISoundDriver::DriverOpenAl; break;
+	case SoundDriverXAudio2:     type = NLSOUND::ISoundDriver::DriverXAudio2; break;
+	case SoundDriverDirectSound: type = NLSOUND::ISoundDriver::DriverDSound; break;
+	case SoundDriverFMod:        type = NLSOUND::ISoundDriver::DriverFMod; break;
+	default: break;
+	}
+	// clang-format on
+	std::string fileName = type != NLSOUND::ISoundDriver::DriverAuto ? NLSOUND::ISoundDriver::getDriverFileName(type) : std::string();
+	std::string failure;
+	if (fileName.empty())
+	{
+		failure = "'" + name + "' is not a sound driver of the game on this system";
+	}
+	else
+	{
+		// as ISoundDriver::createDriver loads it; nothing of the driver is asked for
+#if defined(NL_OS_UNIX) && defined(NL_DRIVER_PREFIX)
+		CLibrary::addLibPath(NL_DRIVER_PREFIX);
+#endif
+		std::string library = CLibrary::findLibraryFile(fileName, true, true);
+		CLibrary driverLibrary;
+		if (driverLibrary.loadLibrary(fileName, true, true, false))
+			return toString("%s\t%s\n", s_LibraryLine, s_LibraryLoads);
+		if (library.empty())
+			failure = "The library of the driver is not found";
+		else
+			failure = describeLoadFailure(library, logDisplayer.getLoadError().empty() ? std::string("the system does not say why") : logDisplayer.getLoadError());
+	}
+	return toString("%s\t%s\t%s\n", s_LibraryLine, s_LibraryDoesNotLoad, NL3D::CDriverReport::escapeField(failure).c_str());
+#endif
+}
 
 void addLastLine(CDriverProbeResult &result, const std::string &line)
 {
@@ -508,6 +591,17 @@ int runDriverProbe(const std::string &driverName)
 
 	writeOutput(toString("%s\t%u\t%s\n", s_HeaderLine, s_Format, NL3D::CDriverReport::escapeField(driverName).c_str()));
 
+	if (driverName.compare(0, strlen(s_SoundPrefix), s_SoundPrefix) == 0)
+	{
+		// a sound driver: whether its library loads
+		std::string result = probeSoundLibrary(driverName.substr(strlen(s_SoundPrefix)), logDisplayer);
+		for (uint i = 0; i < 5; ++i)
+			logs[i]->removeDisplayer(&logDisplayer);
+		writeOutput(result);
+		writeOutput(std::string(NL3D::CDriverReport::getEndLine()) + "\n");
+		quitProbe(0);
+	}
+
 	NL3D::CDriverReport report;
 	TDriver3D driverId = getDriver3DFromConfig(driverName);
 	uint32 diagnostics = 0;
@@ -574,13 +668,8 @@ int runDriverProbe(const std::string &driverName)
 			// A library that is there and does not load (it needs a library the system does not have, or is built
 			// for another processor): where it is, and what the system says of it
 			std::string library = findDriverLibrary(driverId);
-			std::string loadError = logDisplayer.getLoadError();
-			if (!library.empty() && !loadError.empty())
-			{
-				// (the system leaves the place of the name of the file open in some of its texts)
-				strFindReplace(loadError, "%1", CFile::getFilename(library));
-				failure = "The library of the driver is found at '" + library + "', and does not load: " + loadError;
-			}
+			if (!library.empty() && !logDisplayer.getLoadError().empty())
+				failure = describeLoadFailure(library, logDisplayer.getLoadError());
 #endif
 		}
 	}
@@ -645,7 +734,7 @@ int runDriverProbe(const std::string &driverName)
 	// Nothing is released: the display goes with the program (see quitProbe).
 	for (uint i = 0; i < 5; ++i)
 		logs[i]->removeDisplayer(&logDisplayer);
-	writeOutput(report.toText());
+	writeLines(report.toText());
 	quitProbe(0);
 	return 0;
 }
@@ -716,6 +805,20 @@ void readDriverProbeLine(CDriverProbeResult &result, const std::string &text)
 			result.HasVideoModes = true;
 		}
 		result.PendingVideoModes.clear();
+		return;
+	}
+	if (fields[0] == s_LibraryLine && fields.size() >= 2)
+	{
+		// of a sound driver: its library loads as the display of a 3D driver starts
+		if (fields[1] == s_LibraryLoads)
+		{
+			result.Report.DisplayState = NL3D::CDriverReport::DisplayStarted;
+		}
+		else
+		{
+			result.Report.DisplayState = NL3D::CDriverReport::DisplayRefused;
+			result.Report.DisplayFailure = fields.size() > 2 ? NL3D::CDriverReport::unescapeField(fields[2]) : std::string("The library of the driver does not load");
+		}
 		return;
 	}
 	if (fields[0] == s_NotCheckedLine)
@@ -839,7 +942,7 @@ struct CDriverProbes::CProcess
 
 CDriverProbes::CDriverProbes()
 {
-	for (sint i = 0; i < Driver3DCount; ++i)
+	for (sint i = 0; i < SlotCount; ++i)
 		m_Processes[i] = nullptr;
 }
 
@@ -883,20 +986,45 @@ void CDriverProbes::start(const CStartup &startup, const CHardware &hardware)
 		if (hardware.isDriver3DInstalled(s_Drivers[i]))
 			startOne(s_Drivers[i], program, std::vector<std::string>(), timeout);
 	}
+
+#ifndef NL_STATIC
+	// the sound drivers that are installed: whether their libraries load (linked in, they are part of the tool)
+	for (sint i = SoundDriverAuto + 1; i < SoundDriverCount; ++i)
+	{
+		if (hardware.isSoundDriverInstalled((TSoundDriver)i))
+			startOneSound((TSoundDriver)i, program, std::vector<std::string>(), timeout);
+	}
+#endif
+}
+
+std::string getSoundProbeName(TSoundDriver driver)
+{
+	return std::string(s_SoundPrefix) + getSoundDriverConfigName(driver);
 }
 
 void CDriverProbes::startOne(TDriver3D driver, const std::string &program, const std::vector<std::string> &arguments, uint timeout)
 {
 	nlassert(driver > Driver3DAuto && driver < Driver3DCount);
+	startSlot((uint)driver, getDriver3DConfigName(driver), program, arguments, timeout);
+}
+
+void CDriverProbes::startOneSound(TSoundDriver driver, const std::string &program, const std::vector<std::string> &arguments, uint timeout)
+{
+	nlassert(driver > SoundDriverAuto && driver < SoundDriverCount);
+	startSlot((uint)Driver3DCount + (uint)driver, getSoundProbeName(driver), program, arguments, timeout);
+}
+
+void CDriverProbes::startSlot(uint driver, const std::string &name, const std::string &program, const std::vector<std::string> &arguments, uint timeout)
+{
 	nlassert(m_Processes[driver] == nullptr);
 
 	// a driver whose program does not start is not checked
 	CDriverProbeResult &result = m_Results[driver];
 	result = CDriverProbeResult();
-	result.Driver = getDriver3DConfigName(driver);
+	result.Driver = name;
 
 	std::vector<std::string> allArguments = arguments;
-	allArguments.push_back(std::string("--") + DriverProbeArg + "=" + getDriver3DConfigName(driver));
+	allArguments.push_back(std::string("--") + DriverProbeArg + "=" + name);
 
 	CProcess *process = new CProcess();
 	process->Timeout = timeout;
@@ -1157,7 +1285,7 @@ void CDriverProbes::startOne(TDriver3D driver, const std::string &program, const
 
 /// Reads what the program wrote, no more at a time than the tool has the time for. Returns whether there was
 /// something. At the end of the program, what it wrote last without ending the line is taken as a line of its log.
-bool CDriverProbes::readOutput(TDriver3D driver, bool atEnd)
+bool CDriverProbes::readOutput(uint driver, bool atEnd)
 {
 	CProcess *process = m_Processes[driver];
 	CDriverProbeResult &result = m_Results[driver];
@@ -1241,7 +1369,7 @@ void CDriverProbes::closeProcess(CProcess *process, bool end)
 	delete process;
 }
 
-void CDriverProbes::leaveProcess(TDriver3D driver, bool end)
+void CDriverProbes::leaveProcess(uint driver, bool end)
 {
 	// The tool is done with the program, and does not wait for it: it is looked after by the next updates, until
 	// it is gone
@@ -1303,26 +1431,32 @@ void CDriverProbes::updateLeaving()
 	}
 }
 
-void CDriverProbes::finishResult(TDriver3D driver, bool exited, uint32 exitCode, bool timedOut)
+void CDriverProbes::finishResult(uint driver, bool exited, uint32 exitCode, bool timedOut)
 {
 	CDriverProbeResult &result = m_Results[driver];
 	endDriverProbe(result, exited, exitCode, timedOut, m_Processes[driver]->Timeout);
-	if (result.State == CDriverProbeResult::Started)
+
+	// on one line of the log
+	std::string failure = result.Failure;
+	std::string::size_type pos = 0;
+	while ((pos = failure.find('\n', pos)) != std::string::npos)
+		failure.replace(pos, 1, " / ");
+	if (driver >= (uint)Driver3DCount)
 	{
-		nlinfo("The 3D driver %s starts on this computer", result.Driver.c_str());
-	}
-	else
-	{
-		// on one line of the log
-		std::string failure = result.Failure;
-		std::string::size_type pos = 0;
-		while ((pos = failure.find('\n', pos)) != std::string::npos)
-			failure.replace(pos, 1, " / ");
-		if (result.State == CDriverProbeResult::DoesNotStart)
-			nlinfo("The 3D driver %s does not start on this computer: %s", result.Driver.c_str(), failure.c_str());
+		const char *name = result.Driver.c_str() + strlen(s_SoundPrefix);
+		if (result.State == CDriverProbeResult::Started)
+			nlinfo("The library of the sound driver %s loads on this computer", name);
+		else if (result.State == CDriverProbeResult::DoesNotStart)
+			nlinfo("The library of the sound driver %s does not load on this computer: %s", name, failure.c_str());
 		else
-			nlinfo("The 3D driver %s: %s", result.Driver.c_str(), failure.c_str());
+			nlinfo("The sound driver %s: %s", name, failure.c_str());
 	}
+	else if (result.State == CDriverProbeResult::Started)
+		nlinfo("The 3D driver %s starts on this computer", result.Driver.c_str());
+	else if (result.State == CDriverProbeResult::DoesNotStart)
+		nlinfo("The 3D driver %s does not start on this computer: %s", result.Driver.c_str(), failure.c_str());
+	else
+		nlinfo("The 3D driver %s: %s", result.Driver.c_str(), failure.c_str());
 }
 
 bool CDriverProbes::update()
@@ -1330,12 +1464,12 @@ bool CDriverProbes::update()
 	updateLeaving();
 
 	bool changed = false;
-	for (sint i = 0; i < Driver3DCount; ++i)
+	for (sint i = 0; i < SlotCount; ++i)
 	{
 		CProcess *process = m_Processes[i];
 		if (process == nullptr)
 			continue;
-		TDriver3D driver = (TDriver3D)i;
+		uint driver = (uint)i;
 		CDriverProbeResult &result = m_Results[i];
 
 		// whether the program ended is asked before its output is read, so that all it wrote is read when it did
@@ -1420,7 +1554,7 @@ bool CDriverProbes::update()
 
 bool CDriverProbes::isFinished() const
 {
-	for (sint i = 0; i < Driver3DCount; ++i)
+	for (sint i = 0; i < SlotCount; ++i)
 	{
 		if (m_Processes[i] != nullptr)
 			return false;
@@ -1447,11 +1581,11 @@ void CDriverProbes::wait()
 void CDriverProbes::stop()
 {
 	// ended, and not waited for
-	for (sint i = 0; i < Driver3DCount; ++i)
+	for (sint i = 0; i < SlotCount; ++i)
 	{
 		if (m_Processes[i] == nullptr)
 			continue;
-		leaveProcess((TDriver3D)i, true);
+		leaveProcess((uint)i, true);
 		m_Results[i] = CDriverProbeResult();
 	}
 	updateLeaving();
@@ -1465,6 +1599,14 @@ const CDriverProbeResult &CDriverProbes::getResult(TDriver3D driver) const
 	return m_Results[driver];
 }
 
+const CDriverProbeResult &CDriverProbes::getSoundResult(TSoundDriver driver) const
+{
+	static const CDriverProbeResult s_NotProbed;
+	if (driver <= SoundDriverAuto || driver >= SoundDriverCount)
+		return s_NotProbed;
+	return m_Results[Driver3DCount + driver];
+}
+
 const CDriverProbeResult &CDriverProbes::getVideoModeResult(TDriver3D driver, const CHardware &hardware) const
 {
 	if (driver <= Driver3DAuto || driver >= Driver3DCount)
@@ -1474,8 +1616,9 @@ const CDriverProbeResult &CDriverProbes::getVideoModeResult(TDriver3D driver, co
 
 void CDriverProbes::getGameVideoDevice(const CHardware &hardware, CGameVideoDevice &device) const
 {
-	// the driver the client takes for Auto, then the others that are installed
-	static const TDriver3D s_Order[] = { Driver3DOpenGL3, Driver3DDirect3D, Driver3DOpenGL, Driver3DOpenGLES3 };
+	// The driver the client takes for Auto, then the others that are installed: the OpenGL drivers first, which
+	// name what they draw with, where Direct3D names an adapter
+	static const TDriver3D s_Order[] = { Driver3DOpenGL3, Driver3DOpenGL, Driver3DDirect3D, Driver3DOpenGLES3 };
 	std::vector<std::pair<TDriver3D, const CDriverProbeResult *> > results;
 	TDriver3D autoDriver = hardware.getAutoDriver3D();
 	if (autoDriver != Driver3DAuto)
@@ -1490,11 +1633,27 @@ void CDriverProbes::getGameVideoDevice(const CHardware &hardware, CGameVideoDevi
 
 bool isSameVideoDevice(const std::string &name, const std::string &other)
 {
-	std::string first = toLowerAscii(collapseSpaces(name));
-	std::string second = toLowerAscii(collapseSpaces(other));
-	if (first.empty() || second.empty())
+	std::string shorter = toLowerAscii(collapseSpaces(name));
+	std::string longer = toLowerAscii(collapseSpaces(other));
+	if (shorter.size() > longer.size())
+		shorter.swap(longer);
+	if (shorter.empty() || longer.compare(0, shorter.size(), shorter) != 0)
 		return false;
-	return first.find(second) != std::string::npos || second.find(first) != std::string::npos;
+	// the same name, or with more after it that is not more of the name
+	std::string rest = longer.substr(shorter.size());
+	return rest.empty() || rest[0] == '/' || rest[0] == ',' || rest.compare(0, 2, " (") == 0;
+}
+
+bool isSoftwareRenderer(const std::string &name)
+{
+	static const char *const s_Names[] = { "gdi generic", "llvmpipe", "softpipe", "swiftshader", "microsoft basic display adapter", "microsoft basic render driver" };
+	std::string lower = toLowerAscii(name);
+	for (size_t i = 0; i < sizeof(s_Names) / sizeof(s_Names[0]); ++i)
+	{
+		if (lower.find(s_Names[i]) != std::string::npos)
+			return true;
+	}
+	return false;
 }
 
 void buildGameVideoDevice(const CHardware::CSystemInfo &system, const std::vector<std::pair<TDriver3D, const CDriverProbeResult *> > &results, CGameVideoDevice &device)
@@ -1543,13 +1702,16 @@ void buildGameVideoDevice(const CHardware::CSystemInfo &system, const std::vecto
 
 	if (device.Device.empty())
 	{
-		// no probe tells: what the system has
-		device.Device = system.VideoDevice;
-		device.DriverVersion = system.VideoDriverVersion;
+		// No probe tells, as no driver started: the card of the game is not known. What the system has is its
+		// primary display adapter, which is told as that.
+		device.Device = getText("uiConfigSystemInfoVideoNotKnown");
+		device.PrimaryAdapter = system.VideoDevice;
 		return;
 	}
 	if (!system.VideoDevice.empty() && !isSameVideoDevice(system.VideoDevice, device.Device))
 		device.PrimaryAdapter = system.VideoDevice;
+	if (isSoftwareRenderer(device.Device))
+		device.Device += " (" + getText("uiConfigSystemInfoSoftwareRenderer") + ")";
 }
 
 void buildVideoModeList(const CDriverProbeResult &result, const CVideoMode &mode, CVideoModeList &list)
@@ -1639,6 +1801,14 @@ std::string getDriverPageRowValue(TDriver3D driver, const CDriverProbeResult &re
 		}
 	}
 	return value;
+}
+
+std::string getSoundDriverLabel(TSoundDriver driver, const CDriverProbeResult &result)
+{
+	std::string label = getSoundDriverText(driver);
+	if (result.State == CDriverProbeResult::DoesNotStart)
+		label += " (" + getText("uiConfigSoundDriverDoesNotLoad") + ")";
+	return label;
 }
 
 std::string getDriverReportText(const CDriverProbeResult &result)
