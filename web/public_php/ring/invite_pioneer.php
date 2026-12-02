@@ -53,16 +53,37 @@
 		// extract the character that have the specified name
 		$postCharName = isset($_POST['charName']) ? $_POST['charName'] : '';
 		$charName = mysqli_real_escape_string($link, $postCharName);
-		$query = "select char_id, char_name from characters where char_name = '$charName'";
+		$query = "select char_id, char_name, home_mainland_session_id from characters where char_name = '$charName'";
 		$result = mysqli_query($link, $query) or die ("Can't execute the query");
 
-		if (mysqli_num_rows($result) == 0)
+		// A name is unique on its home mainland only. The character of the
+		// inviter's home mainland is the one meant; a name that is not there
+		// is taken from another mainland only when one character has it.
+		$query = "select home_mainland_session_id from characters where char_id = ".intval($charId);
+		$homeResult = mysqli_query($link, $query) or die ("Can't execute the query");
+		$homeRow = mysqli_fetch_assoc($homeResult);
+		$row = NULL;
+		$rows = array();
+		while ($candidate = mysqli_fetch_assoc($result))
+			$rows[] = $candidate;
+		foreach ($rows as $candidate)
+		{
+			if ($homeRow && $candidate['home_mainland_session_id'] == $homeRow['home_mainland_session_id'])
+				$row = $candidate;
+		}
+		if ($row === NULL && count($rows) == 1)
+			$row = $rows[0];
+
+		if (count($rows) == 0)
 		{
 			echo "<h1>Can't find the character ".htmlspecialchars($postCharName, ENT_QUOTES)."<h1>";
 		}
+		else if ($row === NULL)
+		{
+			echo "<h1>Several characters of other shards are named ".htmlspecialchars($postCharName, ENT_QUOTES).": invite yours from the game<h1>";
+		}
 		else
 		{
-			$row = mysqli_fetch_assoc($result);
 			$currentSession = $row['char_id'];
 			$currentchar = $row['char_name'];
 

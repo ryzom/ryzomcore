@@ -45,7 +45,13 @@
 	$user_dir = build_user_dir($forum, $shard);
 
 	$fname = $user_dir."thread_$thread".(isset($page) && $page!="" && $page!="0" ? "_$page" : '').".html";
-	if (!file_exists($fname))
+	// a page an older version wrote is written again from the thread's index
+	if (file_exists($fname) && !webig_page_is_current($fname) && file_exists($user_dir."thread_$thread.index"))
+	{
+		include_once('thread_utils.php');
+		build_thread_page($forum, $thread, $num_posts);
+	}
+	if (!webig_page_is_current($fname))
 	{
 		include_once('forum.php');
 		die();

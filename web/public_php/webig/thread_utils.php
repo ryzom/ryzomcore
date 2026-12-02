@@ -28,6 +28,7 @@ function add_thread_to_forum_index(&$from, &$to, &$subject, &$index)
 {
 	global $shard;
 	$to_dir = get_user_dir($to, $shard);
+	lock_webig_dir($to_dir);
 	$to_index = $to_dir.'forum.index';
 
 	use_index($to_index);
@@ -49,6 +50,7 @@ function create_thread(&$from, &$to, &$subject, &$index)
 {
 	global $shard;
 	$to_dir = get_user_dir($to, $shard);
+	lock_webig_dir($to_dir);
 
 	// build mail message
 	$array = array();
@@ -62,6 +64,7 @@ function remove_thread($forum, $thread)
 {
 	global $shard;
 	$forum_dir = get_user_dir($forum, $shard);
+	lock_webig_dir($forum_dir);
 
 	read_index($forum_dir.'forum.index', $header, $array);
 
@@ -96,6 +99,7 @@ function add_post(&$from, &$to, &$content, &$index, &$last_date)
 {
 	global $shard;
 	$to_dir = get_user_dir($to, $shard);
+	lock_webig_dir($to_dir);
 
 	// build mail message
 	$last_date = displayable_date();
@@ -112,6 +116,7 @@ function remove_post($forum, $thread, $posts)
 {
 	global $shard;
 	$forum_dir = get_user_dir($forum, $shard);
+	lock_webig_dir($forum_dir);
 
 	read_index($forum_dir.'thread_'.$thread.'.index', $header, $array);
 
@@ -140,6 +145,7 @@ function update_forum_index($user, $thread, $num_posts, $last_date)
 {
 	global $shard;
 	$user_dir = get_user_dir($user, $shard);
+	lock_webig_dir($user_dir);
 	$user_index = $user_dir.'forum.index';
 
 	// read forum index
@@ -168,6 +174,7 @@ function build_forum_index($forum)
 {
 	global $shard;
 	$forum_dir = get_user_dir($forum, $shard);
+	lock_webig_dir($forum_dir);
 	$forum_index = $forum_dir.'forum.index';
 
 	read_index($forum_index, $header, $threads);
@@ -209,6 +216,7 @@ function recover_thread($forum)
 {
 	global $shard;
 	$forum_dir = get_user_dir($forum, $shard);
+	lock_webig_dir($forum_dir);
 
 	$browse_dir = opendir($forum_dir);
 	while ($browse_dir && ($browse_file = readdir($browse_dir)))
@@ -230,6 +238,7 @@ function recover_one_thread($forum, $thread)
 {
 	global $shard;
 	$forum_dir = get_user_dir($forum, $shard);
+	lock_webig_dir($forum_dir);
 
 	if (file_exists($forum_dir.$thread))
 	{
@@ -283,6 +292,7 @@ function build_forum_page($forum)
 {
 	global $shard;
 	$forum_dir = get_user_dir($forum, $shard);
+	lock_webig_dir($forum_dir);
 	$forum_index = $forum_dir.'forum.index';
 
 	// open forum index
@@ -350,14 +360,14 @@ function build_forum_page($forum)
 
 		$pagename = $forum_dir.'forum'.($page==0 ? '' : '_'.$page).'.html';
 
-		$f = fopen($pagename, 'w');
-		fwrite($f, $inst_forum);
-		fclose($f);
+		write_webig_page($pagename, $inst_forum);
 
 		++$page;
 
 	}
 	while ($thread >= 0);
+
+	remove_webig_pages_from($forum_dir, 'forum', $page);
 }
 
 
@@ -378,6 +388,7 @@ function build_thread_page($forum, $thread, &$num_posts)
 		die("ERROR: Bad parameters");
 
 	$thread_dir = get_user_dir($forum, $shard);
+	lock_webig_dir($thread_dir);
 	$thread_index = $thread_dir."thread_$thread.index";
 
 	// open thread index
@@ -452,13 +463,13 @@ function build_thread_page($forum, $thread, &$num_posts)
 
 		$pagename = $thread_dir."thread_$thread".($page==0 ? '' : '_'.$page).'.html';
 
-		$f = fopen($pagename, 'w');
-		fwrite($f, $inst_topic);
-		fclose($f);
+		write_webig_page($pagename, $inst_topic);
 
 		++$page;
 	}
 	while ($post < $num_posts);
+
+	remove_webig_pages_from($thread_dir, "thread_$thread", $page);
 }
 
 

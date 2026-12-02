@@ -18,6 +18,10 @@
 
 include_once('utils.php');
 
+// the sender of a bounce, and the start of its subject
+define('WEBIG_MAIL_SERVER', '<i>uiMFMailServer</i>');
+define('WEBIG_BOUNCE_SUBJECT', '<i>uiMFUndelivrableMail</i> ');
+
 // -------------------------------------
 // add a new thread into user forum index
 // -------------------------------------
@@ -25,6 +29,7 @@ function add_mail_to_index(&$from, &$to, &$subject, &$index)
 {
 	global $shard;
 	$to_dir = get_user_dir($to, $shard);
+	lock_webig_dir($to_dir);
 	$to_index = $to_dir.'mail.index';
 
 	use_index($to_index);
@@ -43,20 +48,31 @@ function remove_mail($user, $mails)
 {
 	global $shard;
 	$mail_dir = get_user_dir($user, $shard);
+	lock_webig_dir($mail_dir);
 
 	read_index($mail_dir.'mail.index', $header, $array);
 
 	sort($mails);
 	$remove_mail = 0;
 	$newarray = array(); // removing every mail left this unset
+	$removed = array();
 
 	for ($i=0; $i<count($array); ++$i)
 		if ($remove_mail >= count($mails) || $array[$i][4] != $mails[$remove_mail])
 			$newarray[] = $array[$i];
 		else
+		{
+			$removed[] = trim($array[$i][4]);
 			++$remove_mail;
+		}
 
 	write_index($mail_dir.'mail.index', $header, $newarray);
+
+	// the page of a removed mail goes aside as the files of a removed thread
+	// do: mail.php serves any mail page it finds
+	foreach ($removed as $n)
+		if (safe_index_param($n) && file_exists($mail_dir."mail_$n.html"))
+			rename($mail_dir."mail_$n.html", $mail_dir."_mail_$n.html");
 
 	build_mail_page($user);
 }
@@ -68,6 +84,7 @@ function create_mail(&$from, &$to, &$subject, &$content, &$cleancontent, &$index
 {
 	global $shard;
 	$to_dir = get_user_dir($to, $shard);
+	lock_webig_dir($to_dir);
 
 	read_template('mail.html', $mail);
 	
@@ -76,9 +93,7 @@ function create_mail(&$from, &$to, &$subject, &$content, &$cleancontent, &$index
 								$mail);
 
 	// build mail message
-	$f = fopen($to_dir."mail_$index.html", 'w');
-	fwrite($f, $inst_mailbox);
-	fclose($f);
+	write_webig_page($to_dir."mail_$index.html", $inst_mailbox);
 
 	$f = fopen($to_dir.'new_mails', 'w');
 	fwrite($f, '1');
@@ -106,6 +121,7 @@ function build_mail_page($user)
 	global $shard;
 
 	$user_dir = get_user_dir($user, $shard);
+	lock_webig_dir($user_dir);
 	$user_index = $user_dir."mail.index";
 
 	// open thread index
@@ -141,6 +157,15 @@ function build_mail_page($user)
 			// the subject; %%DATE%% is html this code generated itself
 			$subject = ucfirst(displayable_string($m[1]));
 			$from = displayable_string($m[0]);
+			// a bounce: its sender and the start of its subject are the
+			// translated texts post_mail.php wrote (a player has no '<' in
+			// the name), the rest of the subject is the player's
+			if ($m[0] === WEBIG_MAIL_SERVER)
+			{
+				$from = WEBIG_MAIL_SERVER;
+				if (strncmp($m[1], WEBIG_BOUNCE_SUBJECT, strlen(WEBIG_BOUNCE_SUBJECT)) == 0)
+					$subject = WEBIG_BOUNCE_SUBJECT.displayable_string(substr($m[1], strlen(WEBIG_BOUNCE_SUBJECT)));
+			}
 
 			$inst_mail .= fill_template(array('%%FROM%%', '%%UCFROM%%',   '%%SUBJECT%%', '%%DATE%%', '%%USER%%',                                    '%%MAIL%%',                          '%%COLOR%%'),
 									  array($from,      ucfirst($from), $subject,      $m[2],      htmlspecialchars($user, ENT_QUOTES), htmlspecialchars($m[4], ENT_QUOTES), $altern_color[$altern_index]),
@@ -169,13 +194,13 @@ function build_mail_page($user)
 
 		$pagename = $user_dir."mailbox".($page==0 ? '' : '_'.$page).'.html';
 
-		$f = fopen($pagename, 'w');
-		fwrite($f, $inst_mailbox);
-		fclose($f);
+		write_webig_page($pagename, $inst_mailbox);
 
 		++$page;
 	}
 	while ($mail >= 0);
+
+	remove_webig_pages_from($user_dir, 'mailbox', $page);
 }
 
 ?>

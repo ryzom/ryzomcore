@@ -1,6 +1,14 @@
 <?php
 	
 	$SockTimeOut = 10;
+
+	// The largest message taken from a service (login service, Ring session
+	// manager). The size comes from the peer, and reading up to 4 GB of
+	// whatever it sends would exhaust the memory of the page long before;
+	// the answers these pages wait for stay far below this. A constant, as
+	// this file may be included from inside a function.
+	if (!defined('NEL_MESSAGE_MAX_SIZE'))
+		define('NEL_MESSAGE_MAX_SIZE', 16 * 1024 * 1024);
 	
 	function debug($text)
 	{
@@ -276,6 +284,11 @@
 				return false;
 			}
 			$size -= 5; // remove the fake
+			if ($size > NEL_MESSAGE_MAX_SIZE)
+			{
+				error_log(sprintf("nel_message: a message of %u bytes from a service was refused, the limit is %u (NEL_MESSAGE_MAX_SIZE)", $size, NEL_MESSAGE_MAX_SIZE));
+				return false;
+			}
 
 			$Buffer = "";
 			while ($size > 0 && strlen($Buffer) != $size)

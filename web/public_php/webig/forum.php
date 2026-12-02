@@ -39,16 +39,18 @@
 
 	$forum_dir = build_user_dir($forum, $shard);
 	
+	// written again when missing, or when an older version wrote it
 	$fname = $forum_dir.'forum'.(isset($page) && $page!="" && $page!="0" ? "_$page" : '').'.html';
-	if (!file_exists($fname))
+	if (!webig_page_is_current($fname))
 	{
 		include_once('thread_utils.php');
 		build_forum_page($forum);
 	}
 
-	// a page number past the last page still has no file after the rebuild,
-	// and fopen(false)/fread(false) is fatal instead of a blank page
-	if (!file_exists($fname))
+	// a page number past the last page still has no file after the rebuild
+	// (and fopen(false)/fread(false) is fatal instead of a blank page), and a
+	// page past the last one may be one an older version left there
+	if (!webig_page_is_current($fname))
 		die("INTERNAL ERROR 10");
 
 	$f = fopen($fname, 'r');

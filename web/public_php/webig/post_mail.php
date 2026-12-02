@@ -63,12 +63,13 @@
 			$safe_content = displayable_string($mail_content);
 			// in the mail page the quotes are written as &#39;: it puts these
 			// strings in value='...' attributes, which a plain ' would end
-			$mail_cleansubject = clean_string("<i>uiMFUndelivrableMail</i> '$safe_subject'");
-			$mail_subject = "<i>uiMFUndelivrableMail</i> &#39;$safe_subject&#39;";
+			// the index keeps the subject as it was typed, the mailbox escapes it
+			$mail_cleansubject = clean_string(WEBIG_BOUNCE_SUBJECT."'".(string)$mail_subject."'");
+			$mail_subject = WEBIG_BOUNCE_SUBJECT."&#39;$safe_subject&#39;";
 			$mail_content = "<i>uiMFUndelivrableMailTo</i> &#39;$safe_to&#39;.\n<i>uiMFUndelivrableMailCheck</i><br>\n<br>\n<i>uiMFMailContent</i><br>\n$safe_content";
 			$mail_cleancontent = "<i>uiMFUndelivrableMailTo</i> &#39;$safe_to&#39;.\n<i>uiMFUndelivrableMailCheck</i>\n\n<i>uiMFMailContent</i>\n$safe_content";
 			$mail_to = $mail_from;
-			$mail_from = '<i>uiMFMailServer</i>';
+			$mail_from = WEBIG_MAIL_SERVER;
 		}
 		else
 		{

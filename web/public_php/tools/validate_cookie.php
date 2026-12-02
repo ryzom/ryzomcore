@@ -3,6 +3,9 @@
 	// reaches this file after something else already loaded that config
 	include_once('../login/config.php');
 
+	// the Ring pages answer the in-game browser: a PHP message names files of the server
+	ini_set('display_errors', '0');
+
 	function convertCookieForActionHandler($cookie)
 	{
 		$ret = "";
@@ -86,6 +89,11 @@
 		$userId = $row["user_id"];
 		$domainId = $row["current_domain_id"];
 		$charId = (intval($userId) << 4) | getCharSlot();
+
+		// the pages carry the player's sessions, the token of the forms and,
+		// in their Lua, the login cookie
+		if (!headers_sent())
+			header('Cache-Control: no-store');
 
 		return true;
 	}
@@ -210,7 +218,8 @@
 			return false;
 		// IPv4 / hostname / limited IPv6-ish, optional :port; no spaces,
 		// quotes, pipes, hashes or control characters.
-		return (bool)preg_match('/^[A-Za-z0-9._:-]{1,128}$/', $addr)
+		// \z: a '$' would also take the address with a newline after it
+		return (bool)preg_match('/^[A-Za-z0-9._:-]{1,128}\z/', $addr)
 			&& strpos($addr, '|') === false
 			&& strpos($addr, '#') === false
 			&& strpos($addr, '"') === false

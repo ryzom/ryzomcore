@@ -9,6 +9,8 @@
 	// and stop the browser from guessing otherwise.
 	header('Content-Type: text/plain; charset=utf-8');
 	header('X-Content-Type-Options: nosniff');
+	// the answer holds the login cookie
+	header('Cache-Control: no-store');
 
 	// For error handling, buffer all output
 	ob_start('ob_callback_r2login');

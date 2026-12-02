@@ -19,6 +19,9 @@
 if (!isset($UTILS_PHP))
 {
 
+// these pages answer the in-game browser: a PHP message names files of the server
+ini_set('display_errors', '0');
+
 // import HTTP_GET_VARS as _GET if _GET doesn't exist
 if (!isset($_GET) && isset($HTTP_GET_VARS))
 	$_GET = &$HTTP_GET_VARS;
@@ -240,6 +243,72 @@ function write_epilog($f)
 
 
 // -------------------------------------
+// pages written for the in-game browser
+// -------------------------------------
+// The mailbox, mail, forum and thread pages are written once and served as
+// they are. Older versions of these pages wrote text of players into them
+// unescaped, and in the in-game browser of a trusted host markup is Lua, so
+// every page starts with this mark and a page without it is not served as it
+// is: a list is written again from its index, and a mail, whose text has no
+// index, is shown as plain text.
+define('WEBIG_PAGE_MARK', "<!-- webig 2 -->\n");
+
+function write_webig_page($name, $content)
+{
+	// written beside it and renamed over it: a reader gets the old page or
+	// the new one, never a part
+	$tmp = $name.'.tmp';
+	file_put_contents($tmp, WEBIG_PAGE_MARK.$content);
+	rename($tmp, $name);
+}
+
+// removes the pages <prefix>_<P>.html from number $first on, which a longer
+// list left behind (page 0 has no number and is always written)
+function remove_webig_pages_from($dir, $prefix, $first)
+{
+	$pattern = '/^'.preg_quote($prefix, '/').'_([0-9]+)\.html\z/';
+	if ($d = @opendir($dir))
+	{
+		while (($file = readdir($d)) !== false)
+			if (preg_match($pattern, $file, $regs) && (int)$regs[1] >= $first)
+				@unlink($dir.$file);
+		closedir($d);
+	}
+}
+
+// -------------------------------------
+// lock of a folder of mail or forum files
+// -------------------------------------
+// The functions that change a folder (a player's mail, a guild's forum) read
+// its index, change it and write it back, and build its pages from it. Each
+// takes the lock of the folder first, and the request holds it until it
+// ends, so that two requests never write back each other's older copy nor
+// hand out one number twice.
+function lock_webig_dir($dir)
+{
+	static $locks = array();
+	if (isset($locks[$dir]))
+		return;
+	$f = fopen($dir.'index.lock', 'c');
+	if (!$f || !flock($f, LOCK_EX))
+		die("INTERNAL ERROR 11");
+	$locks[$dir] = $f;
+}
+
+// true when the page exists and this version of the pages wrote it
+function webig_page_is_current($name)
+{
+	if (!file_exists($name))
+		return false;
+	$f = fopen($name, 'r');
+	if (!$f)
+		return false;
+	$head = fread($f, strlen(WEBIG_PAGE_MARK));
+	fclose($f);
+	return $head === WEBIG_PAGE_MARK;
+}
+
+// -------------------------------------
 // read template file
 // -------------------------------------
 function read_template($file, &$template)
@@ -375,7 +444,8 @@ function safe_path_component($value)
 // -------------------------------------
 function safe_index_param($value)
 {
-	return is_string($value) && preg_match('/^[0-9]{1,10}$/', $value);
+	// \z: a '$' would also take the number with a newline after it
+	return is_string($value) && preg_match('/^[0-9]{1,10}\z/', $value);
 }
 
 function nameToURL($name)
@@ -492,12 +562,16 @@ function connect_to_ring_db()
 // -------------------------------------
 function check_character_belongs_to_guild($charName, $guildName)
 {
+	global $shard;
+
 	$ringDb = connect_to_ring_db();
 	$charName = mysqli_real_escape_string($ringDb, $charName);
+	// a name is unique on its home mainland only: the character is the one
+	// of the shard of the request
 	$res = mysqli_query($ringDb,
 	"SELECT guilds.guild_name FROM guilds
 	JOIN characters ON characters.guild_id=guilds.guild_id
-	WHERE char_name='$charName'")
+	WHERE char_name='$charName' AND characters.home_mainland_session_id=".intval($shard))
 		or die("Can't query guild");
 	$row = mysqli_fetch_row($res);
 	if (!isset($row))
@@ -560,6 +634,25 @@ else
 		if ($server_cookie === '' || !isset($session_cookie) || !is_string($session_cookie)
 			|| !hash_equals($server_cookie, $session_cookie))
 			die("ERROR: Authentication failed");
+
+		// The shard removes the session file at the logout, but a file stays
+		// when it could not (a crash, the mail service away at that moment).
+		// The login it holds must still be the account's current one, and the
+		// character of that name on this shard must be of that account.
+		// (The file holds the cookie in quotes, the ring database without.)
+		$ringDb = connect_to_ring_db();
+		$res = mysqli_query($ringDb, "SELECT ring_users.current_status FROM ring_users
+			JOIN characters ON characters.user_id=ring_users.user_id
+			WHERE ring_users.cookie='".mysqli_real_escape_string($ringDb, trim($server_cookie, "'"))."'
+			AND characters.char_name='".mysqli_real_escape_string($ringDb, $user_login)."'
+			AND characters.home_mainland_session_id=".intval($shard))
+			or die("ERROR: Not logged");
+		$row = mysqli_fetch_row($res);
+		if (!$row || ($row[0] !== 'cs_logged' && $row[0] !== 'cs_online'))
+			die("ERROR: Not logged");
+
+		// mail text, and the cookie in the address of every page
+		header('Cache-Control: no-store');
 	}
 	else 
 	{ 

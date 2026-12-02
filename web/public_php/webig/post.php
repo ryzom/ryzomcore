@@ -59,6 +59,11 @@
 	$to_dir = build_user_dir($post_to, $shard);
 	$to_index = $to_dir.'forum.index';
 
+	// a thread that was opened has its index: a number of the request
+	// without one would make files that no page lists or removes
+	if (!file_exists($to_dir."thread_$post_thread.index"))
+		die("ERROR: Bad parameters");
+
 	if (trim($post_content) != '')
 	{
 		$post_from = clean_string($post_from);

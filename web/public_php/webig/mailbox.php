@@ -30,15 +30,16 @@
 
 	$user_dir = build_user_dir($user, $shard);
 
-	$fname = $user_dir.'mailbox.html';
-	if (!file_exists($fname))
+	// written again when missing, or when an older version wrote it
+	$fname = $user_dir.'mailbox'.(isset($page) && $page!="" && $page!="0" ? "_$page" : '').'.html';
+	if (!webig_page_is_current($user_dir.'mailbox.html') || (file_exists($fname) && !webig_page_is_current($fname)))
 	{
 		include_once('mail_utils.php');
 		build_mail_page($user);
 	}
 
-	$fname = $user_dir.'mailbox'.(isset($page) && $page!="" && $page!="0" ? "_$page" : '').'.html';
-	if (!file_exists($fname))
+	// a page past the last one, or one an older version left there
+	if (!webig_page_is_current($fname))
 		die("INTERNAL ERROR 10");
 
 	$f = fopen($fname, 'r');

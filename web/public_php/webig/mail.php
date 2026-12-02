@@ -36,6 +36,15 @@
 		die();
 	}
 
+	if (!webig_page_is_current($fname))
+	{
+		// written by an older version of these pages, which did not escape
+		// what players sent: its text only
+		$text = html_entity_decode(strip_tags(file_get_contents($fname)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+		echo "<html><body>".nl2br(htmlspecialchars(trim($text), ENT_QUOTES | ENT_SUBSTITUTE))."</body></html>";
+		die();
+	}
+
 	$f = fopen($fname, 'r');
 	echo fread($f, filesize($fname));
 	fclose($f);
