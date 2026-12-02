@@ -51,6 +51,7 @@ class CMessagesPanel;
 class CSessionController;
 class IDocumentSession;
 class CMaterialPanel;
+class CNodePage;
 class CMaterialsPanel;
 class CPanelFrame;
 class CPanoplySelector;
@@ -132,6 +133,18 @@ public:
 	CScenePanel *scenePanel() const { return m_ScenePanel; }
 	CMaterialsPanel *materialsPanel() const { return m_MaterialsPanel; }
 	CMaterialPanel *materialPanel() const { return m_MaterialPanel; }
+	/// The pages of the panel at the right: the NeL properties of the selected nodes, and the current material.
+	enum TEditPage
+	{
+		PageNode,
+		PageMaterial
+	};
+	CNodePage *nodePage() const { return m_NodePage; }
+	TEditPage editPage() const;
+	/// Shows a page of the panel at the right, as the switch in its header does (View > Node Properties, View >
+	/// Material). The page that is not shown keeps following the selection.
+	void setEditPage(TEditPage page);
+	QAction *editPageAction(TEditPage page) const { return m_PageActions[page]; }
 	QUndoGroup *undoGroup() const { return m_UndoGroup; }
 	QSplitter *columnsSplitter() const { return m_Columns; }
 	QSplitter *leftSplitter() const { return m_Left; }
@@ -281,6 +294,8 @@ signals:
 	void windowActivated();
 	/// The options of the view changed (viewportOptions).
 	void viewportOptionsChanged();
+	/// The panel at the right shows another page (TEditPage).
+	void editPageChanged(int page);
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
@@ -369,6 +384,9 @@ private:
 	CMaterialPanel *m_MaterialPanel = nullptr;
 	std::unique_ptr<NLMTLUI::CSettingsRolloutStateStore> m_RolloutStates;
 	CPanelFrame *m_MaterialFrame = nullptr;
+	CNodePage *m_NodePage = nullptr;
+	QStackedWidget *m_EditPages = nullptr;
+	QAction *m_PageActions[2] = { nullptr, nullptr };
 
 	// actions
 	QUndoGroup *m_UndoGroup = nullptr;

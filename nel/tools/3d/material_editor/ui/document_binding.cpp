@@ -987,6 +987,111 @@ QString CDocumentBindingScene::everythingUnavailable() const
 	               "not to export, the collision meshes, the portals and the clusters.");
 }
 
+const NLMTLDOC::CNodePropValues *CDocumentBindingScene::nodeProps(quint32 node) const
+{
+	// (a model whose kind of file stores no node properties has none to show)
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc && doc->capabilities().CanEditNodeProps ? doc->nodeProps((NLMTLDOC::TSceneNodeId)node) : nullptr;
+}
+
+bool CDocumentBindingScene::nodePropsEdited(quint32 node) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc && doc->nodePropsEdited((NLMTLDOC::TSceneNodeId)node);
+}
+
+bool CDocumentBindingScene::canEditNodeProp(quint32 node, NLSCENEPROPS::TNodeProp prop, QString &reason) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+	{
+		reason = "No model is open.";
+		return false;
+	}
+	return doc->canEditNodeProp((NLMTLDOC::TSceneNodeId)node, prop, &reason);
+}
+
+bool CDocumentBindingScene::setNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value,
+    const SInteraction &interaction, QString &error)
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+	{
+		error = "No model is open.";
+		return false;
+	}
+	const std::vector<NLMTLDOC::TSceneNodeId> ids(nodes.begin(), nodes.end());
+	switch (interaction.Phase)
+	{
+	case SInteraction::Begin:
+		m_Gestures.insert(interaction.Id, doc->newInteraction());
+		return true;
+	case SInteraction::End:
+		m_Gestures.remove(interaction.Id);
+		return true;
+	case SInteraction::Cancel:
+		// every property back to what it was before the gesture, and no step left of it
+		doc->cancelNodePropEdits(m_Gestures.take(interaction.Id));
+		return true;
+	case SInteraction::Update: {
+		int &gesture = m_Gestures[interaction.Id];
+		if (gesture == 0)
+			gesture = doc->newInteraction();
+		return doc->setNodeProp(ids, prop, value, gesture, &error);
+	}
+	default:
+		return doc->setNodeProp(ids, prop, value, 0, &error);
+	}
+}
+
+bool CDocumentBindingScene::resetNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, QString &error)
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+	{
+		error = "No model is open.";
+		return false;
+	}
+	return doc->resetNodeProp(std::vector<NLMTLDOC::TSceneNodeId>(nodes.begin(), nodes.end()), prop, &error);
+}
+
+bool CDocumentBindingScene::nodePropEditChanges(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+    QString &reason, bool *keepsStored) const
+{
+	if (keepsStored)
+		*keepsStored = false;
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+	{
+		reason = "No model is open.";
+		return false;
+	}
+	int changes = 0;
+	QString unchanged;
+	if (!doc->checkNodePropEdit(std::vector<NLMTLDOC::TSceneNodeId>(nodes.begin(), nodes.end()), prop, value, &reason, &changes, &unchanged, keepsStored))
+		return false;
+	if (changes > 0)
+		return true;
+	// taken, and nothing would change
+	if (!unchanged.isEmpty())
+		reason = unchanged;
+	else
+		reason = value ? QString("The nodes hold this value already.") : QString("Nothing is stored: the export uses the default already.");
+	return false;
+}
+
+std::vector<NLMTLDOC::SNodePropProblem> CDocumentBindingScene::nodePropProblems(quint32 node) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc ? doc->nodePropProblems((NLMTLDOC::TSceneNodeId)node) : std::vector<NLMTLDOC::SNodePropProblem>();
+}
+
+QString CDocumentBindingScene::nodePropNote(quint32 node, NLSCENEPROPS::TNodeProp prop) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	return doc ? doc->nodePropNote((NLMTLDOC::TSceneNodeId)node, prop) : QString();
+}
+
 bool CDocumentBindingScene::nodeDraws(quint32 node, bool everything) const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();
@@ -1058,6 +1163,9 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
 			emit it->second->stateChanged();
 		emit m_Scene->assignmentChanged(nodes);
 	});
+	connect(document, &NLMTLDOC::CDocument::nodePropsChanged, m_Scene, [this](const QList<quint32> &nodes) { emit m_Scene->nodePropsChanged(nodes); });
+	connect(document, &NLMTLDOC::CDocument::sceneNodesChanged, m_Scene, &IEditorScene::nodesChanged);
+	connect(document, &NLMTLDOC::CDocument::fileLightsChanged, this, &IEditorDocument::fileLightsChanged);
 	connect(document, &NLMTLDOC::CDocument::materialChanged, this, &CDocumentBindingDocument::onMaterialChanged);
 	connect(document, &NLMTLDOC::CDocument::structureChanged, this, &CDocumentBindingDocument::onStructureChanged);
 	connect(document, &NLMTLDOC::CDocument::shapesRebuilt, this, &CDocumentBindingDocument::onShapesRebuilt);

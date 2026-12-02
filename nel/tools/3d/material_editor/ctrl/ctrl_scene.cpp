@@ -163,6 +163,11 @@ CJsonValue nodeJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const N
 		j.set("material_unavailable", windowJson(ctrl, n.MaterialUnavailable));
 	if (model.isSelected(n.Id))
 		j.set("selected", true);
+	// its NeL properties (node.get): how many rows it stores, and whether they differ from the file
+	if (const NLMTLDOC::CNodePropValues *stored = model.nodeProps(n.Id))
+		j.set("stored_properties", (uint32)stored->storedProps().size());
+	if (model.nodePropsEdited(n.Id))
+		j.set("properties_edited", true);
 	return j;
 }
 
@@ -625,7 +630,7 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "the materials of its primitives (a model read through assimp: each with its index in the node, from 0, and file_mesh and file_primitive, the "
 	    "indices of the file itself; the window counts the primitives of a node from 1), the shapes it builds and what each is to the export "
 	    "(shape_roles: exported, collision, collision_exterior, accelerator, not_exported; view.display's show), whether it takes a material and why "
-	    "not. Paged with "
+	    "not, how many NeL properties it stores (stored_properties; node.get gives them) and whether an edit changed them (properties_edited). Paged with "
 	    "offset and limit, filtered by a name part, a kind or a parent; the top level, the selection and the current material come with it.",
 	    documentArgs(CSchema()
 	            .str("filter", "A part of the name (any case).", false, 256)

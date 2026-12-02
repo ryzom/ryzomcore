@@ -49,6 +49,7 @@
 #include "nel_material/material_params.h"
 #include "widgets/texture_select_dialog.h"
 
+#include "doc/node_props.h"
 #include "doc/scene_node.h"
 
 #include <string>
@@ -486,6 +487,73 @@ public:
 	/// empty when it applies (a .max file).
 	virtual QString everythingUnavailable() const { return QString(); }
 
+	//! \name The NeL properties of the nodes (the rows of NLSCENEPROPS): edits, one undo step each
+	//@{
+	/// What a node stores of the rows (null for an unknown id, and for a scene without node properties); a row it
+	/// does not store exports with the default of the table (CNodePropValues::value gives either).
+	virtual const NLMTLDOC::CNodePropValues *nodeProps(quint32 node) const
+	{
+		Q_UNUSED(node);
+		return nullptr;
+	}
+	/// The properties of a node differ from the file.
+	virtual bool nodePropsEdited(quint32 node) const
+	{
+		Q_UNUSED(node);
+		return false;
+	}
+	/// Whether a property of a node takes edits; false with the reason.
+	virtual bool canEditNodeProp(quint32 node, NLSCENEPROPS::TNodeProp prop, QString &reason) const
+	{
+		Q_UNUSED(node);
+		Q_UNUSED(prop);
+		reason = "This model has no NeL properties on its nodes to edit.";
+		return false;
+	}
+	/// Stores a value on the nodes of the list the export reads the row on, one undo step (a gesture: one step for
+	/// all its updates); false with the reason when it is refused (nothing is stored then).
+	virtual bool setNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value,
+	    const SInteraction &interaction, QString &error)
+	{
+		Q_UNUSED(nodes);
+		Q_UNUSED(value);
+		Q_UNUSED(interaction);
+		return canEditNodeProp(0, prop, error);
+	}
+	/// Takes the property out of the nodes, so that the default applies again: one undo step.
+	virtual bool resetNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, QString &error)
+	{
+		Q_UNUSED(nodes);
+		return canEditNodeProp(0, prop, error);
+	}
+	/// Whether an edit (value; NULL: the property taken out, as resetNodeProp) would be taken and change something,
+	/// without making it: false with the reason (why it is refused, or why it changes nothing). keepsStored receives
+	/// whether the nodes keep the property stored after it (a file that holds it in one entry with others sets its
+	/// default instead of taking it out).
+	virtual bool nodePropEditChanges(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+	    QString &reason, bool *keepsStored = nullptr) const
+	{
+		Q_UNUSED(nodes);
+		Q_UNUSED(value);
+		if (keepsStored)
+			*keepsStored = false;
+		return canEditNodeProp(0, prop, reason);
+	}
+	/// What is wrong with the properties of a node (a name several nodes have, a name no node has).
+	virtual std::vector<NLMTLDOC::SNodePropProblem> nodePropProblems(quint32 node) const
+	{
+		Q_UNUSED(node);
+		return std::vector<NLMTLDOC::SNodePropProblem>();
+	}
+	/// What an export of this file does not make of a change of the property on the node; empty when it honours it.
+	virtual QString nodePropNote(quint32 node, NLSCENEPROPS::TNodeProp prop) const
+	{
+		Q_UNUSED(node);
+		Q_UNUSED(prop);
+		return QString();
+	}
+	//@}
+
 signals:
 	/// The whole tree was replaced (a revert, a reload): every node may be another.
 	void treeChanged();
@@ -493,6 +561,11 @@ signals:
 	void currentMaterialChanged(TMaterialId id);
 	/// The materials of these nodes changed (an assignment, its undo or redo).
 	void assignmentChanged(const QList<quint32> &nodes);
+	/// NeL properties of these nodes changed (an edit, its undo or redo).
+	void nodePropsChanged(const QList<quint32> &nodes);
+	/// What the export makes of these nodes was read again after their properties changed (SSceneNode::Export,
+	/// ExportText, LodOf, InstanceGroup and the shapes they build).
+	void nodesChanged(const QList<quint32> &nodes);
 };
 
 /**
@@ -628,6 +701,9 @@ signals:
 	/// The default animations of the nodes (buildNodeAnimation) are those of another reading of the file:
 	/// a save read the saved file again.
 	void animationsChanged();
+	/// The lights of the model were read again: an edit of the NeL properties of a light (its switches, its group)
+	/// changed what the File set of the lighting takes of them.
+	void fileLightsChanged();
 };
 
 /**

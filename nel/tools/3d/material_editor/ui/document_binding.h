@@ -166,9 +166,22 @@ public:
 	quint32 nodeOfViewNode(quint32 viewNode) const override;
 	bool nodeDraws(quint32 node, bool everything) const override;
 	QString everythingUnavailable() const override;
+	const NLMTLDOC::CNodePropValues *nodeProps(quint32 node) const override;
+	bool nodePropsEdited(quint32 node) const override;
+	bool canEditNodeProp(quint32 node, NLSCENEPROPS::TNodeProp prop, QString &reason) const override;
+	bool setNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value, const SInteraction &interaction,
+	    QString &error) override;
+	bool resetNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, QString &error) override;
+	/// CDocument::checkNodePropEdit: the checks of the edit itself
+	bool nodePropEditChanges(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value, QString &reason,
+	    bool *keepsStored = nullptr) const override;
+	std::vector<NLMTLDOC::SNodePropProblem> nodePropProblems(quint32 node) const override;
+	QString nodePropNote(quint32 node, NLSCENEPROPS::TNodeProp prop) const override;
 
 private:
 	CDocumentBindingDocument *m_Owner;
+	/// The gestures of node property edits that run, each with the interaction of the document its edits merge into
+	QHash<quint64, int> m_Gestures;
 };
 
 /// One CDocument as the window shows it.

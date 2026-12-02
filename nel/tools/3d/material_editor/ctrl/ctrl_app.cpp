@@ -156,6 +156,9 @@ void methodState(CEditorCtrl &ctrl, CCtrlCall &call)
 
 	// one scene at a time
 	r.set("scene", sceneJson(ctrl));
+	// the page of the panel at the right (ui.page)
+	if (ctrl.window())
+		r.set("page", ctrl.window()->editPage() == CMainWindow::PageNode ? "node" : "material");
 	CSessionController *controller = ctrl.controller();
 	IEditorDocument *active = controller ? controller->activeDocument() : nullptr;
 	r.set("active", active ? toJson(relativeToGraphics(ctrl, active->path())) : CJsonValue());

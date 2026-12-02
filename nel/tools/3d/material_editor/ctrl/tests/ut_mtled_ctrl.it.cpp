@@ -46,6 +46,7 @@
 #include "ctrl/ctrl_method.h"
 #include "ctrl_test_support.h"
 #include "doc/document.h"
+#include "doc/node_props.h"
 #include "doc/export_tools.h"
 #include "doc/user_folders.h"
 #include "integration_support.h"
@@ -2419,5 +2420,164 @@ TEST(MtledCtrl, TheViewsOfTheNavigationCube)
 		EXPECT_EQ(hidden.get("view").getString(), "back");
 		ok(client, "ui.action", json("{\"action\": \"View/Navigation Cube\", \"checked\": true}"));
 		EXPECT_TRUE(ok(client, "view.orientation").get("navigation_cube").get("shown").getBool());
+	});
+}
+
+// The NeL properties of the nodes through the endpoint: the catalogue, the properties of a node, several rows stored
+// as one undo step, what is refused and why (and that nothing of a refused call is kept), Reset, and the page of the
+// panel at the right
+TEST(MtledCtrl, TheNelPropertiesOfTheNodes)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	QString error;
+	const QString file = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(file, error)) << error.toStdString();
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", file.toStdString()).set("timeout_ms", 150000), 160000);
+		// the catalogue: every row of the table
+		const CJsonValue catalogue = ok(client, "node.catalogue");
+		ASSERT_EQ(catalogue.get("properties").size(), (uint)NLSCENEPROPS::NodePropCount);
+		bool listed = false;
+		for (uint i = 0; i < catalogue.get("properties").size(); ++i)
+		{
+			const CJsonValue &row = catalogue.get("properties").at(i);
+			if (row.get("key").getString() != "lod.dist_max")
+				continue;
+			listed = true;
+			EXPECT_EQ(row.get("type").getString(), "float") << row.toString();
+			EXPECT_EQ(row.get("default").getNumber(), 1000.0) << row.toString();
+			EXPECT_EQ(row.get("rollout").getString(), "LOD & MRM") << row.toString();
+			EXPECT_EQ(row.get("kinds").at(0).getString(), "geometry") << row.toString();
+			EXPECT_TRUE(row.get("max_file").getBool()) << row.toString();
+		}
+		EXPECT_TRUE(listed);
+
+		const CJsonValue found = ok(client, "scene.nodes", json("{\"filter\": \"FY_Acc_Table_B_1\"}"));
+		ASSERT_GE(found.get("nodes").size(), 1u) << found.toString().substr(0, 400);
+		const sint64 id = found.get("nodes").at(0).get("id").getInt(0);
+		// no nodes given and none selected
+		EXPECT_TRUE(refused(client, "node.get", CJsonValue::object()).find("needs nodes") != std::string::npos);
+		const CJsonValue keys = json("[\"lod.dist_max\", \"instance.dont_export\", \"collision.camera\"]");
+		const CJsonValue got = ok(client, "node.get", CJsonValue::object().set("nodes", idList(id)).set("keys", keys));
+		ASSERT_EQ(got.get("properties").size(), 3u) << got.toString();
+		EXPECT_TRUE(got.get("stores_properties").getBool()) << got.toString();
+		EXPECT_EQ(got.get("properties").at(0).get("nodes").getInt(0), 1) << got.toString();
+		EXPECT_TRUE(got.get("properties").at(0).get("editable").getBool()) << got.toString();
+		EXPECT_EQ(got.get("nodes").at(0).get("kinds").at(0).getString(), "geometry") << got.toString();
+		// without keys: the rows the export reads on the node, none of a light
+		const CJsonValue all = ok(client, "node.get", CJsonValue::object().set("nodes", idList(id)));
+		bool light = false;
+		for (uint i = 0; i < all.get("properties").size(); ++i)
+			light = light || (all.get("properties").at(i).get("key").getString() == "light.group" && all.get("properties").at(i).get("nodes").getInt(0) != 0);
+		EXPECT_FALSE(light);
+		EXPECT_GT(all.get("properties").size(), 50u);
+
+		// three rows: one undo step, an enumeration by the caption of its item
+		const CJsonValue set = ok(client, "node.set",
+		    CJsonValue::object().set("nodes", idList(id)).set("values", json("{\"lod.dist_max\": 150, \"instance.dont_export\": true, \"collision.camera\": \"Forced\"}")));
+		EXPECT_TRUE(set.get("changed").getBool()) << set.toString();
+		EXPECT_EQ(set.get("undo_text").getString(), "3 NeL properties on 'FY_Acc_Table_B_1'") << set.toString();
+		ASSERT_EQ(set.get("properties").size(), 3u) << set.toString();
+		for (uint i = 0; i < 3; ++i)
+		{
+			const CJsonValue &row = set.get("properties").at(i);
+			if (row.get("key").getString() == "lod.dist_max")
+				EXPECT_EQ(row.get("value").getNumber(), 150.0) << row.toString();
+			else if (row.get("key").getString() == "instance.dont_export")
+				EXPECT_TRUE(row.get("value").getBool()) << row.toString();
+			else
+				EXPECT_EQ(row.get("value").getInt(-1), 2) << row.toString();
+			EXPECT_EQ(row.get("stored").getInt(0), 1) << row.toString();
+		}
+		EXPECT_TRUE(set.get("nodes").at(0).get("edited").getBool()) << set.toString();
+		ok(client, "doc.undo");
+		const CJsonValue undone = ok(client, "node.get", CJsonValue::object().set("nodes", idList(id)).set("keys", keys));
+		EXPECT_EQ(undone.get("properties").toString(), got.get("properties").toString());
+
+		// what is refused, with the reason; a call that is refused for one row keeps nothing of the others
+		const auto setRefused = [&](const char *values) {
+			return refused(client, "node.set", CJsonValue::object().set("nodes", idList(id)).set("values", json(values)));
+		};
+		EXPECT_TRUE(setRefused("{\"no.such\": 1}").find("is no property") != std::string::npos);
+		EXPECT_TRUE(setRefused("{\"lod.dist_max\": \"far\"}").find("takes a number") != std::string::npos);
+		EXPECT_TRUE(setRefused("{\"lod.dist_max\": -1}").find("is no value of") != std::string::npos);
+		EXPECT_TRUE(setRefused("{\"instance.group\": \"a/b\"}").find("'/'") != std::string::npos);
+		const std::string notRead = setRefused("{\"lod.dist_max\": 151, \"light.group\": 1}");
+		EXPECT_TRUE(notRead.find("does not read") != std::string::npos) << notRead;
+		const CJsonValue kept = ok(client, "node.get", CJsonValue::object().set("nodes", idList(id)).set("keys", keys));
+		EXPECT_EQ(kept.get("properties").toString(), got.get("properties").toString());
+		const CJsonValue check = ok(client, "node.set", CJsonValue::object().set("nodes", idList(id)).set("values", json("{\"light.group\": 1, \"lod.dist_max\": 151}")).set("check", true));
+		ASSERT_EQ(check.get("checks").size(), 2u) << check.toString();
+		for (uint i = 0; i < 2; ++i)
+			EXPECT_EQ(check.get("checks").at(i).get("allowed").getBool(), check.get("checks").at(i).get("key").getString() == "lod.dist_max") << check.toString();
+		// the check refuses what the call refuses, with the same reason
+		for (const char *values : { "{\"instance.group\": \"a/b\"}", "{\"lod.names\": [\"\"]}", "{\"lod.names\": [\"fy_acc_table_b_1\"]}", "{\"lod.dist_max\": -1}" })
+		{
+			const std::string reason = setRefused(values);
+			const CJsonValue checked = ok(client, "node.set", CJsonValue::object().set("nodes", idList(id)).set("values", json(values)).set("check", true));
+			ASSERT_EQ(checked.get("checks").size(), 1u) << checked.toString();
+			EXPECT_FALSE(checked.get("checks").at(0).get("allowed").getBool()) << values << ": " << checked.toString();
+			EXPECT_NE(reason.find(checked.get("checks").at(0).get("reason").getString()), std::string::npos) << values << ": " << reason << " / " << checked.toString();
+		}
+		// a number a float does not hold is refused, not turned into a reset
+		EXPECT_TRUE(setRefused("{\"lod.dist_max\": 1e39}").find("finite") != std::string::npos);
+		EXPECT_TRUE(setRefused("{\"mrm.dist_finest\": -1e300}").find("finite") != std::string::npos);
+		EXPECT_EQ(ok(client, "node.get", CJsonValue::object().set("nodes", idList(id)).set("keys", keys)).get("properties").toString(), got.get("properties").toString());
+
+		// one event per call that keeps something, none for a call that keeps nothing
+		{
+			const uint64 from = nextEvent(client);
+			ok(client, "node.set", CJsonValue::object().set("nodes", idList(id)).set("values", json("{\"lod.dist_max\": 152, \"lod.blend_length\": 6, \"collision.camera\": 1}")));
+			setRefused("{\"lod.dist_max\": 153, \"light.group\": 1}");
+			ok(client, "doc.undo");
+			const uint64 to = nextEvent(client);
+			const CJsonValue changed = events(client, std::vector<std::string>(1, "node_properties_changed"), from, 0);
+			EXPECT_EQ(changed.size(), 2u) << "one for the call, one for its undo: " << changed.toString();
+			for (uint i = 0; i < changed.size(); ++i)
+				EXPECT_LT((uint64)changed.at(i).get("idx").getInt(0), to) << changed.toString();
+		}
+
+		// Reset: the row is not stored any more
+		ok(client, "node.set", CJsonValue::object().set("nodes", idList(id)).set("values", json("{\"lod.dist_max\": 150}")));
+		const CJsonValue reset = ok(client, "node.reset", CJsonValue::object().set("nodes", idList(id)).set("keys", json("[\"lod.dist_max\"]")));
+		EXPECT_EQ(reset.get("properties").at(0).get("stored").getInt(-1), 0) << reset.toString();
+		EXPECT_EQ(reset.get("properties").at(0).get("value").getNumber(), 1000.0) << reset.toString();
+		EXPECT_TRUE(reset.get("changed").getBool()) << reset.toString();
+		// again: nothing changes, and the answer says why
+		const CJsonValue again = ok(client, "node.reset", CJsonValue::object().set("nodes", idList(id)).set("keys", json("[\"lod.dist_max\"]")));
+		EXPECT_FALSE(again.get("changed").getBool()) << again.toString();
+		ASSERT_EQ(again.get("unchanged").size(), 1u) << again.toString();
+		EXPECT_NE(again.get("unchanged").at(0).getString().find("nothing is stored"), std::string::npos) << again.toString();
+		EXPECT_TRUE(refused(client, "node.reset", CJsonValue::object().set("nodes", idList(id)).set("keys", json("[\"no.such\"]"))).find("is no property") != std::string::npos);
+
+		// the selection is the default of nodes, and the page of the panel
+		ok(client, "scene.select", CJsonValue::object().set("nodes", idList(id)));
+		EXPECT_EQ(ok(client, "node.get", CJsonValue::object().set("keys", json("[\"lod.dist_max\"]"))).get("nodes").at(0).get("id").getInt(0), id);
+		EXPECT_EQ(ok(client, "ui.page").get("page").getString(), "material");
+		EXPECT_EQ(ok(client, "ui.page", json("{\"page\": \"node\"}")).get("page").getString(), "node");
+		EXPECT_EQ(ok(client, "app.state").get("page").getString(), "node");
+
+		// a model whose NeL properties of the nodes the editor does not edit: the reason of its kind of file, before
+		// anything about its nodes, in the answers, the refusals and the checks
+		ok(client, "doc.open", json("{\"path\": \"models/quads.gltf\", \"discard\": true}"), 70000);
+		const CJsonValue meshes = ok(client, "scene.nodes", json("{\"filter\": \"Left\"}"));
+		ASSERT_EQ(meshes.get("nodes").size(), 1u) << meshes.toString();
+		const sint64 mesh = meshes.get("nodes").at(0).get("id").getInt(0);
+		const CJsonValue model = ok(client, "node.get", CJsonValue::object().set("nodes", idList(mesh)).set("keys", json("[\"lod.dist_max\"]")));
+		EXPECT_FALSE(model.get("stores_properties").getBool()) << model.toString();
+		EXPECT_NE(model.get("reason").getString().find(".max files only"), std::string::npos) << model.toString();
+		const std::string modelRefused = refused(client, "node.set", CJsonValue::object().set("nodes", idList(mesh)).set("values", json("{\"lod.dist_max\": 150}")));
+		EXPECT_NE(modelRefused.find(".max files only"), std::string::npos) << modelRefused;
+		EXPECT_EQ(modelRefused.find("does not read"), std::string::npos) << modelRefused;
+		const CJsonValue modelCheck = ok(client, "node.set", CJsonValue::object().set("nodes", idList(mesh)).set("values", json("{\"lod.dist_max\": 150}")).set("check", true));
+		ASSERT_EQ(modelCheck.get("checks").size(), 1u) << modelCheck.toString();
+		EXPECT_FALSE(modelCheck.get("checks").at(0).get("allowed").getBool()) << modelCheck.toString();
+		EXPECT_NE(modelCheck.get("checks").at(0).get("reason").getString().find(".max files only"), std::string::npos) << modelCheck.toString();
+		const std::string resetRefused = refused(client, "node.reset", CJsonValue::object().set("nodes", idList(mesh)).set("keys", json("[\"lod.dist_max\"]")));
+		EXPECT_NE(resetRefused.find(".max files only"), std::string::npos) << resetRefused;
 	});
 }

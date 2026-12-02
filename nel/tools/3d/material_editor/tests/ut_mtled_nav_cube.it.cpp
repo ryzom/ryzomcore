@@ -28,6 +28,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QDir>
+#include <QHash>
 #include <QPainter>
 #include <QTreeView>
 #include <QWheelEvent>
@@ -537,15 +538,31 @@ TEST(CUTMtledNavCube, theMenuTheKeysTheHomeViewAndTheSetting)
 		EXPECT_LT((nav.target() - target).norm(), 1e-4f) << entry.Name;
 		EXPECT_NEAR(nav.targetDistance(), distance, distance * 1e-4f) << entry.Name;
 	}
-	// no key of the view's is taken twice
-	QList<QKeySequence> keys;
-	for (QAction *a : view->actions())
+	// no key is taken twice by the window and the view together: a key of the window works in the view too, and Qt
+	// triggers neither of two actions that share a key where both apply
+	QList<QAction *> actions = view->actions();
+	for (QAction *a : f.window()->findChildren<QAction *>())
+		if (!actions.contains(a) && (a->shortcutContext() == Qt::WindowShortcut || a->shortcutContext() == Qt::ApplicationShortcut))
+			actions.append(a);
+	QHash<QString, QString> keyOwners;
+	for (QAction *a : actions)
 	{
-		if (a->shortcut().isEmpty())
-			continue;
-		EXPECT_FALSE(keys.contains(a->shortcut())) << a->shortcut().toString().toStdString();
-		keys.append(a->shortcut());
+		const QString name = a->objectName().isEmpty() ? a->text() : a->objectName();
+		for (const QKeySequence &key : a->shortcuts())
+		{
+			if (key.isEmpty())
+				continue;
+			const QString text = key.toString(QKeySequence::PortableText);
+			EXPECT_FALSE(keyOwners.contains(text)) << text.toStdString() << " is the key of " << keyOwners.value(text).toStdString() << " and of " << name.toStdString();
+			keyOwners.insert(text, name);
+		}
 	}
+	// (the keys of the window and of the view are among them)
+	EXPECT_EQ("saveAction", keyOwners.value(QKeySequence(QKeySequence::Save).toString(QKeySequence::PortableText)).toStdString());
+	EXPECT_EQ("viewAction_back", keyOwners.value("Ctrl+1").toStdString());
+	EXPECT_EQ("gridAction", keyOwners.value("G").toStdString());
+	EXPECT_EQ("nodePageAction", keyOwners.value("Ctrl+Shift+N").toStdString());
+	EXPECT_EQ("materialPageAction", keyOwners.value("Ctrl+Shift+M").toStdString());
 	// the home view, Home in the view
 	QAction *home = action(f, "homeViewAction");
 	ASSERT_NE(home, nullptr);

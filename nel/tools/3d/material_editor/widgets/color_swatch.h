@@ -72,6 +72,10 @@ public:
 
 	/// With false a click only emits clicked(), and the application opens whatever it wants
 	bool opensSelectorOnClick() const { return m_OpensSelector; }
+	/// The swatch stands for several values that differ: it is drawn hatched over the color it has (the first of
+	/// them) until setMixed(false); neither setColor nor an edit ends it (the application says when the values are one).
+	bool isMixed() const { return m_Mixed; }
+	void setMixed(bool mixed);
 	void setOpensSelectorOnClick(bool opens) { m_OpensSelector = opens; }
 
 	/// \return true while the colour selector edits this swatch
@@ -118,6 +122,7 @@ private:
 	QColor m_Color = Qt::black;
 	QString m_Label;
 	bool m_OpensSelector = true;
+	bool m_Mixed = false;
 	CInteractionPhase m_Phase;
 	bool m_Pressed = false;
 	QPoint m_PressPos;

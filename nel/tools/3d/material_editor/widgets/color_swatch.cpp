@@ -83,6 +83,14 @@ QSize CColorSwatch::sizeHint() const
 	return QSize(60, 16);
 }
 
+void CColorSwatch::setMixed(bool mixed)
+{
+	if (mixed == m_Mixed)
+		return;
+	m_Mixed = mixed;
+	update();
+}
+
 void CColorSwatch::paintEvent(QPaintEvent *event)
 {
 	Q_UNUSED(event);
@@ -107,6 +115,9 @@ void CColorSwatch::paintEvent(QPaintEvent *event)
 
 	const QRect fill = inner.adjusted(1, 1, -1, -1);
 	painter.fillRect(fill, m_Color);
+	// several values: hatched over the first of them
+	if (m_Mixed)
+		painter.fillRect(fill, QBrush(palette().color(group, QPalette::Window), Qt::BDiagPattern));
 	if (!isEnabled())
 	{
 		QColor veil = palette().color(QPalette::Window);

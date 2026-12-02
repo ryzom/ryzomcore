@@ -40,6 +40,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   ui/model_formats.h
   ui/multi_sub_panel.cpp
   ui/multi_sub_panel.h
+  ui/node_page.cpp
+  ui/node_page.h
   ui/panel_frame.cpp
   ui/panel_frame.h
   ui/panoply_selector.cpp

@@ -51,6 +51,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
+#include <QActionGroup>
 #include <QSplitter>
 #include <QTabBar>
 #include <QStackedWidget>
@@ -72,6 +73,7 @@
 #include "ui/material_panel.h"
 #include "ui/materials_panel.h"
 #include "ui/model_formats.h"
+#include "ui/node_page.h"
 #include "ui/panel_frame.h"
 #include "ui/panoply_selector.h"
 #include "ui/scene_file_commands.h"
@@ -554,6 +556,29 @@ void CMainWindow::createActions()
 		});
 	}
 
+	// the page of the panel at the right: what the selected nodes are to the export, or the current material. Keys of the
+	// window that no key of the view has (the digits and Ctrl with them turn the view)
+	QActionGroup *pages = new QActionGroup(this);
+	m_PageActions[PageNode] = new QAction("&Node Properties", this);
+	m_PageActions[PageNode]->setObjectName("nodePageAction");
+	m_PageActions[PageNode]->setIconText("Node");
+	m_PageActions[PageNode]->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N));
+	m_PageActions[PageNode]->setToolTip(QString("Show the NeL properties of the selected nodes in the panel at the right (%1)")
+	        .arg(m_PageActions[PageNode]->shortcut().toString(QKeySequence::NativeText)));
+	m_PageActions[PageMaterial] = new QAction("&Material", this);
+	m_PageActions[PageMaterial]->setObjectName("materialPageAction");
+	m_PageActions[PageMaterial]->setIconText("Material");
+	m_PageActions[PageMaterial]->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
+	m_PageActions[PageMaterial]->setToolTip(
+	    QString("Show the current material in the panel at the right (%1)").arg(m_PageActions[PageMaterial]->shortcut().toString(QKeySequence::NativeText)));
+	for (int page = 0; page < 2; ++page)
+	{
+		m_PageActions[page]->setCheckable(true);
+		pages->addAction(m_PageActions[page]);
+		connect(m_PageActions[page], &QAction::triggered, this, [this, page]() { setEditPage((TEditPage)page); });
+	}
+	m_PageActions[PageMaterial]->setChecked(true);
+
 	m_ResetLayoutAction = new QAction("&Reset Layout", this);
 	connect(m_ResetLayoutAction, &QAction::triggered, this, &CMainWindow::resetLayout);
 
@@ -628,7 +653,36 @@ void CMainWindow::createPanels()
 	// right: Material
 	m_RolloutStates.reset(new NLMTLUI::CSettingsRolloutStateStore(m_Settings->store()));
 	m_MaterialPanel = new CMaterialPanel(m_RolloutStates.get());
-	m_MaterialFrame = new CPanelFrame("Material", m_MaterialPanel);
+	// ... and the NeL properties of the selected nodes: one panel with two pages, each the editor of the list that was
+	// used last (the Scene panel: Node; the Materials panel: Material), and a switch in its header
+	m_NodePage = new CNodePage(m_RolloutStates.get());
+	QWidget *pages = new QWidget();
+	QVBoxLayout *pagesLayout = new QVBoxLayout(pages);
+	pagesLayout->setContentsMargins(0, 0, 0, 0);
+	pagesLayout->setSpacing(0);
+	QHBoxLayout *pageSwitch = new QHBoxLayout();
+	pageSwitch->setContentsMargins(4, 2, 4, 0);
+	pageSwitch->setSpacing(2);
+	for (int page = 0; page < 2; ++page)
+	{
+		QToolButton *button = new QToolButton(pages);
+		button->setObjectName(page == PageNode ? "nodePageButton" : "materialPageButton");
+		button->setDefaultAction(m_PageActions[page]);
+		button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+		button->setAutoRaise(true);
+		// a click on the switch leaves the keys to the view
+		button->setFocusPolicy(Qt::NoFocus);
+		pageSwitch->addWidget(button);
+	}
+	pageSwitch->addStretch(1);
+	pagesLayout->addLayout(pageSwitch);
+	m_EditPages = new QStackedWidget(pages);
+	m_EditPages->setObjectName("editPages");
+	m_EditPages->addWidget(m_NodePage);
+	m_EditPages->addWidget(m_MaterialPanel);
+	m_EditPages->setCurrentIndex(PageMaterial);
+	pagesLayout->addWidget(m_EditPages, 1);
+	m_MaterialFrame = new CPanelFrame("Material", pages);
 	m_MaterialFrame->setObjectName("materialPanel");
 	m_MaterialFrame->setMinimumWidth(220);
 
@@ -647,6 +701,21 @@ void CMainWindow::createPanels()
 	connect(m_Viewport, &CViewportWidget::driverReady, this, &CMainWindow::onDriverReady);
 	connect(m_Viewport, &CViewportWidget::driverFailed, this, &CMainWindow::onDriverFailed);
 	connect(m_Viewport, &CViewportWidget::viewProblem, this, [this](const QString &text) { showError(text); });
+}
+
+CMainWindow::TEditPage CMainWindow::editPage() const
+{
+	return m_EditPages && m_EditPages->currentIndex() == PageNode ? PageNode : PageMaterial;
+}
+
+void CMainWindow::setEditPage(TEditPage page)
+{
+	if (!m_EditPages || page == editPage())
+		return;
+	m_EditPages->setCurrentIndex(page);
+	m_PageActions[page]->setChecked(true);
+	m_MaterialFrame->setTitle(page == PageNode ? "Node" : "Material");
+	emit editPageChanged(page);
 }
 
 QWidget *CMainWindow::createBottomTabs()
@@ -960,6 +1029,9 @@ void CMainWindow::createMenus()
 		if (i == 0)
 			orientation->addSeparator();
 	}
+	view->addSeparator();
+	view->addAction(m_PageActions[PageNode]);
+	view->addAction(m_PageActions[PageMaterial]);
 	view->addSeparator();
 	view->addAction(m_GridAction);
 	view->addAction(m_HighlightAction);

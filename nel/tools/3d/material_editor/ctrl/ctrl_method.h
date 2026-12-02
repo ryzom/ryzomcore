@@ -266,6 +266,8 @@ void registerProjectMethods(CEditorCtrl &ctrl);
 void registerDocMethods(CEditorCtrl &ctrl);
 void registerMaterialMethods(CEditorCtrl &ctrl);
 void registerSceneMethods(CEditorCtrl &ctrl);
+/// node.catalogue, node.get, node.set, node.reset (ctrl_node.cpp)
+void registerNodeMethods(CEditorCtrl &ctrl);
 void registerViewMethods(CEditorCtrl &ctrl);
 void registerUiMethods(CEditorCtrl &ctrl);
 /// doc.save_as, doc.save_nel_data, doc.export_plan, doc.export, doc.export_state, doc.export_cancel (ctrl_export.cpp)

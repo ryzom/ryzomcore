@@ -126,6 +126,14 @@ void CSpinner::setValue(double value)
 	setValueInternal(normalised(value));
 }
 
+void CSpinner::setMixed(bool mixed)
+{
+	if (mixed == m_Mixed)
+		return;
+	m_Mixed = mixed;
+	updateText();
+}
+
 void CSpinner::setBurstPause(int milliseconds)
 {
 	m_BurstPauseMs = std::max(1, milliseconds);
@@ -177,7 +185,8 @@ QString CSpinner::formatted(double value) const
 void CSpinner::updateText()
 {
 	m_TextDirty = false;
-	const QString text = formatted(m_Value);
+	// several values: no number of them is shown
+	const QString text = m_Mixed ? QString() : formatted(m_Value);
 	if (m_Edit->text() != text)
 		m_Edit->setText(text);
 }
@@ -185,6 +194,7 @@ void CSpinner::updateText()
 void CSpinner::setValueInternal(double value)
 {
 	m_Value = value;
+	m_Mixed = false;
 	updateText();
 }
 
@@ -224,7 +234,8 @@ void CSpinner::commitText()
 		return;
 	}
 	const double next = normalised(parsed);
-	const bool changed = next != m_Value;
+	// of several values, the one typed is an edit even when it is the one the spinner starts from
+	const bool changed = next != m_Value || m_Mixed;
 	setValueInternal(next);
 	if (changed)
 		emit valueEdited(m_Value);
@@ -431,7 +442,7 @@ void CSpinner::mousePressEvent(QMouseEvent *event)
 		if (!m_Phase.active())
 		{
 			commitText();
-			if (m_Value != m_Minimum)
+			if (m_Value != m_Minimum || m_Mixed)
 			{
 				setValueInternal(m_Minimum);
 				emit valueEdited(m_Value);

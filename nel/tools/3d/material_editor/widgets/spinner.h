@@ -90,8 +90,14 @@ public:
 
 	double value() const { return m_Value; }
 	int intValue() const { return int(m_Value < 0 ? m_Value - 0.5 : m_Value + 0.5); }
-	/// Sets the value from the application. It is limited to the range and emits none of the edit signals.
+	/// Sets the value from the application. It is limited to the range and emits none of the edit signals; the spinner
+	/// is no longer mixed.
 	void setValue(double value);
+	/// The spinner stands for several values that differ (setValue gave it the first of them): the field shows no number,
+	/// the arrows, a drag and the keys start from that value, and a number typed is an edit even when it is that value.
+	/// An edit, or setValue, ends it.
+	bool isMixed() const { return m_Mixed; }
+	void setMixed(bool mixed);
 
 	/// The text field, for the application to give the focus to
 	QLineEdit *lineEdit() const { return m_Edit; }
@@ -177,6 +183,7 @@ private:
 	int m_Decimals = 2;
 	double m_Value = 0.0;
 	bool m_TextDirty = false;
+	bool m_Mixed = false;
 
 	int m_RepeatDelayMs = 400;
 	int m_RepeatIntervalMs = 70;

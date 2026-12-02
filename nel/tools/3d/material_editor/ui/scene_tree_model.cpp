@@ -129,6 +129,8 @@ void CSceneTreeModel::setScene(IEditorScene *scene, IMaterialList *materials)
 			setMarkedMaterial(marked);
 			refreshAll(QVector<int>());
 		});
+		// what the export makes of a node, read again after its properties changed
+		connect(scene, &IEditorScene::nodesChanged, this, [this]() { refreshAll(QVector<int>()); });
 		connect(scene, &QObject::destroyed, this, [this]() { rebuild(); });
 	}
 	if (materials)

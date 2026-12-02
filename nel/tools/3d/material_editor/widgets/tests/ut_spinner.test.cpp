@@ -436,6 +436,46 @@ TEST(CUTMtlSpinner, aTypedValueEqualToTheCurrentOneSignalsNothing)
 	EXPECT_TRUE(f.Log.lines.isEmpty());
 }
 
+TEST(CUTMtlSpinner, aMixedSpinnerTakesTheValueItStartsFromAsAnEdit)
+{
+	SFixture f;
+	f.Spinner.setMixed(true);
+	QLineEdit *edit = f.Spinner.lineEdit();
+	EXPECT_TRUE(edit->text().isEmpty()) << "several values: no number is shown";
+	EXPECT_EQ(10.0, f.Spinner.value());
+	// a text that is no number leaves it as it was
+	typeText(edit, QStringLiteral("-"));
+	keyClick(edit, Qt::Key_Return);
+	EXPECT_TRUE(f.Spinner.isMixed());
+	EXPECT_TRUE(edit->text().isEmpty());
+	EXPECT_TRUE(f.Log.lines.isEmpty()) << qPrintable(f.Log.joined());
+	// the value it starts from (the first of the values), typed: an edit, and one value from then on
+	typeText(edit, QStringLiteral("10"));
+	keyClick(edit, Qt::Key_Return);
+	EXPECT_EQ(QStringLiteral("edited(10)"), f.Log.joined());
+	EXPECT_FALSE(f.Spinner.isMixed());
+	EXPECT_EQ(QStringLiteral("10.00"), edit->text());
+	// setValue ends it; a click on an arrow starts from the value and ends it
+	f.Log.clear();
+	f.Spinner.setMixed(true);
+	f.Spinner.setValue(20);
+	EXPECT_FALSE(f.Spinner.isMixed());
+	f.Spinner.setMixed(true);
+	mousePress(&f.Spinner, f.upArrow());
+	mouseRelease(&f.Spinner, f.upArrow());
+	EXPECT_EQ(21.0, f.Spinner.value());
+	EXPECT_FALSE(f.Spinner.isMixed());
+	EXPECT_EQ(QStringLiteral("start changing(21) finish(true)"), f.Log.joined());
+	// a right click on the arrows sets the minimum, even when the value it starts from is the minimum
+	f.Log.clear();
+	f.Spinner.setValue(0);
+	f.Spinner.setMixed(true);
+	mousePress(&f.Spinner, f.upArrow(), Qt::RightButton);
+	mouseRelease(&f.Spinner, f.upArrow(), Qt::RightButton);
+	EXPECT_EQ(QStringLiteral("edited(0)"), f.Log.joined());
+	EXPECT_FALSE(f.Spinner.isMixed());
+}
+
 TEST(CUTMtlSpinner, aCommaIsADecimalSeparator)
 {
 	SFixture f;

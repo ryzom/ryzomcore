@@ -52,8 +52,9 @@ class IEditorDocument;
  * them; nothing is rebuilt), the built-in lights, the ambient and the per-model limit are written
  * to the settings, and lightingChanged() lets the panel and the menu follow. The lights of the
  * shown model (the File set) are those of the load its document shows (createFileLights), read when
- * it is first shown and again only when it is loaded again (a revert, a reload), and are all on the
- * first time a model is shown in a run; switched off ones stay off while the editor runs, never longer.
+ * it is first shown, again when an edit of the NeL properties of a light changes them, and when it is
+ * loaded again (a revert, a reload), and are all on the first time a model is shown in a run; switched
+ * off ones stay off while the editor runs, never longer.
  */
 class CLightingController : public QObject
 {
@@ -86,7 +87,8 @@ public:
 	/// Reset Lighting.
 	void reset();
 
-	/// The model shown, whose lights become the File set; null for none.
+	/// The model shown, whose lights become the File set; null for none. They are read again when an edit of the NeL
+	/// properties of a light changes them (IEditorDocument::fileLightsChanged).
 	void setDocument(IEditorDocument *document);
 	/// One line about the File set when it has no lights: no scene is open, the file has none, or
 	/// why they cannot be read; empty when it has lights.
@@ -146,6 +148,9 @@ private:
 		QString Limits;
 	};
 	QHash<IEditorDocument *, SFileRead> m_FileReads;
+	/// The model shown, and the connection that reads its lights again when they change
+	QPointer<IEditorDocument> m_Document;
+	QMetaObject::Connection m_FileLightsChanged;
 };
 
 #endif // NL_MATERIAL_EDITOR_LIGHTING_CONTROLLER_H

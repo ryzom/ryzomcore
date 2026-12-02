@@ -208,6 +208,7 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 	registerDocMethods(*this);
 	registerMaterialMethods(*this);
 	registerSceneMethods(*this);
+	registerNodeMethods(*this);
 	registerViewMethods(*this);
 	registerUiMethods(*this);
 	registerExportMethods(*this);
@@ -246,6 +247,8 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 		addEvent("lightmaps_finished", data);
 	});
 	// the options of the view (the menu, a key, a tool button, a method)
+	connect(window(), &CMainWindow::editPageChanged, this,
+	    [this](int page) { addEvent("page_changed", CJsonValue::object().set("page", page == CMainWindow::PageNode ? "node" : "material")); });
 	connect(window(), &CMainWindow::viewportOptionsChanged, this, [this]() {
 		const SViewportOptions &options = window()->viewportOptions();
 		CJsonValue background = CJsonValue::array();
@@ -442,6 +445,17 @@ void CEditorCtrl::watchDocument(IEditorDocument *document)
 			        .set("count", (sint32)undo->count())
 			        .set("clean_index", (sint32)undo->cleanIndex())
 			        .set("undo_text", windowJson(*this, undo->undoText())));
+		});
+	}
+	if (IEditorScene *scene = document->scene())
+	{
+		connect(scene, &IEditorScene::nodePropsChanged, this, [this, guarded](const QList<quint32> &nodes) {
+			if (!guarded)
+				return;
+			CJsonValue ids = CJsonValue::array();
+			for (quint32 id : nodes)
+				ids.push(CJsonValue((uint32)id));
+			addEvent("node_properties_changed", CJsonValue::object().set("path", toJson(relativeToGraphics(*this, guarded->path()))).set("nodes", ids));
 		});
 	}
 	IMaterialList *list = document->materials();

@@ -154,12 +154,17 @@ void CMessagesPanel::rebuild()
 {
 	m_Building = true;
 	m_Tree->clear();
+	// what the opening said, which edits since do not change: the panels at the right show what is wrong now
 	if (m_Scene.isEmpty())
 		m_Header->setText("No scene is open. What opening a scene says shows here: its errors, warnings and notes.");
 	else if (m_Messages.isEmpty())
-		m_Header->setText(QString("Opening %1 said nothing: no error, warning or note.").arg(m_Scene));
+		m_Header->setText(QString("Opening %1 said nothing: no error, warning or note. The Node page shows the problems of the NeL properties of the "
+		                          "selected nodes as they are now.")
+		        .arg(m_Scene));
 	else
-		m_Header->setText(QString("Opening %1 said %2. The Material panel shows the messages of a material as they are now.").arg(m_Scene, countText()));
+		m_Header->setText(QString("Opening %1 said %2. These lines stay as it said them: the Material panel shows the messages of a material as they "
+		                          "are now, the Node page the problems of the NeL properties of the selected nodes.")
+		        .arg(m_Scene, countText()));
 	m_Tree->setVisible(!m_Messages.isEmpty());
 	struct SGroup
 	{

@@ -10,6 +10,7 @@ SET(NL_MATERIAL_EDITOR_CTRL_SOURCES
   ctrl_material.cpp
   ctrl_method.cpp
   ctrl_method.h
+  ctrl_node.cpp
   ctrl_project.cpp
   ctrl_scene.cpp
   ctrl_ui.cpp

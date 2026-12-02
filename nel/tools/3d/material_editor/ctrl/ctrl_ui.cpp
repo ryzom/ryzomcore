@@ -219,12 +219,12 @@ QHash<QWidget *, SPanelControl> panelControls(CEditorCtrl &ctrl)
 			QWidget *widget = layout->widget(controlId);
 			if (!widget)
 				continue;
-			SPanelControl &entry = map[widget];
-			entry.Control = controlId;
+			SPanelControl &control = map[widget];
+			control.Control = controlId;
 			if (NLMTLUI::CElidedLabel *caption = layout->caption(controlId))
-				entry.Caption = caption->text();
+				control.Caption = caption->text();
 			if (rollout)
-				entry.Rollout = rollout->title();
+				control.Rollout = rollout->title();
 		}
 	}
 	for (const NLMTL::CParamKey &key : rollouts->boundKeys())

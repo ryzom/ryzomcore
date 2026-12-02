@@ -251,6 +251,18 @@ QStringList CLightingController::lightmapStatusLines() const
 
 void CLightingController::setDocument(IEditorDocument *document)
 {
+	if (document != m_Document)
+	{
+		disconnect(m_FileLightsChanged);
+		m_Document = document;
+		// an edit of the properties of a light: its lights as they are now
+		if (document)
+			m_FileLightsChanged = connect(document, &IEditorDocument::fileLightsChanged, this, [this, document]() {
+				m_FileReads.remove(document);
+				if (m_Document == document)
+					setDocument(document);
+			});
+	}
 	std::vector<SLight> lights;
 	m_FileLimits.clear();
 	m_DocumentPath.clear();

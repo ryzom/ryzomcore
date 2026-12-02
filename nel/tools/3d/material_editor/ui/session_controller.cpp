@@ -53,6 +53,7 @@
 #include "ui/materials_panel.h"
 #include "ui/messages_panel.h"
 #include "ui/model_formats.h"
+#include "ui/node_page.h"
 #include "ui/multi_sub_panel.h"
 #include "ui/panoply_selector.h"
 #include "ui/sample_cache.h"
@@ -212,7 +213,12 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 
 	// the Materials panel: a material of the file; the Multi/Sub-Object panel: a slot of the one shown
 	CMaterialsPanel *materials = m_Window->materialsPanel();
-	connect(materials, &CMaterialsPanel::materialSelected, this, [this](quint64 id) { onGridSelected(id); });
+	connect(materials, &CMaterialsPanel::materialSelected, this, [this](quint64 id) {
+		onGridSelected(id);
+		// the panel at the right is the editor of the list that was used last
+		if (id != 0 && !m_Selecting)
+			m_Window->setEditPage(CMainWindow::PageMaterial);
+	});
 	connect(materials, &CMaterialsPanel::selectionCleared, this, [this]() {
 		if (!m_Selecting)
 			onGridSelected(0);
@@ -222,6 +228,16 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	// the Scene panel: the nodes of the scene
 	CScenePanel *nodes = m_Window->scenePanel();
 	connect(nodes, &CScenePanel::nodesSelected, this, &CSessionController::onTreeSelected);
+	connect(nodes, &CScenePanel::nodesSelected, this, [this](const std::vector<quint32> &selected) {
+		if (!selected.empty() && !m_Selecting)
+			m_Window->setEditPage(CMainWindow::PageNode);
+	});
+	// the Node page: why an edit was refused; a name of a LOD list asked for
+	connect(m_Window->nodePage(), &CNodePage::hint, this, [this](const QString &text) { m_Window->showHint(text, 8000); });
+	connect(m_Window->nodePage(), &CNodePage::selectNodeRequested, this, [this](quint32 node) {
+		if (IEditorScene *scene = activeScene())
+			scene->selectNodes(std::vector<quint32>(1, node));
+	});
 	connect(nodes, &CScenePanel::shownChanged, this, [this](const std::vector<quint32> &changed, bool shown) { setNodesShown(changed, shown); });
 	connect(nodes, &CScenePanel::materialDropped, this, [this](quint32 node, int primitive, quint64 material) {
 		QString error;
@@ -360,6 +376,7 @@ CSessionController::~CSessionController()
 	m_Window->materialsPanel()->setList(nullptr);
 	m_Window->materialsPanel()->setSamples(nullptr);
 	m_Window->scenePanel()->setScene(nullptr, nullptr);
+	m_Window->nodePage()->setScene(nullptr);
 	m_Window->scenePanel()->setDropChecker(CScenePanel::TDropChecker());
 	m_Window->scenePanel()->setShownQuery(std::function<bool(quint32)>());
 	m_Window->viewport()->setDropHandler(QString(), CViewportWidget::TDropHandler(), std::function<void()>());
@@ -778,6 +795,7 @@ void CSessionController::activate(IEditorDocument *document)
 	m_Selecting = true;
 	m_Window->materialsPanel()->setList(document ? document->materials() : nullptr);
 	m_Window->scenePanel()->setScene(document ? document->scene() : nullptr, document ? document->materials() : nullptr);
+	m_Window->nodePage()->setScene(document ? document->scene() : nullptr);
 	m_Selecting = false;
 	m_Scene->setDocument(document);
 	m_Scene->setOutlinedNodes(selectedViewNodes());
