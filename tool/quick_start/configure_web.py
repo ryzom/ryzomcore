@@ -104,6 +104,11 @@ with open(phpIni, 'w') as fo:
 			print("  - " + configLines[line])
 		print("Please improve configure_web.py appropriately and submit a pull request.")
 		print()
+	# php-cgi must not run the file a path only starts with (/login/x.log/x.php running x.log). Written at the
+	# end, where it holds whatever the lines above say, so it never depends on the wording of php.ini-development.
+	fo.write('\n')
+	fo.write('; Added by configure_web.py: run only the script the path names\n')
+	fo.write('cgi.fix_pathinfo = 0\n')
 
 # phpMyAdmin reads its configuration from its own folder and writes its cache there, so this root serves a copy of
 # the packaged one, refreshed when the package brings another release
@@ -150,6 +155,8 @@ with open(os.path.join(webPmaDir, "config.inc.php"), 'w') as fo:
 # nginx runs with this root's folder as prefix (-p), for its configuration, logs and temporary files
 def FastCgi(indent):
 	return [
+		# only a .php file that exists goes to php-cgi, never a path below another file
+		indent + "try_files      $fastcgi_script_name =404;",
 		indent + "fastcgi_pass   127.0.0.1:9041;",
 		indent + "fastcgi_index  index.php;",
 		indent + "fastcgi_param  SCRIPT_FILENAME    $document_root$fastcgi_script_name;",
@@ -161,6 +168,16 @@ def LocalOnly(indent):
 		indent + "allow 127.0.0.1;",
 		indent + "allow ::1;",
 		indent + "deny  all;",
+	] + LocalHost(indent)
+
+# A page on another site that points its own host name at 127.0.0.1 (DNS rebinding) reaches this server from this
+# machine: the local-only locations also want a local host name. The rewrite directives are not inherited by nested
+# locations, so each nested location repeats this.
+def LocalHost(indent):
+	return [
+		indent + "if ($rc_local_host = 0) {",
+		indent + "    return 403;",
+		indent + "}",
 	]
 
 nginxConf = [
@@ -173,6 +190,12 @@ nginxConf = [
 	"    default_type  application/octet-stream;",
 	"    sendfile        on;",
 	"    keepalive_timeout  65;",
+	"    map $host $rc_local_host {",
+	"        default      0;",
+	"        localhost    1;",
+	"        127.0.0.1    1;",
+	"        \"[::1]\"      1;",
+	"    }",
 	"    server {",
 	"        listen       9042;",
 	"        server_name  localhost;",
@@ -181,18 +204,22 @@ nginxConf = [
 	"        location ~ /\\.ht {",
 	"            deny  all;",
 	"        }",
+	"        # Logs are never served, wherever a script wrote one",
+	"        location ~* \\.log$ {",
+	"            return 404;",
+	"        }",
 	"        # The database console, the web admin and the installer are served to this machine only.",
 	"        # The web root stays open on the network for the in-game browser of clients on other machines.",
 	"        location ^~ /phpmyadmin {",
 ] + LocalOnly("            ") + [
 	"            root  \"" + ForwardSlashes(NeLWebDir) + "\";",
 	"            location ~ ^/phpmyadmin/(.+\\.php)$ {",
-] + FastCgi("                ") + [
+] + LocalHost("                ") + FastCgi("                ") + [
 	"            }",
 	"        }",
 ]
 for location in [ "/admin", "/setup" ]:
-	nginxConf += [ "        location ^~ " + location + " {" ] + LocalOnly("            ") + [ "            location ~ \\.php$ {" ] + FastCgi("                ") + [ "            }", "        }" ]
+	nginxConf += [ "        location ^~ " + location + " {" ] + LocalOnly("            ") + [ "            location ~ \\.php$ {" ] + LocalHost("                ") + FastCgi("                ") + [ "            }", "        }" ]
 nginxConf += [ "        location ~ \\.php$ {" ] + FastCgi("            ") + [ "        }", "    }", "}" ]
 with open(os.path.join(webNginxDir, "conf", "nginx.conf"), 'w') as fo:
 	fo.write("\n".join(nginxConf) + "\n")
