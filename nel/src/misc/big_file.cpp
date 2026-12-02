@@ -146,10 +146,13 @@ bool CBigFile::add (const std::string &sBigFileName, uint32 nOptions)
 	// Get a ThreadSafe handle on the file
 	CHandleFile		&handle= _ThreadFileArray.get(bnp.ThreadFileId);
 
-	// Open the big file.
+	// Open the big file. A file that can't be added leaves no entry, it may be added once it is repaired.
 	handle.File = nlfopen (sBigFileName, "rb");
 	if (handle.File == nullptr)
+	{
+		_BNPs.erase(bigfilenamealone);
 		return false;
+	}
 
 	// Used internally by CBigFile, use optimizations and lower case of filenames
 	bnp.InternalUse = true;
@@ -159,6 +162,7 @@ bool CBigFile::add (const std::string &sBigFileName, uint32 nOptions)
 	{
 		fclose (handle.File);
 		handle.File = nullptr;
+		_BNPs.erase(bigfilenamealone);
 		return false;
 	}
 	if (nOptions&BF_CACHE_FILE_ON_OPEN)
@@ -310,6 +314,13 @@ bool CBigFile::BNP::readHeader(FILE *file)
 #ifdef NL_BIG_ENDIAN
 		NLMISC_BSWAP32(nFilePos);
 #endif
+
+		// The readers of an entry seek to its position and allocate its size: both must be within the file
+		if ((uint64)nFilePos + nFileSize2 > nFileSize)
+		{
+			nlwarning("BNP '%s': entry '%s' of %u bytes at %u goes past the end of the file (%u bytes), the file is damaged and not read", BigFileName.c_str(), sFileName, nFileSize2, nFilePos, nFileSize);
+			return false;
+		}
 
 		if (InternalUse)
 		{
@@ -515,12 +526,20 @@ bool CBigFile::BNP::unpack(const std::string &sDestDir, TUnpackProgressCallback 
 	}
 
 	// The entry names come from the file, which may be a download: each must be a bare file name,
-	// or the write below would leave the destination directory. Nothing is unpacked otherwise.
+	// or the write below would leave the destination directory. The data of each must be within the
+	// file, as its size is allocated below. Nothing is unpacked otherwise.
+	const uint32 bnpSize = CFile::getFileSize(bnp);
 	for (uint32 i = 0; i < SFiles.size(); ++i)
 	{
 		if (!CFile::isSafeFilename(SFiles[i].Name, false))
 		{
 			nlwarning("BNP '%s': entry %u has the unsafe name '%s', nothing unpacked", BigFileName.c_str(), i, SFiles[i].Name.c_str());
+			fclose(bnp);
+			return false;
+		}
+		if ((uint64)SFiles[i].Pos + SFiles[i].Size > bnpSize)
+		{
+			nlwarning("BNP '%s': entry '%s' of %u bytes at %u goes past the end of the file (%u bytes), nothing unpacked", BigFileName.c_str(), SFiles[i].Name.c_str(), SFiles[i].Size, SFiles[i].Pos, bnpSize);
 			fclose(bnp);
 			return false;
 		}

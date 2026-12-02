@@ -1093,8 +1093,20 @@ void removeSpace(string &s)
 }
 
 // ***************************************************************************
-static void getPatchParameters(std::string &url, std::string &ver, std::vector<std::string> &patchURIs)
+// True for an https address, or for none
+static bool isHttpsOrNoPatchUrl(const std::string &url)
 {
+	return url.empty() || startsWithCaseInsensitiveAscii(url, "https://");
+}
+
+// ***************************************************************************
+// The servers the patcher downloads from. Returns the text of the error when the login answer gives one that
+// is not https, empty when they can be used.
+static std::string getPatchParameters(std::string &url, std::string &ver, std::vector<std::string> &patchURIs)
+{
+	// patchURIs always come from the login answer, url unless PatchUrl of the configuration replaces it
+	bool urlFromServer = false;
+
 	if (ClientCfg.R2Mode)
 	{
 		url = ClientCfg.PatchUrl;
@@ -1106,6 +1118,7 @@ static void getPatchParameters(std::string &url, std::string &ver, std::vector<s
 			patchURIs = R2PatchURLs;
 			url = R2BackupPatchURL;
 			ver = R2ServerVersion;
+			urlFromServer = true;
 		}
 	}
 	else
@@ -1114,13 +1127,33 @@ static void getPatchParameters(std::string &url, std::string &ver, std::vector<s
 		patchURIs = Shards[ShardSelected].PatchURIs;
 		url = Shards[ShardSelected].EmergencyPatchURL;
 		ver = Shards[ShardSelected].Version;
+		urlFromServer = true;
 
 		if (!ClientCfg.PatchUrl.empty())
+		{
 			url = ClientCfg.PatchUrl;
+			urlFromServer = false;
+		}
 
 		if (!ClientCfg.PatchVersion.empty())
 			ver = ClientCfg.PatchVersion;
 	}
+
+	// The patcher replaces the files of the client, the program included, with what these servers send: an
+	// address from the login answer must be https
+	std::string notHttps;
+	if (urlFromServer && !isHttpsOrNoPatchUrl(url))
+		notHttps = url;
+	for (uint i = 0; i < patchURIs.size() && notHttps.empty(); ++i)
+	{
+		if (!isHttpsOrNoPatchUrl(patchURIs[i]))
+			notHttps = patchURIs[i];
+	}
+	if (notHttps.empty())
+		return std::string();
+
+	nlwarning("PATCH: The login server gives the patch address '%s', which is not https: nothing is patched. The server operator must give https:// addresses in patch_urls and backup_patch_url of the domain.", notHttps.c_str());
+	return toString("The patch address '%s' given by the login server is not https (error code 73)", notHttps.c_str());
 }
 
 // ***************************************************************************
@@ -1136,7 +1169,11 @@ std::string getBGDownloaderCommandLine()
 	string url;
 	string ver;
 	std::vector<std::string> patchURIs;
-	getPatchParameters(url, ver, patchURIs);
+	if (!getPatchParameters(url, ver, patchURIs).empty())
+	{
+		// the servers must not be used and are not passed on, the reason was logged
+		return std::string();
+	}
 	std::string commandLine = /*R2ServerVersion + " " + VersionName + " " + */ url + " " + ver;
 	for (uint i = 0; i < patchURIs.size(); ++i)
 	{
@@ -1168,9 +1205,17 @@ void initPatchCheck()
 	if (!isBGDownloadEnabled())
 #endif
 	{
-		getPatchParameters(url, ver, patchURIs);
-		pPM->init(patchURIs, url, ver);
-		pPM->startCheckThread(true /* include background patchs */);
+		std::string patchUrlError = getPatchParameters(url, ver, patchURIs);
+		if (patchUrlError.empty())
+		{
+			pPM->init(patchURIs, url, ver);
+			pPM->startCheckThread(true /* include background patchs */);
+		}
+		else
+		{
+			// no check thread is started: isCheckThreadEnded() ends the check as failed, with this message
+			pPM->setErrorMessage(patchUrlError);
+		}
 	}
 #ifdef RYZOM_BG_DOWNLOADER
 	else

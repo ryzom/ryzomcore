@@ -3110,6 +3110,16 @@ void CCheckThread::run ()
 		CheckOk = false;
 		Ended = true;
 	}
+	catch (const std::exception &e)
+	{
+		// such as a failed allocation for a size read from a damaged file: the check fails, the client goes on
+		nlwarning("EXCEPTION CATCH: CCheckThread::run() failed: %s", e.what());
+		string sTranslate = CI18N::get("uiCheckEndWithErr") + " " + e.what();
+		pPM->setState(true, CI18N::get("uiCheckEndWithErr"));
+		pPM->setErrorMessage(sTranslate);
+		CheckOk = false;
+		Ended = true;
+	}
 }
 
 // ****************************************************************************
@@ -3234,6 +3244,14 @@ void CPatchThread::run()
 		nlwarning("EXCEPTION CATCH: CPatchThread::run() failed");
 		pPM->setState(true, string(e.what()));
 		// the reason goes into the error box too, as for the check thread
+		sTranslate = CI18N::get("uiPatchEndWithErr") + " " + e.what();
+		bErr = true;
+	}
+	catch (const std::exception &e)
+	{
+		// such as a failed allocation for a size read from a damaged patch: the patch fails, the client goes on
+		nlwarning("EXCEPTION CATCH: CPatchThread::run() failed: %s", e.what());
+		pPM->setState(true, string(e.what()));
 		sTranslate = CI18N::get("uiPatchEndWithErr") + " " + e.what();
 		bErr = true;
 	}
@@ -3465,11 +3483,12 @@ void CPatchThread::processFile (CPatchManager::SFileToPatch &rFTP)
 			}
 
 			OutFilename = pPM->ClientPatchPath + NLMISC::CFile::getFilename(rFTP.FileName);
-			// try to unpack the file, taking the SHA1 of what it holds on the way
+			// try to unpack the file, taking the SHA1 of what it holds on the way; it must have the size the
+			// description gives for the last version
 			CHashKey archiveSHA1;
 			try
 			{
-				if (!unpackLZMA(pPM->ClientPatchPath + lzmaFile, OutFilename + ".tmp", archiveSHA1))
+				if (!unpackLZMA(pPM->ClientPatchPath + lzmaFile, OutFilename + ".tmp", archiveSHA1, rFTP.FinalFileSize))
 				{
 					// fallback to standard patch method
 					pPM->deleteFile(pPM->ClientPatchPath + lzmaFile, false, false);
@@ -3768,6 +3787,15 @@ void CScanDataThread::run ()
 		CheckOk = false;
 		Ended = true;
 	}
+	catch (const std::exception &e)
+	{
+		// such as a failed allocation for a size read from a damaged file
+		nlwarning("EXCEPTION CATCH: CScanDataThread::run() failed: %s", e.what());
+		string sTranslate = CI18N::get("uiCheckEndWithErr") + " " + e.what();
+		pPM->setState(true, sTranslate);
+		CheckOk = false;
+		Ended = true;
+	}
 }
 
 
@@ -3935,7 +3963,6 @@ bool CPatchManager::extract(const std::string& patchPath,
 							void (*stopFun)() )
 {
 	nlassert(sourceFilename.size() == extractPath.size());
-	CPatchManager *pPM = CPatchManager::getInstance();
 
 	bool ok = false;
 	for (uint32 j = 0; j < extractPath.size() && !ok; ++j)
@@ -3951,6 +3978,9 @@ bool CPatchManager::extract(const std::string& patchPath,
 		// nothing to extract
 		return false;
 	}
+
+#if 0 // Writes unquoted bnp entry names into a .bat that it runs; its callers (client_background_downloader, client_install) are not built
+	CPatchManager *pPM = CPatchManager::getInstance();
 
 	// extract
 	uint nblab = 0;
@@ -4038,6 +4068,15 @@ bool CPatchManager::extract(const std::string& patchPath,
 	}
 
 	return true;
+#else
+	nlunreferenced(patchPath);
+	nlunreferenced(sourceFilename);
+	nlunreferenced(updateBatchFilename);
+	nlunreferenced(execName);
+	nlunreferenced(stopFun);
+	nlwarning("PATCH: CPatchManager::extract() is disabled, as it wrote unchecked names into a script it ran: nothing is extracted");
+	return false;
+#endif
 }
 
 

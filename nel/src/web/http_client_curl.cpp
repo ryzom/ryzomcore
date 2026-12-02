@@ -65,6 +65,12 @@ void releaseCurl()
 size_t CCurlHttpClient::writeDataFromCurl(void *buffer, size_t size, size_t nmemb, void *pHttpClient)
 {
 	CCurlHttpClient * httpClient = static_cast<CCurlHttpClient*>(pHttpClient);
+	if (httpClient->m_MaxReceiveSize != 0 && (uint64)httpClient->_ReceiveBuffer.size() + size * nmemb > httpClient->m_MaxReceiveSize)
+	{
+		// a short count ends the transfer, curl_easy_perform() fails
+		nlwarning("HTTP: The answer is larger than %u bytes, the request is ended", httpClient->m_MaxReceiveSize);
+		return 0;
+	}
 	httpClient->pushReceivedData((uint8*)buffer, (uint)(size*nmemb));
 	return size*nmemb;
 }

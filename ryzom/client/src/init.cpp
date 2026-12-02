@@ -44,6 +44,7 @@
 #include "nel/misc/system_utils.h"
 #include "nel/misc/streamed_package_manager.h"
 #include "nel/web/http_package_provider.h"
+#include "nel/web/curl_certificates.h"
 #include "nel/misc/cmd_args.h"
 // 3D Interface.
 #include "nel/3d/bloom_effect.h"
@@ -1112,6 +1113,12 @@ void prelogInit()
 
 		initStreamedPackageManager(ProgressBar);
 		addPreDataPaths(ProgressBar);
+
+		// The certificates that https servers are verified with, the hosts of the streamed packages among
+		// them. The bundle is looked up in the data paths just added, and loaded here once, on this thread,
+		// before a streamed file is asked for.
+		if (!ClientCfg.CurlCABundle.empty())
+			NLWEB::CCurlCertificates::addCertificateFile(ClientCfg.CurlCABundle);
 
 		FPU_CHECKER_ONCE
 		{
