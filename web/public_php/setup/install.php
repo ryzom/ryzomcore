@@ -23,6 +23,13 @@ $shardWin = (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN');
 				Already installed.
 			</div>
 
+<?php } else if ($_POST && (!isset($_POST['nelSetupInstallToken']) || !is_string($_POST['nelSetupInstallToken'])
+	|| !hash_equals($_SESSION['nelSetupInstallToken'], $_POST['nelSetupInstallToken']))) { ?>
+
+			<div class="alert alert-danger" role="alert">
+				This form did not come from the installer page of this session. Nothing was installed. <a href="install.php">Open the installer again</a>.
+			</div>
+
 <?php } else if ($_POST) { ?>
 
 <?php
@@ -153,7 +160,7 @@ $shardWin = (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN');
 	if ($continue) { // NOTE: Also test if this is reachable when not Service role
 		$con = mysqli_connect($_POST["nelSqlHostname"], $_POST["nelSqlUsername"], $_POST["nelSqlPassword"], NULL, $_POST["nelSqlPort"]);
 		if (mysqli_connect_errno()) {
-			printalert("danger", "Failed to connect to Service SQL: " . mysqli_connect_error());
+			printalert("danger", "Failed to connect to Service SQL: " . htmlentities(mysqli_connect_error()));
 			$continue = false;
 			$con = null;
 		} else {
@@ -377,6 +384,7 @@ $shardWin = (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN');
 			</script>
 
 			<form class="form-horizontal" role="form" method="POST" action="" enctype="application/x-www-form-urlencoded">
+				<input type="hidden" name="nelSetupInstallToken" value="<?php print htmlentities($_SESSION['nelSetupInstallToken']); ?>">
 				<div class="panel panel-default">
 					<div class="panel-heading">
 						<h2 class="panel-title">Roles</h2>

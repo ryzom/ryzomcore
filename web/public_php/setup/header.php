@@ -28,6 +28,70 @@ if (file_exists(dirname(__DIR__) . '/setup.disabled')) {
 	throw new SystemExit();
 }
 
+// Before the install there is no setup password yet, and whoever runs the
+// installer first picks the database server, the setup password and the
+// administrator account. The installer is served to this machine, and to
+// another machine only after the operator has put an install key of at least
+// 16 characters in private_php/setup_install_key.txt (beside public_php,
+// outside the web root) and the visitor has typed it.
+function setup_addr_is_loopback($addr)
+{
+	return $addr === '::1' || preg_match('/^(::ffff:)?127\.[0-9]+\.[0-9]+\.[0-9]+$/', $addr) === 1;
+}
+
+function setup_request_is_local()
+{
+	// a web server that takes the client address from a request header (as
+	// mod_remoteip or real_ip do for a trusted proxy) lets the request choose
+	// REMOTE_ADDR; the local end of the connection it cannot choose
+	return setup_addr_is_loopback(isset($_SERVER['REMOTE_ADDR']) ? (string)$_SERVER['REMOTE_ADDR'] : '')
+		&& setup_addr_is_loopback(isset($_SERVER['SERVER_ADDR']) ? (string)$_SERVER['SERVER_ADDR'] : '');
+}
+
+function setup_install_key()
+{
+	$file = dirname(dirname(__DIR__)) . '/private_php/setup_install_key.txt';
+	if (!is_file($file))
+		return '';
+	$key = trim((string)@file_get_contents($file));
+	return strlen($key) >= 16 ? $key : '';
+}
+
+function setup_install_gate_page($message, $showForm)
+{
+	header('HTTP/1.1 403 Forbidden');
+	header('Cache-Control: no-store');
+?><!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Ryzom Core | Install</title>
+		<link href="css/bootstrap.min.css" rel="stylesheet">
+	</head>
+	<body>
+		<div style="margin-left: auto; margin-right: auto; padding-left: 24px; padding-right: 24px; padding-bottom: 24px; max-width: 640px;">
+			<div class="page-header">
+				<h1>Ryzom Core <small>Install</small></h1>
+			</div>
+			<?php print $message; ?>
+<?php if ($showForm) { ?>
+			<form class="form" role="form" method="POST" action="install.php" enctype="application/x-www-form-urlencoded">
+				<div class="input-group">
+					<label for="nelSetupInstallKey" class="sr-only">Install key</label>
+					<input type="password" class="form-control" id="nelSetupInstallKey" name="nelSetupInstallKey" placeholder="Install key">
+					<span class="input-group-btn">
+						<input type="submit" value="Continue" class="btn btn-primary">
+					</span>
+				</div>
+			</form>
+<?php } ?>
+		</div>
+	</body>
+</html>
+<?php
+}
+
 if (file_exists( '../config.php')) {
 	session_start();
 	if ((!isset($_SESSION['nelSetupAuthenticated'])) || $_SESSION['nelSetupAuthenticated'] != 1) {
@@ -37,10 +101,35 @@ if (file_exists( '../config.php')) {
 			throw new SystemExit();
 		}
 	}
-} else if (basename($_SERVER["SCRIPT_NAME"]) != "install.php") {
-	header("Cache-Control: max-age=1");
-	header('Location: install.php', true, 303);
-	throw new SystemExit();
+} else {
+	session_start();
+	if (!setup_request_is_local() && (!isset($_SESSION['nelSetupInstallKey']) || $_SESSION['nelSetupInstallKey'] !== 1)) {
+		$installKey = setup_install_key();
+		$intro = '<p>This site is not installed yet. The installer is served to the server itself: open <code>/setup/</code> there through <code>localhost</code>, or run <code>php setup/setup_cli.php install</code> in the public PHP folder.</p>';
+		if ($installKey === '') {
+			setup_install_gate_page($intro . '<p>To install from another machine, put an install key of at least 16 characters in <code>private_php/setup_install_key.txt</code> on the server (beside <code>public_php</code>, outside the web root), then reload this page.</p>', false);
+			throw new SystemExit();
+		}
+		if (isset($_POST['nelSetupInstallKey']) && is_string($_POST['nelSetupInstallKey']) && hash_equals($installKey, $_POST['nelSetupInstallKey'])) {
+			session_regenerate_id(true);
+			$_SESSION['nelSetupInstallKey'] = 1;
+			header("Cache-Control: max-age=1");
+			header('Location: install.php', true, 303);
+			throw new SystemExit();
+		}
+		$wrongKey = isset($_POST['nelSetupInstallKey']) ? '<div class="alert alert-danger" role="alert">Wrong install key.</div>' : '';
+		setup_install_gate_page($wrongKey . $intro . '<p>To install from this machine, type the install key that is in <code>private_php/setup_install_key.txt</code> on the server.</p>', true);
+		throw new SystemExit();
+	}
+	// the install form carries this token: a post that another site makes the
+	// browser send arrives without the session, so without the token
+	if (!isset($_SESSION['nelSetupInstallToken']) || !is_string($_SESSION['nelSetupInstallToken']))
+		$_SESSION['nelSetupInstallToken'] = bin2hex(random_bytes(32));
+	if (basename($_SERVER["SCRIPT_NAME"]) != "install.php") {
+		header("Cache-Control: max-age=1");
+		header('Location: install.php', true, 303);
+		throw new SystemExit();
+	}
 }
 
 ?><!DOCTYPE html>
