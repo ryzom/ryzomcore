@@ -2302,3 +2302,66 @@ TEST(MtledCtrl, TheNotedPathsOfTheWindowHideNothingOfTheProjectAndLeaveNoPieceOf
 		EXPECT_EQ(std::string::npos, menu.toString().find("Q:")) << menu.toString().substr(0, 2000);
 	});
 }
+
+/// view.turn_to and view.orientation: the views of the navigation cube by name, at once, about the same target at the same
+/// distance, each a step of the view history
+TEST(MtledCtrl, TheViewsOfTheNavigationCube)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeObjModel("models/crate.obj");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/crate.obj\"}"), 70000);
+		const CJsonValue start = ok(client, "view.orientation");
+		EXPECT_TRUE(start.get("view").isNull()) << "the first view of a scene is between the views of the cube: " << start.toString();
+		EXPECT_EQ(start.get("nearest").getString(), "top-front-left") << start.toString();
+		EXPECT_TRUE(start.get("navigation_cube").get("shown").getBool());
+		EXPECT_TRUE(start.get("navigation_cube").get("drawn").getBool()) << start.toString();
+		EXPECT_EQ(start.get("navigation_cube").get("box").size(), 3u);
+		EXPECT_FALSE(start.get("navigation_cube").get("turning").getBool());
+		const double distance = start.get("target_distance").getNumber();
+
+		const CJsonValue top = ok(client, "view.turn_to", json("{\"view\": \"top\"}"));
+		EXPECT_EQ(top.get("view").getString(), "top") << top.toString();
+		EXPECT_NEAR(top.get("pitch_degrees").getNumber(), -90.0, 1e-3);
+		EXPECT_NEAR(top.get("up").at(1).getNumber(), 1.0, 1e-4) << "+Y up the screen from the top";
+		EXPECT_NEAR(top.get("direction").at(2).getNumber(), -1.0, 1e-4);
+		EXPECT_EQ(top.get("target").toString(), start.get("target").toString());
+		EXPECT_NEAR(top.get("target_distance").getNumber(), distance, distance * 1e-4);
+		// the faces of an edge or a corner in any order
+		const CJsonValue corner = ok(client, "view.turn_to", json("{\"view\": \"right-front-top\"}"));
+		EXPECT_EQ(corner.get("view").getString(), "top-front-right") << corner.toString();
+		EXPECT_NEAR(corner.get("heading_degrees").getNumber(), 135.0, 1e-3);
+		EXPECT_NEAR(corner.get("roll_degrees").getNumber(), 0.0, 1e-3);
+		EXPECT_EQ(ok(client, "view.turn_to", json("{\"view\": \"front-left\"}")).get("view").getString(), "front-left");
+		EXPECT_EQ(ok(client, "view.camera").get("target").toString(), start.get("target").toString());
+		EXPECT_NE(refused(client, "view.turn_to", json("{\"view\": \"top-bottom\"}")).find("top-front-right"), std::string::npos);
+		EXPECT_FALSE(refused(client, "view.turn_to", json("{\"view\": \"sideways\"}")).empty());
+		EXPECT_FALSE(refused(client, "view.turn_to").empty()) << "the view is required";
+		// a step of the view history each
+		ok(client, "view.history", json("{\"step\": \"previous\"}"));
+		EXPECT_EQ(ok(client, "view.orientation").get("view").getString(), "top-front-right");
+		// home: the first view, its framing included
+		const CJsonValue home = ok(client, "view.turn_to", json("{\"view\": \"home\"}"));
+		EXPECT_TRUE(home.get("view").isNull());
+		for (uint i = 0; i < 3; ++i)
+		{
+			EXPECT_NEAR(home.get("direction").at(i).getNumber(), start.get("direction").at(i).getNumber(), 1e-4);
+			EXPECT_NEAR(home.get("target").at(i).getNumber(), start.get("target").at(i).getNumber(), 1e-4);
+		}
+		// the menu's entries do the same: View > Orientation > Bottom, the bottom view with -Y up the screen
+		ok(client, "ui.action", json("{\"action\": \"View/Orientation/Bottom\"}"));
+		const CJsonValue bottom = ok(client, "view.orientation");
+		EXPECT_EQ(bottom.get("view").getString(), "bottom") << bottom.toString();
+		EXPECT_NEAR(bottom.get("up").at(1).getNumber(), -1.0, 1e-4);
+		// the cube hidden (View > Navigation Cube), the turns still work
+		ok(client, "ui.action", json("{\"action\": \"View/Navigation Cube\", \"checked\": false}"));
+		const CJsonValue hidden = ok(client, "view.turn_to", json("{\"view\": \"back\"}"));
+		EXPECT_FALSE(hidden.get("navigation_cube").get("shown").getBool());
+		EXPECT_FALSE(hidden.get("navigation_cube").get("drawn").getBool());
+		EXPECT_EQ(hidden.get("view").getString(), "back");
+		ok(client, "ui.action", json("{\"action\": \"View/Navigation Cube\", \"checked\": true}"));
+		EXPECT_TRUE(ok(client, "view.orientation").get("navigation_cube").get("shown").getBool());
+	});
+}

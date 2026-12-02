@@ -111,8 +111,9 @@ public:
 	uint32 height() const { return m_Height; }
 
 	/// Draws one frame. With swap false the frame stays in the back buffer for readBack(). False when
-	/// nothing could be drawn (no driver, a window without area, a lost device).
-	bool render(bool swap = true);
+	/// nothing could be drawn (no driver, a window without area, a lost device). overlay false leaves the
+	/// overlay out (setOverlay): a picture of the scene alone.
+	bool render(bool swap = true, bool overlay = true);
 	/// The back buffer, top row first: call after render(false).
 	void readBack(NLMISC::CBitmap &bitmap);
 
@@ -121,6 +122,8 @@ public:
 	const NL3D::CFrustum &frustum() const { return m_Frustum; }
 	/// The three-quarter view of the Zone Painter on the whole scene; clears nothing of the view history.
 	void resetView();
+	/// The camera and the target of that view, without placing them (the home view of the navigation cube).
+	void homeView(NLMISC::CMatrix &camera, NLMISC::CVector &target) const;
 	/// Frames the whole scene (Z), keeping the view direction; a view history step.
 	void frameAll();
 	/// Frames a box (a selection), keeping the view direction; a view history step.
@@ -203,6 +206,12 @@ public:
 	/// The display scale of the view (device pixels per pixel): the outline keeps its thickness on the screen.
 	void setDisplayScale(float scale) { m_DisplayScale = scale > 0.f ? scale : 1.f; }
 	float displayScale() const { return m_DisplayScale; }
+	/// A picture drawn over the frame, last, by render with overlay (the navigation cube): rows from the top of RGBA bytes
+	/// premultiplied by their alpha (stride bytes a row), its top left corner at left, top in device pixels of the view,
+	/// texel for pixel. It is kept when the driver comes again (init).
+	void setOverlay(const uint8 *rgba, uint32 width, uint32 height, uint32 stride, sint32 left, sint32 top);
+	void clearOverlay();
+	bool hasOverlay() const { return m_OverlayWidth != 0 && m_OverlayHeight != 0; }
 	/// The colour of the selection outline (the colour of the flash of the selection) and its thickness in device pixels.
 	static NLMISC::CRGBA outlineColour();
 	float outlineThickness() const;
@@ -335,6 +344,8 @@ private:
 	/// A quad over the whole target with four sets of texture coordinates: the mask's at the pixel offsets of stages 0 to 2,
 	/// and at the pixel itself on stage 3.
 	void drawMaskQuad(NL3D::CMaterial &material, const float offsets[3][2]);
+	/// The overlay over the frame (setOverlay), blended by its alpha.
+	void drawOverlay();
 	/// The landscape model in the scene, made with the scene or the bank, its visible zones added.
 	void createLandscape();
 	void destroyLandscape();
@@ -433,6 +444,19 @@ private:
 	uint m_LandscapeLines = 0;
 	uint m_OutlinedDrawn = 0;
 	std::string m_OutlineProblem;
+
+	/// The overlay: its picture in a texture of a power of two on each side (the picture at its top left), its size and place,
+	/// the texture made from it (with the driver) and whether the picture changed since it was taken.
+	std::vector<uint8> m_OverlayPixels;
+	uint32 m_OverlayWidth = 0;
+	uint32 m_OverlayHeight = 0;
+	uint32 m_OverlayTextureSize = 0;
+	sint32 m_OverlayLeft = 0;
+	sint32 m_OverlayTop = 0;
+	NLMISC::CSmartPtr<NL3D::ITexture> m_OverlayTexture;
+	bool m_OverlayChanged = false;
+	NL3D::CMaterial m_OverlayMaterial;
+	NL3D::CVertexBuffer m_OverlayVertices;
 };
 
 #endif // NL_MATERIAL_EDITOR_VIEWPORT_CORE_H

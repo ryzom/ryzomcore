@@ -117,6 +117,10 @@ public:
 	bool highlightSelection() const;
 	void setHighlightSelection(bool highlight);
 
+	/// The navigation cube at the top right of the view (View > Navigation Cube), on when never set.
+	bool navigationCube() const;
+	void setNavigationCube(bool shown);
+
 	/// The panel under the view, the Messages and Log tabs: shown, or its tab bar alone (the default), and the tab shown
 	/// (0 Messages, 1 Log). Its height when shown is a size of the layout (Reset Layout forgets it); 0 when never set.
 	bool bottomPanelShown() const;

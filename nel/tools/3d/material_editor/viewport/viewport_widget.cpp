@@ -31,13 +31,16 @@
 #include <QDropEvent>
 #include <QFocusEvent>
 #include <QGuiApplication>
+#include <QHelpEvent>
 #include <QKeyEvent>
 #include <QMetaMethod>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QResizeEvent>
 #include <QScreen>
 #include <QSurfaceFormat>
+#include <QToolTip>
 #include <QWheelEvent>
 #include <QWindow>
 
@@ -71,10 +74,17 @@ QPointF eventPosition(const QMouseEvent *event)
 CViewportWidget::CViewportWidget(QWidget *parent)
     : QWidget(parent)
     , m_Input(m_Core.navigation())
+    , m_Cube(m_Core)
 {
 	setObjectName("viewport");
-	setFocusPolicy(Qt::StrongFocus);
+	// a press takes the focus in mousePressEvent, but for a press on the navigation cube, which leaves it where it is
+	setFocusPolicy(Qt::TabFocus);
 	setMinimumSize(64, 64);
+	// the pointer over the navigation cube without a button held
+	setMouseTracking(true);
+	// nobody sees a window of the offscreen platform: the cube turns the view at once there
+	if (QGuiApplication::platformName() == "offscreen")
+		m_Cube.setTurnMilliseconds(0);
 	m_Native = nativePlatform();
 	if (m_Native)
 	{
@@ -273,6 +283,12 @@ void CViewportWidget::updateTimer()
 void CViewportWidget::renderFrame()
 {
 	emit frameStarted();
+	// the turn of the navigation cube moves on, and the cube follows the camera over this frame; the pointer's shape follows
+	// what of it is under the pointer now, unless a button is held
+	const SCubeHit hovered = m_Cube.hovered();
+	m_Cube.beforeFrame(palette());
+	if (m_Cube.hovered() != hovered && QGuiApplication::mouseButtons() == Qt::NoButton)
+		updateCubeCursor();
 	m_Core.render(true);
 	reportFrameProblems();
 }
@@ -322,6 +338,23 @@ void CViewportWidget::updateDrawingSize()
 
 bool CViewportWidget::event(QEvent *event)
 {
+	if (event->type() == QEvent::ToolTip)
+	{
+		// what a click on the navigation cube does; the rest of the view has no tooltip
+		const QHelpEvent *help = static_cast<const QHelpEvent *>(event);
+		const QString tip = CNavCubeControl::toolTip(m_Cube.hitAt(devicePoint(QPointF(help->pos()))));
+		if (tip.isEmpty())
+			QToolTip::hideText();
+		else
+			QToolTip::showText(help->globalPos(), tip, this);
+		return true;
+	}
+	if (event->type() == QEvent::Leave && !m_Cube.pressed())
+	{
+		m_Cube.leave();
+		if (!m_Input.emptyPressPans())
+			unsetCursor();
+	}
 	const bool result = QWidget::event(event);
 	// Another display scale (the window moved to another monitor, the scale of the system changed)
 	// keeps the logical size, so no resize comes: the drawing size of the driver follows here
@@ -360,7 +393,8 @@ QImage CViewportWidget::grabFrame(QString *error)
 		return QImage();
 	}
 	emit frameStarted();
-	const bool drawn = m_Core.render(false);
+	// the scene, without the navigation cube over it
+	const bool drawn = m_Core.render(false, false);
 	reportFrameProblems();
 	if (!drawn)
 	{
@@ -371,6 +405,20 @@ QImage CViewportWidget::grabFrame(QString *error)
 	NLMISC::CBitmap frame;
 	m_Core.readBack(frame);
 	return CSampleRenderer::toImage(frame);
+}
+
+QImage CViewportWidget::grabShownFrame(QString *error)
+{
+	const QImage frame = grabFrame(error);
+	QPoint place;
+	const QImage cube = frame.isNull() ? QImage() : m_Cube.picture(palette(), place);
+	if (cube.isNull())
+		return frame;
+	QImage shown = frame.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+	QPainter painter(&shown);
+	painter.drawImage(place, cube);
+	painter.end();
+	return shown.convertToFormat(frame.format());
 }
 
 QImage CViewportWidget::grabFrameAt(const QSize &size, QString *error)
@@ -390,7 +438,7 @@ QImage CViewportWidget::grabFrameAt(const QSize &size, QString *error)
 	m_Hidden->resize(size.width(), size.height());
 	m_Core.resize((uint32)size.width(), (uint32)size.height());
 	emit frameStarted();
-	const bool drawn = m_Core.render(false);
+	const bool drawn = m_Core.render(false, false);
 	reportFrameProblems();
 	NLMISC::CBitmap frame;
 	if (drawn)
@@ -427,8 +475,33 @@ void CViewportWidget::updateCursor(Qt::MouseButtons buttons, Qt::KeyboardModifie
 		unsetCursor();
 }
 
+QPointF CViewportWidget::devicePoint(const QPointF &position) const
+{
+	return position * devicePixelRatioF();
+}
+
+void CViewportWidget::updateCubeCursor()
+{
+	if (m_Cube.dragging())
+		setCursor(Qt::SizeAllCursor);
+	else if (m_Cube.hovered().Kind != SCubeHit::None)
+		setCursor(Qt::PointingHandCursor);
+	else
+		unsetCursor();
+}
+
 void CViewportWidget::mousePressEvent(QMouseEvent *event)
 {
+	// a left press alone on the navigation cube is the cube's: it neither selects nor pans, and the keyboard focus stays where
+	// it is; another button held with it ends the cube's press and goes to the view
+	if (m_Cube.pressed())
+		m_Cube.cancel();
+	else if (event->button() == Qt::LeftButton && event->buttons() == Qt::LeftButton && m_Cube.press(devicePoint(eventPosition(event))))
+	{
+		updateCubeCursor();
+		event->accept();
+		return;
+	}
 	setFocus(Qt::MouseFocusReason);
 	// a press of another button ends a left press on empty space
 	m_Input.cancelEmptyPress();
@@ -459,6 +532,14 @@ void CViewportWidget::mousePressEvent(QMouseEvent *event)
 
 void CViewportWidget::mouseReleaseEvent(QMouseEvent *event)
 {
+	if (m_Cube.pressed() && event->button() == Qt::LeftButton)
+	{
+		// a click turns the view, a drag ends its orbit
+		m_Cube.release(devicePoint(eventPosition(event)));
+		updateCubeCursor();
+		event->accept();
+		return;
+	}
 	if (event->button() == Qt::LeftButton)
 	{
 		const QPoint at = eventPosition(event).toPoint();
@@ -483,11 +564,46 @@ void CViewportWidget::mouseReleaseEvent(QMouseEvent *event)
 	}
 	m_Input.mouseRelease(eventPosition(event), QSizeF(size()), event->button(), event->modifiers());
 	updateCursor(event->buttons(), event->modifiers());
+	// the last button released: the pointer is over the navigation cube or not
+	if (event->buttons() == Qt::NoButton)
+	{
+		m_Cube.hover(devicePoint(eventPosition(event)));
+		updateCubeCursor();
+	}
 	event->accept();
+}
+
+void CViewportWidget::mouseDoubleClickEvent(QMouseEvent *event)
+{
+	// the second press of a double click on the navigation cube is no new click: the first one turns the view
+	if (event->button() == Qt::LeftButton && m_Cube.hitAt(devicePoint(eventPosition(event))).Kind != SCubeHit::None)
+	{
+		event->accept();
+		return;
+	}
+	QWidget::mouseDoubleClickEvent(event);
 }
 
 void CViewportWidget::mouseMoveEvent(QMouseEvent *event)
 {
+	// a press of the cube whose release the view did not see (a dialog took the input, another window the pointer) ends
+	if (m_Cube.pressed() && !(event->buttons() & Qt::LeftButton))
+		m_Cube.cancel();
+	if (m_Cube.pressed())
+	{
+		m_Cube.move(devicePoint(eventPosition(event)));
+		updateCubeCursor();
+		event->accept();
+		return;
+	}
+	if (event->buttons() == Qt::NoButton)
+	{
+		// the pointer over the view without a button: what of the navigation cube it is on (no navigation moves then)
+		m_Cube.hover(devicePoint(eventPosition(event)));
+		updateCubeCursor();
+		event->accept();
+		return;
+	}
 	if (m_Input.emptyPress() && (event->buttons() & Qt::LeftButton))
 		m_Input.emptyPressMove(eventPosition(event), QSizeF(size()));
 	m_Input.mouseMove(eventPosition(event), QSizeF(size()), event->buttons(), event->modifiers());
@@ -589,8 +705,10 @@ void CViewportWidget::keyPressEvent(QKeyEvent *event)
 
 void CViewportWidget::focusOutEvent(QFocusEvent *event)
 {
-	// the release of a press may never come (another window took the focus): a pan from empty space ends, without a click
+	// the release of a press may never come (another window took the focus): a pan from empty space ends, without a click,
+	// and so does a press on the navigation cube
 	m_Input.cancelEmptyPress();
+	m_Cube.cancel();
 	m_LeftPress = QPoint(-1, -1);
 	unsetCursor();
 	QWidget::focusOutEvent(event);

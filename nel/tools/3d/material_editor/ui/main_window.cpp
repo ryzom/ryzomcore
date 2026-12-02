@@ -336,6 +336,47 @@ void CMainWindow::createActions()
 	m_ViewRedoAction = new QAction("&Next View\tShift+Y", this);
 	connect(m_ViewRedoAction, &QAction::triggered, this, [this]() { m_Viewport->core().navigation().viewRedo(); });
 
+	// the navigation cube at the top right of the view, and the views it turns to: keys of the view, as F and G, after the
+	// numeric keypad's cross (1 the front, 3 the right, 7 the top, with Ctrl the opposite side)
+	m_NavCubeAction = new QAction("Navigation &Cube", this);
+	m_NavCubeAction->setObjectName("navigationCubeAction");
+	m_NavCubeAction->setCheckable(true);
+	m_NavCubeAction->setChecked(m_Settings->navigationCube());
+	m_NavCubeAction->setToolTip("Show the cube at the top right of the view: it turns with the view, a click on a face, an edge or a corner turns the "
+	                            "view to look from there, and a drag on it orbits");
+	connect(m_NavCubeAction, &QAction::toggled, this, [this](bool on) {
+		m_Viewport->navigationCube().setShown(on);
+		m_Settings->setNavigationCube(on);
+	});
+	QAction *home = new QAction("&Home View", this);
+	home->setObjectName("homeViewAction");
+	home->setShortcut(QKeySequence(Qt::Key_Home));
+	home->setToolTip("Turn the view to the first view of a scene: the whole scene, framed from above the front left (Home in the view)");
+	connect(home, &QAction::triggered, this, [this]() { m_Viewport->navigationCube().turnHome(); });
+	m_OrientationActions.append(home);
+	struct SStraightView
+	{
+		const char *Text;
+		const char *Side;
+		SCubeView View;
+		QKeySequence Key;
+	};
+	const SStraightView straightViews[] = { { "&Front", "front", NavCube::Front, QKeySequence(Qt::Key_1) },
+		{ "&Back", "back", NavCube::Back, QKeySequence(Qt::CTRL | Qt::Key_1) }, { "&Left", "left", NavCube::Left, QKeySequence(Qt::CTRL | Qt::Key_3) },
+		{ "&Right", "right", NavCube::Right, QKeySequence(Qt::Key_3) }, { "&Top", "top", NavCube::Top, QKeySequence(Qt::Key_7) },
+		{ "B&ottom", "bottom", NavCube::Bottom, QKeySequence(Qt::CTRL | Qt::Key_7) } };
+	for (const SStraightView &entry : straightViews)
+	{
+		QAction *action = new QAction(entry.Text, this);
+		action->setObjectName(QString("viewAction_%1").arg(QString::fromLatin1(entry.Side)));
+		action->setShortcut(entry.Key);
+		action->setToolTip(QString("Turn the view to look at the %1 of the scene, keeping what it looks at and its distance (%2 in the view)")
+		        .arg(QString::fromLatin1(entry.Side), entry.Key.toString(QKeySequence::NativeText)));
+		const SCubeView view = entry.View;
+		connect(action, &QAction::triggered, this, [this, view]() { m_Viewport->navigationCube().turnTo(view); });
+		m_OrientationActions.append(action);
+	}
+
 	m_GridAction = new QAction(Icons::grid(), "&Grid", this);
 	m_GridAction->setObjectName("gridAction");
 	m_GridAction->setCheckable(true);
@@ -546,11 +587,12 @@ void CMainWindow::createPanels()
 	m_Viewport->setDriverChoice(m_ActiveDriver);
 	// F, G, F3 and F4 are keys of the view, as Z is: the tree, the sample grids and the fields keep their type-ahead, and a
 	// combo box F4 opening its list (the View menu shows F3 and F4 with its entries)
-	for (QAction *action : { m_FrameSelectionAction, m_GridAction, m_WireframeKeyAction, m_EdgedFacesKeyAction })
+	for (QAction *action : QList<QAction *>({ m_FrameSelectionAction, m_GridAction, m_WireframeKeyAction, m_EdgedFacesKeyAction }) + m_OrientationActions)
 	{
 		action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
 		m_Viewport->addAction(action);
 	}
+	m_Viewport->navigationCube().setShown(m_NavCubeAction->isChecked());
 	m_ViewportMessage = new QLabel();
 	m_ViewportMessage->setObjectName("viewportMessage");
 	m_ViewportMessage->setWordWrap(true);
@@ -908,10 +950,21 @@ void CMainWindow::createMenus()
 	view->addAction(m_FrameSelectionAction);
 	view->addAction(m_ViewUndoAction);
 	view->addAction(m_ViewRedoAction);
+	QMenu *orientation = view->addMenu("Or&ientation");
+	orientation->setObjectName("orientationMenu");
+	orientation->setToolTipsVisible(true);
+	for (int i = 0; i < m_OrientationActions.size(); ++i)
+	{
+		orientation->addAction(m_OrientationActions[i]);
+		// the home view apart from the straight views
+		if (i == 0)
+			orientation->addSeparator();
+	}
 	view->addSeparator();
 	view->addAction(m_GridAction);
 	view->addAction(m_HighlightAction);
 	view->addAction(m_OutlineAction);
+	view->addAction(m_NavCubeAction);
 	QMenu *show = view->addMenu("Sho&w");
 	show->setObjectName("showMenu");
 	show->setToolTipsVisible(true);
@@ -1183,7 +1236,8 @@ QImage CMainWindow::grabWindow(QString *viewError)
 		return image;
 	}
 	QString error;
-	QImage frame = m_Viewport->grabFrame(&error);
+	// the view as it is shown, the navigation cube included
+	QImage frame = m_Viewport->grabShownFrame(&error);
 	if (frame.isNull())
 	{
 		if (viewError)

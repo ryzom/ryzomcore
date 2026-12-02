@@ -774,7 +774,7 @@ void methodGrab(CEditorCtrl &ctrl, CCtrlCall &call)
 		CViewportWidget *view = ctrl.window()->viewport();
 		if ((target == view || target->isAncestorOf(view)) && view->isVisible())
 		{
-			const QImage frame = view->grabFrame(&viewError);
+			const QImage frame = view->grabShownFrame(&viewError);
 			if (!frame.isNull())
 			{
 				QImage composed = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);

@@ -25,6 +25,7 @@ Material script. The panels and the view work on the interfaces of
 | `ui/` | `CMainWindow` (the menus, the start page, File > Open and Open Recent, drops), `CPanelFrame`, the Scene panel (`CScenePanel`, `CSceneTreeView`, `CSceneTreeModel`), the Materials panel (`CMaterialsPanel`, `CSampleGridView`, `CSampleSlotDelegate`, `CMaterialListModel`), the Material panel (`CMaterialPanel`, `CMaterialRollouts`), the Multi/Sub-Object panel (`CMultiSubPanel`), the samples (`CSampleCache`), the scene in the window (`CSessionController`: opening, the selection, the assignments, saving), the binding to `doc/` (`document_binding.*`), the file types (`model_formats`), the Lighting panel (`CLightingPanel` in its `CLightingPopup`) and the lighting state it edits (`CLightingController`), the Panoply drop-down (`CPanoplySelector`), the File commands Save As glTF, Save NeL Data in Sidecar / in Model File, Export Scene and Export Scene and Lightmaps with their progress and result (`CSceneFileCommands`, `scene_file_commands.*`) |
 | `ui/edit_interfaces.h` | what the panels and the view need from a document: `IMaterialEditTarget` (one material), `IMaterialList` (the materials, their uses and the Multi/Sub-Object slots), `IEditorScene` (the node tree, the selection, the assignments), `IEditorDocument` (one model), `IDocumentSession` (the models of the session) |
 | `viewport/` | `CViewportCore` (driver, scene, camera, lights, navigation; no Qt), `CViewportWidget` (the native widget, or a hidden native window on the offscreen platform), `CHiddenWindow`, `CNavInput` (Qt input to `NL3D::CNavMouseListener`), `CSampleRenderer`, `CSceneBinding` (a document in the view, picking, the default animations, the outlined nodes), `buildPreviewMaterial` (textures from exactly the resolved files), the Textures switch (`display_modes.*`: `CCheckerTexture`, `CWhiteTexture`, `CTileStandInTexture`, `CTextureModes`), the test sphere, the lighting (`lighting.*`: the lights, their sets, the presets and how they map onto NeL), the lights of a model (`file_lights.h`: `IFileLights`; `file_lights_max.*`, `file_lights_assimp.*`), the lightmap preview (`lightmap_preview.*`: `CLightmapPreview`; `lightmap_job.*`: the calculation of one model in a thread of its own; `lightmap_source.*`: the lightmap scene of a document), the panoply colors (`panoply_view.*`: `CPanoplyView`) |
+| `viewport/nav_cube*` | the navigation cube of the view (see The view): `nav_cube.*` its 26 views and their names, how a camera is turned (`SCubeOrientation`), the turns between orientations and the cube in its box with what a point hits (`CNavCubeLayout`), without Qt; `nav_cube_control.*` its picture, the pointer on it and the animated turns (`CNavCubeControl`) |
 | `widgets/` | the property widgets and dialogs (rollout layout, spinner, color swatch, map button, Select Texture, Color Selector) |
 | `ctrl/` | the control endpoint (`--ctrl-listen`, see Control endpoint): `CEditorCtrl`, the method groups, the input for the widgets; library `nl_material_editor_ctrl` |
 | `tests/`, `doc/tests/`, `widgets/tests/`, `ctrl/tests/` | the test programs (see Tests) |
@@ -297,6 +298,29 @@ What each kind of file allows:
   places the camera farther than it.
 - The framing and the closest approach follow the size of the scene
   (`CNavMouseListener::setMinFrameRadius`, `setMinTargetDistance`), so small models frame closely.
+- The navigation cube (View > Navigation Cube, on by default, kept by the settings as `view/navigationCube`): a cube at
+  the top right of the view, turned as the camera, its faces labelled FRONT (the -Y side: the camera there looks along
+  +Y), BACK, LEFT (-X), RIGHT, TOP (+Z) and BOTTOM, a home button at its top left and the world's axes at its bottom left
+  (X red, Y green, Z blue, as the Zone Painter's gizmo). A click on the middle of a face turns the view to that straight
+  view, on the band of an edge (a quarter of the side) or the square of a corner to the view between the faces they
+  join: 26 views. The part a click turns to is lit under the pointer, with a tooltip. The top view has +Y up the screen
+  and the bottom view -Y, so +X is to the right in the front, top and bottom views. A turn keeps the target the
+  navigation orbits and its distance, takes 300 ms eased at both ends with the world's up kept up on the way (at once on
+  the offscreen platform, where nobody sees it), ends where it is when another navigation moves the camera, and is one
+  step of the view history; the home button turns back to the first view of the scene, the three-quarter view framing
+  everything. A left drag on the cube orbits about the target, the pitch held between straight down and straight up,
+  one step of the history. Only a left press on the cube or the home button is the cube's: it neither selects nor pans,
+  and it leaves the keyboard focus where it is (the view takes the focus on its other presses); the rest of its box, the
+  other buttons and the wheel are the view's. View > Orientation has the home view (Home) and the six straight views,
+  keys of the view after the numeric keypad's cross: 1 Front, Ctrl+1 Back, 3 Right, Ctrl+3 Left, 7 Top, Ctrl+7 Bottom.
+  The cube is painted with QPainter in the style of the tool's icons, light faces with a light palette and darker ones
+  with a dark one, the palette's highlight for the hover, at the display scale; it is smaller in a view narrower than
+  390 pixels and not shown below 234. The driver draws that picture over the frames that go to the screen, last and
+  texel for pixel (`CViewportCore::setOverlay`), the same with every driver and in the native window it draws into. It
+  is no part of the scene: `CViewportWidget::grabFrame` and `view.screenshot` leave it out, and the pictures of the
+  window (`grabWindow`, `ui.grab`) show it as the view does (`grabShownFrame`). The view has no orthographic projection
+  to switch to: the navigation's pan and dolly go through a perspective frustum (`CViewport::getRayWithPoint`), and
+  `CFrustum::unProject` stops on an orthographic one.
 - Frames are drawn on a timer while the view is shown and its window not minimised; losing the
   focus does not slow it. Every frame animates the scene with the real time, naming the kinds of
   animation that move (`CViewportCore::setAnimateFlags`; `StillKinds`, the flares and the fades of
@@ -808,6 +832,13 @@ marks the privileged ones. Besides the endpoint's own (`ctrl.identity`, `ctrl.st
 | `view` | `screenshot` (the driver's frame, at the view's size, or another with `--offscreen`), `state` (with the whole lighting and the light the Lighting panel marks for lightmaps, and the panoply colors), `camera`, `set_camera`, `frame` (everything, or `selection`), `history`, `orbit`, `pan` (`left`: a drag of the left button from a point, which pans from empty space and selects without panning from a node), `dolly`, `zoom` (through the view's own input), `pick` (the material, and the node and material index there), `pick_node` (the node under a point; `select` selects it as a click will), `click`, `lighting` (below), `texture_set`, `animation` (play, the time to evaluate the animations at while they do not play, the name of a check of View > While Playing (`water`) to turn it on or off; `view.state`'s `animation` has these, the range, and `moving`, the kinds of animation of the scene that move now), `highlight`, `highlight_nodes`, `visibility` (nodes shown or hidden without building again), `grid`, `display` (Exported or Everything as `show`, with the counts of the view's nodes, of those the switch shows and of those drawn; the Surfaces and Textures switches and the selection outline; `view.state` has them too), `panoply` (the Panoply drop-down: `enabled`, `colors` per mask; the state: the slots, the variant, each texture with its panoply, masks, variant file and state) |
 | `ui` | `tree` (the widgets with ids, values, enabled state and tooltips; the controls of the Material panel with their parameter and script control id; the rows of a list or a tree, the Messages tab among them; the tabs of a tab bar; the last 40 lines of a text view, the Log tab among them: the log shown in the window is window text, under the rule of trusted content as every text of it), `panel_controls`, `grab` (the window with the view's frame in its place, a panel, a dialog), `sample`, `dialogs`, `rollout`; `click`, `type`, `spinner_drag`, `choose`, `key`, `action`, `menu` (P); `texture_dialog` (its groups and rows, `split_channels`, the files and, once a thumbnail is made, whether each has an alpha channel), `texture_dialog_do` (P; `split_channels` with `checked` clicks Split RGB and Alpha when it is not as asked), `color_dialog`, `color_dialog_do` (P) |
 
+`view.turn_to` turns the view as the navigation cube does, at once: `view` is `home`, a face (`front`, `back`, `left`,
+`right`, `top`, `bottom`) or the faces of an edge or a corner joined with `-` in any order (`top-front`,
+`right-front-top`), keeping the target and its distance, one step of the view history. `view.orientation`, which
+`view.turn_to` answers with, tells how the camera is turned: the view of the cube it is at (null between views), the
+nearest one and the angle to it, the heading, pitch and roll in degrees, direction, up, target and distance, and
+`navigation_cube` (shown, drawn with its box in device pixels, a turn under way).
+
 `view.lighting` sets up the lighting of a picture in one call, as the Lighting panel would: `reset`,
 `preset` (neutral, day, dusk, night, flat), `ambient`, `lights_per_model`, `sets` (`{"view": true,
 "file": false}`: every light of a set) and `lights` (a list of `{"id": ..., "enabled", "diffuse",
@@ -1042,6 +1073,16 @@ does not look). The results of an editor whose content is not trusted come in ne
   oversized requests, and what the command line refuses. The endpoints are recorded in `registry/` of
   the test's build folder (`NEL_CTRL_REGISTRY`), never in the user's registry, and every program a test
   starts is killed when the test ends. It depends on `nl_material_editor`, `nel_mcp` and the drivers.
+
+The navigation cube has tests of its own in `nl_material_editor_shell_test`: its mathematics
+(`ut_mtled_nav_cube.test.cpp`: the 26 views and their names, the orientation of each, a turn keeping the target and the
+distance and staying upright, the part of a face a point hits) and the cube in the view (`ut_mtled_nav_cube.it.cpp`: the
+overlay and the cube against their pictures, pixel for pixel, with the three drivers; clicks, the hover, the drag, the
+rest of the view's input, the focus, the menu, the keys, the setting, an animated turn and what ends it, a click while
+it turns, a double click, a press whose release the view never saw, the frame of the scene without the cube); the view in
+native windows (`CUTMtledNativeView`) checks the cube drawn by each driver in the view's own native window against its
+picture. Its pictures in the light and dark themes at 100 % and 200 % go to `review/nav_cube`, those of each driver's
+frame to `tests/screenshots`; the endpoint's test is `MtledCtrl.TheViewsOfTheNavigationCube`.
 
 Scratch trees are made under `tests/scratch` (`ctrl/tests/scratch`) of the build tree; pictures of the window and of the
 drivers' output go to `tests/screenshots` there, the review pictures of the panels to `review`,

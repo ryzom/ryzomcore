@@ -27,6 +27,7 @@
 #ifndef NL_MATERIAL_EDITOR_VIEWPORT_WIDGET_H
 #define NL_MATERIAL_EDITOR_VIEWPORT_WIDGET_H
 
+#include "viewport/nav_cube_control.h"
 #include "viewport/nav_input.h"
 #include "viewport/sample_renderer.h"
 #include "viewport/viewport_core.h"
@@ -86,8 +87,10 @@ public:
 	/// The driver draws into a hidden window.
 	bool drawsIntoHiddenWindow() const { return m_Hidden != nullptr; }
 	/// Draws a frame and reads it back, in device pixels; a null image, with the reason, without a
-	/// driver.
+	/// driver. The scene alone: the navigation cube is not in it.
 	QImage grabFrame(QString *error = nullptr);
+	/// The frame as the view shows it, for a picture of the window: grabFrame with the navigation cube over it.
+	QImage grabShownFrame(QString *error = nullptr);
 	/// A frame drawn at another size than the view's, in device pixels, when the driver draws into the
 	/// hidden window (the view keeps its size: the window is sized back after the frame); a null image
 	/// with the reason otherwise. The size of the view itself is grabFrame().
@@ -95,6 +98,9 @@ public:
 
 	CViewportCore &core() { return m_Core; }
 	CSampleRenderer &samples() { return m_Samples; }
+	/// The navigation cube at the top right of the view (nav_cube_control.h): drawn over the frames on the screen, not in
+	/// grabFrame's; a left press on it is the cube's, the pointer elsewhere is the view's.
+	CNavCubeControl &navigationCube() { return m_Cube; }
 	bool isReady() const { return m_Core.isReady(); }
 	/// Why there is no 3D view; empty while it works and before it was first shown.
 	const QString &problem() const { return m_Problem; }
@@ -148,6 +154,7 @@ protected:
 	void paintEvent(QPaintEvent *event) override;
 	void mousePressEvent(QMouseEvent *event) override;
 	void mouseReleaseEvent(QMouseEvent *event) override;
+	void mouseDoubleClickEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
@@ -179,11 +186,16 @@ private:
 	/// while hidden has its resize event sent when it is shown, before its window takes the size).
 	bool sizeFromNativeWindow() const;
 	void updateCursor(Qt::MouseButtons buttons, Qt::KeyboardModifiers modifiers);
+	/// A position of an event in device pixels of the view (the navigation cube's).
+	QPointF devicePoint(const QPointF &position) const;
+	/// The pointer over the navigation cube: a hand over what a click turns to, the orbit's while it drags.
+	void updateCubeCursor();
 
 	/// Before m_Core: the core releases its driver while the window still exists.
 	std::unique_ptr<CHiddenWindow> m_Hidden;
 	CViewportCore m_Core;
 	CNavInput m_Input;
+	CNavCubeControl m_Cube;
 	CSampleRenderer m_Samples;
 	QTimer m_Timer;
 	TViewportDriver m_DriverChoice = ViewportOpenGl;

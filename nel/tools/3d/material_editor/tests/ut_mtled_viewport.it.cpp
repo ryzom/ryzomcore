@@ -30,6 +30,7 @@
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QPainter>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QSplitter>
@@ -583,6 +584,33 @@ TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
 			}
 			view->core().render(true);
 		};
+		// the navigation cube over the frame of this native window, pixel for pixel as its picture over the background
+		const std::function<void()> checkCube = [view, &options]() {
+			QPoint place;
+			view->navigationCube().beforeFrame(view->palette());
+			const QImage picture = view->navigationCube().picture(view->palette(), place);
+			ASSERT_FALSE(picture.isNull()) << "the cube in a view of " << clientSize(view->winId()).width() << "x" << clientSize(view->winId()).height();
+			ASSERT_TRUE(view->core().render(false));
+			NLMISC::CBitmap frame;
+			view->core().readBack(frame);
+			const QImage drawn = CSampleRenderer::toImage(frame).convertToFormat(QImage::Format_RGB32);
+			QImage expected(drawn.size(), QImage::Format_RGB32);
+			expected.fill(QColor(options.Background.R, options.Background.G, options.Background.B));
+			QPainter painter(&expected);
+			painter.drawImage(place, picture);
+			painter.end();
+			int differing = 0;
+			for (int y = 0; y < drawn.height(); ++y)
+			{
+				for (int x = 0; x < drawn.width(); ++x)
+				{
+					const QRgb a = drawn.pixel(x, y), b = expected.pixel(x, y);
+					differing += (std::abs(qRed(a) - qRed(b)) > 3 || std::abs(qGreen(a) - qGreen(b)) > 3 || std::abs(qBlue(a) - qBlue(b)) > 3) ? 1 : 0;
+				}
+			}
+			EXPECT_EQ(differing, 0) << "the cube drawn by the driver in its native window, against its picture";
+			view->core().render(true);
+		};
 		settle();
 		check("the first show");
 		const int shown = clientSize(view->winId()).height();
@@ -595,6 +623,7 @@ TEST(CUTMtledNativeView, DISABLED_theDriverDrawsAtTheSizeOfItsWindow)
 		settle();
 		EXPECT_GT(clientSize(view->winId()).height(), shown) << "the view takes the room of the panel";
 		check("shown again after the panel below hid");
+		checkCube();
 		panel->show();
 		settle();
 		check("the panel shown again");

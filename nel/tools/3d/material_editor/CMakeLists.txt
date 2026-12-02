@@ -71,6 +71,10 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   # the lightmapped shape of a receiver as the standalone lightmapper builds it
   ../shape_lightmapper/lightmap_writer.cpp
   ../shape_lightmapper/lightmap_writer.h
+  viewport/nav_cube.cpp
+  viewport/nav_cube.h
+  viewport/nav_cube_control.cpp
+  viewport/nav_cube_control.h
   viewport/nav_input.cpp
   viewport/nav_input.h
   viewport/panoply_view.cpp

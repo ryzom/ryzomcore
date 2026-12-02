@@ -461,6 +461,16 @@ void CEditorSettings::setHighlightSelection(bool highlight)
 	m_Store->setValue("view/highlightSelection", highlight);
 }
 
+bool CEditorSettings::navigationCube() const
+{
+	return switchValue(m_Store, "view/navigationCube", true, m_Problems);
+}
+
+void CEditorSettings::setNavigationCube(bool shown)
+{
+	m_Store->setValue("view/navigationCube", shown);
+}
+
 bool CEditorSettings::whilePlaying(const QString &kind) const
 {
 	return switchValue(m_Store, "view/whilePlaying/" + kind, true, m_Problems);

@@ -1170,6 +1170,73 @@ void methodHighlight(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(stateJson(ctrl));
 }
 
+/// How the camera is turned, as the navigation cube tells it
+CJsonValue orientationJson(CEditorCtrl &ctrl)
+{
+	CViewportWidget *view = viewport(ctrl);
+	NL3D::CNavMouseListener &navigation = view->core().navigation();
+	const NLMISC::CMatrix &camera = navigation.getViewMatrix();
+	const double degrees = 180.0 / 3.14159265358979;
+	float angle = 0.f;
+	const SCubeView nearest = NavCube::nearestView(camera, angle);
+	// turned as a view of the cube, within a quarter of a degree (the top and bottom views with their up included)
+	const bool atView = NavCube::angleToView(camera, nearest) < (float)(0.25 / degrees);
+	const SCubeOrientation orientation = NavCube::orientationOf(camera);
+	CJsonValue r = CJsonValue::object();
+	r.set("view", atView ? CJsonValue(NavCube::viewName(nearest)) : CJsonValue());
+	r.set("nearest", NavCube::viewName(nearest));
+	r.set("nearest_degrees", rounded((float)(angle * degrees)));
+	r.set("heading_degrees", rounded((float)(orientation.Heading * degrees)));
+	r.set("pitch_degrees", rounded((float)(orientation.Pitch * degrees)));
+	r.set("roll_degrees", rounded((float)(orientation.Roll * degrees)));
+	r.set("direction", vectorJson(camera.getJ()));
+	r.set("up", vectorJson(camera.getK()));
+	r.set("target", vectorJson(navigation.target()));
+	r.set("target_distance", QString::number(navigation.targetDistance(), 'g', 7).toDouble());
+	CNavCubeControl &cube = view->navigationCube();
+	cube.updateLayout();
+	CJsonValue c = CJsonValue::object();
+	c.set("shown", cube.shown());
+	// the view is large enough for it: its box in device pixels of the view
+	c.set("drawn", cube.shown() && cube.layout().shown());
+	if (cube.shown() && cube.layout().shown())
+	{
+		CJsonValue box = CJsonValue::array();
+		box.push(CJsonValue((sint32)cube.layout().left()));
+		box.push(CJsonValue((sint32)cube.layout().top()));
+		box.push(CJsonValue((sint32)cube.layout().size()));
+		c.set("box", box);
+	}
+	c.set("turning", cube.turning());
+	r.set("navigation_cube", c);
+	return r;
+}
+
+void methodTurnTo(CEditorCtrl &ctrl, CCtrlCall &call)
+{
+	if (!requireView(ctrl, call))
+		return;
+	const std::string name = toUtf8(argText(call, "view"));
+	CNavCubeControl &cube = viewport(ctrl)->navigationCube();
+	if (name == "home")
+	{
+		cube.turnHome(false);
+	}
+	else
+	{
+		SCubeView view;
+		if (!NavCube::viewFromName(name, view))
+		{
+			call.fail("view must be home, a face (front, back, left, right, top, bottom), or faces of different axes joined with '-' for an edge or a "
+			          "corner (top-front, front-left, top-front-right): '"
+			    + name + "' is none of them");
+			return;
+		}
+		cube.turnTo(view, false);
+	}
+	call.reply(orientationJson(ctrl));
+}
+
 CSchema pointArgs()
 {
 	return CSchema()
@@ -1214,6 +1281,18 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    CSchema().boolean("selection", "Frame the selected nodes."), 0, [c](CCtrlCall &call) { methodFrame(*c, call); });
 	addMethod(ctrl, "view.history", "Steps through the view history, as Shift+Z (previous) and Shift+Y (next) in the view.",
 	    CSchema().choice("step", "previous|next", "Which way.", true), 0, [c](CCtrlCall &call) { methodHistory(*c, call); });
+	addMethod(ctrl, "view.turn_to",
+	    "Turns the view to a view of the navigation cube, as a click on the cube or View > Orientation does but at once: a face (front: the camera on the -Y "
+	    "side looking along +Y; back, left, right, top, bottom), an edge or a corner between faces (top-front, front-left, top-front-right; the faces in any "
+	    "order), keeping the target the navigation orbits and its distance; home turns to the first view of a scene, the whole scene from above the "
+	    "front left. A step of the view history. Answers with view.orientation.",
+	    CSchema().str("view", "home, a face, or faces joined with '-'.", true, 64), 0, [c](CCtrlCall &call) { methodTurnTo(*c, call); });
+	addMethod(ctrl, "view.orientation",
+	    "How the camera is turned, as the navigation cube shows it: the view of the cube it is turned as (null between views; the top view has +Y up on "
+	    "the screen, the bottom view -Y), the nearest view and the angle to it, the heading of the line of sight (degrees counterclockwise from +X), "
+	    "its pitch (negative looking down) and roll, direction, up, the target and its distance; navigation_cube: shown (View > Navigation Cube), drawn "
+	    "(the view is large enough for it) with its box [left, top, size] in device pixels of the view, and whether a turn is under way.",
+	    CSchema(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { call.reply(orientationJson(*c)); });
 	addMethod(ctrl, "view.orbit",
 	    "Orbits the camera as Alt and a drag of the middle button in the view do, by a drag of dx, dy pixels from its centre; answers with the camera after.",
 	    CSchema().integer("dx", "Pixels to the right.", -4000, 4000).integer("dy", "Pixels down.", -4000, 4000), 0,
