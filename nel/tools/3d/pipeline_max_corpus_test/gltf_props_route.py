@@ -34,9 +34,27 @@ and so must a row it says the shape process does not read ("no-shape-input"): a 
 it was, in both files. On a node whose shape the glTF holds whole (a water surface, a remanence, a flare) only the
 switches that select the node ("selects") are read from it.
 
+With --editor the two edits are made by the Material Editor instead, as its Node page makes them: the editor runs
+without a window over a script (open, select-node, try-node-prop, save) on a copy of the .max file and on a copy of
+the glTF of the unedited file, in a project of its own under the work folder (the editor opens the files of the
+project it is started for), and the two saved files are exported and compared as above. So the same edit made
+through the editor on a .max file and on its glTF gives the same outputs, or the export of the glTF says what it
+leaves out. The editor is first asked, without saving, which rows it takes on the node in each file (every row in
+one run, one after another); then each row is edited alone on fresh copies, and must be stored (the answer line
+"node-prop: <key>: stored") and change each saved copy:
+
+  not-set     neither file takes the row on this node when it is asked (the export does not read it on a node of
+              that kind, or a .max file does not store it)
+  not-edited  the edit of the row alone is refused or changes nothing in both files: it was taken when asked, after
+              the rows before it. Said and counted apart, as not-set
+  DIFFERS     the editor takes or stores the row on the node in one of the two files and not in the other. The test
+              fails.
+  NOT-SAVED   the edit is stored in both files and a saved copy is its source unchanged. The test fails.
+
 usage: gltf_props_route.py --bin <tools dir> --externals <dir of the externals> --graphics <graphics folder>
                            --max <file relative to it> --node <name> --work <scratch dir>
                            [--with <key>=<value>[,<key>=<value>...]] [--only <key>[,<key>...]] [--report <file>]
+                           [--editor <nl_material_editor executable>]
 
 --with sets properties on the node before anything else (on a copy), for the rows that count only together with
 another: the prefix of the animation tracks with the instance name.
@@ -162,6 +180,54 @@ def gltf_exports(bin_dir, env, gltf, dst):
 	return res, code, out
 
 
+def editor_env(externals, env, work):
+	"""The environment the editor runs in: the externals with Qt, the platform of Qt that shows no window, and folders
+	of its own under the work folder for what it keeps of a user."""
+	root = externals.rstrip('/\\')
+	listing = root + '/env_ryz_qt6.txt'
+	if not os.path.isfile(listing):
+		raise SystemExit('the externals with Qt are not at %s (no env_ryz_qt6.txt there): give their folder with --externals' % externals)
+	e = dict(env)
+	with open(listing, encoding='utf-8') as f:
+		line = [l for l in f.read().splitlines() if l.startswith('PATH=')][0]
+	e['PATH'] = line[len('PATH='):].replace(';%PATH%', '').replace('%PATH%', '') + ';' + e.get('PATH', '')
+	e['QT_PLUGIN_PATH'] = root + '/qt6/plugins'
+	e['QT_QPA_PLATFORM'] = 'offscreen'
+	e['NL_MTLED_USER_DIR'] = work + '/editor_user'
+	e['NEL_CTRL_REGISTRY'] = work + '/editor_registry'
+	return e
+
+
+def editor_run(editor, root, env, work, name, commands):
+	"""Runs the editor once, without a window, over the commands of a script: its exit code and its lines."""
+	script = work + '/' + name + '.script'
+	with open(script, 'w', encoding='utf-8', newline='\n') as f:
+		f.write('\n'.join(commands + ['quit']) + '\n')
+	p = subprocess.run([editor, '--offscreen', '--root=' + root, '--settings=' + work + '/' + name + '.ini', '--script=' + script],
+		cwd=work, env=env, capture_output=True, timeout=7200)
+	return p.returncode, (p.stdout + p.stderr).decode('utf-8', 'replace').splitlines()
+
+
+def editor_answers(lines):
+	"""What the editor answered to each try-node-prop command: {key: (state, why)}, the state stored, unchanged (taken,
+	and the node had the value) or refused."""
+	res = {}
+	for l in lines:
+		if not l.startswith('node-prop: '):
+			continue
+		key, _, answer = l[len('node-prop: '):].partition(': ')
+		state, _, why = answer.partition(': ')
+		res[key] = (state, why)
+	return res
+
+
+def same_bytes(a, b):
+	with open(a, 'rb') as f:
+		x = f.read()
+	with open(b, 'rb') as f:
+		return x == f.read()
+
+
 def routes_differ(of_max, of_gltf):
 	"""The outputs the two routes do not write alike: sorted keys, each with what differs."""
 	out = []
@@ -254,6 +320,7 @@ def main():
 	ap.add_argument('--with', dest='preset')
 	ap.add_argument('--only')
 	ap.add_argument('--report')
+	ap.add_argument('--editor')
 	a = ap.parse_args()
 	a.bin = a.bin.replace('\\', '/').rstrip('/')
 	a.graphics = a.graphics.replace('\\', '/').rstrip('/')
@@ -312,8 +379,83 @@ def main():
 	if base_fails:
 		lines.append('UNEDITED: the exit codes differ (the shape exporter %s, the glTF route %s)' % (base_codes['shape'], base_test_code))
 
-	counts = {'same': 0, 'partly': 0, 'refused': 0, 'SILENT': 0, 'not-set': 0}
+	counts = {'same': 0, 'partly': 0, 'refused': 0, 'SILENT': 0, 'not-set': 0, 'DIFFERS': 0, 'not-edited': 0, 'NOT-SAVED': 0}
 	failed = False
+
+	def gltf_copy(dst, whole_file):
+		"""The glTF of the unedited file with what it names beside it, in a folder of its own; the path of the copy
+		(whole_file: the .gltf too, else it is left for the caller to write)."""
+		os.makedirs(dst)
+		for name in os.listdir(os.path.dirname(base_gltf)):
+			if whole_file or not name.lower().endswith('.gltf'):
+				shutil.copy2(os.path.join(os.path.dirname(base_gltf), name), dst + '/' + name)
+		return dst + '/' + os.path.basename(base_gltf)
+
+	# With the editor: which rows it takes on the node in each of the two files, asked without saving; then every
+	# edit made and saved by it on copies of their own, in one run of the editor per kind of file, with what it answered
+	# to each edit there
+	by_editor = {}
+	edited = {'max': {}, 'gltf': {}}
+	if a.editor:
+		editor = a.editor.replace('\\', '/')
+		editor_environment = editor_env(a.externals.replace('\\', '/'), env, work)
+		# a project for the copies: a root with the folder that marks it, and its graphics folder with the
+		# configuration of the real one when it has one
+		project = work + '/project'
+		cases = project + '/graphics'
+		os.makedirs(project + '/.nel')
+		os.makedirs(cases)
+		if os.path.isfile(a.graphics + '/nel.cfg'):
+			shutil.copy2(a.graphics + '/nel.cfg', cases + '/nel.cfg')
+		wanted = []
+		for n, row in enumerate(rows):
+			if only and row['key'] not in only:
+				continue
+			default = default_value(row)
+			text, value = other_value(row, stored.get(row['key'], default), default)
+			wanted.append((n, row['key'], 'try-node-prop %s %s' % (row['key'], json.dumps(value))))
+		os.makedirs(cases + '/ask')
+		ask_max = cases + '/ask/' + os.path.basename(source)
+		shutil.copy2(source, ask_max)
+		ask_gltf = gltf_copy(cases + '/ask/gltf', True)
+		asked = {}
+		for kind, path in (('max', ask_max), ('gltf', ask_gltf)):
+			code, out = editor_run(editor, project, editor_environment, work, 'ask_' + kind,
+				['open ' + path, 'wait-loaded', 'select-node ' + a.node] + [command for n, key, command in wanted])
+			if code != 0:
+				print('the editor does not run over the node in %s (exit %s): %s' % (path, code, ' | '.join(out[-6:])[:600]))
+				return 2
+			asked[kind] = editor_answers(out)
+			unanswered = [key for n, key, command in wanted if key not in asked[kind]]
+			if unanswered:
+				print('the editor gave no answer for %d rows in %s (%s): %s' % (len(unanswered), path, ', '.join(unanswered[:4]), ' | '.join(out[-6:])[:600]))
+				return 2
+		shutil.rmtree(cases + '/ask', ignore_errors=True)
+		scripts = {'max': [], 'gltf': []}
+		for n, key, command in wanted:
+			# (taken when asked: stored, or the node had the value after the rows before it)
+			why_max, why_gltf = [None if state in ('stored', 'unchanged') else (why or state)
+				for state, why in (asked[kind].get(key, ('missing', 'the editor gave no answer')) for kind in ('max', 'gltf'))]
+			if why_max is not None or why_gltf is not None:
+				by_editor[key] = (why_max, why_gltf)
+				continue
+			case = cases + '/c%03d' % n
+			os.makedirs(case)
+			shutil.copy2(source, case + '/' + os.path.basename(source))
+			scripts['max'] += ['open ' + case + '/' + os.path.basename(source), 'wait-loaded', 'select-node ' + a.node, command, 'save']
+			scripts['gltf'] += ['open ' + gltf_copy(case + '/gltf', True), 'wait-loaded', 'select-node ' + a.node, command, 'save']
+			by_editor[key] = (None, None)
+		for kind in ('max', 'gltf'):
+			code, out = editor_run(editor, project, editor_environment, work, 'edit_' + kind, scripts[kind])
+			if code != 0:
+				print('the editor does not save the edits of the %s file (exit %s): %s' % (kind, code, ' | '.join(out[-6:])[:600]))
+				return 2
+			edited[kind] = editor_answers(out)
+			unanswered = [key for key in by_editor if by_editor[key] == (None, None) and key not in edited[kind]]
+			if unanswered:
+				print('the editor gave no answer for %d edits of the %s file (%s): %s' % (len(unanswered), kind, ', '.join(unanswered[:4]), ' | '.join(out[-6:])[:600]))
+				return 2
+
 	for n, row in enumerate(rows):
 		key = row['key']
 		if only and key not in only:
@@ -321,29 +463,63 @@ def main():
 		default = default_value(row)
 		current = stored.get(key, default)
 		text, value = other_value(row, current, default)
-		case = work + '/c%03d' % n
-		os.makedirs(case)
-		# the reference: the edit in the .max file, exported by the exporters of the .max file
+		case = (work + '/project/graphics' if a.editor else work) + '/c%03d' % n
 		edited_max = case + '/' + os.path.basename(source)
-		code, out = run([a.bin + '/pipeline_max_node_props.exe', 'set', source, edited_max, a.node, key, text], case, env)
-		if code != 0:
-			counts['not-set'] += 1
-			lines.append('%-40s not-set   the .max file does not take it: %s' % (key, out.strip().splitlines()[-1][:160] if out.strip() else ''))
-			shutil.rmtree(case, ignore_errors=True)
-			continue
-		ref, ref_codes, ref_text = max_exports(a.bin, a.graphics, env, edited_max, case + '/ref', ligo)
-		# the same edit in the glTF of the unedited file
-		os.makedirs(case + '/gltf')
-		for name in os.listdir(os.path.dirname(base_gltf)):
-			if not name.lower().endswith('.gltf'):
-				shutil.copy2(os.path.join(os.path.dirname(base_gltf), name), case + '/gltf/' + name)
-		with open(base_gltf, encoding='utf-8') as f:
-			doc = json.load(f)
-		node = [x for x in doc['nodes'] if x.get('extras', {}).get('nel_name', x.get('name')) == a.node][0]
-		node.setdefault('extras', {}).setdefault('nel_props', {})[key] = value
 		test_gltf = case + '/gltf/' + os.path.basename(base_gltf)
-		with open(test_gltf, 'w', encoding='utf-8', newline='\n') as f:
-			json.dump(doc, f, separators=(',', ':'))
+		if a.editor:
+			# the two edits as the editor made and saved them
+			why_max, why_gltf = by_editor[key]
+			if why_max is not None and why_gltf is not None:
+				counts['not-set'] += 1
+				lines.append('%-40s not-set   neither file takes it on this node: %s' % (key, why_max[:160]))
+				continue
+			if why_max is not None or why_gltf is not None:
+				counts['DIFFERS'] += 1
+				failed = True
+				lines.append('%-40s DIFFERS   the editor %s' % (key, ('takes it in the glTF and not in the .max file: ' + why_max[:200]) if why_max is not None
+					else ('takes it in the .max file and not in the glTF: ' + why_gltf[:200])))
+				continue
+			# the edit of the row alone: stored in both files, and each saved copy changed by it
+			state_max, state_gltf = [edited[kind].get(key, ('missing', 'the editor gave no answer')) for kind in ('max', 'gltf')]
+			if state_max[0] != 'stored' and state_gltf[0] != 'stored':
+				counts['not-edited'] += 1
+				lines.append('%-40s not-edited the edit of its own is %s in the .max file (%s) and %s in the glTF (%s)' % (key, state_max[0], state_max[1][:120],
+					state_gltf[0], state_gltf[1][:120]))
+				shutil.rmtree(case, ignore_errors=True)
+				continue
+			if state_max[0] != 'stored' or state_gltf[0] != 'stored':
+				counts['DIFFERS'] += 1
+				failed = True
+				lines.append('%-40s DIFFERS   the edit of its own is stored in the %s only; in the other it is %s: %s' % (key,
+					'glTF' if state_max[0] != 'stored' else '.max file', (state_max if state_max[0] != 'stored' else state_gltf)[0],
+					(state_max if state_max[0] != 'stored' else state_gltf)[1][:200]))
+				shutil.rmtree(case, ignore_errors=True)
+				continue
+			unsaved = [what for what, saved, was in (('.max file', edited_max, source), ('glTF', test_gltf, base_gltf)) if same_bytes(saved, was)]
+			if unsaved:
+				counts['NOT-SAVED'] += 1
+				failed = True
+				lines.append('%-40s NOT-SAVED the edit is stored, and the saved %s is its source unchanged' % (key, ' and the saved '.join(unsaved)))
+				shutil.rmtree(case, ignore_errors=True)
+				continue
+		else:
+			os.makedirs(case)
+			# the reference: the edit in the .max file, exported by the exporters of the .max file
+			code, out = run([a.bin + '/pipeline_max_node_props.exe', 'set', source, edited_max, a.node, key, text], case, env)
+			if code != 0:
+				counts['not-set'] += 1
+				lines.append('%-40s not-set   the .max file does not take it: %s' % (key, out.strip().splitlines()[-1][:160] if out.strip() else ''))
+				shutil.rmtree(case, ignore_errors=True)
+				continue
+			# the same edit in the glTF of the unedited file
+			gltf_copy(case + '/gltf', False)
+			with open(base_gltf, encoding='utf-8') as f:
+				doc = json.load(f)
+			node = [x for x in doc['nodes'] if x.get('extras', {}).get('nel_name', x.get('name')) == a.node][0]
+			node.setdefault('extras', {}).setdefault('nel_props', {})[key] = value
+			with open(test_gltf, 'w', encoding='utf-8', newline='\n') as f:
+				json.dump(doc, f, separators=(',', ':'))
+		ref, ref_codes, ref_text = max_exports(a.bin, a.graphics, env, edited_max, case + '/ref', ligo)
 		test, test_code, test_text = gltf_exports(a.bin, env, test_gltf, case + '/test_out')
 
 		changed = ref != base_max
@@ -381,6 +557,9 @@ def main():
 	summary = '%s, node %s%s: %d rows: same %d, partly %d, refused %d, not taken by the .max file %d, SILENT %d; unedited: %d outputs the routes do not write alike' % (
 		a.max, a.node, (' with ' + a.preset) if a.preset else '', sum(counts.values()), counts['same'], counts['partly'], counts['refused'],
 		counts['not-set'], counts['SILENT'], len(unequal) + (1 if base_fails else 0))
+	if a.editor:
+		summary += ('; edited by the editor: DIFFERS %d (taken or stored in one file and not in the other), not-edited %d (the edit of its own '
+			'stored in neither file), NOT-SAVED %d (a saved copy that is its source)') % (counts['DIFFERS'], counts['not-edited'], counts['NOT-SAVED'])
 	gaps = 'gaps that are said (partly or refused): %d' % (counts['partly'] + counts['refused'])
 	verdict = 'FAILED' if failed else ('OK' if not unequal and not base_fails else 'OK for the rows; the routes differ on the unedited file')
 	text = '\n'.join(lines + [summary, gaps, verdict])

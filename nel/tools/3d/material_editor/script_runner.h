@@ -49,6 +49,14 @@ class CMainWindow;
  *   resize <width> <height>   the window
  *   expect-nodes <count>      the number of nodes of the scene
  *   select-node <name>        selects the first node of that name, as a click in the Scene panel
+ *   node-prop <key> <value>   gives the selected nodes a NeL property as the Node page does: a key of the property
+ *                             table and its value as JSON (true, 150.0, "name", [255, 128, 0], ["a", "b"], the
+ *                             number of an item); prints `node-prop: <key>: stored`, or `node-prop: <key>: unchanged:
+ *                             <why>` when the edit is taken and changes nothing; a refusal is an error of the script
+ *   try-node-prop <key> <value>, try-node-prop-reset <key>  the same, where a refusal is the answer line
+ *                             `node-prop: <key>: refused: <reason>` and no error (a script that asks which rows a file
+ *                             takes)
+ *   node-prop-reset <key>     takes the property out of the selected nodes; the same answer lines
  *   layout                    prints `layout: <splitter> <size> <size> ...` and
  *                             `window: <width> <height> <device pixel ratio>`
  *   grab <png file>           the window as an image, the frame of the 3D view in its place (never

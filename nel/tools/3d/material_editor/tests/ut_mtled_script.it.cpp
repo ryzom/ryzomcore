@@ -328,6 +328,45 @@ TEST(CUTMtledScript, realModelEditUndoSave)
 	EXPECT_TRUE(QFileInfo::exists(project.file("props/crate.obj.nel.gltf")));
 }
 
+// node-prop says whether the edit stored something or changed nothing, and a refusal ends the run as an error of the
+// script; try-node-prop answers the refusal and the run goes on
+TEST(CUTMtledScript, nodePropSaysWhatTheDocumentMadeOfTheEdit)
+{
+	CIntegrationProject project;
+	project.writeGltfModel("models/quads.gltf");
+	const SRun run = runEditor(project.scratch(),
+	    QStringList() << "open models/quads.gltf"
+	                  << "wait-loaded"
+	                  << "select-node Left"
+	                  << "node-prop lod.dist_max 150"
+	                  << "node-prop lod.dist_max 150"
+	                  << "try-node-prop light.group 1"
+	                  << "node-prop-reset lod.dist_max"
+	                  << "try-node-prop-reset lod.dist_max"
+	                  << "node-prop light.group 1"
+	                  << "quit",
+	    QStringList() << "--root" << project.root());
+	EXPECT_EQ(run.ExitCode, 1) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
+	EXPECT_EQ(run.Lines.count("node-prop: lod.dist_max: stored"), 2) << run.Lines.join('\n').toStdString();
+	int unchanged = 0, refused = 0, errors = 0;
+	for (const QString &line : run.Lines)
+	{
+		unchanged += line.startsWith("node-prop: lod.dist_max: unchanged: ") ? 1 : 0;
+		refused += line.startsWith("node-prop: light.group: refused: The export does not read") ? 1 : 0;
+		errors += line.startsWith("error: ") ? 1 : 0;
+	}
+	EXPECT_EQ(unchanged, 2) << "a value the node holds, and a property it does not store";
+	EXPECT_EQ(refused, 1);
+	EXPECT_TRUE(run.Lines.contains("ok: try-node-prop light.group 1"));
+	// the refusal of node-prop is the error that ends the run
+	EXPECT_EQ(errors, 1) << run.Lines.join('\n').toStdString();
+	bool ended = false;
+	for (const QString &line : run.Lines)
+		ended = ended || line.startsWith("error: node-prop light.group 1: refused: The export does not read");
+	EXPECT_TRUE(ended) << run.Lines.join('\n').toStdString();
+	EXPECT_FALSE(run.Lines.contains("ok: quit"));
+}
+
 TEST(CUTMtledScript, closingWithUnsavedEditsAsksTheScript)
 {
 	CIntegrationProject project;

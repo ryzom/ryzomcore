@@ -47,6 +47,9 @@
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
 
+#include "../nel_gltf/gltf_node_props.h"
+#include "../nel_gltf/json_value.h"
+
 #include <cmath>
 #include <cstdio>
 
@@ -321,6 +324,53 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		}
 		error = QString("no node '%1' in the scene").arg(argument);
 		return false;
+	}
+
+	if (name == "node-prop" || name == "node-prop-reset" || name == "try-node-prop" || name == "try-node-prop-reset")
+	{
+		// a NeL property of the selected nodes, as the Node page sets it or takes it out. A refusal is an error of the
+		// script, but for the form that tries the edit (a script that asks which rows a file takes), whose answer line
+		// says it; an edit taken that changes nothing is said as such
+		IEditorScene *scene = m_Window->controller()->activeScene();
+		const bool trying = name.startsWith("try-");
+		const bool reset = name.endsWith("-reset");
+		const QString key = argument.section(' ', 0, 0);
+		const QString text = argument.section(' ', 1).trimmed();
+		const NLSCENEPROPS::TNodeProp prop = NLSCENEPROPS::findNodeProp(key.toStdString());
+		if (!scene || scene->selectedNodes().empty())
+		{
+			error = "no node is selected";
+			return false;
+		}
+		if (prop == NLSCENEPROPS::NodePropCount)
+		{
+			error = QString("'%1' is no NeL property of a node").arg(key);
+			return false;
+		}
+		NLSCENEPROPS::CPropValue value;
+		if (!reset)
+		{
+			NLGLTF::CJsonValue json;
+			std::string err;
+			const QByteArray utf8 = text.toUtf8();
+			if (!json.parse(std::string(utf8.constData(), (size_t)utf8.size()), &err) || !NLGLTF::propValueFromJson(prop, json, value))
+			{
+				error = QString("'%1' is no value of %2 (a JSON value of its type%3)").arg(text, key, err.empty() ? QString() : ": " + QString::fromStdString(err));
+				return false;
+			}
+		}
+		// (whether the edit changes something, asked before it is made: one that changes nothing is taken without a step)
+		QString unchanged, why;
+		const bool changes = scene->nodePropEditChanges(scene->selectedNodes(), prop, reset ? nullptr : &value, unchanged);
+		const bool taken = reset ? scene->resetNodeProp(scene->selectedNodes(), prop, why)
+		                         : scene->setNodeProp(scene->selectedNodes(), prop, value, SInteraction::single(), why);
+		if (!taken && !trying)
+		{
+			error = "refused: " + why;
+			return false;
+		}
+		print(QString("node-prop: %1: %2").arg(key, !taken ? "refused: " + why : (changes ? QString("stored") : "unchanged: " + unchanged)));
+		return true;
 	}
 
 	if (name == "layout")
