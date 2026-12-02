@@ -227,6 +227,12 @@ CVariable<uint32>			CraftFailureProbaMpLost("egs", "CraftFailureProbaMpLost", "P
 // Number of login stats kept for a character
 CVariable<uint32> NBLoginStats("egs","NBLoginStats", "Nb logins stats kept (logon time, logoff time", 50, 0, true );
 
+#ifdef RYZOM_FORGE
+// The key of the HMAC of the web commands (webExecCommand) and of the urls sent to the web apps (sendUrl).
+// No key is shipped: while it is empty, both refuse to work.
+CVariable<string> ArkSalt("egs", "ArkSalt", "Salt used to hmac callbacks, web commands and callbacks are refused while it is empty", string(""), 0, true);
+#endif
+
 // Max Bonus/malus/consumable effects displayed by client (database corresponding array must have the same size, and client must process the same size)
 const uint32 MaxBonusMalusDisplayed = 12;
 
@@ -3893,7 +3899,6 @@ void CCharacter::setTargetBotchatProgramm( CEntityBase * target, const CEntityId
 			url += "&teid="+c->getId().toString();
 
 			string defaultSalt = toString(getLastConnectedDate());
-			nlinfo("%s", defaultSalt.c_str());
 			nlinfo("%s", url.c_str());
 			string control = "&hmac="+NLMISC::getHMacSHA1((uint8*)&url[0], (uint32)url.size(), (uint8*)&defaultSalt[0], (uint32)defaultSalt.size()).toString();
 
@@ -14795,6 +14800,12 @@ void CCharacter::sendDynamicMessage(const string &phrase, const string &message)
 
 void CCharacter::sendUrl(const string &url)
 {
+	if (ArkSalt.get().empty())
+	{
+		nlwarning("sendUrl: refused to send a web app url to %s, the variable ArkSalt is empty; set ArkSalt in the EGS config to the key the web apps check the hmac with", getId().toString().c_str());
+		return;
+	}
+
 	string control;
 	string salt = toString(getLastConnectedDate()) + ArkSalt.get();
 	string playerPos = getPositionInfos();

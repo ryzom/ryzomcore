@@ -1705,7 +1705,7 @@ public:
 	void sendDynamicMessage(const std::string &phrase, const std::string &message);
 
 	/// send custom url
-	void sendUrl(const std::string &url, const std::string &salt);
+	void sendUrl(const std::string &url);
 
 	/// set custom mission param
  	void setCustomMissionParams(const std::string &missionName, const std::string &params);
