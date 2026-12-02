@@ -54,6 +54,15 @@ $AutoCreateRingInfo = $CREATE_RING;
 if (!isset($LoginAllowDbg))
 	$LoginAllowDbg = false;
 
+// The alert mail of the login (a privileged account logging in while its
+// linked account is online) goes to $LoginAlertMailTo, from
+// $LoginAlertMailFrom; set both in config_user.php to receive it. Empty, no
+// mail is sent.
+if (!isset($LoginAlertMailTo))
+	$LoginAlertMailTo = '';
+if (!isset($LoginAlertMailFrom))
+	$LoginAlertMailFrom = '';
+
 // stats_query.php: optional shared secret (query param or header). When set,
 // a matching token grants access without relying on the private-network regex.
 if (!isset($StatsQuerySecret))

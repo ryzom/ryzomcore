@@ -18,6 +18,7 @@
 	include_once('../tools/nel_message.php');
 	include_once('../tools/domain_info.php');
 	include_once('../tools/shard_access.php');
+	include_once('../tools/account_common.php'); // the password length rule of the account tool
 	include_once('login_service_itf.php');
 	include_once('../ring/join_shard.php');
 
@@ -107,7 +108,12 @@
 					//echo "1#".$cookie."#http://".$RingWebHost."/ring/web_start.php\n";
 // use this line to use woopra stats
 //                  echo "1#".$cookie."#".$FSHostResultStr."#http://".$RingWebHost."/ring/web_start.php#http://".$RingWebHostPHP."/ring/#1\n";
-					echo "1#".$cookie."#".$FSHostResultStr."#http://".$RingWebHost."/ring/web_start.php#http://".$RingWebHostPHP."/ring/\n";
+					// the Ring pages over the scheme of this login, whose cookie
+					// is marked secure when it came over tls; the client trusts
+					// web pages over tls only (WebIgTrustedHttpsOnly, on by
+					// default)
+					$ringScheme = !empty($cookie_opts['secure']) ? 'https' : 'http';
+					echo "1#".$cookie."#".$FSHostResultStr."#".$ringScheme."://".$RingWebHost."/ring/web_start.php#".$ringScheme."://".$RingWebHostPHP."/ring/\n";
 					// return the ring domain information
 					echo $row["patch_version"]."#".$row["backup_patch_url"]."#".$row["patch_urls"];
 				}
@@ -412,7 +418,11 @@
 				$password = mysqli_real_escape_string($link, $password);
 				$email = mysqli_real_escape_string($link, nel_account_placeholder_email($rawLogin));
 				$query = "INSERT INTO user (Login, Password, Email) VALUES ('$login', '$password', '$email')";
-				$result = mysqli_query ($link, $query) or die (errorMsgBlock(3006, $query, 'main', $DBName, $DBHost, $DBUserName, mysqli_error($link)));
+				// the error goes to the login log: without the password, and
+				// with the error number only, as the text of an error can quote
+				// the value that the column refused
+				$loggedQuery = "INSERT INTO user (Login, Password, Email) VALUES ('$login', '***', '$email')";
+				$result = mysqli_query ($link, $query) or die (errorMsgBlock(3006, $loggedQuery, 'main', $DBName, $DBHost, $DBUserName, 'error '.mysqli_errno($link)));
 
 				// get the user to have his UId
 				$query = "SELECT * FROM user WHERE Login='$login'";
@@ -458,7 +468,10 @@
 			// import, by a half finished registration -- leaves an account
 			// anyone can walk into by name alone. Two characters is also the
 			// minimum crypt() needs for its salt to mean anything.
-			if (strlen($stored) < 2 || $password === '')
+			// A password longer than the account tool accepts is refused
+			// before crypt(), whose work grows with the length of what it
+			// is given.
+			if (strlen($stored) < 2 || $password === '' || strlen($password) > accountPasswordMaxLength())
 			{
 				$reason = errorMsg(2004, 'user');
 				$res = false;

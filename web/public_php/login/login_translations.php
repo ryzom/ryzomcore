@@ -72,10 +72,13 @@ $ErrMsgs[2102]['de'] = 'Dein Account ist schon als online gekennzeichnet, bitte 
 $ErrMsgs[2102]['log'] = false;
 
 $ErrMsgs[2103]['dbg'] = '(LS error %1: %2 for userId %3)';
-$ErrMsgs[2103]['en'] = 'Dual logging with a Privileged account is not permitted; this action has been logged and Gameforge CS has been notified';
+$ErrMsgs[2103]['en'] = 'Dual logging with a Privileged account is not permitted; this action has been logged';
 $ErrMsgs[2103]['fr'] = 'TODO';
 $ErrMsgs[2103]['de'] = 'TODO';
-$ErrMsgs[2103]['mail'] = array('duallog@ryzom.com', "Dual Logging with GM account detected",
+// The recipient is $LoginAlertMailTo of the site configuration (login/config.php),
+// not this first entry: an address written here received the alerts of every
+// deployment of this code.
+$ErrMsgs[2103]['mail'] = array('', "Dual Logging with GM account detected",
 	"UserId %3 attempted to log-in while related account (linked through GMId) was in online state (error code %0).\n".
 	"Message from server: %2\n".
 	"This could be a false positive if the user just disconnected without waiting for 30 s, and tried to log-in with their other account.");
@@ -355,17 +358,21 @@ function errorMsg($errNum=GENERIC_ERROR_NUM) // $mixedArgs
 	// era (old-style constructors, smtp::connect / parseAddressList called
 	// statically) and throws Error on php 8: the alert mail is best effort,
 	// the error message to the player must survive it.
-	if (!empty($mailData) && (count($mailData) >= 3))
+	// The alert goes to the addresses of the site configuration, and only
+	// when both are set.
+	global $LoginAlertMailTo, $LoginAlertMailFrom;
+	if (!empty($mailData) && (count($mailData) >= 3)
+		&& !empty($LoginAlertMailTo) && !empty($LoginAlertMailFrom))
 	{
 		try
 		{
 			include_once('email/htmlMimeMail.php');
 			$mail = new htmlMimeMail();
-			$mail->setFrom('noreply@ryzom.com');
+			$mail->setFrom($LoginAlertMailFrom);
 			$mail->setSubject($mailData[1]);
 			$mail->setText('Application: '.$_GET['clientApplication'].' - Login: '.$_GET['login']."\n". // display as much info as possible
 				$mailData[2]);
-			$result = $mail->send(array($mailData[0]));
+			$result = $mail->send(array($LoginAlertMailTo));
 		}
 		catch (Throwable $mailErr)
 		{

@@ -4,6 +4,10 @@ The web side of a Ryzom Core shard. `public_php` is the web root: `setup` (insta
 
 ## Upgrade notes
 
+### The Ring pages over https
+
+The login answer now gives the Ring page addresses with the scheme of the login request: a client that logs in over https gets `https://` addresses for the `web_host` and `web_host_php` of its domain (they used to be `http://` always). The session cookie of a login over https is marked secure, so it never reached the Ring pages over http, and the client trusts web pages over https only (`WebIgTrustedHttpsOnly`, on by default). A domain whose login runs over https needs its Ring web host to answer over https too. The alert mail of the login (a privileged account logging in while its linked account is online) is now sent only to the `$LoginAlertMailTo` of the site configuration, from `$LoginAlertMailFrom` (see `config_user.php`); it used to go to a fixed address.
+
 ### The web installer before the install
 
 Until the setup has written `config.php`, there is no setup password, and whoever runs the installer first chooses the database server, the setup password and the administrator account. The web installer is therefore served only to the server itself: open `/setup/` there through `localhost` (127.0.0.1 or ::1), or run `php setup/setup_cli.php install` in the `public_php` folder. To install from another machine, put an install key of at least 16 characters in `private_php/setup_install_key.txt` (beside `public_php`, outside the web root); the installer then asks for it. Delete the file once the site is installed. A request that a reverse proxy on the same machine forwards counts as local, so behind such a proxy, install before opening the proxy to others, or with the CLI. A browser on the Docker host is not local to a container: with the web image, `docker exec <container> php /var/www/html/public/setup/setup_cli.php install ...` runs the CLI installer, and `docker exec <container> sh -c 'echo <key> > /var/www/html/private_php/setup_install_key.txt'` sets a key.

@@ -1,6 +1,11 @@
-<?php 
+<?php
 
 	include_once('config.php');
+
+	// The answer is text for the installer, never a page: a browser that is
+	// shown it must not render what the request put into it.
+	header('Content-Type: text/plain; charset=utf-8');
+	header('X-Content-Type-Options: nosniff');
 
 	error_reporting(E_ERROR | E_PARSE);
 
