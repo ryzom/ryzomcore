@@ -69,7 +69,10 @@
 		foreach($tmp as $ktmp => $vtmp)
 		{
 			$vtmp = trim($vtmp);
-			if (!eregi("^\(0x[^\)]+\)$",$vtmp))		unset($tmp[$ktmp]);
+			// the ids go into a service command line, where ';' starts another
+			// command and quotes start other arguments: an entity id such as
+			// (0x0000001234:00:00:81) is hex digits and colons only
+			if (!preg_match('/^\(0x[0-9a-f]+(:[0-9a-f]+){3}\)$/i', $vtmp))	unset($tmp[$ktmp]);
 			else									$tmp[$ktmp] = $vtmp;
 		}
 
