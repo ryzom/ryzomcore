@@ -1913,9 +1913,22 @@ static bool openDocWithExtension (const std::string &document, const std::string
 					}
 				}
 
+				// The document is one argument of the program, quoted as it may contain spaces. A quote in it would
+				// end that argument and pass the rest as options of the program, so it is refused. Backslashes in
+				// front of the closing quote are doubled, or the quote would be read as part of the argument.
+				if (document.find('"') != std::string::npos)
+				{
+					nlwarning("openDoc: refused to pass '%s' to '%s', a document or url that contains '\"' is not opened", document.c_str(), program.c_str());
+					return false;
+				}
+				std::string argument = "\"" + document;
+				std::string::size_type lastNotBackslash = document.find_last_not_of('\\');
+				argument.append(document.size() - (lastNotBackslash == std::string::npos ? 0 : lastNotBackslash + 1), '\\');
+				argument += '"';
+
 				// create process
 				PROCESS_INFORMATION pi;
-				if (!createProcess(program, document, false, pi))
+				if (!createProcess(program, argument, false, pi))
 					return false;
 
 				// the program runs on its own, its handles are not needed
