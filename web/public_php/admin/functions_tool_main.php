@@ -614,7 +614,12 @@
 		}
 	}
 
-	function tool_main_get_checked_services()
+	/*
+	 * The services ticked in the posted form, once they are known to be on
+	 * shards the user may see (see tool_main_check_services_allowed). When
+	 * one is not, the whole selection is refused and the page says why.
+	 */
+	function tool_main_get_checked_services($adminService, $filters)
 	{
 		global $NELTOOL;
 
@@ -635,7 +640,151 @@
 			}
 		}
 
+		if (sizeof($services) && !tool_main_check_services_allowed($adminService, $filters, $services))
+			return array();
+
 		return $services;
+	}
+
+	/*
+	 * The rule the templates apply with $tool_shard_filters to list a
+	 * service: every shard ('_all_'), a shard named in the filters, or, with
+	 * '_unknown_', a service that names no shard.
+	 */
+	function tool_main_shard_filter_allows($filters, $shard_name)
+	{
+		if (!is_array($filters))		return false;
+		if (isset($filters['_all_']))	return true;
+
+		$shard_name = trim((string)$shard_name);
+		if ($shard_name == '')			return isset($filters['_unknown_']);
+
+		return isset($filters[$shard_name]);
+	}
+
+	/*
+	 * The parsed state rows of the domain, for checking what a posted form
+	 * aims at. Read from the AS once per request, before any action runs,
+	 * so the actions see the same rows. Null when the AS does not answer;
+	 * that is remembered too, so a check made per entity does not wait on
+	 * a dead AS again each time.
+	 */
+	function tool_main_get_states_for_check($adminService)
+	{
+		static $states = null;	// null: not read yet, false: the read failed
+
+		if ($states === null)
+		{
+			$status = $adminService->getStates();
+			$states = is_array($status) ? tool_main_parse_status($status) : false;
+		}
+
+		return ($states === false) ? null : $states;
+	}
+
+	/*
+	 * The pages only list the services of the shards in $filters, but a
+	 * posted form can name any service of the domain. True when every alias
+	 * belongs to a shard the user may see; otherwise the reason goes on the
+	 * page and the caller refuses the action. Aliases are compared without
+	 * case: the locators send them lowercased, from the uppercased names in
+	 * the command results. A user with every shard is not limited, and the
+	 * AS is not asked.
+	 */
+	function tool_main_check_services_allowed($adminService, $filters, $aliases)
+	{
+		global $tpl;
+
+		if (is_array($filters) && isset($filters['_all_']))
+			return true;
+
+		$states = tool_main_get_states_for_check($adminService);
+		if ($states === null)
+		{
+			$tpl->assign('tool_as_error', "Refused: the service states could not be read, so the shards of the selected services could not be checked.");
+			return false;
+		}
+
+		$allowed = array();
+		foreach ($states as $sline)
+		{
+			if (tool_main_shard_filter_allows($filters, isset($sline['ShardName']) ? $sline['ShardName'] : ''))
+				$allowed[strtolower($sline['AliasName'])] = true;
+		}
+
+		foreach ($aliases as $alias)
+		{
+			if (!is_string($alias) || !isset($allowed[strtolower($alias)]))
+			{
+				$tpl->assign('tool_as_error', "Refused: the service '". (is_string($alias) ? $alias : '') ."' is not on a shard you have access to.");
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/*
+	 * Commands for the whole domain (WS states, character relocation, the
+	 * sql cache) go to the SU named by the form. For a user limited to some
+	 * shards it must be the SU the AS reports, not some other service of the
+	 * domain. A user with every shard is not limited.
+	 */
+	function tool_main_check_su_allowed($adminService, $filters, $su)
+	{
+		global $tpl;
+
+		if (is_array($filters) && isset($filters['_all_']))
+			return true;
+
+		$states = tool_main_get_states_for_check($adminService);
+		if ($states === null)
+		{
+			$tpl->assign('tool_as_error', "Refused: the service states could not be read, so the SU could not be checked.");
+			return false;
+		}
+
+		$state_su = tool_main_get_su_from_status($states);
+		if (($state_su === null) || !is_string($su) || ($su !== $state_su))
+		{
+			$tpl->assign('tool_as_error', "Refused: '". (is_string($su) ? $su : '') ."' is not the SU of this domain.");
+			return false;
+		}
+
+		return true;
+	}
+
+	/*
+	 * The WS state of a shard is set through the SU of the domain, with the
+	 * shard id as argument, and both come from the form. The SU must be the
+	 * one the AS reports, and the id that of a shard the user may see (and
+	 * named $shard_name, when given). A user with every shard is not limited.
+	 */
+	function tool_main_check_ws_target_allowed($adminService, $filters, $su, $shard_name, $shard_id)
+	{
+		global $tpl;
+
+		if (is_array($filters) && isset($filters['_all_']))
+			return true;
+
+		if (!tool_main_check_su_allowed($adminService, $filters, $su))
+			return false;
+
+		$states = tool_main_get_states_for_check($adminService);
+		foreach ($states as $sline)
+		{
+			$sline_name = isset($sline['ShardName']) ? trim($sline['ShardName']) : '';
+			if (($sline_name != '') && tool_main_shard_filter_allows($filters, $sline_name)
+				&& (($shard_name === null) || ($sline_name === $shard_name))
+				&& isset($sline['ShardId']) && is_numeric($sline['ShardId'])
+				&& ((int)$sline['ShardId'] === (int)$shard_id))
+			{
+				return true;
+			}
+		}
+
+		$tpl->assign('tool_as_error', "Refused: shard id ". (int)$shard_id ." is not a shard you have access to.");
+		return false;
 	}
 
 	function tool_main_get_shard_ids($shard_id)
@@ -914,7 +1063,8 @@
 							$sql .= "'". $db->sql_escape_string($server_hd['used']) ."','". $db->sql_escape_string($server_hd['free']) ."','". $db->sql_escape_string($server_hd['usedpercent']) ."','". $db->sql_escape_string($server_hd['mount']) ."')";
 							$db->sql_query($sql);
 						}
-						if (defined('NELTOOL_CRON_DEBUG')) echo "<br />SQL:$sql";
+						// the cron always defines it, so test its value
+						if (defined('NELTOOL_CRON_DEBUG') && NELTOOL_CRON_DEBUG) echo "<br />SQL:$sql";
 					}
 				}
 
@@ -938,11 +1088,14 @@
 			{
 				while ($row = $db->sql_fetchrow($result))
 				{
-					$outp  = '<b>'. $row['hd_server'] .'</b> : '. $row['hd_device'] .'<br>';
-					$outp .= '� Mount : '. $row['hd_mount'] .'<br>';
-					$outp .= '� Size : '. $row['hd_size'] .'<br>';
-					$outp .= '� Used : '. $row['hd_used'] .'<br>';
-					$outp .= '� Free : '. $row['hd_free'] .'<br>';
+					// overlib puts the summary into innerHTML, and the fields
+					// are what the AES df output said: escape them, only the
+					// markup around them is meant as html
+					$outp  = '<b>'. htmlspecialchars($row['hd_server'], ENT_QUOTES) .'</b> : '. htmlspecialchars($row['hd_device'], ENT_QUOTES) .'<br>';
+					$outp .= '� Mount : '. htmlspecialchars($row['hd_mount'], ENT_QUOTES) .'<br>';
+					$outp .= '� Size : '. htmlspecialchars($row['hd_size'], ENT_QUOTES) .'<br>';
+					$outp .= '� Used : '. htmlspecialchars($row['hd_used'], ENT_QUOTES) .'<br>';
+					$outp .= '� Free : '. htmlspecialchars($row['hd_free'], ENT_QUOTES) .'<br>';
 
 					$row['summary'] = $outp;
 					$data[] = $row;
@@ -1038,6 +1191,14 @@
 
 				if ($shard_row['shard_as_id'] == "*")
 				{
+					// that is a domain lock, and it needs the domain lock
+					// right; the page only hides the button
+					if (!tool_admin_applications_check('tool_main_lock_domain'))
+					{
+						global $tpl;
+						$tpl->assign('tool_as_error', "Refused: this shard stands for every shard of the domain, and locking it locks the domain, which you have no right to do.");
+						return;
+					}
 					return tool_main_set_lock_domain($domain_id, $log);
 				}
 			}

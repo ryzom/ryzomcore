@@ -197,6 +197,7 @@
 		</tr>
 
 		<input type="hidden" name="requested_service_list" value="{$requested_service_list}">
+		<input type="hidden" name="csrf" value="{$nel_csrf}">
 		</form>
 		</table>
 {/if}

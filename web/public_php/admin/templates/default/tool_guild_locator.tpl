@@ -301,6 +301,7 @@
 		<input type="hidden" name="servicealias" value="{$tool_service|lower}">
 		<input type="hidden" name="guildshardid" value="{$tool_guild_dump_data.shard_id}">
 		<input type="hidden" name="guildid" 	 value="{$tool_guild_dump_data.guild_id}">
+		<input type="hidden" name="csrf"		 value="{$nel_csrf}">
 
 		<table width="100%" border="0" cellpadding="1" bgcolor="#cccccc" class="view">
 		<tr>

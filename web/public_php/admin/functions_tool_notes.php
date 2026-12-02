@@ -23,8 +23,15 @@
 				{
 					if ($active)
 					{
-						$row['note_data'] = addslashes(htmlentities(html_entity_decode(str_replace("\r\n","<br>",$row['note_data']), ENT_QUOTES), ENT_COMPAT));
-						$row['note_title2'] = addslashes(htmlentities(html_entity_decode($row['note_title'], ENT_QUOTES), ENT_COMPAT));
+						// overlib() puts these into innerHTML, so they are made
+						// html here, the note text escaped and only its line
+						// breaks turned into <br>. The template escapes them
+						// again for the javascript string and for the onclick
+						// attribute: the browser undoes the attribute escape
+						// before the script runs, so one layer of html escaping
+						// would arrive at overlib as markup.
+						$row['note_data'] = str_replace(array("\r\n", "\r", "\n"), '<br>', htmlspecialchars(html_entity_decode($row['note_data'], ENT_QUOTES), ENT_QUOTES | ENT_SUBSTITUTE));
+						$row['note_title2'] = htmlspecialchars(html_entity_decode($row['note_title'], ENT_QUOTES), ENT_QUOTES | ENT_SUBSTITUTE);
 					}
 					// tool_notes_add/update filter this on the way in, but rows
 					// written before they did are still in the table, and the
@@ -53,10 +60,16 @@
 			return '';
 		if (strlen($uri) > 255)
 			$uri = substr($uri, 0, 255);
-		if (preg_match('#^(https?://|/)#i', $uri))
+		// the browser drops tabs and newlines from a url and strips control
+		// characters at its start, so "java\tscript:" would pass the scheme
+		// test below and still run; a backslash counts as a slash
+		if (preg_match('/[\x00-\x20\x7f\\\\]/', $uri))
+			return '';
+		// a path on this site; "//host" would be another site
+		if (preg_match('#^(https?://|/(?![/\\\\]))#i', $uri))
 			return $uri;
 		// relative path without a scheme
-		if (!preg_match('#^[a-z][a-z0-9+.-]*:#i', $uri))
+		if (($uri[0] != '/') && !preg_match('#^[a-z][a-z0-9+.-]*:#i', $uri))
 			return $uri;
 		return '';
 	}

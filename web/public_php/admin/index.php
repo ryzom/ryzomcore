@@ -136,7 +136,9 @@
 						tool_main_set_lock_shard($view_domain_id, $view_shard_id);
 						$tool_lock_info	= tool_main_get_lock($view_domain_id, $view_shard_id);
 
-						if ($AS_ShardRestart > 0)
+						// only take the restart sequence over with the lock:
+						// tool_main_set_lock_shard() can refuse it
+						if (($AS_ShardRestart > 0) && is_array($tool_lock_info) && ($tool_lock_info['lock_user_name'] == $nel_user['user_name']))
 						{
 							tool_main_set_restart_sequence_user($AS_ShardRestart);
 						}
@@ -334,8 +336,33 @@
 					{
 						nt_common_add_debug('restart sequence refused: invalid su/egs alias or shard id');
 					}
+					else
+					{
+						// a user limited to some shards aims the sequence at
+						// one of them only: the shard id goes to the SU in
+						// rsm.setWSState, the EGS gets the broadcasts
+						$restart_targets_ok = tool_main_check_ws_target_allowed($adminService, $tool_shard_filters, $service_su, null, $restart_shard_id)
+							&& tool_main_check_services_allowed($adminService, $tool_shard_filters, array($service_egs));
+					}
 
-					if (isset($NELTOOL['POST_VARS']['restart_check_ws']) && $restart_targets_ok)
+					if (is_array($restart_stop_list_ok) && sizeof($restart_stop_list_ok)
+						&& !tool_main_check_services_allowed($adminService, $tool_shard_filters, $restart_stop_list_ok))
+					{
+						$restart_stop_list_ok = null;
+					}
+
+					// Every step below acts on the sequence the form names, so
+					// it has to be the one running on this shard; the back,
+					// continue and hand over steps used to be the only ones
+					// to check. Pages without a restart form post no id.
+					if ($tool_seq_id != $tool_restart_info['restart_sequence_id'])
+					{
+						if (isset($NELTOOL['POST_VARS']['restart_sequence_id']))
+						{
+							$tpl->assign('tool_as_error', "Refused: the restart sequence of this form is not the one running on this shard. Reload the page.");
+						}
+					}
+					elseif (isset($NELTOOL['POST_VARS']['restart_check_ws']) && $restart_targets_ok)
 					{
 						// we are starting the restart sequence
 
@@ -561,6 +588,11 @@
 						$tool_seq_start_id 		= isset($NELTOOL['POST_VARS']['restart_start_group_id']) ? (int)$NELTOOL['POST_VARS']['restart_start_group_id'] : 0;
 						$tool_seq_start_list	= isset($NELTOOL['POST_VARS']['restart_start_group_list']) ? $NELTOOL['POST_VARS']['restart_start_group_list'] : '';
 						$service_list = tool_main_valid_service_list($tool_seq_start_list);
+						if (is_array($service_list) && sizeof($service_list)
+							&& !tool_main_check_services_allowed($adminService, $tool_shard_filters, $service_list))
+						{
+							$service_list = null;
+						}
 
 						if ($service_list === null)
 						{
@@ -600,6 +632,11 @@
 						$tool_seq_stop_id 	= isset($NELTOOL['POST_VARS']['restart_stop_group_id']) ? (int)$NELTOOL['POST_VARS']['restart_stop_group_id'] : 0;
 						$tool_seq_stop_list	= isset($NELTOOL['POST_VARS']['restart_stop_group_list']) ? $NELTOOL['POST_VARS']['restart_stop_group_list'] : '';
 						$service_list = tool_main_valid_service_list($tool_seq_stop_list);
+						if (is_array($service_list) && sizeof($service_list)
+							&& !tool_main_check_services_allowed($adminService, $tool_shard_filters, $service_list))
+						{
+							$service_list = null;
+						}
 
 						if ($service_list === null)
 						{
@@ -669,6 +706,11 @@
 					{
 						nt_common_add_debug('shards_update refused: invalid shard name');
 					}
+					// the form lists only the shards the user may see
+					else if (!tool_main_shard_filter_allows($tool_shard_filters, $shard_update_name))
+					{
+						$tpl->assign('tool_as_error', "Refused: '". $shard_update_name ."' is not a shard you have access to.");
+					}
 					else switch ($shard_update_mode)
 					{
 						case 'auto restart on':
@@ -726,6 +768,12 @@
 					{
 						nt_common_add_debug('ws_update refused: invalid service name');
 					}
+					// the form lists only the shards the user may see
+					else if (!is_string($shard_ws_shard_name)
+						|| !tool_main_check_ws_target_allowed($adminService, $tool_shard_filters, $shard_ws_su, $shard_ws_shard_name, $shard_ws_shard_id))
+					{
+						nt_common_add_debug('ws_update refused: shard not allowed');
+					}
 					else
 					{
 						// coders don't know how to write it seems
@@ -760,7 +808,7 @@
 							if (tool_admin_applications_check('tool_main_ws_old'))
 							{
 								$service_command = "ShardOpen 2";
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 
 								if (sizeof($service_list))
 								{
@@ -790,7 +838,7 @@
 							if (tool_admin_applications_check('tool_main_ws_old'))
 							{
 								$service_command = "ShardOpen 1";
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 
 								if (sizeof($service_list))
 								{
@@ -820,7 +868,7 @@
 							if (tool_admin_applications_check('tool_main_ws_old'))
 							{
 								$service_command = "ShardOpen 0";
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 
 								if (sizeof($service_list))
 								{
@@ -849,7 +897,7 @@
 						case 'activate':
 							if (tool_admin_applications_check('tool_main_service_autostart'))
 							{
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 								if (sizeof($service_list))
 								{
 									nt_log("Domain '$AS_Name' : 'activateService' on ". implode(', ',array_values($service_list)));
@@ -875,7 +923,7 @@
 						case 'deactivate':
 							if (tool_admin_applications_check('tool_main_service_autostart'))
 							{
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 								if (sizeof($service_list))
 								{
 									nt_log("Domain '$AS_Name' : 'deactivateService' on ". implode(', ',array_values($service_list)));
@@ -901,7 +949,7 @@
 						case 'reset counters':
 							if (tool_admin_applications_check('tool_main_reset_counters'))
 							{
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 								if (sizeof($service_list))
 								{
 									nt_log("Domain '$AS_Name' : 'resetStartCounter' on ". implode(', ',array_values($service_list)));
@@ -926,7 +974,7 @@
 						case 'start':
 							if (tool_admin_applications_check('tool_main_start'))
 							{
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 								if (sizeof($service_list))
 								{
 									nt_log("Domain '$AS_Name' : 'startService' on ". implode(', ',array_values($service_list)));
@@ -950,7 +998,7 @@
 						case 'stop':
 							if (tool_admin_applications_check('tool_main_stop'))
 							{
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 								if (sizeof($service_list))
 								{
 									nt_log("Domain '$AS_Name' : 'stopService' on ". implode(', ',array_values($service_list)));
@@ -973,7 +1021,7 @@
 						case 'restart':
 							if (tool_admin_applications_check('tool_main_restart'))
 							{
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 								if (sizeof($service_list))
 								{
 									nt_log("Domain '$AS_Name' : 'restartService' on ". implode(', ',array_values($service_list)));
@@ -996,7 +1044,7 @@
 						case 'kill':
 							if (tool_admin_applications_check('tool_main_kill'))
 							{
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 								if (sizeof($service_list))
 								{
 									nt_log("Domain '$AS_Name' : 'killService' on ". implode(', ',array_values($service_list)));
@@ -1019,7 +1067,7 @@
 						case 'abort':
 							if (tool_admin_applications_check('tool_main_abort'))
 							{
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 								if (sizeof($service_list))
 								{
 									nt_log("Domain '$AS_Name' : 'abortService' on ". implode(', ',array_values($service_list)));
@@ -1045,7 +1093,7 @@
 								if (isset($_POST['service_command']))
 								{
 									$service_command = trim(stripslashes(html_entity_decode($_POST['service_command'], ENT_QUOTES)));
-									$service_list = tool_main_get_checked_services();
+									$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 									if (sizeof($service_list))
 									{
 										nt_log("Domain '$AS_Name' : '$service_command' on ". implode(', ',array_values($service_list)));

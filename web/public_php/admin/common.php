@@ -89,8 +89,15 @@
 		elseif (isset($NELTOOL['SESSION_VARS']['nelid']) && !empty($NELTOOL['SESSION_VARS']['nelid']))
 		{
 			$nel_user = nt_auth_load_user($NELTOOL['SESSION_VARS']['nelid']);
+			// a deactivated or deleted account: forget it, or the login
+			// form shown below could never be used from this session
+			if (!$nel_user) nt_auth_unset_session_var('nelid');
 		}
-		elseif (isset($NELTOOL['POST_VARS']['nel_login']) && isset($NELTOOL['POST_VARS']['nel_passwd']) && ($NELTOOL['POST_VARS']['action'] == 'login'))
+		// name[]=x would reach trim() as an array, a TypeError on php 8;
+		// anything but two strings is shown the login form again
+		elseif (isset($NELTOOL['POST_VARS']['nel_login']) && isset($NELTOOL['POST_VARS']['nel_passwd'])
+			&& is_string($NELTOOL['POST_VARS']['nel_login']) && is_string($NELTOOL['POST_VARS']['nel_passwd'])
+			&& ($NELTOOL['POST_VARS']['action'] == 'login'))
 		{
 			$nel_user = nt_auth_check_login($NELTOOL['POST_VARS']['nel_login'], $NELTOOL['POST_VARS']['nel_passwd']);
 			if ($nel_user)

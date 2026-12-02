@@ -70,6 +70,8 @@
 	$tool_shard_filters	= tool_main_get_shard_ids($view_shard_id);
 	$tpl->assign('tool_shard_filters',		$tool_shard_filters);
 
+	$tpl->assign('nel_csrf', nt_csrf_token());
+
 	//if (tool_admin_applications_check('tool_player_locator_display_players'))		$tpl->assign('restriction_tool_player_locator_display_players',	true);
 	//if (tool_admin_applications_check('tool_player_locator_locate'))				$tpl->assign('restriction_tool_player_locator_locate',			true);
 
@@ -108,9 +110,24 @@
 					{
 						case 'update entities':
 
+							// A link can name this action, and refdata in it
+							// fills the form fields, so entities are only
+							// changed by a posted form with the session token.
+							if (!isset($NELTOOL['SERVER_VARS']['REQUEST_METHOD']) || ($NELTOOL['SERVER_VARS']['REQUEST_METHOD'] !== 'POST')
+								|| !nt_csrf_check(isset($NELTOOL['POST_VARS']['csrf']) ? $NELTOOL['POST_VARS']['csrf'] : ''))
+							{
+								$tpl->assign('tool_as_error', "Refused: entities are only updated from the form on this page.");
+								break;
+							}
+
 							$requested_service_list	= $NELTOOL['POST_VARS']['requested_service_list'];
 							$service_list = nt_unpack_request_data($requested_service_list);
 							if (!is_array($service_list))
+								$service_list = array();
+							// the list comes back from the form; the services
+							// shown again after the update follow the same rule
+							// as the ticked ones
+							if (sizeof($service_list) && !tool_main_check_services_allowed($adminService, $tool_shard_filters, $service_list))
 								$service_list = array();
 
 							//nt_common_add_debug($NELTOOL['POST_VARS']);
@@ -129,7 +146,8 @@
 								$source_entity = isset($entity_data['source_entity']) ? $entity_data['source_entity'] : '';
 								$source_service = isset($entity_data['source_service']) ? strtolower($entity_data['source_service']) : '';
 								if (!tool_main_valid_entity_view_path($source_entity)
-									|| !tool_main_valid_service_alias($source_service))
+									|| !tool_main_valid_service_alias($source_service)
+									|| !tool_main_check_services_allowed($adminService, $tool_shard_filters, array($source_service)))
 								{
 									nt_common_add_debug('update entities refused: invalid entity or service');
 									continue;
@@ -215,7 +233,7 @@
 
 						case 'display entities':
 
-							if (!isset($service_list)) $service_list = tool_main_get_checked_services();
+							if (!isset($service_list)) $service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 
 							if (sizeof($service_list))
 							{

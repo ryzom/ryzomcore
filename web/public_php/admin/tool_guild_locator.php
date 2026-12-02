@@ -111,6 +111,12 @@
 				if		(isset($NELTOOL['POST_VARS']['services_gl']))	$tool_services_gl = $NELTOOL['POST_VARS']['services_gl'];
 				elseif	(isset($NELTOOL['GET_VARS']['services_gl']))	$tool_services_gl = $NELTOOL['GET_VARS']['services_gl'];
 
+				// A link can name any action, and refdata in it fills the
+				// form fields, so the guild name and description are only
+				// changed by a posted form that carries the session token.
+				$tool_gl_form_posted = (isset($NELTOOL['SERVER_VARS']['REQUEST_METHOD']) && ($NELTOOL['SERVER_VARS']['REQUEST_METHOD'] === 'POST'))
+					&& nt_csrf_check(isset($NELTOOL['POST_VARS']['csrf']) ? $NELTOOL['POST_VARS']['csrf'] : '');
+
 				if ($tool_services_gl)
 				{
 					$tpl->assign('tool_post_data',	nt_pack_request_data($NELTOOL['POST_VARS']));
@@ -119,7 +125,7 @@
 					{
 						case 'display guilds':
 
-							$service_list = tool_main_get_checked_services();
+							$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 							if (sizeof($service_list))
 							{
 								$service_command = 'dumpGuildList local';
@@ -166,9 +172,17 @@
 								$new_guild_name = isset($NELTOOL['POST_VARS']['new_guild_name']) ? $NELTOOL['POST_VARS']['new_guild_name'] : '';
 
 								$new_guild_name = trim($new_guild_name);
-								if (!tool_main_valid_service_alias($service) || $guild_shard_id <= 0 || $guild_id <= 0)
+								if (!$tool_gl_form_posted)
+								{
+									$tpl->assign('tool_guild_errors',	array('Refused: a guild is only renamed from the form on this page.'));
+								}
+								else if (!tool_main_valid_service_alias($service) || $guild_shard_id <= 0 || $guild_id <= 0)
 								{
 									$tpl->assign('tool_guild_errors',	array('Invalid service or guild id.'));
+								}
+								else if (!tool_main_check_services_allowed($adminService, $tool_shard_filters, array($service)))
+								{
+									nt_common_add_debug('update name refused: service not on a shard of this user');
 								}
 								else if (preg_match('/^[a-zA-Z0-9 ]+$/', $new_guild_name))
 								{
@@ -211,9 +225,17 @@
 								$new_guild_desc	= isset($NELTOOL['POST_VARS']['new_guild_description']) ? $NELTOOL['POST_VARS']['new_guild_description'] : '';
 
 								$new_guild_desc = trim($new_guild_desc);
-								if (!tool_main_valid_service_alias($service) || $guild_shard_id <= 0 || $guild_id <= 0)
+								if (!$tool_gl_form_posted)
+								{
+									$tpl->assign('tool_guild_errors',	array('Refused: a guild description is only changed from the form on this page.'));
+								}
+								else if (!tool_main_valid_service_alias($service) || $guild_shard_id <= 0 || $guild_id <= 0)
 								{
 									$tpl->assign('tool_guild_errors',	array('Invalid service or guild id.'));
+								}
+								else if (!tool_main_check_services_allowed($adminService, $tool_shard_filters, array($service)))
+								{
+									nt_common_add_debug('update description refused: service not on a shard of this user');
 								}
 								else if (preg_match('/^[a-zA-Z0-9 ]+$/', $new_guild_desc))
 								{
@@ -266,7 +288,8 @@
 								}
 								else if (tool_main_valid_service_alias($service)
 									&& $guild_shard_id > 0 && $guild_id > 0
-									&& tool_main_valid_entity_id($member_eid))
+									&& tool_main_valid_entity_id($member_eid)
+									&& tool_main_check_services_allowed($adminService, $tool_shard_filters, array($service)))
 								{
 									// guildSetLeader <guildName|<shardId>:<guildId> <member eid>
 									$service_command = 'guildSetLeader '. $guild_shard_id .':'. $guild_id .' '. $member_eid;
@@ -315,7 +338,8 @@
 								}
 								else if (tool_main_valid_service_alias($service)
 									&& $guild_shard_id > 0 && $guild_id > 0
-									&& tool_main_valid_entity_id($member_eid))
+									&& tool_main_valid_entity_id($member_eid)
+									&& tool_main_check_services_allowed($adminService, $tool_shard_filters, array($service)))
 								{
 									// guildSetGrade <guildName|<shardId>:<guildId> <member eid> <grade>
 									$service_command = 'guildSetGrade '. $guild_shard_id .':'. $guild_id .' '. $member_eid .' '. $new_grade;
@@ -364,7 +388,8 @@
 								}
 								else if (tool_main_valid_service_alias($service)
 									&& $guild_shard_id > 0 && $guild_id > 0
-									&& tool_main_valid_entity_id($member_eid))
+									&& tool_main_valid_entity_id($member_eid)
+									&& tool_main_check_services_allowed($adminService, $tool_shard_filters, array($service)))
 								{
 									// guildSetGrade <guildName|<shardId>:<guildId> <member eid> <grade>
 									$service_command = 'guildSetGrade '. $guild_shard_id .':'. $guild_id .' '. $member_eid .' '. $new_grade;
@@ -397,7 +422,8 @@
 							$guild_shard_id	= isset($NELTOOL['GET_VARS']['guildshardid']) ? (int)$NELTOOL['GET_VARS']['guildshardid'] : 0;
 							$guild_id		= isset($NELTOOL['GET_VARS']['guildid']) ? (int)$NELTOOL['GET_VARS']['guildid'] : 0;
 
-							if (($guild_shard_id > 0) && ($guild_id > 0) && tool_main_valid_service_alias($service))
+							if (($guild_shard_id > 0) && ($guild_id > 0) && tool_main_valid_service_alias($service)
+								&& tool_main_check_services_allowed($adminService, $tool_shard_filters, array($service)))
 							{
 								$service_command = 'dumpGuild '. $guild_shard_id .':'. $guild_id;
 

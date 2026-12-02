@@ -274,7 +274,7 @@
 
 										nt_common_add_debug($service_command);
 
-										$service_list = tool_main_get_checked_services();
+										$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 										if (sizeof($service_list))
 										{
 											nt_log("Domain '$AS_Name' : '$service_command' on ". implode(', ',array_values($service_list)));
@@ -324,7 +324,7 @@
 
 										nt_common_add_debug($service_command);
 
-										$service_list = tool_main_get_checked_services();
+										$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 										if (sizeof($service_list))
 										{
 											nt_log("Domain '$AS_Name' : '$service_command' on ". implode(', ',array_values($service_list)));
@@ -362,7 +362,7 @@
 								if (isset($NELTOOL['POST_VARS']['service_command']))
 								{
 									$service_command = trim(stripslashes(html_entity_decode($NELTOOL['POST_VARS']['service_command'], ENT_QUOTES)));
-									$service_list = tool_main_get_checked_services();
+									$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 									if (sizeof($service_list))
 									{
 										nt_log("Domain '$AS_Name' : '$service_command' on ". implode(', ',array_values($service_list)));

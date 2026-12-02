@@ -18,7 +18,9 @@
 
 		$data = null;
 
-		$sql = "SELECT * FROM ". NELDB_USER_TABLE ." LEFT JOIN ". NELDB_GROUP_TABLE ." ON (user_group_id=group_id) WHERE user_id=". (int)$nelid;
+		// same conditions as nt_auth_check_login(): deactivating a user or
+		// its group ends the sessions it already has, not only new logins
+		$sql = "SELECT * FROM ". NELDB_USER_TABLE ." LEFT JOIN ". NELDB_GROUP_TABLE ." ON (user_group_id=group_id) WHERE user_id=". (int)$nelid ." AND user_active=1 AND group_active=1";
 		if ($result = $db->sql_query($sql))
 		{
 			if ($db->sql_numrows($result))
@@ -102,23 +104,42 @@
 		// look the account up by name and check the password in php: the
 		// stored value is a hash we cannot reproduce inside the query
 		$sql = "SELECT * FROM ". NELDB_USER_TABLE ." LEFT JOIN ". NELDB_GROUP_TABLE ." ON (user_group_id=group_id) WHERE user_name='". $user ."' AND user_active=1 AND group_active=1";
+		$row = null;
 		if ($result = $db->sql_query($sql))
 		{
 			if ($db->sql_numrows($result))
 			{
 				$row = $db->sql_fetchrow($result);
-				if (nt_auth_verify_password($passwd, $row['user_password']))
-				{
-					if (nt_auth_password_needs_rehash($row['user_password']))
-					{
-						$sql = "UPDATE ". NELDB_USER_TABLE ." SET user_password='". $db->sql_escape_string(nt_auth_hash_password($passwd)) ."' WHERE user_id=". intval($row['user_id']);
-						$db->sql_query($sql);
-					}
-					$data = $row;
-				}
 			}
 		}
+
+		if (!$row)
+		{
+			nt_auth_dummy_password_verify($passwd);
+		}
+		elseif (nt_auth_verify_password($passwd, $row['user_password']))
+		{
+			if (nt_auth_password_needs_rehash($row['user_password']))
+			{
+				$sql = "UPDATE ". NELDB_USER_TABLE ." SET user_password='". $db->sql_escape_string(nt_auth_hash_password($passwd)) ."' WHERE user_id=". intval($row['user_id']);
+				$db->sql_query($sql);
+			}
+			$data = $row;
+		}
 		return $data;
+	}
+
+	/*
+	 * A name that is unknown or not active used to answer before any bcrypt
+	 * work was done, and the quicker answer told which names are real. This
+	 * costs what checking a real account costs: a fixed hash of a random
+	 * string nobody kept, at the cost password_hash() uses on this php, which
+	 * is what nt_auth_hash_password() stores and what a login rehashes to.
+	 */
+	function nt_auth_dummy_password_verify($passwd)
+	{
+		$hash = sprintf('$2y$%02d$', PASSWORD_BCRYPT_DEFAULT_COST) .'06Yn3CaQozuhs6Wj5mzxZuJ7ShSTn6bYFfXm29M3iXbSX4Dr4bLx6';
+		password_verify(trim($passwd), $hash);
 	}
 
 	function nt_auth_load_login()

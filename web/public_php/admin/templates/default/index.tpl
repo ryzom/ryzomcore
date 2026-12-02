@@ -160,9 +160,10 @@
 {section name=note loop=$tool_note_list}
 		<tr>
 {if $tool_note_list[note].note_mode == 0}
-			<td align="center"><a href="javascript:void(0);" onclick="return overlib('{$tool_note_list[note].note_data|smarty:nodefaults}', WIDTH, 250, STICKY, DRAGGABLE, CAPTION, '{$tool_note_list[note].note_title2|smarty:nodefaults}', CENTER, CLOSECLICK, ANCHOR, 'ol_anchor_right', ANCHORALIGN, 'LL', 'UR');" onmouseout="nd();">{$tool_note_list[note].note_title|smarty:nodefaults}</a></td>
+			<td align="center"><a href="javascript:void(0);" onclick="return overlib('{$tool_note_list[note].note_data|escape:'javascript'|escape:'html'|smarty:nodefaults}', WIDTH, 250, STICKY, DRAGGABLE, CAPTION, '{$tool_note_list[note].note_title2|escape:'javascript'|escape:'html'|smarty:nodefaults}', CENTER, CLOSECLICK, ANCHOR, 'ol_anchor_right', ANCHORALIGN, 'LL', 'UR');" onmouseout="nd();">{$tool_note_list[note].note_title|smarty:nodefaults}</a></td>
 {elseif $tool_note_list[note].note_mode == 1}
-			<td align="center"><a href="javascript:openWindow('{$tool_note_list[note].note_popup_uri|escape:'javascript'|escape:'html'|smarty:nodefaults}','{$tool_note_list[note].note_title2|smarty:nodefaults}');">{$tool_note_list[note].note_title|smarty:nodefaults}</a></td>
+{* not a javascript: href: the browser percent-decodes those before running them, so %27 would close the string *}
+			<td align="center"><a href="#" onclick="openWindow('{$tool_note_list[note].note_popup_uri|escape:'javascript'|escape:'html'|smarty:nodefaults}','{$tool_note_list[note].note_title2|escape:'javascript'|escape:'html'|smarty:nodefaults}'); return false;">{$tool_note_list[note].note_title|smarty:nodefaults}</a></td>
 {/if}
 		</tr>
 {/section}

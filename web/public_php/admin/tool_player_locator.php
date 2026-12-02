@@ -119,7 +119,7 @@
 
 							if (tool_admin_applications_check('tool_player_locator_display_players'))
 							{
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 								if (sizeof($service_list))
 								{
 									$service_command = 'displayPlayers';
@@ -168,11 +168,14 @@
 								$relocate_shardid	= isset($NELTOOL['POST_VARS']['relocate_shardid']) ? $NELTOOL['POST_VARS']['relocate_shardid'] : '';
 								$relocate_eid	= isset($NELTOOL['POST_VARS']['relocate_eid']) ? $NELTOOL['POST_VARS']['relocate_eid'] : '';
 
-								// eid, shard id and su land as bare words in cs.relocChar
+								// eid, shard id and su land as bare words in cs.relocChar;
+								// the su comes from the form, and a user limited to
+								// some shards may only send this to the domain's SU
 								if ($relocate_eid != 'na' && $relocate_shardid != 'na'
 									&& tool_main_valid_entity_id($relocate_eid)
 									&& ctype_digit((string)$relocate_shardid)
-									&& tool_main_valid_service_alias($relocate_su))
+									&& tool_main_valid_service_alias($relocate_su)
+									&& tool_main_check_su_allowed($adminService, $tool_shard_filters, $relocate_su))
 								{
 									$service			= $relocate_su;
 									$service_command	= 'cs.relocChar ' . $relocate_eid . ' ' . (int)$relocate_shardid;
@@ -215,7 +218,7 @@
 									? trim($NELTOOL['POST_VARS']['services_pl_locate']) : '';
 								$tpl->assign('tool_locate_value', $tool_locate_name);
 
-								$service_list = tool_main_get_checked_services();
+								$service_list = tool_main_get_checked_services($adminService, $tool_shard_filters);
 								if (sizeof($service_list) && ($tool_locate_name != '')
 									&& tool_main_valid_player_name($tool_locate_name))
 								{
@@ -261,7 +264,9 @@
 
 								tool_pl_fix_character_check_list($AS_Application);
 
-								if (tool_main_valid_service_alias($check_su))
+								// same rule as the relocation: only the domain's SU
+								if (tool_main_valid_service_alias($check_su)
+									&& tool_main_check_su_allowed($adminService, $tool_shard_filters, $check_su))
 								{
 									$service = $check_su;
 									$service_command = 'sqlObjectCache.clearCache';
@@ -275,7 +280,7 @@
 								}
 								else
 								{
-									nt_common_add_debug('clearCache refused: invalid service name');
+									nt_common_add_debug('clearCache refused: invalid service name, or not the SU');
 								}
 							}
 
