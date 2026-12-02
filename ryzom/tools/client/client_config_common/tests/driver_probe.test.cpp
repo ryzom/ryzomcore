@@ -26,6 +26,14 @@ using namespace CLIENT_CONFIG;
 
 namespace /* anonymous */ {
 
+/// The result of a program that wrote its first line: it is a probe, of the driver that is asked for
+CDriverProbeResult answered()
+{
+	CDriverProbeResult result;
+	readDriverProbeLine(result, "ryzom_driver_probe\t1\tOpenGL3");
+	return result;
+}
+
 std::vector<std::string> makeArguments(const char *first, const char *second = nullptr, const char *third = nullptr)
 {
 	std::vector<std::string> arguments;
@@ -120,7 +128,7 @@ TEST(DriverProbe, PagesOfTheDrivers)
 
 TEST(DriverProbe, DriverThatStarts)
 {
-	CDriverProbeResult result;
+	CDriverProbeResult result = answered();
 	readStartedProbe(result);
 	EXPECT_FALSE(result.Complete);
 	readDriverProbeLine(result, "driver_report_end");
@@ -181,7 +189,7 @@ TEST(DriverProbe, DriverThatStarts)
 
 TEST(DriverProbe, DriverThatRefusesItsDisplay)
 {
-	CDriverProbeResult result;
+	CDriverProbeResult result = answered();
 	readDriverProbeLine(result, "ryzom_driver_probe\t1\tOpenGL3");
 	readDriverProbeLine(result, "log\tWRN\t3D: The display is refused: no programs");
 	readDriverProbeLine(result, "display\trefused\t3D: The display is refused: no programs\\nUpdate the driver");
@@ -203,7 +211,7 @@ TEST(DriverProbe, DriverThatRefusesItsDisplay)
 	    "      the context has none");
 
 	// a driver that refuses and says nothing
-	CDriverProbeResult silent;
+	CDriverProbeResult silent = answered();
 	readDriverProbeLine(silent, "display\trefused\t");
 	readDriverProbeLine(silent, "driver_report_end");
 	endDriverProbe(silent, true, 0, false, 60000);
@@ -214,7 +222,7 @@ TEST(DriverProbe, DriverThatRefusesItsDisplay)
 TEST(DriverProbe, ProgramThatDoesNotGetToItsEnd)
 {
 	// a crash while the display starts: no end line
-	CDriverProbeResult crashed;
+	CDriverProbeResult crashed = answered();
 	readDriverProbeLine(crashed, "ryzom_driver_probe\t1\tDirect3D");
 	readDriverProbeLine(crashed, "log\tINF\t3D: Vertex processing: hardware, pure device");
 	readDriverProbeLine(crashed, "Loading something 1.0");
@@ -233,26 +241,26 @@ TEST(DriverProbe, ProgramThatDoesNotGetToItsEnd)
 	    "  Loading something 1.0");
 
 	// an exit code that tells nothing more
-	CDriverProbeResult exited;
+	CDriverProbeResult exited = answered();
 	endDriverProbe(exited, true, 7, false, 60000);
 	EXPECT_EQ(exited.State, CDriverProbeResult::DoesNotStart);
 	EXPECT_EQ(exited.Failure, "The program that checks the driver ended before the driver had started, with the exit code 7 (0x00000007)");
 
 	// stopped after its time
-	CDriverProbeResult hung;
+	CDriverProbeResult hung = answered();
 	readDriverProbeLine(hung, "log\tINF\t3D: Context: OpenGL 3.3 core profile");
 	endDriverProbe(hung, true, 1, true, 60000);
 	EXPECT_EQ(hung.State, CDriverProbeResult::DoesNotStart);
 	EXPECT_EQ(hung.Failure, "The check of the driver did not end within 60 seconds and was stopped: the driver hangs when it starts its display, or takes that long");
 	// the time as it is
-	CDriverProbeResult second, half;
+	CDriverProbeResult second = answered(), half = answered();
 	endDriverProbe(second, true, 1, true, 1000);
 	EXPECT_NE(second.Failure.find("within 1 second and"), std::string::npos) << second.Failure;
 	endDriverProbe(half, true, 1, true, 1500);
 	EXPECT_NE(half.Failure.find("within 1.5 seconds and"), std::string::npos) << half.Failure;
 
 	// the program ended itself: an error it could not go on from
-	CDriverProbeResult aborted;
+	CDriverProbeResult aborted = answered();
 	readDriverProbeLine(aborted, "ryzom_driver_probe\t1\tOpenGL");
 	readDriverProbeLine(aborted, "log\tERR\tsomething that cannot be");
 	endDriverProbe(aborted, true, 3, false, 60000);
@@ -264,7 +272,7 @@ TEST(DriverProbe, ReportThatIsNotWhole)
 {
 	// A report without its last line is no report of a driver that starts, and tells nothing of a driver that does
 	// not: the driver had its display, and what it told is cut somewhere
-	CDriverProbeResult cut;
+	CDriverProbeResult cut = answered();
 	readStartedProbe(cut);
 	endDriverProbe(cut, true, 0, false, 60000);
 	EXPECT_EQ(cut.State, CDriverProbeResult::NotProbed);
@@ -279,21 +287,21 @@ TEST(DriverProbe, ReportThatIsNotWhole)
 	    "  3D: Buffer mode: stream\n"
 	    "  WRN 3D: something to know");
 
-	CDriverProbeResult stopped;
+	CDriverProbeResult stopped = answered();
 	readStartedProbe(stopped);
 	endDriverProbe(stopped, true, 1, true, 60000);
 	EXPECT_EQ(stopped.State, CDriverProbeResult::NotProbed);
 	EXPECT_EQ(stopped.Failure, "Not checked: the program that checks the driver was stopped after 60 seconds, before its report was whole");
 
 	// a driver that refused its display did, whatever is missing after that
-	CDriverProbeResult refused;
+	CDriverProbeResult refused = answered();
 	readDriverProbeLine(refused, "display\trefused\tno programs");
 	endDriverProbe(refused, false, 9, false, 60000);
 	EXPECT_EQ(refused.State, CDriverProbeResult::DoesNotStart);
 	EXPECT_EQ(refused.Failure, "no programs");
 
 	// the last line counts only where it is one
-	CDriverProbeResult almost;
+	CDriverProbeResult almost = answered();
 	readStartedProbe(almost);
 	readDriverProbeLine(almost, "driver_report_en");
 	EXPECT_FALSE(almost.Complete);
@@ -310,7 +318,7 @@ TEST(DriverProbe, ReportThatIsNotWhole)
 TEST(DriverProbe, ProgramThatIsNotOneOfThisTool)
 {
 	// another version of the format
-	CDriverProbeResult version;
+	CDriverProbeResult version = answered();
 	version.Driver = "OpenGL3";
 	readDriverProbeLine(version, "ryzom_driver_probe\t2\tOpenGL3");
 	readDriverProbeLine(version, "mode\t1024\t768\t60");
@@ -324,7 +332,7 @@ TEST(DriverProbe, ProgramThatIsNotOneOfThisTool)
 	EXPECT_EQ(version.Failure, "Not checked: the program that checks the driver writes the format '2', and this tool reads the format 1");
 
 	// another driver than the one that was asked for
-	CDriverProbeResult other;
+	CDriverProbeResult other = answered();
 	other.Driver = "OpenGL3";
 	readDriverProbeLine(other, "ryzom_driver_probe\t1\tDirect3D");
 	readDriverProbeLine(other, "display\tstarted\t");
@@ -334,13 +342,32 @@ TEST(DriverProbe, ProgramThatIsNotOneOfThisTool)
 	EXPECT_EQ(other.Failure, "Not checked: the program that checks the driver answers for the driver 'Direct3D'");
 
 	// the name of the driver in any case
-	CDriverProbeResult same;
+	CDriverProbeResult same = answered();
 	same.Driver = "OpenGL3";
 	readDriverProbeLine(same, "ryzom_driver_probe\t1\topengl3");
 	readDriverProbeLine(same, "display\tstarted\t");
 	readDriverProbeLine(same, "driver_report_end");
 	endDriverProbe(same, true, 0, false, 60000);
 	EXPECT_EQ(same.State, CDriverProbeResult::Started);
+
+	// a program that does not say it is a probe is not read as one, whatever it writes
+	CDriverProbeResult silentProgram;
+	readDriverProbeLine(silentProgram, "display\tstarted\t");
+	readDriverProbeLine(silentProgram, "mode\t1024\t768\t60");
+	readDriverProbeLine(silentProgram, "modes\t1");
+	readDriverProbeLine(silentProgram, "driver_report_end");
+	EXPECT_FALSE(silentProgram.Complete);
+	EXPECT_FALSE(silentProgram.HasVideoModes);
+	endDriverProbe(silentProgram, true, 0, false, 60000);
+	EXPECT_EQ(silentProgram.State, CDriverProbeResult::NotProbed);
+	EXPECT_EQ(silentProgram.Failure, "Not checked: the program that checks the driver did not answer as one: it ended with the exit code 0 (0x00000000)");
+	// (what it wrote is there to read)
+	ASSERT_EQ(silentProgram.LastLines.size(), 4u);
+	EXPECT_EQ(silentProgram.LastLines[3], "driver_report_end");
+	CDriverProbeResult stoppedProgram;
+	endDriverProbe(stoppedProgram, true, 1, true, 60000);
+	EXPECT_EQ(stoppedProgram.State, CDriverProbeResult::NotProbed);
+	EXPECT_EQ(stoppedProgram.Failure, "Not checked: the program that checks the driver did not answer within 60 seconds, and was stopped");
 
 	// a program that could not be run, where the system starts it from a copy of the tool
 	CDriverProbeResult missing;
@@ -352,7 +379,7 @@ TEST(DriverProbe, ProgramThatIsNotOneOfThisTool)
 
 TEST(DriverProbe, DisplayThatIsNotStartedOnThisSystem)
 {
-	CDriverProbeResult result;
+	CDriverProbeResult result = answered();
 	readDriverProbeLine(result, "ryzom_driver_probe\t1\tOpenGL");
 	readDriverProbeLine(result, "mode\t1280\t720\t60");
 	readDriverProbeLine(result, "modes\t1");
@@ -370,7 +397,7 @@ TEST(DriverProbe, DisplayThatIsNotStartedOnThisSystem)
 
 TEST(DriverProbe, VideoModesComeFirst)
 {
-	CDriverProbeResult result;
+	CDriverProbeResult result = answered();
 	result.State = CDriverProbeResult::Checking;
 	readDriverProbeLine(result, "ryzom_driver_probe\t1\tOpenGL3");
 	readDriverProbeLine(result, "log\tINF\tthe driver reaches the window system");
@@ -402,32 +429,32 @@ TEST(DriverProbe, VideoModesComeFirst)
 	EXPECT_EQ(result.VideoModes.size(), 4u);
 
 	// a driver without a mode has the mode the client chooses alone
-	CDriverProbeResult none;
+	CDriverProbeResult none = answered();
 	readDriverProbeLine(none, "modes\t0");
 	EXPECT_TRUE(none.HasVideoModes);
 	ASSERT_EQ(none.VideoModes.size(), 1u);
 	EXPECT_TRUE(none.VideoModes[0].isAuto());
 
 	// a list with a line missing, or with a line that is none, is not the list of the driver
-	CDriverProbeResult missing;
-	readDriverProbeLine(missing, "mode\t1920\t1080\t60");
-	readDriverProbeLine(missing, "modes\t2");
-	EXPECT_FALSE(missing.HasVideoModes);
-	CDriverProbeResult broken;
+	CDriverProbeResult incomplete = answered();
+	readDriverProbeLine(incomplete, "mode\t1920\t1080\t60");
+	readDriverProbeLine(incomplete, "modes\t2");
+	EXPECT_FALSE(incomplete.HasVideoModes);
+	CDriverProbeResult broken = answered();
 	readDriverProbeLine(broken, "mode\t1920\t1080\t60");
 	readDriverProbeLine(broken, "mode\t1920\tsomething\t60");
 	readDriverProbeLine(broken, "mode\t0\t0\t60");
 	readDriverProbeLine(broken, "mode\t1920");
 	readDriverProbeLine(broken, "modes\t4");
 	EXPECT_FALSE(broken.HasVideoModes);
-	CDriverProbeResult unfinished;
+	CDriverProbeResult unfinished = answered();
 	readDriverProbeLine(unfinished, "mode\t1920\t1080\t60");
 	endDriverProbe(unfinished, true, 7, false, 60000);
 	EXPECT_FALSE(unfinished.HasVideoModes);
 	EXPECT_TRUE(unfinished.VideoModes.empty());
 
 	// no more modes are read than a driver can have
-	CDriverProbeResult many;
+	CDriverProbeResult many = answered();
 	for (uint i = 0; i < 6000; ++i)
 		readDriverProbeLine(many, NLMISC::toString("mode\t%u\t600\t60", 800 + i));
 	readDriverProbeLine(many, "modes\t6000");
@@ -441,7 +468,7 @@ TEST(DriverProbe, VideoModeListOfTheDisplayPage)
 	CVideoModeList list;
 
 	// while the driver is checked: the mode the client chooses, and the mode of the settings, selected
-	CDriverProbeResult result;
+	CDriverProbeResult result = answered();
 	result.State = CDriverProbeResult::Checking;
 	buildVideoModeList(result, configured, list);
 	EXPECT_TRUE(list.Pending);
@@ -480,7 +507,7 @@ TEST(DriverProbe, VideoModeListOfTheDisplayPage)
 
 	// a driver that does not get to tell its modes has the mode the client chooses alone, and the mode of the
 	// settings is not selected: it stays as it is
-	CDriverProbeResult failed;
+	CDriverProbeResult failed = answered();
 	failed.State = CDriverProbeResult::Checking;
 	endDriverProbe(failed, true, 1, false, 60000);
 	buildVideoModeList(failed, configured, list);
@@ -514,7 +541,7 @@ namespace /* anonymous */ {
 /// A probe whose driver starts on a device
 CDriverProbeResult startedOn(TDriver3D driver, const char *device, const char *version)
 {
-	CDriverProbeResult result;
+	CDriverProbeResult result = answered();
 	readDriverProbeLine(result, "display\tstarted\t");
 	if (driver == Driver3DDirect3D)
 	{
@@ -553,7 +580,7 @@ TEST(DriverProbe, GraphicsCardOfTheGame)
 	CDriverProbeResult opengl = startedOn(Driver3DOpenGL, "NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2", "4.6.0 NVIDIA 582.05");
 	CDriverProbeResult checking;
 	checking.State = CDriverProbeResult::Checking;
-	CDriverProbeResult failed;
+	CDriverProbeResult failed = answered();
 	endDriverProbe(failed, true, 0xC0000005, false, 60000);
 	CGameVideoDevice device;
 
@@ -644,7 +671,7 @@ TEST(DriverProbe, ReportTextLines)
 {
 	// the lines of the text are broken between words, a word that is too long has a line of its own, and no line
 	// is longer than the box of the pages takes
-	CDriverProbeResult result;
+	CDriverProbeResult result = answered();
 	readDriverProbeLine(result, "display\tstarted\t");
 	readDriverProbeLine(result, "decision\ta\tA label of several words that goes on and on\ta value that does so as well, on and on\t"
 	                            "a reason with aWordThatIsLongerThanALineOfTheTextOfTheReportCanEverBe in it, and with two\\nlines");
@@ -675,7 +702,7 @@ TEST(DriverProbe, ReportTextLines)
 
 TEST(DriverProbe, LastLinesAreTheLastOnes)
 {
-	CDriverProbeResult result;
+	CDriverProbeResult result = answered();
 	for (uint i = 0; i < 40; ++i)
 		readDriverProbeLine(result, NLMISC::toString("log\tINF\tline %u", i));
 	ASSERT_EQ(result.LastLines.size(), 12u);
@@ -685,7 +712,7 @@ TEST(DriverProbe, LastLinesAreTheLastOnes)
 
 TEST(DriverProbe, Direct3DDriverVersionOfThePage)
 {
-	CDriverProbeResult result;
+	CDriverProbeResult result = answered();
 	readDriverProbeLine(result, "display\tstarted\t");
 	readDriverProbeLine(result, "identity\tadapter\tAdapter\tNVIDIA GeForce GTX 660\t");
 	readDriverProbeLine(result, "identity\tadapter_driver\tDriver of the adapter\tnvldumdx.dll\t");
@@ -695,7 +722,7 @@ TEST(DriverProbe, Direct3DDriverVersionOfThePage)
 	// the version NVIDIA gives its driver, as the system information page has it
 	EXPECT_EQ(getDriverPageRowValue(Driver3DDirect3D, result, 2), "320.18");
 
-	CDriverProbeResult other;
+	CDriverProbeResult other = answered();
 	readDriverProbeLine(other, "identity\tadapter\tAdapter\tAMD Radeon(TM) Graphics\t");
 	readDriverProbeLine(other, "identity\tadapter_driver_version\tVersion of the driver of the adapter\t32.0.21025.1024\t");
 	EXPECT_EQ(getDriverPageRowValue(Driver3DDirect3D, other, 2), "32.0.21025.1024");
@@ -874,6 +901,11 @@ TEST(DriverProbe, ProgramThatIsNotRead)
 	CDriverProbeResult other = runStub("other");
 	EXPECT_EQ(other.State, CDriverProbeResult::NotProbed);
 	EXPECT_EQ(other.Failure, "Not checked: the program that checks the driver answers for the driver 'SomeOtherDriver'");
+
+	CDriverProbeResult noHeader = runStub("noheader");
+	EXPECT_EQ(noHeader.State, CDriverProbeResult::NotProbed);
+	EXPECT_EQ(noHeader.Failure, "Not checked: the program that checks the driver did not answer as one: it ended with the exit code 0 (0x00000000)");
+	EXPECT_FALSE(noHeader.HasVideoModes);
 
 	CDriverProbeResult unchecked = runStub("unchecked");
 	EXPECT_EQ(unchecked.State, CDriverProbeResult::NotProbed);

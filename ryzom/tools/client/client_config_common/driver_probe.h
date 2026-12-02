@@ -54,8 +54,8 @@ struct CStartup;
  *     driver_report_end                                   last: all is written (the last line of the report)
  *
  * A line of another kind is what something else of the program wrote there, and is kept as a line of the log; so is
- * what the program wrote last without ending the line. A program that tells another version of the format, or another
- * driver than the one it was asked for, is not read.
+ * what the program wrote last without ending the line. A program that does not write the first line, or that tells
+ * another version of the format or another driver than the one it was asked for, is not read.
  */
 
 /// The name of the option, without its dashes: "probe-driver"
@@ -98,6 +98,7 @@ struct CDriverProbeResult
 	    : State(NotProbed)
 	    , Complete(false)
 	    , HasVideoModes(false)
+	    , Answered(false)
 	{
 	}
 
@@ -120,6 +121,9 @@ struct CDriverProbeResult
 
 	/// \name What is read of the program, until it is done
 	// @{
+	/// The program wrote its first line, which tells that it is a probe: what a program writes without it is not
+	/// read as the lines of one
+	bool Answered;
 	/// The program is not one this tool reads: why
 	std::string ProtocolError;
 	/// The program tells that it does not start the display on this system: why

@@ -32,6 +32,7 @@
 //     version     the output of report, in a format of a later version
 //     other       the output of report, of another driver than the one that was asked for
 //     unchecked   the video modes, and that the display is not started on this system
+//     noheader    the output of report without its first line
 
 #include <cstdio>
 #include <cstdlib>
@@ -105,6 +106,11 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
+	if (what == "noheader")
+	{
+		put(std::string(s_Log) + s_Modes + s_Report + s_End);
+		return 0;
+	}
 	if (what == "version")
 	{
 		put("ryzom_driver_probe\t2\t" + driver + "\n");

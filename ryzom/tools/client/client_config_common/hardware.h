@@ -127,6 +127,11 @@ std::string getVideoDriverVersionText(const std::string &deviceName, uint64 driv
 /// ends, and with one space where it has several
 std::string collapseSpaces(const std::string &text);
 
+/// Adds the directories of the drivers of the game that the client adds itself to those NeL looks in for a library
+/// (init.cpp): on macOS the plug-ins of the bundle. For the tool and for the program that probes a driver, before
+/// either looks for a driver.
+void addDriverLibraryPaths();
+
 /**
  * What the computer has for the game: the NeL drivers that are installed, and the information of the system
  * information page. What a 3D driver does on this computer (its video modes, whether it starts its display, what it

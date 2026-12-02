@@ -19,10 +19,13 @@
 #include "localization.h"
 #include "startup.h"
 
+#include "nel/misc/algo.h"
 #include "nel/misc/app_context.h"
 #include "nel/misc/common.h"
 #include "nel/misc/debug.h"
 #include "nel/misc/displayer.h"
+#include "nel/misc/dynloadlib.h"
+#include "nel/misc/path.h"
 #include "nel/misc/report.h"
 #include "nel/misc/time_nl.h"
 #include "nel/3d/driver.h"
@@ -147,6 +150,9 @@ public:
 	{
 	}
 
+	/// What the system said of the last library that did not load, empty when every one did
+	const std::string &getLoadError() const { return m_LoadError; }
+
 protected:
 	virtual void doDisplay(const CLog::TDisplayInfo &args, const char *message) NL_OVERRIDE
 	{
@@ -163,8 +169,52 @@ protected:
 		// clang-format on
 		std::string text = NL3D::CDriverReport::trimLineEnd(message ? message : "");
 		writeOutput(std::string(s_LogLine) + "\t" + type + "\t" + NL3D::CDriverReport::escapeField(text) + "\n");
+
+		// The warning of the loader of NeL that has the words of the system for a library that does not load
+		// (dynloadlib.cpp)
+#ifdef NL_OS_WINDOWS
+		static const char *const loaderWarning = "Load library '";
+#else
+		static const char *const loaderWarning = "Loading library ";
+#endif
+		static const char *const failed = " failed: ";
+		if (args.LogType == CLog::LOG_WARNING && text.compare(0, strlen(loaderWarning), loaderWarning) == 0)
+		{
+			std::string::size_type pos = text.find(failed);
+			if (pos != std::string::npos)
+				m_LoadError = text.substr(pos + strlen(failed));
+		}
 	}
+
+private:
+	std::string m_LoadError;
 };
+
+#ifndef NL_STATIC
+/// The file of the library of a driver, where NeL loads it from; empty when it is nowhere
+std::string findDriverLibrary(TDriver3D driver)
+{
+	const char *name = nullptr;
+	// clang-format off
+	switch (driver)
+	{
+	case Driver3DOpenGL:    name = NL3D_GL_DLL_NAME; break;
+	case Driver3DOpenGL3:   name = NL3D_GL3_DLL_NAME; break;
+	case Driver3DOpenGLES3: name = NL3D_GLES3_DLL_NAME; break;
+#ifdef NL_OS_WINDOWS
+	case Driver3DDirect3D:  name = NL3D_D3D_DLL_NAME; break;
+#endif
+	default: break;
+	}
+	// clang-format on
+	if (name == nullptr)
+		return std::string();
+#if defined(NL_OS_UNIX) && defined(NL_DRIVER_PREFIX)
+	CLibrary::addLibPath(NL_DRIVER_PREFIX);
+#endif
+	return CLibrary::findLibraryFile(name, true, true);
+}
+#endif
 
 /// Nothing of the program shows, whatever happens to it: no window of the report tool, no box of the system for a
 /// crash or a missing library, no message of abort(). And a crash leaves nothing behind: no report of the system
@@ -192,9 +242,6 @@ void quietProcess()
 	noCore.rlim_cur = 0;
 	noCore.rlim_max = 0;
 	setrlimit(RLIMIT_CORE, &noCore);
-#ifdef __linux__
-	prctl(PR_SET_DUMPABLE, 0);
-#endif
 #endif
 }
 
@@ -425,9 +472,15 @@ int runDriverProbe(const std::string &driverName)
 {
 	quietProcess();
 
+	// What something else of the program writes to its outputs is there at once, each piece whole: it does not come
+	// later, in the middle of a line of the probe
+	setvbuf(stdout, nullptr, _IONBF, 0);
+	setvbuf(stderr, nullptr, _IONBF, 0);
+
 	CApplicationContext applicationContext;
 	// no log file
 	createDebug(nullptr, false);
+	addDriverLibraryPaths();
 
 	// What the driver logs goes to the standard output in the lines of the probe, not as the log writes it there.
 	// A fatal error writes no report file and asks nobody: it ends the program, and the tool is told by the exit
@@ -517,6 +570,18 @@ int runDriverProbe(const std::string &driverName)
 		catch (const Exception &e)
 		{
 			failure = std::string("The driver cannot be created: ") + e.what();
+#ifndef NL_STATIC
+			// A library that is there and does not load (it needs a library the system does not have, or is built
+			// for another processor): where it is, and what the system says of it
+			std::string library = findDriverLibrary(driverId);
+			std::string loadError = logDisplayer.getLoadError();
+			if (!library.empty() && !loadError.empty())
+			{
+				// (the system leaves the place of the name of the file open in some of its texts)
+				strFindReplace(loadError, "%1", CFile::getFilename(library));
+				failure = "The library of the driver is found at '" + library + "', and does not load: " + loadError;
+			}
+#endif
 		}
 	}
 
@@ -576,8 +641,10 @@ int runDriverProbe(const std::string &driverName)
 		report.DisplayFailure = failure;
 	}
 
-	// The report, whose last line tells the tool that all is written. Nothing is released: the display goes with
-	// the program (see quitProbe).
+	// The report, whose last line tells the tool that all is written. Nothing of the log comes into it any more.
+	// Nothing is released: the display goes with the program (see quitProbe).
+	for (uint i = 0; i < 5; ++i)
+		logs[i]->removeDisplayer(&logDisplayer);
 	writeOutput(report.toText());
 	quitProbe(0);
 	return 0;
@@ -603,6 +670,13 @@ void readDriverProbeLine(CDriverProbeResult &result, const std::string &text)
 			    fields.size() > 1 ? fields[1].c_str() : "", s_Format);
 		else if (!result.Driver.empty() && nlstricmp(driver, result.Driver) != 0)
 			result.ProtocolError = "the program that checks the driver answers for the driver '" + driver + "'";
+		result.Answered = true;
+		return;
+	}
+	if (!result.Answered)
+	{
+		// what a program writes that did not say it is a probe is not read as the lines of one
+		addLastLine(result, line);
 		return;
 	}
 	if (!result.ProtocolError.empty())
@@ -666,6 +740,19 @@ void endDriverProbe(CDriverProbeResult &result, bool exited, uint32 exitCode, bo
 		result.Failure = "Not checked: " + result.ProtocolError;
 		return;
 	}
+	if (!result.Answered)
+	{
+		// The program never said that it is a probe: it did not get that far, or it is something else. (127 is how
+		// a program that could not be run ends where the system starts it from a copy of the tool.)
+		result.State = CDriverProbeResult::NotProbed;
+		if (timedOut)
+			result.Failure = "Not checked: the program that checks the driver did not answer within " + describeSeconds(timeout) + ", and was stopped";
+		else if (exited && exitCode == 127)
+			result.Failure = "Not checked: the program that checks the driver did not start, " + describeEnd(exited, exitCode);
+		else
+			result.Failure = std::string("Not checked: the program that checks the driver did not answer as one: it ") + (exited ? "ended " : "was ended ") + describeEnd(exited, exitCode);
+		return;
+	}
 	if (result.Complete && !result.NotChecked.empty())
 	{
 		result.State = CDriverProbeResult::NotProbed;
@@ -698,14 +785,6 @@ void endDriverProbe(CDriverProbeResult &result, bool exited, uint32 exitCode, bo
 			result.Failure = "Not checked: the program that checks the driver was stopped after " + describeSeconds(timeout) + ", before its report was whole";
 		else
 			result.Failure = "Not checked: the program that checks the driver ended before its report was whole, " + describeEnd(exited, exitCode);
-		return;
-	}
-
-	if (!timedOut && exited && exitCode == 127 && !result.HasVideoModes && result.LastLines.empty())
-	{
-		// (how a program that could not be run ends where the system starts it from a copy of the tool)
-		result.State = CDriverProbeResult::NotProbed;
-		result.Failure = "Not checked: the program that checks the driver did not start, " + describeEnd(exited, exitCode);
 		return;
 	}
 
@@ -1032,8 +1111,9 @@ void CDriverProbes::startOne(TDriver3D driver, const std::string &program, const
 		delete process;
 		return;
 	}
-	// reading does not wait
+	// reading does not wait, and the end the tool reads from is not handed on to a program it starts (the client)
 	fcntl(ends[0], F_SETFL, fcntl(ends[0], F_GETFL) | O_NONBLOCK);
+	fcntl(ends[0], F_SETFD, fcntl(ends[0], F_GETFD) | FD_CLOEXEC);
 
 	pid_t parent = getpid();
 	pid_t pid = fork();

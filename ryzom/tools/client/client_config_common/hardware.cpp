@@ -33,6 +33,13 @@
 
 #include <algorithm>
 
+#ifdef NL_OS_MAC
+#include "nel/misc/dynloadlib.h"
+#include "nel/misc/path.h"
+#include <climits>
+#include <mach-o/dyld.h>
+#endif
+
 using namespace NLMISC;
 
 namespace CLIENT_CONFIG {
@@ -162,6 +169,21 @@ std::string collapseSpaces(const std::string &text)
 	return collapsed;
 }
 
+void addDriverLibraryPaths()
+{
+#ifdef NL_OS_MAC
+	// the program is in Contents/MacOS of the bundle, the drivers in Contents/PlugIns/nel
+	char program[PATH_MAX];
+	uint32_t size = sizeof(program);
+	if (_NSGetExecutablePath(program, &size) == 0)
+	{
+		std::string plugins = CPath::makePathAbsolute("../PlugIns/nel", CFile::getPath(program), true);
+		if (CFile::isExists(plugins))
+			CLibrary::addLibPath(plugins);
+	}
+#endif
+}
+
 CHardware::CHardware()
 {
 	for (sint i = 0; i < Driver3DCount; ++i)
@@ -175,6 +197,7 @@ CHardware::CHardware()
 void CHardware::detect()
 {
 	detectSystemInfo();
+	addDriverLibraryPaths();
 
 	// The 3D drivers whose library is there, or that are linked in. None is loaded: a 3D driver runs only in the
 	// programs that probe it (driver_probe.h), so that nothing of a driver can end the tool.
