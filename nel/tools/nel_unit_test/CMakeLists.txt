@@ -36,6 +36,7 @@ add_test_executable(nel_misc_test
         ut_misc_stream.test.cpp
         ut_misc_string_common.test.cpp
         ut_misc_system_info.test.cpp
+        ut_misc_system_random.test.cpp
         ut_misc_types.test.cpp
         ut_misc_variable.test.cpp
         ut_misc_win_event_emitter.test.cpp
@@ -316,6 +317,7 @@ endif ()
 add_test_executable(nel_net_test
         ut_net_address.test.cpp
         ut_net_layer3.test.cpp
+        ut_net_login_cookie.test.cpp
         ut_net_message.test.cpp
         ut_net_module.test.cpp
 )

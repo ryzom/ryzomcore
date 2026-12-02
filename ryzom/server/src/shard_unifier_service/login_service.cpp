@@ -415,6 +415,7 @@ namespace LS
 			NLNET::CInetAddress addr(ipAddress);
 			//2 generate a cookie and set the player status and cookie in database
 			NLNET::CLoginCookie cookie(addr.hash32(), userId);
+			BOMB_IF(!cookie.isValid(), "on_login : no login cookie for user " << userId << ": the random source of the system fails", loginResult(from, userId, "", 6, "Failed request"); return);
 			ru->setCookie(cookie.setToString());
 			ru->setCurrentStatus(TCurrentStatus::cs_logged);
 			ru->setCurrentActivity(TCurrentActivity::ca_none);

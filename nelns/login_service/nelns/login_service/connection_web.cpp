@@ -275,8 +275,18 @@ void cbAskClientConnection (CMemStream &msgin, TSockId host)
 	{
 		if (Shards[i].ShardId == shardId)
 		{
-			// generate a cookie carrying this connection's id
+			// generate a cookie carrying this connection's id; it is invalid when the random source of the system fails
 			CLoginCookie Cookie (allocateWebConnectionId(host), userId);
+			if (!Cookie.isValid())
+			{
+				CMemStream msgout;
+				uint32 fake = 0;
+				msgout.serial(fake);
+				string answer = "Cannot make a login cookie";
+				msgout.serial(answer);
+				WebServer->send(msgout, host);
+				return;
+			}
 
 			// enter the login state machine so the WS confirmation can move
 			// the row to 'Online' when the client reaches the shard

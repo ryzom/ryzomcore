@@ -1,6 +1,9 @@
 // NeL - MMORPG Framework <http://dev.ryzom.com/projects/nel/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -41,6 +44,8 @@ class CLoginCookie
 {
 public:
 
+	/// A new cookie with a new key (generateKey). It is not valid when no key can be made, which it logs: whoever
+	/// makes it checks isValid() and refuses the login then.
 	CLoginCookie (uint32 addr, uint32 id);
 	CLoginCookie () : _Valid(false) { }
 
@@ -100,7 +105,9 @@ public:
 	bool	isValid() const { return _Valid; }
 	void	clear () { _Valid = false; }
 
-	uint32	generateKey();
+	/// A new key, from the cryptographic random source of the system; false with the reason in error when the source
+	/// fails, and there is then no key
+	static bool generateKey(uint32 &key, std::string &error);
 
 	/// Comparison == operator
 	friend bool operator== (const CLoginCookie &c1, const CLoginCookie &c2);
