@@ -571,7 +571,11 @@ TEST(DriverProbe, GraphicsCardOfTheGame)
 	// more of a name is another name
 	EXPECT_FALSE(isSameVideoDevice("NVIDIA GeForce RTX 3060", "NVIDIA GeForce RTX 3060 Ti"));
 	EXPECT_FALSE(isSameVideoDevice("NVIDIA GeForce RTX 3060 Ti/PCIe/SSE2", "NVIDIA GeForce RTX 3060"));
-	EXPECT_FALSE(isSameVideoDevice("ANGLE (AMD, AMD Radeon(TM) 610M Direct3D11 vs_5_0 ps_5_0)", "AMD Radeon(TM) 610M"));
+	// of a renderer of ANGLE, the adapter it names
+	EXPECT_TRUE(isSameVideoDevice("ANGLE (AMD, AMD Radeon(TM) 610M Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.21045.29003)", "AMD Radeon(TM) 610M"));
+	EXPECT_TRUE(isSameVideoDevice("NVIDIA GeForce RTX 5070 Laptop GPU", "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Laptop GPU (0x00002F18) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.15.8205)"));
+	EXPECT_FALSE(isSameVideoDevice("ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)", "NVIDIA GeForce RTX 3060"));
+	EXPECT_FALSE(isSameVideoDevice("ANGLE (AMD, AMD Radeon(TM) 610M Direct3D11 vs_5_0 ps_5_0, D3D11)", "NVIDIA GeForce RTX 5070 Laptop GPU"));
 	EXPECT_TRUE(isSoftwareRenderer("GDI Generic"));
 	EXPECT_TRUE(isSoftwareRenderer("llvmpipe (LLVM 20.1.2, 256 bits)"));
 	EXPECT_TRUE(isSoftwareRenderer("Microsoft Basic Display Adapter"));
@@ -664,8 +668,8 @@ TEST(DriverProbe, GraphicsCardOfTheGame)
 	EXPECT_EQ(device.Device, "NVIDIA GeForce RTX 5070 Laptop GPU/PCIe/SSE2");
 	EXPECT_EQ(device.PrimaryAdapter, "");
 
-	// No probe tells (none started, or no driver is installed): the card of the game is not known, and what the
-	// system has is told as its primary display adapter, not as the card of the game
+	// No probe tells, as no driver started: the card of the game is not known, and what the system has is told as
+	// its primary display adapter, not as the card of the game
 	results[0].second = &failed;
 	results[1].second = &failed;
 	results[2].second = &failed;
@@ -674,16 +678,39 @@ TEST(DriverProbe, GraphicsCardOfTheGame)
 	EXPECT_EQ(device.Device, "Not known: no 3D driver started");
 	EXPECT_EQ(device.DriverVersion, "");
 	EXPECT_EQ(device.PrimaryAdapter, "AMD Radeon(TM) 610M");
+
+	// nothing was tried (no driver is installed, or the display is not started on this system): not checked
 	buildGameVideoDevice(system, TResults(), device);
-	EXPECT_EQ(device.Device, "Not known: no 3D driver started");
+	EXPECT_EQ(device.Device, "Not checked");
 	EXPECT_EQ(device.PrimaryAdapter, "AMD Radeon(TM) 610M");
+	CDriverProbeResult unchecked = answered();
+	readDriverProbeLine(unchecked, "not_checked\ta driver shows its window here");
+	readDriverProbeLine(unchecked, "driver_report_end");
+	endDriverProbe(unchecked, true, 0, false, 60000);
+	results[0].second = &unchecked;
+	results[1].second = &unchecked;
+	results[2].second = &unchecked;
+	buildGameVideoDevice(system, results, device);
+	EXPECT_EQ(device.Device, "Not checked");
+	EXPECT_EQ(device.PrimaryAdapter, "AMD Radeon(TM) 610M");
+
+	// the renderer of ANGLE names the adapter: the version of the driver as Direct3D has it, and no row for a
+	// primary display adapter that is the same card
+	CDriverProbeResult angle = startedOn(Driver3DOpenGLES3, "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Laptop GPU (0x00002F18) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.15.8205)", "OpenGL ES 3.0.0 (ANGLE 2.1)");
+	TResults angleFirst;
+	angleFirst.push_back(std::make_pair(Driver3DOpenGLES3, &angle));
+	angleFirst.push_back(std::make_pair(Driver3DDirect3D, &direct3D));
+	buildGameVideoDevice(one, angleFirst, device);
+	EXPECT_EQ(device.Device, "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Laptop GPU (0x00002F18) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.15.8205)");
+	EXPECT_EQ(device.DriverVersion, "582.05");
+	EXPECT_EQ(device.PrimaryAdapter, "");
 
 	// with the probes themselves: nothing is installed before the computer is looked at
 	CDriverProbes probes;
 	CHardware hardware;
 	probes.getGameVideoDevice(hardware, device);
 	EXPECT_FALSE(device.Checking);
-	EXPECT_EQ(device.Device, "Not known: no 3D driver started");
+	EXPECT_EQ(device.Device, "Not checked");
 	EXPECT_EQ(device.PrimaryAdapter, "");
 }
 
@@ -713,12 +740,21 @@ TEST(DriverProbe, LibraryOfASoundDriver)
 	EXPECT_EQ(fails.Failure, "The library of the driver is found at 'C:\\game\\nel_drv_xaudio2_win_r.dll', and does not load: The specified module could not be found. (a library it needs is missing)");
 	EXPECT_EQ(getSoundDriverLabel(SoundDriverXAudio2, fails), "XAudio2 (does not load)");
 
-	// the program crashes while the library loads: it does not load either
+	// the program crashes while the library loads, or does not come back: it does not load either, and the reason
+	// is said of a library, not of a display
 	CDriverProbeResult crashed;
+	crashed.Driver = "sound:FMod";
 	readDriverProbeLine(crashed, "ryzom_driver_probe\t1\tsound:FMod");
 	endDriverProbe(crashed, true, 0xC0000005, false, 60000);
 	EXPECT_EQ(crashed.State, CDriverProbeResult::DoesNotStart);
+	EXPECT_EQ(crashed.Failure, "The program that checks the driver ended before the library of the driver was loaded, with the exit code 3221225477 (0xC0000005): access violation: the driver crashed");
 	EXPECT_EQ(getSoundDriverLabel(SoundDriverFMod, crashed), "FMod (does not load)");
+	CDriverProbeResult hung;
+	hung.Driver = "sound:FMod";
+	readDriverProbeLine(hung, "ryzom_driver_probe\t1\tsound:FMod");
+	endDriverProbe(hung, true, 1, true, 60000);
+	EXPECT_EQ(hung.State, CDriverProbeResult::DoesNotStart);
+	EXPECT_EQ(hung.Failure, "The check of the driver did not end within 60 seconds and was stopped: the library of the driver hangs when it is loaded, or takes that long");
 
 	// not checked, or not back yet: the name alone
 	CDriverProbeResult none;
@@ -749,9 +785,9 @@ TEST(DriverProbe, ReportTextLines)
 	    "Decisions and quirks\n"
 	    "  A label of several words that goes on and on: a\n"
 	    "      value that does so as well, on and on\n"
-	    "      a reason with\n"
-	    "      aWordThatIsLongerThanALineOfTheTextOfTheReport\n"
-	    "      CanEverBe in it, and with two\n"
+	    // (cut, from the room that is left on the line it comes on)
+	    "      a reason with aWordThatIsLongerThanALineOfTheT\n"
+	    "      extOfTheReportCanEverBe in it, and with two\n"
 	    "      lines\n"
 	    // characters are counted, not bytes: three words of ten fit the line after the label, not two
 	    "  Accents: \xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9 \xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9 "
@@ -780,6 +816,23 @@ TEST(DriverProbe, ReportTextLines)
 	NLMISC::explode(getDriverReportText(path), std::string("\n"), lines);
 	for (size_t i = 0; i < lines.size(); ++i)
 		EXPECT_LE(lines[i].size(), (size_t)DriverReportLineLength) << lines[i];
+
+	// A wide character of East Asia takes the room of two: a line of them has half as many, and a word of them that
+	// is too long is cut by that count (here a word of 30, which take 60 columns: 22 of them fit after "  Path:" and
+	// its space, the 8 others are on the next line)
+	std::string wide;
+	for (uint i = 0; i < 30; ++i)
+		wide += "\xE3\x82\xB2";
+	CDriverProbeResult japanese = answered();
+	readDriverProbeLine(japanese, "display\tstarted\t");
+	readDriverProbeLine(japanese, "identity\tpath\tPath\t" + wide + "\t");
+	readDriverProbeLine(japanese, "driver_report_end");
+	endDriverProbe(japanese, true, 0, false, 60000);
+	lines.clear();
+	NLMISC::explode(getDriverReportText(japanese), std::string("\n"), lines);
+	ASSERT_EQ(lines.size(), 3u);
+	EXPECT_EQ(lines[1], "  Path: " + wide.substr(0, 22 * 3));
+	EXPECT_EQ(lines[2], "      " + wide.substr(22 * 3));
 }
 
 TEST(DriverProbe, LastLinesAreTheLastOnes)

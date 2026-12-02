@@ -246,11 +246,17 @@ void quietProcess()
 		werSetFlags(faultReportingNoUi);
 #else
 	// A limit of 1 for the core file: none is written, and the system does not hand the crash to a program that
-	// collects them either, which it does at a limit of 0
+	// collects them either, which it does at a limit of 0. The limit can't go above the one the program was given:
+	// where that is 0 already, the program is marked as one that is not dumped, which keeps those programs out too.
 	struct rlimit noCore;
-	noCore.rlim_cur = 1;
-	noCore.rlim_max = 1;
+	if (getrlimit(RLIMIT_CORE, &noCore) != 0)
+		noCore.rlim_max = 0;
+	noCore.rlim_cur = noCore.rlim_max < 1 ? noCore.rlim_max : 1;
 	setrlimit(RLIMIT_CORE, &noCore);
+#ifdef __linux__
+	if (noCore.rlim_cur == 0)
+		prctl(PR_SET_DUMPABLE, 0);
+#endif
 #endif
 }
 
@@ -335,10 +341,21 @@ std::string describeLoadFailure(const std::string &library, const std::string &s
 	std::string error = systemError;
 	// (the system leaves the place of the name of the file open in some of its texts)
 	strFindReplace(error, "%1", CFile::getFilename(library));
+	// What the system says of a file that is found is said of a library that file needs: one that is missing, or
+	// one that is there and lacks a function, which is another version than the one this was built with
+	static const char *const s_Missing = " (a library it needs is missing)";
+	static const char *const s_OtherVersion = " (a library it needs lacks a function: it is another version than the one this driver was built with)";
 #ifdef NL_OS_WINDOWS
-	// "The specified module (or procedure) could not be found" of a file that is found is said of what it needs
-	if (systemError == systemErrorText(ERROR_MOD_NOT_FOUND) || systemError == systemErrorText(ERROR_PROC_NOT_FOUND))
-		error += " (a library it needs is missing)";
+	if (systemError == systemErrorText(ERROR_MOD_NOT_FOUND))
+		error += s_Missing;
+	else if (systemError == systemErrorText(ERROR_PROC_NOT_FOUND))
+		error += s_OtherVersion;
+#else
+	// (the loader names the file it could not open first: another one than the library itself)
+	if (systemError.find("cannot open shared object file") != std::string::npos && systemError.compare(0, library.size(), library) != 0)
+		error += s_Missing;
+	else if (systemError.find("undefined symbol") != std::string::npos || (systemError.find("version `") != std::string::npos && systemError.find("not found") != std::string::npos))
+		error += s_OtherVersion;
 #endif
 	return "The library of the driver is found at '" + library + "', and does not load: " + error;
 }
@@ -439,6 +456,20 @@ const char *describeSignal(uint32 signalNumber)
 #endif
 }
 
+/// Tells if a result is the one of a sound driver, whose library is loaded, not one of a 3D driver
+bool isSoundProbe(const CDriverProbeResult &result)
+{
+	return result.Driver.compare(0, strlen(s_SoundPrefix), s_SoundPrefix) == 0;
+}
+
+/// The driver of a result for the log: "3D driver OpenGL3", "sound driver XAudio2"
+std::string describeDriver(const CDriverProbeResult &result)
+{
+	if (isSoundProbe(result))
+		return "sound driver " + result.Driver.substr(strlen(s_SoundPrefix));
+	return "3D driver " + result.Driver;
+}
+
 /// How the program that probes ended, for the reason of a result: "with the exit code 7 (0x00000007)", "by the
 /// signal 11", each with what it means
 std::string describeEnd(bool exited, uint32 exitCode)
@@ -466,36 +497,67 @@ std::string describeSeconds(uint milliseconds)
 const size_t s_LineIndent = 2;
 const size_t s_ReasonIndent = 6;
 
-/// The number of characters of a text in UTF-8
-size_t countCharacters(const std::string &text)
+/// The columns a text in UTF-8 takes where the characters of the Latin script take one each: two for the wide
+/// characters of East Asia
+size_t countColumns(const std::string &text)
 {
-	size_t count = 0;
-	for (size_t i = 0; i < text.size(); ++i)
+	size_t columns = 0;
+	size_t i = 0;
+	while (i < text.size())
 	{
-		if (((uint8)text[i] & 0xC0) != 0x80)
-			++count;
+		// the character, and the bytes it has
+		uint32 c = (uint8)text[i];
+		size_t bytes = 1;
+		if (c >= 0xF0)
+		{
+			c &= 0x07;
+			bytes = 4;
+		}
+		else if (c >= 0xE0)
+		{
+			c &= 0x0F;
+			bytes = 3;
+		}
+		else if (c >= 0xC0)
+		{
+			c &= 0x1F;
+			bytes = 2;
+		}
+		for (size_t b = 1; b < bytes && i + b < text.size(); ++b)
+			c = (c << 6) | ((uint8)text[i + b] & 0x3F);
+		i += bytes;
+
+		const bool wide = (c >= 0x1100 && c <= 0x115F) || (c >= 0x2E80 && c <= 0xA4CF) || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xF900 && c <= 0xFAFF)
+		    || (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF00 && c <= 0xFF60) || (c >= 0xFFE0 && c <= 0xFFE6) || (c >= 0x1F300 && c <= 0x1FAFF) || (c >= 0x20000 && c <= 0x3FFFD);
+		columns += wide ? 2 : 1;
 	}
-	return count;
+	return columns;
 }
 
-/// Cuts a word that is longer than a line can be into pieces that are not: after the last separator of a path that
-/// a piece can have, else where the piece is full. For the path of a file, which has no spaces to break at.
-void cutLongWord(const std::string &word, size_t maxLength, std::vector<std::string> &pieces)
+/// Cuts a word that is longer than a line can be into pieces that are not: the first one of at most firstColumns
+/// columns, the others of at most columns. A piece ends after the last separator of a path it can have, else where
+/// it is full. For the path of a file, which has no spaces to break at.
+void cutLongWord(const std::string &word, size_t firstColumns, size_t columns, std::vector<std::string> &pieces)
 {
 	size_t start = 0;
+	size_t room = firstColumns;
 	while (start < word.size())
 	{
-		// as many characters as a piece can have, and the place after the last separator among them
+		// as many characters as the piece can have, and the place after the last separator among them
 		size_t end = start;
 		size_t afterSeparator = 0;
-		size_t count = 0;
-		while (end < word.size() && count < maxLength)
+		size_t taken = 0;
+		while (end < word.size())
 		{
+			size_t next = end + 1;
+			while (next < word.size() && ((uint8)word[next] & 0xC0) == 0x80)
+				++next;
+			const size_t width = countColumns(word.substr(end, next - end));
+			if (taken + width > room && end > start)
+				break;
 			const bool separator = word[end] == '\\' || word[end] == '/';
-			++end;
-			while (end < word.size() && ((uint8)word[end] & 0xC0) == 0x80)
-				++end;
-			++count;
+			end = next;
+			taken += width;
 			if (separator)
 				afterSeparator = end;
 		}
@@ -503,62 +565,76 @@ void cutLongWord(const std::string &word, size_t maxLength, std::vector<std::str
 			end = afterSeparator;
 		pieces.push_back(word.substr(start, end - start));
 		start = end;
+		room = columns;
 	}
 }
 
 /// Adds a text to the text of a report, each of its lines broken between words into lines of at most
-/// DriverReportLineLength characters, which start after indent spaces and continue after continuationIndent. A
-/// word that is longer than a line is cut (cutLongWord), so that no box has to break a line of the text again.
+/// DriverReportLineLength columns, which start after indent spaces and continue after continuationIndent. A word
+/// that is longer than a line is cut (cutLongWord), from the room that is left on the line it comes on where that is
+/// worth it, so that no box has to break a line of the text again.
 void addReportLines(std::string &text, const std::string &added, size_t indent, size_t continuationIndent)
 {
+	// the room of a line that a piece of a word is not put in: it starts a line of its own
+	const size_t smallRoom = 16;
+
 	std::vector<std::string> paragraphs;
 	explode(added, std::string("\n"), paragraphs, true);
 	for (size_t p = 0; p < paragraphs.size(); ++p)
 	{
-		// the words, and the pieces of those that are too long, each piece after the first on a line of its own
-		std::vector<std::string> spaced;
-		explode(paragraphs[p], std::string(" "), spaced, true);
 		std::vector<std::string> words;
-		std::vector<bool> continues;
-		const size_t maxLength = DriverReportLineLength - std::max(indent, continuationIndent);
-		for (size_t w = 0; w < spaced.size(); ++w)
-		{
-			if (countCharacters(spaced[w]) <= maxLength)
-			{
-				words.push_back(spaced[w]);
-				continues.push_back(false);
-				continue;
-			}
-			std::vector<std::string> pieces;
-			cutLongWord(spaced[w], maxLength, pieces);
-			for (size_t i = 0; i < pieces.size(); ++i)
-			{
-				words.push_back(pieces[i]);
-				continues.push_back(i > 0);
-			}
-		}
-
+		explode(paragraphs[p], std::string(" "), words, true);
 		std::string line(indent, ' ');
 		size_t length = indent;
 		bool empty = true;
 		for (size_t w = 0; w < words.size(); ++w)
 		{
-			size_t wordLength = countCharacters(words[w]);
-			if (!empty && (continues[w] || length + 1 + wordLength > DriverReportLineLength))
+			const size_t wordLength = countColumns(words[w]);
+			const size_t used = length + (empty ? 0 : 1);
+			size_t room = used < DriverReportLineLength ? DriverReportLineLength - used : 0;
+			if (wordLength > room && !empty && (wordLength <= DriverReportLineLength - continuationIndent || room < smallRoom))
 			{
+				// on the next line: the word fits a line, or this one has too little left for a piece of it
 				text += line + "\n";
 				line.assign(continuationIndent, ' ');
 				length = continuationIndent;
 				empty = true;
+				room = DriverReportLineLength - continuationIndent;
 			}
-			if (!empty)
+			if (wordLength <= room)
 			{
-				line += ' ';
-				++length;
+				if (!empty)
+				{
+					line += ' ';
+					++length;
+				}
+				line += words[w];
+				length += wordLength;
+				empty = false;
+				continue;
 			}
-			line += words[w];
-			length += wordLength;
-			empty = false;
+
+			// a word that no line holds: in pieces, the first one in the room of this line
+			std::vector<std::string> pieces;
+			cutLongWord(words[w], room, DriverReportLineLength - continuationIndent, pieces);
+			for (size_t i = 0; i < pieces.size(); ++i)
+			{
+				if (i > 0)
+				{
+					text += line + "\n";
+					line.assign(continuationIndent, ' ');
+					length = continuationIndent;
+					empty = true;
+				}
+				if (!empty)
+				{
+					line += ' ';
+					++length;
+				}
+				line += pieces[i];
+				length += countColumns(pieces[i]);
+				empty = false;
+			}
 		}
 		if (!empty)
 			text += line + "\n";
@@ -941,12 +1017,13 @@ void endDriverProbe(CDriverProbeResult &result, bool exited, uint32 exitCode, bo
 	}
 
 	result.State = CDriverProbeResult::DoesNotStart;
+	const bool sound = isSoundProbe(result);
 	if (timedOut)
-		result.Failure = "The check of the driver did not end within " + describeSeconds(timeout) + " and was stopped: the driver hangs when it starts its display, or takes that long";
-	else if (exited)
-		result.Failure = "The program that checks the driver ended before the driver had started, " + describeEnd(exited, exitCode);
+		result.Failure = "The check of the driver did not end within " + describeSeconds(timeout) + " and was stopped: "
+		    + (sound ? "the library of the driver hangs when it is loaded, or takes that long" : "the driver hangs when it starts its display, or takes that long");
 	else
-		result.Failure = "The program that checks the driver was ended before the driver had started, " + describeEnd(exited, exitCode);
+		result.Failure = std::string("The program that checks the driver ") + (exited ? "ended" : "was ended") + " before "
+		    + (sound ? "the library of the driver was loaded, " : "the driver had started, ") + describeEnd(exited, exitCode);
 }
 
 struct CDriverProbes::CProcess
@@ -1091,7 +1168,7 @@ void CDriverProbes::startSlot(uint driver, const std::string &name, const std::s
 	if (!CreatePipe(&readEnd, &writeEnd, &inherit, 0))
 	{
 		result.Failure = "Not checked: no pipe for the program that checks the driver (" + systemErrorText(getLastError()) + ")";
-		nlwarning("The 3D driver %s: %s", result.Driver.c_str(), result.Failure.c_str());
+		nlwarning("The %s: %s", describeDriver(result).c_str(), result.Failure.c_str());
 		delete process;
 		return;
 	}
@@ -1253,7 +1330,7 @@ void CDriverProbes::startSlot(uint driver, const std::string &name, const std::s
 	if (!created)
 	{
 		result.Failure = "Not checked: the program that checks the driver, '" + program + "', does not start (" + systemErrorText(createError) + ")";
-		nlwarning("The 3D driver %s: %s", result.Driver.c_str(), result.Failure.c_str());
+		nlwarning("The %s: %s", describeDriver(result).c_str(), result.Failure.c_str());
 		CloseHandle(readEnd);
 		if (job)
 			CloseHandle(job);
@@ -1284,7 +1361,7 @@ void CDriverProbes::startSlot(uint driver, const std::string &name, const std::s
 	if (pipe(ends) != 0)
 	{
 		result.Failure = std::string("Not checked: no pipe for the program that checks the driver (") + strerror(errno) + ")";
-		nlwarning("The 3D driver %s: %s", result.Driver.c_str(), result.Failure.c_str());
+		nlwarning("The %s: %s", describeDriver(result).c_str(), result.Failure.c_str());
 		delete process;
 		return;
 	}
@@ -1319,7 +1396,7 @@ void CDriverProbes::startSlot(uint driver, const std::string &name, const std::s
 	if (pid < 0)
 	{
 		result.Failure = "Not checked: the program that checks the driver, '" + program + "', does not start (" + strerror(forkError) + ")";
-		nlwarning("The 3D driver %s: %s", result.Driver.c_str(), result.Failure.c_str());
+		nlwarning("The %s: %s", describeDriver(result).c_str(), result.Failure.c_str());
 		close(ends[0]);
 		delete process;
 		return;
@@ -1490,22 +1567,13 @@ void CDriverProbes::finishResult(uint driver, bool exited, uint32 exitCode, bool
 	std::string::size_type pos = 0;
 	while ((pos = failure.find('\n', pos)) != std::string::npos)
 		failure.replace(pos, 1, " / ");
-	if (driver >= (uint)Driver3DCount)
-	{
-		const char *name = result.Driver.c_str() + strlen(s_SoundPrefix);
-		if (result.State == CDriverProbeResult::Started)
-			nlinfo("The library of the sound driver %s loads on this computer", name);
-		else if (result.State == CDriverProbeResult::DoesNotStart)
-			nlinfo("The library of the sound driver %s does not load on this computer: %s", name, failure.c_str());
-		else
-			nlinfo("The sound driver %s: %s", name, failure.c_str());
-	}
-	else if (result.State == CDriverProbeResult::Started)
-		nlinfo("The 3D driver %s starts on this computer", result.Driver.c_str());
-	else if (result.State == CDriverProbeResult::DoesNotStart)
-		nlinfo("The 3D driver %s does not start on this computer: %s", result.Driver.c_str(), failure.c_str());
+	const std::string name = describeDriver(result);
+	if (result.State != CDriverProbeResult::Started && result.State != CDriverProbeResult::DoesNotStart)
+		nlinfo("The %s: %s", name.c_str(), failure.c_str());
+	else if (isSoundProbe(result))
+		nlinfo("The library of the %s %s on this computer%s%s", name.c_str(), result.State == CDriverProbeResult::Started ? "loads" : "does not load", failure.empty() ? "" : ": ", failure.c_str());
 	else
-		nlinfo("The 3D driver %s: %s", result.Driver.c_str(), failure.c_str());
+		nlinfo("The %s %s on this computer%s%s", name.c_str(), result.State == CDriverProbeResult::Started ? "starts" : "does not start", failure.empty() ? "" : ": ", failure.c_str());
 }
 
 bool CDriverProbes::update()
@@ -1680,10 +1748,34 @@ void CDriverProbes::getGameVideoDevice(const CHardware &hardware, CGameVideoDevi
 	buildGameVideoDevice(hardware.getSystemInfo(), results, device);
 }
 
+/// The name of the adapter in the name of a device: of a renderer of ANGLE, "ANGLE (vendor, adapter Direct3D11 vs_5_0
+/// ps_5_0, D3D11)", the adapter; else the name as it is. In lower case, with its spaces collapsed.
+std::string getAdapterName(const std::string &name)
+{
+	std::string adapter = toLowerAscii(collapseSpaces(name));
+	static const char *const s_Angle = "angle (";
+	if (adapter.compare(0, strlen(s_Angle), s_Angle) != 0)
+		return adapter;
+	std::vector<std::string> fields;
+	explode(adapter.substr(strlen(s_Angle)), std::string(", "), fields, false);
+	if (fields.size() < 2)
+		return adapter;
+	// (after the adapter, what ANGLE draws through)
+	adapter = fields[1];
+	static const char *const s_Backends[] = { " direct3d", " opengl", " vulkan", " metal" };
+	for (size_t i = 0; i < sizeof(s_Backends) / sizeof(s_Backends[0]); ++i)
+	{
+		std::string::size_type pos = adapter.rfind(s_Backends[i]);
+		if (pos != std::string::npos && pos > 0)
+			adapter.resize(pos);
+	}
+	return adapter;
+}
+
 bool isSameVideoDevice(const std::string &name, const std::string &other)
 {
-	std::string shorter = toLowerAscii(collapseSpaces(name));
-	std::string longer = toLowerAscii(collapseSpaces(other));
+	std::string shorter = getAdapterName(name);
+	std::string longer = getAdapterName(other);
 	if (shorter.size() > longer.size())
 		shorter.swap(longer);
 	if (shorter.empty() || longer.compare(0, shorter.size(), shorter) != 0)
@@ -1751,16 +1843,28 @@ void buildGameVideoDevice(const CHardware::CSystemInfo &system, const std::vecto
 
 	if (device.Device.empty())
 	{
-		// No probe tells, as no driver started: the card of the game is not known. What the system has is its
-		// primary display adapter, which is told as that.
-		device.Device = getText("uiConfigSystemInfoVideoNotKnown");
+		// No probe tells: the card of the game is not known, as no driver started; or nothing was checked (no driver
+		// is installed, or the display is not started on this system). What the system has is its primary display
+		// adapter, which is told as that.
+		bool tried = false;
+		for (size_t i = 0; i < results.size(); ++i)
+		{
+			if (results[i].second->State == CDriverProbeResult::DoesNotStart)
+				tried = true;
+		}
+		device.Device = getText(tried ? "uiConfigSystemInfoVideoNotKnown" : "uiConfigDriverNotChecked");
 		device.PrimaryAdapter = system.VideoDevice;
 		return;
 	}
 	if (!system.VideoDevice.empty() && !isSameVideoDevice(system.VideoDevice, device.Device))
 		device.PrimaryAdapter = system.VideoDevice;
 	if (isSoftwareRenderer(device.Device))
-		device.Device += " (" + getText("uiConfigSystemInfoSoftwareRenderer") + ")";
+	{
+		// (the text has the place of the name in it, with the marks of the language around the note)
+		std::string noted = getText("uiConfigSystemInfoSoftwareRenderer");
+		strFindReplace(noted, "%s", device.Device);
+		device.Device = noted;
+	}
 }
 
 void buildVideoModeList(const CDriverProbeResult &result, const CVideoMode &mode, CVideoModeList &list)
@@ -1856,7 +1960,12 @@ std::string getSoundDriverLabel(TSoundDriver driver, const CDriverProbeResult &r
 {
 	std::string label = getSoundDriverText(driver);
 	if (result.State == CDriverProbeResult::DoesNotStart)
-		label += " (" + getText("uiConfigSoundDriverDoesNotLoad") + ")";
+	{
+		// (the text has the place of the name in it, with the marks of the language around the note)
+		std::string noted = getText("uiConfigSoundDriverDoesNotLoad");
+		strFindReplace(noted, "%s", label);
+		label = noted;
+	}
 	return label;
 }
 

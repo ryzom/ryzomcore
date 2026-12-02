@@ -283,7 +283,8 @@ struct CGameVideoDevice
 	/// The probe that tells runs still: Device is "Checking..." in the language that is loaded
 	bool Checking;
 	/// The card as a probe names it, with "(software renderer)" after it for a renderer that is no card; when no
-	/// probe names one (no driver started), the text that says that it is not known
+	/// probe names one, the text that says that it is not known (a driver was tried and did not start), or that
+	/// nothing was checked
 	std::string Device;
 	std::string DriverVersion;
 	/// The primary display adapter of the system, when it is another device than the one the game renders on (a
@@ -293,7 +294,7 @@ struct CGameVideoDevice
 };
 /// Tells if two names are of the same device, whatever the case and the spaces: the same name, or one is the other
 /// with more after it that starts with "/", " (" or "," (a renderer of OpenGL is the name of the adapter with more
-/// after it; "RTX 3060 Ti" is not "RTX 3060")
+/// after it; "RTX 3060 Ti" is not "RTX 3060"). Of a renderer of ANGLE, the adapter it names is compared.
 bool isSameVideoDevice(const std::string &name, const std::string &other);
 /// Tells if a name is one of a renderer that draws on the processor
 bool isSoftwareRenderer(const std::string &name);
@@ -315,7 +316,7 @@ std::string getDriverPageRowValue(TDriver3D driver, const CDriverProbeResult &re
 /// it does not (or why it was not checked), then under a title each: what the driver draws through, what the game
 /// gets, what the device can do, its limits, what the driver chose, and the extensions. A line of the report is
 /// "label: value", with the reason under it. The lines are broken here, at a length that fits the box of the pages
-/// (DriverReportLineLength characters), so that the two tools have the same lines.
+/// (DriverReportLineLength columns: a wide character of East Asia takes two), so that the two tools have the same lines.
 std::string getDriverReportText(const CDriverProbeResult &result);
 const uint DriverReportLineLength = 52;
 /// The label of a sound driver on the sound page: its name, with a note after it when its library does not load
