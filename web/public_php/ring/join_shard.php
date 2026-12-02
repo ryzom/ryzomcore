@@ -124,6 +124,11 @@ function joinMainlandPost()
  */
 function joinShardFromIdPost( $destSessionId )
 {
+	// the answer is for the in-game browser: print the result and the Lua
+	// that connects the client, as joinMainlandPost does (without it the
+	// Teleport buttons of the start page answered nothing)
+	global $FSHostLuaMode;
+	$FSHostLuaMode = true;
 	$domainId = -1;
 	if (!validateCookie($userId, $domainId, $charId))
 	{
