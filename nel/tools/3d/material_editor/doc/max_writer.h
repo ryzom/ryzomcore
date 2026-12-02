@@ -133,6 +133,11 @@ public:
 
 	/// The parameters of a NeL material as the exporter's extraction reads them now.
 	bool fileParams(uint32 index, NLMTL::CMaterialParams &params, std::string &err) const;
+	/// On a file read again after a save: what the copies of the Bitmaps of its texture slots that the Standard material
+	/// under the NeL Material shows do not read back with, of the file and the crop that a save from before to after
+	/// writes into them (the extraction of the parameters does not read the copies). Empty when they read back as
+	/// written.
+	std::vector<std::string> copyDifferences(uint32 index, const NLMTL::CMaterialParams &before, const NLMTL::CMaterialParams &after) const;
 
 	/// Every difference between the file's parameters of the NeL material and after that cannot be
 	/// written goes to problems (each names the material and the value). With apply, and no problem,

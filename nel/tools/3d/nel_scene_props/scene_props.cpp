@@ -778,10 +778,10 @@ bool nodePropAccepts(TNodeProp prop, const CPropValue &value, std::string &why)
 			why = NLMISC::toString("%s takes a number.", desc.Key);
 			return false;
 		}
-		// a number that is none (the result of 0 / 0) compares false with everything
-		if (!(value.asFloat() == value.asFloat()))
+		// a number that is none (the result of 0 / 0) or infinite is no value a file stores and reads back
+		if (!NLMISC::isValidDouble((double)value.asFloat()))
 		{
-			why = NLMISC::toString("%s takes a number.", desc.Key);
+			why = NLMISC::toString("%s takes a finite number.", desc.Key);
 			return false;
 		}
 		if (ranged && (value.asFloat() < desc.Min || value.asFloat() > desc.Max))

@@ -43,6 +43,7 @@
 
 #include "doc_types.h"
 #include "material_node.h"
+#include "node_props.h"
 #include "scene_node.h"
 
 #include "../../nel_material/material_catalogue.h"
@@ -141,6 +142,9 @@ struct SLoadResult
 	/// nodes at the top of the scene, in order.
 	std::vector<SSceneNode> SceneNodes;
 	std::vector<TSceneNodeId> SceneTopLevel;
+	/// What each node of SceneNodes stores of the NeL property table, in the same order (shorter, or empty: the nodes
+	/// after its end store nothing).
+	std::vector<CNodePropValues> NodeProps;
 	/// The materials something else than a node or a Multi/Sub-Object holds, and what holds them (the
 	/// material editor's sample slots of a .max file, its scene material library, another object), one
 	/// line per holder.
@@ -168,12 +172,37 @@ struct SRebuildRequest
 	/// Scene nodes whose material changed (an assignment): the shapes they build or are a part of are built
 	/// again, with the materials the document assigns now.
 	std::vector<TSceneNodeId> SceneNodes;
+	/// NeL properties of scene nodes that changed: what the export makes of the nodes is read again, and the shapes
+	/// that depend on a changed property are built again (a node may gain a shape or lose its own).
+	std::vector<TNodePropRef> NodeProps;
 
-	bool empty() const { return Materials.empty() && SceneNodes.empty(); }
+	bool empty() const { return Materials.empty() && SceneNodes.empty() && NodeProps.empty(); }
 };
 
 /// One rebuilt shape: its index in the document's shapes and its new content.
 typedef std::pair<int, SDocShape> TShapeUpdate;
+
+/// What a rebuild gave (IBackend::tryRebuild).
+struct SRebuildResult
+{
+	/// Every shape that was built again (a shape that now gives none has a NULL Shape and its SkipReason).
+	std::vector<TShapeUpdate> Updates;
+	/// Shapes of nodes that had none in the document (a node a changed property gives a shape of its own): the
+	/// document appends them to its shapes in this order.
+	std::vector<SDocShape> NewShapes;
+	/// The nodes of the scene whose place in the export changed with the properties of the request: the document
+	/// takes of each what the export makes of it (Export, ExportText, LodOf, Lod, InstanceGroup, ShapeProcess,
+	/// PropKinds) and its Shapes, which count the new shapes from the end of the document's shapes.
+	std::vector<SSceneNode> SceneNodes;
+	/// The lights of the file were read again (properties of a light changed): the document tells it
+	/// (CDocument::fileLightsChanged).
+	bool FileLightsChanged;
+
+	SRebuildResult()
+	    : FileLightsChanged(false)
+	{
+	}
+};
 
 /**
  * The lightmap scene of a document as it is when the source is made, for the lightmap preview
@@ -256,6 +285,13 @@ public:
 	    QString &error)
 	{
 		return rebuildShapes(document, request, updates, error) ? RebuildDone : RebuildFailed;
+	}
+	/// tryRebuildShapes for a request that may hold changed node properties (SRebuildRequest::NodeProps), which
+	/// change more than the shapes the document has. The default builds the shapes of the request and leaves the
+	/// nodes as they are: a backend that stores node properties overrides it.
+	virtual TRebuildOutcome tryRebuild(const CDocument &document, const SRebuildRequest &request, SRebuildResult &result, QString &error)
+	{
+		return tryRebuildShapes(document, request, result.Updates, error);
 	}
 
 	/// Whether a node of the scene (a primitive of it, -1: the node's material or every primitive of it)
@@ -387,6 +423,54 @@ public:
 		(void)name;
 		(void)reason;
 		return true;
+	}
+	//@}
+
+	//! \name The NeL properties of the nodes of the scene (SBackendCapabilities::CanEditNodeProps)
+	//@{
+	/// Whether a save can store a property of a node (value: the value to store; NULL: the property taken out, so
+	/// that the default of its row applies again); reason names what the file cannot hold. The document checked its
+	/// own rules before (the row takes the value, the document takes edits).
+	virtual bool canEditNodeProp(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+	    QString *reason) const
+	{
+		(void)document;
+		(void)node;
+		(void)prop;
+		(void)value;
+		if (reason)
+			*reason = "This kind of model stores no NeL properties on its nodes.";
+		return false;
+	}
+	/// What the node stores once an edit is made (value NULL: the property taken out), for every property the edit
+	/// touches: the kind of file may store a text otherwise than it was typed (a .max file keeps it in the
+	/// Windows-1252 code page, with '_' for what that cannot hold; replaced receives how many characters), keep
+	/// several properties in one entry (so that storing one stores the others), or have no way to take one of them
+	/// out alone. Nothing is changed by the call. False with the reason when the edit cannot be stored.
+	virtual bool nodePropEdit(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+	    std::vector<std::pair<NLSCENEPROPS::TNodeProp, SNodePropState>> &after, uint *replaced, QString *reason) const
+	{
+		after.clear();
+		if (replaced)
+			*replaced = 0;
+		return canEditNodeProp(document, node, prop, value, reason);
+	}
+	/// The document changed these properties of its nodes (a command done or undone): the backend brings what a
+	/// save writes in step with CDocument::nodeProps.
+	virtual void nodePropsChanged(const CDocument &document, const std::vector<TNodePropRef> &changed)
+	{
+		(void)document;
+		(void)changed;
+	}
+	/// What an export of this file does not make of a change of the property on the node, in a sentence for the
+	/// user (a glTF of the .max converter holds outputs built at the conversion, which a change of some rows does
+	/// not reach); empty when the export honours the change as it does in a .max file.
+	virtual QString nodePropNote(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const
+	{
+		(void)document;
+		(void)node;
+		(void)prop;
+		return QString();
 	}
 	//@}
 

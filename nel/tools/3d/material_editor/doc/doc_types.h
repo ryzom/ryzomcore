@@ -378,6 +378,9 @@ struct SBackendCapabilities
 	/// itself or in its sidecar; the query says per model whether it can move and why not).
 	bool CanChooseStorage;
 	QString ChooseStorageUnavailable;
+	/// Edit the NeL properties of the nodes of the scene (IBackend::canEditNodeProp says which, per node).
+	bool CanEditNodeProps;
+	QString NodePropsUnavailable;
 
 	SBackendCapabilities()
 	    : CanSave(false)
@@ -387,6 +390,7 @@ struct SBackendCapabilities
 	    , CanConvertStandard(false)
 	    , CanEditStandard(false)
 	    , CanChooseStorage(false)
+	    , CanEditNodeProps(false)
 	{
 	}
 };

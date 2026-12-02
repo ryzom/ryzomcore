@@ -52,12 +52,14 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "backend.h"
 
 #include "../../pipeline_max_export_common/max_load.h"
+#include "../../pipeline_max_export_common/node_props.h"
 #include "../../pipeline_max_export_shape/material_build.h"
 
 namespace PIPELINE {
@@ -69,6 +71,7 @@ class CMaxDocument;
 
 namespace MAXSHAPE {
 struct SSceneShapes;
+struct SSceneNodes;
 }
 
 namespace NLMTLDOC {
@@ -142,6 +145,21 @@ public:
 	bool canWriteParams(const CDocument &document, TNodeId id, const NLMTL::CMaterialParams &after, QString *reason) const override;
 	void storedParams(const CDocument &document, TNodeId id, NLMTL::CMaterialParams &params, QStringList *replaced) const override;
 	bool canRename(const CDocument &document, TNodeId id, const QString &name, QString *reason) const override;
+	/// The NeL properties of a node are entries of the application data of the node, written as the NeL scripts
+	/// write them (NODEPROPS::CMaxNodeProps): every row but the two a .max file has no entry for.
+	bool canEditNodeProp(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+	    QString *reason) const override;
+	/// The edit is made on the node of the file as loaded, read back and taken out again: what the document shows is
+	/// what the writer of the file stores (a text in the code page of the file, the eight properties of the
+	/// accelerator entry together).
+	bool nodePropEdit(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+	    std::vector<std::pair<NLSCENEPROPS::TNodeProp, SNodePropState>> &after, uint *replaced, QString *reason) const override;
+	/// The nodes of the file as loaded take the entries of the document's values: an entry whose properties are all
+	/// as the file was loaded gets the bytes it was loaded with, so that undoing an edit leaves the file as it was.
+	void nodePropsChanged(const CDocument &document, const std::vector<TNodePropRef> &changed) override;
+	/// The properties of the request are put into the scene the build reads, the shapes that depend on them are
+	/// built again (a node may gain a shape or lose its own), and what the export makes of every node is read again.
+	TRebuildOutcome tryRebuild(const CDocument &document, const SRebuildRequest &request, SRebuildResult &result, QString &error) override;
 
 	/// A hook for the tests alone, which the editor never sets: called by load() while it holds the shared build's
 	/// lock, after the file was read (NULL: none). It lets a test hold a load at that point.
@@ -210,11 +228,25 @@ private:
 	void collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes,
 	    TNodeId overrideId = NoNode, const NLMTL::CMaterialParams *overrideParams = nullptr) const;
 	bool saveLocked(const CDocument &document, bool overwriteChanged, QString &error);
-	/// rebuildShapes and tryRebuildShapes: wait for the shared build, or Busy when it is held.
-	TRebuildOutcome rebuild(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error, bool wait);
+	/// rebuildShapes, tryRebuildShapes and tryRebuild: wait for the shared build, or Busy when it is held.
+	TRebuildOutcome rebuild(const CDocument &document, const SRebuildRequest &request, SRebuildResult &result, QString &error, bool wait);
+	/// The node of a scene node in the file as loaded (m_Loaded), which carries the entries a save writes; NULL for
+	/// an id the load did not make, and when the file is not loaded for writing.
+	PIPELINE::MAX::BUILTIN::CNodeImpl *writtenNode(TSceneNodeId id) const;
+	/// What the last build of each node gave (m_NodeBuilds), from the result of a build of some nodes.
+	void recordBuilds(const MAXSHAPE::SSceneShapes &shapes);
+	/// Whether the build gives a node a shape of its own, as the load chose the nodes it builds: every node the shape
+	/// process writes, and with SDocumentOptions::AllGeometryNodes the rest of the geometry but the LODs of other nodes
+	/// and the parts of a skeleton. A node that is not built has its shape emptied by a rebuild.
+	bool buildsShape(PIPELINE::MAX::BUILTIN::INode &node, const MAXSHAPE::SSceneNodes &nodes) const;
+	/// Every node of the scene as document data, from the scene as it is and from m_NodeBuilds (under the shared
+	/// build): the load, and a rebuild after properties of nodes changed.
+	void describeSceneNodes(std::vector<SSceneNode> &out);
 	/// What the thread of the window takes as data from the scene, read under the shared build (the load,
 	/// the reload of a save): the light nodes and the default animations of the shapes.
 	void readSceneData();
+	/// The light nodes of readSceneData alone (m_FileLights): also after an edit of the properties of a light.
+	void readFileLights();
 	/// The nodes of the scene as document data (load, under the shared build).
 	void readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes);
 	/// The zones of the patch nodes, built by the zone exporter's library as the zone process builds them; what
@@ -263,6 +295,36 @@ private:
 		size_t Zone = 0;
 	};
 	std::map<const PIPELINE::MAX::BUILTIN::INode *, SZoneExport> m_ZoneExports;
+	/// The same by the place of the node among the nodes of the scene (id - 1), which a scene read again keeps.
+	std::map<size_t, SZoneExport> m_ZoneExportOfPlace;
+	/// What the last build of each node of the scene (id - 1) gave: the words of what the export makes of it.
+	struct SNodeBuild
+	{
+		/// It gave a shape; ViewOnly: one the shape process does not write, built for the view alone.
+		bool Built = false;
+		bool ViewOnly = false;
+		bool NoVertex = false;
+		/// It was tried and gave none.
+		bool Skipped = false;
+		std::string SkipReason;
+		/// What the evaluation of its mesh left out, in words.
+		QStringList LeftOut;
+		/// The LOD nodes (id - 1) whose slots are in its shape, when the shape process writes it.
+		std::vector<uint32> LodNodes;
+	};
+	std::vector<SNodeBuild> m_NodeBuilds;
+	/// What each node of the scene (id - 1) stored of the NeL property table when the file was loaded.
+	std::vector<CNodePropValues> m_LoadedProps;
+	/// The entries of the nodes the document's edits touched, as the file was loaded: by the node and the first
+	/// property of the entry (the properties that share an entry are put back together). The nodes of m_Loaded
+	/// hold the entries of the document's values; a save copies every entry listed here from them.
+	typedef std::pair<TSceneNodeId, NLSCENEPROPS::TNodeProp> TEntryKey;
+	std::map<TEntryKey, std::vector<NODEPROPS::CMaxNodeProps::SStoredEntry>> m_LoadedEntries;
+	/// The entries of m_Loaded that the scene of the view (m_Scene) has not yet: a rebuild copies them under the
+	/// shared build.
+	std::set<TEntryKey> m_ScenePropsPending;
+	/// Entries that could not be brought in step with the document: a save refuses while there is one.
+	mutable QStringList m_PropErrors;
 	double m_SceneReadSeconds = 0.0;
 	/// During a rebuild: the document whose parameters the build reads.
 	const CDocument *m_Building;

@@ -33,6 +33,7 @@
 
 #include <cstdio>
 #include <map>
+#include <set>
 
 #include <nel/misc/common.h>
 #include <nel/misc/debug.h>
@@ -791,6 +792,16 @@ private:
 // initialised safely by a C++03 compiler, so the catalogue is built under the lock and published only
 // when it is complete. The mutex is a namespace-scope object, constructed before main.
 NLMISC::CMutex s_CatalogueMutex;
+
+// The ids that named no row, each told once: code that takes a key apart wrongly may do so at every refresh
+std::set<uint> s_MissedParams;
+std::set<uint> s_MissedFields;
+
+bool firstMiss(std::set<uint> &missed, uint id)
+{
+	NLMISC::CAutoMutex<NLMISC::CMutex> lock(s_CatalogueMutex);
+	return missed.insert(id).second;
+}
 const CCatalogue *s_Catalogue = nullptr;
 
 const CCatalogue &catalogue()
@@ -819,9 +830,10 @@ const CParamInfo &paramInfo(TParamId id)
 	if ((uint)id < (uint)ParamCount) return c.Params[id];
 	// a key of another kind taken apart as the key of a parameter (the Param of a key of a TStandardField is
 	// ParamCount): an answer that names no parameter, not the end of the program
-	nlwarning("NeL Material catalogue: no parameter of the script has the id %u: a key of another kind was taken apart as the key of a parameter; "
-	          "the code that takes a key apart has to ask its kind first (CParamKey::isParam, isStandardField)",
-	    (uint)id);
+	if (firstMiss(s_MissedParams, (uint)id))
+		nlwarning("NeL Material catalogue: no parameter of the script has the id %u: a key of another kind was taken apart as the key of a parameter; "
+		          "the code that takes a key apart has to ask its kind first (CParamKey::isParam, isStandardField)",
+		    (uint)id);
 	return c.NoParam;
 }
 
@@ -1075,9 +1087,10 @@ const CStandardFieldInfo &standardFieldInfo(TStandardField id)
 	const CCatalogue &c = catalogue();
 	if ((uint)id < (uint)NumStandardFields) return c.StandardFields[id];
 	// a key of another kind taken for one of a value of a Standard material: an answer that names none
-	nlwarning("NeL Material catalogue: no value of a Standard material has the id %u: a key of another kind was taken apart as the key of one; the "
-	          "code that takes a key apart has to ask its kind first (CParamKey::isStandardField)",
-	    (uint)id);
+	if (firstMiss(s_MissedFields, (uint)id))
+		nlwarning("NeL Material catalogue: no value of a Standard material has the id %u: a key of another kind was taken apart as the key of one; "
+		          "the code that takes a key apart has to ask its kind first (CParamKey::isStandardField)",
+		    (uint)id);
 	return c.NoStandardField;
 }
 

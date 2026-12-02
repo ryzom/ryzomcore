@@ -189,6 +189,9 @@ struct SSceneNode
 	/// another node has, meshes a NeL mesh cannot hold); empty when it gives one. The export refuses the model
 	/// while there is one.
 	QString Problem;
+	/// The kinds of node it is to the export (NLSCENEPROPS::TNodeKinds, a mask): which rows of the NeL property
+	/// table the export reads on it (nodePropKinds of doc/node_props.h). It follows Kind and Export.
+	uint32 PropKinds;
 
 	SSceneNode()
 	    : Id(NoSceneNode)
@@ -201,6 +204,7 @@ struct SSceneNode
 	    , Material(NoNode)
 	    , TakesMaterial(false)
 	    , ShapeProcess(false)
+	    , PropKinds(0)
 	{
 	}
 	/// The materials of the node: Material, or those of its primitives (in order, without repeats).

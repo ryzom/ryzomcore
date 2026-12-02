@@ -237,6 +237,59 @@ public:
 	std::vector<SMaterialAssignment> assignmentsSinceLoad() const;
 
 	// -----------------------------------------------------------------------------------------
+	// The NeL properties of the nodes (the rows of NLSCENEPROPS; undoable commands)
+
+	/// What a node stores of the rows of the table (NULL for an id that is not in the document). A row it does not
+	/// store exports with its default: CNodePropValues::value gives the value the export reads either way.
+	const CNodePropValues *nodeProps(TSceneNodeId id) const;
+	/// The same as the load (or the last save) had it.
+	const CNodePropValues *loadedNodeProps(TSceneNodeId id) const;
+	/// The properties of a node differ from the load or the last save.
+	bool nodePropsEdited(TSceneNodeId id) const;
+	/// Whether a property of a node takes edits: the document does, its backend stores node properties
+	/// (capabilities().CanEditNodeProps) and can write this one on this node (IBackend::canEditNodeProp). The export
+	/// need not read the row on the node (nodePropApplies): a value such a node stores can be taken out.
+	bool canEditNodeProp(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop, QString *reason = nullptr) const;
+	/// Whether an edit of setNodeProp (value) or resetNodeProp (value NULL) would be taken, without making it: the checks of
+	/// the edit itself, in their order (the document and its kind of file first, then the value, the nodes, what the file
+	/// can store), so that the answer is the edit's. False with the reason of the refusal. changes receives how many
+	/// properties of nodes it would change (0: none); unchanged then says why when a node stores the property and keeps it
+	/// as it is (a file that keeps it in one entry with others, which takes nothing out alone). keepsStored receives
+	/// whether a node it changes stores the property after it (a value taken out that the file sets to its default).
+	bool checkNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+	    QString *reason = nullptr, int *changes = nullptr, QString *unchanged = nullptr, bool *keepsStored = nullptr) const;
+	/// Stores a value on every node of the list the export reads the row on (the others are not touched), as one
+	/// command named after the row, the value and the nodes. A node that exports with the value already is left as
+	/// it is (a default is not stored for its own sake). The value kept is the one the file will hold (a text a .max
+	/// file cannot store as typed is shown as stored). Edits with the same non-zero interaction id merge. False,
+	/// with the reason, when the value is none of the row, when the export reads the row on none of the nodes, or
+	/// when one of them refuses (nothing is stored then).
+	bool setNodeProp(const std::vector<TSceneNodeId> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value, int interaction = 0,
+	    QString *error = nullptr);
+	/// Takes the property out of the nodes, whatever their kind, as one command: the default of the row applies
+	/// again. A kind of file that keeps the property in one entry with others sets it to its default instead.
+	bool resetNodeProp(const std::vector<TSceneNodeId> &nodes, NLSCENEPROPS::TNodeProp prop, QString *error = nullptr);
+	/// Several rows at once, as one command named after their number and the nodes: the values are stored in the
+	/// order given, each as setNodeProp stores it, so that rows a file keeps in one entry are stored together. Every row
+	/// is checked before one is stored, and a refusal of one of them keeps nothing; nodePropsChanged is told once.
+	bool setNodeProps(const std::vector<TSceneNodeId> &nodes, const std::vector<std::pair<NLSCENEPROPS::TNodeProp, NLSCENEPROPS::CPropValue>> &values,
+	    QString *error = nullptr);
+	/// The same for rows taken out (resetNodeProp).
+	bool resetNodeProps(const std::vector<TSceneNodeId> &nodes, const std::vector<NLSCENEPROPS::TNodeProp> &props, QString *error = nullptr);
+	/// Gives up the edits of a gesture (setNodeProp with this non-zero interaction id) while its command is the last
+	/// of the stack: every property goes back to the state it had before the gesture, and the command leaves the
+	/// stack (no step, the clean state back).
+	void cancelNodePropEdits(int interaction);
+	/// What is wrong with properties of a node as they are now: a name that several nodes of the scene have, or
+	/// none (a LOD list, the pivot of a radial normal group, the node a bone takes its scale from); a LOD list that
+	/// names its own node, or that closes a ring of LOD lists naming each other (none of those nodes gives a shape). An
+	/// edit that would make such a LOD list is refused with the reason.
+	std::vector<SNodePropProblem> nodePropProblems(TSceneNodeId id) const;
+	/// What an export of this file does not make of a change of the property (IBackend::nodePropNote); empty when it
+	/// honours the change.
+	QString nodePropNote(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop) const;
+
+	// -----------------------------------------------------------------------------------------
 	// Shapes
 
 	/// The shapes of the file, built in memory (the .max shape build or the assimp import and build,
@@ -260,7 +313,7 @@ public:
 	/// The shapes whose build read the node (SDocShape::UsedNodes).
 	std::vector<int> shapesUsing(TNodeId id) const;
 	/// A shape rebuild is scheduled (it runs from the event loop).
-	bool rebuildPending() const { return !m_PendingRebuild.empty() || !m_PendingSceneRebuild.empty(); }
+	bool rebuildPending() const { return !m_PendingRebuild.empty() || !m_PendingSceneRebuild.empty() || !m_PendingPropRebuild.empty(); }
 	/// The scheduled rebuild waits for the shared build another document's load holds in its thread
 	/// (IBackend::tryRebuildShapes): the shapes stay as they are, and it runs when a load ends
 	/// (CSession::sharedBuildReleased). The edit, its undo step and the panels are there already.
@@ -462,6 +515,16 @@ signals:
 	/// The materials of these nodes changed (an assignment, its undo or redo): their shapes are built again
 	/// (shapesRebuilt follows), materialChanged tells each material whose uses changed.
 	void assignmentChanged(const QList<quint32> &nodes);
+	/// NeL properties of these nodes changed (a command was done or undone); props: the rows that changed on one of
+	/// them (NLSCENEPROPS::TNodeProp). What the export makes of the nodes follows with the rebuild (sceneNodesChanged).
+	void nodePropsChanged(const QList<quint32> &nodes, const QList<int> &props);
+	/// What the export makes of these nodes was read again after their properties changed (SSceneNode::Export,
+	/// ExportText, LodOf, InstanceGroup, Shapes); a node may have gained a shape (shapes() grew) or lost its own
+	/// (shapesRebuilt tells the shapes).
+	void sceneNodesChanged(const QList<quint32> &nodes);
+	/// The lights of the file were read again after properties of a light changed (the rebuild that follows the
+	/// edit): what the backend gives of them (CMaxBackend::fileLights) is as the nodes are now.
+	void fileLightsChanged();
 
 private:
 	friend class CSession;
@@ -504,6 +567,23 @@ private:
 	/// Sets the materials of nodes and primitives (CAssignMaterialCommand): the top level follows, the
 	/// shapes are scheduled for a rebuild.
 	void applyAssignments(const std::vector<SMaterialAssignment> &assignments);
+	/// Gives properties of nodes the new state of each change (forward) or the old one (CSetNodePropsCommand): the
+	/// backend follows, the problems of the names are found again, the rebuild is scheduled.
+	void applyNodeProps(const std::vector<SNodePropChange> &changes, bool forward);
+	/// One edit of setNodeProp or resetNodeProp (value NULL: taken out), as planNodePropEdit makes it
+	/// (text: the name of the step when it is not that of this row alone)
+	bool pushNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value, int interaction,
+	    QString *error, const QString &text = QString());
+	/// Why no property of a node takes edits now (the state of the document, its kind of file); empty when they do
+	QString nodePropsUnavailable() const;
+	/// The end of a call of several rows (setNodeProps, resetNodeProps): nodePropsChanged with what its steps changed, when
+	/// tell (the call kept them)
+	void endNodePropBatch(bool tell);
+	/// The references by name of the properties of the nodes, and the LOD lists that lead back to their node, as they are
+	/// now (m_NodePropProblems)
+	void refreshNodePropProblems();
+	/// The lines of m_ReplacedNodeTexts whose text the node still stores
+	QStringList replacedNodeTextNotes() const;
 	/// The materials of the nodes in the order of the nodes (SLoadResult::TopLevelFromNodes)
 	std::vector<TNodeId> topLevelFromNodes() const;
 	void scheduleSceneRebuild(TSceneNodeId id);
@@ -573,6 +653,42 @@ private:
 	std::vector<TSceneNodeId> m_Selection;
 	TNodeId m_CurrentMaterial;
 	std::set<TSceneNodeId> m_PendingSceneRebuild;
+	/// What the nodes store of the NeL property table, as it is now and as the load or the last save had it (a
+	/// node without an entry stores nothing)
+	std::map<TSceneNodeId, CNodePropValues> m_NodeProps;
+	std::map<TSceneNodeId, CNodePropValues> m_LoadedNodeProps;
+	std::map<TSceneNodeId, std::vector<SNodePropProblem>> m_NodePropProblems;
+	/// The properties changed since the last rebuild: the rebuild reads what the export makes of the nodes again
+	std::set<TNodePropRef> m_PendingPropRebuild;
+	/// The texts of node properties of this session in which the file's form replaced a character: the next save
+	/// tells the lines whose text is still stored; a revert forgets them.
+	struct SReplacedNodeText
+	{
+		TSceneNodeId Node;
+		NLSCENEPROPS::TNodeProp Prop;
+		SNodePropState Stored;
+		QString Line;
+	};
+	std::vector<SReplacedNodeText> m_ReplacedNodeTexts;
+	/// What one edit of a row makes of the nodes (planNodePropEdit)
+	struct SNodePropPlan
+	{
+		std::vector<SNodePropChange> Changes;
+		std::vector<SReplacedNodeText> ReplacedTexts;
+		/// The nodes whose properties change
+		std::set<TSceneNodeId> Changed;
+		/// Why a value taken out changes nothing although a node stores it (the file keeps it in one entry with others, at
+		/// its default); empty otherwise
+		QString Unchanged;
+	};
+	/// An edit as setNodeProp or resetNodeProp (value NULL) makes it, without making it: every check of the edit in its
+	/// order, then the states of the properties the backend says the nodes have after it. False with the reason.
+	bool planNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+	    SNodePropPlan &plan, QString *error) const;
+	/// While a call of several rows makes its steps: what they changed, told once at its end (endNodePropBatch)
+	int m_NodePropBatch = 0;
+	QList<quint32> m_BatchNodes;
+	QList<int> m_BatchProps;
 
 	std::map<QString, SFileStamp> m_Stamps;
 	/// Taken before the backend reads the files, given to m_Stamps when the load ends.

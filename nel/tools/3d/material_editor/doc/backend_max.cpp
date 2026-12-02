@@ -531,6 +531,29 @@ const uint32 s_UnresolvedXRef = 0x92aab38c;
 
 void CMaxBackend::readSceneData()
 {
+	readFileLights();
+	if (!m_Scene.Scene)
+		return;
+
+	// the default animations of the shapes as the shape process writes them (transform, texture matrices
+	// of its animated materials, morphs), from the scene as it was loaded or saved: keys edited since are
+	// not in them
+	m_Animations.assign(m_ShapeNodes.size(), std::vector<uint8>());
+	for (size_t i = 0; i < m_ShapeNodes.size() && i < m_ShapeAnimated.size(); ++i)
+	{
+		if (!m_ShapeAnimated[i] || !m_ShapeNodes[i])
+			continue;
+		NL3D::CAnimation animation;
+		if (MAXSHAPE::buildNodeAnimation(*m_ShapeNodes[i], animation) == 0)
+			continue;
+		NLMISC::CMemStream stream(false);
+		animation.serial(stream);
+		m_Animations[i].assign(stream.buffer(), stream.buffer() + stream.length());
+	}
+}
+
+void CMaxBackend::readFileLights()
+{
 	// under the shared build: an XRef resolves through the process-wide cache of referenced scenes
 	m_FileLights.clear();
 	m_FileLightsError.clear();
@@ -571,22 +594,6 @@ void CMaxBackend::readSceneData()
 		m_FileLights.push_back(light);
 	}
 	m_FileLightsRead = true;
-
-	// the default animations of the shapes as the shape process writes them (transform, texture matrices
-	// of its animated materials, morphs), from the scene as it was loaded or saved: keys edited since are
-	// not in them
-	m_Animations.assign(m_ShapeNodes.size(), std::vector<uint8>());
-	for (size_t i = 0; i < m_ShapeNodes.size() && i < m_ShapeAnimated.size(); ++i)
-	{
-		if (!m_ShapeAnimated[i] || !m_ShapeNodes[i])
-			continue;
-		NL3D::CAnimation animation;
-		if (MAXSHAPE::buildNodeAnimation(*m_ShapeNodes[i], animation) == 0)
-			continue;
-		NLMISC::CMemStream stream(false);
-		animation.serial(stream);
-		m_Animations[i].assign(stream.buffer(), stream.buffer() + stream.length());
-	}
 }
 
 bool CMaxBackend::fileLights(std::vector<SFileLight> &lights, std::string &error) const
@@ -1094,48 +1101,14 @@ void CMaxBackend::readZones(SLoadResult &result)
 	}
 }
 
-void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes)
+namespace {
+
+/// The LOD nodes of a scene by the names the LOD lists of its nodes give: of each the first node that lists it with
+/// its place in that list (from 1), and every node that lists it
+void lodRelations(const MAXSHAPE::SSceneNodes &nodes, std::map<const INode *, std::pair<const INode *, uint>> &lodOf,
+    std::map<const INode *, std::vector<const INode *>> &lodListers)
 {
 	using PIPELINE::MAX::BUILTIN::CNodeImpl;
-	m_SceneNodeObjects.clear();
-	m_SceneNodeIndex.clear();
-	m_LoadedAssignment.clear();
-	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
-	MAXSHAPE::SSceneNodes nodes;
-	MAXSHAPE::collectSceneNodes(container, nodes);
-	std::map<const INode *, TSceneNodeId> idOf;
-	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
-		idOf[nodes.AllNodes[i]] = (TSceneNodeId)i + 1;
-	// what the shape build made of the nodes
-	std::map<const INode *, std::vector<int>> shapesOf;
-	for (size_t s = 0; s < m_ShapeNodes.size(); ++s)
-		shapesOf[m_ShapeNodes[s]].push_back((int)s);
-	std::map<const INode *, std::string> skipped;
-	std::map<const INode *, QStringList> leftOut;
-	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
-	{
-		skipped[shapes.Skipped[i].Node] = shapes.Skipped[i].Reason;
-		// (what the build for the view alone left out of a node the export writes no shape of is none of the words of
-		// what the export makes of the node)
-		if (shapes.Skipped[i].Node && MAXSHAPE::shapeProcessExportsNode(*shapes.Skipped[i].Node, nodes))
-			leftOut[shapes.Skipped[i].Node] = evalWarningWords(m_Scene, shapes.Skipped[i].EvalWarnings);
-	}
-	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
-		if (shapes.Shapes[i].ExportedByShapeProcess)
-			leftOut[shapes.Shapes[i].Node] = evalWarningWords(m_Scene, shapes.Shapes[i].EvalWarnings);
-	std::map<const INode *, const MAXSHAPE::SBuiltShape *> built;
-	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
-		built[shapes.Shapes[i].Node] = &shapes.Shapes[i];
-	// the LOD nodes whose slot is in a shape the export writes: they give that shape their own materials
-	std::set<const INode *> lodNodesInShapes;
-	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
-		if (shapes.Shapes[i].ExportedByShapeProcess)
-			for (size_t k = 0; k < shapes.Shapes[i].Materials.size(); ++k)
-				if (shapes.Shapes[i].Materials[k].LodNode)
-					lodNodesInShapes.insert(shapes.Shapes[i].Materials[k].LodNode);
-	// the LOD slaves, by the names their parents give them
-	std::map<const INode *, std::pair<const INode *, uint>> lodOf;
-	std::map<const INode *, std::vector<const INode *>> lodListers;
 	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
 	{
 		CNodeImpl *n = dynamic_cast<CNodeImpl *>(nodes.AllNodes[i]);
@@ -1152,31 +1125,102 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			lodListers[slave->second].push_back(nodes.AllNodes[i]);
 		}
 	}
+}
 
-	// A property that names a node by a name several nodes have: a mistake in the file, which the exports refuse to
-	// follow
+/// The geometry the load builds a shape of when it builds every geometry node: what the shape process writes, and
+/// of the rest what the view shows (leftOutOfTheView)
+bool builtForTheView(INode &node, const MAXSHAPE::SSceneNodes &nodes)
+{
+	return MAXSHAPE::shapeProcessExportsNode(node, nodes) || !leftOutOfTheView(node, nodes);
+}
+
+} // namespace
+
+void CMaxBackend::recordBuilds(const MAXSHAPE::SSceneShapes &shapes)
+{
+	std::map<const INode *, size_t> placeOf;
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+		placeOf[m_SceneNodeObjects[i]] = i;
+	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
 	{
-		std::vector<CNodeImpl *> impls;
-		for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
-			impls.push_back(dynamic_cast<CNodeImpl *>(nodes.AllNodes[i]));
-		std::vector<std::string> mistakes;
-		NODEPROPS::ambiguousNodeReferences(impls, mistakes);
-		for (const std::string &mistake : mistakes)
-		{
-			const QString text = fromUtf8(mistake);
-			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, text.startsWith("ASSET ERROR: ") ? text.mid(13) : text));
-		}
+		std::map<const INode *, size_t>::const_iterator place = placeOf.find(shapes.Skipped[i].Node);
+		if (place == placeOf.end())
+			continue;
+		SNodeBuild b;
+		b.Skipped = true;
+		b.SkipReason = shapes.Skipped[i].Reason;
+		b.LeftOut = evalWarningWords(m_Scene, shapes.Skipped[i].EvalWarnings);
+		m_NodeBuilds[place->second] = b;
 	}
-
-	std::map<const CSceneClass *, uint32> indexOf;
-	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
-		indexOf[container->getByStorageIndex(i)] = i;
-	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
 	{
-		INode *node = nodes.AllNodes[i];
-		CNodeImpl *n = dynamic_cast<CNodeImpl *>(node);
+		std::map<const INode *, size_t>::const_iterator place = placeOf.find(shapes.Shapes[i].Node);
+		if (place == placeOf.end())
+			continue;
+		SNodeBuild b;
+		b.Built = true;
+		b.ViewOnly = !shapes.Shapes[i].ExportedByShapeProcess;
+		b.NoVertex = hasNoVertex(shapes.Shapes[i].Shape);
+		b.LeftOut = evalWarningWords(m_Scene, shapes.Shapes[i].EvalWarnings);
+		// the LOD nodes whose slot is in a shape the export writes: they give that shape their own materials
+		if (shapes.Shapes[i].ExportedByShapeProcess)
+		{
+			for (size_t k = 0; k < shapes.Shapes[i].Materials.size(); ++k)
+			{
+				std::map<const INode *, size_t>::const_iterator lod = placeOf.find(shapes.Shapes[i].Materials[k].LodNode);
+				if (shapes.Shapes[i].Materials[k].LodNode && lod != placeOf.end())
+					b.LodNodes.push_back((uint32)lod->second);
+			}
+		}
+		m_NodeBuilds[place->second] = b;
+	}
+}
+
+bool CMaxBackend::buildsShape(INode &node, const MAXSHAPE::SSceneNodes &nodes) const
+{
+	return m_Context.Options.AllGeometryNodes ? builtForTheView(node, nodes) : MAXSHAPE::shapeProcessExportsNode(node, nodes);
+}
+
+void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
+{
+	using PIPELINE::MAX::BUILTIN::CNodeImpl;
+	out.clear();
+	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
+	MAXSHAPE::SSceneNodes nodes;
+	MAXSHAPE::collectSceneNodes(container, nodes);
+	std::map<const INode *, TSceneNodeId> idOf;
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+		idOf[m_SceneNodeObjects[i]] = (TSceneNodeId)i + 1;
+	// the shapes of the document each node was built into, while the build gives it one of its own: the emptied shape of
+	// a node that became the LOD of another is none of its shapes (the shape of that node draws it)
+	std::map<const INode *, std::vector<int>> shapesOf;
+	for (size_t s = 0; s < m_ShapeNodes.size(); ++s)
+		if (m_ShapeNodes[s] && buildsShape(*m_ShapeNodes[s], nodes))
+			shapesOf[m_ShapeNodes[s]].push_back((int)s);
+	// the LOD nodes whose slot is in a shape the export writes: they give that shape their own materials
+	std::set<const INode *> lodNodesInShapes;
+	for (size_t i = 0; i < m_NodeBuilds.size(); ++i)
+		for (size_t k = 0; k < m_NodeBuilds[i].LodNodes.size(); ++k)
+			if (m_NodeBuilds[i].LodNodes[k] < m_SceneNodeObjects.size())
+				lodNodesInShapes.insert(m_SceneNodeObjects[m_NodeBuilds[i].LodNodes[k]]);
+	// the LOD slaves, by the names their parents give them
+	std::map<const INode *, std::pair<const INode *, uint>> lodOf;
+	std::map<const INode *, std::vector<const INode *>> lodListers;
+	lodRelations(nodes, lodOf, lodListers);
+
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+	{
+		INode *node = m_SceneNodeObjects[i];
 		SSceneNode s;
 		s.Id = (TSceneNodeId)i + 1;
+		if (!node)
+		{
+			// (a storage index of the load that is no node of the scene read again: mapNodes)
+			out.push_back(s);
+			continue;
+		}
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(node);
+		const SNodeBuild &build = m_NodeBuilds[i];
 		std::map<const INode *, TSceneNodeId>::const_iterator parent = idOf.find(node->parent());
 		s.Parent = parent != idOf.end() ? parent->second : NoSceneNode;
 		s.Name = fromUtf8(SCENELIB::nodeName(*node));
@@ -1193,20 +1237,23 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 
 		// what the export makes of it
 		QStringList what;
-		std::map<const INode *, const MAXSHAPE::SBuiltShape *>::const_iterator b = built.find(node);
+		const bool exports = MAXSHAPE::shapeProcessExportsNode(*node, nodes);
 		// a node the shape process does not write, built for the view alone (a load of every geometry node), is none of
 		// the shape process: what it is to the export is said by its flags below
-		const bool viewOnly = b != built.end() && !b->second->ExportedByShapeProcess;
-		if (b != built.end() && !viewOnly)
+		const bool shape = build.Built && !build.ViewOnly;
+		const bool triedByExport = build.Skipped && exports;
+		// what the evaluation of its mesh left out, of a node the export writes or tries (what the build for the view
+		// alone left out of a node the export writes no shape of is none of the words of what the export makes of it)
+		const QStringList leftOut = shape || triedByExport ? build.LeftOut : QStringList();
+		if (shape)
 		{
 			// the class of the shape follows the material (a water material gives a water shape): the shape says it
 			s.Export |= ExportShape;
 			what << QString("a shape");
-			if (hasNoVertex(b->second->Shape))
+			if (build.NoVertex)
 			{
 				// an open spline gives no surface, unless a modifier the editor does not evaluate (an Extrude) gives one
-				std::map<const INode *, QStringList>::const_iterator left = leftOut.find(node);
-				if (left != leftOut.end() && !left->second.isEmpty())
+				if (!leftOut.isEmpty())
 					what << QString("without a vertex: the view draws nothing of it");
 				else
 					what << (s.Kind == SceneNodeShape ? QString("without a vertex: an open spline gives no surface, the view draws nothing of it")
@@ -1240,21 +1287,18 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 						s.Shapes.push_back(parentShapes->second[k]);
 			}
 		}
-		std::map<const INode *, std::string>::const_iterator skip = skipped.find(node);
-		const bool triedByExport = skip != skipped.end() && MAXSHAPE::shapeProcessExportsNode(*node, nodes);
 		if (triedByExport)
 		{
 			s.Export |= ExportNoShape;
-			what << QString("no shape: %1").arg(skipWords(skip->second));
+			what << QString("no shape: %1").arg(skipWords(build.SkipReason));
 		}
 		// what the evaluation of its mesh left out: the shape shown is not the one the modelling program gives
-		std::map<const INode *, QStringList>::const_iterator left = leftOut.find(node);
-		if (left != leftOut.end() && !left->second.isEmpty())
-			what << (b != built.end() ? QString("built without %1, which the editor does not evaluate (the export leaves it out too; 3ds Max does "
-			                                    "not)")
-			                          : QString("the editor does not evaluate %1"))
-			            .arg(wordList(left->second));
-		s.ShapeProcess = (b != built.end() && !viewOnly) || triedByExport || lodNodesInShapes.count(node) != 0;
+		if (!leftOut.isEmpty())
+			what << (build.Built ? QString("built without %1, which the editor does not evaluate (the export leaves it out too; 3ds Max does "
+			                               "not)")
+			                     : QString("the editor does not evaluate %1"))
+			            .arg(wordList(leftOut));
+		s.ShapeProcess = shape || triedByExport || lodNodesInShapes.count(node) != 0;
 		if (s.Kind == SceneNodeLight)
 		{
 			if (APPDATA::getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_LIGHTMAP_LIGHT, 1) == 1)
@@ -1297,10 +1341,9 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			}
 			if (s.Kind == SceneNodePatch)
 			{
-				std::map<const INode *, SZoneExport>::const_iterator zone = m_ZoneExports.find(node);
-				if (zone != m_ZoneExports.end())
+				std::map<size_t, SZoneExport>::const_iterator zone = m_ZoneExportOfPlace.find(i);
+				if (zone != m_ZoneExportOfPlace.end())
 				{
-					result.Zones[zone->second.Zone].SceneNode = s.Id;
 					if (zone->second.Exports)
 						s.Export |= ExportZone;
 					what << zone->second.Text;
@@ -1329,6 +1372,7 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			what << QString("in the instance group '%1'").arg(s.InstanceGroup);
 		}
 		s.ExportText = what.isEmpty() ? QString("not exported") : what.join(", ");
+		s.PropKinds = nodePropKinds(s.Kind, s.Export);
 
 		// what can take a material: the geometry and the shapes of this file
 		switch (s.Kind)
@@ -1354,21 +1398,88 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			s.MaterialUnavailable = QString("'%1' is %2 (%3): it has no surface to take a material.").arg(s.Name, kindWords(s.Kind), s.ClassName);
 			break;
 		}
-		result.SceneNodes.push_back(s);
-		m_SceneNodeObjects.push_back(node);
-		std::map<const CSceneClass *, uint32>::const_iterator index = indexOf.find(node);
-		m_SceneNodeIndex.push_back(index != indexOf.end() ? index->second : NoStorageIndex);
-		m_LoadedAssignment.push_back(s.Material);
+		out.push_back(s);
 	}
-	// the children in the order of the file, and the top of the scene
+	// the children in the order of the file
+	for (size_t i = 0; i < out.size(); ++i)
+		if (out[i].Parent != NoSceneNode)
+			out[out[i].Parent - 1].Children.push_back(out[i].Id);
+}
+
+void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes)
+{
+	using PIPELINE::MAX::BUILTIN::CNodeImpl;
+	m_SceneNodeObjects.clear();
+	m_SceneNodeIndex.clear();
+	m_LoadedAssignment.clear();
+	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
+	MAXSHAPE::SSceneNodes nodes;
+	MAXSHAPE::collectSceneNodes(container, nodes);
+	std::map<const CSceneClass *, uint32> indexOf;
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		indexOf[container->getByStorageIndex(i)] = i;
+	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
+	{
+		m_SceneNodeObjects.push_back(nodes.AllNodes[i]);
+		std::map<const CSceneClass *, uint32>::const_iterator index = indexOf.find(nodes.AllNodes[i]);
+		m_SceneNodeIndex.push_back(index != indexOf.end() ? index->second : NoStorageIndex);
+	}
+	// what the shape build made of the nodes
+	m_NodeBuilds.assign(m_SceneNodeObjects.size(), SNodeBuild());
+	recordBuilds(shapes);
+	// what the zone export makes of the patch nodes, by their place among the nodes (the objects are others once a
+	// save read the scene again)
+	m_ZoneExportOfPlace.clear();
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+	{
+		std::map<const INode *, SZoneExport>::const_iterator zone = m_ZoneExports.find(m_SceneNodeObjects[i]);
+		if (zone == m_ZoneExports.end())
+			continue;
+		m_ZoneExportOfPlace[i] = zone->second;
+		result.Zones[zone->second.Zone].SceneNode = (TSceneNodeId)i + 1;
+	}
+
+	// A property that names a node by a name several nodes have: a mistake in the file, which the exports refuse to
+	// follow
+	{
+		std::vector<CNodeImpl *> impls;
+		for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
+			impls.push_back(dynamic_cast<CNodeImpl *>(nodes.AllNodes[i]));
+		std::vector<std::string> mistakes;
+		NODEPROPS::ambiguousNodeReferences(impls, mistakes);
+		for (const std::string &mistake : mistakes)
+		{
+			const QString text = fromUtf8(mistake);
+			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, text.startsWith("ASSET ERROR: ") ? text.mid(13) : text));
+		}
+	}
+
+	describeSceneNodes(result.SceneNodes);
 	for (size_t i = 0; i < result.SceneNodes.size(); ++i)
 	{
-		const TSceneNodeId parent = result.SceneNodes[i].Parent;
-		if (parent == NoSceneNode)
+		m_LoadedAssignment.push_back(result.SceneNodes[i].Material);
+		if (result.SceneNodes[i].Parent == NoSceneNode)
 			result.SceneTopLevel.push_back(result.SceneNodes[i].Id);
-		else
-			result.SceneNodes[parent - 1].Children.push_back(result.SceneNodes[i].Id);
 	}
+
+	// what each node stores of the NeL property table
+	m_LoadedProps.clear();
+	m_LoadedEntries.clear();
+	m_ScenePropsPending.clear();
+	m_PropErrors.clear();
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+	{
+		CNodePropValues values;
+		const NODEPROPS::CMaxNodeProps props(dynamic_cast<CNodeImpl *>(m_SceneNodeObjects[i]));
+		for (uint p = 0; p < (uint)NLSCENEPROPS::NodePropCount; ++p)
+		{
+			NLSCENEPROPS::CPropValue value;
+			if (props.stored((NLSCENEPROPS::TNodeProp)p, value))
+				values.setState((NLSCENEPROPS::TNodeProp)p, SNodePropState(value));
+		}
+		m_LoadedProps.push_back(values);
+	}
+	result.NodeProps = m_LoadedProps;
 }
 
 bool CMaxBackend::sceneNodeStorageIndex(TSceneNodeId id, uint32 &index) const
@@ -1458,6 +1569,7 @@ SBackendCapabilities CMaxBackend::capabilities() const
 	c.CanEditStandard = true;
 	c.CanChooseStorage = false;
 	c.ChooseStorageUnavailable = "A .max file holds its NeL materials itself.";
+	c.CanEditNodeProps = true;
 	return c;
 }
 
@@ -1489,6 +1601,12 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_SceneNodeObjects.clear();
 	m_SceneNodeIndex.clear();
 	m_LoadedAssignment.clear();
+	m_NodeBuilds.clear();
+	m_ZoneExportOfPlace.clear();
+	m_LoadedProps.clear();
+	m_LoadedEntries.clear();
+	m_ScenePropsPending.clear();
+	m_PropErrors.clear();
 	m_Context = context;
 	result = SLoadResult();
 	result.Files << context.Path;
@@ -1838,25 +1956,59 @@ const NLMTL::CMaterialParams *CMaxBackend::materialParams(CSceneClass *mtl) cons
 
 bool CMaxBackend::rebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error)
 {
-	return rebuild(document, request, updates, error, true) == RebuildDone;
+	SRebuildResult result;
+	const bool done = rebuild(document, request, result, error, true) == RebuildDone;
+	updates.swap(result.Updates);
+	return done;
 }
 
 TRebuildOutcome CMaxBackend::tryRebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates,
     QString &error)
 {
-	return rebuild(document, request, updates, error, false);
+	SRebuildResult result;
+	const TRebuildOutcome outcome = rebuild(document, request, result, error, false);
+	updates.swap(result.Updates);
+	return outcome;
 }
 
-TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error,
-    bool wait)
+TRebuildOutcome CMaxBackend::tryRebuild(const CDocument &document, const SRebuildRequest &request, SRebuildResult &result, QString &error)
 {
-	updates.clear();
+	return rebuild(document, request, result, error, false);
+}
+
+namespace {
+
+/// Why a shape of the document has no content any more: its node is built into the shape of another node now (a
+/// LOD of it), or is a part of a skeleton (SDocShape::SkipReason)
+const char *const s_NoShapeOfItsOwn = "no-shape-of-its-own";
+
+/// The properties that share the entry of a property in a .max file, the property itself first when it has an
+/// entry of its own (the eight properties of the accelerator entry are bits of one number)
+std::vector<NLSCENEPROPS::TNodeProp> entryGroup(NLSCENEPROPS::TNodeProp prop)
+{
+	std::vector<NLSCENEPROPS::TNodeProp> group;
+	const NLSCENEPROPS::SNodePropDesc &d = NLSCENEPROPS::nodePropDesc(prop);
+	if (d.MaxSubId && d.MaxMask)
+		NLSCENEPROPS::nodePropsOfMaxEntry(d.MaxSubId, group);
+	if (group.empty())
+		group.push_back(prop);
+	return group;
+}
+
+} // namespace
+
+TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRequest &request, SRebuildResult &result, QString &error, bool wait)
+{
+	using PIPELINE::MAX::BUILTIN::CNodeImpl;
+	std::vector<TShapeUpdate> &updates = result.Updates;
+	result = SRebuildResult();
 	if (!m_Scene.Scene)
 	{
 		error = "The scene is not loaded.";
 		return RebuildFailed;
 	}
 	const std::vector<TNodeId> &nodes = request.Materials;
+	const bool props = !request.NodeProps.empty();
 	// the shapes of the nodes whose material changed (a LOD's: the multi-LOD shape it is a part of)
 	std::set<int> assigned;
 	for (size_t i = 0; i < request.SceneNodes.size(); ++i)
@@ -1868,7 +2020,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		std::vector<TNodeId> parents = document.parents(nodes[i]);
 		wanted.insert(parents.begin(), parents.end());
 	}
-	std::vector<int> indices;
+	std::set<int> indexSet;
 	MAXSHAPE::SSceneBuildOptions options;
 	options.AllGeometryNodes = m_Context.Options.AllGeometryNodes;
 	// as the load built them
@@ -1884,10 +2036,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		for (size_t k = 0; k < current[i].UsedNodes.size() && !use; ++k)
 			use = wanted.count(current[i].UsedNodes[k]) != 0;
 		if (use)
-		{
-			indices.push_back((int)i);
-			options.OnlyNodes.push_back(m_ShapeNodes[i]);
-		}
+			indexSet.insert((int)i);
 	}
 	// the Standard materials of the request: the scene takes their values, whether a shape shows them or not
 	std::vector<TNodeId> standards;
@@ -1897,7 +2046,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		if (n && n->kind() == NodeStandard && n->readOnlyReason().isEmpty() && m_MaterialOf.count(nodes[i]))
 			standards.push_back(nodes[i]);
 	}
-	if (indices.empty() && standards.empty())
+	if (indexSet.empty() && standards.empty() && !props)
 		return RebuildDone;
 
 	std::unique_lock<std::mutex> lock(s_SharedBuild, std::defer_lock);
@@ -1931,19 +2080,136 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		MATBUILD::buildSceneMaterial(material, info, mtl, false);
 		m_Fixed[standards[i]] = material;
 	}
-	if (indices.empty())
+	if (indexSet.empty() && !props)
 		return RebuildDone;
 	// the scene the build reads has the materials the document assigns, as a saved file would
 	putAssignments(assignmentsByIndex(document));
+
+	// ... and the NeL properties of its nodes as the document has them: the entries the edits touched, from the nodes
+	// a save writes them from
+	std::vector<size_t> fresh;
+	std::vector<int> gone;
+	if (props)
+	{
+		for (std::set<TEntryKey>::const_iterator it = m_ScenePropsPending.begin(); it != m_ScenePropsPending.end(); ++it)
+		{
+			CNodeImpl *from = writtenNode(it->first);
+			CNodeImpl *to = it->first - 1 < m_SceneNodeObjects.size() ? dynamic_cast<CNodeImpl *>(m_SceneNodeObjects[it->first - 1]) : nullptr;
+			std::vector<NODEPROPS::CMaxNodeProps::SStoredEntry> entries;
+			std::string why;
+			if (!from || !to)
+				why = "the node is not in the scene";
+			else
+			{
+				NODEPROPS::CMaxNodeProps(from).storedEntries(it->second, entries);
+				NODEPROPS::CMaxNodeProps(to).restoreEntries(entries, why);
+			}
+			if (!why.empty())
+			{
+				error = QString("The view cannot take '%1' of node %2: %3.").arg(nodePropLabel(it->second)).arg(it->first).arg(fromUtf8(why));
+				return RebuildFailed;
+			}
+		}
+		m_ScenePropsPending.clear();
+	}
+	// the nodes as the build reads them now
+	MAXSHAPE::SSceneNodes sceneNodes;
+	MAXSHAPE::collectSceneNodes(m_Scene.Scene->container(), sceneNodes);
+	if (props)
+	{
+		// the nodes whose shape the changed properties are read for: the node itself, and the nodes that list it as a
+		// LOD (its slot is in their shape)
+		std::map<const INode *, std::pair<const INode *, uint>> lodOf;
+		std::map<const INode *, std::vector<const INode *>> lodListers;
+		lodRelations(sceneNodes, lodOf, lodListers);
+		std::set<const INode *> affected;
+		for (size_t i = 0; i < request.NodeProps.size(); ++i)
+		{
+			const TSceneNodeId id = request.NodeProps[i].first;
+			if (!NLSCENEPROPS::nodePropReadByShapeProcess(request.NodeProps[i].second) || id == NoSceneNode || id > m_SceneNodeObjects.size())
+				continue;
+			const INode *node = m_SceneNodeObjects[id - 1];
+			affected.insert(node);
+			const std::vector<const INode *> &listers = lodListers[node];
+			affected.insert(listers.begin(), listers.end());
+		}
+		std::map<const INode *, int> shapeOf;
+		for (size_t s = 0; s < m_ShapeNodes.size(); ++s)
+			shapeOf[m_ShapeNodes[s]] = (int)s;
+		for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+		{
+			INode *node = m_SceneNodeObjects[i];
+			if (!node)
+				continue;
+			std::map<const INode *, int>::const_iterator shape = shapeOf.find(node);
+			if (!buildsShape(*node, sceneNodes))
+			{
+				// a node that became a LOD of another is drawn by the shape of that node: its own shape is emptied, once
+				if (shape != shapeOf.end() && shape->second < (int)current.size()
+				    && (current[shape->second].Shape || current[shape->second].SkipReason != s_NoShapeOfItsOwn))
+					gone.push_back(shape->second);
+				m_NodeBuilds[i] = SNodeBuild();
+				continue;
+			}
+			// what its last build gave (nothing: it was not built, as the LOD of another node or as a node the load did not
+			// build)
+			const bool built = m_NodeBuilds[i].Built || m_NodeBuilds[i].Skipped;
+			if (shape != shapeOf.end())
+			{
+				// built again for its properties, and when its last build was none of its own, whatever the shape holds
+				if (affected.count(node) || !built)
+					indexSet.insert(shape->second);
+			}
+			else if (affected.count(node) || !built)
+			{
+				// a node without a shape in the document: one that gave none before, or was never built
+				fresh.push_back(i);
+			}
+		}
+		// the lights of the file follow the properties of a light (its switches, its group): the Lighting panel shows them
+		bool lights = false;
+		for (size_t i = 0; i < request.NodeProps.size() && !lights; ++i)
+		{
+			const SSceneNode *s = document.sceneNode(request.NodeProps[i].first);
+			lights = s && s->Kind == SceneNodeLight;
+		}
+		if (lights)
+		{
+			readFileLights();
+			result.FileLightsChanged = true;
+		}
+	}
+	// a shape whose node gives no shape of its own now (the LOD of another node) is built neither for its materials nor
+	// for an assignment: the shape of that node shows it
+	for (std::set<int>::iterator it = indexSet.begin(); it != indexSet.end();)
+	{
+		INode *node = *it >= 0 && *it < (int)m_ShapeNodes.size() ? m_ShapeNodes[*it] : nullptr;
+		if (!node || !buildsShape(*node, sceneNodes))
+			it = indexSet.erase(it);
+		else
+			++it;
+	}
+
+	std::vector<int> indices(indexSet.begin(), indexSet.end());
+	for (size_t i = 0; i < indices.size(); ++i)
+		options.OnlyNodes.push_back(m_ShapeNodes[indices[i]]);
+	for (size_t i = 0; i < fresh.size(); ++i)
+		options.OnlyNodes.push_back(m_SceneNodeObjects[fresh[i]]);
 	MAXSHAPE::SSceneShapes shapes;
-	m_Building = &document;
-	MAXSHAPE::buildSceneShapes(m_Scene, options, shapes);
-	m_Building = nullptr;
+	// (no node to build: an empty list would be every node)
+	if (!options.OnlyNodes.empty())
+	{
+		m_Building = &document;
+		MAXSHAPE::buildSceneShapes(m_Scene, options, shapes);
+		m_Building = nullptr;
+	}
+	// what each node built now gave, whatever the build was for: what the export makes of a node is read from it
+	recordBuilds(shapes);
 	// the default animation of a node follows its material (the texture matrix tracks of an animated one)
 	for (std::set<int>::const_iterator it = assigned.begin(); it != assigned.end(); ++it)
 	{
 		const int index = *it;
-		if (index < 0 || index >= (int)m_ShapeNodes.size() || !m_ShapeNodes[index] || index >= (int)m_Animations.size())
+		if (!indexSet.count(index) || index >= (int)m_ShapeNodes.size() || !m_ShapeNodes[index] || index >= (int)m_Animations.size())
 			continue;
 		NL3D::CAnimation animation;
 		m_Animations[index].clear();
@@ -1953,6 +2219,51 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		animation.serial(stream);
 		m_Animations[index].assign(stream.buffer(), stream.buffer() + stream.length());
 	}
+
+	// a built shape as document data (d: the shape as the document has it, or one with the name of its node)
+	const auto fill = [this](SDocShape &d, const MAXSHAPE::SBuiltShape &b) {
+		d.Shape = b.Shape;
+		d.Role = shapeRoleOf(*b.Node, b.ExportedByShapeProcess);
+		d.WorldMatrix = b.WorldMatrix;
+		d.Skinned = b.Skinned;
+		d.ClassName = MAXSHAPE::shapeClassName(b.Class);
+		d.VertexColors = hasVertexColors(b.Shape);
+		d.HasAnimation = b.HasDefaultAnimation && b.ExportedByShapeProcess;
+		d.Materials.assign(shapeMaterialCount(b.Shape), NoNode);
+		d.UsedNodes.clear();
+		for (size_t k = 0; k < b.Materials.size(); ++k)
+		{
+			const MAXSHAPE::SBuiltMaterial &m = b.Materials[k];
+			std::map<CSceneClass *, TNodeId>::const_iterator it = m.SceneMaterial ? m_NodeOf.find(m.SceneMaterial) : m_NodeOf.end();
+			TNodeId id = it != m_NodeOf.end() ? it->second : NoNode;
+			if (m.MultiMaterial)
+			{
+				std::map<CSceneClass *, TNodeId>::const_iterator mit = m_NodeOf.find(m.MultiMaterial);
+				if (mit != m_NodeOf.end())
+					d.UsedNodes.push_back(mit->second);
+			}
+			if (id != NoNode)
+				d.UsedNodes.push_back(id);
+			if (m.ShapeMaterial >= 0 && m.ShapeMaterial < (sint)d.Materials.size())
+				d.Materials[m.ShapeMaterial] = id;
+		}
+		std::sort(d.UsedNodes.begin(), d.UsedNodes.end());
+		d.UsedNodes.erase(std::unique(d.UsedNodes.begin(), d.UsedNodes.end()), d.UsedNodes.end());
+	};
+	// the default animation of a shape whose node was built again for its properties: whether it has one is a
+	// property of the node
+	const auto animate = [this](size_t index, bool animated) {
+		if (index >= m_ShapeAnimated.size() || index >= m_Animations.size() || !m_ShapeNodes[index])
+			return;
+		m_ShapeAnimated[index] = animated;
+		m_Animations[index].clear();
+		NL3D::CAnimation animation;
+		if (!animated || MAXSHAPE::buildNodeAnimation(*m_ShapeNodes[index], animation) == 0)
+			return;
+		NLMISC::CMemStream stream(false);
+		animation.serial(stream);
+		m_Animations[index].assign(stream.buffer(), stream.buffer() + stream.length());
+	};
 
 	for (size_t i = 0; i < indices.size(); ++i)
 	{
@@ -1968,32 +2279,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 			if (b.Node != node)
 				continue;
 			built = true;
-			d.Shape = b.Shape;
-			d.WorldMatrix = b.WorldMatrix;
-			d.Skinned = b.Skinned;
-			d.ClassName = MAXSHAPE::shapeClassName(b.Class);
-			d.VertexColors = hasVertexColors(b.Shape);
-			d.HasAnimation = b.HasDefaultAnimation && b.ExportedByShapeProcess;
-			d.Materials.assign(shapeMaterialCount(b.Shape), NoNode);
-			d.UsedNodes.clear();
-			for (size_t k = 0; k < b.Materials.size(); ++k)
-			{
-				const MAXSHAPE::SBuiltMaterial &m = b.Materials[k];
-				std::map<CSceneClass *, TNodeId>::const_iterator it = m.SceneMaterial ? m_NodeOf.find(m.SceneMaterial) : m_NodeOf.end();
-				TNodeId id = it != m_NodeOf.end() ? it->second : NoNode;
-				if (m.MultiMaterial)
-				{
-					std::map<CSceneClass *, TNodeId>::const_iterator mit = m_NodeOf.find(m.MultiMaterial);
-					if (mit != m_NodeOf.end())
-						d.UsedNodes.push_back(mit->second);
-				}
-				if (id != NoNode)
-					d.UsedNodes.push_back(id);
-				if (m.ShapeMaterial >= 0 && m.ShapeMaterial < (sint)d.Materials.size())
-					d.Materials[m.ShapeMaterial] = id;
-			}
-			std::sort(d.UsedNodes.begin(), d.UsedNodes.end());
-			d.UsedNodes.erase(std::unique(d.UsedNodes.begin(), d.UsedNodes.end()), d.UsedNodes.end());
+			fill(d, b);
 		}
 		if (!built)
 		{
@@ -2002,9 +2288,215 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 				if (shapes.Skipped[s].Node == node)
 					d.SkipReason = fromUtf8(shapes.Skipped[s].Reason);
 		}
+		if (props)
+			animate((size_t)index, built && d.HasAnimation);
 		updates.push_back(TShapeUpdate(index, d));
 	}
+	for (size_t i = 0; i < gone.size(); ++i)
+	{
+		// no content: it reads no material and shows none, until its node gives a shape of its own again
+		SDocShape d = current[gone[i]];
+		d.Shape = nullptr;
+		d.SkipReason = s_NoShapeOfItsOwn;
+		d.HasAnimation = false;
+		d.VertexColors = false;
+		d.Materials.clear();
+		d.UsedNodes.clear();
+		animate((size_t)gone[i], false);
+		updates.push_back(TShapeUpdate(gone[i], d));
+	}
+	// the nodes that had no shape in the document and give one now: new shapes at its end, as the load makes them
+	PIPELINE::MAX::CSceneClassContainer *container = m_Scene.Scene->container();
+	for (size_t i = 0; i < fresh.size(); ++i)
+	{
+		INode *node = m_SceneNodeObjects[fresh[i]];
+		for (size_t s = 0; s < shapes.Shapes.size(); ++s)
+		{
+			const MAXSHAPE::SBuiltShape &b = shapes.Shapes[s];
+			if (b.Node != node)
+				continue;
+			SDocShape d;
+			d.Name = fromUtf8(b.NodeName);
+			fill(d, b);
+			uint32 storage = NoStorageIndex;
+			if (!container->findStorageIndex(node, storage))
+				storage = NoStorageIndex;
+			m_ShapeNodes.push_back(node);
+			m_ShapeNodeIndex.push_back(storage);
+			m_ShapeAnimated.push_back(false);
+			m_Animations.push_back(std::vector<uint8>());
+			animate(m_ShapeNodes.size() - 1, d.HasAnimation);
+			result.NewShapes.push_back(d);
+			break;
+		}
+	}
+	// what the export makes of the nodes now
+	if (props)
+	{
+		std::vector<SSceneNode> described;
+		describeSceneNodes(described);
+		for (size_t i = 0; i < described.size(); ++i)
+		{
+			const SSceneNode &now = described[i];
+			const SSceneNode *had = document.sceneNode(now.Id);
+			if (!had)
+				continue;
+			const bool sameExport = had->Export == now.Export && had->ExportText == now.ExportText && had->LodOf == now.LodOf && had->Lod == now.Lod;
+			const bool sameRest = had->InstanceGroup == now.InstanceGroup && had->ShapeProcess == now.ShapeProcess && had->PropKinds == now.PropKinds;
+			if (!sameExport || !sameRest || had->Shapes != now.Shapes)
+				result.SceneNodes.push_back(now);
+		}
+	}
 	return RebuildDone;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The NeL properties of the nodes
+
+PIPELINE::MAX::BUILTIN::CNodeImpl *CMaxBackend::writtenNode(TSceneNodeId id) const
+{
+	if (!m_Loaded || id == NoSceneNode || id > m_SceneNodeIndex.size() || m_SceneNodeIndex[id - 1] == NoStorageIndex)
+		return nullptr;
+	PIPELINE::MAX::CSceneClassContainer *container = m_Loaded->scene()->container();
+	const uint32 index = m_SceneNodeIndex[id - 1];
+	return index < container->storageObjectCount() ? dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(container->getByStorageIndex(index)) : nullptr;
+}
+
+bool CMaxBackend::canEditNodeProp(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+    QString *reason) const
+{
+	(void)document;
+	QString why;
+	PIPELINE::MAX::BUILTIN::CNodeImpl *n = writtenNode(node);
+	const NLSCENEPROPS::SNodePropDesc &d = NLSCENEPROPS::nodePropDesc(prop);
+	if (!m_SaveUnavailable.isEmpty())
+		why = m_SaveUnavailable;
+	else if (!n)
+		why = "The node is not an object of the file as it was loaded.";
+	else if (!d.MaxSubId)
+		why = QString("A .max file does not store '%1': the export finds the skeleton of a .max file by the name of its root, Bip01, and takes the "
+		              "scale rule of a bone from its transform.")
+		          .arg(nodePropLabel(prop));
+	else
+	{
+		std::string err;
+		if (!NODEPROPS::CMaxNodeProps(n).canSet(prop, value ? *value : NLSCENEPROPS::nodePropDefault(prop), err))
+			why = fromUtf8(err);
+	}
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CMaxBackend::nodePropEdit(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+    std::vector<std::pair<NLSCENEPROPS::TNodeProp, SNodePropState>> &after, uint *replaced, QString *reason) const
+{
+	after.clear();
+	if (replaced)
+		*replaced = 0;
+	if (!canEditNodeProp(document, node, prop, value, reason))
+		return false;
+	// the edit as the writer makes it, on the node a save writes from; read back, then taken out again
+	NODEPROPS::CMaxNodeProps props(writtenNode(node));
+	std::vector<NODEPROPS::CMaxNodeProps::SStoredEntry> before;
+	props.storedEntries(prop, before);
+	std::string why;
+	uint count = 0;
+	bool ok = value ? props.set(prop, *value, why, &count) : props.erase(prop, why);
+	if (ok)
+	{
+		const std::vector<NLSCENEPROPS::TNodeProp> group = entryGroup(prop);
+		for (size_t i = 0; i < group.size(); ++i)
+		{
+			NLSCENEPROPS::CPropValue stored;
+			after.push_back(std::make_pair(group[i], props.stored(group[i], stored) ? SNodePropState(stored) : SNodePropState()));
+		}
+	}
+	std::string back;
+	if (!props.restoreEntries(before, back))
+	{
+		// the node no longer holds what the document has: the edit is refused, and a save says so
+		ok = false;
+		why = "the entry could not be put back after the edit was tried (" + back + ")";
+		const QString line = QString("Node %1: %2.").arg(node).arg(fromUtf8(why));
+		if (!m_PropErrors.contains(line))
+			m_PropErrors << line;
+	}
+	if (ok)
+	{
+		if (replaced)
+			*replaced = count;
+		return true;
+	}
+	after.clear();
+	if (reason)
+		*reason = fromUtf8(why);
+	return false;
+}
+
+void CMaxBackend::nodePropsChanged(const CDocument &document, const std::vector<TNodePropRef> &changed)
+{
+	static const CNodePropValues s_None;
+	// each entry once, by the first of the properties it holds
+	std::set<TEntryKey> entries;
+	for (size_t i = 0; i < changed.size(); ++i)
+		entries.insert(TEntryKey(changed[i].first, entryGroup(changed[i].second)[0]));
+	for (std::set<TEntryKey>::const_iterator it = entries.begin(); it != entries.end(); ++it)
+	{
+		const TSceneNodeId id = it->first;
+		PIPELINE::MAX::BUILTIN::CNodeImpl *n = writtenNode(id);
+		const CNodePropValues *now = document.nodeProps(id);
+		if (!n || !now)
+		{
+			m_PropErrors << QString("Node %1 is not an object of the file as it was loaded: its properties are not written.").arg(id);
+			continue;
+		}
+		NODEPROPS::CMaxNodeProps props(n);
+		// the entry as the file was loaded, kept the first time it is touched
+		if (!m_LoadedEntries.count(*it))
+			props.storedEntries(it->second, m_LoadedEntries[*it]);
+		const CNodePropValues &loaded = id - 1 < m_LoadedProps.size() ? m_LoadedProps[id - 1] : s_None;
+		const std::vector<NLSCENEPROPS::TNodeProp> group = entryGroup(it->second);
+		bool asLoaded = true;
+		for (size_t g = 0; g < group.size(); ++g)
+			asLoaded = asLoaded && now->state(group[g]) == loaded.state(group[g]);
+		std::string why;
+		bool ok = true;
+		if (asLoaded)
+		{
+			// every property of the entry is as the file had it: the bytes of the file
+			ok = props.restoreEntries(m_LoadedEntries[*it], why);
+		}
+		else
+		{
+			for (size_t g = 0; ok && g < group.size(); ++g)
+			{
+				const SNodePropState target = now->state(group[g]);
+				NLSCENEPROPS::CPropValue stored;
+				const bool has = props.stored(group[g], stored);
+				if (target.Stored)
+				{
+					if (!has || stored != target.Value)
+						ok = props.set(group[g], target.Value, why);
+				}
+				else if (props.hasEntry(group[g]))
+				{
+					ok = props.erase(group[g], why);
+				}
+			}
+		}
+		if (!ok)
+		{
+			const SSceneNode *s = document.sceneNode(id);
+			m_PropErrors << QString("'%1' of node '%2' could not be brought in step with the edits: %3.")
+			                    .arg(nodePropLabel(it->second), s ? s->Name : QString::number(id), fromUtf8(why));
+			nlwarning("Material editor: '%s': the entry of '%s' of node %u is not in step with the document: %s", toUtf8(m_Context.Path).c_str(),
+			    NLSCENEPROPS::nodePropDesc(it->second).Key, (uint)id, why.c_str());
+		}
+		m_ScenePropsPending.insert(*it);
+	}
 }
 
 void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes,
@@ -2209,6 +2701,39 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			collectChanges(document, writer, true, problems, notes);
 		}
 	}
+	// The NeL properties of the nodes: every entry the edits touched, as the nodes of the file as loaded hold it now
+	// (an entry whose properties are all as loaded has the bytes of the file again)
+	if (problems.isEmpty())
+	{
+		problems << m_PropErrors;
+		PIPELINE::MAX::CSceneClassContainer *container = fresh.scene()->container();
+		for (std::map<TEntryKey, std::vector<NODEPROPS::CMaxNodeProps::SStoredEntry>>::const_iterator it = m_LoadedEntries.begin(); it != m_LoadedEntries.end(); ++it)
+		{
+			const TSceneNodeId id = it->first.first;
+			PIPELINE::MAX::BUILTIN::CNodeImpl *from = writtenNode(id);
+			const uint32 index = from ? m_SceneNodeIndex[id - 1] : NoStorageIndex;
+			PIPELINE::MAX::BUILTIN::CNodeImpl *to = from && index < container->storageObjectCount()
+			    ? dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(container->getByStorageIndex(index))
+			    : nullptr;
+			std::string why;
+			std::vector<NODEPROPS::CMaxNodeProps::SStoredEntry> entries;
+			if (!from || !to)
+				why = "the node is not an object of the file as it was loaded";
+			else
+			{
+				NODEPROPS::CMaxNodeProps(from).storedEntries(it->first.second, entries);
+				if (NODEPROPS::CMaxNodeProps(to).restoreEntries(entries, why))
+					why.clear();
+				else if (why.empty())
+					why = "the entry was not written";
+			}
+			if (!why.empty())
+			{
+				const SSceneNode *s = document.sceneNode(id);
+				problems << QString("node '%1': '%2' cannot be written: %3").arg(s ? s->Name : QString::number(id), nodePropLabel(it->first.second), fromUtf8(why));
+			}
+		}
+	}
 	if (!problems.isEmpty())
 	{
 		error = QString("Nothing was written: %1 change(s) of '%2' cannot be written into the file:\n- %3")
@@ -2283,6 +2808,17 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			std::vector<std::string> d = paramDifferences(read, n->params());
 			for (size_t k = 0; k < d.size(); ++k)
 				differences << QString("'%1': %2").arg(n->name(), fromUtf8(d[k]));
+			// ... and what the save wrote beside the parameters: the file and the crop of a slot go into the copies of its
+			// Bitmap that the Standard material under the NeL Material shows, which the extraction does not read
+			NLMTL::CMaterialParams loaded;
+			std::string ignored;
+			if (m_LoadedWriter && m_LoadedWriter->fileParams(si->second, loaded, ignored))
+			{
+				const CMaxMaterialWriter savedWriter(saved);
+				d = savedWriter.copyDifferences(si->second, loaded, n->params());
+				for (size_t k = 0; k < d.size(); ++k)
+					differences << QString("'%1': %2").arg(n->name(), fromUtf8(d[k]));
+			}
 		}
 		// every node has the material of the document, as the exporter reads it
 		const std::map<uint32, uint32> assignments = assignmentsByIndex(document);
@@ -2302,6 +2838,35 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 				differences << QString("node '%1': its material reads back as %2, not %3")
 				                   .arg(fromUtf8(SCENELIB::nodeName(*node)), read ? fromUtf8(MATBUILD::materialName(read)) : QString("none"),
 				                       it->second == NoStorageIndex ? QString("none") : QString("storage index %1").arg(it->second));
+		}
+		// every node stores the NeL properties of the document, as the exporters read them: every row of every node
+		for (size_t i = 0; i < m_SceneNodeIndex.size(); ++i)
+		{
+			const TSceneNodeId id = (TSceneNodeId)i + 1;
+			const CNodePropValues *now = document.nodeProps(id);
+			if (!now)
+				continue;
+			PIPELINE::MAX::BUILTIN::CNodeImpl *node = m_SceneNodeIndex[i] < container->storageObjectCount()
+			    ? dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(container->getByStorageIndex(m_SceneNodeIndex[i]))
+			    : nullptr;
+			if (!node)
+			{
+				differences << QString("node '%1' is missing from the saved file").arg(document.sceneNode(id)->Name);
+				continue;
+			}
+			const NODEPROPS::CMaxNodeProps props(node);
+			for (uint p = 0; p < (uint)NLSCENEPROPS::NodePropCount; ++p)
+			{
+				const NLSCENEPROPS::TNodeProp prop = (NLSCENEPROPS::TNodeProp)p;
+				NLSCENEPROPS::CPropValue value;
+				const SNodePropState read = props.stored(prop, value) ? SNodePropState(value) : SNodePropState();
+				const SNodePropState want = now->state(prop);
+				if (read != want)
+					differences << QString("node '%1': '%2' reads back as %3, not %4")
+					                   .arg(document.sceneNode(id)->Name, nodePropLabel(prop),
+					                       read.Stored ? nodePropValueText(prop, read.Value) : QString("not stored"),
+					                       want.Stored ? nodePropValueText(prop, want.Value) : QString("not stored"));
+			}
 		}
 	}
 	if (!differences.isEmpty())
@@ -2353,6 +2918,8 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		mapNodes(m_Scene.Scene->container());
 		// the save holds the shared build
 		readSceneData();
+		// the scene read again has the properties of the nodes as they were written
+		m_ScenePropsPending.clear();
 	}
 	else
 	{

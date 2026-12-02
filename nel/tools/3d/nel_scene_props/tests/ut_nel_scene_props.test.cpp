@@ -37,6 +37,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -294,6 +295,16 @@ TEST(NelSceneProps, ValuesAndWhatAPropertyTakes)
 	EXPECT_TRUE(nodePropAccepts(MrmSteps, CPropValue::fromInt(4000), why));
 	EXPECT_FALSE(nodePropAccepts(RemanenceSliceNumber, CPropValue::fromInt(1), why));
 	EXPECT_FALSE(nodePropAccepts(RemanenceSamplingPeriod, CPropValue::fromFloat(0.f), why));
+	// a number that is none, or infinite, is no value of a row with a range or without one
+	for (TNodeProp prop : { LodDistMax, MrmDistFinest, InterfaceThreshold })
+	{
+		for (float v : { std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() })
+		{
+			EXPECT_FALSE(nodePropAccepts(prop, CPropValue::fromFloat(v), why)) << nodePropDesc(prop).Key << " " << v;
+			EXPECT_NE(why.find("finite"), std::string::npos) << why;
+		}
+	}
+	EXPECT_TRUE(nodePropAccepts(MrmDistFinest, CPropValue::fromFloat(std::numeric_limits<float>::max()), why)) << why;
 	EXPECT_TRUE(nodePropAccepts(InstanceGroup, CPropValue::fromString("fy_inn"), why));
 	EXPECT_FALSE(nodePropAccepts(InstanceGroup, CPropValue::fromString(std::string("a\0b", 3)), why));
 	std::vector<std::string> names(LodNamesMax, "lod");

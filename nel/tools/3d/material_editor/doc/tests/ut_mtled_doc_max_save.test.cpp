@@ -2085,7 +2085,9 @@ TEST_F(CUTMtledDocMaxSave, StandardOpacityMapSwitchedInPlace)
 // material again, and those of the view are the exporter's of the saved file, byte for byte, UVs included: after a U
 // tiling, and after a crop, which the export puts into the UVs of the mesh (its Standard path writes no texture
 // matrix). Of the placement the mesh build of the export takes nothing (pipeline_max_export_shape/mesh_build.cpp, the
-// UVs of a channel: the crop alone), and the view neither, so the U tiling leaves the UVs as they are in both.
+// UVs of a channel: the crop alone), and the view neither, so the U tiling leaves the UVs as they are in both. (The
+// reference exporter plugin bakes the whole UV matrix of the map into the UVs where no texture matrix is exported: the
+// headless build does not do that yet, and this test holds the view to what the headless export writes.)
 TEST_F(CUTMtledDocMaxSave, StandardDiffuseEditsGiveTheExportersShapes)
 {
 	CSession session;

@@ -201,8 +201,9 @@ struct CParamInfo
 /// All parameter rows; index = TParamId.
 const std::vector<CParamInfo> &paramCatalogue();
 /// The row of a parameter. An id that names none (ParamCount: the Param of a key of another kind, which was
-/// taken apart without asking its kind first) answers a row named "Unknown parameter" whose value has no type
-/// (getParam gives none, setParam refuses it), with a warning in the log.
+/// taken apart without asking its kind first) answers a row named "Unknown parameter". A row has a type, and this
+/// one has that of a switch; it is in no block and no rollout and has no value to read or write (getParam gives
+/// none, setParam refuses it). The log gets a warning, once per id.
 const CParamInfo &paramInfo(TParamId id);
 /// Look up a parameter by its internal name (exact case).
 bool findParam(const std::string &name, TParamId &out);

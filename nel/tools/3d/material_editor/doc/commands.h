@@ -41,6 +41,7 @@
 
 #include "doc_types.h"
 #include "material_node.h"
+#include "node_props.h"
 #include "param_diff.h"
 #include "scene_node.h"
 
@@ -51,7 +52,8 @@ class CDocument;
 /// Command ids (QUndoCommand::id) of the commands that merge.
 enum TCommandId
 {
-	CommandSetParams = 0x4d01
+	CommandSetParams = 0x4d01,
+	CommandSetNodeProps = 0x4d02
 };
 
 /// The base of every command of a document.
@@ -78,6 +80,7 @@ protected:
 	void notifyStructure();
 	void applyMetadataStorage(bool inFile);
 	void applyAssignments(const std::vector<SMaterialAssignment> &assignments);
+	void applyNodeProps(const std::vector<SNodePropChange> &changes, bool forward);
 
 private:
 	CDocument *m_Document;
@@ -237,6 +240,26 @@ public:
 
 private:
 	std::vector<SMaterialAssignment> m_Before, m_After;
+};
+
+/// NeL properties of nodes of the scene (CDocument::setNodeProp, resetNodeProp): redo gives every property of the
+/// step its new state (a stored value, or not stored), undo the old one. Commands with the same non-zero interaction
+/// id merge (a spinner drag): the merged command keeps the first old states and the last new ones, and becomes
+/// obsolete when they are equal again.
+class CSetNodePropsCommand : public CDocumentCommand
+{
+public:
+	CSetNodePropsCommand(CDocument *document, const std::vector<SNodePropChange> &changes, int interaction, const QString &text);
+	const std::vector<SNodePropChange> &changes() const { return m_Changes; }
+	int interaction() const { return m_Interaction; }
+	int id() const override;
+	bool mergeWith(const QUndoCommand *other) override;
+	void redo() override;
+	void undo() override;
+
+private:
+	std::vector<SNodePropChange> m_Changes;
+	int m_Interaction;
 };
 
 /// A Standard material becomes a NeL material with the parameters shown for it.

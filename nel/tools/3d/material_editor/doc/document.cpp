@@ -33,6 +33,7 @@
 #include <QTimer>
 #include <QUndoStack>
 
+#include <nel/misc/common.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 #include <nel/3d/material.h>
@@ -44,6 +45,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <thread>
 
@@ -193,6 +195,7 @@ void CDocument::markClosed()
 	m_UndoStack->clear();
 	m_PendingRebuild.clear();
 	m_PendingSceneRebuild.clear();
+	m_PendingPropRebuild.clear();
 	m_RebuildTimer->stop();
 }
 
@@ -402,14 +405,16 @@ void CDocument::retryQueuedRebuild()
 bool CDocument::flushRebuild(QString *error)
 {
 	m_RebuildTimer->stop();
-	if (m_PendingRebuild.empty() && m_PendingSceneRebuild.empty())
+	if (m_PendingRebuild.empty() && m_PendingSceneRebuild.empty() && m_PendingPropRebuild.empty())
 		return true;
 	SRebuildRequest request;
 	request.Materials.assign(m_PendingRebuild.begin(), m_PendingRebuild.end());
 	request.SceneNodes.assign(m_PendingSceneRebuild.begin(), m_PendingSceneRebuild.end());
+	request.NodeProps.assign(m_PendingPropRebuild.begin(), m_PendingPropRebuild.end());
 	const std::vector<TNodeId> &nodes = request.Materials;
 	m_PendingRebuild.clear();
 	m_PendingSceneRebuild.clear();
+	m_PendingPropRebuild.clear();
 	m_WaitingForBuild = false;
 	if (!m_Backend || m_LoadState != LoadLoaded)
 		return true;
@@ -432,16 +437,18 @@ bool CDocument::flushRebuild(QString *error)
 		if (!errors.empty() && failure.isEmpty())
 			failure = QString("The shapes of '%1' are not built again: %2").arg(n->name(), fromUtf8(errors[0]));
 	}
-	std::vector<TShapeUpdate> updates;
+	SRebuildResult rebuilt;
+	std::vector<TShapeUpdate> &updates = rebuilt.Updates;
 	if (failure.isEmpty())
 	{
-		const TRebuildOutcome outcome = m_Backend->tryRebuildShapes(*this, request, updates, failure);
+		const TRebuildOutcome outcome = m_Backend->tryRebuild(*this, request, rebuilt, failure);
 		if (outcome == RebuildBusy)
 		{
 			// another document's load holds the shared build: the rebuild waits for its end, and the view
 			// shows the shapes as they are meanwhile (the window never waits for the load)
 			m_PendingRebuild.insert(nodes.begin(), nodes.end());
 			m_PendingSceneRebuild.insert(request.SceneNodes.begin(), request.SceneNodes.end());
+			m_PendingPropRebuild.insert(request.NodeProps.begin(), request.NodeProps.end());
 			m_WaitingForBuild = true;
 			if (error)
 				*error = failure;
@@ -456,6 +463,8 @@ bool CDocument::flushRebuild(QString *error)
 		// a save that makes the file give the import what it lacked), so the document's assignment is not
 		// lost for the view
 		m_PendingSceneRebuild.insert(request.SceneNodes.begin(), request.SceneNodes.end());
+		// and what the export makes of the nodes whose properties changed is read with it
+		m_PendingPropRebuild.insert(request.NodeProps.begin(), request.NodeProps.end());
 		if (error)
 			*error = failure;
 		emit rebuildFailed(failure);
@@ -484,8 +493,47 @@ bool CDocument::flushRebuild(QString *error)
 		m_Shapes[index].Revision = revision + 1;
 		indices.append(index);
 	}
+	// the shapes of nodes that had none (a node a changed property gives a shape of its own)
+	for (const SDocShape &shape : rebuilt.NewShapes)
+	{
+		indices.append((int)m_Shapes.size());
+		m_Shapes.push_back(shape);
+	}
+	// what the export makes of the nodes whose properties changed
+	QList<quint32> described;
+	for (const SSceneNode &now : rebuilt.SceneNodes)
+	{
+		std::map<TSceneNodeId, SSceneNode>::iterator it = m_SceneNodes.find(now.Id);
+		if (it == m_SceneNodes.end())
+			continue;
+		SSceneNode &n = it->second;
+		n.Export = now.Export;
+		n.ExportText = now.ExportText;
+		n.LodOf = now.LodOf;
+		n.Lod = now.Lod;
+		n.InstanceGroup = now.InstanceGroup;
+		n.ShapeProcess = now.ShapeProcess;
+		n.PropKinds = now.PropKinds;
+		n.Shapes = now.Shapes;
+		described.append(now.Id);
+	}
+	bool topChanged = false;
+	if (!described.isEmpty() && m_TopLevelFromNodes)
+	{
+		// the materials of the nodes the shape process considers are the top level: a node flagged off leaves it
+		const std::vector<TNodeId> top = topLevelFromNodes();
+		topChanged = top != m_TopLevel;
+		m_TopLevel = top;
+	}
+	if (!described.isEmpty())
+		emit sceneNodesChanged(described);
 	if (!indices.isEmpty())
 		emit shapesRebuilt(indices);
+	if (topChanged)
+		emit structureChanged();
+	// the lights of the file as the edited properties of its lights make them
+	if (rebuilt.FileLightsChanged)
+		emit fileLightsChanged();
 	return true;
 }
 
@@ -1864,6 +1912,562 @@ void CDocument::applyAssignments(const std::vector<SMaterialAssignment> &assignm
 }
 
 // ---------------------------------------------------------------------------------------------
+// The NeL properties of the nodes
+
+const CNodePropValues *CDocument::nodeProps(TSceneNodeId id) const
+{
+	static const CNodePropValues s_None;
+	if (!sceneNode(id))
+		return nullptr;
+	std::map<TSceneNodeId, CNodePropValues>::const_iterator it = m_NodeProps.find(id);
+	return it != m_NodeProps.end() ? &it->second : &s_None;
+}
+
+const CNodePropValues *CDocument::loadedNodeProps(TSceneNodeId id) const
+{
+	static const CNodePropValues s_None;
+	if (!loadedSceneNode(id))
+		return nullptr;
+	std::map<TSceneNodeId, CNodePropValues>::const_iterator it = m_LoadedNodeProps.find(id);
+	return it != m_LoadedNodeProps.end() ? &it->second : &s_None;
+}
+
+bool CDocument::nodePropsEdited(TSceneNodeId id) const
+{
+	const CNodePropValues *now = nodeProps(id);
+	const CNodePropValues *loaded = loadedNodeProps(id);
+	return now && loaded && *now != *loaded;
+}
+
+QString CDocument::nodePropsUnavailable() const
+{
+	if (m_Reloading)
+		return "The file is being loaded again: it takes edits when the load is done.";
+	if (m_LoadState != LoadLoaded)
+		return "The file is not loaded.";
+	if (readOnly())
+		return m_ReadOnlyReason;
+	if (!m_Capabilities.CanEditNodeProps)
+		return m_Capabilities.NodePropsUnavailable.isEmpty() ? QString("This kind of model stores no NeL properties on its nodes.") : m_Capabilities.NodePropsUnavailable;
+	if (!m_Backend)
+		return "The document has no backend.";
+	return QString();
+}
+
+bool CDocument::canEditNodeProp(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop, QString *reason) const
+{
+	// the document and its kind of file first: a model that stores no node properties says so whatever its nodes are
+	QString why = nodePropsUnavailable();
+	if (why.isEmpty() && !sceneNode(id))
+		why = QString("There is no node %1 in the scene.").arg(id);
+	else if (why.isEmpty() && (uint)prop >= (uint)NLSCENEPROPS::NodePropCount)
+		why = "There is no such property.";
+	else if (why.isEmpty())
+	{
+		// (whether the file can hold the row at all: asked with the value every row takes, its default)
+		const NLSCENEPROPS::CPropValue value = NLSCENEPROPS::nodePropDefault(prop);
+		if (!m_Backend->canEditNodeProp(*this, id, prop, &value, &why) && why.isEmpty())
+			why = "The property cannot be written to the node in the file.";
+	}
+	if (why.isEmpty())
+		return true;
+	if (reason)
+		*reason = why;
+	return false;
+}
+
+bool CDocument::setNodeProp(const std::vector<TSceneNodeId> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value, int interaction,
+    QString *error)
+{
+	return pushNodePropEdit(nodes, prop, &value, interaction, error);
+}
+
+bool CDocument::resetNodeProp(const std::vector<TSceneNodeId> &nodes, NLSCENEPROPS::TNodeProp prop, QString *error)
+{
+	return pushNodePropEdit(nodes, prop, nullptr, 0, error);
+}
+
+namespace {
+
+/// The nodes of a step in words: the name of one, the number of several
+QString nodeStepTarget(const CDocument &document, const std::vector<TSceneNodeId> &nodes)
+{
+	std::set<TSceneNodeId> distinct(nodes.begin(), nodes.end());
+	const SSceneNode *one = distinct.size() == 1 ? document.sceneNode(*distinct.begin()) : nullptr;
+	return one ? QString("'%1'").arg(one->Name) : QString("%1 nodes").arg(distinct.size());
+}
+
+/// The names of nodes in words: "'a'", "'a' and 'b'", "'a', 'b' and 'c'"
+QString nodeNameList(const CDocument &document, const std::vector<TSceneNodeId> &ids)
+{
+	QStringList names;
+	for (TSceneNodeId id : ids)
+		names << QString("'%1'").arg(document.sceneNode(id)->Name);
+	if (names.size() < 2)
+		return names.join(QString());
+	const QString last = names.takeLast();
+	return QString("%1 and %2").arg(names.join(", "), last);
+}
+
+/// The LOD lists of the nodes of a document by the nodes they name: every node of a name, as the export takes every node
+/// whose name a LOD list holds for a LOD, which gives no shape of its own then (the case of the letters aside, as the
+/// modelling program finds a node by its name)
+class CLodLists
+{
+public:
+	explicit CLodLists(const CDocument &document)
+	    : m_Document(document)
+	{
+		for (TSceneNodeId id : document.sceneNodeIds())
+			m_NodesOfName[NLMISC::toLowerAscii(toUtf8(document.sceneNode(id)->Name))].push_back(id);
+	}
+
+	/// The nodes the LOD list of a node names; the nodes of changed have list instead of their own
+	std::vector<TSceneNodeId> named(TSceneNodeId id, const std::vector<TSceneNodeId> &changed, const std::vector<std::string> &list) const
+	{
+		std::vector<std::string> own;
+		const bool replaced = std::find(changed.begin(), changed.end(), id) != changed.end();
+		if (!replaced)
+			if (const CNodePropValues *values = m_Document.nodeProps(id))
+				own = values->value(NLSCENEPROPS::LodNames).asStringList();
+		std::vector<TSceneNodeId> out;
+		for (const std::string &name : replaced ? list : own)
+		{
+			std::map<std::string, std::vector<TSceneNodeId>>::const_iterator it = m_NodesOfName.find(NLMISC::toLowerAscii(name));
+			if (it != m_NodesOfName.end())
+				out.insert(out.end(), it->second.begin(), it->second.end());
+		}
+		return out;
+	}
+
+	/// The ring of LOD lists that leads from a node back to it, in its order from the node: the node alone when its list
+	/// names itself; empty when there is none
+	std::vector<TSceneNodeId> ring(TSceneNodeId start, const std::vector<TSceneNodeId> &changed, const std::vector<std::string> &list) const
+	{
+		// breadth first: the shortest ring
+		std::map<TSceneNodeId, TSceneNodeId> from;
+		std::deque<TSceneNodeId> queue(1, start);
+		while (!queue.empty())
+		{
+			const TSceneNodeId at = queue.front();
+			queue.pop_front();
+			for (TSceneNodeId next : named(at, changed, list))
+			{
+				if (next == start)
+				{
+					std::vector<TSceneNodeId> path;
+					for (TSceneNodeId p = at; p != start; p = from[p])
+						path.push_back(p);
+					path.push_back(start);
+					std::reverse(path.begin(), path.end());
+					return path;
+				}
+				if (!from.count(next))
+				{
+					from[next] = at;
+					queue.push_back(next);
+				}
+			}
+		}
+		return std::vector<TSceneNodeId>();
+	}
+
+private:
+	const CDocument &m_Document;
+	std::map<std::string, std::vector<TSceneNodeId>> m_NodesOfName;
+};
+
+} // namespace
+
+bool CDocument::setNodeProps(const std::vector<TSceneNodeId> &nodes, const std::vector<std::pair<NLSCENEPROPS::TNodeProp, NLSCENEPROPS::CPropValue>> &values,
+    QString *error)
+{
+	if (values.size() == 1)
+		return setNodeProp(nodes, values[0].first, values[0].second, 0, error);
+	// every row is checked before one is stored: a call refused for one of its rows makes no step at all
+	for (const std::pair<NLSCENEPROPS::TNodeProp, NLSCENEPROPS::CPropValue> &value : values)
+	{
+		SNodePropPlan plan;
+		if (!planNodePropEdit(nodes, value.first, &value.second, plan, error))
+			return false;
+	}
+	// one after another through one interaction: they merge into one step, and each sees what the ones before it
+	// stored; the change is told once, at the end
+	const int interaction = newInteraction();
+	const QString text = QString("%1 NeL properties on %2").arg(values.size()).arg(nodeStepTarget(*this, nodes));
+	++m_NodePropBatch;
+	for (const std::pair<NLSCENEPROPS::TNodeProp, NLSCENEPROPS::CPropValue> &value : values)
+	{
+		if (!pushNodePropEdit(nodes, value.first, &value.second, interaction, error, text))
+		{
+			cancelNodePropEdits(interaction);
+			endNodePropBatch(false);
+			return false;
+		}
+	}
+	endNodePropBatch(true);
+	return true;
+}
+
+bool CDocument::resetNodeProps(const std::vector<TSceneNodeId> &nodes, const std::vector<NLSCENEPROPS::TNodeProp> &props, QString *error)
+{
+	if (props.size() == 1)
+		return resetNodeProp(nodes, props[0], error);
+	for (NLSCENEPROPS::TNodeProp prop : props)
+	{
+		SNodePropPlan plan;
+		if (!planNodePropEdit(nodes, prop, nullptr, plan, error))
+			return false;
+	}
+	const int interaction = newInteraction();
+	const QString text = QString("Reset %1 NeL properties of %2").arg(props.size()).arg(nodeStepTarget(*this, nodes));
+	++m_NodePropBatch;
+	for (NLSCENEPROPS::TNodeProp prop : props)
+	{
+		if (!pushNodePropEdit(nodes, prop, nullptr, interaction, error, text))
+		{
+			cancelNodePropEdits(interaction);
+			endNodePropBatch(false);
+			return false;
+		}
+	}
+	endNodePropBatch(true);
+	return true;
+}
+
+void CDocument::endNodePropBatch(bool tell)
+{
+	m_NodePropBatch = 0;
+	QList<quint32> nodes;
+	QList<int> props;
+	nodes.swap(m_BatchNodes);
+	props.swap(m_BatchProps);
+	if (tell && !nodes.isEmpty())
+		emit nodePropsChanged(nodes, props);
+}
+
+bool CDocument::checkNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value, QString *reason,
+    int *changes, QString *unchanged, bool *keepsStored) const
+{
+	SNodePropPlan plan;
+	const bool taken = planNodePropEdit(nodes, prop, value, plan, reason);
+	if (changes)
+		*changes = (int)plan.Changes.size();
+	if (unchanged)
+		*unchanged = plan.Unchanged;
+	if (keepsStored)
+	{
+		*keepsStored = false;
+		for (const SNodePropChange &c : plan.Changes)
+			*keepsStored = *keepsStored || (c.Prop == prop && c.After.Stored);
+	}
+	return taken;
+}
+
+bool CDocument::pushNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value, int interaction,
+    QString *error, const QString &stepText)
+{
+	using namespace NLSCENEPROPS;
+	SNodePropPlan plan;
+	if (!planNodePropEdit(nodes, prop, value, plan, error))
+		return false;
+	if (plan.Changes.empty())
+		return true;
+	const QString label = nodePropLabel(prop);
+	const QString target = plan.Changed.size() == 1 ? QString("'%1'").arg(sceneNode(*plan.Changed.begin())->Name) : QString("%1 nodes").arg(plan.Changed.size());
+	QString text;
+	if (!stepText.isEmpty())
+		text = stepText;
+	else if (!value)
+		text = QString("Reset %1 of %2").arg(label, target);
+	else if (value->type() == CPropValue::TypeBool)
+		text = value->asBool() ? QString("%1 on %2").arg(label, target) : QString("%1 off on %2").arg(label, target);
+	else
+		text = QString("%1 %2 on %3").arg(label, nodePropValueText(prop, *value), target);
+	if (!plan.ReplacedTexts.empty())
+		text += " (a character the file cannot store was replaced by '_')";
+	m_ReplacedNodeTexts.insert(m_ReplacedNodeTexts.end(), plan.ReplacedTexts.begin(), plan.ReplacedTexts.end());
+	m_UndoStack->push(new CSetNodePropsCommand(this, plan.Changes, interaction, text));
+	return true;
+}
+
+bool CDocument::planNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+    SNodePropPlan &plan, QString *error) const
+{
+	using namespace NLSCENEPROPS;
+	plan = SNodePropPlan();
+	const auto refuse = [error](const QString &why) {
+		if (error)
+			*error = why;
+		return false;
+	};
+	if ((uint)prop >= (uint)NodePropCount)
+		return refuse("There is no such property.");
+	// the document and its kind of file first: a model that stores no node properties says so, whatever its nodes are
+	const QString unavailable = nodePropsUnavailable();
+	if (!unavailable.isEmpty())
+		return refuse(unavailable);
+	const QString label = nodePropLabel(prop);
+	if (value)
+	{
+		std::string why;
+		if (!nodePropAccepts(prop, *value, why))
+			return refuse(QString("%1 is no value of '%2': %3").arg(nodePropValueText(prop, *value), label, fromUtf8(why)));
+		// a name that ends up as the name of a file of the build is refused here as the export tools refuse it
+		if (nodePropNamesFile(prop) && !value->asString().empty() && !NLMISC::CFile::isUsableFileName(value->asString(), &why))
+			return refuse(QString("'%1' cannot be used for '%2': the export writes a file under this name, and %3.").arg(fromUtf8(value->asString()), label, fromUtf8(why)));
+		if (prop == LodNames)
+			for (const std::string &name : value->asStringList())
+				if (name.empty())
+					return refuse("A LOD list holds the names of nodes: an empty name names none.");
+	}
+	// the nodes the edit is for: a value goes to those the export reads the row on, the others are not touched
+	std::vector<TSceneNodeId> targets;
+	for (TSceneNodeId id : nodes)
+	{
+		const SSceneNode *n = sceneNode(id);
+		if (!n)
+			return refuse(QString("There is no node %1 in the scene.").arg(id));
+		if (std::find(targets.begin(), targets.end(), id) != targets.end())
+			continue;
+		if (!value || nodePropApplies(*n, prop))
+			targets.push_back(id);
+	}
+	if (targets.empty())
+	{
+		if (nodes.size() == 1)
+			return refuse(QString("The export does not read '%1' on %2 ('%3').").arg(label, nodePropKindWords(*sceneNode(nodes[0])), sceneNode(nodes[0])->Name));
+		return refuse(nodes.empty() ? QString("No node is given.") : QString("The export reads '%1' on none of these nodes.").arg(label));
+	}
+	// the LOD lists that name each other as the edit would leave them: a node in a LOD list gives no shape of its own
+	std::unique_ptr<CLodLists> lodLists;
+	if (value && prop == LodNames)
+		lodLists.reset(new CLodLists(*this));
+	for (TSceneNodeId id : targets)
+	{
+		const SSceneNode *n = sceneNode(id);
+		QString why;
+		if (!canEditNodeProp(id, prop, &why))
+			return refuse(QString("'%1': %2").arg(n->Name, why));
+		if (lodLists)
+		{
+			const std::vector<TSceneNodeId> ring = lodLists->ring(id, targets, value->asStringList());
+			if (ring.size() == 1)
+				return refuse(QString("'%1' cannot be a LOD of itself: a node in a LOD list gives no shape of its own, so the export would write no shape "
+				                      "of '%1'.")
+				        .arg(n->Name));
+			if (!ring.empty())
+				return refuse(QString("With '%1' in the LOD list of '%2', the LOD lists of %3 would name each other in a ring: a node in a LOD list "
+				                      "gives no shape of its own, so the export would write no shape of any of them.")
+				        .arg(sceneNode(ring[1])->Name, n->Name, nodeNameList(*this, ring)));
+		}
+		const CNodePropValues *now = nodeProps(id);
+		// a node that exports with the value already, or stores nothing to take out
+		if (value ? now->value(prop) == *value : !now->state(prop).Stored)
+			continue;
+		std::vector<std::pair<TNodeProp, SNodePropState>> after;
+		uint replaced = 0;
+		if (!m_Backend->nodePropEdit(*this, id, prop, value, after, &replaced, &why))
+			return refuse(QString("'%1': %2").arg(n->Name, why.isEmpty() ? QString("the property cannot be written to the node in the file.") : why));
+		bool changes = false;
+		for (const std::pair<TNodeProp, SNodePropState> &state : after)
+		{
+			SNodePropChange c;
+			c.Node = id;
+			c.Prop = state.first;
+			c.Before = now->state(state.first);
+			c.After = state.second;
+			if (c.Before == c.After)
+				continue;
+			plan.Changes.push_back(c);
+			plan.Changed.insert(id);
+			changes = true;
+			if (replaced && state.first == prop)
+			{
+				SReplacedNodeText r;
+				r.Node = id;
+				r.Prop = prop;
+				r.Stored = state.second;
+				r.Line = QString("'%1': %2 is stored as %3: a .max file keeps this text in the Windows-1252 code page, and %4 of its characters "
+				                 "that this code page does not have %5 replaced by '_'.")
+				             .arg(n->Name, label, nodePropValueText(prop, state.second.Value))
+				             .arg(replaced)
+				             .arg(replaced == 1 ? QString("was") : QString("were"));
+				plan.ReplacedTexts.push_back(r);
+			}
+		}
+		// a value taken out that the file keeps all the same: it is a part of an entry of several properties, at its default
+		if (!value && !changes && plan.Unchanged.isEmpty())
+			plan.Unchanged = QString("The file keeps %1 of '%2' in one entry with other properties and cannot take it out alone; it holds its default, "
+			                         "%3, already.")
+			                     .arg(label, n->Name, nodePropValueText(prop, now->value(prop)));
+	}
+	return true;
+}
+
+void CDocument::cancelNodePropEdits(int interaction)
+{
+	const CSetNodePropsCommand *last = interaction != 0 && m_UndoStack->index() > 0
+	    ? dynamic_cast<const CSetNodePropsCommand *>(m_UndoStack->command(m_UndoStack->index() - 1))
+	    : nullptr;
+	if (!last || last->interaction() != interaction)
+		return;
+	// the step back through the gesture's interaction: the command it merges into ends where it started
+	std::vector<SNodePropChange> back = last->changes();
+	for (SNodePropChange &c : back)
+		std::swap(c.Before, c.After);
+	m_UndoStack->push(new CSetNodePropsCommand(this, back, interaction, last->text()));
+}
+
+void CDocument::applyNodeProps(const std::vector<SNodePropChange> &changes, bool forward)
+{
+	using namespace NLSCENEPROPS;
+	QList<quint32> nodes;
+	QList<int> props;
+	std::vector<TNodePropRef> refs;
+	bool names = false;
+	for (const SNodePropChange &c : changes)
+	{
+		if (!m_SceneNodes.count(c.Node))
+			continue;
+		CNodePropValues &values = m_NodeProps[c.Node];
+		values.setState(c.Prop, forward ? c.After : c.Before);
+		if (values.empty())
+			m_NodeProps.erase(c.Node);
+		refs.push_back(TNodePropRef(c.Node, c.Prop));
+		m_PendingPropRebuild.insert(TNodePropRef(c.Node, c.Prop));
+		if (!nodes.contains(c.Node))
+			nodes.append(c.Node);
+		if (!props.contains((int)c.Prop))
+			props.append((int)c.Prop);
+		names = names || c.Prop == LodNames || c.Prop == RadialNormal28 || c.Prop == RadialNormal29 || c.Prop == RadialNormal30 || c.Prop == RadialNormal31
+		    || c.Prop == BoneScale || c.Prop == BoneScaleNameExt;
+	}
+	if (refs.empty())
+		return;
+	if (m_Backend)
+		m_Backend->nodePropsChanged(*this, refs);
+	if (names)
+		refreshNodePropProblems();
+	if (!m_RebuildTimer->isActive())
+		m_RebuildTimer->start();
+	if (m_NodePropBatch)
+	{
+		// a call of several rows tells its step once, at its end (endNodePropBatch)
+		for (quint32 node : nodes)
+			if (!m_BatchNodes.contains(node))
+				m_BatchNodes.append(node);
+		for (int prop : props)
+			if (!m_BatchProps.contains(prop))
+				m_BatchProps.append(prop);
+		return;
+	}
+	emit nodePropsChanged(nodes, props);
+}
+
+void CDocument::refreshNodePropProblems()
+{
+	using namespace NLSCENEPROPS;
+	m_NodePropProblems.clear();
+	std::vector<TSceneNodeId> ids;
+	std::vector<std::string> names, where;
+	std::vector<const INodePropSource *> props;
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
+	{
+		ids.push_back(it->first);
+		names.push_back(toUtf8(it->second.Name));
+		const SSceneNode *parent = sceneNode(it->second.Parent);
+		where.push_back(parent ? "under '" + toUtf8(parent->Name) + "'" : std::string("at the top of the scene"));
+		std::map<TSceneNodeId, CNodePropValues>::const_iterator stored = m_NodeProps.find(it->first);
+		props.push_back(stored != m_NodeProps.end() ? &stored->second : nullptr);
+	}
+	std::vector<SNodeNameReference> refs;
+	nodeNameReferences(names, props, refs);
+	for (const SNodeNameReference &ref : refs)
+	{
+		if (ref.Named.size() == 1)
+			continue;
+		SNodePropProblem problem;
+		problem.Prop = ref.Prop;
+		problem.Name = fromUtf8(ref.Name);
+		if (ref.Named.empty())
+		{
+			problem.Severity = SeverityWarning;
+			problem.Text = ref.Prop == LodNames ? QString("No node of the scene is named '%1': the export leaves this LOD out.").arg(fromUtf8(ref.Name))
+			                                    : QString("No node of the scene is named '%1'.").arg(fromUtf8(ref.Name));
+		}
+		else
+		{
+			const QString text = fromUtf8(ambiguousNodeReferenceText(names, where, ref));
+			problem.Severity = SeverityError;
+			problem.Text = text.startsWith("ASSET ERROR: ") ? text.mid(13) : text;
+		}
+		std::vector<SNodePropProblem> &of = m_NodePropProblems[ids[ref.Node]];
+		if (std::find(of.begin(), of.end(), problem) == of.end())
+			of.push_back(problem);
+	}
+
+	// a LOD list that names its own node, and LOD lists that name each other in a ring: a node in a LOD list gives no shape
+	// of its own, so the export writes no shape of any of them (and says nothing of it)
+	const CLodLists lodLists(*this);
+	const std::vector<TSceneNodeId> asStored;
+	for (std::map<TSceneNodeId, CNodePropValues>::const_iterator it = m_NodeProps.begin(); it != m_NodeProps.end(); ++it)
+	{
+		const std::vector<std::string> list = it->second.value(LodNames).asStringList();
+		if (list.empty() || !sceneNode(it->first))
+			continue;
+		const std::vector<TSceneNodeId> ring = lodLists.ring(it->first, asStored, list);
+		if (ring.empty())
+			continue;
+		SNodePropProblem problem;
+		problem.Prop = LodNames;
+		problem.Severity = SeverityError;
+		// the name of the list that leads into the ring
+		const std::string next = NLMISC::toLowerAscii(toUtf8(sceneNode(ring.size() == 1 ? ring[0] : ring[1])->Name));
+		for (const std::string &name : list)
+		{
+			if (NLMISC::toLowerAscii(name) != next)
+				continue;
+			problem.Name = fromUtf8(name);
+			break;
+		}
+		problem.Text = ring.size() == 1 ? QString("'%1' names itself in its LOD list: a node in a LOD list gives no shape of its own, so the export writes no "
+		                                          "shape of '%1'. Take the name out of the list.")
+		                                      .arg(sceneNode(it->first)->Name)
+		                                : QString("The LOD lists of %1 name each other in a ring: a node in a LOD list gives no shape of its own, so the "
+		                                          "export writes no shape of any of them. Take one of these names out of its list.")
+		                                      .arg(nodeNameList(*this, ring));
+		std::vector<SNodePropProblem> &of = m_NodePropProblems[it->first];
+		if (std::find(of.begin(), of.end(), problem) == of.end())
+			of.push_back(problem);
+	}
+}
+
+std::vector<SNodePropProblem> CDocument::nodePropProblems(TSceneNodeId id) const
+{
+	std::map<TSceneNodeId, std::vector<SNodePropProblem>>::const_iterator it = m_NodePropProblems.find(id);
+	return it != m_NodePropProblems.end() ? it->second : std::vector<SNodePropProblem>();
+}
+
+QString CDocument::nodePropNote(TSceneNodeId id, NLSCENEPROPS::TNodeProp prop) const
+{
+	return m_Backend && sceneNode(id) && (uint)prop < (uint)NLSCENEPROPS::NodePropCount ? m_Backend->nodePropNote(*this, id, prop) : QString();
+}
+
+QStringList CDocument::replacedNodeTextNotes() const
+{
+	QStringList lines;
+	for (const SReplacedNodeText &r : m_ReplacedNodeTexts)
+	{
+		// an edit that was undone, or a text typed over since, is not told
+		const CNodePropValues *now = nodeProps(r.Node);
+		if (now && now->state(r.Prop) == r.Stored && !lines.contains(r.Line))
+			lines << r.Line;
+	}
+	return lines;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Mutators
 
 void CDocument::applyEdit(TNodeId id, const CMaterialParams &before, const CMaterialParams &after)
@@ -2065,6 +2669,10 @@ void CDocument::setFailed(const QString &message, const std::vector<SProblem> &m
 	m_Holders.clear();
 	m_HolderWhenUnused.clear();
 	m_PendingSceneRebuild.clear();
+	m_NodeProps.clear();
+	m_LoadedNodeProps.clear();
+	m_NodePropProblems.clear();
+	m_PendingPropRebuild.clear();
 	clearSelection();
 	m_Messages.insert(m_Messages.end(), messages.begin(), messages.end());
 	m_Messages.push_back(SProblem(SeverityError, ProblemLoad, message));
@@ -2104,6 +2712,14 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	if (m_TopLevelFromNodes)
 		m_TopLevel = topLevelFromNodes();
 	m_PendingSceneRebuild.clear();
+	m_NodeProps.clear();
+	for (size_t i = 0; i < result.SceneNodes.size() && i < result.NodeProps.size(); ++i)
+		if (!result.NodeProps[i].empty())
+			m_NodeProps[result.SceneNodes[i].Id] = result.NodeProps[i];
+	m_LoadedNodeProps = m_NodeProps;
+	m_PendingPropRebuild.clear();
+	m_ReplacedNodeTexts.clear();
+	refreshNodePropProblems();
 	clearSelection();
 	m_Messages.insert(m_Messages.end(), result.Messages.begin(), result.Messages.end());
 	m_ReadOnlyReason = result.ReadOnlyReason;
@@ -2346,9 +2962,12 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	QString failure;
 	const bool done = m_Backend->save(*this, mode == SaveOverwrite, failure);
 	// what the save said besides its result, whether it wrote or not, and the texts the file's form changed
-	setSaveNotes(m_Backend->saveNotes() + replacedNotes());
+	setSaveNotes(m_Backend->saveNotes() + replacedNotes() + replacedNodeTextNotes());
 	if (done)
+	{
 		m_Replaced.clear();
+		m_ReplacedNodeTexts.clear();
+	}
 	if (!done)
 	{
 		if (error)
@@ -2383,6 +3002,7 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	}
 	m_LoadedNodes = m_Nodes;
 	m_LoadedSceneNodes = m_SceneNodes;
+	m_LoadedNodeProps = m_NodeProps;
 	m_UndoStack->setClean();
 	emit saved();
 	// the place of the data is the saved one now (a move is done)
@@ -2434,9 +3054,11 @@ bool CDocument::startRevert(QString *error)
 	m_Replaced.clear();
 	if (!m_SaveNotes.isEmpty())
 		setSaveNotes(QStringList());
+	m_ReplacedNodeTexts.clear();
 	m_Reloading = true;
 	m_ReloadBackend = std::move(fresh);
 	m_PendingRebuild.clear();
+	m_PendingPropRebuild.clear();
 	m_WaitingForBuild = false;
 	m_RebuildTimer->stop();
 	emit structureChanged();
@@ -2474,6 +3096,7 @@ bool CDocument::revert(QString *error)
 	}
 	m_UndoStack->clear();
 	m_Replaced.clear();
+	m_ReplacedNodeTexts.clear();
 	m_Messages.clear();
 	if (!m_SaveNotes.isEmpty())
 		setSaveNotes(QStringList());

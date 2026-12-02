@@ -235,7 +235,8 @@ bool diffuseEditAlone(const CStdMat2 *material, bool anyField, bool name, std::s
 	}
 	if (name && CStdMat2::mapOf(material, CStdMat2::MapOpacity, on, other) && other == diffuse)
 	{
-		reason = "the Opacity map shows the same map as the Diffuse map, so a new name would rename the Opacity map too: rename it in 3ds Max";
+		reason = "the Opacity map shows the same map as the Diffuse map, so a new name would rename the Opacity map too, whose name this page shows: "
+		         "rename it in 3ds Max, or give the Opacity map a map of its own";
 		return false;
 	}
 	return true;
@@ -2229,6 +2230,43 @@ std::vector<std::string> paramDifferences(const CMaterialParams &file, const CMa
 				out.push_back("the animation of " + texFieldInfo(texMatCoordField((TTexMatCoord)c)).Name + " of texture slot " + NLMISC::toString(s + 1) + " differs");
 	}
 	if (!(file.Notes == document.Notes)) out.push_back("the notes about stored values differ");
+	return out;
+}
+
+std::vector<std::string> CMaxMaterialWriter::copyDifferences(uint32 index, const CMaterialParams &before, const CMaterialParams &after) const
+{
+	std::vector<std::string> out;
+	for (uint s = 0; s < NumTextureSlots; ++s)
+	{
+		const CTextureSlot &was = before.Slots[s];
+		const CTextureSlot &now = after.Slots[s];
+		const float cropWas[4] = { was.CropU, was.CropV, was.CropW, was.CropH };
+		const float cropNow[4] = { now.CropU, now.CropV, now.CropW, now.CropH };
+		const bool fileWritten = was.File != now.File;
+		bool cropWritten = was.CropApply != now.CropApply;
+		for (uint c = 0; c < 4; ++c)
+			cropWritten = cropWritten || !sameFloat(cropWas[c], cropNow[c]);
+		if (!fileWritten && !cropWritten) continue;
+		std::vector<CBitmapTex *> copies;
+		std::string reason;
+		if (!partsExclusive(index, s, false, copies, reason)) continue;
+		for (size_t k = 0; k < copies.size(); ++k)
+		{
+			const std::string what = "texture slot " + NLMISC::toString(s + 1) + ": the copy of the texmap the Standard material under the NeL Material shows";
+			std::string shown, ignored;
+			if (fileWritten && (!copies[k]->path(shown, ignored) || NLMISC::nlstricmp(shown, now.File) != 0))
+				out.push_back(what + " reads back with the path " + quoted(shown) + ", not " + quoted(now.File));
+			if (!cropWritten) continue;
+			bool applies = false;
+			bool same = copies[k]->cropApply(applies) && applies == now.CropApply;
+			for (uint c = 0; c < 4; ++c)
+			{
+				float value = 0.f;
+				same = same && copies[k]->cropValue((CBitmapTex::TCrop)c, value) && sameFloat(value, cropNow[c]);
+			}
+			if (!same) out.push_back(what + " does not read back with the crop of the slot");
+		}
+	}
 	return out;
 }
 

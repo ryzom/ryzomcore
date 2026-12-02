@@ -18,6 +18,8 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   gltf_files.h
   material_node.cpp
   material_node.h
+  node_props.cpp
+  node_props.h
   panoply.cpp
   panoply.h
   param_diff.cpp
@@ -43,7 +45,7 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   workspace.cpp
   workspace.h
 )
-SET(NL_MATERIAL_EDITOR_DOC_LIBS nel_material nel_gltf nel_panoply NeL::misc NeL::3d NeL::pipeline Qt::Core Qt::Gui)
+SET(NL_MATERIAL_EDITOR_DOC_LIBS nel_material nel_scene_props nel_gltf nel_panoply NeL::misc NeL::3d NeL::pipeline Qt::Core Qt::Gui)
 IF(QT_VERSION_MAJOR EQUAL 5)
   LIST(APPEND NL_MATERIAL_EDITOR_DOC_LIBS Qt::Widgets)
 ENDIF()

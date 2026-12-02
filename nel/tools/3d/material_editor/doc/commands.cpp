@@ -108,6 +108,11 @@ void CDocumentCommand::applyAssignments(const std::vector<SMaterialAssignment> &
 	m_Document->applyAssignments(assignments);
 }
 
+void CDocumentCommand::applyNodeProps(const std::vector<SNodePropChange> &changes, bool forward)
+{
+	m_Document->applyNodeProps(changes, forward);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Parameters
 
@@ -436,6 +441,64 @@ void CMetadataStorageCommand::redo()
 void CMetadataStorageCommand::undo()
 {
 	applyMetadataStorage(!m_InFile);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Node properties
+
+CSetNodePropsCommand::CSetNodePropsCommand(CDocument *document, const std::vector<SNodePropChange> &changes, int interaction, const QString &text)
+    : CDocumentCommand(document, text)
+    , m_Changes(changes)
+    , m_Interaction(interaction)
+{
+}
+
+int CSetNodePropsCommand::id() const
+{
+	return m_Interaction != 0 ? CommandSetNodeProps : -1;
+}
+
+bool CSetNodePropsCommand::mergeWith(const QUndoCommand *other)
+{
+	const CSetNodePropsCommand *o = dynamic_cast<const CSetNodePropsCommand *>(other);
+	if (!o || o->m_Interaction != m_Interaction || m_Interaction == 0)
+		return false;
+	// the first old state of every property of every node, the last new one
+	for (const SNodePropChange &c : o->m_Changes)
+	{
+		bool found = false;
+		for (SNodePropChange &mine : m_Changes)
+		{
+			if (mine.Node == c.Node && mine.Prop == c.Prop)
+			{
+				mine.After = c.After;
+				found = true;
+				break;
+			}
+		}
+		if (!found)
+			m_Changes.push_back(c);
+	}
+	// what went back to its first state is no step any more
+	std::vector<SNodePropChange> kept;
+	for (const SNodePropChange &c : m_Changes)
+		if (c.Before != c.After)
+			kept.push_back(c);
+	m_Changes.swap(kept);
+	setText(o->text());
+	if (m_Changes.empty())
+		setObsolete(true);
+	return true;
+}
+
+void CSetNodePropsCommand::redo()
+{
+	applyNodeProps(m_Changes, true);
+}
+
+void CSetNodePropsCommand::undo()
+{
+	applyNodeProps(m_Changes, false);
 }
 
 } /* namespace NLMTLDOC */

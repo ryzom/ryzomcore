@@ -353,6 +353,9 @@ SBackendCapabilities CAssimpBackend::capabilities() const
 	c.ConvertStandardUnavailable = "The materials of a model file are NeL Materials here already.";
 	// a glTF in itself or in its sidecar: metadataStorage says per model
 	c.CanChooseStorage = true;
+	c.CanEditNodeProps = false;
+	c.NodePropsUnavailable = "The editor edits the NeL properties of the nodes of .max files only: those of this model stay as its files hold them. "
+	                         "Change them where the model is made (for a glTF saved from a .max file, in that file), then save or export the model again.";
 	return c;
 }
 
