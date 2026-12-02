@@ -21,6 +21,7 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 /**
  * The form of the tool is the one of the Qt tool (client_config_qt/ui): the same places, sizes and fonts. The
@@ -139,6 +140,10 @@ extern CFormMetrics FormMetrics;
 /**
  * Places the controls of a window. The places are in the units of the form and relative to the window, whose own
  * place in the dialog is given, so that every border falls on the pixel it has in the Qt tool.
+ *
+ * A text that takes several lines is broken here, at its spaces (and between the characters of a script that is
+ * written without spaces), and the control is given the lines: the system breaks some scripts inside a word when it
+ * fills the lines itself. The text of such a control has line breaks, and getText tells it without them.
  */
 class CFormLayout
 {
@@ -149,6 +154,8 @@ public:
 	// @{
 	/// The width of the text of a control on one line
 	int textWidth(CWnd *control) const;
+	/// The width of the widest word of the text of a control: what a label that wraps its words needs at least
+	int widestWordWidth(CWnd *control) const;
 	/// The height of the text of a control in a cell whose width its own text decides, at least one line. x is
 	/// where the control is.
 	int textHeight(CWnd *control, int x, int width) const;
@@ -185,33 +192,50 @@ public:
 	/// Forgets the controls of a window that goes
 	static void forget(CWnd *window);
 
-private:
-	enum TMeasure
-	{
-		MeasureLine,
-		MeasureWrapped
-	};
+	/// The text of a control as it was set: without the line breaks its lines were given here, and without the
+	/// spaces at its end
+	static CString getText(CWnd *control);
+	/// Tells if the system breaks a line of the text of a control once more when it draws it, in the width the
+	/// control has: such a break may be inside a word. For the checks of the pages (--render-pages).
+	static bool isBrokenAgain(CWnd *control);
 
-	/// The size of the text of a control in pixels, on one line or wrapped at a width in pixels. The width of a
-	/// text that wraps is the width it was given.
-	CSize measure(CWnd *control, TMeasure how, int widthPixels) const;
+private:
 	/// The size of the text of a control in pixels when its lines are filled up to a width: as wide as its
 	/// widest line
 	CSize measureLines(CWnd *control, int widthPixels) const;
-	/// The lines the text of a control takes at a width in units in the Qt tool, which measures a text by the
-	/// design of its font: without the rounding to whole pixels that the size on the screen brings
-	int designLines(CWnd *control, int width) const;
-	/// The lines the text of a control takes in a room of the form, and in pixelWidth the width at which the system
-	/// breaks it into as many lines as the Qt tool does. The two measure a text a little differently, so a text that
-	/// just fits in one of them does not in the other: the control is then some pixels narrower or wider than its
-	/// room, for the pages to be the same.
-	int fitLines(CWnd *control, int x, int width, int &pixelWidth) const;
+	/// The lines of a text, each from a character of the text to the one after its last
+	struct CLines
+	{
+		CLines()
+		    : WidestPixels(0)
+		{
+		}
+
+		/// The text of the control, without the marks of shortcuts
+		CString Text;
+		/// Where each of its characters is in the text of the control
+		std::vector<int> Places;
+		std::vector<std::pair<int, int> > Lines;
+		/// The width of the widest line as the system draws it
+		int WidestPixels;
+	};
+
+	/// Breaks the text of a control into lines: at a width in units as the Qt tool breaks it, which measures a text
+	/// by the design of its font, without the rounding to whole pixels that the size on the screen brings; or at a
+	/// width in pixels by the font as it is on the screen
+	void breakLines(CWnd *control, bool design, int width, CLines &lines) const;
+	/// Gives a control the lines of its text
+	void setLines(CWnd *control, const CLines &lines) const;
+	/// The lines the text of a control takes in a room of the form, which are those it has in the Qt tool, and in
+	/// pixelWidth the width they need on the screen. The two measure a text a little differently, so a line that
+	/// just fits in the Qt tool may be some pixels wider than its room here: the control is then that much wider.
+	int fitLines(CWnd *control, int x, int width, int &pixelWidth, CLines &lines) const;
 	/// The height of a line of the text of a control, in pixels
 	int linePixels(CWnd *control) const;
 	/// The pixels between two places of the window
 	int spanPixels(int x, int width) const;
 	/// From the left of a check box or radio button to its text, in pixels, as the system draws it
-	int checkTextIndentPixels(CWnd *control) const;
+	static int checkTextIndentPixels(CWnd *control);
 	void setCell(CWnd *control, int x, int y, int width, int height);
 	void move(CWnd *control, const CRect &pixels);
 
@@ -220,6 +244,14 @@ private:
 	int m_OriginY;
 
 	static std::map<HWND, CRect> s_Cells;
+
+	/// The controls whose text was given its lines here: the text as it was set, and as it is with them
+	struct CBrokenText
+	{
+		CString Original;
+		CString Broken;
+	};
+	static std::map<HWND, CBrokenText> s_Texts;
 };
 
 #endif // NL_LAYOUT_H

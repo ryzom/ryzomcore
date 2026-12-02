@@ -173,12 +173,16 @@ void CBaseDialog::setRadioTabStop(const int *ids, int count)
 
 int CBaseDialog::layoutInfoRows(CFormLayout &form, const int *labelIds, const int *valueIds, int count, int x, int y, int width)
 {
-	// what the texts of each column ask for
+	// what the texts of each column ask for, and what they need at least: their widest word, as a text breaks
+	// between words only
 	int hint[2] = { 0, 0 };
+	int least[2] = { 0, 0 };
 	for (int i = 0; i < count; ++i)
 	{
 		hint[0] = std::max(hint[0], (int)form.labelSizeHint(GetDlgItem(labelIds[i])).cx);
 		hint[1] = std::max(hint[1], (int)form.labelSizeHint(GetDlgItem(valueIds[i])).cx);
+		least[0] = std::max(least[0], form.widestWordWidth(GetDlgItem(labelIds[i])));
+		least[1] = std::max(least[1], form.widestWordWidth(GetDlgItem(valueIds[i])));
 	}
 
 	// The columns of a grid layout of Qt that has no stretch: equal shares, and a column that asks for more than
@@ -202,6 +206,17 @@ int CBaseDialog::layoutInfoRows(CFormLayout &form, const int *labelIds, const in
 		// both ask for more than there is: in proportion
 		columnWidth[0] = space * hint[0] / (hint[0] + hint[1]);
 		columnWidth[1] = space - columnWidth[0];
+	}
+
+	// a column that is narrower than its widest word takes the room of it from the other one, as far as that one
+	// has more than its own
+	for (int c = 0; c < 2; ++c)
+	{
+		if (columnWidth[c] < least[c] && columnWidth[1 - c] > least[1 - c])
+		{
+			columnWidth[c] = std::min(least[c], space - least[1 - c]);
+			columnWidth[1 - c] = space - columnWidth[c];
+		}
 	}
 
 	int valueX = x + columnWidth[0] + FORM::Spacing;

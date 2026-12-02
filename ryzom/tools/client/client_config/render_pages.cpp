@@ -418,6 +418,7 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 
 	bool ok = true;
 	std::vector<std::string> reportLines;
+	std::vector<std::string> brokenTexts;
 	for (size_t language = 0; language < codes.size(); ++language)
 	{
 		const std::string &code = codes[language];
@@ -439,6 +440,14 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 				active.SetActiveWindow();
 			ok = grab(&dialog, path + fileName, report) && ok;
 			reportGeometry(dialog, code, page, geometry);
+
+			// The texts are broken into lines by the tool, between words (CFormLayout): one that the system breaks
+			// again when it draws it may be broken inside a word
+			for (CWnd *control = dialog.Dialogs[page]->GetWindow(GW_CHILD); control != nullptr; control = control->GetWindow(GW_HWNDNEXT))
+			{
+				if ((control->GetStyle() & WS_VISIBLE) && control->GetDlgCtrlID() != IDC_DRV_REPORT && CFormLayout::isBrokenAgain(control))
+					brokenTexts.push_back(NLMISC::toString("%s\t%s\t%d\t%s", code.c_str(), s_PageNames[i], control->GetDlgCtrlID(), NLMISC::wideToUtf8((LPCWSTR)CFormLayout::getText(control)).c_str()));
+			}
 
 			// The report of a driver comes broken into lines that fit its box (getDriverReportText): a line the
 			// box breaks again is one that does not
@@ -477,6 +486,10 @@ int renderPages(CClient_configDlg &dialog, const std::string &directory, const s
 			ok = false;
 		}
 	}
+
+	fprintf(report, "\nTexts the system breaks again, maybe inside a word (language, page, control, text): %u\n", (uint)brokenTexts.size());
+	for (size_t i = 0; i < brokenTexts.size(); ++i)
+		fprintf(report, "%s\n", brokenTexts[i].c_str());
 
 	fprintf(report, "\nReports of the drivers (language, page, lines of the text, lines the box shows them on)\n");
 	for (size_t i = 0; i < reportLines.size(); ++i)
