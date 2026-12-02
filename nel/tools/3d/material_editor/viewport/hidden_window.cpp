@@ -34,8 +34,8 @@
 #endif
 
 CHiddenWindow::CHiddenWindow(int width, int height)
-    : m_TopLevel(nullptr)
-    , m_Child(nullptr)
+    : m_TopLevel(EmptyWindow)
+    , m_Child(EmptyWindow)
 {
 #ifdef NL_OS_WINDOWS
 	WNDCLASSEXW windowClass = {};
