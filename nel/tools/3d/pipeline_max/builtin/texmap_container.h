@@ -49,9 +49,12 @@ namespace BUILTIN {
  *
  * The Texmaps object (class (0x1200, 0), superclass 0x1080), reference 1 of a Standard material.
  * Map slot i is reference 2i + 1, and reference 2i is the controller of its amount. Orphan 0x5003
- * is a 4-byte mask with bit i set when map slot i holds a map (corpus census: on the delegates
- * of the NeL materials, bit 1 is set exactly where the diffuse map is, but for 3 of 109 198; how
- * the modelling program reads the bit is not known). The 0x5100 + i chunks (the amounts) are not
+ * is a 4-byte mask with bit i set when map slot i is on: the enable of the slot, which the maps
+ * block of the material holds, a second time. Corpus census, every map slot of every Standard
+ * material of the graphics repository (8 636 files, 8 586 120 slots): the bit is the enable in all
+ * but 6 slots (no map, on, bit clear). It is no mask of the slots that hold a map: 867 slots hold
+ * a map, are off and have the bit clear, 803 hold none, are on and have the bit set. How the
+ * modelling program reads the bit is not known. The 0x5100 + i chunks (the amounts) are not
  * read. Raw chunks stay authoritative (overlay).
  */
 class CTexmapContainer : public CReferenceTarget

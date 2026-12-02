@@ -2405,10 +2405,13 @@ TEST_F(CUTMtledDocMaxSave, TheDelegateMapsFollowTheSlotsAsTheScriptSetsThem)
 		EXPECT_EQ(!enabled, after.Enabled[1]);
 		EXPECT_EQ(!enabled, after.Enabled[0]);
 		EXPECT_TRUE(after.Texmap[1] && after.Texmap[0] == after.Texmap[1]);
-		EXPECT_TRUE(after.Mask[0] && after.Mask[1]);
+		// (the mask of the Texmaps object holds the enable of each slot a second time)
+		EXPECT_EQ(!enabled, after.Mask[0]);
+		EXPECT_EQ(!enabled, after.Mask[1]);
 	}
 
-	// no texmap in slot 1: both maps go, their mask bits and maps elements with them
+	// no texmap in slot 1: both maps go, their maps elements and references with them; their enables and mask bits
+	// stay the enable of the slot, which the step before switched
 	ASSERT_TRUE(doc->setTexMapKind(id, 0, TexMapNone));
 	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
 	{
@@ -2420,7 +2423,11 @@ TEST_F(CUTMtledDocMaxSave, TheDelegateMapsFollowTheSlotsAsTheScriptSetsThem)
 		EXPECT_EQ(nullptr, none.Texmap[1]);
 		EXPECT_EQ(nullptr, none.Reference[0]);
 		EXPECT_EQ(nullptr, none.Reference[1]);
-		EXPECT_FALSE(none.Mask[0] || none.Mask[1]);
+		for (uint m = 0; m < 2; ++m)
+		{
+			EXPECT_EQ(!enabled, none.Enabled[m]) << m;
+			EXPECT_EQ(!enabled, none.Mask[m]) << m;
+		}
 		// the specular map is as it was
 		EXPECT_EQ(after.TexmapIndex[2], none.TexmapIndex[2]);
 	}
@@ -2492,7 +2499,7 @@ TEST_F(CUTMtledDocMaxSave, TheDelegateSpecularMapFollowsTextureSlot2)
 		SDelegateMaps after;
 		ASSERT_TRUE(delegateMaps(saved, index, after));
 		EXPECT_EQ(slot2, after.TexmapIndex[2]);
-		EXPECT_TRUE(after.Mask[2]);
+		EXPECT_EQ(!enabled, after.Mask[2]);
 		EXPECT_EQ(!enabled, after.Enabled[2]);
 		for (uint m = 0; m < 2; ++m)
 		{

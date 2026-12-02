@@ -438,16 +438,18 @@ namespace {
 
 const uint32 s_TexX = 3, s_TexY = 4, s_Texmaps = 5, s_Maps = 6, s_Std = 7;
 
-/// A Standard material (7) with its Texmaps object (5, three map slots, each with an amount controller)
-/// and its maps block (6, three enables and three maps); two bitmap texmaps (3, 4)
-std::vector<SObject> standardScene(uint32 mask, const std::vector<sint32> &texmapRefs, const std::vector<sint32> &enables, const std::vector<sint32> &maps)
+/// A Standard material (7) with its Texmaps object (5, three map slots, each with an amount controller, and the
+/// mask unless withMask is false) and its maps block (6, three enables and three maps); two bitmap texmaps (3, 4)
+std::vector<SObject> standardScene(uint32 mask, const std::vector<sint32> &texmapRefs, const std::vector<sint32> &enables, const std::vector<sint32> &maps,
+    bool withMask = true)
 {
 	std::vector<SObject> o = sceneStart();
 	o.push_back(SObject(CBitmapTex::ClassId, CBitmapTex::SuperClassId));
 	o.push_back(SObject(CBitmapTex::ClassId, CBitmapTex::SuperClassId));
 	std::vector<TBytes> texmaps;
 	texmaps.push_back(refsFlat(texmapRefs));
-	texmaps.push_back(leaf(0x5003, u32(mask)));
+	if (withMask)
+		texmaps.push_back(leaf(0x5003, u32(mask)));
 	o.push_back(SObject(CTexmapContainer::ClassId, CTexmapContainer::SuperClassId, texmaps));
 	std::vector<TBytes> block;
 	block.push_back(pb2Header(CStdMat2::BlockMaps, 2));
@@ -517,18 +519,19 @@ TEST(PipelineMaxSceneEdits, StandardMapSlots)
 		edited = s.write();
 	}
 	TBytes cdWant, want;
-	sceneBytes(Version9, standardScene(0x7, texmapRefs(s_TexX, s_TexX, s_TexY), three(1, 1, 0), three(s_TexX, s_TexX, s_TexY)), cdWant, want);
-	EXPECT_EQ(edited, want) << "the mask is 0x7, the maps tab holds the storage index of the shared texmap twice";
+	sceneBytes(Version9, standardScene(0x3, texmapRefs(s_TexX, s_TexX, s_TexY), three(1, 1, 0), three(s_TexX, s_TexX, s_TexY)), cdWant, want);
+	EXPECT_EQ(edited, want) << "the mask is 0x3, the bits of the two slots that are on (the specular slot holds a map and is off); the maps tab holds "
+	                           "the storage index of the shared texmap twice";
 
-	// the diffuse map taken away: its mask bit, its maps element and its reference go, the arrays keep
-	// their lengths
+	// the diffuse map taken away, its enable off: its mask bit, its maps element and its reference go, the arrays
+	// keep their lengths
 	{
 		CMemoryScene s(cd, edited);
 		CStdMat2 *std = dynamic_cast<CStdMat2 *>(s.object(s_Std));
 		std::string why;
 		ASSERT_TRUE(std->setMap(CStdMat2::MapDiffuse, nullptr, false, why)) << why;
 		TBytes cdNone, none;
-		sceneBytes(Version9, standardScene(0x5, texmapRefs(s_TexX, -1, s_TexY), three(1, 0, 0), three(s_TexX, -1, s_TexY)), cdNone, none);
+		sceneBytes(Version9, standardScene(0x1, texmapRefs(s_TexX, -1, s_TexY), three(1, 0, 0), three(s_TexX, -1, s_TexY)), cdNone, none);
 		EXPECT_EQ(s.write(), none);
 	}
 }
@@ -561,12 +564,13 @@ TEST(PipelineMaxSceneEdits, StandardMapSlotRefusals)
 	}
 }
 
-// The enable of a map slot written alone: its element of the enables tab changes, and nothing else. The map of the
-// slot, the reference of the Texmaps object and its mask stay, with a map in the slot and without one.
+// The enable of a map slot written alone: its element of the enables tab and its bit of the mask of the Texmaps
+// object, which holds the enable a second time, and nothing else. The map of the slot and the reference of the
+// Texmaps object stay, with a map in the slot and without one. Without the mask no enable is written.
 TEST(PipelineMaxSceneEdits, StandardMapEnableAlone)
 {
 	TBytes cd, stream;
-	sceneBytes(Version9, standardScene(0x5, texmapRefs(s_TexX, -1, s_TexY), three(1, 0, 0), three(s_TexX, -1, s_TexY)), cd, stream);
+	sceneBytes(Version9, standardScene(0x1, texmapRefs(s_TexX, -1, s_TexY), three(1, 0, 0), three(s_TexX, -1, s_TexY)), cd, stream);
 	std::string why;
 	TBytes edited;
 	{
@@ -587,13 +591,13 @@ TEST(PipelineMaxSceneEdits, StandardMapEnableAlone)
 		EXPECT_EQ(ref, s.object(s_TexY));
 		ASSERT_TRUE(std->mapState(CStdMat2::MapDiffuse, enabled, texmap, ref, mask));
 		EXPECT_TRUE(enabled);
-		EXPECT_FALSE(mask);
+		EXPECT_TRUE(mask) << "the bit is the enable, also of a slot without a map";
 		EXPECT_EQ(texmap, nullptr);
 		edited = s.write();
 	}
 	TBytes cdWant, want;
-	sceneBytes(Version9, standardScene(0x5, texmapRefs(s_TexX, -1, s_TexY), three(0, 1, 1), three(s_TexX, -1, s_TexY)), cdWant, want);
-	EXPECT_EQ(edited, want) << "the three enables alone";
+	sceneBytes(Version9, standardScene(0x6, texmapRefs(s_TexX, -1, s_TexY), three(0, 1, 1), three(s_TexX, -1, s_TexY)), cdWant, want);
+	EXPECT_EQ(edited, want) << "the three enables, each in the enables tab and in the mask, alone";
 	// set back: the bytes of before
 	{
 		CMemoryScene s(cd, edited);
@@ -617,6 +621,23 @@ TEST(PipelineMaxSceneEdits, StandardMapEnableAlone)
 		EXPECT_FALSE(std->setMapEnabled(CStdMat2::MapSpecular, true, why));
 		EXPECT_NE(why.find("this file is 0x2004"), std::string::npos) << why;
 		EXPECT_EQ(s.write(), old);
+	}
+	// a Texmaps object without the mask: the enable is not written into the enables tab alone, where the mask, which
+	// holds it too, cannot follow
+	{
+		TBytes cdNoMask, noMask;
+		sceneBytes(Version9, standardScene(0, texmapRefs(s_TexX, -1, s_TexY), three(1, 0, 0), three(s_TexX, -1, s_TexY), false), cdNoMask, noMask);
+		CMemoryScene s(cdNoMask, noMask);
+		CStdMat2 *std = dynamic_cast<CStdMat2 *>(s.object(s_Std));
+		ASSERT_TRUE(std);
+		EXPECT_FALSE(std->canSetMapEnabled(CStdMat2::MapSpecular, why));
+		EXPECT_NE(why.find("the enable of the specular map (slot 2) of the Standard material: there is no Texmaps object with a 4-byte mask, which holds the "
+		                   "enable too"),
+		    std::string::npos)
+		    << why;
+		EXPECT_FALSE(std->setMapEnabled(CStdMat2::MapSpecular, true, why));
+		EXPECT_NE(why.find("4-byte mask"), std::string::npos) << why;
+		EXPECT_EQ(s.write(), noMask);
 	}
 }
 

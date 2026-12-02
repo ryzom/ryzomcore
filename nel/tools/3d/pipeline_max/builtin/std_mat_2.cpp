@@ -335,7 +335,8 @@ bool CStdMat2::setMap(uint slot, CSceneClass *texmap, bool enabled, std::string 
 	}
 	CTexmapContainer *tm = texmaps();
 	if (!tm->setMap(slot, dynamic_cast<CReferenceMaker *>(texmap), err)) return false;
-	return tm->setMaskBit(slot, texmap != nullptr, err);
+	// (the bit of the mask is the enable of the slot a second time, with a map in the slot or without one)
+	return tm->setMaskBit(slot, enabled, err);
 }
 
 bool CStdMat2::canSetMapEnabled(uint slot, std::string &why) const
@@ -357,6 +358,14 @@ bool CStdMat2::canSetMapEnabled(uint slot, std::string &why) const
 		why = label + record;
 		return false;
 	}
+	// the mask of the Texmaps object holds the enable a second time
+	uint32 mask;
+	const CTexmapContainer *tm = texmaps();
+	if (!tm || !tm->mask(mask) || slot >= 32)
+	{
+		why = label + "there is no Texmaps object with a 4-byte mask, which holds the enable too";
+		return false;
+	}
 	return true;
 }
 
@@ -368,7 +377,7 @@ bool CStdMat2::setMapEnabled(uint slot, bool enabled, std::string &err)
 		err = std::string("the map table did not take the enable of the ") + mapName(slot) + " map";
 		return false;
 	}
-	return true;
+	return texmaps()->setMaskBit(slot, enabled, err);
 }
 
 bool CStdMat2::mapState(uint slot, bool &enabled, CSceneClass *&texmap, CReferenceMaker *&reference, bool &maskBit) const

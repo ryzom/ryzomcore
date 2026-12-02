@@ -164,18 +164,18 @@ public:
 	/// why otherwise
 	bool canSetMap(uint slot, bool setMap, std::string &why) const;
 	/// Map slot \a slot takes a texmap of the scene (NULL: none) and its enable, as the NeL Material
-	/// script sets them on its delegate: the maps element (the storage index), the enable element, the
-	/// Texmaps reference and its mask bit (set when the slot holds a map) together
+	/// script sets them on its delegate: the maps element (the storage index), the Texmaps reference,
+	/// and the enable in both places that hold it, the enable element and the bit of the slot in the
+	/// mask of the Texmaps object (CTexmapContainer: the bit is the enable, whether the slot holds a map
+	/// or not)
 	bool setMap(uint slot, CSceneClass *texmap, bool enabled, std::string &err);
-	/// Whether the enable of map slot \a slot can be written alone: the scene's version, and the enables
-	/// tab of the maps block complete, with the slot's element stored; why otherwise
+	/// Whether the enable of map slot \a slot can be written alone: the scene's version, the enables tab
+	/// of the maps block complete, with the slot's element stored, and the Texmaps object with its mask;
+	/// why otherwise
 	bool canSetMapEnabled(uint slot, std::string &why) const;
-	/// The enable of map slot \a slot alone: its element of the enables tab. The map of the slot, its Texmaps
-	/// reference and the bit of the slot in the mask of the Texmaps object stay as they are. What that bit
-	/// means to the modelling program is not known (CTexmapContainer): in the corpus it is set where the
-	/// slot holds a map, which fits a mask of the slots that hold a map; whether it follows the enable
-	/// instead where the two differ has not been counted. Should it be a mask of the slots that are on, a
-	/// slot written here has its enable and its bit disagree
+	/// The enable of map slot \a slot alone, in both places that hold it: its element of the enables tab
+	/// and the bit of the slot in the mask of the Texmaps object. The map of the slot and its Texmaps
+	/// reference stay as they are
 	bool setMapEnabled(uint slot, bool enabled, std::string &err);
 	/// Map slot \a slot as stored: its enable, the texmap of its maps element, the Texmaps reference and
 	/// the mask bit; false when the slot is not stored in the layout canSetMap reads
