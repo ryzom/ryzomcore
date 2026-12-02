@@ -159,6 +159,8 @@ static void cbDatabaseVar(CConfigFile::CVar &var)
 	}
 
 
+	// UTF-8 from the handshake on, so that a reconnection of the library keeps it (the SET NAMES below does not)
+	mysql_options(db, MYSQL_SET_CHARSET_NAME, "utf8mb4");
 	DatabaseConnection = mysql_real_connect(db, DatabaseHost.c_str(), DatabaseLogin.c_str(), DatabasePassword.c_str(), DatabaseName.c_str(),DatabasePort,0,0);
 	if (DatabaseConnection == 0 || DatabaseConnection != db)
 	{

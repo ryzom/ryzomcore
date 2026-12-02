@@ -50,7 +50,7 @@ namespace MSW
 	/// Utility function to encode a date
 	std::string encodeDate(NLMISC::TTime date);
 
-	/** escape string using 'mysql_real_escape_string' and return a the escaped string.
+	/** escape string using 'mysql_escape_string' (the escape that ignores the connection) and return the escaped string.
 	 *	Note that the function is internally optimized to quickly build the return string
 	 *	with very little overhead.
 	 */

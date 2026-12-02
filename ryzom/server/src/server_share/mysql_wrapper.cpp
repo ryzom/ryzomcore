@@ -248,6 +248,14 @@ namespace MSW
 			addOption(MYSQL_OPT_RECONNECT, "1");
 		}
 
+		// The text of the services is UTF-8, as the tables and the web pages are: the connection says so itself
+		// rather than taking the default of the client library (utf8mb4 for current MariaDB and MySQL libraries,
+		// latin1 for older ones, which stores UTF-8 text twice encoded). See also _connect.
+		if (_Options.find(MYSQL_SET_CHARSET_NAME) == _Options.end())
+		{
+			addOption(MYSQL_SET_CHARSET_NAME, "utf8mb4");
+		}
+
 		return _connect();
 	}
 
@@ -286,6 +294,26 @@ namespace MSW
 			nlwarning("Error during connection to database '%s:%s@%s:%d' :", _ConnUserName.c_str(), _ConnDefaultDatabase.c_str(), _ConnHostName.c_str(), _ConnPort);
 			nlwarning("Mysql_real_connect error :%s ", mysql_error(_MysqlContext));
 			// the connection failed !
+			mysql_close(_MysqlContext);
+			_MysqlContext = NULL;
+			if (MSWStrictMode)
+			{
+				nlstopex(("SQL Strict mode, the above error is fatal"));
+			}
+			return false;
+		}
+
+		// The handshake asks for the character set with a collation number of the library, and a server that does
+		// not know that number keeps its own default (a MySQL 8 library and a MariaDB older than 11.4.5): SET NAMES
+		// holds on every server.
+		const char *charsetName = "utf8mb4";
+		TOptions::const_iterator itCharset(_Options.find(MYSQL_SET_CHARSET_NAME));
+		if (itCharset != _Options.end())
+			charsetName = itCharset->second;
+		if (mysql_set_character_set(_MysqlContext, charsetName) != 0)
+		{
+			// a connection in another character set stores the text of the services wrongly: it is a failed connection
+			nlwarning("MSW: the connection to database '%s:%s@%s:%d' could not be set to %s: %s", _ConnUserName.c_str(), _ConnDefaultDatabase.c_str(), _ConnHostName.c_str(), _ConnPort, charsetName, mysql_error(_MysqlContext));
 			mysql_close(_MysqlContext);
 			_MysqlContext = NULL;
 			if (MSWStrictMode)

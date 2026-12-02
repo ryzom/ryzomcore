@@ -642,12 +642,17 @@ void sqlInit ()
  		return;
 	}
 
+	// UTF-8, as the tables are, whatever the default of the client library
+	mysql_options(db, MYSQL_SET_CHARSET_NAME, "utf8mb4");
 	DatabaseConnection = mysql_real_connect(db,
 		IService::getInstance()->ConfigFile.getVar("DatabaseHost").asString().c_str(),
 		IService::getInstance()->ConfigFile.getVar("DatabaseLogin").asString().c_str(),
 		IService::getInstance()->ConfigFile.getVar("DatabasePassword").asString().c_str(),
 		IService::getInstance()->ConfigFile.getVar("DatabaseName").asString().c_str(),
 		0,NULL,0);
+	// a server that does not know the collation number of the handshake keeps its own default: SET NAMES holds
+	if (DatabaseConnection != NULL && DatabaseConnection == db && mysql_set_character_set(DatabaseConnection, "utf8mb4") != 0)
+		nlwarning("the connection to the database could not be set to utf8mb4: %s", mysql_error(DatabaseConnection));
 	if (DatabaseConnection == NULL || DatabaseConnection != db)
 	{
 		nlerror ("mysql_real_connect() failed to '%s' with login '%s' and database name '%s' with %s",
