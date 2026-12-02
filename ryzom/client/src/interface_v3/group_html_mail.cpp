@@ -55,8 +55,16 @@ CGroupHTMLMail::~CGroupHTMLMail()
 
 // ***************************************************************************
 
-void CGroupHTMLMail::addHTTPGetParams (string &url, bool /*trustedDomain*/)
+void CGroupHTMLMail::addHTTPGetParams(string &url, bool trustedDomain)
 {
+	// the login and the session cookie go to a trusted domain only, as the parameters of the webig browser (over https
+	// when WebIgTrustedHttpsOnly is set, and not for a load that a page which is not trusted started)
+	if (!trustedDomain)
+	{
+		nlwarning("WEB: '%s' is not trusted, the mailbox login is not sent to it", url.c_str());
+		return;
+	}
+
 	string user_name = UserEntity->getLoginName ();
 	url += ((url.find('?') != string::npos) ? "&" : "?") +
 		string("shard=") + toString(CharacterHomeSessionId) +
@@ -67,8 +75,15 @@ void CGroupHTMLMail::addHTTPGetParams (string &url, bool /*trustedDomain*/)
 
 // ***************************************************************************
 
-void CGroupHTMLMail::addHTTPPostParams (SFormFields &formfields, bool /*trustedDomain*/)
+void CGroupHTMLMail::addHTTPPostParams(SFormFields &formfields, bool trustedDomain)
 {
+	// to a trusted domain only, see addHTTPGetParams
+	if (!trustedDomain)
+	{
+		nlwarning("WEB: '%s' is not trusted, the mailbox login is not posted to it", _URL.c_str());
+		return;
+	}
+
 	string user_name = UserEntity->getLoginName ();
 	formfields.add("shard", toString(CharacterHomeSessionId));
 	formfields.add("user_login", user_name); // FIXME: UrlEncode

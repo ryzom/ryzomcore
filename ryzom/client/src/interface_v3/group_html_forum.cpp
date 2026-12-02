@@ -56,8 +56,16 @@ CGroupHTMLForum::~CGroupHTMLForum()
 
 // ***************************************************************************
 
-void CGroupHTMLForum::addHTTPGetParams (string &url, bool /*trustedDomain*/)
+void CGroupHTMLForum::addHTTPGetParams(string &url, bool trustedDomain)
 {
+	// the login and the session cookie go to a trusted domain only, as the parameters of the webig browser (over https
+	// when WebIgTrustedHttpsOnly is set, and not for a load that a page which is not trusted started)
+	if (!trustedDomain)
+	{
+		nlwarning("WEB: '%s' is not trusted, the guild forum login is not sent to it", url.c_str());
+		return;
+	}
+
  	string user_name = UserEntity->getLoginName ();
 	const SGuild &guild = CGuildManager::getInstance()->getGuild();
 	string	gname = guild.Name;
@@ -88,8 +96,15 @@ void CGroupHTMLForum::addHTTPGetParams (string &url, bool /*trustedDomain*/)
 
 // ***************************************************************************
 
-void CGroupHTMLForum::addHTTPPostParams (SFormFields &formfields, bool /*trustedDomain*/)
+void CGroupHTMLForum::addHTTPPostParams(SFormFields &formfields, bool trustedDomain)
 {
+	// to a trusted domain only, see addHTTPGetParams
+	if (!trustedDomain)
+	{
+		nlwarning("WEB: '%s' is not trusted, the guild forum login is not posted to it", _URL.c_str());
+		return;
+	}
+
 	string user_name = UserEntity->getLoginName ();
 	const SGuild &guild = CGuildManager::getInstance()->getGuild();
 	string	gname = guild.Name;

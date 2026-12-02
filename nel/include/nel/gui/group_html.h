@@ -145,6 +145,13 @@ namespace NLGUI
 		// Browse
 		virtual void browse (const char *url);
 
+		// Browse a link of the page a CGroupHTML shows (its <a>, an image or a text button): the load takes the trust
+		// that page was rendered with (isPageTrusted), see m_LoadFromUntrustedPage
+		void browseFromPage(const char *url, bool pageTrusted);
+
+		// The page shown was rendered trusted: its Lua ran, and its links, forms and refresh are trusted navigations
+		bool isPageTrusted() const { return m_PageTrusted; }
+
 		// load css from local file and insert into active stylesheet collection
 		void parseStylesheetFile(const std::string &fname);
 
@@ -436,6 +443,25 @@ namespace NLGUI
 
 		// Current DOMAIN
 		bool			_TrustedDomain;
+
+		// The trust the page shown was rendered with (_TrustedDomain then): a load started after it changes
+		// _TrustedDomain while the page and its links stay
+		bool			m_PageTrusted;
+
+		// A page that is not trusted started the last load asked (doBrowse, submitForm): its link, its form, its
+		// refresh, or a redirect answered to a request that was not trusted. That load is not trusted even when its
+		// url is in a trusted domain: such a page cannot have the client send the player's credentials (the parameters
+		// of addHTTPGetParams and addHTTPPostParams, the ryzomId cookie) to a trusted url of its choice, nor run the
+		// Lua of the answer. The refresh button, back and forward load the url so again.
+		bool			m_LoadFromUntrustedPage;
+		// browse() is called by browseFromPage for a page that is not trusted (browse is virtual)
+		bool			m_BrowseFromUntrustedPage;
+		// the form post asked (_PostNextTime) is one of a page that is not trusted: m_LoadFromUntrustedPage once the
+		// post starts
+		bool			m_PostFromUntrustedPage;
+		// the <base href> of the page: the relative urls of the page resolve against it, but it is not the url of the
+		// page (_URL), which the refresh loads
+		std::string		m_BaseUrl;
 
 		// Title prefix
 		std::string		_TitlePrefix;
@@ -802,6 +828,9 @@ namespace NLGUI
 		// current mode is in select option
 		bool			_SelectOption;
 		std::string		_SelectOptionStr;
+		// the form (_Forms index) and its entry, a select, that the <option> being parsed gave a value to; -1 when none
+		sint32			m_OptionForm;
+		sint32			m_OptionEntry;
 
 #if RYZOM_WEB_BNP_DOWNLOAD
 		// Current node is a object
@@ -841,10 +870,26 @@ namespace NLGUI
 		std::string		_BrowseRefreshButton;
 		// _BrowseUrl is different from _URL, in that _URL may change in handle()
 		std::string		_AskedUrl;
-		std::deque<std::string>		_BrowseUndo;
-		std::deque<std::string>		_BrowseRedo;
-		void	pushUrlUndoRedo(const std::string &url);
-		void	doBrowse(const char *url, bool force = false);
+		bool			m_AskedUrlFromUntrustedPage;
+		// a url of the history, and whether a page that is not trusted opened it (m_LoadFromUntrustedPage): back and
+		// forward open it so again
+		struct SHistoryUrl
+		{
+			SHistoryUrl(const std::string &url, bool fromUntrustedPage)
+				: Url(url)
+				, FromUntrustedPage(fromUntrustedPage)
+			{
+			}
+			std::string Url;
+			bool FromUntrustedPage;
+		};
+		std::deque<SHistoryUrl>		_BrowseUndo;
+		std::deque<SHistoryUrl>		_BrowseRedo;
+		void	pushUrlUndoRedo(const std::string &url, bool fromUntrustedPage);
+		// fromUntrustedPage: a page that is not trusted starts the load (m_LoadFromUntrustedPage)
+		void	doBrowse(const char *url, bool fromUntrustedPage, bool force = false);
+		// _TrustedDomain of a load whose url is trusted (trustedUrl): not when a page that is not trusted started it
+		bool	isTrustedLoad(bool trustedUrl, const std::string &url);
 		void	doBrowseAnchor(const std::string &anchor);
 		void	updateUndoRedoButtons();
 		void	updateRefreshButton();

@@ -699,11 +699,14 @@ namespace NLGUI
 		// #HttpOnly_app.ryzom.com	FALSE	/	FALSE	0	PHPSESSID	sess-id-value
 		std::string cookie(nsformat);
 
+		// the fields are kept when empty, a cookie with an empty value has seven too (splitString drops empty fields,
+		// and the value was then read past the end). The line is not logged: its value can be a credential
 		std::vector<std::string> chunks;
-		splitString(cookie, "\t", chunks);
-		if (chunks.size() < 6)
+		explode(cookie, std::string("\t"), chunks);
+		if (chunks.size() < 7)
 		{
-			nlwarning("invalid cookie format '%s'", cookie.c_str());
+			nlwarning("A cookie of %u fields instead of 7 from domain '%s' is ignored", (uint)chunks.size(), domain.c_str());
+			return;
 		}
 
 		if (chunks[0].find("#HttpOnly_") == 0)
@@ -729,7 +732,8 @@ namespace NLGUI
 			if (trusted && CurrentCookie != chunks[6])
 			{
 				CurrentCookie = chunks[6];
-				nlwarning("received ryzomId cookie '%s' from trusted domain '%s'", CurrentCookie.c_str(), domain.c_str());
+				// not its value: the login cookie is a credential, and the logs go out with crash reports
+				nlwarning("received a new ryzomId cookie from trusted domain '%s'", domain.c_str());
 			}
 		}
 		else
@@ -743,7 +747,7 @@ namespace NLGUI
 				time(&now);
 				if (expires < (uint32)now)
 				{
-					nlwarning("cookie expired, remove from list '%s'", nsformat);
+					nlwarning("cookie '%s' of domain '%s' expired, removed from the list", chunks[5].c_str(), domain.c_str());
 					HTTPCookies[domain].erase(chunks[5]);
 
 					return;
@@ -757,8 +761,14 @@ namespace NLGUI
 	}
 
 	// update HTTPCookies with cookies received from curl
-	void receiveCookies (CURL *curl, const std::string &domain, bool trusted)
+	void receiveCookies(CURL *curl, const std::string &domain, bool trusted, bool trustedDomain)
 	{
+		// As sendCookies: a load of a trusted domain that is not trusted (the load is logged as such) keeps none of its
+		// cookies, which would replace the player's session on that domain (a page that is not trusted could log the
+		// player out with a link or an image)
+		if (trustedDomain && !trusted)
+			return;
+
 		struct curl_slist *cookies = nullptr;
 		if (curl_easy_getinfo(curl, CURLINFO_COOKIELIST, &cookies) == CURLE_OK)
 		{
@@ -776,12 +786,17 @@ namespace NLGUI
 	}
 
 	// add all cookies for domain to curl handle
-	void sendCookies(CURL *curl, const std::string &domain, bool trusted)
+	void sendCookies(CURL *curl, const std::string &domain, bool trusted, bool trustedDomain)
 	{
 		// enable curl cookie engine
 		curl_easy_setopt(curl, CURLOPT_COOKIELIST, "");
 
 		if (domain.empty())
+			return;
+
+		// A load of a trusted domain that is not trusted (a page that is not trusted started it, or it is not https)
+		// gets none of its cookies: they are the player's session on that domain
+		if (trustedDomain && !trusted)
 			return;
 
 		if (trusted && !CurrentCookie.empty())

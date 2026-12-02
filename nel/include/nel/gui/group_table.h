@@ -85,6 +85,18 @@ namespace NLGUI
 		// The Width you want in pixel. This is the <td width="100"> parameter
 		sint32	WidthWanted;
 
+		// The largest colspan and rowspan, the limits of HTML; a span of a cell also never makes its table wider
+		// than MaxColSpan columns. The table has a column for every column a span covers: a page's spans would size
+		// it at will.
+		enum
+		{
+			MaxColSpan = 1000,
+			MaxRowSpan = 65534
+		};
+
+		// span (of the colspan or rowspan named name) within 1..maxSpan: a larger one is refused with a warning
+		static sint32 limitSpan(sint32 span, sint32 maxSpan, const char *name);
+
 		sint32 ColSpan;
 		sint32 RowSpan;
 		sint32 TableColumnIndex;
