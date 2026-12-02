@@ -10,7 +10,8 @@
  * map slots of a Standard material (the maps and enables tabs, the Texmaps references and the bytes of
  * the mask, one texmap in two slots); the checks of a scripted plugin's blocks against its stored
  * definition; the texture of a NeL material over a flat reference array; the version guard of the
- * edits on a scene of another version.
+ * edits on a scene of another version; the name of a node (any length and character, read again, the
+ * name it had giving the scene back byte for byte, the refusals).
  */
 
 /*
@@ -36,6 +37,8 @@
 
 #include <nel/misc/types_nl.h>
 #include <nel/misc/common.h>
+#include <nel/misc/ucstring.h>
+#include <nel/misc/utf_string_view.h>
 
 #include <cstring>
 #include <memory>
@@ -1503,6 +1506,192 @@ TEST(PipelineMaxSceneEdits, AnObjectAddedBeforeTheSceneObject)
 			EXPECT_NE(why.find("its references twice"), std::string::npos) << why;
 		}
 		EXPECT_EQ(container->storageObjectCount(), count);
+		EXPECT_EQ(s.write(), stream);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// The name of a node
+
+namespace {
+
+const uint32 s_NamedA = 3, s_NamedB = 4;
+
+/// The bytes of a name chunk: the UTF-16 code units of a text, without a terminator
+TBytes nameUnits(const std::string &utf8)
+{
+	const ucstring units = NLMISC::CUtfStringView(utf8).toUtf16();
+	TBytes b;
+	for (size_t i = 0; i < units.size(); ++i)
+		put16(b, (uint16)units[i]);
+	return b;
+}
+
+/// A scene of two nodes, 3 at the top and 4 under it, of these name chunks, each with the references before its name and
+/// the state flags after it
+std::vector<SObject> namedNodes(const TBytes &nameA, const TBytes &nameB)
+{
+	std::vector<SObject> o = sceneStart();
+	for (uint32 i = 0; i < 2; ++i)
+	{
+		std::vector<TBytes> node;
+		node.push_back(refsMap(pairs(1, 1, 6, 1)));
+		node.push_back(leaf(0x09ce, u32(0x0c)));
+		TBytes parent;
+		put32(parent, i == 0 ? 0 : s_NamedA);
+		put32(parent, 0);
+		node.push_back(leaf(0x0960, parent));
+		node.push_back(leaf(0x0962, i == 0 ? nameA : nameB));
+		TBytes flags;
+		put32(flags, i == 0 ? 0 : 0x40);
+		put32(flags, 0);
+		node.push_back(leaf(0x0963, flags));
+		o.push_back(SObject(CNodeImpl::ClassId, CNodeImpl::SuperClassId, node));
+	}
+	o.push_back(sceneObject());
+	return o;
+}
+
+std::string nameOf(CMemoryScene &s, uint32 index)
+{
+	CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(index));
+	return node ? ucstring(node->userName()).toUtf8() : std::string("(no node)");
+}
+
+} /* anonymous namespace */
+
+// A name of any length, and any character as it is given (a letter outside ASCII is one code unit, a character outside
+// the basic plane two): the scene written has the name chunk of the new name and every other byte as it was, a fresh read
+// of it gives the name, and the name the node had gives the scene back byte for byte
+TEST(PipelineMaxSceneEdits, ANodeNameIsWrittenAsItIsGiven)
+{
+	const std::string names[] = { "a", "R\xc3\xa9n\xc3\xa9", "tree_\xe6\x97\xa5_\xf0\x9f\x8c\xb2", std::string(65, 'n'), std::string(300, 'x') + " \xc3\xa9" };
+	for (size_t n = 0; n < sizeof(names) / sizeof(names[0]); ++n)
+	{
+		const std::string &name = names[n];
+		SCOPED_TRACE(name);
+		TBytes cd, stream, cdWant, want;
+		sceneBytes(Version9, namedNodes(nameUnits("Box01"), nameUnits("Box02")), cd, stream);
+		sceneBytes(Version9, namedNodes(nameUnits(name), nameUnits("Box02")), cdWant, want);
+		CMemoryScene s(cd, stream);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_NamedA));
+		ASSERT_TRUE(node);
+		std::string why;
+		EXPECT_TRUE(node->userNameWritable(why)) << why;
+		ASSERT_TRUE(node->canSetUserName(name, why)) << why;
+		ASSERT_TRUE(node->setUserName(name, why)) << why;
+		EXPECT_EQ(nameOf(s, s_NamedA), name);
+		// the name chunk alone differs: the scene made with the new name, byte for byte (the other node, the chunks before
+		// and after the name, the sizes of the containers)
+		const TBytes written = s.write();
+		EXPECT_EQ(written, want);
+		// read again: the node has the name, the other node its own, and the scene writes the same bytes again
+		CMemoryScene again(cd, written);
+		EXPECT_EQ(nameOf(again, s_NamedA), name);
+		EXPECT_EQ(nameOf(again, s_NamedB), "Box02");
+		CNodeImpl *back = dynamic_cast<CNodeImpl *>(again.object(s_NamedA));
+		ASSERT_TRUE(back);
+		EXPECT_EQ(dynamic_cast<CNodeImpl *>(again.object(s_NamedB))->parent(), back);
+		// the name it had: the scene as it was read
+		ASSERT_TRUE(back->setUserName("Box01", why)) << why;
+		EXPECT_EQ(again.write(), stream);
+	}
+	// the name of the second node, the first one's as it was
+	{
+		TBytes cd, stream, cdWant, want;
+		sceneBytes(Version9, namedNodes(nameUnits("Box01"), nameUnits("Box02")), cd, stream);
+		sceneBytes(Version9, namedNodes(nameUnits("Box01"), nameUnits("Box01_lod1")), cdWant, want);
+		CMemoryScene s(cd, stream);
+		std::string why;
+		ASSERT_TRUE(dynamic_cast<CNodeImpl *>(s.object(s_NamedB))->setUserName("Box01_lod1", why)) << why;
+		EXPECT_EQ(s.write(), want);
+	}
+}
+
+// Refused, with nothing written: a name that is not UTF-8, holds a NUL or is empty; a file of a Scene version the edits were
+// not checked on. A node whose stored name is no text (a NUL in it, an unpaired surrogate) says so, takes a name all the
+// same, and takes the code units it was read with back: the scene as it was read, byte for byte
+TEST(PipelineMaxSceneEdits, NodeNameRefusals)
+{
+	std::string why;
+	{
+		TBytes cd, stream;
+		sceneBytes(Version9, namedNodes(nameUnits("Box01"), nameUnits("Box02")), cd, stream);
+		CMemoryScene s(cd, stream);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_NamedA));
+		ASSERT_TRUE(node);
+		EXPECT_FALSE(node->setUserName("\xff", why));
+		EXPECT_EQ(why, "the name is not valid UTF-8");
+		EXPECT_FALSE(node->canSetUserName("a\xc3", why));
+		EXPECT_EQ(why, "the name is not valid UTF-8");
+		EXPECT_FALSE(node->setUserName(std::string("a\0b", 3), why));
+		EXPECT_EQ(why, "the name contains a NUL character");
+		EXPECT_FALSE(node->setUserName(std::string(), why));
+		EXPECT_NE(why.find("needs a name"), std::string::npos) << why;
+		EXPECT_EQ(nameOf(s, s_NamedA), "Box01");
+		EXPECT_EQ(s.write(), stream);
+	}
+	// a stored name with a NUL, and one with a high surrogate without its low one
+	TBytes nul = nameUnits("B");
+	put16(nul, 0);
+	put16(nul, 'x');
+	TBytes unpaired;
+	put16(unpaired, 0xd800);
+	put16(unpaired, 'a');
+	const TBytes stored[] = { nul, unpaired };
+	const char *const says[] = { "a NUL at character 1 of 3", "unpaired surrogate" };
+	for (size_t i = 0; i < 2; ++i)
+	{
+		TBytes cd, stream;
+		sceneBytes(Version9, namedNodes(stored[i], nameUnits("Box02")), cd, stream);
+		CMemoryScene s(cd, stream);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_NamedA));
+		ASSERT_TRUE(node);
+		// the name chunk is written as any other; the stored name is no text, which no text given to setUserName gives back
+		EXPECT_TRUE(node->userNameWritable(why)) << why;
+		EXPECT_FALSE(node->userNameIsText(why));
+		EXPECT_NE(why.find(says[i]), std::string::npos) << why;
+		EXPECT_TRUE(dynamic_cast<CNodeImpl *>(s.object(s_NamedB))->userNameIsText(why)) << why;
+		// a name of text over it: the scene of that name (written from a scene of its own, as a scene is written once)
+		const ucstring had = node->userName();
+		ASSERT_TRUE(node->canSetUserName("Box01", why)) << why;
+		ASSERT_TRUE(node->setUserName("Box01", why)) << why;
+		EXPECT_TRUE(node->userNameIsText(why)) << why;
+		{
+			TBytes cdWant, want;
+			sceneBytes(Version9, namedNodes(nameUnits("Box01"), nameUnits("Box02")), cdWant, want);
+			CMemoryScene named(cd, stream);
+			CNodeImpl *other = dynamic_cast<CNodeImpl *>(named.object(s_NamedA));
+			ASSERT_TRUE(other);
+			ASSERT_TRUE(other->setUserName("Box01", why)) << why;
+			EXPECT_EQ(named.write(), want);
+		}
+		// the text of the name it had does not give it back, its code units do: the scene as it was read
+		EXPECT_FALSE(node->setUserName(ucstring(had).toUtf8(), why));
+		EXPECT_FALSE(node->setUserNameUnits(ucstring(), why));
+		EXPECT_NE(why.find("needs a name"), std::string::npos) << why;
+		ASSERT_TRUE(node->setUserNameUnits(had, why)) << why;
+		EXPECT_TRUE(node->userName() == had);
+		const TBytes written = s.write();
+		EXPECT_EQ(written, stream);
+		// read again from what was written: the same code units
+		CMemoryScene again(cd, written);
+		CNodeImpl *back = dynamic_cast<CNodeImpl *>(again.object(s_NamedA));
+		ASSERT_TRUE(back);
+		EXPECT_TRUE(back->userName() == had);
+	}
+	// a scene of another version
+	{
+		TBytes cd, stream;
+		sceneBytes(0x2004, namedNodes(nameUnits("Box01"), nameUnits("Box02")), cd, stream);
+		CMemoryScene s(cd, stream);
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_NamedA));
+		ASSERT_TRUE(node);
+		EXPECT_FALSE(node->canSetUserName("Box03", why));
+		EXPECT_NE(why.find("this file is 0x2004"), std::string::npos) << why;
+		EXPECT_FALSE(node->setUserName("Box03", why));
+		EXPECT_FALSE(node->setUserNameUnits(NLMISC::CUtfStringView(std::string("Box03")).toUtf16(), why));
+		EXPECT_NE(why.find("this file is 0x2004"), std::string::npos) << why;
 		EXPECT_EQ(s.write(), stream);
 	}
 }

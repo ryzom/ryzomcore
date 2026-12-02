@@ -81,6 +81,31 @@ public:
 	// virtual void removeChild(INode *node); // does not delete
 	virtual const ucstring &userName() const NL_OVERRIDE;
 
+	//! \name The name of the node (chunk 0x0962: its UTF-16 code units without a terminator, at any length; the node
+	//! reads it at parse and writes it at build). The other objects of a file hold a node by reference: a new name
+	//! changes that chunk alone.
+	//@{
+	/// Whether the name chunk of the node can be written: the node was read, and the Scene version is one the edits were
+	/// checked on. False with why otherwise.
+	bool userNameWritable(std::string &why) const;
+	/// Whether the stored name is text: valid UTF-16 without a NUL, the form setUserName writes, so that the text of
+	/// the name given to setUserName gives its bytes back. False with why for a name with a NUL or an unpaired surrogate:
+	/// such a name comes back from no text, and who gives the node another name keeps userName() to put it back with
+	/// setUserNameUnits.
+	bool userNameIsText(std::string &why) const;
+	/// Whether setUserName takes the name: userNameWritable, and the name is valid UTF-8, not empty and without a NUL
+	/// character. False with why otherwise.
+	bool canSetUserName(const std::string &utf8, std::string &why) const;
+	/// Gives the node a name: the UTF-16 code units of the text, every character kept as it is given (one outside the
+	/// basic plane as its two units), which build writes into the name chunk. Nothing else of the node changes. Refused
+	/// (why set) as canSetUserName refuses.
+	bool setUserName(const std::string &utf8, std::string &why);
+	/// Puts a name back by the code units userName() gave, as they are, whatever they are (the name of a file that is no
+	/// text among them): the name chunk has the bytes it was read with again. Refused (why set) as userNameWritable
+	/// refuses, and for no code unit at all.
+	bool setUserNameUnits(const ucstring &units, std::string &why);
+	//@}
+
 	// read access
 	inline uint32 nodeVersion() const { return m_NodeVersion; }
 

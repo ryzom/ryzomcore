@@ -13,7 +13,9 @@
  * made to the raw bytes of a name, and the refusal of every typed edit on that version. The edits
  * refuse files other than 0x200e and 0x2012 (CSceneClass::layoutVersionKnown); they are covered by
  * the synthetic tests and by the corpus tests (mtl_write_corpus.py, NEL_GRAPHICS_DIR), whose files
- * are all of those versions.
+ * are all of those versions. One test renames a node of a file of the corpus when NEL_GRAPHICS_DIR
+ * names its graphics folder (skipped otherwise): the saved file loaded again, every other stream,
+ * object and chunk compared, the old name giving the file back.
  */
 
 /*
@@ -42,7 +44,10 @@
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
+#include <nel/misc/ucstring.h>
+#include <nel/misc/utf_string_view.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -63,6 +68,7 @@
 #include "../../pipeline_max/builtin/std_uv_gen.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
 #include "../../pipeline_max/builtin/geom_object.h"
+#include "../../pipeline_max/builtin/node_impl.h"
 #include "../../pipeline_max/builtin/storage/app_data.h"
 #include "../../pipeline_max/builtin/storage/geom_buffers.h"
 #include "../../pipeline_max/max_document.h"
@@ -1692,6 +1698,195 @@ TEST_F(CSampleFile, AStreamNameThisLibraryCannotKeepIsRefused)
 	CMaxDocument doc;
 	EXPECT_FALSE(doc.load(m_File, err));
 	EXPECT_NE(err.find("8-bit names"), std::string::npos) << err;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The name of a node in a file of the corpus
+
+namespace {
+
+/// One chunk of a chunk stream: its id, where it starts, the size of its header and its whole size
+struct SChunk
+{
+	uint16 Id;
+	size_t Pos, Header, Size;
+};
+
+/// The chunks directly in a part of a chunk stream; false when it does not read as chunks
+bool chunksOf(const TBytes &b, size_t pos, size_t end, std::vector<SChunk> &out)
+{
+	out.clear();
+	while (pos < end)
+	{
+		if (pos + 6 > end)
+			return false;
+		SChunk c;
+		c.Id = (uint16)(b[pos] | (b[pos + 1] << 8));
+		const uint32 s = (uint32)b[pos + 2] | ((uint32)b[pos + 3] << 8) | ((uint32)b[pos + 4] << 16) | ((uint32)b[pos + 5] << 24);
+		c.Header = 6;
+		uint64 total = s & 0x7fffffffu;
+		if (s == 0)
+		{
+			if (pos + 14 > end)
+				return false;
+			uint64 s64 = 0;
+			for (int i = 0; i < 8; ++i)
+				s64 |= (uint64)b[pos + 6 + i] << (8 * i);
+			c.Header = 14;
+			total = s64 & 0x7fffffffffffffffull;
+		}
+		if (total < c.Header || pos + total > end)
+			return false;
+		c.Pos = pos;
+		c.Size = (size_t)total;
+		out.push_back(c);
+		pos += (size_t)total;
+	}
+	return true;
+}
+
+TBytes chunkBytes(const TBytes &b, const SChunk &c)
+{
+	return TBytes(b.begin() + c.Pos, b.begin() + c.Pos + c.Size);
+}
+
+const TBytes *streamOf(const SStreams &s, const std::string &name)
+{
+	for (size_t i = 0; i < s.S.size(); ++i)
+		if (s.S[i].first == name)
+			return &s.S[i].second;
+	return nullptr;
+}
+
+CNodeImpl *nodeNamed(CMaxDocument &doc, const std::string &name, uint32 &index)
+{
+	CSceneClassContainer *container = doc.scene()->container();
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(container->getByStorageIndex(i));
+		if (node && ucstring(node->userName()).toUtf8() == name)
+		{
+			index = i;
+			return node;
+		}
+	}
+	return nullptr;
+}
+
+} /* anonymous namespace */
+
+// A node of a file of the corpus renamed (the graphics folder that NEL_GRAPHICS_DIR names; skipped without it) and saved: a
+// load of its own of the saved file gives the node the new name; every stream but the Scene is as it was, the summary of
+// the file among them; in the Scene every object but the node is as it was, and every chunk of the node but its name; the
+// name the node had gives the file back byte for byte
+TEST(PipelineMaxWriteCorpus, ANodeOfAFileOfTheCorpusIsRenamed)
+{
+	const char *graphics = getenv("NEL_GRAPHICS_DIR");
+	if (!graphics || !graphics[0])
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: there is no file of the corpus to rename a node of";
+	const std::string source = NLMISC::CPath::standardizePath(graphics) + "stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max";
+	if (!NLMISC::CFile::fileExists(source))
+		GTEST_SKIP() << source << " is not in the graphics folder";
+	const std::string dir = std::string(PIPELINE_MAX_TEST_SCRATCH) + "/node_rename/";
+	NLMISC::CFile::createDirectoryTree(dir);
+	const std::string copy = dir + "fy_s2_palmtree_a.max";
+	const std::string renamed = dir + "renamed.max";
+	const std::string back = dir + "back.max";
+	for (const std::string &f : { copy, renamed, back })
+		if (NLMISC::CFile::fileExists(f))
+			NLMISC::CFile::deleteFile(f);
+	ASSERT_TRUE(NLMISC::CFile::copyFile(copy, source));
+	std::string err;
+	TBytes original;
+	ASSERT_TRUE(readFileBytes(copy, original, err)) << err;
+	const SStreams before = readStreams(copy);
+
+	const std::string oldName = "FY_S2_palmtreeA_X";
+	const std::string newName = std::string(70, 'n') + "_tr\xc3\xa8s_\xe6\x97\xa5_\xf0\x9f\x8c\xb2";
+	CMaxDocument doc;
+	ASSERT_TRUE(doc.load(copy, err)) << err;
+	ASSERT_EQ(doc.sceneVersion(), Version9);
+	uint32 index = 0;
+	CNodeImpl *node = nodeNamed(doc, oldName, index);
+	ASSERT_TRUE(node) << "no node " << oldName << " in " << source;
+	ASSERT_TRUE(node->setUserName(newName, err)) << err;
+	ASSERT_TRUE(doc.saveCopy(renamed, err)) << err;
+
+	// a load of its own: the node of the same place has the new name
+	{
+		CMaxDocument fresh;
+		ASSERT_TRUE(fresh.load(renamed, err)) << err;
+		CNodeImpl *read = dynamic_cast<CNodeImpl *>(fresh.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(read);
+		EXPECT_EQ(ucstring(read->userName()).toUtf8(), newName);
+		uint32 again = 0;
+		EXPECT_FALSE(nodeNamed(fresh, oldName, again)) << "a node still has the old name";
+	}
+	// the streams: all but the Scene as they were, in their order
+	const SStreams after = readStreams(renamed);
+	ASSERT_EQ(after.S.size(), before.S.size());
+	bool summary = false;
+	for (size_t i = 0; i < before.S.size(); ++i)
+	{
+		EXPECT_EQ(after.S[i].first, before.S[i].first);
+		summary = summary || before.S[i].first == "\05DocumentSummaryInformation";
+		if (before.S[i].first != "Scene")
+			EXPECT_TRUE(after.S[i].second == before.S[i].second) << "the stream " << before.S[i].first << " changed";
+	}
+	EXPECT_TRUE(summary) << "the file has no summary stream";
+	// the Scene: the root chunk, its objects in storage order; the node's chunks
+	const TBytes *was = streamOf(before, "Scene");
+	const TBytes *now = streamOf(after, "Scene");
+	ASSERT_TRUE(was && now);
+	std::vector<SChunk> rootWas, rootNow, objectsWas, objectsNow;
+	ASSERT_TRUE(chunksOf(*was, 0, was->size(), rootWas) && rootWas.size() == 1);
+	ASSERT_TRUE(chunksOf(*now, 0, now->size(), rootNow) && rootNow.size() == 1);
+	ASSERT_TRUE(chunksOf(*was, rootWas[0].Pos + rootWas[0].Header, rootWas[0].Pos + rootWas[0].Size, objectsWas));
+	ASSERT_TRUE(chunksOf(*now, rootNow[0].Pos + rootNow[0].Header, rootNow[0].Pos + rootNow[0].Size, objectsNow));
+	ASSERT_EQ(objectsNow.size(), objectsWas.size());
+	ASSERT_LT(index, (uint32)objectsWas.size());
+	uint changed = 0;
+	for (size_t i = 0; i < objectsWas.size(); ++i)
+	{
+		if (i != index)
+		{
+			changed += chunkBytes(*was, objectsWas[i]) == chunkBytes(*now, objectsNow[i]) ? 0 : 1;
+			continue;
+		}
+		std::vector<SChunk> partsWas, partsNow;
+		ASSERT_TRUE(chunksOf(*was, objectsWas[i].Pos + objectsWas[i].Header, objectsWas[i].Pos + objectsWas[i].Size, partsWas));
+		ASSERT_TRUE(chunksOf(*now, objectsNow[i].Pos + objectsNow[i].Header, objectsNow[i].Pos + objectsNow[i].Size, partsNow));
+		ASSERT_EQ(partsNow.size(), partsWas.size());
+		uint names = 0;
+		for (size_t k = 0; k < partsWas.size(); ++k)
+		{
+			ASSERT_EQ(partsNow[k].Id, partsWas[k].Id);
+			if (partsWas[k].Id != 0x0962)
+			{
+				EXPECT_TRUE(chunkBytes(*was, partsWas[k]) == chunkBytes(*now, partsNow[k])) << "chunk 0x" << std::hex << partsWas[k].Id << " of the node changed";
+				continue;
+			}
+			++names;
+			// UTF-16 without a terminator, every character as given: 80 code units, the last character as two
+			const ucstring units = NLMISC::CUtfStringView(newName).toUtf16();
+			ASSERT_EQ(partsNow[k].Size - partsNow[k].Header, units.size() * 2);
+			EXPECT_EQ(units.size(), 80u);
+			EXPECT_EQ(0, memcmp(&(*now)[partsNow[k].Pos + partsNow[k].Header], units.c_str(), units.size() * 2));
+		}
+		EXPECT_EQ(1u, names);
+	}
+	EXPECT_EQ(0u, changed) << "objects other than the node changed";
+
+	// the name it had: the file as it was, byte for byte
+	node = dynamic_cast<CNodeImpl *>(doc.scene()->container()->getByStorageIndex(index));
+	ASSERT_TRUE(node);
+	ASSERT_TRUE(node->setUserName(oldName, err)) << err;
+	ASSERT_TRUE(doc.saveCopy(back, err)) << err;
+	TBytes backBytes;
+	ASSERT_TRUE(readFileBytes(back, backBytes, err)) << err;
+	EXPECT_TRUE(backBytes == original) << "the old name does not give the file back";
+	for (const std::string &f : { copy, renamed, back })
+		NLMISC::CFile::deleteFile(f);
 }
 
 /* end of file */

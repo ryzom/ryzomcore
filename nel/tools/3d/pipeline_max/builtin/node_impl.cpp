@@ -38,6 +38,7 @@
 // NeL includes
 // #include <nel/misc/debug.h>
 #include <nel/misc/common.h>
+#include <nel/misc/utf_string_view.h>
 
 // Project includes
 #include "../scene.h"
@@ -409,6 +410,87 @@ void CNodeImpl::setParent(INode *node)
 const ucstring &CNodeImpl::userName() const
 {
 	return m_UserName;
+}
+
+bool CNodeImpl::userNameWritable(std::string &why) const
+{
+	// (a node that was not read keeps its chunks as they are stored, and build writes them so)
+	if (m_ChunksOwnsPointers)
+	{
+		why = "the node was not read: its chunks are kept as they are stored";
+		return false;
+	}
+	if (!layoutVersionKnown(why))
+		return false;
+	return true;
+}
+
+bool CNodeImpl::userNameIsText(std::string &why) const
+{
+	for (ucstring::size_type i = 0; i < m_UserName.size(); ++i)
+	{
+		if (m_UserName[i] == 0)
+		{
+			why = NLMISC::toString("the stored name has a NUL at character %u of %u; no text gives it back in the form it was read", (uint32)i,
+			    (uint32)m_UserName.size());
+			return false;
+		}
+	}
+	if (NLMISC::CUtfStringView(NLMISC::CUtfStringView(m_UserName).toUtf8()).toUtf16() != m_UserName)
+	{
+		why = "the stored name is not valid UTF-16 (an unpaired surrogate); no text gives it back in the form it was read";
+		return false;
+	}
+	return true;
+}
+
+bool CNodeImpl::canSetUserName(const std::string &utf8, std::string &why) const
+{
+	if (!userNameWritable(why))
+		return false;
+	if (utf8.empty())
+	{
+		why = "a node needs a name: no file was seen with a node of an empty name";
+		return false;
+	}
+	// strict UTF-8: decoding and encoding again gives the same bytes (an invalid sequence decodes to a replacement
+	// character and would not)
+	const ucstring units = NLMISC::CUtfStringView(utf8).toUtf16();
+	if (NLMISC::CUtfStringView(units).toUtf8() != utf8)
+	{
+		why = "the name is not valid UTF-8";
+		return false;
+	}
+	for (ucstring::size_type i = 0; i < units.size(); ++i)
+	{
+		if (units[i] == 0)
+		{
+			why = "the name contains a NUL character";
+			return false;
+		}
+	}
+	return true;
+}
+
+bool CNodeImpl::setUserName(const std::string &utf8, std::string &why)
+{
+	if (!canSetUserName(utf8, why))
+		return false;
+	m_UserName = NLMISC::CUtfStringView(utf8).toUtf16();
+	return true;
+}
+
+bool CNodeImpl::setUserNameUnits(const ucstring &units, std::string &why)
+{
+	if (!userNameWritable(why))
+		return false;
+	if (units.empty())
+	{
+		why = "a node needs a name: no file was seen with a node of an empty name";
+		return false;
+	}
+	m_UserName = units;
+	return true;
 }
 
 IStorageObject *CNodeImpl::createChunkById(uint16 id, bool container)
