@@ -38,7 +38,8 @@ namespace NLMISC {
  * displayer streams the log lines, the labels and the title bar to it, and executes the
  * commands it sends back, the same way CWinDisplayer does with its own controls. The
  * connection is retried while the dashboard is away, and the recent history is replayed
- * on every connection.
+ * on every connection. A pipe or socket served by another user is refused
+ * (CLocalPipe::checkPeerUser): it would get the log and run commands as this user.
  *
  * Wire format: one message per line, fields separated by a tab, a backslash escaping
  * tab, newline, carriage return and backslash inside a field.
@@ -131,6 +132,8 @@ private:
 	std::string m_InBuffer;
 	bool m_Connected;
 	bool m_PathWarned;
+	// a peer of another user was refused, and said so; reset by a connection that passes
+	bool m_PeerWarned;
 	TTime m_LastConnectAttempt;
 	CLocalPipe m_Pipe;
 };

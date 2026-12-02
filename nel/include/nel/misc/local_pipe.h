@@ -70,6 +70,14 @@ public:
 	/// The process at the other end, as the system knows it: a dialler checks it reached the process it meant
 	bool getPeerProcessId(uint32 &pid, std::string &error) const;
 
+	/// Whether the other end runs as the current user: a dialler checks it did not reach a pipe or a socket that
+	/// another user made first under the name it was given. Windows: the owner of the pipe, which the process that
+	/// made its first instance set, is the user of this process, or the default owner of what this process makes
+	/// (the Administrators of an elevated process); the listening side passes, as the access list of
+	/// CLocalPipeListener admits the current user only. Elsewhere: the user of the process at the other end, as the
+	/// system tells it. False with the reason in error otherwise, and when the user cannot be read.
+	bool checkPeerUser(std::string &error) const;
+
 private:
 	friend class CLocalPipeListener;
 
