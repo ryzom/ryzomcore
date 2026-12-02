@@ -442,9 +442,12 @@ function build_thread_page($forum, $thread, &$num_posts)
 		// the subject is what a player typed when the thread was opened, and it
 		// went into the index unescaped, so escape it on the way back out
 		$safe_subject = ucfirst(displayable_string($thread_subject));
+		// the subject as a query value of the reply link: encoded, or a & or a #
+		// in it would change the thread the replies go to
+		$url_subject = htmlspecialchars(rawurlencode(ucfirst(trim(stripslashes((string)$thread_subject)))), ENT_QUOTES);
 
-		$inst_topic = fill_template(array('%%POSTS%%', '%%FORUM_POST%%', 						'%%FORUM%%', 									'%%UCFORUM%%', 												'%%THREAD%%', 									'%%PREVIOUS%%', '%%LINKS%%', '%%NEXT%%', '%%SUBJECT%%'),
-							   	  array($inst_post,  htmlspecialchars($forum, ENT_QUOTES),	htmlspecialchars(nameToURL($forum), ENT_QUOTES),	htmlspecialchars(convert_forum_name($forum), ENT_QUOTES),	htmlspecialchars($thread, ENT_QUOTES), 		$link_previous, $links_str,  $link_next, $safe_subject),
+		$inst_topic = fill_template(array('%%POSTS%%', '%%FORUM_POST%%', 						'%%FORUM%%', 									'%%UCFORUM%%', 												'%%THREAD%%', 									'%%PREVIOUS%%', '%%LINKS%%', '%%NEXT%%', '%%SUBJECT%%', '%%URLSUBJECT%%'),
+							   	  array($inst_post,  htmlspecialchars($forum, ENT_QUOTES),	htmlspecialchars(nameToURL($forum), ENT_QUOTES),	htmlspecialchars(convert_forum_name($forum), ENT_QUOTES),	htmlspecialchars($thread, ENT_QUOTES), 		$link_previous, $links_str,  $link_next, $safe_subject, $url_subject),
 							   	  $topic_main);
 
 		$pagename = $thread_dir."thread_$thread".($page==0 ? '' : '_'.$page).'.html';

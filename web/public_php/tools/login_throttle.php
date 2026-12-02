@@ -27,6 +27,11 @@ define('REGISTER_THROTTLE_PER_ADDRESS', 5);
 // Rows are dropped a day after they were written.
 define('LOGIN_THROTTLE_KEEP', 86400);
 
+// The limit of an account from all addresses does not apply to an address
+// that signed in to that account in the last 30 days: others cannot keep the
+// owner out by failing 100 times from 10 addresses.
+define('LOGIN_THROTTLE_KNOWN_KEEP', 30 * 86400);
+
 /**
  * The address of this request as counted: an IPv6 address by its /64, which
  * one host usually has whole.
@@ -43,6 +48,12 @@ function loginThrottleAddress()
 		return inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8)) . '/64';
 	}
 	return inet_ntop($bin);
+}
+
+function loginThrottleAddressIsLoopback()
+{
+	$address = isset($_SERVER['REMOTE_ADDR']) ? (string)$_SERVER['REMOTE_ADDR'] : '';
+	return $address === '::1' || preg_match('/^(::ffff:)?127\.[0-9]+\.[0-9]+\.[0-9]+$/D', $address) === 1;
 }
 
 /**
@@ -66,8 +77,8 @@ function loginThrottleInsert($db, $kind, $account)
 	$stmt->execute(array(':kind' => $kind, ':account' => $account, ':address' => loginThrottleAddress(), ':at' => $now));
 	$id = (int)$db->lastInsertId();
 	// keep the table small: the old rows go a few at a time
-	$stmt = $db->prepare('DELETE FROM login_failure WHERE at < :before LIMIT 100');
-	$stmt->execute(array(':before' => $now - LOGIN_THROTTLE_KEEP));
+	$stmt = $db->prepare("DELETE FROM login_failure WHERE ((kind <> 'success' AND at < :before) OR (kind = 'success' AND at < :knownBefore)) LIMIT 100");
+	$stmt->execute(array(':before' => $now - LOGIN_THROTTLE_KEEP, ':knownBefore' => $now - LOGIN_THROTTLE_KNOWN_KEEP));
 	return $id;
 }
 
@@ -90,11 +101,17 @@ function loginThrottleBegin($db, $account)
 	$id = loginThrottleInsert($db, 'login', $account);
 	$since = time() - LOGIN_THROTTLE_WINDOW;
 	$address = loginThrottleAddress();
-	// this attempt is counted too, so the limits are passed when exceeded
-	$refused = loginThrottleCount($db, 'login', 'address = :address', array(':address' => $address), $since) > LOGIN_THROTTLE_PER_ADDRESS;
+	// this attempt is counted too, so the limits are passed when exceeded;
+	// the limit of an address leaves loopback out: every program of the machine
+	// (and a page in its browser) shares that address, and would lock the logins
+	// of the developer who runs a shard there
+	$refused = !loginThrottleAddressIsLoopback()
+		&& loginThrottleCount($db, 'login', 'address = :address', array(':address' => $address), $since) > LOGIN_THROTTLE_PER_ADDRESS;
 	if (!$refused && $account !== '') {
-		$refused = loginThrottleCount($db, 'login', 'account = :account AND address = :address', array(':account' => $account, ':address' => $address), $since) > LOGIN_THROTTLE_PER_ACCOUNT_AND_ADDRESS
-			|| loginThrottleCount($db, 'login', 'account = :account', array(':account' => $account), $since) > LOGIN_THROTTLE_PER_ACCOUNT;
+		$refused = loginThrottleCount($db, 'login', 'account = :account AND address = :address', array(':account' => $account, ':address' => $address), $since) > LOGIN_THROTTLE_PER_ACCOUNT_AND_ADDRESS;
+		if (!$refused
+			&& loginThrottleCount($db, 'success', 'account = :account AND address = :address', array(':account' => $account, ':address' => $address), time() - LOGIN_THROTTLE_KNOWN_KEEP) == 0)
+			$refused = loginThrottleCount($db, 'login', 'account = :account', array(':account' => $account), $since) > LOGIN_THROTTLE_PER_ACCOUNT;
 	}
 	return array($id, $refused);
 }
@@ -109,8 +126,10 @@ function loginThrottleClear($db, $account)
 {
 	if ($account === '')
 		return;
-	$stmt = $db->prepare("DELETE FROM login_failure WHERE kind = 'login' AND account = :account AND address = :address");
+	$stmt = $db->prepare("DELETE FROM login_failure WHERE (kind = 'login' OR kind = 'success') AND account = :account AND address = :address");
 	$stmt->execute(array(':account' => $account, ':address' => loginThrottleAddress()));
+	// this address is now known to the account (LOGIN_THROTTLE_KNOWN_KEEP)
+	loginThrottleInsert($db, 'success', $account);
 }
 
 /**

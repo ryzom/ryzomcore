@@ -34,12 +34,9 @@
 	$page_max = 50;
 	// Access gate: REMOTE_ADDR must match $StatsPrivateNetwork (from
 	// login/config.php / config_user.php), or the request must carry a
-	// matching $StatsQuerySecret. Default network is the historical
-	// 192.168.1.* allowlist — override it on real deployments.
+	// matching $StatsQuerySecret. The network is empty by default: token only.
 	global $StatsPrivateNetwork, $StatsQuerySecret;
-	$private_network = (isset($StatsPrivateNetwork) && $StatsPrivateNetwork !== '')
-		? $StatsPrivateNetwork
-		: '/^192\\.168\\.1\\./';
+	$private_network = (isset($StatsPrivateNetwork) && is_string($StatsPrivateNetwork)) ? $StatsPrivateNetwork : '';
 	$stats_query_secret = isset($StatsQuerySecret) ? (string)$StatsQuerySecret : '';
 
 

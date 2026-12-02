@@ -2,6 +2,10 @@
 
 $NEL_SETUP_SESSION = true;
 
+// pages of another site cannot show these in a frame and have them clicked
+header('X-Frame-Options: SAMEORIGIN');
+header("Content-Security-Policy: frame-ancestors 'self'");
+
 // This session is what stands between a visitor and the installer. Keep the
 // cookie out of reach of page script and off cross site posts, and ask for
 // the secure flag when the request arrived over tls.
@@ -44,17 +48,35 @@ function setup_request_is_local()
 	// a web server that takes the client address from a request header (as
 	// mod_remoteip or real_ip do for a trusted proxy) lets the request choose
 	// REMOTE_ADDR; the local end of the connection it cannot choose
-	return setup_addr_is_loopback(isset($_SERVER['REMOTE_ADDR']) ? (string)$_SERVER['REMOTE_ADDR'] : '')
-		&& setup_addr_is_loopback(isset($_SERVER['SERVER_ADDR']) ? (string)$_SERVER['SERVER_ADDR'] : '');
+	if (!setup_addr_is_loopback(isset($_SERVER['REMOTE_ADDR']) ? (string)$_SERVER['REMOTE_ADDR'] : '')
+		|| !setup_addr_is_loopback(isset($_SERVER['SERVER_ADDR']) ? (string)$_SERVER['SERVER_ADDR'] : ''))
+		return false;
+	// and a local host name: a page of another site that points its own name
+	// at 127.0.0.1 (DNS rebinding) reaches this server from this machine too,
+	// with its own name in Host, and can then read the answers
+	$host = strtolower(isset($_SERVER['HTTP_HOST']) ? (string)$_SERVER['HTTP_HOST'] : '');
+	$host = preg_replace('/:[0-9]+$/', '', $host);
+	return $host === 'localhost' || $host === '127.0.0.1' || $host === '[::1]';
 }
 
-function setup_install_key()
+// The install key, or '' when there is none or it is not usable, with the
+// reason in $problem: a key is printable ASCII, at least 16 characters (a file
+// saved as UTF-16, as PowerShell's > writes it, is not).
+function setup_install_key(&$problem)
 {
+	$problem = '';
 	$file = dirname(dirname(__DIR__)) . '/private_php/setup_install_key.txt';
 	if (!is_file($file))
 		return '';
-	$key = trim((string)@file_get_contents($file));
-	return strlen($key) >= 16 ? $key : '';
+	$key = (string)@file_get_contents($file);
+	if (substr($key, 0, 3) === "\xEF\xBB\xBF")
+		$key = substr($key, 3); // UTF-8 byte order mark
+	$key = trim($key);
+	if (!preg_match('/^[\x21-\x7E]{16,}$/D', $key)) {
+		$problem = 'The install key in <code>private_php/setup_install_key.txt</code> cannot be used: it must be at least 16 printable ASCII characters without spaces, saved as plain ASCII or UTF-8.';
+		return '';
+	}
+	return $key;
 }
 
 function setup_install_gate_page($message, $showForm)
@@ -104,10 +126,11 @@ if (file_exists( '../config.php')) {
 } else {
 	session_start();
 	if (!setup_request_is_local() && (!isset($_SESSION['nelSetupInstallKey']) || $_SESSION['nelSetupInstallKey'] !== 1)) {
-		$installKey = setup_install_key();
+		$installKey = setup_install_key($installKeyProblem);
 		$intro = '<p>This site is not installed yet. The installer is served to the server itself: open <code>/setup/</code> there through <code>localhost</code>, or run <code>php setup/setup_cli.php install</code> in the public PHP folder.</p>';
 		if ($installKey === '') {
-			setup_install_gate_page($intro . '<p>To install from another machine, put an install key of at least 16 characters in <code>private_php/setup_install_key.txt</code> on the server (beside <code>public_php</code>, outside the web root), then reload this page.</p>', false);
+			$keyProblem = ($installKeyProblem !== '') ? '<div class="alert alert-danger" role="alert">' . $installKeyProblem . '</div>' : '';
+			setup_install_gate_page($keyProblem . $intro . '<p>To install from another machine, put an install key of at least 16 characters in <code>private_php/setup_install_key.txt</code> on the server (beside <code>public_php</code>, outside the web root), then reload this page.</p>', false);
 			throw new SystemExit();
 		}
 		if (isset($_POST['nelSetupInstallKey']) && is_string($_POST['nelSetupInstallKey']) && hash_equals($installKey, $_POST['nelSetupInstallKey'])) {

@@ -32,9 +32,62 @@ foreach ($_SESSION['setup_auth_failures'] as $ts) {
 $_SESSION['setup_auth_failures'] = $failures;
 $setupThrottled = count($failures) >= 10;
 
+// A post that another site makes the browser send is refused before it is
+// counted: it cannot read the answer, so it is no guess, but counted it would
+// lock the setup password for everyone (the session cookie does not come with
+// it, so only the count below would see it). The browser says so in
+// Sec-Fetch-Site; the Origin is compared only for browsers without it, as a
+// proxy that sends its own Host (nginx and Apache do by default) makes it differ
+// on every post, and some privacy settings send 'null'.
+$setupCrossSite = isset($_SERVER['HTTP_SEC_FETCH_SITE']) && $_SERVER['HTTP_SEC_FETCH_SITE'] === 'cross-site';
+if (!isset($_SERVER['HTTP_SEC_FETCH_SITE']) && isset($_SERVER['HTTP_ORIGIN']) && is_string($_SERVER['HTTP_ORIGIN']) && $_SERVER['HTTP_ORIGIN'] !== '') {
+	$originParts = parse_url($_SERVER['HTTP_ORIGIN']);
+	$originHost = (is_array($originParts) && isset($originParts['host']))
+		? strtolower($originParts['host'] . (isset($originParts['port']) ? ':' . $originParts['port'] : '')) : '';
+	$requestHost = strtolower(isset($_SERVER['HTTP_HOST']) ? (string)$_SERVER['HTTP_HOST'] : '');
+	// the scheme is left out: behind a proxy that ends tls, the page sees http
+	$setupCrossSite = ($originHost !== $requestHost);
+}
+if ($setupCrossSite)
+	$setupThrottled = true;
+
+// A request without the cookie starts a new session, and with it a new count:
+// the attempts are counted in the NeL database as well, like the sign ins of
+// the game and the account tool (tools/login_throttle.php, account 'setup').
+// Before the upgrade that creates that table (setup version 16), and without a
+// NeL database, the count of the session is all there is.
+$throttleDb = null;
+$throttleId = 0;
+if (!$setupThrottled) {
+	require_once('tools/account_common.php');
+	require_once('tools/login_throttle.php');
+	try {
+		$throttleDb = getDatabase($cfg['db']['shard']['host'], $cfg['db']['shard']['port'], $cfg['db']['shard']['user'], $cfg['db']['shard']['pass'], $cfg['db']['shard']['name']);
+		list($throttleId, $dbThrottled) = loginThrottleBegin($throttleDb, 'setup');
+		if ($dbThrottled) {
+			loginThrottleForget($throttleDb, $throttleId);
+			$setupThrottled = true;
+		}
+	} catch (PDOException $e) {
+		error_log('setup auth: the login throttle of the NeL database is not available: ' . $e->getMessage());
+		$throttleDb = null;
+	}
+}
+
 if ($setupThrottled) {
-	printalert("danger", "Too many failed attempts. Please wait a few minutes and try again.");
-} elseif (isset($_POST['nelSetupPassword']) && hash_equals((string)$NEL_SETUP_PASSWORD, (string)$_POST['nelSetupPassword'])) {
+	if ($setupCrossSite)
+		printalert("danger", "This form was not sent from a page of this site. Nothing was checked.");
+	else
+		printalert("danger", "Too many failed attempts. Please wait a few minutes and try again.");
+} elseif (isset($_POST['nelSetupPassword']) && is_string($_POST['nelSetupPassword']) && hash_equals((string)$NEL_SETUP_PASSWORD, $_POST['nelSetupPassword'])) {
+
+if ($throttleDb) {
+	try {
+		loginThrottleClear($throttleDb, 'setup');
+	} catch (PDOException $e) {
+		error_log('setup auth: login throttle clear failed: ' . $e->getMessage());
+	}
+}
 
 // drop any session id the caller may have planted before auth
 session_regenerate_id(true);

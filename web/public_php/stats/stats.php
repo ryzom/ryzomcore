@@ -32,9 +32,7 @@
 	$page_max = 100;
 	// Detailed die2() output only for this network (from login/config.php).
 	global $StatsPrivateNetwork;
-	$private_network = (isset($StatsPrivateNetwork) && $StatsPrivateNetwork !== '')
-		? $StatsPrivateNetwork
-		: '/^192\\.168\\.1\\./';
+	$private_network = (isset($StatsPrivateNetwork) && is_string($StatsPrivateNetwork)) ? $StatsPrivateNetwork : '';
 	$page_name = "stats.php";
 
 	
@@ -55,7 +53,7 @@
 	function die2($debug_str = "")
 	{
 		global $private_network;
-		if ( preg_match($private_network, getIp()) )
+		if ( $private_network !== '' && preg_match($private_network, getIp()) )
 		{
 			die($debug_str);
 		}

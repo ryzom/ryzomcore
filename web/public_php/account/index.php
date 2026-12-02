@@ -7,6 +7,10 @@
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
 
+// pages of another site cannot show these in a frame and have them clicked
+header('X-Frame-Options: SAMEORIGIN');
+header("Content-Security-Policy: frame-ancestors 'self'");
+
 // the page files run through this one only
 define('NEL_ACCOUNT_TOOL', 1);
 

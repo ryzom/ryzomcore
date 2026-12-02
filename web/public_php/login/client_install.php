@@ -12,7 +12,9 @@
 	// global var
 	$link = NULL;
 	$dev_ip="192.168.1.169"; //ip where sql error are displayed
-	$private_network = "/192\.168\.1\./i"; //ip where the cmd=log&msg=dump function works
+	// the network that gets the detailed error messages (login/config.php);
+	// empty, the default, is none
+	$private_network = (isset($StatsPrivateNetwork) && is_string($StatsPrivateNetwork)) ? $StatsPrivateNetwork : '';
 
 	// Peer address only. HTTP_CLIENT_IP / X-Forwarded-For are set by the
 	// caller, so trusting them would let anyone claim a private address and
@@ -30,7 +32,7 @@
 	function die2($debug_str = '') // some callers pass nothing: keep the param optional
 	{
 		global $private_network;
-		if ( preg_match($private_network, getIp()) )
+		if ( $private_network !== '' && preg_match($private_network, getIp()) )
 		{
 			die($debug_str);
 		}

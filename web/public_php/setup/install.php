@@ -146,7 +146,7 @@ $shardWin = (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN');
 	}
 	if ($continue) {
 		if ($roleService) {
-			$continue = validate_writable($continue, "login/logs/") && $continue;
+			// the login script logs outside the web root (login/config.php), not in login/logs
 			$continue = validate_writable($continue, "admin/graphs_output/") && $continue;
 			$continue = validate_writable($continue, "admin/templates/default_c/") && $continue;
 		}

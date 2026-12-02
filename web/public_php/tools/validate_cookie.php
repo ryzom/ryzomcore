@@ -16,37 +16,8 @@
 		return $ret;
 	}
 
-	// NLMISC::lowbias32 (hash-prospector variant), 32-bit unsigned throughout
-	function lowbias32($x)
-	{
-		$x = ($x ^ ($x >> 16)) & 0xFFFFFFFF;
-		$x = ($x * 0x21f0aaad) & 0xFFFFFFFF;
-		$x = ($x ^ ($x >> 15)) & 0xFFFFFFFF;
-		$x = ($x * 0x735a2d97) & 0xFFFFFFFF;
-		$x = ($x ^ ($x >> 15)) & 0xFFFFFFFF;
-		return $x;
-	}
-
-	// CInetAddress(ipStr).hash32() as the login service computes it when it
-	// builds the cookie: the address stored as an IPv4-mapped IPv6 address,
-	// mixed 32 bits at a time (little endian) through lowbias32, then one
-	// final round folding in the port -- always 0 for a bare address string.
-	// Returns false when the address does not parse.
-	function addressHash32($ipStr)
-	{
-		$bin = @inet_pton((string)$ipStr);
-		if ($bin === false)
-			return false;
-		if (strlen($bin) == 4)
-			$bin = str_repeat("\x00", 10)."\xff\xff".$bin;
-		$h = 0;
-		for ($i = 0; $i < 16; $i += 4)
-		{
-			$chunk = ord($bin[$i]) | (ord($bin[$i+1]) << 8) | (ord($bin[$i+2]) << 16) | (ord($bin[$i+3]) << 24);
-			$h = lowbias32($h ^ $chunk);
-		}
-		return lowbias32($h); // ^ port, which is 0 here
-	}
+	// the address binding of the login cookie (lowbias32, addressHash32)
+	require_once(dirname(__FILE__).'/address_hash.php');
 
 	function validateCookie(&$userId, &$domainId, &$charId)
 	{
@@ -145,16 +116,61 @@
 		return $slot & 0xf;
 	}
 
+	// The secret of the Ring form tokens, kept in the setting table of the NeL
+	// database and made the first time it is needed (the account tool's Dev
+	// page shows only the settings it manages). '' when it cannot be had,
+	// which refuses every Ring action.
+	function ringFormSecret()
+	{
+		static $secret = null;
+		if ($secret !== null)
+			return $secret;
+		$secret = '';
+		global $DBHost, $DBPort, $DBUserName, $DBPassword, $DBName;
+		$link = @mysqli_connect($DBHost, $DBUserName, $DBPassword, $DBName, $DBPort);
+		if (!$link)
+		{
+			error_log('ringFormSecret: cannot connect to the NeL database');
+			return $secret;
+		}
+		$query = "SELECT value FROM setting WHERE setting = 'ring_form_secret'";
+		$result = @mysqli_query($link, $query);
+		$row = $result ? mysqli_fetch_row($result) : null;
+		if (!$row)
+		{
+			$fresh = bin2hex(random_bytes(32));
+			// two first requests at once: the one that inserts first wins, and
+			// both read its value back
+			@mysqli_query($link, "INSERT IGNORE INTO setting (setting, value) VALUES ('ring_form_secret', '".mysqli_real_escape_string($link, $fresh)."')");
+			$result = @mysqli_query($link, $query);
+			$row = $result ? mysqli_fetch_row($result) : null;
+		}
+		if ($row && strlen($row[0]) >= 32)
+			$secret = $row[0];
+		else if ($row)
+			error_log('ringFormSecret: the ring_form_secret setting of the NeL database is shorter than 32 characters; delete its row and the Ring pages make a new one');
+		else
+			error_log('ringFormSecret: the setting table of the NeL database has no ring_form_secret and none could be written');
+		mysqli_close($link);
+		return $secret;
+	}
+
 	// The Ring pages act for the character of the login cookie, and the
 	// in-game browser sends that cookie with every request to this host,
 	// also with a form or a page refresh that a page of another site makes it
-	// send. Each form of these pages therefore carries this token, made from
-	// the cookie, which other sites do not know.
+	// send. Each form of these pages therefore carries this token. It is made
+	// with a secret of the server: the cookie reaches the trusted hosts and
+	// the logs, and whoever knows it could otherwise compute the token and
+	// have the player's own client post it, from the address the cookie is
+	// bound to.
 	function ringFormToken()
 	{
 		if (!isset($_COOKIE['ryzomId']) || !is_string($_COOKIE['ryzomId']))
 			return '';
-		return hash_hmac('sha256', 'ring-form', $_COOKIE['ryzomId']);
+		$secret = ringFormSecret();
+		if ($secret === '')
+			return '';
+		return hash_hmac('sha256', 'ring-form|'.getCharSlot().'|'.$_COOKIE['ryzomId'], $secret);
 	}
 
 	function ringFormTokenField()
@@ -166,6 +182,12 @@
 	// a post from a form of these pages stops here.
 	function requireRingFormPost()
 	{
+		if (ringFormSecret() === '')
+		{
+			echo "The Ring pages cannot check their forms on this server: they could not read or make the ring_form_secret setting (at least 32 characters) in the NeL database. The database user of the web pages needs INSERT on the setting table once; the server log says what failed. Nothing was done.<br>";
+			echo '<a href="'.ringStartPage().'">Return to main</a>';
+			die();
+		}
 		$token = ringFormToken();
 		if ($_SERVER['REQUEST_METHOD'] !== 'POST' || $token === ''
 			|| !isset($_POST['ringToken']) || !is_string($_POST['ringToken'])

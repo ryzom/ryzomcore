@@ -365,7 +365,7 @@ function run_install($opts)
 	// Validate writable directories
 	$continue = true;
 	if ($roleService) {
-		$continue = cli_validate_writable('login/logs/') && $continue;
+		// the login script logs outside the web root (login/config.php), not in login/logs
 		$continue = cli_validate_writable('admin/graphs_output/') && $continue;
 		$continue = cli_validate_writable('admin/templates/default_c/') && $continue;
 	}
