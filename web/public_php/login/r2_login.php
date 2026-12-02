@@ -145,6 +145,10 @@
 			// $_SERVER['PATH_TRANSLATED'] = 'r:/code/ryzom/www/login//r2_login.php'
 			// $_SERVER['SCRIPT_FILENAME'] = 'r:/code/ryzom/www/login//r2_login.php'
 			global $LogRelativePath;
+			// without the path (config.php not read yet) the log would land
+			// next to this script, in the web root: write nothing then
+			if (!isset($LogRelativePath) || $LogRelativePath === '')
+				return false;
 			$pathInfo = pathinfo(__FILE__);
 			$logPath = $pathInfo['dirname'].'/'.$LogRelativePath;
 			if (!is_dir($logPath))

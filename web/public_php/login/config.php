@@ -2,6 +2,12 @@
 
 // This file contains all variables needed by other php scripts
 
+// !! IMPORTANT !! keep these outside public webroot
+// Set before anything else: the root config.php ends the request with the
+// maintenance answer while an upgrade is pending, and r2_login.php logs
+// that answer (and any error on the way) with this path.
+$LogRelativePath = '../../logs/';
+
 require_once dirname(__DIR__).'/config.php';
 // the shared account name rule, enforced wherever an account is created
 require_once dirname(__DIR__).'/tools/account_name.php';
@@ -13,9 +19,6 @@ require_once dirname(__DIR__).'/tools/account_name.php';
 // checks its results by hand; keep the classic reporting mode.
 if (function_exists('mysqli_report'))
 	mysqli_report(MYSQLI_REPORT_OFF);
-
-// !! IMPORTANT !! keep these outside public webroot
-$LogRelativePath = '../../logs/';
 
 // ----------------------------------------------------------------------------------------
 // Variables for nel database access
