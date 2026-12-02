@@ -4,6 +4,12 @@ The web side of a Ryzom Core shard. `public_php` is the web root: `setup` (insta
 
 ## Upgrade notes
 
+### Password guessing is limited by account and by address
+
+The setup version is now 16, and the upgrade (`setup/upgrade.php`, or `php setup_cli.php upgrade`) runs `nel_00009.sql`, which adds the table `login_failure` to the NeL database. Until the upgrade has run, the pages answer with the maintenance page and the login script with its maintenance message.
+
+The login script of the game and the account tool count the failed sign ins there, by account and by address, so a new session or connection no longer starts the count again (the account tool counted in its session, the login script not at all). A sign in is refused while, in the last 15 minutes, its account has failed 10 times from its address, 100 times from any address, or its address has failed 30 times for any login; the game client then shows "Too many failed attempts, please try again in a few minutes" (2005). A name that has no account counts for its address only. A sign in that succeeds clears the failures of its account from its address. The account tool also refuses a sixth registration from one address within an hour. An IPv6 address counts by its /64. Behind a reverse proxy that does not pass the client address to PHP, every client has the address of the proxy, and the limit by address becomes one for the whole site. The limits are at the top of `tools/login_throttle.php`, and rows older than a day are deleted as new ones are written.
+
 ### The Ring pages over https
 
 The login answer now gives the Ring page addresses with the scheme of the login request: a client that logs in over https gets `https://` addresses for the `web_host` and `web_host_php` of its domain (they used to be `http://` always). The session cookie of a login over https is marked secure, so it never reached the Ring pages over http, and the client trusts web pages over https only (`WebIgTrustedHttpsOnly`, on by default). A domain whose login runs over https needs its Ring web host to answer over https too. The alert mail of the login (a privileged account logging in while its linked account is online) is now sent only to the `$LoginAlertMailTo` of the site configuration, from `$LoginAlertMailFrom` (see `config_user.php`); it used to go to a fixed address.

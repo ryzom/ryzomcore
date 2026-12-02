@@ -19,6 +19,7 @@
 	include_once('../tools/domain_info.php');
 	include_once('../tools/shard_access.php');
 	include_once('../tools/account_common.php'); // the password length rule of the account tool
+	include_once('../tools/login_throttle.php');
 	include_once('login_service_itf.php');
 	include_once('../ring/join_shard.php');
 
@@ -134,6 +135,21 @@
 				// empty cookie, this mean the user id can't be validated by the LS
 				echo errorMsgBlock(BASE_TRANSLATED_LS_ERROR_NUM + $resultCode, $resultCode, $errorString, $userId);
 			}
+		}
+	}
+
+	// Runs a clean up of the login throttle (tools/login_throttle.php); a
+	// database error there is logged, and the login answers as it would.
+	function throttleQuietly($function, $db, $arg)
+	{
+		try
+		{
+			$function($db, $arg);
+		}
+		catch (PDOException $e)
+		{
+			$logFile = new CWwwLog();
+			$logFile->logStr('login throttle: '.$function.' failed: '.$e->getMessage());
 		}
 	}
 
@@ -255,13 +271,42 @@
 		die();
 	case 'login':
 		$domainId = -1;
+		// Password guessing is limited by account and by address, in the NeL
+		// database, so a guesser gains nothing from new connections or
+		// sessions (tools/login_throttle.php). The attempt is written first
+		// and stays when the name or the password is refused.
+		try
+		{
+			$throttleDb = getDatabase($DBHost, $DBPort, $DBUserName, $DBPassword, $DBName);
+			$throttleAccount = loginThrottleAccount($throttleDb, $reqLogin);
+			list($throttleId, $throttled) = loginThrottleBegin($throttleDb, $throttleAccount);
+		}
+		catch (PDOException $e)
+		{
+			die(errorMsgBlock(3004, 'main', $DBHost, $DBUserName));
+		}
+		if ($throttled)
+		{
+			// not a guess: the password was not looked at
+			throttleQuietly('loginThrottleForget', $throttleDb, $throttleId);
+			setMsgLanguage($submittedLang);
+			echo '0:'.errorMsg(2005);
+			break;
+		}
 		// client sent is login info
+		$LoginCredentialRefused = false;
 		if (!checkUserValidity($reqLogin, $reqPassword, $reqClientApp, $cp, $id, $reason, $priv, $extended, $domainId, $submittedLang))
 		{
+			// the attempt counts when the name or the password was refused,
+			// not for the refusals that come after the password was right
+			// (closed domain and such)
+			if (!$LoginCredentialRefused)
+				throttleQuietly('loginThrottleForget', $throttleDb, $throttleId);
 			echo '0:'.$reason;
 		}
 		else
 		{
+			throttleQuietly('loginThrottleClear', $throttleDb, $throttleAccount);
 
 			// retreive the domain info
 			$domainInfo = getDomainInfo($domainId);
@@ -452,6 +497,7 @@
 			{
 				$reason = errorMsg(2001, $login, 'checkUserValidity');
 				$res = false;
+				$GLOBALS['LoginCredentialRefused'] = true;
 			}
 		}
 		else
@@ -475,6 +521,7 @@
 			{
 				$reason = errorMsg(2004, 'user');
 				$res = false;
+				$GLOBALS['LoginCredentialRefused'] = true;
 			}
 			// compare without leaking where the two values stop matching
 			elseif (($cp && hash_equals($stored, $password)) || (!$cp && hash_equals($stored, (string)crypt($password, get_salt($stored)))))
@@ -598,6 +645,7 @@
 			{
 				$reason = errorMsg(2004, 'user');
 				$res = false;
+				$GLOBALS['LoginCredentialRefused'] = true;
 			}
 		}
 		mysqli_close($link);

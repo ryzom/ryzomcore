@@ -11,8 +11,6 @@ $pageTitle = 'Sign In';
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_submit'])) {
 	if (!csrfValidate()) {
 		$error = 'Invalid form submission. Please try again.';
-	} elseif (accountLoginThrottled()) {
-		$error = 'Too many failed sign-in attempts. Please wait a few minutes and try again.';
 	} else {
 		$login = isset($_POST['login']) ? trim($_POST['login']) : '';
 		$password = isset($_POST['password']) ? $_POST['password'] : '';
@@ -22,17 +20,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_submit'])) {
 		} else {
 			try {
 				$db = getNelDatabase();
-				$stmt = $db->prepare('SELECT UId, Login, Password, Email, Privilege FROM user WHERE Login = :login');
-				$stmt->execute(array(':login' => $login));
-				$user = $stmt->fetch();
-
-				if ($user && verifyPassword($password, $user['Password'])) {
-					accountLoginClearFailures();
-					accountSignIn($user);
-					redirect('home');
+				// the attempts are counted in the database, by account and by
+				// address, as for the login of the game (tools/login_throttle.php):
+				// a new session gives a guesser nothing
+				$throttleAccount = loginThrottleAccount($db, $login);
+				list($throttleId, $throttled) = loginThrottleBegin($db, $throttleAccount);
+				if ($throttled) {
+					loginThrottleForget($db, $throttleId);
+					$error = 'Too many failed sign-in attempts. Please wait a few minutes and try again.';
 				} else {
-					accountLoginRecordFailure();
-					$error = 'Invalid username or password.';
+					$stmt = $db->prepare('SELECT UId, Login, Password, Email, Privilege FROM user WHERE Login = :login');
+					$stmt->execute(array(':login' => $login));
+					$user = $stmt->fetch();
+
+					if ($user && verifyPassword($password, $user['Password'])) {
+						// a failed clean up of the count must not refuse a right password
+						try {
+							loginThrottleClear($db, $throttleAccount);
+						} catch (PDOException $e) {
+							error_log('account tool: login throttle clear failed: ' . $e->getMessage());
+						}
+						accountSignIn($user);
+						redirect('home');
+					} else {
+						// the attempt stays and counts
+						$error = 'Invalid username or password.';
+					}
 				}
 			} catch (PDOException $e) {
 				$error = 'Database connection failed. Please try again later.';

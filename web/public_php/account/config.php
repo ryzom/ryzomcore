@@ -13,6 +13,8 @@ require_once(dirname(dirname(__FILE__)) . '/tools/account_name.php');
 // the database connection, the password functions and the account creation
 // that the setup shares with this tool
 require_once(dirname(dirname(__FILE__)) . '/tools/account_common.php');
+// the failed sign ins and registrations, counted with the login script
+require_once(dirname(dirname(__FILE__)) . '/tools/login_throttle.php');
 // what the permission rows of an account give it on a shard, the rule the
 // login script goes by
 require_once(dirname(dirname(__FILE__)) . '/tools/shard_access.php');
@@ -190,10 +192,13 @@ function hasAnyPriv($privileges, $privList)
 }
 
 /**
- * Simple per-session throttle for password / registration attempts.
- * Returns true when the caller should refuse the attempt.
+ * Simple per-session throttle for the password checks of a signed-in session
+ * (password and e-mail changes) and for registration attempts. Returns true
+ * when the caller should refuse the attempt. Sign ins, and registrations by
+ * address, are counted in the database (tools/login_throttle.php), which a new
+ * session does not reset.
  *
- * @param string $bucket  Session key suffix (login, register, password)
+ * @param string $bucket  Session key suffix (register, password)
  */
 function accountActionThrottled($bucket = 'login')
 {
@@ -226,22 +231,6 @@ function accountActionRecordFailure($bucket = 'login')
 function accountActionClearFailures($bucket = 'login')
 {
 	unset($_SESSION['account_throttle_' . $bucket]);
-}
-
-/** @deprecated use accountActionThrottled('login') */
-function accountLoginThrottled()
-{
-	return accountActionThrottled('login');
-}
-
-function accountLoginRecordFailure()
-{
-	accountActionRecordFailure('login');
-}
-
-function accountLoginClearFailures()
-{
-	accountActionClearFailures('login');
 }
 
 /**

@@ -47,10 +47,19 @@ if (!$registrationOpen) {
 			// Default permissions based on domain access setting
 			$accessSetting = getSetting('default_access_domains', 'ds_open');
 
-			// Refuses a taken username or email, else creates the user in
-			// the nel user table with its permissions
-			$created = accountCreate($db, $login, $email, $password, $confirm,
-				$defaultPriv, explode(',', $accessSetting));
+			// Registrations from one address are also limited in the
+			// database, which a new session does not reset
+			// (tools/login_throttle.php); every attempt counts.
+			list($throttleId, $throttled) = registerThrottleBegin($db);
+			if ($throttled) {
+				loginThrottleForget($db, $throttleId);
+				$created = array('error' => 'Too many registration attempts. Please wait a few minutes and try again.', 'uid' => 0);
+			} else {
+				// Refuses a taken username or email, else creates the user in
+				// the nel user table with its permissions
+				$created = accountCreate($db, $login, $email, $password, $confirm,
+					$defaultPriv, explode(',', $accessSetting));
+			}
 			if ($created['error'] !== '') {
 				$error = $created['error'];
 			} else {

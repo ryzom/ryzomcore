@@ -57,6 +57,11 @@ $ErrMsgs[2004]['fr'] = "Mot de passe erroné";
 $ErrMsgs[2004]['de'] = "Falsches Passwort";
 $ErrMsgs[2004]['log'] = false;
 
+$ErrMsgs[2005]['en'] = "Too many failed attempts, please try again in a few minutes";
+$ErrMsgs[2005]['fr'] = "Trop de tentatives échouées, merci de réessayer dans quelques minutes";
+$ErrMsgs[2005]['de'] = "Zu viele fehlgeschlagene Versuche, bitte versuche es in ein paar Minuten nochmals";
+$ErrMsgs[2005]['log'] = false;
+
 // Translated Login Service error messages
 define('BASE_TRANSLATED_LS_ERROR_NUM', 2100);
 
