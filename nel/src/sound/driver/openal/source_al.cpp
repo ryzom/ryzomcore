@@ -324,14 +324,11 @@ void CSourceAL::stop()
 		_IsPaused = false;
 		alSourceStop(_Source);
 		alTestError();
-		// unqueue buffers
+		// unqueueing fails for the buffers of a source that never played
+		alSourcei(_Source, AL_BUFFER, AL_NONE);
+		alTestError();
 		while (!_QueuedBuffers.empty())
-		{
-			ALuint bufferName = _QueuedBuffers.front()->bufferName();
-			alSourceUnqueueBuffers(_Source, 1, &bufferName);
 			_QueuedBuffers.pop();
-			alTestError();
-		}
 		// Streaming mode
 		//nlwarning("AL: Cannot stop null buffer; streaming not implemented" );
 		//nlstop;
