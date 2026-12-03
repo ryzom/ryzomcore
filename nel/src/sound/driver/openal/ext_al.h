@@ -67,6 +67,41 @@ extern bool AlEnumerateAllExt;
 #	define ALC_ALL_DEVICES_SPECIFIER 0x1013
 #endif
 
+// ALC_EXT_disconnect
+extern bool AlExtDisconnect;
+#ifndef ALC_CONNECTED
+#define ALC_CONNECTED 0x313
+#endif
+
+// ALC_SOFT_reopen_device
+// The entry points of this extension and of the next one are always looked up when the device is opened, under
+// names of their own: a library that does not have them still loads, and one that is linked in does not collide.
+extern bool AlSoftReopenDevice;
+typedef ALCboolean(ALC_APIENTRY *TAlcReopenDeviceSoft)(ALCdevice *device, const ALCchar *deviceName, const ALCint *attribs);
+extern TAlcReopenDeviceSoft AlcReopenDeviceSoft;
+
+// ALC_SOFT_system_events
+extern bool AlSoftSystemEvents;
+#ifndef ALC_PLAYBACK_DEVICE_SOFT
+#define ALC_PLAYBACK_DEVICE_SOFT 0x19D4
+#endif
+#ifndef ALC_EVENT_TYPE_DEFAULT_DEVICE_CHANGED_SOFT
+#define ALC_EVENT_TYPE_DEFAULT_DEVICE_CHANGED_SOFT 0x19D6
+#endif
+#ifndef ALC_EVENT_TYPE_DEVICE_ADDED_SOFT
+#define ALC_EVENT_TYPE_DEVICE_ADDED_SOFT 0x19D7
+#endif
+#ifndef ALC_EVENT_SUPPORTED_SOFT
+#define ALC_EVENT_SUPPORTED_SOFT 0x19D9
+#endif
+typedef void(ALC_APIENTRY *TAlcEventProcSoft)(ALCenum eventType, ALCenum deviceType, ALCdevice *device, ALCsizei length, const ALCchar *message, void *userParam);
+typedef ALCenum(ALC_APIENTRY *TAlcEventIsSupportedSoft)(ALCenum eventType, ALCenum deviceType);
+extern TAlcEventIsSupportedSoft AlcEventIsSupportedSoft;
+typedef ALCboolean(ALC_APIENTRY *TAlcEventControlSoft)(ALCsizei count, const ALCenum *events, ALCboolean enable);
+extern TAlcEventControlSoft AlcEventControlSoft;
+typedef void(ALC_APIENTRY *TAlcEventCallbackSoft)(TAlcEventProcSoft callback, void *userParam);
+extern TAlcEventCallbackSoft AlcEventCallbackSoft;
+
 // EAX-RAM (see OpenAL Programmer's Guide.pdf and http://icculus.org/alextreg/)
 extern bool AlExtXRam;
 typedef ALboolean (AL_APIENTRY *EAXSetBufferMode)(ALsizei n, ALuint *buffers, ALint value);

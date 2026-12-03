@@ -29,10 +29,25 @@ using namespace NLMISC;
 
 namespace NLSOUND {
 
+CBufferDataXAudio2::CBufferDataXAudio2(uint capacity)
+    : crefs(0)
+    , m_DataPtr(NULL)
+    , m_DataAligned(NULL)
+    , m_Capacity(capacity)
+{
+	m_DataPtr = new uint8[capacity + 15];
+	m_DataAligned = (uint8 *)((size_t)m_DataPtr + ((16 - ((size_t)m_DataPtr % 16)) % 16));
+}
+
+CBufferDataXAudio2::~CBufferDataXAudio2()
+{
+	delete[] m_DataPtr;
+}
+
 CBufferXAudio2::CBufferXAudio2(CSoundDriverXAudio2 *soundDriver) 
-: _SoundDriver(soundDriver), _DataAligned(NULL), _DataPtr(NULL), 
+: _SoundDriver(soundDriver),
 _Size(0), _Name(NULL), _Format((IBuffer::TBufferFormat)~0),
-_Channels(0), _BitsPerSample(0), _Frequency(0), _Capacity(0)
+_Channels(0), _BitsPerSample(0), _Frequency(0)
 {
 	
 }
@@ -52,49 +67,50 @@ void CBufferXAudio2::release()
 		_SoundDriver->performanceUnregisterBuffer(_Format, _Size);
 		_SoundDriver = NULL;
 	}
-	// Release possible _Data
-	if (_DataPtr)
-	{
-		delete[] _DataPtr;
-		_DataAligned = NULL;
-		_DataPtr = NULL;
-	}
+	// Let go of the data. A voice that was given these bytes keeps them until the engine is done with them.
+	m_Data = NULL;
 }
 
 /// Get a writable pointer to the buffer of specified size. Returns NULL in case of failure. It is only guaranteed that the original data is still available when using StorageSoftware and the specified size is not larger than the available data. Call setStorageMode() and setFormat() first.
 uint8 *CBufferXAudio2::lock(uint capacity)
 {
-	if (_DataPtr)
+	if (m_Data)
 	{
 		_SoundDriver->performanceUnregisterBuffer(_Format, _Size);
-		if (capacity > _Capacity) 
+		if (capacity > m_Data->getCapacity())
 		{
-			delete[] _DataPtr;
-			_DataAligned = NULL;
-			_DataPtr = NULL;
+			m_Data = NULL;
+		}
+		else if (m_Data->isShared())
+		{
+			// A voice may still read these bytes, so they are not written over: the buffer goes on with a copy,
+			// and the block is freed when the voice lets go of it. A new reference is only ever made from this
+			// buffer, by its caller, so a block that is not shared here cannot become shared meanwhile.
+			CBufferDataXAudio2 *data = new CBufferDataXAudio2(m_Data->getCapacity());
+			memcpy(data->getData(), m_Data->getData(), _Size);
+			m_Data = data;
 		}
 	}
 	
-	if (!_DataPtr) 
+	if (!m_Data)
 	{
-		_DataPtr = new uint8[capacity + 15];
-		_DataAligned = (uint8 *)((size_t)_DataPtr + ((16 - ((size_t)_DataPtr % 16)) % 16));
-		_Capacity = capacity;
+		m_Data = new CBufferDataXAudio2(capacity);
 		if (_Size > capacity) 
 			_Size = capacity;
 	}
 	_SoundDriver->performanceRegisterBuffer(_Format, _Size);
 	
-	return _DataAligned;
+	return m_Data->getData();
 }
 
 /// Notify that you are done writing to this buffer, so it can be copied over to hardware if needed. Returns true if ok.
 bool CBufferXAudio2::unlock(uint size)
 {
 	_SoundDriver->performanceUnregisterBuffer(_Format, _Size);
-	if (size > _Capacity) 
+	uint capacity = m_Data ? m_Data->getCapacity() : 0;
+	if (size > capacity)
 	{
-		_Size = _Capacity;
+		_Size = capacity;
 		_SoundDriver->performanceRegisterBuffer(_Format, _Size);
 		return false;
 	}
@@ -179,7 +195,7 @@ NLMISC::TStringId CBufferXAudio2::getName() const
 /// Return true if the buffer is loaded. Used for async load/unload.
 bool CBufferXAudio2::isBufferLoaded() const
 {
-	return _DataPtr != NULL;
+	return m_Data != NULL;
 }
 	
 /// Set the storage mode of this buffer, call before filling this buffer. Storage mode is always software if OptionSoftwareBuffer is enabled. Default is auto.
