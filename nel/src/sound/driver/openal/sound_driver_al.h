@@ -20,6 +20,8 @@
 #ifndef NL_SOUND_DRIVER_AL_H
 #define NL_SOUND_DRIVER_AL_H
 
+#include "nel/misc/atomic.h"
+#include "nel/misc/time_nl.h"
 #include "nel/sound/driver/sound_driver.h"
 
 namespace NLSOUND {
@@ -76,6 +78,23 @@ private:
 	// OpenAL context
 	ALCcontext *_AlContext;
 
+	// device loss and device changes
+	/// The device that initDevice was asked by its name: the output stays on it. Empty when the default device is in use, which the output follows.
+	std::string m_ChosenDevice;
+	/// The output device is lost, as updateDevice found it
+	bool m_DeviceLost;
+	/// The event callback is set in the library
+	bool m_EventCallback;
+	/// The library tells both an added device and a new default device, so a lost device is tried when it told one, and rarely between
+	bool m_DeviceEvents;
+	/// Attempts to reopen the device that are due, one per second
+	uint m_ReopenAttempts;
+	/// Time of the last attempt to reopen the device
+	NLMISC::TTime m_ReopenTime;
+	/// Set by the event callback on a thread of the library, taken by updateDevice
+	NLMISC::CAtomicInt m_DefaultDeviceChanged;
+	NLMISC::CAtomicInt m_DeviceAdded;
+
 	// system vars
 	// Allocated buffers
 	std::vector<ALuint> _Buffers;
@@ -103,6 +122,9 @@ public:
 	inline ALCdevice *getAlDevice() { return _AlDevice; }
 	inline ALCcontext *getAlContext() { return _AlContext; }
 	inline float getRolloffFactor() { return _RolloffFactor; }
+
+	/// True while the output device is lost. This asks the library, so it is also true before updateDevice found it. Called from any thread that uses a source.
+	bool isDeviceLost() const;
 
 	/// Return a list of available devices for the user. The value at index 0 is empty, and is used for automatic device selection.
 	virtual void getDevices(std::vector<std::string> &devices);
@@ -156,6 +178,13 @@ public:
 	virtual bool isMusicExtensionSupported(const std::string & /* extension */) const { return false; }
 
 protected:
+
+	/// Callback of ALC_SOFT_system_events, called on a thread of the library
+	static void ALC_APIENTRY eventCallback(ALCenum eventType, ALCenum deviceType, ALCdevice *device, ALCsizei length, const ALCchar *message, void *userParam);
+	/// Find a lost device and a new default device, and reopen the device when that is due. Called once per update.
+	void updateDevice();
+	/// One attempt to reopen the device: on the device that was chosen by name, else on the default device
+	void reopenDevice(bool logFailure);
 
 	/// Allocate nb new buffers or sources
 	void					allocateNewItems( TGenFunctionAL algenfunc, TTestFunctionAL altestfunc,
