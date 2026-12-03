@@ -1157,8 +1157,14 @@ static std::string getPatchParameters(std::string &url, std::string &ver, std::v
 	if (notHttps.empty())
 		return std::string();
 
+#ifdef RYZOM_FORGE
+	// The login answer of that game is taken as it is: its patch servers are the ones it names, https or not
+	nlwarning("PATCH: The login server gives the patch address '%s', which is not https", notHttps.c_str());
+	return std::string();
+#else
 	nlwarning("PATCH: The login server gives the patch address '%s', which is not https: nothing is patched. The server operator must give https:// addresses in patch_urls and backup_patch_url of the domain.", notHttps.c_str());
 	return toString("The patch address '%s' given by the login server is not https (error code 73)", notHttps.c_str());
+#endif
 }
 
 // ***************************************************************************

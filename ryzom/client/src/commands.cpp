@@ -5558,7 +5558,13 @@ bool CUserCommand::execute(const std::string &/* rawCommandString */, const std:
 		}
 
 		// Run the action handler
+#ifdef RYZOM_FORGE
+		// Only the talk action is given text to say there. The interface Lua of that game sends a command line
+		// through the talk action from inside a command of its own (/channel with a password): it stays a command.
+		CRunningAction runningAction(mode->Action == "talk");
+#else
 		CRunningAction runningAction;
+#endif
 		CAHManager::getInstance()->runActionHandler (mode->Action, CWidgetManager::getInstance()->getOldCaptureKeyboard(), finalArgs);
 	}
 	else

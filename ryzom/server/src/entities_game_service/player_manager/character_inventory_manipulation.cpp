@@ -2884,9 +2884,12 @@ void CCharacter::procEnchantment()
 			if (CPhraseManager::getInstance().refusesBrokenBricks(rightHandItem->getEnchantment(), _EntityRowId, "the enchantment", rightHandItem->getSheetId(), true))
 				return;
 
+#ifndef RYZOM_FORGE
 			// The enchantment holds the bricks of the phrase a crystal was made of, or of a phrase sheet (a mission
 			// item). Bricks against the phrase grammar that no sheet holds come from a phrase no stock client builds:
 			// the enchantment stays on the item and is not executed. Bricks that are fine are checked once.
+			// Not with RYZOM_FORGE: that game makes crystals of any list of bricks (its spawnCrystalItem command),
+			// and the items of its saves carry them.
 			if (!rightHandItem->isEnchantmentChecked())
 			{
 				std::string refusal;
@@ -2903,6 +2906,7 @@ void CCharacter::procEnchantment()
 				}
 				rightHandItem->setEnchantmentChecked();
 			}
+#endif
 
 			CMagicPhrase phrase;
 			if (!phrase.buildProc(_EntityRowId, rightHandItem->getEnchantment()))

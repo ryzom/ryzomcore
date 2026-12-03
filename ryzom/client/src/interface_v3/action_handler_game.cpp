@@ -128,9 +128,15 @@ string convertLanguageIntToLanguageCode(sint val)
 	case 0: return "en"; break;
 	case 1: return "fr"; break;
 	case 2: return "de"; break;
+#ifdef RYZOM_FORGE
+	// The list of that game, whose data has no Japanese texts
+	case 3: return "ru"; break;
+	case 4: return "es"; break;
+#else
 	case 3: return "ja"; break;
 	case 4: return "ru"; break;
 	case 5: return "es"; break;
+#endif
 	}
 }
 

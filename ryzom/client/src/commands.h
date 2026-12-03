@@ -76,8 +76,18 @@ private:
 	/// Counts an action handler that runs, also when it leaves by an exception
 	struct CRunningAction
 	{
-		CRunningAction() { ++s_RunningActions; }
-		~CRunningAction() { --s_RunningActions; }
+		CRunningAction(bool counted = true)
+		    : m_Counted(counted)
+		{
+			if (m_Counted) ++s_RunningActions;
+		}
+		~CRunningAction()
+		{
+			if (m_Counted) --s_RunningActions;
+		}
+
+	private:
+		bool m_Counted;
 	};
 	friend struct CRunningAction;
 };

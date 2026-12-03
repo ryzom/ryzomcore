@@ -446,7 +446,10 @@
 				<combo_text name="uigcEnglish" />
 				<combo_text name="uigcFrancais" />
 				<combo_text name="uigcDeutch" />
+				<!-- not with RYZOM_FORGE: the list of convertLanguageIntToLanguageCode has no Japanese there -->
+				<if flags="!ryzom_forge" />
 				<combo_text name="uigcJapanese" />
+				<endif />
 				<!-- the indexes 4 and 5 of convertLanguageIntToLanguageCode and game:configInit
 				<combo_text name="uigcRussian" />
 				<combo_text name="uigcSpanish" />
