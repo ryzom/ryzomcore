@@ -25,6 +25,7 @@
  */
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/app_context.h>
 #include <nel/misc/common.h>
 
 #include <string.h>
@@ -147,6 +148,8 @@ void exportObj(const std::string &fileName, const CReferenceMaker *geomObject)
 // int __stdcall WinMain(void *, void *, void *, int)
 int main(int argc, char **argv)
 {
+	// The NeL context before any of NeL is used (the temporary directory of the check below needs it)
+	NLMISC::CApplicationContext appContext;
 	//printf("Pipeline Max Dump (Temporary Tool)\n");
 
 	char const *me = (argv[0] ? argv[0] : "pipeline_max_dump");

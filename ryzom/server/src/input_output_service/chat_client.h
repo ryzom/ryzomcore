@@ -228,7 +228,8 @@ public :
 	TChatLineCheck takeChatLine(NLMISC::TTime now, uint32 lineBurst, uint32 lineInterval);
 
 private :
-
+	
+	// clang-format off
 	/// CLient datasetrow
 	TDataSetRow			_DataSetIndex;
 	/// client character id
@@ -295,7 +296,6 @@ private :
 	std::vector<std::string>	_DontReceiveTranslation;
 	std::vector<std::string>	_DontSendTranslation;
 
-	// clang-format off
 	/// When the chat allowance is full again: each line accepted moves it lineInterval later (see takeChatLine)
 	NLMISC::TTime		m_ChatAllowanceTime;
 	/// A line was refused since the last one accepted

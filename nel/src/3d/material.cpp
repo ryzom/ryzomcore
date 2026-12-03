@@ -96,6 +96,7 @@ CMaterial		&CMaterial::operator=(const CMaterial &mat)
 	_SmoothingAngle= mat._SmoothingAngle;
 	_AlphaTestThreshold= mat._AlphaTestThreshold;
 	_TexCoordGenMode= mat._TexCoordGenMode;
+	_StainedGlassWindow = mat._StainedGlassWindow;
 
 	for(uint32 i=0;i<IDRV_MAT_MAXTEXTURES;i++)
 	{

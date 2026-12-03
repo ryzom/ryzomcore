@@ -266,8 +266,29 @@ CReferenceMaker *CParamBlock::controllerForParam(sint32 index) const
 // In-place modify: rewrite the bytes of the owning value leaf. Every other chunk is untouched,
 // so a modified block still roundtrips byte-exactly except for the changed value.
 
+bool CParamBlock::canWrite(sint32 index, std::string &why) const
+{
+	if (!layoutVersionKnown(why)) return false;
+	const SParam *p = findParam(index);
+	if (!p || !p->HasConstant || !p->Chunk)
+	{
+		why = NLMISC::toString("entry %d of the parameter block has no stored value", index);
+		return false;
+	}
+	const size_t size = p->Kind == KindPoint3 ? 12 : 4;
+	if (p->Chunk->Value.size() != size)
+	{
+		why = NLMISC::toString("the value leaf of entry %d of the parameter block holds %u bytes where its value takes %u; the edit would not write it back in the form it was read",
+		    index, (uint32)p->Chunk->Value.size(), (uint32)size);
+		return false;
+	}
+	return true;
+}
+
 bool CParamBlock::setFloat(sint32 index, float v)
 {
+	std::string why;
+	if (!canWrite(index, why)) return false;
 	SParam *p = findParamMutable(index);
 	if (!p || !p->HasConstant || !p->Chunk || p->Kind != KindFloat) return false;
 	if (p->Chunk->Value.size() < 4) return false;
@@ -279,6 +300,8 @@ bool CParamBlock::setFloat(sint32 index, float v)
 
 bool CParamBlock::setInt(sint32 index, sint32 v)
 {
+	std::string why;
+	if (!canWrite(index, why)) return false;
 	SParam *p = findParamMutable(index);
 	if (!p || !p->HasConstant || !p->Chunk || (p->Kind != KindInt && p->Kind != KindBool)) return false;
 	if (p->Chunk->Value.size() < 4) return false;
@@ -290,6 +313,8 @@ bool CParamBlock::setInt(sint32 index, sint32 v)
 
 bool CParamBlock::setPoint3(sint32 index, const float pt[3])
 {
+	std::string why;
+	if (!canWrite(index, why)) return false;
 	SParam *p = findParamMutable(index);
 	if (!p || !p->HasConstant || !p->Chunk || p->Kind != KindPoint3) return false;
 	if (p->Chunk->Value.size() < 12) return false;

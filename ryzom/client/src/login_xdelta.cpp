@@ -370,15 +370,31 @@ bool SXDeltaCtrl::read(CXDPFileReader &fr)
 
 	uint32 i, nSourceInfoLen, nInstLen;
 
+	// The counts come from the patch. The entries are read one by one, so no more is allocated than the
+	// patch holds, and a patch that ends before its count is refused.
 	if (!fr.readUInt(nSourceInfoLen)) return false;
-	SourceInfo.resize(nSourceInfoLen);
+	SourceInfo.clear();
 	for (i = 0; i < nSourceInfoLen; ++i)
-		SourceInfo[i].read(fr);
+	{
+		SourceInfo.push_back(SSourceInfo());
+		if (!SourceInfo.back().read(fr))
+		{
+			nlwarning("Corrupt delta: it ends in source %u of %u", i, nSourceInfoLen);
+			return false;
+		}
+	}
 
 	if (!fr.readUInt(nInstLen)) return false;
-	Inst.resize(nInstLen);
+	Inst.clear();
 	for (i = 0; i < nInstLen; ++i)
-		Inst[i].read(fr);
+	{
+		Inst.push_back(SInstruction());
+		if (!Inst.back().read(fr))
+		{
+			nlwarning("Corrupt delta: it ends in instruction %u of %u", i, nInstLen);
+			return false;
+		}
+	}
 
 	// /////////////////// //
 	// Unpack Instructions //
@@ -506,7 +522,11 @@ bool CXDeltaPatch::load(const string &sFilename)
 		return false;
 	}
 
-	_Ctrl.read(frFile);
+	if (!_Ctrl.read(frFile))
+	{
+		nlwarning("%s has a corrupt or truncated control part", sFilename.c_str());
+		return false;
+	}
 
 	return true;
 }

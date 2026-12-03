@@ -166,7 +166,9 @@ static bool buildChatPhrase(CCharacter *character, const CChatMessageReference &
 		if (knownBricks.find(*brick) == knownBricks.end())
 			return false;
 	}
-	if (!CPhraseManager::getInstance().checkPhraseValidity(knownPhrase.PhraseDesc.Bricks))
+	std::string refusal;
+	if (!CPhraseManager::getInstance().checkPhraseGrammar(knownPhrase.PhraseDesc.Bricks, refusal)
+		|| !CPhraseManager::getInstance().checkPhraseBalance(knownPhrase.PhraseDesc.Bricks, refusal))
 		return false;
 	phrase.Phrase = knownPhrase.PhraseDesc;
 	return true;

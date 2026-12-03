@@ -16,7 +16,8 @@
 
 #include "process_entry.h"
 
-#include <QCoreApplication>
+#include "registry.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QLocalServer>
@@ -262,8 +263,8 @@ CProcessEntry::CProcessEntry(const CSectionConfig &config, QObject *parent)
 	{
 		m_Server = new QLocalServer(this);
 		m_Server->setSocketOptions(QLocalServer::UserAccessOption);
-		QString serverName = QString("servdash_gui.%1.%2").arg(QCoreApplication::applicationPid()).arg(safeName(config.Name));
-		QLocalServer::removeServer(serverName);
+		// a name nobody can have made before (see Registry::endpointName); the service gets it with --ctrl
+		const QString serverName = Registry::endpointName(safeName(config.Name));
 		if (!m_Server->listen(serverName))
 			note(QString("Cannot listen for the service console: %1").arg(m_Server->errorString()), Qt::red);
 		connect(m_Server, &QLocalServer::newConnection, this, &CProcessEntry::onNewControlConnection);

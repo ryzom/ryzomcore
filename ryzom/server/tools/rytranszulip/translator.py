@@ -27,6 +27,7 @@ import uuid
 
 from time import sleep, time
 from ryzom_service import RyzomService, RyzomMessage, printer
+from translation_counter import TranslationCounter
 
 class Translator(RyzomService):
 
@@ -42,6 +43,9 @@ class Translator(RyzomService):
 		self.dst_lang = sys.argv[1]
 		self.stats = {"messages": 0, "translated_messages": 0}
 		self.last_deep_error = ""
+		self.quote_billed = 0
+		self.deepl_clients = {}
+		self.counter = TranslationCounter(self.dst_lang)
 		self.updateStats()
 
 	def updateStats(self):
@@ -74,13 +78,24 @@ class Translator(RyzomService):
 			i += 1
 		return final_text
 
+	def getDeeplClient(self, source):
+		"""One key per origin of the message, `auth_key` when the key of that origin is missing"""
+		key = ""
+		if source in ("ios", "zulip"):
+			key = self.config.get("deepl", "auth_key_"+source, fallback="")
+		key = key or self.config["deepl"]["auth_key"]
+		if key not in self.deepl_clients:
+			self.deepl_clients[key] = deepl.DeepLClient(key)
+		return self.deepl_clients[key]
+
 	def translateWithDeepl(self, m):
+		self.quote_billed = 0
 		if not m.text:
 			return (None, 0)
 		marker_prefix = "RTZMENTION"+uuid.uuid4().hex
 		dst_lang = self.dst_lang.upper()
 		marker_count = 0
-		def translatePart(value):
+		def translatePart(value, source_lang=m.source_lang):
 			protected_mentions = []
 			def protectMention(match):
 				nonlocal marker_count
@@ -94,7 +109,7 @@ class Translator(RyzomService):
 			text = self.escapeQuotes(self.escapeImages(text), 8)
 			result = client.translate_text(
 				text,
-				source_lang = m.source_lang,
+				source_lang = source_lang,
 				target_lang = "EN-GB" if dst_lang == "EN" else dst_lang,
 				model_type = "quality_optimized",
 				tag_handling = "xml",
@@ -111,7 +126,13 @@ class Translator(RyzomService):
 			return (translated, getattr(result, "billed_characters", 0))
 
 		try:
-			client = deepl.DeepLClient(self.config["deepl"]["auth_key"])
+			client = self.getDeeplClient(m.source)
+			quote = m.chat.get("quote_text") if m.chat else None
+			if quote:
+				# The quoted message can be in another language than the answer: DeepL detects it
+				translated_quote, self.quote_billed = translatePart(quote, source_lang=None)
+				if translated_quote:
+					m.chat["quote_translation"] = translated_quote
 			parts = m.chat.get("parts") if m.chat else None
 			if parts:
 				if "".join(part[1] for part in parts) != m.text:
@@ -147,6 +168,7 @@ class Translator(RyzomService):
 							translation = translated[0] if translated else None
 							if translation:
 								self.stats["translated_messages"] += 1
+								self.counter.add(message.channel, message.source, (translated[1] or 0) + self.quote_billed)
 							status = "✅" if translation else "🛑"
 							message.translation = translation
 							message.translated_lang = self.dst_lang.upper()

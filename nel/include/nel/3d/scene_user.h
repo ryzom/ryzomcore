@@ -89,6 +89,8 @@ protected:
 	std::vector<CTextureUser *>		_WaterReflectionTextures;
 	// Fill a UWaterReflectionInfo from an internal reflection state
 	void fillWaterReflectionInfo(const CWaterReflectionManager::CActiveReflection &refl, UWaterReflectionInfo &info);
+	// Delete the wrappers: they hold the render targets
+	void releaseWaterReflectionTextures();
 
 public:
 
@@ -111,6 +113,7 @@ public:
 	// update async loading whithout a call to render
 	virtual void			updateWaitingInstances(double ellapsedTime) NL_OVERRIDE;
 	virtual	void			animate(TGlobalAnimationTime time) NL_OVERRIDE;
+	virtual void animate(TGlobalAnimationTime time, uint32 flags) NL_OVERRIDE;
 	//@}
 
 
@@ -318,10 +321,17 @@ public:
 
 	/// \name Realtime planar water reflections
 	// @{
+	// clang-format off
 	virtual void		  setMaxRealtimeWaterReflections(sint maxCount) NL_OVERRIDE { _Scene.getWaterReflectionManager().setMaxReflections(maxCount); }
 	virtual sint		  getMaxRealtimeWaterReflections() const NL_OVERRIDE { return _Scene.getWaterReflectionManager().getMaxReflections(); }
 	virtual void		  setForceRealtimeWaterReflections(bool force) NL_OVERRIDE { _Scene.getWaterReflectionManager().setForceReflections(force); }
 	virtual bool		  getForceRealtimeWaterReflections() const NL_OVERRIDE { return _Scene.getWaterReflectionManager().getForceReflections(); }
+	virtual void		  setRealtimeWaterReflectionsEnabled(bool enabled) NL_OVERRIDE;
+	virtual bool		  getRealtimeWaterReflectionsEnabled() const NL_OVERRIDE { return _Scene.getWaterReflectionManager().getEnabled(); }
+	virtual void		  setRealtimeWaterReflectionShapes(const std::vector<std::string> &shapeNames) NL_OVERRIDE { _Scene.getWaterReflectionManager().setReflectionShapes(shapeNames); }
+	virtual const std::vector<std::string> &getRealtimeWaterReflectionShapes() const NL_OVERRIDE { return _Scene.getWaterReflectionManager().getReflectionShapes(); }
+	virtual void		  setRealtimeWaterReflectionEnvMapFallback(bool envMapFallback) NL_OVERRIDE { _Scene.getWaterReflectionManager().setEnvMapFallback(envMapFallback); }
+	virtual bool		  getRealtimeWaterReflectionEnvMapFallback() const NL_OVERRIDE { return _Scene.getWaterReflectionManager().getEnvMapFallback(); }
 	virtual uint		  beginWaterReflectionPasses() NL_OVERRIDE { return _Scene.getWaterReflectionManager().beginPasses(); }
 	virtual void		  setWaterReflectionView(uint view) NL_OVERRIDE { _Scene.getWaterReflectionManager().setCurrentView(view); }
 	virtual uint		  getWaterReflectionView() const NL_OVERRIDE { return _Scene.getWaterReflectionManager().getCurrentView(); }
@@ -339,6 +349,7 @@ public:
 	virtual bool		  getWaterReflectionFixedSize() const NL_OVERRIDE { return _Scene.getWaterReflectionManager().getFixedSize(); }
 	virtual void		  setWaterReflectionMaxTextures(sint maxTextures) NL_OVERRIDE { _Scene.getWaterReflectionManager().setMaxTextures(maxTextures); }
 	virtual sint		  getWaterReflectionMaxTextures() const NL_OVERRIDE { return _Scene.getWaterReflectionManager().getMaxTextures(); }
+	// clang-format on
 	// @}
 
 public:

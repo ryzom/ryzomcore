@@ -620,7 +620,7 @@ void CFeReceiveSub::sendClientConnectionToEGS(TUid userId, const std::string &us
 	string addrStr = addrfrom.asIPString();
 	msgout.serial(addrStr);
 	CLoginCookie logcook = cookie;
-	nlinfo("WEB: sent cookie %s to EGS from player %u", cookie.toString().c_str(), userId);
+	nlinfo("WEB: sent the login cookie of player %u to EGS", userId);
 	msgout.serial(logcook);
 	sendMessageViaMirror("EGS", msgout); // because the EGS can despawn an entity
 }

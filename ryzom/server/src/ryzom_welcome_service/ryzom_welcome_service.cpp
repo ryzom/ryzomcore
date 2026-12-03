@@ -464,7 +464,7 @@ void cbFESShardChooseShard (CMessage &msgin, const std::string &serviceName, TSe
 
 	if (PendingFeResponse.find(cookie) != PendingFeResponse.end())
 	{
-		nldebug( "ERLOG: SCS recvd from %s-%hu => sending %s to SU", serviceName.c_str(), sid.get(), cookie.toString().c_str());
+		nldebug("ERLOG: SCS recvd from %s-%hu => sending the cookie of user %u to SU", serviceName.c_str(), sid.get(), cookie.getUserId());
 
 		// this response is not waited by LS
 		TPendingFEResponseInfo &pfri = PendingFeResponse.find(cookie)->second;
@@ -475,7 +475,7 @@ void cbFESShardChooseShard (CMessage &msgin, const std::string &serviceName, TSe
 	}
 	else
 	{
-		nldebug( "ERLOG: SCS recvd from %s-%hu, but pending %s not found", serviceName.c_str(), sid.get(), cookie.toString().c_str());
+		nldebug("ERLOG: SCS recvd from %s-%hu, but the pending cookie of user %u not found", serviceName.c_str(), sid.get(), cookie.getUserId());
 
 		// return the result to the LS
 		if (!DontUseLS)
@@ -553,7 +553,7 @@ void	cbFESRemovedPendingCookie(CMessage &msgin, const std::string &serviceName, 
 {
 	CLoginCookie	cookie;
 	msgin.serial(cookie);
-	nldebug( "ERLOG: RPC recvd from %s-%hu => %s removed", serviceName.c_str(), sid.get(), cookie.toString().c_str(), cookie.toString().c_str());
+	nldebug("ERLOG: RPC recvd from %s-%hu => the cookie of user %u removed", serviceName.c_str(), sid.get(), cookie.getUserId());
 
 
 	// client' cookie rejected, no longer pending
@@ -1482,7 +1482,7 @@ namespace WS
 
 	void CWelcomeServiceMod::welcomeUser(NLNET::IModuleProxy *sender, uint32 charId, const std::string &userName, const CLoginCookie &cookie, const std::string &priviledge, const std::string &exPriviledge, WS::TUserRole mode, uint32 instanceId)
 	{
-		nldebug( "ERLOG: welcomeUser(%u,%s,%s,%s,%s,%u,%u)", charId, userName.c_str(), cookie.toString().c_str(), priviledge.c_str(), exPriviledge.c_str(), (uint)mode.getValue(), instanceId );
+		nldebug("ERLOG: welcomeUser(%u,%s,%s,%s,%u,%u)", charId, userName.c_str(), priviledge.c_str(), exPriviledge.c_str(), (uint)mode.getValue(), instanceId);
 		string ret = lsChooseShard(userName,
 									cookie,
 									priviledge,

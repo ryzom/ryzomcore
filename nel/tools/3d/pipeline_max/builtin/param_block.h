@@ -153,9 +153,13 @@ public:
 	//@}
 
 	//! \name In-place modify (rewrites the owning value leaf's bytes; returns false on a kind
-	//! mismatch or an absent/animated parameter). The chunk stream stays byte-exact for every
-	//! unmodified parameter.
+	//! mismatch or an absent/animated parameter, and when canWrite refuses). The chunk stream stays
+	//! byte-exact for every unmodified parameter.
 	//@{
+	/// Whether the value leaf of an entry can be written: the scene is of a version whose layouts the
+	/// edits were checked on, and the leaf holds exactly the value (4 bytes, 12 for a point), the form
+	/// the setters write. False with the reason, which names the entry, otherwise.
+	bool canWrite(sint32 index, std::string &why) const;
 	bool setFloat(sint32 index, float v);
 	bool setInt(sint32 index, sint32 v);   // int and bool kinds
 	bool setPoint3(sint32 index, const float p[3]);

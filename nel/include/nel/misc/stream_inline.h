@@ -43,6 +43,7 @@ inline	IStream::IStream(bool inputStream)
 {
 	_InputStream= inputStream;
 	_XML = false;
+	m_OwnedReadDepth = 0;
 	resetPtrTable();
 }
 

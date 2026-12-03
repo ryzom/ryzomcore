@@ -185,6 +185,21 @@ public:
 	static IDriver		*createD3DDriver();
 #endif // NL_OS_WINDOWS
 
+	/** \name Whether a driver is there for the create functions.
+	 * In a program that has the drivers linked in: the driver is part of the build. Else: the library of the driver
+	 * is found where the create function loads it from. The library is not loaded, so nothing of the driver runs.
+	 * Whether the driver can then be created (its version, what it needs of the system) is only known by creating it.
+	 */
+	// @{
+	static bool isGlDriverInstalled();
+	static bool isGl3DriverInstalled();
+	static bool isGlEsDriverInstalled();
+	static bool isGlEs3DriverInstalled();
+#ifdef NL_OS_WINDOWS
+	static bool isD3DDriverInstalled();
+#endif // NL_OS_WINDOWS
+	// @}
+
 	/// \name 2D render.
 	// @{
 	/// Draw a bitmap 2D. Warning: this is slow...

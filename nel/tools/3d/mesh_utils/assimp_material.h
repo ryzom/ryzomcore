@@ -24,6 +24,8 @@ namespace NL3D {
 
 struct CMeshUtilsContext;
 void assimpMaterial(NL3D::CMaterial &mat, CMeshUtilsContext &context, const aiMaterial *am);
+/// Binds the scene materials by their names, exactly as written (material_sidecar.h): two whose names
+/// differ only by letter case are two materials (said in the build messages).
 void assimpMaterials(CMeshUtilsContext &context);
 
 /* end of file */

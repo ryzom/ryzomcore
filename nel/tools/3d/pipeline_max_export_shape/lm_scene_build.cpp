@@ -31,6 +31,7 @@
 
 #include <nel/misc/common.h>
 #include <nel/misc/string_common.h>
+#include <nel/misc/ucstring.h>
 
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/builtin/node_impl.h"
@@ -38,6 +39,7 @@
 #include "../pipeline_max/storage_value.h"
 
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/node_props.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -122,18 +124,6 @@ static void readExclusionList(CSceneClass *obj, const std::map<uint32, std::stri
 		}
 		return;
 	}
-}
-
-// "r g b a" string appdata -> CRGBA (the reference's getScriptAppData CRGBA overload)
-static NLMISC::CRGBA appDataColor(CNodeImpl *n, uint32 subId, NLMISC::CRGBA def)
-{
-	std::string s = getScriptAppDataStr(n, subId, "");
-	if (s.empty()) return def;
-	int r = 255, g = 255, b = 255, a = 255;
-	if (sscanf(s.c_str(), "%d %d %d %d", &r, &g, &b, &a) < 3) return def;
-	NLMISC::clamp(r, 0, 255); NLMISC::clamp(g, 0, 255);
-	NLMISC::clamp(b, 0, 255); NLMISC::clamp(a, 0, 255);
-	return NLMISC::CRGBA((uint8)r, (uint8)g, (uint8)b, (uint8)a);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -326,6 +316,187 @@ bool convertLightmapLight(NL3D::CLightmapLight &out, INode &node, SCENELIB::SNod
 }
 
 // ---------------------------------------------------------------------------------------------
+// The realtime decode (moved from the ig exporter's convertMaxLight, unchanged in what it gives)
+
+enum TMaxLightKind
+{
+	maxLightNone,
+	maxLightOmni,
+	maxLightTargetSpot,
+	maxLightFreeSpot,
+	maxLightDir
+};
+
+static TMaxLightKind maxLightKind(CSceneClass *obj)
+{
+	if (!obj || obj->classDesc()->superClassId() != SCLASS_LIGHT) return maxLightNone;
+	switch (obj->classDesc()->classId().a())
+	{
+	case 0x1011: return maxLightOmni;
+	case 0x1012: return maxLightTargetSpot;
+	case 0x1014: return maxLightFreeSpot;
+	case 0x1013:
+	case 0x1015: return maxLightDir;
+	}
+	fprintf(stderr, "WARNING: unknown light class %s, skipped\n", obj->classDesc()->classId().toString().c_str());
+	return maxLightNone;
+}
+
+bool convertRealtimeLight(NL3D::CPointLightNamed &plNamed, INode &node, CSceneClass *obj,
+    SCENELIB::SNodeTMCache &tmCache, bool &sunLight)
+{
+	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+	if (!n) return false;
+	TMaxLightKind kind = maxLightKind(obj);
+	if (kind == maxLightNone) return false;
+
+	// Directional: only the sun check.
+	if (kind == maxLightDir)
+	{
+		if (getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_AS_SUN_LIGHT, 0) == 1)
+			sunLight = true;
+		return false;
+	}
+
+	// And if this light is checked to realtime export (default checked)
+	if (getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_REALTIME_LIGHT, 1) != 1)
+		return false;
+
+	std::map<sint32, SPBlockParam> params;
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
+	for (uint r = 0; rm && r < rm->nbReferences(); ++r)
+	{
+		CSceneClass *ref = dynamic_cast<CSceneClass *>(rm->getReference(r));
+		if (ref && ref->classDesc()->superClassId() == 0x8)
+		{
+			readPBlockParams(ref, params);
+			break; // reference 0 is the light's own param block
+		}
+	}
+	if (params.find(0) == params.end() || !params[0].IsPoint3)
+	{
+		fprintf(stderr, "WARNING: light '%s' without color param, skipped\n", ucstring(n->userName()).toUtf8().c_str());
+		return false;
+	}
+
+	// Color
+	NLMISC::CRGBAF nelFColor;
+	nelFColor.R = params[0].V[0];
+	nelFColor.G = params[0].V[1];
+	nelFColor.B = params[0].V[2];
+	nelFColor.A = 1.f;
+	NLMISC::CRGBA nelColor = nelFColor;
+
+	uint16 w = 0;
+	bool ambientOnly = lightHasChunk(obj, 0x2600);
+	// Affect-diffuse/specular storage is not located (0x2561 was a false lead: the outgame
+	// lights carry 0 there yet export colored diffuse in the raw intermediates). Every corpus
+	// light exports with both enabled — unconditional until a counterexample appears.
+	bool affectDiffuse = true;
+	bool affectSpecular = true;
+	bool useAtten = lightWord(obj, 0x2562, w) && w != 0;
+
+	NLMISC::CRGBA ambient(0, 0, 0), diffuse(0, 0, 0), specular(0, 0, 0);
+	if (ambientOnly)
+	{
+		ambient = nelColor;
+	}
+	else
+	{
+		if (affectDiffuse) diffuse = nelColor;
+		if (affectSpecular) specular = nelColor;
+	}
+
+	// Position from the node TM
+	MAXMATH::Matrix3M nodeTM = MAXSCENE::getNodeTM(&node, tmCache);
+	NLMISC::CVector position(nodeTM.m[3][0], nodeTM.m[3][1], nodeTM.m[3][2]);
+
+	// Direction: target node when present, else -K of the node TM
+	NLMISC::CVector direction(0, 0, -1);
+	if (kind == maxLightTargetSpot)
+	{
+		INode *target = nullptr;
+		if (CControlLookAt *la = dynamic_cast<CControlLookAt *>(node.getReference(0)))
+			target = dynamic_cast<INode *>(la->targetNode());
+		if (target)
+		{
+			MAXMATH::Matrix3M targetTM = MAXSCENE::getNodeTM(target, tmCache);
+			direction = NLMISC::CVector(targetTM.m[3][0], targetTM.m[3][1], targetTM.m[3][2]) - position;
+			direction.normalize();
+		}
+		else
+		{
+			fprintf(stderr, "WARNING: target spot '%s' without target node\n", ucstring(n->userName()).toUtf8().c_str());
+		}
+	}
+	else if (kind == maxLightFreeSpot)
+	{
+		// -Z row of the node TM (the NeL K column), normalized
+		direction = -NLMISC::CVector(nodeTM.m[2][0], nodeTM.m[2][1], nodeTM.m[2][2]);
+		direction.normalize();
+	}
+
+	// Attenuation radii
+	float rRadiusMin = 10.0f, rRadiusMax = 10.0f;
+	sint attenStartIdx = (kind == maxLightOmni) ? 6 : 9;
+	if (useAtten)
+	{
+		if (params.find(attenStartIdx) != params.end() && params.find(attenStartIdx + 1) != params.end())
+		{
+			rRadiusMin = params[attenStartIdx].V[0];
+			rRadiusMax = params[attenStartIdx + 1].V[0];
+		}
+		else
+		{
+			fprintf(stderr, "WARNING: light '%s' with attenuation but no radii params\n", ucstring(n->userName()).toUtf8().c_str());
+		}
+	}
+
+	// Fill the CPointLightNamed like the reference PointLight block.
+	plNamed.setPosition(position);
+	plNamed.setupAttenuation(rRadiusMin, rRadiusMax);
+	ambient.A = 255;
+	plNamed.setDefaultAmbient(ambient);
+	plNamed.setAmbient(ambient);
+	plNamed.setDefaultDiffuse(diffuse);
+	plNamed.setDiffuse(diffuse);
+	plNamed.setDefaultSpecular(specular);
+	plNamed.setSpecular(specular);
+
+	// GroupName
+	std::string anim = getScriptAppDataStr(n, NEL3D_APPDATA_LM_ANIMATED_LIGHT, "");
+	if (anim == "Sun" || anim == "GlobalLight" || anim == "(Use NelLight Modifier)")
+		anim.clear();
+	plNamed.AnimatedLight = anim;
+	plNamed.LightGroup = (uint32)getScriptAppDataInt(n, NEL3D_APPDATA_LM_LIGHT_GROUP, 0);
+
+	if (ambientOnly)
+	{
+		plNamed.setType(NL3D::CPointLight::AmbientLight);
+		plNamed.setAddAmbientWithSun(getScriptAppDataInt(n, NEL3D_APPDATA_REALTIME_AMBIENT_ADD_SUN, 0) == 1);
+	}
+	else if (kind == maxLightOmni)
+	{
+		plNamed.setType(NL3D::CPointLight::PointLight);
+	}
+	else
+	{
+		plNamed.setType(NL3D::CPointLight::SpotLight);
+		plNamed.setupSpotDirection(direction);
+		// rHotspot/rFallof: degrees -> the reference exporter's half-angle radians
+		float hotspot = 50.0f, fallsize = 45.0f;
+		sint hotIdx = 4, fallIdx = 5;
+		if (params.find(hotIdx) != params.end()) hotspot = params[hotIdx].V[0];
+		if (params.find(fallIdx) != params.end()) fallsize = params[fallIdx].V[0];
+		float rHotspot = (float)(NLMISC::Pi * hotspot / (2.0 * 180.0));
+		float rFallof = (float)(NLMISC::Pi * fallsize / (2.0 * 180.0));
+		plNamed.setupSpotAngle(rHotspot, rFallof);
+	}
+
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
 void fillGeomAppData(NL3D::CLightmapReceiverGeom &geom, CNodeImpl *n,
                      const SCollector &col, const std::string &name)
 {
@@ -340,8 +511,8 @@ void fillGeomAppData(NL3D::CLightmapReceiverGeom &geom, CNodeImpl *n,
 	geom.LmcEnabled = getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_LMC_ENABLED, 0) == 1;
 	for (uint i = 0; i < 3; ++i)
 	{
-		geom.LmcAmbient[i] = appDataColor(n, NEL3D_APPDATA_EXPORT_LMC_AMBIENT_START + i, NLMISC::CRGBA::Black);
-		geom.LmcDiffuse[i] = appDataColor(n, NEL3D_APPDATA_EXPORT_LMC_DIFFUSE_START + i, NLMISC::CRGBA::White);
+		geom.LmcAmbient[i] = NODEPROPS::nodePropColor(n, (NLSCENEPROPS::TNodeProp)(NLSCENEPROPS::LmcAmbientAlways + i));
+		geom.LmcDiffuse[i] = NODEPROPS::nodePropColor(n, (NLSCENEPROPS::TNodeProp)(NLSCENEPROPS::LmcDiffuseAlways + i));
 	}
 
 	// Raytrace-world exclusion: every LOD-slave name in the scene plus the nodes this geom

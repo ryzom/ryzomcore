@@ -390,7 +390,15 @@ impl Shared {
 /// Attaches to one dashboard and mirrors it until the connection ends.
 async fn attach(shared: Shared, record: Record) {
 	let id = record.id.clone();
-	let stream = match ipc::connect(&record.endpoint).await {
+	// the process that listens there must be the one of the record, as nel_mcp checks its endpoints
+	let connected = ipc::connect_peer(&record.endpoint).await.and_then(|(stream, pid)| {
+		if pid == record.pid {
+			Ok(stream)
+		} else {
+			Err(std::io::Error::other(format!("the process {} listens there, not the process {} of its record", pid, record.pid)))
+		}
+	});
+	let stream = match connected {
 		Ok(stream) => stream,
 		Err(e) => {
 			log::note(&format!("cannot reach the dashboard '{}' at {}: {}", record.title, record.endpoint, e));
@@ -464,8 +472,22 @@ async fn attach(shared: Shared, record: Record) {
 
 /// Attaches to every dashboard of the registry as it appears.
 async fn discover(shared: Shared) {
+	let mut warned = false;
 	loop {
-		for record in registry::records() {
+		let records = match registry::records() {
+			Ok(records) => {
+				warned = false;
+				records
+			}
+			Err(e) => {
+				// said once; the next rounds look again, the folder may be put right meanwhile
+				if !std::mem::replace(&mut warned, true) {
+					log::note(&format!("{:#}", e));
+				}
+				Vec::new()
+			}
+		};
+		for record in records {
 			let attach_now = shared.with(|s| {
 				if s.dashes.contains_key(&record.id) || s.attaching.contains(&record.id) {
 					return false;
@@ -535,6 +557,8 @@ async fn wait_for_sync(shared: &Shared, selector: Option<&str>) {
 // *** the server ***
 
 pub async fn run(inis: Vec<PathBuf>) -> Result<()> {
+	// without the registry there is no dashboard to serve: said now, not as an empty list
+	registry::records()?;
 	// the dashboards named on the command line come up with the server
 	let shared = Shared::new();
 	for ini in &inis {

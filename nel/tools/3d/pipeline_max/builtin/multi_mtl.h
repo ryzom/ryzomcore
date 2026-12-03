@@ -31,6 +31,8 @@
 #include <nel/misc/types_nl.h>
 
 // STL includes
+#include <string>
+#include <vector>
 
 // NeL includes
 
@@ -40,6 +42,8 @@
 namespace PIPELINE {
 namespace MAX {
 namespace BUILTIN {
+
+class CParamBlock2;
 
 /**
  * \brief CMultiMtl
@@ -79,8 +83,23 @@ public:
 	//@{
 	/// Declared sub-material count (chunk 0x4002); 0 when absent.
 	inline uint numSubMaterials() const { return m_NumSubMaterials; }
-	/// Sub-material i (0-based; resolves to reference slot i+1), NULL when out of range.
+	/// The material in slot i (0-based; reference i + 1), NULL when the slot is out of range,
+	/// empty, or holds an object that is not a material (superclass 0xc00).
 	CMtlBase *subMaterial(uint i) const;
+	/// The materials of the slots below the count, in slot order, the empty slots left out (what
+	/// the exporters build); slots receives the slot of each when not NULL.
+	void usedSubMaterials(std::vector<CMtlBase *> &subs, std::vector<uint> *slots) const;
+	//@}
+
+	//! \name The slots in the material's own parameter block (its first positional block: 1 =
+	//! the on/off switches, a boolean tab; 2 = the slot names, a string tab; 3 = the material ids,
+	//! an integer tab; one element per slot). False when the slot's element is not stored.
+	//@{
+	CParamBlock2 *paramsBlock() const;
+	bool slotEnabled(uint slot, bool &on) const;
+	/// The name of a slot, as UTF-8 (the file stores it as 8-bit characters, read as Windows-1252)
+	bool slotName(uint slot, std::string &utf8) const;
+	bool slotMaterialId(uint slot, sint32 &id) const;
 	//@}
 
 protected:

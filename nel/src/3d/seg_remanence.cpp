@@ -293,11 +293,11 @@ void CSegRemanence::render(IDriver *drv, CMaterial &mat)
 		if (!_Stopping)
 		{
 			if (_UnrollRatio != 1.f)
-			_UnrollRatio = std::min(1.f, _UnrollRatio + scene->getEllapsedTime() / (srs->getNumSlices() * _SliceTime));
+				_UnrollRatio = std::min(1.f, _UnrollRatio + scene->getEllapsedTime(UScene::AnimateTrails) / (srs->getNumSlices() * _SliceTime));
 		}
 		else
 		{
-			_UnrollRatio = std::max(0.f, _UnrollRatio - srs->getRollupRatio() * scene->getEllapsedTime() / (srs->getNumSlices() * _SliceTime));
+			_UnrollRatio = std::max(0.f, _UnrollRatio - srs->getRollupRatio() * scene->getEllapsedTime(UScene::AnimateTrails) / (srs->getNumSlices() * _SliceTime));
 			if (_UnrollRatio == 0.f)
 			{
 				_Stopping = false;
@@ -546,22 +546,29 @@ void CSegRemanence::traverseAnimDetail()
 		/////////////////////////////////////////////////////////////////////////////
 
 		CScene *scene = getOwnerScene();
-		if (scene->getNumRender() != (_LastSampleFrame + 1))
+		// Sample once per frame. A frame may render the scene several times (water reflections
+		// before the main view, the other eye): a trail seen in any of them goes on from the frame
+		// before.
+		const uint64 frameId = scene->getFrameId();
+		if (frameId != _LastSampleFrame)
 		{
-			if (!isStopping())
+			if (frameId != (_LastSampleFrame + 1))
 			{
-				// if wasn't visible at previous frame, must invalidate position
-				restart();
+				if (!isStopping())
+				{
+					// if wasn't visible at previous frame, must invalidate position
+					restart();
+				}
+				else
+				{
+					// ribbon started unrolling when it disapperaed from screen so simply remove it
+					stopNoUnroll();
+				}
 			}
-			else
-			{
-				// ribbon started unrolling when it disapperaed from screen so simply remove it
-				stopNoUnroll();
-			}
+			_LastSampleFrame = frameId;
+			setupFromShape();
+			samplePos(scene->getCurrentTime(UScene::AnimateTrails));
 		}
-		_LastSampleFrame = scene->getNumRender();
-		setupFromShape();
-		samplePos(scene->getCurrentTime());
 
 		/////////////////////////////////////////////////////////////////////////////
 		/////////////////////////////////////////////////////////////////////////////

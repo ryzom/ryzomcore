@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -23,6 +26,7 @@
 // display_advanced.h : header file
 //
 #include "base_dialog.h"
+#include "resource.h"
 
 // ***************************************************************************
 // CDisplayAdvancedDlg dialog
@@ -30,29 +34,21 @@
 
 class CDisplayAdvancedDlg : public CBaseDialog
 {
-// Construction
+	// Construction
 public:
-	CDisplayAdvancedDlg(CWnd* pParent = NULL);   // standard constructor
+	CDisplayAdvancedDlg(CWnd *pParent = nullptr); // standard constructor
 
-// Dialog Data
+	virtual void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
+	virtual void layout() NL_OVERRIDE;
+
+	// Dialog Data
 	//{{AFX_DATA(CDisplayAdvancedDlg)
 	enum { IDD = IDD_DISPLAY_ADVANCED };
-	BOOL	DisableAGPVertices;
-	BOOL	DisableTextureShaders;
-	BOOL	DisableVertexProgram;
-	BOOL	DisableDXTC;
 	//}}AFX_DATA
 
-
-// Overrides
-	// ClassWizard generated virtual function overrides
-	//{{AFX_VIRTUAL(CDisplayAdvancedDlg)
-	protected:
-	virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV support
-	//}}AFX_VIRTUAL
-
-// Implementation
+	// Implementation
 protected:
+	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
 
 	// Generated message map functions
 	//{{AFX_MSG(CDisplayAdvancedDlg)

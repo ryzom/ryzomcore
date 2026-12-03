@@ -55,8 +55,16 @@ CGroupHTMLCS::~CGroupHTMLCS()
 
 // ***************************************************************************
 
-void CGroupHTMLCS::addHTTPGetParams (string &url, bool /*trustedDomain*/)
+void CGroupHTMLCS::addHTTPGetParams(string &url, bool trustedDomain)
 {
+	// the debug and system information go to a trusted domain only, as the parameters of the webig browser (over https
+	// when WebIgTrustedHttpsOnly is set, and not for a load that a page which is not trusted started)
+	if (!trustedDomain)
+	{
+		nlwarning("WEB: '%s' is not trusted, the support information is not sent to it", url.c_str());
+		return;
+	}
+
 	url += ((url.find('?') != string::npos) ? "&" : "?");
 
 	std::vector<CParameter> parameters;
@@ -75,8 +83,15 @@ void CGroupHTMLCS::addHTTPGetParams (string &url, bool /*trustedDomain*/)
 
 // ***************************************************************************
 
-void CGroupHTMLCS::addHTTPPostParams (SFormFields &formfields, bool /*trustedDomain*/)
+void CGroupHTMLCS::addHTTPPostParams(SFormFields &formfields, bool trustedDomain)
 {
+	// to a trusted domain only, see addHTTPGetParams
+	if (!trustedDomain)
+	{
+		nlwarning("WEB: '%s' is not trusted, the support information is not posted to it", _URL.c_str());
+		return;
+	}
+
 	std::vector<CParameter> parameters;
 	getParameters (parameters, false);
 

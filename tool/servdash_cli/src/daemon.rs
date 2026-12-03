@@ -282,12 +282,30 @@ fn spawn_stdin_writer(stdin: tokio::process::ChildStdin) -> UnboundedSender<Stri
 	tx
 }
 
-fn spawn_client_listener(mut listener: ipc::Listener, tx: UnboundedSender<Event>) {
+/// The error of an endpoint that another process holds already, named when the system tells which.
+fn endpoint_taken(endpoint: &str, what: String) -> anyhow::Error {
+	let by = match ipc::serving_process(endpoint) {
+		Some(pid) => format!("the process {}", pid),
+		None => "another process".to_string(),
+	};
+	anyhow::anyhow!(
+		"{} already serves '{}', {}; another account may have taken the name first: stop the process that serves it, then start the dashboard again",
+		by,
+		endpoint,
+		what
+	)
+}
+
+/// The task that accepts the clients; aborting it closes the endpoint.
+fn spawn_client_listener(mut listener: ipc::Listener, tx: UnboundedSender<Event>) -> tokio::task::JoinHandle<()> {
 	tokio::spawn(async move {
 		let mut next_id: u64 = 0;
+		// a run of failed accepts is noted once, until one succeeds
+		let mut failing = false;
 		loop {
 			match listener.accept().await {
 				Ok(stream) => {
+					failing = false;
 					next_id += 1;
 					let id = next_id;
 					let tx = tx.clone();
@@ -319,20 +337,25 @@ fn spawn_client_listener(mut listener: ipc::Listener, tx: UnboundedSender<Event>
 					});
 				}
 				Err(e) => {
-					log::note(&format!("client accept failed: {}", e));
+					if !std::mem::replace(&mut failing, true) {
+						log::note(&format!("client accept failed: {}", e));
+					}
 					tokio::time::sleep(Duration::from_millis(200)).await;
 				}
 			}
 		}
-	});
+	})
 }
 
 fn spawn_control_listener(mut listener: ipc::Listener, idx: usize, tx: UnboundedSender<Event>) {
 	tokio::spawn(async move {
 		let mut next_id: u64 = 0;
+		// a run of failed accepts is noted once, until one succeeds
+		let mut failing = false;
 		loop {
 			match listener.accept().await {
 				Ok(stream) => {
+					failing = false;
 					next_id += 1;
 					let conn = next_id;
 					let tx = tx.clone();
@@ -361,7 +384,9 @@ fn spawn_control_listener(mut listener: ipc::Listener, idx: usize, tx: Unbounded
 					});
 				}
 				Err(e) => {
-					log::note(&format!("control accept failed: {}", e));
+					if !std::mem::replace(&mut failing, true) {
+						log::note(&format!("control accept failed: {}", e));
+					}
 					tokio::time::sleep(Duration::from_millis(200)).await;
 				}
 			}
@@ -386,7 +411,13 @@ impl Daemon {
 			});
 			let control_endpoint = if section.control { Some(session.service_endpoint(&section.name)) } else { None };
 			if let Some(endpoint) = &control_endpoint {
-				let listener = ipc::Listener::bind(endpoint).with_context(|| format!("cannot listen on '{}'", endpoint))?;
+				let listener = ipc::Listener::bind(endpoint).map_err(|e| {
+					if ipc::is_in_use(&e) {
+						endpoint_taken(endpoint, format!("the console endpoint of the section [{}] of '{}'", section.name, session.ini_path.display()))
+					} else {
+						anyhow::anyhow!("cannot listen on '{}': {}", endpoint, e)
+					}
+				})?;
 				spawn_control_listener(listener, idx, tx.clone());
 			}
 			let title = section.label();
@@ -1153,20 +1184,21 @@ pub async fn run(session: Session) -> Result<()> {
 	std::env::set_current_dir(&session.dir).with_context(|| format!("cannot enter '{}'", session.dir.display()))?;
 	let cfg = crate::config::read(&session.ini_path)?;
 	// one dashboard per shard, whichever tool it is; released when the daemon exits
-	let _lock = crate::shard_lock::ShardLock::acquire(&session.ini_path)
-		.map_err(|holder| anyhow::anyhow!("'{}' is already open in {}", session.ini_path.display(), holder))?;
+	let lock = crate::shard_lock::ShardLock::acquire(&session.ini_path)?;
 	session.prepare_runtime_dir()?;
-	let listener = ipc::Listener::bind(&session.control_endpoint()).map_err(|e| {
+	let endpoint = session.control_endpoint();
+	let listener = ipc::Listener::bind(&endpoint).map_err(|e| {
 		if ipc::is_in_use(&e) {
-			anyhow::anyhow!("a dashboard daemon already runs for '{}'", session.ini_path.display())
+			// the lock of the ini is this daemon's, so no other dashboard of the file holds the name
+			endpoint_taken(&endpoint, format!("the endpoint of the dashboard of '{}'", session.ini_path.display()))
 		} else {
-			anyhow::anyhow!("cannot listen on '{}': {}", session.control_endpoint(), e)
+			anyhow::anyhow!("cannot listen on '{}': {}", endpoint, e)
 		}
 	})?;
 
 	let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
 	let mut daemon = Daemon::new(&session, cfg, tx.clone())?;
-	spawn_client_listener(listener, tx.clone());
+	let client_listener = spawn_client_listener(listener, tx.clone());
 	{
 		let tx = tx.clone();
 		tokio::spawn(async move {
@@ -1191,8 +1223,13 @@ pub async fn run(session: Session) -> Result<()> {
 	}
 	// give the Bye a moment to reach the clients
 	tokio::time::sleep(Duration::from_millis(100)).await;
+	// the endpoint closes before the lock goes: a client meanwhile finds nothing there, not a daemon
+	// that no lock names
+	client_listener.abort();
+	let _ = client_listener.await;
 	crate::registry::unregister(&session);
 	session.cleanup_runtime_dir();
+	drop(lock);
 	log::note("daemon exited");
 	Ok(())
 }

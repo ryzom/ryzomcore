@@ -32,9 +32,12 @@
 #include <nel/misc/vector_2f.h>
 
 #include <nel/3d/frustum.h>
+#include <nel/3d/skyline_packer.h>
 #include <nel/3d/viewport.h>
 
 #include <map>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace NL3D {
@@ -65,9 +68,10 @@ class IDriver;
  *   flares exclude themselves at engine level while
  *   isRenderingReflection() is set.
  * - During the main render, water models query getActiveReflection() by
- *   plane height; when available (and allowed by the shape flag or the
- *   force-all override), the water render uses the reflection texture
- *   with projected UVs instead of the static envmap.
+ *   plane height; when available (and allowed by the shape flag, the
+ *   reflection shape list or the force-all override, while reflection is
+ *   enabled), the water render uses the reflection texture with projected
+ *   UVs instead of the static envmap.
  *
  * Render targets use the "fixed mode" strategy validated by the
  * planar_reflection sample: allocation is derived from the window size
@@ -97,12 +101,38 @@ public:
 
 	/// \name Configuration
 	// @{
+	// clang-format off
 	/// Maximum number of water planes with realtime reflection per frame. -1 = unlimited, 0 = disabled.
 	void			setMaxReflections(sint maxReflections) { _MaxReflections = maxReflections; if (maxReflections == 0) _HadReflections = false; }
 	sint			getMaxReflections() const { return _MaxReflections; }
 	/// Enable realtime reflection on all water surfaces regardless of the per-shape artist flag.
 	void			setForceReflections(bool force) { _ForceReflections = force; }
 	bool			getForceReflections() const { return _ForceReflections; }
+	/** Realtime reflection as a whole (default true). When false, no surface
+	  * is reflection-capable: the shape flags, the reflection shape list and
+	  * the force-all override are ignored, no reflection pass is selected,
+	  * the manager lets go of its render targets, and every surface draws its legacy
+	  * envmap look (shapes with the explicit calculated reflectivity option
+	  * keep that look, since their envmap alpha may not be authored). */
+	void			setEnabled(bool enabled);
+	bool			getEnabled() const { return _Enabled; }
+	/** Water shapes that are reflection-capable as if their artist flag were
+	  * set, by shape file name (case-insensitive, '*' and '?' wildcards), for
+	  * assets exported before the flag existed. Surfaces created before the
+	  * call follow the new list too. */
+	void			setReflectionShapes(const std::vector<std::string> &shapeNames);
+	const std::vector<std::string> &getReflectionShapes() const { return _ReflectionShapes; }
+	/// True when the shape file name matches the reflection shape list.
+	bool			isReflectionShape(const std::string &shapeName) const;
+	/// Changes on every setReflectionShapes() call; surfaces cache their match against it.
+	uint32			getReflectionShapesVersion() const { return _ReflectionShapesVersion; }
+	/** A reflection-capable surface that gets no reflection pass (budget,
+	  * admission, no passes) draws the scene's water envmap instead of its
+	  * own envmap (default false): the envmap the application renders the
+	  * sky into (CScene::setWaterEnvMap), when the scene has one. Only with
+	  * the calculated reflectivity of the water shader, seen from above. */
+	void			setEnvMapFallback(bool envMapFallback) { m_EnvMapFallback = envMapFallback; }
+	bool			getEnvMapFallback() const { return m_EnvMapFallback; }
 	/// Render reflections at half resolution (default true)
 	void			setHalfRes(bool halfRes) { _HalfRes = halfRes; }
 	bool			getHalfRes() const { return _HalfRes; }
@@ -118,7 +148,10 @@ public:
 	  * In fixed-size mode the passes' active sub-regions are packed as tiles
 	  * into shared textures (a view's tiles never mix with another view's),
 	  * so several water planes can reflect without one allocation each; when
-	  * the budget is full, tiles shrink to fit rather than dropping planes.
+	  * the budget is full, tiles shrink to fit, the planes with the least
+	  * water on screen first, and a plane whose tile has no room at the
+	  * smallest tile size gets no reflection pass in that frame (its surfaces
+	  * draw as reflection-capable surfaces without a pass do).
 	  * -1 = as many textures as needed (default). Ignored in dynamic mode
 	  * (one texture per pass). */
 	void			setMaxTextures(sint maxTextures) { _MaxTextures = maxTextures; }
@@ -132,6 +165,7 @@ public:
 	  * render target contents are per-view. */
 	void			setCurrentView(uint view) { _CurrentView = view; }
 	uint			getCurrentView() const { return _CurrentView; }
+	// clang-format on
 	// @}
 
 	/** Report a visible water surface. Called by CWaterModel during the
@@ -144,14 +178,20 @@ public:
 	/// \name Reflection render passes
 	// @{
 	/** Select the water planes to reflect this frame (consumes the merged
-	  * stats from the last main render). Returns the number of reflection
-	  * passes to render. Selection is camera-independent, so this may be
-	  * called before the render loop starts and the count handed to the
-	  * loop driver (IStereoDisplay::setSceneReflectionPasses); each pass
-	  * may then be rendered once per view. For each pass, set the current
-	  * view, call beginPass(), render the scene content through the
-	  * caller's own render logic, then endPass(); finish the frame with
-	  * endPasses() (safe to call when zero passes were returned). */
+	 * stats from the last main render). Returns the number of reflection
+	 * passes to render. Selection takes the height of the scene camera
+	 * and nothing else of it, so this may be called before the render
+	 * loop sets up the camera of a view and the count handed to the loop
+	 * driver (IStereoDisplay::setSceneReflectionPasses); each pass may
+	 * then be rendered once per view. In fixed-size mode the passes get
+	 * their tiles here, the same in every view, sized for the scene
+	 * viewport as it is at the call (where that is the last frame's, the
+	 * tiles have the resolution that fitted the last frame); a plane
+	 * whose tile finds no room is not among the passes. For each pass,
+	 * set the current
+	 * view, call beginPass(), render the scene content through the
+	 * caller's own render logic, then endPass(); finish the frame with
+	 * endPasses() (safe to call when zero passes were returned). */
 	uint			beginPasses();
 	/** Set up reflection pass 'pass' for the current view: saves the scene
 	  * camera and driver state, binds the render target (cleared on its
@@ -171,7 +211,8 @@ public:
 
 	/// \name Queries during the main render (all for the current view)
 	// @{
-	/// Returns the active reflection for the given plane height, or NULL.
+	// clang-format off
+	/// Returns the active reflection for the given plane height, or NULL. Valid until a pass of the view ends or the passes begin again.
 	const CActiveReflection	*getActiveReflection(float planeZ) const;
 	/// Returns the active reflection by index (0..getNumActiveReflections()-1), or NULL. For debug display.
 	const CActiveReflection	*getActiveReflectionByIndex(uint index) const;
@@ -179,6 +220,8 @@ public:
 	uint			getNumActiveReflections() const { const CView *v = currentView(); return v ? (uint)v->Active.size() : 0; }
 	/// True while the manager is rendering a reflection pass (guards recursion and stat collection).
 	bool			isRenderingReflection() const { return _InReflectionRender; }
+	/// During a reflection pass, the scene's camera that the pass mirrors. NULL outside a pass.
+	CCamera			*getMirroredCamera() const { return _InReflectionRender ? _SaveCam : nullptr; }
 	/** Water clip plane variants during a reflection pass. Static geometry
 	  * clips slightly below the surface (bump-perturbed lookups at the
 	  * waterline must not sample the clip void); entities clip exactly at
@@ -209,11 +252,12 @@ public:
 	/** True when water models should compute and report visibility stats:
 	  * the app has opted in by calling renderReflections() at least once,
 	  * reflections aren't disabled, and no reflection pass is rendering. */
-	bool			wantsSurfaceReports() const { return _CollectionArmed && _MaxReflections != 0 && !_InReflectionRender; }
+	bool			wantsSurfaceReports() const { return _CollectionArmed && _Enabled && _MaxReflections != 0 && !_InReflectionRender; }
 	/** True once any reflection has been rendered. Used to keep the shared
 	  * water vertex buffer format stable (with the reflection UV channel)
 	  * instead of reallocating it whenever reflections toggle on and off. */
 	bool			needsPlanarUVs() const { return _HadReflections; }
+	// clang-format on
 	// @}
 
 	/// Release render targets and the internal camera (driver reset / scene teardown).
@@ -224,54 +268,110 @@ private:
 	static sint32	planeKey(float z) { return (sint32)floorf(z * 16.f + 0.5f); }
 
 	// Per-plane visibility stats collected during the main render
+	// clang-format off
 	struct CPlaneStats
 	{
+		sint32				Key;		// planeKey of PlaneZ
 		float				PlaneZ;
 		float				Area;		// summed projected screen area
 		NLMISC::CVector2f	Min, Max;	// united screen AABB, [0,1]
-		bool				Allowed;	// at least one surface with the artist flag
+		bool				Allowed;	// at least one reflection-capable surface (artist flag or reflection shape list)
 	};
+	// clang-format on
 
-	// One reflection render target texture, with per-frame shelf-packing
-	// state: passes claim tiles row by row until the texture is full
+	// One reflection render target texture. In fixed mode it holds the tiles
+	// of the view's passes, see planTiles.
+	// clang-format off
 	struct CSlot
 	{
 		NLMISC::CSmartPtr<ITexture>	Texture;
 		uint						AllocW, AllocH;
-		uint						CursorX, CursorY, RowH;	// shelf cursor, reset each frame
 		bool						Touched;				// (re)allocated + cleared this frame
-		CSlot() : AllocW(0), AllocH(0), CursorX(0), CursorY(0), RowH(0), Touched(false) {}
+		CSlot() : AllocW(0), AllocH(0), Touched(false) {}
+	};
+	// clang-format on
+
+	// The tile of a pass in the textures of every view (fixed mode), in pixels
+	struct CTile
+	{
+		uint Slot;
+		uint X, Y, W, H;
+		CTile()
+		    : Slot(0)
+		    , X(0)
+		    , Y(0)
+		    , W(0)
+		    , H(0)
+		{
+		}
+	};
+
+	// A reflection published for the main render, with the key of its plane
+	struct CPublishedReflection
+	{
+		sint32 Key;
+		CActiveReflection Refl;
 	};
 
 	// Per-view (per-eye) reflection state
+	// clang-format off
 	struct CView
 	{
-		std::map<sint32, CActiveReflection>	Active;	// published reflections for the current main render
+		std::vector<CPublishedReflection>	Active;	// published reflections for the current main render, in the order of their keys
 		std::vector<CSlot>					Slots;
+	};
+	// clang-format on
+
+	// What a pass renders of the reflected view, and the sizes that follow from it
+	struct CPassRegion
+	{
+		float MinX, MaxX, MinY, MaxY; // the water in the reflected view with its margins, [0,1] of the frustum
+		uint ActiveW, ActiveH; // the size of the pass's tile
+		uint AllocW, AllocH; // the size of the render target
 	};
 
 	// Selected state for one reflection pass (one plane, rendered per view)
+	// clang-format off
 	struct CPassData
 	{
 		sint32				Key;
 		CPlaneStats			Stats;
+		CTile				Tile;	// fixed mode, set by planTiles
 		CActiveReflection	Refl;	// filled by beginPass, published by endPass
 	};
+	// clang-format on
+
+	// The stats of a plane in a list, or NULL. The lists of planes are plain
+	// lists that keep their memory from frame to frame: a frame has a handful
+	// of planes.
+	static CPlaneStats *findPlane(std::vector<CPlaneStats> &planes, sint32 key);
 
 	CCamera			*getReflCamera();
 	const CView		*currentView() const { return _CurrentView < _Views.size() ? &_Views[_CurrentView] : nullptr; }
 	CView			&ensureCurrentView();
 
-	// Claim a tile of (w × h) in the current view's textures (fixed mode);
-	// shrinks w/h when no texture has room and no new one may be opened.
-	// Returns the slot and the tile origin in pixels; firstTouch is set on
-	// the slot's first claim of the frame (caller must allocate and clear).
-	CSlot			&claimTile(uint allocW, uint allocH, uint &w, uint &h, uint &tileX, uint &tileY, bool &firstTouch);
+	// The region a pass renders for a camera frustum and viewport, and its
+	// tile and render target sizes
+	void computePassRegion(const CPlaneStats &stats, float frustumLeft, float frustumRight,
+	    const CViewport &viewport, uint32 winW, uint32 winH, CPassRegion &region) const;
 
+	// Give every pass of the frame its tile (fixed mode), for a viewport.
+	// The tiles are placed together, by size, each as low as it goes in the
+	// first texture with room for it (CRectBinPacker). When no texture
+	// has room and no new one may be opened, the tiles shrink, those of the
+	// later passes first; a pass whose tile has no room at the smallest size
+	// is taken out of the frame's passes.
+	void planTiles(const CViewport &viewport, uint32 winW, uint32 winH);
+
+	// clang-format off
 	CScene								*_Scene;
 	sint								_MaxReflections;
 	sint								_MaxTextures;
 	bool								_ForceReflections;
+	bool								_Enabled;
+	bool								m_EnvMapFallback;
+	std::vector<std::string>			_ReflectionShapes;	// lower case file name patterns
+	uint32								_ReflectionShapesVersion;
 	bool								_HalfRes;
 	bool								_Pow2;
 	bool								_FixedSize;
@@ -281,10 +381,17 @@ private:
 	float								_CurrentPassPlaneZ; // water plane height of the pass being rendered
 	uint								_CurrentView;
 
-	std::map<sint32, CPlaneStats>		_Collected;	// stats from the current main render, merged across views
+	std::vector<CPlaneStats>			_Collected;	// stats from the current main render, merged across views
+	std::vector<CPlaneStats>			m_FrameStats;	// the stats that beginPasses took from _Collected
+	std::vector<std::pair<float, sint32> >	m_Candidates;	// working list of beginPasses, kept for its memory
 	std::vector<CView>					_Views;		// per-view published reflections and render targets
 	std::vector<sint32>					_PrevAdmitted; // hysteresis: planes admitted last frame
 	std::vector<CPassData>				_Passes;	// selected passes between beginPasses and endPasses
+	bool								m_PassesFixedSize;	// the allocation mode of these passes, as beginPasses found it
+	uint								m_TileSlots;	// fixed mode: the textures per view that their tiles are in
+	uint								m_TileAllocW, m_TileAllocH;	// fixed mode: the size of these textures
+	CRectBinPacker						m_TilePacker;	// places the tiles; kept for its working memory
+	std::vector<CPackRect>				m_TileRects;	// the list it places, kept for the same
 	CCamera								*_ReflCamera;
 
 	static uint							_AnyReflectionRenderCount; // reflection passes rendering, across all scenes
@@ -294,6 +401,7 @@ private:
 	CViewport							_SaveSceneViewport;
 	NLMISC::CSmartPtr<ITexture>			_SaveRenderTarget;
 	CViewport							_SaveDrvViewport;
+	// clang-format on
 
 }; /* class CWaterReflectionManager */
 

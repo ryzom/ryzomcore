@@ -21,7 +21,11 @@
 
 #include "nel/3d/lightmap_scene.h"
 
+#include "nel/misc/common.h"
 #include "nel/misc/file.h"
+#include "nel/misc/mem_stream.h"
+
+#include <algorithm>
 
 using namespace NLMISC;
 
@@ -51,7 +55,6 @@ CLightmapLight::CLightmapLight()
 	mProj.identity();
 	rSoftShadowRadius = 1.4f;
 	rSoftShadowConeLength = 15.f;
-	rDirRadius = 0.f;
 }
 
 // ***************************************************************************
@@ -85,6 +88,9 @@ void CLightmapLight::serial(NLMISC::IStream &f)
 			f.serial(h);
 			if (w && h)
 			{
+				// a damaged file must not overflow the size of the pixels nor ask for gigabytes
+				if (w > MaxProjectorSize || h > MaxProjectorSize)
+					throw NLMISC::EStream(f, NLMISC::toString("lightmap scene: the projector of the light '%s' is %u x %u pixels, more than %u on a side (a damaged file?)", Name.c_str(), w, h, MaxProjectorSize));
 				ProjBitmap.resize(w, h, CBitmap::RGBA);
 				f.serialBuffer(&ProjBitmap.getPixels()[0], w * h * 4);
 				ProjBitmap.buildMipMaps();
@@ -152,12 +158,14 @@ CLightmapReceiverGeom::CLightmapReceiverGeom()
 		LmcDiffuse[i] = NLMISC::CRGBA::White;
 	}
 	FirstMaterial = 0;
+	NumMaterials = 0;
 }
 
 // ***************************************************************************
 void CLightmapReceiverGeom::serial(NLMISC::IStream &f)
 {
-	(void)f.serialVersion(0);
+	// Version 1: NumMaterials
+	sint ver = f.serialVersion(1);
 
 	f.serial(NodeName);
 	f.serial(MeshBuild);
@@ -182,6 +190,10 @@ void CLightmapReceiverGeom::serial(NLMISC::IStream &f)
 	}
 
 	f.serial(FirstMaterial);
+	if (ver >= 1)
+		f.serial(NumMaterials);
+	else
+		NumMaterials = 0;
 
 	f.serialCont(ExcludeOccluders);
 }
@@ -238,16 +250,51 @@ void CLightmapReceiver::serial(NLMISC::IStream &f)
 // CLightmapScene
 // ***************************************************************************
 
+// The state of a mesh's materials CMaterial::serial does not store, which the lightmap
+// computation reads. Block version 0: the stained glass window flag of each material.
+static void serialMaterialState(NLMISC::IStream &f, CMeshBase::CMeshBaseBuild &baseBuild)
+{
+	uint32 count = (uint32)baseBuild.Materials.size();
+	f.serial(count);
+	if (f.isReading() && count != baseBuild.Materials.size())
+		throw NLMISC::EStream(f, NLMISC::toString("lightmap scene: state of %u materials for a mesh of %u", count, (uint32)baseBuild.Materials.size()));
+	for (uint32 i = 0; i < count; ++i)
+	{
+		bool stainedGlassWindow = baseBuild.Materials[i].getStainedGlassWindow();
+		f.serial(stainedGlassWindow);
+		if (f.isReading())
+			baseBuild.Materials[i].setStainedGlassWindow(stainedGlassWindow);
+	}
+}
+
+// ***************************************************************************
 void CLightmapScene::serial(NLMISC::IStream &f)
 {
+	/*
+	Version 1:
+	    - the material state CMaterial::serial does not store, after the receivers: a block
+	      version, then the state of the materials of each occluder, then of each receiver
+	Version 0:
+	    - base version
+	*/
+
 	// File magic + container version
 	f.serialCheck(NELID("SMLN")); // "NLMS" on disk
-	(void)f.serialVersion(0);
+	sint ver = f.serialVersion(1);
 
 	f.serial(ProjectName);
 	f.serialCont(Lights);
 	f.serialCont(Occluders);
 	f.serialCont(Receivers);
+
+	if (ver >= 1)
+	{
+		(void)f.serialVersion(0);
+		for (size_t i = 0; i < Occluders.size(); ++i)
+			serialMaterialState(f, Occluders[i].BaseBuild);
+		for (size_t i = 0; i < Receivers.size(); ++i)
+			serialMaterialState(f, Receivers[i].BaseBuild);
+	}
 }
 
 // ***************************************************************************
@@ -257,7 +304,9 @@ void CLightmapScene::save(const std::string &path)
 	if (!f.open(path))
 		throw EFileNotOpened(path);
 	serial(f);
-	f.close();
+	// what the close writes last may fail too: the file is not complete
+	if (!f.close())
+		throw EWriteError(path);
 }
 
 // ***************************************************************************
@@ -267,7 +316,28 @@ void CLightmapScene::load(const std::string &path)
 	if (!f.open(path))
 		throw EFileNotOpened(path);
 	serial(f);
+	// the scene is all the file holds: bytes after it are a damaged file or a later version read with
+	// an earlier header (a version 1 file whose version reads 0 would lose its material state)
+	const sint32 pos = f.getPos();
+	const uint32 size = f.getFileSize();
 	f.close();
+	if (pos < 0 || (uint32)pos != size)
+		throw NLMISC::EStream(NLMISC::toString("lightmap scene '%s': %u bytes follow the scene (%u of %u read)", path.c_str(),
+		    size - (uint32)std::max(pos, (sint32)0), (uint32)std::max(pos, (sint32)0), size));
+}
+
+// ***************************************************************************
+void CLightmapScene::fromBytes(const std::vector<uint8> &bytes)
+{
+	if (bytes.empty())
+		throw NLMISC::EStream(std::string("lightmap scene: no bytes"));
+	NLMISC::CMemStream stream(true);
+	stream.fill(&bytes[0], (uint32)bytes.size());
+	serial(stream);
+	const sint32 pos = stream.getPos();
+	if (pos < 0 || (uint32)pos != (uint32)bytes.size())
+		throw NLMISC::EStream(NLMISC::toString("lightmap scene: %u bytes follow the scene (%u of %u read)",
+		    (uint32)bytes.size() - (uint32)std::max(pos, (sint32)0), (uint32)std::max(pos, (sint32)0), (uint32)bytes.size()));
 }
 
 } // NL3D

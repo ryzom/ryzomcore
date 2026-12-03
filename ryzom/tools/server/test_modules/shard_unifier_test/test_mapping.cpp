@@ -422,6 +422,13 @@ namespace TM
 				// not a persistent object, or removed object, just delet it
 				delete this;
 			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CRootTable %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_Id));
+				delete this;
+			}
 			else if (_ObjectState != NOPE::os_removed)
 			{
 				setPersistentState(NOPE::os_released);
@@ -1010,6 +1017,13 @@ namespace TM
 				// not a persistent object, or removed object, just delet it
 				delete this;
 			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: COneChild %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_Id));
+				delete this;
+			}
 			else if (_ObjectState != NOPE::os_removed)
 			{
 				setPersistentState(NOPE::os_released);
@@ -1541,6 +1555,13 @@ namespace TM
 				|| _ObjectState == NOPE::os_removed)
 			{
 				// not a persistent object, or removed object, just delet it
+				delete this;
+			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CMapChild %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_Id));
 				delete this;
 			}
 			else if (_ObjectState != NOPE::os_removed)
@@ -2082,6 +2103,13 @@ namespace TM
 				|| _ObjectState == NOPE::os_removed)
 			{
 				// not a persistent object, or removed object, just delet it
+				delete this;
+			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CVectorChild %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_Id));
 				delete this;
 			}
 			else if (_ObjectState != NOPE::os_removed)

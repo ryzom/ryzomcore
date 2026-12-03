@@ -168,11 +168,10 @@ async fn run_daemon(session: Session) -> Result<()> {
 
 async fn shutdown(session: &Session) -> Result<()> {
 	let endpoint = session.control_endpoint();
-	if !ipc::is_listening(&endpoint).await {
+	let Some(stream) = connect_dashboard(session).await? else {
 		println!("No dashboard daemon runs for '{}'.", session.ini_path.display());
 		return Ok(());
-	}
-	let stream = ipc::connect(&endpoint).await.context("cannot connect to the dashboard daemon")?;
+	};
 	let (reader, mut writer) = tokio::io::split(stream);
 	proto::write_msg(&mut writer, &proto::ClientMsg::Hello { version: proto::VERSION }).await?;
 	proto::write_msg(&mut writer, &proto::ClientMsg::Shutdown).await?;
@@ -202,7 +201,7 @@ async fn shutdown(session: &Session) -> Result<()> {
 
 /// Stops every running dashboard of this user, all at once.
 async fn shutdown_all() -> Result<()> {
-	let records = registry::running().await;
+	let records = registry::running().await?;
 	if records.is_empty() {
 		println!("No dashboard is running.");
 		return Ok(());
@@ -236,12 +235,10 @@ async fn shutdown_all() -> Result<()> {
 }
 
 async fn status(session: &Session) -> Result<()> {
-	let endpoint = session.control_endpoint();
-	if !ipc::is_listening(&endpoint).await {
+	let Some(stream) = connect_dashboard(session).await? else {
 		println!("No dashboard daemon runs for '{}'.", session.ini_path.display());
 		return Ok(());
-	}
-	let stream = ipc::connect(&endpoint).await.context("cannot connect to the dashboard daemon")?;
+	};
 	let (reader, mut writer) = tokio::io::split(stream);
 	proto::write_msg(&mut writer, &proto::ClientMsg::Hello { version: proto::VERSION }).await?;
 	use tokio::io::AsyncBufReadExt;
@@ -266,11 +263,47 @@ async fn status(session: &Session) -> Result<()> {
 	Ok(())
 }
 
+/// A connection to the dashboard of the session, None when nothing listens on its endpoint.
+/// Whoever listens there must be that dashboard, as nel_mcp checks its endpoints: the process of
+/// its registry record, or the one that holds the lock of its ini file, which a daemon takes
+/// before it listens. A listener of another account is refused by ipc::connect_peer already;
+/// every error but an endpoint where nothing listens is reported.
+pub async fn connect_dashboard(session: &Session) -> Result<Option<ipc::Stream>> {
+	let endpoint = session.control_endpoint();
+	let (stream, pid) = match ipc::connect_peer(&endpoint).await {
+		Ok(connected) => connected,
+		Err(e) if ipc::is_absent(&e) => return Ok(None),
+		Err(e) => bail!("cannot connect to the dashboard at '{}': {}", endpoint, e),
+	};
+	let lock = shard_lock::lock_path(&session.ini_path);
+	let (expected, dashboard) = match session.pid {
+		Some(record_pid) => (Some(record_pid), format!("its registry record names the process {}", record_pid)),
+		None => match shard_lock::holder(&session.ini_path) {
+			Some(holder) => (Some(holder.pid), format!("'{}' names {}", lock.display(), holder)),
+			None => (None, format!("no dashboard holds '{}'", lock.display())),
+		},
+	};
+	if expected == Some(pid) {
+		return Ok(Some(stream));
+	}
+	bail!(
+		"the process {} listens on '{}', and it is not the dashboard of '{}': {}. Stop that process, then start the dashboard again",
+		pid,
+		endpoint,
+		session.ini_path.display(),
+		dashboard
+	)
+}
+
+/// Whether the dashboard of the session listens on its endpoint, as connect_dashboard finds it.
+async fn dashboard_listens(session: &Session) -> Result<bool> {
+	Ok(connect_dashboard(session).await?.is_some())
+}
+
 /// Starts the daemon for the session when none runs, and waits until it listens. True when
 /// it was started here, false when it was already running.
 pub async fn ensure_daemon(session: &Session) -> Result<bool> {
-	let endpoint = session.control_endpoint();
-	if ipc::is_listening(&endpoint).await {
+	if dashboard_listens(session).await? {
 		return Ok(false);
 	}
 	// the daemon reads the ini itself; a broken file is better reported here than in its log
@@ -280,7 +313,7 @@ pub async fn ensure_daemon(session: &Session) -> Result<bool> {
 	}
 	spawn::spawn_daemon(&session.ini_path).context("cannot start the dashboard daemon")?;
 	let deadline = Instant::now() + Duration::from_secs(10);
-	while !ipc::is_listening(&endpoint).await {
+	while !dashboard_listens(session).await? {
 		if Instant::now() > deadline {
 			bail!("the dashboard daemon did not start; see '{}'", session.log_path().display());
 		}
@@ -290,7 +323,7 @@ pub async fn ensure_daemon(session: &Session) -> Result<bool> {
 }
 
 async fn start_and_attach(session: &Session, options: &Options) -> Result<()> {
-	if options.attach && !ipc::is_listening(&session.control_endpoint()).await {
+	if options.attach && !dashboard_listens(session).await? {
 		bail!("no dashboard daemon runs for '{}'", session.ini_path.display());
 	}
 	let started = ensure_daemon(session).await?;
@@ -316,7 +349,7 @@ fn main() -> Result<()> {
 	let runtime = tokio::runtime::Runtime::new()?;
 	runtime.block_on(async {
 		if options.list {
-			registry::print_list(&registry::running().await);
+			registry::print_list(&registry::running().await?);
 			return Ok(());
 		}
 		if options.shutdown_all {

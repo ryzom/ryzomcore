@@ -190,13 +190,46 @@ namespace NLGUI
 		void applyPaddingWidth(const std::string &value, uint32 *dest, const uint32 currentPadding, uint32 fontSize) const;
 		void applyMarginWidth(const std::string &value, uint32 *dest, const uint32 current, uint32 fontSize) const;
 
+		// The var() substitutions made for the value of one property. A value with more substitutions than
+		// MaxVarSubstitutions, or that grows past MaxVarValueBytes, is refused with one warning naming the property:
+		// var() can copy a value into several others, which a page can nest into a huge value.
+		enum
+		{
+			MaxVarSubstitutions = 256,
+			MaxVarValueBytes = 64 * 1024
+		};
+		struct SVarSubstitution
+		{
+			SVarSubstitution(const std::string &property)
+				: Property(property)
+				, Count(0)
+				, Refused(false)
+			{
+			}
+			const std::string &Property;
+			uint Count;
+			bool Refused;
+		};
+
 		// parse and replace var(--name, fallback) function
 		// return false if property should be ignored
-		bool cssFuncVar(std::string &func, const TStyle &styleRules, const std::set<std::string> &seenProperties) const;
+		bool cssFuncVar(std::string &func, const TStyle &styleRules, const std::set<std::string> &seenProperties,
+		    SVarSubstitution &substitution) const;
 		// return false if property was not defined
 		bool lookupPropertyValue(const std::string &name, std::string &value, const TStyle &styleRules) const;
 
 	public:
+		// The largest font size of a page, in pixels. The font manager renders a glyph at its full size to measure it,
+		// and draws one larger than the 200 pixels of CTextureFont's glyph cache from a 200 pixel glyph.
+		enum
+		{
+			MaxFontSize = 200
+		};
+
+		// A font size a page asks for, in pixels, within 1..MaxFontSize: a larger or negative one (value, as the page
+		// gives it) is refused with a warning. Smaller ones are 1: a size of 0 divides.
+		static uint clampFontSize(float size, const std::string &value);
+
 		void reset();
 
 		// parse <style>..</style> tag or css file content

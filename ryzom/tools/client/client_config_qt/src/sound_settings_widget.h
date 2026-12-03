@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -20,6 +23,10 @@
 #include "ui_sound_settings_widget.h"
 #include "widget_base.h"
 
+#include "client_config_common/settings.h"
+
+class QButtonGroup;
+
 /**
  @brief The sound settings page of the configuration tool
 */
@@ -27,20 +34,36 @@ class CSoundSettingsWidget : public CWidgetBase, public Ui::sound_settings_widge
 {
 	Q_OBJECT
 public:
-	CSoundSettingsWidget( QWidget *parent = NULL );
+	CSoundSettingsWidget(QWidget *parent = nullptr);
 	virtual ~CSoundSettingsWidget();
 
-	void load();
-	void save();
+	void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
+
+protected:
+	void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
+	void retranslateTexts() NL_OVERRIDE;
 
 private slots:
+	void onDriverClicked();
 	void onTracksSliderChange();
+	void onSoundChanged();
 
 private:
 	/**
 	 @brief Updates the text on the tracks label.
 	*/
 	void updateTracksLabel();
+
+	/**
+	 @brief Enables the other controls when the sound is on.
+	*/
+	void updateState();
+
+	QButtonGroup *m_DriverGroup;
+	/// The driver that is selected, to tell a click that changes it from a click on what is selected already
+	CLIENT_CONFIG::TSoundDriver m_Driver;
+	/// The places of the tracks slider
+	CLIENT_CONFIG::CTrackRange m_Range;
 };
 
 #endif // SOUNDSETTINGSWIDGET_H

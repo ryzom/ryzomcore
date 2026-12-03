@@ -78,27 +78,10 @@ void messageHandler(QtMsgType p_type, const QMessageLogContext& p_context, const
 #       define DATA_DIR "."
 #endif
 
-
-#ifdef NL_OS_WINDOWS
-#	ifdef _UNICODE
-#		define tstring wstring
-#	else
-#		define tstring string
-#	endif
-#endif
-
-#ifdef NL_OS_WINDOWS
-int __stdcall WinMain(void *hInstance, void *hPrevInstance, void *lpCmdLine, int nShowCmd)
-#else // NL_OS_WINDOWS
+// On Windows the entry point of Qt (qtmain, Qt6EntryPoint) provides WinMain and calls main
 int main(int argc, char **argv)
-#endif // NL_OS_WINDOWS
 {
-#ifdef NL_OS_WINDOWS
-
-	QApplication app(__argc, __argv);
-#else // NL_OS_WINDOWS
 	QApplication app(argc, argv);
-#endif // NL_OS_WINDOWS
 	QPixmap pixmap(":/images/georges_logo.png");
 	NLQT::CGeorgesSplash splash;
     splash.show();

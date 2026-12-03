@@ -247,17 +247,22 @@ bool sessionOpenZoneImpl(const std::string &basename, std::string &err)
 		return false;
 	}
 	PMAXLOAD::SLoadedMax *extra = new PMAXLOAD::SLoadedMax();
-	if (!PMAXLOAD::loadMaxFile(ze->MaxPath, *extra))
+	std::string loadErr;
+	if (!PMAXLOAD::loadMaxDocument(ze->MaxPath, *extra, loadErr))
 	{
 		delete extra;
-		err = "cannot load " + ze->MaxPath;
+		err = "cannot load " + ze->MaxPath + ": " + loadErr;
 		return false;
 	}
+	std::string roWhy;
+	const bool saveable = zpLoadedSaveable(extra, roWhy);
+	if (!saveable)
+		fprintf(stderr, "WARNING: '%s' opens read-only, it cannot be saved: %s\n", ze->Basename.c_str(), roWhy.c_str());
 	SEditableFileInfo efi;
 	efi.Path = ze->MaxPath;
 	efi.Basename = ze->Basename;
 	efi.Lm = extra;
-	efi.Editable = true;
+	efi.Editable = saveable;
 	g_ExtraEditableScenes.push_back(extra);
 	g_EditableFiles.push_back(efi);
 	uint welds = 0;
@@ -512,7 +517,13 @@ bool sessionToggleEditableImpl(const std::string &basename, bool saveFirst,
 	}
 	else
 	{
-		// → editable (re-registers carriers as unfrozen)
+		// → editable (re-registers carriers as unfrozen), when its edits can be saved
+		std::string why;
+		if (!zpLoadedSaveable(efi->Lm ? efi->Lm : g_PrimaryLm, why))
+		{
+			err = "'" + basename + "' cannot be saved: " + why;
+			return false;
+		}
 		efi->Editable = true;
 	}
 	const bool nowEditable = efi->Editable;

@@ -1,0 +1,5 @@
+---
+# C++03 code: nested templates close with '> >'
+BasedOnStyle: InheritParentConfig
+Standard: c++03
+...

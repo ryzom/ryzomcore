@@ -1177,17 +1177,14 @@ class CHandlerContactEntry : public IActionHandler
 			}
 		}
 
-		// Parse any tokens in the text
-		if (!hasLinks && !CInterfaceManager::parseTokens(text))
-		{
-			if (getChatTextMngr().getQuoteMessageId(pEB).empty())
-				pEB->setInputString (std::string());
-			return;
-		}
-
+		// A command with a quote. A chat command takes the quote with it: its request carries the text, so the tokens
+		// are replaced in the text here. Another command leaves the quote for the next line.
 		if (!hasLinks && text[0] == '/' && !getChatTextMngr().getQuoteMessageId(pEB).empty())
 		{
-			linkRequest.Text = CUtfStringView(text).toUtf16();
+			string commandText = text;
+			if (!CInterfaceManager::parseTokens(commandText))
+				return;
+			linkRequest.Text = CUtfStringView(commandText).toUtf16();
 			string commandName;
 			if (CHAT_SHARE::isChatCommand(linkRequest, commandName))
 			{
@@ -1207,7 +1204,15 @@ class CHandlerContactEntry : public IActionHandler
 			CChatWindow::_ChatWindowLaunchingCommand = nullptr; // no CChatWindow instance there ..
 			std::string str = text.substr(1);
 			if (!ClientCtrl::refuseTypedCommand(str))
-				NLMISC::ICommand::execute( str, g_log );
+			{
+				// The line is split into its commands first; the values of the tokens go into the split commands
+				std::vector<NLMISC::CParsedCommand> commands;
+				if (CInterfaceManager::parseCommandLineWithTokens(str, commands, g_log))
+				{
+					for (uint i = 0; i < commands.size(); ++i)
+						NLMISC::ICommand::executeParsed(commands[i], g_log);
+				}
+			}
 			if (keepQuote && quoteEditBox == nullptr)
 				return;
 			pEB->setInputString (std::string());
@@ -1215,6 +1220,15 @@ class CHandlerContactEntry : public IActionHandler
 				getChatTextMngr().clearQuote(pEB);
 			return;
 		}
+
+		// Parse any tokens in the text
+		if (!hasLinks && !CInterfaceManager::parseTokens(text))
+		{
+			if (getChatTextMngr().getQuoteMessageId(pEB).empty())
+				pEB->setInputString(std::string());
+			return;
+		}
+
 		if (getChatTextMngr().sendQuote(pEB, text, hasLinks ? &linkRequest : nullptr))
 			return;
 		// Well, we could have used CChatWindow class to handle this, but CPeopleList was written earlier, so for now

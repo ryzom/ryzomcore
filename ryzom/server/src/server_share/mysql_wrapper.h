@@ -50,11 +50,19 @@ namespace MSW
 	/// Utility function to encode a date
 	std::string encodeDate(NLMISC::TTime date);
 
-	/** escape string using 'mysql_real_escape_string' and return a the escaped string.
+	/** escape string using 'mysql_escape_string' (the escape that ignores the connection) and return the escaped string.
 	 *	Note that the function is internally optimized to quickly build the return string
 	 *	with very little overhead.
 	 */
 	const std::string &escapeString(const std::string &str, CConnection &dbCnx);
+
+	/** The text cut at a character boundary to what a text column of maxChars characters takes, so that a strict
+	 *	sql_mode does not refuse the request. What the column counts depends on the character set of the connection:
+	 *	UTF-8 characters with a UTF-8 one, bytes with a single-byte one such as latin1. The text comes back as valid
+	 *	UTF-8: an invalid byte sequence becomes U+FFFD, as does a character outside the BMP on a utf8mb3 connection,
+	 *	which would refuse either.
+	 */
+	std::string fitToColumn(const std::string &text, uint32 maxChars, CConnection &dbCnx);
 
 	class CConnection
 	{
@@ -104,6 +112,9 @@ namespace MSW
 		void closeConn();
 
 		bool query(const std::string &queryString);
+
+		/// The character set of the connection ("utf8mb4", "latin1"...), empty while there is no connection
+		std::string getCharacterSetName() const;
 
 		uint32 getLastGeneratedId()
 		{

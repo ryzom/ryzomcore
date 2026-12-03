@@ -90,7 +90,10 @@ public:
 	 */
 	IShape			*getShape (const std::string &shapeName);
 
-	/// Load the corresponding file from disk and add it to the bank.
+	/** Load the corresponding file from disk and add it to the bank. A file whose stream is refused (damaged, or not
+	 *	written by the build of NeL) is left out with an ASSET ERROR, as a file that is not found, and is not read again
+	 *	while it stays the same file (also by loadAsync()).
+	 */
 	void			load (const std::string &shapeName);
 
 	/** Load the corresponding file from disk asynchronously and add it to the bank.
@@ -177,6 +180,7 @@ private:
 		uint32 UpTextProgress;	// Upload Texture progress current texture or lightmap
 		uint8  UpTextMipMap;	// Upload Texture progress current mipmap
 		uint32 UpTextLine;		// Upload Texture progress current line in mipmap
+		bool Refused; // Set by the loading thread before ShapePtr: the file was found and its stream refused it
 		// ---------------------------------
 		CWaitingShape ()
 		{
@@ -186,6 +190,7 @@ private:
 			UpTextProgress = 0;
 			UpTextMipMap = 0;
 			UpTextLine = 0;
+			Refused = false;
 		}
 	};
 	typedef		std::map< std::string, CWaitingShape > TWaitingShapesMap;
@@ -196,6 +201,25 @@ private:
 
 	/// return true if the texture is entirely uploaded
 	bool processWSUploadTexture (CWaitingShape &rWS, uint32 &nTotalUploaded, ITexture *pText);
+
+	/** The shape files whose stream was refused (damaged, or not written by the build of NeL), by shape name: the file
+	 *	that was read, its time and its size. A request for one of these names gives no shape at once, as a file that is
+	 *	not found, without reading the file again (nor saying its error again), while the name is looked up to the same
+	 *	file unchanged: a new search path or a new version of the file is read. add() of the name and reset() forget it.
+	 */
+	struct CRefusedShape
+	{
+		std::string Path;
+		uint32 Date;
+		uint32 Size;
+	};
+	typedef std::map<std::string, CRefusedShape> TRefusedShapeMap;
+	TRefusedShapeMap m_RefusedShapes;
+
+	/// Remembers that the stream of the file at path, of the shape shapeName (lowercase), was refused
+	void refuseShapeFile(const std::string &shapeName, const std::string &path);
+	/// Was the file of this shape (lowercase) refused, and is it still the file that was read
+	bool isRefusedShapeFile(const std::string &shapeName);
 
 private:
 

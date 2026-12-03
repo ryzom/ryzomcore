@@ -24,7 +24,9 @@
 
 #include <vector>
 
-#ifndef NL_OS_WINDOWS
+#ifdef NL_OS_WINDOWS
+#include <sddl.h>
+#else
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -80,6 +82,32 @@ void cancelIo(HANDLE handle, OVERLAPPED *overlapped)
 		s_CancelIoEx(handle, overlapped);
 	else
 		CancelIo(handle);
+}
+
+/// The SID a token gives for TokenUser (its user) or TokenOwner (the default owner of what the process makes), held in
+/// buffer; NULL with the reason in error when it cannot be read
+PSID getTokenSid(HANDLE token, TOKEN_INFORMATION_CLASS what, std::vector<uint8> &buffer, std::string &error)
+{
+	DWORD length = 0;
+	GetTokenInformation(token, what, NULL, 0, &length);
+	buffer.assign(length > 0 ? length : 1, 0);
+	if (length == 0 || !GetTokenInformation(token, what, &buffer[0], length, &length))
+	{
+		error = toString("cannot read the %s of the process: %s", what == TokenUser ? "user" : "default owner", formatErrorMessage(getLastError()).c_str());
+		return NULL;
+	}
+	return what == TokenUser ? ((TOKEN_USER *)&buffer[0])->User.Sid : ((TOKEN_OWNER *)&buffer[0])->Owner;
+}
+
+/// A SID as text (S-1-5-21-...), for a message
+std::string sidToText(PSID sid)
+{
+	LPSTR text = NULL;
+	if (!ConvertSidToStringSidA(sid, &text))
+		return "a SID that cannot be shown";
+	std::string result = text;
+	LocalFree(text);
+	return result;
 }
 
 /// The label SID of the integrity level of the process when it is above medium (an elevated process), empty
@@ -159,6 +187,32 @@ bool isStaleSocket(const sockaddr_un &addr, const std::string &path, std::string
 	else
 		error = toString("cannot tell whether a process listens on the socket '%s': %s", path.c_str(), formatErrorMessage(code).c_str());
 	return false;
+}
+
+/// Why the process at the other end of a connected socket is refused, or nullptr when it runs as the current user;
+/// a peer whose user cannot be read is refused
+const char *refusePeerUser(int fd)
+{
+#if defined(SO_PEERCRED)
+	struct ucred cred;
+	socklen_t len = sizeof(cred);
+	if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0)
+		return "its user cannot be read";
+	if (cred.uid != geteuid())
+		return "it is another user";
+	return nullptr;
+#elif defined(NL_OS_MAC) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+	uid_t uid;
+	gid_t gid;
+	if (getpeereid(fd, &uid, &gid) != 0)
+		return "its user cannot be read";
+	if (uid != geteuid())
+		return "it is another user";
+	return nullptr;
+#else
+	(void)fd;
+	return "this platform does not tell the user of a peer";
+#endif
 }
 
 #endif
@@ -641,6 +695,62 @@ bool CLocalPipe::getPeerProcessId(uint32 &pid, std::string &error) const
 #endif
 }
 
+bool CLocalPipe::checkPeerUser(std::string &error) const
+{
+	if (!isOpen())
+	{
+		error = "the pipe is not open";
+		return false;
+	}
+#ifdef NL_OS_WINDOWS
+	// the listening side: the access list of the listener admits the current user only
+	if (m_Server)
+		return true;
+	// the owner of the pipe is the one of its first instance: another user that made the pipe first owns it. The
+	// handle has READ_CONTROL from GENERIC_READ.
+	DWORD length = 0;
+	GetKernelObjectSecurity((HANDLE)m_Handle, OWNER_SECURITY_INFORMATION, NULL, 0, &length);
+	std::vector<uint8> descriptor(length > 0 ? length : 1);
+	PSID owner = NULL;
+	BOOL defaulted = FALSE;
+	if (length == 0 || !GetKernelObjectSecurity((HANDLE)m_Handle, OWNER_SECURITY_INFORMATION, (PSECURITY_DESCRIPTOR)&descriptor[0], length, &length)
+	    || !GetSecurityDescriptorOwner((PSECURITY_DESCRIPTOR)&descriptor[0], &owner, &defaulted))
+	{
+		error = toString("cannot read the owner of the pipe: %s", formatErrorMessage(getLastError()).c_str());
+		return false;
+	}
+	if (owner == NULL)
+	{
+		error = "the pipe has no owner";
+		return false;
+	}
+	HANDLE token = NULL;
+	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+	{
+		error = toString("cannot read the process token: %s", formatErrorMessage(getLastError()).c_str());
+		return false;
+	}
+	std::vector<uint8> userBuffer, defaultOwnerBuffer;
+	PSID user = getTokenSid(token, TokenUser, userBuffer, error);
+	PSID defaultOwner = user != NULL ? getTokenSid(token, TokenOwner, defaultOwnerBuffer, error) : NULL;
+	CloseHandle(token);
+	if (defaultOwner == NULL)
+		return false;
+	if (EqualSid(owner, user) || EqualSid(owner, defaultOwner))
+		return true;
+	error = toString("the pipe belongs to another user (%s), not to this one (%s)", sidToText(owner).c_str(), sidToText(user).c_str());
+	return false;
+#else
+	const char *refused = refusePeerUser(m_Socket);
+	if (refused != nullptr)
+	{
+		error = toString("the process at the other end of the socket is refused: %s", refused);
+		return false;
+	}
+	return true;
+#endif
+}
+
 // *** CLocalPipeListener ***
 
 CLocalPipeListener::CLocalPipeListener()
@@ -692,12 +802,10 @@ bool CLocalPipeListener::listen(const std::string &path, std::string &error)
 		error = toString("cannot read the process token: %s", formatErrorMessage(getLastError()).c_str());
 		return false;
 	}
-	DWORD length = 0;
-	GetTokenInformation(token, TokenUser, NULL, 0, &length);
-	std::vector<uint8> tokenUser(length > 0 ? length : 1);
-	if (length == 0 || !GetTokenInformation(token, TokenUser, &tokenUser[0], length, &length))
+	std::vector<uint8> tokenUser;
+	PSID sid = getTokenSid(token, TokenUser, tokenUser, error);
+	if (sid == NULL)
 	{
-		error = toString("cannot read the user of the process: %s", formatErrorMessage(getLastError()).c_str());
 		CloseHandle(token);
 		return false;
 	}
@@ -708,7 +816,6 @@ bool CLocalPipeListener::listen(const std::string &path, std::string &error)
 		return false;
 
 	// an access list that holds the current user only; the default one of a pipe lets everyone read
-	PSID sid = ((TOKEN_USER *)&tokenUser[0])->User.Sid;
 	DWORD daclSize = (DWORD)(sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) + GetLengthSid(sid) - sizeof(DWORD));
 	m_Dacl = malloc(daclSize);
 	m_SecurityDescriptor = malloc(SECURITY_DESCRIPTOR_MIN_LENGTH);
@@ -978,24 +1085,7 @@ CLocalPipe *CLocalPipeListener::accept()
 			return nullptr;
 		// the mode of the socket and its folder already keep other users out; this is the second lock, and a peer
 		// whose user cannot be read does not pass it
-		const char *refused = nullptr;
-#if defined(SO_PEERCRED)
-		struct ucred cred;
-		socklen_t len = sizeof(cred);
-		if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0)
-			refused = "its user cannot be read";
-		else if (cred.uid != geteuid())
-			refused = "it is another user";
-#elif defined(NL_OS_MAC) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
-		uid_t uid;
-		gid_t gid;
-		if (getpeereid(fd, &uid, &gid) != 0)
-			refused = "its user cannot be read";
-		else if (uid != geteuid())
-			refused = "it is another user";
-#else
-		refused = "this platform does not tell the user of a peer";
-#endif
+		const char *refused = refusePeerUser(fd);
 		if (refused != nullptr)
 		{
 			nlwarning("Refused a connection on '%s': %s", m_Path.c_str(), refused);

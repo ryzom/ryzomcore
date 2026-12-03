@@ -1,4 +1,4 @@
-//Microsoft Developer Studio generated resource script.
+// Microsoft Visual C++ generated resource script.
 //
 #include "resource.h"
 
@@ -8,6 +8,7 @@
 // Generated from the TEXTINCLUDE 2 resource.
 //
 #include "afxres.h"
+#include "config.h"
 
 /////////////////////////////////////////////////////////////////////////////
 #undef APSTUDIO_READONLY_SYMBOLS
@@ -27,18 +28,19 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 // TEXTINCLUDE
 //
 
-1 TEXTINCLUDE DISCARDABLE 
+1 TEXTINCLUDE
 BEGIN
     "resource.h\0"
 END
 
-2 TEXTINCLUDE DISCARDABLE 
+2 TEXTINCLUDE
 BEGIN
     "#include ""afxres.h""\r\n"
+    "#include ""config.h""\r\n"
     "\0"
 END
 
-3 TEXTINCLUDE DISCARDABLE 
+3 TEXTINCLUDE
 BEGIN
     "#define _AFX_NO_SPLITTER_RESOURCES\r\n"
     "#define _AFX_NO_OLE_RESOURCES\r\n"
@@ -63,164 +65,141 @@ END
 //
 // Dialog
 //
+// The text of a control is the key of its text in the texts of the game (localize.cpp). The controls are placed
+// when the tool runs, as the forms of the Qt tool place theirs (layout.cpp): the places they have here are those
+// of the English texts.
+//
 
-IDD_ABOUTBOX DIALOG DISCARDABLE  0, 0, 235, 55
-STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+IDD_ABOUTBOX DIALOGEX 0, 0, 305, 37
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "uiConfigAboutRyzomConfiguration"
-FONT 8, "MS Sans Serif"
+FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    ICON            IDR_MAINFRAME,IDC_STATIC,11,17,20,20
-    LTEXT           "uiConfigRyzomConfigurationVersion",IDC_STATIC,40,10,119,
-                    8,SS_NOPREFIX
-    LTEXT           "uiConfigCopyright",IDC_STATIC,40,25,119,8
-    DEFPUSHBUTTON   "uiConfigOK",IDOK,178,7,50,14,WS_GROUP
+    LTEXT           "",IDC_ABOUT_VERSION,34,6,213,8,SS_NOPREFIX
+    LTEXT           "",IDC_ABOUT_COPYRIGHT,34,23,213,8,SS_NOPREFIX
+    DEFPUSHBUTTON   "uiConfigOK",IDOK,256,6,43,13,WS_GROUP
 END
 
-IDD_CLIENT_CONFIG_DIALOG DIALOGEX 0, 0, 555, 343
-STYLE DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+IDD_CLIENT_CONFIG_DIALOG DIALOGEX 0, 0, 538, 298
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_APPWINDOW
 CAPTION "uiConfigTitle"
-FONT 8, "MS Sans Serif"
+FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    DEFPUSHBUTTON   "uiConfigOK",IDOK,274,322,50,14
-    PUSHBUTTON      "uiConfigCancel",IDCANCEL,329,322,50,14
-    PUSHBUTTON      "uiConfigApply",ID_APPLY,383,322,50,14,WS_DISABLED
-    PUSHBUTTON      "uiConfigDefault",ID_DEFAULT,437,322,50,14
-    PUSHBUTTON      "uiConfigLaunch",ID_LAUNCH,492,322,50,14
+    CONTROL         "",IDC_TREE1,"SysTreeView32",TVS_HASBUTTONS | TVS_LINESATROOT | TVS_DISABLEDRAGDROP | TVS_SHOWSELALWAYS | TVS_FULLROWSELECT | TVS_NOHSCROLL | WS_BORDER | WS_TABSTOP,156,43,144,233
+    DEFPUSHBUTTON   "uiConfigOK",IDOK,303,279,43,13
+    PUSHBUTTON      "uiConfigCancel",IDCANCEL,350,279,43,13
+    PUSHBUTTON      "uiConfigApply",ID_APPLY,396,279,43,13,WS_DISABLED
+    PUSHBUTTON      "uiConfigDefault",ID_DEFAULT,442,279,43,13
+    PUSHBUTTON      "uiConfigLaunch",ID_LAUNCH,489,279,42,13
 END
 
-IDD_GENERAL DIALOG DISCARDABLE  0, 0, 283, 268
-STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+IDD_GENERAL DIALOGEX 0, 0, 228, 233
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    CONTROL         "uiConfigSaveConfig",IDC_SAVE_CONFIG,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,7,41,181,10
-    CONTROL         "uiConfigSlowDown",IDC_SLEEP,"Button",BS_AUTOCHECKBOX | 
-                    WS_TABSTOP,20,245,224,10
-    GROUPBOX        "uiConfigAdvanced",IDC_STATIC,5,230,270,30
-    COMBOBOX        IDC_LANGUAGE,7,17,95,110,CBS_DROPDOWNLIST | WS_VSCROLL | 
-                    WS_TABSTOP
-    LTEXT           "uiConfigLanguage",IDC_DISPLAY_FS_TEXT0,7,7,68,10
+    LTEXT           "uiConfigLanguage",IDC_LANGUAGE_TEXT,5,5,218,8
+    COMBOBOX        IDC_LANGUAGE,5,17,218,106,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL         "uiConfigSaveConfig",IDC_SAVE_CONFIG,"Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,5,40,218,9
+    GROUPBOX        "uiConfigAdvanced",IDC_ADVANCED_GROUP,5,200,218,28
+    CONTROL         "uiConfigSlowDown",IDC_SLEEP,"Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,11,214,206,8
 END
 
-IDD_DISPLAY DIALOG DISCARDABLE  0, 0, 283, 268
-STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+IDD_DISPLAY DIALOGEX 0, 0, 228, 233
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    CONTROL         "uiConfigAuto",IDC_DRV3D_AUTO,"Button",
-                    BS_AUTORADIOBUTTON | WS_GROUP,20,34,90,10
-    CONTROL         "uiConfigOpenGL",IDC_OPENGL,"Button",BS_AUTORADIOBUTTON,
-                    20,46,90,10
-    CONTROL         "uiConfigDirect3D",IDC_DIRECT3D,"Button",
-                    BS_AUTORADIOBUTTON,20,58,115,10
-    CONTROL         "uiConfigFullscreen",IDC_FULLSCREEN,"Button",
-                    BS_AUTORADIOBUTTON | WS_GROUP,20,105,90,10
-    CONTROL         "uiConfigWindowed",IDC_WINDOW,"Button",
-                    BS_AUTORADIOBUTTON,20,150,70,10
-    COMBOBOX        IDC_MODE,40,130,95,110,CBS_DROPDOWNLIST | CBS_SORT | 
-                    WS_VSCROLL | WS_TABSTOP
-    EDITTEXT        IDC_WIDTH,85,165,50,12,ES_AUTOHSCROLL
-    EDITTEXT        IDC_HEIGHT,85,185,50,12,ES_AUTOHSCROLL
-    EDITTEXT        IDC_POSITION_X,85,205,50,12,ES_AUTOHSCROLL
-    EDITTEXT        IDC_POSITION_Y,85,225,50,12,ES_AUTOHSCROLL
-    LTEXT           "uiConfigWindowedOrFullscreen",IDC_STATIC,20,90,235,10
-    LTEXT           "uiConfigVideoMode",IDC_DISPLAY_FS_TEXT0,40,120,145,10
-    LTEXT           "uiConfigOpenGLOrD3D",IDC_STATIC,20,20,245,10
-    GROUPBOX        "uiConfigDriver",IDC_STATIC,5,5,270,65
-    GROUPBOX        "uiConfigParameters",IDC_STATIC,5,75,270,185
-    LTEXT           "uiConfigWidth",IDC_DISPLAY_WND_TEXT0,40,165,25,12,
-                    SS_CENTERIMAGE
-    LTEXT           "uiConfigHeight",IDC_DISPLAY_WND_TEXT1,40,185,25,12,
-                    SS_CENTERIMAGE
-    LTEXT           "uiConfigPositionX",IDC_DISPLAY_WND_TEXT2,40,205,35,12,
-                    SS_CENTERIMAGE
-    LTEXT           "uiConfigPositionY",IDC_DISPLAY_WND_TEXT3,40,225,35,12,
-                    SS_CENTERIMAGE
+    GROUPBOX        "uiConfigDriver",IDC_DRIVER_GROUP,5,5,218,68
+    LTEXT           "uiConfigOpenGLOrD3D",IDC_DRIVER_TEXT,11,19,206,8
+    CONTROL         "uiConfigAuto",IDC_DRV3D_AUTO,"Button",BS_AUTORADIOBUTTON | BS_TOP | BS_MULTILINE | WS_GROUP | WS_TABSTOP,11,29,206,8
+    CONTROL         "uiConfigOpenGL",IDC_OPENGL,"Button",BS_AUTORADIOBUTTON | BS_TOP | BS_MULTILINE,11,39,206,8
+    CONTROL         "uiConfigOpenGL3",IDC_OPENGL3,"Button",BS_AUTORADIOBUTTON | BS_TOP | BS_MULTILINE,11,49,206,9
+    CONTROL         "uiConfigDirect3D",IDC_DIRECT3D,"Button",BS_AUTORADIOBUTTON | BS_TOP | BS_MULTILINE,11,59,206,9
+    CONTROL         "uiConfigOpenGLES3",IDC_OPENGLES3,"Button",BS_AUTORADIOBUTTON | BS_TOP | BS_MULTILINE,11,69,206,9
+    GROUPBOX        "uiConfigParameters",IDC_PARAMETERS_GROUP,5,76,218,97
+    LTEXT           "uiConfigWindowedOrFullscreen",IDC_WINDOWED_TEXT,11,90,206,9,WS_GROUP
+    CONTROL         "uiConfigFullscreen",IDC_FULLSCREEN,"Button",BS_AUTORADIOBUTTON | BS_TOP | BS_MULTILINE | WS_GROUP | WS_TABSTOP,11,100,206,9
+    CONTROL         "uiConfigWindowed",IDC_WINDOW,"Button",BS_AUTORADIOBUTTON | BS_TOP | BS_MULTILINE,11,133,206,9
+    LTEXT           "uiConfigVideoMode",IDC_DISPLAY_FS_TEXT0,11,110,206,9,WS_GROUP
+    COMBOBOX        IDC_MODE,11,121,206,160,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "uiConfigWidth",IDC_DISPLAY_WND_TEXT0,11,143,32,12
+    EDITTEXT        IDC_WIDTH,45,143,69,12,ES_AUTOHSCROLL
+    LTEXT           "uiConfigHeight",IDC_DISPLAY_WND_TEXT1,115,143,32,12
+    EDITTEXT        IDC_HEIGHT,149,143,68,12,ES_AUTOHSCROLL
+    LTEXT           "uiConfigPositionX",IDC_DISPLAY_WND_TEXT2,11,156,32,11
+    EDITTEXT        IDC_POSITION_X,45,156,69,11,ES_AUTOHSCROLL
+    LTEXT           "uiConfigPositionY",IDC_DISPLAY_WND_TEXT3,115,156,32,11
+    EDITTEXT        IDC_POSITION_Y,149,156,68,11,ES_AUTOHSCROLL
 END
 
-IDD_SOUND DIALOG DISCARDABLE  0, 0, 283, 268
-STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+IDD_DISPLAY_DETAILS DIALOGEX 0, 0, 228, 233
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    CONTROL         "uiConfigActivateSound",IDC_SOUND_ON,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,5,5,181,10
-    CONTROL         "",IDC_EAX,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,70,25,
-                    181,10
-    LTEXT           "uiConfigSoundBuffer",IDC_SOUND_TEXT_SB,5,65,55,12,
-                    SS_CENTERIMAGE
-    CONTROL         "Slider1",IDC_SOUND_QUALITY,"msctls_trackbar32",
-                    TBS_AUTOTICKS | TBS_BOTH | WS_TABSTOP,65,60,105,26
-    LTEXT           "uiConfigEnableEAX",IDC_SOUND_TEXT_EAX,5,25,55,15
-    LTEXT           "",IDC_SOUND_QUALITY_VALUE,175,80,100,20,SS_CENTERIMAGE
-    CONTROL         "",IDC_FMOD,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,70,90,
-                    181,10
-    LTEXT           "uiConfigEnableFMod",IDC_SOUND_TEXT_FMOD,5,90,55,15
-    CONTROL         "",IDC_FORCESOUNDSOFT,"Button",BS_AUTOCHECKBOX | 
-                    WS_TABSTOP,70,45,181,10
-    LTEXT           "uiConfigSoundForceSoftware",IDC_SOUND_TEXT_FORCESOFT,5,
-                    45,55,15
+    GROUPBOX        "uiConfigLandscape",IDC_LANDSCAPE_GROUP,5,5,218,40
+    LTEXT           "uiConfigLOD",IDC_LANDSCAPE_TEXT,11,19,206,8
+    CONTROL         "",IDC_LANDSCAPE_QUALITY,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP,11,30,180,10
+    LTEXT           "",IDC_LANDSCAPE_QUALITY_VALUE,194,30,23,10
+    GROUPBOX        "uiConfigCharacters",IDC_CHARACTER_GROUP,5,49,218,40
+    LTEXT           "uiConfigLOD",IDC_CHARACTER_TEXT,11,62,206,9
+    CONTROL         "",IDC_CHARACTER_QUALITY,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP,11,74,180,10
+    LTEXT           "",IDC_CHARACTER_QUALITY_VALUE,194,74,23,10
+    GROUPBOX        "uiConfigFX",IDC_FX_GROUP,5,92,218,41
+    LTEXT           "uiConfigLOD",IDC_FX_TEXT,11,106,206,9
+    CONTROL         "",IDC_FX_QUALITY,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP,11,118,180,9
+    LTEXT           "",IDC_FX_QUALITY_VALUE,194,118,23,9
+    GROUPBOX        "uiConfigTexture",IDC_TEXTURE_GROUP,5,136,218,41
+    LTEXT           "uiConfigLOD",IDC_TEXTURE_TEXT,11,150,206,8
+    CONTROL         "",IDC_TEXTURE_QUALITY,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP,11,162,136,9
+    LTEXT           "",IDC_TEXTURE_QUALITY_VALUE,151,162,66,9
 END
 
-IDD_DISPLAY_DETAILS DIALOG DISCARDABLE  0, 0, 283, 268
-STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+IDD_DISPLAY_ADVANCED DIALOGEX 0, 0, 228, 233
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    CONTROL         "Slider1",IDC_LANDSCAPE_QUALITY,"msctls_trackbar32",
-                    TBS_AUTOTICKS | TBS_BOTH | WS_TABSTOP,10,30,105,24
-    LTEXT           "uiConfigLOD",IDC_STATIC,15,15,60,15,SS_CENTERIMAGE
-    LTEXT           "",IDC_LANDSCAPE_QUALITY_VALUE,125,30,140,20,
-                    SS_CENTERIMAGE
-    CONTROL         "Slider1",IDC_CHARACTER_QUALITY,"msctls_trackbar32",
-                    TBS_AUTOTICKS | TBS_BOTH | WS_TABSTOP,10,91,105,26
-    LTEXT           "uiConfigLOD",IDC_STATIC,15,75,60,15,SS_CENTERIMAGE
-    LTEXT           "",IDC_CHARACTER_QUALITY_VALUE,125,91,140,20,
-                    SS_CENTERIMAGE
-    CONTROL         "Slider1",IDC_FX_QUALITY,"msctls_trackbar32",
-                    TBS_AUTOTICKS | TBS_BOTH | WS_TABSTOP,10,154,105,26
-    LTEXT           "uiConfigLOD",IDC_STATIC,15,140,60,15,SS_CENTERIMAGE
-    LTEXT           "",IDC_FX_QUALITY_VALUE,125,154,140,20,SS_CENTERIMAGE
-    GROUPBOX        "uiConfigFX",IDC_STATIC,5,130,270,55
-    GROUPBOX        "uiConfigCharacters",IDC_STATIC,5,65,270,60
-    GROUPBOX        "uiConfigLandscape",IDC_STATIC,5,5,270,55
-    GROUPBOX        "uiConfigTexture",IDC_STATIC,5,190,270,55
-    LTEXT           "",IDC_TEXTURE_QUALITY_VALUE,125,215,140,20,
-                    SS_CENTERIMAGE
-    CONTROL         "Slider1",IDC_TEXTURE_QUALITY,"msctls_trackbar32",
-                    TBS_AUTOTICKS | TBS_BOTH | WS_TABSTOP,10,214,105,26
-    LTEXT           "uiConfigLOD",IDC_STATIC,15,200,60,15,SS_CENTERIMAGE
+    LTEXT           "uiConfigAdvancedComment",IDC_ADVANCED_TEXT,5,5,218,8
+    CONTROL         "uiConfigDisableDXTC",IDC_FORCE_DXTC,"Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,5,17,218,8
+    CONTROL         "uiConfigDisableVP",IDC_DISABLE_VERTEX_PROGRAM,"Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,5,28,218,9
+    CONTROL         "uiConfigDisableAGP",IDC_DISABLE_AGP_VERTICES,"Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,5,40,218,9
+    CONTROL         "uiConfigDisableTextureShader",IDC_DISABLE_TEXTURE_SHADERS,"Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,5,52,218,8
 END
 
-IDD_DISPLAY_ADVANCED DIALOG DISCARDABLE  0, 0, 283, 268
-STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+IDD_SOUND DIALOGEX 0, 0, 228, 233
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    CONTROL         "uiConfigDisableDXTC",IDC_FORCE_DXTC,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,5,25,160,10
-    CONTROL         "uiConfigDisableVP",IDC_DISABLE_VERTEX_PROGRAM,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,5,40,160,10
-    CONTROL         "uiConfigDisableAGP",IDC_DISABLE_AGP_VERTICES,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,5,55,160,10
-    CONTROL         "uiConfigDisableTextureShader",
-                    IDC_DISABLE_TEXTURE_SHADERS,"Button",BS_AUTOCHECKBOX | 
-                    WS_TABSTOP,5,70,160,10
-    LTEXT           "uiConfigAdvancedComment",IDC_STATIC,5,5,255,15
+    GROUPBOX        "uiConfigSoundDriver",IDC_SOUND_DRIVER_GROUP,5,5,218,63
+    CONTROL         "uiConfigAuto",IDC_SOUND_AUTO,"Button",BS_AUTORADIOBUTTON | BS_TOP | BS_MULTILINE | WS_GROUP | WS_TABSTOP,11,19,206,8
+    CONTROL         "OpenAL",IDC_SOUND_OPENAL,"Button",BS_AUTORADIOBUTTON | BS_TOP | BS_MULTILINE,11,30,206,9
+    CONTROL         "XAudio2",IDC_SOUND_XAUDIO2,"Button",BS_AUTORADIOBUTTON | BS_TOP | BS_MULTILINE,11,42,206,9
+    CONTROL         "DirectSound",IDC_SOUND_DSOUND,"Button",BS_AUTORADIOBUTTON | BS_TOP | BS_MULTILINE,11,54,206,8
+    CONTROL         "FMod",IDC_SOUND_FMOD,"Button",BS_AUTORADIOBUTTON | BS_TOP | BS_MULTILINE,11,66,206,8
+    GROUPBOX        "uiConfigParameters",IDC_SOUND_PARAMETERS_GROUP,5,71,218,76
+    CONTROL         "uiConfigActivateSound",IDC_SOUND_ON,"Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP | WS_GROUP,11,85,206,8
+    CONTROL         "uiConfigEnableEAX",IDC_EAX,"Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,11,97,206,8
+    CONTROL         "uiConfigSoundForceSoftware",IDC_FORCESOUNDSOFT,"Button",BS_AUTOCHECKBOX | BS_TOP | BS_MULTILINE | WS_TABSTOP,11,108,206,9
+    LTEXT           "uiConfigSoundBuffer",IDC_SOUND_TEXT_SB,11,120,206,9
+    CONTROL         "",IDC_SOUND_QUALITY,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | TBS_FIXEDLENGTH | WS_TABSTOP,11,132,175,9
+    LTEXT           "",IDC_SOUND_QUALITY_VALUE,189,132,28,9
 END
 
-IDD_DISPLAY_INFO DIALOG DISCARDABLE  0, 0, 283, 268
-STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+IDD_DRIVER_INFO DIALOGEX 0, 0, 228, 233
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    GROUPBOX        "uiConfigOpenGL",IDC_STATIC,5,5,270,255
-    LTEXT           "uiConfigVendor",IDC_STATIC,15,20,55,10
-    LTEXT           "",IDC_GL_VENDOR,80,20,185,10
-    LTEXT           "uiConfigRenderer",IDC_STATIC,15,35,55,10
-    LTEXT           "",IDC_GL_RENDERER,80,35,190,10
-    LTEXT           "uiConfigVersion",IDC_STATIC,15,50,55,10
-    LTEXT           "",IDC_GL_VERSION,80,50,185,10
-    LISTBOX         IDC_EXTENSION,15,80,170,170,LBS_SORT | 
-                    LBS_NOINTEGRALHEIGHT | LBS_NOSEL | WS_VSCROLL | 
-                    WS_TABSTOP
-    LTEXT           "uiConfigExtensions",IDC_STATIC,15,70,40,10
+    GROUPBOX        "",IDC_DRV_GROUP,5,5,218,223
+    LTEXT           "uiConfigDriverState",IDC_DRV_STATE_TEXT,11,19,100,8
+    LTEXT           "",IDC_DRV_STATE,114,19,103,8,SS_NOPREFIX
+    LTEXT           "",IDC_DRV_ROW1_TEXT,11,30,100,9
+    LTEXT           "",IDC_DRV_ROW1,114,30,103,9,SS_NOPREFIX
+    LTEXT           "",IDC_DRV_ROW2_TEXT,11,42,100,9
+    LTEXT           "",IDC_DRV_ROW2,114,42,103,9,SS_NOPREFIX
+    LTEXT           "",IDC_DRV_ROW3_TEXT,11,54,100,9
+    LTEXT           "",IDC_DRV_ROW3,114,54,103,9,SS_NOPREFIX
+    LTEXT           "uiConfigDriverGpuNote",IDC_DRV_GPU_NOTE,11,66,206,17
+    LTEXT           "uiConfigDriverReport",IDC_DRV_REPORT_TEXT,11,86,206,8
+    EDITTEXT        IDC_DRV_REPORT,11,98,206,124,ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_TABSTOP
 END
 
 IDD_PRESET DIALOG DISCARDABLE  0, 0, 284, 161
@@ -233,7 +212,7 @@ BEGIN
     LTEXT           "CPU frequency :",IDC_STATIC,20,65,115,12,SS_CENTERIMAGE
     LTEXT           "",IDC_CPU_FREQUENCY,135,65,135,12,SS_CENTERIMAGE
     LTEXT           "Video card :",IDC_STATIC,20,80,115,12,SS_CENTERIMAGE
-    COMBOBOX        IDC_VIDEO_CARD,135,80,130,215,CBS_DROPDOWNLIST | 
+    COMBOBOX        IDC_VIDEO_CARD,135,80,130,215,CBS_DROPDOWNLIST |
                     WS_VSCROLL | WS_TABSTOP
     LTEXT           "Video memory :",IDC_STATIC,20,95,115,12,SS_CENTERIMAGE
     DEFPUSHBUTTON   "&OK",IDOK,175,140,50,14
@@ -248,46 +227,43 @@ BEGIN
                     IDC_STATIC,5,5,275,25
 END
 
-IDD_DISPLAY_D3D DIALOG DISCARDABLE  0, 0, 283, 268
-STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
+IDD_SYSTEM_INFO DIALOGEX 0, 0, 228, 233
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    GROUPBOX        "uiConfigDirect3D",IDC_STATIC,5,5,270,255
-    LTEXT           "uiConfigDescription",IDC_STATIC,15,20,55,10
-    LTEXT           "",IDC_D3D_DESCRIPTION,80,20,185,10
-    LTEXT           "uiConfigDriverDesc",IDC_STATIC,15,35,55,10
-    LTEXT           "",IDC_D3D_DRIVER,80,35,190,10
-    LTEXT           "uiConfigDriverVersion",IDC_STATIC,15,50,54,10
-    LTEXT           "",IDC_D3D_DRIVER_VERSION,80,50,185,10
+    GROUPBOX        "uiConfigDisplaySysInfo",IDC_SYS_INFO_GROUP,5,5,218,223
+    LTEXT           "uiConfigSystemInfoOS",IDC_SYS_INFO_OS_TEXT,11,19,75,17
+    LTEXT           "",IDC_SYS_INFO_OS,90,19,127,17,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoCPU",IDC_SYS_INFO_CPU_TEXT,11,39,75,34
+    LTEXT           "",IDC_SYS_INFO_CPU,90,39,127,34,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoPhyMem",IDC_SYS_INFO_PHY_MEM_TEXT,11,76,75,9
+    LTEXT           "",IDC_SYS_INFO_PHY_MEM,90,76,127,9,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoVideo",IDC_SYS_INFO_VIDEO_TEXT,11,88,75,9
+    LTEXT           "",IDC_SYS_INFO_VIDEO,90,88,127,9,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoVideoDriver",IDC_SYS_INFO_VIDEO_DRIVER_TEXT,11,100,75,8
+    LTEXT           "",IDC_SYS_INFO_VIDEO_DRIVER,90,100,127,8,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoPrimaryAdapter",IDC_SYS_INFO_PRIMARY_TEXT,11,112,75,8
+    LTEXT           "",IDC_SYS_INFO_PRIMARY,90,112,127,8,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoAutoDriver",IDC_SYS_INFO_AUTO_TEXT,11,124,75,8
+    LTEXT           "",IDC_SYS_INFO_AUTO,90,124,127,8,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoOpenGL",IDC_SYS_INFO_OPENGL_TEXT,11,136,75,8
+    LTEXT           "",IDC_SYS_INFO_OPENGL,90,136,127,8,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoOpenGL3",IDC_SYS_INFO_OPENGL3_TEXT,11,148,75,8
+    LTEXT           "",IDC_SYS_INFO_OPENGL3,90,148,127,8,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoDirect3D",IDC_SYS_INFO_DIRECT3D_TEXT,11,160,75,8
+    LTEXT           "",IDC_SYS_INFO_DIRECT3D,90,160,127,8,SS_NOPREFIX
+    LTEXT           "uiConfigSystemInfoOpenGLES3",IDC_SYS_INFO_OPENGLES3_TEXT,11,172,75,8
+    LTEXT           "",IDC_SYS_INFO_OPENGLES3,90,172,127,8,SS_NOPREFIX
 END
 
-IDD_SYSTEM_INFO DIALOG DISCARDABLE  0, 0, 283, 268
-STYLE WS_CHILD
-FONT 8, "MS Sans Serif"
-BEGIN
-    GROUPBOX        "uiConfigDisplaySysInfo",IDC_STATIC,5,5,270,255
-    LTEXT           "uiConfigSystemInfoPhyMem",IDC_STATIC,15,80,60,10
-    LTEXT           "",IDC_SYS_INFO_PHY_MEM,100,80,165,10
-    LTEXT           "uiConfigSystemInfoOS",IDC_STATIC,15,20,60,20
-    LTEXT           "",IDC_SYS_INFO_OS,100,20,170,25
-    LTEXT           "uiConfigSystemInfoCPU",IDC_STATIC,15,50,54,10
-    LTEXT           "",IDC_SYS_INFO_CPU,100,50,165,25
-    LTEXT           "uiConfigSystemInfoVideo",IDC_STATIC,15,95,54,10
-    LTEXT           "",IDC_SYS_INFO_VIDEO,100,95,165,10
-    LTEXT           "uiConfigSystemInfoVideoDriver",IDC_STATIC,15,110,85,10
-    LTEXT           "",IDC_SYS_INFO_VIDEO_DRIVER,100,110,165,10
-END
-
-
-#ifndef _MAC
 /////////////////////////////////////////////////////////////////////////////
 //
 // Version
 //
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,0,1
- PRODUCTVERSION 1,0,0,1
+ FILEVERSION NL_VERSION_RC
+ PRODUCTVERSION NL_VERSION_RC
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -302,18 +278,16 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "Comments", "\0"
-            VALUE "CompanyName", "\0"
-            VALUE "FileDescription", "client_config MFC Application\0"
-            VALUE "FileVersion", "1, 0, 0, 1\0"
-            VALUE "InternalName", "client_config\0"
-            VALUE "LegalCopyright", "Copyright (C) 2003\0"
-            VALUE "LegalTrademarks", "\0"
-            VALUE "OriginalFilename", "client_config.EXE\0"
-            VALUE "PrivateBuild", "\0"
-            VALUE "ProductName", "client_config Application\0"
-            VALUE "ProductVersion", "1, 0, 0, 1\0"
-            VALUE "SpecialBuild", "\0"
+            VALUE "FileDescription", "Ryzom Configuration"
+            VALUE "FileVersion", NL_VERSION
+            VALUE "LegalCopyright", COPYRIGHT
+#ifdef _DEBUG
+            VALUE "OriginalFilename", "ryzom_configuration_d.exe"
+#else
+            VALUE "OriginalFilename", "ryzom_configuration_r.exe"
+#endif
+            VALUE "ProductName", "Ryzom Core"
+            VALUE "ProductVersion", NL_VERSION
         END
     END
     BLOCK "VarFileInfo"
@@ -322,8 +296,6 @@ BEGIN
     END
 END
 
-#endif    // !_MAC
-
 
 /////////////////////////////////////////////////////////////////////////////
 //
@@ -331,94 +303,14 @@ END
 //
 
 #ifdef APSTUDIO_INVOKED
-GUIDELINES DESIGNINFO DISCARDABLE 
+GUIDELINES DESIGNINFO
 BEGIN
-    IDD_ABOUTBOX, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 228
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 48
-    END
-
-    IDD_CLIENT_CONFIG_DIALOG, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 548
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 336
-    END
-
-    IDD_GENERAL, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 276
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 261
-    END
-
-    IDD_DISPLAY, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 276
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 261
-    END
-
-    IDD_SOUND, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 276
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 261
-    END
-
-    IDD_DISPLAY_DETAILS, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 276
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 261
-    END
-
-    IDD_DISPLAY_ADVANCED, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 276
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 261
-    END
-
-    IDD_DISPLAY_INFO, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 276
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 261
-    END
-
     IDD_PRESET, DIALOG
     BEGIN
         LEFTMARGIN, 7
         RIGHTMARGIN, 277
         TOPMARGIN, 7
         BOTTOMMARGIN, 154
-    END
-
-    IDD_DISPLAY_D3D, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 276
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 261
-    END
-
-    IDD_SYSTEM_INFO, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 276
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 261
     END
 END
 #endif    // APSTUDIO_INVOKED
@@ -428,18 +320,18 @@ END
 //
 // Bitmap
 //
+// The pictures of the pages and the title bar are 32-bit bitmaps with an alpha channel.
+//
 
-IDB_LEFT_0              BITMAP  DISCARDABLE     "res\\left_bitmap_0.bmp"
-IDB_TOP_RIGHT           BITMAP  DISCARDABLE     "res\\top_right.bmp"
-IDB_DISPLAY             BITMAP  DISCARDABLE     "res\\display_icon.bmp"
-IDB_CARD                BITMAP  DISCARDABLE     "res\\card_icon.bmp"
-IDB_DISPLAY_ADVANCED    BITMAP  DISCARDABLE     "res\\display_config_icon.bmp"
-IDB_DISPLAY_DETAILS     BITMAP  DISCARDABLE     "res\\display_properties_icon.bmp"
-IDB_GENERAL             BITMAP  DISCARDABLE     "res\\general_icon.bmp"
-IDB_NETWORK             BITMAP  DISCARDABLE     "res\\network_icon.bmp"
-IDB_SOUND               BITMAP  DISCARDABLE     "res\\sound_icon.bmp"
-IDB_UPDATE              BITMAP  DISCARDABLE     "res\\update_icon.bmp"
-IDB_WELCOME             BITMAP  DISCARDABLE     "res\\welcome_icon.bmp"
+IDB_LEFT_0              BITMAP                  "res\\left_bitmap_0.bmp"
+IDB_TOP_RIGHT           BITMAP                  "res\\top_right.bmp"
+IDB_DISPLAY             BITMAP                  "res\\display_icon.bmp"
+IDB_CARD                BITMAP                  "res\\card_icon.bmp"
+IDB_DISPLAY_ADVANCED    BITMAP                  "res\\display_config_icon.bmp"
+IDB_DISPLAY_DETAILS     BITMAP                  "res\\display_properties_icon.bmp"
+IDB_GENERAL             BITMAP                  "res\\general_icon.bmp"
+IDB_SOUND               BITMAP                  "res\\sound_icon.bmp"
+IDB_SLASH_SCREEN        BITMAP                  "res\\splash_screen.bmp"
 
 /////////////////////////////////////////////////////////////////////////////
 //
@@ -448,77 +340,9 @@ IDB_WELCOME             BITMAP  DISCARDABLE     "res\\welcome_icon.bmp"
 
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
-IDR_MAINFRAME           ICON    DISCARDABLE     "res\\client_config.ico"
-
-/////////////////////////////////////////////////////////////////////////////
-//
-// Dialog Info
-//
-
-IDD_GENERAL DLGINIT
-BEGIN
-    IDC_LANGUAGE, 0x403, 8, 0
-0x6e45, 0x6c67, 0x7369, 0x0068, 
-    IDC_LANGUAGE, 0x403, 9, 0
-0x7246, 0x6e61, 0x61e7, 0x7369, "\000" 
-    IDC_LANGUAGE, 0x403, 7, 0
-0x6544, 0x7475, 0x6863, "\000" 
-    0
-END
+IDR_MAINFRAME           ICON                    "res\\client_config.ico"
 
 #endif    // English (U.S.) resources
-/////////////////////////////////////////////////////////////////////////////
-
-
-/////////////////////////////////////////////////////////////////////////////
-// French (France) resources
-
-#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_FRA)
-#ifdef _WIN32
-LANGUAGE LANG_FRENCH, SUBLANG_FRENCH
-#pragma code_page(1252)
-#endif //_WIN32
-
-/////////////////////////////////////////////////////////////////////////////
-//
-// Dialog
-//
-
-IDD_SLASH_SCREEN DIALOGEX 0, 0, 333, 231
-STYLE WS_POPUP
-EXSTYLE WS_EX_TOOLWINDOW
-FONT 8, "MS Sans Serif", 0, 0, 0x1
-BEGIN
-    CONTROL         155,IDC_STATIC,"Static",SS_BITMAP,0,0,333,231
-END
-
-
-/////////////////////////////////////////////////////////////////////////////
-//
-// DESIGNINFO
-//
-
-#ifdef APSTUDIO_INVOKED
-GUIDELINES DESIGNINFO DISCARDABLE 
-BEGIN
-    IDD_SLASH_SCREEN, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 326
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 224
-    END
-END
-#endif    // APSTUDIO_INVOKED
-
-
-/////////////////////////////////////////////////////////////////////////////
-//
-// Bitmap
-//
-
-IDB_SLASH_SCREEN        BITMAP  DISCARDABLE     "res\\splash_screen.bmp"
-#endif    // French (France) resources
 /////////////////////////////////////////////////////////////////////////////
 
 
@@ -544,4 +368,3 @@ LANGUAGE 9, 1
 
 /////////////////////////////////////////////////////////////////////////////
 #endif    // not APSTUDIO_INVOKED
-

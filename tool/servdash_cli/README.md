@@ -23,13 +23,31 @@ servdash_cli Mainland                attach by title (or id, id prefix, ini path
 servdash_cli --mcp [start_mainland.ini]   serve the Model Context Protocol on stdio, see below
 ```
 
-A shard is opened once: a lock file next to the ini, `<stem>.servdash.lock`, names the
-dashboard that holds it, servdash_cli or servdash_gui, and a second one is refused while that
-process lives. Each daemon registers itself in a per-user directory (`%LOCALAPPDATA%\servdash\sessions`
-on Windows, `$XDG_RUNTIME_DIR/servdash.sessions` or `/tmp/servdash.sessions.<uid>` on
-Linux), so a running dashboard can be named from any directory without its ini path. The
-directory is shared with servdash_gui, whose dashboards speak the same protocol on their
-endpoint: `--list` names them too, and the terminal client can attach to one.
+A shard is opened once: the dashboard that opens it, servdash_cli or servdash_gui, keeps a lock
+file next to the ini, `<stem>.servdash.lock`, locked with a lock of the system while it runs
+(LockFileEx of one byte far past the content on Windows, flock elsewhere), and a second one is
+refused with the name of the holder, which the file's lines give. The system lets the lock go with
+its process, a crashed one included, so nothing is left to clean up; the file itself stays, and is
+not to be deleted while a dashboard runs. Each daemon registers itself in a per-user directory (`%LOCALAPPDATA%\servdash\sessions`
+on Windows, `$XDG_RUNTIME_DIR/servdash.sessions` on Linux), so a running dashboard can be named
+from any directory without its ini path. The directory is shared with servdash_gui, whose
+dashboards speak the same protocol on their endpoint: `--list` names them too, and the terminal
+client can attach to one.
+
+On Linux the daemon's sockets live in `$XDG_RUNTIME_DIR/servdash_cli.<id>`. Both folders are only
+ever put there: without `XDG_RUNTIME_DIR` (or `LOCALAPPDATA` on Windows) the tool stops and says
+so, rather than fall back on `/tmp`, where another account could make them first. Log in through a
+session that sets it (pam_systemd), or set it to a folder of your own with mode 0700. macOS has no
+`XDG_RUNTIME_DIR`: there both folders go in the temporary folder of the user that the system gives
+(the one in `/var/folders`, `confstr(_CS_DARWIN_USER_TEMP_DIR)`). Each folder must be a real folder
+of the user with mode 0700; one that is not, a link or one another account made, is refused with its
+path. The endpoints admit the user only: the pipes on Windows hold an access list of the user alone
+(an elevated daemon's also its integrity level, so a shell that is not elevated cannot reach it: the
+client says so, and to use an elevated shell) and reject remote clients, the sockets elsewhere are
+mode 0600, and either side refuses a peer of another account. Every client of a dashboard (attach,
+`--status`, `--shutdown`, `--list`, the MCP server) also checks that the process behind the endpoint
+is the dashboard: the one its registry record names, or the one that holds the lock of the ini file.
+A dashboard whose endpoint cannot be reached is reported by `--list`, and its record kept.
 
 Keys: F5 start/stop, F6 kill, F7 start all, F8 stop all, F2 compact the NeL log headers (type kept, function cut to `NLN…dcast`),
 F3 wrap long lines with a hanging indent, F4 show the arrival time of each line (compact
@@ -74,7 +92,9 @@ wrapper use it for `start`, `stop`, `join` and `state`.
 A section with `Control=1` is a NeL service. The daemon listens on a local endpoint for it
 and appends `--ctrl=<endpoint>` to its arguments. The service then runs a `CSocketDisplayer`
 instead of its Win32 window and streams its log, labels, command buttons and title bar to the
-dashboard, which executes the commands typed or clicked there. The `--ctrl` argument
+dashboard, which executes the commands typed or clicked there. Since the dashboard gets its log
+and runs commands as its user, the service only connects to an endpoint that its own user
+serves, and says so in its log otherwise. The `--ctrl` argument
 overrides `WindowStyle`, so a service started by hand outside the dashboard still opens its
 own window as its config file says. `ReadyPattern` applies to the title the service reports,
 exactly as it applied to the window title before; the patch terminal keeps generating

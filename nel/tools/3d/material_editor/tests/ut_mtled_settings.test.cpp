@@ -1,0 +1,246 @@
+/**
+ * \file ut_mtled_settings.test.cpp
+ * \brief The settings through a scratch QSettings file: every value, and the layout of the window.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <QAction>
+#include <QApplication>
+#include <QMenu>
+#include <QSettings>
+#include <QSplitter>
+
+#include "editor_settings.h"
+#include "project.h"
+#include "test_tree.h"
+#include "ui/main_window.h"
+
+#include <gtest/gtest.h>
+
+TEST(CUTMtledSettings, roundTrip)
+{
+	CScratchDir scratch;
+	const QString file = scratch.filePath("settings.ini");
+	SViewportOptions options;
+	options.Background = NLMISC::CRGBA(10, 20, 30);
+	const QByteArray geometry("geometry\x01\x02\x00\xff", 12);
+	{
+		QSettings store(file, QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		settings.setWindowGeometry(geometry);
+		settings.setSplitterSizes("columns", QList<int>() << 320 << 576 << 384);
+		settings.setSplitterSizes("centre", QList<int>() << 500 << 0 << 200);
+		settings.setOpenFolder("C:/p1/graphics/b c");
+		for (int i = 0; i < 15; ++i)
+			settings.addRecentFile(QString("C:/p1/graphics/model%1.max").arg(i));
+		settings.addRecentFile("C:/p1/graphics/model3.max");
+		settings.setMaterialSectionOpen("notOnNode", true);
+		settings.setSceneKinds(0x5);
+		settings.setSceneMeshesOnly(true);
+		settings.setDriver(ViewportDirect3d);
+		settings.setViewportOptions(options);
+		settings.setTheme(ThemeDark);
+		settings.sync();
+	}
+	{
+		QSettings store(file, QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		EXPECT_EQ(settings.windowGeometry(), geometry);
+		EXPECT_EQ(settings.splitterSizes("columns"), QList<int>() << 320 << 576 << 384);
+		EXPECT_EQ(settings.splitterSizes("centre"), QList<int>() << 500 << 0 << 200);
+		EXPECT_TRUE(settings.splitterSizes("left").isEmpty());
+		EXPECT_EQ(settings.openFolder(), QString("C:/p1/graphics/b c"));
+		// the most recent first, once each, as many as the menu holds
+		const QStringList files = settings.recentFiles();
+		ASSERT_EQ(files.size(), CEditorSettings::MaxRecentFiles);
+		EXPECT_EQ(files[0], QString("C:/p1/graphics/model3.max"));
+		EXPECT_EQ(files[1], QString("C:/p1/graphics/model14.max"));
+		EXPECT_EQ(files.count("C:/p1/graphics/model3.max"), 1);
+		EXPECT_TRUE(settings.materialSectionOpen("notOnNode", false));
+		EXPECT_TRUE(settings.materialSectionOpen("onNodes", true));
+		EXPECT_EQ(settings.sceneKinds(), 0x5u);
+		EXPECT_TRUE(settings.sceneMeshesOnly());
+		EXPECT_EQ(settings.driver(), ViewportDirect3d);
+		EXPECT_TRUE(settings.viewportOptions() == options);
+		EXPECT_EQ(settings.theme(), ThemeDark);
+
+		settings.clearLayout();
+		EXPECT_TRUE(settings.windowGeometry().isEmpty());
+		EXPECT_TRUE(settings.splitterSizes("columns").isEmpty());
+		// the files and folders are not layout
+		EXPECT_EQ(settings.openFolder(), QString("C:/p1/graphics/b c"));
+		EXPECT_EQ(settings.recentFiles().size(), CEditorSettings::MaxRecentFiles);
+		settings.clearRecentFiles();
+		EXPECT_TRUE(settings.recentFiles().isEmpty());
+	}
+}
+
+TEST(CUTMtledSettings, defaults)
+{
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("empty.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	EXPECT_EQ(settings.driver(), ViewportOpenGl);
+	EXPECT_EQ(settings.theme(), ThemeSystem);
+	EXPECT_TRUE(settings.viewportOptions() == SViewportOptions());
+	EXPECT_TRUE(settings.recentFiles().isEmpty());
+	EXPECT_TRUE(settings.openFolder().isEmpty());
+	EXPECT_TRUE(settings.windowGeometry().isEmpty());
+	EXPECT_FALSE(settings.materialSectionOpen("notOnNode", false)) << "'Not on a node' starts closed";
+	EXPECT_FALSE(settings.sceneMeshesOnly());
+}
+
+TEST(CUTMtledSettings, unreadableValues)
+{
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("broken.ini"), QSettings::IniFormat);
+	store.setValue("viewport/background", "not a colour");
+	store.setValue("viewport/driver", "vulkan");
+	store.setValue("view/theme", 17);
+	store.setValue("view/panoplyColors", QStringList() << "user=U3" << "skin" << "=FY");
+	CEditorSettings settings(&store);
+	const SViewportOptions options = settings.viewportOptions();
+	EXPECT_TRUE(options.Background == SViewportOptions().Background);
+	EXPECT_EQ(settings.driver(), ViewportOpenGl);
+	EXPECT_EQ(settings.theme(), ThemeSystem);
+	EXPECT_EQ(settings.panoplyColors().size(), 1);
+	EXPECT_EQ(settings.panoplyColors().value("user"), QString("U3"));
+	// each value that could not be used is told once, with its key, its value and the file
+	settings.viewportOptions();
+	const QStringList problems = settings.takeProblems();
+	EXPECT_EQ(5, problems.size()) << problems.join("\n").toStdString();
+	const char *keys[] = { "viewport/background", "vulkan", "theme 17", "'skin' in 'view/panoplyColors'", "'=FY' in 'view/panoplyColors'" };
+	for (const char *key : keys)
+	{
+		bool found = false;
+		for (const QString &problem : problems)
+			found = found || (problem.contains(key) && problem.contains("broken.ini"));
+		EXPECT_TRUE(found) << key;
+	}
+	EXPECT_TRUE(settings.takeProblems().isEmpty());
+	// usable values are no problem
+	store.setValue("viewport/background", "#102030");
+	store.remove("viewport/driver");
+	store.remove("view/theme");
+	store.setValue("view/panoplyColors", QStringList() << "user=U3");
+	settings.panoplyColors();
+	EXPECT_TRUE(settings.viewportOptions().Background == NLMISC::CRGBA(16, 32, 48));
+	EXPECT_TRUE(settings.takeProblems().isEmpty());
+}
+
+// What moves while the animation plays (View > While Playing): on until set, kept, a value that is no switch said
+TEST(CUTMtledSettings, whilePlaying)
+{
+	CScratchDir scratch;
+	const QString file = scratch.filePath("playing.ini");
+	{
+		QSettings store(file, QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		EXPECT_TRUE(settings.whilePlaying("water")) << "the water moves while playing until the check is taken off";
+		settings.setWhilePlaying("water", false);
+		settings.sync();
+	}
+	{
+		QSettings store(file, QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		EXPECT_FALSE(settings.whilePlaying("water"));
+		store.setValue("view/whilePlaying/water", "sometimes");
+		EXPECT_TRUE(settings.whilePlaying("water"));
+		const QStringList problems = settings.takeProblems();
+		ASSERT_EQ(problems.size(), 1) << problems.join("\n").toStdString();
+		EXPECT_TRUE(problems[0].contains("view/whilePlaying/water") && problems[0].contains("sometimes")) << problems[0].toStdString();
+	}
+}
+
+TEST(CUTMtledSettings, windowLayoutRoundTrip)
+{
+	CScratchDir scratch;
+	makeTestProject(scratch);
+	const CProject project = CProject::stated(scratch.filePath("project"), QString());
+	ASSERT_TRUE(project.isValid()) << project.problem().toStdString();
+	QSettings store(scratch.filePath("window.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+
+	// a size that fits the screen of the offscreen platform (800 by 800), which a restored geometry
+	// is kept inside
+	QList<int> columns;
+	{
+		CMainWindow window(&settings, ViewportOpenGl);
+		window.setProject(project);
+		window.resize(760, 560);
+		window.show();
+		QApplication::processEvents();
+		window.columnsSplitter()->setSizes(QList<int>() << 200 << 270 << 280);
+		QApplication::processEvents();
+		columns = window.columnsSplitter()->sizes();
+		window.close();
+	}
+	EXPECT_FALSE(settings.windowGeometry().isEmpty());
+	EXPECT_EQ(settings.splitterSizes("columns"), columns);
+
+	{
+		CMainWindow window(&settings, ViewportOpenGl);
+		window.setProject(project);
+		window.show();
+		QApplication::processEvents();
+		EXPECT_EQ(window.width(), 760);
+		EXPECT_EQ(window.height(), 560);
+		EXPECT_EQ(window.columnsSplitter()->sizes(), columns);
+		window.close();
+	}
+}
+
+TEST(CUTMtledSettings, theSettingsOfTheWindowWithBrowseAndModelsStartTheWindow)
+{
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("old.ini"), QSettings::IniFormat);
+	// what the window with the Browse and Models panels left: the folder of each project, the recent project
+	// roots, a left column of three panes
+	QVariantMap folders;
+	folders.insert("C:/p1", "C:/p1/graphics/a");
+	store.setValue("browse/lastFolders", folders);
+	store.setValue("project/recentRoots", QStringList() << "C:/p1" << "C:/p2");
+	store.setValue("splitters/left", QVariantList() << 200 << 300 << 250);
+	store.setValue("splitters/columns", QVariantList() << 250 << 300 << 210);
+	store.setValue("viewport/grid", false);
+	store.sync();
+	CEditorSettings settings(&store);
+	// the keys of the panels that went are dropped, the others kept, nothing to complain about
+	EXPECT_FALSE(store.contains("browse/lastFolders"));
+	EXPECT_FALSE(store.contains("project/recentRoots"));
+	EXPECT_FALSE(store.contains("splitters/left"));
+	EXPECT_EQ(settings.splitterSizes("columns"), QList<int>() << 250 << 300 << 210);
+	EXPECT_FALSE(settings.viewportOptions().Grid);
+	EXPECT_TRUE(settings.takeProblems().isEmpty());
+	// the window starts with Scene and Materials in the left column, both shown
+	CMainWindow window(&settings, ViewportOpenGl);
+	window.resize(760, 560);
+	window.show();
+	QApplication::processEvents();
+	ASSERT_EQ(window.leftSplitter()->count(), 2);
+	for (int size : window.leftSplitter()->sizes())
+		EXPECT_GT(size, 50);
+	EXPECT_FALSE(window.gridAction()->isChecked());
+	EXPECT_TRUE(window.recentMenu()->actions().size() <= 2) << "no recent file yet";
+	window.close();
+}

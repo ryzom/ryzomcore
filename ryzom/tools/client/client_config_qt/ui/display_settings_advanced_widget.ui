@@ -18,8 +18,14 @@
     <layout class="QVBoxLayout" name="verticalLayout_2">
      <item>
       <widget class="QLabel" name="label">
+       <property name="uxtKey" stdset="0">
+        <string notr="true">uiConfigAdvancedComment</string>
+       </property>
        <property name="text">
         <string>Modify these settings only if you have trouble launching the game</string>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
        </property>
       </widget>
      </item>
@@ -27,13 +33,19 @@
       <layout class="QVBoxLayout" name="verticalLayout">
        <item>
         <widget class="QCheckBox" name="texcompressionCheckBox">
+         <property name="uxtKey" stdset="0">
+          <string notr="true">uiConfigDisableDXTC</string>
+         </property>
          <property name="text">
-          <string>Force texture compression</string>
+          <string>Disable texture compression</string>
          </property>
         </widget>
        </item>
        <item>
         <widget class="QCheckBox" name="vertexshaderCheckBox">
+         <property name="uxtKey" stdset="0">
+          <string notr="true">uiConfigDisableVP</string>
+         </property>
          <property name="text">
           <string>Disable vertex shaders</string>
          </property>
@@ -41,6 +53,9 @@
        </item>
        <item>
         <widget class="QCheckBox" name="verticesagpCheckBox">
+         <property name="uxtKey" stdset="0">
+          <string notr="true">uiConfigDisableAGP</string>
+         </property>
          <property name="text">
           <string>Disable AGP for vertices</string>
          </property>
@@ -48,6 +63,9 @@
        </item>
        <item>
         <widget class="QCheckBox" name="pixelshadersCheckBox">
+         <property name="uxtKey" stdset="0">
+          <string notr="true">uiConfigDisableTextureShader</string>
+         </property>
          <property name="text">
           <string>Disable pixel shaders</string>
          </property>

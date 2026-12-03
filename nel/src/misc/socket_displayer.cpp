@@ -44,6 +44,7 @@ CSocketDisplayer::CSocketDisplayer(const std::string &path, const char *displaye
     , m_HistoryMax(s_DefaultHistory)
     , m_Connected(false)
     , m_PathWarned(false)
+    , m_PeerWarned(false)
     , m_LastConnectAttempt(0)
 {
 	// the dashboard renders the lines, it does not need the carriage returns
@@ -146,6 +147,19 @@ bool CSocketDisplayer::connectToDashboard()
 	// the pipe never blocks this thread on a dashboard that stops reading, and with it the service exit
 	if (!m_Pipe.connect(m_Path, error))
 		return false;
+	// the dashboard gets the log and runs commands as this user: a pipe or socket that another user made first under
+	// the name given is not the dashboard. Said once until a connection passes; the history keeps the lines meanwhile.
+	if (!m_Pipe.checkPeerUser(error))
+	{
+		m_Pipe.close();
+		if (!m_PeerWarned)
+			nlwarning("Control socket '%s' refused: %s. Only a dashboard of this user may serve it; another account may have taken the name first: stop "
+			          "the process that serves it and start the dashboard again. The service console is not connected until then",
+			    m_Path.c_str(), error.c_str());
+		m_PeerWarned = true;
+		return false;
+	}
+	m_PeerWarned = false;
 
 	m_Connected = true;
 	m_InBuffer.clear();

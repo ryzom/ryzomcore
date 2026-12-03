@@ -672,7 +672,9 @@ namespace NLNET
 
 		NLMISC_COMMAND_HANDLER_TABLE_BEGIN(CModuleManager)
 			NLMISC_COMMAND_HANDLER_ADD(CModuleManager, dump, "dump various information about module manager state", "");
+#if 0 // Module libraries are loaded by the code of the program, with loadModuleLibrary(), not from a console line.
 			NLMISC_COMMAND_HANDLER_ADD(CModuleManager, loadLibrary, "load a pure nel library module (give the path if needed and only the undecorated lib name)", "[path]<undecoratedLibName>");
+#endif
 			NLMISC_COMMAND_HANDLER_ADD(CModuleManager, unloadLibrary, "unload a pure nel library module (give the undecorated name, any path will be removed", "<undecoratedLibName>");
 			NLMISC_COMMAND_HANDLER_ADD(CModuleManager, createModule, "create a new module instance", "<moduleClass> <instanceName> [*<moduleArg>]");
 			NLMISC_COMMAND_HANDLER_ADD(CModuleManager, deleteModule, "delete a module instance", "<instanceName>");
@@ -721,6 +723,7 @@ namespace NLNET
 			return true;
 		}
 
+#if 0 // See the command table: no console command loads a native library.
 		NLMISC_CLASS_COMMAND_DECL(loadLibrary)
 		{
 			nlunreferenced(log);
@@ -737,6 +740,7 @@ namespace NLNET
 			// load the library
 			return this->loadModuleLibrary(libName);
 		}
+#endif
 
 		NLMISC_CLASS_COMMAND_DECL(createModule)
 		{

@@ -5,20 +5,30 @@ import urllib.parse
 
 
 _QUOTE = re.compile(
-	r"^(?:@_\*\*[^*\n]+\*\* )?\[[^\n]*?\]\(([^\n)]+)\):\n"
-	r"(?P<fence>`{3,})quote\n(.*?)\n(?P=fence)\n?",
+	# Zulip's quote line may continue after the link ("in #**channel>topic**", "to @**user**")
+	r"^(?P<header>(?:@_\*\*[^*\n]+\*\* )?\[[^\n]*?\]\((?P<link>[^\n)]+)\)[^\n]*?:)\n"
+	r"(?P<fence>`{3,})quote\n(?P<text>.*?)\n(?P=fence)\n?",
 	re.S,
 )
 
 
-class QuoteNotForwarded(Exception):
-	def __init__(self, original_id):
-		super().__init__("Quoted message has not been forwarded or has expired")
-		self.original_id = original_id
+def split_quote(content):
+	"""Return the quote line, the quoted text and the answer of a message starting with a quote, or None."""
+	match = _QUOTE.match(content)
+	if not match:
+		return None
+	return match["header"], match["text"], content[match.end():].lstrip("\r\n")
+
+
+def fence_quote(text):
+	fence = "`" * max(3, max((len(run.group(0)) for run in re.finditer(r"`+", text)), default=0) + 1)
+	return fence + "quote\n" + text + "\n" + fence + "\n"
 
 
 def extract_quote(message, base_url, fetch_original, can_reference):
 	"""Return the answer and quoted Zulip ID after checking the original.
+
+    The ID is None when the game doesn't know the quoted message.
 
     ``fetch_original`` receives the linked ID and returns the Zulip message.
     ``can_reference`` confirms that the original has a game message.
@@ -29,7 +39,7 @@ def extract_quote(message, base_url, fetch_original, can_reference):
 		return message["content"], None
 
 	site = urllib.parse.urlparse(base_url)
-	link = urllib.parse.urlparse(urllib.parse.urljoin(base_url, match.group(1)))
+	link = urllib.parse.urlparse(urllib.parse.urljoin(base_url, match["link"]))
 	near = re.search(r"(?:^|/)near/(\d+)(?:$|/)", link.fragment)
 	if link.scheme != site.scheme or link.netloc != site.netloc or not near:
 		raise ValueError("Quote does not refer to this Zulip server")
@@ -47,12 +57,12 @@ def extract_quote(message, base_url, fetch_original, can_reference):
 		user["id"] for user in original["display_recipient"]
 	}:
 		raise ValueError("Quoted message belongs to another private conversation")
-	quoted = match.group(3).strip()
+	quoted = match["text"].strip()
 	quoted = re.sub(r"@_\*\*([^*\n]+)\*\*", r"@**\1**", quoted)
 	if not quoted or quoted not in original["content"]:
 		raise ValueError("Quote text does not match the original message")
 	if not can_reference(original_id):
-		raise QuoteNotForwarded(original_id)
+		original_id = None
 	return message["content"][match.end():].lstrip("\r\n"), original_id
 
 
@@ -69,5 +79,4 @@ def render_quote(author, text, base_url, zulip_id=None, stream_id=None, recipien
 	if link:
 		name = author.replace("[", "\\[").replace("]", "\\]")
 		author = "[" + name + "](" + link + ")"
-	fence = "`" * max(3, max((len(run.group(0)) for run in re.finditer(r"`+", text)), default=0) + 1)
-	return author + ":\n" + fence + "quote\n" + text + "\n" + fence + "\n"
+	return author + ":\n" + fence_quote(text)

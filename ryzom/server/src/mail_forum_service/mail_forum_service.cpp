@@ -280,12 +280,49 @@ void	CMailForumService::changeUserName(uint32 shardid, const string& oldName, co
 	string	olddir = getUserDirectory(shardid, oldName);
 	string	newdir = getUserDirectory(shardid, newName);
 
+	// one folder (a name that differs in case only): nothing moves
+	if (olddir == newdir)
+		return;
+
 	std::vector<std::string>	files;
 	CPath::getPathContent(olddir, false, false, true, files);
 
 	uint	i;
 	for (i=0; i<files.size(); ++i)
-		CFile::moveFile(newdir+CFile::getFilename(files[i]), files[i]);
+	{
+		// a file of the new folder is the new name's own: it is kept, and the file of the old name stays where it is
+		const std::string dest = newdir + CFile::getFilename(files[i]);
+		if (CFile::fileExists(dest))
+		{
+			nlwarning("MFS: renaming '%s' to '%s' in shard %u: '%s' is in the folder of the new name already, the one of the old name stays in '%s'",
+			    oldName.c_str(), newName.c_str(), shardid, CFile::getFilename(files[i]).c_str(), olddir.c_str());
+			continue;
+		}
+		if (!CFile::moveFile(dest, files[i]))
+			nlwarning("MFS: renaming '%s' to '%s' in shard %u: '%s' could not be moved to '%s'", oldName.c_str(), newName.c_str(), shardid, files[i].c_str(), dest.c_str());
+	}
+
+	// what stayed behind goes aside as the folder of a removed user does: the next character to take the
+	// old name starts with an empty folder
+	files.clear();
+	CPath::getPathContent(olddir, false, true, true, files);
+	if (!files.empty())
+	{
+		string oldDirName = olddir.substr(0, olddir.size() - 1);
+		string asideDir;
+		uint32 n = 0;
+		do
+		{
+			asideDir = oldDirName + ".renamed." + toString("%05d", n);
+			++n;
+		} while (CFile::isExists(asideDir));
+		if (CFile::moveFile(asideDir, oldDirName))
+			nlwarning("MFS: renaming '%s' to '%s' in shard %u: %u files stayed in the folder of the old name, moved to '%s'",
+			    oldName.c_str(), newName.c_str(), shardid, (uint)files.size(), asideDir.c_str());
+		else
+			nlwarning("MFS: renaming '%s' to '%s' in shard %u: %u files stayed in '%s', which could not be moved to '%s': the next character of the old name reads them",
+			    oldName.c_str(), newName.c_str(), shardid, (uint)files.size(), olddir.c_str(), asideDir.c_str());
+	}
 }
 
 

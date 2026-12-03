@@ -74,9 +74,13 @@ inline CRGBA convColor(const aiColor4D &ac)
 	return CRGBA(ac.r * 255.99f, ac.g * 255.99f, ac.b * 255.99f, ac.a * 255.99f);
 }
 
+// A texture coordinate from assimp to NeL: assimp gives V up from the bottom of the picture whatever the format (its
+// glTF importer turns the file's V over, an OBJ's goes up already, and the import asks for no aiProcess_FlipUVs),
+// NeL's V goes down from the top, as the exporters of the .max files make it. -v would be the same texel only while
+// the texture repeats
 inline CUVW convUvw(const aiVector3D &av)
 {
-	return CUVW(av.x, -av.y, av.z); // UH OH COORDINATE CONVERSION ?! ONLY FOR TEXTURES !!
+	return CUVW(av.x, 1.0f - av.y, av.z);
 }
 
 inline CQuat convQuat(const aiQuaternion &aq)
@@ -91,14 +95,26 @@ void assimpBuildBaseMesh(CMeshBase::CMeshBaseBuild &buildBaseMesh, CMeshUtilsCon
 
 	// Load materials
 	buildBaseMesh.Materials.resize(node->mNumMeshes);
+	nodeContext.SlotMaterials.clear();
 
 	for (unsigned int mi = 0; mi < node->mNumMeshes; ++mi)
 	{
 		const aiMesh *mesh = context.InternalScene->mMeshes[node->mMeshes[mi]];
-		const aiMaterial *am = context.InternalScene->mMaterials[mesh->mMaterialIndex];
+		// the material the caller gives the mesh instead of its own (CMeshUtilsSettings::MeshMaterials)
+		uint materialIndex = mesh->mMaterialIndex;
+		const std::vector<sint> &overrides = context.Settings.MeshMaterials;
+		if (node->mMeshes[mi] < overrides.size() && overrides[node->mMeshes[mi]] >= 0 && (uint)overrides[node->mMeshes[mi]] < context.InternalScene->mNumMaterials)
+			materialIndex = (uint)overrides[node->mMeshes[mi]];
+		const aiMaterial *am = context.InternalScene->mMaterials[materialIndex];
+		nodeContext.SlotMaterials.push_back(materialIndex);
 
 		aiString amname;
-		if (am->Get(AI_MATKEY_NAME, amname) != aiReturn_SUCCESS)
+		if (materialIndex < context.IndexMaterials.size() && context.IndexMaterials[materialIndex])
+		{
+			// as assimpMaterials bound it, by its index (a material without a name that the model file gives)
+			buildBaseMesh.Materials[mi] = *context.IndexMaterials[materialIndex];
+		}
+		else if (am->Get(AI_MATKEY_NAME, amname) != aiReturn_SUCCESS)
 		{
 			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 				"Material used by node '%s' has no name", node->mName.C_Str()); // TODO: Maybe autogen names by index in mesh or node if this is actually a thing
@@ -106,7 +122,7 @@ void assimpBuildBaseMesh(CMeshBase::CMeshBaseBuild &buildBaseMesh, CMeshUtilsCon
 		}
 		else
 		{
-			buildBaseMesh.Materials[mi] = *context.SceneMeta.Materials[amname.C_Str()];
+			buildBaseMesh.Materials[mi] = *context.Materials[amname.C_Str()];
 		}
 	}
 
@@ -134,7 +150,8 @@ void assimpBuildBaseMesh(CMeshBase::CMeshBaseBuild &buildBaseMesh, CMeshUtilsCon
 	// TODO: Morph
 }
 
-bool assimpBuildMesh(CMesh::CMeshBuild &buildMesh, CMeshBase::CMeshBaseBuild &buildBaseMesh, CMeshUtilsContext &context, CNodeContext &nodeContext)
+bool assimpBuildMesh(CMesh::CMeshBuild &buildMesh, CMeshBase::CMeshBaseBuild &buildBaseMesh, CMeshUtilsContext &context, CNodeContext &nodeContext,
+    std::string &reason)
 {
 	// TODO
 	// *** If the mesh is skined, vertices will be exported in world space.
@@ -149,23 +166,26 @@ bool assimpBuildMesh(CMesh::CMeshBuild &buildMesh, CMeshBase::CMeshBaseBuild &bu
 	for (unsigned int mi = 0; mi < node->mNumMeshes; ++mi)
 	{
 		// TODO: Maybe needs to be the same count too for all meshes, so compare with mesh 0
+		// what the caller reports, with the node (importShapes)
 		const aiMesh *mesh = context.InternalScene->mMeshes[node->mMeshes[mi]];
 		if (mesh->GetNumColorChannels() > 2)
 		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-				"(%s) mesh->GetNumColorChannels() > 2", node->mName.C_Str());
+			reason = toString("its mesh %u has %u vertex colour sets, and a NeL mesh holds two (the colour and the specular colour): keep two in the "
+			                  "source file",
+			    mi, mesh->GetNumColorChannels());
 			return false;
 		}
 		if (mesh->GetNumUVChannels() > CVertexBuffer::MaxStage)
 		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-				"(%s) mesh->GetNumUVChannels() > CVertexBuffer::MaxStage", node->mName.C_Str());
+			reason = toString("its mesh %u has %u texture coordinate sets, and a NeL mesh holds %u: keep %u in the source file", mi, mesh->GetNumUVChannels(),
+			    (uint)CVertexBuffer::MaxStage, (uint)CVertexBuffer::MaxStage);
 			return false;
 		}
 		if (!mesh->HasNormals())
 		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-				"(%s) !mesh->HasNormals()", node->mName.C_Str());
+			reason = toString("its mesh %u has no normals (a mesh of points or lines has none, and the importer makes them for faces only): give it "
+			                  "faces in the source file, or leave it out",
+			    mi);
 			return false;
 		}
 	}
@@ -258,14 +278,15 @@ bool assimpBuildMesh(CMesh::CMeshBuild &buildMesh, CMeshBase::CMeshBaseBuild &bu
 			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 				"Shape '%s' mismatch of nb uv channel in mesh '%i', please contact developer", node->mName.C_Str(), mi);
 
+		uint pointsAndLines = 0;
 		for (unsigned int fi = 0; fi < mesh->mNumFaces; ++fi)
 		{
 			const aiFace &af = mesh->mFaces[fi];
 			if (af.mNumIndices != 3)
 			{
-				tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-					"(%s) Face %i on mesh %i has %i faces", node->mName.C_Str(), fi, mi, af.mNumIndices);
-				continue; // return false; Keep going, just drop the face for better user experience
+				// points and lines (the faces are triangulated): no surface, left out, and said below
+				++pointsAndLines;
+				continue;
 			}
 			if (cleanupMesh)
 			{
@@ -325,6 +346,14 @@ bool assimpBuildMesh(CMesh::CMeshBuild &buildMesh, CMeshBase::CMeshBaseBuild &bu
 			// TODO: Color modulate, alpha, use color alpha for vp tree, etc
 			++numFaces;
 		}
+		if (pointsAndLines)
+		{
+			const std::string message = toString("Mesh %u of the node '%s' has %u faces that are points or lines, which a NeL mesh cannot hold: they are "
+			                                     "left out of its shape",
+			    mi, node->mName.C_Str(), pointsAndLines);
+			tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", message.c_str());
+			context.BuildMessages.push_back(message);
+		}
 	}
 	if (numFaces != buildMesh.Faces.size())
 	{
@@ -343,7 +372,7 @@ bool assimpBuildMesh(CMesh::CMeshBuild &buildMesh, CMeshBase::CMeshBaseBuild &bu
 	return true;
 }
 
-bool assimpShape(CMeshUtilsContext &context, CNodeContext &nodeContext)
+bool assimpShape(CMeshUtilsContext &context, CNodeContext &nodeContext, std::string &reason)
 {
 	// Reference: export_mesh.cpp, buildShape
 	nodeContext.Shape = NULL;
@@ -356,7 +385,7 @@ bool assimpShape(CMeshUtilsContext &context, CNodeContext &nodeContext)
 	assimpBuildBaseMesh(buildBaseMesh, context, nodeContext);
 
 	CMesh::CMeshBuild buildMesh;
-	if (!assimpBuildMesh(buildMesh, buildBaseMesh, context, nodeContext))
+	if (!assimpBuildMesh(buildMesh, buildBaseMesh, context, nodeContext, reason))
 		return false;
 
 	// Make a CMesh object

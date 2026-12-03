@@ -1316,6 +1316,13 @@ void getBipedLocal(INode *node, const NLMISC::CMatrix &parentWorld,
 
 std::vector<SMsBone> g_msBones;
 
+void clearRigState()
+{
+	g_bipedRigs.clear();
+	g_rig = nullptr;
+	g_msBones.clear();
+}
+
 // Build ordered children list per parent by scanning the CSceneClassContainer in scene order.
 // INode::children() is a std::set keyed by pointer, so its iteration order is unstable across
 // runs — Max preserves original scene order (which is how bones get numbered in the .skel).

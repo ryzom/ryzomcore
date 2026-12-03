@@ -55,12 +55,14 @@
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/node_props.h"
 #include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max/builtin/storage/app_data.h"
 #include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/builtin/param_block.h"
 #include "../pipeline_max/builtin/param_block_2.h"
 #include "../pipeline_max/builtin/derived_object.h"
+#include "../pipeline_max/builtin/control_on_off.h"
 
 #include "../pipeline_max_export_common/db_path.h"
 
@@ -136,10 +138,56 @@ bool startsWithBip(const std::string &s)
 	return s.size() >= 3 && s.compare(0, 3, "Bip") == 0;
 }
 
+const char *nodeObjectKind(CSceneClass *base)
+{
+	if (!base)
+		return "other";
+	const NLMISC::CClassId cid = base->classDesc()->classId();
+	switch (base->classDesc()->superClassId())
+	{
+	case SCLASS_GEOMOBJECT:
+		// (the object of a part of a biped)
+		if (cid == NLMISC::CClassId(0x00009125, 0x00000000))
+			return "bone";
+		if (cid == CLASSID_RPO)
+			return "patch";
+		if (cid.a() == CLASSID_PARTA_NEL_PS)
+			return "particles";
+		if (cid.a() == CLASSID_PARTA_NEL_FLARE)
+			return "flare";
+		if (cid == PMAX_EXPORT_IDS::CLASSID_PACS_BOX)
+			return "pacs_box";
+		if (cid == PMAX_EXPORT_IDS::CLASSID_PACS_CYL)
+			return "pacs_cylinder";
+		if (cid == CLASSID_TARGET)
+			return "target";
+		return "mesh";
+	case SCLASS_SHAPE:
+		return "shape";
+	case SCLASS_LIGHT:
+		return "light";
+	case SCLASS_CAMERA:
+		return "camera";
+	case SCLASS_HELPER:
+		return "helper";
+	default:
+		return "other";
+	}
+}
+
 bool shapeProcessSelectsNode(INode &node, const NLMISC::CClassId &cid)
 {
-	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+	return shapeProcessConsidersNode(node, cid) && !shapeProcessSwitchedOff(node);
+}
 
+bool shapeProcessSwitchedOff(INode &node)
+{
+	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+	return NLSCENEPROPS::nodeShapeSwitch(NODEPROPS::CMaxNodeProps(n)) != NLSCENEPROPS::NodeGivesShape;
+}
+
+bool shapeProcessConsidersNode(INode &node, const NLMISC::CClassId &cid)
+{
 	// Skeleton parts
 	if (startsWithBip(nodeName(node)) || startsWithBip(nodeName(*rootOf(&node))))
 		return false;
@@ -153,20 +201,6 @@ bool shapeProcessSelectsNode(INode &node, const NLMISC::CClassId &cid)
 	// Target objects ((0x1020,0), light/camera look-at anchors) never yield reference
 	// shapes (0 of 3518 references) — the reference exporter produces nothing for them.
 	if (cid == CLASSID_TARGET)
-		return false;
-
-	// Accelerator?
-	{
-		std::string accel = getScriptAppDataStr(n, NEL3D_APPDATA_ACCEL, "");
-		if (!accel.empty() && accel != "0" && accel != "32")
-			return false;
-	}
-
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_DONOTEXPORT, "") == "1")
-		return false;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_COLLISION, "") == "1")
-		return false;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_COLLISION_EXTERIOR, "") == "1")
 		return false;
 
 	return true;
@@ -257,17 +291,15 @@ bool readPB2Block(CSceneClass *pb2, SPB2Block &out)
 
 void readObjectPB2Blocks(CSceneClass *obj, std::vector<SPB2Block> &out)
 {
+	// The blocks a reader by position finds, as the library gives them
 	out.clear();
-	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
-	if (!rm) return;
-	for (uint i = 0; i < rm->nbReferences(); ++i)
+	std::vector<CParamBlock2 *> blocks;
+	CParamBlock2::positionalBlocks(dynamic_cast<CReferenceMaker *>(obj), blocks);
+	for (size_t i = 0; i < blocks.size(); ++i)
 	{
-		CSceneClass *r = dynamic_cast<CSceneClass *>(rm->getReference(i));
-		if (!r) continue;
-		if (r->classDesc()->superClassId() != SCLASS_PBLOCK2) continue;
 		SPB2Block block;
-		if (readPB2Block(r, block))
-			out.push_back(block);
+		readPB2Block(blocks[i], block);
+		out.push_back(block);
 	}
 }
 
@@ -287,39 +319,21 @@ CSceneClass *pb2RefValue(const SPB2Block &block, const SPB2Param &param)
 	return dynamic_cast<CSceneClass *>(rm->getReference(param.RefSlot));
 }
 
-bool onOffControllerAt0(CReferenceMaker *ctrl)
-{
-	if (!ctrl) return false;
-	uint32 initState = 0;
-	std::vector<sint32> times;
-	const CStorageContainer::TStorageObjectContainer &orphans = ctrl->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-	{
-		CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second);
-		if (!raw || raw->Value.size() != 4) continue;
-		uint32 v;
-		memcpy(&v, nlVectorData(raw->Value), 4);
-		if (it->first == 0x0100) times.push_back((sint32)v);
-		else if (it->first == 0x0140) initState = v;
-	}
-	bool state = initState != 0;
-	for (uint i = 0; i < times.size(); ++i)
-		if (times[i] <= 0) state = !state;
-	return state;
-}
-
 bool resolveNelBoolAt0(const std::vector<SPB2Block> &blocks, uint block, uint16 id, bool def)
 {
 	const SPB2Param *p = findPB2Param(blocks, block, id);
 	if (!p) return def;
 	if (p->HasConstant) return p->I != 0;
 	// Controller-backed: an On/Off controller keyed onto the flag (bExportTextureMatrix is animated
-	// this way on some materials); evaluate its state at tick 0.
+	// this way on some materials); its state at tick 0.
 	if (p->RefBacked)
 	{
-		CSceneClass *rv = pb2RefValue(blocks[block], *p);
-		if (rv && rv->classDesc()->classId().a() == 0x984b8d27)
-			return onOffControllerAt0(dynamic_cast<CReferenceMaker *>(rv));
+		bool state;
+		COnOffController *onOff = dynamic_cast<COnOffController *>(pb2RefValue(blocks[block], *p));
+		if (onOff && onOff->stateAt(0, state)) return state;
+		if (onOff)
+			fprintf(stderr, "WARNING: an On/Off controller that is not read (%s) drives parameter %u of block %u: the exporter uses %s\n",
+			    onOff->layoutError().c_str(), (uint)id, block, def ? "on" : "off");
 	}
 	return def;
 }
@@ -444,7 +458,9 @@ CSceneClass *baseObjectOf(INode &node, std::vector<CSceneClass *> *mods,
 
 CSceneClass *materialOf(INode &node)
 {
-	return dynamic_cast<CSceneClass *>(node.getReference(3));
+	// the node's material reference, as the library reads it (the scene root has no material)
+	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+	return n ? dynamic_cast<CSceneClass *>(n->material()) : nullptr;
 }
 
 std::string nodeName(INode &node)

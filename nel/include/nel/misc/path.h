@@ -88,6 +88,15 @@ public:
 	/** Remove all search path contains in the alternative directories */
 	void			removeAllAlternativeSearchPath ();
 
+	// clang-format off
+	/** Is the directory one of the alternative directories? Compared as standardizePath() gives it. */
+	bool			isAlternativeSearchPath (const std::string &path);
+
+	/** Remove one directory from the alternative directories, leaving the others. Returns false when it is not one of
+	 * them. A recursive addSearchPath() added each subdirectory as an entry of its own. */
+	bool			removeAlternativeSearchPath (const std::string &path);
+	// clang-format on
+
 	// Remove a set of big file from the search paths (and also from CBigFile)
 	void			removeBigFiles(const std::vector<std::string> &bnpFilenames);
 
@@ -387,6 +396,15 @@ public:
 	/** Remove all search path contains in the alternative directories */
 	static void			removeAllAlternativeSearchPath ();
 
+	// clang-format off
+	/** Is the directory one of the alternative directories? Compared as standardizePath() gives it. */
+	static bool			isAlternativeSearchPath (const std::string &path);
+
+	/** Remove one directory from the alternative directories, leaving the others. Returns false when it is not one of
+	 * them. A recursive addSearchPath() added each subdirectory as an entry of its own. */
+	static bool			removeAlternativeSearchPath (const std::string &path);
+	// clang-format on
+
 	// Remove a set of big file from the search paths (and also from CBigFile)
 	static void			removeBigFiles(const std::vector<std::string> &bnpFilenames);
 
@@ -620,10 +638,18 @@ struct CFile
 	 * : * ? " < > |, the replacement character and the byte order mark, any "." or ".." segment,
 	 * a leading separator, and a leading or trailing space or trailing dot in any segment (Windows
 	 * strips those, so the file would get a different name). Longer than 255 bytes is rejected too.
-	 * Windows device names (CON, NUL, COM1, ...) are not checked.
+	 * Windows device names (CON, NUL, COM1, ...) are not checked: see hasWindowsDeviceName().
 	 * Call normalizeRelativePath() first when the input may contain backslashes or "./".
 	 */
 	static bool isSafeFilename (const std::string &filename, bool allowSubdirs);
+
+	/**
+	 * Return true when a segment of the path (between '/' or '\\') is a name Windows opens as a device whatever folder
+	 * and extension it has: CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9, COM and LPT followed by a superscript
+	 * 1, 2 or 3, CONIN$ and CONOUT$, in any case. Only the part of a segment before its first '.' counts, without its
+	 * trailing spaces ("nul .txt" is NUL). Checked on every system, as such a file cannot be used on Windows.
+	 */
+	static bool hasWindowsDeviceName(const std::string &path);
 
 	/**
 	 * Return true when Windows would not open a path as a local file: a network share (\\host\share, //host/share or
@@ -821,6 +847,15 @@ struct CFile
 	 * \return true if file exists and +x was set, false if operation failed.
 	 */
 	static bool setExecutable(const std::string &filename);
+
+	/** Whether a name can name a file in a folder on every system the tools run on, so that a name read from a file (the
+	 * name of a node, of an instance group) never names a file of another folder or a device. Refused: an empty name,
+	 * one that is not valid UTF-8, a control character, one of the characters / \ : * ? " < > |, and the names of the
+	 * devices of Windows (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, also with a superscript digit, the part before
+	 * the first dot without its final spaces, any case). Dots, spaces and letters of any language are fine.
+	 * \param why receives the reason when the name is refused (may be NULL).
+	 */
+	static bool isUsableFileName(const std::string &fileName, std::string *why = NULL);
 
 	/** Delete a file if possible (change the write access if possible)
 	* \return true if the delete occurs.

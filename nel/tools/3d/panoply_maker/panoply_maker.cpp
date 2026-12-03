@@ -17,9 +17,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-
-#include "color_modifier.h"
-#include "color_mask.h"
+#include "nel_panoply/color_modifier.h"
+#include "nel_panoply/color_mask.h"
+#include "nel_panoply/panoply_variant.h"
 #include "hls_bank_texture_info.h"
 #define HAS_INFO_GENERATION 0
 #if HAS_INFO_GENERATION
@@ -37,10 +37,10 @@
 #include <time.h>
 
 using namespace NLMISC;
+using namespace NLPANOPLY;
 using namespace std;
 
-
-string	DivideBy2Dir= "/d4/";
+string DivideBy2Dir = std::string("/") + NLPANOPLY::DivideBy2Folder + "/";
 //string	HlsInfoDir= "hlsInfo/";
 
 
@@ -532,11 +532,10 @@ static bool CheckIfNeedRebuildColoredVersionForOneBitmap(const CBuildInfo &bi, c
 	masks.clear();
 
 	std::string fileName = NLMISC::CFile::getFilenameWithoutExtension(fileNameWithExtension);
-	std::string fileExt  = NLMISC::toLowerAscii(NLMISC::CFile::getExtension(fileNameWithExtension));
 
 	for (uint k = 0; k < bi.ColorMasks.size(); ++k)
 	{
-		std::string maskName = fileName + "_" + bi.ColorMasks[k].MaskExt + "." + fileExt;
+		std::string maskName = NLPANOPLY::maskFileName(fileNameWithExtension, bi.ColorMasks[k].MaskExt);
 		std::string maskFileName = NLMISC::CPath::lookup(maskName,
 														 false, false);
 		if (!maskFileName.empty()) // found the mask ?
@@ -585,16 +584,17 @@ static bool CheckIfNeedRebuildColoredVersionForOneBitmap(const CBuildInfo &bi, c
 	for(;;)
 	{
 		uint l;
-		std::string outputFileName = fileName;
 
 		/// build current tex name
+		std::vector<std::string> colorIds;
 		for (l  = 0; l < masks.size(); ++l)
 		{
 			uint maskID = masks[l].MaskID;
 			uint colorID = masks[l].Counter;
 			/// complete the file name
-			outputFileName += bi.DefaultSeparator + bi.ColorMasks[maskID].CMs[colorID].ColID;
+			colorIds.push_back(bi.ColorMasks[maskID].CMs[colorID].ColID);
 		}
+		std::string outputFileName = NLPANOPLY::variantName(fileName, bi.DefaultSeparator, colorIds);
 
 		// compare date
 		std::string searchName = replaceSlashes(bi.CachePath + outputFileName + bi.OutputFormat);
@@ -678,10 +678,7 @@ static void BuildColoredVersionForOneBitmap(const CBuildInfo &bi, const std::str
 					nlwarning("Texture %s can be optimized, run textures_optimizer", fullInputBitmapPath.c_str());
 				}
 
-				if (srcBitmap.PixelFormat != NLMISC::CBitmap::RGBA)
-				{
-					srcBitmap.convertToType(NLMISC::CBitmap::RGBA);
-				}
+				NLPANOPLY::prepareSource(srcBitmap);
 			}
 			else
 			{
@@ -721,12 +718,11 @@ static void BuildColoredVersionForOneBitmap(const CBuildInfo &bi, const std::str
 	masks.clear();
 
 	std::string fileName = NLMISC::CFile::getFilenameWithoutExtension(fileNameWithExtension);
-	std::string fileExt  = NLMISC::toLowerAscii(NLMISC::CFile::getExtension(fileNameWithExtension));
 
 	uint	k;
 	for (k = 0; k < bi.ColorMasks.size(); ++k)
 	{
-		std::string maskName = fileName + "_" + bi.ColorMasks[k].MaskExt + "." + fileExt;
+		std::string maskName = NLPANOPLY::maskFileName(fileNameWithExtension, bi.ColorMasks[k].MaskExt);
 		std::string maskFileName = NLMISC::CPath::lookup(maskName, false, false);
 
 		if (!maskFileName.empty()) // found the mask ?
@@ -761,10 +757,7 @@ static void BuildColoredVersionForOneBitmap(const CBuildInfo &bi, const std::str
 					}
 
 					// convert image to real grayscale
-					if (li.Mask.PixelFormat != NLMISC::CBitmap::Luminance)
-					{
-						li.Mask.convertToType(NLMISC::CBitmap::Luminance);
-					}
+					NLPANOPLY::prepareMask(li.Mask);
 
 					/// make sure the mask has the same size
 					if (li.Mask.getWidth() != srcBitmap.getWidth()
@@ -804,9 +797,7 @@ static void BuildColoredVersionForOneBitmap(const CBuildInfo &bi, const std::str
 	// NB : if there are no masks the texture just will be copied
 	for(;;)
 	{
-		resultBitmap = srcBitmap;
 		uint l;
-		std::string outputFileName = fileName;
 
 		// Add an instance entry to the hlsInfo
 		uint	instId= (uint)hlsInfo.Instances.size();
@@ -814,26 +805,30 @@ static void BuildColoredVersionForOneBitmap(const CBuildInfo &bi, const std::str
 		CHLSBankTextureInfo::CTextureInstance	&hlsTextInstance= hlsInfo.Instances[instId];
 		hlsTextInstance.Mods.resize(masks.size());
 
-		/// build current tex
+		/// build current tex: the color modifier of each mask, applied in the order of the masks
+		std::vector<const NLMISC::CBitmap *> variantMasks;
+		std::vector<const CColorModifier *> variantModifiers;
+		std::vector<std::string> colorIds;
 		for (l  = 0; l < masks.size(); ++l)
 		{
 			uint maskID = masks[l].MaskID;
 			uint colorID = masks[l].Counter;
+			variantMasks.push_back(&masks[l].Mask);
+			variantModifiers.push_back(&bi.ColorMasks[maskID].CMs[colorID]);
+			colorIds.push_back(bi.ColorMasks[maskID].CMs[colorID].ColID);
+		}
+		std::vector<float> deltaHues;
+		NLPANOPLY::buildVariant(resultBitmap, srcBitmap, variantMasks, variantModifiers, &deltaHues);
+		std::string outputFileName = NLPANOPLY::variantName(fileName, bi.DefaultSeparator, colorIds);
 
-			/// get the color modifier
-			const CColorModifier &cm = bi.ColorMasks[maskID].CMs[colorID];
-
-			/// apply the mask
-			float	deltaHueApplied;
-			cm.convertBitmap(resultBitmap, resultBitmap, masks[l].Mask, deltaHueApplied);
+		for (l = 0; l < masks.size(); ++l)
+		{
+			const CColorModifier &cm = *variantModifiers[l];
 
 			/// save the setup in hlsInfo
-			hlsTextInstance.Mods[l].DHue= deltaHueApplied;
+			hlsTextInstance.Mods[l].DHue = deltaHues[l];
 			hlsTextInstance.Mods[l].DLum= cm.Lightness;
-			hlsTextInstance.Mods[l].DSat= cm.Saturation;
-
-			/// complete the file name
-			outputFileName += bi.DefaultSeparator + bi.ColorMasks[maskID].CMs[colorID].ColID;
+			hlsTextInstance.Mods[l].DSat = cm.Saturation;
 		}
 
 		// save good hlsInfo instance name
@@ -851,7 +846,7 @@ static void BuildColoredVersionForOneBitmap(const CBuildInfo &bi, const std::str
 				{
 					// divide by 2 when needed.
 					if(mustDivideBy2)
-						resultBitmap.resample( (resultBitmap.getWidth()+1)/2, (resultBitmap.getHeight()+1)/2 );
+						NLPANOPLY::divideBy2(resultBitmap);
 					// write the file
 					if (bi.OutputFormat == ".png")
 					{

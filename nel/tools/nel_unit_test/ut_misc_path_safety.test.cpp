@@ -301,3 +301,50 @@ TEST(CUTMiscPathSafety, filenameAfterAnySeparator)
 	EXPECT_EQ("b.tga", CFile::getFilenameAfterAnySeparator("x/\\\\evil.example\\share\\a@b.tga"));
 	EXPECT_EQ("b.tga", CFile::getFilenameAfterAnySeparator("\\/x/\\\\evil.example\\share\\a@b.tga"));
 }
+
+TEST(CUTMiscPathSafety, windowsDeviceName)
+{
+	// the names, in any case, with any extension, in any folder
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("CON"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("con"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("Prn.txt"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("aux.rt.bin"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("NUL"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("COM0"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("com1.cr"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("COM9"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("lpt1"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("LPT9.tga"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("COM\xC2\xB9"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("lpt\xC2\xB2.txt"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("COM\xC2\xB3"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("CONIN$"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("conout$.log"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("dumps/CON.rec"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("nul/x.txt"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("dumps\\aux"));
+	// the spaces that end the name are not part of it
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("nul .txt"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("CON  "));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("con."));
+	// a colon ends the name, after a device name or a drive
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("COM1:"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("nul:"));
+	EXPECT_TRUE(CFile::hasWindowsDeviceName("C:COM1"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName("C:/data/x.txt"));
+
+	EXPECT_FALSE(CFile::hasWindowsDeviceName(""));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName("console"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName("CONX"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName("my_con.txt"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName(" con"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName("COM"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName("COM10"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName("LPTA"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName("COM\xC2\xB4"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName(string("COM\xC2\xB9") + "0"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName("dumps/default.rec"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName("conin.txt"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName("dumps/"));
+	EXPECT_FALSE(CFile::hasWindowsDeviceName("x.con"));
+}

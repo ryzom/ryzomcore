@@ -47,7 +47,7 @@ jobs:
           ccache -z
 
       - name: Setup Emscripten
-        uses: mymindstorm/setup-emsdk@v16
+        uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with:
           version: ${{ env.EM_VERSION }}
           no-cache: true

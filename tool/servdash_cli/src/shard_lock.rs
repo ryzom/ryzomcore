@@ -14,14 +14,22 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The lock that keeps a shard from being launched twice, shared with servdash_gui: a file
-//! next to the ini, `<stem>.servdash.lock`, with three lines, the pid of the dashboard that
-//! holds it, its tool name and its host name. A holder whose process is gone is stale and
-//! taken over; a live one is reported. The file is created exclusively, so two dashboards
-//! starting at once cannot both win.
+//! The lock that keeps a shard from being launched twice, shared with servdash_gui: a file next
+//! to the ini, `<stem>.servdash.lock`, that the dashboard of the shard keeps locked while it runs,
+//! with a lock of the system, so two dashboards cannot both hold it however they race, and the lock
+//! goes with its process, a crashed one included. On Windows it is an exclusive LockFileEx of one
+//! byte far past the content, the same byte in both tools, so the lines stay readable to others;
+//! elsewhere it is an exclusive flock of the file. The holder writes three lines into the file, its
+//! pid, its tool name and its host name, which only name it in messages. The file is never removed:
+//! a dashboard that removed it could leave another one holding the lock of a file that has no name,
+//! while a third one locks a new file under it.
 
+use anyhow::Context;
 use std::fmt;
+use std::fs::{File, OpenOptions};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const TOOL_NAME: &str = "servdash_cli";
 
@@ -34,12 +42,17 @@ pub struct Holder {
 
 impl fmt::Display for Holder {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		if self.pid == 0 {
+			// it holds the lock and has not written its lines yet
+			return write!(f, "a dashboard that has not written its name yet");
+		}
 		write!(f, "{} (pid {}) on {}", self.tool, self.pid, self.host)
 	}
 }
 
+/// The lock of a shard, held until dropped.
 pub struct ShardLock {
-	path: PathBuf,
+	file: File,
 }
 
 pub fn lock_path(ini: &Path) -> PathBuf {
@@ -48,51 +61,97 @@ pub fn lock_path(ini: &Path) -> PathBuf {
 }
 
 #[cfg(windows)]
-fn host_name() -> String {
-	std::env::var("COMPUTERNAME").unwrap_or_else(|_| "localhost".to_string())
-}
+mod os {
+	use std::fs::File;
+	use std::io;
+	use std::os::windows::io::AsRawHandle;
+	use windows_sys::Win32::Foundation::{BOOL, HANDLE};
 
-#[cfg(not(windows))]
-fn host_name() -> String {
-	let mut buffer = [0u8; 256];
-	let ok = unsafe { libc::gethostname(buffer.as_mut_ptr() as *mut libc::c_char, buffer.len()) } == 0;
-	let name = if ok { String::from_utf8_lossy(&buffer[..buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len())]).to_string() } else { String::new() };
-	if name.is_empty() {
-		"localhost".to_string()
-	} else {
-		name
+	const LOCKFILE_FAIL_IMMEDIATELY: u32 = 0x1;
+	const LOCKFILE_EXCLUSIVE_LOCK: u32 = 0x2;
+	const ERROR_LOCK_VIOLATION: i32 = 33;
+	const COMPUTER_NAME_DNS_HOSTNAME: i32 = 1;
+	/// The byte that is locked, 2^62, far past the lines: servdash_gui locks the same one.
+	const LOCK_OFFSET_HIGH: u32 = 0x4000_0000;
+
+	/// OVERLAPPED, of the IO feature of windows-sys, which this crate does not take.
+	#[repr(C)]
+	struct Overlapped {
+		internal: usize,
+		internal_high: usize,
+		offset: u32,
+		offset_high: u32,
+		event: HANDLE,
 	}
-}
 
-/// Host names differ in case between tools and systems (COMPUTERNAME is upper case, the DNS
-/// name lower case), so the comparison ignores it.
-fn same_host(a: &str, b: &str) -> bool {
-	a.eq_ignore_ascii_case(b)
-}
+	#[link(name = "kernel32")]
+	extern "system" {
+		// of the FileSystem and SystemInformation features of windows-sys, which this crate does not take
+		fn LockFileEx(file: HANDLE, flags: u32, reserved: u32, low: u32, high: u32, overlapped: *mut Overlapped) -> BOOL;
+		fn GetComputerNameExW(name_type: i32, buffer: *mut u16, size: *mut u32) -> BOOL;
+	}
 
-#[cfg(windows)]
-fn process_alive(pid: u32) -> bool {
-	use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-	use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-	unsafe {
-		let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-		if handle.is_null() {
-			return false;
+	pub fn try_lock(file: &File, exclusive: bool) -> io::Result<bool> {
+		let mut overlapped = Overlapped { internal: 0, internal_high: 0, offset: 0, offset_high: LOCK_OFFSET_HIGH, event: std::ptr::null_mut() };
+		let flags = LOCKFILE_FAIL_IMMEDIATELY | if exclusive { LOCKFILE_EXCLUSIVE_LOCK } else { 0 };
+		if unsafe { LockFileEx(file.as_raw_handle() as HANDLE, flags, 0, 1, 0, &mut overlapped) } != 0 {
+			return Ok(true);
 		}
-		let mut code: u32 = 0;
-		let alive = GetExitCodeProcess(handle, &mut code) != 0 && code == STILL_ACTIVE as u32;
-		CloseHandle(handle);
-		alive
+		let e = io::Error::last_os_error();
+		if e.raw_os_error() == Some(ERROR_LOCK_VIOLATION) {
+			return Ok(false);
+		}
+		Err(e)
+	}
+
+	/// The DNS host name, as QSysInfo::machineHostName gives it to servdash_gui.
+	pub fn host_name() -> Option<String> {
+		let mut buffer = [0u16; 256];
+		let mut size = buffer.len() as u32;
+		if unsafe { GetComputerNameExW(COMPUTER_NAME_DNS_HOSTNAME, buffer.as_mut_ptr(), &mut size) } == 0 {
+			return None;
+		}
+		Some(String::from_utf16_lossy(&buffer[..size as usize]))
 	}
 }
 
 #[cfg(not(windows))]
-fn process_alive(pid: u32) -> bool {
-	unsafe { libc::kill(pid as libc::pid_t, 0) == 0 || *libc::__errno_location() == libc::EPERM }
+mod os {
+	use std::fs::File;
+	use std::io;
+	use std::os::fd::AsRawFd;
+
+	pub fn try_lock(file: &File, exclusive: bool) -> io::Result<bool> {
+		let operation = if exclusive { libc::LOCK_EX } else { libc::LOCK_SH } | libc::LOCK_NB;
+		loop {
+			if unsafe { libc::flock(file.as_raw_fd(), operation) } == 0 {
+				return Ok(true);
+			}
+			let e = io::Error::last_os_error();
+			match e.raw_os_error() {
+				Some(libc::EWOULDBLOCK) => return Ok(false),
+				Some(libc::EINTR) => continue,
+				_ => return Err(e),
+			}
+		}
+	}
+
+	/// The host name, as QSysInfo::machineHostName gives it to servdash_gui.
+	pub fn host_name() -> Option<String> {
+		let mut buffer = [0u8; 256];
+		if unsafe { libc::gethostname(buffer.as_mut_ptr() as *mut libc::c_char, buffer.len()) } != 0 {
+			return None;
+		}
+		Some(String::from_utf8_lossy(&buffer[..buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len())]).to_string())
+	}
 }
 
-fn read_holder(path: &Path) -> Option<Holder> {
-	let text = std::fs::read_to_string(path).ok()?;
+fn host_name() -> String {
+	os::host_name().filter(|name| !name.is_empty()).unwrap_or_else(|| "an unknown host".to_string())
+}
+
+fn parse_holder(bytes: &[u8]) -> Option<Holder> {
+	let text = std::str::from_utf8(bytes).ok()?;
 	let mut lines = text.lines();
 	let pid = lines.next()?.trim().parse().ok()?;
 	let tool = lines.next().unwrap_or("").trim().to_string();
@@ -100,48 +159,120 @@ fn read_holder(path: &Path) -> Option<Holder> {
 	Some(Holder { pid, tool, host })
 }
 
-/// The dashboard holding the shard right now, if any; a stale lock reads as none.
+/// The lines of the dashboard that holds the lock, read again for a moment when it has not
+/// written them yet (it locks the file, then writes them).
+fn read_holder(path: &Path) -> Option<Holder> {
+	for _ in 0..25 {
+		if let Some(holder) = std::fs::read(path).ok().and_then(|bytes| parse_holder(&bytes)) {
+			return Some(holder);
+		}
+		std::thread::sleep(Duration::from_millis(20));
+	}
+	None
+}
+
+fn describe_holder(path: &Path) -> String {
+	match read_holder(path) {
+		Some(holder) => holder.to_string(),
+		None => format!("a dashboard that has not written its name into '{}' yet", path.display()),
+	}
+}
+
+/// The dashboard holding the shard right now, if any: a look with a shared lock, which passes
+/// when no dashboard holds the exclusive one. The lines of a dashboard that is gone are ignored.
 pub fn holder(ini: &Path) -> Option<Holder> {
 	let path = lock_path(ini);
-	let holder = read_holder(&path)?;
-	if same_host(&holder.host, &host_name()) && !process_alive(holder.pid) {
-		return None;
+	// no file: the shard was never opened here
+	let file = OpenOptions::new().read(true).open(&path).ok()?;
+	// the shared lock, when it passes, goes with the file
+	// a file that cannot be locked at all says nothing here; ShardLock::acquire tells why
+	match os::try_lock(&file, false) {
+		Ok(false) => Some(read_holder(&path).unwrap_or(Holder { pid: 0, tool: String::new(), host: String::new() })),
+		Ok(true) | Err(_) => None,
 	}
-	Some(holder)
 }
 
 impl ShardLock {
-	/// Takes the lock for this process, or reports who holds it.
-	pub fn acquire(ini: &Path) -> Result<ShardLock, Holder> {
+	/// Takes the lock for this process; the error names the dashboard that holds it, or why the
+	/// lock cannot be taken.
+	pub fn acquire(ini: &Path) -> anyhow::Result<ShardLock> {
 		let path = lock_path(ini);
-		for _ in 0..2 {
-			match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-				Ok(mut file) => {
-					use std::io::Write;
-					let _ = write!(file, "{}\n{}\n{}\n", std::process::id(), TOOL_NAME, host_name());
-					return Ok(ShardLock { path });
-				}
-				Err(_) => match read_holder(&path) {
-					Some(holder) if !same_host(&holder.host, &host_name()) || process_alive(holder.pid) => return Err(holder),
-					// stale or unreadable: remove it and try once more
-					_ => {
-						let _ = std::fs::remove_file(&path);
-					}
-				},
+		let mut options = OpenOptions::new();
+		options.read(true).write(true).create(true).truncate(false);
+		// made readable by this user only: another account that could open it could hold the lock shared,
+		// and no dashboard could then take the shard
+		#[cfg(unix)]
+		std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+		let mut file = options.open(&path).with_context(|| format!("cannot open the lock '{}' of the shard", path.display()))?;
+		// a look of another tool (holder) holds the byte shared for a moment: tried again a few times
+		for _ in 0..5 {
+			let locked = os::try_lock(&file, true).with_context(|| {
+				format!(
+					"cannot lock '{}': the dashboard holds a file lock there while it runs, so the folder of the shard's ini file must be on a file system that supports file locks (a local disk does; some network and FUSE mounts do not)",
+					path.display()
+				)
+			})?;
+			if locked {
+				let lines = format!("{}\n{}\n{}\n", std::process::id(), TOOL_NAME, host_name());
+				file.set_len(0)
+					.and_then(|()| file.seek(SeekFrom::Start(0)))
+					.and_then(|_| file.write_all(lines.as_bytes()))
+					.and_then(|()| file.flush())
+					.with_context(|| format!("cannot write '{}'", path.display()))?;
+				return Ok(ShardLock { file });
 			}
+			std::thread::sleep(Duration::from_millis(10));
 		}
-		match read_holder(&path) {
-			Some(holder) => Err(holder),
-			None => Err(Holder { pid: 0, tool: "an unknown dashboard".to_string(), host: host_name() }),
-		}
+		anyhow::bail!("'{}' is already open in {}", ini.display(), describe_holder(&path))
 	}
 }
 
 impl Drop for ShardLock {
 	fn drop(&mut self) {
-		// only our own lock goes
-		if read_holder(&self.path).map(|h| h.pid == std::process::id()).unwrap_or(false) {
-			let _ = std::fs::remove_file(&self.path);
+		// the lines go while the lock is still held; the lock goes when the file closes, the file stays
+		let _ = self.file.set_len(0);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Of several takers at once exactly one holds the lock, and it names its holder to the others;
+	/// it goes with its holder, leftover lines and all, and the file stays where it is.
+	#[test]
+	fn lock_is_taken_once() {
+		let dir = std::env::temp_dir().join(format!("servdash_cli.test.{}.lock", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir).expect("folder");
+		let ini = dir.join("shard.ini");
+		let path = lock_path(&ini);
+		// the lines of a dashboard that is gone hold nothing
+		std::fs::write(&path, format!("{}\n{}\n{}\n", 0x7fff_fff0u32, TOOL_NAME, host_name())).expect("leftover");
+		assert!(holder(&ini).is_none());
+		let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+		let threads: Vec<_> = (0..8)
+			.map(|_| {
+				let ini = ini.clone();
+				let barrier = barrier.clone();
+				std::thread::spawn(move || {
+					barrier.wait();
+					ShardLock::acquire(&ini).map_err(|e| e.to_string())
+				})
+			})
+			.collect();
+		let takers: Vec<_> = threads.into_iter().map(|taker| taker.join().expect("taker")).collect();
+		let held: Vec<&ShardLock> = takers.iter().filter_map(|taken| taken.as_ref().ok()).collect();
+		assert_eq!(held.len(), 1, "{:?}", takers.iter().map(|taken| taken.as_ref().err()).collect::<Vec<_>>());
+		for refused in takers.iter().filter_map(|taken| taken.as_ref().err()) {
+			assert!(refused.contains(&format!("(pid {})", std::process::id())), "{}", refused);
 		}
+		assert_eq!(holder(&ini).map(|h| h.pid), Some(std::process::id()));
+		drop(takers);
+		assert!(holder(&ini).is_none());
+		assert!(path.exists());
+		let again = ShardLock::acquire(&ini).expect("again");
+		drop(again);
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

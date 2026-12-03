@@ -188,7 +188,7 @@
     <value>Des solutions pour les problèmes le plus commun peuvent se trouver sur {0}.</value>
   </data>
   <data name="uiErrorSupportUrl" xml:space="preserve">
-    <value>http://forums.ryzom.com/forum/showthread.php?t=29130</value>
+    <value>https://forums.ryzom.com/forum/showthread.php?t=29130</value>
   </data>
   <data name="uiFilenameFormat" xml:space="preserve">
     <value>{0}</value>

@@ -26,6 +26,7 @@
 #include "nel/gui/action_handler.h"
 #include "client_cfg.h"
 #include "view.h"
+#include "misc.h"
 //
 #include <algorithm>
 
@@ -258,12 +259,16 @@ NLMISC_COMMAND(loadCamRec, "Load a camera path record file (.cr)", "<filename>")
 {
 	if(args.empty())
 		return false;
-	std::string filename = args[0];
-	string::size_type pos = args[0].find_last_of ('.');
-	if (pos == string::npos)
+	std::string given = args[0];
+	if (given.find_last_of('.') == string::npos)
 	{
-		filename += ".cr";
+		given += ".cr";
 	}
+	// A record is a .cr file of CameraRecorderPath or of the search paths, named by a relative path: a page's Lua may
+	// run this command and follow the camera a record moves, so no other file is read, and no network path is opened
+	std::string filename;
+	if (!checkCommandFileName("loadCamRec", given, true, "cr", filename, log))
+		return true;
 	std::string path;
 	std::string searchFilename = filename;
 	if (!ClientCfg.CameraRecorderPath.empty())

@@ -118,6 +118,12 @@ namespace NLGUI
 					(open == '(' && ch == (char)')'));
 		}
 
+		// the char that closes the block an is_block_open char opens
+		inline char getBlockClose(char open) const
+		{
+			return open == '{' ? '}' : (open == '[' ? ']' : ')');
+		}
+
 		inline bool is_comment_open() const
 		{
 			if (_Position+1 > _Style.size())

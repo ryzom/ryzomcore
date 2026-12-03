@@ -200,8 +200,10 @@ namespace NLGUI
 
 	// ***************************************************************************
 	
-	void receiveCookies (CURL *curl, const std::string &domain, bool trusted);
-	void sendCookies(CURL *curl, const std::string &domain, bool trusted);
+	// trusted: the load is trusted, it gets and takes the ryzomId cookie; trustedDomain: the domain is a trusted one,
+	// whose own cookies go and are kept only with a trusted load
+	void receiveCookies(CURL *curl, const std::string &domain, bool trusted, bool trustedDomain);
+	void sendCookies(CURL *curl, const std::string &domain, bool trusted, bool trustedDomain);
 
 }
 

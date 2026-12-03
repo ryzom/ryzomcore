@@ -572,6 +572,8 @@ public:
 
 	virtual	bool				supportLargeUBOArrays() const NL_OVERRIDE;
 
+	virtual void getDriverReport(CDriverReport &report) NL_OVERRIDE;
+
 	/// \name Bench
 	// @{
 	virtual void startBench (bool wantStandardDeviation = false, bool quick = false, bool reset = true) NL_OVERRIDE;

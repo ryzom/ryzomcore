@@ -6,10 +6,7 @@ IF (WIN32)
 ENDIF (WIN32)
 FILE(GLOB RESOURCES *.qrc)
 
-FILE(GLOB PANOPLY_MAKER ../panoply_maker/color_modifier.cpp ../panoply_maker/color_modifier.h)
-
 SOURCE_GROUP("" FILES ${SRCS} ${HDRS} ${RSRC} ${RESOURCES})
-SOURCE_GROUP("panoply_maker" FILES ${PANOPLY_MAKER})
 
 
 ADD_EXECUTABLE(nl_panoply_preview WIN32 ${SRC}
@@ -17,11 +14,11 @@ ADD_EXECUTABLE(nl_panoply_preview WIN32 ${SRC}
 	${HDRS}
 	${RSRC}
 	${RESOURCES}
-	${PANOPLY_MAKER}
 	)
 
 TARGET_LINK_LIBRARIES(nl_panoply_preview
 		PRIVATE
+		nel_panoply
 		NeL::misc
 		NeL::3d
 		shared_widgets

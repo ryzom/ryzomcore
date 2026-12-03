@@ -23,6 +23,7 @@
 #include "nel/3d/light.h"
 #include "nel/3d/index_buffer.h"
 #include "nel/3d/texture_bump.h"
+#include "nel/3d/texture_mem.h"
 #include "nel/misc/rect.h"
 #include "nel/3d/viewport.h"
 #include "nel/3d/scissor.h"
@@ -305,6 +306,28 @@ static inline void setShaderParam(CMaterialDrvInfosD3D *pShader, uint index, flo
 }
 
 // ***************************************************************************
+ITexture *CDriverD3D::lightMapBaseTexture(const CMaterial &mat)
+{
+	// A LightMap material without a texture at stage 0 is drawn as with a white one: its lightmaps as they are lit,
+	// doubled in the x2 mode, in every driver. (The texture stages of legacy OpenGL left a stage without a texture
+	// out, the doubling of the x2 mode with it; the effects of Direct3D sample a texture there)
+	ITexture *text = mat.getTexture(0);
+	if (text)
+		return text;
+	if (!m_WhiteTexture)
+	{
+		uint8 *pixels = new uint8[4];
+		memset(pixels, 255, 4);
+		CTextureMem *white = new CTextureMem(pixels, 4, true, false, 1, 1);
+		white->setFilterMode(ITexture::Nearest, ITexture::NearestMipMapOff);
+		m_WhiteTexture = white;
+	}
+	if (!setupTexture(*m_WhiteTexture))
+		return nullptr;
+	return m_WhiteTexture;
+}
+
+// ***************************************************************************
 bool CDriverD3D::setupMaterial(CMaterial &mat)
 {
 	H_AUTO_D3D(CDriverD3D_setupMaterial)
@@ -332,8 +355,11 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 	}
 	pShader = static_cast<CMaterialDrvInfosD3D*>((IMaterialDrvInfos*)(mat._MatDrvInfo));
 
-	// Now we can get the supported shader from the cache.
+	// Now we can get the supported shader from the cache. The user color shader is the normal shader with the
+	// texture environments that CMaterial::setShader() gives it, which legacy OpenGL draws the normal way too
 	CMaterial::TShader matShader = _PixelProgramUser ? CMaterial::Program : mat.getShader();
+	if (matShader == CMaterial::UserColor)
+		matShader = CMaterial::Normal;
 
 	if (_CurrentMaterialSupportedShader != CMaterial::Normal)
 	{
@@ -401,8 +427,9 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 			{
 				delete pShader->FXCache;
 				pShader->FXCache = NULL;
-				// See if material actually needs a fx cache
-				if (mat.getShader() != CMaterial::Specular && mat.getShader() != CMaterial::Normal)
+				// See if material actually needs a fx cache: the materials of the normal, specular and user color
+				// shaders are drawn without an effect
+				if (mat.getShader() != CMaterial::Specular && mat.getShader() != CMaterial::Normal && mat.getShader() != CMaterial::UserColor)
 				{
 					pShader->FXCache = new CFXCache;
 				}
@@ -443,7 +470,13 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 							pShader->Material.Power = mat.getShininess();
 						}
 						else
-							setRenderState (D3DRS_SPECULARENABLE, FALSE);
+						{
+							// D3DRS_SPECULARENABLE is set from this at each setup of the material: it was left as it
+							// was, uninitialised for a new material, which then had the specular of whatever memory
+							NL_D3DCOLORVALUE_RGBA(pShader->Material.Specular, CRGBA::Black);
+							pShader->SpecularEnabled = FALSE;
+							pShader->Material.Power = 0.f;
+						}
 					}
 					else
 					{
@@ -982,7 +1015,8 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 				}
 
 
-				// activate the appropriate shader
+				// activate the appropriate shader (what the effects draw otherwise than legacy OpenGL:
+				// CDriverGL::computeLightMapInfos)
 				if (mat.getBlend())
 				{
 					if(mat._LightMapsMulx2)
@@ -1035,8 +1069,8 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 				}
 
 				// Setup the texture
-				ITexture *texture = mat.getTexture(0);
-				if (!setShaderTexture (0, texture, pShader->FXCache))
+				ITexture *texture = lightMapBaseTexture(mat);
+				if (!texture || !setShaderTexture (0, texture, pShader->FXCache))
 					return false;
 
 				// Get the effect
@@ -1154,7 +1188,17 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 		case CMaterial::Cloud:
 			{
 				H_AUTO_D3D(CDriverD3D_setupMaterial_setupCloudShader)
-				activeShader (&_ShaderCloud);
+				// clang-format off
+				// the effect is there where the scene draws clouds with it (initInternalShaders): without it, the draw
+				// fails before an effect that was never set up is asked for
+				if (!supportCloudRenderSinglePass())
+				{
+					warnAbsentEffect(AbsentCloudEffect, "cloud");
+					return false;
+				}
+				if (!activeShader(&_ShaderCloud))
+					return false;
+				// clang-format on
 
 				// Get the shader
 				nlassert (_CurrentShader);
@@ -1176,14 +1220,26 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 		case CMaterial::Water:
 			{
 				H_AUTO_D3D(CDriverD3D_setupMaterial_setupWaterShader)
+				// clang-format off
+				// the effects are there where the scene draws water with them (initInternalShaders): without them, the
+				// draw fails before an effect that was never set up is asked for
+				if (!supportWaterShader())
+				{
+					warnAbsentEffect(AbsentWaterEffect, "water");
+					return false;
+				}
+				// clang-format on
 				// Calculated reflectivity draws derive the blend alpha from
 				// the per-vertex reflectivity base + reflection luma (ps_2_0)
 				if (mat.isWaterCalcReflectivity())
 					activeShader(mat.getTexture(3) ? &_ShaderWaterCalcDiffuse : &_ShaderWaterCalcNoDiffuse);
 				else
 					activeShader(mat.getTexture(3) ? &_ShaderWaterDiffuse : &_ShaderWaterNoDiffuse);
-				// Get the shader
-				nlassert (_CurrentShader);
+				// clang-format off
+				// the effects are there where the scene draws water with them (initInternalShaders)
+				if (!_CurrentShader)
+					return false;
+				// clang-format on
 //				CShaderDrvInfosD3D *shaderInfo = static_cast<CShaderDrvInfosD3D*>((IShaderDrvInfos*)_CurrentShader->_DrvInfo);
 				// Set the textures
 				if (_PixelShaderVersion >= D3DPS_VERSION(1, 4))
@@ -2040,6 +2096,18 @@ void CDriverD3D::endMaterialMultiPass()
 {
 	H_AUTO_D3D(CDriver3D_endMaterialMultiPass);
 	endMultiPass ();
+}
+
+// ***************************************************************************
+
+void CDriverD3D::warnAbsentEffect(TAbsentEffect effect, const char *what)
+{
+	if (m_AbsentEffectWarned & effect)
+		return;
+	m_AbsentEffectWarned |= effect;
+	nlwarning("D3D: A material of the %s shader is drawn on a device that the driver has no %s effect for (it draws "
+	          "without pixel shaders): the draws of such materials fail. The scene draws without that shader there",
+	    what, what);
 }
 
 // ***************************************************************************

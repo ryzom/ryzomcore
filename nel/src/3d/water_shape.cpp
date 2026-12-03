@@ -561,6 +561,7 @@ CWaterShape::CWaterShape() :  _WaterPoolID(0), _TransitionRatio(0.6f), _WaveHeig
 	 *	It can be loaded/called through CAsyncFileManager for instance
 	 * ***********************************************/
 
+	m_InWaterPool = false;
 	_DefaultPos.setDefaultValue(NLMISC::CVector::Null);
 	_DefaultScale.setDefaultValue(NLMISC::CVector(1, 1, 1));
 	_DefaultRotQuat.setDefaultValue(CQuat::Identity);
@@ -628,13 +629,9 @@ CWaterShape::~CWaterShape()
 	 *	It can be loaded/called through CAsyncFileManager for instance
 	 * ***********************************************/
 
-	if (
-		(_EnvMap[0] && dynamic_cast<CTextureBlend *>((ITexture *) _EnvMap[0]))
-		|| (_EnvMap[1] && dynamic_cast<CTextureBlend *>((ITexture *) _EnvMap[1]))
-		)
-	{
+	// only a shape that a model registered (envMapUpdate) is in the manager's list
+	if (m_InWaterPool)
 		GetWaterPoolManager().unRegisterWaterShape(this);
-	}
 }
 
 //============================================
@@ -937,6 +934,7 @@ void CWaterShape::envMapUpdate()
 		{
 			GetWaterPoolManager().registerWaterShape(this);
 		}
+		m_InWaterPool = true;
 	}
 	else
 	{
@@ -944,6 +942,7 @@ void CWaterShape::envMapUpdate()
 		{
 			GetWaterPoolManager().unRegisterWaterShape(this);
 		}
+		m_InWaterPool = false;
 	}
 }
 

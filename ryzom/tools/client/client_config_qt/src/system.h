@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -17,97 +20,33 @@
 #ifndef SYSTEM_H
 #define SYSTEM_H
 
-#include <nel/misc/system_info.h>
-#include "config.h"
-
-namespace NL3D
-{
-class IDriver;
-}
-
-struct CVideoMode
-{
-	uint16 width;
-	uint16 height;
-	uint8 depth;
-	uint8 frequency;
-
-	CVideoMode()
-	{
-		width = 0;
-		height = 0;
-		depth = 0;
-		frequency = 0;
-	}
-
-	bool operator== (const CVideoMode &o)
-	{
-		if ((o.width == width) && (o.height == height) && (o.depth == depth) && (o.frequency == frequency))
-			return true;
-		else
-			return false;
-	}
-};
+#include "client_config_common/cfg_file.h"
+#include "client_config_common/driver_probe.h"
+#include "client_config_common/hardware.h"
+#include "client_config_common/startup.h"
 
 /**
- @brief Singleton class that holds the system information, configs, etc
+ @brief Singleton class that holds what the tool works on: how it was started, the configuration, the hardware,
+        the probes of the 3D drivers
+ @details All of it is the library the Qt tool and the MFC tool share (client_config_common).
 */
 class CSystem
 {
 public:
-	CSystem();
-	~CSystem();
-
 	static CSystem &GetInstance()
 	{
 		static CSystem sInstance;
 		return sInstance;
 	}
 
-	struct CSysInfo
-	{
-		std::string videoDevice;
-		std::string videoDriverVersion;
-		std::string osName;
-		std::string cpuName;
-		uint64 totalRAM;
-	}
-	sysInfo;
-
-#ifdef Q_OS_WIN32
-	struct CD3DInfo
-	{
-		std::string device;
-		std::string driver;
-		std::string driverVersion;
-		std::vector< CVideoMode > modes;
-	}
-	d3dInfo;
-#endif
-
-	struct COpenGLInfo
-	{
-		std::string vendor;
-		std::string renderer;
-		std::string driverVersion;
-		std::string extensions;
-		std::vector< CVideoMode > modes;
-	}
-	openglInfo;
-
-	CConfig config;
+	CLIENT_CONFIG::CStartup Startup;
+	CLIENT_CONFIG::CCfgFile Config;
+	CLIENT_CONFIG::CHardware Hardware;
+	CLIENT_CONFIG::CDriverProbes Probes;
 
 private:
-	void GatherSysInfo();
-#ifdef Q_OS_WIN32
-	void GatherD3DInfo();
-#endif
-	void GatherOpenGLInfo();
-
-	void GetVideoModes(std::vector<CVideoMode> &dst, NL3D::IDriver *driver) const;
-
-	static bool parseDriverVersion(const std::string &device, uint64 driver, std::string &version);
+	CSystem();
+	~CSystem();
 };
 
 #endif // SYSTEM_H
-

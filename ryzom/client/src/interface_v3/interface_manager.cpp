@@ -496,6 +496,9 @@ CInterfaceManager::CInterfaceManager()
 #ifdef RYZOM_FORGE
 	parser->addFeatureFlag("ryzom_forge");
 #endif
+#ifdef RYZOM_CLASSIC
+	parser->addFeatureFlag("ryzom_classic");
+#endif
 
 	parser->setSetupOptionsCallback( this );
 	parser->addModule( "scene3d", new CIF3DSceneParser() );
@@ -3233,6 +3236,17 @@ NLMISC_COMMAND(loadui, "Load an interface file", "<loadui [all]/interface.xml>")
 	if (args.size() != 1)
 		return false;
 
+	// A page's Lua may run this command, and the name reaches CPath::lookup, which opens a full path as it is: a
+	// network or device path is not opened, as Windows would send the user's credentials to its host, nor a device
+	// name (COM1 would wait on a serial port). A local path stays, for an interface file being edited.
+	if (CFile::isNetworkOrDevicePath(args[0]) || CFile::hasWindowsDeviceName(args[0]))
+	{
+		log.displayNL("loadui: '%s' is refused: a network path (\\\\host\\share), a device path (\\\\.\\, \\\\?\\) or a "
+		              "device name (CON, NUL, COM1, LPT1...) is not opened. Copy the file to this computer.",
+		    args[0].c_str());
+		return true;
+	}
+
 	CInterfaceManager *im = CInterfaceManager::getInstance();
 
 	std::vector<std::string> xmlFileNames;
@@ -4206,17 +4220,239 @@ char* CInterfaceManager::getTimestampHuman(const char* format /* "[%H:%M:%S] " *
  *
  * All \d's in default parameter remove a following character.
  */
-bool CInterfaceManager::parseTokens(string& ucstr)
-{
-	string str = ucstr;
-	string start_token("$");
-	string end_token("$");
-	size_t start_pos = 0;
-	size_t end_pos = 1;
+namespace {
 
+enum TTokenResult
+{
+	/// The token has a value
+	TokenValue,
+	/// The text between the two '$' is not a token: it stays as it is
+	TokenNotOne,
+	/// A token without a value and without a default
+	TokenUntranslated
+};
+
+/// What a token gives
+struct CTokenValue
+{
+	/// The token as it was written
+	std::string Token;
+	std::string Value;
+	/// Characters after the token that go with it: one for each \d of a default that was used
+	uint EraseAfter;
+};
+
+/// Reads one token, "$...$", and gives what it stands for.
+TTokenResult evalToken(const string &token_whole, CTokenValue &value)
+{
+	string token_string = token_whole.substr(1, token_whole.length() - 2);
+	string token_replacement = token_whole;
+	string token_default = token_whole;
+
+	string token_subject;
+	string token_param;
+
+	// Does the token have a parameter?
+	// If not it is 'name' by default
+	vector<string> token_vector;
+	vector<string> param_vector;
+	splitString(token_string, ".", token_vector);
+	if (token_vector.empty())
+	{
+		// Wrong formatting; give up on this one.
+		return TokenNotOne;
+	}
+	token_subject = token_vector[0];
+	if (token_vector.size() == 1)
+	{
+		splitString(token_subject, "/", param_vector);
+		token_subject = !param_vector.empty() ? param_vector[0] : string();
+		token_param = string("name");
+	}
+	else if (token_vector.size() > 1)
+	{
+		token_param = token_vector[1];
+		if (token_param.substr(0, 3) != "gs(")
+		{
+			splitString(token_vector[1], "/", param_vector);
+			token_param = !param_vector.empty() ? param_vector[0] : string();
+		}
+	}
+
+	// Get any default value, if not gs
+	uint extra_replacement = 0;
+	if (token_param.substr(0, 3) != "gs(")
+	{
+		if (param_vector.size() == 2)
+		{
+			// Set default value
+			token_replacement = param_vector[1];
+			// Delete following chars for every '\d' in default
+			string::size_type token_replacement_pos;
+			while ((token_replacement_pos = token_replacement.find(string("\\d"))) != string::npos)
+			{
+				token_replacement.replace(token_replacement_pos, 2, string());
+				extra_replacement++;
+			}
+			token_default = token_replacement;
+		}
+	}
+
+	CEntityCL *pTokenSubjectEntity = nullptr;
+
+	if (token_subject == "me")
+	{
+		pTokenSubjectEntity = static_cast<CEntityCL *>(UserEntity);
+	}
+	else if (token_subject == "t")
+	{
+		// Target
+		uint targetSlot = UserEntity->targetSlot();
+		pTokenSubjectEntity = EntitiesMngr.entity(targetSlot);
+	}
+	else if (token_subject == "tt")
+	{
+		// Target's target
+		uint targetSlot = UserEntity->targetSlot();
+		CEntityCL *target = EntitiesMngr.entity(targetSlot);
+
+		if (target)
+		{
+			// Check the new slot.
+			CLFECOMMON::TCLEntityId newSlot = target->targetSlot();
+			CEntityCL *pE = EntitiesMngr.entity(newSlot);
+			if (pE)
+			{
+				pTokenSubjectEntity = pE;
+			}
+		}
+	}
+	else if ((token_subject.length() == 3) && (token_subject.substr(0, 2) == "tm"))
+	{
+		// Teammate
+		uint indexInTeam = 0;
+		fromString(token_subject.substr(2, 1), indexInTeam);
+
+		// Make 0-based
+		--indexInTeam;
+		if (indexInTeam < PeopleInterraction.TeamList.getNumPeople())
+		{
+			// Index is the database index (serverIndex() not used for team list)
+			CCDBNodeLeaf *pNL = NLGUI::CDBManager::getInstance()->getDbProp(NLMISC::toString(TEAM_DB_PATH ":%hu:NAME", indexInTeam), false);
+			if (pNL && pNL->getValueBool())
+			{
+				// There is a character corresponding to this index
+				pNL = NLGUI::CDBManager::getInstance()->getDbProp(NLMISC::toString(TEAM_DB_PATH ":%hu:UID", indexInTeam), false);
+				if (pNL)
+				{
+					CLFECOMMON::TClientDataSetIndex compressedIndex = pNL->getValue32();
+
+					// Search entity in vision
+					CEntityCL *entity = EntitiesMngr.getEntityByCompressedIndex(compressedIndex);
+					if (entity)
+					{
+						pTokenSubjectEntity = entity;
+					}
+				}
+			}
+		}
+	}
+	else
+	{
+		// Unknown token subject, skip it
+		return TokenNotOne;
+	}
+
+	if (pTokenSubjectEntity != nullptr)
+	{
+		// Parse the parameter
+		if (token_param == "name")
+		{
+			string name = pTokenSubjectEntity->getDisplayName();
+			// special case where there is only a title, very rare case for some NPC
+			if (name.empty())
+			{
+				name = pTokenSubjectEntity->getTitle();
+			}
+			token_replacement = name.empty() ? token_replacement : name;
+		}
+		else if (token_param == "title")
+		{
+			string title = pTokenSubjectEntity->getTitle();
+			token_replacement = title.empty() ? token_replacement : title;
+		}
+		else if (token_param == "race")
+		{
+			CCharacterCL *pC = dynamic_cast<CCharacterCL *>(pTokenSubjectEntity);
+			if (pC)
+			{
+				EGSPD::CPeople::TPeople race = pC->people();
+				if (race >= EGSPD::CPeople::Playable && race <= EGSPD::CPeople::EndPlayable)
+				{
+					string srace = NLMISC::CI18N::get("io" + EGSPD::CPeople::toString(race));
+					token_replacement = srace.empty() ? token_replacement : srace;
+				}
+			}
+		}
+		else if (token_param == "guild")
+		{
+			STRING_MANAGER::CStringManagerClient *pSMC = STRING_MANAGER::CStringManagerClient::instance();
+			string ucGuildName;
+			if (pSMC->getString(pTokenSubjectEntity->getGuildNameID(), ucGuildName))
+			{
+				token_replacement = ucGuildName.empty() ? token_replacement : ucGuildName;
+			}
+		}
+		else if (token_param.substr(0, 3) == "gs(" && token_param.substr(token_param.length() - 1, 1) == ")")
+		{
+			// Gender string
+			vector<string> strList;
+			string gender_string = token_param.substr(3, token_param.length() - 4);
+			splitString(gender_string, "/", strList);
+
+			if (strList.size() <= 1)
+			{
+				return TokenNotOne;
+			}
+
+			// We only care about the gender if the subject is humanoid.
+			GSGENDER::EGender gender = GSGENDER::neutral;
+			if (pTokenSubjectEntity->isUser() || pTokenSubjectEntity->isPlayer() || pTokenSubjectEntity->isNPC())
+			{
+				CCharacterCL *pC = dynamic_cast<CCharacterCL*>(pTokenSubjectEntity);
+				if (pC)
+				{
+					gender = pC->getGender();
+				}
+			}
+
+			// The neuter part is optional. Fallback to male if something is wrong.
+			GSGENDER::EGender g = ((uint)gender >= strList.size()) ? GSGENDER::male : gender;
+			token_replacement = strList[g];
+		}
+	}
+
+	if (token_whole == token_replacement)
+	{
+		// Nothing to replace
+		return TokenUntranslated;
+	}
+
+	value.Value = token_replacement;
+	// Only do extra replacement spaces if using default
+	value.EraseAfter = (token_replacement == token_default) ? extra_replacement : 0;
+	return TokenValue;
+}
+
+/// Finds the tokens of str. Without a marker each is replaced by its value. With one, each is replaced by
+/// the marker, the index of its value in values, and the marker: a piece of text without a character a
+/// command line reads as syntax, which bindTokens() replaces by the value once the line is parsed.
+/// False, with a message to the player, for a token without a value.
+bool scanTokens(string &str, char marker, vector<CTokenValue> *values)
+{
+	string::size_type start_pos = 0;
 	sint endless_loop_protector = 0;
-	while ((start_pos < str.length() - 1) &&
-		((start_pos = str.find(start_token, start_pos)) != string::npos))
+	while ((start_pos + 1 < str.length()) && ((start_pos = str.find('$', start_pos)) != string::npos))
 	{
 		endless_loop_protector++;
 		if (endless_loop_protector > 100)
@@ -4225,21 +4461,13 @@ bool CInterfaceManager::parseTokens(string& ucstr)
 		}
 
 		// Get the whole token substring first
-		end_pos = str.find(end_token, start_pos + 1);
-
-		if ((start_pos == string::npos) ||
-			(end_pos   == string::npos) ||
-			(end_pos   <= start_pos + 1))
+		string::size_type end_pos = str.find('$', start_pos + 1);
+		if (end_pos == string::npos)
 		{
-			// Wrong formatting; give up on this one.
-			start_pos = max(start_pos, end_pos);
-			continue;
+			// No end; nothing more to find.
+			break;
 		}
-
-		// Get everything between the two "$"
-		size_t token_start_pos = start_pos + start_token.length();
-		size_t token_end_pos   = end_pos - end_token.length();
-		if (token_start_pos > token_end_pos)
+		if (end_pos <= start_pos + 1)
 		{
 			// Wrong formatting; give up on this one.
 			start_pos = end_pos;
@@ -4247,222 +4475,170 @@ bool CInterfaceManager::parseTokens(string& ucstr)
 		}
 
 		string token_whole = str.substr(start_pos, end_pos - start_pos + 1);
-		string token_string = token_whole.substr(1, token_whole.length() - 2);
-		string token_replacement = token_whole;
-		string token_default = token_whole;
-
-		string token_subject;
-		string token_param;
-
-		// Does the token have a parameter?
-		// If not it is 'name' by default
-		vector<string> token_vector;
-		vector<string> param_vector;
-		splitString(token_string, ".", token_vector);
-		if (token_vector.empty())
+		CTokenValue value;
+		TTokenResult result = evalToken(token_whole, value);
+		if (result == TokenNotOne)
 		{
-			// Wrong formatting; give up on this one.
+			// The '$' that ends this one may start a token
 			start_pos = end_pos;
 			continue;
 		}
-		token_subject = token_vector[0];
-		if (token_vector.size() == 1)
-		{
-			splitString(token_subject, "/", param_vector);
-			token_subject = !param_vector.empty() ? param_vector[0] : string();
-			token_param = string("name");
-		}
-		else if (token_vector.size() > 1)
-		{
-			token_param = token_vector[1];
-			if (token_param.substr(0, 3) != "gs(")
-			{
-				splitString(token_vector[1], "/", param_vector);
-				token_param = !param_vector.empty() ? param_vector[0] : string();
-			}
-		}
-
-		// Get any default value, if not gs
-		sint extra_replacement = 0;
-		if (token_param.substr(0, 3) != "gs(")
-		{
-			if (param_vector.size() == 2)
-			{
-				// Set default value
-				token_replacement = param_vector[1];
-				// Delete following chars for every '\d' in default
-				string::size_type token_replacement_pos;
-				while ((token_replacement_pos = token_replacement.find(string("\\d"))) != string::npos)
-				{
-					token_replacement.replace(token_replacement_pos, 2, string());
-					extra_replacement++;
-				}
-				token_default = token_replacement;
-			}
-		}
-
-		CEntityCL *pTokenSubjectEntity = nullptr;
-
-		if (token_subject == "me")
-		{
-			pTokenSubjectEntity = static_cast<CEntityCL*>(UserEntity);
-		}
-		else if (token_subject == "t")
-		{
-			// Target
-			uint targetSlot = UserEntity->targetSlot();
-			pTokenSubjectEntity = EntitiesMngr.entity(targetSlot);
-		}
-		else if (token_subject == "tt")
-		{
-			// Target's target
-			uint targetSlot = UserEntity->targetSlot();
-			CEntityCL *target = EntitiesMngr.entity(targetSlot);
-
-			if (target)
-			{
-				// Check the new slot.
-				CLFECOMMON::TCLEntityId newSlot = target->targetSlot();
-				CEntityCL* pE = EntitiesMngr.entity(newSlot);
-				if (pE)
-				{
-					pTokenSubjectEntity = pE;
-				}
-			}
-		}
-		else if ((token_subject.length() == 3) &&
-			     (token_subject.substr(0, 2) == "tm"))
-		{
-			// Teammate
-			uint indexInTeam = 0;
-			fromString(token_subject.substr(2, 1), indexInTeam);
-
-			// Make 0-based
-			--indexInTeam;
-			if (indexInTeam < PeopleInterraction.TeamList.getNumPeople() )
-			{
-				// Index is the database index (serverIndex() not used for team list)
-				CCDBNodeLeaf *pNL = NLGUI::CDBManager::getInstance()->getDbProp( NLMISC::toString(TEAM_DB_PATH ":%hu:NAME", indexInTeam ), false);
-				if (pNL && pNL->getValueBool() )
-				{
-					// There is a character corresponding to this index
-					pNL = NLGUI::CDBManager::getInstance()->getDbProp( NLMISC::toString( TEAM_DB_PATH ":%hu:UID", indexInTeam ), false );
-					if (pNL)
-					{
-						CLFECOMMON::TClientDataSetIndex compressedIndex = pNL->getValue32();
-
-						// Search entity in vision
-						CEntityCL *entity = EntitiesMngr.getEntityByCompressedIndex( compressedIndex );
-						if (entity)
-						{
-							pTokenSubjectEntity = entity;
-						}
-					}
-				}
-			}
-		}
-		else
-		{
-			// Unknown token subject, skip it
-			start_pos = end_pos;
-			continue;
-		}
-
-		if (pTokenSubjectEntity != nullptr)
-		{
-			// Parse the parameter
-			if (token_param == "name")
-			{
-				string name = pTokenSubjectEntity->getDisplayName();
-				// special case where there is only a title, very rare case for some NPC
-				if (name.empty())
-				{
-					name = pTokenSubjectEntity->getTitle();
-				}
-				token_replacement = name.empty() ? token_replacement : name;
-			}
-			else if (token_param == "title")
-			{
-				string title = pTokenSubjectEntity->getTitle();
-				token_replacement = title.empty() ? token_replacement : title;
-			}
-			else if (token_param == "race")
-			{
-				CCharacterCL *pC = dynamic_cast<CCharacterCL*>(pTokenSubjectEntity);
-				if (pC)
-				{
-					EGSPD::CPeople::TPeople race = pC->people();
-					if (race >= EGSPD::CPeople::Playable && race <= EGSPD::CPeople::EndPlayable)
-					{
-						string srace = NLMISC::CI18N::get("io" + EGSPD::CPeople::toString(race));
-						token_replacement = srace.empty() ? token_replacement : srace;
-					}
-				}
-			}
-			else if (token_param == "guild")
-			{
-				STRING_MANAGER::CStringManagerClient *pSMC = STRING_MANAGER::CStringManagerClient::instance();
-				string ucGuildName;
-				if (pSMC->getString(pTokenSubjectEntity->getGuildNameID(), ucGuildName))
-				{
-					token_replacement = ucGuildName.empty() ? token_replacement : ucGuildName;
-				}
-			}
-			else if (token_param.substr(0, 3) == "gs(" &&
-				token_param.substr(token_param.length() - 1 , 1) == ")")
-			{
-				// Gender string
-				vector<string> strList;
-				string gender_string = token_param.substr(3, token_param.length() - 4);
-				splitString(gender_string, "/", strList);
-
-				if (strList.size() <= 1)
-				{
-					start_pos = end_pos;
-					continue;
-				}
-
-				// We only care about the gender if the subject is humanoid.
-				GSGENDER::EGender gender = GSGENDER::neutral;
-				if (pTokenSubjectEntity->isUser() || pTokenSubjectEntity->isPlayer() || pTokenSubjectEntity->isNPC())
-				{
-					CCharacterCL *pC = dynamic_cast<CCharacterCL*>(pTokenSubjectEntity);
-					if (pC)
-					{
-						gender = pC->getGender();
-					}
-				}
-
-				// The neuter part is optional. Fallback to male if something is wrong.
-				GSGENDER::EGender g = ((uint)gender >= strList.size()) ? GSGENDER::male : gender;
-				token_replacement = strList[g];
-			}
-		}
-
-		if (token_whole == token_replacement)
+		if (result == TokenUntranslated)
 		{
 			// Nothing to replace; show message and exit
 			CInterfaceManager *im = CInterfaceManager::getInstance();
 			string message = CI18N::get("uiUntranslatedToken");
-			message.replace(message.find("%s"), 2, token_whole);
+			string::size_type format_pos = message.find("%s");
+			if (format_pos != string::npos)
+				message.replace(format_pos, 2, token_whole);
 			im->displaySystemInfo(message);
 			return false;
 		}
 
-		// Replace token
-		size_t token_whole_pos = str.find(token_whole);
-
-		// Only do extra replacement spaces if using default
-		extra_replacement = (token_replacement == token_default) ? extra_replacement : 0;
-		if (str.find(token_whole, start_pos) != string::npos)
+		if (marker == 0)
 		{
-			str = str.replace(token_whole_pos, token_whole.length() + extra_replacement, token_replacement);
-			start_pos = token_whole_pos + token_replacement.length();
+			// Replace token
+			str.replace(start_pos, token_whole.length() + value.EraseAfter, value.Value);
+			start_pos += value.Value.length();
+		}
+		else
+		{
+			string piece;
+			piece += marker;
+			piece += NLMISC::toString((uint)values->size());
+			piece += marker;
+			value.Token = token_whole;
+			values->push_back(value);
+			str.replace(start_pos, token_whole.length(), piece);
+			start_pos += piece.length();
 		}
 	}
+	return true;
+}
 
+/// Puts the values in place of the pieces scanTokens() left in str. True when str had one.
+bool bindTokens(string &str, char marker, const vector<CTokenValue> &values)
+{
+	bool found = false;
+	string::size_type pos = 0;
+	while ((pos = str.find(marker, pos)) != string::npos)
+	{
+		string::size_type end = str.find(marker, pos + 1);
+		uint index = 0;
+		if (end == string::npos || !fromString(str.substr(pos + 1, end - pos - 1), index) || index >= values.size())
+		{
+			// the line had no marker character before scanTokens(), and the parser adds none
+			nlwarning("A chat token marker is not one that was written: the command line is not bound");
+			return found;
+		}
+		// the characters a default takes with it are those of this piece of text, up to the next token
+		string::size_type next = str.find(marker, end + 1);
+		string::size_type erase = ((next == string::npos) ? str.length() : next) - (end + 1);
+		if (erase > values[index].EraseAfter)
+			erase = values[index].EraseAfter;
+		str.replace(pos, end - pos + 1 + erase, values[index].Value);
+		pos += values[index].Value.length();
+		found = true;
+	}
+	return found;
+}
+
+} // namespace
+
+bool CInterfaceManager::parseTokens(string &ucstr)
+{
+	string str = ucstr;
+	if (!scanTokens(str, 0, nullptr))
+		return false;
 	ucstr = str;
-	return true;;
+	return true;
+}
+
+bool CInterfaceManager::parseCommandLineWithTokens(const std::string &commandLine, std::vector<NLMISC::CParsedCommand> &commands, NLMISC::CLog &log)
+{
+	commands.clear();
+
+	// A line without a token
+	if (commandLine.find('$') == string::npos)
+		return NLMISC::ICommand::parseCommandLine(commandLine, commands, log);
+
+	// The values of the tokens are text the player did not write (names, titles), so they are never
+	// read as a part of the command line: each token is taken out of the line first, the line is
+	// parsed, and the values go into the parsed commands. A control character the line does not have
+	// marks where the tokens were.
+	char marker = 0;
+	for (char c = 1; c < 32; ++c)
+	{
+		if (c == '\t' || c == '\n' || c == '\r')
+			continue;
+		if (commandLine.find(c) == string::npos)
+		{
+			marker = c;
+			break;
+		}
+	}
+	if (marker == 0)
+	{
+		nlwarning("The command line holds every control character, its chat tokens cannot be marked; it is not run");
+		return false;
+	}
+
+	string line = commandLine;
+	vector<CTokenValue> values;
+	if (!scanTokens(line, marker, &values))
+		return false;
+
+	if (!NLMISC::ICommand::parseCommandLine(line, commands, log))
+		return false;
+
+	if (values.empty())
+		return true;
+
+	for (uint i = 0; i < commands.size(); ++i)
+	{
+		NLMISC::CParsedCommand &command = commands[i];
+		// The name of a command is what the player wrote. A value does not choose the command.
+		if (command.CommandName.find(marker) != string::npos)
+		{
+			// The player is told that the token is not replaced, as for a token without a value
+			string name = command.CommandName;
+			string::size_type first = name.find(marker);
+			string::size_type last = name.find(marker, first + 1);
+			uint index = 0;
+			string token;
+			if (last != string::npos && fromString(name.substr(first + 1, last - first - 1), index) && index < values.size())
+				token = values[index].Token;
+			string message = CI18N::get("uiUntranslatedToken");
+			string::size_type format_pos = message.find("%s");
+			if (format_pos != string::npos)
+				message.replace(format_pos, 2, token);
+			CInterfaceManager::getInstance()->displaySystemInfo(message);
+			log.displayNL("A chat token cannot be the name of a command");
+			commands.clear();
+			return false;
+		}
+		bool bound = false;
+		vector<string> args;
+		args.reserve(command.CommandArgs.size());
+		for (uint j = 0; j < command.CommandArgs.size(); ++j)
+		{
+			string &arg = command.CommandArgs[j];
+			if (bindTokens(arg, marker, values))
+			{
+				bound = true;
+				// an argument that its tokens leave empty is not an argument
+				if (arg.empty())
+					continue;
+			}
+			args.push_back(arg);
+		}
+		command.CommandArgs.swap(args);
+		// The raw text of a command with values is written again from its arguments, for a command that
+		// reads its raw text and not its arguments: the values are escaped in it.
+		if (bound)
+			NLMISC::ICommand::composeCommandLine(command.CommandName, command.CommandArgs, command.RawCommandString);
+	}
+	return true;
 }
 
 std::string CInterfaceManager::getNextBackupName(std::string filename)

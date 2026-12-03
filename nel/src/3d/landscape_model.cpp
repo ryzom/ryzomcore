@@ -245,8 +245,8 @@ void	CLandscapeModel::clipAndRenderLandscape()
 	CScene		*scene= getOwnerScene();
 	nlassert(scene);
 	{
-		// For vegetable, set the animation Time.
-		Landscape.setVegetableTime(scene->getCurrentTime());
+		// For vegetable, set the animation Time (they move in the wind).
+		Landscape.setVegetableTime(scene->getCurrentTime(UScene::AnimateWind));
 
 		// For vegetable updateLighting, set the system Time.
 		Landscape.setVegetableUpdateLightingTime(scene->getCurrentSystemTime());

@@ -69,17 +69,20 @@ namespace PMAXLOAD
 	struct SLoadedMax;
 }
 
+// clang-format off
 namespace PIPELINE
 {
 	namespace MAX
 	{
 		class CScene;
+		class CMaxDocument;
 		namespace BUILTIN
 		{
 			class CNodeImpl;
 		}
 	}
 }
+// clang-format on
 
 namespace ZPPAINT
 {
@@ -1113,13 +1116,15 @@ void computePlaceTranslation(float originX, float originY, float stepX, float st
 
 // save_ops.cpp
 PIPELINE::MAX::CScene *editableScene(const SEditableFileInfo &efi);
+PIPELINE::MAX::CMaxDocument *documentOfScene(const PIPELINE::MAX::CScene *scene);
+bool zpLoadedSaveable(const PMAXLOAD::SLoadedMax *lm, std::string &why);
 std::string absFilePath(const std::string &path);
 SEditableFileInfo *findEditableByPath(const std::string &path);
 uint countDirtyEditableFiles();
-bool saveOneOverwrite(const std::string &orig, PIPELINE::MAX::CScene &scene, bool doThumb,
-                      const std::vector<uint> *zoneIds = nullptr);
-bool saveCopyAtomic(const std::string &src, const std::string &target,
-                    PIPELINE::MAX::CScene &scene, const std::vector<uint8> *si);
+bool saveOneOverwrite(const std::string &orig, PIPELINE::MAX::CScene *scene, bool doThumb,
+    const std::vector<uint> *zoneIds = nullptr);
+bool saveCopyAtomic(PIPELINE::MAX::CScene *scene, const std::string &target,
+    const std::vector<uint8> *si);
 bool zpSaveTo(const std::string &target);
 bool zpSaveOverwrite();
 bool zpSaveOverwriteImpl();
@@ -1132,10 +1137,7 @@ bool zpLegacyWantThumbnail();
 bool prepareThumbnailOverride(const std::string &srcMax, std::vector<uint8> &siOut,
                               bool &haveOverride, bool want,
                               const std::vector<uint> *zoneIds = nullptr);
-int saveWholeFile(const std::string &input, const std::string &output,
-                  PIPELINE::MAX::CScene &scene, bool verifyIdentical,
-                  const std::vector<uint8> *summaryOverride = nullptr);
-std::vector<uint8> writeContainerToTemp(PIPELINE::MAX::CStorageContainer &ctr, const std::string &tempPath);
+int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool verifyIdentical);
 
 // script_and_ui.cpp
 /** Draw one zone's patch control cage (and, at vertex level, its corner markers). */

@@ -1803,11 +1803,14 @@ args.addArg("", "instances", "NxM",
 	// teardown leak at exit.
 	PMAXLOAD::SLoadedMax *primaryLmHeap = new PMAXLOAD::SLoadedMax();
 	PMAXLOAD::SLoadedMax &lm = *primaryLmHeap;
-	if (!PMAXLOAD::loadMaxFile(input, lm))
 	{
-		fprintf(stderr, "ERROR: cannot load %s\n", input.c_str());
-		delete primaryLmHeap;
-		return 1;
+		std::string loadErr;
+		if (!PMAXLOAD::loadMaxDocument(input, lm, loadErr))
+		{
+			fprintf(stderr, "ERROR: cannot load %s: %s\n", input.c_str(), loadErr.c_str());
+			delete primaryLmHeap;
+			return 1;
+		}
 	}
 
 	// Synthetic sessions keep the legacy cellsize-100 default for plugin-era files -
@@ -1896,9 +1899,10 @@ args.addArg("", "instances", "NxM",
 		else
 		{
 			PMAXLOAD::SLoadedMax *extra = new PMAXLOAD::SLoadedMax();
-			if (!PMAXLOAD::loadMaxFile(editables[ei].MaxPath, *extra))
+			std::string loadErr;
+			if (!PMAXLOAD::loadMaxDocument(editables[ei].MaxPath, *extra, loadErr))
 			{
-				fprintf(stderr, "ERROR: cannot load editable %s\n", editables[ei].MaxPath.c_str());
+				fprintf(stderr, "ERROR: cannot load editable %s: %s\n", editables[ei].MaxPath.c_str(), loadErr.c_str());
 				delete extra;
 				return 1;
 			}
@@ -1909,8 +1913,13 @@ args.addArg("", "instances", "NxM",
 		// the uniform machinery maps g_EditableFiles index*1000 to the zone-id base)
 		const uint base = (uint)(g_EditableFiles.size() * 1000);
 		const size_t before = zones.size();
-		bool ok = buildPaintZones(*sceneLm->Scene, zones, base, /*forceFrozen=*/false,
-		                         editables[ei].Basename);
+		// A file that cannot be saved opens read-only
+		std::string roWhy;
+		const bool saveable = zpLoadedSaveable(sceneLm, roWhy);
+		if (!saveable)
+			fprintf(stderr, "WARNING: '%s' opens read-only, it cannot be saved: %s\n", editables[ei].Basename.c_str(), roWhy.c_str());
+		bool ok = buildPaintZones(*sceneLm->Scene, zones, base, /*forceFrozen=*/!saveable,
+		    editables[ei].Basename);
 		if (!ok && ei == 0 && !nullEdit)
 		{
 			fprintf(stderr, "ERROR: no displayable RklPatch zone in %s\n", editables[ei].MaxPath.c_str());
@@ -1924,7 +1933,7 @@ args.addArg("", "instances", "NxM",
 		efi.Path = editables[ei].MaxPath;
 		efi.Basename = editables[ei].Basename;
 		efi.Lm = sceneLm; // every file owns its scene pointer, index 0 included
-		efi.Editable = true;
+		efi.Editable = saveable;
 		for (size_t zi = before; zi < zones.size(); ++zi)
 			efi.ZoneIds.push_back(zones[zi].ZoneId);
 		g_EditableFiles.push_back(efi);
@@ -2056,22 +2065,27 @@ args.addArg("", "instances", "NxM",
 				return 1;
 			}
 			PMAXLOAD::SLoadedMax *extra = new PMAXLOAD::SLoadedMax();
-			if (!PMAXLOAD::loadMaxFile(ze.MaxPath, *extra))
+			std::string loadErr;
+			if (!PMAXLOAD::loadMaxDocument(ze.MaxPath, *extra, loadErr))
 			{
 				delete extra;
-				fprintf(stderr, "ERROR: --open-editable: cannot load %s\n", ze.MaxPath.c_str());
+				fprintf(stderr, "ERROR: --open-editable: cannot load %s: %s\n", ze.MaxPath.c_str(), loadErr.c_str());
 				return 1;
 			}
 			g_ExtraEditableScenes.push_back(extra);
 			const uint base = (uint)(g_EditableFiles.size() * 1000);
 			const size_t before = zones.size();
-			if (!buildPaintZones(*extra->Scene, zones, base, /*forceFrozen=*/false, ze.Basename))
+			std::string roWhy;
+			const bool saveable = zpLoadedSaveable(extra, roWhy);
+			if (!saveable)
+				fprintf(stderr, "WARNING: --open-editable: '%s' opens read-only, it cannot be saved: %s\n", ze.Basename.c_str(), roWhy.c_str());
+			if (!buildPaintZones(*extra->Scene, zones, base, /*forceFrozen=*/!saveable, ze.Basename))
 				fprintf(stderr, "WARNING: --open-editable: no paint zones in %s\n", ze.MaxPath.c_str());
 			SEditableFileInfo efi;
 			efi.Path = ze.MaxPath;
 			efi.Basename = ze.Basename;
 			efi.Lm = extra;
-			efi.Editable = true;
+			efi.Editable = saveable;
 			efi.CellX = oe.Cx;
 			efi.CellY = oe.Cy;
 			for (size_t zi = before; zi < zones.size(); ++zi)
@@ -2561,7 +2575,7 @@ args.addArg("", "instances", "NxM",
 	{
 		std::string err;
 		if (!core.writeBack(err)) { fprintf(stderr, "ERROR: write-back: %s\n", err.c_str()); return 1; }
-		int saveRc = saveWholeFile(input, args.getLongArg("out")[0], *lm.Scene, args.haveLongArg("verify-identical"));
+		int saveRc = saveNullEdit(lm, args.getLongArg("out")[0], args.haveLongArg("verify-identical"));
 		return saveRc ? saveRc : rc;
 	}
 	if (!savePath.empty())

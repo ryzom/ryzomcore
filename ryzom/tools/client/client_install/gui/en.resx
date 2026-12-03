@@ -188,7 +188,7 @@
     <value>Tips on solving common problems on the www.ryzom.com/support</value>
   </data>
   <data name="uiErrorSupportUrl" xml:space="preserve">
-    <value>http://forums.ryzom.com/forum/showthread.php?t=29129</value>
+    <value>https://forums.ryzom.com/forum/showthread.php?t=29129</value>
   </data>
   <data name="uiFilenameFormat" xml:space="preserve">
     <value>{0}</value>

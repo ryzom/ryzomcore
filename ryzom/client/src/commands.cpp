@@ -35,6 +35,7 @@
 #include "nel/misc/i18n.h"
 #include "nel/misc/o_xml.h"
 #include "nel/misc/async_file_manager.h"
+#include "nel/misc/cmd_args.h"
 
 #include "nel/3d/u_particle_system_instance.h"
 #include "nel/3d/u_play_list_manager.h"
@@ -139,6 +140,7 @@ extern ULandscape					*Landscape;
 extern UScene						*Scene;
 extern CLog							 g_log;
 extern CEntityManager				EntitiesMngr;
+extern NLMISC::CCmdArgs Args;
 
 ///////////////
 // Variables //
@@ -828,6 +830,17 @@ NLMISC_COMMAND(shape, "Add a shape in the scene.", "<shape file>")
 		nlwarning("No scene available");
 		return false;
 	}
+	// A page's Lua may run this command: a network or device path is not opened, as Windows would send the user's
+	// credentials to its host, nor a device name (COM1 would wait on a serial port). A local path stays, for a shape
+	// outside the search paths: a page learns nothing from it, the command neither shows the file nor tells whether it
+	// was found.
+	if (CFile::isNetworkOrDevicePath(args[0]) || CFile::hasWindowsDeviceName(args[0]))
+	{
+		log.displayNL("shape: '%s' is refused: a network path (\\\\host\\share), a device path (\\\\.\\, \\\\?\\) or a "
+		              "device name (CON, NUL, COM1, LPT1...) is not opened. Copy the shape to a file of this computer.",
+		    args[0].c_str());
+		return true;
+	}
 	UInstance instance = Scene->createInstance(args[0]);
 	if(!instance.empty())
 	{
@@ -882,18 +895,19 @@ NLMISC_COMMAND(bugReport, "Call the bug report tool with dump", "<AddScreenshot>
 
 	string brn;
 
+	// beside the client, not in the current directory, which in profile mode is the user's folder of saved files
 	for (uint i = 0; i < sizeof(brname)/sizeof(brname[0]); i++)
 	{
-		if (CFile::fileExists (brname[i]))
+		if (CFile::fileExists(Args.getProgramPath() + brname[i]))
 		{
-			brn = brname[i];
+			brn = Args.getProgramPath() + brname[i];
 			break;
 		}
 	}
 
 	if (brn.empty())
 	{
-		log.displayNL("bug_report*.exe not found");
+		log.displayNL("bug_report*.exe not found in '%s'", Args.getProgramPath().c_str());
 		return false;
 	}
 
@@ -1123,7 +1137,11 @@ NLMISC_COMMAND(dump, "Command to create a file with the current state of the cli
 
 	string dumpName;
 	if(args.size() == 1)
-		dumpName = args[0];
+	{
+		// one name in the current folder, which gets the extensions of the dump
+		if (!checkCommandFileName("dump", args[0], false, nullptr, dumpName, log))
+			return true;
+	}
 	else
 		dumpName = "default";
 
@@ -1264,6 +1282,10 @@ NLMISC_COMMAND(log, "Add/Del Positive/Negative Filters for logs", "Log System <d
 	else
 		return false;
 
+	// pos, neg and del take the filter, the third argument
+	if ((args[1] == "pos" || args[1] == "neg" || args[1] == "del") && args.size() != 3)
+		return false;
+
 	// Add a positive filter.
 	if     (string(args[1].c_str()) == "pos")
 		logSys->addPositiveFilter(args[2].c_str());
@@ -1290,9 +1312,16 @@ NLMISC_COMMAND(execScript, "Execute a script file (.cmd)","<FileName>")
 	if (size != 1)
 		return false;
 
+	// A page's Lua may run this command, and the lines of the file run as commands, whose messages quote them in
+	// windows the page can read: the script is a .cmd file of the client, found in the search paths or by a relative
+	// path, never an absolute or a network one, nor another file (save/, client.cfg)
+	std::string fileName;
+	if (!checkCommandFileName("execScript", args[0], true, "cmd", fileName, log))
+		return true;
+
 	CIFile iFile;
 
-	if (iFile.open(CPath::lookup(args[0], false)))
+	if (iFile.open(CPath::lookup(fileName, false)))
 	{
 		char line[512];
 		char *buffer;
@@ -1348,9 +1377,14 @@ NLMISC_COMMAND(execScript, "Execute a script file (.cmd)","<FileName>")
 						inComment++;
 					if(inComment<=0)
 					{
-						string ucline(line);
-						CInterfaceManager::parseTokens(ucline);
-						ICommand::execute(ucline, g_log);
+						// The line is split into its commands first; the values of the tokens go into the split
+						// commands. A line with a token that has no value is not run.
+						std::vector<NLMISC::CParsedCommand> commands;
+						if (CInterfaceManager::parseCommandLineWithTokens(line, commands, g_log))
+						{
+							for (uint i = 0; i < commands.size(); ++i)
+								ICommand::executeParsed(commands[i], g_log);
+						}
 					}
 					if(strncmp(line, "*/", 2)==0)
 						inComment--;
@@ -4231,6 +4265,8 @@ NLMISC_COMMAND(browse, "Browse a HTML document with the internal help web browse
 
 NLMISC_COMMAND(openRingWindow, "Browse the main page in the ring web browser.", "")
 {
+	// the address comes from the login server, and the browse action handler would run an "ah:" one
+	if (isActionHandlerAddress(RingMainURL, log)) return true;
 	CInterfaceManager *im = CInterfaceManager::getInstance();
 	// the page shows the sessions and invitations of one character: the one that is in game
 	CAHManager::getInstance()->runActionHandler("browse", NULL, "name=ui:interface:r2ed_web_admin:content:admin_web_page|url=" + RingMainURL);
@@ -5432,6 +5468,7 @@ NLMISC_COMMAND(luaGC, "Force a garbage collector of lua", "")
 // ***************************************************************************
 
 std::map<std::string, CUserCommand*> CUserCommand::CommandMap;
+uint CUserCommand::s_RunningActions = 0;
 
 // release memory
 void CUserCommand::release()
@@ -5486,6 +5523,13 @@ bool CUserCommand::execute(const std::string &/* rawCommandString */, const std:
 		uint i;
 		uint index = 0;
 		const vector<string> &keywords = mode->Keywords;
+		// The "command" action parses its parameters as a command line again: every argument is written
+		// into it escaped, so that it is read back as the one argument it is.
+		const bool composesCommandLine = (mode->Action == "command");
+		// For other actions the arguments are text of the action's parameter string. Arguments with a
+		// space keep the quotes they had on a command line with control characters; the text of a
+		// command without them (the chat commands) is kept as it was typed.
+		const bool quotesArgsWithSpaces = ICommand::isControlCharForCommandEnabled(CommandName);
 		for (i=0; i<keywords.size(); i++)
 		{
 			if ((keywords[i] == "$") || (keywords[i] == "+"))
@@ -5499,14 +5543,23 @@ bool CUserCommand::execute(const std::string &/* rawCommandString */, const std:
 				else
 				{
 					if (keywords[i] == "$")
-						finalArgs += args[index++];
+					{
+						if (composesCommandLine)
+							finalArgs += ICommand::escapeArg(args[index++]);
+						else
+							finalArgs += args[index++];
+					}
 					else
 					{
 						while (index<args.size())
 						{
 							finalArgs += (index > 0) ? " " : "";
+							if (composesCommandLine)
+							{
+								finalArgs += ICommand::escapeArg(args[index++]);
+							}
 							// If arg contains spaces then put it in quotes
-							if (string::npos != args[index].find(" "))
+							else if (quotesArgsWithSpaces && string::npos != args[index].find(" "))
 							{
 								finalArgs += "\"" + args[index++] + "\"";
 							}
@@ -5525,6 +5578,13 @@ bool CUserCommand::execute(const std::string &/* rawCommandString */, const std:
 		}
 
 		// Run the action handler
+#ifdef RYZOM_FORGE
+		// Only the talk action is given text to say there. The interface Lua of that game sends a command line
+		// through the talk action from inside a command of its own (/channel with a password): it stays a command.
+		CRunningAction runningAction(mode->Action == "talk");
+#else
+		CRunningAction runningAction;
+#endif
 		CAHManager::getInstance()->runActionHandler (mode->Action, CWidgetManager::getInstance()->getOldCaptureKeyboard(), finalArgs);
 	}
 	else

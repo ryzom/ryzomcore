@@ -39,6 +39,10 @@ env:
   HUNTER_ROOT: "${{ github.workspace }}/.hunter"
   MACOSX_DEPLOYMENT_TARGET: 10.13
 
+# The token of these jobs only reads the repository.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ${{ matrix.os }}
@@ -91,13 +95,13 @@ jobs:
       shell: bash
       run: |
         echo "build-output-dir=${{ github.workspace }}/build" >> "$GITHUB_OUTPUT"
-        echo "week=$(date +%YW%V)" >> "$GITHUB_OUTPUT"
+        echo "week=$(date +%GW%V)" >> "$GITHUB_OUTPUT"
 
-    - uses: lukka/get-cmake@latest
+    - uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
       with:
         cmakeVersion: ${{ matrix.cmake_version || '3.31.11' }}
 
-    - uses: lukka/run-vcpkg@v11
+    - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11.6
       if: matrix.vcpkg == true
 
     - uses: actions/cache/restore@v6

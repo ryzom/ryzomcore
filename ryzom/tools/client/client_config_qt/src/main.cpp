@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -17,11 +20,29 @@
 #include "stdpch.h"
 
 #include "client_config_dialog.h"
+#include "localize.h"
+#include "render_pages.h"
 #include "system.h"
+
+#include "client_config_common/driver_probe.h"
+#include "client_config_common/localization.h"
+
+#include "nel/misc/app_context.h"
 #include "nel/misc/cmd_args.h"
+#include "nel/misc/report.h"
+
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
 
 #include <QSplashScreen>
 
+#include <clocale>
+#include <cstdio>
+
+// The import macros end without a semicolon, and the formatter reads the declarations after them as their
+// continuation: off up to the function
+// clang-format off
 #ifdef QT_STATICPLUGIN
 
 #include <QtPlugin>
@@ -32,126 +53,226 @@
 	Q_IMPORT_PLUGIN(QCocoaIntegrationPlugin)
 #elif defined(Q_OS_UNIX)
 	Q_IMPORT_PLUGIN(QXcbIntegrationPlugin)
-	Q_IMPORT_PLUGIN(QXcbGlxIntegrationPlugin)
 #endif
+
+	// the icon of the tool is an .ico file
+	Q_IMPORT_PLUGIN(QICOPlugin)
 
 #endif
 
 NLMISC::CCmdArgs Args;
 
-int main(sint32 argc, char **argv)
+#ifdef NL_OS_WINDOWS
+// The programs that probe the 3D drivers are this program: on a computer with two graphics cards they run where the
+// client runs, which exports the same (client.cpp). The client and the tools always have the same set of these.
+extern "C"
 {
+	// (each a DWORD)
+	__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+	__declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 0x00000001;
+}
+#endif
+
+namespace {
+
+const char *const s_RenderPagesArg = "render-pages";
+
+// --render-pages renders every page of the tool into a picture without showing it, for the developers of the tools:
+// it is not in a final build, as the development features of the client are not. A player has no use for it, and
+// the MFC tool starts itself on a desktop of its own for it, which is what security software looks out for.
+#if !FINAL_VERSION
+const char *const s_RenderLanguageArg = "render-language";
+#endif
+
+/// Shows the dialog, for the library that puts it on another virtual desktop
+void showDialog(void *context)
+{
+	static_cast<QWidget *>(context)->show();
+}
+
+/// An error before the tool has its texts: in English, as its message says where the texts are looked for
+int fail(const std::string &error)
+{
+	Localize::error(nullptr, QString::fromUtf8(error.c_str()), false);
+	return 1;
+}
+
+}
+// clang-format on
+
+int main(int argc, char **argv)
+{
+	// The tool started to probe a 3D driver, by the tool that shows its pages (--probe-driver=<driver>): it starts
+	// the display of the driver on a window that is never shown, writes the report of the driver to its standard
+	// output, and ends. Nothing of the tool itself is started: no Qt, no window, no configuration, no log file.
+	{
+		std::vector<std::string> probeArguments(argv, argv + argc);
+		std::string probeDriver;
+		if (CLIENT_CONFIG::findDriverProbeArg(probeArguments, probeDriver))
+			return CLIENT_CONFIG::runDriverProbe(probeDriver);
+	}
+
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+	// On a display that is scaled (125%), Qt 5 by itself draws the texts larger and leaves the sizes of the form as
+	// they are, so that the texts do not fit the places the form has for them. With this the whole dialog is
+	// scaled, as Qt 6 does and as the dialog units of the MFC tool do.
+	QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
+	QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+	QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+#endif
+#endif
+
 	QApplication app(argc, argv);
 
+	// Qt sets the locale of the user on some systems, and the configuration files are read and written with the
+	// numbers of the C locale
+	setlocale(LC_NUMERIC, "C");
+
+	// The arguments as Qt has them: in Unicode, and without the options Qt took for itself (-platform, -style),
+	// which the letters of the options of the tool would be read into ("-platform" as the profile "latform")
+	std::vector<std::string> arguments;
+	arguments.push_back(QCoreApplication::applicationFilePath().toUtf8().constData());
+	const QStringList qtArguments = QCoreApplication::arguments();
+	for (int i = 1; i < qtArguments.size(); ++i)
+		arguments.push_back(qtArguments[i].toUtf8().constData());
+
+	// The pages rendered into pictures: nothing is shown, no message and no report window of NeL either, and
+	// nothing is written where the configuration is: no log file in the directory the tool is started from, no
+	// client.cfg, no lock file. This is known before anything of NeL is logged.
+	bool renderOnly = false;
+	for (size_t i = 1; i < arguments.size(); ++i)
+	{
+		std::string option = std::string("--") + s_RenderPagesArg;
+		if (arguments[i] == option || arguments[i].compare(0, option.size() + 1, option + "=") == 0)
+			renderOnly = true;
+	}
+#if FINAL_VERSION
+	// not in this build: said and refused, and never taken for a start of the tool itself
+	if (renderOnly)
+	{
+		fprintf(stderr, "--%s is not part of a final build of the tool\n", s_RenderPagesArg);
+		return 1;
+	}
+#endif
+
 	NLMISC::CApplicationContext applicationContext;
-	
+	NLMISC::createDebug(nullptr, !renderOnly);
+	Localize::setHeadless(renderOnly);
+	if (renderOnly)
+		NLMISC::setReportToolEnabled(false);
+
 	// parse command-line arguments
 	Args.setDescription("Ryzom Configuration");
-	Args.addArg("p", "profile", "id", "Use this profile to determine what directory to use by default");
+	CLIENT_CONFIG::addArgs(Args);
+#if !FINAL_VERSION
+	Args.addArg("", s_RenderPagesArg, "directory", "Render every page into a picture in this directory and quit, without showing a window and without writing a configuration");
+	Args.addArg("", s_RenderLanguageArg, "code", "A language of the rendered pages, or all (default: the language of the configuration)", false);
+#endif
+	if (!Args.parse(arguments)) return 1;
 
-	if (!Args.parse(argc, argv)) return 1;
+#ifdef Q_OS_WIN
+	// Every text is in the font of the system for messages and dialogs (Segoe UI, 9 points), which Qt 5 has for
+	// its message boxes and item views only: its other widgets would be in the older and smaller dialog font
+	QApplication::setFont(QApplication::font("QMessageBox"));
+#endif
 
-	QApplication::setWindowIcon(QIcon(":/resources/welcome_icon.png"));
-	QPixmap pixmap(":/resources/splash_screen.png" );
-	QSplashScreen splash( pixmap );
-	splash.show();
+	CSystem &system = CSystem::GetInstance();
+	CLIENT_CONFIG::readArgs(Args, system.Startup);
 
-	QLocale locale = QLocale::system();
-
-	// load application translations
-	QTranslator localTranslator;
-	if (localTranslator.load(locale, "ryzom_configuration", "_", ":/translations"))
+	// On another virtual desktop (--desktop) the tool has no splash screen, no window of it is ever activated, and
+	// what it has to say before its dialog is there goes to the log
+	bool otherDesktop = system.Startup.HasDesktop && !renderOnly;
+	if (otherDesktop)
 	{
-		QApplication::installTranslator(&localTranslator);
+		CLIENT_CONFIG::stayOffDesktopShown();
+		Localize::setOtherDesktop(true);
 	}
 
-	// load Qt default translations
-	QTranslator qtTranslator;
-	if (qtTranslator.load(locale, "qtbase", "_", ":/translations"))
+	// one configuration tool at a time, the Qt one or the MFC one
+	CLIENT_CONFIG::CSingleInstance singleInstance;
+	if (!renderOnly && !singleInstance.acquire())
+		return 0;
+
+	QApplication::setWindowIcon(QIcon(":/resources/client_config.ico"));
+	QPixmap pixmap(":/resources/splash_screen.png");
+	QSplashScreen splash(pixmap);
+	if (!renderOnly && !otherDesktop)
 	{
-		QApplication::installTranslator(&qtTranslator);
+		splash.show();
+		app.processEvents();
 	}
 
-	// Known cases:
-	// 1. Steam
-	// - Linux and Windows: all files in Steam folder
-	// - OS X: client.cfg in ~/Library/Application Support/Ryzom, client_default.cfg in Steam folder
-	// 2. Installer
-	// - Linux: client.cfg in ~/.ryzom/<config>/ client_default.cfg in ~/.ryzom/ryzom_live/
-	// - Windows: client.cfg in Roaming/Ryzom/<config>/ client_default.cfg in Local/Ryzom/ryzom_live/
-	// - OS X: client.cfg in ~/Library/Application Support/Ryzom/<config>/ client_default.cfg in ~/Library/Application Support/Ryzom/ryzom_live/
+	// Where client.cfg and client_default.cfg are is in client_config_common/startup.h. The texts are those of the
+	// game, found through the configuration.
+	std::string error;
+	if (!CLIENT_CONFIG::openConfig(system.Startup, system.Config, error, renderOnly))
+		return fail(error);
 
-	// default paths
-	std::string ryzomDir = NLMISC::CPath::standardizePath(NLMISC::CPath::getApplicationDirectory("Ryzom"));
-	std::string currentDir = Args.getStartupPath();
-	std::string executableDir = Args.getProgramPath();
+	CLIENT_CONFIG::addTextSearchPaths(system.Config, system.Startup);
+	if (!CLIENT_CONFIG::loadLanguage(system.Config, system.Config.getString("LanguageCode"), error))
+		return fail(error);
 
-	std::string configFilename = "client.cfg";
-	std::string configPath;
+	system.Hardware.detect();
 
-	// search client.cfg file in config directory (Ryzom Installer)
-	if (Args.haveArg("p"))
+	// The 3D drivers are probed in the background, each by a program of its own: the display page has their video
+	// modes and the pages of the drivers tell what they find as it comes in. The pictures of the pages wait for it.
+	system.Probes.start(system.Startup, system.Hardware);
+	if (renderOnly)
+		system.Probes.wait();
+
+	CClientConfigDialog d;
+
+#if !FINAL_VERSION
+	if (renderOnly)
 	{
-		ryzomDir = NLMISC::CPath::standardizePath(ryzomDir + Args.getArg("p").front());
+		QStringList languages;
+		const std::vector<std::string> renderLanguages = Args.getLongArg(s_RenderLanguageArg);
+		for (size_t i = 0; i < renderLanguages.size(); ++i)
+		{
+			if (renderLanguages[i] == "all")
+			{
+				const std::vector<CLIENT_CONFIG::CLanguage> &all = CLIENT_CONFIG::getLanguages();
+				for (size_t j = 0; j < all.size(); ++j)
+					languages << QString::fromUtf8(all[j].Code.c_str());
+			}
+			else
+			{
+				languages << QString::fromUtf8(renderLanguages[i].c_str());
+			}
+		}
+		std::vector<std::string> directory = Args.getLongArg(s_RenderPagesArg);
+		if (directory.empty())
+			return fail("--render-pages needs the directory for the pictures");
+		return renderPages(d, QString::fromUtf8(directory.front().c_str()), languages);
+	}
+#endif
 
-		// client.cfg is always in profile directory if using -p argument
-		configPath = ryzomDir + configFilename;
+	if (otherDesktop)
+	{
+		// On the virtual desktop it was asked for, without being activated: the window is made, moved to its
+		// desktop and shown there. The system has it on the desktop shown for a moment after it is shown, and Qt
+		// places a window where its own geometry has it when it shows it: the dialog is off the screen for Qt as
+		// well, beyond the monitors on the right, and comes to the middle of the screen, as a dialog is, once it is
+		// on its desktop.
+		d.setAttribute(Qt::WA_ShowWithoutActivating);
+		QScreen *screen = QGuiApplication::primaryScreen();
+		QPoint place = screen->availableGeometry().center() - QPoint(d.width() / 2, d.height() / 2);
+		d.move(screen->virtualGeometry().right() + 200, place.y());
+		std::string desktopError;
+		if (!CLIENT_CONFIG::showWindowOnDesktop(system.Startup, reinterpret_cast<void *>(d.winId()), showDialog, &d, desktopError))
+			return fail(desktopError);
+		d.move(place);
 	}
 	else
 	{
-#ifdef NL_OS_MAC
-		// client.cfg is in ~/Library/Application Support/Ryzom under OS X
-		configPath = ryzomDir + configFilename;
-#else
-		// client.cfg is in current directory under other platforms
-		configPath = currentDir + configFilename;
-#endif
+		d.show();
+		splash.finish(&d);
 	}
+	d.reportConfigProblems();
 
-	// if file doesn't exist, create it
-	if (!NLMISC::CFile::fileExists(configPath))
-	{
-		// we need the full path to client_default.cfg
-		std::string defaultConfigFilename = "client_default.cfg";
-		std::string defaultConfigPath;
-
-#ifdef NL_OS_MAC
-		// fix path inside bundle
-		defaultConfigPath = NLMISC::CPath::makePathAbsolute("../Resources", executableDir, true) + defaultConfigFilename;
-#else
-		// same path as executables
-		defaultConfigPath = executableDir + defaultConfigFilename;
-#endif
-
-		// test if default config exists in determined path
-		if (!NLMISC::CFile::fileExists(defaultConfigPath))
-		{
-			defaultConfigPath = currentDir + defaultConfigFilename;
-
-			// test if default config exists in current path
-			if (!NLMISC::CFile::fileExists(defaultConfigPath))
-			{
-				nlwarning("Unable to find %s", defaultConfigFilename.c_str());
-				return 1;
-			}
-		}
-
-		if (!CSystem::GetInstance().config.create(configPath, defaultConfigPath))
-		{
-			nlwarning("Unable to create %s", configPath.c_str());
-			return 1;
-		}
-	}
-
-	if (!CSystem::GetInstance().config.load(configPath))
-	{
-		nlwarning("Unable to load %s", configPath.c_str());
-		return 1;
-	}
-
-	CClientConfigDialog d;
-	d.show();
-	splash.finish( &d );
-
-	return app.exec();
+	int result = app.exec();
+	// the probes that still run go with the tool
+	system.Probes.stop();
+	return result;
 }

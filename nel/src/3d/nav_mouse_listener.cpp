@@ -46,10 +46,12 @@ static const float kWheelStep = 0.1f;
 
 // The camera may not sit on top of its own target: dollying through it inverts orbit.
 // Rather than block the zoom, clamp the distance and let the target ride forward, so orbit
-// keeps working and the next frame/Z resets it cleanly.
+// keeps working and the next frame/Z resets it cleanly. The default; a host showing small
+// things sets its own (setMinTargetDistance).
 static const float kMinTargetDist = 0.5f;
 
-// Framing distance for a degenerate (single point / zero extent) box.
+// Framing distance for a degenerate (single point / zero extent) box. The default, as above
+// (setMinFrameRadius).
 static const float kMinFrameRadius = 2.f;
 
 static const size_t kViewHistoryMax = 32;
@@ -62,6 +64,8 @@ CNavMouseListener::CNavMouseListener()
 	m_Matrix.identity();
 	m_Target = NLMISC::CVector::Null;
 	m_SelectionPivot = NLMISC::CVector::Null;
+	m_MinTargetDist = kMinTargetDist;
+	m_MinFrameRadius = kMinFrameRadius;
 }
 
 void CNavMouseListener::addToServer(NLMISC::CEventServer &server)
@@ -100,11 +104,11 @@ void CNavMouseListener::reprojectDistanceFromCamera()
 	// Distance along the view axis, not the raw euclidean one: after a dolly the target is
 	// still on the axis, and projecting keeps a numerically clean pair.
 	const float d = (m_Target - m_Matrix.getPos()) * m_Matrix.getJ();
-	m_TargetDist = d > kMinTargetDist ? d : kMinTargetDist;
+	m_TargetDist = d > m_MinTargetDist ? d : m_MinTargetDist;
 	// Clamped: the camera dollied onto (or through) the target - carry the target forward so
 	// the next orbit still has something sane to pivot about.
-	if (d <= kMinTargetDist)
-		m_Target = m_Matrix.getPos() + m_Matrix.getJ() * kMinTargetDist;
+	if (d <= m_MinTargetDist)
+		m_Target = m_Matrix.getPos() + m_Matrix.getJ() * m_MinTargetDist;
 }
 
 void CNavMouseListener::reprojectTargetFromCamera()
@@ -117,14 +121,14 @@ void CNavMouseListener::frameBox(const NLMISC::CAABBox &box)
 	pushViewState();
 	const NLMISC::CVector center = box.getCenter();
 	float radius = box.getRadius();
-	if (radius < kMinFrameRadius)
-		radius = kMinFrameRadius;
+	if (radius < m_MinFrameRadius)
+		radius = m_MinFrameRadius;
 	// Same framing rule as the session's initial camera placement: back off twice the radius
 	// along the CURRENT view direction (Zoom Extents does not reorient the viewport).
 	const float dist = radius * 2.f;
 	m_Matrix.setPos(center - m_Matrix.getJ() * dist);
 	m_Target = center;
-	m_TargetDist = dist > kMinTargetDist ? dist : kMinTargetDist;
+	m_TargetDist = dist > m_MinTargetDist ? dist : m_MinTargetDist;
 	noteViewChanged();
 }
 

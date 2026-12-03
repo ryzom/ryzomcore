@@ -93,7 +93,8 @@ namespace NLGUI
 			// case-insensitive
 			host = NLMISC::toLowerAscii(host);
 
-			pos = host.find(":");
+			// the port follows the host, after the ']' of an IPv6 literal ([2001:db8::1]:443), whose colons are its own
+			pos = host.find(":", (!host.empty() && host[0] == '[') ? host.find("]") : 0);
 			if (pos != npos)
 				host = host.substr(0, pos);
 		}

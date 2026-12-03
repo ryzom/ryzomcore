@@ -5,6 +5,7 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.7
  * \author Claude Sonnet 5
+ * \author Claude Opus 5.5
  * CSceneClass
  */
 
@@ -125,14 +126,32 @@ public:
 	inline const TStorageObjectContainer &orphanedChunks() const { return m_OrphanedChunks; }
 	//@}
 
+	//! \name Orphan edit (valid between parse and clean)
+	//@{
+	/// Replace a run of orphaned chunks: remove \a removeCount chunks starting at orphan position
+	/// \a pos (they are deleted) and insert \a insert in their place (ownership passes to this
+	/// object). The parse-time chunk list, which holds the same chunks until clean, is kept in
+	/// step, so readers of either list see the edit. Returns false and changes nothing when the
+	/// object is not parsed or the run is out of range.
+	bool spliceOrphans(uint pos, uint removeCount, const TStorageObjectContainer &insert);
+	//@}
+
 	//! \name Scene utility access
 	//@{
 	/// Return the scene scene class
 	inline BUILTIN::CSceneImpl *scene() const { return m_Scene->container()->scene(); }
 	/// Return the scene version
 	inline uint16 version() const { return m_Scene->version(); }
-	/// Return the scene container
-	inline CSceneClassContainer *container() const { return m_Scene->container(); }
+	/// Whether the stored layouts that differ between file versions (text encodings, record forms)
+	/// are known for this object's file: the typed edits were checked on files of the Scene
+	/// versions 0x200e and 0x2012 only. True for an object made without a scene. False with why
+	/// set otherwise.
+	bool layoutVersionKnown(std::string &why) const;
+	/// The same rule for a Scene version, for a caller that has the file and no object of it yet
+	/// (the editor's material writer). False with why set for a version whose layouts are not known.
+	static bool layoutVersionKnown(uint16 version, std::string &why);
+	/// Return the scene container, NULL for an object made without a scene
+	inline CSceneClassContainer *container() const { return m_Scene ? m_Scene->container() : nullptr; }
 	//@}
 
 	//! \name Container-bit preservation
@@ -160,6 +179,11 @@ protected:
 	void putChunkValue(uint16 id, const T &value);
 	/// See the next chunk id
 	uint16 peekChunk();
+	/// For the classes that decode over their orphans without claiming them: the first orphaned
+	/// chunk with that id that is a leaf, NULL when there is none
+	CStorageRaw *findOrphanRaw(uint16 id) const;
+	/// The first orphaned chunk with that id that is a container, NULL when there is none
+	CStorageContainer *findOrphanContainer(uint16 id) const;
 	//@}
 
 protected:

@@ -33,10 +33,12 @@
 
 #include <nel/misc/plane.h>
 #include <nel/3d/mrm_parameters.h>
+#include <nel/3d/coarse_mesh_manager.h>
 
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/node_props.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -561,6 +563,16 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 	// Vertex program
 	buildMesh.MeshVertexProgram = nullptr;
 	// TODO: CMeshVPWindTree from the VPWT appdata; per-pixel-lighting VP from material shaders.
+}
+
+bool isCoarseMeshSlot(CSceneClass *node)
+{
+	return NODEPROPS::nodePropBool(node, NLSCENEPROPS::LodCoarseMesh);
+}
+
+sint32 coarseMeshVertexFormat()
+{
+	return NL3D_COARSEMESH_VERTEX_FORMAT_EXPORT;
 }
 
 void buildMRMParameters(CSceneClass *node, CMRMParameters &params)
