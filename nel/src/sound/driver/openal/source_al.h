@@ -83,6 +83,12 @@ private:
 	TFilter _DirectFilterType, _EffectFilterType;
 	bool _DirectFilterEnabled, _EffectFilterEnabled;
 	float _DirectFilterPassGain, _EffectFilterPassGain;
+
+	/// Streaming: the library stopped the source because the output device is lost, so the next start is no underrun
+	mutable bool m_StoppedByLostDevice;
+
+	/// A looping sound that plays for the caller while OpenAL tells it stopped, because the output device is lost
+	bool isHeldForLostDevice() const;
 	
 public:	
 	/// Constructor
@@ -104,6 +110,8 @@ public:
 	void setupEffectFilter();
 	/// (Internal) Update the manual rolloff, only called when using manual rolloff.
 	void updateManualRolloff();
+	/// (Internal) Called by the driver when a lost output device is back: a looping sound that was held plays again.
+	void restoreAfterDeviceLoss();
 	
 	/// \name Initialization
 	//@{

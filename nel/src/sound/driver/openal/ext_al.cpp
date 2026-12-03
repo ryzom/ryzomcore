@@ -66,30 +66,36 @@ void alExtInitDevice(ALCdevice *device)
 		}
 	}
 
+	// ALC_EXT_disconnect
 	AlExtDisconnect = (alcIsExtensionPresent(device, "ALC_EXT_disconnect") == ALC_TRUE);
 
+	// ALC_SOFT_reopen_device
+	AlcReopenDeviceSoft = nullptr;
 	if ((AlSoftReopenDevice = (alcIsExtensionPresent(device, "ALC_SOFT_reopen_device") == ALC_TRUE)) == true)
 	{
-		alcReopenDevice = (TAlcReopenDevice)alcGetProcAddress(device, "alcReopenDeviceSOFT");
-		if (!alcReopenDevice)
+		AlcReopenDeviceSoft = (TAlcReopenDeviceSoft)alcGetProcAddress(device, "alcReopenDeviceSOFT");
+		if (!AlcReopenDeviceSoft)
 		{
 			nlwarning("AL: ALC_SOFT_reopen_device alcGetProcAddress failed");
 			AlSoftReopenDevice = false;
 		}
 	}
 
+	// ALC_SOFT_system_events
+	AlcEventIsSupportedSoft = nullptr;
+	AlcEventControlSoft = nullptr;
+	AlcEventCallbackSoft = nullptr;
 	if ((AlSoftSystemEvents = (alcIsExtensionPresent(device, "ALC_SOFT_system_events") == ALC_TRUE)) == true)
 	{
-		alcEventControl = (TAlcEventControl)alcGetProcAddress(device, "alcEventControlSOFT");
-		alcEventCallback = (TAlcEventCallback)alcGetProcAddress(device, "alcEventCallbackSOFT");
-		if (!alcEventControl || !alcEventCallback)
+		AlcEventIsSupportedSoft = (TAlcEventIsSupportedSoft)alcGetProcAddress(device, "alcEventIsSupportedSOFT");
+		AlcEventControlSoft = (TAlcEventControlSoft)alcGetProcAddress(device, "alcEventControlSOFT");
+		AlcEventCallbackSoft = (TAlcEventCallbackSoft)alcGetProcAddress(device, "alcEventCallbackSOFT");
+		if (!AlcEventIsSupportedSoft || !AlcEventControlSoft || !AlcEventCallbackSoft)
 		{
 			nlwarning("AL: ALC_SOFT_system_events alcGetProcAddress failed");
 			AlSoftSystemEvents = false;
 		}
 	}
-
-	AlSoftHoldOnDisconnect = (alIsExtensionPresent("AL_SOFTX_hold_on_disconnect") == AL_TRUE);
 
 	// EFX
 	if ((AlExtEfx = (alcIsExtensionPresent(device, "ALC_EXT_EFX") == ALC_TRUE)) == true)
@@ -130,7 +136,7 @@ void alExtInitDevice(ALCdevice *device)
 		alGetAuxiliaryEffectSloti = (LPALGETAUXILIARYEFFECTSLOTI)alGetProcAddress("alGetAuxiliaryEffectSloti");
 		alGetAuxiliaryEffectSlotiv = (LPALGETAUXILIARYEFFECTSLOTIV)alGetProcAddress("alGetAuxiliaryEffectSlotiv");
 		alGetAuxiliaryEffectSlotf = (LPALGETAUXILIARYEFFECTSLOTF)alGetProcAddress("alGetAuxiliaryEffectSlotf");
-		alGetAuxiliaryEffectSlotfv = (LPALGETAUXILIARYEFFECTSLOTFV)alGetProcAddress("alGetFilterfv");
+		alGetAuxiliaryEffectSlotfv = (LPALGETAUXILIARYEFFECTSLOTFV)alGetProcAddress("alGetAuxiliaryEffectSlotfv");
 #endif
 		if (!alGenEffects || !alGenFilters || !alGenAuxiliaryEffectSlots)
 		{
@@ -158,15 +164,13 @@ bool AlExtDisconnect = false;
 
 // ALC_SOFT_reopen_device
 bool AlSoftReopenDevice = false;
-TAlcReopenDevice alcReopenDevice = nullptr;
+TAlcReopenDeviceSoft AlcReopenDeviceSoft = nullptr;
 
 // ALC_SOFT_system_events
 bool AlSoftSystemEvents = false;
-TAlcEventControl alcEventControl = nullptr;
-TAlcEventCallback alcEventCallback = nullptr;
-
-// AL_SOFTX_hold_on_disconnect
-bool AlSoftHoldOnDisconnect = false;
+TAlcEventIsSupportedSoft AlcEventIsSupportedSoft = nullptr;
+TAlcEventControlSoft AlcEventControlSoft = nullptr;
+TAlcEventCallbackSoft AlcEventCallbackSoft = nullptr;
 
 // EAX-RAM
 bool AlExtXRam = false;

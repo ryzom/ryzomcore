@@ -196,7 +196,7 @@ bool CStreamSource::playInt()
 			pSource->setMinMaxDistances(m_StreamSound->getMinDistance(), m_StreamSound->getMaxDistance(), false);
 			if (!m_Buffers[0]->isStereo())
 			{
-				setDirection(_Direction); // because there is a workaround inside
+				applyDirection(_Direction); // because there is a workaround inside; not setDirection, which takes the mutex held here
 				pSource->setVelocity(_Velocity);
 			}
 			else
@@ -349,7 +349,14 @@ void CStreamSource::setDirection(const NLMISC::CVector& dir)
 	CAutoMutex<CMutex> autoMutex(m_BufferMutex);
 
 	CSourceCommon::setDirection(dir);
+	applyDirection(dir);
+}
 
+/*
+ * Give the direction to the physical source. The buffer mutex is held by the caller.
+ */
+void CStreamSource::applyDirection(const NLMISC::CVector &dir)
+{
 	// Set the direction
 	if (hasPhysicalSource())
 	{

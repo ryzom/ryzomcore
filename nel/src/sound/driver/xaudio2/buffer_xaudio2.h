@@ -17,10 +17,50 @@
 #ifndef NLSOUND_BUFFER_XAUDIO2_H
 #define NLSOUND_BUFFER_XAUDIO2_H
 
+#include "nel/misc/atomic.h"
+#include "nel/misc/smart_ptr.h"
 #include "nel/sound/driver/buffer.h"
 
 namespace NLSOUND {
 	class CSoundDriverXAudio2;
+
+/**
+ * \brief CBufferDataXAudio2
+ * The bytes of a buffer. A source voice reads them on the audio thread until the engine lets go of the
+ * submission, which is after the source was stopped and can be after the buffer was deleted or locked again.
+ * So the bytes are counted: the buffer holds one reference, a source one for every submission the engine still
+ * holds, the ADPCM decoder one for the sample it decodes. The block is freed with its last reference.
+ */
+class CBufferDataXAudio2
+{
+public:
+	/// A block of capacity bytes, aligned 16 byte.
+	CBufferDataXAudio2(uint capacity);
+	~CBufferDataXAudio2();
+
+	/// The bytes.
+	inline uint8 *getData() const { return m_DataAligned; }
+	/// The number of bytes.
+	inline uint getCapacity() const { return m_Capacity; }
+	/// True when there are more references than the one of the caller.
+	inline bool isShared() const { return crefs.load() > 1; }
+
+	/// The reference count, under the name NLMISC::CSmartPtr counts with. It is atomic because the references are
+	/// not all held by one thread: the decoder thread of a stream locks its buffers and submits them, while the
+	/// main thread releases what the engine let go of.
+	mutable NLMISC::CAtomicInt crefs;
+
+private:
+	CBufferDataXAudio2(const CBufferDataXAudio2 &);
+	CBufferDataXAudio2 &operator=(const CBufferDataXAudio2 &);
+
+	/// The actual pointer used for deletion.
+	uint8 *m_DataPtr;
+	/// The bytes. Aligned 16 byte.
+	uint8 *m_DataAligned;
+	/// The number of bytes.
+	uint m_Capacity;
+}; /* class CBufferDataXAudio2 */
 
 /**
  * \brief CBufferXAudio2
@@ -36,17 +76,13 @@ protected:
 	CSoundDriverXAudio2 *_SoundDriver;
 	
 	// pointers
-	/// The sample data in this buffer. Aligned 16 byte.
-	uint8 *_DataAligned;
-	/// The actual pointer used for deletion.
-	uint8 *_DataPtr;
+	/// The sample data in this buffer. A voice may hold it too, and may still read it after this buffer let go of it.
+	NLMISC::CSmartPtr<CBufferDataXAudio2> m_Data;
 	// instances
 	// XAudio2 buffer structure, could have one pre-configured 
 	// here for optimization (looping state unknown).
 	// XAUDIO2_BUFFER _Buffer;
 
-	/// The capacity of the buffer
-	uint _Capacity;
 	/// The size of the data in the buffer
 	uint _Size;
 	/// The name of the buffer
@@ -65,7 +101,9 @@ public:
 	void release();
 
 	/// Returns a pointer to the PCM or ADPCM bytes.
-	inline const uint8 *getData() { return _DataAligned; }
+	inline const uint8 *getData() { return m_Data ? m_Data->getData() : NULL; }
+	/// Returns the block that holds the bytes, for a reference that keeps them while a voice reads them. NULL when not loaded.
+	inline CBufferDataXAudio2 *getDataBlock() { return m_Data; }
 	/// Returns the sample format.
 	inline TBufferFormat getFormat() { return _Format; }
 	/// Returns the number of channels

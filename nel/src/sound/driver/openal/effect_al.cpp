@@ -85,8 +85,10 @@ void CStandardReverbEffectAL::setEnvironment(const CEnvironment &environment, fl
 	alEffectf(_AlEffect, AL_REVERB_LATE_REVERB_DELAY, env.LateReverbDelay); alTestWarning("AL_REVERB_LATE_REVERB_DELAY");
 	// Not implemented: AL_REVERB_AIR_ABSORPTION_GAINHF
 	// Not implemented: AL_REVERB_ROOM_ROLLOFF_FACTOR
-	alEffecti(_AlEffect, AL_REVERB_DECAY_HFLIMIT, env.Flags & NLSOUND_ENVIRONMENT_DECAY_HF_LIMIT); alTestWarning("AL_REVERB_DECAY_HFLIMIT");
-	alAuxiliaryEffectSloti(_AlAuxEffectSlot, AL_EFFECTSLOT_EFFECT, _AlEffect); alTestWarning("AL_EFFECTSLOT_EFFECT");
+	alEffecti(_AlEffect, AL_REVERB_DECAY_HFLIMIT, (env.Flags & NLSOUND_ENVIRONMENT_DECAY_HF_LIMIT) ? AL_TRUE : AL_FALSE);
+	alTestWarning("AL_REVERB_DECAY_HFLIMIT");
+	alAuxiliaryEffectSloti(_AlAuxEffectSlot, AL_EFFECTSLOT_EFFECT, _AlEffect);
+	alTestWarning("AL_EFFECTSLOT_EFFECT");
 }
 
 // ******************************************************************
@@ -164,7 +166,8 @@ void CCreativeReverbEffectAL::setEnvironment(const CEnvironment &environment, fl
 	alEffectf(_AlEffect, AL_EAXREVERB_LFREFERENCE, efxcreativereverb.flLFReference); alTestWarning("AL_EAXREVERB_LFREFERENCE");
 	alEffectf(_AlEffect, AL_EAXREVERB_ROOM_ROLLOFF_FACTOR, efxcreativereverb.flRoomRolloffFactor); alTestWarning("AL_EAXREVERB_ROOM_ROLLOFF_FACTOR");
 	alEffecti(_AlEffect, AL_EAXREVERB_DECAY_HFLIMIT, efxcreativereverb.iDecayHFLimit); alTestWarning("AL_EAXREVERB_DECAY_HFLIMIT"); // note: spec says AL_EAXREVERB_DECAYHF_LIMIT
-	alAuxiliaryEffectSloti(_AlAuxEffectSlot, AL_EFFECTSLOT_EFFECT, _AlEffect); alTestWarning("AL_EFFECTSLOT_EFFECT");
+	alAuxiliaryEffectSloti(_AlAuxEffectSlot, AL_EFFECTSLOT_EFFECT, _AlEffect);
+	alTestWarning("AL_EFFECTSLOT_EFFECT");
 }
 
 #endif /* #if EFX_CREATIVE_AVAILABLE */
