@@ -66,6 +66,31 @@ void alExtInitDevice(ALCdevice *device)
 		}
 	}
 
+	AlExtDisconnect = (alcIsExtensionPresent(device, "ALC_EXT_disconnect") == ALC_TRUE);
+
+	if ((AlSoftReopenDevice = (alcIsExtensionPresent(device, "ALC_SOFT_reopen_device") == ALC_TRUE)) == true)
+	{
+		alcReopenDevice = (TAlcReopenDevice)alcGetProcAddress(device, "alcReopenDeviceSOFT");
+		if (!alcReopenDevice)
+		{
+			nlwarning("AL: ALC_SOFT_reopen_device alcGetProcAddress failed");
+			AlSoftReopenDevice = false;
+		}
+	}
+
+	if ((AlSoftSystemEvents = (alcIsExtensionPresent(device, "ALC_SOFT_system_events") == ALC_TRUE)) == true)
+	{
+		alcEventControl = (TAlcEventControl)alcGetProcAddress(device, "alcEventControlSOFT");
+		alcEventCallback = (TAlcEventCallback)alcGetProcAddress(device, "alcEventCallbackSOFT");
+		if (!alcEventControl || !alcEventCallback)
+		{
+			nlwarning("AL: ALC_SOFT_system_events alcGetProcAddress failed");
+			AlSoftSystemEvents = false;
+		}
+	}
+
+	AlSoftHoldOnDisconnect = (alIsExtensionPresent("AL_SOFTX_hold_on_disconnect") == AL_TRUE);
+
 	// EFX
 	if ((AlExtEfx = (alcIsExtensionPresent(device, "ALC_EXT_EFX") == ALC_TRUE)) == true)
 	{
@@ -127,6 +152,21 @@ bool AlEnumerationExt = false;
 
 // ALC_ENUMERATE_ALL_EXT
 bool AlEnumerateAllExt = false;
+
+// ALC_EXT_disconnect
+bool AlExtDisconnect = false;
+
+// ALC_SOFT_reopen_device
+bool AlSoftReopenDevice = false;
+TAlcReopenDevice alcReopenDevice = nullptr;
+
+// ALC_SOFT_system_events
+bool AlSoftSystemEvents = false;
+TAlcEventControl alcEventControl = nullptr;
+TAlcEventCallback alcEventCallback = nullptr;
+
+// AL_SOFTX_hold_on_disconnect
+bool AlSoftHoldOnDisconnect = false;
 
 // EAX-RAM
 bool AlExtXRam = false;

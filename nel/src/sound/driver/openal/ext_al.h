@@ -67,6 +67,40 @@ extern bool AlEnumerateAllExt;
 #	define ALC_ALL_DEVICES_SPECIFIER 0x1013
 #endif
 
+// ALC_EXT_disconnect
+extern bool AlExtDisconnect;
+#ifndef ALC_CONNECTED
+#	define ALC_CONNECTED 0x313
+#endif
+
+// ALC_SOFT_reopen_device and ALC_SOFT_system_events, looked up at runtime so older libraries still link
+extern bool AlSoftReopenDevice;
+typedef ALCboolean (ALC_APIENTRY *TAlcReopenDevice)(ALCdevice *device, const ALCchar *deviceName, const ALCint *attribs);
+extern TAlcReopenDevice alcReopenDevice;
+extern bool AlSoftSystemEvents;
+#ifndef ALC_PLAYBACK_DEVICE_SOFT
+#	define ALC_PLAYBACK_DEVICE_SOFT 0x19D4
+#endif
+#ifndef ALC_EVENT_TYPE_DEFAULT_DEVICE_CHANGED_SOFT
+#	define ALC_EVENT_TYPE_DEFAULT_DEVICE_CHANGED_SOFT 0x19D6
+#endif
+typedef void (ALC_APIENTRY *TAlcEventProc)(ALCenum eventType, ALCenum deviceType, ALCdevice *device, ALCsizei length, const ALCchar *message, void *userParam);
+typedef ALCboolean (ALC_APIENTRY *TAlcEventControl)(ALCsizei count, const ALCenum *events, ALCboolean enable);
+extern TAlcEventControl alcEventControl;
+typedef void (ALC_APIENTRY *TAlcEventCallback)(TAlcEventProc callback, void *userParam);
+extern TAlcEventCallback alcEventCallback;
+
+// AL_SOFTX_hold_on_disconnect
+extern bool AlSoftHoldOnDisconnect;
+#ifndef AL_STOP_SOURCES_ON_DISCONNECT_SOFT
+#	define AL_STOP_SOURCES_ON_DISCONNECT_SOFT 0x19AB
+#endif
+
+// ALC_SOFT_HRTF
+#ifndef ALC_HRTF_SOFT
+#	define ALC_HRTF_SOFT 0x1992
+#endif
+
 // EAX-RAM (see OpenAL Programmer's Guide.pdf and http://icculus.org/alextreg/)
 extern bool AlExtXRam;
 typedef ALboolean (AL_APIENTRY *EAXSetBufferMode)(ALsizei n, ALuint *buffers, ALint value);

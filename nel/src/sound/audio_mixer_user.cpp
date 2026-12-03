@@ -1837,13 +1837,12 @@ void				CAudioMixerUser::update()
 	std::list<CSourceCommon *>::size_type nbWaitingSources = _Sources.size();
 	for (i=0; i<_Tracks.size(); ++i)
 	{
-		if (!_Tracks[i]->isPlaying())
+		// a streaming track plays until stop(), an ended file stream only tells its logical source
+		CSourceCommon *source = _Tracks[i]->getLogicalSource();
+		if (!_Tracks[i]->isPlaying() || (source != nullptr && !source->isPlaying()))
 		{
-			if (_Tracks[i]->getLogicalSource() != nullptr)
-			{
-				CSourceCommon *source = _Tracks[i]->getLogicalSource();
+			if (source != nullptr)
 				source->stop();
-			}
 
 			// try to play any waiting source.
 			if (!_SourceWaitingForPlay.empty() && nbWaitingSources)
