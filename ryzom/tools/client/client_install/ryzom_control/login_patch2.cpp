@@ -196,9 +196,14 @@ void CPatchManager::init(const std::vector<std::string>& patchURIs, const std::s
 	ServerPath = CPath::standardizePath (sServerPath);
 	ServerVersion = sServerVersion;
 
-	uint pos = ServerPath.find ("@");
+	// the address without its user and password, for the messages, with its own scheme
+	string::size_type pos = ServerPath.find("@");
 	if (pos != string::npos)
-		DisplayedServerPath = "http://" + ServerPath.substr (pos+1);
+	{
+		const string::size_type schemeEnd = ServerPath.find("://");
+		const string scheme = (schemeEnd != string::npos && schemeEnd < pos) ? ServerPath.substr(0, schemeEnd + 3) : string();
+		DisplayedServerPath = scheme + ServerPath.substr(pos + 1);
+	}
 	else
 		DisplayedServerPath = ServerPath;
 

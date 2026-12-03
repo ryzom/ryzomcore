@@ -146,6 +146,19 @@ bool startsWithBip(const std::string &s);
 // gate entirely on both routes (they are resolved by name from their parent). Shared by the
 // direct shape exporter and the glTF writer — the selection must never drift between routes.
 bool shapeProcessSelectsNode(INode &node, const NLMISC::CClassId &cid);
+/// The two parts of that selection. What the node is: no part of a skeleton, and an object of a class the
+/// shape process builds (no patch, particle system, PACS primitive or target). And the node's own switches:
+/// flagged not to export, a collision mesh, a portal or a cluster. A node the process considers gives a shape
+/// unless a switch of its own says otherwise.
+bool shapeProcessConsidersNode(INode &node, const NLMISC::CClassId &cid);
+bool shapeProcessSwitchedOff(INode &node);
+
+/// What the object of a node is, in one word, for a file that carries the node without its object (the glTF of
+/// the converter): "mesh" (any geometry that is none of the following), "bone" (a part of a biped), "patch",
+/// "particles", "flare", "pacs_box", "pacs_cylinder", "target", "shape" (a spline shape), "light", "camera",
+/// "helper", "other" (\a base NULL, or a class of another kind). \a base: the object below the modifiers
+/// (baseObjectOf).
+const char *nodeObjectKind(CSceneClass *base);
 
 // ---------------------------------------------------------------------------------------------
 // Old-style ParamBlock (superclass 0x8) params
@@ -235,12 +248,9 @@ const SPB2Param *findPB2Param(const std::vector<SPB2Block> &blocks, uint blockIn
 // The scene object referenced by a ref-backed PB2 param (texmap etc.), NULL when absent.
 CSceneClass *pb2RefValue(const SPB2Block &block, const SPB2Param &param);
 
-/// The On/Off bool controller (0x984b8d27) state at tick 0: state before the first key (chunk
-/// 0x0140) toggled by every key (0x0100 time) at or before 0.
-bool onOffControllerAt0(CReferenceMaker *ctrl);
-
-/// A NeL-material bool param's value at t=0: the inline constant, else a controller-backed value
-/// (an On/Off controller keyed onto the flag — e.g. bExportTextureMatrix), else the default.
+/// A NeL-material bool param's value at t=0: the inline constant, else the state at tick 0 of an
+/// On/Off controller keyed onto the flag (BUILTIN::COnOffController, e.g. bExportTextureMatrix),
+/// else the default (with a warning for an On/Off controller whose chunks are not read).
 bool resolveNelBoolAt0(const std::vector<SPB2Block> &blocks, uint block, uint16 id, bool def);
 
 // ---------------------------------------------------------------------------------------------
@@ -284,7 +294,7 @@ CSceneClass *baseObjectOf(CSceneClass *obj, std::vector<CSceneClass *> *mods = n
 CSceneClass *baseObjectOf(INode &node, std::vector<CSceneClass *> *mods = nullptr,
                           std::vector<CStorageContainer *> *modApps = nullptr);
 
-// The material reference of a node (reference 3), NULL if none.
+// The material of a node (CNodeImpl::material, reference 3), NULL if none.
 CSceneClass *materialOf(INode &node);
 
 // Node user name (utf8)

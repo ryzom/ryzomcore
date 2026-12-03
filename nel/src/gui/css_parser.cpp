@@ -318,27 +318,48 @@ namespace NLGUI
 
 	// ***************************************************************************
 	// skip over (..), [..], or {..} blocks
+	// The blocks it enters are kept as the closing chars they wait for, innermost last: a stylesheet of a page can nest
+	// more blocks than a recursion has stack for. A closing char of another block than the innermost one is skipped.
 	// @internal
 	void CCssParser::skipBlock()
 	{
-		char startChar = _Style[_Position];
+		std::string closers;
 
 		// block start
+		closers += getBlockClose(_Style[_Position]);
 		_Position++;
-		while(!is_eof() && !is_block_close(_Style[_Position], startChar))
+		while (!is_eof())
 		{
+			char ch = _Style[_Position];
 			if (maybe_escape())
+			{
 				// skip backslash and next char
 				_Position += 2;
-			else if (is_quote(_Style[_Position]))
+			}
+			else if (is_quote(ch))
+			{
 				skipString();
-			else if (is_block_open(_Style[_Position]))
-				skipBlock();
-			else
+			}
+			else if (ch == closers[closers.size() - 1])
+			{
+				// block end
+				closers.erase(closers.size() - 1);
 				_Position++;
+				if (closers.empty())
+					return;
+			}
+			else if (is_block_open(ch))
+			{
+				closers += getBlockClose(ch);
+				_Position++;
+			}
+			else
+			{
+				_Position++;
+			}
 		}
 
-		// block end
+		// the stylesheet ends inside the block: past its end, as the caller expects of a block without end
 		_Position++;
 	}
 
@@ -685,68 +706,79 @@ namespace NLGUI
 
 	// ***************************************************************************
 	// @internal
+	// The result is built in a new string in one pass: edited in place, the rest of the stylesheet moved for every NUL
+	// and every comment, quadratic in a stylesheet a page makes of them.
 	void CCssParser::preprocess()
 	{
-		_Position = 0;
+		std::string result;
+		result.reserve(_Style.size());
 
-		size_t start;
-		size_t charsLeft;
+		const size_t size = _Style.size();
+		size_t pos = 0;
+		// the char at pos follows a backslash: it is neither a quote nor the start of a comment
+		bool escaped = false;
+		// in a string, which ends at its quote or, as the bad string of the CSS tokenizer, at a newline that no
+		// backslash escapes
 		bool quote = false;
-		char quoteChar;
-		while(!is_eof())
+		char quoteChar = 0;
+		while (pos < size)
 		{
-			charsLeft = _Style.size() - _Position - 1;
+			char ch = _Style[pos];
 
-			// FF, CR
-			if (_Style[_Position] == 0x0C || _Style[_Position] == 0x0D)
+			// FF, CR, and CR LF become LF
+			if (ch == 0x0C || ch == 0x0D)
 			{
-				uint len = 1;
-				// CR, LF
-				if (charsLeft >= 1 && _Style[_Position] == 0x0D && _Style[_Position+1] == 0x0A)
-					len++;
+				if (ch == 0x0D && pos + 1 < size && _Style[pos + 1] == 0x0A)
+					pos++;
 
-				std::string tmp;
-				tmp += 0x0A;
-				_Style.replace(_Position, 1, tmp);
+				result += (char)0x0A;
+				pos++;
+				if (!escaped)
+					quote = false;
+				escaped = false;
+				continue;
 			}
-			else if (_Style[_Position] == 0x00)
+
+			if (ch == 0x00)
 			{
 				// Unicode replacement character
-				// _Style[_Position] = 0xFFFD;
-				_Style.replace(_Position, 1, "\xEF\xBF\xBD");
+				result += "\xEF\xBF\xBD";
+				pos++;
+				escaped = false;
+				continue;
 			}
-			else
+
+			if (escaped)
 			{
-				// strip comments for easier parsing
-				if (_Style[_Position] == '\\')
-				{
-					_Position++;
-				}
-				else if (is_quote(_Style[_Position]))
-				{
-					if (!quote)
-						quoteChar = _Style[_Position];
-
-					if (quote && _Style[_Position] == quoteChar)
-						quote = !quote;
-				}
-				else if (!quote && is_comment_open())
-				{
-					size_t pos = _Style.find("*/", _Position + 2);
-					if (pos == std::string::npos)
-						pos = _Style.size();
-
-					_Style.erase(_Position, pos - _Position + 2);
-					std::string uc;
-					uc = _Style[_Position];
-
-					// _Position is already at correct place
-					continue;
-				}
+				escaped = false;
+			}
+			else if (ch == '\\')
+			{
+				escaped = true;
+			}
+			else if (quote)
+			{
+				if (ch == quoteChar || ch == 0x0A)
+					quote = false;
+			}
+			else if (is_quote(ch))
+			{
+				quote = true;
+				quoteChar = ch;
+			}
+			else if (ch == '/' && pos + 1 < size && _Style[pos + 1] == '*')
+			{
+				// strip comments for easier parsing, an unclosed one to the end of the stylesheet
+				size_t end = _Style.find("*/", pos + 2);
+				pos = (end == std::string::npos) ? size : end + 2;
+				continue;
 			}
 
-			_Position++;
+			result += ch;
+			pos++;
 		}
+
+		_Style.swap(result);
 	}
 } // namespace
 

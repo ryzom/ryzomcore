@@ -19,17 +19,26 @@
 
 #include "ui_sys_info_widget.h"
 
+#include "widget_base.h"
 
 /**
  @brief The system information page of the configuration tool
+ @details What the computer is, the 3D driver the game takes for Auto, and whether each 3D driver that is installed
+          starts on this computer, which is known once its probe is back (client_config_common/driver_probe.h).
 */
-class CSysInfoWidget : public QWidget, public Ui::sys_info_widget
+class CSysInfoWidget : public CWidgetBase, public Ui::sys_info_widget
 {
 	Q_OBJECT
 public:
-	CSysInfoWidget( QWidget *parent = NULL );
+	CSysInfoWidget(QWidget *parent = nullptr);
 	virtual ~CSysInfoWidget();
 
+	void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
+
+protected:
+	void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
+	/// Shows what is known of the drivers, in the language that is loaded
+	void retranslateTexts() NL_OVERRIDE;
 };
 
 #endif // SYSINFOWIDGET_H

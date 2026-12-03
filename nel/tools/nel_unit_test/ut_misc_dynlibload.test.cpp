@@ -18,12 +18,21 @@
 
 #include <string>
 
+#include <nel/misc/app_context.h>
 #include <nel/misc/dynloadlib.h>
+#include <nel/misc/file.h>
+#include <nel/misc/path.h>
 
 using std::string;
 
 class CUTMiscDynLibLoadTest : public testing::Test
 {
+protected:
+	void SetUp() override
+	{
+		// (the paths of the files are asked of the context)
+		ASSERT_TRUE(NLMISC::INelContext::getInstance().isContextInitialised());
+	}
 };
 
 TEST_F(CUTMiscDynLibLoadTest, libraryNameDecoration)
@@ -33,4 +42,52 @@ TEST_F(CUTMiscDynLibLoadTest, libraryNameDecoration)
 	string cleanedName = NLMISC::CLibrary::cleanLibName(fileName);
 
 	ASSERT_TRUE(cleanedName == libName);
+}
+
+TEST_F(CUTMiscDynLibLoadTest, findLibraryFile)
+{
+	// a library of the system, by the name the system loads it with: its file is found where the system has it
+#if defined(NL_OS_WINDOWS)
+	string systemLibrary = "kernel32.dll";
+#elif defined(__GLIBC__)
+	string systemLibrary = "libc.so.6";
+#else
+	// (not every system has its libraries in files, or tells where it looks for them)
+	string systemLibrary;
+#endif
+	if (!systemLibrary.empty())
+	{
+		string found = NLMISC::CLibrary::findLibraryFile(systemLibrary, false, false);
+		EXPECT_FALSE(found.empty());
+		EXPECT_TRUE(NLMISC::CFile::isExists(found)) << found;
+		EXPECT_EQ(NLMISC::toLowerAscii(NLMISC::CFile::getFilename(found)), systemLibrary);
+	}
+
+	// one that is nowhere
+	EXPECT_TRUE(NLMISC::CLibrary::findLibraryFile("nel_no_such_library_anywhere", true, true).empty());
+	EXPECT_TRUE(NLMISC::CLibrary::findLibraryFile("nel_no_such_library_anywhere", false, false).empty());
+
+	// a file in a path the application added, by the name of the library without its decoration: found as
+	// loadLibrary finds it, and nothing of it is loaded (this file is no library)
+	string directory = NLMISC::CPath::standardizePath(NLMISC::CPath::getTemporaryDirectory()) + "nel_find_library_test/";
+	ASSERT_TRUE(NLMISC::CFile::isDirectory(directory) || NLMISC::CFile::createDirectoryTree(directory));
+	string fileName = NLMISC::CLibrary::makeLibName("nel_find_library_test");
+	{
+		NLMISC::COFile file;
+		ASSERT_TRUE(file.open(directory + fileName));
+		file.serialBuffer((uint8 *)"not a library", 13);
+	}
+	EXPECT_TRUE(NLMISC::CLibrary::findLibraryFile("nel_find_library_test", true, true).empty());
+	NLMISC::CLibrary::addLibPath(directory);
+	EXPECT_EQ(NLMISC::CLibrary::findLibraryFile("nel_find_library_test", true, true), directory + fileName);
+	// not without the paths of the application
+	EXPECT_TRUE(NLMISC::CLibrary::findLibraryFile("nel_find_library_test", true, false).empty());
+	// a name with a directory is that file
+	EXPECT_EQ(NLMISC::CLibrary::findLibraryFile(directory + fileName, false, false), directory + fileName);
+	EXPECT_TRUE(NLMISC::CLibrary::findLibraryFile(directory + "other_" + fileName, false, false).empty());
+
+	// a path that is removed is not looked in any more
+	NLMISC::CLibrary::removeLibPath(directory);
+	EXPECT_TRUE(NLMISC::CLibrary::findLibraryFile("nel_find_library_test", true, true).empty());
+	NLMISC::CFile::deleteFile(directory + fileName);
 }

@@ -41,6 +41,7 @@
 #include "nel/3d/viewport.h"
 #include "nel/3d/u_scene.h"
 
+#include "nel/misc/common.h"
 #include "nel/misc/rgba.h"
 #include "nel/misc/smart_ptr.h"
 
@@ -270,7 +271,12 @@ public:
 
 	/// \name Light Mgt.
 	//@{
+	/// animate(atTime, UScene::AnimateAll)
 	void	animate (TGlobalAnimationTime atTime);
+	/** Animates the kinds of animation that flags names (UScene::TAnimateFlag) by the time since the last call, and
+	 *	holds the others still (UScene::animate). The frame id goes on whatever the flags name.
+	 */
+	void animate(TGlobalAnimationTime atTime, uint32 flags);
 	/// Add an IG for auto PointLight Factor animation. called by CInstanceGroup::addToScene()
 	void	addInstanceGroupForLightAnimation(CInstanceGroup *ig);
 	/// Remove an IG for auto PointLight Factor animation. called by CInstanceGroup::removeFromScene()
@@ -284,11 +290,32 @@ public:
 
 
 
-	/// get the current time of the scene, in second. It start from 0 (at the firt call of animate)
+	// clang-format off
+	/** get the current time of the scene, in second. It start from 0 (at the firt call of animate).
+	 *	The scene's own time: every call of animate() moves it, whatever kinds of animation it names.
+	 */
 	TGlobalAnimationTime getCurrentTime(void) const { return _CurrentTime ; }
 
-	/// get the ellapsed time (in second) between the last 2 calls of animate.
+	/** get the ellapsed time (in second) between the last 2 calls of animate (0 after the last render of the frame).
+	 *	The scene's own time: every call of animate() moves it, whatever kinds of animation it names.
+	 */
 	TAnimationTime		getEllapsedTime(void) const { return _EllapsedTime ; }
+
+	/** The current time of a kind of animation (one UScene::TAnimateFlag), as getCurrentTime() for the calls that name
+	 *	it: 0 at the first call of animate, the ellapsed time of each later call that names the kind added. It stands
+	 *	still while animate() leaves the kind out. With every kind animated it is getCurrentTime(). (The animated
+	 *	lightmaps take the time animate() was given instead, less the time they were left out.)
+	 */
+	TGlobalAnimationTime getCurrentTime(UScene::TAnimateFlag kind) const { return m_AnimateCurrentTime[animateKindIndex(kind)]; }
+
+	/** The ellapsed time of a kind of animation (one UScene::TAnimateFlag): what the last call of animate gave it, 0
+	 *	when it left the kind out (and after the last render of the frame). With every kind animated it is
+	 *	getEllapsedTime().
+	 */
+	TAnimationTime		getEllapsedTime(UScene::TAnimateFlag kind) const { return m_AnimateEllapsedTime[animateKindIndex(kind)]; }
+
+	/// The kinds of animation the last call of animate named (UScene::TAnimateFlag); all of them before the first call
+	uint32				getAnimateFlags() const { return m_AnimateFlags; }
 
 	/** System time is a time that always run (independent from the animation time that run only on animate())
 	 *	It is updated at beginning of render()
@@ -301,11 +328,28 @@ public:
 	/// get the number of time render has been called
 	uint64				getNumRender() const { return _NumRender; }
 
-	/// get the frame id, incremented once per animate() call (i.e. once per real frame, not per stereo eye)
+	/** get the frame id, incremented once per animate() call (i.e. once per real frame, not per
+	 *	stereo eye or water reflection). A scene that is never animated begins a frame with every
+	 *	render that is not auxiliary, so each stereo eye is a frame of its own there.
+	 */
 	uint64				getFrameId() const { return _FrameId; }
+
+	/** The view matrix of the camera the frame is seen from. An auxiliary render sees the scene
+	 *	through another camera; LOD and distances that are decided once per frame are decided from
+	 *	this one instead, as the main view would decide them. A scene that is first rendered into
+	 *	another scene's water reflection (the client's sky and canopy) keeps the camera of its last
+	 *	frame until its main view.
+	 */
+	const NLMISC::CMatrix &getFrameViewMatrix() const { return m_FrameViewMatrix; }
+
+	/** True during a render that is not a view of the frame: a water reflection of any scene, or a
+	 *	face of a water envmap.
+	 */
+	static bool			isAuxiliaryRender();
 
 	/// true if currently rendering
 	bool				isRendering() const {return _IsRendering;}
+	// clang-format on
 
 	/// \name LoadBalancing mgt.
 	//@{
@@ -659,17 +703,25 @@ public:
 	// debugging aid : draw all occlusion test mesh that are used by flares
 	void			renderOcclusionTestMeshs();
 
+	// clang-format off
 	// Set a water envmap to be used with water surfaces in that scene. Water envmap may be shared accross several scenes.
-	void		  setWaterEnvMap(CWaterEnvMap *waterEnvMap) { _WaterEnvMap = waterEnvMap; }
+	void		  setWaterEnvMap(CWaterEnvMap *waterEnvMap) { _WaterEnvMap = waterEnvMap; m_WaterEnvMapUpdateFrameId = 0; m_WaterEnvMapShown = false; }
 	// Get currenlty used water envmap for that scene.
 	CWaterEnvMap *getWaterEnvMap() const { return _WaterEnvMap; }
+	/** For water that shows the water envmap: marks it used in this frame, and returns it when it was
+	  * rendered for this frame (else NULL: the water shows its own envmap). */
+	CWaterEnvMap *useWaterEnvMap();
 	// Force all water surfaces to use the scene water envmap, regardless of per-shape flag
 	void		  setForceWaterEnvMap(bool force) { _ForceWaterEnvMap = force; }
 	bool		  getForceWaterEnvMap() const { return _ForceWaterEnvMap; }
 	/** Update water envmaps. Water textures that need to be updated includes UWaterEnvMap textures & Day/Night textures (as defined in the water material).
 	  * Should be called at the beginning of the frame before anything is rendered.
+	  * The water envmap is rendered only while water shows it (useWaterEnvMap in the frame before), and
+	  * whole at once when water shows it again after longer than its update time. The scene that shows
+	  * it updates it: the uses of another scene that shares it are not counted.
 	  */
 	void		  updateWaterEnvMaps(TGlobalAnimationTime time);
+	// clang-format on
 	// Get vertex buffer used for water rendering
 	CVertexBuffer &getWaterVB() { return _WaterVB; }
 private:
@@ -691,12 +743,40 @@ private:
 	// the ellapsed time
 	TAnimationTime  _EllapsedTime ;
 
+	// The kinds of animation of UScene::TAnimateFlag, by the place of their bit
+	enum
+	{
+		NumAnimateKinds = 8
+	};
+	static uint animateKindIndex(UScene::TAnimateFlag kind)
+	{
+		const uint index = NLMISC::getPowerOf2((uint)kind);
+		nlassert(index < NumAnimateKinds && (1u << index) == (uint)kind);
+		return index;
+	}
+	// The ellapsed and the current time of each kind, as _EllapsedTime and _CurrentTime for the kinds a call names
+	TAnimationTime m_AnimateEllapsedTime[NumAnimateKinds];
+	TGlobalAnimationTime m_AnimateCurrentTime[NumAnimateKinds];
+	// The kinds the last call of animate named
+	uint32 m_AnimateFlags;
+	// The time the animated lightmaps are evaluated at: the time animate was given, less the time they were left out
+	// (m_LightmapTimeOffset, which stays 0 while every call names them)
+	TGlobalAnimationTime m_LightmapTime;
+	TGlobalAnimationTime m_LightmapTimeOffset;
+
 	// System time is a time that always run (independent from the animation time that run only on animate())
+	// clang-format off
 	double	_DeltaSystemTimeBetweenRender;
 	double	_GlobalSystemTime;
 	uint64  _NumRender; // the number of time render has been called
-	uint64  _FrameId;  // incremented once per animate() call (once per real frame)
+	uint64  _FrameId;  // incremented once per animate() call (once per real frame), see getFrameId()
 	uint64  _LastRenderFrameId; // last _FrameId seen by renderPart (for once-per-frame operations)
+	// clang-format on
+
+	// see getFrameViewMatrix()
+	NLMISC::CMatrix m_FrameViewMatrix;
+	// the frame m_FrameViewMatrix was taken for
+	uint64 m_FrameViewFrameId;
 
 
 	/// \name The traversals
@@ -856,6 +936,14 @@ private:
 	void	renderOcclusionTestMeshsWithCurrMaterial();
 	CWaterEnvMap	*_WaterEnvMap;
 	bool			_ForceWaterEnvMap;
+
+	// The last frame water used the water envmap (useWaterEnvMap)
+	uint64 m_WaterEnvMapUseFrameId;
+	// The last frame of updateWaterEnvMaps for the water envmap, 0 for none
+	uint64 m_WaterEnvMapUpdateFrameId;
+	// That update left the water envmap fit to show
+	bool m_WaterEnvMapShown;
+
 	/// Delayed model creation For skeleton spawn script animation
 	std::vector<CSSSModelRequest>		_SSSModelRequests;
 	void									flushSSSModelRequests();

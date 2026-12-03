@@ -130,6 +130,177 @@ std::string CLibrary::cleanLibName(const std::string &decoratedName)
 	return ret;
 }
 
+#ifdef NL_OS_WINDOWS
+
+// (a flag of LoadLibraryEx that the headers of the oldest compilers do not have)
+#ifndef LOAD_LIBRARY_AS_IMAGE_RESOURCE
+#define LOAD_LIBRARY_AS_IMAGE_RESOURCE 0x00000020
+#endif
+
+/// The file a library that is mapped as data comes from, empty when the system does not tell
+static std::string getMappedLibraryFile(HMODULE mapped)
+{
+	// (the handle of such a library is the address it is mapped at, with marks in its lowest bits)
+	void *address = (void *)((ULONG_PTR)mapped & ~(ULONG_PTR)3);
+	typedef DWORD(WINAPI * TGetMappedFileName)(HANDLE, LPVOID, LPWSTR, DWORD);
+	TGetMappedFileName getMappedFileName = nullptr;
+	HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+	if (kernel)
+		getMappedFileName = (TGetMappedFileName)GetProcAddress(kernel, "K32GetMappedFileNameW");
+	HMODULE psapi = nullptr;
+	if (!getMappedFileName)
+	{
+		// (where it was before Windows 7)
+		psapi = LoadLibraryW(L"psapi.dll");
+		if (psapi)
+			getMappedFileName = (TGetMappedFileName)GetProcAddress(psapi, "GetMappedFileNameW");
+	}
+	wchar_t device[4096];
+	DWORD length = getMappedFileName ? getMappedFileName(GetCurrentProcess(), address, device, 4096) : 0;
+	if (psapi)
+		FreeLibrary(psapi);
+	if (length == 0 || length >= 4096)
+		return std::string();
+
+	// The system names the file by the device of its drive: the drive that is that device
+	wchar_t drives[1024];
+	DWORD drivesLength = GetLogicalDriveStringsW(1024, drives);
+	if (drivesLength == 0 || drivesLength >= 1024)
+		return std::string();
+	for (const wchar_t *drive = drives; *drive; drive += wcslen(drive) + 1)
+	{
+		wchar_t name[3] = { drive[0], L':', 0 };
+		wchar_t target[1024];
+		if (!QueryDosDeviceW(name, target, 1024))
+			continue;
+		size_t targetLength = wcslen(target);
+		if (targetLength > 0 && _wcsnicmp(device, target, targetLength) == 0 && device[targetLength] == L'\\')
+			return wideToUtf8(std::wstring(name) + (device + targetLength));
+	}
+	return std::string();
+}
+
+#endif
+
+#ifdef NL_OS_UNIX
+/// The directories the system looks in for a library that this program loads by its name alone
+static void getSystemLibPaths(std::vector<std::string> &paths)
+{
+	// (the C library of GNU has the request as a value, others as a macro; uClibc gives itself out as the one of
+	// GNU and has none of it)
+#if !defined(__UCLIBC__) && (defined(__GLIBC__) || defined(RTLD_DI_SERINFO))
+	// As the loader has them for this program: the paths the program was linked with, those of the environment, and
+	// those of the system
+	void *program = dlopen(nullptr, RTLD_LAZY);
+	if (program != nullptr)
+	{
+		Dl_serinfo size;
+		if (dlinfo(program, RTLD_DI_SERINFOSIZE, &size) == 0)
+		{
+			Dl_serinfo *info = (Dl_serinfo *)malloc(size.dls_size);
+			if (info != nullptr)
+			{
+				if (dlinfo(program, RTLD_DI_SERINFOSIZE, info) == 0 && dlinfo(program, RTLD_DI_SERINFO, info) == 0)
+				{
+					for (unsigned int i = 0; i < info->dls_cnt; ++i)
+						paths.push_back(CPath::standardizePath(info->dls_serpath[i].dls_name));
+				}
+				free(info);
+			}
+		}
+		dlclose(program);
+	}
+#else
+	// Where the loader does not tell: the paths of the environment, and the usual ones of the system
+#ifdef NL_OS_MAC
+	const char *const variables[] = { "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH" };
+#else
+	const char *const variables[] = { "LD_LIBRARY_PATH" };
+#endif
+	for (size_t i = 0; i < sizeof(variables) / sizeof(variables[0]); ++i)
+	{
+		const char *value = getenv(variables[i]);
+		if (value == nullptr)
+			continue;
+		std::vector<std::string> directories;
+		explode(std::string(value), std::string(":"), directories, true);
+		for (size_t j = 0; j < directories.size(); ++j)
+			paths.push_back(CPath::standardizePath(directories[j]));
+	}
+	paths.push_back("/usr/local/lib/");
+	paths.push_back("/usr/lib/");
+	paths.push_back("/lib/");
+#endif
+}
+#endif
+
+std::string CLibrary::findLibraryFile(const std::string &libName, bool addNelDecoration, bool tryLibPath)
+{
+	string libPath = libName;
+
+	if (addNelDecoration)
+		libPath = makeLibName(libPath);
+
+	if (tryLibPath)
+	{
+		// remove any directory spec
+		string filename = CFile::getFilename(libPath);
+
+		for (uint i = 0; i < _LibPaths.size(); ++i)
+		{
+			string pathname = _LibPaths[i] + filename;
+			if (CFile::isExists(pathname))
+				return pathname;
+		}
+	}
+
+	// a name with a directory is that file
+	if (libPath.find('/') != string::npos || libPath.find('\\') != string::npos)
+		return CFile::isExists(libPath) ? libPath : string();
+
+#ifdef NL_OS_WINDOWS
+	// The search of LoadLibrary itself: the file is mapped as data, so that nothing of it runs
+	std::wstring wideName = utf8ToWide(libPath);
+	HMODULE mapped = LoadLibraryExW(wideName.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+	DWORD error = mapped ? ERROR_SUCCESS : GetLastError();
+	if (mapped == nullptr && error == ERROR_INVALID_PARAMETER)
+	{
+		// (a system that does not know the second flag: before Windows Vista)
+		mapped = LoadLibraryExW(wideName.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
+		error = mapped ? ERROR_SUCCESS : GetLastError();
+	}
+	if (mapped != nullptr)
+	{
+		string file = getMappedLibraryFile(mapped);
+		FreeLibrary(mapped);
+		if (!file.empty())
+			return file;
+	}
+	else if (error == ERROR_MOD_NOT_FOUND || error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+	{
+		return string();
+	}
+	// The file is there. It is one the system does not map (damaged, empty), which is found all the same, as a file
+	// in a path of the application is; or the system does not tell where it mapped it from: the directories of
+	// that search are asked for the name.
+	wchar_t found[4096];
+	DWORD length = SearchPathW(nullptr, wideName.c_str(), nullptr, 4096, found, nullptr);
+	if (length > 0 && length < 4096)
+		return wideToUtf8(found);
+	return libPath;
+#elif defined(NL_OS_UNIX)
+	std::vector<std::string> paths;
+	getSystemLibPaths(paths);
+	for (size_t i = 0; i < paths.size(); ++i)
+	{
+		string pathname = paths[i] + libPath;
+		if (CFile::isExists(pathname))
+			return pathname;
+	}
+#endif
+	return string();
+}
+
 void CLibrary::addLibPaths(const std::vector<std::string> &paths)
 {
 	for (uint i=0; i<paths.size(); ++i)
@@ -153,6 +324,14 @@ void CLibrary::addLibPath(const std::string &path)
 	{
 		_LibPaths.push_back(newPath);
 	}
+}
+
+void CLibrary::removeLibPath(const std::string &path)
+{
+	string oldPath = CPath::standardizePath(path);
+	std::vector<std::string>::iterator it = std::find(_LibPaths.begin(), _LibPaths.end(), oldPath);
+	if (it != _LibPaths.end())
+		_LibPaths.erase(it);
 }
 
 CLibrary::CLibrary()

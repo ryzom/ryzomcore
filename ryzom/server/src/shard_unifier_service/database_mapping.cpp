@@ -468,6 +468,13 @@ namespace RSMGR
 				// not a persistent object, or removed object, just delet it
 				delete this;
 			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CKnownUser %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_RelationId));
+				delete this;
+			}
 			else if (_ObjectState != NOPE::os_removed)
 			{
 				setPersistentState(NOPE::os_released);
@@ -1123,6 +1130,13 @@ namespace RSMGR
 				|| _ObjectState == NOPE::os_removed)
 			{
 				// not a persistent object, or removed object, just delet it
+				delete this;
+			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CSessionParticipant %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_Id));
 				delete this;
 			}
 			else if (_ObjectState != NOPE::os_removed)
@@ -1889,6 +1903,13 @@ namespace RSMGR
 				|| _ObjectState == NOPE::os_removed)
 			{
 				// not a persistent object, or removed object, just delet it
+				delete this;
+			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CCharacter %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_CharId));
 				delete this;
 			}
 			else if (_ObjectState != NOPE::os_removed)
@@ -2919,6 +2940,13 @@ namespace RSMGR
 				// not a persistent object, or removed object, just delet it
 				delete this;
 			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CRingUser %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_UserId));
+				delete this;
+			}
 			else if (_ObjectState != NOPE::os_removed)
 			{
 				setPersistentState(NOPE::os_released);
@@ -3872,6 +3900,13 @@ namespace RSMGR
 				|| _ObjectState == NOPE::os_removed)
 			{
 				// not a persistent object, or removed object, just delet it
+				delete this;
+			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CSession %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_SessionId));
 				delete this;
 			}
 			else if (_ObjectState != NOPE::os_removed)
@@ -4903,6 +4938,13 @@ namespace RSMGR
 				// not a persistent object, or removed object, just delet it
 				delete this;
 			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CShard %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_ShardId));
+				delete this;
+			}
 			else if (_ObjectState != NOPE::os_removed)
 			{
 				setPersistentState(NOPE::os_released);
@@ -5475,6 +5517,13 @@ namespace RSMGR
 				|| _ObjectState == NOPE::os_removed)
 			{
 				// not a persistent object, or removed object, just delet it
+				delete this;
+			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CGuild %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_GuildId));
 				delete this;
 			}
 			else if (_ObjectState != NOPE::os_removed)
@@ -6147,6 +6196,13 @@ namespace RSMGR
 				// not a persistent object, or removed object, just delet it
 				delete this;
 			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CGuildInvite %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_Id));
+				delete this;
+			}
 			else if (_ObjectState != NOPE::os_removed)
 			{
 				setPersistentState(NOPE::os_released);
@@ -6785,6 +6841,13 @@ namespace RSMGR
 				// not a persistent object, or removed object, just delet it
 				delete this;
 			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CPlayerRating %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_Id));
+				delete this;
+			}
 			else if (_ObjectState != NOPE::os_removed)
 			{
 				setPersistentState(NOPE::os_released);
@@ -7417,6 +7480,13 @@ namespace RSMGR
 				// not a persistent object, or removed object, just delet it
 				delete this;
 			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CJournalEntry %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_Id));
+				delete this;
+			}
 			else if (_ObjectState != NOPE::os_removed)
 			{
 				setPersistentState(NOPE::os_released);
@@ -8017,6 +8087,13 @@ namespace RSMGR
 				|| _ObjectState == NOPE::os_removed)
 			{
 				// not a persistent object, or removed object, just delet it
+				delete this;
+			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CFolder %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_Id));
 				delete this;
 			}
 			else if (_ObjectState != NOPE::os_removed)
@@ -8692,6 +8769,13 @@ namespace RSMGR
 				// not a persistent object, or removed object, just delet it
 				delete this;
 			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CFolderAccess %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_Id));
+				delete this;
+			}
 			else if (_ObjectState != NOPE::os_removed)
 			{
 				setPersistentState(NOPE::os_released);
@@ -9339,6 +9423,13 @@ namespace RSMGR
 				// not a persistent object, or removed object, just delet it
 				delete this;
 			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CScenario %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_Id));
+				delete this;
+			}
 			else if (_ObjectState != NOPE::os_removed)
 			{
 				setPersistentState(NOPE::os_released);
@@ -9979,6 +10070,13 @@ namespace RSMGR
 				// not a persistent object, or removed object, just delet it
 				delete this;
 			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CSessionLog %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_Id));
+				delete this;
+			}
 			else if (_ObjectState != NOPE::os_removed)
 			{
 				setPersistentState(NOPE::os_released);
@@ -10528,6 +10626,13 @@ namespace RSMGR
 				|| _ObjectState == NOPE::os_removed)
 			{
 				// not a persistent object, or removed object, just delet it
+				delete this;
+			}
+			else if (_ObjectState == NOPE::os_dirty && !NOPE::AllowedTransition[NOPE::os_dirty][NOPE::os_released])
+			{
+				// changes that are not in the database (an update failed, or none was made): the object leaves the
+				// cache, so that the next load reads what the database holds
+				nlwarning("NOPE: CGmStatus %u is released with changes that are not in the database, they are lost", static_cast<uint32>(_UserId));
 				delete this;
 			}
 			else if (_ObjectState != NOPE::os_removed)

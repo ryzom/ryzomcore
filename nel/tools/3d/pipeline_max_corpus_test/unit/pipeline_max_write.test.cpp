@@ -1,0 +1,1697 @@
+/**
+ * \file pipeline_max_write.test.cpp
+ * \brief Unit tests of the .max write foundations: chunk-level edits on synthetic objects, and
+ * the document save helper on the in-repository sample file.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ *
+ * The synthetic tests build the chunk bytes of one object, read them through the library, edit
+ * through the typed API, write the object back and compare with the bytes the edit must give.
+ * The sample file tests (nel/samples/3d/cluster_viewer/max/street.max, a file of the Scene version
+ * 0x2004, with names and null strings and no material of the edited kinds) save through
+ * PIPELINE::MAX::CMaxDocument into a scratch folder with a non-ASCII name: the saves, with changes
+ * made to the raw bytes of a name, and the refusal of every typed edit on that version. The edits
+ * refuse files other than 0x200e and 0x2012 (CSceneClass::layoutVersionKnown); they are covered by
+ * the synthetic tests and by the corpus tests (mtl_write_corpus.py, NEL_GRAPHICS_DIR), whose files
+ * are all of those versions.
+ */
+
+/*
+ * Copyright (C) 2026  by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE.  If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <gtest/gtest.h>
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/app_context.h>
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
+#include <nel/misc/path.h>
+
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "../../pipeline_max/storage_ole.h"
+#include "../../pipeline_max/storage_stream.h"
+#include "../../pipeline_max/storage_object.h"
+#include "../../pipeline_max/class_directory_3.h"
+#include "../../pipeline_max/config.h"
+#include "../../pipeline_max/scene.h"
+#include "../../pipeline_max/scene_class_unknown.h"
+#include "../../pipeline_max/builtin/mtl_base.h"
+#include "../../pipeline_max/builtin/param_block.h"
+#include "../../pipeline_max/builtin/param_block_2.h"
+#include "../../pipeline_max/builtin/reference_target.h"
+#include "../../pipeline_max/builtin/control_keyframer.h"
+#include "../../pipeline_max/builtin/control_on_off.h"
+#include "../../pipeline_max/builtin/std_uv_gen.h"
+#include "../../pipeline_max/builtin/nel_mtl.h"
+#include "../../pipeline_max/builtin/geom_object.h"
+#include "../../pipeline_max/builtin/storage/app_data.h"
+#include "../../pipeline_max/builtin/storage/geom_buffers.h"
+#include "../../pipeline_max/max_document.h"
+
+#ifdef NL_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
+
+using namespace PIPELINE::MAX;
+using namespace PIPELINE::MAX::BUILTIN;
+
+namespace {
+
+NLMISC::CApplicationContext s_AppContext;
+
+typedef std::vector<uint8> TBytes;
+
+void put16(TBytes &b, uint16 v)
+{
+	b.push_back((uint8)v);
+	b.push_back((uint8)(v >> 8));
+}
+
+void put32(TBytes &b, uint32 v)
+{
+	for (int i = 0; i < 4; ++i) b.push_back((uint8)(v >> (8 * i)));
+}
+
+void putF(TBytes &b, float f)
+{
+	uint32 v;
+	memcpy(&v, &f, 4);
+	put32(b, v);
+}
+
+void putStr(TBytes &b, const std::string &s)
+{
+	b.insert(b.end(), s.begin(), s.end());
+}
+
+TBytes utf16(const std::string &ascii)
+{
+	TBytes b;
+	for (size_t i = 0; i < ascii.size(); ++i) put16(b, (uint8)ascii[i]);
+	return b;
+}
+
+TBytes leaf(uint16 id, const TBytes &payload)
+{
+	TBytes b;
+	put16(b, id);
+	put32(b, (uint32)(payload.size() + 6));
+	b.insert(b.end(), payload.begin(), payload.end());
+	return b;
+}
+
+TBytes cont(uint16 id, const std::vector<TBytes> &children)
+{
+	TBytes payload;
+	for (size_t i = 0; i < children.size(); ++i) payload.insert(payload.end(), children[i].begin(), children[i].end());
+	TBytes b;
+	put16(b, id);
+	put32(b, (uint32)(payload.size() + 6) | 0x80000000u);
+	b.insert(b.end(), payload.begin(), payload.end());
+	return b;
+}
+
+TBytes concat(const std::vector<TBytes> &parts)
+{
+	TBytes b;
+	for (size_t i = 0; i < parts.size(); ++i) b.insert(b.end(), parts[i].begin(), parts[i].end());
+	return b;
+}
+
+// A modern ParamBlock2 record: id, type, 10 opaque bytes, flag, payload.
+TBytes record(uint16 id, uint16 type, uint8 flag, const TBytes &payload)
+{
+	TBytes b;
+	put16(b, id);
+	put16(b, type);
+	for (int i = 0; i < 10; ++i) b.push_back((uint8)(0x10 + i));
+	b.push_back(flag);
+	b.insert(b.end(), payload.begin(), payload.end());
+	return leaf(0x000e, b);
+}
+
+TBytes strPayload(const std::string &s)
+{
+	TBytes b;
+	put32(b, (uint32)(s.size() + 1));
+	putStr(b, s);
+	b.push_back(0);
+	return b;
+}
+
+TBytes nullStrPayload()
+{
+	TBytes b;
+	put32(b, 0xffffffffu);
+	return b;
+}
+
+TBytes pb2Header(uint16 blockId, uint16 count)
+{
+	TBytes b;
+	put32(b, 1);
+	put16(b, blockId);
+	put16(b, 0x2100);
+	put16(b, 0x2328);
+	put16(b, count);
+	put32(b, 0);
+	return leaf(0x0009, b);
+}
+
+template <class T>
+void readObject(T &obj, const TBytes &bytes)
+{
+	CStorageStream ss(bytes);
+	obj.serial(ss);
+	obj.parse(VersionUnknown);
+}
+
+template <class T>
+TBytes writeObject(T &obj)
+{
+	obj.clean();
+	obj.build(VersionUnknown);
+	obj.disown();
+	CStorageStream out;
+	obj.serial(out);
+	TBytes b;
+	out.swapBuffer(b);
+	return b;
+}
+
+} /* anonymous namespace */
+
+// ---------------------------------------------------------------------------------------------
+
+TEST(PipelineMaxWrite, ParamBlock2StringsAndTabs)
+{
+	TBytes strTab;
+	put32(strTab, 3);
+	strTab.push_back(0x40);
+	put32(strTab, 4);
+	putStr(strTab, "xyz");
+	strTab.push_back(0);
+	strTab.push_back(0x40);
+	put32(strTab, 0xffffffffu);
+	strTab.push_back(0x40);
+	put32(strTab, 2);
+	putStr(strTab, "q");
+	strTab.push_back(0);
+	TBytes boolTab;
+	put32(boolTab, 2);
+	boolTab.push_back(0x40);
+	put32(boolTab, 1);
+	boolTab.push_back(0x40);
+	put32(boolTab, 0);
+	TBytes bytes = concat({ pb2Header(0, 4), record(0, CParamBlock2::TYPE_STRING, 0x40, strPayload("abcd")),
+	    record(1, CParamBlock2::TYPE_STRING | CParamBlock2::TYPE_TAB_FLAG, 0x40, strTab),
+	    record(2, CParamBlock2::TYPE_BOOL | CParamBlock2::TYPE_TAB_FLAG, 0x40, boolTab),
+	    record(3, CParamBlock2::TYPE_FILENAME, 0x40, nullStrPayload()) });
+
+	CParamBlock2 pb(nullptr);
+	readObject(pb, bytes);
+	std::string s, err;
+	ASSERT_TRUE(pb.getString(0, s));
+	EXPECT_EQ(s, "abcd");
+	const CParamBlock2::SParam *tab = pb.findParam(1);
+	ASSERT_TRUE(tab);
+	EXPECT_TRUE(tab->TabComplete);
+	ASSERT_EQ(tab->TabS.size(), 3u);
+	EXPECT_EQ(tab->TabS[0], "xyz");
+	EXPECT_EQ(tab->TabSNull[1], 1);
+	EXPECT_EQ(tab->TabS[2], "q");
+	EXPECT_TRUE(tab->TabI.empty());
+	EXPECT_TRUE(pb.findParam(3)->StringNull);
+	EXPECT_TRUE(pb.selfTestReencode(err)) << err;
+
+	// A text outside ASCII is stored in the Windows-1252 code page; a character that code page cannot
+	// hold is stored as the replacement character, which the write counts. The text reads back as stored.
+	uint replaced = 7;
+	EXPECT_TRUE(pb.setString(0, "caf\xc3\xa9", err, &replaced)) << err;
+	EXPECT_EQ(replaced, 0u);
+	ASSERT_TRUE(pb.getString(0, s));
+	EXPECT_EQ(s, "caf\xe9");
+	ASSERT_TRUE(pb.getText(0, s));
+	EXPECT_EQ(s, "caf\xc3\xa9");
+	EXPECT_TRUE(pb.setString(0, "\xc5\x82\xc3\xb3"
+	                            "d\xc5\xba",
+	    err, &replaced))
+	    << err;
+	EXPECT_EQ(replaced, 2u);
+	ASSERT_TRUE(pb.getText(0, s));
+	EXPECT_EQ(s, "_\xc3\xb3"
+	             "d_");
+	ASSERT_TRUE(pb.tabText(1, 0, s));
+	EXPECT_EQ(s, "xyz");
+	EXPECT_FALSE(pb.tabText(1, 3, s));
+	EXPECT_FALSE(pb.tabText(0, 0, s));
+	EXPECT_TRUE(pb.setString(0, "abcd", err)) << err;
+
+	// Refused edits change nothing.
+	EXPECT_FALSE(pb.setString(0, std::string("a\0b", 3), err));
+	EXPECT_FALSE(pb.setString(1, "tab", err));
+	EXPECT_FALSE(pb.setTabBool(2, 2, true));
+	EXPECT_FALSE(pb.setTabInt(2, 0, 5)); // a bool tab takes setTabBool
+	ASSERT_TRUE(pb.getString(0, s));
+	EXPECT_EQ(s, "abcd");
+
+	EXPECT_TRUE(pb.setString(0, "R:\\graphics\\a.tga", err)) << err;
+	EXPECT_TRUE(pb.setTabBool(2, 1, true));
+	EXPECT_TRUE(pb.setString(3, "", err)) << err; // stays null
+	EXPECT_TRUE(pb.findParam(3)->StringNull);
+	TBytes boolTab2;
+	put32(boolTab2, 2);
+	boolTab2.push_back(0x40);
+	put32(boolTab2, 1);
+	boolTab2.push_back(0x40);
+	put32(boolTab2, 1);
+	TBytes expect = concat({ pb2Header(0, 4), record(0, CParamBlock2::TYPE_STRING, 0x40, strPayload("R:\\graphics\\a.tga")),
+	    record(1, CParamBlock2::TYPE_STRING | CParamBlock2::TYPE_TAB_FLAG, 0x40, strTab),
+	    record(2, CParamBlock2::TYPE_BOOL | CParamBlock2::TYPE_TAB_FLAG, 0x40, boolTab2),
+	    record(3, CParamBlock2::TYPE_FILENAME, 0x40, nullStrPayload()) });
+	EXPECT_EQ(writeObject(pb), expect);
+
+	// The null form back from a text value, and the canonical form of a set value.
+	CParamBlock2 pb2(nullptr);
+	readObject(pb2, expect);
+	EXPECT_TRUE(pb2.setString(3, "x", err));
+	EXPECT_TRUE(pb2.setStringRaw(0, "abcd", false, err));
+	EXPECT_TRUE(pb2.setTabBool(2, 1, false));
+	TBytes back = writeObject(pb2);
+	CParamBlock2 pb3(nullptr);
+	readObject(pb3, back);
+	EXPECT_TRUE(pb3.setStringRaw(3, "", true, err));
+	EXPECT_EQ(writeObject(pb3), bytes);
+}
+
+TEST(PipelineMaxWrite, ParamBlock2BitmapContainer)
+{
+	TBytes bytes = concat({ pb2Header(0, 14), record(13, CParamBlock2::TYPE_BITMAP, 0x40, TBytes(1, 0)),
+	    cont(0x0003, { leaf(0x1201, TBytes(70, 0)), leaf(0x1230, utf16("C:\\a.tga")), leaf(0x1240, utf16("dev")) }) });
+	CParamBlock2 pb(nullptr);
+	readObject(pb, bytes);
+	CStorageContainer *c = pb.bitmapContainer(13);
+	ASSERT_TRUE(c);
+	CStorageRaw *path = dynamic_cast<CStorageRaw *>(c->findStorageObject(0x1230));
+	ASSERT_TRUE(path);
+	EXPECT_EQ(path->Value, utf16("C:\\a.tga"));
+	EXPECT_EQ(pb.bitmapContainer(12), nullptr);
+}
+
+TEST(PipelineMaxWrite, MtlBaseName)
+{
+	// Name inside the 0x4000 material base (Standard, Bitmap) and bare (scripted materials).
+	TBytes nested = concat({ cont(0x4000, { leaf(0x4001, utf16("Map #0")), leaf(0x4002, TBytes(4, 1)) }), leaf(0x5300, TBytes(4, 13)) });
+	CMtlBase m(nullptr);
+	readObject(m, nested);
+	ASSERT_TRUE(m.hasName());
+	EXPECT_FALSE(m.nameIsBare());
+	EXPECT_EQ(m.name(), "Map #0");
+	std::string err;
+	EXPECT_FALSE(m.setName("\xff", err));
+	EXPECT_FALSE(m.setName(std::string("a\0", 2), err));
+	EXPECT_TRUE(m.setName("M\xc3\xa4t", err)) << err; // "Mät"
+	EXPECT_EQ(m.name(), "M\xc3\xa4t");
+	TBytes name;
+	put16(name, 'M');
+	put16(name, 0xe4);
+	put16(name, 't');
+	EXPECT_EQ(writeObject(m), concat({ cont(0x4000, { leaf(0x4001, name), leaf(0x4002, TBytes(4, 1)) }), leaf(0x5300, TBytes(4, 13)) }));
+
+	TBytes bare = concat({ leaf(0x0010, TBytes(8, 0)), leaf(0x4001, utf16("NeL")), leaf(0x4003, TBytes(4, 0)) });
+	CMtlBase b(nullptr);
+	readObject(b, bare);
+	EXPECT_TRUE(b.nameIsBare());
+	EXPECT_TRUE(b.setName("", err));
+	EXPECT_EQ(writeObject(b), concat({ leaf(0x0010, TBytes(8, 0)), leaf(0x4001, TBytes()), leaf(0x4003, TBytes(4, 0)) }));
+
+	CMtlBase none(nullptr);
+	readObject(none, concat({ leaf(0x4003, TBytes(4, 0)) }));
+	EXPECT_FALSE(none.setName("x", err));
+}
+
+namespace {
+
+TBytes linearFloatObject(const std::vector<CStorageLinFloatKey> &keys, sint32 r0, sint32 r1)
+{
+	TBytes def, r, table, z8(8, 0), one, k3005;
+	putF(def, 0.0f);
+	put32(r, (uint32)r0);
+	put32(r, (uint32)r1);
+	put32(one, 1);
+	put32(k3005, 0x186);
+	for (size_t i = 0; i < keys.size(); ++i)
+	{
+		put32(table, (uint32)keys[i].Time);
+		put32(table, keys[i].Flags);
+		putF(table, keys[i].Val);
+	}
+	return concat({ leaf(0x2501, def), leaf(0x2500, z8), leaf(0x3002, one), leaf(0x3003, r), cont(0x2532, {}), cont(0x2533, {}), cont(0x2534, {}),
+	    leaf(0x2511, table), leaf(0x3005, k3005) });
+}
+
+CStorageLinFloatKey lk(sint32 t, uint32 f, float v)
+{
+	CStorageLinFloatKey k;
+	k.Time = t;
+	k.Flags = f;
+	k.Val = v;
+	return k;
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxWrite, LinearFloatKeys)
+{
+	std::vector<CStorageLinFloatKey> keys;
+	keys.push_back(lk(0, 0, 1.0f));
+	keys.push_back(lk(16000, 0xf, 2.0f));
+	CControlFloatLinear c(nullptr);
+	readObject(c, linearFloatObject(keys, 0, 16000));
+	ASSERT_EQ(c.keyCount(), 2u);
+	std::string err;
+	std::vector<sint32> times;
+	std::vector<float> values;
+	times.push_back(160);
+	times.push_back(0);
+	values.push_back(0);
+	values.push_back(0);
+	EXPECT_FALSE(c.setKeys(times, values, err)); // not increasing
+	EXPECT_FALSE(c.setKeys(std::vector<CStorageLinFloatKey>(), err)); // no key
+	times.clear();
+	values.clear();
+	times.push_back(0);
+	times.push_back(8000);
+	times.push_back(24000);
+	values.push_back(0.5f);
+	values.push_back(1.5f);
+	values.push_back(3.0f);
+	EXPECT_TRUE(c.setKeys(times, values, err)) << err;
+	std::vector<CStorageLinFloatKey> want;
+	want.push_back(lk(0, 0, 0.5f));
+	want.push_back(lk(8000, 0xf, 1.5f));
+	want.push_back(lk(24000, 0, 3.0f)); // added key: flags of the last stored key without selection
+	EXPECT_EQ(writeObject(c), linearFloatObject(want, 0, 24000));
+
+	CControlFloatLinear back(nullptr);
+	readObject(back, linearFloatObject(want, 0, 24000));
+	EXPECT_TRUE(back.setKeys(keys, err));
+	EXPECT_EQ(writeObject(back), linearFloatObject(keys, 0, 16000));
+}
+
+TEST(PipelineMaxWrite, BezierFloatKeys)
+{
+	TBytes def, r, table, z8(8, 0), one, k3005;
+	putF(def, 0.0f);
+	put32(r, 0);
+	put32(r, 4800);
+	put32(one, 0);
+	put32(k3005, 0x186);
+	for (int i = 0; i < 2; ++i)
+	{
+		put32(table, i * 4800);
+		put32(table, 0);
+		putF(table, (float)i);
+		putF(table, 0.25f);
+		putF(table, 0.5f);
+		putF(table, 7.0f);
+		putF(table, 8.0f);
+	}
+	TBytes bytes = concat({ leaf(0x2501, def), leaf(0x2500, z8), leaf(0x3002, one), leaf(0x3003, r), cont(0x2532, {}), cont(0x2533, {}), cont(0x2534, {}),
+	    leaf(0x2525, table), leaf(0x3005, k3005) });
+	CControlFloatBezier c(nullptr);
+	readObject(c, bytes);
+	ASSERT_EQ(c.keyCount(), 2u);
+	std::string err;
+	EXPECT_FALSE(c.setKeyTime(0, 4800, err));
+	EXPECT_FALSE(c.setKeyValue(2, 1.0f, err));
+	EXPECT_TRUE(c.setKeyTime(1, 9600, err));
+	EXPECT_TRUE(c.setKeyValue(0, 5.0f, err));
+	sint32 r0, r1;
+	ASSERT_TRUE(c.range(r0, r1));
+	EXPECT_EQ(r1, 9600);
+	EXPECT_EQ(c.keys()[1].InTan, 0.25f);
+	EXPECT_EQ(c.keys()[1].Extra[1], 8.0f);
+	EXPECT_TRUE(c.setKeyTime(1, 4800, err));
+	EXPECT_TRUE(c.setKeyValue(0, 0.0f, err));
+	EXPECT_EQ(writeObject(c), bytes);
+}
+
+namespace {
+
+TBytes onOffObject(uint32 initial, const std::vector<std::pair<uint32, uint32>> &keys)
+{
+	std::vector<TBytes> parts;
+	TBytes n;
+	put32(n, (uint32)keys.size());
+	parts.push_back(leaf(0x0130, n));
+	for (size_t i = 0; i < keys.size(); ++i)
+	{
+		TBytes t, f;
+		put32(t, keys[i].first);
+		put32(f, keys[i].second);
+		parts.push_back(leaf(0x0100, t));
+		parts.push_back(leaf(0x0110, f));
+	}
+	TBytes s;
+	put32(s, initial);
+	parts.push_back(leaf(0x0140, s));
+	return concat(parts);
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxWrite, OnOffController)
+{
+	std::vector<std::pair<uint32, uint32>> keys;
+	keys.push_back(std::make_pair(4800u, 1u));
+	TBytes bytes = onOffObject(1, keys);
+	COnOffController c(nullptr);
+	readObject(c, bytes);
+	COnOffController &oo = c;
+	ASSERT_TRUE(oo.valid());
+	EXPECT_TRUE(oo.initialState());
+	EXPECT_TRUE(oo.stateAt(0));
+	EXPECT_FALSE(oo.stateAt(4800));
+	std::string err;
+	std::vector<sint32> t;
+	t.push_back(160);
+	t.push_back(9600);
+	t.push_back(12000);
+	EXPECT_TRUE(oo.setToggleTimes(t, err)) << err;
+	EXPECT_TRUE(oo.setInitialState(false, err));
+	EXPECT_EQ(oo.toggleTimes(), t);
+	// Parse-time list and orphans stay in step: what is written is the edit.
+	std::vector<std::pair<uint32, uint32>> want;
+	want.push_back(std::make_pair(160u, 1u)); // first key keeps its flags
+	want.push_back(std::make_pair(9600u, 0u));
+	want.push_back(std::make_pair(12000u, 0u));
+	TBytes edited = writeObject(c);
+	EXPECT_EQ(edited, onOffObject(0, want));
+
+	COnOffController d(nullptr);
+	readObject(d, edited);
+	COnOffController &od = d;
+	EXPECT_TRUE(od.setToggleTimes(std::vector<sint32>(), err));
+	EXPECT_TRUE(od.setInitialState(true, err));
+	EXPECT_EQ(writeObject(d), onOffObject(1, std::vector<std::pair<uint32, uint32>>()));
+
+	// The keys put back with their flags give the bytes back
+	COnOffController e(nullptr);
+	readObject(e, bytes);
+	const std::vector<sint32> times = e.toggleTimes();
+	const std::vector<uint32> flags = e.keyFlags();
+	ASSERT_EQ(flags.size(), 1u);
+	EXPECT_EQ(flags[0], 1u);
+	EXPECT_TRUE(e.setToggleTimes(t, err));
+	EXPECT_TRUE(e.setToggleKeys(times, flags, err)) << err;
+	EXPECT_FALSE(e.setToggleKeys(times, std::vector<uint32>(), err));
+	EXPECT_EQ(writeObject(e), bytes);
+
+	// Chunks of another layout are not read, and say why
+	TBytes broken = concat({ leaf(0x0130, TBytes(4, 1)), leaf(0x0140, TBytes(4, 0)) });
+	COnOffController b(nullptr);
+	readObject(b, broken);
+	EXPECT_FALSE(b.valid());
+	EXPECT_FALSE(b.layoutError().empty());
+	bool state;
+	EXPECT_FALSE(b.stateAt(0, state));
+	EXPECT_FALSE(b.setStateAt0(true, err));
+	EXPECT_EQ(writeObject(b), broken);
+}
+
+TEST(PipelineMaxWrite, PlacementValues)
+{
+	// The old ParamBlock of a placement: entries 0 (U offset, constant) and 1 (V offset, animated).
+	TBytes f0;
+	putF(f0, 0.25f);
+	TBytes idx0, idx1;
+	put32(idx0, 0);
+	put32(idx1, 1);
+	TBytes pbBytes = concat({ leaf(0x0001, TBytes(4, 0)), leaf(0x0005, TBytes(2, 0)), cont(0x0002, { leaf(0x0003, idx0), leaf(0x0100, f0) }),
+	    cont(0x0002, { leaf(0x0003, idx1), leaf(0x0200, TBytes()) }) });
+	CParamBlock pb(nullptr);
+	readObject(pb, pbBytes);
+	TBytes flags, chan;
+	put32(flags, 0x50000003);
+	put32(chan, 1);
+	TBytes uvBytes = concat({ leaf(0x9002, flags), leaf(0x900b, chan) });
+	CStdUVGen uv(nullptr);
+	readObject(uv, uvBytes);
+	uv.setReference(0, &pb);
+	CStdUVGen &pl = uv;
+	ASSERT_TRUE(pl.valid());
+	EXPECT_TRUE(pl.wrapU());
+	EXPECT_TRUE(pl.isAnimated(CStdUVGen::VOffset));
+	std::string err;
+	EXPECT_FALSE(pl.setValue(CStdUVGen::VOffset, 1.0f, err));
+	EXPECT_FALSE(pl.setValue(CStdUVGen::WAngle, 1.0f, err));
+	EXPECT_FALSE(pl.setMapChannel(100, err));
+	EXPECT_TRUE(pl.setValue(CStdUVGen::UOffset, 0.75f, err));
+	EXPECT_TRUE(pl.setWrap(false, true, err));
+	EXPECT_TRUE(pl.setMapChannel(2, err));
+	float v;
+	ASSERT_TRUE(pl.value(CStdUVGen::UOffset, v));
+	EXPECT_EQ(v, 0.75f);
+	// The placement's own chunks (its reference would need a scene to be written back).
+	TBytes flags2, chan2, f1;
+	put32(flags2, 0x50000002);
+	put32(chan2, 2);
+	putF(f1, 0.75f);
+	const CStorageContainer::TStorageObjectContainer &orphans = uv.orphanedChunks();
+	ASSERT_EQ(orphans.size(), 2u);
+	EXPECT_EQ(dynamic_cast<CStorageRaw *>(orphans.front().second)->Value, flags2);
+	EXPECT_EQ(dynamic_cast<CStorageRaw *>(orphans.back().second)->Value, chan2);
+	EXPECT_EQ(writeObject(pb), concat({ leaf(0x0001, TBytes(4, 0)), leaf(0x0005, TBytes(2, 0)), cont(0x0002, { leaf(0x0003, idx0), leaf(0x0100, f1) }), cont(0x0002, { leaf(0x0003, idx1), leaf(0x0200, TBytes()) }) }));
+	uv.setReference(0, nullptr);
+}
+
+namespace {
+
+// The buffers of a poly mesh: a quad on the vertices 3 0 4 1 (cut from its corner 0 to its corner 2), a triangle on
+// the vertices 2 4 0 and, with withEmpty, a face without a vertex; then the channel count (0x0120) and the chunks
+// given
+TBytes polyBuffers(const std::vector<TBytes> &chunks, bool withEmpty = false, const TBytes &count = TBytes())
+{
+	TBytes verts;
+	put32(verts, 5);
+	for (uint32 i = 0; i < 5; ++i)
+	{
+		put32(verts, 0);
+		putF(verts, (float)i);
+		putF(verts, (float)(i * i));
+		putF(verts, 0.f);
+	}
+	TBytes faces;
+	put32(faces, withEmpty ? 3 : 2);
+	for (uint32 v : { 4u, 3u, 0u, 4u, 1u })
+		put32(faces, v);
+	put16(faces, 0x0020);
+	put32(faces, 0);
+	put32(faces, 2);
+	for (uint32 v : { 3u, 2u, 4u, 0u })
+		put32(faces, v);
+	put16(faces, 0x0000);
+	if (withEmpty)
+	{
+		put32(faces, 0);
+		put16(faces, 0x0000);
+	}
+	TBytes two;
+	put32(two, 2);
+	std::vector<TBytes> parts;
+	parts.push_back(leaf(0x0100, verts));
+	parts.push_back(leaf(0x011a, faces));
+	parts.push_back(count.empty() ? leaf(0x0120, two) : count);
+	parts.insert(parts.end(), chunks.begin(), chunks.end());
+	return concat(parts);
+}
+
+TBytes u32Leaf(uint16 id, uint32 v)
+{
+	TBytes b;
+	put32(b, v);
+	return leaf(id, b);
+}
+
+// The map vertices: a count, then the vertices (vertex i at (base + i / 8, 1 - i / 8, 0))
+TBytes mapVertsLeaf(uint32 count, float base = 0.f, uint32 stored = ~0u)
+{
+	TBytes b;
+	put32(b, count);
+	for (uint32 i = 0; i < (stored == ~0u ? count : stored); ++i)
+	{
+		putF(b, base + 0.125f * (float)i);
+		putF(b, 1.f - 0.125f * (float)i);
+		putF(b, 0.f);
+	}
+	return leaf(0x0128, b);
+}
+
+TBytes mapFacesLeaf(const std::vector<uint32> &words)
+{
+	TBytes b;
+	for (size_t i = 0; i < words.size(); ++i)
+		put32(b, words[i]);
+	return leaf(0x012b, b);
+}
+
+// The map faces of a channel that fits polyBuffers: the quad, then the triangle
+const std::vector<uint32> s_GoodFaces = { 4, 5, 1, 0, 2, 3, 0, 4, 2 };
+
+TBytes polyChannel(uint32 index, uint32 mapVerts, const std::vector<uint32> &faces = s_GoodFaces, float base = 0.f)
+{
+	return concat({ u32Leaf(0x0124, index), mapVertsLeaf(mapVerts, base), mapFacesLeaf(faces) });
+}
+
+// The map channels of buffers read from bytes, then the check that the buffers write back as read
+struct CPolyRead
+{
+	explicit CPolyRead(const TBytes &bytes)
+	    : Bytes(bytes)
+	{
+		readObject(Buffers, bytes);
+		Buffers.polyMapChannels(Channels);
+	}
+	~CPolyRead() { EXPECT_EQ(writeObject(Buffers), Bytes) << "the buffers are not written back as read"; }
+	TBytes Bytes;
+	STORAGE::CGeomBuffers Buffers;
+	std::vector<STORAGE::CGeomBuffers::CPolyMapChannelView> Channels;
+};
+
+// The problem of the one map channel of buffers
+std::string polyProblem(const std::vector<TBytes> &chunks, bool withEmpty = false, const TBytes &count = TBytes())
+{
+	CPolyRead r(polyBuffers(chunks, withEmpty, count));
+	EXPECT_EQ(r.Channels.size(), 1u);
+	return r.Channels.empty() ? std::string("no channel") : r.Channels[0].Problem;
+}
+
+std::vector<uint32> flat(const std::vector<STORAGE::CGeomTriIndex> &tris)
+{
+	std::vector<uint32> r;
+	for (size_t i = 0; i < tris.size(); ++i)
+	{
+		r.push_back(tris[i].a);
+		r.push_back(tris[i].b);
+		r.push_back(tris[i].c);
+	}
+	return r;
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxWrite, PolyMapChannels)
+{
+	// Two channels: each group takes the map vertices and faces that follow its index
+	{
+		CPolyRead r(polyBuffers({ polyChannel(0, 3, { 4, 0, 1, 2, 0, 3, 2, 1, 0 }, 0.5f), polyChannel(2, 6) }));
+		ASSERT_EQ(r.Channels.size(), 2u);
+		const STORAGE::CGeomBuffers::CPolyMapChannelView &c0 = r.Channels[0], &c2 = r.Channels[1];
+		EXPECT_TRUE(c0.HasIndex && c2.HasIndex);
+		EXPECT_EQ(c0.Channel, 0);
+		EXPECT_EQ(c2.Channel, 2);
+		EXPECT_EQ(c0.Problem, std::string());
+		EXPECT_EQ(c2.Problem, std::string());
+		ASSERT_TRUE(c0.Verts && c0.Faces && c2.Verts && c2.Faces);
+		ASSERT_EQ(c0.Verts->size(), 3u);
+		EXPECT_EQ((*c0.Verts)[2], NLMISC::CVector(0.75f, 0.75f, 0.f));
+		ASSERT_EQ(c2.Verts->size(), 6u);
+		EXPECT_EQ((*c2.Verts)[5], NLMISC::CVector(0.625f, 0.375f, 0.f));
+		ASSERT_EQ(c0.Faces->size(), 2u);
+		EXPECT_EQ((*c0.Faces)[0], (std::vector<uint32> { 0, 1, 2, 0 }));
+		EXPECT_EQ((*c0.Faces)[1], (std::vector<uint32> { 2, 1, 0 }));
+		ASSERT_EQ(c2.Faces->size(), 2u);
+		EXPECT_EQ((*c2.Faces)[0], (std::vector<uint32> { 5, 1, 0, 2 }));
+		EXPECT_EQ((*c2.Faces)[1], (std::vector<uint32> { 0, 4, 2 }));
+
+		// The triangles by corner, and by vertex through the corners: the quad 3 0 4 1 cut from its corner 0 to its
+		// corner 2 gives the corners (1 2 0) and (2 3 0), the triangle 2 4 0 the corners (1 2 0)
+		const std::vector<STORAGE::CGeomPolyFaceInfo> *faces = r.Buffers.polyFaces();
+		ASSERT_TRUE(faces && faces->size() == 2);
+		std::vector<STORAGE::CGeomTriIndex> tris, corners;
+		CGeomObject::triangulatePolyFaceCorners(corners, (*faces)[0]);
+		CGeomObject::triangulatePolyFace(tris, (*faces)[0]);
+		EXPECT_EQ(flat(corners), (std::vector<uint32> { 1, 2, 0, 2, 3, 0 }));
+		EXPECT_EQ(flat(tris), (std::vector<uint32> { 0, 4, 3, 4, 1, 3 }));
+		corners.clear();
+		tris.clear();
+		CGeomObject::triangulatePolyFaceCorners(corners, (*faces)[1]);
+		CGeomObject::triangulatePolyFace(tris, (*faces)[1]);
+		EXPECT_EQ(flat(corners), (std::vector<uint32> { 1, 2, 0 }));
+		EXPECT_EQ(flat(tris), (std::vector<uint32> { 4, 0, 2 }));
+	}
+
+	// A negative index is a hidden channel: read as such, without a problem
+	{
+		CPolyRead r(polyBuffers({ polyChannel(0xffffffffu, 6) }));
+		ASSERT_EQ(r.Channels.size(), 1u);
+		EXPECT_TRUE(r.Channels[0].HasIndex);
+		EXPECT_EQ(r.Channels[0].Channel, -1);
+		EXPECT_EQ(r.Channels[0].Problem, std::string());
+	}
+
+	// A face without a vertex has a map face of degree 0
+	{
+		std::vector<uint32> words = s_GoodFaces;
+		words.push_back(0);
+		CPolyRead r(polyBuffers({ polyChannel(1, 6, words) }, true));
+		ASSERT_EQ(r.Channels.size(), 1u);
+		EXPECT_EQ(r.Channels[0].Problem, std::string());
+		ASSERT_TRUE(r.Channels[0].Faces && r.Channels[0].Faces->size() == 3);
+		EXPECT_TRUE((*r.Channels[0].Faces)[2].empty());
+		words.back() = 1;
+		words.push_back(0);
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6, words) }, true), "has a map face of 1 corners for face 2 of 0 corners");
+	}
+
+	// Chunks of another form load and save as read; the channel says what is wrong with it
+	{
+		TBytes shortIndex;
+		put16(shortIndex, 1);
+		EXPECT_EQ(polyProblem({ leaf(0x0124, shortIndex), mapVertsLeaf(6), mapFacesLeaf(s_GoodFaces) }), "has an index that is not readable");
+		EXPECT_EQ(polyProblem({ cont(0x0124, { leaf(0x0001, TBytes(4, 0)) }), mapVertsLeaf(6), mapFacesLeaf(s_GoodFaces) }),
+		    "has an index that is not readable");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapVertsLeaf(6, 0.f, 5), mapFacesLeaf(s_GoodFaces) }), "has map vertices that are not readable");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), leaf(0x0128, TBytes()), mapFacesLeaf(s_GoodFaces) }), "has map vertices that are not readable");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), cont(0x0128, { leaf(0x0001, TBytes(4, 0)) }), mapFacesLeaf(s_GoodFaces) }),
+		    "has map vertices that are not readable");
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6, { 4, 5, 1, 0, 2, 9, 0 }) }), "has map faces that are not readable");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapVertsLeaf(6), leaf(0x012b, TBytes(6, 0)) }), "has map faces that are not readable");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapVertsLeaf(6), cont(0x012b, { leaf(0x0001, TBytes(4, 0)) }) }),
+		    "has map faces that are not readable");
+		// the channel count is not read: another form of it changes nothing
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6) }, false, leaf(0x0120, shortIndex)), std::string());
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6) }, false, cont(0x0120, { leaf(0x0001, TBytes(4, 0)) })), std::string());
+	}
+
+	// What does not fit
+	{
+		EXPECT_EQ(polyProblem({ mapVertsLeaf(6), mapFacesLeaf(s_GoodFaces) }), "is stored without its index");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapFacesLeaf(s_GoodFaces) }), "is stored without its map vertices");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapVertsLeaf(6) }), "is stored without its map faces");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapVertsLeaf(6), mapVertsLeaf(6), mapFacesLeaf(s_GoodFaces) }), "stores its map vertices twice");
+		EXPECT_EQ(polyProblem({ u32Leaf(0x0124, 1), mapVertsLeaf(6), mapFacesLeaf(s_GoodFaces), mapFacesLeaf(s_GoodFaces) }),
+		    "stores its map faces twice");
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6, { 4, 5, 1, 0, 2, 3, 0, 4, 2, 3, 0, 1, 2 }) }), "has 3 map faces for 2 faces");
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6, { 3, 5, 1, 0, 3, 0, 4, 2 }) }), "has a map face of 3 corners for face 0 of 4 corners");
+		EXPECT_EQ(polyProblem({ polyChannel(1, 6, { 4, 5, 1, 0, 6, 3, 0, 4, 2 }) }), "uses map vertex 6 of 6 on face 0");
+	}
+
+	// An index stored more than once: no copy is used, whichever fits
+	{
+		CPolyRead r(polyBuffers({ polyChannel(1, 6), polyChannel(2, 6), polyChannel(1, 6, { 4, 5, 1, 0, 9, 3, 0, 4, 2 }) }));
+		ASSERT_EQ(r.Channels.size(), 3u);
+		EXPECT_EQ(r.Channels[0].Problem, "is stored 2 times");
+		EXPECT_EQ(r.Channels[1].Problem, std::string());
+		EXPECT_EQ(r.Channels[2].Problem, "is stored 2 times");
+	}
+}
+
+namespace {
+
+TBytes metaString(uint16 id, const std::string &s)
+{
+	TBytes b;
+	put32(b, (uint32)(s.size() + 1));
+	putStr(b, s);
+	b.push_back(0);
+	return leaf(id, b);
+}
+
+TBytes metaCount(uint32 n)
+{
+	TBytes b;
+	put32(b, n);
+	return leaf(0x0060, b);
+}
+
+TBytes metaInt(sint32 v)
+{
+	TBytes b;
+	put32(b, (uint32)v);
+	return leaf(0x0003, b);
+}
+
+TBytes metaParam(const std::string &name, const std::string &type)
+{
+	return cont(0x0007, { metaCount(2), metaString(0x0006, name), cont(0x0007, { metaCount(2), metaString(0x0006, "type"), metaString(0x0006, type) }) });
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxWrite, ConfigScriptSchema)
+{
+	CConfigScriptHeader h;
+	h.SuperClassID = 0xc00;
+	h.ClassID = NLMISC::CClassId(0x64c75fec, 0x222b9eb9);
+	CStorageStream hs;
+	h.serial(hs);
+	TBytes block = cont(0x0007, { metaCount(6), metaString(0x0006, "main"), metaInt(1), metaInt(2), cont(0x0007, { metaCount(2), metaString(0x0006, "rollout"), metaString(0x0006, "NelParams") }), metaParam("bLightMap", "boolean"), metaParam("fZBias", "float") });
+	TBytes bytes = concat({ cont(0x2180, { cont(0x0040, { leaf(0x0050, hs.buffer()), cont(0x0007, { metaCount(1), block }) }) }) });
+	CConfig config;
+	readObject(config, bytes);
+	SScriptClassDef def;
+	std::string err;
+	ASSERT_TRUE(CNelMaterial::definition(config, def, err)) << err;
+	ASSERT_EQ(def.Blocks.size(), 1u);
+	EXPECT_EQ(def.Blocks[0].Name, "main");
+	EXPECT_EQ(def.Blocks[0].BlockId, 1);
+	EXPECT_EQ(def.Blocks[0].RefIndex, 2);
+	ASSERT_EQ(def.Blocks[0].Keywords.size(), 1u);
+	EXPECT_EQ(def.Blocks[0].Keywords[0].second, "NelParams");
+	uint bi = 9;
+	uint16 id = 9;
+	EXPECT_TRUE(def.findParam("fzbias", bi, id));
+	EXPECT_EQ(bi, 0u);
+	EXPECT_EQ(id, 1);
+	EXPECT_EQ(def.Blocks[0].Params[0].Type, "boolean");
+	EXPECT_FALSE(def.findParam("bColorVertex", bi, id));
+	EXPECT_FALSE(config.findScriptClass(0xc10, NLMISC::CClassId(0x64c75fec, 0x222b9eb9), def, err));
+	EXPECT_TRUE(err.empty());
+
+	// A file without scripted plugin instances: an empty 0x2180 leaf, no definition, no error.
+	CConfig empty;
+	readObject(empty, concat({ leaf(0x2180, TBytes()) }));
+	std::vector<SScriptClassDef> all;
+	EXPECT_TRUE(empty.scriptClasses(all, err));
+	EXPECT_TRUE(all.empty());
+	EXPECT_FALSE(CNelMaterial::definition(empty, def, err));
+	EXPECT_FALSE(err.empty());
+}
+
+TEST(PipelineMaxWrite, ParamBlock2TabSetters)
+{
+	TBytes intTab, floatTab, colorTab, refTab;
+	put32(intTab, 2);
+	intTab.push_back(0x40);
+	put32(intTab, 7);
+	intTab.push_back(0x00); // not stored as a constant
+	put32(intTab, 8);
+	put32(floatTab, 1);
+	floatTab.push_back(0x40);
+	putF(floatTab, 0.5f);
+	put32(colorTab, 1);
+	colorTab.push_back(0x40);
+	putF(colorTab, 0.1f);
+	putF(colorTab, 0.2f);
+	putF(colorTab, 0.3f);
+	put32(refTab, 1);
+	refTab.push_back(0x40);
+	put32(refTab, 0xffffffffu);
+	TBytes bytes = concat({ pb2Header(0, 4), record(0, CParamBlock2::TYPE_INT | CParamBlock2::TYPE_TAB_FLAG, 0x40, intTab),
+	    record(1, CParamBlock2::TYPE_FLOAT | CParamBlock2::TYPE_TAB_FLAG, 0x40, floatTab), record(2, CParamBlock2::TYPE_RGBA | CParamBlock2::TYPE_TAB_FLAG, 0x40, colorTab),
+	    record(3, CParamBlock2::TYPE_TEXMAP | CParamBlock2::TYPE_TAB_FLAG, 0x40, refTab) });
+	CParamBlock2 pb(nullptr);
+	readObject(pb, bytes);
+	EXPECT_TRUE(pb.setTabInt(0, 0, 9));
+	EXPECT_FALSE(pb.setTabInt(0, 1, 9)); // not an inline constant element
+	EXPECT_FALSE(pb.setTabInt(0, 2, 9)); // no such element
+	EXPECT_FALSE(pb.setTabInt(1, 0, 9)); // a float tab
+	EXPECT_TRUE(pb.setTabFloat(1, 0, 1.5f));
+	EXPECT_FALSE(pb.setTabFloat(0, 0, 1.5f));
+	const float c[3] = { 0.7f, 0.8f, 0.9f };
+	EXPECT_TRUE(pb.setTabColor(2, 0, c));
+	EXPECT_FALSE(pb.setTabColor(1, 0, c));
+	// A storage index needs a scene that holds the object; -1 (none) is always taken
+	EXPECT_FALSE(pb.setTabRefIndex(3, 0, 5));
+	EXPECT_FALSE(pb.setTabRefIndex(3, 0, -2));
+	EXPECT_TRUE(pb.setTabRefIndex(3, 0, -1));
+	EXPECT_EQ(pb.tabReference(3, 0), nullptr);
+	TBytes intTab2 = intTab, floatTab2, colorTab2;
+	intTab2[5] = 9;
+	put32(floatTab2, 1);
+	floatTab2.push_back(0x40);
+	putF(floatTab2, 1.5f);
+	put32(colorTab2, 1);
+	colorTab2.push_back(0x40);
+	putF(colorTab2, 0.7f);
+	putF(colorTab2, 0.8f);
+	putF(colorTab2, 0.9f);
+	EXPECT_EQ(writeObject(pb), concat({ pb2Header(0, 4), record(0, CParamBlock2::TYPE_INT | CParamBlock2::TYPE_TAB_FLAG, 0x40, intTab2),
+	                               record(1, CParamBlock2::TYPE_FLOAT | CParamBlock2::TYPE_TAB_FLAG, 0x40, floatTab2),
+	                               record(2, CParamBlock2::TYPE_RGBA | CParamBlock2::TYPE_TAB_FLAG, 0x40, colorTab2),
+	                               record(3, CParamBlock2::TYPE_TEXMAP | CParamBlock2::TYPE_TAB_FLAG, 0x40, refTab) }));
+}
+
+TEST(PipelineMaxWrite, LinearKeysOfAnUnknownLayoutAreRefused)
+{
+	std::vector<CStorageLinFloatKey> keys;
+	keys.push_back(lk(0, 0, 1.0f));
+	TBytes bytes = linearFloatObject(keys, 0, 0);
+	// One byte more in the key table (chunk 0x2511 is the 8th chunk)
+	TBytes table;
+	put32(table, 0);
+	put32(table, 0);
+	putF(table, 1.0f);
+	table.push_back(0);
+	TBytes def, r, z8(8, 0), one, k3005;
+	putF(def, 0.0f);
+	put32(r, 0);
+	put32(r, 0);
+	put32(one, 1);
+	put32(k3005, 0x186);
+	TBytes odd = concat({ leaf(0x2501, def), leaf(0x2500, z8), leaf(0x3002, one), leaf(0x3003, r), cont(0x2532, {}), cont(0x2533, {}), cont(0x2534, {}),
+	    leaf(0x2511, table), leaf(0x3005, k3005) });
+	CControlFloatLinear c(nullptr);
+	readObject(c, odd);
+	EXPECT_EQ(c.keyCount(), 0u);
+	std::string err;
+	EXPECT_FALSE(c.setKeys(keys, err));
+	EXPECT_NE(err.find("not a whole number of keys"), std::string::npos) << err;
+	EXPECT_EQ(writeObject(c), odd);
+	// One key at tick 0 holds the value at tick 0
+	CControlFloatLinear k(nullptr);
+	readObject(k, bytes);
+	EXPECT_TRUE(k.canSetValueAt0(err)) << err;
+	EXPECT_TRUE(k.setValueAt0(2.0f, err)) << err;
+	float v;
+	ASSERT_TRUE(k.floatValueAt0(v));
+	EXPECT_EQ(v, 2.0f);
+}
+
+TEST(PipelineMaxWrite, MtlBaseNameRaw)
+{
+	TBytes odd = utf16("Map");
+	odd.push_back(0x41); // an odd byte
+	TBytes bare = concat({ leaf(0x4001, odd) });
+	CMtlBase m(nullptr);
+	readObject(m, bare);
+	ASSERT_TRUE(m.nameBytes());
+	const TBytes stored = *m.nameBytes();
+	std::string err;
+	// the reader drops the odd byte, which an edit would not write back
+	EXPECT_FALSE(m.setName("X", err));
+	EXPECT_NE(err.find("not whole UTF-16 characters"), std::string::npos) << err;
+	TBytes one = utf16("X");
+	EXPECT_TRUE(m.setNameRaw(one, err)) << err;
+	EXPECT_TRUE(m.setNameRaw(stored, err)) << err;
+	EXPECT_EQ(writeObject(m), bare);
+	// A NUL in the stored name, at its end or inside, is not written over either
+	TBytes trailing = utf16("Map");
+	put16(trailing, 0);
+	CMtlBase t(nullptr);
+	readObject(t, concat({ leaf(0x4001, trailing) }));
+	EXPECT_FALSE(t.setName("Map", err));
+	EXPECT_NE(err.find("has a NUL at character 3 of 4"), std::string::npos) << err;
+	EXPECT_EQ(writeObject(t), concat({ leaf(0x4001, trailing) }));
+}
+
+TEST(PipelineMaxWrite, ClassDirectoryKeysOnSuperclass)
+{
+	// "Placement" and "Output" share class id (0x100, 0) under superclasses 0xc20 and 0xc40.
+	std::vector<TBytes> entries;
+	const uint32 sclass[2] = { 0xc20, 0xc40 };
+	const char *names[2] = { "Placement", "Output" };
+	for (int i = 0; i < 2; ++i)
+	{
+		CClassEntryHeader h;
+		h.DllIndex = -1;
+		h.ClassId = NLMISC::CClassId(0x100, 0);
+		h.SuperClassId = sclass[i];
+		CStorageStream hs;
+		h.serial(hs);
+		entries.push_back(cont(0x2040, { leaf(0x2060, hs.buffer()), leaf(0x2042, utf16(names[i])) }));
+	}
+	CClassDirectory3 cd(nullptr);
+	readObject(cd, concat(entries));
+	uint16 index = 99;
+	ASSERT_TRUE(cd.findIndex(0xc20, NLMISC::CClassId(0x100, 0), index));
+	EXPECT_EQ(index, 0);
+	ASSERT_TRUE(cd.findIndex(0xc40, NLMISC::CClassId(0x100, 0), index));
+	EXPECT_EQ(index, 1);
+	EXPECT_FALSE(cd.findIndex(0xc30, NLMISC::CClassId(0x100, 0), index));
+	EXPECT_EQ(writeObject(cd), concat(entries));
+}
+
+TEST(PipelineMaxWrite, StorageIndexOfUnknownObjectThrows)
+{
+	CSceneClassContainer c(nullptr, nullptr, nullptr, nullptr);
+	CMtlBase m(nullptr);
+	EXPECT_THROW(c.getOrCreateStorageIndex(&m), EStorage);
+	uint32 index;
+	EXPECT_FALSE(c.findStorageIndex(&m, index));
+}
+
+namespace {
+
+/// A block of one string record of this payload, read; the setters on it must refuse and change nothing
+void expectStringRefused(const TBytes &payload, const char *reason)
+{
+	SCOPED_TRACE(reason);
+	const TBytes bytes = concat({ pb2Header(0, 1), record(0, CParamBlock2::TYPE_STRING, 0x40, payload) });
+	CParamBlock2 pb(nullptr);
+	readObject(pb, bytes);
+	std::string err;
+	EXPECT_FALSE(pb.canWrite(0, err));
+	EXPECT_NE(err.find("parameter 0 (type 0x8) of block 0"), std::string::npos) << err;
+	EXPECT_NE(err.find(reason), std::string::npos) << err;
+	EXPECT_FALSE(pb.setString(0, "abc", err));
+	EXPECT_NE(err.find(reason), std::string::npos) << err;
+	EXPECT_FALSE(pb.setStringRaw(0, "abc", false, err));
+	EXPECT_EQ(writeObject(pb), bytes);
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxWrite, StringRecordsOfAnotherFormAreRefused)
+{
+	// The canonical form takes the edit
+	{
+		const TBytes bytes = concat({ pb2Header(0, 1), record(0, CParamBlock2::TYPE_STRING, 0x40, strPayload("abc")) });
+		CParamBlock2 pb(nullptr);
+		readObject(pb, bytes);
+		std::string err;
+		EXPECT_TRUE(pb.canWrite(0, err)) << err;
+		EXPECT_TRUE(pb.setString(0, "xyz", err)) << err;
+		EXPECT_EQ(writeObject(pb), concat({ pb2Header(0, 1), record(0, CParamBlock2::TYPE_STRING, 0x40, strPayload("xyz")) }));
+	}
+	TBytes after = strPayload("abc");
+	after.push_back(0x5a);
+	after.push_back(0x5b);
+	expectStringRefused(after, "the length of the string says 4 bytes and 6 follow it");
+	TBytes twoNuls;
+	put32(twoNuls, 5);
+	putStr(twoNuls, "abc");
+	twoNuls.push_back(0);
+	twoNuls.push_back(0);
+	expectStringRefused(twoNuls, "has a NUL at character 3 of 4");
+	TBytes longer;
+	put32(longer, 10);
+	putStr(longer, "abc");
+	longer.push_back(0);
+	expectStringRefused(longer, "the length of the string says 10 bytes and 4 follow it");
+	TBytes inside;
+	put32(inside, 5);
+	putStr(inside, "a");
+	inside.push_back(0);
+	putStr(inside, "bc");
+	inside.push_back(0);
+	expectStringRefused(inside, "has a NUL at character 1 of 4");
+	TBytes unterminated;
+	put32(unterminated, 3);
+	putStr(unterminated, "abc");
+	expectStringRefused(unterminated, "has no terminating NUL");
+	TBytes nullAndMore = nullStrPayload();
+	nullAndMore.push_back(0);
+	expectStringRefused(nullAndMore, "the null string is followed by 1 bytes");
+	TBytes cut;
+	put16(cut, 3);
+	expectStringRefused(cut, "the record ends inside the length of its string");
+}
+
+TEST(PipelineMaxWrite, ValueRecordsOfAnotherFormAreRefused)
+{
+	// a float record with bytes after its value, a colour record of 16 bytes
+	TBytes f;
+	putF(f, 1.0f);
+	put32(f, 7);
+	TBytes c;
+	for (int i = 0; i < 4; ++i) putF(c, 0.5f);
+	const TBytes bytes = concat({ pb2Header(0, 2), record(0, CParamBlock2::TYPE_FLOAT, 0x40, f), record(1, CParamBlock2::TYPE_RGBA, 0x40, c) });
+	CParamBlock2 pb(nullptr);
+	readObject(pb, bytes);
+	std::string err;
+	EXPECT_FALSE(pb.canWrite(0, err));
+	EXPECT_NE(err.find("holds 8 bytes after its header where its value takes 4"), std::string::npos) << err;
+	EXPECT_FALSE(pb.setFloat(0, 2.0f));
+	EXPECT_FALSE(pb.canWrite(1, err));
+	EXPECT_NE(err.find("holds 16 bytes after its header where its value takes 12"), std::string::npos) << err;
+	const float rgb[3] = { 1.f, 0.f, 0.f };
+	EXPECT_FALSE(pb.setColor(1, rgb));
+	EXPECT_EQ(writeObject(pb), bytes);
+
+	// the value leaf of an old ParamBlock entry of 8 bytes: the reader takes no value of it, the setters
+	// write none
+	TBytes f8;
+	putF(f8, 0.25f);
+	put32(f8, 0);
+	TBytes idx0;
+	put32(idx0, 0);
+	const TBytes old = concat({ leaf(0x0001, TBytes(4, 0)), leaf(0x0005, TBytes(2, 0)), cont(0x0002, { leaf(0x0003, idx0), leaf(0x0100, f8) }) });
+	CParamBlock opb(nullptr);
+	readObject(opb, old);
+	EXPECT_FALSE(opb.canWrite(0, err));
+	EXPECT_NE(err.find("entry 0 of the parameter block"), std::string::npos) << err;
+	EXPECT_FALSE(opb.setFloat(0, 0.5f));
+	EXPECT_EQ(writeObject(opb), old);
+}
+
+namespace {
+
+/// An AppData chunk stream of one script entry
+TBytes scriptAppData(uint32 subId, const TBytes &value)
+{
+	TBytes key;
+	put32(key, STORAGE::CAppData::ScriptClassId.a());
+	put32(key, STORAGE::CAppData::ScriptClassId.b());
+	put32(key, STORAGE::CAppData::ScriptSuperClassId);
+	put32(key, subId);
+	put32(key, (uint32)value.size());
+	TBytes one;
+	put32(one, 1);
+	return concat({ leaf(0x0100, one), cont(0x0110, { leaf(0x0120, key), leaf(0x0130, value) }) });
+}
+
+} /* anonymous namespace */
+
+// An entry the reference dialog wrote from its buffer (the text, a NUL and what the buffer held behind it, or the
+// buffer without a terminator) is replaced or taken out like any other, and its bytes put it back as it was
+TEST(PipelineMaxWrite, ScriptAppDataOfAnotherFormIsReplacedAndPutBack)
+{
+	const uint32 id = 1423062700;
+	std::string s, why;
+	{
+		TBytes value;
+		putStr(value, "C:\\interfaces\\a.max");
+		value.push_back(0);
+		STORAGE::CAppData ad;
+		readObject(ad, scriptAppData(id, value));
+		ASSERT_TRUE(ad.getScriptString(id, s));
+		EXPECT_TRUE(ad.scriptStringWritable(id, why)) << why;
+		EXPECT_FALSE(ad.setScriptString(id, std::string("a\0b", 3)));
+		EXPECT_TRUE(ad.setScriptString(id, "b"));
+		TBytes b;
+		putStr(b, "b");
+		b.push_back(0);
+		EXPECT_EQ(writeObject(ad), scriptAppData(id, b));
+	}
+	// a NUL inside: the text is what is before it, the write replaces the whole value, and the bytes read before the
+	// write put the entry back as the file had it
+	{
+		TBytes inside;
+		putStr(inside, "a");
+		inside.push_back(0);
+		putStr(inside, "z");
+		inside.push_back(0);
+		const TBytes bytes = scriptAppData(id, inside);
+		STORAGE::CAppData ad;
+		readObject(ad, bytes);
+		ASSERT_TRUE(ad.getScriptString(id, s));
+		EXPECT_EQ(s, std::string("a\0z", 3));
+		ASSERT_TRUE(ad.getScriptText(id, s));
+		EXPECT_EQ(s, "a");
+		EXPECT_TRUE(ad.scriptStringWritable(id, why)) << why;
+		std::vector<uint8> before;
+		uint32 position = 99;
+		ASSERT_TRUE(ad.getScriptBytes(id, before, &position));
+		EXPECT_EQ(before, inside);
+		EXPECT_EQ(position, 0u);
+		ASSERT_TRUE(ad.setScriptString(id, "b"));
+		ASSERT_TRUE(ad.getScriptString(id, s));
+		EXPECT_EQ(s, "b");
+		ASSERT_TRUE(ad.setScriptBytes(id, before, position, why)) << why;
+		ASSERT_TRUE(ad.getScriptString(id, s));
+		EXPECT_EQ(s, std::string("a\0z", 3));
+		// taken out, and put back
+		ASSERT_TRUE(ad.eraseScriptString(id, why)) << why;
+		EXPECT_FALSE(ad.hasScriptEntry(id));
+		ASSERT_TRUE(ad.setScriptBytes(id, before, position, why)) << why;
+		EXPECT_EQ(writeObject(ad), bytes);
+		// written with the new text, the entry is in the form of any written one
+		STORAGE::CAppData changed;
+		readObject(changed, bytes);
+		ASSERT_TRUE(changed.setScriptString(id, "b"));
+		TBytes b;
+		putStr(b, "b");
+		b.push_back(0);
+		EXPECT_EQ(writeObject(changed), scriptAppData(id, b));
+	}
+	// no terminator: the readers see no text (an entry without one reads as absent), the write gives it one
+	{
+		TBytes open;
+		putStr(open, "abc");
+		const TBytes bytes = scriptAppData(id, open);
+		STORAGE::CAppData ad;
+		readObject(ad, bytes);
+		EXPECT_FALSE(ad.getScriptString(id, s));
+		EXPECT_TRUE(ad.hasScriptEntry(id));
+		EXPECT_TRUE(ad.scriptStringWritable(id, why)) << why;
+		std::vector<uint8> before;
+		ASSERT_TRUE(ad.getScriptBytes(id, before));
+		EXPECT_EQ(before, open);
+		ASSERT_TRUE(ad.setScriptString(id, "b"));
+		ASSERT_TRUE(ad.getScriptString(id, s));
+		EXPECT_EQ(s, "b");
+		ASSERT_TRUE(ad.setScriptBytes(id, before, 0, why)) << why;
+		EXPECT_EQ(writeObject(ad), bytes);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// The document helper on the sample file
+
+namespace {
+
+struct SStreams
+{
+	std::vector<std::pair<std::string, TBytes>> S;
+	bool operator==(const SStreams &o) const { return S == o.S; }
+};
+
+SStreams readStreams(const std::string &path)
+{
+	SStreams r;
+	CStorageOleIn in;
+	EXPECT_TRUE(in.open(path)) << path;
+	for (size_t i = 0; i < in.streamNames().size(); ++i)
+	{
+		r.S.push_back(std::make_pair(in.streamNames()[i], TBytes()));
+		in.readStream(in.streamNames()[i], r.S.back().second);
+	}
+	return r;
+}
+
+class CSampleFile : public ::testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		m_Sample = PIPELINE_MAX_TEST_SAMPLE;
+		// A folder name outside ASCII: the reader, the writer and the replace take UTF-8 paths.
+		m_Dir = std::string(PIPELINE_MAX_TEST_SCRATCH) + "/\xc3\xa9"
+		                                                 "dit\xc3\xa9_"
+		    + ::testing::UnitTest::GetInstance()->current_test_info()->name() + "/";
+		NLMISC::CFile::createDirectoryTree(m_Dir);
+		m_File = m_Dir + "street.max";
+		if (NLMISC::CFile::fileExists(m_File)) NLMISC::CFile::deleteFile(m_File);
+		if (NLMISC::CFile::fileExists(m_File + ".bak")) NLMISC::CFile::deleteFile(m_File + ".bak");
+		ASSERT_TRUE(NLMISC::CFile::copyFile(m_File, m_Sample));
+		m_Orig = readStreams(m_Sample);
+	}
+	void TearDown() override
+	{
+		std::vector<std::string> files;
+		NLMISC::CPath::getPathContent(m_Dir, false, false, true, files);
+		for (size_t i = 0; i < files.size(); ++i) NLMISC::CFile::deleteFile(files[i]);
+		NLMISC::CFile::deleteDirectory(m_Dir);
+	}
+	std::string m_Sample, m_Dir, m_File;
+	SStreams m_Orig;
+};
+
+// A change of the document for the tests of the saves: the stored bytes of the first material name
+// get one more character. The typed edits refuse the Scene version of the sample (0x2004).
+bool changeAName(CMaxDocument &doc, char c)
+{
+	CSceneClassContainer *container = doc.scene()->container();
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		CMtlBase *mb = dynamic_cast<CMtlBase *>(container->getByStorageIndex(i));
+		if (!mb || !mb->hasName() || mb->name().empty()) continue;
+		std::vector<uint8> &bytes = const_cast<std::vector<uint8> &>(*mb->nameBytes());
+		bytes.push_back((uint8)c);
+		bytes.push_back(0);
+		return true;
+	}
+	return false;
+}
+
+} /* anonymous namespace */
+
+TEST_F(CSampleFile, NullSaveIsIdentical)
+{
+	CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	EXPECT_EQ(doc.sceneVersion(), 0x2004);
+	ASSERT_TRUE(doc.isWritable(err)) << err;
+	EXPECT_TRUE(doc.config() != nullptr) << doc.configError();
+	ASSERT_TRUE(doc.save(err)) << err;
+	EXPECT_TRUE(readStreams(m_File) == m_Orig);
+	// The first save keeps the file as it was.
+	ASSERT_TRUE(NLMISC::CFile::fileExists(m_File + ".bak"));
+	EXPECT_TRUE(readStreams(m_File + ".bak") == m_Orig);
+	std::string why;
+	EXPECT_FALSE(doc.changedOnDisk(why)) << why;
+	// A second save still writes the same streams.
+	ASSERT_TRUE(doc.save(err)) << err;
+	EXPECT_TRUE(readStreams(m_File) == m_Orig);
+	ASSERT_TRUE(doc.saveCopy(m_Dir + "copy.max", err)) << err;
+	EXPECT_TRUE(readStreams(m_Dir + "copy.max") == m_Orig);
+	// A save of an edit keeps the backup of the file as it was before the first save
+	ASSERT_TRUE(changeAName(doc, 'b'));
+	ASSERT_TRUE(doc.save(err)) << err;
+	EXPECT_FALSE(readStreams(m_File) == m_Orig);
+	EXPECT_TRUE(readStreams(m_File + ".bak") == m_Orig);
+	EXPECT_EQ(doc.lastSaveReport().Backup, CMaxDocument::SSaveReport::BackupNone);
+	// The same file under another spelling is not a copy
+	std::string other = m_File;
+	for (size_t i = 0; i < other.size(); ++i)
+		if (other[i] >= 'a' && other[i] <= 'z') other[i] = (char)(other[i] - 'a' + 'A');
+#ifdef NL_OS_WINDOWS
+	EXPECT_FALSE(doc.saveCopy(other, err));
+	// and with letters outside ASCII in another case (the folder's "\xc3\xa9" as "\xc3\x89")
+	std::string upper = m_File;
+	for (size_t at = upper.find("\xc3\xa9"); at != std::string::npos; at = upper.find("\xc3\xa9"))
+		upper.replace(at, 2, "\xc3\x89");
+	EXPECT_TRUE(CMaxDocument::samePath(m_File, upper));
+	EXPECT_FALSE(doc.saveCopy(upper, err));
+#endif
+	EXPECT_FALSE(doc.saveCopy(m_Dir + "./street.max", err));
+}
+
+TEST_F(CSampleFile, ChangedOnDiskIsNotOverwritten)
+{
+	CMaxDocument doc;
+	std::string err, why;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	// Another program writes the file.
+	{
+		FILE *f = NLMISC::nlfopen(m_File, "ab");
+		ASSERT_TRUE(f);
+		fputc(0, f);
+		fclose(f);
+	}
+	EXPECT_TRUE(doc.changedOnDisk(why));
+	EXPECT_FALSE(doc.save(err));
+	EXPECT_NE(err.find("changed on disk"), std::string::npos) << err;
+	EXPECT_EQ(NLMISC::CFile::getFileSize(m_File), NLMISC::CFile::getFileSize(m_Sample) + 1);
+	CMaxDocument::SSaveOptions opt;
+	opt.OverwriteChanged = true;
+	ASSERT_TRUE(doc.save(err, opt)) << err;
+	EXPECT_TRUE(readStreams(m_File) == m_Orig);
+}
+
+namespace {
+
+std::vector<uint8> s_OtherVersion;
+
+// Another program saves the file while the document writes it
+void writeOtherVersion(const std::string &target)
+{
+	FILE *f = NLMISC::nlfopen(target, "wb");
+	if (!f) return;
+	fwrite(&s_OtherVersion[0], 1, s_OtherVersion.size(), f);
+	fclose(f);
+}
+
+} /* anonymous namespace */
+
+TEST_F(CSampleFile, ChangedWhileItIsSavedIsNotReplaced)
+{
+	CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	ASSERT_TRUE(changeAName(doc, 'c'));
+	std::vector<uint8> loaded, now;
+	ASSERT_TRUE(readFileBytes(m_File, loaded, err)) << err;
+	s_OtherVersion = loaded;
+	s_OtherVersion.push_back(0);
+
+	// The document's own comparison with the file as it loaded it
+	CMaxDocument::setBeforeReplaceHookForTests(&writeOtherVersion);
+	EXPECT_FALSE(doc.save(err));
+	CMaxDocument::setBeforeReplaceHookForTests(nullptr);
+	EXPECT_NE(err.find("changed on disk while it was saved"), std::string::npos) << err;
+	EXPECT_FALSE(doc.lastSaveReport().Replaced);
+	ASSERT_TRUE(readFileBytes(m_File, now, err)) << err;
+	EXPECT_TRUE(now == s_OtherVersion) << "the other program's version stays";
+	EXPECT_TRUE(readStreams(m_File + ".bak") == m_Orig) << "the backup holds the file as it was loaded";
+
+	// The comparison with the bytes the caller gives
+	CMaxDocument::SSaveOptions opt;
+	opt.ExpectedBytes = &loaded;
+	ASSERT_TRUE(replaceFileBytes(m_File, loaded, err)) << err;
+	CMaxDocument::setBeforeReplaceHookForTests(&writeOtherVersion);
+	EXPECT_FALSE(doc.save(err, opt));
+	CMaxDocument::setBeforeReplaceHookForTests(nullptr);
+	EXPECT_FALSE(doc.lastSaveReport().Replaced);
+	ASSERT_TRUE(readFileBytes(m_File, now, err)) << err;
+	EXPECT_TRUE(now == s_OtherVersion);
+
+	// Without the other program the save goes through; the backup, which no failed save took, is
+	// the one there
+	ASSERT_TRUE(replaceFileBytes(m_File, loaded, err)) << err;
+	ASSERT_TRUE(doc.save(err, opt)) << err;
+	EXPECT_TRUE(doc.lastSaveReport().Replaced);
+	EXPECT_EQ(doc.lastSaveReport().Backup, CMaxDocument::SSaveReport::BackupKept);
+	EXPECT_TRUE(readStreams(m_File + ".bak") == m_Orig);
+	EXPECT_FALSE(readStreams(m_File) == m_Orig);
+}
+
+TEST_F(CSampleFile, UnknownStreamIsCarried)
+{
+	// The same file with one more root-level stream.
+	{
+		CStorageOleIn in;
+		ASSERT_TRUE(in.open(m_Sample));
+		CStorageOleOut out;
+		for (size_t i = 0; i < m_Orig.S.size(); ++i) out.addStream(m_Orig.S[i].first, m_Orig.S[i].second);
+		out.addStream("NelTestExtra", TBytes(5000, 0x5a));
+		uint8 id[16];
+		if (in.getClassId(id)) out.setClassId(id);
+		ASSERT_TRUE(out.write(m_File));
+	}
+	SStreams before = readStreams(m_File);
+	CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	ASSERT_TRUE(doc.save(err)) << err;
+	EXPECT_TRUE(readStreams(m_File) == before);
+}
+
+TEST_F(CSampleFile, TypedEditsRefuseTheVersionOfTheFile)
+{
+	std::string err;
+	{
+		CMaxDocument doc;
+		ASSERT_TRUE(doc.load(m_File, err)) << err;
+		ASSERT_EQ(doc.sceneVersion(), 0x2004);
+		CSceneClassContainer *c = doc.scene()->container();
+		bool haveName = false, haveStr = false;
+		for (uint32 i = 0; i < c->storageObjectCount(); ++i)
+		{
+			CMtlBase *mb = dynamic_cast<CMtlBase *>(c->getByStorageIndex(i));
+			if (!haveName && mb && mb->hasName() && !mb->name().empty())
+			{
+				haveName = true;
+				EXPECT_FALSE(mb->setName(mb->name() + " \xc3\xa9", err));
+				EXPECT_NE(err.find("this file is 0x2004"), std::string::npos) << err;
+				EXPECT_FALSE(mb->setNameRaw(*mb->nameBytes(), err));
+			}
+			CParamBlock2 *pb = dynamic_cast<CParamBlock2 *>(c->getByStorageIndex(i));
+			if (!haveStr && pb)
+				for (size_t k = 0; k < pb->params().size() && !haveStr; ++k)
+				{
+					const CParamBlock2::SParam &p = pb->params()[k];
+					if (!p.IsTab && p.HasConstant && p.StringNull)
+					{
+						haveStr = true;
+						EXPECT_FALSE(pb->setString(p.Id, "R:\\graphics\\test.tga", err));
+						EXPECT_NE(err.find("this file is 0x2004"), std::string::npos) << err;
+						EXPECT_FALSE(pb->setStringRaw(p.Id, "", true, err));
+						EXPECT_FALSE(pb->canWrite(p.Id, err));
+					}
+				}
+		}
+		ASSERT_TRUE(haveName && haveStr);
+		ASSERT_TRUE(doc.save(err)) << err;
+	}
+	EXPECT_TRUE(readStreams(m_File) == m_Orig) << "nothing was written";
+}
+
+namespace {
+
+// The first leaf with this id and at least minSize bytes in a chunk stream (walking containers), its
+// payload offset and size
+bool findLeaf(const TBytes &b, size_t pos, size_t end, uint16 id, size_t minSize, size_t &off, size_t &size)
+{
+	while (pos + 6 <= end)
+	{
+		uint16 cid = (uint16)(b[pos] | (b[pos + 1] << 8));
+		uint32 s = (uint32)b[pos + 2] | ((uint32)b[pos + 3] << 8) | ((uint32)b[pos + 4] << 16) | ((uint32)b[pos + 5] << 24);
+		size_t hdr = 6;
+		bool container = (s & 0x80000000u) != 0;
+		uint64 total = s & 0x7fffffffu;
+		if (s == 0)
+		{
+			uint64 s64 = 0;
+			for (int i = 0; i < 8; ++i) s64 |= (uint64)b[pos + 6 + i] << (8 * i);
+			hdr = 14;
+			container = (s64 >> 63) != 0;
+			total = s64 & 0x7fffffffffffffffull;
+		}
+		if (total < hdr || pos + total > end) return false;
+		if (container)
+		{
+			if (findLeaf(b, pos + hdr, pos + (size_t)total, id, minSize, off, size)) return true;
+		}
+		else if (cid == id && (size_t)total - hdr >= minSize)
+		{
+			off = pos + hdr;
+			size = (size_t)total - hdr;
+			return true;
+		}
+		pos += (size_t)total;
+	}
+	return false;
+}
+
+void setReadOnly(const std::string &path, bool readOnly)
+{
+#ifdef NL_OS_WINDOWS
+	const std::wstring w = NLMISC::utf8ToWide(path);
+	const DWORD a = GetFileAttributesW(w.c_str());
+	SetFileAttributesW(w.c_str(), readOnly ? (a | FILE_ATTRIBUTE_READONLY) : (a & ~(DWORD)FILE_ATTRIBUTE_READONLY));
+#else
+	chmod(path.c_str(), readOnly ? 0444 : 0644);
+#endif
+}
+
+void writeStreams(const std::string &path, const SStreams &s, const std::string &classIdFrom)
+{
+	CStorageOleIn in;
+	ASSERT_TRUE(in.open(classIdFrom));
+	CStorageOleOut out;
+	for (size_t i = 0; i < s.S.size(); ++i) out.addStream(s.S[i].first, s.S[i].second);
+	uint8 id[16];
+	if (in.getClassId(id)) out.setClassId(id);
+	ASSERT_TRUE(out.write(path));
+}
+
+} /* anonymous namespace */
+
+TEST_F(CSampleFile, AFileWhoseSceneDoesNotRebuildIsNotWritable)
+{
+	// The pairs of the first 0x2035 reference chunk swapped: the same references once parsed, other
+	// bytes once rebuilt (the rebuild writes the pairs in slot order)
+	SStreams s = m_Orig;
+	TBytes *scene = nullptr;
+	for (size_t i = 0; i < s.S.size(); ++i)
+		if (s.S[i].first == "Scene") scene = &s.S[i].second;
+	ASSERT_TRUE(scene);
+	size_t off = 0, size = 0;
+	ASSERT_TRUE(findLeaf(*scene, 0, scene->size(), 0x2035, 4 + 16, off, size));
+	ASSERT_GE(size, 4u + 16u);
+	TBytes first(scene->begin() + off + 4, scene->begin() + off + 12);
+	std::copy(scene->begin() + off + 12, scene->begin() + off + 20, scene->begin() + off + 4);
+	std::copy(first.begin(), first.end(), scene->begin() + off + 12);
+	writeStreams(m_File, s, m_Sample);
+	CMaxDocument doc;
+	std::string err, why;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	EXPECT_FALSE(doc.isWritable(why));
+	EXPECT_NE(why.find("differs from byte"), std::string::npos) << why;
+	const SStreams before = readStreams(m_File);
+	EXPECT_FALSE(doc.save(err));
+	EXPECT_FALSE(doc.saveCopy(m_Dir + "copy.max", err));
+	EXPECT_TRUE(readStreams(m_File) == before);
+	EXPECT_FALSE(NLMISC::CFile::fileExists(m_Dir + "copy.max"));
+}
+
+TEST_F(CSampleFile, AReadOnlyFileIsNotReplaced)
+{
+	CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	setReadOnly(m_File, true);
+	EXPECT_FALSE(doc.save(err));
+	EXPECT_NE(err.find("read-only"), std::string::npos) << err;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(m_File + ".bak"));
+	std::vector<uint8> bytes, back;
+	ASSERT_TRUE(readFileBytes(m_Sample, bytes, err));
+	EXPECT_FALSE(replaceFileBytes(m_File, bytes, err));
+	setReadOnly(m_File, false);
+	ASSERT_TRUE(doc.save(err)) << err;
+}
+
+TEST_F(CSampleFile, AnIncompleteBackupIsWrittenAgain)
+{
+	std::vector<uint8> bytes;
+	std::string err;
+	ASSERT_TRUE(readFileBytes(m_Sample, bytes, err));
+	// A backup cut short (a copy that failed part-way)
+	std::vector<uint8> partial(bytes.begin(), bytes.begin() + bytes.size() / 3);
+	{
+		FILE *f = NLMISC::nlfopen(m_File + ".bak", "wb");
+		ASSERT_TRUE(f);
+		fwrite(&partial[0], 1, partial.size(), f);
+		fclose(f);
+	}
+	CMaxDocument doc;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	ASSERT_TRUE(doc.save(err)) << err;
+	EXPECT_EQ(doc.lastSaveReport().Backup, CMaxDocument::SSaveReport::BackupReplaced);
+	std::vector<uint8> bak;
+	ASSERT_TRUE(readFileBytes(m_File + ".bak", bak, err));
+	EXPECT_TRUE(bak == bytes);
+	// A complete one is kept, whatever version it holds
+	CMaxDocument other;
+	ASSERT_TRUE(other.load(m_File, err)) << err;
+	ASSERT_TRUE(other.save(err)) << err;
+	EXPECT_EQ(other.lastSaveReport().Backup, CMaxDocument::SSaveReport::BackupKept);
+	// No temporary file is left beside the file
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(m_Dir, false, false, true, files);
+	for (size_t i = 0; i < files.size(); ++i)
+		EXPECT_FALSE(NLMISC::CFile::isTemporaryOutputFilename(files[i])) << files[i];
+}
+
+TEST_F(CSampleFile, AssembledSavesAndAReplacedStream)
+{
+	CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	CMaxDocument::SSaveOptions opt;
+	opt.Assemble = true;
+	ASSERT_TRUE(doc.saveCopy(m_Dir + "a.max", err, opt)) << err;
+	EXPECT_TRUE(doc.lastSaveReport().Assembled);
+	EXPECT_TRUE(readStreams(m_Dir + "a.max") == m_Orig);
+	// The same save again: the same bytes (this library's layout)
+	ASSERT_TRUE(doc.saveCopy(m_Dir + "b.max", err, opt)) << err;
+	std::vector<uint8> a, b;
+	ASSERT_TRUE(readFileBytes(m_Dir + "a.max", a, err));
+	ASSERT_TRUE(readFileBytes(m_Dir + "b.max", b, err));
+	EXPECT_TRUE(a == b);
+	// A stream given for the save takes the place of the stored one; one the file has not is added
+	opt.ReplaceStreams.push_back(CMaxDocument::TStream("\05SummaryInformation", TBytes(100, 7)));
+	opt.ReplaceStreams.push_back(CMaxDocument::TStream("NelTestExtra", TBytes(10, 1)));
+	ASSERT_TRUE(doc.save(err, opt)) << err;
+	SStreams now = readStreams(m_File);
+	ASSERT_EQ(now.S.size(), m_Orig.S.size() + 1);
+	for (size_t i = 0; i < now.S.size(); ++i)
+	{
+		if (now.S[i].first == "\05SummaryInformation") EXPECT_EQ(now.S[i].second, TBytes(100, 7));
+		else if (now.S[i].first == "NelTestExtra") EXPECT_EQ(now.S[i].second, TBytes(10, 1));
+	}
+	// The document's streams are the ones written: a save without them writes them again
+	ASSERT_TRUE(doc.save(err)) << err;
+	EXPECT_TRUE(readStreams(m_File) == now);
+	// The parsed streams cannot be replaced
+	CMaxDocument::SSaveOptions bad;
+	bad.ReplaceStreams.push_back(CMaxDocument::TStream("Scene", TBytes(10, 0)));
+	EXPECT_FALSE(doc.save(err, bad));
+}
+
+TEST_F(CSampleFile, AStreamNameThisLibraryCannotKeepIsRefused)
+{
+	// A stream named "Nel" with a last code unit above 0xff
+	SStreams s = m_Orig;
+	s.S.push_back(std::make_pair(std::string("Nel"), TBytes(10, 3)));
+	writeStreams(m_File, s, m_Sample);
+	std::vector<uint8> bytes;
+	std::string err;
+	ASSERT_TRUE(readFileBytes(m_File, bytes, err));
+	const uint8 name[8] = { 'N', 0, 'e', 0, 'l', 0, 0, 0 };
+	size_t at = 0;
+	for (; at + 8 <= bytes.size(); ++at)
+		if (memcmp(&bytes[at], name, 8) == 0) break;
+	ASSERT_LT(at + 8, bytes.size());
+	bytes[at + 5] = 0x01; // 'l' becomes U+016C
+	{
+		FILE *f = NLMISC::nlfopen(m_File, "wb");
+		ASSERT_TRUE(f);
+		fwrite(&bytes[0], 1, bytes.size(), f);
+		fclose(f);
+	}
+	CMaxDocument doc;
+	EXPECT_FALSE(doc.load(m_File, err));
+	EXPECT_NE(err.find("8-bit names"), std::string::npos) << err;
+}
+
+/* end of file */

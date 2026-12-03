@@ -22,13 +22,56 @@
 #include <nel/misc/types_nl.h>
 #include "scene_context.h"
 
+#include <cstring>
+
+#include <nel/misc/common.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 #include <nel/pipeline/tool_logger.h>
+
+#include "../nel_gltf/json_value.h"
 
 using namespace std;
 using namespace NLMISC;
 
 void dummy_scene_context_cpp();
+
+bool usableFileName(const std::string &fileName, std::string &why)
+{
+	// the rule of every tool that names a file after a name read from a file (NLMISC::CFile::isUsableFileName)
+	return CFile::isUsableFileName(fileName, &why);
+}
+
+std::string printableName(const std::string &name)
+{
+	const bool utf8 = NLGLTF::isValidUtf8(name);
+	std::string res;
+	for (size_t i = 0; i < name.size(); ++i)
+	{
+		const unsigned char c = (unsigned char)name[i];
+		if (c < 0x20 || c == 0x7F || (!utf8 && c >= 0x80))
+			res += toString("\\x%02X", (uint)c);
+		else
+			res += (char)c;
+	}
+	return res;
+}
+
+std::string nodeRuleName(const CMeshUtilsContext &context, const void *node, const std::string &name)
+{
+	return node && node == context.SceneRootNode ? context.SceneRootName : name;
+}
+
+CNodeProperties nodePropertiesOf(const CMeshUtilsContext &context, const void *node, const std::string &name)
+{
+	CNodeProperties properties;
+	std::map<const void *, uint>::const_iterator index = context.ModelFileNodeIndex.find(node);
+	if (index != context.ModelFileNodeIndex.end() && index->second < context.ModelExtras.Nodes.size())
+		properties = context.ModelExtras.Nodes[index->second].Properties;
+	const std::string ruleName = nodeRuleName(context, node, name);
+	if (const CNodeProperties *sidecar = ruleName.empty() ? NULL : findNodeProperties(context.NodeProperties, ruleName))
+		mergeNodeProperties(*sidecar, properties);
+	return properties;
+}
 
 /* end of file */

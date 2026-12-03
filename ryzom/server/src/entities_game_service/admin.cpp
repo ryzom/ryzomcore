@@ -147,7 +147,9 @@ using namespace NLWEB;
 using namespace std;
 
 extern CVariable<string>	BannerPriv;
-extern CVariable<string>	ArkSalt;
+#ifdef RYZOM_FORGE
+extern CVariable<string> ArkSalt;
+#endif
 
 //
 // Functions
@@ -3212,7 +3214,8 @@ static uint countCommandsInLine(const std::string &line)
 		bool emptyArg = true;
 		if (line[i] == '"')
 		{
-			// quoted argument, ';' is not a separator inside
+			// quoted argument, ';' is not a separator inside; it is an argument even when it is empty
+			emptyArg = false;
 			for (++i;; ++i)
 			{
 				if (i == size)
@@ -5051,6 +5054,12 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 	if (args.size() < 5)
 		return false;
 
+	if (ArkSalt.get().empty())
+	{
+		nlwarning("webExecCommand: refused, the variable ArkSalt is empty; set ArkSalt in the EGS config to the key the web apps sign their commands with");
+		return false;
+	}
+
 	GET_CHARACTER
 
 	bool new_check = false;
@@ -5206,7 +5215,7 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 
 		bool is_min_quality = false;
 		if (command_args.size() >= 6)
-			selected_inv = command_args[5];
+			is_min_quality = command_args[5] == "1";
 
 		uint32 numberEqualItem = 0;
 		uint32 numberItem = 0;
@@ -5243,13 +5252,13 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 				{
 					if (is_min_quality && itemPtr->quality() >= quality)
 					{
-						numberEqualItem -= inventory->deleteStackItem(i, quantity);
+						numberEqualItem -= inventory->deleteStackItem(i, numberEqualItem);
 						if(numberEqualItem == 0)
 							break;
 					}
 					else if (!is_min_quality && itemPtr->quality() == quality)
 					{
-						numberItem -= inventory->deleteStackItem(i, quantity);
+						numberItem -= inventory->deleteStackItem(i, numberItem);
 						if(numberItem == 0)
 							break;
 					}
@@ -5493,7 +5502,7 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 				return false;
 			}
 			CCharacter * targetTarget = dynamic_cast<CCharacter*>(CEntityBaseManager::getEntityBasePtr(target));
-			if (targetTarget->getLeagueId() == DYN_CHAT_INVALID_CHAN || c->getLeagueId() != targetTarget->getLeagueId())
+			if (!targetTarget || targetTarget->getLeagueId() == DYN_CHAT_INVALID_CHAN || c->getLeagueId() != targetTarget->getLeagueId())
 			{
 				if (send_url)
 					c->sendUrl(web_app_url+"&player_eid="+c->getId().toString()+"&event=failed&desc=bad_league");
@@ -5509,7 +5518,7 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 				return false;
 			}
 			CCharacter * targetTarget = dynamic_cast<CCharacter*>(CEntityBaseManager::getEntityBasePtr(target));
-			if (targetTarget->getGuildId() == 0 || c->getGuildId() != targetTarget->getGuildId())
+			if (!targetTarget || targetTarget->getGuildId() == 0 || c->getGuildId() != targetTarget->getGuildId())
 			{
 				if (send_url)
 					c->sendUrl(web_app_url+"&player_eid="+c->getId().toString()+"&event=failed&desc=bad_guild");
@@ -5525,7 +5534,7 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 				return false;
 			}
 			CCharacter * targetTarget = dynamic_cast<CCharacter*>(CEntityBaseManager::getEntityBasePtr(target));
-			if (targetTarget->getTeamId() == CTEAM::InvalidTeamId || c->getTeamId() != targetTarget->getTeamId())
+			if (!targetTarget || targetTarget->getTeamId() == CTEAM::InvalidTeamId || c->getTeamId() != targetTarget->getTeamId())
 			{
 				if (send_url)
 					c->sendUrl(web_app_url+"&player_eid="+c->getId().toString()+"&event=failed&desc=bad_team");
@@ -5960,6 +5969,12 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 		if (command_args.size () != 3) return false;
 
 		CCharacter *target = PlayerManager.getCharacterByName(CShardNames::getInstance().makeFullNameFromRelative(c->getHomeMainlandSessionId(), command_args[1]));
+		if (target == NULL)
+		{
+			if (send_url)
+				c->sendUrl(web_app_url + "&player_eid=" + c->getId().toString() + "&event=failed&desc=bad_player");
+			return false;
+		}
 
 		CSheetId sheetId(command_args[2]);
 
@@ -6246,7 +6261,7 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 		vector<string> res;
 		sint32 x = 0, y = 0, z = 0;
 		float h = 0;
-		sint32 cell;
+		sint32 cell = 0;
 		if ( value.find(',') != string::npos ) // Position x,y,z,a
 		{
 			explode (value, string(","), res);
@@ -6401,7 +6416,7 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 		sint32 y = c->getState().Y();
 		sint32 z = c->getState().Z();
 		float h = c->getState().Heading();
-		sint32 cell;
+		sint32 cell = 0;
 		if ( value.find(',') != string::npos ) // Position x,y,z,a
 		{
 			explode (value, string(","), res);
@@ -6452,11 +6467,14 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 						uint16 ownerId = buildingPlayer->getOwnerIdx( entityBase->getId() );
 						nlinfo("Gettting ownerId : %d", ownerId);
 
-						buildingPlayer->addUser(c, 0, ownerId, cell);
-
-						//CBuildingManager::getInstance()->setRoomLifeTime(cell, TGameCycle(NLMISC::TGameTime(4*60*60) / CTickEventHandler::getGameTimeStep()));
-						nlinfo("Gettting cell : %d", cell);
-						c->teleportCharacter(x,y,z,allowPetTp,true,h,0xFF,cell);
+						// the cell is set only when the room could be made (not for a dead
+						// character or a building without rooms): no teleport otherwise
+						if (buildingPlayer->addUser(c, 0, ownerId, cell))
+						{
+							//CBuildingManager::getInstance()->setRoomLifeTime(cell, TGameCycle(NLMISC::TGameTime(4*60*60) / CTickEventHandler::getGameTimeStep()));
+							nlinfo("Gettting cell : %d", cell);
+							c->teleportCharacter(x,y,z,allowPetTp,true,h,0xFF,cell);
+						}
 					}
 				//}
 			}
@@ -6882,7 +6900,7 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 			string lang = "";
 			if (command_args.size() == 5)
 			{
-				lang = command_args[3];
+				lang = command_args[4];
 				if (lang != "all")
 				{
 					withLang = true;
@@ -6917,6 +6935,12 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 
 		if (player != "_target_") {
 			CEntityBase *entityBase = PlayerManager.getCharacterByName(CShardNames::getInstance().makeFullNameFromRelative(c->getHomeMainlandSessionId(), player));
+			if (entityBase == NULL)
+			{
+				if (send_url)
+					c->sendUrl(web_app_url + "&player_eid=" + c->getId().toString() + "&event=failed&desc=bad_player");
+				return false;
+			}
 			destPlayer = dynamic_cast<CCharacter*>(CEntityBaseManager::getEntityBasePtr(entityBase->getId()));
 		} else {
 			const CEntityId &target = c->getTarget();

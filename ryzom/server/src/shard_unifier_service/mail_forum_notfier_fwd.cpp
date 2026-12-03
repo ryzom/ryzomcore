@@ -202,8 +202,8 @@ namespace MFS
 				breakable
 				{
 					// there is a guild, we need to check for updated forums
-					// count the number of thread with last post date after the last disconnection date
-					string query = "SELECT COUNT(*) FROM mfs_guild_thread WHERE last_post_date > '"+MSW::encodeDate(lastDisconnectionDate)+"'";
+					// count the number of thread of the guild with last post date after the last disconnection date
+					string query = "SELECT COUNT(*) FROM mfs_guild_thread WHERE guild_id = " + toString(character->getGuildId()) + " AND last_post_date > '" + MSW::encodeDate(lastDisconnectionDate) + "'";
 
 					BOMB_IF(!_RingDb.query(query), ("Database error, no guild forum notification"), break;);
 
@@ -225,8 +225,8 @@ namespace MFS
 				}
 			}
 
-			// check if there are new mail
-			string query = "SELECT COUNT(*) FROM mfs_mail WHERE date > '"+MSW::encodeDate(lastDisconnectionDate)+"' AND status = 'ms_new' AND erase_series = 0";
+			// check if there are new mail for this character
+			string query = "SELECT COUNT(*) FROM mfs_mail WHERE dest_char_id = " + toString(charId) + " AND date > '" + MSW::encodeDate(lastDisconnectionDate) + "' AND status = 'ms_new' AND erase_series = 0";
 			BOMB_IF(!_RingDb.query(query), ("Database error, no mail notification"), return;);
 
 			CUniquePtr<MSW::CStoreResult> result(_RingDb.storeResult());

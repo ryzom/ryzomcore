@@ -315,7 +315,8 @@ inline CPersistentDataRecord::TToken CPersistentDataRecord::peekNextToken() cons
 inline const NLMISC::CSString& CPersistentDataRecord::peekNextTokenName() const
 {
 	TToken t= peekNextToken();
-	return _StringTable[t];
+	// the token comes from the input data, the lookup checks it against the string table
+	return lookupString(t);
 }
 
 inline CPersistentDataRecord::CArg::TType CPersistentDataRecord::peekNextTokenType() const
@@ -353,6 +354,7 @@ inline void CPersistentDataRecord::peekNextArg(CPersistentDataRecord::CArg& resu
 		{
 			// this is a 96 bit extended type, read one more value
 			BOMB_IF(_ArgOffset+2>=_ArgTable.size(),"Attempt to overrun end of input data",return);
+			BOMB_IF(_TokenOffset + 2 >= _TokenTable.size(), "Attempt to overrun end of input data", return);
 			BOMB_IF((_TokenTable[_TokenOffset+0]&~7)!=(_TokenTable[_TokenOffset+2]&~7),"3 dwords of 96 bit have non-matching identifiers",return);
 			result._Value.ex32_2 = _ArgTable[_ArgOffset+2];
 
@@ -361,6 +363,7 @@ inline void CPersistentDataRecord::peekNextArg(CPersistentDataRecord::CArg& resu
 	}
 	else if (!result.isFlag())
 	{
+		BOMB_IF(_ArgOffset >= _ArgTable.size(), "Attempt to overrun end of input data", return);
 		result._Value.i32_1 = _ArgTable[_ArgOffset];
 	}
 	if (result._Type==CArg::STRING)

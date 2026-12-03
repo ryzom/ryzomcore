@@ -40,6 +40,35 @@
 #include <QStyleFactory>
 #include <QTimer>
 
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+/// Whether this process runs elevated. Its pipes would still admit the processes of the user that
+/// are not: a QLocalServer gives them no integrity level, as CLocalPipeListener of NeL and
+/// servdash_cli give theirs.
+static bool isElevated()
+{
+#ifdef Q_OS_WIN
+	HANDLE token = nullptr;
+	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+		return false;
+	TOKEN_ELEVATION elevation;
+	DWORD size = 0;
+	const bool elevated = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) && elevation.TokenIsElevated != 0;
+	CloseHandle(token);
+	return elevated;
+#else
+	return false;
+#endif
+}
+
 /// `--mcp [<ini>...]`: the MCP server, without a window, until its client closes stdin.
 static int runMcp(int argc, char *argv[])
 {
@@ -67,9 +96,9 @@ int main(int argc, char *argv[])
 	QApplication app(argc, argv);
 	QApplication::setApplicationName("Service Dashboard");
 	QApplication::setWindowIcon(Icons::app());
-	// Fusion draws the same frames on every platform and follows the system palette, where the
-	// Windows 11 style leaves text edits without edges; QT_STYLE_OVERRIDE still wins. Qt 6.12 or
-	// later: the Fusion of Qt 6.2 drops one pixel lines at a fractional display scale.
+	// Fusion draws the same frames on every platform, where the Windows 11 style leaves text
+	// edits without edges; QT_STYLE_OVERRIDE still wins. Qt 6.12 or later: the Fusion of Qt 6.2
+	// drops one pixel lines at a fractional display scale.
 	if (qEnvironmentVariableIsEmpty("QT_STYLE_OVERRIDE"))
 		QApplication::setStyle(QStyleFactory::create("Fusion"));
 	CViewSettings::instance().applyTheme();
@@ -138,12 +167,19 @@ int main(int argc, char *argv[])
 
 	// one dashboard per shard, whichever tool it is
 	CShardLock lock;
-	QString holder;
-	if (!lock.acquire(info.absoluteFilePath(), holder))
+	QString lockError;
+	if (!lock.acquire(info.absoluteFilePath(), lockError))
 	{
-		QMessageBox::critical(nullptr, "Service Dashboard", QString("'%1' is already open in %2.").arg(info.fileName(), holder));
+		QMessageBox::critical(nullptr, "Service Dashboard", lockError);
 		return 1;
 	}
+
+	// shown over the window once it is up, without holding the dashboard up: a window application has no console
+	QStringList warnings;
+	if (isElevated())
+		warnings << "servdash_gui runs elevated, and is not meant to: Qt cannot give its pipes the integrity level of an elevated process, so the "
+		            "processes of this user that are not elevated can still reach its endpoints and the services it starts. Start it from a "
+		            "shell that is not elevated.";
 
 	CDashboard dashboard(config);
 	// the dashboard serves its clients (the servdash_cli terminal, the MCP servers of both tools) on
@@ -152,7 +188,7 @@ int main(int argc, char *argv[])
 	CDashServer server(&dashboard, info.absoluteFilePath());
 	QString serverError;
 	if (!server.listen(serverError))
-		qWarning("%s", qPrintable(serverError));
+		warnings << serverError + ". The dashboard runs, but servdash_cli --list, servdash_cli and the MCP servers do not reach it.";
 	QObject::connect(&dashboard, &CDashboard::allStopped, &server, &CDashServer::sendBye);
 	CMainWindow window(&dashboard);
 	QObject::connect(&server, &CDashServer::shutdownRequested, &window, &QWidget::close);
@@ -165,6 +201,15 @@ int main(int argc, char *argv[])
 	}
 	window.show();
 	dashboard.start();
+	if (!warnings.isEmpty())
+	{
+		const QString text = warnings.join("\n\n");
+		qWarning("%s", qPrintable(text));
+		QMessageBox *box = new QMessageBox(QMessageBox::Warning, "Service Dashboard", text, QMessageBox::Ok, &window);
+		box->setAttribute(Qt::WA_DeleteOnClose);
+		box->setModal(false);
+		box->show();
+	}
 	if (!screenshotPath.isEmpty())
 	{
 		QTimer::singleShot(5000, &window, [&window, screenshotPath, typedInput]() {

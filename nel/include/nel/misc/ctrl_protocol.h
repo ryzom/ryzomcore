@@ -106,7 +106,9 @@ private:
  * The registry of control endpoints of the current user: one JSON record per process, in
  *   Windows: %LOCALAPPDATA%\nel\ctrl
  *   elsewhere: $XDG_RUNTIME_DIR/nel.ctrl, mode 0700, with the endpoint sockets in it
- * There is no other location: without the variable there is no registry, and the error says so.
+ * There is no other location: without the variable there is no registry, and the error says so. NEL_CTRL_REGISTRY, an
+ * absolute folder, replaces it for a run that must not meet the endpoints of the programs of the user (the tests of a
+ * tool): the processes started with it and the tools that look with it share that folder only.
  *
  * A record: name, pid, start_time (see getProcessStartTime), endpoint (path), protocol, program,
  * cwd, build, log, state ("running", "exited", "failed"), exit_reason, error, updated (ms since the epoch).

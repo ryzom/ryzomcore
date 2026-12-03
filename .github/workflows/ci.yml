@@ -17,6 +17,11 @@ on:
 
   workflow_dispatch:
 
+# The token of these jobs only reads the repository; the job that publishes
+# images asks for packages: write itself.
+permissions:
+  contents: read
+
 jobs:
   strings:
     runs-on: ubuntu-latest
@@ -45,7 +50,7 @@ jobs:
           echo "build-version=${VERSION}+sha.${COMMIT_HASH:0:8}" >> "$GITHUB_OUTPUT"
           echo "image-version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "image-group=${IMAGE_GROUP}" >> "$GITHUB_OUTPUT"
-          echo "week=$(date +%YW%V)" >> "$GITHUB_OUTPUT"
+          echo "week=$(date +%GW%V)" >> "$GITHUB_OUTPUT"
 
   nel:
     name: "NeL"
@@ -131,7 +136,7 @@ jobs:
       - id: cache
         uses: actions/cache@v6
         with:
-          key: nelns-${{ matrix.os }}-${{ matrix.cmake-preset }}-${{ hashFiles('build/nel-*.sh', 'nelns/**', '.github/nelns/**', 'cmake/**', 'CMakeModules/**', 'CMakeLists.txt', 'CMakePresets.json', 'vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**') }}
+          key: nelns-${{ matrix.os }}-${{ matrix.cmake-preset }}-${{ needs.strings.outputs.week }}-${{ hashFiles('build/nel-*.sh', 'nelns/**', '.github/nelns/**', 'cmake/**', 'CMakeModules/**', 'CMakeLists.txt', 'CMakePresets.json', 'vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**') }}
           path: ${{ needs.strings.outputs.build-dir }}/nelns/nelns-*
 
       - uses: ./.github/nelns
@@ -231,7 +236,7 @@ jobs:
       - id: cache
         uses: actions/cache@v6
         with:
-          key: snowballs-${{ matrix.os }}-${{ hashFiles('build/nel-*.sh', 'snowballs2/**', '.github/snowballs/**', 'cmake/**', 'CMakeModules/**', 'CMakeLists.txt', 'CMakePresets.json') }}
+          key: snowballs-${{ matrix.os }}-${{ needs.strings.outputs.week }}-${{ hashFiles('build/nel-*.sh', 'snowballs2/**', '.github/snowballs/**', 'cmake/**', 'CMakeModules/**', 'CMakeLists.txt', 'CMakePresets.json') }}
           path: ${{ needs.strings.outputs.build-dir }}/snowballs/snowballs-*
 
       - uses: ./.github/snowballs
@@ -308,7 +313,7 @@ jobs:
       - id: cache
         uses: actions/cache@v6
         with:
-          key: studio-${{ matrix.os }}-${{ hashFiles('web/**', '.github/web/**') }}
+          key: web-${{ needs.strings.outputs.week }}-${{ hashFiles('web/**', '.github/web/**') }}
           path: ${{ needs.strings.outputs.build-dir }}/web/web-*
 
       - uses: ./.github/web

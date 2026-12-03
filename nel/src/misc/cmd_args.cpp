@@ -566,6 +566,37 @@ void CCmdArgs::displayHelp()
 	}
 }
 
+CUtf8Arguments::CUtf8Arguments(int &argc, char **&argv)
+{
+#ifdef NL_OS_WINDOWS
+	int count = 0;
+	LPWSTR *wargv = CommandLineToArgvW(GetCommandLineW(), &count);
+	if (wargv == NULL || count < 1)
+	{
+		if (wargv != NULL)
+			LocalFree(wargv);
+		return;
+	}
+	std::vector<size_t> starts;
+	for (int i = 0; i < count; ++i)
+	{
+		const std::string arg = wideToUtf8(wargv[i]);
+		starts.push_back(m_Buffer.size());
+		m_Buffer.insert(m_Buffer.end(), arg.begin(), arg.end());
+		m_Buffer.push_back('\0');
+	}
+	LocalFree(wargv);
+	for (size_t i = 0; i < starts.size(); ++i)
+		m_Pointers.push_back(&m_Buffer[starts[i]]);
+	m_Pointers.push_back(NULL);
+	argc = (int)starts.size();
+	argv = &m_Pointers[0];
+#else
+	nlunreferenced(argc);
+	nlunreferenced(argv);
+#endif
+}
+
 void CCmdArgs::displayVersion()
 {
 	// display a verbose version string

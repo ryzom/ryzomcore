@@ -195,8 +195,13 @@ void ConnectionClient::cbClientVerifyLoginPassword(CMessage &msgin, TSockId from
 			if (!reason.empty()) break;
 		}
 
-		CLoginCookie c;
-		c.set(allocateConnectionId(from), rand(), uid);
+		// the constructor makes the key from the random source of the system, and leaves the cookie invalid without it
+		CLoginCookie c(allocateConnectionId(from), uid);
+		if (!c.isValid())
+		{
+			reason = "Cannot make a login cookie";
+			break;
+		}
 
 		reason = persistence.authorizeUser(uid, c);
 		if (!reason.empty()) break;

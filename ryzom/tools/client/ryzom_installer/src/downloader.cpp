@@ -370,6 +370,18 @@ void CDownloader::onHeadFinished()
 			return;
 		}
 
+		// A relative location is taken from the address that answered. A redirect is followed to https, or to
+		// http from an http address: it never leaves https and never leads to another scheme, such as file.
+		const QUrl target = QUrl(url).resolved(QUrl(redirection));
+		const QString targetScheme = target.scheme().toLower();
+		if (targetScheme != "https" && !(targetScheme == "http" && QUrl(url).scheme().toLower() == "http"))
+		{
+			nlwarning("%s redirects to %s, which is not https: the redirect is not followed and the download stops", Q2C(url), Q2C(target.toString()));
+
+			if (m_listener) m_listener->operationFail(tr("%1 redirects to %2, which is not https: the download stops").arg(url, target.toString()));
+			return;
+		}
+
 		// redirection on another server, recheck resume
 		m_supportsAcceptRanges = false;
 		m_supportsContentRange = false;
@@ -377,7 +389,7 @@ void CDownloader::onHeadFinished()
 		m_referer = m_url;
 
 		// update real URL
-		m_url = redirection;
+		m_url = target.toString();
 
 		getFileHead();
 

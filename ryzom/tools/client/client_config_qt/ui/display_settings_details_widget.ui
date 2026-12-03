@@ -16,14 +16,23 @@
   <layout class="QVBoxLayout" name="verticalLayout_5">
    <item>
     <widget class="QGroupBox" name="landscapeGroupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigLandscape</string>
+     </property>
      <property name="title">
       <string>Landscape</string>
      </property>
      <layout class="QVBoxLayout" name="verticalLayout">
       <item>
        <widget class="QLabel" name="landscapeLabel">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigLOD</string>
+        </property>
         <property name="text">
          <string>Level of detail</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
         </property>
        </widget>
       </item>
@@ -59,6 +68,9 @@
           <property name="text">
            <string>Low</string>
           </property>
+          <property name="wordWrap">
+           <bool>true</bool>
+          </property>
          </widget>
         </item>
        </layout>
@@ -68,14 +80,23 @@
    </item>
    <item>
     <widget class="QGroupBox" name="charactersGroupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigCharacters</string>
+     </property>
      <property name="title">
       <string>Characters</string>
      </property>
      <layout class="QVBoxLayout" name="verticalLayout_2">
       <item>
        <widget class="QLabel" name="charactersLabel">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigLOD</string>
+        </property>
         <property name="text">
          <string>Level of detail</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
         </property>
        </widget>
       </item>
@@ -105,6 +126,9 @@
           <property name="text">
            <string>Low</string>
           </property>
+          <property name="wordWrap">
+           <bool>true</bool>
+          </property>
          </widget>
         </item>
        </layout>
@@ -114,14 +138,23 @@
    </item>
    <item>
     <widget class="QGroupBox" name="fxGroupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigFX</string>
+     </property>
      <property name="title">
       <string>FX</string>
      </property>
      <layout class="QVBoxLayout" name="verticalLayout_3">
       <item>
        <widget class="QLabel" name="fxLabel">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigLOD</string>
+        </property>
         <property name="text">
          <string>Level of detail</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
         </property>
        </widget>
       </item>
@@ -151,6 +184,9 @@
           <property name="text">
            <string>Low</string>
           </property>
+          <property name="wordWrap">
+           <bool>true</bool>
+          </property>
          </widget>
         </item>
        </layout>
@@ -160,14 +196,23 @@
    </item>
    <item>
     <widget class="QGroupBox" name="texturesGroupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigTexture</string>
+     </property>
      <property name="title">
       <string>Textures</string>
      </property>
      <layout class="QVBoxLayout" name="verticalLayout_4">
       <item>
        <widget class="QLabel" name="texturesLabel">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigLOD</string>
+        </property>
         <property name="text">
          <string>Level of detail</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
         </property>
        </widget>
       </item>
@@ -196,6 +241,9 @@
          <widget class="QLabel" name="texturesValLabel">
           <property name="text">
            <string>Low</string>
+          </property>
+          <property name="wordWrap">
+           <bool>true</bool>
           </property>
          </widget>
         </item>

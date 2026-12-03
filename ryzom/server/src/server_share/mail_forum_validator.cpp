@@ -127,13 +127,13 @@ void CMailForumValidator::unvalidateUserEntry(uint32 homeMainlandId, const strin
 /*
  * Change player/guild name
  */
-void	CMailForumValidator::changeUserName(uint32 homeMainlandId, const std::string& oldname, const std::string& newname)
+bool CMailForumValidator::changeUserName(uint32 homeMainlandId, const std::string &oldname, const std::string &newname)
 {
 	if (!UseMailForum.get())
-		return;
+		return false;
 
 	if (!init())
-		return;
+		return false;
 
 	CMessage	msgout("CHANGE_UNAME");
 
@@ -142,7 +142,7 @@ void	CMailForumValidator::changeUserName(uint32 homeMainlandId, const std::strin
 	string	newName = getShardRelativeName(newname);
 
 	msgout.serial(homeMainlandId, oldName, newName);
-	CUnifiedNetwork::getInstance()->send("MFS", msgout);
+	return CUnifiedNetwork::getInstance()->send("MFS", msgout) != 0;
 }
 
 void CMailForumValidator::removeUser(uint32 homeMainlandId, const std::string &userName)

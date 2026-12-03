@@ -102,14 +102,14 @@
 	<command name="guildinvite" action="command" params="a guildInvite $" />
 	<command name="invite" action="command" params="a teamInvite $" />
 
-	<command name="channel" action="command" params='a connectUserChannel "$"' />
+	<command name="channel" action="command" params='a connectUserChannel $' />
 	<command name="channel" action="lua" params='game:connectUserChannel([[+]])' />
 	<command name="saveChannel" action="lua" params='game:saveChannel()' />
 
 	<command name="leaguekick" action="command" params="a leagueKick $" />
 	<command name="leaguequit" action="command" params="a setLeague" />
 	<command name="leagueinvite" action="command" params="a leagueInvite $" />
-	<command name="league" action="command" params='a setLeague "$"' />
+	<command name="league" action="command" params='a setLeague $' />
 
 	<command name="resetname" action="command" params="a resetName"/>
 
@@ -120,7 +120,7 @@
 
 	<command name="loot" action="inv_temp_all" params="" />
 
-	<command name="mapsearch" action="proc" params="map_search_show_set|+" />
+	<command name="mapsearch" action="proc" params="map_search_show_set|+" ctrlchar="false" />
 	<command name="mapsearch" action="proc" params="map_search_show" />
 
 	<!-- WebIG -->

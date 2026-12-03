@@ -35,6 +35,7 @@
 #include <nel/3d/texture_file.h>
 
 #include "../pipeline_max/builtin/node_impl.h"
+#include "../pipeline_max/stored_text.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -212,7 +213,7 @@ NL3D::IShape *buildFlareShape(INode &node, SNodeTMCache &tmCache)
 				// R:\graphics\... prefix) down to the basename, since flare textures are
 				// resolved by the runtime through the search paths, not by absolute path. Same
 				// convention as material_build and water_build.
-				CTextureFile *tf = new CTextureFile(NLMISC::CFile::getFilename(pt->S));
+				CTextureFile *tf = new CTextureFile(NLMISC::CFile::getFilename(PIPELINE::MAX::storedTextToUtf8(pt->S)));
 				fshape->setTexture(k, tf);
 			}
 			else
@@ -229,7 +230,7 @@ NL3D::IShape *buildFlareShape(INode &node, SNodeTMCache &tmCache)
 	{
 		const SPB2Param *pt = fp(blocks, FLP_OCCLTEST_MESH);
 		if (pt && pt->HasConstant)
-			fshape->setOcclusionTestMeshName(NLMISC::CFile::getFilename(pt->S));
+			fshape->setOcclusionTestMeshName(NLMISC::CFile::getFilename(PIPELINE::MAX::storedTextToUtf8(pt->S)));
 	}
 	{
 		const SPB2Param *p = fp(blocks, FLP_OCCLTEST_INHERITSCALEROT);

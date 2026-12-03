@@ -25,6 +25,9 @@ std::string getDir (const std::string& path);
 std::string getName (const std::string& path);
 std::string getExt (const std::string& path);
 bool getZoneCoordByName(const char * name, uint16& x, uint16& y);
+/// Puts the corners of a range of zones in order: the first gets the smaller coordinate on each axis and the last the
+/// larger, so that the range holds every zone between the two whichever order they were given in.
+void orderZoneRange(uint16 &firstX, uint16 &firstY, uint16 &lastX, uint16 &lastY);
 void getLettersFromNum(uint16 num, std::string& code);
 void getZoneNameByCoord(uint16 x, uint16 y, std::string& zoneName);
 void getAdjacentZonesName(const std::string& zoneName, std::vector<std::string>& names);

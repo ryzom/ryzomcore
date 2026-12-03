@@ -185,7 +185,7 @@
     <value>FAQ für bekannte Probleme bei der Ryzom Installation: www.ryzom.com/support</value>
   </data>
   <data name="uiErrorSupportUrl" xml:space="preserve">
-    <value>http://forums.ryzom.com/forum/showthread.php?t=29131</value>
+    <value>https://forums.ryzom.com/forum/showthread.php?t=29131</value>
   </data>
   <data name="uiFilenameFormat" xml:space="preserve">
     <value>{0}</value>

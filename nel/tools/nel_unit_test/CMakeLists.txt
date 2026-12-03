@@ -19,6 +19,7 @@ target_link_libraries(nel_ligo_test
 add_test_executable(nel_misc_test
         ut_misc_base64.test.cpp
         ut_misc_bitmap.test.cpp
+        ut_misc_cmd_args.test.cpp
         ut_misc_co_task.test.cpp
         ut_misc_command.test.cpp
         ut_misc_common.test.cpp
@@ -26,6 +27,7 @@ add_test_executable(nel_misc_test
         ut_misc_dynlibload.test.cpp
         ut_misc_file.test.cpp
         ut_misc_config_file.test.cpp
+        ut_misc_i18n.test.cpp
         ut_misc_json.test.cpp
         ut_misc_pack_file.test.cpp
         ut_misc_path_safety.test.cpp
@@ -34,6 +36,7 @@ add_test_executable(nel_misc_test
         ut_misc_stream.test.cpp
         ut_misc_string_common.test.cpp
         ut_misc_system_info.test.cpp
+        ut_misc_system_random.test.cpp
         ut_misc_types.test.cpp
         ut_misc_variable.test.cpp
         ut_misc_win_event_emitter.test.cpp
@@ -47,10 +50,274 @@ target_compile_definitions(nel_misc_test
         NEL_UNIT_BASE="${CMAKE_CURRENT_SOURCE_DIR}/"
 )
 
+if (WITH_3D)
+    add_test_executable(nel_3d_test
+            ut_3d_driver_report.test.cpp
+            ut_3d_glsl_block_struct_reads.test.cpp
+            ut_3d_mesh_scene.test.cpp
+            ut_3d_point_light.test.cpp
+            ut_3d_scene_animate.test.cpp
+            ut_3d_shape_bank.test.cpp
+            ut_3d_skeleton_shape.test.cpp
+            ut_3d_skyline_packer.test.cpp
+            ut_pipeline_scratch.h
+    )
+    target_link_libraries(nel_3d_test
+            PRIVATE
+            NeL::3d
+    )
+    # The shape bank tests read their files from here
+    target_compile_definitions(nel_3d_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_3d_test_scratch/"
+    )
+
+    # The 3D drivers on the graphics card of the machine: a driver this build does not have is skipped, a driver it
+    # has must load
+    add_test_executable(nel_3d_driver_it
+            ut_3d_driver.it.cpp
+            ut_3d_driver_support.cpp
+            ut_3d_driver_support.h
+    )
+    target_link_libraries(nel_3d_driver_it
+            PRIVATE
+            NeL::misc
+            NeL::3d
+    )
+    if (WITH_DRIVER_OPENGL)
+        target_compile_definitions(nel_3d_driver_it PRIVATE NL_UT_DRIVER_OPENGL)
+    endif ()
+    if (WITH_DRIVER_OPENGL3)
+        target_compile_definitions(nel_3d_driver_it PRIVATE NL_UT_DRIVER_OPENGL3)
+    endif ()
+    if (WIN32 AND WITH_DRIVER_DIRECT3D)
+        target_compile_definitions(nel_3d_driver_it PRIVATE NL_UT_DRIVER_DIRECT3D)
+    endif ()
+    if (WITH_DRIVER_OPENGLES3)
+        target_compile_definitions(nel_3d_driver_it PRIVATE NL_UT_DRIVER_OPENGLES3)
+    endif ()
+    if (WITH_STATIC_DRIVERS)
+        nl_add_static_vid_drivers(nel_3d_driver_it)
+    else ()
+        foreach (driver nel_drv_opengl nel_drv_opengl3 nel_drv_direct3d nel_drv_opengles3)
+            if (TARGET ${driver}_win)
+                add_dependencies(nel_3d_driver_it ${driver}_win)
+            elseif (TARGET ${driver})
+                add_dependencies(nel_3d_driver_it ${driver})
+            endif ()
+        endforeach ()
+    endif ()
+    # Each driver compiles its programs when it starts: a driver that hangs must fail the test, not the run. The
+    # OpenGL ES driver compiles them through ANGLE for each display it sets, up to half a minute on a slow machine,
+    # and its tests set more than a dozen
+    set_tests_properties(nel_3d_driver_it PROPERTIES TIMEOUT 1200)
+
+    # Draws with every 3D driver of the build, in a window that is never shown. The drivers are built with the test,
+    # so that an incomplete build cannot leave a driver out.
+    add_test_executable(nel_3d_light_table_it
+            ut_3d_light_table.it.cpp
+    )
+    target_link_libraries(nel_3d_light_table_it
+            PRIVATE
+            NeL::3d
+    )
+    if (WITH_DRIVER_OPENGL)
+        target_compile_definitions(nel_3d_light_table_it PRIVATE NL_UT_DRIVER_OPENGL)
+    endif ()
+    if (WITH_DRIVER_OPENGL3)
+        target_compile_definitions(nel_3d_light_table_it PRIVATE NL_UT_DRIVER_OPENGL3)
+    endif ()
+    if (WIN32 AND WITH_DRIVER_DIRECT3D)
+        target_compile_definitions(nel_3d_light_table_it PRIVATE NL_UT_DRIVER_DIRECT3D)
+    endif ()
+    foreach (driver nel_drv_opengl_win nel_drv_opengl3_win nel_drv_direct3d_win nel_drv_opengl nel_drv_opengl3)
+        if (TARGET ${driver})
+            add_dependencies(nel_3d_light_table_it ${driver})
+        endif ()
+    endforeach ()
+    # Once more for each driver alone: the vertex programs of the wind tree are drawn by one driver of a process only
+    if (WITH_DRIVER_OPENGL)
+        add_test(NAME nel_3d_light_table_it_OpenGl COMMAND nel_3d_light_table_it --gtest_filter=*/OpenGl)
+    endif ()
+    if (WITH_DRIVER_OPENGL3)
+        add_test(NAME nel_3d_light_table_it_OpenGl3 COMMAND nel_3d_light_table_it --gtest_filter=*/OpenGl3)
+        # The programs of each material of the OpenGL 3 driver against its combined ones and legacy OpenGL
+        add_test(NAME nel_3d_light_table_it_OpenGl3_per_material COMMAND nel_3d_light_table_it --gtest_filter=CUT3DLightTablePerMaterial.*)
+    endif ()
+    if (WIN32 AND WITH_DRIVER_DIRECT3D)
+        add_test(NAME nel_3d_light_table_it_Direct3d COMMAND nel_3d_light_table_it --gtest_filter=*/Direct3d)
+    endif ()
+
+    # The look-at particles of a system that is animated when it is not drawn, with every 3D driver of the build
+    add_test_executable(nel_3d_particle_it
+            ut_3d_particle_look_at.it.cpp
+    )
+    target_link_libraries(nel_3d_particle_it
+            PRIVATE
+            NeL::3d
+    )
+    if (WITH_DRIVER_OPENGL)
+        target_compile_definitions(nel_3d_particle_it PRIVATE NL_UT_DRIVER_OPENGL)
+    endif ()
+    if (WITH_DRIVER_OPENGL3)
+        target_compile_definitions(nel_3d_particle_it PRIVATE NL_UT_DRIVER_OPENGL3)
+    endif ()
+    if (WIN32 AND WITH_DRIVER_DIRECT3D)
+        target_compile_definitions(nel_3d_particle_it PRIVATE NL_UT_DRIVER_DIRECT3D)
+    endif ()
+    foreach (driver nel_drv_opengl_win nel_drv_opengl3_win nel_drv_direct3d_win nel_drv_opengl nel_drv_opengl3)
+        if (TARGET ${driver})
+            add_dependencies(nel_3d_particle_it ${driver})
+        endif ()
+    endforeach ()
+endif ()
+
+
+# The tests of the tool libraries: a library its feature builds must be there, else the configuration stops
+set(NL_UT_TOOLS_3D OFF)
+if (WITH_NEL_TOOLS AND WITH_3D)
+    set(NL_UT_TOOLS_3D ON)
+endif ()
+set(NL_UT_MAX_LIBRARY OFF)
+if (NL_UT_TOOLS_3D AND (WITH_PIPELINE_NATIVE_OLE OR WITH_LIBGSF))
+    set(NL_UT_MAX_LIBRARY ON)
+endif ()
+set(NL_UT_ASSIMP OFF)
+if (NL_UT_TOOLS_3D AND WITH_ASSIMP)
+    set(NL_UT_ASSIMP ON)
+endif ()
+
+require_test_target(nel_pipeline_test nelpipeline WITH_NEL_TOOLS "${WITH_NEL_TOOLS}" "the tests of the project configuration and the asset paths")
+if (TARGET nelpipeline)
+    add_test_executable(nel_pipeline_test
+            ut_pipeline_asset_paths.test.cpp
+            ut_pipeline_project_config.test.cpp
+            ut_pipeline_scratch.h
+    )
+    target_link_libraries(nel_pipeline_test
+            PRIVATE
+            NeL::misc
+            NeL::pipeline
+    )
+    # The tests build their synthetic project trees here
+    target_compile_definitions(nel_pipeline_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_pipeline_test_scratch/"
+    )
+endif ()
+
+# The lightmap calculation in memory on a scene built in code, and its files against the tool's
+require_test_target(nel_3d_lightmapper_test shape_lightmapper "the 3D tools (WITH_NEL_TOOLS with WITH_3D)" "${NL_UT_TOOLS_3D}"
+        "the tests of the lightmapper")
+if (TARGET shape_lightmapper)
+    add_test_executable(nel_3d_lightmapper_test
+            ut_3d_mesh_lightmapper.test.cpp
+            ut_pipeline_scratch.h
+            ../3d/shape_lightmapper/lightmap_writer.cpp
+            ../3d/shape_lightmapper/lightmap_writer.h
+    )
+    target_link_libraries(nel_3d_lightmapper_test
+            PRIVATE
+            NeL::misc
+            NeL::3d
+    )
+    add_dependencies(nel_3d_lightmapper_test shape_lightmapper)
+    target_compile_definitions(nel_3d_lightmapper_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_3d_lightmapper_test_scratch/"
+            SLM_TOOL="$<TARGET_FILE:shape_lightmapper>"
+    )
+endif ()
+
+# The helpers of the zone tools (their shared sources, compiled in as the tools do)
+require_test_target(nel_zone_tools_test zone_dependencies "the 3D tools (WITH_NEL_TOOLS with WITH_3D)" "${NL_UT_TOOLS_3D}"
+        "the tests of the zone tools")
+if (TARGET zone_dependencies)
+    add_test_executable(nel_zone_tools_test
+            ut_3d_zone_range.test.cpp
+            ../3d/zone_lib/zone_utility.cpp
+            ../3d/zone_lib/zone_utility.h
+    )
+    target_link_libraries(nel_zone_tools_test
+            PRIVATE
+            NeL::misc
+            NeL::3d
+    )
+endif ()
+
+# The .max shape build in memory (the shape exporter's shared sources, compiled in as the tools do)
+foreach (NL_UT_TARGET pipeline_max pipeline_max_export_common nel_gltf pipeline_max_export_shape)
+    if (NOT TARGET ${NL_UT_TARGET})
+        require_test_target(nel_max_shape_build_test ${NL_UT_TARGET} "the .max library (WITH_PIPELINE_NATIVE_OLE or WITH_LIBGSF, with the 3D tools)"
+                "${NL_UT_MAX_LIBRARY}" "the tests of the .max shape build")
+        break ()
+    endif ()
+endforeach ()
+if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_gltf AND TARGET pipeline_max_export_shape)
+    set(MAX_SHAPE_SOURCES
+            ../3d/pipeline_max_export_shape/scene_lib.cpp
+            ../3d/pipeline_max_export_shape/mesh_eval.cpp
+            ../3d/pipeline_max_export_shape/material_build.cpp
+            ../3d/pipeline_max_export_shape/mesh_build.cpp
+            ../3d/pipeline_max_export_shape/interface_build.cpp
+            ../3d/pipeline_max_export_shape/water_build.cpp
+            ../3d/pipeline_max_export_shape/remanence_build.cpp
+            ../3d/pipeline_max_export_shape/flare_build.cpp
+            ../3d/pipeline_max_export_shape/anim_build.cpp
+            ../3d/pipeline_max_export_shape/lm_scene_build.cpp
+            ../3d/pipeline_max_export_shape/material_scene.cpp
+            ../3d/pipeline_max_export_shape/max_shape_build.cpp
+    )
+    add_test_executable(nel_max_shape_build_test
+            ut_max_shape_build.test.cpp
+            ut_pipeline_scratch.h
+            ${MAX_SHAPE_SOURCES}
+    )
+    target_link_libraries(nel_max_shape_build_test
+            PRIVATE
+            pipeline_max
+            pipeline_max_export_common
+            nel_material
+            nel_gltf
+            NeL::misc
+            NeL::3d
+            NeL::pipeline
+    )
+    # The exporter the in-memory build is compared with, and the in-repository sample scene
+    add_dependencies(nel_max_shape_build_test pipeline_max_export_shape pipeline_max_export_gltf)
+    target_compile_definitions(nel_max_shape_build_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_max_shape_build_test_scratch/"
+            PMB_SHAPE_EXPORTER="$<TARGET_FILE:pipeline_max_export_shape>"
+            PMB_GLTF_CONVERTER="$<TARGET_FILE:pipeline_max_export_gltf>"
+            NEL_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
+    )
+endif ()
+
+# The import / build / export steps of the assimp route (tool library)
+require_test_target(nel_mesh_utils_test mesh_utils "WITH_ASSIMP (with the 3D tools)" "${NL_UT_ASSIMP}" "the tests of the assimp route")
+if (TARGET mesh_utils)
+    add_test_executable(nel_mesh_utils_test
+            ut_mesh_utils_scene.test.cpp
+            ut_nel_gltf_json.test.cpp
+            ut_pipeline_scratch.h
+    )
+    target_link_libraries(nel_mesh_utils_test
+            PRIVATE
+            mesh_utils
+            NeL::misc
+            NeL::3d
+    )
+    target_compile_definitions(nel_mesh_utils_test
+            PRIVATE
+            NEL_UNIT_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/nel_mesh_utils_test_scratch/"
+    )
+endif ()
 
 add_test_executable(nel_net_test
         ut_net_address.test.cpp
         ut_net_layer3.test.cpp
+        ut_net_login_cookie.test.cpp
         ut_net_message.test.cpp
         ut_net_module.test.cpp
 )

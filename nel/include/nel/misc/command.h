@@ -90,6 +90,19 @@ bool __category##_##__name##Class::execute(const std::string &rawCommandString, 
 #define NLMISC_CATEGORISED_COMMAND_FRIEND(__category,__name) friend struct __category##_##__name##Class
 
 /**
+ * One command of a command line, as ICommand::parseCommandLine splits it.
+ */
+struct CParsedCommand
+{
+	/// The name of the command, or the name of a handler instance, a dot and its command
+	std::string CommandName;
+	/// The text of this command in the line, name and arguments, as it was written
+	std::string RawCommandString;
+	/// The arguments, without the name
+	std::vector<std::string> CommandArgs;
+};
+
+/**
  * Create a function that can be call in realtime. Don't use this class directly but use the macro NLMISC_COMMAND
  * \author Vianney Lecroart
  * \author Nevrax France
@@ -133,6 +146,37 @@ public:
 	/// Executes one command whose arguments are already split, so nothing is parsed: a remote caller
 	/// (the dashboard) sends them separated and no quote or semicolon in a value changes its meaning.
 	static bool executeArgs(const std::string &commandName, const std::vector<std::string> &args, NLMISC::CLog &log, bool quiet = false, bool human = true);
+
+	/** Splits a command line into its commands as execute() does, without running them.
+	 * Returns false, with the reason in the log unless quiet, when the line cannot be read (a quote
+	 * that is not closed, an unknown escape); commands is then empty.
+	 *
+	 * With control characters on: ';' separates commands; an argument in double quotes takes the
+	 * escapes \" \\ and \n and keeps ';' and whitespace as text, and "" is an empty argument; a
+	 * word without quotes takes the escapes \; \" \\ and \n. A command registered with control
+	 * characters off (enableControlCharForCommand) turns them off for the rest of the line: its
+	 * arguments are split on whitespace and nothing else.
+	 *
+	 * Code that puts values into a command does so in the parsed commands (and runs them with
+	 * executeParsed), or builds its line with composeCommandLine. A value is never put into the
+	 * text of a line that is parsed afterwards without escapeArg.
+	 */
+	static bool parseCommandLine(const std::string &commandLine, std::vector<CParsedCommand> &commands, NLMISC::CLog &log, bool quiet = false);
+
+	/// Executes one command of parseCommandLine(). Nothing is parsed.
+	static bool executeParsed(const CParsedCommand &command, NLMISC::CLog &log, bool quiet = false, bool human = true);
+
+	/// One argument as it is written in a command line with control characters on: parsing the
+	/// result gives back exactly arg, whatever arg holds (whitespace, quotes, backslashes, ';', line
+	/// ends, nothing at all). An argument that needs nothing is returned as it is.
+	static std::string escapeArg(const std::string &arg);
+
+	/** The command line of one command with these arguments, each written with escapeArg.
+	 * A command registered with control characters off has no escapes: its arguments are joined
+	 * with spaces as they are, and the function returns false when the line does not read back as
+	 * these arguments (an argument that is empty or has whitespace). True otherwise.
+	 */
+	static bool composeCommandLine(const std::string &commandName, const std::vector<std::string> &args, std::string &commandLine);
 
 	/** Command name completion.
 	 * Case-sensitive. Displays the list after two calls with the same non-unique completion.
@@ -623,10 +667,10 @@ class CCommandRegistry
 	/// Used by ICommand to unregister themselves
 	void unregisterCommand(ICommand *command);
 
-	/// One command of a command line, as execute() splits it
-	struct TCommandParams;
 	/// Runs one split command: a global command, or a member command of a named handler instance
-	bool executeParams(const TCommandParams &params, NLMISC::CLog &log, bool quiet, bool human);
+	bool executeParams(const CParsedCommand &params, NLMISC::CLog &log, bool quiet, bool human);
+	/// The work of parseCommandLine(); commands may hold a part of the line when it returns false
+	bool parseCommandLineInternal(const std::string &commandLine, std::vector<CParsedCommand> &commands, NLMISC::CLog &log, bool quiet);
 
 public:
 
@@ -647,6 +691,13 @@ public:
 
 	/// Executes one command with its arguments already split; see ICommand::executeArgs
 	bool executeArgs(const std::string &commandName, const std::vector<std::string> &args, NLMISC::CLog &log, bool quiet = false, bool human = true);
+
+	/// See ICommand::parseCommandLine
+	bool parseCommandLine(const std::string &commandLine, std::vector<CParsedCommand> &commands, NLMISC::CLog &log, bool quiet = false);
+	/// See ICommand::executeParsed
+	bool executeParsed(const CParsedCommand &command, NLMISC::CLog &log, bool quiet = false, bool human = true);
+	/// See ICommand::composeCommandLine
+	bool composeCommandLine(const std::string &commandName, const std::vector<std::string> &args, std::string &commandLine);
 
 	/** Command name completion.
 	 * Case-sensitive. Displays the list after two calls with the same non-unique completion.

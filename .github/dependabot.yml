@@ -2,7 +2,18 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # the composite actions under .github/ hold pins too, and "/" covers only the workflows
+    directories:
+      - "/"
+      - "/.github/nel"
+      - "/.github/nelns"
+      - "/.github/ryzom"
+      - "/.github/snowballs"
+      - "/.github/studio"
+      - "/.github/web"
+    groups:
+      actions:
+        patterns: ["*"]
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 3

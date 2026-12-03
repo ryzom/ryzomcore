@@ -3,6 +3,7 @@
  * \brief CClassDirectory3
  * \date 2012-08-18 18:01GMT
  * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
  * CClassDirectory3
  */
 
@@ -30,6 +31,8 @@
 #include <nel/misc/types_nl.h>
 
 // STL includes
+#include <map>
+#include <utility>
 
 // NeL includes
 #include <nel/misc/class_id.h>
@@ -74,18 +77,26 @@ public:
 	// public
 	// Get a class entry corresponding to a chunk index, pointers become invalid after reset
 	const CClassEntry *get(uint16 index) const;
+	/// Whether the directory has an entry of that index (get stops on an index it has not)
+	bool hasIndex(uint16 index) const;
 	// Reset the class directory, all class entry pointers become invalid, use class id and scene class registry
 	void reset();
-	// Get or create the chunk index for a class by class description
+	// Get or create the chunk index for a class by class description (looked up by superclass
+	// and class id together)
 	uint16 getOrCreateIndex(const ISceneClassDesc *sceneClassDesc);
+	// Find the chunk index of the entry for (superclass, class id), false when there is none
+	bool findIndex(TSClassId superClassId, const NLMISC::CClassId &classId, uint16 &index) const;
 
 protected:
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;
 
 private:
+	// A class id is only unique within its superclass
+	typedef std::pair<TSClassId, NLMISC::CClassId> TClassKey;
+
 	TStorageObjectContainer m_ChunkCache;
 	std::vector<CClassEntry *> m_Entries;
-	std::map<NLMISC::CClassId, uint16> m_ClassIdToIndex;
+	std::map<TClassKey, uint16> m_ClassIdToIndex;
 
 	CDllDirectory *m_DllDirectory;
 

@@ -103,7 +103,12 @@ MACRO(NL_DEFAULT_PROPS name label)
     # after NL_DEFAULT_PROPS (object_viewer does).
     GET_DIRECTORY_PROPERTY(_NL_DIR_DEFS COMPILE_DEFINITIONS)
     GET_TARGET_PROPERTY(_NL_TGT_MFC ${name} NL_SXS_MANIFEST_MFC)
-    IF("${_NL_DIR_DEFS}" MATCHES "_AFXDLL" OR _NL_TGT_MFC)
+    # A target with a manifest of its own (the look of the controls, the scale of the display) names the whole
+    # manifest for this path in NL_SXS_MANIFEST_FILE: a second manifest resource is not possible.
+    GET_TARGET_PROPERTY(_NL_TGT_MANIFEST ${name} NL_SXS_MANIFEST_FILE)
+    IF(_NL_TGT_MANIFEST)
+      SET(_NL_MANIFEST_SRC ${_NL_TGT_MANIFEST})
+    ELSEIF("${_NL_DIR_DEFS}" MATCHES "_AFXDLL" OR _NL_TGT_MFC)
       SET(_NL_MANIFEST_SRC ${CMAKE_SOURCE_DIR}/CMakeModules/manifests/vc90_crt_mfc.manifest)
     ELSE()
       SET(_NL_MANIFEST_SRC ${CMAKE_SOURCE_DIR}/CMakeModules/manifests/vc90_crt.manifest)
@@ -471,6 +476,7 @@ MACRO(NL_SETUP_DEFAULT_OPTIONS)
 
   OPTION(WITH_RYZOM_LIVE          "Use ryzom.com urls"                            ON)
   OPTION(WITH_RYZOM_FORGE         "Build the code guarded by RYZOM_FORGE (not maintained)" ON)
+  OPTION(WITH_RYZOM_CLASSIC       "Build with the behaviour of Ryzom Classic where it differs (RYZOM_CLASSIC)" OFF)
 
   OPTION(WITH_MONGODB             "Compile server with MongoDB support"           ON)
   OPTION(WITH_MEMCACHED           "Compile server with memcached support"         OFF)

@@ -21,6 +21,7 @@
 // Includes
 //
 #include <string>
+#include <vector>
 
 #include "nel/misc/types_nl.h"
 #include "nel/misc/sstring.h"
@@ -151,6 +152,28 @@ protected:
 	/// Array of arguments pass from the command line
 	TArgs			_Args;
 }; // class CCmdArgs
+
+/**
+ * The arguments of main() in UTF-8, whatever the code page of the system. On Windows main() gets them in that code page, which
+ * loses every character it does not have (a path in a folder named in another script); NeL's file functions take UTF-8. Made
+ * first thing in main(int argc, char **argv) with argc and argv, it points them to the arguments as the system has them
+ * (GetCommandLineW, split as the C runtime splits argv), in UTF-8, for as long as it lives. Elsewhere the arguments are the
+ * bytes the program was given, UTF-8 in practice, and it changes nothing. When the command line of the process cannot be read,
+ * argc and argv stay as they were.
+ */
+class CUtf8Arguments
+{
+public:
+	CUtf8Arguments(int &argc, char **&argv);
+
+private:
+	/// Every argument and its terminating null, one after the other, and where each starts
+	std::vector<char> m_Buffer;
+	std::vector<char *> m_Pointers;
+
+	CUtf8Arguments(const CUtf8Arguments &);
+	CUtf8Arguments &operator=(const CUtf8Arguments &);
+}; // class CUtf8Arguments
 
 }; // NAMESPACE NLMISC
 

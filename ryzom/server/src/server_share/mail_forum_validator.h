@@ -32,6 +32,7 @@ class CMailForumValidator
 {
 public:
 
+	// clang-format off
 	typedef void	(*TMailNotification)(const std::string& username, const std::string& from);
 
 	/// Initialisation
@@ -45,7 +46,8 @@ public:
 	static void		unvalidateUserEntry(uint32 homeMainlandId, const std::string &userName);
 
 	/// Change player/guild name
-	static void		changeUserName(uint32 homeMainlandId, const std::string& oldname, const std::string& newname);
+	/// \return false when the message did not go to a mail forum service (none set up, or none connected)
+	static bool		changeUserName(uint32 homeMainlandId, const std::string& oldname, const std::string& newname);
 
 	/// Set mail notification
 	static void		setNotification(TMailNotification callback);
@@ -55,6 +57,7 @@ public:
 
 	// Remove a guild directory (forum)
 	static void		removeGuild(const std::string &guildName);
+	// clang-format on
 
 private:
 

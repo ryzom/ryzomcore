@@ -1,0 +1,2 @@
+// The icon of the Windows executable, packed from the sizes `nl_material_editor --write-icon` paints.
+IDI_ICON1 ICON "nl_material_editor.ico"

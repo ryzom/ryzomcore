@@ -240,6 +240,8 @@ bool CRklPatchObject::decodePatch(SPatchMesh &out, std::string &err) const
 
 bool CRklPatchObject::setRPatch(const SRPatchMesh &in)
 {
+	std::string why;
+	if (!layoutVersionKnown(why)) return false;
 	for (TStorageObjectContainer::iterator it = m_Claimed.begin(), end = m_Claimed.end(); it != end; ++it)
 	{
 		if (it->first != 0x08fd) continue;
@@ -253,6 +255,7 @@ bool CRklPatchObject::setRPatch(const SRPatchMesh &in)
 
 bool CRklPatchObject::setPatchMesh(const SPatchMesh &in, std::string &err)
 {
+	if (!layoutVersionKnown(err)) return false;
 	if (!encodePatchMesh(in, m_Claimed, err))
 		return false;
 	// The claimed run ALIASES entries of the source chunk list (parse copies orphan

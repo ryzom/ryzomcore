@@ -4,6 +4,7 @@
  * \date 2026-07-07
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.8 (1M context)
+ * \author Claude Opus 5.5
  * Access to the OLE2 / MS-CFB (Compound File Binary Format) container that wraps a .max file.
  */
 
@@ -66,8 +67,10 @@ public:
 	~CStorageOleIn();
 
 	/// Open and parse the compound file. Returns false if the file cannot be read or is not a
-	/// valid OLE2/CFB container. Safe to call once per instance.
+	/// valid OLE2/CFB container. Safe to call once per instance. The path is UTF-8.
 	bool open(const std::string &path);
+	/// Parse a compound file held in memory (the bytes are copied).
+	bool openMemory(const std::vector<uint8> &bytes);
 	/// True after a successful open().
 	bool isOpen() const;
 	/// Release resources (also done by the destructor).
@@ -83,6 +86,10 @@ public:
 	bool readStream(const std::string &name, std::vector<uint8> &out) const;
 	/// Root-level stream names, in the container's directory order.
 	const std::vector<std::string> &streamNames() const;
+	/// Names of the directory entries that are not root-level streams (storages, and the
+	/// entries inside them). These are not read: a tool that rewrites the file must refuse
+	/// when this is not empty, or it would drop them.
+	const std::vector<std::string> &otherEntries() const;
 
 private:
 	CStorageOleIn(const CStorageOleIn &);
@@ -117,8 +124,10 @@ public:
 	/// Move-in variant: \a data is swapped empty to avoid a copy.
 	void addStreamSwap(const std::string &name, std::vector<uint8> &data);
 
-	/// Assemble and write the container to \a path. Returns false on any I/O error.
+	/// Assemble and write the container to \a path (UTF-8). Returns false on any I/O error.
 	bool write(const std::string &path);
+	/// Assemble the container into memory.
+	bool assemble(std::vector<uint8> &bytes);
 
 private:
 	CStorageOleOut(const CStorageOleOut &);

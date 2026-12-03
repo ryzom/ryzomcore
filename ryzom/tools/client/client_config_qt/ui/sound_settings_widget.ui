@@ -16,6 +16,9 @@
   <layout class="QVBoxLayout" name="verticalLayout_3">
    <item>
     <widget class="QGroupBox" name="driverGroupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigSoundDriver</string>
+     </property>
      <property name="title">
       <string>Driver</string>
      </property>
@@ -35,13 +38,6 @@
        </widget>
       </item>
       <item>
-       <widget class="QRadioButton" name="fmodRadioButton">
-        <property name="text">
-         <string>FMod</string>
-        </property>
-       </widget>
-      </item>
-      <item>
        <widget class="QRadioButton" name="xaudio2RadioButton">
         <property name="text">
          <string>XAudio2</string>
@@ -55,17 +51,30 @@
         </property>
        </widget>
       </item>
+      <item>
+       <widget class="QRadioButton" name="fmodRadioButton">
+        <property name="text">
+         <string>FMod</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>
    <item>
     <widget class="QGroupBox" name="parametersGroupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigParameters</string>
+     </property>
      <property name="title">
       <string>Parameters</string>
      </property>
      <layout class="QVBoxLayout" name="verticalLayout_2">
       <item>
        <widget class="QCheckBox" name="soundCheckBox">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigActivateSound</string>
+        </property>
         <property name="text">
          <string>Enable sound</string>
         </property>
@@ -73,6 +82,9 @@
       </item>
       <item>
        <widget class="QCheckBox" name="eaxCheckBox">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigEnableEAX</string>
+        </property>
         <property name="text">
          <string>Enable EAX</string>
         </property>
@@ -80,6 +92,9 @@
       </item>
       <item>
        <widget class="QCheckBox" name="softwareCheckBox">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigSoundForceSoftware</string>
+        </property>
         <property name="text">
          <string>Software sound buffer (may increase FPS)</string>
         </property>
@@ -87,8 +102,14 @@
       </item>
       <item>
        <widget class="QLabel" name="soundTracksLabel">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigSoundBuffer</string>
+        </property>
         <property name="text">
          <string>Sound tracks</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
         </property>
        </widget>
       </item>
@@ -120,6 +141,9 @@
          <widget class="QLabel" name="tracksLabel">
           <property name="text">
            <string>8 tracks</string>
+          </property>
+          <property name="wordWrap">
+           <bool>true</bool>
           </property>
          </widget>
         </item>

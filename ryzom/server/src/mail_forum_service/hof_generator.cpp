@@ -51,7 +51,8 @@ static string createSingleQuotedPHPString(const string & s)
 	res += "'";
 	for (uint i = 0; i < s.size(); i++)
 	{
-		if (s[i] == '\'')
+		// in a single-quoted PHP string, both ' and \ must be escaped
+		if (s[i] == '\'' || s[i] == '\\')
 		{
 			res += "\\";
 		}

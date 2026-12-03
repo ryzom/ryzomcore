@@ -355,8 +355,8 @@ void			CPointLight::setupDriverLight(CLight &light, uint8 factor)
 	// expand 0..255 to 0..256, to avoid loss of precision.
 	uint	ufactor= factor + (factor>>7);	// add 0 or 1.
 
-	// modulate with factor
-	CRGBA	ambient, diffuse, specular;
+	// modulate with factor (the alpha, which modulateFromuiRGBOnly leaves, is opaque)
+	CRGBA ambient(0, 0, 0, 255), diffuse(0, 0, 0, 255), specular(0, 0, 0, 255);
 	ambient.modulateFromuiRGBOnly(_Ambient, ufactor);
 	diffuse.modulateFromuiRGBOnly(_Diffuse, ufactor);
 	specular.modulateFromuiRGBOnly(_Specular, ufactor);
@@ -383,8 +383,8 @@ void			CPointLight::setupDriverLightUserAttenuation(CLight &light, uint8 factor)
 	// expand 0..255 to 0..256, to avoid loss of precision.
 	uint	ufactor= factor + (factor>>7);	// add 0 or 1.
 
-	// modulate with factor
-	CRGBA	ambient, diffuse, specular;
+	// modulate with factor (the alpha, which modulateFromuiRGBOnly leaves, is opaque)
+	CRGBA ambient(0, 0, 0, 255), diffuse(0, 0, 0, 255), specular(0, 0, 0, 255);
 	ambient.modulateFromuiRGBOnly(_Ambient, ufactor);
 	diffuse.modulateFromuiRGBOnly(_Diffuse, ufactor);
 	specular.modulateFromuiRGBOnly(_Specular, ufactor);

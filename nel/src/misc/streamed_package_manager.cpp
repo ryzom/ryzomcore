@@ -106,7 +106,7 @@ bool CStreamedPackageManager::getFile(std::string &filePath, const std::string &
 	}
 	const CStreamedPackage::CEntry *entry = it->second;
 
-	return provider->getFile(filePath, entry->Hash, fileName);
+	return provider->getFile(filePath, entry->Hash, entry->Size, fileName);
 
 	return true;
 }

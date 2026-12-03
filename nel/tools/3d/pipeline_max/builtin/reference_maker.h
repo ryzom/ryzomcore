@@ -5,6 +5,7 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.7
  * \author Claude Opus 4.8
+ * \author Claude Opus 5.5
  * CReferenceMaker
  */
 
@@ -49,6 +50,7 @@ namespace BUILTIN {
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.7
  * \author Claude Opus 4.8
+ * \author Claude Opus 5.5
  * This class implements references
  */
 class CReferenceMaker : public CAnimatable
@@ -79,6 +81,18 @@ public:
 	virtual CReferenceMaker *getReference(uint index) const;
 	virtual void setReference(uint index, CReferenceMaker *reference);
 	virtual uint nbReferences() const;
+
+	//! \name How the references were stored (valid between parse and disown)
+	//@{
+	/// True when the source had a 0x2034 or 0x2035 reference chunk
+	inline bool hasReferencesChunk() const { return m_HasReferencesChunk; }
+	/// True for the sparse 0x2035 form ((slot, index) pairs), false for the flat 0x2034 array
+	inline bool referencesAsMap() const { return m_ReferenceMap; }
+	/// The leading dword of a 0x2035 chunk, written back as read
+	inline uint32 referencesMapHeader() const { return m_References2035Value0; }
+	/// Length of the source 0x2034 array (0 for the 0x2035 form)
+	inline uint32 referencesArrayLength() const { return m_References2034Count; }
+	//@}
 
 protected:
 	// inherited

@@ -17,7 +17,6 @@
 //! An attached client: the terminal in front of the daemon. It renders what the daemon
 //! streams and forwards what the user does; nothing is lost when it detaches.
 
-use crate::ipc;
 use crate::proto::{self, ClientMsg, DaemonMsg};
 use crate::session::Session;
 use crate::ui::{Action, App};
@@ -33,7 +32,7 @@ pub enum Outcome {
 }
 
 pub async fn attach(session: &Session) -> Result<Outcome> {
-	let stream = ipc::connect(&session.control_endpoint()).await.context("cannot connect to the dashboard daemon")?;
+	let stream = crate::connect_dashboard(session).await?.with_context(|| format!("no dashboard daemon runs for '{}'", session.ini_path.display()))?;
 	let (reader, mut writer) = tokio::io::split(stream);
 	proto::write_msg(&mut writer, &ClientMsg::Hello { version: proto::VERSION }).await?;
 

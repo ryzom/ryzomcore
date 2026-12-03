@@ -4,6 +4,7 @@
  * \date 2012-08-22 08:53GMT
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.8
+ * \author Claude Opus 5.5
  * CMtlBase
  */
 
@@ -32,6 +33,7 @@
 
 // STL includes
 #include <string>
+#include <vector>
 
 // NeL includes
 
@@ -87,8 +89,25 @@ public:
 
 	/// True when a name chunk (0x4001, bare or under 0x4000) was found.
 	inline bool hasName() const { return m_NameChunk != nullptr; }
+	/// True when the name chunk is a bare 0x4001 on the object, false when it is the child of
+	/// the 0x4000 material-base container (or absent).
+	inline bool nameIsBare() const { return m_NameIsBare; }
 	/// The material/texmap name (UTF-8), empty when absent. Valid between parse and clean/disown.
 	std::string name() const;
+	/// Rewrite the name chunk in place: the UTF-16 code units of \a utf8, no terminator, in the
+	/// chunk where the name was found (bare or inside 0x4000). Every other chunk is untouched.
+	/// Refused (err set) when nameWritable refuses, or when \a utf8 is not valid UTF-8 or holds a NUL
+	/// character.
+	bool setName(const std::string &utf8, std::string &err);
+	/// Whether setName can write the name: the scene's version is one the edits were checked on, the
+	/// object has a name chunk, and the stored name is in the form setName writes (whole UTF-16 code
+	/// units, no NUL, valid UTF-16); why otherwise
+	bool nameWritable(std::string &why) const;
+	/// The name chunk's bytes as stored (UTF-16 code units, no terminator), NULL when absent
+	const std::vector<uint8> *nameBytes() const;
+	/// Put back name bytes read from the same file (nameBytes), whatever they hold. Refused (err
+	/// set) when the object has no name chunk.
+	bool setNameRaw(const std::vector<uint8> &bytes, std::string &err);
 
 protected:
 	// inherited
@@ -99,6 +118,7 @@ private:
 
 	/// The raw UTF-16 name chunk (0x4001), not owned (stays in the orphan list / 0x4000 base).
 	CStorageRaw *m_NameChunk;
+	bool m_NameIsBare;
 
 }; /* class CMtlBase */
 

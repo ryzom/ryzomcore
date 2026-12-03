@@ -1891,6 +1891,14 @@ bool CDriverUser::supportLargeUBOArrays() const
 }
 
 // ***************************************************************************
+void CDriverUser::getDriverReport(CDriverReport &report)
+{
+	NL3D_HAUTO_UI_DRIVER
+
+	_Driver->getDriverReport(report);
+}
+
+// ***************************************************************************
 
 void CDriverUser::startBench (bool wantStandardDeviation, bool quick, bool reset)
 {

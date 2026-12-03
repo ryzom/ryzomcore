@@ -99,10 +99,16 @@ public:
 	/// serial the pools data's
 	void serial(NLMISC::IStream &f);
 
+	/// How many times a water shape was taken out of the shapes the blend factor reaches (only shapes a model showed are)
+	uint32 getNumUnregistrations() const { return m_NumUnregistrations; }
+
 private:
 	friend class CWaterShape;
 	friend CWaterPoolManager				  &GetWaterPoolManager();
-	CWaterPoolManager() {}	// private ctor needed to use the singleton pattern
+	CWaterPoolManager()
+	    : m_NumUnregistrations(0)
+	{
+	} // private ctor needed to use the singleton pattern
 	typedef std::map<uint32, CWaterHeightMap *> TPoolMap;
 	TPoolMap _PoolMap;
 
@@ -112,6 +118,7 @@ private:
 	bool    isWaterShapeObserver(const CWaterShape *shape) const;
 	typedef std::vector<CWaterShape *> TWaterShapeVect;
 	TWaterShapeVect _WaterShapes;
+	uint32 m_NumUnregistrations;
 };
 
 

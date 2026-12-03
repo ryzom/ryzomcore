@@ -136,6 +136,7 @@ void CWaterPoolManager::registerWaterShape(CWaterShape *shape)
 
 void CWaterPoolManager::unRegisterWaterShape(CWaterShape *shape)
 {
+	++m_NumUnregistrations;
 	TWaterShapeVect::iterator it = std::find(_WaterShapes.begin(), _WaterShapes.end(), shape);
 //	nlassert(it != _WaterShapes.end()); // shape not registered!
 	if (it != _WaterShapes.end())

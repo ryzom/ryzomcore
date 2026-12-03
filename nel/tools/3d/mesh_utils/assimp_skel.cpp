@@ -40,7 +40,7 @@
 #define NL_SCENE_INTERNAL_TYPE aiScene
 #include "scene_context.h"
 
-// Match the case-insensitive Bip01 lookup used by NeL's Max exporter (INode::find).
+// Match the case-insensitive Bip01 lookup used by the reference exporter plugin (its node search).
 static bool nameEqualsCi(const char *a, const char *b)
 {
 	for (; *a && *b; ++a, ++b)
@@ -53,7 +53,7 @@ static bool nameEqualsCi(const char *a, const char *b)
 }
 
 // Search the aiNode tree for the first node whose name matches (case-insensitive). Used to
-// locate "Bip01" as the skeleton root when scene_meta doesn't declare one.
+// locate "Bip01" as the skeleton root.
 static const aiNode *findByNameCi(const aiNode *node, const char *target)
 {
 	if (node->mName.length && nameEqualsCi(node->mName.C_Str(), target)) return node;
@@ -65,21 +65,21 @@ static const aiNode *findByNameCi(const aiNode *node, const char *target)
 	return NULL;
 }
 
-// Locate the root of the bone hierarchy. Priority: (1) scene_meta node flagged TBoneRoot,
-// (2) case-insensitive "Bip01" descendant of the scene root, (3) NULL (no skeleton to emit).
+// Locate the root of the bone hierarchy. Priority: (1) the node the sidecar or the node's own extras
+// in the model file make the root (nel_skeleton_root; importScene refuses two), the scene root as any
+// other node, (2) case-insensitive "Bip01" in the tree from the scene root, (3) NULL (no skeleton to emit).
 static const aiNode *findSkelRoot(CMeshUtilsContext &context)
 {
-	// (1) Explicit TBoneRoot
+	const aiNode *sceneRoot = context.InternalScene->mRootNode;
+	if (nodePropertiesOf(context, sceneRoot, sceneRoot->mName.C_Str()).SkeletonRoot)
+		return sceneRoot;
 	for (TNodeContextMap::iterator it(context.Nodes.begin()), end(context.Nodes.end()); it != end; ++it)
 	{
-		CNodeMeta &meta = context.SceneMeta.Nodes[it->first];
-		if (meta.ExportBone == TBoneRoot && it->second.InternalNode)
-			return it->second.InternalNode;
+		const aiNode *node = it->second.InternalNode;
+		if (node && nodePropertiesOf(context, node, node->mName.C_Str()).SkeletonRoot)
+			return node;
 	}
-	// (2) Bip01 by name (case-insensitive)
-	const aiNode *bip = findByNameCi(context.InternalScene->mRootNode, "Bip01");
-	if (bip) return bip;
-	return NULL;
+	return findByNameCi(context.InternalScene->mRootNode, "Bip01");
 }
 
 // Extract the basis vectors I, J, K and translation P from an aiMatrix4x4 as NLMISC::CVector.
@@ -143,7 +143,7 @@ static bool getNelBoolMeta(const aiNode *node, const char *key, bool &out)
 // * Root bone (fatherId==-1) gets DefaultPos and DefaultRotQuat zeroed (NeL buildSkeleton
 //   convention); DefaultScale is preserved.
 // * InvBindPos = inverse of parentWorld * localTM, rebuilt via identity+setRot(I,J,K)+setPos(P)
-//   to match Max exporter's state bits.
+//   to match the reference exporter plugin's state bits.
 static void walkSkelNode(CMeshUtilsContext &context, const aiNode *node,
                          sint32 fatherId, const NLMISC::CMatrix &parentWorld,
                          std::vector<NL3D::CBoneBase> &bones, std::set<std::string> &nameSet)
@@ -191,13 +191,20 @@ static void walkSkelNode(CMeshUtilsContext &context, const aiNode *node,
 	}
 	realRot.normalize();
 
-	// Read NeL-specific per-bone flags from extras when present (also gated by IgnoreNelExtras).
-	if (!context.Settings.IgnoreNelExtras)
+	// Read NeL-specific per-bone flags from extras when present (also gated by IgnoreNelExtras), then
+	// from the sidecar, which wins. The extras of a glTF are read from its JSON (model_extras.h), those
+	// of another format from assimp's metadata of the node
+	if (!context.Settings.IgnoreNelExtras && !context.ModelExtras.Read)
 	{
 		bool metaUnherit;
 		if (getNelBoolMeta(node, "nel_unheritScale", metaUnherit)) b.UnheritScale = metaUnherit;
 		float metaLod;
 		if (getNelFloatMeta(node, "nel_lodDisableDistance", metaLod)) b.LodDisableDistance = metaLod;
+	}
+	{
+		const CNodeProperties properties = nodePropertiesOf(context, node, node->mName.C_Str());
+		if (properties.HasUnheritScale) b.UnheritScale = properties.UnheritScale;
+		if (properties.HasLodDisableDistance) b.LodDisableDistance = properties.LodDisableDistance;
 	}
 
 	// Build local matrix and accumulate world (float, matching pipeline_max_export_skel default).
@@ -248,8 +255,10 @@ static std::string skelOutputName(const std::string &sourceFilePath)
 	return base + ".skel";
 }
 
-void exportSkels(CMeshUtilsContext &context)
+void buildSkels(CMeshUtilsContext &context)
 {
+	context.Skeleton = NULL;
+	context.SkeletonFileName.clear();
 	const aiNode *skelRoot = findSkelRoot(context);
 	if (!skelRoot)
 		return; // No skeleton in this scene — that's fine.
@@ -262,33 +271,31 @@ void exportSkels(CMeshUtilsContext &context)
 
 	if (bones.empty()) return;
 
-	NL3D::CSkeletonShape shape;
-	shape.build(bones);
+	NL3D::CSkeletonShape *shape = new NL3D::CSkeletonShape();
+	context.Skeleton = shape;
+	shape->build(bones);
+	context.SkeletonFileName = skelOutputName(context.Settings.SourceFilePath);
+}
+
+bool writeSkels(CMeshUtilsContext &context, std::string &error)
+{
+	if (!context.Skeleton)
+		return true;
 
 	std::string skelPath = NLMISC::CPath::standardizePath(context.Settings.DestinationDirectoryPath, true)
-		+ skelOutputName(context.Settings.SourceFilePath);
+	    + context.SkeletonFileName;
+	std::string why;
+	if (!usableFileName(context.SkeletonFileName, why))
+	{
+		error = NLMISC::toString("The skeleton of '%s' is not written: its file name '%s' (the model's) cannot name a file, as %s; rename the model file",
+		    context.Settings.SourceFilePath.c_str(), printableName(context.SkeletonFileName).c_str(), why.c_str());
+		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(), "%s", error.c_str());
+		return false;
+	}
+	if (!writeShapeFile(context, "The skeleton", skelPath, context.Skeleton.getPtr(), error))
+		return false;
 	context.ToolLogger.writeDepend(NLPIPELINE::BUILD, skelPath.c_str(), "*");
-
-	NLMISC::COFile f;
-	if (f.open(skelPath, false, false, true))
-	{
-		try
-		{
-			NL3D::CShapeStream stream(&shape);
-			stream.serial(f);
-			f.close();
-		}
-		catch (...)
-		{
-			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-				"Skeleton '%s' serialization failed", skelPath.c_str());
-		}
-	}
-	else
-	{
-		tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-			"Unable to open '%s' for writing", skelPath.c_str());
-	}
+	return true;
 }
 
 /* end of file */

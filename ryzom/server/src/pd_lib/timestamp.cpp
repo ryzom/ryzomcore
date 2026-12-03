@@ -115,6 +115,10 @@ bool CTimestamp::fromString(const char* str)
 	else if (sscanf(str, "%d.%d.%d.%d.%d.%d", &year, &month, &day, &hour, &minute, &second) == 6 ||
 			 sscanf(str, "%d.%d.%d.%d.%d", &year, &month, &day, &hour, &minute) == 5)
 	{
+		// gmtTime walks its month table up to the month: a date outside the
+		// calendar is refused, and the time stays as it was
+		if (year < 1970 || year > 2105 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60)
+			return false;
 		_Time = gmtTime(year, month, day, hour, minute, second);
 	}
 	else if (sscanf(str, "%8X", &t) == 1)

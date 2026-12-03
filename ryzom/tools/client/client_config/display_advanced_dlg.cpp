@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -17,42 +20,27 @@
 // display_advanced_dlg.cpp : implementation file
 //
 
-#include "stdafx.h"
+#include "StdAfx.h"
 #include "client_config.h"
 #include "display_advanced_dlg.h"
-#include "cfg_file.h"
+
+#include "client_config_common/settings.h"
 
 // ***************************************************************************
 // CDisplayAdvancedDlg dialog
 // ***************************************************************************
 
-CDisplayAdvancedDlg::CDisplayAdvancedDlg(CWnd* pParent /*=NULL*/)
-	: CBaseDialog(CDisplayAdvancedDlg::IDD, pParent)
+CDisplayAdvancedDlg::CDisplayAdvancedDlg(CWnd *pParent /*=nullptr*/)
+    : CBaseDialog(CDisplayAdvancedDlg::IDD, pParent)
 {
 	//{{AFX_DATA_INIT(CDisplayAdvancedDlg)
-	DisableAGPVertices = FALSE;
-	DisableTextureShaders = FALSE;
-	DisableVertexProgram = FALSE;
-	DisableDXTC = FALSE;
 	//}}AFX_DATA_INIT
 }
 
 // ***************************************************************************
 
-void CDisplayAdvancedDlg::DoDataExchange(CDataExchange* pDX)
-{
-	CDialog::DoDataExchange(pDX);
-	//{{AFX_DATA_MAP(CDisplayAdvancedDlg)
-	DDX_Check(pDX, IDC_DISABLE_AGP_VERTICES, DisableAGPVertices);
-	DDX_Check(pDX, IDC_DISABLE_TEXTURE_SHADERS, DisableTextureShaders);
-	DDX_Check(pDX, IDC_DISABLE_VERTEX_PROGRAM, DisableVertexProgram);
-	DDX_Check(pDX, IDC_FORCE_DXTC, DisableDXTC);
-	//}}AFX_DATA_MAP
-}
-
-// ***************************************************************************
-
-BEGIN_MESSAGE_MAP(CDisplayAdvancedDlg, CDialog)
+// clang-format off
+BEGIN_MESSAGE_MAP(CDisplayAdvancedDlg, CBaseDialog)
 	//{{AFX_MSG_MAP(CDisplayAdvancedDlg)
 	ON_BN_CLICKED(IDC_DISABLE_AGP_VERTICES, OnDisableAgpVertices)
 	ON_BN_CLICKED(IDC_DISABLE_TEXTURE_SHADERS, OnDisableTextureShaders)
@@ -60,36 +48,72 @@ BEGIN_MESSAGE_MAP(CDisplayAdvancedDlg, CDialog)
 	ON_BN_CLICKED(IDC_FORCE_DXTC, OnForceDxtc)
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
+// clang-format on
+
+// ***************************************************************************
+
+void CDisplayAdvancedDlg::loadSettings(const CLIENT_CONFIG::CSettings &settings)
+{
+	CheckDlgButton(IDC_FORCE_DXTC, settings.DisableTextureCompression ? BST_CHECKED : BST_UNCHECKED);
+	CheckDlgButton(IDC_DISABLE_VERTEX_PROGRAM, settings.DisableVertexProgram ? BST_CHECKED : BST_UNCHECKED);
+	CheckDlgButton(IDC_DISABLE_AGP_VERTICES, settings.DisableVertexAGP ? BST_CHECKED : BST_UNCHECKED);
+	CheckDlgButton(IDC_DISABLE_TEXTURE_SHADERS, settings.DisableTextureShader ? BST_CHECKED : BST_UNCHECKED);
+}
+
+// ***************************************************************************
+
+void CDisplayAdvancedDlg::save(CLIENT_CONFIG::CSettings &settings) const
+{
+	settings.DisableTextureCompression = IsDlgButtonChecked(IDC_FORCE_DXTC) == BST_CHECKED;
+	settings.DisableVertexProgram = IsDlgButtonChecked(IDC_DISABLE_VERTEX_PROGRAM) == BST_CHECKED;
+	settings.DisableVertexAGP = IsDlgButtonChecked(IDC_DISABLE_AGP_VERTICES) == BST_CHECKED;
+	settings.DisableTextureShader = IsDlgButtonChecked(IDC_DISABLE_TEXTURE_SHADERS) == BST_CHECKED;
+}
+
+// ***************************************************************************
+
+void CDisplayAdvancedDlg::layout()
+{
+	CFormLayout form = getLayout();
+	const int x = FORM::PageMargin;
+	const int width = FORM::PageWidth - 2 * FORM::PageMargin;
+	int y = FORM::PageMargin;
+
+	y += form.placeText(GetDlgItem(IDC_ADVANCED_TEXT), x, y, width) + FORM::Spacing;
+	y += form.placeCheck(GetDlgItem(IDC_FORCE_DXTC), x, y, width) + FORM::Spacing;
+	y += form.placeCheck(GetDlgItem(IDC_DISABLE_VERTEX_PROGRAM), x, y, width) + FORM::Spacing;
+	y += form.placeCheck(GetDlgItem(IDC_DISABLE_AGP_VERTICES), x, y, width) + FORM::Spacing;
+	form.placeCheck(GetDlgItem(IDC_DISABLE_TEXTURE_SHADERS), x, y, width);
+}
 
 // ***************************************************************************
 // CDisplayAdvancedDlg message handlers
 // ***************************************************************************
 
-void CDisplayAdvancedDlg::OnDisableAgpVertices() 
+void CDisplayAdvancedDlg::OnDisableAgpVertices()
 {
-	InvalidateConfig ();	
+	changed();
 }
 
 // ***************************************************************************
 
-void CDisplayAdvancedDlg::OnDisableTextureShaders() 
+void CDisplayAdvancedDlg::OnDisableTextureShaders()
 {
-	InvalidateConfig ();	
+	changed();
 }
 
 // ***************************************************************************
 
-void CDisplayAdvancedDlg::OnDisableVertexProgram() 
+void CDisplayAdvancedDlg::OnDisableVertexProgram()
 {
-	InvalidateConfig ();	
+	changed();
 }
 
 // ***************************************************************************
 
-void CDisplayAdvancedDlg::OnForceDxtc() 
+void CDisplayAdvancedDlg::OnForceDxtc()
 {
-	InvalidateConfig ();	
+	changed();
 }
 
 // ***************************************************************************
-

@@ -35,6 +35,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include <nel/misc/common.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
@@ -216,17 +217,40 @@ static bool textureToExtras(const ITexture *tex, CJsonValue &extras, const std::
 		// duplication in buildATexture). Verify that invariant and encode the single source.
 		CTextureCube *ncc = const_cast<CTextureCube *>(tc);
 		const ITexture *face0 = ncc->getTexture((CTextureCube::TFace)0);
-		if (!face0)
-		{
-			if (err) *err = "cube texture with empty face";
-			return false;
-		}
-		for (uint i = 1; i < 6; ++i)
+		static const char *s_Remedy = ": the nel_* keys hold one texture for all six faces of a cube; give the six faces the same file";
+		for (uint i = 0; i < 6; ++i)
 		{
 			ITexture *fi = ncc->getTexture((CTextureCube::TFace)i);
-			if (!fi || fi->getClassName() != const_cast<ITexture *>(face0)->getClassName())
+			if (!fi)
 			{
-				if (err) *err = "cube texture faces are not uniform";
+				if (err) *err = NLMISC::toString("cube texture whose face %u has no texture", i) + s_Remedy;
+				return false;
+			}
+			if (fi->getClassName() != const_cast<ITexture *>(face0)->getClassName())
+			{
+				if (err) *err = NLMISC::toString("cube texture whose face %u is a texture of another class than face 0", i) + s_Remedy;
+				return false;
+			}
+			std::vector<std::string> names, names0;
+			if (const CTextureFile *file = dynamic_cast<const CTextureFile *>(fi))
+			{
+				names.push_back(file->getFileName());
+				names0.push_back(static_cast<const CTextureFile *>(face0)->getFileName());
+			}
+			else if (const CTextureMultiFile *multi = dynamic_cast<const CTextureMultiFile *>(fi))
+			{
+				const CTextureMultiFile *multi0 = static_cast<const CTextureMultiFile *>(face0);
+				for (uint k = 0; k < multi->getNumFileName(); ++k)
+					names.push_back(multi->getFileName(k));
+				for (uint k = 0; k < multi0->getNumFileName(); ++k)
+					names0.push_back(multi0->getFileName(k));
+			}
+			if (names != names0)
+			{
+				if (err)
+					*err = NLMISC::toString("cube texture whose face %u is '%s' and face 0 '%s'", i, names.empty() ? "" : names[0].c_str(),
+					           names0.empty() ? "" : names0[0].c_str())
+					    + s_Remedy;
 				return false;
 			}
 		}
@@ -276,6 +300,38 @@ static ITexture *textureFromExtras(const CJsonValue &extras, const std::string &
 	if (!tex) return nullptr;
 	textureBaseFromExtras(*tex, extras, prefix);
 	return tex;
+}
+
+// Keys of a stage that describe its texture rather than the stage (texgen, environment, user
+// texture matrix and addressing mode belong to the stage).
+static bool isStageTextureKey(const std::string &suffix)
+{
+	return suffix != "gen" && suffix != "gen_mode" && suffix != "env" && suffix != "env_color" && suffix != "usermat"
+	    && suffix != "usermat_blob" && suffix != "addr";
+}
+
+// Do two stages carry the same texture keys with the same values?
+static bool sameStageTexture(const CJsonValue &extras, const std::string &prefixA, const std::string &prefixB)
+{
+	const std::vector<std::pair<std::string, CJsonValue *> > &members = extras.members();
+	uint countA = 0, countB = 0;
+	for (size_t m = 0; m < members.size(); ++m)
+	{
+		const std::string &key = members[m].first;
+		if (key.compare(0, prefixA.size(), prefixA) == 0 && isStageTextureKey(key.substr(prefixA.size())))
+			++countA;
+		if (key.compare(0, prefixB.size(), prefixB) != 0) continue;
+		std::string suffix = key.substr(prefixB.size());
+		if (!isStageTextureKey(suffix)) continue;
+		++countB;
+		const CJsonValue *a = extras.get((prefixA + suffix).c_str());
+		if (!a) return false;
+		std::string va, vb;
+		a->write(va);
+		members[m].second->write(vb);
+		if (va != vb) return false;
+	}
+	return countA == countB;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -398,9 +454,23 @@ bool materialFromExtras(const CJsonValue &extras, CMaterial &mat, std::string *e
 		std::string cls = extras.getString((prefix + "class").c_str(), "");
 		if (!cls.empty())
 		{
-			ITexture *tex = textureFromExtras(extras, prefix, err);
-			if (!tex) return false;
-			mat.setTexture((uint8)i, tex);
+			if (i == 1 && mat.getShader() == CMaterial::UserColor)
+			{
+				// NL3D sets the stage 0 texture of a UserColor material into stages 0 and 1 and
+				// refuses a stage 1 texture of its own, so the encoder writes the mirrored copy:
+				// it must repeat stage 0, and stage 0 already set it.
+				if (!sameStageTexture(extras, "nel_tex0_", prefix))
+				{
+					if (err) *err = "UserColor material whose stage 1 texture (" + prefix + "*) differs from stage 0: NL3D uses the stage 0 texture on both";
+					return false;
+				}
+			}
+			else
+			{
+				ITexture *tex = textureFromExtras(extras, prefix, err);
+				if (!tex) return false;
+				mat.setTexture((uint8)i, tex);
+			}
 		}
 
 		if (extras.getBool((prefix + "gen").c_str(), false))

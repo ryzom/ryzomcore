@@ -24,7 +24,9 @@
 #include "nel/misc/types_nl.h"
 #include "nel/3d/driver.h"
 #include "nel/3d/vertex_buffer.h"
+#include "nel/3d/landscape_def.h"
 #include "nel/misc/algo.h"
+#include "nel/misc/displayer.h"
 
 #ifdef NL_OS_WINDOWS
 #	ifndef NL_COMP_MINGW
@@ -46,7 +48,7 @@ namespace NL3D
 {
 
 // ***************************************************************************
-const uint32 IDriver::InterfaceVersion = 0x78; // setWindowActivation
+const uint32 IDriver::InterfaceVersion = 0x7E; // getDriverReport (CProgramStats::HeldPrograms, CProgramIndex::NlMaterialAmbient, setLights attenuationInFactors, profileSetupedLights, setDiagnostics, getProgramStats before it)
 
 // ***************************************************************************
 IDriver::IDriver() : _SyncTexDrvInfos( "IDriver::_SyncTexDrvInfos" )
@@ -55,6 +57,7 @@ IDriver::IDriver() : _SyncTexDrvInfos( "IDriver::_SyncTexDrvInfos" )
 	_StaticMemoryToVRAM=true;
 	_ResetCounter=0;
 	_WindowActivation = true;
+	m_ReportScope = nullptr;
 }
 
 // ***************************************************************************
@@ -81,6 +84,11 @@ IDriver::~IDriver()
 bool		IDriver::release(void)
 {
 	// Called by derived classes.
+
+	// The report of a display that goes: what the driver chose for it is not true of the next one. A display that
+	// is being set (a driver may release what it made so far) or that was refused keeps what it recorded.
+	if (m_ReportScope == nullptr && m_Report.DisplayState == CDriverReport::DisplayStarted)
+		m_Report.clear();
 
 	// DO THIS FIRST => to auto kill real textures (by smartptr).
 	// First, Because must not kill a pointer owned by a CSmartPtr.
@@ -544,4 +552,322 @@ void IDriver::getMonitorWorkAreas(std::vector<NLMISC::CRect> &monitors)
 
 // ***************************************************************************
 
+// ***************************************************************************
+// The driver report
+
+namespace {
+
+/// How many warnings of a refused display the report keeps as the reason: the last ones
+const size_t s_MaxFailureWarnings = 8;
+
+/// Keeps the warnings that the thread of a setDisplay logs while it runs
+class CDisplayWarnings : public NLMISC::IDisplayer
+{
+public:
+	CDisplayWarnings()
+	    : NLMISC::IDisplayer("DRIVER_REPORT")
+	    , m_ThreadId(NLMISC::getThreadId())
+	{
+	}
+
+	/// The warnings, one on a line
+	std::string getText() const
+	{
+		std::string text;
+		for (size_t i = 0; i < m_Lines.size(); ++i)
+		{
+			if (i)
+				text += "\n";
+			text += m_Lines[i];
+		}
+		return text;
+	}
+
+protected:
+	virtual void doDisplay(const NLMISC::CLog::TDisplayInfo &args, const char *message) NL_OVERRIDE
+	{
+		if (args.ThreadId != m_ThreadId || message == nullptr)
+			return;
+		std::string line = CDriverReport::trimLineEnd(message);
+		if (line.empty())
+			return;
+		// an extension that a driver looks for and does without is no reason of a refusal
+		if (line.find("extension '") != std::string::npos && line.find("' was not found") != std::string::npos)
+			return;
+		if (m_Lines.size() == s_MaxFailureWarnings)
+			m_Lines.erase(m_Lines.begin());
+		m_Lines.push_back(line);
+	}
+
+private:
+	size_t m_ThreadId;
+	std::vector<std::string> m_Lines;
+};
+
+/// The profiles of the programs, with the names the report gives them
+struct CProfileName
+{
+	IProgram::TProfile Profile;
+	const char *Name;
+};
+
+// clang-format off
+const CProfileName s_VertexProfiles[] = {
+	{ IProgram::nelvp, "nelvp" }, { IProgram::vs_1_1, "vs_1_1" }, { IProgram::vs_2_0, "vs_2_0" },
+	{ IProgram::arbvp1, "arbvp1" }, { IProgram::vp30, "vp30" }, { IProgram::vp40, "vp40" }, { IProgram::gp4vp, "gp4vp" }, { IProgram::gp5vp, "gp5vp" },
+	{ IProgram::glsl330v, "glsl330v" }, { IProgram::glsl300esv, "glsl300esv" }, { IProgram::glsl3vi, "glsl3vi" }
+};
+const CProfileName s_PixelProfiles[] = {
+	{ IProgram::ps_1_1, "ps_1_1" }, { IProgram::ps_1_2, "ps_1_2" }, { IProgram::ps_1_3, "ps_1_3" }, { IProgram::ps_1_4, "ps_1_4" }, { IProgram::ps_2_0, "ps_2_0" },
+	{ IProgram::arbfp1, "arbfp1" }, { IProgram::fp40, "fp40" }, { IProgram::gp4fp, "gp4fp" }, { IProgram::gp5fp, "gp5fp" },
+	{ IProgram::glsl330f, "glsl330f" }, { IProgram::glsl300esf, "glsl300esf" }
+};
+const CProfileName s_GeometryProfiles[] = {
+	{ IProgram::gp4gp, "gp4gp" }, { IProgram::gp5gp, "gp5gp" }, { IProgram::glsl330g, "glsl330g" }
+};
+// clang-format on
+
+/// The profiles of a list that the driver takes, by their names; stage is VertexProgram, PixelProgram, or ProgramNb
+/// for the geometry programs
+std::string listProfiles(const IDriver &driver, IDriver::TProgram stage, const CProfileName *names, size_t count)
+{
+	std::string list;
+	for (size_t i = 0; i < count; ++i)
+	{
+		bool supported;
+		if (stage == IDriver::VertexProgram)
+			supported = driver.supportVertexProgram(names[i].Profile);
+		else if (stage == IDriver::PixelProgram)
+			supported = driver.supportPixelProgram(names[i].Profile);
+		else
+			supported = driver.supportGeometryProgram(names[i].Profile);
+		if (!supported)
+			continue;
+		if (!list.empty())
+			list += " ";
+		list += names[i].Name;
+	}
+	return list.empty() ? std::string("none") : list;
+}
+
+bool lessKind(const CDriverReportEntry &a, const CDriverReportEntry &b)
+{
+	return a.Kind < b.Kind;
+}
+
+} // anonymous namespace
+
+// ***************************************************************************
+IDriver::CDisplayReportScope::CDisplayReportScope(IDriver &driver)
+    : m_Driver(driver)
+    , m_Outer(driver.m_ReportScope)
+    , m_Warnings(nullptr)
+    , m_Log(nullptr)
+{
+	// a setDisplay that calls another one of the driver is one display
+	if (m_Outer != nullptr)
+		return;
+	m_Driver.m_ReportScope = this;
+	m_Driver.m_Report.clear();
+	// The logs may not be there yet (a driver that is linked into the program and has logged nothing so far). The
+	// warnings are taken whatever the application filters out of its log: the reason of a refusal is among them.
+	NLMISC::createDebug();
+	m_Log = NLMISC::WarningLog;
+	m_Warnings = new CDisplayWarnings();
+	m_Log->addDisplayer(m_Warnings, true);
+}
+
+// ***************************************************************************
+IDriver::CDisplayReportScope::~CDisplayReportScope()
+{
+	if (m_Outer != nullptr)
+		return;
+	m_Log->removeDisplayer(m_Warnings);
+	if (m_Driver.m_Report.DisplayState != CDriverReport::DisplayStarted)
+	{
+		m_Driver.m_Report.DisplayState = CDriverReport::DisplayRefused;
+		m_Driver.m_Report.DisplayFailure = static_cast<CDisplayWarnings *>(m_Warnings)->getText();
+	}
+	delete m_Warnings;
+	m_Driver.m_ReportScope = nullptr;
+}
+
+// ***************************************************************************
+void IDriver::CDisplayReportScope::started()
+{
+	if (m_Outer != nullptr)
+		m_Outer->started();
+	else
+		m_Driver.m_Report.DisplayState = CDriverReport::DisplayStarted;
+}
+
+// ***************************************************************************
+void IDriver::recordDecision(const char *key, const char *label, const std::string &value, const std::string &reason, bool warning)
+{
+	m_Report.add(CDriverReportEntry::Decision, key, label, value, reason);
+	if (warning)
+		nlwarning("3D: %s: %s%s%s%s", label, value.c_str(), reason.empty() ? "" : " (", reason.c_str(), reason.empty() ? "" : ")");
+	else
+		nlinfo("3D: %s: %s%s%s%s", label, value.c_str(), reason.empty() ? "" : " (", reason.c_str(), reason.empty() ? "" : ")");
+}
+
+// ***************************************************************************
+void IDriver::recordReportEntry(CDriverReportEntry::TKind kind, const char *key, const char *label, const std::string &value, const std::string &reason)
+{
+	m_Report.add(kind, key, label, value, reason);
+}
+
+// ***************************************************************************
+void IDriver::recordExtensions(const std::vector<std::string> &lists)
+{
+	m_Report.setExtensions(lists);
+}
+
+// ***************************************************************************
+void IDriver::getDriverReport(CDriverReport &report)
+{
+	// the driver, then what the display recorded: its state, the choices of the driver, what the driver said of its
+	// device
+	report.clear();
+	report.add(CDriverReportEntry::Identity, "driver", "NeL driver", getDriverInformation());
+	report.DisplayState = m_Report.DisplayState;
+	report.DisplayFailure = m_Report.DisplayFailure;
+	report.Entries.insert(report.Entries.end(), m_Report.Entries.begin(), m_Report.Entries.end());
+	report.Extensions = m_Report.Extensions;
+
+	if (report.DisplayState == CDriverReport::DisplayStarted)
+	{
+		// *** What the application gets: the parts of the rendering that the engine and the game switch on what
+		// the driver tells. Each line is the test the engine makes.
+
+		// CBloomEffect, and the bloom of the game
+		const bool bloom = supportBloomEffect();
+		report.addYesNo(CDriverReportEntry::Feature, "bloom", "Bloom", bloom,
+		    bloom ? "" : "the driver cannot draw the scene into a texture and filter it on this device");
+
+		// CFXAA draws when the driver has the render targets of the bloom, textures of any size, and one of the
+		// profiles its pixel program is written in
+		const bool anySize = supportNonPowerOfTwoTextures();
+		const bool fxaaProgram = supportPixelProgram(IProgram::glsl300esf) || supportPixelProgram(IProgram::glsl330f)
+		    || supportPixelProgram(IProgram::arbfp1) || supportPixelProgram(IProgram::ps_2_0);
+		const bool fxaa = bloom && anySize && fxaaProgram;
+		const char *fxaaReason = "";
+		if (!bloom)
+			fxaaReason = "needs what the bloom needs";
+		else if (!anySize)
+			fxaaReason = "needs textures whose sizes are not powers of two";
+		else if (!fxaaProgram)
+			fxaaReason = "the driver takes none of the pixel programs of the filter (glsl300esf, glsl330f, arbfp1, ps_2_0)";
+		report.addYesNo(CDriverReportEntry::Feature, "fxaa", "FXAA antialiasing", fxaa, fxaaReason);
+
+		// CSkeletonModel and CMeshMRM skin and geomorph on the graphics card with a program insert and the bones in
+		// a uniform block (UDriver::supportGPUSkinning)
+		const bool programInserts = supportVertexProgram(IProgram::glsl3vi);
+		const bool largeBlocks = supportLargeUBOArrays();
+		report.addYesNo(CDriverReportEntry::Feature, "gpu_skinning", "GPU skinning", programInserts && largeBlocks,
+		    (programInserts && largeBlocks) ? "" : (!programInserts ? "the characters are skinned on the processor: the driver has no vertex program inserts (glsl3vi)" : "the characters are skinned on the processor: large arrays in uniform blocks are too slow on this device"));
+
+		// CWaterModel draws the water flat, with its texture only, without it
+		const bool waterShader = supportWaterShader();
+		report.addYesNo(CDriverReportEntry::Feature, "water_shader", "Water with waves and reflections", waterShader,
+		    waterShader ? "" : "the water is drawn flat, with its environment map as a texture");
+
+		// CWaterReflectionManager draws the scene into the reflection only when the vertex programs clip
+		const bool clip = supportVertexProgramClipPlanes();
+		report.addYesNo(CDriverReportEntry::Feature, "water_scene_reflections", "Water that reflects the scene", waterShader && clip,
+		    (waterShader && clip) ? "" : (waterShader ? "the water reflects its environment map: the vertex programs of this device do not clip" : "needs the water with waves and reflections"));
+
+		// CMeshVPPerPixelLight, for a device that runs the vertex programs itself, with or without specular as the
+		// mesh asks; and the materials with the per pixel lighting shaders
+		const bool pplPrograms = !isVertexProgramEmulated();
+		const bool pplSpecular = pplPrograms && supportPerPixelLighting(true);
+		const bool pplNoSpecular = pplPrograms && supportPerPixelLighting(false);
+		if (pplSpecular && pplNoSpecular)
+			report.add(CDriverReportEntry::Feature, "per_pixel_lighting", "Per-pixel lighting of the meshes made for it", "yes");
+		else if (pplSpecular)
+			report.add(CDriverReportEntry::Feature, "per_pixel_lighting", "Per-pixel lighting of the meshes made for it", "with specular only",
+			    "the meshes that ask for it without specular are lit per vertex instead");
+		else if (pplNoSpecular)
+			report.add(CDriverReportEntry::Feature, "per_pixel_lighting", "Per-pixel lighting of the meshes made for it", "without specular",
+			    "the meshes that ask for it with specular are lit per vertex instead");
+		else
+			report.add(CDriverReportEntry::Feature, "per_pixel_lighting", "Per-pixel lighting of the meshes made for it", "no", "these meshes are lit per vertex instead");
+
+		// CFlareModel does not draw without the queries: reading the depth buffer back is too slow
+		const bool queries = supportOcclusionQuery();
+		report.addYesNo(CDriverReportEntry::Feature, "lens_flares", "Lens flares", queries,
+		    queries ? "" : "the flares are not drawn: the device has no occlusion queries");
+
+		// CLandscape draws with its vertex programs when the device runs them itself, and the vegetation needs them
+		// and large enough vertex buffers
+		const bool landscapePrograms = !isVertexProgramEmulated() && supportVertexProgram(IProgram::nelvp);
+		report.addYesNo(CDriverReportEntry::Feature, "landscape_vertex_programs", "Landscape drawn with vertex programs", landscapePrograms,
+		    landscapePrograms ? "" : "the landscape is transformed on the processor, which is slower");
+		const bool vegetation = landscapePrograms && getMaxVerticesByVertexBufferHard() >= (uint)NL3D_LANDSCAPE_VEGETABLE_MAX_AGP_VERTEX_MAX;
+		report.addYesNo(CDriverReportEntry::Feature, "micro_vegetation", "Micro-vegetation", vegetation,
+		    vegetation ? "" : (landscapePrograms ? "the vertex buffers of the device are too small for it" : "needs the landscape drawn with vertex programs"));
+
+		// the particles that bend what is behind them (CPSMultiTexturedParticle), else drawn without the effect
+		const bool bumpParticles = supportTextureAddrMode(CMaterial::OffsetTexture) || supportEMBM();
+		report.addYesNo(CDriverReportEntry::Feature, "particle_bump", "Particles with environment bump mapping", bumpParticles,
+		    bumpParticles ? "" : "these particles are drawn with their alternate texture, without the effect");
+
+		// the gamma, contrast and luminosity of the game
+		const bool monitorColors = supportMonitorColorProperties();
+		report.addYesNo(CDriverReportEntry::Feature, "monitor_colors", "Gamma, contrast and luminosity", monitorColors,
+		    monitorColors ? "" : "the settings of the game have no effect");
+
+		// *** What the device and the driver can do
+		report.add(CDriverReportEntry::Capability, "vertex_program_profiles", "Vertex program profiles", listProfiles(*this, IDriver::VertexProgram, s_VertexProfiles, sizeof(s_VertexProfiles) / sizeof(s_VertexProfiles[0])));
+		report.add(CDriverReportEntry::Capability, "pixel_program_profiles", "Pixel program profiles", listProfiles(*this, IDriver::PixelProgram, s_PixelProfiles, sizeof(s_PixelProfiles) / sizeof(s_PixelProfiles[0])));
+		report.add(CDriverReportEntry::Capability, "geometry_program_profiles", "Geometry program profiles", listProfiles(*this, IDriver::ProgramNb, s_GeometryProfiles, sizeof(s_GeometryProfiles) / sizeof(s_GeometryProfiles[0])));
+		report.addYesNo(CDriverReportEntry::Capability, "vertex_programs_emulated", "Vertex programs run on the processor", isVertexProgramEmulated());
+		report.addYesNo(CDriverReportEntry::Capability, "builtin_uniform_blocks", "Uniform blocks of the engine in user programs", supportBuiltinUBO());
+		if (programInserts || supportBuiltinUBO())
+			report.addYesNo(CDriverReportEntry::Capability, "large_uniform_block_arrays", "Large arrays in uniform blocks", largeBlocks);
+		report.addYesNo(CDriverReportEntry::Capability, "non_power_of_two_textures", "Textures of any size", anySize);
+		report.addYesNo(CDriverReportEntry::Capability, "occlusion_queries", "Occlusion queries", queries);
+		report.addYesNo(CDriverReportEntry::Capability, "vertex_program_clip_planes", "Clip planes with vertex programs", clip);
+		report.addYesNo(CDriverReportEntry::Capability, "world_space_per_pixel_lighting", "Per-pixel lighting in world space", supportWorldSpacePPL());
+		report.addYesNo(CDriverReportEntry::Capability, "cloud_single_pass", "Clouds drawn in one pass", supportCloudRenderSinglePass());
+		report.addYesNo(CDriverReportEntry::Capability, "texture_shaders", "Texture shaders", supportTextureShaders());
+		report.addYesNo(CDriverReportEntry::Capability, "embm", "Environment map bump mapping", supportEMBM());
+		report.addYesNo(CDriverReportEntry::Capability, "mad_operator", "Multiply-add texture operator", supportMADOperator());
+		report.addYesNo(CDriverReportEntry::Capability, "blend_constant_color", "Constant blend colour", supportBlendConstantColor());
+		report.addYesNo(CDriverReportEntry::Capability, "vertex_program_double_sided_color", "Two-sided colours from vertex programs", supportVertexProgramDoubleSidedColor());
+		report.addYesNo(CDriverReportEntry::Capability, "vertex_buffer_hard", "Vertex buffers in the memory of the device", supportVertexBufferHard());
+		report.addYesNo(CDriverReportEntry::Capability, "volatile_vertex_buffers", "Volatile vertex buffers", supportVolatileVertexBuffer());
+		report.addYesNo(CDriverReportEntry::Capability, "index_offset", "Index offset in draw calls", supportIndexOffset());
+		report.addYesNo(CDriverReportEntry::Capability, "triple_buffer_pipeline", "Frames pipelined over three buffers", isTripleBufferPipelined());
+
+		// *** The numbers that bound what is drawn
+		report.addNumber(CDriverReportEntry::Limit, "texture_stages", "Texture stages of a material", getNbTextureStages());
+		const uint lightTable = getMaxLightTableSize();
+		if (lightTable == (uint)~0)
+			report.add(CDriverReportEntry::Limit, "light_table_size", "Lights of the scene in the light table", "no limit");
+		else
+			report.addNumber(CDriverReportEntry::Limit, "light_table_size", "Lights of the scene in the light table", lightTable);
+		report.addNumber(CDriverReportEntry::Limit, "lights", "Lights on a model at a time", getMaxLight());
+		const uint anisotropy = getAnisotropicFilterMaximum();
+		if (anisotropy == 0)
+			report.add(CDriverReportEntry::Limit, "anisotropic_filter_maximum", "Anisotropic filter", "none");
+		else
+			report.add(CDriverReportEntry::Limit, "anisotropic_filter_maximum", "Anisotropic filter", NLMISC::toString("up to %ux", anisotropy));
+		// (the number the landscape asks before it grows its vegetation, whatever memory the buffers are in)
+		const uint maxVertices = getMaxVerticesByVertexBufferHard();
+		const char *verticesReason = supportVertexBufferHard() ? "" : (maxVertices == 0 ? "the driver has no vertex buffers in the memory of the device" : "in main memory: the driver has no vertex buffers in the memory of the device");
+		if (maxVertices == 0)
+			report.add(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", "none", verticesReason);
+		else if (maxVertices == std::numeric_limits<uint32>::max())
+			report.add(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", "no limit", verticesReason);
+		else
+			report.addNumber(CDriverReportEntry::Limit, "vertex_buffer_vertices", "Vertices in a vertex buffer", maxVertices, verticesReason);
+
+		// what only the driver knows
+		fillDriverReport(report);
+	}
+
+	// by kind, each kind in the order the lines were added
+	std::stable_sort(report.Entries.begin(), report.Entries.end(), lessKind);
+}
 }

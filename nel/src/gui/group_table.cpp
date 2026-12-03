@@ -44,6 +44,17 @@ namespace NLGUI
 	bool CGroupCell::DebugUICell = false;
 
 	// ----------------------------------------------------------------------------
+	sint32 CGroupCell::limitSpan(sint32 span, sint32 maxSpan, const char *name)
+	{
+		if (span > maxSpan)
+		{
+			nlwarning("A %s of %d is larger than %d, %d is used", name, span, maxSpan, maxSpan);
+			return maxSpan;
+		}
+		return std::max((sint32)1, span);
+	}
+
+	// ----------------------------------------------------------------------------
 	CGroupCell::CGroupCell(const TCtorParam &param)
 	: CInterfaceGroup(param)
 	{
@@ -285,7 +296,7 @@ namespace NLGUI
 		{
 			sint32 i;
 			if (fromString( value, i ) )
-				ColSpan = std::max(1, i);
+				ColSpan = limitSpan(i, MaxColSpan, "colspan");
 			return;
 		}
 		else
@@ -293,7 +304,7 @@ namespace NLGUI
 		{
 			sint32 i;
 			if (fromString( value, i ) )
-				RowSpan = std::max(1, i);
+				RowSpan = limitSpan(i, MaxRowSpan, "rowspan");
 			return;
 		}
 		else
@@ -480,7 +491,7 @@ namespace NLGUI
 		{
 			sint32 i;
 			if (fromString((const char*)ptr, i))
-				ColSpan = std::max(1, i);
+				ColSpan = limitSpan(i, MaxColSpan, "colspan");
 		}
 		//
 		ptr = (char*) xmlGetProp( cur, (xmlChar*)"rowspan" );
@@ -488,7 +499,7 @@ namespace NLGUI
 		{
 			sint32 i;
 			if (fromString((const char*)ptr, i))
-				RowSpan = std::max(1, i);
+				RowSpan = limitSpan(i, MaxRowSpan, "rowspan");
 		}
 
 		return true;
@@ -799,6 +810,19 @@ namespace NLGUI
 
 					// remember column index for later use
 					cell->TableColumnIndex = column;
+
+					// A span covers the columns the table has, but adds none past MaxColSpan: the spans of many cells
+					// would make the table as many columns wide as they add up to. The cell keeps the span it gets,
+					// which the placement below reads.
+					{
+						uint maxColumns = std::max((uint)_Columns.size(), (uint)CGroupCell::MaxColSpan);
+						if (column + (uint)cell->ColSpan > maxColumns)
+						{
+							nlwarning("The colspan %d of cell '%s' would make its table wider than %u columns, %u is used",
+							    cell->ColSpan, cell->getId().c_str(), maxColumns, maxColumns - column);
+							cell->ColSpan = (sint32)(maxColumns - column);
+						}
+					}
 
 					// new column, set rowspan from current <TD>
 					_Columns[column].RowSpan = cell->RowSpan;

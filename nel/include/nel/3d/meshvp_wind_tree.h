@@ -161,6 +161,7 @@ private:
 		sint MaterialDiffuse;
 		sint MaterialSpecular;
 		sint MaterialShininess;
+		sint MaterialAmbient;
 	};
 	static CWindTreeUBOOffsets _UBOOffsets;
 	static NLMISC::CSmartPtr<CUniformBufferFormat> _WindTreeUBFormat;

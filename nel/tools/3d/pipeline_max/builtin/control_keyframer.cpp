@@ -5,6 +5,7 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
  * \author Claude Opus 4.8
+ * \author Claude Opus 5.5
  * Typed classes for the builtin keyframe animation controllers.
  */
 
@@ -34,7 +35,9 @@
 #include <cstring>
 
 // NeL includes
+#include <nel/misc/common.h>
 #include <nel/misc/debug.h> // nlctassert
+#include <nel/misc/ucstring.h>
 
 // Project includes
 
@@ -205,6 +208,57 @@ bool CControlKeyFramerBase::range(sint32 &start, sint32 &end) const
 	memcpy(&start, nlVectorData(m_Range->Value), 4);
 	memcpy(&end, nlVectorData(m_Range->Value) + 4, 4);
 	return true;
+}
+
+bool CControlKeyFramerBase::setRange(sint32 start, sint32 end)
+{
+	std::string why;
+	if (!layoutVersionKnown(why)) return false;
+	if (!m_Range || m_Range->Value.size() != 8) return false;
+	memcpy(nlVectorData(m_Range->Value), &start, 4);
+	memcpy(nlVectorData(m_Range->Value) + 4, &end, 4);
+	return true;
+}
+
+bool CControlKeyFramerBase::setDefaultFloat(float value)
+{
+	std::string why;
+	if (!layoutVersionKnown(why)) return false;
+	if (!m_Default || m_Default->Value.size() != 4) return false;
+	memcpy(nlVectorData(m_Default->Value), &value, 4);
+	return true;
+}
+
+bool CControlKeyFramerBase::writeKeyTable(const void *keys, uint count)
+{
+	std::string why;
+	if (!layoutVersionKnown(why)) return false;
+	if (!m_KeyTable) return false;
+	m_KeyTable->Value.resize((size_t)count * m_KeySize);
+	if (count) memcpy(nlVectorData(m_KeyTable->Value), keys, (size_t)count * m_KeySize);
+	return true;
+}
+
+bool CControlKeyFramerBase::keyTableWritable(std::string &why) const
+{
+	if (!m_KeyTable)
+	{
+		why = "the controller has no key table chunk";
+		return false;
+	}
+	if (m_KeySize == 0 || m_KeyTable->Value.size() % m_KeySize != 0)
+	{
+		why = "the key table of the controller is " + NLMISC::toString((uint32)m_KeyTable->Value.size()) + " bytes, not a whole number of keys: its layout is not known";
+		return false;
+	}
+	return true;
+}
+
+bool CControlKeyFramerBase::rangeWritable(std::string &why) const
+{
+	if (!m_Range || m_Range->Value.size() == 8) return true;
+	why = "the range chunk of the controller is " + NLMISC::toString((uint32)m_Range->Value.size()) + " bytes, not the 8 of a start and an end, which a key edit writes";
+	return false;
 }
 
 IStorageObject *CControlKeyFramerBase::createChunkById(uint16 id, bool container)
@@ -424,6 +478,219 @@ PMB_DEFINE_CONTROL_KEYFRAMER(CControlScaleTCB, "TCB Scale", "ControlScaleTCB", 0
 PMB_DEFINE_CONTROL_KEYFRAMER(CControlPoint3TCB, "TCB Point3", "ControlPoint3TCB", 0x00442314, PMB_SCLASS_CONTROL_POINT3, PMB_CTRL_DEFAULT_POINT3_CHUNK_ID, PMB_CTRL_KEYS_TCB_POS_CHUNK_ID, CStorageTCBPoint3Key)
 
 #undef PMB_DEFINE_CONTROL_KEYFRAMER
+
+////////////////////////////////////////////////////////////////////////
+// Key edits
+////////////////////////////////////////////////////////////////////////
+
+bool CControlFloatLinear::setKeys(const std::vector<CStorageLinFloatKey> &keys, std::string &err)
+{
+	if (!layoutVersionKnown(err)) return false;
+	if (!keyTable())
+	{
+		err = "the controller has no key table chunk";
+		return false;
+	}
+	if (keys.empty())
+	{
+		err = "a Linear Float controller keeps at least one key (making the parameter constant is a structural edit)";
+		return false;
+	}
+	if (keyTable()->Value.size() % sizeof(CStorageLinFloatKey) != 0)
+	{
+		err = "the key table of the controller is " + NLMISC::toString((uint32)keyTable()->Value.size()) + " bytes, not a whole number of keys: its layout is not known";
+		return false;
+	}
+	for (size_t i = 1; i < keys.size(); ++i)
+	{
+		if (keys[i].Time <= keys[i - 1].Time)
+		{
+			err = "key times must be strictly increasing";
+			return false;
+		}
+	}
+	if (!rangeWritable(err)) return false;
+	sint32 rs, re;
+	const bool hasRange = range(rs, re);
+	writeKeyTable(&keys[0], (uint)keys.size());
+	if (hasRange) setRange(keys[0].Time, keys[keys.size() - 1].Time);
+	return true;
+}
+
+bool CControlFloatLinear::setKeys(const std::vector<sint32> &times, const std::vector<float> &values, std::string &err)
+{
+	if (times.size() != values.size())
+	{
+		err = "as many key times as key values are needed";
+		return false;
+	}
+	const uint old = keyCount();
+	if (!old)
+	{
+		err = "the controller has no stored key to take the key flags from";
+		return false;
+	}
+	std::vector<CStorageLinFloatKey> keys(times.size());
+	for (size_t i = 0; i < times.size(); ++i)
+	{
+		keys[i].Time = times[i];
+		// The low four flag bits are the key selection state (0xf on keys stored selected, 0
+		// otherwise): an added key is not selected.
+		keys[i].Flags = i < old ? this->keys()[i].Flags : (this->keys()[old - 1].Flags & ~(uint32)0xf);
+		keys[i].Val = values[i];
+	}
+	return setKeys(keys, err);
+}
+
+bool CControlFloatBezier::setKeyValue(uint index, float value, std::string &err)
+{
+	if (!layoutVersionKnown(err) || !keyTableWritable(err)) return false;
+	if (index >= keyCount())
+	{
+		err = "no key " + NLMISC::toString(index);
+		return false;
+	}
+	CStorageBezFloatKey *k = (CStorageBezFloatKey *)nlVectorData(keyTable()->Value);
+	k[index].Val = value;
+	return true;
+}
+
+bool CControlFloatBezier::setKeyTime(uint index, sint32 time, std::string &err)
+{
+	if (!layoutVersionKnown(err) || !keyTableWritable(err) || !rangeWritable(err)) return false;
+	const uint n = keyCount();
+	if (index >= n)
+	{
+		err = "no key " + NLMISC::toString(index);
+		return false;
+	}
+	CStorageBezFloatKey *k = (CStorageBezFloatKey *)nlVectorData(keyTable()->Value);
+	if ((index > 0 && time <= k[index - 1].Time) || (index + 1 < n && time >= k[index + 1].Time))
+	{
+		err = "a key time must stay between the times of its neighbours";
+		return false;
+	}
+	sint32 rs, re;
+	const bool hasRange = range(rs, re);
+	k[index].Time = time;
+	if (hasRange) setRange(k[0].Time, k[n - 1].Time);
+	return true;
+}
+
+////////////////////////////////////////////////////////////////////////
+// The value of a float controller at tick 0
+////////////////////////////////////////////////////////////////////////
+
+namespace {
+
+// The key holding the value at tick 0 of a keyed float controller: before the first key the first,
+// after the last the last, else the key at tick 0. False when tick 0 lies between two keys.
+bool keyAt0(const std::vector<sint32> &times, uint &key)
+{
+	const uint n = (uint)times.size();
+	if (times[0] >= 0) key = 0;
+	else if (times[n - 1] <= 0) key = n - 1;
+	else
+	{
+		for (uint k = 0; k < n; ++k)
+		{
+			if (times[k] == 0)
+			{
+				key = k;
+				return true;
+			}
+		}
+		return false;
+	}
+	return true;
+}
+
+// The shared rule of canSetValueAt0: a controller without keys has a 4-byte value of its own; with
+// keys, tick 0 is on a key, before the first or after the last.
+bool canSetFloatAt0(const CControlKeyFramerBase &kf, const std::vector<sint32> &times, std::string &why)
+{
+	const std::string name = ucstring(kf.classDesc()->displayName()).toUtf8();
+	if (kf.keyCount() == 0)
+	{
+		uint size = 0;
+		kf.defaultValue(size);
+		if (size == 4) return true;
+		why = "its " + name + " controller has neither keys nor a value of its own";
+		return false;
+	}
+	uint key;
+	if (!keyAt0(times, key))
+	{
+		why = "frame 0 lies between two keys of its " + name + " controller, where its value is interpolated: put a key at frame 0 in 3ds Max";
+		return false;
+	}
+	return true;
+}
+
+} /* anonymous namespace */
+
+bool CControlFloatLinear::canSetValueAt0(std::string &why) const
+{
+	std::vector<sint32> times;
+	for (uint k = 0; k < keyCount(); ++k)
+		times.push_back(keys()[k].Time);
+	if (!canSetFloatAt0(*this, times, why)) return false;
+	// Its keys are written as a whole, which sets the range to their span
+	sint32 rs, re;
+	if (!times.empty() && range(rs, re) && (rs != times.front() || re != times.back()))
+	{
+		why = "the range of its Linear Float controller (" + NLMISC::toString(rs) + " to " + NLMISC::toString(re) + ") is not the span of its keys, which writing a key would set";
+		return false;
+	}
+	return true;
+}
+
+bool CControlFloatLinear::setValueAt0(float value, std::string &err)
+{
+	if (!layoutVersionKnown(err) || !canSetValueAt0(err)) return false;
+	if (keyCount() == 0)
+	{
+		if (setDefaultFloat(value)) return true;
+		err = "the controller's own value cannot be written";
+		return false;
+	}
+	std::vector<sint32> times;
+	std::vector<float> values;
+	for (uint k = 0; k < keyCount(); ++k)
+	{
+		times.push_back(keys()[k].Time);
+		values.push_back(keys()[k].Val);
+	}
+	uint key = 0;
+	keyAt0(times, key);
+	values[key] = value;
+	return setKeys(times, values, err);
+}
+
+bool CControlFloatBezier::canSetValueAt0(std::string &why) const
+{
+	std::vector<sint32> times;
+	for (uint k = 0; k < keyCount(); ++k)
+		times.push_back(keys()[k].Time);
+	return canSetFloatAt0(*this, times, why);
+}
+
+bool CControlFloatBezier::setValueAt0(float value, std::string &err)
+{
+	if (!layoutVersionKnown(err) || !canSetValueAt0(err)) return false;
+	if (keyCount() == 0)
+	{
+		if (setDefaultFloat(value)) return true;
+		err = "the controller's own value cannot be written";
+		return false;
+	}
+	std::vector<sint32> times;
+	for (uint k = 0; k < keyCount(); ++k)
+		times.push_back(keys()[k].Time);
+	uint key = 0;
+	keyAt0(times, key);
+	return setKeyValue(key, value, err);
+}
 
 } /* namespace BUILTIN */
 } /* namespace MAX */

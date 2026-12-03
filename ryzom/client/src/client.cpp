@@ -126,10 +126,13 @@ NLMISC::CCmdArgs Args;
 //---------------------------------------------------
 #ifdef NL_OS_WINDOWS
 
-// enable optimus for NVIDIA cards
+// On a computer with two graphics cards, the game runs on the fast one unless the user sets otherwise: what the
+// drivers of NVIDIA (Optimus) and of AMD (switchable graphics) look for in the program. The configuration tools
+// export the same, so that they probe the 3D drivers on the card the game runs on.
 extern "C"
 {
 	__declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
+	__declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 }
 
 void pump ()
