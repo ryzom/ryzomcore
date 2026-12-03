@@ -40,13 +40,23 @@ struct CRecord
 };
 
 QString toolName();
-QString directory();
+/// The folder of the records: %LOCALAPPDATA%/servdash/sessions on Windows, the servdash.sessions folder in the
+/// temporary folder of the user that macOS gives (confstr _CS_DARWIN_USER_TEMP_DIR), $XDG_RUNTIME_DIR/servdash.sessions
+/// elsewhere, never another place. Elsewhere than on Windows it must be a folder of this user with mode 0700: the
+/// records name the endpoints the tools connect to. Made (0700) when create is set; one that is missing is no error.
+bool directory(QString &dir, bool create, QString &error);
 /// The id servdash_cli computes for the same file.
 QString idFor(const QString &iniPath);
+/// The name of a local endpoint of this process, servdash_gui.<pid>.<what>.<random>, for QLocalServer::listen.
+/// The random part (64 bits from the system's CSPRNG) keeps another account from making the pipe or socket first
+/// under a name it could tell in advance: a QLocalServer on Windows makes one more instance of a pipe that exists
+/// already, whoever made it. Its clients get the name from the record or from --ctrl.
+QString endpointName(const QString &what);
 bool write(const CRecord &record, QString &error);
 void remove(const QString &id);
-/// Every record as it stands, oldest first; a record whose endpoint is gone may still be there.
-QVector<CRecord> read();
+/// Every record as it stands, oldest first; a record whose endpoint is gone may still be there. False when the
+/// folder cannot be used.
+bool read(QVector<CRecord> &records, QString &error);
 
 } // namespace Registry
 

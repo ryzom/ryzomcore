@@ -1423,17 +1423,14 @@ public:
 			}
 		}
 
-		// Parse any tokens in the text
-		if (!hasLinks && !CInterfaceManager::parseTokens(text))
-		{
-			if (getChatTextMngr().getQuoteMessageId(pEB).empty())
-				pEB->setInputString(std::string());
-			return;
-		}
-
+		// A command with a quote. A chat command takes the quote with it: its request carries the text, so the tokens
+		// are replaced in the text here. Another command leaves the quote for the next line.
 		if (!hasLinks && text[0] == '/' && !getChatTextMngr().getQuoteMessageId(pEB).empty())
 		{
-			linkRequest.Text = CUtfStringView(text).toUtf16();
+			string commandText = text;
+			if (!CInterfaceManager::parseTokens(commandText))
+				return;
+			linkRequest.Text = CUtfStringView(commandText).toUtf16();
 			string commandName;
 			if (CHAT_SHARE::isChatCommand(linkRequest, commandName))
 			{
@@ -1449,19 +1446,7 @@ public:
 		if(text[0] == '/')
 		{
 			CChatWindow::_ChatWindowLaunchingCommand = chat;
-			string str = text;
-			string cmdWithArgs = str.substr(1);
-
-			// Get the command name from the string, can contain spaces
-			string cmd = cmdWithArgs.substr(0, cmdWithArgs.find(' '));
-			if (cmdWithArgs.find('"') == 0)
-			{
-				string::size_type pos = cmdWithArgs.find('"', 1);
-				if (string::npos != pos)
-				{
-					cmd = cmdWithArgs.substr(1, pos - 1);
-				}
-			}
+			string cmdWithArgs = text.substr(1);
 
 			// a control tool that drives a client whose content is not trusted may type what it read there: the command
 			// would do what the privileged methods of the endpoint are refused for
@@ -1469,18 +1454,40 @@ public:
 			{
 				// the warning and the system message say why
 			}
-			else if ( NLMISC::ICommand::exists( cmd ) )
-			{
-				NLMISC::ICommand::execute( cmdWithArgs, g_log );
-			}
 			else
 			{
-				CInterfaceManager *im = CInterfaceManager::getInstance();
-				im->displaySystemInfo (cmd + ": " + CI18N::get ("uiCommandNotExists"));
+				// The line is split into its commands first; the values of the tokens go into the split commands
+				std::vector<NLMISC::CParsedCommand> commands;
+				if (!CInterfaceManager::parseCommandLineWithTokens(cmdWithArgs, commands, g_log))
+				{
+					pEB->setInputString(std::string());
+					return;
+				}
+
+				// The command name is the name of the first command of the line
+				string cmd = commands.empty() ? string() : commands[0].CommandName;
+				if (NLMISC::ICommand::exists(cmd))
+				{
+					for (uint i = 0; i < commands.size(); ++i)
+						NLMISC::ICommand::executeParsed(commands[i], g_log);
+				}
+				else
+				{
+					CInterfaceManager *im = CInterfaceManager::getInstance();
+					im->displaySystemInfo(cmd + ": " + CI18N::get("uiCommandNotExists"));
+				}
 			}
 		}
 		else
 		{
+			// Parse any tokens in the text, unless it is a command line: the listener splits it first
+			if (!hasLinks && !(chat->getListener() && chat->getListener()->msgIsCommandLine()) && !CInterfaceManager::parseTokens(text))
+			{
+				if (getChatTextMngr().getQuoteMessageId(pEB).empty())
+					pEB->setInputString(std::string());
+				return;
+			}
+
 			if (getChatTextMngr().sendQuote(pEB, text, hasLinks ? &linkRequest : nullptr))
 				return;
 			if (chat->getListener())

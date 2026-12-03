@@ -792,10 +792,23 @@ end
 
 
 ------------------------------------------------------------------------------------------------------------
+-- The menu of a link in the chat (the chat_url action handlers of chat_text_manager.cpp). titled is true for a link
+-- shown by a title of the sender's choice: the menu then shows the address the link goes to first.
 local SavedUrl = "";
-function game:chatUrl(url)
+function game:chatUrl(url, titled)
 	SavedUrl = url
-	runAH(nil, "active_menu", "menu=ui:interface:chat_uri_action_menu")
+	local menu = getUI("ui:interface:chat_uri_action_menu")
+	if menu ~= nil then
+		local root = menu:getRootMenu()
+		local line = root:getLineFromId("target")
+		if line >= 0 then
+			root:removeLine(line)
+		end
+		if titled then
+			root:addLineAtIndex(0, url, "", "", "target")
+		end
+	end
+	runAH(nil, "active_menu", "menu=ui:interface:chat_uri_action_menu");
 end
 function game:chatUrlCopy()
 	runAH(nil, "copy_to_clipboard", SavedUrl)

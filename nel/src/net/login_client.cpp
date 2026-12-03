@@ -338,7 +338,8 @@ string CLoginClient::confirmConnection(sint32 shardId)
 
 	// ok, we can try to connect to the good front end
 
-	nlinfo("addr: '%s' cookie: %s", ShardChooseShardAddr.c_str(), ShardChooseShardCookie.c_str());
+	// the cookie is the credential of this login, and the log goes with crash reports: the address only
+	nlinfo("addr: '%s'", ShardChooseShardAddr.c_str());
 
 	return "";
 }
@@ -408,7 +409,7 @@ bool CLoginClient::selectShardUpdate(string &error, string &ip, string &cookie)
 		ip = ShardChooseShardAddr;
 		cookie = ShardChooseShardCookie;
 		if (!error.empty()) nlwarning("CLoginClient::selectShardUpdate(): %s", error.c_str());
-		else nlinfo("addr: '%s' cookie: %s", ShardChooseShardAddr.c_str(), ShardChooseShardCookie.c_str());
+		else nlinfo("addr: '%s'", ShardChooseShardAddr.c_str()); // not the cookie: the credential of this login
 		_LSCallbackClient->disconnect ();
 		delete _LSCallbackClient;
 		_LSCallbackClient = nullptr;

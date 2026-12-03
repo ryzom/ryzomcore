@@ -1164,8 +1164,21 @@ class CHandlerBrowse : public IActionHandler
 					if(localizePage)
 						strFindReplace(urls, "_wk.", string("_")+ClientCfg.getHtmlLanguageCode()+"." );
 
+					// A link of a page (its <a>, an image or a text button) is a control inside the CGroupHTML that
+					// shows the page: the navigation has the trust that page was rendered with, so a page that is not
+					// trusted cannot open a trusted url with the player's credentials. Other callers are the user's
+					// navigation: the address bar, bookmarks, the buttons and links of the interface, and the "ah:"
+					// links above, run with the CGroupHTML itself as caller (a page that is not trusted has no "ah:"
+					// link but the form submit of its <button>, which submitForm gives the trust of the page).
+					const CGroupHTML *linkPage = nullptr;
+					for (const CInterfaceGroup *parent = pCaller ? pCaller->getParent() : nullptr; parent && !linkPage; parent = parent->getParent())
+						linkPage = dynamic_cast<const CGroupHTML *>(parent);
+
 					// Browse the url
-					groupHtml->browse(urls.c_str());
+					if (linkPage)
+						groupHtml->browseFromPage(urls.c_str(), linkPage->isPageTrusted());
+					else
+						groupHtml->browse(urls.c_str());
 					// Set top of the page
 					CCtrlScroll *pScroll = groupHtml->getScrollBar();
 					if (pScroll != nullptr)

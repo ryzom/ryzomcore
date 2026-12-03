@@ -15,6 +15,7 @@
 // biped bones are reconstructed from the figure-mode records on their Biped (0x9155) system
 // object (see the reconstruction section below and pipeline_max_design.md).
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 
 // MSVC 9.0 (VS2008) has no C99 snprintf; _snprintf is equivalent for our fixed-size formatting.
@@ -477,7 +478,8 @@ static std::string jsonEscape(const std::string &s)
 // branch (NeL buildSkeleton convention). If the downstream reader needs the REAL root
 // transform, it would have to be encoded separately — we don't need it for skel round-trip
 // since our .skel writer applies the same reset.
-static void writeGltf(const std::string &path, const std::vector<Bone> &bones)
+// Writes the glTF of the skeleton. False, with an error line that names the file, when it is not written.
+static bool writeGltf(const std::string &path, const std::vector<Bone> &bones)
 {
 	// Build per-parent children lists
 	std::vector<std::vector<size_t> > children(bones.size());
@@ -485,8 +487,12 @@ static void writeGltf(const std::string &path, const std::vector<Bone> &bones)
 		if (bones[i].FatherId >= 0)
 			children[(size_t)bones[i].FatherId].push_back(i);
 
-	FILE *fp = fopen(path.c_str(), "w");
-	if (!fp) { std::cerr << "cannot open " << path << " for writing\n"; return; }
+	FILE *fp = NLMISC::nlfopen(path, "w");
+	if (!fp)
+	{
+		std::cerr << "ERROR: cannot open " << path << " for writing\n";
+		return false;
+	}
 
 	fprintf(fp,
 		"{\n"
@@ -542,13 +548,39 @@ static void writeGltf(const std::string &path, const std::vector<Bone> &bones)
 	fprintf(fp,
 		"  ]\n"
 		"}\n");
-	fclose(fp);
+	const bool written = !ferror(fp);
+	if (fclose(fp) != 0 || !written)
+	{
+		std::cerr << "ERROR: " << path << " is not written completely\n";
+		return false;
+	}
+	return true;
 }
 
-static void writeSkel(const std::string &path, const std::vector<Bone> &bonesIn)
+// Writes the .skel file. False, with an error line that names the file, when it is not written.
+static bool writeSkel(const std::string &path, const std::vector<Bone> &bonesIn)
 {
-	NLMISC::COFile of(path);
-	writeSkelStream(of, bonesIn);
+	try
+	{
+		NLMISC::COFile of;
+		if (!of.open(path))
+		{
+			std::cerr << "ERROR: cannot open " << path << " for writing\n";
+			return false;
+		}
+		writeSkelStream(of, bonesIn);
+		if (!of.close())
+		{
+			std::cerr << "ERROR: " << path << " is not written completely\n";
+			return false;
+		}
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		std::cerr << "ERROR: write failed for " << path << ": " << e.what() << "\n";
+		return false;
+	}
+	return true;
 }
 
 // Whole-file flow shared with the max2gltf writer (PMB_SKEL_NO_MAIN + nel_skel blob): the
@@ -601,6 +633,8 @@ int pmbExportSkelForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 #ifndef PMB_SKEL_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	// Args: [--double] [--gltf <path>] [--allow-biped-degraded] <input.max> <output.skel>
 	//   --double                 world-matrix accumulation in double instead of float
 	//   --gltf <path>            also write a glTF 2.0 skeleton-only file next to the .skel; used for
@@ -695,13 +729,19 @@ int main(int argc, char **argv)
 		          << "\n";
 	}
 
-	writeSkel(skelOut, bones);
-	std::cout << "Wrote " << skelOut << "\n";
+	// a file that is not written fails the run once the others are written
+	bool failed = false;
+	if (writeSkel(skelOut, bones))
+		std::cout << "Wrote " << skelOut << "\n";
+	else
+		failed = true;
 
 	if (gltfOut)
 	{
-		writeGltf(gltfOut, bones);
-		std::cout << "Wrote " << gltfOut << "\n";
+		if (writeGltf(gltfOut, bones))
+			std::cout << "Wrote " << gltfOut << "\n";
+		else
+			failed = true;
 	}
 
 	if (maxscriptOut || manifestOut)
@@ -713,7 +753,7 @@ int main(int argc, char **argv)
 		if (dot != std::string::npos) base = base.substr(0, dot);
 		if (maxscriptOut)
 		{
-			FILE *fp = fopen(maxscriptOut, "w");
+			FILE *fp = NLMISC::nlfopen(maxscriptOut, "w");
 			if (!fp) { std::cerr << "cannot open " << maxscriptOut << " for writing\n"; return 1; }
 			bool ok = writeMaxscriptFragment(fp, base);
 			fclose(fp);
@@ -721,7 +761,7 @@ int main(int argc, char **argv)
 		}
 		if (manifestOut)
 		{
-			FILE *fp = fopen(manifestOut, "w");
+			FILE *fp = NLMISC::nlfopen(manifestOut, "w");
 			if (!fp) { std::cerr << "cannot open " << manifestOut << " for writing\n"; return 1; }
 			writeManifestDump(fp, base);
 			fclose(fp);
@@ -731,13 +771,13 @@ int main(int argc, char **argv)
 
 	if (rigDumpOut)
 	{
-		FILE *fp = fopen(rigDumpOut, "w");
+		FILE *fp = NLMISC::nlfopen(rigDumpOut, "w");
 		if (!fp) { std::cerr << "cannot open " << rigDumpOut << " for writing\n"; return 1; }
 		writeRigDump(fp);
 		fclose(fp);
 		std::cout << "Wrote " << rigDumpOut << "\n";
 	}
 
-	return 0;
+	return failed ? 1 : 0;
 }
 #endif /* PMB_SKEL_NO_MAIN */

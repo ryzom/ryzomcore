@@ -339,6 +339,11 @@ struct SMsBone
 };
 extern std::vector<SMsBone> g_msBones;
 
+// Clears g_bipedRigs, g_rig and g_msBones. The rigs are keyed by the address of a scene object:
+// after a scene is freed, a new one can reuse the address, so a process that loads several files
+// clears them with the scene.
+void clearRigState();
+
 // The biped runtime's tiny constant twist (rad) baked into several procedural default frames.
 extern const float BIPED_EPS_TWIST;
 

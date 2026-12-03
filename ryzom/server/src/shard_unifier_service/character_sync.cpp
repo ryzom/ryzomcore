@@ -856,8 +856,9 @@ namespace CHARSYNC
 
 				uint32 eraseSeries = _RingDB.getLastGeneratedId();
 
-				// second, update the erase series in all active mail
-				query = "UPDATE mfs_mail SET erase_series = "+toString(eraseSeries)+" WHERE erase_series = 0";
+				// second, update the erase series in the active mail of this character
+				// (without the character, the mail of every player went into the series)
+				query = "UPDATE mfs_mail SET erase_series = "+toString(eraseSeries)+" WHERE erase_series = 0 AND dest_char_id = "+toString(charId);
 				DROP_IF(!_RingDB.query(query), "ERROR : failed to associate mail with the erase series "+toString(eraseSeries), break;);
 			}
 

@@ -1,33 +1,43 @@
+# The ryzomcore/* images below are built from this checkout when they are missing, and never pulled
+# (pull_policy: never): Docker Hub has no images of the project under that name, and a pull would run
+# whatever another publisher put there.
 services:
   devcontainer:
     image: "ryzomcore/devcontainer"
+    pull_policy: never
     build: ./.devcontainer
     volumes:
       - ./:/tmp/ryzomcore
 
   tools:
     image: "ryzomcore/tools"
+    pull_policy: never
     build:
       context: .
       dockerfile: docker/Dockerfile
 
   nelns:
     image: "ryzomcore/nelns"
+    pull_policy: never
     build:
       context: .
       dockerfile: nelns/docker/Dockerfile
 
   snowballs:
     image: "ryzomcore/snowballs"
+    pull_policy: never
     build:
       context: .
       dockerfile: snowballs2/docker/Dockerfile
 
   web:
     image: "ryzomcore/web"
+    pull_policy: never
     build: "./web"
+    # this machine only: until it is installed, the web setup takes whoever
+    # comes first, and published ports pass by the host firewall
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./web/docs:/var/www/html/docs
       - ./web/private_php:/var/www/html/private_php
@@ -38,8 +48,10 @@ services:
 
   db:
     image: mariadb:latest
+    # this machine only: the passwords below are in the repository, and the web
+    # container reaches the database on the compose network
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     environment:
       MARIADB_ROOT_PASSWORD: ryzom
       MARIADB_USER: ryzom

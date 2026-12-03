@@ -36,6 +36,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 
 // MSVC 9.0 (VS2008) has no C99 snprintf; _snprintf is equivalent for our fixed-size formatting.
@@ -65,13 +66,16 @@
 #include "../pipeline_max_export_shape/material_build.h"
 #include "../pipeline_max_export_shape/mesh_build.h"
 #include "../pipeline_max_export_shape/interface_build.h"
+#include "../pipeline_max_export_shape/anim_build.h"
 #include "../pipeline_max_export_shape/water_build.h"
 #include "../pipeline_max_export_shape/remanence_build.h"
 #include "../pipeline_max_export_shape/flare_build.h"
 #include "../pipeline_max_export_common/physique_skin.h"
 #include "../pipeline_max_export_common/biped_rig.h"
 #include "../pipeline_max_export_common/export_ids.h"
+#include "../pipeline_max_export_common/node_props.h"
 #include "../pipeline_max_export_zone/pmb_zone_gltf.h"
+#include "../pipeline_max_export_zone/zone_export.h"
 
 #include <nel/3d/shape.h>
 #include <nel/3d/vertex_buffer.h>
@@ -84,6 +88,7 @@
 
 #include "gltf_build.h"
 #include "../nel_gltf/gltf_special_shape.h"
+#include "../nel_gltf/gltf_node_props.h"
 #include "../nel_gltf/shape_export_bytes.h"
 #include "../nel_gltf/hex_blob.h"
 
@@ -108,15 +113,26 @@ static std::string g_zoneBank;
 static float g_zoneCellSize = 160.0f;
 static float g_zoneSnap = 1.0f;
 
+// A ligo brick is known by the name of its file, by the protocol of the ligo process (MAXZONE::ligoProtocol:
+// zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>): the reading the zone flow follows and by which
+// the Material Editor's export of a .max file gives the instance group and collision tools their --ligo. The
+// processes of the instance groups and of the collision meshes have a flow of their own for a brick.
+static bool isLigoBrick(const std::string &maxPath)
+{
+	return MAXZONE::ligoProtocol(NLMISC::CFile::getFilenameWithoutExtension(maxPath)) != MAXZONE::LigoNone;
+}
+
 // The per-process flows compiled in with their PMB_*_NO_MAIN guarded mains. Every flow
 // receives the SAME already-parsed scene (the writer parses each .max exactly once — the
 // pipeline_max parse-once design); the standalone tools load via PMAXLOAD::loadMaxFile and
 // call the identical flow.
 
-// From ../pipeline_max_export_ig/main.cpp: the ig process's full selection +
-// buildInstanceGroup flow, returning each ig's serialized bytes.
-int pmbExportIgsForGltf(PMAXLOAD::SLoadedMax &lm,
-                        std::vector<std::pair<std::string, std::vector<uint8> > > &igsOut);
+// From ../pipeline_max_export_ig/main.cpp: the flow of the instance group process over the file, each group as the
+// name of its file and its bytes. ligoMode: the flow of a ligo brick (the tool's --ligo), by the name of the file
+// and with the cell size of the zones. 0, or 1 when a group was not built or not taken (the flow's error lines say
+// which): the list holds the others.
+int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode, float cellSize,
+    std::vector<std::pair<std::string, std::vector<uint8> > > &igsOut);
 void pmbIgAddPsSearchPath(const std::string &path);
 
 // From ../pipeline_max_export_anim/main.cpp: the anim process's whole-file flow, returning the
@@ -146,9 +162,8 @@ int pmbExportClodsForGltf(PMAXLOAD::SLoadedMax &lm, bool exportLighting,
                           uint &skipped);
 
 // From ../pipeline_max_export_cmb/main.cpp: the cmb process's whole-file flow, one
-// (igname, .cmb bytes) pair per collision group. ligoMode follows the zone filename protocol
-// (zonematerial-/zonetransition-/zonespecial- sources take the --ligo path with XRef collision
-// resolution, like the build pipeline invokes it).
+// (igname, .cmb bytes) pair per collision group. ligoMode: the flow of a ligo brick (the tool's --ligo, with the
+// collision nodes that are objects of other files), for a file named as one (isLigoBrick).
 int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode,
                          std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut);
 
@@ -223,7 +238,8 @@ struct SNodeTRS
 	NLMISC::CMatrix World;
 	std::string Name; // duplicate scene names get the skeleton walk's "_Second" suffix — glTF
 	                  // node names stay unique (assimp refuses duplicate bone names) and match
-	                  // nel_bones_names exactly
+	                  // nel_bones_names exactly; a third node of a name gets the suffix twice, and so on.
+	                  // The node keeps the name of the scene in nel_name.
 };
 
 static void computeNodeTRS(INode *node, const NLMISC::CMatrix &parentWorld,
@@ -233,7 +249,7 @@ static void computeNodeTRS(INode *node, const NLMISC::CMatrix &parentWorld,
 {
 	SNodeTRS t;
 	t.Name = nodeName(*node);
-	if (!nameSet.insert(t.Name).second)
+	while (!nameSet.insert(t.Name).second)
 		t.Name += "_Second";
 	CReferenceMaker *tmCtrl = node->getReference(0);
 	CSceneClass *bipedSys = bipedSystemOfCtrl(tmCtrl);
@@ -294,8 +310,8 @@ struct SMorphMeshNode
 // buildBSList (mesh_build, shared with the direct route): Morpher blend-shape targets,
 // consumed only by the single-mesh MRM branch exactly like the direct route.
 
-// Base-mesh context of an export node (materials + base build); LOD slaves build their meshes
-// against their PARENT's context, exactly like the direct route's multi-lod path.
+// Base-mesh context of an export node (materials + base build). A LOD node of another node has its
+// own: its mesh names its own materials, as the slot of the multi-LOD shape does.
 struct SBaseCtx
 {
 	bool Ok;
@@ -340,8 +356,14 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
                       SExportStats &stats)
 {
 	SLoadedMax lm;
-	if (!loadMaxFile(maxPath, lm))
+	if (!loadMaxFile(maxPath, lm, true))
 		return 1;
+	// The NeL Materials are checked against the definition the file stores (its Config stream), by every flow
+	MATBUILD::CMaterialConfigScope configScope(lm.Config);
+	// A node whose material is not read fails the run once the file is written (exit code 1, an error)
+	bool unreadMaterials = false;
+	// So does an instance group the flow of the instance groups did not build or give
+	bool missingIgs = false;
 
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
@@ -356,6 +378,17 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		if (!node) continue;
 		allNodes.push_back(node);
 		nodesByName[NLMISC::toLowerAscii(nodeName(*node))] = node;
+	}
+	// A property that names a node by a name several nodes have: a mistake in the file. The glTF carries the
+	// property as it is written, and no build follows the reference (MAXSHAPE::buildNodeShape, exportNelGltfScene)
+	{
+		std::vector<CNodeImpl *> impls;
+		for (size_t i = 0; i < allNodes.size(); ++i)
+			impls.push_back(dynamic_cast<CNodeImpl *>(allNodes[i]));
+		std::vector<std::string> mistakes;
+		NODEPROPS::ambiguousNodeReferences(impls, mistakes);
+		for (size_t i = 0; i < mistakes.size(); ++i)
+			fprintf(stderr, "%s\n", mistakes[i].c_str());
 	}
 
 	// LOD slave set + slave -> parent (first claimant wins; duplicates warn)
@@ -380,6 +413,9 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 
 	CGltfBuilder b;
 	b.assetExtras()->setString("nel_source", NLMISC::CFile::getFilename(maxPath));
+	// The layout of the NeL data of the file, for a reader to tell a file it cannot build from as it would build
+	// from this one (NLGLTF::NelDataLayout says what each number means)
+	b.assetExtras()->setInt("nel_layout", NLGLTF::NelDataLayout);
 
 	// Pass 1: every scene node becomes a glTF node (bit-exact TRS extras). TRS + world matrices
 	// come from a hierarchy walk so biped rig nodes get their figure-mode rest pose — see
@@ -425,6 +461,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 
 	// Pass 2: meshes + per-node NeL appdata on the shape-process node selection
 	TBaseCtxCache ctxCache;
+	// the entries of the nodes that are no value of a row of the property table: (entry, row or NodePropCount) -> count
+	std::map<std::pair<uint32, uint>, uint> rawEntries;
 	std::vector<SMorphMeshNode> morphNodes;
 	for (uint i = 0; i < allNodes.size(); ++i)
 	{
@@ -432,6 +470,40 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 		std::string name = nodeName(node);
 		CJsonValue *extras = b.nodeExtras(nodeIdx[&node]);
+		// A node whose name another node has before it is written under another name (computeNodeTRS). What names a
+		// node in the properties (a LOD list) names it by the name of the scene: the node keeps that one too, and the
+		// build from the glTF counts the nodes of a name by it, as the build from the .max file does.
+		if (nodeTRS[&node].Name != name)
+			extras->setString("nel_name", name);
+
+		// The NeL properties the node stores, whatever the node is and whether the export writes anything of it: the
+		// file keeps the stored-or-default state of every node of the scene (gltf_node_props, by the property table)
+		{
+			NODEPROPS::CMaxNodeProps stored(n);
+			NLGLTF::writeNodeProps(stored, *extras);
+			NLGLTF::writeNodeProps(stored, *extras, NLGLTF::NodePropsConvertedMember);
+			// what the node holds that is no value of a row of the table is carried as it is stored, and counted
+			// by kind for the message after the nodes
+			{
+				std::vector<NODEPROPS::CMaxNodeProps::SUnreadEntry> unread;
+				stored.unreadEntries(unread);
+				for (size_t u = 0; u < unread.size(); ++u)
+				{
+					NLGLTF::writeRawNodeEntry(*extras, unread[u].SubId, unread[u].Bytes);
+					++rawEntries[std::make_pair(unread[u].SubId, (uint)unread[u].Row)];
+				}
+			}
+			// a byte of a stored text that is no character of the file's code page is carried as '_': said, as the
+			// text of the glTF is then not the bytes of the .max file
+			for (uint p = 0; p < (uint)NLSCENEPROPS::NodePropCount; ++p)
+			{
+				const uint undefined = stored.undefinedTextBytes((NLSCENEPROPS::TNodeProp)p);
+				if (undefined)
+					fprintf(stderr, "WARNING: node '%s': %u bytes of the text of its NeL property '%s' are no characters of the code page of the file: "
+					                "each is carried as '_'\n",
+					    name.c_str(), undefined, NLSCENEPROPS::nodePropDesc((NLSCENEPROPS::TNodeProp)p).Key);
+			}
+		}
 
 		// IG membership tag (artist-visible; the byte-exact ig data rides the asset-level
 		// nel_igs blob — see below)
@@ -444,6 +516,25 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		std::vector<CSceneClass *> mods;
 		std::vector<CStorageContainer *> modApps;
 		CSceneClass *base = baseObjectOf(node, &mods, &modApps);
+		// what the node's object is: a node without a mesh says nothing of it else (a light, a camera, a helper, a
+		// bone, a PACS primitive, a particle system), and the class as the modelling program names it
+		extras->setString("nel_class", nodeObjectKind(base));
+		if (base)
+		{
+			// (the name the file's own class directory has for the class, where it has the class: the object of
+			// another file is of a class of that file)
+			uint16 classIndex;
+			if (lm.Cd && lm.Cd->findIndex(base->classDesc()->superClassId(), base->classDesc()->classId(), classIndex) && lm.Cd->get(classIndex))
+				extras->setString("nel_class_name", lm.Cd->get(classIndex)->displayName().toUtf8());
+			else
+				extras->setString("nel_class_name", ucstring(base->classDesc()->displayName()).toUtf8());
+		}
+		// (an object of another file is in the glTF as it was at the conversion: the node says that it was one)
+		{
+			const CNodeImpl *impl = dynamic_cast<const CNodeImpl *>(&node);
+			if (impl && impl->showsXRefObject())
+				extras->setBool("nel_xref", true);
+		}
 		if (!isGeometryOrShape(base))
 			continue;
 		NLMISC::CClassId cid = base->classDesc()->classId();
@@ -454,8 +545,59 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		// gate). LOD slaves bypass it entirely: the direct multilod branch resolves slaves by
 		// name and takes them straight to the mesh eval — no bip/classid/appdata checks on
 		// slave nodes.
-		if (!isSlave && !shapeProcessSelectsNode(node, cid))
+		// A node that would give a shape but for a switch of its own (flagged not to export, a collision mesh, a
+		// portal or a cluster) is carried in full, as a shape node is, with nel_shape false: the file holds what the
+		// .max file holds, and the switch decides in the file as it does there.
+		const bool exported = isSlave || shapeProcessSelectsNode(node, cid);
+		if (!exported && !shapeProcessConsidersNode(node, cid))
 			continue;
+
+		// A NeL Material whose stored data does not match the definition the file stores is not read: no mesh of a
+		// node with it; the default material in its place would be a guess. A LOD node is asked for its own
+		// materials when it gives a mesh (the materials of one that gives none are not read, as in the direct
+		// route), and is not carried when the node that lists it has such a material, as that node gives no shape.
+		// The build from the glTF writes no multi-LOD shape with a slot that is not carried for this reason.
+		{
+			std::string unreadMaterial, mismatch;
+			INode *owner = NULL;
+			if (isSlave)
+			{
+				std::map<std::string, INode *>::iterator so = slaveOwner.find(NLMISC::toLowerAscii(name));
+				if (so != slaveOwner.end())
+					owner = so->second;
+			}
+			if (owner && nodeMaterialBlocksMismatch(*owner, unreadMaterial, mismatch))
+			{
+				extras->setString("nel_skip_class", "unread-material");
+				stats.skip("unread-material");
+				fprintf(stderr, "ERROR: node '%s': it is not carried: it is a LOD of the node '%s', which gives no shape: %s\n", name.c_str(),
+				    nodeName(*owner).c_str(), unreadMaterialText(unreadMaterial, mismatch).c_str());
+				unreadMaterials = true;
+				continue;
+			}
+			if (nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
+			{
+				bool givesMesh = true;
+				if (isSlave)
+				{
+					SEvalMesh probe;
+					std::vector<std::string> probeWarnings;
+					givesMesh = evalNodeMesh(node, probe, &probeWarnings);
+				}
+				if (!givesMesh)
+				{
+					extras->setString("nel_skip_class", "mesh-eval");
+					stats.skip("mesh-eval");
+					continue;
+				}
+				extras->setString("nel_skip_class", "unread-material");
+				stats.skip("unread-material");
+				fprintf(stderr, "ERROR: node '%s': it is not carried: %s\n", name.c_str(),
+				    unreadMaterialText(unreadMaterial, mismatch).c_str());
+				unreadMaterials = true;
+				continue;
+			}
+		}
 
 		// Special shape classes — same dispatch order as buildShapeForNode. Water/remanence/
 		// flare build through the SAME class builders the direct route uses; the built shape
@@ -507,6 +649,13 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 					break;
 				}
 		}
+		// a coarse mesh slot has no skin, is never MRM and has the vertex format of the coarse mesh manager,
+		// as the direct route builds it. Only a slot of a multi-LOD shape is one (the node with the LOD list and
+		// the nodes it names): a mesh on its own keeps its skin, its MRM and its format whatever the switch says
+		const uint lodCount = isSlave ? 0 : (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
+		const bool coarseSlot = (isSlave || lodCount > 0) && isCoarseMeshSlot(n);
+		if (coarseSlot)
+			hasPhysique = false;
 		if (skipClass)
 		{
 			extras->setString("nel_skip_class", skipClass);
@@ -527,7 +676,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 				fprintf(stderr, "SKIP gltf '%s': %s\n", name.c_str(), serr.c_str());
 				continue;
 			}
-			extras->setBool("nel_shape", true);
+			extras->setBool("nel_shape", exported);
 			extras->setString("nel_shape_name", NLMISC::toLowerAscii(name));
 			extras->setString("nel_shape_class", specialClass);
 
@@ -579,27 +728,21 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			}
 		}
 
-		// Base context: the node itself, or the owning parent for a LOD slave
-		INode *ctxNode = &node;
-		if (isSlave)
+		// Base context: the node's own, for a LOD node of another node too. The slot of the multi-LOD shape is built
+		// with the materials of its own node, which the build of the shape puts after those of the node with the LOD
+		// list (gltf_nel_scene, as the direct route does).
+		if (isSlave && slaveOwner.find(NLMISC::toLowerAscii(name)) == slaveOwner.end())
 		{
-			std::map<std::string, INode *>::iterator so = slaveOwner.find(NLMISC::toLowerAscii(name));
-			if (so == slaveOwner.end())
-			{
-				stats.skip("slave-orphan");
-				continue;
-			}
-			ctxNode = so->second;
+			stats.skip("slave-orphan");
+			continue;
 		}
-		SBaseCtx *ctx = baseCtxFor(ctxNode, tmCache, exportLighting, b, ctxCache);
+		SBaseCtx *ctx = baseCtxFor(&node, tmCache, exportLighting, b, ctxCache);
 		if (!ctx)
 		{
 			extras->setString("nel_skip_class", "material");
 			stats.skip("material");
 			continue;
 		}
-
-		uint lodCount = isSlave ? 0 : (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
 
 		// Mesh evaluation + CMeshBuild (identical calls to the direct route's evalAndBuildMesh).
 		// A failed eval or encode tags the node but does NOT abandon it: the direct route drops a
@@ -650,6 +793,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 							tmCache);
 						extras->setBool("nel_interface", true);
 					}
+					if (coarseSlot)
+						mb.VertexFlags = coarseMeshVertexFormat();
 
 					// MRM morph targets — the direct route consumes bsList only in the
 					// single-mesh wantMrm branch (multilod slots and plain meshes never do)
@@ -736,7 +881,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		extras->setInt("nel_collision_mesh_gen", (sint64)ctx->Bbm.CollisionMeshGeneration);
 		if (ctx->HasLightMap)
 			extras->setBool("nel_lightmap", true);
-		if (!ctx->Bbm.BSNames.empty() && ctxNode == &node)
+		if (!ctx->Bbm.BSNames.empty())
 		{
 			extras->setBool("nel_has_morpher", true);
 			CJsonValue *bsn = extras->setArray("nel_bs_names");
@@ -749,14 +894,14 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 
 		// LOD slot data (used whether this node is a multilod LOD0, a plain mesh, or a slave)
 		extras->setDouble("nel_lod_dist_max", getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f));
-		extras->setDouble("nel_lod_blend_length", getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_BLEND_LENGTH, 0.f));
-		if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_BLEND_IN, "") == "1")
+		extras->setDouble("nel_lod_blend_length", NODEPROPS::nodePropFloat(n, NLSCENEPROPS::LodBlendLength));
+		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendIn))
 			extras->setBool("nel_lod_blend_in", true);
-		if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_BLEND_OUT, "") == "1")
+		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodBlendOut))
 			extras->setBool("nel_lod_blend_out", true);
-		if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
+		if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodCoarseMesh))
 			extras->setBool("nel_lod_coarse_mesh", true);
-		if (getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0))
+		if (getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) && !coarseSlot)
 		{
 			extras->setBool("nel_lod_mrm", true);
 			NL3D::CMRMParameters params;
@@ -782,14 +927,23 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		if (!haveMesh && (lodCount == 0 || shapeSuppressed))
 			continue;
 
-		// Exportable shape node
-		extras->setBool("nel_shape", true);
+		// A node with the data of a shape: nel_shape_name. Whether the shape is written is the node's own switches
+		// (nel_shape repeats them for a reader that does not know the properties)
+		extras->setBool("nel_shape", exported);
 		extras->setString("nel_shape_name", NLMISC::toLowerAscii(name));
 
 		bool haveCoarse = false;
 		if (lodCount > 0)
 		{
 			extras->setInt("nel_lod_count", lodCount);
+			// The materials of the node start the base of the shape. Its mesh carries them (nel_materials); a node
+			// whose mesh was not evaluated carries them itself, for the shape its LOD nodes still give
+			if (!haveMesh)
+			{
+				CJsonValue *mats = extras->setArray("nel_base_materials");
+				for (size_t m = 0; m < ctx->GltfMats.size(); ++m)
+					mats->pushInt(ctx->GltfMats[m]);
+			}
 			for (uint l = 0; l < lodCount && l < 10; ++l)
 			{
 				std::string nm = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "");
@@ -800,11 +954,11 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 				{
 					std::map<std::string, INode *>::iterator lodIt = nodesByName.find(NLMISC::toLowerAscii(nm));
 					if (lodIt != nodesByName.end()
-						&& getScriptAppDataStr(dynamic_cast<CNodeImpl *>(lodIt->second), NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
+					    && NODEPROPS::nodePropBool(dynamic_cast<CNodeImpl *>(lodIt->second), NLSCENEPROPS::LodCoarseMesh))
 						haveCoarse = true;
 				}
 			}
-			if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_DYNAMIC_MESH, "") == "1")
+			if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodDynamicMesh))
 				extras->setBool("nel_lod_dynamic_mesh", true);
 		}
 		extras->setBool("nel_coarse", haveCoarse);
@@ -814,19 +968,69 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			extras->setBool("nel_auto_anim", true);
 	}
 
+	// What the nodes hold that no tool reads through the property table, by kind: carried in nel_props_raw
+	for (std::map<std::pair<uint32, uint>, uint>::const_iterator it = rawEntries.begin(); it != rawEntries.end(); ++it)
+	{
+		const char *plural = it->second == 1 ? "" : "s";
+		if (it->first.second < (uint)NLSCENEPROPS::NodePropCount)
+			fprintf(stderr, "WARNING: the text in the entry %u of the NeL property '%s' is no value of it, or has no end (on %u node%s): the default "
+			                "applies, as in the .max file, and the entry is carried as it is stored (nel_props_raw)\n",
+			    it->first.first, NLSCENEPROPS::nodePropDesc((NLSCENEPROPS::TNodeProp)it->first.second).Key, it->second, plural);
+		else
+			fprintf(stderr, "WARNING: the entry %u of the NeL scripts is no NeL property of the property table (on %u node%s): it is carried as it "
+			                "is stored (nel_props_raw), and no tool reads it from the glTF\n",
+			    it->first.first, it->second, plural);
+	}
+
 	// Instance groups: the ig process's full flow over this file (selection order, XRef
 	// resolution, clusters/portals/lights — pipeline_max_export_ig's code compiled in), each
 	// built CInstanceGroup serialized verbatim into the asset-level nel_igs blob list. The
 	// structural per-node nel_ig_name tags above are the artist-visible view; the blob is the
 	// byte-exact carrier (dual representation, same rule as animation tracks).
+	// A ligo brick goes through the flow of a brick, as the export of the .max file runs the tool with --ligo.
 	{
 		std::vector<std::pair<std::string, std::vector<uint8> > > igs;
-		int nIgs = pmbExportIgsForGltf(lm, igs);
-		if (nIgs > 0)
+		if (pmbExportIgsForGltf(maxPath, lm, isLigoBrick(maxPath), g_zoneCellSize, igs) != 0)
+		{
+			fprintf(stderr, "ERROR: %s: not every instance group of the file is in the glTF (the lines above say which is not, and why): it carries %u\n",
+			    maxPath.c_str(), (uint)igs.size());
+			missingIgs = true;
+		}
+		if (!igs.empty())
 		{
 			embedBlobList(b, "nel_igs", igs);
 			stats.Igs = (uint)igs.size();
 		}
+	}
+
+	// Default animations: what the shape process writes of each node flagged for automatic animation (its pass over
+	// every node of the scene: SHAPEANIM::isAnimToBeExported, buildNodeAnim), one file per node, named after the
+	// node. Carried as the bytes of each, as the animation of the file is.
+	{
+		std::vector<std::pair<std::string, std::vector<uint8> > > shapeAnims;
+		for (uint i = 0; i < allNodes.size(); ++i)
+		{
+			INode &node = *allNodes[i];
+			if (!SHAPEANIM::isAnimToBeExported(node))
+				continue;
+			const std::string name = nodeName(node);
+			// (the material tracks are read from the material's blocks: none of a material that is not read)
+			std::string unreadMaterial, mismatch;
+			if (nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
+			{
+				fprintf(stderr, "ERROR: node '%s': its default animation is not carried: %s\n", name.c_str(),
+				    unreadMaterialText(unreadMaterial, mismatch).c_str());
+				unreadMaterials = true;
+				continue;
+			}
+			NL3D::CAnimation animation;
+			SHAPEANIM::buildNodeAnim(node, animation);
+			NLMISC::CMemStream ms(false);
+			animation.serial(ms);
+			shapeAnims.push_back(std::make_pair(name, std::vector<uint8>(ms.buffer(), ms.buffer() + ms.length())));
+		}
+		if (!shapeAnims.empty())
+			embedBlobList(b, "nel_shape_anims", shapeAnims);
 	}
 
 	// Animation: the anim process's whole-file flow ($Bip01-first + EXPORT_NODE_ANIMATION
@@ -1051,14 +1255,10 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	}
 
 	// Collision mesh builds (.cmb): per-igname outputs from the cmb process, in the nel_cmbs
-	// list. Ligo brick sources (zone filename protocol) take the --ligo path.
+	// list. A ligo brick goes through the flow of a brick (the tool's --ligo).
 	{
-		std::string stem = NLMISC::toLowerAscii(NLMISC::CFile::getFilenameWithoutExtension(maxPath));
-		bool ligoCmb = stem.compare(0, 13, "zonematerial-") == 0
-			|| stem.compare(0, 15, "zonetransition-") == 0
-			|| stem.compare(0, 12, "zonespecial-") == 0;
 		std::vector<std::pair<std::string, std::vector<uint8> > > cmbs;
-		if (pmbExportCmbsForGltf(maxPath, lm, ligoCmb, cmbs) == 0 && !cmbs.empty())
+		if (pmbExportCmbsForGltf(maxPath, lm, isLigoBrick(maxPath), cmbs) == 0 && !cmbs.empty())
 		{
 			embedBlobList(b, "nel_cmbs", cmbs);
 			stats.Others += (uint)cmbs.size();
@@ -1139,11 +1339,13 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	}
 	if (g_verbose)
 		printf("OK %s\n", outPath.c_str());
-	return 0;
+	return (unreadMaterials || missingIgs) ? 1 : 0;
 }
 
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	NLMISC::CApplicationContext appContext;
 	NL3D::registerSerial3d();
 

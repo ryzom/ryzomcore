@@ -34,6 +34,7 @@
 
 #include <nel/misc/types_nl.h>
 #include <nel/3d/lightmap_scene.h>
+#include <nel/3d/point_light_named.h>
 
 #include <map>
 #include <set>
@@ -89,6 +90,25 @@ bool convertLightmapLight(NL3D::CLightmapLight &out, PIPELINE::MAX::BUILTIN::INo
 
 /// Node chunk 0x0a32 = the persistent Max node handle (used by light exclusion lists).
 bool nodeHandle(PIPELINE::MAX::BUILTIN::CNodeImpl *n, uint32 &out);
+
+/** Decode one light node for realtime lighting: the instance group point light of the
+ *	reference exporter (the PointLight part of buildInstanceGroup + SLightBuild::convertFromMaxLight).
+ *	lightObject is the node's light object (superclass 0x30), resolved by the caller (XRefs
+ *	included). Returns false when the node is not a light, is a directional light (sunLight is
+ *	then set when it carries NEL3D_APPDATA_EXPORT_AS_SUN_LIGHT) or is unchecked for realtime export
+ *	(NEL3D_APPDATA_EXPORT_REALTIME_LIGHT, default checked).
+ *
+ *	Storage (correlated against the reference igs' point lights, light-by-light; see
+ *	pipeline_max_design.md §10g): class (0x1011,0) = Omni, (0x1012,0) = target spot,
+ *	(0x1013,0)/(0x1015,0) = directional, (0x1014,0) = free spot. ParamBlock (reference 0): omni
+ *	15-param layout: 0 = color (Point3 0..1), 1 = multiplier, 6/7 = attenuation start/end; spot
+ *	18-param layout: 0 = color, 4 = hotspot (degrees), 5 = falloff (degrees), 9/10 = attenuation
+ *	start/end. Object flag words (2-byte chunks): 0x2562 = use attenuation. Chunk 0x2600 (empty,
+ *	presence flag) = "ambient only". Affect-diffuse/specular storage is not located: every
+ *	corpus light exports with both. The multiplier is not applied, as in the reference.
+ */
+bool convertRealtimeLight(NL3D::CPointLightNamed &out, PIPELINE::MAX::BUILTIN::INode &node,
+    PIPELINE::MAX::CSceneClass *lightObject, SCENELIB::SNodeTMCache &tmCache, bool &sunLight);
 
 /** Fill a receiver geom's per-node lightmap appdata (lumel-size multiplier, 8-bit LMC
  *	compression colors) and its raytrace-world exclusion set (the original exporter's

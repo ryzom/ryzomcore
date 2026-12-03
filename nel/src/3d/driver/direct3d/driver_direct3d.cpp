@@ -172,6 +172,13 @@ CDriverD3D::CDriverD3D()
 	_HWnd = NULL;
 	_DeviceInterface = NULL;
 	_DestroyWindow = false;
+	m_Diagnostics = 0;
+	m_LastEffectNotCreated = false;
+	m_InternalEffectNotCreated = false;
+	m_InternalEffectNoTechniqueWithoutPixelShader = false;
+	m_LastEffectNoTechniqueWithoutPixelShader = false;
+	m_AbsentEffectWarned = 0;
+	m_QuietEffectErrors = false;
 	_CurrentMode.Width = 640;
 	_CurrentMode.Height = 480;
 	_WindowX = 0;
@@ -281,6 +288,7 @@ CDriverD3D::CDriverD3D()
 	_LightMapDynamicLightDirty= false;
 	_LightMapDynamicLightEnabled= false;
 	_LightTableMode= false;
+	m_NbSetupLightCall = 0;
 	_CurrentMaterialSupportedShader= CMaterial::Normal;
 	// to avoid any problem if light0 never setuped, and ligthmap rendered
 	_UserLight0.setupDirectional(CRGBA::Black, CRGBA::White, CRGBA::White, CVector::K);
@@ -465,11 +473,15 @@ void CDriverD3D::resetRenderVariables()
 	touchRenderVariable (&(_IndexBufferCache));
 	touchRenderVariable (&(_VertexDeclCache));
 
+	// setLights() sets the lights up again
+	forgetLightTableSlots();
 	for (i=0; i<MaxLight; i++)
 	{
 		if (*(uintptr_t*)(&(_LightCache[i].Light)) != 0xcccccccc)
 		{
+			// a reset device has lost its lights: their settings and their enable states are given to it again
 			_LightCache[i].EnabledTouched = true;
+			_LightCache[i].SettingsTouched = true;
 			touchRenderVariable (&(_LightCache[i]));
 		}
 	}
@@ -533,6 +545,9 @@ void CDriverD3D::resetRenderVariables()
 bool CDriverD3D::initRenderVariables()
 {
 	H_AUTO_D3D(CDriver3D_initRenderVariables);
+	// The internal effects first: choosing their techniques writes the device directly (see validateShader), so it
+	// is done before the cache below starts, not knowing any state of the device
+	bool shadersOk = initInternalShaders();
 	uint i;
 	for (i=0; i<MaxRenderState; i++)
 	{
@@ -548,6 +563,8 @@ bool CDriverD3D::initRenderVariables()
 			_TextureStateCache[i][j].StageID = i;
 			_TextureStateCache[i][j].StateID = (D3DTEXTURESTAGESTATETYPE)j;
 			_TextureStateCache[i][j].Value = 0xcccccccc;
+			// what a device made before this one had is not this device's state
+			_TextureStateCache[i][j].DeviceValue = 0xcccccccc;
 			_TextureStateCache[i][j].Modified = false;
 		}
 	}
@@ -588,10 +605,12 @@ bool CDriverD3D::initRenderVariables()
 	_IndexBufferCache.IndexBuffer = NULL;
 	_VertexDeclCache.Modified = false;
 	_VertexDeclCache.Decl = NULL;
+	forgetLightTableSlots();
 	for (i=0; i<MaxLight; ++i)
 	{
 		_LightCache[i].LightIndex = uint8(i);
 		*(uintptr_t*)&(_LightCache[i].Light) = 0xcccccccc;
+		_LightCache[i].FollowsCamera = false;
 		_LightCache[i].Modified = false;
 	}
 	_VertexProgramCache.Modified = false;
@@ -637,9 +656,6 @@ bool CDriverD3D::initRenderVariables()
 	_CurrentMaterial = NULL;
 	_CurrentMaterialInfo = NULL;
 	_CurrentShader = NULL;
-
-	// Shaders
-	bool shadersOk = initInternalShaders();
 
 	// Fog default values
 	_FogStart = 0;
@@ -1483,13 +1499,34 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	if (!mode.OffScreen)
 		NLMISC::INelContext::getInstance().setWindowedApplication(true);
 
+	// the report of the driver has this display as refused, unless the end of this function is reached
+	CDisplayReportScope reportScope(*this);
+
 	if (!_D3D)
+	{
+		nlwarning("3D: The driver has no Direct3D 9 object: the display cannot be set");
 		return false;
+	}
 #ifndef NL_NO_ASM
 	CFpuRestorer fpuRestorer;
 #endif
 	// Release the driver if already setuped
 	release ();
+
+	// the adapter, which is known without a device: the report has it also when the display is refused
+	{
+		D3DADAPTER_IDENTIFIER9 identifier;
+		if (_D3D->GetAdapterIdentifier((_Adapter == 0xffffffff) ? D3DADAPTER_DEFAULT : (UINT)_Adapter, 0, &identifier) == D3D_OK)
+		{
+			// (the texts of the adapter are in the code page of the system)
+			recordReportEntry(CDriverReportEntry::Identity, "adapter", "Adapter", NLMISC::mbcsToUtf8(identifier.Description));
+			recordReportEntry(CDriverReportEntry::Identity, "adapter_driver", "Driver of the adapter", NLMISC::mbcsToUtf8(identifier.Driver));
+			recordReportEntry(CDriverReportEntry::Identity, "adapter_driver_version", "Version of the driver of the adapter",
+			    NLMISC::toString("%u.%u.%u.%u", (uint)HIWORD(identifier.DriverVersion.HighPart), (uint)LOWORD(identifier.DriverVersion.HighPart),
+			        (uint)HIWORD(identifier.DriverVersion.LowPart), (uint)LOWORD(identifier.DriverVersion.LowPart)));
+			recordReportEntry(CDriverReportEntry::Identity, "adapter_device", "Display device", NLMISC::mbcsToUtf8(identifier.DeviceName));
+		}
+	}
 
 	// Should be initialized
 	nlassert (!_WindowClass.empty());
@@ -1626,13 +1663,35 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 				release();
 				return false;
 			}
+			recordDecision("vertex_processing", "Vertex processing", "software",
+			    "the device cannot be created with hardware vertex processing (see the warnings before): the vertices are transformed on the processor, which is slower");
+		}
+		else
+		{
+			recordDecision("vertex_processing", "Vertex processing", "hardware", "the device cannot be created as a pure device (see the warning before)");
 		}
 	}
+	else
+	{
+		recordDecision("vertex_processing", "Vertex processing", "hardware, pure device");
+	}
+
+	// Without pixel shaders: in a build with NL_DISABLE_HARDWARE_PIXEL_SHADER, or for the diagnostics of the driver
+#ifdef NL_DISABLE_HARDWARE_PIXEL_SHADER
+	_DisableHardwarePixelShader = true;
+#else
+	_DisableHardwarePixelShader = (m_Diagnostics & DiagnosticNoPixelShaders) != 0;
+#endif
 
 	// Check some caps
+	// (zeroed: what the driver reads of them after a call that failed is defined)
 	D3DCAPS9 caps;
+	memset(&caps, 0, sizeof(caps));
+	// (for the report of the driver, which tells of the caps only what was read)
+	bool capsRead = false;
 	if (_DeviceInterface->GetDeviceCaps(&caps) == D3D_OK)
 	{
+		capsRead = true;
 		_TextureCubeSupported = (caps.TextureCaps & D3DPTEXTURECAPS_CUBEMAP) != 0;
 		_NbNeLTextureStages = (caps.MaxSimultaneousTextures<IDRV_MAT_MAXTEXTURES)?caps.MaxSimultaneousTextures:IDRV_MAT_MAXTEXTURES;
 		_MADOperatorSupported = (caps.TextureOpCaps & D3DTEXOPCAPS_MULTIPLYADD) != 0;
@@ -1670,7 +1729,11 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	// If 16 bits vertices only, build a vb for quads rendering
 	if (_MaxVertexIndex <= 0xffff)
 	{
-		if (!buildQuadIndexBuffer()) return false;
+		if (!buildQuadIndexBuffer())
+		{
+			nlwarning("3D: The display is refused: the index buffer the driver draws quads with cannot be created");
+			return false;
+		}
 	}
 
 	// test for occlusion query support
@@ -1698,10 +1761,51 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	_PixelProgramVersion = _DisableHardwareVertexProgram ? 0x0000 : caps.PixelShaderVersion & 0xffff;
 	nldebug("Pixel Program Version: %i.%i", (uint32)((_PixelProgramVersion & 0xFF00) >> 8), (uint32)(_PixelProgramVersion & 0xFF));
 	_PixelProgram = _PixelProgramVersion >= 0x0101;
+	if (capsRead)
+	{
+		recordReportEntry(CDriverReportEntry::Limit, "vertex_shader_version", "Vertex shader version of the device",
+		    NLMISC::toString("%u.%u", (uint)((caps.VertexShaderVersion & 0xFF00) >> 8), (uint)(caps.VertexShaderVersion & 0xFF)));
+		recordReportEntry(CDriverReportEntry::Limit, "pixel_shader_version", "Pixel shader version of the device",
+		    NLMISC::toString("%u.%u", (uint)((caps.PixelShaderVersion & 0xFF00) >> 8), (uint)(caps.PixelShaderVersion & 0xFF)));
+	}
+	else
+	{
+		recordDecision("device_caps", "Capabilities of the device", "not known",
+		    "the device does not tell them (GetDeviceCaps): the driver goes on with one texture stage, indices of 16 bits, no shaders, no cube map textures, no textures of any size and no anisotropic filter");
+	}
+	if (_DisableHardwareVertexProgram)
+		recordDecision("engine_programs", "Vertex and pixel programs of the engine", "not used",
+		    "switched off by the application (disableHardwareVertexProgram); the effects of the driver, the water among them, still use the shaders of the device");
+	if (_DisableHardwarePixelShader)
+	{
+		// The driver draws without pixel shaders: the materials of the normal shader emulate their texture
+		// environments with the fixed function stages (two of them, see below), the internal effects draw with their
+		// techniques that have no pixel shader (validateShader), and the clouds and the water, whose effects have
+		// none such, are drawn by the scene without them (supportCloudRenderSinglePass, supportWaterShader)
+		_PixelProgramVersion = 0;
+		_PixelProgram = false;
+		_PixelShaderVersion = 0;
+		recordDecision("pixel_shaders", "Pixel shaders", "not used", "NL_DISABLE_HARDWARE_PIXEL_SHADER, or the diagnostics of the driver");
+	}
 	_MaxVerticesByVertexBufferHard = caps.MaxVertexIndex;
 	_MaxLight = caps.MaxActiveLights;
 
-	if(_MaxLight > 0xFF) _MaxLight = 3;
+	if (_MaxLight > 0xFF)
+	{
+		_MaxLight = 3;
+		recordDecision("lights_at_a_time", "Lights lit at a time", "3",
+		    capsRead ? NLMISC::toString("the device tells no bound that can be one (%u)", (uint)caps.MaxActiveLights) : std::string("the device tells no bound"));
+	}
+	// the driver has slots for MaxLight lights: setLights() and the other calls enable and disable lights up to
+	// this bound, and the engine is told it
+	if (_MaxLight > MaxLight)
+		_MaxLight = MaxLight;
+	if ((m_Diagnostics & DiagnosticFewerLights) && _MaxLight > 3)
+	{
+		_MaxLight = 3;
+		recordDecision("lights_at_a_time", "Lights lit at a time", "3",
+		    capsRead ? NLMISC::toString("as the diagnostics of the driver ask (the device lights %u)", (uint)caps.MaxActiveLights) : std::string("as the diagnostics of the driver ask"));
+	}
 
 	if (_PixelProgram)
 	{
@@ -1713,6 +1817,8 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 		// emulation of per stage constant through diffuse
 		_MaxNumPerStageConstantLighted = 1;
 		_MaxNumPerStageConstantUnlighted = 2;
+		recordDecision("stage_constants", "Constant colours of the texture stages", "one for a lit material, two for an unlit one",
+		    "without pixel shaders the constant of a stage is emulated through the diffuse colour");
 	}
 
 	if (_DisableHardwarePixelShader && _NbNeLTextureStages > 3) // yes, 3 is not a bug
@@ -1721,7 +1827,28 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 		// Radeon with 3 stages cases : let the third stage to ensure availability of the EMBM feature
 		// There is a special fix in CMaterial::isSupportedByDriver to force the number of stages to 2 for the radeons
 		_NbNeLTextureStages = 2;
+		recordDecision("texture_stages_used", "Texture stages used", "2", "without pixel shaders the constant colours of more stages cannot be emulated");
 	}
+
+	// faults of devices that the driver goes around (see the two places that test _IsGeforce)
+	if (_IsGeforce)
+		recordDecision("geforce_state_resets", "States set again for every draw", "the material of unlit draws, the texture coordinate indices",
+		    "the device is taken for a GeForce (no N-patches, and pixel shaders of version 2.0 or later, or before 1.4), whose drivers lost these states");
+
+	// the indices
+	if (_MaxVertexIndex <= 0xffff)
+		recordDecision("index_size", "Indices", "16 bits", "the device has no 32 bit indices: quads are drawn through an index buffer of the driver");
+
+	// what the textures can be
+	if (capsRead)
+		recordReportEntry(CDriverReportEntry::Limit, "texture_size", "Largest texture", NLMISC::toString("%ux%u", (uint)caps.MaxTextureWidth, (uint)caps.MaxTextureHeight));
+	{
+		const bool dxtc = isTextureFormatOk(adapter, _Rasterizer, D3DFMT_DXT1, adapterFormat) && isTextureFormatOk(adapter, _Rasterizer, D3DFMT_DXT3, adapterFormat)
+		    && isTextureFormatOk(adapter, _Rasterizer, D3DFMT_DXT5, adapterFormat);
+		recordReportEntry(CDriverReportEntry::Capability, "texture_compression_s3tc", "S3TC texture compression (DXTC)", dxtc ? "yes" : "no",
+		    dxtc ? "" : "the compressed textures of the game are decompressed when they are loaded, and take more memory");
+	}
+	recordReportEntry(CDriverReportEntry::Capability, "cube_map_textures", "Cube map textures", _TextureCubeSupported ? "yes" : "no");
 
 	// *** Check textures caps
 	uint j;
@@ -1745,16 +1872,33 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	// Reset render state cache
 	if (!initRenderVariables())
 	{
-		// Without its internal effects the driver cannot draw lightmaps, clouds or water
+		// Without its internal effects the driver cannot draw what they draw: one message, by the cause.
 		// d3dx9_42.dll and d3dx9_43.dll load the effect compiler from a DLL of its own when it is first needed;
 		// the versions before them have it built in.
+		std::string remedy;
+		if (m_InternalEffectNoTechniqueWithoutPixelShader)
+		{
+			remedy = "build the driver without NL_DISABLE_HARDWARE_PIXEL_SHADER, or use another 3D driver";
+		}
+		else if (m_InternalEffectNotCreated)
+		{
 #if defined(D3DX_SDK_VERSION) && (D3DX_SDK_VERSION >= 42)
-		nlwarning("Can't create the internal effects of the Direct3D driver. d3dx9_%d.dll compiles them with D3DCompiler_%d.dll, which the DirectX end-user runtime installs: check that it is there", D3DX_SDK_VERSION, D3DX_SDK_VERSION);
+			remedy = NLMISC::toString("d3dx9_%d.dll compiles the effects with D3DCompiler_%d.dll, which the DirectX end-user runtime installs: "
+			                          "install it, or use another 3D driver",
+			    D3DX_SDK_VERSION, D3DX_SDK_VERSION);
 #elif defined(D3DX_SDK_VERSION)
-		nlwarning("Can't create the internal effects of the Direct3D driver (compiled by d3dx9_%d.dll)", D3DX_SDK_VERSION);
+			remedy = NLMISC::toString("d3dx9_%d.dll compiles the effects: install the DirectX end-user runtime, or use another 3D driver", D3DX_SDK_VERSION);
 #else
-		nlwarning("Can't create the internal effects of the Direct3D driver");
+			remedy = "install the DirectX end-user runtime, or use another 3D driver";
 #endif
+		}
+		else
+		{
+			remedy = "update the graphics driver, or use another 3D driver";
+		}
+		nlwarning("3D: The display is refused: the internal effect %s, on the device of %s. Without it the Direct3D driver cannot draw "
+		          "what it draws; %s",
+		    m_InternalEffectError.empty() ? "(unnamed) failed" : m_InternalEffectError.c_str(), getVideocardInformation(), remedy.c_str());
 		release();
 		return false;
 	}
@@ -1787,6 +1931,7 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 	_VBHardProfiling= false;
 	_CurVBHardLockCount= 0;
 	_NumVBHardProfileFrame= 0;
@@ -1838,10 +1983,28 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 
 	// Begin now
 	//nldebug("BeginScene");
-	if (!beginScene()) return false;
+	if (!beginScene())
+	{
+		nlwarning("3D: The display is refused: the device does not begin a scene");
+		return false;
+	}
 
 	// Done
+	reportScope.started();
 	return true;
+}
+
+// ***************************************************************************
+void CDriverD3D::fillDriverReport(CDriverReport &report) const
+{
+	// what the queries of the driver rest on, as the reasons of the features the device does not give
+	if (!supportBloomEffect())
+		report.setReason("bloom", _DisableHardwareVertexProgram ? "needs vertex shaders, which the application switched off" : "needs vertex shaders, which the device does not have");
+	if (!supportWaterShader())
+		report.setReason("water_shader", _DisableHardwarePixelShader ? "the water is drawn flat, with its texture only: the driver draws without pixel shaders" : "the water is drawn flat, with its texture only: the device has no pixel shaders of version 1.1");
+	report.setReason("per_pixel_lighting", "these meshes are lit per vertex instead: this driver does not have it");
+	if (!supportCloudRenderSinglePass())
+		report.setReason("cloud_single_pass", "the clouds are drawn in several passes, without pixel shaders");
 }
 
 // ***************************************************************************
@@ -1851,6 +2014,7 @@ extern uint vertexCount;
 bool CDriverD3D::release()
 {
 	H_AUTO_D3D(CDriver3D_release);
+	m_WhiteTexture = nullptr;
 	// Call IDriver::release() before, to destroy textures, shaders and VBs...
 	IDriver::release();
 
@@ -2252,6 +2416,7 @@ bool CDriverD3D::swapBuffers()
 	_PrimitiveProfileOut.reset();
 	_NbSetupMaterialCall= 0;
 	_NbSetupModelMatrixCall= 0;
+	m_NbSetupLightCall = 0;
 
 	// Reset the texture set
 	_TextureUsed.clear();
@@ -2497,7 +2662,7 @@ bool CDriverD3D::getModes(std::vector<GfxMode> &modes)
 				gfxMode.Width=(uint16)mode.Width;
 				gfxMode.Height=(uint16)mode.Height;
 				gfxMode.Depth=depth[f];
-				gfxMode.Frequency=(uint8)mode.RefreshRate;
+				gfxMode.Frequency = mode.RefreshRate;
 				modes.push_back (gfxMode);
 			}
 		}
@@ -2516,7 +2681,7 @@ bool CDriverD3D::getCurrentScreenMode(GfxMode &gfxMode)
 	gfxMode.Width = (uint16)mode.Width;
 	gfxMode.Height = (uint16)mode.Height;
 	gfxMode.Depth = ((mode.Format==D3DFMT_A8R8G8B8)||(mode.Format==D3DFMT_X8R8G8B8))?32:16;
-	gfxMode.Frequency = (uint8)mode.RefreshRate;
+	gfxMode.Frequency = mode.RefreshRate;
 
 	return true;
 }
@@ -4214,11 +4379,13 @@ void CDriverD3D::CLightState::apply(CDriverD3D *driver)
 		{
 			if (SettingsTouched)
 			{
-				// New position
-				Light.Position.x -= driver->_PZBCameraPos.x;
-				Light.Position.y -= driver->_PZBCameraPos.y;
-				Light.Position.z -= driver->_PZBCameraPos.z;
-				driver->_DeviceInterface->SetLight (LightIndex, &Light);
+				// New position, relative to the camera position. The light keeps its own, for the device to
+				// be given it again when the camera position changes
+				D3DLIGHT9 light = Light;
+				light.Position.x -= driver->_PZBCameraPos.x;
+				light.Position.y -= driver->_PZBCameraPos.y;
+				light.Position.z -= driver->_PZBCameraPos.z;
+				driver->_DeviceInterface->SetLight(LightIndex, &light);
 				SettingsTouched = false;
 			}
 		}

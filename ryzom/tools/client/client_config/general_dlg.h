@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -24,46 +27,43 @@
 //
 
 #include "base_dialog.h"
+#include "resource.h"
 
 /////////////////////////////////////////////////////////////////////////////
 // CGeneralDlg dialog
 
 class CGeneralDlg : public CBaseDialog
 {
-// Construction
+	// Construction
 public:
-	CGeneralDlg(CWnd* pParent = NULL);   // standard constructor
+	CGeneralDlg(CWnd *pParent = nullptr); // standard constructor
 
-	// Update data
-	void updateState ();
+	virtual void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
+	virtual void layout() NL_OVERRIDE;
 
-// Dialog Data
+	// Dialog Data
 	//{{AFX_DATA(CGeneralDlg)
 	enum { IDD = IDD_GENERAL };
-	BOOL	Sleep;
-	BOOL	SaveConfig;
-	int		Language;
 	//}}AFX_DATA
 
-
-// Overrides
-	// ClassWizard generated virtual function overrides
-	//{{AFX_VIRTUAL(CGeneralDlg)
-	protected:
-	virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV support
-	//}}AFX_VIRTUAL
-
-// Implementation
+	// Implementation
 protected:
+	virtual void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
 
 	// Generated message map functions
 	//{{AFX_MSG(CGeneralDlg)
 	afx_msg void OnSleep();
 	afx_msg void OnSaveConfig();
-	virtual BOOL OnInitDialog();
-	afx_msg void OnSelendokLanguage();
+	virtual BOOL OnInitDialog() NL_OVERRIDE;
+	afx_msg void OnSelchangeLanguage();
 	//}}AFX_MSG
 	DECLARE_MESSAGE_MAP()
+
+private:
+	/// The language of each item of the list
+	std::vector<std::string> m_LanguageCodes;
+	/// The item that is selected, to tell a choice that changes it from the choice of what is selected already
+	int m_Language;
 };
 
 //{{AFX_INSERT_LOCATION}}

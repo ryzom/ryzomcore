@@ -23,6 +23,10 @@ env:
   EXTERNAL_URL: https://cdn.ryzom.dev/core/2026q4_external_v90_x86.7z
   NL_WINE_VS2008_PREFIX: /home/runner/toolchain_v90_prefix
 
+# The token of these jobs only reads the repository.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-24.04

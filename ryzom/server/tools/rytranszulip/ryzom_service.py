@@ -120,6 +120,11 @@ class RyzomMessage():
 	def pprint(self):
 		out = []
 		for n,v in self.__dict__.items():
+			# Conversations are never logged: only the initials of the words.
+			if n in ("text", "translation"):
+				v = "".join([ s[0] for s in (v or "").split() ])
+			elif n == "chat":
+				v = sorted(v)
 			out.append(f"[bright_green]{n}:[/bright_green]'{v}'")
 		return " ".join(out)
 

@@ -629,15 +629,22 @@ void renderScene(bool forceFullDetail, bool bloom)
 void updateWaterEnvMap()
 {
 	#ifdef USE_WATER_ENV_MAP
-	if (WaterEnvMapRefCount > 0 || ClientCfg.ForceWaterEnvMap) // water env map needed
+	// The fallback of the water reflections shows the sky. An indoor continent has none: the envmap there is
+	// still the one of the outdoor continent the character came from, and its water keeps the envmap of its
+	// shape. No continent is selected at a position outside all of them.
+	CContinent *continent = ContinentMngr.cur();
+	const bool envMapFallback = ClientCfg.WaterReflectionEnvMapFallback && continent && !continent->Indoor;
+	Scene->setRealtimeWaterReflectionEnvMapFallback(envMapFallback);
+	// water env map needed: by a water shape, forced, or as the fallback of the water reflections
+	if (WaterEnvMapRefCount > 0 || ClientCfg.ForceWaterEnvMap || (ClientCfg.WaterReflections && envMapFallback))
 	{
 		if (!WaterEnvMap)
 		{
-			CSky &sky = ContinentMngr.cur()->CurrentSky;
-			if (sky.getScene())
+			UScene *skyScene = continent ? continent->CurrentSky.getScene() : nullptr;
+			if (skyScene)
 			{
 				nlassert(WaterEnvMapSkyCam.empty());
-				WaterEnvMapSkyCam = sky.getScene()->createCamera(); // deleted in unselect
+				WaterEnvMapSkyCam = skyScene->createCamera(); // deleted in unselect
 				nlassert(WaterEnvMapCanopyCam.empty());
 				WaterEnvMapCanopyCam = SceneRoot->createCamera(); // deleted in unselect
 				// Create water env map if not already created
@@ -650,6 +657,9 @@ void updateWaterEnvMap()
 				}
 			}
 		}
+		// no envmap without a sky scene (no continent, an indoor continent, the old sky)
+		if (!WaterEnvMap)
+			return;
 		WaterEnvMapRdr.CurrDate = SmoothedClientDate;
 		WaterEnvMapRdr.AnimationDate = SmoothedClientDate;
 		if (ClientCfg.R2EDEnabled && R2::getEditor().getFixedLighting())
@@ -659,8 +669,14 @@ void updateWaterEnvMap()
 		WaterEnvMapRdr.CurrFogColor = MainFogState.FogColor;
 		WaterEnvMapRdr.CurrTime = TimeInSec - FirstTimeInSec;
 		WaterEnvMapRdr.CurrWeather = WeatherManager.getWeatherValue();
-		CSky &sky = ContinentMngr.cur()->CurrentSky;
-		WaterEnvMap->setAlpha(ClientCfg.ForceWaterEnvMap ? 128 : 255); // Not useful and does not work under D3D, use alpha map instead on your water shape! // sky.getWaterEnvMapAlpha())
+		// The alpha is the reflectivity where the water cannot calculate it: when the envmap only serves as
+		// the fallback of the water reflections, the one of the reflection textures
+		uint8 envMapAlpha = 255;
+		if (ClientCfg.ForceWaterEnvMap)
+			envMapAlpha = 128;
+		else if (WaterEnvMapRefCount == 0)
+			envMapAlpha = UScene::WaterReflectionAlpha;
+		WaterEnvMap->setAlpha(envMapAlpha); // Not useful and does not work under D3D, use alpha map instead on your water shape! // sky.getWaterEnvMapAlpha())
 		Scene->updateWaterEnvMaps(TimeInSec - FirstTimeInSec);
 	}
 	#endif

@@ -1786,8 +1786,16 @@ bool CSystemInfo::getVideoInfo (std::string &deviceName, uint64 &driverVersion)
 				{
 					found = true;
 
-					// The device name
-					deviceName = DisplayDevice.DeviceString;
+					// The device name, in UTF-8: asked again by the wide function, which every system since Windows
+					// 2000 has; else from the code page of the system
+					deviceName = mbcsToUtf8(DisplayDevice.DeviceString);
+					BOOL(WINAPI * enumDisplayDevicesW)(LPCWSTR lpDevice, DWORD iDevNum, PDISPLAY_DEVICEW lpDisplayDevice, DWORD dwFlags) = NULL;
+					*(FARPROC *)&enumDisplayDevicesW = GetProcAddress(hm, "EnumDisplayDevicesW");
+					DISPLAY_DEVICEW wideDevice;
+					memset(&wideDevice, 0, sizeof(wideDevice));
+					wideDevice.cb = sizeof(wideDevice);
+					if (enumDisplayDevicesW && enumDisplayDevicesW(NULL, device, &wideDevice, 0) && wideDevice.DeviceString[0] != 0)
+						deviceName = wideToUtf8(wideDevice.DeviceString);
 
 					string keyPath = DisplayDevice.DeviceKey;
 					string keyName;

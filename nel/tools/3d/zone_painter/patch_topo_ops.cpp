@@ -1563,7 +1563,7 @@ uint zpDetachToFile(const std::string &nameIn, bool copy)
 			g_PropStatusMsg = "detach: " + err;
 			return 0;
 		}
-		const bool saved = saveCopyAtomic(srcPath, target, *scene, nullptr);
+		const bool saved = saveCopyAtomic(scene, target, nullptr);
 		// Restore the pre-op streams before ANY error path: the carrier must never keep
 		// the complement-deleted state meant for the new file.
 		std::string rerr;

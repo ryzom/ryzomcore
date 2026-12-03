@@ -5,6 +5,7 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
  * \author Claude Opus 4.8
+ * \author Claude Opus 5.5
  * Typed classes for the builtin keyframe animation controllers (Linear / Bezier / TCB
  * position, rotation, scale and float variants).
  */
@@ -33,6 +34,7 @@
 #include <nel/misc/types_nl.h>
 
 // STL includes
+#include <string>
 #include <vector>
 
 // NeL includes
@@ -213,6 +215,21 @@ public:
 	const uint8 *defaultValue(uint &sizeOut) const;
 	/// Controller time range from chunk 0x3003 (Max Interval, 2 x sint32 ticks).
 	bool range(sint32 &start, sint32 &end) const;
+	/// The chunks claimed off the head of the object, in file order (diagnostics).
+	inline const TStorageObjectContainer &claimedChunks() const { return m_Claimed; }
+
+	/// Rewrite the 0x3003 range in place. False when the controller stores no range chunk of
+	/// the expected size (adding one is a structural edit).
+	bool setRange(sint32 start, sint32 end);
+	/// Rewrite a 4-byte default value (the value of a float controller without keys) in place.
+	/// False when the controller stores no default value chunk of that size.
+	bool setDefaultFloat(float value);
+	/// The controller stores a key table chunk (a controller without keys has its value of its own)
+	inline bool hasKeyTable() const { return m_KeyTable != nullptr; }
+	/// The key table holds whole keys of this controller's key size; why otherwise
+	bool keyTableWritable(std::string &why) const;
+	/// No range chunk, or one of 8 bytes (the start and end a key edit writes); why otherwise
+	bool rangeWritable(std::string &why) const;
 
 	//! \name Value at t=0 (tick 0)
 	//! The value this controller drives at time 0 — the key table bracketed at tick 0 (linear
@@ -232,6 +249,12 @@ public:
 protected:
 	// inherited
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;
+
+	/// Replace the key table with \a count records of the controller's key size. False when the
+	/// controller has no key table chunk.
+	bool writeKeyTable(const void *keys, uint count);
+	/// The key table chunk, NULL when absent (for in-place record edits)
+	inline CStorageRaw *keyTable() { return m_KeyTable; }
 
 private:
 	bool isKnownChunkId(uint16 id) const;
@@ -271,8 +294,76 @@ private:
 PMB_DECLARE_CONTROL_KEYFRAMER(CControlPosLinear, CStorageLinPoint3Key)
 PMB_DECLARE_CONTROL_KEYFRAMER(CControlRotLinear, CStorageLinRotKey)
 PMB_DECLARE_CONTROL_KEYFRAMER(CControlScaleLinear, CStorageLinScaleKey)
-PMB_DECLARE_CONTROL_KEYFRAMER(CControlFloatLinear, CStorageLinFloatKey)
-PMB_DECLARE_CONTROL_KEYFRAMER(CControlFloatBezier, CStorageBezFloatKey)
+
+/**
+ * \brief CControlFloatLinear
+ * Linear Float (0x2001, 0), the controller of animated texture placement coordinates
+ * (waterfalls). Its key table can be replaced: setKeys writes the given keys, sorted by strictly
+ * increasing time, and sets the 0x3003 range to the time of the first and the last key, as the
+ * corpus stores it (see the census). Making a parameter constant (zero keys) is a structural
+ * edit and is refused.
+ */
+class CControlFloatLinear : public CControlKeyFramerBase
+{
+public:
+	CControlFloatLinear(CScene *scene);
+	virtual ~CControlFloatLinear() NL_OVERRIDE;
+	static const ucstring DisplayName;
+	static const char *InternalName;
+	static const NLMISC::CClassId ClassId;
+	static const TSClassId SuperClassId;
+	virtual bool inherits(const NLMISC::CClassId classId) const NL_OVERRIDE;
+	virtual const ISceneClassDesc *classDesc() const NL_OVERRIDE;
+	inline const CStorageLinFloatKey *keys() const { return (const CStorageLinFloatKey *)keyData(); }
+
+	/// Replace every key (time in ticks, flags, value) and set the range to the key span.
+	bool setKeys(const std::vector<CStorageLinFloatKey> &keys, std::string &err);
+	/// Replace every key from times and values. Key i keeps the flags of the stored key i; a
+	/// key past the stored count takes the flags of the last stored key without its selection
+	/// bits (the low four bits, 0xf on the keys the corpus stores as selected).
+	bool setKeys(const std::vector<sint32> &times, const std::vector<float> &values, std::string &err);
+
+	/// Whether setValueAt0 can give the controller a value at tick 0: without keys it holds a 4-byte
+	/// value of its own; with keys, tick 0 is on a key, before the first or after the last (that key
+	/// holds the value); between two keys the value is interpolated and is not set. The keys are
+	/// written as a whole, which sets the range to their span: a range that is not their span is
+	/// refused. why says what refuses.
+	bool canSetValueAt0(std::string &why) const;
+	bool setValueAt0(float value, std::string &err);
+};
+typedef CSceneClassDesc<CControlFloatLinear> CControlFloatLinearClassDesc;
+extern const CControlFloatLinearClassDesc CControlFloatLinearDesc;
+
+/**
+ * \brief CControlFloatBezier
+ * Bezier Float (0x2007, 0). Existing keys can be moved and given new values in place; the key
+ * count, the tangents, the tangent types (key flags) and the interpolation cache fields stay as
+ * stored. setKeyTime keeps the keys in strictly increasing time order and moves the 0x3003 range
+ * with the first and the last key.
+ */
+class CControlFloatBezier : public CControlKeyFramerBase
+{
+public:
+	CControlFloatBezier(CScene *scene);
+	virtual ~CControlFloatBezier() NL_OVERRIDE;
+	static const ucstring DisplayName;
+	static const char *InternalName;
+	static const NLMISC::CClassId ClassId;
+	static const TSClassId SuperClassId;
+	virtual bool inherits(const NLMISC::CClassId classId) const NL_OVERRIDE;
+	virtual const ISceneClassDesc *classDesc() const NL_OVERRIDE;
+	inline const CStorageBezFloatKey *keys() const { return (const CStorageBezFloatKey *)keyData(); }
+
+	bool setKeyValue(uint index, float value, std::string &err);
+	bool setKeyTime(uint index, sint32 time, std::string &err);
+
+	/// As CControlFloatLinear::canSetValueAt0 (a key is set in place, the range is kept).
+	bool canSetValueAt0(std::string &why) const;
+	bool setValueAt0(float value, std::string &err);
+};
+typedef CSceneClassDesc<CControlFloatBezier> CControlFloatBezierClassDesc;
+extern const CControlFloatBezierClassDesc CControlFloatBezierDesc;
+
 PMB_DECLARE_CONTROL_KEYFRAMER(CControlPosBezier, CStorageBezPoint3Key)
 // Bezier Point3 (0x200A, CTRL_POINT3 0x9005) and Bezier Color (0x2011, CTRL_COLOR 0x9009)
 // share the Position Bezier key table layout (chunk 0x2526): the color / light-group anim

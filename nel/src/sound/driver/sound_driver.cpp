@@ -246,6 +246,40 @@ std::vector<ISoundDriver::TDriver> ISoundDriver::getAvailableDrivers()
 	return m_AvailableDrivers;
 }
 
+///
+std::vector<ISoundDriver::TDriver> ISoundDriver::getInstalledDrivers()
+{
+	std::vector<TDriver> drivers;
+
+#ifdef NL_STATIC
+#	ifdef NL_FMOD_AVAILABLE
+	drivers.push_back(DriverFMod);
+#	endif
+#	ifdef NL_OPENAL_AVAILABLE
+	drivers.push_back(DriverOpenAl);
+#	endif
+#	ifdef NL_DSOUND_AVAILABLE
+	drivers.push_back(DriverDSound);
+#	endif
+#	ifdef NL_XAUDIO2_AVAILABLE
+	drivers.push_back(DriverXAudio2);
+#	endif
+#else // NL_STATIC
+	// where createDriver looks for the libraries
+#if defined(NL_OS_UNIX) && defined(NL_DRIVER_PREFIX)
+	CLibrary::addLibPath(NL_DRIVER_PREFIX);
+#endif
+	for (uint i = (uint)DriverAuto + 1; i < (uint)NumDrivers; i++)
+	{
+		std::string dllName = getDriverFileName((TDriver)i);
+		if (!dllName.empty() && !CLibrary::findLibraryFile(dllName, true, true).empty())
+			drivers.push_back((TDriver)i);
+	}
+#endif // NL_STATIC
+
+	return drivers;
+}
+
 /*
  * The static method which builds the sound driver instance
  */

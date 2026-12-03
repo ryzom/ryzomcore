@@ -75,6 +75,9 @@ public:
 	virtual void toStringLocal(std::ostream &ostream, const std::string &pad = "", uint filter = 0) const NL_OVERRIDE;
 
 	static void triangulatePolyFace(std::vector<STORAGE::CGeomTriIndex> &triangles, const STORAGE::CGeomPolyFaceInfo &polyFace);
+	/// As triangulatePolyFace, with the corners of the face (0 to degree - 1) in place of its vertices: the same
+	/// triangles in the same order, for what is stored per corner (the map faces of the poly mesh's channels).
+	static void triangulatePolyFaceCorners(std::vector<STORAGE::CGeomTriIndex> &triangles, const STORAGE::CGeomPolyFaceInfo &polyFace);
 
 	// read access
 	inline STORAGE::CGeomBuffers *geomBuffers() const { return m_GeomBuffers; }

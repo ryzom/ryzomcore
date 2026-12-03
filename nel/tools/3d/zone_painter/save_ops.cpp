@@ -6,10 +6,12 @@
  * \author Claude Sonnet 5
  * \author Grok 4.5
  *
- * `saveWholeFile` (typed graph -> Scene stream -> OLE writer with other streams verbatim),
- * `captureTopDownThumbnail` + `prepareThumbnailOverride` (SI stream refresh), and the
- * `zpSaveTo` / `zpSaveOverwrite` / per-file overwrite+copy handlers that panel actions
- * and the script bridge share. Atomicity via saveCopyAtomic (temp+rename + one-time .bak).
+ * Every save goes through the document the file was loaded with (PIPELINE::MAX::CMaxDocument:
+ * the Scene rebuilt from the typed graph, the other streams as loaded, verified on disk, then
+ * put in place in one step): `saveNullEdit`, `saveOneOverwrite` (with the one-time .bak),
+ * `saveCopyAtomic`, `captureTopDownThumbnail` + `prepareThumbnailOverride` (SI stream refresh),
+ * and the `zpSaveTo` / `zpSaveOverwrite` / per-file overwrite+copy handlers that panel actions
+ * and the script bridge share.
  */
 
 /*
@@ -92,14 +94,7 @@
 #include <string>
 #include <vector>
 
-#ifdef NL_OS_WINDOWS
-#include <process.h>
-#define ZP_GETPID _getpid
-#else
-#include <unistd.h>
-#define ZP_GETPID getpid
-#endif
-
+#include "../pipeline_max/max_document.h"
 #include "../pipeline_max/storage_stream.h"
 #include "../pipeline_max/storage_object.h"
 #include "../pipeline_max/storage_value.h"
@@ -154,163 +149,106 @@ using namespace MAXMATH;
 #include "zp_state.h"
 
 // ---------------------------------------------------------------------------------------------
-// Whole-file save: rebuilt Scene stream + every other stream verbatim + OLE class id
-// (modeled on the corpus harness' rpoModifySaveTest). The caller mutates the parsed scene
-// (paint write-back) BEFORE calling; a null edit through this same path is byte-identical.
+// Saves. The caller mutates the parsed scene (paint write-back) BEFORE calling; the document
+// rebuilds the Scene stream from it (and puts the live scene back in its parsed state, so the
+// session's node and carrier pointers stay valid and editing goes on after a save), keeps every
+// other stream as loaded, and writes the container with the library's writer (Assemble: every
+// file the painter writes has the same layout, so a null edit and a session save of the same
+// scene are byte-identical, and an edit changes only its own bytes).
 
-// Serialize a container to a temp file and read the file bytes back. CMemStream's write-mode
-// seek-back fails during leaveChunk; COFile handles seeks freely, so temp-file roundtrip is
-// the working pattern (same as the corpus harness).
-std::vector<uint8> writeContainerToTemp(CStorageContainer &ctr, const std::string &tempPath)
+namespace {
+
+std::string streamLabel(const std::string &name)
 {
-	{
-		NLMISC::COFile of(tempPath);
-		ctr.serial(of, 0); // explicit-size overload avoids the outer 0x4352 wrapper
-	}
-	std::vector<uint8> out;
-	std::ifstream ifs(tempPath.c_str(), std::ios::binary);
-	if (ifs)
-	{
-		ifs.seekg(0, std::ios::end);
-		std::streampos end = ifs.tellg();
-		ifs.seekg(0);
-		out.resize((size_t)end);
-		if ((size_t)end) ifs.read((char *)nlVectorData(out), (std::streamsize)end);
-	}
-	return out;
+	return !name.empty() && name[0] == '\05' ? name.substr(1) : name;
 }
 
-/**
- * Whole-file save. Non-Scene streams come from `input` verbatim unless
- * summaryOverride is non-NULL, in which case SummaryInformation is replaced
- * (thumbnail write). --null-edit / plain --save pass NULL so SI is untouched.
- */
-int saveWholeFile(const std::string &input, const std::string &output, CScene &scene,
-                         bool verifyIdentical,
-                         const std::vector<uint8> *summaryOverride)
+/** The loaded file that holds a scene (an editable file's, or the first-opened file's), NULL for
+ *  a scene of a context file. */
+const PMAXLOAD::SLoadedMax *loadedOfScene(const PIPELINE::MAX::CScene *scene)
 {
-	// The known .max stream set (same list as the corpus harness save tests).
-	static const char *kStreams[] = {
-		"VideoPostQueue", "Config", "ClassData", "DllDirectory", "ClassDirectory3", "Scene",
-		"\05SummaryInformation", "\05DocumentSummaryInformation", nullptr
-	};
-	std::vector<std::string> present;
-	std::vector<std::vector<uint8> > rawOrig;
-	uint8 classId[16];
-	bool haveClassId;
-	{
-		CStorageOleIn in;
-		if (!in.open(input)) { fprintf(stderr, "ERROR: not an OLE compound file: %s\n", input.c_str()); return 1; }
-		for (const char **n = kStreams; *n; ++n)
-		{
-			std::vector<uint8> b;
-			if (in.readStream(*n, b)) { present.push_back(*n); rawOrig.push_back(b); }
-		}
-		// Carry any root-level stream OUTSIDE the known .max set verbatim (review finding:
-		// they were silently dropped, and the per-stream verify could not see the loss).
-		// Appended AFTER the known list so the corpus files' data layout (which the
-		// whole-file byte gate depends on) is untouched when no unknown streams exist.
-		const std::vector<std::string> &allNames = in.streamNames();
-		for (size_t i = 0; i < allNames.size(); ++i)
-		{
-			bool known = false;
-			for (const char **n = kStreams; *n && !known; ++n)
-				known = allNames[i] == *n;
-			if (known)
-				continue;
-			std::vector<uint8> b;
-			if (in.readStream(allNames[i], b))
-			{
-				fprintf(stderr, "WARNING: unknown stream '%s' (%u bytes) carried verbatim "
-				        "(container layout may differ from the source)\n",
-				        (allNames[i][0] == '\05' ? allNames[i].substr(1) : allNames[i]).c_str(),
-				        (uint)b.size());
-				present.push_back(allNames[i]);
-				rawOrig.push_back(b);
-			}
-		}
-		haveClassId = in.getClassId(classId);
-	}
+	if (!scene)
+		return nullptr;
+	for (size_t i = 0; i < g_EditableFiles.size(); ++i)
+		if (g_EditableFiles[i].Lm && g_EditableFiles[i].Lm->Scene == scene)
+			return g_EditableFiles[i].Lm;
+	for (size_t i = 0; i < g_ExtraEditableScenes.size(); ++i)
+		if (g_ExtraEditableScenes[i] && g_ExtraEditableScenes[i]->Scene == scene)
+			return g_ExtraEditableScenes[i];
+	if (g_PrimaryLm && g_PrimaryLm->Scene == scene)
+		return g_PrimaryLm;
+	return nullptr;
+}
 
-	// If we have a new SI and the stream was absent, append it.
-	const std::string kSI = ZPTHUMB::kSummaryInformationStream;
-	bool haveSI = false;
-	for (size_t i = 0; i < present.size(); ++i)
-		if (present[i] == kSI) { haveSI = true; break; }
-	if (summaryOverride && !haveSI)
-	{
-		present.push_back(kSI);
-		rawOrig.push_back(std::vector<uint8>()); // placeholder; overridden below
-	}
+/** Why a loaded file has no document to save it with. */
+std::string noDocumentReason(const PMAXLOAD::SLoadedMax *lm)
+{
+	if (lm && !lm->DocumentError.empty())
+		return lm->DocumentError;
+	return "it was not loaded through a document (a context file?)";
+}
 
-	// Rebuild the Scene stream from the typed graph and write the whole file.
-	// Temp path lives under the platform temp dir - CPath::getTemporaryDirectory
-	// returns a trailing-slash form on both POSIX and Windows.
-	std::string tempPath = NLMISC::CPath::getTemporaryDirectory()
-	                       + NLMISC::toString("zone_painter.%d.tmp", (int)ZP_GETPID());
-	std::vector<uint8> newScene;
-	try
+/** The SummaryInformation override as a stream to write in place of the stored one. */
+void addSummaryOverride(PIPELINE::MAX::CMaxDocument::SSaveOptions &opt, const std::vector<uint8> *si)
+{
+	if (si)
+		opt.ReplaceStreams.push_back(PIPELINE::MAX::CMaxDocument::TStream(ZPTHUMB::kSummaryInformationStream, *si));
+}
+
+} // namespace
+
+/**
+ * --null-edit: the opened file, written back untouched, saved to output (never the file itself).
+ * With verifyIdentical every stream of the output is compared with the input's.
+ */
+int saveNullEdit(const PMAXLOAD::SLoadedMax &lm, const std::string &output, bool verifyIdentical)
+{
+	PIPELINE::MAX::CMaxDocument *doc = lm.Document;
+	if (!doc)
 	{
-		scene.clean();
-		scene.build(VersionUnknown);
-		scene.disown();
-		newScene = writeContainerToTemp(scene, tempPath);
-		// Put the LIVE scene back into its parsed state. The cycle above leaves it
-		// disowned (the as-serialized form a fresh load reads), which clears every
-		// parsed-side handle - the RklPatch claimed runs among them - so without this
-		// the session's next carrier write-back fails ("setRPatch failed"): editing
-		// after an in-session save was broken. Typed instances are created at serial
-		// time and survive the cycle; parse only re-expands their state, so live node
-		// and object pointers held by the session stay valid.
-		scene.parse(VersionUnknown);
-	}
-	catch (const std::exception &e)
-	{
-		fprintf(stderr, "ERROR: scene rebuild: %s\n", e.what());
-		remove(tempPath.c_str());
+		fprintf(stderr, "ERROR: null-edit: the file cannot be saved: %s\n", noDocumentReason(&lm).c_str());
 		return 1;
 	}
-	remove(tempPath.c_str());
-
+	PIPELINE::MAX::CMaxDocument::SSaveOptions opt;
+	opt.Assemble = true;
+	std::string err;
+	if (!doc->saveCopy(output, err, opt))
 	{
-		CStorageOleOut out;
-		for (size_t i = 0; i < present.size(); ++i)
-		{
-			if (present[i] == "Scene")
-				out.addStream("Scene", newScene);
-			else if (summaryOverride && present[i] == kSI)
-				out.addStream(present[i], *summaryOverride);
-			else
-				out.addStream(present[i], rawOrig[i]);
-		}
-		if (haveClassId) out.setClassId(classId);
-		if (!out.write(output)) { fprintf(stderr, "ERROR: cannot create %s\n", output.c_str()); return 1; }
+		fprintf(stderr, "ERROR: save: %s\n", err.c_str());
+		return 1;
 	}
-
+	if (!verifyIdentical)
+	{
+		printf("OK save -> %s\n", output.c_str());
+		return 0;
+	}
+	std::vector<PIPELINE::MAX::CMaxDocument::TStream> in, out;
+	if (!PIPELINE::MAX::CMaxDocument::readFileStreams(doc->path(), in, err)
+	    || !PIPELINE::MAX::CMaxDocument::readFileStreams(output, out, err))
+	{
+		fprintf(stderr, "ERROR: null-edit: %s\n", err.c_str());
+		return 1;
+	}
 	uint diffs = 0;
-	if (verifyIdentical)
+	for (size_t i = 0; i < in.size(); ++i)
 	{
-		CStorageOleIn in2;
-		if (!in2.open(output)) { fprintf(stderr, "ERROR: cannot reopen %s\n", output.c_str()); return 1; }
-		for (size_t i = 0; i < present.size(); ++i)
+		const std::vector<uint8> *got = nullptr;
+		for (size_t k = 0; k < out.size() && !got; ++k)
+			if (out[k].first == in[i].first)
+				got = &out[k].second;
+		if (!got || *got != in[i].second)
 		{
-			std::vector<uint8> b2;
-			in2.readStream(present[i], b2);
-			const std::vector<uint8> &expect =
-				(summaryOverride && present[i] == kSI) ? *summaryOverride : rawOrig[i];
-			if (b2 != expect)
-			{
-				fprintf(stderr, "ERROR: stream %s NOT byte-identical (%u -> %u bytes)\n",
-				        (present[i][0] == '\05' ? present[i].substr(1) : present[i]).c_str(),
-				        (uint)expect.size(), (uint)b2.size());
-				++diffs;
-			}
+			fprintf(stderr, "ERROR: stream %s NOT byte-identical (%u -> %u bytes)\n", streamLabel(in[i].first).c_str(),
+			    (uint)in[i].second.size(), got ? (uint)got->size() : 0u);
+			++diffs;
 		}
 	}
-	if (verifyIdentical)
-		printf("%s null-edit: %u stream diffs -> %s\n", diffs ? "FAIL" : "OK", diffs, output.c_str());
-	else
-		printf("OK save -> %s%s\n", output.c_str(), summaryOverride ? " (thumbnail updated)" : "");
+	if (out.size() != in.size())
+	{
+		fprintf(stderr, "ERROR: %u streams written for %u read\n", (uint)out.size(), (uint)in.size());
+		++diffs;
+	}
+	printf("%s null-edit: %u stream diffs -> %s\n", diffs ? "FAIL" : "OK", diffs, output.c_str());
 	return diffs ? 1 : 0;
 }
 
@@ -526,6 +464,30 @@ PIPELINE::MAX::CScene *editableScene(const SEditableFileInfo &efi)
 	return g_PaintCtx.Scene;
 }
 
+/** Whether a loaded editable file can be saved; why not otherwise (it then opens read-only). */
+bool zpLoadedSaveable(const PMAXLOAD::SLoadedMax *lm, std::string &why)
+{
+	if (!lm)
+	{
+		why = "the file is not loaded";
+		return false;
+	}
+	if (!lm->Document)
+	{
+		why = noDocumentReason(lm);
+		return false;
+	}
+	return lm->Document->isWritable(why);
+}
+
+/** The document a scene was loaded with (an editable file's, or the first-opened file's), NULL
+ *  for a scene no document holds (a context file, or a file the document class did not take). */
+PIPELINE::MAX::CMaxDocument *documentOfScene(const PIPELINE::MAX::CScene *scene)
+{
+	const PMAXLOAD::SLoadedMax *lm = loadedOfScene(scene);
+	return lm ? lm->Document : nullptr;
+}
+
 /** Count dirty editable files (panel indicator). */
 uint countDirtyEditableFiles()
 {
@@ -538,62 +500,59 @@ uint countDirtyEditableFiles()
 }
 
 /**
- * Atomic overwrite of one path: temp → optional one-time .bak → rename.
- * Caller has already writeBack'd. Uses `src` for non-Scene OLE streams and `scene` for Scene.
+ * Overwrite of one path through the file's document: written beside it, verified, the one-time
+ * .bak (a complete one that exists is kept), then put in place in one step. A file another
+ * program changed since the load, or a read-only one, is refused with the reason. Caller has
+ * already writeBack'd.
  */
-bool saveOneOverwrite(const std::string &orig, PIPELINE::MAX::CScene &scene, bool doThumb,
-                             const std::vector<uint> *zoneIds)
+bool saveOneOverwrite(const std::string &orig, PIPELINE::MAX::CScene *scene, bool doThumb,
+    const std::vector<uint> *zoneIds)
 {
 	if (orig.empty() || !NLMISC::CFile::fileExists(orig))
 	{
 		fprintf(stderr, "ERROR: overwrite: original missing: %s\n", orig.c_str());
 		return false;
 	}
-	std::string dir = NLMISC::CFile::getPath(orig);
-	std::string base = NLMISC::CFile::getFilename(orig);
-	std::string tempPath = dir + NLMISC::toString(".zone_painter_save_%d_%s.tmp",
-	                                              (int)ZP_GETPID(), base.c_str());
-	if (NLMISC::CFile::fileExists(tempPath))
-		NLMISC::CFile::deleteFile(tempPath);
-
+	PIPELINE::MAX::CMaxDocument *doc = documentOfScene(scene);
+	if (!doc)
+	{
+		fprintf(stderr, "ERROR: overwrite: %s cannot be saved: %s\n", orig.c_str(), noDocumentReason(loadedOfScene(scene)).c_str());
+		return false;
+	}
 	std::vector<uint8> siOverride;
 	bool haveSi = false;
 	prepareThumbnailOverride(orig, siOverride, haveSi, doThumb, zoneIds);
-	int saveRc = saveWholeFile(orig, tempPath, scene, false, haveSi ? &siOverride : nullptr);
-	if (saveRc != 0 || !NLMISC::CFile::fileExists(tempPath))
+	PIPELINE::MAX::CMaxDocument::SSaveOptions opt;
+	opt.KeepBackup = true;
+	opt.Assemble = true;
+	addSummaryOverride(opt, haveSi ? &siOverride : nullptr);
+	const std::string bakPath = orig + ".bak";
+	const bool hadBackup = NLMISC::CFile::fileExists(bakPath);
+	std::string err;
+	if (!doc->saveTo(orig, err, opt))
 	{
-		fprintf(stderr, "ERROR: overwrite: temp write failed for %s\n", orig.c_str());
-		if (NLMISC::CFile::fileExists(tempPath))
-			NLMISC::CFile::deleteFile(tempPath);
+		fprintf(stderr, "ERROR: overwrite: %s\n", err.c_str());
 		return false;
 	}
-	std::string bakPath = orig + ".bak";
-	if (!NLMISC::CFile::fileExists(bakPath))
+	const PIPELINE::MAX::CMaxDocument::SSaveReport &report = doc->lastSaveReport();
+	switch (report.Backup)
 	{
-		if (!NLMISC::CFile::copyFile(bakPath, orig, /*failIfExists=*/true))
-		{
-			fprintf(stderr, "ERROR: overwrite: could not create %s\n", bakPath.c_str());
-			NLMISC::CFile::deleteFile(tempPath);
-			return false;
-		}
-		printf("OK backup -> %s\n", bakPath.c_str());
+	case PIPELINE::MAX::CMaxDocument::SSaveReport::BackupWritten:
+		printf("OK backup -> %s\n", report.BackupPath.c_str());
+		break;
+	case PIPELINE::MAX::CMaxDocument::SSaveReport::BackupReplaced:
+		printf("OK backup -> %s (the one there was not a complete file)\n", report.BackupPath.c_str());
+		break;
+	case PIPELINE::MAX::CMaxDocument::SSaveReport::BackupKept:
+		printf("backup kept (already exists): %s\n", report.BackupPath.c_str());
+		break;
+	default:
+		// taken by an earlier save of this session
+		if (hadBackup)
+			printf("backup kept (already exists): %s\n", bakPath.c_str());
+		break;
 	}
-	else
-		printf("backup kept (already exists): %s\n", bakPath.c_str());
-
-	if (!NLMISC::CFile::moveFile(orig, tempPath))
-	{
-		if (!NLMISC::CFile::copyFile(orig, tempPath, /*failIfExists=*/false)
-		    || !NLMISC::CFile::deleteFile(tempPath))
-		{
-			fprintf(stderr, "ERROR: overwrite: rename/copy failed for %s (temp %s)\n",
-			        orig.c_str(), tempPath.c_str());
-			return false;
-		}
-	}
-	if (NLMISC::CFile::fileExists(tempPath))
-		NLMISC::CFile::deleteFile(tempPath);
-	printf("OK save (overwrite) -> %s\n", orig.c_str());
+	printf("OK save (overwrite) -> %s%s\n", orig.c_str(), haveSi ? " (thumbnail updated)" : "");
 	return true;
 }
 
@@ -625,40 +584,30 @@ SEditableFileInfo *findEditableByPath(const std::string &path)
 	return nullptr;
 }
 
-/** Copy-save write: temp in the target's directory, then rename over target - a
- *  mid-write failure (disk full, crash) must not leave a destroyed target. The copy
- *  path has no .bak (the confirm click is the overwrite consent), so atomicity is the
- *  only protection an existing target gets. */
-bool saveCopyAtomic(const std::string &src, const std::string &target,
-                           PIPELINE::MAX::CScene &scene, const std::vector<uint8> *si)
+/** Copy-save write through the source file's document: written beside the target, verified,
+ *  then put in place in one step - a mid-write failure (disk full, crash) must not leave a
+ *  destroyed target. The copy path has no .bak (the confirm click is the overwrite consent),
+ *  so atomicity is the only protection an existing target gets. The document keeps its own
+ *  file and reference. */
+bool saveCopyAtomic(PIPELINE::MAX::CScene *scene, const std::string &target,
+    const std::vector<uint8> *si)
 {
-	std::string dir = NLMISC::CFile::getPath(target);
-	if (!dir.empty() && dir[dir.size() - 1] != '/' && dir[dir.size() - 1] != '\\')
-		dir += "/";
-	const std::string tempPath = dir + NLMISC::toString(".zone_painter_copy_%d_%s.tmp",
-	                                                    (int)ZP_GETPID(),
-	                                                    NLMISC::CFile::getFilename(target).c_str());
-	if (saveWholeFile(src, tempPath, scene, false, si) != 0)
+	PIPELINE::MAX::CMaxDocument *doc = documentOfScene(scene);
+	if (!doc)
 	{
-		if (NLMISC::CFile::fileExists(tempPath))
-			NLMISC::CFile::deleteFile(tempPath);
+		fprintf(stderr, "ERROR: save: %s cannot be written: its source %s\n", target.c_str(), noDocumentReason(loadedOfScene(scene)).c_str());
 		return false;
 	}
-	if (!NLMISC::CFile::moveFile(target, tempPath))
+	PIPELINE::MAX::CMaxDocument::SSaveOptions opt;
+	opt.Assemble = true;
+	addSummaryOverride(opt, si);
+	std::string err;
+	if (!doc->saveCopy(target, err, opt))
 	{
-		if (!NLMISC::CFile::copyFile(target, tempPath, /*failIfExists=*/false))
-		{
-			fprintf(stderr, "ERROR: save: rename/copy failed for %s (temp %s)\n",
-			        target.c_str(), tempPath.c_str());
-			return false;
-		}
-		// Copy landed the full bytes - a leftover temp (locked-file corner) must not
-		// turn a completed save into a reported failure.
-		if (!NLMISC::CFile::deleteFile(tempPath))
-			fprintf(stderr, "WARNING: save: temp file left behind: %s\n", tempPath.c_str());
+		fprintf(stderr, "ERROR: save: %s\n", err.c_str());
+		return false;
 	}
-	if (NLMISC::CFile::fileExists(tempPath))
-		NLMISC::CFile::deleteFile(tempPath);
+	printf("OK save -> %s%s\n", target.c_str(), si ? " (thumbnail updated)" : "");
 	return true;
 }
 
@@ -740,7 +689,7 @@ bool zpSaveTo(const std::string &target)
 	// inside prepareThumbnailOverride still applies to single-file sessions.
 	prepareThumbnailOverride(srcForStreams, siOverride, haveSi, zpLegacyWantThumbnail(),
 	                         srcFile ? &srcFile->ZoneIds : nullptr);
-	if (!saveCopyAtomic(srcForStreams, target, *scene, haveSi ? &siOverride : nullptr))
+	if (!saveCopyAtomic(scene, target, haveSi ? &siOverride : nullptr))
 	{
 		g_LastSaveStatus = "save failed -> " + target;
 		return false;
@@ -787,7 +736,7 @@ bool zpSaveFileOverwrite(const std::string &basename, bool wantThumb)
 	}
 	writeNeighborHintsIfBoardSession();
 	PIPELINE::MAX::CScene *scene = editableScene(*efi);
-	if (!scene || !saveOneOverwrite(efi->Path, *scene, wantThumb, &efi->ZoneIds))
+	if (!scene || !saveOneOverwrite(efi->Path, scene, wantThumb, &efi->ZoneIds))
 	{
 		g_LastSaveStatus = "overwrite failed -> " + efi->Path;
 		return false;
@@ -850,7 +799,7 @@ bool zpSaveFileCopy(const std::string &basename, const std::string &name, bool w
 	std::vector<uint8> siOverride;
 	bool haveSi = false;
 	prepareThumbnailOverride(efi->Path, siOverride, haveSi, wantThumb, &efi->ZoneIds);
-	if (!scene || !saveCopyAtomic(efi->Path, target, *scene, haveSi ? &siOverride : nullptr))
+	if (!scene || !saveCopyAtomic(scene, target, haveSi ? &siOverride : nullptr))
 	{
 		g_LastSaveStatus = "save failed -> " + target;
 		return false;
@@ -917,8 +866,8 @@ bool zpSaveOverwriteImpl()
 		// instance CLONES - a single open brick with placed instances embedded a
 		// whole-board thumbnail. The stash fallback for headless flows still applies
 		// (prepareThumbnailOverride allows it whenever the session is single-file).
-		if (!saveOneOverwrite(orig, *scene, wantThumb,
-		                      g_EditableFiles.empty() ? nullptr : &g_EditableFiles[0].ZoneIds))
+		if (!saveOneOverwrite(orig, scene, wantThumb,
+		        g_EditableFiles.empty() ? nullptr : &g_EditableFiles[0].ZoneIds))
 		{
 			g_LastSaveStatus = "overwrite failed -> " + orig;
 			return false;
@@ -951,7 +900,7 @@ bool zpSaveOverwriteImpl()
 		PIPELINE::MAX::CScene *scene = editableScene(efi);
 		// EVERY saved file gets its own per-zone thumbnail (was primary-only -
 		// non-primary bricks edited on the board kept stale embedded thumbs forever).
-		if (!saveOneOverwrite(efi.Path, *scene, wantThumb, &efi.ZoneIds))
+		if (!saveOneOverwrite(efi.Path, scene, wantThumb, &efi.ZoneIds))
 		{
 			g_LastSaveStatus = "overwrite failed -> " + efi.Path;
 			return false;
@@ -1014,7 +963,7 @@ bool sessionSaveOneFile(SEditableFileInfo &efi, std::string &err)
 	}
 	// Per-cell board saves refresh the file's own thumbnail too (renders the
 	// backbuffer between presented frames - never swapped, so nothing flickers).
-	if (!saveOneOverwrite(efi.Path, *scene, /*doThumb=*/true, &efi.ZoneIds))
+	if (!saveOneOverwrite(efi.Path, scene, /*doThumb=*/true, &efi.ZoneIds))
 	{
 		err = "overwrite failed";
 		return false;

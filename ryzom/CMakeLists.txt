@@ -5,10 +5,14 @@ project(Ryzom VERSION ${RyzomCore_VERSION} LANGUAGES CXX)
 # The NeL libraries the parts of Ryzom this configuration builds link, under the conditions of the directories
 # that link them: game_share (always), the client and its patcher, server_share and ai_share (server or tools),
 # the entities game service, prim_export, patch_gen and r2_islands_textures (tools), the world editor and its
-# plug-ins (tools, on Windows with MFC), the installer
+# plug-ins and the MFC configuration tool (tools, on Windows with MFC), the installer
 set(RYZOM_NEL_COMPONENTS misc net ligo georges)
 if(WITH_RYZOM_CLIENT)
   list(APPEND RYZOM_NEL_COMPONENTS 3d gui sound pacs sevenzip web)
+  if(WITH_QT5 OR WITH_QT6 OR (WIN32 AND WITH_MFC))
+    # the configuration tools (Qt, MFC) list the sound drivers that are installed
+    list(APPEND RYZOM_NEL_COMPONENTS snd_lowlevel)
+  endif()
 endif()
 if(WITH_RYZOM_SERVER OR WITH_RYZOM_TOOLS)
   list(APPEND RYZOM_NEL_COMPONENTS pacs)

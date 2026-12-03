@@ -104,6 +104,7 @@ IStream::IStream( const IStream& other )
 IStream& IStream::operator=( const IStream& other )
 {
 	_InputStream = other._InputStream;
+	m_OwnedReadDepth = 0;
 	resetPtrTable();
 	return *this;
 }
@@ -114,6 +115,7 @@ void IStream::swap(IStream &other)
 	std::swap(_NextSerialPtrId, other._NextSerialPtrId);
 	_IdMap.swap(other._IdMap);
 	std::swap(_XML, other._XML);
+	std::swap(m_OwnedReadDepth, other.m_OwnedReadDepth);
 }
 
 
@@ -163,14 +165,14 @@ void			IStream::serialIStreamable(IStreamable* &ptr)
 				// Close the node header
 				xmlPushEnd ();
 
-				// Construct object.
-				ptr= dynamic_cast<IStreamable*> (CClassRegistry::create(className));
-				if(ptr == nullptr)
-				#ifdef NL_DEBUG
+				// Construct object. A class that is not registered, or not streamable (a damaged class name), is named
+				IClassable *created = CClassRegistry::create(className);
+				ptr = dynamic_cast<IStreamable *>(created);
+				if (ptr == nullptr)
+				{
+					delete created;
 					throw EUnregisteredClass(className);
-				#else
-					throw EUnregisteredClass();
-				#endif
+				}
 
 
 				#ifdef NL_DEBUG
@@ -181,7 +183,26 @@ void			IStream::serialIStreamable(IStreamable* &ptr)
 				_IdMap.insert( ValueIdMap(node, ptr) );
 
 				// Read the object!
-				ptr->serial(*this);
+				if (m_OwnedReadDepth)
+				{
+					// Within an owned read, nothing holds the object until this returns: an object whose serial throws
+					// is deleted
+					try
+					{
+						ptr->serial(*this);
+					}
+					catch (...)
+					{
+						_IdMap.erase(node);
+						delete ptr;
+						ptr = nullptr;
+						throw;
+					}
+				}
+				else
+				{
+					ptr->serial(*this);
+				}
 			}
 			else
 			{
@@ -261,6 +282,28 @@ void			IStream::serialIStreamable(IStreamable* &ptr)
 
 	// Close the node
 	xmlPop ();
+}
+// ======================================================================================================
+void IStream::serialOwnedIStreamable(IStreamable *&ptr)
+{
+	if (!isReading())
+	{
+		serialIStreamable(ptr);
+		return;
+	}
+	++m_OwnedReadDepth;
+	try
+	{
+		serialIStreamable(ptr);
+	}
+	catch (...)
+	{
+		// The objects of the failed read are deleted, and the objects read before may have been held by them
+		if (--m_OwnedReadDepth == 0)
+			resetPtrTable();
+		throw;
+	}
+	--m_OwnedReadDepth;
 }
 // ======================================================================================================
 void			IStream::resetPtrTable()

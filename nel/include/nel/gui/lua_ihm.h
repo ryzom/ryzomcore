@@ -120,6 +120,11 @@ namespace NLGUI
 		static void			setCommandLog(NLMISC::CLog *log);
 		static NLMISC::CLog	*getCommandLog();
 
+		/** A folder that getPathContent() lists although it is not a relative path below the current folder: the
+		  * application's folder of saved files, which the user may have put elsewhere. Empty for none.
+		  */
+		static void setListableDirectory(const std::string &directory);
+
 		/** CReflectableInterfaceElement management on stack, stored by a CRefPtr.
 		  * May be called as well for ui element, because they derive from CReflectableRefPtrTarget
 		  */

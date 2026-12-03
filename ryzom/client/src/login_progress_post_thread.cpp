@@ -245,10 +245,17 @@ public:
 		{
 			throw NLMISC::Exception("Can't connect to http server");
 		}
+
+		// The thread runs unattended and release() waits for it when the client ends: a host that does not
+		// answer ends the request, as with CHttpPostTask, and the answer, which is a few tokens, is bounded
+		httpClient.setTimeout(10, 30);
+		httpClient.setMaxReceiveSize(64 * 1024);
+
 		//std::string postString = "http://" + StartupHost + StartupPage +  "?cmd=log&msg=" + msg;
 		//nlwarning("POST STRING = %s", postString.c_str());
 		if (!httpClient.sendPost(StartupHost + StartupPage, "cmd=log&msg=" + msg))
 		{
+			httpClient.disconnect();
 			throw NLMISC::Exception("Post failed");
 		}
 		if (!httpClient.receive(ret))

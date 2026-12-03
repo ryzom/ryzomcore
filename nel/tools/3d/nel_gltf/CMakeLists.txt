@@ -5,7 +5,7 @@ SOURCE_GROUP("" FILES ${SRCS} ${HDRS})
 
 NL_TARGET_LIB(nel_gltf ${SRCS} ${HDRS})
 
-TARGET_LINK_LIBRARIES(nel_gltf NeL::misc NeL::3d)
+TARGET_LINK_LIBRARIES(nel_gltf nel_scene_props NeL::misc NeL::3d)
 NL_DEFAULT_PROPS(nel_gltf "NeL, Tools, 3D: NeL glTF Common")
 NL_ADD_RUNTIME_FLAGS(nel_gltf)
 

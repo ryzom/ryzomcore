@@ -53,6 +53,7 @@
 #include "misc.h"
 #include "client_cfg.h"
 #include "client_ctrl.h"
+#include "commands.h"
 
 using namespace std;
 using namespace NLMISC;
@@ -1626,8 +1627,12 @@ class CHandlerTalk : public IActionHandler
 				return;
 		}
 
-		// Parse any tokens in the text
-		if ( ! CInterfaceManager::parseTokens(text))
+		// The text of a macro or of a key may be a command. The text an interface command (/say and the
+		// others) gives is what it was told to say, put together from its arguments: it is never a command.
+		const bool isCommand = !text.empty() && text[0] == '/' && !CUserCommand::isRunningAction();
+
+		// Parse any tokens in the text; those of a command go into its split commands, below
+		if (!isCommand && !CInterfaceManager::parseTokens(text))
 		{
 			return;
 		}
@@ -1635,21 +1640,9 @@ class CHandlerTalk : public IActionHandler
 		// Find the base group
 		if ((mode<CChatGroup::nbChatMode) && !text.empty())
 		{
-			if(text[0] == '/')
+			if (isCommand)
 			{
-				string str = text;
-				string cmdWithArgs = str.substr(1);
-
-				// Get the command name from the string, can contain spaces
-				string cmd = cmdWithArgs.substr(0, cmdWithArgs.find(' '));
-				if (cmdWithArgs.find('"') == 0)
-				{
-					string::size_type pos = cmdWithArgs.find('"', 1);
-					if (string::npos != pos)
-					{
-						cmd = cmdWithArgs.substr(1, pos - 1);
-					}
-				}
+				string cmdWithArgs = text.substr(1);
 
 				// as in the chat box (CHandlerChatBoxEntry): no command while a control tool drives a client whose content is
 				// not trusted; a macro's talk action brings typed text here
@@ -1657,14 +1650,27 @@ class CHandlerTalk : public IActionHandler
 				{
 					// the warning and the system message say why
 				}
-				else if ( NLMISC::ICommand::exists( cmd ) )
-				{
-					NLMISC::ICommand::execute( cmdWithArgs, g_log );
-				} 
 				else
 				{
-					CInterfaceManager *im = CInterfaceManager::getInstance();
-					im->displaySystemInfo (cmd + ": " + CI18N::get ("uiCommandNotExists"));
+					// The line is split into its commands first; the values of the tokens go into the split commands
+					std::vector<NLMISC::CParsedCommand> commands;
+					if (!CInterfaceManager::parseCommandLineWithTokens(cmdWithArgs, commands, g_log))
+					{
+						return;
+					}
+
+					// The command name is the name of the first command of the line
+					string cmd = commands.empty() ? string() : commands[0].CommandName;
+					if (NLMISC::ICommand::exists(cmd))
+					{
+						for (uint i = 0; i < commands.size(); ++i)
+							NLMISC::ICommand::executeParsed(commands[i], g_log);
+					}
+					else
+					{
+						CInterfaceManager *im = CInterfaceManager::getInstance();
+						im->displaySystemInfo(cmd + ": " + CI18N::get("uiCommandNotExists"));
+					}
 				}
 			}
 			else

@@ -23,6 +23,7 @@
 #include "nel/3d/mesh.h"
 #include "nel/3d/shape_bank.h"
 
+#include <cfloat>
 
 #ifdef DEBUG_NEW
 #define new DEBUG_NEW
@@ -59,6 +60,8 @@ CFlareShape::CFlareShape()  : _Color(NLMISC::CRGBA::White),
 	}
 	_DefaultPos.setDefaultValue(CVector::Null);
 	setDistMax(1000);
+	// a flare at an infinite distance serializes no view distance: it is seen from any distance
+	_MaxViewDist = FLT_MAX;
 }
 
 

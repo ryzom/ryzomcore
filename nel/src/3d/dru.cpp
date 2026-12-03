@@ -358,6 +358,91 @@ IDriver		*CDRU::createD3DDriver()
 #endif // NL_OS_WINDOWS
 
 // ***************************************************************************
+
+#ifndef NL_STATIC
+/// Whether the library of a driver is where the create functions load it from
+static bool isDriverLibraryInstalled(const char *name)
+{
+#if defined(NL_OS_UNIX) && defined(NL_DRIVER_PREFIX)
+	CLibrary::addLibPath(NL_DRIVER_PREFIX);
+#endif
+	return !CLibrary::findLibraryFile(name, true, true).empty();
+}
+#endif
+
+// ***************************************************************************
+bool CDRU::isGlDriverInstalled()
+{
+#ifdef NL_STATIC
+#ifdef NL_OPENGL_AVAILABLE
+	return true;
+#else
+	return false;
+#endif
+#else
+	return isDriverLibraryInstalled(NL3D_GL_DLL_NAME);
+#endif
+}
+
+// ***************************************************************************
+bool CDRU::isGl3DriverInstalled()
+{
+#ifdef NL_STATIC
+#ifdef NL_OPENGL3_AVAILABLE
+	return true;
+#else
+	return false;
+#endif
+#else
+	return isDriverLibraryInstalled(NL3D_GL3_DLL_NAME);
+#endif
+}
+
+// ***************************************************************************
+bool CDRU::isGlEsDriverInstalled()
+{
+#ifdef NL_STATIC
+#ifdef NL_OPENGLES_AVAILABLE
+	return true;
+#else
+	return false;
+#endif
+#else
+	return isDriverLibraryInstalled(NL3D_GLES_DLL_NAME);
+#endif
+}
+
+// ***************************************************************************
+bool CDRU::isGlEs3DriverInstalled()
+{
+#ifdef NL_STATIC
+#ifdef NL_OPENGLES3_AVAILABLE
+	return true;
+#else
+	return false;
+#endif
+#else
+	return isDriverLibraryInstalled(NL3D_GLES3_DLL_NAME);
+#endif
+}
+
+// ***************************************************************************
+#ifdef NL_OS_WINDOWS
+bool CDRU::isD3DDriverInstalled()
+{
+#ifdef NL_STATIC
+#ifdef NL_DIRECT3D_AVAILABLE
+	return true;
+#else
+	return false;
+#endif
+#else
+	return isDriverLibraryInstalled(NL3D_D3D_DLL_NAME);
+#endif
+}
+#endif // NL_OS_WINDOWS
+
+// ***************************************************************************
 // NOTE: CDRU functions below use function-local static VBs, IBs, and CMaterials.
 // These are STATIC GPU RESOURCES that block multiple driver instances.
 

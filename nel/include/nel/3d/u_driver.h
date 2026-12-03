@@ -67,6 +67,7 @@ class ULight;
 class UAnimationSet;
 class UWaterEnvMap;
 class CRenderTargetManager;
+class CDriverReport;
 
 typedef void (*emptyProc)(void);
 
@@ -887,8 +888,15 @@ public:
 	// check if GPU skinning is supported (requires glsl3vi profile and large UBO arrays)
 	virtual bool				supportGPUSkinning() const = 0;
 
-	/// Return true if driver supports large UBO arrays (false on ANGLE/D3D11).
+	/// Return true if driver supports large UBO arrays (see IDriver::supportLargeUBOArrays).
 	virtual bool				supportLargeUBOArrays() const = 0;
+
+	/** What the driver tells of itself, for the user and for support (nel/3d/driver_report.h): what it draws through,
+	 * what the application gets with it and why not where a part of the rendering is missing or slower, what the
+	 * device can do, its limits, and what the driver chose for its display with the reason of each choice. Complete
+	 * once a display is set; after a display that was refused it says why. See IDriver::getDriverReport.
+	 */
+	virtual void getDriverReport(CDriverReport &report) = 0;
 
 	/// \name Bench
 	// @{

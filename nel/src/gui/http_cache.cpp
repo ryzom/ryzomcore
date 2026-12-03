@@ -16,6 +16,7 @@
 
 #include "stdpch.h"
 #include "nel/gui/http_cache.h"
+#include "nel/gui/group_html.h"
 
 using namespace std;
 using namespace NLMISC;
@@ -160,7 +161,8 @@ namespace NLGUI
 
 	void CHttpCache::pruneCache()
 	{
-		if (_List.size() < _MaxObjects)
+		// at the limit there is nothing to drop (mustDrop would start at 0 and wrap)
+		if (_List.size() <= _MaxObjects)
 			return;
 
 		size_t mustDrop = _List.size() - _MaxObjects;
@@ -174,6 +176,14 @@ namespace NLGUI
 		{
 			if (it->second.Expires <= currentTime)
 			{
+				// The file goes with its entry, else the download cache only grows. Only a file the download cache names
+				// (CGroupHTML::localImageName, ".cache"): the index is a file on disk that can name others, the index itself
+				// among them, and a bnp download is stored in the cache under its file in user/.
+				const std::string &fileName = it->first;
+				if (CGroupHTML::isCacheFile(fileName) && fileName.find("..") == std::string::npos && fileName != _IndexFilename
+				    && CFile::getExtension(fileName) == "cache" && CFile::fileExists(fileName))
+					CFile::deleteFile(fileName);
+
 #ifdef NL_ISO_CPP0X_AVAILABLE
 				it = _List.erase(it);
 #else

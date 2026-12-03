@@ -2779,7 +2779,8 @@ sint CComLuaModule::luaGetScenarioSavePath(lua_State* state)
 	std::string path = ClientCfg.ScenarioSavePath;
 	if (!path.empty())
 	{
-		if (path[path.size()-1] != '/')
+		// a folder may end in either separator on Windows (C:\Users\me\Scenarios\)
+		if (path[path.size() - 1] != '/' && path[path.size() - 1] != '\\')
 		{
 			path.push_back('/');
 		}

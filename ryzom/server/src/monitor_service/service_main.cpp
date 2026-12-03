@@ -236,6 +236,8 @@ void connectToDatabase()
 		return;
 	}
 
+	// UTF-8, as the tables are, whatever the default of the client library
+	mysql_options(db, MYSQL_SET_CHARSET_NAME, "utf8mb4");
 	DatabaseConnection = mysql_real_connect(db, DatabaseHost.c_str(), DatabaseLogin.c_str(), DatabasePassword.c_str(), DatabaseName.c_str(),0,NULL,0);
 	if (DatabaseConnection == NULL || DatabaseConnection != db)
 	{
@@ -243,6 +245,9 @@ void connectToDatabase()
 		nlerror ("mysql_real_connect() failed to '%s' with login '%s' and database name '%s'", DatabaseHost.c_str(), DatabaseLogin.c_str(), DatabaseName.c_str());
 		return;
 	}
+	// a server that does not know the collation number of the handshake keeps its own default: SET NAMES holds
+	if (mysql_set_character_set(DatabaseConnection, "utf8mb4") != 0)
+		nlwarning("the connection to '%s' could not be set to utf8mb4: %s", DatabaseHost.c_str(), mysql_error(DatabaseConnection));
 }
 
 void disconnectFromDatabase()

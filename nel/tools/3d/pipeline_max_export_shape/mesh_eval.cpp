@@ -19,6 +19,7 @@
  * \author Claude Fable 5
  * \author Claude Opus 4.8
  * \author Grok 4.5
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -291,16 +292,17 @@ static bool extractEditableMesh(CSceneClass *obj, SEvalMesh &out, const std::str
 // in the SAME GeomBuffers container the tri path reads, but under distinct ids: 0x0100 = poly
 // vertices (CGeomPolyVertexInfo — position + a per-vertex uint32), 0x011a = poly faces
 // (CGeomPolyFaceInfo — variable-size records with vertex-list, optional matID / smoothing group /
-// triangulation cuts). CGeomObject::triangulatePolyFace already does the corpus-validated
-// triangulation (dump tool exportObj drives it — same call used here). One SEvalFace is emitted
-// per resulting triangle, materialId + smGroup filled from the parent poly face; per-face flags
-// keep matID in the high 16 bits (MAX_FACE_MATID_SHIFT). Map channels are NOT read here yet —
-// EditablePoly's MNMesh format stores per-poly map channels differently from the tri path's
-// 0x2394/0x2396 pair (Part C notes the MNMesh sub-container is out of scope). Textured
-// EditablePoly nodes will therefore diff on UVs until the poly map decode lands; untextured
-// ones (collision hulls, primitive stand-ins) match. This is the same practical trade-off
-// mesh_eval already makes for parametric primitives (see extractParametricPrimitive above).
-static bool extractEditablePoly(CSceneClass *obj, SEvalMesh &out, const std::string &name)
+// triangulation cuts). CGeomObject::triangulatePolyFaceCorners does the corpus-validated
+// triangulation by corner (the dump tool's exportObj uses the same one through
+// triangulatePolyFace). One SEvalFace is emitted per resulting triangle, materialId + smGroup
+// filled from the parent poly face; per-face flags keep matID in the high 16 bits
+// (MAX_FACE_MATID_SHIFT). The map channels are stored per poly face corner
+// (CGeomBuffers::polyMapChannels): each triangle takes the map vertices of its three corners, so
+// the channels stay parallel to the triangles. A channel with a negative index is a hidden one,
+// which no export reads, and is dropped as the Editable Mesh path drops it; a channel that does
+// not fit the faces is left out with a warning (the material's texture then shows its corner
+// (0, 0)).
+static bool extractEditablePoly(CSceneClass *obj, SEvalMesh &out, const std::string &name, std::vector<std::string> *warnings)
 {
 	CGeomObject *geom = dynamic_cast<CGeomObject *>(obj);
 	STORAGE::CGeomBuffers *gb = geom ? geom->geomBuffers() : nullptr;
@@ -324,13 +326,43 @@ static bool extractEditablePoly(CSceneClass *obj, SEvalMesh &out, const std::str
 		out.Verts[i].y = v.y;
 		out.Verts[i].z = v.z;
 	}
+
+	// The map channels, each checked against the faces by the library
+	std::vector<STORAGE::CGeomBuffers::CPolyMapChannelView> channels;
+	gb->polyMapChannels(channels);
+	std::vector<const STORAGE::CGeomBuffers::CPolyMapChannelView *> used;
+	std::set<std::string> said;
+	for (uint c = 0; c < channels.size(); ++c)
+	{
+		const STORAGE::CGeomBuffers::CPolyMapChannelView &ch = channels[c];
+		if (ch.HasIndex && ch.Channel < 0)
+			continue; // a hidden channel, which no export reads
+		if (!ch.Problem.empty())
+		{
+			const std::string index = ch.HasIndex ? NLMISC::toString("%d", (int)ch.Channel) : std::string();
+			if (said.insert(index + ":" + ch.Problem).second)
+			{
+				if (ch.HasIndex)
+					fprintf(stderr, "WARNING: poly '%s' map channel %s %s; the mesh is built without it\n", name.c_str(), index.c_str(), ch.Problem.c_str());
+				else
+					fprintf(stderr, "WARNING: poly '%s' has a map channel that %s; the mesh is built without it\n", name.c_str(), ch.Problem.c_str());
+				if (warnings) warnings->push_back("polymap:" + index);
+			}
+			continue;
+		}
+		SMapChannel &mc = out.Maps[ch.Channel];
+		mc.Verts.resize(ch.Verts->size());
+		if (!ch.Verts->empty()) memcpy(&mc.Verts[0], &(*ch.Verts)[0], ch.Verts->size() * 12);
+		used.push_back(&ch);
+	}
+
 	std::vector<STORAGE::CGeomTriIndex> tris;
 	for (uint i = 0; i < pf->size(); ++i)
 	{
 		const STORAGE::CGeomPolyFaceInfo &face = (*pf)[i];
 		if (face.Vertices.size() < 3) continue;
 		tris.clear();
-		CGeomObject::triangulatePolyFace(tris, face);
+		CGeomObject::triangulatePolyFaceCorners(tris, face);
 		// EditablePoly Material is 0-based when the format stores it, else the packed-bitfield
 		// path left it 0 (interpreted the same way as EditableMesh matID). Smoothing group is
 		// the poly's bitmask; face-flags carry all-edges-visible (edges 0..2 set) since the poly
@@ -343,12 +375,21 @@ static bool extractEditablePoly(CSceneClass *obj, SEvalMesh &out, const std::str
 		for (uint t = 0; t < tris.size(); ++t)
 		{
 			SEvalFace ef;
-			ef.V[0] = tris[t].a;
-			ef.V[1] = tris[t].b;
-			ef.V[2] = tris[t].c;
+			ef.V[0] = face.Vertices[tris[t].a];
+			ef.V[1] = face.Vertices[tris[t].b];
+			ef.V[2] = face.Vertices[tris[t].c];
 			ef.SmGroup = face.SmoothingGroups;
 			ef.Flags = flags;
 			out.Faces.push_back(ef);
+			for (uint c = 0; c < used.size(); ++c)
+			{
+				const std::vector<uint32> &corners = (*used[c]->Faces)[i];
+				SMapFace mf;
+				mf.T[0] = corners[tris[t].a];
+				mf.T[1] = corners[tris[t].b];
+				mf.T[2] = corners[tris[t].c];
+				out.Maps[used[c]->Channel].Faces.push_back(mf);
+			}
 		}
 	}
 	return true;
@@ -495,6 +536,23 @@ static void applyFaceAttribs(const std::vector<EDITMESH::SFaceAttribChange> &att
 	}
 }
 
+namespace {
+
+/// The map edits of a channel whose created faces have map faces (applyEditMeshEdits).
+struct SCarried
+{
+	const EDITMESH::SMapEdits *M;
+	uint32 InVNum; // the actual input map vert count
+	// a recorded map vert index in the output of this group, or -1 when there is none
+	sint64 adjust(uint32 i) const
+	{
+		if (i >= M->VertCount) return (sint64)i - M->VertCount + InVNum;
+		return i < InVNum ? (sint64)i : -1;
+	}
+};
+
+} /* anonymous namespace */
+
 // Apply the decoded Edit Mesh edits to shape's SEvalMesh, keeping the map channels coherent.
 // The shared EDITMESH::applyEdits handles the base vertex/face lists (moves → face-deletes →
 // append created verts → append created faces (0x0208) → vert-deletes with reindex) but doesn't
@@ -543,17 +601,6 @@ static void applyEditMeshEdits(const EDITMESH::SEdits &e, SEvalMesh &mesh, const
 	// face the channel does not have is dropped. A channel the delta carries but the mesh does not have
 	// starts in its default form, with the mesh's topology: white for vertex colour, the vertex
 	// positions for the others.
-	struct SCarried
-	{
-		const EDITMESH::SMapEdits *M;
-		uint32 InVNum; // the actual input map vert count
-		// a recorded map vert index in the output of this group, or -1 when there is none
-		sint64 adjust(uint32 i) const
-		{
-			if (i >= M->VertCount) return (sint64)i - M->VertCount + InVNum;
-			return i < InVNum ? (sint64)i : -1;
-		}
-	};
 	std::map<int, SCarried> carried; // channels whose created faces have map faces
 	std::set<int> seenChannels;
 	for (uint g = 0; g < e.Maps.size(); ++g)
@@ -674,8 +721,13 @@ static void applyEditMeshEdits(const EDITMESH::SEdits &e, SEvalMesh &mesh, const
 	// pattern the mesh extractor uses for the typed geom buffers → SEvalFace bulk copies).
 	std::vector<NLMISC::CVector> &vertsCV
 		= *reinterpret_cast<std::vector<NLMISC::CVector> *>(&mesh.Verts);
-	EDITMESH::applyEdits<SEvalFace, SEvalFaceFactory>(e, vertsCV, mesh.Faces,
-	                                                  SEvalFaceFactory(), /* facesMode = */ 1);
+	std::vector<bool> createdKept; // the created faces laid down, for their map faces below
+	const uint vertexRecordsNotApplied = EDITMESH::applyEdits<SEvalFace, SEvalFaceFactory>(
+	    e, vertsCV, mesh.Faces, SEvalFaceFactory(), /* facesMode = */ 1, &createdKept);
+	uint createdCount = 0;
+	for (uint i = 0; i < createdKept.size(); ++i)
+		if (createdKept[i])
+			++createdCount;
 
 	// (d) Commit the kept map-face lists, then give the created base faces just appended their map
 	// faces from the channel's group. A channel the delta does not carry (or whose group was not
@@ -690,11 +742,13 @@ static void applyEditMeshEdits(const EDITMESH::SEdits &e, SEvalMesh &mesh, const
 	{
 		SMapChannel &ch = mt->second;
 		std::map<int, SCarried>::const_iterator ct = carried.find(mt->first);
-		if (ct != carried.end() && ch.Faces.size() + ct->second.M->CreatedFaces.size() == mesh.Faces.size())
+		if (ct != carried.end() && ch.Faces.size() + createdCount == mesh.Faces.size())
 		{
 			const std::vector<EDITMESH::SMapFaceIdx> &created = ct->second.M->CreatedFaces;
 			for (uint i = 0; i < created.size(); ++i)
 			{
+				if (!createdKept[i])
+					continue;
 				SMapFace f;
 				for (int c = 0; c < 3; ++c)
 				{
@@ -707,7 +761,7 @@ static void applyEditMeshEdits(const EDITMESH::SEdits &e, SEvalMesh &mesh, const
 			}
 			continue;
 		}
-		if (ch.Faces.size() < mesh.Faces.size() && !e.CreatedFacesA.empty())
+		if (ch.Faces.size() < mesh.Faces.size() && createdCount)
 			placeholders += NLMISC::toString("%s%d", placeholders.empty() ? "" : ", ", mt->first);
 		SMapFace zero;
 		zero.T[0] = zero.T[1] = zero.T[2] = 0;
@@ -716,7 +770,11 @@ static void applyEditMeshEdits(const EDITMESH::SEdits &e, SEvalMesh &mesh, const
 	if (!placeholders.empty())
 		fprintf(stderr, "WARNING: mesh '%s' Edit Mesh appends %u faces without map faces on channel %s; "
 		                "they get map vert 0 there\n",
-		        name.c_str(), (uint)e.CreatedFacesA.size(), placeholders.c_str());
+		    name.c_str(), createdCount, placeholders.c_str());
+	if (vertexRecordsNotApplied)
+		fprintf(stderr, "WARNING: mesh '%s' Edit Mesh has %u clone, face or vertex delete records on vertices the "
+		                "evaluated mesh does not have or still uses; they are not applied\n",
+		    name.c_str(), vertexRecordsNotApplied);
 	if (outOfRange)
 		fprintf(stderr, "WARNING: mesh '%s' Edit Mesh has %u smoothing, map vert or map face records outside "
 		                "the evaluated mesh; they are not applied\n",
@@ -2860,7 +2918,7 @@ bool evalNodeMesh(INode &node, SEvalMesh &out, std::vector<std::string> *warning
 	}
 	else if (cid == CLASSID_EDITABLE_POLY)
 	{
-		if (!extractEditablePoly(base, out, name))
+		if (!extractEditablePoly(base, out, name, warnings))
 			return false;
 		out.SelLevelUnknown = out.SelBitsUnknown = true; // the poly mesh selections are not decoded
 	}

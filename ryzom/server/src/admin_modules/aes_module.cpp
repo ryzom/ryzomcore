@@ -49,6 +49,21 @@ namespace ADMIN
 	/// If we have more than 5 start of a service in the sampling period, we tag the service as 'chain crashing'
 	const uint32 CRASH_COUNTER_CHAIN_THRESHOLD = 5;
 
+    /// True when arg is a non-empty word of ASCII letters, digits, '_', '.' and '-',
+    /// which a shell passes on as it is (execScript builds a shell command line)
+    static bool isPlainScriptArgAscii(const std::string &arg)
+    {
+	    if (arg.empty())
+		    return false;
+	    for (std::string::size_type i = 0; i < arg.size(); ++i)
+	    {
+		    char c = arg[i];
+		    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-'))
+			    return false;
+	    }
+	    return true;
+    }
+
 	/** the name of the file written by the patch man to request a global shutdown
 	 *	of all registered the services before switching to a new version.
 	 */
@@ -1451,11 +1466,17 @@ retry_pending_command_loop:
 		{
 			string cmdLine("/home/nevrax/patchman/aes_runnable_script.sh");
 
-			// add parameters
-			for (uint i=0; i<args.size(); ++i)
-			{
-				cmdLine += " "+args[i];
-			}
+		    // add parameters: the command line goes to a shell, so each one must
+		    // be a plain word that the shell passes on as it is
+		    for (uint i = 0; i < args.size(); ++i)
+		    {
+			    if (!isPlainScriptArgAscii(args[i]))
+			    {
+				    log.displayNL("execScript: argument %u refused, the script takes words of letters, digits, '_', '.' and '-' only: '%s'", i + 1, args[i].c_str());
+				    return true;
+			    }
+			    cmdLine += " " + args[i];
+		    }
 
 			// add redirection
 			string logFile = CPath::getTemporaryDirectory() + "aes_command_output.log";

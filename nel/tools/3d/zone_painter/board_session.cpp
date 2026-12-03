@@ -1919,17 +1919,22 @@ bool scratchOpenEditableImpl(int cx, int cy, const std::string &basenameIn, std:
 		return false;
 	}
 	PMAXLOAD::SLoadedMax *extra = new PMAXLOAD::SLoadedMax();
-	if (!PMAXLOAD::loadMaxFile(ze.MaxPath, *extra))
+	std::string loadErr;
+	if (!PMAXLOAD::loadMaxDocument(ze.MaxPath, *extra, loadErr))
 	{
 		delete extra;
-		err = "cannot load " + ze.MaxPath;
+		err = "cannot load " + ze.MaxPath + ": " + loadErr;
 		return false;
 	}
+	std::string roWhy;
+	const bool saveable = zpLoadedSaveable(extra, roWhy);
+	if (!saveable)
+		fprintf(stderr, "WARNING: '%s' opens read-only, it cannot be saved: %s\n", ze.Basename.c_str(), roWhy.c_str());
 	SEditableFileInfo efi;
 	efi.Path = ze.MaxPath;
 	efi.Basename = ze.Basename;
 	efi.Lm = extra;
-	efi.Editable = true;
+	efi.Editable = saveable;
 	efi.CellX = cx;
 	efi.CellY = cy;
 	g_ExtraEditableScenes.push_back(extra);

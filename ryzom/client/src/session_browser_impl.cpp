@@ -427,6 +427,7 @@ void CSessionBrowserImpl::on_sessionInfoResult(NLNET::TSockId from, uint32 charI
 		const TSessionOrientation &/* orientation */, const std::string &description)
 {
 	nldebug("SB: on_sessionInfoResult");
+	_LastSessionInfoSessionId = sessionId;
 	_LastRaceFilter = raceFilter;
 	_LastReligionFilter = religionFilter;
 	_LastGuildFilter = guildFilter;

@@ -55,7 +55,12 @@ webPhpDir = os.path.join(NeLWebDir, "php")
 webNginxDir = os.path.join(NeLWebDir, "nginx")
 webPmaDir = os.path.join(NeLWebDir, "phpmyadmin")
 mysqlDataDir = os.path.join(shardDevDir, "mysql")
-for dir in [ webPhpDir, os.path.join(webNginxDir, "conf"), os.path.join(webNginxDir, "logs"), os.path.join(webNginxDir, "temp") ]:
+# The only folder that LOAD_FILE, LOAD DATA and SELECT ... INTO OUTFILE reach (secure-file-priv). Without it they
+# reach every file of the developer, for whoever reaches root over 127.0.0.1: other local processes, Docker
+# containers and WSL among them. (Root without a password can still move the server's own log files; only a root
+# password closes that.)
+mysqlFilesDir = os.path.join(shardDevDir, "mysql_files")
+for dir in [ webPhpDir, os.path.join(webNginxDir, "conf"), os.path.join(webNginxDir, "logs"), os.path.join(webNginxDir, "temp"), mysqlFilesDir ]:
 	pathlib.Path(dir).mkdir(parents=True, exist_ok=True)
 
 # Map of php.ini configuration lines to change
@@ -104,6 +109,14 @@ with open(phpIni, 'w') as fo:
 			print("  - " + configLines[line])
 		print("Please improve configure_web.py appropriately and submit a pull request.")
 		print()
+	# php-cgi must not run the file a path only starts with (/login/x.log/x.php running x.log). Written at the
+	# end, where it holds whatever the lines above say, so it never depends on the wording of php.ini-development.
+	fo.write('\n')
+	fo.write('; Added by configure_web.py: run only the script the path names\n')
+	fo.write('cgi.fix_pathinfo = 0\n')
+	# PHP messages go to a file of their own: through php-cgi they ended in nginx's error.log with the request line,
+	# and that line carries the password of a login (the access log leaves those requests out)
+	fo.write('error_log = "' + ForwardSlashes(os.path.join(webPhpDir, "php_errors.log")) + '"\n')
 
 # phpMyAdmin reads its configuration from its own folder and writes its cache there, so this root serves a copy of
 # the packaged one, refreshed when the package brings another release
@@ -150,6 +163,8 @@ with open(os.path.join(webPmaDir, "config.inc.php"), 'w') as fo:
 # nginx runs with this root's folder as prefix (-p), for its configuration, logs and temporary files
 def FastCgi(indent):
 	return [
+		# only a .php file that exists goes to php-cgi, never a path below another file
+		indent + "try_files      $fastcgi_script_name =404;",
 		indent + "fastcgi_pass   127.0.0.1:9041;",
 		indent + "fastcgi_index  index.php;",
 		indent + "fastcgi_param  SCRIPT_FILENAME    $document_root$fastcgi_script_name;",
@@ -161,6 +176,43 @@ def LocalOnly(indent):
 		indent + "allow 127.0.0.1;",
 		indent + "allow ::1;",
 		indent + "deny  all;",
+	] + LocalHost(indent)
+
+# A page on another site that points its own host name at 127.0.0.1 (DNS rebinding) reaches this server from this
+# machine: the local-only locations also want a local host name. The rewrite directives are not inherited by nested
+# locations, so each nested location repeats this.
+def LocalHost(indent):
+	return [
+		indent + "if ($rc_local_host = 0) {",
+		indent + "    return 403;",
+		indent + "}",
+	]
+
+# Files that are never pages, wherever a script or a checkout put them: logs, template sources and their backups, perl
+# and shell scripts. A prefix location with ^~ skips the regular expressions of the server, so /admin and /setup repeat
+# this.
+def NotPages(indent):
+	return [
+		indent + "location ~* \\.(log|tpl|backup|pl|sh)$ {",
+		indent + "    return 404;",
+		indent + "}",
+	]
+
+# The parts of the admin tool that are no pages: its templates and the compiled copies that Smarty writes beside them
+# (php files), its cron and shell scripts, logs, and the libraries its pages include. The pages request neltool.css,
+# imgs/, overlib/ and the graph images. The graphs, which the admin tool writes, are served as images and as nothing
+# else, so a script there never runs.
+def AdminNotPages(indent):
+	return [
+		indent + "location ~* ^/admin/(templates|crons|scripts|logs|nel|smarty|jpgraph)(/|$) {",
+		indent + "    return 404;",
+		indent + "}",
+		indent + "location ^~ /admin/graphs_output/ {",
+		indent + "    location ~* ^/admin/graphs_output/[^/]+\\.(gif|png)$ {",
+	] + LocalHost(indent + "        ") + [
+		indent + "    }",
+		indent + "    return 404;",
+		indent + "}",
 	]
 
 nginxConf = [
@@ -173,6 +225,21 @@ nginxConf = [
 	"    default_type  application/octet-stream;",
 	"    sendfile        on;",
 	"    keepalive_timeout  65;",
+	"    # The game client sends its crypted password (which works as the password) and the session cookie of the",
+	"    # in-game mail and forum pages in the query string, and the guild actions of the admin tool are links with its",
+	"    # form token (csrf): such requests stay out of the access log, and so do those whose Referer is such an address",
+	"    # (the in-game browser sends the address of the page that a link or a form was on).",
+	"    map \"$args $http_referer\" $rc_loggable {",
+	"        \"~(^|[?&])(password|session_cookie|token|authkey|csrf)=\" 0;",
+	"        default 1;",
+	"    }",
+	"    access_log  logs/access.log  combined  if=$rc_loggable;",
+	"    map $host $rc_local_host {",
+	"        default      0;",
+	"        localhost    1;",
+	"        127.0.0.1    1;",
+	"        \"[::1]\"      1;",
+	"    }",
 	"    server {",
 	"        listen       9042;",
 	"        server_name  localhost;",
@@ -181,18 +248,26 @@ nginxConf = [
 	"        location ~ /\\.ht {",
 	"            deny  all;",
 	"        }",
+] + NotPages("        ") + [
+	"        # The mail library and the log folder of the login pages",
+	"        location ~* ^/login/(email|logs)(/|$) {",
+	"            return 404;",
+	"        }",
 	"        # The database console, the web admin and the installer are served to this machine only.",
 	"        # The web root stays open on the network for the in-game browser of clients on other machines.",
 	"        location ^~ /phpmyadmin {",
 ] + LocalOnly("            ") + [
 	"            root  \"" + ForwardSlashes(NeLWebDir) + "\";",
 	"            location ~ ^/phpmyadmin/(.+\\.php)$ {",
-] + FastCgi("                ") + [
+] + LocalHost("                ") + FastCgi("                ") + [
 	"            }",
 	"        }",
 ]
 for location in [ "/admin", "/setup" ]:
-	nginxConf += [ "        location ^~ " + location + " {" ] + LocalOnly("            ") + [ "            location ~ \\.php$ {" ] + FastCgi("                ") + [ "            }", "        }" ]
+	nginxConf += [ "        location ^~ " + location + " {" ] + LocalOnly("            ") + NotPages("            ")
+	if location == "/admin":
+		nginxConf += AdminNotPages("            ")
+	nginxConf += [ "            location ~ \\.php$ {" ] + LocalHost("                ") + FastCgi("                ") + [ "            }", "        }" ]
 nginxConf += [ "        location ~ \\.php$ {" ] + FastCgi("            ") + [ "        }", "    }", "}" ]
 with open(os.path.join(webNginxDir, "conf", "nginx.conf"), 'w') as fo:
 	fo.write("\n".join(nginxConf) + "\n")
@@ -200,7 +275,7 @@ with open(os.path.join(webNginxDir, "conf", "nginx.conf"), 'w') as fo:
 # The service dashboard of the web stack, opened by web_on.bat
 nginxExe = os.path.join(NeLNginxDir, "nginx.exe")
 nginxPrefix = "-p " + EscapeArg(ForwardSlashes(webNginxDir) + "/") + " -c conf/nginx.conf"
-mysqldArgs = "--no-defaults --bind-address=127.0.0.1 --port=9040 --datadir=" + EscapeArg(mysqlDataDir) + " --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci --console --standalone"
+mysqldArgs = "--no-defaults --bind-address=127.0.0.1 --port=9040 --datadir=" + EscapeArg(mysqlDataDir) + " --secure-file-priv=" + EscapeArg(mysqlFilesDir) + " --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci --console --standalone"
 def TailLogArgs(path):
 	# one command string, so a path with spaces survives the argument parsing of powershell
 	return "-NoProfile -Command \"Get-Content -LiteralPath '" + path.replace("'", "''") + "' -Wait\""

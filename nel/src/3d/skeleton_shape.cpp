@@ -187,7 +187,19 @@ void			CSkeletonShape::serial(NLMISC::IStream &f)
 	f.serialCont(_BoneMap);
 
 	if(ver>=1)
+	{
 		f.serialCont(_Lods);
+		// build() always makes the lod of distance 0 (every bone kept), and the skeleton models take the lod of their
+		// distance from this list: a stream without one was written by something else, and is refused
+		if (f.isReading() && _Lods.empty())
+		{
+			const std::string name = f.getStreamName().empty() ? std::string("read from memory") : "'" + f.getStreamName() + "'";
+			nlwarning("ASSET ERROR: the skeleton %s has no level of detail, which the skeleton build of NeL always writes: the file was written by "
+			          "something else and is not loaded; build it again with the skeleton export of the pipeline",
+			    name.c_str());
+			throw NLMISC::EStream(f, "the skeleton has no level of detail");
+		}
+	}
 	else
 	{
 		// create a skeleton shape with bones activated all the time

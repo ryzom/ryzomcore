@@ -51,6 +51,29 @@ namespace NLGUI
 	}
 
 	// ***************************************************************************
+	uint CCssStyle::clampFontSize(float size, const std::string &value)
+	{
+		if (size > (float)MaxFontSize)
+		{
+			nlwarning("The font size '%s' (%.0f pixels) is larger than %u pixels, %u are used", value.c_str(), size,
+			    (uint)MaxFontSize, (uint)MaxFontSize);
+			return MaxFontSize;
+		}
+
+		if (size < 0.f)
+		{
+			nlwarning("The font size '%s' is negative, 1 pixel is used", value.c_str());
+			return 1;
+		}
+
+		// 0, less than a pixel, and not a number
+		if (!(size >= 1.f))
+			return 1;
+
+		return (uint)size;
+	}
+
+	// ***************************************************************************
 	void CCssStyle::reset()
 	{
 		_StyleRules.clear();
@@ -397,7 +420,8 @@ namespace NLGUI
 			std::string value = it->second;
 
 			// replace possible custom properties, ignore property if var() fails
-			if (!cssFuncVar(value, styleRules, seenProperties))
+			SVarSubstitution substitution(it->first);
+			if (!cssFuncVar(value, styleRules, seenProperties, substitution))
 				continue;
 
 			// update local copy of applied style
@@ -465,7 +489,7 @@ namespace NLGUI
 				}
 				else if (value == "larger")
 				{
-					style.FontSize += 2;
+					style.FontSize = clampFontSize((float)style.FontSize + 2.f, value);
 				}
 				else
 				{
@@ -474,15 +498,15 @@ namespace NLGUI
 					if (getCssLength(tmpf, unit, value.c_str()))
 					{
 						if (unit == "rem")
-							style.FontSize = Root.FontSize * tmpf;
+							style.FontSize = clampFontSize(Root.FontSize * tmpf, value);
 						else if (unit == "em")
-							style.FontSize = current.FontSize * tmpf;
+							style.FontSize = clampFontSize(current.FontSize * tmpf, value);
 						else if (unit == "pt")
-							style.FontSize = tmpf / 0.75f;
+							style.FontSize = clampFontSize(tmpf / 0.75f, value);
 						else if (unit == "%")
-							style.FontSize = current.FontSize * tmpf / 100.f;
+							style.FontSize = clampFontSize(current.FontSize * tmpf / 100.f, value);
 						else
-							style.FontSize = tmpf;
+							style.FontSize = clampFontSize(tmpf, value);
 					}
 				}
 			}
@@ -864,7 +888,7 @@ namespace NLGUI
 					else if (unit == "em")
 						style.Width = tmpf * style.FontSize;
 					else if (unit == "pt")
-						style.FontSize = tmpf / 0.75f;
+						style.Width = tmpf / 0.75f;
 					else if (unit == "%")
 						style.Width = 0; // TODO: style.WidthRatio
 					else
@@ -882,7 +906,7 @@ namespace NLGUI
 					else if (unit == "em")
 						style.Height = tmpf * style.FontSize;
 					else if (unit == "pt")
-						style.FontSize = tmpf / 0.75f;
+						style.Height = tmpf / 0.75f;
 					else if (unit == "%")
 						style.Height = 0; // TODO: style.HeightRatio
 					else
@@ -900,7 +924,7 @@ namespace NLGUI
 					else if (unit == "em")
 						style.MaxWidth = tmpf * style.FontSize;
 					else if (unit == "pt")
-						style.FontSize = tmpf / 0.75f;
+						style.MaxWidth = tmpf / 0.75f;
 					else if (unit == "%")
 						style.MaxWidth = 0; // TODO: style.MaxWidthRatio
 					else
@@ -918,7 +942,7 @@ namespace NLGUI
 					else if (unit == "em")
 						style.MaxHeight = tmpf * style.FontSize;
 					else if (unit == "pt")
-						style.FontSize = tmpf / 0.75f;
+						style.MaxHeight = tmpf / 0.75f;
 					else if (unit == "%")
 						style.MaxHeight = 0; // TODO: style.MaxHeightRatio
 					else
@@ -1806,30 +1830,52 @@ namespace NLGUI
 			pos++;
 		}
 	}
+	// Moves pos from the char that opens a block (or a string, isString) to the char that closes it. The blocks it enters
+	// are kept as the chars that close them, innermost last: a style of a page can nest more blocks than a recursion has
+	// stack for. No block opens inside a string, and either quote ends it.
 	static void skipBlock(const std::string &value, std::string::size_type &pos, bool isString)
 	{
+		std::string closers;
+		bool inString = isString;
+
 		char openChar = value[pos];
-		char closeChar = value[pos];
-		if (openChar == '(') closeChar = ')';
-		else if (openChar == '[') closeChar = ']';
-		else if (openChar == '{') closeChar = '}';
+		if (openChar == '(') closers += ')';
+		else if (openChar == '[') closers += ']';
+		else if (openChar == '{') closers += '}';
+		else closers += openChar;
 		pos++;
 
 		while(pos < value.size())
 		{
 			char c = value[pos];
 			if (c == '\\')
+			{
 				pos++;
-			else if (!isString && (c == '(' || c == '[' || c == '{'))
-				skipBlock(value, pos, false);
-			else if (c == closeChar)
-				break;
+			}
+			else if (inString)
+			{
+				if (c == '"' || c == '\'')
+				{
+					inString = false;
+					closers.erase(closers.size() - 1);
+					if (closers.empty())
+						return;
+				}
+			}
+			else if (c == '(' || c == '[' || c == '{')
+			{
+				closers += (c == '(') ? ')' : ((c == '[') ? ']' : '}');
+			}
+			else if (c == closers[closers.size() - 1])
+			{
+				closers.erase(closers.size() - 1);
+				if (closers.empty())
+					return;
+			}
 			else if (c == '"' || c == '\'')
 			{
-				if (isString)
-					break;
-
-				skipBlock(value, pos, true);
+				closers += c;
+				inString = true;
 			}
 
 			pos++;
@@ -1843,100 +1889,131 @@ namespace NLGUI
 	}
 
 	// ***************************************************************************
-	bool CCssStyle::cssFuncVar(std::string &func, const TStyle &styleRules, const std::set<std::string> &seenProperties) const
+	// The var() of func are replaced one after the other in a loop, so a value can use a name more than once. The value
+	// of a name and a fallback are resolved by a call of their own, with the name seen (seenProperties: a name whose
+	// value uses itself is invalid). The count of substitutions, which all the calls for one property share, ends the
+	// loop and bounds how deep the calls go.
+	bool CCssStyle::cssFuncVar(std::string &func, const TStyle &styleRules, const std::set<std::string> &seenProperties,
+	    SVarSubstitution &substitution) const
 	{
 		// TODO: fails if var() is inside string, ie '--text: ".. var(...) .."';
 
-		// start of 'var('
-		std::string::size_type pos = func.find("var(");
-		if (pos == std::string::npos)
-			return true;
-
-		// simple test to make sure 'var' is not substring
-		if (pos > 0 && (func[pos-1] != '_') && ((func[pos-1] >= 'a' && func[pos-1] <= 'z') || (func[pos-1] >= 'A' && func[pos-1] <='Z')))
-			return true;
-
-		// find closing ')'
-		std::string::size_type funcStart = pos;
-		std::string::size_type funcEnd = funcStart + 3;
-		skipBlock(func, funcEnd, false);
-
-		pos += 4;
-
-		// ',' separator
-		std::string::size_type sep = func.find_first_of(",)", pos);
-		if (sep > funcEnd)
+		bool substituted = false;
+		for (;;)
 		{
-			// unlikely
-			sep = funcEnd;
-		}
-		else if (sep + 1 == funcEnd)
-		{
-			// no whitespace between ',' and ')', ie 'var(--name,)'
-			return false;
-		}
+			// start of 'var('
+			std::string::size_type pos = func.find("var(");
+			if (pos == std::string::npos)
+				break;
 
-		// extract name
-		std::string name = func.substr(funcStart + 4, sep - pos);
-		if (seenProperties.count(name) > 0)
-			return false;
+			// simple test to make sure 'var' is not substring
+			if (pos > 0 && (func[pos - 1] != '_') && ((func[pos - 1] >= 'a' && func[pos - 1] <= 'z') || (func[pos - 1] >= 'A' && func[pos - 1] <= 'Z')))
+				break;
 
-		std::string value;
-		// if name is not defined or resolves to 'initial', use fallback
-		bool found = lookupPropertyValue(name, value, styleRules);
-		if (found) {
-			// check if substituted value has 'var()'
+			if (substitution.Count >= MaxVarSubstitutions)
+			{
+				if (!substitution.Refused)
+					nlwarning("The CSS property '%s' takes more than %u var() substitutions, it is ignored", substitution.Property.c_str(), (uint)MaxVarSubstitutions);
+				substitution.Refused = true;
+				return false;
+			}
+			substitution.Count++;
+
+			// find closing ')'
+			std::string::size_type funcStart = pos;
+			std::string::size_type funcEnd = funcStart + 3;
+			skipBlock(func, funcEnd, false);
+
+			// a var( without its ')' (a backslash at the end of the value skips past it)
+			if (funcEnd >= func.size())
+				return false;
+
+			pos += 4;
+
+			// ',' separator
+			std::string::size_type sep = func.find_first_of(",)", pos);
+			if (sep > funcEnd)
+			{
+				// unlikely
+				sep = funcEnd;
+			}
+			else if (sep + 1 == funcEnd)
+			{
+				// no whitespace between ',' and ')', ie 'var(--name,)'
+				return false;
+			}
+
+			// extract name
+			std::string name = func.substr(funcStart + 4, sep - pos);
+			if (seenProperties.count(name) > 0)
+				return false;
+
 			std::set<std::string> newSeen = seenProperties;
 			newSeen.insert(name);
-			found = cssFuncVar(value, styleRules, newSeen);
-			if (value == "initial")
-				found = false;
-		}
 
-		// --name failed and we have fallback
-		if (!found && func[sep] == ',')
-		{
-			sep++;
-			skipWhitespace(func, sep);
-
-			value = func.substr(sep, funcEnd - sep);
-			if (value.empty())
+			std::string value;
+			// if name is not defined or resolves to 'initial', use fallback
+			bool found = lookupPropertyValue(name, value, styleRules);
+			if (found)
 			{
-				found = true;
-			}
-			else
-			{
-				// check if substituted fallback has 'var()'
-				std::set<std::string> newSeen = seenProperties;
-				newSeen.insert(name);
-				found = cssFuncVar(value, styleRules, newSeen);
+				// check if substituted value has 'var()'
+				found = cssFuncVar(value, styleRules, newSeen, substitution);
 				if (value == "initial")
 					found = false;
 			}
+
+			// a refused value is not replaced by the fallback
+			if (substitution.Refused)
+				return false;
+
+			// --name failed and we have fallback
+			if (!found && func[sep] == ',')
+			{
+				sep++;
+				skipWhitespace(func, sep);
+
+				value = func.substr(sep, funcEnd - sep);
+				if (value.empty())
+				{
+					found = true;
+				}
+				else
+				{
+					// check if substituted fallback has 'var()'
+					found = cssFuncVar(value, styleRules, newSeen, substitution);
+					if (value == "initial")
+						found = false;
+				}
+			}
+
+			// invalidate property as both name and fallback failed
+			if (!found)
+				return false;
+
+			// everything before 'var(' and after ')'
+			std::string result;
+			if (funcStart > 0)
+				result = trim(func.substr(0, funcStart)) + " ";
+
+			result += trim(value);
+			if ((funcEnd + 1) < func.size())
+				result += " " + trim(func.substr(funcEnd + 1));
+
+			if (result.size() > MaxVarValueBytes)
+			{
+				if (!substitution.Refused)
+					nlwarning("The CSS property '%s' grows past %u bytes with its var() substitutions, it is ignored", substitution.Property.c_str(), (uint)MaxVarValueBytes);
+				substitution.Refused = true;
+				return false;
+			}
+
+			// check replaced string for var()
+			func.swap(result);
+			substituted = true;
 		}
 
-		// invalidate property as both name and fallback failed
-		if (!found)
-			return false;
-
-		// everything before 'var(' and after ')'
-		std::string result;
-		if (funcStart > 0)
-			result = trim(func.substr(0, funcStart)) + " ";
-
-		result += trim(value);
-		if ((funcEnd+1) < func.size())
-			result += " " + trim(func.substr(funcEnd+1));
-
-		// check replaced string for var()
-		std::set<std::string> newSeen = seenProperties;
-		newSeen.insert(name);
-		bool success = cssFuncVar(result, styleRules, newSeen);
-		if (result == "initial")
-			success = false;
-
-		func = result;
-		return success;
+		// a value that var() made 'initial'
+		return !(substituted && func == "initial");
 	}
 
 	// ***************************************************************************

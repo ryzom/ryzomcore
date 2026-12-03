@@ -894,9 +894,11 @@ namespace NLGUI
 		std::string userAgent = options.appName + "/" + options.appVersion;
 		curl_easy_setopt(curl, CURLOPT_USERAGENT, userAgent.c_str());
 
+		// the downloads are the ones of the page loaded (a load releases the ones before): a page that is not trusted
+		// does not have the client send the cookies of a trusted domain to a trusted url of its choice either
 		CUrlParser uri(download->url);
 		if (!uri.host.empty())
-			sendCookies(curl, uri.host, isTrustedUrl(uri.scheme, uri.host));
+			sendCookies(curl, uri.host, _TrustedDomain && isTrustedUrl(uri.scheme, uri.host), isTrustedDomain(uri.host));
 
 		curl_easy_setopt(curl, CURLOPT_WRITEDATA, download);
 		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, CDataDownload::writeData);
@@ -1752,6 +1754,11 @@ namespace NLGUI
 
 		// init
 		_TrustedDomain = false;
+		m_PageTrusted = false;
+		m_LoadFromUntrustedPage = false;
+		m_BrowseFromUntrustedPage = false;
+		m_PostFromUntrustedPage = false;
+		m_AskedUrlFromUntrustedPage = false;
 		_ParsingLua = false;
 		_LuaHrefHack = false;
 		_IgnoreText = false;
@@ -1764,6 +1771,8 @@ namespace NLGUI
 		_Indent.clear();
 		_LI = false;
 		_SelectOption = false;
+		m_OptionForm = -1;
+		m_OptionEntry = -1;
 		_GroupListAdaptor = nullptr;
 		_UrlFragment.clear();
 		_RefreshUrl.clear();
@@ -2501,22 +2510,46 @@ namespace NLGUI
 
 	void CGroupHTML::browse(const char *url)
 	{
+		// the user's navigation, unless browseFromPage calls it
+		bool fromUntrustedPage = m_BrowseFromUntrustedPage;
+
 		// modify undo/redo
-		pushUrlUndoRedo(url);
+		pushUrlUndoRedo(url, fromUntrustedPage);
 
 		// do the browse, with no undo/redo
-		doBrowse(url);
+		doBrowse(url, fromUntrustedPage);
+	}
+
+	// ***************************************************************************
+	void CGroupHTML::browseFromPage(const char *url, bool pageTrusted)
+	{
+		// browse() is virtual (CGroupQuickHelp completes the url) and reads it
+		m_BrowseFromUntrustedPage = !pageTrusted;
+		browse(url);
+		m_BrowseFromUntrustedPage = false;
 	}
 
 	// ***************************************************************************
 	void CGroupHTML::refresh()
 	{
+		// the url is loaded as the last load was: not trusted again when a page that is not trusted started it
 		if (!_URL.empty())
-			doBrowse(_URL.c_str(), true);
+			doBrowse(_URL.c_str(), m_LoadFromUntrustedPage, true);
 	}
 
 	// ***************************************************************************
-	void CGroupHTML::doBrowse(const char *url, bool force)
+	bool CGroupHTML::isTrustedLoad(bool trustedUrl, const std::string &url)
+	{
+		if (trustedUrl && m_LoadFromUntrustedPage)
+		{
+			nlwarning("(%s) WEB: '%s' is in a trusted domain, but a page that is not trusted opens it: it is not trusted", _Id.c_str(), url.c_str());
+			return false;
+		}
+		return trustedUrl;
+	}
+
+	// ***************************************************************************
+	void CGroupHTML::doBrowse(const char *url, bool fromUntrustedPage, bool force)
 	{
 		LOG_DL("(%s) Browsing URL : '%s'", _Id.c_str(), url);
 
@@ -2544,6 +2577,13 @@ namespace NLGUI
 		_URL = uri.toString();
 		_BrowseNextTime = true;
 		_WaitingForStylesheet = false;
+
+		// The load is the last one asked: a form post asked before it is dropped, else it would be sent with the trust
+		// of this one. A new navigation has the whole count of redirects, a redirect sets the count of its navigation
+		// after this.
+		_PostNextTime = false;
+		m_LoadFromUntrustedPage = fromUntrustedPage;
+		_RedirectsRemaining = DEFAULT_RYZOM_REDIRECT_LIMIT;
 
 		// if a BrowseTree is bound to us, try to select the node that opens this URL (auto-locate)
 		if(!_BrowseTree.empty())
@@ -3295,8 +3335,11 @@ namespace NLGUI
 		_ReadingHeadTag = false;
 		_IgnoreHeadTag = false;
 		_IgnoreBaseUrlTag = false;
+		m_BaseUrl.clear();
 		_AutoIdSeq = 0;
 		m_TableRowBackgroundColor.clear();
+		// a form post asked on the page cleared does not outlive it (an image button is not frozen while a page loads)
+		_PostNextTime = false;
 
 		paragraphChange ();
 
@@ -3504,6 +3547,9 @@ namespace NLGUI
 			if (_Forms[formId].id == _FormSubmit[button].form)
 			{
 				_PostNextTime = true;
+				// the form is one of the page shown: the post has the trust that page was rendered with (a load in
+				// flight keeps its own until the post starts)
+				m_PostFromUntrustedPage = !m_PageTrusted;
 				_PostFormId = formId;
 				_PostFormAction = _FormSubmit[button].formAction;
 				_PostFormSubmitType = _FormSubmit[button].type;
@@ -3595,7 +3641,9 @@ namespace NLGUI
 			if (_NextRefreshTime - _LastRefreshTime >= 1.0)
 			{
 				_LastRefreshTime = _NextRefreshTime;
-				doBrowse(_RefreshUrl.c_str());
+				// the <meta> refresh of the page shown (renderHtmlString clears the one of the page before), with the
+				// trust that page was rendered with
+				doBrowse(_RefreshUrl.c_str(), !m_PageTrusted);
 			}
 			else
 				nlwarning("Ignore second 0sec http-equiv refresh in a row (url '%s')", _URL.c_str());
@@ -3625,6 +3673,28 @@ namespace NLGUI
 		else
 		if (_BrowseNextTime || _PostNextTime)
 		{
+			// A post whose form is no longer on the page is dropped: it is not sent to the url of the page instead
+			if (_PostNextTime && _PostFormId >= _Forms.size())
+			{
+				nlwarning("(%s) WEB: the form %u of the post asked is no longer on the page, the post is dropped", _Id.c_str(), _PostFormId);
+				_PostNextTime = false;
+				if (!_BrowseNextTime)
+					return;
+			}
+
+			if (_PostNextTime)
+			{
+				// The url of a post is the action of its form or of its button. The post has the trust of the page whose
+				// form it is (submitForm), and the whole count of redirects.
+				const CForm &form = _Forms[_PostFormId];
+				_URL = _PostFormAction.empty() ? form.Action : _PostFormAction;
+				m_LoadFromUntrustedPage = m_PostFromUntrustedPage;
+				_RedirectsRemaining = DEFAULT_RYZOM_REDIRECT_LIMIT;
+			}
+
+			// a new load: the <base href> of the page shown does not resolve its urls (the location of a redirect)
+			m_BaseUrl.clear();
+
 			// Set timeout
 			_ConnectingTimeout = ( times.thisFrameMs / 1000.0f ) + _TimeoutValue;
 
@@ -3657,6 +3727,9 @@ namespace NLGUI
 			_TrustedDomain = isLocal ? isTrustedDomain(uri.host) : isTrustedUrl(uri.scheme, uri.host);
 			if (!_TrustedDomain && !isLocal && isTrustedDomain(uri.host))
 				nlwarning("(%s) WEB: '%s' is a trusted domain but '%s' is not https, the page is not trusted", _Id.c_str(), uri.host.c_str(), _URL.c_str());
+			// every load: a link, form, refresh or redirect of a page that is not trusted is not trusted (a local file
+			// sets its own trust the same way)
+			_TrustedDomain = isTrustedLoad(_TrustedDomain, _URL);
 			_DocumentDomain = uri.host;
 
 			// file is probably from bnp (ingame help)
@@ -3670,8 +3743,6 @@ namespace NLGUI
 				if (_PostNextTime)
 				{
 					buildHTTPPostParams(formfields);
-					// _URL is set from form.Action
-					finalUrl = _URL;
 				}
 				else
 				{
@@ -3693,6 +3764,8 @@ namespace NLGUI
 		// Add text area text
 		uint i;
 
+		// handle() drops a post whose form is gone, and has made the action of the form (or of the button: we only do
+		// POST) the url, with its trust
 		if (_PostFormId >= _Forms.size())
 		{
 			nlwarning("(%s) invalid form index %d, _Forms %d", _Id.c_str(), _PostFormId, _Forms.size());
@@ -3700,15 +3773,6 @@ namespace NLGUI
 		}
 		// Ref the form
 		CForm &form = _Forms[_PostFormId];
-
-		// button can override form action url (and methor, but we only do POST)
-		_URL = upgradeInsecureUrl(_PostFormAction.empty() ? form.Action : _PostFormAction);
-
-		CUrlParser uri(_URL);
-		_TrustedDomain = isTrustedUrl(uri.scheme, uri.host);
-		if (!_TrustedDomain && isTrustedDomain(uri.host))
-			nlwarning("(%s) WEB: '%s' is a trusted domain but the form action '%s' is not https, the page is not trusted", _Id.c_str(), uri.host.c_str(), _URL.c_str());
-		_DocumentDomain = uri.host;
 
 		for (i=0; i<form.Entries.size(); i++)
 		{
@@ -3762,7 +3826,7 @@ namespace NLGUI
 						if (ig)
 						{
 							CCtrlBaseButton *cb = dynamic_cast<CCtrlBaseButton *>(ig->getCtrl("b"));
-							if (cb && cb->getPushed())
+							if (cb && cb->getPushed() && j < form.Entries[i].SelectValues.size())
 								formfields.add(form.Entries[i].Name, form.Entries[i].SelectValues[j]);
 						}
 					}
@@ -3821,7 +3885,8 @@ namespace NLGUI
 
 		LOG_DL("browse local file '%s'", filename.c_str());
 
-		_TrustedDomain = true;
+		// a file of the game data, not trusted when a page that is not trusted opens it
+		_TrustedDomain = isTrustedLoad(true, filename);
 		_DocumentDomain = "localhost";
 
 		CIFile in;
@@ -3909,7 +3974,7 @@ namespace NLGUI
 		curl_easy_setopt(curl, CURLOPT_USERAGENT, userAgent.c_str());
 
 		// Cookies
-		sendCookies(curl, _DocumentDomain, _TrustedDomain);
+		sendCookies(curl, _DocumentDomain, _TrustedDomain, isTrustedDomain(_DocumentDomain));
 
 		// Referer
 		if (!referer.empty())
@@ -3978,8 +4043,6 @@ namespace NLGUI
 		int NewRunningCurls = 0;
 		curl_multi_perform(MultiCurl, &NewRunningCurls);
 		RunningCurls++;
-
-		_RedirectsRemaining = DEFAULT_RYZOM_REDIRECT_LIMIT;
 	}
 
 	// ***************************************************************************
@@ -4013,7 +4076,7 @@ namespace NLGUI
 			CStrictTransportSecurity::getInstance()->setFromHeader(uri.host, _CurlWWW->getHSTSHeader());
 		}
 
-		receiveCookies(_CurlWWW->Request, _DocumentDomain, _TrustedDomain);
+		receiveCookies(_CurlWWW->Request, _DocumentDomain, _TrustedDomain, isTrustedDomain(_DocumentDomain));
 
 		long code;
 		curl_easy_getinfo(_CurlWWW->Request, CURLINFO_RESPONSE_CODE, &code);
@@ -4021,7 +4084,8 @@ namespace NLGUI
 
 		if ((code >= 301 && code <= 303) || code == 307 || code == 308)
 		{
-			if (_RedirectsRemaining < 0)
+			// DEFAULT_RYZOM_REDIRECT_LIMIT redirects are followed, the next one is refused
+			if (_RedirectsRemaining <= 0)
 			{
 				browseError(string("Redirect limit reached : " + _URL).c_str());
 				return;
@@ -4039,10 +4103,12 @@ namespace NLGUI
 			LOG_DL("(%s) request (%d) redirected to (len %d) '%s'", _Id.c_str(), _RedirectsRemaining, location.size(), location.c_str());
 			location = getAbsoluteUrl(location);
 
-			_PostNextTime = false;
-			_RedirectsRemaining--;
-
-			doBrowse(location.c_str());
+			// The location has the trust of the request redirected: a server that is not trusted cannot have the client
+			// open a trusted url with the player's credentials. It continues the count of redirects of its navigation,
+			// which doBrowse starts again.
+			sint redirectsRemaining = _RedirectsRemaining - 1;
+			doBrowse(location.c_str(), !_TrustedDomain);
+			_RedirectsRemaining = redirectsRemaining;
 		}
 		else if ( (code < 200 || code >= 300) )
 		{
@@ -4089,7 +4155,8 @@ namespace NLGUI
 		CUrlParser uri(data->url);
 		if (!uri.host.empty())
 		{
-			receiveCookies(data->data->Request, uri.host, isTrustedUrl(uri.scheme, uri.host));
+			// with the trust its request was sent with (startCurlDownload)
+			receiveCookies(data->data->Request, uri.host, _TrustedDomain && isTrustedUrl(uri.scheme, uri.host), isTrustedDomain(uri.host));
 		}
 
 		long code = -1;
@@ -4137,6 +4204,8 @@ namespace NLGUI
 							uri.inherit(data->url);
 							location = uri.toString();
 						}
+						// as the url of the download was, and as the location of a page is
+						location = upgradeInsecureUrl(location);
 
 						// clear old request state, and curl easy handle
 						delete data->data;
@@ -4271,6 +4340,9 @@ namespace NLGUI
 
 		//TGameTime renderStart = CTime::getLocalTime();
 
+		// the page shown from now on, and the trust of its links, forms and refresh
+		m_PageTrusted = _TrustedDomain;
+
 		// clear previous state and page
 		beginBuild();
 		removeContent();
@@ -4322,6 +4394,7 @@ namespace NLGUI
 		if (trim(html).empty())
 		{
 			// clear the page
+			m_PageTrusted = _TrustedDomain;
 			beginBuild();
 
 			// clear previous page and state
@@ -4560,17 +4633,21 @@ namespace NLGUI
 	}
 
 	// ***************************************************************************
-	void	CGroupHTML::pushUrlUndoRedo(const std::string &url)
+	void	CGroupHTML::pushUrlUndoRedo(const std::string &url, bool fromUntrustedPage)
 	{
-		// if same url, no op
+		// if same url, no op, but for the way it is opened now
 		if(url==_AskedUrl)
+		{
+			m_AskedUrlFromUntrustedPage = fromUntrustedPage;
 			return;
+		}
 
 		// erase any redo, push undo, set current
 		_BrowseRedo.clear();
 		if(!_AskedUrl.empty())
-			_BrowseUndo.push_back(_AskedUrl);
+			_BrowseUndo.push_back(SHistoryUrl(_AskedUrl, m_AskedUrlFromUntrustedPage));
 		_AskedUrl= url;
+		m_AskedUrlFromUntrustedPage = fromUntrustedPage;
 
 		// limit undo
 		while(_BrowseUndo.size()>MaxUrlUndoRedo)
@@ -4588,16 +4665,17 @@ namespace NLGUI
 
 		// push to redo, pop undo, and set current
 		if (!_AskedUrl.empty())
-			_BrowseRedo.push_front(_AskedUrl);
+			_BrowseRedo.push_front(SHistoryUrl(_AskedUrl, m_AskedUrlFromUntrustedPage));
 
-		_AskedUrl= _BrowseUndo.back();
+		_AskedUrl = _BrowseUndo.back().Url;
+		m_AskedUrlFromUntrustedPage = _BrowseUndo.back().FromUntrustedPage;
 		_BrowseUndo.pop_back();
 
 		// update buttons validation
 		updateUndoRedoButtons();
 
-		// and then browse the undoed url, with no undo/redo
-		doBrowse(_AskedUrl.c_str());
+		// and then browse the undoed url, with no undo/redo, opened as it was the first time
+		doBrowse(_AskedUrl.c_str(), m_AskedUrlFromUntrustedPage);
 	}
 
 	// ***************************************************************************
@@ -4607,15 +4685,16 @@ namespace NLGUI
 			return;
 
 		// push to undo, pop redo, and set current
-		_BrowseUndo.push_back(_AskedUrl);
-		_AskedUrl= _BrowseRedo.front();
+		_BrowseUndo.push_back(SHistoryUrl(_AskedUrl, m_AskedUrlFromUntrustedPage));
+		_AskedUrl = _BrowseRedo.front().Url;
+		m_AskedUrlFromUntrustedPage = _BrowseRedo.front().FromUntrustedPage;
 		_BrowseRedo.pop_front();
 
 		// update buttons validation
 		updateUndoRedoButtons();
 
-		// and then browse the redoed url, with no undo/redo
-		doBrowse(_AskedUrl.c_str());
+		// and then browse the redoed url, with no undo/redo, opened as it was the first time
+		doBrowse(_AskedUrl.c_str(), m_AskedUrlFromUntrustedPage);
 	}
 
 	// ***************************************************************************
@@ -4745,7 +4824,11 @@ namespace NLGUI
 		CLuaIHM::checkArgType(ls, funcName, 1, LUA_TSTRING);
 		std::string html = ls.toString(1);
 
-		// Always trust domain if rendered from lua
+		// Always trust domain if rendered from lua. The html takes the place of a page still loading, which is stopped:
+		// its answer would come with this trust (the ryzomId cookie taken, its text/lua run), and a form post asked on
+		// the page replaced is dropped.
+		releaseDownloads();
+		_PostNextTime = false;
 		_TrustedDomain = true;
 		renderHtmlString(html);
 
@@ -5139,7 +5222,8 @@ namespace NLGUI
 		if (uri.isAbsolute())
 			return url;
 
-		uri.inherit(_URL);
+		// against the <base href> of the page when it gives one
+		uri.inherit(m_BaseUrl.empty() ? _URL : m_BaseUrl);
 
 		return uri.toString();
 	}
@@ -5609,10 +5693,12 @@ namespace NLGUI
 
 		if (elm.hasNonEmptyAttribute("href"))
 		{
+			// The base resolves the relative urls of the page (getAbsoluteUrl), it does not become the url of the page:
+			// the refresh would load it, with the trust of the url of the page
 			CUrlParser uri(elm.getAttribute("href"));
 			if (uri.isAbsolute())
 			{
-				_URL = uri.toString();
+				m_BaseUrl = uri.toString();
 				_IgnoreBaseUrlTag = true;
 			}
 		}
@@ -5924,9 +6010,13 @@ namespace NLGUI
 
 		if (elm.hasNonEmptyAttribute("size"))
 		{
-			uint fontsize;
-			fromString(elm.getAttribute("size"), fontsize);
-			_Style.Current.FontSize = fontsize;
+			// a size in pixels, within the sizes the font manager renders (an unreadable one leaves the size)
+			std::string size = elm.getAttribute("size");
+			float fontSize;
+			if (fromString(size, fontSize))
+				_Style.Current.FontSize = CCssStyle::clampFontSize(fontSize, size);
+			else
+				nlwarning("(%s) <font size=\"%s\"> is not a number, ignored", _Id.c_str(), size.c_str());
 		}
 	}
 
@@ -6159,6 +6249,10 @@ namespace NLGUI
 				formId = _Forms.back().id;
 			}
 
+			// as the action of a form (htmlFORM) and of a <button> (htmlBUTTON)
+			if (!formAction.empty())
+				formAction = getAbsoluteUrl(formAction);
+
 			insertFormImageButton(name, tooltip, src, over, formId, formAction, minWidth, templateName);
 		}
 		else if (type == "button" || type == "submit")
@@ -6171,6 +6265,10 @@ namespace NLGUI
 			if (formId.empty() && _FormOpen) {
 				formId = _Forms.back().id;
 			}
+
+			// as the action of a form (htmlFORM) and of a <button> (htmlBUTTON)
+			if (!formAction.empty())
+				formAction = getAbsoluteUrl(formAction);
 
 			insertFormTextButton(name, tooltip, value, formId, formAction, minWidth, templateName);
 		}
@@ -6515,51 +6613,72 @@ namespace NLGUI
 	{
 		_SelectOption = true;
 		_SelectOptionStr.clear();
+		m_OptionForm = -1;
+		m_OptionEntry = -1;
 
 		// Got one form ?
 		if (_Forms.empty() || _Forms.back().Entries.empty())
 			return;
 
-		_Forms.back().Entries.back().SelectValues.push_back(elm.getAttribute("value"));
+		// The option belongs to the select the form has last, and only to a select (the options of a <datalist> have no
+		// control to go in): </option> acts on that entry, as a control inside the option adds an entry of its own
+		CForm::CEntry &entry = _Forms.back().Entries.back();
+		if (!entry.ComboBox && !entry.SelectBox)
+			return;
+		m_OptionForm = (sint32)_Forms.size() - 1;
+		m_OptionEntry = (sint32)_Forms.back().Entries.size() - 1;
+
+		entry.SelectValues.push_back(elm.getAttribute("value"));
 
 		if (elm.hasAttribute("selected"))
-			_Forms.back().Entries.back().InitialSelection = (sint)_Forms.back().Entries.back().SelectValues.size() - 1;
+			entry.InitialSelection = (sint)entry.SelectValues.size() - 1;
 
 		if (elm.hasAttribute("disabled"))
-			_Forms.back().Entries.back().sbOptionDisabled = (sint)_Forms.back().Entries.back().SelectValues.size() - 1;
+			entry.sbOptionDisabled = (sint)entry.SelectValues.size() - 1;
 	}
 
 	void CGroupHTML::htmlOPTIONend(const CHtmlElement &elm)
 	{
-		if (_Forms.empty() || _Forms.back().Entries.empty())
+		_SelectOption = false;
+
+		// the entry of the select that <option> gave a value to (htmlOPTION)
+		sint32 formIndex = m_OptionForm;
+		sint32 entryIndex = m_OptionEntry;
+		m_OptionForm = -1;
+		m_OptionEntry = -1;
+		if (formIndex < 0 || formIndex >= (sint32)_Forms.size() || entryIndex < 0 || entryIndex >= (sint32)_Forms[formIndex].Entries.size())
+			return;
+
+		CForm::CEntry &entry = _Forms[formIndex].Entries[entryIndex];
+		if (entry.SelectValues.empty())
 			return;
 
 		// use option text as value
 		if (!elm.hasAttribute("value"))
 		{
-			_Forms.back().Entries.back().SelectValues.back() = _SelectOptionStr;
+			entry.SelectValues.back() = _SelectOptionStr;
 		}
 
 		// insert the parsed text into the select control
-		CDBGroupComboBox *cb = _Forms.back().Entries.back().ComboBox;
+		CDBGroupComboBox *cb = entry.ComboBox;
 		if (cb)
 		{
 			uint lineIndex = cb->getNumTexts();
 			cb->addText(_SelectOptionStr);
-			if (_Forms.back().Entries.back().sbOptionDisabled == lineIndex)
+			if (entry.sbOptionDisabled == (sint)lineIndex)
 			{
 				cb->setGrayed(lineIndex, true);
 			}
 		}
 		else
 		{
-			CGroupMenu *sb = _Forms.back().Entries.back().SelectBox;
+			CGroupMenu *sb = entry.SelectBox;
 			if (sb)
 			{
 				uint lineIndex = sb->getNumLine();
 				sb->addLine(_SelectOptionStr, "", "");
 
-				if (_Forms.back().Entries.back().sbOptionDisabled == lineIndex)
+				if (entry.sbOptionDisabled == (sint)lineIndex)
 				{
 					sb->setGrayedLine(lineIndex, true);
 				}
@@ -6572,7 +6691,7 @@ namespace NLGUI
 						CCtrlButton *cb = dynamic_cast<CCtrlButton *>(ig->getCtrl("b"));
 						if (cb)
 						{
-							if (_Forms.back().Entries.back().sbMultiple)
+							if (entry.sbMultiple)
 							{
 								cb->setType(CCtrlButton::ToggleButton);
 								cb->setTexture(DefaultCheckBoxBitmapNormal);
@@ -6586,13 +6705,13 @@ namespace NLGUI
 								cb->setTexturePushed(DefaultRadioButtonBitmapPushed);
 								cb->setTextureOver(DefaultRadioButtonBitmapOver);
 
-								if (_Forms.back().Entries.back().sbRBRef == nullptr)
-									_Forms.back().Entries.back().sbRBRef = cb;
+								if (entry.sbRBRef == nullptr)
+									entry.sbRBRef = cb;
 
-								cb->initRBRefFromRadioButton(_Forms.back().Entries.back().sbRBRef);
+								cb->initRBRefFromRadioButton(entry.sbRBRef);
 							}
 
-							cb->setPushed(_Forms.back().Entries.back().InitialSelection == lineIndex);
+							cb->setPushed(entry.InitialSelection == (sint)lineIndex);
 							sb->setUserGroupLeft(lineIndex, ig);
 						}
 						else
@@ -6947,8 +7066,8 @@ namespace NLGUI
 		_Cells.back()->VAlign = _CellParams.back().VAlign;
 		_Cells.back()->LeftMargin = _CellParams.back().LeftMargin;
 		_Cells.back()->NoWrap = _CellParams.back().NoWrap;
-		_Cells.back()->ColSpan = std::max(1, _Cells.back()->ColSpan);
-		_Cells.back()->RowSpan = std::max(1, _Cells.back()->RowSpan);
+		_Cells.back()->ColSpan = CGroupCell::limitSpan(_Cells.back()->ColSpan, CGroupCell::MaxColSpan, "colspan");
+		_Cells.back()->RowSpan = CGroupCell::limitSpan(_Cells.back()->RowSpan, CGroupCell::MaxRowSpan, "rowspan");
 		_Cells.back()->Height = _CellParams.back().Height;
 
 		float temp;

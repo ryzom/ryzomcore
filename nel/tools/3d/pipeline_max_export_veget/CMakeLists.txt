@@ -19,6 +19,7 @@ ADD_EXECUTABLE(pipeline_max_export_veget
 TARGET_LINK_LIBRARIES(pipeline_max_export_veget
 	pipeline_max
 	pipeline_max_export_common
+	nel_material
 	NeL::misc
 	NeL::3d
 )

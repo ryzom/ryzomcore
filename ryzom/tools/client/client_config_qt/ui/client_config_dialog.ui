@@ -91,17 +91,8 @@
            <height>61</height>
           </size>
          </property>
-         <property name="font">
-          <font>
-           <pointsize>20</pointsize>
-           <weight>50</weight>
-           <italic>true</italic>
-           <bold>false</bold>
-           <stylestrategy>PreferAntialias</stylestrategy>
-          </font>
-         </property>
          <property name="styleSheet">
-          <string notr="true">background-image: url(:/resources/top_right.png);</string>
+          <string notr="true">border-image: url(:/resources/top_right.png) 0 0 0 0 stretch stretch;</string>
          </property>
          <property name="text">
           <string>General</string>
@@ -118,8 +109,14 @@
           <widget class="QTreeWidget" name="treeWidget">
            <property name="minimumSize">
             <size>
-             <width>171</width>
+             <width>252</width>
              <height>431</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>252</width>
+             <height>16777215</height>
             </size>
            </property>
            <attribute name="headerVisible">
@@ -130,76 +127,12 @@
              <string>Category</string>
             </property>
            </column>
-           <item>
-            <property name="text">
-             <string>General</string>
-            </property>
-            <property name="font">
-             <font>
-              <weight>75</weight>
-              <bold>true</bold>
-             </font>
-            </property>
-           </item>
-           <item>
-            <property name="text">
-             <string>Display</string>
-            </property>
-            <property name="font">
-             <font>
-              <weight>75</weight>
-              <bold>true</bold>
-             </font>
-            </property>
-            <item>
-             <property name="text">
-              <string>Display details</string>
-             </property>
-            </item>
-            <item>
-             <property name="text">
-              <string>Display advanced</string>
-             </property>
-            </item>
-           </item>
-           <item>
-            <property name="text">
-             <string>Sound</string>
-            </property>
-            <property name="font">
-             <font>
-              <weight>75</weight>
-              <bold>true</bold>
-             </font>
-            </property>
-           </item>
-           <item>
-            <property name="text">
-             <string>System information</string>
-            </property>
-            <property name="font">
-             <font>
-              <weight>75</weight>
-              <bold>true</bold>
-             </font>
-            </property>
-            <item>
-             <property name="text">
-              <string>OpenGL information</string>
-             </property>
-            </item>
-            <item>
-             <property name="text">
-              <string>Direct3D information</string>
-             </property>
-            </item>
-           </item>
           </widget>
          </item>
          <item>
           <widget class="QStackedWidget" name="CategoryStackedWidget">
            <property name="sizePolicy">
-            <sizepolicy hsizetype="Minimum" vsizetype="Minimum">
+            <sizepolicy hsizetype="MinimumExpanding" vsizetype="Minimum">
              <horstretch>0</horstretch>
              <verstretch>0</verstretch>
             </sizepolicy>
@@ -230,14 +163,33 @@
           </spacer>
          </item>
          <item>
-          <widget class="QDialogButtonBox" name="buttonBox">
-           <property name="standardButtons">
-            <set>QDialogButtonBox::Cancel|QDialogButtonBox::Ok</set>
+          <widget class="QPushButton" name="okButton">
+           <property name="uxtKey" stdset="0">
+            <string notr="true">uiConfigOK</string>
+           </property>
+           <property name="text">
+            <string>OK</string>
+           </property>
+           <property name="default">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="cancelButton">
+           <property name="uxtKey" stdset="0">
+            <string notr="true">uiConfigCancel</string>
+           </property>
+           <property name="text">
+            <string>Cancel</string>
            </property>
           </widget>
          </item>
          <item>
           <widget class="QPushButton" name="applyButton">
+           <property name="uxtKey" stdset="0">
+            <string notr="true">uiConfigApply</string>
+           </property>
            <property name="enabled">
             <bool>false</bool>
            </property>
@@ -248,6 +200,9 @@
          </item>
          <item>
           <widget class="QPushButton" name="defaultButton">
+           <property name="uxtKey" stdset="0">
+            <string notr="true">uiConfigDefault</string>
+           </property>
            <property name="text">
             <string>Default</string>
            </property>
@@ -255,6 +210,9 @@
          </item>
          <item>
           <widget class="QPushButton" name="playButton">
+           <property name="uxtKey" stdset="0">
+            <string notr="true">uiConfigLaunch</string>
+           </property>
            <property name="text">
             <string>Play Ryzom</string>
            </property>

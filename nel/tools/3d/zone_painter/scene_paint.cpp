@@ -518,17 +518,15 @@ bool authoredAABB(const std::vector<SPaintZone> &zones, size_t begin, size_t end
 }
 
 /**
- * Deep-free a loaded .max: Scene / ClassDirectory3 / DllDirectory, then the struct.
- * Same teardown order as loadMaxFile's own failure path. Never call on
- * loadMaxFileCached results (cache owns those). Callers must not hold zone Node or
- * carrier pointers into the scene (free only after the working set no longer does).
+ * Deep-free a loaded .max (its document, or Scene / ClassDirectory3 / DllDirectory), then
+ * the struct. Never call on loadMaxFileCached results (cache owns those). Callers must not
+ * hold zone Node or carrier pointers into the scene (free only after the working set no
+ * longer does).
  */
 void freeLoadedMax(PMAXLOAD::SLoadedMax *lm)
 {
 	if (!lm) return;
-	delete lm->Scene;
-	delete lm->Cd;
-	delete lm->Dll;
+	PMAXLOAD::freeLoadedMax(*lm);
 	delete lm;
 }
 

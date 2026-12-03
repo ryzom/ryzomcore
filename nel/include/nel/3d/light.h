@@ -161,7 +161,8 @@ public:
 	}
 
 	/**
-	  * Set the cutoff of the light in radian. Should be between [0, Pi/2]. Used only for SpotLight.
+	  * Set the cutoff of the light in radian. Should be between [0, Pi/2]. Used only for SpotLight. The drivers light
+	  * a cutoff between Pi/2 and Pi as Pi/2 (a half space), and one of Pi or more as no cone.
 	  */
 	void setCutoff (float cutoff)
 	{

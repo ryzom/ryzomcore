@@ -1020,17 +1020,29 @@ void CWaterModel::setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, c
 	// select a water FP variant on this flag); legacy envmap draws keep the
 	// texture-alpha semantics
 	CWaterModel::_WaterMat.setWaterCalcReflectivity(planar || envCalc);
+	// A reflection-capable surface without its reflection pass may draw the
+	// scene water envmap, the sky the application renders, instead of its own
+	// envmap, where the reflection would draw: from above, with the calculated
+	// reflectivity. It is rendered only while water uses it.
+	const bool sceneEnvFallback = envCalc
+	    && scene->getWaterReflectionManager().getEnvMapFallback() && isReflectionCapable();
+	CWaterEnvMap *fallbackEnvMap = (!planar && sceneEnvFallback) ? scene->useWaterEnvMap() : nullptr;
 	if (planar)
 	{
 		CWaterModel::_WaterMat.setTexture(2, _PlanarReflection->Texture);
+	}
+	else if (fallbackEnvMap)
+	{
+		CWaterModel::_WaterMat.setTexture(2, fallbackEnvMap->getEnvMap2D());
 	}
 	else if (!above && shape->_EnvMap[1])
 	{
 		if (shape->_UsesSceneWaterEnvMap[1] || scene->getForceWaterEnvMap())
 		{
-			if (scene->getWaterEnvMap())
+			CWaterEnvMap *envMap = scene->useWaterEnvMap();
+			if (envMap)
 			{
-				CWaterModel::_WaterMat.setTexture(2, scene->getWaterEnvMap()->getEnvMap2D());
+				CWaterModel::_WaterMat.setTexture(2, envMap->getEnvMap2D());
 			}
 			else
 			{
@@ -1046,9 +1058,10 @@ void CWaterModel::setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, c
 	{
 		if (shape->_UsesSceneWaterEnvMap[0] || scene->getForceWaterEnvMap())
 		{
-			if (scene->getWaterEnvMap())
+			CWaterEnvMap *envMap = scene->useWaterEnvMap();
+			if (envMap)
 			{
-				CWaterModel::_WaterMat.setTexture(2, scene->getWaterEnvMap()->getEnvMap2D());
+				CWaterModel::_WaterMat.setTexture(2, envMap->getEnvMap2D());
 			}
 			else
 			{
@@ -1062,7 +1075,7 @@ void CWaterModel::setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, c
 	}
 	shape->envMapUpdate();
 	// retrieve current time
-	double date  = scene->getCurrentTime();
+	double date = scene->getCurrentTime(UScene::AnimateWater);
 
 	// Check if the compiled VP uses the UBO path
 	bool vpUBO = program->source() && program->source()->Features.OnlyUBOs;
@@ -1156,9 +1169,10 @@ void CWaterModel::setupSimpleRender(CWaterShape *shape, const NLMISC::CVector &o
 	{
 		if (shape->_UsesSceneWaterEnvMap[1] || scene->getForceWaterEnvMap())
 		{
-			if (scene->getWaterEnvMap())
+			CWaterEnvMap *envMap = scene->useWaterEnvMap();
+			if (envMap)
 			{
-				_SimpleWaterMat.setTexture(0, scene->getWaterEnvMap()->getEnvMap2D());
+				_SimpleWaterMat.setTexture(0, envMap->getEnvMap2D());
 			}
 			else
 			{
@@ -1174,9 +1188,10 @@ void CWaterModel::setupSimpleRender(CWaterShape *shape, const NLMISC::CVector &o
 	{
 		if (shape->_UsesSceneWaterEnvMap[0] || scene->getForceWaterEnvMap())
 		{
-			if (scene->getWaterEnvMap())
+			CWaterEnvMap *envMap = scene->useWaterEnvMap();
+			if (envMap)
 			{
-				_SimpleWaterMat.setTexture(0, scene->getWaterEnvMap()->getEnvMap2D());
+				_SimpleWaterMat.setTexture(0, envMap->getEnvMap2D());
 			}
 			else
 			{
@@ -1208,7 +1223,7 @@ void CWaterModel::setupSimpleRender(CWaterShape *shape, const NLMISC::CVector &o
 		_SimpleWaterMat.setTexture(1, _EmbossTexture);
 		_SimpleWaterMat.setTexCoordGen(1, true);
 		_SimpleWaterMat.setTexCoordGenMode(1, CMaterial::TexCoordGenObjectSpace);
-		double date  = scene->getCurrentTime();
+		double date = scene->getCurrentTime(UScene::AnimateWater);
 		CMatrix texMat;
 		texMat.scale(CVector(shape->_HeightMapScale[1].x, shape->_HeightMapScale[1].y, 1.f));
 		texMat.setPos(CVector(fmodf(shape->_HeightMapScale[1].x * obsPos.x, 1.f) + (float) fmod(date * shape->_HeightMapSpeed[1].x, 1),
@@ -1634,7 +1649,7 @@ uint CWaterModel::fillVBSoft(void *datas, uint startTri)
 	NLMISC::CVector eye(0.f, 0.f, - denom);
 	CVector R;
 	CScene *scene = getOwnerScene();
-	double date = WATER_WAVE_SPEED * scene->getCurrentTime();
+	double date = WATER_WAVE_SPEED * scene->getCurrentTime(UScene::AnimateWater);
 	if (!_ClippedTriNumVerts.empty())
 	{
 		const CVector2f *currVert =  &_ClippedTris.front();
@@ -2306,7 +2321,7 @@ void	CWaveMakerModel::traverseAnimDetail()
 	if (ownerScene->getFrameId() == _LastFrameId)
 		return;
 	_LastFrameId = ownerScene->getFrameId();
-	const TAnimationTime deltaT  = std::min(ownerScene->getEllapsedTime(), (TAnimationTime) whm.getPropagationTime());
+	const TAnimationTime deltaT = std::min(ownerScene->getEllapsedTime(UScene::AnimateWater), (TAnimationTime)whm.getPropagationTime());
 	_Time += deltaT;
 	if (!wms->_ImpulsionMode)
 	{

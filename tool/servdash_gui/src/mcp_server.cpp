@@ -927,7 +927,18 @@ void CMcpServer::onClientChanged()
 
 void CMcpServer::onDiscoveryTick()
 {
-	for (const Registry::CRecord &record : Registry::read())
+	QVector<Registry::CRecord> records;
+	QString error;
+	if (!Registry::read(records, error))
+	{
+		// said once; the next ticks look again, the folder may be put right meanwhile
+		if (!m_RegistryWarned)
+			std::fprintf(stderr, "%s\n", qPrintable(error));
+		m_RegistryWarned = true;
+		return;
+	}
+	m_RegistryWarned = false;
+	for (const Registry::CRecord &record : records)
 	{
 		if (m_Dashes.contains(record.Id))
 			continue;
@@ -960,7 +971,10 @@ void CMcpServer::onClientGone()
 	const QString id = client->record().Id;
 	if (!client->everConnected())
 	{
-		std::fprintf(stderr, "cannot reach the dashboard '%s' at %s\n", qPrintable(client->record().Title), qPrintable(client->record().Endpoint));
+		if (!client->failure().isEmpty())
+			std::fprintf(stderr, "cannot attach to the dashboard '%s': %s\n", qPrintable(client->record().Title), qPrintable(client->failure()));
+		else
+			std::fprintf(stderr, "cannot reach the dashboard '%s' at %s\n", qPrintable(client->record().Title), qPrintable(client->record().Endpoint));
 		m_RetryAfter.insert(id, QDeadlineTimer(s_RetryIntervalMs));
 	}
 	m_Dashes.remove(id);
@@ -977,7 +991,10 @@ bool CMcpServer::startDashboardProcess(const QString &iniPath, QString &error)
 		return false;
 	}
 	const QString id = Registry::idFor(info.absoluteFilePath());
-	for (const Registry::CRecord &record : Registry::read())
+	QVector<Registry::CRecord> records;
+	if (!Registry::read(records, error))
+		return false;
+	for (const Registry::CRecord &record : records)
 		if (record.Id == id)
 			return false;
 	// a window of this tool for the ini, detached: it outlives the server

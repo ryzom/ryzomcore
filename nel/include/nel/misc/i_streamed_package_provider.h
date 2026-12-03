@@ -32,8 +32,9 @@ public:
 	/// Download a file. This call is blocking
 	/// filePath: [out] ex. /games/nel/stream/00/00/000000000..
 	/// hash: [in]
+	/// size: [in] size of the file, as the package gives it
 	/// name: [in] name for debugging purposes
-	virtual bool getFile(std::string &filePath, const CHashKey &hash, const std::string &name = "") = 0;
+	virtual bool getFile(std::string &filePath, const CHashKey &hash, uint32 size, const std::string &name = "") = 0;
 	
 }; /* class IStreamedPackageProvider */
 

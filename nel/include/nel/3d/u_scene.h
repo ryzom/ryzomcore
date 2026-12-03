@@ -182,11 +182,45 @@ public:
 	  */
 	virtual void			updateWaitingInstances(double systemTimeEllapsed) = 0;
 
+	/** The kinds of animation that the time of animate() moves, a flag each: animate() takes a combination of them. A
+	 *	kind left out of a call stands still until a call names it again, and goes on from where it stood then.
+	 */
+	enum TAnimateFlag
+	{
+		/// Flares fading in and out as they come into view and leave it (the turn of a flare that fades is part of it)
+		AnimateFlares = 0x01,
+		/// Shadow maps fading in and out as their casters come and go (the shadow distance, the casters on screen)
+		AnimateShadowFades = 0x02,
+		/// Particle systems: their step. What a system draws at random in each frame, unless its particles keep it, still
+		/// changes from frame to frame while they are left out, as when the time given does not move
+		AnimateParticles = 0x04,
+		/// Water surfaces (the scroll of their maps) and the waves of the wave makers
+		AnimateWater = 0x08,
+		/// What the wind moves: meshes with the wind tree vertex program, the vegetables of landscapes
+		AnimateWind = 0x10,
+		/// Shapes that play their animation by themselves (CMeshBase::getAutoAnim): the scene sets the time of their
+		/// channel mixer from the time of this kind. Left out, the mixers of the automatic animation set stand still,
+		/// and a mixer an application gave the instance (registerToChannelMixer) keeps the time the application sets.
+		AnimateAutoAnimations = 0x20,
+		/// The animated lightmaps of the automatic animation set, and the point lights of instance groups that follow them
+		AnimateLightmaps = 0x40,
+		/// Remanence trails: their samples, how they unroll and roll up
+		AnimateTrails = 0x80,
+		/// Every kind: what animate(time) moves
+		AnimateAll = 0xff
+	};
 
 	/**
-	 *	Set the animation time for lightmap and Particle System animation.
+	 *	Set the animation time for lightmap and Particle System animation: animate(time, AnimateAll).
 	 */
 	virtual	void			animate (TGlobalAnimationTime time) =0;
+
+	/** Animates the kinds of animation that flags names (TAnimateFlag) by the time since the last call, and holds the
+	 *	others still: a kind left out of a call has an elapsed time of 0, and its time does not move. A kind named again
+	 *	goes on from where it stood, by the time since the last call, whatever kinds that call named: the time it
+	 *	stood still is not made up. Each call is a frame of the scene, whatever it names.
+	 */
+	virtual void animate(TGlobalAnimationTime time, uint32 flags) = 0;
 
 	//@}
 
@@ -678,6 +712,7 @@ public:
 
 	/// \name Realtime planar water reflections
 	// @{
+	// clang-format off
 	/** Maximum number of water planes rendered with realtime planar reflection
 	  * per frame, largest on-screen planes prioritized.
 	  * -1 = unlimited, 0 = no reflection passes (default -1); reflection-capable
@@ -703,11 +738,26 @@ public:
 	  * as well as later ones; an empty list (default) lists none. */
 	virtual void		  setRealtimeWaterReflectionShapes(const std::vector<std::string> &shapeNames) = 0;
 	virtual const std::vector<std::string> &getRealtimeWaterReflectionShapes() const = 0;
-	/** Select the water planes to reflect this frame and save the scene and
-	  * driver state; returns the number of reflection passes to render.
+	/** A reflection-capable surface that gets no reflection pass draws the
+	  * scene water envmap (setWaterEnvMap) instead of its own envmap, when
+	  * the scene has one (default false). Keep that envmap updated
+	  * (updateWaterEnvMaps) while this is on. */
+	virtual void		  setRealtimeWaterReflectionEnvMapFallback(bool envMapFallback) = 0;
+	virtual bool		  getRealtimeWaterReflectionEnvMapFallback() const = 0;
+	/** The alpha of the reflection textures: the reflectivity of the water on
+	  * hardware without the calculated reflectivity, where the water blends
+	  * its reflection by the texture alpha. An envmap that stands in for the
+	  * reflection takes it too (UWaterEnvMap::setAlpha), so that the fallback
+	  * matches the reflection there. */
+	static const uint8	  WaterReflectionAlpha = 192;
+	/** Select the water planes to reflect this frame; returns the number of
+	  * reflection passes to render.
 	  * Call once per frame before the scene render (in the scene
 	  * reflections pass of the render loop), with the scene camera set up
-	  * for the frame. For each pass, call beginWaterReflectionPass(), render
+	  * for the frame. In fixed allocation mode the passes get their tiles
+	  * in the reflection textures at this call, sized for the scene
+	  * viewport as it is then, and a plane whose tile finds no room is not
+	  * among the passes. For each pass, call beginWaterReflectionPass(), render
 	  * the scene content through your own render logic (the reflected
 	  * camera is set as the scene camera; use keepTrav-style flags as for
 	  * any replicated pass), then endWaterReflectionPass(); finish with
@@ -749,11 +799,14 @@ public:
 	  * allocation mode, reflection passes pack their active sub-regions as
 	  * tiles into shared textures, so the reflection budget can be raised
 	  * without one render target allocation per water plane; when the
-	  * texture budget is full, tiles shrink to fit instead of dropping
-	  * planes. -1 = as many textures as needed (default). Ignored in
-	  * dynamic allocation mode. */
+	  * texture budget is full, tiles shrink to fit, the planes with the
+	  * least water on screen first, and a plane whose tile has no room at
+	  * the smallest tile size gets no reflection pass in that frame.
+	  * -1 = as many textures as needed (default). Ignored in dynamic
+	  * allocation mode. */
 	virtual void		  setWaterReflectionMaxTextures(sint maxTextures) = 0;
 	virtual sint		  getWaterReflectionMaxTextures() const = 0;
+	// clang-format on
 	// @}
 };
 

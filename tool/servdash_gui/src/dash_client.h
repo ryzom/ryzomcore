@@ -145,6 +145,9 @@ public:
 	quint64 eventSeq() const { return m_EventSeq; }
 	/// Whether the endpoint ever answered; a record of a dashboard that is gone never does.
 	bool everConnected() const { return m_EverConnected; }
+	/// Why the process that answered at the endpoint was refused, empty when it was not: it must run
+	/// as this user and be the process of the record.
+	const QString &failure() const { return m_Failure; }
 	const Registry::CRecord &record() const { return m_Record; }
 	const QString &title() const { return m_Title; }
 	int daemonVersion() const { return m_Version; }
@@ -183,6 +186,7 @@ private:
 	QHash<QString, bool> m_ExecResults;
 	bool m_Connected = false;
 	bool m_EverConnected = false;
+	QString m_Failure;
 	bool m_Gone = false;
 	bool m_Synced = false;
 	QElapsedTimer m_OpenedAt;

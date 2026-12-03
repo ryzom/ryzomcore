@@ -135,6 +135,12 @@ public:
 	 * If no drivers are available, return empty list.
 	 */
 	static std::vector<ISoundDriver::TDriver> getAvailableDrivers();
+	/** The drivers that are there for createDriver, found without loading any of them: in a program that has the
+	 * drivers linked in, those of the build; else those whose library is where createDriver loads it from
+	 * (NLMISC::CLibrary::findLibraryFile). Nothing of a driver runs. Whether a driver can then be created (its
+	 * version, what it needs of the system) is only known by creating it.
+	 */
+	static std::vector<ISoundDriver::TDriver> getInstalledDrivers();
 	/** The static method which builds the sound driver instance
 	 * In case of failure, can throw one of these ESoundDriver exception objects:
 	 * ESoundDriverNotFound, ESoundDriverCorrupted, ESoundDriverOldVersion, ESoundDriverUnknownVersion

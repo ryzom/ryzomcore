@@ -48,7 +48,8 @@ enum TReportResult
  * \param subject extended title of the report
  * \param body message displayed in the edit text box. This string will be sent to the crash report tool
  * \param synchronous use system() and wait for the crash tool exit code, passes -dev flag; otherwise return defaultResult immediately
- * \param sendReport hide 'dont send' button, or auto enable 'send report' checkbox
+ * \param sendReport tick the 'send report' checkbox of the -dev window (the first report of a run); ignored by a final
+ *        build, whose player always chooses. Not sending is always offered.
  *
  * A report carries the body only. The crash dump (NL_CRASH_DUMP_FILE) is not part of it and stays on the machine.
  * The body is written to a file in the log directory first; when that file cannot be created, the body goes to the

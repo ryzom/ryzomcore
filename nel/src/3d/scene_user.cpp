@@ -604,6 +604,13 @@ void			CSceneUser::animate(TGlobalAnimationTime time)
 	_Scene.animate(time);
 }
 
+void CSceneUser::animate(TGlobalAnimationTime time, uint32 flags)
+{
+	NL3D_HAUTO_RENDER_SCENE_ANIMATE;
+
+	_Scene.animate(time, flags);
+}
+
 // ***************************************************************************
 
 void			CSceneUser::setCam(UCamera cam)
@@ -1159,7 +1166,8 @@ void CSceneUser::setWaterEnvMap(UWaterEnvMap *waterEnvMap)
 			return;
 		}
 	}
-	_Scene.setWaterEnvMap(&((CWaterEnvMapUser *) waterEnvMap)->EnvMap);
+	// no envmap: the address of the member of a null envmap is not null
+	_Scene.setWaterEnvMap(waterEnvMap ? &((CWaterEnvMapUser *)waterEnvMap)->EnvMap : nullptr);
 	_WaterEnvMap = waterEnvMap;
 }
 

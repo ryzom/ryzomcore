@@ -287,19 +287,8 @@ int main (int argc, char* argv[])
 				// Last zone
 				if (getZoneCoordByName (lastName.c_str(), lastX, lastY))
 				{
-					// Take care
-					if (lastX<firstX)
-					{
-						uint16 tmp=firstX;
-						firstX=lastX;
-						lastX=firstX;
-					}
-					if (lastY<firstY)
-					{
-						uint16 tmp=firstY;
-						firstY=lastY;
-						lastY=firstY;
-					}
+					// The two zones may be any two opposite corners of the range
+					orderZoneRange(firstX, firstY, lastX, lastY);
 
 					// Min z
 					float minZ=FLT_MAX;
@@ -885,20 +874,20 @@ static void computeIGBBoxFromContinent(NLMISC::CConfigFile &parameter,
 				NLGEORGES::UFormElm *currVillage;
 				if (!(villagesItem->getArrayNode (&currVillage, k) && currVillage))
 				{
-					nlwarning("Couldn't get village %d in continent %s", continentName.c_str(), k);
+					nlwarning("Couldn't get village %u in continent %s", k, continentName.c_str());
 					continue;
 				}
 				// check that this village is in the dependency zones
 				NLGEORGES::UFormElm *zoneNameItem;
 				if (!currVillage->getNodeByName (&zoneNameItem, "Zone") && zoneNameItem)
 				{
-					nlwarning("Couldn't get zone item of village %d in continent %s", continentName.c_str(), k);
+					nlwarning("Couldn't get zone item of village %u in continent %s", k, continentName.c_str());
 					continue;
 				}
 				std::string zoneName;
 				if (!zoneNameItem->getValue(zoneName))
 				{
-					nlwarning("Couldn't get zone name of village %d in continent %s", continentName.c_str(), k);
+					nlwarning("Couldn't get zone name of village %u in continent %s", k, continentName.c_str());
 					continue;
 				}
 				zoneName = NLMISC::toLowerAscii(CFile::getFilenameWithoutExtension(zoneName));				

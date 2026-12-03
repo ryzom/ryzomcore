@@ -57,7 +57,15 @@ using std::string;
 //---------------------------------------------------
 struct CClientConfig
 {
-	enum TDriver3D { DrvAuto = 0, OpenGL, Direct3D, OpenGLES, OpenGL3 };
+	enum TDriver3D
+	{
+		DrvAuto = 0,
+		OpenGL,
+		Direct3D,
+		OpenGLES,
+		OpenGL3,
+		OpenGLES3
+	};
 	enum TDriverSound { SoundDrvAuto = 0, SoundDrvFMod, SoundDrvOpenAL, SoundDrvDirectSound, SoundDrvXAudio2 };
 	enum TStageLCTUsage { StageUseNoLCT = 0, StageUseAllLCT, StageUsePosOnlyLCT };
 
@@ -305,6 +313,7 @@ struct CClientConfig
 	/// Off by default: the flash was not visible in the released game, and its look was not tuned
 	bool			WeatherLightningFlash;
 
+	// clang-format off
 	// Is bloom effect activated
 	bool			Bloom;
 	bool			SquareBloom;
@@ -319,6 +328,9 @@ struct CClientConfig
 	bool			WaterReflections;
 	/// Water shapes that may reflect although their asset predates the realtime reflection flag (shape file names, wildcards allowed)
 	std::vector<std::string> WaterReflectionShapes;
+	/// With WaterReflections, water that may reflect but gets no reflection shows the sky rendered into the water envmap instead of its shape's envmap (not in an indoor continent)
+	bool			WaterReflectionEnvMapFallback;
+	// clang-format on
 
 	/// Movie Shooter
 	uint			MovieShooterMemory;
@@ -349,6 +361,9 @@ struct CClientConfig
 
 	std::string		RingReleaseNotePath;
 	std::string		ReleaseNotePath;
+
+	/// The certificate of StartupHost is verified; a final build cannot turn this off
+	bool			StartupVerify;
 
 	std::string		WebIgMainDomain;
 	std::vector<string>	WebIgTrustedDomains;
@@ -733,6 +748,9 @@ struct CClientConfig
 
 	bool			ForceLanguage;
 	std::string		LanguageCode;
+	// The language of client.cfg that the data has no texts in (set by init.cpp, empty if none): setValues() gives
+	// English for it, so that the client stays in English until the data has the texts.
+	std::string		LanguageWithoutTexts;
 	bool			DebugStringManager;
 	bool			PreCacheShapes;
 	bool			ResetShapeBankOnRetCharSelect;

@@ -111,6 +111,26 @@ using NLMISC::CVector;
 #define NL3D_GL3_BUFFER_QUEUE_MAX (NL3D_GL3_FRAME_QUEUE_MAX + 1) // Additional buffer for current working
 #define NL3D_GL3_SYNC_IMMEDIATE 0 // Don't allow frame processing backlog if set to 1. Reduce input lag. Testing only
 
+// 1: the context of the driver comes from EGL. That is the OpenGL ES 3.0 driver on Windows, where
+// EGL is ANGLE. In a browser the context is the one of the canvas. On X11 the OpenGL ES 3.0 driver
+// has no context code yet: its window would have to take the visual of the EGL config.
+#if defined(USE_OPENGLES3) && defined(NL_OS_WINDOWS)
+#define NL3D_GL3_EGL 1
+#else
+#define NL3D_GL3_EGL 0
+#endif
+
+// 1: before a shader is compiled, the reads of whole structs out of uniform blocks in its source
+// become reads of their members (NL3D::rewriteGlslBlockStructReads). The OpenGL ES 3.0 driver does
+// this for every shader: ANGLE on Direct3D, which it cannot tell from another OpenGL ES in a
+// browser, takes about a minute to compile a shader that reads a light of the light table as a
+// whole struct. The desktop driver has no use for it; set it to 1 there to test the rewrite.
+#ifdef USE_OPENGLES3
+#define NL3D_GL3_REWRITE_BLOCK_STRUCT_READS 1
+#else
+#define NL3D_GL3_REWRITE_BLOCK_STRUCT_READS 0
+#endif
+
 // The stream that holds the uniform blocks (see CStreamBufferGL3).
 // The size of a chunk sets how often the blocks that are kept across frames (materials,
 // camera, lights) are written again: each time the head moves on to another chunk, the
@@ -174,6 +194,14 @@ class	CVertexBufferGL3;
 class   COcclusionQueryGL3;
 
 void displayGLError(GLenum error);
+
+/// The cosine of the cutoff that the programs light a spot with
+float spotCutoffCos(const CLight &light);
+
+// The cube split of the mega pixel programs, the stage that samples a cube texture: 0 none, 1 stage 1 (the
+// reflection of the specular material), 2 stage 0 (a cube read by a plain material, as the projection pass of
+// the water envmap does). See CDriverGL3::getMegaCubeVariant
+static const int MegaCubeVariants = 3;
 
 #ifdef USE_OPENGLES3
 #ifdef __EMSCRIPTEN__
@@ -386,7 +414,7 @@ private:
 };
 
 // ***************************************************************************
-// Camera UBO data layout (std140, 288 bytes, matches GLSL NlCamera block)
+// Camera UBO data layout (std140, 352 bytes, matches GLSL NlCamera block)
 struct CCameraUBOData
 {
 	float viewMatrix[16];    // 64
@@ -399,7 +427,7 @@ struct CCameraUBOData
 	float clipPlane[6][4];   // 96
 	float cameraWorldPos[3]; // 12  (inverse view translation: actual camera world position)
 	float _pad0;             //  4
-	float specularTexMtx[16]; // 64  (inverse view rotation: eye-space reflection → world-space cubemap lookup)
+	float specularTexMtx[16]; // 64  (OpenGL eye-space reflection to the world in the OpenGL basis of the cube faces, see updateSpecularTexMtx)
 	float inverseProjectionBasis[16]; // 64  inv(Projection * ChangeBasis): clip-space → NeL eye-space for nelvp ecPos
 };                           // 352
 nlctassert(sizeof(CCameraUBOData) == 352);
@@ -423,7 +451,8 @@ struct CLightTableUBOEntry
 nlctassert(sizeof(CLightTableUBOEntry) == 96);
 
 // ***************************************************************************
-// Per-Object UBO data layout (std140, 304 bytes, matches GLSL NlModel block)
+// Per-Object UBO data layout (std140, 320 bytes, matches GLSL NlModel block)
+// clang-format off
 struct CObjectUBOData
 {
 	float modelViewProjection[16]; // 64
@@ -443,12 +472,14 @@ struct CObjectUBOData
 	sint32 worldSpacePosition;     // 4
 	sint32 numPerPixelLights;      // 4
 	sint32 fogEnabled;             // 4
-	sint32 _pad[1];                // 4
+	sint32 attenuationInFactors;   // 4 (the point and spot lights are lit as point lights without attenuation)
 };                                 // 320
+// clang-format on
 nlctassert(sizeof(CObjectUBOData) == 320);
 
 // ***************************************************************************
-// Per-Material UBO data layout (std140, 96 bytes, matches GLSL NlMaterial block)
+// Per-Material UBO data layout (std140, 496 bytes, matches GLSL NlMaterial block)
+// clang-format off
 struct CMaterialUBOData
 {
 	float materialColor[4];        // 16 (from materialSetup)
@@ -468,8 +499,10 @@ struct CMaterialUBOData
 	//               — mutually exclusive by shader type, so they share the same slots
 	float constant[IDRV_PROGRAM_MAXSAMPLERS][4]; // 128
 	float texMatrix[4][16];        // 256 (texture matrices, VP — mat4 stored column-major)
-};                                 // 480
-nlctassert(sizeof(CMaterialUBOData) == 480);
+	float materialAmbient[4];      // 16 (from materialSetup; the combined programs light with the ambient of the point and spot lights)
+};                                 // 496
+// clang-format on
+nlctassert(sizeof(CMaterialUBOData) == 496);
 
 // ***************************************************************************
 namespace /* anonymous */ {
@@ -608,6 +641,7 @@ public:
 
 class CGLSLShaderGenerator;
 class CUsrShaderManager;
+class CProgramDrvInfosGL3;
 
 // ***************************************************************************
 class CDriverGL3 : public IDriver
@@ -727,6 +761,7 @@ public:
 	void					generateBuiltinPixelProgram(CMaterial &mat);
 
 	// Megashader support
+	// clang-format off
 	bool					initMegaVertexPrograms();
 	bool					initMegaPixelPrograms();
 	bool					initMegaLinkedPrograms();
@@ -735,6 +770,12 @@ public:
 	bool					setupMegaLinkedPrograms();
 	void					setupMegaVPUniforms();
 	void					setupMegaPPUniforms();
+	int						getMegaCubeVariant(CMaterial::TShader shader, uint64 texSamplerMode);
+	/// Whether an OpenGL ES 3.00 vertex shader of this context can write gl_ClipDistance
+	/// (GL_EXT_clip_cull_distance): a shader that requires the extension is compiled, the compiler's
+	/// log of it goes into log
+	bool					supportESShaderClipDistance(std::string &log);
+	// clang-format on
 
 	virtual void			startSpecularBatch() NL_OVERRIDE { }
 	virtual void			endSpecularBatch() NL_OVERRIDE { }
@@ -822,6 +863,11 @@ public:
 	virtual	uint32			profileSetupedMaterials() const NL_OVERRIDE;
 
 	virtual	uint32			profileSetupedModelMatrix() const NL_OVERRIDE;
+
+	// clang-format off
+	// The light entries written to the blocks of lights (the table, the user lights, the lightmap light)
+	virtual	uint32			profileSetupedLights() const NL_OVERRIDE;
+	// clang-format on
 
 	void					enableUsedTextureMemorySum (bool enable) NL_OVERRIDE;
 
@@ -953,6 +999,7 @@ public:
 
 	virtual void			setLightMapDynamicLight (bool enable, const CLight& light) NL_OVERRIDE;
 
+	// clang-format off
 	virtual uint			getMaxLightTableSize() const NL_OVERRIDE;
 	virtual void			enableLightTableMode(bool enable) NL_OVERRIDE;
 	virtual void			setLightTableSize(uint count) NL_OVERRIDE;
@@ -962,7 +1009,9 @@ public:
 		const uint8 *factors,
 		uint numLights,
 		uint numPerPixelLights,
-		NLMISC::CRGBA ambient) NL_OVERRIDE;
+		NLMISC::CRGBA ambient,
+		bool attenuationInFactors) NL_OVERRIDE;
+	// clang-format on
 
 	virtual void			setAmbientColor (CRGBA color) NL_OVERRIDE;
 
@@ -1045,6 +1094,12 @@ public:
 	virtual void startBench (bool wantStandardDeviation = false, bool quick = false, bool reset = true) NL_OVERRIDE;
 	virtual void endBench () NL_OVERRIDE;
 	virtual void displayBench (class NLMISC::CLog *log) NL_OVERRIDE;
+
+	// Diagnostics
+	// clang-format off
+	virtual uint32			setDiagnostics(uint32 options) NL_OVERRIDE;
+	virtual bool			getProgramStats(CProgramStats &stats) const NL_OVERRIDE;
+	// clang-format on
 
 	virtual bool			supportOcclusionQuery() const NL_OVERRIDE;
 	virtual IOcclusionQuery *createOcclusionQuery() NL_OVERRIDE;
@@ -1177,15 +1232,20 @@ private:
 
 	TCursorMap					_Cursors;
 
+	// clang-format off
 #ifdef USE_OPENGLES3
 #ifdef __EMSCRIPTEN__
 	// Emscripten WebGL context - managed by the HTML5 canvas
 	EMSCRIPTEN_WEBGL_CONTEXT_HANDLE	_ctx;
 #elif defined(NL_OS_WINDOWS)
-	HGLRC						_hRC;
-	HDC							_hDC;
-	PIXELFORMATDESCRIPTOR		_pfd;
-	HPBUFFERARB					_PBuffer;
+	// The context comes from EGL, which on Windows is ANGLE
+	EGLDisplay					m_EglDisplay;
+	EGLConfig					m_EglConfig;
+	EGLSurface					m_EglSurface;
+	EGLContext					m_EglContext;
+	EGLint						m_EglSwapError; // of the last swap, EGL_SUCCESS when it worked
+	bool						createEglContext();
+	void						releaseEglContext();
 #elif defined(NL_OS_UNIX)
 	// EGL context for native GLES 3.0
 	void*						_ctx;
@@ -1270,6 +1330,44 @@ private:
 #endif // NL_OS_UNIX
 
 #endif // USE_OPENGLES3
+	// clang-format on
+
+	// The driver has something to draw into: its window, or an off-screen surface of EGL
+	/** The context that is current on the thread when the driver releases its display (getCurrentContext), made
+	 *  current again once the display is released (makeCurrentAgain): the one of another driver or of the application.
+	 *  Own: it is the context of this driver, which goes with the display. */
+	struct CCurrentContext
+	{
+		bool Own;
+#if NL3D_GL3_EGL
+		EGLDisplay Display;
+		EGLSurface Draw;
+		EGLSurface Read;
+		EGLContext Context;
+#elif defined(USE_OPENGLES3)
+		// a browser canvas has its one context; the OpenGL ES driver on X11 has no context code yet
+#elif defined(NL_OS_WINDOWS)
+		HDC DC;
+		HGLRC Context;
+#elif defined(NL_OS_MAC)
+		NSOpenGLContext *Context;
+#elif defined(NL_OS_UNIX)
+		Display *XDisplay;
+		GLXDrawable Draw;
+		GLXContext Context;
+#endif
+	};
+	void getCurrentContext(CCurrentContext &context) const;
+	void makeCurrentAgain(const CCurrentContext &context) const;
+
+	bool hasDrawable() const
+	{
+#if NL3D_GL3_EGL
+		if (m_EglSurface != EGL_NO_SURFACE)
+			return true;
+#endif
+		return _win != EmptyWindow;
+	}
 
 	bool					_Initialized;
 
@@ -1294,8 +1392,10 @@ private:
 	// Current (OpenGL basis) View matrix.
 	// NB: if setuped with setupViewMatrixEx(), _ViewMtx.Pos()==(0,0,0)
 	CMatrix					_ViewMtx;
-	// Matrix used for specular
+	// Matrix used for specular: from the OpenGL eye space to the world in the OpenGL basis of the cube maps
 	CMatrix					_SpecularTexMtx;
+	// Sets _SpecularTexMtx from _ViewMtx
+	void updateSpecularTexMtx();
 	// Precision ZBuffer: The Current cameraPosition, to remove from each model Position.
 	CVector					_PZBCameraPos;
 
@@ -1334,6 +1434,9 @@ private:
 	// A render target without area was refused and reported (setRenderTarget reports it once)
 	bool					m_ZeroAreaRenderTargetReported;
 
+	// A material with a cube texture the mega shaders cannot sample was reported (getMegaCubeVariant reports it once)
+	bool m_MegaCubeStageReported;
+
 	// Share the same backbuffer for FBO render targets with window size
 	std::vector<CDepthStencilFBO *>	_DepthStencilFBOs;
 
@@ -1366,6 +1469,7 @@ private:
 	bool						_LightTableMode;
 	std::vector<CLight>			_LightTable;
 
+	// clang-format off
 	// Light UBO. The light table mode and the mode without a table each have a block with
 	// their lights, and the draw binds the one of its mode: draws of the two modes follow
 	// each other within a frame (the scenes against what is drawn outside of them), and
@@ -1374,7 +1478,7 @@ private:
 	CUniformBlockGL3			_UserLightUBOBlock; // Where it has the block of the mode without a table: the user lights as its first MaxLight entries
 	bool						_LightTableDirty; // Light table entries changed
 	bool						_UserLightUBODirty; // _UserLight[] or _LightEnable[] changed (for non-table UBO mode)
-	sint						_MaxLightTableSize; // Runtime maximum (reduced on ANGLE/D3D11)
+	sint						_MaxLightTableSize; // Runtime maximum (see NL_OPENGL3_REDUCED_LIGHT_TABLE)
 	CLightTableUBOEntry			_LightTableUBOStaging[NL_OPENGL3_MAX_LIGHT_TABLE_CAPACITY]; // Persistent staging buffer (avoids per-frame heap alloc)
 	CLightTableUBOEntry			_LightTableUBOWritten[NL_OPENGL3_MAX_LIGHT_TABLE_CAPACITY]; // The entries that _LightTableUBOBlock holds, when the driver still has the block
 	uint						_LightTableUBOWrittenCount; // How many of them
@@ -1391,6 +1495,21 @@ private:
 	float						_LightTableObjFactors[MaxLight];
 	uint						_LightTableObjCount;
 	uint						_NumPerPixelLights; // First N lights evaluated per-pixel in PP (0 = all VP)
+	// The factors of the object hold the attenuation of its point and spot lights (setLights)
+	bool						m_LightTableAttenuationInFactors;
+	/// The entry of the light block bound for the draw and the factor of a light slot of the draw
+	void						getDrawLight(uint slot, sint32 &index, float &factor) const;
+	/// Whether the programs of the draw light its point and spot lights as point lights without attenuation
+	bool						drawLightAttenuationInFactors() const;
+	/// The first lights of the draw that the programs light per pixel
+	uint						drawNumPerPixelLights() const;
+	/// Whether the vertex program of each material attenuates the ambient of the light of a driver slot with the
+	/// light (a point or spot light lit per vertex after the first slot, as the combined programs do), which the
+	/// self illumination then leaves out
+	bool						vpLightAmbient(uint slot) const;
+	/// The colours that the programs of each material light the light of a driver slot with
+	void						getLightColors(uint slot, NLMISC::CRGBAF &ambient, NLMISC::CRGBAF &diffuse, NLMISC::CRGBAF &specular) const;
+	// clang-format on
 
 	// Camera/global state UBO (viewMatrix, fog, clipPlanes, pzbCameraPos)
 	CUniformBlockGL3			_CameraUBOBlock;        // Where the driver has the block
@@ -1649,6 +1768,10 @@ private:
 	/// \name Lightmap.
 	// @{
 	void			computeLightMapInfos(const CMaterial &mat);
+	/// The texture of stage 0 of a LightMap material, or a white one when it has none
+	ITexture *lightMapBaseTexture(const CMaterial &mat);
+	/// The white texture of lightMapBaseTexture
+	NLMISC::CSmartPtr<ITexture> m_WhiteTexture;
 	sint			beginLightMapMultiPass();
 	void			setupLightMapPass(uint pass);
 	void			endLightMapMultiPass();
@@ -1729,6 +1852,9 @@ private:
 	uint32												_AllocatedTextureMemory;
 	uint32												_NbSetupMaterialCall;
 	uint32												_NbSetupModelMatrixCall;
+	// clang-format off
+	uint32												m_NbSetupLightCall;
+	// clang-format on
 	bool												_SumTextureMemoryUsed;
 	std::set<CTextureDrvInfosGL3*>						_TextureUsed;
 	uint							computeMipMapMemoryUsage(uint w, uint h, GLint glfmt) const;
@@ -1895,9 +2021,12 @@ private:
 	//   fogOrPpl: 0=no ecPos/fog/PPL (UI/sky); 1=has ecPos, fog+PPL runtime-gated
 	//   ppClip: 0=no PP clip; 1=PP-based clip plane discard (implies fogOrPpl=1)
 	//   tableUBO: 0=non-table lights; 1=light table UBO
+	//   cube: see MegaCubeVariants
 	bool m_BuildUnusedPrograms;
 	bool m_PPClipPlanes;            // Use PP-based clip plane discard instead of native gl_ClipDistance
 	bool m_LinkedMegaShaders;       // Use linked VP+PP programs instead of SSO for mega path
+	// Desktop: the linked programs are compiled as GLSL 3.30, from their OpenGL ES 3.00 text (see setupDisplay)
+	bool m_LinkedDesktopGLSL;
 	bool m_SupportSSO;              // Support separable shader objects
 	// bool m_SupportNonUBOs;          // Support programs with non-ubo uniforms // TODO
 	bool m_UseMegaShaders;          // Select mega VP/PP variants (false = per-material compiled shaders)
@@ -1906,18 +2035,75 @@ private:
 	bool m_UseMegaObjectUBO;        // Select mega VP/PP variants with per-object UBO (implies table+camera)
 	bool m_UseMegaMaterialUBO;      // Select mega VP/PP variants with per-material UBO
 	bool m_PPOBound;                // Track whether PPO is currently bound (vs linked program via glUseProgram)
-	NLMISC::CRefPtr<CVertexProgram> m_MegaVP[2][2][2][2][2][2][2];
-	NLMISC::CRefPtr<CPixelProgram> m_MegaPP[2][2][2][2][2][2][2][2][2];
+	// The combined programs of the display, which it releases (releaseCombinedPrograms)
+	NLMISC::CSmartPtr<CVertexProgram> m_MegaVP[2][2][2][2][2][2][2];
+	NLMISC::CSmartPtr<CPixelProgram> m_MegaPP[2][2][MegaCubeVariants][2][2][2][2][2][2];
 
 	// Linked mega shader programs (combined VP+PP, always UBO-backed)
 	// m_MegaLinked[fogOrPpl][hwClip][cube][specular][ppClip]
-	NLMISC::CSmartPtr<CShaderProgram> m_MegaLinked[2][2][2][2][2];
+	NLMISC::CSmartPtr<CShaderProgram> m_MegaLinked[2][2][MegaCubeVariants][2][2];
 
 	// User VP/PP linked program helpers
 	CShaderProgram *linkPrograms(
 		IProgram *vpProg, const CProgramFeatures &vpFeatures,
 		IProgram *ppProg, const CProgramFeatures &ppFeatures);
 	bool setupUserLinkedPrograms(CVertexProgram *vpProg, CPixelProgram *ppProg);
+	/// Why setupUserLinkedPrograms() could not link the programs of the draw (setupBuiltinPrograms says it)
+	std::string m_UnlinkedReason;
+	/** Says once, for each pair of programs, that they are not linked and why: drawn as separable programs, or
+	 * not drawn, when one of them has no separable form (notSeparable names it) */
+	void warnUnlinked(CVertexProgram *vpProg, CPixelProgram *ppProg, const char *notSeparable);
+	/// Whether the program can be a stage of the program pipeline
+	static bool isSeparableProgram(IProgram *program);
+	/** The program made of the separable sources of a program of a linked profile, compiled once, for the draws in
+	 * which the program cannot be linked with its partner; null when it has none, or when one of them has
+	 * uniforms outside the uniform blocks, which are set on the program of the linked profile (why says it) */
+	IProgram *separableVariant(IProgram *program, bool vertex, const char *&why);
+	/// Makes the program a stage of the pipeline for the draw, as the driver's own (the program of the user stays)
+	void useSeparableStage(IProgram *program, bool vertex);
+	/// The pairs of programs that warnUnlinked() spoke of, by their driver infos (or the programs, before they have any)
+	typedef std::pair<const void *, const void *> TProgramPair;
+	std::set<TProgramPair> m_UnlinkedWarned;
+
+public:
+	/** A program is destroyed: its pairs are forgotten, the warnings of warnUnlinked() and the linked programs that
+	 * other programs keep for it (a new program may get its address) */
+	void forgetProgram(CProgramDrvInfosGL3 *drvInfo);
+
+private:
+	// Logs the info log of a program that failed to compile or link, and keeps its first lines in m_LastProgramError
+	void noteProgramError(const std::string &what, const std::string &infoLog);
+	// The compiler's or linker's text of the last program that failed (see noteProgramError)
+	std::string m_LastProgramError;
+	// What failed in the combined programs this context needs, with the compiler's text (see setupDisplay)
+	std::string m_CombinedProgramError;
+	// The name of the combined program that failed
+	std::string m_CombinedProgramName;
+	// What a display chooses for itself is chosen again for each display (setupDisplay)
+	void initDisplayChoices();
+	// What the context of the display is, for the report of the driver (IDriver::getDriverReport): its names, its
+	// limits and its extensions
+	void recordContextForReport();
+	// The combined programs go with the display that built them (release, initDisplayChoices)
+	void releaseCombinedPrograms();
+	// The combined programs the display holds (getProgramStats)
+	uint32 countCombinedPrograms() const;
+	// The warning of setupDisplay when a combined program this context needs cannot be built and the context
+	// draws otherwise
+	std::string describeCombinedProgramError(const char *kind, const char *consequence);
+	// The error of setupDisplay when a combined program this context needs cannot be built and the context has
+	// nothing else to draw with
+	void refuseDisplayForCombinedProgram(const char *kind);
+	/// Says once for each variant that a draw selected a separable combined program that is not there, and failed
+	void warnMissingMegaProgram(const std::string &variant);
+	/// The variants warnMissingMegaProgram() spoke of, for this display
+	std::set<std::string> m_MissingMegaWarned;
+
+	// Diagnostics (IDriver::TDiagnostic bits, see setDiagnostics) and what the draws were drawn with
+	uint32 m_Diagnostics;
+	CProgramStats m_ProgramStats;
+	/// The debug messages of the context go into the log (IDriver::DiagnosticDebugOutput)
+	void enableDebugOutput();
 
 	// Whether the currently active VP outputs specularColor at VaryingLocationSpecularColor
 	bool m_VPSpecularOutput;
@@ -2140,6 +2326,10 @@ class CProgramDrvInfosGL3 : public IProgramDrvInfos
 public:
 	CProgramDrvInfosGL3(CDriverGL3 *drv, ItGPUPrgDrvInfoPtrList it);
 	~CProgramDrvInfosGL3() NL_OVERRIDE;
+	// The driver the program is compiled for: it forgets the pairs of the program when the program goes
+	CDriverGL3 *m_Owner;
+	// The destructor runs: the driver passes the info by when it walks its infos (CDriverGL3::forgetProgram)
+	bool m_Destroying;
 	uint getUniformIndex(const char *name) const NL_OVERRIDE;
 	GLuint getProgramId() const { return programId; }
 	void setProgramId(GLuint id) { programId = id; }
@@ -2163,14 +2353,18 @@ public:
 	// Linked program cache for user VP + mega PP combinations
 	// Indexed by [fogOrPpl][cube][specular][clip] (clip = hwClip|ppClip,
 	// mutually exclusive by m_PPClipPlanes — the pass-level clip toggle)
-	NLMISC::CSmartPtr<CShaderProgram> LinkedVPMegaPP[2][2][2][2];
+	NLMISC::CSmartPtr<CShaderProgram> LinkedVPMegaPP[2][MegaCubeVariants][2][2];
+	// The combinations of the caches that did not link: they are not linked again for each draw
+	bool m_LinkedVPMegaPPFailed[2][MegaCubeVariants][2][2];
 
 	// Linked program cache for mega VP + user PP combinations
 	// Indexed by [fogOrPpl][hwClip]
 	NLMISC::CSmartPtr<CShaderProgram> LinkedMegaVPPP[2][2];
+	bool m_LinkedMegaVPPPFailed[2][2];
 
 	// Linked program cache for user VP + user PP combinations
-	// Keyed by the other program's drvinfo pointer, indexed by clip
+	// Keyed by the other program's drvinfo pointer, indexed by clip; null for a pair that did not link. The entries
+	// of a program go with it (CDriverGL3::forgetProgram)
 	std::map<CProgramDrvInfosGL3*, NLMISC::CSmartPtr<CShaderProgram> > LinkedUserVPPP[2];
 
 	// nelvp-converted program state
@@ -2184,6 +2378,15 @@ public:
 	// program's NelvpConstantUB (this variant's own drvinfo has none).
 	NLMISC::CSmartPtr<CVertexProgram> NelvpClipVP;
 
+	// The program made of the separable sources of a program of a linked profile, for the draws in which it cannot
+	// be linked (CDriverGL3::separableVariant); tried once
+	NLMISC::CSmartPtr<IProgram> m_SeparableVariant;
+	bool m_SeparableVariantTried;
+
+	// The program object was made with glCreateShaderProgramv (GL_PROGRAM_SEPARABLE) and can be a stage of the
+	// pipeline; a single-stage program of a linked profile cannot (only the programs linked from it are used)
+	bool isSeparable;
+
 	// VP insert program state (glsl3vi profile)
 	bool isInsertProgram;                                 // True if this VP is a VP insert
 	std::string InsertSource;                             // Cached insert GLSL text
@@ -2192,7 +2395,8 @@ public:
 	NLMISC::CSmartPtr<CVertexProgram> InsertMegaVP[2][2][2];
 	// Linked combos: insert mega VP + mega PP
 	// [fogOrPpl][cube][specular][ppClip]
-	NLMISC::CSmartPtr<CShaderProgram> InsertLinkedVPMegaPP[2][2][2][2];
+	NLMISC::CSmartPtr<CShaderProgram> InsertLinkedVPMegaPP[2][MegaCubeVariants][2][2];
+	bool m_InsertLinkedVPMegaPPFailed[2][MegaCubeVariants][2][2];
 
 private:
 	GLuint programId;
@@ -2200,6 +2404,9 @@ private:
 	GLuint cameraBlockIndex;
 	GLuint objectBlockIndex;
 	GLuint materialBlockIndex;
+
+	// Lets go of the linked programs and the variants that the info holds (see the destructor)
+	void releaseHeldPrograms();
 };
 
 /*
