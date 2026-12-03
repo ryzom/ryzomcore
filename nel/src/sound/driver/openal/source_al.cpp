@@ -50,6 +50,7 @@ _DirectGain(NLSOUND_DEFAULT_DIRECT_GAIN), _EffectGain(NLSOUND_DEFAULT_EFFECT_GAI
 _DirectFilterType(ISource::FilterLowPass), _EffectFilterType(ISource::FilterLowPass), 
 _DirectFilterEnabled(false), _EffectFilterEnabled(false), 
 _DirectFilterPassGain(NLSOUND_DEFAULT_FILTER_PASS_GAIN), _EffectFilterPassGain(NLSOUND_DEFAULT_FILTER_PASS_GAIN)
+    , m_StoppedByLostDevice(false)
 {
 	// create the al source
 	alGenSources(1, &_Source);
@@ -127,6 +128,7 @@ void CSourceAL::setStreaming(bool streaming)
 	alTestError();
 	_Buffer = nullptr;
 	_IsStreaming = streaming;
+	m_StoppedByLostDevice = false;
 	if (_IsStreaming)
 	{
 		// make sure looping is disabled on OpenAL side
@@ -143,6 +145,9 @@ void CSourceAL::setStaticBuffer( IBuffer *buffer )
 	// Stop source
 	alSourceStop(_Source);
 	alTestError();
+	// A sound that is held for a lost output device is one that play() started and stop() did not end
+	_IsPlaying = false;
+	_IsPaused = false;
 
 	// Set buffer
 	if ( buffer == nullptr)
@@ -194,8 +199,20 @@ void CSourceAL::submitStreamingBuffer(IBuffer *buffer)
 	alTestError();
 	if (_IsPlaying && (srcstate == AL_STOPPED || srcstate == AL_INITIAL))
 	{
-		nlwarning("AL: Streaming buffer underrun, resuming playback.");
-		play();
+		if (_SoundDriver->isDeviceLost())
+		{
+			// The library stops every source when the output device is lost and starts none until it is back.
+			// The buffers wait in the queue, and the first buffer that is submitted after that starts the source.
+			m_StoppedByLostDevice = true;
+		}
+		else
+		{
+			if (m_StoppedByLostDevice)
+				m_StoppedByLostDevice = false;
+			else
+				nlwarning("AL: Streaming buffer underrun, resuming playback.");
+			play();
+		}
 	}
 }
 
@@ -205,6 +222,14 @@ uint CSourceAL::countStreamingBuffers() const
 	// a bit ugly here, but makes a much easier/simpler implementation on both drivers
 	ALint buffersProcessed;
 	alGetSourcei(_Source, AL_BUFFERS_PROCESSED, &buffersProcessed);
+	if (buffersProcessed > 0 && (size_t)buffersProcessed >= _QueuedBuffers.size() && _SoundDriver->isDeviceLost())
+	{
+		// A source that the library stopped with a lost output device tells all its buffers processed. They stay
+		// in the queue until the device is back, so that the caller waits as it does for a full queue: it would
+		// fill buffers that are processed at once, as fast as it can.
+		m_StoppedByLostDevice = true;
+		return (uint)_QueuedBuffers.size();
+	}
 	if (buffersProcessed && _QueuedBuffers.empty())
 	{
 		nlwarning("AL: QueuedBuffers is empty, but OpenAL buffers processed > 0");
@@ -324,14 +349,12 @@ void CSourceAL::stop()
 		_IsPaused = false;
 		alSourceStop(_Source);
 		alTestError();
-		// unqueue buffers
+		// unqueueing fails for the buffers of a source that never played
+		alSourcei(_Source, AL_BUFFER, AL_NONE);
+		alTestError();
 		while (!_QueuedBuffers.empty())
-		{
-			ALuint bufferName = _QueuedBuffers.front()->bufferName();
-			alSourceUnqueueBuffers(_Source, 1, &bufferName);
 			_QueuedBuffers.pop();
-			alTestError();
-		}
+		m_StoppedByLostDevice = false;
 		// Streaming mode
 		//nlwarning("AL: Cannot stop null buffer; streaming not implemented" );
 		//nlstop;
@@ -374,12 +397,41 @@ bool CSourceAL::isPlaying() const
 		ALint srcstate;
 		alGetSourcei(_Source, AL_SOURCE_STATE, &srcstate);
 		alTestError();
-		return (srcstate == AL_PLAYING || srcstate == AL_PAUSED);
+		return (srcstate == AL_PLAYING || srcstate == AL_PAUSED) || isHeldForLostDevice();
 	}
 	else
 	{
 		// streaming mode
 		return _IsPlaying;
+	}
+}
+
+/// A looping sound that plays for the caller while OpenAL tells it stopped, because the output device is lost
+bool CSourceAL::isHeldForLostDevice() const
+{
+	// The library stops every source when the output device is lost and starts none until it is back
+	// (ALC_EXT_disconnect). A sound that does not loop is over then, as it would be by now or soon. A looping
+	// sound only ends with stop(), so it stays playing for the caller and restoreAfterDeviceLoss() starts it
+	// again. The device is only asked for a sound that play() started and that OpenAL does not play.
+	return _IsPlaying && !_IsPaused && _SoundDriver && getLooping() && _SoundDriver->isDeviceLost();
+}
+
+/// (Internal) Called by the driver when a lost output device is back
+void CSourceAL::restoreAfterDeviceLoss()
+{
+	// A streaming source is used by the thread that fills it and starts again with the next buffer it submits
+	if (!_Buffer || !_IsPlaying || _IsPaused)
+		return;
+
+	ALint srcstate;
+	alGetSourcei(_Source, AL_SOURCE_STATE, &srcstate);
+	alTestError();
+	if ((srcstate == AL_STOPPED || srcstate == AL_INITIAL) && getLooping())
+	{
+		if (_SoundDriver->getOption(ISoundDriver::OptionManualRolloff))
+			updateManualRolloff();
+		alSourcePlay(_Source);
+		alTestError();
 	}
 }
 
@@ -391,7 +443,7 @@ bool CSourceAL::isStopped() const
 		ALint srcstate;
 		alGetSourcei(_Source, AL_SOURCE_STATE, &srcstate);
 		alTestError();
-		return (srcstate == AL_STOPPED || srcstate == AL_INITIAL);
+		return (srcstate == AL_STOPPED || srcstate == AL_INITIAL) && !isHeldForLostDevice();
 	}
 	else
 	{

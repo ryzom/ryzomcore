@@ -21,6 +21,8 @@
 #include "nel/sound/driver/sound_driver.h"
 #include "nel/sound/driver/buffer.h"
 
+#include "buffer_xaudio2.h"
+
 namespace NLSOUND {
 	class CSoundDriverXAudio2;
 	class CBufferXAudio2;
@@ -110,6 +112,53 @@ private:
 	/// Volume set by user.
 	float _Gain;
 	
+	// -- Submitted buffers --
+	/// One buffer that was submitted to the source voice.
+	struct CSubmittedBuffer
+	{
+		/// The bytes the engine reads for this submission, kept until the engine lets go of it.
+		NLMISC::CSmartPtr<CBufferDataXAudio2> Data;
+		/// FlushSourceBuffers was called after this submission: it does not play, the engine drops it at its next pass.
+		bool Flushed;
+
+		CSubmittedBuffer()
+		    : Flushed(false)
+		{
+		}
+	};
+	/// More than a voice holds in practice, and far less than the 64 buffers the engine allows in a queue. A stream
+	/// has three buffers queued, and every stop leaves up to three flushed ones that the engine drops at its next
+	/// pass; a static source has one, and one more for every restart within a pass.
+	enum
+	{
+		SubmittedMax = 16
+	};
+	/// The PCM buffers the engine still holds, oldest first, as a ring. Stopping and flushing a voice is not done
+	/// when the call returns: the engine drops the buffers at its next pass, and reads them until then. The queue of
+	/// the engine is first in first out, so the number of buffers it reports as queued is the number of entries, from
+	/// the newest one back, that it still holds. (The chunks of an ADPCM voice are counted by its decoder instead.)
+	mutable CSubmittedBuffer m_Submitted[SubmittedMax];
+	/// Index of the oldest entry in m_Submitted.
+	mutable uint m_SubmittedFirst;
+	/// Number of entries in m_Submitted.
+	mutable uint m_SubmittedCount;
+	/// Guards the three members above and the calls on the voice that must match them. The decoder thread of a
+	/// stream submits and counts buffers while the main thread updates the source. The audio thread never takes it.
+	mutable NLMISC::CMutex m_SubmittedMutex;
+
+	/// (Internal) Drop the submitted buffers the engine let go of. m_SubmittedMutex is held by the caller.
+	void syncSubmitted() const;
+	/// (Internal) Number of submitted buffers that were not flushed. m_SubmittedMutex is held by the caller.
+	uint countSubmitted() const;
+	/// (Internal) Mark the submitted buffers as flushed. m_SubmittedMutex is held by the caller.
+	void flushSubmitted(bool voiceRuns);
+	/// (Internal) Destroy the voice and its adpcm utility. m_SubmittedMutex is held by the caller.
+	void destroyVoiceLocked();
+	/// (Internal) Replace the voice by a new one of the same format. m_SubmittedMutex is held by the caller.
+	bool restartVoice();
+	/// (Internal) Flush the buffers of the voice.
+	void flushVoice();
+
 	// -- Combined vars --
 	// _FreqRatio = (float)_StaticBuffer->getFreq() / _FreqVoice;
 	// 3D PITCH = (_FreqRatio * _Pitch * _Doppler)
@@ -126,6 +175,8 @@ public:
 	
 	/// (Internal) Initialize voice with this format, if no voice has been created yet.
 	bool initFormat(IBuffer::TBufferFormat bufferFormat, uint8 channels, uint8 bitsPerSample);
+	/// (Internal) Destroy the voice and its adpcm utility.
+	void destroyVoice();
 	/// (Internal) Returns the XAudio2 source voice.
 	inline IXAudio2SourceVoice * getSourceVoice() { return _SourceVoice; }
 	/// (Internal) Submit a buffer to the XAudio2 source voice.

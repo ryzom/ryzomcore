@@ -59,7 +59,11 @@ public:
 	/// Play
 	virtual void					play() NL_OVERRIDE;
 protected:
+	/// Like play(), but returns false instead of stopping and deleting a spawned source
+	bool							playInt();
 	void							stopInt();
+	/// Give the direction to the physical source, with the buffer mutex held by the caller
+	void							applyDirection(const NLMISC::CVector &dir);
 public:
 	/// Stop playing
 	virtual void					stop() NL_OVERRIDE;
