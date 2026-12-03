@@ -28,6 +28,10 @@ if ($data && isset($data['parsed']) && count($data['parsed']) >= 1) {
 		else
 			$users[] = array($name[0]);
 	}
+	if (count($argv) > 1 && $argv[1] == "raw") {
+		foreach(array_merge($priv_users, $users) as $u)
+			echo $u[0].' ';
+	} else {
 		echo '<font color="lightgreen">'.count($priv_users).' Users with Privs</font><br />';
 		foreach($priv_users as $u)
 			echo '<font color="cyan">'.$u[0].'</font><font color="white">('.$u[1].')</font> ';
@@ -35,7 +39,13 @@ if ($data && isset($data['parsed']) && count($data['parsed']) >= 1) {
 		foreach($users as $u)
 			echo $u[0].' ';
 		echo '</font>';
+	}
 } else {
-	echo 'No players connected!';
-	exit(1);
+	if (count($argv) > 1 && $argv[1] == "raw") {
+		exit(0);
+        } else {
+		echo 'No players connected!';
+		exit(1);
+	}
+
 }

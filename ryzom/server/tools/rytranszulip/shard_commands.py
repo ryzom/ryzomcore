@@ -27,7 +27,7 @@ import urllib.parse
 
 from time import sleep, time
 
-from zulip_service import ZulipClient
+from zulip_service import ZulipClient, getZulipCredentials
 from ryzom_service import RyzomService
 
 
@@ -43,7 +43,7 @@ class ShardCommands(RyzomService):
 		super().__init__()
 		while True:
 			try:
-				self.zulip = ZulipClient(config_file=".zuliprc")
+				self.zulip = ZulipClient(**getZulipCredentials(self.config))
 			except:
 				print("Zulip server not available. Retrying...")
 				sleep(1)

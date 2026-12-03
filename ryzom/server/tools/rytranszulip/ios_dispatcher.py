@@ -28,6 +28,7 @@ import traceback
 from time import sleep, time
 from pynel.admin_modules_itf import CAdminServiceWeb
 from ryzom_service import RyzomService, RyzomMessage
+from retry_queue import UNREACHABLE, RetryQueue
 
 CHAT_ACK_WAIT_SECONDS = 60
 # Where Zulip reads no mention matches first and stays as it is: a fenced block up to its closing line,
@@ -52,6 +53,9 @@ class IosDispatcher(RyzomService):
 		self.scriptfile = __file__
 		self.ryzomAS = CAdminServiceWeb()
 		self.ryzomAS_ok = False
+		self.unreachable = False
+		self.delivered = 0
+		self.set_aside = RetryQueue(lambda: self.delivered)
 		self.log_sections["messages"] = ("db", "Ryzom-Chat-LastID", "Ryzom-Chat-{}", "")
 		self.stats = {"messages": 0, "messages_to_ios": 0}
 		self.shard = host = self.config["shard"]["name"]
@@ -70,6 +74,7 @@ class IosDispatcher(RyzomService):
 	def runIOSCommand(self, command):
 		if not self.ryzomAS.connect("127.0.0.1", 46700):
 			print("🛑 Connection failed")
+			self.unreachable = True
 			return False
 		try:
 			if not self.ryzomAS.service_cmd("ios", command) or not self.ryzomAS.wait_callback():
@@ -82,9 +87,11 @@ class IosDispatcher(RyzomService):
 				print("AS/IOS could not execute", command.split(" ", 1)[0])
 				return None if rejected else False
 			print("▶️ ", command.split(" ", 1)[0])
+			self.delivered += 1
 			return True
 		except OSError as e:
 			print("AS/IOS connection failed", e)
+			self.unreachable = True
 			return False
 		finally:
 			self.ryzomAS.close()
@@ -216,6 +223,19 @@ class IosDispatcher(RyzomService):
 				self.runIOSCommand(command+" "+sender+" "+m.channel_id+" \""+prefix+translated_lang+"{"+source_lang+text+"}@{ "+translation+"\"")
 		return True
 
+	def trySend(self, key, message):
+		self.unreachable = False
+		try:
+			status = self.sendToService(message)
+		except Exception:
+			print(f"Error dispatching message {key}:\n{traceback.format_exc()}")
+			return None
+		if status is not True and self.unreachable:
+			return UNREACHABLE
+		if status:
+			self.stats["messages_to_ios"] += 1
+		return status
+
 	def checkMessages(self):
 		last_id = self.getLastChatID()
 		for i in range(self.current_id+1, last_id+1, 1):
@@ -224,18 +244,20 @@ class IosDispatcher(RyzomService):
 				if message != None:
 					self.updateActivity(False)
 					self.stats["messages"] += 1
-					status = self.sendToService(message)
-					if status is False:
+					status = self.trySend(i, message)
+					if status == UNREACHABLE:
+						self.set_aside.hold()
 						break
-					if status:
-						self.stats["messages_to_ios"] += 1
-					else:
+					if status is False:
+						self.set_aside.add(i, message)
+					elif status is None:
 						print("Skipping IOS message", i)
 					self.updateStats()
 			except Exception:
 				print(f"Error dispatching message {i}:\n{traceback.format_exc()}")
 			self.next_id = i
 		self.current_id = self.next_id
+		self.set_aside.retry(self.trySend)
 
 	def run(self):
 		self.current_id = self.getLastChatID()

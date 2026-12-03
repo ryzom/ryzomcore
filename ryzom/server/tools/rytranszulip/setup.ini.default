@@ -1,5 +1,7 @@
 [deepl]
 auth_key: xxx
+auth_key_ios: xxx
+auth_key_zulip: xxx
 
 [memcached]
 pool_interval: 0.005
@@ -8,6 +10,9 @@ pool_interval: 0.005
 host: xxx
 user: xxx
 pass: xxx
+
+[presence]
+command: xxx
 
 [channels]
 universe: universe
