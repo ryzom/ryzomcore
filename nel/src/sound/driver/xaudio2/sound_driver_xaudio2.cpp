@@ -258,7 +258,8 @@ void CSoundDriverXAudio2::getDevices(std::vector<std::string> &devices)
 	devices.push_back(""); // empty
 
 	UINT32 deviceCount;
-	_XAudio2->GetDeviceCount(&deviceCount);
+	if (FAILED(_XAudio2->GetDeviceCount(&deviceCount)))
+		deviceCount = 0;
 
 	if (deviceCount == 0)
 	{
@@ -270,7 +271,8 @@ void CSoundDriverXAudio2::getDevices(std::vector<std::string> &devices)
 		nldebug("XA2: Listing devices: ");
 		for (uint i = 0; i < deviceCount; ++i)
 		{
-			_XAudio2->GetDeviceDetails(i, &deviceDetails);
+			if (FAILED(_XAudio2->GetDeviceDetails(i, &deviceDetails)))
+				continue;
 			std::string deviceName = wideToUtf8(deviceDetails.DisplayName);
 			nldebug("XA2:   - %s", deviceName.c_str());
 			devices.push_back(deviceName);
@@ -288,11 +290,13 @@ uint CSoundDriverXAudio2::getDeviceIndex(const std::string &device, XAUDIO2_DEVI
 	}
 	
 	UINT32 deviceCount;
-	_XAudio2->GetDeviceCount(&deviceCount);
+	if (FAILED(_XAudio2->GetDeviceCount(&deviceCount)))
+		deviceCount = 0;
 
 	for (uint i = 0; i < deviceCount; ++i)
 	{
-		_XAudio2->GetDeviceDetails(i, deviceDetails);
+		if (FAILED(_XAudio2->GetDeviceDetails(i, deviceDetails)))
+			continue;
 		std::string deviceName = wideToUtf8(deviceDetails->DisplayName);
 		if (deviceName == device)
 			return i;
@@ -339,6 +343,12 @@ void CSoundDriverXAudio2::initDevice(const std::string &device, TSoundOptions op
 	XAUDIO2_DEVICE_DETAILS deviceDetails;
 	memset(&deviceDetails, 0, sizeof(deviceDetails));
 	uint deviceIndex = getDeviceIndex(device, &deviceDetails);
+	// the details of the device the mastering voice is made on, asked for with a checked call
+	if (FAILED(hr = _XAudio2->GetDeviceDetails(deviceIndex, &deviceDetails)))
+	{
+		release();
+		throw ESoundDriver(NLSOUND_XAUDIO2_PREFIX "FAILED GetDeviceDetails!");
+	}
 	if (FAILED(hr = _XAudio2->CreateMasteringVoice(&_MasteringVoice, 0, NLSOUND_XAUDIO2_MASTER_SAMPLE_RATE, 0, deviceIndex, NULL)))
 		{ release(); throw ESoundDriver(NLSOUND_XAUDIO2_PREFIX "FAILED CreateMasteringVoice _MasteringVoice!"); return; }
 	m_DeviceName = wideToUtf8(deviceDetails.DisplayName);
@@ -399,7 +409,11 @@ IXAudio2SourceVoice *CSoundDriverXAudio2::createSourceVoice(IBuffer::TBufferForm
 	IXAudio2SourceVoice *source_voice = NULL;
 
 	if (FAILED(hr = _XAudio2->CreateSourceVoice(&source_voice, &wfe, 0, NLSOUND_MAX_PITCH, callback, NULL, NULL)))
-	{ if (source_voice) source_voice->DestroyVoice(); nlerror(NLSOUND_XAUDIO2_PREFIX "FAILED CreateSourceVoice"); return NULL; }
+	{
+		if (source_voice) source_voice->DestroyVoice();
+		nlwarning(NLSOUND_XAUDIO2_PREFIX "FAILED CreateSourceVoice (0x%08x)", (uint32)hr);
+		return NULL;
+	}
 
 	return source_voice;
 }

@@ -301,7 +301,9 @@ void CSourceXAudio2::submitBuffer(CBufferXAudio2 *ibuffer)
 		buffer.PlayBegin = 0;
 		buffer.PlayLength = 0;
 		
-		_SourceVoice->SubmitSourceBuffer(&buffer);
+		HRESULT hr = _SourceVoice->SubmitSourceBuffer(&buffer);
+		if (FAILED(hr))
+			nlwarning(NLSOUND_XAUDIO2_PREFIX "FAILED SubmitSourceBuffer (0x%08x)", (uint32)hr);
 	}
 }
 
@@ -551,6 +553,20 @@ bool CSourceXAudio2::initFormat(IBuffer::TBufferFormat bufferFormat, uint8 chann
 	return true;
 }
 
+/// (Internal) Destroy the voice and its adpcm utility.
+void CSourceXAudio2::destroyVoice()
+{
+	_SoundDriver->destroySourceVoice(_SourceVoice);
+	_SourceVoice = NULL;
+	// destroy adpcm utility (if it exists)
+	delete _AdpcmUtility;
+	_AdpcmUtility = NULL;
+	// reset current stuff
+	_Format = IBuffer::FormatNotSet;
+	_Channels = 0;
+	_BitsPerSample = 0;
+}
+
 /// (Internal) Prepare to play. Stop the currently playing buffers, and set the correct voice settings.
 bool CSourceXAudio2::preparePlay(IBuffer::TBufferFormat bufferFormat, uint8 channels, uint8 bitsPerSample, uint32 frequency)
 {
@@ -567,15 +583,9 @@ bool CSourceXAudio2::preparePlay(IBuffer::TBufferFormat bufferFormat, uint8 chan
 		// nlwarning(NLSOUND_XAUDIO2_PREFIX "Switching format %u to %u!", (uint32)_Format, (uint32)bufferFormat);
 		// destroy existing voice (it was not stopped first when playing, see above: it is no longer playing)
 		_SoundDriver->getXAudio2()->CommitChanges(_OperationSet);
-		_SoundDriver->destroySourceVoice(_SourceVoice); _SourceVoice = NULL;
+		destroyVoice();
 		_IsPlaying = false;
 		_IsPaused = false;
-		// destroy adpcm utility (if it exists)
-		delete _AdpcmUtility; _AdpcmUtility = NULL;
-		// reset current stuff
-		_Format = IBuffer::FormatNotSet;
-		_Channels = 0;
-		_BitsPerSample = 0;
 	}
 	if (frequency != _Frequency)
 	{
@@ -583,7 +593,14 @@ bool CSourceXAudio2::preparePlay(IBuffer::TBufferFormat bufferFormat, uint8 chan
 		{
 			setupDirectFilter();
 			setupEffectFilter();
-			_SourceVoice->SetSourceSampleRate(frequency);
+			HRESULT hr = _SourceVoice->SetSourceSampleRate(frequency);
+			if (FAILED(hr))
+			{
+				// the documented rule is that the rate changes only with an empty queue, a new voice has one
+				nldebug(NLSOUND_XAUDIO2_PREFIX "SetSourceSampleRate %u refused (0x%08x), new voice", frequency, (uint32)hr);
+				_SoundDriver->getXAudio2()->CommitChanges(_OperationSet);
+				destroyVoice();
+			}
 		}
 		_Frequency = frequency;
 	}
@@ -593,9 +610,20 @@ bool CSourceXAudio2::preparePlay(IBuffer::TBufferFormat bufferFormat, uint8 chan
 		if (!initFormat(bufferFormat, channels, bitsPerSample))
 		{
 			nlwarning(NLSOUND_XAUDIO2_PREFIX "Fail to init voice!");
+		}
+		else if (FAILED(_SourceVoice->SetSourceSampleRate(frequency)))
+		{
+			nlwarning(NLSOUND_XAUDIO2_PREFIX "FAILED SetSourceSampleRate %u", frequency);
+			destroyVoice();
+		}
+		if (!_SourceVoice)
+		{
+			// the next preparePlay must set the rate of the voice it makes
+			_Frequency = 0;
+			_IsPlaying = false;
+			_IsPaused = false;
 			return false;
 		}
-		_SourceVoice->SetSourceSampleRate(frequency);
 		if (!_BufferStreaming)
 		{
 			// notify other sources about this format, so they can make a voice in advance
