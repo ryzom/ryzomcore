@@ -1124,10 +1124,13 @@ void CSourceXAudio2::setupDirectFilter()
 	// todo: this sort of works and sounds sort of similar to the openal way, but still needs work
 	if (_DirectDryEnabled && _DirectFilterEnabled)
 	{
+		// a send filter runs after the rate conversion of the voice, at the input rate of the voice the send goes to
+		XAUDIO2_VOICE_DETAILS voiceDetails;
+		_DirectFilterVoice->GetVoiceDetails(&voiceDetails);
 		switch (_DirectFilter.Type)
 		{
 		case LowPassFilter:
-			_DirectFilter.Frequency = XAudio2CutoffFrequencyToRadians(_DirectFilterHighFrequency, _Frequency);
+			_DirectFilter.Frequency = XAudio2CutoffFrequencyToRadians(_DirectFilterHighFrequency, voiceDetails.InputSampleRate);
 			_DirectFilter.OneOverQ = 1.0f;
 			break;
 		case BandPassFilter:
@@ -1135,12 +1138,12 @@ void CSourceXAudio2::setupDirectFilter()
 			float centerFrequency = sqrt(_DirectFilterLowFrequency * _DirectFilterHighFrequency); // geometric mean
 			float bandwidth = _DirectFilterHighFrequency - _DirectFilterLowFrequency;
 			float q = centerFrequency / bandwidth;
-			_DirectFilter.Frequency = XAudio2CutoffFrequencyToRadians(centerFrequency, _Frequency);
+			_DirectFilter.Frequency = XAudio2CutoffFrequencyToRadians(centerFrequency, voiceDetails.InputSampleRate);
 			_DirectFilter.OneOverQ = 1.0f / q;
 			break;
 		}
 		case HighPassFilter:
-			_DirectFilter.Frequency = XAudio2CutoffFrequencyToRadians(_DirectFilterLowFrequency, _Frequency);
+			_DirectFilter.Frequency = XAudio2CutoffFrequencyToRadians(_DirectFilterLowFrequency, voiceDetails.InputSampleRate);
 			_DirectFilter.OneOverQ = 1.0f;
 			break;
 		default:
@@ -1277,10 +1280,12 @@ void CSourceXAudio2::setupEffectFilter()
 	// todo: this sort of works and sounds sort of similar to the openal way, but still needs work
 	if (_EffectDryEnabled && _EffectFilterEnabled)
 	{
+		XAUDIO2_VOICE_DETAILS voiceDetails;
+		_EffectFilterVoice->GetVoiceDetails(&voiceDetails);
 		switch (_EffectFilter.Type)
 		{
 		case LowPassFilter:
-			_EffectFilter.Frequency = XAudio2CutoffFrequencyToRadians(_EffectFilterHighFrequency, _Frequency);
+			_EffectFilter.Frequency = XAudio2CutoffFrequencyToRadians(_EffectFilterHighFrequency, voiceDetails.InputSampleRate);
 			_EffectFilter.OneOverQ = 1.0f;
 			break;
 		case BandPassFilter:
@@ -1288,12 +1293,12 @@ void CSourceXAudio2::setupEffectFilter()
 			float centerFrequency = sqrt(_EffectFilterLowFrequency * _EffectFilterHighFrequency); // geometric mean
 			float bandwidth = _EffectFilterHighFrequency - _EffectFilterLowFrequency;
 			float q = centerFrequency / bandwidth;
-			_EffectFilter.Frequency = XAudio2CutoffFrequencyToRadians(centerFrequency, _Frequency);
+			_EffectFilter.Frequency = XAudio2CutoffFrequencyToRadians(centerFrequency, voiceDetails.InputSampleRate);
 			_EffectFilter.OneOverQ = 1.0f / q;
 			break;
 		}
 		case HighPassFilter:
-			_EffectFilter.Frequency = XAudio2CutoffFrequencyToRadians(_EffectFilterLowFrequency, _Frequency);
+			_EffectFilter.Frequency = XAudio2CutoffFrequencyToRadians(_EffectFilterLowFrequency, voiceDetails.InputSampleRate);
 			_EffectFilter.OneOverQ = 1.0f;
 			break;
 		default:
