@@ -32,6 +32,7 @@
 
 // NeL includes
 // #include <nel/misc/debug.h>
+#include <nel/misc/big_file.h>
 
 // Project includes
 #include <nel/sound/audio_mixer_user.h>
@@ -346,7 +347,10 @@ void CStreamFileSource::run()
 	if (getStreamFileSound()->getAsync())
 	{
 		if (!prepareDecoder())
+		{
+			NLMISC::CBigFile::getInstance().currentThreadFinished();
 			return;
+		}
 	}
 	// the decoder starts with the sound's looping, setLooping() may have changed it before play()
 	m_AudioDecoder->setLooping(looping);
@@ -408,6 +412,9 @@ void CStreamFileSource::run()
 		// Using m_AudioDecoder in isEnded() may result race condition (decoder is only created after thread is started)
 		m_DecodingEnded = !m_WaitingForPlay;
 	}
+	// each play runs a new thread, its big file handles stay open until closed here;
+	// a decoder never reads through them after opening, its big file member is loaded
+	NLMISC::CBigFile::getInstance().currentThreadFinished();
 	// drop buffers
 	{
 		NLMISC::CAutoMutex<NLMISC::CMutex> autoMutex(m_BufferMutex);
