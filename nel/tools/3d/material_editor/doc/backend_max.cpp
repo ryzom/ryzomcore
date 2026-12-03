@@ -499,6 +499,10 @@ struct CNodeMaker
 
 } // namespace
 
+// The definition of the constant of the header: it is also used through a reference (as the value pushed onto
+// m_SceneNodeIndex), which needs one
+const uint32 CMaxBackend::NoStorageIndex;
+
 CMaxBackend::CMaxBackend()
     : m_Building(nullptr)
 {
