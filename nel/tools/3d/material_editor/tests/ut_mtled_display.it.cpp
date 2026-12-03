@@ -1203,6 +1203,8 @@ void theOutlineFollowsTheTextureMatrix(TViewportDriver driver)
 #endif
 }
 
+#ifdef NL_OS_WINDOWS
+
 /// The pixels of a colour in the disk of a ball of the scene, as it is seen (a margin of a few pixels inside its edge).
 int countInBall(CDisplayFixture &f, const NLMISC::CBitmap &frame, const NLMISC::CVector &centre, float radius, const NLMISC::CRGBA &colour)
 {
@@ -1323,6 +1325,8 @@ int strayPixels(const std::vector<SBallEdge> &edges, const NLMISC::CBitmap &fram
 	}
 	return stray;
 }
+
+#endif
 
 /// The edges over the surfaces hide behind them as the surfaces do, framed and close up: a wall hides the edges of a ball
 /// half a metre behind it and of one 5 cm behind it, and shows its own; close up the camera is inside the scene (two balls
@@ -1494,6 +1498,8 @@ void theWireframeShowsTheTriangles(TViewportDriver driver)
 #endif
 }
 
+#ifdef NL_OS_WINDOWS
+
 /// Whether the quad of buildQuadMesh, seen from the front, shows a checker of across x down cells (u to the right, v down):
 /// the mean colour around the centre of each cell (a box of a quarter of the cell: the two tones of the texels averaged),
 /// the light cells a fifth lighter than the dark ones beside them in the same row, the cell at the top left light, and each
@@ -1552,6 +1558,8 @@ bool showsCells(CDisplayFixture &f, const NLMISC::CBitmap &frame, int across, in
 	}
 	return true;
 }
+
+#endif
 
 /// A quad mapped once with a texture: the checker's cells across it follow the size of the texture, square in texels; the
 /// textures off show the material's colour; the document and the samples are untouched.
