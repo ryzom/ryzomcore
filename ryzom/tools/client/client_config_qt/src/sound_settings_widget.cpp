@@ -3,6 +3,7 @@
 //
 // This source file has been modified by the following contributors:
 // Copyright (C) 2012  Laszlo KIS-ADAM (dfighter) <dfighter1985@gmail.com>
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
@@ -20,122 +21,125 @@
 #include "stdpch.h"
 #include "sound_settings_widget.h"
 
+#include "button_text.h"
 #include "system.h"
 
-CSoundSettingsWidget::CSoundSettingsWidget( QWidget *parent ) :
-	CWidgetBase( parent )
+#include <QButtonGroup>
+
+CSoundSettingsWidget::CSoundSettingsWidget(QWidget *parent)
+    : CWidgetBase(parent)
+    , m_Driver(CLIENT_CONFIG::SoundDriverOther)
 {
-	setupUi( this );
-	load();
+	setupUi(this);
+	ButtonText::wrapAll(this);
 
-	connect(autoRadioButton, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
-	connect(openalRadioButton, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
-	connect(fmodRadioButton, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
-	connect(xaudio2RadioButton, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
-	connect(directsoundRadioButton, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
+	// the drivers that are installed
+	m_DriverGroup = new QButtonGroup(this);
+	m_DriverGroup->addButton(autoRadioButton, CLIENT_CONFIG::SoundDriverAuto);
+	m_DriverGroup->addButton(openalRadioButton, CLIENT_CONFIG::SoundDriverOpenAL);
+	m_DriverGroup->addButton(xaudio2RadioButton, CLIENT_CONFIG::SoundDriverXAudio2);
+	m_DriverGroup->addButton(directsoundRadioButton, CLIENT_CONFIG::SoundDriverDirectSound);
+	m_DriverGroup->addButton(fmodRadioButton, CLIENT_CONFIG::SoundDriverFMod);
+	const CLIENT_CONFIG::CHardware &hardware = CSystem::GetInstance().Hardware;
+	for (int i = 0; i < CLIENT_CONFIG::SoundDriverCount; ++i)
+	{
+		ButtonText::setVisible(m_DriverGroup->button(i), hardware.isSoundDriverInstalled((CLIENT_CONFIG::TSoundDriver)i));
+		connect(m_DriverGroup->button(i), SIGNAL(clicked(bool)), this, SLOT(onDriverClicked()));
+	}
 
-	connect( tracksSlider, SIGNAL( valueChanged( int ) ), this, SLOT( onTracksSliderChange() ) );
-	connect( soundCheckBox, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
-	connect( eaxCheckBox, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
-	connect( softwareCheckBox, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
+	connect(tracksSlider, SIGNAL(valueChanged(int)), this, SLOT(onTracksSliderChange()));
+	connect(soundCheckBox, SIGNAL(clicked(bool)), this, SLOT(onSoundChanged()));
+	connect(eaxCheckBox, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
+	connect(softwareCheckBox, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
 }
 
 CSoundSettingsWidget::~CSoundSettingsWidget()
 {
 }
 
+void CSoundSettingsWidget::loadSettings(const CLIENT_CONFIG::CSettings &settings)
+{
+	// a driver of the file that is not installed leaves every button unchecked
+	m_DriverGroup->setExclusive(false);
+	for (int i = 0; i < CLIENT_CONFIG::SoundDriverCount; ++i)
+		m_DriverGroup->button(i)->setChecked(i == settings.SoundDriver);
+	m_DriverGroup->setExclusive(true);
+	m_Driver = settings.SoundDriver;
+
+	soundCheckBox->setChecked(settings.SoundOn);
+	eaxCheckBox->setChecked(settings.UseEax);
+	softwareCheckBox->setChecked(settings.ForceSoftwareBuffer);
+
+	// the range of the tracks is the one of the options of the game
+	m_Range = settings.TrackRange;
+	tracksSlider->setRange(0, m_Range.MaxPosition);
+	tracksSlider->setSingleStep(1);
+	tracksSlider->setPageStep(1);
+	tracksSlider->setValue(settings.TrackPosition);
+
+	updateTracksLabel();
+	updateState();
+}
+
+void CSoundSettingsWidget::save(CLIENT_CONFIG::CSettings &settings) const
+{
+	// -1 without a checked button, which is SoundDriverOther
+	settings.SoundDriver = (CLIENT_CONFIG::TSoundDriver)m_DriverGroup->checkedId();
+	settings.SoundOn = soundCheckBox->isChecked();
+	settings.UseEax = eaxCheckBox->isChecked();
+	settings.ForceSoftwareBuffer = softwareCheckBox->isChecked();
+	settings.TrackPosition = tracksSlider->value();
+}
+
+void CSoundSettingsWidget::retranslateTexts()
+{
+	// the name of each driver, with a note for one whose library does not load on this computer, which is known
+	// once the program that tries it is back
+	const CLIENT_CONFIG::CDriverProbes &probes = CSystem::GetInstance().Probes;
+	for (int i = 0; i < CLIENT_CONFIG::SoundDriverCount; ++i)
+	{
+		CLIENT_CONFIG::TSoundDriver driver = (CLIENT_CONFIG::TSoundDriver)i;
+		ButtonText::setText(m_DriverGroup->button(i), QString::fromUtf8(CLIENT_CONFIG::getSoundDriverLabel(driver, probes.getSoundResult(driver)).c_str()));
+	}
+
+	updateTracksLabel();
+}
+
+void CSoundSettingsWidget::onDriverClicked()
+{
+	// a click on the driver that is selected changes nothing
+	CLIENT_CONFIG::TSoundDriver driver = (CLIENT_CONFIG::TSoundDriver)m_DriverGroup->checkedId();
+	if (driver == m_Driver)
+		return;
+	m_Driver = driver;
+	onSomethingChanged();
+}
+
 void CSoundSettingsWidget::onTracksSliderChange()
 {
 	updateTracksLabel();
-	emit changed();
+	onSomethingChanged();
 }
 
-void CSoundSettingsWidget::load()
+void CSoundSettingsWidget::onSoundChanged()
 {
-	CSystem &s = CSystem::GetInstance();
-
-	if( s.config.getInt( "SoundOn" ) == 1 )
-		soundCheckBox->setChecked( true );
-
-	if( s.config.getInt( "UseEax" ) == 1 )
-		eaxCheckBox->setChecked( true );
-
-	if( s.config.getInt( "SoundForceSoftwareBuffer" ) == 1 )
-		softwareCheckBox->setChecked( true );
-
-	sint32 tracks = s.config.getInt( "MaxTrack" );
-	if( tracks < 4 )
-		tracks = 4;
-	if( tracks > 32 )
-		tracks = 32;
-	tracksSlider->setValue( tracks / 4 );
-
-	updateTracksLabel();
-
-	std::string soundDriver = NLMISC::toLower(s.config.getString("DriverSound"));
-
-#ifdef Q_OS_WIN32
-	fmodRadioButton->setEnabled(true);
-	xaudio2RadioButton->setEnabled(true);
-	directsoundRadioButton->setEnabled(true);
-#else
-	fmodRadioButton->setEnabled(false);
-	xaudio2RadioButton->setEnabled(false);
-	directsoundRadioButton->setEnabled(false);
-#endif
-
-	if (soundDriver.compare("openal") == 0)
-	{
-		openalRadioButton->setChecked(true);
-	}
-	else if (soundDriver.compare("fmod") == 0)
-	{
-		fmodRadioButton->setChecked(true);
-	}
-	else if (soundDriver.compare("xaudio2") == 0)
-	{
-		xaudio2RadioButton->setChecked(true);
-	}
-	else if (soundDriver.compare("directsound") == 0)
-	{
-		directsoundRadioButton->setChecked(true);
-	}
-	else
-	{
-		autoRadioButton->setChecked(true);
-	}
-}
-
-void CSoundSettingsWidget::save()
-{
-	CSystem &s = CSystem::GetInstance();
-
-	if( soundCheckBox->isChecked() )
-		s.config.setInt( "SoundOn", 1 );
-
-	if( eaxCheckBox->isChecked() )
-		s.config.setInt( "UseEax", 1 );
-
-	if( softwareCheckBox->isChecked() )
-		s.config.setInt( "SoundForceSoftwareBuffer", 1 );
-
-	s.config.setInt( "MaxTrack", tracksSlider->value() * 4 );
-
-	if (openalRadioButton->isChecked())
-		s.config.setString("DriverSound", std::string("OpenAL"));
-#ifdef Q_OS_WIN32
-	else if (fmodRadioButton->isChecked())
-		s.config.setString("DriverSound", std::string("FMod"));
-	else if (xaudio2RadioButton->isChecked())
-		s.config.setString("DriverSound", std::string("XAudio2"));
-	else if (directsoundRadioButton->isChecked())
-		s.config.setString("DriverSound", std::string("DirectSound"));
-#endif
-	else
-		s.config.setString("DriverSound", std::string("Auto"));
+	updateState();
+	onSomethingChanged();
 }
 
 void CSoundSettingsWidget::updateTracksLabel()
 {
-	tracksLabel->setText( tr( "%1 tracks" ).arg( tracksSlider->value() * 4 ) );
+	tracksLabel->setText(QString::fromUtf8(m_Range.getTracksText(tracksSlider->value()).c_str()));
+}
+
+void CSoundSettingsWidget::updateState()
+{
+	bool soundOn = soundCheckBox->isChecked();
+
+	driverGroupBox->setEnabled(soundOn);
+	eaxCheckBox->setEnabled(soundOn);
+	softwareCheckBox->setEnabled(soundOn);
+	soundTracksLabel->setEnabled(soundOn);
+	tracksSlider->setEnabled(soundOn);
+	tracksLabel->setEnabled(soundOn);
 }

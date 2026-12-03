@@ -59,6 +59,12 @@
 
 #include "nel/gui/lua_manager.h"
 
+namespace NLMISC
+{
+struct CParsedCommand;
+class CLog;
+}
+
 //the network database node
 extern CCDBSynchronised IngameDbMngr;
 
@@ -450,8 +456,20 @@ public:
 	static char* getTimestampHuman(const char* format = "[%H:%M:%S] ");
 
 	/** Parses any tokens in the utf-8 string like $t$ or $g()$
+	 * For text that is shown or sent. A command line goes through parseCommandLineWithTokens().
 	 */
 	static bool parseTokens(std::string& ucstr);
+
+	/** Splits a command line the player wrote (without the '/') into its commands, as
+	 * NLMISC::ICommand::parseCommandLine does, and puts the values of its chat tokens into the
+	 * split commands: a value is text in an argument, never a part of the command line. An
+	 * argument that its tokens leave empty is dropped. The raw text of a command with values is
+	 * written again from its arguments. The commands are run with
+	 * NLMISC::ICommand::executeParsed.
+	 * False when a token has no value (the player is told), when the line cannot be read or a
+	 * token stands for the name of a command (the log says why); commands is then empty.
+	 */
+	static bool parseCommandLineWithTokens(const std::string &commandLine, std::vector<NLMISC::CParsedCommand> &commands, NLMISC::CLog &log);
 
 // ------------------------------------------------------------------------------------------------
 private:

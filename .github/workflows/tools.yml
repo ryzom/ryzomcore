@@ -76,7 +76,7 @@ jobs:
           cargo --version
           rustc --version
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tool/servdash_cli
           key: ${{ matrix.target }}
@@ -120,7 +120,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: lukka/get-cmake@latest
+      - uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
         with:
           cmakeVersion: "^3.31.11"
 
@@ -132,7 +132,7 @@ jobs:
 
       - name: Qt Windows
         if: runner.os == 'Windows'
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           version: ${{ matrix.qt-version }}
           arch: ${{ matrix.qt-arch }}

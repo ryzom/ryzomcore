@@ -488,7 +488,9 @@ public:
 		// TODO: add memory leaks detector
 		return CStateRecord::Allocator.allocate(size);
 	}
-	void operator delete(void *block) { CStateRecord::Allocator.deallocate((uint8 *) block, 1); }
+	// freed with the size it was allocated with, which the allocator is given back (the size of the record, by its
+	// virtual destructor)
+	void operator delete(void *block, size_t size) { CStateRecord::Allocator.deallocate((uint8 *)block, size); }
 	void operator delete(void *block, int /* blockUse */, char const* /* fileName */, int /* lineNumber */)
 	{
 		// TODO: add memory leaks detector
@@ -607,9 +609,19 @@ public:
 	std::vector<CFXPassRecord> Passes;
 	uint					   Steadyness;
 	uint					   NumPasses;
+	// The effect that the parameters are steady for and the passes are recorded from: the effect of a material changes
+	// with how it is drawn (the lightmaps that its factors leave, for one), and nothing else need change with it
+	const CShaderDrvInfosD3D *m_Shader;
+
 public:
-	CFXCache() : Steadyness(0) {}
-	void begin(CShaderDrvInfosD3D *si, class CDriverD3D *driver);
+	CFXCache()
+	    : Steadyness(0)
+	    , NumPasses(0)
+	    , m_Shader(nullptr)
+	{
+	}
+	/// Returns the number of passes of the technique of the effect, which the draw applies
+	uint begin(CShaderDrvInfosD3D *si, class CDriverD3D *driver);
 	void applyPass(class CDriverD3D &drv, CShaderDrvInfosD3D *si, uint passIndex);
 	void end(CShaderDrvInfosD3D *si);
 	void reset();
@@ -702,6 +714,8 @@ public:
 		H_AUTO_D3D(CMaterialDrvInfosD3D_CMaterialDrvInfosD3D);
 		PixelShader = NULL;
 		PixelShaderUnlightedNoVertexColor = NULL;
+		SpecularEnabled = FALSE;
+		memset(&Material, 0, sizeof(Material));
 		std::fill(RGBPipe, RGBPipe + IDRV_MAT_MAXTEXTURES, true);
 		std::fill(AlphaPipe, AlphaPipe + IDRV_MAT_MAXTEXTURES, true);
 		FXCache = NULL;
@@ -982,6 +996,8 @@ public:
 	virtual float			getClipSpaceZMin() const { return 0.f; }
 	virtual void			setupViewMatrix(const CMatrix& mtx);
 	virtual void			setupViewMatrixEx(const CMatrix& mtx, const CVector &cameraPos);
+	// Sets _D3DSpecularWorldTex for the view mtx (the parameter of setupViewMatrix and setupViewMatrixEx)
+	void setupSpecularWorldTex(const CMatrix &mtx);
 	virtual void			setupModelMatrix(const CMatrix& mtx);
 	virtual CMatrix			getViewMatrix() const;
 	virtual	void			forceNormalize(bool normalize);
@@ -1018,10 +1034,12 @@ public:
 	virtual	void			flush();
 
 	// Profile
+	// clang-format off
 	virtual	void			profileRenderedPrimitives(CPrimitiveProfile &pIn, CPrimitiveProfile &pOut);
 	virtual	uint32			profileAllocatedTextureMemory();
 	virtual	uint32			profileSetupedMaterials() const;
 	virtual	uint32			profileSetupedModelMatrix() const;
+	virtual	uint32			profileSetupedLights() const;
 	virtual void			enableUsedTextureMemorySum (bool enable);
 	virtual uint32			getUsedTextureMemory() const;
 	virtual	void			startProfileVBHardLock();
@@ -1030,6 +1048,7 @@ public:
 	virtual	void			startProfileIBLock();
 	virtual	void			endProfileIBLock(std::vector<std::string> &result);
 	virtual	void			profileIBAllocation(std::vector<std::string> &result);
+	// clang-format on
 	//virtual	void			profileIBAllocation(std::vector<std::string> &result);
 
 	// Misc
@@ -1055,7 +1074,11 @@ public:
 	// Change default scale for all cursors
 	virtual void			setCursorScale(float scale);
 
+	// clang-format off
 	// Lights
+	/// IDriver::DiagnosticFewerLights
+	virtual uint32			setDiagnostics(uint32 options);
+	/// The lights the device lights at a time, as far as the driver has slots for them (MaxLight)
 	virtual uint			getMaxLight () const;
 	virtual void			setLight (uint8 num, const CLight& light);
 	virtual void			enableLight (uint8 num, bool enable=true);
@@ -1071,7 +1094,9 @@ public:
 		const uint8 *factors,
 		uint numLights,
 		uint numPerPixelLights,
-		NLMISC::CRGBA ambient);
+		NLMISC::CRGBA ambient,
+		bool attenuationInFactors);
+	// clang-format on
 
 	virtual void			setAmbientColor (CRGBA color);
 
@@ -1540,6 +1565,7 @@ public:
 			Enabled = false;
 			SettingsTouched = false;
 			EnabledTouched = true;
+			FollowsCamera = false;
 			Light.Type = D3DLIGHT_POINT;
 			Light.Range = 1;
 			Light.Falloff = 1;
@@ -1555,11 +1581,16 @@ public:
 			Light.Theta = 0;
 			Light.Phi = 0;
 		}
+		// clang-format off
 		uint8				LightIndex;
 		bool				SettingsTouched;
 		bool				EnabledTouched;
 		bool				Enabled;
+		// The light is a light of the driver, with its position in the world: the device has it relative to
+		// the camera position (_PZBCameraPos), and is given it again when that changes
+		bool				FollowsCamera;
 		D3DLIGHT9			Light;
+		// clang-format on
 		virtual void apply(CDriverD3D *driver);
 	};
 
@@ -1720,7 +1751,7 @@ public:
 
 		CTextureIndexState &_textureState = _TextureIndexStateCache[stage];
 		#ifdef NL_D3D_USE_RENDER_STATE_CACHE
-			NL_D3D_CACHE_TEST(CacheTest_TextureIndexMode, _textureState.TexGen = (texGenEnabled || _textureState.TexGenMode != value))
+			NL_D3D_CACHE_TEST(CacheTest_TextureIndexMode, _textureState.TexGen != texGenEnabled || _textureState.TexGenMode != value)
 		#endif // NL_D3D_USE_RENDER_STATE_CACHE
 		{
 			// Ref on the state
@@ -2185,6 +2216,12 @@ public:
 
 	bool isDepthFormatOk(UINT adapter, D3DDEVTYPE rasterizer, D3DFORMAT DepthFormat, D3DFORMAT AdapterFormat, D3DFORMAT BackBufferFormat);
 	bool isTextureFormatOk(UINT adapter, D3DDEVTYPE rasterizer, D3DFORMAT TextureFormat, D3DFORMAT AdapterFormat);
+
+protected:
+	// What only this driver knows of its display, for the report of the driver (IDriver::getDriverReport)
+	virtual void fillDriverReport(CDriverReport &report) const;
+
+public:
 	bool fillPresentParameter (D3DPRESENT_PARAMETERS &parameters, D3DFORMAT &adapterFormat, const GfxMode& mode, const D3DDISPLAYMODE &adapterMode);
 
 	// *** Texture helper
@@ -2219,11 +2256,41 @@ public:
 
 	// *** Multipass helpers
 
-	// false when an effect could not be created (the log names it)
+	/** Creates the internal effects that this device draws with: the ones of the lightmaps, and those of the
+	 * clouds and the water where the scene uses them (supportCloudRenderSinglePass, supportWaterShader). False
+	 * when one cannot be created or has no technique this device can run: m_InternalEffectError says which and
+	 * why, for the one message of the refused display. */
 	bool initInternalShaders();
+	// The first internal effect that failed, and why, in the words of the refusal of the display
+	std::string m_InternalEffectError;
+	bool m_InternalEffectNotCreated;
+	// The first internal effect that failed has techniques with pixel shaders only, and the driver has them disabled
+	bool m_InternalEffectNoTechniqueWithoutPixelShader;
+	// What made the last effect fail in activeShader (its creation or its techniques), and whether it was its creation
+	std::string m_LastEffectError;
+	bool m_LastEffectNotCreated;
+	bool m_LastEffectNoTechniqueWithoutPixelShader;
+	// The materials whose effect the device has not that were said to fail (bits of TAbsentEffect), for the display
+	uint32 m_AbsentEffectWarned;
+	enum TAbsentEffect
+	{
+		AbsentCloudEffect = 1,
+		AbsentWaterEffect = 2
+	};
+	/// Says once for the display that a material of the cloud or water shader is drawn without its effect, and fails
+	void warnAbsentEffect(TAbsentEffect effect, const char *what);
+	// While the internal effects are created: a failure is said once, by the refusal of the display
+	bool m_QuietEffectErrors;
 	void releaseInternalShaders();
 	bool setShaderTexture (uint textureHandle, ITexture *texture, CFXCache *cache);
+	/// The texture of stage 0 of a LightMap material, or a white one when it has none
+	ITexture *lightMapBaseTexture(const CMaterial &mat);
+	/// The white texture of lightMapBaseTexture
+	NLMISC::CSmartPtr<ITexture> m_WhiteTexture;
 
+	/** Chooses the technique of an effect that activeShader has just created, and makes the driver the state
+	 * manager of the effect. False when no technique of the effect is valid on this device (the log names it).
+	 */
 	bool validateShader(CD3DShaderFX *shader);
 
 	void activePass (uint pass)
@@ -2257,9 +2324,6 @@ public:
 		H_AUTO_D3D(CDriverD3D_beginMultiPass);
 		if (_CurrentShader)
 		{
-			// Does the shader validated ?
-			validateShader(_CurrentShader);
-
 			// Init default state value
 			uint i;
 			for (i=0; i<MaxTexture; i++)
@@ -2275,7 +2339,8 @@ public:
 			if (_CurrentMaterialInfo->FXCache)
 			{
 				nlassert(_CurrentMaterialInfo);
-				_CurrentMaterialInfo->FXCache->begin(drvInfo, this);
+				// the draw applies the passes of this effect, not those of the effect before
+				_CurrentShaderPassCount = _CurrentMaterialInfo->FXCache->begin(drvInfo, this);
 			}
 			else
 			{
@@ -2520,13 +2585,16 @@ private:
 	uint					_MaxNumPerStageConstantUnlighted;
 
 	// Profiling
+	// clang-format off
 	CPrimitiveProfile									_PrimitiveProfileIn;
 	CPrimitiveProfile									_PrimitiveProfileOut;
 	uint32												_AllocatedTextureMemory;
 	uint32												_NbSetupMaterialCall;
 	uint32												_NbSetupModelMatrixCall;
+	uint32												m_NbSetupLightCall;
 	bool												_SumTextureMemoryUsed;
 	std::set<CTextureDrvInfosD3D*>						_TextureUsed;
+	// clang-format on
 
 	// VBHard Lock Profiling
 	struct	CVBHardProfile
@@ -2772,11 +2840,36 @@ public:
 	// Light table
 	bool						_LightTableMode;
 	std::vector<CLight>			_LightTable;
+	// clang-format off
+	/// What a light slot holds since setLights() set it up from an entry of the table, for setLights() to
+	/// leave a slot that it would set up the same. A setup of the slot by anything else (setLightInternal,
+	/// the effects) and a change of the entry (forgetLightTableEntries) clear Valid.
+	struct CLightTableSlot
+	{
+		bool			Valid;
+		sint16			TableIndex;
+		uint8			Factor;
+		bool			AttenuationInFactors;
+		NLMISC::CRGBA	Ambient;	// the ambient of the object, for slot 0
+		CLightTableSlot() : Valid(false), TableIndex(-1), Factor(0), AttenuationInFactors(false), Ambient(0, 0, 0, 0) { }
+	};
+	CLightTableSlot				m_LightTableSlot[MaxLight];
+	// IDriver::TDiagnostic bits (setDiagnostics), taken when the device is created
+	uint32						m_Diagnostics;
+	/// The slot that _UserLight0 is, when setLights() set it up: slot 0 holds it again at the end of a lightmap
+	CLightTableSlot				m_UserLight0Slot;
+	/// The slots that hold an entry of the table from first to end (excluded) no longer hold what they did
+	void						forgetLightTableEntries(uint first, uint end);
+	/// No slot holds what setLights() set it up with
+	void						forgetLightTableSlots();
 	// methods to enable / disable DX light, without affecting _LightMapDynamicLight*, or _UserLight0*
 	void			setLightInternal(uint8 num, const CLight& light);
 	void			enableLightInternal(uint8 num, bool enable);
+	// The device is given again the lights that follow the camera, relative to the camera position that is set next
+	void			lightsFollowCamera();
 	// on/off Lights for LightMap mode: only the first light is enabled in lightmap mode
 	void			setupLightMapDynamicLighting(bool enable);
+	// clang-format on
 
 	TCullMode		_CullMode;
 

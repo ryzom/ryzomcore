@@ -19,9 +19,9 @@
 // Used by client_config.rc
 //
 #define IDCANCEL2                       4
-#define ID_APPLY                        4
-#define ID_DEFAULT                      5
-#define ID_LAUNCH                       6
+#define ID_APPLY                        1300
+#define ID_DEFAULT                      1301
+#define ID_LAUNCH                       1302
 #define IDM_ABOUTBOX                    0x0010
 #define IDD_ABOUTBOX                    100
 #define IDS_ABOUTBOX                    101
@@ -94,13 +94,11 @@
 #define IDD_DISPLAY_DETAILS             146
 #define IDS_TRACKS                      146
 #define IDD_DISPLAY_ADVANCED            147
-#define IDD_DISPLAY_INFO                148
 #define IDD_PRESET                      149
-#define IDD_DISPLAY_D3D                 150
-#define IDS_DISPLAY_D3D_INFO            151
 #define IDS_Q_RESTAURE_DEFAULT          152
 #define IDD_SYSTEM_INFO                 153
 #define IDB_SLASH_SCREEN                155
+#define IDD_DRIVER_INFO                 156
 #define IDC_TREE1                       1000
 #define IDC_BAR                         1001
 #define IDC_STATIC_UP                   1004
@@ -128,13 +126,7 @@
 #define IDC_DISABLE_VERTEX_PROGRAM      1025
 #define IDC_DIVIDE_TEXTURE_SIZE         1025
 #define IDC_DISABLE_AGP_VERTICES        1026
-#define IDC_GL_VENDOR                   1027
 #define IDC_DISABLE_TEXTURE_SHADERS     1028
-#define IDC_GL_RENDERER                 1028
-#define IDC_GL_VERSION                  1029
-#define IDC_EXTENSION                   1030
-#define IDC_D3D_DRIVER                  1030
-#define IDC_D3D_DRIVER_VERSION          1031
 #define IDC_VIDEO_CARD                  1033
 #define IDC_BUTTON1                     1035
 #define IDC_RESET                       1035
@@ -163,9 +155,6 @@
 #define IDC_DISPLAY_WND_TEXT2           1052
 #define IDC_DISPLAY_WND_TEXT3           1053
 #define IDC_DISPLAY_FS_TEXT0            1054
-#define IDC_D3D_VENDOR                  1055
-#define IDC_D3D_DEVICE_NAME             1056
-#define IDC_D3D_DESCRIPTION             1057
 #define IDC_LANGUAGE                    1058
 #define IDC_SYS_INFO_PHY_MEM            1059
 #define IDC_SYS_INFO_OS                 1060
@@ -175,14 +164,70 @@
 #define IDC_DRV3D_AUTO                  1100
 #define IDC_DIRECT3D                    1101
 #define IDC_OPENGL                      1102
+#define IDC_LANGUAGE_TEXT               1200
+#define IDC_ADVANCED_GROUP              1201
+#define IDC_DRIVER_GROUP                1202
+#define IDC_DRIVER_TEXT                 1203
+#define IDC_OPENGL3                     1204
+#define IDC_OPENGLES3                   1205
+#define IDC_PARAMETERS_GROUP            1206
+#define IDC_WINDOWED_TEXT               1207
+#define IDC_LANDSCAPE_GROUP             1208
+#define IDC_LANDSCAPE_TEXT              1209
+#define IDC_CHARACTER_GROUP             1210
+#define IDC_CHARACTER_TEXT              1211
+#define IDC_FX_GROUP                    1212
+#define IDC_FX_TEXT                     1213
+#define IDC_TEXTURE_GROUP               1214
+#define IDC_TEXTURE_TEXT                1215
+#define IDC_ADVANCED_TEXT               1216
+#define IDC_SOUND_DRIVER_GROUP          1217
+#define IDC_SOUND_AUTO                  1218
+#define IDC_SOUND_OPENAL                1219
+#define IDC_SOUND_XAUDIO2               1220
+#define IDC_SOUND_DSOUND                1221
+#define IDC_SOUND_FMOD                  1222
+#define IDC_SOUND_PARAMETERS_GROUP      1223
+#define IDC_SYS_INFO_GROUP              1224
+#define IDC_SYS_INFO_OS_TEXT            1225
+#define IDC_SYS_INFO_CPU_TEXT           1226
+#define IDC_SYS_INFO_PHY_MEM_TEXT       1227
+#define IDC_SYS_INFO_VIDEO_TEXT         1228
+#define IDC_SYS_INFO_VIDEO_DRIVER_TEXT  1229
+#define IDC_ABOUT_VERSION               1240
+#define IDC_ABOUT_COPYRIGHT             1241
+#define IDC_DRV_GROUP                   1303
+#define IDC_DRV_STATE_TEXT              1304
+#define IDC_DRV_STATE                   1305
+#define IDC_DRV_ROW1_TEXT               1306
+#define IDC_DRV_ROW1                    1307
+#define IDC_DRV_ROW2_TEXT               1308
+#define IDC_DRV_ROW2                    1309
+#define IDC_DRV_ROW3_TEXT               1310
+#define IDC_DRV_ROW3                    1311
+#define IDC_DRV_REPORT_TEXT             1312
+#define IDC_DRV_REPORT                  1313
+#define IDC_SYS_INFO_AUTO_TEXT          1314
+#define IDC_SYS_INFO_AUTO               1315
+#define IDC_SYS_INFO_OPENGL_TEXT        1316
+#define IDC_SYS_INFO_OPENGL             1317
+#define IDC_SYS_INFO_OPENGL3_TEXT       1318
+#define IDC_SYS_INFO_OPENGL3            1319
+#define IDC_SYS_INFO_DIRECT3D_TEXT      1320
+#define IDC_SYS_INFO_DIRECT3D           1321
+#define IDC_SYS_INFO_OPENGLES3_TEXT     1322
+#define IDC_SYS_INFO_OPENGLES3          1323
+#define IDC_DRV_GPU_NOTE                1324
+#define IDC_SYS_INFO_PRIMARY_TEXT       1325
+#define IDC_SYS_INFO_PRIMARY            1326
 
 // Next default values for new objects
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        156
+#define _APS_NEXT_RESOURCE_VALUE        157
 #define _APS_NEXT_COMMAND_VALUE         32771
-#define _APS_NEXT_CONTROL_VALUE         1063
+#define _APS_NEXT_CONTROL_VALUE         1327
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

@@ -29,6 +29,7 @@
 #include "nel/misc/common.h"
 #include "nel/misc/debug.h"
 #include "nel/misc/path.h"
+#include "nel/misc/cmd_args.h"
 #include "nel/misc/thread.h"
 #include "nel/misc/big_file.h"
 #include "nel/misc/system_utils.h"
@@ -89,6 +90,7 @@ using namespace std;
 // ***************************************************************************
 
 extern bool SetMousePosFirstTime;
+extern NLMISC::CCmdArgs Args;
 
 vector<CShard> Shards;
 
@@ -176,10 +178,10 @@ bool CStartupHttpClient::connectToLogin()
 		return false;
 
 	setTimeout(s_LoginConnectTimeout, s_LoginRequestTimeout);
-	if (ClientCfg.ConfigFile.exists("StartupVerify"))
-		return verifyServer(ClientCfg.ConfigFile.getVar("StartupVerify").asBool(0));
-
-	return true;
+	// on unless a development build is told otherwise (StartupVerify, READ_BOOL_DEV)
+	if (!ClientCfg.StartupVerify)
+		nlwarning("StartupVerify is 0: the certificate of the login host is not verified (development build)");
+	return verifyServer(ClientCfg.StartupVerify);
 }
 
 CStartupHttpClient HttpClient;
@@ -1095,8 +1097,20 @@ void removeSpace(string &s)
 }
 
 // ***************************************************************************
-static void getPatchParameters(std::string &url, std::string &ver, std::vector<std::string> &patchURIs)
+// True for an https address, or for none
+static bool isHttpsOrNoPatchUrl(const std::string &url)
 {
+	return url.empty() || startsWithCaseInsensitiveAscii(url, "https://");
+}
+
+// ***************************************************************************
+// The servers the patcher downloads from. Returns the text of the error when the login answer gives one that
+// is not https, empty when they can be used.
+static std::string getPatchParameters(std::string &url, std::string &ver, std::vector<std::string> &patchURIs)
+{
+	// patchURIs always come from the login answer, url unless PatchUrl of the configuration replaces it
+	bool urlFromServer = false;
+
 	if (ClientCfg.R2Mode)
 	{
 		url = ClientCfg.PatchUrl;
@@ -1108,6 +1122,7 @@ static void getPatchParameters(std::string &url, std::string &ver, std::vector<s
 			patchURIs = R2PatchURLs;
 			url = R2BackupPatchURL;
 			ver = R2ServerVersion;
+			urlFromServer = true;
 		}
 	}
 	else
@@ -1116,13 +1131,39 @@ static void getPatchParameters(std::string &url, std::string &ver, std::vector<s
 		patchURIs = Shards[ShardSelected].PatchURIs;
 		url = Shards[ShardSelected].EmergencyPatchURL;
 		ver = Shards[ShardSelected].Version;
+		urlFromServer = true;
 
 		if (!ClientCfg.PatchUrl.empty())
+		{
 			url = ClientCfg.PatchUrl;
+			urlFromServer = false;
+		}
 
 		if (!ClientCfg.PatchVersion.empty())
 			ver = ClientCfg.PatchVersion;
 	}
+
+	// The patcher replaces the files of the client, the program included, with what these servers send: an
+	// address from the login answer must be https
+	std::string notHttps;
+	if (urlFromServer && !isHttpsOrNoPatchUrl(url))
+		notHttps = url;
+	for (uint i = 0; i < patchURIs.size() && notHttps.empty(); ++i)
+	{
+		if (!isHttpsOrNoPatchUrl(patchURIs[i]))
+			notHttps = patchURIs[i];
+	}
+	if (notHttps.empty())
+		return std::string();
+
+#ifdef RYZOM_FORGE
+	// The login answer of that game is taken as it is: its patch servers are the ones it names, https or not
+	nlwarning("PATCH: The login server gives the patch address '%s', which is not https", notHttps.c_str());
+	return std::string();
+#else
+	nlwarning("PATCH: The login server gives the patch address '%s', which is not https: nothing is patched. The server operator must give https:// addresses in patch_urls and backup_patch_url of the domain.", notHttps.c_str());
+	return toString("The patch address '%s' given by the login server is not https (error code 73)", notHttps.c_str());
+#endif
 }
 
 // ***************************************************************************
@@ -1138,7 +1179,11 @@ std::string getBGDownloaderCommandLine()
 	string url;
 	string ver;
 	std::vector<std::string> patchURIs;
-	getPatchParameters(url, ver, patchURIs);
+	if (!getPatchParameters(url, ver, patchURIs).empty())
+	{
+		// the servers must not be used and are not passed on, the reason was logged
+		return std::string();
+	}
 	std::string commandLine = /*R2ServerVersion + " " + VersionName + " " + */ url + " " + ver;
 	for (uint i = 0; i < patchURIs.size(); ++i)
 	{
@@ -1170,9 +1215,17 @@ void initPatchCheck()
 	if (!isBGDownloadEnabled())
 #endif
 	{
-		getPatchParameters(url, ver, patchURIs);
-		pPM->init(patchURIs, url, ver);
-		pPM->startCheckThread(true /* include background patchs */);
+		std::string patchUrlError = getPatchParameters(url, ver, patchURIs);
+		if (patchUrlError.empty())
+		{
+			pPM->init(patchURIs, url, ver);
+			pPM->startCheckThread(true /* include background patchs */);
+		}
+		else
+		{
+			// no check thread is started: isCheckThreadEnded() ends the check as failed, with this message
+			pPM->setErrorMessage(patchUrlError);
+		}
 	}
 #ifdef RYZOM_BG_DOWNLOADER
 	else
@@ -1333,7 +1386,8 @@ class CAHOnGameConfiguration : public IActionHandler
 	{
 		nlinfo("CAHOnGameConfiguration called");
 
-		static string Configurator = "ryzom_configuration_rd.exe";
+		// beside the client, not in the current directory, which in profile mode is the user's folder of saved files
+		const string Configurator = Args.getProgramPath() + "ryzom_configuration_rd.exe";
 
 		if (!CFile::fileExists (Configurator))
 		{
@@ -2900,7 +2954,7 @@ string checkLogin(const string &login, const string &password, const string &cli
 			res = res.substr(first + 2);
 		}
 
-		nldebug("res2: %s", res.c_str());
+		nldebug("res2: %u bytes", (uint)res.size()); // the answer holds the login cookie, a credential
 		if (res.empty())
 			return "Empty answer body from server (error code 70)";
 
@@ -3013,7 +3067,7 @@ string checkLogin(const string &login, const string &password, const string &cli
 			res = res.substr(first + 2);
 		}
 
-		nldebug("res2: %s", res.c_str());
+		nldebug("res2: %u bytes", (uint)res.size()); // the answer holds the login cookie, a credential
 		if (res.empty())
 			return "Empty answer body from server (error code 72)";
 
@@ -3149,7 +3203,7 @@ string selectShard(uint32 shardId, string &cookie, string &addr)
 		res = res.substr(first + 2);
 	}
 
-	nldebug("res2: %s", res.c_str());
+	nldebug("res2: %u bytes", (uint)res.size()); // the answer holds the login cookie, a credential
 
 	// a headers-only reply would otherwise fall through the parse below
 	// and come back as success with an empty cookie

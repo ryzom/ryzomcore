@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -17,62 +20,38 @@
 #include "stdpch.h"
 #include "display_settings_advanced_widget.h"
 
-#include "system.h"
+#include "button_text.h"
 
-CDisplaySettingsAdvancedWidget::CDisplaySettingsAdvancedWidget( QWidget *parent ) :
-	CWidgetBase( parent )
+#include "client_config_common/settings.h"
+
+CDisplaySettingsAdvancedWidget::CDisplaySettingsAdvancedWidget(QWidget *parent)
+    : CWidgetBase(parent)
 {
-	setupUi( this );
-	load();
+	setupUi(this);
+	ButtonText::wrapAll(this);
 
-	connect( texcompressionCheckBox, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
-	connect( vertexshaderCheckBox, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
-	connect( verticesagpCheckBox, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
-	connect( pixelshadersCheckBox, SIGNAL( clicked( bool ) ), this, SLOT( onSomethingChanged() ) );
+	connect(texcompressionCheckBox, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
+	connect(vertexshaderCheckBox, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
+	connect(verticesagpCheckBox, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
+	connect(pixelshadersCheckBox, SIGNAL(clicked(bool)), this, SLOT(onSomethingChanged()));
 }
 
 CDisplaySettingsAdvancedWidget::~CDisplaySettingsAdvancedWidget()
 {
 }
 
-void CDisplaySettingsAdvancedWidget::load()
+void CDisplaySettingsAdvancedWidget::loadSettings(const CLIENT_CONFIG::CSettings &settings)
 {
-	CSystem &s = CSystem::GetInstance();
-
-	if( s.config.getInt( "ForceDXTC" ) == 1 )
-		texcompressionCheckBox->setChecked( true );
-
-	if( s.config.getInt( "DisableVtxProgram" ) == 1 )
-		vertexshaderCheckBox->setChecked( true );
-
-	if( s.config.getInt( "DisableVtxAGP" ) == 1 )
-		verticesagpCheckBox->setChecked( true );
-
-	if( s.config.getInt( "DisableTextureShdr" ) == 1 )
-		pixelshadersCheckBox->setChecked( true );
+	texcompressionCheckBox->setChecked(settings.DisableTextureCompression);
+	vertexshaderCheckBox->setChecked(settings.DisableVertexProgram);
+	verticesagpCheckBox->setChecked(settings.DisableVertexAGP);
+	pixelshadersCheckBox->setChecked(settings.DisableTextureShader);
 }
 
-void CDisplaySettingsAdvancedWidget::save()
+void CDisplaySettingsAdvancedWidget::save(CLIENT_CONFIG::CSettings &settings) const
 {
-	CSystem &s = CSystem::GetInstance();
-
-	if( texcompressionCheckBox->isChecked() )
-		s.config.setInt( "ForceDXTC", 1 );
-	else
-		s.config.setInt( "ForceDXTC", 0 );
-
-	if( vertexshaderCheckBox->isChecked() )
-		s.config.setInt( "DisableVtxProgram", 1 );
-	else
-		s.config.setInt( "DisableVtxProgram", 0 );
-
-	if( verticesagpCheckBox->isChecked() )
-		s.config.setInt( "DisableVtxAGP", 1 );
-	else
-		s.config.setInt( "DisableVtxAGP", 0 );
-
-	if( pixelshadersCheckBox->isChecked() )
-		s.config.setInt( "DisableTextureShdr", 1 );
-	else
-		s.config.setInt( "DisableTextureShdr", 0 );
+	settings.DisableTextureCompression = texcompressionCheckBox->isChecked();
+	settings.DisableVertexProgram = vertexshaderCheckBox->isChecked();
+	settings.DisableVertexAGP = verticesagpCheckBox->isChecked();
+	settings.DisableTextureShader = pixelshadersCheckBox->isChecked();
 }

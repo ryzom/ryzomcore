@@ -59,6 +59,7 @@ namespace NLMISC
 	class CNoiseValue;
 	class CVector;
 	class CBitmap;
+	class CLog;
 }
 
 struct SPropVisualA;
@@ -125,6 +126,17 @@ bool computeAnimSet(const class CAnimationSet *&animSet, MBEHAV::EMode mode, con
 /** Create a file with the current state of the client (good to report a bug).
  */
 void dump(const std::string &name);
+
+/** Check the file name a command takes to write or read a file of the client: a page's Lua can run the command too
+ * (runCommand). The name is taken as CFile::isSafeFilename takes it after CFile::normalizeRelativePath: one name in
+ * the folder the command uses, or with allowSubdirs a relative path below it, with no Windows device name
+ * (CFile::hasWindowsDeviceName) and, unless extension is null, with that extension (lower case, without the dot). A
+ * command that writes takes one name only, with an extension of its own, so that it cannot replace the player's files
+ * (client.cfg, save/). A rooted path is refused, not made relative: its file would be elsewhere than the name says.
+ * On a refusal the log gets the name, the rule and the remedy, and false is returned; otherwise result is the
+ * normalized name.
+ */
+bool checkCommandFileName(const char *command, const std::string &name, bool allowSubdirs, const char *extension, std::string &result, NLMISC::CLog &log);
 
 /** Create a file with the current state of the client (good to report a bug).
  */

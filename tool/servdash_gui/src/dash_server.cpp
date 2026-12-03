@@ -70,8 +70,8 @@ CDashServer::~CDashServer()
 
 bool CDashServer::listen(QString &error)
 {
-	const QString name = QString("servdash_gui.%1.dash").arg(QCoreApplication::applicationPid());
-	QLocalServer::removeServer(name);
+	// a name nobody can have made before: there is nothing stale to remove, and nothing of another account to join
+	const QString name = Registry::endpointName("dash");
 	if (!m_Server->listen(name))
 	{
 		error = QString("Cannot listen for dashboard clients: %1").arg(m_Server->errorString());

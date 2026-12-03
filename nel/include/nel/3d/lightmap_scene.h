@@ -38,7 +38,7 @@ namespace NL3D
  * Standalone-lightmapper scene-graph intermediate.
  *
  * One CLightmapScene is written per source scene at the 1_export stage (by the headless
- * .max exporter, the in-Max NeL export plugin, or the assimp mesh exporter) and consumed
+ * .max exporter, the reference exporter plugin, or the assimp mesh exporter) and consumed
  * by the standalone lightmapper at the 2_build stage. The lightmapper never reads any
  * source scene format — this file carries everything the lightmap computation reads from
  * the scene: receiver meshes as PRE-BUILD CMeshBuild/CMeshBaseBuild (the lightmapper
@@ -52,10 +52,13 @@ namespace NL3D
  *
  * Serialization is NeL versioned-binary; every record is versioned independently so the
  * format can evolve without breaking old files (this is a long-lived pipeline contract).
+ * The materials go through CMaterial::serial, the shape format's, which leaves out state the
+ * lightmap computation reads: the container carries that state itself (from version 1, the
+ * stained glass window flag, which tints the light through a transparent occluder).
  */
 
 // ***************************************************************************
-/// A light, at source-scene fidelity (port of the Max exporter's SLightBuild).
+/// A light, at source-scene fidelity (port of the reference exporter plugin's SLightBuild).
 class CLightmapLight
 {
 public:
@@ -84,8 +87,11 @@ public:
 	float			rSoftShadowRadius;
 	float			rSoftShadowConeLength;
 
-	// Runtime accelerator state, not serialized (set by the lightmapper per receiver)
-	float			rDirRadius;
+	/// The largest side of a projector a stream holds (a larger one is refused as damaged)
+	enum
+	{
+		MaxProjectorSize = 16384
+	};
 
 	CLightmapLight();
 
@@ -138,6 +144,10 @@ public:
 	// array (materials before it belong to other content and are not touched by the
 	// lightmap material setup).
 	uint32						FirstMaterial;
+	// The number of materials of the span: the materials after it belong to the geometries of
+	// later LOD slots, which each add their own. 0: to the end of the array (a scene written
+	// before the count was).
+	uint32 NumMaterials;
 
 	// Occluder node names excluded from this geometry's raytrace world (the source
 	// scene's LOD relationships: every LOD-slave in the scene plus the nodes this
@@ -200,11 +210,18 @@ public:
 	std::vector<CLightmapSceneMesh>	Occluders;
 	std::vector<CLightmapReceiver>	Receivers;
 
+	/** Version 1 adds the material state CMaterial::serial does not store (see the file
+	 *	comment); a version 0 file loads with that state at its defaults (no stained glass).
+	 */
 	void serial(NLMISC::IStream &f);
 
-	/// File helpers (throw NLMISC::Exception on failure)
+	/** File helpers (throw NLMISC::Exception on failure). load and fromBytes take a stream that
+	 *	holds the scene alone: bytes after it are refused (a damaged file, or a later version whose
+	 *	version byte reads an earlier one, which would lose its data unseen).
+	 */
 	void save(const std::string &path);
 	void load(const std::string &path);
+	void fromBytes(const std::vector<uint8> &bytes);
 };
 
 } // NL3D

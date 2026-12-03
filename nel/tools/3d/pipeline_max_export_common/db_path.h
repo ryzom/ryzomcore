@@ -53,6 +53,10 @@ const std::string &defaultRoot();
 /// --path-alias on the command line of the tools that call this.
 void addAlias(const std::string &windowsPrefix, const std::string &replacementRoot);
 
+/// Clears the default root and every alias, for a process that resolves the paths of another
+/// project next.
+void reset();
+
 /// Resolve an authored (Windows, case-insensitive) absolute path to an on-disk path: checks
 /// registered aliases (longest matching prefix) first, then falls back to stripping a leading
 /// "graphics"/"database" path component and resolving case-insensitively under defaultRoot().

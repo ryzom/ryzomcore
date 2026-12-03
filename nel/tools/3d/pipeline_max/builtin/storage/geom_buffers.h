@@ -5,6 +5,7 @@
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 4.8
  * \author Claude Fable 5
+ * \author Claude Opus 5.5
  * CGeomBuffers
  */
 
@@ -102,6 +103,83 @@ struct CGeomPolyFaceInfo
 };
 
 /**
+ * \brief A leaf of the map channels of the poly mesh that keeps its bytes as read
+ *
+ * The bytes are written back as they were read. decoded() says whether they have the form of the
+ * chunk; a chunk that does not loads and saves all the same, and the readers say that its channel is
+ * not read (CGeomBuffers::polyMapChannels).
+ */
+class CGeomPolyMapLeaf : public IStorageObject
+{
+public:
+	CGeomPolyMapLeaf();
+	virtual ~CGeomPolyMapLeaf() NL_OVERRIDE;
+
+	// inherited
+	virtual void serial(NLMISC::IStream &stream) NL_OVERRIDE;
+
+	/// Whether the bytes have the form of the chunk
+	bool decoded() const { return m_Decoded; }
+
+public: // should be protected but that doesn't compile, nice c++!
+	virtual void setSize(sint32 size) NL_OVERRIDE;
+	virtual bool getSize(sint32 &size) const NL_OVERRIDE;
+
+protected:
+	/// Reads the values from m_Bytes; false when the bytes do not have the form of the chunk
+	virtual bool decode() = 0;
+
+	std::vector<uint8> m_Bytes;
+
+private:
+	bool m_Decoded;
+};
+
+/**
+ * \brief The map vertices of one map channel of the poly mesh (chunk 0x0128)
+ *
+ * A uint32 count, then that many Point3 (UVW; RGB for channel 0).
+ */
+class CGeomPolyMapVerts : public CGeomPolyMapLeaf
+{
+public:
+	virtual std::string className() const NL_OVERRIDE;
+	virtual void toString(std::ostream &ostream, const std::string &pad = "") const NL_OVERRIDE;
+
+	/// The map vertices; empty when the chunk did not decode
+	const std::vector<NLMISC::CVector> &verts() const { return m_Verts; }
+
+protected:
+	virtual bool decode() NL_OVERRIDE;
+
+private:
+	std::vector<NLMISC::CVector> m_Verts;
+};
+
+/**
+ * \brief The map faces of one map channel of the poly mesh (chunk 0x012b)
+ *
+ * One record per poly face of the 0x011a array, in the same order: the uint32 degree of the face, then
+ * for each of its corners, in the order of the face's vertices, the uint32 index of its map vertex in the
+ * channel's 0x0128 array. The chunk has no count of its own: the records fill it.
+ */
+class CGeomPolyMapFaces : public CGeomPolyMapLeaf
+{
+public:
+	virtual std::string className() const NL_OVERRIDE;
+	virtual void toString(std::ostream &ostream, const std::string &pad = "") const NL_OVERRIDE;
+
+	/// The corners of each face (map vertex indices); empty when the chunk did not decode
+	const std::vector<std::vector<uint32> > &faces() const { return m_Faces; }
+
+protected:
+	virtual bool decode() NL_OVERRIDE;
+
+private:
+	std::vector<std::vector<uint32> > m_Faces;
+};
+
+/**
  * \brief CGeomBuffers
  * \date 2012-08-25 07:55GMT
  * \author Jan Boon (Kaetemi)
@@ -148,8 +226,8 @@ public:
 	//! 0..5 observed), 0x2398 uint32 support flag (1 on every corpus instance), 0x2394 count-
 	//! prefixed CVector map vertices, 0x2396 count-prefixed CGeomTriIndex map-face corner
 	//! triples (parallel to the 0x0912 mesh faces; count equality holds corpus-wide). The
-	//! family occurs on EditableMesh objects only; the EditablePoly MNMesh channel storage is
-	//! a different id set that stays raw. One Max 3 witness carries a group with no leading
+	//! family occurs on EditableMesh objects only; the EditablePoly channels are another id set
+	//! (polyMapChannels below). One Max 3 witness carries a group with no leading
 	//! 0x0959 (Channel stays -1); consumers drop it, matching the historical raw read.
 	//@{
 	struct CMapChannelView
@@ -170,6 +248,45 @@ public:
 	/// serializers are enabled (the PMBS_GEOM_BUFFERS_PARSE default); raw-form chunks (a scene
 	/// that rode through untyped) are not decoded here.
 	void mapChannels(std::vector<CMapChannelView> &out) const;
+	//@}
+
+	//! \name Typed map channels (poly mesh path)
+	//! The map channels of the poly mesh, after its vertices, edges and faces (0x0100, 0x010a,
+	//! 0x011a): 0x0120 uint32 the number of map channels the mesh has, then per stored channel IN
+	//! FILE ORDER 0x0124 uint32 its index (0 = vertex color, 1.. = UVW), 0x0128 the map vertices
+	//! (CGeomPolyMapVerts) and 0x012b the map faces (CGeomPolyMapFaces, parallel to the 0x011a
+	//! faces). A channel the mesh does not use is not stored (0x0120 can count more channels than
+	//! follow). Corpus-established on the EditablePoly objects of the graphics folder and of a later
+	//! revision of fy_hof_underwear.max; the ids occur on no other object. Every one of these chunks
+	//! is kept as read (0x0120 and 0x0124 as raw leaves), so a chunk of another form loads and saves.
+	//@{
+	struct CPolyMapChannelView
+	{
+		CPolyMapChannelView()
+		    : Channel(-1)
+		    , HasIndex(false)
+		    , Verts(nullptr)
+		    , Faces(nullptr)
+		{
+		}
+		/// 0x0124 value as a signed index (a negative one is a hidden channel); valid when HasIndex.
+		sint32 Channel;
+		/// The group starts with a readable 0x0124.
+		bool HasIndex;
+		/// 0x0128 map vertices. NULL when the group lacks them or they are not readable.
+		const std::vector<NLMISC::CVector> *Verts;
+		/// 0x012b map faces, a list of corners per poly face. NULL when the group lacks them or they
+		/// are not readable.
+		const std::vector<std::vector<uint32> > *Faces;
+		/// Empty when the channel fits the poly faces: an index stored once, map vertices, and a map
+		/// face per poly face with as many corners, on map vertices the channel has. Otherwise what
+		/// is wrong with it, in words ("has map faces that are not readable"); the channel is not to
+		/// be used then. Every copy of an index stored more than once has a problem.
+		std::string Problem;
+	};
+	/// Collect the stored map channels of the poly mesh in file order, each checked against the
+	/// poly faces.
+	void polyMapChannels(std::vector<CPolyMapChannelView> &out) const;
 	//@}
 
 protected:

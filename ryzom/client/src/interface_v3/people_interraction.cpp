@@ -243,8 +243,15 @@ struct CDebugConsoleEntryHandler : public IChatWindowListener
 		// a line of the console is a command, without the '/' of the chat
 		if (ClientCtrl::refuseTypedCommand(msg))
 			return;
-		NLMISC::ICommand::execute( msg, g_log );
+		// The line is split into its commands first; the values of the tokens go into the split commands
+		std::vector<NLMISC::CParsedCommand> commands;
+		if (!CInterfaceManager::parseCommandLineWithTokens(msg, commands, g_log))
+			return;
+		for (uint i = 0; i < commands.size(); ++i)
+			NLMISC::ICommand::executeParsed(commands[i], g_log);
 	}
+
+	virtual bool msgIsCommandLine() const NL_OVERRIDE { return true; }
 };
 
 // handler to manager user entry in a Dynamic Chat

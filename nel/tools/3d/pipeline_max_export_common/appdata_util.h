@@ -39,8 +39,10 @@
 namespace APPDATA {
 
 /// Read a NeL export script AppData entry (keyed MAXSCRIPT_UTILITY_CLASS_ID / superclass 4128 /
-/// subId, null-terminated string value) off any scene class that derives from CAnimatable.
-/// Returns false when the entry is absent (or the object carries no AppData at all).
+/// subId, null-terminated string value) off any scene class that derives from CAnimatable: its
+/// text as UTF-8 (CAppData::getScriptText: the characters before the first NUL, the 8-bit text of
+/// the file read as Windows-1252). Returns false when the entry is absent (or the object carries
+/// no AppData at all).
 bool getScriptAppData(PIPELINE::MAX::CSceneClass *sc, uint32 subId, std::string &out);
 
 /// Same, with a default value when the entry is absent.

@@ -236,6 +236,17 @@ public:
 	}
 };
 
+// The path of an entry comes from the archive, which is a download: it must stay below the destination
+// directory, so it is relative, without "." or ".." segment, drive or illegal character. Backslashes count
+// as separators. A leading separator is checked here because normalizeRelativePath() drops it.
+static bool isSafeArchiveEntryPath(const QString &path)
+{
+	const std::string entry = qToUtf8(path);
+	if (entry.empty() || entry[0] == '/' || entry[0] == '\\')
+		return false;
+	return NLMISC::CFile::isSafeFilename(NLMISC::CFile::normalizeRelativePath(entry), true);
+}
+
 CFilesExtractor::CFilesExtractor(IOperationProgressListener *listener):m_listener(listener)
 {
 }
@@ -423,6 +434,16 @@ bool CFilesExtractor::extract7z()
 			SzArEx_GetFileNameUtf16(&db, i, temp);
 
 			QString path = QString::fromUtf16(temp);
+
+			if (!isSafeArchiveEntryPath(path))
+			{
+				nlwarning("%s holds the entry '%s', which is not a relative path below the destination %s: the extraction stops", Q2C(m_sourceFile), Q2C(path), Q2C(m_destinationDirectory));
+
+				error = QApplication::tr("%1 holds the entry %2, which would be written outside of %3").arg(m_sourceFile, path, m_destinationDirectory);
+				res = SZ_ERROR_FAIL;
+				break;
+			}
+
 			QString filename = QFileInfo(path).fileName();
 
 			QString destPath = m_destinationDirectory + '/' + path;
@@ -592,6 +613,18 @@ bool CFilesExtractor::extractZip()
 
 	// create directories first
 	QList<QZipReader::FileInfo> allFiles = reader.fileInfoList();
+
+	// nothing is extracted from an archive with an entry that would be written outside of the destination
+	foreach (const QZipReader::FileInfo &fi, allFiles)
+	{
+		if (!isSafeArchiveEntryPath(fi.filePath))
+		{
+			nlwarning("%s holds the entry '%s', which is not a relative path below the destination %s: nothing is extracted", Q2C(m_sourceFile), Q2C(fi.filePath), Q2C(m_destinationDirectory));
+
+			if (m_listener) m_listener->operationFail(QApplication::tr("%1 holds the entry %2, which would be written outside of %3").arg(m_sourceFile, fi.filePath, m_destinationDirectory));
+			return false;
+		}
+	}
 
 	qint64 totalSize = 0, currentSize = 0;
 

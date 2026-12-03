@@ -122,7 +122,7 @@
 		if (file_exists("./nel.gif"))
 		{
 			echo "<td width=40 align=center>";
-			echo "<a href='http://www.nevrax.org' border=0><img src='./nel.gif'></a>";
+			echo "<a href='https://wiki.ryzom.dev/nel' border=0><img src='./nel.gif'></a>";
 			echo "</td>\n";
 		}
 

@@ -27,6 +27,8 @@
 
 int main(int argc, char *argv[])
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	NLMISC::CApplicationContext app;
 
 	NLMISC::CCmdArgs args;
@@ -35,6 +37,7 @@ int main(int argc, char *argv[])
 	args.addArg("", "coarse-dst", "destination", "With-coarse-mesh shape destination directory (nel-extras glTF import; defaults to dst)");
 	args.addArg("", "ig-dst", "destination", "Instance-group (.ig) destination directory (nel-extras glTF import; defaults to dst)");
 	args.addArg("", "anim-dst", "destination", "Animation (.anim) destination directory (nel-extras glTF import; defaults to dst)");
+	args.addArg("", "shape-anim-dst", "destination", "Default animation (.anim) destination directory of the shapes (nel-extras glTF import; not written without it)");
 	args.addArg("", "zone-dst", "destination", "Ligo zone destination root (zones/ + zoneligos/ under it; nel-extras glTF import; defaults to dst)");
 	args.addArg("m", "materials", "sidecar", "Materials sidecar .gltf (assimp route; nel_* materials bound by name; repeatable, later files override earlier — shared library first, per-asset second)", false);
 	args.addArg("", "dependlog", "log", "Dependencies log path");
@@ -80,6 +83,9 @@ int main(int argc, char *argv[])
 
 		if (args.haveLongArg("anim-dst"))
 			settings.AnimDirectoryPath = NLMISC::CPath::standardizePath(args.getLongArg("anim-dst").front());
+
+		if (args.haveLongArg("shape-anim-dst"))
+			settings.ShapeAnimDirectoryPath = NLMISC::CPath::standardizePath(args.getLongArg("shape-anim-dst").front());
 
 		if (args.haveLongArg("zone-dst"))
 			settings.ZoneDirectoryPath = NLMISC::CPath::standardizePath(args.getLongArg("zone-dst").front());

@@ -7,6 +7,7 @@ ADD_EXECUTABLE(pipeline_max_corpus_test
 	)
 
 TARGET_LINK_LIBRARIES(pipeline_max_corpus_test
+	pipeline_max_export_common
 	pipeline_max
 	NeL::misc
 )
@@ -15,6 +16,26 @@ NL_DEFAULT_PROPS(pipeline_max_corpus_test "NeL, Tools, 3D: Pipeline Max Corpus T
 NL_ADD_RUNTIME_FLAGS(pipeline_max_corpus_test)
 
 INSTALL(TARGETS pipeline_max_corpus_test RUNTIME DESTINATION bin COMPONENT toolsmisc)
+
+# Unit tests of the .max write foundations: synthetic chunk-level edits and the document save
+# helper on the in-repository sample (always on, no corpus needed).
+IF(COMMAND add_test_executable)
+	add_test_executable(pipeline_max_write_test
+		unit/pipeline_max_write.test.cpp
+		unit/pipeline_max_scene_edits.test.cpp
+	)
+	target_link_libraries(pipeline_max_write_test
+		PRIVATE
+		pipeline_max_export_common
+		pipeline_max
+		NeL::misc
+	)
+	target_compile_definitions(pipeline_max_write_test
+		PRIVATE
+		PIPELINE_MAX_TEST_SAMPLE="${CMAKE_CURRENT_SOURCE_DIR}/../../../samples/3d/cluster_viewer/max/street.max"
+		PIPELINE_MAX_TEST_SCRATCH="${CMAKE_CURRENT_BINARY_DIR}/pipeline_max_write_test_scratch"
+	)
+ENDIF()
 
 # skel_corpus.py drives T1 (structural roundtrip)/T2 (parse-build roundtrip)/T3 (.skel export
 # accuracy) over the full skel-source .max corpus enumerated from the ryzomcore_leveldesign
@@ -328,6 +349,33 @@ IF (Python3_Interpreter_FOUND)
 			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_pm_encode_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
+
+	# mtl_write_corpus.py: the material write gates over the graphics folder named by the
+	# environment variable NEL_GRAPHICS_DIR (skipped without it): the ParamBlock2 / old ParamBlock /
+	# AppData re-encode selftests and --modify-save-test on every file, then on every file a null
+	# save through the document class of the library (max_document.h) and one surgical edit of each kind
+	# (--mtl-edit-test: name, string, bitmap path, texture reference, placement values, Linear and
+	# Bezier Float keys, On/Off controller; reload, read back, locality, edit back, identity).
+	# Floors: files on which each edit kind passed in the 2026-11-29 run of the local checkout.
+	# Scratch copies go to the build tree.
+	ADD_TEST(NAME pipeline_max_mtl_write_corpus
+		COMMAND ${Python3_EXECUTABLE} mtl_write_corpus.py
+			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
+			--scratch ${CMAKE_CURRENT_BINARY_DIR}/mtl_write_scratch
+			--min-edit name=8635 --min-edit string=8635 --min-edit bitmap-path=7105
+			--min-edit texture-reference=6495 --min-edit placement=7106
+			--min-edit keys-linear-float=69 --min-edit keys-bezier-float=329 --min-edit on-off=2549
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+	SET_TESTS_PROPERTIES(pipeline_max_mtl_write_corpus PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 10800)
+
+	# mtl_census.py: the material census (scene versions, NeL material script versions and stored
+	# schemas, texmaps in NeL material slots, animated parameters, storage layouts); fails when a
+	# file cannot be read by the census.
+	ADD_TEST(NAME pipeline_max_mtl_census
+		COMMAND ${Python3_EXECUTABLE} mtl_census.py
+			--bin $<TARGET_FILE_DIR:pipeline_max_corpus_test>
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+	SET_TESTS_PROPERTIES(pipeline_max_mtl_census PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
 
 	IF (TARGET unit_test)
 		ADD_DEPENDENCIES(unit_test pipeline_max_corpus_test pipeline_max_export_skel pipeline_max_export_anim pipeline_max_export_swt pipeline_max_export_ig pipeline_max_export_zone pipeline_max_export_shape pipeline_max_export_pacs_prim pipeline_max_export_cmb pipeline_max_export_veget pipeline_max_export_clod shape_lightmapper)

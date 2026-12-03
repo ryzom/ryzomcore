@@ -470,14 +470,15 @@ void ppLightmap(std::stringstream &ss, const CPPBuiltin &desc, CGlExtensions &gl
 	}
 	else
 	{
-		// Accumulate lightmap * factor, then multiply by (vertexLighting + lightmapSum) * diffuseTexture
+		// Accumulate lightmap * factor, then multiply by (vertexLighting + lightmapSum) * diffuseTexture, the sum up to
+		// white as the texture stages of legacy OpenGL sum it (and the combined pixel program)
 		ss << "vec4 lightmapop = vec4(0.0, 0.0, 0.0, 0.0);" << std::endl;
 		for (uint stage = 0; stage < (nstages - 1); ++stage)
 			ss << "lightmapop += texel" << stage << " * constant" << stage << ";" << std::endl;
 		if (desc.LightMapScale)
-			ss << "fragColor.rgb = texel" << (nstages - 1) << ".rgb * nlLightMapScale * (fragColor.rgb + lightmapop.rgb);" << std::endl;
+			ss << "fragColor.rgb = texel" << (nstages - 1) << ".rgb * nlLightMapScale * clamp(fragColor.rgb + lightmapop.rgb, 0.0, 1.0);" << std::endl;
 		else
-			ss << "fragColor.rgb = texel" << (nstages - 1) << ".rgb * (fragColor.rgb + lightmapop.rgb);" << std::endl;
+			ss << "fragColor.rgb = texel" << (nstages - 1) << ".rgb * clamp(fragColor.rgb + lightmapop.rgb, 0.0, 1.0);" << std::endl;
 		ss << "fragColor.a = texel" << (nstages - 1) << ".a;" << std::endl;
 	}
 }
@@ -630,7 +631,8 @@ void ppGenerate(std::string &result, const CPPBuiltin &desc, CGlExtensions &glex
 		ss << "    attnFactor = 1.0 / (constAttn + linAttn * d + quadAttn * d * d);" << std::endl;
 		ss << "    if (lightMode == " << (int)CLight::SpotLight << ") {" << std::endl;
 		ss << "      float sd = dot(-lightDir, normalize(spotDir));" << std::endl;
-		ss << "      attnFactor *= (sd >= spotCutoff) ? pow(sd, spotExp) : 0.0;" << std::endl;
+		// the spot factor of fixed-function OpenGL, an exponent of 0 being no falloff (see megaVPGenerate)
+		ss << "      attnFactor *= (sd >= spotCutoff) ? (spotExp > 0.0 ? pow(max(sd, 0.0), spotExp) : 1.0) : 0.0;" << std::endl;
 		ss << "    }" << std::endl;
 		ss << "  }" << std::endl;
 		ss << "  float diff = max(0.0, dot(lightDir, wsNormal));" << std::endl;
@@ -845,6 +847,12 @@ void CPPBuiltin::checkDriverStateTouched(CDriverGL3 *driver) // MUST NOT depend 
 	// Use VPVertexFormat from the program to declare matching PP inputs.
 	if (driver->m_UserVertexProgram)
 		vertexFormat |= driver->m_UserVertexProgram->features().VPVertexFormat;
+	else
+	{
+		// the vertex program of each material outputs the coordinates of every stage of a material (vpGenerate)
+		for (sint stage = 0; stage < IDRV_MAT_MAXTEXTURES; ++stage)
+			vertexFormat |= g_VertexFlags[TexCoord0 + stage];
+	}
 	vertexFormat &= ~g_VertexFlags[PrimaryColor];
 	vertexFormat &= ~g_VertexFlags[SecondaryColor];
 

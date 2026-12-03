@@ -46,29 +46,44 @@ if (!isset($HTTP_USER_AGENT))
 if (!isset($HTTP_HOST))
 	$HTTP_HOST = isset($_SERVER['HTTP_HOST']) ? (string)$_SERVER['HTTP_HOST'] : '';
 
-$nelnsReservedGlobals = array(
-	// what config.php sets, and the flag that tells it it already ran
-	'NEL_TOOL_CONFIG_PHP', 'dbhost', 'dbname', 'dblogin', 'dbpassword',
-	'allowrootdebug', 'userlogpath', 'rrdrootpath', 'gifoutputpath',
-	'gifhttplocation', 'gifpersistence', 'ASHost', 'ASPort', 'enablelock',
-	'allowDownload', 'allowUpload',
-	// who the caller is, and what they are allowed to open
-	'publicAccess', 'allowNevrax', 'IsNevrax', 'sessionAuth',
-	'uid', 'gid', 'group', 'userData', 'usersData',
-	// the superglobals themselves
-	'GLOBALS', '_GET', '_POST', '_COOKIE', '_SESSION', '_SERVER', '_ENV',
-	'_FILES', '_REQUEST',
-	);
-
-foreach($HTTP_POST_VARS as $key => $value) {
-	if (in_array($key, $nelnsReservedGlobals, true)) continue;
-	$GLOBALS[$key] = $value;
+// The import runs in a function, so the list of refused names is a local that
+// the request cannot reach: as a global, a post of nelnsReservedGlobals[]=x
+// replaced the list before the names after it were checked.
+if (!function_exists('nelnsImportRequestGlobals')) {
+	function nelnsImportRequestGlobals($vars)
+	{
+		$reserved = array(
+			// what config.php sets, and the flag that tells it it already ran
+			'NEL_TOOL_CONFIG_PHP', 'dbhost', 'dbname', 'dblogin', 'dbpassword',
+			'allowrootdebug', 'userlogpath', 'rrdrootpath', 'gifoutputpath',
+			'gifhttplocation', 'gifpersistence', 'ASHost', 'ASPort', 'enablelock',
+			'allowDownload', 'allowUpload',
+			// who the caller is, and what they are allowed to open
+			'publicAccess', 'allowNevrax', 'IsNevrax', 'sessionAuth',
+			'uid', 'gid', 'group', 'userData', 'usersData',
+			// what is filled in from the request itself above: the address is
+			// what the IP allowlists and the shard locks compare, and the lists
+			// are where the rest of the tree reads the request
+			'REMOTE_ADDR', 'HTTP_USER_AGENT', 'HTTP_HOST',
+			'HTTP_POST_VARS', 'HTTP_GET_VARS', 'HTTP_COOKIE_VARS', 'HTTP_SERVER_VARS',
+			'HTTP_ENV_VARS', 'HTTP_SESSION_VARS', 'HTTP_POST_FILES',
+			// the name this list had as a global
+			'nelnsReservedGlobals',
+			// the superglobals themselves
+			'GLOBALS', '_GET', '_POST', '_COOKIE', '_SESSION', '_SERVER', '_ENV',
+			'_FILES', '_REQUEST',
+			);
+		foreach ($vars as $key => $value) {
+			// a reserved name is refused whatever it holds, an array (name[]=x)
+			// included; a number names no variable
+			if (!is_string($key) || in_array($key, $reserved, true)) continue;
+			$GLOBALS[$key] = $value;
+		}
+	}
 }
 
-foreach($HTTP_GET_VARS as $key => $value) {
-	if (in_array($key, $nelnsReservedGlobals, true)) continue;
-	$GLOBALS[$key] = $value;
-}
+nelnsImportRequestGlobals($HTTP_POST_VARS);
+nelnsImportRequestGlobals($HTTP_GET_VARS);
 
 
 /*

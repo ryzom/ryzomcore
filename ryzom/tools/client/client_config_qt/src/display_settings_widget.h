@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -21,16 +24,9 @@
 #include "widget_base.h"
 #include <nel/misc/types_nl.h>
 
-struct CVideoMode;
+#include "client_config_common/hardware.h"
 
-enum E3DDriver
-{
-	DRV_AUTO,
-	DRV_OPENGL,
-	DRV_DIRECT3D,
-	DRV_GLES,
-	DRV_OPENGL3
-};
+class QButtonGroup;
 
 /**
  @brief The display settings page of the configuration tool
@@ -39,33 +35,59 @@ class CDisplaySettingsWidget : public CWidgetBase, public Ui::display_settings_w
 {
 	Q_OBJECT
 public:
-	CDisplaySettingsWidget( QWidget *parent = NULL );
+	CDisplaySettingsWidget(QWidget *parent = nullptr);
 	virtual ~CDisplaySettingsWidget();
 
-	void load();
-	void save();
+	void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
 
-private slots:
 	/**
-	 @brief Updates the video modes combo box, based on the current driver selection.
+	 @brief Fills the video modes combo box with what is known of the modes of the selected driver, and selects the
+	        mode of the settings in it. Also called when the probe of a driver tells something new: it changes
+	        nothing of the settings.
 	*/
 	void updateVideoModes();
 
+protected:
+	void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
+	void retranslateTexts() NL_OVERRIDE;
+
+private slots:
+	/**
+	 @brief The user clicked a driver: the video modes are those of that driver.
+	*/
+	void onDriverClicked();
+
+	/**
+	 @brief The user clicked full screen or window.
+	*/
+	void onWindowedClicked();
+
+	/**
+	 @brief The user selected a video mode.
+	*/
+	void onVideoModeChanged(int index);
+
 private:
 	/**
-	 @brief  Finds the proper index for the video mode combobox
-	 @param  mode  -  the video mode read from config
-	 @return Returns the proper video mode index if found, returns 0 otherwise.
-    */
-	uint32 findVideoModeIndex( CVideoMode *mode );
-
+	 @brief The driver that is selected, Driver3DOther when none is.
+	*/
+	CLIENT_CONFIG::TDriver3D currentDriver() const;
 
 	/**
-	 @brief Retrieves the driver type from the config string.
-	 @param str  -  Reference to the driver string.
-	 @return Returns the driver type on success, rReturns E3DDriver::DRV_AUTO otherwise.
-    */
-	E3DDriver getDriverFromConfigString( std::string &str ) const;
+	 @brief Enables the controls of the full screen mode or those of the window.
+	*/
+	void updateState();
+
+	QButtonGroup *m_DriverGroup;
+	/// Full screen (1) or window (0)
+	QButtonGroup *m_ModeGroup;
+	/// What is selected, to tell a click that changes it from a click on what is selected already
+	CLIENT_CONFIG::TDriver3D m_Driver;
+	bool m_FullScreen;
+	/// The full screen mode of the settings: it stays until the user selects another one
+	CLIENT_CONFIG::CVideoMode m_VideoMode;
+	/// The modes the combo box lists
+	std::vector<CLIENT_CONFIG::CVideoMode> m_VideoModes;
 };
 
 #endif // DISPLAYSETTINGSWIDGET_H

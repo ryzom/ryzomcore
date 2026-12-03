@@ -35,21 +35,44 @@
 
 #include <nel/misc/types_nl.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
-#include "scene_meta.h" // TMaterialMap
+#include <nel/misc/smart_ptr.h>
+#include <nel/3d/material.h>
 
 namespace NLPIPELINE {
 	class CToolLogger;
 }
 
+namespace NLGLTF {
+class CJsonValue;
+}
+
+/** NeL materials by the name of a scene material. Names bind exactly as written, as glTF names are
+ *	case-sensitive: an entry "Wood" binds to the material "Wood" only, and scene materials "Wood" and
+ *	"wood" are two materials. Two entries whose names differ only by letter case ("Wood" and "wood")
+ *	are refused as ambiguous, in one sidecar and across the materials libraries of one import (they
+ *	stack into one map), as two entries of one name in one sidecar are. The JSON reader refuses an
+ *	object with a key twice (NLGLTF::CJsonValue::parse), so no entry has two values of one key.
+ */
+typedef std::map<std::string, NLMISC::CSmartPtr<NL3D::CMaterial> > TMaterialMap;
+
 /// Load material sidecar .gltf files into `out` (name -> reconstructed CMaterial). Later files
-/// override earlier ones (info-logged). Entries without a name or without nel_* extras are
-/// warned and skipped; a codec reconstruction failure (missing keys, flag verification) is a
-/// hard error — the sidecar is corrupt or outdated. Returns false on hard error.
+/// override earlier ones by the same name (info-logged). Entries without a name or without nel_*
+/// extras are warned and skipped; a codec reconstruction failure (missing keys, flag verification) is a
+/// hard error — the sidecar is corrupt or outdated — and so are names that repeat or differ only by
+/// letter case (TMaterialMap). Returns false on hard error.
 bool loadMaterialSidecars(const std::vector<std::string> &paths, TMaterialMap &out,
                           NLPIPELINE::CToolLogger &logger, const std::string &sourceFilePath);
+
+/// The same for one sidecar read already (json), its entries over those in out; what it tells goes in
+/// messages too when given. Without required, a sidecar without materials (no "materials" member, or
+/// an empty one) adds nothing and is fine: the NeL sidecar of a model may hold only nodes.
+bool addSidecarMaterials(const NLGLTF::CJsonValue &json, const std::string &path, TMaterialMap &out,
+    NLPIPELINE::CToolLogger &logger, const std::string &sourceFilePath, bool required,
+    std::vector<std::string> *messages = NULL);
 
 #endif /* NL_MESH_UTILS_MATERIAL_SIDECAR_H */
 

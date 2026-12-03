@@ -112,9 +112,12 @@ namespace NLGUI
 
 	struct CMiscFunctions
 	{
+		// A file is looked up by its name in the search paths only, never in the current directory, nor by a path: a
+		// full path would tell a page whether a file of the machine exists, and lookup returns a name with a '@' (a
+		// file in a bnp) as it is
 		static std::string fileLookup(const std::string &fileName)
 		{
-			return NLMISC::CPath::lookup(fileName,   false);
+			return NLMISC::CPath::lookup(NLMISC::CFile::getFilenameAfterAnySeparator(fileName), false, true, false);
 		}
 #if 0 // the shellExecute Lua binding is compiled out, see registerBasics()
 		static void shellExecute(const std::string &operation, const std::string &fileName, const std::string &parameters)
@@ -1230,8 +1233,16 @@ namespace NLGUI
 		CLuaIHM::checkArgType(ls, funcName, 1, LUA_TSTRING);
 		std::string textureName = ls.toString(1);
 
+		// by its name in the search paths only, as fileLookup: a page learns nothing of other files of the machine. Nor
+		// a device name, which an alternative search path would open as the device (COM1 waits on a serial port).
+		std::string fileName = CFile::getFilenameAfterAnySeparator(textureName);
+		if (CFile::hasWindowsDeviceName(fileName))
+		{
+			CLuaIHM::fails(ls, "%s: '%s' is a device name (CON, NUL, COM1, LPT1...), not a texture", funcName,
+			    textureName.c_str());
+		}
 		CBitmap bitmap;
-		CIFile fs(CPath::lookup(textureName).c_str());
+		CIFile fs(CPath::lookup(fileName, true, true, false));
 		bitmap.load(fs);
 
 		ls.push(bitmap.getWidth());
@@ -1355,8 +1366,32 @@ namespace NLGUI
 	}
 
 	// ***************************************************************************
+	// the folder getPathContent lists besides the relative paths, as it was set, and as it is compared
+	static std::string s_ListableDirectory;
+	static std::string s_ListableDirectoryKey;
 
+	// A folder as getPathContent compares it: standardized, with each run of slashes made one, so that "a\/b" from a
+	// script that appends a '/' to a folder ending in '\' is the folder "a/b/" too
+	static std::string listableDirectoryKey(const std::string &directory)
+	{
+		const std::string standard = CPath::standardizePath(directory);
+		std::string key;
+		key.reserve(standard.size());
+		for (std::string::size_type i = 0; i < standard.size(); ++i)
+		{
+			if (standard[i] != '/' || key.empty() || key[key.size() - 1] != '/')
+				key += standard[i];
+		}
+		return key;
+	}
 
+	void CLuaIHM::setListableDirectory(const std::string &directory)
+	{
+		s_ListableDirectory = directory;
+		s_ListableDirectoryKey = directory.empty() ? std::string() : listableDirectoryKey(directory);
+	}
+
+	// ***************************************************************************
 	int CLuaIHM::getCurrentWindowUnder(CLuaState &ls)
 	{
 		//H_AUTO(Lua_CLuaIHM_getCurrentWindowUnder)
@@ -1643,8 +1678,28 @@ namespace NLGUI
 		const char *funcName = "getPathContent";
 		CLuaIHM::checkArgCount(ls, funcName, 1);
 		CLuaIHM::checkArgType(ls, funcName, 1, LUA_TSTRING);
+		std::string path = ls.toString(1);
+		// A page's Lua can call this, and a listing of any folder would show it the machine: only a relative path
+		// below the current folder ("./" for the folder itself) is listed, or the folder the application set with
+		// setListableDirectory. A rooted path is refused, not made relative.
+		std::string normalized = NLMISC::CFile::normalizeRelativePath(path);
+		if (!path.empty()
+		    && (path[0] == '/' || path[0] == '\\'
+		        || (!normalized.empty() && normalized != "." && !NLMISC::CFile::isSafeFilename(normalized, true))))
+		{
+			// the folder that was set is listed as it was set: another path with the same key can be another folder
+			// (on Windows "//host/x" is a network share, "/host/x" a folder of the current drive)
+			if (s_ListableDirectoryKey.empty() || listableDirectoryKey(path) != s_ListableDirectoryKey)
+			{
+				CLuaIHM::fails(ls,
+				    "%s: '%s' is not listed: only a relative path below the current folder, with no drive, no leading "
+				    "slash and no '..', or the folder of saved files is. Pass such a path.",
+				    funcName, path.c_str());
+			}
+			path = s_ListableDirectory;
+		}
 		std::vector<std::string> files;
-		NLMISC::CPath::getPathContent(ls.toString(1), false, false, true, files);
+		NLMISC::CPath::getPathContent(path, false, false, true, files);
 		ls.newTable();
 		for(uint k = 0; k < files.size(); ++k)
 		{

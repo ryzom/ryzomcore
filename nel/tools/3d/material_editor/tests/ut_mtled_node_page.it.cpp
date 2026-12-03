@@ -1,0 +1,499 @@
+/**
+ * \file ut_mtled_node_page.it.cpp
+ * \brief The Node page of the window on .max files of the graphics folder: the rows the page shows for
+ * the kinds of the selected nodes, an edit through a control as one undo step that the Scene panel and
+ * the view follow, several nodes with mixed values, a value that is not stored and its Reset, the rules
+ * that grey a row, the LOD list, and the values the export does not read on a node.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Fable 5.2
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <gtest/gtest.h>
+
+#include <QAction>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QUndoStack>
+
+#include "doc/document.h"
+#include "doc/node_props.h"
+#include "integration_support.h"
+#include "test_events.h"
+#include "ui/lighting_controller.h"
+#include "ui/main_window.h"
+#include "ui/node_page.h"
+#include "ui/scene_panel.h"
+#include "ui/session_controller.h"
+#include "viewport/scene_binding.h"
+#include "viewport/viewport_widget.h"
+#include "widgets/color_swatch.h"
+#include "widgets/rollout.h"
+#include "widgets/spinner.h"
+
+using namespace NLSCENEPROPS;
+
+namespace {
+
+QString reviewNodeDir()
+{
+	const QString dir = QString::fromUtf8(MTLED_REVIEW_APP_OUTPUT) + "/display";
+	QDir().mkpath(dir);
+	return dir;
+}
+
+quint32 nodeNamed(const NLMTLDOC::CDocument *doc, const char *name)
+{
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+		if (doc->sceneNode(id)->Name.compare(QString::fromUtf8(name), Qt::CaseInsensitive) == 0)
+			return (quint32)id;
+	return 0;
+}
+
+quint32 firstOfKind(const NLMTLDOC::CDocument *doc, NLMTLDOC::TSceneNodeKind kind, quint32 after = 0)
+{
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+		if ((quint32)id > after && doc->sceneNode(id)->Kind == kind)
+			return (quint32)id;
+	return 0;
+}
+
+} // namespace
+
+// One node of a .max file on the Node page: the header, the rollouts of the dialog in its order, an edit through
+// the control of a row as one undo step that the Scene panel's words and the view follow, a value that is not stored
+// in italics and its Reset, a rule of the dialog that greys a row
+TEST(CUTMtledNodePage, aNodeOfAMaxFile)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	CNodePage *page = window->nodePage();
+	// nothing selected: the page says what to do
+	EXPECT_EQ(CMainWindow::PageMaterial, window->editPage());
+	window->setEditPage(CMainWindow::PageNode);
+	EXPECT_EQ(CMainWindow::PageNode, window->editPage());
+	EXPECT_TRUE(page->placeholder()->isVisibleTo(page));
+	EXPECT_TRUE(page->shownProps().isEmpty() || !page->rolloutStack()->isVisibleTo(page));
+
+	const quint32 node = nodeNamed(doc, "FY_Acc_Table_B_1");
+	ASSERT_NE(0u, node);
+	f.controller()->selectNodes(std::vector<quint32>(1, node));
+	f.settle(300);
+	EXPECT_FALSE(page->placeholder()->isVisibleTo(page));
+	EXPECT_EQ("FY_Acc_Table_B_1", page->nameEdit()->text().toStdString());
+	EXPECT_EQ(doc->sceneNode(node)->ClassName.toStdString(), page->kindLabel()->text().toStdString());
+	EXPECT_TRUE(page->exportLabel()->text().startsWith("Export: a shape")) << page->exportLabel()->text().toStdString();
+	// the pages of the dialog, in its order
+	EXPECT_EQ("LOD & MRM|Accelerator|Instance|Lighting|LMC|Vegetable|VertexProgram|Misc|Animation", page->rolloutTitles().join("|").toStdString());
+	// a mesh has no row of a light or of a bone
+	EXPECT_TRUE(page->control(DontExport) != nullptr);
+	EXPECT_TRUE(page->control(LodDistMax) != nullptr);
+	EXPECT_TRUE(page->control(LightGroup) == nullptr);
+	EXPECT_TRUE(page->control(BoneLodDistance) == nullptr);
+	EXPECT_TRUE(page->control(FloatingObject) == nullptr);
+
+	// the switch Don't export: the click is one undo step, and the words of the node and the view follow
+	QCheckBox *dontExport = qobject_cast<QCheckBox *>(page->control(DontExport));
+	ASSERT_TRUE(dontExport);
+	EXPECT_FALSE(dontExport->isChecked());
+	const int steps = doc->undoStack()->count();
+	const int shape = doc->sceneNode(node)->Shapes.empty() ? -1 : doc->sceneNode(node)->Shapes[0];
+	ASSERT_GE(shape, 0);
+	dontExport->click();
+	EXPECT_EQ(steps + 1, doc->undoStack()->count());
+	EXPECT_TRUE(doc->nodeProps(node)->value(DontExport).asBool());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_TRUE(dontExport->isChecked());
+	EXPECT_TRUE(page->exportLabel()->text().contains("flagged not to export")) << page->exportLabel()->text().toStdString();
+	EXPECT_EQ(NLMTLDOC::ShapeNotExported, doc->shapes()[shape].Role);
+	// the view shows the exported shapes: the table left it
+	EXPECT_FALSE(f.controller()->activeDocument()->scene()->nodeDraws(node, false));
+	EXPECT_TRUE(f.controller()->activeDocument()->scene()->nodeDraws(node, true));
+	EXPECT_TRUE(window->grabWindow().save(QString("%1/node_page_flagged_off.png").arg(reviewNodeDir())));
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_FALSE(dontExport->isChecked());
+	EXPECT_TRUE(f.controller()->activeDocument()->scene()->nodeDraws(node, false));
+
+	// a number: the range of the table, a typed value is one step, a value outside the range is not taken
+	NLMTLUI::CSpinner *distMax = qobject_cast<NLMTLUI::CSpinner *>(page->control(LodDistMax));
+	ASSERT_TRUE(distMax);
+	EXPECT_EQ(0.0, distMax->minimum());
+	page->requestValue(LodDistMax, CPropValue::fromFloat(150.f));
+	EXPECT_EQ(150.f, doc->nodeProps(node)->value(LodDistMax).asFloat());
+	EXPECT_EQ(150.0, distMax->value());
+	EXPECT_EQ(1, page->rowState(LodDistMax).Stored);
+	QString hint;
+	QObject::connect(page, &CNodePage::hint, [&hint](const QString &text) { hint = text; });
+	page->requestValue(LodDistMax, CPropValue::fromFloat(-5.f));
+	EXPECT_FALSE(hint.isEmpty());
+	EXPECT_EQ(150.f, doc->nodeProps(node)->value(LodDistMax).asFloat());
+
+	// stored against default: Reset takes the value out of the file again, and the tooltip says which it is
+	page->requestReset(LodDistMax);
+	EXPECT_FALSE(doc->nodeProps(node)->state(LodDistMax).Stored);
+	EXPECT_EQ(0, page->rowState(LodDistMax).Stored);
+	EXPECT_TRUE(page->rowState(LodDistMax).ToolTip.contains("Not stored in the file")) << page->rowState(LodDistMax).ToolTip.toStdString();
+	EXPECT_EQ(1000.0, distMax->value());
+
+	// a rule of the dialog: Collision mesh exterior goes with a collision mesh
+	ASSERT_FALSE(doc->nodeProps(node)->value(Collision).asBool());
+	ASSERT_FALSE(doc->nodeProps(node)->value(CollisionExterior).asBool());
+	EXPECT_FALSE(page->rowState(CollisionExterior).Enabled);
+	EXPECT_TRUE(page->rowState(CollisionExterior).Reason.contains("switch Collision mesh on first")) << page->rowState(CollisionExterior).Reason.toStdString();
+	page->requestValue(Collision, CPropValue::fromBool(true));
+	EXPECT_TRUE(page->rowState(CollisionExterior).Enabled);
+	doc->undoStack()->undo();
+
+	// a text the file stores otherwise than typed: the field shows it as stored, also when the same text typed again
+	// changes nothing
+	QLineEdit *instanceName = qobject_cast<QLineEdit *>(page->control(InstanceName));
+	ASSERT_TRUE(instanceName);
+	const QString typed = QString::fromUtf8("caf\xc3\xa9 \xe6\x97\xa5");
+	for (int time = 0; time < 2; ++time)
+	{
+		const int before = doc->undoStack()->index();
+		instanceName->setFocus();
+		instanceName->selectAll();
+		typeText(instanceName, typed);
+		keyClick(instanceName, Qt::Key_Return);
+		EXPECT_EQ(before + (time == 0 ? 1 : 0), doc->undoStack()->index()) << "time " << time;
+		EXPECT_EQ("caf\xc3\xa9 _", doc->nodeProps(node)->value(InstanceName).asString());
+		EXPECT_EQ(QString::fromUtf8("caf\xc3\xa9 _").toStdString(), instanceName->text().toStdString()) << "time " << time;
+	}
+	// a number typed with more digits than the file keeps (six): as it reads back, also when typed again
+	for (int time = 0; time < 2; ++time)
+	{
+		QLineEdit *field = distMax->lineEdit();
+		field->setFocus();
+		field->selectAll();
+		typeText(field, "1234.5678");
+		keyClick(field, Qt::Key_Return);
+		const float stored = doc->nodeProps(node)->value(LodDistMax).asFloat();
+		EXPECT_NEAR(1234.57, stored, 1e-3) << "time " << time;
+		EXPECT_NEAR((double)stored, distMax->value(), 1e-5) << "time " << time;
+		EXPECT_EQ("1234.570", field->text().toStdString()) << "time " << time;
+	}
+
+	// the instance group: a name that cannot name its file is refused with the reason, the control goes back
+	hint.clear();
+	page->requestValue(InstanceGroup, CPropValue::fromString("a/b"));
+	EXPECT_TRUE(hint.contains("'/'")) << hint.toStdString();
+	QComboBox *group = qobject_cast<QComboBox *>(page->control(InstanceGroup));
+	ASSERT_TRUE(group);
+	EXPECT_EQ(doc->nodeProps(node)->value(InstanceGroup).asString(), group->currentText().toStdString());
+
+	// every rollout open, for the picture
+	for (int i = 0; i < page->rolloutStack()->count(); ++i)
+		page->rolloutStack()->setOpenUnsaved(page->rolloutStack()->rolloutAt(i), i < 3);
+	f.settle(200);
+	EXPECT_TRUE(window->grabWindow().save(QString("%1/node_page_mesh.png").arg(reviewNodeDir())));
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	EXPECT_FALSE(doc->isDirty());
+}
+
+// Several nodes of a building at once: a light shows the rows of a light, a selection of two kinds says how many of
+// its nodes a rollout is about, values that differ show the mixed state, and one edit is one step over the nodes the
+// export reads the row on
+TEST(CUTMtledNodePage, severalNodesAndKinds)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/constructions/fy_cn_smokehouse.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	CNodePage *page = window->nodePage();
+	window->setEditPage(CMainWindow::PageNode);
+
+	const quint32 meshA = firstOfKind(doc, NLMTLDOC::SceneNodeMesh);
+	const quint32 meshB = firstOfKind(doc, NLMTLDOC::SceneNodeMesh, meshA);
+	const quint32 light = firstOfKind(doc, NLMTLDOC::SceneNodeLight);
+	ASSERT_NE(0u, meshA);
+	ASSERT_NE(0u, meshB);
+
+	// two meshes whose Dist Max differs: the mixed state, then one edit for both
+	ASSERT_TRUE(doc->setNodeProp(std::vector<NLMTLDOC::TSceneNodeId>(1, meshA), LodDistMax, CPropValue::fromFloat(77.f), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setNodeProp(std::vector<NLMTLDOC::TSceneNodeId>(1, meshB), LodDistMax, CPropValue::fromFloat(88.f), 0, &error)) << error.toStdString();
+	f.controller()->selectNodes({ meshA, meshB });
+	f.settle(200);
+	EXPECT_TRUE(page->nameEdit()->text().startsWith("2 nodes: ")) << page->nameEdit()->text().toStdString();
+	NLMTLUI::CSpinner *distMax = qobject_cast<NLMTLUI::CSpinner *>(page->control(LodDistMax));
+	ASSERT_TRUE(distMax);
+	EXPECT_TRUE(page->rowState(LodDistMax).Mixed);
+	EXPECT_EQ(2, page->rowState(LodDistMax).Nodes);
+	EXPECT_EQ("(several values)", distMax->lineEdit()->placeholderText().toStdString());
+	EXPECT_TRUE(distMax->lineEdit()->text().isEmpty());
+	EXPECT_TRUE(page->rowState(LodDistMax).ToolTip.contains("Several values")) << page->rowState(LodDistMax).ToolTip.toStdString();
+	const int steps = doc->undoStack()->count();
+	page->requestValue(LodDistMax, CPropValue::fromFloat(99.f));
+	EXPECT_EQ(steps + 1, doc->undoStack()->count());
+	EXPECT_EQ(99.f, doc->nodeProps(meshA)->value(LodDistMax).asFloat());
+	EXPECT_EQ(99.f, doc->nodeProps(meshB)->value(LodDistMax).asFloat());
+	EXPECT_FALSE(page->rowState(LodDistMax).Mixed);
+	EXPECT_EQ(99.0, distMax->value());
+	EXPECT_TRUE(doc->undoStack()->undoText().endsWith("on 2 nodes")) << doc->undoStack()->undoText().toStdString();
+	// mixed again: the value of the first node typed into the field is an edit of both
+	doc->undoStack()->undo();
+	f.settle(100);
+	ASSERT_TRUE(page->rowState(LodDistMax).Mixed);
+	EXPECT_TRUE(distMax->isMixed());
+	const int index = doc->undoStack()->index();
+	distMax->lineEdit()->setFocus();
+	typeText(distMax->lineEdit(), "77");
+	keyClick(distMax->lineEdit(), Qt::Key_Return);
+	EXPECT_EQ(index + 1, doc->undoStack()->index());
+	EXPECT_EQ(77.f, doc->nodeProps(meshA)->value(LodDistMax).asFloat());
+	EXPECT_EQ(77.f, doc->nodeProps(meshB)->value(LodDistMax).asFloat());
+	EXPECT_FALSE(page->rowState(LodDistMax).Mixed);
+	EXPECT_EQ("77.000", distMax->lineEdit()->text().toStdString());
+	// a switch that differs: partly checked, a click switches it on for both
+	ASSERT_TRUE(doc->setNodeProp(std::vector<NLMTLDOC::TSceneNodeId>(1, meshA), DontAddToScene, CPropValue::fromBool(!doc->nodeProps(meshB)->value(DontAddToScene).asBool()), 0, &error));
+	f.settle(100);
+	QCheckBox *dontAdd = qobject_cast<QCheckBox *>(page->control(DontAddToScene));
+	ASSERT_TRUE(dontAdd);
+	EXPECT_EQ(Qt::PartiallyChecked, dontAdd->checkState());
+	dontAdd->click();
+	EXPECT_TRUE(doc->nodeProps(meshA)->value(DontAddToScene).asBool());
+	EXPECT_TRUE(doc->nodeProps(meshB)->value(DontAddToScene).asBool());
+	EXPECT_EQ(Qt::Checked, dontAdd->checkState());
+
+	// the values a node stores of rows the export does not read on it: the last line of the page, the list, Remove
+	ASSERT_NE(0u, light) << file.toStdString() << " has a light";
+	// (the dialog of the plugin wrote every entry on every node it was confirmed for: the light stores Dist Max)
+	ASSERT_TRUE(doc->nodeProps(light)->state(LodDistMax).Stored);
+	{
+		f.controller()->selectNodes(std::vector<quint32>(1, light));
+		f.settle(200);
+		EXPECT_TRUE(page->control(LightGroup) != nullptr);
+		EXPECT_TRUE(page->control(RealtimeLight) != nullptr);
+		EXPECT_TRUE(page->control(LodDistMax) == nullptr);
+		EXPECT_TRUE(page->control(Vegetable) == nullptr);
+		EXPECT_EQ("Instance|Lighting|Animation", page->rolloutTitles().join("|").toStdString());
+		EXPECT_TRUE(page->unreadLabel()->isVisibleTo(page));
+		EXPECT_TRUE(page->unreadLabel()->text().contains("no effect on a light")) << page->unreadLabel()->text().toStdString();
+		page->unreadButton()->click();
+		QPushButton *remove = page->unreadList()->findChild<QPushButton *>("nodeUnreadRemove:lod.dist_max");
+		ASSERT_TRUE(remove);
+		EXPECT_TRUE(remove->isEnabled()) << remove->toolTip().toStdString();
+		remove->click();
+		EXPECT_FALSE(doc->nodeProps(light)->state(LodDistMax).Stored);
+		EXPECT_TRUE(page->unreadList()->findChild<QPushButton *>("nodeUnreadRemove:lod.dist_max") == nullptr);
+		doc->undoStack()->undo();
+		// a Remove that would change nothing is not offered: a part of an entry of several properties, at its default
+		for (QPushButton *button : page->unreadList()->findChildren<QPushButton *>())
+		{
+			const TNodeProp prop = findNodeProp(button->objectName().section(':', 1).toStdString());
+			ASSERT_NE(NodePropCount, prop) << button->objectName().toStdString();
+			const bool kept = nodePropDesc(prop).MaxMask != 0 && doc->nodeProps(light)->value(prop) == nodePropDefault(prop);
+			EXPECT_EQ(!kept, button->isEnabled()) << nodePropDesc(prop).Key << ": " << button->toolTip().toStdString();
+			if (kept)
+				EXPECT_TRUE(button->toolTip().contains("cannot take it out alone")) << button->toolTip().toStdString();
+		}
+		page->unreadButton()->click();
+
+		// the File set of the lighting follows the switches of the light (a directional light lights in realtime as the sun)
+		CLightingController *lighting = window->lighting();
+		const std::string lightName = doc->sceneNode(light)->Name.toStdString();
+		const auto fileLight = [&]() -> const SLight * {
+			for (const SLight &l : lighting->lighting().Lights)
+				if (l.Set == LightSetFile && l.Name == lightName)
+					return &l;
+			return nullptr;
+		};
+		ASSERT_TRUE(fileLight()) << lightName;
+		const bool realtime = fileLight()->Realtime;
+		const TNodeProp lightSwitch = fileLight()->Kind == LightDirectional && fileLight()->Decoded ? SunLight : RealtimeLight;
+		page->requestValue(lightSwitch, CPropValue::fromBool(!doc->nodeProps(light)->value(lightSwitch).asBool()));
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		f.settle(100);
+		ASSERT_TRUE(fileLight()) << lightName;
+		EXPECT_EQ(!realtime, fileLight()->Realtime) << nodePropDesc(lightSwitch).Key;
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		f.settle(100);
+		ASSERT_TRUE(fileLight()) << lightName;
+		EXPECT_EQ(realtime, fileLight()->Realtime);
+
+		for (int i = 0; i < page->rolloutStack()->count(); ++i)
+			page->rolloutStack()->setOpenUnsaved(page->rolloutStack()->rolloutAt(i), true);
+		f.settle(200);
+		EXPECT_TRUE(window->grabWindow().save(QString("%1/node_page_light.png").arg(reviewNodeDir())));
+
+		// a mesh and a light: the rollout of the lights is about one of the two nodes
+		f.controller()->selectNodes({ meshA, light });
+		f.settle(200);
+		EXPECT_TRUE(page->control(LightGroup) != nullptr);
+		EXPECT_TRUE(page->control(LodDistMax) != nullptr);
+		EXPECT_EQ(1, page->rowState(LightGroup).Nodes);
+		EXPECT_EQ(1, page->rowState(LodDistMax).Nodes);
+		EXPECT_EQ("2 kinds", page->kindLabel()->text().toStdString());
+		// Reset of a caption takes the row out of the nodes its tooltip counts: the mesh, not the light, which lists it
+		// among the properties without effect
+		ASSERT_TRUE(doc->nodeProps(meshA)->state(LodDistMax).Stored);
+		QString why;
+		EXPECT_TRUE(page->resetChanges(LodDistMax, why)) << why.toStdString();
+		page->requestReset(LodDistMax);
+		EXPECT_FALSE(doc->nodeProps(meshA)->state(LodDistMax).Stored);
+		EXPECT_TRUE(doc->nodeProps(light)->state(LodDistMax).Stored) << "the reset took the row out of the light too";
+		EXPECT_FALSE(page->resetChanges(LodDistMax, why));
+		EXPECT_TRUE(why.contains("Nothing is stored")) << why.toStdString();
+		doc->undoStack()->undo();
+
+		// Reset of a row the file keeps in one entry with others, at its default: not offered, and why
+		f.controller()->selectNodes(std::vector<quint32>(1, meshA));
+		f.settle(200);
+		ASSERT_TRUE(doc->setNodeProp(std::vector<NLMTLDOC::TSceneNodeId>(1, meshA), AccelDynamicPortal, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->resetNodeProp(std::vector<NLMTLDOC::TSceneNodeId>(1, meshA), AccelDynamicPortal, &error)) << error.toStdString();
+		f.settle(100);
+		ASSERT_TRUE(doc->nodeProps(meshA)->state(AccelDynamicPortal).Stored);
+		EXPECT_EQ(1, page->rowState(AccelDynamicPortal).Stored);
+		EXPECT_FALSE(page->resetChanges(AccelDynamicPortal, why));
+		EXPECT_TRUE(why.contains("cannot take it out alone")) << why.toStdString();
+		const int before = doc->undoStack()->count();
+		page->requestReset(AccelDynamicPortal);
+		EXPECT_EQ(before, doc->undoStack()->count());
+	}
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	EXPECT_FALSE(doc->isDirty());
+}
+
+// The LOD list of a tree: its names, a LOD taken out and put back with Add Selected, and the page of the list used
+// last (the Scene panel: Node; the Materials panel: Material)
+TEST(CUTMtledNodePage, theLodListAndThePageOfTheListUsed)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	CNodePage *page = window->nodePage();
+	const quint32 tree = nodeNamed(doc, "FY_S2_palmtree_A");
+	const quint32 lod = nodeNamed(doc, "FY_S2_palmtreeA_X");
+	ASSERT_NE(0u, tree);
+	ASSERT_NE(0u, lod);
+
+	// a click in the Scene panel shows the Node page, the switch of the header and the menu show the other
+	EXPECT_EQ(CMainWindow::PageMaterial, window->editPage());
+	emit window->scenePanel()->nodesSelected(std::vector<quint32>(1, tree));
+	f.settle(200);
+	EXPECT_EQ(CMainWindow::PageNode, window->editPage());
+	window->editPageAction(CMainWindow::PageMaterial)->trigger();
+	EXPECT_EQ(CMainWindow::PageMaterial, window->editPage());
+	window->editPageAction(CMainWindow::PageNode)->trigger();
+	EXPECT_EQ(CMainWindow::PageNode, window->editPage());
+	// their keys, which the tooltips name (no key of the view has them: CUTMtledNavCube checks every key)
+	const QKeySequence nodeKey(Qt::CTRL | Qt::SHIFT | Qt::Key_N), materialKey(Qt::CTRL | Qt::SHIFT | Qt::Key_M);
+	EXPECT_EQ(nodeKey, window->editPageAction(CMainWindow::PageNode)->shortcut());
+	EXPECT_EQ(materialKey, window->editPageAction(CMainWindow::PageMaterial)->shortcut());
+	EXPECT_TRUE(window->editPageAction(CMainWindow::PageNode)->toolTip().contains(nodeKey.toString(QKeySequence::NativeText)))
+	    << window->editPageAction(CMainWindow::PageNode)->toolTip().toStdString();
+	EXPECT_TRUE(window->editPageAction(CMainWindow::PageMaterial)->toolTip().contains(materialKey.toString(QKeySequence::NativeText)))
+	    << window->editPageAction(CMainWindow::PageMaterial)->toolTip().toStdString();
+
+	QListWidget *list = page->control(LodNames) ? page->control(LodNames)->findChild<QListWidget *>("lodList") : nullptr;
+	QPushButton *add = page->control(LodNames) ? page->control(LodNames)->findChild<QPushButton *>("lodAdd") : nullptr;
+	QPushButton *remove = page->control(LodNames) ? page->control(LodNames)->findChild<QPushButton *>("lodRemove") : nullptr;
+	ASSERT_TRUE(list && add && remove);
+	ASSERT_EQ(1, list->count());
+	EXPECT_EQ("FY_S2_palmtreeA_X", list->item(0)->text().toStdString());
+	EXPECT_FALSE(add->isEnabled());
+	// a name no node has is marked on that name alone
+	{
+		std::vector<std::string> names = doc->nodeProps(tree)->value(LodNames).asStringList();
+		names.push_back("no_such_node");
+		ASSERT_TRUE(doc->setNodeProp(std::vector<NLMTLDOC::TSceneNodeId>(1, tree), LodNames, CPropValue::fromStringList(names), 0, &error)) << error.toStdString();
+		f.settle(100);
+		ASSERT_EQ(2, list->count());
+		EXPECT_FALSE(list->item(0)->data(Qt::ForegroundRole).isValid()) << "a name without a problem is marked";
+		EXPECT_TRUE(list->item(0)->toolTip().isEmpty()) << list->item(0)->toolTip().toStdString();
+		EXPECT_TRUE(list->item(1)->data(Qt::ForegroundRole).isValid());
+		EXPECT_TRUE(list->item(1)->toolTip().contains("'no_such_node'")) << list->item(1)->toolTip().toStdString();
+		doc->undoStack()->undo();
+		f.settle(100);
+		ASSERT_EQ(1, list->count());
+	}
+	list->setCurrentRow(0);
+	remove->click();
+	EXPECT_TRUE(doc->nodeProps(tree)->value(LodNames).asStringList().empty());
+	EXPECT_EQ(0, list->count());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	// the LOD node is a node of its own now, with a shape of its own in the view
+	EXPECT_EQ(NLMTLDOC::NoSceneNode, doc->sceneNode(lod)->LodOf);
+	EXPECT_FALSE(f.controller()->activeDocument()->scene()->viewNodes(lod, false).isEmpty());
+
+	// the tree first, the LOD mesh after it: Add Selected
+	f.controller()->selectNodes({ tree, lod });
+	f.settle(200);
+	list = page->control(LodNames)->findChild<QListWidget *>("lodList");
+	add = page->control(LodNames)->findChild<QPushButton *>("lodAdd");
+	ASSERT_TRUE(list && add);
+	EXPECT_TRUE(add->isEnabled()) << add->toolTip().toStdString();
+	add->click();
+	ASSERT_EQ(1u, doc->nodeProps(tree)->value(LodNames).asStringList().size());
+	EXPECT_EQ("FY_S2_palmtreeA_X", doc->nodeProps(tree)->value(LodNames).asStringList()[0]);
+	EXPECT_TRUE(doc->nodeProps(lod)->value(LodNames).asStringList().empty());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_EQ((NLMTLDOC::TSceneNodeId)tree, doc->sceneNode(lod)->LodOf);
+
+	f.controller()->selectNodes(std::vector<quint32>(1, tree));
+	f.settle(200);
+	EXPECT_TRUE(window->grabWindow().save(QString("%1/node_page_lod_list.png").arg(reviewNodeDir())));
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	EXPECT_FALSE(doc->isDirty());
+}
+
+/* end of file */

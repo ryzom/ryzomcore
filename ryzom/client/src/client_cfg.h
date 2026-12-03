@@ -57,7 +57,15 @@ using std::string;
 //---------------------------------------------------
 struct CClientConfig
 {
-	enum TDriver3D { DrvAuto = 0, OpenGL, Direct3D, OpenGLES, OpenGL3 };
+	enum TDriver3D
+	{
+		DrvAuto = 0,
+		OpenGL,
+		Direct3D,
+		OpenGLES,
+		OpenGL3,
+		OpenGLES3
+	};
 	enum TDriverSound { SoundDrvAuto = 0, SoundDrvFMod, SoundDrvOpenAL, SoundDrvDirectSound, SoundDrvXAudio2 };
 	enum TStageLCTUsage { StageUseNoLCT = 0, StageUseAllLCT, StageUsePosOnlyLCT };
 
@@ -301,19 +309,28 @@ struct CClientConfig
 	/// The lighting of the weather scales the light on the ground when the landscape is drawn (the sun and the lamps
 	/// on the ground alike) and dims the landscape light groups. The grass follows WeatherLightingEntities
 	bool			WeatherLightingLandscape;
-	/// A lightning of a thunder storm flashes on what the landscape light groups light
+	/// A lightning of a thunder storm flashes on what the landscape light groups light, which is the buildings.
+	/// Off by default: the flash was not visible in the released game, and its look was not tuned
 	bool			WeatherLightningFlash;
 
+	// clang-format off
 	// Is bloom effect activated
 	bool			Bloom;
 	bool			SquareBloom;
 	float			DensityBloom;
-	/// Max number of water pools with realtime planar reflection per frame (0 = off)
+	/// Max number of water pools with realtime planar reflection per frame (0 = none; reflection-capable water keeps the matching envmap look)
 	sint			MaxWaterReflections;
 	/// Max reflection render target textures per eye (L and R each get up to this many); reflected planes tile into shared textures (-1 = as many as needed)
 	sint			MaxWaterReflectionTextures;
-	/// Dev: force realtime planar reflection on all water surfaces
+	/// Dev: force realtime planar reflection on all water surfaces (no effect while WaterReflections is off)
 	bool			ForceWaterReflections;
+	/// Water reflections as a whole (user setting, a feature preview): off, the default, gives every water surface its original look
+	bool			WaterReflections;
+	/// Water shapes that may reflect although their asset predates the realtime reflection flag (shape file names, wildcards allowed)
+	std::vector<std::string> WaterReflectionShapes;
+	/// With WaterReflections, water that may reflect but gets no reflection shows the sky rendered into the water envmap instead of its shape's envmap (not in an indoor continent)
+	bool			WaterReflectionEnvMapFallback;
+	// clang-format on
 
 	/// Movie Shooter
 	uint			MovieShooterMemory;
@@ -344,6 +361,9 @@ struct CClientConfig
 
 	std::string		RingReleaseNotePath;
 	std::string		ReleaseNotePath;
+
+	/// The certificate of StartupHost is verified; a final build cannot turn this off
+	bool			StartupVerify;
 
 	std::string		WebIgMainDomain;
 	std::vector<string>	WebIgTrustedDomains;
@@ -728,6 +748,9 @@ struct CClientConfig
 
 	bool			ForceLanguage;
 	std::string		LanguageCode;
+	// The language of client.cfg that the data has no texts in (set by init.cpp, empty if none): setValues() gives
+	// English for it, so that the client stays in English until the data has the texts.
+	std::string		LanguageWithoutTexts;
 	bool			DebugStringManager;
 	bool			PreCacheShapes;
 	bool			ResetShapeBankOnRetCharSelect;

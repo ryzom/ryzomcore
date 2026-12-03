@@ -65,6 +65,8 @@ static uint32 inline getFVBVertex(uint section, uint side)
 
 const uint NUM_FACES_TO_RENDER = 5;
 
+uint CWaterEnvMap::s_RenderingCount = 0;
+
 
 // *******************************************************************************
 CWaterEnvMap::CWaterEnvMap()
@@ -79,6 +81,7 @@ CWaterEnvMap::CWaterEnvMap()
 	_StartRenderTime = -1;
 	_Alpha = 255;
 	_D3DConvention = false;
+	m_DriverResetCounter = 0;
 }
 
 // *******************************************************************************
@@ -166,8 +169,21 @@ void CWaterEnvMap::init(uint cubeMapSize, uint projection2DSize, TGlobalAnimatio
 }
 
 // *******************************************************************************
+bool CWaterEnvMap::isRecent(TGlobalAnimationTime time, const IDriver &driver) const
+{
+	return _LastRenderTime >= 0 && time >= _LastRenderTime && time - _LastRenderTime <= _UpdateTime
+	    && driver.getResetCounter() == m_DriverResetCounter;
+}
+
+// *******************************************************************************
 void CWaterEnvMap::update(TGlobalAnimationTime time, IDriver &driver)
 {
+	// A reset of the device (Direct3D) loses what was rendered into the textures: all of it again
+	if (driver.getResetCounter() != m_DriverResetCounter)
+	{
+		m_DriverResetCounter = driver.getResetCounter();
+		invalidate();
+	}
 	if (_LastRenderTime == time) return;
 	_LastRenderTime = time;
 	// First five updates are used to render the cubemap faces (bottom face is not rendered)
@@ -189,6 +205,7 @@ void CWaterEnvMap::update(TGlobalAnimationTime time, IDriver &driver)
 		_StartRenderTime = time;
 	}
 	uint lastCubeFacesToRender = std::min((uint) NUM_FACES_TO_RENDER, _NumRenderedFaces + numTexToRender); // we don't render negative Z (only top hemisphere is used)
+	++s_RenderingCount;
 	for(uint k = _NumRenderedFaces; k < lastCubeFacesToRender; ++k)
 	{
 		// On D3D, swap positive_y/negative_y render target faces.
@@ -204,6 +221,7 @@ void CWaterEnvMap::update(TGlobalAnimationTime time, IDriver &driver)
 		driver.setRenderTarget(_EnvCubic, 0, 0, _EnvCubicSize, _EnvCubicSize, 0, rtFace);
 		render((CTextureCube::TFace) k, _StartRenderTime);
 	}
+	--s_RenderingCount;
 	_NumRenderedFaces = lastCubeFacesToRender;
 	if (_NumRenderedFaces == NUM_FACES_TO_RENDER && (_NumRenderedFaces + numTexToRender) > NUM_FACES_TO_RENDER)
 	{

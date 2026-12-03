@@ -577,25 +577,25 @@ void CNeLLauncherDlg::OnSignup()
 	if(ConfigFile.exists("SignUpURL"))
 		GotoURL(ConfigFile.getVar("SignUpURL").asString().c_str());
 	else
-		GotoURL("http://www.ryzom.com");
+		GotoURL("https://www.ryzom.com");
 }
 
 void CNeLLauncherDlg::OnAtysnews() 
 {
-	GotoURL("http://atys.ryzom.com");
+	GotoURL("https://atys.ryzom.com");
 }
 
 void CNeLLauncherDlg::OnPlayguide() 
 {
-	GotoURL("http://atys.ryzom.com/forums/index.php?c=4");
+	GotoURL("https://atys.ryzom.com/forums/index.php?c=4");
 }
 
 void CNeLLauncherDlg::OnReleasenote() 
 {
-	GotoURL("http://atys.ryzom.com/?page=update_latest");
+	GotoURL("https://atys.ryzom.com/?page=update_latest");
 }
 
 void CNeLLauncherDlg::OnLivesupport() 
 {
-	GotoURL("http://atys.ryzom.com/?page=beta_chat");
+	GotoURL("https://atys.ryzom.com/?page=beta_chat");
 }

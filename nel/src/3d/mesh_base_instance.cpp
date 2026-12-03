@@ -184,17 +184,24 @@ void CMeshBaseInstance::traverseHrc()
 			if (anim)
 			{
 				// Animation offset are setuped before clipping, they will be used for detail too.
-				float animLength = anim->getEndTime() - anim->getBeginTime();
-				if (animLength > 0)
+				// The date of a mixer this instance owns (the scene's, of its automatic animation set) comes from the
+				// time of the automatic animations, which stands still while the scene's animate() leaves them out.
+				// A mixer the application gave the instance keeps the date the application sets while they are left out.
+				CScene *scene = getOwnerScene();
+				if (getChannelMixerOwnerShip() || (scene->getAnimateFlags() & UScene::AnimateAutoAnimations))
 				{
-					float currTime = (TAnimationTime) getOwnerScene()->getCurrentTime();
-					float startTime = (uint) (currTime / animLength) * animLength;
-					// Set the channel mixer date using the global date of the scene
-					chanMix->setSlotTime(0, anim->getBeginTime() + currTime - startTime);
-				}
-				else
-				{
-					chanMix->setSlotTime(0, anim->getBeginTime());
+					float animLength = anim->getEndTime() - anim->getBeginTime();
+					if (animLength > 0)
+					{
+						float currTime = (TAnimationTime)scene->getCurrentTime(UScene::AnimateAutoAnimations);
+						float startTime = (uint)(currTime / animLength) * animLength;
+						// Set the channel mixer date using the global date of the scene
+						chanMix->setSlotTime(0, anim->getBeginTime() + currTime - startTime);
+					}
+					else
+					{
+						chanMix->setSlotTime(0, anim->getBeginTime());
+					}
 				}
 
 				/** Eval non detail animation

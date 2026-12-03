@@ -577,7 +577,7 @@ void	CClipTrav::clipShadowCasters()
 	float	dFade;
 	if (Scene->getFrameId() != _LastShadowFadeFrameId)
 	{
-		dFade= NL3D_SMM_FADE_SPEED * Scene->getEllapsedTime();
+		dFade = NL3D_SMM_FADE_SPEED * Scene->getEllapsedTime(UScene::AnimateShadowFades);
 		_LastShadowFadeFrameId= Scene->getFrameId();
 	}
 	else

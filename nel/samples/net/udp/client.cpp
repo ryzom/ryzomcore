@@ -249,7 +249,7 @@ void cbStart (CMessage &msgin, TSockId from, CCallbackNetBase &netbase)
 
 void cbDisconnect (TSockId from, void *arg)
 {
-	exit ("Lost the server connection. You should not have the last client version\nGet it here: http://www.nevrax.org/download/bench.zip");
+	exit("Lost the server connection. You should not have the last client version\nBuild it from the NeL samples: https://wiki.ryzom.dev/nel");
 }
 
 TCallbackItem CallbackArray[] =

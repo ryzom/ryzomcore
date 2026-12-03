@@ -19,25 +19,35 @@
 
 #include <QString>
 
-/// The lock that keeps a shard from being launched twice, shared with servdash_cli: a file
-/// next to the ini, `<stem>.servdash.lock`, with three lines, the pid of the dashboard that
-/// holds it, its tool name and its host name. A holder whose process is gone is stale and
-/// taken over; a live one is reported. The file is created exclusively, so two dashboards
-/// starting at once cannot both win.
+/// The lock that keeps a shard from being launched twice, shared with servdash_cli: a file next
+/// to the ini, `<stem>.servdash.lock`, that the dashboard of the shard keeps locked while it runs,
+/// with a lock of the system, so two dashboards cannot both hold it however they race, and the
+/// lock goes with its process, a crashed one included. On Windows it is an exclusive LockFileEx of
+/// one byte far past the content, the same byte in both tools, so the lines stay readable to
+/// others; elsewhere it is an exclusive flock of the file. The holder writes three lines into the
+/// file, its pid, its tool name and its host name, which only name it in messages. The file is
+/// never removed: a dashboard that removed it could leave another one holding the lock of a file
+/// that has no name, while a third one locks a new file under it.
 class CShardLock
 {
 public:
 	CShardLock();
 	~CShardLock();
 
-	/// Takes the lock for this process; on failure `holder` says who has it.
-	bool acquire(const QString &iniPath, QString &holder);
+	/// Takes the lock for this process; on failure `error` says who has it, or why the lock
+	/// cannot be taken.
+	bool acquire(const QString &iniPath, QString &error);
 	void release();
 
 	static QString lockPath(const QString &iniPath);
 
 private:
+	CShardLock(const CShardLock &) = delete;
+	CShardLock &operator=(const CShardLock &) = delete;
+
 	QString m_Path;
+	/// The open lock file, which holds the lock: a HANDLE on Windows, a file descriptor elsewhere.
+	qintptr m_File = -1;
 };
 
 #endif // SERVDASH_SHARD_LOCK_H

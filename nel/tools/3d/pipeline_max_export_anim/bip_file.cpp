@@ -6,6 +6,7 @@
  */
 
 #include "bip_file.h"
+#include <nel/misc/common.h>
 
 #include <cstdio>
 #include <cstring>
@@ -458,7 +459,7 @@ static void computeRange(SBipAnimKeys &out)
 bool loadBipFile(const std::string &path, SBipAnimKeys &out, std::string &err)
 {
 	out = SBipAnimKeys();
-	FILE *fp = fopen(path.c_str(), "rb");
+	FILE *fp = NLMISC::nlfopen(path, "rb");
 	if (!fp) { err = "cannot open BIP file"; return false; }
 	fseek(fp, 0, SEEK_END);
 	long sz = ftell(fp);

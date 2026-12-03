@@ -1,6 +1,9 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
 // Copyright (C) 2010  Winch Gate Property Limited
 //
+// This source file has been modified by the following contributors:
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
 // published by the Free Software Foundation, either version 3 of the
@@ -22,8 +25,6 @@
 
 #include "nel/misc/types_nl.h"
 
-class QTranslator;
-
 /**
  @brief The general settings page of the configuration tool
 */
@@ -32,19 +33,22 @@ class CGeneralSettingsWidget : public CWidgetBase, public Ui::general_settings_w
 	Q_OBJECT
 
 public:
-	CGeneralSettingsWidget( QWidget *parent = NULL );
-	virtual	~CGeneralSettingsWidget();
+	CGeneralSettingsWidget(QWidget *parent = nullptr);
+	virtual ~CGeneralSettingsWidget();
 
-	void load();
-	void save();
+	void save(CLIENT_CONFIG::CSettings &settings) const NL_OVERRIDE;
 
-private:
+signals:
 	/**
-	 @brief  Retrieves the language combobox index for the language code provided.
-	 @param  languageCode  -  Reference to the language code, we are trying to find.
-	 @return Returns the index on success, returns -1 if the language code cannot be found.
-    */
-	sint32 getIndexForLanguageCode(const QString &languageCode);
+	 @brief Emitted when the user chooses a language.
+	*/
+	void languageSelected(const QString &languageCode);
+
+protected:
+	void loadSettings(const CLIENT_CONFIG::CSettings &settings) NL_OVERRIDE;
+
+private slots:
+	void onLanguageChanged(int index);
 };
 
 #endif // GENERALSETTINGWIDGET_H

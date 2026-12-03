@@ -382,6 +382,22 @@ void CStorageRaw::toString(std::ostream &ostream, const std::string &pad) const
 	ostream << "} ";
 }
 
+bool CStorageRaw::getU32(uint32 &v) const
+{
+	if (Value.size() != 4) return false;
+	v = (uint32)Value[0] | ((uint32)Value[1] << 8) | ((uint32)Value[2] << 16) | ((uint32)Value[3] << 24);
+	return true;
+}
+
+void CStorageRaw::setU32(uint32 v)
+{
+	Value.resize(4);
+	Value[0] = (uint8)(v & 0xff);
+	Value[1] = (uint8)((v >> 8) & 0xff);
+	Value[2] = (uint8)((v >> 16) & 0xff);
+	Value[3] = (uint8)((v >> 24) & 0xff);
+}
+
 void CStorageRaw::setSize(sint32 size)
 {
 	Value.resize(size);

@@ -140,6 +140,8 @@ private:
 	/// The waiters are being polled; a poll asked for meanwhile runs as another round.
 	bool m_Polling = false;
 	bool m_PollAgain = false;
+	/// The registry of running dashboards could not be read, and that was said; reset once it reads.
+	bool m_RegistryWarned = false;
 	quint64 m_NextExecId = 0;
 };
 

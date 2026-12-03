@@ -16,14 +16,26 @@
   <layout class="QVBoxLayout" name="verticalLayout_2">
    <item>
     <widget class="QGroupBox" name="driverGroupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigDriver</string>
+     </property>
      <property name="title">
       <string>Driver</string>
      </property>
      <layout class="QVBoxLayout" name="verticalLayout_4">
+      <property name="spacing">
+       <number>3</number>
+      </property>
       <item>
        <widget class="QLabel" name="videoDriverLabel">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigOpenGLOrD3D</string>
+        </property>
         <property name="text">
          <string>Specify if Ryzom is to be run in OpenGL or Direct3D:</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
         </property>
        </widget>
       </item>
@@ -44,7 +56,7 @@
       <item>
        <widget class="QRadioButton" name="opengl3RadioButton">
         <property name="text">
-         <string>OpenGL3</string>
+         <string>OpenGL 3</string>
         </property>
        </widget>
       </item>
@@ -55,24 +67,46 @@
         </property>
        </widget>
       </item>
+      <item>
+       <widget class="QRadioButton" name="opengles3RadioButton">
+        <property name="text">
+         <string>OpenGL ES 3</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>
    <item>
     <widget class="QGroupBox" name="parametersGroupBox">
+     <property name="uxtKey" stdset="0">
+      <string notr="true">uiConfigParameters</string>
+     </property>
      <property name="title">
       <string>Parameters</string>
      </property>
      <layout class="QVBoxLayout" name="verticalLayout">
+      <property name="spacing">
+       <number>3</number>
+      </property>
       <item>
        <widget class="QLabel" name="windowedLabel">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigWindowedOrFullscreen</string>
+        </property>
         <property name="text">
          <string>Specify if Ryzom is to be run in full screen or window mode:</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
         </property>
        </widget>
       </item>
       <item>
        <widget class="QRadioButton" name="fullscreenRadioButton">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigFullscreen</string>
+        </property>
         <property name="text">
          <string>Full screen</string>
         </property>
@@ -80,8 +114,14 @@
       </item>
       <item>
        <widget class="QLabel" name="videoModeLabel">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigVideoMode</string>
+        </property>
         <property name="text">
          <string>Specify a video mode:</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
         </property>
        </widget>
       </item>
@@ -90,51 +130,78 @@
       </item>
       <item>
        <widget class="QRadioButton" name="windowedRadioButton">
+        <property name="uxtKey" stdset="0">
+         <string notr="true">uiConfigWindowed</string>
+        </property>
         <property name="text">
          <string>Windowed</string>
         </property>
        </widget>
       </item>
       <item>
-       <layout class="QFormLayout" name="windowFormLayout">
+       <layout class="QGridLayout" name="windowGridLayout" columnstretch="0,1,0,1">
         <item row="0" column="0">
          <widget class="QLabel" name="widthLabel">
+          <property name="uxtKey" stdset="0">
+           <string notr="true">uiConfigWidth</string>
+          </property>
           <property name="text">
            <string>Width</string>
+          </property>
+          <property name="wordWrap">
+           <bool>true</bool>
           </property>
          </widget>
         </item>
         <item row="0" column="1">
          <widget class="QLineEdit" name="widthLineEdit"/>
         </item>
-        <item row="1" column="0">
+        <item row="0" column="2">
          <widget class="QLabel" name="heightLabel">
+          <property name="uxtKey" stdset="0">
+           <string notr="true">uiConfigHeight</string>
+          </property>
           <property name="text">
            <string>Height</string>
+          </property>
+          <property name="wordWrap">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+        <item row="0" column="3">
+         <widget class="QLineEdit" name="heightLineEdit"/>
+        </item>
+        <item row="1" column="0">
+         <widget class="QLabel" name="xLabel">
+          <property name="uxtKey" stdset="0">
+           <string notr="true">uiConfigPositionX</string>
+          </property>
+          <property name="text">
+           <string>X position</string>
+          </property>
+          <property name="wordWrap">
+           <bool>true</bool>
           </property>
          </widget>
         </item>
         <item row="1" column="1">
-         <widget class="QLineEdit" name="heightLineEdit"/>
-        </item>
-        <item row="2" column="0">
-         <widget class="QLabel" name="xLabel">
-          <property name="text">
-           <string>X position</string>
-          </property>
-         </widget>
-        </item>
-        <item row="2" column="1">
          <widget class="QLineEdit" name="xpositionLineEdit"/>
         </item>
-        <item row="3" column="0">
+        <item row="1" column="2">
          <widget class="QLabel" name="yLabel">
+          <property name="uxtKey" stdset="0">
+           <string notr="true">uiConfigPositionY</string>
+          </property>
           <property name="text">
            <string>Y position</string>
           </property>
+          <property name="wordWrap">
+           <bool>true</bool>
+          </property>
          </widget>
         </item>
-        <item row="3" column="1">
+        <item row="1" column="3">
          <widget class="QLineEdit" name="ypositionLineEdit"/>
         </item>
        </layout>

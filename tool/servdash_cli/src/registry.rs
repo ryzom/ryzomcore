@@ -24,6 +24,8 @@
 
 use crate::ipc;
 use crate::session::Session;
+#[cfg(windows)]
+use anyhow::Context;
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -42,22 +44,34 @@ pub struct Record {
 	pub tool: String,
 }
 
+/// The folder of the records, %LOCALAPPDATA%\servdash\sessions, never another place; made when
+/// create is set, None when it is missing (no dashboard ran yet).
 #[cfg(windows)]
-fn dir() -> PathBuf {
-	let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-	base.join("servdash").join("sessions")
-}
-
-#[cfg(not(windows))]
-fn dir() -> PathBuf {
-	match std::env::var_os("XDG_RUNTIME_DIR") {
-		Some(base) => PathBuf::from(base).join("servdash.sessions"),
-		None => PathBuf::from(format!("/tmp/servdash.sessions.{}", unsafe { libc::getuid() })),
+fn dir(create: bool) -> Result<Option<PathBuf>> {
+	let dir = match std::env::var_os("LOCALAPPDATA") {
+		Some(base) if !base.is_empty() => PathBuf::from(base).join("servdash").join("sessions"),
+		_ => bail!(
+			"LOCALAPPDATA is not set, so there is no registry of running dashboards (%LOCALAPPDATA%\\servdash\\sessions); it is never put elsewhere: run servdash_cli as a user with a profile, or set LOCALAPPDATA to the local application data folder of this user"
+		),
+	};
+	if create {
+		std::fs::create_dir_all(&dir).with_context(|| format!("cannot create the registry of running dashboards '{}'", dir.display()))?;
+	} else if !dir.is_dir() {
+		return Ok(None);
 	}
+	Ok(Some(dir))
 }
 
-fn record_path(id: &str) -> PathBuf {
-	dir().join(format!("{}.json", id))
+/// The folder of the records, $XDG_RUNTIME_DIR/servdash.sessions, never another place: a folder of
+/// this user with mode 0700, since the records name the endpoints the tools connect to. Made when
+/// create is set, None when it is missing (no dashboard ran yet).
+#[cfg(not(windows))]
+fn dir(create: bool) -> Result<Option<PathBuf>> {
+	let dir = crate::session::runtime_base()?.join("servdash.sessions");
+	if !crate::session::check_private_dir(&dir, create)? {
+		return Ok(None);
+	}
+	Ok(Some(dir))
 }
 
 pub fn register(session: &Session, title: &str) {
@@ -70,19 +84,17 @@ pub fn register(session: &Session, title: &str) {
 		started: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
 		tool: crate::shard_lock::TOOL_NAME.to_string(),
 	};
-	let dir = dir();
-	if let Err(e) = std::fs::create_dir_all(&dir) {
-		crate::log::note(&format!("cannot create '{}': {}", dir.display(), e));
-		return;
-	}
-	#[cfg(not(windows))]
-	{
-		use std::os::unix::fs::PermissionsExt;
-		let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-	}
+	let dir = match dir(true) {
+		Ok(Some(dir)) => dir,
+		Ok(None) => return,
+		Err(e) => {
+			crate::log::note(&format!("cannot register the dashboard: {:#}", e));
+			return;
+		}
+	};
 	match serde_json::to_vec_pretty(&record) {
 		Ok(bytes) => {
-			if let Err(e) = std::fs::write(record_path(&session.id), bytes) {
+			if let Err(e) = std::fs::write(dir.join(format!("{}.json", session.id)), bytes) {
 				crate::log::note(&format!("cannot write the session record: {}", e));
 			}
 		}
@@ -91,15 +103,20 @@ pub fn register(session: &Session, title: &str) {
 }
 
 pub fn unregister(session: &Session) {
-	let _ = std::fs::remove_file(record_path(&session.id));
+	if let Ok(Some(dir)) = dir(false) {
+		let _ = std::fs::remove_file(dir.join(format!("{}.json", session.id)));
+	}
 }
 
 /// Every record as it stands, without asking the endpoints; stale ones included. For a poll
 /// that runs often, since each liveness check costs the daemon a client connection.
-pub fn records() -> Vec<Record> {
+pub fn records() -> Result<Vec<Record>> {
 	let mut records = Vec::new();
-	let Ok(entries) = std::fs::read_dir(dir()) else {
-		return records;
+	let Some(dir) = dir(false)? else {
+		return Ok(records);
+	};
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return Ok(records);
 	};
 	for entry in entries.flatten() {
 		let path = entry.path();
@@ -111,14 +128,20 @@ pub fn records() -> Vec<Record> {
 		}
 	}
 	records.sort_by_key(|r| (r.started, r.id.clone()));
-	records
+	Ok(records)
 }
 
-/// The dashboards that answer right now, oldest first. Stale records are removed.
-pub async fn running() -> Vec<Record> {
+/// The dashboards that answer right now, oldest first. A record whose endpoint nothing listens on
+/// is a leftover of a dashboard that is gone, and is removed. One whose endpoint cannot be reached
+/// otherwise (a dashboard of an elevated process, a listener that is refused) is said on stderr and
+/// kept: its dashboard may well run.
+pub async fn running() -> Result<Vec<Record>> {
 	let mut records = Vec::new();
-	let Ok(entries) = std::fs::read_dir(dir()) else {
-		return records;
+	let Some(dir) = dir(false)? else {
+		return Ok(records);
+	};
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return Ok(records);
 	};
 	for entry in entries.flatten() {
 		let path = entry.path();
@@ -126,20 +149,31 @@ pub async fn running() -> Vec<Record> {
 			continue;
 		}
 		let record: Option<Record> = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-		match record {
-			Some(record) if ipc::is_listening(&record.endpoint).await => records.push(record),
-			_ => {
+		let Some(record) = record else {
+			// not a record
+			let _ = std::fs::remove_file(&path);
+			continue;
+		};
+		// the process that listens there must be the one of the record, as nel_mcp checks its endpoints
+		match ipc::connect_peer(&record.endpoint).await {
+			Ok((_, pid)) if pid == record.pid => records.push(record),
+			Ok((_, pid)) => eprintln!(
+				"The dashboard '{}' ({}) cannot be reached: the process {} listens on '{}', not the process {} of its record",
+				record.title, record.ini_path, pid, record.endpoint, record.pid
+			),
+			Err(e) if ipc::is_absent(&e) => {
 				let _ = std::fs::remove_file(&path);
 			}
+			Err(e) => eprintln!("The dashboard '{}' ({}) cannot be reached: {}", record.title, record.ini_path, e),
 		}
 	}
 	records.sort_by_key(|r| (r.started, r.id.clone()));
-	records
+	Ok(records)
 }
 
 /// Finds a running dashboard by list number, id or id prefix, title, or ini path.
 pub async fn resolve(selector: &str) -> Result<Record> {
-	let records = running().await;
+	let records = running().await?;
 	if records.is_empty() {
 		bail!("no dashboard is running");
 	}

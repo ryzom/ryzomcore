@@ -828,6 +828,28 @@ void toUpperAscii(char *str)
 	}
 }
 
+std::string textForLog(const std::string &text, size_t maxBytes)
+{
+	size_t end = std::min(text.size(), maxBytes);
+	if (end < text.size())
+	{
+		// cut before the character the limit falls in
+		while (end > 0 && ((uint8)text[end] & 0xC0) == 0x80)
+			--end;
+	}
+
+	std::string res;
+	res.reserve(end + 24);
+	for (size_t i = 0; i < end; ++i)
+	{
+		uint8 c = (uint8)text[i];
+		res += (c < 0x20 || c == 0x7F) ? '?' : (char)c;
+	}
+	if (end < text.size())
+		res += toString("... (%u bytes)", (uint32)text.size());
+	return res;
+}
+
 std::string toHexa(const uint8 &b)
 {
 	return toString("%02hhx", b);
@@ -1913,9 +1935,22 @@ static bool openDocWithExtension (const std::string &document, const std::string
 					}
 				}
 
+				// The document is one argument of the program, quoted as it may contain spaces. A quote in it would
+				// end that argument and pass the rest as options of the program, so it is refused. Backslashes in
+				// front of the closing quote are doubled, or the quote would be read as part of the argument.
+				if (document.find('"') != std::string::npos)
+				{
+					nlwarning("openDoc: refused to pass '%s' to '%s', a document or url that contains '\"' is not opened", document.c_str(), program.c_str());
+					return false;
+				}
+				std::string argument = "\"" + document;
+				std::string::size_type lastNotBackslash = document.find_last_not_of('\\');
+				argument.append(document.size() - (lastNotBackslash == std::string::npos ? 0 : lastNotBackslash + 1), '\\');
+				argument += '"';
+
 				// create process
 				PROCESS_INFORMATION pi;
-				if (!createProcess(program, document, false, pi))
+				if (!createProcess(program, argument, false, pi))
 					return false;
 
 				// the program runs on its own, its handles are not needed
@@ -1982,7 +2017,10 @@ static bool openDocWithExtension (const std::string &document, const std::string
 	// clear LD_LIBRARY_PATH to avoid problems with Steam Runtime
 	if (previousEnv) setenv("LD_LIBRARY_PATH", "", 1);
 
-	bool res = launchProgram(command, document);
+	// the document is one argument, whatever it holds: launchProgram would split it at its spaces into several
+	std::vector<std::string> arguments;
+	arguments.push_back(document);
+	bool res = launchProgramArray(command, arguments);
 
 	// restore previous LD_LIBRARY_PATH
 	if (previousEnv) setenv("LD_LIBRARY_PATH", previousEnv, 1);
@@ -2000,6 +2038,19 @@ bool openURL(const std::string &url)
 	{
 		nlwarning("openURL: refused '%s', only http and https urls are opened", url.c_str());
 		return false;
+	}
+	// A url has its spaces, quotes and control characters percent-encoded. One that has them is not passed on: the
+	// command line of the browser that Windows makes of it puts the url between quotes, which a quote in it would end
+	for (std::string::size_type i = 0; i < url.size(); ++i)
+	{
+		const uint8 c = (uint8)url[i];
+		if (c <= 0x20 || c == 0x7F || c == '"')
+		{
+			nlwarning("openURL: refused '%s...', a url with a space, a quote or a control character (here at byte %u) is "
+			          "not opened: these are percent-encoded in a url",
+			    url.substr(0, i).c_str(), (uint)i);
+			return false;
+		}
 	}
 	return openDocWithExtension(url, "htm");
 }

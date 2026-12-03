@@ -120,13 +120,15 @@ void assimpMaterial(NL3D::CMaterial &mat, CMeshUtilsContext &context, const aiMa
 	
 	for (unsigned int ti = 0; ti < texCount; ++ti)
 	{
+		// GetTexture writes only what the material has (a glTF material has no texture operation), and
+		// one mapping mode per axis
 		aiString path;
-		aiTextureMapping mapping;
-		unsigned int uvindex;
-		float blend; // Partially supported
-		aiTextureOp op;
-		aiTextureMapMode mapmode;
-		if (am->GetTexture(aiTextureType_DIFFUSE, ti, &path, &mapping, &uvindex, &blend, &op, &mapmode) != aiReturn_SUCCESS)
+		aiTextureMapping mapping = aiTextureMapping_UV;
+		unsigned int uvindex = 0;
+		float blend = 1.0f; // Partially supported
+		aiTextureOp op = aiTextureOp_Multiply;
+		aiTextureMapMode mapmode[3] = { aiTextureMapMode_Wrap, aiTextureMapMode_Wrap, aiTextureMapMode_Wrap };
+		if (am->GetTexture(aiTextureType_DIFFUSE, ti, &path, &mapping, &uvindex, &blend, &op, mapmode) != aiReturn_SUCCESS)
 		{
 			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 				"Failed to get texture %i in material '%s'", ti, amname.C_Str());
@@ -134,8 +136,9 @@ void assimpMaterial(NL3D::CMaterial &mat, CMeshUtilsContext &context, const aiMa
 		}
 
 		std::string fileName = CFile::getFilename(CPath::standardizePath(path.C_Str(), false));
-		std::string knownPath = CPath::lookup(fileName, false, false, false);
-		if (knownPath.empty())
+		// the texture folders of the project configuration the import applied; a caller that read it
+		// itself (CMeshUtilsSettings::ProjectConfiguration off) looks its textures up itself
+		if (context.Settings.ProjectConfiguration && CPath::lookup(fileName, false, false, false).empty())
 		{
 			tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(), 
 				"Texture '%s' referenced in material '%s' but not found in the database search paths", fileName.c_str(), amname.C_Str());
@@ -145,8 +148,10 @@ void assimpMaterial(NL3D::CMaterial &mat, CMeshUtilsContext &context, const aiMa
 		// NeL also has fancy multi-bitmap thing to switch between summer and winter and so on. Same story
 		CSmartPtr<CTextureFile> tex = new CTextureFile();
 		tex->setFileName(fileName);
-		tex->setWrapS(mapmode == aiTextureMapMode_Clamp ? ITexture::Clamp : ITexture::Repeat);
-		tex->setWrapT(mapmode == aiTextureMapMode_Clamp ? ITexture::Clamp : ITexture::Repeat);
+		// mapmode[0] is the mode of U (AI_MATKEY_MAPPINGMODE_U, a glTF sampler's wrapS), mapmode[1] the one of V
+		// (AI_MATKEY_MAPPINGMODE_V, wrapT)
+		tex->setWrapS(mapmode[0] == aiTextureMapMode_Clamp ? ITexture::Clamp : ITexture::Repeat);
+		tex->setWrapT(mapmode[1] == aiTextureMapMode_Clamp ? ITexture::Clamp : ITexture::Repeat);
 		mat.setTexture(ti, tex);
 
 		// TODO uvindex for uv routing (probably necessary during shape import - if so also need to also ask the uv channel in the editor and store in meta)
@@ -190,62 +195,156 @@ CSmartPtr<CMaterial> assimpMaterial(CMeshUtilsContext &context, const aiMaterial
 	return matp;
 }
 
+// The caller's hook decides the material bound to a name
+static void hookMaterial(CMeshUtilsContext &context, const CMeshUtilsMaterial &info, const char *name)
+{
+	if (context.Settings.MaterialHook)
+		context.Settings.MaterialHook->bindMaterial(info, *context.Materials[name]);
+}
+
+// The entry of a map whose name differs from name only by letter case, empty when none (for the hint of a
+// material that a sidecar does not bind)
+static std::string caseVariantOf(const TMaterialMap &materials, const std::string &name)
+{
+	const std::string lower = toLowerAscii(name);
+	for (TMaterialMap::const_iterator it = materials.begin(); it != materials.end(); ++it)
+		if (it->first != name && toLowerAscii(it->first) == lower)
+			return it->first;
+	return std::string();
+}
+
 void assimpMaterials(CMeshUtilsContext &context)
 {
-	set<CSString> materialNames;
+	// Names bind exactly as written (material_sidecar.h): materials whose names differ only by letter case
+	// are two materials
+	set<std::string> materialNames;
+	// For the caller's material list: the first index of each name
+	map<std::string, uint> firstIndex;
 
 	const aiScene *scene = context.InternalScene;
+	const std::vector<CModelFileMaterial> &fileMaterials = context.ModelExtras.Materials;
+	context.MaterialInfo.clear();
+	context.MaterialInfo.resize(scene->mNumMaterials);
+	context.IndexMaterials.clear();
+	context.IndexMaterials.resize(scene->mNumMaterials);
 	for (unsigned int mi = 0; mi < scene->mNumMaterials; ++mi)
 	{
 		const aiMaterial *am = scene->mMaterials[mi];
-
-		for (unsigned int pi = 0; pi < am->mNumProperties; ++pi) // DEBUG
-		{ // DEBUG
-			const aiMaterialProperty *amp = am->mProperties[pi];
-			printf("%s\n", amp->mKey.C_Str());
-		} // DEBUG
+		CMeshUtilsMaterial &info = context.MaterialInfo[mi];
+		info.Index = mi;
+		// the material of a glTF file that scene material mi is (mapModelFileMaterials)
+		info.FileIndex = mi < context.ModelFileMaterialIndex.size() ? context.ModelFileMaterialIndex[mi] : -1;
+		const CSmartPtr<CMaterial> fileMaterial = info.FileIndex >= 0 && (size_t)info.FileIndex < fileMaterials.size() ? fileMaterials[info.FileIndex].Built : CSmartPtr<CMaterial>();
+		info.InModelFile = fileMaterial != NULL;
 
 		aiString amname;
 		if (am->Get(AI_MATKEY_NAME, amname) != aiReturn_SUCCESS)
 		{
+			info.HasName = false;
+			info.Binding = MeshUtilsMaterialUnnamed;
 			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 				"Material has no name");
+			// the model file binds its own data by the place of the material: a name is not needed
+			if (fileMaterial)
+			{
+				info.Source = MeshUtilsSourceModelFile;
+				context.IndexMaterials[mi] = fileMaterial;
+			}
 			continue;
+		}
+		info.HasName = true;
+		info.Name = amname.C_Str();
+		const bool inSidecar = context.SidecarMaterials.find(amname.C_Str()) != context.SidecarMaterials.end();
+		const bool inLibrary = context.LibraryMaterials.find(amname.C_Str()) != context.LibraryMaterials.end();
+		info.InModelSidecar = inSidecar;
+		const TMeshUtilsMaterialSource source = meshUtilsMaterialSource(inSidecar, fileMaterial != NULL, inLibrary);
+		if (inSidecar && fileMaterial)
+			tellSidecarProblem(context.ToolLogger, context.Settings.SourceFilePath, false,
+			    NLMISC::toString("Material %u '%s' has NeL data both in the model's sidecar and in the model file: the sidecar's entry is used", mi,
+			        amname.C_Str()),
+			    &context.BuildMessages);
+		bool duplicate = false;
+		{
+			map<std::string, uint>::iterator first = firstIndex.find(amname.C_Str());
+			if (first != firstIndex.end())
+			{
+				duplicate = true;
+				info.Binding = MeshUtilsMaterialDuplicate;
+				info.DuplicateOf = (sint)first->second;
+			}
+			else
+			{
+				firstIndex[amname.C_Str()] = mi;
+			}
 		}
 
 		if (materialNames.find(amname.C_Str()) != materialNames.end())
 		{
 			tlerror(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
 				"Material name '%s' used more than once", amname.C_Str());
-			continue;
-		}
-
-		// Sidecar binding first (exact NeL material by name; see material_sidecar.h)
-		TMaterialMap::const_iterator sit = context.SidecarMaterials.find(amname.C_Str());
-		if (sit != context.SidecarMaterials.end())
-		{
-			if (context.SceneMeta.Materials.find(amname.C_Str())
-				!= context.SceneMeta.Materials.end())
+			// Its own data in the model file is bound by its place; else its slots share the material of the
+			// first one of the name (what a sidecar or a library gives the name included)
+			if (source == MeshUtilsSourceModelFile)
 			{
-				tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-					"Material '%s' from scene meta overridden by materials sidecar", amname.C_Str());
+				info.Source = MeshUtilsSourceModelFile;
+				context.IndexMaterials[mi] = fileMaterial;
 			}
-			nlinfo("Material '%s' bound from materials sidecar", amname.C_Str());
-			materialNames.insert(amname.C_Str());
-			context.SceneMeta.Materials[amname.C_Str()] = sit->second;
+			else
+			{
+				info.Source = info.DuplicateOf >= 0 ? context.MaterialInfo[info.DuplicateOf].Source : MeshUtilsSourceConversion;
+				context.IndexMaterials[mi] = context.Materials[amname.C_Str()];
+			}
 			continue;
 		}
-		if (!context.SidecarMaterials.empty())
+
+		info.Source = source;
+		CSmartPtr<CMaterial> material;
+		switch (source)
 		{
-			tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
-				"Material '%s' not found in materials sidecar(s); falling back to source material conversion", amname.C_Str());
+		case MeshUtilsSourceModelSidecar:
+			nlinfo("Material '%s' bound from the model's sidecar", amname.C_Str());
+			material = context.SidecarMaterials[amname.C_Str()];
+			break;
+		case MeshUtilsSourceModelFile:
+			nlinfo("Material '%s' bound from its own extras in the model file", amname.C_Str());
+			material = fileMaterial;
+			break;
+		case MeshUtilsSourceLibrary:
+			nlinfo("Material '%s' bound from a materials library", amname.C_Str());
+			material = context.LibraryMaterials[amname.C_Str()];
+			break;
+		default:
+			if (!context.LibraryMaterials.empty() || !context.SidecarMaterials.empty())
+			{
+				std::string variant = caseVariantOf(context.SidecarMaterials, amname.C_Str());
+				if (variant.empty())
+					variant = caseVariantOf(context.LibraryMaterials, amname.C_Str());
+				if (variant.empty())
+					tlwarning(context.ToolLogger, context.Settings.SourceFilePath.c_str(),
+					    "Material '%s' not found in materials sidecar(s); falling back to source material conversion", amname.C_Str());
+				else
+					tellSidecarProblem(context.ToolLogger, context.Settings.SourceFilePath, false,
+					    toString("Material %u '%s' is not found in the materials sidecars, which have '%s': names bind exactly as written, so it is converted from "
+					             "the source material; write the name with the same letter case in both",
+					        mi, amname.C_Str(), variant.c_str()),
+					    &context.BuildMessages);
+			}
+			material = assimpMaterial(context, am);
+			break;
 		}
 
-		if (context.SceneMeta.Materials.find(amname.C_Str())
-			== context.SceneMeta.Materials.end())
+		materialNames.insert(amname.C_Str());
+		context.Materials[amname.C_Str()] = material;
+		context.IndexMaterials[mi] = material;
+		if (!duplicate)
 		{
-			materialNames.insert(amname.C_Str());
-			context.SceneMeta.Materials[amname.C_Str()] = assimpMaterial(context, am);
+			if (source == MeshUtilsSourceConversion)
+				info.Binding = MeshUtilsMaterialFallback;
+			else if (source == MeshUtilsSourceModelFile)
+				info.Binding = MeshUtilsMaterialModelFile;
+			else
+				info.Binding = MeshUtilsMaterialSidecar;
+			hookMaterial(context, info, amname.C_Str());
 		}
 	}
 }

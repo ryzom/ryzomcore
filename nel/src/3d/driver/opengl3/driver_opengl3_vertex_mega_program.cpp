@@ -147,12 +147,15 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 				ss << "uniform int nlLightIndex" << i << ";" << std::endl;
 				ss << "uniform float nlLightFactor" << i << ";" << std::endl;
 			}
+			ss << "uniform int nlAttenuationInFactors;" << std::endl;
 		}
 		if (!materialUBO)
 		{
 			ss << "uniform vec4 nlMaterialDiffuse;" << std::endl;
 			ss << "uniform vec4 nlMaterialSpecular;" << std::endl;
 			ss << "uniform float nlMaterialShininess;" << std::endl;
+			if (objectUBO)
+				ss << "uniform vec4 nlMaterialAmbient;" << std::endl;
 		}
 		if (!cameraUBO)
 			ss << "uniform vec3 pzbCameraPos;" << std::endl;
@@ -288,12 +291,13 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 		ss << std::endl;
 	}
 
-	// Light computation function (handles all modes via switch)
-	ss << "void computeLight(int lightMode, vec3 dirOrPos, vec4 colDiff, vec4 colSpec, float shininess," << std::endl;
+	// Light computation function (handles all modes via switch). The ambient of the light (colAmb) is attenuated
+	// with it by distance and cone, as the fixed function lighting does, not by the angle
+	ss << "void computeLight(int lightMode, vec3 dirOrPos, vec4 colDiff, vec4 colSpec, vec3 colAmb, float shininess," << std::endl;
 	ss << "                   float constAttn, float linAttn, float quadAttn," << std::endl;
 	ss << "                   vec3 spotDir, float spotCutoff, float spotExp," << std::endl;
 	ss << "                   vec3 normal3, vec3 ecPos3, vec3 eyeDir," << std::endl;
-	ss << "                   inout vec4 lightDiffuse, inout vec4 lightSpecular)" << std::endl;
+	ss << "                   inout vec4 lightDiffuse, inout vec4 lightSpecular, inout vec3 lightAmbient)" << std::endl;
 	ss << "{" << std::endl;
 	ss << "  if (lightMode < 0) return;" << std::endl;
 	ss << std::endl;
@@ -314,10 +318,14 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	ss << "    if (lightMode == " << (int)CLight::SpotLight << ") {" << std::endl;
 	ss << "      vec3 spotDirView = normalize(mat3(viewMatrix) * spotDir);" << std::endl;
 	ss << "      float spotDot = dot(-lightDir, spotDirView);" << std::endl;
-	ss << "      attnFactor *= (spotDot >= spotCutoff) ? pow(spotDot, spotExp) : 0.0;" << std::endl;
+	// the spot factor of fixed-function OpenGL, max(dot, 0) ^ exponent: a cone wider than a half space has
+	// cosines below zero, which pow is undefined for, and pow(0, 0) is undefined too: an exponent of 0 is no
+	// falloff, 1 in the cone
+	ss << "      attnFactor *= (spotDot >= spotCutoff) ? (spotExp > 0.0 ? pow(max(spotDot, 0.0), spotExp) : 1.0) : 0.0;" << std::endl;
 	ss << "    }" << std::endl;
 	ss << "  }" << std::endl;
 	ss << std::endl;
+	ss << "  lightAmbient += attnFactor * colAmb;" << std::endl;
 	ss << "  float diffAngle = max(0.0, dot(lightDir, normal3));" << std::endl;
 	ss << "  lightDiffuse += diffAngle * attnFactor * colDiff;" << std::endl;
 	ss << std::endl;
@@ -342,6 +350,11 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	ss << std::endl;
 
 	ss << "  gl_Position = modelViewProjection * nlPos;" << std::endl;
+	// OpenGL ES takes the size of a point from the vertex program alone, undefined when it writes none (ANGLE then draws
+	// no point, and the one-point occlusion test of a flare passed no sample). A desktop context takes it from its state,
+	// 1, unless GL_PROGRAM_POINT_SIZE is on, which the driver never turns on: the same size.
+	if (linked)
+		ss << "  gl_PointSize = 1.0;" << std::endl;
 	ss << std::endl;
 
 	// Eye-space position (always needed: lighting, texgen, clip, fog)
@@ -397,15 +410,20 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	// Lighting
 	ss << "  vec4 diffuseVertex;" << std::endl;
 	ss << "  vec4 specularVertex = vec4(0.0);" << std::endl;
-	ss << "  bool doLighting = (nlLighting != 0) && ((nlVertexFormat & NL_VP_NORMAL_FLAG) != 0);" << std::endl;
+	// A lit vertex is lit whether it has a normal or not: without one its normal is zero, and only the emissive and
+	// ambient terms remain, as Direct3D does (legacy OpenGL lights it with its current normal, (0, 0, 1)). The passes of
+	// the LightMap shader are lit this way, with the lightmap's ambient as emissive: lighting the vertices without
+	// normals as unlit ones added the material colour to the lightmaps.
+	ss << "  bool doLighting = (nlLighting != 0);" << std::endl;
 	ss << std::endl;
 
 	ss << "  if (doLighting) {" << std::endl;
-	ss << "    vec3 normal3 = normalize(normalMatrix * nlNorm);" << std::endl;
+	ss << "    vec3 normal3 = ((nlVertexFormat & NL_VP_NORMAL_FLAG) != 0) ? normalize(normalMatrix * nlNorm) : vec3(0.0);" << std::endl;
 	ss << "    vec3 ecPos3 = ecPos4.xyz / ecPos4.w;" << std::endl;
 	ss << "    vec3 eyeDir = normalize(-ecPos3);" << std::endl;
 	ss << "    diffuseVertex = vec4(0.0);" << std::endl;
 	ss << "    specularVertex = vec4(0.0);" << std::endl;
+	ss << "    vec3 ambientVertex = vec3(0.0);" << std::endl;
 
 	// When materialUBO is active, compute effective diffuse from UBO members
 	if (materialUBO)
@@ -419,6 +437,10 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 		const char *matDiffStr = materialUBO ? "effectiveDiffuse" : "nlMaterialDiffuse";
 		const char *matSpecStr = materialUBO ? "materialSpecular" : "nlMaterialSpecular";
 		const char *matShinStr = materialUBO ? "materialShininess" : "nlMaterialShininess";
+
+		// The factors may hold the attenuation of the point and spot lights by distance and cone
+		// (models without local attenuation): then they are lit as point lights without attenuation
+		ss << "    bool attInFactors = nlAttenuationInFactors != 0;" << std::endl;
 
 		// Unrolled light table lookups
 		// objectUBO: VP and PP share UBO slots, guard with nlNumPerPixelLights
@@ -447,13 +469,26 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 			ss << "          adjDirOrPos = -li.dirOrPos;" << std::endl;
 			ss << "        else" << std::endl;
 			ss << "          adjDirOrPos = li.dirOrPos - pzbCameraPos;" << std::endl;
-			ss << "        computeLight(li.mode, adjDirOrPos," << std::endl;
+			ss << "        int mode = li.mode;" << std::endl;
+			ss << "        vec3 attn = vec3(li.constAttn, li.linAttn, li.quadAttn);" << std::endl;
+			ss << "        if (attInFactors && mode != " << (int)CLight::DirectionalLight << ") {" << std::endl;
+			ss << "          mode = " << (int)CLight::PointLight << ";" << std::endl;
+			ss << "          attn = vec3(1.0, 0.0, 0.0);" << std::endl;
+			ss << "        }" << std::endl;
+			// The ambient of a point or spot light after the first slot, which the object block leaves out of the
+			// self illumination (uploadObjectUBO)
+			if (objectUBO && i > 0)
+				ss << "        vec3 ambient = (mode != " << (int)CLight::DirectionalLight << ") ? li.ambient.rgb * factor : vec3(0.0);" << std::endl;
+			else
+				ss << "        vec3 ambient = vec3(0.0);" << std::endl;
+			ss << "        computeLight(mode, adjDirOrPos," << std::endl;
 			ss << "          li.diffuse * factor * " << matDiffStr << "," << std::endl;
 			ss << "          li.specular * factor * " << matSpecStr << "," << std::endl;
+			ss << "          ambient," << std::endl;
 			ss << "          " << matShinStr << "," << std::endl;
-			ss << "          li.constAttn, li.linAttn, li.quadAttn," << std::endl;
+			ss << "          attn.x, attn.y, attn.z," << std::endl;
 			ss << "          li.spotDir, li.spotCutoff, li.spotExp," << std::endl;
-			ss << "          normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);" << std::endl;
+			ss << "          normal3, ecPos3, eyeDir, diffuseVertex, specularVertex, ambientVertex);" << std::endl;
 			ss << "      }" << std::endl;
 			ss << "    }" << std::endl;
 			if (objectUBO)
@@ -466,10 +501,12 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 		// Upload path shifts VP lights to slot 0, no guard needed
 		for (int i = 0; i < NL_OPENGL3_MAX_LIGHT; ++i)
 		{
+			// clang-format off
 			ss << "    computeLight(nlLightMode" << i
 				<< ", light" << i << "DirOrPos"
 				<< ", light" << i << "ColDiff"
 				<< ", light" << i << "ColSpec"
+				<< ", vec3(0.0)"
 				<< ", light" << i << "Shininess"
 				<< ", light" << i << "ConstAttn"
 				<< ", light" << i << "LinAttn"
@@ -477,7 +514,8 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 				<< ", light" << i << "SpotDir"
 				<< ", light" << i << "SpotCutoff"
 				<< ", light" << i << "SpotExp"
-				<< ", normal3, ecPos3, eyeDir, diffuseVertex, specularVertex);" << std::endl;
+				<< ", normal3, ecPos3, eyeDir, diffuseVertex, specularVertex, ambientVertex);" << std::endl;
+			// clang-format on
 		}
 	}
 
@@ -485,19 +523,12 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	ss << "    specularVertex.a = 1.0;" << std::endl;
 	ss << std::endl;
 
-	// Secondary color (lighted)
-	ss << "    if ((nlVertexFormat & NL_VP_SECONDARY_COLOR_FLAG) != 0)" << std::endl;
-	ss << "      specularVertex = specularVertex * vsecondaryColor;" << std::endl;
-	ss << std::endl;
-
-	// Add selfIllumination before vertex color multiply so it's also modulated
-	// by vertex color (GL_COLOR_MATERIAL AMBIENT_AND_DIFFUSE behavior)
-	ss << "    diffuseVertex.rgb = diffuseVertex.rgb + selfIllumination.rgb;" << std::endl;
-	ss << std::endl;
-
-	// Primary color × lighting interaction (GL_COLOR_MATERIAL behavior)
-	// When VertexColorLighted: vertex color replaces material diffuse, multiply here.
-	// When PPL active: also pass vertex color to PP via vertexColor for PPL term.
+	// A lit vertex with its colour (VertexColorLighted) has that colour as the diffuse of its material, and only as
+	// that: the diffuse of the lights is multiplied by it, the ambient, emissive and specular terms keep the colours
+	// of the material, as the fixed function lighting with glColorMaterial(GL_FRONT_AND_BACK, GL_DIFFUSE) of legacy
+	// OpenGL and D3DRS_DIFFUSEMATERIALSOURCE = D3DMCS_COLOR1 of Direct3D (its other sources stay D3DMCS_MATERIAL) do.
+	// Its alpha is the one of the vertex colour. With per-pixel lights, the pixel program multiplies their diffuse
+	// by the vertex colour too (vertexColor). The secondary colour of a lit vertex is not used.
 	if (fogOrPpl)
 	{
 		ss << "    if ((nlVertexFormat & NL_VP_PRIMARY_COLOR_FLAG) != 0 && nlVertexColorLighted != 0) {" << std::endl;
@@ -513,14 +544,25 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	}
 	// When lighting && !VertexColorLighted: vprimaryColor is ignored (matDiffuse pre-multiplied on CPU)
 
+	// The ambient of the point and spot lights, times the ambient of the material (selfIllumination.w is 0 in the
+	// passes of a lightmap, which have a self illumination of their own)
+	if (objectUBO)
+	{
+		ss << "    diffuseVertex.rgb += ambientVertex * " << (materialUBO ? "materialAmbient" : "nlMaterialAmbient") << ".rgb * selfIllumination.w;"
+		   << std::endl;
+	}
+
+	// The emissive and the ambient summed on the CPU, times the ambient of the material
+	ss << "    diffuseVertex.rgb = diffuseVertex.rgb + selfIllumination.rgb;" << std::endl;
+	ss << std::endl;
+
+	// Unlit: the vertex color replaces the material color; the secondary color of the vertices is not added (legacy
+	// OpenGL never enables the color sum, Direct3D leaves the specular of unlit materials off)
 	ss << "  } else {" << std::endl;
-	ss << "    // Unlit: vertex color replaces materialColor (fixed-function GL behavior)" << std::endl;
 	ss << "    if ((nlVertexFormat & NL_VP_PRIMARY_COLOR_FLAG) != 0)" << std::endl;
 	ss << "      diffuseVertex = vprimaryColor;" << std::endl;
 	ss << "    else" << std::endl;
 	ss << "      diffuseVertex = materialColor;" << std::endl;
-	ss << "    if ((nlVertexFormat & NL_VP_SECONDARY_COLOR_FLAG) != 0)" << std::endl;
-	ss << "      specularVertex = vsecondaryColor;" << std::endl;
 	ss << "  }" << std::endl;
 	ss << std::endl;
 
@@ -529,12 +571,17 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 	ss << "  specularColor = clamp(vec4(specularVertex.rgb * specularVertex.a, 0.0), 0.0, 1.0);" << std::endl;
 	ss << std::endl;
 
+	// The eye space of the texture coordinate generation is OpenGL's (x right, y up, z towards the viewer), in which
+	// the fixed-function texgen of legacy OpenGL works and for which the cube maps are made (their faces are uploaded in
+	// that basis): ecPos4 and normalMatrix are in the view space of NeL (z up), which _ChangeBasis takes to it.
+	ss << "  vec4 ecPosGL = vec4(ecPos4.x, ecPos4.z, -ecPos4.y, ecPos4.w);" << std::endl;
 	// Compute reflection vector for texgen (shared by reflection/sphere stages)
 	ss << "  vec3 refl_r;" << std::endl;
 	ss << "  if ((nlVertexFormat & NL_VP_NORMAL_FLAG) != 0) {" << std::endl;
 	ss << "    vec3 refl_n = normalize(normalMatrix * nlNorm);" << std::endl;
 	ss << "    vec3 refl_u = normalize(ecPos4.xyz);" << std::endl;
 	ss << "    refl_r = reflect(refl_u, refl_n);" << std::endl;
+	ss << "    refl_r = vec3(refl_r.x, refl_r.z, -refl_r.y);" << std::endl;
 	ss << "  } else {" << std::endl;
 	ss << "    refl_r = vec3(0.0, 0.0, -1.0);" << std::endl;
 	ss << "  }" << std::endl;
@@ -555,12 +602,14 @@ void megaVPGenerate(std::string &result, bool fogOrPpl, bool hwClip, bool tableU
 			ss << "  else if (" << tgmAccess << " == " << TexGenEyeLinear << ")" << std::endl;
 		else
 			ss << "  else if (nlTexGenMode" << i << " == " << TexGenEyeLinear << ")" << std::endl;
-		ss << "    texCoord" << i << " = texMatrix" << i << " * ecPos4;" << std::endl;
+		ss << "    texCoord" << i << " = texMatrix" << i << " * ecPosGL;" << std::endl;
 		if (objectUBO)
 			ss << "  else if (" << tgmAccess << " == " << TexGenReflectionMap << ")" << std::endl;
 		else
 			ss << "  else if (nlTexGenMode" << i << " == " << TexGenReflectionMap << ")" << std::endl;
-		ss << "    texCoord" << i << " = specularTexMtx * vec4(refl_r, 0.0);" << std::endl;
+		// from the eye space to the world, then the texture matrix of the stage (Direct3D's order; identity unless a
+		// Normal material has a user matrix on the stage), with w = 1 as the fixed-function texgen
+		ss << "    texCoord" << i << " = texMatrix" << i << " * (specularTexMtx * vec4(refl_r, 1.0));" << std::endl;
 		if (objectUBO)
 			ss << "  else if (" << tgmAccess << " == " << TexGenSphereMap << ") {" << std::endl;
 		else
@@ -612,11 +661,12 @@ bool CDriverGL3::initMegaVertexPrograms()
 			for (int materialUBO = 0; materialUBO < 2; ++materialUBO)
 			{
 				if (objectUBO && (!tableUBO || !cameraUBO)) continue;
+				if (linked && (!tableUBO || !cameraUBO || !objectUBO || !materialUBO)) continue;
+				if (linked && hwClip && m_PPClipPlanes) continue;
 				if (!m_BuildUnusedPrograms)
 				{
 					if (hwClip && m_PPClipPlanes) continue;
-					if (linked) { if (!tableUBO || !cameraUBO || !objectUBO || !materialUBO) continue; }
-					else { if (tableUBO != activeTableUBO || cameraUBO != activeCameraUBO || objectUBO != activeObjectUBO || materialUBO != activeMaterialUBO) continue; }
+					if (!linked && (tableUBO != activeTableUBO || cameraUBO != activeCameraUBO || objectUBO != activeObjectUBO || materialUBO != activeMaterialUBO)) continue;
 				}
 				vpCount++;
 			}
@@ -648,25 +698,22 @@ bool CDriverGL3::initMegaVertexPrograms()
 								if (objectUBO && (!tableUBO || !cameraUBO))
 									continue;
 
-								// Skip variants that won't be selected at runtime
-								if (!m_BuildUnusedPrograms)
-								{
-									// m_PPClipPlanes zeroes ClipPlaneMask on VP, so hwClip=1 is never selected
-									if (hwClip && m_PPClipPlanes) continue;
-									if (linked)
-									{
-										// Linked programs are always fully UBO-backed;
-										// ensure the all-UBO variant is built
-										if (!tableUBO || !cameraUBO || !objectUBO || !materialUBO) continue;
-									}
-									else
-									{
-										if (tableUBO != activeTableUBO) continue;
-										if (cameraUBO != activeCameraUBO) continue;
-										if (objectUBO != activeObjectUBO) continue;
-										if (materialUBO != activeMaterialUBO) continue;
-									}
-								}
+								// Linked programs are always fully UBO-backed: a variant with other
+								// uniforms cannot be one (compileProgram refuses it)
+								if (linked && (!tableUBO || !cameraUBO || !objectUBO || !materialUBO))
+									continue;
+								// An OpenGL ES 3.00 shader has no clip distances on a context that
+								// clips in the pixel programs (see setupDisplay)
+								if (linked && hwClip && m_PPClipPlanes)
+									continue;
+
+								// Skip variants that won't be selected at runtime, unless all are
+								// built (IDriver::DiagnosticAllPrograms)
+								// m_PPClipPlanes zeroes ClipPlaneMask on VP, so hwClip=1 is never selected
+								const bool used = !(hwClip && m_PPClipPlanes)
+								    && (linked || (tableUBO == activeTableUBO && cameraUBO == activeCameraUBO && objectUBO == activeObjectUBO && materialUBO == activeMaterialUBO));
+								if (!used && !m_BuildUnusedPrograms)
+									continue;
 
 								std::string result;
 								megaVPGenerate(result, fogOrPpl != 0, hwClip != 0, tableUBO != 0, cameraUBO != 0, objectUBO != 0, materialUBO != 0, linked != 0);
@@ -684,9 +731,22 @@ bool CDriverGL3::initMegaVertexPrograms()
 
 								nldebug("GL3: Compile '%s'", src->DisplayName.c_str());
 
-								if (!compileVertexProgram(vp))
+								m_LastProgramError.clear();
+								// IDriver::DiagnosticFailCombinedVertexProgram: the first variant this context
+								// selects fails, as if its compiler refused it
+								const bool madeToFail = used && (m_Diagnostics & DiagnosticFailCombinedVertexProgram) != 0;
+								if (madeToFail)
+									m_LastProgramError = "made to fail by the diagnostics of the driver (IDriver::DiagnosticFailCombinedVertexProgram)";
+								if (madeToFail || !compileVertexProgram(vp))
 								{
-									nlwarning("GL3: Mega VP compilation failed (%s)", src->DisplayName.c_str());
+									if (!used)
+									{
+										nlwarning("GL3: Mega VP compilation failed (%s), a variant this context never selects: left out", src->DisplayName.c_str());
+										delete vp;
+										continue;
+									}
+									m_CombinedProgramName = src->DisplayName;
+									m_CombinedProgramError = m_LastProgramError.empty() ? (src->DisplayName + " was refused before it was compiled (see the log above)") : m_LastProgramError;
 									delete vp;
 									return false;
 								}
@@ -766,8 +826,14 @@ bool CDriverGL3::setupMegaVertexProgram()
 	m_ProgramUsesObjectUBO[VertexProgram] = objectUBO;
 	m_ProgramUsesMaterialUBO[VertexProgram] = materialUBO;
 
+	// The separable variant: setupDisplay built every one the context selects, or refused the display
 	CVertexProgram *vp = m_MegaVP[0][fogOrPpl][hwClip][tableUBO][cameraUBO][objectUBO][materialUBO];
-	nlassert(vp);
+	if (!vp)
+	{
+		warnMissingMegaProgram(NLMISC::toString("Mega VP (linked=0, fogOrPpl=%d, hwClip=%d, tableUBO=%d, cam=%d, obj=%d, mat=%d)",
+		    fogOrPpl, hwClip, tableUBO, cameraUBO, objectUBO, materialUBO));
+		return false;
+	}
 
 	if (!activeVertexProgram(vp, true))
 		return false;

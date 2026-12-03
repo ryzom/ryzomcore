@@ -120,6 +120,10 @@ public:
 
 	CFarTP::TJoinMode	CurrentJoinMode;
 
+	// clang-format off
+	// the session of the last session info: 0 when the session manager sent none (an unknown session, or one that is
+	// not open to the character)
+	TSessionId				_LastSessionInfoSessionId;
 	RSMGR::TRaceFilter		_LastRaceFilter;
 	RSMGR::TReligionFilter	_LastReligionFilter;
 	RSMGR::TGuildFilter		_LastGuildFilter;
@@ -128,6 +132,7 @@ public:
 	bool					_LastSubscriptionClosed;
 	bool					_LastAutoInvite;
 	std::string				_LastDescription;
+	// clang-format on
 
 	uint32 _LastAuthorRating;
 	uint32 _LastAMRating;

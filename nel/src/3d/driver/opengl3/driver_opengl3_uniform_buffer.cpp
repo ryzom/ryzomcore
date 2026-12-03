@@ -77,6 +77,7 @@ const char *GLSLCameraHeader =
 	"    mat4  inverseProjectionBasis;\n" // inv(Projection * ChangeBasis): clip-space → NeL eye-space
 	"};\n";
 
+// clang-format off
 const char *GLSLObjectHeader =
 	// Per-object UBO: matrices, light indices/factors, and per-draw-call state.
 	// Uploaded every draw call. Binding point set via glUniformBlockBinding in setupInitialUniforms.
@@ -98,9 +99,11 @@ const char *GLSLObjectHeader =
 	"    int   nlWorldSpacePosition;\n"
 	"    int   nlNumPerPixelLights;\n"
 	"    int   nlFogEnabled;\n"
-	"    int   _nlObjPad0;\n"
+	"    int   nlAttenuationInFactors;\n" // the point and spot lights are lit as point lights without attenuation
 	"};\n";
+// clang-format on
 
+// clang-format off
 const char *GLSLMaterialHeader =
 	// Per-material UBO: material colors, alpha test, shader type, texenv modes,
 	// TexEnv constants, EMBM matrices, and texture matrices.
@@ -133,7 +136,9 @@ const char *GLSLMaterialHeader =
 	"    mat4  texMatrix1;\n"
 	"    mat4  texMatrix2;\n"
 	"    mat4  texMatrix3;\n"
+	"    vec4  materialAmbient;\n" // the ambient of the point and spot lights is lit in the vertex program
 	"};\n";
+// clang-format on
 
 static const char *s_TypeKeyword[] = {
 	"float", // float

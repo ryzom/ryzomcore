@@ -41,6 +41,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 #include <nel/misc/app_context.h>
 #include <nel/misc/common.h>
@@ -92,8 +93,10 @@
 #include "../pipeline_max_export_common/physique_skin.h"
 #include "../pipeline_max_export_common/export_ids.h"
 #include "interface_build.h"
+#include "max_shape_build.h"
 #include "lm_scene_build.h"
 #include "../nel_gltf/shape_export_bytes.h"
+#include "../pipeline_max_export_common/node_props.h"
 #include "../nel_gltf/mesh_shape_build.h"
 
 #include "../pipeline_max/builtin/scene_impl.h"
@@ -124,593 +127,20 @@ namespace {
 struct SExportStats
 {
 	uint Exported;
-	uint Skipped;
 	uint AnimExported;
-	std::map<std::string, uint> SkipReasons;
-	SExportStats() : Exported(0), Skipped(0), AnimExported(0) { }
-	void skip(const std::string &reason)
+	MAXSHAPE::SBuildStats Build; // skipped nodes per reason
+	SExportStats()
+	    : Exported(0)
+	    , AnimExported(0)
 	{
-		++Skipped;
-		++SkipReasons[reason];
 	}
 };
 
 } // anonymous namespace
 
-// isGeometryOrShape / rootOf / startsWithBip (the selection-gate node classification) live in
-// scene_lib — shared with the glTF writer's replication of this gate.
-
-// ---------------------------------------------------------------------------------------------
-// PMB_SKIN_DUMP diagnostic — recursive dump of a Physique/Skin mod-app payload.
-// Emits (chunk id, container flag, raw byte size, depth) so a future decode session has the
-// structure map. Sizes come from CStorageRaw::Value size for leaves; containers recurse.
-static void dumpModAppTree(const CStorageContainer *c, uint depth, uint maxDepth)
-{
-	if (!c || depth > maxDepth) return;
-	const CStorageContainer::TStorageObjectContainer &children = c->chunks();
-	std::string indent(depth * 2, ' ');
-	for (CStorageContainer::TStorageObjectConstIt it = children.begin(); it != children.end(); ++it)
-	{
-		CStorageContainer *sub = dynamic_cast<CStorageContainer *>(it->second);
-		CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second);
-		if (sub && !raw)
-		{
-			// Container
-			uint childCount = (uint)sub->chunks().size();
-			fprintf(stderr, "%s0x%04x container children=%u\n", indent.c_str(), it->first, childCount);
-			if (depth + 1 <= maxDepth)
-				dumpModAppTree(sub, depth + 1, maxDepth);
-		}
-		else if (raw)
-		{
-			size_t sz = raw->Value.size();
-			fprintf(stderr, "%s0x%04x leaf size=%u", indent.c_str(), it->first, (uint)sz);
-			if (sz >= 4 && sz <= 128)
-			{
-				fprintf(stderr, "  bytes[");
-				for (size_t k = 0; k < sz && k < 128; ++k)
-				{
-					if (k && k % 4 == 0) fprintf(stderr, " ");
-					fprintf(stderr, "%02x", raw->Value[k]);
-				}
-				fprintf(stderr, "]");
-			}
-			fprintf(stderr, "\n");
-		}
-		else
-		{
-			fprintf(stderr, "%s0x%04x (typed non-raw)\n", indent.c_str(), it->first);
-		}
-	}
-}
-
-static void dumpPhysiquePayload(const CStorageContainer *app)
-{
-	dumpModAppTree(app, 1, 5);
-}
-
-// ---------------------------------------------------------------------------------------------
-// buildShape: the mesh path (CMesh / CMeshMRM / CMeshMultiLod)
-
-// Evaluate a node's mesh + build the CMesh::CMeshBuild against a caller-supplied CMeshBaseBuild
-// (base materials + transform stay owned by the caller). Returns NULL on eval failure; sets
-// noteMapExt/noteLightmap for the harness tags. The base node's CMeshBaseBuild is what feeds
-// UVRouting + material count; a multi-lod slave rides on that same base.
-static bool evalAndBuildMesh(INode &node, SNodeTMCache &tmCache,
-                             const NL3D::CMeshBase::CMeshBaseBuild &buildBaseMesh,
-                             const SMaxMeshBaseBuild &maxBaseBuild,
-                             NL3D::CMesh::CMeshBuild &buildMesh, SExportStats &stats,
-                             bool skinned = false)
-{
-	std::string name = nodeName(node);
-	SEvalMesh mesh;
-	std::vector<std::string> warnings;
-	if (!evalNodeMesh(node, mesh, &warnings))
-	{
-		stats.skip("mesh-eval");
-		return false;
-	}
-	buildMeshInterface(mesh, buildMesh, buildBaseMesh, maxBaseBuild, node, tmCache, skinned);
-	return true;
-}
-
-// Apply Physique skinning onto a just-built CMeshBuild (fills SkinWeights + BonesNames + the
-// PaletteSkin vertex flag). Returns false only on hard failure (caller may still ship the
-// unskinned mesh or skip — currently we skip to keep the harness honest).
-static bool tryApplyPhysique(INode &node, NL3D::CMesh::CMeshBuild &buildMesh,
-                             const std::vector<CSceneClass *> &mods,
-                             const std::vector<CStorageContainer *> &modApps,
-                             CSceneClassContainer *ssc, SExportStats &stats)
-{
-	std::string err;
-	if (!PHYSIQUESKIN::applyPhysiqueSkinning(buildMesh, node, mods, modApps, ssc, &err))
-	{
-		stats.skip("skinned-physique");
-		fprintf(stderr, "SKIP shape '%s': skinning failed: %s\n",
-		        nodeName(node).c_str(), err.c_str());
-		return false;
-	}
-	// Reference sets PaletteSkinFlag after a successful buildSkinning (export_mesh.cpp).
-	buildMesh.VertexFlags |= NL3D::CVertexBuffer::PaletteSkinFlag;
-	return true;
-}
-
-// Apply the interface weld when the node carries the appdata (post skinning, like the
-// reference; morph targets would skip — none are built yet).
-static void tryApplyInterface(INode &node, NL3D::CMesh::CMeshBuild &buildMesh,
-                              SNodeTMCache &tmCache, bool skinned)
-{
-	if (!IFACEBUILD::useInterfaceMesh(node))
-		return;
-	IFACEBUILD::applyInterfaceToMeshBuild(node, buildMesh,
-	                                      IFACEBUILD::interfaceToWorldMat(node, tmCache, skinned), tmCache);
-}
-
-// buildBSList (Morpher blend-shape target list) lives in mesh_build — shared with the glTF
-// writer's morph-target encoding.
-
-// Construct an IMeshGeom (CMeshGeom or CMeshMRMGeom) from a built CMeshBuild — used per LOD slot
-// in the multi-lod path (the slot node's own LOD_MRM appdata decides; the geom build itself is
-// the shared NLGLTF::buildMeshGeom both routes call). Caller owns the returned pointer until
-// CMeshMultiLod::build takes it.
-static NL3D::IMeshGeom *buildMeshGeomFor(INode &node, NL3D::CMesh::CMeshBuild &buildMesh,
-                                          uint numMaxMaterial)
-{
-	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
-	NL3D::CMRMParameters parameters;
-	bool wantMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0;
-	if (wantMrm)
-		buildMRMParameters(n, parameters);
-	return NLGLTF::buildMeshGeom(buildMesh, numMaxMaterial, wantMrm, parameters);
-}
-
-// LOD slot flags from a slave's appdata.
-static uint8 lodSlotFlags(CNodeImpl *n)
-{
-	uint8 flags = 0;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_BLEND_IN, "") == "1")
-		flags |= NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendIn;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_BLEND_OUT, "") == "1")
-		flags |= NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
-	if (getScriptAppDataStr(n, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
-		flags |= NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
-	return flags;
-}
-
-// Node lookup (case-insensitive) — passed into buildShapeForNode for the multi-lod slave path.
-typedef std::map<std::string, INode *> TNodesByName;
-
-static NL3D::IShape *buildShapeForNode(INode &node, SNodeTMCache &tmCache,
-                                       const TNodesByName &nodesByName,
-                                       bool exportLighting, SExportStats &stats,
-                                       CSceneClassContainer *ssc,
-                                       LMSCENE::SCollector *lmc, bool lmOnly)
-{
-	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
-	std::string name = nodeName(node);
-
-	std::vector<CSceneClass *> mods;
-	std::vector<CStorageContainer *> modApps;
-	CSceneClass *base = baseObjectOf(node, &mods, &modApps);
-	if (!base) return nullptr;
-	NLMISC::CClassId cid = base->classDesc()->classId();
-
-	// FX/special shape classes (not yet implemented; each reports for the harness)
-	if (cid.a() == CLASSID_PARTA_NEL_WAVE_MAKER)
-	{
-		stats.skip("wavemaker");
-		fprintf(stderr, "SKIP shape '%s': wave maker not implemented\n", name.c_str());
-		return nullptr;
-	}
-	if (getScriptAppDataInt(n, NEL3D_APPDATA_USE_REMANENCE, 0))
-	{
-		if (lmOnly) return nullptr; // specials never collect as lightmap receivers
-		NL3D::IShape *rs = REMANENCEBUILD::buildRemanenceShape(node, tmCache, exportLighting);
-		if (!rs)
-		{
-			stats.skip("remanence");
-			return nullptr;
-		}
-		return rs;
-	}
-	if (cid.a() == CLASSID_PARTA_NEL_FLARE)
-	{
-		if (lmOnly) return nullptr;
-		NL3D::IShape *fs = FLAREBUILD::buildFlareShape(node, tmCache);
-		if (!fs)
-		{
-			stats.skip("flare");
-			return nullptr;
-		}
-		return fs;
-	}
-	if (hasWaterMaterial(node))
-	{
-		if (lmOnly) return nullptr;
-		NL3D::IShape *ws = WATERBUILD::buildWaterShape(node, tmCache);
-		if (!ws)
-		{
-			// The water builder logs its own reason; count as a skip so the harness bucket is
-			// specific (the reference exporter returns NULL in the same cases without further
-			// output — missing required maps, empty geometry).
-			stats.skip("water");
-			return nullptr;
-		}
-		return ws;
-	}
-
-	// Skinning detection (Physique/Skin). Both decode in PHYSIQUESKIN (a Skin first when a node has
-	// both, as the reference export does); the skin is applied after the mesh evaluation, which leaves
-	// both modifiers out. Physique detection is on (ClassId, SuperClassId): the ClassId (0x100, 0) is
-	// shared by four classes (Physique is SuperClassId 0x810).
-	bool hasPhysique = false;
-	for (uint i = 0; i < mods.size(); ++i)
-	{
-		NLMISC::CClassId mcid = mods[i]->classDesc()->classId();
-		TSClassId mscid = mods[i]->classDesc()->superClassId();
-		bool isPhysique = (mcid == SCENELIB::CLASSID_PHYSIQUE && mscid == SCENELIB::SCLASS_OSMODIFIER)
-		                  || PHYSIQUESKIN::isPhysiqueModifier(mods[i]);
-		bool isSkin = (mcid == SCENELIB::CLASSID_SKIN) || PHYSIQUESKIN::isSkinModifier(mods[i]);
-		if (isPhysique || isSkin)
-		{
-			if (getenv("PMB_SKIN_DUMP"))
-			{
-				CStorageContainer *app = (i < modApps.size()) ? modApps[i] : nullptr;
-				fprintf(stderr, "PMB_SKIN_DUMP node='%s' modifier=%s cid=(0x%x,0x%x) sup=0x%x\n",
-				        name.c_str(), isPhysique ? "Physique" : "Skin",
-				        mcid.a(), mcid.b(), (uint32)mscid);
-				if (app)
-					dumpPhysiquePayload(app);
-				else
-					fprintf(stderr, "  (no mod-app slot)\n");
-				CReferenceMaker *mrm = dynamic_cast<CReferenceMaker *>(mods[i]);
-				if (mrm)
-				{
-					fprintf(stderr, "  MODREFS count=%u\n", (uint)mrm->nbReferences());
-					for (uint r = 0; r < mrm->nbReferences(); ++r)
-					{
-						CSceneClass *ref = dynamic_cast<CSceneClass *>(mrm->getReference(r));
-						if (!ref) { fprintf(stderr, "    ref[%u] = NULL\n", r); continue; }
-						INode *rn = dynamic_cast<INode *>(ref);
-						fprintf(stderr, "    ref[%u] cid=(0x%x,0x%x) sup=0x%x %s%s\n", r,
-						        ref->classDesc()->classId().a(), ref->classDesc()->classId().b(),
-						        (uint32)ref->classDesc()->superClassId(),
-						        rn ? "NODE '" : "", rn ? nodeName(*rn).c_str() : "");
-					}
-				}
-			}
-			hasPhysique = true;
-			// continue into the mesh path; the skinning is applied after the mesh evaluation
-		}
-	}
-	if (hasPhysique && getenv("PMB_NO_SKIN"))
-	{
-		// Debug: export the evaluated mesh rigid, to compare its geometry with a reference export that
-		// came out without its skin
-		fprintf(stderr, "PMB_NO_SKIN: '%s' exported without its skin\n", name.c_str());
-		hasPhysique = false;
-	}
-
-	// Multi-lod object detection (LOD_NAME_COUNT > 0 = the node has LOD slaves — LOD 0 is the
-	// node itself + up to 9 slaves resolved by NAME from the LOD_NAME + i appdata; each slave
-	// contributes ONE MeshGeom slot to a CMeshMultiLod. Materials, transform and shadow flags
-	// live at the base level and come from the parent node; slave matIDs get clamped through
-	// buildMeshInterface's `% numMaterials` so a slave with fewer materials is safe).
-	// Note: multi-lod + Physique is rare in the corpus; we still apply skinning per slot when
-	// the parent/slave carries Physique (hasPhysique covers the parent; slaves re-detect).
-	uint lodCount = (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
-
-	// Interface meshes (border normal welding against another .max via INTERFACE_FILE appdata)
-	// are applied post-build per mesh below (IFACEBUILD::applyInterfaceToMeshBuild — the
-	// headless replication of the reference's export_mesh_interface.cpp).
-
-	// Nodes carrying the custom UVW-mapping plugin modifier ("Map Extender", mapext198m3.dlm,
-	// (0x2ec82081, 0x045a6271)): the reference .shape UVs of these assets are garbage (see
-	// pipeline_max_design.md §9 T3 caveats) — export proceeds, but the harness buckets them
-	// out of UV-sensitive comparison via this tag.
-	{
-		static const NLMISC::CClassId CLASSID_MAP_EXTENDER(0x2ec82081, 0x045a6271);
-		for (uint i = 0; i < mods.size(); ++i)
-		{
-			if (mods[i]->classDesc()->classId() == CLASSID_MAP_EXTENDER)
-			{
-				printf("MAPEXT %s\n", NLMISC::toLowerAscii(name).c_str());
-				break;
-			}
-		}
-	}
-
-	// Base mesh (materials, flags, default transform) — parent-authoritative for the whole
-	// multi-lod, and the sole build for the single-mesh path.
-	Matrix3M localTM = getLocalMatrix(node, tmCache);
-	SMaxMeshBaseBuild maxBaseBuild;
-	NL3D::CMeshBase::CMeshBaseBuild buildBaseMesh;
-	buildBaseMeshInterface(buildBaseMesh, maxBaseBuild, node, tmCache, localTM, exportLighting);
-
-	// Lightmapped materials: the reference computed lightmaps at export time (exportLighting);
-	// the headless design exports unmapped (design doc §9) — tag for the harness bucket.
-	bool hasLightMapMaterial = false;
-	for (uint i = 0; i < buildBaseMesh.Materials.size(); ++i)
-	{
-		if (buildBaseMesh.Materials[i].getShader() == NL3D::CMaterial::LightMap)
-		{
-			hasLightMapMaterial = true;
-			printf("LIGHTMAP %s\n", NLMISC::toLowerAscii(name).c_str());
-			break;
-		}
-	}
-
-	// Lightmap scene-graph collection (--lm-scene, design doc §11-lm): record this node as a
-	// receiver — pre-build base + per-geom mesh builds (copied BEFORE the shape build mutates
-	// them) + the shape-build recipe. The standalone lightmapper re-runs calc_lm on these and
-	// finishes the build; the exporter's own output stays unmapped as before.
-	bool lmCollect = lmc && hasLightMapMaterial;
-	if (lmCollect && hasPhysique)
-	{
-		// Skinned receivers would break the object-space convention (skinned VBs export in
-		// world space, §10z-treize) and the reference never lightmaps skinned content.
-		fprintf(stderr, "WARNING: '%s' is skinned AND lightmapped — not collected as a"
-		                " lightmap receiver\n", name.c_str());
-		lmCollect = false;
-	}
-	// Lightmap-scene-only mode (the nel_lmscene blob flow): nodes that don't collect as
-	// receivers contribute nothing — skip the expensive mesh eval/build for them. Receiver
-	// nodes still take the FULL build path below so the collected pre-build data (and any
-	// build-failure bail-out) is bit-for-bit the direct --lm-scene run's.
-	if (lmOnly && !lmCollect)
-		return nullptr;
-	NL3D::CLightmapReceiver lmRecv;
-	if (lmCollect)
-	{
-		lmRecv.NodeName = name;
-		lmRecv.BaseBuild = buildBaseMesh;
-		lmRecv.MultiLod = lodCount > 0;
-		lmRecv.StaticLod = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_DYNAMIC_MESH, "") != "1";
-		lmRecv.WantMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0;
-		if (lmRecv.WantMrm)
-		{
-			NL3D::CMRMParameters parameters;
-			buildMRMParameters(n, parameters);
-			lmRecv.MrmNLods = parameters.NLods;
-			lmRecv.MrmDivisor = parameters.Divisor;
-			lmRecv.MrmSkinReduction = (uint32)parameters.SkinReduction;
-			lmRecv.MrmDistanceFinest = parameters.DistanceFinest;
-			lmRecv.MrmDistanceMiddle = parameters.DistanceMiddle;
-			lmRecv.MrmDistanceCoarsest = parameters.DistanceCoarsest;
-		}
-		for (uint i = 0; i < maxBaseBuild.MaterialInfo.size(); ++i)
-			lmRecv.MaterialNames.push_back(maxBaseBuild.MaterialInfo[i].MaterialName);
-		lmRecv.AnimatedMaterials = getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_ANIMATED_MATERIALS, 0) != 0;
-		lmRecv.AutoAnim = getScriptAppDataInt(n, NEL3D_APPDATA_AUTOMATIC_ANIMATION, 0) != 0;
-		lmRecv.DistMax = getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
-		lmRecv.CoarseOutput = lmc->CurrentCoarse;
-	}
-
-	NL3D::CMeshBase *meshBase = nullptr;
-	std::vector<sint> materialRemap;
-
-	if (lodCount > 0)
-	{
-		// Build the CMeshMultiLod: LOD 0 = this node's own mesh, LOD 1..count from the slave
-		// nodes named in the LOD_NAME + i appdata (case-insensitive lookup — same discipline as
-		// the LOD-slave gate in exportFile that keeps slaves from producing their own .shape).
-		NL3D::CMeshMultiLod::CMeshMultiLodBuild mlBuild;
-		mlBuild.BaseMesh = buildBaseMesh;
-		mlBuild.StaticLod = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_DYNAMIC_MESH, "") != "1";
-
-		uint numMaterials = (uint)buildBaseMesh.Materials.size();
-		bool anyOk = false;
-
-		// LOD 0 = the parent node itself
-		{
-			NL3D::CMesh::CMeshBuild buildMesh;
-			if (evalAndBuildMesh(node, tmCache, buildBaseMesh, maxBaseBuild, buildMesh, stats,
-			                     hasPhysique))
-			{
-				if (hasPhysique && !tryApplyPhysique(node, buildMesh, mods, modApps, ssc, stats))
-					return nullptr;
-				tryApplyInterface(node, buildMesh, tmCache, hasPhysique);
-				NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
-				slot.DistMax = getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
-				slot.BlendLength = getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_BLEND_LENGTH, 0.f);
-				slot.Flags = lodSlotFlags(n);
-				if (lmCollect)
-				{
-					NL3D::CLightmapReceiverGeom lmGeom;
-					lmGeom.NodeName = name;
-					lmGeom.MeshBuild = buildMesh; // pre-build copy
-					lmGeom.DistMax = slot.DistMax;
-					lmGeom.BlendLength = slot.BlendLength;
-					lmGeom.SlotFlags = slot.Flags;
-					lmGeom.FirstMaterial = maxBaseBuild.FirstMaterial;
-					lmGeom.GeomMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0;
-					if (lmGeom.GeomMrm)
-					{
-						NL3D::CMRMParameters gp;
-						buildMRMParameters(n, gp);
-						lmGeom.MrmNLods = gp.NLods; lmGeom.MrmDivisor = gp.Divisor;
-						lmGeom.MrmSkinReduction = (uint32)gp.SkinReduction;
-						lmGeom.MrmDistanceFinest = gp.DistanceFinest;
-						lmGeom.MrmDistanceMiddle = gp.DistanceMiddle;
-						lmGeom.MrmDistanceCoarsest = gp.DistanceCoarsest;
-					}
-					lmGeom.GeomMrm = lmRecv.WantMrm;
-			LMSCENE::fillGeomAppData(lmGeom, n, *lmc, name);
-					lmRecv.Geoms.push_back(lmGeom);
-				}
-				slot.MeshGeom = buildMeshGeomFor(node, buildMesh, numMaterials);
-				mlBuild.LodMeshes.push_back(slot);
-				anyOk = true;
-			}
-		}
-
-		// LOD 1..count = slave nodes
-		for (uint i = 0; i < lodCount && i < 10; ++i)
-		{
-			std::string slaveName = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + i, "");
-			if (slaveName.empty()) continue;
-			TNodesByName::const_iterator it = nodesByName.find(NLMISC::toLowerAscii(slaveName));
-			if (it == nodesByName.end())
-			{
-				fprintf(stderr, "WARNING: multilod '%s': slave LOD '%s' not found\n",
-				        name.c_str(), slaveName.c_str());
-				continue;
-			}
-			INode *slave = it->second;
-			CNodeImpl *sn = dynamic_cast<CNodeImpl *>(slave);
-			// Slave may carry its own Physique (rare); detect BEFORE the mesh build so the
-			// vertex export space (world for skinned) is decided up front like the parent's.
-			std::vector<CSceneClass *> sMods;
-			std::vector<CStorageContainer *> sApps;
-			baseObjectOf(*slave, &sMods, &sApps);
-			bool slavePhys = false;
-			for (uint mi = 0; mi < sMods.size(); ++mi)
-				if (PHYSIQUESKIN::isPhysiqueModifier(sMods[mi]) || PHYSIQUESKIN::isSkinModifier(sMods[mi])) { slavePhys = true; break; }
-			NL3D::CMesh::CMeshBuild buildMesh;
-			if (!evalAndBuildMesh(*slave, tmCache, buildBaseMesh, maxBaseBuild, buildMesh, stats,
-			                      slavePhys))
-				continue;
-			if (slavePhys && !tryApplyPhysique(*slave, buildMesh, sMods, sApps, ssc, stats))
-				continue;
-			tryApplyInterface(*slave, buildMesh, tmCache, slavePhys);
-			NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
-			slot.DistMax = getScriptAppDataFloat(sn, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
-			slot.BlendLength = getScriptAppDataFloat(sn, NEL3D_APPDATA_LOD_BLEND_LENGTH, 0.f);
-			slot.Flags = lodSlotFlags(sn);
-			if (lmCollect && !slavePhys)
-			{
-				NL3D::CLightmapReceiverGeom lmGeom;
-				lmGeom.NodeName = nodeName(*slave);
-				lmGeom.MeshBuild = buildMesh; // pre-build copy
-				lmGeom.DistMax = slot.DistMax;
-				lmGeom.BlendLength = slot.BlendLength;
-				lmGeom.SlotFlags = slot.Flags;
-				lmGeom.FirstMaterial = maxBaseBuild.FirstMaterial;
-				lmGeom.GeomMrm = getScriptAppDataInt(sn, NEL3D_APPDATA_LOD_MRM, 0) != 0;
-				if (lmGeom.GeomMrm)
-				{
-					NL3D::CMRMParameters gp;
-					buildMRMParameters(sn, gp);
-					lmGeom.MrmNLods = gp.NLods; lmGeom.MrmDivisor = gp.Divisor;
-					lmGeom.MrmSkinReduction = (uint32)gp.SkinReduction;
-					lmGeom.MrmDistanceFinest = gp.DistanceFinest;
-					lmGeom.MrmDistanceMiddle = gp.DistanceMiddle;
-					lmGeom.MrmDistanceCoarsest = gp.DistanceCoarsest;
-				}
-				LMSCENE::fillGeomAppData(lmGeom, sn, *lmc, lmGeom.NodeName);
-				lmRecv.Geoms.push_back(lmGeom);
-			}
-			slot.MeshGeom = buildMeshGeomFor(*slave, buildMesh, numMaterials);
-			mlBuild.LodMeshes.push_back(slot);
-			anyOk = true;
-		}
-
-		if (!anyOk)
-		{
-			// No LOD came through — bail rather than serialize an empty multi-lod.
-			stats.skip("mesh-eval");
-			return nullptr;
-		}
-
-		NL3D::CMeshMultiLod *ml = new NL3D::CMeshMultiLod;
-		ml->build(mlBuild);
-		// No optimizeMaterialUsage on CMeshMultiLod — the base material list is fixed and shared
-		// across every LOD's MeshGeom, so we can't drop unreferenced ones without walking every
-		// per-LOD index buffer for its actual material use. Fill an identity remap for the
-		// animated-material path below.
-		materialRemap.resize(maxBaseBuild.NumMaterials);
-		for (uint i = 0; i < maxBaseBuild.NumMaterials; ++i)
-			materialRemap[i] = (sint)i;
-		meshBase = ml;
-	}
-	else
-	{
-		NL3D::CMesh::CMeshBuild buildMesh;
-		if (!evalAndBuildMesh(node, tmCache, buildBaseMesh, maxBaseBuild, buildMesh, stats,
-		                      hasPhysique))
-			return nullptr;
-		if (hasPhysique && !tryApplyPhysique(node, buildMesh, mods, modApps, ssc, stats))
-			return nullptr;
-		tryApplyInterface(node, buildMesh, tmCache, hasPhysique);
-
-		if (lmCollect)
-		{
-			NL3D::CLightmapReceiverGeom lmGeom;
-			lmGeom.NodeName = name;
-			lmGeom.MeshBuild = buildMesh; // pre-build copy (CMesh::build mutates VertLink etc.)
-			lmGeom.FirstMaterial = maxBaseBuild.FirstMaterial;
-			LMSCENE::fillGeomAppData(lmGeom, n, *lmc, name);
-			lmRecv.Geoms.push_back(lmGeom);
-		}
-
-		// LOD_MRM alone selects the MRM branch, matching the reference plugin
-		// (export_mesh.cpp:360): a skinned node with LOD_MRM=0 exports as a plain CMesh carrying
-		// SkinWeights (that's how ca_spaceship2/ship_tank_karavan ship in the reference). Earlier
-		// this branch OR'd `!SkinWeights.empty()` in to force MRM for any skinned mesh, which
-		// mislabelled those two files as CMeshMRMSkinned and blew NL3D_MESH_SKIN_MANAGER_MAXVERTICES
-		// on their post-MRM VB (both are big ship meshes without LOD_MRM authored).
-		const bool wantMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0;
-
-		NL3D::CMRMParameters parameters;
-		std::vector<NL3D::CMesh::CMeshBuild *> bsList;
-		if (wantMrm)
-		{
-			buildMRMParameters(n, parameters);
-			// Morpher blend-shape targets — a non-empty bsList forces the CMeshMRM branch (the
-			// shared build's isCompatible gate), which is how the visage files ship as
-			// CMeshMRM-with-SkinWeights instead of CMeshMRMSkinned.
-			buildBSList(node, tmCache, mods, buildMesh, hasPhysique, exportLighting, bsList);
-		}
-		// The shared mesh-path shape build (NLGLTF::buildMeshShape — same call on the glTF
-		// import route).
-		std::string skipReason;
-		meshBase = NLGLTF::buildMeshShape(buildBaseMesh, buildMesh, bsList, wantMrm, parameters,
-		                                  materialRemap, &skipReason);
-		for (uint i = 0; i < bsList.size(); ++i)
-			delete bsList[i];
-		if (!meshBase)
-		{
-			// skinned-maxverts: artist-facing message so the authoring gets fixed
-			if (skipReason == "skinned-maxverts")
-				fprintf(stderr, "SKIP shape '%s': CMeshMRMSkinned post-MRM vertex count "
-				                "exceeds NL3D_MESH_SKIN_MANAGER_MAXVERTICES. Author "
-				                "LOD_MRM=0 to export as plain CMesh with SkinWeights, or "
-				                "split the geometry so each part's post-MRM VB fits in "
-				                "the skin-manager buffer.\n",
-				        name.c_str());
-			stats.skip(skipReason.empty() ? "build" : skipReason);
-			return nullptr;
-		}
-	}
-
-	// Animated materials
-	if (getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_ANIMATED_MATERIALS, 0) != 0)
-	{
-		for (uint i = 0; i < maxBaseBuild.NumMaterials; i++)
-		{
-			std::string matName = maxBaseBuild.MaterialInfo[i].MaterialName;
-			sint dstMatId = materialRemap[i];
-			if (dstMatId >= 0)
-				meshBase->setAnimatedMaterial(dstMatId, matName);
-		}
-	}
-
-	// Auto anim
-	if (getScriptAppDataInt(n, NEL3D_APPDATA_AUTOMATIC_ANIMATION, 0) != 0)
-		meshBase->setAutoAnim(true);
-
-	// Dist max: only for a plain mesh (and water, set in its builder), matching the reference
-	// exporter's buildShape, which sets it at its end when `!multiLodObject && buildLods` and returns
-	// early before that for flare/remanence/wavemaker/particle-system builds. A multi-lod shape keeps
-	// the dist max its build takes from the last lod. See the corresponding comment in exportFile.
-	if (lodCount == 0)
-		meshBase->setDistMax(getScriptAppDataFloat(n, NEL3D_APPDATA_LOD_DIST_MAX, 1000.f));
-
-	if (lmCollect && !lmRecv.Geoms.empty())
-		lmc->Scene.Receivers.push_back(lmRecv);
-
-	return meshBase;
-}
+// The per-node build (buildNodeShape: specials, multi-lod, single mesh, skinning, interface weld,
+// animated materials) lives in max_shape_build, shared with tools that build the shapes in memory.
+// The node classification helpers (isGeometryOrShape / rootOf / startsWithBip) live in scene_lib.
 
 // ---------------------------------------------------------------------------------------------
 // Per-file export
@@ -724,9 +154,11 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	// preloaded = the caller's already-parsed scene (the glTF writer parses each .max once and
 	// feeds every process flow the same instance); standalone runs load their own.
 	SLoadedMax lmLocal;
-	if (!preloaded && !loadMaxFile(maxPath, lmLocal))
+	if (!preloaded && !loadMaxFile(maxPath, lmLocal, true))
 		return 1;
 	SLoadedMax &lm = preloaded ? *preloaded : lmLocal;
+	// The NeL Materials are checked against the definition the file stores (its Config stream)
+	MATBUILD::CMaterialConfigScope configScope(lm.Config);
 
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
@@ -739,86 +171,92 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	LMSCENE::SCollector lmCollector;
 	LMSCENE::SCollector *lmc = (lmSceneDir.empty() && !lmOnly) ? nullptr : &lmCollector;
 
-	// Collect the LOD slave set (case-insensitive) and coarse-mesh info
-	std::set<std::string> lodNames;
-	std::map<std::string, INode *> nodesByName;
-	std::vector<INode *> allNodes;
-	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	// Collect the nodes, the LOD slave set (case-insensitive) and coarse-mesh info
+	MAXSHAPE::SSceneNodes nodes;
+	MAXSHAPE::collectSceneNodes(ssc, nodes);
+	const std::vector<INode *> &allNodes = nodes.AllNodes;
+	// A property that names a node by a name several nodes have: a mistake in the file, said once for the scene.
+	// The shape that follows such a reference is not built (MAXSHAPE::buildNodeShape).
+	if (!lmOnly)
 	{
-		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
-		if (!node) continue;
-		allNodes.push_back(node);
-		nodesByName[NLMISC::toLowerAscii(nodeName(*node))] = node;
+		std::vector<CNodeImpl *> impls;
+		for (size_t i = 0; i < allNodes.size(); ++i)
+			impls.push_back(dynamic_cast<CNodeImpl *>(allNodes[i]));
+		std::vector<std::string> mistakes;
+		NODEPROPS::ambiguousNodeReferences(impls, mistakes);
+		for (size_t i = 0; i < mistakes.size(); ++i)
+			fprintf(stderr, "%s\n", mistakes[i].c_str());
 	}
-	for (uint i = 0; i < allNodes.size(); ++i)
-	{
-		CNodeImpl *n = dynamic_cast<CNodeImpl *>(allNodes[i]);
-		uint count = (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
-		for (uint l = 0; l < count && l < 10; ++l)
-		{
-			std::string nm = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "");
-			if (nm.empty())
-				continue;
-			lodNames.insert(NLMISC::toLowerAscii(nm));
-			if (lmc)
-			{
-				// LOD relations for the scene-graph exclusion sets, on RESOLVED node names
-				// (the appdata value's case may differ from the actual node name)
-				std::map<std::string, INode *>::iterator sit = nodesByName.find(NLMISC::toLowerAscii(nm));
-				if (sit != nodesByName.end())
-				{
-					std::string slaveName = nodeName(*sit->second);
-					lmc->LodSlaveNames.insert(slaveName);
-					lmc->LodParents[NLMISC::toLowerAscii(slaveName)].insert(nodeName(*allNodes[i]));
-				}
-			}
-		}
-	}
+	if (lmc)
+		MAXSHAPE::beginLightmapScene(nodes, *lmc);
+
+	MAXSHAPE::SBuildOptions buildOptions;
+	buildOptions.ExportLighting = exportLighting;
+	buildOptions.PrintHarnessTags = true;
+	// A file of a node that its name cannot name, or of one whose material is not read, fails the run once every
+	// other file is written, as in the other export tools: exit code 1 (an error), the error lines naming each node
+	int ret = 0;
 
 	// Per node
 	for (uint i = 0; i < allNodes.size(); ++i)
 	{
 		INode &node = *allNodes[i];
-		CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 		std::string name = nodeName(node);
 
-		CSceneClass *base = baseObjectOf(node, nullptr, nullptr);
-		if (!isGeometryOrShape(base))
-			continue;
-
-		// The shared standalone-node selection gate (scene_lib) — Bip parts, special classes,
-		// accelerators, DONOTEXPORT/COLLISION flags.
-		if (!shapeProcessSelectsNode(node, base->classDesc()->classId()))
-			continue;
-
-		// LOD slave?
-		if (lodNames.count(NLMISC::toLowerAscii(name)))
+		// Geometry or shape, through the shared standalone-node selection gate (scene_lib: Bip
+		// parts, special classes, accelerators, DONOTEXPORT/COLLISION flags), not a LOD slave
+		if (!MAXSHAPE::shapeProcessExportsNode(node, nodes))
 			continue;
 
 		// Coarse mesh in the LOD set?
-		bool haveCoarse = false;
-		{
-			uint count = (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
-			for (uint l = 0; l < count && l < 10; ++l)
-			{
-				std::string nm = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "");
-				if (nm.empty()) continue;
-				std::map<std::string, INode *>::iterator lodIt = nodesByName.find(NLMISC::toLowerAscii(nm));
-				if (lodIt == nodesByName.end()) continue;
-				CNodeImpl *lodNode = dynamic_cast<CNodeImpl *>(lodIt->second);
-				if (getScriptAppDataStr(lodNode, NEL3D_APPDATA_LOD_COARSE_MESH, "") == "1")
-					haveCoarse = true;
-			}
-		}
+		bool haveCoarse = MAXSHAPE::nodeHasCoarseLod(node, nodes);
 
-		std::string outPath = (haveCoarse ? outDirCoarse : outDir) + "/" + NLMISC::toLowerAscii(name) + ".shape";
+		// The shape file is named after the node: a name that cannot name a file in the output folder is an error of
+		// the node (the lightmap scene of the glTF writer names no file)
+		const std::string shapeFile = NLMISC::toLowerAscii(name) + ".shape";
+		std::string unusable;
+		if (!lmOnly && !NLMISC::CFile::isUsableFileName(shapeFile, &unusable))
+		{
+			fprintf(stderr, "ERROR: node '%s': its name cannot name its shape file (%s): rename the node\n", name.c_str(), unusable.c_str());
+			++stats.Build.Skipped;
+			++stats.Build.SkipReasons["unusable-name"];
+			ret = 1;
+			continue;
+		}
+		// A NeL Material of the node whose stored data does not match the definition the file stores is not read:
+		// no shape of the node (the default material in its place would be a guess), and the run fails. The same
+		// for a material of a LOD of the node that gives a slot, which the build asks (it knows which give one).
+		// The lightmap scene of the glTF writer leaves the node out, and the writer says why.
+		std::string unreadMaterial, mismatch;
+		if (MATBUILD::nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
+		{
+			if (!lmOnly)
+			{
+				fprintf(stderr, "ERROR: node '%s': its shape file is not written: %s\n", name.c_str(), MATBUILD::unreadMaterialText(unreadMaterial, mismatch).c_str());
+				ret = 1;
+			}
+			++stats.Build.Skipped;
+			++stats.Build.SkipReasons["unread-material"];
+			continue;
+		}
+		std::string outPath = (haveCoarse ? outDirCoarse : outDir) + "/" + shapeFile;
 
 		if (lmc)
 			lmc->CurrentCoarse = haveCoarse;
 
-		NL3D::IShape *shape = buildShapeForNode(node, tmCache, nodesByName, exportLighting, stats, ssc, lmc, lmOnly);
+		const uint unreadBefore = stats.Build.SkipReasons["unread-material"] + stats.Build.SkipReasons["ambiguous-lod-name"]
+		    + stats.Build.SkipReasons["mrm-numbers"];
+		NL3D::IShape *shape = MAXSHAPE::buildNodeShape(node, tmCache, nodes, buildOptions, stats.Build, ssc, lmc, lmOnly, nullptr);
 		if (!shape)
+		{
+			// a material of a LOD of the node is not read, its LOD list names a name several nodes have, or the
+			// numbers of an MRM are not ones the builder takes (the build said which): an error of the run, as above
+			if (stats.Build.SkipReasons["unread-material"] + stats.Build.SkipReasons["ambiguous-lod-name"] + stats.Build.SkipReasons["mrm-numbers"]
+			        != unreadBefore
+			    && !lmOnly)
+				ret = 1;
 			continue;
+		}
 		if (lmOnly)
 		{
 			// Collection happened inside the build; no shape file output in this mode.
@@ -832,7 +270,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 		// builds, so those keep their shape ctor default (CFlareShape default = 1000). Discovered
 		// when flare export was off by exactly LOD_DIST_MAX on zo_flare (300 vs ref 1000) even
 		// though every other field matched byte-for-byte. Now applied in the plain mesh branch of
-		// buildShapeForNode and in the water builder.
+		// MAXSHAPE::buildNodeShape and in the water builder.
 
 		// The one shared .shape serializer (nel_gltf/shape_export_bytes.cpp): temp-COFile route
 		// for CMeshMRMGeom's seek-back-then-forward save, CMeshBase v10->v9 and CWaterShape
@@ -847,7 +285,9 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			}
 			else
 			{
+				// a file that is not written fails the run once the others are written
 				fprintf(stderr, "ERROR: shape serialization failed for %s: %s\n", outPath.c_str(), serr.c_str());
+				ret = 1;
 			}
 		}
 		delete shape;
@@ -861,94 +301,10 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	// Receivers themselves ride the lightmapper's include path, not this list.
 	if (lmc && !lmc->Scene.Receivers.empty())
 	{
-		// Persistent node handles (chunk 0x0a32) — light exclusion lists reference nodes
-		// by handle.
-		std::map<uint32, std::string> nodeByHandle;
-		for (uint i = 0; i < allNodes.size(); ++i)
-		{
-			CNodeImpl *n = dynamic_cast<CNodeImpl *>(allNodes[i]);
-			uint32 h;
-			if (n && LMSCENE::nodeHandle(n, h))
-				nodeByHandle[h] = nodeName(*allNodes[i]);
-		}
-
-		// Lights (all scene lights checked for lightmap export, hidden included). The
-		// reference enumerates them by NODE-TREE pre-order recursion (getLightNodeList),
-		// not storage order — the enumeration order decides the light order inside each
-		// lightmap layer and the layer creation order (the §10w tree-vs-storage lesson).
-		{
-			std::map<INode *, std::vector<INode *> > kids;
-			for (uint i = 0; i < allNodes.size(); ++i)
-			{
-				CNodeImpl *n = dynamic_cast<CNodeImpl *>(allNodes[i]);
-				if (n) kids[n->parent()].push_back(n);
-			}
-			std::vector<INode *> stack;
-			INode *sceneRoot = ssc->scene()->rootNode();
-			INode *seeds[2] = { sceneRoot, nullptr };
-			for (int s = 0; s < 2; ++s)
-			{
-				if (s == 1 && seeds[0] == seeds[1]) continue;
-				std::map<INode *, std::vector<INode *> >::iterator it = kids.find(seeds[s]);
-				if (it == kids.end()) continue;
-				for (std::vector<INode *>::const_reverse_iterator ki = it->second.rbegin(); ki != it->second.rend(); ++ki)
-					stack.push_back(*ki);
-			}
-			while (!stack.empty())
-			{
-				INode *node = stack.back();
-				stack.pop_back();
-				NL3D::CLightmapLight light;
-				if (LMSCENE::convertLightmapLight(light, *node, tmCache, nodeByHandle))
-					lmc->Scene.Lights.push_back(light);
-				std::map<INode *, std::vector<INode *> >::iterator it = kids.find(node);
-				if (it != kids.end())
-					for (std::vector<INode *>::const_reverse_iterator ki = it->second.rbegin(); ki != it->second.rend(); ++ki)
-						stack.push_back(*ki);
-			}
-		}
-
-		// Occluders
-		SExportStats occStats; // throwaway (occluder eval failures don't count as skips)
-		for (uint i = 0; i < allNodes.size(); ++i)
-		{
-			INode &node = *allNodes[i];
-			CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
-			if (!n) continue;
-			// Root-level only (the maxscript's `node.parent == undefined` selection)
-			if (dynamic_cast<CNodeImpl *>(n->parent())) continue;
-			std::string name = nodeName(node);
-			CSceneClass *base = baseObjectOf(node, nullptr, nullptr);
-			if (!base || base->classDesc()->superClassId() != SCLASS_GEOMOBJECT) continue;
-			NLMISC::CClassId cid = base->classDesc()->classId();
-			if (cid == CLASSID_RPO) continue; // zones never occlude (RPO::isZone in addNode)
-			if (cid.a() == CLASSID_PARTA_NEL_PS) continue;
-			if (cid == CLASSID_PACS_BOX || cid == CLASSID_PACS_CYL) continue;
-			// Accelerators don't occlude ((accel & 3) == 0 filter in addNode)
-			{
-				int accel = getScriptAppDataInt(n, NEL3D_APPDATA_ACCEL, 32);
-				if ((accel & 3) != 0) continue;
-			}
-			if (lmc->OccluderNames.count(name)) continue;
-
-			NL3D::CLightmapSceneMesh occ;
-			occ.NodeName = name;
-			SMaxMeshBaseBuild occMaxBase;
-			Matrix3M occLocalTM = getLocalMatrix(node, tmCache);
-			buildBaseMeshInterface(occ.BaseBuild, occMaxBase, node, tmCache, occLocalTM, exportLighting);
-			// The cast-shadow node flag gates the world (same flag the maxscript selection
-			// and addNode's bCastShadows check read)
-			if (!occ.BaseBuild.bCastShadows) continue;
-			// Occluders evaluate as plain meshes (the reference's createMeshBuild ignores
-			// skinning for the raytrace world)
-			if (!evalAndBuildMesh(node, tmCache, occ.BaseBuild, occMaxBase, occ.MeshBuild, occStats, false))
-				continue;
-			lmc->OccluderNames.insert(name);
-			lmc->Scene.Occluders.push_back(occ);
-		}
-
-		// Project name = the source scene's file stem (prefixes the lightmap texture names)
-		lmc->Scene.ProjectName = NLMISC::CFile::getFilenameWithoutExtension(maxPath);
+		// The lights, the occluders and the project name (the source scene's file stem, which
+		// prefixes the lightmap texture names): the shared collection, MAXSHAPE::collectLightmapScene
+		MAXSHAPE::finishLightmapScene(ssc, nodes, tmCache, exportLighting,
+		    NLMISC::CFile::getFilenameWithoutExtension(maxPath), *lmc);
 
 		if (lmSceneBytesOut)
 		{
@@ -956,6 +312,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			// save() so the bytes cannot diverge from the direct --lm-scene write (the shape
 			// serializer above takes the same detour for CMemStream's seek limitation).
 			std::string tmpPath = NLMISC::CPath::getTemporaryDirectory() + NLMISC::toString("pipeline_max_export_shape.%d.lmscene.tmp", (int)PMB_GETPID());
+			// a lightmap scene that is not made fails the run, as a file that is not written
 			try
 			{
 				lmc->Scene.save(tmpPath);
@@ -967,13 +324,20 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 						ifile.serialBuffer(&(*lmSceneBytesOut)[0], (uint)lmSceneBytesOut->size());
 					ifile.close();
 				}
+				else
+				{
+					fprintf(stderr, "ERROR: lmscene serialization failed for %s: %s cannot be read back\n", maxPath.c_str(), tmpPath.c_str());
+					ret = 1;
+				}
 				NLMISC::CFile::deleteFile(tmpPath);
 			}
 			catch (const NLMISC::Exception &e)
 			{
 				lmSceneBytesOut->clear();
+				NLMISC::CFile::deleteFile(tmpPath);
 				fprintf(stderr, "ERROR: lmscene serialization failed for %s: %s\n",
 				        maxPath.c_str(), e.what());
+				ret = 1;
 			}
 		}
 		else
@@ -990,6 +354,7 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			catch (const NLMISC::Exception &e)
 			{
 				fprintf(stderr, "ERROR: cannot write %s: %s\n", scenePath.c_str(), e.what());
+				ret = 1;
 			}
 		}
 	}
@@ -1008,6 +373,22 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			if (!SHAPEANIM::isAnimToBeExported(node))
 				continue;
 			std::string name = nodeName(node);
+			// the animation file is named after the node as it is: a name that cannot name a file is the node's error
+			std::string unusable;
+			if (!NLMISC::CFile::isUsableFileName(name + ".anim", &unusable))
+			{
+				fprintf(stderr, "ERROR: node '%s': its name cannot name its animation file (%s): rename the node\n", name.c_str(), unusable.c_str());
+				ret = 1;
+				continue;
+			}
+			// the material tracks are read from the material's blocks: none of a material that is not read
+			std::string unreadMaterial, mismatch;
+			if (MATBUILD::nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
+			{
+				fprintf(stderr, "ERROR: node '%s': its animation file is not written: %s\n", name.c_str(), MATBUILD::unreadMaterialText(unreadMaterial, mismatch).c_str());
+				ret = 1;
+				continue;
+			}
 			NL3D::CAnimation animation;
 			uint nTracks = SHAPEANIM::buildNodeAnim(node, animation);
 			// Always write when the node is flagged — empty NEL_ANIM files exist in the
@@ -1015,20 +396,38 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 			// no exportable keyed controllers.
 			(void)nTracks;
 			std::string animPath = animDir + "/" + name + ".anim"; // raw node name, like the reference
+			// a file that is not written fails the run once the others are written
 			try
 			{
 				NLMISC::COFile f;
-				if (f.open(animPath)) { animation.serial(f); f.close(); ++stats.AnimExported; }
-				else fprintf(stderr, "ERROR: cannot open %s for writing\n", animPath.c_str());
+				if (!f.open(animPath))
+				{
+					fprintf(stderr, "ERROR: cannot open %s for writing\n", animPath.c_str());
+					ret = 1;
+				}
+				else
+				{
+					animation.serial(f);
+					if (f.close())
+					{
+						++stats.AnimExported;
+					}
+					else
+					{
+						fprintf(stderr, "ERROR: %s is not written completely\n", animPath.c_str());
+						ret = 1;
+					}
+				}
 			}
 			catch (const NLMISC::Exception &e)
 			{
 				fprintf(stderr, "ERROR: anim serialization failed for %s: %s\n", animPath.c_str(), e.what());
+				ret = 1;
 			}
 		}
 	}
 
-	return 0;
+	return ret;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2057,6 +1456,8 @@ int pmbExportLmSceneForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm
 #ifndef PMB_SHAPE_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	NLMISC::CApplicationContext appContext;
 	NL3D::registerSerial3d();
 
@@ -2162,8 +1563,8 @@ int main(int argc, char **argv)
 
 	SExportStats stats;
 	int ret = exportFile(input, outDir, outDirCoarse, animDir, lmSceneDir, exportLighting, stats);
-	printf("EXPORTED %u shapes, %u skipped, %u anims\n", stats.Exported, stats.Skipped, stats.AnimExported);
-	for (std::map<std::string, uint>::iterator it = stats.SkipReasons.begin(); it != stats.SkipReasons.end(); ++it)
+	printf("EXPORTED %u shapes, %u skipped, %u anims\n", stats.Exported, stats.Build.Skipped, stats.AnimExported);
+	for (std::map<std::string, uint>::iterator it = stats.Build.SkipReasons.begin(); it != stats.Build.SkipReasons.end(); ++it)
 		printf("SKIPCLASS %s %u\n", it->first.c_str(), it->second);
 	return ret;
 }

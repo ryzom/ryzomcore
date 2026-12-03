@@ -29,6 +29,7 @@
 #include "nel/3d/water_height_map.h"
 #include "nel/3d/dru.h"
 #include "nel/3d/scene.h"
+#include "nel/3d/shape_bank.h"
 #include "nel/3d/driver.h"
 #include "nel/3d/render_trav.h"
 #include "nel/3d/anim_detail_trav.h"
@@ -119,11 +120,39 @@ bool CWaterModel::wantsCalcReflectivityUVs() const
 	// explicit artist opt-in for always-envmap surfaces
 	if (shape->isEnvMapCalcReflectivityEnabled()) return true;
 	// reflection-capable surfaces keep the calculated reflectivity when
-	// falling back to the envmap (budget, admission, reflections disabled),
-	// so budget swaps between planar and envmap stay visually continuous
-	if (shape->isRealtimeReflectionEnabled()) return true;
+	// falling back to the envmap (budget, admission, no reflection passes,
+	// unsupported hardware), so budget swaps between planar and envmap stay
+	// visually continuous; with reflection disabled in the scene they are
+	// not capable, and draw the legacy look
+	return isReflectionCapable();
+}
+
+//=======================================================================
+bool CWaterModel::isReflectionCapable() const
+{
+	nlassert(Shape);
 	CScene *scene = getOwnerScene();
-	return scene && scene->getWaterReflectionManager().getForceReflections();
+	if (!scene) return false;
+	const CWaterReflectionManager &reflMgr = scene->getWaterReflectionManager();
+	if (!reflMgr.getEnabled()) return false;
+	CWaterShape *shape = NLMISC::safe_cast<CWaterShape *>((IShape *) Shape);
+	if (shape->isRealtimeReflectionEnabled() || reflMgr.getForceReflections()) return true;
+	// shapes exported before the artist flag existed, listed by name
+	if (_ReflShapesVersion != reflMgr.getReflectionShapesVersion())
+	{
+		_ReflShapesVersion = reflMgr.getReflectionShapesVersion();
+		const CShapeBank *bank = scene->getShapeBank();
+		const std::string *name = bank ? bank->getShapeNameFromShapePtr(shape) : nullptr;
+		_ReflShapeListed = name && reflMgr.isReflectionShape(*name);
+	}
+	return _ReflShapeListed;
+}
+
+//=======================================================================
+void CWaterModel::releasePlanarReflectionTexture()
+{
+	// stage 2 holds the reflection or the envmap of the last draw
+	_WaterMat.setTexture(2, nullptr);
 }
 
 //=======================================================================
@@ -138,6 +167,9 @@ CWaterModel::CWaterModel()
 	_Next = nullptr;
 	_MatrixUpdateDate = 0;
 	_PlanarReflection = nullptr;
+	// matches the manager's initial empty list (version 0)
+	_ReflShapesVersion = 0;
+	_ReflShapeListed = false;
 }
 
 //=======================================================================
@@ -988,17 +1020,29 @@ void CWaterModel::setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, c
 	// select a water FP variant on this flag); legacy envmap draws keep the
 	// texture-alpha semantics
 	CWaterModel::_WaterMat.setWaterCalcReflectivity(planar || envCalc);
+	// A reflection-capable surface without its reflection pass may draw the
+	// scene water envmap, the sky the application renders, instead of its own
+	// envmap, where the reflection would draw: from above, with the calculated
+	// reflectivity. It is rendered only while water uses it.
+	const bool sceneEnvFallback = envCalc
+	    && scene->getWaterReflectionManager().getEnvMapFallback() && isReflectionCapable();
+	CWaterEnvMap *fallbackEnvMap = (!planar && sceneEnvFallback) ? scene->useWaterEnvMap() : nullptr;
 	if (planar)
 	{
 		CWaterModel::_WaterMat.setTexture(2, _PlanarReflection->Texture);
+	}
+	else if (fallbackEnvMap)
+	{
+		CWaterModel::_WaterMat.setTexture(2, fallbackEnvMap->getEnvMap2D());
 	}
 	else if (!above && shape->_EnvMap[1])
 	{
 		if (shape->_UsesSceneWaterEnvMap[1] || scene->getForceWaterEnvMap())
 		{
-			if (scene->getWaterEnvMap())
+			CWaterEnvMap *envMap = scene->useWaterEnvMap();
+			if (envMap)
 			{
-				CWaterModel::_WaterMat.setTexture(2, scene->getWaterEnvMap()->getEnvMap2D());
+				CWaterModel::_WaterMat.setTexture(2, envMap->getEnvMap2D());
 			}
 			else
 			{
@@ -1014,9 +1058,10 @@ void CWaterModel::setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, c
 	{
 		if (shape->_UsesSceneWaterEnvMap[0] || scene->getForceWaterEnvMap())
 		{
-			if (scene->getWaterEnvMap())
+			CWaterEnvMap *envMap = scene->useWaterEnvMap();
+			if (envMap)
 			{
-				CWaterModel::_WaterMat.setTexture(2, scene->getWaterEnvMap()->getEnvMap2D());
+				CWaterModel::_WaterMat.setTexture(2, envMap->getEnvMap2D());
 			}
 			else
 			{
@@ -1030,7 +1075,7 @@ void CWaterModel::setupMaterialNVertexShader(IDriver *drv, CWaterShape *shape, c
 	}
 	shape->envMapUpdate();
 	// retrieve current time
-	double date  = scene->getCurrentTime();
+	double date = scene->getCurrentTime(UScene::AnimateWater);
 
 	// Check if the compiled VP uses the UBO path
 	bool vpUBO = program->source() && program->source()->Features.OnlyUBOs;
@@ -1124,9 +1169,10 @@ void CWaterModel::setupSimpleRender(CWaterShape *shape, const NLMISC::CVector &o
 	{
 		if (shape->_UsesSceneWaterEnvMap[1] || scene->getForceWaterEnvMap())
 		{
-			if (scene->getWaterEnvMap())
+			CWaterEnvMap *envMap = scene->useWaterEnvMap();
+			if (envMap)
 			{
-				_SimpleWaterMat.setTexture(0, scene->getWaterEnvMap()->getEnvMap2D());
+				_SimpleWaterMat.setTexture(0, envMap->getEnvMap2D());
 			}
 			else
 			{
@@ -1142,9 +1188,10 @@ void CWaterModel::setupSimpleRender(CWaterShape *shape, const NLMISC::CVector &o
 	{
 		if (shape->_UsesSceneWaterEnvMap[0] || scene->getForceWaterEnvMap())
 		{
-			if (scene->getWaterEnvMap())
+			CWaterEnvMap *envMap = scene->useWaterEnvMap();
+			if (envMap)
 			{
-				_SimpleWaterMat.setTexture(0, scene->getWaterEnvMap()->getEnvMap2D());
+				_SimpleWaterMat.setTexture(0, envMap->getEnvMap2D());
 			}
 			else
 			{
@@ -1176,7 +1223,7 @@ void CWaterModel::setupSimpleRender(CWaterShape *shape, const NLMISC::CVector &o
 		_SimpleWaterMat.setTexture(1, _EmbossTexture);
 		_SimpleWaterMat.setTexCoordGen(1, true);
 		_SimpleWaterMat.setTexCoordGenMode(1, CMaterial::TexCoordGenObjectSpace);
-		double date  = scene->getCurrentTime();
+		double date = scene->getCurrentTime(UScene::AnimateWater);
 		CMatrix texMat;
 		texMat.scale(CVector(shape->_HeightMapScale[1].x, shape->_HeightMapScale[1].y, 1.f));
 		texMat.setPos(CVector(fmodf(shape->_HeightMapScale[1].x * obsPos.x, 1.f) + (float) fmod(date * shape->_HeightMapSpeed[1].x, 1),
@@ -1337,11 +1384,10 @@ uint CWaterModel::getNumWantedVertices()
 	CWaterReflectionManager &reflMgr = scene->getWaterReflectionManager();
 	if (reflMgr.wantsSurfaceReports())
 	{
-		CWaterShape *reflShape = NLMISC::safe_cast<CWaterShape *>((IShape *) Shape);
 		// Surfaces that can never use the reflection do not report:
 		// their stats would rank the plane and inflate the shared render
 		// target sub-region for pixels that never sample it
-		const bool mayReflect = reflShape->isRealtimeReflectionEnabled() || reflMgr.getForceReflections();
+		const bool mayReflect = isReflectionCapable();
 		const float planeZ = getWorldMatrix().getPos().z;
 		if (mayReflect && renderTrav.CamPos.z > planeZ)
 		{
@@ -1373,12 +1419,10 @@ uint CWaterModel::getNumWantedVertices()
 				const NLMISC::CVector2f &b = scr[(k + 1) % numVerts];
 				area2 += a.x * b.y - b.x * a.y;
 			}
-			reflMgr.reportVisibleSurface(planeZ, 0.5f * fabsf(area2), scrMin, scrMax,
-				reflShape->isRealtimeReflectionEnabled());
+			reflMgr.reportVisibleSurface(planeZ, 0.5f * fabsf(area2), scrMin, scrMax, mayReflect);
 
 			// Use this frame's reflection if our plane got one
-			if (reflShape->isRealtimeReflectionEnabled() || reflMgr.getForceReflections())
-				_PlanarReflection = reflMgr.getActiveReflection(planeZ);
+			_PlanarReflection = reflMgr.getActiveReflection(planeZ);
 		}
 	}
 
@@ -1605,7 +1649,7 @@ uint CWaterModel::fillVBSoft(void *datas, uint startTri)
 	NLMISC::CVector eye(0.f, 0.f, - denom);
 	CVector R;
 	CScene *scene = getOwnerScene();
-	double date = WATER_WAVE_SPEED * scene->getCurrentTime();
+	double date = WATER_WAVE_SPEED * scene->getCurrentTime(UScene::AnimateWater);
 	if (!_ClippedTriNumVerts.empty())
 	{
 		const CVector2f *currVert =  &_ClippedTris.front();
@@ -1703,10 +1747,12 @@ void computeWaterVertexHard(float px, float py, CVector &pos, const CVector &cam
 
 // ***********************************************************************************************************
 // Helper to write water vertices to the shared VB. The water FP blends the
-// planar reflection by alpha = lerp(base, 1, reflection luminance) — the
-// luminance term reproduces the original assets' luminance-derived envmap
-// alpha (Fyros day map: alpha = lerp(0.37, 1, lum)); the per-vertex base is
-// the shape's stylized fresnel (see CWaterShape::setReflectivityFresnel).
+// reflection, planar or from the envmap, by alpha = lerp(base, 1, luma^2),
+// with the gamma-space luma of the reflection. The luma term follows the
+// original assets, whose envmap alpha is painted by luminance (Fyros day map:
+// alpha = lerp(0.37, 1, lum)); the square was chosen in game, as the linear
+// rule came out too opaque. The per-vertex base is the shape's stylized
+// fresnel (see CWaterShape::setReflectivityFresnel).
 // When realtime planar reflections are active this frame, the VB carries a
 // Float3 TexCoord0 channel: planar surfaces get the reflection UV (vertex projected through
 // the reflected camera's sub-frustum, scaled to the active RT sub-region)
@@ -2275,7 +2321,7 @@ void	CWaveMakerModel::traverseAnimDetail()
 	if (ownerScene->getFrameId() == _LastFrameId)
 		return;
 	_LastFrameId = ownerScene->getFrameId();
-	const TAnimationTime deltaT  = std::min(ownerScene->getEllapsedTime(), (TAnimationTime) whm.getPropagationTime());
+	const TAnimationTime deltaT = std::min(ownerScene->getEllapsedTime(UScene::AnimateWater), (TAnimationTime)whm.getPropagationTime());
 	_Time += deltaT;
 	if (!wms->_ImpulsionMode)
 	{

@@ -144,9 +144,14 @@ public:
 	bool				DisableHardwareTextureShader;
 	// @}
 
+	/// registerGlExtensions took the vertex buffers of the device away from a device of three texture stages (see
+	/// there), for the report of the driver
+	bool VertexBuffersOffForThreeStages;
+
 public:
 	CGlExtensions()
 	{
+		VertexBuffersOffForThreeStages = false;
 		// Fill all false by default.
 		Version1_2= false;
 		ARBMultiTexture= false;

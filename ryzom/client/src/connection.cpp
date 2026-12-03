@@ -353,6 +353,7 @@ bool connection (const string &cookie, const string &fsaddr)
 	{
 		// it means that we have a nel_launcher values, so we are online
 		ClientCfg.Local = 0;
+		nlinfo ("Using the nel launcher parameters for '%s'", fsaddr.c_str ()); // not the cookie: a credential
 	}
 
 	CInterfaceManager *pIM = CInterfaceManager::getInstance();
@@ -534,6 +535,7 @@ bool reconnection()
 	{
 		// it means that we have a nel_launcher values, so we are online
 		ClientCfg.Local = 0;
+		nlinfo ("Using the nel launcher parameters for '%s'", fsaddr.c_str ()); // not the cookie: a credential
 	}
 
 	// If the Client is in in Local Mode -> init the Time and return.
@@ -3088,7 +3090,9 @@ class CAHScenarioControl : public IActionHandler
 			CSessionBrowserImpl & sessionBrowser = CSessionBrowserImpl::getInstance();
 			sessionBrowser.getSessionInfo(sessionBrowser.getCharId(), R2::getEditor().getDMC().getEditionModule().getCurrentAdventureId());
 
-			if(sessionBrowser.waitOneMessage(sessionBrowser.getMessageName("on_sessionInfoResult")))
+			// (an answer for session 0 has no info: the session is unknown, or not open to the character)
+			if (sessionBrowser.waitOneMessage(sessionBrowser.getMessageName("on_sessionInfoResult"))
+			    && sessionBrowser._LastSessionInfoSessionId.asInt() != 0)
 			{
 				TRaceFilter & raceFilter = sessionBrowser._LastRaceFilter;
 				setToggleButton(scenarioWnd, "fyros", raceFilter.checkEnumValue(TRaceFilterEnum::rf_fyros));
@@ -3150,7 +3154,7 @@ class CAHScenarioControl : public IActionHandler
 			else
 			{
 				// the buttons would show the filters of no session, and an update would send them: the window closes
-				nlwarning("getSessionInfo callback return false");
+				nlwarning("getSessionInfo callback return false, or no info for session %u", R2::getEditor().getDMC().getEditionModule().getCurrentAdventureId().asInt());
 				pIM->messageBoxWithHelp(CI18N::get("uiRingUpdateScenarioFiltersError"));
 				scenarioWnd->setActive(false);
 				return;
@@ -3509,8 +3513,9 @@ class CAHLoadScenario : public IActionHandler
 
 		// ---- fix for old scenarii
 		// They name the language (the former ScenarioLanguages were French, Deutsch, English and Other). A scenario
-		// of today has one of the codes of ScenarioLanguages (fr, de, en, es, ru, other_lang), which is sent as it
-		// is, and a header without a language has the default of the Scenario class, en.
+		// of today has one of the codes of ScenarioLanguages (fr, de, en, es, ru, ja, other_lang), which is sent as it
+		// is, and a header without a language has the default of the Scenario class, en. Any other value is sent as
+		// other_lang: the session manager takes a language code only (letters, digits, '_' and '-', 11 at most).
 		if (lang == "French")
 			lang = "fr";
 		else if (lang == "German" || lang == "Deutsch")
@@ -3520,7 +3525,10 @@ class CAHLoadScenario : public IActionHandler
 		else if (lang == "Other")
 			lang = "other_lang";
 		else if (std::find(ClientCfg.ScenarioLanguages.begin(), ClientCfg.ScenarioLanguages.end(), lang) == ClientCfg.ScenarioLanguages.end())
-			nlwarning("The language '%s' of the scenario is not one of ScenarioLanguages, the session is listed with it", lang.c_str());
+		{
+			nlwarning("The language '%s' of the scenario is not one of ScenarioLanguages, the session is listed as other_lang", NLMISC::textForLog(lang).c_str());
+			lang = "other_lang";
+		}
 
 		if (nlstricmp(scenarioType, "Roleplay") == 0 || nlstricmp(scenarioType, "Role play") == 0)
 			scenarioType = "so_story_telling";

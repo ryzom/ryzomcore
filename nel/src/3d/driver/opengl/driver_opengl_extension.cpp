@@ -1836,8 +1836,10 @@ bool registerGlExtensions(CGlExtensions &ext)
 	}
 
 	// fix for radeon 7200 -> disable agp
+	ext.VertexBuffersOffForThreeStages = false;
 	if (ext.NbTextureStages == 3 && (ext.ATIVertexArrayObject || ext.ARBVertexBufferObject))
 	{
+		ext.VertexBuffersOffForThreeStages = true;
 		ext.ATIVertexArrayObject = false;
 		ext.ARBVertexBufferObject = false;
 		ext.ATIMapObjectBuffer = false;

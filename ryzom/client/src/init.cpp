@@ -44,6 +44,7 @@
 #include "nel/misc/system_utils.h"
 #include "nel/misc/streamed_package_manager.h"
 #include "nel/web/http_package_provider.h"
+#include "nel/web/curl_certificates.h"
 #include "nel/misc/cmd_args.h"
 // 3D Interface.
 #include "nel/3d/bloom_effect.h"
@@ -147,13 +148,13 @@ using namespace std;
 #define NVIDIA_RECOMMANDED_DRIVERS_STRING_TEST "nvidia"
 #define NVIDIA_RECOMMANDED_DRIVERS_STRING_NTEST "go"
 #define NVIDIA_RECOMMANDED_DRIVERS_VENDOR "NVIDIA"
-#define NVIDIA_RECOMMANDED_DRIVERS_URL "http://www.nvidia.com/drivers"
+#define NVIDIA_RECOMMANDED_DRIVERS_URL "https://www.nvidia.com/drivers/"
 
 // ATI recommanded drivers
 #define ATI_RECOMMANDED_DRIVERS UINT64_CONSTANT(0x0006000e000a191e)
 #define ATI_RECOMMANDED_DRIVERS_STRING_TEST "radeon"
 #define ATI_RECOMMANDED_DRIVERS_VENDOR "ATI Technologies Inc."
-#define ATI_RECOMMANDED_DRIVERS_URL "http://www.ati.com/support/driver.html"
+#define ATI_RECOMMANDED_DRIVERS_URL "https://www.amd.com/en/support/download/drivers.html"
 
 // ProgressBar steps in init / connection phase
 #define BAR_STEP_INIT_CONNECTION 17
@@ -1136,6 +1137,12 @@ void prelogInit()
 		initStreamedPackageManager(ProgressBar);
 		addPreDataPaths(ProgressBar);
 
+		// The certificates that https servers are verified with, the hosts of the streamed packages among
+		// them. The bundle is looked up in the data paths just added, and loaded here once, on this thread,
+		// before a streamed file is asked for.
+		if (!ClientCfg.CurlCABundle.empty())
+			NLWEB::CCurlCertificates::addCertificateFile(ClientCfg.CurlCABundle);
+
 		FPU_CHECKER_ONCE
 		{
 			H_AUTO(InitRZUIStr)
@@ -1146,6 +1153,18 @@ void prelogInit()
 			ProgressBar.newMessage ( nmsg );
 
 			FPU_CHECKER_ONCE
+			// The language of a new configuration file is the one of the system (client_cfg.cpp), which the data may
+			// not have texts in (the classic data has no Japanese): the client is then in English, as it was before
+			// the language was known, and says so. The language of client.cfg stays (it is used again when the data
+			// has the texts).
+			if (ClientCfg.LanguageCode != "en" && CPath::lookup(ClientCfg.LanguageCode + ".uxt", false, false).empty())
+			{
+				nlwarning("The data has no texts in the language '%s' (%s.uxt is missing), the client is in English",
+				    ClientCfg.LanguageCode.c_str(), ClientCfg.LanguageCode.c_str());
+				ClientCfg.LanguageWithoutTexts = ClientCfg.LanguageCode;
+				ClientCfg.LanguageCode = "en";
+			}
+
 			STRING_MANAGER::CLoadProxy loadProxy;
 			CI18N::setLoadProxy(&loadProxy);
 			CI18N::load(ClientCfg.LanguageCode);
@@ -1179,6 +1198,7 @@ void prelogInit()
 		uintptr_t icon = 0;
 #endif // NL_OS_WINDOWS
 
+		// clang-format off
 		switch(ClientCfg.Driver3D)
 		{
 			case CClientConfig::DrvAuto:
@@ -1204,9 +1224,13 @@ void prelogInit()
 			case CClientConfig::OpenGL3:
 				driver = UDriver::OpenGl3;
 			break;
+			case CClientConfig::OpenGLES3:
+				driver = UDriver::OpenGlEs3;
+			break;
 			default:
 			break;
 		}
+		// clang-format on
 
 		Driver = UDriver::createDriver(icon, driver);
 

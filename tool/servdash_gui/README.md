@@ -20,16 +20,25 @@ The class transport sample in `tool/servdash_cli/examples/class_transport` runs 
 dashboards; its ini is the shared example for the format.
 
 Without an argument a file dialog asks for the ini. The directory of the ini file becomes the
-working directory. A shard is opened once: a lock file next to the ini, `<stem>.servdash.lock`,
-names the dashboard that holds it, servdash_gui or servdash_cli, and a second one is refused
-while that process lives. The Dashboard menu repeats Launch All and Shutdown All and adds Exit, which
+working directory. A shard is opened once: the dashboard that opens it, servdash_gui or
+servdash_cli, keeps a lock file next to the ini, `<stem>.servdash.lock`, locked with a lock of the
+system while it runs (LockFileEx of one byte far past the content on Windows, flock elsewhere),
+and a second one is refused with the name of the holder, which the file's lines give. The system
+lets the lock go with its process, a crashed one included; the file itself stays, and is not to be
+deleted while a dashboard runs. The Dashboard menu repeats Launch All and Shutdown All and adds Exit, which
 closes the window the same way.
 
 ## The console
 
-A section with `Control=1` is a NeL service. The dashboard listens on a local socket for it
-and passes `--ctrl=<endpoint>`; the service then streams its log, labels, command buttons and
-title to the pane instead of opening its Win32 window, and the pane sends back the commands
+A section with `Control=1` is a NeL service. The dashboard listens on a local socket for it,
+`servdash_gui.<pid>.<section>.<random>`, and passes `--ctrl=<endpoint>`. The 64 random bits of
+the name keep another account from making the pipe or socket first, which a name it could tell in
+advance would let it do; only the user can open it, and the service only connects to an endpoint
+that its own user serves. servdash_gui is not meant to run elevated: Qt cannot give its pipes the
+integrity level of an elevated process, as servdash_cli gives its own, so the processes of the user
+that are not elevated would still reach them. It warns at start when it is. The service then
+streams its log, labels, command buttons and title to the pane instead of opening its Win32
+window, and the pane sends back the commands
 typed or clicked. The labels sit in fixed columns per row, as the Win32 service window laid
 them out. Whatever the service writes to stdout or stderr besides its log, an assert or a
 crash report for instance, shows in the same pane in grey, as do the dashboard's own notes
@@ -66,9 +75,17 @@ on Linux, so a crash of the dashboard does not leave them behind.
 
 ## Clients and the MCP server
 
-A running window serves the client protocol of servdash_cli on a local endpoint and registers
-itself in the shared session directory (`%LOCALAPPDATA%\servdash\sessions` on Windows,
-`$XDG_RUNTIME_DIR/servdash.sessions` or `/tmp/servdash.sessions.<uid>` elsewhere). So
+A running window serves the client protocol of servdash_cli on a local endpoint,
+`servdash_gui.<pid>.dash.<random>`, and registers itself in the shared session directory
+(`%LOCALAPPDATA%\servdash\sessions` on Windows, `$XDG_RUNTIME_DIR/servdash.sessions` on Linux, and
+on macOS, which has no `XDG_RUNTIME_DIR`, `servdash.sessions` in the temporary folder of the user
+that the system gives, the one in `/var/folders`), the record giving the clients the endpoint's
+name. The directory is only ever put there: without `XDG_RUNTIME_DIR` (or `LOCALAPPDATA`) the window
+is not registered and says why, rather than fall back on `/tmp`, where another account could make it
+first; log in through a session that sets it (pam_systemd), or set it to a folder of your own with
+mode 0700. On Linux and macOS the directory must be a real folder of the user with mode 0700, or it
+is refused with its path. A client refuses an endpoint that another account serves, or that a
+process other than the one of the record serves. So
 `servdash_cli --list` names it, `servdash_cli <title>` attaches a terminal to it, and the MCP
 servers of both tools reach it like a daemon. A client's Shutdown stops every process and
 closes the window, as closing it by hand does. A client that attaches gets the whole state:

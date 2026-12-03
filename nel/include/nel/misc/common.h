@@ -289,6 +289,12 @@ void toLowerAscii(char *str);
 std::string toUpperAscii(const std::string &str);
 void toUpperAscii(char *str);
 
+/** A text from a client or a web page, made fit for one line of a log: control characters show as '?', and a text
+ * longer than maxBytes is cut at a UTF-8 character boundary and followed by its length in bytes, so that it neither
+ * breaks the line nor floods the log.
+ */
+std::string textForLog(const std::string &text, size_t maxBytes = 64);
+
 /**
  *  Convert to an hexadecimal std::string
  */

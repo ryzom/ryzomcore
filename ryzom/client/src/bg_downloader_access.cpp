@@ -29,6 +29,7 @@
 #include "nel/misc/i18n.h"
 #include "nel/misc/win_thread.h"
 #include "nel/misc/big_file.h"
+#include "nel/misc/cmd_args.h"
 //
 #include "game_share/bg_downloader_msg.h"
 #include "window_desktop.h"
@@ -46,6 +47,7 @@ using namespace BGDownloader;
 using namespace NLMISC;
 
 extern HINSTANCE HInstance;
+extern NLMISC::CCmdArgs Args;
 
 // exception used by the download coroutine to signal an error
 class EDownloadException : public NLMISC::Exception
@@ -435,7 +437,9 @@ void CBGDownloaderAccess::CDownloadCoTask::createDownloaderProcess()
 		{
 			throw EDownloadException(CI18N::get("uiBGD_LaunchError"));
 		}
-		BOOL ok = NLMISC::launchProgram(BGDownloaderName, Parent->_CommandLine);
+		// beside the client, by its full path: a bare name would be looked for in the current directory too, which in
+		// profile mode is the user's folder of saved files
+		BOOL ok = NLMISC::launchProgram(Args.getProgramPath() + BGDownloaderName, Parent->_CommandLine);
 		if (!ok)
 		{
 			throw EDownloadException(CI18N::get("uiBGD_LaunchError"));

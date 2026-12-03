@@ -224,14 +224,39 @@ bool CCtrlMessageReader::next(CCtrlMessage &message, std::string &error)
 
 bool CCtrlRegistry::getDirectory(std::string &dir, bool create, std::string &error)
 {
+	// a folder of its own for a run that must not meet the endpoints of the programs of the user (the tests of a tool)
+	std::string given;
 #ifdef NL_OS_WINDOWS
-	const wchar_t *base = _wgetenv(L"LOCALAPPDATA");
-	if (base == nullptr || base[0] == 0)
+	const wchar_t *givenWide = _wgetenv(L"NEL_CTRL_REGISTRY");
+	if (givenWide != nullptr && givenWide[0] != 0)
+		given = wideToUtf8(givenWide);
+#else
+	const char *givenText = getenv("NEL_CTRL_REGISTRY");
+	if (givenText != nullptr && givenText[0] != 0)
+		given = givenText;
+#endif
+	if (!given.empty() && !CPath::isAbsolutePath(given))
 	{
-		error = "LOCALAPPDATA is not set, so there is no registry of control endpoints (%LOCALAPPDATA%\\nel\\ctrl)";
+		error = toString("NEL_CTRL_REGISTRY is '%s', which is not an absolute path: give the absolute folder of a registry of control endpoints, or unset it for the "
+		                 "registry of the user",
+		    given.c_str());
 		return false;
 	}
-	dir = CPath::standardizePath(wideToUtf8(base)) + "nel/ctrl";
+#ifdef NL_OS_WINDOWS
+	if (!given.empty())
+	{
+		dir = CPath::standardizePath(given, false);
+	}
+	else
+	{
+		const wchar_t *base = _wgetenv(L"LOCALAPPDATA");
+		if (base == nullptr || base[0] == 0)
+		{
+			error = "LOCALAPPDATA is not set, so there is no registry of control endpoints (%LOCALAPPDATA%\\nel\\ctrl)";
+			return false;
+		}
+		dir = CPath::standardizePath(wideToUtf8(base)) + "nel/ctrl";
+	}
 	if (create && !CFile::isDirectory(dir) && !CFile::createDirectoryTree(dir))
 	{
 		error = toString("cannot create the registry of control endpoints '%s'", dir.c_str());
@@ -239,13 +264,20 @@ bool CCtrlRegistry::getDirectory(std::string &dir, bool create, std::string &err
 	}
 	return true;
 #else
-	const char *base = getenv("XDG_RUNTIME_DIR");
-	if (base == nullptr || base[0] == 0)
+	if (!given.empty())
 	{
-		error = "XDG_RUNTIME_DIR is not set, so there is no registry of control endpoints ($XDG_RUNTIME_DIR/nel.ctrl)";
-		return false;
+		dir = CPath::standardizePath(given, false);
 	}
-	dir = CPath::standardizePath(base) + "nel.ctrl";
+	else
+	{
+		const char *base = getenv("XDG_RUNTIME_DIR");
+		if (base == nullptr || base[0] == 0)
+		{
+			error = "XDG_RUNTIME_DIR is not set, so there is no registry of control endpoints ($XDG_RUNTIME_DIR/nel.ctrl)";
+			return false;
+		}
+		dir = CPath::standardizePath(base) + "nel.ctrl";
+	}
 	struct stat st;
 	if (lstat(dir.c_str(), &st) != 0)
 	{

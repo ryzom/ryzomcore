@@ -569,20 +569,9 @@ void CDriverGL3::uploadObjectUBO()
 	{
 		sint32 lightIdx;
 		float lightFactor;
-		if (_LightTableMode)
-		{
-			lightIdx = (sint32)_LightTableObjIndices[i];
-			lightFactor = _LightMapUBOOverride.Active && _LightMapUBOOverride.ZeroLightFactors
-			    ? 0.0f
-			    : _LightTableObjFactors[i];
-		}
-		else
-		{
-			lightIdx = _LightEnable[i] ? (sint32)i : -1;
-			lightFactor = _LightMapUBOOverride.Active && _LightMapUBOOverride.ZeroLightFactors
-			    ? 0.0f
-			    : 1.0f;
-		}
+		getDrawLight(i, lightIdx, lightFactor);
+		if (_LightMapUBOOverride.Active && _LightMapUBOOverride.ZeroLightFactors)
+			lightFactor = 0.0f;
 
 		if (i < 4)
 		{
@@ -596,17 +585,26 @@ void CDriverGL3::uploadObjectUBO()
 		}
 	}
 
-	// Self illumination (precomputed on CPU, or overridden for lightmap passes)
+	// Self illumination (precomputed on CPU, or overridden for lightmap passes). The ambient of a point or spot
+	// light is attenuated with the light, by distance and cone, as the fixed function lighting does: the programs
+	// that read this block light it with the light, times the ambient of the material, in the slots after the
+	// first that they light per vertex (w = 1). The ambient of the global ambient, of the first slot (the ambient
+	// of the object with the light table), of a directional light and of a light lit per pixel is summed here.
+	// Two of these are added without the attenuation of their light, where the fixed function lighting attenuates
+	// them: the ambient of a point or spot light lit per pixel, also one with the local attenuation of the light
+	// table, and that of a point or spot light that the user put in the first slot without the light table.
+	// A lightmap pass has its own (w = 0).
 	if (_LightMapUBOOverride.Active)
 	{
 		memcpy(data.selfIllumination, _LightMapUBOOverride.SelfIllumination, sizeof(data.selfIllumination));
+		data.selfIllumination[3] = 0.0f;
 	}
 	else
 	{
 		NLMISC::CRGBAF selfIllumination = NLMISC::CRGBAF(_AmbientGlobal);
 		for (uint i = 0; i < NL_OPENGL3_MAX_LIGHT; ++i)
 		{
-			if (_LightEnable[i])
+			if (_LightEnable[i] && (i == 0 || _LightMode[i] == CLight::DirectionalLight || i < m_VPBuiltinCurrent.NumPerPixelLights))
 				selfIllumination += NLMISC::CRGBAF(_UserLight[i].getAmbiant());
 		}
 		selfIllumination *= matDrv->Ambient;
@@ -615,7 +613,7 @@ void CDriverGL3::uploadObjectUBO()
 		data.selfIllumination[0] = selfIllumination.R;
 		data.selfIllumination[1] = selfIllumination.G;
 		data.selfIllumination[2] = selfIllumination.B;
-		data.selfIllumination[3] = 0.0f;
+		data.selfIllumination[3] = 1.0f;
 	}
 
 	// UV routing (from vertex buffer, only first 4 stages used by materials)
@@ -643,7 +641,7 @@ void CDriverGL3::uploadObjectUBO()
 	data.worldSpacePosition = m_VPWorldSpacePositionOutput ? 1 : 0;
 	data.numPerPixelLights = (sint32)m_VPBuiltinCurrent.NumPerPixelLights;
 	data.fogEnabled = m_VPBuiltinCurrent.Fog ? 1 : 0;
-	data._pad[0] = 0;
+	data.attenuationInFactors = drawLightAttenuationInFactors() ? 1 : 0;
 
 	// Upload. Draws that follow each other often have the same block (the passes of
 	// a material, interface draws with one matrix): the block of the draw before is

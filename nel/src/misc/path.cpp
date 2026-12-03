@@ -1027,6 +1027,33 @@ void CFileContainer::removeAllAlternativeSearchPath ()
 	NL_DISPLAY_PATH("PATH: CPath::RemoveAllAternativeSearchPath(): removed");
 }
 
+bool CPath::isAlternativeSearchPath(const std::string &path)
+{
+	return getInstance()->_FileContainer.isAlternativeSearchPath(path);
+}
+
+bool CFileContainer::isAlternativeSearchPath(const std::string &path)
+{
+	std::string newPath = standardizePath(path);
+	return std::find(_AlternativePaths.begin(), _AlternativePaths.end(), newPath) != _AlternativePaths.end();
+}
+
+bool CPath::removeAlternativeSearchPath(const std::string &path)
+{
+	return getInstance()->_FileContainer.removeAlternativeSearchPath(path);
+}
+
+bool CFileContainer::removeAlternativeSearchPath(const std::string &path)
+{
+	std::string newPath = standardizePath(path);
+	std::vector<std::string>::iterator it = std::find(_AlternativePaths.begin(), _AlternativePaths.end(), newPath);
+	if (it == _AlternativePaths.end())
+		return false;
+	_AlternativePaths.erase(it);
+	NL_DISPLAY_PATH("PATH: CPath::removeAlternativeSearchPath(%s): removed", newPath.c_str());
+	return true;
+}
+
 
 void CPath::addSearchPath (const string &path, bool recurse, bool alternative, class IProgressCallback *progressCallBack)
 {
@@ -1960,16 +1987,28 @@ std::string CFileContainer::getTemporaryDirectory()
 	static std::string path;
 	if (path.empty())
 	{
+		std::string tempDir;
+
+#ifdef NL_OS_WINDOWS
+		// in UTF-8: getenv gives the variable in the code page of the system, without the letters that page lacks
+		const wchar_t *temp = _wgetenv(L"TEMP");
+		const wchar_t *tmp = _wgetenv(L"TMP");
+
+		if (temp)
+			tempDir = wideToUtf8(temp);
+
+		if (tempDir.empty() && tmp)
+			tempDir = wideToUtf8(tmp);
+#else
 		const char *temp = getenv("TEMP");
 		const char *tmp = getenv("TMP");
-
-		std::string tempDir;
 
 		if (temp)
 			tempDir = temp;
 
 		if (tempDir.empty() && tmp)
 			tempDir = tmp;
+#endif
 
 #ifdef NL_OS_UNIX
 		if (tempDir.empty())
@@ -2158,6 +2197,41 @@ bool CFile::isSafeFilename (const string &filename, bool allowSubdirs)
 		return false;
 
 	return true;
+}
+
+bool CFile::hasWindowsDeviceName(const string &path)
+{
+	string::size_type start = 0;
+	for (;;)
+	{
+		// a colon ends a name too: Windows takes "COM1:" as the device, and "C:COM1" names COM1 after a drive
+		string::size_type end = path.find_first_of("/\\:", start);
+		if (end == string::npos)
+			end = path.size();
+
+		// the name before the first dot, without the spaces that end it
+		string::size_type nameEnd = path.find('.', start);
+		if (nameEnd == string::npos || nameEnd > end)
+			nameEnd = end;
+		while (nameEnd > start && path[nameEnd - 1] == ' ')
+			--nameEnd;
+		const string name = toUpperAscii(path.substr(start, nameEnd - start));
+
+		if (name == "CON" || name == "PRN" || name == "AUX" || name == "NUL" || name == "CONIN$" || name == "CONOUT$")
+			return true;
+		if (name.size() >= 4 && (name.compare(0, 3, "COM") == 0 || name.compare(0, 3, "LPT") == 0))
+		{
+			// a digit, or a superscript one, two or three (U+00B9, U+00B2, U+00B3)
+			const string number = name.substr(3);
+			if ((number.size() == 1 && number[0] >= '0' && number[0] <= '9') || number == "\xC2\xB9" || number == "\xC2\xB2"
+			    || number == "\xC2\xB3")
+				return true;
+		}
+
+		if (end == path.size())
+			return false;
+		start = end + 1;
+	}
 }
 
 bool CFile::isNetworkOrDevicePath(const string &path)
@@ -3240,8 +3314,9 @@ std::string CPath::makePathAbsolute( const std::string &relativePath, const std:
 				// parent directory
 				if (token == "..")
 				{
-					// remove last directory
-					directoryParts.pop_back();
+					// remove last directory, but not the root: a ".." above it stays at the root
+					if (directoryParts.size() > 1)
+						directoryParts.pop_back();
 				}
 				else
 				{
@@ -3374,6 +3449,106 @@ bool CFile::setExecutable(const std::string &filename)
 	}
 #endif
 	return true;
+}
+
+// Whether text is well-formed UTF-8: no overlong form, no surrogate, nothing past the last code point
+static bool isWellFormedUtf8(const std::string &text)
+{
+	size_t i = 0;
+	while (i < text.size())
+	{
+		const unsigned char c = (unsigned char)text[i];
+		uint32 length;
+		uint32 min;
+		uint32 cp;
+		if (c < 0x80)
+		{
+			++i;
+			continue;
+		}
+		if ((c & 0xE0) == 0xC0)
+		{
+			length = 2;
+			min = 0x80;
+			cp = c & 0x1F;
+		}
+		else if ((c & 0xF0) == 0xE0)
+		{
+			length = 3;
+			min = 0x800;
+			cp = c & 0x0F;
+		}
+		else if ((c & 0xF8) == 0xF0)
+		{
+			length = 4;
+			min = 0x10000;
+			cp = c & 0x07;
+		}
+		else
+		{
+			return false;
+		}
+		if (text.size() - i < length)
+			return false;
+		for (uint32 k = 1; k < length; ++k)
+		{
+			const unsigned char t = (unsigned char)text[i + k];
+			if ((t & 0xC0) != 0x80)
+				return false;
+			cp = (cp << 6) | (t & 0x3F);
+		}
+		if (cp < min || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
+			return false;
+		i += length;
+	}
+	return true;
+}
+
+bool CFile::isUsableFileName(const std::string &fileName, std::string *why)
+{
+	std::string reason;
+	if (fileName.empty())
+	{
+		reason = "it is empty";
+	}
+	else if (!isWellFormedUtf8(fileName))
+	{
+		reason = "it is not valid UTF-8";
+	}
+	else
+	{
+		for (size_t i = 0; i < fileName.size() && reason.empty(); ++i)
+		{
+			const unsigned char c = (unsigned char)fileName[i];
+			if (c < 0x20 || c == 0x7F)
+				reason = "it holds a control character";
+			else if (strchr("/\\:*?\"<>|", c))
+				reason = toString("it holds '%c', which a file name cannot hold on every system", (char)c);
+		}
+	}
+	if (reason.empty())
+	{
+		// Windows takes the part before the first dot, without the spaces that end it, for the device
+		std::string base = fileName.substr(0, fileName.find('.'));
+		while (!base.empty() && base[base.size() - 1] == ' ')
+			base.erase(base.size() - 1);
+		base = toLowerAscii(base);
+		bool device = base == "con" || base == "prn" || base == "aux" || base == "nul";
+		// COM and LPT with a digit, or with a superscript 1, 2 or 3
+		if (base.size() >= 4 && (base.compare(0, 3, "com") == 0 || base.compare(0, 3, "lpt") == 0))
+		{
+			const std::string number = base.substr(3);
+			device = device || (number.size() == 1 && number[0] >= '0' && number[0] <= '9') || number == "\xC2\xB9" || number == "\xC2\xB2"
+			    || number == "\xC2\xB3";
+		}
+		if (device)
+			reason = "it is the name of a device on Windows";
+	}
+	if (reason.empty())
+		return true;
+	if (why)
+		*why = reason;
+	return false;
 }
 
 bool CFile::deleteFile(const std::string &filename)

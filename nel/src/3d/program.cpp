@@ -76,6 +76,7 @@ IProgram::~IProgram()
 	m_DrvInfo.kill();
 }
 
+// clang-format off
 const char *CProgramIndex::Names[NUM_UNIFORMS] = 
 {
 	"modelView", 
@@ -386,9 +387,11 @@ const char *CProgramIndex::Names[NUM_UNIFORMS] =
 	"nlLightFactor5",
 	"nlLightFactor6",
 	"nlLightFactor7",
+	"nlAttenuationInFactors",
 	"nlMaterialDiffuse",
 	"nlMaterialSpecular",
 	"nlMaterialShininess",
+	"nlMaterialAmbient",
 	"pzbCameraPos",
 	"cameraWorldPos",
 	"nlLightMapScale",
@@ -416,6 +419,7 @@ const char *CProgramIndex::Names[NUM_UNIFORMS] =
 	"ppLight0SpotExp", "ppLight1SpotExp", "ppLight2SpotExp", "ppLight3SpotExp",
 	"ppLight4SpotExp", "ppLight5SpotExp", "ppLight6SpotExp", "ppLight7SpotExp"
 };
+// clang-format on
 
 void IProgram::buildInfo(CSource *source)
 {

@@ -41,6 +41,7 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
 #include <nel/misc/algo.h>
 #include <nel/misc/app_context.h>
@@ -102,6 +103,7 @@
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
 #include "../pipeline_max_export_common/edit_mesh_mod.h"
+#include "../pipeline_max_export_shape/lm_scene_build.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -583,24 +585,8 @@ static bool classifyTransitionGrid(CSceneClassContainer *ssc, SNodeTMCache &tmCa
 }
 
 // ---------------------------------------------------------------------------------------------
-// Max light objects (superclass 0x30). Storage decode (correlated against the reference igs'
-// point lights, light-by-light; see pipeline_max_design.md §10g):
-//   class (0x1011,0) = Omni, (0x1012,0) = target spot, (0x1013,0)/(0x1015,0) = directional,
-//   (0x1014,0) = free spot.
-//   ParamBlock (reference 0): omni 15-param layout: 0 = color (Point3 0..1), 1 = multiplier,
-//     6/7 = attenuation start/end. Spot 18-param layout: 0 = color, 4 = hotspot (degrees),
-//     5 = falloff (degrees), 9/10 = attenuation start/end.
-//   Object flag words (2-byte chunks): 0x2561 = affect diffuse, 0x2562 = USE ATTENUATION
-//     (discriminated by ref lights with atten (10,10) = off while carrying real pblock radii).
-//     affect-specular storage not yet located (every reference light has specular == diffuse);
-//     defaults to the affect-diffuse value pending the raw-intermediate reference round.
-//   Chunk 0x2600 (empty, presence flag) = "ambient only".
-//   AppData: 41654685 = animated light name (NEL3D_APPDATA_LM_ANIMATED_LIGHT; the values "Sun",
-//     "GlobalLight" and "(Use NelLight Modifier)" mean none), 41654687 = light group
-//     (NEL3D_APPDATA_LM_LIGHT_GROUP).
-
-#define NEL3D_APPDATA_LM_ANIMATED_LIGHT 41654685
-#define NEL3D_APPDATA_LM_LIGHT_GROUP 41654687
+// ParamBlock parameters of a scene object (the light decode is LMSCENE::convertRealtimeLight,
+// shared with the tools that list the lights of a scene)
 
 struct SPBlockParam
 {
@@ -631,208 +617,13 @@ static void readPBlockParams(CSceneClass *pblock, std::map<sint32, SPBlockParam>
 	}
 }
 
-// Objects' 2-byte flag words + presence flags.
-static bool lightWord(CSceneClass *obj, uint16 chunkId, uint16 &out)
-{
-	const CStorageContainer::TStorageObjectContainer &orphans = obj->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-	{
-		if (it->first != chunkId) continue;
-		CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second);
-		if (!raw || raw->Value.size() < 2) return false;
-		memcpy(&out, nlVectorData(raw->Value), 2);
-		return true;
-	}
-	return false;
-}
-
-static bool lightHasChunk(CSceneClass *obj, uint16 chunkId)
-{
-	const CStorageContainer::TStorageObjectContainer &orphans = obj->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-		if (it->first == chunkId) return true;
-	return false;
-}
-
-enum TMaxLightKind
-{
-	maxLightNone,
-	maxLightOmni,
-	maxLightTargetSpot,
-	maxLightFreeSpot,
-	maxLightDir
-};
-
-static TMaxLightKind maxLightKind(CSceneClass *obj)
-{
-	if (!obj || obj->classDesc()->superClassId() != SCLASS_LIGHT) return maxLightNone;
-	switch (obj->classDesc()->classId().a())
-	{
-	case 0x1011: return maxLightOmni;
-	case 0x1012: return maxLightTargetSpot;
-	case 0x1014: return maxLightFreeSpot;
-	case 0x1013:
-	case 0x1015: return maxLightDir;
-	}
-	fprintf(stderr, "WARNING: unknown light class %s, skipped\n", obj->classDesc()->classId().toString().c_str());
-	return maxLightNone;
-}
-
-// Replicates the PointLight part of buildInstanceGroup + SLightBuild::convertFromMaxLight for
-// one node. Returns false when the node is not a light or is a directional (skipped); sunLight
-// is set when a directional light carries the EXPORT_AS_SUN_LIGHT appdata.
+// The PointLight part of buildInstanceGroup + SLightBuild::convertFromMaxLight for one node,
+// on the light object as this exporter resolves it (LMSCENE::convertRealtimeLight). Returns false
+// when the node is not a light or is a directional (skipped); sunLight is set when a directional
+// light carries the EXPORT_AS_SUN_LIGHT appdata.
 static bool convertMaxLight(NL3D::CPointLightNamed &plNamed, INode &node, SNodeTMCache &tmCache, bool &sunLight)
 {
-	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
-	if (!n) return false;
-	CSceneClass *obj = baseObjectOf(node);
-	TMaxLightKind kind = maxLightKind(obj);
-	if (kind == maxLightNone) return false;
-
-	// Directional: only the sun check.
-	if (kind == maxLightDir)
-	{
-		if (getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_AS_SUN_LIGHT, 0) == 1)
-			sunLight = true;
-		return false;
-	}
-
-	// And if this light is checked to realtime export (default checked)
-	if (getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_REALTIME_LIGHT, 1) != 1)
-		return false;
-
-	std::map<sint32, SPBlockParam> params;
-	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
-	for (uint r = 0; rm && r < rm->nbReferences(); ++r)
-	{
-		CSceneClass *ref = dynamic_cast<CSceneClass *>(rm->getReference(r));
-		if (ref && ref->classDesc()->superClassId() == 0x8)
-		{
-			readPBlockParams(ref, params);
-			break; // reference 0 is the light's own param block
-		}
-	}
-	if (params.find(0) == params.end() || !params[0].IsPoint3)
-	{
-		fprintf(stderr, "WARNING: light '%s' without color param, skipped\n", ucstring(n->userName()).toUtf8().c_str());
-		return false;
-	}
-
-	// Color
-	NLMISC::CRGBAF nelFColor;
-	nelFColor.R = params[0].V[0];
-	nelFColor.G = params[0].V[1];
-	nelFColor.B = params[0].V[2];
-	nelFColor.A = 1.f;
-	NLMISC::CRGBA nelColor = nelFColor;
-
-	uint16 w = 0;
-	bool ambientOnly = lightHasChunk(obj, 0x2600);
-	// Affect-diffuse/specular storage is not located (0x2561 was a false lead: the outgame
-	// lights carry 0 there yet export colored diffuse in the raw intermediates). Every corpus
-	// light exports with both enabled — unconditional until a counterexample appears.
-	bool affectDiffuse = true;
-	bool affectSpecular = true;
-	bool useAtten = lightWord(obj, 0x2562, w) && w != 0;
-
-	NLMISC::CRGBA ambient(0, 0, 0), diffuse(0, 0, 0), specular(0, 0, 0);
-	if (ambientOnly)
-	{
-		ambient = nelColor;
-	}
-	else
-	{
-		if (affectDiffuse) diffuse = nelColor;
-		if (affectSpecular) specular = nelColor;
-	}
-
-	// Position from the node TM
-	Matrix3M nodeTM = getNodeTM(&node, tmCache);
-	NLMISC::CVector position(nodeTM.m[3][0], nodeTM.m[3][1], nodeTM.m[3][2]);
-
-	// Direction: target node when present, else -K of the node TM
-	NLMISC::CVector direction(0, 0, -1);
-	if (kind == maxLightTargetSpot)
-	{
-		INode *target = nullptr;
-		if (CControlLookAt *la = dynamic_cast<CControlLookAt *>(node.getReference(0)))
-			target = dynamic_cast<INode *>(la->targetNode());
-		if (target)
-		{
-			Matrix3M targetTM = getNodeTM(target, tmCache);
-			direction = NLMISC::CVector(targetTM.m[3][0], targetTM.m[3][1], targetTM.m[3][2]) - position;
-			direction.normalize();
-		}
-		else
-		{
-			fprintf(stderr, "WARNING: target spot '%s' without target node\n", ucstring(n->userName()).toUtf8().c_str());
-		}
-	}
-	else if (kind == maxLightFreeSpot)
-	{
-		// -Z row of the node TM (the NeL K column), normalized
-		direction = -NLMISC::CVector(nodeTM.m[2][0], nodeTM.m[2][1], nodeTM.m[2][2]);
-		direction.normalize();
-	}
-
-	// Attenuation radii
-	float rRadiusMin = 10.0f, rRadiusMax = 10.0f;
-	sint attenStartIdx = (kind == maxLightOmni) ? 6 : 9;
-	if (useAtten)
-	{
-		if (params.find(attenStartIdx) != params.end() && params.find(attenStartIdx + 1) != params.end())
-		{
-			rRadiusMin = params[attenStartIdx].V[0];
-			rRadiusMax = params[attenStartIdx + 1].V[0];
-		}
-		else
-		{
-			fprintf(stderr, "WARNING: light '%s' with attenuation but no radii params\n", ucstring(n->userName()).toUtf8().c_str());
-		}
-	}
-
-	// Fill the CPointLightNamed like the reference PointLight block.
-	plNamed.setPosition(position);
-	plNamed.setupAttenuation(rRadiusMin, rRadiusMax);
-	ambient.A = 255;
-	plNamed.setDefaultAmbient(ambient);
-	plNamed.setAmbient(ambient);
-	plNamed.setDefaultDiffuse(diffuse);
-	plNamed.setDiffuse(diffuse);
-	plNamed.setDefaultSpecular(specular);
-	plNamed.setSpecular(specular);
-
-	// GroupName
-	std::string anim = getScriptAppDataStr(n, NEL3D_APPDATA_LM_ANIMATED_LIGHT, "");
-	if (anim == "Sun" || anim == "GlobalLight" || anim == "(Use NelLight Modifier)")
-		anim.clear();
-	plNamed.AnimatedLight = anim;
-	plNamed.LightGroup = (uint32)getScriptAppDataInt(n, NEL3D_APPDATA_LM_LIGHT_GROUP, 0);
-
-	if (ambientOnly)
-	{
-		plNamed.setType(NL3D::CPointLight::AmbientLight);
-		plNamed.setAddAmbientWithSun(getScriptAppDataInt(n, NEL3D_APPDATA_REALTIME_AMBIENT_ADD_SUN, 0) == 1);
-	}
-	else if (kind == maxLightOmni)
-	{
-		plNamed.setType(NL3D::CPointLight::PointLight);
-	}
-	else
-	{
-		plNamed.setType(NL3D::CPointLight::SpotLight);
-		plNamed.setupSpotDirection(direction);
-		// rHotspot/rFallof: degrees -> the reference exporter's half-angle radians
-		float hotspot = 50.0f, fallsize = 45.0f;
-		sint hotIdx = 4, fallIdx = 5;
-		if (params.find(hotIdx) != params.end()) hotspot = params[hotIdx].V[0];
-		if (params.find(fallIdx) != params.end()) fallsize = params[fallIdx].V[0];
-		float rHotspot = (float)(NLMISC::Pi * hotspot / (2.0 * 180.0));
-		float rFallof = (float)(NLMISC::Pi * fallsize / (2.0 * 180.0));
-		plNamed.setupSpotAngle(rHotspot, rFallof);
-	}
-
-	return true;
+	return LMSCENE::convertRealtimeLight(plNamed, node, baseObjectOf(node), tmCache, sunLight);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1290,14 +1081,18 @@ struct SMeshTriFromCreated
 // faces (ig's cluster-containment link test operates on vertices only; appending faces would
 // change its cluster volumes — see edit_mesh_mod.h). Byte-preserving vs the pre-refactor
 // inline decode.
-static void applyEditMeshEdits(const SEditMeshEdits &e, std::vector<NLMISC::CVector> &verts, std::vector<SMeshTri> &tris)
+static void applyEditMeshEdits(const SEditMeshEdits &e, std::vector<NLMISC::CVector> &verts, std::vector<SMeshTri> &tris, const std::string &nodeName)
 {
 	std::vector<SMeshTriAdapter> adapted(tris.size());
 	for (size_t i = 0; i < tris.size(); ++i)
 	{
 		adapted[i].V[0] = tris[i].A; adapted[i].V[1] = tris[i].B; adapted[i].V[2] = tris[i].C;
 	}
-	EDITMESH::applyEdits(e, verts, adapted, SMeshTriFromCreated(), 0);
+	const uint notApplied = EDITMESH::applyEdits(e, verts, adapted, SMeshTriFromCreated(), 0);
+	if (notApplied)
+		fprintf(stderr, "WARNING: mesh '%s' Edit Mesh has %u clone, face or vertex delete records on vertices the "
+		                "evaluated mesh does not have or still uses; they are not applied\n",
+		    nodeName.c_str(), notApplied);
 	tris.resize(adapted.size());
 	for (size_t i = 0; i < adapted.size(); ++i)
 	{
@@ -1395,7 +1190,7 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 	for (uint i = (uint)opStack.size(); i > 0; --i)
 	{
 		if (opStack[i - 1].Type == 0)
-			applyEditMeshEdits(opStack[i - 1].Edits, objVerts, out.Tris);
+			applyEditMeshEdits(opStack[i - 1].Edits, objVerts, out.Tris, ucstring(n->userName()).toUtf8());
 		else
 			applyMirror(opStack[i - 1], objVerts, out.Tris);
 		if (dbgThis)
@@ -2056,13 +1851,61 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 }
 
 // ---------------------------------------------------------------------------------------------
+// Writes an instance group file. False, with an error line that names the file, when it cannot be opened or is not
+// written completely: the caller fails the run once its other files are written.
+static bool writeIgFile(NL3D::CInstanceGroup &ig, const std::string &outPath)
+{
+	try
+	{
+		NLMISC::COFile file;
+		if (!file.open(outPath))
+		{
+			std::cerr << "ERROR: cannot open output " << outPath << "\n";
+			return false;
+		}
+		ig.serial(file);
+		if (!file.close())
+		{
+			std::cerr << "ERROR: " << outPath << " is not written completely\n";
+			return false;
+		}
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		std::cerr << "ERROR: serial failed for " << outPath << ": " << e.what() << "\n";
+		return false;
+	}
+	if (g_verbose)
+		printf("OK %s (%u instances)\n", outPath.c_str(), ig.getNumInstance());
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// What takes the instance groups of a ligo brick, each as it is built: the export writes each into its file, the
+// conversion to a glTF keeps the bytes of each. name: the name of the group's file, without the extension. False when
+// the group is not taken (the sink says why): the run fails once the other groups are taken.
+struct ILigoIgSink
+{
+	virtual ~ILigoIgSink() { }
+	virtual bool take(const std::string &name, NL3D::CInstanceGroup &ig) = 0;
+};
+
+// The sink of the export: one <name>.ig per instance group, directly in the output folder (no "igs" folder under
+// it: the folder is the one of the instance groups for the caller, as in the flow of an ordinary scene).
+struct CLigoIgFiles : public ILigoIgSink
+{
+	std::string OutDir;
+	virtual bool take(const std::string &name, NL3D::CInstanceGroup &ig) NL_OVERRIDE
+	{
+		return writeIgFile(ig, NLMISC::CPath::standardizePath(OutDir, true) + name + ".ig");
+	}
+};
+
 // Ligo brick file classification and export (see the ligo brick export block above for the
-// per-mode contract). Returns 0 on success (including "nothing to export"), 1 on error — a
-// tagThisFile=false in the maxscript. Writes one <name>.ig per exported instance group directly
-// into outDir (no "igs" subdirectory: outDir already denotes the igs output for the caller, same
-// convention as the standalone per-file mode).
+// per-mode contract). Returns 0 on success (including "nothing to export"), 1 on error (a file the export script
+// does not tag as exported). Gives each instance group it builds to the sink, under the name of its file.
 static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const std::string &inputBase,
-                         const std::string &outDir, float cellSize)
+    ILigoIgSink &sink, float cellSize)
 {
 	std::vector<std::string> tokens;
 	{
@@ -2100,22 +1943,18 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 			// carry any casing (the corpus mixes "converted-164_eg" and "converted-164_EG"
 			// tags on nodes that belong to the same ig) — lowercaseCompare must stay true so
 			// exportIgForName lowercases each candidate node's igname before comparing.
+			// the file is named after the instance group: a name that cannot name a file in the output folder is an error
+			std::string unusable;
+			if (!NLMISC::CFile::isUsableFileName(igNames[i] + ".ig", &unusable))
+			{
+				std::cerr << "ERROR: instance group '" << igNames[i] << "': its name cannot name its file (" << unusable << "): rename it on its nodes\n";
+				ret = 1;
+				continue;
+			}
 			NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, igNames[i], /*lowercaseCompare*/ true, -1, cellSize, stats, /*includeXRefFirst*/ true);
 			if (!ig) continue;
-			std::string outPath = NLMISC::CPath::standardizePath(outDir, true) + igNames[i] + ".ig";
-			try
-			{
-				NLMISC::COFile file;
-				if (!file.open(outPath)) { std::cerr << "ERROR: cannot open output " << outPath << "\n"; delete ig; return 1; }
-				ig->serial(file);
-				file.close();
-				if (g_verbose) printf("OK %s (%u instances)\n", outPath.c_str(), ig->getNumInstance());
-			}
-			catch (const NLMISC::Exception &e)
-			{
-				std::cerr << "ERROR: serial failed for " << outPath << ": " << e.what() << "\n";
+			if (!sink.take(igNames[i], *ig))
 				ret = 1;
-			}
 			delete ig;
 		}
 		return ret;
@@ -2133,20 +1972,8 @@ static int exportLigoIg(CSceneClassContainer *ssc, SNodeTMCache &tmCache, const 
 			std::string zoneBaseName = tokens[1] + "-" + tokens[2] + "-" + tokens[3] + "-" + NLMISC::toString(zone);
 			NL3D::CInstanceGroup *ig = exportIgForName(ssc, tmCache, zoneBaseName, /*lowercaseCompare*/ true, zone, cellSize, stats, /*includeXRefFirst*/ true);
 			if (!ig) continue;
-			std::string outPath = NLMISC::CPath::standardizePath(outDir, true) + NLMISC::toLowerAscii(zoneBaseName) + ".ig";
-			try
-			{
-				NLMISC::COFile file;
-				if (!file.open(outPath)) { std::cerr << "ERROR: cannot open output " << outPath << "\n"; delete ig; return 1; }
-				ig->serial(file);
-				file.close();
-				if (g_verbose) printf("OK %s (%u instances)\n", outPath.c_str(), ig->getNumInstance());
-			}
-			catch (const NLMISC::Exception &e)
-			{
-				std::cerr << "ERROR: serial failed for " << outPath << ": " << e.what() << "\n";
+			if (!sink.take(NLMISC::toLowerAscii(zoneBaseName), *ig))
 				ret = 1;
-			}
 			delete ig;
 		}
 		return ret;
@@ -2591,13 +2418,6 @@ static int infoIg(const char *path)
 // ---------------------------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------------------------
-// Entry point for the max2gltf writer (pipeline_max_export_gltf compiles this file with
-// PMB_IG_NO_MAIN): run exactly the standalone-mode flow — distinct-ig-name scan in scene order,
-// tree-walk-ordered selection, buildInstanceGroup — and hand back each built CInstanceGroup's
-// serialized bytes. The bytes ride the glTF as the lossless nel_igs blob (same dual-
-// representation rule as animation tracks: structural node tags for artists, the blob for the
-// byte-exact roundtrip). Loads the .max through this tool's own loader/registry — independent
-// of the caller's scene state. Returns the number of igs built, or -1 on load failure.
 // Companion setter for the entry below: the .ps shape search paths (the standalone tool's
 // --ps-path flag) — the FX-instance clusterize test resolves .ps shapes through these.
 void pmbIgAddPsSearchPath(const std::string &path)
@@ -2605,8 +2425,47 @@ void pmbIgAddPsSearchPath(const std::string &path)
 	g_psSearchPaths.push_back(path);
 }
 
-int pmbExportIgsForGltf(PMAXLOAD::SLoadedMax &lm,
-                        std::vector<std::pair<std::string, std::vector<uint8> > > &igsOut)
+// The bytes of an instance group as its file holds them, added to the list under the name of the file (without the
+// extension). False, with an error line, when the group does not serialize.
+static bool igToBytes(const std::string &name, NL3D::CInstanceGroup &ig,
+    std::vector<std::pair<std::string, std::vector<uint8> > > &out)
+{
+	try
+	{
+		NLMISC::CMemStream ms;
+		ig.serial(ms);
+		out.push_back(std::make_pair(name, std::vector<uint8>(ms.buffer(), ms.buffer() + ms.length())));
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		fprintf(stderr, "ERROR: ig serial failed for %s: %s\n", name.c_str(), e.what());
+		return false;
+	}
+	return true;
+}
+
+// The sink of the conversion to a glTF: the bytes of each instance group of a ligo brick.
+struct CLigoIgBytes : public ILigoIgSink
+{
+	std::vector<std::pair<std::string, std::vector<uint8> > > *Out;
+	virtual bool take(const std::string &name, NL3D::CInstanceGroup &ig) NL_OVERRIDE
+	{
+		return igToBytes(name, ig, *Out);
+	}
+};
+
+// Entry point for the conversion to a glTF (pipeline_max_export_gltf compiles this file with PMB_IG_NO_MAIN): the
+// flow of this tool over the scene the caller loaded, each instance group as the name of its file and the bytes the
+// file would hold. The bytes ride the glTF as the nel_igs list (the tags on the nodes are the view for an artist, the
+// list is what an export of the glTF writes). ligoMode: the flow of a ligo brick, by the name of the file at
+// inputPath and with the cell size, as this tool runs it with --ligo; else the flow of an ordinary scene. The two
+// differ in the names of the groups (lower case for a brick), in which nodes a group takes and in what order, and
+// for a transition in which groups are built and where their instances are: a brick converted by the flow of an
+// ordinary scene carries groups that are not the brick's.
+// Returns 0, or 1 when a group was not built or not taken (an error line says which and why): the list holds the
+// others, as the tool writes the other files before it fails.
+int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode, float cellSize,
+    std::vector<std::pair<std::string, std::vector<uint8> > > &igsOut)
 {
 	// The XRef machinery below resolves referenced scenes against g_registry — point it at the
 	// shared registry the caller's scene was parsed with.
@@ -2616,6 +2475,16 @@ int pmbExportIgsForGltf(PMAXLOAD::SLoadedMax &lm,
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
 	tmCache.SceneRoot = ssc->scene()->rootNode();
+
+	int ret = 0;
+	if (ligoMode)
+	{
+		CLigoIgBytes sink;
+		sink.Out = &igsOut;
+		ret = exportLigoIg(ssc, tmCache, NLMISC::CFile::getFilenameWithoutExtension(inputPath), sink, cellSize);
+		g_registry = prevReg;
+		return ret;
+	}
 
 	std::vector<std::string> igNames;
 	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
@@ -2636,27 +2505,20 @@ int pmbExportIgsForGltf(PMAXLOAD::SLoadedMax &lm,
 		                                            /*cellSize*/ 160.0f, stats,
 		                                            /*includeXRefFirst*/ false);
 		if (!ig) continue;
-		try
-		{
-			NLMISC::CMemStream ms;
-			ig->serial(ms);
-			std::vector<uint8> bytes(ms.buffer(), ms.buffer() + ms.length());
-			igsOut.push_back(std::make_pair(igNames[igIdx], bytes));
-		}
-		catch (const NLMISC::Exception &e)
-		{
-			fprintf(stderr, "ERROR: ig serial failed for %s: %s\n", igNames[igIdx].c_str(), e.what());
-		}
+		if (!igToBytes(igNames[igIdx], *ig, igsOut))
+			ret = 1;
 		delete ig;
 	}
 
 	g_registry = prevReg;
-	return (int)igsOut.size();
+	return ret;
 }
 
 #ifndef PMB_IG_NO_MAIN
 int main(int argc, char **argv)
 {
+	// the arguments in UTF-8, whatever the code page of the system: the editor gives paths in any script
+	NLMISC::CUtf8Arguments utf8Arguments(argc, argv);
 	if (!NLMISC::INelContext::isContextInitialised())
 		new NLMISC::CApplicationContext();
 
@@ -2811,7 +2673,9 @@ int main(int argc, char **argv)
 	{
 		std::string inputBase = NLMISC::CFile::getFilenameWithoutExtension(maxFile);
 		NLMISC::CFile::createDirectoryTree(outDir);
-		return exportLigoIg(ssc, tmCache, inputBase, outDir, cellSize);
+		CLigoIgFiles files;
+		files.OutDir = outDir;
+		return exportLigoIg(ssc, tmCache, inputBase, files, cellSize);
 	}
 
 	// --- Scan all objects for distinct ig names, in scene order (ig_export.ms).
@@ -2837,6 +2701,15 @@ int main(int argc, char **argv)
 	{
 		const std::string &igName = igNames[igIdx];
 
+		// the file is named after the instance group: a name that cannot name a file in the output folder is an error
+		std::string unusable;
+		if (!NLMISC::CFile::isUsableFileName(igName + ".ig", &unusable))
+		{
+			std::cerr << "ERROR: instance group '" << igName << "': its name cannot name its file (" << unusable << "): rename it on its nodes\n";
+			ret = 1;
+			continue;
+		}
+
 		// Selection: geometry, then lights, then helpers (selectmore passes; selection arrays
 		// keep selection order). Reuses the shared tree-walk-ordered selector (the standalone
 		// process/ig maxscript doesn't do the XRef-first pass — that lives in the ligo
@@ -2848,25 +2721,9 @@ int main(int argc, char **argv)
 		if (!ig) continue;
 
 		std::string outPath = NLMISC::CPath::standardizePath(outDir, true) + igName + ".ig";
-		try
-		{
-			NLMISC::COFile file;
-			if (!file.open(outPath))
-			{
-				std::cerr << "ERROR: cannot open output " << outPath << "\n";
-				delete ig;
-				return 1;
-			}
-			ig->serial(file);
-			file.close();
-			if (g_verbose)
-				printf("OK %s (%u instances)\n", outPath.c_str(), ig->getNumInstance());
-		}
-		catch (const NLMISC::Exception &e)
-		{
-			std::cerr << "ERROR: serial failed for " << outPath << ": " << e.what() << "\n";
+		// a file that is not written fails the run once the others are written
+		if (!writeIgFile(*ig, outPath))
 			ret = 1;
-		}
 		delete ig;
 	}
 

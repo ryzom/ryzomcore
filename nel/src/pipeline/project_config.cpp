@@ -30,9 +30,12 @@
 
 #include <algorithm>
 
+#include <nel/misc/common.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/path.h>
 #include <nel/misc/config_file.h>
+
+#include "nel/pipeline/asset_paths.h"
 
 using namespace std;
 using namespace NLMISC;
@@ -41,14 +44,17 @@ namespace NLPIPELINE {
 
 TPathString CProjectConfig::s_AssetConfigPath;
 TPathString CProjectConfig::s_ProjectConfigPath;
+std::string CProjectConfig::s_ProjectRoot;
 std::vector<NLMISC::CConfigFile *> CProjectConfig::s_ConfigFiles;
 std::vector<TPathString> CProjectConfig::s_ConfigPaths;
+std::vector<std::string> CProjectConfig::s_Problems;
 CProjectConfig CProjectConfig::s_Instance;
 uint32 CProjectConfig::s_AssetConfigModification;
 uint32 CProjectConfig::s_ProjectConfigModification;
 CProjectConfig::Flags CProjectConfig::s_InitFlags = (CProjectConfig::Flags)0;
 std::string CProjectConfig::s_ProjectName;
 
+// The alternative CPath search paths this configuration added, and removes on release
 static std::set<TPathString> s_SearchPaths;
 
 void CProjectConfig::cleanup()
@@ -63,32 +69,60 @@ CProjectConfig::~CProjectConfig()
 	cleanup();
 }
 
+// A name in a directory of the walk: "/" + name in the root of a POSIX file system, no "//"
+static TPathString childOf(const TPathString &dir, const char *name)
+{
+	TPathString res = dir;
+	if (res != "/")
+		res += "/";
+	res += name;
+	return res;
+}
+
 bool CProjectConfig::init(const std::string &asset, Flags flags, bool partial)
 {
+	// A failed init leaves nothing of the previous one, and nothing of its own when a file it loads throws
+	try
+	{
+		if (initFrom(asset, flags, partial))
+			return true;
+	}
+	catch (...)
+	{
+		release();
+		throw;
+	}
+	release();
+	return false;
+}
+
+bool CProjectConfig::initFrom(const std::string &asset, Flags flags, bool partial)
+{
 	TPathString rootPath = NLMISC::CPath::standardizePath(asset, false);
-	TPathString configPath = rootPath + "/nel.cfg";
-	TPathString projectPath = rootPath + "/.nel";
+	TPathString configPath = childOf(rootPath, "nel.cfg");
+	TPathString projectPath = childOf(rootPath, ".nel");
 	while (!CFile::fileExists(configPath) && !CFile::isDirectory(projectPath))
 	{
 		std::string::size_type sep = CFile::getLastSeparator(rootPath);
-		if (sep == string::npos)
+		if (sep == string::npos || rootPath == "/")
 			return false;
 
-		rootPath = rootPath.substr(0, sep);
+		// the root of a POSIX file system is a directory of the walk too, as CAssetPaths::findProjectRoot takes it
+		rootPath = sep == 0 ? TPathString("/") : TPathString(rootPath.substr(0, sep));
 		if (rootPath.empty())
 			return false;
 
-		configPath = rootPath + "/nel.cfg";
-		projectPath = rootPath + "/.nel";
+		configPath = childOf(rootPath, "nel.cfg");
+		projectPath = childOf(rootPath, ".nel");
 	}
 	if (CFile::fileExists(configPath))
 	{
-		rootPath += "/";
+		rootPath = childOf(rootPath, "");
 		projectPath = TPathString();
 	}
 	else
 	{
-		rootPath += "/graphics/";
+		rootPath = childOf(rootPath, "graphics/");
 		configPath = rootPath + "nel.cfg";
 		if (!CFile::fileExists(configPath))
 			return false;
@@ -174,14 +208,41 @@ bool CProjectConfig::init(const std::string &asset, Flags flags, bool partial)
 	s_ProjectName = projectName;
 	s_ConfigPaths = configRootPaths;
 
+	// The project root: the nearest parent directory of the asset holding a '.nel' directory, independent of
+	// where the walk above found 'nel.cfg' (in the '.nel' layout an asset under graphics finds graphics/nel.cfg first).
+	// The one rule of CAssetPaths, the root of a POSIX file system included.
+	s_ProjectRoot = CAssetPaths::findProjectRoot(asset);
+
 	std::map<std::string, CConfigFile *> configFiles;
 	for (std::vector<TPathString>::iterator it(configRootPaths.begin()), end(configRootPaths.end()); it != end; ++it)
 	{
 		const std::string &dir = *it;
 		const std::string &cfgPath = *it + "nel.cfg";
 		CConfigFile *cfgFile = new CConfigFile();
-		cfgFile->load(cfgPath);
-		std::string identifier = cfgFile->getVar("Identifier").asString();
+		try
+		{
+			cfgFile->load(cfgPath);
+		}
+		catch (...)
+		{
+			// not kept, and init releases the rest
+			delete cfgFile;
+			throw;
+		}
+		CConfigFile::CVar *identifierVar = cfgFile->getVarPtr("Identifier");
+		std::string identifier;
+		if (identifierVar && identifierVar->Type == CConfigFile::CVar::T_STRING && identifierVar->size() == 1)
+			identifier = identifierVar->asString();
+		if (identifier.empty())
+		{
+			// The rest of the file is used; only what the identifier is for cannot be done
+			s_Problems.push_back(toString("'%s' has no Identifier, so the environment variable that names its folder is not set; "
+			                              "add a line Identifier = \"<project name>\"; to the file",
+			    cfgPath.c_str()));
+			nlwarning("%s", s_Problems.back().c_str());
+			s_ConfigFiles.push_back(cfgFile);
+			continue;
+		}
 		if (configFiles.find(identifier) != configFiles.end()) // Identifier already exists
 		{
 			if (dir == rootPath)
@@ -189,6 +250,7 @@ bool CProjectConfig::init(const std::string &asset, Flags flags, bool partial)
 				// Replace config that was already added, asset root gets priority
 				std::vector<NLMISC::CConfigFile *>::iterator old = std::find(s_ConfigFiles.begin(), s_ConfigFiles.end(), configFiles[identifier]);
 				uint idx = old - s_ConfigFiles.begin();
+				delete *old;
 				s_ConfigFiles.erase(old);
 				s_ConfigPaths.erase(s_ConfigPaths.begin() + idx);
 			}
@@ -196,6 +258,7 @@ bool CProjectConfig::init(const std::string &asset, Flags flags, bool partial)
 			{
 				// Skip, first listed config gets priority
 				s_ConfigPaths.erase(s_ConfigPaths.begin() + s_ConfigFiles.size());
+				delete cfgFile;
 				continue;
 			}
 		}
@@ -224,18 +287,21 @@ void CProjectConfig::searchDirectories(const char *var)
 	{
 		CConfigFile *cfg = s_ConfigFiles[i];
 		const TPathString &dir = s_ConfigPaths[i];
-		CConfigFile::CVar *paths = cfg->getVarPtr(var);
-		if (paths)
+		CConfigFile::CVar *pathvar = cfg->getVarPtr(var);
+		if (pathvar)
 		{
-			for (uint i = 0; i < paths->size(); i++)
+			for (uint j = 0; j < pathvar->size(); j++)
 			{
-				TPathString path = paths->asString(i);
+				TPathString path = pathvar->asString(j);
 				if (!CPath::isAbsolutePath(path)) path = dir + path;
 				path = CPath::standardizePath(path);
 				if (s_SearchPaths.find(path) == s_SearchPaths.end())
 				{
+					// Only a directory that was not an alternative search path before is ours to remove on release
+					bool before = CPath::isAlternativeSearchPath(path);
 					CPath::addSearchPath(path);
-					s_SearchPaths.insert(path);
+					if (!before && CPath::isAlternativeSearchPath(path))
+						s_SearchPaths.insert(path);
 				}
 			}
 		}
@@ -244,9 +310,66 @@ void CProjectConfig::searchDirectories(const char *var)
 
 void CProjectConfig::release()
 {
+	// Remove what init added, and nothing else: the search paths of other parts of the process stay
+	for (std::set<TPathString>::iterator it(s_SearchPaths.begin()), end(s_SearchPaths.end()); it != end; ++it)
+		CPath::removeAlternativeSearchPath(*it);
 	s_SearchPaths.clear();
-	CPath::clearMap();
 	cleanup();
+	// Forget the loaded configuration, so the next init loads it again (and adds its paths again)
+	s_AssetConfigPath = TPathString();
+	s_AssetConfigModification = 0;
+	s_ProjectConfigPath = TPathString();
+	s_ProjectConfigModification = 0;
+	s_InitFlags = (CProjectConfig::Flags)0;
+	s_ProjectName.clear();
+	s_ProjectRoot.clear();
+	s_ConfigPaths.clear();
+	s_Problems.clear();
+}
+
+void CProjectConfig::getProblems(std::vector<std::string> &problems)
+{
+	problems.insert(problems.end(), s_Problems.begin(), s_Problems.end());
+}
+
+std::string CProjectConfig::getAssetRoot()
+{
+	return CFile::getPath(s_AssetConfigPath);
+}
+
+std::string CProjectConfig::getProjectRoot()
+{
+	return s_ProjectRoot;
+}
+
+void CProjectConfig::getSearchPaths(std::vector<std::string> &paths, const char *var)
+{
+	std::set<std::string> deduplicate;
+	for (uint i = 0; i < s_ConfigFiles.size(); ++i)
+	{
+		CConfigFile *cfg = s_ConfigFiles[i];
+		const TPathString &dir = s_ConfigPaths[i];
+		CConfigFile::CVar *pathvar = cfg->getVarPtr(var);
+		if (pathvar)
+		{
+			for (uint j = 0; j < pathvar->size(); j++)
+			{
+				TPathString path = pathvar->asString(j);
+				if (!CPath::isAbsolutePath(path)) path = dir + path;
+				path = CPath::standardizePath(path);
+				if (deduplicate.find(path) == deduplicate.end())
+				{
+					paths.push_back(path);
+					deduplicate.insert(path);
+				}
+			}
+		}
+	}
+}
+
+void CProjectConfig::getDatabaseTextureSearchPaths(std::vector<std::string> &paths)
+{
+	getSearchPaths(paths, "DatabaseTextureSearchPaths");
 }
 
 } /* namespace NLPIPELINE */

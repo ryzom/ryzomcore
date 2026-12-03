@@ -3,6 +3,7 @@
  * \brief CScene
  * \date 2012-08-18 19:25GMT
  * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
  * CScene
  */
 
@@ -112,8 +113,39 @@ public:
 
 	/// Use while parsing to get an object by it's index
 	CSceneClass *getByStorageIndex(uint32 index) const;
-	/// Use while building to get an index for an object
+	/// Use while building to get an index for an object. Throws EStorage (after a warning that
+	/// names the object) for an object that is not in the container.
 	uint32 getOrCreateStorageIndex(CSceneClass *storageObject);
+	/// The storage index of an object while the scene is parsed (from the index parse makes of the
+	/// objects in storage order), for edits that write a raw storage index (TEXMAP_TAB elements) and
+	/// the checks of a material assignment. False when the object is not in the container.
+	bool findStorageIndex(const CSceneClass *storageObject, uint32 &index) const;
+	/// Number of objects in storage order
+	inline uint32 storageObjectCount() const { return (uint32)m_StorageObjectByIndex.size(); }
+
+	/// Adds an object to a parsed scene, stored just before the scene object: the last object of a file,
+	/// which no object of any file of the graphics repository refers to, so that no stored reference of
+	/// the file changes. The content is the chunks of the object as a file stores them, its references
+	/// written as the storage indices the objects have after the call: the new object takes the index
+	/// the scene object had (storageObjectCount() - 1 before the call), the scene object moves up by
+	/// one; an object may refer to objects added before it and to those of the file. The class is
+	/// classIndex of the file's class directory (or the fixed ids of the modifier stack objects). The
+	/// object is read from the content and parsed, and is then an object of the scene like the others.
+	/// The modelling program stores a new object before the objects that use it and numbers the file
+	/// again; this place is another order of the same objects (references to an object stored later are
+	/// common in the files it writes itself). Returns NULL with why, and nothing changed, when the scene
+	/// is of a version whose layouts are not known (CSceneClass::layoutVersionKnown), the class index is
+	/// not of the directory, the content does not read as chunks, or a reference of the content (its
+	/// reference chunks; the parent of a node) names no object the scene holds after the call, or one
+	/// that cannot be referenced (a negative reference slot, references stored both ways, and a node
+	/// that is its own parent or has no parent, version or name among them: what the parse of the new
+	/// object would stop the process on).
+	/// The classes that make new objects are proven on files of version 0x200e, and what they write was
+	/// opened in that version of the modelling program. A file of the later known version, 0x2012, takes
+	/// new objects too; that such a file opens in its version of the program has not been verified, which
+	/// is logged once per scene and given in \a unverified when the caller asks for it (empty for a file
+	/// of version 0x200e).
+	CSceneClass *appendObject(uint16 classIndex, const std::vector<uint8> &content, std::string &why, std::string *unverified = NULL);
 
 	/// TODO: Evaluate the references tree to build new indexes.
 
@@ -135,6 +167,11 @@ private:
 	std::map<CSceneClass *, uint32> m_StorageObjectToIndex;
 
 	BUILTIN::CSceneImpl *m_BuiltinScene;
+
+	/// The version parse was called with: an object added later is parsed with the same
+	uint16 m_ParseVersion;
+	/// appendObject said what is not verified of this scene
+	bool m_AppendWarned;
 
 }; /* class CSceneClassContainer */
 

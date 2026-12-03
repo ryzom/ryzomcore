@@ -278,12 +278,30 @@ bool ICommand::executeArgs(const std::string &commandName, const std::vector<std
 	}
 }
 
-struct CCommandRegistry::TCommandParams
+bool ICommand::parseCommandLine(const std::string &commandLine, std::vector<CParsedCommand> &commands, CLog &log, bool quiet)
 {
-	string			CommandName;
-	string			RawCommandString;
-	vector<string>	CommandArgs;
-};
+	return CCommandRegistry::getInstance().parseCommandLine(commandLine, commands, log, quiet);
+}
+
+bool ICommand::executeParsed(const CParsedCommand &command, CLog &log, bool quiet, bool human)
+{
+	try
+	{
+		return CCommandRegistry::getInstance().executeParsed(command, log, quiet, human);
+	}
+	catch (const exception &e)
+	{
+		log.displayNL("Command '%s' thrown an exception :", command.CommandName.c_str());
+		log.displayNL("%s", e.what());
+
+		return false;
+	}
+}
+
+bool ICommand::composeCommandLine(const std::string &commandName, const std::vector<std::string> &args, std::string &commandLine)
+{
+	return CCommandRegistry::getInstance().composeCommandLine(commandName, args, commandLine);
+}
 
 bool CCommandRegistry::execute (const std::string &commandWithArgs, CLog &log, bool quiet, bool human)
 {
@@ -292,13 +310,49 @@ bool CCommandRegistry::execute (const std::string &commandWithArgs, CLog &log, b
 		log.displayNL ("Executing command : '%s'", commandWithArgs.c_str());
 	}
 
+	// nothing runs when the line cannot be read
+	vector<CParsedCommand> commands;
+	if (!parseCommandLineInternal(commandWithArgs, commands, log, quiet))
+		return false;
+
+	bool ret = true;
+
+	for (uint u = 0; u < commands.size(); u++)
+	{
+		// every command runs, even after one failed, as before
+		bool res = executeParams(commands[u], log, quiet, human);
+		ret = ret && res;
+	}
+
+	// false if at least one command returned false
+	return ret;
+}
+
+bool CCommandRegistry::parseCommandLine(const std::string &commandLine, std::vector<CParsedCommand> &commands, CLog &log, bool quiet)
+{
+	if (parseCommandLineInternal(commandLine, commands, log, quiet))
+		return true;
+	commands.clear();
+	return false;
+}
+
+bool CCommandRegistry::executeParsed(const CParsedCommand &command, CLog &log, bool quiet, bool human)
+{
+	if (!quiet)
+		log.displayNL("Executing command : '%s'", command.RawCommandString.c_str());
+	return executeParams(command, log, quiet, human);
+}
+
+bool CCommandRegistry::parseCommandLineInternal(const std::string &commandWithArgs, std::vector<CParsedCommand> &commands, CLog &log, bool quiet)
+{
+	commands.clear();
+
 	// true to indicate that '"', ';' and '\' are special character sequence control
 	bool allowControlChar= true;
 	// Start of each command in the command line
 	string::size_type commandBegin = 0;
 
 	// convert the buffer into string vector
-	vector<TCommandParams>	commands;
 	bool firstArg = true;
 	uint i = 0;
 	for(;;)
@@ -319,9 +373,12 @@ bool CCommandRegistry::execute (const std::string &commandWithArgs, CLog &log, b
 
 		// get param
 		string arg;
+		// an argument in quotes is kept when it is empty
+		bool quoted = false;
 		if (allowControlChar && commandWithArgs[i] == '\"')
 		{
 			// starting with a quote "
+			quoted = true;
 			i++;
 			for(;;)
 			{
@@ -405,12 +462,12 @@ bool CCommandRegistry::execute (const std::string &commandWithArgs, CLog &log, b
 			}
 		}
 
-		if (!arg.empty())
+		if (!arg.empty() || quoted)
 		{
 			if (firstArg)
 			{
 				// the first arg is the command
-				TCommandParams cp;
+				CParsedCommand cp;
 				cp.CommandName = arg;
 				commands.push_back(cp);
 				firstArg = false;
@@ -441,20 +498,10 @@ end:
 	if (!commands.empty() && commands.back().RawCommandString.empty())
 		commands.back().RawCommandString = string(commandWithArgs.begin()+commandBegin, commandWithArgs.begin()+i);
 
-	bool ret = true;
-
-	for (uint u = 0; u < commands.size (); u++)
-	{
-		// every command runs, even after one failed, as before
-		bool res = executeParams(commands[u], log, quiet, human);
-		ret = ret && res;
-	}
-
-	// false if at least one command returned false
-	return ret;
+	return true;
 }
 
-bool CCommandRegistry::executeParams(const TCommandParams &cp, CLog &log, bool quiet, bool human)
+bool CCommandRegistry::executeParams(const CParsedCommand &cp, CLog &log, bool quiet, bool human)
 {
 	// find the command
 	// check for object name
@@ -496,15 +543,19 @@ bool CCommandRegistry::executeParams(const TCommandParams &cp, CLog &log, bool q
 	return res;
 }
 
-/// An argument as the command line parser would have read it: quoted when it has a space, a
-/// quote, a backslash or a semicolon, so the raw command string of the command reads back right.
-static std::string quoteCommandArg(const std::string &arg)
+std::string ICommand::escapeArg(const std::string &arg)
 {
+	// in quotes when it is empty or has a character the parser reads as syntax
 	if (!arg.empty() && arg.find_first_of(" \t\n\r\"\\;") == string::npos)
 		return arg;
 	std::string quoted = "\"";
 	for (string::size_type i = 0; i < arg.size(); ++i)
 	{
+		if (arg[i] == '\n')
+		{
+			quoted += "\\n";
+			continue;
+		}
 		if (arg[i] == '\"' || arg[i] == '\\')
 			quoted += '\\';
 		quoted += arg[i];
@@ -513,19 +564,37 @@ static std::string quoteCommandArg(const std::string &arg)
 	return quoted;
 }
 
+bool CCommandRegistry::composeCommandLine(const std::string &commandName, const std::vector<std::string> &args, std::string &commandLine)
+{
+	// the name is read with control characters on, whatever the command
+	commandLine = ICommand::escapeArg(commandName);
+	const bool controlChar = isControlCharForCommandEnabled(commandName);
+	bool readsBack = true;
+	for (uint i = 0; i < args.size(); ++i)
+	{
+		commandLine += ' ';
+		if (controlChar)
+		{
+			commandLine += ICommand::escapeArg(args[i]);
+		}
+		else
+		{
+			if (args[i].empty() || args[i].find_first_of(" \t\n\r") != string::npos)
+				readsBack = false;
+			commandLine += args[i];
+		}
+	}
+	return readsBack;
+}
+
 bool CCommandRegistry::executeArgs(const std::string &commandName, const std::vector<std::string> &args, CLog &log, bool quiet, bool human)
 {
-	TCommandParams cp;
+	CParsedCommand cp;
 	cp.CommandName = commandName;
 	cp.CommandArgs = args;
 	// the raw command string is what a user would have typed for these arguments; a command that
 	// reads the raw string rather than the arguments gets the same values
-	cp.RawCommandString = commandName;
-	for (uint i = 0; i < args.size(); ++i)
-	{
-		cp.RawCommandString += ' ';
-		cp.RawCommandString += quoteCommandArg(args[i]);
-	}
+	composeCommandLine(commandName, args, cp.RawCommandString);
 	if (!quiet)
 		log.displayNL("Executing command : '%s'", cp.RawCommandString.c_str());
 	return executeParams(cp, log, quiet, human);

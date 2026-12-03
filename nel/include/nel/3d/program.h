@@ -177,6 +177,7 @@ struct CProgramFeatures
 // Not used for parameters of specific nl3d programs
 struct CProgramIndex
 {
+	// clang-format off
 	enum TName
 	{
 		ModelView, 
@@ -487,9 +488,11 @@ struct CProgramIndex
 		NlLightFactor5,
 		NlLightFactor6,
 		NlLightFactor7,
+		NlAttenuationInFactors,
 		NlMaterialDiffuse,
 		NlMaterialSpecular,
 		NlMaterialShininess,
+		NlMaterialAmbient,
 		PzbCameraPos,
 		CameraWorldPos,
 		NlLightMapScale,
@@ -519,6 +522,7 @@ struct CProgramIndex
 
 		NUM_UNIFORMS
 	};
+	// clang-format on
 	static const char *Names[NUM_UNIFORMS];
 	uint Indices[NUM_UNIFORMS];
 };

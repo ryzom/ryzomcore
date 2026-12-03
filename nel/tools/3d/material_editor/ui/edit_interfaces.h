@@ -1,0 +1,762 @@
+/**
+ * \file edit_interfaces.h
+ * \brief What the panels and the view of the NeL Material Editor need from an open model: the
+ * material being edited, the materials of the model, the model itself and the session of open
+ * models. ui/document_binding.h implements them over the documents of doc/; the tests of the
+ * panels have one in memory (tests/memory_document.h).
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_MATERIAL_EDITOR_EDIT_INTERFACES_H
+#define NL_MATERIAL_EDITOR_EDIT_INTERFACES_H
+
+#include <QHash>
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+#include <nel/misc/matrix.h>
+#include <nel/misc/smart_ptr.h>
+#include <nel/3d/zone.h>
+
+#include <map>
+#include <memory>
+
+#include "nel_material/material_catalogue.h"
+#include "nel_material/material_logic.h"
+#include "nel_material/material_params.h"
+#include "widgets/texture_select_dialog.h"
+
+#include "doc/node_props.h"
+#include "doc/scene_node.h"
+
+#include <string>
+#include <vector>
+
+class QUndoStack;
+
+namespace NL3D {
+class CAnimation;
+class CMaterial;
+class IShape;
+}
+
+namespace NLMTL {
+
+/// A key of the catalogue in a QHash (found by argument dependent lookup).
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+inline size_t qHash(const CParamKey &key, size_t seed = 0)
+#else
+inline uint qHash(const CParamKey &key, uint seed = 0)
+#endif
+{
+	return ::qHash(((uint)key.Param * 64u + (uint)key.Field) * 8u + (uint)key.Standard, seed);
+}
+
+} // namespace NLMTL
+
+/// A material inside a document: stable across edits, undo and save, never reused for another
+/// material of the same document. 0 is no material.
+typedef quint64 TMaterialId;
+
+/**
+ * How an edit came about, after the convention of the widgets (widgets/interaction.h). A gesture
+ * (a spinner drag, a session of the colour selector) is one interaction: Begin, any number of
+ * Update, then End (kept) or Cancel (dropped; the panel has sent the value from before the gesture
+ * as an Update first). The edit target makes one undo step of an interaction, whatever the number
+ * of updates and keys in it. A Single edit is an undo step of its own.
+ */
+struct SInteraction
+{
+	enum TPhase
+	{
+		Single,
+		Begin,
+		Update,
+		End,
+		Cancel
+	};
+
+	TPhase Phase = Single;
+	/// The same for every phase of one gesture; 0 for Single.
+	quint64 Id = 0;
+
+	static SInteraction single() { return SInteraction(); }
+	static SInteraction make(TPhase phase, quint64 id)
+	{
+		SInteraction interaction;
+		interaction.Phase = phase;
+		interaction.Id = id;
+		return interaction;
+	}
+	/// A new id for a gesture, never 0, unique in the process.
+	static quint64 newId();
+};
+
+/// The preset buttons of the script, each one undo step.
+enum TPresetKind
+{
+	/// The shader type drop-down: iShaderType with the derived flags (value: the shader type).
+	PresetShaderType,
+	/// "Setup Blend", "Setup Additive", "Setup Alpha Additive" (value: NLMTL::TAlphaPreset).
+	PresetAlpha,
+	/// "Setup Texture Slots" (value: the Setup Stage preset, NLMTL::TStagePreset).
+	PresetStage
+};
+
+/// A change of the texmap of a texture slot. Files are absolute paths of files inside the graphics
+/// folder; the edit target turns them into the strings the file stores.
+struct STextureChange
+{
+	enum TKind
+	{
+		/// The file of the slot's bitmap; an empty slot gets a new bitmap texmap.
+		SetFile,
+		/// The slot holds no texmap any more.
+		Clear,
+		/// Bitmap to Multi Bitmap or back (NewKind).
+		SetKind,
+		/// One of the eight files of a multi bitmap (MultiIndex 0..7).
+		SetMultiFile,
+		ClearMultiFile
+	};
+
+	TKind Kind = SetFile;
+	/// Texture slot 0..7.
+	uint Slot = 0;
+	int MultiIndex = -1;
+	QString AbsolutePath;
+	NLMTL::TTexMapKind NewKind = NLMTL::TexMapBitmap;
+};
+
+/// Where an authored texture string leads: the file, or why there is none.
+struct STextureResolution
+{
+	/// Absolute path of the file; empty when the texture does not resolve.
+	QString Path;
+	/// The resolver's message: what was asked, the rule that failed and the remedy. Set when Path is
+	/// empty, and also when the file was found by another rule than its authored path.
+	QString Message;
+
+	bool ok() const { return !Path.isEmpty(); }
+};
+
+/**
+ * One material as the Material panel edits it. The panel shows params() and sends what the user
+ * does as requests; it never changes the parameters itself. Every change of the parameters,
+ * whoever made it (an edit, undo, redo, a preset, a reload), is announced by paramsChanged(), and
+ * the panel takes the values from params() then.
+ */
+class IMaterialEditTarget : public QObject
+{
+	Q_OBJECT
+
+public:
+	explicit IMaterialEditTarget(QObject *parent = nullptr)
+	    : QObject(parent)
+	{
+	}
+
+	virtual TMaterialId materialId() const = 0;
+	/// The title of the panel: the material name and, for a sub-material, the Multi/Sub-Object and
+	/// the slot it is in.
+	virtual QString title() const = 0;
+	virtual const NLMTL::CMaterialParams &params() const = 0;
+
+	/// Empty when the material can be edited; else why not (a Standard material, a file version
+	/// that opens read-only, a material without a name...). A material that cannot be edited is
+	/// shown with every control disabled and this reason at the top of the panel.
+	virtual QString readOnlyReason() const = 0;
+	/// What is wrong with the material as it is (values the build refuses, textures that do not
+	/// resolve...), one message per problem; shown under the title.
+	virtual QStringList problems() const = 0;
+	/// The TProblemLevel of each line of problems(), in the same order; a line without one is an
+	/// error (the default: every line).
+	virtual QVector<int> problemLevels() const { return QVector<int>(); }
+	/// The full message behind each line of problems() (what the path rules said of a texture: the rule,
+	/// the graphics folder), in the same order, for the tooltip; an empty entry when the line says it all.
+	virtual QStringList problemDetails() const { return QStringList(); }
+	/// The controls that take edits. The default is NLMTL::enableState of the parameters, and
+	/// nothing for a material that cannot be edited.
+	virtual NLMTL::CEnableState enableState() const;
+	/// Whether one parameter (or texmap field) of an editable material takes edits; false with the
+	/// reason (the script version of the material lacks it, the file holds an animation for it, the
+	/// backend cannot write it...). The control is disabled with the reason as its tooltip. The
+	/// default: every parameter.
+	virtual bool canEditParam(const NLMTL::CParamKey &key, QString &reason) const;
+
+	/// The file of an authored texture string.
+	virtual STextureResolution resolveTexture(const std::string &authored) const = 0;
+	/// Whether a texture change of this kind can be made on the slot; false with the reason (a
+	/// file version whose texture paths cannot be written, a structural change the backend does not
+	/// make...).
+	virtual bool canChangeTexture(uint slot, STextureChange::TKind kind, QString &reason) const = 0;
+
+	virtual void requestEdit(const NLMTL::CParamKey &key, const NLMTL::CParamValue &value, const SInteraction &interaction) = 0;
+	virtual void requestPreset(TPresetKind kind, sint32 value) = 0;
+	virtual void requestTextureChange(const STextureChange &change) = 0;
+
+	/// A Standard material can become a NeL Material with the parameters shown for it (a structural
+	/// edit); false with the reason. The default: not available.
+	virtual bool canConvertToNel(QString &reason) const;
+	virtual void requestConvertToNel();
+	/// The material is a Standard material that is edited in place: its page is the short one, with the values the
+	/// export reads of it, which are the NeL Basic Parameters of a NeL Material (canEditParam takes those and refuses
+	/// the others). exportText, when given, receives what the export makes of the material as it is, in a sentence
+	/// for the page. The default: it is none.
+	virtual bool isStandardInPlace(QString *exportText = nullptr) const;
+	/// The range of a number of this material where it is another than the catalogue's (a Standard material has the
+	/// ranges of 3ds Max, not those of the NeL Material's controls); false keeps the catalogue's. The default: false.
+	virtual bool paramRange(const NLMTL::CParamKey &key, float &minimum, float &maximum) const;
+
+	/// The name of the material alone (title() says where a sub-material is).
+	virtual QString name() const { return title(); }
+	/// The material can be renamed (the name field of the panel takes edits); false with the reason. The
+	/// default: not available.
+	virtual bool canRename(QString &reason) const;
+	/// Renames the material, one undo step; a refusal comes as editRefused.
+	virtual void requestRename(const QString &name);
+
+	/// Where the material is used, in words ("on 3 nodes; sub-material 2 of 'Body'", "not on a node: held
+	/// by the material editor's sample slots"), for the header of the panel; empty when the document does
+	/// not say.
+	virtual QString useText() const { return QString(); }
+
+signals:
+	/// The values of these keys changed; an empty list means any value may have changed.
+	void paramsChanged(const QVector<NLMTL::CParamKey> &keys);
+	/// The read-only reason, the problems or the texture resolutions changed.
+	void stateChanged();
+	/// A request was refused; the reason is for the status bar.
+	void editRefused(const QString &reason);
+};
+
+/// How serious a line of IMaterialEditTarget::problems() is.
+enum TProblemLevel
+{
+	ProblemInformation,
+	ProblemWarning,
+	ProblemError
+};
+
+/// One message of the load of a model (IEditorDocument::loadMessages), for the Messages tab and the log.
+struct SLoadMessage
+{
+	TProblemLevel Level = ProblemInformation;
+	/// The message and what to do about it, in plain words.
+	QString Text;
+	/// What the path rules said in full, for the tooltip; may be empty.
+	QString Detail;
+	/// The node of the scene it is about, by its name in the file; empty when none.
+	QString Node;
+	/// The material it is about, and its name; 0 when none.
+	TMaterialId Material = 0;
+	QString MaterialName;
+
+	/// What it is about, in words: "Material 'Rock'", "Node 'Patch01'", else "Scene".
+	QString subject() const;
+	bool operator==(const SLoadMessage &o) const
+	{
+		return Level == o.Level && Text == o.Text && Detail == o.Detail && Node == o.Node && Material == o.Material && MaterialName == o.MaterialName;
+	}
+};
+
+/// One material of the material list.
+struct SMaterialEntry
+{
+	enum TKind
+	{
+		KindNel,
+		/// A material of another class (Standard): shown, not edited.
+		KindStandard,
+		KindMultiSub
+	};
+
+	TMaterialId Id = 0;
+	QString Name;
+	TKind Kind = KindNel;
+	/// The material cannot be edited (readOnlyReason of its edit target).
+	bool ReadOnly = false;
+	/// Why it cannot be edited or is not what it should be, for the tooltip; empty when all is well.
+	QString Problem;
+	/// Changes whenever the material (or a sub-material of a Multi/Sub-Object) changes: the key of
+	/// the sample images.
+	quint64 Revision = 0;
+	/// The Multi/Sub-Object a sub-material belongs to, and its slot there; 0 and -1 at the top.
+	TMaterialId Parent = 0;
+	int ParentSlot = -1;
+
+	/// "NeL Material", "Standard", "Multi/Sub-Object".
+	static QString kindName(TKind kind);
+};
+
+/// One slot of a Multi/Sub-Object, in the exporter's order.
+struct SSubMaterialSlot
+{
+	/// Position from 0.
+	int Slot = 0;
+	/// The id the file stores for the slot, shown as in the legacy panel.
+	int StoredId = 0;
+	/// 0 when the slot is empty.
+	TMaterialId Material = 0;
+	/// The slot's own name (the legacy Name column); may be empty.
+	QString SlotName;
+	/// The slot has an on/off switch.
+	bool HasEnable = false;
+	bool Enabled = true;
+};
+
+/**
+ * The materials of an open model: the top level ones (a Multi/Sub-Object is one of them) for the
+ * Materials grid, the slots of a Multi/Sub-Object for its panel, an edit target per material, and
+ * the NeL material of each for the samples and the view.
+ */
+class IMaterialList : public QObject
+{
+	Q_OBJECT
+
+public:
+	explicit IMaterialList(QObject *parent = nullptr)
+	    : QObject(parent)
+	{
+	}
+
+	virtual QVector<TMaterialId> topLevel() const = 0;
+	/// Every material of the model, each once: the materials of the nodes, each Multi/Sub-Object followed
+	/// by its sub-materials, then the materials no node uses (held by something else in the file). The
+	/// default: the top level ones and their sub-materials.
+	virtual QVector<TMaterialId> allMaterials() const;
+	/// A node uses the material itself (not only as a sub-material of a Multi/Sub-Object). The default:
+	/// the top level ones.
+	virtual bool isOnNode(TMaterialId id) const;
+	/// The material is a Multi/Sub-Object (without making its whole entry). The default: the kind of its entry.
+	virtual bool isMultiSub(TMaterialId id) const;
+	/// Where a material is used, in words, for its tooltip ("on 3 nodes; sub-material 2 of 'Body'", "not
+	/// on a node: held by the material editor's sample slots"); empty when the list does not say.
+	virtual QString useText(TMaterialId id) const
+	{
+		Q_UNUSED(id);
+		return QString();
+	}
+	/// Why the list is empty, when the scene says more than that it has no material (a scene of landscape
+	/// zones only); empty otherwise.
+	virtual QString emptyText() const { return QString(); }
+	/// Any material of the document, sub-materials included; false for an unknown id.
+	virtual bool entry(TMaterialId id, SMaterialEntry &out) const = 0;
+	/// The slots of a Multi/Sub-Object; empty for another material.
+	virtual QVector<SSubMaterialSlot> subMaterials(TMaterialId multi) const = 0;
+	/// Whether slots can be added, removed or switched; false with the reason.
+	virtual bool canEditStructure(TMaterialId multi, QString &reason) const = 0;
+	virtual void requestSubMaterialEnabled(TMaterialId multi, int slot, bool enabled) = 0;
+	/// The edit target of a material, owned by the list; null for an unknown id or a
+	/// Multi/Sub-Object (its slots are edited one by one).
+	virtual IMaterialEditTarget *editTarget(TMaterialId id) = 0;
+	/// The material as the view shows it (buildPreviewMaterial); false with the reason. For a
+	/// Multi/Sub-Object: the material of its first slot, for the sample.
+	virtual bool previewMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error) = 0;
+	/// The material as the lightmap preview shows it on a lightmapped shape: built as the exporter
+	/// builds it for the lightmapper (a LightMap material keeps its shader, unlit), with the textures of
+	/// previewMaterial and without lightmaps (the preview gives them). False with the reason; the default
+	/// has none.
+	virtual bool previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error);
+
+signals:
+	/// Materials were added, removed or renamed, or the structure of a Multi/Sub-Object changed.
+	void listChanged();
+	/// A material changed (its revision did). shapesAffected: the change needs the shapes of the
+	/// nodes that use it built again (the view waits for IEditorDocument::nodesRebuilt then).
+	void materialChanged(TMaterialId id, bool shapesAffected);
+};
+
+/// One node of the model as the view shows it.
+struct SPreviewNode
+{
+	quint32 Id = 0;
+	QString Name;
+	NLMISC::CSmartPtr<NL3D::IShape> Shape;
+	/// Where the shape is drawn.
+	NLMISC::CMatrix Matrix;
+	/// For each material of the shape (CMeshBase material index) the material of the document it
+	/// shows; 0 for an index no document material maps to.
+	std::vector<TMaterialId> Materials;
+	/// The node has a default animation (buildNodeAnimation).
+	bool HasAnimation = false;
+	/// What the shape is to the export: the view's switch Exported / Everything shows it by this (CSceneBinding).
+	NLMTLDOC::TShapeRole Role = NLMTLDOC::ShapeExported;
+	/// The file hides the node, and the export writes no shape of it: the view starts with it hidden, as the eye of
+	/// the Scene panel hides a node, so that Everything is the scene as the modelling program shows it. (The export
+	/// writes the shape of a hidden node like any other: an exported node is shown whether the file hides it or not.)
+	bool StartsHidden = false;
+};
+
+/// The view nodes of the landscape zones start here (those of shapes are below it).
+const quint32 ZoneViewNodeBase = 0x80000000u;
+
+/// A landscape zone of the model in the view (the zone the zone export builds of a patch node).
+struct SPreviewZone
+{
+	/// The view node: ZoneViewNodeBase + the zone's index.
+	quint32 Id = 0;
+	QString Name;
+	/// The patches CZone::build takes, bound within the zone of id ZoneId.
+	std::vector<NL3D::CPatchInfo> Patches;
+	sint32 ZoneId = 0;
+};
+
+/// A mesh that casts shadows on the zones when they are lit (the zone lighter's casters), its shape serialised.
+struct SPreviewCaster
+{
+	QString Name;
+	NLMISC::CMatrix Matrix;
+	std::shared_ptr<const std::vector<uint8>> Shape;
+};
+
+/**
+ * The scene of an open model, for the Scene panel and the view: the node tree of the file
+ * (NLMTLDOC::SSceneNode: kind, class, what the export makes of it, its material or the materials of
+ * its primitives, the shapes it builds), the selection of nodes and the current material (a state of
+ * the model, not an edit: no undo step, never saved), and assigning materials to nodes (edits, one
+ * undo step each).
+ */
+class IEditorScene : public QObject
+{
+	Q_OBJECT
+
+public:
+	explicit IEditorScene(QObject *parent = nullptr)
+	    : QObject(parent)
+	{
+	}
+
+	/// The nodes at the top of the tree, in the order of the file.
+	virtual std::vector<quint32> topLevel() const = 0;
+	/// Every node, ascending ids.
+	virtual std::vector<quint32> nodeIds() const = 0;
+	/// A node; null for an unknown id. Material and Primitives are the assignments as they are now.
+	virtual const NLMTLDOC::SSceneNode *node(quint32 id) const = 0;
+
+	/// The selected nodes, in the order they were selected.
+	virtual std::vector<quint32> selectedNodes() const = 0;
+	/// Selects nodes (none for an empty list); the current material follows: material when given (the
+	/// sub-material of a picked face), else that of the first selected node that has one.
+	virtual void selectNodes(const std::vector<quint32> &nodes, TMaterialId material = 0) = 0;
+	/// The material the panels show; 0 for none.
+	virtual TMaterialId currentMaterial() const = 0;
+	/// Sets the current material; the selection of nodes stays.
+	virtual void setCurrentMaterial(TMaterialId id) = 0;
+
+	/// Whether a node (a primitive of it; -1: the node, or all its primitives) can take a material (0:
+	/// none); false with the reason.
+	virtual bool canAssign(quint32 node, int primitive, TMaterialId material, QString &reason) const = 0;
+	/// Assigns a material (0: none) to nodes, one undo step named after the material and the nodes;
+	/// false with the reason of the first refusal (nothing is assigned then).
+	virtual bool assign(const std::vector<quint32> &nodes, TMaterialId material, int primitive, QString &error) = 0;
+
+	/// The view's nodes (SPreviewNode::Id) that draw a node: the shapes built for it, and with lods also
+	/// the multi-LOD shape of the node it is a LOD of.
+	virtual QVector<quint32> viewNodes(quint32 node, bool lods) const = 0;
+	/// The node a view node is built for (a multi-LOD shape: the node whose LODs it holds); 0 when none.
+	virtual quint32 nodeOfViewNode(quint32 viewNode) const = 0;
+	/// Whether a node draws something in a view that shows the exported shapes (everything false) or everything
+	/// (NLMTLDOC::shapeRoleShown over its shapes, the multi-LOD shape a LOD is a part of among them). By default every
+	/// node with view nodes.
+	virtual bool nodeDraws(quint32 node, bool everything) const;
+	/// Why the view's switch to Everything has nothing to add for this scene (a model file holds only what it exports);
+	/// empty when it applies (a .max file).
+	virtual QString everythingUnavailable() const { return QString(); }
+
+	//! \name The NeL properties of the nodes (the rows of NLSCENEPROPS): edits, one undo step each
+	//@{
+	/// What a node stores of the rows (null for an unknown id, and for a scene without node properties); a row it
+	/// does not store exports with the default of the table (CNodePropValues::value gives either).
+	virtual const NLMTLDOC::CNodePropValues *nodeProps(quint32 node) const
+	{
+		Q_UNUSED(node);
+		return nullptr;
+	}
+	/// The properties of a node differ from the file.
+	virtual bool nodePropsEdited(quint32 node) const
+	{
+		Q_UNUSED(node);
+		return false;
+	}
+	/// Whether a property of a node takes edits; false with the reason.
+	virtual bool canEditNodeProp(quint32 node, NLSCENEPROPS::TNodeProp prop, QString &reason) const
+	{
+		Q_UNUSED(node);
+		Q_UNUSED(prop);
+		reason = "This model has no NeL properties on its nodes to edit.";
+		return false;
+	}
+	/// Stores a value on the nodes of the list the export reads the row on, one undo step (a gesture: one step for
+	/// all its updates); false with the reason when it is refused (nothing is stored then).
+	virtual bool setNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue &value,
+	    const SInteraction &interaction, QString &error)
+	{
+		Q_UNUSED(nodes);
+		Q_UNUSED(value);
+		Q_UNUSED(interaction);
+		return canEditNodeProp(0, prop, error);
+	}
+	/// Takes the property out of the nodes, so that the default applies again: one undo step.
+	virtual bool resetNodeProp(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, QString &error)
+	{
+		Q_UNUSED(nodes);
+		return canEditNodeProp(0, prop, error);
+	}
+	/// Whether an edit (value; NULL: the property taken out, as resetNodeProp) would be taken and change something,
+	/// without making it: false with the reason (why it is refused, or why it changes nothing). keepsStored receives
+	/// whether the nodes keep the property stored after it (a file that holds it in one entry with others sets its
+	/// default instead of taking it out).
+	virtual bool nodePropEditChanges(const std::vector<quint32> &nodes, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
+	    QString &reason, bool *keepsStored = nullptr) const
+	{
+		Q_UNUSED(nodes);
+		Q_UNUSED(value);
+		if (keepsStored)
+			*keepsStored = false;
+		return canEditNodeProp(0, prop, reason);
+	}
+	/// What is wrong with the properties of a node (a name several nodes have, a name no node has).
+	virtual std::vector<NLMTLDOC::SNodePropProblem> nodePropProblems(quint32 node) const
+	{
+		Q_UNUSED(node);
+		return std::vector<NLMTLDOC::SNodePropProblem>();
+	}
+	/// What an export of this file does not make of a change of the property on the node; empty when it honours it.
+	virtual QString nodePropNote(quint32 node, NLSCENEPROPS::TNodeProp prop) const
+	{
+		Q_UNUSED(node);
+		Q_UNUSED(prop);
+		return QString();
+	}
+	//@}
+
+signals:
+	/// The whole tree was replaced (a revert, a reload): every node may be another.
+	void treeChanged();
+	void selectionChanged();
+	void currentMaterialChanged(TMaterialId id);
+	/// The materials of these nodes changed (an assignment, its undo or redo).
+	void assignmentChanged(const QList<quint32> &nodes);
+	/// NeL properties of these nodes changed (an edit, its undo or redo).
+	void nodePropsChanged(const QList<quint32> &nodes);
+	/// What the export makes of these nodes was read again after their properties changed (SSceneNode::Export,
+	/// ExportText, LodOf, InstanceGroup and the shapes they build).
+	void nodesChanged(const QList<quint32> &nodes);
+};
+
+/**
+ * One open model. Dirty is the undo stack not being clean: saving sets the clean index, undoing
+ * past it makes the document dirty again.
+ */
+class IEditorDocument : public QObject
+{
+	Q_OBJECT
+
+public:
+	explicit IEditorDocument(QObject *parent = nullptr)
+	    : QObject(parent)
+	{
+	}
+
+	/// The model file, absolute, forward slashes.
+	virtual QString path() const = 0;
+	virtual IMaterialList *materials() = 0;
+	/// The node tree of the model, its selection and assignments; null for a model that gives none.
+	virtual IEditorScene *scene() { return nullptr; }
+	virtual QUndoStack *undoStack() = 0;
+	bool isDirty() const;
+
+	/// Whether the document can be saved; false with the reason (the backend does not write this
+	/// file version, a glTF that belongs to a .max...).
+	virtual bool canSave(QString &reason) const = 0;
+	/// Writes the document when it is dirty. Refuses when the file changed on disk since it was
+	/// loaded (isChangedOnDisk turns true; the user chooses reload or overwrite). False with the
+	/// reason.
+	virtual bool save(QString &error) = 0;
+	/// Saves over a file that changed on disk.
+	virtual bool overwrite(QString &error) = 0;
+	/// What overwrite does to the version on disk now, in a sentence for the user before they choose it (whether a copy
+	/// of it is kept, and where); empty when there is nothing to say.
+	virtual QString overwriteConsequence() const { return QString(); }
+	/// The version on disk now would be replaced without a copy: shown without hovering.
+	virtual bool overwriteWithoutCopy() const { return false; }
+	/// Loads the file again, dropping the edits and the undo history (also the answer to a change
+	/// on disk). contentReplaced() follows.
+	virtual bool revert(QString &error) = 0;
+	/// The file's size or time differ from the values at load; checkDisk() looks again.
+	virtual bool isChangedOnDisk() const = 0;
+	virtual void checkDisk() = 0;
+	/// isChangedOnDisk holds because the model, read-only on disk when it was loaded, can be written now: a
+	/// reload opens it for editing (the file itself did not change).
+	virtual bool isWritableAgain() const { return false; }
+
+	/// Increases whenever the whole content is replaced (contentReplaced: a revert, a reload): what was
+	/// read from one load of the model (its lights) holds while it stays.
+	virtual quint64 contentRevision() const { return 0; }
+
+	/// The nodes the view shows.
+	virtual std::vector<SPreviewNode> previewNodes() const = 0;
+	/// The landscape zones the view shows, and the tile bank they are drawn with (null when there is none:
+	/// landscapeProblem says why, and the view shows the zones in a way that cannot be taken for the landscape).
+	virtual std::vector<SPreviewZone> previewZones() const { return std::vector<SPreviewZone>(); }
+	/// Whether previewZones() has any, without making them.
+	virtual bool hasPreviewZones() const { return !previewZones().empty(); }
+	virtual const NL3D::CTileBank *landscapeBank() const { return nullptr; }
+	virtual QString landscapeProblem() const { return QString(); }
+	/// The source file of the tile bank.
+	virtual QString landscapeBankFile() const { return QString(); }
+	/// The meshes that cast shadows on the zones when they are lit.
+	virtual std::vector<SPreviewCaster> zoneCasters() const { return std::vector<SPreviewCaster>(); }
+	/// The files of their alpha-test textures by the names the shapes give them; missing: those not found.
+	virtual std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const
+	{
+		missing.clear();
+		return std::map<std::string, std::string>();
+	}
+	/// The default animation of a node (texture matrix tracks included); the caller owns it. Null
+	/// when the node has none.
+	virtual NL3D::CAnimation *buildNodeAnimation(quint32 node) const;
+	/// One line about what is wrong with the model as a whole after it opened (the textures that
+	/// are not found, counted, the first one in plain words); empty when nothing is. Lines after it hold
+	/// the details (what the path rules said), for the tooltip of the status bar and the log. The window
+	/// shows it once, the materials say the rest.
+	virtual QString loadSummary() const { return QString(); }
+	/// Every message of the last load, the errors first, then the warnings, then the notes; in each, those about the model as
+	/// a whole before those of its materials (in the order of the file). The Messages tab of the window lists them, and the
+	/// log has them at their levels.
+	virtual QVector<SLoadMessage> loadMessages() const { return QVector<SLoadMessage>(); }
+	/// What the last save said besides its result, one line each, whether it wrote or failed (what it
+	/// kept as it was and why, what it could not keep in step); empty before a save, after one with
+	/// nothing to say and after a revert. saveNotesChanged() tells a change.
+	virtual QStringList saveNotes() const { return QStringList(); }
+
+	/// Where a model keeps the NeL data of its materials: the selector of the Material panel.
+	struct SStorageState
+	{
+		/// The model has the choice (a model read through assimp; a .max file holds its materials).
+		bool Shown = false;
+		/// The next save writes into the model file, else into the sidecar.
+		bool InFile = false;
+		/// The user may switch it; Reason says why not.
+		bool Enabled = false;
+		QString Reason;
+		/// What to know about the place (both hold data, the data moves on the next save, an assignment goes
+		/// into the model file).
+		QString Note;
+		/// The files a save writes and what goes into each; empty when it is one file.
+		QString Targets;
+	};
+	virtual SStorageState storageState() const { return SStorageState(); }
+
+	/// What the view shows of the LightMap materials now: their lightmaps (the Lightmaps switch on), or
+	/// their Normal stand-ins (off, or unavailable for this model with the reason). The materials say it
+	/// (their information line) and tell the change (IMaterialEditTarget::stateChanged).
+	virtual void setViewLightmaps(bool on, const QString &unavailable)
+	{
+		Q_UNUSED(on);
+		Q_UNUSED(unavailable);
+	}
+	/// Puts the data in the other place on the next save (one undo step). False with the reason.
+	virtual bool setStorageInFile(bool inFile, QString &error)
+	{
+		Q_UNUSED(inFile);
+		error = "This model has no choice of where its NeL data is saved.";
+		return false;
+	}
+
+signals:
+	/// The whole content was replaced (revert, reload): materials, nodes and the undo stack.
+	void contentReplaced();
+	/// storageState() changed.
+	void storageChanged();
+	/// saveNotes() was set (a save reached the file, a revert cleared them).
+	void saveNotesChanged();
+	void diskStateChanged(bool changed);
+	/// The shapes of these nodes were built again (previewNodes has them).
+	void nodesRebuilt(const QVector<quint32> &nodes);
+	/// The default animations of the nodes (buildNodeAnimation) are those of another reading of the file:
+	/// a save read the saved file again.
+	void animationsChanged();
+	/// The lights of the model were read again: an edit of the NeL properties of a light (its switches, its group)
+	/// changed what the File set of the lighting takes of them.
+	void fileLightsChanged();
+};
+
+/**
+ * The models open in a session. Opening runs in the background (a probe child, then the load);
+ * the window stays responsive and follows the signals.
+ */
+class IDocumentSession : public QObject
+{
+	Q_OBJECT
+
+public:
+	explicit IDocumentSession(QObject *parent = nullptr)
+	    : QObject(parent)
+	{
+	}
+
+	/// Starts opening a model; loadFinished or loadFailed follows (also for a model that is open
+	/// already: loadFinished at once).
+	virtual void open(const QString &path) = 0;
+	virtual bool isLoading(const QString &path) const = 0;
+	/// The open document of a path; null when it is not open.
+	virtual IEditorDocument *document(const QString &path) const = 0;
+	virtual QList<IEditorDocument *> documents() const = 0;
+	/// Closes a document (its edits are dropped).
+	virtual void close(const QString &path) = 0;
+
+	/// The folders of the Select Texture dialog for a model: the texture folders of the projects of
+	/// the build workspace, grouped by project (those that export the model first), the texture search
+	/// paths of the project (DatabaseTextureSearchPaths of graphics/nel.cfg) no project names, then
+	/// the folder of the model.
+	virtual QList<NLMTLUI::STextureFolder> textureFolders(const QString &modelPath) const = 0;
+	/// What the dialog says about its folders once: why there is no workspace, how many entries of it
+	/// were not understood (Details: each of them, with its file and line).
+	struct STextureFolderNotes
+	{
+		QStringList Messages;
+		QStringList Details;
+	};
+	virtual STextureFolderNotes textureFolderNotes() const { return STextureFolderNotes(); }
+	/// Reads the folders again (the Refresh of the dialog).
+	virtual void refreshTextureFolders() { }
+	/// The folder the free browse entry of the dialog starts in: the graphics folder.
+	virtual QString textureBrowseBase() const = 0;
+	/// Where a glTF model that holds NeL data in neither place keeps it, for the models opened after the
+	/// call (the editor's setting): in the file itself, else in its sidecar.
+	virtual void setPreferredStorage(bool inFile) { Q_UNUSED(inFile); }
+
+signals:
+	void loadStarted(const QString &path);
+	void loadProgress(const QString &path, const QString &message);
+	void loadFinished(const QString &path);
+	void loadFailed(const QString &path, const QString &reason);
+	void documentClosed(const QString &path);
+};
+
+#endif // NL_MATERIAL_EDITOR_EDIT_INTERFACES_H

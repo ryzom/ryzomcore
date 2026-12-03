@@ -505,7 +505,14 @@ public:
 	/// Set the lightmap intensity. (def : White)
 	void					setLightMapFactor(uint lmapId, CRGBA factor);
 	/// Set the multiply x 2 mode to burn colors (used with lightmaps 8 bits) (def: false)
-	void					setLightMapMulx2(bool val) { _LightMapsMulx2 = val; }
+	void setLightMapMulx2(bool val)
+	{
+		if (_LightMapsMulx2 != val)
+		{
+			_LightMapsMulx2 = val;
+			_Touched |= IDRV_TOUCHED_LIGHTMAP;
+		}
+	}
 	/// Used for LightMap Compression (LMC). Set the LMC color terms. default to black/white (no compression)
 	void					setLMCColors(uint lmapId, CRGBA ambColor, CRGBA diffColor);
 	// @}
@@ -525,7 +532,7 @@ public:
 	void					initLighted();
 	// @}
 
-	bool					getStainedGlassWindow() { return _StainedGlassWindow; }
+	bool getStainedGlassWindow() const { return _StainedGlassWindow; }
 	void					setStainedGlassWindow(bool val) { _StainedGlassWindow = val; }
 
 	/// Flush textures. Force texture generation.

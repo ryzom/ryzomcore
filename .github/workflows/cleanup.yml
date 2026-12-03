@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: '0 6 * * 0'
 
+# Deleting package versions is all this token does.
+permissions:
+  packages: write
+
 jobs:
   delete_versions:
     runs-on: ubuntu-latest
@@ -22,4 +26,9 @@ jobs:
         with:
           min-versions-to-keep: 10
           package-name: ryzomcore-tools
+          package-type: container
+      - uses: actions/delete-package-versions@v5
+        with:
+          min-versions-to-keep: 10
+          package-name: ryzomcore-web
           package-type: container

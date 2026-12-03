@@ -166,7 +166,7 @@ void vpLightUniforms(std::stringstream &ss, sint mode, int i)
 	case CLight::PointLight:
 		ss << "uniform vec3 light" << i << "DirOrPos;" << std::endl;
 		ss << "uniform vec4 light" << i << "ColDiff;" << std::endl;
-		//ss << "uniform vec4 light" << i << "ColAmb;" << std::endl;
+		ss << "uniform vec4 light" << i << "ColAmb;" << std::endl; // times the ambient of the material
 		ss << "uniform vec4 light" << i << "ColSpec;" << std::endl;
 		ss << "uniform float light" << i << "Shininess;" << std::endl;
 		ss << "uniform float light" << i << "ConstAttn;" << std::endl;
@@ -176,6 +176,7 @@ void vpLightUniforms(std::stringstream &ss, sint mode, int i)
 	case CLight::SpotLight:
 		ss << "uniform vec3 light" << i << "DirOrPos;" << std::endl;
 		ss << "uniform vec4 light" << i << "ColDiff;" << std::endl;
+		ss << "uniform vec4 light" << i << "ColAmb;" << std::endl; // times the ambient of the material
 		ss << "uniform vec4 light" << i << "ColSpec;" << std::endl;
 		ss << "uniform float light" << i << "Shininess;" << std::endl;
 		ss << "uniform float light" << i << "ConstAttn;" << std::endl;
@@ -211,13 +212,11 @@ void vpLightFunctions(std::stringstream &ss, sint mode, int i)
 		ss << "}" << std::endl;
 		ss << std::endl;
 
-		ss << "void addLight" << i << "Color(inout vec4 lightDiffuse, inout vec4 lightSpecular)" << std::endl;
+		ss << "void addLight" << i << "Color(inout vec4 lightDiffuse, inout vec4 lightSpecular, inout vec3 lightAmbient)" << std::endl;
 		ss << "{" << std::endl;
 		ss << "vec3 lightDir = mat3(viewMatrix) * light" << i << "DirOrPos;" << std::endl;
 		ss << "lightDir = normalize(lightDir);" << std::endl;
-		ss << "vec3 normal3 = vnormal.xyz / vnormal.w;" << std::endl;
-		ss << "normal3 = normalMatrix * normal3;" << std::endl;
-		ss << "normal3 = normalize(normal3);" << std::endl;
+		ss << "vec3 normal3 = litNormal();" << std::endl;
 		ss << "vec3 eyeDir = normalize(-ecPos4.xyz);" << std::endl;
 
 		ss << "float di = getIntensity" << i << "(normal3, lightDir);" << std::endl;
@@ -246,7 +245,7 @@ void vpLightFunctions(std::stringstream &ss, sint mode, int i)
 		ss << "}" << std::endl;
 		ss << std::endl;
 
-		ss << "void addLight" << i << "Color(inout vec4 lightDiffuse, inout vec4 lightSpecular)" << std::endl;
+		ss << "void addLight" << i << "Color(inout vec4 lightDiffuse, inout vec4 lightSpecular, inout vec3 lightAmbient)" << std::endl;
 		ss << "{" << std::endl;
 		ss << "vec3 ecPos3 = ecPos4.xyz / ecPos4.w;" << std::endl;
 		ss << "vec4 lightPos4 = viewMatrix * vec4(light" << i << "DirOrPos, 1.0);" << std::endl;
@@ -259,12 +258,12 @@ void vpLightFunctions(std::stringstream &ss, sint mode, int i)
 		ss << "light" << i << "LinAttn * lightDistance +";
 		ss << "light" << i << "QuadAttn * lightDistance * lightDistance;" << std::endl;
 
-		ss << "vec3 normal3 = vnormal.xyz / vnormal.w;" << std::endl;
-		ss << "normal3 = normalMatrix * normal3;" << std::endl;
-		ss << "normal3 = normalize(normal3);" << std::endl;
+		ss << "vec3 normal3 = litNormal();" << std::endl;
 		ss << "vec3 eyeDir = normalize(-ecPos3);" << std::endl;
 
 		ss << "float invattn = 1.0 / attenuation;" << std::endl;
+		// the ambient of the light is attenuated with it by distance, as the fixed function lighting does, not by the angle
+		ss << "lightAmbient += invattn * light" << i << "ColAmb.rgb;" << std::endl;
 		ss << "float di = getIntensity" << i << "(normal3, lightDirection);" << std::endl;
 		ss << "lightDiffuse = lightDiffuse + di * invattn * light" << i << "ColDiff;" << std::endl;
 		// GL1.x LIT: no specular when surface faces away from light
@@ -291,7 +290,7 @@ void vpLightFunctions(std::stringstream &ss, sint mode, int i)
 		ss << "}" << std::endl;
 		ss << std::endl;
 
-		ss << "void addLight" << i << "Color(inout vec4 lightDiffuse, inout vec4 lightSpecular)" << std::endl;
+		ss << "void addLight" << i << "Color(inout vec4 lightDiffuse, inout vec4 lightSpecular, inout vec3 lightAmbient)" << std::endl;
 		ss << "{" << std::endl;
 		ss << "vec3 ecPos3 = ecPos4.xyz / ecPos4.w;" << std::endl;
 		ss << "vec4 lightPos4 = viewMatrix * vec4(light" << i << "DirOrPos, 1.0);" << std::endl;
@@ -303,19 +302,21 @@ void vpLightFunctions(std::stringstream &ss, sint mode, int i)
 		// Spot cone attenuation
 		ss << "vec3 spotDir = normalize(mat3(viewMatrix) * light" << i << "SpotDir);" << std::endl;
 		ss << "float spotDot = dot(-lightDirection, spotDir);" << std::endl;
-		ss << "float spotAttn = (spotDot >= light" << i << "SpotCutoff) ? pow(spotDot, light" << i << "SpotExp) : 0.0;" << std::endl;
+		// the spot factor of fixed-function OpenGL, an exponent of 0 being no falloff (see megaVPGenerate)
+		ss << "float spotAttn = (spotDot >= light" << i << "SpotCutoff) ? (light" << i << "SpotExp > 0.0 ? pow(max(spotDot, 0.0), light" << i
+		   << "SpotExp) : 1.0) : 0.0;" << std::endl;
 
 		// Distance attenuation
 		ss << "float attenuation = light" << i << "ConstAttn + ";
 		ss << "light" << i << "LinAttn * lightDistance +";
 		ss << "light" << i << "QuadAttn * lightDistance * lightDistance;" << std::endl;
 
-		ss << "vec3 normal3 = vnormal.xyz / vnormal.w;" << std::endl;
-		ss << "normal3 = normalMatrix * normal3;" << std::endl;
-		ss << "normal3 = normalize(normal3);" << std::endl;
+		ss << "vec3 normal3 = litNormal();" << std::endl;
 		ss << "vec3 eyeDir = normalize(-ecPos3);" << std::endl;
 
 		ss << "float invattn = spotAttn / attenuation;" << std::endl;
+		// the ambient of the light is attenuated with it by distance and cone, as the fixed function lighting does
+		ss << "lightAmbient += invattn * light" << i << "ColAmb.rgb;" << std::endl;
 		ss << "float di = getIntensity" << i << "(normal3, lightDirection);" << std::endl;
 		ss << "lightDiffuse = lightDiffuse + di * invattn * light" << i << "ColDiff;" << std::endl;
 		// GL1.x LIT: no specular when surface faces away from light
@@ -328,8 +329,12 @@ void vpLightFunctions(std::stringstream &ss, sint mode, int i)
 
 void vpGenerate(std::string &result, const CVPBuiltin &desc)
 {
-	// Lighting requires normals in VB — fall back to unlit if missing
-	bool lighting = desc.Lighting && hasFlag(desc.VertexFormat, g_VertexFlags[Normal]);
+	// A lit vertex is lit whether it has a normal or not: without one its normal is zero, and only the emissive and
+	// ambient terms remain, as Direct3D and the combined vertex program do (megaVPGenerate). The passes of the
+	// LightMap shader are lit this way, with the ambient of the lightmap as their self illumination: lighting the
+	// vertices without normals as unlit ones added the colour of the material to the lightmaps.
+	bool lighting = desc.Lighting;
+	const bool litNormal = hasFlag(desc.VertexFormat, g_VertexFlags[Normal]);
 
 	// When PPL is active, vertexColor carries the vertex color (or vec4(1) identity).
 	// PP uses: diffuseColor + pplDiff * vertexColor.
@@ -365,14 +370,20 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			ss << "layout (location = " << i << ") " << "in vec4 " << "v" << g_AttribNames[i] << ";" << std::endl;
 	ss << std::endl;
 
+	// The coordinates of the stages of a material are output whether the vertex buffer has them or not, as the
+	// combined vertex program does (see below); a stage with texgen has its own output
 	for (int i = Weight; i < NumOffsets; ++i)
-		if (hasFlag(desc.VertexFormat, g_VertexFlags[i]) && (i != PrimaryColor) && (i != SecondaryColor))
+	{
+		if (i == PrimaryColor || i == SecondaryColor)
+			continue;
+		if (i >= TexCoord0 && i < TexCoord0 + IDRV_MAT_MAXTEXTURES)
 		{
-			// Skip texcoord output when texgen overrides that stage
-			if (i >= TexCoord0 && i <= TexCoord7 && desc.TexGenMode[i - TexCoord0] >= 0)
-				continue;
-			ss << "layout(location = " << i << ") smooth out vec4 " << g_AttribNames[i] << "; // vertex buffer" << std::endl;
+			if (desc.TexGenMode[i - TexCoord0] < 0)
+				ss << "layout(location = " << i << ") smooth out vec4 " << g_AttribNames[i] << "; // stage of the material" << std::endl;
 		}
+		else if (hasFlag(desc.VertexFormat, g_VertexFlags[i]))
+			ss << "layout(location = " << i << ") smooth out vec4 " << g_AttribNames[i] << "; // vertex buffer" << std::endl;
+	}
 	ss << std::endl;
 
 	bool needTexGen = false;
@@ -386,7 +397,7 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			ss << "layout(location = " << (TexCoord0 + i) << ") smooth out vec4 texCoord" << i << "; // texgen" << std::endl;
 			needTexGen = true;
 			if (desc.TexGenMode[i] == TexGenObjectLinear || desc.TexGenMode[i] == TexGenEyeLinear
-				|| desc.TexGenMode[i] == TexGenSphereMap)
+			    || desc.TexGenMode[i] == TexGenSphereMap || desc.TexGenMode[i] == TexGenReflectionMap)
 				ss << "uniform mat4 texMatrix" << i << ";" << std::endl;
 			if (desc.TexGenMode[i] == TexGenEyeLinear)
 				needEyeLinear = true;
@@ -395,9 +406,9 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			if (desc.TexGenMode[i] == TexGenReflectionMap || desc.TexGenMode[i] == TexGenSphereMap)
 				needReflection = true;
 		}
-		else if (hasFlag(desc.VertexFormat, g_VertexFlags[TexCoord0 + i]))
+		else
 		{
-			// VB texcoord stage without texgen: declare texMatrix for user texture matrix support
+			// a stage without texgen: its coordinates through its texture matrix
 			ss << "uniform mat4 texMatrix" << i << ";" << std::endl;
 		}
 	}
@@ -412,7 +423,7 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			if (desc.ClipPlaneMask & (1 << i))
 				ss << "uniform vec4 clipPlane" << i << ";" << std::endl;
 
-	// Ambient color of all lights is precalculated and added with self illumination, and multiplied with the material ambient.
+	// The ambients and the emissive that the lights do not attenuate are summed on the CPU, times the ambient of the material
 	if (lighting)
 		ss << "uniform vec4 selfIllumination;" << std::endl;
 
@@ -437,7 +448,9 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 	if (!lighting)
 		ss << "uniform vec4 materialColor;" << std::endl; // Verify
 
-	bool specularVertex = lighting || (desc.VertexFormat & g_VertexFlags[SecondaryColor]);
+	// The specular of the lights; the secondary colour of the vertices is not added to an unlit one (legacy OpenGL
+	// never enables the color sum, Direct3D leaves the specular of unlit materials off), as megaVPGenerate does
+	bool specularVertex = lighting;
 	if (hasPPL)
 		ss << "layout(location = " << VaryingLocationVertexColor << ") smooth out vec4 vertexColor;" << std::endl;
 	ss << "layout(location = " << VaryingLocationDiffuseColor << ") smooth out vec4 diffuseColor;" << std::endl;
@@ -448,6 +461,14 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 	if (lighting)
 	{
 		ss << "uniform mat3 normalMatrix;" << std::endl;
+		// the normal that the lights light, in eye space: zero for a vertex without one
+		ss << "vec3 litNormal()" << std::endl;
+		ss << "{" << std::endl;
+		if (litNormal)
+			ss << "return normalize(normalMatrix * (vnormal.xyz / vnormal.w));" << std::endl;
+		else
+			ss << "return vec3(0.0);" << std::endl;
+		ss << "}" << std::endl;
 		// VP lights are shifted: driver slot [NumPerPixelLights..7] → VP slot [0..7-N]
 		for (int vpSlot = 0, drvSlot = desc.NumPerPixelLights; drvSlot < NL_OPENGL3_MAX_LIGHT; ++vpSlot, ++drvSlot)
 			vpLightUniforms(ss, desc.LightMode[drvSlot], vpSlot);
@@ -481,51 +502,38 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 		ss << "specularVertex = vec4(0.0, 0.0, 0.0, 0.0);" << std::endl;
 		ss << "vec4 diffuseLight;" << std::endl;
 		ss << "vec4 specularLight;" << std::endl;
+		ss << "vec3 ambientVertex = vec3(0.0);" << std::endl;
 		for (int vpSlot = 0, drvSlot = desc.NumPerPixelLights; drvSlot < NL_OPENGL3_MAX_LIGHT; ++vpSlot, ++drvSlot)
 			if (desc.LightMode[drvSlot] == CLight::DirectionalLight || desc.LightMode[drvSlot] == CLight::PointLight || desc.LightMode[drvSlot] == CLight::SpotLight)
-				ss << "addLight" << vpSlot << "Color(diffuseVertex, specularVertex);" << std::endl;
+				ss << "addLight" << vpSlot << "Color(diffuseVertex, specularVertex, ambientVertex);" << std::endl;
 		ss << "diffuseVertex.a = 1.0;" << std::endl;
 		ss << "specularVertex.a = 1.0;" << std::endl;
 
-		// Secondary color (lighted)
-		if (desc.VertexFormat & g_VertexFlags[SecondaryColor])
-		{
-			ss << "specularVertex = specularVertex * vsecondaryColor;" << std::endl;
-		}
+		// A lit vertex with its colour (VertexColorLighted) has that colour as the diffuse of its material, and only
+		// as that: the diffuse of the lights is multiplied by it (the CPU leaves the diffuse of the material out of
+		// the colours of the lights then), the ambient, emissive and specular terms keep the colours of the material,
+		// as glColorMaterial(GL_FRONT_AND_BACK, GL_DIFFUSE) of legacy OpenGL and D3DRS_DIFFUSEMATERIALSOURCE =
+		// D3DMCS_COLOR1 of Direct3D do, and as the combined vertex program does (megaVPGenerate). Its alpha is the one
+		// of the vertex colour. The secondary colour of a lit vertex is not used.
+		if (desc.VertexColorLighted && (desc.VertexFormat & g_VertexFlags[PrimaryColor]))
+			ss << "diffuseVertex = diffuseVertex * vprimaryColor;" << std::endl;
 
-		// Add selfIllumination before vertex color multiply so it's also modulated
-		// by vertex color (GL_COLOR_MATERIAL AMBIENT_AND_DIFFUSE behavior)
-		ss << "diffuseVertex.rgb = diffuseVertex.rgb + selfIllumination.rgb;" << std::endl;
+		// The ambient of the point and spot lights after the first slot, attenuated with them, and the other ambients and
+		// the emissive summed on the CPU, all times the ambient of the material, as the combined vertex program
+		// (megaVPGenerate) and its object block (uploadObjectUBO) light them
+		ss << "diffuseVertex.rgb = diffuseVertex.rgb + ambientVertex + selfIllumination.rgb;" << std::endl;
 	}
 	else
 	{
 		// Unlit
 		ss << "diffuseVertex = materialColor;" << std::endl;
-
-		// Secondary color (unlit)
-		if (desc.VertexFormat & g_VertexFlags[SecondaryColor])
-		{
-			nlwarning("VP: Secondary color in vertex buffer using material without lighting");
-			ss << "specularVertex = vsecondaryColor;" << std::endl;
-		}
 	}
 
-	// Primary color
-	if (desc.VertexFormat & g_VertexFlags[PrimaryColor])
-	{
-		if (lighting && desc.VertexColorLighted)
-		{
-			// GL_COLOR_MATERIAL behavior: vertex color replaces material diffuse
-			// CPU doesn't pre-multiply by matDiffuse when VertexColorLighted is set
-			ss << "diffuseVertex = diffuseVertex * vprimaryColor;" << std::endl;
-		}
-		else if (!lighting)
-		{
-			// Unlit: vertex color replaces materialColor (fixed-function GL behavior)
-			ss << "diffuseVertex = vprimaryColor;" << std::endl;
-		}
-		// When lighting && !VertexColorLighted: vprimaryColor is ignored (matDiffuse pre-multiplied on CPU)
-	}
+	// Primary color, unlit: the vertex color replaces materialColor (fixed-function GL behavior). A lit one is the
+	// diffuse of the material with VertexColorLighted (above), and is not used without it (the CPU multiplies the
+	// colours of the lights by the diffuse of the material then)
+	if ((desc.VertexFormat & g_VertexFlags[PrimaryColor]) && !lighting)
+		ss << "diffuseVertex = vprimaryColor;" << std::endl;
 
 	// Combine diffuse (clamp before texture), specular passed separately (added post-texture in PP)
 	ss << "diffuseColor = clamp(diffuseVertex, 0.0, 1.0);" << std::endl;
@@ -544,11 +552,11 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 
 	for (int i = Weight; i < NumOffsets; i++)
 	{
+		// the stages of the material, below
+		if (i >= TexCoord0 && i < TexCoord0 + IDRV_MAT_MAXTEXTURES)
+			continue;
 		if (hasFlag(desc.VertexFormat, g_VertexFlags[i]) && (i != PrimaryColor) && (i != SecondaryColor))
 		{
-			// Skip texcoord passthrough when texgen overrides that stage
-			if (i >= TexCoord0 && i <= TexCoord7 && desc.TexGenMode[i - TexCoord0] >= 0)
-				continue;
 			if (i == Normal && normalVarying)
 			{
 				// World-space normal: eye-space via normalMatrix, then undo view rotation
@@ -559,11 +567,25 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			}
 			else if (i == Normal && desc.Normalize)
 				ss << g_AttribNames[i] << " = vec4(normalize(v" << g_AttribNames[i] << ".xyz), 0.0);" << std::endl;
-			else if (i >= TexCoord0 && i <= TexCoord3)
-				ss << g_AttribNames[i] << " = texMatrix" << (i - TexCoord0) << " * v" << g_AttribNames[TexCoord0 + desc.UVRouting[i - TexCoord0]] << ";" << std::endl;
 			else
 				ss << g_AttribNames[i] << " = " << "v" << g_AttribNames[i] << ";" << std::endl;
 		}
+	}
+
+	// The coordinates of a stage of the material are those of the vertex buffer that the stage is routed to (UV
+	// routing), through its texture matrix. A stage routed to coordinates that the vertex buffer has not has the
+	// current coordinates of legacy OpenGL, (0, 0, 0, 1), which the combined vertex program reads from the disabled
+	// attribute (megaVPGenerate)
+	for (int stage = 0; stage < IDRV_MAT_MAXTEXTURES; ++stage)
+	{
+		if (desc.TexGenMode[stage] >= 0)
+			continue;
+		const int source = TexCoord0 + desc.UVRouting[stage];
+		ss << g_AttribNames[TexCoord0 + stage] << " = texMatrix" << stage << " * ";
+		if (source < NumOffsets && hasFlag(desc.VertexFormat, g_VertexFlags[source]))
+			ss << "v" << g_AttribNames[source] << ";" << std::endl;
+		else
+			ss << "vec4(0.0, 0.0, 0.0, 1.0);" << std::endl;
 	}
 
 	// Compute eye-space reflection vector (shared by all reflection/sphere stages)
@@ -574,6 +596,7 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 			ss << "vec3 refl_n = normalize(normalMatrix * (v" << g_AttribNames[Normal] << ".xyz / v" << g_AttribNames[Normal] << ".w));" << std::endl;
 			ss << "vec3 refl_u = normalize(ecPos4.xyz);" << std::endl; // incident: eye to vertex
 			ss << "vec3 refl_r = reflect(refl_u, refl_n);" << std::endl;
+			ss << "refl_r = vec3(refl_r.x, refl_r.z, -refl_r.y);" << std::endl; // OpenGL eye space (see the mega program)
 		}
 		else
 		{
@@ -591,13 +614,13 @@ void vpGenerate(std::string &result, const CVPBuiltin &desc)
 		}
 		else if (desc.TexGenMode[i] == TexGenEyeLinear)
 		{
-			// Eye-linear: texCoord = texMatrix * eyePosition (identity eye planes)
-			ss << "texCoord" << i << " = texMatrix" << i << " * ecPos4;" << std::endl;
+			// Eye-linear: texCoord = texMatrix * eyePosition (identity eye planes, OpenGL eye space)
+			ss << "texCoord" << i << " = texMatrix" << i << " * vec4(ecPos4.x, ecPos4.z, -ecPos4.y, ecPos4.w);" << std::endl;
 		}
 		else if (desc.TexGenMode[i] == TexGenReflectionMap)
 		{
-			// Reflection map (cubemap): eye-space reflection vector, transformed by specularTexMtx (inverse view rotation)
-			ss << "texCoord" << i << " = specularTexMtx * vec4(refl_r, 0.0);" << std::endl;
+			// Reflection map (cubemap): eye-space reflection vector, to the world by specularTexMtx, then the texture matrix
+			ss << "texCoord" << i << " = texMatrix" << i << " * (specularTexMtx * vec4(refl_r, 1.0));" << std::endl;
 		}
 		else if (desc.TexGenMode[i] == TexGenSphereMap)
 		{

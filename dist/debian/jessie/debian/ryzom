@@ -58,7 +58,7 @@ then
   # Download
   echo "Downloading ryzom_client.7z from sourceforge..."
   # wget
-  $WGET -c http://sourceforge.net/projects/ryzom/files/ryzom_client.7z -O "$DATA_DIR/tmp/ryzom_client.7z"
+  $WGET -c https://sourceforge.net/projects/ryzom/files/ryzom_client.7z -O "$DATA_DIR/tmp/ryzom_client.7z"
   if [ $? -ne 0 ]
   then
     exit 1

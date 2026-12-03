@@ -73,6 +73,16 @@ namespace NL3D {
 namespace NLDRIVERGL3 {
 
 #ifdef NL_OS_WINDOWS
+// The window class of the driver, a name of its own: the legacy OpenGL driver registers "NLClass" for the same
+// module instance (the executable), and two drivers can be loaded in one process
+#ifdef USE_OPENGLES3
+static const wchar_t *s_WindowClassName = L"NLClassGLES3";
+#else
+static const wchar_t *s_WindowClassName = L"NLClassGL3";
+#endif
+#endif
+
+#ifdef NL_OS_WINDOWS
 
 bool GlWndProc(CDriverGL3 *driver, HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
@@ -388,6 +398,7 @@ bool CDriverGL3::init(uintptr_t windowIcon, emptyProc exitFunc)
 	if (!_Registered)
 	{
 		memset(&wc,0,sizeof(wc));
+		// clang-format off
 		wc.style			= CS_HREDRAW | CS_VREDRAW ;//| CS_DBLCLKS;
 		wc.lpfnWndProc		= (WNDPROC)WndProc;
 		wc.cbClsExtra		= 0;
@@ -396,8 +407,9 @@ bool CDriverGL3::init(uintptr_t windowIcon, emptyProc exitFunc)
 		wc.hIcon			= (HICON)windowIcon;
 		wc.hCursor			= _DefaultCursor;
 		wc.hbrBackground	= WHITE_BRUSH;
-		wc.lpszClassName	= L"NLClass";
+		wc.lpszClassName	= s_WindowClassName;
 		wc.lpszMenuName		= NULL;
+		// clang-format on
 		if (!RegisterClassW(&wc))
 		{
 			return false;
@@ -521,6 +533,7 @@ bool CDriverGL3::unInit()
 
 #ifdef NL_OS_WINDOWS
 
+#if !NL3D_GL3_EGL
 	// Off-screen rendering ?
 	if (_PBuffer)
 	{
@@ -528,10 +541,11 @@ bool CDriverGL3::unInit()
 		nwglDestroyPbufferARB(_PBuffer);
 		_PBuffer = NULL;
 	}
+#endif
 
-	if (_Registered && !UnregisterClassW(L"NLClass", GetModuleHandle(NULL)))
+	if (_Registered && !UnregisterClassW(s_WindowClassName, GetModuleHandle(NULL)))
 	{
-		nlwarning("Can't unregister NLClass");
+		nlwarning("Can't unregister the window class %ls", s_WindowClassName);
 	}
 	_Registered = 0;
 
@@ -664,6 +678,9 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 {
 	H_AUTO_OGL(CDriverGL3_setDisplay)
 
+	// the report of the driver has this display as refused, unless the end of this function is reached
+	CDisplayReportScope reportScope(*this);
+
 	if (!mode.OffScreen)
 		NLMISC::INelContext::getInstance().setWindowedApplication(true);
 
@@ -723,10 +740,12 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 
 #elif defined(NL_OS_WINDOWS)
 
+#if !NL3D_GL3_EGL
 	// Init pointers
 	_PBuffer = NULL;
 	_hRC = NULL;
 	_hDC = NULL;
+#endif
 
 	// Driver caps.
 	//=============
@@ -735,7 +754,13 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 	// Offscreen mode ?
 	if (_CurrentMode.OffScreen)
 	{
-#if 0
+#if NL3D_GL3_EGL
+		// no window: the context draws into a surface of EGL of the size of the mode, and no screen
+		// mode is changed for it
+		_CurrentMode.Windowed = true;
+		if (!createContext())
+			return false;
+#elif 0
 		if (!createWindow(mode))
 			return false;
 
@@ -1021,7 +1046,17 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 		// associate OpenGL driver to window
 		SetWindowLongPtr(_win, GWLP_USERDATA, (LONG_PTR)this);
 
+#if NL3D_GL3_EGL
+		if (!createContext())
+		{
+			// no fatal error: the application says in its own words that it has no display. What was
+			// made so far goes
+			destroyWindow();
+			return false;
+		}
+#else
 		createContext();
+#endif
 	}
 
 	/// release old emitter
@@ -1262,6 +1297,7 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 	if (show || !_CurrentMode.Windowed)
 		showWindow(true);
 
+	reportScope.started();
 	return true;
 }
 
@@ -1598,8 +1634,8 @@ bool CDriverGL3::createWindow(const GfxMode &mode)
 		pos = 0;
 		hwndParent = NULL;
 	}
-	window = CreateWindowW(L"NLClass", L"NeL Window", dwStyle,
-		pos, pos, mode.Width, mode.Height, hwndParent, NULL, GetModuleHandle(NULL), NULL);
+	window = CreateWindowW(s_WindowClassName, L"NeL Window", dwStyle,
+	    pos, pos, mode.Width, mode.Height, hwndParent, NULL, GetModuleHandle(NULL), NULL);
 
 	if (window == EmptyWindow)
 	{
@@ -1768,7 +1804,12 @@ bool CDriverGL3::destroyWindow()
 		setWindowIcon(bitmaps);
 	}
 
-#if defined(NL_OS_WINDOWS)
+#if NL3D_GL3_EGL
+
+	// the context is the driver's own, also on a window of the application
+	releaseEglContext();
+
+#elif defined(NL_OS_WINDOWS)
 
 	// Then delete.
 	// wglMakeCurrent(NULL,NULL);
@@ -1776,7 +1817,8 @@ bool CDriverGL3::destroyWindow()
 	if (_hDC)
 		wglMakeCurrent(_hDC, NULL);
 
-	if (_DestroyWindow && _hRC)
+	// the context is the driver's own, also on a window of the application
+	if (_hRC)
 	{
 		wglDeleteContext(_hRC);
 		_hRC = NULL;
@@ -2719,9 +2761,187 @@ emptyProc CDriverGL3::getWindowProc()
 }
 
 // --------------------------------------------------
+#if NL3D_GL3_EGL
+
+// The extension that lets the application name the renderer of ANGLE (EGL_ANGLE_platform_angle), for
+// headers of an EGL that is not ANGLE
+#ifndef EGL_PLATFORM_ANGLE_ANGLE
+#define EGL_PLATFORM_ANGLE_ANGLE 0x3202
+#define EGL_PLATFORM_ANGLE_TYPE_ANGLE 0x3203
+#endif
+#ifndef EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE
+#define EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE 0x3208
+#endif
+#ifndef EGL_OPENGL_ES3_BIT
+#define EGL_OPENGL_ES3_BIT 0x00000040
+#endif
+
+// --------------------------------------------------
+bool CDriverGL3::createEglContext()
+{
+	H_AUTO_OGL(CDriverGL3_createEglContext)
+
+	// a display that is set again replaces the context of the one before
+	releaseEglContext();
+
+	// ANGLE is asked for its Direct3D 11 renderer by name: its default can be Direct3D 9, which has
+	// no OpenGL ES 3.0. Another EGL gives its default display
+	const char *clientExtensions = eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
+	EGLDisplay display = EGL_NO_DISPLAY;
+	if (clientExtensions && strstr(clientExtensions, "EGL_ANGLE_platform_angle_d3d"))
+	{
+		typedef EGLDisplay(EGLAPIENTRY * TGetPlatformDisplay)(EGLenum platform, void *nativeDisplay, const EGLint *attribList);
+		TGetPlatformDisplay getPlatformDisplay = (TGetPlatformDisplay)eglGetProcAddress("eglGetPlatformDisplayEXT");
+		if (!getPlatformDisplay)
+		{
+			nlwarning("3D: EGL names EGL_ANGLE_platform_angle_d3d and has no eglGetPlatformDisplayEXT");
+			return false;
+		}
+		const EGLint displayAttribs[] = {
+			EGL_PLATFORM_ANGLE_TYPE_ANGLE, EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE,
+			EGL_NONE
+		};
+		recordDecision("egl_display", "EGL display", "ANGLE with its Direct3D 11 renderer", "asked for by name: the default of ANGLE can be Direct3D 9, which has no OpenGL ES 3.0");
+		display = getPlatformDisplay(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, displayAttribs);
+	}
+	else
+	{
+		recordDecision("egl_display", "EGL display", "the default display", "EGL is not ANGLE with Direct3D");
+		display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+	}
+	if (display == EGL_NO_DISPLAY)
+	{
+		nlwarning("3D: EGL gives no display (0x%x)", (uint)eglGetError());
+		return false;
+	}
+
+	EGLint major = 0, minor = 0;
+	if (!eglInitialize(display, &major, &minor))
+	{
+		nlwarning("3D: eglInitialize failed (0x%x)", (uint)eglGetError());
+		return false;
+	}
+	m_EglDisplay = display;
+	const char *eglVendor = eglQueryString(m_EglDisplay, EGL_VENDOR);
+	const char *eglVersion = eglQueryString(m_EglDisplay, EGL_VERSION);
+	nlinfo("3D: EGL %d.%d, vendor '%s', version '%s'", (sint)major, (sint)minor, eglVendor ? eglVendor : "", eglVersion ? eglVersion : "");
+	recordReportEntry(CDriverReportEntry::Identity, "egl", "EGL", NLMISC::toString("%d.%d, vendor '%s', version '%s'", (sint)major, (sint)minor, eglVendor ? eglVendor : "", eglVersion ? eglVersion : ""));
+
+	if (!eglBindAPI(EGL_OPENGL_ES_API))
+	{
+		nlwarning("3D: eglBindAPI failed for OpenGL ES (0x%x)", (uint)eglGetError());
+		releaseEglContext();
+		return false;
+	}
+
+	// The frame buffer the other contexts of the driver ask for: RGBA with a depth and a stencil buffer
+	const bool offScreen = _CurrentMode.OffScreen;
+	const EGLint configAttribs[] = {
+		EGL_SURFACE_TYPE, offScreen ? EGL_PBUFFER_BIT : EGL_WINDOW_BIT,
+		EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+		EGL_RED_SIZE, 8,
+		EGL_GREEN_SIZE, 8,
+		EGL_BLUE_SIZE, 8,
+		EGL_ALPHA_SIZE, 8,
+		EGL_DEPTH_SIZE, 24,
+		EGL_STENCIL_SIZE, 8,
+		EGL_NONE
+	};
+	EGLint configCount = 0;
+	if (!eglChooseConfig(m_EglDisplay, configAttribs, &m_EglConfig, 1, &configCount) || configCount < 1)
+	{
+		nlwarning("3D: EGL has no OpenGL ES 3.0 config for a %s with RGBA colour, a 24 bit depth buffer and a stencil buffer (0x%x)", offScreen ? "pbuffer" : "window", (uint)eglGetError());
+		releaseEglContext();
+		return false;
+	}
+
+	EGLint configId = 0, redSize = 0, alphaSize = 0, depthSize = 0, stencilSize = 0;
+	eglGetConfigAttrib(m_EglDisplay, m_EglConfig, EGL_CONFIG_ID, &configId);
+	eglGetConfigAttrib(m_EglDisplay, m_EglConfig, EGL_RED_SIZE, &redSize);
+	eglGetConfigAttrib(m_EglDisplay, m_EglConfig, EGL_ALPHA_SIZE, &alphaSize);
+	eglGetConfigAttrib(m_EglDisplay, m_EglConfig, EGL_DEPTH_SIZE, &depthSize);
+	eglGetConfigAttrib(m_EglDisplay, m_EglConfig, EGL_STENCIL_SIZE, &stencilSize);
+	nlinfo("3D: EGL config %d: %d bits of red, %d of alpha, %d of depth, %d of stencil", (sint)configId, (sint)redSize, (sint)alphaSize, (sint)depthSize, (sint)stencilSize);
+
+	if (offScreen)
+	{
+		const EGLint surfaceAttribs[] = {
+			EGL_WIDTH, (EGLint)_CurrentMode.Width,
+			EGL_HEIGHT, (EGLint)_CurrentMode.Height,
+			EGL_NONE
+		};
+		m_EglSurface = eglCreatePbufferSurface(m_EglDisplay, m_EglConfig, surfaceAttribs);
+	}
+	else
+	{
+		m_EglSurface = eglCreateWindowSurface(m_EglDisplay, m_EglConfig, _win, nullptr);
+	}
+	if (m_EglSurface == EGL_NO_SURFACE)
+	{
+		nlwarning("3D: EGL gives no %s surface (0x%x)", offScreen ? "pbuffer" : "window", (uint)eglGetError());
+		releaseEglContext();
+		return false;
+	}
+
+	const EGLint contextAttribs[] = {
+		EGL_CONTEXT_CLIENT_VERSION, 3,
+		EGL_NONE
+	};
+	m_EglContext = eglCreateContext(m_EglDisplay, m_EglConfig, EGL_NO_CONTEXT, contextAttribs);
+	if (m_EglContext == EGL_NO_CONTEXT)
+	{
+		nlwarning("3D: eglCreateContext failed for OpenGL ES 3.0 (0x%x)", (uint)eglGetError());
+		releaseEglContext();
+		return false;
+	}
+
+	if (!eglMakeCurrent(m_EglDisplay, m_EglSurface, m_EglSurface, m_EglContext))
+	{
+		nlwarning("3D: eglMakeCurrent failed (0x%x)", (uint)eglGetError());
+		releaseEglContext();
+		return false;
+	}
+
+	return true;
+}
+
+// --------------------------------------------------
+void CDriverGL3::releaseEglContext()
+{
+	H_AUTO_OGL(CDriverGL3_releaseEglContext)
+
+	if (m_EglDisplay == EGL_NO_DISPLAY)
+		return;
+
+	// the current context can be the one of another driver, of another window of the application
+	if (m_EglContext != EGL_NO_CONTEXT && eglGetCurrentContext() == m_EglContext)
+		eglMakeCurrent(m_EglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+	if (m_EglContext != EGL_NO_CONTEXT)
+		eglDestroyContext(m_EglDisplay, m_EglContext);
+	m_EglContext = EGL_NO_CONTEXT;
+	if (m_EglSurface != EGL_NO_SURFACE)
+		eglDestroySurface(m_EglDisplay, m_EglSurface);
+	m_EglSurface = EGL_NO_SURFACE;
+	m_EglConfig = nullptr;
+
+	// The display is the one of the process and stays initialized: another driver, or the
+	// application itself, may have contexts on it
+	m_EglDisplay = EGL_NO_DISPLAY;
+}
+
+#endif // NL3D_GL3_EGL
+
+// --------------------------------------------------
 bool CDriverGL3::createContext()
 {
-#if defined(NL_OS_WINDOWS)
+#if NL3D_GL3_EGL
+	// the colour depth of the screen
+	HDC hdc = GetDC(_win);
+	_CurrentMode.Depth = uint8(GetDeviceCaps(hdc, BITSPIXEL));
+	ReleaseDC(_win, hdc);
+
+	return createEglContext();
+#elif defined(NL_OS_WINDOWS)
 	_hDC = GetDC(_win);
 	_CurrentMode.Depth = uint8(GetDeviceCaps(_hDC,BITSPIXEL));
 
@@ -2766,6 +2986,8 @@ bool CDriverGL3::createContext()
 		wglMakeCurrent(_hDC,_hRC);
 		nldebug("Register WGL extensions");
 		registerWGlExtensions(_Extensions, _hDC);
+		if (!_Extensions.WGLARBCreateContextProfile)
+			recordDecision("context", "Context", "the context the system gives", "it has no WGL_ARB_create_context_profile to ask for a core profile with");
 	}
 
 	if (_Extensions.WGLARBCreateContextProfile)
@@ -2778,15 +3000,19 @@ bool CDriverGL3::createContext()
 			_hRC = NULL;
 		}
 		nldebug("Create OpenGL context for Core 3.30 profile");
+		// a debug context for IDriver::DiagnosticDebugOutput: some implementations (AMD's) give the
+		// details of their debug messages only in one
 		int attribList[] = {
 			WGL_CONTEXT_MAJOR_VERSION_ARB, 3,
 			WGL_CONTEXT_MINOR_VERSION_ARB, 3,
 			WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
+			WGL_CONTEXT_FLAGS_ARB, (m_Diagnostics & DiagnosticDebugOutput) ? WGL_CONTEXT_DEBUG_BIT_ARB : 0,
 			0, 0
 		};
 		_hRC = nwglCreateContextAttribsARB(_hDC, 0, attribList);
 		if (!_hRC)
 			return false;
+		recordDecision("context", "Context", (m_Diagnostics & DiagnosticDebugOutput) ? "OpenGL 3.3 core profile, debug context" : "OpenGL 3.3 core profile", "asked for through WGL_ARB_create_context_profile");
 
 		nldebug("Make current %p", _hRC);
 		wglMakeCurrent(_hDC,_hRC);
@@ -2801,10 +3027,18 @@ bool CDriverGL3::activate()
 {
 	H_AUTO_OGL(CDriverGL3_activate);
 
-	if (_win == EmptyWindow)
+	if (!hasDrawable())
 		return false;
 
-#if defined(NL_OS_WINDOWS)
+#if NL3D_GL3_EGL
+
+	if (eglGetCurrentContext() != m_EglContext && !eglMakeCurrent(m_EglDisplay, m_EglSurface, m_EglSurface, m_EglContext))
+	{
+		nlwarning("3D: eglMakeCurrent failed (0x%x)", (uint)eglGetError());
+		return false;
+	}
+
+#elif defined(NL_OS_WINDOWS)
 
 	HGLRC hglrc = wglGetCurrentContext();
 
@@ -2818,14 +3052,63 @@ bool CDriverGL3::activate()
 
 #elif defined (NL_OS_UNIX) && !defined(__EMSCRIPTEN__)
 
-	GLXContext nctx = glXGetCurrentContext();
-
-	if (nctx != nullptr && nctx != _ctx)
+	// also when no context is current: the release of the display deletes its objects in it
+	if (glXGetCurrentContext() != _ctx)
 		glXMakeCurrent(_dpy, _win, _ctx);
 
 #endif
 
 	return true;
+}
+
+// --------------------------------------------------
+void CDriverGL3::getCurrentContext(CCurrentContext &context) const
+{
+	context.Own = false;
+#if NL3D_GL3_EGL
+	context.Display = eglGetCurrentDisplay();
+	context.Draw = eglGetCurrentSurface(EGL_DRAW);
+	context.Read = eglGetCurrentSurface(EGL_READ);
+	context.Context = eglGetCurrentContext();
+	context.Own = context.Context == m_EglContext;
+#elif defined(USE_OPENGLES3)
+#elif defined(NL_OS_WINDOWS)
+	context.DC = wglGetCurrentDC();
+	context.Context = wglGetCurrentContext();
+	context.Own = context.Context == _hRC;
+#elif defined(NL_OS_MAC)
+	context.Context = [NSOpenGLContext currentContext];
+	context.Own = context.Context == _ctx;
+#elif defined(NL_OS_UNIX)
+	context.XDisplay = glXGetCurrentDisplay();
+	context.Draw = glXGetCurrentDrawable();
+	context.Context = glXGetCurrentContext();
+	context.Own = context.Context == _ctx;
+#endif
+}
+
+// --------------------------------------------------
+void CDriverGL3::makeCurrentAgain(const CCurrentContext &context) const
+{
+	// The context of this driver is gone with its display; when none was current, none is
+	if (context.Own)
+		return;
+#if NL3D_GL3_EGL
+	if (context.Context != EGL_NO_CONTEXT && !eglMakeCurrent(context.Display, context.Draw, context.Read, context.Context))
+		nlwarning("3D: the context that was current before the release of the display cannot be made current again (eglMakeCurrent 0x%x)",
+		    (uint)eglGetError());
+#elif defined(USE_OPENGLES3)
+#elif defined(NL_OS_WINDOWS)
+	if (context.Context && !wglMakeCurrent(context.DC, context.Context))
+		nlwarning("3D: the context that was current before the release of the display cannot be made current again (wglMakeCurrent %u)",
+		    (uint)GetLastError());
+#elif defined(NL_OS_MAC)
+	if (context.Context)
+		[context.Context makeCurrentContext];
+#elif defined(NL_OS_UNIX)
+	if (context.Context && !glXMakeCurrent(context.XDisplay, context.Draw, context.Context))
+		nlwarning("3D: the context that was current before the release of the display cannot be made current again (glXMakeCurrent)");
+#endif
 }
 
 // --------------------------------------------------
@@ -2888,7 +3171,13 @@ void CDriverGL3::getWindowSize(uint32 &width, uint32 &height)
 
 	if (_CurrentMode.OffScreen)
 	{
-#ifdef NL_OS_WINDOWS
+#if NL3D_GL3_EGL
+
+		// the surface was made with the size of the mode
+		width = _CurrentMode.Width;
+		height = _CurrentMode.Height;
+
+#elif defined(NL_OS_WINDOWS)
 
 		if (_PBuffer)
 		{
@@ -3047,8 +3336,12 @@ bool CDriverGL3::isActive()
 {
 	H_AUTO_OGL(CDriverGL3_isActive)
 
-	if (_win == EmptyWindow)
+	if (!hasDrawable())
 		return false;
+
+	// an off-screen surface has no window to lose
+	if (_win == EmptyWindow)
+		return true;
 
 	bool res = true;
 

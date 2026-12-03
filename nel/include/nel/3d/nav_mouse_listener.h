@@ -120,6 +120,17 @@ public:
 	/** Selection centre for PivotSelection; `valid` false falls back to the view target. */
 	void setSelectionPivot(const NLMISC::CVector &worldPos, bool valid);
 
+	// --- scale of the scene
+	/**
+	 * The defaults suit a landscape: frameBox never frames closer than a 2 m radius, and the camera
+	 * comes no closer to its target than 0.5 m. A host showing small things (a model, a material
+	 * sample) gives values in proportion to what it shows.
+	 */
+	void setMinFrameRadius(float radius) { m_MinFrameRadius = radius; }
+	float minFrameRadius() const { return m_MinFrameRadius; }
+	void setMinTargetDistance(float distance) { m_MinTargetDist = distance; }
+	float minTargetDistance() const { return m_MinTargetDist; }
+
 // --- interaction state, for hosts that key overlays off the view
 /**
  * True while a middle-button view drag is in flight. Editors hide their manipulators for
@@ -196,6 +207,8 @@ private:
 
 	NLMISC::CVector m_Target;
 	float m_TargetDist;
+	float m_MinTargetDist; ///< closest the camera comes to its target (setMinTargetDistance)
+	float m_MinFrameRadius; ///< smallest radius frameBox frames (setMinFrameRadius)
 
 	TOrbitPivot m_OrbitPivot;
 	NLMISC::CVector m_SelectionPivot;

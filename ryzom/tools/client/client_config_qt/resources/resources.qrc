@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/resources">
         <file>card_icon.png</file>
+        <file>client_config.ico</file>
         <file>display_config_icon.png</file>
         <file>display_icon.png</file>
         <file>display_properties_icon.png</file>

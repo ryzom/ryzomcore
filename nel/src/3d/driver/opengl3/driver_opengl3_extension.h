@@ -42,6 +42,11 @@ struct	CGlExtensions
 	bool	GLCore;
 	bool	ARBSeparateShaderObjects;
 	GLint	MaxFragmentTextureImageUnits;
+	// The OpenGL ES 3.00 shading language of the linked programs: OpenGL 4.3 or GL_ARB_ES3_compatibility
+	// on a desktop context, always under OpenGL ES
+	// clang-format off
+	bool	ARBES3Compatibility;
+	// clang-format on
 
 	// Platform/driver detection
 	bool	IsANGLE;           // ANGLE renderer detected (via GL_RENDERER)
@@ -84,6 +89,7 @@ public:
 		GLCore = false;
 		ARBSeparateShaderObjects = false;
 		MaxFragmentTextureImageUnits = 0;
+		ARBES3Compatibility = false;
 
 		IsANGLE = false;
 #ifdef NL_OS_WINDOWS
@@ -130,6 +136,7 @@ public:
 
 		result += "\n  Programs: ";
 		result += ARBSeparateShaderObjects ? "ARBSeparateShaderObjects " : "";
+		result += ARBES3Compatibility ? "ARBES3Compatibility " : "";
 
 		result += "\n  Texturing: ";
 		result += ARBMultiTexture ? "ARBMultiTexture " : "";
@@ -642,6 +649,14 @@ extern NEL_PFNGLXGETSWAPINTERVALMESAPROC		nglXGetSwapIntervalMESA;
 #endif
 
 #endif // !USE_OPENGLES3
+
+// GL_KHR_debug (or GL_ARB_debug_output), loaded only for IDriver::DiagnosticDebugOutput, see setupDebugOutput()
+extern NEL_PFNGLDEBUGMESSAGECALLBACKPROC nglDebugMessageCallback;
+extern NEL_PFNGLDEBUGMESSAGECONTROLPROC nglDebugMessageControl;
+
+/// Loads the functions of the debug output of the current context; false when it has none. khrDebug: the
+/// output is the one of GL_KHR_debug (OpenGL 4.3), with its GL_DEBUG_OUTPUT switch, not GL_ARB_debug_output.
+bool setupDebugOutput(bool &khrDebug);
 
 } // NLDRIVERGL3
 } // NL3D
