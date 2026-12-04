@@ -59,8 +59,8 @@ std::string writeDirectory()
 
 // AIS
 // The ai sheets library routes fight script components through this seam.
-// The AI service parses and registers them for combat; packing only carries
-// the serialized strings, so they are ignored here.
+// The AI service parses and registers them for combat; the creature keeps
+// their strings for the packed sheets, so the packer has nothing to parse.
 void AISHEETS::readCreatureScriptComp(AISHEETS::CCreature &creature, const std::string &scriptCompStr)
 {
 }

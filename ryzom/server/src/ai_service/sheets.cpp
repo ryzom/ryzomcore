@@ -639,6 +639,13 @@ void AISHEETS::CCreature::readGeorges(NLMISC::CSmartPtr<NLGEORGES::UForm> const&
 	//	Reads Script Comps.
 	breakable
 	{
+		// The components of the sheet replace those an update of the packed sheets loaded before
+		_ScriptCompStrs.clear();
+		_ScriptCompList.clear();
+		_UpdateScriptList.clear();
+		_DeathScriptList.clear();
+		_BirthScriptList.clear();
+
 		NLGEORGES::UFormElm const* scriptCompNode = NULL;
 		const_cast<NLGEORGES::UFormElm&>(form->getRootNode()).getNodeByName(&scriptCompNode, "special_comp");
 		
@@ -652,6 +659,7 @@ void AISHEETS::CCreature::readGeorges(NLMISC::CSmartPtr<NLGEORGES::UForm> const&
 		{
 			std::string	scriptCompStr;
 			scriptCompNode->getArrayValue(scriptCompStr, arrayIndex);
+			_ScriptCompStrs.push_back(scriptCompStr);
 			readCreatureScriptComp(*this, scriptCompStr);
 		}
 	}
@@ -672,7 +680,7 @@ void AISHEETS::CCreature::readGeorges(NLMISC::CSmartPtr<NLGEORGES::UForm> const&
 
 uint AISHEETS::CCreature::getVersion()
 {
-	return 47;
+	return 48;
 }
 
 void AISHEETS::CCreature::serial(NLMISC::IStream &s)
@@ -766,18 +774,16 @@ void AISHEETS::CCreature::serial(NLMISC::IStream &s)
 		{
 			string scriptCompStr;
 			s.serial(scriptCompStr);
+			_ScriptCompStrs.push_back(scriptCompStr);
 			readCreatureScriptComp(*this, scriptCompStr);
 		}
 	}
 	else
 	{
-		uint32 nbScript = (uint32)_ScriptCompList.size();
+		uint32 nbScript = (uint32)_ScriptCompStrs.size();
 		s.serial(nbScript);
 		for (uint32 index=0; index<nbScript; ++index)
-		{
-			string str = _ScriptCompList[index]->toString();
-			s.serial(str);
-		}
+			s.serial(_ScriptCompStrs[index]);
 	}
 	
 	calcFightAndVisualValues();
