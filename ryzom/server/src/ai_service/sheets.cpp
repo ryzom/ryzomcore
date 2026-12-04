@@ -222,17 +222,32 @@ AISHEETS::CGroupProperties::CGroupProperties()
 //////////////////////////////////////////////////////////////////////////////
 
 AISHEETS::CCreature::CCreature()
-: _Level(1)
-, _Radius(0.5f), _Height(2.0f), _Width(1.0f), _Length(1.0f)
-, _BoundingRadius(0.5)
-, _BonusAggroHungry(0.0), _BonusAggroVeryHungry(0.0)
-, _AssistDist(10)
-, _Scale(1.f)
-, _MinFightDist(0)
-, _FactionIndex(CStaticFames::INVALID_FACTION_INDEX)
-, _FameForGuardAttack(ICreature::InvalidFameForGuardAttack)
-, _GroupPropertiesIndex(0)
-, _DynamicGroupCountMultiplier(1)
+    : _Level(1)
+    , _ColorHead(0)
+    , _ColorArms(0)
+    , _ColorHands(0)
+    , _ColorBody(0)
+    , _ColorLegs(0)
+    , _ColorFeets(0)
+    , _Radius(0.5f)
+    , _Height(2.0f)
+    , _Width(1.0f)
+    , _Length(1.0f)
+    , _BoundingRadius(0.5)
+    , _NotTraversable(false)
+    , _ForceDisplayCreatureName(false)
+    , _BonusAggroHungry(0.0)
+    , _BonusAggroVeryHungry(0.0)
+    , _AssistDist(10)
+    , _AggroRadiusNotHungry(0.f)
+    , _AggroRadiusHungry(0.f)
+    , _AggroRadiusHunting(0.f)
+    , _Scale(1.f)
+    , _MinFightDist(0)
+    , _FactionIndex(CStaticFames::INVALID_FACTION_INDEX)
+    , _FameForGuardAttack(ICreature::InvalidFameForGuardAttack)
+    , _GroupPropertiesIndex(0)
+    , _DynamicGroupCountMultiplier(1)
 {
 }
 
@@ -587,8 +602,15 @@ void AISHEETS::CCreature::readGeorges(NLMISC::CSmartPtr<NLGEORGES::UForm> const&
 	if (item.getValueByName(s, "Basics.FameForGuardAttack") && !s.empty())
 	{
 		float tmp;
-		sscanf(s.c_str(), "%f", &tmp);
-		_FameForGuardAttack = (sint32)tmp;
+		if (NLMISC::fromString(s, tmp))
+		{
+			_FameForGuardAttack = (sint32)tmp;
+		}
+		else
+		{
+			nlwarning("Creature sheet '%s': FameForGuardAttack '%s' is not a number", sheetId.toString().c_str(), s.c_str());
+			_FameForGuardAttack = ICreature::InvalidFameForGuardAttack;
+		}
 	}
 	else
 		_FameForGuardAttack = ICreature::InvalidFameForGuardAttack;
@@ -617,6 +639,13 @@ void AISHEETS::CCreature::readGeorges(NLMISC::CSmartPtr<NLGEORGES::UForm> const&
 	//	Reads Script Comps.
 	breakable
 	{
+		// The components of the sheet replace those an update of the packed sheets loaded before
+		_ScriptCompStrs.clear();
+		_ScriptCompList.clear();
+		_UpdateScriptList.clear();
+		_DeathScriptList.clear();
+		_BirthScriptList.clear();
+
 		NLGEORGES::UFormElm const* scriptCompNode = NULL;
 		const_cast<NLGEORGES::UFormElm&>(form->getRootNode()).getNodeByName(&scriptCompNode, "special_comp");
 		
@@ -630,6 +659,7 @@ void AISHEETS::CCreature::readGeorges(NLMISC::CSmartPtr<NLGEORGES::UForm> const&
 		{
 			std::string	scriptCompStr;
 			scriptCompNode->getArrayValue(scriptCompStr, arrayIndex);
+			_ScriptCompStrs.push_back(scriptCompStr);
 			readCreatureScriptComp(*this, scriptCompStr);
 		}
 	}
@@ -649,8 +679,8 @@ void AISHEETS::CCreature::readGeorges(NLMISC::CSmartPtr<NLGEORGES::UForm> const&
 // typeinfo the sheets library deliberately does not pull in.
 
 uint AISHEETS::CCreature::getVersion()
-{ 
-	return 46;
+{
+	return 48;
 }
 
 void AISHEETS::CCreature::serial(NLMISC::IStream &s)
@@ -666,6 +696,7 @@ void AISHEETS::CCreature::serial(NLMISC::IStream &s)
 	
 	s.serial(_Radius, _Height, _Width, _Length);
 	s.serial(_BoundingRadius);
+	s.serial(_NotTraversable);
 	s.serial(_BonusAggroHungry, _BonusAggroVeryHungry);
 	s.serial(_AggroRadiusNotHungry, _AggroRadiusHungry, _AggroRadiusHunting);
 	s.serial(_AggroReturnDistCheck);
@@ -743,18 +774,16 @@ void AISHEETS::CCreature::serial(NLMISC::IStream &s)
 		{
 			string scriptCompStr;
 			s.serial(scriptCompStr);
+			_ScriptCompStrs.push_back(scriptCompStr);
 			readCreatureScriptComp(*this, scriptCompStr);
 		}
 	}
 	else
 	{
-		uint32 nbScript = (uint32)_ScriptCompList.size();
+		uint32 nbScript = (uint32)_ScriptCompStrs.size();
 		s.serial(nbScript);
 		for (uint32 index=0; index<nbScript; ++index)
-		{
-			string str = _ScriptCompList[index]->toString();
-			s.serial(str);
-		}
+			s.serial(_ScriptCompStrs[index]);
 	}
 	
 	calcFightAndVisualValues();

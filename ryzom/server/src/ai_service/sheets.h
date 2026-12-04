@@ -499,7 +499,11 @@ private:
 	TScriptCompList _UpdateScriptList;
 	TScriptCompList _DeathScriptList;
 	TScriptCompList _BirthScriptList;
-	
+
+	/// The script components as the sheet gives them; the packed sheets carry these, also from a packer that
+	/// does not parse them
+	std::vector<std::string> _ScriptCompStrs;
+
 	// Character Race
 	EGSPD::CPeople::TPeople _Race;
 	
