@@ -222,17 +222,32 @@ AISHEETS::CGroupProperties::CGroupProperties()
 //////////////////////////////////////////////////////////////////////////////
 
 AISHEETS::CCreature::CCreature()
-: _Level(1)
-, _Radius(0.5f), _Height(2.0f), _Width(1.0f), _Length(1.0f)
-, _BoundingRadius(0.5)
-, _BonusAggroHungry(0.0), _BonusAggroVeryHungry(0.0)
-, _AssistDist(10)
-, _Scale(1.f)
-, _MinFightDist(0)
-, _FactionIndex(CStaticFames::INVALID_FACTION_INDEX)
-, _FameForGuardAttack(ICreature::InvalidFameForGuardAttack)
-, _GroupPropertiesIndex(0)
-, _DynamicGroupCountMultiplier(1)
+    : _Level(1)
+    , _ColorHead(0)
+    , _ColorArms(0)
+    , _ColorHands(0)
+    , _ColorBody(0)
+    , _ColorLegs(0)
+    , _ColorFeets(0)
+    , _Radius(0.5f)
+    , _Height(2.0f)
+    , _Width(1.0f)
+    , _Length(1.0f)
+    , _BoundingRadius(0.5)
+    , _NotTraversable(false)
+    , _ForceDisplayCreatureName(false)
+    , _BonusAggroHungry(0.0)
+    , _BonusAggroVeryHungry(0.0)
+    , _AssistDist(10)
+    , _AggroRadiusNotHungry(0.f)
+    , _AggroRadiusHungry(0.f)
+    , _AggroRadiusHunting(0.f)
+    , _Scale(1.f)
+    , _MinFightDist(0)
+    , _FactionIndex(CStaticFames::INVALID_FACTION_INDEX)
+    , _FameForGuardAttack(ICreature::InvalidFameForGuardAttack)
+    , _GroupPropertiesIndex(0)
+    , _DynamicGroupCountMultiplier(1)
 {
 }
 
@@ -587,8 +602,15 @@ void AISHEETS::CCreature::readGeorges(NLMISC::CSmartPtr<NLGEORGES::UForm> const&
 	if (item.getValueByName(s, "Basics.FameForGuardAttack") && !s.empty())
 	{
 		float tmp;
-		sscanf(s.c_str(), "%f", &tmp);
-		_FameForGuardAttack = (sint32)tmp;
+		if (NLMISC::fromString(s, tmp))
+		{
+			_FameForGuardAttack = (sint32)tmp;
+		}
+		else
+		{
+			nlwarning("Creature sheet '%s': FameForGuardAttack '%s' is not a number", sheetId.toString().c_str(), s.c_str());
+			_FameForGuardAttack = ICreature::InvalidFameForGuardAttack;
+		}
 	}
 	else
 		_FameForGuardAttack = ICreature::InvalidFameForGuardAttack;
@@ -649,8 +671,8 @@ void AISHEETS::CCreature::readGeorges(NLMISC::CSmartPtr<NLGEORGES::UForm> const&
 // typeinfo the sheets library deliberately does not pull in.
 
 uint AISHEETS::CCreature::getVersion()
-{ 
-	return 46;
+{
+	return 47;
 }
 
 void AISHEETS::CCreature::serial(NLMISC::IStream &s)
@@ -666,6 +688,7 @@ void AISHEETS::CCreature::serial(NLMISC::IStream &s)
 	
 	s.serial(_Radius, _Height, _Width, _Length);
 	s.serial(_BoundingRadius);
+	s.serial(_NotTraversable);
 	s.serial(_BonusAggroHungry, _BonusAggroVeryHungry);
 	s.serial(_AggroRadiusNotHungry, _AggroRadiusHungry, _AggroRadiusHunting);
 	s.serial(_AggroReturnDistCheck);
