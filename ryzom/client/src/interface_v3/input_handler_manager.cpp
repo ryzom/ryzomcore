@@ -163,13 +163,13 @@ static void showInjectedButtons(const NLMISC::CEvent &event)
 }
 
 // ***************************************************************************
-// The in-game menu of Esc (the modal game_menu of taskbar.xml). Only in game: the interface of the login and the
-// character selection does not have it.
-static void openGameMenu()
+// Esc that nothing used opens the quit dialog of the taskbar's X button (quit_dialog of taskbar.xml). Only in game:
+// the interface of the login and the character selection does not have it.
+static void openQuitDialog()
 {
 	if (!CInterfaceManager::getInstance()->isInGame())
 		return;
-	CAHManager::getInstance()->runActionHandler("enter_modal", nullptr, "group=ui:interface:game_menu");
+	CAHManager::getInstance()->runActionHandler("enter_modal", nullptr, "group=ui:interface:quit_dialog");
 }
 
 // ***************************************************************************
@@ -256,7 +256,7 @@ void CInputHandlerManager::operator ()(const NLMISC::CEvent &event)
 			 event == EventStringId)
 	{
 		// A modal that is open takes the Esc of this keypress (the widget manager closes it, even when it leaves the
-		// event unhandled), so it must not also open the game menu
+		// event unhandled), so it must not also open the quit dialog
 		const bool hadModal = CWidgetManager::getInstance()->hasModal();
 		const bool hadCapturedKeyboard = CWidgetManager::getInstance()->getCaptureKeyboard() != nullptr;
 		const bool handledByInterface = inputHandler.handleKeyboardEvent( event );
@@ -287,12 +287,12 @@ void CInputHandlerManager::operator ()(const NLMISC::CEvent &event)
 					// Esc that nothing used: not an edit box or the chat (they own it while they have the focus), not
 					// a window or modal (closed above), not a key binding (r2ed_cancel_tool in the R2 editor, which
 					// is why this is not a key binding of its own: it would replace that one), not Shift+Esc
-					// (close_help). It opens the game menu.
+					// (close_help). It opens the quit dialog.
 					if (!actionRun && !hadModal && !hadCapturedKeyboard && downEvent->FirstTime
 						&& downEvent->Key == KeyESCAPE
 						&& (downEvent->Button & (shiftKeyButton | ctrlKeyButton | altKeyButton)) == 0)
 					{
-						openGameMenu();
+						openQuitDialog();
 					}
 				}
 				// Event from the Keyboard (UP KEYS)
