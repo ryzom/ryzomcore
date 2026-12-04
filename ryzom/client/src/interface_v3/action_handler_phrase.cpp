@@ -660,6 +660,8 @@ public:
 		CInterfaceElement *pElt = CWidgetManager::getInstance()->getElementFromId(src);
 		CDBCtrlSheet *pCSSrc = dynamic_cast<CDBCtrlSheet*>(pElt);
 		CDBCtrlSheet *pCSDst = dynamic_cast<CDBCtrlSheet*>(pCaller);
+		if (pCSSrc == nullptr || pCSDst == nullptr)
+			return;
 		// can be a phrase id (comes from memory), a phraseSheet (comes from progression), or a macro,
 		if (pCSSrc->isSPhraseId() || pCSSrc->isMacro() || pCSSrc->isSPhrase())
 		if (pCSDst->isSPhraseId() || pCSDst->isMacro())

@@ -837,6 +837,8 @@ public:
 		CInterfaceManager *im = CInterfaceManager::getInstance();
 		CDBCtrlSheet *src = dynamic_cast<CDBCtrlSheet *>(pCaller);
 		CDBCtrlSheet *dest = dynamic_cast<CDBCtrlSheet *>(CWidgetManager::getInstance()->getCtrlLaunchingModal());
+		if (src == nullptr || dest == nullptr)
+			return;
 		if (src->getSheetId() == 0)
 		{
 			putExchangedItemToInventory(dest);
@@ -877,6 +879,8 @@ public:
 		CInterfaceElement *pElt = CWidgetManager::getInstance()->getElementFromId(src);
 		CDBCtrlSheet *pCSSrc = dynamic_cast<CDBCtrlSheet*>(pElt);
 		CDBCtrlSheet *pCSDst =    dynamic_cast<CDBCtrlSheet*>(pCaller);
+		if (pCSSrc == nullptr || pCSDst == nullptr)
+			return;
 		if (pCSSrc->getType() == CCtrlSheetInfo::SheetType_Item)
 		if (pCSDst->getType() == CCtrlSheetInfo::SheetType_Item)
 		{
@@ -898,6 +902,8 @@ public:
 		CInterfaceElement *pElt = CWidgetManager::getInstance()->getElementFromId(src);
 		CDBCtrlSheet *pCSSrc = dynamic_cast<CDBCtrlSheet*>(pElt);
 		CDBCtrlSheet *pCSDst =    dynamic_cast<CDBCtrlSheet*>(pCaller);
+		if (pCSSrc == nullptr || pCSDst == nullptr)
+			return;
 		if (pCSSrc->getType() == CCtrlSheetInfo::SheetType_Item)
 		{
 			if (pCSDst->getSheetId() == 0) // the destination must be empty

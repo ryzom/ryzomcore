@@ -2982,13 +2982,15 @@ class CHandlerInvDropTo : public IActionHandler
 			CInterfaceGroup *pIG = CWidgetManager::getInstance()->getModalWindow();
 			if (pIG == nullptr) return;
 			if (pIG->getId() != "ui:interface:bag_choose") return;
-			getInventory().beginDrag(nullptr, CInventoryManager::TextList);
 
 			// Special case for choose in bag dialog
 			string	src = getParam(Params, "src");
 			CInterfaceElement *pElt = CWidgetManager::getInstance()->getElementFromId(src);
 			CDBCtrlSheet *pCSSrc = dynamic_cast<CDBCtrlSheet*>(pElt);
 			CDBCtrlSheet *pCSDst = dynamic_cast<CDBCtrlSheet*>(pCaller);
+			if (pCSSrc == nullptr || pCSDst == nullptr)
+				return;
+			getInventory().beginDrag(nullptr, CInventoryManager::TextList);
 
 			string invPath = getInventory().getDBIndexPath(pCSSrc);
 			string bagPath = pCSDst->getSheet();
@@ -3223,7 +3225,7 @@ class CHandlerInvTempToBag : public IActionHandler
 			return;
 
 		CDBCtrlSheet *pCSDst = dynamic_cast<CDBCtrlSheet*>(pCaller);
-		if (!pCSDst->isSheetValid()) return;
+		if (pCSDst == nullptr || !pCSDst->isSheetValid()) return;
 		string sTmp = pCSDst->getSheet();
 
 		sTmp = sTmp.substr(sTmp.rfind(':')+1, sTmp.size());

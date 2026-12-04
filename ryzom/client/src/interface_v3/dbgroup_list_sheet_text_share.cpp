@@ -276,6 +276,8 @@ class CHandlerTeamShareChoose : public IActionHandler
 		uint8 index = 0;
 		string strMsgName, localDB;
 		CDBCtrlSheet *pCS = dynamic_cast<CDBCtrlSheet*>(pCaller);
+		if (pCS == nullptr)
+			return;
 
 		localDB = pCS->getSheet();
 		localDB = localDB.substr(localDB.rfind(':')+1,localDB.size());
