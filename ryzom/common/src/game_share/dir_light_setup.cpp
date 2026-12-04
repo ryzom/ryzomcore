@@ -20,7 +20,6 @@
 
 #include "stdpch.h"
 #include "dir_light_setup.h"
-#include "georges_helper.h"
 #include "nel/georges/u_form_elm.h"
 
 
@@ -53,39 +52,28 @@ void CDirLightSetup::modulate(float level)
 }
 
 //-----------------------------------------------
+static bool buildLightColor(const NLGEORGES::UFormElm &item, const std::string &name, NLMISC::CRGBA &dest)
+{
+	return item.getValueByName(dest.R, name + ".R")
+	    && item.getValueByName(dest.G, name + ".G")
+	    && item.getValueByName(dest.B, name + ".B")
+	    && item.getValueByName(dest.A, name + ".A");
+}
+
+//-----------------------------------------------
 bool CDirLightSetup::build(const NLGEORGES::UFormElm &item)
 {
-	NLMISC::CRGBA amb, dif, spe;
-	NLMISC::CVector dir;
+	// Values are read by path, so a part that no form of the chain holds takes the default of its type,
+	// as for any other value of a sheet.
+	CDirLightSetup setup;
+	if (!item.getValueByName(setup.Direction.x, "Direction.X")
+	    || !item.getValueByName(setup.Direction.y, "Direction.Y")
+	    || !item.getValueByName(setup.Direction.z, "Direction.Z")
+	    || !buildLightColor(item, "Ambiant", setup.Ambiant)
+	    || !buildLightColor(item, "Diffuse", setup.Diffuse)
+	    || !buildLightColor(item, "Specular", setup.Specular))
+		return false;
 
-	const NLGEORGES::UFormElm *pElt;
-	// Light Direction
-	if (item.getNodeByName (&pElt, ".Direction") && pElt)
-	{
-		if (!CGeorgesHelper::convert(dir, *pElt)) return false;
-	}
-	// Light Ambiant
-	if (item.getNodeByName (&pElt, ".Ambiant") && pElt)
-	{
-		if (!CGeorgesHelper::convert(amb, *pElt)) return false;
-	}
-
-	// Light Diffuse
-	if (item.getNodeByName (&pElt, ".Diffuse") && pElt)
-	{
-		if (!CGeorgesHelper::convert(dif, *pElt)) return false;
-	}
-
-	// Light Specular
-	if (item.getNodeByName (&pElt, ".Specular") && pElt)
-	{
-		if (!CGeorgesHelper::convert(spe, *pElt)) return false;
-	}
-
-	Ambiant = amb;
-	Diffuse = dif;
-	Specular = spe;
-	Direction = dir;
-
+	*this = setup;
 	return true;
 }
