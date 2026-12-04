@@ -617,16 +617,11 @@ void CDriverGL3::uploadObjectUBO()
 	}
 
 	// UV routing (from vertex buffer, only first 4 stages used by materials)
-	if (_CurrentVertexBufferGL)
 	{
-		const uint8 *uvr = _CurrentVertexBufferGL->VB->getUVRouting();
+		uint8 uvr[IDRV_MAT_MAXTEXTURES];
+		getUVRoutingVP(uvr);
 		for (uint i = 0; i < IDRV_MAT_MAXTEXTURES; ++i)
 			data.uvRouting[i] = (sint32)uvr[i];
-	}
-	else
-	{
-		for (uint i = 0; i < IDRV_MAT_MAXTEXTURES; ++i)
-			data.uvRouting[i] = (sint32)i;
 	}
 
 	// TexGen modes

@@ -753,6 +753,8 @@ public:
 	void					setVertexColorLightedVP(bool enable);
 	void					touchLightVP(int i);
 	void					touchVertexFormatVP();
+	/// The UV routing the vertex programs apply: the vertex buffer's, except for a lightmapped material (see the .cpp)
+	void					getUVRoutingVP(uint8 uvr[IDRV_MAT_MAXTEXTURES]) const;
 	void					setTexGenModeVP(uint stage, sint mode);
 	void					touchClipPlaneVP(uint index, bool enable);
 	void					setWorldSpaceNormalVP(bool enable);

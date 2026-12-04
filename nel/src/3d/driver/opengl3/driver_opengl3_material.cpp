@@ -449,7 +449,6 @@ bool CDriverGL3::setupMaterial(CMaterial &mat)
 
 	// NOTE: A vertex buffer MUST be enabled before calling setupMaterial!
 	nlassert(_CurrentVertexBufferGL);
-	uint16 vertexFormat = _CurrentVertexBufferGL->VB->getVertexFormat();
 
 	// Activate the textures.
 	// Do not do it for Lightmap and Water, because done in multipass in a very special fashion.
@@ -488,26 +487,10 @@ bool CDriverGL3::setupMaterial(CMaterial &mat)
 	if (matShader == CMaterial::Specular)
 	{
 		setTexGenModeVP(0, TexGenDisabled);
-		if (vertexFormat & g_VertexFlags[TexCoord1])
-		{
-			// nlwarning("GL3: Specular material with TexCoord1 provided in vertex buffer");
-			setTexGenModeVP(1, TexGenDisabled);
-		}
-		else
-		{
-			ITexture *text = mat.getTexture(1);
-			if (text)
-			{
-				if (text->isTextureCube())
-					setTexGenModeVP(1, TexGenReflectionMap);
-				else
-					setTexGenModeVP(1, TexGenSphereMap);
-			}
-			else
-			{
-				setTexGenModeVP(1, TexGenDisabled);
-			}
-		}
+		// As the OpenGL driver (setupSpecularBegin): stage 1 is always the reflection vector through the specular
+		// texture matrix, whether the map is a cube or 2D, and even when the vertex buffer has UV1 (a lightmapped mesh,
+		// where UV1 holds the lightmap coordinates)
+		setTexGenModeVP(1, mat.getTexture(1) ? TexGenReflectionMap : TexGenDisabled);
 	}
 	static const uint32 touchedGLState = IDRV_TOUCHED_BLENDFUNC | IDRV_TOUCHED_ZFUNC | IDRV_TOUCHED_BLEND
 		| IDRV_TOUCHED_DOUBLE_SIDED | IDRV_TOUCHED_ZWRITE | IDRV_TOUCHED_ZBIAS | IDRV_TOUCHED_LIGHTING;
