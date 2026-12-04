@@ -2281,15 +2281,10 @@ void CDriverGL3::setupUniforms(TProgram program)
 		if (uvrIdx != ~0u)
 		{
 			sint32 uvr[4];
-			if (_CurrentVertexBufferGL)
-			{
-				const uint8 *vbUvr = _CurrentVertexBufferGL->VB->getUVRouting();
-				for (uint i = 0; i < IDRV_MAT_MAXTEXTURES; ++i)
-					uvr[i] = (sint32)vbUvr[i];
-			}
-			else
-				for (uint i = 0; i < IDRV_MAT_MAXTEXTURES; ++i)
-					uvr[i] = (sint32)i;
+			uint8 vbUvr[IDRV_MAT_MAXTEXTURES];
+			getUVRoutingVP(vbUvr);
+			for (uint i = 0; i < IDRV_MAT_MAXTEXTURES; ++i)
+				uvr[i] = (sint32)vbUvr[i];
 			nglProgramUniform4iv(progId, uvrIdx, 1, uvr);
 		}
 	}
