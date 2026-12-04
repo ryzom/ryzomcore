@@ -34,6 +34,8 @@ $searchQuery = isset($_GET['q']) && is_string($_GET['q']) ? trim($_GET['q']) : '
 $editUid = isset($_GET['uid']) ? (int)$_GET['uid'] : 0;
 
 $editCanManage = false;
+// the account made by the Add User form, shown once with its generated password
+$createdAccount = null;
 
 // The members of the SET column permission.AccessPrivilege, in its order. A
 // row may hold several: the login script admits the account when its rows give
@@ -53,6 +55,57 @@ try {
 
 	// Handle POST actions
 	if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrfValidate()) {
+		if (isset($_POST['create_user'])) {
+			$newLogin = isset($_POST['new_login']) && is_string($_POST['new_login']) ? trim($_POST['new_login']) : '';
+			$newEmail = isset($_POST['new_email']) && is_string($_POST['new_email']) ? trim($_POST['new_email']) : '';
+			$newPassword = isset($_POST['new_password']) && is_string($_POST['new_password']) ? $_POST['new_password'] : '';
+			$newPrivilegeInput = isset($_POST['new_privilege']) && is_string($_POST['new_privilege']) ? trim($_POST['new_privilege']) : '';
+			// An empty password field means: make one up, and show it once below
+			$generated = false;
+			if ($newPassword === '') {
+				$alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+				$length = min(max(16, accountPasswordMinLength()), accountPasswordMaxLength());
+				for ($i = 0; $i < $length; $i++) {
+					$newPassword .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+				}
+				$generated = true;
+			}
+			// Privileges as the edit form takes them: known codes only, and never
+			// at or above the rank of the admin who creates the account
+			$newCodes = array();
+			$refusedCodes = array();
+			if ($newPrivilegeInput !== '') {
+				foreach (parsePrivileges($newPrivilegeInput) as $code) {
+					$up = strtoupper($code);
+					if (!in_array($up, knownPrivilegeCodes(), true)) {
+						$refusedCodes[] = $code;
+					} elseif (privRank($up) >= $myRank) {
+						$refusedCodes[] = $code . ' (rank too high)';
+					} elseif (!in_array($up, $newCodes, true)) {
+						$newCodes[] = $up;
+					}
+				}
+			}
+			if (!empty($refusedCodes)) {
+				$error = 'Account not created. Privilege codes refused: ' . implode(', ', $refusedCodes);
+			} else {
+				$newPrivilege = !empty($newCodes) ? ':' . implode(':', $newCodes) . ':' : '';
+				// The same domain access as a self-registered account
+				$accessSetting = getSetting('default_access_domains', 'ds_open');
+				$created = accountCreate($db, $newLogin, $newEmail, $newPassword, $newPassword,
+					$newPrivilege, explode(',', $accessSetting));
+				if ($created['error'] !== '') {
+					$error = 'Account not created: ' . $created['error'];
+				} else {
+					$createdAccount = array(
+						'uid' => (int)$created['uid'],
+						'login' => $newLogin,
+						'password' => $generated ? $newPassword : '',
+					);
+					$success = 'Account ' . $newLogin . ' created.';
+				}
+			}
+		}
 		if (isset($_POST['impersonate'])) {
 			$targetUid = (int)$_POST['target_uid'];
 			if ($targetUid === (int)$uid) {
@@ -480,6 +533,46 @@ ob_start();
 
 	<?php else: ?>
 	<!-- User List View -->
+	<?php if ($createdAccount): ?>
+	<div class="card">
+		<h2>New Account</h2>
+		<p>Username: <strong style="color:#ecf0f1;"><?php echo h($createdAccount['login']); ?></strong></p>
+		<?php if ($createdAccount['password'] !== ''): ?>
+			<p>Password: <code style="color:#ecf0f1; font-size:1.1em; user-select:all;"><?php echo h($createdAccount['password']); ?></code></p>
+			<p style="color:#8899a6;">This password is shown only once. Send it to the player privately; they can change it under Settings.</p>
+		<?php endif; ?>
+		<a href="index.php?page=admin&amp;uid=<?php echo (int)$createdAccount['uid']; ?>" class="btn btn-secondary btn-sm">Manage</a>
+	</div>
+	<?php endif; ?>
+
+	<div class="card">
+		<h2>Add User</h2>
+		<form method="post" action="index.php?page=admin" autocomplete="off">
+			<?php echo csrfField(); ?>
+			<div class="form-group">
+				<label for="new_login">Username</label>
+				<input type="text" id="new_login" name="new_login" required
+					value="<?php echo !$createdAccount && isset($_POST['new_login']) && is_string($_POST['new_login']) ? h($_POST['new_login']) : ''; ?>">
+			</div>
+			<div class="form-group">
+				<label for="new_email">Email</label>
+				<input type="email" id="new_email" name="new_email" required
+					value="<?php echo !$createdAccount && isset($_POST['new_email']) && is_string($_POST['new_email']) ? h($_POST['new_email']) : ''; ?>">
+			</div>
+			<div class="form-group">
+				<label for="new_password">Password</label>
+				<input type="text" id="new_password" name="new_password" autocomplete="new-password"
+					placeholder="Leave empty to generate one">
+			</div>
+			<div class="form-group">
+				<label for="new_privilege">Privileges</label>
+				<input type="text" id="new_privilege" name="new_privilege"
+					placeholder="Empty for a normal player, or a code such as :G: for a guide">
+			</div>
+			<button type="submit" name="create_user" value="1" class="btn btn-primary btn-sm">Create Account</button>
+		</form>
+	</div>
+
 	<div class="card">
 		<h2>User Administration</h2>
 		<form method="get" action="index.php">
