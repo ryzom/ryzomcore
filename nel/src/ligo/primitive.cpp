@@ -1022,6 +1022,7 @@ void CPrimRegion::serial (NLMISC::IStream &f)
 
 IPrimitive::IPrimitive ()
 {
+	_ChildId = 0;
 	_Parent = nullptr;
 }
 
