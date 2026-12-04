@@ -47,8 +47,13 @@ public:
 	static std::string toString( TType type );
 
 public:
-	
-	CStaticOutpostBuilding() { Type = TypeEmpty; }
+	CStaticOutpostBuilding()
+	    : Type(TypeEmpty)
+	    , CanBeDestroyedOrBuilt(true)
+	    , CostDapper(0)
+	    , CostTime(0)
+	{
+	}
 	/// Read georges sheet
 	void readGeorges (const NLMISC::CSmartPtr<NLGEORGES::UForm> &form, const NLMISC::CSheetId &sheetId);
 	/// Serial
@@ -94,6 +99,13 @@ public:
 		std::vector<NLMISC::CSheetId>	MPs;
 		std::vector<float>				MPQuantities;
 		float							TotalMP; ///< Total mp produced by the driller in 'OutpostDrillerTimeUnit' seconds
+		/// A driller sheet without a driller part produces nothing
+		CDriller()
+		    : TotalMP(0.f)
+		{
+			for (uint i = 0; i < DRILLER_NB_LEVEL; ++i)
+				QualityFactor[i] = 0.f;
+		}
 		/// Read georges sheet (driller subsection)
 		void readGeorges(const NLGEORGES::UFormElm *pElt);
 		/// Serialize
