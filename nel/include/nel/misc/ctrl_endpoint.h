@@ -260,6 +260,9 @@ public:
 	/// (MT) The state the process is in, with what goes with it; a change is an event too. settled false for a
 	/// state the process only passes through (a loading): a wait that is not for it does not end in it
 	void setState(const std::string &state, const CJsonValue &detail = CJsonValue(), bool settled = true);
+	/// (MT) What on the screen waits for the user now (a menu that takes all input, a window over the view), in a
+	/// few words, or empty; every answer carries it beside the state, so a tool sees it whatever it called
+	void setAttention(const std::string &text);
 	/// (MT) Counts a rendered frame
 	void setFrame(uint64 frame);
 	uint64 getFrame() const { return m_Frame; }

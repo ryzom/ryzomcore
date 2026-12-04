@@ -739,6 +739,7 @@ public:
 	CMutex m_StateMutex;
 	std::string m_State;
 	std::string m_StateDetail;
+	std::string m_Attention;
 	bool m_StateSettled;
 	uint64 m_StateSince;
 	uint64 m_Frame;
@@ -858,16 +859,20 @@ public:
 	{
 		uint64 frame;
 		std::string state;
+		std::string attention;
 		{
 			CAutoMutex<CMutex> lock(m_StateMutex);
 			frame = m_Frame;
 			state = m_State;
+			attention = m_Attention;
 		}
 		CJsonValue o = CJsonValue::object();
 		o.set("result", result);
 		o.set("frame", frame);
 		o.set("time", getCtrlTimeMs());
 		o.set("state", state);
+		if (!attention.empty())
+			o.set("attention", attention);
 		return o;
 	}
 
@@ -2405,6 +2410,12 @@ void CCtrlEndpoint::setState(const std::string &state, const CJsonValue &detail,
 	if (!detail.isNull())
 		e.set("detail", detail);
 	m_Impl->addEvent("state", e);
+}
+
+void CCtrlEndpoint::setAttention(const std::string &text)
+{
+	CAutoMutex<CMutex> lock(m_Impl->m_StateMutex);
+	m_Impl->m_Attention = text;
 }
 
 void CCtrlEndpoint::setFrame(uint64 frame)

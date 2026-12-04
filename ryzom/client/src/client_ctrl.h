@@ -107,6 +107,9 @@ void showSystemInfo(const std::string &category, const std::string &text);
 /// An impulse of msg.xml received (before its handler) or sent (as it is pushed), for net.record
 void netImpulse(bool out, const NLMISC::CBitMemStream &message);
 void addEvent(const std::string &kind, const NLMISC::CJsonValue &data);
+/// What on the screen waits for the player now (the modal window, popups over the view), or empty; every answer of the
+/// endpoint carries it
+void setAttention(const std::string &text);
 /// Identity values of the record: the account, the shard, the character
 void setIdentity(const std::string &key, const std::string &value);
 
@@ -162,6 +165,7 @@ inline void release(const std::string &, bool = false) { }
 inline void showSystemInfo(const std::string &, const std::string &) { }
 inline void netImpulse(bool, const NLMISC::CBitMemStream &) { }
 inline void addEvent(const std::string &, const NLMISC::CJsonValue &) { }
+inline void setAttention(const std::string &) { }
 inline void setIdentity(const std::string &, const std::string &) { }
 
 class CLoadingScope

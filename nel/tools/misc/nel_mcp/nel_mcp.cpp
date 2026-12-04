@@ -929,8 +929,10 @@ void finishOp(COp &op, CLink &link, const CCtrlMessage &message)
 		return;
 	}
 	const CJsonValue &result = wrapper.get("result");
+	// what waits for the user on the screen comes with every answer, so it is seen whatever was called
+	std::string attention = wrapper.get("attention").getString();
 	std::string header = "[" + op.Instance + toString(" frame %u, ", (uint)wrapper.get("frame").getInt(0)) + formatTime((uint64)wrapper.get("time").getInt(0)) + ", "
-	    + wrapper.get("state").getString() + "]";
+	    + wrapper.get("state").getString() + (attention.empty() ? std::string() : "; on screen: " + attention) + "]";
 
 	CJsonValue content = CJsonValue::array();
 	if (isError)

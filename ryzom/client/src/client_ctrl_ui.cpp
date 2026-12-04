@@ -146,6 +146,23 @@ struct CUiScale
 	}
 };
 
+/// The title a container shows: the text of its title view, open or closed, whatever its title class (a key, a
+/// database text, a format); without the view, or before a formatted view has filled its text at its first draw,
+/// the title by the rule of CViewText::setTextLocalized
+std::string shownTitle(const CGroupContainer *container)
+{
+	const std::string viewId = container->getId() + (container->isOpen() ? ":titopen" : ":titclose");
+	// the container's own lookup: the widget manager's logs every id it does not find
+	const CViewText *view = dynamic_cast<const CViewText *>(const_cast<CGroupContainer *>(container)->getElement(viewId));
+	if (view != nullptr && !view->getText().empty())
+		return view->getText();
+	const std::string title = container->getTitle();
+	if (container->isLocalize() && NLMISC::startsWith(title, "ui"))
+		return CI18N::get(title);
+	// an empty view of another title class would give a database path or a format: nothing until it is drawn
+	return view != nullptr ? std::string() : title;
+}
+
 CJsonValue scaleJson(const CUiScale &s)
 {
 	CJsonValue r = CJsonValue::object();
@@ -193,7 +210,7 @@ CJsonValue elementJson(const CInterfaceElement *e, const CUiScale &scale)
 	if (const CGroupEditBox *edit = dynamic_cast<const CGroupEditBox *>(e))
 		setInput(o, edit);
 	if (const CGroupContainer *container = dynamic_cast<const CGroupContainer *>(e))
-		o.set("title", container->getTitle());
+		o.set("title", shownTitle(container));
 	if (const CCtrlBase *ctrl = dynamic_cast<const CCtrlBase *>(e))
 	{
 		std::string help = ctrl->getDefaultContextHelp();
@@ -874,11 +891,20 @@ void trackWindows()
 	CWidgetManager *wm = CWidgetManager::getInstance();
 	std::map<std::string, bool> shown;
 	std::map<std::string, std::string> titles;
+	// in the game, the windows with a title that cover the centre of the screen, where the character and what it
+	// faces are: a popup the game opened, or a window left in the way (the bars and pads have no title)
+	std::string overCentre;
+	uint overCentreCount = 0;
+	uint32 uiWidth = 0, uiHeight = 0;
+	CViewRenderer::getInstance()->getScreenSize(uiWidth, uiHeight);
+	const sint32 centreX = (sint32)uiWidth / 2, centreY = (sint32)uiHeight / 2;
+	CInterfaceGroup *modal = wm->getModalWindow();
 	std::vector<CWidgetManager::SMasterGroup> &masters = wm->getAllMasterGroup();
 	for (uint m = 0; m < masters.size(); ++m)
 	{
 		if (masters[m].Group == nullptr || !masters[m].Group->getActive())
 			continue;
+		const bool inGame = masters[m].Group->getId() == "ui:interface";
 		// the labels over the entities live in the world space priority: they come and go with the entities
 		for (uint p = WIN_PRIORITY_WORLD_SPACE + 1; p < WIN_PRIORITY_MAX; ++p)
 		{
@@ -889,7 +915,17 @@ void trackWindows()
 					continue;
 				shown[(*it)->getId()] = true;
 				if (const CGroupContainer *container = dynamic_cast<const CGroupContainer *>(*it))
-					titles[(*it)->getId()] = container->getTitle();
+				{
+					std::string title = shownTitle(container);
+					titles[(*it)->getId()] = title;
+					const CInterfaceGroup *w = *it;
+					if (inGame && w != modal && !title.empty() && w->isIn(centreX, centreY))
+					{
+						// a few named, the rest counted: a layout that keeps windows in the middle stays short
+						if (++overCentreCount <= 3)
+							overCentre += (overCentre.empty() ? "" : ", ") + w->getId() + " \"" + title + "\"";
+					}
+				}
 			}
 		}
 	}
@@ -909,8 +945,27 @@ void trackWindows()
 		if (shown.find(it->first) == shown.end())
 			addEvent("window", CJsonValue::object().set("id", it->first).set("action", "closed"));
 	s_ShownWindows.swap(shown);
-	CInterfaceGroup *modal = wm->getModalWindow();
 	std::string modalId = modal != nullptr ? modal->getId() : std::string();
+	std::string attention;
+	if (!modalId.empty())
+	{
+		attention = "modal " + modalId;
+		if (const CGroupContainer *container = dynamic_cast<const CGroupContainer *>(modal))
+		{
+			std::string title = shownTitle(container);
+			if (!title.empty())
+				attention += " \"" + title + "\"";
+		}
+		attention += " takes all input";
+	}
+	if (overCentreCount > 3)
+		overCentre += toString(" and %u more", overCentreCount - 3);
+	if (!overCentre.empty())
+		attention += std::string(attention.empty() ? "" : "; ") + "over the centre: " + overCentre;
+	std::string world = worldAttention();
+	if (!world.empty())
+		attention += (attention.empty() ? "" : "; ") + world;
+	setAttention(attention);
 	if (modalId != s_ShownModal)
 	{
 		// one modal window in the place of another: the first closed
@@ -925,7 +980,7 @@ void trackWindows()
 void registerUiMethods(CCtrlEndpoint &endpoint)
 {
 	endpoint.addMethod(newMethod("ui.windows",
-	    "The open windows, front to back per master group (ui:interface in the game, ui:login and ui:outgame before), with their id, type, rectangle in window pixels and title; "
+	    "The open windows, front to back per master group (ui:interface in the game, ui:login and ui:outgame before), with their id, type, rectangle in window pixels and title as shown; "
 	    "the modal window, which takes all input while open; and what has the keyboard focus. all includes the hidden ones. A window that opens or closes, and the modal window, are also window events: get_events with kinds window and wait_seconds waits for one.",
 	    CCtrlSchema().boolean("all", "Also the windows that are not active."), true, methodWindows, nullptr, nullptr));
 	endpoint.addMethod(newMethod("ui.tree",

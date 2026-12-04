@@ -963,6 +963,32 @@ void methodCollision(CCtrlCall &call)
 
 } // anonymous namespace
 
+std::string worldAttention()
+{
+	// as requireInGame: out of the game, in a far TP or a loading in the game, the entities are not to be read
+	if (UserEntity == nullptr || !FarTP.isIngame() || FarTP.isFarTPInProgress() || !isInterfaceAvailable())
+		return std::string();
+	std::string text;
+	// dead counts the death in water too (CCharacterCL::isDead)
+	if (UserEntity->isDead())
+		text = "the character is dead";
+	// a dead target stays selected, while a fight or a spell on it goes nowhere (one that leaves is unselected by
+	// CUserEntity::slotRemoved; the gone case is only a guard)
+	CLFECOMMON::TCLEntityId target = UserEntity->selection();
+	if (target != CLFECOMMON::INVALID_SLOT && target != UserEntity->slot())
+	{
+		CEntityCL *t = EntitiesMngr.entity(target);
+		std::string about;
+		if (t == nullptr)
+			about = toString("the target (slot %u) is gone", (uint)target);
+		else if (t->isDead())
+			about = "the target " + (t->getDisplayName().empty() ? toString("(slot %u)", (uint)target) : t->getDisplayName()) + " is dead";
+		if (!about.empty())
+			text += (text.empty() ? "" : "; ") + about;
+	}
+	return text;
+}
+
 void registerWorldMethods(CCtrlEndpoint &endpoint)
 {
 	endpoint.addMethod(new CCtrlFunctionMethod("world.self", "The character: name, slot, dataset id, position, heading, mode, continent, autowalk, and its target.", CCtrlSchema(), true, methodSelf));

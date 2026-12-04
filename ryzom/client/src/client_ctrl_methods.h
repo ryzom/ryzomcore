@@ -59,6 +59,9 @@ void screenSceneRendered();
 void releaseScreenMethods();
 /// Reports the windows that opened or closed, and the modal window that changed, as window events
 void trackWindows();
+/// What in the game world waits for the player, for the attention of every answer: the character dead, the target
+/// dead or gone; empty out of the game
+std::string worldAttention();
 void releaseDataMethods();
 
 // *** input, shared by the methods that act through the mouse and keyboard ***

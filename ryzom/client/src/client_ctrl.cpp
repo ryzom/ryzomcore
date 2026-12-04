@@ -368,6 +368,8 @@ void update(bool interfaceAvailable)
 	publishState();
 	if (interfaceAvailable)
 		trackWindows();
+	else
+		setAttention(std::string()); // a loading screen covers what was on the screen
 	// a loading screen pumps deep in other code: only what reads runs there, the rest waits for the loop
 	s_Endpoint->update(interfaceAvailable);
 	s_Updating = nested;
@@ -467,6 +469,12 @@ void addEvent(const std::string &kind, const CJsonValue &data)
 		s_Endpoint->addEvent(kind, data);
 }
 
+void setAttention(const std::string &text)
+{
+	if (s_Endpoint != nullptr)
+		s_Endpoint->setAttention(text);
+}
+
 void setIdentity(const std::string &key, const std::string &value)
 {
 	if (s_Endpoint != nullptr)
@@ -498,7 +506,8 @@ CDialogScope::CDialogScope(const std::string &text)
 	m_Previous = s_Dialog;
 	s_Dialog = text;
 	s_Endpoint->addEvent("dialog", CJsonValue::object().set("text", text));
-	// no update comes until the user closes it
+	// no update comes until the user closes it, and the dialog is in front of the interface
+	s_Endpoint->setAttention(std::string());
 	publishState();
 }
 
