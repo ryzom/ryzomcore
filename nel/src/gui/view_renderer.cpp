@@ -2343,18 +2343,18 @@ namespace NLGUI
 		xmax = xmax * _OneOverScreenW;
 		ymax = ymax * _OneOverScreenH;
 
+		// align to the nearest screen pixel (rounding down would put the text up to a pixel low and left)
 		if (_InterfaceScale != 1.0f && _InterfaceScale != 2.0f)
 		{
-			// align to screen pixel
 			x *= _OneOverScreenW * _ScreenW;
 			y *= _OneOverScreenH * _ScreenH;
-			x = floorf(x) * 1.f / (float) _ScreenW;
-			y = floorf(y) * 1.f / (float) _ScreenH;
+			x = floorf(x + 0.5f) * 1.f / (float) _ScreenW;
+			y = floorf(y + 0.5f) * 1.f / (float) _ScreenH;
 		}
 		else
 		{
-			x = floorf(x) * _OneOverScreenW;
-			y = floorf(y) * _OneOverScreenH;
+			x = floorf(x + 0.5f) * _OneOverScreenW;
+			y = floorf(y + 0.5f) * _OneOverScreenH;
 		}
 
 		if (_WorldSpaceTransformation)
