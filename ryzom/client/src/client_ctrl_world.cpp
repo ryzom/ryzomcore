@@ -320,6 +320,8 @@ public:
 	uint Slot;
 	CVectorD Point;
 	double Distance;
+	// to an entity: stop within this many metres of it (0: go to the client's stop place)
+	double Range;
 	TTime Deadline;
 	TTime LastProgress;
 	double BestDistance;
@@ -333,6 +335,7 @@ public:
 	    , ToEntity(false)
 	    , Slot(0)
 	    , Distance(0)
+	    , Range(0)
 	    , Deadline(0)
 	    , LastProgress(0)
 	    , BestDistance(0)
@@ -427,8 +430,9 @@ void methodGoTo(CCtrlCall &call)
 	if (!requireInGame(call))
 		return;
 	const CJsonValue &args = call.getArgs();
-	double distance = 2.0, timeout = 60.0;
-	if (!readNumber(call, args, "distance", 1000, distance) || !readNumber(call, args, "timeout_seconds", 1e6, timeout))
+	double distance = 2.0, timeout = 60.0, range = 0.0;
+	if (!readNumber(call, args, "distance", 1000, distance) || !readNumber(call, args, "timeout_seconds", 1e6, timeout)
+	    || !readNumber(call, args, "range", 1000, range))
 		return;
 	bool toPoint = !args.get("x").isNull() || !args.get("y").isNull();
 	double x = 0, y = 0;
@@ -457,6 +461,7 @@ void methodGoTo(CCtrlCall &call)
 	CMoveData *data = new CMoveData(call);
 	TTime now = CTime::getLocalTime();
 	data->Distance = std::max(0.5, distance);
+	data->Range = std::max(0.0, range);
 	data->Deadline = now + (TTime)(std::max(1.0, std::min(600.0, timeout)) * 1000.0);
 	data->LastProgress = now;
 	data->LastPos = UserEntity->pos();
@@ -475,6 +480,13 @@ void methodGoTo(CCtrlCall &call)
 		// the target
 		if (UserEntity->selection() != slot)
 			UserEntity->selection((CLFECOMMON::TCLEntityId)slot);
+		// already within the range asked for: the entity is the target, and the character stays where it is
+		if (data->Range > 0 && moveDistance(*data) >= 0 && moveDistance(*data) <= data->Range)
+		{
+			finishMove(call, *data, "arrived");
+			delete data;
+			return;
+		}
 		UserEntity->moveTo((CLFECOMMON::TCLEntityId)slot, data->Distance, CUserEntity::None);
 	}
 	data->BestDistance = moveDistance(*data);
@@ -513,12 +525,19 @@ void pollGoTo(CCtrlCall &call)
 		// of it; a movement key or another action ends it too
 		if (!UserEntity->moveTo())
 		{
-			finishMove(call, data, distanceToStop(moveEntity(data)) <= data.Distance + 0.3 ? "arrived" : "interrupted");
+			bool there = distanceToStop(moveEntity(data)) <= data.Distance + 0.3 || (data.Range > 0 && distance <= data.Range);
+			finishMove(call, data, there ? "arrived" : "interrupted");
 			return;
 		}
 		if (UserEntity->targetSlot() != data.Slot)
 		{
 			finishMove(call, data, "target changed");
+			return;
+		}
+		// within the range asked for (a spell's reach), the move ends there, before the client's stop place
+		if (data.Range > 0 && distance <= data.Range)
+		{
+			finishMove(call, data, "arrived");
 			return;
 		}
 	}
@@ -1048,6 +1067,8 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	        .number("x", "Or a point: x in metres.")
 	        .number("y", "And y.")
 	        .number("distance", "To a point: how close to stop (2 m by default). To an entity: how near its stop place a move that something holds up counts as there.")
+	        .number("range", "To an entity: stop as soon as the character is within this many metres of it, centre to centre on the ground (a spell's range), before the client's stop place; "
+	                         "the answer's distance is the one to compare with it. 0 or absent: the client's stop place. Not used for a point.")
 	        .number("timeout_seconds", "How long at most (60 by default, 600 at most)."),
 	    false, methodGoTo, pollGoTo, cancelGoTo));
 	endpoint.addMethod(new CCtrlFunctionMethod("world.stop", "Stops a move and the autowalk, and ends a world.go_to under way.", CCtrlSchema(), false, methodStop));
