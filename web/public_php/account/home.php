@@ -30,6 +30,27 @@ try {
 	$stmt = $db->query('SELECT ShardId, domain_id, Name, Online, State, NbPlayers, MOTD FROM shard ORDER BY Name');
 	$shards = $stmt->fetchAll();
 
+	// shard.Online in the nel database is kept by the old NeL login service only: a Ryzom shard
+	// reports itself to its domain's ring database instead (shard.WSOnline, set by the welcome service)
+	$ringOnline = array();
+	foreach ($domains as $domain) {
+		$ringDb = $domain['ring_db_name'];
+		if (!preg_match('/^[A-Za-z0-9_]+$/', (string)$ringDb)) continue;
+		try {
+			foreach ($db->query('SELECT shard_id, WSOnline FROM `' . $ringDb . '`.shard') as $row) {
+				$ringOnline[(int)$row['shard_id']] = (int)$row['WSOnline'];
+			}
+		} catch (PDOException $e) {
+			// no ring database for this domain: keep the nel value
+		}
+	}
+	foreach ($shards as &$shard) {
+		if (isset($ringOnline[(int)$shard['ShardId']])) {
+			$shard['Online'] = $ringOnline[(int)$shard['ShardId']];
+		}
+	}
+	unset($shard);
+
 	// Fetch user permissions
 	$permissions = loadAccountPermissions($db, $uid);
 } catch (PDOException $e) {
