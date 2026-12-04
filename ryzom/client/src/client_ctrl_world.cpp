@@ -27,7 +27,9 @@
 
 #ifdef RYZOM_HAS_CLIENT_CTRL
 
+#include "nel/gui/db_manager.h"
 #include "nel/misc/aabbox.h"
+#include "nel/misc/cdb_leaf.h"
 #include "nel/misc/common.h"
 #include "nel/misc/line.h"
 #include "nel/pacs/u_global_position.h"
@@ -985,6 +987,38 @@ std::string worldAttention()
 			about = "the target " + (t->getDisplayName().empty() ? toString("(slot %u)", (uint)target) : t->getDisplayName()) + " is dead";
 		if (!about.empty())
 			text += (text.empty() ? "" : "; ") + about;
+	}
+	// what fights the character: a creature hitting it from behind is otherwise only seen in its hit points
+	std::string attackers;
+	uint attackerCount = 0;
+	for (uint slot = 0; slot < slotCount(); ++slot)
+	{
+		if (slot == UserEntity->slot())
+			continue;
+		CEntityCL *e = EntitiesMngr.entity(slot);
+		if (e == nullptr || e->isDead() || e->targetSlot() != UserEntity->slot())
+			continue;
+		// a player in a fight who selects the character (a team mate healing it) is no attacker, unless hostile (PvP,
+		// a duel); a creature attacks whether it can be attacked or not
+		if (e->isPlayer() && !e->isEnemy())
+			continue;
+		if (e->mode() != MBEHAV::COMBAT && e->mode() != MBEHAV::COMBAT_FLOAT)
+			continue;
+		if (++attackerCount <= 3)
+			attackers += (attackers.empty() ? "" : ", ") + (e->getDisplayName().empty() ? std::string("?") : e->getDisplayName()) + toString(" (slot %u)", slot);
+	}
+	if (attackerCount > 3)
+		attackers += toString(" and %u more", attackerCount - 3);
+	if (!attackers.empty())
+		text += std::string(text.empty() ? "" : "; ") + "attacked by " + attackers;
+	// the hit points when they matter: under attack, or below three quarters
+	CCDBNodeLeaf *hp = NLGUI::CDBManager::getInstance()->getDbProp("UI:VARIABLES:USER:HP", false);
+	CCDBNodeLeaf *hpMax = NLGUI::CDBManager::getInstance()->getDbProp("SERVER:CHARACTER_INFO:SCORES0:Max", false);
+	if (hp != nullptr && hpMax != nullptr && hpMax->getValue32() > 0 && !UserEntity->isDead())
+	{
+		sint32 value = hp->getValue32(), maximum = hpMax->getValue32();
+		if (attackerCount > 0 || value * 4 < maximum * 3)
+			text += (text.empty() ? "" : "; ") + toString("HP %d/%d", value, maximum);
 	}
 	return text;
 }
