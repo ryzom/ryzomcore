@@ -725,6 +725,22 @@ void CDriverGL3::touchLightVP(int i)
 	}
 }
 
+// A lightmapped material reads its texture with UV0 and its lightmaps with UV1, whatever the vertex buffer routes:
+// the OpenGL driver sets these pointers directly in setupLightMapPass (setupUVPtr(stage, VB, 0 or 1)) and ignores the
+// routing there. Its pixel programs take texCoord0 for the texture and texCoord1 for the lightmaps, so these two
+// coordinates are fixed here. Shapes whose vertex buffer routes stage 1 to UV0 (e.g. the Zorai buildings) otherwise
+// read their lightmaps with the texture's tiling coordinates.
+void CDriverGL3::getUVRoutingVP(uint8 uvr[IDRV_MAT_MAXTEXTURES]) const
+{
+	for (uint i = 0; i < IDRV_MAT_MAXTEXTURES; ++i)
+		uvr[i] = _CurrentVertexBufferGL ? _CurrentVertexBufferGL->VB->getUVRouting()[i] : (uint8)i;
+	if (_CurrentMaterial && _CurrentMaterialSupportedShader == CMaterial::LightMap)
+	{
+		uvr[0] = 0;
+		uvr[1] = 1;
+	}
+}
+
 void CDriverGL3::touchVertexFormatVP()
 {
 	H_AUTO_OGL(CDriverGL3_touchLightVP)
@@ -734,7 +750,8 @@ void CDriverGL3::touchVertexFormatVP()
 		m_VPBuiltinCurrent.VertexFormat = format;
 		m_VPBuiltinTouched = true;
 	}
-	const uint8 *uvRouting = _CurrentVertexBufferGL->VB->getUVRouting();
+	uint8 uvRouting[IDRV_MAT_MAXTEXTURES];
+	getUVRoutingVP(uvRouting);
 	for (uint i = 0; i < IDRV_MAT_MAXTEXTURES; ++i)
 	{
 		if (m_VPBuiltinCurrent.UVRouting[i] != uvRouting[i])
