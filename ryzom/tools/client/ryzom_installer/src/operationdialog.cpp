@@ -191,7 +191,8 @@ void COperationDialog::processInstallNextStep()
 		break;
 
 		case CreateProfileShortcuts:
-		createProfileShortcuts(0);
+		// the profile that getInstallNextStep looked at (shouldCreateDesktopShortcut, shouldCreateMenuShortcut)
+		createProfileShortcuts(config->getProfile().id);
 		break;
 
 		case CreateAddRemoveEntry:
@@ -928,12 +929,27 @@ bool COperationDialog::createProfileShortcuts(const QString &profileId)
 
 	const CProfile &profile = config->getProfile(profileId);
 
-	// wrong profile
-	if (profile.id.isEmpty()) return false;
+	// wrong profile: stop with an error rather than wait for a step that never ends
+	if (profile.id.isEmpty())
+	{
+		operationFail(tr("Unable to find the profile to create its shortcuts"));
+		return false;
+	}
 
 	m_currentOperation = tr("Creating shortcuts for profile %1...").arg(profile.id);
 
 	profile.createShortcuts();
+
+	// a shortcut that could not be made is not asked for again, else the install would repeat this step
+	if ((profile.desktopShortcut && !shortcutExists(profile.getClientDesktopShortcutFullPath())) ||
+		(profile.menuShortcut && !shortcutExists(profile.getClientMenuShortcutFullPath())))
+	{
+		CProfile updated = profile;
+		if (!shortcutExists(updated.getClientDesktopShortcutFullPath())) updated.desktopShortcut = false;
+		if (!shortcutExists(updated.getClientMenuShortcutFullPath())) updated.menuShortcut = false;
+		config->setProfile(config->getDefaultProfileIndex(), updated);
+		config->save();
+	}
 
 	emit operationDone();
 
