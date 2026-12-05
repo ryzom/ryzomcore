@@ -141,6 +141,7 @@ private:
 	public:
 		CInfoWindow() { KeepMode = false; }
 		virtual void	infoReceived() NL_OVERRIDE;
+		virtual NLGUI::CInterfaceGroup *getInfoWindow() const NL_OVERRIDE { return Window; }
 		virtual void	missionInfoReceived(const CPrerequisitInfos &infos) NL_OVERRIDE;
 	};
 

@@ -24,7 +24,9 @@
 // click that a modal window keeps, or that another window or control over the element would take, fails with what
 // takes it. A line of a menu has no control: the menu runs the line under the press, and the click fails when
 // the menu is still open after it. The answers of the methods that send input say what the screen shows once the
-// input is handled. The password of a password box is never given back, only its length.
+// input is handled. The reads (ui.windows, ui.tree, ui.get) say whether what they read is final, and wait a moment for
+// what is still on its way from the server or a download. The password of a password box is never given back, only
+// its length.
 
 #include "stdpch.h"
 
@@ -41,23 +43,37 @@
 #include "nel/gui/db_manager.h"
 #include "nel/gui/group_container.h"
 #include "nel/gui/group_editbox.h"
+#include "nel/gui/group_html.h"
 #include "nel/gui/group_list.h"
 #include "nel/gui/group_menu.h"
 #include "nel/gui/interface_group.h"
 #include "nel/gui/view_renderer.h"
 #include "nel/gui/view_text.h"
+#include "nel/gui/view_text_formated.h"
+#include "nel/gui/view_text_id.h"
+#include "nel/gui/view_text_id_formated.h"
 #include "nel/gui/widget_manager.h"
 #include "nel/misc/cdb_leaf.h"
 #include "nel/misc/sheet_id.h"
 
 #include "game_share/skills.h"
+#include "client_cfg.h"
+#include "entities.h"
+#include "far_tp.h"
 #include "global.h"
+#include "interface_v3/bot_chat_manager.h"
+#include "interface_v3/bot_chat_page_mission.h"
+#include "interface_v3/bot_chat_page_trade.h"
 #include "interface_v3/dbctrl_sheet.h"
 #include "interface_v3/dbgroup_list_sheet.h"
+#include "interface_v3/dbgroup_list_sheet_mission.h"
 #include "interface_v3/dbgroup_list_sheet_text.h"
+#include "interface_v3/dbgroup_list_sheet_trade.h"
+#include "interface_v3/inventory_manager.h"
 #include "interface_v3/macrocmd_manager.h"
 #include "interface_v3/sphrase_manager.h"
 #include "string_manager_client.h"
+#include "user_entity.h"
 
 #include <cmath>
 
@@ -95,6 +111,314 @@ bool isShown(const CInterfaceElement *e)
 		if (!e->getActive())
 			return false;
 	return true;
+}
+
+// *** what is still on its way ***
+//
+// Much of what a window shows comes after it opens: the texts the server sends by their id (CViewTextID: the journal,
+// the pages of the bot chat, the options of a bubble), the name of the NPC the character talks to in a formatted text
+// ($b, $s), the name of a named item (NAMEID), the info of an item (its stats are the server's answer to the info asked
+// for its slot: the info window and the buy dialog of a merchant say "Please wait..." until then), the page of a browser
+// view, and the lists of a trade or of a choice of missions, which the server sends page by page. A read in that gap
+// would take an empty text or "Please wait..." for what the window shows: the reads say what is still on its way, and
+// wait a moment for it.
+
+void CPending::add(const std::string &one, const std::string &many)
+{
+	for (uint i = 0; i < m_Things.size(); ++i)
+	{
+		if (m_Things[i].One == one)
+		{
+			++m_Things[i].Count;
+			return;
+		}
+	}
+	CThing thing;
+	thing.One = one;
+	thing.Many = many;
+	thing.Count = 1;
+	m_Things.push_back(thing);
+}
+
+CJsonValue CPending::json() const
+{
+	CJsonValue list = CJsonValue::array();
+	for (uint i = 0; i < m_Things.size(); ++i)
+	{
+		const CThing &thing = m_Things[i];
+		if (!thing.Many.empty())
+			list.push(toString("%u %s", thing.Count, (thing.Count == 1 ? thing.One : thing.Many).c_str()));
+		else if (thing.Count > 1)
+			list.push(toString("%s (%u)", thing.One.c_str(), thing.Count));
+		else
+			list.push(thing.One);
+	}
+	return list;
+}
+
+std::string CPending::text() const
+{
+	CJsonValue list = json();
+	std::string s;
+	for (uint i = 0; i < list.size(); ++i)
+		s += (i > 0 ? ", " : "") + list.at(i).getString();
+	return s;
+}
+
+namespace {
+
+// ms: a trade list is there once the server answered its session and the list stopped growing this long, as the server
+// marks every page of a shop as having a next one (CCharacterShoppingList::fillTradePage)
+const TTime s_TradeListSettle = 600;
+// seconds: how long a read waits by default for what is on its way, and at most
+const double s_DefaultReadWait = 2.0;
+const double s_MaxReadWait = 10.0;
+
+/// How many rows of a trade list held something at the last look, and when that changed
+struct CListGrowth
+{
+	uint Filled;
+	TTime ChangedAt;
+
+	CListGrowth()
+	    : Filled(0)
+	    , ChangedAt(0)
+	{
+	}
+};
+
+// the trade lists looked at, by id
+std::map<std::string, CListGrowth> s_TradeLists;
+
+std::string shownTitle(const CGroupContainer *container);
+
+/// What a look at what is on its way needs once: the windows that wait for the info of an item, with what they wait for
+struct CPendingContext
+{
+	std::vector<std::pair<const CInterfaceElement *, std::string> > InfoWindows;
+	bool InGame;
+
+	CPendingContext()
+	{
+		// the inventories, the bot chat and the entities are those of the game: out of it there are none to ask
+		InGame = UserEntity != nullptr && FarTP.isIngame();
+		if (!InGame)
+			return;
+		// a window waits while the info of the slot is not the item's yet, as refreshItemHelp tells it
+		const std::list<IItemInfoWaiter *> &waiters = getInventory().getItemInfoWaiters();
+		for (std::list<IItemInfoWaiter *>::const_iterator it = waiters.begin(); it != waiters.end(); ++it)
+		{
+			const CInterfaceGroup *window = (*it)->getInfoWindow();
+			if (window == nullptr || getInventory().isItemInfoUpToDate((*it)->ItemSlotId))
+				continue;
+			// the item by the title of its window, the name its slot gives it (the help windows and the buy dialog take it
+			// from the slot), else by the name of its sheet
+			const CGroupContainer *container = dynamic_cast<const CGroupContainer *>(window);
+			std::string name = container != nullptr ? shownTitle(container) : std::string();
+			if (name.empty())
+			{
+				CSheetId sheet((*it)->ItemSheet);
+				const char *localized = STRING_MANAGER::CStringManagerClient::getItemLocalizedName(sheet);
+				name = localized != nullptr && localized[0] != '\0' ? std::string(localized) : sheet.toString();
+			}
+			InfoWindows.push_back(std::make_pair(window, "item info of " + name));
+		}
+	}
+};
+
+/// Whether a text by id waits for its string, which the view takes when the server sent it. The id 0xFFFFFFFF is no
+/// text (the empty dynamic string, the id a view has before one is given), and 0 is none either (the database leaves an
+/// empty entry at 0): a view of these is never given a string.
+bool textIdPending(const CViewTextID *view)
+{
+	const uint32 id = view->getTextId();
+	if (id == 0 || id == 0xFFFFFFFF || view->isTextReceived())
+		return false;
+	// a view not drawn since it opened or got its id takes the string at its next draw when the client has it: asked as
+	// its class asks for it (a formatted text by id always for a dynamic string)
+	std::string text;
+	STRING_MANAGER::CStringManagerClient *strings = STRING_MANAGER::CStringManagerClient::instance();
+	if (view->getDynamicString() || dynamic_cast<const CViewTextIDFormated *>(view) != nullptr)
+		return !strings->getDynString(id, text);
+	return !strings->getString(id, text);
+}
+
+/// Whether a formatted text waits for a name from the server, as CRyzomTextFormatter reads it: the character's own ($p,
+/// $P), or the string of the name id of the NPC the character talks to ($b, $s)
+bool formattedPending(const CViewTextFormated *view, const CPendingContext &context)
+{
+	const std::string &format = view->getFormatString();
+	if (!context.InGame || ClientCfg.Local)
+		return false;
+	if ((format.find("$p") != std::string::npos || format.find("$P") != std::string::npos) && UserEntity->getEntityName().empty())
+		return true;
+	if (format.find("$b") == std::string::npos && format.find("$s") == std::string::npos)
+		return false;
+	const CLFECOMMON::TCLEntityId trader = UserEntity->trader();
+	CEntityCL *e = trader != CLFECOMMON::INVALID_SLOT ? EntitiesMngr.entity(trader) : nullptr;
+	std::string name;
+	return e != nullptr && e->getNameId() != 0 && !STRING_MANAGER::CStringManagerClient::instance()->getString(e->getNameId(), name);
+}
+
+/// Whether the list of a trade is loading: the server has not answered the session yet, or the list grew in the last
+/// moment (as npc.options reads the list)
+bool tradeListLoading(const CDBGroupListSheetTrade *list, const CPendingContext &context)
+{
+	if (!context.InGame || dynamic_cast<CBotChatPageTrade *>(CBotChatManager::getInstance()->getCurrPage()) == nullptr)
+		return false;
+	uint filled = 0;
+	for (uint i = 0; i < list->getNbSheet(); ++i)
+	{
+		const CDBCtrlSheet *sheet = list->getSheet(i);
+		if (sheet != nullptr && sheet->getSheetId() != 0)
+			++filled;
+	}
+	// a mission option chosen meanwhile starts another session and leaves the list as it was
+	const CCDBNodeLeaf *session = NLGUI::CDBManager::getInstance()->getDbProp("SERVER:TRADING:SESSION", false);
+	if (filled == 0 && (session == nullptr || (uint16)session->getValue32() != CBotChatManager::getInstance()->getSessionID()))
+		return true;
+	const TTime now = CTime::getLocalTime();
+	CListGrowth &growth = s_TradeLists[list->getId()];
+	if (growth.ChangedAt == 0 || growth.Filled != filled)
+	{
+		growth.Filled = filled;
+		growth.ChangedAt = now;
+	}
+	return now - growth.ChangedAt < s_TradeListSettle;
+}
+
+/// Whether the list of a choice of missions is loading: the server has not sent its last page of the session
+bool missionListLoading(const CPendingContext &context)
+{
+	if (!context.InGame || dynamic_cast<CBotChatPageMission *>(CBotChatManager::getInstance()->getCurrPage()) == nullptr)
+		return false;
+	const CCDBNodeLeaf *session = NLGUI::CDBManager::getInstance()->getDbProp("SERVER:CHOOSE_MISSIONS:SESSION", false);
+	const CCDBNodeLeaf *hasNext = NLGUI::CDBManager::getInstance()->getDbProp("SERVER:CHOOSE_MISSIONS:HAS_NEXT", false);
+	return session == nullptr || hasNext == nullptr || (uint16)session->getValue32() != CBotChatManager::getInstance()->getSessionID() || hasNext->getValueBool();
+}
+
+/// Something an element shows that is on its way: how one is said, and how several are said after their count (empty
+/// for a thing that is named)
+struct CPendingThing
+{
+	std::string One, Many;
+
+	bool set(const std::string &one, const std::string &many)
+	{
+		One = one;
+		Many = many;
+		return true;
+	}
+};
+
+/// Whether an element itself shows something that is on its way, and what
+bool ownPending(const CInterfaceElement *e, const CPendingContext &context, CPendingThing &thing)
+{
+	for (uint i = 0; i < context.InfoWindows.size(); ++i)
+		if (context.InfoWindows[i].first == e)
+			return thing.set(context.InfoWindows[i].second, std::string());
+	if (const CViewTextID *view = dynamic_cast<const CViewTextID *>(e))
+		return textIdPending(view) && thing.set("text from the server", "texts from the server");
+	if (const CViewTextFormated *view = dynamic_cast<const CViewTextFormated *>(e))
+		return formattedPending(view, context) && thing.set("text from the server", "texts from the server");
+	if (const CDBCtrlSheet *sheet = dynamic_cast<const CDBCtrlSheet *>(e))
+	{
+		// a named item takes its name from a dynamic string (getItemActualName)
+		std::string name;
+		return sheet->getType() == CCtrlSheetInfo::SheetType_Item && sheet->getSheetId() != 0 && sheet->getItemNameId() != 0
+		    && !STRING_MANAGER::CStringManagerClient::instance()->getDynString(sheet->getItemNameId(), name) && thing.set("item name from the server", "item names from the server");
+	}
+	if (const CGroupHTML *html = dynamic_cast<const CGroupHTML *>(e))
+		return const_cast<CGroupHTML *>(html)->isBrowsing() && thing.set("web page loading", std::string());
+	if (const CDBGroupListSheetTrade *list = dynamic_cast<const CDBGroupListSheetTrade *>(e))
+		return tradeListLoading(list, context) && thing.set("trade list loading", std::string());
+	if (dynamic_cast<const CDBGroupListSheetMission *>(e) != nullptr)
+		return missionListLoading(context) && thing.set("mission list loading", std::string());
+	return false;
+}
+
+/// What is on its way in a shown element and below it
+void walkPending(const CInterfaceElement *e, const CPendingContext &context, CPending &pending)
+{
+	if (e == nullptr || !e->getActive())
+		return;
+	CPendingThing thing;
+	if (ownPending(e, context, thing))
+		pending.add(thing.One, thing.Many);
+	// the lists of children are given by a group that is not const
+	CInterfaceGroup *group = dynamic_cast<CInterfaceGroup *>(const_cast<CInterfaceElement *>(e));
+	if (group == nullptr)
+		return;
+	const std::vector<CInterfaceGroup *> &groups = group->getGroups();
+	for (uint i = 0; i < groups.size(); ++i)
+		walkPending(groups[i], context, pending);
+	const std::vector<CCtrlBase *> &ctrls = group->getControls();
+	for (uint i = 0; i < ctrls.size(); ++i)
+		walkPending(ctrls[i], context, pending);
+	const std::vector<CViewBase *> &views = group->getViews();
+	for (uint i = 0; i < views.size(); ++i)
+		walkPending(views[i], context, pending);
+}
+
+/// What is on its way in the part of the interface below root, and in what holds root that waits for something (the
+/// window that waits for the info of an item, the list or the browser view it is in); in every shown window for null
+void findPendingWith(const CInterfaceElement *root, const CPendingContext &context, CPending &pending)
+{
+	if (root != nullptr)
+	{
+		if (!isShown(root))
+			return;
+		walkPending(root, context, pending);
+		CPendingThing thing;
+		for (const CInterfaceElement *e = root->getParent(); e != nullptr; e = e->getParent())
+			if (ownPending(e, context, thing))
+				pending.add(thing.One, thing.Many);
+		return;
+	}
+	std::vector<CWidgetManager::SMasterGroup> &masters = CWidgetManager::getInstance()->getAllMasterGroup();
+	for (uint m = 0; m < masters.size(); ++m)
+	{
+		if (masters[m].Group == nullptr || !masters[m].Group->getActive())
+			continue;
+		for (uint p = 0; p < WIN_PRIORITY_MAX; ++p)
+		{
+			const std::list<CInterfaceGroup *> &list = masters[m].PrioritizedWindows[p];
+			for (std::list<CInterfaceGroup *>::const_iterator it = list.begin(); it != list.end(); ++it)
+				walkPending(*it, context, pending);
+		}
+	}
+}
+
+} // anonymous namespace
+
+void findPending(const CInterfaceElement *root, CPending &pending)
+{
+	CPendingContext context;
+	findPendingWith(root, context, pending);
+}
+
+bool readWait(CCtrlCall &call, TTime &ms)
+{
+	const CJsonValue &arg = call.getArgs().get("wait");
+	const double seconds = arg.isNull() ? s_DefaultReadWait : arg.getNumber();
+	if (seconds < 0.0 || seconds > s_MaxReadWait)
+	{
+		call.fail(toString("wait is 0 to %g seconds", s_MaxReadWait));
+		return false;
+	}
+	ms = (TTime)(seconds * 1000.0 + 0.5);
+	return true;
+}
+
+void setReadiness(CJsonValue &result, const CPending &pending)
+{
+	result.set("ready", pending.empty());
+	if (pending.empty())
+		return;
+	result.set("pending", pending.json());
+	const std::string note = "not final yet: read again for what is still on its way (wait sets how long a read waits for it)";
+	const std::string before = result.get("note").getString();
+	result.set("note", before.empty() ? note : before + "; " + note);
 }
 
 namespace {
@@ -472,6 +796,7 @@ CJsonValue elementJson(const CInterfaceElement *e, const CUiScale &scale)
 struct CTreeWalk
 {
 	const CUiScale *Scale;
+	const CPendingContext *Pending;
 	uint MaxDepth;
 	uint Budget;
 	bool ActiveOnly;
@@ -491,6 +816,10 @@ struct CTreeWalk
 		// the slot of this element is taken before its children are walked, and given back when the filter leaves it out
 		--Budget;
 		CJsonValue node = elementJson(e, *Scale);
+		// what a shown element waits for: an empty text that is on its way is not an empty text
+		CPendingThing thing;
+		if (e->getActive() && ownPending(e, *Pending, thing) && isShown(e))
+			node.set("pending", thing.One);
 		bool matches = Contains.empty() || toLowerAscii(e->getId()).find(Contains) != std::string::npos
 		    || toLowerAscii(node.get("text").getString()).find(Contains) != std::string::npos
 		    || toLowerAscii(node.get("item").get("name").getString()).find(Contains) != std::string::npos
@@ -538,11 +867,96 @@ struct CTreeWalk
 	}
 };
 
-void methodWindows(CCtrlCall &call)
+// *** the reads: ui.windows, ui.tree, ui.get ***
+//
+// A read answers at once when what it reads is ready, or when wait is 0. Otherwise the call stays open, and is answered
+// at the first update where nothing of it is on its way any more, at the latest once wait has passed: the answer says
+// ready, and what is still on its way when it is not.
+
+/// Answers a read with what is on its way in what it reads
+typedef void (*TReadAnswer)(CCtrlCall &call, const CPending &pending);
+
+/// A read that waits for what is on its way in what it reads
+class CReadData : public ICtrlCallData
 {
-	if (!requireInterface(call))
+public:
+	TTime Deadline;
+	/// The argument that names the element read, null for every shown window
+	const char *IdArg;
+	TReadAnswer Answer;
+};
+
+/// The element a read covers: the one its argument idArg names, null for every shown window (no idArg, or an empty
+/// id); false with the call failed when the id names no element
+bool readRoot(CCtrlCall &call, const char *idArg, const CInterfaceElement *&root)
+{
+	root = nullptr;
+	const std::string &id = idArg != nullptr ? call.getArgs().get(idArg).getString() : std::string();
+	if (id.empty())
+		return true;
+	root = findElement(id);
+	if (root == nullptr)
+	{
+		call.fail(toString("no interface element '%s'", id.c_str()));
+		return false;
+	}
+	return true;
+}
+
+/// Answers a read after a look at the windows in this update, so that the window events and the attention its answer
+/// carries agree with it (the windows are looked at four times a second otherwise)
+void answerRead(CCtrlCall &call, TReadAnswer answer, const CPending &pending)
+{
+	lookAtWindowsInNextUpdate();
+	trackWindows();
+	answer(call, pending);
+}
+
+/// Answers the read now when what it reads is ready or it does not wait, else leaves it to pollRead
+void startRead(CCtrlCall &call, const char *idArg, TReadAnswer answer)
+{
+	TTime wait;
+	const CInterfaceElement *root;
+	if (!readWait(call, wait) || !readRoot(call, idArg, root))
 		return;
+	CPending pending;
+	findPending(root, pending);
+	if (pending.empty() || wait == 0)
+	{
+		answerRead(call, answer, pending);
+		return;
+	}
+	CReadData *data = new CReadData();
+	data->Deadline = CTime::getLocalTime() + wait;
+	data->IdArg = idArg;
+	data->Answer = answer;
+	call.setData(data);
+}
+
+void pollRead(CCtrlCall &call)
+{
+	const CReadData &data = *static_cast<const CReadData *>(call.getData());
+	const bool late = CTime::getLocalTime() >= data.Deadline;
+	// a loading screen has no interface to read: the read waits for it, within its wait
+	if (!isInterfaceAvailable())
+	{
+		if (late)
+			requireInterface(call);
+		return;
+	}
+	const CInterfaceElement *root;
+	if (!readRoot(call, data.IdArg, root))
+		return;
+	CPending pending;
+	findPending(root, pending);
+	if (pending.empty() || late)
+		answerRead(call, data.Answer, pending);
+}
+
+void answerWindows(CCtrlCall &call, const CPending &pending)
+{
 	CUiScale scale;
+	CPendingContext context;
 	CWidgetManager *wm = CWidgetManager::getInstance();
 	bool all = call.getArgs().get("all").getBool(false);
 	CJsonValue masters = CJsonValue::array();
@@ -563,6 +977,10 @@ void methodWindows(CCtrlCall &call)
 					continue;
 				CJsonValue w = elementJson(*it, scale);
 				w.set("priority", p - 1);
+				CPending inWindow;
+				findPendingWith(*it, context, inWindow);
+				if (!inWindow.empty())
+					w.set("pending", inWindow.json());
 				windows.push(w);
 			}
 		}
@@ -574,46 +992,43 @@ void methodWindows(CCtrlCall &call)
 	r.set("modal", modal != nullptr ? CJsonValue(modal->getId()) : CJsonValue());
 	CCtrlBase *keyboard = wm->getCaptureKeyboard();
 	r.set("keyboard_focus", keyboard != nullptr ? CJsonValue(keyboard->getId()) : CJsonValue());
+	// the windows say what each waits for
+	r.set("ready", pending.empty());
+	if (!pending.empty())
+		r.set("note", "not final yet: the windows with pending wait for what they show; read again (wait sets how long a read waits for it)");
 	call.reply(r);
 }
 
-void methodTree(CCtrlCall &call)
+void methodWindows(CCtrlCall &call)
 {
 	if (!requireInterface(call))
 		return;
+	startRead(call, nullptr, answerWindows);
+}
+
+void answerTree(CCtrlCall &call, const CPending &pending)
+{
 	const CJsonValue &args = call.getArgs();
 	// a search goes down to the rows of the lists, which sit five or six levels below their window
 	sint64 depth = args.get("depth").getInt(args.get("contains").getString().empty() ? 4 : 64);
 	sint64 max = args.get("max").getInt(400);
-	if (depth < 0 || depth > 64)
-	{
-		call.fail("depth is 0 to 64");
-		return;
-	}
-	if (max < 1 || max > 5000)
-	{
-		call.fail("max is 1 to 5000");
-		return;
-	}
 	CUiScale scale;
+	CPendingContext context;
 	CTreeWalk walk;
 	walk.Scale = &scale;
+	walk.Pending = &context;
 	walk.MaxDepth = (uint)depth;
 	walk.Budget = (uint)max;
 	walk.ActiveOnly = args.get("active_only").getBool(true);
 	walk.Contains = toLowerAscii(args.get("contains").getString());
 	walk.Truncated = false;
 	CJsonValue nodes = CJsonValue::array();
-	const std::string &id = args.get("id").getString();
-	if (!id.empty())
+	const CInterfaceElement *root;
+	if (!readRoot(call, "id", root))
+		return;
+	if (root != nullptr)
 	{
-		CInterfaceElement *e = findElement(id);
-		if (e == nullptr)
-		{
-			call.fail(toString("no interface element '%s'", id.c_str()));
-			return;
-		}
-		walk.walk(e, 0, nodes);
+		walk.walk(const_cast<CInterfaceElement *>(root), 0, nodes);
 	}
 	else
 	{
@@ -636,20 +1051,36 @@ void methodTree(CCtrlCall &call)
 	r.set("truncated", walk.Truncated);
 	if (walk.Truncated)
 		r.set("note", "more elements than max: narrow with id, depth or contains");
+	setReadiness(r, pending);
 	call.reply(r);
 }
 
-void methodGet(CCtrlCall &call)
+void methodTree(CCtrlCall &call)
 {
 	if (!requireInterface(call))
 		return;
-	const std::string &id = call.getArgs().get("id").getString();
-	CInterfaceElement *e = findElement(id);
-	if (e == nullptr)
+	const CJsonValue &args = call.getArgs();
+	sint64 depth = args.get("depth").getInt(args.get("contains").getString().empty() ? 4 : 64);
+	sint64 max = args.get("max").getInt(400);
+	if (depth < 0 || depth > 64)
 	{
-		call.fail(toString("no interface element '%s'", id.c_str()));
+		call.fail("depth is 0 to 64");
 		return;
 	}
+	if (max < 1 || max > 5000)
+	{
+		call.fail("max is 1 to 5000");
+		return;
+	}
+	startRead(call, "id", answerTree);
+}
+
+void answerGet(CCtrlCall &call, const CPending &pending)
+{
+	const CInterfaceElement *root;
+	if (!readRoot(call, "id", root))
+		return;
+	CInterfaceElement *e = const_cast<CInterfaceElement *>(root);
 	CUiScale scale;
 	CJsonValue r = elementJson(e, scale);
 	const CJsonValue &names = call.getArgs().get("properties");
@@ -662,7 +1093,21 @@ void methodGet(CCtrlCall &call)
 	}
 	if (e->getParent() != nullptr)
 		r.set("parent", e->getParent()->getId());
+	setReadiness(r, pending);
 	call.reply(r);
+}
+
+void methodGet(CCtrlCall &call)
+{
+	if (!requireInterface(call))
+		return;
+	// an empty id would be every window for the read
+	if (call.getArgs().get("id").getString().empty())
+	{
+		call.fail("no interface element ''");
+		return;
+	}
+	startRead(call, "id", answerGet);
 }
 
 /// Whether one element is the other or inside it
@@ -1416,6 +1861,9 @@ struct CFollowedSlots
 // may build its slots anew.
 std::map<std::string, CFollowedSlots> s_FollowedSlots;
 
+// the windows that a window event said were not final (pending): an event with action contents says when they are
+std::set<std::string> s_PendingReported;
+
 /// The ids of the item slots in a group and below, into ids; false once there are more than s_MaxFollowedSlots
 bool findItemSlots(CInterfaceGroup *group, std::vector<std::string> &ids)
 {
@@ -1603,6 +2051,9 @@ void trackWindows()
 	CViewRenderer::getInstance()->getScreenSize(uiWidth, uiHeight);
 	const sint32 centreX = (sint32)uiWidth / 2, centreY = (sint32)uiHeight / 2;
 	CInterfaceGroup *modal = wm->getModalWindow();
+	// what the windows with a title show that is still on its way, by id: their events and the attention say so
+	CPendingContext context;
+	std::map<std::string, CPending> pendingNow;
 	std::vector<CWidgetManager::SMasterGroup> &masters = wm->getAllMasterGroup();
 	for (uint m = 0; m < masters.size(); ++m)
 	{
@@ -1617,16 +2068,24 @@ void trackWindows()
 			{
 				if (!(*it)->getActive())
 					continue;
-				shown[(*it)->getId()] = true;
+				const std::string &id = (*it)->getId();
+				shown[id] = true;
 				if (const CGroupContainer *container = dynamic_cast<const CGroupContainer *>(*it))
 				{
 					std::string title = shownTitle(container);
-					titles[(*it)->getId()] = title;
+					titles[id] = title;
 					if (!title.empty())
 					{
 						CJsonValue contents = CJsonValue::object();
 						if (followSlots(*it, followed, contents))
-							slotContents[(*it)->getId()].swap(contents);
+							slotContents[id].swap(contents);
+					}
+					if (!title.empty() || s_PendingReported.find(id) != s_PendingReported.end() || *it == modal)
+					{
+						CPending pending;
+						findPendingWith(*it, context, pending);
+						if (!pending.empty())
+							pendingNow[id] = pending;
 					}
 					CInterfaceGroup *w = *it;
 					if (inGame && w != modal && !title.empty() && w->isIn(centreX, centreY))
@@ -1634,7 +2093,11 @@ void trackWindows()
 						// a few named with what closes them, the rest counted: a layout that keeps windows in the
 						// middle stays short
 						if (++overCentreCount <= 3)
-							overCentre += (overCentre.empty() ? "" : ", ") + w->getId() + " \"" + title + "\"" + closeHint(w);
+						{
+							std::map<std::string, CPending>::const_iterator pending = pendingNow.find(id);
+							overCentre += (overCentre.empty() ? "" : ", ") + id + " \"" + title + "\""
+							    + (pending != pendingNow.end() ? " (pending: " + pending->second.text() + ")" : std::string()) + closeHint(w);
+						}
 					}
 				}
 			}
@@ -1656,26 +2119,69 @@ void trackWindows()
 			e.set("items", contents->second.get("items"));
 			e.set("item_slots", contents->second.get("item_slots"));
 		}
+		// what it shows is not final yet: an event with action contents says when it is
+		std::map<std::string, CPending>::const_iterator pending = pendingNow.find(it->first);
+		if (pending != pendingNow.end())
+		{
+			e.set("pending", pending->second.json());
+			s_PendingReported.insert(it->first);
+		}
 		addEvent("window", e);
 	}
-	// the slots of a window may be filled after it opened, as the database brings what they hold
+	// the slots of a window may be filled after it opened, as the database brings what they hold, and what it shows may
+	// arrive after it opened: what a window event said was pending says when it is no longer
+	std::set<std::string> changed;
 	for (std::map<std::string, CJsonValue>::const_iterator it = slotContents.begin(); it != slotContents.end(); ++it)
+		if (s_ShownWindows.find(it->first) != s_ShownWindows.end())
+			changed.insert(it->first);
+	for (std::set<std::string>::const_iterator it = s_PendingReported.begin(); it != s_PendingReported.end(); ++it)
+		if (s_ShownWindows.find(*it) != s_ShownWindows.end() && shown.find(*it) != shown.end() && pendingNow.find(*it) == pendingNow.end())
+			changed.insert(*it);
+	for (std::set<std::string>::const_iterator it = changed.begin(); it != changed.end(); ++it)
 	{
-		if (s_ShownWindows.find(it->first) == s_ShownWindows.end())
-			continue;
 		CJsonValue e = CJsonValue::object();
-		e.set("id", it->first);
+		e.set("id", *it);
 		e.set("action", "contents");
-		std::map<std::string, std::string>::const_iterator title = titles.find(it->first);
+		std::map<std::string, std::string>::const_iterator title = titles.find(*it);
 		if (title != titles.end())
 			e.set("title", title->second);
-		e.set("items", it->second.get("items"));
-		e.set("item_slots", it->second.get("item_slots"));
+		std::map<std::string, CJsonValue>::const_iterator contents = slotContents.find(*it);
+		std::map<std::string, CFollowedSlots>::const_iterator slots = followed.find(*it);
+		if (contents != slotContents.end())
+		{
+			e.set("items", contents->second.get("items"));
+			e.set("item_slots", contents->second.get("item_slots"));
+		}
+		else if (slots != followed.end() && !slots->second.Ids.empty())
+		{
+			// what its slots hold, unchanged, now that the rest arrived
+			CInterfaceGroup *window = dynamic_cast<CInterfaceGroup *>(findElement(*it));
+			std::vector<std::pair<uint, const CDBCtrlSheet *> > filled;
+			uint slotsShown = 0;
+			if (window != nullptr && shownItemSlots(window, slots->second.Ids, filled, slotsShown))
+				setItems(e, slots->second.Ids, filled, slotsShown);
+		}
+		std::map<std::string, CPending>::const_iterator pending = pendingNow.find(*it);
+		e.set("ready", pending == pendingNow.end());
+		if (pending != pendingNow.end())
+		{
+			e.set("pending", pending->second.json());
+			s_PendingReported.insert(*it);
+		}
+		else
+		{
+			s_PendingReported.erase(*it);
+		}
 		addEvent("window", e);
 	}
 	for (std::map<std::string, bool>::const_iterator it = s_ShownWindows.begin(); it != s_ShownWindows.end(); ++it)
+	{
 		if (shown.find(it->first) == shown.end())
+		{
 			addEvent("window", CJsonValue::object().set("id", it->first).set("action", "closed"));
+			s_PendingReported.erase(it->first);
+		}
+	}
 	s_ShownWindows.swap(shown);
 	s_FollowedSlots.swap(followed);
 	std::string modalId = modal != nullptr ? modal->getId() : std::string();
@@ -1689,6 +2195,9 @@ void trackWindows()
 			if (!title.empty())
 				attention += " \"" + title + "\"";
 		}
+		std::map<std::string, CPending>::const_iterator pending = pendingNow.find(modalId);
+		if (pending != pendingNow.end())
+			attention += " (pending: " + pending->second.text() + ")";
 		// a modal without a close button closes by the way it was opened: a key, or a click outside it
 		std::string hint = closeHint(modal);
 		if (hint.empty() && wm->hasModal())
@@ -1757,6 +2266,7 @@ void setWindowChanges(CJsonValue &result, const CShownWindows &before, const CSh
 	const uint maxNamed = 16;
 	CJsonValue opened = CJsonValue::array();
 	uint openedCount = 0;
+	CPendingContext context;
 	for (std::set<std::string>::const_iterator it = after.Ids.begin(); it != after.Ids.end(); ++it)
 	{
 		if (before.Ids.find(*it) != before.Ids.end() || ++openedCount > maxNamed)
@@ -1768,6 +2278,11 @@ void setWindowChanges(CJsonValue &result, const CShownWindows &before, const CSh
 			std::string title = shownTitle(container);
 			if (!title.empty())
 				w.set("title", title);
+			// what it shows is not final yet: a read waits for it, and a window event with action contents says when
+			CPending pending;
+			findPendingWith(container, context, pending);
+			if (!pending.empty())
+				w.set("pending", pending.json());
 		}
 		opened.push(w);
 	}
@@ -1798,13 +2313,23 @@ void setWindowChanges(CJsonValue &result, const CShownWindows &before, const CSh
 
 void registerUiMethods(CCtrlEndpoint &endpoint)
 {
+	// what the reads say of the content that arrives after a window opened
+	const std::string readiness = " Much of what a window shows arrives after it opens: texts the server sends by id, the name of the NPC talked to, item names, the info of an item "
+	                              "(its stats: the info window and a merchant's buy dialog say \"Please wait...\" until then), web pages, the list of a trade or of a choice of missions. "
+	                              "The read waits up to wait seconds for what is on its way in what it reads (2 by default, 0 answers at once), then answers with ready; ready false "
+	                              "means it is not final yet: pending says what is still on its way (\"2 texts from the server\", \"item info of ...\", \"web page loading\", \"trade list "
+	                              "loading\") and the note asks to read again.";
+	const char *wait = "Seconds to wait for what is still on its way before answering, 0 to 10 (2 by default; 0 answers at once).";
 	endpoint.addMethod(newMethod("ui.windows",
 	    "The open windows, front to back per master group (ui:interface in the game, ui:login and ui:outgame before), with their id, type, rectangle in window pixels and title as shown; "
 	    "the modal window, which takes all input while open; and what has the keyboard focus. all includes the hidden ones. A window that opens or closes, and the modal window, are also window events: get_events with kinds window and wait_seconds waits for one. "
 	    "A window with a title and 1 to 16 item slots (an exchange, a gift to a bot, a loot) opens with items, its filled item slots shown (id and item: sheet, name, quantity, quality), and "
 	    "item_slots, how many item slots it shows; while it stays open, a change of what they hold (the server fills the slots a moment after the window opens) is a window event "
-	    "with action contents, the title and the new items and item_slots.",
-	    CCtrlSchema().boolean("all", "Also the windows that are not active."), true, methodWindows, nullptr, nullptr));
+	    "with action contents, the title and the new items and item_slots. A window with a title that opens before what it shows arrived has pending in its event (as below), and "
+	    "a window event with action contents and ready true follows once it arrived; contents events always say ready."
+	        + readiness
+	        + " Here each window that is not ready has its own pending.",
+	    CCtrlSchema().boolean("all", "Also the windows that are not active.").number("wait", wait), true, methodWindows, pollRead, nullptr));
 	endpoint.addMethod(newMethod("ui.tree",
 	    "The element tree of a window or element (id), or of every open window: id, type, rectangle in window pixels, active, text, edit box input (only the length of a password), "
 	    "tooltip, the action handler of a button, frozen, grayed for a line of a menu that is not run. A slot (CDBCtrlSheet) gives slot_kind (item, brick, phrase, phrase_sheet, macro, skill, mission, pact, guild_flag...) and "
@@ -1815,18 +2340,24 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "but cut off by its groups (a row of a list scrolled out of view: ui.wheel the list). The rows of a sheet list (a bag, a trade list, the actions of the phrase "
 	    "book) are slots ...:list:sheetN, or ...:N in a grid, with a button ...:list:butN over a row of text that takes its clicks and drags. The lines of a menu are found by "
 	    "their ids, and its submenus as ...:header:<line id>. depth bounds it below the root, or below each window (4 by default, 64 with contains), contains keeps the "
-	    "elements whose id, text, title or slot name has the word, and the path to them; max caps it (truncated says when).",
+	    "elements whose id, text, title or slot name has the word, and the path to them; max caps it (truncated says when)."
+	        + readiness
+	        + " An element whose own content is on its way has pending too, what it waits for (an empty text with pending is not an empty text); ready covers the whole root, "
+	          "or every open window, whatever depth and contains leave out.",
 	    CCtrlSchema()
 	        .str("id", "The root element, ui:interface:... (every open window by default).")
 	        .integer("depth", "How many levels below the root or each window, 0 to 64 (4 by default, 64 with contains).")
 	        .str("contains", "Only the elements whose id, text, title or slot name (an item, an action...) contains this (case-insensitive), with their parents.")
 	        .boolean("active_only", "Only the active elements (the default).")
-	        .integer("max", "At most this many elements, 1 to 5000 (400 by default)."),
-	    true, methodTree, nullptr, nullptr));
+	        .integer("max", "At most this many elements, 1 to 5000 (400 by default).")
+	        .number("wait", wait),
+	    true, methodTree, pollRead, nullptr));
 	endpoint.addMethod(newMethod("ui.get",
 	    "One element: what ui.tree gives for it, its parent, and the properties asked for (any XML property of its type: text, onclick_l, x, posref, color...); a name its type "
-	    "does not have gives an empty value and a warning in the log.",
-	    CCtrlSchema().str("id", "The element.", true).strings("properties", "The property names."), true, methodGet, nullptr, nullptr));
+	    "does not have gives an empty value and a warning in the log."
+	        + readiness
+	        + " ready covers the element, what is below it, and the window or list it is in (a text of the info window waits with the window for the item's info).",
+	    CCtrlSchema().str("id", "The element.", true).strings("properties", "The property names.").number("wait", wait), true, methodGet, pollRead, nullptr));
 	endpoint.addMethod(newMethod("ui.at",
 	    "What the mouse would find at a window pixel: the controls there, front-most first, the groups, outermost first, and what a press there goes to (press_goes_to), as "
 	    "ui.click checks it.",
@@ -1841,7 +2372,8 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "inside it, the call fails and names that control. In a menu only a line (CViewTextMenu) is clicked by its id: another element of it fails, with line_there, the "
 	    "line its point would run. A line is run by its menu: a grayed line or one that cannot be selected fails, and a left click fails when the menu is still open after it, or had closed before the click reached it; "
 	    "menu_closed or submenu_opened say what it did. Answers once the client has handled the click, with what changed on the screen from just before it (opened with "
-	    "titles, closed, modal_opened, modal_closed; calls sent together see each other's changes there); it fails when the interface did not take it (an interface "
+	    "titles, and pending for a window whose content is still on its way, as ui.tree says it; closed, modal_opened, modal_closed; calls sent together see each other's "
+	    "changes there); it fails when the interface did not take it (an interface "
 	    "animation holds the buttons while a screen changes). Input sent just before a loading screen is dropped there, and the call fails.",
 	    CCtrlSchema()
 	        .str("id", "The element.", true)

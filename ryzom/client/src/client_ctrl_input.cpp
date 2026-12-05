@@ -1126,8 +1126,8 @@ void registerInputMethods(CCtrlEndpoint &endpoint)
 	    "or an entity. A key held down is released when the connection closes, gives the lease back or lets it lapse (60 s after its last call that needs the lease: a "
 	    "read-only call does not keep it). The input goes to the next frame that has the interface; a loading screen that comes first drops it and the call fails. Answers once the "
 	    "client has handled it, with interface true when the interface took it; what the interface did not take is answered after the frame in which the game acted on it, "
-	    "and after the loading screen or far teleport that it started. The answer gives what changed on the screen from just before the input: opened (with titles), "
-	    "closed, modal_opened, modal_closed; calls whose input goes in the same frame, or comes while another call waits, see each other's changes there.",
+	    "and after the loading screen or far teleport that it started. The answer gives what changed on the screen from just before the input: opened (with titles, "
+	    "and pending for a window whose content is still on its way), closed, modal_opened, modal_closed; calls whose input goes in the same frame, or comes while another call waits, see each other's changes there.",
 	    CCtrlSchema()
 	        .str("key", "The key: KeyA or A, KeyRETURN, KeyESCAPE, KeyBACK, KeyTAB, KeyF1...", true)
 	        .choice("action", "press|down|up", "press (down and up, the default), down, or up.")
@@ -1149,7 +1149,7 @@ void registerInputMethods(CCtrlEndpoint &endpoint)
 	    "its last call that needs the lease: a read-only call does not keep it). Answers once the client "
 	    "has handled it, with interface true when the interface took the press; what the interface did not take is answered after the frame in which the game acted on it "
 	    "(a right click on a creature opens its menu there), and after the loading screen or far teleport that it started. The answer gives what changed on the screen from "
-	    "just before the input: opened (with titles), closed, modal_opened, modal_closed; calls whose input goes in the same frame, or comes while another call waits, see "
+	    "just before the input: opened (with titles, and pending for a window whose content is still on its way), closed, modal_opened, modal_closed; calls whose input goes in the same frame, or comes while another call waits, see "
 	    "each other's changes there.",
 	    CCtrlSchema()
 	        .choice("action", "click|double_click|down|up|move|wheel", "What to do: click (the default), double_click, down, up, move, or wheel (with steps).")

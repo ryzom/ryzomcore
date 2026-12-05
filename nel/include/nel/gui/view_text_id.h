@@ -117,12 +117,17 @@ namespace NLGUI
 		std::string getTextIdDbLink() const;
 		void setTextIdDbLink(const std::string &link);
 
+		// clang-format off
 		void	setDynamicString(bool state) {_DynamicString= state;}
 		bool	getDynamicString() const {return _DynamicString;}
+
+		/// Whether the view shows the string of its id: false while the text provider waits for it (from the server)
+		bool	isTextReceived() const { return _Initialized; }
 
 		// modify name when received
 		void				setOnReceiveTextId(IOnReceiveTextId *callBack) {_StringModifier= callBack;}
 		IOnReceiveTextId	*getOnReceiveTextId() const {return _StringModifier;}
+		// clang-format on
 
 		REFLECT_EXPORT_START(CViewTextID, CViewText)
 			REFLECT_UINT32("textid", getTextId, setTextId);

@@ -121,6 +121,10 @@ public:
 			ig->center();
 		}
 	}
+	virtual CInterfaceGroup *getInfoWindow() const NL_OVERRIDE
+	{
+		return dynamic_cast<CInterfaceGroup *>(CWidgetManager::getInstance()->getElementFromId(WIN_BOT_CHAT_SELL_BUY_ITEM));
+	}
 };
 static CInfoWindow InfoWindowUpdater;
 

@@ -19,6 +19,10 @@
 #ifndef RZ_ITEM_INFO_WAITER_H
 #define RZ_ITEM_INFO_WAITER_H
 
+namespace NLGUI {
+class CInterfaceGroup;
+}
+
 class	IItemInfoWaiter
 {
 public:
@@ -31,6 +35,10 @@ public:
 
 	// Called when the info is received for this slot.
 	virtual void	infoReceived() =0;
+
+	// The window that shows the info once it is received, and waits for it until then; null when the info goes
+	// elsewhere (a tooltip, a menu, a script)
+	virtual NLGUI::CInterfaceGroup *getInfoWindow() const { return nullptr; }
 };
 
 #endif // RZ_DBCTRL_SHEET_INFO_WAITER_H

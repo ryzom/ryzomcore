@@ -288,6 +288,7 @@ public:
 		bool isSpaceInBagForItem(CDBCtrlSheet *item, uint32 quantity, uint32 bagId);
 
 	// ItemExtraInfo management. From each slot is a unique uint16
+		// clang-format off
 		uint16				getItemSlotId(CDBCtrlSheet *ctrl);
 		uint16				getItemSlotId(const std::string &itemDb, uint slotIndex);
 		const	CClientItemInfo	&getItemInfo(uint slotId) const;
@@ -304,6 +305,8 @@ public:
 		void				addItemInfoWaiter(IItemInfoWaiter *waiter);
 		// remove a Waiter on ItemInfo (ItemHelp closing). no-op if not here. NB: no delete
 		void				removeItemInfoWaiter(IItemInfoWaiter *waiter);
+		// The Waiters on ItemInfo, the last added first
+		const std::list<IItemInfoWaiter *>	&getItemInfoWaiters() const { return _ItemInfoWaiters; }
 		// Called on impulse
 		void				onReceiveItemInfo(const CItemInfos &itemInfo);
 		void				onRefreshItemInfoVersion(uint16 slotId, uint8 infoVersion);
@@ -315,6 +318,7 @@ public:
 #endif
 
 		void				sortBag();
+		// clang-format on
 
 	// Animal Inventories
 		// Is the inventory present? if true, it may still not be available for modification (eg: animal too far)

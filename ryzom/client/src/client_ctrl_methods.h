@@ -146,6 +146,39 @@ void splitInput();
 NLGUI::CInterfaceElement *findElement(const std::string &id);
 /// Whether an element is drawn: it and every parent up to its master group are active
 bool isShown(const NLGUI::CInterfaceElement *e);
+
+/// What a part of the interface shows that is still on its way, so that what it shows is not final yet: the texts the
+/// server has not sent yet, the info of an item a window waits for, a web page loading, the list of a trade or of a
+/// choice of missions loading (client_ctrl_ui.cpp)
+class CPending
+{
+public:
+	/// One thing on its way, said briefly ("text from the server", "item info of Basic Sword of Lightness"); many is
+	/// how several of it are said after their count ("texts from the server"), empty for a thing that is named
+	void add(const std::string &one, const std::string &many);
+	bool empty() const { return m_Things.empty(); }
+	/// What is on its way, the same things counted: ["2 texts from the server", "item info of ..."]
+	NLMISC::CJsonValue json() const;
+	/// The same in one line
+	std::string text() const;
+
+private:
+	struct CThing
+	{
+		std::string One, Many;
+		uint Count;
+	};
+	std::vector<CThing> m_Things;
+};
+/// What is on its way in the part of the interface below root, and in what holds root that waits for something (the
+/// window that waits for the info of an item, the list or the browser view it is in); in every shown window for null
+void findPending(const NLGUI::CInterfaceElement *root, CPending &pending);
+/// How long a read waits for what is on its way, from its argument wait in seconds (2 by default, 0 to 10); false
+/// with the call failed when it is out of range
+bool readWait(NLMISC::CCtrlCall &call, NLMISC::TTime &ms);
+/// ready, and when something is still on its way pending (CPending::json) with a note to read again, into the result
+/// of a read
+void setReadiness(NLMISC::CJsonValue &result, const CPending &pending);
 /// Fails the call and returns false while a modal window takes the input, which a button behind it would not get
 bool requireNoModal(NLMISC::CCtrlCall &call);
 

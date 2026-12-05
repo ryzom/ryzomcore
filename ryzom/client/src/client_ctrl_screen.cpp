@@ -251,6 +251,12 @@ public:
 	std::vector<float> Heat;
 	std::vector<double> Series;
 	bool Depth;
+	// a grab with the interface says whether what the windows show is final (Readiness), and waits up to ReadyBy for
+	// what is still on its way before it takes its frame (WaitReady)
+	bool Readiness;
+	bool WaitReady;
+	TTime ReadyBy;
+	CPending Pending;
 };
 
 std::vector<CCtrlCall *> s_Pending;
@@ -319,6 +325,9 @@ CGrabData *startGrab(CCtrlCall &call, CGrabData::TKind kind, uint maxSize, uint 
 	data->LastFrame = CTime::getLocalTime();
 	data->Deadline = 0;
 	data->TimeoutMs = 0;
+	data->Readiness = false;
+	data->WaitReady = false;
+	data->ReadyBy = 0;
 	call.setData(data);
 	s_Pending.push_back(&call);
 	return data;
@@ -361,6 +370,8 @@ void finishGrab(CCtrlCall &call, CGrabData &data)
 	r.set("frame", data.FrameNumbers[0]);
 	r.set("time", data.Times[0]);
 	r.set("interface", !data.WithoutInterface);
+	if (data.Readiness)
+		setReadiness(r, data.Pending);
 	// Direct3D reads the back buffer, while bloom and FXAA draw the scene in a target of their own until the swap
 	if (data.WithoutInterface && ClientCfg.Driver3D == CClientConfig::Direct3D && (ClientCfg.Bloom || ClientCfg.FXAA))
 		r.set("warning", "with Direct3D and bloom or FXAA, the scene alone is read from the back buffer, which may hold the previous frame");
@@ -612,6 +623,21 @@ void pollGrab(CCtrlCall &call)
 {
 	CGrabData &data = *static_cast<CGrabData *>(call.getData());
 	TTime now = CTime::getLocalTime();
+	if (data.WaitReady)
+	{
+		// the frame is taken once what the windows show arrived, or once the wait is over
+		data.Pending = CPending();
+		findPending(nullptr, data.Pending);
+		if (data.Pending.empty() || now >= data.ReadyBy)
+		{
+			data.WaitReady = false;
+			data.LastFrame = now;
+			// the attention of the answer says what the frame shows
+			lookAtWindowsInNextUpdate();
+			trackWindows();
+		}
+		return;
+	}
 	if (now - data.LastFrame >= s_StallMs)
 		endEarly(call, data, toString("no frame was shown for %u s: %s", (uint)(s_StallMs / 1000), stateText().c_str()));
 	else if (data.Deadline != 0 && now >= data.Deadline)
@@ -635,7 +661,7 @@ void takeFrames(bool withoutInterface)
 	{
 		CCtrlCall &call = *pending[i];
 		CGrabData &data = *static_cast<CGrabData *>(call.getData());
-		if (data.WithoutInterface != withoutInterface)
+		if (data.WithoutInterface != withoutInterface || data.WaitReady)
 			continue;
 		// before the interface, the frame being drawn is the one after the last shown
 		uint64 frameNumber = (getEndpoint() != nullptr ? getEndpoint()->getFrame() : 0) + (withoutInterface ? 1 : 0);
@@ -678,7 +704,24 @@ void takeFrame(CCtrlCall &call, CGrabData &data, CBitmap &frame, bool &haveFrame
 
 void methodGrab(CCtrlCall &call)
 {
-	startGrab(call, CGrabData::Grab, s_DefaultMaxSize);
+	TTime wait;
+	if (!readWait(call, wait))
+		return;
+	CGrabData *data = startGrab(call, CGrabData::Grab, s_DefaultMaxSize);
+	if (data == nullptr || data->WithoutInterface)
+		return;
+	// the picture of the interface is of what the windows show once it arrived, as a read of them would be
+	data->Readiness = true;
+	findPending(nullptr, data->Pending);
+	if (!data->Pending.empty() && wait > 0)
+	{
+		data->WaitReady = true;
+		data->ReadyBy = CTime::getLocalTime() + wait;
+		return;
+	}
+	// the attention of the answer says what the frame shows
+	lookAtWindowsInNextUpdate();
+	trackWindows();
 }
 
 void methodStats(CCtrlCall &call)
@@ -812,7 +855,9 @@ void registerScreenMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(newMethod("screen.grab",
 	    "A picture of the frame the client shows, from its back buffer: the window's place and what covers it do not matter. By default the whole client area, scaled down to 1024 pixels on its longest side; "
 	    "region crops it (in the pixels of input.mouse), scale or max_size sizes it. interface false takes the frame before the interface is drawn (in the game only). depth adds the depth of the frame where the driver gives it. "
-	    "The result gives the scale: image pixel / scale + region origin = the x, y of input.mouse. It fails when no frame is shown for 5 s (a minimized window, a wait that does not draw).",
+	    "The result gives the scale: image pixel / scale + region origin = the x, y of input.mouse. It fails when no frame is shown for 5 s (a minimized window, a wait that does not draw). "
+	    "With the interface, the frame waits up to wait seconds for what the open windows show that is still on its way (texts from the server, the info of an item, web pages, the "
+	    "list of a trade), as ui.tree waits for it, and ready says whether it all arrived; ready false comes with pending, what is still on its way.",
 	    CCtrlSchema()
 	        .object("region", "x, y, width, height in window pixels (integers).")
 	        .number("scale", "The scale of the picture, above 0 and at most 1 (1 for full pixels).")
@@ -820,7 +865,8 @@ void registerScreenMethods(CCtrlEndpoint &endpoint)
 	        .choice("format", "jpeg|png", formats)
 	        .integer("quality", "JPEG quality, 1 to 100 (88 by default).")
 	        .boolean("interface", "With the interface (the default), or the scene alone.")
-	        .boolean("depth", "Also the depth of the frame, as a gray picture."),
+	        .boolean("depth", "Also the depth of the frame, as a gray picture.")
+	        .number("wait", "Seconds to wait for what the windows show to arrive before the frame is taken, 0 to 10 (2 by default; 0 takes the next frame)."),
 	    true, methodGrab, pollGrab, cancelGrab));
 	endpoint.addMethod(newMethod("screen.filmstrip",
 	    "Several frames as one picture of thumbnails, left to right and top to bottom, each with its frame number and time: frames of them, every so many frames apart, spanning at most "
