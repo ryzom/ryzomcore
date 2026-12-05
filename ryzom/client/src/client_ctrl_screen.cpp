@@ -70,6 +70,8 @@ const uint s_MaxPending = 8;
 const TTime s_StallMs = 5000;
 const sint64 s_DefaultSeriesTimeoutMs = 30000;
 const sint64 s_MaxSeriesTimeoutMs = 300000;
+// ms between two looks of a grab that waits for what the windows show (as the reads look)
+const TTime s_ReadyLookMs = 100;
 // whether the build writes JPEG (NeL with USE_JPEG); png otherwise
 bool s_HasJpeg = false;
 
@@ -256,6 +258,7 @@ public:
 	bool Readiness;
 	bool WaitReady;
 	TTime ReadyBy;
+	TTime NextReadyLook;
 	CPending Pending;
 };
 
@@ -328,6 +331,7 @@ CGrabData *startGrab(CCtrlCall &call, CGrabData::TKind kind, uint maxSize, uint 
 	data->Readiness = false;
 	data->WaitReady = false;
 	data->ReadyBy = 0;
+	data->NextReadyLook = 0;
 	call.setData(data);
 	s_Pending.push_back(&call);
 	return data;
@@ -625,7 +629,19 @@ void pollGrab(CCtrlCall &call)
 	TTime now = CTime::getLocalTime();
 	if (data.WaitReady)
 	{
-		// the frame is taken once what the windows show arrived, or once the wait is over
+		// the frame is taken once what the windows show arrived, or once the wait is over; what is on its way comes over
+		// the network, so a look every tenth of a second is soon enough
+		if (now < data.NextReadyLook && now < data.ReadyBy)
+			return;
+		data.NextReadyLook = now + s_ReadyLookMs;
+		if (!isInterfaceAvailable() || FarTP.isFarTPInProgress())
+		{
+			// a loading screen came: it has no windows to wait for, and the frame is taken as it is
+			data.WaitReady = false;
+			data.Readiness = false;
+			data.LastFrame = now;
+			return;
+		}
 		data.Pending = CPending();
 		findPending(nullptr, data.Pending);
 		if (data.Pending.empty() || now >= data.ReadyBy)
@@ -708,7 +724,8 @@ void methodGrab(CCtrlCall &call)
 	if (!readWait(call, wait))
 		return;
 	CGrabData *data = startGrab(call, CGrabData::Grab, s_DefaultMaxSize);
-	if (data == nullptr || data->WithoutInterface)
+	// a loading screen (a grab from its pump) or a far teleport shows no windows to wait for: the frame is taken as it is
+	if (data == nullptr || data->WithoutInterface || !isInterfaceAvailable() || FarTP.isFarTPInProgress())
 		return;
 	// the picture of the interface is of what the windows show once it arrived, as a read of them would be
 	data->Readiness = true;
@@ -717,6 +734,7 @@ void methodGrab(CCtrlCall &call)
 	{
 		data->WaitReady = true;
 		data->ReadyBy = CTime::getLocalTime() + wait;
+		data->NextReadyLook = CTime::getLocalTime() + s_ReadyLookMs;
 		return;
 	}
 	// the attention of the answer says what the frame shows

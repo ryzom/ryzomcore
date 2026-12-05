@@ -121,8 +121,12 @@ namespace NLGUI
 		void	setDynamicString(bool state) {_DynamicString= state;}
 		bool	getDynamicString() const {return _DynamicString;}
 
-		/// Whether the view shows the string of its id: false while the text provider waits for it (from the server)
-		bool	isTextReceived() const { return _Initialized; }
+		/// The id whose string the view shows from its next draw: for a view linked to the database, the value its leaf
+		/// holds now (the view takes it when it is drawn, and a new link keeps the former id until then)
+		uint32	getNextTextId() const { return _IsDBLink && _DBTextId.getNodePtr() != nullptr ? (uint32)_DBTextId.getSInt64() : _TextId; }
+		/// Whether the view shows the string of that id: false while the text provider waits for it (from the server),
+		/// and until the view has taken an id its leaf changed to
+		bool	isTextReceived() const { return _Initialized && getNextTextId() == _TextId; }
 
 		// modify name when received
 		void				setOnReceiveTextId(IOnReceiveTextId *callBack) {_StringModifier= callBack;}

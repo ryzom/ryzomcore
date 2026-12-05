@@ -183,6 +183,18 @@ void	CInterfaceHelp::CInfoWindow::infoReceived()
 }
 
 // ***************************************************************************
+NLGUI::CInterfaceGroup *CInterfaceHelp::CInfoWindow::getInfoWindow() const
+{
+	// infoReceived refreshes the window with the item of CtrlSheet: the window waits while that is still the item asked
+	// for (activateNextWindow may take the window for a brick or a phrase and leave the waiter, and the slot may hold
+	// another item)
+	const CDBCtrlSheet *sheet = CtrlSheet;
+	if (sheet == nullptr || sheet->getType() != CCtrlSheetInfo::SheetType_Item || (uint)sheet->getSheetId() != ItemSheet)
+		return nullptr;
+	return Window;
+}
+
+// ***************************************************************************
 void	CInterfaceHelp::CInfoWindow::missionInfoReceived(const CPrerequisitInfos &infos)
 {
 	// refresh text
