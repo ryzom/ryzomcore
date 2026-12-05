@@ -150,11 +150,18 @@ struct CUiScale
 	/// CInterfaceElement::isIn: x in [x, x + w), y in (y, y + h]. That part is its rectangle within the rectangle and
 	/// the clip of every group it is in, as CInterfaceGroup::getCtrlsUnder tests them: a control larger than its group
 	/// takes clicks only inside the group. False, with the group that leaves nothing of it in clippedBy, when no part
-	/// is left (a row of a list scrolled out of view).
+	/// is left (a row of a list scrolled out of view). An element without an area of its own has nothing to clip: its
+	/// point is its centre as it is, and what takes a press there decides.
 	bool centreUi(const CInterfaceElement *e, sint32 &ux, sint32 &uy, const CInterfaceGroup **clippedBy = nullptr) const
 	{
 		sint32 x0 = e->getXReal(), y0 = e->getYReal();
 		sint32 x1 = x0 + e->getWReal(), y1 = y0 + e->getHReal();
+		if (x0 >= x1 || y0 >= y1)
+		{
+			ux = e->getXReal() + e->getWReal() / 2;
+			uy = e->getYReal() + (e->getHReal() + 1) / 2;
+			return true;
+		}
 		for (const CInterfaceGroup *g = e->getParent(); g != nullptr; g = g->getParent())
 		{
 			clip(g->getXReal(), g->getYReal(), g->getWReal(), g->getHReal(), x0, y0, x1, y1);
@@ -742,12 +749,15 @@ struct CReach
 	/// The element, and the control that takes the press (null when the window takes it)
 	CInterfaceElement *Element;
 	CCtrlBase *Control;
+	/// The control is not the element nor in it: it is drawn over the element to take its clicks (drawnFor)
+	bool Through;
 
 	CReach()
 	    : X(0)
 	    , Y(0)
 	    , Element(nullptr)
 	    , Control(nullptr)
+	    , Through(false)
 	{
 	}
 };
@@ -778,16 +788,24 @@ bool covers(const CCtrlBase *ctrl, const CInterfaceElement *e)
 }
 
 /// Whether the control that takes a press is drawn over an element to take its clicks: a control of the same group
-/// that covers all of it and acts (a button with a click handler, or a slot), as the button over a row of a sheet list,
-/// the button over an option of an NPC's bubble, or the :over button of the window pad over its text button
-bool drawnFor(const CCtrlBase *ctrl, const CInterfaceElement *e)
+/// that covers all of it and acts on the button (left, right, or empty for either: a hover, a wheel), a slot or a
+/// button with a handler for that button, as the button over a row of a sheet list, the button over an option of an
+/// NPC's bubble, or the :over button of the window pad over its text button
+bool drawnFor(const CCtrlBase *ctrl, const CInterfaceElement *e, const std::string &button)
 {
 	if (ctrl == nullptr || ctrl->getParent() == nullptr || ctrl->getParent() != e->getParent() || !covers(ctrl, e))
 		return false;
 	if (dynamic_cast<const CDBCtrlSheet *>(ctrl) != nullptr)
 		return true;
-	const CCtrlBaseButton *button = dynamic_cast<const CCtrlBaseButton *>(ctrl);
-	return button != nullptr && (button->getActionOnLeftClick() != nullptr || button->getActionOnRightClick() != nullptr);
+	const CCtrlBaseButton *buttonCtrl = dynamic_cast<const CCtrlBaseButton *>(ctrl);
+	if (buttonCtrl == nullptr)
+		return false;
+	const bool left = buttonCtrl->getActionOnLeftClick() != nullptr, right = buttonCtrl->getActionOnRightClick() != nullptr;
+	if (button == "left")
+		return left;
+	if (button == "right")
+		return right;
+	return left || right;
 }
 
 /// The menu an element is in, or the element itself when it is one; null out of a menu
@@ -799,8 +817,41 @@ CGroupMenu *menuOf(CInterfaceElement *e)
 	return nullptr;
 }
 
-/// The point of an element where the mouse acts on it; false with the call failed when the press would not go to it
-bool reachElement(CCtrlCall &call, const std::string &idArg, CReach &reach)
+/// The line of a menu that a press at an interface point runs, null when there is none: in the front-most submenu
+/// under the point, the line whose row holds it, as CGroupSubMenu::handleEvent finds it (a row is as wide as its
+/// submenu, its text may be shorter)
+CViewTextMenu *menuLineAt(CGroupMenu *menu, sint32 ux, sint32 uy)
+{
+	std::vector<CInterfaceGroup *> groups;
+	CWidgetManager::getInstance()->getGroupsUnder(ux, uy, groups);
+	// outermost first: the submenu nearest the end is the one in front
+	for (sint i = (sint)groups.size() - 1; i >= 0; --i)
+	{
+		CGroupSubMenu *sub = dynamic_cast<CGroupSubMenu *>(groups[i]);
+		if (sub == nullptr || menuOf(sub) != menu)
+			continue;
+		const std::vector<CInterfaceGroup *> &children = sub->getGroups();
+		for (uint c = 0; c < children.size(); ++c)
+		{
+			CGroupList *list = dynamic_cast<CGroupList *>(children[c]);
+			if (list == nullptr)
+				continue;
+			const std::vector<CViewBase *> &views = list->getViews();
+			for (uint v = 0; v < views.size(); ++v)
+			{
+				CViewTextMenu *line = dynamic_cast<CViewTextMenu *>(views[v]);
+				if (line != nullptr && line->getActive() && uy > line->getYReal() && uy <= line->getYReal() + line->getHReal())
+					return line;
+			}
+		}
+		return nullptr;
+	}
+	return nullptr;
+}
+
+/// The point of an element where the mouse acts on it, for a press of the button (left, right, or empty for a hover or
+/// a wheel); false with the call failed when the press would not go to it
+bool reachElement(CCtrlCall &call, const std::string &idArg, const std::string &button, CReach &reach)
 {
 	const std::string &id = call.getArgs().get(idArg).getString();
 	CInterfaceElement *e = findElement(id);
@@ -844,7 +895,8 @@ bool reachElement(CCtrlCall &call, const std::string &idArg, CReach &reach)
 	scale.toUi(px, py, ux, uy);
 	CHit hit = hitAt(ux, uy);
 	// a control drawn over the element to take its clicks takes the press for it, and target names it
-	if (!reaches(hit, e, ux, uy) && !drawnFor(hit.Control, e))
+	const bool through = !reaches(hit, e, ux, uy) && drawnFor(hit.Control, e, button);
+	if (!reaches(hit, e, ux, uy) && !through)
 	{
 		CJsonValue details = CJsonValue::object();
 		details.set("x", px);
@@ -881,6 +933,7 @@ bool reachElement(CCtrlCall &call, const std::string &idArg, CReach &reach)
 	reach.ClosesModal = hit.ClosesModal ? hit.Modal->getId() : std::string();
 	reach.Element = e;
 	reach.Control = hit.Control;
+	reach.Through = through;
 	return true;
 }
 
@@ -889,6 +942,9 @@ void setReach(CJsonValue &r, const CReach &reach)
 	r.set("x", reach.X);
 	r.set("y", reach.Y);
 	r.set("target", reach.Target);
+	// the press goes to another control than the one asked for, drawn over it
+	if (reach.Through)
+		r.set("pressed", reach.Control->getId());
 	if (!reach.ClosesModal.empty())
 		r.set("closes_modal", reach.ClosesModal);
 }
@@ -988,8 +1044,9 @@ void methodClick(CCtrlCall &call)
 {
 	if (!requireInterface(call))
 		return;
+	const std::string button = call.getArgs().get("button").getString("left");
 	CReach reach;
-	if (!reachElement(call, "id", reach))
+	if (!reachElement(call, "id", button, reach))
 		return;
 	const std::string &id = call.getArgs().get("id").getString();
 	// a group is not what takes a click: at that point a control inside it does, or in a menu the line under the press.
@@ -1004,17 +1061,24 @@ void methodClick(CCtrlCall &call)
 			    CJsonValue::object().set("takes_the_press", reach.Control->getId()));
 			return;
 		}
-		CGroupMenu *menu = reach.Control == nullptr ? menuOf(group) : nullptr;
-		if (menu != nullptr)
-		{
-			call.fail(toString("'%s' is a group of the menu '%s': the press would run whatever line is under it; ui.click a line of the menu by its id (ui.tree lists "
-			                   "them, type CViewTextMenu)",
-			    id.c_str(), menu->getId().c_str()));
-			return;
-		}
+	}
+	// in a menu the press runs the line under it, whatever element was named: only a line is clicked by its id (a
+	// control in the user group of a line takes the press itself)
+	CGroupMenu *pressMenu = reach.Control == nullptr ? menuOf(reach.Element) : nullptr;
+	if (pressMenu != nullptr && dynamic_cast<CViewTextMenu *>(reach.Element) == nullptr)
+	{
+		CJsonValue details = CJsonValue::object();
+		sint32 ux, uy;
+		CUiScale().toUi(reach.X, reach.Y, ux, uy);
+		const CViewTextMenu *under = menuLineAt(pressMenu, ux, uy);
+		if (under != nullptr)
+			details.set("line_there", under->getId());
+		call.fail(toString("'%s' is in the menu '%s' but is not a line of it: the press would run %s; ui.click a line by its id (type CViewTextMenu in ui.tree)",
+		              id.c_str(), pressMenu->getId().c_str(), under != nullptr ? ("the line under it, " + under->getId()).c_str() : "whatever line is under it"),
+		    details);
+		return;
 	}
 	std::string action = call.getArgs().get("double").getBool(false) ? "double_click" : "click";
-	std::string button = call.getArgs().get("button").getString("left");
 	// a line of a menu is run by its menu, which runs no line that is grayed or that cannot be selected
 	sint line = -1;
 	CGroupSubMenu *sub = reach.Control == nullptr ? subMenuOfLine(reach.Element, line) : nullptr;
@@ -1056,7 +1120,7 @@ void methodHover(CCtrlCall &call)
 	if (!requireInterface(call))
 		return;
 	CReach reach;
-	if (!reachElement(call, "id", reach))
+	if (!reachElement(call, "id", std::string(), reach))
 		return;
 	std::string error;
 	if (!postMouse("move", reach.X, reach.Y, "left", call.getArgs(), 0, error))
@@ -1082,7 +1146,7 @@ void methodWheel(CCtrlCall &call)
 		return;
 	}
 	CReach reach;
-	if (!reachElement(call, "id", reach))
+	if (!reachElement(call, "id", std::string(), reach))
 		return;
 	std::string error;
 	if (!postMouse("wheel", reach.X, reach.Y, "left", CJsonValue::object(), (sint)steps, error))
@@ -1151,7 +1215,7 @@ void methodDrag(CCtrlCall &call)
 	if (!requireInterface(call))
 		return;
 	CReach from;
-	if (!reachElement(call, "from", from))
+	if (!reachElement(call, "from", "left", from))
 		return;
 	double tx, ty;
 	CUiScale scale;
@@ -1219,6 +1283,8 @@ void methodDrag(CCtrlCall &call)
 	CJsonValue r = CJsonValue::object();
 	r.set("from", call.getArgs().get("from"));
 	r.set("target", from.Target);
+	if (from.Through)
+		r.set("pressed", from.Control->getId());
 	if (!from.ClosesModal.empty())
 		r.set("closes_modal", from.ClosesModal);
 	r.set("x", tx);
@@ -1242,7 +1308,7 @@ void methodSetText(CCtrlCall &call)
 	}
 	// the box as a player reaches it: shown, under the mouse, not behind a modal window
 	CReach reach;
-	if (!reachElement(call, "id", reach))
+	if (!reachElement(call, "id", "left", reach))
 		return;
 	if (edit->getFrozen())
 	{
@@ -1453,8 +1519,11 @@ void findCloseButtons(CInterfaceGroup *group, CCtrlBase *found[4], uint &budget)
 	if (!group->getActive())
 		return;
 	const std::vector<CCtrlBase *> &ctrls = group->getControls();
-	for (uint i = 0; i < ctrls.size() && budget > 0; ++i, --budget)
+	for (uint i = 0; i < ctrls.size(); ++i)
 	{
+		if (budget == 0)
+			return;
+		--budget;
 		CCtrlBase *ctrl = ctrls[i];
 		const CCtrlBaseButton *button = dynamic_cast<const CCtrlBaseButton *>(ctrl);
 		if (button == nullptr || !ctrl->getActive() || button->getFrozen() || button->getActionOnLeftClick() == nullptr)
@@ -1466,19 +1535,23 @@ void findCloseButtons(CInterfaceGroup *group, CCtrlBase *found[4], uint &budget)
 			if (found[n] == nullptr && last == s_Names[n])
 				found[n] = ctrl;
 	}
+	// what the walk of a child used up of the budget is gone for the next ones
 	const std::vector<CInterfaceGroup *> &groups = group->getGroups();
-	for (uint i = 0; i < groups.size() && budget > 0; ++i, --budget)
+	for (uint i = 0; i < groups.size(); ++i)
+	{
+		if (budget == 0)
+			return;
+		--budget;
 		if (groups[i] != nullptr)
 			findCloseButtons(groups[i], found, budget);
+	}
 }
 
 /// How the attention says to close a window: " (close: <id>)" with the close button of a container (its right button
-/// when it closes the window), else a button of the window ending in :cancel, :close, :no or :ok, in that order; for a
-/// menu, Escape; empty when the window has none of these
+/// when it closes the window), else a button of the window ending in :cancel, :close, :no or :ok, in that order; empty
+/// when the window has none of these (a menu has none: for the modal window, its own ways to close are said instead)
 std::string closeHint(CInterfaceGroup *window)
 {
-	if (dynamic_cast<CGroupMenu *>(window) != nullptr)
-		return " (close: input.key KeyESCAPE)";
 	if (CGroupContainer *container = dynamic_cast<CGroupContainer *>(window))
 	{
 		// the container's own lookup: the widget manager's logs every id it does not find
@@ -1746,10 +1819,11 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "Clicks an element by id with the mouse, at the centre of the part of it that its groups show (dx, dy move the point), after checking that the press there goes to it "
 	    "as the interface gives it (to the deepest control that takes clicks in the window under the point); it fails with what takes the press otherwise, for a frozen "
 	    "button, and for an element its groups cut off (out_of_view in ui.tree). target says what takes the press: the element, or a control of its group drawn over all "
-	    "of it that acts (the button over a row of a sheet list or over an NPC's option, the :over button of the window pad), which takes it for the element as it does "
-	    "for a hand; closes_modal a modal window that a click outside closes first. A group is clicked when the press goes to it, or to a control that covers all of it (the select button of a combo "
-	    "box, which target names); when it would go to a smaller control inside it, the call fails and names that control. A line of a menu (CViewTextMenu) is run by its "
-	    "menu: a grayed line or one that cannot be selected fails, and a left click fails when the menu is still open after it, or had closed before the click reached it; "
+	    "of it with a handler for that button (the button over a row of a sheet list or over an NPC's option, the :over button of the window pad), which takes it for "
+	    "the element as it does for a hand, and which pressed then names too; closes_modal a modal window that a click outside closes first. A group is clicked when "
+	    "the press goes to it, or to a control that covers all of it (the select button of a combo box, which target names); when it would go to a smaller control "
+	    "inside it, the call fails and names that control. In a menu only a line (CViewTextMenu) is clicked by its id: another element of it fails, with line_there, the "
+	    "line its point would run. A line is run by its menu: a grayed line or one that cannot be selected fails, and a left click fails when the menu is still open after it, or had closed before the click reached it; "
 	    "menu_closed or submenu_opened say what it did. Answers once the client has handled the click, with what changed on the screen from just before it (opened with "
 	    "titles, closed, modal_opened, modal_closed; calls sent together see each other's changes there); it fails when the interface did not take it (an interface "
 	    "animation holds the buttons while a screen changes). Input sent just before a loading screen is dropped there, and the call fails.",
@@ -1779,8 +1853,8 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(newMethod("ui.drag",
 	    "Drags an element with the left button to another element (to) or to a window pixel (x, y), as a hand does: press, move in steps, and release over the drop point "
 	    "in a later frame, once the game has drawn the dragged element there; ctrl, shift and alt are held through it (ctrl drops one of a stack or copies an action, "
-	    "shift all of a stack). ui.click's check of where the press goes comes first, at the centre of from (dx, dy move it). drop_on says what the game gives the drop "
-	    "to: the first slot under the point in the window in front there (a slot of the action bar swaps with the dragged action or takes it, an exchange slot takes "
+	    "shift all of a stack). ui.click's check of where the press goes comes first, at the centre of from (dx, dy move it). drop_on is the slot or list the drop is aimed "
+	    "at, found by the game's rule before the drag: the first slot under the point in the window in front there (a slot of the action bar swaps with the dragged action or takes it, an exchange slot takes "
 	    "the item), else a sheet list that takes drops; null, with drop_note, when nothing there takes one (an action let go on nothing stays on the bar: the Delete line "
 	    "of its right-click menu clears it). The slot may still refuse what is dropped (an item that cannot be traded): the window events with action contents say "
 	    "what the slots of an exchange or gift window hold afterwards. Answers once the client has handled the release, with what changed on the screen as ui.click "

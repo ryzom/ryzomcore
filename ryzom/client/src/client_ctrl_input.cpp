@@ -255,6 +255,8 @@ struct CInputBatch
 	/// What it presses that its connection counts as held from then on, given back when it is dropped
 	std::vector<TKey> KeysDown;
 	uint ButtonsDown;
+	/// The buttons it lets go of that its connection held
+	uint ButtonsUp;
 	/// The modifier keys it pressed for its call, let go of at its end
 	CModifiers Modifiers;
 	/// The event whose handling the call reports
@@ -268,11 +270,16 @@ struct CInputBatch
 	bool WaitsForFirst;
 	uint64 NotBeforeFrame;
 	TTime LatestTime;
+	/// A loading screen dropped the first part of this rest: it goes too, as it lets go of what was not pressed; the
+	/// buttons the first part pressed
+	bool DropWithFirst;
+	uint FirstButtonsDown;
 
 	CInputBatch()
 	    : Connection(0)
 	    , Presses(false)
 	    , ButtonsDown(0)
+	    , ButtonsUp(0)
 	    , Main(nullptr)
 	    , Pending(nullptr)
 	    , Rest(nullptr)
@@ -280,6 +287,8 @@ struct CInputBatch
 	    , WaitsForFirst(false)
 	    , NotBeforeFrame(0)
 	    , LatestTime(0)
+	    , DropWithFirst(false)
+	    , FirstButtonsDown(0)
 	{
 	}
 
@@ -608,17 +617,23 @@ void methodKey(CCtrlCall &call)
 		r.set("keyboard_focus", focus->getId());
 	CCombo combo;
 	combo.init(key, keyButtons(modifiersDown(CModifiers(), held)));
-	const CActionsManager::TComboActionMap &bound = Actions.getComboActionMap();
-	CActionsManager::TComboActionMap::const_iterator it = bound.find(combo);
-	if (it != bound.end() && Actions.isActionPresentInContext(it->second))
+	// while an edit box has the focus, the actions of the edit key set come first (CInputHandlerManager)
+	const CActionsManager *sets[2] = { focus != nullptr ? &EditActions : nullptr, &Actions };
+	r.set("game_action", CJsonValue());
+	for (uint i = 0; i < 2; ++i)
 	{
+		if (sets[i] == nullptr)
+			continue;
+		const CActionsManager::TComboActionMap &bound = sets[i]->getComboActionMap();
+		CActionsManager::TComboActionMap::const_iterator it = bound.find(combo);
+		if (it == bound.end() || !sets[i]->isActionPresentInContext(it->second))
+			continue;
 		r.set("game_action", it->second.Name);
 		if (!it->second.Argu.empty())
 			r.set("game_action_params", it->second.Argu);
-	}
-	else
-	{
-		r.set("game_action", CJsonValue());
+		if (sets[i] == &EditActions)
+			r.set("game_action_set", "edit");
+		break;
 	}
 	addKey(key, action != "up", action != "down", (uint)repeat, held);
 	finishAfterPump(call, r);
@@ -839,6 +854,7 @@ bool postMouse(const std::string &action, double px, double py, const std::strin
 	{
 		addInput(new CEventMouseMove(x, y, moveButtons, nullptr));
 		addInput(main = new CEventMouseUp(x, y, withButton, nullptr));
+		s_Open.ButtonsUp |= held.Buttons & (uint)button;
 		held.Buttons &= ~(uint)button;
 	}
 	else if (action == "click")
@@ -1055,24 +1071,34 @@ void dropInputForLoading()
 	uint dropped = 0;
 	for (std::list<CInputBatch>::iterator it = s_Queue.begin(); it != s_Queue.end();)
 	{
-		if (!it->Presses)
+		if (!it->Presses && !it->DropWithFirst)
 		{
 			++it;
 			continue;
 		}
 		unhold(*it);
+		if (it->DropWithFirst)
+		{
+			// what the rest lets go of that its first part did not press was held before the call, and stays held
+			std::map<uint32, CHeld>::iterator held = s_Held.find(it->Connection);
+			if (held != s_Held.end())
+				held->second.Buttons |= it->ButtonsUp & ~it->FirstButtonsDown;
+		}
+		else
+		{
+			++dropped;
+		}
 		for (uint i = 0; i < it->Events.size(); ++i)
 			delete it->Events[i];
 		if (it->Pending != nullptr)
 			it->Pending->State = CPendingInput::Dropped;
-		// the rest of a split input that only lets go is not dropped: it no longer waits for its first part
+		// the rest of a split input, the release of what this part pressed, goes with it: nothing of the call is sent
 		if (it->Rest != nullptr)
 		{
-			it->Rest->WaitsForFirst = false;
-			it->Rest->NotBeforeFrame = 0;
+			it->Rest->DropWithFirst = true;
+			it->Rest->FirstButtonsDown = it->ButtonsDown;
 		}
 		it = s_Queue.erase(it);
-		++dropped;
 	}
 	if (dropped > 0)
 		nlinfo("CTRL: a loading screen came before the input of %u calls was posted: it is dropped", dropped);
@@ -1094,7 +1120,8 @@ void registerInputMethods(CCtrlEndpoint &endpoint)
 	    "Presses, holds or releases a key, as the keyboard does: ctrl, shift and alt are pressed before it and let go of after it, and Enter, Tab, Backspace and Escape give their "
 	    "character too, so Enter validates an edit box and Escape lets go of its focus. The names are NeL's: KeyA, KeyRETURN, KeyESCAPE, KeyF1, KeyUP, KeyDELETE... "
 	    "It reaches the game as well as the interface, as a real key does: game_action says what the key with its modifiers runs in the game by the player's key set (null "
-	    "for nothing), and keyboard_focus names the edit box that takes the keys first. A movement key (game_action forward, backward, turn_left, strafe_left...; KeyUP, "
+	    "for nothing; while an edit box has the keyboard focus, its edit key set comes first, and game_action_set says edit), and keyboard_focus names that edit box, "
+	    "which takes the keys first (interface true when it kept the key). A movement key (game_action forward, backward, turn_left, strafe_left...; KeyUP, "
 	    "KeyDOWN, KeyLEFT, KeyRIGHT by default) moves the character while it is held: action down, then up (a press, down and up in one frame, does not move it). world.go_to walks to a point "
 	    "or an entity. A key held down is released when the connection closes, gives the lease back or lets it lapse (60 s after its last call that needs the lease: a "
 	    "read-only call does not keep it). The input goes to the next frame that has the interface; a loading screen that comes first drops it and the call fails. Answers once the "
