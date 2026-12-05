@@ -1583,6 +1583,17 @@ void CUserEntity::moveToTotemBuildingPhrase(CLFECOMMON::TCLEntityId slot, double
 	moveToCheckStartDist(_MoveToSlot, _MoveToDist, _MoveToAction);
 }
 
+/// The mount order at the end of a walk to a mount: it goes to the mount walked to, as the animal the context menu was
+/// last opened on may be another one by now (the order counts the character's animals from 1, 0 being all of them)
+static void mountWalkedTo(CEntityCL *ent)
+{
+	sint beastIndex;
+	if (ent->getPackAnimalIndexInDB(beastIndex))
+		beastOrder("mount", toString(beastIndex + 1), true);
+	else
+		nlwarning("UE:moveToAction: the entity walked to for a mount (slot %u) is none of the character's animals", (uint)ent->slot());
+}
+
 //-----------------------------------------------
 // moveToAction :
 // Launch the Action Once the Move is done.
@@ -1685,13 +1696,8 @@ void CUserEntity::moveToAction(CEntityCL *ent)
 		break;
 	// Mount
 	case CUserEntity::Mount:
-		{
-			string orderStr = "mount";
-			string beastIndexStr = "@UI:GCM_BEAST_SELECTED";
-			bool confirmFree = true;
-			beastOrder(orderStr,beastIndexStr,confirmFree);
-			break;
-		}
+		mountWalkedTo(ent);
+		break;
 	// WebPage
 	case CUserEntity::WebPage:
 		CAHManager::getInstance()->runActionHandler("context_web_page", nullptr);
