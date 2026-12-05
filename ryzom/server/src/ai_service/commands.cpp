@@ -58,55 +58,57 @@ using namespace AIVM;
 
 //- Generic commands ---------------------------------------------------------
 
-RYAI_TEMPLATED_COMMAND(listInstances,	"display the list of ai instances",	"[<filter>]", CAIInstance,	buildInstanceList,	displayList)
-RYAI_TEMPLATED_COMMAND(listContinents,	"display the list of continents",	"[<filter>]", CContinent,	buildContinentList,	displayList)
-RYAI_TEMPLATED_COMMAND(listRegions,		"display the list of regions",		"[<filter>]", CRegion,		buildRegionList,	displayList)
-RYAI_TEMPLATED_COMMAND(listCellZones,	"display the list of cell zones",	"[<filter>]", CCellZone,	buildCellZoneList,	displayList)
-RYAI_TEMPLATED_COMMAND(listFamilyBehaviours,	"display the list of family behaviours",	"[<filter>]",	CFamilyBehavior,	buildFamilyBehaviorList,	displayList)
-RYAI_TEMPLATED_COMMAND(listOutposts,	"display the list of outposts",		"[<filter>]", COutpost,		buildOutpostList,	displayList)
-RYAI_TEMPLATED_COMMAND(listManagers,	"display the list of managers",		"[<filter>]", CManager,		buildManagerList,	displayList)
-RYAI_TEMPLATED_COMMAND(listGroups,		"display the list of groups",		"[<filter>]", CGroup,		buildGroupList,		displayList)
-RYAI_TEMPLATED_COMMAND(listBots,		"display the list of bots",			"[<filter>]", CBot,			buildBotList,		displayList)
-RYAI_TEMPLATED_COMMAND(listPlayers,		"display the list of players",		"[<filter>]", CBotPlayer,	buildPlayerList,	displayList)
-RYAI_TEMPLATED_COMMAND(listFaunaPlaces,	"display the list of fauna places",	"[<filter>]", CAIPlace,	buildFaunaPlaceList,	displayList)
+// clang-format off
+RYAI_TEMPLATED_COMMAND(listInstances,	"display the list of ai instances",	"[<filter>]: case-sensitive wildcard on the whole index or continent name", CAIInstance,	buildInstanceList,	displayList)
+RYAI_TEMPLATED_COMMAND(listContinents,	"display the list of continents",	"[<filter>]: case-sensitive wildcard on the whole index or name", CContinent,	buildContinentList,	displayList)
+RYAI_TEMPLATED_COMMAND(listRegions,		"display the list of regions",		"[<filter>]: case-sensitive wildcard on the whole index or name", CRegion,		buildRegionList,	displayList)
+RYAI_TEMPLATED_COMMAND(listCellZones,	"display the list of cell zones",	"[<filter>]: case-sensitive wildcard on the whole index or name", CCellZone,	buildCellZoneList,	displayList)
+RYAI_TEMPLATED_COMMAND(listFamilyBehaviours,	"display the list of family behaviours",	"[<filter>]: case-sensitive wildcard on the whole index or family name",	CFamilyBehavior,	buildFamilyBehaviorList,	displayList)
+RYAI_TEMPLATED_COMMAND(listOutposts,	"display the list of outposts",		"[<filter>]: case-sensitive wildcard on the whole index", COutpost,		buildOutpostList,	displayList)
+RYAI_TEMPLATED_COMMAND(listManagers,	"display the list of managers",		"[<filter>]: case-sensitive wildcard on the whole index, alias, name or full name, e.g. *Pyr*", CManager,		buildManagerList,	displayList)
+RYAI_TEMPLATED_COMMAND(listGroups,		"display the list of groups",		"[<filter>]: case-sensitive wildcard on the whole index, alias, name or full name, e.g. *hawker*", CGroup,		buildGroupList,		displayList)
+RYAI_TEMPLATED_COMMAND(listBots,		"display the list of bots",			"[<filter>]: case-sensitive wildcard on the whole index, eid, alias, name or full name, e.g. *hawker*", CBot,			buildBotList,		displayList)
+RYAI_TEMPLATED_COMMAND(listPlayers,		"display the list of players",		"[<filter>]: case-sensitive wildcard on the whole index or eid", CBotPlayer,	buildPlayerList,	displayList)
+RYAI_TEMPLATED_COMMAND(listFaunaPlaces,	"display the list of fauna places",	"[<filter>]: case-sensitive wildcard on the whole index", CAIPlace,	buildFaunaPlaceList,	displayList)
 
-RYAI_TEMPLATED_COMMAND(enableFaunaPlace, "enable a fauna place",	"[<filter>]", CAIPlace,	buildFaunaPlaceList, spawnList)
-RYAI_TEMPLATED_COMMAND(disableFaunaPlace, "disable a fauna place",	"[<filter>]", CAIPlace,	buildFaunaPlaceList, despawnList)
+RYAI_TEMPLATED_COMMAND(enableFaunaPlace, "enable a fauna place",	"[<filter>]: case-sensitive wildcard on the whole index", CAIPlace,	buildFaunaPlaceList, spawnList)
+RYAI_TEMPLATED_COMMAND(disableFaunaPlace, "disable a fauna place",	"[<filter>]: case-sensitive wildcard on the whole index", CAIPlace,	buildFaunaPlaceList, despawnList)
 
 
 
-RYAI_TEMPLATED_COMMAND(displayInstances,	"display extensively the list of ai instances",	"[<filter>]", CAIInstance,	buildInstanceList,	displayListEx)
-RYAI_TEMPLATED_COMMAND(displayContinents,	"display extensively the list of continents",	"[<filter>]", CContinent,	buildContinentList,	displayListEx)
-RYAI_TEMPLATED_COMMAND(displayRegions,		"display extensively the list of regions",		"[<filter>]", CRegion,		buildRegionList,	displayListEx)
-RYAI_TEMPLATED_COMMAND(displayCellZones,	"display extensively the list of cell zones",	"[<filter>]", CCellZone,	buildCellZoneList,	displayListEx)
-RYAI_TEMPLATED_COMMAND(displayFamilyBehaviours,	"display extensively the list of family behaviours",	"[<filter>]",	CFamilyBehavior,	buildFamilyBehaviorList,	displayListEx)
+RYAI_TEMPLATED_COMMAND(displayInstances,	"display extensively the list of ai instances",	"[<filter>]: case-sensitive wildcard on the whole index or continent name", CAIInstance,	buildInstanceList,	displayListEx)
+RYAI_TEMPLATED_COMMAND(displayContinents,	"display extensively the list of continents",	"[<filter>]: case-sensitive wildcard on the whole index or name", CContinent,	buildContinentList,	displayListEx)
+RYAI_TEMPLATED_COMMAND(displayRegions,		"display extensively the list of regions",		"[<filter>]: case-sensitive wildcard on the whole index or name", CRegion,		buildRegionList,	displayListEx)
+RYAI_TEMPLATED_COMMAND(displayCellZones,	"display extensively the list of cell zones",	"[<filter>]: case-sensitive wildcard on the whole index or name", CCellZone,	buildCellZoneList,	displayListEx)
+RYAI_TEMPLATED_COMMAND(displayFamilyBehaviours,	"display extensively the list of family behaviours",	"[<filter>]: case-sensitive wildcard on the whole index or family name",	CFamilyBehavior,	buildFamilyBehaviorList,	displayListEx)
 //RYAI_TEMPLATED_COMMAND(displayOutposts,		"display extensively the list of outposts",		"[<filter>]", COutpost,		buildOutpostList,	displayListEx)
-RYAI_TEMPLATED_COMMAND(displayManagers,		"display extensively the list of managers",		"[<filter>]", CManager,		buildManagerList,	displayListEx)
-RYAI_TEMPLATED_COMMAND(displayGroups,		"display extensively the list of groups",		"[<filter>]", CGroup,		buildGroupList,		displayListEx)
-RYAI_TEMPLATED_COMMAND(displayBots,			"display extensively the list of bots",			"[<filter>]", CBot,			buildBotList,		displayListEx)
-RYAI_TEMPLATED_COMMAND(displayPlayers,		"display extensively the list of players",		"[<filter>]", CBotPlayer,	buildPlayerList,	displayListEx)
+RYAI_TEMPLATED_COMMAND(displayManagers,		"display extensively the list of managers",		"[<filter>]: case-sensitive wildcard on the whole index, alias, name or full name, e.g. *Pyr*", CManager,		buildManagerList,	displayListEx)
+RYAI_TEMPLATED_COMMAND(displayGroups,		"display extensively the list of groups",		"[<filter>]: case-sensitive wildcard on the whole index, alias, name or full name, e.g. *hawker*", CGroup,		buildGroupList,		displayListEx)
+RYAI_TEMPLATED_COMMAND(displayBots,			"display extensively the list of bots",			"[<filter>]: case-sensitive wildcard on the whole index, eid, alias, name or full name, e.g. *hawker*", CBot,			buildBotList,		displayListEx)
+RYAI_TEMPLATED_COMMAND(displayPlayers,		"display extensively the list of players",		"[<filter>]: case-sensitive wildcard on the whole index or eid", CBotPlayer,	buildPlayerList,	displayListEx)
 
-RYAI_TEMPLATED_COMMAND(spawnInstances,	"spawns the ai instances",	"[<filter>]", CAIInstance,	buildInstanceList,	spawnList)
+RYAI_TEMPLATED_COMMAND(spawnInstances,	"spawns the ai instances",	"[<filter>]: case-sensitive wildcard on the whole index or continent name", CAIInstance,	buildInstanceList,	spawnList)
 //RYAI_TEMPLATED_COMMAND(spawnContinents,	"spawns the continents",	"[<filter>]", CContinent,	buildContinentList,	spawnList)
 //RYAI_TEMPLATED_COMMAND(spawnRegions,	"spawns the regions",		"[<filter>]", CRegion,		buildRegionList,	spawnList)
 //RYAI_TEMPLATED_COMMAND(spawnCellZones,	"spawns the cell zones",	"[<filter>]", CCellZone,	buildCellZoneList,	spawnList)
 //RYAI_TEMPLATED_COMMAND(spawnFamilyBehaviours,	"spawns the family behaviours",	"[<filter>]",	CFamilyBehavior,	buildFamilyBehaviorList,	spawnList)
 //RYAI_TEMPLATED_COMMAND(spawnOutposts,	"spawns the outposts",		"[<filter>]", COutpost,		buildOutpostList,	spawnList)
-RYAI_TEMPLATED_COMMAND(spawnManagers,	"spawns the managers",		"[<filter>]", CManager,		buildManagerList,	spawnList)
-RYAI_TEMPLATED_COMMAND(spawnGroups,		"spawns the groups",		"[<filter>]", CGroup,		buildGroupList,		spawnList)
+RYAI_TEMPLATED_COMMAND(spawnManagers,	"spawns the managers",		"[<filter>]: case-sensitive wildcard on the whole index, alias, name or full name, e.g. *Pyr*", CManager,		buildManagerList,	spawnList)
+RYAI_TEMPLATED_COMMAND(spawnGroups,		"spawns the groups",		"[<filter>]: case-sensitive wildcard on the whole index, alias, name or full name, e.g. *hawker*", CGroup,		buildGroupList,		spawnList)
 //RYAI_TEMPLATED_COMMAND(spawnBots,		"spawns the bots",			"[<filter>]", CBot,			buildBotList,		spawnList)
 //RYAI_TEMPLATED_COMMAND(spawnPlayers,	"spawns the players",		"[<filter>]", CBotPlayer,	buildPlayerList,	spawnList)
 
-RYAI_TEMPLATED_COMMAND(despawnInstances,	"despawns the ai instances",	"[<filter>]", CAIInstance,	buildInstanceList,	despawnList)
+RYAI_TEMPLATED_COMMAND(despawnInstances,	"despawns the ai instances",	"[<filter>]: case-sensitive wildcard on the whole index or continent name", CAIInstance,	buildInstanceList,	despawnList)
 //RYAI_TEMPLATED_COMMAND(despawnContinents,	"despawns the continents",		"[<filter>]", CContinent,	buildContinentList,	despawnList)
 //RYAI_TEMPLATED_COMMAND(despawnRegions,	"despawns the regions",			"[<filter>]", CRegion,		buildRegionList,	despawnList)
 //RYAI_TEMPLATED_COMMAND(despawnCellZones,	"despawns the cell zones",		"[<filter>]", CCellZone,	buildCellZoneList,	despawnList)
 //RYAI_TEMPLATED_COMMAND(despawnFamilyBehaviours,	"despawns the family behaviours",	"[<filter>]",	CFamilyBehavior,	buildFamilyBehaviorList,	despawnList)
 //RYAI_TEMPLATED_COMMAND(despawnOutposts,	"despawns the outposts",		"[<filter>]", COutpost,		buildOutpostList,	despawnList)
-RYAI_TEMPLATED_COMMAND(despawnManagers,		"despawns the managers",		"[<filter>]", CManager,		buildManagerList,	despawnList)
-RYAI_TEMPLATED_COMMAND(despawnGroups,		"despawns the groups",			"[<filter>]", CGroup,		buildGroupList,		despawnList)
+RYAI_TEMPLATED_COMMAND(despawnManagers,		"despawns the managers",		"[<filter>]: case-sensitive wildcard on the whole index, alias, name or full name, e.g. *Pyr*", CManager,		buildManagerList,	despawnList)
+RYAI_TEMPLATED_COMMAND(despawnGroups,		"despawns the groups",			"[<filter>]: case-sensitive wildcard on the whole index, alias, name or full name, e.g. *hawker*", CGroup,		buildGroupList,		despawnList)
 //RYAI_TEMPLATED_COMMAND(despawnBots,		"despawns the bots",			"[<filter>]", CBot,			buildBotList,		despawnList)
 //RYAI_TEMPLATED_COMMAND(despawnPlayers,	"despawns the players",			"[<filter>]", CBotPlayer,	buildPlayerList,	despawnList)
+// clang-format on
 
 //- Special commands ---------------------------------------------------------
 
@@ -267,12 +269,11 @@ NLMISC_COMMAND(eventCreateNpcGroup, "create an event npc group", "<aiInstanceId>
 
 //----------------------------------------------------------------------------
 
-NLMISC_COMMAND(listFxEntities, "", "[<filter>]")
+NLMISC_COMMAND(listFxEntities, "display the list of fx entities", "[<filter>]: case-sensitive wildcard on the whole entity id")
 {
-	if (args.size()>0)
-		displayList(log, CFxEntityManager::getInstance()->getEntities(), args[0]);
-	else
-		displayList(log, CFxEntityManager::getInstance()->getEntities());
+	const std::string filterString = args.size() > 0 ? args[0] : std::string("*");
+	if (displayList(log, CFxEntityManager::getInstance()->getEntities(), filterString) == 0)
+		displayNoMatch(log, "listFxEntities", filterString);
 	return true;
 }
 

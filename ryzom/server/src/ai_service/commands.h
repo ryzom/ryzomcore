@@ -541,10 +541,12 @@ void despawn(CAIPlace &value)
 
 
 //- Top-level functions ------------------------------------------------------
+// Each returns the number of entries the filter matched.
 
 template <class TContainer>
-void displayList(NLMISC::CLog& log, TContainer const& container, std::string filterString = std::string("*"))
+uint32 displayList(NLMISC::CLog &log, TContainer const &container, std::string filterString = std::string("*"))
 {
+	uint32 matched = 0;
 	FOREACHC(it, typename TContainer, container)
 	{
 		typename TContainer::value_type value = *it;
@@ -554,12 +556,15 @@ void displayList(NLMISC::CLog& log, TContainer const& container, std::string fil
 		if (!isIdentifiedAs(*value, filter))
 			continue;
 		display(*value, log);
+		++matched;
 	}
+	return matched;
 }
 
 template <class TContainer>
-void displayListEx(NLMISC::CLog& log, TContainer const& container, std::string filter = std::string("*"))
+uint32 displayListEx(NLMISC::CLog &log, TContainer const &container, std::string filter = std::string("*"))
 {
+	uint32 matched = 0;
 	CLogStringWriter stringWriter(&log);
 	FOREACHC(it, typename TContainer, container)
 	{
@@ -569,12 +574,15 @@ void displayListEx(NLMISC::CLog& log, TContainer const& container, std::string f
 		if (!isIdentifiedAs(*value, filter))
 			continue;
 		displayEx(*value, log);
+		++matched;
 	}
+	return matched;
 }
 
 template <class TContainer>
-void spawnList(NLMISC::CLog& log, TContainer const& container, std::string filterString = std::string("*"))
+uint32 spawnList(NLMISC::CLog &log, TContainer const &container, std::string filterString = std::string("*"))
 {
+	uint32 matched = 0;
 	FOREACHC(it, typename TContainer, container)
 	{
 		typename TContainer::value_type value = *it;
@@ -584,12 +592,15 @@ void spawnList(NLMISC::CLog& log, TContainer const& container, std::string filte
 		if (!isIdentifiedAs(*value, filter))
 			continue;
 		spawn(*value);
+		++matched;
 	}
+	return matched;
 }
 
 template <class TContainer>
-void despawnList(NLMISC::CLog& log, TContainer const& container, std::string filterString = std::string("*"))
+uint32 despawnList(NLMISC::CLog &log, TContainer const &container, std::string filterString = std::string("*"))
 {
+	uint32 matched = 0;
 	FOREACHC(it, typename TContainer, container)
 	{
 		typename TContainer::value_type value = *it;
@@ -599,21 +610,28 @@ void despawnList(NLMISC::CLog& log, TContainer const& container, std::string fil
 		if (!isIdentifiedAs(*value, filter))
 			continue;
 		despawn(*value);
+		++matched;
 	}
+	return matched;
+}
+
+/// Says that a command over a list matched nothing, which it would otherwise answer with silence
+inline void displayNoMatch(NLMISC::CLog &log, const char *commandName, const std::string &filterString)
+{
+	log.displayNL("%s: nothing matches '%s' (the filter is a case-sensitive wildcard on whole ids and names, e.g. *hawker*)", commandName, filterString.c_str());
 }
 
 //- NeL commands -------------------------------------------------------------
 
-#define RYAI_TEMPLATED_COMMAND(__name,__help,__args,__type,__fetchmethod,__functor) \
-NLMISC_COMMAND(__name,__help,__args)			\
-{												\
-	std::deque<__type*> container;				\
-	__fetchmethod(container);					\
-	if (args.size()>0)							\
-		__functor(log, container, args[0]);		\
-	else										\
-		__functor(log, container);				\
-	return true;								\
-}
+#define RYAI_TEMPLATED_COMMAND(__name, __help, __args, __type, __fetchmethod, __functor) \
+	NLMISC_COMMAND(__name, __help, __args)                                               \
+	{                                                                                    \
+		std::deque<__type *> container;                                                  \
+		__fetchmethod(container);                                                        \
+		const std::string filterString = args.size() > 0 ? args[0] : std::string("*");   \
+		if (__functor(log, container, filterString) == 0)                                \
+			displayNoMatch(log, #__name, filterString);                                  \
+		return true;                                                                     \
+	}
 
 #endif
