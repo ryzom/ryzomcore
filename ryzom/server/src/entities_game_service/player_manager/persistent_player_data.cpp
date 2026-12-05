@@ -397,11 +397,14 @@ static void prepareCharacterPositionForStore ( COfflineEntityState & state, cons
 	/* only a character that is loaded dead goes on with the coma of its save */\
 	if (_PhysScores._PhysicalScores[SCORES::hit_points].Current > 0) { m_ComaStartDate = 0; }\
 
+// clang-format off
 #define PERSISTENT_DATA\
 	FLAG(CLEAR,clear())\
 	PROP2(VERSION,uint32,CCharacterVersionAdapter::getInstance()->currentVersionNumber(),version=val)\
 	\
 	PROP(uint8,	_HairType)\
+	/* the sheet of the hair, as _HairType is an index in visual_slot.tab that changes when the table is built again */\
+	LPROP2(HairSheet, CSheetId, if (getHairSheet() != CSheetId::Unknown), getHairSheet(), _SavedHairSheet = val)\
 	PROP(uint8,	_HairColor)\
 	PROP(uint8,	_HatColor)\
 	PROP(uint8,	_JacketColor)\
@@ -588,6 +591,7 @@ static void prepareCharacterPositionForStore ( COfflineEntityState & state, cons
 	PROP2(GodMode, bool, getGodModeSave(), setGodModeSave(val)) \
 	PROP2(FriendVisibility, uint8, getFriendVisibilitySave(), setFriendVisibilitySave(val)) \
 
+// clang-format on
 
 //#pragma message( PERSISTENT_GENERATION_MESSAGE )
 #include "game_share/persistent_data_template.h"

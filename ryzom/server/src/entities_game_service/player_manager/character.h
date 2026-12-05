@@ -767,6 +767,13 @@ public:
 	// update visual properties after equipment inventory manipulation
 	void setVisualPropertyForEquipment( uint16 slot, const CStaticItem* srcForm, uint16 quality, uint8 color );
 
+	// set again every visual property that is an index in visual_slot.tab (the hair, and the equipment and hand slots
+	// through the equip and unequip path), so that a table built again with other indices takes effect at load
+	void refreshVisualSlotsFromEquipment();
+
+	// the sheet the hair index designates in the head slot of visual_slot.tab, Unknown when it designates none
+	NLMISC::CSheetId getHairSheet() const;
+
 	// tp wanted, check if tp is regular and send a server tp command
 	void tpWanted( sint32 x, sint32 y, sint32 z , bool useHeading = false, float heading = 0.0f , uint8 continent = 0xFF, sint32 cell = 0) NL_OVERRIDE;
 
@@ -3836,8 +3843,12 @@ private:
 
 //	static CCharacterDbReminder* _DataIndexReminder;
 
+	// clang-format off
 	// temporary boolean for allow buy one hair cute for one dapper for correct bug of haircut of patch 1_2_1
 	bool				_HairCuteDiscount;
+
+	// the hair sheet read from the save (Unknown in saves from before it was saved), which gives the hair index at load
+	NLMISC::CSheetId	_SavedHairSheet;
 
 	/// keep the Ids of the mission queues in which is this player
 	std::vector<uint32>	_MissionsQueues;
@@ -3852,6 +3863,7 @@ private:
 
 	/// List of entities that must be saved at same time than me
 	std::set<NLMISC::CEntityId>		_EntitiesToSaveWithMe;
+	// clang-format on
 
 	uint32 _FirstConnectedTime;						//first connected time in second since midnight (00:00:00), January 1, 1970
 	uint32 _LastConnectedTime;						//last connected time in second since midnight (00:00:00), January 1, 1970 (change each tick update)

@@ -2743,7 +2743,7 @@ NLMISC_COMMAND(displayVisualPropertyA, " displayVisualPropertyA","<entity id(id:
 			log.displayNL(" WeaponLeftHand = %d", c->getVisualPropertyA()().PropertySubData.WeaponLeftHand );
 			log.displayNL(" ArmModel = %d", c->getVisualPropertyA()().PropertySubData.ArmModel );
 			log.displayNL(" ArmColor = %d", c->getVisualPropertyA()().PropertySubData.ArmColor );
-			log.displayNL(" HatModel = %d", c->getVisualPropertyA()().PropertySubData.HatColor );
+			log.displayNL(" HatModel = %d", c->getVisualPropertyA()().PropertySubData.HatModel);
 			log.displayNL(" HatColor = %d", c->getVisualPropertyA()().PropertySubData.HatColor );
 		}
 		else

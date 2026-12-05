@@ -213,6 +213,7 @@ extern CVariable<bool> RingXpEnabled;
 
 extern vector<CMainlandSummary>		Mainlands;
 
+// clang-format off
 CVariable<uint32>			SpawnedDeadMektoubDelay("egs","SpawnedDeadMektoubDelay", "nb tick before a dead mektoub despawn)", 2592000, 0, true );
 CVariable<bool>				ForceQuarteringRight("egs","ForceQuarteringRight", "Allow anyone to quarter a dead creature", false, 0, true );
 CVariable<bool>				AllowAnimalInventoryAccessFromAnyStable("egs", "AllowAnimalInventoryAccessFromAnyStable", "If true a player can access to his animal inventory (if the animal is inside a stable) from any stable over the world", true, 0, true );
@@ -222,7 +223,8 @@ CVariable<uint32>			FreeTrialSkillLimit("egs", "FreeTrialSkillLimit", "Level lim
 CVariable<uint32>			FreeTrialSkillLimit("egs", "FreeTrialSkillLimit", "Level limit for characters belonging to free trial accounts", 21,0,true);
 #endif
 CVariable<uint32>			CraftFailureProbaMpLost("egs", "CraftFailureProbaMpLost", "Probability de destruction de chaque MP en cas d'echec du craft", 50,0,true);
-
+CVariable<bool>				RefreshVisualSlotsOnLoad("egs", "RefreshVisualSlotsOnLoad", "At load, set the hair and the equipment visual properties again from the hair sheet and the items worn, so that they follow a visual_slot.tab built again with other indices", true, 0, true);
+// clang-format on
 
 // Number of login stats kept for a character
 CVariable<uint32> NBLoginStats("egs","NBLoginStats", "Nb logins stats kept (logon time, logoff time", 50, 0, true );
@@ -725,6 +727,7 @@ CCharacter::CCharacter():	CEntityBase(false),
 void CCharacter::clear()
 {
 	_HairType=0;
+	_SavedHairSheet = CSheetId::Unknown;
 	_HairColor=0;
 	_HatColor=0;
 	_JacketColor=0;
@@ -3179,6 +3182,12 @@ void CCharacter::postLoadTreatment()
 	/* setup the implicit visual property fields */
 	SET_STRUCT_MEMBER(_VisualPropertyA,PropertySubData.Sex,getGender());
 
+	if (RefreshVisualSlotsOnLoad)
+	{
+		H_AUTO(RefreshVisualSlotsFromEquipment);
+		refreshVisualSlotsFromEquipment();
+	}
+
 	{
 		H_AUTO(ComputeForageBonus);
 		/* compute the forage bonuses */
@@ -5259,6 +5268,95 @@ void CCharacter::setVisualPropertyForEquipment( uint16 slot, const CStaticItem* 
 	}
 } // setVisualPropertyForEquipment //
 
+//-----------------------------------------------
+// CCharacter::getHairSheet : the sheet the hair index designates in the head slot of visual_slot.tab
+//-----------------------------------------------
+CSheetId CCharacter::getHairSheet() const
+{
+	if (_HairType == 0)
+		return CSheetId::Unknown;
+	const CSheetId *sheet = CVisualSlotManager::getInstance()->index2Sheet(_HairType, SLOTTYPE::HEAD_SLOT);
+	return sheet ? *sheet : CSheetId::Unknown;
+} // getHairSheet //
+
+//-----------------------------------------------
+// CCharacter::refreshVisualSlotsFromEquipment : at load, set again every visual property that is an index in
+// visual_slot.tab. The save holds the hair as such an index (_HairType, and HatModel while the head is bare), so once
+// the table is built again with other indices it designates another head item, possibly a helmet. The hair index is
+// taken again from the hair sheet the save holds beside it, then every equipment and hand slot goes through the equip
+// path for what is worn and held, and the unequip path for the empty slots (race default items, the hair on a bare head).
+//-----------------------------------------------
+void CCharacter::refreshVisualSlotsFromEquipment()
+{
+	CVisualSlotManager *visualSlots = CVisualSlotManager::getInstance();
+	if (visualSlots->getNbIndex(SLOTTYPE::HEAD_SLOT) == 0)
+	{
+		nlwarning("%s (%s): visual_slot.tab has no head slot entries (is it in the paths of the service?), the hair index %u of the save is kept",
+		    _Id.toString().c_str(), getName().toUtf8().c_str(), (uint)_HairType);
+	}
+	else
+	{
+		if (_SavedHairSheet != CSheetId::Unknown)
+		{
+			const uint32 hairIndex = visualSlots->sheet2Index(_SavedHairSheet, SLOTTYPE::HEAD_SLOT);
+			if (hairIndex == 0 || hairIndex > 0xff)
+			{
+				nlwarning("%s (%s): the hair sheet '%s' of the save has no usable index in the head slot of visual_slot.tab (%u), the hair index %u of the save is kept",
+				    _Id.toString().c_str(), getName().toUtf8().c_str(), _SavedHairSheet.toString().c_str(), hairIndex, (uint)_HairType);
+			}
+			else if (hairIndex != _HairType)
+			{
+				nlinfo("%s (%s): the hair index %u of the save becomes %u, the index of its hair sheet '%s' in visual_slot.tab",
+				    _Id.toString().c_str(), getName().toUtf8().c_str(), (uint)_HairType, hairIndex, _SavedHairSheet.toString().c_str());
+				_HairType = (uint8)hairIndex;
+			}
+		}
+
+		// A hair index that designates no item or an armour piece is no hair: it comes from a save that held no hair
+		// sheet, written with a table that has changed since, and the hair it meant cannot be known
+		if (_HairType != 0)
+		{
+			const CSheetId hairSheet = getHairSheet();
+			const CStaticItem *hairForm = (hairSheet != CSheetId::Unknown) ? CSheets::getForm(hairSheet) : NULL;
+			if (hairSheet == CSheetId::Unknown || (hairForm != NULL && hairForm->Family == ITEMFAMILY::ARMOR))
+			{
+				const std::string hairName = (hairSheet != CSheetId::Unknown) ? hairSheet.toString() : std::string("no item");
+				const CStaticRaceStats *raceForm = CSheets::getRaceStats(CSheetId(_SheetId));
+				std::string defaultHair;
+				if (raceForm != NULL)
+					defaultHair = (_Gender == GSGENDER::female) ? raceForm->FemaleDefaultEquipment.DefaultHair : raceForm->MaleDefaultEquipment.DefaultHair;
+				const uint32 defaultIndex = defaultHair.empty() ? 0 : visualSlots->sheet2Index(CSheetId(defaultHair), SLOTTYPE::HEAD_SLOT);
+				if (defaultIndex == 0 || defaultIndex > 0xff)
+				{
+					nlwarning("%s (%s): the hair index %u designates %s in visual_slot.tab, which is no hair, and the default hair '%s' of its race has no usable index there; the hair index is kept",
+					    _Id.toString().c_str(), getName().toUtf8().c_str(), (uint)_HairType, hairName.c_str(), defaultHair.c_str());
+				}
+				else
+				{
+					nlwarning("%s (%s): the hair index %u designates %s in visual_slot.tab, which is no hair (the save holds no hair sheet and the table has changed since it was written); set to %u, the default hair '%s' of its race",
+					    _Id.toString().c_str(), getName().toUtf8().c_str(), (uint)_HairType, hairName.c_str(), defaultIndex, defaultHair.c_str());
+					_HairType = (uint8)defaultIndex;
+				}
+			}
+		}
+	}
+
+	const INVENTORIES::TInventory inventories[] = { INVENTORIES::equipment, INVENTORIES::handling };
+	for (uint i = 0; i < sizeof(inventories) / sizeof(inventories[0]); ++i)
+	{
+		const CInventoryPtr inv = _Inventory[inventories[i]];
+		if (inv == NULL)
+			continue;
+		for (uint slot = 0; slot < inv->getSlotCount(); ++slot)
+		{
+			const CGameItemPtr item = inv->getItem(slot);
+			if (item != NULL)
+				updateVisualInformation(INVENTORIES::UNDEFINED, 0, inventories[i], uint16(slot), item->getSheetId(), item);
+			else
+				updateVisualInformation(inventories[i], uint16(slot), INVENTORIES::UNDEFINED, 0, CSheetId::Unknown, NULL);
+		}
+	}
+} // refreshVisualSlotsFromEquipment //
 
 //-----------------------------------------------
 // CCharacter::teleportCharacter tp wanted, check if tp is regular and send a server tp command
