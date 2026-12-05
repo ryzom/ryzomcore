@@ -2252,6 +2252,7 @@ void trackWindows()
 	if (!chat.empty())
 		attention += (attention.empty() ? "" : "; ") + chat;
 	setAttention(attention);
+	worldAttentionSet();
 	if (modalId != s_ShownModal)
 	{
 		// one modal window in the place of another: the first closed

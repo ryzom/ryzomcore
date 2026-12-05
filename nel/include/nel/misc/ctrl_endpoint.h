@@ -281,6 +281,9 @@ public:
 	/// (MT) What on the screen waits for the user now (a menu that takes all input, a window over the view), in a
 	/// few words, or empty; every answer carries it beside the state, so a tool sees it whatever it called
 	void setAttention(const std::string &text);
+	/// (AT) How many answers the endpoint has made so far, to any connection, each carrying the attention of its time: a
+	/// process that put something in the attention for once tells from it whether an answer has carried it since
+	uint64 getAnswerCount() const;
 	/// (MT) Counts a rendered frame
 	void setFrame(uint64 frame);
 	uint64 getFrame() const { return m_Frame; }

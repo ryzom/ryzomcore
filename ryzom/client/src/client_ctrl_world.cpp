@@ -32,6 +32,7 @@
 #include "nel/gui/action_handler.h"
 #include "nel/gui/db_manager.h"
 #include "nel/misc/aabbox.h"
+#include "nel/misc/algo.h"
 #include "nel/misc/cdb_leaf.h"
 #include "nel/misc/common.h"
 #include "nel/misc/i18n.h"
@@ -49,6 +50,7 @@
 #include "entities.h"
 #include "entity_cl.h"
 #include "far_tp.h"
+#include "game_context_menu.h"
 #include "game_share/mode_and_behaviour.h"
 #include "interface_v3/group_map.h"
 #include "interface_v3/interface_manager.h"
@@ -60,6 +62,8 @@
 #include "view.h"
 #include "world_database_manager.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <queue>
 
@@ -372,6 +376,360 @@ bool checkSelectable(CCtrlCall &call, uint slot, CEntityCL *e)
 	return true;
 }
 
+// *** what the target offers ***
+//
+// The actions the game offers on the target are the lines of its context menu: CGameContextMenu makes them from the
+// state of the selection and of the character (a corpse to quarter or loot, a creature to attack, the talk lines and
+// mission options of an NPC, a player to invite or trade with, the orders of the character's own animals), and
+// getShownLines gives them whether the menu is open or not. Each comes with what runs it here: the line's action handler
+// with ah.run, the lines npc.options lists with npc.choose (which waits for the server's answer), a player's talk line
+// with chat.send. The attention names them when they change and while the target is a corpse, the events say each
+// change, and world.self and world.target list them in full.
+
+// the lines of the menu that do not depend on the target: the free look, the autowalk, getting off the mount, leaving a
+// fight or the team; and News, which the menu shows for an NPC, but whose handler talks to players only
+const char *const s_NotTargetLines[] = { "free_look", "move", "stop", "unseat", "disengage", "quit_team", "news" };
+// the lines npc.choose runs, as npc.options lists them, besides the mission options (mo<N>) and the Ring's (mr<N>)
+const char *const s_NpcLines[] = { "trade_item", "trade_pact", "trade_phrase", "trade_teleport", "trade_faction", "trade_cosmetic", "trade_guild_options",
+	"trade_outpost_building", "trade_guild_role_master", "choose_mission", "create_guild", "choose_zc_charge", "cancel_zc_charge", "web_page",
+	"outpost_state", "build_totem" };
+// the lines the menu shows for nearly every entity: listed in full, left out of the attention
+const char *const s_CommonLines[] = { "info", "follow", "assist" };
+// ms: how long a new target's actions wait for the server's answer to the selection (its programs, mission options and
+// web page come with it) and for the server's texts of its lines
+const TTime s_TargetSyncWait = 3000;
+// the actions the attention names at most
+const uint s_TargetBriefMax = 6;
+
+bool inList(const char *const *list, uint count, const std::string &id)
+{
+	for (uint i = 0; i < count; ++i)
+		if (id == list[i])
+			return true;
+	return false;
+}
+
+/// A mission option (mo<N>) or a Ring mission (mr<N>) of the menu: lines whose text is the server's
+bool isMissionLine(const std::string &id)
+{
+	return id.size() > 2 && (id.compare(0, 2, "mo") == 0 || id.compare(0, 2, "mr") == 0) && isdigit((unsigned char)id[2]);
+}
+
+/// Whether the server answered the client's counted actions, the last selection among them: the menu's data from the
+/// server is the target's then, as the menu's copy of it waits for the same (CServerToLocalAutoCopy)
+bool contextMenuSynced()
+{
+	return ClientCfg.Local
+	    || CInterfaceManager::getInstance()->localActionCounterSynchronizedWith(NLGUI::CDBManager::getInstance()->getDbProp("SERVER:TARGET:CONTEXT_MENU:COUNTER", false));
+}
+
+/// The params of a menu line with the database values it reads put in: beast_index=@UI:GCM_BEAST_SELECTED is the
+/// animal the menu was made for
+std::string resolvedParams(const std::string &params)
+{
+	std::vector<std::string> parts;
+	splitString(params, "|", parts);
+	std::string out;
+	for (uint i = 0; i < parts.size(); ++i)
+	{
+		std::string::size_type eq = parts[i].find('=');
+		if (eq != std::string::npos && eq + 1 < parts[i].size() && parts[i][eq + 1] == '@')
+		{
+			CCDBNodeLeaf *value = NLGUI::CDBManager::getInstance()->getDbProp(parts[i].substr(eq + 2), false);
+			if (value != nullptr)
+				parts[i] = parts[i].substr(0, eq + 1) + toString(value->getValue64());
+		}
+		out += (out.empty() ? "" : "|") + parts[i];
+	}
+	return out;
+}
+
+/// An action the target offers: the menu line's id and text, the method and args that run it, grayed when the menu
+/// shows it but a click runs nothing
+struct CTargetAction
+{
+	std::string Id;
+	std::string Text;
+	std::string Method;
+	CJsonValue Args;
+	bool Grayed;
+	// the text is the server's (a mission step, a web page, an outpost, a Ring mission)
+	bool ServerText;
+	// a line of nearly every entity (s_CommonLines)
+	bool Common;
+
+	CTargetAction()
+	    : Args(CJsonValue::object())
+	    , Grayed(false)
+	    , ServerText(false)
+	    , Common(false)
+	{
+	}
+
+	CJsonValue json() const
+	{
+		CJsonValue o = CJsonValue::object();
+		o.set("id", Id);
+		o.set("text", Text);
+		o.set("method", Method);
+		o.set("args", Args);
+		if (Grayed)
+			o.set("grayed", true);
+		return o;
+	}
+
+	/// What the attention says of it: its text (lower case, a server's text quoted) and what runs it
+	std::string brief() const
+	{
+		std::string label;
+		if (ServerText)
+		{
+			// a long text cut between two UTF-8 characters
+			std::string::size_type cut = 57;
+			while (Text.size() > 60 && cut > 0 && ((unsigned char)Text[cut] & 0xC0) == 0x80)
+				--cut;
+			label = "\"" + (Text.size() > 60 ? Text.substr(0, cut) + "..." : Text) + "\"";
+		}
+		else
+			label = Text.empty() ? Id : toLowerAscii(Text);
+		std::string run = Method;
+		if (Method == "ah.run")
+			run += " " + Args.get("name").getString() + (Args.get("params").getString().empty() ? std::string() : " " + Args.get("params").getString());
+		else if (Method == "npc.choose")
+			run += " " + Args.get("option").getString();
+		else if (Method == "chat.send")
+			run += " tell to " + Args.get("to").getString();
+		return label + " (" + run + ")";
+	}
+};
+
+/// The actions the selection offers, as its context menu shows them now; false when the interface has no menu to ask
+bool listTargetActions(CEntityCL *target, std::vector<CTargetAction> &actions)
+{
+	actions.clear();
+	std::vector<CGameContextMenu::CShownLine> lines;
+	if (!GameContextMenu.getShownLines(lines))
+		return false;
+	for (uint i = 0; i < lines.size(); ++i)
+	{
+		const CGameContextMenu::CShownLine &line = lines[i];
+		if (inList(s_NotTargetLines, sizeof(s_NotTargetLines) / sizeof(s_NotTargetLines[0]), line.Id))
+			continue;
+		CTargetAction a;
+		a.Id = line.Id;
+		a.Text = trim(line.Text);
+		a.Grayed = line.Grayed;
+		a.ServerText = isMissionLine(line.Id) || line.Id == "web_page" || line.Id == "outpost_state";
+		a.Common = inList(s_CommonLines, sizeof(s_CommonLines) / sizeof(s_CommonLines[0]), line.Id);
+		if (isMissionLine(line.Id) || inList(s_NpcLines, sizeof(s_NpcLines) / sizeof(s_NpcLines[0]), line.Id))
+		{
+			a.Method = "npc.choose";
+			a.Args.set("option", line.Id);
+		}
+		else if (line.Id == "talk" && target->isPlayer())
+		{
+			// the menu's talk opens a tell to the player
+			a.Method = "chat.send";
+			a.Args.set("channel", "tell");
+			a.Args.set("to", target->getDisplayName());
+		}
+		else
+		{
+			a.Method = "ah.run";
+			a.Args.set("name", line.Handler);
+			std::string params = resolvedParams(line.Params);
+			if (!params.empty())
+				a.Args.set("params", params);
+		}
+		actions.push_back(a);
+	}
+	return true;
+}
+
+/// Whether the server's texts of the lines arrived: a line shows a placeholder while its text is on its way
+bool serverTextsArrived(const std::vector<CTargetAction> &actions)
+{
+	for (uint i = 0; i < actions.size(); ++i)
+	{
+		if (!actions[i].ServerText)
+			continue;
+		const std::string &text = actions[i].Text;
+		if (text.empty() || text == CI18N::get("uiMissionOptionNotReceived") || text == CI18N::get("uiWebPageNameNotReceived")
+		    || text == CI18N::get("uiMissionRingNameNotReceived"))
+			return false;
+	}
+	return true;
+}
+
+/// The target's actions into its entity object: actions, and actions_synced false while the server has not answered the
+/// selection (an NPC's talk lines and mission options come with its answer)
+void setTargetActions(CJsonValue &o, CEntityCL *target)
+{
+	std::vector<CTargetAction> actions;
+	if (!listTargetActions(target, actions))
+	{
+		o.set("actions", "unknown: the interface has no game context menu to ask");
+		return;
+	}
+	CJsonValue list = CJsonValue::array();
+	for (uint i = 0; i < actions.size(); ++i)
+		list.push(actions[i].json());
+	o.set("actions", list);
+	if (!contextMenuSynced())
+		o.set("actions_synced", false);
+}
+
+// What the attention and the events last said of the target: the entity, and its actions as ids (grayed ones with a
+// '~'), with the server's texts of the lines, to tell a change
+bool s_TargetSeen = false;
+uint s_TargetSeenSlot = CLFECOMMON::INVALID_SLOT;
+uint32 s_TargetSeenDataset = CLFECOMMON::INVALID_CLIENT_DATASET_INDEX;
+std::vector<std::string> s_TargetSeenActions;
+std::string s_TargetSeenTexts;
+// a change waits for an answer to carry it in the attention: armed with the count of answers once the attention that
+// names it was set
+bool s_TargetBriefPending = false;
+bool s_TargetBriefArmed = false;
+uint64 s_TargetBriefMark = 0;
+// since when a new target waits for the server (0: not waiting)
+TTime s_TargetWaitSince = 0;
+
+/// Forgets what was said of the target, out of the game: nothing is said of it then
+void forgetTarget()
+{
+	s_TargetSeen = false;
+	s_TargetSeenSlot = CLFECOMMON::INVALID_SLOT;
+	s_TargetSeenDataset = CLFECOMMON::INVALID_CLIENT_DATASET_INDEX;
+	s_TargetSeenActions.clear();
+	s_TargetSeenTexts.clear();
+	s_TargetBriefPending = false;
+	s_TargetWaitSince = 0;
+}
+
+/// The ids of the actions a click runs, of a list where the grayed ones end with '~'
+std::vector<std::string> usableIds(const std::vector<std::string> &ids)
+{
+	std::vector<std::string> usable;
+	for (uint i = 0; i < ids.size(); ++i)
+		if (ids[i].empty() || ids[i][ids[i].size() - 1] != '~')
+			usable.push_back(ids[i]);
+	return usable;
+}
+
+/// The ids of a list of actions that the other does not have
+CJsonValue missingIds(const std::vector<std::string> &from, const std::vector<std::string> &in)
+{
+	CJsonValue list = CJsonValue::array();
+	for (uint i = 0; i < from.size(); ++i)
+		if (std::find(in.begin(), in.end(), from[i]) == in.end())
+			list.push(from[i]);
+	return list;
+}
+
+/** Looks at what the target offers, for the attention: a change is a target event, and the attention names the actions
+ * until an answer has carried them, and while the target is a corpse (what it offers lasts only until it goes). Returns
+ * the actions to name, empty for none: those a click runs, without the lines of nearly every entity.
+ */
+std::string targetAttention(CLFECOMMON::TCLEntityId slot)
+{
+	CEntityCL *t = slot != CLFECOMMON::INVALID_SLOT ? EntitiesMngr.entity(slot) : nullptr;
+	std::vector<CTargetAction> actions;
+	if (t != nullptr && !listTargetActions(t, actions))
+		return std::string();
+	const uint32 dataset = t != nullptr ? (uint32)t->dataSetId() : CLFECOMMON::INVALID_CLIENT_DATASET_INDEX;
+	const bool otherEntity = !s_TargetSeen || (t != nullptr ? (uint)slot : (uint)CLFECOMMON::INVALID_SLOT) != s_TargetSeenSlot || dataset != s_TargetSeenDataset;
+	// a new target's lines wait for the server's answer to the selection, which brings its programs (the selection
+	// cleared them), and any line for its text, but not forever
+	if (t != nullptr && ((otherEntity && !contextMenuSynced()) || !serverTextsArrived(actions)))
+	{
+		const TTime now = CTime::getLocalTime();
+		if (s_TargetWaitSince == 0)
+			s_TargetWaitSince = now;
+		if (now - s_TargetWaitSince < s_TargetSyncWait)
+			return std::string();
+	}
+	s_TargetWaitSince = 0;
+	std::vector<std::string> ids;
+	std::string texts;
+	for (uint i = 0; i < actions.size(); ++i)
+	{
+		ids.push_back(actions[i].Grayed ? actions[i].Id + "~" : actions[i].Id);
+		if (actions[i].ServerText)
+			texts += actions[i].Id + "=" + actions[i].Text + "\n";
+	}
+	if (otherEntity || ids != s_TargetSeenActions || texts != s_TargetSeenTexts)
+	{
+		// the change, as an event: a new target with its actions, or the actions the same target gained and lost
+		CJsonValue e = CJsonValue::object();
+		if (t == nullptr)
+			e.set("target", CJsonValue());
+		else
+		{
+			CJsonValue target = CJsonValue::object();
+			target.set("slot", (uint32)slot);
+			if (hasDataset(t))
+				target.set("dataset", dataset);
+			target.set("name", slot == UserEntity->slot() ? std::string("(the character itself)") : t->getDisplayName());
+			if (t->isDead())
+				target.set("dead", true);
+			e.set("target", target);
+			CJsonValue usable = CJsonValue::array(), grayed = CJsonValue::array();
+			for (uint i = 0; i < actions.size(); ++i)
+				(actions[i].Grayed ? grayed : usable).push(actions[i].Id);
+			e.set("actions", usable);
+			if (grayed.size() > 0)
+				e.set("grayed", grayed);
+			if (!otherEntity)
+			{
+				const std::vector<std::string> now = usableIds(ids), before = usableIds(s_TargetSeenActions);
+				CJsonValue added = missingIds(now, before), removed = missingIds(before, now);
+				if (added.size() > 0)
+					e.set("added", added);
+				if (removed.size() > 0)
+					e.set("removed", removed);
+			}
+			else
+				e.set("new_target", true);
+			if (!contextMenuSynced())
+				e.set("synced", false);
+		}
+		// no target before and none now (out of the game and back) is no change
+		if (t != nullptr || s_TargetSeenSlot != CLFECOMMON::INVALID_SLOT)
+			addEvent("target", e);
+		s_TargetSeen = true;
+		s_TargetSeenSlot = t != nullptr ? (uint)slot : (uint)CLFECOMMON::INVALID_SLOT;
+		s_TargetSeenDataset = dataset;
+		s_TargetSeenActions.swap(ids);
+		s_TargetSeenTexts.swap(texts);
+		s_TargetBriefPending = true;
+		s_TargetBriefArmed = false;
+	}
+	else if (s_TargetBriefPending && s_TargetBriefArmed && getEndpoint() != nullptr && getEndpoint()->getAnswerCount() > s_TargetBriefMark)
+	{
+		// an answer carried the change since the attention that names it was set (worldAttentionSet)
+		s_TargetBriefPending = false;
+	}
+	if (t == nullptr || (!t->isDead() && !s_TargetBriefPending))
+		return std::string();
+	std::string brief;
+	uint named = 0, more = 0;
+	for (uint i = 0; i < actions.size(); ++i)
+	{
+		if (actions[i].Grayed || actions[i].Common)
+			continue;
+		if (named == s_TargetBriefMax)
+		{
+			++more;
+			continue;
+		}
+		brief += (brief.empty() ? "" : ", ") + actions[i].brief();
+		++named;
+	}
+	if (more > 0)
+		brief += toString(" and %u more (world.self lists them)", more);
+	return brief;
+}
+
 void methodSelf(CCtrlCall &call)
 {
 	if (!requireInGame(call))
@@ -388,7 +746,14 @@ void methodSelf(CCtrlCall &call)
 	r.set("autowalk", UserControls.autowalkState());
 	CLFECOMMON::TCLEntityId target = UserEntity->selection();
 	CEntityCL *t = target != CLFECOMMON::INVALID_SLOT ? EntitiesMngr.entity(target) : nullptr;
-	r.set("target", t != nullptr ? entityJson(target, t) : CJsonValue());
+	if (t != nullptr)
+	{
+		CJsonValue o = entityJson(target, t);
+		setTargetActions(o, t);
+		r.set("target", o);
+	}
+	else
+		r.set("target", CJsonValue());
 	call.reply(r);
 }
 
@@ -435,6 +800,21 @@ void methodEntities(CCtrlCall &call)
 	call.reply(r);
 }
 
+/// The selection that world.target waits for the server to answer
+class CTargetData : public ICtrlCallData
+{
+public:
+	uint Slot;
+};
+
+/// world.target's answer: the target with its actions
+void replyTarget(CCtrlCall &call, uint slot, CEntityCL *e)
+{
+	CJsonValue o = entityJson(slot, e);
+	setTargetActions(o, e);
+	call.reply(CJsonValue::object().set("target", o));
+}
+
 void methodTarget(CCtrlCall &call)
 {
 	if (!requireInGame(call))
@@ -451,7 +831,40 @@ void methodTarget(CCtrlCall &call)
 		return;
 	// what a click on the entity does
 	UserEntity->selection((CLFECOMMON::TCLEntityId)slot);
-	call.reply(CJsonValue::object().set("target", entityJson(slot, e)));
+	// the actions wait for the server's answer to the selection (pollTarget)
+	if (contextMenuSynced())
+	{
+		replyTarget(call, slot, e);
+		return;
+	}
+	CTargetData *d = new CTargetData();
+	d->Slot = slot;
+	call.setData(d);
+}
+
+void pollTarget(CCtrlCall &call)
+{
+	const CTargetData &d = *static_cast<CTargetData *>(call.getData());
+	if (UserEntity == nullptr || !FarTP.isIngame() || FarTP.isFarTPInProgress() || !isInterfaceAvailable())
+	{
+		call.fail("the character left the game before the server answered the target");
+		return;
+	}
+	if (UserEntity->selection() != d.Slot)
+	{
+		call.fail(UserEntity->selection() == CLFECOMMON::INVALID_SLOT ? std::string("the target was cleared before the server answered it")
+		                                                              : toString("the target changed to slot %u before the server answered it", (uint)UserEntity->selection()));
+		return;
+	}
+	CEntityCL *e = EntitiesMngr.entity(d.Slot);
+	if (e == nullptr)
+	{
+		call.fail("the target left the vision before the server answered it");
+		return;
+	}
+	// past the wait, the answer says actions_synced false
+	if (contextMenuSynced() || call.getElapsed() >= s_TargetSyncWait)
+		replyTarget(call, d.Slot, e);
 }
 
 // *** the path of a move ***
@@ -3578,22 +3991,38 @@ std::string worldAttention()
 {
 	// as requireInGame: out of the game, in a far TP or a loading in the game, the entities are not to be read
 	if (UserEntity == nullptr || !FarTP.isIngame() || FarTP.isFarTPInProgress() || !isInterfaceAvailable())
+	{
+		forgetTarget();
 		return std::string();
+	}
 	std::string text;
 	// dead counts the death in water too (CCharacterCL::isDead)
 	if (UserEntity->isDead())
 		text = "the character is dead";
+	// what the target offers, once after a change and while it is a corpse
+	CLFECOMMON::TCLEntityId target = UserEntity->selection();
+	const std::string offers = targetAttention(target);
 	// a dead target stays selected, while a fight or a spell on it goes nowhere (one that leaves is unselected by
 	// CUserEntity::slotRemoved; the gone case is only a guard)
-	CLFECOMMON::TCLEntityId target = UserEntity->selection();
-	if (target != CLFECOMMON::INVALID_SLOT && target != UserEntity->slot())
+	if (target != CLFECOMMON::INVALID_SLOT)
 	{
 		CEntityCL *t = EntitiesMngr.entity(target);
 		std::string about;
-		if (t == nullptr)
+		if (target == UserEntity->slot())
+		{
+			if (!offers.empty())
+				about = "the target, the character itself, offers " + offers;
+		}
+		else if (t == nullptr)
 			about = toString("the target (slot %u) is gone", (uint)target);
-		else if (t->isDead())
-			about = "the target " + (t->getDisplayName().empty() ? toString("(slot %u)", (uint)target) : t->getDisplayName()) + " is dead";
+		else
+		{
+			const std::string name = t->getDisplayName().empty() ? toString("(slot %u)", (uint)target) : t->getDisplayName();
+			if (t->isDead())
+				about = "the target " + name + " is dead" + (offers.empty() ? std::string() : ": " + offers);
+			else if (!offers.empty())
+				about = "the target " + name + " offers " + offers;
+		}
 		if (!about.empty())
 			text += (text.empty() ? "" : "; ") + about;
 	}
@@ -3624,12 +4053,34 @@ std::string worldAttention()
 	return text;
 }
 
+void worldAttentionSet()
+{
+	// the answers counted from now on carry what changed in the target's actions
+	if (s_TargetBriefPending && !s_TargetBriefArmed && getEndpoint() != nullptr)
+	{
+		s_TargetBriefMark = getEndpoint()->getAnswerCount();
+		s_TargetBriefArmed = true;
+	}
+}
+
 void registerWorldMethods(CCtrlEndpoint &endpoint)
 {
-	// the world methods check their arguments against their schemas (newMethod)
+	// the world methods check their arguments against their schemas (newMethod); what the target's actions are, for
+	// world.self and world.target
+	static const char *const s_TargetActionsText = " The target's actions are what the game offers on it now, the lines its context menu shows for it (the game decides them from the target's and "
+	                                               "the character's state: quarter or loot a corpse, attack, an NPC's trade, training, missions and mission options, a player's tell, exchange, "
+	                                               "team invite, duel, follow, the orders of the character's own animals): each with id (the menu line), text (as the menu shows it), method and "
+	                                               "args that run it (ah.run with the line's action handler; npc.choose for an NPC's talk lines and mission options, which waits for the server's "
+	                                               "answer; chat.send for a tell, with a text to add), and grayed when the menu shows it but a click runs nothing now (an animal too far away). The "
+	                                               "menu shows an NPC's talk lines within 8 m only (npc.options lists those farther away), and no quartering or loot while the character fights or "
+	                                               "rides; quartering a corpse is for its killer's team, before the corpse goes. actions_synced false: the server had not answered the selection, "
+	                                               "so an NPC's talk lines and mission options are not in yet. The attention names the actions once after they change, and while the target is a "
+	                                               "corpse; each change is a target event (get_events: the target, its actions, added and removed).";
 	endpoint.addMethod(newMethod("world.self",
-	    "The character: name, slot, dataset id, position, heading, mode, continent, autowalk, and its target (as world.entities gives an entity).", CCtrlSchema(), true,
-	    methodSelf));
+	    std::string("The character: name, slot, dataset id, position, heading, mode, continent, autowalk, and its target (as world.entities gives an entity) "
+	                "with its actions.")
+	        + s_TargetActionsText,
+	    CCtrlSchema(), true, methodSelf));
 	// how the methods that act on an entity name it
 	static const char *const s_EntityIds = " An entity is named by dataset (the id world.entities gives, which stays with the entity while it exists), by slot (which the client gives to "
 	                                       "another entity once this one leaves the vision: a slot listed a while ago may hold another entity now; with dataset too, a slot that changed hands "
@@ -3652,15 +4103,15 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	    true, methodEntities));
 	endpoint.addMethod(newMethod("world.target",
 	    std::string("Targets an entity, as a click on it does: only one a player can select, not the character's mount. none clears the target. Answers with "
-	                "the target as world.entities gives it.")
-	        + s_EntityIds,
+	                "the target as world.entities gives it, with its actions, once the server answered the selection (3 s at most).")
+	        + s_EntityIds + s_TargetActionsText,
 	    CCtrlSchema()
 	        .integer("dataset", "The entity's dataset id.")
 	        .integer("slot", "Or its slot.")
 	        .str("name", "Or its name.")
 	        .boolean("dead", "With name: a corpse counts too (to loot or quarter one); without, the nearest living one.")
 	        .boolean("none", "Clear the target."),
-	    false, methodTarget));
+	    false, methodTarget, pollTarget));
 	endpoint.addMethod(newMethod("world.go_to",
 	    std::string(
 	        "Moves the character to a point (x, y, and z to pick a floor) or an entity, along a planned path: PACS's path search over the surfaces of the "

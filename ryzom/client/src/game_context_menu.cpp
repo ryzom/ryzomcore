@@ -85,6 +85,7 @@ void		CGameContextMenu::init(const std::string &srcMenuId)
 	std::string menuId = srcMenuId.empty() ?  std::string("game_context_menu") : srcMenuId;
 	CInterfaceManager	*pIM= CInterfaceManager::getInstance();
 
+	_MenuId = "ui:interface:" + menuId;
 	_GroupMenu = dynamic_cast<CGroupMenu*>(CWidgetManager::getInstance()->getWindowFromId ("ui:interface:" + menuId + ""));
 	_ContextVal = NLGUI::CDBManager::getInstance()->getDbProp("SERVER:TARGET:CONTEXT_VAL", false);
 
@@ -216,13 +217,6 @@ void		CGameContextMenu::update()
 	if( !_ContextVal || !_GroupMenu )
 		return;
 
-	CProperties propValidation = CProperties(_ContextVal->getValue16());
-
-	// botChatPrograms
-	uint32 availablePrograms = filterAvailablePrograms((uint32) _AvailablePrograms->getValue32());
-
-	CEntityCL *selection = EntitiesMngr.entity(UserEntity->selection());
-
 	// Milko Pad
 	if ((_GroupMilkoPad != nullptr) && (_GroupMilkoPad->getActive()))
 	{
@@ -247,6 +241,19 @@ void		CGameContextMenu::update()
 	// Is the menu active
 	if(!_GroupMenu->getActive())
 		return;
+
+	updateLines();
+}
+
+// ***************************************************************************
+void CGameContextMenu::updateLines()
+{
+	CProperties propValidation = CProperties(_ContextVal->getValue16());
+
+	// botChatPrograms
+	uint32 availablePrograms = filterAvailablePrograms((uint32)_AvailablePrograms->getValue32());
+
+	CEntityCL *selection = EntitiesMngr.entity(UserEntity->selection());
 
 	updateContextMenuMissionsOptions( UserEntity->isRiding() );
 
@@ -603,6 +610,54 @@ void		CGameContextMenu::update()
 
 	// Apply real activation of Talk Texts.
 	applyTextTalk();
+}
+
+// ***************************************************************************
+bool CGameContextMenu::getShownLines(std::vector<CShownLine> &lines)
+{
+	lines.clear();
+	if (!_ContextVal || !_GroupMenu || !UserEntity)
+		return false;
+	// the menu of the interface loaded now: init() took the one of the interface of its time
+	if (CWidgetManager::getInstance()->getWindowFromId(_MenuId) != _GroupMenu)
+		return false;
+	CGroupSubMenu *root = _GroupMenu->getRootMenu();
+	if (!root)
+		return false;
+
+	// What update() keeps of the talk lines from one frame of the open menu to the next, which validateDialogs reads
+	// (isBuilding) while the menu is closed: the lines made here leave it as it was.
+	bool *const kept[] = { &_OkTextNews, &_OkTextTradeItem, &_OkTextTradeTeleport, &_OkTextTradeFaction, &_OkTextTradeCosmetic,
+		&_OkTextTradeGuildOptions, &_OkTextTradeOutpostBuilding, &_OkTextTradeGuildRoleMaster, &_OkTextTradePact, &_OkTextTradePhrase,
+		&_OkTextChooseMission, &_OkTextCreateGuild, &_OkTextDynamicMission, &_OkTextTalk, &_OkTextChooseZCCharge, &_OkTextChooseBuilding,
+		&_OkTextBuyRM, &_OkTextUpgradeRM, &_OkTextCancelZCCharge, &_OkTextDestroyBuilding, &_OkTextOutpostState, &_OkTextWebPage };
+	const uint keptCount = sizeof(kept) / sizeof(kept[0]);
+	bool saved[sizeof(kept) / sizeof(kept[0])];
+	for (uint i = 0; i < keptCount; ++i)
+		saved[i] = *kept[i];
+	// the lines as the open menu has them; a closed menu is not drawn, and update() makes them again before the menu
+	// shows, so what it shows does not change
+	updateLines();
+	for (uint i = 0; i < keptCount; ++i)
+		*kept[i] = saved[i];
+
+	for (uint i = 0; i < root->getNumLine(); ++i)
+	{
+		if (root->isSeparator(i))
+			continue;
+		const std::string &id = root->getLineId(i);
+		CViewTextMenu *text = dynamic_cast<CViewTextMenu *>(_GroupMenu->getElement(_MenuId + ":" + id));
+		if (!text || !text->getActive())
+			continue;
+		CShownLine line;
+		line.Id = id;
+		line.Text = text->getText();
+		line.Handler = root->getActionHandler(i);
+		line.Params = root->getActionHandlerParam(i);
+		line.Grayed = text->getGrayed();
+		lines.push_back(line);
+	}
+	return true;
 }
 
 // ***************************************************************************

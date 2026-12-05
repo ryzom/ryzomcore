@@ -80,8 +80,12 @@ void lookAtWindows(CShownWindows &shown);
 /// modal_closed and modal_opened; nothing when nothing changed
 void setWindowChanges(NLMISC::CJsonValue &result, const CShownWindows &before, const CShownWindows &after);
 /// What in the game world waits for the player, for the attention of every answer: the character dead, the target
-/// dead or gone; empty out of the game
+/// dead or gone, what the target offers (once after it changed, and while the target is a corpse), what fights the
+/// character and its hit points; a change of what the target offers is a target event too. Empty out of the game.
 std::string worldAttention();
+/// The attention with the text of worldAttention was set: what it names once after a change counts as said once an
+/// answer is made from now on
+void worldAttentionSet();
 /// The player chat and server broadcasts not read yet with chat.unread, for the attention of every answer: "unread chat: 3
 /// (broadcast 1, team 2), chat.unread reads it"; empty when there is none (client_ctrl_game.cpp)
 std::string chatAttention();

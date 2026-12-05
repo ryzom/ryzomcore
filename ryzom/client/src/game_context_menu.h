@@ -63,6 +63,22 @@ public:
 
 	bool		isBuilding() const { return _OkTextTradeOutpostBuilding; }
 
+	/// A line the menu shows: its id in the menu, its text, the action handler and params a click on it runs, and
+	/// whether it is grayed (shown, but a click runs nothing)
+	struct CShownLine
+	{
+		std::string Id;
+		std::string Text;
+		std::string Handler;
+		std::string Params;
+		bool Grayed;
+	};
+	/** The lines the menu shows for the current selection, in its order, whether it is open or not: update() makes
+	 * them as it makes those of the open menu, and makes them again before the menu shows, so what the menu shows does
+	 * not change. False when the menu is not there (before init(), or after the interface it came from went).
+	 */
+	bool getShownLines(std::vector<CShownLine> &lines);
+
 private:
 
 	// Conditions
@@ -71,6 +87,9 @@ private:
 	bool canPvpChallenge();
 	bool canDisengage();
 	bool canTeamKick();
+
+	// The lines of the menu for the current selection: what update() does while the menu is open
+	void updateLines();
 
 	void updateContextMenuMissionsOptions( bool forceHide );
 	void updateContextMenuWebPage(uint options);
@@ -83,6 +102,9 @@ private:
 	void setupContextMenuCantTalk();
 	void setupContextMenuTalkWithPlayer();
 	void applyTextTalk();
+
+	// The id of the menu, to tell it is still the one of the interface
+	std::string _MenuId;
 
 	// MilkoPad
 	CInterfaceGroupPtr _GroupMilkoPad;
@@ -192,6 +214,9 @@ private:
 
 
 class CEntityCL;
+
+/// The game context menu of the main loop (main_loop.cpp)
+extern CGameContextMenu GameContextMenu;
 
 /**
  * Enable/disable various menu items for animals.

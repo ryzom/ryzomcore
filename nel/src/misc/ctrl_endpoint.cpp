@@ -728,6 +728,7 @@ public:
 	    , m_EventBytes(0)
 	    , m_StateSettled(true)
 	    , m_StateSince(0)
+	    , m_Answers(0)
 	    , m_Frame(0)
 	    , m_LastUpdate(0)
 	    , m_StopPending(false)
@@ -770,6 +771,8 @@ public:
 	std::string m_Attention;
 	bool m_StateSettled;
 	uint64 m_StateSince;
+	// the answers made so far, each with the attention of its time
+	uint64 m_Answers;
 	uint64 m_Frame;
 	TTime m_LastUpdate;
 
@@ -899,6 +902,7 @@ public:
 			frame = m_Frame;
 			state = m_State;
 			attention = m_Attention;
+			++m_Answers;
 		}
 		CJsonValue o = CJsonValue::object();
 		o.set("result", result);
@@ -2588,6 +2592,12 @@ void CCtrlEndpoint::setAttention(const std::string &text)
 {
 	CAutoMutex<CMutex> lock(m_Impl->m_StateMutex);
 	m_Impl->m_Attention = text;
+}
+
+uint64 CCtrlEndpoint::getAnswerCount() const
+{
+	CAutoMutex<CMutex> lock(m_Impl->m_StateMutex);
+	return m_Impl->m_Answers;
 }
 
 void CCtrlEndpoint::setFrame(uint64 frame)
