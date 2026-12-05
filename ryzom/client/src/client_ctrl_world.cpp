@@ -927,8 +927,11 @@ public:
 	uint Replans;
 	// the legs walked to the end before the one planned last
 	uint Legs;
-	// where the entity was when its path was planned
+	// where the entity was when its path was planned, when it was planned again for the entity's moves, and the
+	// nearest the character came to it then
 	CVectorD PlannedFor;
+	TTime LastEntityReplan;
+	double BestToEntity;
 
 	CMoveData(CCtrlCall &call)
 	    : Call(&call)
@@ -949,6 +952,8 @@ public:
 	    , LastEntityLook(0)
 	    , Replans(0)
 	    , Legs(0)
+	    , LastEntityReplan(0)
+	    , BestToEntity(0)
 	{
 	}
 
@@ -967,8 +972,10 @@ const TTime s_PathStall = 2000;
 const uint s_PathReplansMax = 4;
 // ms between two looks for a later point of the path the character reaches straight
 const TTime s_PathLookEvery = 500;
-// a path to an entity that moved this far is planned again
+// a path to an entity that moved this far is planned again, at most this often (ms); one that brought the character
+// no nearer to the entity counts with the replans of the move
 const double s_PathEntityMoved = 5.0;
+const TTime s_PathEntityReplanEvery = 3000;
 // metres from an entity within which a straight move counts as reaching it: the moves of the cylinder meet no
 // moving primitive, so one that is not held up reaches the entity's centre
 const double s_PathEntityReach = 1.0;
@@ -1116,14 +1123,16 @@ const char *walkPath(CMoveData &data, TTime now)
 	return nullptr;
 }
 
-/// The move to an entity goes on with the client's move: what a click and a double click on it do
-void startEntityMove(CMoveData &data)
+/// The move to an entity goes on with the client's move: what a click and a double click on it do. select makes the
+/// entity the target first, at the start of a move; a path hands over with the target as it is (the entity, or the
+/// move has ended on a target changed)
+void startEntityMove(CMoveData &data, bool select)
 {
 	if (data.Walking && UserControls.autowalkState())
 		UserControls.autowalkState(false);
 	data.Walking = false;
 	data.Pathing = false;
-	if (UserEntity->selection() != data.Slot)
+	if (select && UserEntity->selection() != data.Slot)
 		UserEntity->selection((CLFECOMMON::TCLEntityId)data.Slot);
 	UserEntity->moveTo((CLFECOMMON::TCLEntityId)data.Slot, data.Distance, CUserEntity::None);
 	data.BestDistance = moveDistance(data);
@@ -1251,13 +1260,15 @@ void methodGoTo(CCtrlCall &call)
 			if (UserEntity->selection() != slot)
 				UserEntity->selection((CLFECOMMON::TCLEntityId)slot);
 			replanMove(*data, now);
+			data->LastEntityReplan = now;
+			data->BestToEntity = moveDistance(*data);
 			turnToward(data->Plan.Points[0]);
 			UserControls.autowalkState(true);
 			data->Walking = true;
 		}
 		else
 		{
-			startEntityMove(*data);
+			startEntityMove(*data, true);
 		}
 	}
 	data->BestDistance = moveDistance(*data);
@@ -1297,25 +1308,45 @@ void pollGoTo(CCtrlCall &call)
 			finishMove(call, data, "interrupted");
 			return;
 		}
+		// the move is to the target it was given: another one selected since is the player's
+		if (UserEntity->selection() != data.Slot)
+		{
+			finishMove(call, data, "target changed");
+			return;
+		}
 		// within the range asked for, the move ends there, as with the client's move
 		if (data.Range > 0 && distance <= data.Range)
 		{
 			finishMove(call, data, "arrived");
 			return;
 		}
-		// the entity in reach of a straight move: the client's move takes over
+		// at the client's stop place for the entity (a merchant across his counter), or with the entity in reach of a
+		// straight move: the client's move takes over, and ends at once in the first case, there
 		CEntityCL *e = moveEntity(data);
-		if (now - data.LastEntityLook >= s_PathLookEvery)
+		bool handOver = distanceToStop(e) <= data.Distance + 0.3;
+		if (!handOver && now - data.LastEntityLook >= s_PathLookEvery)
 		{
 			data.LastEntityLook = now;
-			if (straightReaches(e, s_PathEntityReach))
+			handOver = straightReaches(e, s_PathEntityReach);
+		}
+		if (handOver)
+		{
+			startEntityMove(data, false);
+			return;
+		}
+		if (flatDistance(e->pos(), data.PlannedFor) > s_PathEntityMoved && now - data.LastEntityReplan >= s_PathEntityReplanEvery)
+		{
+			// an entity the character comes no nearer to (out of reach, or faster) ends in a blocked move
+			if (distance < data.BestToEntity - 1.0)
+				data.BestToEntity = distance;
+			else if (++data.Replans > s_PathReplansMax)
 			{
-				startEntityMove(data);
+				finishMove(call, data, "blocked");
 				return;
 			}
-		}
-		if (flatDistance(e->pos(), data.PlannedFor) > s_PathEntityMoved)
+			data.LastEntityReplan = now;
 			replanMove(data, now);
+		}
 	}
 	else if (data.ToEntity)
 	{
@@ -1875,15 +1906,18 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	    "Moves the character to a point (x, y) or an entity (slot or name). To a point it walks along a planned path: PACS's path search over the surfaces of the collision (around walls and "
 	    "cliffs), its points joined by the moves the character's cylinder really makes (which meet the walls of buildings, whose doors lead in, and the static primitives: sacks, barrels, "
 	    "stalls), with a search over a grid of such moves where a straight one is held up. The character turns toward each point and walks (the autowalk), takes a later point it reaches "
-	    "straight, and plans again from where it is when it gains on no point for 2 s (4 times at most, then blocked). Only the collision loaded around the character (400 m) is known: a "
-	    "target farther than 250 m is reached in legs, each planned at the end of the one before. To an entity it walks such a path while a straight move does not reach the entity, then "
-	    "the client's own move takes over: the entity becomes the target, as a click makes it, and the client's move stops where it puts the character for that entity: its size and the "
-	    "character's reach away (distance_to_stop in the answer), not nearer. path false walks in a straight line instead, sliding along what it meets, and to an entity uses only the "
-	    "client's move. Hostile creatures are not avoided. One move at a time: a second go_to or world.stop ends the first. Answers with the final position, the path (search: surfaces, "
-	    "straight or none; complete: it reaches the end; its points, at most 64, point_count, length, grid_searches, plan_ms, replans; leg_end for a leg, legs_before the "
-	    "legs walked before it) and the result: arrived, blocked (no "
-	    "progress for 3 s, or for a path its replans used up), timed out, interrupted (a key or another action ended the move), target changed, teleported, the entity left the vision, "
-	    "replaced by another world.go_to, stopped by world.stop.",
+	    "straight, and plans again from where it is when it gains on no point for 2 s, or when a plan ends short of its end: 4 replans at most for the whole move, all legs together, "
+	    "then blocked. Only the collision loaded around the character (400 m) is known: a target farther than 250 m is reached in legs, each planned at the end of the one before. To "
+	    "an entity it walks such a path while a straight move does not reach the entity and the character is not at the client's stop place for it (planned again when the entity "
+	    "moved 5 m, at most every 3 s; such a replan that brought the character no nearer counts with the 4), then the client's own move takes over: the entity becomes the target, as "
+	    "a click makes it, and the client's move stops where it puts the character for that entity: its size and the character's reach away (distance_to_stop in the answer), not "
+	    "nearer. path false walks in a straight line instead, sliding along what it meets, and to an entity uses only the client's move. Hostile creatures are not avoided. One move at "
+	    "a time: a second go_to or world.stop ends the first. Answers with the final position, the path and the result. path is an object when a path was planned: search (surfaces: "
+	    "PACS found one; straight: it did not, or the move needed none; none: no collision data), complete (it reaches its end), points (at most 64), point_count, length, "
+	    "grid_searches, moves_tested (the moves of the cylinder the plan tried), static_primitives (those it went around), plan_ms, replans, leg_end for a leg and legs_before (the "
+	    "legs walked before it); it is a text when a straight move reached the entity and no path was needed. The result: arrived, blocked (no progress for 3 s, or for a path its "
+	    "replans used up), timed out, interrupted (a key or another action ended the move), target changed, teleported, the entity left the vision, replaced by another world.go_to, "
+	    "stopped by world.stop.",
 	    CCtrlSchema()
 	        .integer("slot", "The entity's slot.")
 	        .str("name", "Or its name.")
