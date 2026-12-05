@@ -1698,6 +1698,10 @@ void trackWindows()
 	std::string world = worldAttention();
 	if (!world.empty())
 		attention += (attention.empty() ? "" : "; ") + world;
+	// what players said to the character and it has not read yet (chat.unread reads it)
+	std::string chat = chatAttention();
+	if (!chat.empty())
+		attention += (attention.empty() ? "" : "; ") + chat;
 	setAttention(attention);
 	if (modalId != s_ShownModal)
 	{
