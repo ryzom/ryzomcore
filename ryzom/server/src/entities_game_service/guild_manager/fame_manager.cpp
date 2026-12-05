@@ -57,19 +57,20 @@ static sint32 fameShownToPlayer(sint32 fame)
 	return sint32(float(fame) / FameAbsoluteMax * 100);
 }
 
-// Tell a character by how many shown points its fame with a faction changed (the points parameter of the phrases).
-// A change too small to move the shown value is not reported.
-static void sendFameChangeMessage(const CCharacter &character, uint32 faction, sint32 propagationType, sint32 oldFame, sint32 newFame)
+// Tell a character that its fame with a faction changed. The points parameter of the phrases is the change of the
+// value the fame window shows, and at 0 the phrases say that the fame changed without a number. When the shown value
+// does not move, gain gives the direction of the message.
+static void sendFameChangeMessage(const CCharacter &character, uint32 faction, sint32 propagationType, sint32 oldFame, sint32 newFame, bool gain)
 {
 	const sint32 shownChange = fameShownToPlayer(newFame) - fameShownToPlayer(oldFame);
-	if (shownChange == 0)
-		return;
+	if (shownChange != 0)
+		gain = shownChange > 0;
 
 	SM_STATIC_PARAMS_3(params, STRING_MANAGER::faction, STRING_MANAGER::integer, STRING_MANAGER::integer);
 	params[0].Enum = faction;
 	params[1].Int = propagationType;
 	params[2].Int = abs(shownChange);
-	CCharacter::sendDynamicSystemMessage(character.getEntityRowId(), shownChange > 0 ? "FAME_GAIN_CHAR" : "FAME_LOST_CHAR", params);
+	CCharacter::sendDynamicSystemMessage(character.getEntityRowId(), gain ? "FAME_GAIN_CHAR" : "FAME_LOST_CHAR", params);
 }
 
 /*
@@ -906,7 +907,7 @@ void CFameManager::addFameIndexed(const CEntityId &entityId, uint32 faction, sin
 			// Check to make sure player still qualifies to be in declared allegiances.
 			c->verifyClanAllegiance(PVP_CLAN::getClanFromIndex(faction), sint32(fame));
 			c->setFameValuePlayer(faction, sint32(fame), maxFame, fow.LastFameChangeTrends[faction]);
-			sendFameChangeMessage(*c, faction, propagationType, oldFame, sint32(fame));
+			sendFameChangeMessage(*c, faction, propagationType, oldFame, sint32(fame), deltaFame > 0);
 
 			// if character is in guild, guild win fame too
 			CGuild *pGuild = CGuildManager::getInstance()->getGuildFromId(c->getGuildId());
@@ -1237,7 +1238,7 @@ void CFameManager::setEntityFame(const NLMISC::CEntityId & entityId, uint32 fact
 
 		sint32 maxFame = getMaxFameByFactionIndex(ch->getAllegiance(), faction);
 		ch->setFameValuePlayer(faction, fame, maxFame, fow.LastFameChangeTrends[faction]);
-		sendFameChangeMessage(*ch, faction, no_propagation, oldFame, fame);
+		sendFameChangeMessage(*ch, faction, no_propagation, oldFame, fame, deltaFame > 0);
 	}
 	else if(gu)
 	{
