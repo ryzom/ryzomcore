@@ -2100,7 +2100,7 @@ struct CChatLine
 	std::string Sender;
 	std::string Text;
 };
-// the player chat lines not read yet with chat.unread, the oldest dropped beyond s_MaxUnreadChat
+// the player chat lines and server broadcasts not read yet with chat.unread, the oldest dropped beyond s_MaxUnreadChat
 std::deque<CChatLine> s_UnreadChat;
 uint s_UnreadDropped = 0;
 const uint s_MaxUnreadChat = 200;
@@ -3476,13 +3476,16 @@ void noteEvent(const std::string &kind, const CJsonValue &data)
 		if (npcLine || bubbleOnly)
 			d->say(CJsonValue::object().set("channel", channel).set("sender", sender).set("text", text));
 	}
-	if (!isPlayerLine(data))
+	// a server broadcast (the EGS broadcast command: game master announcements, shutdowns) is kept with the player chat,
+	// so that the attention counts it, on its own channel and without its category
+	const bool broadcast = channel == "system" && toLowerAscii(text.substr(0, 4)) == "&bc&";
+	if (!broadcast && !isPlayerLine(data))
 		return;
 	CChatLine line;
 	line.Time = getCtrlTimeMs();
-	line.Channel = channel;
-	line.Sender = sender;
-	line.Text = text;
+	line.Channel = broadcast ? std::string("broadcast") : channel;
+	line.Sender = broadcast ? std::string("server") : sender;
+	line.Text = broadcast ? text.substr(4) : text;
 	s_UnreadChat.push_back(line);
 	while (s_UnreadChat.size() > s_MaxUnreadChat)
 	{
@@ -3508,7 +3511,7 @@ std::string chatAttention()
 	std::string parts;
 	for (std::map<std::string, uint>::const_iterator it = channels.begin(); it != channels.end(); ++it)
 		parts += (parts.empty() ? "" : ", ") + it->first + toString(" %u", it->second);
-	return toString("unread player chat: %u (%s), chat.unread reads it", (uint)s_UnreadChat.size() + s_UnreadDropped, parts.c_str());
+	return toString("unread chat: %u (%s), chat.unread reads it", (uint)s_UnreadChat.size() + s_UnreadDropped, parts.c_str());
 }
 
 void registerGameMethods(CCtrlEndpoint &endpoint)
@@ -3587,7 +3590,8 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	// marking the lines read changes what the attention of the driving tool says: it takes the lease
 	endpoint.addMethod(newMethod("chat.unread",
 	    "The player chat lines not read yet, oldest first: every channel (tell, team, guild, region, universe, say, shout, dyn), from players only (not the "
-	    "character's own lines coming back, nor NPCs or system lines), with channel, sender, text and age_s, the seconds since it arrived. Marks them read "
+	    "character's own lines coming back, nor NPCs or system lines), and the server's broadcasts (channel broadcast, sender server: game master "
+	    "announcements, shutdown warnings), with channel, sender, text and age_s, the seconds since it arrived. Marks them read "
 	    "unless keep. The latest 200 are kept, until the character leaves the game; the attention of the answers counts them.",
 	    CCtrlSchema().boolean("keep", "Leave the lines unread."), false, methodChatUnread));
 	// the ring methods check their arguments against their schemas (newMethod): an argument name they do not have, or a

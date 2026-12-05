@@ -82,8 +82,8 @@ void setWindowChanges(NLMISC::CJsonValue &result, const CShownWindows &before, c
 /// What in the game world waits for the player, for the attention of every answer: the character dead, the target
 /// dead or gone; empty out of the game
 std::string worldAttention();
-/// The player chat not read yet with chat.unread, for the attention of every answer: "unread player chat: 3 (team 2,
-/// tell 1), chat.unread reads it"; empty when there is none (client_ctrl_game.cpp)
+/// The player chat and server broadcasts not read yet with chat.unread, for the attention of every answer: "unread chat: 3
+/// (broadcast 1, team 2), chat.unread reads it"; empty when there is none (client_ctrl_game.cpp)
 std::string chatAttention();
 /// An event the client reports (a chat line, a system message): the game methods keep the player chat not read yet
 /// and what an NPC they talk to says (client_ctrl_game.cpp)
