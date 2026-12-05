@@ -396,7 +396,17 @@ void setSlot(CJsonValue &o, const CDBCtrlSheet *sheet)
 		break;
 	}
 	if (empty)
+	{
 		o.set("empty", true);
+		return;
+	}
+	// as the slot draws what it holds: red when the character does not meet its requirements, else grayed (an action
+	// of the Action Progression not learnt yet, an action of the bar that the hands or the moment do not allow, a locked
+	// or worn item)
+	if (!sheet->getUseable())
+		o.set("red", true);
+	else if (sheet->getGrayed() || (type == CCtrlSheetInfo::SheetType_Item && (sheet->getItemWeared() || sheet->getItemBeastGrayed())))
+		o.set("grayed", true);
 }
 
 /// What a tool needs to know of an element, without its children
@@ -1799,7 +1809,9 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "The element tree of a window or element (id), or of every open window: id, type, rectangle in window pixels, active, text, edit box input (only the length of a password), "
 	    "tooltip, the action handler of a button, frozen, grayed for a line of a menu that is not run. A slot (CDBCtrlSheet) gives slot_kind (item, brick, phrase, phrase_sheet, macro, skill, mission, pact, guild_flag...) and "
 	    "what it holds: item for an item (sheet, name as the slot's tooltip gives it, quantity, quality, locked), sheet and name for a brick or a phrase sheet, phrase_id and name for "
-	    "a phrase of the phrase book, macro_id and name, skill and name; a slot that holds nothing has empty: true and none of these. out_of_view marks an element that is shown "
+	    "a phrase of the phrase book, macro_id and name, skill and name; a slot that holds nothing has empty: true and none of these. A filled slot is drawn as it says: red "
+	    "when the character does not meet the requirements of what it holds, grayed otherwise when shown gray (in the Action Progression an action not learnt yet, "
+	    "the learnt ones being neither; on the action bar an action the hands or the moment do not allow; a locked or worn item). out_of_view marks an element that is shown "
 	    "but cut off by its groups (a row of a list scrolled out of view: ui.wheel the list). The rows of a sheet list (a bag, a trade list, the actions of the phrase "
 	    "book) are slots ...:list:sheetN, or ...:N in a grid, with a button ...:list:butN over a row of text that takes its clicks and drags. The lines of a menu are found by "
 	    "their ids, and its submenus as ...:header:<line id>. depth bounds it below the root, or below each window (4 by default, 64 with contains), contains keeps the "

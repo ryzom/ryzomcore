@@ -846,6 +846,18 @@ namespace NLGUI
 	}
 
 	// ----------------------------------------------------------------------------
+	/// The line of a tree at y (relative to its offset), or -1: the lines go down from the top of the tree, lineH high
+	static sint32 lineAtY(sint32 y, sint32 yReal, sint32 numLines, sint32 lineH)
+	{
+		for (sint32 i = 0; i < numLines; ++i)
+		{
+			if ((y >= (yReal + (numLines - i - 1) * lineH)) && (y < (yReal + (numLines - i) * lineH)))
+				return i;
+		}
+		return -1;
+	}
+
+	// ----------------------------------------------------------------------------
 	void CGroupTree::draw()
 	{
 		// get the clip area
@@ -890,14 +902,9 @@ namespace NLGUI
 			{
 				x = x - _OffsetX;
 				y = y - _OffsetY;
-				for (sint32 i = 0; i < (sint32)_Lines.size(); ++i)
-				{
-					if ((y >= (_YReal+(sint32)(_Lines.size()-i-1)*_BmpH)) &&
-						(y < (_YReal+(sint32)(_Lines.size()-i)*_BmpH)))
-					{
-						_OverLine = i;
-					}
-				}
+				const sint32 line = lineAtY(y, _YReal, (sint32)_Lines.size(), _BmpH);
+				if (line != -1)
+					_OverLine = line;
 				if (_OverLine != -1)
 				{
 					if (x < _XReal + getHrcIconXEnd(_Lines[_OverLine].Depth))
@@ -1069,16 +1076,20 @@ namespace NLGUI
 	{
 		if (!_Active) return false;
 		if (CInterfaceGroup::handleEvent(event)) return true;
-		// The line must be over (pre-selected)
-		if (event.getType() == NLGUI::CEventDescriptor::mouse && _OverLine>=0)
+		if (event.getType() == NLGUI::CEventDescriptor::mouse)
 		{
 			const NLGUI::CEventDescriptorMouse &eventDesc = (const NLGUI::CEventDescriptorMouse &)event;
 
 			if (!isIn(eventDesc.getX(),  eventDesc.getY()))
 				return false;
 
+			// The line under the event, not the one under the pointer when the tree was last drawn: a press that comes in
+			// the frame the pointer moved acts on the line it is on
+			_OverLine = lineAtY(eventDesc.getY() - _OffsetY, _YReal, (sint32)_Lines.size(), _BmpH);
+			if (_OverLine < 0)
+				return false;
+
 			sint32 x = eventDesc.getX() - _OffsetX;
-	//		sint32 y = eventDesc.getY() - _OffsetY;
 			bool bText = false;
 			if (x >= (_XReal+getHrcIconXEnd(_Lines[_OverLine].Depth + _Lines[_OverLine].getNumAdditionnalBitmap())))
 				bText = true;

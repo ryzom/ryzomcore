@@ -421,11 +421,15 @@ public:
 		else
 			return _Grayed;
 	}
+	// clang-format off
+	/// False when the slot draws what it holds red: an item, brick or phrase whose requirements the player does not meet
+	bool					getUseable() const { return _Useable; }
 	// Additional gray for items. The item is finally grayed if one of this
 	void					setItemWeared(bool state) {_ItemWeared= state;}
 	bool					getItemWeared() const { return _ItemWeared;}
 	void					setItemBeastGrayed(bool state) {_ItemBeastGrayed= state;}
 	bool					getItemBeastGrayed() const { return _ItemBeastGrayed;}
+	// clang-format on
 
 	void					setUseQuality(bool use) { if(use!=_UseQuality) { _UseQuality= use; _NeedSetup= true;} }
 	void					setUseQuantity(bool use) { if(use!=_UseQuantity) { _UseQuantity= use; _NeedSetup= true;} }
