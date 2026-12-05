@@ -51,6 +51,27 @@ sint16	CFameManager::TFameOwnerWrite::FirstFamePropIndex = 0;
 // This is the adjustment for civilisation position in the lookup table, starting at 1
 #define kBeginCivs1 (PVP_CLAN::BeginCivs - 1)
 
+// Fame in the whole points the client shows, from -100 to 100, computed as CCharacter::setFameValuePlayer writes it
+static sint32 fameShownToPlayer(sint32 fame)
+{
+	return sint32(float(fame) / FameAbsoluteMax * 100);
+}
+
+// Tell a character by how many shown points its fame with a faction changed (the points parameter of the phrases).
+// A change too small to move the shown value is not reported.
+static void sendFameChangeMessage(const CCharacter &character, uint32 faction, sint32 propagationType, sint32 oldFame, sint32 newFame)
+{
+	const sint32 shownChange = fameShownToPlayer(newFame) - fameShownToPlayer(oldFame);
+	if (shownChange == 0)
+		return;
+
+	SM_STATIC_PARAMS_3(params, STRING_MANAGER::faction, STRING_MANAGER::integer, STRING_MANAGER::integer);
+	params[0].Enum = faction;
+	params[1].Int = propagationType;
+	params[2].Int = abs(shownChange);
+	CCharacter::sendDynamicSystemMessage(character.getEntityRowId(), shownChange > 0 ? "FAME_GAIN_CHAR" : "FAME_LOST_CHAR", params);
+}
+
 /*
 void CFameContainer::serial(NLMISC::IStream &f)
 {
@@ -802,9 +823,6 @@ void CFameManager::cbFameDelta( NLNET::CMessage& msgin, const std::string &servi
 
 void CFameManager::addFameIndexed(const CEntityId &entityId, uint32 faction, sint32 deltaFame, const std::string &serviceName, bool propagate, TFamePropagation propagationType)
 {
-	// static string manager param table
-	SM_STATIC_PARAMS_2(fameMsgParams, STRING_MANAGER::faction, STRING_MANAGER::integer);
-
 	const TDataSetRow entityIndex = TheFameDataset.getDataSetRow(entityId);
 	TFameContainer::iterator	it(_FamesOwners.find(entityIndex));
 
@@ -833,10 +851,6 @@ void CFameManager::addFameIndexed(const CEntityId &entityId, uint32 faction, sin
 
 	TFameOwnerWrite &fow = *(it->second);
 
-	// set the faction name in the string msg param table
-	fameMsgParams[0].Enum = faction;
-	fameMsgParams[1].Int = propagationType;
-
 	double fame = fow.Fames[faction];
 	if (fame == NO_FAME)
 	{
@@ -846,6 +860,7 @@ void CFameManager::addFameIndexed(const CEntityId &entityId, uint32 faction, sin
 		else
 			fame = 0;
 	}
+	const sint32 oldFame = sint32(fame);
 
 	const double FAME_GAIN_FACTOR = (FameAbsoluteMax/25.0)+FameAbsoluteMax;
 	double realDeltaFame = 0.;
@@ -891,10 +906,7 @@ void CFameManager::addFameIndexed(const CEntityId &entityId, uint32 faction, sin
 			// Check to make sure player still qualifies to be in declared allegiances.
 			c->verifyClanAllegiance(PVP_CLAN::getClanFromIndex(faction), sint32(fame));
 			c->setFameValuePlayer(faction, sint32(fame), maxFame, fow.LastFameChangeTrends[faction]);
-			if (deltaFame > 0)
-				CCharacter::sendDynamicSystemMessage( c->getEntityRowId(), "FAME_GAIN_CHAR", fameMsgParams );
-			else
-				CCharacter::sendDynamicSystemMessage( c->getEntityRowId(), "FAME_LOST_CHAR", fameMsgParams );
+			sendFameChangeMessage(*c, faction, propagationType, oldFame, sint32(fame));
 
 			// if character is in guild, guild win fame too
 			CGuild *pGuild = CGuildManager::getInstance()->getGuildFromId(c->getGuildId());
@@ -1225,15 +1237,8 @@ void CFameManager::setEntityFame(const NLMISC::CEntityId & entityId, uint32 fact
 
 		sint32 maxFame = getMaxFameByFactionIndex(ch->getAllegiance(), faction);
 		ch->setFameValuePlayer(faction, fame, maxFame, fow.LastFameChangeTrends[faction]);
-
-		SM_STATIC_PARAMS_1(params, STRING_MANAGER::faction);
-		params[0].Enum = faction;
-
-		if (deltaFame > 0)
-			CCharacter::sendDynamicSystemMessage( ch->getEntityRowId(), "FAME_GAIN_CHAR", params );
-		else
-			CCharacter::sendDynamicSystemMessage( ch->getEntityRowId(), "FAME_LOST_CHAR", params );
-	} 
+		sendFameChangeMessage(*ch, faction, no_propagation, oldFame, fame);
+	}
 	else if(gu)
 	{
 		sint32 maxFame = getMaxFameByFactionIndex(gu->getAllegiance(), faction);
