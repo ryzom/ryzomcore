@@ -140,6 +140,22 @@ CJsonValue posJson(const CVectorD &p)
 	return CJsonValue::object().set("x", round2(p.x)).set("y", round2(p.y)).set("z", round2(p.z));
 }
 
+double flatDistance(const CVectorD &a, const CVectorD &b)
+{
+	return (CVectorD(a.x, a.y, 0) - CVectorD(b.x, b.y, 0)).norm();
+}
+
+// metres: two places more than this apart in height, and more than their distance on the ground (steeper than the
+// slopes a character walks up), are on two levels: two floors of a building, or the ground and a ledge above it
+const double s_LevelGap = 2.0;
+
+/// Whether two places are on the same level (s_LevelGap)
+bool sameLevel(const CVectorD &a, const CVectorD &b)
+{
+	double gap = fabs(a.z - b.z);
+	return gap <= s_LevelGap || gap <= flatDistance(a, b);
+}
+
 const char *typeName(const CEntityCL *e)
 {
 	switch (e->Type)
@@ -153,28 +169,43 @@ const char *typeName(const CEntityCL *e)
 	}
 }
 
-CJsonValue entityJson(uint slot, CEntityCL *e)
+/** An entity as the world methods give it, short: slot, dataset (the id that stays with the entity while it exists,
+ * where a slot is given to another entity once it leaves the vision), name, type, x, y, distance on the ground, and
+ * only when they say something: mode when not NORMAL, z when the entity is on another level than the character (more
+ * than 2 m above or below it). details adds z, mode, sheet and heading always.
+ */
+CJsonValue entityJson(uint slot, CEntityCL *e, bool details = false)
 {
 	CJsonValue o = CJsonValue::object();
 	o.set("slot", slot);
+	o.set("dataset", (uint32)e->dataSetId());
 	std::string name = e->getDisplayName();
 	o.set("name", name);
 	// an entity without a name id has no name to wait for
 	if (name.empty() && e->getNameId() != 0)
 		o.set("name_arrived", false);
 	o.set("type", typeName(e));
-	o.set("sheet", e->sheetId().toString());
-	o.set("dataset", (uint32)e->dataSetId());
-	o.set("pos", posJson(e->pos()));
-	o.set("heading", degrees(e->frontYaw()));
-	o.set("mode", MBEHAV::modeToString(e->mode()));
+	o.set("x", round2(e->pos().x));
+	o.set("y", round2(e->pos().y));
+	if (details || (UserEntity != nullptr && !sameLevel(e->pos(), UserEntity->pos())))
+		o.set("z", round2(e->pos().z));
 	if (UserEntity != nullptr)
+		o.set("distance", round2(flatDistance(e->pos(), UserEntity->pos())));
+	if (details || e->mode() != MBEHAV::NORMAL)
+		o.set("mode", MBEHAV::modeToString(e->mode()));
+	if (details)
 	{
-		CVectorD d = e->pos() - UserEntity->pos();
-		d.z = 0;
-		o.set("distance", round2(d.norm()));
+		o.set("sheet", e->sheetId().toString());
+		o.set("heading", degrees(e->frontYaw()));
 	}
 	return o;
+}
+
+/// An entity named in a message: its name and dataset id
+std::string entityLabel(CEntityCL *e)
+{
+	std::string name = e->getDisplayName();
+	return (name.empty() ? std::string("an entity without a name yet") : "'" + name + "'") + toString(" (dataset %u)", (uint32)e->dataSetId());
 }
 
 // The slots of the entity table: an entity can be in any of them (the frontend gives the slots), while
@@ -184,43 +215,120 @@ uint slotCount()
 	return (uint)EntitiesMngr.entities().size();
 }
 
-/// An entity by slot or name (as the target and move methods take it); nullptr with the call failed
+/** The entity the arguments name, as the methods that act on one take it: dataset, the id world.entities gives, which
+ * stays with the entity while it exists (looked up in the slots each time); slot, which the client gives to another
+ * entity once this one leaves the vision, so that a slot listed a while ago may hold another entity now (with dataset
+ * too, the call is refused then); or name, the nearest living entity of that name (dead true takes corpses too). A name
+ * given with a slot or a dataset must be the entity's. nullptr with the call failed and why.
+ */
 CEntityCL *findEntity(CCtrlCall &call, uint &slot)
 {
 	const CJsonValue &args = call.getArgs();
-	if (args.get("slot").isNumber())
-	{
-		slot = (uint)args.get("slot").getInt(0);
-		CEntityCL *e = slot < slotCount() ? EntitiesMngr.entity(slot) : nullptr;
-		if (e == nullptr)
-			call.fail(toString("no entity in slot %u", slot));
-		return e;
-	}
+	const CJsonValue &slotArg = args.get("slot"), &datasetArg = args.get("dataset");
 	const std::string &name = args.get("name").getString();
-	if (name.empty())
+	if (!slotArg.isNull() && (!slotArg.isNumber() || slotArg.getNumber() < 0 || slotArg.getNumber() >= slotCount() || slotArg.getNumber() != floor(slotArg.getNumber())))
 	{
-		call.fail("slot or name is required");
+		call.fail(toString("slot is a whole number from 0 to %u", slotCount() - 1));
 		return nullptr;
 	}
-	// the nearest of that name
-	CEntityCL *best = nullptr;
-	double bestDistance = 1e30;
-	for (uint i = 1; i < slotCount(); ++i)
+	if (!datasetArg.isNull() && (!datasetArg.isNumber() || datasetArg.getNumber() < 0 || datasetArg.getNumber() > 4294967295.0 || datasetArg.getNumber() != floor(datasetArg.getNumber())))
 	{
-		CEntityCL *e = EntitiesMngr.entity(i);
-		if (e == nullptr || toLowerAscii(e->getDisplayName()) != toLowerAscii(name))
-			continue;
-		double d = (e->pos() - UserEntity->pos()).norm();
-		if (d < bestDistance)
+		call.fail("dataset is the id world.entities gives an entity: a whole number");
+		return nullptr;
+	}
+	CEntityCL *e = nullptr;
+	if (!datasetArg.isNull())
+	{
+		uint32 dataset = (uint32)datasetArg.getInt(0);
+		e = EntitiesMngr.getEntityByCompressedIndex(dataset);
+		if (!slotArg.isNull())
 		{
-			bestDistance = d;
-			best = e;
-			slot = i;
+			slot = (uint)slotArg.getInt(0);
+			CEntityCL *inSlot = EntitiesMngr.entity(slot);
+			if (inSlot != e || e == nullptr)
+			{
+				std::string now = inSlot == nullptr ? toString("slot %u is empty now", slot) : toString("slot %u holds %s now", slot, entityLabel(inSlot).c_str());
+				std::string where = e != nullptr ? toString("dataset %u is in slot %u", dataset, (uint)e->slot()) : toString("dataset %u has left the vision", dataset);
+				call.fail(now + ": the slot was given to another entity; " + where);
+				return nullptr;
+			}
+		}
+		if (e == nullptr)
+		{
+			call.fail(toString("no entity of dataset %u in vision: it left the vision (or the id is not one world.entities gave)", dataset));
+			return nullptr;
+		}
+		slot = e->slot();
+	}
+	else if (!slotArg.isNull())
+	{
+		slot = (uint)slotArg.getInt(0);
+		e = EntitiesMngr.entity(slot);
+		if (e == nullptr)
+		{
+			call.fail(toString("no entity in slot %u", slot));
+			return nullptr;
 		}
 	}
-	if (best == nullptr)
-		call.fail(toString("no entity named '%s' in vision; world.entities lists them", name.c_str()));
-	return best;
+	else
+	{
+		if (name.empty())
+		{
+			call.fail("dataset, slot or name says which entity");
+			return nullptr;
+		}
+		// the nearest of that name, living unless dead is asked for, with its place known
+		const bool dead = args.get("dead").getBool(false);
+		uint corpses = 0, placeless = 0;
+		double bestDistance = 1e30;
+		for (uint i = 1; i < slotCount(); ++i)
+		{
+			CEntityCL *candidate = EntitiesMngr.entity(i);
+			if (candidate == nullptr || toLowerAscii(candidate->getDisplayName()) != toLowerAscii(name))
+				continue;
+			if (!candidate->firstPositionReceived())
+			{
+				++placeless;
+				continue;
+			}
+			if (candidate->isDead() && !dead)
+			{
+				++corpses;
+				continue;
+			}
+			double d = (candidate->pos() - UserEntity->pos()).norm();
+			if (d < bestDistance)
+			{
+				bestDistance = d;
+				e = candidate;
+				slot = i;
+			}
+		}
+		if (e == nullptr)
+		{
+			if (corpses > 0)
+				call.fail(toString("no living entity named '%s' in vision, only %u dead (dead true takes them)", name.c_str(), corpses));
+			else if (placeless > 0)
+				call.fail(toString("'%s' is not in vision yet: the client knows the entity, but its position has not come", name.c_str()));
+			else
+				call.fail(toString("no entity named '%s' in vision (world.entities lists them; vision ends about 100 m away, and those in another building "
+				                   "or room are not in it): a point x, y is reached without it",
+				    name.c_str()));
+			return nullptr;
+		}
+		return e;
+	}
+	if (!name.empty() && toLowerAscii(e->getDisplayName()) != toLowerAscii(name))
+	{
+		call.fail(toString("slot %u holds %s, not '%s'", slot, entityLabel(e).c_str(), name.c_str()));
+		return nullptr;
+	}
+	if (!e->firstPositionReceived())
+	{
+		call.fail(toString("%s is not in vision yet: the client knows the entity, but its position has not come", entityLabel(e).c_str()));
+		return nullptr;
+	}
+	return e;
 }
 
 /// Whether the player could select the entity, as a click or /target does: false with the call failed and why
@@ -269,17 +377,17 @@ void methodEntities(CCtrlCall &call)
 	std::string type = args.get("type").getString();
 	std::string contains = toLowerAscii(args.get("contains").getString());
 	uint max = (uint)std::max((sint64)1, std::min((sint64)1000, args.get("max").getInt(100)));
+	bool details = args.get("details").getBool(false);
 	// distance and slot
 	typedef std::pair<double, uint> TFound;
 	std::vector<TFound> found;
 	for (uint i = 1; i < slotCount(); ++i)
 	{
 		CEntityCL *e = EntitiesMngr.entity(i);
-		if (e == nullptr)
+		// one whose position has not come stands nowhere yet
+		if (e == nullptr || !e->firstPositionReceived())
 			continue;
-		CVectorD d = e->pos() - UserEntity->pos();
-		d.z = 0;
-		double distance = d.norm();
+		double distance = flatDistance(e->pos(), UserEntity->pos());
 		if (distance > radius)
 			continue;
 		if (!type.empty() && type != typeName(e))
@@ -291,11 +399,12 @@ void methodEntities(CCtrlCall &call)
 	std::sort(found.begin(), found.end());
 	CJsonValue list = CJsonValue::array();
 	for (uint i = 0; i < found.size() && i < max; ++i)
-		list.push(entityJson(found[i].second, EntitiesMngr.entity(found[i].second)));
+		list.push(entityJson(found[i].second, EntitiesMngr.entity(found[i].second), details));
 	CJsonValue r = CJsonValue::object();
 	r.set("entities", list);
 	r.set("count", (uint32)found.size());
-	r.set("truncated", found.size() > max);
+	if (found.size() > max)
+		r.set("truncated", true);
 	r.set("self", posJson(UserEntity->pos()));
 	call.reply(r);
 }
@@ -328,7 +437,10 @@ void methodTarget(CCtrlCall &call)
 // joined by the moves a cylinder of the character's size really makes there (the collision of the retrievers, which
 // has the buildings, and the static primitives as circles and boxes): a point is joined to the farthest following one
 // it reaches in a straight line, and where it reaches none, a search over a grid of such moves goes around what
-// is in the way. Only the retrievers loaded around the character (400 m) are known: a far target is reached in legs.
+// is in the way. Only the retrievers loaded around the character (400 m) are known: a far target is reached in legs,
+// each to a place toward it that the path search reaches. The floors of a building lie over each other: the search
+// goes to the surface at the target's height, up its stairs, and a join to a point of a floor must end on that floor
+// (the interiors hold their heights exactly; the landscape, which has no floors over each other, does not).
 
 const double s_PathCell = 1.0; // metres: the cell of the grid search
 const double s_PathMargin = 30.0; // metres around the start and the goal that the grid search may use
@@ -341,6 +453,28 @@ const double s_PathLookAhead = 80.0; // metres: how far a straight join may go
 const double s_PathPointReach = 1.0; // metres: a point of the path is passed within this distance
 const double s_PathSlack = 0.6; // metres: a straight join that stops this near its end reaches it (the points of
                                 // PACS's path are on the walls it goes along)
+const uint s_PathLegTries = 12; // leg ends the path search tries at most when the one straight ahead is not reached
+
+/** A point of a path, and whether its height counts (Level): a move to it must then reach its level too, not only its
+ * place on the ground. The height counts on the surfaces of a building (an interior, whose floors may lie over each
+ * other and whose heights the collision holds exactly), and for an entity or a height given to a move.
+ */
+struct CPathPoint
+{
+	CVectorD Pos;
+	bool Level;
+
+	CPathPoint()
+	    : Level(false)
+	{
+	}
+
+	CPathPoint(const CVectorD &pos, bool level)
+	    : Pos(pos)
+	    , Level(level)
+	{
+	}
+};
 
 /// A static primitive in the way, as the character's cylinder meets it: a circle, or a box (half sizes along its
 /// angle), grown by the radius of the cylinder
@@ -374,6 +508,7 @@ public:
 	CPathPlanner()
 	    : m_Retriever(nullptr)
 	    , m_Radius(0.5f)
+	    , m_SelfZ(0)
 	    , m_Deadline(0)
 	    , m_Tests(0)
 	{
@@ -381,8 +516,10 @@ public:
 
 	/** False when there is no collision data (no continent) or no character's primitive: no plan then. ignore is a
 	 * primitive the moves go through: the entity moved to, which an NPC standing still or a prop has as a static one.
+	 * margin: how much larger than the character the cylinder of the moves is; deadline: when the plan must end (0:
+	 * s_PathBudget from now).
 	 */
-	bool init(const CVectorD &from, const CVectorD &to, const NLPACS::UMovePrimitive *ignore = nullptr)
+	bool init(const CVectorD &from, const CVectorD &to, const NLPACS::UMovePrimitive *ignore = nullptr, float margin = 0.1f, TTime deadline = 0)
 	{
 		// the client's global retriever is the one of PACS (UGlobalRetriever::createGlobalRetriever makes it): the
 		// path search and the moves of a cylinder are not in the interface
@@ -390,10 +527,12 @@ public:
 		const NLPACS::UMovePrimitive *self = UserEntity != nullptr ? UserEntity->getPrimitive() : nullptr;
 		if (m_Retriever == nullptr || self == nullptr)
 			return false;
-		// a little more than the character, which the collision then does not hold up at every corner
-		m_Radius = self->getRadius() + 0.1f;
-		m_Deadline = CTime::getLocalTime() + s_PathBudget;
+		// by default a little more than the character, which the collision then does not hold up at every corner
+		m_Radius = self->getRadius() + margin;
+		m_Deadline = deadline != 0 ? deadline : CTime::getLocalTime() + s_PathBudget;
 		m_Tests = 0;
+		m_Self = selfPosition();
+		m_SelfZ = UserEntity->pos().z;
 		collectObstacles(self, ignore, from, to);
 		return true;
 	}
@@ -408,63 +547,70 @@ public:
 
 	CVectorD world(const NLPACS::UGlobalPosition &gp) const { return m_Retriever->getDoubleGlobalPosition(gp); }
 
+	/** The height of a position on the surface of a building (an interior), whose floors the collision holds exactly;
+	 * false on the landscape, whose surfaces do not hold their height (the visual ground gives it)
+	 */
+	bool interiorHeight(const NLPACS::UGlobalPosition &gp, double &z) const
+	{
+		if (gp.InstanceId < 0 || gp.LocalPosition.Surface < 0 || !m_Retriever->isInterior(gp))
+			return false;
+		NLPACS::UGlobalPosition p = gp;
+		m_Retriever->updateHeight(p);
+		z = m_Retriever->getDoubleGlobalPosition(p).z;
+		return true;
+	}
+
+	/// A position as a point of a path: in a building with its height, which counts
+	CPathPoint point(const NLPACS::UGlobalPosition &gp) const
+	{
+		CVectorD p = world(gp);
+		double z;
+		if (interiorHeight(gp, z))
+			return CPathPoint(CVectorD(p.x, p.y, z), true);
+		return CPathPoint(p, false);
+	}
+
 	bool late() const { return CTime::getLocalTime() >= m_Deadline; }
+	TTime deadline() const { return m_Deadline; }
 	float radius() const { return m_Radius; }
 	uint tests() const { return m_Tests; }
 	uint obstacles() const { return (uint)m_Obstacles.size(); }
 
-	/** Whether the cylinder goes from gp straight to the point to (x, y): reached is where it stops, at to unless held
-	 * up by a wall, a surface too steep or a static primitive. A move held up within slack of its end reaches it.
+	/** Whether the cylinder goes from gp straight to the point to: reached is where it stops, at to unless held up by a
+	 * wall, a surface too steep or a static primitive. A move held up within slack of its end reaches it. When the
+	 * height of to counts, the move must end on its level too: a straight move stays on the floor it starts on, unless
+	 * it goes up a stair or a slope, so a move on the ground floor under a point of the floor above does not reach it.
 	 */
-	bool moveClear(const NLPACS::UGlobalPosition &gp, const CVectorD &to, double slack, NLPACS::UGlobalPosition &reached)
+	bool moveClear(const NLPACS::UGlobalPosition &gp, const CPathPoint &to, double slack, NLPACS::UGlobalPosition &reached)
 	{
 		++m_Tests;
-		NLPACS::CCollisionSurfaceTemp &cst = pathCst();
 		CVectorD here = world(gp);
-		CVectorD delta(to.x - here.x, to.y - here.y, 0);
-		double length = delta.norm();
 		reached = gp;
-		if (length < 0.001)
-			return true;
-		// the static primitives: where the first one in the way is met, as a part of the move
-		double limit = obstacleHit(here, to);
-		// in steps of 2 m at most, as the move container moves an entity a frame at a time
-		uint steps = (uint)(length * limit / 2.0) + 1;
-		CVector step((float)(delta.x * limit / steps), (float)(delta.y * limit / steps), 0.0f);
-		bool held = limit < 1.0;
-		for (uint s = 0; s < steps; ++s)
+		if (flatDistance(here, to.Pos) >= 0.001)
 		{
-			const NLPACS::TCollisionSurfaceDescVector *cols = m_Retriever->testCylinderMove(reached, step, m_Radius, cst);
-			// the first collision that stops a move as the move container takes them: no surface (a wall) or one
-			// neither floor nor ceiling; the others are surfaces the move goes into
-			float t = 1.0f;
-			for (uint c = 0; cols != nullptr && c < cols->size(); ++c)
-			{
-				const NLPACS::CRetrievableSurface *surface = m_Retriever->getSurfaceById((*cols)[c].ContactSurface);
-				if (surface == nullptr || !(surface->isFloor() || surface->isCeiling()))
-				{
-					t = (float)(*cols)[c].ContactTime;
-					break;
-				}
-			}
-			reached = m_Retriever->doMove(reached, step, t, cst);
-			if (t < 1.0f)
-			{
-				held = true;
-				break;
-			}
+			// the static primitives: where the first one in the way is met, as a part of the move
+			double limit = obstacleHit(here, to.Pos);
+			if (!cylinderMove(gp, to.Pos, limit, reached) && flatDistance(world(reached), to.Pos) > slack)
+				return false;
 		}
-		if (!held)
+		if (!to.Level)
 			return true;
-		CVectorD stop = world(reached);
-		return (CVectorD(to.x, to.y, 0) - CVectorD(stop.x, stop.y, 0)).norm() <= slack;
+		double z;
+		if (interiorHeight(reached, z))
+			return fabs(z - to.Pos.z) <= s_LevelGap;
+		// on the landscape, whose height the collision does not give: what a walk from a place of known height can
+		// climb on the way
+		double startZ;
+		if (interiorHeight(gp, startZ) || isSelf(gp, startZ))
+			return fabs(to.Pos.z - startZ) <= flatDistance(here, world(reached)) + s_LevelGap;
+		return true;
 	}
 
 	/** Joins the points from with straight moves: each point to the farthest following one it reaches (within the
 	 * look-ahead). joined gets the points reached after from; false where a point reaches not even the next one, then
 	 * index is that one, and at the position joined ends.
 	 */
-	bool join(const std::vector<CVectorD> &points, uint &index, NLPACS::UGlobalPosition &at, std::vector<CVectorD> &joined)
+	bool join(const std::vector<CPathPoint> &points, uint &index, NLPACS::UGlobalPosition &at, std::vector<CPathPoint> &joined)
 	{
 		while (index < points.size())
 		{
@@ -473,7 +619,7 @@ public:
 			NLPACS::UGlobalPosition bestAt;
 			for (uint j = index; j < points.size(); ++j)
 			{
-				if (j > index && (CVectorD(points[j].x, points[j].y, 0) - CVectorD(here.x, here.y, 0)).norm() > s_PathLookAhead)
+				if (j > index && flatDistance(points[j].Pos, here) > s_PathLookAhead)
 					break;
 				NLPACS::UGlobalPosition reached;
 				if (!moveClear(at, points[j], s_PathSlack, reached))
@@ -484,19 +630,70 @@ public:
 			if (best < 0)
 				return false;
 			at = bestAt;
-			joined.push_back(world(at));
+			joined.push_back(point(at));
 			index = (uint)best + 1;
 		}
 		return true;
+	}
+
+	/** What holds the character where it stands, when no move leaves its place: the static primitives it touches (with
+	 * the entity whose primitive it is, as world.entities names it) and the directions in which a wall or ground too
+	 * steep stops a step
+	 */
+	std::string holders(const NLPACS::UGlobalPosition &at) const
+	{
+		CVectorD here = world(at);
+		std::string text;
+		for (uint i = 0; i < m_Obstacles.size(); ++i)
+		{
+			const CPathObstacle &o = m_Obstacles[i];
+			double gap;
+			if (o.IsBox)
+			{
+				double ax = here.x - o.Pos.x, ay = here.y - o.Pos.y;
+				double lx = fabs(ax * o.Cos + ay * o.Sin) - o.HalfWidth, ly = fabs(-ax * o.Sin + ay * o.Cos) - o.HalfDepth;
+				gap = sqrt(std::max(0.0, lx) * std::max(0.0, lx) + std::max(0.0, ly) * std::max(0.0, ly));
+			}
+			else
+			{
+				gap = std::max(0.0, flatDistance(here, o.Pos) - o.Radius);
+			}
+			if (gap > 0.3)
+				continue;
+			std::string what = toString("a static primitive at %.2f, %.2f", o.Pos.x, o.Pos.y);
+			for (uint slot = 1; slot < slotCount(); ++slot)
+			{
+				CEntityCL *e = EntitiesMngr.entity(slot);
+				if (e != nullptr && flatDistance(e->pos(), o.Pos) < 0.3)
+				{
+					what = entityLabel(e) + toString(" at %.2f, %.2f", o.Pos.x, o.Pos.y);
+					break;
+				}
+			}
+			text += (text.empty() ? "" : ", ") + what;
+		}
+		static const char *const s_Directions[] = { "east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east" };
+		std::string walls;
+		for (uint k = 0; k < 8; ++k)
+		{
+			double a = k * s_Pi / 4.0;
+			NLPACS::UGlobalPosition reached;
+			if (!cylinderMove(at, CVectorD(here.x + cos(a), here.y + sin(a), here.z), 1.0, reached) && flatDistance(here, world(reached)) < 0.2)
+				walls += std::string(walls.empty() ? "" : ", ") + s_Directions[k];
+		}
+		if (!walls.empty())
+			text += (text.empty() ? "" : "; ") + ("a wall or ground too steep to the " + walls);
+		return text.empty() ? std::string("nothing the collision shows near the character") : text;
 	}
 
 	/** The grid search from at to goal: the moves of the cylinder from cell to cell (the 8 neighbours). path gets the
 	 * cells from at to the one nearest the goal, then the goal if a straight move reaches it; true then. When the
 	 * search ends on its bounds first (cells, time), path goes to the cell nearest to the goal and partial is set.
 	 */
-	bool gridSearch(const NLPACS::UGlobalPosition &start, const CVectorD &goal, std::vector<CVectorD> &path, NLPACS::UGlobalPosition &end, bool &partial)
+	bool gridSearch(const NLPACS::UGlobalPosition &start, const CPathPoint &goalPoint, std::vector<CPathPoint> &path, NLPACS::UGlobalPosition &end, bool &partial)
 	{
 		partial = false;
+		const CVectorD &goal = goalPoint.Pos;
 		CVectorD from = world(start);
 		double minX = std::min(from.x, goal.x) - s_PathMargin, minY = std::min(from.y, goal.y) - s_PathMargin;
 		sint32 width = std::min(s_PathGridMax, (sint32)((std::max(from.x, goal.x) + s_PathMargin - minX) / s_PathCell) + 1);
@@ -542,7 +739,7 @@ public:
 			}
 			// near enough: the goal in a straight move
 			NLPACS::UGlobalPosition reached;
-			if (h <= 4.0 * s_PathCell && moveClear(nodes[n].Pos, goal, s_PathSlack, reached))
+			if (h <= 4.0 * s_PathCell && moveClear(nodes[n].Pos, goalPoint, s_PathSlack, reached))
 			{
 				found = n;
 				end = reached;
@@ -561,7 +758,7 @@ public:
 				double g = nodes[n].G + ((dx[k] != 0 && dy[k] != 0) ? 1.41421356 : 1.0) * s_PathCell;
 				if (m >= 0 && g >= nodes[m].G)
 					continue;
-				CVectorD centre(minX + (x + 0.5) * s_PathCell, minY + (y + 0.5) * s_PathCell, here.z);
+				CPathPoint centre(CVectorD(minX + (x + 0.5) * s_PathCell, minY + (y + 0.5) * s_PathCell, here.z), false);
 				if (!moveClear(nodes[n].Pos, centre, 0.0, reached))
 					continue;
 				if (m < 0)
@@ -585,12 +782,12 @@ public:
 		partial = found < 0;
 		if (partial)
 			end = nodes[best].Pos;
-		std::vector<CVectorD> reversed;
+		std::vector<CPathPoint> reversed;
 		for (sint32 n = last; n >= 0; n = nodes[n].Parent)
-			reversed.push_back(nodes[n].World);
+			reversed.push_back(point(nodes[n].Pos));
 		path.assign(reversed.rbegin(), reversed.rend());
 		if (!partial)
-			path.push_back(world(end));
+			path.push_back(point(end));
 		return !partial || last != 0;
 	}
 
@@ -609,6 +806,51 @@ private:
 		// the octile distance, which the 8 moves make
 		double dx = fabs(a.x - b.x), dy = fabs(a.y - b.y);
 		return std::max(dx, dy) + (1.41421356 - 1.0) * std::min(dx, dy);
+	}
+
+	/** The move of the cylinder from gp toward the point to on the ground, the part limit (0 to 1) of it, in the
+	 * collision of the retrievers: reached is where it stops. False when it is held up: by a wall or a surface too steep,
+	 * or at the limit short of to.
+	 */
+	bool cylinderMove(const NLPACS::UGlobalPosition &gp, const CVectorD &to, double limit, NLPACS::UGlobalPosition &reached) const
+	{
+		NLPACS::CCollisionSurfaceTemp &cst = pathCst();
+		CVectorD here = world(gp);
+		CVectorD delta(to.x - here.x, to.y - here.y, 0);
+		reached = gp;
+		// in steps of 2 m at most, as the move container moves an entity a frame at a time
+		uint steps = (uint)(delta.norm() * limit / 2.0) + 1;
+		CVector step((float)(delta.x * limit / steps), (float)(delta.y * limit / steps), 0.0f);
+		for (uint s = 0; s < steps; ++s)
+		{
+			const NLPACS::TCollisionSurfaceDescVector *cols = m_Retriever->testCylinderMove(reached, step, m_Radius, cst);
+			// the first collision that stops a move as the move container takes them: no surface (a wall) or one
+			// neither floor nor ceiling; the others are surfaces the move goes into
+			float t = 1.0f;
+			for (uint c = 0; cols != nullptr && c < cols->size(); ++c)
+			{
+				const NLPACS::CRetrievableSurface *surface = m_Retriever->getSurfaceById((*cols)[c].ContactSurface);
+				if (surface == nullptr || !(surface->isFloor() || surface->isCeiling()))
+				{
+					t = (float)(*cols)[c].ContactTime;
+					break;
+				}
+			}
+			reached = m_Retriever->doMove(reached, step, t, cst);
+			if (t < 1.0f)
+				return false;
+		}
+		return limit >= 1.0;
+	}
+
+	/// Whether gp is where the character stands, whose height the client knows (z), on the landscape too
+	bool isSelf(const NLPACS::UGlobalPosition &gp, double &z) const
+	{
+		if (gp.InstanceId != m_Self.InstanceId || gp.LocalPosition.Surface != m_Self.LocalPosition.Surface || gp.LocalPosition.Estimation.x != m_Self.LocalPosition.Estimation.x
+		    || gp.LocalPosition.Estimation.y != m_Self.LocalPosition.Estimation.y)
+			return false;
+		z = m_SelfZ;
+		return true;
 	}
 
 	/// The static primitives near the way that hold the character up (stopsCharacter), at the height of the way
@@ -703,6 +945,9 @@ private:
 
 	NLPACS::CGlobalRetriever *m_Retriever;
 	float m_Radius;
+	// where the character stands, and its height as the client knows it
+	NLPACS::UGlobalPosition m_Self;
+	double m_SelfZ;
 	TTime m_Deadline;
 	uint m_Tests;
 	std::vector<CPathObstacle> m_Obstacles;
@@ -711,15 +956,23 @@ private:
 /// A planned path: its points (after the character's position) and how it was made
 struct CPathPlan
 {
-	std::vector<CVectorD> Points;
+	std::vector<CPathPoint> Points;
 	// where the character was, and the end of this plan: the target, or the end of a leg toward a far one
-	CVectorD Start, End;
+	CVectorD Start;
+	CPathPoint End;
 	bool Leg;
 	// "surfaces" (PACS's path search found one), "straight" (none, or no need), "none" (no collision data)
 	std::string Search;
 	// the points reach the end of the plan; else they end where the moves found were held up
 	bool Complete;
+	// why the plan does not reach its end, when that is known
+	std::string Why;
+	// no move of the character's cylinder leaves the place where it stands, and what holds it there
+	bool Wedged;
+	std::string HeldBy;
 	uint GridSearches;
+	// the leg ends the path search tried
+	uint LegTries;
 	TTime Ms;
 	uint Tests;
 	uint Obstacles;
@@ -727,7 +980,9 @@ struct CPathPlan
 	CPathPlan()
 	    : Leg(false)
 	    , Complete(false)
+	    , Wedged(false)
 	    , GridSearches(0)
+	    , LegTries(0)
 	    , Ms(0)
 	    , Tests(0)
 	    , Obstacles(0)
@@ -739,13 +994,14 @@ struct CPathPlan
  * character's cylinder cannot be. At a corner the path turns around something on the inner side of the turn; the
  * point goes the other way, along the bisector. The last point is the end of the path and stays.
  */
-void offsetCorners(const CVectorD &from, std::vector<CVectorD> &points, double offset)
+void offsetCorners(const CVectorD &from, std::vector<CPathPoint> &points, double offset)
 {
-	std::vector<CVectorD> moved = points;
+	std::vector<CPathPoint> moved = points;
 	for (uint i = 0; i + 1 < points.size(); ++i)
 	{
-		const CVectorD &prev = i > 0 ? points[i - 1] : from;
-		CVectorD a(prev.x - points[i].x, prev.y - points[i].y, 0), b(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y, 0);
+		const CVectorD &prev = i > 0 ? points[i - 1].Pos : from;
+		const CVectorD &here = points[i].Pos, &next = points[i + 1].Pos;
+		CVectorD a(prev.x - here.x, prev.y - here.y, 0), b(next.x - here.x, next.y - here.y, 0);
 		if (a.norm() < 0.01 || b.norm() < 0.01)
 			continue;
 		a.normalize();
@@ -755,89 +1011,83 @@ void offsetCorners(const CVectorD &from, std::vector<CVectorD> &points, double o
 		if (inner.norm() < 0.1)
 			continue;
 		inner.normalize();
-		moved[i] = points[i] - inner * offset;
+		moved[i].Pos = here - inner * offset;
 	}
 	points.swap(moved);
 }
 
-/** Plans the way of the character to target (x, y): see "the path of a move" above. Without collision data the plan
- * is the straight line. ignore: the primitive of the entity moved to (CPathPlanner::init).
+/** Finds PACS's path from at to the end of a leg toward target, which is farther than a plan reaches: the point
+ * s_PathLeg ahead on the line to it, or, where that point is on no surface the search reaches from at (a plateau, ground
+ * behind a cliff, a zone not loaded), the first one it reaches of points around it, 100 to 250 m away and up to 60
+ * degrees aside, tried in the order of what they leave to go. end gets the leg end, surfaces the path, tries the points
+ * searched; false when none is reached.
  */
-void planPath(const CVectorD &target, CPathPlan &plan, const NLPACS::UMovePrimitive *ignore)
+bool findLegPath(CPathPlanner &planner, const NLPACS::UGlobalPosition &at, const CVectorD &from, const CVectorD &target, CPathPoint &end,
+    NLPACS::CGlobalRetriever::CGlobalPath &surfaces, uint &tries)
 {
-	TTime start = CTime::getLocalTime();
-	CVectorD from = UserEntity->pos();
-	CVectorD flat(target.x - from.x, target.y - from.y, 0);
-	double distance = flat.norm();
-	plan = CPathPlan();
-	plan.Start = from;
-	plan.End = CVectorD(target.x, target.y, from.z);
-	if (distance > s_PathLeg)
-	{
-		plan.End = from + flat * (s_PathLeg / distance);
-		plan.End.z = from.z;
-		plan.Leg = true;
-	}
-	CPathPlanner planner;
-	if (!planner.init(from, plan.End, ignore))
-	{
-		plan.Search = "none";
-		plan.Points.push_back(plan.End);
-		plan.Complete = true;
-		return;
-	}
-	NLPACS::UGlobalPosition at = planner.selfPosition();
 	NLPACS::CGlobalRetriever *gr = static_cast<NLPACS::CGlobalRetriever *>(GR);
-
-	// the way over the surfaces, if PACS finds one: its points, the character's position first
-	std::vector<CVectorD> points;
-	NLPACS::UGlobalPosition end = gr->retrievePosition(plan.End);
-	NLPACS::CGlobalRetriever::CGlobalPath surfaces;
-	if (at.InstanceId >= 0 && end.InstanceId >= 0 && gr->findPath(at, end, surfaces))
-	{
-		plan.Search = "surfaces";
-		for (uint i = 0; i < surfaces.size(); ++i)
+	const double distance = flatDistance(target, from);
+	const double heading = atan2(target.y - from.y, target.x - from.x);
+	static const double s_Lengths[] = { 250.0, 200.0, 150.0, 100.0 };
+	static const double s_Angles[] = { 0.0, 20.0, -20.0, 40.0, -40.0, 60.0, -60.0 };
+	const uint lengths = sizeof(s_Lengths) / sizeof(s_Lengths[0]), angles = sizeof(s_Angles) / sizeof(s_Angles[0]);
+	// what a point leaves to go to the target, and which point
+	typedef std::pair<double, uint> TCandidate;
+	std::vector<TCandidate> candidates;
+	for (uint l = 0; l < lengths; ++l)
+		for (uint a = 0; a < angles; ++a)
 		{
-			const NLPACS::CRetrieverInstance &instance = gr->getInstance(surfaces[i].InstanceId);
-			for (uint j = 0; j < surfaces[i].Path.size(); ++j)
-			{
-				CVectorD p = instance.getDoubleGlobalPosition(surfaces[i].Path[j].unpack3f());
-				if (points.empty() || (CVectorD(p.x, p.y, 0) - CVectorD(points.back().x, points.back().y, 0)).norm() > 0.05)
-					points.push_back(p);
-			}
+			double angle = s_Angles[a] * s_Pi / 180.0;
+			double left = sqrt(std::max(0.0, distance * distance + s_Lengths[l] * s_Lengths[l] - 2.0 * distance * s_Lengths[l] * cos(angle)));
+			candidates.push_back(TCandidate(left, l * angles + a));
 		}
-		// the first is where the character is, the last is the end
-		if (!points.empty())
-			points.erase(points.begin());
-		if (!points.empty())
-			points.pop_back();
-	}
-	else
+	std::sort(candidates.begin(), candidates.end());
+	tries = 0;
+	for (uint i = 0; i < candidates.size() && tries < s_PathLegTries && !planner.late(); ++i)
 	{
-		plan.Search = "straight";
+		uint l = candidates[i].second / angles, a = candidates[i].second % angles;
+		double angle = heading + s_Angles[a] * s_Pi / 180.0;
+		NLPACS::UGlobalPosition gp = gr->retrievePosition(CVectorD(from.x + cos(angle) * s_Lengths[l], from.y + sin(angle) * s_Lengths[l], from.z));
+		// on no surface of the loaded collision
+		if (gp.InstanceId < 0 || gr->getSurfaceById(NLPACS::CSurfaceIdent(gp.InstanceId, gp.LocalPosition.Surface)) == nullptr)
+			continue;
+		++tries;
+		if (gr->findPath(at, gp, surfaces))
+		{
+			end = planner.point(gp);
+			return true;
+		}
 	}
-	points.push_back(plan.End);
-	offsetCorners(from, points, planner.radius() + 0.2);
+	return false;
+}
 
-	// the points joined by the moves the cylinder makes, around what is in the way where it reaches no next point
-	uint index = 0;
+/** Joins the points of a plan from at with the moves of the planner's cylinder (CPathPlanner::join), around what is in
+ * the way where it reaches no next point (grid searches); index ends past the last point when they are all reached
+ */
+void joinPoints(CPathPlanner &planner, const std::vector<CPathPoint> &points, NLPACS::UGlobalPosition at, CPathPlan &plan, uint &index)
+{
 	for (uint round = 0; index < points.size() && round < 16; ++round)
 	{
 		if (planner.join(points, index, at, plan.Points))
 			break;
 		if (planner.late())
 			break;
-		// the farthest point within the reach of a grid search, or the way to the next one cut there
-		CVectorD here = planner.world(at);
+		// the farthest point within the reach of a grid search on the level of the character (a grid has one level),
+		// or the way to the next one cut there
+		CPathPoint here = planner.point(at);
 		uint goalIndex = index;
-		for (uint j = index + 1; j < points.size() && (CVectorD(points[j].x, points[j].y, 0) - CVectorD(here.x, here.y, 0)).norm() <= s_PathGridReach; ++j)
+		for (uint j = index + 1; j < points.size() && flatDistance(points[j].Pos, here.Pos) <= s_PathGridReach; ++j)
+		{
+			if (points[j].Level && here.Level && fabs(points[j].Pos.z - here.Pos.z) > s_LevelGap)
+				break;
 			goalIndex = j;
-		CVectorD goal = points[goalIndex];
-		CVectorD toGoal(goal.x - here.x, goal.y - here.y, 0);
+		}
+		CPathPoint goal = points[goalIndex];
+		CVectorD toGoal(goal.Pos.x - here.Pos.x, goal.Pos.y - here.Pos.y, 0);
 		bool cut = toGoal.norm() > s_PathGridReach;
 		if (cut)
-			goal = here + toGoal * (s_PathGridReach / toGoal.norm());
-		std::vector<CVectorD> detour;
+			goal = CPathPoint(here.Pos + toGoal * (s_PathGridReach / toGoal.norm()), false);
+		std::vector<CPathPoint> detour;
 		NLPACS::UGlobalPosition detourEnd;
 		bool partial = false;
 		++plan.GridSearches;
@@ -858,45 +1108,203 @@ void planPath(const CVectorD &target, CPathPlan &plan, const NLPACS::UMovePrimit
 		if (!cut)
 			index = goalIndex + 1;
 	}
-	CVectorD last = plan.Points.empty() ? from : plan.Points.back();
-	plan.Complete = (CVectorD(last.x, last.y, 0) - CVectorD(plan.End.x, plan.End.y, 0)).norm() <= s_PathSlack + 0.1;
-	plan.Ms = CTime::getLocalTime() - start;
-	plan.Tests = planner.tests();
-	plan.Obstacles = planner.obstacles();
 }
 
-CJsonValue pathJson(const CPathPlan &plan, uint replans, uint legs)
+/** Plans the way of the character to target: see "the path of a move" above. A target whose height counts is planned
+ * to its surface (the floor it stands on); one without is taken on the character's level. Without collision data the
+ * plan is the straight line. ignore: the primitive of the entity moved to (CPathPlanner::init).
+ */
+void planPath(const CPathPoint &target, CPathPlan &plan, const NLPACS::UMovePrimitive *ignore)
+{
+	TTime start = CTime::getLocalTime();
+	CVectorD from = UserEntity->pos();
+	double distance = flatDistance(target.Pos, from);
+	plan = CPathPlan();
+	plan.Start = from;
+	plan.End = target;
+	if (!target.Level)
+		plan.End.Pos.z = from.z;
+	plan.Leg = distance > s_PathLeg;
+	if (plan.Leg)
+	{
+		CVectorD flat(target.Pos.x - from.x, target.Pos.y - from.y, 0);
+		plan.End = CPathPoint(from + flat * (s_PathLeg / distance), false);
+		plan.End.Pos.z = from.z;
+	}
+	CPathPlanner planner;
+	if (!planner.init(from, plan.End.Pos, ignore))
+	{
+		plan.Search = "none";
+		plan.Points.push_back(plan.End);
+		plan.Complete = true;
+		return;
+	}
+	NLPACS::UGlobalPosition at = planner.selfPosition();
+	NLPACS::CGlobalRetriever *gr = static_cast<NLPACS::CGlobalRetriever *>(GR);
+
+	// the way over the surfaces, if PACS finds one
+	NLPACS::CGlobalRetriever::CGlobalPath surfaces;
+	bool found = false;
+	if (at.InstanceId < 0)
+	{
+		plan.Why = "the character stands on no surface of the collision";
+	}
+	else if (plan.Leg)
+	{
+		CPathPoint legEnd;
+		found = findLegPath(planner, at, from, target.Pos, legEnd, surfaces, plan.LegTries);
+		if (found)
+		{
+			plan.End = legEnd;
+			// the static primitives along the way to that end
+			planner.init(from, plan.End.Pos, ignore, 0.1f, planner.deadline());
+		}
+		else
+		{
+			plan.Why = "PACS found no way to any place 100 to 250 m toward the target over the collision loaded around the character (ground not walkable "
+			           "from here, such as a plateau or the far side of a canyon wall, or zones not loaded)";
+		}
+	}
+	else
+	{
+		NLPACS::UGlobalPosition end = gr->retrievePosition(plan.End.Pos);
+		if (end.InstanceId < 0)
+		{
+			plan.Why = "the target is on no surface of the loaded collision";
+		}
+		else
+		{
+			// in a building, the floor the end is on: its height counts
+			CPathPoint onSurface = planner.point(end);
+			if (onSurface.Level && !plan.End.Level)
+				plan.End = CPathPoint(CVectorD(plan.End.Pos.x, plan.End.Pos.y, onSurface.Pos.z), true);
+			found = gr->findPath(at, end, surfaces);
+			if (!found)
+				plan.Why = "PACS found no way over the loaded surfaces to the target's: it may stand on ground not walkable from here (a plateau, a closed place, "
+				           "a floor without a way up from here)";
+		}
+	}
+	std::vector<CPathPoint> points;
+	if (found)
+	{
+		plan.Search = "surfaces";
+		for (uint i = 0; i < surfaces.size(); ++i)
+		{
+			for (uint j = 0; j < surfaces[i].Path.size(); ++j)
+			{
+				// the points of a step of the path are on its surface: in a building, the height of its floor counts
+				NLPACS::UGlobalPosition gp;
+				gp.InstanceId = surfaces[i].InstanceId;
+				gp.LocalPosition.Surface = surfaces[i].Start.Surface;
+				gp.LocalPosition.Estimation = surfaces[i].Path[j].unpack3f();
+				CPathPoint p = planner.point(gp);
+				if (points.empty() || flatDistance(p.Pos, points.back().Pos) > 0.05)
+					points.push_back(p);
+			}
+		}
+		// the first is where the character is, the last is the end
+		if (!points.empty())
+			points.erase(points.begin());
+		if (!points.empty())
+			points.pop_back();
+	}
+	else
+	{
+		plan.Search = "straight";
+	}
+	points.push_back(plan.End);
+	// no way found to an end on another level than the character's, and too high or low for a slope: no straight move
+	// nor a grid search goes there
+	if (!found && plan.End.Level && fabs(plan.End.Pos.z - from.z) > flatDistance(plan.End.Pos, from) + s_LevelGap)
+	{
+		plan.Points.push_back(plan.End);
+		plan.Why += toString("%sthe target is %.1f m %s the character, and no way over the surfaces goes there", plan.Why.empty() ? "" : "; ", fabs(plan.End.Pos.z - from.z),
+		    plan.End.Pos.z > from.z ? "above" : "below");
+		plan.Ms = CTime::getLocalTime() - start;
+		return;
+	}
+	offsetCorners(from, points, planner.radius() + 0.2);
+
+	// the points joined by the moves the cylinder makes, around what is in the way where it reaches no next point
+	uint index = 0;
+	joinPoints(planner, points, at, plan, index);
+	plan.Tests = planner.tests();
+	plan.Obstacles = planner.obstacles();
+	// pressed against props or a wall, the character may stand where the plan's cylinder, a little larger than it, is
+	// held: the moves are tried again with its own size
+	if (plan.Points.empty())
+	{
+		CPathPlanner tight;
+		if (tight.init(from, plan.End.Pos, ignore, 0.0f, std::max(planner.deadline(), CTime::getLocalTime() + 100)))
+		{
+			index = 0;
+			joinPoints(tight, points, at, plan, index);
+			plan.Tests += tight.tests();
+			if (plan.Points.empty() && !tight.late())
+			{
+				plan.Wedged = true;
+				plan.HeldBy = tight.holders(at);
+			}
+		}
+	}
+	plan.Complete = index >= points.size() && !plan.Points.empty();
+	// the last leg goes straight to the end asked for: the joins end within a slack of it, which a small trigger (a
+	// teleport pad) misses
+	if (plan.Complete)
+		plan.Points.back() = plan.End;
+	else if (plan.Wedged)
+		plan.Why = "wedged: no move of the character leaves the place where it stands";
+	else if (plan.Why.empty())
+		plan.Why = planner.late() ? "the plan ran out of time before its end" : "held up short of its end by what is in the way";
+	plan.Ms = CTime::getLocalTime() - start;
+}
+
+CJsonValue pathJson(const CPathPlan &plan, uint replans, uint legs, bool details)
 {
 	CJsonValue o = CJsonValue::object();
 	o.set("search", plan.Search);
 	o.set("complete", plan.Complete);
+	if (!plan.Complete && !plan.Why.empty())
+		o.set("why", plan.Why);
+	if (plan.Wedged)
+		o.set("held_by", plan.HeldBy);
 	if (plan.Leg)
-		o.set("leg_end", posJson(plan.End));
+		o.set("leg_end", posJson(plan.End.Pos));
 	CJsonValue points = CJsonValue::array();
 	double length = 0;
 	CVectorD prev = plan.Start;
 	for (uint i = 0; i < plan.Points.size(); ++i)
 	{
-		const CVectorD &p = plan.Points[i];
-		length += (CVectorD(p.x, p.y, 0) - CVectorD(prev.x, prev.y, 0)).norm();
-		prev = p;
-		if (i < 64)
+		const CPathPoint &p = plan.Points[i];
+		length += flatDistance(p.Pos, prev);
+		prev = p.Pos;
+		if (details && i < 64)
 		{
+			// x, y, and z where the height counts
 			CJsonValue xy = CJsonValue::array();
-			xy.push(CJsonValue(round2(p.x)));
-			xy.push(CJsonValue(round2(p.y)));
+			xy.push(CJsonValue(round2(p.Pos.x)));
+			xy.push(CJsonValue(round2(p.Pos.y)));
+			if (p.Level)
+				xy.push(CJsonValue(round2(p.Pos.z)));
 			points.push(xy);
 		}
 	}
-	o.set("point_count", (uint32)plan.Points.size());
-	o.set("points", points);
 	o.set("length", round2(length));
-	o.set("grid_searches", plan.GridSearches);
-	o.set("moves_tested", plan.Tests);
-	o.set("static_primitives", plan.Obstacles);
-	o.set("plan_ms", (sint64)plan.Ms);
-	o.set("replans", replans);
-	o.set("legs_before", legs);
+	if (replans > 0)
+		o.set("replans", replans);
+	if (legs > 0)
+		o.set("legs_before", legs);
+	if (details)
+	{
+		o.set("point_count", (uint32)plan.Points.size());
+		o.set("points", points);
+		o.set("grid_searches", plan.GridSearches);
+		if (plan.Leg)
+			o.set("leg_ends_tried", plan.LegTries);
+		o.set("moves_tested", plan.Tests);
+		o.set("static_primitives", plan.Obstacles);
+		o.set("plan_ms", (sint64)plan.Ms);
+	}
 	return o;
 }
 
@@ -910,9 +1318,16 @@ class CMoveData : public ICtrlCallData
 public:
 	CCtrlCall *Call;
 	bool ToEntity;
+	// to an entity: its slot, and its dataset, which says whether the slot is still that entity's; its name then
 	uint Slot;
+	uint32 Dataset;
+	std::string Name;
+	// to a point: where, and whether its height was given (then the move must end on its level)
 	CVectorD Point;
+	bool HasZ;
 	double Distance;
+	// the answer gives the whole path ("details")
+	bool Details;
 	// to an entity: stop within this many metres of it (0: go to the client's stop place)
 	double Range;
 	TTime Deadline;
@@ -957,7 +1372,10 @@ public:
 	    : Call(&call)
 	    , ToEntity(false)
 	    , Slot(0)
+	    , Dataset(0)
+	    , HasZ(false)
 	    , Distance(0)
+	    , Details(false)
 	    , Range(0)
 	    , Deadline(0)
 	    , LastProgress(0)
@@ -1005,9 +1423,11 @@ const TTime s_PathEntityReplanEvery = 3000;
 // moving primitive, so one that is not held up reaches the entity's centre
 const double s_PathEntityReach = 1.0;
 
+/// The entity of a move to one: null once it left the vision, its slot empty or given to another entity
 CEntityCL *moveEntity(const CMoveData &data)
 {
-	return data.Slot < slotCount() ? EntitiesMngr.entity(data.Slot) : nullptr;
+	CEntityCL *e = data.Slot < slotCount() ? EntitiesMngr.entity(data.Slot) : nullptr;
+	return e != nullptr && e->dataSetId() == data.Dataset ? e : nullptr;
 }
 
 double moveDistance(const CMoveData &data)
@@ -1108,17 +1528,12 @@ void easeMoveCamera(CMoveData &data, TTime now, bool follow)
 	data.LastCameraYaw = UserControls.getCameraDeltaYaw();
 }
 
-double flatDistance(const CVectorD &a, const CVectorD &b)
-{
-	return (CVectorD(a.x, a.y, 0) - CVectorD(b.x, b.y, 0)).norm();
-}
-
-/// Whether a straight move of the character reaches the entity within slack (true without collision data)
+/// Whether a straight move of the character reaches the entity within slack, on its level (true without collision data)
 bool straightReaches(CEntityCL *e, double slack)
 {
 	CPathPlanner planner;
-	CVectorD to = e->pos();
-	if (!planner.init(UserEntity->pos(), to, e->getPrimitive()))
+	CPathPoint to(e->pos(), true);
+	if (!planner.init(UserEntity->pos(), to.Pos, e->getPrimitive()))
 		return true;
 	NLPACS::UGlobalPosition reached;
 	return planner.moveClear(planner.selfPosition(), to, slack, reached);
@@ -1127,14 +1542,14 @@ bool straightReaches(CEntityCL *e, double slack)
 /// Plans the path of the move again from where the character is, to its point or its entity
 void replanMove(CMoveData &data, TTime now)
 {
-	CVectorD target = data.Point;
+	CPathPoint target(data.Point, data.HasZ);
 	const NLPACS::UMovePrimitive *ignore = nullptr;
 	if (data.ToEntity)
 	{
 		CEntityCL *e = moveEntity(data);
 		if (e != nullptr)
 		{
-			target = e->pos();
+			target = CPathPoint(e->pos(), true);
 			ignore = e->getPrimitive();
 		}
 	}
@@ -1142,11 +1557,28 @@ void replanMove(CMoveData &data, TTime now)
 	// nothing found at all: the straight line, which the stall then ends
 	if (data.Plan.Points.empty())
 		data.Plan.Points.push_back(data.Plan.End);
-	data.PlannedFor = target;
+	data.PlannedFor = target.Pos;
 	data.Next = 0;
-	data.BestToNext = flatDistance(UserEntity->pos(), data.Plan.Points[0]);
+	data.BestToNext = flatDistance(UserEntity->pos(), data.Plan.Points[0].Pos);
 	data.NextProgress = now;
 	data.LastLook = now;
+}
+
+/// Whether the character at pos is at a point of its path: within reach of it on the ground, and on its level when
+/// its height counts (a step of a stair passed below on the ground floor is not)
+bool atPoint(const CVectorD &pos, const CPathPoint &p)
+{
+	return flatDistance(pos, p.Pos) <= s_PathPointReach && (!p.Level || sameLevel(pos, p.Pos));
+}
+
+/// Whether the walk of a move has more of its plan to follow toward the target: points after the one it walks to, or
+/// the end of a plan that reaches the target, while the character is not at its place on the ground yet
+bool pathGoesOn(const CMoveData &data)
+{
+	if (!data.Pathing)
+		return false;
+	const std::vector<CPathPoint> &points = data.Plan.Points;
+	return data.Next + 1 < points.size() || (data.Plan.Complete && flatDistance(UserEntity->pos(), points.back().Pos) > s_PathPointReach);
 }
 
 /// Walks the path of the move a poll further: passes the points reached, takes a later point the character reaches
@@ -1155,16 +1587,16 @@ void replanMove(CMoveData &data, TTime now)
 const char *walkPath(CMoveData &data, TTime now)
 {
 	CVectorD pos = UserEntity->pos();
-	std::vector<CVectorD> &points = data.Plan.Points;
-	while (data.Next + 1 < points.size() && flatDistance(pos, points[data.Next]) <= s_PathPointReach)
+	std::vector<CPathPoint> &points = data.Plan.Points;
+	while (data.Next + 1 < points.size() && atPoint(pos, points[data.Next]))
 	{
 		++data.Next;
-		data.BestToNext = flatDistance(pos, points[data.Next]);
+		data.BestToNext = flatDistance(pos, points[data.Next].Pos);
 		data.NextProgress = now;
 	}
 	// at the end of a plan that is a leg, or that was held up short of its end: the next plan sees farther, as the
 	// retrievers around the character are loaded where it now is
-	bool atLast = data.Next + 1 == points.size() && flatDistance(pos, points[data.Next]) <= s_PathPointReach;
+	bool atLast = data.Next + 1 == points.size() && atPoint(pos, points[data.Next]);
 	if (atLast && (data.Plan.Leg || !data.Plan.Complete))
 	{
 		// a plan held up short of its end gives the same plan from there: that counts as a stall
@@ -1180,20 +1612,20 @@ const char *walkPath(CMoveData &data, TTime now)
 		data.LastLook = now;
 		CPathPlanner planner;
 		CEntityCL *e = data.ToEntity ? moveEntity(data) : nullptr;
-		if (planner.init(pos, points.back(), e != nullptr ? e->getPrimitive() : nullptr))
+		if (planner.init(pos, points.back().Pos, e != nullptr ? e->getPrimitive() : nullptr))
 		{
 			NLPACS::UGlobalPosition self = planner.selfPosition(), reached;
 			for (uint j = std::min((uint)points.size() - 1, data.Next + 4); j > data.Next; --j)
-				if (flatDistance(pos, points[j]) <= s_PathLookAhead && planner.moveClear(self, points[j], s_PathSlack, reached))
+				if (flatDistance(pos, points[j].Pos) <= s_PathLookAhead && planner.moveClear(self, points[j], s_PathSlack, reached))
 				{
 					data.Next = j;
-					data.BestToNext = flatDistance(pos, points[j]);
+					data.BestToNext = flatDistance(pos, points[j].Pos);
 					data.NextProgress = now;
 					break;
 				}
 		}
 	}
-	double toNext = flatDistance(pos, points[data.Next]);
+	double toNext = flatDistance(pos, points[data.Next].Pos);
 	if (toNext < data.BestToNext - 0.2)
 	{
 		data.BestToNext = toNext;
@@ -1205,7 +1637,7 @@ const char *walkPath(CMoveData &data, TTime now)
 			return "blocked";
 		replanMove(data, now);
 	}
-	turnToward(data, data.Plan.Points[data.Next]);
+	turnToward(data, data.Plan.Points[data.Next].Pos);
 	return nullptr;
 }
 
@@ -1269,22 +1701,40 @@ void finishMove(CCtrlCall &call, CMoveData &data, const char *result)
 	if (UserEntity->viewMode() == CUserEntity::ThirdPV && !turnHoldsCamera() && fabs(data.CameraOffset) < 1e-3
 	    && fabs(normaliseRadians(UserControls.getCameraDeltaYaw())) > 1e-3)
 		UserControls.resetSmoothCameraDeltaYaw();
+	double distance = moveDistance(data);
+	CEntityCL *e = data.ToEntity ? moveEntity(data) : nullptr;
+	// a move that ends at its target's place on the ground, but below or above it: another floor (or a ledge), which
+	// the character did not reach
+	bool there = strcmp(result, "arrived") == 0 || strcmp(result, "blocked") == 0;
+	bool hasTarget = e != nullptr || (!data.ToEntity && data.HasZ);
+	CVectorD targetPos = e != nullptr ? e->pos() : data.Point;
+	if (there && hasTarget && !sameLevel(UserEntity->pos(), targetPos)
+	    && (e != nullptr ? distanceToStop(e) <= data.Distance + 0.3 : distance >= 0 && distance <= data.Distance))
+		result = "another floor";
+	// held where it stands since the plan began, with no move of its own size out: wedged
+	else if (strcmp(result, "blocked") == 0 && data.Plan.Wedged && flatDistance(UserEntity->pos(), data.Plan.Start) < 0.5)
+		result = "wedged";
 	CJsonValue r = CJsonValue::object();
 	r.set("result", result);
 	r.set("pos", posJson(UserEntity->pos()));
-	double distance = moveDistance(data);
 	if (distance >= 0)
 		r.set("distance", round2(distance));
-	CEntityCL *e = data.ToEntity ? moveEntity(data) : nullptr;
-	if (e != nullptr)
-		r.set("distance_to_stop", round2(distanceToStop(e)));
+	if (strcmp(result, "another floor") == 0)
+		r.set("heights", CJsonValue::object().set("character", round2(UserEntity->pos().z)).set("target", round2(targetPos.z)));
+	if (data.ToEntity)
+	{
+		// the entity moved to, as the go_to found it: its dataset is what world.entities names it by
+		r.set("entity", CJsonValue::object().set("slot", data.Slot).set("dataset", data.Dataset).set("name", data.Name));
+		if (e != nullptr)
+			r.set("distance_to_stop", round2(distanceToStop(e)));
+	}
 	if (data.Attacker != CLFECOMMON::INVALID_SLOT)
 	{
 		CEntityCL *a = EntitiesMngr.entity(data.Attacker);
 		r.set("attacker", a != nullptr ? entityJson(data.Attacker, a) : CJsonValue::object().set("slot", data.Attacker));
 	}
 	if (!data.Plan.Search.empty())
-		r.set("path", pathJson(data.Plan, data.Replans, data.Legs));
+		r.set("path", pathJson(data.Plan, data.Replans, data.Legs, data.Details));
 	else if (data.UsePath && data.ToEntity)
 		r.set("path", "not needed: a straight move reached the entity");
 	r.set("elapsed_ms", (sint64)call.getElapsed());
@@ -1320,24 +1770,30 @@ void methodGoTo(CCtrlCall &call)
 	}
 	bool stopWhenAttacked = attackedArg.getBool(true);
 	bool toPoint = !args.get("x").isNull() || !args.get("y").isNull();
-	double x = 0, y = 0;
+	double x = 0, y = 0, z = 0;
 	uint slot = 0;
+	CEntityCL *target = nullptr;
 	if (toPoint)
 	{
-		if (!readPoint(call, args, x, y))
+		if (!readPoint(call, args, x, y) || !readNumber(call, args, "z", s_MaxCoordinate, z))
 			return;
 	}
 	else
 	{
-		CEntityCL *e = findEntity(call, slot);
-		if (e == nullptr)
+		if (!args.get("z").isNull())
+		{
+			call.fail("z goes with a point x, y: an entity's height is its own");
 			return;
-		if (e == UserEntity)
+		}
+		target = findEntity(call, slot);
+		if (target == nullptr)
+			return;
+		if (target == UserEntity)
 		{
 			call.fail("that is the character itself");
 			return;
 		}
-		if (!checkSelectable(call, slot, e))
+		if (!checkSelectable(call, slot, target))
 			return;
 	}
 	// one move at a time, as the character has one: the open one ends here, and the new one brings the camera to the
@@ -1352,7 +1808,9 @@ void methodGoTo(CCtrlCall &call)
 	}
 	CMoveData *data = new CMoveData(call);
 	TTime now = CTime::getLocalTime();
-	data->Distance = std::max(0.5, distance);
+	// to a point, as near as asked down to 0.2 m (a teleport pad); to an entity, a tolerance around its stop place
+	data->Distance = std::max(toPoint ? 0.2 : 0.5, distance);
+	data->Details = args.get("details").getBool(false);
 	data->Range = std::max(0.0, range);
 	data->Deadline = now + (TTime)(std::max(1.0, std::min(600.0, timeout)) * 1000.0);
 	data->LastProgress = now;
@@ -1365,12 +1823,13 @@ void methodGoTo(CCtrlCall &call)
 	listAttackers(data->Attackers);
 	if (toPoint)
 	{
-		data->Point = CVectorD(x, y, UserEntity->pos().z);
+		data->HasZ = !args.get("z").isNull();
+		data->Point = CVectorD(x, y, data->HasZ ? z : UserEntity->pos().z);
 		if (usePath)
 		{
 			data->Pathing = true;
 			replanMove(*data, now);
-			turnToward(*data, data->Plan.Points[0]);
+			turnToward(*data, data->Plan.Points[0].Pos);
 		}
 		else
 		{
@@ -1383,6 +1842,8 @@ void methodGoTo(CCtrlCall &call)
 	{
 		data->ToEntity = true;
 		data->Slot = slot;
+		data->Dataset = target->dataSetId();
+		data->Name = target->getDisplayName();
 		// already within the range asked for: the entity becomes the target, as a click makes it, and the character
 		// stays where it is
 		if (data->Range > 0 && moveDistance(*data) >= 0 && moveDistance(*data) <= data->Range)
@@ -1393,9 +1854,8 @@ void methodGoTo(CCtrlCall &call)
 			delete data;
 			return;
 		}
-		CEntityCL *e = EntitiesMngr.entity(slot);
-		// a path while a straight move does not reach the entity; then, or at once, the client's move
-		if (usePath && !straightReaches(e, s_PathEntityReach))
+		// a path while a straight move does not reach the entity (on its level); then, or at once, the client's move
+		if (usePath && !straightReaches(target, s_PathEntityReach))
 		{
 			data->Pathing = true;
 			if (UserEntity->selection() != slot)
@@ -1403,7 +1863,7 @@ void methodGoTo(CCtrlCall &call)
 			replanMove(*data, now);
 			data->LastEntityReplan = now;
 			data->BestToEntity = moveDistance(*data);
-			turnToward(*data, data->Plan.Points[0]);
+			turnToward(*data, data->Plan.Points[0].Pos);
 			UserControls.autowalkState(true);
 			data->Walking = true;
 		}
@@ -1489,8 +1949,10 @@ void pollGoTo(CCtrlCall &call)
 		}
 		// at the client's stop place for the entity (a merchant across his counter), or with the entity in reach of a
 		// straight move: the client's move takes over, and ends at once in the first case, there
+		// (on its level: the stop place on the floor below is not there, and the path goes on, up its stairs)
 		CEntityCL *e = moveEntity(data);
-		bool handOver = distanceToStop(e) <= data.Distance + 0.3;
+		bool atStop = distanceToStop(e) <= data.Distance + 0.3;
+		bool handOver = atStop && sameLevel(UserEntity->pos(), e->pos());
 		if (!handOver && now - data.LastEntityLook >= s_PathLookEvery)
 		{
 			data.LastEntityLook = now;
@@ -1499,6 +1961,12 @@ void pollGoTo(CCtrlCall &call)
 		if (handOver)
 		{
 			startEntityMove(data, false);
+			return;
+		}
+		// under or over the entity with no more path to walk: another floor (finishMove)
+		if (atStop && !pathGoesOn(data))
+		{
+			finishMove(call, data, "arrived");
 			return;
 		}
 		if (flatDistance(e->pos(), data.PlannedFor) > s_PathEntityMoved && now - data.LastEntityReplan >= s_PathEntityReplanEvery)
@@ -1544,7 +2012,9 @@ void pollGoTo(CCtrlCall &call)
 			finishMove(call, data, "interrupted");
 			return;
 		}
-		if (distance <= data.Distance + 0.3)
+		// within the distance on the ground, and on the point's level when its height was given; below or above it, the
+		// path goes on while it has points (a stair), else the move ends on another floor (finishMove)
+		if (distance <= data.Distance && (!data.HasZ || sameLevel(UserEntity->pos(), data.Point) || !pathGoesOn(data)))
 		{
 			finishMove(call, data, "arrived");
 			return;
@@ -1983,6 +2453,8 @@ void methodCollision(CCtrlCall &call)
 		return;
 	}
 	bool asSvg = format == "svg";
+	// the primitives and the entities as a list beside the picture: with json, or with details
+	bool lists = !asSvg || args.get("details").getBool(false);
 	// each of the edges, the primitives and the entities: at most this many
 	uint max = (uint)std::max((sint64)1, std::min((sint64)50000, args.get("max").getInt(5000)));
 	bool wantBorders = true, wantPrimitives = true, wantEntities = true;
@@ -2008,7 +2480,8 @@ void methodCollision(CCtrlCall &call)
 			wantEntities = wantEntities || l == "entities";
 		}
 	}
-	bool typeWanted[6] = { true, true, true, true, true, true };
+	// the cell borders by default not: they never hold a move up
+	bool typeWanted[6] = { true, true, false, true, true, true };
 	const CJsonValue &types = args.get("types");
 	if (!types.isNull() && !types.isArray())
 	{
@@ -2180,7 +2653,7 @@ void methodCollision(CCtrlCall &call)
 			shapes += toString("<circle cx='%.2f' cy='%.2f' r='0.4' fill='#06c'/><text x='%.2f' y='%.2f' font-size='%.2f' fill='#036'>", e->pos().x, -e->pos().y, e->pos().x + 0.6, -e->pos().y,
 			    radius / 40.0);
 			shapes += escaped + "</text>";
-			entities.push(CJsonValue::object().set("slot", i).set("name", name).set("type", typeName(e)).set("pos", posJson(e->pos())));
+			entities.push(CJsonValue::object().set("slot", i).set("dataset", (uint32)e->dataSetId()).set("name", name).set("type", typeName(e)).set("pos", posJson(e->pos())));
 		}
 	}
 
@@ -2193,16 +2666,20 @@ void methodCollision(CCtrlCall &call)
 	CJsonValue r = CJsonValue::object();
 	r.set("centre", posJson(centre));
 	r.set("radius", radius);
+	// the edges drawn, by the types there are
 	CJsonValue countJson = CJsonValue::object();
 	for (uint t = 0; t < 6; ++t)
-		countJson.set(s_EdgeNames[t], counts[t]);
+		if (counts[t] > 0)
+			countJson.set(s_EdgeNames[t], counts[t]);
 	r.set("edges", countJson);
-	r.set("heights", toString("%u lines with real heights, %u without (no ordered chains loaded there; exterior mesh edges and doors always have theirs)", heightsKnown, heightsUnknown));
-	r.set("covers", "the retrievers loaded around the centre: the streamed zones, not the whole radius far from the character");
-	r.set("primitives", primitives);
-	r.set("entities", entities);
+	if (!asSvg)
+		r.set("heights", toString("%u lines with real heights, %u without (no ordered chains loaded there)", heightsKnown, heightsUnknown));
+	if (lists)
+	{
+		r.set("primitives", primitives);
+		r.set("entities", entities);
+	}
 	bool truncated = omittedEdges > 0 || omittedPrimitives > 0 || omittedEntities > 0;
-	r.set("truncated", truncated);
 	if (truncated)
 		r.set("omitted", CJsonValue::object().set("edges", omittedEdges).set("primitives", omittedPrimitives).set("entities", omittedEntities).set("max", max));
 	if (!asSvg)
@@ -2910,67 +3387,104 @@ std::string worldAttention()
 
 void registerWorldMethods(CCtrlEndpoint &endpoint)
 {
-	endpoint.addMethod(new CCtrlFunctionMethod("world.self", "The character: name, slot, dataset id, position, heading, mode, continent, autowalk, and its target.", CCtrlSchema(), true, methodSelf));
-	endpoint.addMethod(new CCtrlFunctionMethod("world.entities",
-	    "The entities in vision, nearest first: slot, name (name_arrived false while its string is on its way), type (player, npc, fauna, forage_source), sheet, position, distance, heading, mode.",
+	// the world methods check their arguments against their schemas (newMethod)
+	endpoint.addMethod(newMethod("world.self",
+	    "The character: name, slot, dataset id, position, heading, mode, continent, autowalk, and its target (as world.entities gives an entity).", CCtrlSchema(), true,
+	    methodSelf));
+	// how the methods that act on an entity name it
+	static const char *const s_EntityIds = " An entity is named by dataset (the id world.entities gives, which stays with the entity while it exists), by slot (which the client gives to "
+	                                       "another entity once this one leaves the vision: a slot listed a while ago may hold another entity now; with dataset too, a slot that changed hands "
+	                                       "is refused), or by name (the nearest living entity of that name, or a corpse too with dead true); a name given with a slot or a dataset must be "
+	                                       "the entity's. Vision ends about 100 m away, and those in another building or room are not in it.";
+	endpoint.addMethod(newMethod("world.entities",
+	    "The entities in vision, nearest first: slot, dataset (the id that stays with the entity, where a slot is given to another entity once it leaves "
+	    "the vision: world.target, world.go_to and world.face take it), name (name_arrived false while its string is on its way), type (player, npc, fauna, "
+	    "forage_source), x, y, distance on the ground; mode only when not NORMAL (DEATH: a corpse), z only when the entity is on another level than the "
+	    "character (more than 2 m above or below). details adds z, mode, sheet and heading to each. count is how many matched, truncated is there when max "
+	    "left some out.",
 	    CCtrlSchema()
 	        .number("radius", "Metres around the character (100 by default).")
 	        .choice("type", "player|npc|fauna|forage_source|entity", "Only this type.")
 	        .str("contains", "Only names containing this.")
-	        .integer("max", "At most this many (100 by default)."),
+	        .integer("max", "At most this many (100 by default).")
+	        .boolean("details", "Each entity with z, mode, sheet and heading."),
 	    true, methodEntities));
-	endpoint.addMethod(new CCtrlFunctionMethod("world.target",
-	    "Targets an entity by slot or name (the nearest of that name), as a click on it does: only one a player can select, not the character's mount. none clears the target.",
-	    CCtrlSchema().integer("slot", "The slot.").str("name", "Or the name.").boolean("none", "Clear the target."), false, methodTarget));
-	endpoint.addMethod(new CCtrlFunctionMethod("world.go_to",
-	    "Moves the character to a point (x, y) or an entity (slot or name). To a point it walks along a planned path: PACS's path search over the surfaces of the collision (around walls and "
-	    "cliffs), its points joined by the moves the character's cylinder really makes (which meet the walls of buildings, whose doors lead in, and the static primitives: sacks, barrels, "
-	    "stalls), with a search over a grid of such moves where a straight one is held up. The character turns toward each point and walks (the autowalk), takes a later point it reaches "
-	    "straight, and plans again from where it is when it gains on no point for 2 s, or when a plan ends short of its end: 4 replans at most for the whole move, all legs together, "
-	    "then blocked. Only the collision loaded around the character (400 m) is known: a target farther than 250 m is reached in legs, each planned at the end of the one before. To "
-	    "an entity it walks such a path while a straight move does not reach the entity and the character is not at the client's stop place for it (planned again when the entity "
-	    "moved 5 m, at most every 3 s; such a replan that brought the character no nearer counts with the 4), then the client's own move takes over: the entity becomes the target, as "
-	    "a click makes it, and the client's move stops where it puts the character for that entity: its size and the character's reach away (distance_to_stop in the answer), not "
-	    "nearer. path false walks in a straight line instead, sliding along what it meets, and to an entity uses only the client's move. Hostile creatures are not avoided. One move at "
-	    "a time: a second go_to or world.stop ends the first. Answers with the final position, the path and the result. path is an object when a path was planned: search (surfaces: "
-	    "PACS found one; straight: it did not, or the move needed none; none: no collision data), complete (it reaches its end), points (at most 64), point_count, length, "
-	    "grid_searches, moves_tested (the moves of the cylinder the plan tried), static_primitives (those it went around), plan_ms, replans, leg_end for a leg and legs_before (the "
-	    "legs walked before it); it is a text when a straight move reached the entity and no path was needed. The result: arrived, attacked (something started fighting the "
-	    "character: attacker describes it as world.entities does), the character died, blocked (no progress for 3 s, or for a path its replans used up), timed out, "
-	    "interrupted (a key or another action ended the move), target changed, teleported, the entity left the vision, replaced by another world.go_to, stopped by world.stop. "
-	    "A dead character does not move: the call fails.",
+	endpoint.addMethod(newMethod("world.target",
+	    std::string("Targets an entity, as a click on it does: only one a player can select, not the character's mount. none clears the target. Answers with "
+	                "the target as world.entities gives it.")
+	        + s_EntityIds,
 	    CCtrlSchema()
-	        .integer("slot", "The entity's slot.")
+	        .integer("dataset", "The entity's dataset id.")
+	        .integer("slot", "Or its slot.")
 	        .str("name", "Or its name.")
+	        .boolean("dead", "With name: a corpse counts too (to loot or quarter one); without, the nearest living one.")
+	        .boolean("none", "Clear the target."),
+	    false, methodTarget));
+	endpoint.addMethod(newMethod("world.go_to",
+	    std::string(
+	        "Moves the character to a point (x, y, and z to pick a floor) or an entity, along a planned path: PACS's path search over the surfaces of the "
+	        "collision (around walls and cliffs, up the stairs of a building to the floor of the target), its points joined by the moves the character's "
+	        "cylinder really makes (which meet the walls of buildings and the static primitives: sacks, barrels, stalls), with a grid search where a straight "
+	        "one is held up. The character turns toward each point and walks (the autowalk), and plans again when it gains on no point for 2 s or a plan "
+	        "ends short of its end: 4 replans at most for the whole move, then blocked. Only the collision loaded around the character (400 m) is known: a "
+	        "target farther than 250 m is reached in legs, each ending at the place toward the target that the path search reaches (100 to 250 m ahead, up "
+	        "to 60 degrees aside). To a point, the last leg goes straight to the point itself, and the move ends within distance of it on the ground (2 m "
+	        "by default; a teleport pad or another small trigger wants 0.3); with z, on its level too. To an entity, the path goes while a straight move "
+	        "does not reach the entity on its level, then the client's own move takes over: the entity becomes the target, as a click makes it, and the "
+	        "move stops where the client puts the character for that entity (its size and the character's reach away: distance_to_stop), or within "
+	        "range when given. path false walks in a straight line, sliding along what it meets, and to an entity uses only the client's move. Hostile "
+	        "creatures are not avoided. One move at a time: a second go_to or world.stop ends the first.")
+	        + s_EntityIds
+	        + " The answer: result, pos, distance (on the ground), entity (slot, dataset and name of the one moved to), heights (of the character and the "
+	          "target, for another floor), attacker (as world.entities gives it), and path when one was planned: search (surfaces: PACS found a way; "
+	          "straight: it did not, or the move needed none; none: no collision data), complete (the plan reaches its end), why (what stopped it short), "
+	          "held_by (for wedged), length, replans, legs_before, leg_end; details adds its points (x, y, and z where the floor counts) and how it was "
+	          "made. The result: arrived; another floor (the move ended at the target's place on the ground, more than 2 m below or above it: no way up or "
+	          "down was found); wedged (no move of the character's size leaves where it stands: held_by says what holds it); blocked (no progress for 3 s, "
+	          "or for a path its replans used up); attacked (something started fighting the character); the character died; timed out; interrupted (a key "
+	          "or another action ended the move); target changed; teleported; the entity left the vision; replaced by another world.go_to; stopped by "
+	          "world.stop. A dead character does not move: the call fails.",
+	    CCtrlSchema()
+	        .integer("dataset", "The entity's dataset id.")
+	        .integer("slot", "Or its slot.")
+	        .str("name", "Or its name.")
+	        .boolean("dead", "With name: a corpse counts too; without, the nearest living one.")
 	        .number("x", "Or a point: x in metres.")
 	        .number("y", "And y.")
-	        .number("distance", "To a point: how close to stop (2 m by default). To an entity: how near its stop place a move that something holds up counts as there.")
-	        .number("range", "To an entity: stop as soon as the character is within this many metres of it, centre to centre on the ground (a spell's range), before the client's stop place; "
-	                         "the answer's distance is the one to compare with it. 0 or absent: the client's stop place. Not used for a point.")
+	        .number("z", "With a point: its height, which picks the floor where floors lie over each other and makes the move end on that level (world.entities "
+	                     "gives an entity's z with details). Without, the point is taken on the character's level.")
+	        .number("distance", "To a point: how near to stop on the ground (2 m by default, 0.2 at least). To an entity: how near its stop place a move that something "
+	                            "holds up counts as there.")
+	        .number("range", "To an entity: stop as soon as the character is within this many metres of it, centre to centre on the ground (a spell's range), before the "
+	                         "client's stop place; the answer's distance is the one to compare with it. 0 or absent: the client's stop place.")
 	        .number("timeout_seconds", "How long at most (60 by default, 600 at most).")
 	        .boolean("path", "Plan a path around what is in the way (true, the default) or go straight (false).")
 	        .boolean("stop_when_attacked", "End the move with attacked when an NPC, a creature or a hostile player starts fighting the character (true, the default); "
 	                                       "those fighting it when the move began, while they go on fighting, and the entity the move goes to do not end it. false: walk on "
-	                                       "regardless."),
+	                                       "regardless.")
+	        .boolean("details", "The path in the answer with its points and how it was made."),
 	    false, methodGoTo, pollGoTo, cancelGoTo));
-	endpoint.addMethod(new CCtrlFunctionMethod("world.stop", "Stops a move and the autowalk, and ends a world.go_to under way.", CCtrlSchema(), false, methodStop));
-	endpoint.addMethod(new CCtrlFunctionMethod("world.face",
-	    "Turns the character toward an entity (slot or name), a point (x, y) or a heading in degrees, and the camera with it unless keep_camera. The turn takes duration_ms "
-	    "(300 by default, eased in and out as a player's mouse turns it; 0 for at once) and the call answers when it is done. Another world.face or camera.set ends it (interrupted); "
-	    "so do the player's mouse or keys turning the character or the camera, and a teleport; during a world.go_to the character's heading is the move's (the camera still turns). "
-	    "Fails when the character leaves the game during the turn.",
+	endpoint.addMethod(newMethod("world.stop", "Stops a move and the autowalk, and ends a world.go_to under way.", CCtrlSchema(), false, methodStop));
+	endpoint.addMethod(newMethod("world.face",
+	    std::string("Turns the character toward an entity, a point (x, y) or a heading in degrees, and the camera with it unless keep_camera. The turn takes "
+	                "duration_ms (300 by default, eased in and out as a player's mouse turns it; 0 for at once) and the call answers when it is done. Another "
+	                "world.face or camera.set ends it (interrupted); so do the player's mouse or keys turning the character or the camera, and a teleport; during "
+	                "a world.go_to the character's heading is the move's (the camera still turns). Fails when the character leaves the game during the turn.")
+	        + s_EntityIds,
 	    CCtrlSchema()
-	        .integer("slot", "The entity's slot.")
+	        .integer("dataset", "The entity's dataset id.")
+	        .integer("slot", "Or its slot.")
 	        .str("name", "Or its name.")
+	        .boolean("dead", "With name: a corpse counts too; without, the nearest living one.")
 	        .number("x", "Or a point.")
 	        .number("y", "Its y.")
 	        .number("heading", "Or a heading, degrees counterclockwise from east.")
 	        .boolean("keep_camera", "Leave the camera where it looks.")
 	        .number("duration_ms", "How long the turn takes: 300 by default, 0 for at once (a picture taken right after), 10000 at most."),
 	    false, methodFace, pollTurn));
-	endpoint.addMethod(new CCtrlFunctionMethod("camera.get", "The camera: heading, its offset from the character's heading, pitch, distance, first person, position.", CCtrlSchema(), true,
+	endpoint.addMethod(newMethod("camera.get", "The camera: heading, its offset from the character's heading, pitch, distance, first person, position.", CCtrlSchema(), true,
 	    methodCameraGet));
-	endpoint.addMethod(new CCtrlFunctionMethod("camera.set",
+	endpoint.addMethod(newMethod("camera.set",
 	    "Sets the camera as the player moves it: pitch (degrees, up positive), distance (metres), offset from the character's heading (degrees), look_at {x, y} (turns the character), or reset "
 	    "(behind the character, level: for a camera that started pitched up). The distance follows the mouse wheel's rules: the view from behind, from the shortest the configuration allows "
 	    "to the longest the place allows, and refused inside a building that keeps the view from the eyes. The change takes duration_ms (300 by default, eased in and out; 0 for at once) "
@@ -2984,20 +3498,23 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	        .boolean("reset", "Behind the character, level.")
 	        .number("duration_ms", "How long the change takes: 300 by default, 0 for at once (a picture taken right after), 10000 at most."),
 	    false, methodCameraSet, pollTurn));
-	endpoint.addMethod(new CCtrlFunctionMethod("world.collision",
-	    "A top-down picture of the collision around the character, what Ctrl+Alt+O draws, as SVG in world metres (north up): walls (red), boundaries between walkable surfaces (green), retriever cell borders (gray), "
-	    "water edges (blue), exterior mesh edges (orange), doors (magenta); move primitives (static red, moving yellow, triggers gray; a static one says in json whether it stops the character, as "
-	    "the move container tests two primitives); entities with names; the character as a triangle along its heading. "
-	    "layers and types filter it; format json gives the lines with their heights where known. Only loaded retrievers are covered; exterior mesh edges and doors come for a whole retriever "
-	    "and are cut to the square here. max bounds each of edges, primitives and entities, and truncated with omitted says what was left out.",
+	endpoint.addMethod(newMethod("world.collision",
+	    "A top-down picture of the collision around the character, what Ctrl+Alt+O draws, as SVG in world metres (north up): walls (red), boundaries between walkable surfaces (green), "
+	    "water edges (blue), exterior mesh edges (orange), doors (magenta), and retriever cell borders (gray) only when types asks for them, as they never hold a move up; move "
+	    "primitives (static red, moving yellow, triggers gray); entities with names; the character as a triangle along its heading. Only the retrievers loaded around the centre "
+	    "are covered (the streamed zones, not the whole radius far from the character); exterior mesh edges and doors come for a whole retriever and are cut to the square here. "
+	    "layers and types filter it. format json gives the lines with their heights where known instead of the picture, and the primitives (a static one says whether it stops "
+	    "the character, as the move container tests two primitives) and the entities (slot, dataset, name, type, position) as lists, which details adds to the picture too. "
+	    "max bounds each of edges, primitives and entities; omitted says what was left out.",
 	    CCtrlSchema()
 	        .number("radius", "Metres around the centre (30 by default, 200 at most).")
 	        .number("x", "The centre, x (the character by default).")
 	        .number("y", "Its y.")
 	        .strings("layers", "borders, primitives, entities (all by default).")
-	        .any("types", "Edge types to keep: numbers 0-5 or names (wall, surface_boundary, cell_border, water_edge, exterior_edge, door).")
+	        .any("types", "Edge types to keep: numbers 0-5 or names (wall, surface_boundary, cell_border, water_edge, exterior_edge, door); all but cell_border by default.")
 	        .choice("format", "svg|json", "svg (the default) or json.")
-	        .integer("max", "At most this many edges, and as many primitives and entities (5000 by default, 50000 at most)."),
+	        .integer("max", "At most this many edges, and as many primitives and entities (5000 by default, 50000 at most).")
+	        .boolean("details", "With svg: the primitives and the entities as lists too."),
 	    true, methodCollision));
 	// the map methods check their arguments against their schemas (newMethod)
 	const std::string typeChoice = userLandMarkTypeList("|");
