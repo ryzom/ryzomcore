@@ -158,7 +158,7 @@ public:
 	CStringShared		_AHDropParams;
 	IActionHandler		*_AHOnCannotDrop;
 	CStringShared		_AHCannotDropParams;
-	// run on a slot whose oncandrop refused a drop on it, to tell the player why (params: params_droprefused|src=id)
+	// run on a slot whose oncandrop refused a drop on it, to tell the player why (params as for oncandrop)
 	IActionHandler		*_AHOnDropRefused;
 	CStringShared		_AHDropRefusedParams;
 

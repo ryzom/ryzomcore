@@ -3237,7 +3237,17 @@ bool CDBCtrlSheet::handleEvent (const NLGUI::CEventDescriptor &event)
 								// let the slot tell why it refused; the source still gets its oncannotdrop below
 								string params = string("src=") + _Id;
 								if (!pCSdest->_AHDropRefusedParams.empty())
-									params = pCSdest->_AHDropRefusedParams.toString() + "|" + params;
+								{
+									if (CAHManager::getInstance()->getAHName(pCSdest->_AHOnDropRefused) == "lua")
+									{
+										params = pCSdest->_AHDropRefusedParams;
+										strFindReplace(params, "%src", _Id);
+									}
+									else
+									{
+										params = pCSdest->_AHDropRefusedParams.toString() + "|" + params;
+									}
+								}
 								CAHManager::getInstance()->runActionHandler(pCSdest->_AHOnDropRefused, pCSdest, params);
 							}
 						}
