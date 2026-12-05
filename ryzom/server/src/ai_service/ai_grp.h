@@ -263,6 +263,9 @@ public:
 	std::string getEventParamString(uint32 i) { if (i >= _EventParams.size()) return ""; return _EventParams[i]; }
 	float getEventParamFloat(uint32 i) { if (i >= _EventParams.size()) return 0.0f; return (float)atof(_EventParams[i].c_str()); }
 
+	/// Notes a reason why a bot of the group found no path: true the first time, so that each is logged once per group
+	bool isNewNoPathReason(const std::string &reason) { return m_NoPathReasons.insert(reason).second; }
+
 	float				_AggroRange;
 	uint32				_UpdateNbTicks;
 	
@@ -278,6 +281,10 @@ protected:
 	RYAI_MAP_CRUNCH::TAStarFlag _DenyFlags;
 
 	std::vector<std::string> _EventParams;
+
+private:
+	/// The reasons already logged why bots of the group found no path (a few path finding outcomes at most)
+	std::set<std::string> m_NoPathReasons;
 };
 
 /****************************************************************************/

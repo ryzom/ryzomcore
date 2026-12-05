@@ -4175,8 +4175,8 @@ static void warnFollowNoPath(const char *profileName, const CSpawnBotNpc &bot, c
 	if (CFollowPath::getInstance()->lastReason() == CFollowPath::FNP_NOT_INITIALIZED)
 		reason += "::" + RYAI_MAP_CRUNCH::CWorldMap::toString(CWorldContainer::getWorldMap()._LastFASPReason);
 	const CBotNpc &persistent = bot.getPersistent();
-	static std::set<std::string> s_Warned;
-	if (!s_Warned.insert(persistent.getOwner()->getAliasFullName() + " " + reason).second)
+	// the group keeps the reasons it logged: groups made at run time can share a name
+	if (!persistent.getOwner()->isNewNoPathReason(reason))
 		return;
 
 	// the heights are in millimetres, 0 for a position without a valid layer
