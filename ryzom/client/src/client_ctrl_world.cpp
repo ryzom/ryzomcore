@@ -932,6 +932,11 @@ public:
 	CVectorD PlannedFor;
 	TTime LastEntityReplan;
 	double BestToEntity;
+	// the move ends when something starts fighting the character ("stop_when_attacked"); those fighting it when the
+	// move began, and still now, do not end it (a move away from them); the slot of the one that ended it
+	bool StopWhenAttacked;
+	std::vector<uint> Attackers;
+	uint Attacker;
 
 	CMoveData(CCtrlCall &call)
 	    : Call(&call)
@@ -954,6 +959,8 @@ public:
 	    , Legs(0)
 	    , LastEntityReplan(0)
 	    , BestToEntity(0)
+	    , StopWhenAttacked(true)
+	    , Attacker(CLFECOMMON::INVALID_SLOT)
 	{
 	}
 
@@ -1146,6 +1153,28 @@ bool ownEntityMove(const CMoveData &data)
 	return data.ToEntity && !data.Pathing && UserEntity->moveTo() && UserEntity->targetSlot() == data.Slot;
 }
 
+/// The entities that fight the character: in a fight with it as their target; a player in a fight who selects it (a
+/// team mate healing it) only when hostile (PvP, a duel); an NPC or a creature whether it can be attacked or not
+void listAttackers(std::vector<uint> &slots)
+{
+	slots.clear();
+	if (UserEntity == nullptr)
+		return;
+	for (uint slot = 0; slot < slotCount(); ++slot)
+	{
+		if (slot == UserEntity->slot())
+			continue;
+		CEntityCL *e = EntitiesMngr.entity(slot);
+		if (e == nullptr || e->isDead() || e->targetSlot() != UserEntity->slot())
+			continue;
+		if (e->isPlayer() && !e->isEnemy())
+			continue;
+		if (e->mode() != MBEHAV::COMBAT && e->mode() != MBEHAV::COMBAT_FLOAT)
+			continue;
+		slots.push_back(slot);
+	}
+}
+
 /// Answers a go_to and ends its move: only its own, as one the player started since (another target, the autowalk
 /// turned off) is theirs
 void finishMove(CCtrlCall &call, CMoveData &data, const char *result)
@@ -1166,6 +1195,11 @@ void finishMove(CCtrlCall &call, CMoveData &data, const char *result)
 	CEntityCL *e = data.ToEntity ? moveEntity(data) : nullptr;
 	if (e != nullptr)
 		r.set("distance_to_stop", round2(distanceToStop(e)));
+	if (data.Attacker != CLFECOMMON::INVALID_SLOT)
+	{
+		CEntityCL *a = EntitiesMngr.entity(data.Attacker);
+		r.set("attacker", a != nullptr ? entityJson(data.Attacker, a) : CJsonValue::object().set("slot", data.Attacker));
+	}
 	if (!data.Plan.Search.empty())
 		r.set("path", pathJson(data.Plan, data.Replans, data.Legs));
 	else if (data.UsePath && data.ToEntity)
@@ -1178,6 +1212,11 @@ void methodGoTo(CCtrlCall &call)
 {
 	if (!requireInGame(call))
 		return;
+	if (UserEntity->isDead())
+	{
+		call.fail("the character is dead: it respawns or is revived first");
+		return;
+	}
 	const CJsonValue &args = call.getArgs();
 	double distance = 2.0, timeout = 60.0, range = 0.0;
 	if (!readNumber(call, args, "distance", 1000, distance) || !readNumber(call, args, "timeout_seconds", 1e6, timeout)
@@ -1190,6 +1229,13 @@ void methodGoTo(CCtrlCall &call)
 		return;
 	}
 	bool usePath = pathArg.getBool(true);
+	const CJsonValue &attackedArg = args.get("stop_when_attacked");
+	if (!attackedArg.isNull() && !attackedArg.isBool())
+	{
+		call.fail("stop_when_attacked is true (the default: the move ends when something starts fighting the character) or false");
+		return;
+	}
+	bool stopWhenAttacked = attackedArg.getBool(true);
 	bool toPoint = !args.get("x").isNull() || !args.get("y").isNull();
 	double x = 0, y = 0;
 	uint slot = 0;
@@ -1222,6 +1268,8 @@ void methodGoTo(CCtrlCall &call)
 	data->LastProgress = now;
 	data->LastPos = UserEntity->pos();
 	data->UsePath = usePath;
+	data->StopWhenAttacked = stopWhenAttacked;
+	listAttackers(data->Attackers);
 	if (toPoint)
 	{
 		data->Point = CVectorD(x, y, UserEntity->pos().z);
@@ -1294,6 +1342,31 @@ void pollGoTo(CCtrlCall &call)
 		return;
 	}
 	data.LastPos = UserEntity->pos();
+	if (UserEntity->isDead())
+	{
+		finishMove(call, data, "the character died");
+		return;
+	}
+	// something that starts fighting the character ends the move, so the caller answers it at once; the entity the
+	// move goes to does not (the move is to reach it)
+	if (data.StopWhenAttacked)
+	{
+		std::vector<uint> attackers;
+		listAttackers(attackers);
+		for (uint i = 0; i < attackers.size(); ++i)
+		{
+			if (data.ToEntity && attackers[i] == data.Slot)
+				continue;
+			if (std::find(data.Attackers.begin(), data.Attackers.end(), attackers[i]) == data.Attackers.end())
+			{
+				data.Attacker = attackers[i];
+				finishMove(call, data, "attacked");
+				return;
+			}
+		}
+		// one that stops fighting and starts again ends the move then
+		data.Attackers.swap(attackers);
+	}
 	double distance = moveDistance(data);
 	if (distance < 0)
 	{
@@ -1854,23 +1927,14 @@ std::string worldAttention()
 			text += (text.empty() ? "" : "; ") + about;
 	}
 	// what fights the character: a creature hitting it from behind is otherwise only seen in its hit points
+	std::vector<uint> attackerSlots;
+	listAttackers(attackerSlots);
 	std::string attackers;
-	uint attackerCount = 0;
-	for (uint slot = 0; slot < slotCount(); ++slot)
+	uint attackerCount = (uint)attackerSlots.size();
+	for (uint i = 0; i < attackerCount && i < 3; ++i)
 	{
-		if (slot == UserEntity->slot())
-			continue;
-		CEntityCL *e = EntitiesMngr.entity(slot);
-		if (e == nullptr || e->isDead() || e->targetSlot() != UserEntity->slot())
-			continue;
-		// a player in a fight who selects the character (a team mate healing it) is no attacker, unless hostile (PvP,
-		// a duel); a creature attacks whether it can be attacked or not
-		if (e->isPlayer() && !e->isEnemy())
-			continue;
-		if (e->mode() != MBEHAV::COMBAT && e->mode() != MBEHAV::COMBAT_FLOAT)
-			continue;
-		if (++attackerCount <= 3)
-			attackers += (attackers.empty() ? "" : ", ") + (e->getDisplayName().empty() ? std::string("?") : e->getDisplayName()) + toString(" (slot %u)", slot);
+		CEntityCL *e = EntitiesMngr.entity(attackerSlots[i]);
+		attackers += (attackers.empty() ? "" : ", ") + (e->getDisplayName().empty() ? std::string("?") : e->getDisplayName()) + toString(" (slot %u)", attackerSlots[i]);
 	}
 	if (attackerCount > 3)
 		attackers += toString(" and %u more", attackerCount - 3);
@@ -1915,9 +1979,10 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	    "a time: a second go_to or world.stop ends the first. Answers with the final position, the path and the result. path is an object when a path was planned: search (surfaces: "
 	    "PACS found one; straight: it did not, or the move needed none; none: no collision data), complete (it reaches its end), points (at most 64), point_count, length, "
 	    "grid_searches, moves_tested (the moves of the cylinder the plan tried), static_primitives (those it went around), plan_ms, replans, leg_end for a leg and legs_before (the "
-	    "legs walked before it); it is a text when a straight move reached the entity and no path was needed. The result: arrived, blocked (no progress for 3 s, or for a path its "
-	    "replans used up), timed out, interrupted (a key or another action ended the move), target changed, teleported, the entity left the vision, replaced by another world.go_to, "
-	    "stopped by world.stop.",
+	    "legs walked before it); it is a text when a straight move reached the entity and no path was needed. The result: arrived, attacked (something started fighting the "
+	    "character: attacker describes it as world.entities does), the character died, blocked (no progress for 3 s, or for a path its replans used up), timed out, "
+	    "interrupted (a key or another action ended the move), target changed, teleported, the entity left the vision, replaced by another world.go_to, stopped by world.stop. "
+	    "A dead character does not move: the call fails.",
 	    CCtrlSchema()
 	        .integer("slot", "The entity's slot.")
 	        .str("name", "Or its name.")
@@ -1927,7 +1992,10 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	        .number("range", "To an entity: stop as soon as the character is within this many metres of it, centre to centre on the ground (a spell's range), before the client's stop place; "
 	                         "the answer's distance is the one to compare with it. 0 or absent: the client's stop place. Not used for a point.")
 	        .number("timeout_seconds", "How long at most (60 by default, 600 at most).")
-	        .boolean("path", "Plan a path around what is in the way (true, the default) or go straight (false)."),
+	        .boolean("path", "Plan a path around what is in the way (true, the default) or go straight (false).")
+	        .boolean("stop_when_attacked", "End the move with attacked when an NPC, a creature or a hostile player starts fighting the character (true, the default); "
+	                                       "those fighting it when the move began, while they go on fighting, and the entity the move goes to do not end it. false: walk on "
+	                                       "regardless."),
 	    false, methodGoTo, pollGoTo, cancelGoTo));
 	endpoint.addMethod(new CCtrlFunctionMethod("world.stop", "Stops a move and the autowalk, and ends a world.go_to under way.", CCtrlSchema(), false, methodStop));
 	endpoint.addMethod(new CCtrlFunctionMethod("world.face",
