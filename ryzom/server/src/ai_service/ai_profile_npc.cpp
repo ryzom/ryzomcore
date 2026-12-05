@@ -4166,6 +4166,25 @@ float getDistBetWeen(CAIEntityPhysical& creat1, CAIEntityPhysical& creat2)
 	return creat1.getCollisionDist(angTo) + creat2.getCollisionDist(-angTo);
 }
 
+// Warn that a bot found no path to its destination, once per group and reason. The bots of a group take their
+// destinations from the same zone or route, so a place they cannot reach would otherwise be reported at each try.
+static void warnFollowNoPath(const char *profileName, const CSpawnBotNpc &bot, const RYAI_MAP_CRUNCH::CWorldPosition &dest)
+{
+	std::string reason = CFollowPath::toString(CFollowPath::getInstance()->lastReason(), CFollowPath::getInstance()->lastFIASPReason());
+	// without a path between the topologies, the path finding says why (incompatible positions: not connected)
+	if (CFollowPath::getInstance()->lastReason() == CFollowPath::FNP_NOT_INITIALIZED)
+		reason += "::" + RYAI_MAP_CRUNCH::CWorldMap::toString(CWorldContainer::getWorldMap()._LastFASPReason);
+	const CBotNpc &persistent = bot.getPersistent();
+	static std::set<std::string> s_Warned;
+	if (!s_Warned.insert(persistent.getOwner()->getAliasFullName() + " " + reason).second)
+		return;
+
+	// the heights are in millimetres, 0 for a position without a valid layer
+	nlwarning("Follow No Path (%s): bot '%s'%s from %s h=%d to %s h=%d: %s (not logged again for this group and reason)",
+	    profileName, persistent.getAliasFullName().c_str(), persistent.getAliasString().c_str(),
+	    bot.wpos().toString().c_str(), bot.wpos().h(), dest.toString().c_str(), dest.h(), reason.c_str());
+}
+
 //////////////////////////////////////////////////////////////////////////////
 // CBotProfileMoveTo                                                        //
 //////////////////////////////////////////////////////////////////////////////
@@ -4207,8 +4226,9 @@ void CBotProfileMoveTo::updateProfile(uint ticksSinceLastUpdate)
 
 	if (!_Bot->canMove())
 		return;
-	
-	if (_Status != CFollowPath::FOLLOW_ARRIVED)
+
+	// without a path the move is over as well (destinationReach), the owner of the profile gives the next one
+	if (_Status != CFollowPath::FOLLOW_ARRIVED && _Status != CFollowPath::FOLLOW_NO_PATH)
 	{
 		static const std::string runParameter("running");
 		float	dist;
@@ -4225,11 +4245,7 @@ void CBotProfileMoveTo::updateProfile(uint ticksSinceLastUpdate)
 				0.f,
 				.5f);
 		if (_Status==CFollowPath::FOLLOW_NO_PATH)
-		{
-			// get a base pointer to allow virtual call to work
-			
-			nlwarning("Follow No Path : %s", _Bot->getPersistent().getOneLineInfoString().c_str());
-		}
+			warnFollowNoPath("move_to", *_Bot, _PathCont.getDestPos());
 	}
 }
 
@@ -4317,16 +4333,10 @@ void CBotProfileFollowPos::updateProfile(uint ticksSinceLastUpdate)
 				dist,
 				0,
 				.5f);
-	}
-	if (_Status==CFollowPath::FOLLOW_NO_PATH)
-	{
+
 		// R2_PRIMITIVE_LAXITY
-		if (!IsRingShard.get())
-		{
-			nlwarning("Follow No Path for '%s'%s",
-				_Bot->getPersistent().getAliasFullName().c_str(),
-				_Bot->getPersistent().getAliasString().c_str());
-		}
+		if (_Status == CFollowPath::FOLLOW_NO_PATH && !IsRingShard.get())
+			warnFollowNoPath("follow_pos", *_Bot, pathContRef.getDestPos());
 	}
 }
 
