@@ -58,6 +58,26 @@ static uint32 filterAvailablePrograms(uint32 src)
 	return R2::getEditor().isDMing() ? 0 : src;
 }
 
+namespace {
+
+/// A line of the menu as it was before getShownLines made the lines, to leave it so
+struct CShownLineState
+{
+	CViewTextMenu *View;
+	bool Active;
+	bool Grayed;
+	std::string Text;
+
+	CShownLineState()
+	    : View(nullptr)
+	    , Active(false)
+	    , Grayed(false)
+	{
+	}
+};
+
+}
+
 // ***************************************************************************
 CGameContextMenu::CGameContextMenu()
 {
@@ -625,8 +645,9 @@ bool CGameContextMenu::getShownLines(std::vector<CShownLine> &lines)
 	if (!root)
 		return false;
 
-	// What update() keeps of the talk lines from one frame of the open menu to the next, which validateDialogs reads
-	// (isBuilding) while the menu is closed: the lines made here leave it as it was.
+	// Everything updateLines() writes is left as it was: the talk-line flags update() keeps from one frame of the open
+	// menu to the next (validateDialogs reads isBuilding while the menu is closed), the animal the beast_order lines
+	// order (a walk to a mount reads it when it arrives), and the lines themselves (shown, grayed, their text).
 	bool *const kept[] = { &_OkTextNews, &_OkTextTradeItem, &_OkTextTradeTeleport, &_OkTextTradeFaction, &_OkTextTradeCosmetic,
 		&_OkTextTradeGuildOptions, &_OkTextTradeOutpostBuilding, &_OkTextTradeGuildRoleMaster, &_OkTextTradePact, &_OkTextTradePhrase,
 		&_OkTextChooseMission, &_OkTextCreateGuild, &_OkTextDynamicMission, &_OkTextTalk, &_OkTextChooseZCCharge, &_OkTextChooseBuilding,
@@ -635,27 +656,51 @@ bool CGameContextMenu::getShownLines(std::vector<CShownLine> &lines)
 	bool saved[sizeof(kept) / sizeof(kept[0])];
 	for (uint i = 0; i < keptCount; ++i)
 		saved[i] = *kept[i];
-	// the lines as the open menu has them; a closed menu is not drawn, and update() makes them again before the menu
-	// shows, so what it shows does not change
-	updateLines();
-	for (uint i = 0; i < keptCount; ++i)
-		*kept[i] = saved[i];
-
+	CCDBNodeLeaf *beast = NLGUI::CDBManager::getInstance()->getDbProp("UI:GCM_BEAST_SELECTED", false);
+	const sint64 beastSaved = beast ? beast->getValue64() : 0;
+	std::vector<CShownLineState> states(root->getNumLine());
 	for (uint i = 0; i < root->getNumLine(); ++i)
 	{
-		if (root->isSeparator(i))
+		CShownLineState &state = states[i];
+		state.View = root->isSeparator(i) ? nullptr : dynamic_cast<CViewTextMenu *>(_GroupMenu->getElement(_MenuId + ":" + root->getLineId(i)));
+		if (!state.View)
 			continue;
-		const std::string &id = root->getLineId(i);
-		CViewTextMenu *text = dynamic_cast<CViewTextMenu *>(_GroupMenu->getElement(_MenuId + ":" + id));
+		state.Active = state.View->getActive();
+		state.Grayed = state.View->getGrayed();
+		state.Text = state.View->getText();
+	}
+
+	// the lines as the open menu has them
+	updateLines();
+	for (uint i = 0; i < root->getNumLine(); ++i)
+	{
+		CViewTextMenu *text = states[i].View;
 		if (!text || !text->getActive())
 			continue;
 		CShownLine line;
-		line.Id = id;
+		line.Id = root->getLineId(i);
 		line.Text = text->getText();
 		line.Handler = root->getActionHandler(i);
 		line.Params = root->getActionHandlerParam(i);
 		line.Grayed = text->getGrayed();
 		lines.push_back(line);
+	}
+
+	for (uint i = 0; i < keptCount; ++i)
+		*kept[i] = saved[i];
+	if (beast && beast->getValue64() != beastSaved)
+		beast->setValue64(beastSaved);
+	for (uint i = 0; i < states.size(); ++i)
+	{
+		CShownLineState &state = states[i];
+		if (!state.View)
+			continue;
+		if (state.View->getActive() != state.Active)
+			state.View->setActive(state.Active);
+		if (state.View->getGrayed() != state.Grayed)
+			state.View->setGrayed(state.Grayed);
+		if (state.View->getText() != state.Text)
+			state.View->setText(state.Text);
 	}
 	return true;
 }

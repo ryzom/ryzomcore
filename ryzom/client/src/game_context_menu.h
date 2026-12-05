@@ -73,9 +73,10 @@ public:
 		std::string Params;
 		bool Grayed;
 	};
-	/** The lines the menu shows for the current selection, in its order, whether it is open or not: update() makes
-	 * them as it makes those of the open menu, and makes them again before the menu shows, so what the menu shows does
-	 * not change. False when the menu is not there (before init(), or after the interface it came from went).
+	/** The lines the menu shows for the current selection, in its order, whether it is open or not: they are made as
+	 * update() makes those of the open menu, and the menu, the selected animal of its beast_order lines and what
+	 * update() keeps between frames are left as they were. False when the menu is not there (before init(), or after
+	 * the interface it came from went).
 	 */
 	bool getShownLines(std::vector<CShownLine> &lines);
 
