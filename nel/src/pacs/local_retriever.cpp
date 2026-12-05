@@ -1727,7 +1727,10 @@ bool	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 			float	vp0 = (p0-a)*n,
 					vp1 = (p1-a)*n;
 
-			if (vp0*vp1 <= 0.0f)
+			// A vertex on the line counts on one side, so that of the two edges it joins, only one crosses where the
+			// line goes through it (vp0*vp1 <= 0 counted both, an exit and an entry at the same place, and an edge along
+			// the line too, at a position of 0/0).
+			if ((vp0 >= 0.0f) != (vp1 >= 0.0f))
 			{
 				CVector	np = CVector(p0.y-p1.y, p1.x-p0.x, 0.0f);
 

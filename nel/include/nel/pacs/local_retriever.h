@@ -339,7 +339,6 @@ public:
 	bool								LoadCheckFlag;
 
 private:
-	// clang-format off
 	/// The intersection between an ordered chain and the path.
 	struct CIntersectionMarker
 	{
@@ -351,11 +350,8 @@ private:
 		CIntersectionMarker() {}
 		CIntersectionMarker(float position, uint16 ochain, uint16 edge, bool in) : Position(position), OChain(ochain), Edge(edge), In(in) {}
 
-		// at the same position an entry comes first: at a point where two chains meet, the start comes in through one
-		// and leaves by the other, the end comes back in through one and goes out by the other
-		bool	operator< (const CIntersectionMarker &comp) const { return Position < comp.Position || (Position == comp.Position && In && !comp.In); }
+		bool	operator< (const CIntersectionMarker &comp) const { return Position < comp.Position; }
 	};
-	// clang-format on
 
 public:
 	/// @name Constructors

@@ -1055,11 +1055,11 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 
 				// first get the edge on the retriever
 				CRetrieverInstance::CLink	lnk = inst.getBorderChainLink(CChain::convertBorderChainId(nextNodeId));
-				// the link is 16 bits, 0xffff where no instance is linked (as findCollisionChains reads it)
-				nextNode.InstanceId = (sint16)lnk.Instance;
-
-				if (nextNode.InstanceId < 0)
+				// 0xffff where no instance is linked: not an instance (it was taken for instance 65535)
+				if (lnk.Instance == 0xFFFF)
 					continue;
+
+				nextNode.InstanceId = lnk.Instance;
 
 				// the neighbour must be loaded (a client streams the retrievers around the player)
 				if (!prepareAStarNode(nextNode.InstanceId, lnk.SurfaceId))
