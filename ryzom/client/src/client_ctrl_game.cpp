@@ -370,6 +370,14 @@ sint64 leafValue(const std::string &path, sint64 defaultValue = 0)
 	return l != nullptr ? l->getValue64() : defaultValue;
 }
 
+/// A world coordinate of the database in millimetres, in metres: the low 32 bits taken as signed, as the compass reads
+/// them (CNamedEntityPositionState::getDbPos); the leaf is unsigned, so its 64 bit value is not the coordinate
+double leafMetres(const std::string &path)
+{
+	CCDBNodeLeaf *l = leaf(path);
+	return l != nullptr ? l->getValue32() / 1000.0 : 0.0;
+}
+
 std::string dynString(uint32 id, bool &arrived)
 {
 	std::string text;
@@ -544,8 +552,8 @@ void listMissions(const char *journal, uint firstIndex, const char *journalName,
 			CJsonValue o = CJsonValue::object();
 			o.set("title", dynString(targetTitle, arrived));
 			allArrived = allArrived && arrived;
-			o.set("x", leafValue(target + ":X") / 1000.0);
-			o.set("y", leafValue(target + ":Y") / 1000.0);
+			o.set("x", leafMetres(target + ":X"));
+			o.set("y", leafMetres(target + ":Y"));
 			targets.push(o);
 		}
 		if (targets.size() > 0)
@@ -1899,7 +1907,8 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	    true, methodInventory));
 	endpoint.addMethod(new CCtrlFunctionMethod("missions.list",
 	    "The journal, the character's missions (journal 'character', index 0 to 14) and the group's, the team's missions and then the guild's (journal 'group', index 15 and on): each with its "
-	    "index (the one CSR commands take), title, detail, finished (0 under way, 1 succeeded, 2 failed; state says it in words), goals and compass targets. strings_arrived false means some "
+	    "index (the one CSR commands take), title, detail, finished (0 under way, 1 succeeded, 2 failed; state says it in words), goals and compass targets (title, and x, y in world "
+	    "metres as world.self gives positions). strings_arrived false means some "
 	    "text is on its way: ask again.",
 	    CCtrlSchema(), true, methodMissions));
 	// the ring methods check their arguments against their schemas (newMethod): an argument name they do not have, or a

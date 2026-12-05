@@ -15,11 +15,13 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // The world methods of the control endpoint: world.self, world.entities, world.target, world.go_to,
-// world.stop, world.face, camera.get, camera.set, world.collision. They act as the player's input does:
-// a target is a selection, a move turns and autowalks along a planned path (to an entity until a
-// straight move reaches it, then the client's own move goes on; in a straight line with the collision's
-// sliding when asked), the camera is the player's camera. Positions are world metres (x east, y north,
-// z up); headings are degrees, counterclockwise from east, as atan2 gives them.
+// world.stop, world.face, camera.get, camera.set, world.collision, and the landmarks of the map:
+// map.landmarks, map.add_landmark, map.remove_landmark, map.rename_landmark. They act as the player's
+// input does: a target is a selection, a move turns and autowalks along a planned path (to an entity
+// until a straight move reaches it, then the client's own move goes on; in a straight line with the
+// collision's sliding when asked), the camera is the player's camera, a user landmark is made, removed
+// and renamed as the map's menu does it. Positions are world metres (x east, y north, z up); headings
+// are degrees, counterclockwise from east, as atan2 gives them.
 
 #include "stdpch.h"
 
@@ -27,11 +29,14 @@
 
 #ifdef RYZOM_HAS_CLIENT_CTRL
 
+#include "nel/gui/action_handler.h"
 #include "nel/gui/db_manager.h"
 #include "nel/misc/aabbox.h"
 #include "nel/misc/cdb_leaf.h"
 #include "nel/misc/common.h"
+#include "nel/misc/i18n.h"
 #include "nel/misc/line.h"
+#include "nel/misc/sheet_id.h"
 #include "nel/pacs/global_retriever.h"
 #include "nel/pacs/u_global_position.h"
 #include "nel/pacs/u_global_retriever.h"
@@ -39,13 +44,18 @@
 #include "nel/pacs/u_move_primitive.h"
 
 #include "client_cfg.h"
+#include "continent.h"
 #include "continent_manager.h"
 #include "entities.h"
 #include "entity_cl.h"
 #include "far_tp.h"
 #include "game_share/mode_and_behaviour.h"
+#include "interface_v3/group_map.h"
+#include "interface_v3/interface_manager.h"
 #include "motion/user_controls.h"
 #include "pacs_client.h"
+#include "sheet_manager.h"
+#include "string_manager_client.h"
 #include "user_entity.h"
 #include "view.h"
 #include "world_database_manager.h"
@@ -2131,6 +2141,633 @@ void methodCollision(CCtrlCall &call)
 	call.reply(r);
 }
 
+// *** the landmarks of the map ***
+//
+// A continent has its own landmarks, the named places of its map (CContinent::ContLandMarks, from the game's data), and
+// the user's (CContinent::UserLandMarks), which the game saves for the character, all continents in one file, each time
+// one is made, removed or renamed. The map window's map has a flag (a button) for each user landmark of the continent it
+// shows, kept in the order of the continent's list: while it shows the character's continent, a landmark is changed
+// through it, as its menu and name box do; else the list is changed and saved alone, and the map makes the flags from it
+// when it shows that continent. The map's methods do not say whether their save worked; the direct save does.
+
+// the types of the user landmarks, as CUserLandMark::EUserLandMarkType numbers them
+const char *const s_UserLandMarkTypes[] = { "misc", "tribe", "bandit", "citizen", "fauna", "fauna_excel", "fauna_sup", "forage", "forage_excel", "forage_sup", "sap",
+	"amber", "node", "fiber", "bark", "seed", "shell", "resin", "wood", "oil", "mission", "food", "construction", "goo", "insect", "kitin", "nocive", "preservative",
+	"passage", "teleporter" };
+nlctassert(sizeof(s_UserLandMarkTypes) / sizeof(s_UserLandMarkTypes[0]) == CUserLandMark::UserLandMarkTypeCount);
+// the types of the continent's landmarks, as CContLandMark::TContLMType numbers them
+const char *const s_ContLandMarkTypes[] = { "capital", "village", "outpost", "stable", "region", "place", "street", "unknown" };
+nlctassert(sizeof(s_ContLandMarkTypes) / sizeof(s_ContLandMarkTypes[0]) == CContLandMark::Unknown + 1);
+// the most characters of a title, as the map's name box takes them
+const uint s_LandMarkTitleMax = 255;
+
+/// The names of the user landmark types, joined by separator: "|" for a choice of the schemas
+std::string userLandMarkTypeList(const char *separator)
+{
+	std::string list;
+	for (uint t = 0; t < CUserLandMark::UserLandMarkTypeCount; ++t)
+	{
+		if (t > 0)
+			list += separator;
+		list += s_UserLandMarkTypes[t];
+	}
+	return list;
+}
+
+const char *userLandMarkTypeName(uint8 type)
+{
+	return type < CUserLandMark::UserLandMarkTypeCount ? s_UserLandMarkTypes[type] : "unknown";
+}
+
+const char *contLandMarkTypeName(CContLandMark::TContLMType type)
+{
+	return (uint)type <= (uint)CContLandMark::Unknown ? s_ContLandMarkTypes[type] : "unknown";
+}
+
+/// The title of a landmark of the continent as the map shows it: a stable has the word for one
+std::string contLandMarkTitle(const CContLandMark &lm)
+{
+	if (lm.Type == CContLandMark::Stable)
+		return CI18N::get("uiStable");
+	return STRING_MANAGER::CStringManagerClient::getPlaceLocalizedName(lm.TitleTextID);
+}
+
+double flatDistance2f(const CVectorD &a, const CVector2f &b)
+{
+	return (CVectorD(a.x, a.y, 0) - CVectorD(b.x, b.y, 0)).norm();
+}
+
+CJsonValue userLandMarkJson(uint index, const CUserLandMark &lm)
+{
+	CJsonValue o = CJsonValue::object();
+	o.set("index", index);
+	o.set("title", lm.Title.toUtf8());
+	o.set("type", userLandMarkTypeName(lm.Type));
+	o.set("x", round2(lm.Pos.x));
+	o.set("y", round2(lm.Pos.y));
+	return o;
+}
+
+/// The continent the character is on, whose landmarks the map methods read and change; null with the call failed
+CContinent *landMarkContinent(CCtrlCall &call)
+{
+	if (!requireInGame(call))
+		return nullptr;
+	CContinent *cont = ContinentMngr.cur();
+	if (cont == nullptr)
+		call.fail("no continent is loaded");
+	return cont;
+}
+
+/// The map window's map while it shows the continent, else null (another continent, the world, the map window's map
+/// missing)
+CGroupMap *mapShowing(const CContinent *cont)
+{
+	CGroupMap *map = dynamic_cast<CGroupMap *>(findElement("ui:interface:map:content:map_content:actual_map"));
+	if (map == nullptr || map->isInDeathMode() || map->getCurMap() == nullptr || map->getCurMap()->Name == "world")
+		return nullptr;
+	// as the map finds its continent (CGroupMap::setMap)
+	return ContinentMngr.get(map->getCurMap()->ContinentName) == cont ? map : nullptr;
+}
+
+/** Whether the user landmarks of the character's continent may be changed; false with the call failed. Not in a Ring
+ * session: the game does not write the file there while its list stays in memory, the far TP back merges the file into
+ * that list without clearing it, and the next save on the mainland writes what was made in the session under the Ring's
+ * continent, where no map shows it. With shown, also not on a continent that no map of the world sheet shows (the
+ * interiors, the Ring's continents, the test rooms), where no map would ever show a landmark; a removal is left to
+ * clear one made there.
+ */
+bool requireLandMarkChange(CCtrlCall &call, bool shown)
+{
+	if (ClientCfg.R2EDEnabled)
+	{
+		call.fail("the map methods change no user landmarks in a Ring session: the game does not save them there, and one made there would stay in memory "
+		          "and be saved later under the Ring's continent, where no map shows it");
+		return false;
+	}
+	if (!shown)
+		return true;
+	const std::string &name = ContinentMngr.getCurrentContinentSelectName();
+	// as the selection of a continent finds its map (CContinentManager::select)
+	const CWorldSheet *world = dynamic_cast<const CWorldSheet *>(SheetMngr.get(CSheetId("ryzom.world")));
+	for (uint i = 0; world != nullptr && i < world->Maps.size(); ++i)
+		if (world->Maps[i].ContinentName == name)
+			return true;
+	call.fail(toString("the continent %s has no map in the world sheet (ryzom.world): no map would show a user landmark there, so the map methods make "
+	                   "and rename none",
+	    name.c_str()));
+	return false;
+}
+
+/// Where the game saves the user landmarks, into an answer. saved: whether the save of a change worked, as the direct
+/// save says it; null for a change the map window's map made, as the map's methods do not report a failed write (the
+/// client's log does), and for no change.
+void landMarkFile(CJsonValue &r, const bool *saved)
+{
+	r.set("file", CInterfaceManager::getInstance()->getSaveFileName("landmarks", "xml"));
+	if (ClientCfg.R2EDEnabled)
+		r.set("saved", "not during a Ring session: the game writes the file on the mainland, where the map methods change user landmarks");
+	else if (saved != nullptr && !*saved)
+		r.set("save_failed", "the game could not write the file (the client's log says why): the change is in memory, and the next save that works writes it");
+}
+
+/// The flag of a user landmark on the map, into an answer, when the map window's map shows the continent
+void landMarkFlag(CJsonValue &r, const CContinent *cont, uint index)
+{
+	CGroupMap *map = mapShowing(cont);
+	CCtrlButton *flag = map != nullptr && index < cont->UserLandMarks.size() ? map->getLandmarkCtrl("user", index) : nullptr;
+	if (flag != nullptr)
+		r.set("flag", flag->getId());
+	else
+		r.set("flag", "none now: the map window's map shows another map, and puts the flag on when it shows this continent");
+}
+
+/** Whether the load of the saved landmarks takes two places for one, and keeps the first: it reads them as the save
+ * writes them, to a hundredth of a metre, and drops one less than a hundredth from one before it, along both axes
+ * (CContinentManager::writeTo, readFrom)
+ */
+bool samePlace(const CVector2f &a, const CVector2f &b)
+{
+	float ax = 0, ay = 0, bx = 0, by = 0;
+	fromString(toString("%.2f", a.x), ax);
+	fromString(toString("%.2f", a.y), ay);
+	fromString(toString("%.2f", b.x), bx);
+	fromString(toString("%.2f", b.y), by);
+	uint xdiff = (uint)(fabs(ax - bx) * 100.f);
+	uint ydiff = (uint)(fabs(ay - by) * 100.f);
+	return xdiff == 0 && ydiff == 0;
+}
+
+/** The code points of text in strict UTF-8; false at bytes that are not UTF-8: a continuation byte without its lead, a
+ * sequence cut short, a form longer than needed, a surrogate, a point beyond U+10FFFF. (The JSON parser passes the bytes
+ * of a string as they come, and ucstring::makeFromUtf8 would turn bad ones into U+FFFD without a word.)
+ */
+bool decodeUtf8(const std::string &text, std::vector<uint32> &points)
+{
+	points.clear();
+	uint i = 0;
+	while (i < text.size())
+	{
+		uint8 c = (uint8)text[i];
+		uint32 point;
+		uint more;
+		uint32 least;
+		if (c < 0x80)
+		{
+			point = c;
+			more = 0;
+			least = 0;
+		}
+		else if ((c & 0xe0) == 0xc0)
+		{
+			point = c & 0x1f;
+			more = 1;
+			least = 0x80;
+		}
+		else if ((c & 0xf0) == 0xe0)
+		{
+			point = c & 0x0f;
+			more = 2;
+			least = 0x800;
+		}
+		else if ((c & 0xf8) == 0xf0)
+		{
+			point = c & 0x07;
+			more = 3;
+			least = 0x10000;
+		}
+		else
+		{
+			return false;
+		}
+		if (more > text.size() - i - 1)
+			return false;
+		for (uint k = 1; k <= more; ++k)
+		{
+			uint8 next = (uint8)text[i + k];
+			if ((next & 0xc0) != 0x80)
+				return false;
+			point = (point << 6) | (next & 0x3f);
+		}
+		if (point < least || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff))
+			return false;
+		points.push_back(point);
+		i += more + 1;
+	}
+	return true;
+}
+
+/// The title argument name as the map's name box takes a title, and as the landmarks file can hold it: one line of 1 to
+/// 255 characters of UTF-8, without control characters nor U+FFFE and U+FFFF, which XML 1.0 does not allow; false with
+/// the call failed
+bool readLandMarkTitle(CCtrlCall &call, const char *name, std::string &title)
+{
+	const CJsonValue &arg = call.getArgs().get(name);
+	if (!arg.isString())
+	{
+		call.fail(toString("%s is a text", name));
+		return false;
+	}
+	title = arg.getString();
+	std::vector<uint32> points;
+	if (!decodeUtf8(title, points))
+	{
+		call.fail(toString("%s is not valid UTF-8", name));
+		return false;
+	}
+	for (uint i = 0; i < points.size(); ++i)
+	{
+		if (points[i] < 0x20 || points[i] == 0x7f)
+		{
+			call.fail(toString("%s is one line of text without control characters, as the map's name box takes it", name));
+			return false;
+		}
+		if (points[i] == 0xfffe || points[i] == 0xffff)
+		{
+			call.fail(toString("%s has U+%04X, which is not a character: the landmarks file (XML 1.0) cannot hold it", name, points[i]));
+			return false;
+		}
+	}
+	if (points.empty() || points.size() > s_LandMarkTitleMax)
+	{
+		call.fail(toString("%s has 1 to %u characters, as the map's name box takes it", name, s_LandMarkTitleMax));
+		return false;
+	}
+	return true;
+}
+
+/// The user landmark type argument name into type: absent leaves it; false with the call failed for a name that is
+/// not a type
+bool readUserLandMarkType(CCtrlCall &call, const char *name, uint8 &type)
+{
+	const CJsonValue &arg = call.getArgs().get(name);
+	if (arg.isNull())
+		return true;
+	for (uint t = 0; t < CUserLandMark::UserLandMarkTypeCount; ++t)
+		if (arg.getString() == s_UserLandMarkTypes[t])
+		{
+			type = (uint8)t;
+			return true;
+		}
+	call.fail(toString("%s is one of %s", name, userLandMarkTypeList(", ").c_str()));
+	return false;
+}
+
+/** The user landmark of the continent that index, title or x and y name; when several are given, they must name the same
+ * one. A title names the landmark of that title, the case aside, when it is the only one; x and y the nearest within
+ * the within argument (1 m by default). False with the call failed.
+ */
+bool findUserLandMark(CCtrlCall &call, const CContinent *cont, uint &index)
+{
+	const CJsonValue &args = call.getArgs();
+	const std::vector<CUserLandMark> &lms = cont->UserLandMarks;
+	if (lms.empty())
+	{
+		call.fail("the continent has no user landmarks");
+		return false;
+	}
+	bool found = false;
+	// the landmark one selector named, and which
+	std::string by;
+	if (!args.get("index").isNull())
+	{
+		sint64 i = args.get("index").getInt(-1);
+		if (!args.get("index").isNumber() || i < 0 || i >= (sint64)lms.size())
+		{
+			call.fail(toString("index is from 0 to %u: the continent has %u user landmarks (map.landmarks lists them)", (uint)lms.size() - 1, (uint)lms.size()));
+			return false;
+		}
+		index = (uint)i;
+		found = true;
+		by = "index";
+	}
+	if (!args.get("title").isNull())
+	{
+		const std::string title = toLower(args.get("title").getString());
+		std::vector<uint> matches;
+		for (uint i = 0; i < lms.size(); ++i)
+			if (toLower(lms[i].Title.toUtf8()) == title)
+				matches.push_back(i);
+		if (matches.empty())
+		{
+			call.fail(toString("no user landmark of the continent is titled '%s' (map.landmarks lists them)", args.get("title").getString().c_str()));
+			return false;
+		}
+		if (matches.size() > 1)
+		{
+			std::string list;
+			for (uint i = 0; i < matches.size(); ++i)
+				list += toString("%s%u", i > 0 ? ", " : "", matches[i]);
+			call.fail(toString("%u user landmarks are titled '%s' (indexes %s): give index, or x and y, instead", (uint)matches.size(), args.get("title").getString().c_str(),
+			    list.c_str()));
+			return false;
+		}
+		if (found && matches[0] != index)
+		{
+			call.fail(toString("the landmark titled '%s' is index %u, while %s names index %u", args.get("title").getString().c_str(), matches[0], by.c_str(), index));
+			return false;
+		}
+		index = matches[0];
+		found = true;
+		by = "title";
+	}
+	bool hasPoint = !args.get("x").isNull() || !args.get("y").isNull();
+	if (!hasPoint && !args.get("within").isNull())
+	{
+		call.fail("within goes with x and y: how far from that point the landmark may be");
+		return false;
+	}
+	if (hasPoint)
+	{
+		double x = 0, y = 0, within = 1.0;
+		if (!readPoint(call, args, x, y) || !readNumber(call, args, "within", s_MaxCoordinate, within))
+			return false;
+		if (within < 0)
+		{
+			call.fail("within is from 0 metres");
+			return false;
+		}
+		sint nearest = -1;
+		double nearestDistance = 0;
+		for (uint i = 0; i < lms.size(); ++i)
+		{
+			double d = flatDistance2f(CVectorD(x, y, 0), lms[i].Pos);
+			if (nearest < 0 || d < nearestDistance)
+			{
+				nearest = (sint)i;
+				nearestDistance = d;
+			}
+		}
+		if (nearestDistance > within)
+		{
+			call.fail(toString("no user landmark within %g m of %.2f, %.2f: the nearest is index %d, '%s', %.2f m away", within, x, y, nearest,
+			    lms[nearest].Title.toUtf8().c_str(), nearestDistance));
+			return false;
+		}
+		if (found && (uint)nearest != index)
+		{
+			call.fail(toString("the landmark nearest %.2f, %.2f is index %d, while %s names index %u", x, y, nearest, by.c_str(), index));
+			return false;
+		}
+		index = (uint)nearest;
+		found = true;
+	}
+	if (!found)
+		call.fail("index, title, or x and y name the user landmark (map.landmarks lists them)");
+	return found;
+}
+
+void methodLandMarks(CCtrlCall &call)
+{
+	CContinent *cont = landMarkContinent(call);
+	if (cont == nullptr)
+		return;
+	const CJsonValue &args = call.getArgs();
+	CVectorD centre = UserEntity->pos();
+	if (!args.get("x").isNull() || !args.get("y").isNull())
+	{
+		double x = 0, y = 0;
+		if (!readPoint(call, args, x, y))
+			return;
+		centre = CVectorD(x, y, 0);
+	}
+	bool hasRadius = !args.get("radius").isNull();
+	double radius = 0;
+	if (!readNumber(call, args, "radius", s_MaxCoordinate, radius))
+		return;
+	if (hasRadius && radius < 0)
+	{
+		call.fail("radius is from 0 metres");
+		return;
+	}
+	const std::string contains = toLower(args.get("contains").getString());
+	const std::string type = args.get("type").getString();
+	if (!type.empty())
+	{
+		bool known = false;
+		for (uint t = 0; t < CUserLandMark::UserLandMarkTypeCount; ++t)
+			known = known || type == s_UserLandMarkTypes[t];
+		for (uint t = 0; t < (uint)CContLandMark::Unknown; ++t)
+			known = known || type == s_ContLandMarkTypes[t];
+		if (!known)
+		{
+			call.fail(toString("type is a type of the continent's landmarks (capital, village, outpost, stable, region, place, street) or of the user's (%s)",
+			    userLandMarkTypeList(", ").c_str()));
+			return;
+		}
+	}
+	const std::string which = args.get("which").getString("all");
+	uint max = (uint)std::max((sint64)1, std::min((sint64)1000, args.get("max").getInt(100)));
+	// distance and index
+	typedef std::pair<double, uint> TFound;
+	CJsonValue r = CJsonValue::object();
+	r.set("continent", ContinentMngr.getCurrentContinentSelectName());
+	r.set("centre", CJsonValue::object().set("x", round2(centre.x)).set("y", round2(centre.y)));
+	if (which != "user")
+	{
+		std::vector<TFound> found;
+		std::vector<std::string> titles(cont->ContLandMarks.size());
+		for (uint i = 0; i < cont->ContLandMarks.size(); ++i)
+		{
+			const CContLandMark &lm = cont->ContLandMarks[i];
+			double distance = flatDistance2f(centre, lm.Pos);
+			if ((hasRadius && distance > radius) || (!type.empty() && type != contLandMarkTypeName(lm.Type)))
+				continue;
+			titles[i] = contLandMarkTitle(lm);
+			if (!contains.empty() && toLower(titles[i]).find(contains) == std::string::npos)
+				continue;
+			found.push_back(TFound(distance, i));
+		}
+		std::sort(found.begin(), found.end());
+		CJsonValue list = CJsonValue::array();
+		for (uint i = 0; i < found.size() && i < max; ++i)
+		{
+			const CContLandMark &lm = cont->ContLandMarks[found[i].second];
+			CJsonValue o = CJsonValue::object();
+			o.set("title", titles[found[i].second]);
+			o.set("type", contLandMarkTypeName(lm.Type));
+			if (!lm.TitleTextID.empty())
+				o.set("id", lm.TitleTextID);
+			o.set("x", round2(lm.Pos.x));
+			o.set("y", round2(lm.Pos.y));
+			o.set("distance", round2(found[i].first));
+			list.push(o);
+		}
+		r.set("continent_landmarks", list);
+		r.set("continent_count", (uint32)found.size());
+		r.set("continent_truncated", found.size() > max);
+	}
+	if (which != "continent")
+	{
+		std::vector<TFound> found;
+		for (uint i = 0; i < cont->UserLandMarks.size(); ++i)
+		{
+			const CUserLandMark &lm = cont->UserLandMarks[i];
+			double distance = flatDistance2f(centre, lm.Pos);
+			if ((hasRadius && distance > radius) || (!type.empty() && type != userLandMarkTypeName(lm.Type)))
+				continue;
+			if (!contains.empty() && toLower(lm.Title.toUtf8()).find(contains) == std::string::npos)
+				continue;
+			found.push_back(TFound(distance, i));
+		}
+		std::sort(found.begin(), found.end());
+		CJsonValue list = CJsonValue::array();
+		for (uint i = 0; i < found.size() && i < max; ++i)
+			list.push(userLandMarkJson(found[i].second, cont->UserLandMarks[found[i].second]).set("distance", round2(found[i].first)));
+		r.set("user_landmarks", list);
+		r.set("user_count", (uint32)found.size());
+		r.set("user_truncated", found.size() > max);
+		r.set("user_total", (uint32)cont->UserLandMarks.size());
+		landMarkFile(r, nullptr);
+	}
+	call.reply(r);
+}
+
+void methodAddLandMark(CCtrlCall &call)
+{
+	CContinent *cont = landMarkContinent(call);
+	if (cont == nullptr || !requireLandMarkChange(call, true))
+		return;
+	double x = 0, y = 0;
+	std::string title;
+	uint8 type = CUserLandMark::Misc;
+	if (!readPoint(call, call.getArgs(), x, y) || !readLandMarkTitle(call, "title", title) || !readUserLandMarkType(call, "type", type))
+		return;
+	// the place as the save keeps it, to a hundredth of a metre; through the map window's map, the landmark gets the
+	// place the map gives back for that point of the map (CGroupMap::addUserLandMark)
+	CVector2f pos((float)round2(x), (float)round2(y));
+	CGroupMap *map = mapShowing(cont);
+	CVector2f mapPos;
+	if (map != nullptr)
+	{
+		map->worldToMap(mapPos, pos);
+		map->mapToWorld(pos, mapPos);
+	}
+	for (uint i = 0; i < cont->UserLandMarks.size(); ++i)
+		if (samePlace(cont->UserLandMarks[i].Pos, pos))
+		{
+			call.fail(toString("user landmark %u, '%s', is at that place: the game keeps one landmark at a place (its load drops the others); rename that one, or give "
+			                   "another place",
+			    i, cont->UserLandMarks[i].Title.toUtf8().c_str()));
+			return;
+		}
+	const ucstring ucTitle = ucstring::makeFromUtf8(title);
+	bool saved = true;
+	if (map != nullptr)
+	{
+		// as the map's name box ends (validate_user_landmark_name): the landmark at a point of the map, its flag, and the
+		// save, which does not say whether it worked
+		map->addUserLandMark(mapPos, ucTitle, (CUserLandMark::EUserLandMarkType)type);
+		map->invalidateCoords();
+	}
+	else
+	{
+		CUserLandMark lm;
+		lm.Pos = pos;
+		lm.Title = ucTitle;
+		lm.Type = type;
+		cont->UserLandMarks.push_back(lm);
+		saved = CInterfaceManager::getInstance()->saveLandmarks();
+	}
+	uint index = (uint)cont->UserLandMarks.size() - 1;
+	CJsonValue r = CJsonValue::object();
+	r.set("continent", ContinentMngr.getCurrentContinentSelectName());
+	r.set("added", userLandMarkJson(index, cont->UserLandMarks[index]));
+	r.set("user_total", (uint32)cont->UserLandMarks.size());
+	landMarkFlag(r, cont, index);
+	landMarkFile(r, map != nullptr ? nullptr : &saved);
+	call.reply(r);
+}
+
+void methodRemoveLandMark(CCtrlCall &call)
+{
+	CContinent *cont = landMarkContinent(call);
+	uint index = 0;
+	if (cont == nullptr || !requireLandMarkChange(call, false) || !findUserLandMark(call, cont, index))
+		return;
+	const CUserLandMark removed = cont->UserLandMarks[index];
+	const uint count = (uint)cont->UserLandMarks.size();
+	CGroupMap *map = mapShowing(cont);
+	bool saved = true;
+	if (map != nullptr)
+	{
+		CCtrlButton *flag = map->getLandmarkCtrl("user", index);
+		if (flag == nullptr)
+		{
+			call.fail(toString("the map window's map has no flag for user landmark %u, while it shows its continent: nothing was removed", index));
+			return;
+		}
+		// the map's delete: the flag, the landmark and the save, which does not say whether it worked, and the name box
+		// closed, which may be renaming it
+		CAHManager::getInstance()->runActionHandler("remove_user_landmark", flag, std::string());
+	}
+	else
+	{
+		cont->UserLandMarks.erase(cont->UserLandMarks.begin() + index);
+		saved = CInterfaceManager::getInstance()->saveLandmarks();
+	}
+	if (cont->UserLandMarks.size() != count - 1)
+	{
+		call.fail(toString("the map's delete did not remove user landmark %u", index));
+		return;
+	}
+	CJsonValue r = CJsonValue::object();
+	r.set("continent", ContinentMngr.getCurrentContinentSelectName());
+	r.set("removed", userLandMarkJson(index, removed));
+	r.set("user_total", (uint32)cont->UserLandMarks.size());
+	if (index < cont->UserLandMarks.size())
+		r.set("note", toString("the user landmarks after it moved down by one: index %u is now '%s'", index, cont->UserLandMarks[index].Title.toUtf8().c_str()));
+	landMarkFile(r, map != nullptr ? nullptr : &saved);
+	call.reply(r);
+}
+
+void methodRenameLandMark(CCtrlCall &call)
+{
+	CContinent *cont = landMarkContinent(call);
+	uint index = 0;
+	if (cont == nullptr || !requireLandMarkChange(call, true) || !findUserLandMark(call, cont, index))
+		return;
+	const CJsonValue &args = call.getArgs();
+	if (args.get("new_title").isNull() && args.get("new_type").isNull())
+	{
+		call.fail("new_title, new_type or both say what changes");
+		return;
+	}
+	const CUserLandMark before = cont->UserLandMarks[index];
+	std::string title = before.Title.toUtf8();
+	uint8 type = before.Type;
+	if ((!args.get("new_title").isNull() && !readLandMarkTitle(call, "new_title", title)) || !readUserLandMarkType(call, "new_type", type))
+		return;
+	const ucstring ucTitle = ucstring::makeFromUtf8(title);
+	CGroupMap *map = mapShowing(cont);
+	bool saved = true;
+	if (map != nullptr)
+	{
+		CCtrlButton *flag = map->getLandmarkCtrl("user", index);
+		if (flag == nullptr)
+		{
+			call.fail(toString("the map window's map has no flag for user landmark %u, while it shows its continent: nothing was renamed", index));
+			return;
+		}
+		// as the map's name box ends on a rename: the landmark, its flag's colour and tooltip, and the save, which does not
+		// say whether it worked
+		map->updateUserLandMark(flag, ucTitle, (CUserLandMark::EUserLandMarkType)type);
+	}
+	else
+	{
+		cont->UserLandMarks[index].Title = ucTitle;
+		cont->UserLandMarks[index].Type = type;
+		saved = CInterfaceManager::getInstance()->saveLandmarks();
+	}
+	CJsonValue r = CJsonValue::object();
+	r.set("continent", ContinentMngr.getCurrentContinentSelectName());
+	r.set("renamed", userLandMarkJson(index, cont->UserLandMarks[index]));
+	r.set("before", userLandMarkJson(index, before));
+	landMarkFlag(r, cont, index);
+	landMarkFile(r, map != nullptr ? nullptr : &saved);
+	call.reply(r);
+}
+
 } // anonymous namespace
 
 std::string worldAttention()
@@ -2273,6 +2910,81 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	        .choice("format", "svg|json", "svg (the default) or json.")
 	        .integer("max", "At most this many edges, and as many primitives and entities (5000 by default, 50000 at most)."),
 	    true, methodCollision));
+	// the map methods check their arguments against their schemas (newMethod)
+	const std::string typeChoice = userLandMarkTypeList("|");
+	// what the answer of a change says, and where a change is refused
+	static const char *const s_LandMarkChange = " The answer gives continent (an index points into the list of the continent the character is on, which a "
+	                                            "teleport to another continent changes), file (where the game saves the landmarks), and save_failed when the game "
+	                                            "could not write it; a change made through the map window's map, while it shows the continent, goes through the "
+	                                            "map's own methods, which do not report a failed write (the client's log does). In a Ring session the game does "
+	                                            "not save user landmarks, and the map methods change none.";
+	static const char *const s_LandMarkFlag = " flag gives the id of the flag's button while the map window's map shows the continent (ui.get on it shows the "
+	                                          "title as its tooltip); the map numbers its flags anew each time it makes them again (a filter of the map, a colour "
+	                                          "change, another map shown), so the id holds until then.";
+	static const char *const s_LandMarkNoMap = " It is refused on a continent that no map of the world sheet shows (an interior, a test room), as no map would show the "
+	                                           "landmark.";
+	endpoint.addMethod(newMethod("map.landmarks",
+	    std::string("The landmarks of the continent the character is on, as its map shows them, nearest first. continent_landmarks are the continent's own, the named places "
+	                "of the map from the game's data, the same for every player: title (in the client's language), type, id (the place's text id, the same in every "
+	                "language), position. Their types: capital and village (a town: an icon and its name on the map), outpost, stable (an icon), region (the name of a "
+	                "region), place (a named spot) and street (a street of a town); a region, a place and a street are names on the map without an icon, at the centre "
+	                "of their zone. user_landmarks are the player's own, the flags put on the map with its menu, which the game saves for the character between "
+	                "sessions, each continent its own (file says where; the game does not write it during a Ring session, where the map methods change no user "
+	                "landmarks): index (in the continent's list: map.remove_landmark and map.rename_landmark take it, and the ones after a removed landmark move "
+	                "down by one), title, type, position. Their type is the category the player gives the flag, which sets its colour: ")
+	        + typeChoice
+	        + " (as the map's name box lists them: fauna_excel a named creature, fauna_sup a boss creature, forage_excel excellent materials, forage_sup supreme "
+	          "materials, nocive harmful, passage a portal). Positions are world metres (x east, y north), as world.self gives them; distance is from the character, "
+	          "or from x, y when given. The game sets no limit on the number of user landmarks.",
+	    CCtrlSchema()
+	        .choice("which", "all|continent|user", "Both lists (the default), or only one.")
+	        .number("radius", "Only landmarks within this many metres of the centre (all by default).")
+	        .number("x", "The centre, x (the character by default).")
+	        .number("y", "Its y.")
+	        .str("contains", "Only titles containing this, the case aside.")
+	        .str("type", "Only this type, of either list.")
+	        .integer("max", "At most this many of each list (100 by default, 1000 at most); count and truncated say how many matched."),
+	    true, methodLandMarks));
+	endpoint.addMethod(newMethod("map.add_landmark",
+	    std::string("Adds a user landmark at x, y (world metres) on the character's continent, as the map's menu and its name box do: the landmark goes at the "
+	                "end of the continent's list, its flag on the map window's map, and the game saves the landmarks at once, which it keeps for the character "
+	                "between sessions. The position is kept to a hundredth of a metre, as the save writes it, and as the map gives it back from a point of the map "
+	                "while it shows the continent: the answer has the position kept. A place another user landmark has is refused, as the load of the save keeps "
+	                "only one landmark at a place.")
+	        + s_LandMarkNoMap + " Answers with what was added and its index." + s_LandMarkFlag + s_LandMarkChange,
+	    CCtrlSchema()
+	        .number("x", "x in world metres.", true)
+	        .number("y", "y in world metres.", true)
+	        .str("title", "Its title: one line of 1 to 255 characters of UTF-8, as the map's name box takes it.", true)
+	        .choice("type", typeChoice.c_str(), "Its type, which sets the flag's colour (misc by default); map.landmarks says what they are."),
+	    false, methodAddLandMark));
+	endpoint.addMethod(newMethod("map.remove_landmark",
+	    std::string("Removes a user landmark of the character's continent, as the map's delete does: the landmark, its flag, and the game saves the landmarks at "
+	                "once. index, title (the only landmark of that title, the case aside), or x, y (the nearest landmark within within metres) name it; when "
+	                "several are given they must name the same one. The landmarks after it move down by one in the list. A continent that no map shows takes no "
+	                "new landmark, but one there is removed. Answers with what was removed.")
+	        + s_LandMarkChange,
+	    CCtrlSchema()
+	        .integer("index", "Its index, as map.landmarks gives it.")
+	        .str("title", "Or its title.")
+	        .number("x", "Or a point near it: x in world metres.")
+	        .number("y", "And y.")
+	        .number("within", "How far from x, y it may be: 1 m by default; only with x and y."),
+	    false, methodRemoveLandMark));
+	endpoint.addMethod(newMethod("map.rename_landmark",
+	    std::string("Renames a user landmark of the character's continent, or changes its type, as the map's rename and its name box do: its flag takes the "
+	                "new title as its tooltip and the type's colour, and the game saves the landmarks at once. index, title or x, y name it, as for "
+	                "map.remove_landmark.")
+	        + s_LandMarkNoMap + " Answers with the landmark after and before." + s_LandMarkFlag + s_LandMarkChange,
+	    CCtrlSchema()
+	        .integer("index", "Its index, as map.landmarks gives it.")
+	        .str("title", "Or its title now.")
+	        .number("x", "Or a point near it: x in world metres.")
+	        .number("y", "And y.")
+	        .number("within", "How far from x, y it may be: 1 m by default; only with x and y.")
+	        .str("new_title", "The new title: one line of 1 to 255 characters of UTF-8.")
+	        .choice("new_type", typeChoice.c_str(), "The new type."),
+	    false, methodRenameLandMark));
 }
 
 } // ClientCtrl
