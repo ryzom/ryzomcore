@@ -88,7 +88,12 @@ CPointLight::CPointLight() : _LightedModels()
 // ***************************************************************************
 CPointLight::CPointLight(const CPointLight &o) : _LightedModels()
 {
-	// copy (no need to init)
+	// A new light is in no light table, whatever the light it copies (operator= leaves the index of a
+	// light as it is). The render traversal takes a light with an index for one it put in its table,
+	// and lights the models with the entry of that index.
+	_TableIndex = -1;
+
+	// copy the rest
 	operator=(o);
 }
 
