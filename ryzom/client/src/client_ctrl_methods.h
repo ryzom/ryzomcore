@@ -57,7 +57,8 @@ bool runLua(const std::string &code, const NLMISC::CJsonValue &args, uint maxDep
 void screenFrameShown();
 void screenSceneRendered();
 void releaseScreenMethods();
-/// Reports the windows that opened or closed, and the modal window that changed, as window events
+/// Reports the windows that opened or closed, what the item slots of a window with a title and a few of them hold,
+/// and the modal window that changed, as window events
 void trackWindows();
 /// What in the game world waits for the player, for the attention of every answer: the character dead, the target
 /// dead or gone; empty out of the game

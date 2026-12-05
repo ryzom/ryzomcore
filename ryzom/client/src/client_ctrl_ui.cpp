@@ -34,14 +34,22 @@
 #include "nel/gui/ctrl_base_button.h"
 #include "nel/gui/ctrl_draggable.h"
 #include "nel/gui/ctrl_text_button.h"
+#include "nel/gui/db_manager.h"
 #include "nel/gui/group_container.h"
 #include "nel/gui/group_editbox.h"
 #include "nel/gui/interface_group.h"
 #include "nel/gui/view_renderer.h"
 #include "nel/gui/view_text.h"
 #include "nel/gui/widget_manager.h"
+#include "nel/misc/cdb_leaf.h"
+#include "nel/misc/sheet_id.h"
 
+#include "game_share/skills.h"
 #include "global.h"
+#include "interface_v3/dbctrl_sheet.h"
+#include "interface_v3/macrocmd_manager.h"
+#include "interface_v3/sphrase_manager.h"
+#include "string_manager_client.h"
 
 #include <cmath>
 
@@ -193,6 +201,139 @@ void setInput(CJsonValue &o, const CGroupEditBox *edit)
 		o.set("frozen", true);
 }
 
+/// The kind of what a slot holds, by its type as the slot resolves it (a slot of type auto takes the type of its sheet)
+const char *slotKind(CCtrlSheetInfo::TSheetType type)
+{
+	switch (type)
+	{
+	case CCtrlSheetInfo::SheetType_Item: return "item";
+	case CCtrlSheetInfo::SheetType_Pact: return "pact";
+	case CCtrlSheetInfo::SheetType_Skill: return "skill";
+	case CCtrlSheetInfo::SheetType_Auto: return "auto";
+	case CCtrlSheetInfo::SheetType_Macro: return "macro";
+	case CCtrlSheetInfo::SheetType_GuildFlag: return "guild_flag";
+	case CCtrlSheetInfo::SheetType_Mission: return "mission";
+	case CCtrlSheetInfo::SheetType_SBrick: return "brick";
+	case CCtrlSheetInfo::SheetType_SPhraseId: return "phrase";
+	case CCtrlSheetInfo::SheetType_SPhrase: return "phrase_sheet";
+	case CCtrlSheetInfo::SheetType_Teleport_Location: return "teleport_location";
+	case CCtrlSheetInfo::SheetType_ElevatorDestination: return "elevator_destination";
+	case CCtrlSheetInfo::SheetType_OutpostBuilding: return "outpost_building";
+	}
+	return "unknown";
+}
+
+/// Sets a name that is there: a lookup that finds nothing gives an empty one
+void setName(CJsonValue &o, const char *name)
+{
+	if (name != nullptr && name[0] != '\0')
+		o.set("name", name);
+}
+
+/// A leaf of a slot's item branch (QUANTITY, QUALITY...), 0 when the branch has none
+sint32 slotLeaf(const CDBCtrlSheet *sheet, const char *leaf)
+{
+	CCDBNodeLeaf *node = NLGUI::CDBManager::getInstance()->getDbProp(sheet->getSheet() + ":" + leaf, false);
+	return node != nullptr ? node->getValue32() : 0;
+}
+
+/// The item an item slot shows, with the fields of inventory.list (sheet, name, quantity, quality, locked) into o; the
+/// name is the one the slot gives in its tooltip: a plot item of a Ring scenario by the scenario's name for it, a named
+/// item by its own name, a crafted one with its class and stats. False for an empty slot.
+bool slotItemJson(const CDBCtrlSheet *sheet, CJsonValue &o)
+{
+	sint32 id = sheet->getSheetId();
+	if (id == 0)
+		return false;
+	o.set("sheet", CSheetId((uint32)id).toString());
+	std::string name = sheet->getItemActualName();
+	if (!name.empty())
+		o.set("name", name);
+	// a slot that does not show its quantity or quality is not linked to it; the leaves are read through the slot's
+	// branch, as a slot linked while it held no item has no node for them
+	if (sheet->getUseQuantity())
+		o.set("quantity", slotLeaf(sheet, "QUANTITY"));
+	if (sheet->getUseQuality())
+		o.set("quality", slotLeaf(sheet, "QUALITY"));
+	CCDBNodeLeaf *locked = sheet->getItemLockedPtr();
+	if (locked != nullptr && locked->getValue32() != 0)
+		o.set("locked", locked->getValue32());
+	return true;
+}
+
+/// What a slot (a sheet control) holds: slot_kind, then the item of an item slot, the sheet and name of a brick or a
+/// phrase sheet, the phrase of the phrase book, the macro or the skill; empty when it holds nothing
+void setSlot(CJsonValue &o, const CDBCtrlSheet *sheet)
+{
+	CCtrlSheetInfo::TSheetType type = sheet->getType();
+	o.set("slot_kind", slotKind(type));
+	bool empty = false;
+	switch (type)
+	{
+	case CCtrlSheetInfo::SheetType_Item: {
+		CJsonValue item = CJsonValue::object();
+		empty = !slotItemJson(sheet, item);
+		if (!empty)
+			o.set("item", item);
+		break;
+	}
+	case CCtrlSheetInfo::SheetType_SBrick:
+	case CCtrlSheetInfo::SheetType_SPhrase:
+	case CCtrlSheetInfo::SheetType_Pact:
+	case CCtrlSheetInfo::SheetType_OutpostBuilding: {
+		empty = sheet->getSheetId() == 0;
+		if (empty)
+			break;
+		CSheetId id((uint32)sheet->getSheetId());
+		o.set("sheet", id.toString());
+		if (type == CCtrlSheetInfo::SheetType_SBrick)
+			setName(o, STRING_MANAGER::CStringManagerClient::getSBrickLocalizedName(id));
+		else if (type == CCtrlSheetInfo::SheetType_SPhrase)
+			setName(o, STRING_MANAGER::CStringManagerClient::getSPhraseLocalizedName(id));
+		else if (type == CCtrlSheetInfo::SheetType_OutpostBuilding)
+			setName(o, STRING_MANAGER::CStringManagerClient::getOutpostBuildingLocalizedName(id));
+		break;
+	}
+	case CCtrlSheetInfo::SheetType_SPhraseId: {
+		sint32 phrase = sheet->getSPhraseId();
+		empty = phrase == 0;
+		if (empty)
+			break;
+		o.set("phrase_id", phrase);
+		setName(o, CSPhraseManager::getInstance()->getPhrase((uint32)phrase).Name.toUtf8().c_str());
+		break;
+	}
+	case CCtrlSheetInfo::SheetType_Macro: {
+		sint32 macro = sheet->getMacroId();
+		empty = macro < 0;
+		if (empty)
+			break;
+		o.set("macro_id", macro);
+		// the manager's own lookup warns of an id it does not have
+		const std::vector<CMacroCmd> &macros = CMacroCmdManager::getInstance()->getMacros();
+		for (uint i = 0; i < macros.size(); ++i)
+			if (macros[i].ID == macro)
+				setName(o, macros[i].Name.c_str());
+		break;
+	}
+	case CCtrlSheetInfo::SheetType_Skill: {
+		// the sheet id of a skill slot is the skill
+		sint32 skill = sheet->getSheetId();
+		empty = skill < 0 || skill >= SKILLS::NUM_SKILLS;
+		if (empty)
+			break;
+		o.set("skill", SKILLS::toString((uint16)skill));
+		setName(o, STRING_MANAGER::CStringManagerClient::getSkillLocalizedName((SKILLS::ESkills)skill));
+		break;
+	}
+	default:
+		empty = sheet->getSheetId() == 0;
+		break;
+	}
+	if (empty)
+		o.set("empty", true);
+}
+
 /// What a tool needs to know of an element, without its children
 CJsonValue elementJson(const CInterfaceElement *e, const CUiScale &scale)
 {
@@ -211,6 +352,8 @@ CJsonValue elementJson(const CInterfaceElement *e, const CUiScale &scale)
 		setInput(o, edit);
 	if (const CGroupContainer *container = dynamic_cast<const CGroupContainer *>(e))
 		o.set("title", shownTitle(container));
+	if (const CDBCtrlSheet *sheet = dynamic_cast<const CDBCtrlSheet *>(e))
+		setSlot(o, sheet);
 	if (const CCtrlBase *ctrl = dynamic_cast<const CCtrlBase *>(e))
 	{
 		std::string help = ctrl->getDefaultContextHelp();
@@ -260,7 +403,8 @@ struct CTreeWalk
 		--Budget;
 		CJsonValue node = elementJson(e, *Scale);
 		bool matches = Contains.empty() || toLowerAscii(e->getId()).find(Contains) != std::string::npos
-		    || toLowerAscii(node.get("text").getString()).find(Contains) != std::string::npos;
+		    || toLowerAscii(node.get("text").getString()).find(Contains) != std::string::npos
+		    || toLowerAscii(node.get("item").get("name").getString()).find(Contains) != std::string::npos;
 		CInterfaceGroup *group = dynamic_cast<CInterfaceGroup *>(e);
 		if (group != nullptr)
 		{
@@ -879,6 +1023,129 @@ std::map<std::string, bool> s_ShownWindows;
 std::string s_ShownModal;
 TTime s_LastWindowLook = 0;
 
+// the item slots of a window whose contents the window events follow, at most: a bag has more, and inventory.list
+// gives it
+const uint s_MaxFollowedSlots = 16;
+
+/// The item slots of a window with a title that the window events follow: their ids, found when the window is first
+/// seen with its title, and what they held at the last look
+struct CFollowedSlots
+{
+	/// None for a window without item slots, or with more than s_MaxFollowedSlots
+	std::vector<std::string> Ids;
+	/// For each filled slot shown, its place in Ids, sheet, quantity and quality
+	std::vector<sint32> Signature;
+};
+
+// the windows with a title shown at the last look, by id. The slots go by their ids, looked up at each look: a page
+// may build its slots anew.
+std::map<std::string, CFollowedSlots> s_FollowedSlots;
+
+/// The ids of the item slots in a group and below, into ids; false once there are more than s_MaxFollowedSlots
+bool findItemSlots(CInterfaceGroup *group, std::vector<std::string> &ids)
+{
+	const std::vector<CCtrlBase *> &ctrls = group->getControls();
+	for (uint i = 0; i < ctrls.size(); ++i)
+	{
+		const CDBCtrlSheet *sheet = dynamic_cast<const CDBCtrlSheet *>(ctrls[i]);
+		if (sheet == nullptr || sheet->getType() != CCtrlSheetInfo::SheetType_Item)
+			continue;
+		ids.push_back(sheet->getId());
+		if (ids.size() > s_MaxFollowedSlots)
+			return false;
+	}
+	const std::vector<CInterfaceGroup *> &groups = group->getGroups();
+	for (uint i = 0; i < groups.size(); ++i)
+		if (groups[i] != nullptr && !findItemSlots(groups[i], ids))
+			return false;
+	return true;
+}
+
+/// The item slots of ids in a window, shown and holding an item, by their place in ids; false when one of them is no
+/// longer there
+bool shownItemSlots(CInterfaceGroup *window, const std::vector<std::string> &ids, std::vector<std::pair<uint, const CDBCtrlSheet *> > &filled, uint &shown)
+{
+	shown = 0;
+	for (uint i = 0; i < ids.size(); ++i)
+	{
+		// the window's own lookup: the widget manager's logs every id it does not find
+		const CDBCtrlSheet *sheet = dynamic_cast<const CDBCtrlSheet *>(window->getElement(ids[i]));
+		if (sheet == nullptr)
+			return false;
+		// a slot of type auto that now holds a brick or a phrase is no item slot for as long
+		if (!isShown(sheet) || sheet->getType() != CCtrlSheetInfo::SheetType_Item)
+			continue;
+		++shown;
+		if (sheet->getSheetId() != 0)
+			filled.push_back(std::make_pair(i, sheet));
+	}
+	return true;
+}
+
+/// What the item slots of a window hold, as a window event gives it: items, the filled ones shown with their id and
+/// item, and item_slots, how many item slots are shown
+void setItems(CJsonValue &e, const std::vector<std::string> &ids, const std::vector<std::pair<uint, const CDBCtrlSheet *> > &filled, uint shown)
+{
+	CJsonValue items = CJsonValue::array();
+	for (uint i = 0; i < filled.size(); ++i)
+	{
+		CJsonValue item = CJsonValue::object();
+		slotItemJson(filled[i].second, item);
+		items.push(CJsonValue::object().set("id", ids[filled[i].first]).set("item", item));
+	}
+	e.set("items", items);
+	e.set("item_slots", shown);
+}
+
+/// Follows the item slots of a shown window with a title into followed. When the window is new to the window events,
+/// or when what its slots hold changed since the last look, what they hold goes into e (setItems) and the result is
+/// true; a window that was shown before its title was, and whose slots hold nothing, gives nothing.
+bool followSlots(CInterfaceGroup *window, std::map<std::string, CFollowedSlots> &followed, CJsonValue &e)
+{
+	const std::string &id = window->getId();
+	CFollowedSlots &now = followed[id];
+	std::map<std::string, CFollowedSlots>::iterator was = s_FollowedSlots.find(id);
+	const bool known = was != s_FollowedSlots.end();
+	if (known)
+	{
+		now.Ids.swap(was->second.Ids);
+		now.Signature.swap(was->second.Signature);
+	}
+	std::vector<std::pair<uint, const CDBCtrlSheet *> > filled;
+	uint shown = 0;
+	if (!known || !shownItemSlots(window, now.Ids, filled, shown))
+	{
+		// found once, when the window is first seen with its title, and again when a slot is no longer there
+		now.Ids.clear();
+		filled.clear();
+		if (!findItemSlots(window, now.Ids) || !shownItemSlots(window, now.Ids, filled, shown))
+		{
+			now.Ids.clear();
+			filled.clear();
+			shown = 0;
+		}
+	}
+	if (now.Ids.empty())
+		return false;
+	std::vector<sint32> signature;
+	signature.reserve(filled.size() * 4);
+	for (uint i = 0; i < filled.size(); ++i)
+	{
+		signature.push_back((sint32)filled[i].first);
+		signature.push_back(filled[i].second->getSheetId());
+		signature.push_back(slotLeaf(filled[i].second, "QUANTITY"));
+		signature.push_back(slotLeaf(filled[i].second, "QUALITY"));
+	}
+	if (known && signature == now.Signature)
+		return false;
+	const bool opened = s_ShownWindows.find(id) == s_ShownWindows.end();
+	now.Signature.swap(signature);
+	if (!known && !opened && filled.empty())
+		return false;
+	setItems(e, now.Ids, filled, shown);
+	return true;
+}
+
 } // anonymous namespace
 
 void trackWindows()
@@ -891,6 +1158,9 @@ void trackWindows()
 	CWidgetManager *wm = CWidgetManager::getInstance();
 	std::map<std::string, bool> shown;
 	std::map<std::string, std::string> titles;
+	// the item slots of the windows with a title, and what they hold for a window that opened or whose slots changed
+	std::map<std::string, CFollowedSlots> followed;
+	std::map<std::string, CJsonValue> slotContents;
 	// in the game, the windows with a title that cover the centre of the screen, where the character and what it
 	// faces are: a popup the game opened, or a window left in the way (the bars and pads have no title)
 	std::string overCentre;
@@ -918,6 +1188,12 @@ void trackWindows()
 				{
 					std::string title = shownTitle(container);
 					titles[(*it)->getId()] = title;
+					if (!title.empty())
+					{
+						CJsonValue contents = CJsonValue::object();
+						if (followSlots(*it, followed, contents))
+							slotContents[(*it)->getId()].swap(contents);
+					}
 					const CInterfaceGroup *w = *it;
 					if (inGame && w != modal && !title.empty() && w->isIn(centreX, centreY))
 					{
@@ -939,12 +1215,34 @@ void trackWindows()
 		std::map<std::string, std::string>::const_iterator title = titles.find(it->first);
 		if (title != titles.end() && !title->second.empty())
 			e.set("title", title->second);
+		std::map<std::string, CJsonValue>::const_iterator contents = slotContents.find(it->first);
+		if (contents != slotContents.end())
+		{
+			e.set("items", contents->second.get("items"));
+			e.set("item_slots", contents->second.get("item_slots"));
+		}
+		addEvent("window", e);
+	}
+	// the slots of a window may be filled after it opened, as the database brings what they hold
+	for (std::map<std::string, CJsonValue>::const_iterator it = slotContents.begin(); it != slotContents.end(); ++it)
+	{
+		if (s_ShownWindows.find(it->first) == s_ShownWindows.end())
+			continue;
+		CJsonValue e = CJsonValue::object();
+		e.set("id", it->first);
+		e.set("action", "contents");
+		std::map<std::string, std::string>::const_iterator title = titles.find(it->first);
+		if (title != titles.end())
+			e.set("title", title->second);
+		e.set("items", it->second.get("items"));
+		e.set("item_slots", it->second.get("item_slots"));
 		addEvent("window", e);
 	}
 	for (std::map<std::string, bool>::const_iterator it = s_ShownWindows.begin(); it != s_ShownWindows.end(); ++it)
 		if (shown.find(it->first) == shown.end())
 			addEvent("window", CJsonValue::object().set("id", it->first).set("action", "closed"));
 	s_ShownWindows.swap(shown);
+	s_FollowedSlots.swap(followed);
 	std::string modalId = modal != nullptr ? modal->getId() : std::string();
 	std::string attention;
 	if (!modalId.empty())
@@ -981,16 +1279,21 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 {
 	endpoint.addMethod(newMethod("ui.windows",
 	    "The open windows, front to back per master group (ui:interface in the game, ui:login and ui:outgame before), with their id, type, rectangle in window pixels and title as shown; "
-	    "the modal window, which takes all input while open; and what has the keyboard focus. all includes the hidden ones. A window that opens or closes, and the modal window, are also window events: get_events with kinds window and wait_seconds waits for one.",
+	    "the modal window, which takes all input while open; and what has the keyboard focus. all includes the hidden ones. A window that opens or closes, and the modal window, are also window events: get_events with kinds window and wait_seconds waits for one. "
+	    "A window with a title and 1 to 16 item slots (an exchange, a gift to a bot, a loot) opens with items, its filled item slots shown (id and item: sheet, name, quantity, quality), and "
+	    "item_slots, how many item slots it shows; while it stays open, a change of what they hold (the server fills the slots a moment after the window opens) is a window event "
+	    "with action contents, the title and the new items and item_slots.",
 	    CCtrlSchema().boolean("all", "Also the windows that are not active."), true, methodWindows, nullptr, nullptr));
 	endpoint.addMethod(newMethod("ui.tree",
 	    "The element tree of a window or element (id), or of every open window: id, type, rectangle in window pixels, active, text, edit box input (only the length of a password), "
-	    "tooltip, the action handler of a button, frozen. depth bounds it below the root, or below each window (4 by default), contains keeps the elements whose id or text "
-	    "has the word and the path to them, max caps it (truncated says when).",
+	    "tooltip, the action handler of a button, frozen. A slot (CDBCtrlSheet) gives slot_kind (item, brick, phrase, phrase_sheet, macro, skill, mission, pact, guild_flag...) and "
+	    "what it holds: item for an item (sheet, name as the slot's tooltip gives it, quantity, quality, locked), sheet and name for a brick or a phrase sheet, phrase_id and name for "
+	    "a phrase of the phrase book, macro_id and name, skill and name; a slot that holds nothing has empty: true and none of these. depth bounds it below the root, or below each "
+	    "window (4 by default), contains keeps the elements whose id, text or item name has the word and the path to them, max caps it (truncated says when).",
 	    CCtrlSchema()
 	        .str("id", "The root element, ui:interface:... (every open window by default).")
 	        .integer("depth", "How many levels below the root or each window, 0 to 64 (4 by default).")
-	        .str("contains", "Only the elements whose id or text contains this (case-insensitive), with their parents.")
+	        .str("contains", "Only the elements whose id, text or item name contains this (case-insensitive), with their parents.")
 	        .boolean("active_only", "Only the active elements (the default).")
 	        .integer("max", "At most this many elements, 1 to 5000 (400 by default)."),
 	    true, methodTree, nullptr, nullptr));

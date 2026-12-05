@@ -417,17 +417,27 @@ void methodInventory(CCtrlCall &call)
 	if (!requireInGame(call))
 		return;
 	std::string name = toUpperAscii(call.getArgs().get("inventory").getString("bag"));
-	static const char *const s_Known[] = { "BAG", "EQUIP", "HAND", "PACK_ANIMAL0", "PACK_ANIMAL1", "PACK_ANIMAL2", "PACK_ANIMAL3", "ROOM", "TEMP", "SHARE", "GUILD" };
+	static const char *const s_Known[] = { "BAG", "EQUIP", "HAND", "PACK_ANIMAL0", "PACK_ANIMAL1", "PACK_ANIMAL2", "PACK_ANIMAL3", "ROOM", "TEMP", "SHARE", "GUILD",
+		"EXCHANGE_GIVE", "EXCHANGE_RECEIVE" };
 	bool known = false;
 	for (uint i = 0; i < sizeof(s_Known) / sizeof(s_Known[0]); ++i)
 		known = known || name == s_Known[i];
 	if (!known)
 	{
-		call.fail("inventory is bag, equip, hand, pack_animal0 to 3, room, temp, share or guild");
+		call.fail("inventory is bag, equip, hand, pack_animal0 to 3, room, temp, share, guild, exchange_give or exchange_receive");
 		return;
 	}
-	// the guild's is in the guild's bank, the others in the character's
-	std::string path = name == "GUILD" ? std::string("SERVER:GUILD:INVENTORY") : "SERVER:INVENTORY:" + name;
+	// the guild's is in the guild's bank, the others in the character's; the slots of an exchange are the client's copy
+	// that its windows show
+	std::string path;
+	if (name == "GUILD")
+		path = "SERVER:GUILD:INVENTORY";
+	else if (name == "EXCHANGE_GIVE")
+		path = "LOCAL:EXCHANGE:GIVE";
+	else if (name == "EXCHANGE_RECEIVE")
+		path = "LOCAL:EXCHANGE:RECEIVE";
+	else
+		path = "SERVER:INVENTORY:" + name;
 	// the hands and the equipment hold where the item is in the bag, not the item
 	bool inBag = name == "EQUIP" || name == "HAND";
 	CCDBNodeBranch *branch = dynamic_cast<CCDBNodeBranch *>(CDBManager::getInstance()->getDB()->getNode(ICDBNode::CTextId(path), false));
@@ -1882,8 +1892,11 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	    CCtrlSchema().str("id", "The view.", true).boolean("refresh", "Reload instead."), false, methodWebBack));
 	endpoint.addMethod(new CCtrlFunctionMethod("inventory.list",
 	    "The items of an inventory, from the database the server fills: slot, sheet, name, quantity, quality. equip and hand hold where the item is in the bag: their items have place and "
-	    "bag_slot, and the item of that bag slot. guild is the guild's bank. Equip, move and drop by ui.drag between the slots of the windows, or by their action handlers.",
-	    CCtrlSchema().choice("inventory", "bag|equip|hand|pack_animal0|pack_animal1|pack_animal2|pack_animal3|room|temp|share|guild", "Which (bag by default)."), true, methodInventory));
+	    "bag_slot, and the item of that bag slot. guild is the guild's bank. exchange_give is what the character offers in a trade with a player or a gift to a bot (a mission's "
+	    "give window, which the game may fill with the item asked for), exchange_receive what the other player offers. Equip, move and drop by ui.drag between the slots of the "
+	    "windows, or by their action handlers.",
+	    CCtrlSchema().choice("inventory", "bag|equip|hand|pack_animal0|pack_animal1|pack_animal2|pack_animal3|room|temp|share|guild|exchange_give|exchange_receive", "Which (bag by default)."),
+	    true, methodInventory));
 	endpoint.addMethod(new CCtrlFunctionMethod("missions.list",
 	    "The journal, the character's missions (journal 'character', index 0 to 14) and the group's, the team's missions and then the guild's (journal 'group', index 15 and on): each with its "
 	    "index (the one CSR commands take), title, detail, finished (0 under way, 1 succeeded, 2 failed; state says it in words), goals and compass targets. strings_arrived false means some "
