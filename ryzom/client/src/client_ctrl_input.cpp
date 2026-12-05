@@ -293,6 +293,13 @@ public:
 	bool MainHandled;
 	/// The batch, while it is queued
 	CInputBatch *Batch;
+	/// The windows shown just before the input was posted, to tell what it changed
+	CShownWindows Before;
+	bool LookedBefore;
+	/// Input that the game took acts in the main loop, after the pump: the call waits for the next update
+	bool WaitedFrame;
+	/// What the input must have done, checked before the call is answered; owned
+	IInputCheck *Check;
 
 	CPendingInput();
 	~CPendingInput() NL_OVERRIDE;
@@ -307,11 +314,15 @@ CPendingInput::CPendingInput()
     , HasMain(false)
     , MainHandled(false)
     , Batch(nullptr)
+    , LookedBefore(false)
+    , WaitedFrame(false)
+    , Check(nullptr)
 {
 }
 
 CPendingInput::~CPendingInput()
 {
+	delete Check;
 	// the call is answered or dropped: its input, if it still waits, goes on without it
 	if (Batch != nullptr)
 		Batch->Pending = nullptr;
@@ -661,10 +672,11 @@ void methodMouse(CCtrlCall &call)
 }
 
 /// Queues the input of the call, with the call waiting for its pump; a call without input is answered now
-void finishInput(CCtrlCall &call, const CJsonValue &result, bool forElement)
+void finishInput(CCtrlCall &call, const CJsonValue &result, bool forElement, IInputCheck *check)
 {
 	if (s_Open.Events.empty())
 	{
+		delete check;
 		call.reply(result);
 		return;
 	}
@@ -672,6 +684,7 @@ void finishInput(CCtrlCall &call, const CJsonValue &result, bool forElement)
 	CPendingInput *pending = new CPendingInput();
 	pending->Result = result;
 	pending->ForElement = forElement;
+	pending->Check = check;
 	pending->HasMain = s_Open.Main != nullptr;
 	call.setData(pending);
 	s_Open.Pending = pending;
@@ -813,12 +826,12 @@ bool postKey(const std::string &name, std::string &error)
 
 void finishAfterPump(CCtrlCall &call, const CJsonValue &result)
 {
-	finishInput(call, result, false);
+	finishInput(call, result, false, nullptr);
 }
 
-void finishAfterPumpOnElement(CCtrlCall &call, const CJsonValue &result)
+void finishAfterPumpOnElement(CCtrlCall &call, const CJsonValue &result, IInputCheck *check)
 {
-	finishInput(call, result, true);
+	finishInput(call, result, true, check);
 }
 
 void discardInput()
@@ -846,6 +859,15 @@ void pollAfterPump(CCtrlCall &call)
 		    CJsonValue::object().set("phase", getPhase()));
 		return;
 	}
+	// input that the interface did not take went on to the game, which acts on it in the main loop after the pump (a
+	// right click on a creature opens its menu there): the answer waits for the next update that has the interface,
+	// after that frame, and after the loading screen the input started, whose updates do not poll this method
+	if (pending->HasMain && !pending->MainHandled && !pending->ForElement && !pending->WaitedFrame)
+	{
+		pending->WaitedFrame = true;
+		lookAtWindowsInNextUpdate();
+		return;
+	}
 	CJsonValue r = pending->Result;
 	if (pending->HasMain)
 	{
@@ -857,6 +879,18 @@ void pollAfterPump(CCtrlCall &call)
 			    r);
 			return;
 		}
+	}
+	if (pending->LookedBefore && isInterfaceAvailable())
+	{
+		CShownWindows after;
+		lookAtWindows(after);
+		setWindowChanges(r, pending->Before, after);
+	}
+	std::string error;
+	if (pending->Check != nullptr && !pending->Check->check(pending->LookedBefore ? &pending->Before : nullptr, r, error))
+	{
+		call.fail(error, r);
+		return;
 	}
 	call.reply(r);
 }
@@ -892,18 +926,32 @@ void takeInput(std::vector<CEvent *> &events)
 			}
 		}
 	}
+	// what the screen shows just before the input, for the answers to say what it changed
+	CShownWindows before;
+	bool looked = false;
 	for (std::list<CInputBatch>::iterator it = s_Queue.begin(); it != s_Queue.end(); ++it)
 	{
 		events.insert(events.end(), it->Events.begin(), it->Events.end());
 		if (it->Pending != nullptr)
 		{
+			if (!looked)
+			{
+				lookAtWindows(before);
+				looked = true;
+			}
 			it->Pending->State = CPendingInput::Posted;
 			it->Pending->Batch = nullptr;
+			it->Pending->Before = before;
+			it->Pending->LookedBefore = true;
 			if (it->Main != nullptr)
 				s_Posted[it->Main] = it->Pending;
 		}
 	}
 	s_Queue.clear();
+	// the calls are answered in the update that follows this pump: the attention of their answers must be what the
+	// screen shows once their input is handled
+	if (looked)
+		lookAtWindowsInNextUpdate();
 }
 
 void dropInputForLoading()
@@ -948,7 +996,9 @@ void registerInputMethods(CCtrlEndpoint &endpoint)
 	    "character too, so Enter validates an edit box and Escape lets go of its focus. The names are NeL's: KeyA, KeyRETURN, KeyESCAPE, KeyF1, KeyUP, KeyDELETE... "
 	    "It reaches the game as well as the interface, as a real key does: a movement key moves the character. A key held down is released when the connection closes or "
 	    "gives the lease back. The input goes to the next frame that has the interface; a loading screen that comes first drops it and the call fails. Answers once the "
-	    "client has handled it, with interface true when the interface took it.",
+	    "client has handled it, with interface true when the interface took it; what the interface did not take is answered after the frame in which the game acted on it, "
+	    "and after the loading screen or far teleport that it started. The answer gives what changed on the screen from just before the input: opened (with titles), "
+	    "closed, modal_opened, modal_closed; calls whose input goes in the same frame, or comes while another call waits, see each other's changes there.",
 	    CCtrlSchema()
 	        .str("key", "The key: KeyA or A, KeyRETURN, KeyESCAPE, KeyBACK, KeyTAB, KeyF1...", true)
 	        .choice("action", "press|down|up", "press (down and up, the default), down, or up.")
@@ -959,19 +1009,24 @@ void registerInputMethods(CCtrlEndpoint &endpoint)
 	    false, methodKey, pollAfterPump, nullptr));
 	endpoint.addMethod(newMethod("input.text",
 	    "Types text into what has the keyboard focus, as character events (no key presses), at most 4096 characters; it fails when nothing has the focus. Enter, Tab and "
-	    "the other keys that act are input.key's. Answers once the client has handled it.",
+	    "the other keys that act are input.key's. Answers once the client has handled it, with interface and what changed on the screen as input.key gives them "
+	    "(opened, closed, modal_opened, modal_closed), after the next frame when the interface did not take the characters.",
 	    CCtrlSchema().str("text", "The text, printable characters only.", true), false, methodText, pollAfterPump, nullptr));
 	endpoint.addMethod(newMethod("input.mouse",
 	    "Moves the mouse to x,y and clicks, presses, releases or turns the wheel there, as the mouse does: the interface finds what is under the pointer, and what it does not "
-	    "take goes to the game (the middle button always does). x and y are pixels of the client area from its top left, as a screen grab has them. ctrl, shift and alt are "
-	    "pressed before and let go of after. It fails in free look (the camera following the mouse): the camera methods set the view. A button held down is released when the "
-	    "connection closes or gives the lease back. Answers once the client has handled it, with interface true when the interface took the press.",
+	    "take goes to the game (the middle button always does). For the wheel: action wheel with steps, the notches to turn, 1 to 100 up, -1 to -100 down. x and y are "
+	    "pixels of the client area from its top left, as a screen grab has them. ctrl, shift and alt are pressed before and let go of after. It fails in free look (the camera "
+	    "following the mouse): the camera methods set the view. A button held down is released when the connection closes or gives the lease back. Answers once the client "
+	    "has handled it, with interface true when the interface took the press; what the interface did not take is answered after the frame in which the game acted on it "
+	    "(a right click on a creature opens its menu there), and after the loading screen or far teleport that it started. The answer gives what changed on the screen from "
+	    "just before the input: opened (with titles), closed, modal_opened, modal_closed; calls whose input goes in the same frame, or comes while another call waits, see "
+	    "each other's changes there.",
 	    CCtrlSchema()
-	        .choice("action", "click|double_click|down|up|move|wheel", "What to do (click by default).")
+	        .choice("action", "click|double_click|down|up|move|wheel", "What to do: click (the default), double_click, down, up, move, or wheel (with steps).")
 	        .number("x", "Pixels from the left of the client area.", true)
 	        .number("y", "Pixels from the top of the client area.", true)
 	        .choice("button", "left|right|middle", "The button (left by default).")
-	        .integer("steps", "For wheel: the notches, 1 to 100 up, -1 to -100 down (1 by default).")
+	        .integer("steps", "With action wheel: the notches to turn, 1 to 100 up, -1 to -100 down (1 by default).")
 	        .boolean("ctrl", "With Ctrl held.")
 	        .boolean("shift", "With Shift held.")
 	        .boolean("alt", "With Alt held."),

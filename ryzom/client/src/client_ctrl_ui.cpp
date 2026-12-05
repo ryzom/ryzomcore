@@ -20,7 +20,9 @@
 // A click by id goes through the mouse, at the centre of the element, after checking that the press there goes to the
 // element as the widget manager would give it: to the deepest control that takes captures in the window under the
 // point. A click that a modal window keeps, or that another window or control over the element would take, fails with
-// what takes it. The password of a password box is never given back, only its length.
+// what takes it. A line of a menu has no control: the menu runs the line under the press, and the click fails when
+// the menu is still open after it. The answers of the methods that send input say what the screen shows once the
+// input is handled. The password of a password box is never given back, only its length.
 
 #include "stdpch.h"
 
@@ -37,6 +39,8 @@
 #include "nel/gui/db_manager.h"
 #include "nel/gui/group_container.h"
 #include "nel/gui/group_editbox.h"
+#include "nel/gui/group_list.h"
+#include "nel/gui/group_menu.h"
 #include "nel/gui/interface_group.h"
 #include "nel/gui/view_renderer.h"
 #include "nel/gui/view_text.h"
@@ -346,6 +350,10 @@ CJsonValue elementJson(const CInterfaceElement *e, const CUiScale &scale)
 		o.set("hidden_by_parent", true);
 	if (const CViewText *text = dynamic_cast<const CViewText *>(e))
 		o.set("text", text->getText());
+	// a grayed line of a menu is shown but not run
+	if (const CViewTextMenu *line = dynamic_cast<const CViewTextMenu *>(e))
+		if (line->getGrayed())
+			o.set("grayed", true);
 	if (const CCtrlTextButton *button = dynamic_cast<const CCtrlTextButton *>(e))
 		o.set("text", button->getText());
 	if (const CGroupEditBox *edit = dynamic_cast<const CGroupEditBox *>(e))
@@ -660,11 +668,57 @@ bool reaches(const CHit &hit, CInterfaceElement *e, sint32 ux, sint32 uy)
 struct CReach
 {
 	double X, Y;
-	/// What takes the press there: a control, or the window
+	/// What takes the press there: a control, the line of a menu, or the window
 	std::string Target;
 	/// The modal window the press closes first, exit_click_out
 	std::string ClosesModal;
+	/// The element, and the control that takes the press (null when the window takes it)
+	CInterfaceElement *Element;
+	CCtrlBase *Control;
+
+	CReach()
+	    : X(0)
+	    , Y(0)
+	    , Element(nullptr)
+	    , Control(nullptr)
+	{
+	}
 };
+
+/// The menu that holds a line of a menu (a CViewTextMenu in the list of a CGroupSubMenu) and the index of the line
+/// there, -1 when it is not found; null for another element
+CGroupSubMenu *subMenuOfLine(CInterfaceElement *e, sint &index)
+{
+	index = -1;
+	CViewTextMenu *view = dynamic_cast<CViewTextMenu *>(e);
+	CGroupList *list = view != nullptr ? dynamic_cast<CGroupList *>(view->getParent()) : nullptr;
+	CGroupSubMenu *sub = list != nullptr ? dynamic_cast<CGroupSubMenu *>(list->getParent()) : nullptr;
+	if (sub == nullptr)
+		return nullptr;
+	// the list of a menu holds one child per line, separators included, in the order of the lines; the ids of the lines
+	// need not be unique
+	sint32 child = list->getElementIndex(view);
+	if (child >= 0 && (uint)child < sub->getNumLines())
+		index = (sint)child;
+	return sub;
+}
+
+/// Whether a control covers all of a group, as the select button of a combo box does
+bool covers(const CCtrlBase *ctrl, const CInterfaceGroup *group)
+{
+	return ctrl->getXReal() <= group->getXReal() && ctrl->getYReal() <= group->getYReal()
+	    && ctrl->getXReal() + ctrl->getWReal() >= group->getXReal() + group->getWReal()
+	    && ctrl->getYReal() + ctrl->getHReal() >= group->getYReal() + group->getHReal();
+}
+
+/// The menu an element is in, or the element itself when it is one; null out of a menu
+CGroupMenu *menuOf(CInterfaceElement *e)
+{
+	for (; e != nullptr; e = e->getParent())
+		if (CGroupMenu *menu = dynamic_cast<CGroupMenu *>(e))
+			return menu;
+	return nullptr;
+}
 
 /// The point of an element where the mouse acts on it; false with the call failed when the press would not go to it
 bool reachElement(CCtrlCall &call, const std::string &idArg, CReach &reach)
@@ -733,10 +787,15 @@ bool reachElement(CCtrlCall &call, const std::string &idArg, CReach &reach)
 			return false;
 		}
 	}
+	// a line of a menu takes the press through its menu (CGroupSubMenu::handleEvent), not through a control
+	sint line;
+	const bool menuLine = hit.Control == nullptr && subMenuOfLine(e, line) != nullptr;
 	reach.X = px;
 	reach.Y = py;
-	reach.Target = hit.Control != nullptr ? hit.Control->getId() : hit.Window->getId();
+	reach.Target = hit.Control != nullptr ? hit.Control->getId() : (menuLine ? e->getId() : hit.Window->getId());
 	reach.ClosesModal = hit.ClosesModal ? hit.Modal->getId() : std::string();
+	reach.Element = e;
+	reach.Control = hit.Control;
 	return true;
 }
 
@@ -793,6 +852,53 @@ void methodAt(CCtrlCall &call)
 	call.reply(r);
 }
 
+/// After a left click on a line of the menu that is the modal window: the menu ran the line when it closed after it or
+/// when another modal window took its place, or opened the submenu of the line; otherwise it is still open and takes
+/// all input. A menu that closed before the click was posted ran nothing: the press went to what was under it.
+class CMenuLineCheck : public IInputCheck
+{
+public:
+	CMenuLineCheck(const std::string &line, CGroupMenu *menu, CInterfaceGroup *subMenu)
+	    : m_Line(line)
+	    , m_MenuId(menu->getId())
+	    , m_Menu(menu)
+	    , m_SubMenu(subMenu)
+	{
+	}
+
+	virtual bool check(const CShownWindows *before, CJsonValue &result, std::string &error) NL_OVERRIDE
+	{
+		if (before != nullptr && before->Modal != m_MenuId)
+		{
+			error = toString("the menu %s had closed before the click reached it: '%s' did not run, and the press went to what was under the point instead",
+			    m_MenuId.c_str(), m_Line.c_str());
+			return false;
+		}
+		CInterfaceGroup *menu = m_Menu;
+		const bool shown = menu != nullptr && isShown(menu);
+		if (!shown || CWidgetManager::getInstance()->getModalWindow() != menu)
+		{
+			// a handler that opens a modal window of its own may leave the menu below it
+			result.set("menu_closed", !shown);
+			return true;
+		}
+		if (m_SubMenu != nullptr && isShown(m_SubMenu))
+		{
+			result.set("submenu_opened", true);
+			return true;
+		}
+		error = toString("the menu %s is still open after the click: it did not run '%s', and it takes all input until it closes (input.key KeyESCAPE closes it)",
+		    menu->getId().c_str(), m_Line.c_str());
+		return false;
+	}
+
+private:
+	std::string m_Line;
+	std::string m_MenuId;
+	NLMISC::CRefPtr<CInterfaceGroup> m_Menu;
+	NLMISC::CRefPtr<CInterfaceGroup> m_SubMenu;
+};
+
 void methodClick(CCtrlCall &call)
 {
 	if (!requireInterface(call))
@@ -800,10 +906,55 @@ void methodClick(CCtrlCall &call)
 	CReach reach;
 	if (!reachElement(call, "id", reach))
 		return;
-	std::string action = call.getArgs().get("double").getBool(false) ? "double_click" : "click";
-	std::string error;
-	if (!postMouse(action, reach.X, reach.Y, call.getArgs().get("button").getString("left"), call.getArgs(), 0, error))
+	const std::string &id = call.getArgs().get("id").getString();
+	// a group is not what takes a click: at that point a control inside it does, or in a menu the line under the press.
+	// A control that covers all of the group, as the select button of a combo box does, is the group's own: target
+	// names it.
+	if (CInterfaceGroup *group = dynamic_cast<CInterfaceGroup *>(reach.Element))
 	{
+		if (reach.Control != nullptr && !covers(reach.Control, group))
+		{
+			call.fail(toString("'%s' is a group, not a control: at that point the press goes to the control '%s' inside it; ui.click that control by its id", id.c_str(),
+			              reach.Control->getId().c_str()),
+			    CJsonValue::object().set("takes_the_press", reach.Control->getId()));
+			return;
+		}
+		CGroupMenu *menu = reach.Control == nullptr ? menuOf(group) : nullptr;
+		if (menu != nullptr)
+		{
+			call.fail(toString("'%s' is a group of the menu '%s': the press would run whatever line is under it; ui.click a line of the menu by its id (ui.tree lists "
+			                   "them, type CViewTextMenu)",
+			    id.c_str(), menu->getId().c_str()));
+			return;
+		}
+	}
+	std::string action = call.getArgs().get("double").getBool(false) ? "double_click" : "click";
+	std::string button = call.getArgs().get("button").getString("left");
+	// a line of a menu is run by its menu, which runs no line that is grayed or that cannot be selected
+	sint line = -1;
+	CGroupSubMenu *sub = reach.Control == nullptr ? subMenuOfLine(reach.Element, line) : nullptr;
+	if (sub != nullptr)
+	{
+		if (static_cast<const CViewTextMenu *>(reach.Element)->getGrayed())
+		{
+			call.fail(toString("'%s' is grayed: the menu does not run it now", id.c_str()), CJsonValue::object().set("grayed", true));
+			return;
+		}
+		if (line >= 0 && !sub->getSelectable((uint)line))
+		{
+			call.fail(toString("'%s' is a line of the menu that cannot be selected: the menu takes no click on it", id.c_str()));
+			return;
+		}
+	}
+	// a line of the menu that takes all input must close it or open its submenu: a menu left open keeps the input
+	IInputCheck *check = nullptr;
+	CGroupMenu *menu = sub != nullptr ? menuOf(sub) : nullptr;
+	if (menu != nullptr && button == "left" && CWidgetManager::getInstance()->getModalWindow() == menu)
+		check = new CMenuLineCheck(id, menu, line >= 0 ? sub->getSubMenu((uint)line) : nullptr);
+	std::string error;
+	if (!postMouse(action, reach.X, reach.Y, button, call.getArgs(), 0, error))
+	{
+		delete check;
 		discardInput();
 		call.fail(error);
 		return;
@@ -812,7 +963,7 @@ void methodClick(CCtrlCall &call)
 	r.set("id", call.getArgs().get("id"));
 	setReach(r, reach);
 	r.set("action", action);
-	finishAfterPumpOnElement(call, r);
+	finishAfterPumpOnElement(call, r, check);
 }
 
 void methodHover(CCtrlCall &call)
@@ -1022,6 +1173,8 @@ namespace {
 std::map<std::string, bool> s_ShownWindows;
 std::string s_ShownModal;
 TTime s_LastWindowLook = 0;
+// the next look is not to wait for its quarter of a second: calls are answered after it
+bool s_LookNow = false;
 
 // the item slots of a window whose contents the window events follow, at most: a bag has more, and inventory.list
 // gives it
@@ -1150,10 +1303,12 @@ bool followSlots(CInterfaceGroup *window, std::map<std::string, CFollowedSlots> 
 
 void trackWindows()
 {
-	// four looks a second: a window that opens is known within a quarter of a second, without a walk at every frame
+	// four looks a second: a window that opens is known within a quarter of a second, without a walk at every frame;
+	// and a look in the update that answers calls whose input was just handled, so their answers are not behind
 	TTime now = CTime::getLocalTime();
-	if (now - s_LastWindowLook < 250)
+	if (!s_LookNow && now - s_LastWindowLook < 250)
 		return;
+	s_LookNow = false;
 	s_LastWindowLook = now;
 	CWidgetManager *wm = CWidgetManager::getInstance();
 	std::map<std::string, bool> shown;
@@ -1275,6 +1430,78 @@ void trackWindows()
 	}
 }
 
+void lookAtWindowsInNextUpdate()
+{
+	s_LookNow = true;
+}
+
+void lookAtWindows(CShownWindows &shown)
+{
+	shown.Ids.clear();
+	CWidgetManager *wm = CWidgetManager::getInstance();
+	CInterfaceGroup *modal = wm->getModalWindow();
+	shown.Modal = modal != nullptr ? modal->getId() : std::string();
+	std::vector<CWidgetManager::SMasterGroup> &masters = wm->getAllMasterGroup();
+	for (uint m = 0; m < masters.size(); ++m)
+	{
+		if (masters[m].Group == nullptr || !masters[m].Group->getActive())
+			continue;
+		// as trackWindows counts them: not the labels over the entities
+		for (uint p = WIN_PRIORITY_WORLD_SPACE + 1; p < WIN_PRIORITY_MAX; ++p)
+		{
+			const std::list<CInterfaceGroup *> &list = masters[m].PrioritizedWindows[p];
+			for (std::list<CInterfaceGroup *>::const_iterator it = list.begin(); it != list.end(); ++it)
+				if ((*it)->getActive())
+					shown.Ids.insert((*it)->getId());
+		}
+	}
+}
+
+void setWindowChanges(CJsonValue &result, const CShownWindows &before, const CShownWindows &after)
+{
+	// a change of screen shows the windows of another master group at once: the first few are named, the rest counted
+	const uint maxNamed = 16;
+	CJsonValue opened = CJsonValue::array();
+	uint openedCount = 0;
+	for (std::set<std::string>::const_iterator it = after.Ids.begin(); it != after.Ids.end(); ++it)
+	{
+		if (before.Ids.find(*it) != before.Ids.end() || ++openedCount > maxNamed)
+			continue;
+		CJsonValue w = CJsonValue::object();
+		w.set("id", *it);
+		if (const CGroupContainer *container = dynamic_cast<const CGroupContainer *>(findElement(*it)))
+		{
+			std::string title = shownTitle(container);
+			if (!title.empty())
+				w.set("title", title);
+		}
+		opened.push(w);
+	}
+	CJsonValue closed = CJsonValue::array();
+	uint closedCount = 0;
+	for (std::set<std::string>::const_iterator it = before.Ids.begin(); it != before.Ids.end(); ++it)
+	{
+		if (after.Ids.find(*it) != after.Ids.end() || ++closedCount > maxNamed)
+			continue;
+		closed.push(CJsonValue(*it));
+	}
+	if (openedCount > 0)
+		result.set("opened", opened);
+	if (openedCount > maxNamed)
+		result.set("opened_more", openedCount - maxNamed);
+	if (closedCount > 0)
+		result.set("closed", closed);
+	if (closedCount > maxNamed)
+		result.set("closed_more", closedCount - maxNamed);
+	if (before.Modal != after.Modal)
+	{
+		if (!before.Modal.empty())
+			result.set("modal_closed", before.Modal);
+		if (!after.Modal.empty())
+			result.set("modal_opened", after.Modal);
+	}
+}
+
 void registerUiMethods(CCtrlEndpoint &endpoint)
 {
 	endpoint.addMethod(newMethod("ui.windows",
@@ -1286,7 +1513,7 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    CCtrlSchema().boolean("all", "Also the windows that are not active."), true, methodWindows, nullptr, nullptr));
 	endpoint.addMethod(newMethod("ui.tree",
 	    "The element tree of a window or element (id), or of every open window: id, type, rectangle in window pixels, active, text, edit box input (only the length of a password), "
-	    "tooltip, the action handler of a button, frozen. A slot (CDBCtrlSheet) gives slot_kind (item, brick, phrase, phrase_sheet, macro, skill, mission, pact, guild_flag...) and "
+	    "tooltip, the action handler of a button, frozen, grayed for a line of a menu that is not run. A slot (CDBCtrlSheet) gives slot_kind (item, brick, phrase, phrase_sheet, macro, skill, mission, pact, guild_flag...) and "
 	    "what it holds: item for an item (sheet, name as the slot's tooltip gives it, quantity, quality, locked), sheet and name for a brick or a phrase sheet, phrase_id and name for "
 	    "a phrase of the phrase book, macro_id and name, skill and name; a slot that holds nothing has empty: true and none of these. depth bounds it below the root, or below each "
 	    "window (4 by default), contains keeps the elements whose id, text or item name has the word and the path to them, max caps it (truncated says when).",
@@ -1308,8 +1535,12 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(newMethod("ui.click",
 	    "Clicks an element by id with the mouse, at its centre (dx, dy move the point), after checking that the press there goes to it as the interface gives it (to the deepest "
 	    "control that takes clicks in the window under the point); it fails with what takes the press otherwise, and for a frozen button. target says what takes it; closes_modal "
-	    "a modal window that a click outside closes first. Answers once the client has handled the click; it fails when the interface did not take it (an interface animation "
-	    "holds the buttons while a screen changes). Input sent just before a loading screen is dropped there, and the call fails.",
+	    "a modal window that a click outside closes first. A group is clicked when the press goes to it, or to a control that covers all of it (the select button of a combo "
+	    "box, which target names); when it would go to a smaller control inside it, the call fails and names that control. A line of a menu (CViewTextMenu) is run by its "
+	    "menu: a grayed line or one that cannot be selected fails, and a left click fails when the menu is still open after it, or had closed before the click reached it; "
+	    "menu_closed or submenu_opened say what it did. Answers once the client has handled the click, with what changed on the screen from just before it (opened with "
+	    "titles, closed, modal_opened, modal_closed; calls sent together see each other's changes there); it fails when the interface did not take it (an interface "
+	    "animation holds the buttons while a screen changes). Input sent just before a loading screen is dropped there, and the call fails.",
 	    CCtrlSchema()
 	        .str("id", "The element.", true)
 	        .choice("button", "left|right", "The button (left by default); the middle one goes to the game: input.mouse.")
@@ -1320,13 +1551,19 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	        .boolean("shift", "With Shift held.")
 	        .boolean("alt", "With Alt held."),
 	    false, methodClick, pollAfterPump, nullptr));
-	endpoint.addMethod(newMethod("ui.hover", "Moves the mouse over an element, for its tooltip or its hover state, after the same check as ui.click.",
+	endpoint.addMethod(newMethod("ui.hover",
+	    "Moves the mouse over an element, for its tooltip or its hover state, after the same check of where the press would go as ui.click. Answers once the client has "
+	    "handled the move, with what changed on the screen as ui.click gives it (opened, closed, modal_opened, modal_closed).",
 	    CCtrlSchema().str("id", "The element.", true).number("dx", "Pixels right of the centre.").number("dy", "Pixels below the centre."), false, methodHover, pollAfterPump, nullptr));
-	endpoint.addMethod(newMethod("ui.wheel", "Turns the mouse wheel over an element, after the same check as ui.click: a list or a scroll area scrolls.",
+	endpoint.addMethod(newMethod("ui.wheel",
+	    "Turns the mouse wheel over an element, after the same check of where the press would go as ui.click: a list, a scroll area or a long menu scrolls. Answers once the "
+	    "client has handled it, with what changed on the screen as ui.click gives it; it fails when the interface did not take it.",
 	    CCtrlSchema().str("id", "The element.", true).integer("steps", "Notches, 1 to 100 up, -1 to -100 down (-1 by default)."), false, methodWheel, pollAfterPump, nullptr));
 	endpoint.addMethod(newMethod("ui.drag",
 	    "Drags an element with the left button to another element (to) or to a window pixel (x, y), as a hand does: press, move in steps, release, with ctrl, shift and alt "
-	    "held through it (ctrl drops one of a stack, shift all of it). The press goes through the check of ui.click. For items to slots and actions to the bar.",
+	    "held through it (ctrl drops one of a stack, shift all of it). ui.click's check of where the press would go comes first. For items to slots and actions to the "
+	    "bar. Answers once the client has handled the release, with what changed on the screen as ui.click gives it (a stack dialog that opened, a modal "
+	    "that closed); it fails when the interface did not take the press.",
 	    CCtrlSchema()
 	        .str("from", "The element to drag.", true)
 	        .str("to", "The element to drop on.")
@@ -1339,7 +1576,8 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(newMethod("ui.set_text",
 	    "Sets the text of an edit box as a paste does, not key by key: the box keeps what its entry type and length limits let through (filtered says when it left some out), "
 	    "and its change handler runs. The box must be shown and reachable as for ui.click, and not frozen. With submit, the box gets the keyboard focus as a click gives it and "
-	    "Enter is pressed in it; submitted says so, and the call answers once the client has handled Enter. A password box gives back only its length.",
+	    "Enter is pressed in it; submitted says so, and the call answers once the client has handled Enter, with interface and what changed on the screen as input.key "
+	    "gives them (after the next frame when the interface did not take Enter). A password box gives back only its length.",
 	    CCtrlSchema().str("id", "The edit box (often ...:eb).", true).str("text", "The text; empty clears the box.", true).boolean("submit", "Press Enter in it after."), false,
 	    methodSetText, pollAfterPump, nullptr));
 }

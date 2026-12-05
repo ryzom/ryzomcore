@@ -24,6 +24,8 @@
 #include "nel/misc/ctrl_endpoint.h"
 #include "nel/misc/json.h"
 
+#include <set>
+
 namespace NLGUI {
 class CInterfaceElement;
 }
@@ -60,6 +62,23 @@ void releaseScreenMethods();
 /// Reports the windows that opened or closed, what the item slots of a window with a title and a few of them hold,
 /// and the modal window that changed, as window events
 void trackWindows();
+/// The next update looks at the windows whatever the time since the last look, so the calls answered in it say what
+/// the screen shows after their input, not what it showed up to a quarter of a second before
+void lookAtWindowsInNextUpdate();
+
+/// The windows shown and the modal window, looked at just before a pump posts input and again when a call is
+/// answered, to tell what changed on the screen in between. It is not the change of one call alone: the calls whose
+/// input goes in the same pump share the look before, and a call that waits a frame also sees what later input did.
+struct CShownWindows
+{
+	std::set<std::string> Ids;
+	std::string Modal;
+};
+/// The windows shown now, as the window events count them (client_ctrl_ui.cpp)
+void lookAtWindows(CShownWindows &shown);
+/// What changed from one look to the other, into the result of a call: opened (with the title shown), closed,
+/// modal_closed and modal_opened; nothing when nothing changed
+void setWindowChanges(NLMISC::CJsonValue &result, const CShownWindows &before, const CShownWindows &after);
 /// What in the game world waits for the player, for the attention of every answer: the character dead, the target
 /// dead or gone; empty out of the game
 std::string worldAttention();
@@ -94,8 +113,18 @@ void dataConnectionClosed(uint32 connection);
 NLMISC::ICtrlMethod *newMethod(const std::string &name, const std::string &description, const NLMISC::CJsonValue &schema, bool readOnly,
     NLMISC::CCtrlFunctionMethod::TFunction callFunction, NLMISC::CCtrlFunctionMethod::TFunction pollFunction = nullptr,
     NLMISC::CCtrlFunctionMethod::TFunction cancelFunction = nullptr);
-/// As finishAfterPump, for input aimed at an element: the call fails when the interface did not take its press
-void finishAfterPumpOnElement(NLMISC::CCtrlCall &call, const NLMISC::CJsonValue &result);
+/// A check of what the input of a call did, run once the client has handled it and before the call is answered: it
+/// adds what it found to the result, and returns false with the error when the input did not do what it was sent for.
+/// before is the look at the windows just before the input was posted, null when there was none.
+class IInputCheck
+{
+public:
+	virtual ~IInputCheck() { }
+	virtual bool check(const CShownWindows *before, NLMISC::CJsonValue &result, std::string &error) = 0;
+};
+/// As finishAfterPump, for input aimed at an element: the call fails when the interface did not take its press, and
+/// when the check (which the call then owns) finds that it did not do what it was sent for
+void finishAfterPumpOnElement(NLMISC::CCtrlCall &call, const NLMISC::CJsonValue &result, IInputCheck *check = nullptr);
 /// Drops the input that postMouse and postKey gathered for a call that fails before it is finished
 void discardInput();
 
