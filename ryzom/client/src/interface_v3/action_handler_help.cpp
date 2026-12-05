@@ -153,6 +153,20 @@ static bool isItemInfoAskedForRawMaterial(uint itemSlotId)
 	}
 }
 
+// ***************************************************************************
+/** The stats, the creator and the enchantment of an item are what the server answers to the info asked for its slot.
+ *	Until that answer, the info held for the slot is an empty one, all zeros, or the one of the item the slot held before
+ *	(a merchant's list holds another merchant's goods in the same slots): the window says it waits instead of showing
+ *	those as the item's, and the answer refreshes it (the info waiters). A raw material shows none of these, only its
+ *	custom text once current (getItemText). A sheet outside the inventories holds no info and is never waiting.
+ */
+static bool isItemInfoPending(CDBCtrlSheet *item, const CItemSheet *pIS)
+{
+	if (item == nullptr || pIS == nullptr || pIS->Family == ITEMFAMILY::RAW_MATERIAL)
+		return false;
+	return !getInventory().isItemInfoUpToDate(getInventory().getItemSlotId(item));
+}
+
 
 // ***************************************************************************
 void	CInterfaceHelp::CInfoWindow::infoReceived()
@@ -2178,6 +2192,18 @@ void getItemText (CDBCtrlSheet *item, string &itemText, const CItemSheet*pIS)
 
 
 // ***************************************************************************
+static void hideEnchantment(CSheetHelpSetup &setup)
+{
+	CInterfaceGroup *group = setup.HelpWindow;
+	if (!group)
+		return;
+	IListSheetBase *listBrick = dynamic_cast<IListSheetBase *>(group->getElement(group->getId() + setup.PrefixForExtra + INFO_LIST_BRICK));
+	if (listBrick)
+		listBrick->setActive(false);
+	hideListBrickHeader(setup);
+}
+
+// ***************************************************************************
 static void	setupEnchantedItem(CSheetHelpSetup &setup, string &itemText)
 {
 	// if don't find the tag in the text (eg: if not useful), no-op
@@ -2218,12 +2244,8 @@ static void	setupEnchantedItem(CSheetHelpSetup &setup, string &itemText)
 	}
 	else
 	{
-		// must hide the listBrick
-		if(listBrick)
-			listBrick->setActive(false);
-
-		// hide the list brick header
-		hideListBrickHeader(setup);
+		// must hide the listBrick and its header
+		hideEnchantment(setup);
 
 		// hide the text
 		strFindReplace(itemText, enchantTag, string());
@@ -2576,10 +2598,19 @@ void refreshItemHelp(CSheetHelpSetup &setup)
 		// ---- Common
 		string title = setup.SrcSheet->getItemActualName();
 		setupHelpTitle(setup.HelpWindow, title );
-		getItemText (setup.SrcSheet, itemText, pIS);
+		if (isItemInfoPending(setup.SrcSheet, pIS))
+		{
+			// the server's answer for the slot refreshes the window with the text
+			itemText = CI18N::get("uiPleaseWait");
+			hideEnchantment(setup);
+		}
+		else
+		{
+			getItemText(setup.SrcSheet, itemText, pIS);
 
-		// ---- Enchanted items only
-		setupEnchantedItem(setup, itemText);
+			// ---- Enchanted items only
+			setupEnchantedItem(setup, itemText);
+		}
 
 		// ---- Cosmetic only
 		setupCosmetic (setup, pIS);
@@ -2859,9 +2890,9 @@ void setupCreatorName(CSheetHelpSetup &setup)
 		}
 		else
 		{
-			// get the CreatorTextID
+			// get the CreatorTextID, none while the slot waits for the server's answer
 			uint32	itemSlotId= getInventory().getItemSlotId(setup.SrcSheet);
-			uint32	creatorTextId= getInventory().getItemInfo(itemSlotId).CreatorName;
+			uint32 creatorTextId = isItemInfoPending(setup.SrcSheet, setup.SrcSheet->asItemSheet()) ? 0 : getInventory().getItemInfo(itemSlotId).CreatorName;
 
 			vtid->setActive(true);
 			vtid->setTextId(creatorTextId);

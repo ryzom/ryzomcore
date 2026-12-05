@@ -97,7 +97,16 @@ class	CInfoWindow : public IItemInfoWaiter
 public:
 	// the sheet for which help must be updated
 	CDBCtrlSheet *Sheet;
+	// the dialog opened while the item's info was on its way, so it was centered with a short text (refreshItemHelp
+	// waits for the info): the info's text centers it again, as it would have been centered with it
+	bool CenterWithInfo;
+
 public:
+	CInfoWindow()
+	    : Sheet(nullptr)
+	    , CenterWithInfo(false)
+	{
+	}
 	virtual void	infoReceived() NL_OVERRIDE
 	{
 		CSheetHelpSetup helpSetup;
@@ -105,6 +114,12 @@ public:
 		CGroupContainer *ig = dynamic_cast<CGroupContainer *>(CWidgetManager::getInstance()->getElementFromId(WIN_BOT_CHAT_SELL_BUY_ITEM));
 		fillHelpSetupInfosForTrade(helpSetup, Sheet, ig);
 		refreshItemHelp(helpSetup);
+		if (CenterWithInfo)
+		{
+			CenterWithInfo = false;
+			ig->updateCoords();
+			ig->center();
+		}
 	}
 };
 static CInfoWindow InfoWindowUpdater;
@@ -960,10 +975,14 @@ void CBotChatPageTrade::startBuyDialog(CDBCtrlSheet *sheet, CCtrlBase * /* pCall
 	InfoWindowUpdater.ItemSheet= _CurrItemSheet->getSheetId();
 	InfoWindowUpdater.ItemSlotId= getInventory().getItemSlotId(_CurrItemSheet);
 	InfoWindowUpdater.Sheet = _CurrItemSheet;
+	InfoWindowUpdater.CenterWithInfo = false;
 	// Add the waiter only if really needed (not for raw materials)
 	const CItemSheet	*itemSheet= _CurrItemSheet->asItemSheet();
 	if(itemSheet && itemSheet->Family != ITEMFAMILY::RAW_MATERIAL )
+	{
+		InfoWindowUpdater.CenterWithInfo = !getInventory().isItemInfoUpToDate(InfoWindowUpdater.ItemSlotId);
 		getInventory().addItemInfoWaiter(&InfoWindowUpdater);
+	}
 }
 
 // ***************************************************************************
@@ -1059,10 +1078,14 @@ void CBotChatPageTrade::startSellDialog(CDBCtrlSheet *sheet, CCtrlBase * /* pCal
 	InfoWindowUpdater.ItemSheet= _CurrItemSheet->getSheetId();
 	InfoWindowUpdater.ItemSlotId= getInventory().getItemSlotId(_CurrItemSheet);
 	InfoWindowUpdater.Sheet = _CurrItemSheet;
+	InfoWindowUpdater.CenterWithInfo = false;
 	// Add the waiter only if really needed (not for raw materials)
 	const CItemSheet	*itemSheet= _CurrItemSheet->asItemSheet();
 	if(itemSheet && itemSheet->Family != ITEMFAMILY::RAW_MATERIAL )
+	{
+		InfoWindowUpdater.CenterWithInfo = !getInventory().isItemInfoUpToDate(InfoWindowUpdater.ItemSlotId);
 		getInventory().addItemInfoWaiter(&InfoWindowUpdater);
+	}
 }
 
 // ***************************************************************************************
