@@ -1509,26 +1509,231 @@ void methodStop(CCtrlCall &call)
 	call.reply(CJsonValue::object().set("pos", posJson(UserEntity->pos())).set("ended_go_to", ended));
 }
 
+CJsonValue cameraJson();
+
+class CTurnData;
+/// The turn under way: one at a time, as the character and the camera have one heading each
+CTurnData *s_Turn = nullptr;
+
+/// A turn of the character and the camera spread over a time, as a player's mouse makes it, eased in and out: from
+/// where they were when the call came to where it asks (world.face, camera.set); the call answers at its end
+class CTurnData : public ICtrlCallData
+{
+public:
+	CCtrlCall *Call;
+	// the answer is world.face's (the heading) or camera.set's (the camera)
+	bool Face;
+	TTime Duration;
+	bool TurnCharacter;
+	double Yaw0, YawDelta;
+	bool TurnCamera;
+	double CameraYaw0, CameraYawTarget;
+	bool Pitch;
+	double Pitch0, PitchTarget;
+	bool Distance;
+	double Distance0, DistanceTarget;
+	// what the last frame of the turn left, to see the player's mouse or keys, or a teleport, in the next one
+	bool Applied;
+	double LastYaw, LastCameraYaw, LastPitch, LastDistance;
+	CVectorD LastPos;
+
+	CTurnData(CCtrlCall &call, bool face)
+	    : Call(&call)
+	    , Face(face)
+	    , Duration(0)
+	    , TurnCharacter(false)
+	    , Yaw0(0)
+	    , YawDelta(0)
+	    , TurnCamera(false)
+	    , CameraYaw0(0)
+	    , CameraYawTarget(0)
+	    , Pitch(false)
+	    , Pitch0(0)
+	    , PitchTarget(0)
+	    , Distance(false)
+	    , Distance0(0)
+	    , DistanceTarget(0)
+	    , Applied(false)
+	    , LastYaw(0)
+	    , LastCameraYaw(0)
+	    , LastPitch(0)
+	    , LastDistance(0)
+	{
+	}
+
+	~CTurnData()
+	{
+		if (s_Turn == this)
+			s_Turn = nullptr;
+	}
+};
+
+/// The duration_ms argument of a turn: 300 ms by default, 0 for at once (a picture taken right after)
+bool readTurnDuration(CCtrlCall &call, TTime &duration)
+{
+	double ms = 300.0;
+	if (!readNumber(call, call.getArgs(), "duration_ms", 10000, ms))
+		return false;
+	if (ms < 0)
+	{
+		call.fail("duration_ms is from 0 to 10000");
+		return false;
+	}
+	duration = (TTime)ms;
+	return true;
+}
+
+/// Puts the character and the camera where the turn is at t (0 to 1), at 1 exactly where it asks; the axes that skip
+/// sets are left to it (a turn that replaces this one)
+void applyTurn(CTurnData &d, double t, const CTurnData *skip)
+{
+	const bool atEnd = t >= 1.0;
+	const double e = atEnd ? 1.0 : t * t * (3.0 - 2.0 * t);
+	// during a world.go_to the character's heading is the move's
+	const bool character = d.TurnCharacter && s_Move == nullptr && (skip == nullptr || !skip->TurnCharacter);
+	if (character)
+		UserEntity->rotate((float)normaliseRadians(d.Yaw0 + d.YawDelta * e - UserEntity->frontYaw()));
+	if (d.TurnCamera && (skip == nullptr || !skip->TurnCamera))
+	{
+		// at the end the offset as asked, as an offset is kept as it is given; while the character turns too, the
+		// camera's heading in the world is eased the shorter way and the offset follows from the character's
+		double offset;
+		if (atEnd)
+		{
+			offset = d.CameraYawTarget;
+		}
+		else if (character)
+		{
+			double from = d.Yaw0 + d.CameraYaw0, to = d.Yaw0 + d.YawDelta + d.CameraYawTarget;
+			offset = normaliseRadians(from + normaliseRadians(to - from) * e - UserEntity->frontYaw());
+		}
+		else
+		{
+			offset = d.CameraYaw0 + normaliseRadians(d.CameraYawTarget - d.CameraYaw0) * e;
+		}
+		UserControls.resetCameraDeltaYaw();
+		UserControls.appendCameraDeltaYaw((float)offset);
+	}
+	if (d.Pitch && (skip == nullptr || !skip->Pitch))
+		UserEntity->setHeadPitch(atEnd ? d.PitchTarget : d.Pitch0 + (d.PitchTarget - d.Pitch0) * e);
+	if (d.Distance && (skip == nullptr || !skip->Distance))
+		View.cameraDistance((float)(atEnd ? d.DistanceTarget : d.Distance0 + (d.DistanceTarget - d.Distance0) * e));
+	d.Applied = true;
+	d.LastYaw = UserEntity->frontYaw();
+	d.LastCameraYaw = UserControls.getCameraDeltaYaw();
+	d.LastPitch = UserEntity->getHeadPitch();
+	d.LastDistance = ClientCfg.CameraDistance;
+	d.LastPos = UserEntity->pos();
+}
+
+/// Whether the player's mouse or keys turned what the turn turns since its last frame (more than the game's own small
+/// corrections): the turn gives way to them
+bool turnedByPlayer(const CTurnData &d)
+{
+	const double angle = 0.03, metres = 0.05;
+	if (d.TurnCharacter && s_Move == nullptr && fabs(normaliseRadians(UserEntity->frontYaw() - d.LastYaw)) > angle)
+		return true;
+	if (d.TurnCamera && fabs(normaliseRadians(UserControls.getCameraDeltaYaw() - d.LastCameraYaw)) > angle)
+		return true;
+	if (d.Pitch && fabs(UserEntity->getHeadPitch() - d.LastPitch) > angle)
+		return true;
+	return d.Distance && fabs(ClientCfg.CameraDistance - d.LastDistance) > metres;
+}
+
+/// Answers a turn with where the character or the camera ended
+void finishTurn(CCtrlCall &call, CTurnData &d, const char *interrupted)
+{
+	if (s_Turn == &d)
+		s_Turn = nullptr;
+	CJsonValue r = d.Face ? CJsonValue::object().set("heading", degrees(UserEntity->frontYaw())) : cameraJson();
+	if (interrupted != nullptr)
+		r.set("interrupted", interrupted);
+	call.reply(r);
+}
+
+/// Starts a turn: at once without a duration, else over it, the call answered at its end; a turn under way ends, the
+/// axes the new one turns where they got to and the others where it was going
+void startTurn(CCtrlCall &call, CTurnData *d)
+{
+	if (s_Turn != nullptr)
+	{
+		applyTurn(*s_Turn, 1.0, d);
+		finishTurn(*s_Turn->Call, *s_Turn, "replaced by another world.face or camera.set");
+	}
+	if (d->Duration <= 0)
+	{
+		applyTurn(*d, 1.0, nullptr);
+		finishTurn(call, *d, nullptr);
+		delete d;
+		return;
+	}
+	d->LastPos = UserEntity->pos();
+	call.setData(d);
+	s_Turn = d;
+}
+
+void pollTurn(CCtrlCall &call)
+{
+	CTurnData &d = *static_cast<CTurnData *>(call.getData());
+	if (UserEntity == nullptr || !FarTP.isIngame() || !isInterfaceAvailable())
+	{
+		if (s_Turn == &d)
+			s_Turn = nullptr;
+		call.fail("the character left the game during the turn");
+		return;
+	}
+	// a jump no run makes is a teleport: the turn asked for has no meaning at the new place
+	CVectorD moved = UserEntity->pos() - d.LastPos;
+	moved.z = 0;
+	if (moved.norm() > s_TeleportJump)
+	{
+		finishTurn(call, d, "teleported");
+		return;
+	}
+	if (d.Applied && turnedByPlayer(d))
+	{
+		finishTurn(call, d, "interrupted by the player's mouse or keys");
+		return;
+	}
+	double t = (double)call.getElapsed() / (double)d.Duration;
+	applyTurn(d, std::min(1.0, t), nullptr);
+	if (t >= 1.0)
+		finishTurn(call, d, nullptr);
+}
+
+/// The heading toward a point, false when the character stands on it
+bool headingToward(const CVectorD &point, double &heading)
+{
+	CVectorD d = point - UserEntity->pos();
+	if (d.x == 0 && d.y == 0)
+		return false;
+	heading = atan2(d.y, d.x);
+	return true;
+}
+
 void methodFace(CCtrlCall &call)
 {
 	if (!requireInGame(call))
 		return;
 	const CJsonValue &args = call.getArgs();
+	TTime duration = 0;
+	if (!readTurnDuration(call, duration))
+		return;
+	double wanted = 0;
+	bool turn = true;
 	if (!args.get("heading").isNull())
 	{
 		double heading = 0;
 		if (!readNumber(call, args, "heading", s_MaxDegrees, heading))
 			return;
-		double wanted = heading * s_Pi / 180.0;
-		CVectorD p = UserEntity->pos();
-		turnToward(CVectorD(p.x + cos(wanted) * 10.0, p.y + sin(wanted) * 10.0, p.z));
+		wanted = heading * s_Pi / 180.0;
 	}
 	else if (!args.get("x").isNull() || !args.get("y").isNull())
 	{
 		double x = 0, y = 0;
 		if (!readPoint(call, args, x, y))
 			return;
-		turnToward(CVectorD(x, y, 0));
+		turn = headingToward(CVectorD(x, y, 0), wanted);
 	}
 	else
 	{
@@ -1536,12 +1741,21 @@ void methodFace(CCtrlCall &call)
 		CEntityCL *e = findEntity(call, slot);
 		if (e == nullptr)
 			return;
-		turnToward(e->pos());
+		turn = headingToward(e->pos(), wanted);
 	}
+	CTurnData *d = new CTurnData(call, true);
+	d->Duration = duration;
+	d->TurnCharacter = turn;
+	d->Yaw0 = UserEntity->frontYaw();
+	d->YawDelta = normaliseRadians(wanted - d->Yaw0);
 	// the camera looks where the character does
 	if (!args.get("keep_camera").getBool(false))
-		UserControls.resetCameraDeltaYaw();
-	call.reply(CJsonValue::object().set("heading", degrees(UserEntity->frontYaw())));
+	{
+		d->TurnCamera = true;
+		d->CameraYaw0 = UserControls.getCameraDeltaYaw();
+		d->CameraYawTarget = 0;
+	}
+	startTurn(call, d);
 }
 
 CJsonValue cameraJson()
@@ -1595,29 +1809,45 @@ void methodCameraSet(CCtrlCall &call)
 		if (!readPoint(call, args.get("look_at"), lookX, lookY))
 			return;
 	}
-	if (args.get("reset").getBool(false))
+	TTime duration = 0;
+	if (!readTurnDuration(call, duration))
+		return;
+	bool reset = args.get("reset").getBool(false);
+	CTurnData *d = new CTurnData(call, false);
+	d->Duration = duration;
+	// reset puts the camera behind the character and level; a pitch, an offset or a point given with it win
+	if (hasPitch || reset)
 	{
-		UserControls.resetCameraDeltaYaw();
-		UserEntity->setHeadPitch(0);
+		d->Pitch = true;
+		d->Pitch0 = UserEntity->getHeadPitch();
+		d->PitchTarget = hasPitch ? pitch * s_Pi / 180.0 : 0.0;
 	}
-	if (hasPitch)
-		UserEntity->setHeadPitch(pitch * s_Pi / 180.0);
 	// as /camera: never below the shortest view from behind, so that the same arguments give the same view; the
 	// longest is the one of the place (the view clamps to it)
 	if (hasDistance)
-		View.cameraDistance((float)std::max(distance, (double)ClientCfg.CameraDistMin));
-	// the offset is brought to a half turn either way first: the yaw the camera adds is kept as it is given
-	if (hasOffset)
 	{
-		UserControls.resetCameraDeltaYaw();
-		UserControls.appendCameraDeltaYaw((float)normaliseRadians(offset * s_Pi / 180.0));
+		d->Distance = true;
+		// from the view from the eyes (zoomed in below the shortest view from behind) the camera starts at that view,
+		// as the mouse wheel does, or every frame of the turn would switch between the two views
+		d->Distance0 = std::max(ClientCfg.CameraDistance, ClientCfg.CameraDistMin);
+		d->DistanceTarget = std::max(distance, (double)ClientCfg.CameraDistMin);
+	}
+	// the offset is brought to a half turn either way first: the yaw the camera adds is kept as it is given; a point
+	// to look at turns the character and puts the camera behind it
+	if (hasOffset || hasLookAt || reset)
+	{
+		d->TurnCamera = true;
+		d->CameraYaw0 = UserControls.getCameraDeltaYaw();
+		d->CameraYawTarget = hasLookAt || !hasOffset ? 0.0 : normaliseRadians(offset * s_Pi / 180.0);
 	}
 	if (hasLookAt)
 	{
-		UserControls.resetCameraDeltaYaw();
-		turnToward(CVectorD(lookX, lookY, 0));
+		double wanted = 0;
+		d->TurnCharacter = headingToward(CVectorD(lookX, lookY, 0), wanted);
+		d->Yaw0 = UserEntity->frontYaw();
+		d->YawDelta = normaliseRadians(wanted - d->Yaw0);
 	}
-	call.reply(cameraJson());
+	startTurn(call, d);
 }
 
 // *** the collision view ***
@@ -1999,28 +2229,35 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	    false, methodGoTo, pollGoTo, cancelGoTo));
 	endpoint.addMethod(new CCtrlFunctionMethod("world.stop", "Stops a move and the autowalk, and ends a world.go_to under way.", CCtrlSchema(), false, methodStop));
 	endpoint.addMethod(new CCtrlFunctionMethod("world.face",
-	    "Turns the character toward an entity (slot or name), a point (x, y) or a heading in degrees, and the camera with it unless keep_camera.",
+	    "Turns the character toward an entity (slot or name), a point (x, y) or a heading in degrees, and the camera with it unless keep_camera. The turn takes duration_ms "
+	    "(300 by default, eased in and out as a player's mouse turns it; 0 for at once) and the call answers when it is done. Another world.face or camera.set ends it (interrupted); "
+	    "so do the player's mouse or keys turning the character or the camera, and a teleport; during a world.go_to the character's heading is the move's (the camera still turns). "
+	    "Fails when the character leaves the game during the turn.",
 	    CCtrlSchema()
 	        .integer("slot", "The entity's slot.")
 	        .str("name", "Or its name.")
 	        .number("x", "Or a point.")
 	        .number("y", "Its y.")
 	        .number("heading", "Or a heading, degrees counterclockwise from east.")
-	        .boolean("keep_camera", "Leave the camera where it looks."),
-	    false, methodFace));
+	        .boolean("keep_camera", "Leave the camera where it looks.")
+	        .number("duration_ms", "How long the turn takes: 300 by default, 0 for at once (a picture taken right after), 10000 at most."),
+	    false, methodFace, pollTurn));
 	endpoint.addMethod(new CCtrlFunctionMethod("camera.get", "The camera: heading, its offset from the character's heading, pitch, distance, first person, position.", CCtrlSchema(), true,
 	    methodCameraGet));
 	endpoint.addMethod(new CCtrlFunctionMethod("camera.set",
 	    "Sets the camera as the player moves it: pitch (degrees, up positive), distance (metres), offset from the character's heading (degrees), look_at {x, y} (turns the character), or reset "
 	    "(behind the character, level: for a camera that started pitched up). The distance follows the mouse wheel's rules: the view from behind, from the shortest the configuration allows "
-	    "to the longest the place allows, and refused inside a building that keeps the view from the eyes.",
+	    "to the longest the place allows, and refused inside a building that keeps the view from the eyes. The change takes duration_ms (300 by default, eased in and out; 0 for at once) "
+	    "and the call answers when it is done. Another world.face or camera.set ends it (interrupted: the axes it does not change are put where they were going); so do the player's "
+	    "mouse or keys, and a teleport. Fails when the character leaves the game during the change.",
 	    CCtrlSchema()
 	        .number("pitch", "Degrees, -90 to 90 (the client stops just short of either).")
 	        .number("distance", "Metres.")
 	        .number("offset", "Degrees from the character's heading.")
 	        .object("look_at", "x, y: a point to look at.")
-	        .boolean("reset", "Behind the character, level."),
-	    false, methodCameraSet));
+	        .boolean("reset", "Behind the character, level.")
+	        .number("duration_ms", "How long the change takes: 300 by default, 0 for at once (a picture taken right after), 10000 at most."),
+	    false, methodCameraSet, pollTurn));
 	endpoint.addMethod(new CCtrlFunctionMethod("world.collision",
 	    "A top-down picture of the collision around the character, what Ctrl+Alt+O draws, as SVG in world metres (north up): walls (red), boundaries between walkable surfaces (green), retriever cell borders (gray), "
 	    "water edges (blue), exterior mesh edges (orange), doors (magenta); move primitives (static red, moving yellow, triggers gray; a static one says in json whether it stops the character, as "
