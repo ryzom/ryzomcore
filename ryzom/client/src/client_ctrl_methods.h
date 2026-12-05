@@ -89,6 +89,9 @@ void worldAttentionSet();
 /// The player chat and server broadcasts not read yet with chat.unread, for the attention of every answer: "unread chat: 3
 /// (broadcast 1, team 2), chat.unread reads it"; empty when there is none (client_ctrl_game.cpp)
 std::string chatAttention();
+/// A full journal, for the attention of every answer: "journal full (15/15): ..." while the character's 15 places are
+/// taken, as it then takes no new mission; empty otherwise (client_ctrl_game.cpp)
+std::string journalAttention();
 /// An event the client reports (a chat line, a system message): the game methods keep the player chat not read yet
 /// and what an NPC they talk to says (client_ctrl_game.cpp)
 void noteEvent(const std::string &kind, const NLMISC::CJsonValue &data);

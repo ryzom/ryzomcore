@@ -2251,6 +2251,9 @@ void trackWindows()
 	std::string chat = chatAttention();
 	if (!chat.empty())
 		attention += (attention.empty() ? "" : "; ") + chat;
+	std::string journal = journalAttention();
+	if (!journal.empty())
+		attention += (attention.empty() ? "" : "; ") + journal;
 	setAttention(attention);
 	worldAttentionSet();
 	if (modalId != s_ShownModal)

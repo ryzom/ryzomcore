@@ -3535,6 +3535,30 @@ std::string chatAttention()
 	return toString("unread chat: %u (%s), chat.unread reads it", (uint)s_UnreadChat.size() + s_UnreadDropped, parts.c_str());
 }
 
+std::string journalAttention()
+{
+	if (UserEntity == nullptr || !FarTP.isIngame() || FarTP.isFarTPInProgress() || !isInterfaceAvailable())
+		return std::string();
+	// the character's 15 places (SERVER:MISSIONS:0 to 14), a finished mission keeping its place until it is removed
+	uint used = 0, finished = 0;
+	for (uint i = 0; i < 15; ++i)
+	{
+		std::string base = toString("SERVER:MISSIONS:%u", i);
+		if (leaf(base + ":TITLE") == nullptr)
+			break;
+		if (leafValue(base + ":TITLE") == 0)
+			continue;
+		++used;
+		if (leafValue(base + ":FINISHED") != 0)
+			++finished;
+	}
+	if (used < 15)
+		return std::string();
+	if (finished > 0)
+		return toString("journal full (15/15), it takes no new mission: remove a finished one (%u; missions.list lists them, ah.run mission_abandon with its index removes one)", finished);
+	return "journal full (15/15), it takes no new mission until one ends or is abandoned";
+}
+
 void registerGameMethods(CCtrlEndpoint &endpoint)
 {
 	endpoint.addMethod(new CCtrlFunctionMethod("web.list", "The in-game browser views: id, URL, title, whether a page is loading, whether it is shown. all includes the hidden ones.",
