@@ -17,10 +17,12 @@
 // The interface methods of the control endpoint: ui.windows, ui.tree, ui.get, ui.at, ui.click, ui.hover, ui.drag,
 // ui.wheel, ui.set_text. Elements go by their id (ui:interface:...). Rectangles and points are window pixels from the
 // top left, the pixels of input.mouse and of screen.grab; the interface's own units are the pixels divided by ui_scale.
-// A click by id goes through the mouse, at the centre of the element, after checking that the press there goes to the
-// element as the widget manager would give it: to the deepest control that takes captures in the window under the
-// point. A click that a modal window keeps, or that another window or control over the element would take, fails with
-// what takes it. A line of a menu has no control: the menu runs the line under the press, and the click fails when
+// A click by id goes through the mouse, at the centre of the part of the element its groups show (a control larger than
+// its group takes clicks only inside the group), after checking that the press there goes to the element as the widget
+// manager would give it: to the deepest control that takes captures in the window under the point. A control of the
+// same group drawn over all of the element that acts (the button over a row of a sheet list) takes the press for it. A
+// click that a modal window keeps, or that another window or control over the element would take, fails with what
+// takes it. A line of a menu has no control: the menu runs the line under the press, and the click fails when
 // the menu is still open after it. The answers of the methods that send input say what the screen shows once the
 // input is handled. The password of a password box is never given back, only its length.
 
@@ -51,6 +53,8 @@
 #include "game_share/skills.h"
 #include "global.h"
 #include "interface_v3/dbctrl_sheet.h"
+#include "interface_v3/dbgroup_list_sheet.h"
+#include "interface_v3/dbgroup_list_sheet_text.h"
 #include "interface_v3/macrocmd_manager.h"
 #include "interface_v3/sphrase_manager.h"
 #include "string_manager_client.h"
@@ -142,21 +146,71 @@ struct CUiScale
 		py = WindowHeight - (double)uy * WindowHeight / UiHeight;
 	}
 
-	/// The interface point at the centre of an element, inside it by the rule of CInterfaceElement::isIn: x in
-	/// [x, x + w), y in (y, y + h]
-	void centreUi(const CInterfaceElement *e, sint32 &ux, sint32 &uy) const
+	/// The interface point at the centre of the part of an element where the mouse reaches it, inside it by the rule of
+	/// CInterfaceElement::isIn: x in [x, x + w), y in (y, y + h]. That part is its rectangle within the rectangle and
+	/// the clip of every group it is in, as CInterfaceGroup::getCtrlsUnder tests them: a control larger than its group
+	/// takes clicks only inside the group. False, with the group that leaves nothing of it in clippedBy, when no part
+	/// is left (a row of a list scrolled out of view).
+	bool centreUi(const CInterfaceElement *e, sint32 &ux, sint32 &uy, const CInterfaceGroup **clippedBy = nullptr) const
 	{
-		ux = e->getXReal() + e->getWReal() / 2;
-		uy = e->getYReal() + (e->getHReal() + 1) / 2;
+		sint32 x0 = e->getXReal(), y0 = e->getYReal();
+		sint32 x1 = x0 + e->getWReal(), y1 = y0 + e->getHReal();
+		for (const CInterfaceGroup *g = e->getParent(); g != nullptr; g = g->getParent())
+		{
+			clip(g->getXReal(), g->getYReal(), g->getWReal(), g->getHReal(), x0, y0, x1, y1);
+			// the clip of a group with a size limit, as CInterfaceGroup::computeClipContribution gives it
+			sint32 cx = g->getXReal(), cy = g->getYReal(), cw = g->getWReal(), ch = g->getHReal();
+			if (g->getMaxWReal() < cw)
+			{
+				if (g->getPosRef() == Hotspot_TR || g->getPosRef() == Hotspot_MR || g->getPosRef() == Hotspot_BR)
+					cx = g->getXReal() + g->getWReal() - g->getMaxWReal();
+				cw = g->getMaxWReal();
+			}
+			if (g->getMaxHReal() < ch)
+			{
+				if (g->getPosRef() == Hotspot_TL || g->getPosRef() == Hotspot_TM || g->getPosRef() == Hotspot_TR)
+					cy = g->getYReal() + g->getHReal() - g->getMaxHReal();
+				ch = g->getMaxHReal();
+			}
+			clip(cx, cy, cw, ch, x0, y0, x1, y1);
+			if (x0 >= x1 || y0 >= y1)
+			{
+				if (clippedBy != nullptr)
+					*clippedBy = g;
+				return false;
+			}
+		}
+		ux = x0 + (x1 - x0) / 2;
+		uy = y0 + (y1 - y0 + 1) / 2;
+		return true;
 	}
 
-	void centre(const CInterfaceElement *e, double &px, double &py) const
+	bool centre(const CInterfaceElement *e, double &px, double &py, const CInterfaceGroup **clippedBy = nullptr) const
 	{
 		sint32 ux, uy;
-		centreUi(e, ux, uy);
+		if (!centreUi(e, ux, uy, clippedBy))
+			return false;
 		toWindow(ux, uy, px, py);
+		return true;
+	}
+
+private:
+	/// Narrows x0..x1, y0..y1 to a rectangle
+	static void clip(sint32 x, sint32 y, sint32 w, sint32 h, sint32 &x0, sint32 &y0, sint32 &x1, sint32 &y1)
+	{
+		x0 = std::max(x0, x);
+		y0 = std::max(y0, y);
+		x1 = std::min(x1, x + w);
+		y1 = std::min(y1, y + h);
 	}
 };
+
+/// The failure of a call aimed at an element that its groups clip away entirely
+std::string clippedAway(const std::string &id, const CInterfaceGroup *clippedBy)
+{
+	return toString("'%s' is outside what its group %s shows (a row of a list scrolled out of view, or a part cut off): ui.wheel the list to bring it into view", id.c_str(),
+	    clippedBy != nullptr ? clippedBy->getId().c_str() : "?");
+}
 
 /// The title a container shows: the text of its title view, open or closed, whatever its title class (a key, a
 /// database text, a format); without the view, or before a formatted view has filled its text at its first draw,
@@ -347,7 +401,16 @@ CJsonValue elementJson(const CInterfaceElement *e, const CUiScale &scale)
 	o.set("rect", scale.rect(e));
 	o.set("active", e->getActive());
 	if (e->getActive() && !isShown(e))
+	{
 		o.set("hidden_by_parent", true);
+	}
+	else if (e->getActive())
+	{
+		// shown but cut off by its groups: a row of a list scrolled out of view takes no click
+		sint32 ux, uy;
+		if (!scale.centreUi(e, ux, uy))
+			o.set("out_of_view", true);
+	}
 	if (const CViewText *text = dynamic_cast<const CViewText *>(e))
 		o.set("text", text->getText());
 	// a grayed line of a menu is shown but not run
@@ -370,15 +433,16 @@ CJsonValue elementJson(const CInterfaceElement *e, const CUiScale &scale)
 	}
 	if (const CCtrlBaseButton *button = dynamic_cast<const CCtrlBaseButton *>(e))
 	{
-		std::string left = e->getProperty("onclick_l");
+		// the handlers the button runs (its properties give them only in the interface editor)
+		std::string left = button->_getActionOnLeftClick();
 		if (!left.empty())
 		{
 			o.set("onclick_l", left);
-			std::string params = e->getProperty("params_l");
+			std::string params = button->_getParamsOnLeftClick();
 			if (!params.empty())
 				o.set("params_l", params);
 		}
-		std::string right = e->getProperty("onclick_r");
+		std::string right = button->_getActionOnRightClick();
 		if (!right.empty())
 			o.set("onclick_r", right);
 		o.set("pushed", button->getPushed());
@@ -412,7 +476,9 @@ struct CTreeWalk
 		CJsonValue node = elementJson(e, *Scale);
 		bool matches = Contains.empty() || toLowerAscii(e->getId()).find(Contains) != std::string::npos
 		    || toLowerAscii(node.get("text").getString()).find(Contains) != std::string::npos
-		    || toLowerAscii(node.get("item").get("name").getString()).find(Contains) != std::string::npos;
+		    || toLowerAscii(node.get("item").get("name").getString()).find(Contains) != std::string::npos
+		    || toLowerAscii(node.get("name").getString()).find(Contains) != std::string::npos
+		    || toLowerAscii(node.get("title").getString()).find(Contains) != std::string::npos;
 		CInterfaceGroup *group = dynamic_cast<CInterfaceGroup *>(e);
 		if (group != nullptr)
 		{
@@ -499,7 +565,8 @@ void methodTree(CCtrlCall &call)
 	if (!requireInterface(call))
 		return;
 	const CJsonValue &args = call.getArgs();
-	sint64 depth = args.get("depth").getInt(4);
+	// a search goes down to the rows of the lists, which sit five or six levels below their window
+	sint64 depth = args.get("depth").getInt(args.get("contains").getString().empty() ? 4 : 64);
 	sint64 max = args.get("max").getInt(400);
 	if (depth < 0 || depth > 64)
 	{
@@ -703,12 +770,24 @@ CGroupSubMenu *subMenuOfLine(CInterfaceElement *e, sint &index)
 	return sub;
 }
 
-/// Whether a control covers all of a group, as the select button of a combo box does
-bool covers(const CCtrlBase *ctrl, const CInterfaceGroup *group)
+/// Whether a control covers all of an element, as the select button of a combo box covers its group
+bool covers(const CCtrlBase *ctrl, const CInterfaceElement *e)
 {
-	return ctrl->getXReal() <= group->getXReal() && ctrl->getYReal() <= group->getYReal()
-	    && ctrl->getXReal() + ctrl->getWReal() >= group->getXReal() + group->getWReal()
-	    && ctrl->getYReal() + ctrl->getHReal() >= group->getYReal() + group->getHReal();
+	return ctrl->getXReal() <= e->getXReal() && ctrl->getYReal() <= e->getYReal() && ctrl->getXReal() + ctrl->getWReal() >= e->getXReal() + e->getWReal()
+	    && ctrl->getYReal() + ctrl->getHReal() >= e->getYReal() + e->getHReal();
+}
+
+/// Whether the control that takes a press is drawn over an element to take its clicks: a control of the same group
+/// that covers all of it and acts (a button with a click handler, or a slot), as the button over a row of a sheet list,
+/// the button over an option of an NPC's bubble, or the :over button of the window pad over its text button
+bool drawnFor(const CCtrlBase *ctrl, const CInterfaceElement *e)
+{
+	if (ctrl == nullptr || ctrl->getParent() == nullptr || ctrl->getParent() != e->getParent() || !covers(ctrl, e))
+		return false;
+	if (dynamic_cast<const CDBCtrlSheet *>(ctrl) != nullptr)
+		return true;
+	const CCtrlBaseButton *button = dynamic_cast<const CCtrlBaseButton *>(ctrl);
+	return button != nullptr && (button->getActionOnLeftClick() != nullptr || button->getActionOnRightClick() != nullptr);
 }
 
 /// The menu an element is in, or the element itself when it is one; null out of a menu
@@ -747,7 +826,12 @@ bool reachElement(CCtrlCall &call, const std::string &idArg, CReach &reach)
 		return false;
 	}
 	double px, py;
-	scale.centre(e, px, py);
+	const CInterfaceGroup *clippedBy = nullptr;
+	if (!scale.centre(e, px, py, &clippedBy))
+	{
+		call.fail(clippedAway(id, clippedBy));
+		return false;
+	}
 	// an offset from the centre, in pixels, for an element whose centre is not where it takes clicks
 	px += call.getArgs().get("dx").getNumber(0);
 	py += call.getArgs().get("dy").getNumber(0);
@@ -759,7 +843,8 @@ bool reachElement(CCtrlCall &call, const std::string &idArg, CReach &reach)
 	sint32 ux, uy;
 	scale.toUi(px, py, ux, uy);
 	CHit hit = hitAt(ux, uy);
-	if (!reaches(hit, e, ux, uy))
+	// a control drawn over the element to take its clicks takes the press for it, and target names it
+	if (!reaches(hit, e, ux, uy) && !drawnFor(hit.Control, e))
 	{
 		CJsonValue details = CJsonValue::object();
 		details.set("x", px);
@@ -1013,6 +1098,54 @@ void methodWheel(CCtrlCall &call)
 	finishAfterPumpOnElement(call, r);
 }
 
+/// The drop handlers of a sheet list under the drop point, null for another group
+const CCtrlSheetInfo *listDropInfo(CInterfaceGroup *group)
+{
+	if (CDBGroupListSheet *list = dynamic_cast<CDBGroupListSheet *>(group))
+		return &list->getCtrlSheetInfo();
+	if (CDBGroupListSheetText *list = dynamic_cast<CDBGroupListSheetText *>(group))
+		return &list->getCtrlSheetInfo();
+	return nullptr;
+}
+
+/// Where a dragged slot is let go at an interface point, by the rule of CDBCtrlSheet::handleEvent, into the result of
+/// ui.drag: drop_on, the first slot under the point in the window in front there (not the dragged one), else a sheet
+/// list under it that takes drops; drop_note when that slot takes no drops, or when nothing there takes one (the
+/// dragged slot then does what it does when let go on nothing, which may be nothing)
+void setDropTarget(CJsonValue &r, sint32 ux, sint32 uy, const CReach &from)
+{
+	const CDBCtrlSheet *dragged = dynamic_cast<const CDBCtrlSheet *>(from.Element);
+	if (dragged == nullptr)
+		dragged = dynamic_cast<const CDBCtrlSheet *>(from.Control);
+	CWidgetManager *wm = CWidgetManager::getInstance();
+	std::vector<CCtrlBase *> ctrls;
+	wm->getCtrlsUnder(ux, uy, ctrls);
+	for (uint i = 0; i < ctrls.size(); ++i)
+	{
+		const CDBCtrlSheet *sheet = dynamic_cast<const CDBCtrlSheet *>(ctrls[i]);
+		if (sheet == nullptr || sheet == dragged)
+			continue;
+		r.set("drop_on", sheet->getId());
+		if (sheet->getActionOnDrop().empty() || sheet->getActionOnCanDrop().empty())
+			r.set("drop_note", "this slot takes no drops");
+		return;
+	}
+	std::vector<CInterfaceGroup *> groups;
+	wm->getGroupsUnder(ux, uy, groups);
+	for (uint i = 0; i < groups.size(); ++i)
+	{
+		const CCtrlSheetInfo *info = listDropInfo(groups[i]);
+		if (info != nullptr && info->_AHOnDrop != nullptr && info->_AHOnCanDrop != nullptr)
+		{
+			r.set("drop_on", groups[i]->getId());
+			return;
+		}
+	}
+	r.set("drop_on", CJsonValue());
+	CInterfaceGroup *window = wm->getWindowUnder(ux, uy);
+	r.set("drop_note", window != nullptr ? "no slot or list there takes a drop (the window there is " + window->getId() + ")" : std::string("the drop point is over the scene, not a window"));
+}
+
 void methodDrag(CCtrlCall &call)
 {
 	if (!requireInterface(call))
@@ -1042,7 +1175,12 @@ void methodDrag(CCtrlCall &call)
 			call.fail(toString("'%s' is not shown (it or a parent is not active)", to.c_str()));
 			return;
 		}
-		scale.centre(e, tx, ty);
+		const CInterfaceGroup *clippedBy = nullptr;
+		if (!scale.centre(e, tx, ty, &clippedBy))
+		{
+			call.fail(clippedAway(to, clippedBy));
+			return;
+		}
 	}
 	else if (call.getArgs().get("x").isNumber() && call.getArgs().get("y").isNumber())
 	{
@@ -1061,12 +1199,17 @@ void methodDrag(CCtrlCall &call)
 		return;
 	}
 	std::string error;
-	// press, move in steps as a hand does (a drag starts after a few pixels), release; the modifiers stay down through it
+	// press, move in steps as a hand does (a drag starts after a few pixels), and release over the drop point in a
+	// later frame: the game draws the dragged slot and finds the slots and lists that take it while it is held there.
+	// The modifiers stay down through it.
 	bool ok = postMouse("down", from.X, from.Y, "left", call.getArgs(), 0, error);
 	for (uint i = 1; i <= 8 && ok; ++i)
 		ok = postMouse("move_held", from.X + (tx - from.X) * i / 8.0, from.Y + (ty - from.Y) * i / 8.0, "left", call.getArgs(), 0, error);
 	if (ok)
+	{
+		splitInput();
 		ok = postMouse("up", tx, ty, "left", call.getArgs(), 0, error);
+	}
 	if (!ok)
 	{
 		discardInput();
@@ -1080,6 +1223,9 @@ void methodDrag(CCtrlCall &call)
 		r.set("closes_modal", from.ClosesModal);
 	r.set("x", tx);
 	r.set("y", ty);
+	sint32 ux, uy;
+	scale.toUi(tx, ty, ux, uy);
+	setDropTarget(r, ux, uy, from);
 	finishAfterPumpOnElement(call, r);
 }
 
@@ -1299,6 +1445,56 @@ bool followSlots(CInterfaceGroup *window, std::map<std::string, CFollowedSlots> 
 	return true;
 }
 
+/// The buttons of a window whose ids end in one of the names (cancel, close, no, ok), shown and acting, the first of
+/// each into found; budget bounds the walk
+void findCloseButtons(CInterfaceGroup *group, CCtrlBase *found[4], uint &budget)
+{
+	static const char *s_Names[4] = { "cancel", "close", "no", "ok" };
+	if (!group->getActive())
+		return;
+	const std::vector<CCtrlBase *> &ctrls = group->getControls();
+	for (uint i = 0; i < ctrls.size() && budget > 0; ++i, --budget)
+	{
+		CCtrlBase *ctrl = ctrls[i];
+		const CCtrlBaseButton *button = dynamic_cast<const CCtrlBaseButton *>(ctrl);
+		if (button == nullptr || !ctrl->getActive() || button->getFrozen() || button->getActionOnLeftClick() == nullptr)
+			continue;
+		const std::string &id = ctrl->getId();
+		const std::string::size_type colon = id.rfind(':');
+		const std::string last = colon == std::string::npos ? id : id.substr(colon + 1);
+		for (uint n = 0; n < 4; ++n)
+			if (found[n] == nullptr && last == s_Names[n])
+				found[n] = ctrl;
+	}
+	const std::vector<CInterfaceGroup *> &groups = group->getGroups();
+	for (uint i = 0; i < groups.size() && budget > 0; ++i, --budget)
+		if (groups[i] != nullptr)
+			findCloseButtons(groups[i], found, budget);
+}
+
+/// How the attention says to close a window: " (close: <id>)" with the close button of a container (its right button
+/// when it closes the window), else a button of the window ending in :cancel, :close, :no or :ok, in that order; for a
+/// menu, Escape; empty when the window has none of these
+std::string closeHint(CInterfaceGroup *window)
+{
+	if (dynamic_cast<CGroupMenu *>(window) != nullptr)
+		return " (close: input.key KeyESCAPE)";
+	if (CGroupContainer *container = dynamic_cast<CGroupContainer *>(window))
+	{
+		// the container's own lookup: the widget manager's logs every id it does not find
+		CCtrlBaseButton *right = dynamic_cast<CCtrlBaseButton *>(container->getElement(container->getId() + ":rightbut"));
+		if (right != nullptr && isShown(right) && right->_getActionOnLeftClick() == "ic_deactive")
+			return " (close: " + right->getId() + ")";
+	}
+	CCtrlBase *found[4] = { nullptr, nullptr, nullptr, nullptr };
+	uint budget = 400;
+	findCloseButtons(window, found, budget);
+	for (uint n = 0; n < 4; ++n)
+		if (found[n] != nullptr)
+			return " (close: " + found[n]->getId() + ")";
+	return std::string();
+}
+
 } // anonymous namespace
 
 void trackWindows()
@@ -1349,12 +1545,13 @@ void trackWindows()
 						if (followSlots(*it, followed, contents))
 							slotContents[(*it)->getId()].swap(contents);
 					}
-					const CInterfaceGroup *w = *it;
+					CInterfaceGroup *w = *it;
 					if (inGame && w != modal && !title.empty() && w->isIn(centreX, centreY))
 					{
-						// a few named, the rest counted: a layout that keeps windows in the middle stays short
+						// a few named with what closes them, the rest counted: a layout that keeps windows in the
+						// middle stays short
 						if (++overCentreCount <= 3)
-							overCentre += (overCentre.empty() ? "" : ", ") + w->getId() + " \"" + title + "\"";
+							overCentre += (overCentre.empty() ? "" : ", ") + w->getId() + " \"" + title + "\"" + closeHint(w);
 					}
 				}
 			}
@@ -1409,7 +1606,17 @@ void trackWindows()
 			if (!title.empty())
 				attention += " \"" + title + "\"";
 		}
-		attention += " takes all input";
+		// a modal without a close button closes by the way it was opened: a key, or a click outside it
+		std::string hint = closeHint(modal);
+		if (hint.empty() && wm->hasModal())
+		{
+			const CWidgetManager::SModalWndInfo &info = wm->getModal();
+			if (info.ModalExitKeyPushed || modal->getEscapable())
+				hint = " (close: input.key KeyESCAPE)";
+			else if (info.ModalExitClickOut)
+				hint = " (close: a click outside it)";
+		}
+		attention += " takes all input" + hint;
 	}
 	if (overCentreCount > 3)
 		overCentre += toString(" and %u more", overCentreCount - 3);
@@ -1515,12 +1722,15 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "The element tree of a window or element (id), or of every open window: id, type, rectangle in window pixels, active, text, edit box input (only the length of a password), "
 	    "tooltip, the action handler of a button, frozen, grayed for a line of a menu that is not run. A slot (CDBCtrlSheet) gives slot_kind (item, brick, phrase, phrase_sheet, macro, skill, mission, pact, guild_flag...) and "
 	    "what it holds: item for an item (sheet, name as the slot's tooltip gives it, quantity, quality, locked), sheet and name for a brick or a phrase sheet, phrase_id and name for "
-	    "a phrase of the phrase book, macro_id and name, skill and name; a slot that holds nothing has empty: true and none of these. depth bounds it below the root, or below each "
-	    "window (4 by default), contains keeps the elements whose id, text or item name has the word and the path to them, max caps it (truncated says when).",
+	    "a phrase of the phrase book, macro_id and name, skill and name; a slot that holds nothing has empty: true and none of these. out_of_view marks an element that is shown "
+	    "but cut off by its groups (a row of a list scrolled out of view: ui.wheel the list). The rows of a sheet list (a bag, a trade list, the actions of the phrase "
+	    "book) are slots ...:list:sheetN, or ...:N in a grid, with a button ...:list:butN over a row of text that takes its clicks and drags. The lines of a menu are found by "
+	    "their ids, and its submenus as ...:header:<line id>. depth bounds it below the root, or below each window (4 by default, 64 with contains), contains keeps the "
+	    "elements whose id, text, title or slot name has the word, and the path to them; max caps it (truncated says when).",
 	    CCtrlSchema()
 	        .str("id", "The root element, ui:interface:... (every open window by default).")
-	        .integer("depth", "How many levels below the root or each window, 0 to 64 (4 by default).")
-	        .str("contains", "Only the elements whose id, text or item name contains this (case-insensitive), with their parents.")
+	        .integer("depth", "How many levels below the root or each window, 0 to 64 (4 by default, 64 with contains).")
+	        .str("contains", "Only the elements whose id, text, title or slot name (an item, an action...) contains this (case-insensitive), with their parents.")
 	        .boolean("active_only", "Only the active elements (the default).")
 	        .integer("max", "At most this many elements, 1 to 5000 (400 by default)."),
 	    true, methodTree, nullptr, nullptr));
@@ -1533,9 +1743,11 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "ui.click checks it.",
 	    CCtrlSchema().number("x", "Window pixels from the left.", true).number("y", "Window pixels from the top.", true), true, methodAt, nullptr, nullptr));
 	endpoint.addMethod(newMethod("ui.click",
-	    "Clicks an element by id with the mouse, at its centre (dx, dy move the point), after checking that the press there goes to it as the interface gives it (to the deepest "
-	    "control that takes clicks in the window under the point); it fails with what takes the press otherwise, and for a frozen button. target says what takes it; closes_modal "
-	    "a modal window that a click outside closes first. A group is clicked when the press goes to it, or to a control that covers all of it (the select button of a combo "
+	    "Clicks an element by id with the mouse, at the centre of the part of it that its groups show (dx, dy move the point), after checking that the press there goes to it "
+	    "as the interface gives it (to the deepest control that takes clicks in the window under the point); it fails with what takes the press otherwise, for a frozen "
+	    "button, and for an element its groups cut off (out_of_view in ui.tree). target says what takes the press: the element, or a control of its group drawn over all "
+	    "of it that acts (the button over a row of a sheet list or over an NPC's option, the :over button of the window pad), which takes it for the element as it does "
+	    "for a hand; closes_modal a modal window that a click outside closes first. A group is clicked when the press goes to it, or to a control that covers all of it (the select button of a combo "
 	    "box, which target names); when it would go to a smaller control inside it, the call fails and names that control. A line of a menu (CViewTextMenu) is run by its "
 	    "menu: a grayed line or one that cannot be selected fails, and a left click fails when the menu is still open after it, or had closed before the click reached it; "
 	    "menu_closed or submenu_opened say what it did. Answers once the client has handled the click, with what changed on the screen from just before it (opened with "
@@ -1558,14 +1770,25 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(newMethod("ui.wheel",
 	    "Turns the mouse wheel over an element, after the same check of where the press would go as ui.click: a list, a scroll area or a long menu scrolls. Answers once the "
 	    "client has handled it, with what changed on the screen as ui.click gives it; it fails when the interface did not take it.",
-	    CCtrlSchema().str("id", "The element.", true).integer("steps", "Notches, 1 to 100 up, -1 to -100 down (-1 by default)."), false, methodWheel, pollAfterPump, nullptr));
+	    CCtrlSchema()
+	        .str("id", "The element.", true)
+	        .integer("steps", "Notches, 1 to 100 up, -1 to -100 down (-1 by default).")
+	        .number("dx", "Pixels right of the centre.")
+	        .number("dy", "Pixels below the centre."),
+	    false, methodWheel, pollAfterPump, nullptr));
 	endpoint.addMethod(newMethod("ui.drag",
-	    "Drags an element with the left button to another element (to) or to a window pixel (x, y), as a hand does: press, move in steps, release, with ctrl, shift and alt "
-	    "held through it (ctrl drops one of a stack, shift all of it). ui.click's check of where the press would go comes first. For items to slots and actions to the "
-	    "bar. Answers once the client has handled the release, with what changed on the screen as ui.click gives it (a stack dialog that opened, a modal "
-	    "that closed); it fails when the interface did not take the press.",
+	    "Drags an element with the left button to another element (to) or to a window pixel (x, y), as a hand does: press, move in steps, and release over the drop point "
+	    "in a later frame, once the game has drawn the dragged element there; ctrl, shift and alt are held through it (ctrl drops one of a stack or copies an action, "
+	    "shift all of a stack). ui.click's check of where the press goes comes first, at the centre of from (dx, dy move it). drop_on says what the game gives the drop "
+	    "to: the first slot under the point in the window in front there (a slot of the action bar swaps with the dragged action or takes it, an exchange slot takes "
+	    "the item), else a sheet list that takes drops; null, with drop_note, when nothing there takes one (an action let go on nothing stays on the bar: the Delete line "
+	    "of its right-click menu clears it). The slot may still refuse what is dropped (an item that cannot be traded): the window events with action contents say "
+	    "what the slots of an exchange or gift window hold afterwards. Answers once the client has handled the release, with what changed on the screen as ui.click "
+	    "gives it (a stack dialog that opened, a modal that closed); it fails when the interface did not take the press.",
 	    CCtrlSchema()
 	        .str("from", "The element to drag.", true)
+	        .number("dx", "Pixels right of the centre of from, where the press starts.")
+	        .number("dy", "Pixels below the centre of from.")
 	        .str("to", "The element to drop on.")
 	        .number("x", "Or the window pixel to drop at.")
 	        .number("y", "Its y.")
@@ -1578,8 +1801,13 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "and its change handler runs. The box must be shown and reachable as for ui.click, and not frozen. With submit, the box gets the keyboard focus as a click gives it and "
 	    "Enter is pressed in it; submitted says so, and the call answers once the client has handled Enter, with interface and what changed on the screen as input.key "
 	    "gives them (after the next frame when the interface did not take Enter). A password box gives back only its length.",
-	    CCtrlSchema().str("id", "The edit box (often ...:eb).", true).str("text", "The text; empty clears the box.", true).boolean("submit", "Press Enter in it after."), false,
-	    methodSetText, pollAfterPump, nullptr));
+	    CCtrlSchema()
+	        .str("id", "The edit box (often ...:eb).", true)
+	        .str("text", "The text; empty clears the box.", true)
+	        .boolean("submit", "Press Enter in it after.")
+	        .number("dx", "Pixels right of the centre, for the check of where the press would go.")
+	        .number("dy", "Pixels below the centre."),
+	    false, methodSetText, pollAfterPump, nullptr));
 }
 
 } // ClientCtrl

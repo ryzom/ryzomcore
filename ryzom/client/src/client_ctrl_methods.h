@@ -136,6 +136,10 @@ public:
 void finishAfterPumpOnElement(NLMISC::CCtrlCall &call, const NLMISC::CJsonValue &result, IInputCheck *check = nullptr);
 /// Drops the input that postMouse and postKey gathered for a call that fails before it is finished
 void discardInput();
+/// The input gathered so far for the call goes in one pump, and what is gathered after it in a later pump, once a
+/// frame has been drawn with the first part handled (at the latest a second later): a drag the game sees across
+/// frames, as a hand makes it. The call is answered after the second part. Once per call.
+void splitInput();
 
 /// The element of an id, or null; an id that is not there is the tool's question, not a fault of the interface, so it
 /// leaves no warning behind (client_ctrl_ui.cpp)

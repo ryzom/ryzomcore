@@ -31,6 +31,7 @@
 
 #ifdef RYZOM_HAS_CLIENT_CTRL
 
+#include "nel/3d/stereo_display.h"
 #include "nel/3d/u_driver.h"
 #include "nel/misc/bitmap.h"
 #include "nel/misc/common.h"
@@ -273,24 +274,33 @@ CGrabData *startGrab(CCtrlCall &call, CGrabData::TKind kind, uint maxSize, uint 
 		call.fail(toString("%u screen calls wait for frames already: wait for their answers", (uint)s_Pending.size()));
 		return nullptr;
 	}
+	// what each method takes of the arguments they share, as its schema lists them: a depth only a grab gives, a
+	// format only the pictures that are sent as they are (a heat map is png, statistics have no picture)
+	const bool takesDepth = kind == CGrabData::Grab;
+	const bool takesFormat = kind == CGrabData::Grab || kind == CGrabData::Filmstrip;
 	// the depth is the scene's, read where the scene is drawn: with bloom or FXAA the window's depth buffer at the
 	// swap is not the scene's
-	bool depth = call.getArgs().get("depth").getBool(false);
+	bool depth = takesDepth && call.getArgs().get("depth").getBool(false);
 	bool withoutInterface = !call.getArgs().get("interface").getBool(true) || depth;
 	// the scene alone is taken in the main loop, the only one that draws the interface over a scene
 	if (withoutInterface && !requireInGame(call))
 		return nullptr;
-	std::string format = call.getArgs().get("format").getString(s_HasJpeg ? "jpeg" : "png");
-	if (format == "jpeg" && !s_HasJpeg)
+	std::string format = s_HasJpeg ? "jpeg" : "png";
+	sint64 quality = 88;
+	if (takesFormat)
 	{
-		call.fail("this build writes no JPEG (NeL without USE_JPEG): format png");
-		return nullptr;
-	}
-	sint64 quality = call.getArgs().get("quality").getInt(88);
-	if (quality < 1 || quality > 100)
-	{
-		call.fail("quality is 1 to 100");
-		return nullptr;
+		format = call.getArgs().get("format").getString(format);
+		if (format == "jpeg" && !s_HasJpeg)
+		{
+			call.fail("this build writes no JPEG (NeL without USE_JPEG): format png");
+			return nullptr;
+		}
+		quality = call.getArgs().get("quality").getInt(quality);
+		if (quality < 1 || quality > 100)
+		{
+			call.fail("quality is 1 to 100");
+			return nullptr;
+		}
 	}
 	CGrabData *data = new CGrabData();
 	data->Kind = kind;
@@ -783,6 +793,10 @@ void screenFrameShown()
 
 void screenSceneRendered()
 {
+	// the water reflection passes come first in a frame and draw into their own target: the window then still holds
+	// the frame shown before, interface and all. The scene is the window's in the pass that draws it.
+	if (StereoDisplay != nullptr && !StereoDisplay->wantScene())
+		return;
 	takeFrames(true);
 }
 
@@ -818,7 +832,8 @@ void registerScreenMethods(CCtrlEndpoint &endpoint)
 	        .integer("columns", "Thumbnails per row, 1 to frames (about the square root of frames by default).")
 	        .integer("timeout_ms", "The longest the series may take, 1 to 300000 ms (30000 by default).")
 	        .object("region", "x, y, width, height in window pixels (integers).")
-	        .integer("max_size", "The longest side of a thumbnail, 16 to 16384.")
+	        .number("scale", "The scale of a thumbnail, above 0 and at most 1; the grid stays within 2048 pixels a side whatever is asked (the result gives the scale).")
+	        .integer("max_size", "The longest side of a thumbnail when no scale is given, 16 to 16384.")
 	        .choice("format", "jpeg|png", formats)
 	        .integer("quality", "JPEG quality, 1 to 100 (88 by default).")
 	        .boolean("interface", "With the interface (the default), or the scene alone."),
@@ -832,7 +847,8 @@ void registerScreenMethods(CCtrlEndpoint &endpoint)
 	        .integer("every", "Frames between two samples, 1 to 600 (1 by default).")
 	        .integer("timeout_ms", "The longest the series may take, 1 to 300000 ms (30000 by default).")
 	        .object("region", "x, y, width, height in window pixels (integers).")
-	        .integer("max_size", "The working size of the samples, 16 to 16384 (320 by default).")
+	        .number("scale", "The scale of the samples, above 0 and at most 1; at most 640 pixels on the longest side whatever is asked (the result gives the scale).")
+	        .integer("max_size", "The working size of the samples when no scale is given, 16 to 16384 (320 by default).")
 	        .integer("grid", "Cells per side of the grid of figures, 1 to 16 (4 by default).")
 	        .boolean("interface", "With the interface (the default), or the scene alone."),
 	    true, methodDiff, pollGrab, cancelGrab));

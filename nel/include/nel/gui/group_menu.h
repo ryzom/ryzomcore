@@ -291,8 +291,21 @@ namespace NLGUI
 
 		bool							_ScrollToView;
 
+		// The ids getElement follows to a line of this menu, before the line's own id: the id of the menu group for the
+		// root menu, then the ids of the lines that open the submenus down to this one
+		std::string						_LinePath;
+
 		friend class CGroupMenu;
 	private:
+		/** Sets the ids of this menu and of what is in it, so that getElement finds each by its id: the menu's own id,
+		  * its selection, list and scroll bar under it, each line the path of line ids (linePath, then the line's id),
+		  * and the submenu of a line this menu's id and the line's id; and the same for the submenus
+		  */
+		void setMenuIds(const std::string &id, const std::string &linePath);
+		/// An id that no line of this menu has, for a line added without one: the index of a line added at the end
+		/// when it is free
+		std::string newLineId() const;
+
 		/** Clone this menu, and set its new father
 		  * If appendToMenu is NULL, the menu is just copied
 		  * otherwise, no copy is made, but this menu entries are appended to the already created 'appendMenu' menu.

@@ -156,6 +156,40 @@ namespace NLGUI
 	}
 
 	// ------------------------------------------------------------------------------------------------
+	void CGroupSubMenu::setMenuIds(const std::string &id, const std::string &linePath)
+	{
+		setId(id);
+		_LinePath = linePath;
+		if (_SelectionView != nullptr)
+			_SelectionView->setId(id + ":selection");
+		if (_GroupList != nullptr)
+			_GroupList->setId(id + ":list");
+		if (_ScrollBar != nullptr)
+			_ScrollBar->setId(id + ":scroll");
+		for (uint i = 0; i < _Lines.size(); ++i)
+		{
+			if (_Lines[i].ViewText != nullptr)
+				_Lines[i].ViewText->setId(linePath + ":" + _Lines[i].Id);
+			if (i < _SubMenus.size() && _SubMenus[i] != nullptr)
+				_SubMenus[i]->setMenuIds(id + ":" + _Lines[i].Id, linePath + ":" + _Lines[i].Id);
+		}
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	std::string CGroupSubMenu::newLineId() const
+	{
+		for (uint n = (uint)_Lines.size();; ++n)
+		{
+			std::string id = NLMISC::toString(n);
+			bool taken = false;
+			for (uint k = 0; k < _Lines.size() && !taken; ++k)
+				taken = _Lines[k].Id == id;
+			if (!taken)
+				return id;
+		}
+	}
+
+	// ------------------------------------------------------------------------------------------------
 	CGroupSubMenu *CGroupSubMenu::getSubMenu(uint index) const
 	{
 		if (index >= _SubMenus.size())
@@ -188,6 +222,8 @@ namespace NLGUI
 			_Lines[index].RightArrow = createRightArrow(_GroupList, false);
 
 		sub->_GroupMenu = _GroupMenu;
+		// before initOptions, which names the selection and the list after the menu
+		sub->setMenuIds(getId() + ":" + _Lines[index].Id, _LinePath + ":" + _Lines[index].Id);
 		sub->initOptions(this);
 		_GroupMenu->addGroup (sub);
 		sub->_DispType = _GroupMenu->_DispType;
@@ -337,6 +373,7 @@ namespace NLGUI
 					CGroupSubMenu *childMenu = new CGroupSubMenu(CViewText::TCtorParam());
 					childMenu->_GroupMenu = _GroupMenu;
 					childMenu->setSerializable( false );
+					childMenu->setMenuIds(getId() + ":" + _Lines.back().Id, _LinePath + ":" + _Lines.back().Id);
 					childMenu->parse (child,  this);
 
 					CXMLAutoPtr MVL((const char*) xmlGetProp(cur,  (xmlChar*)"max_visible_line"));
@@ -593,6 +630,7 @@ namespace NLGUI
 				{
 					_ScrollToView = true;
 					_ScrollBar = new CCtrlScroll(CViewBase::TCtorParam());
+					_ScrollBar->setId(getId() + ":scroll");
 					_ScrollBar->setParent (this);
 					_ScrollBar->setParentPos (_GroupList);
 					_ScrollBar->setPosRef (Hotspot_BL);
@@ -1113,10 +1151,24 @@ namespace NLGUI
 	// ------------------------------------------------------------------------------------------------
 	CInterfaceElement* CGroupSubMenu::getElement (const std::string &id)
 	{
-		string sTmp = id.substr(0,  _GroupMenu->getId().size());
-		if (sTmp != _GroupMenu->getId()) return nullptr;
+		// this menu and the parts of it that are not lines, by their own ids (setMenuIds)
+		if (id == _Id)
+			return this;
+		if (_GroupList != nullptr && id == _GroupList->getId())
+			return _GroupList;
+		if (_SelectionView != nullptr && id == _SelectionView->getId())
+			return _SelectionView;
+		if (_ScrollBar != nullptr && id == _ScrollBar->getId())
+			return _ScrollBar;
 
-		string sRest = id.substr(_GroupMenu->getId().size()+1,  id.size());
+		// a line, or what is in the user group of a line, by the path of line ids from the menu group
+		if (_GroupMenu == nullptr)
+			return nullptr;
+		const std::string &menuId = _GroupMenu->getId();
+		if (id.size() <= menuId.size() || id.compare(0, menuId.size(), menuId) != 0 || id[menuId.size()] != ':')
+			return nullptr;
+
+		string sRest = id.substr(menuId.size() + 1);
 
 		// Iterate through the tree to see if sRest is present
 		CGroupSubMenu *pCurGSM = this;
@@ -1296,11 +1348,12 @@ namespace NLGUI
 		tmp.CheckBox = checkBox;
 		tmp.RightArrow = icon;
 		if (id.empty())
-			tmp.Id = NLMISC::toString (_Lines.size());
+			tmp.Id = newLineId();
 		else
 			tmp.Id = id;
 
-		pV->setId(_GroupMenu->getId()+":"+tmp.Id);
+		// the path getElement follows to the line
+		pV->setId(_LinePath + ":" + tmp.Id);
 
 		_Lines.push_back (tmp);
 
@@ -1375,12 +1428,14 @@ namespace NLGUI
 		tmp.CheckBox = checkBox;
 		tmp.RightArrow = nullptr;
 
+		// a line put in the place of another, as the quick emotes are, would take the id of a line already there
 		if (id.empty())
-			tmp.Id = NLMISC::toString (_Lines.size());
+			tmp.Id = newLineId();
 		else
 			tmp.Id = id;
 
-		pV->setId(getId()+":"+tmp.Id);
+		// the path getElement follows to the line
+		pV->setId(_LinePath + ":" + tmp.Id);
 
 		_Lines.insert(_Lines.begin() + index,  tmp);
 
@@ -1628,7 +1683,7 @@ namespace NLGUI
 				CViewTextMenu *pV = nullptr;
 				pV = copyMenu->addLine (_Lines[k].ViewText->getText(),  _Lines[k].AHName,  _Lines[k].AHParams,  _Lines[k].Id,  _Lines[k].Cond,
 						 texture, _Lines[k].ViewText->getCheckable(),  _Lines[k].ViewText->getChecked(), _Lines[k].ViewText->getFormatted ());
-				copyMenu->_Lines[k].Selectable = _Lines[k].Selectable;
+				copyMenu->_Lines[k + startSize].Selectable = _Lines[k].Selectable;
 				pV->setGrayed(_Lines[k].ViewText->getGrayed());
 			}
 
@@ -1646,8 +1701,11 @@ namespace NLGUI
 				}
 
 
-				// and create the sub menu
-				copyMenu->_SubMenus[k + startSize] = _SubMenus[k]->cloneMenu(nullptr,  newFather,  copyMenu);
+				// and create the sub menu, named after the line that opens it
+				CGroupSubMenu *copySubMenu = _SubMenus[k]->cloneMenu(nullptr, newFather, copyMenu);
+				const std::string &lineId = copyMenu->_Lines[k + startSize].Id;
+				copySubMenu->setMenuIds(copyMenu->getId() + ":" + lineId, copyMenu->_LinePath + ":" + lineId);
+				copyMenu->_SubMenus[k + startSize] = copySubMenu;
 			}
 		}
 		if (!appendToMenu)
@@ -2459,7 +2517,8 @@ namespace NLGUI
 		cur = in->children;
 		if (_RootMenu != nullptr) delete _RootMenu;
 		_RootMenu = new CGroupSubMenu(CViewText::TCtorParam());
-		_RootMenu->setId( getId() + ":header" );
+		// the lines of the root menu are found by the menu's id and theirs
+		_RootMenu->setMenuIds(getId() + ":header", getId());
 		_RootMenu->setSerializable( false );
 		_RootMenu->_GroupMenu = this;
 		_RootMenu->parse (cur);
@@ -2600,6 +2659,7 @@ namespace NLGUI
 		{
 			_RootMenu = new CGroupSubMenu(CViewText::TCtorParam());
 			_RootMenu->_GroupMenu = this;
+			_RootMenu->setMenuIds(getId() + ":header", getId());
 			_RootMenu->setSerializable( false );
 			addGroup (_RootMenu);
 		}
@@ -2615,6 +2675,7 @@ namespace NLGUI
 		{
 			_RootMenu = new CGroupSubMenu(CViewText::TCtorParam());
 			_RootMenu->_GroupMenu = this;
+			_RootMenu->setMenuIds(getId() + ":header", getId());
 			_RootMenu->setSerializable( false );
 			addGroup (_RootMenu);
 		}

@@ -26,7 +26,8 @@
 //
 // The modifiers of a call are pressed before its input and let go of after it, as on a keyboard, since the client
 // reads them from the keys (the async listener) and not only from the bits of the events. A key or button a connection
-// leaves held is let go of when that connection closes, gives the lease back, or another one drives.
+// leaves held is let go of when that connection closes, gives the lease back or lets it lapse (60 s after its last call
+// that needs the lease), or another one drives.
 //
 // This file also has the helpers the method files of the interface share: newMethod, the method whose arguments are
 // checked against its schema.
@@ -43,6 +44,7 @@
 #include "nel/misc/events.h"
 #include "nel/misc/utf_string_view.h"
 
+#include "actions_client.h"
 #include "global.h"
 #include "input.h"
 
@@ -258,6 +260,14 @@ struct CInputBatch
 	/// The event whose handling the call reports
 	CEvent *Main;
 	CPendingInput *Pending;
+	/// The rest of the call's input, posted in a later pump than this batch (splitInput)
+	CInputBatch *Rest;
+	/// This batch is such a rest: it waits for the first part to be posted, then for a frame to be drawn (the frame
+	/// count reaching NotBeforeFrame), or at the latest until LatestTime
+	bool IsRest;
+	bool WaitsForFirst;
+	uint64 NotBeforeFrame;
+	TTime LatestTime;
 
 	CInputBatch()
 	    : Connection(0)
@@ -265,14 +275,28 @@ struct CInputBatch
 	    , ButtonsDown(0)
 	    , Main(nullptr)
 	    , Pending(nullptr)
+	    , Rest(nullptr)
+	    , IsRest(false)
+	    , WaitsForFirst(false)
+	    , NotBeforeFrame(0)
+	    , LatestTime(0)
 	{
 	}
+
+	/// Whether it may be posted now
+	bool ready(uint64 frame, TTime now) const { return !IsRest || (!WaitsForFirst && (frame >= NotBeforeFrame || now >= LatestTime)); }
 };
 
 // the input waiting for a pump that has the interface, in the order it came; a list, as calls point into it
 std::list<CInputBatch> s_Queue;
 // the input of the call being run, until it is finished or discarded
 CInputBatch s_Open;
+// the first part of the input of the call being run, when it is split (splitInput); s_Open gathers the rest
+CInputBatch s_OpenFirst;
+bool s_OpenSplit = false;
+// the longest the rest of a split input waits for a frame to be drawn, so a window that draws none does not keep a
+// button held
+const TTime s_MaxSplitWaitMs = 1000;
 
 /// What a call that sent input waits for
 class CPendingInput : public ICtrlCallData
@@ -291,8 +315,6 @@ public:
 	bool ForElement;
 	bool HasMain;
 	bool MainHandled;
-	/// The batch, while it is queued
-	CInputBatch *Batch;
 	/// The windows shown just before the input was posted, to tell what it changed
 	CShownWindows Before;
 	bool LookedBefore;
@@ -313,7 +335,6 @@ CPendingInput::CPendingInput()
     , ForElement(false)
     , HasMain(false)
     , MainHandled(false)
-    , Batch(nullptr)
     , LookedBefore(false)
     , WaitedFrame(false)
     , Check(nullptr)
@@ -324,8 +345,9 @@ CPendingInput::~CPendingInput()
 {
 	delete Check;
 	// the call is answered or dropped: its input, if it still waits, goes on without it
-	if (Batch != nullptr)
-		Batch->Pending = nullptr;
+	for (std::list<CInputBatch>::iterator it = s_Queue.begin(); it != s_Queue.end(); ++it)
+		if (it->Pending == this)
+			it->Pending = nullptr;
 	for (std::map<const CEvent *, CPendingInput *>::iterator it = s_Posted.begin(); it != s_Posted.end(); ++it)
 	{
 		if (it->second == this)
@@ -574,12 +596,31 @@ void methodKey(CCtrlCall &call)
 	}
 	CHeld &held = heldOfCaller();
 	pressModifiers(modifiersOf(args), held);
-	addKey(key, action != "up", action != "down", (uint)repeat, held);
 	CJsonValue r = CJsonValue::object();
 	r.set("key", CEventKey::getStringFromKey(key));
 	r.set("action", action);
 	if (repeat > 0)
 		r.set("repeats", (uint32)repeat);
+	// what the key does in the game, by the key set of the player: an edit box with the keyboard focus takes the keys
+	// first, and the game runs the action of the key with its modifiers in the current context
+	NLGUI::CCtrlBase *focus = NLGUI::CWidgetManager::getInstance()->getCaptureKeyboard();
+	if (focus != nullptr)
+		r.set("keyboard_focus", focus->getId());
+	CCombo combo;
+	combo.init(key, keyButtons(modifiersDown(CModifiers(), held)));
+	const CActionsManager::TComboActionMap &bound = Actions.getComboActionMap();
+	CActionsManager::TComboActionMap::const_iterator it = bound.find(combo);
+	if (it != bound.end() && Actions.isActionPresentInContext(it->second))
+	{
+		r.set("game_action", it->second.Name);
+		if (!it->second.Argu.empty())
+			r.set("game_action_params", it->second.Argu);
+	}
+	else
+	{
+		r.set("game_action", CJsonValue());
+	}
+	addKey(key, action != "up", action != "down", (uint)repeat, held);
 	finishAfterPump(call, r);
 }
 
@@ -674,7 +715,8 @@ void methodMouse(CCtrlCall &call)
 /// Queues the input of the call, with the call waiting for its pump; a call without input is answered now
 void finishInput(CCtrlCall &call, const CJsonValue &result, bool forElement, IInputCheck *check)
 {
-	if (s_Open.Events.empty())
+	const bool split = s_OpenSplit && !s_OpenFirst.Events.empty();
+	if (s_Open.Events.empty() && !split)
 	{
 		delete check;
 		call.reply(result);
@@ -685,12 +727,30 @@ void finishInput(CCtrlCall &call, const CJsonValue &result, bool forElement, IIn
 	pending->Result = result;
 	pending->ForElement = forElement;
 	pending->Check = check;
-	pending->HasMain = s_Open.Main != nullptr;
 	call.setData(pending);
-	s_Open.Pending = pending;
-	s_Queue.push_back(s_Open);
-	pending->Batch = &s_Queue.back();
+	if (split)
+	{
+		// the first part reports the handling of its main event; the rest waits for it to be posted and a frame drawn
+		pending->HasMain = s_OpenFirst.Main != nullptr;
+		s_OpenFirst.Pending = pending;
+		s_Queue.push_back(s_OpenFirst);
+		CInputBatch &first = s_Queue.back();
+		s_Open.Main = nullptr;
+		s_Open.Pending = pending;
+		s_Open.IsRest = true;
+		s_Open.WaitsForFirst = true;
+		s_Queue.push_back(s_Open);
+		first.Rest = &s_Queue.back();
+	}
+	else
+	{
+		pending->HasMain = s_Open.Main != nullptr;
+		s_Open.Pending = pending;
+		s_Queue.push_back(s_Open);
+	}
 	s_Open = CInputBatch();
+	s_OpenFirst = CInputBatch();
+	s_OpenSplit = false;
 }
 
 /// Takes back what a batch counted as held: none of it was posted
@@ -840,6 +900,27 @@ void discardInput()
 		delete s_Open.Events[i];
 	unhold(s_Open);
 	s_Open = CInputBatch();
+	for (uint i = 0; i < s_OpenFirst.Events.size(); ++i)
+		delete s_OpenFirst.Events[i];
+	unhold(s_OpenFirst);
+	s_OpenFirst = CInputBatch();
+	s_OpenSplit = false;
+}
+
+void splitInput()
+{
+	// one split: a second one would need a third pump, which no method needs
+	if (s_OpenSplit)
+		return;
+	s_OpenFirst = s_Open;
+	s_Open = CInputBatch();
+	s_Open.Connection = s_OpenFirst.Connection;
+	// the modifiers pressed in the first part stay down until the end of the rest
+	s_Open.Modifiers = s_OpenFirst.Modifiers;
+	s_OpenFirst.Modifiers = CModifiers();
+	// the main event stays the first part's: finishInput takes this one out of the rest
+	s_Open.Main = s_OpenFirst.Main;
+	s_OpenSplit = true;
 }
 
 void pollAfterPump(CCtrlCall &call)
@@ -898,9 +979,9 @@ void pollAfterPump(CCtrlCall &call)
 void takeInput(std::vector<CEvent *> &events)
 {
 	s_Posted.clear();
-	if (!s_Open.Events.empty())
+	if (!s_Open.Events.empty() || s_OpenSplit)
 	{
-		nlwarning("CTRL: a method left %u input events it neither finished nor discarded: they are dropped", (uint)s_Open.Events.size());
+		nlwarning("CTRL: a method left %u input events it neither finished nor discarded: they are dropped", (uint)(s_Open.Events.size() + s_OpenFirst.Events.size()));
 		discardInput();
 	}
 	CCtrlEndpoint *endpoint = getEndpoint();
@@ -929,25 +1010,40 @@ void takeInput(std::vector<CEvent *> &events)
 	// what the screen shows just before the input, for the answers to say what it changed
 	CShownWindows before;
 	bool looked = false;
-	for (std::list<CInputBatch>::iterator it = s_Queue.begin(); it != s_Queue.end(); ++it)
+	const uint64 frame = endpoint->getFrame();
+	const TTime now = CTime::getLocalTime();
+	// in the order the input came: the rest of a split input that waits for a frame keeps what came after it waiting
+	while (!s_Queue.empty() && s_Queue.front().ready(frame, now))
 	{
-		events.insert(events.end(), it->Events.begin(), it->Events.end());
-		if (it->Pending != nullptr)
+		CInputBatch &batch = s_Queue.front();
+		events.insert(events.end(), batch.Events.begin(), batch.Events.end());
+		if (batch.Rest != nullptr)
+		{
+			// the rest goes once a frame has been drawn with this part handled, as a hand's drag spans frames
+			batch.Rest->WaitsForFirst = false;
+			batch.Rest->NotBeforeFrame = frame + 1;
+			batch.Rest->LatestTime = now + s_MaxSplitWaitMs;
+		}
+		if (batch.Pending != nullptr)
 		{
 			if (!looked)
 			{
 				lookAtWindows(before);
 				looked = true;
 			}
-			it->Pending->State = CPendingInput::Posted;
-			it->Pending->Batch = nullptr;
-			it->Pending->Before = before;
-			it->Pending->LookedBefore = true;
-			if (it->Main != nullptr)
-				s_Posted[it->Main] = it->Pending;
+			// the first part of a split input has the look before it; the call is answered once its rest is posted
+			if (!batch.Pending->LookedBefore)
+			{
+				batch.Pending->Before = before;
+				batch.Pending->LookedBefore = true;
+			}
+			if (batch.Rest == nullptr && batch.Pending->State == CPendingInput::Queued)
+				batch.Pending->State = CPendingInput::Posted;
+			if (batch.Main != nullptr)
+				s_Posted[batch.Main] = batch.Pending;
 		}
+		s_Queue.pop_front();
 	}
-	s_Queue.clear();
 	// the calls are answered in the update that follows this pump: the attention of their answers must be what the
 	// screen shows once their input is handled
 	if (looked)
@@ -968,9 +1064,12 @@ void dropInputForLoading()
 		for (uint i = 0; i < it->Events.size(); ++i)
 			delete it->Events[i];
 		if (it->Pending != nullptr)
-		{
 			it->Pending->State = CPendingInput::Dropped;
-			it->Pending->Batch = nullptr;
+		// the rest of a split input that only lets go is not dropped: it no longer waits for its first part
+		if (it->Rest != nullptr)
+		{
+			it->Rest->WaitsForFirst = false;
+			it->Rest->NotBeforeFrame = 0;
 		}
 		it = s_Queue.erase(it);
 		++dropped;
@@ -994,8 +1093,11 @@ void registerInputMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(newMethod("input.key",
 	    "Presses, holds or releases a key, as the keyboard does: ctrl, shift and alt are pressed before it and let go of after it, and Enter, Tab, Backspace and Escape give their "
 	    "character too, so Enter validates an edit box and Escape lets go of its focus. The names are NeL's: KeyA, KeyRETURN, KeyESCAPE, KeyF1, KeyUP, KeyDELETE... "
-	    "It reaches the game as well as the interface, as a real key does: a movement key moves the character. A key held down is released when the connection closes or "
-	    "gives the lease back. The input goes to the next frame that has the interface; a loading screen that comes first drops it and the call fails. Answers once the "
+	    "It reaches the game as well as the interface, as a real key does: game_action says what the key with its modifiers runs in the game by the player's key set (null "
+	    "for nothing), and keyboard_focus names the edit box that takes the keys first. A movement key (game_action forward, backward, turn_left, strafe_left...; KeyUP, "
+	    "KeyDOWN, KeyLEFT, KeyRIGHT by default) moves the character while it is held: action down, then up (a press, down and up in one frame, does not move it). world.go_to walks to a point "
+	    "or an entity. A key held down is released when the connection closes, gives the lease back or lets it lapse (60 s after its last call that needs the lease: a "
+	    "read-only call does not keep it). The input goes to the next frame that has the interface; a loading screen that comes first drops it and the call fails. Answers once the "
 	    "client has handled it, with interface true when the interface took it; what the interface did not take is answered after the frame in which the game acted on it, "
 	    "and after the loading screen or far teleport that it started. The answer gives what changed on the screen from just before the input: opened (with titles), "
 	    "closed, modal_opened, modal_closed; calls whose input goes in the same frame, or comes while another call waits, see each other's changes there.",
@@ -1016,7 +1118,8 @@ void registerInputMethods(CCtrlEndpoint &endpoint)
 	    "Moves the mouse to x,y and clicks, presses, releases or turns the wheel there, as the mouse does: the interface finds what is under the pointer, and what it does not "
 	    "take goes to the game (the middle button always does). For the wheel: action wheel with steps, the notches to turn, 1 to 100 up, -1 to -100 down. x and y are "
 	    "pixels of the client area from its top left, as a screen grab has them. ctrl, shift and alt are pressed before and let go of after. It fails in free look (the camera "
-	    "following the mouse): the camera methods set the view. A button held down is released when the connection closes or gives the lease back. Answers once the client "
+	    "following the mouse): the camera methods set the view. A button held down is released when the connection closes, gives the lease back or lets it lapse (60 s after "
+	    "its last call that needs the lease: a read-only call does not keep it). Answers once the client "
 	    "has handled it, with interface true when the interface took the press; what the interface did not take is answered after the frame in which the game acted on it "
 	    "(a right click on a creature opens its menu there), and after the loading screen or far teleport that it started. The answer gives what changed on the screen from "
 	    "just before the input: opened (with titles), closed, modal_opened, modal_closed; calls whose input goes in the same frame, or comes while another call waits, see "

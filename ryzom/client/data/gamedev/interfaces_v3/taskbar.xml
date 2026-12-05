@@ -273,7 +273,7 @@
 			global_color_normal="false" global_color_pushed="false" global_color_over="false" 
 			color="#c" text_global_color_normal="false"/>
 			
-		<ctrl type="button" id="over" sizeref="wh" onclick_l="#onclick_l" params_l="#params_l"
+		<ctrl type="button" id="over" sizeref="wh" w="0" h="0" onclick_l="#onclick_l" params_l="#params_l"
 			button_type="push_button" scale="true" render_layer="1"
 			tx_over="blank.tga" tx_normal="blank.tga" tx_pushed="blank.tga" 
 			color="0 0 0 0" col_over="0 0 0 48" col_pushed="0 0 0 96"
