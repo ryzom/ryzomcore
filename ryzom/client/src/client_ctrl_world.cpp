@@ -1540,8 +1540,9 @@ public:
 	TTime Deadline;
 	TTime LastProgress;
 	double BestDistance;
-	// where the character was at the last poll
+	// where the character was at the last poll, and its teleports when the move began (a lift's are a few metres)
 	CVectorD LastPos;
+	uint32 Teleports;
 	// the autowalk is this move's: a move that never started, or that ended, leaves the player's own alone
 	bool Walking;
 	// the move may go along a planned path ("path" of the call); it does while Pathing: to a point always, to an
@@ -1587,6 +1588,7 @@ public:
 	    , Deadline(0)
 	    , LastProgress(0)
 	    , BestDistance(0)
+	    , Teleports(0)
 	    , Walking(false)
 	    , UsePath(false)
 	    , Pathing(false)
@@ -1941,6 +1943,8 @@ void finishMove(CCtrlCall &call, CMoveData &data, const char *result)
 	CJsonValue r = CJsonValue::object();
 	r.set("result", result);
 	r.set("pos", posJson(UserEntity->pos()));
+	if (strcmp(result, "teleported") == 0)
+		r.set("note", "the server placed the character elsewhere (a lift or a teleporter it walked into, a GM): pos is where it stands now, on another floor when z changed");
 	if (distance >= 0)
 		r.set("distance", round2(distance));
 	if (strcmp(result, "another floor") == 0)
@@ -2042,6 +2046,7 @@ void methodGoTo(CCtrlCall &call)
 	data->Deadline = now + (TTime)(std::max(1.0, std::min(600.0, timeout)) * 1000.0);
 	data->LastProgress = now;
 	data->LastPos = UserEntity->pos();
+	data->Teleports = UserEntity->teleportCount();
 	data->UsePath = usePath;
 	data->CameraOffset = carryCamera ? carriedOffset : normaliseRadians(UserControls.getCameraDeltaYaw());
 	data->LastCameraYaw = UserControls.getCameraDeltaYaw();
@@ -2112,11 +2117,11 @@ void pollGoTo(CCtrlCall &call)
 		call.fail("the character left the game during the move");
 		return;
 	}
-	// a loading screen, or a jump between two polls that no run makes, is a teleport: the move asked for has no
-	// meaning at the new place
+	// a loading screen, a teleport by the server (a lift's moves the character a few metres, to another floor), or a
+	// jump between two polls that no run makes: the move asked for has no meaning at the new place
 	CVectorD moved = UserEntity->pos() - data.LastPos;
 	moved.z = 0;
-	if (!isInterfaceAvailable() || moved.norm() > s_TeleportJump)
+	if (!isInterfaceAvailable() || UserEntity->teleportCount() != data.Teleports || moved.norm() > s_TeleportJump)
 	{
 		finishMove(call, data, "teleported");
 		return;
@@ -2327,6 +2332,7 @@ public:
 	bool Applied;
 	double LastYaw, LastCameraYaw, LastPitch, LastDistance;
 	CVectorD LastPos;
+	uint32 Teleports;
 
 	CTurnData(CCtrlCall &call, bool face)
 	    : Call(&call)
@@ -2349,6 +2355,7 @@ public:
 	    , LastCameraYaw(0)
 	    , LastPitch(0)
 	    , LastDistance(0)
+	    , Teleports(0)
 	{
 	}
 
@@ -2464,6 +2471,7 @@ void startTurn(CCtrlCall &call, CTurnData *d)
 		return;
 	}
 	d->LastPos = UserEntity->pos();
+	d->Teleports = UserEntity->teleportCount();
 	call.setData(d);
 	s_Turn = d;
 }
@@ -2478,10 +2486,10 @@ void pollTurn(CCtrlCall &call)
 		call.fail("the character left the game during the turn");
 		return;
 	}
-	// a jump no run makes is a teleport: the turn asked for has no meaning at the new place
+	// a teleport (a lift's too), or a jump no run makes: the turn asked for has no meaning at the new place
 	CVectorD moved = UserEntity->pos() - d.LastPos;
 	moved.z = 0;
-	if (moved.norm() > s_TeleportJump)
+	if (UserEntity->teleportCount() != d.Teleports || moved.norm() > s_TeleportJump)
 	{
 		finishTurn(call, d, "teleported");
 		return;
@@ -3675,7 +3683,8 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	          "made. The result: arrived; another floor (the move ended at the target's place on the ground, more than 2 m below or above it: no way up or "
 	          "down was found); wedged (the moves of the character's size reach no farther than a step or two around where it stands, as when a teleport put it inside a prop or a structure: held_by says what holds it); blocked (no progress for 3 s, "
 	          "or for a path its replans used up); attacked (something started fighting the character); the character died; timed out; interrupted (a key "
-	          "or another action ended the move); target changed; teleported; the entity left the vision; replaced by another world.go_to; stopped by "
+	          "or another action ended the move); target changed; teleported (by the server: a lift or a teleporter the character walked into, which may "
+	          "move it only a few metres, to another floor, or a GM); the entity left the vision; replaced by another world.go_to; stopped by "
 	          "world.stop. A dead character does not move: the call fails.",
 	    CCtrlSchema()
 	        .integer("dataset", "The entity's dataset id.")

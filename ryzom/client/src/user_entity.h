@@ -435,6 +435,8 @@ public:
 	bool testPacsPos(NLMISC::CVectorD& pos);
 	/// Teleport the player (remove selection, re-init checkPos, etc.).
 	void tp(const NLMISC::CVectorD &dest);
+	/// How many times tp() placed the character since the client started, a teleport of a few metres (a lift) too
+	uint32 teleportCount() const { return _TeleportCount; }
 	/// Teleport the player to correct his position.
 	void correctPos(const NLMISC::CVectorD &dest);
 
@@ -605,6 +607,8 @@ protected:
 	NLPACS::UGlobalPosition		_LastGPosSent;
 	/// Primitive used to check if the server will accept the current move.
 	NLPACS::UMovePrimitive		*_CheckPrimitive;
+	/// The teleports of the character (tp)
+	uint32						_TeleportCount;
 
 	CLFECOMMON::TCLEntityId		_MoveToSlot;
 	double						_MoveToDist;

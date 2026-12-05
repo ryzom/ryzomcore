@@ -1551,8 +1551,9 @@ public:
 	bool ExpectAnswer;
 	CJsonValue Chose;
 	CNpcSignature Before;
-	// where the character was when the option ran, to tell a teleport
+	// where the character was when the option ran and its teleports then, to tell a teleport
 	CVectorD RanPos;
+	uint32 RanTeleports;
 	// what the NPC and the system said while the call waited, and how many of those lines were the NPC's own
 	CJsonValue Said;
 	uint SaidDropped;
@@ -1571,6 +1572,7 @@ public:
 	    , ListedAt(0)
 	    , ExpectAnswer(true)
 	    , RanPos(0, 0, 0)
+	    , RanTeleports(0)
 	    , Said(CJsonValue::array())
 	    , SaidDropped(0)
 	    , NpcLines(0)
@@ -1849,11 +1851,13 @@ void replyNpc(CCtrlCall &call, CNpcCallData &d, CEntityCL *e)
 	call.reply(r);
 }
 
-/// Whether the choice took the character elsewhere: a loading or a far TP began, or the character jumped farther than a
-/// run goes (a mission option or a teleporter's line that teleports)
+/// Whether the choice took the character elsewhere: a loading or a far TP began, the server teleported it (a mission
+/// option or a teleporter's line, or a lift walked into on the way to the NPC), or it jumped farther than a run goes
 bool teleportedSince(const CNpcCallData &d)
 {
 	if (UserEntity == nullptr || !FarTP.isIngame() || FarTP.isFarTPInProgress() || !isInterfaceAvailable())
+		return true;
+	if (UserEntity->teleportCount() != d.RanTeleports)
 		return true;
 	CVectorD moved = UserEntity->pos() - d.RanPos;
 	moved.z = 0;
@@ -1870,7 +1874,7 @@ void pollNpc(CCtrlCall &call)
 		r.set("chose", d.Chose);
 		r.set("answered", true);
 		r.set("teleported", true);
-		r.set("note", "the choice teleported the character: wait for the state in_game, then world.self says where");
+		r.set("note", "the character was teleported (by the choice, or by a lift it walked into on the way to the NPC): wait for the state in_game, then world.self says where");
 		setSaid(r, d);
 		call.reply(r);
 		return;
@@ -1945,6 +1949,7 @@ void pollNpc(CCtrlCall &call)
 		d.RanAt = now;
 		d.ListedAt = now;
 		d.RanPos = UserEntity->pos();
+		d.RanTeleports = UserEntity->teleportCount();
 		runOption(*o);
 		if (!d.ExpectAnswer)
 			replyNpc(call, d, e);

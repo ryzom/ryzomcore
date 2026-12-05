@@ -181,6 +181,7 @@ CUserEntity::CUserEntity()
 	_FollowMode = false;
 
 	_CheckPrimitive = nullptr;
+	_TeleportCount = 0;
 	// The user is not in collision with someone else.
 	_ColOn = false;
 	// Collisions are not removed.
@@ -1931,6 +1932,7 @@ bool CUserEntity::testPacsPos( CVectorD& posToTest )
 //-----------------------------------------------
 void CUserEntity::tp(const CVectorD &dest)
 {
+	++_TeleportCount;
 	// Remove the selection.
 	UserEntity->selection(CLFECOMMON::INVALID_SLOT);
 	// Update PACS
