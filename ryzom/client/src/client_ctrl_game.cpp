@@ -615,7 +615,28 @@ void methodMissions(CCtrlCall &call)
 	listMissions("SERVER:GROUP:MISSIONS", 15, "group", list, allArrived);
 	CJsonValue r = CJsonValue::object();
 	r.set("missions", list);
-	r.set("note", "index is the journal index the CSR commands take (failMission, progressMission): 0 to 14 the character's, 15 and on the group's (the team's missions, then the guild's)");
+	// a finished mission keeps its place in the journal until it is removed, and a full journal takes no new mission
+	uint used = 0;
+	CJsonValue finished = CJsonValue::array();
+	for (uint i = 0; i < list.size(); ++i)
+	{
+		const CJsonValue &m = list.at(i);
+		if (m.get("journal").getString() != "character")
+			continue;
+		++used;
+		if (m.get("finished").getInt() != 0)
+			finished.push(m.get("index"));
+	}
+	CJsonValue journal = CJsonValue::object();
+	journal.set("used", used);
+	journal.set("of", 15);
+	journal.set("finished", finished);
+	r.set("character_journal", journal);
+	std::string note = "index is the journal index the CSR commands take (failMission, progressMission): 0 to 14 the character's, 15 and on the group's (the team's missions, then the guild's)";
+	if (finished.size() > 0)
+		note += toString(". %u finished mission%s still take%s a journal place: remove one with ah.run mission_abandon and its index as params (the journal's [Finished] button does the same)%s",
+		    finished.size(), finished.size() > 1 ? "s" : "", finished.size() > 1 ? "" : "s", used >= 15 ? "; the journal is full and takes no new mission until then" : "");
+	r.set("note", note);
 	if (!allArrived)
 		r.set("strings_arrived", false);
 	call.reply(r);
@@ -3541,7 +3562,8 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	    "The journal, the character's missions (journal 'character', index 0 to 14) and the group's, the team's missions and then the guild's (journal 'group', index 15 and on): each with its "
 	    "index (the one CSR commands take), title, detail, finished (0 under way, 1 succeeded, 2 failed; state says it in words), goals and compass targets (title, and x, y in world "
 	    "metres as world.self gives positions). strings_arrived false means some "
-	    "text is on its way: ask again.",
+	    "text is on its way: ask again. character_journal counts the character's 15 places: a finished mission keeps its place until it is removed "
+	    "(ah.run mission_abandon with its index), and a full journal takes no new mission.",
 	    CCtrlSchema(), true, methodMissions));
 	// the NPC methods take the target as a click does, so they are not read-only; they wait for the server in their poll
 	endpoint.addMethod(newMethod("npc.options",
