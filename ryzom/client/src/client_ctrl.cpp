@@ -451,7 +451,9 @@ void showSystemInfo(const std::string &category, const std::string &text)
 	s_Endpoint->captureOutput(text);
 	if (s_Shown != nullptr)
 		s_Shown->push_back(text);
-	s_Endpoint->addEvent("system_info", CJsonValue::object().set("category", category).set("text", text));
+	CJsonValue data = CJsonValue::object().set("category", category).set("text", text);
+	s_Endpoint->addEvent("system_info", data);
+	noteEvent("system_info", data);
 }
 
 CShownScope::CShownScope(std::vector<std::string> &shown)
@@ -467,8 +469,10 @@ CShownScope::~CShownScope()
 
 void addEvent(const std::string &kind, const CJsonValue &data)
 {
-	if (s_Endpoint != nullptr)
-		s_Endpoint->addEvent(kind, data);
+	if (s_Endpoint == nullptr)
+		return;
+	s_Endpoint->addEvent(kind, data);
+	noteEvent(kind, data);
 }
 
 void setAttention(const std::string &text)
