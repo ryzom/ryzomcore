@@ -62,7 +62,7 @@
 <!-- EXCHANGE slot -->
 <style style="xchg_slot" type="sheet" onclick_r="open_help_auto"
 	dragable="true" oncandrop="can_drop_to_exchange"
-	ondrop="proc" params_drop="drop_item" oncannotdrop="put_exchange_item_to_bag"
+	ondrop="proc" params_drop="drop_item" oncannotdrop="put_exchange_item_to_bag" ondroprefused="exchange_drop_refused"
 	selection_group="inventory_selection" onclick_l="exchange_left_click_on_slot" />
 
 

@@ -130,6 +130,7 @@ public:
 public:
 
 
+	// clang-format off
 	TSheetType			_Type;
 
 	// If it is a brick or a spell, give all the brick type this slot accepts.
@@ -157,6 +158,9 @@ public:
 	CStringShared		_AHDropParams;
 	IActionHandler		*_AHOnCannotDrop;
 	CStringShared		_AHCannotDropParams;
+	// run on a slot whose oncandrop refused a drop on it, to tell the player why (params: params_droprefused|src=id)
+	IActionHandler		*_AHOnDropRefused;
+	CStringShared		_AHDropRefusedParams;
 
 	CStringShared		_ListMenuLeft;
 	CStringShared		_ListMenuRight;
@@ -181,6 +185,7 @@ public:
 
 	// For an Item only, this tells what item type this slot accept. Undefined means ALL
 	SLOTTYPE::TSlotType	_ItemSlot;
+	// clang-format on
 
 
 public:

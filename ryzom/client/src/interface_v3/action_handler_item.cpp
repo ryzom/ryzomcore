@@ -982,6 +982,20 @@ REGISTER_ACTION_HANDLER (CIsItemSlot, "isitem_slot");
 
 
 // **********************************************************************************************************
+// Check if this kind of item may be exchanged with a player or given to a bot, whatever its state in the bag
+static bool isItemSheetExchangeable(const CItemSheet *pIS)
+{
+	if (pIS == nullptr)
+		return true;
+
+	// Pet animal tickets cannot be dropped or sold, but they can be exchanged with a player
+	if (pIS->Family == ITEMFAMILY::PET_ANIMAL_TICKET && !PlayerTrade.BotChatGiftContext)
+		return true;
+
+	return pIS->canExchangeOrGive(PlayerTrade.BotChatGiftContext);
+}
+
+// **********************************************************************************************************
 // Check if we can exchange the item with a player or a bot
 bool checkCanExchangeItem(CDBCtrlSheet *pCSSrc)
 {
@@ -1006,24 +1020,12 @@ bool checkCanExchangeItem(CDBCtrlSheet *pCSSrc)
 
 	// Check if item sellable and dropable
 	// -----------------------------------
-	const CItemSheet *pIS = pCSSrc->asItemSheet();
-	if (pIS != nullptr)
-	{
-		bDropOrSell = pIS->canExchangeOrGive(PlayerTrade.BotChatGiftContext);
-	}
+	bDropOrSell = isItemSheetExchangeable(pCSSrc->asItemSheet());
 
 	// Locked by owner; cannot trade
 	if (pCSSrc->getLockedByOwner())
 	{
 		return false;
-	}
-
-	// Special case if this is an animal ticket
-	if ((pIS != nullptr) && (pIS->Family == ITEMFAMILY::PET_ANIMAL_TICKET))
-	{
-		// If we are not giving something to a bot (so we are exchanging with a player)
-		if (PlayerTrade.BotChatGiftContext == false)
-			bDropOrSell = true;
 	}
 
 	if (!bWeared && bDropOrSell)
@@ -1056,6 +1058,25 @@ class CCanDropToExchange : public IActionHandler
 	}
 };
 REGISTER_ACTION_HANDLER (CCanDropToExchange, "can_drop_to_exchange");
+
+// **********************************************************************************************************
+// An exchange slot refused a drop: tell the player when the item itself cannot be exchanged
+class CExchangeDropRefused : public IActionHandler
+{
+	virtual void execute(CCtrlBase *pCaller, const string &Params) NL_OVERRIDE
+	{
+		string src = getParam(Params, "src");
+		CDBCtrlSheet *pCSSrc = dynamic_cast<CDBCtrlSheet *>(CWidgetManager::getInstance()->getElementFromId(src));
+		CDBCtrlSheet *pCSDst = dynamic_cast<CDBCtrlSheet *>(pCaller);
+		if (!pCSSrc || !pCSDst) return;
+
+		if (pCSSrc->getSecondIndexInDB() == INVENTORIES::bag && pCSDst->getSecondIndexInDB() == INVENTORIES::exchange && !isItemSheetExchangeable(pCSSrc->asItemSheet()))
+		{
+			CInterfaceManager::getInstance()->displaySystemInfo(CI18N::get("uiCannotExchangeItem"), "CHK");
+		}
+	}
+};
+REGISTER_ACTION_HANDLER(CExchangeDropRefused, "exchange_drop_refused");
 
 
 // **********************************************************************************************************

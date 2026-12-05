@@ -392,6 +392,7 @@ CCtrlSheetInfo::CCtrlSheetInfo()
 	_AHOnCanDrop = nullptr;
 	_AHOnDrop = nullptr;
 	_AHOnCannotDrop = nullptr;
+	_AHOnDropRefused = nullptr;
 	_DragCopy= false;
 	_ForceItemBackGroundGeneric= false;
 }
@@ -465,6 +466,7 @@ bool CCtrlSheetInfo::parseCtrlInfo(xmlNodePtr cur, CInterfaceGroup * /* parentGr
 	CAHManager::getInstance()->parseAH(cur, "oncandrop", "params_candrop", _AHOnCanDrop, _AHCanDropParams);
 	CAHManager::getInstance()->parseAH(cur, "ondrop", "params_drop", _AHOnDrop, _AHDropParams);
 	CAHManager::getInstance()->parseAH(cur, "oncannotdrop", "params_cannotdrop", _AHOnCannotDrop, _AHCannotDropParams);
+	CAHManager::getInstance()->parseAH(cur, "ondroprefused", "params_droprefused", _AHOnDropRefused, _AHDropRefusedParams);
 	CAHManager::getInstance()->parseAH(cur, "oncandrag", "params_candrag", _AHOnCanDrag, _AHCanDragParams);
 	CAHManager::getInstance()->parseAH(cur, "ondrag", "params_drag", _AHOnDrag, _AHDragParams);
 
@@ -3229,6 +3231,14 @@ bool CDBCtrlSheet::handleEvent (const NLGUI::CEventDescriptor &event)
 								// call action
 								CAHManager::getInstance()->runActionHandler (pCSdest->_AHOnDrop, pCSdest, params);
 								handled = true;
+							}
+							else if (pCSdest->_AHOnDropRefused != nullptr)
+							{
+								// let the slot tell why it refused; the source still gets its oncannotdrop below
+								string params = string("src=") + _Id;
+								if (!pCSdest->_AHDropRefusedParams.empty())
+									params = pCSdest->_AHDropRefusedParams.toString() + "|" + params;
+								CAHManager::getInstance()->runActionHandler(pCSdest->_AHOnDropRefused, pCSdest, params);
 							}
 						}
 					}
