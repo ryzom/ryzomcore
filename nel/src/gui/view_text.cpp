@@ -1454,6 +1454,28 @@ namespace NLGUI
 			// Y is the base line of the string, so it must be grown up.
 			float y = _YReal * _Scale + _FontLegHeight;
 
+			// Keep the string in the middle of its box, whatever the font, its size and the interface scale. The font
+			// height (computeFontSize) has the capitals in its middle, but _H is that height rounded up to whole
+			// interface units: half of the rounding goes under the string.
+			y += std::max(0.f, _H * _Scale - _FontHeight) * 0.5f;
+
+			// A middle hotspot halves a height with an integer division (CInterfaceElement::updateCoords): an odd height
+			// of the parent puts the text half a unit low, an odd height of the text puts it half a unit high.
+			const CInterfaceElement *posParent = _ParentPos ? _ParentPos : _Parent;
+			if (posParent && (_ParentPosRef & Hotspot_Mx) && (posParent->getHReal() & 1))
+				y += 0.5f * _Scale;
+			if ((_PosRef & Hotspot_Mx) && (_HReal & 1))
+				y -= 0.5f * _Scale;
+
+			// The renderer puts a string on a whole pixel. With a scale that is not whole, the parent (a bar, a button)
+			// is at a fraction of a pixel too, and its bitmap is rasterized to the nearest pixel: round the parent and the
+			// offset in it apart, so the string sits at the same place in every parent of the same size.
+			if (posParent)
+			{
+				const float parentY = posParent->getYReal() * _Scale;
+				y = floorf(parentY + 0.5f) + floorf(y - parentY + 0.5f);
+			}
+
 			// special selection code
 			if(_TextSelection)
 				// select subset. Arg, must skip spaces because not inserted in VertexBuffer.

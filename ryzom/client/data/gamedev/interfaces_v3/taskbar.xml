@@ -77,6 +77,11 @@
 	<action handler="leave_modal" />
 </proc>
 
+<proc id="quit_dialog_config" >
+	<action handler="leave_modal" />
+	<action handler="show_hide" params="game_config" />
+</proc>
+
 <proc id="quit_dialog_mainland" >
 	<action handler="return_to_mainland" />
 	<action handler="leave_modal" />
@@ -116,7 +121,9 @@
 		
 		<ctrl style="quit_button" id="cancel" posref="TL TL" hardtext="uittQuitCancel" onclick_l="proc" params_l="quit_dialog_cancel"
 			color="180 250 180 255" col_over="180 250 180 255" col_pushed="180 250 180 255" text_color_normal="180 250 180 160" />
-		<ctrl style="quit_button" id="return_mainland" posparent="cancel" posref="BL TL" y="%quit_button_delta_y" hardtext="uittReturnToMainland" onclick_l="proc" params_l="quit_dialog_mainland"
+		<ctrl style="quit_button" id="config" posparent="cancel" posref="BL TL" y="%quit_button_delta_y" hardtext="uiMk_system1" onclick_l="proc" params_l="quit_dialog_config"
+			color="180 250 180 255" col_over="180 250 180 255" col_pushed="180 250 180 255" text_color_normal="180 250 180 160" />
+		<ctrl style="quit_button" id="return_mainland" posparent="config" posref="BL TL" y="%quit_button_delta_y" hardtext="uittReturnToMainland" onclick_l="proc" params_l="quit_dialog_mainland"
 			color="180 250 180 255" col_over="110 250 125 255" col_pushed="110 250 125 255" text_color_normal="110 250 125 160" />
 		<ctrl style="quit_button" id="launch_editor" posparent="return_mainland" posref="BL TL" y="%quit_button_delta_y" hardtext="uittLaunchEditor" onclick_l="proc" params_l="quit_dialog_launch_editor"
 			color="180 250 180 255" col_over="110 250 125 255" col_pushed="110 250 125 255" text_color_normal="110 250 125 160" />
