@@ -942,6 +942,11 @@ public:
 	CVectorD PlannedFor;
 	TTime LastEntityReplan;
 	double BestToEntity;
+	// the camera follows the character's turns eased, back to the offset it had when the move began (or one given
+	// since): the offset to reach, the one the move left last, and when it eased last
+	double CameraOffset;
+	double LastCameraYaw;
+	TTime LastCameraEase;
 	// the move ends when something starts fighting the character ("stop_when_attacked"); those fighting it when the
 	// move began, and still now, do not end it (a move away from them); the slot of the one that ended it
 	bool StopWhenAttacked;
@@ -969,6 +974,9 @@ public:
 	    , Legs(0)
 	    , LastEntityReplan(0)
 	    , BestToEntity(0)
+	    , CameraOffset(0)
+	    , LastCameraYaw(0)
+	    , LastCameraEase(0)
 	    , StopWhenAttacked(true)
 	    , Attacker(CLFECOMMON::INVALID_SLOT)
 	{
@@ -1031,12 +1039,73 @@ double distanceToStop(CEntityCL *e)
 	return d.norm();
 }
 
-void turnToward(const CVectorD &point)
+/// The time the camera takes to come back behind the character after a turn of a move, as an eased follow
+const double s_MoveCameraEase = 0.15; // seconds to cover about two thirds of the way
+
+/// Whether a world.face or camera.set turn under way turns the camera: the move leaves the camera to it
+bool turnHoldsCamera();
+
+/// Whether the move may move the camera now: in the view from behind, while no turn holds it and no smooth reset of
+/// the game (a middle click, the automatic camera) brings it back by itself
+bool moveFollowsCamera()
+{
+	return UserEntity->viewMode() == CUserEntity::ThirdPV && !turnHoldsCamera() && !UserControls.isResetSmoothCDYActive();
+}
+
+/// Turns the character of a move toward a point at once, so that it walks its path; in the view from behind the
+/// camera keeps looking where it did and follows eased (easeMoveCamera), as a player's camera turns
+void turnToward(CMoveData &data, const CVectorD &point)
 {
 	CVectorD d = point - UserEntity->pos();
 	if (d.x == 0 && d.y == 0)
 		return;
-	UserEntity->rotate((float)normaliseRadians(atan2(d.y, d.x) - UserEntity->frontYaw()));
+	float delta = (float)normaliseRadians(atan2(d.y, d.x) - UserEntity->frontYaw());
+	UserEntity->rotate(delta);
+	if (moveFollowsCamera())
+	{
+		UserControls.appendCameraDeltaYaw(-delta);
+		data.LastCameraYaw = UserControls.getCameraDeltaYaw();
+	}
+}
+
+/// Brings the camera of a move toward its offset, eased, while follow (not during the client's own move, which turns
+/// the camera itself); an offset the player or a call gave since the last poll becomes the one to reach. Unlike the
+/// game's own compensations, which bring the camera back only with the automatic camera, a move always brings it back
+/// behind the character (or to the offset given), so that a caller sees where the character goes.
+void easeMoveCamera(CMoveData &data, TTime now, bool follow)
+{
+	double dt = std::max(0.0, std::min(0.1, (double)(now - data.LastCameraEase) / 1000.0));
+	data.LastCameraEase = now;
+	if (UserEntity->viewMode() != CUserEntity::ThirdPV)
+		return;
+	double offset = UserControls.getCameraDeltaYaw();
+	// a smooth reset of the game brings the camera behind the character: that is the offset to keep
+	if (UserControls.isResetSmoothCDYActive())
+	{
+		data.CameraOffset = 0;
+		data.LastCameraYaw = offset;
+		return;
+	}
+	// a world.face or camera.set turn that holds the camera sets it: where it puts the camera is the offset to keep
+	if (turnHoldsCamera())
+	{
+		data.CameraOffset = normaliseRadians(offset);
+		data.LastCameraYaw = offset;
+		return;
+	}
+	data.CameraOffset = normaliseRadians(data.CameraOffset + normaliseRadians(offset - data.LastCameraYaw));
+	if (!follow)
+	{
+		data.LastCameraYaw = offset;
+		return;
+	}
+	double gap = normaliseRadians(data.CameraOffset - offset);
+	if (fabs(gap) > 1e-4)
+	{
+		UserControls.resetCameraDeltaYaw();
+		UserControls.appendCameraDeltaYaw((float)(offset + gap * (1.0 - exp(-dt / s_MoveCameraEase))));
+	}
+	data.LastCameraYaw = UserControls.getCameraDeltaYaw();
 }
 
 double flatDistance(const CVectorD &a, const CVectorD &b)
@@ -1136,7 +1205,7 @@ const char *walkPath(CMoveData &data, TTime now)
 			return "blocked";
 		replanMove(data, now);
 	}
-	turnToward(data.Plan.Points[data.Next]);
+	turnToward(data, data.Plan.Points[data.Next]);
 	return nullptr;
 }
 
@@ -1196,6 +1265,10 @@ void finishMove(CCtrlCall &call, CMoveData &data, const char *result)
 	data.Walking = false;
 	if (s_Move == &data)
 		s_Move = nullptr;
+	// the camera still on its way back behind the character glides the rest as the game's own reset does
+	if (UserEntity->viewMode() == CUserEntity::ThirdPV && !turnHoldsCamera() && fabs(data.CameraOffset) < 1e-3
+	    && fabs(normaliseRadians(UserControls.getCameraDeltaYaw())) > 1e-3)
+		UserControls.resetSmoothCameraDeltaYaw();
 	CJsonValue r = CJsonValue::object();
 	r.set("result", result);
 	r.set("pos", posJson(UserEntity->pos()));
@@ -1267,9 +1340,16 @@ void methodGoTo(CCtrlCall &call)
 		if (!checkSelectable(call, slot, e))
 			return;
 	}
-	// one move at a time, as the character has one: the open one ends here
+	// one move at a time, as the character has one: the open one ends here, and the new one brings the camera to the
+	// offset the open one was bringing it to
+	bool carryCamera = s_Move != nullptr;
+	double carriedOffset = carryCamera ? s_Move->CameraOffset : 0.0;
 	if (s_Move != nullptr)
+	{
+		// the camera of the open move is the new move's to bring back: no smooth reset of the game in between
+		s_Move->CameraOffset = normaliseRadians(UserControls.getCameraDeltaYaw());
 		finishMove(*s_Move->Call, *s_Move, "replaced by another world.go_to");
+	}
 	CMoveData *data = new CMoveData(call);
 	TTime now = CTime::getLocalTime();
 	data->Distance = std::max(0.5, distance);
@@ -1278,6 +1358,9 @@ void methodGoTo(CCtrlCall &call)
 	data->LastProgress = now;
 	data->LastPos = UserEntity->pos();
 	data->UsePath = usePath;
+	data->CameraOffset = carryCamera ? carriedOffset : normaliseRadians(UserControls.getCameraDeltaYaw());
+	data->LastCameraYaw = UserControls.getCameraDeltaYaw();
+	data->LastCameraEase = now;
 	data->StopWhenAttacked = stopWhenAttacked;
 	listAttackers(data->Attackers);
 	if (toPoint)
@@ -1287,11 +1370,11 @@ void methodGoTo(CCtrlCall &call)
 		{
 			data->Pathing = true;
 			replanMove(*data, now);
-			turnToward(data->Plan.Points[0]);
+			turnToward(*data, data->Plan.Points[0]);
 		}
 		else
 		{
-			turnToward(data->Point);
+			turnToward(*data, data->Point);
 		}
 		UserControls.autowalkState(true);
 		data->Walking = true;
@@ -1320,7 +1403,7 @@ void methodGoTo(CCtrlCall &call)
 			replanMove(*data, now);
 			data->LastEntityReplan = now;
 			data->BestToEntity = moveDistance(*data);
-			turnToward(data->Plan.Points[0]);
+			turnToward(*data, data->Plan.Points[0]);
 			UserControls.autowalkState(true);
 			data->Walking = true;
 		}
@@ -1357,6 +1440,7 @@ void pollGoTo(CCtrlCall &call)
 		finishMove(call, data, "the character died");
 		return;
 	}
+	easeMoveCamera(data, CTime::getLocalTime(), !ownEntityMove(data));
 	// something that starts fighting the character ends the move, so the caller answers it at once; the entity the
 	// move goes to does not (the move is to reach it)
 	if (data.StopWhenAttacked)
@@ -1496,7 +1580,7 @@ void pollGoTo(CCtrlCall &call)
 		return;
 	}
 	if (!data.ToEntity && !data.Pathing)
-		turnToward(data.Point);
+		turnToward(data, data.Point);
 }
 
 void cancelGoTo(CCtrlCall &call)
@@ -1577,6 +1661,11 @@ public:
 			s_Turn = nullptr;
 	}
 };
+
+bool turnHoldsCamera()
+{
+	return s_Turn != nullptr && s_Turn->TurnCamera;
+}
 
 /// The duration_ms argument of a turn: 300 ms by default, 0 for at once (a picture taken right after)
 bool readTurnDuration(CCtrlCall &call, TTime &duration)

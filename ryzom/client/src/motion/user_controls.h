@@ -213,6 +213,8 @@ public:
 
 	// true if there is currently a smooth reset of the cameraDeltaYaw (in force mode)
 	bool	isResetSmoothCDYForced() const {return _ResetSmoothCameraDeltaYaw==ResetCDYForced;}
+	/// whether a smooth reset of the camera delta yaw is under way (a middle click, the automatic camera, forced or not)
+	bool	isResetSmoothCDYActive() const {return _ResetSmoothCameraDeltaYaw!=ResetCDYOff;}
 
 	// capture the mouse, prevent the free look from being trigger on a long click
 	void    captureMouse() { _MouseCaptured = true; }
