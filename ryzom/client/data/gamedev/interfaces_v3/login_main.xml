@@ -114,6 +114,10 @@
     <!-- Login Support -->
     <ctrl style="log_std_but" id="but_login_support" posparent="but_forget_pwd" posref="BM TM" y="-8"
     onclick_l="open_url" params_l="cfg_LoginSupportURL" hardtext="uiLoginSupport" />
+
+    <!-- Release notes: the same modal as the server list's notes, closed by its Close button, Esc or a click outside -->
+    <ctrl style="log_std_but" id="but_release_notes" posparent="but_login_support" posref="BM TM" y="-8"
+    onclick_l="proc" params_l="login_release_notes" hardtext="uiLoginReleaseNotes" />
     <!-- Scan Data -->
 <!--
     <ctrl style="log_spe_but" id="but_scan_data" posparent="but_login_support" posref="BL TL" y="-8"
@@ -133,7 +137,8 @@
 																but_forget_pwd:active,
 																but_game_configuration:active,
 																but_edit_account:active,
-																but_login_support:active" />
+																but_login_support:active,
+																but_release_notes:active" />
     <endif />
 
     <!-- RESOLUTION ET LEVEL OF DETAILS -->
@@ -198,6 +203,11 @@
 <!-- ****************** -->
 <!-- * DISPLAY SHARDS * -->
 <!-- ****************** -->
+
+<proc id="login_release_notes">
+	<action handler="enter_modal" params="group=ui:login:release_note_modal" />
+	<action handler="set_release_note" params="shard=selected|group=ui:login:release_note_modal:html" />
+</proc>
 
 <proc id="shard_click_rn">
 	<action handler="enter_modal" params="group=ui:login:release_note_modal" />
