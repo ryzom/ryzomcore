@@ -292,10 +292,19 @@ class CMissionEventTarget : public CMissionEvent
 {
 public:
 	CMissionEventTarget(const TDataSetRow &targetEntity)
-		:CMissionEvent(Target,targetEntity ){}
+	    : CMissionEvent(Target, targetEntity)
+	    , DeadTargetMatched(false)
+	{
+	}
+	/// set by an active target step whose creature is the target in everything but being alive (a corpse never counts)
+	bool DeadTargetMatched;
+
 protected:
 	friend class CMissionEvent;
-	CMissionEventTarget(){}
+	CMissionEventTarget()
+	    : DeadTargetMatched(false)
+	{
+	}
 	bool buildFromScript( const std::vector< std::string > & script,NLMISC::CLog& log ) NL_OVERRIDE;
 };
 

@@ -59,7 +59,8 @@ public:
 	public:
 		// called when we build the sub step (construct the data from the string : target_xxx str0 ; str1 ; str2)
 		virtual bool assign(const std::string &str) = 0;
-		// called when we process the sub step (check if the substep is validated)
+		// called when we process the sub step (check if the target is the creature of the substep, dead or alive:
+		// processEvent counts only a living one)
 		virtual bool check(const CMissionEventTarget &event, const TDataSetRow & giverRow) = 0;
 		// called when we construct the text representing the sub step
 		virtual void fillParam(STRING_MANAGER::TParam &outParam) = 0;
@@ -152,11 +153,14 @@ public:
 
 			if (_SubSteps[subStepIndex]->check(eventSpe, giverRow))
 			{
+				// check() only matches a creature
+				CCreature *c = CreatureManager.getCreature(event.TargetEntity);
+				bool inPlace = true;
 				// If a place is required
 				if (_PlaceId != InvalidPlaceId)
 				{
 					// Check that the creature is in the right place
-					CCreature * c = CreatureManager.getCreature( event.TargetEntity );
+					inPlace = false;
 					float gooDistance;
 					const CPlace * stable = NULL;
 					std::vector<const CPlace *> places;
@@ -165,18 +169,23 @@ public:
 					if ( CZoneManager::getInstance().getPlace( c->getState().X, c->getState().Y, gooDistance, &stable, places, &region , &continent ) )
 					{
 						if ( region && region->getId() == _PlaceId )
-							ret = 1;
+							inPlace = true;
 
 						for ( uint i = 0; i < places.size(); i++ )
 						{
 							if ( places[i] && places[i]->getId() == _PlaceId )
-								ret = 1;
+								inPlace = true;
 						}
 					}
 				}
-				else
+				if (inPlace)
 				{
-					ret = 1; // We just need to target the specified fauna
+					// A corpse never counts. The event keeps the dead match, so that the character who raised it can
+					// be told once that the step needs a living one
+					if (c->isDead())
+						eventSpe.DeadTargetMatched = true;
+					else
+						ret = 1;
 				}
 			}
 		}
@@ -233,7 +242,7 @@ class CMissionStepTargetFauna : public IMissionStepTarget
 		virtual bool check(const CMissionEventTarget &event, const TDataSetRow & giverRow) NL_OVERRIDE
 		{
 			CCreature * c = CreatureManager.getCreature( event.TargetEntity );
-			if ( c && Sheet == c->getType() && !c->isDead() )
+			if (c && Sheet == c->getType())
 				return true;
 			return false;
 		}
@@ -292,7 +301,7 @@ class CMissionStepTargetRace : public IMissionStepTarget
 		virtual bool check(const CMissionEventTarget &event, const TDataSetRow & giverRow) NL_OVERRIDE
 		{
 			CCreature * c = CreatureManager.getCreature( event.TargetEntity );
-			if ( c && Race == c->getRace() && !c->isDead() )
+			if (c && Race == c->getRace())
 				return true;
 			return false;
 		}
@@ -360,7 +369,7 @@ class CMissionStepTargetNpc : public IMissionStepTarget
 		virtual bool check(const CMissionEventTarget &event, const TDataSetRow & giverRow) NL_OVERRIDE
 		{
 			CCreature * c = CreatureManager.getCreature( event.TargetEntity );
-			if ( c && !c->isDead() )
+			if (c)
 			{
 				if ( Alias != CAIAliasTranslator::Invalid )
 				{

@@ -3574,6 +3574,11 @@ void CCharacter::setTarget( const CEntityId &targetId, bool sendMessage )
 		CMissionEventTarget event( target->getEntityRowId() );
 		processMissionMultipleEvent( event );
 
+		// A corpse never counts for a target step: when the target is the creature of an active step but dead, the
+		// player is told to find a living one, once for this target
+		if (sendMessage && event.DeadTargetMatched)
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "MISSION_TARGET_DEAD");
+
 		// set botchat programm and enable filter is needed
 		setTargetBotchatProgramm( target, targetId );
 
