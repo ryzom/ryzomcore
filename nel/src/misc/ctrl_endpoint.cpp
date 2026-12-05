@@ -117,6 +117,30 @@ bool containsLowerAscii(const std::string &text, const std::string &needle)
 	return false;
 }
 
+/// The refusal of a call that gives arguments the schema of its method does not have, naming those it takes; empty when
+/// every argument is the schema's. A dropped argument would leave the tool believing it counted.
+std::string unknownArguments(const std::string &method, const CJsonValue &schema, const CJsonValue &args)
+{
+	const CJsonValue &properties = schema.get("properties");
+	const CJsonValue::TMembers &given = args.members();
+	std::string unknown;
+	uint count = 0;
+	for (uint i = 0; i < given.size(); ++i)
+	{
+		if (properties.get(given[i].first).isObject())
+			continue;
+		unknown += std::string(count > 0 ? ", '" : "'") + given[i].first + "'";
+		++count;
+	}
+	if (count == 0)
+		return std::string();
+	std::string known;
+	const CJsonValue::TMembers &taken = properties.members();
+	for (uint i = 0; i < taken.size(); ++i)
+		known += (i > 0 ? ", " : "") + taken[i].first;
+	return method + (count == 1 ? " has no argument " : " has no arguments ") + unknown + "; its arguments are: " + (known.empty() ? std::string("none") : known);
+}
+
 } // anonymous namespace
 
 uint64 getCtrlTimeMs()
@@ -406,6 +430,8 @@ struct CMethodInfo
 	bool ReadOnly;
 	bool Privileged;
 	bool BuiltIn;
+	// the quit method of the process: any connection may call it, the lease aside
+	bool Quit;
 };
 
 /// A call of a connection that went to the main thread and has no answer yet
@@ -708,7 +734,9 @@ public:
 	    , m_NextConnection(1)
 	    , m_RefusedWarned(false)
 	    , m_LeaseHolder(0)
+	    , m_LeaseUsed(0)
 	    , m_LeaseHeld(false)
+	    , m_LeaseLapseMs((TTime)CCtrlEndpoint::DefaultLeaseLapseSeconds * 1000)
 	    , m_Trusted(false)
 	{
 	}
@@ -747,6 +775,8 @@ public:
 
 	CMutex m_MethodsMutex;
 	std::vector<CMethodInfo> m_Methods;
+	// the name of the quit method, empty when the process gave none
+	std::string m_QuitMethod;
 
 	CMutex m_InboxMutex;
 	std::deque<CInCall> m_Inbox;
@@ -769,8 +799,12 @@ public:
 	bool m_RefusedWarned;
 	std::vector<CWaiter> m_Waiters;
 	uint32 m_LeaseHolder;
+	// (CT) when the holder last used the lease: took it, sent a call that needs it, or got the answer of one
+	TTime m_LeaseUsed;
 	// (CT writes, AT reads) whether any connection holds it
 	volatile bool m_LeaseHeld;
+	// (MT writes before the thread starts, CT reads) how long the lease stays unused before it lapses, 0 for ever
+	TTime m_LeaseLapseMs;
 	// (MT writes before the thread starts, CT reads) whether the content of the process is trusted, and who writes it
 	bool m_Trusted;
 	std::string m_ContentSource;
@@ -909,6 +943,7 @@ public:
 			takeOutbox();
 			busy = flushConnections() || busy;
 			checkWaiters();
+			checkLease();
 			dropClosed();
 			if (!busy)
 				nlSleep(s_TickMs);
@@ -1201,12 +1236,12 @@ public:
 			}
 		}
 
-		if (handleBuiltIn(c, id, method, args))
-			return;
-
 		bool readOnly = true;
 		bool privileged = false;
+		bool builtIn = false;
+		bool quit = false;
 		bool found = false;
+		std::string argumentError;
 		{
 			CAutoMutex<CMutex> lock(m_MethodsMutex);
 			for (uint i = 0; i < m_Methods.size(); ++i)
@@ -1216,6 +1251,9 @@ public:
 					found = true;
 					readOnly = m_Methods[i].ReadOnly;
 					privileged = m_Methods[i].Privileged;
+					builtIn = m_Methods[i].BuiltIn;
+					quit = m_Methods[i].Quit;
+					argumentError = unknownArguments(method, m_Methods[i].Schema, args);
 					break;
 				}
 			}
@@ -1225,6 +1263,14 @@ public:
 			sendError(c, id, "no method '" + method + "'; ctrl.methods lists them");
 			return;
 		}
+		// before anything runs or the lease is taken: of every method, built-in or added
+		if (!argumentError.empty())
+		{
+			sendError(c, id, argumentError);
+			return;
+		}
+		if (builtIn && handleBuiltIn(c, id, method, args))
+			return;
 		// what the process shows was written by others, and what calls one of these methods may have read it: the call
 		// never reaches the main thread, nor takes the lease
 		if (privileged && !m_Trusted)
@@ -1245,7 +1291,9 @@ public:
 			        (uint)(c.PendingBytes / (1024 * 1024))));
 			return;
 		}
-		if (!readOnly && !takeLease(c, id))
+		// the quit of the process goes through whoever holds the lease, and takes nothing
+		bool control = !readOnly && !quit;
+		if (control && !takeLease(c, id))
 			return;
 
 		// once the endpoint stops, nothing more reaches the main thread: the call is told why at once
@@ -1273,11 +1321,11 @@ public:
 			return;
 		}
 		CPendingCall pending;
-		pending.Control = !readOnly;
+		pending.Control = control;
 		pending.Bytes = argBytes;
 		pending.CancelSent = false;
 		c.Pending[id] = pending;
-		if (!readOnly)
+		if (control)
 			++c.ControlPending;
 		c.PendingBytes += argBytes;
 		c.LastCallEvent = eventNext;
@@ -1290,7 +1338,12 @@ public:
 		if (it == c.Pending.end())
 			return;
 		if (it->second.Control)
+		{
 			--c.ControlPending;
+			// the time the lease stays unused counts from the last answer
+			if (m_LeaseHolder == c.Id)
+				m_LeaseUsed = CTime::getLocalTime();
+		}
 		c.PendingBytes -= it->second.Bytes;
 		c.Pending.erase(it);
 	}
@@ -1308,14 +1361,72 @@ public:
 			if (m_LeaseHolder == 0)
 				nlinfo("CTRL: %s took the lease", c.Name.c_str());
 			m_LeaseHolder = c.Id;
+			m_LeaseUsed = CTime::getLocalTime();
 			m_LeaseHeld = true;
 			return true;
 		}
-		std::string holder = connectionName(m_LeaseHolder);
 		CJsonValue details = CJsonValue::object();
-		details.set("holder", holder);
-		sendError(c, id, "the lease is held by " + holder + "; only read-only methods are open to other connections", details);
+		std::string held = leaseHeld(details);
+		std::string quitMethod;
+		{
+			CAutoMutex<CMutex> lock(m_MethodsMutex);
+			quitMethod = m_QuitMethod;
+		}
+		sendError(c, id, held + "; only read-only methods" + (quitMethod.empty() ? std::string() : " and " + quitMethod) + " are open to other connections", details);
 		return false;
+	}
+
+	/// Whether the holder of the lease has a call that needs it unanswered, which holds the lease while it runs; the
+	/// seconds left before the lease lapses otherwise, 0 when it never does
+	bool leaseRunning(uint &lapsesIn)
+	{
+		lapsesIn = 0;
+		std::map<uint32, CConnection *>::iterator it = m_Connections.find(m_LeaseHolder);
+		if (it != m_Connections.end() && it->second->ControlPending > 0)
+			return true;
+		if (m_LeaseLapseMs > 0)
+		{
+			TTime idle = CTime::getLocalTime() - m_LeaseUsed;
+			lapsesIn = idle >= m_LeaseLapseMs ? 1 : (uint)((m_LeaseLapseMs - idle + 999) / 1000);
+		}
+		return false;
+	}
+
+	/// What a refusal says of the lease another connection holds: who, and until when; details get the same
+	std::string leaseHeld(CJsonValue &details)
+	{
+		std::string holder = connectionName(m_LeaseHolder);
+		details.set("holder", holder);
+		uint lapsesIn;
+		if (leaseRunning(lapsesIn))
+		{
+			details.set("call_running", true);
+			std::string after = m_LeaseLapseMs > 0 ? toString(", and lapses %u s after its answer unless another such call follows", (uint)(m_LeaseLapseMs / 1000)) : std::string();
+			return "the lease is held by " + holder + " while its call that needs the lease runs" + after;
+		}
+		if (lapsesIn > 0)
+		{
+			details.set("lapses_in_seconds", lapsesIn);
+			return "the lease is held by " + holder + toString(" and lapses in %u s unless it makes another call that needs it", lapsesIn);
+		}
+		return "the lease is held by " + holder + " until it gives it back or closes";
+	}
+
+	/// The lease lapses when its holder made no call that needs it for the lapse time, and has none running
+	void checkLease()
+	{
+		if (m_LeaseHolder == 0 || m_LeaseLapseMs == 0)
+			return;
+		std::map<uint32, CConnection *>::iterator it = m_Connections.find(m_LeaseHolder);
+		// one that closed gives it back in dropClosed()
+		if (it == m_Connections.end() || it->second->ControlPending > 0)
+			return;
+		TTime idle = CTime::getLocalTime() - m_LeaseUsed;
+		if (idle < m_LeaseLapseMs)
+			return;
+		nlinfo("CTRL: the lease of %s lapsed: it made no call that needs it for %u s", it->second->Name.c_str(), (uint)(idle / 1000));
+		m_LeaseHolder = 0;
+		m_LeaseHeld = false;
 	}
 
 	bool handleBuiltIn(CConnection &c, const std::string &id, const std::string &method, const CJsonValue &args)
@@ -1371,6 +1482,15 @@ public:
 			CJsonValue r = CJsonValue::object();
 			r.set("holder", m_LeaseHolder == 0 ? CJsonValue() : CJsonValue(connectionName(m_LeaseHolder)));
 			r.set("yours", m_LeaseHolder == c.Id);
+			r.set("lapse_seconds", (uint)(m_LeaseLapseMs / 1000));
+			if (m_LeaseHolder != 0)
+			{
+				uint lapsesIn;
+				if (leaseRunning(lapsesIn))
+					r.set("call_running", true);
+				else if (lapsesIn > 0)
+					r.set("lapses_in_seconds", lapsesIn);
+			}
 			sendResult(c, id, r);
 			return true;
 		}
@@ -1436,6 +1556,8 @@ public:
 			e.set("read_only", m.ReadOnly);
 			e.set("privileged", m.Privileged);
 			e.set("available", !m.Privileged || m_Trusted);
+			if (m.Quit)
+				e.set("quit", true);
 			if (schemas)
 				e.set("schema", m.Schema);
 			list.push(e);
@@ -1896,6 +2018,7 @@ CCtrlEndpoint::CCtrlEndpoint()
 	info.ReadOnly = true;
 	info.Privileged = false;
 	info.BuiltIn = true;
+	info.Quit = false;
 	info.Name = "ctrl.identity";
 	info.Description = "Who this process is: name, process id and start time, program, build, log file, and what it adds (account, character).";
 	info.Schema = CCtrlSchema();
@@ -1937,6 +2060,8 @@ CCtrlEndpoint::CCtrlEndpoint()
 	info.Schema = CCtrlSchema()
 	                  .integer("from_idx", "First index, inclusive.")
 	                  .integer("to_idx", "Last index, inclusive.")
+	                  .integer("from_time", "Earliest time, ms since the epoch.")
+	                  .integer("to_time", "Latest time, ms since the epoch.")
 	                  .integer("last", "The last N events of the selection.")
 	                  .strings("kinds", "Only these kinds.")
 	                  .str("contains", "Only events whose data contains this, case-insensitive.")
@@ -1946,12 +2071,15 @@ CCtrlEndpoint::CCtrlEndpoint()
 	info.Name = "ctrl.methods";
 	info.Description = "The methods of this endpoint, filtered by name prefix or a word of the name or description; schemas only when asked. Each says whether it is read-only, whether it "
 	                   "is privileged (Lua, action handlers, commands, database writes), and whether it is available: a privileged method runs only when the content of the endpoint is "
-	                   "trusted (trusted in the answer; a process started with --ctrl-trusted).";
+	                   "trusted (trusted in the answer; a process started with --ctrl-trusted). quit marks the method that quits the process, which needs no lease. A call with an argument "
+	                   "the schema of its method does not have fails, naming those it takes.";
 	info.Schema = CCtrlSchema().str("prefix", "Only names starting with this.").str("contains", "Only methods whose name or description contains this.").boolean("schemas", "Include the argument schemas.");
 	m_Impl->m_Methods.push_back(info);
 	info.Name = "ctrl.lease";
 	info.Description = "The lease that methods which change something need: take, release, or status. A connection that calls such a method takes it when nobody holds it; it is released when "
-	                   "that connection closes, or gives it back, which it cannot while a call of its own that needs the lease is not answered.";
+	                   "that connection closes, or gives it back, which it cannot while a call of its own that needs the lease is not answered, and it lapses when the connection makes no "
+	                   "such call for lapse_seconds (a call that runs holds it; take keeps it too). The quit method of the process (quit in ctrl.methods) needs no lease. status: holder, "
+	                   "yours, lapse_seconds (0: never), and lapses_in_seconds or call_running.";
 	info.Schema = CCtrlSchema().choice("action", "take|release|status", "What to do (status by default).");
 	m_Impl->m_Methods.push_back(info);
 
@@ -2382,8 +2510,42 @@ void CCtrlEndpoint::addMethod(ICtrlMethod *method)
 	info.ReadOnly = method->isReadOnly();
 	info.Privileged = method->isPrivileged();
 	info.BuiltIn = false;
+	info.Quit = false;
 	CAutoMutex<CMutex> lock(m_Impl->m_MethodsMutex);
 	m_Impl->m_Methods.push_back(info);
+}
+
+void CCtrlEndpoint::setQuitMethod(const std::string &name)
+{
+	nlassertex(m_Methods.find(name) != m_Methods.end(), ("CTRL: the quit method '%s' is not a method of the endpoint '%s'", name.c_str(), m_Name.c_str()));
+	CAutoMutex<CMutex> lock(m_Impl->m_MethodsMutex);
+	bool found = false;
+	for (uint i = 0; i < m_Impl->m_Methods.size(); ++i)
+	{
+		CMethodInfo &info = m_Impl->m_Methods[i];
+		info.Quit = !info.BuiltIn && info.Name == name;
+		found = found || info.Quit;
+	}
+	if (!found)
+	{
+		// no method goes through the lease then
+		nlwarning("CTRL: the quit method '%s' is not a method of the endpoint '%s'; none is set", name.c_str(), m_Name.c_str());
+		m_Impl->m_QuitMethod.clear();
+		return;
+	}
+	m_Impl->m_QuitMethod = name;
+}
+
+void CCtrlEndpoint::setLeaseLapse(uint seconds)
+{
+	// the channel thread reads it without a lock
+	nlassertex(!m_Started, ("CTRL: the lease lapse of the endpoint '%s' is set after its start", m_Name.c_str()));
+	m_Impl->m_LeaseLapseMs = (TTime)seconds * 1000;
+}
+
+uint CCtrlEndpoint::getLeaseLapse() const
+{
+	return (uint)(m_Impl->m_LeaseLapseMs / 1000);
 }
 
 void CCtrlEndpoint::setState(const std::string &state, const CJsonValue &detail, bool settled)

@@ -312,6 +312,8 @@ void start(const CCmdArgs &args)
 		return;
 	}
 	registerMethods(*s_Endpoint);
+	// a tool that does not drive the client can always quit it, such as a script that restarts the clients
+	s_Endpoint->setQuitMethod("client.quit");
 	atexit(atExitRelease);
 	s_Endpoint->setState(s_Phase);
 }

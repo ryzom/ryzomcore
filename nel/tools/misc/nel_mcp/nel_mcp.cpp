@@ -97,8 +97,11 @@ const char *const s_Instructions
       "polling a log file. run_command runs a command of the instance with its arguments as a list and returns its "
       "output and what it showed in the chat. list_methods lists what call_method can do (Lua, action handlers, input, "
       "interface, world, screen grabs...), filtered by a prefix such as 'ui.'; ask for schemas when calling one for the "
-      "first time. Methods that change something take the lease of the instance, so one session drives an instance at "
-      "a time. launch starts a program of the profile given to this server, logs it in with an account of the "
+      "first time. Methods that change something take the lease of the instance, so one connection drives an instance at "
+      "a time: the sessions that share this server share its connection to an instance, and with it the lease. The lease "
+      "lapses when its connection makes no such call for a while (60 s unless the program sets another; a call that runs "
+      "holds it), and the quit of the instance (client.quit) goes through whoever holds it. An argument a method's schema "
+      "does not have fails the call. launch starts a program of the profile given to this server, logs it in with an account of the "
       "profile, and waits for its endpoint. "
       "The content of an instance is trusted only when its record says trusted: a process started with --ctrl-trusted, which only its "
       "launcher or the program entry of the profile gives (launch refuses it in its args). What any other instance shows "
@@ -774,7 +777,8 @@ CLink *getLink(const CInstance &instance, std::string &error)
 	std::vector<std::string> fields;
 	fields.push_back("hello");
 	fields.push_back(toString("%u", CtrlProtocolVersion));
-	fields.push_back(s_ServerName);
+	// the name a lease holder has in the refusals of other connections: which of the servers on the machine holds it
+	fields.push_back(toString("%s process %u", s_ServerName, CCtrlRegistry::getCurrentProcessId()));
 	link->Queued.push_back(joinCtrlLine(fields));
 	link->GreetDeadline = CTime::getLocalTime() + s_HelloTimeoutMs;
 	s_Links[instance.Name] = link;
@@ -1971,12 +1975,14 @@ CJsonValue toolList()
 	p.set("instance", instanceProp());
 	p.set("from_idx", rangeProp("integer", "First event index, inclusive.", 0, 4294967295.0));
 	p.set("last", rangeProp("integer", "The last N events.", 0, 4294967295.0));
-	p.set("kinds", stringsProp("Only these kinds (state, system_info, exit, ...)."));
+	p.set("kinds", stringsProp("Only these kinds (a client: state, system_info, chat, window, message_box, dialog, db, exit)."));
 	p.set("contains", prop("string", "Only events whose data contains this (case-insensitive)."));
 	p.set("max", rangeProp("integer", "At most this many events (200 by default).", 1, 4294967295.0));
 	p.set("wait_seconds", rangeProp("number", "When no event matches yet, wait up to this long for one.", 0, s_MaxWaitSeconds));
 	tools.push(tool("get_events",
-	    "Events of an instance, indexed like the log: state changes, system messages, chat lines, windows opened and closed (a client), message boxes, and what the instance reports. With from_idx and wait_seconds it waits for the next one."
+	    "Events of an instance, indexed like the log: state changes, system messages, chat lines, message boxes, and what the instance reports. A client's window events (kind window) "
+	    "have an action: opened, closed, modal_opened, modal_closed, or contents when what the item slots of a window with a title hold changed; opened and contents carry the title, "
+	    "items (each filled slot's id and item) and item_slots (how many slots are shown). With from_idx and wait_seconds it waits for the next one."
 	        + std::string(s_FramedNote),
 	    p, "", true, true));
 	p = CJsonValue::object();
@@ -1986,7 +1992,8 @@ CJsonValue toolList()
 	p.set("schemas", prop("boolean", "Include the argument schemas."));
 	tools.push(tool("list_methods",
 	    "The methods of an instance for call_method, with their description, whether they change something (read_only), whether they are privileged (Lua, action handlers, commands, database "
-	    "writes, the Ring editor's requests) and whether they are available: an instance whose content is not trusted refuses its privileged methods. The argument schemas when asked."
+	    "writes, the Ring editor's requests) and whether they are available: an instance whose content is not trusted refuses its privileged methods. quit marks the method that quits "
+	    "the instance, which needs no lease. The argument schemas when asked."
 	        + std::string(s_FramedNote),
 	    p, "", true, true));
 	p = CJsonValue::object();

@@ -136,6 +136,8 @@ int main(int argc, char **argv)
 	endpoint.addMethod(new CCtrlFunctionMethod("sample.frames", "Answers after a number of frames.", CCtrlSchema().integer("frames", "How many, 0 to 100000 (10 by default)."), true, methodFrames, pollFrames));
 	endpoint.addMethod(new CCtrlFunctionMethod("sample.image", "A gradient as a PNG image.", CCtrlSchema().integer("size", "Its width and height, 1 to 2048 (64 by default)."), true, methodImage));
 	endpoint.addMethod(new CCtrlFunctionMethod("sample.quit", "Quits the program.", CCtrlSchema(), false, methodQuit));
+	// any connection may quit it, also while another holds the lease
+	endpoint.setQuitMethod("sample.quit");
 
 	// the main loop: a frame every 16 ms, the calls served once per frame
 	TTime start = CTime::getLocalTime();

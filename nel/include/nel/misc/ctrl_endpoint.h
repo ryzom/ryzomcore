@@ -190,9 +190,16 @@ private:
  * - The methods the process adds, and ctrl.commands and ctrl.run_command over the command
  *   registry, all run by the main thread in update().
  *
+ * Every call is checked against the schema of its method before it runs or takes the lease: an
+ * argument the schema does not have fails the call, with the names of those the method takes.
+ *
  * The lease: a method that is not read-only needs it. A connection that calls one takes the lease
  * when nobody holds it; the lease is released when that connection closes or gives it back, which
- * it cannot while such a call of its own is not answered.
+ * it cannot while such a call of its own is not answered, and it lapses when the connection makes no
+ * such call for a while (setLeaseLapse): a call that runs holds it until it is answered, and the
+ * time counts from the last answer. The quit method of the process (setQuitMethod) needs no lease:
+ * any connection may call it while another holds the lease, as it is the one action an outside tool
+ * must always have.
  *
  * Trust is about the content: what a process shows may be written by others (a remote shard, the
  * people on it and its web pages; the files of a project), and a tool that reads it takes it in, so
@@ -230,8 +237,18 @@ public:
 	static bool isValidContentSource(const std::string &phrase);
 	enum
 	{
-		MaxContentSourceSize = 160
+		MaxContentSourceSize = 160,
+		DefaultLeaseLapseSeconds = 60
 	};
+
+	/// (MT) Before start(): how long the lease stays with a connection that makes no call that needs it, counted from its
+	/// last such call or answer; 0 keeps it until the connection gives it back or closes. DefaultLeaseLapseSeconds by default.
+	/// A key or button the connection left held is let go of when the lease lapses, as when it is given back.
+	void setLeaseLapse(uint seconds);
+	uint getLeaseLapse() const;
+	/// (MT) The method that quits the process (client.quit), added already: it neither needs nor takes the lease, so a tool
+	/// that does not drive the process can always end it properly. ctrl.methods marks it with quit.
+	void setQuitMethod(const std::string &name);
 
 	/// (MT) Listens and writes the record; identity holds what the record and the hello carry
 	/// (program, build, log, ...). False with the error when it cannot; the record then says why.
