@@ -243,7 +243,8 @@ public:
 
 	/// (MT) Before start(): how long the lease stays with a connection that makes no call that needs it, counted from its
 	/// last such call or answer; 0 keeps it until the connection gives it back or closes. DefaultLeaseLapseSeconds by default.
-	/// A key or button the connection left held is let go of when the lease lapses, as when it is given back.
+	/// A lapse is an event of kind lease (action lapsed, holder, idle_seconds). A key or button the connection left held is let
+	/// go of when the lease lapses, as when it is given back.
 	void setLeaseLapse(uint seconds);
 	uint getLeaseLapse() const;
 	/// (MT) The method that quits the process (client.quit), added already: it neither needs nor takes the lease, so a tool

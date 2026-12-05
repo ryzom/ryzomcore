@@ -212,6 +212,8 @@ bool CEditorCtrl::start(const SCtrlOptions &options, QString &error)
 	registerViewMethods(*this);
 	registerUiMethods(*this);
 	registerExportMethods(*this);
+	// a tool that does not drive the editor can always close it; app.quit refuses while a model has unsaved edits
+	m_Endpoint->setQuitMethod("app.quit");
 
 	// what the window and the documents do, as events
 	connect(window()->viewport(), &CViewportWidget::frameStarted, this, [this]() { ++m_Frame; });

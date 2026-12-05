@@ -1356,6 +1356,10 @@ public:
 
 	bool takeLease(CConnection &c, const std::string &id)
 	{
+		// a lapse due in this turn of the thread comes before a call of another connection; the holder's own call keeps the
+		// lease, which nothing has seen lapse yet
+		if (m_LeaseHolder != c.Id)
+			checkLease();
 		if (m_LeaseHolder == 0 || m_LeaseHolder == c.Id)
 		{
 			if (m_LeaseHolder == 0)
@@ -1427,6 +1431,12 @@ public:
 		nlinfo("CTRL: the lease of %s lapsed: it made no call that needs it for %u s", it->second->Name.c_str(), (uint)(idle / 1000));
 		m_LeaseHolder = 0;
 		m_LeaseHeld = false;
+		// the tools learn that the lease went, and with it what its holder left held (a key, a button), which the process lets go of
+		CJsonValue e = CJsonValue::object();
+		e.set("action", "lapsed");
+		e.set("holder", it->second->Name);
+		e.set("idle_seconds", (uint)(idle / 1000));
+		addEvent("lease", e);
 	}
 
 	bool handleBuiltIn(CConnection &c, const std::string &id, const std::string &method, const CJsonValue &args)
@@ -2078,8 +2088,8 @@ CCtrlEndpoint::CCtrlEndpoint()
 	info.Name = "ctrl.lease";
 	info.Description = "The lease that methods which change something need: take, release, or status. A connection that calls such a method takes it when nobody holds it; it is released when "
 	                   "that connection closes, or gives it back, which it cannot while a call of its own that needs the lease is not answered, and it lapses when the connection makes no "
-	                   "such call for lapse_seconds (a call that runs holds it; take keeps it too). The quit method of the process (quit in ctrl.methods) needs no lease. status: holder, "
-	                   "yours, lapse_seconds (0: never), and lapses_in_seconds or call_running.";
+	                   "such call for lapse_seconds (a call that runs holds it; take keeps it too), which a lease event (action lapsed, holder) tells. The quit method of the process (quit "
+	                   "in ctrl.methods) needs no lease. status: holder, yours, lapse_seconds (0: never), and lapses_in_seconds or call_running.";
 	info.Schema = CCtrlSchema().choice("action", "take|release|status", "What to do (status by default).");
 	m_Impl->m_Methods.push_back(info);
 

@@ -100,7 +100,8 @@ const char *const s_Instructions
       "first time. Methods that change something take the lease of the instance, so one connection drives an instance at "
       "a time: the sessions that share this server share its connection to an instance, and with it the lease. The lease "
       "lapses when its connection makes no such call for a while (60 s unless the program sets another; a call that runs "
-      "holds it), and the quit of the instance (client.quit) goes through whoever holds it. An argument a method's schema "
+      "holds it), with a lease event, and a client lets go of the keys and buttons its holder left held; the quit of the "
+      "instance (client.quit) goes through whoever holds it. An argument a method's schema "
       "does not have fails the call. launch starts a program of the profile given to this server, logs it in with an account of the "
       "profile, and waits for its endpoint. "
       "The content of an instance is trusted only when its record says trusted: a process started with --ctrl-trusted, which only its "
@@ -1916,7 +1917,8 @@ CJsonValue toolList()
 	p = CJsonValue::object();
 	p.set("instance", instanceProp());
 	tools.push(tool("kill_instance",
-	    "Kills the process of an instance at once, without letting it save anything: the one whose endpoint runs under the name, or else the one process of the name that is still ending after its endpoint closed. A client method quits it properly.",
+	    "Kills the process of an instance at once, without letting it save anything: the one whose endpoint runs under the name, or else the one process of the name that is still ending after its endpoint closed. "
+	    "The gentle way is the quit method of the instance through call_method (client.quit for a client, app.quit for an editor; quit in list_methods), which goes through whoever holds the lease.",
 	    p, "instance", false, false));
 	p = CJsonValue::object();
 	p.set("instance", instanceProp());
@@ -1975,14 +1977,15 @@ CJsonValue toolList()
 	p.set("instance", instanceProp());
 	p.set("from_idx", rangeProp("integer", "First event index, inclusive.", 0, 4294967295.0));
 	p.set("last", rangeProp("integer", "The last N events.", 0, 4294967295.0));
-	p.set("kinds", stringsProp("Only these kinds (a client: state, system_info, chat, window, message_box, dialog, db, exit)."));
+	p.set("kinds", stringsProp("Only these kinds (state, lease, exit; a client also system_info, chat, window, message_box, dialog, db)."));
 	p.set("contains", prop("string", "Only events whose data contains this (case-insensitive)."));
 	p.set("max", rangeProp("integer", "At most this many events (200 by default).", 1, 4294967295.0));
 	p.set("wait_seconds", rangeProp("number", "When no event matches yet, wait up to this long for one.", 0, s_MaxWaitSeconds));
 	tools.push(tool("get_events",
-	    "Events of an instance, indexed like the log: state changes, system messages, chat lines, message boxes, and what the instance reports. A client's window events (kind window) "
-	    "have an action: opened, closed, modal_opened, modal_closed, or contents when what the item slots of a window with a title hold changed; opened and contents carry the title, "
-	    "items (each filled slot's id and item) and item_slots (how many slots are shown). With from_idx and wait_seconds it waits for the next one."
+	    "Events of an instance, indexed like the log: state changes, system messages, chat lines, message boxes, a lease that lapsed (kind lease, with its holder), and what the "
+	    "instance reports. A client's window events (kind window) carry the id of the window and an action: opened, closed, modal_opened, modal_closed, or contents when what the "
+	    "item slots of a window with a title hold changed. opened carries the title of a window that has one; opened and contents carry, for a window with item slots, items (each "
+	    "filled slot's id and item) and item_slots (how many slots are shown). With from_idx and wait_seconds it waits for the next one."
 	        + std::string(s_FramedNote),
 	    p, "", true, true));
 	p = CJsonValue::object();
