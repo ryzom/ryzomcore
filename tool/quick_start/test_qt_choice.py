@@ -42,7 +42,9 @@ try:
 		Check("the folder " + name + " has the marker of", [ other for other in Markers if len(FilterExternalDirs([ other ], [ fake[name] ])) ], [ name ])
 	prefix = [ fake["qt6_static"], fake["qt5_static"], fake["qt6"], fake["qt5"] ]
 	Check("Native/Qt", FindQtDir(native["Qt"], prefix), (fake["qt6"], "qt6"))
-	Check("Native/GameQt", FindQtDir(native["GameQt"], prefix), (fake["qt5"], "qt5"))
+	Check("Native/GameQt", FindQtDir(native["GameQt"], prefix), (fake["qt6_static"], "qt6_static"))
+	Check("Native/GameQt without qt6_static", FindQtDir(native["GameQt"], [ fake["qt5_static"], fake["qt6"], fake["qt5"] ]), (fake["qt5_static"], "qt5_static"))
+	Check("Native/GameQt with no static Qt", FindQtDir(native["GameQt"], [ fake["qt6"], fake["qt5"] ]), (None, None))
 	Check("Native/Qt without qt6", FindQtDir(native["Qt"], [ fake["qt6_static"], fake["qt5_static"], fake["qt5"] ]), (fake["qt5"], "qt5"))
 	Check("qt6_static, with the shared qt6 too", FindQtDir([ "qt6_static", "qt6" ], prefix), (fake["qt6_static"], "qt6_static"))
 	Check("Native/Qt with no shared Qt", FindQtDir(native["Qt"], [ fake["qt6_static"], fake["qt5_static"] ]), (None, None))

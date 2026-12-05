@@ -272,7 +272,7 @@ def FilterPrefix(target, spec):
 	tc = NeLToolchains[target["Toolchain"]]
 	cfg = target["Config"]
 	# One Qt per target, the first of its order that the externals have: the dev tools (tools, samples) take Qt,
-	# the dev client and the dev server of the native toolchain keep GameQt (the Qt of the client's configuration
+	# the dev client and the dev server of the native toolchain take GameQt, a static Qt (the Qt of the client's configuration
 	# tool and of the crash report beside the client and the services)
 	qt = None
 	if (spec == NeLSpecClient or spec == NeLSpecServer) and "GameQt" in cfg:

@@ -43,9 +43,10 @@ such client, so an agent can follow the state and the log of a client, run its c
 
 The tools and the samples are configured with one Qt, the first of `Toolchain/Native/Qt` (qt6,
 qt5, qt4) that the externals have: Qt 6 with the 2026q4 externals, Qt 5 with externals that have
-no Qt 6. The dev client and the dev server keep the first of `Toolchain/Native/GameQt` (qt5, qt4,
-qt6), the Qt of the client's configuration tool and of the crash report beside them (without
-`GameQt` they take `Qt` too); the client targets of `Toolchain/Client` have their own lists. A
+no Qt 6. The dev client and the dev server take the first of `Toolchain/Native/GameQt`
+(qt6_static, qt5_static, qt4_static), a static Qt for the client's configuration tool and the crash
+report beside the client and the services, so that they run without Qt libraries beside them, as in
+the client targets of `Toolchain/Client`, which have their own lists (without `GameQt` they take `Qt`). A
 tool built with Qt 6 needs Windows 10 or later. When the configuration gives a configured tree another
 Qt folder than the one in its cache (another Qt, or the same one in newer externals: after an upgrade,
 for example), `_configure.bat` says so and configures that tree anew with its configure script, which
