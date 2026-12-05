@@ -275,7 +275,7 @@
 <!-- ********************** -->
 
 <group type="modal" id="release_note_modal" exit_click_out="true" posref="MM MM" w="640" h="396"
-on_enter="leave_modal" options="no_bordure" mouse_pos="false" exit_key_pushed="true" x="-72" y="-11"
+on_enter="leave_modal" options="no_bordure" mouse_pos="false" exit_key_pushed="true" x="0" y="0"
 >
 
   <!-- Window -->
