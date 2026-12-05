@@ -678,9 +678,10 @@ CMissionEvent::TResult CMissionBaseBehaviour::processEvent( const TDataSetRow & 
 	}
 
 	// check if we reached the end of the mission
+	// (currentStep was deleted with the ended steps above: the logs name the step by its index in the template)
 	if ( _ProcessingState == Complete )
 	{
-		MISDBG("%s ok, step %u done -> mission completed", sDebugPrefix.c_str(), currentStep->getIndexInTemplate() );
+		MISDBG("%s ok, step %u done -> mission completed", sDebugPrefix.c_str(), currentStepIdx + 1);
 		templ->AlreadyDone = true;
 		nlassert(user);
 		if(!user->isShopingListInProgress())
@@ -690,7 +691,7 @@ CMissionEvent::TResult CMissionBaseBehaviour::processEvent( const TDataSetRow & 
 
 	if ( _ProcessingState == Failed )
 	{
-		MISDBG("%s ok, step %u done -> mission failed", sDebugPrefix.c_str(), currentStep->getIndexInTemplate() );
+		MISDBG("%s ok, step %u done -> mission failed", sDebugPrefix.c_str(), currentStepIdx + 1);
 		_ProcessingState = Normal;
 		onFailure( true );
 		nlassert(user);
@@ -701,14 +702,14 @@ CMissionEvent::TResult CMissionBaseBehaviour::processEvent( const TDataSetRow & 
 	else
 	if ( _ProcessingState == ActionFailed )
 	{
-		MISDBG("%s ok, step %u done -> mission action failed", sDebugPrefix.c_str(), currentStep->getIndexInTemplate() );
+		MISDBG("%s ok, step %u done -> mission action failed", sDebugPrefix.c_str(), currentStepIdx + 1);
 		_ProcessingState = Normal;
 		onFailure( false );
 		return CMissionEvent::Nothing;
 	}
 	else
 	{
-		MISDBG("%s ok, step %u done -> mission step ended, mission still there", sDebugPrefix.c_str(), currentStep->getIndexInTemplate() );
+		MISDBG("%s ok, step %u done -> mission step ended, mission still there", sDebugPrefix.c_str(), currentStepIdx + 1);
 		_ProcessingState = Normal;
 		return CMissionEvent::StepEnds;
 	}
