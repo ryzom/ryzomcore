@@ -1790,11 +1790,19 @@ class CAHSetReleaseNote : public IActionHandler
 		if (pQH == nullptr)
 			return;
 
+		// the page of the current mode, if there is one
+		const string &path = ClientCfg.R2Mode ? ClientCfg.RingReleaseNotePath : ClientCfg.ReleaseNotePath;
+		if (path.empty())
+		{
+			pQH->browseError("No release notes address");
+			return;
+		}
+
 		string sURL;
 		if (ClientCfg.R2Mode)
 		{
 			// ring release note
-			sURL = ClientCfg.RingReleaseNotePath +
+			sURL = path +
 				"?version=" + (VersionName.empty() ? R2ServerVersion : VersionName)+
 				"&lang=" + ClientCfg.LanguageCode +
 				"&ca=" + ClientCfg.ConfigFile.getVar("Application").asString(0) +
@@ -1803,18 +1811,28 @@ class CAHSetReleaseNote : public IActionHandler
 		else
 		{
 			// legacy ryzom release note
-			uint32 nShardId;
+			uint32 nShardId = ~0u;
 			if (sShard == "selected")
 				nShardId = ShardSelected;
-			else
+			else if (sShard.size() > 1)
 				fromString(sShard.substr(1), nShardId);
 
-			sURL = ClientCfg.ReleaseNotePath +
-				"?version=" + Shards[nShardId].Version +
-				"&lang=" + ClientCfg.LanguageCode +
-				"&id=" + toString(Shards[nShardId].ShardId) +
-				"&ca=" + ClientCfg.ConfigFile.getVar("Application").asString(0);
-
+			if (nShardId < Shards.size())
+			{
+				sURL = path +
+					"?version=" + Shards[nShardId].Version +
+					"&lang=" + ClientCfg.LanguageCode +
+					"&id=" + toString(Shards[nShardId].ShardId) +
+					"&ca=" + ClientCfg.ConfigFile.getVar("Application").asString(0);
+			}
+			else
+			{
+				// no shard list yet (login screen): the version is the client's
+				sURL = path +
+					"?version=" + (VersionName.empty() ? R2ServerVersion : VersionName) +
+					"&lang=" + ClientCfg.LanguageCode +
+					"&ca=" + ClientCfg.ConfigFile.getVar("Application").asString(0);
+			}
 		}
 
 		pQH->browse(sURL.c_str());
