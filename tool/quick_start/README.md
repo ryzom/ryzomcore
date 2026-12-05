@@ -67,6 +67,13 @@ plugin of the tools that link Qt Network, the NeL drivers of the editor), from t
 tables, without starting them; a program or a plugin folder on QT_PLUGIN_PATH of another Qt is a
 failure. `--debug` checks the Debug build and cmd_tools_debug.bat.
 
+The toolchain entries of `.nel/config.json` merge into those of `config_default.json` key by key: a
+local entry changes only the keys it names, and a list in it (`Filter`, `Qt`, `CMake`...) replaces the
+default one whole. Extra CMake options for the trees of an entry go in its `CMake` list, which the
+configure scripts carry through every reconfiguration; for example a dev client and dev server with
+the behaviour of Ryzom Classic: `"Toolchain": { "Native": { "CMake": [ "-DWITH_RYZOM_CLASSIC=ON" ] } }`
+(the native entry also configures the tools and the samples, which that option does not change).
+
 Toolchains come from three scans: `find_vstudio.py` for the Visual Studio installations of the
 native drive, `find_gcc.py` for GCC on the host and in every Docker image under `docker/`, and
 `find_wine.py` for Windows toolchains under Wine, which asks each Docker image labelled

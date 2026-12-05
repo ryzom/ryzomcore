@@ -15,6 +15,15 @@ fi = open(os.path.join(NeLQuickStartDir, "config_default.json"), "r")
 NeLConfig = json.load(fi)
 fi.close()
 
+# Merges the entries of a local toolchain section into the default ones key by key: a local entry changes only the keys
+# it names (a list, such as Filter, Qt or CMake, replaces the default one whole), and a new entry is added
+def MergeToolchainEntries(base, local):
+	for name in local:
+		if name in base and isinstance(base[name], dict) and isinstance(local[name], dict):
+			base[name].update(local[name])
+		else:
+			base[name] = local[name]
+
 def MergeConfig(file):
 	global NeLConfig
 	fn = os.path.join(NeLConfigDir, file)
@@ -38,9 +47,9 @@ def MergeConfig(file):
 	config["WorkingDirs"] = NeLConfig["WorkingDirs"]
 	NeLConfig["DebuggerArguments"].update(config["DebuggerArguments"])
 	config["DebuggerArguments"] = NeLConfig["DebuggerArguments"]
-	NeLConfig["Toolchain"]["Client"].update(config["Toolchain"]["Client"])
+	MergeToolchainEntries(NeLConfig["Toolchain"]["Client"], config["Toolchain"]["Client"])
 	config["Toolchain"]["Client"] = NeLConfig["Toolchain"]["Client"]
-	NeLConfig["Toolchain"].update(config["Toolchain"])
+	MergeToolchainEntries(NeLConfig["Toolchain"], config["Toolchain"])
 	config["Toolchain"] = NeLConfig["Toolchain"]
 	NeLConfig.update(config)
 	fi.close()
