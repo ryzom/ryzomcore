@@ -51,14 +51,18 @@ sint16	CFameManager::TFameOwnerWrite::FirstFamePropIndex = 0;
 // This is the adjustment for civilisation position in the lookup table, starting at 1
 #define kBeginCivs1 (PVP_CLAN::BeginCivs - 1)
 
-// Fame in the whole points the client shows, from -100 to 100, computed as CCharacter::setFameValuePlayer writes it
+// Fame in the whole points the client shows, from -100 to 100, as CCharacter::setFameValuePlayer writes it in the
+// database: 0 for a faction without fame yet (NO_FAME), whose static fame the player has not seen
 static sint32 fameShownToPlayer(sint32 fame)
 {
+	if (fame == NO_FAME)
+		return 0;
 	return sint32(float(fame) / FameAbsoluteMax * 100);
 }
 
-// Tell a character by how many shown points its fame with a faction changed (the points parameter of the phrases).
-// A change too small to move the shown value is not reported.
+// Tell a character by how many shown points its fame with a faction changed (the points parameter of the phrases),
+// from the fame stored before the change (possibly NO_FAME) to the new one. A change that does not move the shown
+// value is not reported.
 static void sendFameChangeMessage(const CCharacter &character, uint32 faction, sint32 propagationType, sint32 oldFame, sint32 newFame)
 {
 	const sint32 shownChange = fameShownToPlayer(newFame) - fameShownToPlayer(oldFame);
@@ -851,6 +855,8 @@ void CFameManager::addFameIndexed(const CEntityId &entityId, uint32 faction, sin
 
 	TFameOwnerWrite &fow = *(it->second);
 
+	// as stored before the change, NO_FAME included, for the message
+	const sint32 oldFame = fow.Fames[faction];
 	double fame = fow.Fames[faction];
 	if (fame == NO_FAME)
 	{
@@ -860,7 +866,6 @@ void CFameManager::addFameIndexed(const CEntityId &entityId, uint32 faction, sin
 		else
 			fame = 0;
 	}
-	const sint32 oldFame = sint32(fame);
 
 	const double FAME_GAIN_FACTOR = (FameAbsoluteMax/25.0)+FameAbsoluteMax;
 	double realDeltaFame = 0.;
@@ -1223,6 +1228,9 @@ void CFameManager::setEntityFame(const NLMISC::CEntityId & entityId, uint32 fact
 	if (deltaFame == 0 && fow.Fames[faction] != NO_FAME )
 		return;
 
+	// as stored before the change, NO_FAME included, for the message
+	const sint32 storedFame = fow.Fames[faction];
+
 	// set fame
 	fow.Fames[faction] = fame;
 
@@ -1237,7 +1245,7 @@ void CFameManager::setEntityFame(const NLMISC::CEntityId & entityId, uint32 fact
 
 		sint32 maxFame = getMaxFameByFactionIndex(ch->getAllegiance(), faction);
 		ch->setFameValuePlayer(faction, fame, maxFame, fow.LastFameChangeTrends[faction]);
-		sendFameChangeMessage(*ch, faction, no_propagation, oldFame, fame);
+		sendFameChangeMessage(*ch, faction, no_propagation, storedFame, fame);
 	}
 	else if(gu)
 	{
