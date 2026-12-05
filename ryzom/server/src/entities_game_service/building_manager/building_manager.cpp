@@ -306,7 +306,6 @@ bool CBuildingManager::parseTriggers( const NLLIGO::IPrimitive* prim, CBuildingP
 				return false;
 			}
 			CTrigger & trigger = _Triggers[triggerId];
-	nlwarning("trig %d %s - %s", triggerId, name.c_str(), prim->getName().c_str());
 			nlverify( prim->getPropertyByName("auto_teleport",value) );
 			trigger.AutoTeleport = (value == "true");
 
