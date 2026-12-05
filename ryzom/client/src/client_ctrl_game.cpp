@@ -649,6 +649,8 @@ const TTime s_NpcListSettle = 600;
 const uint s_NpcMaxListed = 40;
 const uint s_NpcMaxSaid = 30;
 const uint s_NpcMaxOpened = 5;
+// metres: a jump of the character after a choice that no run makes, a teleport
+const double s_NpcTeleportJump = 100.0;
 
 double round2(double v)
 {
@@ -687,6 +689,52 @@ std::string serverText(uint32 id, bool &allArrived)
 	std::string text = dynString(id, arrived);
 	allArrived = allArrived && arrived;
 	return plainText(text);
+}
+
+/// The leaves of the numbered entries of a database branch (LOCAL:TRADING:<i>:SHEET...), found once, as the polls read
+/// such a list at every frame. The branch is followed by a CRefPtr: a database made again is read again.
+class CEntryLeaves
+{
+public:
+	CEntryLeaves(const char *branch, const char *const *names, uint count)
+	    : m_Path(branch)
+	    , m_Names(names, names + count)
+	{
+	}
+
+	/// The entries from 0 on, each with its leaves in the order of the names (null for a name the entry lacks)
+	const std::vector<std::vector<CCDBNodeLeaf *> > &get()
+	{
+		CCDBNodeBranch *branch = CDBManager::getInstance()->getDbBranch(m_Path);
+		if (branch != nullptr && (CCDBNodeBranch *)m_Branch == branch)
+			return m_Entries;
+		m_Branch = branch;
+		m_Entries.clear();
+		if (branch == nullptr)
+			return m_Entries;
+		for (uint i = 0;; ++i)
+		{
+			ICDBNode *entry = branch->getNode(ICDBNode::CTextId(toString(i)), false);
+			if (entry == nullptr)
+				break;
+			m_Entries.push_back(std::vector<CCDBNodeLeaf *>());
+			for (uint n = 0; n < m_Names.size(); ++n)
+				m_Entries.back().push_back(dynamic_cast<CCDBNodeLeaf *>(entry->getNode(ICDBNode::CTextId(m_Names[n]), false)));
+		}
+		return m_Entries;
+	}
+
+private:
+	std::string m_Path;
+	std::vector<std::string> m_Names;
+	CRefPtr<CCDBNodeBranch> m_Branch;
+	std::vector<std::vector<CCDBNodeLeaf *> > m_Entries;
+};
+
+/// The value of a leaf of CEntryLeaves, 0 for a leaf the entry lacks
+sint64 entryValue(const std::vector<CCDBNodeLeaf *> &entry, uint name)
+{
+	return name < entry.size() && entry[name] != nullptr ? entry[name]->getValue64() : 0;
 }
 
 /// The title of a window as it shows
@@ -790,6 +838,8 @@ struct CNpcOption
 	std::string Params;
 	// whether the server answers it: a close or a refusal is over at once
 	bool Answered;
+	// metres: the distance within which the menu offers it, 0 at any distance
+	double Range;
 	CJsonValue Extra;
 
 	CNpcOption(const std::string &id, const std::string &kind, const std::string &text)
@@ -800,6 +850,7 @@ struct CNpcOption
 	    , Button(nullptr)
 	    , Sheet(nullptr)
 	    , Answered(true)
+	    , Range(0)
 	    , Extra(CJsonValue::object())
 	{
 	}
@@ -923,21 +974,27 @@ void addMenuOptions(CEntityCL *e, CNpcState &state)
 			continue;
 		}
 		std::vector<CNpcOption> &into = distanceSquare <= MaxTalkingDistSquare ? state.Options : state.OutOfRange;
+		if (!menuOption(root, s_TalkLines[i].Line, s_TalkLines[i].Kind, std::string(), into))
+			continue;
+		into.back().Range = sqrt((double)MaxTalkingDistSquare);
 		// the menu grays the guild creation for a character in a guild
-		if (menuOption(root, s_TalkLines[i].Line, s_TalkLines[i].Kind, std::string(), into) && s_TalkLines[i].Flag == BOTCHATTYPE::CreateGuildFlag)
-			into.back().Grayed = CGuildManager::getInstance()->isInGuild();
+		if (s_TalkLines[i].Flag == BOTCHATTYPE::CreateGuildFlag && CGuildManager::getInstance()->isInGuild())
+		{
+			into.back().Grayed = true;
+			into.back().Extra.set("why", "the character is in a guild already");
+		}
 	}
+	// the outpost building's line within its own distance
 	if ((programs & (1 << BOTCHATTYPE::TradeOutpostBuilding)) != 0)
 	{
+		std::vector<CNpcOption> &into = distanceSquare <= MaxTalkingOutpostBuildingDistSquare ? state.Options : state.OutOfRange;
 		if (!blocked.empty())
 			hidden = true;
-		else
-			menuOption(root, "trade_outpost_building", "outpost_building", std::string(), distanceSquare <= MaxTalkingOutpostBuildingDistSquare ? state.Options : state.OutOfRange);
+		else if (menuOption(root, "trade_outpost_building", "outpost_building", std::string(), into))
+			into.back().Range = sqrt((double)MaxTalkingOutpostBuildingDistSquare);
 	}
 	if (hidden)
 		state.Json.set("talk", "not offered now: " + blocked);
-	if (!state.OutOfRange.empty())
-		state.Json.set("talk_range", sqrt((double)MaxTalkingDistSquare));
 	// the mission options show whatever the distance, but not while riding
 	if (!UserEntity->isRiding())
 	{
@@ -1022,6 +1079,24 @@ std::string bubblePage(CGroupInSceneBubble *bubble, const std::string &window)
 	return view != nullptr ? plainText(view->getText()) : std::string();
 }
 
+/// Whether a bubble shows the text of its last opening: the text goes into it once it arrived, and a bubble the server
+/// opens again keeps its former text, with its options hidden, until then (CGroupInSceneBubbleManager::dynChatOpen, then
+/// update, which shows the options on the last page)
+bool bubbleTextArrived(CGroupInSceneBubble *bubble, const std::string &window)
+{
+	if (bubblePage(bubble, window).empty())
+		return false;
+	if (!bubble->isOnLastPage())
+		return true;
+	for (uint j = 0; j < 8; ++j)
+	{
+		const CViewTextID *view = dynamic_cast<const CViewTextID *>(bubble->getElement(window + toString("opt%u", j)));
+		if (view != nullptr && view->getTextId() != 0 && !view->getActive())
+			return false;
+	}
+	return true;
+}
+
 /// The NPC's bubble of the server's dyn chat: its text, read to the last page as its next button turns them when read
 /// is true, and its options, which its links run
 void addBubble(CEntityCL *e, bool read, CNpcState &state)
@@ -1034,11 +1109,10 @@ void addBubble(CEntityCL *e, bool read, CNpcState &state)
 			continue;
 		CJsonValue b = CJsonValue::object();
 		b.set("window", id);
-		// the text goes into the bubble once it arrived; the bubble shows while its NPC is in the camera's view
-		// (CCharacterCL::updateClipped hides it), but its links run all the same
+		// the bubble shows while its NPC is in the camera's view (CCharacterCL::updateClipped hides it), but its links run
+		// all the same
 		const std::string window = id + ":header_opened:window:";
-		std::string text = bubblePage(bubble, window);
-		if (text.empty())
+		if (!bubbleTextArrived(bubble, window))
 		{
 			state.Arrived = false;
 			b.set("text_arrived", false);
@@ -1047,6 +1121,7 @@ void addBubble(CEntityCL *e, bool read, CNpcState &state)
 		}
 		if (!bubble->getActive())
 			b.set("on_screen", false);
+		std::string text = bubblePage(bubble, window);
 		for (uint page = 0; read && !bubble->isOnLastPage() && page < 64; ++page)
 		{
 			InSceneBubbleManager.dynChatNext(i);
@@ -1084,7 +1159,7 @@ std::string bubbleSignature(CEntityCL *e)
 		if (bubble == nullptr || InSceneBubbleManager.dynChatGetBotUID(i) != (uint32)e->dataSetId())
 			continue;
 		const std::string window = id + ":header_opened:window:";
-		std::string s = toString("%u:%d", i, bubblePage(bubble, window).empty() ? 0 : 1);
+		std::string s = toString("%u:%d", i, bubbleTextArrived(bubble, window) ? 1 : 0);
 		for (uint j = 0; j < 8; ++j)
 		{
 			const CViewTextID *view = dynamic_cast<const CViewTextID *>(bubble->getElement(window + toString("opt%u", j)));
@@ -1095,14 +1170,26 @@ std::string bubbleSignature(CEntityCL *e)
 	return std::string();
 }
 
-/// The name of an item, phrase or skill of a list of the bot chat (LOCAL:TRADING)
-std::string tradeName(const std::string &base, uint32 sheet, bool &allArrived)
+// the leaves of an entry of LOCAL:TRADING the answers read, in the order of CEntryLeaves
+const char *const s_TradeLeaves[] = { "SHEET", "QUALITY", "PRICE", "FACTION_POINT_PRICE", "NAMEID", "SLOT_TYPE" };
+enum
 {
-	const uint32 nameId = (uint32)leafValue(base + ":NAMEID");
+	TradeSheet,
+	TradeQuality,
+	TradePrice,
+	TradeFactionPoints,
+	TradeNameId,
+	TradeSlotType
+};
+
+/// The name of an item, phrase or skill of a list of the bot chat (an entry of LOCAL:TRADING)
+std::string tradeName(const std::vector<CCDBNodeLeaf *> &entry, uint32 sheet, bool &allArrived)
+{
+	const uint32 nameId = (uint32)entryValue(entry, TradeNameId);
 	if (nameId != 0)
 		return serverText(nameId, allArrived);
 	const char *name = nullptr;
-	if (leafValue(base + ":SLOT_TYPE") == TRADE_SLOT_TYPE::Skill)
+	if (entryValue(entry, TradeSlotType) == TRADE_SLOT_TYPE::Skill)
 	{
 		name = STRING_MANAGER::CStringManagerClient::getSkillLocalizedName((SKILLS::ESkills)sheet);
 	}
@@ -1167,38 +1254,71 @@ void addMissionList(CNpcState &state, CJsonValue &page)
 	}
 }
 
-/// What a shop or a trainer sells, in brief, as the server sends it
-void addTradeList(CNpcState &state, CJsonValue &page)
+/// Whether a group of a window is shown, looked up as CBotChatPageTrade::begin looks it up
+bool groupShown(CInterfaceGroup *window, const char *id)
 {
+	const CInterfaceGroup *group = window->getGroup(id);
+	return group != nullptr && group->getActive();
+}
+
+/// What a trade window's prices are paid in, as the groups it shows say: CBotChatPageTrade::begin shows those of its
+/// buy mean (money, fp, sp, money_guild_xp, guild_money_guild_xp)
+std::string tradeCurrency(CInterfaceGroup *window)
+{
+	if (window == nullptr)
+		return std::string();
+	if (groupShown(window, "sp"))
+		return "skill points of the category the trainer teaches (skills.list gives them)";
+	if (groupShown(window, "fp"))
+		return "dappers, and faction points where faction_points is given";
+	if (groupShown(window, "money_guild_xp"))
+		return groupShown(window, "money_guild_xp:money") ? "dappers and guild XP" : "guild XP";
+	if (groupShown(window, "guild_money_guild_xp"))
+	{
+		const CViewBase *xp = window->getView("guild_money_guild_xp:xp_text");
+		return xp != nullptr && xp->getActive() ? "guild money and guild XP" : "guild money";
+	}
+	if (groupShown(window, "money"))
+		return "dappers";
+	return std::string();
+}
+
+/// What a shop or a trainer sells, in brief, as the server sends it
+void addTradeList(CNpcState &state, CJsonValue &page, CInterfaceGroup *window)
+{
+	static CEntryLeaves s_Trading("LOCAL:TRADING", s_TradeLeaves, sizeof(s_TradeLeaves) / sizeof(s_TradeLeaves[0]));
+	const std::vector<std::vector<CCDBNodeLeaf *> > &entries = s_Trading.get();
 	CJsonValue items = CJsonValue::array();
 	uint total = 0;
-	// a trainer sells phrases for skill points, a shop items for dappers
-	bool phrases = false;
-	for (uint i = 0;; ++i)
+	// faction points are a price where the window shows them, as the leaf may hold an earlier list's otherwise
+	const bool factionPrices = window != nullptr && groupShown(window, "fp");
+	for (uint i = 0; i < entries.size(); ++i)
 	{
-		const std::string base = toString("LOCAL:TRADING:%u", i);
-		CCDBNodeLeaf *sheetLeaf = leaf(base + ":SHEET");
-		if (sheetLeaf == nullptr)
-			break;
-		const uint32 sheet = (uint32)sheetLeaf->getValue32();
+		const uint32 sheet = (uint32)entryValue(entries[i], TradeSheet);
 		if (sheet == 0)
 			continue;
 		++total;
-		const CEntitySheet *entitySheet = SheetMngr.get(CSheetId(sheet));
-		phrases = phrases || (entitySheet != nullptr && (entitySheet->Type == CEntitySheet::SPHRASE || entitySheet->Type == CEntitySheet::SBRICK));
 		if (items.size() >= s_NpcMaxListed)
 			continue;
 		CJsonValue o = CJsonValue::object();
-		o.set("name", tradeName(base, sheet, state.Arrived));
-		const sint64 quality = leafValue(base + ":QUALITY");
-		if (quality > 0)
+		o.set("name", tradeName(entries[i], sheet, state.Arrived));
+		// an item's quality: the pages of phrases and skills leave QUALITY as an earlier list left it (CHugeListObs::start
+		// clears SHEET and SLOT_TYPE only)
+		const CEntitySheet *entitySheet = SheetMngr.get(CSheetId(sheet));
+		const bool item = entryValue(entries[i], TradeSlotType) != TRADE_SLOT_TYPE::Skill && entitySheet != nullptr && entitySheet->Type == CEntitySheet::ITEM;
+		const sint64 quality = entryValue(entries[i], TradeQuality);
+		if (item && quality > 0)
 			o.set("quality", quality);
-		o.set("price", leafValue(base + ":PRICE"));
+		o.set("price", entryValue(entries[i], TradePrice));
+		const sint64 factionPoints = entryValue(entries[i], TradeFactionPoints);
+		if (factionPrices && factionPoints > 0)
+			o.set("faction_points", factionPoints);
 		items.push(o);
 	}
 	page.set("items_total", total);
-	if (total > 0)
-		page.set("price_in", phrases ? "skill points (skills.list gives them)" : "dappers");
+	const std::string currency = tradeCurrency(window);
+	if (!currency.empty())
+		page.set("price_in", currency);
 	page.set("items", items);
 	// the server marks every page of a shop as having a next one (CCharacterShoppingList::fillTradePage): the list is
 	// there once the server answered this session and it stopped growing. A mission option chosen meanwhile starts
@@ -1315,7 +1435,7 @@ void addPage(CNpcState &state)
 	if (current == BotChatPageAll->ChooseMission)
 		addMissionList(state, page);
 	else if (current == BotChatPageAll->Trade)
-		addTradeList(state, page);
+		addTradeList(state, page, dynamic_cast<CInterfaceGroup *>(findElement(window)));
 	else if (current == BotChatPageAll->PlayerGift)
 		addGift(state, page);
 	// the close button of a bot chat window ends the talk with the server
@@ -1352,36 +1472,36 @@ void buildNpcState(uint slot, CEntityCL *e, bool read, CNpcState &state)
 	{
 		CJsonValue tooFar = CJsonValue::array();
 		for (uint i = 0; i < state.OutOfRange.size(); ++i)
-			tooFar.push(state.OutOfRange[i].json());
+			tooFar.push(state.OutOfRange[i].json().set("range", state.OutOfRange[i].Range));
 		state.Json.set("out_of_range", tooFar);
 	}
 	if (!state.Arrived)
 		state.Json.set("strings_arrived", false);
 }
 
-/// The missions of the journal, their steps and their state, to see the server change them
+// the leaves of a mission of the journal that a change of it shows in: its title, its state, the texts of its 20 goals
+const char *const s_JournalLeaves[] = { "TITLE", "FINISHED", "GOALS:0:TEXT", "GOALS:1:TEXT", "GOALS:2:TEXT", "GOALS:3:TEXT", "GOALS:4:TEXT",
+	"GOALS:5:TEXT", "GOALS:6:TEXT", "GOALS:7:TEXT", "GOALS:8:TEXT", "GOALS:9:TEXT", "GOALS:10:TEXT", "GOALS:11:TEXT", "GOALS:12:TEXT", "GOALS:13:TEXT",
+	"GOALS:14:TEXT", "GOALS:15:TEXT", "GOALS:16:TEXT", "GOALS:17:TEXT", "GOALS:18:TEXT", "GOALS:19:TEXT" };
+
+/// The missions of the journals (the character's and the group's), their steps and their state, to see the server
+/// change them
 std::string journalSignature()
 {
+	static CEntryLeaves s_Character("SERVER:MISSIONS", s_JournalLeaves, sizeof(s_JournalLeaves) / sizeof(s_JournalLeaves[0]));
+	static CEntryLeaves s_Group("SERVER:GROUP:MISSIONS", s_JournalLeaves, sizeof(s_JournalLeaves) / sizeof(s_JournalLeaves[0]));
+	CEntryLeaves *const journals[] = { &s_Character, &s_Group };
 	std::string s;
-	static const char *const s_Journals[] = { "SERVER:MISSIONS", "SERVER:GROUP:MISSIONS" };
-	for (uint j = 0; j < sizeof(s_Journals) / sizeof(s_Journals[0]); ++j)
+	for (uint j = 0; j < sizeof(journals) / sizeof(journals[0]); ++j)
 	{
-		for (uint i = 0; i < 64; ++i)
+		const std::vector<std::vector<CCDBNodeLeaf *> > &missions = journals[j]->get();
+		for (uint i = 0; i < missions.size(); ++i)
 		{
-			const std::string base = toString("%s:%u", s_Journals[j], i);
-			CCDBNodeLeaf *title = leaf(base + ":TITLE");
-			if (title == nullptr)
-				break;
-			if (title->getValue32() == 0)
+			if (entryValue(missions[i], 0) == 0)
 				continue;
-			s += toString("%u:%u/%d", i, (uint32)title->getValue32(), (sint32)leafValue(base + ":FINISHED"));
-			for (uint g = 0; g < 32; ++g)
-			{
-				CCDBNodeLeaf *goal = leaf(toString("%s:GOALS:%u:TEXT", base.c_str(), g));
-				if (goal == nullptr)
-					break;
-				s += toString(",%u", (uint32)goal->getValue32());
-			}
+			s += toString("%u:%u", j, i);
+			for (uint n = 0; n < missions[i].size(); ++n)
+				s += toString(",%d", (sint32)entryValue(missions[i], n));
 			s += ";";
 		}
 	}
@@ -1399,13 +1519,14 @@ struct CNpcSignature
 	std::string Bubble;
 	bool Accept;
 	std::string Journal;
-	uint Said;
+	// the chat lines of the NPC itself
+	uint NpcLines;
 	std::set<std::string> Windows;
 
 	CNpcSignature()
 	    : Page(nullptr)
 	    , Accept(false)
-	    , Said(0)
+	    , NpcLines(0)
 	{
 	}
 };
@@ -1430,9 +1551,12 @@ public:
 	bool ExpectAnswer;
 	CJsonValue Chose;
 	CNpcSignature Before;
-	// what the NPC and the system said while the call waited
+	// where the character was when the option ran, to tell a teleport
+	CVectorD RanPos;
+	// what the NPC and the system said while the call waited, and how many of those lines were the NPC's own
 	CJsonValue Said;
 	uint SaidDropped;
+	uint NpcLines;
 
 	CNpcCallData()
 	    : Slot(0)
@@ -1446,8 +1570,10 @@ public:
 	    , Listed(0)
 	    , ListedAt(0)
 	    , ExpectAnswer(true)
+	    , RanPos(0, 0, 0)
 	    , Said(CJsonValue::array())
 	    , SaidDropped(0)
+	    , NpcLines(0)
 	{
 		s_NpcCalls.push_back(this);
 	}
@@ -1473,14 +1599,15 @@ void takeSignature(CEntityCL *e, const CNpcCallData &d, CNpcSignature &s)
 	const CInterfaceElement *accept = findElement(s_AcceptMissionWindow);
 	s.Accept = accept != nullptr && accept->getActive();
 	s.Journal = journalSignature();
-	s.Said = d.Said.size() + d.SaidDropped;
+	s.NpcLines = d.NpcLines;
 	s.Windows.clear();
 	shownWindows(s.Windows);
 }
 
 /// Whether the game answered since before: a page or a window opened, the NPC's bubble opened or changed, the mission
-/// accept window opened, the journal changed, something was said. What a choice closes at once (its bubble, the page,
-/// the accept window) is no answer.
+/// accept window opened, the journal changed, the NPC said something. What a choice closes at once (its bubble, the page,
+/// the accept window) is no answer, nor are the system messages, whatever brought them (a target, a skill gained...),
+/// and the popups that show them in the middle of the screen (message_popup).
 bool answeredSince(const CNpcSignature &before, const CNpcSignature &now)
 {
 	if (now.Page != nullptr && now.Page != before.Page)
@@ -1489,19 +1616,12 @@ bool answeredSince(const CNpcSignature &before, const CNpcSignature &now)
 		return true;
 	if (now.Accept && !before.Accept)
 		return true;
-	if (now.Journal != before.Journal || now.Said > before.Said)
+	if (now.Journal != before.Journal || now.NpcLines > before.NpcLines)
 		return true;
 	for (std::set<std::string>::const_iterator it = now.Windows.begin(); it != now.Windows.end(); ++it)
-		if (before.Windows.find(*it) == before.Windows.end())
+		if (before.Windows.find(*it) == before.Windows.end() && !startsWith(*it, "ui:interface:message_popup"))
 			return true;
 	return false;
-}
-
-/// Whether a sender's name is an entity's, without the title and the shard the names may carry, and without case
-bool namesMatch(CEntityCL *e, const std::string &sender)
-{
-	const std::string name = toLowerAscii(CEntityCL::removeTitleAndShardFromName(sender));
-	return !name.empty() && (name == toLowerAscii(CEntityCL::removeTitleAndShardFromName(e->getEntityName())) || name == toLowerAscii(e->getDisplayName()));
 }
 
 /// The NPC of the arguments of npc.options and npc.choose: by slot, dataset id or name (the nearest living one of that
@@ -1611,9 +1731,11 @@ CEntityCL *findNpc(CCtrlCall &call, uint &slot)
 	return e;
 }
 
-/// The option asked for, by its id or by the text it shows (both without case); nullptr with the call failed
-const CNpcOption *findOption(CCtrlCall &call, const CNpcState &state, CEntityCL *e, const std::string &asked)
+/// The option asked for, by its id or by the text it shows (both without case); nullptr with why in error, and missing
+/// true when no option reads so, which may change once texts on their way arrived
+const CNpcOption *findOption(const CNpcState &state, CEntityCL *e, const std::string &asked, std::string &error, bool &missing)
 {
+	missing = false;
 	const std::string wanted = toLowerAscii(asked);
 	for (uint i = 0; i < state.Options.size(); ++i)
 		if (toLowerAscii(state.Options[i].Id) == wanted)
@@ -1632,7 +1754,7 @@ const CNpcOption *findOption(CCtrlCall &call, const CNpcState &state, CEntityCL 
 		return found;
 	if (matches > 1)
 	{
-		call.fail(toString("%u options read '%s': give the option id", matches, asked.c_str()));
+		error = toString("%u options read '%s': give the option id", matches, asked.c_str());
 		return nullptr;
 	}
 	for (uint i = 0; i < state.OutOfRange.size(); ++i)
@@ -1640,17 +1762,35 @@ const CNpcOption *findOption(CCtrlCall &call, const CNpcState &state, CEntityCL 
 		const CNpcOption &o = state.OutOfRange[i];
 		if (toLowerAscii(o.Id) == wanted || toLowerAscii(o.Text) == wanted)
 		{
-			call.fail(toString("%s offers '%s' within %g m, and is %.1f m away: world.go_to to it first", e->getDisplayName().c_str(), o.Id.c_str(),
-			    sqrt((double)MaxTalkingDistSquare), flatDistance(e)));
+			error = toString("%s offers '%s' within %g m, and is %.1f m away: world.go_to to it first", e->getDisplayName().c_str(), o.Id.c_str(), o.Range,
+			    flatDistance(e));
 			return nullptr;
 		}
 	}
+	missing = true;
 	std::string list;
 	for (uint i = 0; i < state.Options.size(); ++i)
 		list += (list.empty() ? "" : ", ") + state.Options[i].Id + " (" + state.Options[i].Text + ")";
-	call.fail(toString("%s offers no option '%s' now; %s", e->getDisplayName().c_str(), asked.c_str(),
-	    list.empty() ? "it offers none (npc.options says why)" : ("its options: " + list).c_str()));
+	error = toString("%s offers no option '%s' now; %s", e->getDisplayName().c_str(), asked.c_str(),
+	    list.empty() ? "it offers none (npc.options says why)" : ("its options: " + list).c_str());
 	return nullptr;
+}
+
+/// Closes the game context menu when it is the modal window, as the menu closes itself once a line ran
+/// (CGroupSubMenu::handleEvent); false with the call failed while another modal window takes the input (a message box,
+/// the give window's money dialog), as a click on an option would not reach it then
+bool closeContextMenu(CCtrlCall &call)
+{
+	CWidgetManager *wm = CWidgetManager::getInstance();
+	CGroupMenu *menu = dynamic_cast<CGroupMenu *>(findElement(s_ContextMenu));
+	if (menu != nullptr && wm->getModalWindow() == menu)
+	{
+		if (menu->getCloseSubMenuUsingPopModal())
+			wm->popModalWindow();
+		else
+			wm->disableModalWindow();
+	}
+	return requireNoModal(call);
 }
 
 /// Runs an option as the player's click on it does
@@ -1662,6 +1802,16 @@ void runOption(const CNpcOption &o)
 		CAHManager::getInstance()->runActionHandler(o.Sheet->getActionOnLeftClick(), o.Sheet, o.Sheet->getParamsOnLeftClick());
 	else
 		CAHManager::getInstance()->runActionHandler(o.Handler, nullptr, o.Params);
+}
+
+/// What was said while the call waited, into an answer
+void setSaid(CJsonValue &r, const CNpcCallData &d)
+{
+	if (d.Said.size() == 0)
+		return;
+	r.set("said", d.Said);
+	if (d.SaidDropped > 0)
+		r.set("said_dropped", d.SaidDropped);
 }
 
 void replyNpc(CCtrlCall &call, CNpcCallData &d, CEntityCL *e)
@@ -1695,18 +1845,36 @@ void replyNpc(CCtrlCall &call, CNpcCallData &d, CEntityCL *e)
 		if (opened.size() > 0)
 			r.set("opened", opened);
 	}
-	if (d.Said.size() > 0)
-	{
-		r.set("said", d.Said);
-		if (d.SaidDropped > 0)
-			r.set("said_dropped", d.SaidDropped);
-	}
+	setSaid(r, d);
 	call.reply(r);
+}
+
+/// Whether the choice took the character elsewhere: a loading or a far TP began, or the character jumped farther than a
+/// run goes (a mission option or a teleporter's line that teleports)
+bool teleportedSince(const CNpcCallData &d)
+{
+	if (UserEntity == nullptr || !FarTP.isIngame() || FarTP.isFarTPInProgress() || !isInterfaceAvailable())
+		return true;
+	CVectorD moved = UserEntity->pos() - d.RanPos;
+	moved.z = 0;
+	return moved.norm() > s_NpcTeleportJump;
 }
 
 void pollNpc(CCtrlCall &call)
 {
 	CNpcCallData &d = *static_cast<CNpcCallData *>(call.getData());
+	if (d.Ran && teleportedSince(d))
+	{
+		// the talk is over there: the NPC is left behind
+		CJsonValue r = CJsonValue::object();
+		r.set("chose", d.Chose);
+		r.set("answered", true);
+		r.set("teleported", true);
+		r.set("note", "the choice teleported the character: wait for the state in_game, then world.self says where");
+		setSaid(r, d);
+		call.reply(r);
+		return;
+	}
 	if (UserEntity == nullptr || !FarTP.isIngame() || FarTP.isFarTPInProgress() || !isInterfaceAvailable())
 	{
 		call.fail("the character left the game or went into a loading while the method waited");
@@ -1749,11 +1917,21 @@ void pollNpc(CCtrlCall &call)
 			call.fail(toString("the server did not answer the target within %u s: ask again", (uint)(s_NpcSyncWait / 1000)));
 			return;
 		}
+		if (!closeContextMenu(call))
+			return;
 		CNpcState state;
 		buildNpcState(d.Slot, e, true, state);
-		const CNpcOption *o = findOption(call, state, e, d.Option);
+		std::string error;
+		bool missing;
+		const CNpcOption *o = findOption(state, e, d.Option, error, missing);
 		if (o == nullptr)
+		{
+			// an option asked for by its text may come with texts still on their way
+			if (missing && !state.Arrived && now - d.Started < s_NpcSyncWait)
+				return;
+			call.fail(error);
 			return;
+		}
 		if (o->Grayed)
 		{
 			std::string why = o->Extra.get("why").getString(o->Extra.get("state").getString(std::string()));
@@ -1766,6 +1944,7 @@ void pollNpc(CCtrlCall &call)
 		d.Ran = true;
 		d.RanAt = now;
 		d.ListedAt = now;
+		d.RanPos = UserEntity->pos();
 		runOption(*o);
 		if (!d.ExpectAnswer)
 			replyNpc(call, d, e);
@@ -1897,7 +2076,8 @@ void methodSkills(CCtrlCall &call)
 	}
 	CJsonValue points = CJsonValue::object();
 	for (uint i = 0; i < EGSPD::CSPType::EndSPType; ++i)
-		points.set(toLowerAscii(EGSPD::CSPType::toString((EGSPD::CSPType::TSPType)i)), leafValue(toString("SERVER:USER:SKILL_POINTS_%u:VALUE", i)));
+		// the client's copy the windows show, which a phrase bought from a trainer lowers before the server's answer
+		points.set(toLowerAscii(EGSPD::CSPType::toString((EGSPD::CSPType::TSPType)i)), leafValue(toString("LOCAL:USER:SKILL_POINTS_%u:VALUE", i)));
 	CJsonValue r = CJsonValue::object();
 	r.set("skills", list);
 	r.set("skill_points", points);
@@ -1920,22 +2100,19 @@ std::deque<CChatLine> s_UnreadChat;
 uint s_UnreadDropped = 0;
 const uint s_MaxUnreadChat = 200;
 
-/// Whether a chat line comes from a player, not the character's own line coming back, nor an NPC or the system
-bool isPlayerLine(const std::string &channel, const std::string &sender)
+/// Whether a chat event comes from a player, not the character's own line coming back, nor an NPC or the system. The
+/// event names the sender's kind while it is in vision (net_manager.cpp); one out of vision, or a far tell, which
+/// comes by name only, is a player unless it is the character's own name
+bool isPlayerLine(const CJsonValue &data)
 {
-	if (channel == "system" || sender.empty() || UserEntity == nullptr)
+	const std::string &channel = data.get("channel").getString();
+	const std::string &sender = data.get("sender").getString();
+	if (channel == "system" || sender.empty())
 		return false;
-	if (namesMatch(UserEntity, sender))
-		return false;
-	// an NPC talks (says, shouts, and tells as a mission's talk does) where it stands: one of that name in vision said it
-	const uint count = (uint)EntitiesMngr.entities().size();
-	for (uint i = 1; i < count; ++i)
-	{
-		CEntityCL *e = EntitiesMngr.entity(i);
-		if (e != nullptr && e->Type != CEntityCL::Player && e->Type != CEntityCL::User && namesMatch(e, sender))
-			return false;
-	}
-	return true;
+	const std::string &kind = data.get("sender_kind").getString();
+	if (!kind.empty())
+		return kind == "player";
+	return UserEntity == nullptr || toLowerAscii(CEntityCL::removeTitleAndShardFromName(sender)) != toLowerAscii(UserEntity->getDisplayName());
 }
 
 void methodChatUnread(CCtrlCall &call)
@@ -3280,17 +3457,21 @@ void noteEvent(const std::string &kind, const CJsonValue &data)
 	const std::string &channel = data.get("channel").getString();
 	const std::string &sender = data.get("sender").getString();
 	const std::string &text = data.get("text").getString();
-	// what the NPC a method talks to says; a system line of the chat shows as a system message too (system_info), but
-	// for those shown in a bubble only (the category bbl)
+	// what the NPC a method talks to says, as the sender's slot of the event tells (an NPC talks in vision); a system
+	// line of the chat shows as a system message too (system_info), but for those shown in a bubble only (the category
+	// bbl), which are kept without ending a wait
 	const bool bubbleOnly = channel == "system" && toLowerAscii(text.substr(0, 5)) == "&bbl&";
+	const CJsonValue &senderSlot = data.get("sender_slot");
 	for (uint i = 0; i < s_NpcCalls.size(); ++i)
 	{
 		CNpcCallData *d = s_NpcCalls[i];
-		CEntityCL *npc = UserEntity != nullptr && d->Slot < EntitiesMngr.entities().size() ? EntitiesMngr.entity(d->Slot) : nullptr;
-		if (bubbleOnly || (channel != "system" && npc != nullptr && namesMatch(npc, sender)))
+		const bool npcLine = channel != "system" && senderSlot.isNumber() && (uint)senderSlot.getInt(-1) == d->Slot;
+		if (npcLine)
+			++d->NpcLines;
+		if (npcLine || bubbleOnly)
 			d->say(CJsonValue::object().set("channel", channel).set("sender", sender).set("text", text));
 	}
-	if (!isPlayerLine(channel, sender))
+	if (!isPlayerLine(data))
 		return;
 	CChatLine line;
 	line.Time = getCtrlTimeMs();
@@ -3303,6 +3484,13 @@ void noteEvent(const std::string &kind, const CJsonValue &data)
 		s_UnreadChat.pop_front();
 		++s_UnreadDropped;
 	}
+}
+
+void gameLeft()
+{
+	// the lines were said to the character that played
+	s_UnreadChat.clear();
+	s_UnreadDropped = 0;
 }
 
 std::string chatAttention()
@@ -3355,10 +3543,11 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	    "web_page, guild_creation, ...), the options of its bubble (bubble0..7, the bubble's text read to the last page as its next button does; on_screen false "
 	    "while the NPC is outside the camera's view, which hides the bubble, though its options run all the same), the mission "
 	    "accept window (accept, refuse) and the open bot chat page (page: a mission list as mission0.. with title and state, a shop's or trainer's items in "
-	    "brief, the give window's items and give, and close). npc.choose runs one. The talk lines need the character within talk_range (8 m), not fighting nor "
-	    "riding, and no bot chat page open: out_of_range lists those too far, talk says what else hides them; mission options show at any distance. The menu's "
-	    "News line is left out (its handler talks to players only). A player, a corpse and a forage source are refused. synced false: the server had not "
-	    "answered the target; strings_arrived false: some text is still on its way; said: the NPC's chat lines and the system lines shown meanwhile.",
+	    "brief with what they are paid in, the give window's items and give, and close). npc.choose runs one. The talk lines need the character within their "
+	    "range (8 m, an outpost building 16 m), not fighting nor riding, and no bot chat page open: out_of_range lists those too far with their range, talk says "
+	    "what else hides them; mission options show at any distance. The menu's News line is left out (its handler talks to players only). A player, a corpse "
+	    "and a forage source are refused. synced false: the server had not answered the target; strings_arrived false: some text is still on its way; said: "
+	    "the NPC's chat lines and the system lines shown meanwhile.",
 	    CCtrlSchema()
 	        .integer("slot", "The NPC's slot (world.entities).")
 	        .integer("dataset", "Or its dataset id (world.entities), which stays the NPC's while slots are reused.")
@@ -3368,10 +3557,12 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(newMethod("npc.choose",
 	    "Runs an option that npc.options lists, as the player's click on it does (the menu line's action, the button, the mission list's entry, the bubble's link), "
 	    "and waits for the game's answer instead of making the caller poll: a page or window that opens, the NPC's bubble, the accept window, a change of the "
-	    "journal or a line said, then a moment for its texts and lists, up to wait seconds (5 by default). Answers what npc.options answers after it, with chose, "
-	    "answered (false when nothing new showed in time), opened (the windows that opened) and said (the NPC's chat lines and the system lines shown meanwhile). "
-	    "option is the id (trade_phrase, mo0, mission2, bubble1, accept, refuse, give, close, ...) or the text the option shows, without case. The NPC is the "
-	    "target unless given; a grayed option is refused, as the game does not run it. Missions: choose_mission, then mission<N> (the accept window with the "
+	    "journal or a line of the NPC, then a moment for its texts and lists, up to wait seconds (5 by default); system messages alone do not end the wait. "
+	    "Answers what npc.options answers after it, with chose, answered (false when nothing new showed in time), opened (the windows that opened) and said (the "
+	    "NPC's chat lines and the system lines shown meanwhile); a choice that teleports answers teleported instead. option is the id (trade_phrase, mo0, "
+	    "mission2, bubble1, accept, refuse, give, close, ...) or the text the option shows, without case. The NPC is the target unless given. An open game "
+	    "context menu is closed first, as the menu closes once a line ran; another modal window (a message box, the give window's money dialog) refuses it, "
+	    "as a click would not reach the option. A grayed option is refused, as the game does not run it. Missions: choose_mission, then mission<N> (the accept window with the "
 	    "mission's text), then accept. A mission step: its mo<N>, then the bubble's options (bubble<N>); a give step opens the give window (put the items in its "
 	    "slots with ui.drag, then give). close ends a bot chat page.",
 	    CCtrlSchema()
@@ -3385,14 +3576,14 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	    "The character's skills as its skills window shows them, from the roots down: code, name, level (with buffs), base (without, when it differs), max (where "
 	    "the skill ends and the skills below it open), progress (percent toward the next level, below max) and parent. By default the trained ones only; all adds "
 	    "those the window shows at 0; contains filters by name or code. skill_points: the unspent skill points per category (fight, magic, craft, harvest), "
-	    "which trainers take.",
+	    "which trainers take, as the windows show them.",
 	    CCtrlSchema().boolean("all", "Also the skills the window shows at 0.").str("contains", "Only skills whose name or code contains this, without case."), true,
 	    methodSkills));
 	// marking the lines read changes what the attention of the driving tool says: it takes the lease
 	endpoint.addMethod(newMethod("chat.unread",
 	    "The player chat lines not read yet, oldest first: every channel (tell, team, guild, region, universe, say, shout, dyn), from players only (not the "
 	    "character's own lines coming back, nor NPCs or system lines), with channel, sender, text and age_s, the seconds since it arrived. Marks them read "
-	    "unless keep. The latest 200 are kept; the attention of the answers counts them.",
+	    "unless keep. The latest 200 are kept, until the character leaves the game; the attention of the answers counts them.",
 	    CCtrlSchema().boolean("keep", "Leave the lines unread."), false, methodChatUnread));
 	// the ring methods check their arguments against their schemas (newMethod): an argument name they do not have, or a
 	// value of another type, is refused rather than taken for one not given

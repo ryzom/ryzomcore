@@ -134,6 +134,7 @@ public:
 	class IChatDisplayer
 	{
 	public:
+		// clang-format off
 		/**
 		 *	\param mode in which channel should this message goes
 		 *	\param dynChatId is valid only if mode==dyn_chat. This the Id of channel (not the index in DB!)
@@ -142,13 +143,15 @@ public:
 		/**
 		 *	display a player tell message
 		 */
-		// ucstr is the sentence shown, rawMessage what the sender wrote
-		virtual void	displayTell(/*TDataSetIndex senderIndex, */const std::string &ucstr, const std::string &senderName, const std::string &rawMessage) =0;
+		// ucstr is the sentence shown, rawMessage what the sender wrote; senderIndex is INVALID_DATASET_INDEX for a far tell,
+		// which comes by name only
+		virtual void	displayTell(TDataSetIndex senderIndex, const std::string &ucstr, const std::string &senderName, const std::string &rawMessage) =0;
 		/**
 		 *	Clear a channel.
 		 *	\param dynChatDbIndex is valid only if mode==dyn_chat. Contrary to displayChat, this is the Db Index (0..MaxDynChanPerPlayer)
 		 */
 		virtual void	clearChannel(CChatGroup::TGroupType mode, uint32 dynChatDbIndex) =0;
+		// clang-format on
 	};
 
 public :

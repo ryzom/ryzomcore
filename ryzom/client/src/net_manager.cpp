@@ -644,7 +644,7 @@ class CInterfaceChatDisplayer : public CClientChatManager::IChatDisplayer
 {
 public:
 	virtual void displayChat(TDataSetIndex compressedSenderIndex, const std::string &ucstr, const std::string &rawMessage, CChatGroup::TGroupType mode, NLMISC::CEntityId dynChatId, std::string &senderName, uint bubbleTimer=0) NL_OVERRIDE;
-	virtual void displayTell(/*TDataSetIndex senderIndex, */const std::string &ucstr, const std::string &senderName, const std::string &rawMessage) NL_OVERRIDE;
+	virtual void displayTell(TDataSetIndex senderIndex, const std::string &ucstr, const std::string &senderName, const std::string &rawMessage) NL_OVERRIDE;
 	virtual void clearChannel(CChatGroup::TGroupType mode, uint32 dynChatDbIndex) NL_OVERRIDE;
 
 private:
@@ -653,6 +653,24 @@ private:
 
 };
 static CInterfaceChatDisplayer	InterfaceChatDisplayer;
+
+// the sender of a chat line for a control tool (--ctrl-listen), while it is in vision: its slot, and whether it is the
+// character, a player, an NPC or a creature
+static void setCtrlChatSender(NLMISC::CJsonValue &e, TDataSetIndex senderIndex)
+{
+	CEntityCL *sender = senderIndex != INVALID_DATASET_INDEX ? EntitiesMngr.getEntityByCompressedIndex(senderIndex) : nullptr;
+	if (sender == nullptr)
+		return;
+	e.set("sender_slot", (uint32)sender->slot());
+	switch (sender->Type)
+	{
+	case CEntityCL::User: e.set("sender_kind", "user"); break;
+	case CEntityCL::Player: e.set("sender_kind", "player"); break;
+	case CEntityCL::NPC: e.set("sender_kind", "npc"); break;
+	case CEntityCL::Fauna: e.set("sender_kind", "fauna"); break;
+	default: e.set("sender_kind", "entity"); break;
+	}
+}
 
 void CInterfaceChatDisplayer::colorizeSender(string &text, const string &senderName, CRGBA baseColor)
 {
@@ -688,6 +706,7 @@ void CInterfaceChatDisplayer::displayChat(TDataSetIndex compressedSenderIndex, c
 		if (mode == CChatGroup::dyn_chat)
 			e.set("dyn_id", dynChatId.toString());
 		e.set("sender", senderName);
+		setCtrlChatSender(e, compressedSenderIndex);
 		e.set("text", rawMessage);
 		ClientCtrl::addEvent("chat", e);
 	}
@@ -967,12 +986,18 @@ void CInterfaceChatDisplayer::displayChat(TDataSetIndex compressedSenderIndex, c
 
 
 // display a tell from network to interface
-void CInterfaceChatDisplayer::displayTell(/*TDataSetIndex senderIndex, */const std::string &ucstr, const std::string &senderName, const std::string &rawMessage)
+void CInterfaceChatDisplayer::displayTell(TDataSetIndex senderIndex, const std::string &ucstr, const std::string &senderName, const std::string &rawMessage)
 {
 	// as for the other channels, the text the sender wrote, not the sentence built around it
 	if (ClientCtrl::isActive())
-		ClientCtrl::addEvent("chat", NLMISC::CJsonValue::object().set("channel", "tell").set("sender", senderName).set("text", rawMessage));
-
+	{
+		NLMISC::CJsonValue e = NLMISC::CJsonValue::object();
+		e.set("channel", "tell");
+		e.set("sender", senderName);
+		setCtrlChatSender(e, senderIndex);
+		e.set("text", rawMessage);
+		ClientCtrl::addEvent("chat", e);
+	}
 
 	string finalString = ucstr;
 
@@ -4347,8 +4372,7 @@ NLMISC_COMMAND(localTell, "Temp : simulate a tell in local mode", "<people_name>
 			msg += " " + args[k];
 		}
 	}
-//	TDataSetIndex dsi = INVALID_DATASET_ROW;
-	InterfaceChatDisplayer.displayTell(/*dsi, */msg, player, msg);
+	InterfaceChatDisplayer.displayTell(INVALID_DATASET_INDEX, msg, player, msg);
 	return true;
 }
 

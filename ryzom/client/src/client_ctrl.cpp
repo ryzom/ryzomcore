@@ -404,6 +404,10 @@ void setPhase(const char *phase)
 	// the main loop sets its phase at every frame: only a change counts, and only with the endpoint
 	if (s_Endpoint == nullptr || s_Phase == phase)
 		return;
+	// a far TP goes through connecting and entering_game with the same character; leaving_game goes to the character
+	// selection or out of the client
+	if (strcmp(phase, "leaving_game") == 0 || strcmp(phase, "character_selection") == 0)
+		gameLeft();
 	s_Phase = phase;
 	// the state follows at once, as the next update can be far (a loading that does not pump)
 	publishState();

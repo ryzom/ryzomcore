@@ -88,6 +88,9 @@ std::string chatAttention();
 /// An event the client reports (a chat line, a system message): the game methods keep the player chat not read yet
 /// and what an NPC they talk to says (client_ctrl_game.cpp)
 void noteEvent(const std::string &kind, const NLMISC::CJsonValue &data);
+/// The character left the game (to the character selection, or the client quits): the player chat not read yet was
+/// said to it, and goes (client_ctrl_game.cpp)
+void gameLeft();
 void releaseDataMethods();
 
 // *** input, shared by the methods that act through the mouse and keyboard ***
