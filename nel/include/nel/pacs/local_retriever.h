@@ -339,6 +339,7 @@ public:
 	bool								LoadCheckFlag;
 
 private:
+	// clang-format off
 	/// The intersection between an ordered chain and the path.
 	struct CIntersectionMarker
 	{
@@ -350,8 +351,11 @@ private:
 		CIntersectionMarker() {}
 		CIntersectionMarker(float position, uint16 ochain, uint16 edge, bool in) : Position(position), OChain(ochain), Edge(edge), In(in) {}
 
-		bool	operator< (const CIntersectionMarker &comp) const { return Position < comp.Position; }
+		// at the same position an entry comes first: at a point where two chains meet, the start comes in through one
+		// and leaves by the other, the end comes back in through one and goes out by the other
+		bool	operator< (const CIntersectionMarker &comp) const { return Position < comp.Position || (Position == comp.Position && In && !comp.In); }
 	};
+	// clang-format on
 
 public:
 	/// @name Constructors
@@ -561,6 +565,7 @@ public:
 protected:
 */
 
+	// clang-format off
 	/// Assures a position is really inside a surface (and independent from any accuracy issue) and returns true if the position was moved.
 	bool								insurePosition(ULocalPosition &local) const;
 
@@ -579,8 +584,11 @@ protected:
 	/// Get the height of surface that matches the best this position
 	float								getHeight(const ULocalPosition &position) const;
 
-	/// Finds a path in a given surface, from the point A to the point B.
-	void								findPath(const CLocalPosition &A, const CLocalPosition &B, std::vector<CVector2s> &path, NLPACS::CCollisionSurfaceTemp &cst) const;
+	/** Finds a path in a given surface, from the point A to the point B: where the straight line leaves the surface,
+	 * the path goes along the border it meets to where the line comes back. False with a warning when the two points
+	 * are not on the same surface, or when the borders met do not make sense of the line (path left as it was then).
+	 */
+	bool								findPath(const CLocalPosition &A, const CLocalPosition &B, std::vector<CVector2s> &path, NLPACS::CCollisionSurfaceTemp &cst) const;
 
 	///
 	void								unify();
@@ -590,6 +598,7 @@ protected:
 	 *	\param outsideTolerance how much are we allowed to look outside the triangles
 	 */
 	float								getInteriorHeightAround(const ULocalPosition &position, float outsideTolerance) const;
+	// clang-format on
 
 
 public:

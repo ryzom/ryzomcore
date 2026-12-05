@@ -458,18 +458,28 @@ public:
 	// @}
 
 
+	// clang-format off
 	/// \name  Pathfinding part.
 	// @{
 
 	/// Finds an A* path from a given global position to another.
 	void							findAStarPath(const UGlobalPosition &begin, const UGlobalPosition &end, std::vector<CRetrieverInstance::CAStarNodeAccess> &path, uint32 forbidFlags) const;
 
-	/// Finds a path from a given global position to another
-	void							findPath(const UGlobalPosition &begin, const UGlobalPosition &end, CGlobalPath &path, uint32 forbidFlags=0) const;
+	/** Finds a path from a given global position to another: for each surface crossed, the points from where it enters
+	 * the surface to where it leaves it (on the chain to the next one, where that chain is nearest to the line to the
+	 * end), local to the instance. The path follows the borders of the surfaces exactly, walls included: it has no
+	 * clearance for the size of an entity. Only the surfaces of loaded retrievers are searched, and only through
+	 * their chains: not into an interior from the landscape, and not around the exterior meshes of interiors (the
+	 * walls of buildings) or the move primitives. False with the path empty when there is none, or when the
+	 * positions are not on loaded surfaces.
+	 */
+	bool							findPath(const UGlobalPosition &begin, const UGlobalPosition &end, CGlobalPath &path, uint32 forbidFlags=0) const;
 
 	// @}
+	// clang-format on
 
 private:
+	// clang-format off
 	/// \name  Pathfinding part.
 	// @{
 
@@ -479,7 +489,11 @@ private:
 		return _Instances[access.InstanceId]._NodesInformation[access.NodeId];
 	}
 
+	/// Whether the search can use this surface of this instance: its retriever is loaded and it has its node, made here.
+	bool								prepareAStarNode(sint32 instanceId, sint32 surfaceId) const;
+
 	// @}
+	// clang-format on
 
 
 	/// \name  Collisions part.

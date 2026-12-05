@@ -346,118 +346,14 @@ sint			CChainQuad::selectEdges(const NLMISC::CAABBox &bbox, CCollisionSurfaceTem
 
 sint		CChainQuad::selectEdges(CVector start, CVector end, CCollisionSurfaceTemp &cst) const
 {
-	sint	nRes=0;
-	sint	i;
-	uint16	*ochainLUT= cst.OChainLUT;
-
-	// start: no edge found.
-	cst.EdgeChainEntries.clear();
-
-	if (end.x < start.x)
-		swap(start, end);
-
-	float	minx = _X*_QuadElementSize,
-			miny = _Y*_QuadElementSize,
-			maxx = minx + _Width*_QuadElementSize,
-			maxy = miny + _Height*_QuadElementSize;
-
-	if (start.x > maxx || end.x < minx || start.y > maxy || end.y < miny)
-		return nRes;
-
-	if (start.x < minx)
-	{
-		start.y = start.y+(end.y-start.y)*(minx-start.x)/(end.x-start.x);
-		start.x = minx;
-	}
-
-	if (start.y < miny)
-	{
-		start.x = start.x+(end.x-start.x)*(miny-start.y)/(end.y-start.y);
-		start.y = miny;
-	}
-
-	if (end.x > maxx)
-	{
-		end.y = start.y+(end.y-start.y)*(minx-start.x)/(end.x-start.x);
-		end.x = maxx;
-	}
-
-	if (end.y > maxy)
-	{
-		end.x = start.x+(end.x-start.x)*(miny-start.y)/(end.y-start.y);
-		end.y = maxy;
-	}
-
-	sint32	x0, x1, ya, yb;
-	sint	x, y;
-	float	fx, fxa, fxb, fya, fyb;
-
-	x0 = (sint32)floor(start.x / _QuadElementSize) - _X;
-	x1 = (sint32)ceil(end.x / _QuadElementSize) - _X;
-	fx = (x0+_X)*_QuadElementSize;
-
-	for (x=x0; x<x1; ++x)
-	{
-		fxa = (fx < start.x) ? start.x : fx;
-		fxb = (fx+_QuadElementSize > end.x) ? end.x : fx+_QuadElementSize;
-
-		fya = start.y+(end.y-start.y)*(fxa-start.x)/(end.x-start.x);
-		fyb = start.y+(end.y-start.y)*(fxb-start.x)/(end.x-start.x);
-
-		if (fya > fyb)
-			swap (fya, fyb);
-
-		ya = (sint32)floor(fya / _QuadElementSize) - _Y;
-		yb = (sint32)ceil(fyb / _QuadElementSize) - _Y;
-
-		fx += _QuadElementSize;
-
-		for (y=ya; y<yb; ++y)
-		{
-			uint8	*quadNode= _Quad[y*_Width+x];
-
-			// no edgechain entry??
-			if(!quadNode)
-				continue;
-
-			// get edgechain entries
-			sint	numEdgeChainEntries= *((uint16*)quadNode);
-			quadNode+= sizeof(uint16);
-			CEdgeChainEntry		*ptrEdgeChainEntry= (CEdgeChainEntry*)quadNode;
-
-			// For each one, add it to the result list.
-			for(i=0;i<numEdgeChainEntries;i++)
-			{
-				uint16	ochainId= ptrEdgeChainEntry[i].OChainId;
-
-				// if ochain not yet inserted.
-				if(ochainLUT[ochainId]==0xFFFF)
-				{
-					// inc the list.
-					ochainLUT[ochainId]= uint16(nRes);
-					cst.EdgeChainEntries.push_back(ptrEdgeChainEntry[i]);
-					nRes++;
-				}
-				else
-				{
-					// extend the entry in the list.
-					uint16 id= ochainLUT[ochainId];
-					CEdgeChainEntry		&ece= cst.EdgeChainEntries[id];
-					ece.EdgeStart= min(ece.EdgeStart, ptrEdgeChainEntry[i].EdgeStart);
-					ece.EdgeEnd= max(ece.EdgeEnd, ptrEdgeChainEntry[i].EdgeEnd);
-				}
-			}
-		}
-	}
-
-	// reset LUT to 0xFFFF for all ochains selected.
-	for(i=0;i<nRes;i++)
-	{
-		uint16	ochainId= cst.EdgeChainEntries[i].OChainId;
-		ochainLUT[ochainId]= 0xFFFF;
-	}
-
-	return nRes;
+	// The cells of the bbox of the segment: a superset of the cells along it, and the edges are tested against the
+	// segment anyway (CLocalRetriever::findPath, its only user). The walk along the segment this did clipped it to
+	// the grid with the wrong bounds (minx for maxx, miny for maxy), as if it always went up in y (one going down
+	// from above the grid was dropped), and did not clamp the rows it read to the grid.
+	NLMISC::CAABBox bbox;
+	bbox.setMinMax(CVector(std::min(start.x, end.x), std::min(start.y, end.y), std::min(start.z, end.z)),
+	    CVector(std::max(start.x, end.x), std::max(start.y, end.y), std::max(start.z, end.z)));
+	return selectEdges(bbox, cst);
 }
 
 // ***************************************************************************

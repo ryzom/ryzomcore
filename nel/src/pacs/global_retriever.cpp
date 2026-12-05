@@ -27,6 +27,7 @@
 #include "nel/misc/time_nl.h"
 #include "nel/misc/variable.h"
 
+// clang-format off
 NLMISC::TTicks			AStarTicks;
 NLMISC::TTicks			PathTicks;
 NLMISC::TTicks			ChainTicks;
@@ -37,6 +38,8 @@ NLMISC::TTicks			ThisChainTicks;
 NLMISC::TTicks			ThisSurfTicks;
 
 uint					PacsRetrieveVerbose = 0;
+uint					PacsPathVerbose = 0;
+// clang-format on
 
 using namespace std;
 using namespace NLMISC;
@@ -858,6 +861,32 @@ CVectorD	NLPACS::CGlobalRetriever::getDoubleGlobalPosition(const NLPACS::UGlobal
 
 //
 
+namespace {
+/// The id of a new path search, never 0, which the nodes have before any search (CAStarNodeInfo::Search)
+uint32 nextAStarSearch()
+{
+	static uint32 s_Search = 0;
+	if (++s_Search == 0)
+		s_Search = 1;
+	return s_Search;
+}
+} // anonymous namespace
+
+bool NLPACS::CGlobalRetriever::prepareAStarNode(sint32 instanceId, sint32 surfaceId) const
+{
+	if (instanceId < 0 || instanceId >= (sint32)_Instances.size() || surfaceId < 0)
+		return false;
+
+	CRetrieverInstance &instance = _Instances[instanceId];
+	if (instance.getRetrieverId() < 0 || !_RetrieverBank->isLoaded(instance.getRetrieverId()))
+		return false;
+
+	const CLocalRetriever &retriever = _RetrieverBank->getRetriever(instance.getRetrieverId());
+	return surfaceId < (sint32)retriever.getSurfaces().size() && instance.initNodesInformation(retriever);
+}
+
+//
+
 void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &begin,
 													const NLPACS::UGlobalPosition &end,
 													vector<NLPACS::CRetrieverInstance::CAStarNodeAccess> &path,
@@ -867,12 +896,28 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 	ThisAStarTicks = 0;
 	astarStart = CTime::getPerformanceTime();
 
+	path.clear();
+
+	// a client has the local retrievers around the player only: the search fails for a position it cannot use, rather
+	// than reading surfaces that are not there
+	if (!prepareAStarNode(begin.InstanceId, begin.LocalPosition.Surface) || !prepareAStarNode(end.InstanceId, end.LocalPosition.Surface))
+	{
+		nlwarning("PACS: no path from instance %d surface %d to instance %d surface %d: a position is not on a loaded surface",
+		    begin.InstanceId, begin.LocalPosition.Surface, end.InstanceId, end.LocalPosition.Surface);
+		return;
+	}
+
+	// clang-format off
 	// open and close lists
 	// TODO: Use a smart allocator to avoid huge alloc/free and memory fragmentation
 	// open is a priority queue (implemented as a stl multimap)
 	multimap<float, CRetrieverInstance::CAStarNodeAccess>	open;
-	// close is a simple stl vector
-	vector<CRetrieverInstance::CAStarNodeAccess>			close;
+	// The list a node is in is marked on the node, with the search that put it there: the close list was a vector,
+	// and looking up every neighbour in it and in the open list made a search quadratic (seconds over the surfaces
+	// a client has around the player, when there is no path).
+	const uint32											search = nextAStarSearch();
+	uint													closed = 0;
+	uint													touched = 1;
 
 	// inits start node and info
 	CRetrieverInstance::CAStarNodeAccess					beginNode;
@@ -884,7 +929,9 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 	CRetrieverInstance::CAStarNodeAccess					endNode;
 	endNode.InstanceId = end.InstanceId;
 	endNode.NodeId = (uint16)end.LocalPosition.Surface;
-	CRetrieverInstance::CAStarNodeInfo						&endInfo = getNode(endNode);
+
+	// TO DO: use a CVector2f instead
+	CVector2f												endPosition = CVector2f(getGlobalPosition(end));
 
 	// set up first node...
 	CRetrieverInstance::CAStarNodeAccess					node = beginNode;
@@ -892,23 +939,26 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 	beginInfo.Parent.NodeId = 0;
 	beginInfo.Parent.ThroughChain = 0;
 	beginInfo.Cost = 0;
-	beginInfo.F = (endInfo.Position-beginInfo.Position).norm();
+	// the heuristic of every node is its distance to the end position: the start's was to the centre of the end
+	// surface, often more than what a way back to it costs, and the start then got a parent and the path a loop
+	beginInfo.F = (endPosition - beginInfo.Position).norm();
+	beginInfo.Search = search;
+	beginInfo.List = CRetrieverInstance::CAStarNodeInfo::Open;
 
 	// ... and inserts it in the open list.
 	open.insert(make_pair(beginInfo.F, node));
 
-	// TO DO: use a CVector2f instead
-	CVector2f												endPosition = CVector2f(getGlobalPosition(end));
-
 	uint	i;
-
-	path.clear();
+	// clang-format on
 
 	for(;;)
 	{
 		if (open.empty())
 		{
 			// couldn't find a path
+			if (PacsPathVerbose)
+				nlinfo("PACS: no path, %u nodes examined", closed);
+			ThisAStarTicks += (CTime::getPerformanceTime() - astarStart);
 			return;
 		}
 
@@ -917,6 +967,8 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 		it = open.begin();
 		node = it->second;
 		open.erase(it);
+		getNode(node).List = CRetrieverInstance::CAStarNodeInfo::Closed;
+		++closed;
 
 		if (node == endNode)
 		{
@@ -926,6 +978,13 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 			while (pathNode.InstanceId != -1)
 			{
 				++numNodes;
+				// the nodes of a path are distinct nodes of this search: more is a loop of parents, which a node
+				// reached again at the same cost could make before (see below)
+				if (numNodes > touched)
+				{
+					nlwarning("PACS: the path search found a loop in its parents, no path");
+					return;
+				}
 				CRetrieverInstance							&instance = _Instances[pathNode.InstanceId];
 				CRetrieverInstance::CAStarNodeInfo			&pathInfo = instance._NodesInformation[pathNode.NodeId];
 				pathNode = pathInfo.Parent;
@@ -942,6 +1001,10 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 			}
 
 			ThisAStarTicks += (CTime::getPerformanceTime()-astarStart);
+
+			// a client searches paths while it runs: the search is told only when asked for
+			if (!PacsPathVerbose)
+				return;
 
 			nlinfo("found a path");
 			for (i=0; i<path.size(); ++i)
@@ -963,7 +1026,7 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 				}
 			}
 			nlinfo("open.size()=%d", open.size());
-			nlinfo("close.size()=%d", close.size());
+			nlinfo("closed=%u", closed);
 
 			return;
 		}
@@ -978,7 +1041,8 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 		const CLocalRetriever							*nextRetriever;
 		const CRetrievableSurface						*nextSurface;
 
-		nlinfo("examine node (instance=%d,surf=%d,cost=%g)", node.InstanceId, node.NodeId, inst._NodesInformation[node.NodeId].Cost);
+		if (PacsPathVerbose)
+			nlinfo("examine node (instance=%d,surf=%d,cost=%g)", node.InstanceId, node.NodeId, inst._NodesInformation[node.NodeId].Cost);
 
 		for (i=0; i<chains.size(); ++i)
 		{
@@ -991,17 +1055,20 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 
 				// first get the edge on the retriever
 				CRetrieverInstance::CLink	lnk = inst.getBorderChainLink(CChain::convertBorderChainId(nextNodeId));
-				nextNode.InstanceId = lnk.Instance;
+				// the link is 16 bits, 0xffff where no instance is linked (as findCollisionChains reads it)
+				nextNode.InstanceId = (sint16)lnk.Instance;
 
 				if (nextNode.InstanceId < 0)
+					continue;
+
+				// the neighbour must be loaded (a client streams the retrievers around the player)
+				if (!prepareAStarNode(nextNode.InstanceId, lnk.SurfaceId))
 					continue;
 
 				nextInstance = &_Instances[nextNode.InstanceId];
 				nextRetriever = &(_RetrieverBank->getRetriever(nextInstance->getRetrieverId()));
 
-				sint	nodeId = lnk.SurfaceId;
-				nlassert(nodeId >= 0);
-				nextNode.NodeId = (uint16)nodeId;
+				nextNode.NodeId = lnk.SurfaceId;
 			}
 			else if (nextNodeId >= 0)
 			{
@@ -1022,6 +1089,10 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 			if (nextSurface->getFlags() & forbidFlags)
 				continue;
 
+			// a surface neither floor nor ceiling (too steep) stops a move as a wall does (CMoveContainer)
+			if (!nextSurface->isFloor() && !nextSurface->isCeiling())
+				continue;
+
 			// compute new node value (heuristic and cost)
 
 			CRetrieverInstance::CAStarNodeInfo	&nextInfo = nextInstance->_NodesInformation[nextNode.NodeId];
@@ -1030,49 +1101,116 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 			float	nextHeuristic = (nextInfo.Position-endPosition).norm();
 			float	nextF = nextCost+nextHeuristic;
 
-			vector<CRetrieverInstance::CAStarNodeAccess>::iterator			closeIt;
-			for (closeIt=close.begin(); closeIt!=close.end() && *closeIt!=nextNode; ++closeIt)
-				;
-
-			if (closeIt != close.end() && nextInfo.F < nextF)
+			// a node reached again goes through the new way only if that is shorter: at the same cost (a step between
+			// two surfaces with the same centre, the floors of a building) two nodes could become each other's parent,
+			// and the path a loop
+			bool seen = (nextInfo.Search == search);
+			if (seen && nextInfo.F <= nextF)
 				continue;
 
-			multimap<float, CRetrieverInstance::CAStarNodeAccess>::iterator	openIt;
-			for (openIt=open.begin(); openIt!=open.end() && openIt->second!=nextNode; ++openIt)
-				;
+			if (seen && nextInfo.List == CRetrieverInstance::CAStarNodeInfo::Open)
+			{
+				pair<multimap<float, CRetrieverInstance::CAStarNodeAccess>::iterator, multimap<float, CRetrieverInstance::CAStarNodeAccess>::iterator> range = open.equal_range(nextInfo.F);
+				multimap<float, CRetrieverInstance::CAStarNodeAccess>::iterator openIt;
+				for (openIt = range.first; openIt != range.second && openIt->second != nextNode; ++openIt);
+				if (openIt != range.second)
+					open.erase(openIt);
+			}
 
-			if (openIt != open.end() && nextInfo.F < nextF)
-				continue;
+			if (!seen)
+				++touched;
 
-			if (openIt != open.end())
-				open.erase(openIt);
-
-			if (closeIt != close.end())
-				close.erase(closeIt);
-
+			nextInfo.Search = search;
+			nextInfo.List = CRetrieverInstance::CAStarNodeInfo::Open;
 			nextInfo.Parent = node;
 			nextInfo.Parent.ThroughChain = (uint16)(chains[i].Chain);
 			nextInfo.Cost = nextCost;
 			nextInfo.F = nextF;
 
-			nlinfo("  adding node (instance=%d,surf=%d) f=%g, through=%d", nextNode.InstanceId, nextNode.NodeId, nextInfo.F, i);
+			if (PacsPathVerbose)
+				nlinfo("  adding node (instance=%d,surf=%d) f=%g, through=%d", nextNode.InstanceId, nextNode.NodeId, nextInfo.F, i);
 
 			open.insert(make_pair(nextInfo.F, nextNode));
 		}
-		close.push_back(node);
 	}
 }
 
+namespace {
 
+/// The point of the edge p0-p1 nearest to the segment s-e (where they cross, if they do), with how far along s-e
+/// (0 to 1) it is nearest: its distance to the segment. The point is kept off the ends of the edge (a quarter of it,
+/// 25 cm at most): at a vertex the line of a local path meets two edges at once, and at the end of the chain another
+/// chain starts, maybe a wall.
+float closestOnEdge(const CVector2f &s, const CVector2f &e, const CVector2f &p0, const CVector2f &p1, CVector2f &point, float &along)
+{
+	CVector2f d1 = e - s, d2 = p1 - p0, q = p0 - s;
+	float l1 = d1.sqrnorm(), l2 = d2.sqrnorm();
+	float den = d1.x * d2.y - d1.y * d2.x;
+	float best = 1.0e30f, bestU = 0.0f;
+	bool crossed = false;
+	if (den != 0.0f)
+	{
+		float t = (q.x * d2.y - q.y * d2.x) / den;
+		float u = (q.x * d1.y - q.y * d1.x) / den;
+		if (t >= 0.0f && t <= 1.0f && u >= 0.0f && u <= 1.0f)
+		{
+			best = 0.0f;
+			bestU = u;
+			along = t;
+			crossed = true;
+		}
+	}
 
-void	NLPACS::CGlobalRetriever::findPath(const NLPACS::UGlobalPosition &begin,
+	// apart: the nearest is at an end of either
+	uint n;
+	for (n = 0; n < 4 && !crossed; ++n)
+	{
+		float u, t;
+		if (n < 2)
+		{
+			t = (float)n;
+			const CVector2f &c = (n == 0) ? s : e;
+			u = (l2 > 0.0f) ? std::max(0.0f, std::min(1.0f, ((c - p0) * d2) / l2)) : 0.0f;
+		}
+		else
+		{
+			u = (float)(n - 2);
+			const CVector2f &c = (n == 2) ? p0 : p1;
+			t = (l1 > 0.0f) ? std::max(0.0f, std::min(1.0f, ((c - s) * d1) / l1)) : 0.0f;
+		}
+		float distance = ((p0 + d2 * u) - (s + d1 * t)).norm();
+		if (distance < best)
+		{
+			best = distance;
+			bestU = u;
+			along = t;
+		}
+	}
+
+	float len = (float)sqrt(l2);
+	float margin = (len > 0.0f) ? std::min(0.25f, len * 0.25f) / len : 0.5f;
+	bestU = std::max(margin, std::min(1.0f - margin, bestU));
+	point = p0 + d2 * bestU;
+	return best;
+}
+
+} // anonymous namespace
+
+// clang-format off
+bool	NLPACS::CGlobalRetriever::findPath(const NLPACS::UGlobalPosition &begin,
 										   const NLPACS::UGlobalPosition &end,
 										   NLPACS::CGlobalRetriever::CGlobalPath &path,
 										   uint32 forbidFlags) const
+// clang-format on
 {
 
 	vector<CRetrieverInstance::CAStarNodeAccess>	astarPath;
 	findAStarPath(begin, end, astarPath, forbidFlags);
+	if (astarPath.empty())
+	{
+		path.clear();
+		return false;
+	}
 
 	TTicks	surfStart;
 	TTicks	chainStart;
@@ -1115,32 +1253,47 @@ void	NLPACS::CGlobalRetriever::findPath(const NLPACS::UGlobalPosition &begin,
 		}
 		else
 		{
-			// get to the middle of the chain
-			// first get the chain between the 2 surfaces
+			// Cross the chain between the 2 surfaces where it is nearest to the line from the start of this step to
+			// the end of the path: where the line crosses it, if it does. The middle of the chain, taken before,
+			// made a detour of the length of the chain wherever a long boundary lies across the way (the ground of a
+			// village has many such boundaries between surfaces, which are not walls).
 			const CChain			&chain = retriever.getChain(astarPath[i].ThroughChain);
-			float					cumulLength = 0.0f, midLength=chain.getLength()*0.5f;
-			for (j=0; j<chain.getSubChains().size() && cumulLength<=midLength; ++j)
-				cumulLength += retriever.getOrderedChain(chain.getSubChain(j)).getLength();
-			--j;
-			const COrderedChain		&ochain = retriever.getOrderedChain(chain.getSubChain(j));
-			surf.End.Surface = astarPath[i].NodeId;
+			CVector2f s(surf.Start.Estimation);
+			CVector2f e(_Instances[surf.InstanceId].getLocalPosition(getGlobalPosition(end)));
+			float bestDistance = 1.0e30f, bestAlong = 1.0e30f;
+			CVector2f best(0.0f, 0.0f);
+			for (j = 0; j < chain.getSubChains().size(); ++j)
 			{
-				if (ochain.getVertices().size() & 1)
+				const COrderedChain &ochain = retriever.getOrderedChain(chain.getSubChain(j));
+				uint k;
+				for (k = 0; k + 1 < ochain.getVertices().size(); ++k)
 				{
-					surf.End.Estimation = ochain[(uint)ochain.getVertices().size()/2].unpack3f();
-				}
-				else
-				{
-					surf.End.Estimation = (ochain[(uint)ochain.getVertices().size()/2].unpack3f()+
-										  ochain[(uint)ochain.getVertices().size()/2-1].unpack3f())*0.5f;
+					CVector2f point;
+					float along;
+					float distance = closestOnEdge(s, e, ochain[k].unpack(), ochain[k + 1].unpack(), point, along);
+					if (distance < bestDistance || (distance == bestDistance && along < bestAlong))
+					{
+						bestDistance = distance;
+						bestAlong = along;
+						best = point;
+					}
 				}
 			}
+			surf.End.Surface = astarPath[i].NodeId;
+			surf.End.Estimation = CVector(best.x, best.y, 0.0f);
 		}
 		ThisChainTicks += (CTime::getPerformanceTime()-chainStart);
 
 		surfStart = CTime::getPerformanceTime();
-		retriever.findPath(surf.Start, surf.End, surf.Path, _InternalCST);
+		bool found = retriever.findPath(surf.Start, surf.End, surf.Path, _InternalCST);
 		ThisSurfTicks += (CTime::getPerformanceTime()-surfStart);
+		if (!found)
+		{
+			// the local retriever said why
+			nlwarning("PACS: no path through surface %d of instance %d (step %u of %u)", surf.Start.Surface, surf.InstanceId, i, (uint)astarPath.size());
+			path.clear();
+			return false;
+		}
 	}
 
 	ThisPathTicks = ThisAStarTicks+ThisChainTicks+ThisSurfTicks;
@@ -1148,6 +1301,7 @@ void	NLPACS::CGlobalRetriever::findPath(const NLPACS::UGlobalPosition &begin,
 	SurfTicks += ThisSurfTicks;
 	AStarTicks += ThisAStarTicks;
 	ChainTicks += ThisChainTicks;
+	return true;
 }
 
 
@@ -2714,5 +2868,6 @@ void	NLPACS::CGlobalRetriever::CLrLoader::getName (std::string &result) const
 
 //
 NLMISC_CATEGORISED_VARIABLE(nel, uint, PacsRetrieveVerbose, "Allow retrieve position to dump info");
+NLMISC_CATEGORISED_VARIABLE(nel, uint, PacsPathVerbose, "Allow the path search to dump the nodes it examines");
 
 // end of CGlobalRetriever methods implementation

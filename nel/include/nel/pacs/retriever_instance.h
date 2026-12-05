@@ -84,6 +84,7 @@ protected:
 		bool	operator != (const CAStarNodeAccess &node) const { return InstanceId != node.InstanceId || NodeId != node.NodeId; }
 	};
 
+	// clang-format off
 	/**
 	 * The information bound to the surfaces nodes.
 	 * \author Benjamin Legros
@@ -101,7 +102,15 @@ protected:
 
 		/// The parent link.
 		CAStarNodeAccess	Parent;
+
+		/// The search that reached this node last (0 none) and the list it put it in.
+		enum TList { Open, Closed };
+		uint32				Search;
+		uint8				List;
+
+		CAStarNodeInfo() : Cost(0.0f), F(0.0f), Search(0), List(Open) {}
 	};
+	// clang-format on
 
 	///
 	std::vector<CAStarNodeInfo>			_NodesInformation;
@@ -210,8 +219,16 @@ public:
 	/// Returns the bbox of the instance (using the translation and orientation of the retriever)
 	const NLMISC::CAABBox				&getBBox() const { return _BBox; }
 
+	// clang-format off
 	/// Inits the instance (after a serial for instance.)
 	void								init(const CLocalRetriever &retriever);
+
+	/** Makes the path finding table of the surfaces (_NodesInformation, at their centres) unless it matches the
+	 * retriever already: a global retriever read from its file has an empty one (the build tools leave it empty, and
+	 * the file holds only its size), and the local retrievers of a client come later, streamed. False when the
+	 * retriever is not loaded.
+	 */
+	bool								initNodesInformation(const CLocalRetriever &retriever);
 
 	/** Inits the edgequad (only for Interior instances, and only after all the landscape
 	 * instances have been built.
@@ -272,6 +289,7 @@ public:
 
 	/// Returns the bbox of the instance.
 //	NLMISC::CAABBox						getBBox() { return _BBox; }
+	// clang-format on
 
 
 	/// \name Vector Snapping.

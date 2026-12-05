@@ -7,3 +7,4 @@ IF(WITH_3D)
 ENDIF()
 
 ADD_SUBDIRECTORY(build_indoor_rbank)
+ADD_SUBDIRECTORY(pacs_find_path)

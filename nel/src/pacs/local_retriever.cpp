@@ -40,6 +40,9 @@ const float	NLPACS::CLocalRetriever::_EdgeTipThreshold = 0.1f;
 /// The threshold distance to insure a position belongs to a surface
 const float	InsurePositionThreshold = 2.0e-2f;
 
+// in global_retriever.cpp: the path search dumps what it does when set
+extern uint PacsPathVerbose;
+
 //static float	hybrid2dNorm(const CVector &v)
 //{
 //	return (float)(sqrt(sqr(v.x)+sqr(v.y))+fabs(v.z)*0.1);
@@ -1647,15 +1650,34 @@ float	NLPACS::CLocalRetriever::getInteriorHeightAround(const ULocalPosition &pos
 //#pragma optimize( "", off )
 #endif // NL_OS_WINDOWS
 
-void	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosition &A,
+/// The distance from p to the edge p0-p1, in x and y
+static float distanceToSegment(const CVector &p, const CVector &p0, const CVector &p1)
+{
+	CVector2f d(p1.x - p0.x, p1.y - p0.y), q(p.x - p0.x, p.y - p0.y);
+	float l2 = d.sqrnorm();
+	float t = (l2 > 0.0f) ? std::max(0.0f, std::min(1.0f, (q * d) / l2)) : 0.0f;
+	return (q - d * t).norm();
+}
+
+// A path is searched while a program runs (a client): what does not fit ends the search with a warning, not the
+// program with an error as it did.
+// clang-format off
+bool	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosition &A,
 										  const NLPACS::CLocalRetriever::CLocalPosition &B,
 										  std::vector<NLPACS::CVector2s> &path,
 										  NLPACS::CCollisionSurfaceTemp &cst) const
+// clang-format on
 {
-	if (A.Surface != B.Surface)
+	if (!_Loaded)
 	{
-		nlwarning("in NLPACS::CLocalRetriever::findPath()");
-		nlerror("Try to find a path between 2 points that are not in the same surface (A=%d, B=%d)", A.Surface, B.Surface);
+		nlwarning("PACS: findPath in local retriever %s, which is not loaded", _Id.c_str());
+		return false;
+	}
+
+	if (A.Surface != B.Surface || A.Surface < 0 || A.Surface >= (sint)_Surfaces.size())
+	{
+		nlwarning("PACS: findPath between 2 points that are not in the same surface (A=%d, B=%d) of local retriever %s", A.Surface, B.Surface, _Id.c_str());
+		return false;
 	}
 
 	CVector		a = A.Estimation,
@@ -1669,6 +1691,10 @@ void	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 	uint	i, j;
 	sint32	surfaceId = A.Surface;
 	const CRetrievableSurface	&surface = _Surfaces[surfaceId];
+
+	// the edges of the surface nearest to A and B, and how near: a point on the border (see below)
+	float nearA = 1.0e30f, nearB = 1.0e30f;
+	CIntersectionMarker edgeA, edgeB;
 
 	for (i=0; i<cst.EdgeChainEntries.size(); ++i)
 	{
@@ -1685,6 +1711,18 @@ void	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 
 			CVector	p0 = chain[j].unpack3f(),
 					p1 = chain[j+1].unpack3f();
+
+			float dA = distanceToSegment(a, p0, p1), dB = distanceToSegment(b, p0, p1);
+			if (dA < nearA)
+			{
+				nearA = dA;
+				edgeA = CIntersectionMarker(0.0f, entry.OChainId, uint16(j), false);
+			}
+			if (dB < nearB)
+			{
+				nearB = dB;
+				edgeB = CIntersectionMarker(1.0f, entry.OChainId, uint16(j), true);
+			}
 
 			float	vp0 = (p0-a)*n,
 					vp1 = (p1-a)*n;
@@ -1710,6 +1748,17 @@ void	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 
 	sort(intersections.begin(), intersections.end());
 
+	if (PacsPathVerbose)
+	{
+		nlinfo("findPath in surface %d of %s from (%.3f, %.3f) to (%.3f, %.3f): %u intersections", A.Surface, _Id.c_str(), a.x, a.y, b.x, b.y, (uint)intersections.size());
+		for (i = 0; i < intersections.size(); ++i)
+		{
+			const CChain &parent = _Chains[_OrderedChains[intersections[i].OChain].getParentId()];
+			nlinfo("  at %g %s, ordered chain %d edge %d, chain %d (left %d, right %d)", intersections[i].Position, intersections[i].In ? "in" : "out",
+			    intersections[i].OChain, intersections[i].Edge, _OrderedChains[intersections[i].OChain].getParentId(), parent.getLeft(), parent.getRight());
+		}
+	}
+
 	uint	intersStart = 0;
 	uint	intersEnd = (uint)intersections.size();
 
@@ -1723,11 +1772,28 @@ void	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 			   !intersections[intersEnd-1].In && intersections[intersEnd-1].Position > 1.0f-1.0e-4f)
 			--intersEnd;
 
+		// A point on a border, such as where the global path crosses from another surface or instance, may be a hair
+		// outside the surface (the vertices are packed to 1/128 m, the point went through world coordinates), and
+		// whether the line leaves the surface right there is then lost: the line comes in further on with no exit
+		// before it, or leaves with no entry after. Up to 5 cm from the border, the point is taken as leaving (or
+		// coming back) through the edge it is on, and the path goes along the border from there.
+		if (intersStart < intersEnd && intersections[intersStart].In && nearA < 0.05f)
+		{
+			intersections.insert(intersections.begin() + intersStart, edgeA);
+			++intersEnd;
+		}
+
+		if (intersStart < intersEnd && !intersections[intersEnd - 1].In && nearB < 0.05f)
+		{
+			intersections.insert(intersections.begin() + intersEnd, edgeB);
+			++intersEnd;
+		}
+
 		// Check intersections have a valid order
 		if ((intersEnd-intersStart) & 1)
 		{
-			nlwarning("in NLPACS::CLocalRetriever::findPath()");
-			nlerror("Found an odd (%d) number of intersections", intersections.size());
+			nlwarning("PACS: findPath in surface %d of local retriever %s found an odd (%u) number of intersections", surfaceId, _Id.c_str(), intersEnd - intersStart);
+			return false;
 		}
 
 		for (i=intersStart; i<intersEnd; )
@@ -1739,8 +1805,8 @@ void	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 
 			if (intersections[i++].In)
 			{
-				nlwarning("in NLPACS::CLocalRetriever::findPath()");
-				nlerror("Entered the surface before exited", intersections.size());
+				nlwarning("PACS: findPath in surface %d of local retriever %s entered the surface before it left it", surfaceId, _Id.c_str());
+				return false;
 			}
 
 			const CChain	&enterChain = _Chains[_OrderedChains[intersections[i].OChain].getParentId()];
@@ -1748,17 +1814,20 @@ void	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 
 			if (!intersections[i++].In)
 			{
-				nlwarning("in NLPACS::CLocalRetriever::findPath()");
-				nlerror("Exited twice the surface", intersections.size());
+				nlwarning("PACS: findPath in surface %d of local retriever %s left the surface twice", surfaceId, _Id.c_str());
+				return false;
 			}
 
 			if (exitLoop != enterLoop)
 			{
-				nlwarning("in NLPACS::CLocalRetriever::findPath()");
-				nlerror("Exited and rentered by a different loop");
+				nlwarning("PACS: findPath in surface %d of local retriever %s left and entered the surface by different loops", surfaceId, _Id.c_str());
+				return false;
 			}
 		}
 	}
+
+	// a failure further on leaves the path as it was
+	const uint pathStart = (uint)path.size();
 
 //	dumpSurface(surfaceId);
 
@@ -1792,12 +1861,16 @@ void	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 
 		float			forwardLength = (exitChain.getLength()+enterChain.getLength())*0.5f;
 
+		// clang-format off
 		sint	loopIndex = exitLoopIndex;
 		uint	thisChainId = exitChainId;
-		bool	thisChainForward = (enterChain.getLeft() == surfaceId);
+		// the chain walked first is the one the line leaves by (it was the one it comes back by: the walk went the
+		// wrong way along it where the two chains have the surface on different sides)
+		bool	thisChainForward = (exitChain.getLeft() == surfaceId);
 		uint	thisOChainId = intersections[i].OChain;
 		sint	thisOChainIndex = _OrderedChains[thisOChainId].getIndexInParent();
 		bool	forward;
+		// clang-format on
 
 		if (exitChainId != enterChainId)
 		{
@@ -1812,8 +1885,17 @@ void	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 
 		path.push_back(CVector2s(A.Estimation+intersections[i].Position*(B.Estimation-A.Estimation)));
 
+		// a walk around the loop meets each ordered chain once: more is a walk that misses the chain it goes to
+		uint steps = 0;
 		for(;;)
 		{
+			if (++steps > _OrderedChains.size())
+			{
+				nlwarning("PACS: findPath in surface %d of local retriever %s went around the loop without meeting the chain it goes to", surfaceId, _Id.c_str());
+				path.resize(pathStart);
+				return false;
+			}
+
 			sint	from = (thisOChainId == intersections[i].OChain) ? intersections[i].Edge : -1,
 					to = (thisOChainId == intersections[i+1].OChain) ? intersections[i+1].Edge : -1;
 			bool	oforward = thisChainForward ^ forward ^ _OrderedChains[thisOChainId].isForward();
@@ -1857,6 +1939,7 @@ void	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 	}
 
 	path.push_back(CVector2s(B.Estimation));
+	return true;
 }
 #ifdef NL_OS_WINDOWS
 //#pragma optimize( "", on )

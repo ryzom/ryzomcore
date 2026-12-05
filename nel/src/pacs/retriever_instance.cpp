@@ -97,6 +97,24 @@ void	NLPACS::CRetrieverInstance::init(const CLocalRetriever &retriever)
 	_BorderChainLinks.resize(retriever.getBorderChains().size());
 }
 
+bool NLPACS::CRetrieverInstance::initNodesInformation(const CLocalRetriever &retriever)
+{
+	if (!retriever.isLoaded())
+		return false;
+
+	if (_NodesInformation.size() == retriever.getSurfaces().size())
+		return true;
+
+	_NodesInformation.resize(retriever.getSurfaces().size());
+	uint i;
+	for (i = 0; i < _NodesInformation.size(); ++i)
+	{
+		CVector pos = getGlobalPosition(retriever.getSurfaces()[i].getCenter());
+		_NodesInformation[i].Position = CVector2f(pos.x, pos.y);
+	}
+	return true;
+}
+
 void	NLPACS::CRetrieverInstance::make(sint32 instanceId, sint32 retrieverId, const CLocalRetriever &retriever,
 										 uint8 orientation, const CVector &origin)
 {
@@ -742,8 +760,9 @@ void	NLPACS::CRetrieverInstance::serial(NLMISC::IStream &f)
 	f.serial(totalNodes);
 	if (f.isReading())
 	{
-		// if the stream is reading, reinits the temps table...
-		_NodesInformation.resize(totalNodes);
+		// the stream holds only the size of the temps table, not the positions of its nodes: the first path search
+		// that reaches the instance makes it (initNodesInformation)
+		_NodesInformation.clear();
 	}
 
 	if (ver >= 1)
