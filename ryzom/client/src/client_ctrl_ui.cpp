@@ -1871,6 +1871,11 @@ void methodDrag(CCtrlCall &call)
 	// later frame: the game draws the dragged slot and finds the slots and lists that take it while it is held there.
 	// The modifiers stay down through it.
 	bool ok = postMouse("down", from.X, from.Y, "left", call.getArgs(), 0, error);
+	// the first move stays over the element, as a hand's does: a row of a sheet list hands its press to its slot only
+	// while the pointer is over the list, and the slot starts its drag after a few pixels
+	const double length = sqrt((tx - from.X) * (tx - from.X) + (ty - from.Y) * (ty - from.Y));
+	if (ok && length > 10.0)
+		ok = postMouse("move_held", from.X + (tx - from.X) * 10.0 / length, from.Y + (ty - from.Y) * 10.0 / length, "left", call.getArgs(), 0, error);
 	for (uint i = 1; i <= 8 && ok; ++i)
 		ok = postMouse("move_held", from.X + (tx - from.X) * i / 8.0, from.Y + (ty - from.Y) * i / 8.0, "left", call.getArgs(), 0, error);
 	if (ok)
