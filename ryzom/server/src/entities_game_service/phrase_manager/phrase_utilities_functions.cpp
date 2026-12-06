@@ -1083,7 +1083,9 @@ void sendItemSpecialEffectProcMessage(ITEM_SPECIAL_EFFECT::TItemSpecialEffect ty
 	case ITEM_SPECIAL_EFFECT::ISE_FORAGE_ADD_RM:
 	case ITEM_SPECIAL_EFFECT::ISE_FORAGE_NO_RISK:
 		sendItemSpecialEffectProcMessageHelper(type, actor, target, param, param2);
-		PlayerManager.sendImpulseToClient(actor->getId(), std::string("COMBAT:FLYING_TEXT_ISE"), (uint32)(actor->getEntityRowId().getIndex()), (uint32)0xC0D0FF, (uint8)type, (sint32)param);
+		// creatures with a special effect on their hand item proc too, and have no client for the flying text
+		if (actor->getId().getType() == RYZOMID::player)
+			PlayerManager.sendImpulseToClient(actor->getId(), std::string("COMBAT:FLYING_TEXT_ISE"), (uint32)(actor->getEntityRowId().getIndex()), (uint32)0xC0D0FF, (uint8)type, (sint32)param);
 		break;
 	}
 }

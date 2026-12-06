@@ -1805,7 +1805,11 @@ void CMagicPhrase::stop()
 	if ( state() == CSPhrase::ExecutionInProgress )
 	{
 		PHRASE_UTILITIES::sendSimpleMessage( _ActorRowId, "EGS_ACTOR_CASTING_INTERUPT");
-		PlayerManager.sendImpulseToClient(TheDataset.getEntityId(_ActorRowId), std::string("COMBAT:FLYING_TEXT"), _ActorRowId.getCompressedIndex(), (uint8)COMBAT_FLYING_TEXT::SelfInterrupt);
+		// The flying text goes to the client of the caster. A bot casting a spell of its AI actions has none: its
+		// dynamic id is its AIS, which has no callback for client messages.
+		const CEntityId actorId = TheDataset.getEntityId(_ActorRowId);
+		if (actorId.getType() == RYZOMID::player)
+			PlayerManager.sendImpulseToClient(actorId, std::string("COMBAT:FLYING_TEXT"), _ActorRowId.getCompressedIndex(), (uint8)COMBAT_FLYING_TEXT::SelfInterrupt);
 		
 		// send behaviour
 		MBEHAV::CBehaviour behav;
