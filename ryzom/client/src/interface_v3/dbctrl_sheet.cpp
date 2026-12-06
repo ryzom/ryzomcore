@@ -25,6 +25,7 @@
 
 #include "dbctrl_sheet.h"
 #include "interface_manager.h"
+#include "../client_ctrl.h"
 #include "nel/gui/view_text.h"
 #include "../sheet_manager.h"
 #include "../client_sheets/entity_sheet.h"
@@ -3171,6 +3172,9 @@ bool CDBCtrlSheet::handleEvent (const NLGUI::CEventDescriptor &event)
 				if (eventDesc.getEventTypeExtended() == NLGUI::CEventDescriptorMouse::mouseleftup)
 				{
 					bool handled = false;
+					// where the drop went, for a control tool that dragged the slot
+					string dropOn;
+					bool dropTakes = false;
 					// get the ctrl under the drop
 					const vector<CCtrlBase*> &rCUP = CWidgetManager::getInstance()->getCtrlsUnderPointer();
 					CDBCtrlSheet *pCSdest = nullptr;
@@ -3189,6 +3193,8 @@ bool CDBCtrlSheet::handleEvent (const NLGUI::CEventDescriptor &event)
 					// if ctrl exist
 					if (pCSdest != nullptr)
 					{
+						dropOn = pCSdest->getId();
+						dropTakes = pCSdest->_AHOnDrop != nullptr && pCSdest->_AHOnCanDrop != nullptr;
 						// dest have a drop action and have a drop request?
 						if(pCSdest->_AHOnDrop != nullptr && pCSdest->_AHOnCanDrop != nullptr)
 						{
@@ -3273,6 +3279,9 @@ bool CDBCtrlSheet::handleEvent (const NLGUI::CEventDescriptor &event)
 
 						if ((pList != nullptr) || (pTextList != nullptr))
 						{
+							const CCtrlSheetInfo &dropInfo = pList != nullptr ? pList->getCtrlSheetInfo() : pTextList->getCtrlSheetInfo();
+							dropOn = pList != nullptr ? pList->getId() : pTextList->getId();
+							dropTakes = dropInfo._AHOnDrop != nullptr && dropInfo._AHOnCanDrop != nullptr;
 							if (pList != nullptr)
 							if (pList->getCtrlSheetInfo()._AHOnDrop != nullptr && pList->getCtrlSheetInfo()._AHOnCanDrop != nullptr)
 							{
@@ -3348,11 +3357,13 @@ bool CDBCtrlSheet::handleEvent (const NLGUI::CEventDescriptor &event)
 						}
 					}
 
+					const bool taken = handled;
 					if (!handled && _AHOnCannotDrop != nullptr)
 					{
 						CAHManager::getInstance()->runActionHandler (_AHOnCannotDrop, this, _AHCannotDropParams);
 						handled = true;
 					}
+					ClientCtrl::sheetDropped(_Id, dropOn, dropTakes, taken, !taken && _AHOnCannotDrop != nullptr ? CAHManager::getInstance()->getAHName(_AHOnCannotDrop) : string());
 
 					// In all case, quit
 					setDragged( false );

@@ -155,6 +155,9 @@ public:
 /// As finishAfterPump, for input aimed at an element: the call fails when the interface did not take its press, and
 /// when the check (which the call then owns) finds that it did not do what it was sent for
 void finishAfterPumpOnElement(NLMISC::CCtrlCall &call, const NLMISC::CJsonValue &result, IInputCheck *check = nullptr);
+/// For a key whose game action is run_shortcut (params, the slot): the check that says what the action of that slot of
+/// the action bar did, as ui.click on the slot says it; null for an empty slot or a macro (client_ctrl_ui.cpp)
+IInputCheck *newShortcutCheck(const std::string &params);
 /// Drops the input that postMouse and postKey gathered for a call that fails before it is finished
 void discardInput();
 /// The input gathered so far for the call goes in one pump, and what is gathered after it in a later pump, once a

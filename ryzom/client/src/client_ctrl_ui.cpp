@@ -30,6 +30,7 @@
 
 #include "stdpch.h"
 
+#include "client_ctrl.h"
 #include "client_ctrl_methods.h"
 
 #ifdef RYZOM_HAS_CLIENT_CTRL
@@ -73,6 +74,7 @@
 #include "interface_v3/macrocmd_manager.h"
 #include "interface_v3/sbrick_manager.h"
 #include "interface_v3/sphrase_manager.h"
+#include "misc.h"
 #include "string_manager_client.h"
 #include "user_entity.h"
 
@@ -1550,6 +1552,10 @@ public:
 			cast = toString("not cast: the client does not know its first brick %s", phrase.Bricks[0].toString().c_str());
 		else if (root->isCombat() && (UserEntity == nullptr || EntitiesMngr.entity(UserEntity->targetSlot()) == nullptr))
 			cast = "not cast: a combat action needs a target";
+		else if (root->isCombat() && UserEntity->moveTo())
+			cast = "not sent yet: with a melee weapon the character first walks to its place to fight the target (always for the first action on a "
+			       "target, and when it does not face the target from within reach), and the action goes to the server once it is there; a movement "
+			       "key or a world.go_to ends that walk and the action with it";
 		else
 		{
 			// the server refuses an action whose power recovers, with a system message
@@ -1744,6 +1750,62 @@ void setDropTarget(CJsonValue &r, sint32 ux, sint32 uy, const CReach &from)
 	r.set("drop_note", window != nullptr ? "no slot or list there takes a drop (the window there is " + window->getId() + ")" : std::string("the drop point is over the scene, not a window"));
 }
 
+/// The last release of a dragged slot, as CDBCtrlSheet reported it (sheetDropped), counted so that a drag call tells its own
+struct CDropReport
+{
+	uint32 Count;
+	std::string Source, On, CannotDrop;
+	bool TakesDrops, Taken;
+
+	CDropReport()
+	    : Count(0)
+	    , TakesDrops(false)
+	    , Taken(false)
+	{
+	}
+};
+CDropReport s_LastDrop;
+
+/// After the release of ui.drag: what the game did with the drop (drop), or that no drag started from the slot
+class CDropCheck : public IInputCheck
+{
+public:
+	CDropCheck(const std::string &from)
+	    : m_From(from)
+	    , m_Count(s_LastDrop.Count)
+	{
+	}
+
+	virtual bool check(const CShownWindows * /* before */, CJsonValue &result, std::string &error) NL_OVERRIDE
+	{
+		if (s_LastDrop.Count == m_Count)
+		{
+			error = toString("no drag started from '%s': the game drags no empty, grayed or worn slot, nor one its can-drag check refuses (a locked item), "
+			                 "and the release did nothing",
+			    m_From.c_str());
+			return false;
+		}
+		std::string drop;
+		if (s_LastDrop.On.empty())
+			drop = "nothing there takes a drop";
+		else if (!s_LastDrop.TakesDrops)
+			drop = s_LastDrop.On + " takes no drops";
+		else if (s_LastDrop.Taken)
+			drop = "taken by " + s_LastDrop.On;
+		else
+			drop = "refused by " + s_LastDrop.On + " (its check does not take that from there)";
+		if (!s_LastDrop.CannotDrop.empty())
+			drop += "; then the dragged slot's own handler for a drop nothing took ran: " + s_LastDrop.CannotDrop
+			    + (s_LastDrop.CannotDrop == "put_exchange_item_to_bag" ? " (the item goes back to the bag)" : "");
+		result.set("drop", drop);
+		return true;
+	}
+
+private:
+	std::string m_From;
+	uint32 m_Count;
+};
+
 void methodDrag(CCtrlCall &call)
 {
 	if (!requireInterface(call))
@@ -1826,7 +1888,7 @@ void methodDrag(CCtrlCall &call)
 	sint32 ux, uy;
 	scale.toUi(tx, ty, ux, uy);
 	setDropTarget(r, ux, uy, from);
-	finishAfterPumpOnElement(call, r);
+	finishAfterPumpOnElement(call, r, new CDropCheck(call.getArgs().get("from").getString()));
 }
 
 void methodSetText(CCtrlCall &call)
@@ -2348,6 +2410,31 @@ void lookBeforeAnswer()
 	trackWindows();
 }
 
+IInputCheck *newShortcutCheck(const std::string &params)
+{
+	// as the run_shortcut action handler finds the slot of its key: below RYZOM_MAX_SHORTCUT on the action bar, the second bar's after
+	sint shortcut = -1;
+	fromString(params, shortcut);
+	if (shortcut < 0 || shortcut >= 2 * RYZOM_MAX_SHORTCUT)
+		return nullptr;
+	const std::string id = shortcut < RYZOM_MAX_SHORTCUT ? toString("ui:interface:gestionsets:shortcuts:s%d", shortcut)
+	                                                     : toString("ui:interface:gestionsets2:header_closed:shortcuts:s%d", shortcut - RYZOM_MAX_SHORTCUT);
+	CDBCtrlSheet *slot = dynamic_cast<CDBCtrlSheet *>(CWidgetManager::getInstance()->getElementFromId(id));
+	if (slot == nullptr || !slot->isSPhraseIdMemory() || slot->isMacro() || slot->getSPhraseId() == 0)
+		return nullptr;
+	return new CBarSlotCheck(slot);
+}
+
+void sheetDropped(const std::string &source, const std::string &on, bool takesDrops, bool taken, const std::string &cannotDropHandler)
+{
+	++s_LastDrop.Count;
+	s_LastDrop.Source = source;
+	s_LastDrop.On = on;
+	s_LastDrop.TakesDrops = takesDrops;
+	s_LastDrop.Taken = taken;
+	s_LastDrop.CannotDrop = cannotDropHandler;
+}
+
 std::string barAttention()
 {
 	// the page the bar shows: its slots s0..s19 and the keys Key1..Key0 act on that page's actions. The page selector's
@@ -2530,7 +2617,10 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "shift all of a stack). ui.click's check of where the press goes comes first, at the centre of from (dx, dy move it). drop_on is the slot or list the drop is aimed "
 	    "at, found by the game's rule before the drag: the first slot under the point in the window in front there (a slot of the action bar swaps with the dragged action or takes it, an exchange slot takes "
 	    "the item), else a sheet list that takes drops; null, with drop_note, when nothing there takes one (an action let go on nothing stays on the bar: the Delete line "
-	    "of its right-click menu clears it). The slot may still refuse what is dropped (an item that cannot be traded): the window events with action contents say "
+	    "of its right-click menu clears it). drop says what the game did at the release: taken by a slot or list, refused by it (an exchange slot takes items from the "
+	    "bag only: not one from another give slot), or nothing there takes a drop, and then the handler the dragged slot runs for a drop nothing took (a give slot "
+	    "of an exchange puts its item back in the bag, as a drop on the bag list does). It fails when no drag started (an empty, grayed or worn slot). What the "
+	    "drop handler then does may take a server's answer: the window events with action contents say "
 	    "what the slots of an exchange or gift window hold afterwards. Answers once the client has handled the release, with what changed on the screen as ui.click "
 	    "gives it (a stack dialog that opened, a modal that closed); it fails when the interface did not take the press.",
 	    CCtrlSchema()

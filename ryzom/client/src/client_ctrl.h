@@ -145,6 +145,10 @@ void takeInput(std::vector<NLMISC::CEvent *> &events);
 void dropInputForLoading();
 /// (the listener of CInputHandlerManager) How an event that takeInput gave was handled
 void inputHandled(const NLMISC::CEvent &event, bool byInterface);
+/// (CDBCtrlSheet, at the release of a drag) Where a dragged slot was let go: the slot or list the game found there (empty
+/// for none), whether it has drop handlers, whether it took the drop (its can-drop check said yes and its drop handler
+/// ran), and the handler of the dragged slot that ran for a drop nothing took (empty for none)
+void sheetDropped(const std::string &source, const std::string &on, bool takesDrops, bool taken, const std::string &cannotDropHandler);
 
 #else
 
@@ -183,6 +187,7 @@ public:
 inline void takeInput(std::vector<NLMISC::CEvent *> &) { }
 inline void dropInputForLoading() { }
 inline void inputHandled(const NLMISC::CEvent &, bool) { }
+inline void sheetDropped(const std::string &, const std::string &, bool, bool, const std::string &) { }
 
 #endif
 

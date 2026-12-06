@@ -39,6 +39,9 @@
 #ifdef RYZOM_HAS_CLIENT_CTRL
 
 #include "nel/3d/u_driver.h"
+#include "nel/gui/ctrl_base.h"
+#include "nel/gui/interface_group.h"
+#include "nel/gui/view_pointer_base.h"
 #include "nel/gui/widget_manager.h"
 #include "nel/misc/common.h"
 #include "nel/misc/events.h"
@@ -342,6 +345,10 @@ public:
 	bool ForElement;
 	bool HasMain;
 	bool MainHandled;
+	/// For a press of a mouse button: the control that took it (the one its release acts on), else the window under the
+	/// pointer that took it; both empty when the interface did not take it
+	std::string PressedControl;
+	std::string PressedWindow;
 	/// The windows shown just before the input was posted, to tell what it changed
 	CShownWindows Before;
 	bool LookedBefore;
@@ -600,6 +607,8 @@ void addKey(TKey key, bool press, bool release, uint repeats, CHeld &held)
 	}
 }
 
+void finishInput(CCtrlCall &call, const CJsonValue &result, bool forElement, IInputCheck *check);
+
 void methodKey(CCtrlCall &call)
 {
 	const CJsonValue &args = call.getArgs();
@@ -635,6 +644,7 @@ void methodKey(CCtrlCall &call)
 		r.set("keyboard_focus", focus->getId());
 	CCombo combo;
 	combo.init(key, keyButtons(modifiersDown(CModifiers(), held)));
+	IInputCheck *check = nullptr;
 	// while an edit box has the focus, the actions of the edit key set come first (CInputHandlerManager)
 	const CActionsManager *sets[2] = { focus != nullptr ? &EditActions : nullptr, &Actions };
 	r.set("game_action", CJsonValue());
@@ -649,12 +659,15 @@ void methodKey(CCtrlCall &call)
 		r.set("game_action", it->second.Name);
 		if (!it->second.Argu.empty())
 			r.set("game_action_params", it->second.Argu);
+		// a key of the action bar: what the action of its slot did, as a click on the slot says it
+		if (it->second.Name == "run_shortcut" && action != "up" && sets[i] == &Actions)
+			check = newShortcutCheck(it->second.Argu);
 		if (sets[i] == &EditActions)
 			r.set("game_action_set", "edit");
 		break;
 	}
 	addKey(key, action != "up", action != "down", (uint)repeat, held);
-	finishAfterPump(call, r);
+	finishInput(call, r, false, check);
 }
 
 /// Whether input of the calling connection waits to be posted: what it does may give an edit box the focus
@@ -987,6 +1000,12 @@ void pollAfterPump(CCtrlCall &call)
 	if (pending->HasMain)
 	{
 		r.set("interface", pending->MainHandled);
+		// what a press at a pixel reached, as the interface found it when the press came: a window that moved since the
+		// pixel was read shows here
+		if (!pending->ForElement && !pending->PressedControl.empty())
+			r.set("pressed", pending->PressedControl);
+		else if (!pending->ForElement && !pending->PressedWindow.empty())
+			r.set("pressed_window", pending->PressedWindow);
 		if (pending->ForElement && !pending->MainHandled)
 		{
 			call.fail("the interface did not take the input: an interface animation holds its buttons (a screen that changes), or it does not handle the mouse now; "
@@ -1128,6 +1147,16 @@ void inputHandled(const CEvent &event, bool byInterface)
 	if (it == s_Posted.end())
 		return;
 	it->second->MainHandled = byInterface;
+	if (byInterface && (event == EventMouseDownId || event == EventMouseDblClkId))
+	{
+		CWidgetManager *wm = CWidgetManager::getInstance();
+		const TMouseButton button = static_cast<const CEventMouse &>(event).Button;
+		NLGUI::CCtrlBase *ctrl = (button & rightButton) ? wm->getCapturePointerRight() : wm->getCapturePointerLeft();
+		if (ctrl != nullptr)
+			it->second->PressedControl = ctrl->getId();
+		else if (NLGUI::CInterfaceGroup *window = wm->getPointer() != nullptr ? wm->getWindowUnder(wm->getPointer()->getX(), wm->getPointer()->getY()) : nullptr)
+			it->second->PressedWindow = window->getId();
+	}
 	s_Posted.erase(it);
 }
 
@@ -1145,7 +1174,10 @@ void registerInputMethods(CCtrlEndpoint &endpoint)
 	    "read-only call does not keep it). The input goes to the next frame that has the interface; a loading screen that comes first drops it and the call fails. Answers once the "
 	    "client has handled it, with interface true when the interface took it; what the interface did not take is answered after the frame in which the game acted on it, "
 	    "and after the loading screen or far teleport that it started. The answer gives what changed on the screen from just before the input: opened (with titles, "
-	    "and pending for a window whose content is still on its way), closed, modal_opened, modal_closed; calls whose input goes in the same frame, or comes while another call waits, see each other's changes there.",
+	    "and pending for a window whose content is still on its way), closed, modal_opened, modal_closed; calls whose input goes in the same frame, or comes while another call waits, see each other's changes there. "
+	    "A key of the action bar (game_action run_shortcut) also gives action and cast as ui.click on the slot does: why the game cast nothing (a grayed slot, a "
+	    "combat action without a target), that a melee action waits while the character walks to its place to fight the target (the first action on a target, "
+	    "or one it does not face from within reach), or that it went to the server.",
 	    CCtrlSchema()
 	        .str("key", "The key: KeyA or A, KeyRETURN, KeyESCAPE, KeyBACK, KeyTAB, KeyF1...", true)
 	        .choice("action", "press|down|up", "press (down and up, the default), down, or up.")
@@ -1163,7 +1195,9 @@ void registerInputMethods(CCtrlEndpoint &endpoint)
 	    "Moves the mouse to x,y and clicks, presses, releases or turns the wheel there, as the mouse does: the interface finds what is under the pointer, and what it does not "
 	    "take goes to the game (the middle button always does). For the wheel: action wheel with steps, the notches to turn, 1 to 100 up, -1 to -100 down. x and y are "
 	    "pixels of the client area from its top left, as a screen grab has them. ctrl, shift and alt are pressed before and let go of after. It fails in free look (the camera "
-	    "following the mouse): the camera methods set the view. A button held down is released when the connection closes, gives the lease back or lets it lapse (60 s after "
+	    "following the mouse): the camera methods set the view. For a press (click, double_click, down), pressed names the control that took it, the one its "
+	    "release acts on, as the interface found it when the press came (a window that moved or grew since the pixel was read shows there; ui.at tells what "
+	    "is at a pixel first, and ui.click by id finds the control where it is now), or pressed_window the window that took it without a control. A button held down is released when the connection closes, gives the lease back or lets it lapse (60 s after "
 	    "its last call that needs the lease: a read-only call does not keep it). Answers once the client "
 	    "has handled it, with interface true when the interface took the press; what the interface did not take is answered after the frame in which the game acted on it "
 	    "(a right click on a creature opens its menu there), and after the loading screen or far teleport that it started. The answer gives what changed on the screen from "

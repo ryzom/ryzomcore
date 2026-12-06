@@ -2003,6 +2003,8 @@ public:
 	// where the character was at the last poll, and its teleports when the move began (a lift's are a few metres)
 	CVectorD LastPos;
 	uint32 Teleports;
+	// the metres the character covered on the ground, over all the plans of the move
+	double Walked;
 	// the autowalk is this move's: a move that never started, or that ended, leaves the player's own alone
 	bool Walking;
 	// the move may go along a planned path ("path" of the call); it does while Pathing: to a point always, to an
@@ -2049,6 +2051,7 @@ public:
 	    , LastProgress(0)
 	    , BestDistance(0)
 	    , Teleports(0)
+	    , Walked(0)
 	    , Walking(false)
 	    , UsePath(false)
 	    , Pathing(false)
@@ -2407,6 +2410,7 @@ void finishMove(CCtrlCall &call, CMoveData &data, const char *result)
 		r.set("note", "the server placed the character elsewhere (a lift or a teleporter it walked into, a GM): pos is where it stands now, on another floor when z changed");
 	if (distance >= 0)
 		r.set("distance", round2(distance));
+	r.set("walked", round2(data.Walked));
 	if (strcmp(result, "another floor") == 0)
 		r.set("heights", CJsonValue::object().set("character", round2(UserEntity->pos().z)).set("target", round2(targetPos.z)));
 	if (data.ToEntity)
@@ -2586,6 +2590,7 @@ void pollGoTo(CCtrlCall &call)
 		finishMove(call, data, "teleported");
 		return;
 	}
+	data.Walked += moved.norm();
 	data.LastPos = UserEntity->pos();
 	if (UserEntity->isDead())
 	{
@@ -4178,10 +4183,12 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	        "range when given. path false walks in a straight line, sliding along what it meets, and to an entity uses only the client's move. Hostile "
 	        "creatures are not avoided. One move at a time: a second go_to or world.stop ends the first.")
 	        + s_EntityIds
-	        + " The answer: result, pos, distance (on the ground), entity (slot, dataset and name of the one moved to), heights (of the character and the "
+	        + " The answer: result, pos, distance (on the ground), walked (the metres the character covered on the ground, in all; with elapsed_ms its speed: "
+	          "about 6 m/s running), entity (slot, dataset and name of the one moved to), heights (of the character and the "
 	          "target, for another floor), attacker (as world.entities gives it), and path when one was planned: search (surfaces: PACS found a way; "
 	          "straight: it did not, or the move needed none; none: no collision data), complete (the plan reaches its end), why (what stopped it short), "
-	          "held_by (for wedged), length, replans, legs_before, leg_end; details adds its points (x, y, and z where the floor counts) and how it was "
+	          "held_by (for wedged), length (of the last plan, from where the character was when it was made: after a replan or a leg it is only the rest of the "
+	          "way; walked, beside path, is what the character covered in all), replans, legs_before, leg_end; details adds its points (x, y, and z where the floor counts) and how it was "
 	          "made. The result: arrived; another floor (the move ended at the target's place on the ground, more than 2 m below or above it: no way up or "
 	          "down was found); wedged (the moves of the character's size reach no farther than a step or two around where it stands, as when a teleport put it inside a prop or a structure: held_by says what holds it); blocked (no progress for 3 s, "
 	          "or for a path its replans used up); attacked (something started fighting the character); the character died; timed out; interrupted (a key "
