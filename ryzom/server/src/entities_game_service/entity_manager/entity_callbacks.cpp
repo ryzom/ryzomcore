@@ -2891,7 +2891,7 @@ void cbEndExchange( NLNET::CMessage& msgin, const std::string &serviceName, NLNE
 	{
 		c->setAfkState(false);
 		c->incInterfaceCounter();
-		c->abortExchange();
+		c->abortExchange(CCharacter::ExchangeEndCancelled);
 	}
 	else
 		nlwarning("<cbEndExchange> Unknown character %s", charId.toString().c_str() );

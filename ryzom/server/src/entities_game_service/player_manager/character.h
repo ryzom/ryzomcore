@@ -1098,11 +1098,37 @@ public:
 	/// decline an exchange invitation
 	void declineExchangeInvitation();
 
-	/// the invitation is canceled for some reasons...
-	void cancelExchangeInvitation();
+	/// why a player exchange or an exchange invitation ends before both players accept, for the messages to both
+	enum TExchangeEnd
+	{
+		/// the player closed the exchange window
+		ExchangeEndCancelled,
+		/// the two players are further apart than an exchange can begin at
+		ExchangeEndTooFar,
+		/// the player who accepted the exchange moved away from where it began
+		ExchangeEndMoved,
+		/// the player started another action
+		ExchangeEndOtherAction,
+		/// the player is teleported
+		ExchangeEndTeleported,
+		/// the player died
+		ExchangeEndDied,
+		/// the player left the game
+		ExchangeEndLeft,
+		/// an item of the player in the exchange is gone
+		ExchangeEndItemGone
+	};
 
-	/// abort the exchange
-	void abortExchange();
+	/// cancel the exchange invitation this player received and close its window, telling this player and the player
+	/// who sent it why (the reason is the sender's if bySender, else this player's); the caller takes this player out
+	/// of the CActionDistanceChecker
+	void cancelExchangeInvitation(TExchangeEnd reason, bool bySender);
+
+	/// cancel the exchange invitations this player received and sent, telling the players why
+	void cancelExchangeInvitations(TExchangeEnd reason);
+
+	/// abort the exchange, telling both players why (the reason is this player's)
+	void abortExchange(TExchangeEnd reason = ExchangeEndOtherAction);
 
 	/**
 	 * start the bot chat. 
@@ -2988,6 +3014,12 @@ private:
 
 	/// end the exchange with trader and tell both when they are too far apart, return true if it ended
 	bool abortExchangeIfTooFar(const CCharacter *trader);
+
+	/// tell this player and other why their exchange or exchange invitation ends (the reason is this player's)
+	void tellExchangeEnd(const CCharacter *other, TExchangeEnd reason) const;
+
+	/// forget the exchange invitation this player received, without a message
+	void dropExchangeInvitation();
 
 	/// stop the static action that accepting a player exchange started, if it is still the current one
 	void endExchangeStaticAction();

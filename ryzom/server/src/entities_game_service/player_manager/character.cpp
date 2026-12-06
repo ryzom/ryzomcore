@@ -1810,6 +1810,10 @@ void CCharacter::deathOccurs( void )
 	{
 		if (_Mode.getValue().Mode == MBEHAV::DEATH)
 		{
+			// an exchange and the exchange invitations of the dead player end: tell the players why
+			abortExchange(ExchangeEndDied);
+			cancelExchangeInvitations(ExchangeEndDied);
+
 			// Cancel all action during death
 			cancelStaticActionInProgress();
 
@@ -2671,6 +2675,10 @@ void CCharacter::processStaticAction()
 
 		if (stopAction)
 		{
+			// the player who accepted an exchange moved away from where it began: tell both players why it ends
+			if (m_ExchangeStaticAction && _StaticActionType == STATIC_ACT_TYPES::Neutral)
+				abortExchange(ExchangeEndMoved);
+
 			// cancel action
 			cancelStaticActionInProgress();
 		}
@@ -5395,7 +5403,7 @@ void CCharacter::teleportCharacter( sint32 x, sint32 y, sint32 z, bool teleportW
 
 	// an exchange with another player and an open lift belong to the place being left
 	if (isExchanging() && _CurrentInterlocutor.getType() == RYZOMID::player)
-		abortExchange();
+		abortExchange(ExchangeEndTeleported);
 	CBuildingManager::getInstance()->removeTriggerRequest(_EntityRowId);
 
 	// manage teleport in pvp
@@ -6775,7 +6783,7 @@ void CCharacter::removePetCharacterAfterDeath( uint32 index )
 		if (_PlayerPets[index].ItemPtr->getLockCount() != 0)
 		{
 			if (isExchanging() && _ExchangeView->containsItem(_PlayerPets[index].ItemPtr))
-				abortExchange();
+				abortExchange(ExchangeEndItemGone);
 			_PlayerPets[index].ItemPtr->setLockCount(0);
 		}
 
@@ -11300,12 +11308,6 @@ void CCharacter::exchangeProposal()
 //-----------------------------------------------
 void CCharacter::acceptExchangeInvitation()
 {
-	if (_CurrentInterlocutor != CEntityId::Unknown)
-	{
-		//one cannot exchange if you are already talking
-		sendDynamicSystemMessage( _Id, "OPS_EXCHANGE_IMPOSSIBLE");
-		return;
-	}
 	if (_ExchangeAsker == CEntityId::Unknown)
 	{
 		// the invitation was cancelled (the players moved apart) before the answer came
@@ -11316,16 +11318,29 @@ void CCharacter::acceptExchangeInvitation()
 	if ( !c )
 	{
 		nlwarning("CCharacter::acceptExchangeInvitation : unknown character %s",_ExchangeAsker.toString().c_str());
+		dropExchangeInvitation();
 		return;
 	}
 
+	// the client closed the invitation when it answered, so the invitation ends here unless the exchange begins
 	SM_STATIC_PARAMS_1(params, STRING_MANAGER::player);
+
+	if (_CurrentInterlocutor != CEntityId::Unknown)
+	{
+		// one cannot exchange if you are already talking
+		sendDynamicSystemMessage(_Id, "OPS_EXCHANGE_IMPOSSIBLE");
+		params[0].setEIdAIAlias(_Id, CAIAliasTranslator::getInstance()->getAIAlias(_Id));
+		PHRASE_UTILITIES::sendDynamicSystemMessage(c->getEntityRowId(), "EXCHANGE_BUSY", params);
+		dropExchangeInvitation();
+		return;
+	}
 
 	if (c->_CurrentInterlocutor != CEntityId::Unknown )
 	{
 		params[0].setEIdAIAlias( _ExchangeAsker, CAIAliasTranslator::getInstance()->getAIAlias(_ExchangeAsker) );
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, "EXCHANGE_BUSY", params);
 		//sendMessageToClient( _Id, "OPS_EXCHANGE_BUSY",_CurrentInterlocutor);
+		dropExchangeInvitation();
 		return;
 	}
 
@@ -11336,7 +11351,8 @@ void CCharacter::acceptExchangeInvitation()
 		params[0].setEIdAIAlias( c->getId(), CAIAliasTranslator::getInstance()->getAIAlias(c->getId()) );
 		CCharacter::sendDynamicSystemMessage(_EntityRowId, "EXCHANGE_TOO_FAR", params);
 		params[0].setEIdAIAlias( _Id, CAIAliasTranslator::getInstance()->getAIAlias(_Id) );
-		CCharacter::sendDynamicSystemMessage(_Target(), "EXCHANGE_ACCEPT_TOO_FAR", params);
+		CCharacter::sendDynamicSystemMessage(c->getEntityRowId(), "EXCHANGE_ACCEPT_TOO_FAR", params);
+		dropExchangeInvitation();
 		return;
 	}
 
@@ -11417,17 +11433,33 @@ void CCharacter::declineExchangeInvitation()
 	params[0].setEIdAIAlias( _Id, CAIAliasTranslator::getInstance()->getAIAlias(_Id) );
 	PHRASE_UTILITIES::sendDynamicSystemMessage(TheDataset.getDataSetRow(_ExchangeAsker), "EXCHANGE_DECLINE", params);
 
-	_ExchangeAsker = CEntityId::Unknown;
-	CActionDistanceChecker::getInstance()->removePlayer( getEntityRowId() );
+	dropExchangeInvitation();
 } // declineExchangeInvitation //
 
+//-----------------------------------------------
+// dropExchangeInvitation
+//-----------------------------------------------
+void CCharacter::dropExchangeInvitation()
+{
+	_ExchangeAsker = CEntityId::Unknown;
+	CActionDistanceChecker::getInstance()->removePlayer(getEntityRowId());
+}
 
 //-----------------------------------------------
 // cancelExchangeInvitation : cancel an exchange invitation
 //
 //-----------------------------------------------
-void CCharacter::cancelExchangeInvitation()
+void CCharacter::cancelExchangeInvitation(TExchangeEnd reason, bool bySender)
 {
+	CCharacter *sender = PlayerManager.getChar(_ExchangeAsker);
+	if (sender != NULL)
+	{
+		if (bySender)
+			sender->tellExchangeEnd(this, reason);
+		else
+			tellExchangeEnd(sender, reason);
+	}
+
 	_ExchangeAsker = CEntityId::Unknown;
 	CMessage msgout( "IMPULSION_ID" );
 	CBitMemStream bms;
@@ -11442,20 +11474,95 @@ void CCharacter::cancelExchangeInvitation()
 }// cancelExchangeInvitation //
 
 //-----------------------------------------------
+// cancelExchangeInvitations
+//-----------------------------------------------
+void CCharacter::cancelExchangeInvitations(TExchangeEnd reason)
+{
+	// the invitation this player received
+	if (_ExchangeAsker != CEntityId::Unknown)
+	{
+		CActionDistanceChecker::getInstance()->removePlayer(_EntityRowId);
+		cancelExchangeInvitation(reason, false);
+	}
+
+	// the invitations this player sent
+	std::vector<TDataSetRow> invited;
+	CActionDistanceChecker::getInstance()->removeTarget(_EntityRowId, invited);
+	for (uint i = 0; i < invited.size(); ++i)
+	{
+		CCharacter *c = PlayerManager.getChar(invited[i]);
+		if (c != NULL && c->_ExchangeAsker == _Id)
+			c->cancelExchangeInvitation(reason, true);
+	}
+}
+
+//-----------------------------------------------
+// tellExchangeEnd
+//-----------------------------------------------
+void CCharacter::tellExchangeEnd(const CCharacter *other, TExchangeEnd reason) const
+{
+	// the phrases to this player and to the other one, each naming the other player
+	const char *toMe = NULL;
+	const char *toOther = NULL;
+	switch (reason)
+	{
+	case ExchangeEndCancelled:
+		// this player closed the window
+		toOther = "EXCHANGE_END";
+		break;
+	case ExchangeEndTooFar:
+		toMe = "EXCHANGE_TOO_FAR";
+		toOther = "EXCHANGE_TOO_FAR";
+		break;
+	case ExchangeEndMoved:
+		toMe = "EXCHANGE_CANCELED_YOU_MOVED";
+		toOther = "EXCHANGE_CANCELED_MOVED";
+		break;
+	case ExchangeEndOtherAction:
+		toMe = "EXCHANGE_CANCELED_YOU_ACTION";
+		toOther = "EXCHANGE_CANCELED_ACTION";
+		break;
+	case ExchangeEndTeleported:
+		toMe = "EXCHANGE_CANCELED_YOU_TELEPORTED";
+		toOther = "EXCHANGE_CANCELED_TELEPORTED";
+		break;
+	case ExchangeEndDied:
+		toMe = "EXCHANGE_CANCELED_YOU_DIED";
+		toOther = "EXCHANGE_CANCELED_DIED";
+		break;
+	case ExchangeEndLeft:
+		// this player is leaving the game
+		toOther = "EXCHANGE_CANCELED_LEFT";
+		break;
+	case ExchangeEndItemGone:
+		toMe = "EXCHANGE_CANCELED_ITEM_GONE";
+		toOther = "EXCHANGE_CANCELED_ITEM_GONE";
+		break;
+	}
+
+	SM_STATIC_PARAMS_1(params, STRING_MANAGER::player);
+	if (toMe != NULL)
+	{
+		params[0].setEIdAIAlias(other->getId(), CAIAliasTranslator::getInstance()->getAIAlias(other->getId()));
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_EntityRowId, toMe, params);
+	}
+	if (toOther != NULL)
+	{
+		params[0].setEIdAIAlias(_Id, CAIAliasTranslator::getInstance()->getAIAlias(_Id));
+		PHRASE_UTILITIES::sendDynamicSystemMessage(other->getEntityRowId(), toOther, params);
+	}
+}
+
+//-----------------------------------------------
 // abortExchange
 //
 //-----------------------------------------------
-void CCharacter::abortExchange()
+void CCharacter::abortExchange(TExchangeEnd reason)
 {
 	CCharacter * c = PlayerManager.getChar(_CurrentInterlocutor);
 
 	if (isExchanging() && c != NULL)
-	{
-		SM_STATIC_PARAMS_1(params, STRING_MANAGER::player);
-		params[0].setEIdAIAlias( _Id, CAIAliasTranslator::getInstance()->getAIAlias(_Id) );
-
-		PHRASE_UTILITIES::sendDynamicSystemMessage(c->_EntityRowId, "EXCHANGE_END", params);
-	}
+		tellExchangeEnd(c, reason);
 
 	resetExchange();
 
@@ -17456,6 +17563,10 @@ void CCharacter::onDisconnection(bool bCrashed)
 	// get all temp inventory content to bag, destroy items can't be put in bag
 	sendCloseTempInventoryImpulsion();
 	clearTempInventory();
+
+	// an exchange and the exchange invitations of the player end: tell the other players why
+	abortExchange(ExchangeEndLeft);
+	cancelExchangeInvitations(ExchangeEndLeft);
 
 	cancelStaticActionInProgress();
 //	removeAllSpells();

@@ -55,6 +55,13 @@ public:
 	 */
 	inline void removePlayer( const TDataSetRow& player );
 
+	/**
+	 * remove the checks of the players whose target is target from this manager
+	 * \param target: target entity
+	 * \param players: receives the players of the removed checks
+	 */
+	inline void removeTarget(const TDataSetRow &target, std::vector<TDataSetRow> &players);
+
 	/// update called at each tick
 	inline void tickUpdate();
 
@@ -131,6 +138,24 @@ void CActionDistanceChecker::removePlayer( const TDataSetRow& player )
 }// CActionDistanceChecker removePlayer
 
 //---------------------------------------------------
+// CActionDistanceChecker removeTarget
+//---------------------------------------------------
+void CActionDistanceChecker::removeTarget(const TDataSetRow &target, std::vector<TDataSetRow> &players)
+{
+	for (uint i = 0; i < _Checks.size();)
+	{
+		if (_Checks[i].Target == target)
+		{
+			players.push_back(_Checks[i].Player);
+			_Checks[i] = _Checks.back();
+			_Checks.pop_back();
+		}
+		else
+			++i;
+	}
+} // CActionDistanceChecker removeTarget
+
+//---------------------------------------------------
 // CActionDistanceChecker tickUpdate
 //---------------------------------------------------
 void CActionDistanceChecker::tickUpdate()
@@ -159,11 +184,12 @@ void CActionDistanceChecker::tickUpdate()
 		}
 		else
 		{
-			if (player != NULL)
-				player->cancelExchangeInvitation();
 			// the last check moves into slot i and is done next
 			_Checks[i] = _Checks.back();
 			_Checks.pop_back();
+			// (a sender who leaves or dies cancels the invitations first, telling the players why)
+			if (player != NULL)
+				player->cancelExchangeInvitation(CCharacter::ExchangeEndTooFar, false);
 		}
 	}
 	_LastCheck = i;
