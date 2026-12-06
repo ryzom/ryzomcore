@@ -74,7 +74,6 @@
 #include "interface_v3/sbrick_manager.h"
 #include "interface_v3/sphrase_manager.h"
 #include "string_manager_client.h"
-#include "time_client.h"
 #include "user_entity.h"
 
 #include <cmath>
@@ -1554,10 +1553,10 @@ public:
 		else
 		{
 			// the server refuses an action whose power recovers, with a system message
-			CTickRange regen = pm->getRegenTickRange(phrase);
-			if (regen.EndTick > LastGameCycle)
+			const NLMISC::TGameCycle total = pm->getTotalRegenTime(phrase), elapsed = pm->getRegenTime(phrase);
+			if (total > elapsed)
 				cast = toString("sent to the server, while its power recovers for %u s more (the actions of one power share it): the server refuses it",
-				    (uint)((regen.EndTick - LastGameCycle + 9) / 10));
+				    (uint)((total - elapsed + 9) / 10));
 			else
 				cast = "sent to the server: the action window or a system message (get_events) says what it did";
 		}
