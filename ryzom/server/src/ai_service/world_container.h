@@ -176,6 +176,13 @@ public:
 	{
 		return calcNearestWPosAtHeight(height, distance, fallback, getWorldMap(), wpos, pos, radius, tries, validator);
 	}
+
+	/// Puts wpos on a layer at its 2D position that a bot at start can walk to with the A* flags denyFlags (the
+	/// path finding's test: both in one master topology): wpos itself when it is one, else the other layers there in
+	/// the order of the vertical pos rule, from the top down, from the bottom up for the rule lower. A position of a
+	/// primitive without a height (none of the classic primitives has one) takes its layer by the rule alone, which
+	/// can be a walkway or a roof above the floor the bot walks on. Returns false, leaving wpos, when none is.
+	static bool findReachableLayer(AITYPES::TVerticalPos verticalPos, const RYAI_MAP_CRUNCH::CWorldPosition &start, RYAI_MAP_CRUNCH::TAStarFlag denyFlags, RYAI_MAP_CRUNCH::CWorldPosition &wpos);
 };
 
 

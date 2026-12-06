@@ -87,3 +87,40 @@ void	CWorldContainer::loadContinent(const string &name)
 		nlwarning("Unable to load continent '%s', aborted (%s)", name.c_str(), e.what());
 	}
 }
+
+bool CWorldContainer::findReachableLayer(AITYPES::TVerticalPos verticalPos, const CWorldPosition &start, TAStarFlag denyFlags, CWorldPosition &wpos)
+{
+	if (!start.isValid() || !wpos.isValid())
+		return false;
+
+	CCompatibleResult res;
+	areCompatiblesWithoutStartRestriction(start, wpos, denyFlags, res, true);
+	if (res.isValid())
+		return true;
+
+	// the other layers there by height, the order of the rule
+	const CWorldMap &worldMap = getWorldMap();
+	const CRootCell *cell = wpos.getRootCell();
+	vector<pair<sint, uint> > layers;
+	for (uint s = 0; s < 3; ++s)
+	{
+		if (s == (uint)wpos.slot() || !cell->isSlotUsed(wpos, CSlot(s)))
+			continue;
+		layers.push_back(make_pair(cell->getHeight(worldMap.getWorldPosition(wpos, CSlot(s))), s));
+	}
+	sort(layers.begin(), layers.end());
+	if (verticalPos != AITYPES::vp_lower)
+		reverse(layers.begin(), layers.end());
+
+	for (uint i = 0; i < layers.size(); ++i)
+	{
+		const CWorldPosition other = worldMap.getWorldPosition(wpos, CSlot(layers[i].second));
+		areCompatiblesWithoutStartRestriction(start, other, denyFlags, res, true);
+		if (res.isValid())
+		{
+			wpos = other;
+			return true;
+		}
+	}
+	return false;
+}

@@ -2638,6 +2638,32 @@ void CGrpProfileWander::endProfile()
 	PROFILE_LOG("group", "wander", "end", "");
 }
 
+// The idle activity of a wandering bot between two moves, for a wait the group's parameters or the defaults give
+static void setWanderStandProfile(CSpawnGroupNpc *grp, CSpawnBotNpc *sbot, IAIProfileFactory *standProfileFactory)
+{
+	sbot->setAIProfile(standProfileFactory->createAIProfile(sbot));
+	CBotProfileWanderBase *wbs = safe_cast<CBotProfileWanderBase *>(sbot->getAIProfile());
+	if (!wbs)
+		return;
+	float waitMin;
+	float waitMax;
+	static string waitMinStr("wait min");
+	static string waitMaxStr("wait max");
+	if (grp->getProfileParameter(waitMinStr, waitMin))
+	{
+		if (!grp->getProfileParameter(waitMaxStr, waitMax))
+			waitMax = waitMin;
+		else
+			waitMax = waitMax > waitMin ? waitMax : waitMin;
+	}
+	else
+	{
+		waitMin = float(DefaultWanderMinTimer);
+		waitMax = float(DefaultWanderMaxTimer);
+	}
+	wbs->setTimer(uint32(waitMin + CAIS::rand32(uint32(waitMax - waitMin))));
+}
+
 void CGrpProfileWander::updateProfile(uint ticksSinceLastUpdate)
 {
 	H_AUTO(GrpWanderProfileUpdate);
@@ -2817,8 +2843,26 @@ void CGrpProfileWander::updateProfile(uint ticksSinceLastUpdate)
 		}
 		else
 		{
-			// standard random move
-			_RandomPos->getRandomPos(wp);
+			// standard random move, to a position of the zone on a layer the bot can walk to: a zone without heights
+			// can put its positions on a walkway above the floor the bot stands on, or on a floor that it cannot reach
+			// (a bot without a valid position, one that is stuck, takes the position as it is)
+			bool reachable = false;
+			for (uint tries = 0; tries < MAX_PLACE_RANDOM_POS && !reachable; ++tries)
+			{
+				_RandomPos->getRandomPos(wp);
+				reachable = !sbot->wpos().isValid() || CWorldContainer::findReachableLayer(_RandomPos->getVerticalPos(), sbot->wpos(), sbot->getAStarFlag(), wp);
+			}
+			if (!reachable)
+			{
+				// the group keeps the reasons it logged
+				if (pgrp.isNewNoPathReason("NO_REACHABLE_WANDER_POS"))
+				{
+					nlwarning("Wander: bot '%s'%s at %s h=%d reaches no position of its zone on any layer in %u tries, it stands (not logged again for this group)",
+					    bot->getAliasFullName().c_str(), bot->getAliasString().c_str(), sbot->wpos().toString().c_str(), sbot->wpos().h(), MAX_PLACE_RANDOM_POS);
+				}
+				setWanderStandProfile(grp, sbot, _BotStandProfileFactory);
+				continue;
+			}
 		}
 		CBotProfileMoveTo* mts = new CBotProfileMoveTo(_RandomPos->getVerticalPos(), wp, sbot);
 		sbot->setAIProfile(mts);
