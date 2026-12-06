@@ -1540,10 +1540,22 @@ public:
 		if (!phrase.empty())
 			action.set("first_brick", phrase.Bricks[0].toString());
 		result.set("action", action);
+		const CSBrickSheet *root = phrase.empty() ? nullptr : CSBrickManager::getInstance()->getBrick(phrase.Bricks[0]);
+		// a melee action shows in the action window while the character still walks to its place to fight: nothing went
+		// to the server yet, and a walk held by what is in the way never sends it
+		if (!m_Grayed && root != nullptr && root->isCombat() && UserEntity != nullptr && UserEntity->moveTo()
+		    && EntitiesMngr.entity(UserEntity->targetSlot()) != nullptr)
+		{
+			result.set("cast",
+			    "not sent yet: with a melee weapon the character first walks to its place to fight the target (always for the first action on a target, "
+			    "and when it does not face the target from within reach), and the action goes to the server once it is there; a walk held by what is in "
+			    "the way never sends it (world.self shows the character not moving): world.face toward a target within reach and the key again send it at "
+			    "once, and a movement key or a world.go_to ends the walk and the action with it");
+			return true;
+		}
 		if (!result.get("opened").isNull() || !result.get("modal_opened").isNull())
 			return true;
 		std::string cast;
-		const CSBrickSheet *root = phrase.empty() ? nullptr : CSBrickManager::getInstance()->getBrick(phrase.Bricks[0]);
 		if (m_Grayed)
 			cast = "not cast: the slot is grayed (the hands or the moment do not allow the action), and the game casts nothing from it";
 		else if (phrase.empty())
@@ -1552,10 +1564,6 @@ public:
 			cast = toString("not cast: the client does not know its first brick %s", phrase.Bricks[0].toString().c_str());
 		else if (root->isCombat() && (UserEntity == nullptr || EntitiesMngr.entity(UserEntity->targetSlot()) == nullptr))
 			cast = "not cast: a combat action needs a target";
-		else if (root->isCombat() && UserEntity->moveTo())
-			cast = "not sent yet: with a melee weapon the character first walks to its place to fight the target (always for the first action on a "
-			       "target, and when it does not face the target from within reach), and the action goes to the server once it is there; a movement "
-			       "key or a world.go_to ends that walk and the action with it";
 		else
 		{
 			// the server refuses an action whose power recovers, with a system message
