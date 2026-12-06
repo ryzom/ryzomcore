@@ -1888,7 +1888,10 @@ void methodDrag(CCtrlCall &call)
 	sint32 ux, uy;
 	scale.toUi(tx, ty, ux, uy);
 	setDropTarget(r, ux, uy, from);
-	finishAfterPumpOnElement(call, r, new CDropCheck(call.getArgs().get("from").getString()));
+	// a slot dragged says what the game did with it at the release; another element (a window's title, a scroll bar) is
+	// moved by the drag itself
+	const bool slot = dynamic_cast<const CDBCtrlSheet *>(from.Element) != nullptr || dynamic_cast<const CDBCtrlSheet *>(from.Control) != nullptr;
+	finishAfterPumpOnElement(call, r, slot ? new CDropCheck(call.getArgs().get("from").getString()) : nullptr);
 }
 
 void methodSetText(CCtrlCall &call)
