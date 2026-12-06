@@ -442,6 +442,8 @@
 	<action id="inf" name="uimInfos" handler="open_phraseid_help" />
 	<action id="cut" name="uiEditCut" handler="phrase_memory_copy" params="mode=cut" />
 	<action id="copy" name="uiEditCopy" handler="phrase_memory_copy" />
+	<!-- The action book: every action learned from a trainer can be taken back from there -->
+	<action id="book" name="uiPhraseBook" handler="show" params="phrase_book" />
 </group>
 
 <!-- context menu for memory button, when slot is empty -->
@@ -449,11 +451,15 @@
 	<!-- The new direct on the memory is possible only if the phrase composition is not active -->
 	<action id="new" name="uimPhraseNew" handler="phrase_new" cond="eq(@UI:VARIABLES:PHRASE_COMPOSITION:ACTIVE,0)" />
 	<action id="paste" name="uiEditPaste" handler="memorize_phrase_or_macro" />
+	<!-- The action book: every action learned from a trainer can be taken back from there -->
+	<action id="book" name="uiPhraseBook" handler="show" params="phrase_book" />
 </group>
 
 <!-- context menu for memory button when it is a macro-->
 <group type="menu" id="cm_memory_macro" extends="base_menu" on_active="phrase_check_can_cristalize">
 	<action id="for" name="uimForgetMacro" handler="delete_phrase_or_forget_macro" />
+	<!-- The action book: every action learned from a trainer can be taken back from there -->
+	<action id="book" name="uiPhraseBook" handler="show" params="phrase_book" />
 </group>
 
 <!-- Defines memory ctrl -->
