@@ -1509,7 +1509,10 @@ private:
 	}
 
 	/// How far (0 to 1) the move a-b goes before a static primitive at its height (atHeight) holds it up: 1 for none.
-	/// One the move starts in is left out, as the move container pushes the character out of it.
+	/// A move that starts within the radius of the cylinder around one (the character pressed against a prop: the plan's
+	/// cylinder is a little larger than the character) is held up at once when it goes toward the primitive, and not by
+	/// it when it goes away or along it, as the character slides along a prop; one that starts in the primitive itself
+	/// is left out.
 	double obstacleHit(const CVectorD &a, const CVectorD &b, double z, bool known) const
 	{
 		double first = 1.0;
@@ -1526,7 +1529,13 @@ private:
 				double lax = ax * o.Cos + ay * o.Sin, lay = -ax * o.Sin + ay * o.Cos;
 				double ldx = dx * o.Cos + dy * o.Sin, ldy = -dx * o.Sin + dy * o.Cos;
 				if (fabs(lax) < o.HalfWidth && fabs(lay) < o.HalfDepth)
+				{
+					// how far outside the box itself along each of its axes (0 within), and whether the move comes nearer
+					double ox = std::max(0.0, fabs(lax) - (o.HalfWidth - m_Radius)), oy = std::max(0.0, fabs(lay) - (o.HalfDepth - m_Radius));
+					if ((ox > 0.0 || oy > 0.0) && ox * (lax < 0.0 ? -ldx : ldx) + oy * (lay < 0.0 ? -ldy : ldy) < 0.0)
+						first = 0.0;
 					continue;
+				}
 				double t0 = 0.0, t1 = 1.0;
 				if (!slab(lax, ldx, o.HalfWidth, t0, t1) || !slab(lay, ldy, o.HalfDepth, t0, t1))
 					continue;
@@ -1536,7 +1545,12 @@ private:
 			{
 				double c = ax * ax + ay * ay - o.Radius * o.Radius;
 				if (c < 0)
+				{
+					// outside the primitive itself, a move toward its centre comes nearer
+					if (sqrt(ax * ax + ay * ay) > std::max(0.0, o.Radius - m_Radius) && ax * dx + ay * dy < 0.0)
+						first = 0.0;
 					continue;
+				}
 				double qa = dx * dx + dy * dy, qb = 2 * (ax * dx + ay * dy);
 				double disc = qb * qb - 4 * qa * c;
 				if (qa <= 0 || disc < 0)

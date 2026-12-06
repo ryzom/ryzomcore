@@ -1786,6 +1786,26 @@ bool	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 			++intersEnd;
 		}
 
+		// A chain may cross itself in a sliver a few millimetres across, where a spike of its vertices (packed to 1/128 m)
+		// comes back over its own edge. A line through the sliver crosses its two edges in the wrong order: an entry where
+		// the line is in the surface (or an exit where it is out of it), then at once the other way. Such a pair, within
+		// 5 cm, leaves the line where it was and is dropped; it ended the search as intersections out of order. The line
+		// starts in the surface (a start a hair outside it left through its edge above).
+		const float lineLength = CVector(b.x - a.x, b.y - a.y, 0.0f).norm();
+		bool inside = true;
+		for (i = intersStart; i < intersEnd;)
+		{
+			if (intersections[i].In == inside && i + 1 < intersEnd && intersections[i + 1].In != inside
+			    && (intersections[i + 1].Position - intersections[i].Position) * lineLength < 0.05f)
+			{
+				intersections.erase(intersections.begin() + i, intersections.begin() + i + 2);
+				intersEnd -= 2;
+				continue;
+			}
+			inside = intersections[i].In;
+			++i;
+		}
+
 		if (intersStart < intersEnd && !intersections[intersEnd - 1].In && nearB < 0.05f)
 		{
 			intersections.insert(intersections.begin() + intersEnd, edgeB);
