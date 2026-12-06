@@ -2093,9 +2093,18 @@ void methodSkills(CCtrlCall &call)
 			o.set("base", base);
 		const uint32 max = skills->getMaxSkillValue(skill);
 		o.set("max", max);
+		// at max, a skill whose skills below are not open yet still takes XP, toward one more level: the EGS opens them at
+		// max + 1 once it has that (CCharacter::addXpToSkillInternal); its bar shows that progress
+		CJsonValue opens = CJsonValue::array();
+		if (base >= max)
+			for (uint c = 0; c < children.size(); ++c)
+				if (!skills->isUnknown(children[c]) && skills->getBaseSkillValue(children[c]) == 0)
+					opens.push(SKILLS::toString((uint16)children[c]));
 		// the skills window's bar, of 255
-		if (base < max)
+		if (base < max || opens.size() > 0)
 			o.set("progress", leafValue(toString("SERVER:CHARACTER_INFO:SKILLS:%u:PROGRESS_BAR", (uint)skill)) * 100 / 255);
+		if (opens.size() > 0)
+			o.set("opens", opens);
 		if (parent != SKILLS::unknown)
 			o.set("parent", SKILLS::toString((uint16)parent));
 		list.push(o);
@@ -2107,8 +2116,9 @@ void methodSkills(CCtrlCall &call)
 	CJsonValue r = CJsonValue::object();
 	r.set("skills", list);
 	r.set("skill_points", points);
-	r.set("note", "level counts buffs, base (when it differs) does not; at max the skills below it open; progress is the percent toward the next level; skill_points are "
-	              "unspent per category, what trainers take for actions (npc.options on a trainer)");
+	r.set("note", "level counts buffs, base (when it differs) does not; progress is the percent toward the next level; at max, the XP of one more level opens the "
+	              "skills below it (opens names them, progress is toward that); skill_points are unspent per category, what trainers take for actions (npc.options on a "
+	              "trainer)");
 	call.reply(r);
 }
 
@@ -3468,6 +3478,261 @@ void methodRingSelect(CCtrlCall &call)
 	    args);
 }
 
+// *** the team ***
+
+/// A member of the character's team as its team window shows it. SERVER:GROUP:<place> lists the other members (the
+/// character is not among them); the bars are UI:VARIABLES:BARS:TEAM:<place>, of 127, which the bar manager takes from
+/// the member's entity while it is in vision and from the server otherwise (the hit points below 0 while it is dead).
+struct CTeamMember
+{
+	uint Place;
+	uint32 NameId;
+	std::string Name;
+	bool NameArrived;
+	sint32 Hp, Sap, Sta;
+	bool Dead;
+	bool HasPos;
+	double X, Y, Distance;
+	CEntityCL *Entity;
+
+	CTeamMember()
+	    : Place(0)
+	    , NameId(0)
+	    , NameArrived(false)
+	    , Hp(0)
+	    , Sap(0)
+	    , Sta(0)
+	    , Dead(false)
+	    , HasPos(false)
+	    , X(0)
+	    , Y(0)
+	    , Distance(0)
+	    , Entity(nullptr)
+	{
+	}
+};
+
+/// A member farther than this from a kill gets no XP of it, unless the creature fought it (the EGS's
+/// MaxDistanceForXpGain): the attention says a member farther than this from the character is far away, and counts it
+/// near again within s_TeamNear only, so that one walking at that distance is not said far at every step
+const double s_TeamFar = 50.0;
+const double s_TeamNear = 40.0;
+/// The places of the team in the database are 8 (CBarManager::MaxTeamMember); a bound for the walk
+const uint s_TeamPlacesMax = 16;
+/// The team window's invitation and its buttons (interaction.xml, game:onTeamInvation)
+const char *const s_TeamInvitation = "ui:interface:join_team_proposal";
+
+double teamTenths(double v)
+{
+	return floor(v * 10.0 + 0.5) / 10.0;
+}
+
+/// A bar of the team window, of 127, as a percent
+sint32 teamPercent(sint32 bar)
+{
+	return (sint32)floor(bar * 100.0 / 127.0 + 0.5);
+}
+
+/// The member at a place of the team, false for an empty place
+bool teamMember(uint place, CTeamMember &m)
+{
+	const std::string base = toString("SERVER:GROUP:%u", place);
+	if (leafValue(base + ":PRESENT") == 0)
+		return false;
+	m.Place = place;
+	// the name is a string of the server by id: the character's name with its title, as the team window has it
+	m.NameId = (uint32)leafValue(base + ":NAME");
+	std::string name;
+	m.NameArrived = m.NameId != 0 && STRING_MANAGER::CStringManagerClient::instance()->getString(m.NameId, name);
+	if (m.NameArrived)
+		m.Name = CEntityCL::removeTitleAndShardFromName(name);
+	const std::string bars = toString("UI:VARIABLES:BARS:TEAM:%u", place);
+	CCDBNodeLeaf *hp = leaf(bars + ":HP"), *sap = leaf(bars + ":SAP"), *sta = leaf(bars + ":STA");
+	m.Hp = hp != nullptr ? hp->getValue32() : 0;
+	m.Sap = sap != nullptr ? sap->getValue32() : 0;
+	m.Sta = sta != nullptr ? sta->getValue32() : 0;
+	// the member's entity while it is in vision, with a position (as the map takes it: CUIDEntityPositionState)
+	CEntityCL *entity = EntitiesMngr.getEntityByCompressedIndex((TDataSetIndex)leafValue(base + ":UID"));
+	m.Entity = entity != nullptr && entity != UserEntity && entity->firstPositionReceived() ? entity : nullptr;
+	m.Dead = m.Entity != nullptr ? m.Entity->isDead() : m.Hp <= 0;
+	if (m.Entity != nullptr)
+	{
+		m.X = m.Entity->pos().x;
+		m.Y = m.Entity->pos().y;
+		m.HasPos = true;
+	}
+	else
+	{
+		// the server's last report, in millimetres, x in the high 32 bits, as the map reads it; 0 before the first one
+		const sint64 pos = leafValue(base + ":POS");
+		if (pos != 0)
+		{
+			m.X = (sint32)(pos >> 32) / 1000.0;
+			m.Y = (sint32)(uint32)(pos & 0xffffffff) / 1000.0;
+			m.HasPos = true;
+		}
+	}
+	if (m.HasPos && UserEntity != nullptr)
+	{
+		const double dx = m.X - UserEntity->pos().x, dy = m.Y - UserEntity->pos().y;
+		m.Distance = sqrt(dx * dx + dy * dy);
+	}
+	return true;
+}
+
+void listTeam(std::vector<CTeamMember> &members)
+{
+	for (uint place = 0; place < s_TeamPlacesMax && leaf(toString("SERVER:GROUP:%u:PRESENT", place)) != nullptr; ++place)
+	{
+		CTeamMember m;
+		if (teamMember(place, m))
+			members.push_back(m);
+	}
+}
+
+/// A team invitation waiting for the character's answer, the window the game shows for it: its text (arrived false while
+/// the server's text is on its way) and the ids of its buttons; false when none is shown
+bool teamInvitation(std::string &text, bool &arrived, std::string &accept, std::string &decline)
+{
+	CInterfaceGroup *window = dynamic_cast<CInterfaceGroup *>(CWidgetManager::getInstance()->getElementFromId(s_TeamInvitation));
+	if (window == nullptr || !window->getActive())
+		return false;
+	// the window's own lookup: the widget manager's logs every id it does not find
+	const std::string id = s_TeamInvitation;
+	const CViewTextID *view = dynamic_cast<const CViewTextID *>(window->getElement(id + ":content:inside:invitor_name"));
+	arrived = false;
+	text.clear();
+	if (view != nullptr)
+	{
+		if (view->isTextReceived())
+		{
+			text = view->getText();
+			arrived = true;
+		}
+		else
+		{
+			arrived = STRING_MANAGER::CStringManagerClient::instance()->getDynString(view->getTextId(), text);
+		}
+	}
+	const CInterfaceElement *ok = window->getElement(id + ":content:ok_cancel:ok"), *cancel = window->getElement(id + ":content:ok_cancel:cancel");
+	accept = ok != nullptr ? ok->getId() : std::string();
+	decline = cancel != nullptr ? cancel->getId() : std::string();
+	return true;
+}
+
+void methodTeam(CCtrlCall &call)
+{
+	if (!requireInGame(call))
+		return;
+	std::vector<CTeamMember> members;
+	listTeam(members);
+	// the place of the leader, and of the member who leads when the leader leaves: 0xf for the character
+	const uint leader = (uint)leafValue("SERVER:GROUP:LEADER_INDEX", 0xf), successor = (uint)leafValue("SERVER:GROUP:SUCCESSOR_INDEX", 0xf);
+	CJsonValue list = CJsonValue::array();
+	bool arrived = true;
+	for (uint i = 0; i < members.size(); ++i)
+	{
+		const CTeamMember &m = members[i];
+		CJsonValue o = CJsonValue::object();
+		o.set("name", m.NameArrived ? CJsonValue(m.Name) : CJsonValue());
+		arrived = arrived && m.NameArrived;
+		o.set("hp", teamPercent(m.Hp));
+		o.set("sap", teamPercent(m.Sap));
+		o.set("stamina", teamPercent(m.Sta));
+		if (m.Dead)
+			o.set("dead", true);
+		if (m.HasPos)
+		{
+			o.set("x", teamTenths(m.X));
+			o.set("y", teamTenths(m.Y));
+			o.set("distance", teamTenths(m.Distance));
+		}
+		if (m.Entity != nullptr)
+		{
+			o.set("slot", (uint32)m.Entity->slot());
+			o.set("dataset", (uint32)m.Entity->dataSetId());
+		}
+		if (m.Place == leader)
+			o.set("leader", true);
+		if (m.Place == successor)
+			o.set("successor", true);
+		list.push(o);
+	}
+	CJsonValue r = CJsonValue::object();
+	r.set("in_team", !members.empty());
+	if (!members.empty())
+	{
+		r.set("size", (uint32)members.size() + 1);
+		r.set("character", leader == 0xf ? "leader" : (successor == 0xf ? "successor" : "member"));
+	}
+	r.set("members", list);
+	std::string text, accept, decline;
+	bool textArrived = false;
+	if (teamInvitation(text, textArrived, accept, decline))
+	{
+		CJsonValue invitation = CJsonValue::object();
+		invitation.set("text", textArrived ? CJsonValue(text) : CJsonValue());
+		arrived = arrived && textArrived;
+		invitation.set("accept", accept);
+		invitation.set("decline", decline);
+		r.set("invitation", invitation);
+	}
+	if (!arrived)
+		r.set("strings_arrived", false);
+	if (members.empty())
+		r.set("note", "the character is in no team: world.target on a player offers the team invite (invit) among its actions");
+	call.reply(r);
+}
+
+/// What the attention last knew of a member, by the id of its name (its place moves when another member leaves)
+struct CTeamSeen
+{
+	std::string Name;
+	bool Far;
+	bool Dead;
+
+	CTeamSeen()
+	    : Far(false)
+	    , Dead(false)
+	{
+	}
+};
+
+bool s_TeamKnown = false;
+TTime s_TeamKnownAt = 0;
+std::map<uint32, CTeamSeen> s_TeamSeen;
+/// The database brings the team a moment after the character enters the game: members found this soon after the first
+/// look are not said to have joined
+const TTime s_TeamSettle = 10000;
+// the changes the attention says once, until an answer carried them, as the target's actions (worldAttention): in the
+// text teamAttention gave last, then armed with the count of answers once the attention with it was set
+std::vector<std::string> s_TeamBrief;
+uint s_TeamBriefDropped = 0;
+const uint s_TeamBriefMax = 6;
+bool s_TeamBriefInText = false;
+bool s_TeamBriefArmed = false;
+uint64 s_TeamBriefMark = 0;
+
+void forgetTeam()
+{
+	s_TeamKnown = false;
+	s_TeamSeen.clear();
+	s_TeamBrief.clear();
+	s_TeamBriefDropped = 0;
+	s_TeamBriefInText = false;
+	s_TeamBriefArmed = false;
+}
+
+void teamEvent(const char *action, const std::string &name, const CTeamMember *m)
+{
+	CJsonValue e = CJsonValue::object();
+	e.set("action", action);
+	e.set("name", name);
+	if (m != nullptr && m->HasPos)
+		e.set("distance", teamTenths(m->Distance));
+	addEvent("team", e);
+}
+
 } // anonymous namespace
 
 void noteEvent(const std::string &kind, const CJsonValue &data)
@@ -3520,6 +3785,7 @@ void gameLeft()
 	// the lines were said to the character that played
 	s_UnreadChat.clear();
 	s_UnreadDropped = 0;
+	forgetTeam();
 }
 
 std::string chatAttention()
@@ -3559,6 +3825,143 @@ std::string journalAttention()
 	return "journal full (15/15), it takes no new mission until one ends or is abandoned";
 }
 
+std::string teamAttention()
+{
+	s_TeamBriefInText = false;
+	if (UserEntity == nullptr || !FarTP.isIngame() || FarTP.isFarTPInProgress())
+	{
+		forgetTeam();
+		return std::string();
+	}
+	// a loading screen: what is known of the team stays for after it (a teleport away from the team)
+	if (!isInterfaceAvailable())
+		return std::string();
+	std::vector<CTeamMember> members;
+	listTeam(members);
+	const TTime now = CTime::getLocalTime();
+	if (!s_TeamKnown)
+	{
+		s_TeamKnown = true;
+		s_TeamKnownAt = now;
+	}
+	const bool settling = now - s_TeamKnownAt < s_TeamSettle;
+	std::vector<std::string> changes;
+	std::map<uint32, CTeamSeen> seen;
+	std::string dead;
+	for (uint i = 0; i < members.size(); ++i)
+	{
+		const CTeamMember &m = members[i];
+		std::map<uint32, CTeamSeen>::const_iterator was = s_TeamSeen.find(m.NameId);
+		// a member is followed once its name arrived, so that the attention names it
+		if (!m.NameArrived)
+		{
+			if (was != s_TeamSeen.end())
+				seen[m.NameId] = was->second;
+			continue;
+		}
+		CTeamSeen &s = seen[m.NameId];
+		if (was != s_TeamSeen.end())
+			s = was->second;
+		s.Name = m.Name;
+		const bool isFar = m.HasPos && m.Distance > s_TeamFar;
+		if (was == s_TeamSeen.end())
+		{
+			s.Far = isFar;
+			s.Dead = m.Dead;
+			if (!settling)
+			{
+				changes.push_back(m.Name + " joined" + (isFar ? toString(" (%.0f m away)", m.Distance) : std::string()));
+				teamEvent("joined", m.Name, &m);
+			}
+		}
+		else
+		{
+			if (!s.Far && isFar)
+			{
+				s.Far = true;
+				changes.push_back(toString("%s %.0f m away", m.Name.c_str(), m.Distance));
+				teamEvent("far", m.Name, &m);
+			}
+			else if (s.Far && m.HasPos && m.Distance < s_TeamNear)
+			{
+				s.Far = false;
+				teamEvent("near", m.Name, &m);
+			}
+			if (s.Dead != m.Dead)
+			{
+				s.Dead = m.Dead;
+				teamEvent(m.Dead ? "dead" : "alive", m.Name, &m);
+			}
+		}
+		if (m.Dead)
+			dead += (dead.empty() ? "" : ", ") + m.Name;
+	}
+	std::string gone;
+	for (std::map<uint32, CTeamSeen>::const_iterator it = s_TeamSeen.begin(); it != s_TeamSeen.end(); ++it)
+	{
+		if (seen.find(it->first) != seen.end())
+			continue;
+		teamEvent("left", it->second.Name, nullptr);
+		// all of them gone at once is the character leaving, or the team ending: the client does not tell which
+		if (!members.empty())
+			changes.push_back(it->second.Name + " left");
+		else
+			gone += (gone.empty() ? "" : ", ") + it->second.Name;
+	}
+	if (!s_TeamSeen.empty() && members.empty())
+		changes.push_back("no team now" + (gone.empty() ? std::string() : " (was with " + gone + ")"));
+	s_TeamSeen.swap(seen);
+	// an answer carried the changes since the attention that names them was set (teamAttentionSet); new ones wait for
+	// the next answer, with those not carried yet
+	if (s_TeamBriefArmed && getEndpoint() != nullptr && getEndpoint()->getAnswerCount() > s_TeamBriefMark)
+	{
+		s_TeamBrief.clear();
+		s_TeamBriefDropped = 0;
+		s_TeamBriefArmed = false;
+	}
+	if (!changes.empty())
+	{
+		s_TeamBrief.insert(s_TeamBrief.end(), changes.begin(), changes.end());
+		s_TeamBriefArmed = false;
+		if (s_TeamBrief.size() > s_TeamBriefMax)
+		{
+			s_TeamBriefDropped += (uint)s_TeamBrief.size() - s_TeamBriefMax;
+			s_TeamBrief.erase(s_TeamBrief.begin(), s_TeamBrief.end() - s_TeamBriefMax);
+		}
+	}
+	std::string text;
+	if (!dead.empty())
+		text = dead + " dead";
+	for (uint i = 0; i < s_TeamBrief.size(); ++i)
+		text += (text.empty() ? "" : ", ") + s_TeamBrief[i];
+	if (s_TeamBriefDropped > 0)
+		text += toString(" and %u earlier changes (team events)", s_TeamBriefDropped);
+	if (!text.empty())
+		text = "team: " + text + (s_TeamBrief.empty() ? std::string() : std::string(" (team.list)"));
+	s_TeamBriefInText = !s_TeamBrief.empty();
+	// an invitation waits for the character's answer for as long as its window is shown
+	std::string invitation, accept, decline;
+	bool arrived = false;
+	if (teamInvitation(invitation, arrived, accept, decline))
+	{
+		std::string about = "team invitation " + (arrived ? "\"" + invitation + "\"" : std::string("(its text on its way)"));
+		if (!accept.empty() && !decline.empty())
+			about += " (ui.click " + accept + " accepts, " + decline + " declines)";
+		text += (text.empty() ? "" : "; ") + about;
+	}
+	return text;
+}
+
+void teamAttentionSet()
+{
+	// the answers counted from now on carry the changes of the team, when the attention names them
+	if (s_TeamBriefInText && !s_TeamBriefArmed && getEndpoint() != nullptr)
+	{
+		s_TeamBriefMark = getEndpoint()->getAnswerCount();
+		s_TeamBriefArmed = true;
+	}
+}
+
 void registerGameMethods(CCtrlEndpoint &endpoint)
 {
 	endpoint.addMethod(new CCtrlFunctionMethod("web.list", "The in-game browser views: id, URL, title, whether a page is loading, whether it is shown. all includes the hidden ones.",
@@ -3585,7 +3988,8 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(new CCtrlFunctionMethod("missions.list",
 	    "The journal, the character's missions (journal 'character', index 0 to 14) and the group's, the team's missions and then the guild's (journal 'group', index 15 and on): each with its "
 	    "index (the one CSR commands take), title, detail, finished (0 under way, 1 succeeded, 2 failed; state says it in words), goals and compass targets (title, and x, y in world "
-	    "metres as world.self gives positions). strings_arrived false means some "
+	    "metres as world.self gives positions), the ones the game's compass menu and map show: a target stays until the mission's script removes it, so an "
+	    "earlier step's NPC may still be among them, and a finished mission keeps its targets until it leaves the journal. strings_arrived false means some "
 	    "text is on its way: ask again. character_journal counts the character's 15 places: a finished mission keeps its place until it is removed "
 	    "(ah.run mission_abandon with its index), and a full journal takes no new mission.",
 	    CCtrlSchema(), true, methodMissions));
@@ -3627,12 +4031,24 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	        .number("wait", "Seconds to wait for the answer (5 by default, 30 at most)."),
 	    false, methodNpcChoose, pollNpc));
 	endpoint.addMethod(newMethod("skills.list",
-	    "The character's skills as its skills window shows them, from the roots down: code, name, level (with buffs), base (without, when it differs), max (where "
-	    "the skill ends and the skills below it open), progress (percent toward the next level, below max) and parent. By default the trained ones only; all adds "
+	    "The character's skills as its skills window shows them, from the roots down: code, name, level (with buffs), base (without, when it differs), max (the "
+	    "skill's last level), progress (percent toward the next level) and parent. At max, the skill still takes XP while the skills below it are not open: the "
+	    "XP of one more level opens them at max + 1, and the skill has opens (their codes) and progress toward that; a skill at max without opens takes no more "
+	    "XP. By default the trained ones only; all adds "
 	    "those the window shows at 0; contains filters by name or code. skill_points: the unspent skill points per category (fight, magic, craft, harvest), "
 	    "which trainers take, as the windows show them.",
 	    CCtrlSchema().boolean("all", "Also the skills the window shows at 0.").str("contains", "Only skills whose name or code contains this, without case."), true,
 	    methodSkills));
+	endpoint.addMethod(newMethod("team.list",
+	    "The character's team as its team window shows it: in_team; size (with the character) and character (leader, successor or member); members, the "
+	    "others, each with name, hp, sap and stamina (percents of its maximum, from the window's bars; hp below 0 while dead), dead, x, y and distance in "
+	    "metres from the character (from its entity while it is in vision, which gives slot and dataset, else the server's last report of its position; none "
+	    "before the first), leader, and successor (who leads when the leader leaves). invitation: a team invitation waiting for the character's answer, the "
+	    "window the game shows for it, with its text and the buttons accept and decline to ui.click (an invitation the character sent is the other player's to "
+	    "answer: the client knows nothing of it). A member farther than 50 m from a kill gets no XP of it unless the creature fought it: the attention says "
+	    "once when a member joins, leaves or goes farther than 50 m from the character (it counts as near again within 40 m), and while a member is dead or "
+	    "an invitation waits; each change is a team event (get_events kinds team: action joined, left, far, near, dead or alive, with name and distance).",
+	    CCtrlSchema(), true, methodTeam));
 	// marking the lines read changes what the attention of the driving tool says: it takes the lease
 	endpoint.addMethod(newMethod("chat.unread",
 	    "The player chat lines not read yet, oldest first: every channel (tell, team, guild, region, universe, say, shout, dyn), from players only (not the "

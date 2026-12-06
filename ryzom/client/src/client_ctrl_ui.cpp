@@ -2308,6 +2308,9 @@ void trackWindows()
 	std::string world = worldAttention();
 	if (!world.empty())
 		attention += (attention.empty() ? "" : "; ") + world;
+	std::string team = teamAttention();
+	if (!team.empty())
+		attention += (attention.empty() ? "" : "; ") + team;
 	// what players said to the character and it has not read yet (chat.unread reads it)
 	std::string chat = chatAttention();
 	if (!chat.empty())
@@ -2320,6 +2323,7 @@ void trackWindows()
 		attention += (attention.empty() ? "" : "; ") + bar;
 	setAttention(attention);
 	worldAttentionSet();
+	teamAttentionSet();
 	if (modalId != s_ShownModal)
 	{
 		// one modal window in the place of another: the first closed

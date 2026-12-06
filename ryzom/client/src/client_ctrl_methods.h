@@ -98,6 +98,14 @@ std::string chatAttention();
 /// A full journal, for the attention of every answer: "journal full (15/15): ..." while the character's 15 places are
 /// taken, as it then takes no new mission; empty otherwise (client_ctrl_game.cpp)
 std::string journalAttention();
+/// The character's team, for the attention of every answer: "team: Brandal dead, Kaemonc joined, Kaemona 230 m away
+/// (team.list)": the dead members while they are dead, the changes (joined, left, farther than 50 m) until an answer
+/// carried them, and a team invitation while it waits; each change is a team event too. Empty when there is nothing to
+/// say (client_ctrl_game.cpp)
+std::string teamAttention();
+/// The attention with the text of teamAttention was set: the changes it names count as said once an answer is made from
+/// now on
+void teamAttentionSet();
 /// An event the client reports (a chat line, a system message): the game methods keep the player chat not read yet
 /// and what an NPC they talk to says (client_ctrl_game.cpp)
 void noteEvent(const std::string &kind, const NLMISC::CJsonValue &data);
