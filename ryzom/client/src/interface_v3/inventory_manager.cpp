@@ -27,6 +27,7 @@
 #include "interface_manager.h"
 #include "bot_chat_page_trade.h"
 #include "bot_chat_page_all.h"
+#include "player_trade.h"
 #include "nel/gui/group_container.h"
 #include "nel/gui/group_menu.h"
 #include "nel/misc/cdb_leaf.h"
@@ -552,6 +553,9 @@ void CInventoryManager::init()
 			ICDBNode::CTextId textId;
 			nodeTS->addObserver(&_DBTradeInfoObs, textId);
 		}
+
+		// the answers of the server to the items the client asks to put in the exchange
+		PlayerTrade.initServerGiveObserver();
 
 		// Init All Version obs
 		for(uint i=0;i<NumInventories;i++)

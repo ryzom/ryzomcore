@@ -604,6 +604,7 @@ static void openStackItem(CCtrlBase *pCaller, CDBCtrlSheet *pCSSrc, CDBCtrlSheet
 			NLGUI::CDBManager::getInstance()->getDbProp("LOCAL:EXCHANGE:ACCEPTED")->setValue32(0);
 
 			// send msg to server
+			PlayerTrade.onAddSent(dest->getIndexInDB(), (uint32)dest->getSheetId());
 			sendExchangeAddToServer((uint16)src->getIndexInDB(), (uint8)dest->getIndexInDB(), (uint16)quantitySrc);
 		}
 		else
@@ -619,6 +620,7 @@ static void openStackItem(CCtrlBase *pCaller, CDBCtrlSheet *pCSSrc, CDBCtrlSheet
 		CInterfaceManager *pIM = CInterfaceManager::getInstance();
 		if (!exchangeSlot) return;
 		PlayerTrade.restoreItem(exchangeSlot);
+		PlayerTrade.forgetAdd(exchangeSlot->getIndexInDB());
 
 		// user changed the proposal => reset the local ACCEPTED db
 		NLGUI::CDBManager::getInstance()->getDbProp("LOCAL:EXCHANGE:ACCEPTED")->setValue32(0);
@@ -714,6 +716,7 @@ static void validateStackItem(CDBCtrlSheet *pCSSrc, CDBCtrlSheet *pCSDst, sint32
 				NLGUI::CDBManager::getInstance()->getDbProp("LOCAL:EXCHANGE:ACCEPTED")->setValue32(0);
 
 				// send msg to server
+				PlayerTrade.onAddSent(pCSDst->getIndexInDB(), (uint32)pCSDst->getSheetId());
 				sendExchangeAddToServer((uint16)pCSSrc->getIndexInDB(), (uint8)pCSDst->getIndexInDB(), (uint16)val);
 			}
 		}

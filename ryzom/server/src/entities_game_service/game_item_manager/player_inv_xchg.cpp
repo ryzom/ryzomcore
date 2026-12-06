@@ -75,38 +75,44 @@ bool CExchangeView::putItemInExchange(uint32 bagSlot, uint32 exchangeSlot, uint3
 
 	CGameItemPtr item = getInventory()->getItem(bagSlot);
 	if (item == NULL)
+	{
+		// the client showed an item in a bag slot that is empty here: its view of the bag differs from the server's
+		nlwarning("<CExchangeView::putItemInExchange> %s: bag slot %u is empty, exchange slot %u is sent back as it is",
+		    getCharacter()->getId().toString().c_str(), bagSlot, exchangeSlot);
+		updateExchangeSlot(exchangeSlot);
 		return false;
+	}
 
 	quantity = std::min(quantity, item->getNonLockedStackSize());
 	if (quantity == 0)
-		return false;
+		return refuseItemInExchange(bagSlot, exchangeSlot, "nothing of the stack is free (locked)");
 
 	const CStaticItem * form = item->getStaticForm();
 	if (form == NULL)
-		return false;
+		return refuseItemInExchange(bagSlot, exchangeSlot, "the item has no sheet");
 
 	// if it is an exchange between 2 players
 	// do not permit exchange of non dropable items, but pet animal ticket are NoDrop item but must ne exchangeable
 	if (!item->getMovable() && _InterlocutorView != NULL && form->Family != ITEMFAMILY::PET_ANIMAL_TICKET && (!form->DropOrSell || item->getUnMovable()))
-		return false;
+		return refuseItemInExchange(bagSlot, exchangeSlot, "the item cannot be dropped or sold");
 
 	// Can't trade items locked by owner
 	if (item->getLockedByOwner())
-		return false;
+		return refuseItemInExchange(bagSlot, exchangeSlot, "the item is locked by its owner");
 
 	// Can't trade an item that is worn or held, it has to be taken off first
 	if (item->getRefInventory() != NULL)
-		return false;
+		return refuseItemInExchange(bagSlot, exchangeSlot, "the item is worn or held");
 
 	// You cannot exchange genesis named items
 	if (item->getPhraseId().find("genesis_") == 0)
 	{
 		nlwarning("Character %s tries to sell '%s'", getCharacter()->getId().toString().c_str(), item->getPhraseId().c_str() );
-		return false;
+		return refuseItemInExchange(bagSlot, exchangeSlot, "the item is a genesis named item");
 	}
 
 	if( getCharacter()->isAnActiveXpCatalyser(item) )
-		return false;
+		return refuseItemInExchange(bagSlot, exchangeSlot, "the item is the active xp catalyser");
 
 	if (getExchangeItem(exchangeSlot) != NULL)
 	{
@@ -115,7 +121,7 @@ bool CExchangeView::putItemInExchange(uint32 bagSlot, uint32 exchangeSlot, uint3
 
 	// check that a pet animal can be given to the interlocutor
 	if (isPetTicket(form->Type) && _InterlocutorView != NULL && !canGivePetTicket(item))
-		return false;
+		return refuseItemInExchange(bagSlot, exchangeSlot, "the pet animal cannot be given");
 
 	_ExchangeSlots[exchangeSlot].BagSlot = bagSlot;
 	_ExchangeSlots[exchangeSlot].Quantity = quantity;
@@ -125,6 +131,18 @@ bool CExchangeView::putItemInExchange(uint32 bagSlot, uint32 exchangeSlot, uint3
 
 	updateExchangeSlot(exchangeSlot);
 	return true;
+}
+
+// ****************************************************************************
+bool CExchangeView::refuseItemInExchange(uint32 bagSlot, uint32 exchangeSlot, const char *reason)
+{
+	nldebug("<CExchangeView::putItemInExchange> %s: bag slot %u refused for exchange slot %u: %s",
+	    getCharacter()->getId().toString().c_str(), bagSlot, exchangeSlot, reason);
+
+	// The client shows the item in the exchange slot as soon as it asks: send the slot as it is here, so that the
+	// client shows what the server holds and the trade is never validated on two different views.
+	updateExchangeSlot(exchangeSlot);
+	return false;
 }
 
 // BRIANCODE - to support automatic building of mission object exchanges

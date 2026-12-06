@@ -1144,6 +1144,10 @@ public:
 	///invalidate an exchange
 	void invalidateExchange();
 
+	/// the offer of this character changed in an exchange with a player: give it a new id, which the partner's
+	/// client sends back when it accepts, so that an accept made before the change reached it is not taken
+	void exchangeOfferChanged();
+
 	/// return last tp coordinate received
 	const SGameCoordinate& getTpCoordinate() const;
 

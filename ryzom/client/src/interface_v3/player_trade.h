@@ -21,6 +21,7 @@
 
 #include <vector>
 #include "nel/misc/types_nl.h"
+#include "nel/misc/cdb.h"
 
 
 
@@ -32,17 +33,41 @@ class CPlayerTrade
 public:
 	enum { NumTradeSlot = 8 };
 
-	CPlayerTrade() {BotChatGiftContext= false;}
+	CPlayerTrade();
 
 	// Put item to exchange, and remove ALL previous slot (even if same item type exchanged...)
 	void putItemInExchange(CDBCtrlSheet *inventorySlot, CDBCtrlSheet *exchangeSlot, uint quantitySrc);
 	void restoreItem(CDBCtrlSheet *exchangeSlot);
 	void restoreAllItems();
+
+	// Observe the give slots the server sends (once the database exists)
+	void initServerGiveObserver();
+	// The client asked the server to put an item of this sheet in a give slot (EXCHANGE:ADD)
+	void onAddSent(uint exchangeSlot, uint32 sheetId);
+	// The client took the item of a give slot back, or the exchange ends: no answer is awaited for it any more
+	void forgetAdd(uint exchangeSlot);
+	// The server sent give slots: for each one that answers an item the client asked for (its INFO_VERSION changed
+	// since), tell the player when the server holds another item there, which means it refused that one
+	void onServerGiveSlots();
 	// get an exchange slot from its index
 	static CDBCtrlSheet *getExchangeItem(uint index);
 
 	// true if currently used in BotChaftGift context
 	bool			BotChatGiftContext;
+
+private:
+	// sheet of the item asked for in each give slot, 0 when no answer is awaited
+	uint32 _PendingAddSheet[NumTradeSlot];
+	// INFO_VERSION of the give slot sent by the server when the item was asked for
+	uint32 _PendingAddVersion[NumTradeSlot];
+
+	// called once a whole update of the server database is read, so the sheet and version of a slot agree
+	class CServerGiveObs : public NLMISC::ICDBNode::IPropertyObserver
+	{
+	public:
+		virtual void update(NLMISC::ICDBNode *node) NL_OVERRIDE;
+	};
+	CServerGiveObs _ServerGiveObs;
 };
 
 // the instance to manage player trade

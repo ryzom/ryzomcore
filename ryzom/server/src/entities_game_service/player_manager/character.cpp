@@ -11926,6 +11926,15 @@ void CCharacter::acceptExchange(uint8 exchangeId)
 				CBankAccessor_PLR::getEXCHANGE().setACCEPTED(c->_PropertyDatabase, true);
 			}
 		}
+		else if (isExchanging() && c->isExchanging())
+		{
+			// the client accepted an offer of the partner that has changed since: it is not taken, and the accept
+			// button comes back on the client, which shows the changed offer to accept again
+			nldebug("CCharacter::acceptExchange : %s accepted offer %u of %s, which is at offer %u now",
+			    _Id.toString().c_str(), (uint)exchangeId, c->getId().toString().c_str(), (uint)c->_ExchangeId);
+			_ExchangeAccepted = false;
+			CBankAccessor_PLR::getEXCHANGE().setFORCE_REFUSE(_PropertyDatabase, (CBankAccessor_PLR::getEXCHANGE().getFORCE_REFUSE(_PropertyDatabase) + 1) & 0xf);
+		}
 	}
 	else if (_CurrentInterlocutor.getType() == RYZOMID::npc)
 	{
@@ -12319,6 +12328,21 @@ void CCharacter::invalidateExchange()
 }
 
 //-----------------------------------------------
+// exchangeOfferChanged
+//
+//-----------------------------------------------
+void CCharacter::exchangeOfferChanged()
+{
+	// the partner's client gets the id with the changed offer, a bot has none
+	if (_CurrentInterlocutor.getType() != RYZOMID::player)
+		return;
+	CCharacter *trader = PlayerManager.getChar(_CurrentInterlocutor);
+	if (trader == NULL)
+		return;
+	CBankAccessor_PLR::getEXCHANGE().setID(trader->_PropertyDatabase, ++_ExchangeId);
+}
+
+//-----------------------------------------------
 // removeExchangeItems
 //
 //-----------------------------------------------
@@ -12455,9 +12479,8 @@ void CCharacter::exchangeMoney(const uint64 &money)
 		{
 //			c->_PropertyDatabase.setProp( "EXCHANGE:MONEY", quantity );
 			CBankAccessor_PLR::getEXCHANGE().setMONEY(c->_PropertyDatabase, quantity );
-//			c->_PropertyDatabase.setProp( "EXCHANGE:ID", ++_ExchangeId );
-			CBankAccessor_PLR::getEXCHANGE().setID(c->_PropertyDatabase, ++_ExchangeId );
 		}
+		exchangeOfferChanged();
 
 		invalidateExchange();
 	}

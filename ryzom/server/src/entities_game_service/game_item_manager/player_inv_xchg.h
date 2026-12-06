@@ -93,6 +93,9 @@ private:
 	/// helper: used to update client when an exchange slot changes
 	void updateExchangeSlot(uint32 exchangeSlot);
 
+	/// helper: refuse an item put in exchange, send the exchange slot as it is to the client and return false
+	bool refuseItemInExchange(uint32 bagSlot, uint32 exchangeSlot, const char *reason);
+
 	/// return true if item is a pet animal ticket
 	bool isPetTicket(ITEM_TYPE::TItemType itemType) const;
 

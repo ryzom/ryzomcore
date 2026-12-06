@@ -51,6 +51,63 @@ extern void contextHelp (const std::string &help);
 // MEMBER FUNCTIONS //
 //////////////////////
 
+CPlayerTrade::CPlayerTrade()
+{
+	BotChatGiftContext = false;
+	for (uint k = 0; k < NumTradeSlot; ++k)
+	{
+		_PendingAddSheet[k] = 0;
+		_PendingAddVersion[k] = 0;
+	}
+}
+
+void CPlayerTrade::initServerGiveObserver()
+{
+	// init runs again for each game session, and the database may be the same one
+	NLGUI::CDBManager::getInstance()->removeBranchObserver("SERVER:EXCHANGE:GIVE", &_ServerGiveObs);
+	NLGUI::CDBManager::getInstance()->addBranchObserver("SERVER:EXCHANGE:GIVE", &_ServerGiveObs);
+}
+
+void CPlayerTrade::onAddSent(uint exchangeSlot, uint32 sheetId)
+{
+	if (exchangeSlot >= NumTradeSlot)
+		return;
+	CCDBNodeLeaf *version = NLGUI::CDBManager::getInstance()->getDbProp(toString("SERVER:EXCHANGE:GIVE:%u:INFO_VERSION", exchangeSlot), false);
+	_PendingAddSheet[exchangeSlot] = version != nullptr ? sheetId : 0;
+	_PendingAddVersion[exchangeSlot] = version != nullptr ? (uint32)version->getValue32() : 0;
+}
+
+void CPlayerTrade::forgetAdd(uint exchangeSlot)
+{
+	if (exchangeSlot < NumTradeSlot)
+		_PendingAddSheet[exchangeSlot] = 0;
+}
+
+void CPlayerTrade::onServerGiveSlots()
+{
+	for (uint k = 0; k < NumTradeSlot; ++k)
+	{
+		if (_PendingAddSheet[k] == 0)
+			continue;
+		CCDBNodeLeaf *version = NLGUI::CDBManager::getInstance()->getDbProp(toString("SERVER:EXCHANGE:GIVE:%u:INFO_VERSION", k), false);
+		CCDBNodeLeaf *sheet = NLGUI::CDBManager::getInstance()->getDbProp(toString("SERVER:EXCHANGE:GIVE:%u:SHEET", k), false);
+		if (version == nullptr || sheet == nullptr || (uint32)version->getValue32() == _PendingAddVersion[k])
+			continue;
+
+		// the server sent the slot since the item was asked for: it holds that item, or it refused it and sent the
+		// slot back as it holds it, which the slot shows once the client is in step with the server
+		uint32 asked = _PendingAddSheet[k];
+		_PendingAddSheet[k] = 0;
+		if ((uint32)sheet->getValue32() != asked)
+			CInterfaceManager::getInstance()->displaySystemInfo(CI18N::get("uiCannotExchangeItem"), "CHK");
+	}
+}
+
+void CPlayerTrade::CServerGiveObs::update(ICDBNode * /* node */)
+{
+	PlayerTrade.onServerGiveSlots();
+}
+
 
 void CPlayerTrade::putItemInExchange(CDBCtrlSheet *src, CDBCtrlSheet *dest, uint quantityMove)
 {
@@ -166,6 +223,7 @@ void CPlayerTrade::restoreAllItems()
 	for(uint k = 0; k < NumTradeSlot; ++k)
 	{
 		restoreItem(getExchangeItem(k));
+		forgetAdd(k);
 	}
 }
 

@@ -956,7 +956,8 @@ void CCharacter::equipCharacter(INVENTORIES::TInventory dstInvId, uint32 dstSlot
 	CGameItemPtr item = bagInv->getItem(bagSlot);
 	if (item == NULL)
 	{
-		nlwarning("bag slot %u is empty", bagSlot);
+		nlwarning("%s: bag slot %u is empty, nothing to equip in %s slot %u",
+		    _Id.toString().c_str(), bagSlot, INVENTORIES::toString(dstInvId).c_str(), dstSlot);
 		return;
 	}
 
@@ -1478,6 +1479,11 @@ void CCharacter::itemBagToExchange(uint32 bagSlot, uint32 exchangeSlot, uint32 q
 	{
 		checkBotGift();
 	}
+	else
+	{
+		// the offer has a new id even when the item is refused, which can empty the slot (a pet ticket put over another item)
+		exchangeOfferChanged();
+	}
 }
 
 // ****************************************************************************
@@ -1501,6 +1507,10 @@ void CCharacter::itemExchangeToBag(uint32 exchangeSlot)
 	if (exchangeWithBot)
 	{
 		checkBotGift();
+	}
+	else
+	{
+		exchangeOfferChanged();
 	}
 }
 
