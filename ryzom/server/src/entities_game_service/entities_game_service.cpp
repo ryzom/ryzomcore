@@ -1952,6 +1952,8 @@ void CPlayerService::release()
 
 	EGSPD::release();
 
+	// the item vector is destroyed with the static data at the exit, where no item may be in an inventory anymore
+	CGameItem::releaseInventoryLinks();
 
 	// dump the instance counter
 	if (!packingSheets) ICommand::execute("displayInstanceCounter", *NLMISC::InfoLog);

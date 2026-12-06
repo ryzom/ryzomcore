@@ -19,6 +19,8 @@
 
 #include "stdpch.h"
 
+#include <typeinfo>
+
 #include "game_item_manager/game_item.h"
 #include "game_item_manager/game_item_manager.h"
 #include "game_item_manager/weapon_craft_parameters.h"
@@ -1808,6 +1810,94 @@ void CGameItem::deleteItem(CGameItem *item)
 	_FirstFreeItem = idx;
 }
 
+
+//-----------------------------------------------
+// releaseInventoryLinks :
+//
+//-----------------------------------------------
+void CGameItem::releaseInventoryLinks()
+{
+	// the links of the allocated items to each inventory, every link holds a reference on it
+	typedef std::map<CInventoryBase *, sint> TLinkCount;
+	TLinkCount links;
+	for (uint32 idx = 1; idx < _Items.size(); ++idx)
+	{
+		const CGameItemEntry &entry = _Items[idx];
+		if (entry.AllocatorNext != 0)
+			continue;
+		const CGameItem &item = entry;
+		if (item._Inventory != NULL)
+			++links[item._Inventory.getPtr()];
+		if (item._RefInventory != NULL)
+			++links[item._RefInventory.getPtr()];
+	}
+	if (links.empty())
+		return;
+
+	// the vector holds the inventories while their items are taken out, clearing it deletes the inventories that
+	// nothing else holds: those with no more references than links of items
+	std::vector<CInventoryPtr> inventories;
+	std::vector<bool> heldByItemsOnly;
+	for (TLinkCount::const_iterator it = links.begin(); it != links.end(); ++it)
+	{
+		heldByItemsOnly.push_back(it->first->getRefCount() == it->second);
+		inventories.push_back(it->first);
+	}
+
+	uint32 nbHeldInventories = 0, nbHeldItems = 0, nbItemsOnlyInventories = 0, nbItemsOnlyItems = 0;
+	std::map<std::string, uint32> itemsOnlyByClass;
+	for (uint i = 0; i < inventories.size(); ++i)
+	{
+		const uint32 nbItems = inventories[i]->releaseItems();
+		if (heldByItemsOnly[i])
+		{
+			++nbItemsOnlyInventories;
+			nbItemsOnlyItems += nbItems;
+			++itemsOnlyByClass[typeid(*inventories[i]).name()];
+		}
+		else
+		{
+			++nbHeldInventories;
+			nbHeldItems += nbItems;
+		}
+	}
+
+	// an item still linked names an inventory that does not list it in the slot it gives (the links are cleared
+	// directly: the checks of setInventory() would stop on such a link)
+	uint32 nbWrongLinks = 0;
+	for (uint32 idx = 1; idx < _Items.size(); ++idx)
+	{
+		CGameItemEntry &entry = _Items[idx];
+		if (entry.AllocatorNext != 0)
+			continue;
+		CGameItem &item = entry;
+		if (item._Inventory != NULL)
+		{
+			if (nbWrongLinks < 20)
+				nlwarning("Item %s (%s) names an inventory that does not list it in slot %u", item._ItemId.toString().c_str(), item._SheetId.toString().c_str(), item._InventorySlot);
+			item._Inventory = NULL;
+			item._InventorySlot = INVENTORIES::INVALID_INVENTORY_SLOT;
+			++nbWrongLinks;
+		}
+		if (item._RefInventory != NULL)
+		{
+			if (nbWrongLinks < 20)
+				nlwarning("Item %s (%s) names a reference inventory that does not list it in slot %u", item._ItemId.toString().c_str(), item._SheetId.toString().c_str(), item._RefInventorySlot);
+			item._RefInventory = NULL;
+			item._RefInventorySlot = INVENTORIES::INVALID_INVENTORY_SLOT;
+			++nbWrongLinks;
+		}
+	}
+	inventories.clear();
+
+	std::string byClass;
+	for (std::map<std::string, uint32>::const_iterator it = itemsOnlyByClass.begin(); it != itemsOnlyByClass.end(); ++it)
+		byClass += toString(" %s: %u,", it->first.c_str(), it->second);
+	if (!byClass.empty())
+		byClass.resize(byClass.size() - 1);
+	nlinfo("Took %u items out of %u inventories of characters, creatures and other owners, %u items out of %u inventories that only their items held (%s), and removed %u wrong links",
+		nbHeldItems, nbHeldInventories, nbItemsOnlyItems, nbItemsOnlyInventories, byClass.empty() ? "none" : byClass.c_str() + 1, nbWrongLinks);
+}
 
 //-----------------------------------------------
 // dumpGameItemStats :

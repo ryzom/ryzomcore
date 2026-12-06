@@ -694,6 +694,31 @@ void CInventoryBase::clearInventory()
 }
 
 // ****************************************************************************
+uint32 CInventoryBase::releaseItems()
+{
+	uint32 nbItems = 0;
+	for (uint32 slot = 0; slot < _Items.size(); ++slot)
+	{
+		if (_Items[slot] == NULL)
+			continue;
+
+		// unlink the item first: when this slot holds its last reference, the item is freed at once and must be in
+		// no inventory then
+		CGameItem *item = _Items[slot]();
+		if (item->getInventory().getPtr() == this)
+			item->setInventory(CInventoryPtr(NULL), INVENTORIES::INVALID_INVENTORY_SLOT);
+		if (item->getRefInventory().getPtr() == this)
+			item->setRefInventory(CInventoryPtr(NULL), INVENTORIES::INVALID_INVENTORY_SLOT);
+		_Items[slot] = NULL;
+		++_FreeSlotCount;
+		++nbItems;
+	}
+	_InventoryWeight = 0;
+	_InventoryBulk = 0;
+	return nbItems;
+}
+
+// ****************************************************************************
 void CInventoryBase::forceViewUpdateOfSlot(uint32 slot)
 {
 	TViewCont::iterator first(_InventoryViews.begin()), last(_InventoryViews.end());

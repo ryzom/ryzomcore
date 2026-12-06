@@ -171,6 +171,12 @@ public:
 	/// Empty the inventory, deleting all contained items (or unreferencing for ref inventory)
 	virtual void clearInventory();
 
+	/** Take the items out of the inventory without telling the views, at the release of the service (see
+	 *	CGameItem::releaseInventoryLinks). An item that nothing else holds is freed.
+	 *	Return the number of items taken out.
+	 */
+	uint32 releaseItems();
+
 	/// Force an update of the given slot for all views associated to the inventory
 	void forceViewUpdateOfSlot(uint32 slot);
 

@@ -763,6 +763,15 @@ private:
 public:
 	static std::string showItemsStats();
 
+	/** At the release of the service, takes every item out of the inventories, after the managers are released and
+	 *	the characters saved. The item vector is a static destroyed at the exit, block after block, and an item holds
+	 *	its inventory: the destruction of the last item of an inventory that nothing else holds anymore (an item holds
+	 *	its inventory and the inventory its items, so such an inventory is never deleted on its own) deleted the
+	 *	inventory there, which released items already destroyed and freed with their block.
+	 *	Logs how many inventories of each kind only their items held.
+	 */
+	static void releaseInventoryLinks();
+
 private :
 	//--------------------------------------------------------------------
 	// ctors and dtors are now private for better control over allocation etc
