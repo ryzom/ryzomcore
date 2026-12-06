@@ -2978,22 +2978,6 @@ class CHandlerInvDropTo : public IActionHandler
 	{
 		CInterfaceManager *pIM = CInterfaceManager::getInstance();
 
-		// an item of a give slot of an exchange dropped on a bag list goes back to the bag, as when it is let go where
-		// nothing takes it (the slot's oncannotdrop): the bag list accepts it, and the drag of an exchange slot is not an
-		// inventory drag that the rest of this handler moves
-		{
-			CDBCtrlSheet *pCSSrc = dynamic_cast<CDBCtrlSheet *>(CWidgetManager::getInstance()->getElementFromId(getParam(Params, "src")));
-			CDBGroupListSheetBag *pListText = dynamic_cast<CDBGroupListSheetBag *>(pCaller);
-			CDBGroupIconListBag *pListIcon = dynamic_cast<CDBGroupIconListBag *>(pCaller);
-			const bool toBag = (pListText != nullptr && pListText->getInvType() == CInventoryManager::InvBag)
-			    || (pListIcon != nullptr && pListIcon->getInvType() == CInventoryManager::InvBag);
-			if (pCSSrc != nullptr && toBag && pCSSrc->getSecondIndexInDB() == INVENTORIES::exchange && pCSSrc->getSheetId() != 0)
-			{
-				CAHManager::getInstance()->runActionHandler("put_exchange_item_to_bag", pCSSrc);
-				return;
-			}
-		}
-
 		// Check that we have drag'n'drop from inventory (list or slot)
 		// Or if we have launched the choose_bag modal
 		// To prevent other things to happens
