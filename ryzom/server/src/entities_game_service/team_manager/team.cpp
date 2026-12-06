@@ -653,25 +653,25 @@ void CTeam::setLeader(CEntityId id, bool bMessage)
 		TeamManager.updateTargetsOfCharacter(id);
 	}
 
+	const CEntityId formerLeaderId = _LeaderId;
 	_LeaderId = id;
 
 	// Move new leader to top of list
 	_TeamMembers.remove(_LeaderId);
 	_TeamMembers.insert(_TeamMembers.begin(), _LeaderId);
 
-	// inform the new leader
-	SM_STATIC_PARAMS_1(params1, STRING_MANAGER::player);		
-	params1[0].setEId( id );
+	// inform the new leader (the phrase names the former leader)
+	SM_STATIC_PARAMS_1(params1, STRING_MANAGER::player);
+	params1[0].setEId(formerLeaderId);
 	PHRASE_UTILITIES::sendDynamicSystemMessage(TheDataset.getDataSetRow(_LeaderId), "TEAM_YOU_NEW_LEADER", params1);
 
-	// inform the group 
-	SM_STATIC_PARAMS_2(params, STRING_MANAGER::player, STRING_MANAGER::player);		
-	params[0].setEId( id );
+	// inform the group, the former leader too if still in it (the phrase names the former and the new leader)
+	SM_STATIC_PARAMS_2(params, STRING_MANAGER::player, STRING_MANAGER::player);
+	params[0].setEId(formerLeaderId);
 	params[1].setEId( _LeaderId );
 
 	set<CEntityId> exclude;
-	exclude.insert( _LeaderId );
-	exclude.insert( id );
+	exclude.insert(_LeaderId);
 	sendDynamicMessageToMembers("TEAM_NEW_LEADER", params, exclude);
 
 	// New leader was successor, choose a new successor
