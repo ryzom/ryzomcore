@@ -12689,11 +12689,14 @@ void CCharacter::cancelStaticActionInProgress(STATIC_ACT_TYPES::TStaticActTypes 
 		endHarvest();
 	}
 
-	if ( cancelLoot )
+	// Sitting and equipping (cancelLoot false) keep the loot and the exchange open; any other action ends them.
+	if (cancelLoot)
+	{
 		pickUpItemClose();
-	else if ( isExchanging() )
+		abortExchange(ExchangeEndOtherAction);
+	}
+	else if (isExchanging())
 		noMoreActions = false;
-	abortExchange();
 
 	if ( (! cancelBotChat) &&
 		 (_CurrentInterlocutor != CEntityId::Unknown && _CurrentInterlocutor.getType() != RYZOMID::player) )
