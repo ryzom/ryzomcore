@@ -3477,8 +3477,6 @@ void CCharacter::setTarget( const CEntityId &targetId, bool sendMessage )
 
 	CR2GiveItem::getInstance().onUntarget( this, _Target() );
 
-	removeTargetingChar( _Target() );
-
 	CEntityBase * target = CEntityBaseManager::getEntityBasePtr( targetId );
 	if( target )
 	{
@@ -3493,7 +3491,6 @@ void CCharacter::setTarget( const CEntityId &targetId, bool sendMessage )
 		TDataSetRow rowId = TheDataset.getDataSetRow(targetId);
 		if ( TheDataset.isAccessible( rowId ) )
 		{
-			addTargetingChar(rowId);
 			// get contextual properties and check targetable
 			const CMirrorPropValue<TYPE_CONTEXTUAL> contextualProperties(TheDataset, rowId, DSPropertyCONTEXTUAL );
 			const CProperties prop(contextualProperties.getValue());
@@ -3503,6 +3500,8 @@ void CCharacter::setTarget( const CEntityId &targetId, bool sendMessage )
 			}
 		}
 	}
+
+	const TDataSetRow previousTarget = _Target();
 
 	//if targeting an entity which is already targeted, set the mirror value to "invalid" before, so that
 	// the onTarget callback is sent.
@@ -3514,6 +3513,7 @@ void CCharacter::setTarget( const CEntityId &targetId, bool sendMessage )
 	}
 
 	CEntityBase::setTarget( targetId );
+	updateTargetedCharacters(previousTarget);
 
 	// Forage source are not handled by CEntityBaseManager
 	if ( targetId.getType() == RYZOMID::forageSource )
@@ -3674,7 +3674,7 @@ void CCharacter::setTarget( const CEntityId &targetId, bool sendMessage )
 			if (c)
 			{
 				// Set the invitable property
-				if ( ! TeamManager.isInvitableBy(c, this) )
+				if (TeamManager.isInvitableBy(c, this) != CTeamManager::Ok)
 					prop.invitable( false );
 				// if any of the character is god, don't allow to team
 				if (c->godMode() || godMode())
@@ -4041,12 +4041,19 @@ void CCharacter::enableAppropriateFiltersForSeller( CCreature * c )
 //-----------------------------------------------------------------------------
 void CCharacter::updateTargetingChars()
 {
-	const uint size = (uint)_TargetingChars.size();
+	// updateTarget takes a character off the list and puts it back, so the list is copied; a character that left the
+	// game, or whose target changed without setTarget, drops off
+	std::vector<TDataSetRow> targetingChars;
+	targetingChars.swap(_TargetingChars);
+	const uint size = (uint)targetingChars.size();
 	for ( uint i = 0; i < size; i++ )
 	{
-		CCharacter* user = PlayerManager.getChar( _TargetingChars[i] );
-		if ( user )
+		if (!TheDataset.isAccessible(targetingChars[i]) || TheDataset.getEntityId(targetingChars[i]).getType() != RYZOMID::player)
+			continue;
+		CCharacter *user = PlayerManager.getChar(targetingChars[i]);
+		if (user && user->getTargetDataSetRow() == _EntityRowId)
 		{
+			addTargetingChar(targetingChars[i]);
 			user->updateTarget();
 		}
 	}
@@ -20674,7 +20681,7 @@ void CCharacter::setState( const COfflineEntityState& es )
 
 void CCharacter::addTargetingChar( const TDataSetRow & row )
 {
-	if ( std::find( _TargetingChars.begin(), _TargetingChars.end(), row ) !=  _TargetingChars.end() )
+	if (std::find(_TargetingChars.begin(), _TargetingChars.end(), row) == _TargetingChars.end())
 		_TargetingChars.push_back( row );
 }
 
@@ -20686,8 +20693,30 @@ void CCharacter::removeTargetingChar( const TDataSetRow & row )
 	std::vector<TDataSetRow>::iterator it = std::find( _TargetingChars.begin(), _TargetingChars.end(), row );
 	if ( it != _TargetingChars.end() )
 	{
-		_TargetingChars.back() == *it;
+		*it = _TargetingChars.back();
 		_TargetingChars.pop_back();
+	}
+}
+
+
+//------------------------------------------------------------------------------
+
+void CCharacter::updateTargetedCharacters(const TDataSetRow &previousTarget)
+{
+	// each character lists the characters that target it (updateTargetingChars)
+	if (previousTarget == _Target())
+		return;
+	if (TheDataset.isAccessible(previousTarget) && TheDataset.getEntityId(previousTarget).getType() == RYZOMID::player)
+	{
+		CCharacter *previous = PlayerManager.getChar(previousTarget);
+		if (previous)
+			previous->removeTargetingChar(_EntityRowId);
+	}
+	if (TheDataset.isAccessible(_Target()) && TheDataset.getEntityId(_Target()).getType() == RYZOMID::player)
+	{
+		CCharacter *current = PlayerManager.getChar(_Target());
+		if (current)
+			current->addTargetingChar(_EntityRowId);
 	}
 }
 
@@ -20767,7 +20796,11 @@ void CCharacter::setLeagueId(TChanID id, bool removeIfEmpty)
 
 void CCharacter::setTeamInvitor(const NLMISC::CEntityId & invitorId)
 {
+	if (_TeamInvitor == invitorId)
+		return;
 	_TeamInvitor = invitorId;
+	// a character with an invitation is invitable by nobody else (CTeamManager::isInvitableBy)
+	TeamManager.updateTargetsOfCharacter(_Id);
 }
 
 //------------------------------------------------------------------------------
@@ -20781,7 +20814,9 @@ void CCharacter::setLeagueInvitor(const NLMISC::CEntityId & invitorId)
 
 void CCharacter::setFightingTarget( const NLMISC::CEntityId& targetId )
 {
+	const TDataSetRow previousTarget = _Target();
 	CEntityBase::setTarget( targetId );
+	updateTargetedCharacters(previousTarget);
 }
 
 

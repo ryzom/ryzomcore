@@ -142,8 +142,12 @@ public:
 	 * update method, called each tick
 	 */
 	void update();
-	
-	
+
+	/// the team or the invitation of a character changed: at the next update, the target properties of the character and
+	/// of the characters targeting it are computed again (the invitable flag of CCharacter::setTarget follows
+	/// isInvitableBy); later, as the change may come in the middle of an operation on a team
+	void updateTargetsOfCharacter(const NLMISC::CEntityId &charId);
+
 private:
 	/// an invitation to join a team that waits for its answer (the invited character knows its invitor too, getTeamInvitor)
 	struct CTeamInvitation
@@ -160,6 +164,7 @@ private:
 	/// (invitorPhrase may be NULL)
 	void endInvitation( const CTeamInvitation &invitation, const char *invitedPhrase, const char *invitorPhrase );
 
+	// clang-format off
 	/// the managed teams
 	std::vector< CTeam >	_Teams;
 
@@ -171,6 +176,10 @@ private:
 
 	/// the invitations that wait for an answer, the oldest first
 	std::list< CTeamInvitation >	m_Invitations;
+
+	/// the characters whose target properties are computed again at the next update (updateTargetsOfCharacter)
+	std::set< NLMISC::CEntityId >	m_TargetUpdates;
+	// clang-format on
 
 };
 

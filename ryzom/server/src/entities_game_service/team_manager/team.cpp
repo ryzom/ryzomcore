@@ -92,6 +92,8 @@ void CTeam::init( CCharacter*  leader, uint16 teamId )
 	PROGRESSIONPVE::CCharacterProgressionPVE::getInstance()->playerJoinsTeam(leader->getId(), _TeamId);
 	PROGRESSIONPVP::CCharacterProgressionPVP::getInstance()->playerJoinsTeam(leader, _TeamId);
 
+	// nobody invites the member of a team (CTeamManager::isInvitableBy)
+	TeamManager.updateTargetsOfCharacter(_LeaderId);
 }// CTeam init
 
 //---------------------------------------------------
@@ -349,7 +351,8 @@ void CTeam::addCharacter(CCharacter *newCharacter)
 	PROGRESSIONPVE::CCharacterProgressionPVE::getInstance()->playerJoinsTeam(newCharacter->getId(), _TeamId);
 	PROGRESSIONPVP::CCharacterProgressionPVP::getInstance()->playerJoinsTeam(newCharacter, _TeamId);
 
-	newCharacter->updateTargetingChars();
+	// nobody invites the member of a team, and a member who is no leader invites nobody (CTeamManager::isInvitableBy)
+	TeamManager.updateTargetsOfCharacter(newCharacter->getId());
 }// CTeam addCharacter
 
 //---------------------------------------------------
@@ -398,7 +401,7 @@ void CTeam::removeCharacter( CCharacter * player )
 	///\todo give him a player team Id
 	player->setTeamId( CTEAM::InvalidTeamId );
 	player->setLeagueId(DYN_CHAT_INVALID_CHAN);
-	player->updateTargetingChars();
+	TeamManager.updateTargetsOfCharacter(charId);
 
 	// tell progression system this player has been removed from his team
 	PROGRESSIONPVE::CCharacterProgressionPVE::getInstance()->playerLeavesTeam(charId, _TeamId);
@@ -434,6 +437,7 @@ void CTeam::removeCharacter( CCharacter * player )
 		{
 			lastPlayer->setTeamId( CTEAM::InvalidTeamId );
 			lastPlayer->setLeagueId(DYN_CHAT_INVALID_CHAN);
+			TeamManager.updateTargetsOfCharacter(lastPlayer->getId());
 		}
 		else
 		{
@@ -641,6 +645,14 @@ uint8 CTeam::getSuccessorIndex()
 
 void CTeam::setLeader(CEntityId id, bool bMessage)
 {
+	// only the leader invites (CTeamManager::isInvitableBy)
+	if (_LeaderId != id)
+	{
+		if (_LeaderId != CEntityId::Unknown)
+			TeamManager.updateTargetsOfCharacter(_LeaderId);
+		TeamManager.updateTargetsOfCharacter(id);
+	}
+
 	_LeaderId = id;
 
 	// Move new leader to top of list

@@ -378,7 +378,8 @@ void CMemorizationSet::fixPhrases(const std::vector<CKnownPhrase> &knownPhrases,
 				// check phrase validity and memorize it
 				const std::vector<NLMISC::CSheetId> &bricks = knownPhrases[phraseId].PhraseDesc.Bricks;
 				std::string refusal;
-				if (checkPhraseOfCharacter(bricks, knownBricks, refusal) == PhraseAccepted)
+				const TPhraseRefusal check = checkPhraseOfCharacter(bricks, knownBricks, refusal);
+				if (check == PhraseAccepted)
 				{
 					// a phrase the grammar accepts but whose build a brick's values refuse (a sheet changed or broken)
 					// keeps its slot: it would be lost for good with the next save, and works again once the sheet is
@@ -395,8 +396,17 @@ void CMemorizationSet::fixPhrases(const std::vector<CKnownPhrase> &knownPhrases,
 					// A phrase the character may not execute keeps its slot as well and is saved as it is: it works
 					// again once the character knows the brick again or the sheets are put right, and the player can
 					// edit or delete it. It is checked again when the player tries it.
-					nlwarning("<CMemorizationSet::fixPhrases> %s: known phrase %u ('%s') of memorized slot %u is refused (%s), the slot keeps it",
-					    TheDataset.getEntityId(rowId).toString().c_str(), (uint)phraseId, knownPhrases[phraseId].PhraseSheetId.toString().c_str(), phraseIndex, refusal.c_str());
+					// A phrase sheet without a root brick, such as a credit-only one, is no action: a trainer sells it to
+					// teach its bricks, and the stock client puts it on a bar as it is. That slot is no fault to warn
+					// about at each login; a phrase sheet with a root brick against the grammar is one.
+					const CStaticBrick *first = CSheets::getSBrickForm(bricks[0]);
+					if (check == PhraseAgainstGrammar && first != NULL && !BRICK_FAMILIES::isRootFamily(first->Family)
+					    && CPhraseManager::getInstance().findPhraseSheet(bricks) != CSheetId::Unknown)
+						nldebug("<CMemorizationSet::fixPhrases> %s: known phrase %u ('%s') of memorized slot %u holds the bricks of a phrase sheet that is no action (%s), the slot keeps it",
+						    TheDataset.getEntityId(rowId).toString().c_str(), (uint)phraseId, knownPhrases[phraseId].PhraseSheetId.toString().c_str(), phraseIndex, refusal.c_str());
+					else
+						nlwarning("<CMemorizationSet::fixPhrases> %s: known phrase %u ('%s') of memorized slot %u is refused (%s), the slot keeps it",
+						    TheDataset.getEntityId(rowId).toString().c_str(), (uint)phraseId, knownPhrases[phraseId].PhraseSheetId.toString().c_str(), phraseIndex, refusal.c_str());
 					memorizeRefused((uint8)phraseIndex, bricks, phraseId);
 				}
 			}

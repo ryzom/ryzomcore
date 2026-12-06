@@ -997,7 +997,31 @@ void CTeamManager::update()
 		if ( (time + _Teams[i].getTeamId()) % 30 == 0)
 			_Teams[i].updateMembersPositions();
 	}
+
+	// the target properties that follow a team or an invitation (a change they cause waits for the next update)
+	if (!m_TargetUpdates.empty())
+	{
+		std::set<NLMISC::CEntityId> targetUpdates;
+		targetUpdates.swap(m_TargetUpdates);
+		for (std::set<NLMISC::CEntityId>::const_iterator it = targetUpdates.begin(); it != targetUpdates.end(); ++it)
+		{
+			CCharacter *user = PlayerManager.getOnlineChar(*it);
+			if (user)
+			{
+				user->updateTarget();
+				user->updateTargetingChars();
+			}
+		}
+	}
 } // update //
+
+//---------------------------------------------------
+// updateTargetsOfCharacter
+//---------------------------------------------------
+void CTeamManager::updateTargetsOfCharacter(const NLMISC::CEntityId &charId)
+{
+	m_TargetUpdates.insert(charId);
+} // updateTargetsOfCharacter //
 
 //---------------------------------------------------
 // removeTeam

@@ -725,7 +725,11 @@ public:
 	 */
 	void removeTargetingChar( const TDataSetRow & row );
 
-	/// update target chars target
+	/// the target of this character changed from previousTarget: this character leaves the list of the characters
+	/// targeting the previous one, if a player, and joins the list of the current one
+	void updateTargetedCharacters(const TDataSetRow &previousTarget);
+
+	/// update the target properties of the characters targeting this one
 	void updateTargetingChars() NL_OVERRIDE;
 
 	CRingRewardPoints &getRingRewardPoints() NL_OVERRIDE;
