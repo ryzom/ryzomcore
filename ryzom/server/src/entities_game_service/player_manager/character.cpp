@@ -2675,7 +2675,7 @@ void CCharacter::processStaticAction()
 
 		if (stopAction)
 		{
-			// the player who accepted an exchange moved away from where it began: tell both players why it ends
+			// a trader moved away from where the exchange began: tell both players why it ends
 			if (m_ExchangeStaticAction && _StaticActionType == STATIC_ACT_TYPES::Neutral)
 				abortExchange(ExchangeEndMoved);
 
@@ -11388,8 +11388,12 @@ void CCharacter::acceptExchangeInvitation()
 	CBankAccessor_PLR::getEXCHANGE().setID(c->_PropertyDatabase, 0 );
 
 	CActionDistanceChecker::getInstance()->removePlayer( getEntityRowId() );
+	// both traders hold the exchange as a static action: another action of either one, or either one moving away from
+	// where the exchange began, ends it (sitting down and equipping keep it)
 	staticActionInProgress(true);
 	m_ExchangeStaticAction = true;
+	c->staticActionInProgress(true);
+	c->m_ExchangeStaticAction = true;
 
 	_CurrentInterlocutor = _ExchangeAsker;
 	_ExchangeAsker = CEntityId::Unknown;
