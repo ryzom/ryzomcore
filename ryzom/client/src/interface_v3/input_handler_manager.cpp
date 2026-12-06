@@ -321,6 +321,13 @@ void CInputHandlerManager::operator ()(const NLMISC::CEvent &event)
 			}
 		}
 	}
+	// **** Event Mouse of the system while a control tool drives the client and the window has no focus of its own (a
+	// window on another desktop): dropped. The interface would take it at the pointer the tool left, as hasFocus()
+	// counts the tool as the focus, and a wheel over the action bar turns its page.
+	else if (!injected && !_Focus && ClientCtrl::isDriven()
+	    && (event == EventMouseMoveId || event == EventMouseDownId || event == EventMouseUpId || event == EventMouseWheelId || event == EventMouseDblClkId))
+	{
+	}
 	// **** Event Mouse
 	else if(CWidgetManager::getInstance()->getPointer() && (hasFocus() || injected) /* && CWidgetManager::getInstance()->isMouseHandlingEnabled() */ &&
 			( event == EventMouseMoveId ||

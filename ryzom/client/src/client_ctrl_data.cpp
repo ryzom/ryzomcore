@@ -213,6 +213,8 @@ void methodSet(CCtrlCall &call)
 	static_cast<CCDBNodeLeaf *>(node)->setValue64(v);
 	CJsonValue r = leafJson(static_cast<CCDBNodeLeaf *>(node));
 	r.set("path", path);
+	// what the links of the leaf changed (a bar page, a window shown) is in the attention of this answer
+	lookBeforeAnswer();
 	call.reply(r);
 }
 

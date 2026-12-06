@@ -71,8 +71,10 @@
 #include "interface_v3/dbgroup_list_sheet_trade.h"
 #include "interface_v3/inventory_manager.h"
 #include "interface_v3/macrocmd_manager.h"
+#include "interface_v3/sbrick_manager.h"
 #include "interface_v3/sphrase_manager.h"
 #include "string_manager_client.h"
+#include "time_client.h"
 #include "user_entity.h"
 
 #include <cmath>
@@ -1513,6 +1515,62 @@ private:
 	NLMISC::CRefPtr<CInterfaceGroup> m_SubMenu;
 };
 
+/// After a left click on a slot of the action bar that holds an action: the action and the bar page, and when no window
+/// opened, why the game cast nothing (it returns without a word from a grayed slot, an action whose bricks the phrase
+/// book lacks, a combat action without a target), or that it went to the server, whose answer comes later
+class CBarSlotCheck : public IInputCheck
+{
+public:
+	CBarSlotCheck(const CDBCtrlSheet *slot)
+	    : m_Grayed(slot->getGrayed())
+	    , m_Phrase(slot->getSPhraseId())
+	    , m_Page(CSPhraseManager::getInstance()->getSelectedMemoryLineDB() + 1)
+	{
+	}
+
+	virtual bool check(const CShownWindows * /* before */, CJsonValue &result, std::string & /* error */) NL_OVERRIDE
+	{
+		CSPhraseManager *pm = CSPhraseManager::getInstance();
+		const CSPhraseCom &phrase = pm->getPhrase((uint32)m_Phrase);
+		CJsonValue action = CJsonValue::object();
+		action.set("name", phrase.Name.toUtf8());
+		action.set("phrase_id", m_Phrase);
+		action.set("bar_page", m_Page);
+		if (!phrase.empty())
+			action.set("first_brick", phrase.Bricks[0].toString());
+		result.set("action", action);
+		if (!result.get("opened").isNull() || !result.get("modal_opened").isNull())
+			return true;
+		std::string cast;
+		const CSBrickSheet *root = phrase.empty() ? nullptr : CSBrickManager::getInstance()->getBrick(phrase.Bricks[0]);
+		if (m_Grayed)
+			cast = "not cast: the slot is grayed (the hands or the moment do not allow the action), and the game casts nothing from it";
+		else if (phrase.empty())
+			cast = toString("not cast: the phrase book has no bricks for its phrase %d, and the game casts nothing", m_Phrase);
+		else if (root == nullptr)
+			cast = toString("not cast: the client does not know its first brick %s", phrase.Bricks[0].toString().c_str());
+		else if (root->isCombat() && (UserEntity == nullptr || EntitiesMngr.entity(UserEntity->targetSlot()) == nullptr))
+			cast = "not cast: a combat action needs a target";
+		else
+		{
+			// the server refuses an action whose power recovers, with a system message
+			CTickRange regen = pm->getRegenTickRange(phrase);
+			if (regen.EndTick > LastGameCycle)
+				cast = toString("sent to the server, while its power recovers for %u s more (the actions of one power share it): the server refuses it",
+				    (uint)((regen.EndTick - LastGameCycle + 9) / 10));
+			else
+				cast = "sent to the server: the action window or a system message (get_events) says what it did";
+		}
+		result.set("cast", cast);
+		return true;
+	}
+
+private:
+	bool m_Grayed;
+	sint32 m_Phrase;
+	sint32 m_Page;
+};
+
 void methodClick(CCtrlCall &call)
 {
 	if (!requireInterface(call))
@@ -1573,6 +1631,10 @@ void methodClick(CCtrlCall &call)
 	CGroupMenu *menu = sub != nullptr ? menuOf(sub) : nullptr;
 	if (menu != nullptr && button == "left" && CWidgetManager::getInstance()->getModalWindow() == menu)
 		check = new CMenuLineCheck(id, menu, line >= 0 ? sub->getSubMenu((uint)line) : nullptr);
+	// a slot of the action bar casts its action, or says nothing when the game casts nothing
+	CDBCtrlSheet *barSlot = dynamic_cast<CDBCtrlSheet *>(reach.Control != nullptr ? reach.Control : reach.Element);
+	if (check == nullptr && button == "left" && barSlot != nullptr && barSlot->isShortCut() && barSlot->isSPhraseIdMemory() && barSlot->getSPhraseId() != 0)
+		check = new CBarSlotCheck(barSlot);
 	std::string error;
 	if (!postMouse(action, reach.X, reach.Y, button, call.getArgs(), 0, error))
 	{
@@ -2254,6 +2316,9 @@ void trackWindows()
 	std::string journal = journalAttention();
 	if (!journal.empty())
 		attention += (attention.empty() ? "" : "; ") + journal;
+	std::string bar = barAttention();
+	if (!bar.empty())
+		attention += (attention.empty() ? "" : "; ") + bar;
 	setAttention(attention);
 	worldAttentionSet();
 	if (modalId != s_ShownModal)
@@ -2270,6 +2335,28 @@ void trackWindows()
 void lookAtWindowsInNextUpdate()
 {
 	s_LookNow = true;
+}
+
+void lookBeforeAnswer()
+{
+	if (!isInterfaceAvailable())
+		return;
+	s_LookNow = true;
+	trackWindows();
+}
+
+std::string barAttention()
+{
+	// the page the bar shows: its slots s0..s19 and the keys Key1..Key0 act on that page's actions. The page selector's
+	// leaf, which the bar follows at the next update of the interface: an answer right after a change says the new page.
+	if (UserEntity == nullptr || !FarTP.isIngame())
+		return std::string();
+	const CCDBNodeLeaf *selected = NLGUI::CDBManager::getInstance()->getDbProp("UI:PHRASE:SELECT_MEMORY", false);
+	const sint32 page = selected != nullptr ? selected->getValue32() : 0;
+	const CInterfaceElement *bar = findElement("ui:interface:gestionsets");
+	if (page <= 1 || bar == nullptr || !isShown(bar))
+		return std::string();
+	return toString("action bar on page %d, not 1: its slots s0..s19 are page %d's (ui:interface:gestionsets:select_memory:arrow_down goes a page down)", page, page);
 }
 
 void lookAtWindows(CShownWindows &shown)
@@ -2405,7 +2492,9 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "the press goes to it, or to a control that covers all of it (the select button of a combo box, which target names); when it would go to a smaller control "
 	    "inside it, the call fails and names that control. In a menu only a line (CViewTextMenu) is clicked by its id: another element of it fails, with line_there, the "
 	    "line its point would run. A line is run by its menu: a grayed line or one that cannot be selected fails, and a left click fails when the menu is still open after it, or had closed before the click reached it; "
-	    "menu_closed or submenu_opened say what it did. Answers once the client has handled the click, with what changed on the screen from just before it (opened with "
+	    "menu_closed or submenu_opened say what it did. A left click on a slot of the action bar (gestionsets:shortcuts:s0..s19) that holds an action gives action (name, "
+	    "phrase_id, bar_page, first_brick) and, when no window opened, cast: why the game cast nothing (a grayed slot, a phrase without bricks, a combat action "
+	    "without a target), or that it went to the server (and whether its power still recovers). Answers once the client has handled the click, with what changed on the screen from just before it (opened with "
 	    "titles, and pending for a window whose content is still on its way, as ui.tree says it; closed, modal_opened, modal_closed; calls sent together see each other's "
 	    "changes there); it fails when the interface did not take it (an interface "
 	    "animation holds the buttons while a screen changes). Input sent just before a loading screen is dropped there, and the call fails.",

@@ -204,8 +204,26 @@ public:
 
 	virtual void call(CCtrlCall &call) NL_OVERRIDE
 	{
-		if (checkArgs(call, getSchema()))
-			CCtrlFunctionMethod::call(call);
+		if (!checkArgs(call, getSchema()))
+			return;
+		CCtrlFunctionMethod::call(call);
+		answered(call);
+	}
+
+	virtual void poll(CCtrlCall &call) NL_OVERRIDE
+	{
+		CCtrlFunctionMethod::poll(call);
+		answered(call);
+	}
+
+private:
+	/// The answer of a method that changes something carries the attention of what it changed (a line marked read, a
+	/// list that arrived while it waited): the screen is looked at again before the endpoint sends it, as a read does.
+	/// A read-only method changes nothing, and the answers of the others are few.
+	void answered(CCtrlCall &call)
+	{
+		if (call.isDone() && !isReadOnly())
+			lookBeforeAnswer();
 	}
 };
 

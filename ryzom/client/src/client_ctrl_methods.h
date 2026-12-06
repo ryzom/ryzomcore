@@ -65,6 +65,12 @@ void trackWindows();
 /// The next update looks at the windows whatever the time since the last look, so the calls answered in it say what
 /// the screen shows after their input, not what it showed up to a quarter of a second before
 void lookAtWindowsInNextUpdate();
+/// Looks at the windows now, so that the answer made next carries the attention of what the call that makes it changed;
+/// nothing out of the interface (a loading screen)
+void lookBeforeAnswer();
+/// The page of the action bar when it is not the first, for the attention of every answer: its slots s0..s19 then hold
+/// the actions of that page; empty on the first page or out of the game (client_ctrl_ui.cpp)
+std::string barAttention();
 
 /// The windows shown and the modal window, looked at just before a pump posts input and again when a call is
 /// answered, to tell what changed on the screen in between. It is not the change of one call alone: the calls whose
