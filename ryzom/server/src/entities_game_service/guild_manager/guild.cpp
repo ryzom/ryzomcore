@@ -1017,6 +1017,7 @@ void CGuild::putItem( CCharacter * user, uint32 slot, uint32 quantity, uint16 se
 		CCharacter::sendDynamicSystemMessage( user->getId(),"GUILD_ITEM_MAX_BULK" ); // "The guild warehouse is full"
 		return;
 	}
+	linkSaveWith(user);
 }
 
 //----------------------------------------------------------------------------
@@ -1083,6 +1084,7 @@ void CGuild::takeItem( CCharacter * user, uint32 slot, uint32 quantity, uint16 s
 		CCharacter::sendDynamicSystemMessage( user->getId(),"GUILD_PLAYER_BAG_FULL" );
 		return;
 	}
+	linkSaveWith(user);
 }
 
 //----------------------------------------------------------------------------
@@ -1210,7 +1212,7 @@ void	CGuild::takeMoney( CCharacter * user, uint64 money, uint16 session )
 	
 //	setClientDBProp( "GUILD:INVENTORY:MONEY",  _Money );
 	CBankAccessor_GUILD::getGUILD().getINVENTORY().setMONEY(_DbGroup, _Money);
-
+	linkSaveWith(user);
 }
 
 //----------------------------------------------------------------------------
@@ -1235,6 +1237,21 @@ void CGuild::putMoney( CCharacter * user, uint64 money, uint16 session )
 	_Money += money;
 //	setClientDBProp( "GUILD:INVENTORY:MONEY",  _Money );
 	CBankAccessor_GUILD::getGUILD().getINVENTORY().setMONEY(_DbGroup, _Money);
+	linkSaveWith(user);
+}
+
+//----------------------------------------------------------------------------
+void CGuild::linkSaveWith(CCharacter *user)
+{
+	nlassert(user);
+	// a foreign guild is saved by its own shard
+	if (isProxy())
+		return;
+
+	// The guild and the character are saved at different times, and a crash between the two saves would duplicate or
+	// lose what moved between them: the next save of either one writes both, as for an exchange between two players.
+	_EntitiesToSaveWithMe.insert(user->getId());
+	user->addEntityToSaveWithMe(_EId);
 }
 
 //----------------------------------------------------------------------------

@@ -18,6 +18,7 @@
 
 #include "player_manager/character.h"
 #include "guild_manager/guild_char_proxy.h"
+#include "guild_manager/guild.h"
 #include "player_manager/player_manager.h"
 #include "player_manager/player.h"
 #include "creature_manager/creature.h"
@@ -94,6 +95,13 @@ uint64 CGuildCharProxy::getMoney()
 void CGuildCharProxy::spendMoney(uint64 money)
 {
 	_ModuleCore->spendMoney( money );
+}
+
+//----------------------------------------------------------------------------
+void CGuildCharProxy::linkSaveWithGuild(CGuild *guild)
+{
+	nlassert(guild);
+	guild->linkSaveWith(_ModuleCore);
 }
 
 //----------------------------------------------------------------------------

@@ -39,6 +39,18 @@
 class CCharacter;
 class CPlayer;
 class CAsyncPlayerLoad;
+class CGuild;
+
+/**
+ * The characters and guilds written by one save. Characters and guilds are saved at different times, so an item or
+ * money moved between two of them (an exchange between two players, a move between a character and its guild) links
+ * their saves until either one is saved: a save then writes the ones linked to it in the same call, each once.
+ */
+struct CLinkedSaves
+{
+	std::set<CCharacter *> Characters;
+	std::set<CGuild *> Guilds;
+};
 
 namespace NLNET
 {
@@ -248,6 +260,10 @@ public :
 
 	/// Save the player active char. 
 	void savePlayerActiveChar( uint32 userId, const std::string *filename = 0 );
+
+	/// After the save of savedId, save the characters and guilds in links that a move links to it (see CLinkedSaves).
+	/// On return, links holds the ones whose save failed, which stay linked for the next save.
+	void saveLinkedEntities(const NLMISC::CEntityId &savedId, std::set<NLMISC::CEntityId> &links, CLinkedSaves &saved);
 
 	// save all player
 	void saveAllPlayer();
@@ -656,8 +672,9 @@ private:
 	// init called after addAllCharForStringIdRequest(), when eid translator is ready (ie all char names have been registered)
 	void initWhenEIdTranslatorReady();
 
-	/// see savePlayerChar. Recurse because of the graph of players who made a exchange (must save the whole graph)
-	void savePlayerCharRecurs( uint32 userId, sint32 idx, std::set<CCharacter*> &charAlreadySaved, const std::string *filename = 0);
+	/// see savePlayerChar. Recurse because of the graph of players and guilds linked by a move (must save the whole
+	/// graph). False when writing the character failed; true when it is saved, or not here to save.
+	bool savePlayerCharRecurs( uint32 userId, sint32 idx, CLinkedSaves &saved, const std::string *filename = 0);
 };
 
 extern CPlayerManager PlayerManager;

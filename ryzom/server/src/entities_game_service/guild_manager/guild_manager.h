@@ -32,6 +32,7 @@ class CGuildCharProxy;
 class CCharacter;
 class CCDBSynchronised;
 class ICDBStructNode;
+struct CLinkedSaves;
 
 namespace RY_PDS
 { 
@@ -84,6 +85,9 @@ public:
 	void clientDBUpdate();
 	/// return true if guilds have been loaded
 	bool loadedGuilds() const;
+	/// save a guild in the save that wrote the ones in saved, with the characters a move links to it (see
+	/// CLinkedSaves). False when writing the guild failed; true when it is saved, or not here to save.
+	bool saveGuildLinked(EGSPD::TGuildId guildId, CLinkedSaves &saved);
 	/// Create a guild proxy for guild unification
 	CGuild *createGuildProxy(uint32 guildId, 
 		const ucstring & guildName,
@@ -187,8 +191,10 @@ private:
 	void checkMemberConsistency(CGuild *guildToCheck);
 	// utility used during loading or importing of guild
 	void registerGuildAfterLoading(CGuild *guildToRegister);
-	/// save guild
+	/// save guild, with the characters a move links to it (see CLinkedSaves)
 	void saveGuild( CGuild* guild );
+	/// see saveGuildLinked. Recurse because of the graph of players and guilds linked by a move
+	bool saveGuildRecurs(CGuild *guild, CLinkedSaves &saved);
 
 	/// A member have been changed in some way
 	void guildMemberChanged(EGSPD::CGuildMemberPD *guildMemberPd) NL_OVERRIDE;

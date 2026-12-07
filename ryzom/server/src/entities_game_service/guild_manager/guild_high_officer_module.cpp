@@ -117,6 +117,8 @@ void CGuildHighOfficerModule::buyGuildOption( const CStaticItem * form )
 //	}
 //	guild->spendXP( form->GuildOption->XpCost );
 	proxy.spendMoney( form->GuildOption->MoneyCost );
+	// the character paid what the guild got
+	proxy.linkSaveWithGuild(guild);
 }
 
 //----------------------------------------------------------------------------
@@ -261,7 +263,11 @@ COutpost::TChallengeOutpostErrors CGuildHighOfficerModule::challengeOutpost(NLMI
 
 			nlassert(amountPaidByPlayer <= proxy.getMoney());
 			if (amountPaidByPlayer > 0)
+			{
 				proxy.spendMoney(amountPaidByPlayer);
+				// the character paid a part of what the guild got
+				proxy.linkSaveWithGuild(guild);
+			}
 		}
 
 		if (amountPaidByGuild > 0)

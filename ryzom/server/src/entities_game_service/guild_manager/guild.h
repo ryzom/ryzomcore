@@ -257,6 +257,13 @@ public:
 
 	/// return the inventory (const)
 	const NLMISC::CSmartPtr<CGuildInventory>& getInventory() const { return _Inventory; }
+	/// link the saves of the guild and of a character after an item or money moved between them, so that the next save
+	/// of either one writes both (see CLinkedSaves)
+	void linkSaveWith(CCharacter *user);
+	/// the characters whose saves are linked to the guild's
+	const std::set<NLMISC::CEntityId> &getEntitiesToSaveWithMe() const { return _EntitiesToSaveWithMe; }
+	void addEntityToSaveWithMe(const NLMISC::CEntityId &entityId) { _EntitiesToSaveWithMe.insert(entityId); }
+	void clearEntitiesToSaveWithMe() { _EntitiesToSaveWithMe.clear(); }
 	/// store for a character and return the current info version for an item of the guild inventory
 	uint8	getAndSyncItemInfoVersion( uint32 slot, const NLMISC::CEntityId& characterId );
 	//@}
@@ -385,6 +392,8 @@ private:
 	uint16								_NextMemberIndex;
 	/// entity id of the guild
 	NLMISC::CEntityId					_EId;
+	/// the characters an item or money moved with since the guild was last saved (see linkSaveWith)
+	std::set<NLMISC::CEntityId>			_EntitiesToSaveWithMe;
 
 	/// The name of the guild
 	ucstring							_Name;

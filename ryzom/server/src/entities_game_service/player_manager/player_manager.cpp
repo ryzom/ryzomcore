@@ -683,7 +683,7 @@ void	CPlayerManager::cancelAsyncLoadPlayer( uint32 userId )
 // savePlayer :
 //
 //---------------------------------------------------
-void CPlayerManager::savePlayerCharRecurs( uint32 userId, sint32 idx, std::set<CCharacter*> &charAlreadySaved, const std::string *filename)
+bool CPlayerManager::savePlayerCharRecurs( uint32 userId, sint32 idx, CLinkedSaves &saved, const std::string *filename)
 {
 	H_AUTO(CPlayerManagerSavePlayer);
 
@@ -693,24 +693,24 @@ void CPlayerManager::savePlayerCharRecurs( uint32 userId, sint32 idx, std::set<C
 	if( itPlayer == _Players.end() )
 	{
 		nlwarning("(EGS)<CPlayerManager::savePlayer>  :  Player with userId %u not exist in CPlayer", userId);
-		return;
+		return true;
 	}
 
 	CPlayer * player = (*itPlayer).second.Player;
 	nlassert( player );
 	// dont save offline players
 	if ( idx == -1 )
-		return;
+		return true;
 	CCharacter * c = player->getCharacter(idx);
 	if ( !c )
 	{
 		nlwarning("<SAVE> Invalid active player for user %u",userId);
-		return;
+		return true;
 	}
 
 	// if the character was already saved in the recurs call, abort
-	if(charAlreadySaved.find(c)!=charAlreadySaved.end())
-		return;
+	if(saved.Characters.find(c)!=saved.Characters.end())
+		return true;
 
 
 	// *** Save
@@ -754,7 +754,7 @@ void CPlayerManager::savePlayerCharRecurs( uint32 userId, sint32 idx, std::set<C
 			catch(const Exception &)
 			{
 				nlwarning("(EGS)<CPlayerManager::savePlayer>  :  Can't serial file %s (connection with BS service down ?)",serialFileName.c_str());
-				return;
+				return false;
 			}
 		}
 
@@ -798,7 +798,7 @@ void CPlayerManager::savePlayerCharRecurs( uint32 userId, sint32 idx, std::set<C
 			catch(const Exception &)
 			{
 				nlwarning("(EGS)<CPlayerManager::savePlayer>  :  Can't serial file %s (connection with BS service down ?)",pdrFileName.c_str());
-				return;
+				return false;
 			}
 		}
 
@@ -815,7 +815,7 @@ void CPlayerManager::savePlayerCharRecurs( uint32 userId, sint32 idx, std::set<C
 			if ( !f.open(serialPathFileName) )
 			{
 				nlwarning("(EGS)<CPlayerManager::savePlayer>  :  Can't open in write mode the file %s", serialPathFileName.c_str());
-				return;
+				return false;
 			}
 			try
 			{
@@ -834,7 +834,7 @@ void CPlayerManager::savePlayerCharRecurs( uint32 userId, sint32 idx, std::set<C
 			{
 				//f.close();
 				nlwarning("(EGS)<CPlayerManager::savePlayer>  :  Can't write file %s : %s", serialPathFileName.c_str(), e.what());
-				return;
+				return false;
 			}
 		}
 		if (PDRSave)
@@ -852,13 +852,17 @@ void CPlayerManager::savePlayerCharRecurs( uint32 userId, sint32 idx, std::set<C
 				}
 				{
 					H_AUTO(SavePlayerPDRSave);
-					pdr.writeToFile(pdrPathFileName);
+					if (!pdr.writeToFile(pdrPathFileName))
+					{
+						nlwarning("(EGS)<CPlayerManager::savePlayer>  :  Can't write file %s", pdrPathFileName.c_str());
+						return false;
+					}
 				}
 			}
 			catch(const Exception &)
 			{
 				nlwarning("(EGS)<CPlayerManager::savePlayer>  :  Can't serial file %s (connection with BS service down ?)", pdrPathFileName.c_str());
-				return;
+				return false;
 			}
 
 			SM_STATIC_PARAMS_1(params, STRING_MANAGER::player);
@@ -874,22 +878,46 @@ void CPlayerManager::savePlayerCharRecurs( uint32 userId, sint32 idx, std::set<C
 	}
 
 
-	// *** Recurs save any player that must be save with me (typically any player that made an exchange with me since last save)
+	// *** Recurs save any player or guild that must be saved with me (any player that made an exchange with me, and my
+	// guild after a move with its storage or money, since last save)
 	// I am correctly saved, don't save me again
-	charAlreadySaved.insert(c);
+	saved.Characters.insert(c);
 
-	// run entities that must be saved with me
-	const std::set<NLMISC::CEntityId>	&entToSave= c->getEntitiesToSaveWithMe();
-	std::set<NLMISC::CEntityId>::const_iterator		it= entToSave.begin();
-	for(;it!=entToSave.end();++it)
-	{
-		// NB: we are sure that it won't be erased in the call (through clearEntitiesToSaveWithMe())
-		// since savePlayerCharRecurs() will abort early if char already saved
-		savePlayerCharRecurs(getPlayerId( *it ), getCharIndex(*it), charAlreadySaved);
-	}
-
-	// saved => clear the list
+	// saved => clear the list, keeping the links whose save failed
+	std::set<NLMISC::CEntityId> links = c->getEntitiesToSaveWithMe();
 	c->clearEntitiesToSaveWithMe();
+	saveLinkedEntities(c->getId(), links, saved);
+	for (std::set<NLMISC::CEntityId>::const_iterator it = links.begin(); it != links.end(); ++it)
+		c->addEntityToSaveWithMe(*it);
+	return true;
+}
+
+//-----------------------------------------------
+// saveLinkedEntities
+//-----------------------------------------------
+void CPlayerManager::saveLinkedEntities(const NLMISC::CEntityId &savedId, std::set<NLMISC::CEntityId> &links, CLinkedSaves &saved)
+{
+	std::set<NLMISC::CEntityId>::iterator it = links.begin();
+	while (it != links.end())
+	{
+		bool linkSaved;
+		if (it->getType() == RYZOMID::guild)
+			linkSaved = CGuildManager::getInstance()->saveGuildLinked((uint32)it->getShortId(), saved);
+		else
+			linkSaved = savePlayerCharRecurs(getPlayerId(*it), getCharIndex(*it), saved);
+
+		if (linkSaved)
+		{
+			links.erase(it++);
+		}
+		else
+		{
+			// the link stays on both sides, so the next save of either one writes both again
+			nlwarning("<SAVE> %s is saved but the save of %s failed: an item or money moved between them since their last saves, which now disagree until the next save of either one (a crash before it duplicates or loses what moved)",
+				savedId.toString().c_str(), it->toString().c_str());
+			++it;
+		}
+	}
 }
 
 
@@ -900,16 +928,16 @@ void CPlayerManager::savePlayerChar( uint32 userId,sint32 idx, const std::string
 {
 	TTime start = NLMISC::CTime::getLocalTime();
 
-	// save player and all players that must be saved with me (recurs)
-	std::set<CCharacter*> charAlreadySaved;
-	savePlayerCharRecurs( userId, idx, charAlreadySaved, filename);
+	// save player and all players and guilds that must be saved with me (recurs)
+	CLinkedSaves saved;
+	savePlayerCharRecurs( userId, idx, saved, filename);
 
 	// big graph saved?
-	if(charAlreadySaved.size()>=8)
+	if(saved.Characters.size()+saved.Guilds.size()>=8)
 	{
 		TTime end = NLMISC::CTime::getLocalTime();
 		sint32	dt= (sint32)(end-start);
-		nlinfo( "<SAVE> Saved a big graph of %d connected player: %d ms", charAlreadySaved.size(), dt);
+		nlinfo( "<SAVE> Saved a big graph of %u connected players and %u guilds: %d ms", (uint)saved.Characters.size(), (uint)saved.Guilds.size(), dt);
 	}
 }
 

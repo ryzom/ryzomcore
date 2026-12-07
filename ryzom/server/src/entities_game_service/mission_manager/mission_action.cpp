@@ -235,6 +235,18 @@ void CMissionActionSetCrashHandlerIndex::launch(CMission* instance, std::list< C
 
 // HELPERS
 
+// A mission of a character that gives its guild an item or money, or takes an item from it, keeps its progress in the
+// character's save: link the two saves, as a move between a character and its guild does. A guild mission keeps its
+// progress in the guild's own save, and a team mission in its team, which is not saved.
+static void linkGuildSaveWithMission(CGuild *guild, CMission *instance)
+{
+	if (dynamic_cast<CMissionSolo *>(instance) == NULL)
+		return;
+	CCharacter *owner = instance->getMainEntity();
+	if (owner != NULL)
+		guild->linkSaveWith(owner);
+}
+
 static bool evaluateSDBExpr(const std::string &sdbExpr, double &res, bool ignoreUnknownVar)
 {
 	string numExpr;
@@ -724,6 +736,7 @@ class CMissionActionRecvItem : public IMissionAction
 				}
 				params[2].Int = _Item.getQuality();
 			}
+			linkGuildSaveWithMission(guild, instance);
 
 			params[0].SheetId = _SheetId;
 			params[1].Int = _Quantity;
@@ -1032,6 +1045,7 @@ class CMissionActionRecvNamedItem : public IMissionAction
 			}
 			else
 			{
+				linkGuildSaveWithMission(guild, instance);
 				for ( uint i = 0; i < entities.size(); i++ )
 				{
 					CCharacter * user = PlayerManager.getChar( entities[i] );
@@ -1331,6 +1345,7 @@ class CMissionActionDestroyItem :
 			// Destroy them, up to quantity wanted
 			uint	quantityReallyDestroyed;
 			quantityReallyDestroyed = guild->destroyItems(itemList, _Quantity);
+			linkGuildSaveWithMission(guild, instance);
 
 			// Send message
 			for ( uint i = 0; i < entities.size(); i++ )
@@ -1955,6 +1970,7 @@ class CMissionActionRecvMoney : public IMissionAction
 			if (guild)
 			{
 				guild->addMoney(_Amount);
+				linkGuildSaveWithMission(guild, instance);
 			}
 			else
 			{

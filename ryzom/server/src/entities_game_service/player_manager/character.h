@@ -2824,7 +2824,8 @@ protected:
 	friend class CCharacterGameEvent;
 	friend class CCharacterVersionAdapter;
 	friend class CRingRewardPointsImpl;
-	
+	friend class CGuild; // links its save with a character's (addEntityToSaveWithMe)
+
 	virtual void kill(TDataSetRow killerRowId = TDataSetRow()) NL_OVERRIDE;
 	void setEntityRowId( const TDataSetRow& r );
 	void resetPvPFlag();
@@ -3049,7 +3050,7 @@ private:
 	/// end the bot chat of a mission option picked outside the time and season bounds of its mission, telling why
 	void refuseMissionOptionNotNow(const CCreature *bot);
 
-	/// add an entity that must be saved with me when i am saved
+	/// add an entity that must be saved with me when i am saved: a character or a guild (see CLinkedSaves)
 	void	addEntityToSaveWithMe(const NLMISC::CEntityId &entityId);
 	void	clearEntitiesToSaveWithMe();
 	const std::set<NLMISC::CEntityId>	&getEntitiesToSaveWithMe() const;

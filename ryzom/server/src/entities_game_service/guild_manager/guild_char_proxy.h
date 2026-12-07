@@ -23,6 +23,7 @@
 //#include "player_manager/character.h"
 
 class CCreature;
+class CGuild;
 
 /**
  * a proxy to the character in the guild system
@@ -56,6 +57,7 @@ public:
 	void sendDynamicMessageToChatGroup( const std::string &  msg, CChatGroup::TGroupType type, const TVectorParamCheck & params  =  TVectorParamCheck() );
 	uint64 getMoney();
 	void spendMoney(uint64 money);
+	void linkSaveWithGuild(CGuild *guild);
 	bool isTrialPlayer();
 	void endBotChat();
 	bool getTarget(CGuildCharProxy & proxy);

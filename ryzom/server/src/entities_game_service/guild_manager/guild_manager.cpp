@@ -317,9 +317,40 @@ void CGuildManager::clientDBUpdate()
 //----------------------------------------------------------------------------
 void CGuildManager::saveGuild( CGuild* guild )
 {
+	TTime start = NLMISC::CTime::getLocalTime();
+
+	// save the guild and all players and guilds that must be saved with it (recurs)
+	CLinkedSaves saved;
+	saveGuildRecurs(guild, saved);
+
+	// big graph saved?
+	if (saved.Characters.size() + saved.Guilds.size() >= 8)
+	{
+		TTime end = NLMISC::CTime::getLocalTime();
+		nlinfo("<SAVE> Saved a big graph of %u connected players and %u guilds: %d ms", (uint)saved.Characters.size(), (uint)saved.Guilds.size(), (sint32)(end - start));
+	}
+}
+
+//----------------------------------------------------------------------------
+bool CGuildManager::saveGuildLinked(EGSPD::TGuildId guildId, CLinkedSaves &saved)
+{
+	// a guild that is gone (its last member left) has nothing to save
+	CGuild *guild = getGuildFromId(guildId);
+	if (guild == NULL)
+		return true;
+	return saveGuildRecurs(guild, saved);
+}
+
+//----------------------------------------------------------------------------
+bool CGuildManager::saveGuildRecurs(CGuild *guild, CLinkedSaves &saved)
+{
 	EGS_PD_AST( guild );
 	if (guild->isProxy())
-		return;
+		return true;
+
+	// if the guild was already saved in the recurs call, abort
+	if (saved.Guilds.find(guild) != saved.Guilds.end())
+		return true;
 
 	uint32 id = guild->getId();
 	{
@@ -338,7 +369,11 @@ void CGuildManager::saveGuild( CGuild* guild )
 	{
 		H_AUTO( CGuildManagerUpdate_PDR_WRITE_TEXT )
 			string fileName = Bsi.getLocalPath()+NLMISC::toString("guilds/guild_%05u.txt", id & 0x000fffff);
-		pdr.writeToTxtFile(fileName);
+		if (!pdr.writeToTxtFile(fileName))
+		{
+			nlwarning("<guilds>  :  Can't write file %s", fileName.c_str());
+			return false;
+		}
 	}
 	else
 	{
@@ -364,18 +399,34 @@ void CGuildManager::saveGuild( CGuild* guild )
 			catch(const Exception &)
 			{
 				nlwarning("<guilds>  :  Can't serial file %s",fileName.c_str());
-				return;
+				return false;
 			}
 		}
 		else
 		{
 			H_AUTO( CGuildManagerUpdatePDR_WRITE_BIN_NO_PDS )
-				pdr.writeToBinFile(Bsi.getLocalPath() + fileName);
+			if (!pdr.writeToBinFile(Bsi.getLocalPath() + fileName))
+			{
+				nlwarning("<guilds>  :  Can't write file %s", (Bsi.getLocalPath() + fileName).c_str());
+				return false;
+			}
 		}
 	}
 
 	// broadcast new guild state to guild unifier peers
 	IGuildUnifier::getInstance()->broadcastGuildUpdate(guild);
+
+	// *** Recurs save any player that must be saved with me (a character an item or money moved with since last save)
+	// I am correctly saved, don't save me again
+	saved.Guilds.insert(guild);
+
+	// saved => clear the list, keeping the links whose save failed
+	std::set<NLMISC::CEntityId> links = guild->getEntitiesToSaveWithMe();
+	guild->clearEntitiesToSaveWithMe();
+	PlayerManager.saveLinkedEntities(guild->getEId(), links, saved);
+	for (std::set<NLMISC::CEntityId>::const_iterator it = links.begin(); it != links.end(); ++it)
+		guild->addEntityToSaveWithMe(*it);
+	return true;
 }
 
 //----------------------------------------------------------------------------
@@ -857,6 +908,9 @@ void CGuildManager::createGuildStep2(uint32 guildId, const ucstring &guildName, 
 	memberCore->setEnterTime( CTickEventHandler::getGameCycle() );
 	STOP_IF(!guild->setMemberGrade(memberCore, EGSPD::CGuildGrade::Leader), "Failed to set grade to leader for new guild"<<guildId<<" creator "<<character->getId().toString());
 //	memberCore->setMemberGrade( EGSPD::CGuildGrade::Leader );
+
+	// the creator paid for the guild
+	proxy.linkSaveWithGuild(guild);
 
 	// create the leader module to init properties
 //	CGuildLeaderModule * leader = new CGuildLeaderModule( proxy, memberCore );
