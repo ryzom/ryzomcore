@@ -1082,6 +1082,8 @@ struct CPathObstacle
 	double Radius, HalfWidth, HalfDepth, Cos, Sin;
 	// its own sizes, before the radius of the cylinder is added
 	double OwnRadius, OwnHalfWidth, OwnHalfDepth;
+	// the primitive
+	const NLPACS::UMovePrimitive *Prim;
 	// the heights of its bottom and its top
 	double Bottom, Top;
 };
@@ -1231,6 +1233,54 @@ public:
 	}
 
 	float margin() const { return m_Margin; }
+	const std::vector<CPathObstacle> &obstacleList() const { return m_Obstacles; }
+
+	/** The static primitive at the height of the plan that the cylinder going from a to b meets first (the one
+	 * obstacleHit stops it at), leaving out those it starts in or against; null for none
+	 */
+	const CPathObstacle *blockingObstacle(const CVectorD &a, const CVectorD &b) const
+	{
+		const CPathObstacle *first = nullptr;
+		double firstT = 1.0;
+		for (uint i = 0; i < m_Obstacles.size(); ++i)
+		{
+			const CPathObstacle &o = m_Obstacles[i];
+			if (!atHeight(o, 0.0, false))
+				continue;
+			double ax = a.x - o.Pos.x, ay = a.y - o.Pos.y, dx = b.x - a.x, dy = b.y - a.y;
+			double t = 1.0;
+			if (o.IsBox)
+			{
+				double lax = ax * o.Cos + ay * o.Sin, lay = -ax * o.Sin + ay * o.Cos;
+				double ldx = dx * o.Cos + dy * o.Sin, ldy = -dx * o.Sin + dy * o.Cos;
+				if (fabs(lax) < o.HalfWidth && fabs(lay) < o.HalfDepth)
+					continue;
+				double t0 = 0.0, t1 = 1.0;
+				if (!slab(lax, ldx, o.HalfWidth, t0, t1) || !slab(lay, ldy, o.HalfDepth, t0, t1))
+					continue;
+				t = t0;
+			}
+			else
+			{
+				double c = ax * ax + ay * ay - o.Radius * o.Radius;
+				if (c < 0)
+					continue;
+				double qa = dx * dx + dy * dy, qb = 2 * (ax * dx + ay * dy);
+				double disc = qb * qb - 4 * qa * c;
+				if (qa <= 0 || disc < 0)
+					continue;
+				t = (-qb - sqrt(disc)) / (2 * qa);
+				if (t < 0 || t > 1)
+					continue;
+			}
+			if (t < firstT)
+			{
+				firstT = t;
+				first = &o;
+			}
+		}
+		return first;
+	}
 	/// At least ms more from now for the plan
 	void extendDeadline(TTime ms) { m_Deadline = std::max(m_Deadline, CTime::getLocalTime() + ms); }
 	bool late() const { return CTime::getLocalTime() >= m_Deadline; }
@@ -1627,6 +1677,7 @@ private:
 				continue;
 			// at every height: a move tells which are on its floor (obstacleHit)
 			CPathObstacle o;
+			o.Prim = prim;
 			o.Pos = p;
 			o.Bottom = p.z;
 			o.Top = p.z + prim->getHeight();
@@ -1769,6 +1820,9 @@ struct CPathPlan
 	uint GridSearches;
 	// the grid searches whose finer grid gave the detour
 	uint FineSearches;
+	// the static primitives the plan knew of (NPCs, creatures, props in vision, the primitives of the loaded places), and
+	// where they stood
+	std::vector<std::pair<const NLPACS::UMovePrimitive *, CVectorD> > Known;
 	// the leg ends the path search tried
 	uint LegTries;
 	TTime Ms;
@@ -2093,6 +2147,8 @@ void planPath(const CPathPoint &target, CPathPlan &plan, const NLPACS::UMovePrim
 	joinPoints(planner, points, at, plan, index);
 	plan.Tests = planner.tests();
 	plan.Obstacles = planner.obstacles();
+	for (uint i = 0; i < planner.obstacleList().size(); ++i)
+		plan.Known.push_back(std::make_pair(planner.obstacleList()[i].Prim, planner.obstacleList()[i].Pos));
 	// no point at all: the character is already at the place nearest the target that the moves reach, or it is shut in
 	// (the grid search reached no more than the cells next to it, or no step leaves). Pressed against props or a wall,
 	// it may stand where the plan's cylinder, a little larger than it, is held: then the moves are tried again with its
@@ -2146,7 +2202,7 @@ CJsonValue pathPointsJson(const std::vector<CPathPoint> &points)
 	return list;
 }
 
-CJsonValue pathJson(const CPathPlan &plan, uint replans, uint legs, bool details)
+CJsonValue pathJson(const CPathPlan &plan, uint replans, uint obstacleReplans, uint legs, bool details)
 {
 	CJsonValue o = CJsonValue::object();
 	o.set("search", plan.Search);
@@ -2167,6 +2223,8 @@ CJsonValue pathJson(const CPathPlan &plan, uint replans, uint legs, bool details
 	o.set("length", round2(length));
 	if (replans > 0)
 		o.set("replans", replans);
+	if (obstacleReplans > 0)
+		o.set("obstacle_replans", obstacleReplans);
 	if (legs > 0)
 		o.set("legs_before", legs);
 	if (details)
@@ -2232,6 +2290,10 @@ public:
 	TTime LastLook;
 	TTime LastEntityLook;
 	uint Replans;
+	// the plans made again because something that holds the character up came on the way ahead since (an NPC, a
+	// creature or a prop that came into vision, a place loaded), and when the way ahead was last looked at for that
+	uint ObstacleReplans;
+	TTime LastAheadCheck;
 	// the legs walked to the end before the one planned last
 	uint Legs;
 	// where the entity was when its path was planned, when it was planned again for the entity's moves, and the
@@ -2282,6 +2344,8 @@ public:
 	    , LastLook(0)
 	    , LastEntityLook(0)
 	    , Replans(0)
+	    , ObstacleReplans(0)
+	    , LastAheadCheck(0)
 	    , Legs(0)
 	    , LastEntityReplan(0)
 	    , BestToEntity(0)
@@ -2310,6 +2374,10 @@ const TTime s_PathStall = 2000;
 const uint s_PathReplansMax = 4;
 // ms between two looks for a later point of the path the character reaches straight
 const TTime s_PathLookEvery = 500;
+// metres of the path ahead that the walk looks at for what the plan did not know, and how many plans it makes again
+// for that at most in a move
+const double s_PathAheadCheck = 25.0;
+const uint s_PathObstacleReplansMax = 30;
 // a path to an entity that moved this far is planned again, at most this often (ms); one that brought the character
 // no nearer to the entity counts with the replans of the move
 const double s_PathEntityMoved = 5.0;
@@ -2493,9 +2561,49 @@ bool onTargetLevel(const CMoveData &data, CEntityCL *e)
 	return !data.HasZ || sameLevel(UserEntity->pos(), data.Point, slack);
 }
 
+/** Whether something that holds the character up stands on the next s_PathAheadCheck metres of the path of a move and
+ * was not where the plan knew it: entities come into vision about 100 m away (fewer in a crowded town, where the
+ * client holds the nearest), and the primitives of a place come with its loading, so a plan made far away does not
+ * know the NPCs, creatures and props near its end; a moving one counts again once it moved
+ */
+bool unknownObstacleAhead(const CMoveData &data, const CVectorD &pos)
+{
+	const std::vector<CPathPoint> &points = data.Plan.Points;
+	std::vector<CVectorD> way(1, pos);
+	double along = 0;
+	for (uint i = data.Next; i < points.size() && along < s_PathAheadCheck; ++i)
+	{
+		CVectorD next = points[i].Pos;
+		double length = flatDistance(way.back(), next);
+		if (along + length > s_PathAheadCheck && length > 0)
+			next = way.back() + (next - way.back()) * ((s_PathAheadCheck - along) / length);
+		along += length;
+		way.push_back(next);
+	}
+	if (way.size() < 2)
+		return false;
+	CPathPlanner planner;
+	CEntityCL *e = data.ToEntity ? moveEntity(data) : nullptr;
+	// with the character's own size, as what the plan went around with a larger one is clear of it
+	if (!planner.init(pos, way.back(), e != nullptr ? e->getPrimitive() : nullptr, 0.0f))
+		return false;
+	for (uint i = 0; i + 1 < way.size(); ++i)
+	{
+		const CPathObstacle *o = planner.blockingObstacle(way[i], way[i + 1]);
+		if (o == nullptr)
+			continue;
+		bool known = false;
+		for (uint k = 0; k < data.Plan.Known.size() && !known; ++k)
+			known = data.Plan.Known[k].first == o->Prim && flatDistance(data.Plan.Known[k].second, o->Pos) < 1.0;
+		if (!known)
+			return true;
+	}
+	return false;
+}
+
 /// Walks the path of the move a poll further: passes the points reached, takes a later point the character reaches
-/// straight, plans again when the walk stalls or comes to the end of a leg. A result word when the move ends, else
-/// nullptr.
+/// straight, plans again when the walk stalls or comes to the end of a leg, or when something the plan did not know
+/// holds up the way ahead. A result word when the move ends, else nullptr.
 const char *walkPath(CMoveData &data, TTime now)
 {
 	CVectorD pos = UserEntity->pos();
@@ -2518,6 +2626,16 @@ const char *walkPath(CMoveData &data, TTime now)
 			++data.Legs;
 		replanMove(data, now);
 		pos = UserEntity->pos();
+	}
+	// what came on the way ahead since the plan: planned again from here, apart from the replans of a stall
+	if (now - data.LastAheadCheck >= s_PathLookEvery && data.ObstacleReplans < s_PathObstacleReplansMax)
+	{
+		data.LastAheadCheck = now;
+		if (unknownObstacleAhead(data, pos))
+		{
+			++data.ObstacleReplans;
+			replanMove(data, now);
+		}
 	}
 	if (now - data.LastLook >= s_PathLookEvery && data.Next + 1 < points.size())
 	{
@@ -2748,7 +2866,7 @@ void finishMove(CCtrlCall &call, CMoveData &data, const char *result)
 		r.set("creature", c != nullptr ? entityJson(data.NearCreature, c) : CJsonValue::object().set("slot", data.NearCreature));
 	}
 	if (!data.Plan.Search.empty())
-		r.set("path", pathJson(data.Plan, data.Replans, data.Legs, data.Details));
+		r.set("path", pathJson(data.Plan, data.Replans, data.ObstacleReplans, data.Legs, data.Details));
 	else if (data.UsePath && data.ToEntity)
 		r.set("path", "not needed: a straight move reached the entity");
 	r.set("elapsed_ms", (sint64)call.getElapsed());
@@ -4761,7 +4879,10 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	        "collision (around walls and cliffs, up the stairs of a building to the floor of the target), its points joined by the moves the character's "
 	        "cylinder really makes (which meet the walls of buildings and the static primitives: sacks, barrels, stalls), with a grid search where a straight "
 	        "one is held up. The character turns toward each point and walks (the autowalk), and plans again when it gains on no point for 2 s or a plan "
-	        "ends short of its end: 4 replans at most for the whole move, then blocked. Only the collision loaded around the character (400 m) is known: a "
+	        "ends short of its end: 4 replans at most for the whole move, then blocked. It also plans again (obstacle_replans, 30 at most, apart from "
+	        "those 4) when something that holds the character up stands on the next 25 m of its path where the plan did not know it: NPCs, creatures "
+	        "and props come into vision about 100 m away (fewer in a crowded town) and the collision of a place with its loading, so a plan made far "
+	        "away does not know those near its end. Only the collision loaded around the character (400 m) is known: a "
 	        "target farther than 250 m is reached in legs, each ending at the place toward the target that the path search reaches (100 to 250 m ahead, up "
 	        "to 60 degrees aside). To a point, the last leg goes straight to the point itself, and the move ends within distance of it on the ground (2 m "
 	        "by default; a teleport pad or another small trigger wants 0.3); with z, on its level too. To an entity, the path goes while a straight move "
@@ -4784,7 +4905,7 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	          "target, for another floor), attacker and creature (as world.entities gives them), and path when one was planned: search (surfaces: PACS found a way; "
 	          "straight: it did not, or the move needed none; none: no collision data), complete (the plan reaches its end), why (what stopped it short), "
 	          "held_by (for wedged), length (of the last plan, from where the character was when it was made: after a replan or a leg it is only the rest of the "
-	          "way; walked, beside path, is what the character covered in all), replans, legs_before, leg_end; details adds its points (x, y, and z where the floor counts) and how it was "
+	          "way; walked, beside path, is what the character covered in all), replans, obstacle_replans, legs_before, leg_end; details adds its points (x, y, and z where the floor counts) and how it was "
 	          "made. The result: arrived; another floor (the move ended at the target's place on the ground, more than 2 m below or above it: no way up or "
 	          "down was found); wedged (the moves of the character's size reach no farther than a step or two around where it stands, as when a teleport put it inside a prop or a structure: held_by says what holds it); blocked (no progress for 3 s, "
 	          "or for a path its replans used up); attacked (something started fighting the character); creature near (stop_near); the character died; timed out; interrupted (a key "
