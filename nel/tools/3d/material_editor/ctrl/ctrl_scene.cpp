@@ -222,20 +222,17 @@ void methodNodes(CEditorCtrl &ctrl, CCtrlCall &call)
 	call.reply(r);
 }
 
-/// The view's nodes of a shown model that show these nodes' own shapes (not the multi-LOD shape of a LOD's
-/// parent)
-QVector<quint32> viewNodes(const NLMTLDOC::CDocument &model, const std::vector<NLMTLDOC::TSceneNodeId> &nodes, bool lods)
+/// The view's nodes of nodes of the shown model, as the window has them (IEditorScene::viewNodes: the shapes of a node,
+/// with lods also the multi-LOD shape of the node a LOD belongs to, the zone of a patch, the helper the view draws for
+/// a light and for a PACS primitive; none for a node the view draws nothing for)
+QVector<quint32> viewNodes(const IEditorScene *scene, const std::vector<NLMTLDOC::TSceneNodeId> &nodes, bool lods)
 {
 	QVector<quint32> result;
 	for (NLMTLDOC::TSceneNodeId id : nodes)
 	{
-		const NLMTLDOC::SSceneNode *n = model.sceneNode(id);
-		for (int s : n->Shapes)
-			if ((lods || model.nodeOfShape(s) == id) && !result.contains((quint32)s + 1))
-				result.append((quint32)s + 1);
-		// (the helper the view draws for a light and for a PACS primitive)
-		if (n->FileLight || (n->Export & NLMTLDOC::ExportPacs))
-			result.append(HelperViewNodeBase + (quint32)id);
+		for (quint32 view : scene->viewNodes((quint32)id, lods))
+			if (!result.contains(view))
+				result.append(view);
 	}
 	return result;
 }
@@ -443,21 +440,15 @@ void methodVisibility(CEditorCtrl &ctrl, CCtrlCall &call)
 	std::vector<NLMTLDOC::TSceneNodeId> nodes;
 	if (!nodeList(call, *model, "nodes", nodes))
 		return;
-	CSceneBinding *scene = ctrl.controller()->scene();
+	// as the eyes of the Scene panel, which follow: what the window shows for a node is hidden or shown, and a node the
+	// view draws nothing for (it has no eye) is never a hidden one
+	CSessionController *controller = ctrl.controller();
 	if (!call.getArgs().get("visible").isNull())
-	{
-		const bool visible = argBool(call, "visible", true);
-		for (quint32 view : viewNodes(*model, nodes, false))
-			scene->setNodeVisible(view, visible);
-	}
+		controller->setNodesShown(std::vector<quint32>(nodes.begin(), nodes.end()), argBool(call, "visible", true));
 	CJsonValue hidden = CJsonValue::array();
 	for (NLMTLDOC::TSceneNodeId id : model->sceneNodeIds())
 	{
-		const QVector<quint32> views = viewNodes(*model, std::vector<NLMTLDOC::TSceneNodeId>(1, id), false);
-		bool shown = views.isEmpty();
-		for (quint32 view : views)
-			shown = shown || scene->isNodeVisible(view);
-		if (!shown)
+		if (!controller->isNodeShown((quint32)id))
 			hidden.push(CJsonValue((uint32)id));
 	}
 	call.reply(CJsonValue::object().set("hidden", hidden));
@@ -480,7 +471,7 @@ void methodHighlightNodes(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	}
 	CSceneBinding *scene = ctrl.controller()->scene();
-	scene->flashNodes(viewNodes(*model, nodes, true));
+	scene->flashNodes(viewNodes(ctrl.controller()->activeScene(), nodes, true));
 	CJsonValue flashed = CJsonValue::array();
 	for (quint32 view : scene->flashedNodes())
 		flashed.push(CJsonValue((uint32)view));
@@ -753,13 +744,17 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	            .boolean("check", "Only tell whether each node would take it.")),
 	    0, [c](CCtrlCall &call) { methodAssign(*c, call); });
 	addMethod(ctrl, "view.visibility",
-	    "Shows or hides nodes of the shown model in the view (visible: true or false; without it, only says which are hidden): their shapes are "
-	    "not drawn and not picked, nothing is built again; a LOD of another node goes with that node, whose multi-LOD shape it is part of. Answers "
-	    "the hidden nodes.",
+	    "Shows or hides nodes of the shown model in the view (visible: true or false; without it, only says which are hidden), as the eyes of "
+	    "the Scene panel do, which follow: their shapes, the zone of a patch and the helper the view draws for a light or a PACS primitive are "
+	    "not drawn and not picked, nothing is built again; a LOD of another node goes with that node, whose multi-LOD shape it is part of. A "
+	    "node the view draws nothing for has no eye and is never among the hidden ones (a PACS primitive the export does not write: not_drawn of "
+	    "scene.nodes says why). Answers the hidden nodes.",
 	    documentArgs(CSchema().numbers("nodes", "The node ids.", 0, 100000, 1, 4294967295.0, true).boolean("visible", "Shown or hidden.")), 0,
 	    [c](CCtrlCall &call) { methodVisibility(*c, call); });
 	addMethod(ctrl, "view.highlight_nodes",
-	    "Flashes nodes of the shown model in the view (nodes, else the selected ones), every material of their shapes, as a selection of nodes does.",
+	    "Flashes nodes of the shown model in the view (nodes, else the selected ones), every material of their shapes, as a selection of nodes "
+	    "does. Answers whether a flash runs and the view's nodes that flash (view_nodes: the shapes the view draws for the nodes; the helper of "
+	    "a light or of a PACS primitive does not flash).",
 	    documentArgs(CSchema().numbers("nodes", "The node ids (default: the selection).", 0, 100000, 1, 4294967295.0)), 0,
 	    [c](CCtrlCall &call) { methodHighlightNodes(*c, call); });
 	addMethod(ctrl, "view.pick_node",

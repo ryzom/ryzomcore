@@ -628,7 +628,8 @@ void CMaxBackend::readFileLights()
 
 void CMaxBackend::readPacsPrimitives()
 {
-	// as the PACS primitive export places them; a primitive it cannot place (its export says why) is not drawn
+	// the nodes the PACS primitive export takes, each as that export reads and places it; a primitive it cannot read (the
+	// function the export itself asks says why) is not drawn
 	m_PacsPrimitives.clear();
 	if (!m_Scene.Scene)
 		return;
@@ -636,17 +637,21 @@ void CMaxBackend::readPacsPrimitives()
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{
 		INode *node = m_SceneNodeObjects[i];
-		CSceneClass *object = node ? dynamic_cast<CSceneClass *>(node->getReference(1)) : nullptr;
-		if (!object
-		    || (object->classDesc()->classId() != PMAX_EXPORT_IDS::CLASSID_PACS_BOX && object->classDesc()->classId() != PMAX_EXPORT_IDS::CLASSID_PACS_CYL))
+		if (!node || !MAXSCENE::isPacsPrimitiveNode(*node))
 			continue;
 		SPacsPrimitive primitive;
 		primitive.Node = (TSceneNodeId)i + 1;
+		MAXSCENE::SPacsPrimitive read;
 		std::string why;
-		if (MAXSCENE::pacsPlacement(*node, tmCache, primitive.Placement, why))
+		if (MAXSCENE::pacsPrimitive(*node, tmCache, read, why))
+		{
+			primitive.Placement = read.Placement;
 			m_PacsPrimitives.push_back(primitive);
+		}
 		else
+		{
 			nlwarning("The PACS primitive '%s' is not drawn in the view: %s (the PACS primitive export stops on the same)", SCENELIB::nodeName(*node).c_str(), why.c_str());
+		}
 	}
 }
 
@@ -807,30 +812,81 @@ CSceneClass *shownObject(INode &node)
 	return object;
 }
 
-/// Why the view draws nothing for a node that shows a PACS primitive, in words for the user: the PACS primitive export
-/// takes a node whose own object is the primitive (not one under a modifier) and stops on a primitive it cannot place,
-/// and the view draws what that export writes (CMaxBackend::readPacsPrimitives). Empty when the primitive is drawn.
-/// words receives what the node is to the export.
-QString pacsProblemOf(INode &node, QString &words)
+/// What the PACS primitive export does with the PACS primitives of a scene, asked of the functions that export itself
+/// calls (MAXSCENE::pacsPrimitiveNodes, MAXSCENE::pacsPrimitive): the nodes it takes, those of them it cannot read, each
+/// with what it could not read and why, and the first of those in its order: the one it stops on, after which it writes
+/// no primitive of the file.
+struct SPacsExport
 {
-	CSceneClass *own = dynamic_cast<CSceneClass *>(node.getReference(1));
-	if (!own || (own->classDesc()->classId() != PMAX_EXPORT_IDS::CLASSID_PACS_BOX && own->classDesc()->classId() != PMAX_EXPORT_IDS::CLASSID_PACS_CYL))
+	struct SUnread
+	{
+		MAXSCENE::SPacsPrimitive::TStop Stop = MAXSCENE::SPacsPrimitive::StopNone;
+		std::string Why;
+	};
+	std::set<const INode *> Taken;
+	std::map<const INode *, SUnread> Unread;
+	INode *StopsOn = nullptr;
+};
+
+SPacsExport pacsExportOf(PIPELINE::MAX::CSceneClassContainer *container)
+{
+	SPacsExport pacs;
+	std::vector<INode *> nodes;
+	MAXSCENE::pacsPrimitiveNodes(container, nodes);
+	SCENELIB::SNodeTMCache tmCache;
+	for (INode *node : nodes)
+	{
+		pacs.Taken.insert(node);
+		MAXSCENE::SPacsPrimitive primitive;
+		std::string why;
+		if (MAXSCENE::pacsPrimitive(*node, tmCache, primitive, why))
+			continue;
+		SPacsExport::SUnread &unread = pacs.Unread[node];
+		unread.Stop = primitive.Stop;
+		unread.Why = why;
+		if (!pacs.StopsOn)
+			pacs.StopsOn = node;
+	}
+	return pacs;
+}
+
+/// Why the view draws nothing for a node that shows a PACS primitive, in words for the user: the PACS primitive export
+/// takes a node whose own object is the primitive (not one under a modifier) and stops on a primitive it cannot read
+/// (its parameters, its placement), and the view draws what that export writes of a node
+/// (CMaxBackend::readPacsPrimitives). Empty when the primitive is drawn. words receives what the node is to the export:
+/// of a primitive the export can read also that it is not written while the export stops on another of the file.
+QString pacsProblemOf(INode &node, const SPacsExport &pacs, QString &words)
+{
+	if (!pacs.Taken.count(&node))
 	{
 		words = "a PACS primitive under a modifier, which the export does not write";
 		return QString("The PACS primitive of this node is under a modifier. The PACS primitive export takes a node whose object is the primitive itself, "
 		               "so it writes nothing for this node, and the view draws nothing for it. Remove the modifiers of the node in 3ds Max.");
 	}
-	SCENELIB::SNodeTMCache tmCache;
-	MAXSCENE::SPacsPlacement placement;
-	std::string why;
-	if (!MAXSCENE::pacsPlacement(node, tmCache, placement, why))
+	const std::map<const INode *, SPacsExport::SUnread>::const_iterator unread = pacs.Unread.find(&node);
+	if (unread != pacs.Unread.end())
 	{
-		words = "a PACS primitive the export cannot place";
-		return QString("The PACS primitive export cannot place this primitive and stops on it (%1), and the view draws nothing for it. Make the "
-		               "primitive again in 3ds Max.")
-		    .arg(fromUtf8(why));
+		// (the export stops on the first primitive of the file it cannot read: it writes none of them)
+		const QString stops("It stops on such a primitive and writes no PACS primitive of this file, the others included, and the view draws nothing "
+		                    "for this one.");
+		const QString why = fromUtf8(unread->second.Why);
+		switch (unread->second.Stop)
+		{
+		case MAXSCENE::SPacsPrimitive::StopParameters:
+			words = "a PACS primitive whose parameters the export cannot read";
+			return QString("The PACS primitive export cannot read the parameters of this primitive: %1. %2 In 3ds Max, give each parameter of the "
+			               "primitive a plain value (remove what animates it), or make the primitive again.")
+			    .arg(why, stops);
+		case MAXSCENE::SPacsPrimitive::StopPlacement:
+			words = "a PACS primitive the export cannot place";
+			return QString("The PACS primitive export cannot place this primitive: %1. %2 Make the primitive again in 3ds Max.").arg(why, stops);
+		default:
+			words = "a PACS primitive the export cannot read";
+			return QString("The PACS primitive export cannot read this primitive: %1. %2 Make the primitive again in 3ds Max.").arg(why, stops);
+		}
 	}
-	words = "a PACS primitive";
+	words = pacs.StopsOn ? QString("a PACS primitive, which the export does not write while it stops on '%1'").arg(fromUtf8(SCENELIB::nodeName(*pacs.StopsOn)))
+	                     : QString("a PACS primitive");
 	return QString();
 }
 
@@ -1365,6 +1421,8 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 	std::map<const INode *, std::pair<const INode *, uint>> lodOf;
 	std::map<const INode *, std::vector<const INode *>> lodListers;
 	lodRelations(nodes, lodOf, lodListers);
+	// what the PACS primitive export does with the primitives of the file
+	const SPacsExport pacs = pacsExportOf(container);
 
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{
@@ -1538,7 +1596,7 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 				s.Export |= ExportPacs;
 				// (a primitive the PACS primitive export does not write is not drawn either: the node says why)
 				QString words;
-				s.HelperProblem = pacsProblemOf(*node, words);
+				s.HelperProblem = pacsProblemOf(*node, pacs, words);
 				what << words;
 			}
 		}

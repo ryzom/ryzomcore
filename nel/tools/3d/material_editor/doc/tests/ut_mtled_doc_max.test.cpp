@@ -64,13 +64,17 @@
 #ifdef NL_MTLED_WITH_MAX
 
 #include "doc/backend_max.h"
+#include "doc/export_tools.h"
 
 #include "../../../pipeline_max/max_document.h"
 #include "../../../pipeline_max/scene.h"
 #include "../../../pipeline_max/scene_class.h"
 #include "../../../pipeline_max/builtin/derived_object.h"
+#include "../../../pipeline_max/builtin/nel_objects.h"
 #include "../../../pipeline_max/builtin/node_impl.h"
+#include "../../../pipeline_max/builtin/param_block_2.h"
 #include "../../../pipeline_max_export_common/export_ids.h"
+#include "../../../pipeline_max_export_common/max_scene.h"
 #include "../../../pipeline_max_export_common/node_props.h"
 #include "../../../pipeline_max_export_shape/material_build.h"
 #include "../../../pipeline_max_export_shape/material_scene.h"
@@ -620,6 +624,112 @@ TEST_F(CUTMtledDocMaxCorpus, TheMaterialOfALodNodeIsInTheShapeOfItsParent)
 		EXPECT_NE(NoNode, shape.Materials[m]) << "material " << m << " of the shape is bound to no material of the file";
 	EXPECT_EQ(lodNode.Material, shape.Materials.back());
 	EXPECT_NE(shape.UsedNodes.end(), std::find(shape.UsedNodes.begin(), shape.UsedNodes.end(), lodNode.Material));
+	session.close(doc);
+}
+
+// A PACS primitive whose parameters the PACS primitive export cannot read (one of them is no stored value, as a
+// parameter a controller drives is none): the export stops on it and writes no primitive of the file. The node says so,
+// with the reason the export gives and the remedy, the view has no primitive for it, the load says it, and the other
+// primitives of the file, which the view draws, say that the export does not write them. The file is a copy of one with
+// three primitives, written with the library: no file of the graphics folder is known to hold such a primitive.
+TEST_F(CUTMtledDocMaxCorpus, APacsPrimitiveTheExportCannotReadSaysWhy)
+{
+	const char *threePrimitives = "stuff/tryker/decors/vegetations/tr_s2_mangrove_b.max";
+	CScratchDir scratch("doc_max_pacs_unread");
+	const std::string copy = scratch.dir() + "unread.max";
+	QString unreadName;
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(m_Graphics + threePrimitives, err)) << err;
+		std::vector<PIPELINE::MAX::BUILTIN::INode *> nodes;
+		MAXSCENE::pacsPrimitiveNodes(file.scene()->container(), nodes);
+		ASSERT_EQ(3u, nodes.size());
+		PIPELINE::MAX::BUILTIN::CNelPacsPrimitive *primitive = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelPacsPrimitive *>(nodes[1]->getReference(1));
+		ASSERT_TRUE(primitive && primitive->paramBlock());
+		const PIPELINE::MAX::BUILTIN::CParamBlock2::SParam *mask
+		    = primitive->paramBlock()->findParam((uint16)PIPELINE::MAX::BUILTIN::CNelPacsPrimitive::ParamCollisionMask);
+		ASSERT_TRUE(mask && mask->HasConstant && mask->Chunk && mask->PayloadOff > 0);
+		// (the mark of the record that says a value follows)
+		mask->Chunk->Value[mask->PayloadOff - 1] &= (uint8)~0x40;
+		unreadName = fromUtf8(ucstring(nodes[1]->userName()).toUtf8());
+		ASSERT_TRUE(file.saveCopy(copy, err)) << err;
+	}
+	CSession session;
+	ASSERT_TRUE(init(session));
+
+	// the file as it is: three primitives the export writes and the view draws, and no word
+	{
+		CDocument *doc = open(session, threePrimitives);
+		ASSERT_TRUE(doc);
+		uint primitives = 0;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			const SSceneNode *n = doc->sceneNode(id);
+			if (!(n->Export & ExportPacs))
+				continue;
+			++primitives;
+			EXPECT_TRUE(n->HelperProblem.isEmpty()) << toUtf8(n->HelperProblem);
+			EXPECT_TRUE(n->ExportText.split(", ").contains("a PACS primitive")) << toUtf8(n->ExportText);
+		}
+		EXPECT_EQ(3u, primitives);
+		EXPECT_EQ(3u, dynamic_cast<CMaxBackend *>(doc->backend())->pacsPrimitives().size());
+		for (const SProblem &message : doc->messages())
+			EXPECT_FALSE(message.Text.contains("PACS primitive")) << toUtf8(message.Text);
+		session.close(doc);
+	}
+
+	// the copy
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const SSceneNode *unread = nullptr;
+	uint others = 0;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const SSceneNode *n = doc->sceneNode(id);
+		if (!(n->Export & ExportPacs))
+			continue;
+		if (n->Name == unreadName)
+		{
+			unread = n;
+			continue;
+		}
+		++others;
+		// a primitive the export can read is drawn, and says that the export writes none while it stops on the other
+		EXPECT_TRUE(n->HelperProblem.isEmpty()) << toUtf8(n->HelperProblem);
+		EXPECT_TRUE(n->ExportText.contains(QString("a PACS primitive, which the export does not write while it stops on '%1'").arg(unreadName)))
+		    << toUtf8(n->ExportText);
+	}
+	ASSERT_TRUE(unread) << "no node " << toUtf8(unreadName);
+	EXPECT_EQ(2u, others);
+	const std::string reason = "one of the twelve parameters of the PACS primitive is missing from its parameter block, or is not stored as a value (a "
+	                           "controller drives it)";
+	EXPECT_TRUE(unread->ExportText.contains("a PACS primitive whose parameters the export cannot read")) << toUtf8(unread->ExportText);
+	EXPECT_EQ(QString("The PACS primitive export cannot read the parameters of this primitive: %1. It stops on such a primitive and writes no PACS "
+	                  "primitive of this file, the others included, and the view draws nothing for this one. In 3ds Max, give each parameter of the "
+	                  "primitive a plain value (remove what animates it), or make the primitive again.")
+	              .arg(fromUtf8(reason)),
+	    unread->HelperProblem);
+	// the view has the two primitives the export can read
+	const std::vector<CMaxBackend::SPacsPrimitive> &drawn = dynamic_cast<CMaxBackend *>(doc->backend())->pacsPrimitives();
+	EXPECT_EQ(2u, drawn.size());
+	for (const CMaxBackend::SPacsPrimitive &primitive : drawn)
+		EXPECT_NE(unread->Id, primitive.Node);
+	// the load says it, once
+	uint said = 0;
+	for (const SProblem &message : doc->messages())
+	{
+		if (message.Severity == SeverityWarning && message.Text == QString("Node '%1': %2").arg(unread->Name, unread->HelperProblem))
+			++said;
+	}
+	EXPECT_EQ(1u, said);
+	// the export tool stops on that node with the same reason, and writes nothing
+	const QString written = fromUtf8(scratch.dir()) + "unread.pacs_prim";
+	QString output;
+	EXPECT_EQ(1, runProgram(exportToolPath("pipeline_max_export_pacs_prim"), QStringList() << QString::fromStdString(copy) << written, &output))
+	    << toUtf8(output);
+	EXPECT_TRUE(output.contains(QString("ERROR: \"%1\": %2").arg(unreadName, fromUtf8(reason)))) << toUtf8(output);
+	EXPECT_FALSE(QFile::exists(written));
 	session.close(doc);
 }
 

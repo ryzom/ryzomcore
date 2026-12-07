@@ -110,8 +110,8 @@ public:
 		NL3D::CLightmapLight Light;
 	};
 
-	/// A PACS primitive of the scene as the PACS primitive export places it (MAXSCENE::pacsPlacement), for the view,
-	/// which draws it over the scene.
+	/// A PACS primitive of the scene the PACS primitive export can read, as that export places it
+	/// (MAXSCENE::pacsPrimitive, which the export calls), for the view, which draws it over the scene.
 	struct SPacsPrimitive
 	{
 		TSceneNodeId Node = NoSceneNode;
@@ -292,7 +292,7 @@ private:
 	void readSceneData();
 	/// The light nodes of readSceneData alone (m_FileLights): also after an edit of the properties of a light.
 	void readFileLights();
-	/// The PACS primitives of readSceneData (m_PacsPrimitives).
+	/// The PACS primitives of readSceneData (m_PacsPrimitives): those the PACS primitive export can read.
 	void readPacsPrimitives();
 	/// The nodes of the scene as document data (load, under the shared build).
 	void readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes);

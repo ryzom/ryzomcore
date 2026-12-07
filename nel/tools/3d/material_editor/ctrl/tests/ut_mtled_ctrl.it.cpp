@@ -61,6 +61,12 @@
 
 #ifdef NL_MTLED_WITH_MAX
 #include "doc/backend_max.h"
+
+#include "../../../pipeline_max/max_document.h"
+#include "../../../pipeline_max/scene.h"
+#include "../../../pipeline_max/builtin/nel_objects.h"
+#include "../../../pipeline_max/builtin/param_block_2.h"
+#include "../../../pipeline_max_export_common/max_scene.h"
 #endif
 
 #include <nel/misc/common.h>
@@ -1392,6 +1398,18 @@ TEST(MtledCtrl, AnEndpointWithUntrustedContentGivesTheLandscapeLightingFailureWi
 		const CJsonValue lightmaps = ok(client, "view.state").get("lighting").get("lightmaps");
 		EXPECT_TRUE(lightmaps.get("available").getBool()) << lightmaps.toString();
 		EXPECT_FALSE(lightmaps.has("unavailable")) << lightmaps.toString();
+		// the zone of a patch node is hidden and shown through the endpoint as its eye in the Scene panel does it
+		const CJsonValue zones = ok(client, "view.state").get("landscape").get("zones");
+		ASSERT_GT(zones.size(), 0u);
+		EXPECT_TRUE(zones.at(0).get("shown").getBool()) << zones.toString();
+		CJsonValue patch = CJsonValue::array();
+		patch.push(CJsonValue(zones.at(0).get("node").getInt(0)));
+		const CJsonValue hidden = ok(client, "view.visibility", CJsonValue::object().set("nodes", patch).set("visible", false));
+		ASSERT_EQ(hidden.get("hidden").size(), 1u) << hidden.toString();
+		EXPECT_EQ(hidden.get("hidden").at(0).getInt(0), zones.at(0).get("node").getInt(-1));
+		EXPECT_FALSE(ok(client, "view.state").get("landscape").get("zones").at(0).get("shown").getBool());
+		EXPECT_EQ(ok(client, "view.visibility", CJsonValue::object().set("nodes", patch).set("visible", true)).get("hidden").size(), 0u);
+		EXPECT_TRUE(ok(client, "view.state").get("landscape").get("zones").at(0).get("shown").getBool());
 	});
 	SLighting lighting = f.Editor.window()->lighting()->lighting();
 	lighting.Lightmaps = true;
@@ -1813,6 +1831,98 @@ TEST(MtledCtrl, AHelperIsPickedAsAClickPicksIt)
 		EXPECT_TRUE(gone.get("node").isNull() || gone.get("node").getInt(0) != node) << gone.toString();
 	});
 }
+
+#ifdef NL_MTLED_WITH_MAX
+// The endpoint has for a node the nodes of the view the window has for it. A PACS primitive the export does not write
+// is drawn by no helper and has no eye: view.visibility hides nothing for it and never answers it as hidden,
+// view.highlight_nodes flashes nothing for it, and scene.nodes says why it is not drawn. A primitive the view draws is
+// hidden and shown as its eye hides and shows it. The file is a copy of one with three primitives in which the collision
+// mask of the second is no stored value (written with the library), which the PACS primitive export stops on.
+TEST(MtledCtrl, APacsPrimitiveThatIsNotDrawnHasNoHelperThroughTheEndpoint)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	const char *threePrimitives = "stuff/tryker/decors/vegetations/tr_s2_mangrove_b.max";
+	QString error;
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(threePrimitives, error)) << error.toStdString();
+	std::string unreadName;
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(f.Editor.Project.file(threePrimitives).toStdString(), err)) << err;
+		std::vector<PIPELINE::MAX::BUILTIN::INode *> nodes;
+		MAXSCENE::pacsPrimitiveNodes(file.scene()->container(), nodes);
+		ASSERT_EQ(3u, nodes.size());
+		PIPELINE::MAX::BUILTIN::CNelPacsPrimitive *primitive = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelPacsPrimitive *>(nodes[1]->getReference(1));
+		ASSERT_TRUE(primitive && primitive->paramBlock());
+		const PIPELINE::MAX::BUILTIN::CParamBlock2::SParam *mask
+		    = primitive->paramBlock()->findParam((uint16)PIPELINE::MAX::BUILTIN::CNelPacsPrimitive::ParamCollisionMask);
+		ASSERT_TRUE(mask && mask->HasConstant && mask->Chunk && mask->PayloadOff > 0);
+		// (the mark of the record that says a value follows)
+		mask->Chunk->Value[mask->PayloadOff - 1] &= (uint8)~0x40;
+		unreadName = ucstring(nodes[1]->userName()).toUtf8();
+		PIPELINE::MAX::CMaxDocument::SSaveOptions options;
+		options.KeepBackup = false;
+		ASSERT_TRUE(file.save(err, options)) << err;
+	}
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.Editor.viewReady())
+		GTEST_SKIP() << f.Editor.window()->viewport()->problem().toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", std::string(threePrimitives)).set("timeout_ms", 150000), 160000);
+		const CJsonValue scene = ok(client, "scene.nodes");
+		sint64 unread = 0;
+		std::vector<sint64> drawn;
+		for (uint i = 0; i < scene.get("nodes").size(); ++i)
+		{
+			const CJsonValue &n = scene.get("nodes").at(i);
+			bool pacs = false;
+			for (uint e = 0; e < n.get("export").size(); ++e)
+				pacs = pacs || n.get("export").at(e).getString() == "pacs";
+			if (!pacs)
+				continue;
+			if (n.get("name").getString() == unreadName)
+			{
+				unread = n.get("id").getInt(0);
+				EXPECT_NE(n.get("not_drawn").getString().find("cannot read the parameters of this primitive"), std::string::npos) << n.toString();
+				EXPECT_NE(n.get("export_text").getString().find("a PACS primitive whose parameters the export cannot read"), std::string::npos) << n.toString();
+			}
+			else
+			{
+				drawn.push_back(n.get("id").getInt(0));
+				EXPECT_TRUE(n.get("not_drawn").isNull()) << n.toString();
+				EXPECT_NE(n.get("export_text").getString().find("which the export does not write while it stops on '" + unreadName + "'"), std::string::npos)
+				    << n.toString();
+			}
+		}
+		ASSERT_NE(unread, 0) << scene.toString();
+		ASSERT_EQ(drawn.size(), 2u) << scene.toString();
+		// the view filter counts the two primitives the view draws
+		const CJsonValue display = ok(client, "view.display", json("{\"shown\": [\"exported\", \"pacs\"]}"));
+		EXPECT_EQ(display.get("show_categories").at((uint)ShowPacs).get("nodes").getInt(0), 2) << display.toString();
+		ASSERT_FALSE(screenshot(client).isNull());
+		EXPECT_EQ(ok(client, "view.display").get("helpers").get("drawn_in_last_frame").getInt(0), 2);
+		// the primitive that is not drawn: nothing to hide, so it is never a hidden node
+		const CJsonValue none = ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(unread)).set("visible", false));
+		EXPECT_EQ(none.get("hidden").size(), 0u) << "a node the window has no eye for is answered as hidden: " << none.toString();
+		EXPECT_TRUE(f.Editor.controller()->isNodeShown((quint32)unread));
+		EXPECT_TRUE(f.Editor.controller()->activeScene()->viewNodes((quint32)unread, false).isEmpty());
+		// a primitive the view draws is hidden and shown as its eye does it
+		const QVector<quint32> helper = f.Editor.controller()->activeScene()->viewNodes((quint32)drawn[0], false);
+		ASSERT_EQ(helper.size(), 1);
+		EXPECT_EQ(helper[0], HelperViewNodeBase + (quint32)drawn[0]);
+		const CJsonValue hidden = ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(drawn[0])).set("visible", false));
+		ASSERT_EQ(hidden.get("hidden").size(), 1u) << hidden.toString();
+		EXPECT_EQ(hidden.get("hidden").at(0).getInt(0), drawn[0]);
+		EXPECT_FALSE(f.Editor.controller()->isNodeShown((quint32)drawn[0])) << "the eye of the Scene panel";
+		ASSERT_FALSE(screenshot(client).isNull());
+		EXPECT_EQ(ok(client, "view.display").get("helpers").get("drawn_in_last_frame").getInt(0), 1);
+		EXPECT_EQ(ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(drawn[0])).set("visible", true)).get("hidden").size(), 0u);
+		EXPECT_TRUE(f.Editor.controller()->isNodeShown((quint32)drawn[0]));
+	});
+}
+#endif
 
 TEST(MtledCtrl, WhatAnEndpointWithUntrustedContentRefuses)
 {

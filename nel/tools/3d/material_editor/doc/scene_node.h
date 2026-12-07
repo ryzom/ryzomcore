@@ -202,8 +202,8 @@ struct SSceneNode
 	/// a node that shows a light of another file (Kind SceneNodeXRef). The view draws its helper on it.
 	bool FileLight;
 	/// A node the export takes for something the view draws a helper for (a PACS primitive) that the view draws
-	/// nothing for: why, in words for the user (a primitive under a modifier, one the export cannot place). Empty when
-	/// the helper is drawn, and for every other node.
+	/// nothing for: why, in words for the user (a primitive under a modifier, one whose parameters the export cannot
+	/// read, one it cannot place). Empty when the helper is drawn, and for every other node.
 	QString HelperProblem;
 
 	SSceneNode()
