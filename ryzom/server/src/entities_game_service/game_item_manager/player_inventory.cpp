@@ -452,6 +452,8 @@ uint32 CInventoryBase::deleteStackItem(uint32 slot, uint32 quantity, TInventoryO
 	else
 	{
 		nbDeletedItem = item->getStackSize();
+		// let go of this reference before the item goes, so that it is not left allocated out of its inventory
+		item = NULL;
 		deleteItem(slot);
 		if( res != NULL )
 		{
@@ -476,6 +478,9 @@ CInventoryBase::TInventoryOpResult CInventoryBase::moveItem(
 		return ior_error;
 
 	log_Item_Move(srcItem->getItemId(), srcInv->getInventoryId(), dstInv->getInventoryId());
+
+	// A whole stack added to stacks of the destination is deleted by insertItem: only removedItem may hold it then
+	srcItem = NULL;
 
 	// Try to move it
 	nlctassert( INVENTORIES::REMOVE_MAX_STACK_QUANTITY == UINT_MAX ); // default arg must be compatible

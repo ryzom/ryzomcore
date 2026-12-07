@@ -941,7 +941,7 @@ void CCharacterShoppingList::buyItem( uint16 itemNumber, uint32 quantity )
 
 
 //-----------------------------------------------------------------------------
-bool CCharacterShoppingList::addBoughtItemToBag( CGameItemPtr item, uint32 price, const CStaticItem * form )
+bool CCharacterShoppingList::addBoughtItemToBag( CGameItemPtr &item, uint32 price, const CStaticItem * form )
 {
 	// autostack the item in the bag
 	if (_Character->addItemToInventory(INVENTORIES::bag, item))

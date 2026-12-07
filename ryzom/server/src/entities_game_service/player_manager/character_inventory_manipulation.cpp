@@ -738,7 +738,9 @@ void CCharacter::destroyItem(INVENTORIES::TInventory invId, uint32 slot, uint32 
 	}
 	else if (quantity == item->getStackSize())
 	{
-		// just delete the item
+		// just delete the item, after letting go of this reference: an item deleted while a pointer still holds it
+		// stays allocated until that pointer goes, out of its inventory
+		item = NULL;
 		inv->deleteItem(slot);
 		remainingQuantity = 0;
 	}
@@ -886,7 +888,8 @@ void CCharacter::moveItem(INVENTORIES::TInventory srcInvId, uint32 srcSlot, INVE
 	/***  END OF GAME PLAY RULES  ***/
 	/********************************/
 
-	// move the item
+	// move the item; a whole stack added to stacks of the destination is deleted: let go of this reference first
+	srcItem = NULL;
 	CInventoryBase::TInventoryOpResult res = CInventoryBase::moveItem(srcInv, srcSlot, dstInv, dstSlot, quantity);
 	switch (res)
 	{
@@ -2824,7 +2827,8 @@ void CCharacter::enchantItem(INVENTORIES::TInventory invId, uint32 slot)
 		}
 		rightHandItem->applyEnchantment(crystalItem->getEnchantment());
 
-		// consume crystal (destroy it)
+		// consume crystal (destroy it), after letting go of this reference to it
+		crystalItem = NULL;
 		inv->deleteItem(slot);
 
 		SM_STATIC_PARAMS_1(params, STRING_MANAGER::item);
@@ -2854,7 +2858,8 @@ void CCharacter::rechargeItem(INVENTORIES::TInventory invId, uint32 slot)
 			sapRechargeItem->setSapLoad(sapRechargeItem->quality());
 		rightHandItem->reloadSapLoad(sapRechargeItem->sapLoad());
 
-		// consume sap recharge (destroy it)
+		// consume sap recharge (destroy it), after letting go of this reference to it
+		sapRechargeItem = NULL;
 		inv->deleteStackItem(slot,1);
 
 		SM_STATIC_PARAMS_3(params, STRING_MANAGER::item, STRING_MANAGER::integer, STRING_MANAGER::integer);
@@ -3619,6 +3624,8 @@ uint CCharacter::destroyItems(const std::vector<CItemSlotId> &itemSlotIns, uint3
 			// count only that
 			uint32	quantityToDestroy= maxQuantity;
 			quantityToDestroy= min(quantityToDestroy, pItem->getNonLockedStackSize());
+			// the item may go with its slot: let go of this reference first
+			pItem = NULL;
 			destroyItem(itemSlot.InvId, itemSlot.Slot, quantityToDestroy, false);
 
 			// decrease if not infinity

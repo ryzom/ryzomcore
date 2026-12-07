@@ -114,6 +114,8 @@ void CTPTimedAction::applyAction(CTimedActionPhrase *phrase, CEntityBase *actor)
 		const uint32 slot = character->getTpTicketSlot();
 
 		character->useTeleport(*item->getStaticForm());
+		// the last ticket of the stack goes with its slot: let go of this reference first
+		item = NULL;
 		character->destroyItem(INVENTORIES::bag, slot, 1, true);
 		character->resetTpTicketSlot();
 	}

@@ -92,8 +92,9 @@ public:
 	uint32 getSellPrice( const TItemTradePtr itemTrade, bool dynnamicShop );
 
 private:
-	// return true if item are succesfully added to bag
-	bool addBoughtItemToBag( CGameItemPtr item, uint32 price, const CStaticItem * form );
+	// return true if item are succesfully added to bag; the caller's pointer is the only one to the item, which goes
+	// when it is added to stacks of the bag or cannot be added
+	bool addBoughtItemToBag( CGameItemPtr &item, uint32 price, const CStaticItem * form );
 	
 	NLMISC::CSmartPtr< CMerchant >	_CurrentMerchant;
 	CCharacter *					_Character;
