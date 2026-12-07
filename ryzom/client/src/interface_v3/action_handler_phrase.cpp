@@ -1681,26 +1681,32 @@ REGISTER_INTERFACE_USER_FCT("getSPhraseName", getSPhraseName)
 
 
 // ***************************************************************************
+// The tooltip of a Combat Weapon restriction brick (the control endpoint names the slot by it too)
+std::string getCombatRestrictTooltip(const CDBCtrlSheet *ctrlSheet)
+{
+	string str(STRING_MANAGER::CStringManagerClient::getSBrickLocalizedName(CSheetId(ctrlSheet->getSheetId())));
+
+	// According to locked state
+	if (ctrlSheet->getGrayed())
+		strFindReplace(str, "%comp", CI18N::get("uittPhraseCombatRestrictKO"));
+	else
+		strFindReplace(str, "%comp", CI18N::get("uittPhraseCombatRestrictOK"));
+
+	return str;
+}
+
+// ***************************************************************************
 // Get the tooltip of a Combat Weapon restriction brick
 class CHandlerCombatRestrictTooltip : public IActionHandler
 {
 public:
 	virtual void execute (CCtrlBase *pCaller, const string &/* Params */) NL_OVERRIDE
 	{
-		CInterfaceManager	*pIM= CInterfaceManager::getInstance();
 		CDBCtrlSheet	*ctrlSheet= dynamic_cast<CDBCtrlSheet*>(pCaller);
 		if(!ctrlSheet)
 			return;
 
-		string	str(STRING_MANAGER::CStringManagerClient::getSBrickLocalizedName(CSheetId(ctrlSheet->getSheetId())));
-
-		// According to locked state
-		if(ctrlSheet->getGrayed())
-			strFindReplace(str, "%comp", CI18N::get("uittPhraseCombatRestrictKO"));
-		else
-			strFindReplace(str, "%comp", CI18N::get("uittPhraseCombatRestrictOK"));
-
-		CWidgetManager::getInstance()->setContextHelpText(str);
+		CWidgetManager::getInstance()->setContextHelpText(getCombatRestrictTooltip(ctrlSheet));
 	}
 };
 REGISTER_ACTION_HANDLER( CHandlerCombatRestrictTooltip, "phrase_combat_restrict_tooltip");

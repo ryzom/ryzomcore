@@ -88,6 +88,9 @@
 using namespace NLMISC;
 using namespace NLGUI;
 
+// The tooltip of a weapon of the action editor's Weapon Compatibility row, in interface_v3/action_handler_phrase.cpp
+std::string getCombatRestrictTooltip(const CDBCtrlSheet *ctrlSheet);
+
 namespace ClientCtrl {
 
 // findElement and isShown, declared in client_ctrl_methods.h: CWidgetManager::getElementFromId would log an id that is not
@@ -689,7 +692,11 @@ void setSlot(CJsonValue &o, const CDBCtrlSheet *sheet)
 			break;
 		CSheetId id((uint32)sheet->getSheetId());
 		o.set("sheet", id.toString());
-		if (type == CCtrlSheetInfo::SheetType_SBrick)
+		// a weapon of the action editor's Weapon Compatibility row is named as its tooltip says, whether the action
+		// is compatible with it; its brick's name is only the pattern of that text
+		if (type == CCtrlSheetInfo::SheetType_SBrick && sheet->getContextHelpActionHandler() == "phrase_combat_restrict_tooltip")
+			setName(o, getCombatRestrictTooltip(sheet).c_str());
+		else if (type == CCtrlSheetInfo::SheetType_SBrick)
 			setName(o, STRING_MANAGER::CStringManagerClient::getSBrickLocalizedName(id));
 		else if (type == CCtrlSheetInfo::SheetType_SPhrase)
 			setName(o, STRING_MANAGER::CStringManagerClient::getSPhraseLocalizedName(id));
