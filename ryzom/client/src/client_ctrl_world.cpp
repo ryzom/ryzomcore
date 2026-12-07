@@ -911,7 +911,7 @@ void methodEntities(CCtrlCall &call)
 		return;
 	std::string type = args.get("type").getString();
 	std::string contains = toLowerAscii(args.get("contains").getString());
-	uint max = (uint)std::max((sint64)1, std::min((sint64)1000, args.get("max").getInt(100)));
+	uint max = (uint)std::max((sint64)1, std::min((sint64)1000, args.get("max").getInt(50)));
 	bool details = args.get("details").getBool(false);
 	// distance and slot
 	typedef std::pair<double, uint> TFound;
@@ -925,7 +925,8 @@ void methodEntities(CCtrlCall &call)
 		double distance = flatDistance(e->pos(), UserEntity->pos());
 		if (distance > radius)
 			continue;
-		if (!type.empty() && type != typeName(e))
+		// a corpse is a dead entity of any type; the other types take the living and the dead
+		if (!type.empty() && (type == "corpse" ? !e->isDead() : type != typeName(e)))
 			continue;
 		if (!contains.empty() && toLowerAscii(e->getDisplayName()).find(contains) == std::string::npos)
 			continue;
@@ -1038,6 +1039,14 @@ const double s_PathSlack = 0.6; // metres: a straight join that stops this near 
                                 // PACS's path are on the walls it goes along)
 const uint s_PathLegTries = 12; // leg ends the path search tries at most when the one straight ahead is not reached
 const TTime s_PathLegBudget = 80; // ms of the plan's s_PathBudget those tries may take at most
+// where a grid search does not reach its goal, a passage narrower than its cells and the margin of the plan's
+// cylinder may be the way (between a tent and a wall, two stalls): a second search on a finer grid, with the
+// character's own size and a smaller area around the start and the goal, given this much more time
+const double s_PathFineCell = 0.3;
+const double s_PathFineMargin = 10.0;
+const double s_PathFineReach = 25.0; // metres: the goal of a search on the finer grid is at most this far
+const TTime s_PathFineBudget = 150;
+const uint s_PathFineTries = 2; // searches on the finer grid in a plan's joins at most
 
 /** A point of a path, and whether its height counts (Level): a move to it must then reach its level too, not only its
  * place on the ground. The height counts on the surfaces of a building (an interior, whose floors may lie over each
@@ -1071,6 +1080,8 @@ struct CPathObstacle
 	CVectorD Pos;
 	bool IsBox;
 	double Radius, HalfWidth, HalfDepth, Cos, Sin;
+	// its own sizes, before the radius of the cylinder is added
+	double OwnRadius, OwnHalfWidth, OwnHalfDepth;
 	// the heights of its bottom and its top
 	double Bottom, Top;
 };
@@ -1098,6 +1109,7 @@ public:
 	CPathPlanner()
 	    : m_Retriever(nullptr)
 	    , m_Radius(0.5f)
+	    , m_Margin(0.0f)
 	    , m_SelfZ(0)
 	    , m_SelfSlack(0)
 	    , m_FromZ(0)
@@ -1123,6 +1135,7 @@ public:
 			return false;
 		// by default a little more than the character, which the collision then does not hold up at every corner
 		m_Radius = self->getRadius() + margin;
+		m_Margin = margin;
 		m_Deadline = deadline != 0 ? deadline : CTime::getLocalTime() + s_PathBudget;
 		m_Tests = 0;
 		m_ClosedIn = false;
@@ -1201,6 +1214,25 @@ public:
 		return CPathPoint(p, false);
 	}
 
+	/// The moves from now on with a cylinder this much larger than the character (init's margin)
+	void setMargin(float margin)
+	{
+		if (UserEntity == nullptr || UserEntity->getPrimitive() == nullptr)
+			return;
+		m_Radius = UserEntity->getPrimitive()->getRadius() + margin;
+		m_Margin = margin;
+		for (uint i = 0; i < m_Obstacles.size(); ++i)
+		{
+			CPathObstacle &o = m_Obstacles[i];
+			o.Radius = o.OwnRadius + m_Radius;
+			o.HalfWidth = o.OwnHalfWidth + m_Radius;
+			o.HalfDepth = o.OwnHalfDepth + m_Radius;
+		}
+	}
+
+	float margin() const { return m_Margin; }
+	/// At least ms more from now for the plan
+	void extendDeadline(TTime ms) { m_Deadline = std::max(m_Deadline, CTime::getLocalTime() + ms); }
 	bool late() const { return CTime::getLocalTime() >= m_Deadline; }
 	/// Whether the last grid search found every cell it reaches around its start, the start and its neighbours at most
 	bool closedIn() const { return m_ClosedIn; }
@@ -1382,21 +1414,23 @@ public:
 	/** The grid search from at to goal: the moves of the cylinder from cell to cell (the 8 neighbours). path gets the
 	 * cells from at to the one nearest the goal, then the goal if a straight move reaches it; true then. When the
 	 * search ends on its bounds first (cells, time), path goes to the cell nearest to the goal and partial is set.
+	 * cell: the side of a cell; margin: the metres around the start and the goal the grid covers.
 	 */
-	bool gridSearch(const NLPACS::UGlobalPosition &start, const CPathPoint &goalPoint, std::vector<CPathPoint> &path, NLPACS::UGlobalPosition &end, bool &partial)
+	bool gridSearch(const NLPACS::UGlobalPosition &start, const CPathPoint &goalPoint, std::vector<CPathPoint> &path, NLPACS::UGlobalPosition &end, bool &partial,
+	    double cell = s_PathCell, double margin = s_PathMargin)
 	{
 		partial = false;
 		const CVectorD &goal = goalPoint.Pos;
 		CVectorD from = world(start);
-		double minX = std::min(from.x, goal.x) - s_PathMargin, minY = std::min(from.y, goal.y) - s_PathMargin;
-		sint32 width = std::min(s_PathGridMax, (sint32)((std::max(from.x, goal.x) + s_PathMargin - minX) / s_PathCell) + 1);
-		sint32 height = std::min(s_PathGridMax, (sint32)((std::max(from.y, goal.y) + s_PathMargin - minY) / s_PathCell) + 1);
+		double minX = std::min(from.x, goal.x) - margin, minY = std::min(from.y, goal.y) - margin;
+		sint32 width = std::min(s_PathGridMax, (sint32)((std::max(from.x, goal.x) + margin - minX) / cell) + 1);
+		sint32 height = std::min(s_PathGridMax, (sint32)((std::max(from.y, goal.y) + margin - minY) / cell) + 1);
 		std::vector<sint32> cells(width * height, -1);
 		std::vector<CGridNode> nodes;
 		typedef std::pair<double, sint32> TOpen;
 		std::priority_queue<TOpen, std::vector<TOpen>, std::greater<TOpen> > open;
 
-		sint32 sx = (sint32)((from.x - minX) / s_PathCell), sy = (sint32)((from.y - minY) / s_PathCell);
+		sint32 sx = (sint32)((from.x - minX) / cell), sy = (sint32)((from.y - minY) / cell);
 		if (sx < 0 || sy < 0 || sx >= width || sy >= height)
 			return false;
 		CGridNode first;
@@ -1453,10 +1487,10 @@ public:
 				sint32 m = cells[y * width + x];
 				if (m >= 0 && nodes[m].Closed)
 					continue;
-				double g = nodes[n].G + ((dx[k] != 0 && dy[k] != 0) ? 1.41421356 : 1.0) * s_PathCell;
+				double g = nodes[n].G + ((dx[k] != 0 && dy[k] != 0) ? 1.41421356 : 1.0) * cell;
 				if (m >= 0 && g >= nodes[m].G)
 					continue;
-				CPathPoint centre(CVectorD(minX + (x + 0.5) * s_PathCell, minY + (y + 0.5) * s_PathCell, here.z), false);
+				CPathPoint centre(CVectorD(minX + (x + 0.5) * cell, minY + (y + 0.5) * cell, here.z), false);
 				if (!moveClear(nodes[n].Pos, centre, 0.0, reached))
 					continue;
 				if (m < 0)
@@ -1476,9 +1510,9 @@ public:
 				open.push(TOpen(g + heuristic(nodes[m].World, goal), m));
 			}
 		}
-		// every cell reached, and they are the start and its neighbours at most: the character is shut in a place a few
-		// metres across
-		m_ClosedIn = found < 0 && exhausted && expanded > 0 && nodes.size() <= 9;
+		// every cell reached, and they cover no more than the start and its neighbours on the grid of 1 m cells: the
+		// character is shut in a place a few metres across
+		m_ClosedIn = found < 0 && exhausted && expanded > 0 && (double)nodes.size() * cell * cell <= 9.0;
 		sint32 last = found >= 0 ? found : best;
 		partial = found < 0;
 		if (partial)
@@ -1595,12 +1629,15 @@ private:
 			o.Bottom = p.z;
 			o.Top = p.z + prim->getHeight();
 			o.IsBox = prim->getPrimitiveType() == NLPACS::UMovePrimitive::_2DOrientedBox;
-			o.Radius = prim->getRadius() + m_Radius;
 			float width = 0, depth = 0;
 			if (o.IsBox)
 				prim->getSize(width, depth);
-			o.HalfWidth = width * 0.5 + m_Radius;
-			o.HalfDepth = depth * 0.5 + m_Radius;
+			o.OwnRadius = prim->getRadius();
+			o.OwnHalfWidth = width * 0.5;
+			o.OwnHalfDepth = depth * 0.5;
+			o.Radius = o.OwnRadius + m_Radius;
+			o.HalfWidth = o.OwnHalfWidth + m_Radius;
+			o.HalfDepth = o.OwnHalfDepth + m_Radius;
 			double angle = prim->getOrientation(wi);
 			o.Cos = cos(angle);
 			o.Sin = sin(angle);
@@ -1689,6 +1726,8 @@ private:
 
 	NLPACS::CGlobalRetriever *m_Retriever;
 	float m_Radius;
+	// how much larger than the character m_Radius is
+	float m_Margin;
 	// where the character stands, and its height as the client knows it
 	NLPACS::UGlobalPosition m_Self;
 	double m_SelfZ;
@@ -1726,6 +1765,8 @@ struct CPathPlan
 	bool Wedged;
 	std::string HeldBy;
 	uint GridSearches;
+	// the grid searches whose finer grid gave the detour
+	uint FineSearches;
 	// the leg ends the path search tried
 	uint LegTries;
 	TTime Ms;
@@ -1737,6 +1778,7 @@ struct CPathPlan
 	    , Complete(false)
 	    , Wedged(false)
 	    , GridSearches(0)
+	    , FineSearches(0)
 	    , LegTries(0)
 	    , Ms(0)
 	    , Tests(0)
@@ -1823,6 +1865,8 @@ bool findLegPath(CPathPlanner &planner, const NLPACS::UGlobalPosition &at, const
  */
 void joinPoints(CPathPlanner &planner, const std::vector<CPathPoint> &points, NLPACS::UGlobalPosition at, CPathPlan &plan, uint &index)
 {
+	// the searches on the finer grid, which take more time
+	uint fineTries = 0;
 	for (uint round = 0; index < points.size() && round < 16; ++round)
 	{
 		if (planner.join(points, index, at, plan.Points))
@@ -1848,7 +1892,55 @@ void joinPoints(CPathPlanner &planner, const std::vector<CPathPoint> &points, NL
 		NLPACS::UGlobalPosition detourEnd;
 		bool partial = false;
 		++plan.GridSearches;
-		if (!planner.gridSearch(at, goal, detour, detourEnd, partial))
+		bool searched = planner.gridSearch(at, goal, detour, detourEnd, partial);
+		// short of the goal: the way may be a passage the cells of 1 m and the plan's larger cylinder do not go
+		// through (the grid finds a gap only where its cell centres fall in it), so that the plan led into a pocket
+		// between stalls and tents and could not lead out of it. A finer grid with the character's own size tries
+		// again, over a smaller area: toward the point of the path search that its reach along the path gets to (a
+		// passage is where that path goes), or the way to the next one cut there. Its detour counts when it gets there
+		// or ends nearer that point; its moves are then joined with the character's size too, as the cylinder of the
+		// plan does not go through the passage.
+		const float margin = planner.margin();
+		bool fine = false;
+		uint fineIndex = index;
+		bool fineCut = false;
+		if ((!searched || partial) && fineTries < s_PathFineTries)
+		{
+			++fineTries;
+			double along = flatDistance(here.Pos, points[index].Pos);
+			for (uint j = index + 1; j <= goalIndex && along + flatDistance(points[j - 1].Pos, points[j].Pos) <= s_PathFineReach; ++j)
+			{
+				along += flatDistance(points[j - 1].Pos, points[j].Pos);
+				fineIndex = j;
+			}
+			CPathPoint fineGoal = points[fineIndex];
+			CVectorD toFineGoal(fineGoal.Pos.x - here.Pos.x, fineGoal.Pos.y - here.Pos.y, 0);
+			fineCut = toFineGoal.norm() > s_PathFineReach;
+			if (fineCut)
+				fineGoal = CPathPoint(here.Pos + toFineGoal * (s_PathFineReach / toFineGoal.norm()), false);
+			std::vector<CPathPoint> fineDetour;
+			NLPACS::UGlobalPosition fineEnd;
+			bool finePartial = false;
+			planner.setMargin(0.0f);
+			planner.extendDeadline(s_PathFineBudget);
+			++plan.GridSearches;
+			if (planner.gridSearch(at, fineGoal, fineDetour, fineEnd, finePartial, s_PathFineCell, s_PathFineMargin)
+			    && (!searched || !finePartial
+			        || flatDistance(planner.world(fineEnd), fineGoal.Pos) < flatDistance(planner.world(detourEnd), fineGoal.Pos) - 1.0))
+			{
+				detour.swap(fineDetour);
+				detourEnd = fineEnd;
+				partial = finePartial;
+				searched = true;
+				fine = true;
+				++plan.FineSearches;
+			}
+			else
+			{
+				planner.setMargin(margin);
+			}
+		}
+		if (!searched)
 			break;
 		// the cells of the detour joined again by straight moves (the first is where it starts)
 		uint detourIndex = 1;
@@ -1859,11 +1951,13 @@ void joinPoints(CPathPlanner &planner, const std::vector<CPathPoint> &points, NL
 			for (uint j = detourIndex; j < detour.size(); ++j)
 				plan.Points.push_back(detour[j]);
 		}
+		if (fine)
+			planner.setMargin(margin);
 		at = detourEnd;
 		if (partial)
 			break;
-		if (!cut)
-			index = goalIndex + 1;
+		if (fine ? !fineCut : !cut)
+			index = (fine ? fineIndex : goalIndex) + 1;
 	}
 }
 
@@ -2077,6 +2171,8 @@ CJsonValue pathJson(const CPathPlan &plan, uint replans, uint legs, bool details
 		if (plan.Search == "surfaces")
 			o.set("search_points", pathPointsJson(plan.SearchPoints));
 		o.set("grid_searches", plan.GridSearches);
+		if (plan.FineSearches > 0)
+			o.set("fine_grid_detours", plan.FineSearches);
 		if (plan.Leg)
 			o.set("leg_ends_tried", plan.LegTries);
 		o.set("moves_tested", plan.Tests);
@@ -2148,6 +2244,13 @@ public:
 	bool StopWhenAttacked;
 	std::vector<uint> Attackers;
 	uint Attacker;
+	// the move ends when a creature comes within StopNear metres of the character or of the path ahead ("stop_near"),
+	// one whose name holds one of StopNearNames when they are given; those already that near the character when the
+	// move began do not end it (a move away from them); the slot of the one that ended it
+	double StopNear;
+	std::vector<std::string> StopNearNames;
+	std::vector<uint32> NearAtStart;
+	uint NearCreature;
 	// the walk to a target and the follow mode the move ended as it began (endPendingWalk), for the answer
 	std::string Ended;
 
@@ -2182,6 +2285,8 @@ public:
 	    , LastCameraEase(0)
 	    , StopWhenAttacked(true)
 	    , Attacker(CLFECOMMON::INVALID_SLOT)
+	    , StopNear(0)
+	    , NearCreature(CLFECOMMON::INVALID_SLOT)
 	{
 	}
 
@@ -2493,6 +2598,90 @@ void listAttackers(std::vector<uint> &slots)
 	}
 }
 
+// metres of the way ahead that "stop_near" watches
+const double s_StopNearAhead = 40.0;
+
+/// Whether an entity is a creature that the "stop_near" of a move watches: a living creature the character can attack
+/// (the game offers to attack it), not the one the move goes to, whose name holds one of the names given (any, when
+/// none is)
+bool watchedCreature(const CMoveData &data, uint slot, CEntityCL *e)
+{
+	if (e == nullptr || !e->isFauna() || e->isDead() || !e->properties().attackable() || !e->firstPositionReceived())
+		return false;
+	if (data.ToEntity && slot == data.Slot)
+		return false;
+	if (data.StopNearNames.empty())
+		return true;
+	const std::string name = toLowerAscii(e->getDisplayName());
+	for (uint i = 0; i < data.StopNearNames.size(); ++i)
+		if (name.find(data.StopNearNames[i]) != std::string::npos)
+			return true;
+	return false;
+}
+
+/// The distance on the ground from p to the segment a-b
+double segmentDistance(const CVectorD &p, const CVectorD &a, const CVectorD &b)
+{
+	double dx = b.x - a.x, dy = b.y - a.y;
+	double length2 = dx * dx + dy * dy;
+	double t = length2 > 1e-9 ? std::max(0.0, std::min(1.0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2)) : 0.0;
+	double ex = a.x + dx * t - p.x, ey = a.y + dy * t - p.y;
+	return sqrt(ex * ex + ey * ey);
+}
+
+/// How near the place p is to the way of a move ahead of the character: the character itself, then the points of its
+/// path still to walk (or the straight line to its point or entity), s_StopNearAhead metres of it at most
+double distanceToWayAhead(const CMoveData &data, const CVectorD &p)
+{
+	CVectorD prev = UserEntity->pos();
+	double best = flatDistance(p, prev), along = 0;
+	std::vector<CVectorD> ahead;
+	if (data.Pathing)
+	{
+		for (uint i = data.Next; i < data.Plan.Points.size(); ++i)
+			ahead.push_back(data.Plan.Points[i].Pos);
+	}
+	else if (!data.ToEntity)
+	{
+		ahead.push_back(data.Point);
+	}
+	else
+	{
+		CEntityCL *e = moveEntity(data);
+		if (e != nullptr)
+			ahead.push_back(e->pos());
+	}
+	for (uint i = 0; i < ahead.size() && along < s_StopNearAhead; ++i)
+	{
+		CVectorD next = ahead[i];
+		double length = flatDistance(prev, next);
+		// the last piece cut where the way watched ends
+		if (along + length > s_StopNearAhead && length > 0)
+			next = prev + (next - prev) * ((s_StopNearAhead - along) / length);
+		best = std::min(best, segmentDistance(p, prev, next));
+		along += length;
+		prev = next;
+	}
+	return best;
+}
+
+/// The slot of the first creature the "stop_near" of a move watches that is within its distance of the character or of
+/// the way ahead and was not that near the character when the move began; INVALID_SLOT for none
+uint creatureNear(const CMoveData &data)
+{
+	for (uint slot = 1; slot < slotCount(); ++slot)
+	{
+		CEntityCL *e = EntitiesMngr.entity(slot);
+		if (e == UserEntity || !watchedCreature(data, slot, e))
+			continue;
+		if (std::find(data.NearAtStart.begin(), data.NearAtStart.end(), (uint32)e->dataSetId()) != data.NearAtStart.end())
+			continue;
+		if (distanceToWayAhead(data, e->pos()) <= data.StopNear)
+			return slot;
+	}
+	return CLFECOMMON::INVALID_SLOT;
+}
+
 /// Answers a go_to and ends its move: only its own, as one the player started since (another target, the autowalk
 /// turned off) is theirs
 void finishMove(CCtrlCall &call, CMoveData &data, const char *result)
@@ -2548,6 +2737,11 @@ void finishMove(CCtrlCall &call, CMoveData &data, const char *result)
 		CEntityCL *a = EntitiesMngr.entity(data.Attacker);
 		r.set("attacker", a != nullptr ? entityJson(data.Attacker, a) : CJsonValue::object().set("slot", data.Attacker));
 	}
+	if (data.NearCreature != CLFECOMMON::INVALID_SLOT)
+	{
+		CEntityCL *c = EntitiesMngr.entity(data.NearCreature);
+		r.set("creature", c != nullptr ? entityJson(data.NearCreature, c) : CJsonValue::object().set("slot", data.NearCreature));
+	}
 	if (!data.Plan.Search.empty())
 		r.set("path", pathJson(data.Plan, data.Replans, data.Legs, data.Details));
 	else if (data.UsePath && data.ToEntity)
@@ -2584,6 +2778,31 @@ void methodGoTo(CCtrlCall &call)
 		return;
 	}
 	bool stopWhenAttacked = attackedArg.getBool(true);
+	double stopNear = 0.0;
+	if (!readNumber(call, args, "stop_near", 100, stopNear))
+		return;
+	if (stopNear < 0)
+	{
+		call.fail("stop_near is a distance in metres, 0 (the default) for none");
+		return;
+	}
+	const CJsonValue &namesArg = args.get("stop_near_names");
+	std::vector<std::string> stopNearNames;
+	if (!namesArg.isNull())
+	{
+		bool valid = namesArg.isArray();
+		for (uint i = 0; valid && i < namesArg.size(); ++i)
+		{
+			valid = namesArg.at(i).isString() && !namesArg.at(i).getString().empty();
+			if (valid)
+				stopNearNames.push_back(toLowerAscii(namesArg.at(i).getString()));
+		}
+		if (!valid || stopNear <= 0)
+		{
+			call.fail("stop_near_names is a list of names or parts of names (such as \"Gingo\"), with stop_near");
+			return;
+		}
+	}
 	bool toPoint = !args.get("x").isNull() || !args.get("y").isNull();
 	double x = 0, y = 0, z = 0;
 	uint slot = 0;
@@ -2641,6 +2860,8 @@ void methodGoTo(CCtrlCall &call)
 	data->LastCameraEase = now;
 	data->StopWhenAttacked = stopWhenAttacked;
 	listAttackers(data->Attackers);
+	data->StopNear = stopNear;
+	data->StopNearNames = stopNearNames;
 	if (toPoint)
 	{
 		data->HasZ = !args.get("z").isNull();
@@ -2693,6 +2914,16 @@ void methodGoTo(CCtrlCall &call)
 		}
 	}
 	data->BestDistance = moveDistance(*data);
+	// the creatures already within stop_near of the character: the move may be one away from them
+	if (data->StopNear > 0)
+	{
+		for (uint i = 1; i < slotCount(); ++i)
+		{
+			CEntityCL *e = EntitiesMngr.entity(i);
+			if (e != UserEntity && watchedCreature(*data, i, e) && flatDistance(e->pos(), UserEntity->pos()) <= data->StopNear)
+				data->NearAtStart.push_back((uint32)e->dataSetId());
+		}
+	}
 	call.setData(data);
 	s_Move = data;
 }
@@ -2741,6 +2972,16 @@ void pollGoTo(CCtrlCall &call)
 		}
 		// one that stops fighting and starts again ends the move then
 		data.Attackers.swap(attackers);
+	}
+	// a creature watched within stop_near of the character or of its way ahead ends the move before it comes to a fight
+	if (data.StopNear > 0)
+	{
+		data.NearCreature = creatureNear(data);
+		if (data.NearCreature != CLFECOMMON::INVALID_SLOT)
+		{
+			finishMove(call, data, "creature near");
+			return;
+		}
 	}
 	double distance = moveDistance(data);
 	if (distance < 0)
@@ -4488,12 +4729,13 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	    "the vision: world.target, world.go_to and world.face take it), name (name_arrived false while its string is on its way), type (player, npc, fauna, "
 	    "forage_source), x, y, distance on the ground; mode only when not NORMAL (DEATH: a corpse), z only when the entity is more than 2 m above or below "
 	    "the character; no dataset for an entity without one. details adds z, mode, sheet and heading to each. count is how many matched, truncated is there when max "
-	    "left some out.",
+	    "left some out (the nearest are kept): near a herd or a town, type, contains or a smaller radius give the ones wanted.",
 	    CCtrlSchema()
 	        .number("radius", "Metres around the character (100 by default).")
-	        .choice("type", "player|npc|fauna|forage_source|entity", "Only this type.")
+	        .choice("type", "player|npc|fauna|forage_source|corpse|entity", "Only this type; corpse: the dead of any type (the other types list their dead too, "
+	                                                                        "with mode DEATH).")
 	        .str("contains", "Only names containing this.")
-	        .integer("max", "At most this many (100 by default).")
+	        .integer("max", "At most this many, the nearest (50 by default, 1000 at most).")
 	        .boolean("details", "Each entity with z, mode, sheet and heading."),
 	    true, methodEntities));
 	endpoint.addMethod(newMethod("world.target",
@@ -4520,8 +4762,13 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	        "by default; a teleport pad or another small trigger wants 0.3); with z, on its level too. To an entity, the path goes while a straight move "
 	        "does not reach the entity on its level, then the client's own move takes over: the entity becomes the target, as a click makes it, and the "
 	        "move stops where the client puts the character for that entity (its size and the character's reach away: distance_to_stop), or within "
-	        "range when given. path false walks in a straight line, sliding along what it meets, and to an entity uses only the client's move. Hostile "
-	        "creatures are not avoided. One move at a time: a second go_to or world.stop ends the first. The move is the character's movement, as a "
+	        "range when given. path false walks in a straight line, sliding along what it meets, and to an entity uses only the client's move. The path "
+	        "does not go around creatures: stop_near ends the move (creature near, with the creature) when a living creature the character can attack "
+	        "comes within that many metres of the character or of the next 40 m of its way (the path's points, or the straight line), before a fight "
+	        "starts; stop_near_names keeps it to the creatures whose names hold one of the names given (the interface shows neither a creature's level "
+	        "nor whether it attacks on sight until it is targeted or attacks: the caller picks the kinds to keep away from, such as \"Gingo\" or "
+	        "\"Growling\"), and the creatures already that near the character as the move begins do not end it (a move away from them). A long trip "
+	        "outside the walls is safer in shorter go_to calls with stop_near. One move at a time: a second go_to or world.stop ends the first. The move is the character's movement, as a "
 	        "player's movement key makes it: as it begins it ends a walk to the target pending from an action (an attack with a melee weapon, a context "
 	        "menu line on an entity farther away: world.self's walking_to), whose action is dropped, and follow mode, which the game would move the "
 	        "character by instead (ended in the answer says which).")
@@ -4529,13 +4776,13 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	        + " The answer: result, pos, distance (on the ground), walked (the metres the character covered on the ground, in all; with elapsed_ms its speed: "
 	          "about 6 m/s running), ended (what the move ended as it began: the walk to attack, talk to, loot... an entity, or following one), entity (slot, "
 	          "dataset and name of the one moved to), heights (of the character and the "
-	          "target, for another floor), attacker (as world.entities gives it), and path when one was planned: search (surfaces: PACS found a way; "
+	          "target, for another floor), attacker and creature (as world.entities gives them), and path when one was planned: search (surfaces: PACS found a way; "
 	          "straight: it did not, or the move needed none; none: no collision data), complete (the plan reaches its end), why (what stopped it short), "
 	          "held_by (for wedged), length (of the last plan, from where the character was when it was made: after a replan or a leg it is only the rest of the "
 	          "way; walked, beside path, is what the character covered in all), replans, legs_before, leg_end; details adds its points (x, y, and z where the floor counts) and how it was "
 	          "made. The result: arrived; another floor (the move ended at the target's place on the ground, more than 2 m below or above it: no way up or "
 	          "down was found); wedged (the moves of the character's size reach no farther than a step or two around where it stands, as when a teleport put it inside a prop or a structure: held_by says what holds it); blocked (no progress for 3 s, "
-	          "or for a path its replans used up); attacked (something started fighting the character); the character died; timed out; interrupted (a key "
+	          "or for a path its replans used up); attacked (something started fighting the character); creature near (stop_near); the character died; timed out; interrupted (a key "
 	          "or another action ended the move); target changed; teleported (by the server: a lift or a teleporter the character walked into, which may "
 	          "move it only a few metres, to another floor, or a GM); the entity left the vision; replaced by another world.go_to; stopped by "
 	          "world.stop. A dead character does not move: the call fails.",
@@ -4557,7 +4804,11 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	        .boolean("stop_when_attacked", "End the move with attacked when an NPC, a creature or a hostile player starts fighting the character (true, the default); "
 	                                       "those fighting it when the move began, while they go on fighting, and the entity the move goes to do not end it. false: walk on "
 	                                       "regardless.")
-	        .boolean("details", "The path in the answer with its points and how it was made."),
+	        .number("stop_near", "End the move with creature near when a living creature the character can attack comes within this many metres of "
+	                             "the character or of the next 40 m of its way (0, the default: never; 100 at most).")
+	        .strings("stop_near_names", "With stop_near: only creatures whose names hold one of these (case ignored), such as [\"Gingo\", \"Goari\"].")
+	        .boolean("details", "The path in the answer with its points and how it was made (fine_grid_detours: the detours found on the finer grid, "
+	                            "through passages narrower than the plan's first grid goes)."),
 	    false, methodGoTo, pollGoTo, cancelGoTo));
 	endpoint.addMethod(newMethod("world.stop",
 	    "Stops a move and the autowalk, and ends a world.go_to under way (ended_go_to), a walk to the target pending from an action (whose action is dropped) "
