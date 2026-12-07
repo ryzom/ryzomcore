@@ -29,6 +29,7 @@
 #include "nel/gui/lua_helper.h"
 #include "nel/gui/lua_manager.h"
 #include "nel/gui/widget_manager.h"
+#include "nel/misc/displayer.h"
 
 #include <set>
 
@@ -472,6 +473,36 @@ void methodLuaRun(CCtrlCall &call)
 	call.reply(r);
 }
 
+/// The warnings the main thread logs while it is added to the warning log: a handler that does nothing for a missing or
+/// wrong parameter often says so only there
+class CHandlerWarnings : public IDisplayer
+{
+public:
+	CHandlerWarnings()
+	    : IDisplayer("CTRL_HANDLER_WARNINGS")
+	    , m_Thread(getThreadId())
+	{
+	}
+
+	const std::vector<std::string> &getLines() const { return m_Lines; }
+
+protected:
+	virtual void doDisplay(const CLog::TDisplayInfo &args, const char *message) NL_OVERRIDE
+	{
+		// the lines of the other threads meanwhile (sound, network) are not the handler's
+		if (message == nullptr || args.ThreadId != m_Thread || m_Lines.size() >= 16)
+			return;
+		size_t length = strlen(message);
+		while (length > 0 && (message[length - 1] == '\n' || message[length - 1] == '\r'))
+			--length;
+		m_Lines.push_back(std::string(message, std::min(length, (size_t)500)));
+	}
+
+private:
+	size_t m_Thread;
+	std::vector<std::string> m_Lines;
+};
+
 void methodAhRun(CCtrlCall &call)
 {
 	if (!requireInterface(call))
@@ -503,16 +534,24 @@ void methodAhRun(CCtrlCall &call)
 		}
 	}
 	std::vector<std::string> shown;
+	CHandlerWarnings warnings;
+	WarningLog->addDisplayer(&warnings);
 	{
 		CShownScope scope(shown);
 		manager->runActionHandler(name, caller, params);
 	}
+	WarningLog->removeDisplayer(&warnings);
 	CJsonValue r = CJsonValue::object();
 	r.set("handler", name);
 	r.set("params", params);
 	if (caller != nullptr)
 		r.set("caller", callerId);
 	r.set("shown", shownToJson(shown));
+	if (!warnings.getLines().empty())
+	{
+		r.set("warnings", shownToJson(warnings.getLines()));
+		r.set("note", "the handler logged warnings while it ran: a parameter it needs may be missing or wrong (the names its handler reads, as the interface's XML gives them)");
+	}
 	call.reply(r);
 }
 
@@ -568,7 +607,8 @@ void registerScriptMethods(CCtrlEndpoint &endpoint)
 	luaRun->setPrivileged(true);
 	endpoint.addMethod(luaRun);
 	ICtrlMethod *ahRun = newMethod("ah.run",
-	    "Runs an action handler by name with its parameters, as the interface does when a control fires it; caller names the control it acts on when it needs one. Returns the system messages it showed. "
+	    "Runs an action handler by name with its parameters, as the interface does when a control fires it; caller names the control it acts on when it needs one. Returns the system messages it showed, "
+	    "and warnings, what it logged as warnings while it ran (a handler that does nothing for a missing or wrong parameter mostly says so only there). "
 	    "This runs the handler directly, in whatever screen the client shows: it passes over whatever covers the control, unlike a click, and a handler of another screen acts on "
 	    "elements that are not shown.",
 	    CCtrlSchema()

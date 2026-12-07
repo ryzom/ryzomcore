@@ -34,6 +34,8 @@
 class CInterfaceDDX : public CInterfaceElement
 {
 public:
+	virtual std::string getClassName() NL_OVERRIDE { return "CInterfaceDDX"; }
+
 	// The number of preset in cfg.
 	enum	{NumPreset= 4, CustomPreset=NumPreset};
 

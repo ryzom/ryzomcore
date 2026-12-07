@@ -148,6 +148,8 @@ protected:
 class CInterface3DCharacter : public CInterfaceElement
 {
 public:
+	virtual std::string getClassName() NL_OVERRIDE { return "CInterface3DCharacter"; }
+
 	CInterface3DCharacter();
 	virtual ~CInterface3DCharacter() NL_OVERRIDE;
 
@@ -230,6 +232,8 @@ protected:
 class CInterface3DShape : public CInterfaceElement
 {
 public:
+	virtual std::string getClassName() NL_OVERRIDE { return "CInterface3DShape"; }
+
 	CInterface3DShape()
 	{
 		_Instance = nullptr;
@@ -289,6 +293,8 @@ protected:
 class CInterface3DIG : public CInterfaceElement
 {
 public:
+	virtual std::string getClassName() NL_OVERRIDE { return "CInterface3DIG"; }
+
 	CInterface3DIG()
 	{
 		_IG = nullptr;
@@ -349,6 +355,7 @@ class CInterface3DCamera : public CInterfaceElement
 {
 
 public:
+	virtual std::string getClassName() NL_OVERRIDE { return "CInterface3DCamera"; }
 
 	CInterface3DCamera()
 	{
@@ -428,6 +435,8 @@ protected:
 class CInterface3DLight : public CInterfaceElement
 {
 public:
+	virtual std::string getClassName() NL_OVERRIDE { return "CInterface3DLight"; }
+
 	CInterface3DLight()
 	{
 		_Pos = NLMISC::CVector(0,0,0);
@@ -493,6 +502,8 @@ protected:
 class CInterface3DFX : public CInterfaceElement
 {
 public:
+	virtual std::string getClassName() NL_OVERRIDE { return "CInterface3DFX"; }
+
 	CInterface3DFX()
 	{
 		_Pos = NLMISC::CVector(0,0,0);

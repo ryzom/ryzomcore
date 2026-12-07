@@ -295,6 +295,7 @@ namespace NLGUI
 											   _OffsetX(0),
 											   _WMin(wMin)
 		{}
+		virtual std::string getClassName() NL_OVERRIDE { return "CHeaderEntryResizer"; }
 		void release()
 		{
 			if (CWidgetManager::getInstance()->getCapturePointerLeft() == this)

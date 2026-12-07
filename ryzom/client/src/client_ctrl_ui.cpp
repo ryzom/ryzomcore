@@ -814,6 +814,85 @@ CJsonValue elementJson(const CInterfaceElement *e, const CUiScale &scale)
 	return o;
 }
 
+/// The separator a menu draws over the place of a separator line: a group the menu names menu_separator
+/// (CGroupSubMenu::addSeparatorAtIndex), an id that leads to no element
+bool isMenuSeparatorDrawn(const CInterfaceElement *e)
+{
+	return e->getId() == "menu_separator" && dynamic_cast<const CGroupSubMenu *>(e->getParent()) != nullptr;
+}
+
+/// The place of a separator among the lines of a menu: the list of a menu holds a view per line and a group per separator
+bool isMenuSeparatorPlace(const CInterfaceElement *e)
+{
+	const CGroupList *list = dynamic_cast<const CGroupList *>(e->getParent());
+	return list != nullptr && dynamic_cast<const CInterfaceGroup *>(e) != nullptr && dynamic_cast<const CGroupSubMenu *>(list->getParent()) != nullptr;
+}
+
+/// A shown row of a sheet list, by where it is drawn: top to bottom, then left to right
+struct CListRow
+{
+	uint Index;
+	CDBCtrlSheet *Sheet;
+
+	bool operator<(const CListRow &other) const
+	{
+		if (Sheet->getYReal() != other.Sheet->getYReal())
+			return Sheet->getYReal() > other.Sheet->getYReal();
+		return Sheet->getXReal() < other.Sheet->getXReal();
+	}
+};
+
+/// The rows of a sheet list (a bag, a trade list, the actions of the phrase book) as a player sees them, top to bottom:
+/// each shown row with its slot's id (ui.click and ui.drag take it), what the slot holds as ui.tree gives it (name,
+/// quality, quantity, red or grayed), the text of a row of text (a trade list's names with their prices), and
+/// out_of_view for a row scrolled out of view; contains keeps the rows whose id, text or name has the word. Each row
+/// counts against the budget of the walk.
+CJsonValue listRows(const IListSheetBase *list, const CUiScale &scale, const std::string &contains, uint &budget, bool &truncated)
+{
+	std::vector<CListRow> shown;
+	for (uint i = 0; i < list->getNbSheet(); ++i)
+	{
+		CListRow row;
+		row.Index = i;
+		row.Sheet = list->getSheet(i);
+		// the list hides a row its filters leave out, or one that holds nothing
+		if (row.Sheet != nullptr && row.Sheet->getActive())
+			shown.push_back(row);
+	}
+	std::stable_sort(shown.begin(), shown.end());
+	CJsonValue rows = CJsonValue::array();
+	for (uint i = 0; i < shown.size(); ++i)
+	{
+		CDBCtrlSheet *sheet = shown[i].Sheet;
+		CJsonValue o = CJsonValue::object();
+		o.set("id", sheet->getId());
+		setSlot(o, sheet);
+		// a list of text rows draws a text beside each slot, textN beside sheetN
+		CInterfaceGroup *parent = sheet->getParent();
+		CViewText *text = parent != nullptr && dynamic_cast<const CDBGroupListSheetText *>(list) != nullptr
+		    ? dynamic_cast<CViewText *>(parent->getView(toString("text%u", shown[i].Index)))
+		    : nullptr;
+		if (text != nullptr && text->getActive())
+			o.set("text", text->getText());
+		sint32 ux, uy;
+		if (!scale.centreUi(sheet, ux, uy))
+			o.set("out_of_view", true);
+		if (!contains.empty() && toLowerAscii(sheet->getId()).find(contains) == std::string::npos
+		    && toLowerAscii(o.get("text").getString()).find(contains) == std::string::npos
+		    && toLowerAscii(o.get("item").get("name").getString()).find(contains) == std::string::npos
+		    && toLowerAscii(o.get("name").getString()).find(contains) == std::string::npos)
+			continue;
+		if (budget == 0)
+		{
+			truncated = true;
+			break;
+		}
+		--budget;
+		rows.push(o);
+	}
+	return rows;
+}
+
 struct CTreeWalk
 {
 	const CUiScale *Scale;
@@ -821,6 +900,8 @@ struct CTreeWalk
 	uint MaxDepth;
 	uint Budget;
 	bool ActiveOnly;
+	/// A sheet list gives its rows in short (listRows) instead of its elements
+	bool Rows;
 	std::string Contains;
 	bool Truncated;
 
@@ -829,10 +910,21 @@ struct CTreeWalk
 	{
 		if (ActiveOnly && !e->getActive())
 			return false;
+		// a menu's separator is given once, at its place among the lines, without an id: it is not clicked
+		if (isMenuSeparatorDrawn(e))
+			return false;
 		if (Budget == 0)
 		{
 			Truncated = true;
 			return false;
+		}
+		if (isMenuSeparatorPlace(e))
+		{
+			if (!Contains.empty())
+				return false;
+			--Budget;
+			out.push(CJsonValue::object().set("separator", true).set("rect", Scale->rect(e)).set("active", e->getActive()));
+			return true;
 		}
 		// the slot of this element is taken before its children are walked, and given back when the filter leaves it out
 		--Budget;
@@ -847,7 +939,14 @@ struct CTreeWalk
 		    || toLowerAscii(node.get("name").getString()).find(Contains) != std::string::npos
 		    || toLowerAscii(node.get("title").getString()).find(Contains) != std::string::npos;
 		CInterfaceGroup *group = dynamic_cast<CInterfaceGroup *>(e);
-		if (group != nullptr)
+		const IListSheetBase *list = Rows ? dynamic_cast<const IListSheetBase *>(e) : nullptr;
+		if (list != nullptr)
+		{
+			CJsonValue rows = listRows(list, *Scale, Contains, Budget, Truncated);
+			node.set("rows", rows);
+			matches = matches || rows.size() > 0;
+		}
+		else if (group != nullptr)
 		{
 			uint children = (uint)(group->getGroups().size() + group->getControls().size() + group->getViews().size());
 			if (depth >= MaxDepth)
@@ -1049,6 +1148,7 @@ void answerTree(CCtrlCall &call, const CPending &pending)
 	walk.MaxDepth = (uint)depth;
 	walk.Budget = (uint)max;
 	walk.ActiveOnly = args.get("active_only").getBool(true);
+	walk.Rows = args.get("rows").getBool(false);
 	walk.Contains = toLowerAscii(args.get("contains").getString());
 	walk.Truncated = false;
 	CJsonValue nodes = CJsonValue::array();
@@ -1799,8 +1899,9 @@ CDropReport s_LastDrop;
 class CDropCheck : public IInputCheck
 {
 public:
-	CDropCheck(const std::string &from)
+	CDropCheck(const std::string &from, const std::string &covered)
 	    : m_From(from)
+	    , m_Covered(covered)
 	    , m_Count(s_LastDrop.Count)
 	{
 	}
@@ -1828,12 +1929,16 @@ public:
 			drop = "the item goes back to the bag: " + drop + ", so the give slot's own handler put_exchange_item_to_bag took it out of the exchange";
 		else if (!s_LastDrop.CannotDrop.empty())
 			drop += "; then the dragged slot's own handler for a drop nothing took ran: " + s_LastDrop.CannotDrop;
+		if (!m_Covered.empty())
+			drop += "; " + m_Covered;
 		result.set("drop", drop);
 		return true;
 	}
 
 private:
 	std::string m_From;
+	/// What says that another window lay in front of the element dropped on, empty when none did
+	std::string m_Covered;
 	uint32 m_Count;
 };
 
@@ -1846,6 +1951,7 @@ void methodDrag(CCtrlCall &call)
 		return;
 	double tx, ty;
 	CUiScale scale;
+	CInterfaceElement *toElement = nullptr;
 	if (call.getArgs().get("to").isString())
 	{
 		if (!call.getArgs().get("x").isNull() || !call.getArgs().get("y").isNull())
@@ -1872,6 +1978,7 @@ void methodDrag(CCtrlCall &call)
 			call.fail(clippedAway(to, clippedBy));
 			return;
 		}
+		toElement = e;
 	}
 	else if (call.getArgs().get("x").isNumber() && call.getArgs().get("y").isNumber())
 	{
@@ -1924,10 +2031,22 @@ void methodDrag(CCtrlCall &call)
 	sint32 ux, uy;
 	scale.toUi(tx, ty, ux, uy);
 	setDropTarget(r, ux, uy, from);
+	// the drop goes to the window in front at the drop point: when that is not the window of to, the drop never reaches to
+	std::string covered;
+	CInterfaceGroup *front = toElement != nullptr ? CWidgetManager::getInstance()->getWindowUnder(ux, uy) : nullptr;
+	if (front != nullptr && !within(toElement, front))
+	{
+		CInterfaceGroup *window = toElement->getRootWindow();
+		covered = toString("the window %s lies in front of %s at the drop point and took the drop, not %s: move that window (ui.drag its title bar) or close it, "
+		                   "and drag again",
+		    front->getId().c_str(), window != nullptr ? window->getId().c_str() : "the window of to", toElement->getId().c_str());
+		r.set("covered_by", front->getId());
+		r.set("covered_note", covered);
+	}
 	// a slot dragged says what the game did with it at the release; another element (a window's title, a scroll bar) is
 	// moved by the drag itself
 	const bool slot = dynamic_cast<const CDBCtrlSheet *>(from.Element) != nullptr || dynamic_cast<const CDBCtrlSheet *>(from.Control) != nullptr;
-	finishAfterPumpOnElement(call, r, slot ? new CDropCheck(call.getArgs().get("from").getString()) : nullptr);
+	finishAfterPumpOnElement(call, r, slot ? new CDropCheck(call.getArgs().get("from").getString(), covered) : nullptr);
 }
 
 void methodSetText(CCtrlCall &call)
@@ -2797,9 +2916,11 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "when the character does not meet the requirements of what it holds, grayed otherwise when shown gray (in the Action Progression an action not learnt yet, "
 	    "the learnt ones being neither; on the action bar an action the hands or the moment do not allow; a locked or worn item). out_of_view marks an element that is shown "
 	    "but cut off by its groups (a row of a list scrolled out of view: ui.wheel the list). The rows of a sheet list (a bag, a trade list, the actions of the phrase "
-	    "book) are slots ...:list:sheetN, or ...:N in a grid, with a button ...:list:butN over a row of text that takes its clicks and drags. The lines of a menu are found by "
-	    "their ids, and its submenus as ...:header:<line id>. depth bounds it below the root, or below each window (4 by default, 64 with contains), contains keeps the "
-	    "elements whose id, text, title or slot name has the word, and the path to them; max caps it (truncated says when)."
+	    "book) are slots ...:list:sheetN, or ...:N in a grid, with a button ...:list:butN over a row of text that takes its clicks and drags. With rows, such a list gives "
+	    "rows instead of its elements: its shown rows top to bottom, each with id (the slot, which ui.click and ui.drag take), what the slot holds as above (name, quality, "
+	    "quantity, red or grayed), text (a row of text as shown: a trade list's name and price) and out_of_view. The lines of a menu are found by "
+	    "their ids, and its submenus as ...:header:<line id>; a separator between them is separator: true, without an id. depth bounds it below the root, or below each window (4 by default, 64 with contains), contains keeps the "
+	    "elements whose id, text, title or slot name has the word (with rows, the rows that have it), and the path to them; max caps it, a row counting as an element (truncated says when)."
 	        + readiness
 	        + " An element whose own content is on its way has pending too, what it waits for (an empty text with pending is not an empty text); ready covers the whole root, "
 	          "or every open window, whatever depth and contains leave out.",
@@ -2808,6 +2929,7 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	        .integer("depth", "How many levels below the root or each window, 0 to 64 (4 by default, 64 with contains).")
 	        .str("contains", "Only the elements whose id, text, title or slot name (an item, an action...) contains this (case-insensitive), with their parents.")
 	        .boolean("active_only", "Only the active elements (the default).")
+	        .boolean("rows", "The sheet lists (a trade or learn list, the bag, the phrase book) give their shown rows in short instead of their elements.")
 	        .integer("max", "At most this many elements, 1 to 5000 (400 by default).")
 	        .number("wait", wait),
 	    true, methodTree, pollRead, nullptr));
@@ -2868,7 +2990,8 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "the item), else a sheet list that takes drops; null, with drop_note, when nothing there takes one (an action let go on nothing stays on the bar: the Delete line "
 	    "of its right-click menu clears it). drop says what the game did at the release: taken by a slot or list, refused by it (an exchange slot takes items from the "
 	    "bag only: not one from another give slot), or nothing there takes a drop, and then the handler the dragged slot runs for a drop nothing took (a give slot "
-	    "of an exchange puts its item back in the bag: the bag takes no drop from it, and drop then says the item goes back). It fails when no drag started (an empty, grayed or worn slot). What the "
+	    "of an exchange puts its item back in the bag: the bag takes no drop from it, and drop then says the item goes back). When another window lies in front of to at the "
+	    "drop point, that window takes the drop: covered_by names it, and covered_note and drop say so. It fails when no drag started (an empty, grayed or worn slot). What the "
 	    "drop handler then does may take a server's answer: the window events with action contents say "
 	    "what the slots of an exchange or gift window hold afterwards. Answers once the client has handled the release, with what changed on the screen as ui.click "
 	    "gives it (a stack dialog that opened, a modal that closed); it fails when the interface did not take the press.",

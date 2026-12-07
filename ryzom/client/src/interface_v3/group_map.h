@@ -274,6 +274,7 @@ private:
 		{
 		public:
 			CPolyButton();
+			virtual std::string getClassName() NL_OVERRIDE { return "CPolyButton"; }
 			virtual bool handleEvent (const NLGUI::CEventDescriptor &event) NL_OVERRIDE;
 			virtual void updateCoords() NL_OVERRIDE;
 			virtual void draw () NL_OVERRIDE {}

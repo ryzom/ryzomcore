@@ -465,6 +465,71 @@ bool isSlotName(const std::string &name)
 	return true;
 }
 
+/// The list of the bag in an open window below group (the inventory's bag, as icons or as a list of text, whichever the
+/// player chose), null when none is shown
+IListSheetBase *findShownBagList(CInterfaceGroup *group)
+{
+	if (group == nullptr || !group->getActive())
+		return nullptr;
+	if (CDBGroupIconListBag *icons = dynamic_cast<CDBGroupIconListBag *>(group))
+		if (icons->getInvType() == CInventoryManager::InvBag)
+			return icons;
+	if (CDBGroupListSheetBag *list = dynamic_cast<CDBGroupListSheetBag *>(group))
+		if (list->getInvType() == CInventoryManager::InvBag)
+			return list;
+	const std::vector<CInterfaceGroup *> &groups = group->getGroups();
+	for (uint i = 0; i < groups.size(); ++i)
+	{
+		IListSheetBase *found = findShownBagList(groups[i]);
+		if (found != nullptr)
+			return found;
+	}
+	return nullptr;
+}
+
+/// The bag list of the open windows, front to back, null when no window shows the bag
+IListSheetBase *shownBagList()
+{
+	std::vector<CWidgetManager::SMasterGroup> &groups = CWidgetManager::getInstance()->getAllMasterGroup();
+	for (uint m = 0; m < groups.size(); ++m)
+	{
+		if (groups[m].Group == nullptr || !groups[m].Group->getActive())
+			continue;
+		for (uint p = WIN_PRIORITY_MAX; p > 0; --p)
+		{
+			const std::list<CInterfaceGroup *> &list = groups[m].PrioritizedWindows[p - 1];
+			for (std::list<CInterfaceGroup *>::const_reverse_iterator it = list.rbegin(); it != list.rend(); ++it)
+			{
+				IListSheetBase *found = findShownBagList(*it);
+				if (found != nullptr)
+					return found;
+			}
+		}
+	}
+	return nullptr;
+}
+
+/// Where the shown bag list shows a bag slot, into o: ui_id, its slot there (what ui.click and ui.drag take), or
+/// not_shown, why the list does not show it (it is worn, or the bag's filters leave it out)
+void setBagSlotShown(CJsonValue &o, IListSheetBase *list, uint slot)
+{
+	const std::string db = toString("SERVER:INVENTORY:BAG:%u", slot);
+	for (uint i = 0; i < list->getNbSheet(); ++i)
+	{
+		CDBCtrlSheet *sheet = list->getSheet(i);
+		if (sheet == nullptr || sheet->getSheet() != db)
+			continue;
+		if (sheet->getActive())
+			o.set("ui_id", sheet->getId());
+		else if (sheet->getItemWeared())
+			o.set("not_shown", "worn: the bag does not show a worn item");
+		else
+			o.set("not_shown", "the bag's filters (its item type buttons or search) leave it out");
+		return;
+	}
+	o.set("not_shown", "the bag list has no slot for it");
+}
+
 void methodInventory(CCtrlCall &call)
 {
 	if (!requireInGame(call))
@@ -499,6 +564,8 @@ void methodInventory(CCtrlCall &call)
 		call.fail("there is no " + path);
 		return;
 	}
+	// the bag window, when one shows the bag: where it shows each item
+	IListSheetBase *bagList = name == "BAG" ? shownBagList() : nullptr;
 	CJsonValue items = CJsonValue::array();
 	uint slots = 0;
 	for (uint i = 0; i < branch->getNbNodes(); ++i)
@@ -530,12 +597,20 @@ void methodInventory(CCtrlCall &call)
 		{
 			continue;
 		}
+		if (bagList != nullptr)
+		{
+			uint bagSlot = 0;
+			fromString(*slot->getName(), bagSlot);
+			setBagSlotShown(o, bagList, bagSlot);
+		}
 		items.push(o);
 	}
 	CJsonValue r = CJsonValue::object();
 	r.set("inventory", toLowerAscii(name));
 	r.set("slots", slots);
 	r.set("items", items);
+	if (name == "BAG")
+		r.set("shown_in", bagList != nullptr ? CJsonValue(bagList->getId()) : CJsonValue());
 	// the trade with another player, as its window shows it
 	CJsonValue exchange = CJsonValue::object();
 	if ((name == "EXCHANGE_GIVE" || name == "EXCHANGE_RECEIVE") && exchangeJson(exchange))
@@ -4161,7 +4236,8 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	    "Accept), partner_accepted (the partner's mark), money_given, money_received. Exchange events (kind exchange) say the same with action began, offer_changed "
 	    "(an offer or its money changed; accepts_reset when that took back an accept: both accept again to trade), accepts (a mark came or went), or ended (title, and "
 	    "system_lines, the system messages shown within 2 s of the end: why it ended, or that both accepted). Equip, move and drop by ui.drag between the slots of the "
-	    "windows, or by their action handlers.",
+	    "windows, or by their action handlers. While a window shows the bag (shown_in: its list, as icons or as a list of text), each bag item has ui_id, the slot that "
+	    "shows it there, or not_shown, why it does not show it: the bag shows no worn item, and its filters may leave some out; shown_in is null while no window shows the bag.",
 	    CCtrlSchema().choice("inventory", "bag|equip|hand|pack_animal0|pack_animal1|pack_animal2|pack_animal3|room|temp|share|guild|exchange_give|exchange_receive", "Which (bag by default)."),
 	    true, methodInventory));
 	endpoint.addMethod(new CCtrlFunctionMethod("craft.plan",

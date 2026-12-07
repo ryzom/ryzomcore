@@ -51,6 +51,8 @@ public:
 	CViewRadar(const TCtorParam &param);
 	~CViewRadar() NL_OVERRIDE;
 
+	virtual std::string getClassName() NL_OVERRIDE { return "CViewRadar"; }
+
 	bool parse(xmlNodePtr cur,CInterfaceGroup * parentGroup) NL_OVERRIDE;
 
 	virtual void updateCoords () NL_OVERRIDE;
