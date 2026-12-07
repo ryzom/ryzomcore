@@ -139,8 +139,9 @@ void CMissionTeam::onFailure(bool ignoreJumps, bool sendMessage)
 {
 	CMissionTemplate * templ = CMissionManager::getInstance()->getTemplate( _Mission->getTemplateId() );
 	nlassert(templ);
-	// the events of the failure actions can remove this mission. After a jump, a fail or an end they are left in the list,
-	// and processed once the processing state is handled. The character is taken first: forceSuccess can remove the mission
+	// the events of the failure actions can remove this mission. After a jump or an end they are left in the list, and
+	// processed once the processing state is handled. The character is taken first: forceSuccess can remove the mission.
+	// A fail among the failure actions leaves the state Normal: the mission fails below, once
 	NLMISC::CRefPtr<CMissionBaseBehaviour> self = this;
 	CCharacter *eventsUser = getHandlerEventsUser();
 	std::list<CMissionEvent *> eventList;

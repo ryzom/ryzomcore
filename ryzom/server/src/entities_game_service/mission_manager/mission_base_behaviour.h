@@ -189,9 +189,10 @@ public:
 	
 protected:
 	/// launch the failure actions of the mission and the failure of its steps. When they leave the processing state
-	/// Normal their events are processed. After a jump, a fail or an end the events (of the actions, and of the
-	/// activation of the steps jumped to) stay in the list, to be processed once the caller has handled the processing
-	/// state: processEvent launches the actions of a step of this mission only in the state Normal
+	/// Normal their events are processed; a fail among them, or an action that fails, leaves it Normal: the mission fails
+	/// already. After a jump or an end the events (of the actions, and of the activation of the steps jumped to) stay in
+	/// the list, to be processed once the caller has handled the processing state: processEvent launches the actions of
+	/// a step of this mission only in the state Normal
 	void launchFailureActions(bool ignoreJumps, std::list<CMissionEvent *> &eventList);
 	/// the character who processes the events of the actions of the handlers of this mission (failure, crash, player
 	/// reconnect): the main entity, or for a guild mission a member online. NULL when there is none

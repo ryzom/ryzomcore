@@ -959,6 +959,10 @@ void CMissionBaseBehaviour::launchFailureActions(bool ignoreJumps, std::list<CMi
 				templ->FailureActions[index][i]->launch(_Mission,eventList);
 		}
 	}
+	// A fail among the failure actions, or an action that fails (fail_if_inventory_full), fails a mission that fails
+	// already: it ends as without them. The failure actions are not launched again
+	if (getProcessingState() == CMissionBaseBehaviour::Failed || getProcessingState() == CMissionBaseBehaviour::ActionFailed)
+		_ProcessingState = Normal;
 	if ( getProcessingState() == CMissionBaseBehaviour::Normal )
 	{
 		// the events can remove this mission (the overrides of onFailure check it too). Each is freed once: the add
@@ -988,8 +992,12 @@ void CMissionBaseBehaviour::launchFailureActions(bool ignoreJumps, std::list<CMi
 		MISDBG("miss:%s onFailure : clean up escort group", CPrimitivesParser::aliasToString(templ->Alias).c_str());
 		if ( !groups.empty() )
 		{
+			// the main entity of a guild mission is its highest grade member, who can be offline: the groups are still
+			// unregistered, as by deInstanciateMission
+			CCharacter *user = getMainEntity();
+			const CEntityId userId = user != NULL ? user->getId() : CEntityId::Unknown;
 			for ( uint i = 0; i <groups.size(); i++)
-				CMissionManager::getInstance()->unregisterEscort( groups[i], getMainEntity()->getId() );
+				CMissionManager::getInstance()->unregisterEscort(groups[i], userId);
 		}
 	}
 	else
@@ -1568,10 +1576,12 @@ void CMissionBaseBehaviour::applyPlayerReconnectHandler()
 			return;
 	}
 
-	// set processing state to normal except if the state is complete
+	// An end ends the mission, as in onFailure and after a dyn chat answer: it does not wait for one of its steps to end.
+	// forceSuccess can remove the mission: nothing of it is used after
 	if (_ProcessingState == Complete)
 	{
 		templ->AlreadyDone = true;
+		forceSuccess();
 	}
 	else if (_ProcessingState == Failed)
 	{
@@ -1625,10 +1635,12 @@ void CMissionBaseBehaviour::applyCrashHandler(bool EGSCrash, const std::vector<s
 			return;
 	}
 
-	// set processing state to normal except if the state is complete
+	// An end ends the mission, as in onFailure and after a dyn chat answer: it does not wait for one of its steps to end.
+	// forceSuccess can remove the mission: nothing of it is used after
 	if ( _ProcessingState == Complete )
 	{
 		templ->AlreadyDone = true;
+		forceSuccess();
 	}
 	else if ( _ProcessingState == Failed )
 	{

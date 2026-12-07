@@ -247,6 +247,14 @@ static void linkGuildSaveWithMission(CGuild *guild, CMission *instance)
 		guild->linkSaveWith(owner);
 }
 
+// The character of the item log context of an action: the main entity of a guild mission is its highest grade member,
+// who can be offline (the action is then logged without a character)
+static NLMISC::CEntityId getLogCharacterId(CMission *instance)
+{
+	CCharacter *user = instance->getMainEntity();
+	return user != NULL ? user->getId() : NLMISC::CEntityId::Unknown;
+}
+
 static bool evaluateSDBExpr(const std::string &sdbExpr, double &res, bool ignoreUnknownVar)
 {
 	string numExpr;
@@ -606,7 +614,7 @@ class CMissionActionRecvItem : public IMissionAction
 	void launch(CMission* instance, std::list< CMissionEvent * > & eventList) NL_OVERRIDE
 	{
 		LOGMISSIONACTION("recv_item");
-		TLogContext_Item_Mission	logContext(instance->getMainEntity()->getId());
+		TLogContext_Item_Mission logContext(getLogCharacterId(instance));
 
 		static const CSheetId stackId("stack.sitem");
 
@@ -967,7 +975,7 @@ class CMissionActionRecvNamedItem : public IMissionAction
 	void launch(CMission* instance, std::list< CMissionEvent * > & eventList) NL_OVERRIDE
 	{
 		LOGMISSIONACTION("recv_named_item");
-		TLogContext_Item_Mission	logContext(instance->getMainEntity()->getId());
+		TLogContext_Item_Mission logContext(getLogCharacterId(instance));
 
 		// get the entities to apply the action
 		std::vector<TDataSetRow> entities;
@@ -1282,7 +1290,7 @@ class CMissionActionDestroyItem :
 	void launch(CMission* instance, std::list< CMissionEvent * > & eventList) NL_OVERRIDE
 	{
 		LOGMISSIONACTION("destroy_item");
-		TLogContext_Item_Mission	logContext(instance->getMainEntity()->getId());
+		TLogContext_Item_Mission logContext(getLogCharacterId(instance));
 
 		// For all entities affected by the mission
 		std::vector<TDataSetRow> entities;
@@ -1930,7 +1938,7 @@ class CMissionActionRecvMoney : public IMissionAction
 	void launch(CMission* instance, std::list< CMissionEvent * > & eventList) NL_OVERRIDE
 	{
 		LOGMISSIONACTION("recv_money");
-		TLogContext_Item_Mission	logContext(instance->getMainEntity()->getId());
+		TLogContext_Item_Mission logContext(getLogCharacterId(instance));
 
 		std::vector<TDataSetRow> entities;
 		instance->getEntities(entities);
