@@ -39,6 +39,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QStatusBar>
 #include <QUndoStack>
 
@@ -136,6 +137,14 @@ TEST(CUTMtledNodePage, aNodeOfAMaxFile)
 	const int steps = doc->undoStack()->count();
 	const int shape = doc->sceneNode(node)->Shapes.empty() ? -1 : doc->sceneNode(node)->Shapes[0];
 	ASSERT_GE(shape, 0);
+	// (the number of nodes an entry of the Show menu carries; 0 for an entry without one)
+	const auto shown = [window](TShowCategory category) {
+		const QString text = window->showAction(category)->text();
+		const int open = text.indexOf('(');
+		return open < 0 ? 0 : text.mid(open + 1).section(QRegularExpression("[^0-9]"), 0, 0).toInt();
+	};
+	const int exportedBefore = shown(ShowExported), otherBefore = shown(ShowOther);
+	EXPECT_GT(exportedBefore, 0);
 	dontExport->click();
 	EXPECT_EQ(steps + 1, doc->undoStack()->count());
 	EXPECT_TRUE(doc->nodeProps(node)->value(DontExport).asBool());
@@ -145,14 +154,51 @@ TEST(CUTMtledNodePage, aNodeOfAMaxFile)
 	EXPECT_TRUE(page->exportLabel()->text().contains("flagged not to export")) << page->exportLabel()->text().toStdString();
 	EXPECT_EQ(NLMTLDOC::ShapeNotExported, doc->shapes()[shape].Role);
 	// the view shows the exported shapes: the table left it
-	EXPECT_FALSE(f.controller()->activeDocument()->scene()->nodeDraws(node, false));
-	EXPECT_TRUE(f.controller()->activeDocument()->scene()->nodeDraws(node, true));
+	EXPECT_FALSE(f.controller()->activeDocument()->scene()->nodeDraws(node, ShowExportedOnly));
+	EXPECT_TRUE(f.controller()->activeDocument()->scene()->nodeDraws(node, ShowEverything));
+	// the numbers of the Show menu follow the edit: the table is one of the other shapes now
+	EXPECT_EQ(exportedBefore - 1, shown(ShowExported)) << window->showAction(ShowExported)->text().toStdString();
+	EXPECT_EQ(otherBefore + 1, shown(ShowOther)) << window->showAction(ShowOther)->text().toStdString();
+	// and the place of its eye says why it has none: its category is unchecked
+	{
+		const QModelIndex row = window->scenePanel()->model()->indexOfNode(node);
+		ASSERT_TRUE(row.isValid());
+		const QString eye = row.sibling(row.row(), CSceneTreeModel::ColumnShown).data(Qt::ToolTipRole).toString();
+		EXPECT_EQ(QString("Not shown: Other Shapes is unchecked under Show, in the toolbar or in View > Show."), eye);
+	}
 	EXPECT_TRUE(window->grabWindow().save(QString("%1/node_page_flagged_off.png").arg(reviewNodeDir())));
 	doc->undoStack()->undo();
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	f.settle(300);
 	EXPECT_FALSE(dontExport->isChecked());
-	EXPECT_TRUE(f.controller()->activeDocument()->scene()->nodeDraws(node, false));
+	EXPECT_TRUE(f.controller()->activeDocument()->scene()->nodeDraws(node, ShowExportedOnly));
+	EXPECT_EQ(exportedBefore, shown(ShowExported)) << "the numbers follow an undo";
+	EXPECT_EQ(otherBefore, shown(ShowOther));
+	// the Meshes Only list of the Scene panel, the nodes that draw, follows such an edit too
+	window->scenePanel()->setMeshesOnly(true);
+	EXPECT_TRUE(window->scenePanel()->model()->indexOfNode(node).isValid());
+	doc->undoStack()->redo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_FALSE(window->scenePanel()->model()->indexOfNode(node).isValid()) << "a node the view no longer draws stays in the Meshes Only list";
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_TRUE(window->scenePanel()->model()->indexOfNode(node).isValid());
+	window->scenePanel()->setMeshesOnly(false);
+	// a collision mesh is of another category again
+	const int interiorsBefore = shown(ShowCollisionInterior);
+	page->requestValue(Collision, CPropValue::fromBool(true));
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_EQ(NLMTLDOC::ShapeCollision, doc->shapes()[shape].Role);
+	EXPECT_EQ(exportedBefore - 1, shown(ShowExported)) << window->showAction(ShowExported)->text().toStdString();
+	EXPECT_EQ(interiorsBefore + 1, shown(ShowCollisionInterior)) << window->showAction(ShowCollisionInterior)->text().toStdString();
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_EQ(exportedBefore, shown(ShowExported));
+	EXPECT_EQ(interiorsBefore, shown(ShowCollisionInterior));
 
 	// a number: the range of the table, a typed value is one step, a value outside the range is not taken
 	NLMTLUI::CSpinner *distMax = qobject_cast<NLMTLUI::CSpinner *>(page->control(LodDistMax));
@@ -733,7 +779,7 @@ TEST(CUTMtledNodePage, aNodeOfAGltfModel)
 	f.settle(300);
 	EXPECT_TRUE(dontExport->isChecked());
 	EXPECT_TRUE(page->exportLabel()->text().contains("flagged not to export")) << page->exportLabel()->text().toStdString();
-	EXPECT_FALSE(f.controller()->activeDocument()->scene()->nodeDraws(node, false));
+	EXPECT_FALSE(f.controller()->activeDocument()->scene()->nodeDraws(node, ShowExportedOnly));
 	// the Scene panel marks the node whose properties have unsaved edits, and no other
 	CSceneTreeModel *tree = window->scenePanel()->model();
 	const quint32 other = nodeNamed(doc, "Right");

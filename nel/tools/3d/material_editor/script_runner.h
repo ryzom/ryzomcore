@@ -89,6 +89,9 @@ class CMainWindow;
  *   play <on|off>             View > Play Animation
  *   play-<check> <on|off>     a check of View > While Playing by its name: play-water, the water moves while the
  *                             animation plays
+ *   show <category> <on|off>  a category of the view filter (View > Show) by its word: exported, other, lights,
+ *                             collision_exterior, collision_interior, pacs, portals; prints `show: <what is shown>`
+ *   show-preset <exported|everything>  a preset of the view filter: the exported shapes alone, or every category
  *   animation-time <seconds>  evaluates the default animations at a time
  *   close-answer <save|discard|cancel>  the answer to the question about unsaved models when the
  *                             window closes (discard by default); never a dialog

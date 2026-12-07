@@ -148,6 +148,35 @@ CSceneBinding::~CSceneBinding()
 	releaseAnimations();
 }
 
+namespace {
+
+/// A role whose shapes the view draws in a look of its own, not with the materials of the document: the collision
+/// meshes, which the game never draws.
+bool roleHasOwnLook(NLMTLDOC::TShapeRole role)
+{
+	return role == NLMTLDOC::ShapeCollision || role == NLMTLDOC::ShapeCollisionExterior;
+}
+
+/// The look of a collision mesh: one flat color (green for an interior, blue for the exterior), lit by the lights of
+/// the view so that its form reads, translucent so that what it covers is seen, both sides drawn.
+NL3D::CMaterial roleLook(NLMTLDOC::TShapeRole role)
+{
+	const NLMISC::CRGBA color = role == NLMTLDOC::ShapeCollisionExterior ? NLMISC::CRGBA(70, 130, 255) : NLMISC::CRGBA(70, 215, 105);
+	const NLMISC::CRGBA ambient((uint8)(color.R * 6 / 10), (uint8)(color.G * 6 / 10), (uint8)(color.B * 6 / 10));
+	NL3D::CMaterial look;
+	look.initLighted();
+	look.setLighting(true, NLMISC::CRGBA::Black, ambient, color, NLMISC::CRGBA::Black, 10.f);
+	look.setOpacity(150);
+	look.setBlend(true);
+	look.setSrcBlend(NL3D::CMaterial::srcalpha);
+	look.setDstBlend(NL3D::CMaterial::invsrcalpha);
+	look.setZWrite(false);
+	look.setDoubleSided(true);
+	return look;
+}
+
+} // namespace
+
 void CSceneBinding::setDocument(IEditorDocument *document)
 {
 	if (m_Document)
@@ -202,6 +231,7 @@ void CSceneBinding::unload()
 	m_Built.clear();
 	m_BuiltLightmap.clear();
 	m_Core->clear();
+	m_Core->setDocumentHelpers(std::vector<SViewHelper>());
 	updateOutline();
 }
 
@@ -218,7 +248,7 @@ void CSceneBinding::load()
 		emit documentShown(nullptr);
 		return;
 	}
-	m_ShownMode = m_Core->options().Show;
+	m_Shown = m_Core->options().Shown;
 	const std::vector<SPreviewNode> nodes = m_Document->previewNodes();
 	for (const SPreviewNode &node : nodes)
 	{
@@ -228,6 +258,9 @@ void CSceneBinding::load()
 		addNode(node);
 	}
 	addZones();
+	// what the view draws for the nodes that are no shapes (the helpers of the lights come with the lighting)
+	m_Core->setDocumentHelpers(m_Document->previewHelpers());
+	applyHelperState();
 	// a new model: the three-quarter view on all of it
 	m_Core->resetView();
 	// the sizes of its textures read again, the Textures switch as it is now
@@ -258,6 +291,12 @@ void CSceneBinding::addNode(const SPreviewNode &node)
 	entry.Name = node.Name;
 	entry.Matrix = node.Matrix;
 	entry.Role = node.Role;
+	// a collision mesh is drawn in the look of its role, with none of the materials of the document
+	if (roleHasOwnLook(node.Role))
+	{
+		entry.Materials.assign(node.Materials.size(), 0);
+		applyRoleLook(entry);
+	}
 	applyVisibility(node.Id);
 }
 
@@ -326,6 +365,8 @@ void CSceneBinding::setNodeVisible(quint32 node, bool visible)
 		m_HiddenNodes.erase(node);
 	else
 		m_HiddenNodes.insert(node);
+	if (isHelperNode(node))
+		applyHelperState();
 	applyVisibility(node);
 	// a hidden node has no outline
 	updateOutline();
@@ -338,35 +379,70 @@ bool CSceneBinding::isNodeVisible(quint32 node) const
 
 bool CSceneBinding::roleShown(NLMTLDOC::TShapeRole role) const
 {
-	return NLMTLDOC::shapeRoleShown(role, m_ShownMode == ShowEverything);
+	return (m_Shown & showBit(showCategoryOfRole(role))) != 0;
 }
 
 bool CSceneBinding::isNodeDrawn(quint32 node) const
 {
+	if (isHelperNode(node))
+		return m_Core->helpers().isDrawn(node);
 	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
 	return it != m_Nodes.end() && !m_HiddenNodes.count(node) && roleShown(it->second.Role);
 }
 
 bool CSceneBinding::isNodeInShow(quint32 node) const
 {
+	if (isHelperNode(node))
+		return m_Core->helpers().isShown(node);
 	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
 	return it != m_Nodes.end() && roleShown(it->second.Role);
 }
 
-void CSceneBinding::applyShowMode()
+void CSceneBinding::applyShown()
 {
-	const TShowMode mode = m_Core->options().Show;
-	if (mode == m_ShownMode)
+	const uint32 shown = m_Core->options().Shown;
+	if (shown == m_Shown)
 		return;
-	m_ShownMode = mode;
+	m_Shown = shown;
 	// a flash holds the materials of instances that may go out of the view
 	stopNodeFlash();
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		applyVisibility(it->first);
+	applyHelperState();
 	updateOutline();
 	// Play is there for what the view shows
 	emit animationAvailable(playable());
 	emit shownNodesChanged();
+}
+
+void CSceneBinding::applyHelperState()
+{
+	CHelperOverlay &helpers = m_Core->helpers();
+	helpers.setKindShown(HelperLight, (m_Shown & showBit(ShowLights)) != 0);
+	helpers.setKindShown(HelperPacsBox, (m_Shown & showBit(ShowPacs)) != 0);
+	helpers.setKindShown(HelperPacsCylinder, (m_Shown & showBit(ShowPacs)) != 0);
+	std::set<quint32> hidden, selected;
+	for (quint32 node : m_HiddenNodes)
+		if (isHelperNode(node))
+			hidden.insert(node);
+	for (quint32 node : m_OutlinedNodes)
+		if (isHelperNode(node))
+			selected.insert(node);
+	helpers.setHidden(hidden);
+	helpers.setSelected(selected);
+}
+
+void CSceneBinding::applyRoleLook(const SNodeInstance &entry)
+{
+	if (!roleHasOwnLook(entry.Role))
+		return;
+	NL3D::CMeshBaseInstance *instance = meshInstance(entry.Instance);
+	if (!instance)
+		return;
+	const NL3D::CMaterial look = roleLook(entry.Role);
+	for (uint i = 0; i < instance->Materials.size(); ++i)
+		instance->Materials[i] = look;
+	updatePasses(instance);
 }
 
 bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL3D::IShape> &shape, QString *error)
@@ -573,6 +649,8 @@ void CSceneBinding::setOutlinedNodes(const QVector<quint32> &nodes)
 
 void CSceneBinding::updateOutline()
 {
+	// a selected helper is drawn brighter (it is no instance: the outline goes around none)
+	applyHelperState();
 	// a zone the landscape draws is outlined through the mesh of its patches, which the view keeps hidden
 	std::vector<uint32> instances, standIns;
 	for (quint32 node : m_OutlinedNodes)
@@ -606,7 +684,7 @@ NL3D::CMaterial CSceneBinding::withTextureSet(const NL3D::CMaterial &material) c
 
 QStringList CSceneBinding::textureFiles() const
 {
-	// the materials of the nodes the view shows (Exported or Everything), whether their eye hides them or not
+	// the materials of the nodes the view shows (the view filter), whether their eye hides them or not
 	std::set<TMaterialId> shown;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		if (roleShown(it->second.Role))
@@ -715,7 +793,10 @@ void CSceneBinding::refreshMaterials()
 	}
 	for (TMaterialId id : ids)
 		buildMaterial(id);
-	// the instances may be new ones under the same ids (the driver came again): the mixers are made again
+	// the instances may be new ones under the same ids (the driver came again): the looks of the collision meshes are
+	// put on them again, and the mixers are made again
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		applyRoleLook(it->second);
 	for (std::unique_ptr<SAnimation> &entry : m_Animations)
 	{
 		entry->Mixer = nullptr;
@@ -812,6 +893,13 @@ bool CSceneBinding::pickPlace(int x, int y, quint32 &node, uint &index, TMateria
 	material = 0;
 	if (!m_Core->isReady() || x < 0 || y < 0 || x >= (int)m_Core->width() || y >= (int)m_Core->height())
 		return false;
+	// a helper is drawn over the scene, also where a surface covers it: its icon and its lines are picked first, as
+	// the view draws them now (the kinds shown, the eyes and the camera may have changed since the last frame)
+	if (const quint32 helper = m_Core->pickHelper(x, y))
+	{
+		node = helper;
+		return true;
+	}
 	NLMISC::CBitmap frame;
 	std::vector<SPickCode> codes;
 	if (!drawPickFrame(frame, codes) || frame.getWidth() <= (uint32)x || frame.getHeight() <= (uint32)y)
@@ -857,7 +945,17 @@ bool CSceneBinding::boundsOfNodes(const QVector<quint32> &nodes, NLMISC::CAABBox
 		if (it != m_Nodes.end() && isNodeDrawn(id))
 			instances.push_back(it->second.shown());
 	}
-	return m_Core->instanceBounds(instances, box);
+	bool any = m_Core->instanceBounds(instances, box);
+	// a helper: the light with its handles, the primitive
+	for (quint32 id : nodes)
+	{
+		NLMISC::CAABBox own;
+		if (!isHelperNode(id) || !isNodeDrawn(id) || !m_Core->helpers().bounds(id, own, true))
+			continue;
+		box = any ? NLMISC::CAABBox::computeAABBoxUnion(box, own) : own;
+		any = true;
+	}
+	return any;
 }
 
 std::vector<TMaterialId> CSceneBinding::pickAll()
@@ -943,7 +1041,10 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode>
 	flat.Outline = false;
 	m_Core->setOptions(flat);
 	m_Core->setLandscapeVisible(false);
+	// (the helpers are no part of a frame of codes: pickPlace finds them by their place on the screen)
+	m_Core->setHelpersEnabled(false);
 	const bool drawn = m_Core->render(false);
+	m_Core->setHelpersEnabled(true);
 	if (drawn)
 		m_Core->readBack(frame);
 	m_Core->setLandscapeVisible(true);
@@ -1128,7 +1229,7 @@ void CSceneBinding::beforeFrame()
 	if (m_Core->options().Textures != m_ShownTextures)
 		applyTextureMode();
 	// and what of the scene is shown
-	applyShowMode();
+	applyShown();
 	// what the stand-ins could not keep, once it is new
 	if (m_TextureModes.problem() != m_ReportedTextureProblem)
 	{

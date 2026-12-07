@@ -148,9 +148,16 @@ struct SLight
 	float Distance = 3.f;
 
 	/// The lights of the file: position and direction in the space of the view (the direction a
-	/// directional or spot light shines toward), as the file gives them.
+	/// directional or spot light shines toward), as the file gives them. The position is that of the
+	/// node also for a light the decode could not read (Decoded false).
 	NLMISC::CVector Position = NLMISC::CVector::Null;
 	NLMISC::CVector Direction = NLMISC::CVector(0.f, 0.f, -1.f);
+	/// The lights of the file: the node of the scene the light is (NLMTLDOC::TSceneNodeId; 0 when the
+	/// decode names none), and the node it looks at when it has a target, for the helpers the view draws
+	/// on the light nodes (the Lights category of the view filter).
+	uint32 SceneNode = 0;
+	bool HasTarget = false;
+	NLMISC::CVector Target = NLMISC::CVector::Null;
 
 	/// Full light up to Begin, none beyond End, linear between (metres); both 0: no attenuation.
 	float AttenuationBegin = 0.f;
@@ -167,6 +174,11 @@ struct SLight
 	/// The decode of the file gave the light's parameters; false for a light the file has but the
 	/// decode cannot read (Note says why): it is listed, switched off, and lights nothing.
 	bool Decoded = true;
+	/// A light of the file the decode did not read whose kind, position, direction, radii and angles are known all the
+	/// same, as an export of the file reads them (a .max light checked for realtime and not for lightmaps, which the
+	/// instance group export writes): for the handles of the helper the view draws on it. The view lights nothing with
+	/// it.
+	bool HandlesRead = false;
 
 	/// For the lightmap preview: the light group and the animated light name of its lightmap layer,
 	/// the multiplier the lightmapper applies, whether the light can be baked (static in the world:

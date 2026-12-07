@@ -114,6 +114,26 @@ protected:
 
 } // namespace
 
+// Two descriptions of a node that differ in whether it is a light of the file, or in why the view draws nothing for it,
+// are not the same content
+TEST(CUTMtledDocSceneNode, TheSameContentComparesWhatTheViewDrawsOfANode)
+{
+	SSceneNode a, b;
+	a.Id = b.Id = 3;
+	a.Name = b.Name = "lamp";
+	QString difference;
+	EXPECT_FALSE(a.FileLight);
+	EXPECT_TRUE(a.sameContent(b, &difference)) << difference.toStdString();
+	b.FileLight = true;
+	EXPECT_FALSE(a.sameContent(b, &difference));
+	EXPECT_TRUE(difference.contains("light of the file")) << difference.toStdString();
+	b.FileLight = false;
+	b.HelperProblem = "The PACS primitive of this node is under a modifier.";
+	difference.clear();
+	EXPECT_FALSE(a.sameContent(b, &difference));
+	EXPECT_TRUE(difference.contains("under a modifier")) << difference.toStdString();
+}
+
 // A kind of file that stores no NeL properties on its nodes says so before anything about the nodes: in the answer of
 // whether a row takes edits, in the refusal of an edit and in its check
 TEST_F(CUTMtledDocScene, AKindOfFileThatStoresNoNodePropertiesSaysSoFirst)

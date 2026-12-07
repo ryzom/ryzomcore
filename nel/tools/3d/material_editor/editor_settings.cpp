@@ -283,10 +283,16 @@ SViewportOptions CEditorSettings::viewportOptions() const
 		m_Problems << QString("Settings: the textures '%1' in '%2' are not one of textured, checker, off; the view shows the textures until one is chosen")
 		                  .arg(textures, m_Store->fileName());
 	options.Outline = switchValue(m_Store, "viewport/outline", defaults.Outline, m_Problems);
-	const QString show = m_Store->value("viewport/show", QString(showModeName(defaults.Show))).toString();
-	if (!showModeFromName(show.toStdString(), options.Show))
-		m_Problems << QString("Settings: the view's '%1' in '%2' is not one of exported, everything; the view shows the exported shapes until one is chosen")
-		                  .arg(show, m_Store->fileName());
+	// the categories of the view filter by their words, "everything" or "none" (the two words the switch before the
+	// filter wrote, exported and everything, are the two presets and mean what they meant)
+	// (an ini file holds words with commas between them as a list unless they are quoted)
+	const QVariant stored = m_Store->value("viewport/show", QString::fromStdString(showMaskText(defaults.Shown)));
+	const QString show = stored.userType() == QMetaType::QStringList ? stored.toStringList().join(',') : stored.toString();
+	std::string unknown;
+	if (!showMaskFromText(show.toStdString(), options.Shown, unknown))
+		m_Problems << QString("Settings: '%1' in the view's '%2' of '%3' is none of %4, everything, none; the view shows the exported shapes until "
+		                      "a choice is made in View > Show")
+		                  .arg(QString::fromStdString(unknown), show, m_Store->fileName(), QString::fromStdString(showCategoryNames()));
 	return options;
 }
 
@@ -297,7 +303,7 @@ void CEditorSettings::setViewportOptions(const SViewportOptions &options)
 	m_Store->setValue("viewport/surface", QString(surfaceModeName(options.Surface)));
 	m_Store->setValue("viewport/textures", QString(textureModeName(options.Textures)));
 	m_Store->setValue("viewport/outline", options.Outline);
-	m_Store->setValue("viewport/show", QString(showModeName(options.Show)));
+	m_Store->setValue("viewport/show", QString::fromStdString(showMaskText(options.Shown)));
 	emit changed();
 }
 

@@ -1118,7 +1118,16 @@ void CNodePage::refreshHeader()
 		                             : renameReason);
 	m_Kind->setText(classes.size() == 1 ? classes[0] : QString("%1 kinds").arg(classes.size()));
 	m_Kind->setToolTip(classes.size() > 1 ? classes.join("\n") : QString());
-	m_Export->setText(exports.size() == 1 ? QString("Export: %1").arg(exports[0]) : QString("Export: differs between the %1 nodes").arg(m_Nodes.size()));
+	// (with why the view draws nothing for a PACS primitive the export does not write: the words alone do not say the remedy)
+	QStringList helperProblems;
+	for (quint32 id : m_Nodes)
+	{
+		const SSceneNode *n = m_Scene->node(id);
+		if (!n->HelperProblem.isEmpty() && !helperProblems.contains(n->HelperProblem))
+			helperProblems << n->HelperProblem;
+	}
+	const QString exportText = exports.size() == 1 ? QString("Export: %1").arg(exports[0]) : QString("Export: differs between the %1 nodes").arg(m_Nodes.size());
+	m_Export->setText(helperProblems.isEmpty() ? exportText : exportText + "\n" + helperProblems.join("\n"));
 	m_Export->setToolTip(exports.size() > 1 ? exports.join("\n") : QString());
 
 	// what is wrong with the properties, why the nodes take no edit, what to know about nodes of this kind

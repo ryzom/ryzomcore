@@ -162,16 +162,18 @@ public:
 	/// it stays hidden when it is built again or lightmapped, until another model is shown.
 	void setNodeVisible(quint32 node, bool visible);
 	bool isNodeVisible(quint32 node) const;
-	/// What of the scene the view shows (SViewportOptions::Show of the view's options): the shapes the export writes, or
-	/// with Everything also the geometry it writes no shape of (NLMTLDOC::TShapeRole). Follows the options at the next
-	/// frame, or at once through applyShowMode; nothing is built again, the camera stays. A node the switch leaves out is
-	/// not drawn, picked, outlined or framed.
-	TShowMode shownMode() const { return m_ShownMode; }
-	void applyShowMode();
-	/// Whether the switch shows a node, hidden or not; false for a node the view does not have.
+	/// What of the scene the view shows (SViewportOptions::Shown of the view's options, the view filter): the shapes by
+	/// their roles (showCategoryOfRole), the helpers of the lights and of the PACS primitives by their kinds. Follows the
+	/// options at the next frame, or at once through applyShown; nothing is built again, the camera stays. A node the
+	/// filter leaves out is not drawn, picked, outlined or framed.
+	uint32 shown() const { return m_Shown; }
+	void applyShown();
+	/// Whether the filter shows a node, hidden or not; false for a node the view does not have.
 	bool isNodeInShow(quint32 node) const;
-	/// Whether the view draws a node: the switch shows it and it is not hidden.
+	/// Whether the view draws a node: the filter shows it and it is not hidden.
 	bool isNodeDrawn(quint32 node) const;
+	/// A view node of a helper (a light, a PACS primitive: CViewportCore::helpers), not of a shape or a zone.
+	static bool isHelperNode(quint32 node) { return node >= HelperViewNodeBase && node < ZoneViewNodeBase; }
 	/// The material drawn at every pixel of the view, row by row from the top, from one drawing;
 	/// empty without a driver.
 	std::vector<TMaterialId> pickAll();
@@ -214,7 +216,7 @@ public:
 	/// none. refreshShownTextures assigns the built materials again when its variants come.
 	void setPanoply(const CPanoplyView *panoply) { m_Panoply = panoply; }
 	void refreshShownTextures();
-	/// The texture files of the built materials of the nodes the view shows (Exported or Everything; every file of a
+	/// The texture files of the built materials of the nodes the view shows (the view filter; every file of a
 	/// multi bitmap), absolute.
 	QStringList textureFiles() const;
 
@@ -269,7 +271,7 @@ signals:
 	void viewProblem(const QString &text);
 	/// A material was built again (its textures may have changed).
 	void materialsBuilt();
-	/// The switch Exported / Everything changed which nodes the view draws.
+	/// The view filter changed which nodes the view draws.
 	void shownNodesChanged();
 
 private:
@@ -286,7 +288,8 @@ private:
 		/// being the mesh of its patches that only the pick frames draw (without a tile bank the mesh shows it).
 		uint16 ZoneView = 0;
 		bool Landscape = false;
-		/// What the shape is to the export: the switch Exported / Everything shows it by this.
+		/// What the shape is to the export: the view filter shows it by this, and a collision mesh is drawn in the look
+		/// of its role (its Materials are 0 then: it shows none of the document).
 		NLMTLDOC::TShapeRole Role = NLMTLDOC::ShapeExported;
 		/// The instance drawn.
 		uint32 shown() const { return LightmappedInstance ? LightmappedInstance : Instance; }
@@ -324,6 +327,10 @@ private:
 	bool drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode> &codes);
 	void applyVisibility(quint32 node);
 	bool roleShown(NLMTLDOC::TShapeRole role) const;
+	/// The kinds of helpers the filter shows, the hidden and the selected ones, given to the view.
+	void applyHelperState();
+	/// The materials of the look of its role on the instance of a collision mesh (again when the driver came).
+	void applyRoleLook(const SNodeInstance &entry);
 	void stopNodeFlash();
 	void addNode(const SPreviewNode &node);
 	/// The landscape zones of the document: in the view's landscape with the document's tile bank, else as the
@@ -373,7 +380,7 @@ private:
 	const CPanoplyView *m_Panoply = nullptr;
 	int m_AssignCount = 0;
 	TTextureMode m_ShownTextures = TexturesShown;
-	TShowMode m_ShownMode = ShowExported;
+	uint32 m_Shown = ShowExportedOnly;
 	CTextureModes m_TextureModes;
 	std::string m_ReportedTextureProblem;
 	QVector<quint32> m_OutlinedNodes;

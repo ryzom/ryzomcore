@@ -563,6 +563,32 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		}
 	}
 
+	// the view filter: a category by its word on or off, or a preset
+	if (name == "show" || name == "show-preset")
+	{
+		SViewportOptions options = m_Window->viewportOptions();
+		const QStringList words = argument.split(' ', Qt::SkipEmptyParts);
+		TShowCategory category;
+		if (name == "show-preset" && (argument == "exported" || argument == "everything"))
+		{
+			options.Shown = argument == "everything" ? ShowEverything : ShowExportedOnly;
+		}
+		else if (name == "show" && words.size() == 2 && showCategoryFromName(words[0].toStdString(), category) && (words[1] == "on" || words[1] == "off"))
+		{
+			options.Shown = words[1] == "on" ? (options.Shown | showBit(category)) : (options.Shown & ~showBit(category));
+		}
+		else
+		{
+			error = name == "show-preset" ? QString("expected: show-preset <exported|everything>")
+			                              : QString("expected: show <category> <on|off>, a category being one of %1")
+			                                    .arg(QString::fromStdString(showCategoryNames()));
+			return false;
+		}
+		m_Window->setViewportOptions(options);
+		m_Output(QString("show: %1").arg(QString::fromStdString(showMaskText(options.Shown))));
+		return true;
+	}
+
 	if (name == "animation-time")
 	{
 		bool ok = false;

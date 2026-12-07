@@ -227,6 +227,36 @@ TEST(CUTMtledScript, playWaterIsTheCheckOfWhilePlaying)
 	EXPECT_EQ(settings.value("view/whilePlaying/water").toString(), QString("false"));
 }
 
+// show and show-preset are the view filter (View > Show): a category by its word on or off, a preset; the settings of
+// the run keep it; a word that is no category ends the run with the words there are
+TEST(CUTMtledScript, showIsTheViewFilter)
+{
+	CScratchDir scratch;
+	makeTestProject(scratch);
+	const SRun run = runEditor(scratch,
+	    QStringList() << "show lights on"
+	                  << "show pacs on"
+	                  << "show exported off"
+	                  << "show-preset everything"
+	                  << "show collision_interior off"
+	                  << "show bones on"
+	                  << "quit",
+	    QStringList() << "--root" << scratch.filePath("project"));
+	EXPECT_EQ(run.ExitCode, 1);
+	EXPECT_TRUE(run.Lines.contains("show: exported,lights")) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("show: exported,lights,pacs")) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("show: lights,pacs")) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("show: everything")) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("show: exported,other,lights,collision_exterior,pacs,portals")) << run.Lines.join('\n').toStdString();
+	ASSERT_FALSE(run.Lines.isEmpty());
+	EXPECT_TRUE(run.Lines.last().startsWith("error: show bones on")) << run.Lines.last().toStdString();
+	EXPECT_TRUE(run.Lines.last().contains("collision_exterior")) << "the error names the categories: " << run.Lines.last().toStdString();
+	QSettings settings(scratch.filePath("settings.ini"), QSettings::IniFormat);
+	const QVariant kept = settings.value("viewport/show");
+	EXPECT_EQ((kept.userType() == QMetaType::QStringList ? kept.toStringList().join(',') : kept.toString()),
+	    QString("exported,other,lights,collision_exterior,pacs,portals"));
+}
+
 TEST(CUTMtledScript, neverWritesIntoTheGraphicsFolder)
 {
 	CScratchDir scratch;

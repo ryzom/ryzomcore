@@ -1276,6 +1276,8 @@ void CAssimpBackend::describeNode(const CMeshUtilsScene &scene, size_t i, const 
 			s.Kind = SceneNodePlain;
 			s.ClassName = "node";
 		}
+		// a light of the import (the File set of the lighting lists it)
+		s.FileLight = n.Light;
 		for (size_t k = 0; k < n.Meshes.size(); ++k)
 		{
 			SScenePrimitive p;

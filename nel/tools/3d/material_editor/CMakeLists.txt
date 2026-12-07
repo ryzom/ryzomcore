@@ -60,6 +60,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   viewport/display_modes.h
   viewport/file_lights.cpp
   viewport/file_lights.h
+  viewport/helper_overlay.cpp
+  viewport/helper_overlay.h
   viewport/hidden_window.cpp
   viewport/hidden_window.h
   viewport/lighting.cpp

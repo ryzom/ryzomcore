@@ -61,6 +61,7 @@
 
 #include "../../pipeline_max/max_document.h"
 #include "../../pipeline_max/stored_text.h"
+#include "../../pipeline_max/builtin/control_transform.h"
 #include "../../pipeline_max/builtin/multi_mtl.h"
 #include "../../pipeline_max/builtin/node_impl.h"
 #include "../../pipeline_max_export_common/appdata_util.h"
@@ -536,6 +537,7 @@ const uint32 s_UnresolvedXRef = 0x92aab38c;
 void CMaxBackend::readSceneData()
 {
 	readFileLights();
+	readPacsPrimitives();
 	if (!m_Scene.Scene)
 		return;
 
@@ -578,6 +580,10 @@ void CMaxBackend::readFileLights()
 			nodeByHandle[handle] = SCENELIB::nodeName(*node);
 	}
 	SCENELIB::SNodeTMCache tmCache;
+	// the nodes of the scene by their objects (readSceneNodes)
+	std::map<const INode *, TSceneNodeId> idOf;
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+		idOf[m_SceneNodeObjects[i]] = (TSceneNodeId)i + 1;
 	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
 	{
 		PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(it->second);
@@ -594,10 +600,53 @@ void CMaxBackend::readFileLights()
 		light.Sun = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_EXPORT_AS_SUN_LIGHT, 0) == 1;
 		light.Decoded = LMSCENE::convertLightmapLight(light.Light, *node, tmCache, nodeByHandle);
 		if (!light.Decoded)
+		{
 			light.Light = NL3D::CLightmapLight();
+			bool sun = false;
+			light.RealtimeDecoded = LMSCENE::convertRealtimeLight(light.RealtimeLight, *node, object, tmCache, sun);
+		}
+		// for the view, which draws every light node: the node, where it is (as the decode places a light it reads) and
+		// where the node it looks at is
+		const std::map<const INode *, TSceneNodeId>::const_iterator id = idOf.find(node);
+		light.Node = id != idOf.end() ? id->second : NoSceneNode;
+		const MAXMATH::Matrix3M nodeTM = SCENELIB::getNodeTM(node, tmCache);
+		light.Position = NLMISC::CVector(nodeTM.m[3][0], nodeTM.m[3][1], nodeTM.m[3][2]);
+		if (PIPELINE::MAX::BUILTIN::CControlLookAt *lookAt = dynamic_cast<PIPELINE::MAX::BUILTIN::CControlLookAt *>(node->getReference(0)))
+		{
+			if (INode *target = dynamic_cast<INode *>(lookAt->targetNode()))
+			{
+				const MAXMATH::Matrix3M targetTM = SCENELIB::getNodeTM(target, tmCache);
+				light.HasTarget = true;
+				light.Target = NLMISC::CVector(targetTM.m[3][0], targetTM.m[3][1], targetTM.m[3][2]);
+			}
+		}
 		m_FileLights.push_back(light);
 	}
 	m_FileLightsRead = true;
+}
+
+void CMaxBackend::readPacsPrimitives()
+{
+	// as the PACS primitive export places them; a primitive it cannot place (its export says why) is not drawn
+	m_PacsPrimitives.clear();
+	if (!m_Scene.Scene)
+		return;
+	SCENELIB::SNodeTMCache tmCache;
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+	{
+		INode *node = m_SceneNodeObjects[i];
+		CSceneClass *object = node ? dynamic_cast<CSceneClass *>(node->getReference(1)) : nullptr;
+		if (!object
+		    || (object->classDesc()->classId() != PMAX_EXPORT_IDS::CLASSID_PACS_BOX && object->classDesc()->classId() != PMAX_EXPORT_IDS::CLASSID_PACS_CYL))
+			continue;
+		SPacsPrimitive primitive;
+		primitive.Node = (TSceneNodeId)i + 1;
+		std::string why;
+		if (MAXSCENE::pacsPlacement(*node, tmCache, primitive.Placement, why))
+			m_PacsPrimitives.push_back(primitive);
+		else
+			nlwarning("The PACS primitive '%s' is not drawn in the view: %s (the PACS primitive export stops on the same)", SCENELIB::nodeName(*node).c_str(), why.c_str());
+	}
 }
 
 bool CMaxBackend::fileLights(std::vector<SFileLight> &lights, std::string &error) const
@@ -755,6 +804,33 @@ CSceneClass *shownObject(INode &node)
 		object = d->baseObject();
 	}
 	return object;
+}
+
+/// Why the view draws nothing for a node that shows a PACS primitive, in words for the user: the PACS primitive export
+/// takes a node whose own object is the primitive (not one under a modifier) and stops on a primitive it cannot place,
+/// and the view draws what that export writes (CMaxBackend::readPacsPrimitives). Empty when the primitive is drawn.
+/// words receives what the node is to the export.
+QString pacsProblemOf(INode &node, QString &words)
+{
+	CSceneClass *own = dynamic_cast<CSceneClass *>(node.getReference(1));
+	if (!own || (own->classDesc()->classId() != PMAX_EXPORT_IDS::CLASSID_PACS_BOX && own->classDesc()->classId() != PMAX_EXPORT_IDS::CLASSID_PACS_CYL))
+	{
+		words = "a PACS primitive under a modifier, which the export does not write";
+		return QString("The PACS primitive of this node is under a modifier. The PACS primitive export takes a node whose object is the primitive itself, "
+		               "so it writes nothing for this node, and the view draws nothing for it. Remove the modifiers of the node in 3ds Max.");
+	}
+	SCENELIB::SNodeTMCache tmCache;
+	MAXSCENE::SPacsPlacement placement;
+	std::string why;
+	if (!MAXSCENE::pacsPlacement(node, tmCache, placement, why))
+	{
+		words = "a PACS primitive the export cannot place";
+		return QString("The PACS primitive export cannot place this primitive and stops on it (%1), and the view draws nothing for it. Make the "
+		               "primitive again in 3ds Max.")
+		    .arg(fromUtf8(why));
+	}
+	words = "a PACS primitive";
+	return QString();
 }
 
 TSceneNodeKind kindOf(const CSceneClass *object, bool xref)
@@ -1244,6 +1320,12 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 		s.Name = fromUtf8(SCENELIB::nodeName(*node));
 		CSceneClass *object = shownObject(*node);
 		s.Kind = kindOf(object, n && n->showsXRefObject());
+		// a light of the file, as readFileLights takes them: also a light of another file the node shows
+		if (n)
+		{
+			const CSceneClass *base = SCENELIB::baseObjectOf(*n, nullptr, nullptr);
+			s.FileLight = base && base->classDesc()->classId().a() != s_UnresolvedXRef && base->classDesc()->superClassId() == s_LightSuperClass;
+		}
 		s.ClassName = classNameOf(m_Scene.Cd, object);
 		s.Hidden = n && n->isHidden();
 		CSceneClass *mtl = SCENELIB::materialOf(*node);
@@ -1389,7 +1471,10 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 			if (object && (object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_BOX || object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_CYL))
 			{
 				s.Export |= ExportPacs;
-				what << "a PACS primitive";
+				// (a primitive the PACS primitive export does not write is not drawn either: the node says why)
+				QString words;
+				s.HelperProblem = pacsProblemOf(*node, words);
+				what << words;
 			}
 		}
 		const std::string ig = APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_IGNAME, "");
@@ -1506,6 +1591,9 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		m_LoadedAssignment.push_back(result.SceneNodes[i].Material);
 		if (result.SceneNodes[i].Parent == NoSceneNode)
 			result.SceneTopLevel.push_back(result.SceneNodes[i].Id);
+		// a PACS primitive the view draws nothing for: said with the load, as on its node
+		if (!result.SceneNodes[i].HelperProblem.isEmpty())
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, QString("Node '%1': %2").arg(result.SceneNodes[i].Name, result.SceneNodes[i].HelperProblem)));
 	}
 
 	// what each node stores of the NeL property table
@@ -1842,7 +1930,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 			if (shapes.Skipped[i].Reason == "no-shape-builder")
 				continue;
 			result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
-			    QString("Node '%1', which the export writes no shape of, is not drawn when the view shows Everything: %2.")
+			    QString("Node '%1', which the export writes no shape of, is not drawn when View > Show shows its kind: %2.")
 			        .arg(name, skipWords(shapes.Skipped[i].Reason))));
 		}
 		result.Messages.back().Node = name;
@@ -1858,10 +1946,10 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		const bool unexported = shown ? !shapes.Shapes[i].ExportedByShapeProcess : (bool)skippedUnexported[i - shapes.Shapes.size()];
 		QString text;
 		if (unexported)
-			text = shown ? QString("Node '%1', which the export writes no shape of: when the view shows Everything, it draws the node without %2, which "
+			text = shown ? QString("Node '%1', which the export writes no shape of: when View > Show shows its kind, the view draws the node without %2, which "
 			                       "the editor does not evaluate; 3ds Max shows it with it.")
 			                   .arg(name, wordList(left))
-			             : QString("Node '%1', which the export writes no shape of, is not drawn when the view shows Everything: the editor does not "
+			             : QString("Node '%1', which the export writes no shape of, is not drawn when View > Show shows its kind: the editor does not "
 			                       "evaluate %2.")
 			                   .arg(name, wordList(left));
 		else

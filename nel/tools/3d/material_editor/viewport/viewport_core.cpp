@@ -307,6 +307,8 @@ void CViewportCore::release()
 	// the overlay's texture is made again from its picture with the next driver
 	m_OverlayMaterial = NL3D::CMaterial();
 	m_OverlayTexture = nullptr;
+	// so are the texture and the materials of the helpers
+	m_Helpers.release();
 	destroyLandscape();
 	// the stand-ins of the tile textures are this driver's
 	m_TileStandIns.clear();
@@ -397,6 +399,8 @@ bool CViewportCore::render(bool swap, bool overlay)
 		}
 		if (m_Options.Surface == SurfaceWire)
 			updateLightingReport();
+		// the helpers of the lights and of the PACS primitives: after the scene, against its depth
+		drawHelpers();
 		// over everything, last: its mask's drawing may take the depth of the frame (Direct3D shares it with the target)
 		m_OutlinedDrawn = m_Options.Outline ? drawOutline() : 0;
 		// over the outline too: it is no part of the scene
@@ -707,10 +711,9 @@ uint CViewportCore::drawLandscapeLines(const NLMISC::CRGBA &colour)
 	m_Driver->setModelMatrix(NLMISC::CMatrix::Identity);
 	NL3D::IDriver *driver = static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver();
 	driver->activeVertexBuffer(m_LandscapeLineVertices);
-	// in parts: the Direct3D driver takes no more primitives a call than its device's cap (MaxPrimitiveCount)
-	const uint part = 65535;
-	for (uint first = 0; first < lines; first += part)
-		driver->renderRawLines(m_LandscapeLineMaterial, first * 2, std::min(part, lines - first));
+	// in parts: the Direct3D driver takes fewer primitives a call than its device's cap (ViewLinesPerDraw)
+	for (const SLineDraw &part : viewLineDraws(0, lines))
+		driver->renderRawLines(m_LandscapeLineMaterial, part.FirstVertex, part.Lines);
 	return lines;
 }
 
@@ -1162,6 +1165,93 @@ void CViewportCore::setLighting(const SLighting &lighting)
 	m_Lighting = lighting;
 	// what the engine makes of the new lights is known after the next frame
 	m_LightingReport.Valid = false;
+	// the helpers on the light nodes follow the lights of the file
+	updateHelpers();
+}
+
+void CViewportCore::setDocumentHelpers(const std::vector<SViewHelper> &helpers)
+{
+	m_DocumentHelpers = helpers;
+	updateHelpers();
+}
+
+void CViewportCore::updateHelpers()
+{
+	std::vector<SViewHelper> helpers = m_DocumentHelpers;
+	uint fileLight = 0;
+	for (const SLight &light : m_Lighting.Lights)
+	{
+		if (light.Set != LightSetFile)
+			continue;
+		SViewHelper helper;
+		helper.ViewNode = light.SceneNode != 0 ? HelperViewNodeBase + light.SceneNode : UnboundHelperViewNodeBase + fileLight;
+		++fileLight;
+		helper.Kind = HelperLight;
+		switch (light.Kind)
+		{
+		case LightDirectional:
+			helper.Light = HelperLightDirectional;
+			break;
+		case LightSpot:
+			helper.Light = HelperLightSpot;
+			break;
+		case LightAmbient:
+			helper.Light = HelperLightAmbient;
+			break;
+		default:
+			helper.Light = HelperLightPoint;
+			break;
+		}
+		// (an ambient light has its color in the ambient term)
+		helper.Color = light.Kind == LightAmbient ? light.Ambient : light.Diffuse;
+		// (its handles: of a light the view lights with, and of one an export of the file reads all the same)
+		helper.Dim = !light.Decoded && !light.HandlesRead;
+		helper.Position = light.Position;
+		helper.Direction = light.Direction;
+		helper.HasTarget = light.HasTarget;
+		helper.Target = light.Target;
+		helper.AttenuationBegin = light.AttenuationBegin;
+		helper.AttenuationEnd = light.AttenuationEnd;
+		helper.SpotAngleBegin = light.SpotAngleBegin;
+		helper.SpotAngleEnd = light.SpotAngleEnd;
+		helpers.push_back(helper);
+	}
+	m_Helpers.setHelpers(helpers);
+}
+
+bool CViewportCore::buildHelpers()
+{
+	if (m_Helpers.empty())
+		return false;
+	// an arrow of a light without a range and without a target: a part of the size of the scene, a metre at least
+	m_Helpers.setArrowLength(std::max(1.f, 0.25f * m_SceneRadius));
+	m_Helpers.build(m_Navigation.getViewMatrix(), m_Frustum, m_Width, m_Height, m_DisplayScale);
+	return true;
+}
+
+quint32 CViewportCore::pickHelper(int x, int y)
+{
+	if (!isReady())
+		return 0;
+	updateFrustum();
+	return buildHelpers() ? m_Helpers.pick(x, y) : 0;
+}
+
+void CViewportCore::drawHelpers()
+{
+	// a frame of codes is no picture of the view: what the last one drew of the helpers stays said
+	if (!m_HelpersEnabled)
+		return;
+	m_HelpersDrawn = CHelperOverlay::SCounts();
+	if (!buildHelpers())
+		return;
+	m_HelpersDrawn = m_Helpers.counts();
+	if (m_HelpersDrawn.Helpers == 0)
+		return;
+	NL3D::UCamera camera = m_Scene->getCam();
+	m_Driver->setMatrixMode3D(camera);
+	m_Driver->setModelMatrix(NLMISC::CMatrix::Identity);
+	m_Helpers.draw(static_cast<NL3D::CDriverUser *>(m_Driver)->getDriver());
 }
 
 SLightingSpace CViewportCore::lightingSpace() const
@@ -1427,7 +1517,18 @@ bool CViewportCore::sceneBounds(NLMISC::CAABBox &box) const
 	for (std::map<uint32, SInstance>::const_iterator it = m_Instances.begin(); it != m_Instances.end(); ++it)
 		if (it->second.Framed)
 			ids.push_back(it->first);
-	return instanceBounds(ids, box);
+	bool any = instanceBounds(ids, box);
+	// and the helpers it draws: the lights at their places (not their ranges, which may be far wider than the
+	// model), the PACS primitives
+	for (const SViewHelper &helper : m_Helpers.helpers())
+	{
+		NLMISC::CAABBox own;
+		if (!m_Helpers.isDrawn(helper.ViewNode) || !m_Helpers.bounds(helper.ViewNode, own, false))
+			continue;
+		box = any ? NLMISC::CAABBox::computeAABBoxUnion(box, own) : own;
+		any = true;
+	}
+	return any;
 }
 
 void CViewportCore::setInstanceFramed(uint32 id, bool framed)

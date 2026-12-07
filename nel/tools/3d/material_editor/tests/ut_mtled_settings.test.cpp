@@ -148,6 +148,52 @@ TEST(CUTMtledSettings, unreadableValues)
 	EXPECT_TRUE(settings.takeProblems().isEmpty());
 }
 
+// What of the scene the view shows (View > Show, the view filter): the exported shapes until set; the categories by
+// their words; the two words the switch before the filter wrote mean what they meant; a word that is no category is
+// said, and the view shows the exported shapes
+TEST(CUTMtledSettings, theViewFilter)
+{
+	CScratchDir scratch;
+	const QString file = scratch.filePath("show.ini");
+	const uint32 three = showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPacs);
+	{
+		QSettings store(file, QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		EXPECT_EQ(ShowExportedOnly, settings.viewportOptions().Shown);
+		SViewportOptions options = settings.viewportOptions();
+		options.Shown = three;
+		settings.setViewportOptions(options);
+		settings.sync();
+	}
+	{
+		QSettings store(file, QSettings::IniFormat);
+		CEditorSettings settings(&store);
+		EXPECT_EQ(three, settings.viewportOptions().Shown);
+		// the values the switch Exported / Everything wrote
+		store.setValue("viewport/show", "everything");
+		EXPECT_EQ(ShowEverything, settings.viewportOptions().Shown);
+		store.setValue("viewport/show", "exported");
+		EXPECT_EQ(ShowExportedOnly, settings.viewportOptions().Shown);
+		store.setValue("viewport/show", "none");
+		EXPECT_EQ(0u, settings.viewportOptions().Shown);
+		// a list as an ini file gives words with commas that are not quoted
+		store.setValue("viewport/show", QStringList() << "exported" << "collision_interior");
+		EXPECT_EQ(showBit(ShowExported) | showBit(ShowCollisionInterior), settings.viewportOptions().Shown);
+		EXPECT_TRUE(settings.takeProblems().isEmpty());
+		// a word that is no category
+		store.setValue("viewport/show", "exported,bones");
+		EXPECT_EQ(ShowExportedOnly, settings.viewportOptions().Shown);
+		const QStringList problems = settings.takeProblems();
+		ASSERT_EQ(problems.size(), 1) << problems.join("\n").toStdString();
+		EXPECT_TRUE(problems[0].contains("'bones'") && problems[0].contains("show.ini") && problems[0].contains("View > Show")) << problems[0].toStdString();
+		// every category is written as the word, so that a category of a later version is shown too
+		SViewportOptions options = settings.viewportOptions();
+		options.Shown = ShowEverything;
+		settings.setViewportOptions(options);
+		EXPECT_EQ(QString("everything"), store.value("viewport/show").toString());
+	}
+}
+
 // What moves while the animation plays (View > While Playing): on until set, kept, a value that is no switch said
 TEST(CUTMtledSettings, whilePlaying)
 {

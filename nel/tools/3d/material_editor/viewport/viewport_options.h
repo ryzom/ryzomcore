@@ -72,25 +72,57 @@ enum TTextureMode
 	TextureModeCount
 };
 
-/// What of the scene the view shows (the switch of the Scene panel, View > Show).
-enum TShowMode
+/// The categories of the view filter (the Show button of the toolbar, View > Show): what of the scene the view
+/// shows. A node is of one category, by what the export makes of it.
+enum TShowCategory
 {
 	/// What the game draws: the shapes the export writes.
 	ShowExported = 0,
-	/// Also the geometry the export writes no shape of: a node flagged not to export, a collision mesh, a portal or a
-	/// cluster (not the parts of a skeleton nor the LODs of other nodes, which get no shape of their own).
-	ShowEverything,
-	ShowModeCount
+	/// Geometry the shape process writes no shape of and no other category takes: a node flagged not to export, a
+	/// node of a class left to another process.
+	ShowOther,
+	/// The lights of the file: an icon and the handles of its kind on every light node (an overlay of the view).
+	ShowLights,
+	/// The collision meshes of the exterior.
+	ShowCollisionExterior,
+	/// The other collision meshes (the interiors).
+	ShowCollisionInterior,
+	/// The PACS primitives, as the collision of the game takes them (an overlay of the view).
+	ShowPacs,
+	/// The portals and the clusters.
+	ShowPortals,
+	ShowCategoryCount
 };
 
-/// The names in the settings and the control endpoint: shaded, shaded_wire, wire; textured, checker, off; exported,
-/// everything.
+/// Every category, and the exported shapes alone (the two presets at the foot of the Show menu).
+const uint32 ShowEverything = (1u << ShowCategoryCount) - 1;
+const uint32 ShowExportedOnly = 1u << ShowExported;
+
+inline uint32 showBit(TShowCategory category) { return 1u << (uint)category; }
+
+/// The word of a category in the settings, the control endpoint and scripts ("exported", "other", "lights",
+/// "collision_exterior", "collision_interior", "pacs", "portals"), its entry in the Show menu, and what the entry
+/// says of itself.
+const char *showCategoryName(TShowCategory category);
+const char *showCategoryText(TShowCategory category);
+const char *showCategoryToolTip(TShowCategory category);
+bool showCategoryFromName(const std::string &name, TShowCategory &category);
+/// The words of every category, for a message: "exported, other, lights, ...".
+std::string showCategoryNames();
+/// A mask of categories as one text: the words of the categories separated by commas, "everything" for all of them
+/// and "none" for none ("exported" is the exported shapes alone: the two words the switch before the filter wrote
+/// mean what they meant).
+std::string showMaskText(uint32 mask);
+/// The mask of such a text; false with the word that is no category (the mask is not changed then).
+bool showMaskFromText(const std::string &text, uint32 &mask, std::string &unknown);
+/// "exported" or "everything" when the mask is that preset, else "custom".
+const char *showPresetName(uint32 mask);
+
+/// The names in the settings and the control endpoint: shaded, shaded_wire, wire; textured, checker, off.
 const char *surfaceModeName(TSurfaceMode mode);
 bool surfaceModeFromName(const std::string &name, TSurfaceMode &mode);
 const char *textureModeName(TTextureMode mode);
 bool textureModeFromName(const std::string &name, TTextureMode &mode);
-const char *showModeName(TShowMode mode);
-bool showModeFromName(const std::string &name, TShowMode &mode);
 
 /// What the user sets on the view besides its lights (lighting.h): the background, the grid, the display switches and the
 /// selection outline.
@@ -103,8 +135,9 @@ struct SViewportOptions
 	TTextureMode Textures;
 	/// The outline around the silhouette of the selected nodes (CViewportCore::setOutlinedInstances), on by default.
 	bool Outline;
-	/// What of the scene is shown (CSceneBinding shows the nodes by it); the exported shapes by default.
-	TShowMode Show;
+	/// What of the scene is shown: the categories of the view filter, a mask of TShowCategory bits (CSceneBinding shows
+	/// the nodes by it); the exported shapes alone by default.
+	uint32 Shown;
 
 	SViewportOptions();
 	bool operator==(const SViewportOptions &other) const;

@@ -48,6 +48,7 @@
 #include "ui/main_window.h"
 #include "ui/material_list_model.h"
 #include "ui/materials_panel.h"
+#include "ui/node_page.h"
 #include "ui/scene_panel.h"
 #include "ui/scene_tree_model.h"
 #include "ui/session_controller.h"
@@ -68,7 +69,7 @@ namespace {
 class CScenePanelFixture
 {
 public:
-	CScenePanelFixture()
+	explicit CScenePanelFixture(const QString &unplacedPacs = QString())
 	    : m_Store(m_Scratch.filePath("settings.ini"), QSettings::IniFormat)
 	    , m_Settings(&m_Store)
 	    , Window(&m_Settings, ViewportOpenGl)
@@ -88,6 +89,12 @@ public:
 		Spare = Doc->addHeldMaterial(NLMTL::newMaterialParams("spare"), "the sample slots of the 3ds Max Material Editor");
 		Unbuilt = Doc->addSceneNode("unbuilt", NLMTLDOC::SceneNodeHelper, Props);
 		Doc->setSceneNodeProblem(Unbuilt, "The node 'unbuilt' gives no shape: its meshes have no normals.");
+		// (for one test: a PACS primitive the export does not write, with why)
+		if (!unplacedPacs.isEmpty())
+		{
+			Unplaced = Doc->addSceneNode("PACS Box01", NLMTLDOC::SceneNodeNelObject, Props);
+			Doc->setSceneNodeHelperProblem(Unplaced, unplacedPacs);
+		}
 		Session.addDocument(Doc);
 		Window.setSession(&Session);
 		controller()->setCloseQuestion([](const QStringList &) { return CSessionController::CloseDiscard; });
@@ -146,11 +153,31 @@ public:
 	QString Path;
 	CMemoryDocument *Doc = nullptr;
 	bool Opened = false;
-	quint32 StoneBall = 0, BuildingBall = 0, Rig = 0, Bip = 0, Spine = 0, Props = 0, Lamp = 0, Unbuilt = 0;
+	quint32 StoneBall = 0, BuildingBall = 0, Rig = 0, Bip = 0, Spine = 0, Props = 0, Lamp = 0, Unbuilt = 0, Unplaced = 0;
 	TMaterialId Spare = 0;
 };
 
 } // namespace
+
+// A PACS primitive the export does not write is not drawn in the view: its row has no eye, and the place of its eye and
+// the Export line of the Node page say why, with the remedy
+TEST(CUTMtledScenePanel, aPacsPrimitiveThatIsNotDrawnSaysWhy)
+{
+	const QString why("The PACS primitive of this node is under a modifier. The PACS primitive export takes a node whose object is the primitive itself, "
+	                  "so it writes nothing for this node, and the view draws nothing for it. Remove the modifiers of the node in 3ds Max.");
+	CScenePanelFixture f(why);
+	ASSERT_TRUE(f.Opened);
+	ASSERT_NE(0u, f.Unplaced);
+	ASSERT_TRUE(f.model()->indexOfNode(f.Unplaced).isValid());
+	EXPECT_FALSE(f.model()->data(f.cell(f.Unplaced, CSceneTreeModel::ColumnShown), CSceneTreeModel::DrawsRole).toBool()) << "it has an eye, which shows nothing";
+	EXPECT_EQ(why, f.text(f.Unplaced, CSceneTreeModel::ColumnShown, Qt::ToolTipRole));
+	// a helper beside it, which draws nothing at all, says that
+	EXPECT_EQ(QString("This node draws nothing in the view."), f.text(f.Rig, CSceneTreeModel::ColumnShown, Qt::ToolTipRole));
+	f.controller()->selectNodes(std::vector<quint32>(1, f.Unplaced));
+	f.Window.setEditPage(CMainWindow::PageNode);
+	processEvents(4);
+	EXPECT_TRUE(f.Window.nodePage()->exportLabel()->text().contains(why)) << f.Window.nodePage()->exportLabel()->text().toStdString();
+}
 
 TEST(CUTMtledScenePanel, theTreeOfTheScene)
 {

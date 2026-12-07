@@ -492,7 +492,7 @@ quint32 meshWithMaterial(CEditorFixture &f)
 	for (quint32 id : scene->nodeIds())
 	{
 		const NLMTLDOC::SSceneNode *node = scene->node(id);
-		if (node->Kind == NLMTLDOC::SceneNodeMesh && node->TakesMaterial && node->Material != 0 && scene->nodeDraws(id, false))
+		if (node->Kind == NLMTLDOC::SceneNodeMesh && node->TakesMaterial && node->Material != 0 && scene->nodeDraws(id, ShowExportedOnly))
 			return id;
 	}
 	return 0;

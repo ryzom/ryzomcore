@@ -483,28 +483,45 @@ void CMainWindow::createActions()
 		});
 		m_TexturesActions[i] = action;
 	}
-	// what of the scene the view shows: the switch of the Scene panel, and View > Show
-	QActionGroup *shows = new QActionGroup(this);
-	const char *showTexts[ShowModeCount] = { "&Exported", "E&verything" };
-	const char *showTips[ShowModeCount] = { "Show what the game draws: the shapes the export writes",
-		"Show also the geometry the export writes no shape of: the nodes set to not export, the collision meshes, the portals and "
-		"clusters. A LOD is shown by the shape of its node; bones are not drawn." };
-	for (int i = 0; i < ShowModeCount; ++i)
+	// what of the scene the view shows: the view filter, View > Show and the menu of the Show button of the toolbar. A
+	// check for each category, then the two presets
+	m_ShowMenu = new QMenu("Sho&w", this);
+	m_ShowMenu->setObjectName("showMenu");
+	m_ShowMenu->setToolTipsVisible(true);
+	for (int i = 0; i < ShowCategoryCount; ++i)
 	{
-		const TShowMode mode = (TShowMode)i;
-		QAction *action = new QAction(showTexts[i], shows);
-		action->setObjectName(QString("showAction_%1").arg(QString::fromLatin1(showModeName(mode))));
+		const TShowCategory category = (TShowCategory)i;
+		QAction *action = m_ShowMenu->addAction(QString::fromLatin1(showCategoryText(category)));
+		action->setObjectName(QString("showAction_%1").arg(QString::fromLatin1(showCategoryName(category))));
 		action->setCheckable(true);
-		action->setToolTip(showTips[i]);
-		connect(action, &QAction::toggled, this, [this, mode](bool on) {
-			if (!on || mode == m_ViewportOptions.Show)
+		action->setToolTip(QString::fromLatin1(showCategoryToolTip(category)));
+		connect(action, &QAction::toggled, this, [this, category](bool on) {
+			if (on == ((m_ViewportOptions.Shown & showBit(category)) != 0))
 				return;
 			SViewportOptions options = m_ViewportOptions;
-			options.Show = mode;
+			options.Shown = on ? (options.Shown | showBit(category)) : (options.Shown & ~showBit(category));
 			applyViewportOptions(options);
 		});
 		m_ShowActions[i] = action;
 	}
+	m_ShowMenu->addSeparator();
+	// (E and O are the keys of the first two categories)
+	m_ShowEverythingAction = m_ShowMenu->addAction("Show E&verything");
+	m_ShowEverythingAction->setObjectName("showEverythingAction");
+	m_ShowEverythingAction->setToolTip("Show every category: the scene as the modelling program shows it, with the lights and the collision");
+	connect(m_ShowEverythingAction, &QAction::triggered, this, [this]() {
+		SViewportOptions options = m_ViewportOptions;
+		options.Shown = ShowEverything;
+		applyViewportOptions(options);
+	});
+	m_ShowExportedOnlyAction = m_ShowMenu->addAction("Show Exported Shapes O&nly");
+	m_ShowExportedOnlyAction->setObjectName("showExportedOnlyAction");
+	m_ShowExportedOnlyAction->setToolTip("Show what the game draws and nothing else");
+	connect(m_ShowExportedOnlyAction, &QAction::triggered, this, [this]() {
+		SViewportOptions options = m_ViewportOptions;
+		options.Shown = ShowExportedOnly;
+		applyViewportOptions(options);
+	});
 	// the keys of the modelling program: F3 between the wireframe and the shaded view it came from, F4 the edges over the
 	// surfaces on and off
 	m_WireframeKeyAction = new QAction(this);
@@ -591,7 +608,6 @@ void CMainWindow::createPanels()
 {
 	// left: what is in the scene, above the materials of the scene
 	m_ScenePanel = new CScenePanel(m_Settings);
-	m_ScenePanel->setShowActions(m_ShowActions[ShowExported], m_ShowActions[ShowEverything]);
 	m_ScenePanel->setContextActions(QList<QAction *>() << m_AssignAction << m_RemoveMaterialAction << nullptr << m_FrameSelectionAction);
 	CPanelFrame *scene = new CPanelFrame("Scene", m_ScenePanel);
 	scene->setObjectName("scenePanel");
@@ -1043,11 +1059,7 @@ void CMainWindow::createMenus()
 	view->addAction(m_HighlightAction);
 	view->addAction(m_OutlineAction);
 	view->addAction(m_NavCubeAction);
-	QMenu *show = view->addMenu("Sho&w");
-	show->setObjectName("showMenu");
-	show->setToolTipsVisible(true);
-	for (QAction *action : m_ShowActions)
-		show->addAction(action);
+	view->addMenu(m_ShowMenu);
 	QMenu *surfaces = view->addMenu(Icons::surfaceShadedWire(), "S&urfaces");
 	surfaces->setObjectName("surfacesMenu");
 	for (QAction *action : m_SurfaceActions)
@@ -1111,6 +1123,15 @@ void CMainWindow::createToolBar()
 		textures->addAction(action);
 	m_TexturesButton->setMenu(textures);
 	toolBar->addWidget(m_TexturesButton);
+	// the view filter: what of the scene is shown, a check per category and the two presets (View > Show)
+	m_ShowButton = new QToolButton();
+	m_ShowButton->setObjectName("showButton");
+	m_ShowButton->setIcon(Icons::shown());
+	m_ShowButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+	m_ShowButton->setPopupMode(QToolButton::InstantPopup);
+	m_ShowButton->setAutoRaise(true);
+	m_ShowButton->setMenu(m_ShowMenu);
+	toolBar->addWidget(m_ShowButton);
 	updateDisplayButtons();
 	toolBar->addAction(m_BackgroundAction);
 	m_LightingButton = new QToolButton();
@@ -1722,7 +1743,8 @@ void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 	m_OutlineAction->setChecked(options.Outline);
 	m_SurfaceActions[options.Surface]->setChecked(true);
 	m_TexturesActions[options.Textures]->setChecked(true);
-	m_ShowActions[options.Show]->setChecked(true);
+	for (int i = 0; i < ShowCategoryCount; ++i)
+		m_ShowActions[i]->setChecked((options.Shown & showBit((TShowCategory)i)) != 0);
 	updateDisplayButtons();
 	if (m_Settings->viewportOptions() != options)
 		m_Settings->setViewportOptions(options);
@@ -1730,17 +1752,47 @@ void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 		emit viewportOptionsChanged();
 }
 
-void CMainWindow::setEverythingUnavailable(const QString &reason)
+void CMainWindow::setShowCounts(const std::vector<uint> &counts, const std::vector<uint> &hiddenInFile)
 {
-	QAction *everything = m_ShowActions[ShowEverything];
-	if (m_EverythingTip.isEmpty())
-		m_EverythingTip = everything->toolTip();
-	everything->setEnabled(reason.isEmpty());
-	everything->setToolTip(reason.isEmpty() ? m_EverythingTip : reason);
+	m_ShowCounts = counts;
+	for (int i = 0; i < ShowCategoryCount; ++i)
+	{
+		// the entry with the number of nodes of the scene that are of the category, where there are any, and how many of
+		// them the file hides: those start hidden, so that a checked category can show fewer nodes than it counts
+		const QString text = QString::fromLatin1(showCategoryText((TShowCategory)i));
+		const QString toolTip = QString::fromLatin1(showCategoryToolTip((TShowCategory)i));
+		const uint count = (size_t)i < counts.size() ? counts[i] : 0;
+		const uint hidden = (size_t)i < hiddenInFile.size() ? hiddenInFile[i] : 0;
+		if (count == 0)
+			m_ShowActions[i]->setText(text);
+		else if (hidden == 0)
+			m_ShowActions[i]->setText(QString("%1\t(%2)").arg(text).arg(count));
+		else
+			m_ShowActions[i]->setText(QString("%1\t(%2, %3 hidden in the file)").arg(text).arg(count).arg(hidden));
+		m_ShowActions[i]->setToolTip(hidden == 0 ? toolTip
+		                                         : QString("%1. %2 of these %3 %4 hidden in the file and %5 hidden in the view: the eye of a node in the Scene "
+		                                                   "panel shows it, and Show All in the View, in the right-click menu of the Scene panel, shows all of them.")
+		                                               .arg(toolTip)
+		                                               .arg(hidden)
+		                                               .arg(count)
+		                                               .arg(hidden == 1 ? QString("is") : QString("are"), hidden == 1 ? QString("starts") : QString("start")));
+	}
 }
 
 void CMainWindow::updateDisplayButtons()
 {
+	if (m_ShowButton)
+	{
+		// what is in force: a preset by its name, else how many categories of all
+		const uint32 shown = m_ViewportOptions.Shown & ShowEverything;
+		QStringList on, off;
+		for (int i = 0; i < ShowCategoryCount; ++i)
+			((shown & showBit((TShowCategory)i)) ? on : off) << QString::fromLatin1(showCategoryText((TShowCategory)i)).remove('&');
+		m_ShowButton->setText(shown == ShowEverything ? QString("Show: Everything")
+		                                              : (shown == ShowExportedOnly ? QString("Show: Exported") : QString("Show: %1 of %2").arg(on.size()).arg((int)ShowCategoryCount)));
+		m_ShowButton->setToolTip(QString("What of the scene the view shows: %1.%2")
+		        .arg(on.isEmpty() ? QString("nothing") : on.join(", "), off.isEmpty() ? QString() : QString(" Left out: %1.").arg(off.join(", "))));
+	}
 	if (m_SurfaceButton)
 	{
 		m_SurfaceButton->setIcon(m_SurfaceActions[m_ViewportOptions.Surface]->icon());

@@ -33,6 +33,29 @@
 
 #include <functional>
 
+namespace {
+
+/// The tooltip of the place of the eye of a node the view draws nothing for now: a PACS primitive the export does not
+/// write says why; a node whose categories of the view filter are unchecked names them and where the checks are; else
+/// the node has nothing the view draws.
+QString notDrawnToolTip(const IEditorScene *scene, const NLMTLDOC::SSceneNode &node)
+{
+	if (!node.HelperProblem.isEmpty())
+		return node.HelperProblem;
+	const uint32 categories = scene ? scene->nodeShowCategories(node.Id) : 0;
+	QStringList names;
+	for (int i = 0; i < ShowCategoryCount; ++i)
+	{
+		if (categories & showBit((TShowCategory)i))
+			names << QString::fromLatin1(showCategoryText((TShowCategory)i)).remove('&');
+	}
+	if (names.isEmpty())
+		return QString("This node draws nothing in the view.");
+	return QString("Not shown: %1 %2 unchecked under Show, in the toolbar or in View > Show.").arg(names.join(" and "), names.size() == 1 ? QString("is") : QString("are"));
+}
+
+} // namespace
+
 CSceneTreeModel::TKindGroup CSceneTreeModel::groupOf(NLMTLDOC::TSceneNodeKind kind)
 {
 	switch (kind)
@@ -536,7 +559,9 @@ bool CSceneTreeModel::shown(quint32 node) const
 
 bool CSceneTreeModel::draws(const NLMTLDOC::SSceneNode &node) const
 {
-	return !node.Shapes.empty() && (!m_DrawsQuery || m_DrawsQuery(node.Id));
+	// (its shapes, or the helper the view draws for a light and for a PACS primitive the export writes)
+	const bool can = !node.Shapes.empty() || node.FileLight || ((node.Export & NLMTLDOC::ExportPacs) != 0 && node.HelperProblem.isEmpty());
+	return can && (!m_DrawsQuery || m_DrawsQuery(node.Id));
 }
 
 void CSceneTreeModel::refreshDraws()
@@ -587,8 +612,10 @@ QVariant CSceneTreeModel::data(const QModelIndex &index, int role) const
 	case Qt::ToolTipRole:
 		if (index.column() == ColumnShown)
 		{
-			if (!draws || item.Primitive >= 0)
+			if (item.Primitive >= 0)
 				return QString("This node draws nothing in the view.");
+			if (!draws)
+				return notDrawnToolTip(m_Scene, *n);
 			return shown(item.Node) ? QString("Shown in the view: click to hide it (in the view only; not saved)")
 			                        : QString("Hidden in the view: click to show it again");
 		}

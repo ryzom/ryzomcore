@@ -36,6 +36,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace {
 
@@ -113,6 +114,20 @@ bool CAssimpFileLights::readLights(std::vector<SLight> &lights, std::string &err
 			return false;
 		}
 		convert(backend->importLights(), m_Path, lights);
+		// the nodes of the scene the lights are, by their names (a name several light nodes have: in their order)
+		std::set<NLMTLDOC::TSceneNodeId> taken;
+		for (SLight &light : lights)
+		{
+			for (NLMTLDOC::TSceneNodeId id : m_Document->sceneNodeIds())
+			{
+				const NLMTLDOC::SSceneNode *node = m_Document->sceneNode(id);
+				if (!node || !node->FileLight || taken.count(id) || NLMTLDOC::toUtf8(node->Name) != light.Name)
+					continue;
+				light.SceneNode = id;
+				taken.insert(id);
+				break;
+			}
+		}
 		return true;
 	}
 	std::vector<CMeshUtilsLight> source;

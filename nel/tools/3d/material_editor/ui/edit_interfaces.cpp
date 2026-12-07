@@ -79,10 +79,9 @@ bool IMaterialEditTarget::canEditParam(const NLMTL::CParamKey &key, QString &rea
 	return true;
 }
 
-bool IEditorScene::nodeDraws(quint32 node, bool everything) const
+uint32 IEditorScene::nodeShowCategories(quint32 node) const
 {
-	Q_UNUSED(everything);
-	return !viewNodes(node, true).isEmpty();
+	return viewNodes(node, true).isEmpty() ? 0 : showBit(ShowExported);
 }
 
 QVector<TMaterialId> IMaterialList::allMaterials() const

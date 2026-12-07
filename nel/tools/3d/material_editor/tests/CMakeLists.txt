@@ -26,6 +26,7 @@ add_test_executable(nl_material_editor_shell_test
   ut_mtled_integration_edit.it.cpp
   ut_mtled_lighting.it.cpp
   ut_mtled_lightmaps.it.cpp
+  ut_mtled_helper_overlay.test.cpp
   ut_mtled_nav_cube.it.cpp
   ut_mtled_nav_cube.test.cpp
   ut_mtled_navigation.test.cpp

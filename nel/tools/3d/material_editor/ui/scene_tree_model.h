@@ -133,8 +133,8 @@ public:
 	void setShownQuery(const std::function<bool(quint32)> &query) { m_ShownQuery = query; }
 	/// The view showed or hid nodes: the column follows.
 	void refreshShown();
-	/// Whether a node with shapes draws something in the view as it is switched (Exported or Everything leaves the
-	/// shapes of some nodes out); every node with shapes by default.
+	/// Whether a node with shapes, a light or a PACS primitive draws something in the view as its filter is set (View >
+	/// Show leaves the categories of some nodes out); every node with shapes by default.
 	void setDrawsQuery(const std::function<bool(quint32)> &query) { m_DrawsQuery = query; }
 	/// The view was switched: other nodes draw.
 	void refreshDraws();

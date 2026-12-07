@@ -34,6 +34,7 @@
 #include "doc/path_text.h"
 #include "viewport/preview_material.h"
 
+#include "doc/backend_max.h"
 #include "doc/document.h"
 #include "doc/material_node.h"
 #include "doc/session.h"
@@ -973,20 +974,6 @@ bool CDocumentBindingScene::assign(const std::vector<quint32> &nodes, TMaterialI
 	return doc->assignMaterial(std::vector<NLMTLDOC::TSceneNodeId>(nodes.begin(), nodes.end()), (NLMTLDOC::TNodeId)material, (sint)primitive, &error);
 }
 
-QString CDocumentBindingScene::everythingUnavailable() const
-{
-	// a .max file, and a model with nodes its NeL properties keep out of the export (a glTF saved from a .max file
-	// carries those of the .max file): Everything shows them
-	NLMTLDOC::CDocument *doc = m_Owner->document();
-	if (!doc || doc->kind() == NLMTLDOC::DocumentMax)
-		return QString();
-	for (const NLMTLDOC::SDocShape &shape : doc->shapes())
-		if (shape.Role != NLMTLDOC::ShapeExported)
-			return QString();
-	return QString("Every node of this file that has a mesh is exported: Everything has nothing to add here. It adds the nodes that are flagged "
-	               "not to export, the collision meshes, the portals and the clusters.");
-}
-
 const NLMTLDOC::CNodePropValues *CDocumentBindingScene::nodeProps(quint32 node) const
 {
 	// (a model whose kind of file stores no node properties has none to show)
@@ -1148,25 +1135,60 @@ QStringList CDocumentBindingScene::nodeNameNotes(quint32 node) const
 	return doc ? doc->sceneNodeNameNotes((NLMTLDOC::TSceneNodeId)node) : QStringList();
 }
 
-bool CDocumentBindingScene::nodeDraws(quint32 node, bool everything) const
+namespace {
+
+/// A shape the export does not write whose node the file hides starts hidden in the view, until its eye shows it
+/// (SPreviewNode::StartsHidden): the scene as the modelling program shows it. An exported shape is shown either way.
+bool shapeStartsHidden(const NLMTLDOC::CDocument &document, int shape)
+{
+	if (document.shapes()[shape].Role == NLMTLDOC::ShapeExported)
+		return false;
+	const NLMTLDOC::SSceneNode *node = document.sceneNode(document.nodeOfShape(shape));
+	return node && node->Hidden;
+}
+
+} // namespace
+
+uint32 CDocumentBindingScene::nodeShowCategories(quint32 node) const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();
 	const NLMTLDOC::SSceneNode *n = doc ? doc->sceneNode((NLMTLDOC::TSceneNodeId)node) : nullptr;
 	if (!n)
-		return false;
+		return 0;
+	uint32 categories = 0;
 	// its own shapes, and for a LOD the multi-LOD shape of its node
 	for (int shape : n->Shapes)
 	{
-		if (shape >= 0 && shape < (int)doc->shapes().size() && NLMTLDOC::shapeRoleShown(doc->shapes()[shape].Role, everything))
-			return true;
+		if (shape >= 0 && shape < (int)doc->shapes().size() && doc->shapes()[shape].Shape)
+			categories |= showBit(showCategoryOfRole(doc->shapes()[shape].Role));
 	}
-	// a patch shows its zone
+	// a patch shows its zone, which the game draws
 	for (size_t z = 0; z < doc->zones().size(); ++z)
 	{
 		if (doc->zones()[z].SceneNode == n->Id && !doc->zones()[z].Patches.empty())
-			return true;
+			categories |= showBit(ShowExported);
 	}
-	return false;
+	// the helpers the view draws: on a light, for a PACS primitive (not for one the export does not write)
+	if (n->FileLight)
+		categories |= showBit(ShowLights);
+	if ((n->Export & NLMTLDOC::ExportPacs) && n->HelperProblem.isEmpty())
+		categories |= showBit(ShowPacs);
+	return categories;
+}
+
+uint32 CDocumentBindingScene::nodeStartsHiddenCategories(quint32 node) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::SSceneNode *n = doc ? doc->sceneNode((NLMTLDOC::TSceneNodeId)node) : nullptr;
+	if (!n)
+		return 0;
+	uint32 categories = 0;
+	for (int shape : n->Shapes)
+	{
+		if (shape >= 0 && shape < (int)doc->shapes().size() && doc->shapes()[shape].Shape && shapeStartsHidden(*doc, shape))
+			categories |= showBit(showCategoryOfRole(doc->shapes()[shape].Role));
+	}
+	return categories;
 }
 
 QVector<quint32> CDocumentBindingScene::viewNodes(quint32 node, bool lods) const
@@ -1188,6 +1210,9 @@ QVector<quint32> CDocumentBindingScene::viewNodes(quint32 node, bool lods) const
 		if (doc->zones()[z].SceneNode == n->Id && !doc->zones()[z].Patches.empty())
 			result.append(ZoneViewNodeBase + (quint32)z);
 	}
+	// a light and a PACS primitive show the helper the view draws for them
+	if (n->FileLight || ((n->Export & NLMTLDOC::ExportPacs) && n->HelperProblem.isEmpty()))
+		result.append(HelperViewNodeBase + (quint32)n->Id);
 	return result;
 }
 
@@ -1196,6 +1221,11 @@ quint32 CDocumentBindingScene::nodeOfViewNode(quint32 viewNode) const
 	NLMTLDOC::CDocument *doc = m_Owner->document();
 	if (doc && viewNode >= ZoneViewNodeBase)
 		return viewNode - ZoneViewNodeBase < doc->zones().size() ? doc->zones()[viewNode - ZoneViewNodeBase].SceneNode : 0;
+	// a helper of a node (a light no node was found for has none)
+	if (viewNode >= UnboundHelperViewNodeBase)
+		return 0;
+	if (doc && viewNode >= HelperViewNodeBase)
+		return doc->sceneNode((NLMTLDOC::TSceneNodeId)(viewNode - HelperViewNodeBase)) ? viewNode - HelperViewNodeBase : 0;
 	return doc && viewNode > 0 ? (quint32)doc->nodeOfShape((int)viewNode - 1) : 0;
 }
 
@@ -1475,6 +1505,28 @@ std::vector<SPreviewCaster> CDocumentBindingDocument::zoneCasters() const
 	return casters;
 }
 
+std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
+{
+	// the PACS primitives of a .max file, as the PACS primitive export places them
+	std::vector<SViewHelper> helpers;
+	const NLMTLDOC::CMaxBackend *backend = m_Document ? dynamic_cast<const NLMTLDOC::CMaxBackend *>(m_Document->backend()) : nullptr;
+	if (!backend)
+		return helpers;
+	for (const NLMTLDOC::CMaxBackend::SPacsPrimitive &primitive : backend->pacsPrimitives())
+	{
+		SViewHelper helper;
+		helper.ViewNode = HelperViewNodeBase + (quint32)primitive.Node;
+		helper.Kind = primitive.Placement.Box ? HelperPacsBox : HelperPacsCylinder;
+		helper.Position = primitive.Placement.Position;
+		helper.Orientation = primitive.Placement.Orientation;
+		helper.Length[0] = primitive.Placement.Length[0];
+		helper.Length[1] = primitive.Placement.Length[1];
+		helper.Height = primitive.Placement.Height;
+		helpers.push_back(helper);
+	}
+	return helpers;
+}
+
 std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 {
 	std::vector<SPreviewNode> nodes;
@@ -1490,11 +1542,7 @@ std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 		node.Id = (quint32)i + 1;
 		node.Name = shapes[i].Name;
 		node.Role = shapes[i].Role;
-		if (node.Role != NLMTLDOC::ShapeExported)
-		{
-			const NLMTLDOC::SSceneNode *sceneNode = m_Document->sceneNode(m_Document->nodeOfShape((int)i));
-			node.StartsHidden = sceneNode && sceneNode->Hidden;
-		}
+		node.StartsHidden = shapeStartsHidden(*m_Document, (int)i);
 		node.Shape = shapes[i].Shape;
 		// a water shows the parameters of its material, as edited
 		if (m_Document->waterMaterial((int)i) != NLMTLDOC::NoNode)

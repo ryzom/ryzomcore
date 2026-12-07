@@ -219,6 +219,12 @@ public:
 	quint32 addSceneNode(const QString &name, NLMTLDOC::TSceneNodeKind kind, quint32 parent = 0);
 	/// Why a node of the scene gives no shape (SSceneNode::Problem), as an import says it.
 	void setSceneNodeProblem(quint32 node, const QString &problem) { m_SceneNodes[node].Problem = problem; }
+	/// A node of the scene that is a PACS primitive the export does not write (SSceneNode::HelperProblem says why).
+	void setSceneNodeHelperProblem(quint32 node, const QString &why)
+	{
+		m_SceneNodes[node].Export |= NLMTLDOC::ExportPacs;
+		m_SceneNodes[node].HelperProblem = why;
+	}
 	/// A material no node uses, held by something else (the sample slots of the file).
 	TMaterialId addHeldMaterial(const NLMTL::CMaterialParams &params, const QString &holder);
 	/// The assignments refused with this reason (the backend cannot write them); empty takes them.

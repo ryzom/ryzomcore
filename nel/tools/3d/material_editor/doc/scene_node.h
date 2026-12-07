@@ -192,6 +192,13 @@ struct SSceneNode
 	/// The kinds of node it is to the export (NLSCENEPROPS::TNodeKinds, a mask): which rows of the NeL property
 	/// table the export reads on it (nodePropKinds of doc/node_props.h). It follows Kind and Export.
 	uint32 PropKinds;
+	/// A light of the lights of the file (the File set of the lighting lists it): a light node, and in a .max file also
+	/// a node that shows a light of another file (Kind SceneNodeXRef). The view draws its helper on it.
+	bool FileLight;
+	/// A node the export takes for something the view draws a helper for (a PACS primitive) that the view draws
+	/// nothing for: why, in words for the user (a primitive under a modifier, one the export cannot place). Empty when
+	/// the helper is drawn, and for every other node.
+	QString HelperProblem;
 
 	SSceneNode()
 	    : Id(NoSceneNode)
@@ -205,6 +212,7 @@ struct SSceneNode
 	    , TakesMaterial(false)
 	    , ShapeProcess(false)
 	    , PropKinds(0)
+	    , FileLight(false)
 	{
 	}
 	/// The materials of the node: Material, or those of its primitives (in order, without repeats).

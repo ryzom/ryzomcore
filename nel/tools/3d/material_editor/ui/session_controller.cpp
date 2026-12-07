@@ -246,18 +246,18 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	});
 	connect(nodes, &CScenePanel::hint, this, [this](const QString &text) { m_Window->showHint(text, 6000); });
 	nodes->setShownQuery([this](quint32 node) { return isNodeShown(node); });
-	// the switch Exported / Everything of the view: which nodes draw, and the panel following it
+	// the view filter: which nodes draw, and the panel following it
 	nodes->setDrawsQuery([this](quint32 node) {
 		IEditorScene *scene = activeScene();
-		return scene && scene->nodeDraws(node, m_Window->viewportOptions().Show == ShowEverything);
+		return scene && scene->nodeDraws(node, m_Window->viewportOptions().Shown);
 	});
-	connect(m_Window, &CMainWindow::viewportOptionsChanged, m_Scene, &CSceneBinding::applyShowMode);
+	connect(m_Window, &CMainWindow::viewportOptionsChanged, m_Scene, &CSceneBinding::applyShown);
 	connect(m_Scene, &CSceneBinding::shownNodesChanged, this, [this]() { m_Window->scenePanel()->refreshDraws(); });
-	// the eyes of the nodes the view starts hidden, and whether Everything has anything to add for this kind of file
+	// the eyes of the nodes the view starts hidden, and how many nodes of the scene each category of the filter has
+	// (the counts follow the edits of the scene too: adopt)
 	connect(m_Scene, &CSceneBinding::documentShown, this, [this]() {
 		m_Window->scenePanel()->refreshShown();
-		IEditorScene *scene = activeScene();
-		m_Window->setEverythingUnavailable(scene ? scene->everythingUnavailable() : QString());
+		updateShowCounts();
 	});
 	nodes->setDropChecker([this](quint32 node, int primitive, const QMimeData *data, QString &reason) {
 		IEditorScene *scene = activeScene();
@@ -780,7 +780,18 @@ void CSessionController::adopt(IEditorDocument *document)
 			if (guarded && guarded == m_Active)
 				onAssignmentChanged();
 		});
+		// an edit of a property of a node can change what its shape is to the export, and with it the category of the
+		// view filter the node is of: the numbers of the Show menu follow, and which nodes of the Scene panel draw
+		connect(scene, &IEditorScene::nodesChanged, this, [this, guarded]() {
+			if (guarded && guarded == m_Active)
+				updateShownNodes();
+		});
 	}
+	// (and the shapes built again: a node that had none has one)
+	connect(document, &IEditorDocument::nodesRebuilt, this, [this, guarded]() {
+		if (guarded && guarded == m_Active)
+			updateShownNodes();
+	});
 	connect(document, &QObject::destroyed, this, [this]() { updateActions(); });
 }
 
@@ -1449,6 +1460,33 @@ void CSessionController::updateDirty(IEditorDocument *document)
 		updateDiskBar();
 	}
 	updateActions();
+}
+
+void CSessionController::updateShownNodes()
+{
+	updateShowCounts();
+	// (the eyes, and the Meshes Only list, which is the nodes that draw)
+	m_Window->scenePanel()->refreshDraws();
+}
+
+void CSessionController::updateShowCounts()
+{
+	std::vector<uint> counts, hidden;
+	if (IEditorScene *scene = activeScene())
+	{
+		counts.assign(ShowCategoryCount, 0);
+		hidden.assign(ShowCategoryCount, 0);
+		for (quint32 node : scene->nodeIds())
+		{
+			const uint32 categories = scene->nodeShowCategories(node), startHidden = scene->nodeStartsHiddenCategories(node);
+			for (int i = 0; i < ShowCategoryCount; ++i)
+			{
+				counts[i] += (categories & showBit((TShowCategory)i)) ? 1 : 0;
+				hidden[i] += (startHidden & showBit((TShowCategory)i)) ? 1 : 0;
+			}
+		}
+	}
+	m_Window->setShowCounts(counts, hidden);
 }
 
 QString CSessionController::playToolTip() const

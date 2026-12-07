@@ -159,22 +159,6 @@ CScenePanel::CScenePanel(CEditorSettings *settings, QWidget *parent)
 	layout->setContentsMargins(0, 0, 0, 0);
 	layout->setSpacing(2);
 
-	// what of the scene the view shows (the actions come from the window, setShowActions)
-	QHBoxLayout *show = new QHBoxLayout();
-	show->setContentsMargins(4, 2, 4, 0);
-	show->setSpacing(0);
-	m_ShowExported = new QToolButton(this);
-	m_ShowExported->setObjectName("sceneShowExported");
-	m_ShowEverything = new QToolButton(this);
-	m_ShowEverything->setObjectName("sceneShowEverything");
-	for (QToolButton *button : { m_ShowExported, m_ShowEverything })
-	{
-		button->setToolButtonStyle(Qt::ToolButtonTextOnly);
-		button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-		show->addWidget(button, 1);
-	}
-	layout->addLayout(show);
-
 	// the filters: the name, the kinds, the nodes that draw
 	QHBoxLayout *filters = new QHBoxLayout();
 	filters->setContentsMargins(4, 2, 4, 0);
@@ -534,12 +518,6 @@ void CScenePanel::onSelectionChanged()
 void CScenePanel::setMarkedMaterial(TMaterialId id)
 {
 	m_Model->setMarkedMaterial(id);
-}
-
-void CScenePanel::setShowActions(QAction *exported, QAction *everything)
-{
-	m_ShowExported->setDefaultAction(exported);
-	m_ShowEverything->setDefaultAction(everything);
 }
 
 void CScenePanel::refreshShown()

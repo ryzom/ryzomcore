@@ -232,11 +232,18 @@ public:
 	QAction *outlineAction() const { return m_OutlineAction; }
 	QAction *surfaceAction(TSurfaceMode mode) const { return m_SurfaceActions[mode]; }
 	QAction *texturesAction(TTextureMode mode) const { return m_TexturesActions[mode]; }
-	/// The entries of View > Show, which the switch of the Scene panel shows too: what of the scene the view shows.
-	QAction *showAction(TShowMode mode) const { return m_ShowActions[mode]; }
-	/// Everything has nothing to add for the scene shown (the reason; empty when it applies): its entry and button are
-	/// disabled with the reason as tooltip. The option itself stays as it is set, for the next .max file.
-	void setEverythingUnavailable(const QString &reason);
+	/// The view filter: View > Show, which is also the menu of the Show button of the toolbar. A check for each category
+	/// (showAction: the checks are the option, as the entries of View > Surfaces are), then the two presets, Show
+	/// Everything and Show Exported Shapes Only. No entry is ever disabled: the filter is a setting of the view and holds
+	/// for the next file too.
+	QMenu *showMenu() const { return m_ShowMenu; }
+	QAction *showAction(TShowCategory category) const { return m_ShowActions[category]; }
+	QAction *showEverythingAction() const { return m_ShowEverythingAction; }
+	QAction *showExportedOnlyAction() const { return m_ShowExportedOnlyAction; }
+	QToolButton *showButton() const { return m_ShowButton; }
+	/// How many nodes of the scene shown are of each category, and how many of those the file hides, which start hidden
+	/// in the view (ShowCategoryCount numbers each; none for no scene): the entries carry them.
+	void setShowCounts(const std::vector<uint> &counts, const std::vector<uint> &hiddenInFile);
 	QToolButton *surfaceButton() const { return m_SurfaceButton; }
 	QToolButton *texturesButton() const { return m_TexturesButton; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }
@@ -415,9 +422,12 @@ private:
 	QAction *m_OutlineAction = nullptr;
 	QAction *m_SurfaceActions[SurfaceModeCount] = { nullptr, nullptr, nullptr };
 	QAction *m_TexturesActions[TextureModeCount] = { nullptr, nullptr, nullptr };
-	QAction *m_ShowActions[ShowModeCount] = { nullptr, nullptr };
-	/// The tooltip of the Everything entry while it applies
-	QString m_EverythingTip;
+	QMenu *m_ShowMenu = nullptr;
+	QAction *m_ShowActions[ShowCategoryCount] = {};
+	QAction *m_ShowEverythingAction = nullptr;
+	QAction *m_ShowExportedOnlyAction = nullptr;
+	QToolButton *m_ShowButton = nullptr;
+	std::vector<uint> m_ShowCounts;
 	QAction *m_WireframeKeyAction = nullptr;
 	QAction *m_EdgedFacesKeyAction = nullptr;
 	QToolButton *m_SurfaceButton = nullptr;

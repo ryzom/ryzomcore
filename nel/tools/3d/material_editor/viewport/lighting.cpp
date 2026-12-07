@@ -225,9 +225,10 @@ bool SLight::operator==(const SLight &other) const
 	    && sameRgb(Diffuse, other.Diffuse) && sameRgb(Specular, other.Specular) && Azimuth == other.Azimuth && Elevation == other.Elevation
 	    && Distance == other.Distance && Position == other.Position && Direction == other.Direction && AttenuationBegin == other.AttenuationBegin
 	    && AttenuationEnd == other.AttenuationEnd && SpotAngleBegin == other.SpotAngleBegin && SpotAngleEnd == other.SpotAngleEnd
-	    && Realtime == other.Realtime && Sun == other.Sun && Decoded == other.Decoded && LightGroup == other.LightGroup
+	    && Realtime == other.Realtime && Sun == other.Sun && Decoded == other.Decoded && HandlesRead == other.HandlesRead && LightGroup == other.LightGroup
 	    && AnimatedLight == other.AnimatedLight && Multiplier == other.Multiplier && Static == other.Static
-	    && InfluencesLightmaps == other.InfluencesLightmaps && AtCamera == other.AtCamera && Note == other.Note;
+	    && InfluencesLightmaps == other.InfluencesLightmaps && AtCamera == other.AtCamera && Note == other.Note && SceneNode == other.SceneNode
+	    && HasTarget == other.HasTarget && Target == other.Target;
 }
 
 SLighting::SLighting()

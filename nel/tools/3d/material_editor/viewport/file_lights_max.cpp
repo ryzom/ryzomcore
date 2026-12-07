@@ -66,6 +66,11 @@ bool CMaxFileLights::readLights(std::vector<SLight> &lights, std::string &error)
 		light.Set = LightSetFile;
 		light.Name = file.Name;
 		light.Static = true;
+		// for the helper the view draws on the node, also when the light itself is not read
+		light.SceneNode = file.Node;
+		light.Position = file.Position;
+		light.HasTarget = file.HasTarget;
+		light.Target = file.Target;
 		const bool realtime = file.Realtime;
 		const bool lightmapped = file.Lightmapped;
 		const bool sun = file.Sun;
@@ -83,6 +88,24 @@ bool CMaxFileLights::readLights(std::vector<SLight> &lights, std::string &error)
 				light.Note = "checked for realtime but not for lightmaps: the editor reads only the lights checked for lightmaps, so the view does not show it";
 			else
 				light.Note = "checked neither for realtime nor for lightmaps: neither the game nor the lightmapper uses it";
+			if (file.RealtimeDecoded)
+			{
+				// what the instance group export writes of it: the helper of the light has the handles of its kind
+				const NL3D::CPointLightNamed &point = file.RealtimeLight;
+				light.HandlesRead = true;
+				light.Kind = point.getType() == NL3D::CPointLight::SpotLight ? LightSpot
+				                                                             : (point.getType() == NL3D::CPointLight::AmbientLight ? LightAmbient : LightPoint);
+				light.Position = point.getPosition();
+				if (light.Kind == LightSpot)
+					light.Direction = point.getSpotDirection();
+				light.Ambient = point.getAmbient();
+				light.Diffuse = point.getDiffuse();
+				light.Specular = point.getSpecular();
+				light.AttenuationBegin = point.getAttenuationBegin();
+				light.AttenuationEnd = point.getAttenuationEnd();
+				light.SpotAngleBegin = point.getSpotAngleBegin();
+				light.SpotAngleEnd = point.getSpotAngleEnd();
+			}
 			lights.push_back(light);
 			continue;
 		}

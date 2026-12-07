@@ -164,8 +164,8 @@ public:
 	bool assign(const std::vector<quint32> &nodes, TMaterialId material, int primitive, QString &error) override;
 	QVector<quint32> viewNodes(quint32 node, bool lods) const override;
 	quint32 nodeOfViewNode(quint32 viewNode) const override;
-	bool nodeDraws(quint32 node, bool everything) const override;
-	QString everythingUnavailable() const override;
+	uint32 nodeShowCategories(quint32 node) const override;
+	uint32 nodeStartsHiddenCategories(quint32 node) const override;
 	const NLMTLDOC::CNodePropValues *nodeProps(quint32 node) const override;
 	bool nodePropsEdited(quint32 node) const override;
 	bool canEditNodeProp(quint32 node, NLSCENEPROPS::TNodeProp prop, QString &reason) const override;
@@ -218,6 +218,7 @@ public:
 	bool isWritableAgain() const override;
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
+	std::vector<SViewHelper> previewHelpers() const override;
 	std::vector<SPreviewZone> previewZones() const override;
 	bool hasPreviewZones() const override;
 	const NL3D::CTileBank *landscapeBank() const override;

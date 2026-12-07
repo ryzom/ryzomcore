@@ -34,15 +34,21 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
+#include <nel/misc/path.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/seg_remanence_shape.h>
@@ -59,8 +65,17 @@
 
 #include "doc/backend_max.h"
 
+#include "../../../pipeline_max/max_document.h"
+#include "../../../pipeline_max/scene.h"
+#include "../../../pipeline_max/scene_class.h"
+#include "../../../pipeline_max/builtin/derived_object.h"
+#include "../../../pipeline_max/builtin/node_impl.h"
+#include "../../../pipeline_max_export_common/export_ids.h"
+#include "../../../pipeline_max_export_common/node_props.h"
 #include "../../../pipeline_max_export_shape/material_build.h"
 #include "../../../pipeline_max_export_shape/material_scene.h"
+#include "../../../pipeline_max_export_shape/max_shape_build.h"
+#include "../../../pipeline_max_export_shape/scene_lib.h"
 
 using namespace NLMTL;
 using namespace NLMTLDOC;
@@ -411,6 +426,168 @@ TEST_F(CUTMtledDocMaxCorpus, VertexColorsAndAllGeometryNodes)
 	}
 	if (!found)
 		std::cout << "note: no shape with vertex colours among the files, the vertex colour rule is not exercised here" << std::endl;
+}
+
+// How many collision meshes of a graphics folder the files themselves hide: a node the export writes no shape of that the
+// file hides starts hidden in the view (SPreviewNode::StartsHidden), so a checked category of the view filter can show
+// fewer nodes than its entry counts. The library alone finds the files with a node flagged Collision or Collision
+// exterior (the whole folder is read); each of those is then loaded as the window loads it, every geometry node built,
+// and the nodes are counted from the document as the Show menu counts them: by the role of their shapes, hidden by the
+// node of the shape. MTLED_SCAN_OUT: a file that gets a line per collision node, tab separated: the file, the node, the
+// category, 1 when the file hides it. MTLED_SCAN_FILES: the most files to read (all by default). Beside it, what the
+// library finds on the way of nodes the view has something to say about: PACS primitives under a modifier, and lights
+// checked for realtime and not for lightmaps.
+TEST_F(CUTMtledDocMaxCorpus, DISABLED_CorpusHiddenCollisionScan)
+{
+	using PIPELINE::MAX::BUILTIN::CNodeImpl;
+	std::vector<std::string> all;
+	{
+		std::vector<std::string> found;
+		NLMISC::CPath::getPathContent(m_Graphics, true, false, true, found);
+		for (size_t i = 0; i < found.size(); ++i)
+			if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(found[i])) == "max")
+				all.push_back(found[i].substr(m_Graphics.size()));
+		std::sort(all.begin(), all.end());
+	}
+	const uint most = qEnvironmentVariableIsSet("MTLED_SCAN_FILES") ? (uint)qEnvironmentVariableIntValue("MTLED_SCAN_FILES") : (uint)all.size();
+	std::ofstream scanOut;
+	if (!qEnvironmentVariableIsEmpty("MTLED_SCAN_OUT"))
+		scanOut.open(qEnvironmentVariable("MTLED_SCAN_OUT").toStdString().c_str(), std::ios::out | std::ios::trunc);
+
+	// the library alone: the files with a flagged node, and how many nodes are flagged in them
+	uint files = 0, filesNotRead = 0, flaggedNodes = 0, flaggedHidden = 0, pacsUnderModifier = 0, realtimeOnlyLights = 0, printed = 0;
+	std::vector<std::string> flaggedFiles;
+	for (size_t f = 0; f < all.size() && files < most; ++f)
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		if (!file.load(m_Graphics + all[f], err) || !file.scene())
+		{
+			++filesNotRead;
+			continue;
+		}
+		++files;
+		MAXSHAPE::SSceneNodes nodes;
+		MAXSHAPE::collectSceneNodes(file.scene()->container(), nodes);
+		uint here = 0;
+		for (size_t n = 0; n < nodes.AllNodes.size(); ++n)
+		{
+			CNodeImpl *node = dynamic_cast<CNodeImpl *>(nodes.AllNodes[n]);
+			if (!node)
+				continue;
+			if (NODEPROPS::nodePropBool(node, NLSCENEPROPS::Collision) || NODEPROPS::nodePropBool(node, NLSCENEPROPS::CollisionExterior))
+			{
+				++here;
+				flaggedHidden += node->isHidden() ? 1 : 0;
+			}
+			// (beside the count) a PACS primitive under a modifier: the object the node shows through its modifiers is one,
+			// its own object is not
+			PIPELINE::MAX::CSceneClass *shown = SCENELIB::objectRefOf(*node);
+			std::set<PIPELINE::MAX::CSceneClass *> seen;
+			while (shown && seen.insert(shown).second)
+			{
+				PIPELINE::MAX::BUILTIN::CDerivedObject *derived = dynamic_cast<PIPELINE::MAX::BUILTIN::CDerivedObject *>(shown);
+				if (!derived)
+					break;
+				shown = derived->baseObject();
+			}
+			PIPELINE::MAX::CSceneClass *own = dynamic_cast<PIPELINE::MAX::CSceneClass *>(node->getReference(1));
+			const auto isPacs = [](PIPELINE::MAX::CSceneClass *object) {
+				return object
+				    && (object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_BOX || object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_CYL);
+			};
+			if (isPacs(shown) && !isPacs(own))
+			{
+				++pacsUnderModifier;
+				std::cout << "COLLISION SCAN a PACS primitive under a modifier: " << all[f] << " '" << SCENELIB::nodeName(*node) << "'" << std::endl;
+			}
+			// (beside the count) a light the instance group export reads and the lightmap export does not
+			if (shown && shown->classDesc()->superClassId() == 0x30 && NODEPROPS::nodePropBool(node, NLSCENEPROPS::RealtimeLight)
+			    && !NODEPROPS::nodePropBool(node, NLSCENEPROPS::LightmapLight))
+			{
+				++realtimeOnlyLights;
+				if (printed++ < 20)
+					std::cout << "COLLISION SCAN a light checked for realtime and not for lightmaps: " << all[f] << " '" << SCENELIB::nodeName(*node) << "'"
+					          << std::endl;
+			}
+		}
+		if (here)
+		{
+			flaggedNodes += here;
+			flaggedFiles.push_back(all[f]);
+		}
+	}
+
+	// each of those as the window loads it: the nodes by the roles of their shapes, hidden by the node of the shape
+	CSession session;
+	ASSERT_TRUE(init(session));
+	SDocumentOptions options;
+	options.AllGeometryNodes = true;
+	session.setOptions(options);
+	// [0] collision interiors, [1] collision exteriors
+	uint nodeCount[2] = {}, hiddenCount[2] = {}, filesWith[2] = {}, filesAllHidden[2] = {}, filesSomeHidden[2] = {}, notLoaded = 0;
+	for (size_t f = 0; f < flaggedFiles.size(); ++f)
+	{
+		CDocument *doc = session.open(QString::fromStdString(m_Graphics + flaggedFiles[f]), OpenBlocking);
+		if (!doc || !doc->isLoaded())
+		{
+			++notLoaded;
+			std::cout << "COLLISION SCAN not loaded: " << flaggedFiles[f] << ": " << (doc ? doc->lastMessage().toStdString() : std::string()) << std::endl;
+			if (doc)
+				session.close(doc);
+			continue;
+		}
+		uint here[2] = {}, hiddenHere[2] = {};
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			const SSceneNode *node = doc->sceneNode(id);
+			bool of[2] = { false, false }, hidden[2] = { false, false };
+			for (int shape : node->Shapes)
+			{
+				if (shape < 0 || shape >= (int)doc->shapes().size() || !doc->shapes()[shape].Shape)
+					continue;
+				const TShapeRole role = doc->shapes()[shape].Role;
+				if (role != ShapeCollision && role != ShapeCollisionExterior)
+					continue;
+				const uint c = role == ShapeCollisionExterior ? 1 : 0;
+				const SSceneNode *owner = doc->sceneNode(doc->nodeOfShape(shape));
+				of[c] = true;
+				hidden[c] = hidden[c] || (owner && owner->Hidden);
+			}
+			for (uint c = 0; c < 2; ++c)
+			{
+				if (!of[c])
+					continue;
+				++here[c];
+				hiddenHere[c] += hidden[c] ? 1 : 0;
+				if (scanOut.is_open())
+					scanOut << flaggedFiles[f] << '\t' << node->Name.toStdString() << '\t' << (c ? "collision_exterior" : "collision_interior") << '\t'
+					        << (hidden[c] ? 1 : 0) << '\n';
+			}
+		}
+		for (uint c = 0; c < 2; ++c)
+		{
+			nodeCount[c] += here[c];
+			hiddenCount[c] += hiddenHere[c];
+			filesWith[c] += here[c] ? 1 : 0;
+			filesSomeHidden[c] += hiddenHere[c] ? 1 : 0;
+			filesAllHidden[c] += here[c] && hiddenHere[c] == here[c] ? 1 : 0;
+		}
+		session.close(doc);
+	}
+	std::cout << "COLLISION SCAN " << m_Graphics << ": " << files << " .max files read, " << filesNotRead << " not read; " << flaggedFiles.size()
+	          << " files with a node flagged Collision or Collision exterior, " << flaggedNodes << " such nodes, " << flaggedHidden
+	          << " of them hidden in the file; " << notLoaded << " of the files not loaded" << std::endl;
+	for (uint c = 0; c < 2; ++c)
+		std::cout << "COLLISION SCAN " << (c ? "Collision Exteriors" : "Collision Interiors") << ": " << nodeCount[c] << " nodes in " << filesWith[c]
+		          << " files; " << hiddenCount[c] << " of them hidden in the file, in " << filesSomeHidden[c] << " files; in " << filesAllHidden[c]
+		          << " files every node of the category is hidden (the checked category shows nothing there)" << std::endl;
+	std::cout << "COLLISION SCAN flagged nodes the view builds no collision shape of: " << (flaggedNodes - std::min(flaggedNodes, nodeCount[0] + nodeCount[1]))
+	          << std::endl;
+	std::cout << "COLLISION SCAN beside the count: " << pacsUnderModifier << " PACS primitives under a modifier, " << realtimeOnlyLights
+	          << " lights checked for realtime and not for lightmaps" << std::endl;
+	EXPECT_EQ(0u, filesNotRead);
+	EXPECT_EQ(0u, notLoaded);
 }
 
 // A LOD node gives the multi-LOD shape of the node that lists it its own materials, for the faces of its slot: the

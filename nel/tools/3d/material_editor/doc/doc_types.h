@@ -236,8 +236,8 @@ struct SMaterialPlace
 	bool operator<(const SMaterialPlace &o) const { return Shape != o.Shape ? Shape < o.Shape : Material < o.Material; }
 };
 
-/// What a built shape of a document is to the export, which decides when the view shows it (the switch Exported /
-/// Everything of the Scene panel). A node that is several of these takes the first that applies, in this order.
+/// What a built shape of a document is to the export, which decides when the view shows it (the view filter: each
+/// role is a category of it). A node that is several of these takes the first that applies, in this order.
 enum TShapeRole
 {
 	/// The shape process writes it: what the game draws.
@@ -257,8 +257,6 @@ enum TShapeRole
 /// Short names for messages and the control endpoint ("exported", "collision", "collision_exterior", "accelerator",
 /// "not_exported").
 const char *shapeRoleName(TShapeRole role);
-/// Whether the view shows a shape of a role: the exported ones always, the others when it shows everything.
-bool shapeRoleShown(TShapeRole role, bool everything);
 
 /// One built shape of a document: a node of the scene with its shape in memory. The index of a shape
 /// in CDocument::shapes() is stable for the life of the document; a rebuild replaces Shape.
@@ -430,7 +428,7 @@ struct SDocumentOptions
 	/// scene, and a character's skeleton is hundreds of them) and the LODs of other nodes (the multi-LOD shape
 	/// of the node shows them). Each shape says what it is (SDocShape::Role); the materials of the top level,
 	/// the messages of the load and what the export makes of a node are those of the exported nodes either
-	/// way. The window loads so (CEditorApp), so that its view switches between Exported and Everything
+	/// way. The window loads so (CEditorApp), so that the filter of its view (View > Show) shows and hides them
 	/// without loading the file again.
 	bool AllGeometryNodes;
 

@@ -876,7 +876,19 @@ TEST(CUTMtledLighting, assimpLightsAreThoseOfTheShownLoad)
 	std::vector<SLight> fromLoad;
 	ASSERT_TRUE(provider->readLights(fromLoad, error)) << error;
 	ASSERT_EQ(fromFile.size(), 2u);
-	EXPECT_TRUE(fromLoad == fromFile);
+	// (the lights of a document also say which node of its scene each is, for the helpers of the view; a read of the
+	// file alone has no scene)
+	const auto withoutNodes = [](std::vector<SLight> lights) {
+		for (SLight &light : lights)
+			light.SceneNode = 0;
+		return lights;
+	};
+	ASSERT_EQ(fromLoad.size(), 2u);
+	EXPECT_NE(0u, fromLoad[0].SceneNode);
+	EXPECT_NE(0u, fromLoad[1].SceneNode);
+	EXPECT_NE(fromLoad[0].SceneNode, fromLoad[1].SceneNode);
+	EXPECT_EQ(0u, fromFile[0].SceneNode);
+	EXPECT_TRUE(withoutNodes(fromLoad) == fromFile);
 	EXPECT_EQ(provider->limits(), CAssimpFileLights(path.toUtf8().constData()).limits());
 
 	// another file in its place: the shown load keeps its lights, also in the lighting of the window
@@ -884,7 +896,7 @@ TEST(CUTMtledLighting, assimpLightsAreThoseOfTheShownLoad)
 	f.Project.writeGltfModel("models/lamps.gltf");
 	std::vector<SLight> again;
 	ASSERT_TRUE(createFileLights(f.active())->readLights(again, error)) << error;
-	EXPECT_TRUE(again == fromFile);
+	EXPECT_TRUE(withoutNodes(again) == fromFile);
 	CLightingController *lighting = f.window()->lighting();
 	lighting->setDocument(f.active());
 	EXPECT_EQ(lighting->lighting().lightsOf(LightSetFile).size(), 2u);

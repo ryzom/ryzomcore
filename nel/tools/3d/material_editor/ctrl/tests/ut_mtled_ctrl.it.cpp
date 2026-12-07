@@ -1652,8 +1652,15 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		EXPECT_FALSE(refused(client, "view.display", json("{\"surface\": \"solid\"}")).empty());
 		EXPECT_EQ(ok(client, "view.state").get("surface").getString(), "wire") << "a refused call changes nothing";
 		ok(client, "view.display", json("{\"surface\": \"shaded\", \"textures\": \"textured\", \"outline\": true}"));
-		// what of the scene the view shows, the switch of the Scene panel: every shape of this model is an exported one
+		// what of the scene the view shows, the view filter: every shape of this model is an exported one
 		EXPECT_EQ(display.get("show").getString(), "exported") << display.toString();
+		ASSERT_EQ(display.get("shown").size(), 1u) << display.toString();
+		EXPECT_EQ(display.get("shown").at(0).getString(), "exported");
+		ASSERT_EQ(display.get("show_categories").size(), (uint)ShowCategoryCount) << display.toString();
+		EXPECT_EQ(display.get("show_categories").at(0).get("name").getString(), "exported");
+		EXPECT_TRUE(display.get("show_categories").at(0).get("shown").getBool(false));
+		EXPECT_GT(display.get("show_categories").at(0).get("nodes").getInt(0), 0) << display.toString();
+		EXPECT_TRUE(display.get("everything_unavailable").isNull()) << "the reason of the old switch is gone: no entry is disabled";
 		EXPECT_GT(display.get("view_nodes").getInt(0), 0);
 		EXPECT_EQ(display.get("view_nodes").getInt(-1), display.get("view_nodes_in_show").getInt(-2));
 		EXPECT_EQ(display.get("view_nodes").getInt(-1), display.get("view_nodes_drawn").getInt(-2));
@@ -1661,11 +1668,32 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		EXPECT_EQ(everything.get("show").getString(), "everything") << everything.toString();
 		EXPECT_EQ(everything.get("view_nodes_in_show").getInt(-1), display.get("view_nodes").getInt(-2));
 		EXPECT_EQ(ok(client, "view.state").get("show").getString(), "everything");
-		EXPECT_FALSE(everything.get("everything_unavailable").getString().empty()) << "a model file holds only what it exports";
-		EXPECT_FALSE(f.Editor.window()->showAction(ShowEverything)->isEnabled());
-		EXPECT_TRUE(f.Editor.window()->showAction(ShowEverything)->isChecked()) << "View > Show and the switch of the Scene panel follow";
-		EXPECT_TRUE(f.Editor.window()->scenePanel()->showEverythingButton()->isChecked());
+		EXPECT_EQ(everything.get("shown").size(), (uint)ShowCategoryCount) << everything.toString();
+		// a model file holds only what it exports: the other categories have no node, and their entries stay enabled
+		for (uint i = 1; i < everything.get("show_categories").size(); ++i)
+		{
+			EXPECT_EQ(everything.get("show_categories").at(i).get("nodes").getInt(-1), 0) << everything.get("show_categories").at(i).toString();
+			EXPECT_TRUE(everything.get("show_categories").at(i).get("shown").getBool(false));
+		}
+		for (int i = 0; i < ShowCategoryCount; ++i)
+		{
+			EXPECT_TRUE(f.Editor.window()->showAction((TShowCategory)i)->isEnabled());
+			EXPECT_TRUE(f.Editor.window()->showAction((TShowCategory)i)->isChecked()) << "View > Show follows";
+		}
+		EXPECT_EQ(f.Editor.window()->showButton()->text(), QString("Show: Everything"));
 		EXPECT_FALSE(refused(client, "view.display", json("{\"show\": \"all\"}")).empty());
+		// the categories themselves: custom
+		const CJsonValue custom = ok(client, "view.display", json("{\"shown\": [\"exported\", \"lights\", \"pacs\"]}"));
+		EXPECT_EQ(custom.get("show").getString(), "custom") << custom.toString();
+		EXPECT_EQ(custom.get("shown").size(), 3u) << custom.toString();
+		EXPECT_EQ(ok(client, "view.state").get("shown").getString(), "exported,lights,pacs");
+		EXPECT_TRUE(f.Editor.window()->showAction(ShowLights)->isChecked());
+		EXPECT_FALSE(f.Editor.window()->showAction(ShowOther)->isChecked());
+		EXPECT_EQ(f.Editor.window()->showButton()->text(), QString("Show: 3 of 7"));
+		EXPECT_FALSE(refused(client, "view.display", json("{\"shown\": [\"exported\", \"bones\"]}")).empty()) << "a word that is no category";
+		EXPECT_FALSE(refused(client, "view.display", json("{\"show\": \"exported\", \"shown\": [\"lights\"]}")).empty()) << "a preset and a list";
+		EXPECT_EQ(ok(client, "view.display").get("show").getString(), "custom") << "a refused call changes nothing";
+		EXPECT_EQ(ok(client, "view.display", json("{\"shown\": []}")).get("view_nodes_in_show").getInt(-1), 0) << "an empty view";
 		EXPECT_EQ(ok(client, "view.display", json("{\"show\": \"exported\"}")).get("show").getString(), "exported");
 		EXPECT_EQ(ok(client, "app.state").get("dirty").toString(), dirtyBefore) << "the switch is no edit";
 		// the left button as in the window: a drag from empty space pans, a drag from the node selects it without panning
@@ -1698,8 +1726,7 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		{
 			const CJsonValue exported = ok(client, "view.display");
 			EXPECT_EQ(exported.get("show").getString(), "exported") << exported.toString();
-			EXPECT_TRUE(exported.get("everything_unavailable").getString().empty()) << exported.toString();
-			EXPECT_TRUE(f.Editor.window()->showAction(ShowEverything)->isEnabled());
+			EXPECT_GT(exported.get("show_categories").at((uint)ShowPortals).get("nodes").getInt(0), 0) << exported.toString();
 			const sint64 all = exported.get("view_nodes").getInt(0);
 			EXPECT_GT(all, exported.get("view_nodes_in_show").getInt(0)) << exported.toString();
 			EXPECT_EQ(exported.get("view_nodes_in_show").getInt(-1), exported.get("view_nodes_drawn").getInt(-2));
@@ -1728,6 +1755,60 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		const std::string refusal = refused(client, "material.assign",
 		    CJsonValue::object().set("nodes", idList(mesh)).set("material", streetList.get("materials").at(0).get("id").getInt(0)));
 		EXPECT_TRUE(refusal.find("0x2004") != std::string::npos) << refusal;
+	});
+}
+
+// The helper the view draws on a light is picked through the endpoint as a click picks it: view.pick_node and view.pick
+// answer the node of the light, select selects it, and a light the view no longer shows is not picked, also before the
+// next frame
+TEST(MtledCtrl, AHelperIsPickedAsAClickPicksIt)
+{
+	CCtrlFixture f;
+	f.Editor.Project.writeLitGltfModel("models/lamps.gltf");
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.Editor.viewReady())
+		GTEST_SKIP() << f.Editor.window()->viewport()->problem().toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", json("{\"path\": \"models/lamps.gltf\"}"), 70000);
+		ok(client, "view.frame");
+		const CJsonValue display = ok(client, "view.display", json("{\"shown\": [\"exported\", \"lights\"]}"));
+		const CJsonValue lights = display.get("show_categories").at((uint)ShowLights);
+		EXPECT_EQ(lights.get("nodes").getInt(0), 2) << display.toString();
+		EXPECT_EQ(lights.get("hidden_in_file").getInt(-1), 0) << "a model file hides none of its nodes: " << display.toString();
+		// a frame, then the place of the icon of the first lamp in it
+		ASSERT_FALSE(screenshot(client).isNull());
+		EXPECT_EQ(ok(client, "view.display").get("helpers").get("drawn_in_last_frame").getInt(0), 2);
+		const CViewportCore &core = f.Editor.window()->viewport()->core();
+		ASSERT_EQ(core.helpers().helpers().size(), 2u);
+		const SViewHelper lamp = core.helpers().helpers()[0];
+		float px = 0.f, py = 0.f, depth = 0.f;
+		ASSERT_TRUE(core.helpers().project(lamp.Position, px, py, depth));
+		const CJsonValue point = CJsonValue::object().set("x", (sint32)px).set("y", (sint32)py);
+		const CJsonValue at = ok(client, "view.pick_node", point);
+		ASSERT_FALSE(at.get("node").isNull()) << "the helper of a light answers no node: " << at.toString();
+		const sint64 node = at.get("node").getInt(0);
+		EXPECT_EQ((sint64)lamp.ViewNode, at.get("view_node").getInt(0)) << at.toString();
+		EXPECT_EQ((sint64)HelperViewNodeBase + node, at.get("view_node").getInt(0));
+		EXPECT_TRUE(at.get("helper").getBool(false)) << at.toString();
+		EXPECT_TRUE(at.get("name").getString() == "RedLamp" || at.get("name").getString() == "BlueLamp") << at.toString();
+		EXPECT_TRUE(at.get("material_index").isNull()) << "a helper has no face: " << at.toString();
+		EXPECT_EQ(ok(client, "view.display").get("helpers").get("drawn_in_last_frame").getInt(0), 2) << "a pick loses what the last frame drew";
+		const CJsonValue plain = ok(client, "view.pick", point);
+		EXPECT_EQ(plain.get("node").getInt(0), node) << plain.toString();
+		EXPECT_EQ(plain.get("material").getInt(-1), 0) << plain.toString();
+		// select: as a click on the icon
+		ok(client, "scene.select", json("{\"nodes\": []}"));
+		EXPECT_EQ(ok(client, "app.state").get("selected_nodes").size(), 0u);
+		EXPECT_EQ(ok(client, "view.pick_node", CJsonValue::object().set("x", (sint32)px).set("y", (sint32)py).set("select", true)).get("node").getInt(0), node);
+		const CJsonValue selected = ok(client, "app.state").get("selected_nodes");
+		ASSERT_EQ(selected.size(), 1u) << selected.toString();
+		EXPECT_EQ(selected.at(0).getInt(0), node);
+		// the lights out of the view: the same point at once, before a frame is drawn
+		ok(client, "view.display", json("{\"shown\": [\"exported\"]}"));
+		const CJsonValue gone = ok(client, "view.pick_node", point);
+		EXPECT_FALSE(gone.get("helper").getBool(false)) << "a light the view no longer shows is picked: " << gone.toString();
+		EXPECT_TRUE(gone.get("node").isNull() || gone.get("node").getInt(0) != node) << gone.toString();
 	});
 }
 
@@ -2035,8 +2116,6 @@ TEST(MtledCtrl, AStandardMaterialEditedInPlace)
 			}
 		}
 		EXPECT_TRUE(standard) << "the building has no Standard material that is edited in place: " << list.toString().substr(0, 600);
-		// a .max file: Everything applies
-		EXPECT_TRUE(ok(client, "view.display").get("everything_unavailable").getString().empty());
 	});
 }
 

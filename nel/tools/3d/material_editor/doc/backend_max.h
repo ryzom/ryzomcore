@@ -49,6 +49,7 @@
 #include <nel/misc/types_nl.h>
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/material.h>
+#include <nel/3d/point_light_named.h>
 
 #include <map>
 #include <memory>
@@ -59,6 +60,7 @@
 #include "backend.h"
 
 #include "../../pipeline_max_export_common/max_load.h"
+#include "../../pipeline_max_export_common/max_scene.h"
 #include "../../pipeline_max_export_common/node_props.h"
 #include "../../pipeline_max_export_shape/material_build.h"
 
@@ -87,8 +89,19 @@ public:
 	struct SFileLight
 	{
 		std::string Name;
+		/// The node of the scene (CDocument::sceneNode).
+		TSceneNodeId Node = NoSceneNode;
+		/// Where the node is, in the space of the shapes: also for a light the decode did not read.
+		NLMISC::CVector Position = NLMISC::CVector::Null;
+		/// The light looks at a target node, which is there.
+		bool HasTarget = false;
+		NLMISC::CVector Target = NLMISC::CVector::Null;
 		/// The decode read the light; Light holds nothing otherwise.
 		bool Decoded = false;
+		/// A light the lightmap decode did not read that the instance group export writes (an omni or a spot checked
+		/// for realtime): as that export reads it (LMSCENE::convertRealtimeLight), for the handles the view draws on it.
+		bool RealtimeDecoded = false;
+		NL3D::CPointLightNamed RealtimeLight;
 		/// Checked for realtime, for lightmaps, marked as the sun.
 		bool Realtime = true;
 		bool Lightmapped = true;
@@ -96,10 +109,20 @@ public:
 		NL3D::CLightmapLight Light;
 	};
 
+	/// A PACS primitive of the scene as the PACS primitive export places it (MAXSCENE::pacsPlacement), for the view,
+	/// which draws it over the scene.
+	struct SPacsPrimitive
+	{
+		TSceneNodeId Node = NoSceneNode;
+		MAXSCENE::SPacsPlacement Placement;
+	};
+
 	/// No object of the scene (a node without material).
 	static const uint32 NoStorageIndex = 0xffffffff;
 
 	CMaxBackend();
+	/// The PACS primitives of the scene as its load read them.
+	const std::vector<SPacsPrimitive> &pacsPrimitives() const { return m_PacsPrimitives; }
 	~CMaxBackend() override;
 
 	TDocumentKind kind() const override { return DocumentMax; }
@@ -260,6 +283,8 @@ private:
 	void readSceneData();
 	/// The light nodes of readSceneData alone (m_FileLights): also after an edit of the properties of a light.
 	void readFileLights();
+	/// The PACS primitives of readSceneData (m_PacsPrimitives).
+	void readPacsPrimitives();
 	/// The nodes of the scene as document data (load, under the shared build).
 	void readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes);
 	/// The zones of the patch nodes, built by the zone exporter's library as the zone process builds them; what
@@ -268,6 +293,7 @@ private:
 
 	PMAXLOAD::SLoadedMax m_Scene;
 	std::vector<SFileLight> m_FileLights;
+	std::vector<SPacsPrimitive> m_PacsPrimitives;
 	std::string m_FileLightsError;
 	bool m_FileLightsRead = false;
 	/// Per shape of the document: whether its node exports a default animation (a flag of the node,

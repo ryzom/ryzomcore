@@ -49,8 +49,11 @@
 #include "nel_material/material_params.h"
 #include "widgets/texture_select_dialog.h"
 
+#include "doc/doc_types.h"
 #include "doc/node_props.h"
 #include "doc/scene_node.h"
+#include "viewport/helper_overlay.h"
+#include "viewport/viewport_options.h"
 
 #include <string>
 #include <vector>
@@ -403,16 +406,37 @@ struct SPreviewNode
 	std::vector<TMaterialId> Materials;
 	/// The node has a default animation (buildNodeAnimation).
 	bool HasAnimation = false;
-	/// What the shape is to the export: the view's switch Exported / Everything shows it by this (CSceneBinding).
+	/// What the shape is to the export: the view filter shows it by this (showCategoryOfRole, CSceneBinding).
 	NLMTLDOC::TShapeRole Role = NLMTLDOC::ShapeExported;
 	/// The file hides the node, and the export writes no shape of it: the view starts with it hidden, as the eye of
-	/// the Scene panel hides a node, so that Everything is the scene as the modelling program shows it. (The export
+	/// the Scene panel hides a node, so that every category shown is the scene as the modelling program shows it. (The export
 	/// writes the shape of a hidden node like any other: an exported node is shown whether the file hides it or not.)
 	bool StartsHidden = false;
 };
 
+/// The category of the view filter a shape of a role is shown with (the roles that are geometry: the lights and the
+/// PACS primitives are no shapes, the view draws helpers for them).
+inline TShowCategory showCategoryOfRole(NLMTLDOC::TShapeRole role)
+{
+	switch (role)
+	{
+	case NLMTLDOC::ShapeCollision:
+		return ShowCollisionInterior;
+	case NLMTLDOC::ShapeCollisionExterior:
+		return ShowCollisionExterior;
+	case NLMTLDOC::ShapeAccelerator:
+		return ShowPortals;
+	case NLMTLDOC::ShapeNotExported:
+		return ShowOther;
+	default:
+		return ShowExported;
+	}
+}
+
 /// The view nodes of the landscape zones start here (those of shapes are below it).
 const quint32 ZoneViewNodeBase = 0x80000000u;
+/// (Between the two: the view nodes of the helpers the view draws for the lights and the PACS primitives,
+/// HelperViewNodeBase of viewport/helper_overlay.h plus the node of the scene.)
 
 /// A landscape zone of the model in the view (the zone the zone export builds of a patch node).
 struct SPreviewZone
@@ -479,13 +503,20 @@ public:
 	virtual QVector<quint32> viewNodes(quint32 node, bool lods) const = 0;
 	/// The node a view node is built for (a multi-LOD shape: the node whose LODs it holds); 0 when none.
 	virtual quint32 nodeOfViewNode(quint32 viewNode) const = 0;
-	/// Whether a node draws something in a view that shows the exported shapes (everything false) or everything
-	/// (NLMTLDOC::shapeRoleShown over its shapes, the multi-LOD shape a LOD is a part of among them). By default every
-	/// node with view nodes.
-	virtual bool nodeDraws(quint32 node, bool everything) const;
-	/// Why the view's switch to Everything has nothing to add for this scene (a model file holds only what it exports);
-	/// empty when it applies (a .max file).
-	virtual QString everythingUnavailable() const { return QString(); }
+	/// The categories of the view filter a node draws something in (a mask of TShowCategory bits): those of its shapes
+	/// by their roles (the multi-LOD shape a LOD is a part of among them), of its zone, and of the helper the view draws
+	/// for a light or a PACS primitive. By default the exported shapes for every node with view nodes.
+	virtual uint32 nodeShowCategories(quint32 node) const;
+	/// Whether a node draws something in a view that shows these categories.
+	bool nodeDraws(quint32 node, uint32 shown) const { return (nodeShowCategories(node) & shown) != 0; }
+	/// The categories among those of a node in which what it draws starts hidden, because the file hides the node (the
+	/// view nodes of SPreviewNode::StartsHidden): the Show menu says how many nodes of a category these are. None by
+	/// default.
+	virtual uint32 nodeStartsHiddenCategories(quint32 node) const
+	{
+		Q_UNUSED(node);
+		return 0;
+	}
 
 	//! \name The NeL properties of the nodes (the rows of NLSCENEPROPS): edits, one undo step each
 	//@{
@@ -672,6 +703,10 @@ public:
 
 	/// The nodes the view shows.
 	virtual std::vector<SPreviewNode> previewNodes() const = 0;
+	/// What the view draws over the scene for the nodes of the model that are no shapes and no lights: its PACS
+	/// primitives, each with the view node HelperViewNodeBase plus its node. (The helpers of the lights are made from
+	/// the lights of the file the lighting reads, SLight::SceneNode.) None by default.
+	virtual std::vector<SViewHelper> previewHelpers() const { return std::vector<SViewHelper>(); }
 	/// The landscape zones the view shows, and the tile bank they are drawn with (null when there is none:
 	/// landscapeProblem says why, and the view shows the zones in a way that cannot be taken for the landscape).
 	virtual std::vector<SPreviewZone> previewZones() const { return std::vector<SPreviewZone>(); }

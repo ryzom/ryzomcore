@@ -329,6 +329,11 @@ private:
 	void updateActions();
 	/// The tooltip of Play: what it moves, or why it moves nothing
 	QString playToolTip() const;
+	/// The number of nodes of the active scene in each category of the view filter, given to the window.
+	void updateShowCounts();
+	/// After a change of the scene that can move a node to another category of the view filter (an edit of a property, a
+	/// shape built again): the numbers of the Show menu, and which nodes of the Scene panel draw.
+	void updateShownNodes();
 	/// Assign to Selection and Remove Material, enabled per the document's answers.
 	void updateAssignActions();
 	void forgetAssignChecks();

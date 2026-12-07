@@ -579,11 +579,13 @@ void methodPick(CEditorCtrl &ctrl, CCtrlCall &call)
 	TMaterialId material = 0;
 	const bool found = ctrl.controller()->scene()->pickPlace(x, y, view, index, material);
 	CJsonValue r = materialAt(ctrl, material);
-	// the node of the shape drawn there (scene.nodes)
-	NLMTLDOC::CDocument *model = ctrl.controller()->activeDocument() ? docOf(ctrl, ctrl.controller()->activeDocument()) : nullptr;
-	const NLMTLDOC::TSceneNodeId node = found && model ? model->nodeOfShape((int)view - 1) : NLMTLDOC::NoSceneNode;
-	r.set("node", node != NLMTLDOC::NoSceneNode ? CJsonValue((uint32)node) : CJsonValue());
-	if (found)
+	// the node of what is drawn there (scene.nodes), as a click takes it: of a shape, of the helper of a light or of a
+	// PACS primitive, of a zone
+	IEditorScene *scene = ctrl.controller()->activeScene();
+	const quint32 node = found && scene ? scene->nodeOfViewNode(view) : 0;
+	r.set("node", node != 0 ? CJsonValue((uint32)node) : CJsonValue());
+	// (a helper has no face)
+	if (found && !CSceneBinding::isHelperNode(view))
 		r.set("material_index", (uint32)index);
 	call.reply(r);
 }
@@ -684,7 +686,8 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	r.set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures))));
 	r.set("outline", options.Outline);
 	r.set("outlined_in_last_frame", (uint32)window->viewport()->core().outlinedInLastFrame());
-	r.set("show", toJson(QString::fromLatin1(showModeName(options.Show))));
+	r.set("show", std::string(showPresetName(options.Shown)));
+	r.set("shown", toJson(QString::fromStdString(showMaskText(options.Shown))));
 	// the selection of nodes of the shown model and its current material (scene.select)
 	if (CSessionController *controller = ctrl.controller())
 	{
@@ -1315,7 +1318,10 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	    [c](CCtrlCall &call) { methodNavigate(*c, call, Qt::ControlModifier | Qt::AltModifier, true); });
 	addMethod(ctrl, "view.zoom", "Steps toward the view target (positive) or away, one notch of the wheel per step, as the wheel in the view.",
 	    CSchema().integer("steps", "Notches, -50 to 50.", -50, 50, true), 0, [c](CCtrlCall &call) { methodZoom(*c, call); });
-	addMethod(ctrl, "view.pick", "The material drawn at a point of the view (0 for the background), without selecting it.", pointArgs(),
+	addMethod(ctrl, "view.pick",
+	    "The material drawn at a point of the view (0 for the background, and for the helper of a light or of a PACS primitive), with the node "
+	    "and the material index there, without selecting it.",
+	    pointArgs(),
 	    MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodPick(*c, call); });
 	addMethod(ctrl, "view.click", "A left click at a point of the view, as in the window: it selects the material under it for the Material panel.", pointArgs(), 0,
 	    [c](CCtrlCall &call) { methodClick(*c, call); });

@@ -123,6 +123,10 @@ bool SSceneNode::sameContent(const SSceneNode &o, QString *difference) const
 		what = "whether the shape process considers it";
 	else if (Problem != o.Problem)
 		what = QString("problem ('%1' / '%2')").arg(Problem, o.Problem);
+	else if (FileLight != o.FileLight)
+		what = "whether it is a light of the file";
+	else if (HelperProblem != o.HelperProblem)
+		what = QString("reason the view draws nothing for it ('%1' / '%2')").arg(HelperProblem, o.HelperProblem);
 	if (what.isEmpty())
 		return true;
 	if (difference)

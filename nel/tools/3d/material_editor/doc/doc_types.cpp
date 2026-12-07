@@ -51,12 +51,6 @@ const char *shapeRoleName(TShapeRole role)
 	}
 	return "not_exported";
 }
-
-bool shapeRoleShown(TShapeRole role, bool everything)
-{
-	return role == ShapeExported || everything;
-}
-
 SFileStamp SFileStamp::of(const QString &path)
 {
 	SFileStamp stamp;

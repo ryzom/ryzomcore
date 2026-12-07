@@ -125,6 +125,9 @@ CJsonValue nodeJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const N
 	// why a node with meshes gives no shape, as the import says it
 	if (!n.Problem.isEmpty())
 		j.set("problem", windowJson(ctrl, n.Problem));
+	// why the view draws nothing for a PACS primitive the export does not write
+	if (!n.HelperProblem.isEmpty())
+		j.set("not_drawn", windowJson(ctrl, n.HelperProblem));
 	if (n.LodOf != NLMTLDOC::NoSceneNode)
 		j.set("lod_of", (uint32)n.LodOf).set("lod", (uint32)n.Lod);
 	if (!n.InstanceGroup.isEmpty())
@@ -230,6 +233,9 @@ QVector<quint32> viewNodes(const NLMTLDOC::CDocument &model, const std::vector<N
 		for (int s : n->Shapes)
 			if ((lods || model.nodeOfShape(s) == id) && !result.contains((quint32)s + 1))
 				result.append((quint32)s + 1);
+		// (the helper the view draws for a light and for a PACS primitive)
+		if (n->FileLight || (n->Export & NLMTLDOC::ExportPacs))
+			result.append(HelperViewNodeBase + (quint32)id);
 	}
 	return result;
 }
@@ -504,13 +510,19 @@ void methodPickNode(CEditorCtrl &ctrl, CCtrlCall &call)
 		call.reply(r);
 		return;
 	}
-	// the node the shape is built for (a multi-LOD shape: its first LOD)
-	const NLMTLDOC::TSceneNodeId node = model->nodeOfShape((int)view - 1);
+	// the node of what is drawn there, as a click takes it: the node a shape is built for (a multi-LOD shape: its first
+	// LOD), the light or the PACS primitive of a helper, the patch of a zone
+	IEditorScene *scene = ctrl.controller()->activeScene();
+	const NLMTLDOC::TSceneNodeId node = scene ? (NLMTLDOC::TSceneNodeId)scene->nodeOfViewNode(view) : NLMTLDOC::NoSceneNode;
+	const bool helper = CSceneBinding::isHelperNode(view);
 	r.set("view_node", (uint32)view);
 	r.set("node", node != NLMTLDOC::NoSceneNode ? CJsonValue((uint32)node) : CJsonValue());
 	if (node != NLMTLDOC::NoSceneNode)
 		r.set("name", toJson(model->sceneNode(node)->Name));
-	r.set("material_index", (uint32)index);
+	r.set("helper", helper);
+	// (a helper is lines and an icon: it has no face and shows no material)
+	if (!helper)
+		r.set("material_index", (uint32)index);
 	r.set("material", materialRef(*model, (NLMTLDOC::TNodeId)material));
 	if (argBool(call, "select", false) && node != NLMTLDOC::NoSceneNode)
 	{
@@ -563,12 +575,26 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 		withoutAlpha = CJsonValue((uint32)modes.droppedAlpha());
 		texturesProblem = windowJson(ctrl, QString::fromUtf8(modes.problem().c_str()));
 	}
-	// what of the scene the view shows, and how many of its nodes it draws now
-	CJsonValue drawn, inShow, viewNodes, everythingUnavailable;
+	// what of the scene the view shows (the view filter), and how many of its nodes it draws now
+	CJsonValue drawn, inShow, viewNodes;
+	CJsonValue shownCategories = CJsonValue::array(), categories = CJsonValue::array();
+	std::vector<uint> categoryNodes(ShowCategoryCount, 0), categoryHidden(ShowCategoryCount, 0);
+	bool sceneShown = false;
 	if (CSessionController *controller = ctrl.controller())
 	{
 		if (IEditorScene *scene = controller->activeScene())
-			everythingUnavailable = windowJson(ctrl, scene->everythingUnavailable());
+		{
+			sceneShown = true;
+			for (quint32 node : scene->nodeIds())
+			{
+				const uint32 of = scene->nodeShowCategories(node), startHidden = scene->nodeStartsHiddenCategories(node);
+				for (int i = 0; i < ShowCategoryCount; ++i)
+				{
+					categoryNodes[i] += (of & showBit((TShowCategory)i)) ? 1 : 0;
+					categoryHidden[i] += (startHidden & showBit((TShowCategory)i)) ? 1 : 0;
+				}
+			}
+		}
 		if (IEditorDocument *shownDocument = controller->scene()->document())
 		{
 			uint32 countDrawn = 0, countInShow = 0, count = 0;
@@ -583,9 +609,35 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 			drawn = CJsonValue(countDrawn);
 		}
 	}
+	for (int i = 0; i < ShowCategoryCount; ++i)
+	{
+		const TShowCategory category = (TShowCategory)i;
+		const bool on = (options.Shown & showBit(category)) != 0;
+		if (on)
+			shownCategories.push(CJsonValue(std::string(showCategoryName(category))));
+		CJsonValue entry = CJsonValue::object()
+		                       .set("name", std::string(showCategoryName(category)))
+		                       .set("text", toJson(QString::fromLatin1(showCategoryText(category)).remove('&')))
+		                       .set("shown", on);
+		if (sceneShown)
+		{
+			entry.set("nodes", (uint32)categoryNodes[i]);
+			entry.set("hidden_in_file", (uint32)categoryHidden[i]);
+		}
+		categories.push(entry);
+	}
+	// the helpers the view draws for the lights and the PACS primitives: how many it has, and what the last frame drew
+	const CHelperOverlay::SCounts &helpersDrawn = core.helpersDrawn();
+	CJsonValue helpers = CJsonValue::object()
+	                         .set("count", (uint32)core.helpers().helpers().size())
+	                         .set("drawn_in_last_frame", (uint32)helpersDrawn.Helpers)
+	                         .set("lines_in_last_frame", (uint32)helpersDrawn.Lines)
+	                         .set("icons_in_last_frame", (uint32)helpersDrawn.Icons);
 	return CJsonValue::object()
-	    .set("show", toJson(QString::fromLatin1(showModeName(options.Show))))
-	    .set("everything_unavailable", everythingUnavailable)
+	    .set("show", std::string(showPresetName(options.Shown)))
+	    .set("shown", shownCategories)
+	    .set("show_categories", categories)
+	    .set("helpers", helpers)
 	    .set("view_nodes", viewNodes)
 	    .set("view_nodes_in_show", inShow)
 	    .set("view_nodes_drawn", drawn)
@@ -615,8 +667,32 @@ void methodDisplay(CEditorCtrl &ctrl, CCtrlCall &call)
 		textureModeFromName(toUtf8(argText(call, "textures")), options.Textures);
 	if (!call.getArgs().get("outline").isNull())
 		options.Outline = argBool(call, "outline", options.Outline);
-	if (!call.getArgs().get("show").isNull())
-		showModeFromName(toUtf8(argText(call, "show")), options.Show);
+	// the view filter: a preset by its name (show), or the categories themselves (shown)
+	const bool preset = !call.getArgs().get("show").isNull(), listed = !call.getArgs().get("shown").isNull();
+	if (preset && listed)
+	{
+		call.fail("show and shown both given: show takes a preset (exported, everything), shown the categories themselves; give one of them");
+		return;
+	}
+	if (preset)
+		options.Shown = toUtf8(argText(call, "show")) == "everything" ? ShowEverything : ShowExportedOnly;
+	if (listed)
+	{
+		const CJsonValue &names = call.getArgs().get("shown");
+		uint32 mask = 0;
+		for (uint i = 0; i < names.size(); ++i)
+		{
+			TShowCategory category;
+			const std::string name = names.at(i).getString(std::string());
+			if (!showCategoryFromName(name, category))
+			{
+				call.fail(NLMISC::toString("shown: '%s' is no category of the view filter (the answer of view.display lists them as show_categories)", name.c_str()));
+				return;
+			}
+			mask |= showBit(category);
+		}
+		options.Shown = mask;
+	}
 	window->setViewportOptions(options);
 	call.reply(displayJson(ctrl));
 }
@@ -629,7 +705,7 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "scene.nodes",
 	    "The node tree of a model (the shown one, or path): each node with its id (stable while the model stays loaded; a load of the same file gives "
 	    "the same ids), name, kind (mesh, patch, shape, light, camera, helper, bone, particles, target, xref, nel_object, plain, other), class as the "
-	    "file names it, parent, children, whether the file hides it, what the NeL export makes of it (flags and text; problem: why a node with meshes gives no shape), its material (a .max node) or "
+	    "file names it, parent, children, whether the file hides it, what the NeL export makes of it (flags and text; problem: why a node with meshes gives no shape; not_drawn: why the view draws nothing for a PACS primitive the export does not write), its material (a .max node) or "
 	    "the materials of its primitives (a model read through assimp: each with its index in the node, from 0, and file_mesh and file_primitive, the "
 	    "indices of the file itself; the window counts the primitives of a node from 1), the shapes it builds and what each is to the export "
 	    "(shape_roles: exported, collision, collision_exterior, accelerator, not_exported; view.display's show), whether it takes a material and why "
@@ -687,8 +763,10 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    documentArgs(CSchema().numbers("nodes", "The node ids (default: the selection).", 0, 100000, 1, 4294967295.0)), 0,
 	    [c](CCtrlCall &call) { methodHighlightNodes(*c, call); });
 	addMethod(ctrl, "view.pick_node",
-	    "The node drawn at a point of the view (device pixels of view.screenshot): its id and name, the view's node, the material index and the "
-	    "document's material there; select: true selects the node with the material of the face, as a click will.",
+	    "The node drawn at a point of the view (device pixels of view.screenshot), as a click takes it: its id and name, the view's node, the "
+	    "material index and the document's material there. The helper of a light or of a PACS primitive (the view filter) answers its node with "
+	    "helper: true, without a material index and with no material. select: true selects the node with the material of the face, as a click "
+	    "will.",
 	    CSchema()
 	        .integer("x", "The column, from the left.", 0, 65535, true)
 	        .integer("y", "The row, from the top.", 0, 65535, true)
@@ -699,12 +777,19 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "across the scene), its centre, half extent and lines each way.",
 	    CSchema().boolean("enabled", "The grid on or off."), 0, [c](CCtrlCall &call) { methodGrid(*c, call); });
 	addMethod(ctrl, "view.display",
-	    "The display switches of the view, as View > Show (the switch of the Scene panel), View > Surfaces, View > Textures and View > Selection "
-	    "Outline set them (the settings keep them; nothing of the model changes): show exported (what the game draws: the shapes the export "
-	    "writes) or everything (also the geometry of a .max file the export writes no shape of: nodes flagged not to export, collision meshes, "
-	    "portals and clusters; scene.nodes gives the role of each shape as shape_roles; a LOD is shown by the multi-LOD shape of its node, and "
-	    "the parts of a skeleton are not drawn; everything_unavailable says why it adds nothing for the scene shown, a model file, whose "
-	    "entry of the window is disabled then, while the option is kept), answered with the count of the view's nodes, of those the switch shows "
+	    "The display switches of the view, as View > Show (the view filter, also the Show button of the toolbar), View > Surfaces, View > Textures and "
+	    "View > Selection Outline set them (the settings keep them; nothing of the model changes). The view filter is a set of categories "
+	    "(show_categories lists them: name, text, shown, nodes, how many nodes of the scene shown are of it, and hidden_in_file, how many of "
+	    "those the file hides, which start hidden in the view until view.visibility shows them): exported (what the game draws: "
+	    "the shapes the export writes), other (geometry the export writes no shape of: nodes flagged not to export), lights (an icon and the "
+	    "handles of its kind on every light node), collision_exterior and collision_interior (the collision meshes, in a flat color), pacs (the "
+	    "PACS primitives as the game collides with them), portals (portals and clusters). shown sets the categories themselves; show sets a "
+	    "preset, exported (the exported shapes alone) or everything (every category), and answers the preset in force or custom. The lights "
+	    "and the PACS primitives are helpers the view draws over the scene (helpers: how many the view has, and how many of them, with how many "
+	    "lines and icons, the last frame drew); they are no part of the exported scene. scene.nodes gives the role of each shape as "
+	    "shape_roles; a LOD is shown by the multi-LOD shape of its node, and the parts of a skeleton are not drawn. (everything_unavailable, "
+	    "the reason of the disabled switch this filter replaced, is gone: no entry of the filter is ever disabled, and nodes says what a "
+	    "category has to show.) Answered with the count of the view's nodes that are shapes, of those the filter shows "
 	    "and of those drawn (not hidden either); surface shaded, shaded_wire (the edges of the triangles over the surfaces) or wire (the edges alone); "
 	    "textures textured, checker (a checker at the size of each texture, cells of checker_cell_texels texels) or off; outline on or off. "
 	    "Answers them with the nodes the outline goes around, how many instances the last frame outlined (a pick, as a press in the view "
@@ -712,7 +797,8 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "the stand-ins of Checker and Textures Off keep of the textures' alpha: alpha_texels_kept against alpha_texels_budget, "
 	    "textures_without_alpha (beyond the budget) and textures_problem (what the status bar said of them).",
 	    CSchema()
-	        .choice("show", "exported|everything", "What of the scene is shown.")
+	        .choice("show", "exported|everything", "A preset of the view filter: the exported shapes alone, or every category.")
+	        .strings("shown", "The categories the view shows, by their names (show_categories of the answer lists them); an empty list shows nothing.", 32)
 	        .choice("surface", "shaded|shaded_wire|wire", "How the surfaces are drawn.")
 	        .choice("textures", "textured|checker|off", "What the textures show.")
 	        .boolean("outline", "The selection outline on or off."),

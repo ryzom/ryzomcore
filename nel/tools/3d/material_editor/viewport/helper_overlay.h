@@ -1,0 +1,262 @@
+/**
+ * \file helper_overlay.h
+ * \brief What the view draws over the scene for the nodes that are no shapes: the lights and the PACS primitives.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Fable 5.2
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef NL_MATERIAL_EDITOR_HELPER_OVERLAY_H
+#define NL_MATERIAL_EDITOR_HELPER_OVERLAY_H
+
+#include <nel/misc/types_nl.h>
+
+#include <map>
+#include <set>
+#include <vector>
+
+#include <QtGlobal>
+
+#include <nel/3d/frustum.h>
+#include <nel/3d/material.h>
+#include <nel/3d/texture.h>
+#include <nel/3d/vertex_buffer.h>
+#include <nel/misc/aabbox.h>
+#include <nel/misc/matrix.h>
+#include <nel/misc/rgba.h>
+#include <nel/misc/smart_ptr.h>
+#include <nel/misc/vector.h>
+
+namespace NL3D {
+class IDriver;
+}
+
+/// The view nodes of the helpers start here (those of the shapes of a document are below it, those of its landscape
+/// zones from 0x80000000): this plus the node of the scene the helper is drawn for. Those of a light no node of the
+/// scene is found for start at UnboundHelperViewNodeBase (plus the index of the light among the lights of the file).
+const quint32 HelperViewNodeBase = 0x40000000u;
+const quint32 UnboundHelperViewNodeBase = 0x60000000u;
+
+/// The most lines one draw of the view gives a driver. The Direct3D driver takes fewer primitives a call than the cap of
+/// its device, which is 65535 on the least of them.
+const uint ViewLinesPerDraw = 65534;
+
+/// One draw of a run of lines of a vertex buffer: its first vertex, and how many lines.
+struct SLineDraw
+{
+	uint FirstVertex;
+	uint Lines;
+};
+
+/// The draws of a run of lines, two vertices a line from a first vertex of the buffer: none of more than perDraw lines.
+std::vector<SLineDraw> viewLineDraws(uint firstVertex, uint lines, uint perDraw = ViewLinesPerDraw);
+
+/// What a helper of the view is.
+enum THelperKind
+{
+	/// A light of the file: an icon at the light and the handles its kind has (SViewHelper::Light).
+	HelperLight = 0,
+	/// A PACS box: the upright box the collision of the game takes it for.
+	HelperPacsBox,
+	/// A PACS cylinder.
+	HelperPacsCylinder,
+	HelperKindCount
+};
+
+/// The kind of a light as its handles are drawn (TLightKind of lighting.h without the header).
+enum THelperLight
+{
+	HelperLightDirectional = 0,
+	HelperLightPoint,
+	HelperLightSpot,
+	HelperLightAmbient,
+	HelperLightCount
+};
+
+/**
+ * One thing the view draws over the scene for a node that is no shape. A helper is no part of the exported scene: it
+ * is no instance of the scene, takes no light, casts nothing and is written by no export.
+ */
+struct SViewHelper
+{
+	/// The view node (the Scene panel hides it, the selection outlines it; unique among the helpers).
+	quint32 ViewNode = 0;
+	THelperKind Kind = HelperLight;
+	/// Where it is, in the space of the view.
+	NLMISC::CVector Position = NLMISC::CVector::Null;
+
+	//! \name A light
+	//@{
+	THelperLight Light = HelperLightPoint;
+	/// The color of the light; the icon and the handles are drawn in it (a dark one lightened, so that it is seen).
+	NLMISC::CRGBA Color = NLMISC::CRGBA::White;
+	/// Drawn dim, with its icon and the line to its target alone: a light whose parameters no export of the file reads
+	/// (the target is that of its node, whatever reads the light).
+	bool Dim = false;
+	/// The way it shines (a directional or spot light), a unit vector.
+	NLMISC::CVector Direction = NLMISC::CVector(0.f, 0.f, -1.f);
+	/// It looks at a target node: a line to it and a mark at it.
+	bool HasTarget = false;
+	NLMISC::CVector Target = NLMISC::CVector::Null;
+	/// Full light up to Begin, none beyond End (metres); both 0: no attenuation, no range drawn.
+	float AttenuationBegin = 0.f;
+	float AttenuationEnd = 0.f;
+	/// A spot light: the half-angles of the hotspot and of the falloff, in radians.
+	float SpotAngleBegin = 0.f;
+	float SpotAngleEnd = 0.f;
+	//@}
+
+	//! \name A PACS primitive, as the collision takes it: upright, turned about Z, from Position.z up
+	//@{
+	/// The turn about Z of a box, in radians (a cylinder has none).
+	float Orientation = 0.f;
+	/// A box: its size along its own X and Y. A cylinder: Length[0] its radius.
+	float Length[2] = { 0.f, 0.f };
+	float Height = 0.f;
+	//@}
+};
+
+/**
+ * The helpers of a view: their lines and icons built for a camera, drawn after the scene, and found at a pixel. The
+ * geometry is made again for every frame (the icons face the camera at a constant size on the screen); a model has
+ * tens of helpers.
+ */
+class CHelperOverlay
+{
+public:
+	/// What was built for a frame.
+	struct SCounts
+	{
+		uint Helpers = 0;
+		uint Lines = 0;
+		uint Icons = 0;
+	};
+
+	/// The side of an icon on the screen, in pixels at a display scale of 1 (build takes the scale).
+	static const uint IconPixels = 24;
+	/// How near a pixel is to a line of a helper to pick it, in pixels at a display scale of 1.
+	static const uint PickPixels = 5;
+	/// From the middle of the mark at the target of a light to its corners, in pixels at a display scale of 1.
+	static const uint MarkPixels = 5;
+
+	CHelperOverlay();
+	~CHelperOverlay();
+
+	/// The helpers of the model shown; replaces the ones before.
+	void setHelpers(const std::vector<SViewHelper> &helpers);
+	const std::vector<SViewHelper> &helpers() const { return m_Helpers; }
+	bool empty() const { return m_Helpers.empty(); }
+	/// The kinds that are drawn (the view filter): a helper of another kind is neither drawn nor picked.
+	void setKindShown(THelperKind kind, bool shown);
+	bool kindShown(THelperKind kind) const { return m_KindShown[kind]; }
+	/// The view nodes that are not drawn (the eyes of the Scene panel).
+	void setHidden(const std::set<quint32> &hidden) { m_Hidden = hidden; }
+	/// The view nodes drawn brighter (the selection).
+	void setSelected(const std::set<quint32> &selected) { m_Selected = selected; }
+	/// The length of a direction arrow of a light without a target and without a range, in metres (the view gives a
+	/// part of the radius of the scene).
+	void setArrowLength(float length) { m_ArrowLength = length; }
+
+	/// Whether the kind of a helper is shown, hidden or not; false for a view node that is no helper.
+	bool isShown(quint32 viewNode) const;
+	/// Whether a helper is drawn: its kind is shown and it is not hidden; false for a view node that is no helper.
+	bool isDrawn(quint32 viewNode) const;
+	/// The box a helper takes in the world: the primitive; the light, with handles also its target and its range;
+	/// false for a view node that is no helper.
+	bool bounds(quint32 viewNode, NLMISC::CAABBox &box, bool handles) const;
+
+	/// Builds the lines and the icons for a camera (its matrix in the world, its frustum, the size of the view in
+	/// device pixels) at a display scale: what has a size on the screen (the icons, the mark of a target, the reach of
+	/// a pick) is that many device pixels larger, as the outline of the selection is. Without a driver: tests read
+	/// counts() and pick() after it.
+	void build(const NLMISC::CMatrix &camera, const NL3D::CFrustum &frustum, uint width, uint height, float displayScale = 1.f);
+	const SCounts &counts() const { return m_Counts; }
+	/// Draws what build made, in the world (the caller has set the camera's matrices and an identity model matrix):
+	/// first all of it faintly whatever covers it, then against the depth of the frame.
+	void draw(NL3D::IDriver *driver);
+	/// The helper drawn at a pixel of the view as build saw it (top row 0): its icon, or a line of it within
+	/// PickPixels; the nearest to the camera when several are. 0 when none.
+	quint32 pick(int x, int y) const;
+	/// Where a point of the world is on the screen of the last build, in pixels (top row 0); false behind the camera.
+	bool project(const NLMISC::CVector &world, float &x, float &y, float &depth) const;
+
+	/// Lets go of what belongs to a driver (its texture and materials are made again with the next one).
+	void release();
+
+private:
+	struct SLine
+	{
+		NLMISC::CVector A, B;
+		NLMISC::CRGBA Color;
+		uint Helper;
+	};
+	struct SIcon
+	{
+		/// The centre in the world, the half side in the world, the cell of the icon picture.
+		NLMISC::CVector Centre;
+		float Half;
+		uint Cell;
+		NLMISC::CRGBA Color;
+		uint Helper;
+	};
+
+	void addLine(uint helper, const NLMISC::CVector &a, const NLMISC::CVector &b, NLMISC::CRGBA color);
+	void addCircle(uint helper, const NLMISC::CVector &centre, const NLMISC::CVector &u, const NLMISC::CVector &v, float radius, NLMISC::CRGBA color);
+	void addLight(uint helper, const SViewHelper &h, bool selected);
+	void addPacs(uint helper, const SViewHelper &h, bool selected);
+	float worldPerPixel(const NLMISC::CVector &world) const;
+	void ensureMaterials();
+	void fillBuffers();
+
+	std::vector<SViewHelper> m_Helpers;
+	bool m_KindShown[HelperKindCount];
+	std::set<quint32> m_Hidden;
+	std::set<quint32> m_Selected;
+	float m_ArrowLength = 1.f;
+
+	// the last build
+	NLMISC::CMatrix m_Camera;
+	NLMISC::CMatrix m_View;
+	NL3D::CFrustum m_Frustum;
+	uint m_Width = 0;
+	uint m_Height = 0;
+	float m_DisplayScale = 1.f;
+	std::vector<SLine> m_Lines;
+	std::vector<SIcon> m_Icons;
+	SCounts m_Counts;
+
+	// the driver's side
+	NL3D::CVertexBuffer m_LineVertices;
+	NL3D::CVertexBuffer m_IconVertices;
+	NL3D::CMaterial m_LineMaterial;
+	NL3D::CMaterial m_LineGhostMaterial;
+	NL3D::CMaterial m_IconMaterial;
+	NL3D::CMaterial m_IconGhostMaterial;
+	NLMISC::CSmartPtr<NL3D::ITexture> m_IconTexture;
+	std::vector<uint8> m_IconPixels;
+	bool m_MaterialsReady = false;
+};
+
+/// The picture of the icons of the lights, one cell per THelperLight side by side, each \a cell pixels square: RGBA
+/// rows from the top, white shapes with a dark rim (the view tints them with the color of the light).
+void paintHelperIcons(std::vector<uint8> &rgba, uint cell);
+
+#endif // NL_MATERIAL_EDITOR_HELPER_OVERLAY_H

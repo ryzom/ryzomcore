@@ -684,8 +684,9 @@ TEST(CUTMtledScene, pickingDirect3d)
 	pickingReturnsTheMaterialUnderAPixel(ViewportDirect3d);
 }
 
-/// The switch Exported / Everything: the geometry the export writes no shape of is drawn, picked, outlined and
-/// framed only when the view shows everything; nothing is built again and the camera stays
+/// The two presets of the view filter, the exported shapes alone and everything: the geometry the export writes no
+/// shape of is drawn, picked, outlined and framed only when the view shows its category; nothing is built again and
+/// the camera stays
 void showExportedOrEverything(TViewportDriver driver)
 {
 #ifdef NL_OS_WINDOWS
@@ -708,7 +709,7 @@ void showExportedOrEverything(TViewportDriver driver)
 	f.Binding.setDocument(&f.Document);
 
 	// Exported, the default: the exported node alone
-	EXPECT_EQ(ShowExported, f.Binding.shownMode());
+	EXPECT_EQ(ShowExportedOnly, f.Binding.shown());
 	EXPECT_TRUE(f.Binding.isNodeDrawn(exported));
 	EXPECT_FALSE(f.Binding.isNodeDrawn(flaggedOff));
 	EXPECT_FALSE(f.Binding.isNodeInShow(flaggedOff));
@@ -741,11 +742,11 @@ void showExportedOrEverything(TViewportDriver driver)
 	int changes = 0;
 	QObject::connect(&f.Binding, &CSceneBinding::shownNodesChanged, [&changes]() { ++changes; });
 	SViewportOptions options = f.Core.options();
-	options.Show = ShowEverything;
+	options.Shown = ShowEverything;
 	f.Core.setOptions(options);
 	f.Binding.beforeFrame();
 	EXPECT_EQ(1, changes);
-	EXPECT_EQ(ShowEverything, f.Binding.shownMode());
+	EXPECT_EQ(ShowEverything, f.Binding.shown());
 	EXPECT_TRUE(f.Binding.isNodeDrawn(flaggedOff));
 	EXPECT_TRUE(f.Binding.isNodeDrawn(collision));
 	EXPECT_EQ(instance, f.Binding.instanceOfNode(flaggedOff)) << "the node was made again";
@@ -770,14 +771,14 @@ void showExportedOrEverything(TViewportDriver driver)
 	f.Binding.setNodeVisible(collision, true);
 
 	// and back
-	options.Show = ShowExported;
+	options.Shown = ShowExportedOnly;
 	f.Core.setOptions(options);
-	f.Binding.applyShowMode();
+	f.Binding.applyShown();
 	EXPECT_EQ(2, changes);
 	EXPECT_FALSE(f.Binding.isNodeDrawn(flaggedOff));
 	ASSERT_TRUE(f.frame(frame));
 	EXPECT_EQ(f.Core.options().Background, frame.getPixelColor(right.x(), right.y()));
-	f.Binding.applyShowMode();
+	f.Binding.applyShown();
 	EXPECT_EQ(2, changes) << "nothing changed";
 #else
 	Q_UNUSED(driver);

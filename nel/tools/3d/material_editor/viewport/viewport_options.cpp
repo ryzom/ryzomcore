@@ -117,22 +117,126 @@ bool textureModeFromName(const std::string &name, TTextureMode &mode)
 	return false;
 }
 
-const char *showModeName(TShowMode mode)
+namespace {
+
+struct SShowCategoryText
 {
-	return mode == ShowEverything ? "everything" : "exported";
+	const char *Name;
+	const char *Text;
+	const char *ToolTip;
+};
+
+// clang-format off
+const SShowCategoryText s_ShowCategories[ShowCategoryCount] = {
+	{ "exported",           "&Exported Shapes",      "What the game draws: the shapes the export writes" },
+	{ "other",              "&Other Shapes",         "Geometry the export writes no shape of: the nodes set to not export, and the nodes of a kind no export takes" },
+	{ "lights",             "&Lights",               "The lights of the file: an icon on every light, with its direction, its target, its cone and its range (a light without attenuation reaches 10 m in the game). They are drawn over the scene and are no part of what is exported" },
+	{ "collision_exterior", "Collision E&xteriors",  "The collision meshes of the exterior, in blue" },
+	{ "collision_interior", "Collision &Interiors",  "The collision meshes of the interiors, in green" },
+	{ "pacs",               "&PACS Primitives",      "The PACS boxes and cylinders as the game collides with them: upright, turned about the vertical axis, in magenta" },
+	{ "portals",            "Po&rtals and Clusters", "The portals and the clusters" },
+};
+// clang-format on
+
+} // namespace
+
+const char *showCategoryName(TShowCategory category)
+{
+	return s_ShowCategories[category].Name;
 }
 
-bool showModeFromName(const std::string &name, TShowMode &mode)
+const char *showCategoryText(TShowCategory category)
 {
-	for (int i = 0; i < ShowModeCount; ++i)
+	return s_ShowCategories[category].Text;
+}
+
+const char *showCategoryToolTip(TShowCategory category)
+{
+	return s_ShowCategories[category].ToolTip;
+}
+
+bool showCategoryFromName(const std::string &name, TShowCategory &category)
+{
+	for (int i = 0; i < ShowCategoryCount; ++i)
 	{
-		if (name == showModeName((TShowMode)i))
+		if (name == s_ShowCategories[i].Name)
 		{
-			mode = (TShowMode)i;
+			category = (TShowCategory)i;
 			return true;
 		}
 	}
 	return false;
+}
+
+std::string showCategoryNames()
+{
+	std::string names;
+	for (int i = 0; i < ShowCategoryCount; ++i)
+	{
+		if (i != 0)
+			names += ", ";
+		names += s_ShowCategories[i].Name;
+	}
+	return names;
+}
+
+std::string showMaskText(uint32 mask)
+{
+	mask &= ShowEverything;
+	if (mask == ShowEverything)
+		return "everything";
+	if (mask == 0)
+		return "none";
+	std::string text;
+	for (int i = 0; i < ShowCategoryCount; ++i)
+	{
+		if (!(mask & showBit((TShowCategory)i)))
+			continue;
+		if (!text.empty())
+			text += ',';
+		text += s_ShowCategories[i].Name;
+	}
+	return text;
+}
+
+bool showMaskFromText(const std::string &text, uint32 &mask, std::string &unknown)
+{
+	uint32 result = 0;
+	size_t begin = 0;
+	while (begin <= text.size())
+	{
+		size_t end = text.find(',', begin);
+		if (end == std::string::npos)
+			end = text.size();
+		// (spaces around a word are no part of it)
+		size_t first = begin, last = end;
+		while (first < last && text[first] == ' ')
+			++first;
+		while (last > first && text[last - 1] == ' ')
+			--last;
+		const std::string word = text.substr(first, last - first);
+		TShowCategory category;
+		if (word == "everything")
+			result |= ShowEverything;
+		else if (word == "none" && text.find(',') == std::string::npos)
+			result = 0;
+		else if (showCategoryFromName(word, category))
+			result |= showBit(category);
+		else
+		{
+			unknown = word;
+			return false;
+		}
+		begin = end + 1;
+	}
+	mask = result;
+	return true;
+}
+
+const char *showPresetName(uint32 mask)
+{
+	mask &= ShowEverything;
+	return mask == ShowEverything ? "everything" : (mask == ShowExportedOnly ? "exported" : "custom");
 }
 
 SViewportOptions::SViewportOptions()
@@ -141,12 +245,12 @@ SViewportOptions::SViewportOptions()
     , Surface(SurfaceShaded)
     , Textures(TexturesShown)
     , Outline(true)
-    , Show(ShowExported)
+    , Shown(ShowExportedOnly)
 {
 }
 
 bool SViewportOptions::operator==(const SViewportOptions &other) const
 {
 	return Background == other.Background && Grid == other.Grid && Surface == other.Surface && Textures == other.Textures && Outline == other.Outline
-	    && Show == other.Show;
+	    && Shown == other.Shown;
 }

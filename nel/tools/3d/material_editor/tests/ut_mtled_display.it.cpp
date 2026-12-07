@@ -33,6 +33,7 @@
 #include <QElapsedTimer>
 #include <QImage>
 #include <QLabel>
+#include <QMenu>
 #include <QPushButton>
 #include <QSettings>
 #include <QToolButton>
@@ -1859,11 +1860,11 @@ TEST(CUTMtledReviewDisplay, building)
 	reviewDisplay(NLMTLCORPUS::Building, "building", std::vector<int>(1, 0), true);
 }
 
-// The switch Exported / Everything in the window, on a character whose face is flagged not to export: the switch of
-// the Scene panel and View > Show are one option; the view draws the face, picks and frames it only with Everything;
-// the Scene panel gives its node an eye and a place in Meshes Only only then; the settings keep the choice; nothing
-// of it is an edit, and nothing is loaded again
-TEST(CUTMtledReviewDisplay, exportedOrEverything)
+// The view filter in the window (the Show button of the toolbar, View > Show), on a character whose face is flagged
+// not to export: the view draws the face, picks and frames it only with Other Shapes checked; the Scene panel gives
+// its node an eye and a place in Meshes Only only then; the two presets at the foot of the menu; the settings keep
+// the choice; nothing of it is an edit, and nothing is loaded again
+TEST(CUTMtledReviewDisplay, theViewFilterShowsTheOtherShapes)
 {
 	if (corpusGraphics().isEmpty())
 		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
@@ -1890,10 +1891,29 @@ TEST(CUTMtledReviewDisplay, exportedOrEverything)
 	ASSERT_EQ(1, views.size()) << "the face has a shape of its own for the view";
 
 	// Exported: as the game draws it, without the face
-	EXPECT_EQ(ShowExported, window->viewportOptions().Show);
+	EXPECT_EQ(ShowExportedOnly, window->viewportOptions().Shown);
 	EXPECT_TRUE(window->showAction(ShowExported)->isChecked());
-	EXPECT_TRUE(panel->showExportedButton()->isChecked());
-	EXPECT_FALSE(panel->showEverythingButton()->isChecked());
+	EXPECT_FALSE(window->showAction(ShowOther)->isChecked());
+	EXPECT_EQ(window->showButton()->menu(), window->showMenu()) << "the checks are under the Show button of the toolbar";
+	EXPECT_EQ(QString("Show: Exported"), window->showButton()->text());
+	EXPECT_TRUE(window->showAction(ShowOther)->text().contains("(")) << "the entry of a category the scene has nodes of carries their number: "
+	                                                                 << window->showAction(ShowOther)->text().toStdString();
+	EXPECT_FALSE(window->showAction(ShowPacs)->text().contains("(")) << "the character has no PACS primitive";
+	// every entry of the menu has a key of its own: a key two entries share would only move between them
+	{
+		QStringList keys;
+		for (QAction *action : window->showMenu()->actions())
+		{
+			if (action->isSeparator())
+				continue;
+			const int at = action->text().indexOf('&');
+			ASSERT_GE(at, 0) << action->text().toStdString();
+			const QString key = action->text().mid(at + 1, 1).toLower();
+			EXPECT_FALSE(keys.contains(key)) << "two entries of the Show menu have the key " << key.toStdString() << ": " << action->text().toStdString();
+			keys << key;
+		}
+		EXPECT_EQ(ShowCategoryCount + 2, (int)keys.size());
+	}
 	EXPECT_FALSE(binding->isNodeDrawn(views[0]));
 	const QModelIndex row = panel->model()->indexOfNode(face);
 	ASSERT_TRUE(row.isValid());
@@ -1913,12 +1933,12 @@ TEST(CUTMtledReviewDisplay, exportedOrEverything)
 	const int rowsExported = panel->model()->rowsShown();
 	EXPECT_FALSE(panel->model()->indexOfNode(face).isValid()) << "Meshes Only lists the nodes that draw";
 
-	// Everything, by the switch of the Scene panel: the face is drawn, with its eye, and the camera stays
+	// Other shapes, by its check under the Show button: the face is drawn, with its eye, and the camera stays
 	const NLMISC::CVector camera = window->viewport()->core().navigation().getViewMatrix().getPos();
-	panel->showEverythingButton()->click();
-	EXPECT_EQ(ShowEverything, window->viewportOptions().Show);
-	EXPECT_TRUE(window->showAction(ShowEverything)->isChecked());
-	EXPECT_EQ(ShowEverything, binding->shownMode()) << "the view follows at once";
+	window->showAction(ShowOther)->trigger();
+	EXPECT_EQ(ShowExportedOnly | showBit(ShowOther), window->viewportOptions().Shown);
+	EXPECT_EQ(QString("Show: 2 of 7"), window->showButton()->text());
+	EXPECT_EQ(window->viewportOptions().Shown, binding->shown()) << "the view follows at once";
 	EXPECT_TRUE(binding->isNodeDrawn(views[0]));
 	EXPECT_GT(panel->model()->rowsShown(), rowsExported);
 	EXPECT_TRUE(panel->model()->indexOfNode(face).isValid());
@@ -1944,17 +1964,24 @@ TEST(CUTMtledReviewDisplay, exportedOrEverything)
 	ASSERT_EQ(shapesBefore.size(), doc->shapes().size());
 	for (size_t s = 0; s < shapesBefore.size(); ++s)
 		EXPECT_EQ(shapesBefore[s].Revision, doc->shapes()[s].Revision);
-	EXPECT_EQ(ShowEverything, f.settings().viewportOptions().Show) << "the settings keep it";
+	EXPECT_EQ(ShowExportedOnly | showBit(ShowOther), f.settings().viewportOptions().Shown) << "the settings keep it";
 
-	// back, by View > Show
-	window->showAction(ShowExported)->trigger();
-	EXPECT_TRUE(panel->showExportedButton()->isChecked());
+	// the two presets at the foot of the menu: everything, and back to the exported shapes alone
+	window->showEverythingAction()->trigger();
+	EXPECT_EQ(ShowEverything, window->viewportOptions().Shown);
+	EXPECT_EQ(QString("Show: Everything"), window->showButton()->text());
+	for (int i = 0; i < ShowCategoryCount; ++i)
+		EXPECT_TRUE(window->showAction((TShowCategory)i)->isChecked() && window->showAction((TShowCategory)i)->isEnabled());
+	EXPECT_TRUE(binding->isNodeDrawn(views[0]));
+	window->showExportedOnlyAction()->trigger();
+	EXPECT_FALSE(window->showAction(ShowOther)->isChecked());
+	EXPECT_EQ(QString("Show: Exported"), window->showButton()->text());
 	EXPECT_FALSE(binding->isNodeDrawn(views[0]));
 	f.settle(300);
 	f.frame();
 	EXPECT_EQ(0u, window->viewport()->core().outlinedInLastFrame()) << "a node the view leaves out has no outline";
 	EXPECT_FALSE(f.controller()->frameSelection(&error)) << "nor a place to frame";
-	EXPECT_EQ(ShowExported, f.settings().viewportOptions().Show);
+	EXPECT_EQ(ShowExportedOnly, f.settings().viewportOptions().Shown);
 }
 
 // Everything is the scene as 3ds Max shows it: a node the file itself hides starts hidden when it is one the export
@@ -1977,18 +2004,17 @@ TEST(CUTMtledReviewDisplay, whatTheFileHidesStartsHidden)
 	IEditorScene *scene = f.controller()->activeScene();
 	CSceneBinding *binding = f.controller()->scene();
 	CScenePanel *panel = window->scenePanel();
-	EXPECT_TRUE(window->showAction(ShowEverything)->isEnabled());
-	window->showAction(ShowEverything)->trigger();
-	ASSERT_EQ(ShowEverything, binding->shownMode());
+	window->showEverythingAction()->trigger();
+	ASSERT_EQ(ShowEverything, binding->shown());
 	int hiddenViewOnly = 0, shownViewOnly = 0, exported = 0;
 	quint32 one = 0;
 	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
 	{
 		const NLMTLDOC::SSceneNode *n = doc->sceneNode(id);
 		const QVector<quint32> views = scene->viewNodes((quint32)id, false);
-		if (views.isEmpty() || !scene->nodeDraws((quint32)id, true))
+		if (views.isEmpty() || !scene->nodeDraws((quint32)id, ShowEverything))
 			continue;
-		const bool viewOnly = !scene->nodeDraws((quint32)id, false);
+		const bool viewOnly = !scene->nodeDraws((quint32)id, ShowExportedOnly);
 		if (viewOnly && n->Hidden)
 		{
 			++hiddenViewOnly;
@@ -2017,6 +2043,25 @@ TEST(CUTMtledReviewDisplay, whatTheFileHidesStartsHidden)
 	EXPECT_GT(hiddenViewOnly, 0) << "the scene has no hidden node that the export does not write";
 	EXPECT_GT(shownViewOnly, 0);
 	std::cout << hiddenViewOnly << " nodes start hidden, " << shownViewOnly << " others of the view alone, " << exported << " exported" << std::endl;
+	// the entries of the Show menu say how many of their nodes the file hides, and where they are shown again: a checked
+	// category can show fewer nodes than it counts
+	{
+		uint others = 0, othersHidden = 0;
+		for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+		{
+			if (!(scene->nodeShowCategories((quint32)id) & showBit(ShowOther)))
+				continue;
+			++others;
+			othersHidden += (scene->nodeStartsHiddenCategories((quint32)id) & showBit(ShowOther)) ? 1 : 0;
+		}
+		ASSERT_GT(othersHidden, 0u);
+		EXPECT_EQ(QString("&Other Shapes\t(%1, %2 hidden in the file)").arg(others).arg(othersHidden), window->showAction(ShowOther)->text());
+		EXPECT_TRUE(window->showAction(ShowOther)->toolTip().contains(QString("%1 of these %2 are hidden in the file").arg(othersHidden).arg(others)))
+		    << window->showAction(ShowOther)->toolTip().toStdString();
+		EXPECT_TRUE(window->showAction(ShowOther)->toolTip().contains("Show All in the View")) << window->showAction(ShowOther)->toolTip().toStdString();
+		EXPECT_FALSE(window->showAction(ShowExported)->text().contains("hidden")) << "an exported shape is shown whether the file hides it or not";
+		EXPECT_EQ(QString::fromLatin1(showCategoryToolTip(ShowExported)), window->showAction(ShowExported)->toolTip());
+	}
 	// the eye shows one
 	ASSERT_NE(0u, one);
 	f.controller()->setNodesShown(std::vector<quint32>(1, one), true);
@@ -2288,4 +2333,561 @@ TEST(CUTMtledReviewDisplay, standardMaterialPage)
 			break;
 		}
 	}
+}
+
+// The Lights category of the view filter: an icon and the handles of its kind on every light of the file, drawn over
+// the scene and no part of what is exported (nothing is built, nothing of the document changes). A light has an eye
+// while the category is shown, a click on its icon selects its node, and the selected light is framed
+TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheLights)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/constructions/fy_cn_smokehouse.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CSceneBinding *binding = f.controller()->scene();
+	CViewportCore &core = window->viewport()->core();
+	CScenePanel *panel = window->scenePanel();
+	// the lights of the file; one of them is an Omni light of the file itself
+	std::vector<quint32> lights;
+	quint32 machine = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const NLMTLDOC::SSceneNode *n = doc->sceneNode(id);
+		if (n->FileLight)
+			lights.push_back((quint32)id);
+		if (n->Name == "lightmachine")
+			machine = (quint32)id;
+	}
+	ASSERT_GT(lights.size(), 3u);
+	ASSERT_NE(0u, machine) << "the smokehouse has no node lightmachine";
+	ASSERT_TRUE(doc->sceneNode(machine)->FileLight);
+	EXPECT_TRUE(window->showAction(ShowLights)->text().endsWith(QString("(%1)").arg(lights.size()))) << window->showAction(ShowLights)->text().toStdString();
+	const quint32 helper = HelperViewNodeBase + machine;
+	ASSERT_EQ(1, scene->viewNodes(machine, false).size());
+	EXPECT_EQ(helper, scene->viewNodes(machine, false)[0]);
+	EXPECT_EQ(machine, scene->nodeOfViewNode(helper));
+	uint lightHelpers = 0;
+	NLMISC::CVector place = NLMISC::CVector::Null;
+	for (const SViewHelper &h : core.helpers().helpers())
+	{
+		lightHelpers += h.Kind == HelperLight ? 1 : 0;
+		if (h.ViewNode == helper)
+			place = h.Position;
+	}
+	EXPECT_EQ((uint)lights.size(), lightHelpers) << "a helper for each light of the file";
+
+	// the exported shapes alone: no helper is drawn, a light has no eye
+	f.settle(300);
+	const QImage exported = f.frame();
+	ASSERT_FALSE(exported.isNull());
+	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+	EXPECT_FALSE(binding->isNodeDrawn(helper));
+	EXPECT_FALSE(scene->nodeDraws(machine, window->viewportOptions().Shown));
+	{
+		const QModelIndex row = panel->model()->indexOfNode(machine);
+		ASSERT_TRUE(row.isValid());
+		EXPECT_FALSE(row.sibling(row.row(), CSceneTreeModel::ColumnShown).data(CSceneTreeModel::DrawsRole).toBool());
+	}
+
+	// Lights: every light has its icon; nothing of the document changes
+	const bool dirty = doc->isDirty();
+	const int undoSteps = doc->undoStack()->count();
+	const std::vector<NLMTLDOC::SDocShape> shapesBefore = doc->shapes();
+	NLMISC::CAABBox boxBefore;
+	ASSERT_TRUE(core.sceneBounds(boxBefore));
+	window->showAction(ShowLights)->trigger();
+	f.settle(300);
+	const QImage withLights = f.frame();
+	ASSERT_FALSE(withLights.isNull());
+	EXPECT_TRUE(withLights.save(QString("%1/show_lights.png").arg(reviewDisplayDir())));
+	EXPECT_EQ((uint)lights.size(), core.helpersDrawn().Helpers);
+	EXPECT_EQ((uint)lights.size(), core.helpersDrawn().Icons);
+	EXPECT_GT(core.helpersDrawn().Lines, 0u) << "no light of the smokehouse has a handle (a range, a cone, a direction)";
+	EXPECT_FALSE(withLights == exported) << "the lights show";
+	EXPECT_TRUE(binding->isNodeDrawn(helper));
+	{
+		const QModelIndex row = panel->model()->indexOfNode(machine);
+		EXPECT_TRUE(row.sibling(row.row(), CSceneTreeModel::ColumnShown).data(CSceneTreeModel::DrawsRole).toBool()) << "a light that is drawn has an eye";
+	}
+	EXPECT_EQ(dirty, doc->isDirty());
+	EXPECT_EQ(undoSteps, doc->undoStack()->count());
+	ASSERT_EQ(shapesBefore.size(), doc->shapes().size()) << "a helper is no shape";
+	for (size_t s = 0; s < shapesBefore.size(); ++s)
+		EXPECT_EQ(shapesBefore[s].Revision, doc->shapes()[s].Revision);
+
+	// the selected light is framed (with its range), and drawn brighter
+	f.controller()->selectNodes(std::vector<quint32>(1, machine));
+	EXPECT_TRUE(f.controller()->frameSelection(&error)) << error.toStdString();
+	f.settle(300);
+	const QImage selected = f.frame();
+	EXPECT_TRUE(selected.save(QString("%1/show_lights_selected.png").arg(reviewDisplayDir())));
+	float x = 0.f, y = 0.f, depth = 0.f;
+	ASSERT_TRUE(core.helpers().project(place, x, y, depth));
+	EXPECT_NEAR((float)core.width() * 0.5f, x, (float)core.width() * 0.2f) << "the framed light is not near the middle of the view";
+	EXPECT_NEAR((float)core.height() * 0.5f, y, (float)core.height() * 0.2f);
+
+	// a click on its icon selects its node, whatever stands before it
+	f.controller()->selectNodes(std::vector<quint32>());
+	ASSERT_TRUE(scene->selectedNodes().empty());
+	f.settle(100);
+	f.frame();
+	EXPECT_EQ(helper, core.helpers().pick((int)x, (int)y));
+	f.controller()->clickView(QPoint((int)x, (int)y));
+	ASSERT_EQ(1u, scene->selectedNodes().size());
+	EXPECT_EQ(machine, scene->selectedNodes()[0]);
+
+	// its eye hides it
+	f.controller()->setNodesShown(std::vector<quint32>(1, machine), false);
+	f.settle(100);
+	f.frame();
+	EXPECT_EQ((uint)lights.size() - 1, core.helpersDrawn().Helpers);
+	EXPECT_FALSE(binding->isNodeDrawn(helper));
+	EXPECT_NE(helper, core.helpers().pick((int)x, (int)y));
+	f.controller()->setNodesShown(std::vector<quint32>(1, machine), true);
+
+	// the category off again: the view as it was
+	window->showAction(ShowLights)->trigger();
+	f.settle(100);
+	f.frame();
+	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+	EXPECT_FALSE(binding->isNodeDrawn(helper));
+}
+
+// A light the instance group export writes and the lightmap export does not (checked for realtime, not for lightmaps)
+// keeps the handles of its kind on its helper, though the view lights nothing with it; a light neither export reads has
+// its icon alone, dimmed
+TEST(CUTMtledReviewDisplay, theHandlesOfALightTheGameAloneReads)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/constructions/fy_cn_smokehouse.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	CViewportCore &core = window->viewport()->core();
+	quint32 machine = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+		if (doc->sceneNode(id)->Name == "lightmachine")
+			machine = (quint32)id;
+	ASSERT_NE(0u, machine) << "the smokehouse has no node lightmachine";
+	window->showAction(ShowLights)->trigger();
+	const auto helperOf = [&core, machine]() {
+		for (const SViewHelper &h : core.helpers().helpers())
+			if (h.ViewNode == HelperViewNodeBase + machine)
+				return h;
+		return SViewHelper();
+	};
+	const auto lightOf = [&core, machine]() {
+		for (const SLight &light : core.lighting().Lights)
+			if (light.Set == LightSetFile && light.SceneNode == machine)
+				return light;
+		return SLight();
+	};
+	f.settle(300);
+	ASSERT_FALSE(f.frame().isNull());
+	const SViewHelper read = helperOf();
+	ASSERT_EQ(HelperViewNodeBase + machine, read.ViewNode);
+	EXPECT_FALSE(read.Dim);
+	EXPECT_EQ(HelperLightPoint, read.Light);
+	ASSERT_GT(read.AttenuationEnd, 0.f) << "the Omni light of the smokehouse has no range";
+	EXPECT_TRUE(lightOf().Decoded);
+
+	// not for lightmaps any more: the view's lighting does not read it, its helper has its range as before
+	const std::vector<NLMTLDOC::TSceneNodeId> nodes(1, (NLMTLDOC::TSceneNodeId)machine);
+	ASSERT_TRUE(doc->setNodeProp(nodes, NLSCENEPROPS::LightmapLight, NLSCENEPROPS::CPropValue::fromBool(false), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	ASSERT_FALSE(f.frame().isNull());
+	EXPECT_FALSE(lightOf().Decoded) << "the view lights with a light that is not checked for lightmaps";
+	EXPECT_TRUE(lightOf().HandlesRead);
+	const SViewHelper realtime = helperOf();
+	ASSERT_EQ(HelperViewNodeBase + machine, realtime.ViewNode);
+	EXPECT_FALSE(realtime.Dim) << "a light the instance group export writes has its icon alone";
+	EXPECT_EQ(HelperLightPoint, realtime.Light);
+	EXPECT_EQ(read.AttenuationBegin, realtime.AttenuationBegin);
+	EXPECT_EQ(read.AttenuationEnd, realtime.AttenuationEnd);
+	EXPECT_TRUE(read.Position == realtime.Position);
+	EXPECT_TRUE(f.frame().save(QString("%1/show_lights_realtime_only.png").arg(reviewDisplayDir())));
+
+	// nor for realtime: no export reads it, its icon alone
+	ASSERT_TRUE(doc->setNodeProp(nodes, NLSCENEPROPS::RealtimeLight, NLSCENEPROPS::CPropValue::fromBool(false), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	ASSERT_FALSE(f.frame().isNull());
+	EXPECT_FALSE(lightOf().HandlesRead);
+	EXPECT_TRUE(helperOf().Dim);
+	doc->undoStack()->undo();
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_FALSE(helperOf().Dim);
+	EXPECT_TRUE(lightOf().Decoded);
+}
+
+// The PACS primitives and the collision meshes of the view filter: a primitive is drawn as the game collides with it,
+// a collision mesh in the flat color of its kind and not with its material
+TEST(CUTMtledReviewDisplay, theViewFilterDrawsThePacsPrimitivesAndTheCollision)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString pacsFile = "stuff/fyros/decors/vegetations/sans_croisillon/fy_s3_termitiere_b.max";
+	const QString collisionFile = "stuff/primes_racines/decors/constructions/ruines/fyros/pr_ruine_fyros_c.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(pacsFile, error)) << error.toStdString();
+	ASSERT_TRUE(f.Project.copyCorpusFile(collisionFile, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(pacsFile, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	CSceneBinding *binding = f.controller()->scene();
+	CViewportCore &core = window->viewport()->core();
+	{
+		NLMTLDOC::CDocument *doc = f.document();
+		IEditorScene *scene = f.controller()->activeScene();
+		quint32 primitive = 0;
+		for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+			if (doc->sceneNode(id)->Name == "PACS Cyl01")
+				primitive = (quint32)id;
+		ASSERT_NE(0u, primitive) << "the termite mound has no node PACS Cyl01";
+		ASSERT_NE(0u, doc->sceneNode(primitive)->Export & NLMTLDOC::ExportPacs);
+		const quint32 helper = HelperViewNodeBase + primitive;
+		EXPECT_NE(0u, scene->nodeShowCategories(primitive) & showBit(ShowPacs));
+		EXPECT_TRUE(window->showAction(ShowPacs)->text().contains("(")) << window->showAction(ShowPacs)->text().toStdString();
+		const SViewHelper *cylinder = nullptr;
+		for (const SViewHelper &h : core.helpers().helpers())
+			if (h.ViewNode == helper)
+				cylinder = &h;
+		ASSERT_TRUE(cylinder) << "the view has no helper for the PACS primitive";
+		EXPECT_EQ(HelperPacsCylinder, cylinder->Kind);
+		EXPECT_GT(cylinder->Length[0], 0.f);
+		EXPECT_GT(cylinder->Height, 0.f);
+		f.settle(300);
+		const QImage exported = f.frame();
+		EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+		window->showAction(ShowPacs)->trigger();
+		f.settle(300);
+		const QImage withPacs = f.frame();
+		EXPECT_TRUE(withPacs.save(QString("%1/show_pacs.png").arg(reviewDisplayDir())));
+		EXPECT_GE(core.helpersDrawn().Helpers, 1u);
+		EXPECT_EQ(0u, core.helpersDrawn().Icons) << "a primitive is lines";
+		EXPECT_FALSE(withPacs == exported) << "the primitive shows";
+		EXPECT_TRUE(binding->isNodeDrawn(helper));
+		// in magenta: no pixel of the exported view has the color of the lines, some of this one have
+		const auto magenta = [](const QImage &image) {
+			int count = 0;
+			for (int y = 0; y < image.height(); ++y)
+				for (int x = 0; x < image.width(); ++x)
+				{
+					const QColor c = image.pixelColor(x, y);
+					count += c.red() > 170 && c.blue() > 160 && c.green() < 110 ? 1 : 0;
+				}
+			return count;
+		};
+		EXPECT_EQ(0, magenta(exported));
+		EXPECT_GT(magenta(withPacs), 40);
+		// selected by a click on one of its lines: the foot of the cylinder toward the camera
+		f.controller()->selectNodes(std::vector<quint32>());
+		const NLMISC::CVector toCamera = core.navigation().getViewMatrix().getPos() - cylinder->Position;
+		NLMISC::CVector side(toCamera.x, toCamera.y, 0.f);
+		side.normalize();
+		// (a point of the ring at the foot: nearest to the camera)
+		float x = 0.f, y = 0.f, depth = 0.f;
+		ASSERT_TRUE(core.helpers().project(cylinder->Position + side * cylinder->Length[0], x, y, depth));
+		EXPECT_EQ(helper, core.helpers().pick((int)x, (int)y));
+		f.controller()->clickView(QPoint((int)x, (int)y));
+		ASSERT_EQ(1u, scene->selectedNodes().size());
+		EXPECT_EQ(primitive, scene->selectedNodes()[0]);
+		window->showExportedOnlyAction()->trigger();
+	}
+
+	// a collision mesh: left out of the exported shapes, drawn in green (an interior) with Collision Interiors
+	ASSERT_TRUE(f.open(collisionFile, error)) << error.toStdString();
+	{
+		NLMTLDOC::CDocument *doc = f.document();
+		IEditorScene *scene = f.controller()->activeScene();
+		quint32 collision = 0;
+		for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+			if (doc->sceneNode(id)->Name == "PR_Ruine_C_col")
+				collision = (quint32)id;
+		ASSERT_NE(0u, collision) << "the ruin has no node PR_Ruine_C_col";
+		const uint32 categories = scene->nodeShowCategories(collision);
+		ASSERT_TRUE(categories == showBit(ShowCollisionInterior) || categories == showBit(ShowCollisionExterior)) << categories;
+		const TShowCategory category = categories == showBit(ShowCollisionInterior) ? ShowCollisionInterior : ShowCollisionExterior;
+		const QVector<quint32> views = scene->viewNodes(collision, false);
+		ASSERT_EQ(1, views.size());
+		EXPECT_FALSE(binding->isNodeDrawn(views[0]));
+		f.settle(300);
+		const QImage exported = f.frame();
+		// the other collision category shows nothing of it
+		window->showAction(category == ShowCollisionInterior ? ShowCollisionExterior : ShowCollisionInterior)->trigger();
+		EXPECT_FALSE(binding->isNodeDrawn(views[0]));
+		window->showExportedOnlyAction()->trigger();
+		window->showAction(category)->trigger();
+		EXPECT_TRUE(binding->isNodeDrawn(views[0]));
+		f.settle(300);
+		const QImage withCollision = f.frame();
+		EXPECT_TRUE(withCollision.save(QString("%1/show_collision.png").arg(reviewDisplayDir())));
+		EXPECT_FALSE(withCollision == exported);
+		// the flat color of its kind, mixed with what it covers: many pixels turn toward green (an interior) or blue (the
+		// exterior) and none of them shows a texture of its material
+		int toward = 0;
+		for (int y = 0; y < withCollision.height(); ++y)
+			for (int x = 0; x < withCollision.width(); ++x)
+			{
+				const QColor before = exported.pixelColor(x, y), now = withCollision.pixelColor(x, y);
+				if (before == now)
+					continue;
+				const int gain = category == ShowCollisionInterior ? (now.green() - before.green()) - (now.red() - before.red())
+				                                                   : (now.blue() - before.blue()) - (now.red() - before.red());
+				toward += gain > 8 ? 1 : 0;
+			}
+		EXPECT_GT(toward, 500) << "the collision mesh is not drawn in the color of its kind";
+		// it shows no material of the document: a pick on it gives the node and no material
+		EXPECT_EQ(0u, binding->materialAt(binding->instanceOfNode(views[0]), 0));
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// The helpers of the view filter with each driver, in a view of its own
+
+namespace {
+
+#ifdef NL_OS_WINDOWS
+
+/// A point light of the file without a range: its icon alone.
+SViewHelper lightHelper(quint32 node, const NLMISC::CVector &position)
+{
+	SViewHelper helper;
+	helper.ViewNode = HelperViewNodeBase + node;
+	helper.Kind = HelperLight;
+	helper.Light = HelperLightPoint;
+	helper.Position = position;
+	helper.Color = NLMISC::CRGBA(255, 220, 120);
+	return helper;
+}
+
+/// The pixels of the lines of a PACS primitive drawn in the open: its magenta over the background.
+bool isPacsLine(const NLMISC::CRGBA &pixel)
+{
+	return pixel.R > 170 && pixel.B > 160 && pixel.G < 110;
+}
+
+#endif
+
+/// What a surface covers of a helper is still drawn, faintly: a PACS box half behind a wall and half beside it shows its
+/// lines in their color beside the wall and, behind it, as a slight turn of the color of the wall toward theirs
+void aHelperBehindASurfaceIsDrawnFaintly(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(driver, 512);
+	DISPLAY_OR_SKIP(f);
+	const TMaterialId grey = f.Document.addMaterial(flatParams("grey", CColorF(0.6f, 0.6f, 0.6f)));
+	NLMISC::CMatrix wall;
+	wall.identity();
+	wall.scale(2.f);
+	// the wall spans -1 to 1 in x and z, at y = 0; the camera looks at it from -y
+	f.Document.addNode("wall", buildQuadMesh(), wall, std::vector<TMaterialId>(1, grey));
+	f.Binding.setDocument(&f.Document);
+	// a box of 1 by 0.5 by 1 m half a metre behind the wall, from x 0.5 to 1.5: a part behind the wall, a part beside it
+	SViewHelper box;
+	box.ViewNode = HelperViewNodeBase + 1;
+	box.Kind = HelperPacsBox;
+	box.Position = NLMISC::CVector(1.f, 0.75f, -0.5f);
+	box.Length[0] = 1.f;
+	box.Length[1] = 0.5f;
+	box.Height = 1.f;
+	f.Core.setDocumentHelpers(std::vector<SViewHelper>(1, box));
+	f.lookFromFront(6.f);
+	NLMISC::CBitmap without, with;
+	ASSERT_TRUE(f.frame(without));
+	EXPECT_EQ(0u, f.Core.helpersDrawn().Helpers);
+	f.setOptions([](SViewportOptions &o) { o.Shown |= showBit(ShowPacs); });
+	ASSERT_TRUE(f.frame(with));
+	f.save(with, "helper_behind_wall");
+	EXPECT_EQ(1u, f.Core.helpersDrawn().Helpers);
+	// the right edge of the wall on the screen, and its rows
+	const int edge = f.pixelOf(NLMISC::CVector(1.f, 0.f, 0.f)).x();
+	const int top = f.pixelOf(NLMISC::CVector(0.f, 0.f, 1.f)).y(), bottom = f.pixelOf(NLMISC::CVector(0.f, 0.f, -1.f)).y();
+	int faint = 0, otherBehind = 0, strongBeside = 0;
+	for (int y = top + 3; y < bottom - 3; ++y)
+	{
+		for (int x = 0; x < (int)f.Size; ++x)
+		{
+			if (x >= edge - 3 && x <= edge + 3)
+				continue;
+			const NLMISC::CRGBA before = without.getPixelColor(x, y), now = with.getPixelColor(x, y);
+			if (before == now)
+				continue;
+			if (x > edge)
+			{
+				strongBeside += isPacsLine(now) ? 1 : 0;
+				continue;
+			}
+			// behind the wall: toward the magenta of the primitive, by a part of the way
+			const int red = (int)now.R - (int)before.R, green = (int)now.G - (int)before.G, blue = (int)now.B - (int)before.B;
+			const int change = std::max(red, std::max(-green, blue));
+			if (red >= 0 && green <= 0 && blue >= 0 && change >= 3 && change <= 60)
+				++faint;
+			else
+				++otherBehind;
+		}
+	}
+	EXPECT_GT(faint, 60) << "what the wall covers of the primitive is not drawn faintly";
+	EXPECT_EQ(0, otherBehind) << "something else than the faint lines is drawn over the wall";
+	EXPECT_GT(strongBeside, 60) << "beside the wall the lines are not drawn in their color";
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+/// More lines than one draw takes with every driver: a thousand PACS cylinders at one place and one more apart, whose
+/// lines are the last of the buffer and are drawn like the first
+void theLastOfManyHelperLinesIsDrawn(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(driver, 512);
+	DISPLAY_OR_SKIP(f);
+	f.Binding.setDocument(&f.Document);
+	std::vector<SViewHelper> helpers;
+	for (uint i = 0; i <= 1000; ++i)
+	{
+		SViewHelper cylinder;
+		cylinder.ViewNode = HelperViewNodeBase + 1 + i;
+		cylinder.Kind = HelperPacsCylinder;
+		cylinder.Position = NLMISC::CVector(i < 1000 ? -1.5f : 1.5f, 0.f, -0.5f);
+		cylinder.Length[0] = 0.5f;
+		cylinder.Height = 1.f;
+		helpers.push_back(cylinder);
+	}
+	f.Core.setDocumentHelpers(helpers);
+	f.setOptions([](SViewportOptions &o) { o.Shown |= showBit(ShowPacs); });
+	f.lookFromFront(6.f);
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	f.save(frame, "helper_many_lines");
+	EXPECT_EQ(1001u, f.Core.helpersDrawn().Helpers);
+	EXPECT_GT(f.Core.helpersDrawn().Lines, 65535u) << "the test needs more lines than a draw of the Direct3D driver takes";
+	int left = 0, right = 0;
+	for (int y = 0; y < (int)f.Size; ++y)
+	{
+		for (int x = 0; x < (int)f.Size; ++x)
+		{
+			if (isPacsLine(frame.getPixelColor(x, y)))
+				++(x < (int)f.Size / 2 ? left : right);
+		}
+	}
+	EXPECT_GT(left, 150) << "the first cylinders are not drawn";
+	EXPECT_GT(right, 150) << "the last cylinder, whose lines are the last of the buffer, is not drawn";
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+} // namespace
+
+TEST(CUTMtledDisplay, helperBehindASurfaceLegacyOpenGl) { aHelperBehindASurfaceIsDrawnFaintly(ViewportOpenGl); }
+TEST(CUTMtledDisplay, helperBehindASurfaceOpenGl3) { aHelperBehindASurfaceIsDrawnFaintly(ViewportOpenGl3); }
+TEST(CUTMtledDisplay, helperBehindASurfaceDirect3d) { aHelperBehindASurfaceIsDrawnFaintly(ViewportDirect3d); }
+TEST(CUTMtledDisplay, manyHelperLinesLegacyOpenGl) { theLastOfManyHelperLinesIsDrawn(ViewportOpenGl); }
+TEST(CUTMtledDisplay, manyHelperLinesOpenGl3) { theLastOfManyHelperLinesIsDrawn(ViewportOpenGl3); }
+TEST(CUTMtledDisplay, manyHelperLinesDirect3d) { theLastOfManyHelperLinesIsDrawn(ViewportDirect3d); }
+
+// The icon of a light and the reach of a pick are sizes of the screen: at a display scale of 2 they are twice as many
+// device pixels, as the outline and the navigation cube are
+TEST(CUTMtledDisplay, theHelpersHaveTheirSizeAtTheDisplayScale)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(ViewportOpenGl, 512);
+	DISPLAY_OR_SKIP(f);
+	f.Binding.setDocument(&f.Document);
+	const quint32 light = HelperViewNodeBase + 1;
+	f.Core.setDocumentHelpers(std::vector<SViewHelper>(1, lightHelper(1, NLMISC::CVector::Null)));
+	f.setOptions([](SViewportOptions &o) { o.Shown |= showBit(ShowLights); });
+	f.lookFromFront(6.f);
+	const QPoint at = f.pixelOf(NLMISC::CVector::Null);
+	const QRect around(at.x() - 60, at.y() - 60, 120, 120);
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	const int wide = drawnBox(frame, f.Core.options().Background, around).width();
+	EXPECT_GT(wide, 12);
+	EXPECT_LE(wide, (int)CHelperOverlay::IconPixels);
+	EXPECT_EQ(light, f.Core.helpers().pick(at.x() + 10, at.y()));
+	EXPECT_EQ(0u, f.Core.helpers().pick(at.x() + 20, at.y()));
+	f.Core.setDisplayScale(2.f);
+	ASSERT_TRUE(f.frame(frame));
+	f.save(frame, "helper_icon_scale_2");
+	const int wideAtTwo = drawnBox(frame, f.Core.options().Background, around).width();
+	EXPECT_GE(wideAtTwo, 2 * wide - 4) << "the icon has the size it has at a display scale of 1";
+	EXPECT_LE(wideAtTwo, 2 * (int)CHelperOverlay::IconPixels);
+	EXPECT_EQ(light, f.Core.helpers().pick(at.x() + 20, at.y())) << "the icon is picked where it is drawn";
+	EXPECT_EQ(0u, f.Core.helpers().pick(at.x() + 30, at.y()));
+#else
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
+}
+
+// A pick asks the helpers as they are now, not as the last frame drew them: a category taken out of the view is not
+// picked before the next frame, a camera that moved picks where the helper is now, and a pick, which draws a frame of
+// its own without the helpers, leaves what the last frame of the view drew of them
+TEST(CUTMtledDisplay, aPickTakesTheHelpersAsTheyAreNow)
+{
+#ifdef NL_OS_WINDOWS
+	CDisplayFixture f(ViewportOpenGl, 512);
+	DISPLAY_OR_SKIP(f);
+	f.Binding.setDocument(&f.Document);
+	const quint32 light = HelperViewNodeBase + 1;
+	f.Core.setDocumentHelpers(std::vector<SViewHelper>(1, lightHelper(1, NLMISC::CVector::Null)));
+	f.setOptions([](SViewportOptions &o) { o.Shown |= showBit(ShowLights); });
+	f.lookFromFront(6.f);
+	const QPoint at = f.pixelOf(NLMISC::CVector::Null);
+	NLMISC::CBitmap frame;
+	ASSERT_TRUE(f.frame(frame));
+	EXPECT_EQ(1u, f.Core.helpersDrawn().Helpers);
+	quint32 node = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	EXPECT_TRUE(f.Binding.pickPlace(at.x(), at.y(), node, index, material));
+	EXPECT_EQ(light, node);
+	// a pick beside it draws a frame of codes, without the helpers
+	EXPECT_FALSE(f.Binding.pickPlace(8, 8, node, index, material));
+	EXPECT_EQ(1u, f.Core.helpersDrawn().Helpers) << "what the last frame of the view drew of the helpers is lost by a pick";
+	EXPECT_EQ(1u, f.Core.helpersDrawn().Icons);
+	// the category off: no frame is drawn between
+	f.setOptions([](SViewportOptions &o) { o.Shown &= ~showBit(ShowLights); });
+	f.Binding.pickPlace(at.x(), at.y(), node, index, material);
+	EXPECT_NE(light, node) << "a light the view no longer shows is picked until the next frame";
+	// on again, and the camera a metre to the side: the helper is picked where it is now
+	f.setOptions([](SViewportOptions &o) { o.Shown |= showBit(ShowLights); });
+	NLMISC::CMatrix camera = f.Core.navigation().getViewMatrix();
+	camera.setPos(camera.getPos() + NLMISC::CVector(1.f, 0.f, 0.f));
+	f.Core.navigation().setMatrix(camera);
+	f.Core.navigation().setTarget(NLMISC::CVector(1.f, 0.f, 0.f));
+	const QPoint moved = f.pixelOf(NLMISC::CVector::Null);
+	ASSERT_GT(std::abs(moved.x() - at.x()), 40);
+	EXPECT_TRUE(f.Binding.pickPlace(moved.x(), moved.y(), node, index, material));
+	EXPECT_EQ(light, node) << "the helper is picked where the last frame drew it, not where it is";
+	f.Binding.pickPlace(at.x(), at.y(), node, index, material);
+	EXPECT_NE(light, node);
+#else
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only";
+#endif
 }

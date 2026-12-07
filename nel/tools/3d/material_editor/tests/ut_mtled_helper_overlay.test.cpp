@@ -1,0 +1,456 @@
+/**
+ * \file ut_mtled_helper_overlay.test.cpp
+ * \brief Tests of the helpers the view draws for lights and PACS primitives: what is built for a camera, without a driver.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Fable 5.2
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include "viewport/helper_overlay.h"
+#include "viewport/viewport_options.h"
+
+#include <nel/3d/frustum.h>
+#include <nel/misc/aabbox.h>
+#include <nel/misc/matrix.h>
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+
+/// A camera at (0, -10, 0) that looks along +Y (the axes of a NeL camera: X right, Y ahead, Z up), with a field of view
+/// of 90 degrees each way, on a view of 400 by 400 pixels: a point at the origin is at the centre of the view, and at
+/// its depth of 10 m a metre is 20 pixels.
+struct SCamera
+{
+	NLMISC::CMatrix Matrix;
+	NL3D::CFrustum Frustum;
+
+	SCamera()
+	{
+		Matrix.identity();
+		Matrix.setPos(NLMISC::CVector(0.f, -10.f, 0.f));
+		Frustum.init(-0.1f, 0.1f, -0.1f, 0.1f, 0.1f, 1000.f, true);
+	}
+};
+
+SViewHelper pointLight(quint32 viewNode, const NLMISC::CVector &position)
+{
+	SViewHelper helper;
+	helper.ViewNode = viewNode;
+	helper.Kind = HelperLight;
+	helper.Light = HelperLightPoint;
+	helper.Position = position;
+	return helper;
+}
+
+} // namespace
+
+// The words of the view filter: the two presets, a list, none; a word that is no category is said and changes nothing
+TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
+{
+	EXPECT_EQ(std::string("everything"), showMaskText(ShowEverything));
+	EXPECT_EQ(std::string("exported"), showMaskText(ShowExportedOnly));
+	EXPECT_EQ(std::string("none"), showMaskText(0));
+	EXPECT_EQ(std::string("exported,lights,pacs"), showMaskText(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPacs)));
+	EXPECT_STREQ("exported", showPresetName(ShowExportedOnly));
+	EXPECT_STREQ("everything", showPresetName(ShowEverything));
+	EXPECT_STREQ("custom", showPresetName(showBit(ShowLights)));
+	EXPECT_STREQ("custom", showPresetName(0));
+	for (uint32 mask = 0; mask <= ShowEverything; ++mask)
+	{
+		uint32 back = ~0u;
+		std::string unknown;
+		ASSERT_TRUE(showMaskFromText(showMaskText(mask), back, unknown)) << showMaskText(mask) << ": " << unknown;
+		EXPECT_EQ(mask, back) << showMaskText(mask);
+	}
+	uint32 mask = 123;
+	std::string unknown;
+	EXPECT_TRUE(showMaskFromText(" collision_exterior , collision_interior ", mask, unknown));
+	EXPECT_EQ(showBit(ShowCollisionExterior) | showBit(ShowCollisionInterior), mask);
+	mask = 123;
+	EXPECT_FALSE(showMaskFromText("exported,bones", mask, unknown));
+	EXPECT_EQ(std::string("bones"), unknown);
+	EXPECT_EQ(123u, mask) << "a text with a word that is no category changes nothing";
+	EXPECT_FALSE(showMaskFromText("", mask, unknown)) << "an empty text is no choice";
+	EXPECT_FALSE(showMaskFromText("exported,none", mask, unknown)) << "none is the whole text or no word of it";
+	for (int i = 0; i < ShowCategoryCount; ++i)
+	{
+		TShowCategory category = ShowCategoryCount;
+		EXPECT_TRUE(showCategoryFromName(showCategoryName((TShowCategory)i), category));
+		EXPECT_EQ(i, (int)category);
+		EXPECT_NE(std::string(), std::string(showCategoryText((TShowCategory)i)));
+		EXPECT_NE(std::string(), std::string(showCategoryToolTip((TShowCategory)i)));
+	}
+}
+
+// A helper is built only while its kind is shown and it is not hidden; a light has its icon, a light that could not be
+// read its icon alone, and each kind of light the handles it has
+TEST(CUTMtledHelperOverlay, whatIsBuiltOfALight)
+{
+	const SCamera camera;
+	CHelperOverlay overlay;
+	SViewHelper point = pointLight(HelperViewNodeBase + 1, NLMISC::CVector::Null);
+	overlay.setHelpers(std::vector<SViewHelper>(1, point));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(0u, overlay.counts().Helpers) << "no kind is shown until the filter says so";
+	EXPECT_FALSE(overlay.isDrawn(point.ViewNode));
+	overlay.setKindShown(HelperLight, true);
+	EXPECT_TRUE(overlay.isShown(point.ViewNode));
+	EXPECT_TRUE(overlay.isDrawn(point.ViewNode));
+	EXPECT_FALSE(overlay.isDrawn(point.ViewNode + 1)) << "a view node that is no helper";
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Helpers);
+	EXPECT_EQ(1u, overlay.counts().Icons);
+	EXPECT_EQ(0u, overlay.counts().Lines) << "a point light without attenuation has no range to draw";
+
+	// its range: a level ring at the end of the attenuation; of the selected light a ring in each plane, and one where
+	// the attenuation begins
+	point.AttenuationBegin = 1.f;
+	point.AttenuationEnd = 3.f;
+	overlay.setHelpers(std::vector<SViewHelper>(1, point));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	const uint ring = overlay.counts().Lines;
+	EXPECT_GT(ring, 8u);
+	std::set<quint32> selected;
+	selected.insert(point.ViewNode);
+	overlay.setSelected(selected);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(4 * ring, overlay.counts().Lines);
+	overlay.setSelected(std::set<quint32>());
+
+	// a light the decode could not read: its icon alone
+	point.Dim = true;
+	overlay.setHelpers(std::vector<SViewHelper>(1, point));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Icons);
+	EXPECT_EQ(0u, overlay.counts().Lines);
+
+	// a spot: the circle of the falloff and of the hotspot, four lines of the cone, its axis; with a target the line to it
+	// and the mark at it
+	SViewHelper spot = pointLight(HelperViewNodeBase + 2, NLMISC::CVector::Null);
+	spot.Light = HelperLightSpot;
+	spot.Direction = NLMISC::CVector(0.f, 0.f, -1.f);
+	spot.AttenuationEnd = 4.f;
+	spot.SpotAngleBegin = 0.3f;
+	spot.SpotAngleEnd = 0.5f;
+	overlay.setHelpers(std::vector<SViewHelper>(1, spot));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(2 * ring + 5, overlay.counts().Lines);
+	spot.HasTarget = true;
+	spot.Target = NLMISC::CVector(0.f, 0.f, -2.f);
+	overlay.setHelpers(std::vector<SViewHelper>(1, spot));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(3 * ring + 5 + 5, overlay.counts().Lines) << "the cone ends at the target, and the end of the range is a circle across it";
+
+	// a directional light: an arrow with its head and four more beside it
+	SViewHelper sun = pointLight(HelperViewNodeBase + 3, NLMISC::CVector::Null);
+	sun.Light = HelperLightDirectional;
+	overlay.setHelpers(std::vector<SViewHelper>(1, sun));
+	overlay.setArrowLength(2.f);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(9u, overlay.counts().Lines);
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(overlay.bounds(sun.ViewNode, box, false));
+	EXPECT_LT(box.getHalfSize().norm(), 1.f) << "without its handles a light is a small box at its place";
+
+	// hidden: not built
+	std::set<quint32> hidden;
+	hidden.insert(sun.ViewNode);
+	overlay.setHidden(hidden);
+	EXPECT_TRUE(overlay.isShown(sun.ViewNode));
+	EXPECT_FALSE(overlay.isDrawn(sun.ViewNode));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(0u, overlay.counts().Helpers);
+}
+
+// A PACS primitive is drawn as the collision takes it: a box turned about Z from its position up by its height, a
+// cylinder of its radius
+TEST(CUTMtledHelperOverlay, whatIsBuiltOfAPacsPrimitive)
+{
+	const SCamera camera;
+	CHelperOverlay overlay;
+	SViewHelper box;
+	box.ViewNode = HelperViewNodeBase + 7;
+	box.Kind = HelperPacsBox;
+	box.Position = NLMISC::CVector(1.f, 2.f, 3.f);
+	box.Length[0] = 4.f;
+	box.Length[1] = 2.f;
+	box.Height = 5.f;
+	box.Orientation = (float)(NLMISC::Pi / 2.0);
+	SViewHelper cylinder;
+	cylinder.ViewNode = HelperViewNodeBase + 8;
+	cylinder.Kind = HelperPacsCylinder;
+	cylinder.Length[0] = 1.5f;
+	cylinder.Height = 2.f;
+	std::vector<SViewHelper> helpers;
+	helpers.push_back(box);
+	helpers.push_back(cylinder);
+	overlay.setHelpers(helpers);
+	overlay.setKindShown(HelperPacsBox, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Helpers) << "the cylinders are another kind";
+	EXPECT_EQ(14u, overlay.counts().Lines) << "the twelve edges of a box and the cross on its floor";
+	EXPECT_EQ(0u, overlay.counts().Icons);
+	overlay.setKindShown(HelperPacsCylinder, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(2u, overlay.counts().Helpers);
+
+	// the box turned a quarter: its width of 4 lies along Y, its length of 2 along X, and it stands on its position
+	NLMISC::CAABBox bounds;
+	ASSERT_TRUE(overlay.bounds(box.ViewNode, bounds, true));
+	EXPECT_NEAR(3.f, bounds.getMin().z, 1e-4f);
+	EXPECT_NEAR(8.f, bounds.getMax().z, 1e-4f);
+	ASSERT_TRUE(overlay.bounds(cylinder.ViewNode, bounds, true));
+	EXPECT_NEAR(-1.5f, bounds.getMin().x, 1e-4f);
+	EXPECT_NEAR(1.5f, bounds.getMax().y, 1e-4f);
+	EXPECT_NEAR(2.f, bounds.getMax().z, 1e-4f);
+	EXPECT_FALSE(overlay.bounds(HelperViewNodeBase + 99, bounds, true));
+}
+
+// A helper is found at a pixel by its icon and by its lines; the nearest to the camera when two are there
+TEST(CUTMtledHelperOverlay, aHelperIsPickedByItsIconAndItsLines)
+{
+	const SCamera camera;
+	CHelperOverlay overlay;
+	// a light at the centre of the view, a cylinder of a radius of 2 m around a point 5 m to its right
+	const SViewHelper light = pointLight(HelperViewNodeBase + 1, NLMISC::CVector::Null);
+	SViewHelper cylinder;
+	cylinder.ViewNode = HelperViewNodeBase + 2;
+	cylinder.Kind = HelperPacsCylinder;
+	cylinder.Position = NLMISC::CVector(5.f, 0.f, 0.f);
+	cylinder.Length[0] = 2.f;
+	cylinder.Height = 1.f;
+	std::vector<SViewHelper> helpers;
+	helpers.push_back(light);
+	helpers.push_back(cylinder);
+	overlay.setHelpers(helpers);
+	overlay.setKindShown(HelperLight, true);
+	overlay.setKindShown(HelperPacsCylinder, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+
+	float x = 0.f, y = 0.f, depth = 0.f;
+	ASSERT_TRUE(overlay.project(NLMISC::CVector::Null, x, y, depth));
+	EXPECT_NEAR(200.f, x, 0.01f);
+	EXPECT_NEAR(200.f, y, 0.01f);
+	EXPECT_NEAR(10.f, depth, 0.001f);
+	ASSERT_TRUE(overlay.project(NLMISC::CVector(1.f, 0.f, 1.f), x, y, depth));
+	EXPECT_NEAR(220.f, x, 0.01f) << "a metre to the right is 20 pixels at 10 m";
+	EXPECT_NEAR(180.f, y, 0.01f) << "up is toward the top row";
+	EXPECT_FALSE(overlay.project(NLMISC::CVector(0.f, -20.f, 0.f), x, y, depth)) << "behind the camera";
+
+	// the icon: a square of IconPixels around the light
+	EXPECT_EQ(light.ViewNode, overlay.pick(200, 200));
+	EXPECT_EQ(light.ViewNode, overlay.pick(200 + (int)CHelperOverlay::IconPixels / 2 - 1, 200));
+	EXPECT_EQ(0u, overlay.pick(200 + (int)CHelperOverlay::IconPixels, 200 + (int)CHelperOverlay::IconPixels));
+	// the cylinder: its lines, not what is inside them (the side line nearest to the light is at x = 3)
+	ASSERT_TRUE(overlay.project(NLMISC::CVector(3.f, 0.f, 0.5f), x, y, depth));
+	EXPECT_EQ(cylinder.ViewNode, overlay.pick((int)x, (int)y));
+	ASSERT_TRUE(overlay.project(NLMISC::CVector(5.f, 0.f, 0.5f), x, y, depth));
+	EXPECT_EQ(0u, overlay.pick((int)x, (int)y - 30)) << "above the cylinder";
+	// a kind that is not shown is not picked
+	overlay.setKindShown(HelperLight, false);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(0u, overlay.pick(200, 200));
+}
+
+// The picture of the icons: a cell per kind of light, each with something drawn in it and nothing at its corners
+TEST(CUTMtledHelperOverlay, thePictureOfTheIcons)
+{
+	std::vector<uint8> rgba;
+	const uint cell = 32;
+	paintHelperIcons(rgba, cell);
+	ASSERT_EQ((size_t)cell * HelperLightCount * cell * 4, rgba.size());
+	for (uint kind = 0; kind < HelperLightCount; ++kind)
+	{
+		uint opaque = 0;
+		for (uint y = 0; y < cell; ++y)
+			for (uint x = 0; x < cell; ++x)
+				opaque += rgba[((size_t)y * cell * HelperLightCount + kind * cell + x) * 4 + 3] > 128 ? 1 : 0;
+		EXPECT_GT(opaque, cell * cell / 8) << "the icon of kind " << kind << " is nearly empty";
+		EXPECT_LT(opaque, cell * cell) << "the icon of kind " << kind << " fills its cell";
+		EXPECT_EQ(0, (int)rgba[((size_t)kind * cell) * 4 + 3]) << "the top left corner of kind " << kind;
+	}
+}
+
+// What has a size on the screen is that many device pixels larger at a display scale: the icon of a light, the mark at
+// its target, and how near a pixel is to a line to pick it
+TEST(CUTMtledHelperOverlay, theSizesOfTheScreenFollowTheDisplayScale)
+{
+	const SCamera camera;
+	CHelperOverlay overlay;
+	// a light at the centre of the view that looks at a target 5 m to its right, a cylinder 5 m to its left
+	SViewHelper light = pointLight(HelperViewNodeBase + 1, NLMISC::CVector::Null);
+	light.HasTarget = true;
+	light.Target = NLMISC::CVector(5.f, 0.f, 0.f);
+	SViewHelper cylinder;
+	cylinder.ViewNode = HelperViewNodeBase + 2;
+	cylinder.Kind = HelperPacsCylinder;
+	cylinder.Position = NLMISC::CVector(-5.f, 0.f, 0.f);
+	cylinder.Length[0] = 2.f;
+	cylinder.Height = 1.f;
+	std::vector<SViewHelper> helpers;
+	helpers.push_back(light);
+	helpers.push_back(cylinder);
+	overlay.setHelpers(helpers);
+	overlay.setKindShown(HelperLight, true);
+	overlay.setKindShown(HelperPacsCylinder, true);
+
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	// the icon is 24 pixels: 11 above its middle is on it, 20 is not
+	EXPECT_EQ(light.ViewNode, overlay.pick(200, 189));
+	EXPECT_EQ(0u, overlay.pick(200, 180));
+	// the mark at the target (at 300, 200) has its corners 5 pixels from it, and a line is picked 5 pixels around it
+	EXPECT_EQ(light.ViewNode, overlay.pick(308, 200));
+	EXPECT_EQ(0u, overlay.pick(314, 200));
+	// the foot of the cylinder is a line on row 200
+	EXPECT_EQ(cylinder.ViewNode, overlay.pick(100, 204));
+	EXPECT_EQ(0u, overlay.pick(100, 208));
+
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400, 2.f);
+	EXPECT_EQ(light.ViewNode, overlay.pick(200, 180)) << "the icon is 48 device pixels at a display scale of 2";
+	EXPECT_EQ(0u, overlay.pick(200, 170));
+	EXPECT_EQ(light.ViewNode, overlay.pick(314, 200)) << "the mark and the reach of a pick are twice as large";
+	EXPECT_EQ(0u, overlay.pick(324, 200));
+	EXPECT_EQ(cylinder.ViewNode, overlay.pick(100, 208));
+	EXPECT_EQ(0u, overlay.pick(100, 215));
+	// (a scale that is none is 1)
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400, 0.f);
+	EXPECT_EQ(0u, overlay.pick(200, 180));
+}
+
+// A light no export of the file reads is drawn dim, with its icon, and with the line to its target and the mark at it:
+// the target is that of its node, whatever reads the light
+TEST(CUTMtledHelperOverlay, aLightNoExportReadsKeepsItsTarget)
+{
+	const SCamera camera;
+	CHelperOverlay overlay;
+	SViewHelper light = pointLight(HelperViewNodeBase + 1, NLMISC::CVector::Null);
+	light.Light = HelperLightSpot;
+	light.Dim = true;
+	light.AttenuationEnd = 3.f;
+	light.SpotAngleEnd = 0.5f;
+	overlay.setHelpers(std::vector<SViewHelper>(1, light));
+	overlay.setKindShown(HelperLight, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Icons);
+	EXPECT_EQ(0u, overlay.counts().Lines) << "its cone and its range are not known";
+	light.HasTarget = true;
+	light.Target = NLMISC::CVector(0.f, 0.f, -2.f);
+	overlay.setHelpers(std::vector<SViewHelper>(1, light));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Icons);
+	EXPECT_EQ(5u, overlay.counts().Lines) << "the line to the target and the four lines of the mark at it";
+}
+
+// A directional light has no range: no export reads one of it. Its arrow goes to its target, else it has the length the
+// view gives, whatever radii the decode of the file gives a light without attenuation
+TEST(CUTMtledHelperOverlay, theArrowOfADirectionalLightIsNoRange)
+{
+	const SCamera camera;
+	CHelperOverlay overlay;
+	SViewHelper sun = pointLight(HelperViewNodeBase + 1, NLMISC::CVector::Null);
+	sun.Light = HelperLightDirectional;
+	sun.Direction = NLMISC::CVector(1.f, 0.f, 0.f);
+	sun.AttenuationBegin = 10.f;
+	sun.AttenuationEnd = 10.f;
+	overlay.setHelpers(std::vector<SViewHelper>(1, sun));
+	overlay.setKindShown(HelperLight, true);
+	overlay.setArrowLength(2.f);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	float x = 0.f, y = 0.f, depth = 0.f;
+	ASSERT_TRUE(overlay.project(NLMISC::CVector(1.5f, 0.f, 0.f), x, y, depth));
+	EXPECT_EQ(sun.ViewNode, overlay.pick((int)x, (int)y)) << "the arrow, 2 m long";
+	ASSERT_TRUE(overlay.project(NLMISC::CVector(6.f, 0.f, 0.f), x, y, depth));
+	EXPECT_EQ(0u, overlay.pick((int)x, (int)y)) << "the arrow is as long as the radii of a light without attenuation";
+	// framed with its arrow, not with a range
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(overlay.bounds(sun.ViewNode, box, true));
+	EXPECT_NEAR(2.f, box.getMax().x, 1e-4f);
+	// with a target: to the target
+	sun.HasTarget = true;
+	sun.Target = NLMISC::CVector(8.f, 0.f, 0.f);
+	overlay.setHelpers(std::vector<SViewHelper>(1, sun));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(sun.ViewNode, overlay.pick((int)x, (int)y));
+}
+
+// The cone of a spot with a target goes on to the end of its attenuation where that lies beyond the target: its four
+// lines and its axis reach the circle there
+TEST(CUTMtledHelperOverlay, theConeOfASpotGoesOnToTheEndOfItsAttenuation)
+{
+	const SCamera camera;
+	CHelperOverlay overlay;
+	// 4 m up, shining down at a target 2 m below it; no light beyond 6 m
+	SViewHelper spot = pointLight(HelperViewNodeBase + 1, NLMISC::CVector(0.f, 0.f, 4.f));
+	spot.Light = HelperLightSpot;
+	spot.Direction = NLMISC::CVector(0.f, 0.f, -1.f);
+	spot.HasTarget = true;
+	spot.Target = NLMISC::CVector(0.f, 0.f, 2.f);
+	spot.AttenuationEnd = 6.f;
+	spot.SpotAngleEnd = 0.3f;
+	overlay.setHelpers(std::vector<SViewHelper>(1, spot));
+	overlay.setKindShown(HelperLight, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	// a point of the cone 4 m from the light, on its side toward -X (between the target and the end of the attenuation)
+	float x = 0.f, y = 0.f, depth = 0.f;
+	ASSERT_TRUE(overlay.project(NLMISC::CVector(-4.f * tanf(0.3f), 0.f, 0.f), x, y, depth));
+	EXPECT_EQ(spot.ViewNode, overlay.pick((int)x, (int)y)) << "the lines of the cone end at the target";
+	// and its axis, 5 m from the light
+	ASSERT_TRUE(overlay.project(NLMISC::CVector(0.f, 0.f, -1.f), x, y, depth));
+	EXPECT_EQ(spot.ViewNode, overlay.pick((int)x, (int)y)) << "the axis ends at the target";
+}
+
+// The lines of a buffer are given to a driver in parts of no more than ViewLinesPerDraw lines, each from its own first
+// vertex: the Direct3D driver takes fewer primitives a call than the cap of its device
+TEST(CUTMtledHelperOverlay, theLinesOfABufferAreDrawnInParts)
+{
+	EXPECT_LT(ViewLinesPerDraw, 65535u) << "the least cap of a Direct3D device, which a draw must stay under";
+	EXPECT_TRUE(viewLineDraws(0, 0).empty());
+	std::vector<SLineDraw> draws = viewLineDraws(0, 10);
+	ASSERT_EQ(1u, draws.size());
+	EXPECT_EQ(0u, draws[0].FirstVertex);
+	EXPECT_EQ(10u, draws[0].Lines);
+	draws = viewLineDraws(0, ViewLinesPerDraw);
+	ASSERT_EQ(1u, draws.size());
+	EXPECT_EQ(ViewLinesPerDraw, draws[0].Lines);
+	// from a vertex that is not the first: the second half of a buffer
+	const uint lines = 2 * ViewLinesPerDraw + 5;
+	draws = viewLineDraws(2 * lines, lines);
+	ASSERT_EQ(3u, draws.size());
+	uint total = 0;
+	for (size_t i = 0; i < draws.size(); ++i)
+	{
+		EXPECT_LE(draws[i].Lines, ViewLinesPerDraw);
+		EXPECT_EQ(2 * lines + 2 * total, draws[i].FirstVertex) << "part " << i << " starts at the vertex after the lines before it";
+		total += draws[i].Lines;
+	}
+	EXPECT_EQ(lines, total);
+	EXPECT_EQ(5u, draws[2].Lines);
+	draws = viewLineDraws(0, 10, 4);
+	ASSERT_EQ(3u, draws.size());
+	EXPECT_EQ(16u, draws[2].FirstVertex) << "the third part starts after the eight lines of the two before it";
+	EXPECT_EQ(2u, draws[2].Lines);
+}

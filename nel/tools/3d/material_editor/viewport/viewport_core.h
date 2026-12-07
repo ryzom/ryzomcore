@@ -28,6 +28,7 @@
 #ifndef NL_MATERIAL_EDITOR_VIEWPORT_CORE_H
 #define NL_MATERIAL_EDITOR_VIEWPORT_CORE_H
 
+#include "viewport/helper_overlay.h"
 #include "viewport/lighting.h"
 #include "viewport/viewport_options.h"
 
@@ -212,6 +213,21 @@ public:
 	void setOverlay(const uint8 *rgba, uint32 width, uint32 height, uint32 stride, sint32 left, sint32 top);
 	void clearOverlay();
 	bool hasOverlay() const { return m_OverlayWidth != 0 && m_OverlayHeight != 0; }
+	/// The helpers the view draws over the scene for the nodes that are no shapes (helper_overlay.h): those of the
+	/// document (its PACS primitives; the scene binding gives them) and those of the lights of the file, which are
+	/// made here from the lighting (setLighting). They are drawn after the scene and before the selection outline,
+	/// are no instances of the scene, and are in every picture of the view but a pick frame (setHelpersEnabled). The
+	/// kinds drawn, the hidden and the selected ones are set on helpers() (the scene binding does).
+	void setDocumentHelpers(const std::vector<SViewHelper> &helpers);
+	CHelperOverlay &helpers() { return m_Helpers; }
+	const CHelperOverlay &helpers() const { return m_Helpers; }
+	/// What the last frame of the view drew of them (a pick frame, which draws none, leaves it).
+	const CHelperOverlay::SCounts &helpersDrawn() const { return m_HelpersDrawn; }
+	/// The helper at a pixel of the view (top row 0), as the view would draw the helpers now: with the camera, the kinds
+	/// shown and the hidden ones of now, not those of the last frame. 0 when none.
+	quint32 pickHelper(int x, int y);
+	/// Off for a frame that is no picture of the view (a pick frame draws codes).
+	void setHelpersEnabled(bool enabled) { m_HelpersEnabled = enabled; }
 	/// The colour of the selection outline (the colour of the flash of the selection) and its thickness in device pixels.
 	static NLMISC::CRGBA outlineColour();
 	float outlineThickness() const;
@@ -346,6 +362,12 @@ private:
 	void drawMaskQuad(NL3D::CMaterial &material, const float offsets[3][2]);
 	/// The overlay over the frame (setOverlay), blended by its alpha.
 	void drawOverlay();
+	/// The helpers of the document and of the lights of the file, given to m_Helpers.
+	void updateHelpers();
+	/// Builds the lines and the icons of the helpers for the camera as it is; false when there is no helper.
+	bool buildHelpers();
+	/// Builds the helpers for the camera of the frame and draws them.
+	void drawHelpers();
 	/// The landscape model in the scene, made with the scene or the bank, its visible zones added.
 	void createLandscape();
 	void destroyLandscape();
@@ -457,6 +479,12 @@ private:
 	bool m_OverlayChanged = false;
 	NL3D::CMaterial m_OverlayMaterial;
 	NL3D::CVertexBuffer m_OverlayVertices;
+
+	/// The helpers: what draws them, those the document gave, whether a frame draws them and what the last drew.
+	CHelperOverlay m_Helpers;
+	std::vector<SViewHelper> m_DocumentHelpers;
+	bool m_HelpersEnabled = true;
+	CHelperOverlay::SCounts m_HelpersDrawn;
 };
 
 #endif // NL_MATERIAL_EDITOR_VIEWPORT_CORE_H
