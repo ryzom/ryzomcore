@@ -65,8 +65,6 @@ CVBDrvInfosD3D::CVBDrvInfosD3D(CDriverD3D *drv, ItVBDrvInfoPtrList it, CVertexBu
 
 // ***************************************************************************
 
-uint vertexCount=0;
-
 CVBDrvInfosD3D::~CVBDrvInfosD3D()
 {
 	H_AUTO_D3D(CVBDrvInfosD3D_CVBDrvInfosD3D)
@@ -88,8 +86,8 @@ CVBDrvInfosD3D::~CVBDrvInfosD3D()
 				Driver->_VertexBufferCache.VertexBuffer = NULL;
 				Driver->touchRenderVariable(&Driver->_VertexBufferCache);
 			}
+			Driver->m_VertexBufferCount--;
 		}
-		vertexCount--;
 		VertexBuffer->Release();
 	}
 
@@ -433,7 +431,7 @@ bool CDriverD3D::activeVertexBuffer(CVertexBuffer& VB)
 			if (!success)
 				return false;
 
-			++vertexCount;
+			++m_VertexBufferCount;
 
 			// Hardware ?
 			info->Hardware = location != CVertexBuffer::RAMResident;

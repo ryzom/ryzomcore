@@ -341,6 +341,8 @@ CDriverD3D::CDriverD3D()
 	_SceneBegun = false;
 	_MaxVertexIndex = 0;
 	_QuadIB = NULL;
+	m_IndexBufferCount = 0;
+	m_VertexBufferCount = 0;
 	_MaxNumPerStageConstantLighted = 0;
 	_MaxNumPerStageConstantUnlighted = 0;
 	D3DXMatrixIdentity(&_D3DMatrixIdentity);
@@ -2008,9 +2010,6 @@ void CDriverD3D::fillDriverReport(CDriverReport &report) const
 }
 
 // ***************************************************************************
-extern uint indexCount;
-extern uint vertexCount;
-
 bool CDriverD3D::release()
 {
 	H_AUTO_D3D(CDriver3D_release);
@@ -2081,9 +2080,10 @@ bool CDriverD3D::release()
 		_HWnd = NULL;
 	}
 
-
-	nlassert (indexCount == 0);
-	nlassert (vertexCount == 0);
+	// IDriver::release deleted the driver infos of every index and vertex buffer of this driver: none of their buffers
+	// is left on the device (the buffers of another driver of the process are its own)
+	nlassert(m_IndexBufferCount == 0);
+	nlassert(m_VertexBufferCount == 0);
 
 	// restore desktop gamma ramp
 	if (_DesktopGammaRampValid)

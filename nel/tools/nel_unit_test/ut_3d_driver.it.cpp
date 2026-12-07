@@ -41,6 +41,7 @@
 #include <nel/3d/mesh.h>
 #include <nel/3d/meshvp_wind_tree.h>
 #include <nel/3d/occlusion_query.h>
+#include <nel/3d/primitive_profile.h>
 #include <nel/3d/scene_user.h>
 #include <nel/3d/scissor.h>
 #include <nel/3d/shape_bank.h>
@@ -1960,21 +1961,33 @@ void checkRawStart(IDriver *drv, const char *driver)
 			setupFrontView(drv, s_Size, s_Size);
 			drv->activeVertexBuffer(vb);
 			const uint32 start = kind.First * kind.Vertices;
+			CPrimitiveProfile before, beforeOut, after, afterOut;
+			drv->profileRenderedPrimitives(before, beforeOut);
+			bool rendered = false;
 			switch (k)
 			{
 			case 0:
-				drv->renderRawPoints(mat, start, drawn);
+				rendered = drv->renderRawPoints(mat, start, drawn);
 				break;
 			case 1:
-				drv->renderRawLines(mat, start, drawn);
+				rendered = drv->renderRawLines(mat, start, drawn);
 				break;
 			case 2:
-				drv->renderRawTriangles(mat, start, drawn);
+				rendered = drv->renderRawTriangles(mat, start, drawn);
 				break;
 			default:
-				drv->renderRawQuads(mat, start, drawn);
+				rendered = drv->renderRawQuads(mat, start, drawn);
 				break;
 			}
+			EXPECT_TRUE(rendered) << driver << ", " << usageNames[u] << ", " << kind.Name;
+			// the profile of the driver counts what a raw draw is given (the quads are counted as quads by the OpenGL
+			// drivers and as two triangles each by the Direct3D driver: not compared)
+			drv->profileRenderedPrimitives(after, afterOut);
+			const uint counted[3] = { after.NPoints - before.NPoints, after.NLines - before.NLines, after.NTriangles - before.NTriangles };
+			for (uint c = 0; c < 3 && k < 3; ++c)
+				EXPECT_EQ(c == k ? drawn : 0u, counted[c])
+				    << driver << ", " << usageNames[u] << ": the profile counts " << counted[c] << " " << kinds[c].Name << " for a draw of " << drawn << " "
+				    << kind.Name;
 			endFrame(drv, picture);
 			savePicture(picture, toString("%s_raw_start_%s_%s.tga", driver, kind.Name, usageNames[u]));
 			for (uint cell = 0; cell < cells; ++cell)
@@ -1998,17 +2011,10 @@ void checkRawStart(IDriver *drv, const char *driver)
 template <TTestDriver D>
 void testRawStart(CDriverIT<D> &)
 {
-	// A driver of its own: the Direct3D driver keeps the index buffer of its quads until it is released, and it stops at
-	// the release of any of its devices while one of them holds an index buffer (the tests after this one release theirs)
-	CTestDriver own;
-	std::string skip, error;
-	if (!own.open(D, s_Size, s_Size, skip, error))
-	{
-		if (!skip.empty())
-			GTEST_SKIP() << skip;
-		FAIL() << error;
-	}
-	checkRawStart(own.driver(), testDriverName(D));
+	// On the driver the tests share: the Direct3D driver keeps the index buffer of its quads until it is released, and
+	// the tests after this one open and release drivers of their own meanwhile, each of which checks at its release
+	// that none of its own buffers is left
+	checkRawStart(CDriverIT<D>::s_Driver->driver(), testDriverName(D));
 }
 
 // ***************************************************************************
