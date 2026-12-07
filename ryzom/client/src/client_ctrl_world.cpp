@@ -1236,6 +1236,8 @@ public:
 	bool late() const { return CTime::getLocalTime() >= m_Deadline; }
 	/// Whether the last grid search found every cell it reaches around its start, the start and its neighbours at most
 	bool closedIn() const { return m_ClosedIn; }
+	/// Gives back what an earlier grid search found of closedIn, when a later one is not taken
+	void restoreClosedIn(bool closedIn) { m_ClosedIn = closedIn; }
 	TTime deadline() const { return m_Deadline; }
 	float radius() const { return m_Radius; }
 	uint tests() const { return m_Tests; }
@@ -1921,6 +1923,8 @@ void joinPoints(CPathPlanner &planner, const std::vector<CPathPoint> &points, NL
 			std::vector<CPathPoint> fineDetour;
 			NLPACS::UGlobalPosition fineEnd;
 			bool finePartial = false;
+			// whether the character is shut in is the first search's to say, unless the finer one is taken
+			const bool closedIn = planner.closedIn();
 			planner.setMargin(0.0f);
 			planner.extendDeadline(s_PathFineBudget);
 			++plan.GridSearches;
@@ -1938,6 +1942,7 @@ void joinPoints(CPathPlanner &planner, const std::vector<CPathPoint> &points, NL
 			else
 			{
 				planner.setMargin(margin);
+				planner.restoreClosedIn(closedIn);
 			}
 		}
 		if (!searched)
