@@ -162,22 +162,25 @@ bool CHarvestPhrase::validate()
 	
 	_BeingProcessed = true;
 
+	// Each refusal tells the player why: a refused first validation ends the quartering without another line, and a
+	// refused validation at the end of the quartering is followed by the line saying it was interrupted (see stop)
+
 	// entities cant harvest if in combat
 	TDataSetRow entityRowId = CPhraseManager::getInstance().getEntityEngagedMeleeBy( _ActorRowId );
 	if (TheDataset.isAccessible(entityRowId))
 	{
-		///\todo david : send message
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "CANT_QUARTER_ENGAGED_IN_MELEE");
 		_BeingProcessed = false;
 		return false;
 	}
 	entityRowId = CPhraseManager::getInstance().getEntityEngagedRangeBy( _ActorRowId );
 	if (TheDataset.isAccessible(entityRowId))
 	{
-		///\todo david : send message
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "CANT_QUARTER_ENGAGED_IN_RANGE");
 		_BeingProcessed = false;
 		return false;
 	}
-	
+
 	CCharacter * player = PlayerManager.getChar(_ActorRowId);
 	if (!player)
 	{
@@ -185,26 +188,27 @@ bool CHarvestPhrase::validate()
 		return false;
 	}
 
+	// Death first: the hit points of a dead player can be below the cost, which is not the reason
 	const sint32 hp = player->currentHp();
+	if (hp <= 0	|| player->isDead())
+	{
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "CANT_QUARTER_WHEN_DEAD");
+		_BeingProcessed = false;
+		return false;
+	}
 	if ( hp < _HPCost  )
 	{
-		///\todo david : send message
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "EGS_TOO_EXPENSIVE_HP");
 		_BeingProcessed = false;
 		return false;
 	}
 	const sint32 sta = player->getScores()._PhysicalScores[ SCORES::stamina ].Current;
 	if ( sta < _StaminaCost  )
 	{
-		///\todo david : send message
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "EGS_TOO_EXPENSIVE_STAMINA");
 		_BeingProcessed = false;
 		return false;
 	}
-	if (hp <= 0	|| player->isDead())
-	{
-		///\todo david : send message
-		_BeingProcessed = false;
-		return false;
-	}	
 
 	/// todo david : test if on mount
 

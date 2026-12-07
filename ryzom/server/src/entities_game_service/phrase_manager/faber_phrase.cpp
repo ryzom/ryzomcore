@@ -224,7 +224,10 @@ bool CFaberPhrase::validate()
 	H_AUTO(CFaberPhrase_validate);
 
 	if ( !CraftSystemEnabled )
+	{
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "CANT_CRAFT_SYSTEM_DISABLED");
 		return false;
+	}
 
 	CCharacter * c = (CCharacter *) CEntityBaseManager::getEntityBasePtr( _ActorRowId );
 	if( c == 0 )
