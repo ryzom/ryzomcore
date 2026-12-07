@@ -100,18 +100,6 @@ namespace {
 using PMAX_EXPORT_IDS::CLASSID_PACS_BOX;
 using PMAX_EXPORT_IDS::CLASSID_PACS_CYL;
 
-// CExportNel::getZRot (nel_mesh_lib/export_collision.cpp): the signed angle in [0, 2pi) from
-// global X to the (Z-flattened, normalized) I axis.
-float getZRot(const NLMISC::CVector &i)
-{
-	NLMISC::CVector n = i;
-	n.z = 0;
-	n.normalize();
-	float cosa = n * NLMISC::CVector::I;
-	float sina = (NLMISC::CVector::I ^ n) * NLMISC::CVector::K;
-	return (sina > 0) ? (float)acos(cosa) : (float)(2.0 * NLMISC::Pi - acos(cosa));
-}
-
 // Decode one PACS primitive node. Returns false (logging why) on any missing piece — the
 // reference exporter's buildPrimitiveBlock clears the WHOLE output block if any single node
 // fails this decode (§ design), so a hard failure here should abort the whole file, not just
@@ -140,34 +128,14 @@ bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrim
 	const float absorbtion = values.Absorbtion;
 	const sint32 userData0 = values.UserData[0], userData1 = values.UserData[1], userData2 = values.UserData[2], userData3 = values.UserData[3];
 
-	// The sizes of the primitive: a box 0 length, 1 width, 2 height; a cylinder 0 radius, 1 height. A size a controller
-	// drives is read at tick 0, the time the node's matrix below is read at (the reference exporter plugin reads both
-	// at the scene's current time)
-	float size[3];
-	bool sizeAnimated = false;
-	if (!prim->sizeAt0(size, err, &sizeAnimated)) return false;
-	if (sizeAnimated)
+	// Where the primitive is and how large, at tick 0 (MAXSCENE::pacsPlacement: the view of the Material Editor draws
+	// the primitive from the same function)
+	MAXSCENE::SPacsPlacement placement;
+	if (!MAXSCENE::pacsPlacement(node, tmCache, placement, err)) return false;
+	if (placement.SizeAnimated)
 		fprintf(stderr, "WARNING: PACS primitive '%s': its size is animated; the size at tick 0 is exported (of a Bezier track the key at or before it)\n",
 		    ucstring(node.userName()).toUtf8().c_str());
-
-	float height, length0, length1, orientation;
-	NLMISC::CMatrix mt;
-	MAXMATH::Matrix3M nodeTM = MAXSCENE::getNodeTM(&node, tmCache);
-	MAXSCENE::convertMatrix(mt, nodeTM);
-	if (isBox)
-	{
-		height = size[2];
-		length0 = size[1]; // box.width
-		length1 = size[0]; // box.length
-		orientation = getZRot(mt.getI());
-	}
-	else
-	{
-		height = size[1];
-		length0 = size[0]; // cylinder.radius
-		length1 = 0.0f;
-		orientation = 0.0f;
-	}
+	const float height = placement.Height, length0 = placement.Length[0], length1 = placement.Length[1], orientation = placement.Orientation;
 
 	desc.Length[0] = length0;
 	desc.Length[1] = length1;
@@ -186,7 +154,7 @@ bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrim
 	desc.Obstacle = obstacle;
 	desc.OcclusionMask = (uint32)occlusionMask;
 	desc.CollisionMask = (uint32)collisionMask;
-	desc.Position = mt.getPos();
+	desc.Position = placement.Position;
 	desc.Orientation = orientation;
 	desc.UserData = ((uint64)(uint16)userData0) | (((uint64)(uint16)userData1) << 16)
 		| (((uint64)(uint16)userData2) << 32) | (((uint64)(uint16)userData3) << 48);

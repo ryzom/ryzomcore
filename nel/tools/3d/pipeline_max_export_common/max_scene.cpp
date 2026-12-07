@@ -37,6 +37,7 @@
 #include "../pipeline_max/builtin/reference_maker.h"
 #include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/builtin/control_transform.h"
+#include "../pipeline_max/builtin/nel_objects.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -330,6 +331,65 @@ void convertMatrix(NLMISC::CMatrix &nelMatrix, const Matrix3M &maxMatrix)
 	nelMatrix.identity();
 	nelMatrix.setRot(I, J, K);
 	nelMatrix.setPos(P);
+}
+
+// CExportNel::getZRot (nel_mesh_lib/export_collision.cpp): the signed angle in [0, 2pi) from
+// global X to the (Z-flattened, normalized) I axis.
+static float getZRot(const NLMISC::CVector &i)
+{
+	NLMISC::CVector n = i;
+	n.z = 0;
+	n.normalize();
+	float cosa = n * NLMISC::CVector::I;
+	float sina = (NLMISC::CVector::I ^ n) * NLMISC::CVector::K;
+	return (sina > 0) ? (float)acos(cosa) : (float)(2.0 * NLMISC::Pi - acos(cosa));
+}
+
+bool pacsPlacement(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPacsPlacement &placement, std::string &err)
+{
+	using namespace PIPELINE::MAX;
+	using namespace PIPELINE::MAX::BUILTIN;
+	// The object of the node, read through the library's class of the PACS primitives
+	CSceneClass *obj = dynamic_cast<CSceneClass *>(node.getReference(1));
+	if (!obj)
+	{
+		err = "node has no object reference";
+		return false;
+	}
+	CNelPacsPrimitive *prim = dynamic_cast<CNelPacsPrimitive *>(obj);
+	if (!prim)
+	{
+		err = "not a PACS primitive";
+		return false;
+	}
+	placement.Box = prim->isBox();
+
+	// The sizes of the primitive: a box 0 length, 1 width, 2 height; a cylinder 0 radius, 1 height. A size a controller
+	// drives is read at tick 0, the time the node's matrix below is read at (the reference exporter plugin reads both
+	// at the scene's current time)
+	float size[3];
+	placement.SizeAnimated = false;
+	if (!prim->sizeAt0(size, err, &placement.SizeAnimated)) return false;
+
+	NLMISC::CMatrix mt;
+	MAXMATH::Matrix3M nodeTM = getNodeTM(&node, cache);
+	convertMatrix(mt, nodeTM);
+	if (placement.Box)
+	{
+		placement.Height = size[2];
+		placement.Length[0] = size[1]; // box.width
+		placement.Length[1] = size[0]; // box.length
+		placement.Orientation = getZRot(mt.getI());
+	}
+	else
+	{
+		placement.Height = size[1];
+		placement.Length[0] = size[0]; // cylinder.radius
+		placement.Length[1] = 0.0f;
+		placement.Orientation = 0.0f;
+	}
+	placement.Position = mt.getPos();
+	return true;
 }
 
 } /* namespace MAXSCENE */

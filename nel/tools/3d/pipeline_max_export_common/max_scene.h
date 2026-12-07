@@ -40,6 +40,7 @@
 #include <nel/misc/class_id.h>
 
 #include <map>
+#include <string>
 
 #include "max_math.h"
 
@@ -108,6 +109,40 @@ void decompMatrix(NLMISC::CVector &nelScale, NLMISC::CQuat &nelRot, NLMISC::CVec
 // the reference does — identity() then setRot(I,J,K) then setPos(P) — so the CMatrix carries the
 // same state bits (MAT_ROT|MAT_SCALEANY, MAT_TRANS when |P|>0) the .skel/.shape serializers key on.
 void convertMatrix(NLMISC::CMatrix &nelMatrix, const MAXMATH::Matrix3M &maxMatrix);
+
+// Where a PACS primitive of the scene is and how large, as the collision takes it (NLPACS::CPrimitiveDesc): a
+// primitive is upright whatever its node is turned by, a box is turned about Z by the angle of the I axis of its
+// node, and the height goes up from the position. The sizes are those of tick 0, the time the matrix of the node is
+// read at.
+struct SPacsPlacement
+{
+	// A box (NLPACS::UMovePrimitive::_2DOrientedBox), else a cylinder (_2DOrientedCylinder)
+	bool Box;
+	// A box: its width and its length (the size along its own X and Y once turned by Orientation); a cylinder: its
+	// radius, and 0
+	float Length[2];
+	float Height;
+	// The turn about Z in [0, 2pi); 0 for a cylinder
+	float Orientation;
+	NLMISC::CVector Position;
+	// A controller drives a size: Length and Height are its values at tick 0
+	bool SizeAnimated;
+
+	SPacsPlacement()
+	    : Box(false)
+	    , Height(0.f)
+	    , Orientation(0.f)
+	    , Position(NLMISC::CVector::Null)
+	    , SizeAnimated(false)
+	{
+		Length[0] = Length[1] = 0.f;
+	}
+};
+
+// The placement of the PACS primitive a node holds. False with the reason for a node whose object is no PACS
+// primitive, or whose sizes cannot be read. The PACS primitive export and the view of the Material Editor both take
+// it from here, so that what is drawn is what is written.
+bool pacsPlacement(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPacsPlacement &placement, std::string &err);
 
 } /* namespace MAXSCENE */
 
