@@ -278,7 +278,8 @@ bool CDriverD3D::renderRawLines(CMaterial& mat, uint32 firstIndex, uint32 numLin
 bool CDriverD3D::renderRawTriangles(CMaterial& mat, uint32 firstIndex, uint32 numTris)
 {
 	H_AUTO_D3D(CDriverD3D_renderRawTriangles)
-	if (!renderPrimitives(D3DPT_TRIANGLELIST, 3, mat, 3 * firstIndex, numTris)) return false;
+	// firstIndex is the first vertex of the first triangle (IDriver::renderRawTriangles)
+	if (!renderPrimitives(D3DPT_TRIANGLELIST, 3, mat, firstIndex, numTris)) return false;
 	// Stats
 	_PrimitiveProfileIn.NTriangles += numTris;
 	_PrimitiveProfileOut.NTriangles += numTris*_CurrentShaderPassCount;

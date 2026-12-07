@@ -791,15 +791,16 @@ public:
 	/** Render lines with previously setuped VertexBuffer / Matrixes.
 	 *  Lines are stored as a sequence in the vertex buffer.
 	 *  \param mat is the material to use during this rendering
-	 *  \param startVertex is the first vertex to use during this rendering.
-	 *  \param numLine is the number of line to render.
+	 *  \param startVertex is the first vertex to use during this rendering: a vertex of the buffer, not a number of lines.
+	 *  \param numLines is the number of line to render.
 	 */
-	virtual bool			renderRawLines(CMaterial &mat, uint32 startVertex, uint32 numTri) = 0;
+	virtual bool renderRawLines(CMaterial &mat, uint32 startVertex, uint32 numLines) = 0;
 
 	/** Render triangles with previously setuped VertexBuffer / Matrixes.
 	 *  Triangles are stored as a sequence in the vertex buffer.
 	 *  \param mat is the material to use during this rendering
-	 *  \param startVertex is the first vertex to use during this rendering.
+	 *  \param startVertex is the first vertex to use during this rendering: a vertex of the buffer, not a number of
+	 *  triangles.
 	 *  \param numTri is the number of triangle to render.
 	 */
 	virtual bool			renderRawTriangles(CMaterial &mat, uint32 startVertex, uint32 numTri) = 0;
