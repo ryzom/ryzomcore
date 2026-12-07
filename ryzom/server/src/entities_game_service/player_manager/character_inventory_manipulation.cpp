@@ -299,9 +299,18 @@ void CCharacter::itemPickup( const NLMISC::CEntityId& entity, bool harvest )
 
 		// The looted corpse is known once the loot opens: set before, it replaced the corpse of a quartering still open
 		if (pickUpItem(entity))
+		{
 			harvestedEntity(entity);
+
+			// The client cleared the items its window showed as it opened its loot window. The items of this loot can be
+			// the same in the same slots (the same corpse again, or one with the same loot), which the server does not send
+			// again as they did not change: the mode sent again makes the client show the temporary inventory as it is
+			resendTempInventoryMode();
+		}
 		else
+		{
 			closeRefusedTempInventoryWindow();
+		}
 		return;
 	}
 	
