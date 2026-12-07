@@ -768,9 +768,12 @@
                         <group id="inside" sizeref="w" posref="TL TL" y="-4" child_resize_h="true" child_resize_hmargin="6">
                                 <view type="text" id="pvp_clan_desc" posref="MM MM" x="0" y="0" color="255 255 255 255" fontsize="12" shadow="true" multi_line="true" multi_line_space="0" line_maxw="250" hardtext="uiJoinClanProposalDesc" />
                         </group>
+                        <!-- The clan buttons are hidden: their action handler pvp_clan_join is commented out (action_handler_game.cpp), as is
+                             the PVP_VERSUS:CHOOSE_CLAN impulse that opens this window and names the clans (net_manager.cpp). Revive them together.
                         <ctrl style="text_button_16" id="neutral" posref="BL TL" posparent="inside" onclick_l="pvp_clan_join" params_l="neutral" hardtext="uiPvpClanNeutral" />
                         <ctrl style="text_button_16" id="clan1" posref="BM TM" posparent="inside" onclick_l="pvp_clan_join" params_l="clan1" />
                         <ctrl style="text_button_16" id="clan2" posref="BR TR" posparent="inside" onclick_l="pvp_clan_join" params_l="clan2" />
+                        -->
                 </group>
         </group>
         <tree node="join_pvp_clan_proposal" />
