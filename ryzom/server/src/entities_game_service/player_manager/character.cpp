@@ -11963,16 +11963,7 @@ void CCharacter::clearBotGift()
 static void processStepAddedEvents(CCharacter *user, std::list<CMissionEvent *> &eventList)
 {
 	eventList.pop_front();
-	while (!eventList.empty())
-	{
-		std::list<CMissionEvent *> oneEvent;
-		oneEvent.push_back(eventList.front());
-		eventList.pop_front();
-		if (MissionSystemEnabled)
-			user->processMissionEventList(oneEvent, true, CAIAliasTranslator::Invalid);
-		else
-			delete oneEvent.front();
-	}
+	user->processHeapMissionEvents(eventList);
 }
 
 //-----------------------------------------------
@@ -13167,12 +13158,16 @@ bool CCharacter::processMissionEventList( std::list< CMissionEvent* > & eventLis
 			delete ( CMissionEvent *) ( eventList.front() );
 			eventList.pop_front();
 
-			// If the mission is not for guild members we just instanciate it
+			// If the mission is not for guild members we just instanciate it. The events after the add mission event are
+			// this character's: the instanciation of a solo or team mission processes them with this character, before
+			// the events of its initial actions; the others are processed below
 			if (!missionForGuild)
 				CMissionManager::getInstance()->instanciateMission(this, mission, giver, eventList, mainMission);
 			else
 			{
-				// We find the guild and each guild members and we instanciate the mission for them
+				// We find the guild and each guild members and we instanciate the mission for them. Each member's mission
+				// is instanciated with a list of its own: its events are the member's, the events after the add mission
+				// event stay this character's
 				if (guild)
 				{
 					for ( std::map<EGSPD::TCharacterId, EGSPD::CGuildMemberPD*>::iterator it = guild->getMembersBegin();
@@ -13184,7 +13179,9 @@ bool CCharacter::processMissionEventList( std::list< CMissionEvent* > & eventLis
 							nlwarning( "<MISSIONS>cant find user %s", it->first.toString().c_str() );
 							continue;
 						}
-						CMissionManager::getInstance()->instanciateMission(guildUser, mission, giver, eventList, mainMission);
+						std::list<CMissionEvent *> memberEvents;
+						CMissionManager::getInstance()->instanciateMission(guildUser, mission, giver, memberEvents, mainMission);
+						guildUser->processHeapMissionEvents(memberEvents);
 					}
 				}
 			}
@@ -13262,6 +13259,25 @@ bool CCharacter::processMissionEvent( CMissionEvent & event, TAIAlias alias )
 	std::list< CMissionEvent * > eventList;
 	eventList.push_back( &event );
 	return processMissionEventList( eventList, false, alias );
+}
+
+//-----------------------------------------------
+// processHeapMissionEvents : each event goes to the missions of the character, its team and its guild in a list of its
+// own, as through processMissionEvent: the events it causes come before the next one. processMissionEventList frees it,
+// an AddMission event included, which it frees before instanciating the mission
+//-----------------------------------------------
+void CCharacter::processHeapMissionEvents(std::list<CMissionEvent *> &eventList)
+{
+	while (!eventList.empty())
+	{
+		std::list<CMissionEvent *> oneEvent;
+		oneEvent.push_back(eventList.front());
+		eventList.pop_front();
+		if (MissionSystemEnabled)
+			processMissionEventList(oneEvent, true, CAIAliasTranslator::Invalid);
+		else
+			delete oneEvent.front();
+	}
 }
 
 //-----------------------------------------------

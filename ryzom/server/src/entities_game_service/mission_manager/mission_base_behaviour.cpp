@@ -951,14 +951,10 @@ void CMissionBaseBehaviour::onFailure(bool ignoreJumps,bool sendMessage)
 			CCharacter * user = getMainEntity();
 			if (user)
 			{
-				// the events can remove this mission (the overrides of onFailure check it too)
+				// the events can remove this mission (the overrides of onFailure check it too). Each is freed once: the
+				// add mission event of a spawn_mission is freed by its processing
 				NLMISC::CRefPtr<CMissionBaseBehaviour> self = this;
-				while( !eventList.empty() )
-				{
-					user->processMissionEvent( *eventList.front() );
-					delete eventList.front();
-					eventList.pop_front();
-				}
+				user->processHeapMissionEvents(eventList);
 				if (self == NULL)
 					return;
 			}
@@ -1572,14 +1568,10 @@ void CMissionBaseBehaviour::applyPlayerReconnectHandler()
 			CCharacter * user = getMainEntity();
 			if (user != NULL)
 			{
-				// the events can end and remove this mission
+				// the events can end and remove this mission. Each is freed once: the add mission event of a spawn_mission
+				// is freed by its processing
 				NLMISC::CRefPtr<CMissionBaseBehaviour> self = this;
-				while (!eventList.empty())
-				{
-					user->processMissionEvent(*eventList.front());
-					delete eventList.front();
-					eventList.pop_front();
-				}
+				user->processHeapMissionEvents(eventList);
 				if (self == NULL)
 					return;
 			}
@@ -1646,14 +1638,10 @@ void CMissionBaseBehaviour::applyCrashHandler(bool EGSCrash, const std::vector<s
 			CCharacter * user = getMainEntity();
 			if (user)
 			{
-				// the events can end and remove this mission
+				// the events can end and remove this mission. Each is freed once: the add mission event of a spawn_mission
+				// is freed by its processing
 				NLMISC::CRefPtr<CMissionBaseBehaviour> self = this;
-				while( !eventList.empty() )
-				{
-					user->processMissionEvent( *eventList.front() );
-					delete eventList.front();
-					eventList.pop_front();
-				}
+				user->processHeapMissionEvents(eventList);
 				if (self == NULL)
 					return;
 			}

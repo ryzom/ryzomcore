@@ -969,7 +969,7 @@ bool CMissionManager::instanciateMission(CCharacter* user,TAIAlias  alias, TAIAl
 	inst->setMainMissionTemplateId(mainMission);
 
 	STL_ALLOC_TEST
-	initInstanciatedMission(inst, eventList);
+	initInstanciatedMission(inst, eventList, user);
 	MISDBG("%s end (ok)", sDebugPrefix.c_str());
 	return true;
 }// CMissionManager::instanciateMission
@@ -1586,16 +1586,9 @@ void CMissionManager::dynChatChoice( CCharacter * user, const TDataSetRow & botR
 					if (updateJournal)
 						inst->updateUsersJournalEntry();
 
-					// Process events whatever happened (even if mission fails or complete)
-					while( !eventList.empty() )
-					{
-						CMissionEvent::TMissionEventType t = eventList.front()->Type; // Backup the type
-						user->processMissionEvent( *eventList.front() );
-						// after processMissionEvent the event pointer is deleted ONLY if its an "AddMission Event"
-						if ( t != CMissionEvent::AddMission ) // special case to avoid recursive call in processMissionEvent
-							delete eventList.front();
-						eventList.pop_front();
-					}
+					// Process events whatever happened (even if mission fails or complete). Each is freed once, an
+					// "AddMission Event" included, which the processing frees before it instanciates the mission
+					user->processHeapMissionEvents(eventList);
 
                     break; // stop we found the jump point selected
                 }
@@ -1834,9 +1827,10 @@ inline void CMissionManager::openDynChat( CCharacter * user,const CCreature * bo
 	CharacterDynChatBeginEnd.DynChatStart.push_back( bot->getEntityRowId() );
 }
 
-inline void CMissionManager::initInstanciatedMission(CMission * inst, std::list< CMissionEvent * > & eventList)
+inline void CMissionManager::initInstanciatedMission(CMission * inst, std::list< CMissionEvent * > & eventList, CCharacter * user)
 {
 	nlassert(inst);
+	nlassert(user);
 	CMissionTemplate* templ = getTemplate( inst->getTemplateId() );
 	nlassert(templ);
 
@@ -1894,23 +1888,15 @@ inline void CMissionManager::initInstanciatedMission(CMission * inst, std::list<
 		}
 		else
 		{
-			CCharacter * user = inst->getMainEntity();
-			if (user)
-			{
-				while( !eventList.empty() )
-				{
-					if ( eventList.front()->Type != CMissionEvent::AddMission )
-					{
-						user->processMissionEvent(* eventList.front() );
-						delete eventList.front();
-					}
-					else
-					{
-						user->processMissionEvent(* eventList.front() );
-					}
-					eventList.pop_front();
-				}
-			}
+			// The events are those of the character the mission is instanciated for: those its processing added before the
+			// add mission event (such as the MissionDone of the mission that spawned this one, or a second spawned mission),
+			// and those of the initial actions. They are not the main entity's: for a team mission that is the leader, who
+			// would get the spawned missions and whose missions would see the MissionDone instead of the character's.
+			// The events can remove the new mission: its steps are then not activated
+			NLMISC::CRefPtr<CMissionBaseBehaviour> self = inst;
+			user->processHeapMissionEvents(eventList);
+			if (self == NULL)
+				return;
 		}
 		break;
 	}

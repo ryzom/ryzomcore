@@ -1424,6 +1424,9 @@ public:
 	/// if deleteEvent is true, the first event is deleted
 	bool processMissionEventList( std::list< CMissionEvent* > & eventList, bool deleteEvent ,TAIAlias alias );
 	bool processMissionEvent( CMissionEvent & event, TAIAlias alias = CAIAliasTranslator::Invalid);
+	/// process each event of the list on its own, as processMissionEvent does, and free it: the events of the list are
+	/// allocated on the heap (an AddMission event among them is freed only once). The list is empty after the call
+	void processHeapMissionEvents( std::list< CMissionEvent* > & eventList );
 	// process a mission event and if not processed check if it can unblock steps for other teammate
 	bool processMissionEventWithTeamMate( CMissionEvent & event, TAIAlias alias = CAIAliasTranslator::Invalid);
 	// process a mission event multiple times, until all matching steps are done. Return the number of matching steps for which processMissionEvent() returned true.

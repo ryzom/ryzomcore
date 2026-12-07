@@ -283,7 +283,9 @@ private:
 	void addMonoMission( CMission * mission );
 	void closeDynChat( CCharacter * user, const TDataSetRow & botRow );
 	void openDynChat( CCharacter * user,const CCreature * bot,CMissionStepDynChat * dynChat, const NLMISC::CEntityId & giverId );
-	void initInstanciatedMission(CMission * inst, std::list< CMissionEvent * > & eventList);
+	/// launch the initial actions of a new mission; the events of the list are processed with the character the mission is
+	/// instanciated for (user), and the events of the activation of its first steps are left in the list
+	void initInstanciatedMission(CMission * inst, std::list< CMissionEvent * > & eventList, CCharacter * user);
 
 	/// ctor
 	CMissionManager();	
