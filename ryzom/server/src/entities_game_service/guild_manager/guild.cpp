@@ -789,9 +789,7 @@ bool CGuild::processMissionEvent( CMissionEvent & event, TAIAlias alias)
 	listEvents.pop_front();
 	if (listEvents.empty())
 		return processed;
-	CCharacter *user = PlayerManager.getOnlineChar(getHighestGradeOnlineUser());
-	for (std::map<EGSPD::TCharacterId, EGSPD::CGuildMemberPD *>::iterator it = getMembersBegin(); user == NULL && it != getMembersEnd(); ++it)
-		user = PlayerManager.getOnlineChar(it->first);
+	CCharacter *user = getMissionEventsMember();
 	if (user != NULL)
 	{
 		user->processMissionEventList(listEvents, true, CAIAliasTranslator::Invalid);
@@ -804,6 +802,15 @@ bool CGuild::processMissionEvent( CMissionEvent & event, TAIAlias alias)
 			delete *it;
 	}
 	return processed;
+}
+
+//----------------------------------------------------------------------------
+CCharacter *CGuild::getMissionEventsMember() const
+{
+	CCharacter *user = PlayerManager.getOnlineChar(getHighestGradeOnlineUser());
+	for (std::map<EGSPD::TCharacterId, EGSPD::CGuildMemberPD *>::const_iterator it = getMembersBegin(); user == NULL && it != getMembersEnd(); ++it)
+		user = PlayerManager.getOnlineChar(it->first);
+	return user;
 }
 
 //----------------------------------------------------------------------------

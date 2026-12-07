@@ -144,8 +144,9 @@ public:
 	virtual void updateUsersJournalEntry() = 0;
 	/// stop all children missions that have the same taker
 	virtual void stopChildren() = 0;
-	/// On failure processing
-	virtual void onFailure(bool ignoreJumps,bool sendMessage = true);
+	/// On failure processing: the failure actions (launchFailureActions), the processing state they leave, then the
+	/// events they left (processHandlerEvents)
+	virtual void onFailure(bool ignoreJumps, bool sendMessage = true) = 0;
 	/// take the entity that waits for the mission out of the queue the mission is in (between its queue_start and
 	/// queue_end steps), when the mission fails or is removed. owner is the character of a solo mission: while the
 	/// character is loaded, it is not the main entity yet.
@@ -187,6 +188,18 @@ public:
 	void updateEncyclopedia();
 	
 protected:
+	/// launch the failure actions of the mission and the failure of its steps. When they leave the processing state
+	/// Normal their events are processed. After a jump, a fail or an end the events (of the actions, and of the
+	/// activation of the steps jumped to) stay in the list, to be processed once the caller has handled the processing
+	/// state: processEvent launches the actions of a step of this mission only in the state Normal
+	void launchFailureActions(bool ignoreJumps, std::list<CMissionEvent *> &eventList);
+	/// the character who processes the events of the actions of the handlers of this mission (failure, crash, player
+	/// reconnect): the main entity, or for a guild mission a member online. NULL when there is none
+	CCharacter *getHandlerEventsUser();
+	/// process those events (allocated on the heap) with that character, each on its own, or free them with a warning
+	/// when there is none. Nothing of the mission is used: the events can remove it. The list is empty after the call
+	static void processHandlerEvents(CCharacter *user, std::list<CMissionEvent *> &eventList, TAIAlias missionAlias);
+
 	/// monitoring: the user is not of the mission, but the CSR that monitors the missions of the character who has it.
 	/// Its entry has no compass, and its texts are made for the CSR as if the mission were its own: a text with the
 	/// name of the player has the name of the CSR.

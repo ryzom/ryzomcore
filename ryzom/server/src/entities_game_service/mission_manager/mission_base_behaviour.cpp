@@ -31,6 +31,8 @@
 #include "mission_manager/mission_guild.h"
 #include "mission_manager/mission_solo.h"
 #include "mission_manager/mission_team.h"
+#include "guild_manager/guild_manager.h"
+#include "guild_manager/guild.h"
 #include "player_manager/character.h"
 #include "player_manager/character_encyclopedia.h"
 #include "primitives_parser.h"
@@ -872,7 +874,35 @@ void CMissionBaseBehaviour::setFailureFlag()
 }
 
 //----------------------------------------------------------------------------
-void CMissionBaseBehaviour::onFailure(bool ignoreJumps,bool sendMessage)
+CCharacter *CMissionBaseBehaviour::getHandlerEventsUser()
+{
+	CMissionGuild *guildMission = dynamic_cast<CMissionGuild *>(_Mission);
+	if (guildMission == NULL)
+		return getMainEntity();
+	// the highest grade member may be offline: the events go to a member online, as those of a guild mission's step
+	CGuild *guild = CGuildManager::getInstance()->getGuildFromId(guildMission->getGuildId());
+	return guild != NULL ? guild->getMissionEventsMember() : NULL;
+}
+
+//----------------------------------------------------------------------------
+void CMissionBaseBehaviour::processHandlerEvents(CCharacter *user, std::list<CMissionEvent *> &eventList, TAIAlias missionAlias)
+{
+	if (eventList.empty())
+		return;
+	if (user != NULL)
+	{
+		user->processHeapMissionEvents(eventList);
+		return;
+	}
+	nlwarning("<MISSIONS> mission %s: no character online for the %u events of its failure, crash or player reconnect actions, they are dropped",
+	    CPrimitivesParser::aliasToString(missionAlias).c_str(), (uint)eventList.size());
+	for (std::list<CMissionEvent *>::iterator it = eventList.begin(); it != eventList.end(); ++it)
+		delete *it;
+	eventList.clear();
+}
+
+//----------------------------------------------------------------------------
+void CMissionBaseBehaviour::launchFailureActions(bool ignoreJumps, std::list<CMissionEvent *> &eventList)
 {
 	CMissionTemplate * templ = CMissionManager::getInstance()->getTemplate( _Mission->getTemplateId() );
 	nlassert(templ);
@@ -921,7 +951,6 @@ void CMissionBaseBehaviour::onFailure(bool ignoreJumps,bool sendMessage)
 	MISDBG("miss:%s onFailure : mission failed", CPrimitivesParser::aliasToString(templ->Alias).c_str());
 	uint32 index = _Mission->getFailureIndex();
 
-	std::list< CMissionEvent* > eventList;
 	if( index < templ->FailureActions.size() )
 	{
 		for ( uint i = 0; getProcessingState() == CMissionBaseBehaviour::Normal && i< templ->FailureActions[index].size() ; i++ )
@@ -932,33 +961,12 @@ void CMissionBaseBehaviour::onFailure(bool ignoreJumps,bool sendMessage)
 	}
 	if ( getProcessingState() == CMissionBaseBehaviour::Normal )
 	{
-		if ( templ->Type == MISSION_DESC::Guild )
-		{
-			CMissionGuild * mission = dynamic_cast<CMissionGuild *>(_Mission);
-			if ( mission )
-			{
-				while( !eventList.empty() )
-				{
-					/// todo guild missions
-					//guild->processGuildSpecificEvent( *(eventList.front()) );
-					delete eventList.front();
-					eventList.pop_front();
-				}
-			}
-		}
-		else
-		{
-			CCharacter * user = getMainEntity();
-			if (user)
-			{
-				// the events can remove this mission (the overrides of onFailure check it too). Each is freed once: the
-				// add mission event of a spawn_mission is freed by its processing
-				NLMISC::CRefPtr<CMissionBaseBehaviour> self = this;
-				user->processHeapMissionEvents(eventList);
-				if (self == NULL)
-					return;
-			}
-		}
+		// the events can remove this mission (the overrides of onFailure check it too). Each is freed once: the add
+		// mission event of a spawn_mission is freed by its processing. Those of a guild mission go to a member online
+		NLMISC::CRefPtr<CMissionBaseBehaviour> self = this;
+		processHandlerEvents(getHandlerEventsUser(), eventList, templ->Alias);
+		if (self == NULL)
+			return;
 	}
 
 	_Mission->setFailureIndex( 0xFFFFFFFF );
@@ -1547,35 +1555,17 @@ void CMissionBaseBehaviour::applyPlayerReconnectHandler()
 						i < templ->PlayerReconnectHandlers[index].Actions.size(); i++ )
 			templ->PlayerReconnectHandlers[index].Actions[i]->launch(_Mission,eventList);
 	}
+	// the character who processes the events, taken before the failure below can remove this mission
+	CCharacter *eventsUser = getHandlerEventsUser();
+	const TAIAlias missionAlias = templ->Alias;
 	if (getProcessingState() == CMissionBaseBehaviour::Normal)
 	{
-		if (templ->Type == MISSION_DESC::Guild)
-		{
-			CMissionGuild * mission = dynamic_cast<CMissionGuild *>(_Mission);
-			if (mission != NULL)
-			{
-				while( !eventList.empty() )
-				{
-					/// todo guild missions
-					//guild->processGuildSpecificEvent( *(eventList.front()) );
-					delete eventList.front();
-					eventList.pop_front();
-				}
-			}
-		}
-		else
-		{
-			CCharacter * user = getMainEntity();
-			if (user != NULL)
-			{
-				// the events can end and remove this mission. Each is freed once: the add mission event of a spawn_mission
-				// is freed by its processing
-				NLMISC::CRefPtr<CMissionBaseBehaviour> self = this;
-				user->processHeapMissionEvents(eventList);
-				if (self == NULL)
-					return;
-			}
-		}
+		// the events can end and remove this mission. Each is freed once: the add mission event of a spawn_mission is
+		// freed by its processing. Those of a guild mission go to a member online
+		NLMISC::CRefPtr<CMissionBaseBehaviour> self = this;
+		processHandlerEvents(eventsUser, eventList, missionAlias);
+		if (self == NULL)
+			return;
 	}
 
 	// set processing state to normal except if the state is complete
@@ -1592,6 +1582,11 @@ void CMissionBaseBehaviour::applyPlayerReconnectHandler()
 	{
 		_ProcessingState = Normal;
 	}
+
+	// After a jump, a fail or an end, the events of the actions and of the activation of the steps jumped to are processed
+	// once the processing state is handled, as after a dyn chat answer: in the state of the jump, a step of this mission
+	// that they end would end without its actions
+	processHandlerEvents(eventsUser, eventList, missionAlias);
 }
 
 // ****************************************************************************
@@ -1617,35 +1612,17 @@ void CMissionBaseBehaviour::applyCrashHandler(bool EGSCrash, const std::vector<s
 				templ->CrashHandlers[index].Actions[i]->launch(_Mission,eventList);
 		}
 	}
+	// the character who processes the events, taken before the failure below can remove this mission
+	CCharacter *eventsUser = getHandlerEventsUser();
+	const TAIAlias missionAlias = templ->Alias;
 	if ( getProcessingState() == CMissionBaseBehaviour::Normal )
 	{
-		if ( templ->Type == MISSION_DESC::Guild )
-		{
-			CMissionGuild * mission = dynamic_cast<CMissionGuild *>(_Mission);
-			if ( mission )
-			{
-				while( !eventList.empty() )
-				{
-					/// todo guild missions
-					//guild->processGuildSpecificEvent( *(eventList.front()) );
-					delete eventList.front();
-					eventList.pop_front();
-				}
-			}
-		}
-		else
-		{
-			CCharacter * user = getMainEntity();
-			if (user)
-			{
-				// the events can end and remove this mission. Each is freed once: the add mission event of a spawn_mission
-				// is freed by its processing
-				NLMISC::CRefPtr<CMissionBaseBehaviour> self = this;
-				user->processHeapMissionEvents(eventList);
-				if (self == NULL)
-					return;
-			}
-		}
+		// the events can end and remove this mission. Each is freed once: the add mission event of a spawn_mission is
+		// freed by its processing. Those of a guild mission go to a member online
+		NLMISC::CRefPtr<CMissionBaseBehaviour> self = this;
+		processHandlerEvents(eventsUser, eventList, missionAlias);
+		if (self == NULL)
+			return;
 	}
 
 	// set processing state to normal except if the state is complete
@@ -1662,6 +1639,11 @@ void CMissionBaseBehaviour::applyCrashHandler(bool EGSCrash, const std::vector<s
 	{
 		_ProcessingState = Normal;
 	}
+
+	// After a jump, a fail or an end, the events of the actions and of the activation of the steps jumped to are processed
+	// once the processing state is handled, as after a dyn chat answer: in the state of the jump, a step of this mission
+	// that they end would end without its actions
+	processHandlerEvents(eventsUser, eventList, missionAlias);
 }
 
 bool CMissionBaseBehaviour::checkConsistencyWithTemplate()

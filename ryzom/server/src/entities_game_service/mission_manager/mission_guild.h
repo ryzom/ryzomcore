@@ -33,6 +33,7 @@ public:
 	CMissionGuild() : _Chained(false) { }
 
 	inline void setGuild( uint32 guildId );
+	uint32 getGuildId() const { return _GuildId; }
 	/// override
 	void updateUsersJournalEntry() NL_OVERRIDE;
 	/// override

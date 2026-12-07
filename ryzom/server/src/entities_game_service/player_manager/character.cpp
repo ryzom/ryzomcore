@@ -13188,7 +13188,10 @@ bool CCharacter::processMissionEventList( std::list< CMissionEvent* > & eventLis
 						CCharacter * guildUser = PlayerManager.getChar( it->first );
 						if ( !guildUser )
 						{
-							nlwarning( "<MISSIONS>cant find user %s", it->first.toString().c_str() );
+							// a member whose account is not connected is offline and gets no mission; a member that
+							// its connected account does not have is an error
+							if (PlayerManager.getPlayer(PlayerManager.getPlayerId(it->first)) != NULL)
+								nlwarning("<MISSIONS> guild member %s is not a character of its connected account", it->first.toString().c_str());
 							continue;
 						}
 						std::list<CMissionEvent *> memberEvents;

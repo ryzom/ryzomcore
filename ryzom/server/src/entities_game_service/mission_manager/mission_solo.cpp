@@ -161,11 +161,17 @@ void CMissionSolo::onFailure(bool ignoreJumps, bool sendMessage)
 {
 	CMissionTemplate * templ = CMissionManager::getInstance()->getTemplate( _Mission->getTemplateId() );
 	nlassert(templ);
-	// the events of the failure actions can remove this mission
+	// the events of the failure actions can remove this mission. After a jump, a fail or an end they are left in the list,
+	// and processed once the processing state is handled. The character is taken first: forceSuccess can remove the mission
 	NLMISC::CRefPtr<CMissionBaseBehaviour> self = this;
-	CMission::onFailure(ignoreJumps);
+	CCharacter *eventsUser = getHandlerEventsUser();
+	std::list<CMissionEvent *> eventList;
+	launchFailureActions(ignoreJumps, eventList);
 	if (self == NULL)
+	{
+		processHandlerEvents(eventsUser, eventList, templ->Alias);
 		return;
+	}
 
 	if ( getProcessingState() == CMissionBaseBehaviour::Normal  )
 	{
@@ -182,16 +188,11 @@ void CMissionSolo::onFailure(bool ignoreJumps, bool sendMessage)
 		}
 		return;
 	}
-	if ( _ProcessingState == CMissionBaseBehaviour::InJump )
-	{
+	if (_ProcessingState == CMissionBaseBehaviour::InJump)
 		_ProcessingState = Normal;
-		return;
-	}
-	else if ( _ProcessingState == CMissionBaseBehaviour::Complete )
-	{
+	else if (_ProcessingState == CMissionBaseBehaviour::Complete)
 		forceSuccess();
-		return;
-	}
+	processHandlerEvents(eventsUser, eventList, templ->Alias);
 }
 
 //----------------------------------------------------------------------------
