@@ -3158,6 +3158,9 @@ bool CDBCtrlSheet::handleEvent (const NLGUI::CEventDescriptor &event)
 					if (_DeltaDragY > _HReal) _DeltaDragY = _HReal;
 					setDragged( true );
 					setDraggedSheet( this );
+					// the drag of the inventory is the one an item slot or list starts in its ondrag (inv_drag); any other
+					// drag, as that of an exchange slot, has none
+					getInventory().endDrag();
 
 					if (_AHOnDrag != nullptr)
 					{
@@ -3368,6 +3371,10 @@ bool CDBCtrlSheet::handleEvent (const NLGUI::CEventDescriptor &event)
 					// In all case, quit
 					setDragged( false );
 					setDraggedSheet(nullptr);
+					// and the drag of the inventory ends with it: only inv_drop and inv_cannot_drop ended it, so an item of
+					// the bag dropped on an exchange slot left it on, and the bag then took the next drag of a give slot
+					// and ignored it, the item staying in the exchange
+					getInventory().endDrag();
 					// In call case, end of drag => consider handled to not call another action
 					return true;
 				}
