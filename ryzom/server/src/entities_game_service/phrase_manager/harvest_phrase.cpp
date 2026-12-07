@@ -192,13 +192,8 @@ bool CHarvestPhrase::validate()
 	{
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, refusal);
 
-		// A refused quartering releases the corpse, as the player closing the quartering window does (ITEM:NO_TEMP):
-		// the window closes, and the creature no longer has the player as its quarterer, so another player, or the same
-		// one once able to, can quarter it at once. Kept open, the corpse stayed taken ("already being quartered") until
-		// the player closed the window or moved away. The temporary inventory holds nothing yet: the materials come at
-		// the end of the quartering
-		if (player->tempInventoryMode() == TEMP_INV_MODE::Quarter)
-			player->clearTempInventory();
+		// A refused quartering releases the corpse: another player, or the same one once able to, can quarter it at once
+		releaseQuartering(player);
 
 		_BeingProcessed = false;
 		return false;
@@ -405,11 +400,40 @@ void CHarvestPhrase::stop()
 			PHRASE_UTILITIES::sendSimpleMessage( _ActorRowId, "EGS_FORAGE_INTERRUPTED");
 		else*/
 			PHRASE_UTILITIES::sendSimpleMessage( _ActorRowId, "EGS_QUARTER_INTERRUPTED");
+
+		// An interrupted quartering (cancelled from the action bar, or by the player's death) releases the corpse as a
+		// refused one does: its window stayed open, waiting, and the corpse taken from the other players
+		releaseQuartering(player);
 	}
 
 	// set behaviour
 	PHRASE_UTILITIES::sendUpdateBehaviour( _ActorRowId, MBEHAV::LOOT_END );
 } // stop //
+
+//-----------------------------------------------
+// CHarvestPhrase stopBeforeExecution
+//-----------------------------------------------
+void CHarvestPhrase::stopBeforeExecution()
+{
+	H_AUTO(CHarvestPhrase_stopBeforeExecution);
+
+	// A quartering cancelled while it waited behind another action releases the corpse as well: the creature already has
+	// the player as its quarterer and the window is open (itemPickup)
+	releaseQuartering(PlayerManager.getChar(_ActorRowId));
+} // stopBeforeExecution //
+
+//-----------------------------------------------
+// CHarvestPhrase releaseQuartering
+//-----------------------------------------------
+void CHarvestPhrase::releaseQuartering(CCharacter *player)
+{
+	// As the player's Drop All in the quartering window does (ITEM:NO_TEMP): the window closes, and the creature no longer
+	// has the player as its quarterer, so another player, or the same one, can quarter it at once. Kept open, the corpse
+	// stayed taken ("already being quartered") until the player closed the window or moved away. Loot items the window
+	// shows go back to the corpse; the materials come only at the end of a quartering and stay on it
+	if (player != NULL && player->tempInventoryMode() == TEMP_INV_MODE::Quarter)
+		player->clearTempInventory();
+} // releaseQuartering //
 
 
 //-----------------------------------------------

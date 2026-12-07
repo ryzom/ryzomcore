@@ -21,6 +21,7 @@
 
 #include "phrase_manager/s_phrase.h"
 
+class CCharacter;
 
 /**
  * This class represents a faber phrase in the Sabrina system. See CSPhrase for methods definitions
@@ -79,7 +80,13 @@ public:
 	 * called when brutally stop the phrase
 	 */
 	virtual void stop() NL_OVERRIDE;
+
+	/// called when the phrase is cancelled before its execution (a quartering waiting in the queue)
+	virtual void stopBeforeExecution() NL_OVERRIDE;
 	//@}
+
+	/// release the corpse of a quartering that does not go on: its window closes and the creature has no quarterer
+	static void releaseQuartering(CCharacter *player);
 
 	inline const TDataSetRow & getActor() const { return _ActorRowId;}
 	inline sint32 getSabrinaCost() const { return (sint32)(_SabrinaCost * _SabrinaRelativeCost); }

@@ -2825,6 +2825,10 @@ public:
 	/// the server has it again, over a window it opened or cleared itself (it opens one for the crafted item of a craft)
 	void resendTempInventoryMode();
 
+	/// after a refused loot or quartering, for which the client opened its temp inventory window over what it showed:
+	/// close the window, or show again the window of another action that holds the temp inventory
+	void closeRefusedTempInventoryWindow();
+
 	// End of methods from "character_inventory_manipulation.h"
 	////////////////////////////////////////////////////////////////
 	

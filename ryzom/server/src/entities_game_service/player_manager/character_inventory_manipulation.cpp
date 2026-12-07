@@ -278,12 +278,30 @@ void CCharacter::itemPickup( const NLMISC::CEntityId& entity, bool harvest )
 	// if entity is 'lootable'
 	if( e->getContextualProperty().directAccessForStructMembers().lootable() && !harvest )
 	{
-		harvestedEntity( entity );
-
-		if( !pickUpItem( entity ) )
+		// A loot window still open (of another corpse or of this one), or a quartering window, ends first, as its Drop All
+		// or moving away ends it: its items go back to their corpse, which is released, and the new loot opens. The client
+		// has already put its loot window in place of the other one. Before, the loot was refused at once while a loot
+		// container was held, also after all its items were taken, and the refusal took every item of the window into the
+		// bag. A window whose items have no corpse to go back to (a craft, a mission reward) refuses the loot instead
+		// (pickUpItem).
+		const TEMP_INV_MODE::TInventoryMode tempInvMode = tempInventoryMode();
+		if (tempInvMode == TEMP_INV_MODE::Loot || tempInvMode == TEMP_INV_MODE::Quarter || tempInvMode == TEMP_INV_MODE::Unknown)
 		{
-			sendCloseTempInventoryImpulsion();
+			if (_HarvestOpened)
+				endHarvest(false);
+			pickUpItemClose();
+			if (tempInvMode != TEMP_INV_MODE::Unknown)
+			{
+				harvestedEntity(CEntityId::Unknown);
+				leaveTempInventoryMode();
+			}
 		}
+
+		// The looted corpse is known once the loot opens: set before, it replaced the corpse of a quartering still open
+		if (pickUpItem(entity))
+			harvestedEntity(entity);
+		else
+			closeRefusedTempInventoryWindow();
 		return;
 	}
 	
@@ -409,10 +427,17 @@ void CCharacter::itemPickup( const NLMISC::CEntityId& entity, bool harvest )
 							}
 							else
 							{
-								// no MP but loot
-								pickUpItem( entity );
-								leaveTempInventoryMode();
-								enterTempInventoryMode(TEMP_INV_MODE::Quarter);
+								// no MP but loot: the loot shows in the quartering window the client opened. A refused
+								// loot leaves the temporary inventory to the window that holds it
+								if (pickUpItem(entity))
+								{
+									leaveTempInventoryMode();
+									enterTempInventoryMode(TEMP_INV_MODE::Quarter);
+								}
+								else
+								{
+									closeRefusedTempInventoryWindow();
+								}
 								return;
 							}
 						}
@@ -536,6 +561,23 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 	if (_LootContainer != NULL)
 		return false;
 
+	// The loot goes to the temporary inventory, which shows one window at a time. While it holds the items of another
+	// window (a craft, a mission reward, a crystallized action, a quartering of another corpse), the loot is refused before
+	// it takes anything, the corpse stays free and the action in progress goes on: before, the corpse's items joined that
+	// window, whose Drop All destroyed them, and the corpse stayed held. The quartering of this corpse shows its loot in its
+	// own window (harvestCorpseResult), and a loot ends a forage session (below). A mode left by a window that holds
+	// nothing any more is left here.
+	if (!canEnterTempInventoryMode(TEMP_INV_MODE::Loot) && _ForageProgress == NULL &&
+		!(tempInventoryMode() == TEMP_INV_MODE::Quarter && harvestedEntity() == entity))
+	{
+		if (!tempInventoryEmpty() || _HarvestOpened)
+		{
+			sendDynamicSystemMessage(_EntityRowId, "CANT_LOOT_TEMP_INVENTORY_IN_USE");
+			return false;
+		}
+		leaveTempInventoryMode();
+	}
+
 	// A loot cancels the action in progress and holds its own static action while its window is open. A loot that
 	// takes no loot container or finds nothing to loot ends it itself (pickUpItemRefused): nothing else would.
 	staticActionInProgress(true);
@@ -653,6 +695,20 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 					totalQuantity += item->getStackSize();
 			}
 
+			// The temporary inventory takes the loot's mode before any item moves. The quartering of this corpse keeps its
+			// own mode and shows the loot before the materials (harvestCorpseResult). The temporary inventory of another
+			// window refused the loot above; should it still refuse here, the items stay in the corpse and it is released
+			// (before, the items stayed in the temporary inventory of that window and the corpse stayed held)
+			if (totalQuantity > 0 && !(tempInventoryMode() == TEMP_INV_MODE::Quarter && harvestedEntity() == entity) &&
+				!enterTempInventoryMode(TEMP_INV_MODE::Loot))
+			{
+				nlwarning("<CCharacter::pickUpItem> %s: the temporary inventory (mode %s) cannot take the loot of %s, its items stay in the corpse",
+					_Id.toString().c_str(), TEMP_INV_MODE::toString(tempInventoryMode()).c_str(), entity.toString().c_str());
+				releaseLootContainer();
+				sendDynamicSystemMessage(_EntityRowId, "CANT_LOOT_TEMP_INVENTORY_IN_USE");
+				return pickUpItemRefused();
+			}
+
 			// Move items from loot container to temp inventory
 
 			for (uint i = 0; totalQuantity > 0 && i < size; ++i)
@@ -677,11 +733,7 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 			// if totalQuantity is zero : no loot : there is a problem with the loot properties 
 			// of a npc or creature, all items are no more present in the sheet_id.bin
 			if (totalQuantity > 0)
-			{
 				bNothingToLoot = false;
-				if (!enterTempInventoryMode(TEMP_INV_MODE::Loot))
-					return true;
-			}
 		}
 	}
 
@@ -3391,6 +3443,18 @@ void CCharacter::resendTempInventoryMode()
 	// arrives (once the item moves it made itself are acknowledged), also the values it changed itself (the items it
 	// cleared, the mode it set), so one value sent again is enough for it to show the window as the server has it
 	CBankAccessor_PLR::getINVENTORY().getTEMP().setTYPE(_PropertyDatabase, (uint8)tempInventoryMode(), true);
+}
+
+// ****************************************************************************
+void CCharacter::closeRefusedTempInventoryWindow()
+{
+	// Closing the window takes every item of the temporary inventory into the bag (sendCloseTempInventoryImpulsion), and
+	// the materials an open quartering or forage shows: the window of another action keeps them, and the client is sent
+	// its mode again, which makes it show that window as the server has it
+	if (tempInventoryEmpty() && !_HarvestOpened && _ForageProgress == NULL)
+		sendCloseTempInventoryImpulsion();
+	else
+		resendTempInventoryMode();
 }
 
 // ****************************************************************************
