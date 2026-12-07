@@ -1284,6 +1284,96 @@ TEST_F(CUTMtledDocNodeProps, ALodListOfALodIsReadByNoBuild)
 	NLMISC::CFile::deleteFile(chainFile);
 }
 
+// The LOD list of a node that gives no shape is read by no build, whatever keeps the node out of the shapes: a LOD of
+// another node, and a node its own switches keep out (flagged not to export). A LOD that such a list alone names is in no
+// shape: its Export line says so with the reason, and a rename that makes a node the LOD of such a list, or that leaves a
+// name of it to one node, says so and names no shape the export does not build
+TEST_F(CUTMtledDocNodeProps, ALodListOfANodeThatGivesNoShapeIsReadByNoBuild)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_BUILDING, copy);
+	ASSERT_TRUE(doc);
+	const std::vector<TSceneNodeId> meshes = plainMeshes(doc, 4);
+	ASSERT_EQ(4u, meshes.size()) << PROPS_BUILDING << " has four meshes with a shape of their own";
+	const TSceneNodeId a = meshes[0], b = meshes[1], c = meshes[2], d = meshes[3];
+	const QString nameA = doc->sceneNode(a)->Name, nameB = doc->sceneNode(b)->Name, nameC = doc->sceneNode(c)->Name, nameD = doc->sceneNode(d)->Name;
+	const QString shapeB = fromUtf8(NLMISC::toLowerAscii(toUtf8(nameB))) + ".shape";
+	const std::vector<TSceneNodeId> onlyA(1, a);
+	const QString flaggedOff = QString("named by the LOD list of '%1', which no build reads ('%1' is flagged not to export): in no shape").arg(nameA);
+	QString error;
+
+	// a plain LOD: B in the list of A. With A flagged not to export, no build reads the list, and B, a LOD by its name in it
+	// all the same, is in no shape
+	ASSERT_TRUE(doc->setNodeProp(onlyA, LodNames, CPropValue::fromStringList(std::vector<std::string>(1, toUtf8(nameB))), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->sceneNode(b)->ExportText.startsWith(QString("LOD 1 of '%1'").arg(nameA))) << doc->sceneNode(b)->ExportText.toStdString();
+	ASSERT_TRUE(doc->setNodeProp(onlyA, DontExport, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ(a, doc->sceneNode(b)->LodOf);
+	EXPECT_FALSE(doc->sceneNode(b)->Export & ExportShape) << doc->sceneNode(b)->ExportText.toStdString();
+	EXPECT_TRUE(doc->sceneNode(b)->ExportText.startsWith(flaggedOff)) << doc->sceneNode(b)->ExportText.toStdString();
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->sceneNode(b)->ExportText.startsWith(QString("LOD 1 of '%1'").arg(nameA))) << doc->sceneNode(b)->ExportText.toStdString();
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+
+	// a rename to a name that the list of A holds and no node has: B becomes the LOD the list names, in no shape while A is
+	// flagged not to export
+	ASSERT_TRUE(doc->setNodeProp(onlyA, LodNames, CPropValue::fromStringList(std::vector<std::string>(1, "future_lod")), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setNodeProp(onlyA, DontExport, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+	{
+		const QStringList said = renameWithConsequences(doc, b, "future_lod");
+		EXPECT_TRUE(said.contains(QString("'%1' names 'future_lod' in its LOD list, and no node has that name now: renamed to 'future_lod', '%2' is the LOD it "
+		                                  "names, so the export no longer writes its own shape ('%3') and builds it into no other: '%1' is flagged not to "
+		                                  "export, and no build reads its LOD list.")
+		        .arg(nameA, nameB, shapeB)))
+		    << said.join("\n").toStdString();
+		EXPECT_TRUE(holding(said, QString("into the shape of '%1'").arg(nameA)).isEmpty()) << said.join("\n").toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_FALSE(doc->sceneNode(b)->Export & ExportShape) << doc->sceneNode(b)->ExportText.toStdString();
+		EXPECT_TRUE(doc->sceneNode(b)->ExportText.startsWith(flaggedOff)) << doc->sceneNode(b)->ExportText.toStdString();
+		doc->undoStack()->undo();
+	}
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	session.close(doc);
+
+	// a name two nodes have, in the list of a node that is a LOD itself: A lists B, B lists the name of C, and D has that
+	// name too, as the library writes them. D renamed leaves the name to C, which is the LOD of a list no build reads
+	const std::string listed = m_Scratch.dir() + "files/unread1_" + NLMISC::CFile::getFilename(copy);
+	const std::string shared = m_Scratch.dir() + "files/unread_" + NLMISC::CFile::getFilename(copy);
+	std::map<std::string, std::vector<std::string>> lists;
+	lists[toUtf8(nameA)] = std::vector<std::string>(1, toUtf8(nameB));
+	lists[toUtf8(nameB)] = std::vector<std::string>(1, toUtf8(nameC));
+	ASSERT_TRUE(writeLodLists(copy, listed, lists));
+	ASSERT_TRUE(writeRenamed(listed, shared, toUtf8(nameD), toUtf8(nameC)));
+	doc = session.open(QString::fromStdString(shared), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	ASSERT_EQ(nameC, doc->sceneNode(d)->Name);
+	{
+		const QStringList said = renameWithConsequences(doc, d, "free_again");
+		EXPECT_TRUE(said.contains(QString("'%1' names '%2' in its LOD list, a name two nodes have now ('%2' %3 and '%2' %4), so that no export follows it: "
+		                                  "renamed to 'free_again', '%2' leaves the name to the other node, which is that LOD then, in no shape of the export: "
+		                                  "'%1' is a LOD itself, and no build reads its LOD list; '%2' is no LOD by its name then, and the export writes a shape "
+		                                  "of its own of it again unless its other properties keep it out.")
+		        .arg(nameB, nameC, whereOf(doc, d), whereOf(doc, c))))
+		    << said.join("\n").toStdString();
+		EXPECT_TRUE(holding(said, QString("into the shape of '%1'").arg(nameB)).isEmpty()) << said.join("\n").toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_TRUE(doc->sceneNode(d)->Export & ExportShape) << doc->sceneNode(d)->ExportText.toStdString();
+		EXPECT_TRUE(doc->sceneNode(c)->ExportText.startsWith(
+		    QString("named by the LOD list of '%1', which no build reads ('%1' is a LOD itself): in no shape").arg(nameB)))
+		    << doc->sceneNode(c)->ExportText.toStdString();
+	}
+	session.close(doc);
+	NLMISC::CFile::deleteFile(listed);
+	NLMISC::CFile::deleteFile(shared);
+}
+
 // The lights of the file follow an edit of the switches of a light: what the Lighting panel reads of them is the node
 // as it is now
 TEST_F(CUTMtledDocNodeProps, TheLightsOfTheFileFollowTheSwitchesOfALight)

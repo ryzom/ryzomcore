@@ -110,6 +110,26 @@ bool nodePropApplies(const SSceneNode &node, TNodeProp prop)
 	return (nodePropDesc(prop).Kinds & node.PropKinds) != 0;
 }
 
+bool lodListReadForShape(const INodePropSource &props, bool namedByLodList)
+{
+	return !namedByLodList && nodeShapeSwitch(props) == NodeGivesShape;
+}
+
+QString lodListUnreadWords(const INodePropSource &props, bool namedByLodList)
+{
+	if (namedByLodList)
+		return "is a LOD itself";
+	switch (nodeShapeSwitch(props))
+	{
+	case NodeFlaggedOff: return "is flagged not to export";
+	case NodeAccelerator: return "is a portal or a cluster";
+	case NodeCollisionMesh:
+	case NodeCollisionMeshExterior: return "is a collision mesh";
+	case NodeGivesShape: break;
+	}
+	return QString();
+}
+
 QString nodePropKindWords(const SSceneNode &node)
 {
 	switch (node.Kind)

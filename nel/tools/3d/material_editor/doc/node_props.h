@@ -126,6 +126,18 @@ bool nodePropApplies(const SSceneNode &node, NLSCENEPROPS::TNodeProp prop);
 /// What a node is, for a sentence about a row the export does not read on it ("a light", "a helper").
 QString nodePropKindWords(const SSceneNode &node);
 
+/// Whether the shape process reads the LOD list of a node for a shape. It builds the shape of a node with the LOD list
+/// of that node alone, so a list is read where its node gives a shape of its own: a node that no LOD list names (a
+/// node a LOD list names is a LOD, without a shape of its own, and the nodes of a ring of lists are such) and that its
+/// own switches do not keep out of the shapes (flagged not to export, a collision mesh, a portal or a cluster:
+/// NLSCENEPROPS::nodeShapeSwitch, the rule of the shape process). The one answer for the document (what a rename says
+/// of a LOD, the problems of the LOD lists) and for a backend (what the export makes of a LOD). \a props: what the
+/// node stores; \a namedByLodList: a LOD list of the scene names the node.
+bool lodListReadForShape(const NLSCENEPROPS::INodePropSource &props, bool namedByLodList);
+/// Why no build reads the LOD list of a node (lodListReadForShape is false), for a sentence, after the name of the
+/// node: "is a LOD itself", "is flagged not to export", "is a collision mesh", "is a portal or a cluster".
+QString lodListUnreadWords(const NLSCENEPROPS::INodePropSource &props, bool namedByLodList);
+
 /// The caption of a row for a sentence and an undo step: the caption of the table, with its group where
 /// two rows of a rollout share a caption ("Ambient of the Sun group").
 QString nodePropLabel(NLSCENEPROPS::TNodeProp prop);

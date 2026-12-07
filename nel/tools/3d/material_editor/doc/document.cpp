@@ -2647,28 +2647,29 @@ void CDocument::refreshNodePropProblems()
 			if (named.size() != 1 || named[0] == it->first)
 				continue;
 			const TSceneNodeId lod = named[0];
-			// the nodes whose list the export builds and that name it: a node no LOD list names, in no ring, that its own
-			// switches do not keep out of the shapes (flagged not to export, a collision mesh, a portal or a cluster); and
-			// those that such a switch keeps out, whose list is read for no shape either
+			// the nodes whose list the export builds and that name it (lodListReadForShape: a node no LOD list names, in no
+			// ring, that its own switches do not keep out of the shapes); and those that such a switch keeps out (flagged not
+			// to export, a collision mesh, a portal or a cluster), whose list is read for no shape either
 			std::vector<TSceneNodeId> built, switchedOff;
 			for (TSceneNodeId lister : listers[lod])
 			{
-				if (lister == it->first || !listers[lister].empty() || inRing.count(lister))
+				if (lister == it->first)
 					continue;
-				(nodeShapeSwitch(*nodeProps(lister)) == NodeGivesShape ? built : switchedOff).push_back(lister);
+				const bool named = !listers[lister].empty() || inRing.count(lister) != 0;
+				if (lodListReadForShape(*nodeProps(lister), named))
+					built.push_back(lister);
+				else if (!named)
+					switchedOff.push_back(lister);
 			}
 			SNodePropProblem problem;
 			problem.Prop = LodNames;
 			problem.Name = fromUtf8(name);
 			if (built.empty() && !switchedOff.empty())
 			{
-				const TNodeShapeSwitch kept = nodeShapeSwitch(*nodeProps(switchedOff[0]));
 				problem.Severity = SeverityError;
-				problem.Text = QString("%1, so '%2' is in no shape of the export: '%3' lists '%2' too, but gives no shape itself (%4). Put '%2' into the LOD "
-				                       "list of a node the export writes a shape of.")
-				                   .arg(lodOf, sceneNode(lod)->Name, sceneNode(switchedOff[0])->Name,
-				                       kept == NodeFlaggedOff ? QString("it is flagged not to export")
-				                                              : (kept == NodeAccelerator ? QString("it is a portal or a cluster") : QString("it is a collision mesh")));
+				problem.Text = QString("%1, so '%2' is in no shape of the export: '%3' lists '%2' too, but gives no shape itself (it %4). Put '%2' into the "
+				                       "LOD list of a node the export writes a shape of.")
+				                   .arg(lodOf, sceneNode(lod)->Name, sceneNode(switchedOff[0])->Name, lodListUnreadWords(*nodeProps(switchedOff[0]), false));
 			}
 			else if (built.empty())
 			{
@@ -3187,6 +3188,20 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 				return true;
 		return false;
 	};
+	// whether the shape process reads the LOD list of a node for a shape once the node is renamed (lodListReadForShape: a
+	// rename changes which nodes the lists name, and no switch of a node), why not, and whether a list that is read, other
+	// than that of a reference, names a node then
+	const auto listReadThen = [&](size_t n) { return lodListReadForShape(*nodeProps(ids[n]), lodNamed(after, n)); };
+	const auto unreadThen = [&](size_t n) {
+		return QString("'%1' %2").arg(fromUtf8(namesAfter[n]), lodListUnreadWords(*nodeProps(ids[n]), lodNamed(after, n)));
+	};
+	const auto inAnotherReadList = [&](size_t n, size_t except) {
+		for (size_t k = 0; k < after.size(); ++k)
+			if (k != except && after[k].Prop == LodNames && std::find(after[k].Named.begin(), after[k].Named.end(), n) != after[k].Named.end()
+			    && listReadThen(after[k].Node))
+				return true;
+		return false;
+	};
 	const bool lodAfter = lodNamed(after, self);
 	const bool geometry = (node->PropKinds & KindGeometry) != 0;
 	const bool shapeNow = (node->Export & ExportShape) != 0;
@@ -3238,8 +3253,10 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 			QString tail;
 			if (was.Prop == LodNames)
 			{
-				// (a node that is a LOD itself has its own list read by no build)
-				const bool listRead = !lodNamed(after, was.Node);
+				// (the list of a node that gives no shape, a LOD itself or a node its own switches keep out, is read by no build:
+				// the node is in a shape then only where a list that is read names it too, which the sentence of that list says)
+				const bool listRead = listReadThen(was.Node);
+				const QString unread = listRead ? QString() : unreadThen(was.Node);
 				if (listRead && shapeNow)
 					tail = QString("'%1' is the LOD it names, so the export builds it into the shape of '%2' and no longer writes its own shape ('%3')")
 					           .arg(node->Name, namer, ownShape);
@@ -3247,12 +3264,14 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 					tail = QString("'%1' is the LOD it names, so the export builds it into the shape of '%2'").arg(node->Name, namer);
 				else if (listRead)
 					tail = QString("'%1' is the LOD it names, and the export finds no mesh on it for the shape of '%2'").arg(node->Name, namer);
+				else if (inAnotherReadList(self, r))
+					tail = QString("'%1' is the LOD it names, but %2, and no build reads its LOD list").arg(node->Name, unread);
 				else if (shapeNow)
-					tail = QString("'%1' is the LOD it names, so the export no longer writes its own shape ('%3') and builds it into no other: '%2' is a LOD "
-					               "itself, and no build reads its LOD list")
-					           .arg(node->Name, namer, ownShape);
+					tail = QString("'%1' is the LOD it names, so the export no longer writes its own shape ('%3') and builds it into no other: %2, and no "
+					               "build reads its LOD list")
+					           .arg(node->Name, unread, ownShape);
 				else
-					tail = QString("'%1' is the LOD it names, in no shape of the export: '%2' is a LOD itself, and no build reads its LOD list").arg(node->Name, namer);
+					tail = QString("'%1' is the LOD it names, in no shape of the export: %2, and no build reads its LOD list").arg(node->Name, unread);
 			}
 			else if (was.Prop == BoneScaleNameExt)
 			{
@@ -3271,13 +3290,19 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 			    ? QString("; '%1' is no LOD by its name then, and the export writes a shape of its own of it again unless its other properties keep it out")
 			          .arg(node->Name)
 			    : QString();
-			const QString notFollowed = was.Prop == LodNames ? QString("so that no export follows it and builds no shape of '%1'").arg(namer)
-			                                                 : QString("so that no export follows it");
+			// (a list that no build reads keeps no shape from being built: its node gives none whatever the list holds)
+			const QString notFollowed = was.Prop == LodNames && lodListReadForShape(*nodeProps(ids[was.Node]), lodNamed(before, was.Node))
+			    ? QString("so that no export follows it and builds no shape of '%1'").arg(namer)
+			    : QString("so that no export follows it");
 			if (is.Named.size() == 1)
 			{
 				const TSceneNodeId other = ids[is.Named[0]];
 				QString tail;
-				if (was.Prop == LodNames && (sceneNode(other)->PropKinds & KindGeometry))
+				if (was.Prop == LodNames && !listReadThen(was.Node))
+					tail = inAnotherReadList(is.Named[0], r)
+					    ? QString("which is that LOD then, though %1, and no build reads its LOD list").arg(unreadThen(was.Node))
+					    : QString("which is that LOD then, in no shape of the export: %1, and no build reads its LOD list").arg(unreadThen(was.Node));
+				else if (was.Prop == LodNames && (sceneNode(other)->PropKinds & KindGeometry))
 					tail = QString("which the export then builds into the shape of '%1' as that LOD").arg(namer);
 				else if (was.Prop == LodNames)
 					tail = QString("on which the export then finds no mesh for the shape of '%1'").arg(namer);

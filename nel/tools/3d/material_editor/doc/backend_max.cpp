@@ -1183,12 +1183,20 @@ void CMaxBackend::readZones(SLoadResult &result)
 
 namespace {
 
-/// Whether a build reads the LOD list of a node: the shape process gives a node that a LOD list names no shape of its
-/// own, and builds a shape from the LOD list of its own node alone, so the list of a node that is a LOD itself is read
-/// for no shape
+/// Whether a build reads the LOD list of a node (lodListReadForShape): the shape process builds a shape from the LOD
+/// list of its own node alone, so the list of a node that gives no shape, a LOD itself or a node its own switches keep
+/// out of the shapes, is read for no shape
 bool lodListRead(INode &node, const MAXSHAPE::SSceneNodes &nodes)
 {
-	return nodes.LodSlaveNames.count(NLMISC::toLowerAscii(SCENELIB::nodeName(node))) == 0;
+	const NODEPROPS::CMaxNodeProps props(dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(&node));
+	return lodListReadForShape(props, nodes.LodSlaveNames.count(NLMISC::toLowerAscii(SCENELIB::nodeName(node))) != 0);
+}
+
+/// Why no build reads the LOD list of a node, for a sentence, after the name of the node (lodListUnreadWords)
+QString lodListUnread(INode &node, const MAXSHAPE::SSceneNodes &nodes)
+{
+	const NODEPROPS::CMaxNodeProps props(dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(&node));
+	return lodListUnreadWords(props, nodes.LodSlaveNames.count(NLMISC::toLowerAscii(SCENELIB::nodeName(node))) != 0);
 }
 
 /// The LOD nodes of a scene by the names the LOD lists of its nodes give: of each the node that lists it with its place
@@ -1366,8 +1374,9 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 			s.Export |= ExportLod;
 			s.LodOf = idOf[lod->second.first];
 			s.Lod = lod->second.second;
-			// a node that only the list of a LOD names (a chain of LOD lists, a ring, a node that lists itself) is a LOD by
-			// that name, without a shape of its own, and in no shape: no build reads such a list
+			// a node that only a list no build reads names (the list of a LOD: a chain of LOD lists, a ring, a node that
+			// lists itself; the list of a node that its own switches keep out of the shapes) is a LOD by that name, without
+			// a shape of its own, and in no shape
 			INode *lister = (INode *)lod->second.first;
 			const QString listerName = fromUtf8(SCENELIB::nodeName(*lister));
 			QString lodWords;
@@ -1376,7 +1385,7 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 			else if (lister == node)
 				lodWords = QString("named by its own LOD list, which no build reads: in no shape");
 			else
-				lodWords = QString("named by the LOD list of '%1', which no build reads ('%1' is a LOD itself): in no shape").arg(listerName);
+				lodWords = QString("named by the LOD list of '%1', which no build reads ('%1' %2): in no shape").arg(listerName, lodListUnread(*lister, nodes));
 			// its slot has the materials of the node itself when the shape was built with it; they are other ones
 			// than the lister's unless the two nodes have one material
 			if (lodNodesInShapes.count(node))
