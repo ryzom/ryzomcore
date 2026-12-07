@@ -1180,7 +1180,7 @@ void answerTree(CCtrlCall &call, const CPending &pending)
 	walk.MaxDepth = (uint)depth;
 	walk.Budget = (uint)max;
 	walk.ActiveOnly = args.get("active_only").getBool(true);
-	walk.Rows = args.get("rows").getBool(false);
+	walk.Rows = args.get("rows").getBool(true);
 	walk.Contains = toLowerAscii(args.get("contains").getString());
 	walk.Truncated = false;
 	CJsonValue nodes = CJsonValue::array();
@@ -2950,13 +2950,13 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "when the character does not meet the requirements of what it holds, grayed otherwise when shown gray (in the Action Progression an action not learnt yet, "
 	    "the learnt ones being neither; on the action bar an action the hands or the moment do not allow; a locked or worn item). out_of_view marks an element that is shown "
 	    "but cut off by its groups (a row of a list scrolled out of view: ui.wheel the list). The rows of a sheet list (a bag, a trade list, the actions of the phrase "
-	    "book) are slots ...:list:sheetN, or ...:N in a grid, with a button ...:list:butN over a row of text that takes its clicks and drags. With rows, such a list gives "
-	    "rows instead of its elements: its shown rows top to bottom, each with id (the slot, which ui.click and ui.drag take), what the slot holds as above (name, quality, "
-	    "quantity, red or grayed), text (a row of text as shown: a trade list's name and price) and out_of_view; and the tree below the root leaves out decoration, the "
+	    "book) are slots ...:list:sheetN, or ...:N in a grid, with a button ...:list:butN over a row of text that takes its clicks and drags. By default (rows true), such a "
+	    "list gives rows instead of its elements: its shown rows top to bottom, each with id (the slot, which ui.click and ui.drag take), what the slot holds as above (name, "
+	    "quality, quantity, red or grayed), text (a row of text as shown: a trade list's name and price) and out_of_view; and the tree below the root leaves out decoration, the "
 	    "views without text (frame, border and background bitmaps) and the groups left with nothing more to say than their id, type and rectangle (no text, title, tooltip, "
-	    "slot, rows or children), unless contains names them; without rows every element is given. The lines of a menu are found by "
+	    "slot, rows or children), unless contains names them. rows false gives the full tree: every element, the elements of the lists and the decoration among them. The lines of a menu are found by "
 	    "their ids, and its submenus as ...:header:<line id>; a separator between them is separator: true, without an id. depth bounds it below the root, or below each window (4 by default, 64 with contains), contains keeps the "
-	    "elements whose id, text, title or slot name has the word (with rows, the rows that have it), and the path to them; max caps it, a row counting as an element (truncated says when)."
+	    "elements whose id, text, title or slot name has the word (in a list given as rows, the rows that have it), and the path to them; max caps it, a row counting as an element (truncated says when)."
 	        + readiness
 	        + " An element whose own content is on its way has pending too, what it waits for (an empty text with pending is not an empty text); ready covers the whole root, "
 	          "or every open window, whatever depth and contains leave out.",
@@ -2966,7 +2966,7 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	        .str("contains", "Only the elements whose id, text, title or slot name (an item, an action...) contains this (case-insensitive), with their parents.")
 	        .boolean("active_only", "Only the active elements (the default).")
 	        .boolean("rows", "The sheet lists (a trade or learn list, the bag, the phrase book) give their shown rows in short instead of their elements, and decoration "
-	                         "(frame and background bitmaps, empty groups) is left out.")
+	                         "(frame and background bitmaps, empty groups) is left out (the default); false gives the full tree, every element.")
 	        .integer("max", "At most this many elements, 1 to 5000 (400 by default).")
 	        .number("wait", wait),
 	    true, methodTree, pollRead, nullptr));
