@@ -513,8 +513,7 @@ IListSheetBase *shownBagList()
 }
 
 /// Where the shown bag list shows a bag slot, into o: ui_id, its slot there (what ui.click and ui.drag take), or
-/// not_shown, why the list does not show it (the inventory window's bag leaves out a worn item, the bag's filters
-/// leave it out)
+/// not_shown, why the list does not show it (both bag windows leave out a worn item, the bag's filters leave it out)
 void setBagSlotShown(CJsonValue &o, IListSheetBase *list, uint slot)
 {
 	// the windows show the client's copy of the bag (LOCAL:INVENTORY:BAG), slot for slot
@@ -530,7 +529,7 @@ void setBagSlotShown(CJsonValue &o, IListSheetBase *list, uint slot)
 		if (sheet->getActive())
 			o.set("ui_id", sheet->getId());
 		else if (sheet->getItemWeared())
-			o.set("not_shown", "worn: the bag of the inventory window leaves out a worn item (the equipment shows it)");
+			o.set("not_shown", "worn: the bag windows leave out a worn item (the equipment or the hands show it)");
 		else
 			o.set("not_shown", "the bag's filters (its item type buttons or search) leave it out");
 		return;
@@ -609,7 +608,7 @@ void methodInventory(CCtrlCall &call)
 		{
 			uint bagSlot = 0;
 			fromString(*slot->getName(), bagSlot);
-			// worn as the equipment shows it (the inventory window's bag leaves the item out then, the bag window shows it)
+			// worn as the equipment or the hands show it (both bag windows leave the item out then)
 			if (getInventory().isBagItemWeared((sint32)bagSlot))
 				o.set("worn", true);
 			if (bagList != nullptr)
@@ -4251,9 +4250,9 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	    "(an offer or its money changed; accepts_reset when that took back an accept: both accept again to trade), accepts (a mark came or went), or ended (title, and "
 	    "system_lines, the system messages shown within 2 s of the end: why it ended, or that both accepted). Equip, move and drop by ui.drag between the slots of the "
 	    "windows, or by their action handlers. While a window shows the bag (shown_in: its list, as icons or as a list of text), each bag item has ui_id, the slot that "
-	    "shows it there, or not_shown, why it does not show it: the bag of the inventory window (ui:interface:inventory) leaves out the worn items, the separate bag "
-	    "window (ui:interface:inv_bag) shows them, and the filters of either may leave some out; shown_in is null while no window shows the bag. A bag item "
-	    "the character wears (the equipment or the hands show it) has worn: true.",
+	    "shows it there, or not_shown, why it does not show it: the bag of the inventory window (ui:interface:inventory) and the separate bag window "
+	    "(ui:interface:inv_bag) both leave out the worn items, and the filters of either may leave some out; shown_in is null while no window shows the bag. A bag "
+	    "item the character wears (the equipment or the hands show it) has worn: true.",
 	    CCtrlSchema().choice("inventory", "bag|equip|hand|pack_animal0|pack_animal1|pack_animal2|pack_animal3|room|temp|share|guild|exchange_give|exchange_receive", "Which (bag by default)."),
 	    true, methodInventory));
 	endpoint.addMethod(new CCtrlFunctionMethod("craft.plan",

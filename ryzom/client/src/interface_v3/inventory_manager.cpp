@@ -862,8 +862,11 @@ void CInventoryManager::wearBagItem(sint32 bagEntryIndex)
 	if(bagEntryIndex>=0 && bagEntryIndex<(sint32)MAX_BAGINV_ENTRIES)
 	{
 		BagItemEquipped[bagEntryIndex]= true;
+		// the bag of the inventory window and the separate bag window mark it alike
 		grayItem (LIST_BAG_TEXT, bagEntryIndex, true);
 		grayItem (LIST_BAG_ICONS, bagEntryIndex, true);
+		grayItem(LIST_BAG2_TEXT, bagEntryIndex, true);
+		grayItem(LIST_BAG2_ICONS, bagEntryIndex, true);
 		sortBag();
 	}
 }
@@ -876,6 +879,8 @@ void CInventoryManager::unwearBagItem(sint32 bagEntryIndex)
 		BagItemEquipped[bagEntryIndex]= false;
 		grayItem (LIST_BAG_TEXT, bagEntryIndex, false);
 		grayItem (LIST_BAG_ICONS, bagEntryIndex, false);
+		grayItem(LIST_BAG2_TEXT, bagEntryIndex, false);
+		grayItem(LIST_BAG2_ICONS, bagEntryIndex, false);
 		sortBag();
 	}
 }
@@ -3729,6 +3734,11 @@ void CInventoryManager::sortBag()
 	pIconList = dynamic_cast<CDBGroupIconListBag*>(CWidgetManager::getInstance()->getElementFromId(LIST_BAG_ICONS));
 	if (pIconList != nullptr) pIconList->needToSort();
 	pList = dynamic_cast<CDBGroupListSheetBag*>(CWidgetManager::getInstance()->getElementFromId(LIST_BAG_TEXT));
+	if (pList != nullptr) pList->needToSort();
+
+	pIconList = dynamic_cast<CDBGroupIconListBag *>(CWidgetManager::getInstance()->getElementFromId(LIST_BAG2_ICONS));
+	if (pIconList != nullptr) pIconList->needToSort();
+	pList = dynamic_cast<CDBGroupListSheetBag *>(CWidgetManager::getInstance()->getElementFromId(LIST_BAG2_TEXT));
 	if (pList != nullptr) pList->needToSort();
 
 	pIconList = dynamic_cast<CDBGroupIconListBag*>(CWidgetManager::getInstance()->getElementFromId(LIST_ROOM_ICONS));
