@@ -218,6 +218,8 @@
 		</parameter>
 	</action>
 	<action name="phrase_cancel_cast"		hardtext="uiCancelCast" contexts="game, r2ed_anim_test"/>
+	<!-- Item groups come with RYZOM_FORGE: only that build has these action handlers. -->
+	<if flags="ryzom_forge" />
 	<action name="item_group_equip"	hardtext="uiMacroItemGroupEquip" contexts="game, r2ed_anim_test">
 		<parameter hardtext="uiMacroItemGroupName" type="%action_param_user_name" name="name" />
 	</action>
@@ -233,6 +235,7 @@
 			<value value="guild"	   hardtext="uimMtGuild" />
 		</parameter>
 	</action>
+	<endif />
 	<action name="inv_temp_all" hardtext="uittTakeAll" contexts="game" />
 </action_category>
 

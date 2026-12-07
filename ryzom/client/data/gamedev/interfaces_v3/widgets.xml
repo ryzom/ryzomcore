@@ -361,9 +361,13 @@
         <action id="infos" name="uimBoldInfo" handler="open_item_help" />
         <action id="lockunlock" name="uimLockItem" handler="lock_inv_item" />
         <action id="item_text_edition" name="uimItemTextEdit" handler="item_text_edition" params="ui:interface:edit_custom" />
+        <!-- Item groups come with RYZOM_FORGE: only that build has the code that fills this submenu and hides the line
+            for an item in no group. The code links the submenu to the last line of this menu. -->
+        <if flags="ryzom_forge" />
         <action id="item_group" name="uimGroup" />
         <!-- Will be activated and populated in code -->
         <group type="menu" id="item_group_menu" extends="base_menu"></group>
+        <endif />
 
     </group>
     <!-- MAX_INVENTORY_ANIMAL -->
