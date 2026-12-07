@@ -2162,11 +2162,41 @@ void findCloseButtons(CInterfaceGroup *group, CCtrlBase *found[4], uint &budget)
 	}
 }
 
+/// What the attention says of the window of the items to take (crafted items, loot, quarterings, a forage's): it
+/// stays open while it holds some, and its cancel button is Drop All, so it is said by the labels of its buttons, with
+/// the bulk of what it holds and the bag's bulk as the bag shows it (Take All refuses what the bag has no room for)
+std::string tempInventoryHint(CInterfaceGroup *window)
+{
+	CInventoryManager *inventory = CInventoryManager::getInstance();
+	uint items = 0;
+	double bulk = 0;
+	for (uint i = 0; i < MAX_TEMPINV_ENTRIES; ++i)
+	{
+		CCDBNodeLeaf *sheet = NLGUI::CDBManager::getInstance()->getDbProp(toString(LOCAL_INVENTORY ":TEMP:%u:SHEET", i), false);
+		CCDBNodeLeaf *quantity = NLGUI::CDBManager::getInstance()->getDbProp(toString(LOCAL_INVENTORY ":TEMP:%u:QUANTITY", i), false);
+		if (sheet == nullptr || sheet->getValue32() == 0)
+			continue;
+		++items;
+		bulk += (quantity != nullptr ? quantity->getValue32() : 1) * inventory->getItemBulk(sheet->getValue32());
+	}
+	const std::string buttons = window->getId() + ":content:ok_cancel:";
+	CCtrlBaseButton *take = dynamic_cast<CCtrlBaseButton *>(CWidgetManager::getInstance()->getElementFromId(buttons + "ok"));
+	std::string hint = toString(" (holds %u item%s", items, items == 1 ? "" : "s");
+	if (take != nullptr && take->getActive() && !take->getFrozen())
+	{
+		hint += toString(", %g bulk; the bag holds %d/%d bulk: Take All %sok or a click on an item takes them when the bag has room", std::floor(bulk * 10 + 0.5) / 10,
+		    (sint32)inventory->getBagBulk(0), (sint32)inventory->getMaxBagBulk(0), buttons.c_str());
+	}
+	return hint + "; Drop All " + buttons + "cancel drops them)";
+}
+
 /// How the attention says to close a window: " (close: <id>)" with the close button of a container (its right button
 /// when it closes the window), else a button of the window ending in :cancel, :close, :no or :ok, in that order; empty
 /// when the window has none of these (a menu has none: for the modal window, its own ways to close are said instead)
 std::string closeHint(CInterfaceGroup *window)
 {
+	if (window->getId() == "ui:interface:temp_inventory")
+		return tempInventoryHint(window);
 	if (CGroupContainer *container = dynamic_cast<CGroupContainer *>(window))
 	{
 		// the container's own lookup: the widget manager's logs every id it does not find

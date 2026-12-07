@@ -688,6 +688,81 @@ void			CActionPhraseFaber::filterSelectionItemSpecific(std::vector<uint> &mps, N
 
 
 // ***************************************************************************
+void		CActionPhraseFaber::listSelectableMps(uint itemReqLine, std::vector<uint> &selectMps)
+{
+	nlassert(itemReqLine<MAX_ITEM_REQ_LINE);
+	const CMPBuild	&mpBuild= _MPBuild[itemReqLine];
+
+	// For All the inventory
+	selectMps.clear();
+	for(uint i=0;i<_InventoryMirror.size();i++)
+	{
+		// If still some MP on this stack, and if not already selected, add to selection
+		if(_InventoryMirror[i].Quantity>0 && (_InventoryMirror[i].Selected&(1<<itemReqLine))==0 )
+		{
+			selectMps.push_back(i);
+		}
+	}
+
+	// Filter the selection whether it is an itemPart or specificItem reqiurement
+	if(mpBuild.RequirementType==CMPBuild::ItemPartReq)
+	{
+		// the origin of the item built decides, or with RYZOM_FORGE the civilisation of the plan: as on the server
+		CItemSheet	*itemBuilt= dynamic_cast<CItemSheet*>(SheetMngr.get(_ExecuteFromItemPlanBrick->FaberPlan.ItemBuilt));
+		ITEM_ORIGIN::EItemOrigin	itemOrigin= itemBuilt? itemBuilt->ItemOrigin : ITEM_ORIGIN::UNKNOWN;
+		filterSelectionItemPart(selectMps, mpBuild.FaberTypeRequired, itemOrigin, _ExecuteFromItemPlanBrick->CivRestriction);
+	}
+	else if(mpBuild.RequirementType==CMPBuild::SpecificItemReq)
+	{
+		filterSelectionItemSpecific(selectMps, mpBuild.SpecificItemRequired);
+	}
+	else
+	{
+		nlstop;
+	}
+}
+
+
+// ***************************************************************************
+CSBrickSheet	*CActionPhraseFaber::getLines(std::vector<CFaberLineView> &lines)
+{
+	lines.clear();
+	if(!_ExecuteFromItemPlanBrick)
+		return nullptr;
+	for(uint itemReqLine=0;itemReqLine<_MPBuildNumTotalItemReq;itemReqLine++)
+	{
+		const CMPBuild	&mpBuild= _MPBuild[itemReqLine];
+		lines.push_back(CFaberLineView());
+		CFaberLineView	&line= lines.back();
+		line.ItemPart= mpBuild.RequirementType==CMPBuild::ItemPartReq;
+		line.FaberType= mpBuild.FaberTypeRequired;
+		line.SpecificItem= mpBuild.SpecificItemRequired;
+		line.Required= mpBuild.QuantityReq;
+		line.Selected= getTotalQuantitySetuped(itemReqLine);
+		for(uint mpSlot=0;mpSlot<mpBuild.NumMpSlot;mpSlot++)
+		{
+			const CItem	&item= _InventoryMirror[mpBuild.Id[mpSlot]];
+			CFaberMpView	mp= { item.InventoryId, item.IdInInventory, item.Sheet, item.Quality, (sint32)mpBuild.QuantitySelected[mpSlot] };
+			line.Chosen.push_back(mp);
+		}
+		// the empty slot of a line that lacks some opens the list, of its first MAX_MP_SELECTION_ENTRIES (fillSelection)
+		if(line.Selected<line.Required)
+		{
+			std::vector<uint>	mps;
+			listSelectableMps(itemReqLine, mps);
+			for(uint i=0;i<mps.size() && i<MAX_MP_SELECTION_ENTRIES;i++)
+			{
+				const CItem	&item= _InventoryMirror[mps[i]];
+				CFaberMpView	mp= { item.InventoryId, item.IdInInventory, item.Sheet, item.Quality, item.Quantity };
+				line.Offered.push_back(mp);
+			}
+		}
+	}
+	return _ExecuteFromItemPlanBrick;
+}
+
+
+// ***************************************************************************
 void		CActionPhraseFaber::startMpSelection(uint itemReqLine, uint mpSlot)
 {
 	CInterfaceManager	*pIM= CInterfaceManager::getInstance();
@@ -748,33 +823,8 @@ void		CActionPhraseFaber::startMpSelection(uint itemReqLine, uint mpSlot)
 	// else select new MP
 	else
 	{
-		// For All the inventory
 		vector<uint>	selectMps;
-		for(uint i=0;i<_InventoryMirror.size();i++)
-		{
-			// If still some MP on this stack, and if not already selected, add to selection
-			if(_InventoryMirror[i].Quantity>0 && (_InventoryMirror[i].Selected&(1<<itemReqLine))==0 )
-			{
-				selectMps.push_back(i);
-			}
-		}
-
-		// Filter the selection whether it is an itemPart or specificItem reqiurement
-		if(mpBuild.RequirementType==CMPBuild::ItemPartReq)
-		{
-			// the origin of the item built decides, or with RYZOM_FORGE the civilisation of the plan: as on the server
-			CItemSheet	*itemBuilt= dynamic_cast<CItemSheet*>(SheetMngr.get(_ExecuteFromItemPlanBrick->FaberPlan.ItemBuilt));
-			ITEM_ORIGIN::EItemOrigin	itemOrigin= itemBuilt? itemBuilt->ItemOrigin : ITEM_ORIGIN::UNKNOWN;
-			filterSelectionItemPart(selectMps, mpBuild.FaberTypeRequired, itemOrigin, _ExecuteFromItemPlanBrick->CivRestriction);
-		}
-		else if(mpBuild.RequirementType==CMPBuild::SpecificItemReq)
-		{
-			filterSelectionItemSpecific(selectMps, mpBuild.SpecificItemRequired);
-		}
-		else
-		{
-			nlstop;
-		}
+		listSelectableMps(itemReqLine, selectMps);
 
 		// Reset the DB selection
 		resetSelection();
@@ -1297,6 +1347,14 @@ void		closeFaberCastWindow()
 	CGroupContainer	*window= dynamic_cast<CGroupContainer*>(CWidgetManager::getInstance()->getElementFromId(FaberPhraseWindow));
 	if(window && window->getActive())
 		window->setActive(false);
+}
+
+// ***************************************************************************
+CSBrickSheet	*getFaberWindowLines(std::vector<CFaberLineView> &lines)
+{
+	lines.clear();
+	if (ActionPhraseFaber == nullptr) return nullptr;
+	return ActionPhraseFaber->getLines(lines);
 }
 
 

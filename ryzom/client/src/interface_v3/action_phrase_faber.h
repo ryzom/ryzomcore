@@ -44,6 +44,32 @@ class	CSBrickSheet;
 
 
 // ***************************************************************************
+/// A raw material of the craft window: where it is (an INVENTORIES::TInventory and its slot there) and what it is
+struct CFaberMpView
+{
+	uint16				InventoryId;
+	uint16				IdInInventory;
+	NLMISC::CSheetId	Sheet;
+	sint32				Quality;
+	sint32				Quantity;
+};
+
+/// A requirement line of the craft window: what it asks, what its slots hold (with the quantity each takes) and what
+/// the list of its empty slot offers (the stacks left with their quantity left); a line that has all it needs shows
+/// no empty slot, and offers nothing
+struct CFaberLineView
+{
+	bool						ItemPart;		// an item part, else a specific item
+	RM_FABER_TYPE::TRMFType		FaberType;		// of an item part
+	NLMISC::CSheetId			SpecificItem;	// of a specific item
+	uint						Required;
+	uint						Selected;
+	std::vector<CFaberMpView>	Chosen;
+	std::vector<CFaberMpView>	Offered;
+};
+
+
+// ***************************************************************************
 /**
  * Faber Execution Manager
  * \author Lionel Berenguier
@@ -79,6 +105,9 @@ public:
 
 	/// Validate the execution
 	void		validateExecution();
+
+	/// The plan chosen and the requirement lines as the window shows them; nullptr when no plan is chosen
+	CSBrickSheet	*getLines(std::vector<CFaberLineView> &lines);
 
 
 
@@ -237,6 +266,8 @@ private:
 	void			fillSelection(const std::vector<uint> &mps);
 	void			filterSelectionItemPart(std::vector<uint> &mps, RM_FABER_TYPE::TRMFType itemPartFilter, ITEM_ORIGIN::EItemOrigin itemOrigin, EGSPD::CPeople::TPeople planCiv);
 	void			filterSelectionItemSpecific(std::vector<uint> &mps, NLMISC::CSheetId specificItemWanted);
+	// the stacks the list of a line's empty slot offers, as indices in _InventoryMirror
+	void			listSelectableMps(uint itemReqLine, std::vector<uint> &mps);
 
 	uint			getMaxQuantityChange(uint itemReqLine, uint mpSlot) const;
 	uint			getTotalQuantitySetuped(uint itemReqLine) const;
@@ -268,6 +299,8 @@ extern void		fillFaberPlanSelection(const std::string &brickDB, uint maxSelectio
 extern void		validateFaberPlanSelection(CSBrickSheet *itemPlanBrick);
 // Called when something needs to close the crafting window (does nothing if not open)
 extern void		closeFaberCastWindow();
+// The plan of the crafting window and its requirement lines, as the window shows them; nullptr when no plan is chosen
+extern CSBrickSheet	*getFaberWindowLines(std::vector<CFaberLineView> &lines);
 
 #endif // NL_ACTION_PHRASE_FABER_H
 

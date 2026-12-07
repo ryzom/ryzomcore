@@ -35,6 +35,7 @@
 #include "nel/gui/group_html.h"
 #include "nel/gui/group_menu.h"
 #include "nel/gui/reflect.h"
+#include "nel/gui/view_text.h"
 #include "nel/gui/view_text_id.h"
 #include "nel/gui/widget_manager.h"
 #include "nel/misc/algo.h"
@@ -56,6 +57,7 @@
 #include "client_cfg.h"
 #include "entities.h"
 #include "far_tp.h"
+#include "interface_v3/action_phrase_faber.h"
 #include "interface_v3/bot_chat_manager.h"
 #include "interface_v3/bot_chat_page_all.h"
 #include "interface_v3/bot_chat_page_create_guild.h"
@@ -71,10 +73,12 @@
 #include "interface_v3/group_in_scene_bubble.h"
 #include "interface_v3/guild_manager.h"
 #include "interface_v3/interface_manager.h"
+#include "interface_v3/inventory_manager.h"
 #include "interface_v3/skill_manager.h"
 #include "main_loop.h"
 #include "sheet_manager.h"
 #include "client_sheets/item_sheet.h"
+#include "client_sheets/sbrick_sheet.h"
 #include "string_manager_client.h"
 #include "user_entity.h"
 
@@ -3733,6 +3737,172 @@ void teamEvent(const char *action, const std::string &name, const CTeamMember *m
 	addEvent("team", e);
 }
 
+// *** the craft window ***
+
+/// Where a raw material of the craft window is: the bag slot, or the pack animal or apartment and its slot
+void setMpPlace(CJsonValue &o, const CFaberMpView &mp)
+{
+	if (mp.InventoryId == INVENTORIES::bag)
+	{
+		o.set("bag_slot", (uint)mp.IdInInventory);
+		return;
+	}
+	if (mp.InventoryId >= INVENTORIES::pet_animal && mp.InventoryId < INVENTORIES::pet_animal + MAX_INVENTORY_ANIMAL)
+		o.set("from", toString("pack_animal%u", (uint)(mp.InventoryId - INVENTORIES::pet_animal)));
+	else if (mp.InventoryId == INVENTORIES::player_room)
+		o.set("from", "room");
+	o.set("slot", (uint)mp.IdInInventory);
+}
+
+CJsonValue mpJson(const CFaberMpView &mp)
+{
+	CJsonValue o = CJsonValue::object();
+	o.set("sheet", mp.Sheet.toString());
+	const char *name = STRING_MANAGER::CStringManagerClient::getItemLocalizedName(mp.Sheet);
+	if (name != nullptr && name[0] != '\0')
+		o.set("name", name);
+	o.set("quality", mp.Quality);
+	o.set("quantity", mp.Quantity);
+	setMpPlace(o, mp);
+	return o;
+}
+
+/// The text a view of the window shows, empty when it has none or is hidden
+std::string shownText(const std::string &id)
+{
+	CViewText *text = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId(id));
+	return text != nullptr && text->getActive() ? text->getText() : std::string();
+}
+
+void methodCraftPlan(CCtrlCall &call)
+{
+	if (!requireInGame(call))
+		return;
+	CWidgetManager *wm = CWidgetManager::getInstance();
+	static const std::string s_Window = "ui:interface:phrase_faber_execution";
+	CGroupContainer *window = dynamic_cast<CGroupContainer *>(wm->getElementFromId(s_Window));
+	if (window == nullptr)
+	{
+		call.fail("there is no " + s_Window);
+		return;
+	}
+	CJsonValue r = CJsonValue::object();
+	r.set("open", window->getActive());
+	if (!window->getActive())
+	{
+		r.set("opens_with", "a craft action of the action bar or the action book (ui.click on its slot)");
+		call.reply(r);
+		return;
+	}
+	r.set("window", s_Window);
+	r.set("title", window->getTitle());
+	const std::string base = s_Window + ":header_opened:";
+	std::vector<CFaberLineView> lines;
+	CSBrickSheet *plan = getFaberWindowLines(lines);
+	if (plan == nullptr)
+	{
+		r.set("plan", CJsonValue());
+		r.set("choose_plan", base + "faber_plan: ui.click lists the plans the character knows, ui.click one (ui:interface:build_phrase_select_brick:list:list:but<n>)");
+		call.reply(r);
+		return;
+	}
+	CJsonValue p = CJsonValue::object();
+	p.set("sheet", plan->Id.toString());
+	const char *planName = STRING_MANAGER::CStringManagerClient::getSBrickLocalizedName(plan->Id);
+	if (planName != nullptr && planName[0] != '\0')
+		p.set("name", planName);
+	p.set("change", base + "faber_plan");
+	r.set("plan", p);
+	CJsonValue jlines = CJsonValue::array();
+	std::string missing;
+	for (uint i = 0; i < lines.size(); ++i)
+	{
+		const CFaberLineView &line = lines[i];
+		const std::string lineId = toString("%sitem_reqs:item_req_%u", base.c_str(), i);
+		CJsonValue o = CJsonValue::object();
+		o.set("line", i);
+		// the line's text: the item part, or the name of the item it asks
+		const std::string text = shownText(lineId + ":text");
+		if (line.ItemPart)
+		{
+			o.set("part", text);
+		}
+		else
+		{
+			o.set("item", text);
+			o.set("sheet", line.SpecificItem.toString());
+		}
+		o.set("needed", line.Required);
+		o.set("selected", line.Selected);
+		CJsonValue chosen = CJsonValue::array();
+		for (uint j = 0; j < line.Chosen.size(); ++j)
+		{
+			CJsonValue mp = mpJson(line.Chosen[j]);
+			mp.set("id", toString("%s:list:%u", lineId.c_str(), j));
+			chosen.push(mp);
+		}
+		o.set("materials", chosen);
+		if (line.Selected < line.Required)
+		{
+			o.set("add", toString("%s:list:%u", lineId.c_str(), (uint)line.Chosen.size()));
+			CJsonValue offered = CJsonValue::array();
+			for (uint j = 0; j < line.Offered.size(); ++j)
+				offered.push(mpJson(line.Offered[j]));
+			o.set("offered", offered);
+			missing += toString("%s%s %u/%u", missing.empty() ? "" : ", ", text.c_str(), line.Selected, line.Required);
+		}
+		jlines.push(o);
+	}
+	r.set("lines", jlines);
+	// the preview: the item with the quality and the stats the materials give, a stat the item will not use grayed
+	CJsonValue result = CJsonValue::object();
+	CDBCtrlSheet *item = dynamic_cast<CDBCtrlSheet *>(wm->getElementFromId(base + "item_result:item_result"));
+	if (item != nullptr && item->getSheetId() != 0)
+	{
+		result.set("sheet", CSheetId((uint32)item->getSheetId()).toString());
+		std::string name = item->getItemActualName();
+		if (!name.empty())
+			result.set("name", name);
+		result.set("quality", leafValue("UI:PHRASE:FABER:RESULT_ITEM:QUALITY"));
+		result.set("quantity", leafValue("UI:PHRASE:FABER:RESULT_ITEM:QUANTITY"));
+	}
+	CJsonValue stats = CJsonValue::array();
+	for (uint i = 0; i < 64; ++i)
+	{
+		const std::string statId = toString("%sitem_result:stat%u", base.c_str(), i);
+		CInterfaceGroup *stat = dynamic_cast<CInterfaceGroup *>(wm->getElementFromId(statId));
+		if (stat == nullptr)
+			break;
+		if (!stat->getActive())
+			continue;
+		CJsonValue s = CJsonValue::object();
+		s.set("stat", shownText(statId + ":text"));
+		s.set("value", shownText(statId + ":textstat"));
+		CViewText *title = dynamic_cast<CViewText *>(wm->getElementFromId(statId + ":text"));
+		if (title != nullptr && title->getColor() != CRGBA::White)
+			s.set("grayed", true);
+		stats.push(s);
+	}
+	result.set("stats", stats);
+	r.set("result", result);
+	r.set("success", shownText(base + "success_text"));
+	// the button that makes the item takes input once every line has what it needs
+	const std::string start = base + "ok_cancel:ok";
+	CCtrlBaseButton *ok = dynamic_cast<CCtrlBaseButton *>(wm->getElementFromId(start));
+	const bool canStart = ok != nullptr && ok->getActive() && !ok->getFrozen();
+	r.set("can_start", canStart);
+	if (!canStart && !missing.empty())
+		r.set("missing", missing);
+	// grayed while a window it waits for is open: the crafted items (ui:interface:temp_inventory) are one
+	if (window->isGrayed())
+	{
+		CInterfaceGroup *temp = dynamic_cast<CInterfaceGroup *>(wm->getElementFromId("ui:interface:temp_inventory"));
+		r.set("grayed", temp != nullptr && temp->getActive() ? "until ui:interface:temp_inventory closes" : "until the window it waits for closes");
+	}
+	r.set("start", start);
+	call.reply(r);
+}
+
 } // anonymous namespace
 
 void noteEvent(const std::string &kind, const CJsonValue &data)
@@ -3985,6 +4155,15 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	    "windows, or by their action handlers.",
 	    CCtrlSchema().choice("inventory", "bag|equip|hand|pack_animal0|pack_animal1|pack_animal2|pack_animal3|room|temp|share|guild|exchange_give|exchange_receive", "Which (bag by default)."),
 	    true, methodInventory));
+	endpoint.addMethod(new CCtrlFunctionMethod("craft.plan",
+	    "The craft window (ui:interface:phrase_faber_execution, opened by a craft action) as it shows itself: open; plan (sheet, name; change: the plan slot, whose ui.click lists the "
+	    "plans the character knows); lines, one per requirement: part (an item part such as Grip) or item (a specific item), needed, selected, materials (what its slots hold: "
+	    "id, sheet, name, quality, quantity, bag_slot or from), and while it lacks some, add (the empty slot: ui.click opens its list) and offered (what that list shows, in its "
+	    "order: ui.click ui:interface:phrase_faber_mp_selection:list:<n> picks the n-th, which takes as much of that stack as the line still needs). A stack the line holds "
+	    "is not offered again: a ui.click on its filled slot opens the quantity window (ui:interface:phrase_faber_mp_quantity). result: the preview (sheet, name, quality, quantity, stats with the values the window shows, "
+	    "grayed for a stat the item will not use); success: the success rate text; can_start, and missing (the lines short of what they need) when not; grayed while the "
+	    "window waits for another (the crafted items); start: the button that makes the item, into the Crafted Items window (ui:interface:temp_inventory).",
+	    CCtrlSchema(), true, methodCraftPlan));
 	endpoint.addMethod(new CCtrlFunctionMethod("missions.list",
 	    "The journal, the character's missions (journal 'character', index 0 to 14) and the group's, the team's missions and then the guild's (journal 'group', index 15 and on): each with its "
 	    "index (the one CSR commands take), title, detail, finished (0 under way, 1 succeeded, 2 failed; state says it in words), goals and compass targets (title, and x, y in world "
