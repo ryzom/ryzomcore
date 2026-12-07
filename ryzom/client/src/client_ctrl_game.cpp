@@ -450,6 +450,9 @@ bool itemJson(const std::string &base, CJsonValue &o)
 	o.set("quality", leafValue(base + ":QUALITY"));
 	if (leafValue(base + ":LOCKED") != 0)
 		o.set("locked", leafValue(base + ":LOCKED"));
+	// the lock its owner put on it, which the slot draws as a lock (CDBCtrlSheet::getLockedByOwner)
+	if (leafValue(base + ":RESALE_FLAG") == BOTCHATTYPE::ResaleKOLockedByOwner)
+		o.set("owner_locked", true);
 	return true;
 }
 
@@ -4233,7 +4236,9 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(new CCtrlFunctionMethod("web.back", "Goes back in a browser view, or reloads it with refresh.",
 	    CCtrlSchema().str("id", "The view.", true).boolean("refresh", "Reload instead."), false, methodWebBack));
 	endpoint.addMethod(new CCtrlFunctionMethod("inventory.list",
-	    "The items of an inventory, from the database the server fills: slot, sheet, name, quantity, quality. equip and hand hold where the item is in the bag: their items have place and "
+	    "The items of an inventory, from the database the server fills: slot, sheet, name, quantity, quality; locked, how many of the stack a trade, a gift to a bot, a craft "
+	    "or a use holds (the bag draws the slot grayed, with that many less in its quantity); owner_locked: true for an item its owner locked (the bag draws a lock on it, and "
+	    "its menu offers Unlock instead of Lock, and no Drop or Destroy). equip and hand hold where the item is in the bag: their items have place and "
 	    "bag_slot, and the item of that bag slot. guild is the guild's bank. exchange_give is what the character offers in a trade with a player or a gift to a bot (a mission's "
 	    "give window, which the game may fill with the item asked for), exchange_receive what the other player offers. While a trade with a player is open (its window "
 	    "ui:interface:player_trade), these two give exchange, what the window shows: title (\"Exchange with\" the partner), accepted (the character's mark, after its "

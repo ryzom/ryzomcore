@@ -1779,6 +1779,21 @@ void CItemMenuInBagInfoWaiter::infoValidated(CDBCtrlSheet* ctrlSheet)
 }
 
 // ***************************************************************************
+// True for an item of the bag that is offered in a trade with a player or in a gift to a bot: the trade or the gift is
+// open, and the server holds part of the stack (LOCKED, which the bag shows grayed). The client does not tell this hold
+// apart from the short ones of a craft or a consumption that happen during a trade or a gift.
+static bool isItemOfferedInExchange(const CDBCtrlSheet *pCS)
+{
+	if (pCS == nullptr || pCS->getInventoryIndex() != INVENTORIES::bag)
+		return false;
+	CCDBNodeLeaf *pLocked = pCS->getItemLockedPtr();
+	if (pLocked == nullptr || pLocked->getValue32() == 0)
+		return false;
+	CCDBNodeLeaf *pBegun = NLGUI::CDBManager::getInstance()->getDbProp("LOCAL:EXCHANGE:BEGUN", false);
+	return PlayerTrade.BotChatGiftContext || (pBegun != nullptr && pBegun->getValueBool());
+}
+
+// ***************************************************************************
 
 class CHandlerItemMenuCheck : public IActionHandler
 {
@@ -2024,6 +2039,8 @@ class CHandlerItemMenuCheck : public IActionHandler
 		// Only show lock menu item if inventory contains the info
 		if (pLockUnlock) pLockUnlock->setActive(pCS->canOwnerLock());
 
+		// The server refuses to lock or unlock an item offered in a trade or a gift to a bot until it ends
+		if (pLockUnlock && isItemOfferedInExchange(pCS)) pLockUnlock->setActive(false);
 
 		// **** Gray Entries
 		// If ourselves are not available, then gray all

@@ -643,9 +643,9 @@ sint32 slotLeaf(const CDBCtrlSheet *sheet, const char *leaf)
 	return node != nullptr ? node->getValue32() : 0;
 }
 
-/// The item an item slot shows, with the fields of inventory.list (sheet, name, quantity, quality, locked) into o; the
-/// name is the one the slot gives in its tooltip: a plot item of a Ring scenario by the scenario's name for it, a named
-/// item by its own name, a crafted one with its class and stats. False for an empty slot.
+/// The item an item slot shows, with the fields of inventory.list (sheet, name, quantity, quality, locked, owner_locked)
+/// into o; the name is the one the slot gives in its tooltip: a plot item of a Ring scenario by the scenario's name for
+/// it, a named item by its own name, a crafted one with its class and stats. False for an empty slot.
 bool slotItemJson(const CDBCtrlSheet *sheet, CJsonValue &o)
 {
 	sint32 id = sheet->getSheetId();
@@ -664,6 +664,9 @@ bool slotItemJson(const CDBCtrlSheet *sheet, CJsonValue &o)
 	CCDBNodeLeaf *locked = sheet->getItemLockedPtr();
 	if (locked != nullptr && locked->getValue32() != 0)
 		o.set("locked", locked->getValue32());
+	// the lock its owner put on it, which the slot draws as a lock
+	if (sheet->getLockedByOwner())
+		o.set("owner_locked", true);
 	return true;
 }
 
@@ -893,6 +896,23 @@ CJsonValue listRows(const IListSheetBase *list, const CUiScale &scale, const std
 	return rows;
 }
 
+/// Decoration in a tree: a view or a group whose element says no more than where it is (a frame, border or background
+/// bitmap, a group left with no children to give); controls take input, so they always count
+bool isDecoration(const CInterfaceElement *e, const CJsonValue &node)
+{
+	if (dynamic_cast<const CCtrlBase *>(e) != nullptr && dynamic_cast<const CInterfaceGroup *>(e) == nullptr)
+		return false;
+	const CJsonValue::TMembers &members = node.members();
+	for (uint i = 0; i < members.size(); ++i)
+	{
+		const std::string &key = members[i].first;
+		if (key != "id" && key != "type" && key != "rect" && key != "active" && key != "hidden_by_parent"
+		    && key != "out_of_view")
+			return false;
+	}
+	return true;
+}
+
 struct CTreeWalk
 {
 	const CUiScale *Scale;
@@ -900,7 +920,8 @@ struct CTreeWalk
 	uint MaxDepth;
 	uint Budget;
 	bool ActiveOnly;
-	/// A sheet list gives its rows in short (listRows) instead of its elements
+	/// A sheet list gives its rows in short (listRows) instead of its elements, and decoration below the root is left
+	/// out (isDecoration) unless contains names it
 	bool Rows;
 	std::string Contains;
 	bool Truncated;
@@ -938,6 +959,7 @@ struct CTreeWalk
 		    || toLowerAscii(node.get("item").get("name").getString()).find(Contains) != std::string::npos
 		    || toLowerAscii(node.get("name").getString()).find(Contains) != std::string::npos
 		    || toLowerAscii(node.get("title").getString()).find(Contains) != std::string::npos;
+		const bool named = !Contains.empty() && matches;
 		CInterfaceGroup *group = dynamic_cast<CInterfaceGroup *>(e);
 		const IListSheetBase *list = Rows ? dynamic_cast<const IListSheetBase *>(e) : nullptr;
 		if (list != nullptr)
@@ -982,7 +1004,7 @@ struct CTreeWalk
 				matches = matches || any;
 			}
 		}
-		if (!matches)
+		if (!matches || (Rows && depth > 0 && !named && isDecoration(e, node)))
 		{
 			++Budget;
 			return false;
@@ -2921,14 +2943,18 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(newMethod("ui.tree",
 	    "The element tree of a window or element (id), or of every open window: id, type, rectangle in window pixels, active, text, edit box input (only the length of a password), "
 	    "tooltip, the action handler of a button, frozen, grayed for a line of a menu that is not run. A slot (CDBCtrlSheet) gives slot_kind (item, brick, phrase, phrase_sheet, macro, skill, mission, pact, guild_flag...) and "
-	    "what it holds: item for an item (sheet, name as the slot's tooltip gives it, quantity, quality, locked), sheet and name for a brick or a phrase sheet, phrase_id and name for "
+	    "what it holds: item for an item (sheet, name as the slot's tooltip gives it, quantity, quality; locked, how many of the stack a trade, a gift to a bot, a craft or a "
+	    "use holds, which the slot draws grayed with that many less in its quantity; owner_locked: true for an item its owner locked, which the slot draws with a lock, and "
+	    "whose menu offers Unlock instead of Lock, and no Drop or Destroy), sheet and name for a brick or a phrase sheet, phrase_id and name for "
 	    "a phrase of the phrase book, macro_id and name, skill and name; a slot that holds nothing has empty: true and none of these. A filled slot is drawn as it says: red "
 	    "when the character does not meet the requirements of what it holds, grayed otherwise when shown gray (in the Action Progression an action not learnt yet, "
 	    "the learnt ones being neither; on the action bar an action the hands or the moment do not allow; a locked or worn item). out_of_view marks an element that is shown "
 	    "but cut off by its groups (a row of a list scrolled out of view: ui.wheel the list). The rows of a sheet list (a bag, a trade list, the actions of the phrase "
 	    "book) are slots ...:list:sheetN, or ...:N in a grid, with a button ...:list:butN over a row of text that takes its clicks and drags. With rows, such a list gives "
 	    "rows instead of its elements: its shown rows top to bottom, each with id (the slot, which ui.click and ui.drag take), what the slot holds as above (name, quality, "
-	    "quantity, red or grayed), text (a row of text as shown: a trade list's name and price) and out_of_view. The lines of a menu are found by "
+	    "quantity, red or grayed), text (a row of text as shown: a trade list's name and price) and out_of_view; and the tree below the root leaves out decoration, the "
+	    "views without text (frame, border and background bitmaps) and the groups left with nothing more to say than their id, type and rectangle (no text, title, tooltip, "
+	    "slot, rows or children), unless contains names them; without rows every element is given. The lines of a menu are found by "
 	    "their ids, and its submenus as ...:header:<line id>; a separator between them is separator: true, without an id. depth bounds it below the root, or below each window (4 by default, 64 with contains), contains keeps the "
 	    "elements whose id, text, title or slot name has the word (with rows, the rows that have it), and the path to them; max caps it, a row counting as an element (truncated says when)."
 	        + readiness
@@ -2939,7 +2965,8 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	        .integer("depth", "How many levels below the root or each window, 0 to 64 (4 by default, 64 with contains).")
 	        .str("contains", "Only the elements whose id, text, title or slot name (an item, an action...) contains this (case-insensitive), with their parents.")
 	        .boolean("active_only", "Only the active elements (the default).")
-	        .boolean("rows", "The sheet lists (a trade or learn list, the bag, the phrase book) give their shown rows in short instead of their elements.")
+	        .boolean("rows", "The sheet lists (a trade or learn list, the bag, the phrase book) give their shown rows in short instead of their elements, and decoration "
+	                         "(frame and background bitmaps, empty groups) is left out.")
 	        .integer("max", "At most this many elements, 1 to 5000 (400 by default).")
 	        .number("wait", wait),
 	    true, methodTree, pollRead, nullptr));
