@@ -351,6 +351,9 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 			play->setChecked(false);
 		play->setEnabled(available);
 		play->setToolTip(playToolTip());
+		// the menu under the arrow of the Play button stays there while the scene has something a check of it moves: a
+		// check taken off, which left Play nothing to move, is put back in the same menu
+		m_Window->setPlayMenuReachable(m_Scene->hasAnimation() || m_Scene->shownPlayedKinds() != 0);
 	});
 
 	updateActions();

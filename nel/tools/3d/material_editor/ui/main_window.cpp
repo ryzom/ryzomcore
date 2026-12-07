@@ -83,6 +83,7 @@
 #include "viewport/viewport_widget.h"
 #include "widgets/rollout.h"
 #include "widgets/severity_colours.h"
+#include "widgets/split_tool_button.h"
 #include "ui/messages_panel.h"
 
 #include <nel/misc/debug.h>
@@ -974,6 +975,11 @@ void CMainWindow::setStartPage(const QString &title, const QString &file, const 
 	m_StartText->setToolTip(file.isEmpty() ? QString() : message);
 }
 
+void CMainWindow::setPlayMenuReachable(bool reachable)
+{
+	m_PlayButton->setMenuReachable(reachable);
+}
+
 QAction *CMainWindow::whilePlayingAction(const QString &name) const
 {
 	for (QAction *check : m_WhilePlayingActions)
@@ -1117,11 +1123,12 @@ void CMainWindow::createToolBar()
 	toolBar->addWidget(m_LightingButton);
 	toolBar->addSeparator();
 	// Play, with what moves while it plays in the menu of its arrow
-	m_PlayButton = new QToolButton();
+	// (a button that keeps its arrow usable while Play is disabled: the check that left Play nothing to move is in
+	// the menu under the arrow)
+	m_PlayButton = new NLMTLUI::CSplitToolButton();
 	m_PlayButton->setObjectName("playButton");
-	m_PlayButton->setDefaultAction(m_PlayAction);
 	m_PlayButton->setMenu(m_WhilePlayingMenu);
-	m_PlayButton->setPopupMode(QToolButton::MenuButtonPopup);
+	m_PlayButton->setDefaultAction(m_PlayAction);
 	m_PlayButton->setAutoRaise(true);
 	toolBar->addWidget(m_PlayButton);
 	toolBar->addSeparator();

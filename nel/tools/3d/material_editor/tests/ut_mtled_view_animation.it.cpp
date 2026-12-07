@@ -30,16 +30,19 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QMenu>
+#include <QTimer>
 #include <QToolButton>
 
 #include "integration_support.h"
 #include "review_support.h"
+#include "test_events.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
 #include "viewport/preview_material.h"
 #include "viewport/scene_binding.h"
 #include "viewport/viewport_core.h"
 #include "viewport/viewport_widget.h"
+#include "widgets/split_tool_button.h"
 
 #include <nel/misc/aabbox.h>
 
@@ -375,4 +378,84 @@ TEST(CUTMtledViewAnimation, playIsThereWhenSomethingWouldMove)
 	EXPECT_EQ(scene->shownPlayedKinds(), 0u);
 	EXPECT_FALSE(play->isEnabled());
 	EXPECT_TRUE(play->toolTip().contains("nothing in it moves by itself")) << play->toolTip().toStdString();
+}
+
+// Water that moves by itself and no animation: Play is pressed, then the Water check is taken off in the menu under the
+// arrow of the Play button. Play goes grey, as nothing checked can play, and the arrow still opens the menu: the check is
+// put back where it was taken off. (The whole button went grey with Play, and the menu could not be opened any more.)
+TEST(CUTMtledViewAnimation, theMenuOfPlayStaysReachableWhenNoCheckedKindCanPlay)
+{
+	CORPUS_OR_SKIP();
+	CEditorFixture f;
+	COPY_OR_FAIL(f, NLMTLCORPUS::Water);
+	COPY_OR_FAIL(f, NLMTLCORPUS::Building);
+	START_OR_FAIL(f);
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Water);
+	CMainWindow *window = f.window();
+	CSceneBinding *scene = f.controller()->scene();
+	QAction *play = window->playAction();
+	QAction *water = window->whilePlayingAction("water");
+	NLMTLUI::CSplitToolButton *button = window->playButton();
+	QMenu *menu = window->whilePlayingMenu();
+	ASSERT_TRUE(water);
+	ASSERT_EQ(button->menu(), menu);
+	ASSERT_FALSE(scene->hasAnimation()) << NLMTLCORPUS::Water << " has an animation: the test needs water without one";
+	ASSERT_NE(scene->shownPlayedKinds() & NL3D::UScene::AnimateWater, 0u);
+	ASSERT_TRUE(water->isChecked());
+	processEvents();
+	const QRect arrow = button->menuArrowRect();
+	ASSERT_TRUE(arrow.isValid());
+	const QPoint onFace(arrow.left() / 2, button->height() / 2);
+	// a press on the arrow of the button; then, in the menu it opened, on its Water check (none: the menu is closed).
+	// Says whether the menu came up (the press returns when the menu is closed)
+	const auto pressArrow = [&](bool clickWater) {
+		bool opened = false;
+		QTimer::singleShot(0, menu, [&]() {
+			opened = menu->isVisible();
+			if (opened && clickWater)
+				clickAt(menu, menu->actionGeometry(water).center());
+			menu->close();
+		});
+		clickAt(button, arrow.center());
+		processEvents();
+		return opened;
+	};
+
+	// the green Play button
+	ASSERT_TRUE(play->isEnabled()) << play->toolTip().toStdString();
+	ASSERT_TRUE(button->isEnabled());
+	clickAt(button, onFace);
+	ASSERT_TRUE(play->isChecked());
+	EXPECT_TRUE(scene->isAnimationPlaying());
+
+	// the menu under its arrow: Water taken off
+	EXPECT_TRUE(pressArrow(true));
+	EXPECT_FALSE(water->isChecked());
+	EXPECT_FALSE(play->isEnabled()) << "nothing checked can play";
+	EXPECT_FALSE(play->isChecked());
+	EXPECT_FALSE(scene->isAnimationPlaying());
+
+	// Play is grey, the menu is still there
+	EXPECT_TRUE(button->isEnabled()) << "the Play button is disabled as a whole: the menu under its arrow cannot be opened";
+	EXPECT_TRUE(button->faceDisabled());
+	saveReview(button->grab().toImage(), "play_button_grey_with_its_menu.png");
+	clickAt(button, onFace);
+	EXPECT_FALSE(play->isChecked()) << "a click on the grey face played";
+	EXPECT_TRUE(pressArrow(false)) << "the arrow of the Play button does not open its menu";
+
+	// Water put back there: Play is there again
+	EXPECT_TRUE(pressArrow(true));
+	EXPECT_TRUE(water->isChecked());
+	EXPECT_TRUE(play->isEnabled());
+	EXPECT_TRUE(button->isEnabled());
+	EXPECT_FALSE(button->faceDisabled());
+	saveReview(button->grab().toImage(), "play_button.png");
+	clickAt(button, onFace);
+	EXPECT_TRUE(play->isChecked());
+
+	// a model in which nothing can move: nothing for the menu to bring back, the whole button is grey
+	OPEN_OR_FAIL(f, NLMTLCORPUS::Building);
+	ASSERT_EQ(scene->shownPlayedKinds(), 0u);
+	EXPECT_FALSE(play->isEnabled());
+	EXPECT_FALSE(button->isEnabled());
 }

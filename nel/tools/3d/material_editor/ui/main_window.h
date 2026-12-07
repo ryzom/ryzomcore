@@ -74,6 +74,7 @@ class QVBoxLayout;
 
 namespace NLMTLUI {
 class CSettingsRolloutStateStore;
+class CSplitToolButton;
 }
 
 /**
@@ -220,7 +221,11 @@ public:
 	const QList<QAction *> &whilePlayingActions() const { return m_WhilePlayingActions; }
 	/// The check of a row by its name ("water"), or none
 	QAction *whilePlayingAction(const QString &name) const;
-	QToolButton *playButton() const { return m_PlayButton; }
+	/// The Play button: Play on its face, the checks of whilePlayingMenu() under its arrow. The arrow stays usable while
+	/// Play is disabled and the scene has something a check under it would move (setPlayMenuReachable): a check taken
+	/// off there is put back there.
+	NLMTLUI::CSplitToolButton *playButton() const { return m_PlayButton; }
+	void setPlayMenuReachable(bool reachable);
 	QAction *highlightAction() const { return m_HighlightAction; }
 	/// View > Selection Outline, and the entries of View > Surfaces and View > Textures (the actions are the options: their
 	/// checked state, the keys F3 and F4, the tool buttons, the endpoint and the settings all go through them).
@@ -405,7 +410,7 @@ private:
 	QAction *m_PlayAction = nullptr;
 	QMenu *m_WhilePlayingMenu = nullptr;
 	QList<QAction *> m_WhilePlayingActions;
-	QToolButton *m_PlayButton = nullptr;
+	NLMTLUI::CSplitToolButton *m_PlayButton = nullptr;
 	QAction *m_HighlightAction = nullptr;
 	QAction *m_OutlineAction = nullptr;
 	QAction *m_SurfaceActions[SurfaceModeCount] = { nullptr, nullptr, nullptr };
