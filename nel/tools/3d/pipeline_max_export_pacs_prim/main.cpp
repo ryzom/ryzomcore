@@ -97,30 +97,21 @@ using namespace PIPELINE::MAX::BUILTIN;
 
 namespace {
 
-using PMAX_EXPORT_IDS::CLASSID_PACS_BOX;
-using PMAX_EXPORT_IDS::CLASSID_PACS_CYL;
-
 // Decode one PACS primitive node. Returns false (logging why) on any missing piece — the
 // reference exporter's buildPrimitiveBlock clears the WHOLE output block if any single node
 // fails this decode (§ design), so a hard failure here should abort the whole file, not just
 // skip the node.
 bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrimitiveDesc &desc, std::string &err)
 {
-	// The object of the node, read through the library's class of the PACS primitives
-	// (CNelPacsPrimitive: the twelve parameters of the script, the sizes of the primitive it extends)
-	CSceneClass *obj = dynamic_cast<CSceneClass *>(node.getReference(1));
-	if (!obj) { err = "node has no object reference"; return false; }
-	CNelPacsPrimitive *prim = dynamic_cast<CNelPacsPrimitive *>(obj);
-	if (!prim)
-	{
-		err = "not a PACS primitive";
-		return false;
-	}
-	const bool isBox = prim->isBox();
+	// What the export reads of the primitive, and what it stops on: the object of the node, its twelve parameters,
+	// then where the primitive is and how large, at tick 0 (MAXSCENE::pacsPrimitive: the Material Editor asks the same
+	// function what the export does with a node, and draws the primitive from the same placement)
+	MAXSCENE::SPacsPrimitive primitive;
+	if (!MAXSCENE::pacsPrimitive(node, tmCache, primitive, err)) return false;
+	const CNelPacsPrimitive::SValues &values = primitive.Values;
+	const MAXSCENE::SPacsPlacement &placement = primitive.Placement;
+	const bool isBox = placement.Box;
 
-	CNelPacsPrimitive::SValues values;
-	// (an Absorbtion ratio a controller drives: its value at tick 0, as the sizes below)
-	if (!prim->values(values, err, true)) return false;
 	const sint32 reaction = values.Reaction;
 	const bool enterTrigger = values.EnterTrigger, exitTrigger = values.ExitTrigger, overlapTrigger = values.OverlapTrigger;
 	const sint32 collisionMask = values.CollisionMask, occlusionMask = values.OcclusionMask;
@@ -128,10 +119,6 @@ bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrim
 	const float absorbtion = values.Absorbtion;
 	const sint32 userData0 = values.UserData[0], userData1 = values.UserData[1], userData2 = values.UserData[2], userData3 = values.UserData[3];
 
-	// Where the primitive is and how large, at tick 0 (MAXSCENE::pacsPlacement: the view of the Material Editor draws
-	// the primitive from the same function)
-	MAXSCENE::SPacsPlacement placement;
-	if (!MAXSCENE::pacsPlacement(node, tmCache, placement, err)) return false;
 	if (placement.SizeAnimated)
 		fprintf(stderr, "WARNING: PACS primitive '%s': its size is animated; the size at tick 0 is exported (of a Bezier track the key at or before it)\n",
 		    ucstring(node.userName()).toUtf8().c_str());
@@ -169,19 +156,10 @@ bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrim
 int pmbExportPacsPrimForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 {
 	// Walk nodes in scene-container order (the `geometry` MaxScript category enumeration,
-	// same precedent as pipeline_max_export_ig/_swt), collecting PACS-primitive nodes.
+	// same precedent as pipeline_max_export_ig/_swt), collecting PACS-primitive nodes
+	// (MAXSCENE::pacsPrimitiveNodes: the nodes whose own object is a PACS box or cylinder).
 	std::vector<INode *> candidates;
-	CSceneClassContainer *ssc = lm.Scene->container();
-	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
-	{
-		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
-		if (!node) continue;
-		CSceneClass *obj = dynamic_cast<CSceneClass *>(node->getReference(1));
-		if (!obj) continue;
-		NLMISC::CClassId cid = obj->classDesc()->classId();
-		if (cid == CLASSID_PACS_BOX || cid == CLASSID_PACS_CYL)
-			candidates.push_back(node);
-	}
+	MAXSCENE::pacsPrimitiveNodes(lm.Scene->container(), candidates);
 
 	if (candidates.empty())
 	{

@@ -41,11 +41,14 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 #include "max_math.h"
 
+#include "../pipeline_max/scene.h"
 #include "../pipeline_max/scene_class.h"
 #include "../pipeline_max/builtin/i_node.h"
+#include "../pipeline_max/builtin/nel_objects.h"
 
 namespace MAXSCENE {
 
@@ -143,6 +146,48 @@ struct SPacsPlacement
 // primitive, or whose sizes cannot be read. The PACS primitive export and the view of the Material Editor both take
 // it from here, so that what is drawn is what is written.
 bool pacsPlacement(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPacsPlacement &placement, std::string &err);
+
+// What the PACS primitive export writes of the PACS primitive a node holds: the twelve parameters of the primitive as
+// the export reads them (an Absorbtion ratio a controller drives: its value at tick 0) and its placement.
+struct SPacsPrimitive
+{
+	// What the export could not read of a primitive it stops on
+	enum TStop
+	{
+		// Nothing: the export writes the primitive
+		StopNone,
+		// The node has no object, or one that does not read as a PACS primitive
+		StopObject,
+		// One of the twelve parameters is missing, or is no stored value
+		StopParameters,
+		// A size of the primitive (pacsPlacement)
+		StopPlacement
+	};
+
+	PIPELINE::MAX::BUILTIN::CNelPacsPrimitive::SValues Values;
+	SPacsPlacement Placement;
+	TStop Stop;
+
+	SPacsPrimitive()
+	    : Stop(StopNone)
+	{
+	}
+};
+
+// Whether the PACS primitive export takes a node: one whose own object is a PACS box or a PACS cylinder. A primitive
+// under a modifier is not the object of its node, and the export passes that node by.
+bool isPacsPrimitiveNode(PIPELINE::MAX::BUILTIN::INode &node);
+
+// The nodes of a scene the PACS primitive export takes (isPacsPrimitiveNode), in the order it writes their primitives:
+// the order of the scene container.
+void pacsPrimitiveNodes(PIPELINE::MAX::CSceneClassContainer *container, std::vector<PIPELINE::MAX::BUILTIN::INode *> &nodes);
+
+// What the PACS primitive export writes of the primitive of such a node, read in the order the export reads it: the
+// object of the node, its twelve parameters, its placement. False with the reason, and with what could not be read in
+// primitive.Stop, for a primitive the export cannot read: the export stops at the first such node of a file, in the
+// order of pacsPrimitiveNodes, and writes no primitive of that file. The PACS primitive export and the Material Editor
+// both ask this function, so that what the editor says the export does with a node is what the export does.
+bool pacsPrimitive(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPacsPrimitive &primitive, std::string &err);
 
 } /* namespace MAXSCENE */
 

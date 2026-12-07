@@ -39,6 +39,8 @@
 #include "../pipeline_max/builtin/control_transform.h"
 #include "../pipeline_max/builtin/nel_objects.h"
 
+#include "export_ids.h"
+
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
 using namespace MAXMATH;
@@ -389,6 +391,55 @@ bool pacsPlacement(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPa
 		placement.Orientation = 0.0f;
 	}
 	placement.Position = mt.getPos();
+	return true;
+}
+
+bool isPacsPrimitiveNode(PIPELINE::MAX::BUILTIN::INode &node)
+{
+	CSceneClass *obj = dynamic_cast<CSceneClass *>(node.getReference(1));
+	if (!obj) return false;
+	const NLMISC::CClassId cid = obj->classDesc()->classId();
+	return cid == PMAX_EXPORT_IDS::CLASSID_PACS_BOX || cid == PMAX_EXPORT_IDS::CLASSID_PACS_CYL;
+}
+
+void pacsPrimitiveNodes(PIPELINE::MAX::CSceneClassContainer *container, std::vector<PIPELINE::MAX::BUILTIN::INode *> &nodes)
+{
+	nodes.clear();
+	for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+		if (node && isPacsPrimitiveNode(*node))
+			nodes.push_back(node);
+	}
+}
+
+bool pacsPrimitive(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPacsPrimitive &primitive, std::string &err)
+{
+	// The object of the node, read through the library's class of the PACS primitives (CNelPacsPrimitive: the twelve
+	// parameters of the script, the sizes of the primitive it extends)
+	primitive.Stop = SPacsPrimitive::StopObject;
+	CSceneClass *obj = dynamic_cast<CSceneClass *>(node.getReference(1));
+	if (!obj)
+	{
+		err = "node has no object reference";
+		return false;
+	}
+	CNelPacsPrimitive *prim = dynamic_cast<CNelPacsPrimitive *>(obj);
+	if (!prim)
+	{
+		err = "not a PACS primitive";
+		return false;
+	}
+
+	// (an Absorbtion ratio a controller drives: its value at tick 0, as the sizes of the placement)
+	primitive.Stop = SPacsPrimitive::StopParameters;
+	if (!prim->values(primitive.Values, err, true)) return false;
+
+	// Where the primitive is and how large, at tick 0
+	primitive.Stop = SPacsPrimitive::StopPlacement;
+	if (!pacsPlacement(node, cache, primitive.Placement, err)) return false;
+
+	primitive.Stop = SPacsPrimitive::StopNone;
 	return true;
 }
 

@@ -78,6 +78,7 @@
 #include "../3d/pipeline_max_export_shape/mesh_eval.h"
 #include "../3d/pipeline_max_export_shape/scene_lib.h"
 #include "../3d/pipeline_max_export_common/max_load.h"
+#include "../3d/pipeline_max_export_common/max_scene.h"
 #include "../3d/pipeline_max_export_common/db_path.h"
 #include "../3d/pipeline_max_export_common/biped_rig.h"
 #include "../3d/nel_gltf/shape_export_bytes.h"
@@ -86,11 +87,14 @@
 #include "../3d/nel_gltf/hex_blob.h"
 #include "../3d/pipeline_max_export_common/node_props.h"
 #include "../3d/pipeline_max/scene.h"
+#include "../3d/pipeline_max/max_document.h"
 #include "../3d/pipeline_max/builtin/i_node.h"
 #include "../3d/pipeline_max/builtin/node_impl.h"
 #include "../3d/pipeline_max/builtin/scene_impl.h"
 #include "../3d/pipeline_max/builtin/reference_maker.h"
 #include "../3d/pipeline_max/builtin/geom_object.h"
+#include "../3d/pipeline_max/builtin/nel_objects.h"
+#include "../3d/pipeline_max/builtin/param_block_2.h"
 #include "../3d/pipeline_max/builtin/storage/geom_buffers.h"
 #include "../3d/pipeline_max/storage_ole.h"
 
@@ -1544,6 +1548,110 @@ TEST_F(CUTMaxShapeCorpus, AnotherFileThenTheFirstAgainAfterItChanged)
 	rewrite(a, original);
 	ASSERT_TRUE(buildFile(a, aAgain));
 	EXPECT_TRUE(aAgain == firstA);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The PACS primitive export: what it reads of a primitive and what it stops on (MAXSCENE::pacsPrimitive), which the
+// export tool and the Material Editor both ask
+
+namespace {
+
+// A file with three PACS primitives
+#define CORPUS_PACS "stuff/tryker/decors/vegetations/tr_s2_mangrove_b.max"
+
+/// What MAXSCENE::pacsPrimitive says of each node the PACS primitive export takes of a file, in the order of the export
+struct SPacsRead
+{
+	std::string Name;
+	bool Read;
+	MAXSCENE::SPacsPrimitive::TStop Stop;
+	std::string Why;
+};
+
+bool readPacs(const std::string &path, std::vector<SPacsRead> &out)
+{
+	out.clear();
+	PMAXLOAD::SLoadedMax lm;
+	if (!load(path, lm))
+		return false;
+	std::vector<INode *> nodes;
+	MAXSCENE::pacsPrimitiveNodes(lm.Scene->container(), nodes);
+	MAXSCENE::SNodeTMCache cache;
+	for (size_t i = 0; i < nodes.size(); ++i)
+	{
+		SPacsRead read;
+		MAXSCENE::SPacsPrimitive primitive;
+		read.Name = ucstring(nodes[i]->userName()).toUtf8();
+		read.Read = MAXSCENE::pacsPrimitive(*nodes[i], cache, primitive, read.Why);
+		read.Stop = primitive.Stop;
+		out.push_back(read);
+	}
+	freeScene(lm);
+	return true;
+}
+
+} // namespace
+
+TEST_F(CUTMaxShapeCorpus, ThePacsExportStopsOnAPrimitiveWhoseParametersItCannotRead)
+{
+	CScratchDir scratch("max_shape_build_pacs");
+	const std::string source = m_Graphics + CORPUS_PACS;
+
+	// The file as it is: every primitive reads, and the export writes them
+	std::vector<SPacsRead> asItIs;
+	ASSERT_TRUE(readPacs(source, asItIs));
+	ASSERT_EQ(3u, asItIs.size());
+	for (size_t i = 0; i < asItIs.size(); ++i)
+	{
+		EXPECT_TRUE(asItIs[i].Read) << asItIs[i].Name << ": " << asItIs[i].Why;
+		EXPECT_EQ(MAXSCENE::SPacsPrimitive::StopNone, asItIs[i].Stop) << asItIs[i].Name;
+	}
+	{
+		std::string output;
+		const std::string written = scratch.dir() + "as_it_is.pacs_prim";
+		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_PACS_EXPORTER, "\"" + source + "\" \"" + written + "\"", output)) << output;
+		EXPECT_TRUE(NLMISC::CFile::fileExists(written)) << output;
+	}
+
+	// A copy in which the collision mask of the second primitive is no stored value, as a parameter a controller drives
+	// is none: written with the library, the mark of its record that says a value follows taken out
+	const std::string copy = scratch.dir() + "unread.max";
+	{
+		CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(source, err)) << err;
+		std::vector<INode *> nodes;
+		MAXSCENE::pacsPrimitiveNodes(file.scene()->container(), nodes);
+		ASSERT_EQ(3u, nodes.size());
+		CNelPacsPrimitive *primitive = dynamic_cast<CNelPacsPrimitive *>(nodes[1]->getReference(1));
+		ASSERT_TRUE(primitive != nullptr);
+		CParamBlock2 *block = primitive->paramBlock();
+		ASSERT_TRUE(block != nullptr);
+		const CParamBlock2::SParam *mask = block->findParam((uint16)CNelPacsPrimitive::ParamCollisionMask);
+		ASSERT_TRUE(mask && mask->HasConstant && mask->Chunk && mask->PayloadOff > 0);
+		mask->Chunk->Value[mask->PayloadOff - 1] &= (uint8)~0x40;
+		ASSERT_TRUE(file.saveCopy(copy, err)) << err;
+	}
+
+	// The first primitive reads; the second does not, for its parameters (read before its placement), with the reason of
+	// the library; the third reads, though the export does not get to it
+	std::vector<SPacsRead> unread;
+	ASSERT_TRUE(readPacs(copy, unread));
+	ASSERT_EQ(3u, unread.size());
+	EXPECT_TRUE(unread[0].Read) << unread[0].Why;
+	EXPECT_FALSE(unread[1].Read);
+	EXPECT_EQ(MAXSCENE::SPacsPrimitive::StopParameters, unread[1].Stop);
+	EXPECT_EQ("one of the twelve parameters of the PACS primitive is missing from its parameter block, or is not stored as a value (a controller drives it)",
+	    unread[1].Why);
+	EXPECT_TRUE(unread[2].Read) << unread[2].Why;
+	EXPECT_EQ(asItIs[1].Name, unread[1].Name);
+
+	// The export stops on that node, with the reason the function gives, and writes no primitive of the file
+	std::string output;
+	const std::string written = scratch.dir() + "unread.pacs_prim";
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_PACS_EXPORTER, "\"" + copy + "\" \"" + written + "\"", output)) << output;
+	EXPECT_NE(std::string::npos, output.find("ERROR: \"" + unread[1].Name + "\": " + unread[1].Why)) << output;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(written)) << output;
 }
 
 // ---------------------------------------------------------------------------------------------
