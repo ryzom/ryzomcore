@@ -11661,10 +11661,16 @@ bool CCharacter::abortExchangeIfApart(CCharacter *trader)
 	// tick comes only every 8 to 16 game cycles, in which a running trader passes both.
 	if (m_ExchangeStaticAction && !holdsExchangeStaticAction())
 	{
-		// the static action lasts until the exchange ends: without it, only the distance ends the exchange
-		nlwarning("<CCharacter::abortExchangeIfApart> %s lost the static action of its exchange with %s (in progress %s, type %s)",
-		    _Id.toString().c_str(), trader->getId().toString().c_str(), _StaticActionInProgress ? "yes" : "no",
-		    NLMISC::toString((uint)_StaticActionType).c_str());
+		// the static action lasts until the exchange ends: without it, only the distance ends the exchange. Not in
+		// progress with the type Unknown is what staticActionInProgress(false) leaves: the end of another action (a
+		// phrase's end or stop, a quartering before it ended the exchange) cleared it without ending the exchange
+		const char *how = _StaticActionInProgress
+		    ? "another static action took its place"
+		    : (_StaticActionType == STATIC_ACT_TYPES::Unknown ? "the end of another action cleared it" : "it was cancelled");
+		nlwarning("<CCharacter::abortExchangeIfApart> %s lost the static action of its exchange with %s: %s (in progress %s, type %u); "
+		          "only the distance between them ends the exchange now",
+		    _Id.toString().c_str(), trader->getId().toString().c_str(), how, _StaticActionInProgress ? "yes" : "no",
+		    (uint)_StaticActionType);
 		m_ExchangeStaticAction = false;
 	}
 	const bool held = holdsExchangeStaticAction();

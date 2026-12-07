@@ -419,6 +419,12 @@ void CCharacter::itemPickup( const NLMISC::CEntityId& entity, bool harvest )
 						
 						endHarvest(false);
 
+						// Quartering is another action: it ends an exchange with a player as the other actions do (a
+						// loot of the corpse does, cancelStaticActionInProgress). The static action ended next is the
+						// one of a loot that endHarvest closed; without this, it was the exchange's, and the exchange
+						// stayed open
+						if (isExchanging() && _CurrentInterlocutor.getType() == RYZOMID::player)
+							abortExchange(ExchangeEndOtherAction);
 						staticActionInProgress( false );
 
 						
