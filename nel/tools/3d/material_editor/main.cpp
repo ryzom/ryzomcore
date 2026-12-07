@@ -48,6 +48,7 @@
 #include "ui/main_window.h"
 #include "viewport/viewport_widget.h"
 
+#include <nel/3d/driver.h>
 #include <nel/misc/app_context.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/path.h>
@@ -279,6 +280,9 @@ int main(int argc, char *argv[])
 	// a script can look at its frames
 	if (commandLine.Offscreen)
 		window.viewport()->setHiddenWindowFallback(true);
+	// the driver of the view gets its diagnostic options before its display is set, with the first show of the window
+	if (commandLine.UniqueProgramSources)
+		window.viewport()->setDriverDiagnostics(NL3D::IDriver::DiagnosticUniqueProgramSources);
 	// the project follows the files opened, unless the command line states it for the whole run
 	if (!commandLine.Root.isEmpty() || !commandLine.Graphics.isEmpty())
 		editor.useStatedProject(CProject::stated(commandLine.Root, commandLine.Graphics));

@@ -78,6 +78,9 @@ public:
 	/// The driver the view is created with when first shown.
 	void setDriverChoice(TViewportDriver driver) { m_DriverChoice = driver; }
 	TViewportDriver driverChoice() const { return m_DriverChoice; }
+	/// The diagnostic options the driver is created with (NL3D::IDriver::TDiagnostic bits, see
+	/// CViewportCore::setDriverDiagnostics); set them before the view is first shown.
+	void setDriverDiagnostics(uint32 diagnostics) { m_Core.setDriverDiagnostics(diagnostics); }
 
 	/// On a Qt platform without native windows (the offscreen one of the tests and of --offscreen),
 	/// the driver draws into a native window that is never shown (CHiddenWindow), sized as this

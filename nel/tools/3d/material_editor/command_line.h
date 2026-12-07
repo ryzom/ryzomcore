@@ -54,6 +54,9 @@ struct SCommandLine
 	QString Settings;
 	/// --probe-all-nodes: the probe builds every geometry node, not only the exporter's selection
 	bool ProbeAllNodes = false;
+	/// --unique-program-sources: the OpenGL 3 driver gives the graphics driver shader texts of this run alone, which it
+	/// compiles as at a first start (NL3D::IDriver::DiagnosticUniqueProgramSources); it goes with --driver opengl3
+	bool UniqueProgramSources = false;
 	/// --ctrl-listen[=<name>]: the control endpoint for a tool on this machine (ctrl/editor_ctrl.h), under
 	/// CtrlName; the name is taken with '=' only, so the file to open is never read as it
 	bool CtrlListen = false;

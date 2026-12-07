@@ -40,7 +40,7 @@ link. The color math of the panoply is the library `nel_panoply` beside it (`nel
 nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|direct3d]
                    [--script <file>] [--offscreen] [--settings <ini>] [--probe <file>]
                    [--write-icon <dir>] [--ctrl-listen[=<name>]] [--ctrl-trusted] [--zone-light <request>]
-                   [file]
+                   [--unique-program-sources] [file]
 ```
 
 - The file opens as File > Open opens it. The project is that of the file opened: the nearest folder
@@ -91,6 +91,15 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
   by the dialog's Refresh. Name resolution when a model loads is unchanged: `nel.cfg`'s folders.
 - `--driver` chooses the driver of this run; View > Driver saves the choice for the next start (the
   driver is not switched at run time).
+- `--unique-program-sources` is for timing a first start with the OpenGL 3 driver, and is refused without
+  `--driver opengl3`: the driver of the view gets `IDriver::DiagnosticUniqueProgramSources`
+  (`CViewportCore::setDriverDiagnostics`, before its display is set), so that every shader text it gives the graphics
+  driver ends with a declaration that no other text has, and the graphics driver finds none of them in its cache of
+  compiled programs: it compiles each as at the first start after it was installed. Each such run leaves programs in
+  that cache that no later run reads. The OpenGL 3 driver says in the log of every run, with the option or without it,
+  what its display compiled and linked until its first buffer swap, the first frame of the view, and how long that
+  took (`GL3: Programs until the first buffer swap of the display: ...`); with the option the line ends with
+  `Every shader text was made unique to this run`.
 - `--script` and `--offscreen` are for tests: the window is the real one, never shown; the view
   draws into a hidden native window. `--settings` keeps the settings in an ini file instead of the
   user's store. A script run needs `NL_MTLED_USER_DIR` (see Per-user files), so that it writes
@@ -1130,4 +1139,10 @@ Lighting panel on real models to `review_lighting`, those of the lightmap previe
 (`ut_mtled_review_guide.it.cpp`). Tests on files of the graphics checkout
 read `NEL_GRAPHICS_DIR` (its `graphics` folder) and copy the files into a scratch project; without
 it they are skipped, and the rest runs on generated models and the repository's `street.max`.
+A test that hands the graphics driver shader texts it has never seen runs only with
+`NEL_TEST_UNIQUE_PROGRAM_SOURCES=1`, and is skipped with that reason otherwise: each run of it grows the on-disk
+shader caches of the graphics drivers of the machine, which a default run of the tests must not do. These are
+`CUTMtledScript.uniqueProgramSourcesReachTheOpenGl3Driver` (the editor started with `--unique-program-sources`) and,
+in the driver tests of NeL (`nel_3d_driver_it`), `CUTDriverOpenGl3.uniqueProgramSources`
+(`IDriver::DiagnosticUniqueProgramSources`); the tests that only parse the option of the command line run always.
 `tests/memory_document.*` (`CMemorySession`) holds documents in memory for the tests of the panels.

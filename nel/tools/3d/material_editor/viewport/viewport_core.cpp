@@ -207,6 +207,15 @@ bool CViewportCore::init(TViewportDriver driverType, nlWindow window, uint32 wid
 		    viewportDriverLabel(driverType));
 		return false;
 	}
+	// the diagnostic options, before the display is set; one the driver does not have is left out, and said
+	if (m_DriverDiagnostics)
+	{
+		const uint32 taken = static_cast<NL3D::CDriverUser *>(driver)->getDriver()->setDiagnostics(m_DriverDiagnostics) & m_DriverDiagnostics;
+		if (taken != m_DriverDiagnostics)
+			nlwarning("Material editor: the %s driver does not have the diagnostic options 0x%x of the 0x%x it was given (NL3D::IDriver::TDiagnostic): it runs "
+			          "without them. The options about the programs of a driver are the OpenGL 3 driver's: start with --driver opengl3",
+			    viewportDriverLabel(driverType), m_DriverDiagnostics & ~taken, m_DriverDiagnostics);
+	}
 	// the window belongs to the caller, which shows it: the driver does not
 	if (!driver->setDisplay(window, NL3D::UDriver::CMode((uint16)width, (uint16)height, 32, true), false, true))
 	{

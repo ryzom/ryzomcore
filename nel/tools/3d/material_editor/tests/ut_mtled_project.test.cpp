@@ -381,6 +381,14 @@ TEST(CUTMtledCommandLine, options)
 	EXPECT_EQ(commandLine.Open, QString("model.max"));
 	EXPECT_TRUE(commandLine.Offscreen);
 	EXPECT_TRUE(commandLine.Probe.isEmpty());
+	EXPECT_FALSE(commandLine.UniqueProgramSources);
+	// the programs of the OpenGL 3 driver compiled anew: with that driver named
+	ASSERT_TRUE(parseCommandLine(QStringList() << "editor"
+	                                           << "--driver=opengl3"
+	                                           << "--unique-program-sources",
+	    commandLine, error))
+	    << error.toStdString();
+	EXPECT_TRUE(commandLine.UniqueProgramSources);
 }
 
 TEST(CUTMtledCommandLine, refusals)
@@ -411,6 +419,17 @@ TEST(CUTMtledCommandLine, refusals)
 	                                            << "--ctrl-trusted",
 	    commandLine, error));
 	EXPECT_TRUE(error.contains("--root or --graphics")) << error.toStdString();
+	// --unique-program-sources is the OpenGL 3 driver's: not with the driver of the settings, nor with another one
+	EXPECT_FALSE(parseCommandLine(QStringList() << "editor"
+	                                            << "--unique-program-sources",
+	    commandLine, error));
+	EXPECT_TRUE(error.contains("--driver opengl3")) << error.toStdString();
+	EXPECT_FALSE(parseCommandLine(QStringList() << "editor"
+	                                            << "--driver"
+	                                            << "direct3d"
+	                                            << "--unique-program-sources",
+	    commandLine, error));
+	EXPECT_TRUE(error.contains("--driver opengl3")) << error.toStdString();
 }
 
 TEST(CUTMtledCommandLine, offscreenBeforeTheApplication)

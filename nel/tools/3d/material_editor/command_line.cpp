@@ -89,6 +89,11 @@ bool parseCommandLine(const QStringList &arguments, SCommandLine &result, QStrin
 			result.ProbeAllNodes = true;
 			continue;
 		}
+		if (argument == "--unique-program-sources")
+		{
+			result.UniqueProgramSources = true;
+			continue;
+		}
 		// the endpoint's name only with '=': the argument after the option is the file to open
 		if (argument == "--ctrl-listen" || argument.startsWith("--ctrl-listen="))
 		{
@@ -154,6 +159,12 @@ bool parseCommandLine(const QStringList &arguments, SCommandLine &result, QStrin
 		error = QString("Unknown driver '%1': the drivers are opengl, opengl3 and direct3d.").arg(result.Driver);
 		return false;
 	}
+	// the option is the OpenGL 3 driver's alone, and the driver saved for the next start may be another one
+	if (result.UniqueProgramSources && result.Driver != "opengl3")
+	{
+		error = "--unique-program-sources is about the programs of the OpenGL 3 driver: give --driver opengl3 too, or leave it out.";
+		return false;
+	}
 	if (result.CtrlTrustedContent && !result.CtrlListen)
 	{
 		error = "--ctrl-trusted is about the control endpoint: give --ctrl-listen too, or leave it out.";
@@ -188,6 +199,9 @@ QString commandLineUsage()
 	    "                      upward that contains '.nel'\n"
 	    "  --graphics <dir>    one graphics folder for every file of this run (a layout without '.nel')\n"
 	    "  --driver <name>     the 3D driver of this run: opengl, opengl3 or direct3d\n"
+	    "  --unique-program-sources  with --driver opengl3: the graphics driver compiles the programs of\n"
+	    "                      the view anew, as at the first start after it was installed (to time a\n"
+	    "                      first start: the log says how long the programs took until the first frame)\n"
 	    "  --probe <file>      load one file and report on it (the editor runs this itself)\n"
 	    "  --probe-all-nodes   with --probe: build every geometry node, not only the exported ones\n"
 	    "  --zone-light <file> light the landscape zones of a request (the editor runs this itself)\n"

@@ -99,6 +99,9 @@ public:
 	/// Creates the driver for `window` (device pixels). False with the reason, the driver and the
 	/// remedy in `error`; nothing is kept then.
 	bool init(TViewportDriver driver, nlWindow window, uint32 width, uint32 height, std::string &error);
+	/// The diagnostic options (NL3D::IDriver::TDiagnostic bits) that init() gives the driver before its display is
+	/// set, for tests and timings; none by default. An option the driver does not have is said in the log.
+	void setDriverDiagnostics(uint32 diagnostics) { m_DriverDiagnostics = diagnostics; }
 	/// Deletes the scene and the driver; the instances are kept and come back with the next init().
 	void release();
 	bool isReady() const { return m_Scene != nullptr; }
@@ -384,6 +387,8 @@ private:
 	NL3D::UScene *m_Scene;
 	nlWindow m_Window;
 	TViewportDriver m_DriverType;
+	/// The diagnostic options the driver is given (setDriverDiagnostics).
+	uint32 m_DriverDiagnostics = 0;
 	uint32 m_Width;
 	uint32 m_Height;
 

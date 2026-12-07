@@ -496,3 +496,56 @@ TEST(CUTMtledScript, reviewWindowAt125Percent)
 	ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
 	EXPECT_EQ(QImage(review + "/window_1280x800_125.png").size(), QSize(1600, 1000));
 }
+
+// --unique-program-sources reaches the OpenGL 3 driver of the view: the line of the log about the programs of its first
+// frame, which every run has once, says that the shader texts were made unique, and the view draws the model as a run
+// without the option does. The test runs only with NEL_TEST_UNIQUE_PROGRAM_SOURCES=1: with the option the graphics driver
+// is handed shader texts it has never seen, so each run grows the on-disk shader caches of the graphics drivers of the
+// machine, which a run of the tests that nobody asked that of must not do.
+TEST(CUTMtledScript, uniqueProgramSourcesReachTheOpenGl3Driver)
+{
+#if defined(NL_OS_WINDOWS) && defined(MTLED_BUILT_OPENGL3)
+	if (qEnvironmentVariable("NEL_TEST_UNIQUE_PROGRAM_SOURCES") != "1")
+		GTEST_SKIP() << "NEL_TEST_UNIQUE_PROGRAM_SOURCES is not 1: this test starts the editor with --unique-program-sources, which has the graphics "
+		                "driver compile shader texts it has never seen, and each run of it grows the on-disk shader caches of the graphics drivers of "
+		                "this machine. Set NEL_TEST_UNIQUE_PROGRAM_SOURCES=1 to run it";
+	const QString summary = "GL3: Programs until the first buffer swap of the display";
+	QImage pictures[2];
+	for (int unique = 0; unique < 2; ++unique)
+	{
+		SCOPED_TRACE(unique ? "with --unique-program-sources" : "without the option");
+		CIntegrationProject project;
+		project.writeObjModel("props/crate.obj");
+		const QString picture = project.scratch().filePath("view.png");
+		QStringList arguments = QStringList() << "--root" << project.root() << "--driver"
+		                                      << "opengl3";
+		if (unique)
+			arguments << "--unique-program-sources";
+		const SRun run = runEditor(project.scratch(),
+		    QStringList() << "open props/crate.obj"
+		                  << "wait-loaded"
+		                  << "grab-view " + picture
+		                  << "quit",
+		    arguments);
+		ASSERT_EQ(run.ExitCode, 0) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
+		pictures[unique] = QImage(picture);
+		ASSERT_FALSE(pictures[unique].isNull());
+		QFile log(project.scratch().filePath("user/nl_material_editor.log"));
+		ASSERT_TRUE(log.open(QIODevice::ReadOnly)) << log.fileName().toStdString();
+		QStringList said;
+		for (const QString &line : QString::fromUtf8(log.readAll()).split('\n'))
+		{
+			if (line.contains(summary))
+				said.append(line.trimmed());
+		}
+		ASSERT_EQ(said.size(), 1) << said.join('\n').toStdString();
+		EXPECT_EQ(said[0].contains("IDriver::DiagnosticUniqueProgramSources"), unique != 0) << said[0].toStdString();
+		EXPECT_FALSE(said[0].contains(" 0 shader texts compiled")) << said[0].toStdString();
+	}
+	// the crate in front of the background, and the same picture of it
+	EXPECT_GT(foregroundPixels(pictures[0], pictures[0].pixelColor(2, 2)), 500) << "the view shows nothing of the model";
+	EXPECT_EQ(differingPixels(pictures[0], pictures[1], 2), 0) << "the view draws the model otherwise with the option";
+#else
+	GTEST_SKIP() << "the OpenGL 3 driver in the hidden native window of the offscreen platform: a Windows build with that driver";
+#endif
+}
