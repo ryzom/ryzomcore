@@ -18,6 +18,7 @@
 #define RY_MISSION_TEAM_H
 
 #include "egs_pd.h"
+#include "game_share/continent.h"
 
 /**
  * <Class description>
@@ -30,7 +31,7 @@ class CMissionTeam : public EGSPD::CMissionTeamPD
 	NL_INSTANCE_COUNTER_DECL(CMissionTeam);
 public:
 
-	CMissionTeam() : _Chained(false) { }
+	CMissionTeam() : _Chained(false), _FailContinent(CONTINENT::UNKNOWN) { }
 
 	inline void setTeam( uint16 teamId );
 	/// override
@@ -53,11 +54,17 @@ public:
 	bool isChained() { return _Chained; }
 	/// when executing a 'chain_mission' set this flag to let know that we have chained
 	void setChained(bool b=true) { _Chained = b; }
+	/// the continent the mission is bound to, UNKNOWN when it is not: a fail_mission_cat of its category ran for a member
+	/// who left it while others stayed, and the mission fails once no member of the team is there
+	CONTINENT::TContinent getFailContinent() const { return _FailContinent; }
+	void setFailContinent(CONTINENT::TContinent continent) { _FailContinent = continent; }
 
 private:
 	uint16 _TeamId;
 
 	bool _Chained;
+
+	CONTINENT::TContinent _FailContinent;
 };
 
 inline void CMissionTeam::setTeam( uint16 teamId )

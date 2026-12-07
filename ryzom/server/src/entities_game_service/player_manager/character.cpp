@@ -13109,6 +13109,9 @@ bool CCharacter::processMissionEventList( std::list< CMissionEvent* > & eventLis
 	{
 		bool eventProcessed = false;
 		CMissionEvent & event = *(*eventList.begin());
+		// The alias targets the event it came with only. The events its processing adds (the MissionDone of a mission it
+		// ends, the missions it spawns) go to every mission: the mission it ended may be gone already
+		TAIAlias eventAlias = firstEvent ? alias : CAIAliasTranslator::Invalid;
 
 		if ( event.Type == CMissionEvent::AddMission )
 		{
@@ -13143,31 +13146,35 @@ bool CCharacter::processMissionEventList( std::list< CMissionEvent* > & eventLis
 					}
 				}
 			}
+			// event may have been processed during instanciateMission
+			if ( eventList.empty() )
+				return true;
+			// the add mission event is deleted: the next event of the list, which the instanciation may have added, is
+			// processed on its own (an add mission event of a second spawn_mission is instanciated too)
+			firstEvent = false;
+			continue;
 		}
-		// event may have been processed during instanciateMission
-		if ( eventList.empty() )
-			return true;
 
 		// Process event
 
 		/// FIRST - Check with character missions
 		if (event.Restriction != CMissionEvent::NoSolo)
 		{
-			eventProcessed = processMissionUserEvent(eventList, alias);
+			eventProcessed = processMissionUserEvent(eventList, eventAlias);
 		}
 
 		// SECOND - Check with team missions (if event not already processed and char belongs to a team)
 		if (!eventProcessed && (event.Restriction != CMissionEvent::NoGroup))
 		{
 			if (team != NULL)
-				eventProcessed = team->processTeamMissionEvent(eventList, alias);
+				eventProcessed = team->processTeamMissionEvent(eventList, eventAlias);
 		}
 
 		// THIRD - Check with guild missions (if event not already processed and char belongs to a guild)
 		if (!eventProcessed)// && (event.Restriction != CMissionEvent::NoGroup))
 		{
 			if (guild != NULL)
-				eventProcessed = guild->processGuildMissionEvent(eventList, alias);
+				eventProcessed = guild->processGuildMissionEvent(eventList, eventAlias);
 		}
 
 		processed |= eventProcessed;

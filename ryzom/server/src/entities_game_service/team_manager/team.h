@@ -24,6 +24,7 @@
 #include "game_share/string_manager_sender.h"
 #include "game_share/scores.h"
 #include "game_share/dyn_chat.h"
+#include "game_share/continent.h"
 #include "mission_manager/mission_event.h"
 #include "mission_manager/ai_alias_translator.h"
 #include "team_manager/reward_sharing.h"
@@ -194,6 +195,12 @@ public:
 
 	/// process an event for a specific step
 	bool processTeamMissionStepEvent(std::list< CMissionEvent* > & eventList, TAIAlias missionAlias, uint32 stepIndex);
+
+	/// return true if a member other than the given one is online on the continent
+	bool isMemberOnContinent(CONTINENT::TContinent continent, const NLMISC::CEntityId &except) const;
+
+	/// fail the missions bound to a continent (CMissionTeam::getFailContinent) that no member is on any more
+	void failMissionsLeftBehind();
 
 	/// triggers a reward sharing session
 	void rewardSharing(CRewardSharing * reward);

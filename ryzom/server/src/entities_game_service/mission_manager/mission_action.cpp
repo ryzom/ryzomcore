@@ -2758,7 +2758,6 @@ class CMissionActionFailMissionCat : public IMissionAction
 		if (pChar == NULL)
 			return;
 
-		CMissionManager *pMM = CMissionManager::getInstance();
 		// onFailure can remove other missions of the character (those it stops): go through the aliases, and look each
 		// mission up again
 		std::vector<TAIAlias> aliases;
@@ -2769,33 +2768,49 @@ class CMissionActionFailMissionCat : public IMissionAction
 			CMission *pMiss = pChar->getMission(aliases[i]);
 			// Do not fail current mission even if its category matches, nor a mission already finished (a success would
 			// become a failure)
-			if (pMiss != NULL && pMiss != instance && !pMiss->getFinished())
-			{
-				CMissionTemplate *pMissTemplate;
-				bool bFailed = false;
-				// Check the mission template category
-				pMissTemplate = pMM->getTemplate(pMiss->getTemplateId());
-				if (pMissTemplate != NULL)
-				{
-					if (NLMISC::toLowerAscii(pMissTemplate->MissionCategory) == _MissionCategory)
-					{
-						pMiss->onFailure(true, false);
-						bFailed = true;
-					}
-				}
-
-				// and the main mission template category
-				if (!bFailed) // do not fail a mission twice 
-				{
-					pMissTemplate = pMM->getTemplate(pMiss->getMainMissionTemplateId());
-					if (pMissTemplate != NULL)
-					{
-						if (NLMISC::toLowerAscii(pMissTemplate->MissionCategory) == _MissionCategory)
-							pMiss->onFailure(true, false);
-					}
-				}
-			}
+			if (pMiss != NULL && pMiss != instance && !pMiss->getFinished() && isInCategory(pMiss))
+				pMiss->onFailure(true, false);
 		}
+
+		// The team missions of the category are the other members' too: they fail once the whole team has left the area,
+		// the continent the character is on (the action comes before the teleport of a trip, as on the newbie islands).
+		// While a member stays there the mission goes on, bound to the continent: it fails when the last member on it
+		// runs this action too, or leaves the team (CTeam::failMissionsLeftBehind)
+		CTeam *team = TeamManager.getRealTeam(pChar->getTeamId());
+		if (team == NULL)
+			return;
+		const CONTINENT::TContinent continent = pChar->getCurrentContinent();
+		aliases.clear();
+		for (uint i = 0; i < team->getMissions().size(); ++i)
+			aliases.push_back(team->getMissions()[i]->getTemplateId());
+		for (uint i = 0; i < aliases.size(); ++i)
+		{
+			CMissionTeam *pMiss = team->getMissionByAlias(aliases[i]);
+			if (pMiss == NULL || pMiss == instance || pMiss->getFinished() || !isInCategory(pMiss))
+				continue;
+			if (continent == CONTINENT::UNKNOWN)
+			{
+				nlwarning("<MISSIONS> fail_mission_cat %s: %s is on no continent, the team mission %s is kept",
+					_MissionCategory.c_str(), pChar->getId().toString().c_str(),
+					CPrimitivesParser::aliasToString(aliases[i]).c_str());
+				continue;
+			}
+			if (team->isMemberOnContinent(continent, pChar->getId()))
+				pMiss->setFailContinent(continent);
+			else
+				pMiss->onFailure(true, false);
+		}
+	}
+
+	/// the mission or its main mission is of the category
+	bool isInCategory(CMission *mission) const
+	{
+		CMissionManager *pMM = CMissionManager::getInstance();
+		CMissionTemplate *pMissTemplate = pMM->getTemplate(mission->getTemplateId());
+		if (pMissTemplate != NULL && NLMISC::toLowerAscii(pMissTemplate->MissionCategory) == _MissionCategory)
+			return true;
+		pMissTemplate = pMM->getTemplate(mission->getMainMissionTemplateId());
+		return pMissTemplate != NULL && NLMISC::toLowerAscii(pMissTemplate->MissionCategory) == _MissionCategory;
 	}
 
 	MISSION_ACTION_GETNEWPTR(CMissionActionFailMissionCat)

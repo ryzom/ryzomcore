@@ -580,6 +580,9 @@ void CTeam::removeCharacter( CCharacter * player )
 	// the remaining members shifted slots: resend every position
 	updateMembersPositions(true);
 
+	// the member may have been the last one of the team on the continent a mission is bound to
+	failMissionsLeftBehind();
+
 	// remove character from chat group
 	TGroupId idGroupe = CHAT_GROUPS_IDS::getTeamChatGroupId(_TeamId);
 	CMessage msgRemoveGroup("REMOVE_FROM_GROUP");
@@ -1025,6 +1028,37 @@ bool CTeam::processTeamMissionStepEvent(std::list< CMissionEvent* > & eventList,
 	mission->updateUsersJournalEntry();
 	return true;
 }// CTeam::processTeamMissionStepEvent
+
+bool CTeam::isMemberOnContinent(CONTINENT::TContinent continent, const NLMISC::CEntityId &except) const
+{
+	for (std::list<CEntityId>::const_iterator it = _TeamMembers.begin(); it != _TeamMembers.end(); ++it)
+	{
+		if (*it == except)
+			continue;
+		CCharacter *member = PlayerManager.getOnlineChar(*it);
+		if (member != NULL && member->getEnterFlag() && member->getCurrentContinent() == continent)
+			return true;
+	}
+	return false;
+}// CTeam::isMemberOnContinent
+
+void CTeam::failMissionsLeftBehind()
+{
+	// onFailure removes some missions (and the missions they stop): each fails once, looked up again by its alias
+	std::vector<TAIAlias> aliases;
+	for (uint i = 0; i < _Missions.size(); ++i)
+	{
+		if (_Missions[i]->getFailContinent() != CONTINENT::UNKNOWN)
+			aliases.push_back(_Missions[i]->getTemplateId());
+	}
+	for (uint i = 0; i < aliases.size(); ++i)
+	{
+		CMissionTeam *mission = getMissionByAlias(aliases[i]);
+		if (mission != NULL && !mission->getFinished()
+			&& !isMemberOnContinent(mission->getFailContinent(), CEntityId::Unknown))
+			mission->onFailure(true, false);
+	}
+}// CTeam::failMissionsLeftBehind
 
 
 void CTeam::rewardSharing(CRewardSharing * reward)
