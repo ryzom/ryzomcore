@@ -464,6 +464,24 @@ void CRewardSharing::setUsersDb()
 	}
 }//CRewardSharing::setUsersDb
 
+void CRewardSharing::setUsersNamesDb()
+{
+	// the name of each candidate is the name string the input output service gave it, which changes with a rename
+	for (uint k = 0; k < _Candidates.size(); ++k)
+	{
+		CCharacter *user = PlayerManager.getChar(_Candidates[k].UserRow);
+		if (user == NULL)
+			continue;
+		for (uint i = 0; i < _Candidates.size(); ++i)
+		{
+			if (!TheDataset.isAccessible(_Candidates[i].UserRow))
+				continue;
+			CMirrorPropValueRO<TYPE_NAME_STRING_ID> nameId(TheDataset, _Candidates[i].UserRow, DSPropertyNAME_STRING_ID);
+			CBankAccessor_PLR::getINVENTORY().getSHARE().getTM_(i).setNAME(user->_PropertyDatabase, nameId());
+		}
+	}
+}//CRewardSharing::setUsersNamesDb
+
 /// give all items to the specified player
 void CRewardSharing::giveAllItems( const TDataSetRow & row)
 {

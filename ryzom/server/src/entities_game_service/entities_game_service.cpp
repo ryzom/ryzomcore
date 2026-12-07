@@ -409,7 +409,12 @@ void processMirrorUpdates()
 				{
 					CTeam * team = TeamManager.getRealTeam( character->getTeamId() );
 					if ( team )
+					{
 						team->updateMembersDb();
+						// and the members listed in the window that shares a mission reward among the team
+						if ( team->getReward() )
+							team->getReward()->setUsersNamesDb();
+					}
 				}
 				continue;
 			}

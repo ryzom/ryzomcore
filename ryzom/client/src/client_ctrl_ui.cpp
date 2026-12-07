@@ -2439,6 +2439,8 @@ void trackWindows()
 	// faces are: a popup the game opened, or a window left in the way (the bars and pads have no title)
 	std::string overCentre;
 	uint overCentreCount = 0;
+	// the window of the items to take, when it is open and over the centre is not where it is named
+	CInterfaceGroup *itemsToTake = nullptr;
 	uint32 uiWidth = 0, uiHeight = 0;
 	CViewRenderer::getInstance()->getScreenSize(uiWidth, uiHeight);
 	const sint32 centreX = (sint32)uiWidth / 2, centreY = (sint32)uiHeight / 2;
@@ -2473,6 +2475,11 @@ void trackWindows()
 							slotContents[id].swap(contents);
 					}
 					CInterfaceGroup *w = *it;
+					// the window of the items to take stays open while it holds some, and the craft window waits for
+					// it: it is named wherever it was moved
+					const bool takeWindow = inGame && w != modal && id == WIN_TEMPINV;
+					if (takeWindow)
+						itemsToTake = w;
 					if (inGame && w != modal && !title.empty() && w->isIn(centreX, centreY))
 					{
 						// a few named with what closes them, the rest counted: a layout that keeps windows in the
@@ -2482,6 +2489,8 @@ void trackWindows()
 							const CPending &inWindow = pending.of(w);
 							overCentre += (overCentre.empty() ? "" : ", ") + id + " \"" + title + "\""
 							    + (!inWindow.empty() ? " (pending: " + inWindow.text() + ")" : std::string()) + closeHint(w);
+							if (takeWindow)
+								itemsToTake = nullptr;
 						}
 					}
 				}
@@ -2600,6 +2609,12 @@ void trackWindows()
 		overCentre += toString(" and %u more", overCentreCount - 3);
 	if (!overCentre.empty())
 		attention += std::string(attention.empty() ? "" : "; ") + "over the centre: " + overCentre;
+	if (itemsToTake != nullptr)
+	{
+		const std::string &title = titles[itemsToTake->getId()];
+		attention += std::string(attention.empty() ? "" : "; ") + "items to take: " + itemsToTake->getId()
+		    + (title.empty() ? std::string() : " \"" + title + "\"") + closeHint(itemsToTake);
+	}
 	std::string world = worldAttention();
 	if (!world.empty())
 		attention += (attention.empty() ? "" : "; ") + world;

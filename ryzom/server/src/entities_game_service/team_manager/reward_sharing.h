@@ -85,6 +85,9 @@ public:
 	/// set the user database with the share content
 	void setUsersDb();
 
+	/// set the names of the candidates in the user database again, for a candidate who got another name
+	void setUsersNamesDb();
+
 	/// give all items to the specified player
 	void giveAllItems( const TDataSetRow & row);
 

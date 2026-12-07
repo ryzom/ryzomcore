@@ -255,8 +255,8 @@ void CInputHandlerManager::operator ()(const NLMISC::CEvent &event)
 			 event == EventCharId ||
 			 event == EventStringId)
 	{
-		// A modal that is open takes the Esc of this keypress (the widget manager closes it, even when it leaves the
-		// event unhandled), so it must not also open the quit dialog
+		// A modal that is open takes the Esc of this keypress (the widget manager closes it when it closes by a key or
+		// by Esc), so it must not also open the quit dialog, even when the modal stays
 		const bool hadModal = CWidgetManager::getInstance()->hasModal();
 		const bool hadCapturedKeyboard = CWidgetManager::getInstance()->getCaptureKeyboard() != nullptr;
 		const bool handledByInterface = inputHandler.handleKeyboardEvent( event );

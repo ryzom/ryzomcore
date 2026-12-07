@@ -11497,6 +11497,7 @@ void CCharacter::tellExchangeEnd(const CCharacter *other, TExchangeEnd reason) c
 	{
 	case ExchangeEndCancelled:
 		// this player closed the window
+		toMe = "EXCHANGE_YOU_END";
 		toOther = "EXCHANGE_END";
 		break;
 	case ExchangeEndTooFar:
