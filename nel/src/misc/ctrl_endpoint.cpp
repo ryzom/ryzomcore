@@ -2129,11 +2129,11 @@ CCtrlEndpoint::CCtrlEndpoint()
 	// the built-in methods of the main thread, there once for every start of the endpoint
 	addMethod(new CEndpointMethod(this, &CCtrlEndpoint::runCommandsMethod, "ctrl.commands",
 	    "The command table of the process: commands and variables with their argument syntax and help, named handler instances and their member commands (instance.command). Filter by "
-	    "prefix or a word of the name or help.",
+	    "prefix or a word of the name or help; without either, a few entries come, total says how many there are.",
 	    CCtrlSchema()
 	        .str("prefix", "Only names starting with this (case sensitive, as the commands are).")
 	        .str("contains", "Only entries whose name or help contains this (case-insensitive).")
-	        .integer("limit", "At most this many entries (300 by default)."),
+	        .integer("limit", "At most this many entries (100 by default, 40 without prefix or contains)."),
 	    true));
 	ICtrlMethod *runCommand = new CEndpointMethod(this, &CCtrlEndpoint::runRunCommandMethod, "ctrl.run_command",
 	    "Runs a command, or reads or sets a variable, of the command registry, with the arguments as a list: they reach the command as given, nothing is parsed. Returns whether it "
@@ -2157,13 +2157,20 @@ CCtrlEndpoint::~CCtrlEndpoint()
 
 void CCtrlEndpoint::runCommandsMethod(CCtrlCall &call)
 {
-	CCommandCollector collector(call.getArgs().get("prefix").getString(), toLowerAscii(call.getArgs().get("contains").getString()),
-	    (uint)std::max((sint64)1, call.getArgs().get("limit").getInt(300)));
+	const std::string &prefix = call.getArgs().get("prefix").getString();
+	std::string contains = toLowerAscii(call.getArgs().get("contains").getString());
+	// the whole table of a client is some 800 entries with their help, an answer too long to read: without a filter, a
+	// few of them and how to find the others
+	bool filtered = !prefix.empty() || !contains.empty();
+	CCommandCollector collector(prefix, contains, (uint)std::max((sint64)1, call.getArgs().get("limit").getInt(filtered ? 100 : 40)));
 	CCommandRegistry::getInstance().listCommands(collector);
 	CJsonValue r = CJsonValue::object();
 	r.set("commands", collector.getList());
 	r.set("total", collector.getTotal());
-	r.set("truncated", collector.getTotal() > collector.getList().size());
+	bool truncated = collector.getTotal() > collector.getList().size();
+	r.set("truncated", truncated);
+	if (truncated)
+		r.set("note", filtered ? "limit lists more" : "prefix (the start of a name) or contains (a word of the name or help) finds the others; limit lists more");
 	call.reply(r);
 }
 

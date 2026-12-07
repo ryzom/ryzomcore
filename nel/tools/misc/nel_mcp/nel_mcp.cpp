@@ -1946,7 +1946,7 @@ CJsonValue toolList()
 	p.set("instance", instanceProp());
 	p.set("prefix", prop("string", "Only names starting with this."));
 	p.set("contains", prop("string", "Only entries whose name or help contains this (case-insensitive)."));
-	p.set("limit", rangeProp("integer", "At most this many entries (300 by default).", 1, 4294967295.0));
+	p.set("limit", rangeProp("integer", "At most this many entries (100 by default, 40 without prefix or contains).", 1, 4294967295.0));
 	tools.push(tool("list_commands",
 	    std::string("The command table of an instance: commands and variables with their argument syntax and help, handler instances and their member commands.") + s_FramedNote, p, "", true,
 	    true));

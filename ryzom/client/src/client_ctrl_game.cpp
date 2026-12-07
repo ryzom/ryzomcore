@@ -632,7 +632,7 @@ void methodInventory(CCtrlCall &call)
 
 /// The missions of a journal (the character's SERVER:MISSIONS, the group's SERVER:GROUP:MISSIONS) into list, with the
 /// journal index the CSR commands take: firstIndex and on
-void listMissions(const char *journal, uint firstIndex, const char *journalName, CJsonValue &list, bool &allArrived)
+void listMissions(const char *journal, uint firstIndex, const char *journalName, CJsonValue &list, bool &allArrived, bool &countsShown)
 {
 	for (uint i = 0; i < 64; ++i)
 	{
@@ -668,10 +668,16 @@ void listMissions(const char *journal, uint firstIndex, const char *journalName,
 			if (textId == 0)
 				continue;
 			CJsonValue o = CJsonValue::object();
-			o.set("text", dynString(textId, arrived));
+			std::string text = dynString(textId, arrived);
 			allArrived = allArrived && arrived;
-			if (leaf(goal + ":NPC_ALIAS") != nullptr)
-				o.set("npc_alias", leafValue(goal + ":NPC_ALIAS"));
+			// a count in the text of a goal under way: the note says how the journal shows its progress
+			if (finished == 0 && text.find_first_of("0123456789") != std::string::npos)
+				countsShown = true;
+			o.set("text", text);
+			// the NPC whose icon the goal shows, none when 0
+			sint64 npcAlias = leafValue(goal + ":NPC_ALIAS");
+			if (npcAlias != 0)
+				o.set("npc_alias", npcAlias);
 			goals.push(o);
 		}
 		m.set("goals", goals);
@@ -703,10 +709,11 @@ void methodMissions(CCtrlCall &call)
 		return;
 	CJsonValue list = CJsonValue::array();
 	bool allArrived = true;
+	bool countsShown = false;
 	// the group's journal, the team's missions and then the guild's, comes after the character's 15 entries (commands.cpp
 	// setMission, CAdminProperties::getMission)
-	listMissions("SERVER:MISSIONS", 0, "character", list, allArrived);
-	listMissions("SERVER:GROUP:MISSIONS", 15, "group", list, allArrived);
+	listMissions("SERVER:MISSIONS", 0, "character", list, allArrived, countsShown);
+	listMissions("SERVER:GROUP:MISSIONS", 15, "group", list, allArrived, countsShown);
 	CJsonValue r = CJsonValue::object();
 	r.set("missions", list);
 	// a finished mission keeps its place in the journal until it is removed, and a full journal takes no new mission
@@ -730,6 +737,11 @@ void methodMissions(CCtrlCall &call)
 	if (finished.size() > 0)
 		note += toString(". %u finished mission%s still take%s a journal place: remove one with ah.run mission_abandon and its index as params (the journal's [Finished] button does the same)%s",
 		    finished.size(), finished.size() > 1 ? "s" : "", finished.size() > 1 ? "" : "s", used >= 15 ? "; the journal is full and takes no new mission until then" : "");
+	// the journal has no count of its own: the server writes the text of a goal again as its count goes down (database.xml
+	// SERVER:MISSIONS:<n>:GOALS:<g> holds only TEXT and NPC_ALIAS)
+	if (countsShown)
+		note += ". The count in the text of a goal under way (how many to kill, craft, forage, bring) is what is left, as the journal shows it: the server writes "
+		        "the text again each time one counts. When the count does not go down, the journal shows no progress of that goal";
 	r.set("note", note);
 	if (!allArrived)
 		r.set("strings_arrived", false);
@@ -4266,7 +4278,8 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	    CCtrlSchema(), true, methodCraftPlan));
 	endpoint.addMethod(new CCtrlFunctionMethod("missions.list",
 	    "The journal, the character's missions (journal 'character', index 0 to 14) and the group's, the team's missions and then the guild's (journal 'group', index 15 and on): each with its "
-	    "index (the one CSR commands take), title, detail, finished (0 under way, 1 succeeded, 2 failed; state says it in words), goals and compass targets (title, and x, y in world "
+	    "index (the one CSR commands take), title, detail, finished (0 under way, 1 succeeded, 2 failed; state says it in words), goals (text, and npc_alias when the goal "
+	    "shows an NPC's icon; the count in the text of a goal under way is what is left, as the journal shows it) and compass targets (title, and x, y in world "
 	    "metres as world.self gives positions), the ones the game's compass menu and map show: a target stays until the mission's script removes it, so an "
 	    "earlier step's NPC may still be among them, and a finished mission keeps its targets until it leaves the journal. strings_arrived false means some "
 	    "text is on its way: ask again. character_journal counts the character's 15 places: a finished mission keeps its place until it is removed "

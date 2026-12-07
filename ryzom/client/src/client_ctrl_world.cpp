@@ -3263,6 +3263,67 @@ void methodCameraSet(CCtrlCall &call)
 
 const char *const s_EdgeNames[] = { "wall", "surface_boundary", "cell_border", "water_edge", "exterior_edge", "door" };
 const char *const s_EdgeColors[] = { "#d22", "#3a3", "#888", "#28c", "#c80", "#e0e" };
+// what an answer gives by default, the nearest to the centre first: the edges of each kind (in the picture, in the
+// lines), the primitives and the entities. A radius of 30 m in a city holds thousands of edges, an answer too long to read.
+const uint s_CollisionSvgEdges = 100;
+const uint s_CollisionJsonEdges = 40;
+const uint s_CollisionOthers = 40;
+// the summary: how many of each it names, the nearest first, and how far in height an edge may be from the centre to
+// count as at its level
+const uint s_CollisionSummaryNamed = 5;
+const double s_CollisionSummaryLevel = 3.0;
+// the directions of the summary's open ground, in degrees from the east, counter-clockwise (north is +y)
+const char *const s_CollisionDirections[] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+const double s_CollisionDirectionAngles[] = { 90, 45, 0, -45, -90, -135, 180, 135 };
+
+/// The distance on the ground from p to an edge, and the point of the edge nearest to p
+double edgeDistance(const CLine &l, const CVectorD &p, CVectorD &nearest)
+{
+	double dx = (double)l.V1.x - l.V0.x, dy = (double)l.V1.y - l.V0.y;
+	double length2 = dx * dx + dy * dy;
+	double t = length2 > 0.0 ? ((p.x - l.V0.x) * dx + (p.y - l.V0.y) * dy) / length2 : 0.0;
+	t = std::max(0.0, std::min(1.0, t));
+	nearest = CVectorD(l.V0.x + t * dx, l.V0.y + t * dy, l.V0.z + t * ((double)l.V1.z - l.V0.z));
+	return sqrt((nearest.x - p.x) * (nearest.x - p.x) + (nearest.y - p.y) * (nearest.y - p.y));
+}
+
+/// How far a ray on the ground from p along (dirX, dirY), a unit vector, goes before it meets the edge; negative when
+/// it does not meet it
+double rayToEdge(const CVectorD &p, double dirX, double dirY, const CLine &l)
+{
+	double dx = (double)l.V1.x - l.V0.x, dy = (double)l.V1.y - l.V0.y;
+	double cross = dirX * dy - dirY * dx;
+	if (fabs(cross) < 1e-9)
+		return -1.0;
+	double wx = l.V0.x - p.x, wy = l.V0.y - p.y;
+	double t = (wx * dy - wy * dx) / cross;
+	double s = (wx * dirY - wy * dirX) / cross;
+	if (t < 0.0 || s < 0.0 || s > 1.0)
+		return -1.0;
+	return t;
+}
+
+CJsonValue pointJson(double x, double y)
+{
+	CJsonValue a = CJsonValue::array();
+	a.push(CJsonValue(round2(x)));
+	a.push(CJsonValue(round2(y)));
+	return a;
+}
+
+/// A candidate of the answer and its distance to the centre on the ground, to keep the nearest
+typedef std::pair<double, uint> TByDistance;
+
+/// Keeps the nearest max of list, sorted by distance; returns how many it left out
+uint keepNearest(std::vector<TByDistance> &list, uint max)
+{
+	std::sort(list.begin(), list.end());
+	if (list.size() <= max)
+		return 0;
+	uint omitted = (uint)list.size() - max;
+	list.resize(max);
+	return omitted;
+}
 
 void methodCollision(CCtrlCall &call)
 {
@@ -3287,16 +3348,20 @@ void methodCollision(CCtrlCall &call)
 		centre = CVectorD(x, y, centre.z);
 	}
 	std::string format = args.get("format").getString("svg");
-	if (format != "svg" && format != "json")
+	if (format != "svg" && format != "json" && format != "summary")
 	{
-		call.fail("format is svg or json");
+		call.fail("format is svg, json or summary");
 		return;
 	}
 	bool asSvg = format == "svg";
+	bool summary = format == "summary";
 	// the primitives and the entities as a list beside the picture: with json, or with details
 	bool lists = !asSvg || args.get("details").getBool(false);
-	// each of the edges, the primitives and the entities: at most this many
-	uint max = (uint)std::max((sint64)1, std::min((sint64)50000, args.get("max").getInt(5000)));
+	// the edges of each kind, and the primitives and the entities: at most this many, the nearest first
+	bool maxGiven = !args.get("max").isNull();
+	uint max = (uint)std::max((sint64)1, std::min((sint64)50000, args.get("max").getInt(1)));
+	uint maxEdges = maxGiven ? max : (asSvg ? s_CollisionSvgEdges : s_CollisionJsonEdges);
+	uint maxOthers = maxGiven ? max : s_CollisionOthers;
 	bool wantBorders = true, wantPrimitives = true, wantEntities = true;
 	const CJsonValue &layers = args.get("layers");
 	if (!layers.isNull() && !layers.isArray())
@@ -3349,7 +3414,6 @@ void methodCollision(CCtrlCall &call)
 			typeWanted[t] = true;
 		}
 	}
-	uint omittedEdges = 0, omittedPrimitives = 0, omittedEntities = 0;
 
 	// the borders of the retrievers that are loaded around the centre
 	typedef std::pair<CLine, uint8> TEdge;
@@ -3361,11 +3425,8 @@ void methodCollision(CCtrlCall &call)
 		box.setHalfSize(CVector((float)radius, (float)radius, 50.f));
 		GR->getBorders(box, edges);
 	}
-	uint counts[6] = { 0, 0, 0, 0, 0, 0 };
-	uint shown = 0;
-	std::string paths[6];
-	CJsonValue lines = CJsonValue::array();
-	uint heightsKnown = 0, heightsUnknown = 0;
+	// the edges in the square, by kind, with their distance to the centre
+	std::vector<TByDistance> edgesOfKind[6];
 	for (uint i = 0; i < edges.size(); ++i)
 	{
 		uint8 t = edges[i].second;
@@ -3377,95 +3438,30 @@ void methodCollision(CCtrlCall &call)
 		if ((fabs(l.V0.x - centre.x) > radius && fabs(l.V1.x - centre.x) > radius && (l.V0.x - centre.x) * (l.V1.x - centre.x) > 0)
 		    || (fabs(l.V0.y - centre.y) > radius && fabs(l.V1.y - centre.y) > radius && (l.V0.y - centre.y) * (l.V1.y - centre.y) > 0))
 			continue;
-		if (shown >= max)
-		{
-			++omittedEdges;
-			continue;
-		}
-		++shown;
-		++counts[t];
-		// SVG has y down: north is up in the picture
-		if (asSvg)
-		{
-			paths[t] += toString("M%.2f %.2fL%.2f %.2f", l.V0.x, -l.V0.y, l.V1.x, -l.V1.y);
-			paths[t] += ' ';
-		}
-		// where the retriever has no ordered chains, both heights of a chain edge are the centre of the box; the exterior
-		// mesh edges and the doors always have their own
-		bool known = t >= 4 || !(fabs(l.V0.z - centre.z) < 0.001 && fabs(l.V1.z - centre.z) < 0.001);
-		if (known)
-			++heightsKnown;
-		else
-			++heightsUnknown;
-		if (!asSvg)
-		{
-			CJsonValue o = CJsonValue::object();
-			o.set("type", s_EdgeNames[t]);
-			CJsonValue from = CJsonValue::array();
-			from.push(CJsonValue(round2(l.V0.x)));
-			from.push(CJsonValue(round2(l.V0.y)));
-			o.set("from", from);
-			CJsonValue to = CJsonValue::array();
-			to.push(CJsonValue(round2(l.V1.x)));
-			to.push(CJsonValue(round2(l.V1.y)));
-			o.set("to", to);
-			if (known)
-			{
-				CJsonValue z = CJsonValue::array();
-				z.push(CJsonValue(round2(l.V0.z)));
-				z.push(CJsonValue(round2(l.V1.z)));
-				o.set("z", z);
-			}
-			lines.push(o);
-		}
+		CVectorD nearest;
+		edgesOfKind[t].push_back(TByDistance(edgeDistance(l, centre, nearest), i));
 	}
 
-	std::string shapes;
-	CJsonValue primitives = CJsonValue::array();
+	// the move primitives and the entities in the square, with their distance to the centre
+	std::vector<const NLPACS::UMovePrimitive *> prims;
+	std::vector<TByDistance> primsNear;
+	const NLPACS::UMovePrimitive *self = UserEntity->getPrimitive();
 	if (wantPrimitives && PACS != nullptr)
 	{
-		std::vector<const NLPACS::UMovePrimitive *> prims;
 		PACS->getPrimitives(prims);
-		const NLPACS::UMovePrimitive *self = UserEntity->getPrimitive();
 		for (uint i = 0; i < prims.size(); ++i)
 		{
-			const NLPACS::UMovePrimitive *prim = prims[i];
-			uint8 wi = prim->getFirstWorldImageV();
-			CVectorD p = prim->getFinalPosition(wi);
+			CVectorD p = prims[i]->getFinalPosition(prims[i]->getFirstWorldImageV());
 			if (fabs(p.x - centre.x) > radius || fabs(p.y - centre.y) > radius)
 				continue;
-			if (primitives.size() >= max)
-			{
-				++omittedPrimitives;
+			// a summary names the obstacles that hold the character up, as a planned path goes around them
+			if (summary
+			    && (self == nullptr || prims[i]->getReactionType() != NLPACS::UMovePrimitive::DoNothing || !prims[i]->isCollisionable() || !stopsCharacter(self, prims[i])))
 				continue;
-			}
-			const char *kind = !prim->isCollisionable() ? "trigger" : (prim->getReactionType() == NLPACS::UMovePrimitive::DoNothing ? "static" : "moving");
-			const char *color = !prim->isCollisionable() ? "#bbb" : (prim->getReactionType() == NLPACS::UMovePrimitive::DoNothing ? "#d22" : "#cc0");
-			CJsonValue o = CJsonValue::object();
-			o.set("kind", kind);
-			o.set("pos", posJson(p));
-			// what a planned path goes around (the move container's test, the heights aside)
-			if (self != nullptr && prim->getReactionType() == NLPACS::UMovePrimitive::DoNothing && prim->isCollisionable())
-				o.set("stops_character", stopsCharacter(self, prim));
-			if (prim->getPrimitiveType() == NLPACS::UMovePrimitive::_2DOrientedBox)
-			{
-				float width, depth;
-				prim->getSize(width, depth);
-				double angle = prim->getOrientation(wi);
-				o.set("box", CJsonValue::object().set("width", round2(width)).set("depth", round2(depth)).set("angle", degrees(angle)));
-				shapes += toString("<rect x='%.2f' y='%.2f' width='%.2f' height='%.2f' transform='rotate(%.1f %.2f %.2f)' fill='none' stroke='%s' stroke-width='0.1'/>", p.x - width / 2,
-				    -p.y - depth / 2, width, depth, -angle * 180.0 / s_Pi, p.x, -p.y, color);
-			}
-			else
-			{
-				o.set("radius", round2(prim->getRadius()));
-				shapes += toString("<circle cx='%.2f' cy='%.2f' r='%.2f' fill='none' stroke='%s' stroke-width='0.1'/>", p.x, -p.y, prim->getRadius(), color);
-			}
-			primitives.push(o);
+			primsNear.push_back(TByDistance(flatDistance(p, centre), i));
 		}
 	}
-
-	CJsonValue entities = CJsonValue::array();
+	std::vector<TByDistance> entitiesNear;
 	if (wantEntities)
 	{
 		for (uint i = 1; i < slotCount(); ++i)
@@ -3473,43 +3469,225 @@ void methodCollision(CCtrlCall &call)
 			CEntityCL *e = EntitiesMngr.entity(i);
 			if (e == nullptr || fabs(e->pos().x - centre.x) > radius || fabs(e->pos().y - centre.y) > radius)
 				continue;
-			if (entities.size() >= max)
-			{
-				++omittedEntities;
-				continue;
-			}
-			std::string name = e->getDisplayName();
-			// a name is text of the picture: its markup characters are escaped
-			std::string label = name.empty() ? toString("#%u", i) : name;
-			std::string escaped;
-			for (uint k = 0; k < label.size(); ++k)
-			{
-				char c = label[k];
-				escaped += c == '<' ? std::string("&lt;") : c == '>' ? std::string("&gt;")
-				    : c == '&'                                       ? std::string("&amp;")
-				    : c == '\''                                      ? std::string("&apos;")
-				                                                     : std::string(1, c);
-			}
-			shapes += toString("<circle cx='%.2f' cy='%.2f' r='0.4' fill='#06c'/><text x='%.2f' y='%.2f' font-size='%.2f' fill='#036'>", e->pos().x, -e->pos().y, e->pos().x + 0.6, -e->pos().y,
-			    radius / 40.0);
-			shapes += escaped + "</text>";
-			CJsonValue o = CJsonValue::object().set("slot", i);
-			if (hasDataset(e))
-				o.set("dataset", (uint32)e->dataSetId());
-			entities.push(o.set("name", name).set("type", typeName(e)).set("pos", posJson(e->pos())));
+			entitiesNear.push_back(TByDistance(flatDistance(e->pos(), centre), i));
 		}
 	}
-
-	// the character as a triangle along its heading
-	CVectorD self = UserEntity->pos();
-	double yaw = UserEntity->frontYaw();
-	shapes += toString("<path d='M%.2f %.2fL%.2f %.2fL%.2f %.2fZ' fill='#000'/>", self.x + cos(yaw) * 1.2, -(self.y + sin(yaw) * 1.2), self.x + cos(yaw + 2.5) * 0.7,
-	    -(self.y + sin(yaw + 2.5) * 0.7), self.x + cos(yaw - 2.5) * 0.7, -(self.y + sin(yaw - 2.5) * 0.7));
 
 	CJsonValue r = CJsonValue::object();
 	r.set("centre", posJson(centre));
 	r.set("radius", radius);
-	// the edges drawn, by the types there are
+
+	if (summary)
+	{
+		// every edge in the square, by kind
+		CJsonValue countJson = CJsonValue::object();
+		for (uint t = 0; t < 6; ++t)
+			if (!edgesOfKind[t].empty())
+				countJson.set(s_EdgeNames[t], (uint)edgesOfKind[t].size());
+		r.set("edges", countJson);
+		if (wantBorders)
+		{
+			// the walls and the exterior mesh edges at the centre's level: those of another floor, whose height the
+			// collision holds, are left out (an edge without a known height has the centre's)
+			std::vector<TByDistance> blocking;
+			for (uint k = 0; k < 2; ++k)
+			{
+				const std::vector<TByDistance> &list = edgesOfKind[k == 0 ? 0 : 4];
+				for (uint i = 0; i < list.size(); ++i)
+				{
+					const CLine &l = edges[list[i].second].first;
+					if (std::min(l.V0.z, l.V1.z) - s_CollisionSummaryLevel <= centre.z && centre.z <= std::max(l.V0.z, l.V1.z) + s_CollisionSummaryLevel)
+						blocking.push_back(list[i]);
+				}
+			}
+			// how far the ground is open from the centre in eight directions, up to the first of them
+			CJsonValue open = CJsonValue::object();
+			for (uint d = 0; d < 8; ++d)
+			{
+				double angle = s_CollisionDirectionAngles[d] * s_Pi / 180.0;
+				double dirX = cos(angle), dirY = sin(angle);
+				double nearest = radius + 1.0;
+				for (uint i = 0; i < blocking.size(); ++i)
+				{
+					double t = rayToEdge(centre, dirX, dirY, edges[blocking[i].second].first);
+					if (t >= 0.0 && t < nearest)
+						nearest = t;
+				}
+				open.set(s_CollisionDirections[d], nearest <= radius ? CJsonValue(floor(nearest * 10.0 + 0.5) / 10.0) : CJsonValue());
+			}
+			r.set("open", open);
+			uint blockingCount = (uint)blocking.size();
+			keepNearest(blocking, s_CollisionSummaryNamed);
+			CJsonValue walls = CJsonValue::array();
+			for (uint i = 0; i < blocking.size(); ++i)
+			{
+				const TEdge &edge = edges[blocking[i].second];
+				CVectorD at;
+				edgeDistance(edge.first, centre, at);
+				walls.push(CJsonValue::object()
+				               .set("type", s_EdgeNames[edge.second])
+				               .set("distance", round2(blocking[i].first))
+				               .set("at", pointJson(at.x, at.y))
+				               .set("from", pointJson(edge.first.V0.x, edge.first.V0.y))
+				               .set("to", pointJson(edge.first.V1.x, edge.first.V1.y)));
+			}
+			r.set("walls_at_level", blockingCount);
+			r.set("walls_nearest", walls);
+			std::vector<TByDistance> doors = edgesOfKind[5];
+			keepNearest(doors, s_CollisionSummaryNamed);
+			CJsonValue doorList = CJsonValue::array();
+			for (uint i = 0; i < doors.size(); ++i)
+			{
+				const CLine &l = edges[doors[i].second].first;
+				doorList.push(CJsonValue::object()
+				                  .set("distance", round2(doors[i].first))
+				                  .set("from", pointJson(l.V0.x, l.V0.y))
+				                  .set("to", pointJson(l.V1.x, l.V1.y)));
+			}
+			if (!doors.empty())
+				r.set("doors_nearest", doorList);
+		}
+		if (wantPrimitives)
+		{
+			r.set("obstacles", (uint)primsNear.size());
+			keepNearest(primsNear, s_CollisionSummaryNamed);
+			CJsonValue obstacles = CJsonValue::array();
+			for (uint i = 0; i < primsNear.size(); ++i)
+			{
+				const NLPACS::UMovePrimitive *prim = prims[primsNear[i].second];
+				obstacles.push(CJsonValue::object().set("distance", round2(primsNear[i].first)).set("pos", posJson(prim->getFinalPosition(prim->getFirstWorldImageV()))));
+			}
+			r.set("obstacles_nearest", obstacles);
+		}
+		if (wantEntities)
+		{
+			r.set("entities", (uint)entitiesNear.size());
+			keepNearest(entitiesNear, s_CollisionSummaryNamed);
+			CJsonValue list = CJsonValue::array();
+			for (uint i = 0; i < entitiesNear.size(); ++i)
+			{
+				CEntityCL *e = EntitiesMngr.entity(entitiesNear[i].second);
+				list.push(CJsonValue::object().set("slot", entitiesNear[i].second).set("name", e->getDisplayName()).set("distance", round2(entitiesNear[i].first)));
+			}
+			r.set("entities_nearest", list);
+		}
+		call.reply(r);
+		return;
+	}
+
+	// the nearest edges of each kind, the nearest primitives and entities
+	uint omittedEdges[6] = { 0, 0, 0, 0, 0, 0 };
+	for (uint t = 0; t < 6; ++t)
+		omittedEdges[t] = keepNearest(edgesOfKind[t], maxEdges);
+	uint omittedPrimitives = keepNearest(primsNear, maxOthers);
+	uint omittedEntities = keepNearest(entitiesNear, maxOthers);
+
+	uint counts[6] = { 0, 0, 0, 0, 0, 0 };
+	std::string paths[6];
+	CJsonValue lines = CJsonValue::array();
+	uint heightsKnown = 0, heightsUnknown = 0;
+	for (uint t = 0; t < 6; ++t)
+	{
+		for (uint k = 0; k < edgesOfKind[t].size(); ++k)
+		{
+			const CLine &l = edges[edgesOfKind[t][k].second].first;
+			++counts[t];
+			// SVG has y down: north is up in the picture
+			if (asSvg)
+			{
+				paths[t] += toString("M%.2f %.2fL%.2f %.2f", l.V0.x, -l.V0.y, l.V1.x, -l.V1.y);
+				paths[t] += ' ';
+			}
+			// where the retriever has no ordered chains, both heights of a chain edge are the centre of the box; the
+			// exterior mesh edges and the doors always have their own
+			bool known = t >= 4 || !(fabs(l.V0.z - centre.z) < 0.001 && fabs(l.V1.z - centre.z) < 0.001);
+			if (known)
+				++heightsKnown;
+			else
+				++heightsUnknown;
+			if (!asSvg)
+			{
+				CJsonValue o = CJsonValue::object();
+				o.set("type", s_EdgeNames[t]);
+				o.set("from", pointJson(l.V0.x, l.V0.y));
+				o.set("to", pointJson(l.V1.x, l.V1.y));
+				if (known)
+				{
+					CJsonValue z = CJsonValue::array();
+					z.push(CJsonValue(round2(l.V0.z)));
+					z.push(CJsonValue(round2(l.V1.z)));
+					o.set("z", z);
+				}
+				lines.push(o);
+			}
+		}
+	}
+
+	std::string shapes;
+	CJsonValue primitives = CJsonValue::array();
+	for (uint k = 0; k < primsNear.size(); ++k)
+	{
+		const NLPACS::UMovePrimitive *prim = prims[primsNear[k].second];
+		uint8 wi = prim->getFirstWorldImageV();
+		CVectorD p = prim->getFinalPosition(wi);
+		const char *kind = !prim->isCollisionable() ? "trigger" : (prim->getReactionType() == NLPACS::UMovePrimitive::DoNothing ? "static" : "moving");
+		const char *color = !prim->isCollisionable() ? "#bbb" : (prim->getReactionType() == NLPACS::UMovePrimitive::DoNothing ? "#d22" : "#cc0");
+		CJsonValue o = CJsonValue::object();
+		o.set("kind", kind);
+		o.set("pos", posJson(p));
+		// what a planned path goes around (the move container's test, the heights aside)
+		if (self != nullptr && prim->getReactionType() == NLPACS::UMovePrimitive::DoNothing && prim->isCollisionable())
+			o.set("stops_character", stopsCharacter(self, prim));
+		if (prim->getPrimitiveType() == NLPACS::UMovePrimitive::_2DOrientedBox)
+		{
+			float width, depth;
+			prim->getSize(width, depth);
+			double angle = prim->getOrientation(wi);
+			o.set("box", CJsonValue::object().set("width", round2(width)).set("depth", round2(depth)).set("angle", degrees(angle)));
+			shapes += toString("<rect x='%.2f' y='%.2f' width='%.2f' height='%.2f' transform='rotate(%.1f %.2f %.2f)' fill='none' stroke='%s' stroke-width='0.1'/>", p.x - width / 2,
+			    -p.y - depth / 2, width, depth, -angle * 180.0 / s_Pi, p.x, -p.y, color);
+		}
+		else
+		{
+			o.set("radius", round2(prim->getRadius()));
+			shapes += toString("<circle cx='%.2f' cy='%.2f' r='%.2f' fill='none' stroke='%s' stroke-width='0.1'/>", p.x, -p.y, prim->getRadius(), color);
+		}
+		primitives.push(o);
+	}
+
+	CJsonValue entities = CJsonValue::array();
+	for (uint k = 0; k < entitiesNear.size(); ++k)
+	{
+		uint i = entitiesNear[k].second;
+		CEntityCL *e = EntitiesMngr.entity(i);
+		std::string name = e->getDisplayName();
+		// a name is text of the picture: its markup characters are escaped
+		std::string label = name.empty() ? toString("#%u", i) : name;
+		std::string escaped;
+		for (uint c = 0; c < label.size(); ++c)
+		{
+			char ch = label[c];
+			escaped += ch == '<' ? std::string("&lt;") : ch == '>' ? std::string("&gt;")
+			    : ch == '&'                                        ? std::string("&amp;")
+			    : ch == '\''                                       ? std::string("&apos;")
+			                                                       : std::string(1, ch);
+		}
+		shapes += toString("<circle cx='%.2f' cy='%.2f' r='0.4' fill='#06c'/><text x='%.2f' y='%.2f' font-size='%.2f' fill='#036'>", e->pos().x, -e->pos().y, e->pos().x + 0.6, -e->pos().y,
+		    radius / 40.0);
+		shapes += escaped + "</text>";
+		CJsonValue o = CJsonValue::object().set("slot", i);
+		if (hasDataset(e))
+			o.set("dataset", (uint32)e->dataSetId());
+		entities.push(o.set("name", name).set("type", typeName(e)).set("pos", posJson(e->pos())));
+	}
+
+	// the character as a triangle along its heading
+	CVectorD selfPos = UserEntity->pos();
+	double yaw = UserEntity->frontYaw();
+	shapes += toString("<path d='M%.2f %.2fL%.2f %.2fL%.2f %.2fZ' fill='#000'/>", selfPos.x + cos(yaw) * 1.2, -(selfPos.y + sin(yaw) * 1.2), selfPos.x + cos(yaw + 2.5) * 0.7,
+	    -(selfPos.y + sin(yaw + 2.5) * 0.7), selfPos.x + cos(yaw - 2.5) * 0.7, -(selfPos.y + sin(yaw - 2.5) * 0.7));
+
+	// the edges given, by the types there are
 	CJsonValue countJson = CJsonValue::object();
 	for (uint t = 0; t < 6; ++t)
 		if (counts[t] > 0)
@@ -3522,9 +3700,26 @@ void methodCollision(CCtrlCall &call)
 		r.set("primitives", primitives);
 		r.set("entities", entities);
 	}
-	bool truncated = omittedEdges > 0 || omittedPrimitives > 0 || omittedEntities > 0;
+	CJsonValue omittedKinds = CJsonValue::object();
+	for (uint t = 0; t < 6; ++t)
+		if (omittedEdges[t] > 0)
+			omittedKinds.set(s_EdgeNames[t], omittedEdges[t]);
+	bool truncated = omittedKinds.size() > 0 || omittedPrimitives > 0 || omittedEntities > 0;
 	if (truncated)
-		r.set("omitted", CJsonValue::object().set("edges", omittedEdges).set("primitives", omittedPrimitives).set("entities", omittedEntities).set("max", max));
+	{
+		// the farthest were left out: a smaller radius, a centre, layers or types, or max give the rest
+		r.set("truncated", true);
+		CJsonValue omitted = CJsonValue::object();
+		if (omittedKinds.size() > 0)
+			omitted.set("edges", omittedKinds);
+		if (omittedPrimitives > 0)
+			omitted.set("primitives", omittedPrimitives);
+		if (omittedEntities > 0)
+			omitted.set("entities", omittedEntities);
+		omitted.set("max_edges_per_kind", maxEdges);
+		omitted.set("max_others", maxOthers);
+		r.set("omitted", omitted);
+	}
 	if (!asSvg)
 	{
 		r.set("lines", lines);
@@ -4411,15 +4606,20 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	    "are covered (the streamed zones, not the whole radius far from the character); exterior mesh edges and doors come for a whole retriever and are cut to the square here. "
 	    "layers and types filter it. format json gives the lines with their heights where known instead of the picture, and the primitives (a static one says whether it stops "
 	    "the character, as the move container tests two primitives) and the entities (slot, dataset, name, type, position) as lists, which details adds to the picture too. "
-	    "max bounds each of edges, primitives and entities; omitted says what was left out.",
+	    "The nearest to the centre come first and the farthest are left out: by default 100 edges of each kind with svg, 40 with json, and 40 primitives and 40 entities; "
+	    "truncated and omitted (by kind) say what was left out, and max sets the bound. format summary gives no lines but what is near: the edges in the square counted by "
+	    "kind, open (how far the ground is open from the centre to the north, north-east, east... up to the first wall or exterior mesh edge at the centre's level, within 3 m "
+	    "of its height; null: none within the radius), the nearest walls and exterior mesh edges at that level, the nearest doors, the obstacles that stop the character and the "
+	    "entities, each counted with the 5 nearest.",
 	    CCtrlSchema()
 	        .number("radius", "Metres around the centre (30 by default, 200 at most).")
 	        .number("x", "The centre, x (the character by default).")
 	        .number("y", "Its y.")
 	        .strings("layers", "borders, primitives, entities (all by default).")
 	        .any("types", "Edge types to keep: numbers 0-5 or names (wall, surface_boundary, cell_border, water_edge, exterior_edge, door); all but cell_border by default.")
-	        .choice("format", "svg|json", "svg (the default) or json.")
-	        .integer("max", "At most this many edges, and as many primitives and entities (5000 by default, 50000 at most).")
+	        .choice("format", "svg|json|summary", "svg (the default), json, or summary.")
+	        .integer("max", "At most this many edges of each kind, and as many primitives and entities, the nearest first (100 edges of each kind with svg, 40 with json, "
+	                        "40 primitives and entities by default; 50000 at most).")
 	        .boolean("details", "With svg: the primitives and the entities as lists too."),
 	    true, methodCollision));
 	// the map methods check their arguments against their schemas (newMethod)
