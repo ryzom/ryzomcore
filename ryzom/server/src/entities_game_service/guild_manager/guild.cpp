@@ -1158,15 +1158,16 @@ uint CGuild::destroyItems(const std::vector<CItemSlotId> &itemSlotIns, uint32 ma
 			uint32	quantityToDestroy= maxQuantity;
 			quantityToDestroy= min(quantityToDestroy, pItem->getStackSize());
 
-			CGameItemPtr item = _Inventory->removeItem(itemSlot.Slot, quantityToDestroy);
-			item.deleteItem();
+			// the inventory deletes what it may (a locked part stays) and says how much: let go of this reference first
+			pItem = NULL;
+			const uint32 destroyed = _Inventory->deleteStackItem(itemSlot.Slot, quantityToDestroy);
 
 			// decrease if not infinity
 			if(maxQuantity!=-1)
-				maxQuantity-= quantityToDestroy;
+				maxQuantity -= destroyed;
 
 			// increase count
-			totalDestroyed+= quantityToDestroy;
+			totalDestroyed += destroyed;
 		}
 
 		// next slot to destroy
