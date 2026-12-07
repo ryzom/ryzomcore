@@ -11948,6 +11948,28 @@ void CCharacter::clearBotGift()
 }
 
 //-----------------------------------------------
+// processStepAddedEvents : after a mission step processed the event of the caller (first in the list, on the stack),
+// the list holds the events the step added, on the heap: the MissionDone of the mission it ended, the missions its
+// actions spawned, the events of the steps it activated. Each goes to the missions of the character, its team and its
+// guild in a list of its own, as through processMissionEvent: the events it causes come before the next one, and a
+// mission it spawns sees only its own events at its instanciation. Then it is freed.
+//-----------------------------------------------
+static void processStepAddedEvents(CCharacter *user, std::list<CMissionEvent *> &eventList)
+{
+	eventList.pop_front();
+	while (!eventList.empty())
+	{
+		std::list<CMissionEvent *> oneEvent;
+		oneEvent.push_back(eventList.front());
+		eventList.pop_front();
+		if (MissionSystemEnabled)
+			user->processMissionEventList(oneEvent, true, CAIAliasTranslator::Invalid);
+		else
+			delete oneEvent.front();
+	}
+}
+
+//-----------------------------------------------
 // acceptExchange
 //
 //-----------------------------------------------
@@ -12198,9 +12220,8 @@ void CCharacter::acceptExchange(uint8 exchangeId)
 					team->processTeamMissionStepEvent( eventList,missionAlias,stepIndex );
 				else if ( type == MISSION_DESC::Guild )
 					guild->processGuildMissionStepEvent( eventList,missionAlias,stepIndex );
-				eventList.pop_front();
-				for ( std::list< CMissionEvent* >::iterator it = eventList.begin(); it != eventList.end(); ++it  )
-					processMissionEvent(*(*it));
+				// the money event is processed, the events the step added are processed and freed
+				processStepAddedEvents(this, eventList);
 			}
 			else
 			{
@@ -12219,9 +12240,8 @@ void CCharacter::acceptExchange(uint8 exchangeId)
 							team->processTeamMissionStepEvent( eventList,missionAlias,stepIndex );
 						else if ( type == MISSION_DESC::Guild )
 							guild->processGuildMissionStepEvent( eventList,missionAlias,stepIndex );
-						eventList.pop_front();
-						for ( std::list< CMissionEvent* >::iterator it = eventList.begin(); it != eventList.end(); ++it  )
-							processMissionEvent(*(*it));
+						// the item event is processed, the events the step added are processed and freed
+						processStepAddedEvents(this, eventList);
 					}
 				}
 			}
@@ -13447,11 +13467,8 @@ void CCharacter::botChatMissionAdvance( uint8 index )
 					eventList.push_back( &event );
 					// process the event
 					processMissionStepUserEvent( eventList,(*it).second->getTemplateId(),botchats[j].StepIndex );
-					// remove the initial event, as it was processed
-					eventList.pop_front();
-					// process all the event triggered by the processing of the initial event
-					for ( std::list< CMissionEvent* >::iterator it = eventList.begin(); it != eventList.end(); ++it  )
-						processMissionEvent(*(*it));
+					// the initial event was processed: process and free all the events its processing triggered
+					processStepAddedEvents(this, eventList);
 					j++;
 				}
 				else
@@ -13529,11 +13546,8 @@ void CCharacter::botChatMissionAdvance( uint8 index )
 						eventList.push_back( &event );
 						// process the event
 						team->processTeamMissionStepEvent( eventList,team->getMissions()[i]->getTemplateId(),botchats[j].StepIndex );
-						// remove the initial event, as it was processed
-						eventList.pop_front();
-						// process all the event triggered by the processing of the initial event
-						for ( std::list< CMissionEvent* >::iterator it = eventList.begin(); it != eventList.end(); ++it  )
-							processMissionEvent(*(*it));
+						// the initial event was processed: process and free all the events its processing triggered
+						processStepAddedEvents(this, eventList);
 						j++;
 					}
 					else

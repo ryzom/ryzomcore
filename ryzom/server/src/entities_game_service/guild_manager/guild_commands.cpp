@@ -312,6 +312,8 @@ NLMISC_COMMAND(guildMOTD,"Set the guild message of the day","<userId><message of
 	return true;
 }
 
+// Players create guilds at the guild clerk and use the guild window: tested through a real client's control endpoint
+#if 0
 //----------------------------------------------------------------------------
 NLMISC_COMMAND(guildCreate,"create a new guild","<userId><name><description><icon><guild creator bot>")
 {
@@ -386,6 +388,7 @@ NLMISC_COMMAND(guildRefuseJoinInvitation,"Refuse guild Join Invitation","<user>"
 	log.displayNL("Command Executed");
 	return true;
 }
+#endif
 
 //----------------------------------------------------------------------------
 NLMISC_COMMAND( guildDB, "Display or set the value of a property in the guild database", "<guildName|<shardId>:<guildId> <db_entry> [<value>]" )
@@ -412,6 +415,8 @@ NLMISC_COMMAND( guildDB, "Display or set the value of a property in the guild da
 	return true;
 }
 
+// Players change the leader and the grades in the guild window: tested through a real client's control endpoint
+#if 0
 //----------------------------------------------------------------------------
 NLMISC_COMMAND(testGuildSetLeader,"set the leader of a guild","<userId> <index> <clientSession>")
 {
@@ -446,6 +451,7 @@ NLMISC_COMMAND(testGuildSetGrade,"set the grade of a member","<userId> <index> <
 	log.displayNL("Command Executed");
 	return true;
 }
+#endif
 
 //----------------------------------------------------------------------------
 NLMISC_COMMAND( dumpGuildInventory, "Display the content of a guild inventory (DEBUG)", "<guildName|<shardId>:<guildId>" )
