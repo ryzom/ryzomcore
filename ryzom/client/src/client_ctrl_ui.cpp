@@ -40,6 +40,7 @@
 #include "nel/gui/ctrl_base.h"
 #include "nel/gui/ctrl_base_button.h"
 #include "nel/gui/ctrl_draggable.h"
+#include "nel/gui/ctrl_scroll.h"
 #include "nel/gui/ctrl_text_button.h"
 #include "nel/gui/db_manager.h"
 #include "nel/gui/group_container.h"
@@ -542,6 +543,29 @@ struct CUiScale
 		return true;
 	}
 
+	/// The rectangle a group shows of what is in it, in interface units: its own, narrowed by its size limit as
+	/// CInterfaceGroup::computeClipContribution does (the view of a list that scrolls)
+	static void groupClip(const CInterfaceGroup *g, sint32 &x0, sint32 &y0, sint32 &x1, sint32 &y1)
+	{
+		sint32 cx = g->getXReal(), cy = g->getYReal(), cw = g->getWReal(), ch = g->getHReal();
+		if (g->getMaxWReal() < cw)
+		{
+			if (g->getPosRef() == Hotspot_TR || g->getPosRef() == Hotspot_MR || g->getPosRef() == Hotspot_BR)
+				cx = g->getXReal() + g->getWReal() - g->getMaxWReal();
+			cw = g->getMaxWReal();
+		}
+		if (g->getMaxHReal() < ch)
+		{
+			if (g->getPosRef() == Hotspot_TL || g->getPosRef() == Hotspot_TM || g->getPosRef() == Hotspot_TR)
+				cy = g->getYReal() + g->getHReal() - g->getMaxHReal();
+			ch = g->getMaxHReal();
+		}
+		x0 = cx;
+		y0 = cy;
+		x1 = cx + cw;
+		y1 = cy + ch;
+	}
+
 private:
 	/// Narrows x0..x1, y0..y1 to a rectangle
 	static void clip(sint32 x, sint32 y, sint32 w, sint32 h, sint32 &x0, sint32 &y0, sint32 &x1, sint32 &y1)
@@ -556,7 +580,7 @@ private:
 /// The failure of a call aimed at an element that its groups clip away entirely
 std::string clippedAway(const std::string &id, const CInterfaceGroup *clippedBy)
 {
-	return toString("'%s' is outside what its group %s shows (a row of a list scrolled out of view, or a part cut off): ui.wheel the list to bring it into view", id.c_str(),
+	return toString("'%s' is outside what its group %s shows (a row of a list scrolled out of view, or a part cut off): ui.scroll_to brings a row of a list into view", id.c_str(),
 	    clippedBy != nullptr ? clippedBy->getId().c_str() : "?");
 }
 
@@ -1367,6 +1391,8 @@ struct CReach
 	CCtrlBase *Control;
 	/// The control is not the element nor in it: it is drawn over the element to take its clicks (drawnFor)
 	bool Through;
+	/// The lists scrolled to bring the element into view first (scrollIntoView), an array; null when none moved
+	CJsonValue Scrolled;
 
 	CReach()
 	    : X(0)
@@ -1377,6 +1403,155 @@ struct CReach
 	{
 	}
 };
+
+/// The scroll bar whose target a group is, among the controls of the groups around it (a container's, a list's
+/// scroll_row), null when none scrolls it
+CCtrlScroll *scrollBarOf(CInterfaceGroup *target)
+{
+	for (CInterfaceGroup *g = target->getParent(); g != nullptr; g = g->getParent())
+	{
+		const std::vector<CCtrlBase *> &ctrls = g->getControls();
+		for (uint i = 0; i < ctrls.size(); ++i)
+		{
+			CCtrlScroll *bar = dynamic_cast<CCtrlScroll *>(ctrls[i]);
+			if (bar != nullptr && bar->getTarget() == target)
+				return bar;
+		}
+	}
+	return nullptr;
+}
+
+/// The group a scroll bar scrolls, as the caller knows it: the sheet list for the group it scrolls in place of its rows
+CInterfaceGroup *scrolledGroup(CCtrlScroll *bar)
+{
+	CDBGroupListSheet *list = dynamic_cast<CDBGroupListSheet *>(bar->getParent());
+	if (list != nullptr && list->getScrollBar() == bar)
+		return list;
+	return bar->getTarget();
+}
+
+/// Why an element that is not shown is not: its window closed, a group around it hidden, or itself not active (a row
+/// of a list that is empty or filtered out)
+std::string notShown(const CInterfaceElement *e)
+{
+	const CInterfaceElement *hidden = e;
+	while (hidden != nullptr && hidden->getActive())
+		hidden = hidden->getParent();
+	const std::string &id = e->getId();
+	if (hidden == nullptr)
+		return toString("'%s' is not shown", id.c_str());
+	if (hidden == e)
+		return toString("'%s' is not shown: it is not active itself (a row of a list that is empty or filtered out, or a part its window hides now); no scroll brings it into view",
+		    id.c_str());
+	if (hidden == const_cast<CInterfaceElement *>(e)->getRootWindow())
+		return toString("'%s' is not shown: its window %s is closed", id.c_str(), hidden->getId().c_str());
+	return toString("'%s' is not shown: the group %s around it is not active (a tab or a part of its window hidden now)", id.c_str(), hidden->getId().c_str());
+}
+
+/// Where the rows of the group a scroll bar moves are: at the top (the first rows shown), at the bottom (the last
+/// ones), or between, by the alignment CCtrlScroll::setTarget gives the group
+const char *scrollEnd(const CInterfaceGroup *target)
+{
+	const sint32 range = target->getHReal() - target->getMaxHReal();
+	if (range <= 0)
+		return "all_shown";
+	const sint32 ofs = target->getOfsY();
+	const bool topAligned = (target->getPosRef() & Hotspot_Tx) != 0;
+	const sint32 first = topAligned ? 0 : -range, last = topAligned ? range : 0;
+	if (ofs <= first)
+		return "top";
+	if (ofs >= last)
+		return "bottom";
+	return "between";
+}
+
+/// Scrolls an element into view as a player does with the scroll bar or the wheel of the lists and windows around it:
+/// a row that a sheet list keeps hidden while scrolled away (CDBGroupListSheet) is brought in by its list a row at a
+/// time, as its wheel moves it; then each group around the element whose scroll bar can show more of it, innermost
+/// first, is scrolled by that scroll bar (CCtrlScroll::moveTargetY, what the wheel does) until all of the element is in
+/// its view, or its top for one taller than the view. The interface then lays out its coordinates again, as the next
+/// frame does, so that what is read afterwards is what is drawn next. scrolled gets an array with one entry per list
+/// moved, null when none moved. False with the reason when the element is not shown for another reason (a window
+/// closed, a row empty or filtered out); an element left cut off by a group without a scroll bar is the caller's to
+/// find (CUiScale::centreUi).
+bool scrollIntoView(CInterfaceElement *e, CJsonValue &scrolled, std::string &error)
+{
+	scrolled = CJsonValue();
+	CJsonValue moves = CJsonValue::array();
+	const CUiScale scale;
+	if (!isShown(e))
+	{
+		CDBCtrlSheet *sheet = dynamic_cast<CDBCtrlSheet *>(e);
+		CDBGroupListSheet *list = sheet != nullptr ? dynamic_cast<CDBGroupListSheet *>(sheet->getParent()) : nullptr;
+		sint rows = 0;
+		if (list != nullptr && isShown(list) && list->scrollToSheet(sheet, rows))
+		{
+			CJsonValue move = CJsonValue::object();
+			move.set("list", list->getId());
+			move.set("scroll_bar", list->getScrollBar()->getId());
+			move.set("rows", (sint32)rows);
+			moves.push(move);
+			CWidgetManager::getInstance()->checkCoords();
+		}
+		if (!isShown(e))
+		{
+			error = notShown(e);
+			if (moves.size() > 0)
+				scrolled = moves;
+			return false;
+		}
+	}
+	sint32 x0 = e->getXReal(), y0 = e->getYReal();
+	sint32 x1 = x0 + e->getWReal(), y1 = y0 + e->getHReal();
+	bool laidOut = false;
+	for (CInterfaceGroup *g = e->getParent(); g != nullptr && x0 < x1 && y0 < y1; g = g->getParent())
+	{
+		sint32 cx0, cy0, cx1, cy1;
+		CUiScale::groupClip(g, cx0, cy0, cx1, cy1);
+		CCtrlScroll *bar = (y0 < cy0 || y1 > cy1) && g->getHReal() > g->getMaxHReal() ? scrollBarOf(g) : nullptr;
+		if (bar != nullptr)
+		{
+			// the rows move up by what the scroll bar gives (OfsY), what is in them with them; a step of the scroll bar
+			// (target_stepy) may move further than asked, so it goes no further once it turned back
+			sint32 total = 0, lastWant = 0;
+			for (uint step = 0; step < 200; ++step)
+			{
+				const sint32 want = (y1 > cy1 || y1 - y0 >= cy1 - cy0) ? cy1 - y1 : (y0 < cy0 ? cy0 - y0 : 0);
+				if (want == 0 || (lastWant != 0 && (want > 0) != (lastWant > 0)))
+					break;
+				lastWant = want;
+				const sint32 before = g->getOfsY();
+				bar->moveTargetY(want);
+				const sint32 shift = g->getOfsY() - before;
+				if (shift == 0)
+					break;
+				y0 += shift;
+				y1 += shift;
+				total += shift;
+			}
+			if (total != 0)
+			{
+				CJsonValue move = CJsonValue::object();
+				move.set("list", scrolledGroup(bar)->getId());
+				move.set("scroll_bar", bar->getId());
+				// window pixels the rows moved, up when positive (the rows after came into view)
+				move.set("moved", std::floor(total * scale.Scale + 0.5));
+				move.set("at", scrollEnd(g));
+				moves.push(move);
+				laidOut = true;
+			}
+		}
+		x0 = std::max(x0, cx0);
+		y0 = std::max(y0, cy0);
+		x1 = std::min(x1, cx1);
+		y1 = std::min(y1, cy1);
+	}
+	if (laidOut)
+		CWidgetManager::getInstance()->checkCoords();
+	if (moves.size() > 0)
+		scrolled = moves;
+	return true;
+}
 
 /// The menu that holds a line of a menu (a CViewTextMenu in the list of a CGroupSubMenu) and the index of the line
 /// there, -1 when it is not found; null for another element
@@ -1466,8 +1641,9 @@ CViewTextMenu *menuLineAt(CGroupMenu *menu, sint32 ux, sint32 uy)
 }
 
 /// The point of an element where the mouse acts on it, for a press of the button (left, right, or empty for a hover or
-/// a wheel); false with the call failed when the press would not go to it
-bool reachElement(CCtrlCall &call, const std::string &idArg, const std::string &button, CReach &reach)
+/// a wheel); false with the call failed when the press would not go to it. With scrollIn, the lists around it are first
+/// scrolled to bring it into view (scrollIntoView), and reach.Scrolled says which.
+bool reachElement(CCtrlCall &call, const std::string &idArg, const std::string &button, CReach &reach, bool scrollIn = false)
 {
 	const std::string &id = call.getArgs().get(idArg).getString();
 	CInterfaceElement *e = findElement(id);
@@ -1476,9 +1652,18 @@ bool reachElement(CCtrlCall &call, const std::string &idArg, const std::string &
 		call.fail(toString("no interface element '%s'", id.c_str()));
 		return false;
 	}
+	if (scrollIn)
+	{
+		std::string error;
+		if (!scrollIntoView(e, reach.Scrolled, error))
+		{
+			call.fail(error, CJsonValue::object().set("scrolled_into_view", reach.Scrolled));
+			return false;
+		}
+	}
 	if (!isShown(e))
 	{
-		call.fail(toString("'%s' is not shown (it or a parent is not active)", id.c_str()));
+		call.fail(notShown(e));
 		return false;
 	}
 	if (!CWidgetManager::getInstance()->isMouseHandlingEnabled())
@@ -1563,6 +1748,8 @@ void setReach(CJsonValue &r, const CReach &reach)
 		r.set("pressed", reach.Control->getId());
 	if (!reach.ClosesModal.empty())
 		r.set("closes_modal", reach.ClosesModal);
+	if (!reach.Scrolled.isNull())
+		r.set("scrolled_into_view", reach.Scrolled);
 }
 
 void methodAt(CCtrlCall &call)
@@ -1744,7 +1931,7 @@ void methodClick(CCtrlCall &call)
 		return;
 	const std::string button = call.getArgs().get("button").getString("left");
 	CReach reach;
-	if (!reachElement(call, "id", button, reach))
+	if (!reachElement(call, "id", button, reach, true))
 		return;
 	const std::string &id = call.getArgs().get("id").getString();
 	// a group is not what takes a click: at that point a control inside it does, or in a menu the line under the press.
@@ -1837,6 +2024,78 @@ void methodHover(CCtrlCall &call)
 	finishAfterPump(call, r);
 }
 
+/// After the wheel over an element: what takes a press at the point once the lists moved and the interface laid them out
+/// again (the coordinates of the next frame), and how far each scroll bar of the element and of the groups around it
+/// moved its rows
+class CWheelCheck : public IInputCheck
+{
+public:
+	CWheelCheck(CInterfaceElement *e, sint32 ux, sint32 uy)
+	    : m_UX(ux)
+	    , m_UY(uy)
+	{
+		CInterfaceGroup *g = dynamic_cast<CInterfaceGroup *>(e);
+		for (g = g != nullptr ? g : e->getParent(); g != nullptr; g = g->getParent())
+		{
+			const std::vector<CCtrlBase *> &ctrls = g->getControls();
+			for (uint i = 0; i < ctrls.size(); ++i)
+			{
+				CCtrlScroll *bar = dynamic_cast<CCtrlScroll *>(ctrls[i]);
+				if (bar == nullptr || bar->getTarget() == nullptr)
+					continue;
+				CBar b;
+				b.Bar = bar;
+				b.Target = bar->getTarget();
+				b.OfsY = bar->getTarget()->getOfsY();
+				m_Bars.push_back(b);
+			}
+		}
+	}
+
+	virtual bool check(const CShownWindows * /* before */, CJsonValue &result, std::string & /* error */) NL_OVERRIDE
+	{
+		CWidgetManager::getInstance()->checkCoords();
+		const CHit hit = hitAt(m_UX, m_UY);
+		if (hit.Control != nullptr)
+			result.set("target", hit.Control->getId());
+		else if (hit.Window != nullptr)
+			result.set("target", hit.Window->getId());
+		else
+			result.set("target", CJsonValue());
+		const CUiScale scale;
+		CJsonValue scrolled = CJsonValue::array();
+		for (uint i = 0; i < m_Bars.size(); ++i)
+		{
+			CCtrlScroll *bar = static_cast<CCtrlScroll *>((CCtrlBase *)m_Bars[i].Bar);
+			CInterfaceGroup *target = m_Bars[i].Target;
+			if (bar == nullptr || target == nullptr || target->getOfsY() == m_Bars[i].OfsY)
+				continue;
+			CJsonValue move = CJsonValue::object();
+			move.set("list", scrolledGroup(bar)->getId());
+			move.set("scroll_bar", bar->getId());
+			// window pixels the rows moved, up when positive (the rows after came into view)
+			move.set("moved", std::floor((target->getOfsY() - m_Bars[i].OfsY) * scale.Scale + 0.5));
+			move.set("at", scrollEnd(target));
+			scrolled.push(move);
+		}
+		result.set("scrolled", scrolled);
+		if (scrolled.size() == 0)
+			result.set("scrolled_note", "nothing scrolled: the list under the point was at its end already, or nothing there scrolls with the wheel");
+		return true;
+	}
+
+private:
+	struct CBar
+	{
+		// a scroll bar is also a database observer, a second reference count: it is followed as a control
+		NLMISC::CRefPtr<CCtrlBase> Bar;
+		NLMISC::CRefPtr<CInterfaceGroup> Target;
+		sint32 OfsY;
+	};
+	sint32 m_UX, m_UY;
+	std::vector<CBar> m_Bars;
+};
+
 void methodWheel(CCtrlCall &call)
 {
 	if (!requireInterface(call))
@@ -1859,9 +2118,59 @@ void methodWheel(CCtrlCall &call)
 	}
 	CJsonValue r = CJsonValue::object();
 	r.set("id", call.getArgs().get("id"));
-	setReach(r, reach);
+	r.set("x", reach.X);
+	r.set("y", reach.Y);
+	if (!reach.ClosesModal.empty())
+		r.set("closes_modal", reach.ClosesModal);
 	r.set("steps", (sint32)steps);
-	finishAfterPumpOnElement(call, r);
+	sint32 ux, uy;
+	CUiScale().toUi(reach.X, reach.Y, ux, uy);
+	finishAfterPumpOnElement(call, r, new CWheelCheck(reach.Element, ux, uy));
+}
+
+void methodScrollTo(CCtrlCall &call)
+{
+	if (!requireInterface(call))
+		return;
+	const std::string &id = call.getArgs().get("id").getString();
+	CInterfaceElement *e = findElement(id);
+	if (e == nullptr)
+	{
+		call.fail(toString("no interface element '%s'", id.c_str()));
+		return;
+	}
+	CJsonValue scrolled;
+	std::string error;
+	if (!scrollIntoView(e, scrolled, error))
+	{
+		call.fail(error, CJsonValue::object().set("scrolled", scrolled));
+		return;
+	}
+	CUiScale scale;
+	CJsonValue r = CJsonValue::object();
+	r.set("id", id);
+	r.set("rect", scale.rect(e));
+	sint32 ux, uy;
+	const CInterfaceGroup *clippedBy = nullptr;
+	const bool visible = scale.hasArea() && scale.centreUi(e, ux, uy, &clippedBy);
+	r.set("visible", visible);
+	if (visible)
+	{
+		// where ui.click presses it
+		double px, py;
+		scale.toWindow(ux, uy, px, py);
+		r.set("x", px);
+		r.set("y", py);
+	}
+	else if (clippedBy != nullptr)
+	{
+		r.set("cut_off_by", clippedBy->getId());
+		r.set("note", "a group that no scroll bar scrolls cuts it off: the window may be too small to show it (ui.drag the window's resizer), or it lies outside its window");
+	}
+	r.set("scrolled", scrolled.isNull() ? CJsonValue::array() : scrolled);
+	if (scrolled.isNull() && visible)
+		r.set("already_in_view", true);
+	call.reply(r);
 }
 
 /// The drop handlers of a sheet list under the drop point, null for another group
@@ -1979,8 +2288,20 @@ void methodDrag(CCtrlCall &call)
 {
 	if (!requireInterface(call))
 		return;
+	// both ends are scrolled into view, the drop first: scrolling from afterwards keeps it where the press starts
+	CJsonValue toScrolled;
+	if (call.getArgs().get("to").isString())
+	{
+		std::string error;
+		CInterfaceElement *to = findElement(call.getArgs().get("to").getString());
+		if (to != nullptr && !scrollIntoView(to, toScrolled, error))
+		{
+			call.fail(error, CJsonValue::object().set("to_scrolled_into_view", toScrolled));
+			return;
+		}
+	}
 	CReach from;
-	if (!reachElement(call, "from", "left", from))
+	if (!reachElement(call, "from", "left", from, true))
 		return;
 	double tx, ty;
 	CUiScale scale;
@@ -2002,7 +2323,7 @@ void methodDrag(CCtrlCall &call)
 		}
 		if (!isShown(e))
 		{
-			call.fail(toString("'%s' is not shown (it or a parent is not active)", to.c_str()));
+			call.fail(notShown(e));
 			return;
 		}
 		const CInterfaceGroup *clippedBy = nullptr;
@@ -2059,6 +2380,10 @@ void methodDrag(CCtrlCall &call)
 		r.set("pressed", from.Control->getId());
 	if (!from.ClosesModal.empty())
 		r.set("closes_modal", from.ClosesModal);
+	if (!from.Scrolled.isNull())
+		r.set("scrolled_into_view", from.Scrolled);
+	if (!toScrolled.isNull())
+		r.set("to_scrolled_into_view", toScrolled);
 	r.set("x", tx);
 	r.set("y", ty);
 	sint32 ux, uy;
@@ -2950,10 +3275,10 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "a phrase of the phrase book, macro_id and name, skill and name; a slot that holds nothing has empty: true and none of these. A filled slot is drawn as it says: red "
 	    "when the character does not meet the requirements of what it holds, grayed otherwise when shown gray (in the Action Progression an action not learnt yet, "
 	    "the learnt ones being neither; on the action bar an action the hands or the moment do not allow; a locked or worn item). out_of_view marks an element that is shown "
-	    "but cut off by its groups (a row of a list scrolled out of view: ui.wheel the list). The rows of a sheet list (a bag, a trade list, the actions of the phrase "
+	    "but cut off by its groups (a row of a list scrolled out of view: ui.scroll_to brings it into view, and ui.click and ui.drag do it themselves). The rows of a sheet list (a bag, a trade list, the actions of the phrase "
 	    "book) are slots ...:list:sheetN, or ...:N in a grid, with a button ...:list:butN over a row of text that takes its clicks and drags. By default (rows true), such a "
 	    "list gives rows instead of its elements: its shown rows top to bottom, each with id (the slot, which ui.click and ui.drag take), what the slot holds as above (name, "
-	    "quality, quantity, red or grayed), text (a row of text as shown: a trade list's name and price) and out_of_view; and the tree below the root leaves out decoration, the "
+	    "quality, quantity, red or grayed), text (a row of text as shown: a trade list's name and price) and out_of_view (ui.scroll_to or a click on it brings it in); and the tree below the root leaves out decoration, the "
 	    "views without text (frame, border and background bitmaps) and the groups left with nothing more to say than their id, type and rectangle (no text, title, tooltip, "
 	    "slot, rows or children), unless contains names them. rows false gives the full tree: every element, the elements of the lists and the decoration among them. The lines of a menu are found by "
 	    "their ids, and its submenus as ...:header:<line id>; a separator between them is separator: true, without an id. depth bounds it below the root, or below each window (4 by default, 64 with contains), contains keeps the "
@@ -2984,7 +3309,8 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(newMethod("ui.click",
 	    "Clicks an element by id with the mouse, at the centre of the part of it that its groups show (dx, dy move the point), after checking that the press there goes to it "
 	    "as the interface gives it (to the deepest control that takes clicks in the window under the point); it fails with what takes the press otherwise, for a frozen "
-	    "button, and for an element its groups cut off (out_of_view in ui.tree). target says what takes the press: the element, or a control of its group drawn over all "
+	    "button, and for an element its groups cut off. An element out of view in a list or window that scrolls (out_of_view in ui.tree, a row of a sheet list scrolled "
+	    "away) is first scrolled into view as ui.scroll_to does, and scrolled_into_view lists the lists moved, so a row is clicked by its id directly. target says what takes the press: the element, or a control of its group drawn over all "
 	    "of it with a handler for that button (the button over a row of a sheet list or over an NPC's option, the :over button of the window pad), which takes it for "
 	    "the element as it does for a hand, and which pressed then names too; closes_modal a modal window that a click outside closes first. A group is clicked when "
 	    "the press goes to it, or to a control that covers all of it (the select button of a combo box, which target names); when it would go to a smaller control "
@@ -3012,18 +3338,32 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "handled the move, with what changed on the screen as ui.click gives it (opened, closed, modal_opened, modal_closed).",
 	    CCtrlSchema().str("id", "The element.", true).number("dx", "Pixels right of the centre.").number("dy", "Pixels below the centre."), false, methodHover, pollAfterPump, nullptr));
 	endpoint.addMethod(newMethod("ui.wheel",
-	    "Turns the mouse wheel over an element, after the same check of where the press would go as ui.click: a list, a scroll area or a long menu scrolls. Answers once the "
-	    "client has handled it, with what changed on the screen as ui.click gives it; it fails when the interface did not take it.",
+	    "Turns the mouse wheel over an element, after the same check of where the press would go as ui.click: a list, a scroll area or a long menu scrolls, by what "
+	    "its own wheel gives a notch (a row of a sheet list, a fixed part of the track of a window's scroll bar: more rows in a longer list). Answers once the "
+	    "client has handled it and laid the interface out again, with target, what takes a press at the point now (the row under the pointer after the scroll), "
+	    "scrolled, for each list around the element that moved: list, scroll_bar, moved (window pixels the rows went up, negative down) and at (top, bottom or "
+	    "between: where the list now is), and what changed on the screen as ui.click gives it; it fails when the interface did not take it. To bring a given row "
+	    "into view, ui.scroll_to it (or ui.click it: a click scrolls it in first).",
 	    CCtrlSchema()
 	        .str("id", "The element.", true)
 	        .integer("steps", "Notches, 1 to 100 up, -1 to -100 down (-1 by default).")
 	        .number("dx", "Pixels right of the centre.")
 	        .number("dy", "Pixels below the centre."),
 	    false, methodWheel, pollAfterPump, nullptr));
+	endpoint.addMethod(newMethod("ui.scroll_to",
+	    "Scrolls an element into view as a player does with the scroll bars or the wheel: every list or window around it that scrolls, innermost first, is moved by its "
+	    "scroll bar until all of the element is in its view (the top of one taller than the view), and a row a sheet list hides while scrolled away (a bag or a "
+	    "list of actions in icons) is brought in by its list a row at a time. Answers at once, the interface laid out again: rect (window pixels), visible, x and y "
+	    "where ui.click presses it, scrolled (list, scroll_bar, and moved in window pixels, up when positive, and at: top, bottom or between; rows for a sheet "
+	    "list), already_in_view when nothing had to move, cut_off_by when a group that no scroll bar moves still cuts it off. It fails when the element is not "
+	    "shown for another reason: its window closed, a group around it hidden (another tab), or the element itself not active (a row that is empty or filtered "
+	    "out of its list).",
+	    CCtrlSchema().str("id", "The element, a row of a list (ui.tree gives the ids).", true), false, methodScrollTo, nullptr, nullptr));
 	endpoint.addMethod(newMethod("ui.drag",
 	    "Drags an element with the left button to another element (to) or to a window pixel (x, y), as a hand does: press, move in steps, and release over the drop point "
 	    "in a later frame, once the game has drawn the dragged element there; ctrl, shift and alt are held through it (ctrl drops one of a stack or copies an action, "
-	    "shift all of a stack). ui.click's check of where the press goes comes first, at the centre of from (dx, dy move it). drop_on is the slot or list the drop is aimed "
+	    "shift all of a stack). to and from are first scrolled into view in their lists as ui.scroll_to does (to_scrolled_into_view and scrolled_into_view say "
+	    "which lists moved), then ui.click's check of where the press goes comes, at the centre of from (dx, dy move it). drop_on is the slot or list the drop is aimed "
 	    "at, found by the game's rule before the drag: the first slot under the point in the window in front there (a slot of the action bar swaps with the dragged action or takes it, an exchange slot takes "
 	    "the item), else a sheet list that takes drops; null, with drop_note, when nothing there takes one (an action let go on nothing stays on the bar: the Delete line "
 	    "of its right-click menu clears it). drop says what the game did at the release: taken by a slot or list, refused by it (an exchange slot takes items from the "

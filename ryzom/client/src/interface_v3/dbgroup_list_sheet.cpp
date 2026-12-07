@@ -260,6 +260,41 @@ sint CDBGroupListSheet::getCurScrollValue()
 }
 
 // ***************************************************************************
+bool CDBGroupListSheet::scrollToSheet(const CDBCtrlSheet *sheet, sint &rows)
+{
+	rows = 0;
+	if (_ScrollBar == nullptr || _DummyGroup == nullptr)
+		return false;
+	for (uint i = 0; i < _SheetChildren.size(); ++i)
+	{
+		const CSheetChild &child = *_SheetChildren[i];
+		if (child.Ctrl != sheet)
+			continue;
+		if (!child.Valid)
+			return false;
+		// one row per step of the wheel (handleEvent), within twice as many steps as the list has rows
+		for (sint step = 0; step <= 2 * _CurWantedRows + 1; ++step)
+		{
+			const sint first = getCurScrollValue();
+			const sint dir = (sint)child.YItem < first ? -1 : ((sint)child.YItem >= first + _MaxRows ? 1 : 0);
+			if (dir == 0)
+			{
+				invalidateCoords();
+				return true;
+			}
+			const sint32 before = _DummyGroup->getOfsY();
+			_ScrollBar->moveTargetY(dir * _HSlot);
+			if (_DummyGroup->getOfsY() == before)
+				break;
+			rows += getCurScrollValue() - first;
+		}
+		invalidateCoords();
+		return false;
+	}
+	return false;
+}
+
+// ***************************************************************************
 CGroupContainer *CDBGroupListSheet::getContainer()
 {
 	return dynamic_cast<CGroupContainer*>(CWidgetManager::getInstance()->getWindow(this));

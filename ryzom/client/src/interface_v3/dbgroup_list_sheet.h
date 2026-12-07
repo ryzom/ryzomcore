@@ -85,6 +85,11 @@ public:
 	 */
 	void					forceValidity(uint element, bool forceValid);
 
+	/// Scrolls the list a row at a time, as the wheel over it does, until the row of a sheet is among the rows shown;
+	/// rows tells how many rows it scrolled (negative toward the first). False when the list has no scroll bar, the
+	/// sheet is not one the list shows (an empty slot, or one filtered out) or the scroll bar cannot bring it in.
+	bool scrollToSheet(const CDBCtrlSheet *sheet, sint &rows);
+
 public:
 
 	// A child node
