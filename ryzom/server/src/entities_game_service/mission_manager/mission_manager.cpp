@@ -1125,6 +1125,10 @@ void CMissionManager::deInstanciateMission(CMission * mission)
 void CMissionManager::missionDoneOnce(CMissionTemplate *templ, CMission *done)
 {
 	nlassert(templ);
+	// Every end of a mission comes here: the end of its last step, and forceSuccess (an end after a dyn chat answer, in
+	// the initial actions, the failure actions or a crash or reconnect handler). A done_once mission can no longer be
+	// taken from then on
+	templ->AlreadyDone = true;
 	if ( !templ->Tags.DoneOnce )
 		return;
 

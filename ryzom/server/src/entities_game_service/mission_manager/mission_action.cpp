@@ -1946,6 +1946,14 @@ class CMissionActionRecvMoney : public IMissionAction
 		// If the guild parameter is not set we just divide the money and give it to each entity
 		if (!_Guild)
 		{
+			// the entities of a guild mission are its members online: with none (its timer can fail it, and its failure
+			// actions give money) nobody receives the money
+			if (entities.empty())
+			{
+				nlwarning("<MISSIONS> recv_money in mission %s: no character online receives %u, the money is not given",
+				    CPrimitivesParser::aliasToString(instance->getTemplateId()).c_str(), _Amount);
+				return;
+			}
 			uint amount = _Amount / (uint)entities.size();
 			if ( amount == 0 || _Amount % entities.size() )
 				amount++;
@@ -1964,17 +1972,29 @@ class CMissionActionRecvMoney : public IMissionAction
 		// Else we give the money to the guild
 		else
 		{
-			if (entities.size() == 0)
-				return;
-
-			CCharacter * user = PlayerManager.getChar( entities[0] );
-			if (!user)
+			// The guild of a guild mission is its own: it gets the money while no member is online too (its timer can fail
+			// it then). The guild of another mission is the guild of its character
+			uint32 guildId;
+			CMissionGuild *guildMission = dynamic_cast<CMissionGuild *>(instance);
+			if (guildMission != NULL)
 			{
-				LOGMISSIONACTION("recv_money : Invalid user");
-				return;
+				guildId = guildMission->getGuildId();
+			}
+			else
+			{
+				if (entities.size() == 0)
+					return;
+
+				CCharacter *user = PlayerManager.getChar(entities[0]);
+				if (!user)
+				{
+					LOGMISSIONACTION("recv_money : Invalid user");
+					return;
+				}
+				guildId = user->getGuildId();
 			}
 
-			CGuild * guild = CGuildManager::getInstance()->getGuildFromId(user->getGuildId());
+			CGuild *guild = CGuildManager::getInstance()->getGuildFromId(guildId);
 			if (guild)
 			{
 				guild->addMoney(_Amount);
@@ -1982,7 +2002,7 @@ class CMissionActionRecvMoney : public IMissionAction
 			}
 			else
 			{
-				LOGMISSIONACTION("recv_money : Invalid guild id '" + NLMISC::toString(user->getGuildId()) + "'");
+				LOGMISSIONACTION("recv_money : Invalid guild id '" + NLMISC::toString(guildId) + "'");
 				return;
 			}
 

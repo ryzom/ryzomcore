@@ -684,7 +684,7 @@ CMissionEvent::TResult CMissionBaseBehaviour::processEvent( const TDataSetRow & 
 	if ( _ProcessingState == Complete )
 	{
 		MISDBG("%s ok, step %u done -> mission completed", sDebugPrefix.c_str(), currentStepIdx + 1);
-		templ->AlreadyDone = true;
+		// the caller ends the mission, and marks its template done (missionDoneOnce)
 		nlassert(user);
 		if(!user->isShopingListInProgress())
 			user->endBotChat();
@@ -949,7 +949,11 @@ void CMissionBaseBehaviour::launchFailureActions(bool ignoreJumps, std::list<CMi
 
 	vector<TAIAlias> groups;
 	MISDBG("miss:%s onFailure : mission failed", CPrimitivesParser::aliasToString(templ->Alias).c_str());
+	// The failure block is disarmed before its actions are launched: a jump among them can arm the failure block of the
+	// part of the mission it jumps to, which stays armed, and a failure of the mission while their events are processed
+	// does not launch them again
 	uint32 index = _Mission->getFailureIndex();
+	_Mission->setFailureIndex(0xFFFFFFFF);
 
 	if( index < templ->FailureActions.size() )
 	{
@@ -965,6 +969,8 @@ void CMissionBaseBehaviour::launchFailureActions(bool ignoreJumps, std::list<CMi
 		_ProcessingState = Normal;
 	if ( getProcessingState() == CMissionBaseBehaviour::Normal )
 	{
+		// the mission fails: a failure block that the actions armed (a jump, then a fail) is not kept
+		_Mission->setFailureIndex(0xFFFFFFFF);
 		// the events can remove this mission (the overrides of onFailure check it too). Each is freed once: the add
 		// mission event of a spawn_mission is freed by its processing. Those of a guild mission go to a member online
 		NLMISC::CRefPtr<CMissionBaseBehaviour> self = this;
@@ -973,7 +979,6 @@ void CMissionBaseBehaviour::launchFailureActions(bool ignoreJumps, std::list<CMi
 			return;
 	}
 
-	_Mission->setFailureIndex( 0xFFFFFFFF );
 	// special cleanup before jumping
 	if ( getProcessingState() != CMissionBaseBehaviour::Normal )
 	{
@@ -1577,16 +1582,22 @@ void CMissionBaseBehaviour::applyPlayerReconnectHandler()
 	}
 
 	// An end ends the mission, as in onFailure and after a dyn chat answer: it does not wait for one of its steps to end.
-	// forceSuccess can remove the mission: nothing of it is used after
+	// An action that fails (fail_if_inventory_full) fails the mission as after the actions of a step or a dyn chat answer:
+	// unlike a fail, the jumps of its failure actions are taken. forceSuccess and onFailure can remove the mission:
+	// nothing of it is used after
 	if (_ProcessingState == Complete)
 	{
-		templ->AlreadyDone = true;
 		forceSuccess();
 	}
 	else if (_ProcessingState == Failed)
 	{
 		_ProcessingState = Normal;
 		onFailure( true );
+	}
+	else if (_ProcessingState == ActionFailed)
+	{
+		_ProcessingState = Normal;
+		onFailure(false);
 	}
 	else
 	{
@@ -1636,16 +1647,22 @@ void CMissionBaseBehaviour::applyCrashHandler(bool EGSCrash, const std::vector<s
 	}
 
 	// An end ends the mission, as in onFailure and after a dyn chat answer: it does not wait for one of its steps to end.
-	// forceSuccess can remove the mission: nothing of it is used after
+	// An action that fails (fail_if_inventory_full) fails the mission as after the actions of a step or a dyn chat answer:
+	// unlike a fail, the jumps of its failure actions are taken. forceSuccess and onFailure can remove the mission:
+	// nothing of it is used after
 	if ( _ProcessingState == Complete )
 	{
-		templ->AlreadyDone = true;
 		forceSuccess();
 	}
 	else if ( _ProcessingState == Failed )
 	{
 		_ProcessingState = Normal;
 		onFailure( true );
+	}
+	else if (_ProcessingState == ActionFailed)
+	{
+		_ProcessingState = Normal;
+		onFailure(false);
 	}
 	else
 	{

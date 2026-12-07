@@ -14085,13 +14085,9 @@ void CCharacter::updateSavedMissions()
 				if ( indexInTempl < templ->Steps.size() )
 					templ->Steps[indexInTempl]->onActivation( mission, (*itStep).second.getIndexInTemplate() - 1, eventList );
 			}
-			while ( !eventList.empty() )
-			{
-				nlassert(*eventList.begin());
-				processMissionEvent(**eventList.begin());
-				delete *eventList.begin();
-				eventList.pop_front();
-			}
+			// each event is processed on its own and freed once, an add mission event included, which the processing
+			// frees before it instanciates the mission
+			processHeapMissionEvents(eventList);
 			// the events can have removed it
 			if (missionRef == NULL)
 				continue;

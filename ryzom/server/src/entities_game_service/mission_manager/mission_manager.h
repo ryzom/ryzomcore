@@ -197,7 +197,8 @@ public:
 	void instanciateLoadedMission(CMission * mission);
 	/// deinstanciate a mission From this manager. It doesnt delete it, nor does it remove it from a character
 	void deInstanciateMission(CMission * mission);
-	/// tell the system that a mission was done for the first time
+	/// tell the system that a mission was done, at each of its ends: its template is done (AlreadyDone), and for a
+	/// done_once mission its other instances fail
 	void missionDoneOnce(CMissionTemplate *templ, CMission *done);
 	/// add a timed mission
 	void addTimedMission( CMission * mission );
