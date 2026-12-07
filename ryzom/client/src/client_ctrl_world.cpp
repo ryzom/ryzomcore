@@ -3525,11 +3525,11 @@ void methodCollision(CCtrlCall &call)
 				CVectorD at;
 				edgeDistance(edge.first, centre, at);
 				walls.push(CJsonValue::object()
-				               .set("type", s_EdgeNames[edge.second])
-				               .set("distance", round2(blocking[i].first))
-				               .set("at", pointJson(at.x, at.y))
-				               .set("from", pointJson(edge.first.V0.x, edge.first.V0.y))
-				               .set("to", pointJson(edge.first.V1.x, edge.first.V1.y)));
+				        .set("type", s_EdgeNames[edge.second])
+				        .set("distance", round2(blocking[i].first))
+				        .set("at", pointJson(at.x, at.y))
+				        .set("from", pointJson(edge.first.V0.x, edge.first.V0.y))
+				        .set("to", pointJson(edge.first.V1.x, edge.first.V1.y)));
 			}
 			r.set("walls_at_level", blockingCount);
 			r.set("walls_nearest", walls);
@@ -3540,9 +3540,9 @@ void methodCollision(CCtrlCall &call)
 			{
 				const CLine &l = edges[doors[i].second].first;
 				doorList.push(CJsonValue::object()
-				                  .set("distance", round2(doors[i].first))
-				                  .set("from", pointJson(l.V0.x, l.V0.y))
-				                  .set("to", pointJson(l.V1.x, l.V1.y)));
+				        .set("distance", round2(doors[i].first))
+				        .set("from", pointJson(l.V0.x, l.V0.y))
+				        .set("to", pointJson(l.V1.x, l.V1.y)));
 			}
 			if (!doors.empty())
 				r.set("doors_nearest", doorList);
