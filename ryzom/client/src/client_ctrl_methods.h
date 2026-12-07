@@ -68,6 +68,9 @@ void lookAtWindowsInNextUpdate();
 /// Looks at the windows now, so that the answer made next carries the attention of what the call that makes it changed;
 /// nothing out of the interface (a loading screen)
 void lookBeforeAnswer();
+/// Whether the shown window windowId has a trade list loading, as the attention and the window events say it: a call that
+/// waits for the list asks it at every frame of its wait, so that its answer and the attention of its answer agree
+bool tradeListLoadingIn(const std::string &windowId);
 /// The page of the action bar when it is not the first, for the attention of every answer: its slots s0..s19 then hold
 /// the actions of that page; empty on the first page or out of the game (client_ctrl_ui.cpp)
 std::string barAttention();

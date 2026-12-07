@@ -3135,6 +3135,35 @@ void lookBeforeAnswer()
 	trackWindows();
 }
 
+/// Whether a shown trade list below e is loading (tradeListLoading)
+bool tradeListLoadingBelow(const CInterfaceElement *e, const CPendingContext &context)
+{
+	if (e == nullptr || !e->getActive())
+		return false;
+	if (const CDBGroupListSheetTrade *list = dynamic_cast<const CDBGroupListSheetTrade *>(e))
+		return tradeListLoading(list, context);
+	// the lists of children are given by a group that is not const
+	CInterfaceGroup *group = dynamic_cast<CInterfaceGroup *>(const_cast<CInterfaceElement *>(e));
+	if (group == nullptr)
+		return false;
+	const std::vector<CInterfaceGroup *> &groups = group->getGroups();
+	for (uint i = 0; i < groups.size(); ++i)
+		if (tradeListLoadingBelow(groups[i], context))
+			return true;
+	return false;
+}
+
+bool tradeListLoadingIn(const std::string &windowId)
+{
+	if (!isInterfaceAvailable())
+		return false;
+	const CInterfaceElement *window = CWidgetManager::getInstance()->getElementFromId(windowId);
+	if (window == nullptr || !isShown(window))
+		return false;
+	CPendingContext context;
+	return tradeListLoadingBelow(window, context);
+}
+
 IInputCheck *newShortcutCheck(const std::string &params)
 {
 	// as the run_shortcut action handler finds the slot of its key: below RYZOM_MAX_SHORTCUT on the action bar, the second bar's after

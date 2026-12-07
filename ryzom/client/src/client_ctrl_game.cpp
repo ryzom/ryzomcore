@@ -771,6 +771,8 @@ const double s_NpcMaxWait = 30.0;
 const TTime s_NpcSettle = 300;
 // ms: a shop's list is complete once it stopped growing this long, as the server does not say when it ends
 const TTime s_NpcListSettle = 600;
+// ms: how much longer an answer with a shop's list waits at most for the trade window's own look to say the list is there
+const TTime s_NpcListAttentionWait = 500;
 // the missions and the items of a page an answer lists at most, the lines said during a wait it keeps, and the
 // windows that opened it names
 const uint s_NpcMaxListed = 40;
@@ -2097,8 +2099,22 @@ void pollNpc(CCtrlCall &call)
 		}
 		if (state.Arrived && state.Complete && (!state.Growing || now - d.ListedAt >= s_NpcListSettle))
 		{
-			replyNpc(call, d, e);
-			return;
+			// the trade window's own look at its list, which the attention and the window events say, settles alike
+			// from when it saw the list's sheets grow: the answer waits for it a little, so that its attention does not
+			// still say the list is loading. Asked at every frame of the wait, it sees the growth when it happens.
+			std::string tradeWindow;
+			if (state.Growing && BotChatPageAll != nullptr && BotChatPageAll->Trade != nullptr)
+				tradeWindow = BotChatPageAll->Trade->getBuyOnly() ? "ui:interface:bot_chat_buy" : "ui:interface:bot_chat_trade";
+			if (tradeWindow.empty() || now - d.ListedAt >= s_NpcListSettle + s_NpcListAttentionWait || !tradeListLoadingIn(tradeWindow))
+			{
+				replyNpc(call, d, e);
+				return;
+			}
+		}
+		else if (state.Growing && BotChatPageAll != nullptr && BotChatPageAll->Trade != nullptr)
+		{
+			// the window's look follows the growth at every frame too
+			tradeListLoadingIn(BotChatPageAll->Trade->getBuyOnly() ? "ui:interface:bot_chat_buy" : "ui:interface:bot_chat_trade");
 		}
 	}
 	if (now - d.RanAt >= d.Wait)
