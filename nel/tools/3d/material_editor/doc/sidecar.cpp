@@ -253,6 +253,7 @@ void parseSidecarText(const std::string &text, const std::string &where, SSideca
 {
 	content = SSidecarContent();
 	content.Exists = true;
+	content.Text = text;
 	if (text.size() >= 3 && (uint8)text[0] == 0xef && (uint8)text[1] == 0xbb && (uint8)text[2] == 0xbf)
 	{
 		content.Errors.push_back(where + " starts with a UTF-8 byte order mark, which the export does not read: save it as UTF-8 without one");
@@ -596,6 +597,190 @@ bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std:
 		root.writePretty(text, "  ");
 	}
 	text += "\n";
+	return true;
+}
+
+namespace {
+
+/// A value of an entry in a message: a number as it reads, anything else as its JSON.
+std::string shownValue(const CJsonValue &value)
+{
+	if (value.isNumber() && !value.isInt())
+		return NLGLTF::formatJsonDouble(value.asDouble());
+	std::string text;
+	value.write(text);
+	return text;
+}
+
+bool isHexText(const std::string &text)
+{
+	if (text.size() != 6 && text.size() != 8)
+		return false;
+	return text.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
+}
+
+void addReplaced(std::vector<SSidecarReplaced> &out, SSidecarReplaced::TGroup group, const std::string &member, const CJsonValue *inFile,
+    const CJsonValue *written)
+{
+	SSidecarReplaced r;
+	r.Group = group;
+	r.Member = member;
+	if (inFile)
+		r.InFile = shownValue(*inFile);
+	if (written)
+		r.Written = shownValue(*written);
+	out.push_back(r);
+}
+
+/// Where a value of the file and the value a save writes in its place differ, by what they say (sidecarReplacedValues):
+/// numbers as 32-bit floats (two whole numbers as integers), an array of the same length element by element, colors as
+/// hex text whatever the case of their letters, anything else by its JSON.
+void addWhereReplaced(std::vector<SSidecarReplaced> &out, SSidecarReplaced::TGroup group, const std::string &member, const CJsonValue &inFile,
+    const CJsonValue &written)
+{
+	if (inFile.isNumber() && written.isNumber())
+	{
+		const bool same = inFile.isInt() && written.isInt() ? inFile.asInt() == written.asInt() : (float)inFile.asDouble() == (float)written.asDouble();
+		if (!same)
+			addReplaced(out, group, member, &inFile, &written);
+		return;
+	}
+	if (inFile.isArray() && written.isArray() && inFile.size() == written.size())
+	{
+		for (size_t i = 0; i < inFile.size(); ++i)
+			addWhereReplaced(out, group, member + toString("[%u]", (uint)i), *inFile.at(i), *written.at(i));
+		return;
+	}
+	if (inFile.isString() && written.isString() && isHexText(inFile.asString()) && isHexText(written.asString())
+	    && NLMISC::toLowerAscii(inFile.asString()) == NLMISC::toLowerAscii(written.asString()))
+		return;
+	std::string a, b;
+	inFile.write(a);
+	written.write(b);
+	if (a != b)
+		addReplaced(out, group, member, &inFile, &written);
+}
+
+} // namespace
+
+bool sidecarReplacedValues(const SSidecarMaterial &material, std::vector<SSidecarReplaced> &replaced, bool &withoutBuiltKeys, std::string &error,
+    const CJsonValue *inFile)
+{
+	replaced.clear();
+	withoutBuiltKeys = false;
+	// (a new entry replaces nothing)
+	if (material.Previous.empty())
+		return true;
+	CJsonValue parsed;
+	std::string err;
+	if (!inFile && (!parsed.parse(material.Previous, &err) || !parsed.isObject()))
+	{
+		error = "The sidecar entry of '" + material.Name + "' read before does not parse again (" + err + ")";
+		return false;
+	}
+	if (inFile && !inFile->isObject())
+	{
+		error = "The sidecar entry of '" + material.Name + "' is no object in the file";
+		return false;
+	}
+	const CJsonValue &previous = inFile ? *inFile : parsed;
+	std::string text;
+	if (!writeSidecarText(std::vector<SSidecarMaterial>(1, material), std::vector<std::string>(), text, error))
+		return false;
+	CJsonValue root;
+	const CJsonValue *materials = root.parse(text, &err) ? root.get("materials") : nullptr;
+	const CJsonValue *written = materials && materials->isArray() && materials->size() == 1 ? materials->at(0) : nullptr;
+	if (!written || !written->isObject())
+	{
+		error = "The entry written for '" + material.Name + "' does not read back (" + err + ")";
+		return false;
+	}
+
+	// The standard glTF view: the members the file has. One the save does not write goes, which changes what the entry
+	// says unless the file gives it the value glTF takes without it
+	static const struct
+	{
+		const char *Key;
+		const char *Default;
+	} s_Alone[] = { { "alphaMode", "\"OPAQUE\"" }, { "alphaCutoff", "0.5" }, { "doubleSided", "false" } };
+	for (size_t i = 0; i < sizeof(s_Alone) / sizeof(s_Alone[0]); ++i)
+	{
+		const CJsonValue *was = previous.get(s_Alone[i].Key);
+		if (!was)
+			continue;
+		if (const CJsonValue *now = written->get(s_Alone[i].Key))
+		{
+			addWhereReplaced(replaced, SSidecarReplaced::GroupView, s_Alone[i].Key, *was, *now);
+			continue;
+		}
+		CJsonValue without;
+		without.parse(s_Alone[i].Default);
+		std::vector<SSidecarReplaced> fromDefault;
+		addWhereReplaced(fromDefault, SSidecarReplaced::GroupView, s_Alone[i].Key, *was, without);
+		if (!fromDefault.empty())
+			addReplaced(replaced, SSidecarReplaced::GroupView, s_Alone[i].Key, was, nullptr);
+	}
+	if (const CJsonValue *view = previous.get("pbrMetallicRoughness"))
+	{
+		const CJsonValue *now = written->get("pbrMetallicRoughness");
+		static const char *const s_Factors[] = { "baseColorFactor", "metallicFactor", "roughnessFactor" };
+		if (!view->isObject())
+		{
+			// (the writer takes what is no object for nothing, and writes its own)
+			addReplaced(replaced, SSidecarReplaced::GroupView, "pbrMetallicRoughness", view, now);
+		}
+		else
+		{
+			for (size_t i = 0; now && i < sizeof(s_Factors) / sizeof(s_Factors[0]); ++i)
+			{
+				const CJsonValue *was = view->get(s_Factors[i]), *factor = now->get(s_Factors[i]);
+				if (was && factor)
+					addWhereReplaced(replaced, SSidecarReplaced::GroupView, std::string("pbrMetallicRoughness.") + s_Factors[i], *was, *factor);
+			}
+		}
+	}
+
+	// The built keys: by the material they build
+	const CJsonValue *extras = previous.get("extras"), *nowExtras = written->get("extras");
+	if (!nowExtras || !nowExtras->isObject())
+	{
+		error = "The entry written for '" + material.Name + "' has no extras";
+		return false;
+	}
+	withoutBuiltKeys = !extras || !extras->isObject() || !extras->get("nel_flags");
+	bool sameMaterial = false;
+	if (!withoutBuiltKeys)
+	{
+		NL3D::CMaterial builtInFile;
+		std::string builtErr;
+		if (!NLGLTF::materialFromExtras(*extras, builtInFile, &builtErr))
+		{
+			error = "The nel_* keys of the sidecar entry of '" + material.Name + "' do not decode (" + builtErr + ")";
+			return false;
+		}
+		sameMaterial = materialBytes(builtInFile) == materialBytes(material.Built) && builtInFile.getStainedGlassWindow() == material.Built.getStainedGlassWindow();
+	}
+	// Key by key: where the keys build another material, each key that differs; where they build the same one, or the
+	// export passes the entry by, the keys the export does not read and the save takes out or writes otherwise
+	const std::string script = NLMTL::ScriptJsonKey;
+	const SSidecarReplaced::TGroup group = withoutBuiltKeys || sameMaterial ? SSidecarReplaced::GroupUnread : SSidecarReplaced::GroupBuilt;
+	for (size_t i = 0; extras && extras->isObject() && i < extras->members().size(); ++i)
+	{
+		const std::string &key = extras->members()[i].first;
+		if (!isOwnedExtrasKey(key) || key == script)
+			continue;
+		const CJsonValue *now = nowExtras->get(key.c_str());
+		if (!now)
+			addReplaced(replaced, group, "extras." + key, extras->members()[i].second, nullptr);
+		else if (!sameMaterial)
+			addWhereReplaced(replaced, group, "extras." + key, *extras->members()[i].second, *now);
+	}
+	for (size_t i = 0; !withoutBuiltKeys && !sameMaterial && i < nowExtras->members().size(); ++i)
+	{
+		const std::string &key = nowExtras->members()[i].first;
+		if (isOwnedExtrasKey(key) && key != script && !extras->get(key.c_str()))
+			addReplaced(replaced, SSidecarReplaced::GroupBuilt, "extras." + key, nullptr, nowExtras->members()[i].second);
+	}
 	return true;
 }
 

@@ -206,13 +206,44 @@ private:
 		TBinding Binding;
 		std::vector<SProblem> Problems;
 		bool Ok;
+		/// The one of Problems that says that the built keys of the entry build another material than its record, -1
+		/// when none (the load says it with the keys that differ where it compares the entry, sidecarDifferenceOf)
+		sint BuiltDiffers;
 
 		SBound()
 		    : Binding(BindingConverted)
 		    , Ok(false)
+		    , BuiltDiffers(-1)
 		{
 		}
 	};
+
+	/// What the next save of the sidecar replaces of the entry of a material nobody edited: the save writes the entry of
+	/// every material bound by a NeL Material record again from the record (sidecarMaterialOf), so a value the file
+	/// holds that the record does not give is replaced (sidecarReplacedValues).
+	struct SSidecarDifference
+	{
+		std::string Name;
+		std::vector<SSidecarReplaced> Replaced;
+		/// The entry has no built keys: the export passes it by until the save writes them
+		bool WithoutBuiltKeys = false;
+	};
+	/// What a save of the sidecar alone does with a material of the model: false when it writes no entry for it; else m
+	/// is what it writes (Verbatim: the entry as it was). builds is false, with the build error in why, for a material
+	/// whose parameters do not build: its entry, when it has one, is written back as it was. The save and the comparison
+	/// of the entries with what a save writes (sidecarDifferenceOf) both ask this function.
+	bool sidecarMaterialOf(const std::string &name, TBinding binding, const NLMTL::CMaterialParams &params, bool edited, SSidecarMaterial &m,
+	    bool &builds, std::string &why) const;
+	/// What the next save of the sidecar replaces of the entry of a material that is not edited; false when the save does
+	/// not write its entry again from the record, or replaces nothing. inFile is the entry as the file has it (the
+	/// values are quoted with its digits). problem receives why the entry cannot be compared (the writer refuses the
+	/// material: the save refuses it too).
+	bool sidecarDifferenceOf(const std::string &name, TBinding binding, const NLMTL::CMaterialParams &params, const NLGLTF::CJsonValue *inFile,
+	    SSidecarDifference &difference, QString &problem) const;
+	/// The differences of every material of the document, after a save changed the sidecar (m_SidecarDifferences).
+	void refreshSidecarDifferences(const CDocument &document);
+	/// What the storage note says of m_SidecarDifferences; empty when the next save replaces nothing.
+	QString sidecarDifferencesNote() const;
 
 	bool importAndBuild(CMeshUtilsScene &scene, QString &error);
 	/// Whether the shape process can use the node part of the sidecar (a clean one, read); the reason
@@ -283,6 +314,9 @@ private:
 	QStringList m_Written;
 	/// The entries of the sidecar that match no material of the model (written back as they were).
 	std::vector<std::string> m_KeptEntries;
+	/// What the next save of the sidecar replaces in the entries of materials nobody edited, as the load found it and as
+	/// it is after each save that wrote the sidecar (the storage note says it before the save does it).
+	std::vector<SSidecarDifference> m_SidecarDifferences;
 	std::vector<CMeshUtilsMaterial> m_Materials;
 	std::vector<CMeshUtilsLight> m_Lights;
 	std::map<uint, SBound> m_Bound;

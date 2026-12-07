@@ -533,20 +533,170 @@ bool CAssimpBackend::canStoreIn(TStorage s, QString *reason) const
 
 QString CAssimpBackend::storageNote() const
 {
+	QStringList notes;
 	const QString place = storagePlaceNote();
+	if (!place.isEmpty())
+		notes << place;
 	// the material of a primitive is a part of the glTF: an assignment goes into it wherever the NeL data is
-	if (!m_Gltf || m_NelSource)
-		return place;
-	const QString assignments = QString("Material assignments are always written into the model file '%1'.").arg(fileNameOf(m_Path));
-	return place.isEmpty() ? assignments : place + " " + assignments;
+	if (m_Gltf && !m_NelSource)
+		notes << QString("Material assignments are always written into the model file '%1'.").arg(fileNameOf(m_Path));
+	// what a save of the sidecar replaces in the entries of materials nobody edited: said before the save does it
+	const QString replaced = sidecarDifferencesNote();
+	if (!replaced.isEmpty())
+		notes << replaced;
+	return notes.join(" ");
+}
+
+namespace {
+
+/// A member of a sidecar entry a save replaces, in words: for a message of the load (the value in the file and the value
+/// a save writes), and shorter for the note of the save.
+QString replacedWords(const SSidecarReplaced &r, bool note)
+{
+	const QString member = fromUtf8(r.Member), inFile = fromUtf8(r.InFile), written = fromUtf8(r.Written);
+	if (r.InFile.empty())
+		return note ? QString("%1 is added as %2").arg(member, written) : QString("%1 is not in the file and is %2 when saved").arg(member, written);
+	if (r.Written.empty())
+		return note ? QString("%1 %2 is taken out").arg(member, inFile) : QString("%1 is %2 in the file and is taken out when saved").arg(member, inFile);
+	return note ? QString("%1 %2 becomes %3").arg(member, inFile, written) : QString("%1 is %2 in the file and %3 when saved").arg(member, inFile, written);
+}
+
+/// The entries of a sidecar as its file has them, by their names: read from the text of the file, so that their numbers
+/// have the digits of the file (those of SSidecarEntry::Json are written again as floats).
+class CSidecarAsRead
+{
+public:
+	explicit CSidecarAsRead(const SSidecarContent &sidecar)
+	{
+		const NLGLTF::CJsonValue *materials = !sidecar.Text.empty() && m_Root.parse(sidecar.Text) && m_Root.isObject() ? m_Root.get("materials") : nullptr;
+		for (size_t i = 0; materials && materials->isArray() && i < materials->size(); ++i)
+		{
+			const NLGLTF::CJsonValue *entry = materials->at(i);
+			if (entry->isObject() && !entry->getString("name", std::string()).empty())
+				m_Entries[entry->getString("name", std::string())] = entry;
+		}
+	}
+	const NLGLTF::CJsonValue *entry(const std::string &name) const
+	{
+		const std::map<std::string, const NLGLTF::CJsonValue *>::const_iterator it = m_Entries.find(name);
+		return it != m_Entries.end() ? it->second : nullptr;
+	}
+
+private:
+	NLGLTF::CJsonValue m_Root;
+	std::map<std::string, const NLGLTF::CJsonValue *> m_Entries;
+};
+
+} // namespace
+
+QString CAssimpBackend::sidecarDifferencesNote() const
+{
+	// (a save that moves the data out of the sidecar takes the entries as they are)
+	if (m_SidecarDifferences.empty() || m_Storage != StorageSidecar || m_SavedStorage != StorageSidecar)
+		return QString();
+	QStringList materials;
+	for (const SSidecarDifference &d : m_SidecarDifferences)
+	{
+		QStringList words;
+		for (const SSidecarReplaced &r : d.Replaced)
+			words << replacedWords(r, true);
+		if (d.WithoutBuiltKeys)
+			words << QString("its built keys are added, which the export then builds the material from");
+		materials << QString("'%1' (%2)").arg(fromUtf8(d.Name), words.join("; "));
+	}
+	return QString("Saving writes the sidecar entry of every material with a NeL Material record again from the record, edited or not, which "
+	               "replaces values the sidecar holds now (the messages of the load say more): %1.")
+	    .arg(materials.join(", "));
+}
+
+bool CAssimpBackend::sidecarMaterialOf(const std::string &name, TBinding binding, const CMaterialParams &params, bool edited, SSidecarMaterial &m,
+    bool &builds, std::string &why) const
+{
+	// A load and a save never change the meaning of a material nobody edited. An edited material, and
+	// one whose entry has the authoring record already, is written with its record and freshly built
+	// keys; a converted one nobody edited gets no entry (the shape process converts it as before); an
+	// imported entry nobody edited is written back as it was, as is the entry of a material whose
+	// parameters do not build (it is never written wrong, and the others are saved)
+	m = SSidecarMaterial();
+	builds = true;
+	why.clear();
+	if (!edited && binding == BindingConverted)
+		return false;
+	m.Name = name;
+	m.Params = params;
+	// what the entry holds besides what the editor writes stays
+	const SSidecarEntry *entry = m_Sidecar.find(m.Name);
+	if (entry)
+		m.Previous = entry->Json;
+	// a material nobody edited whose NeL data is in the model file keeps it there
+	if (!edited && !entry)
+		return false;
+	if (!edited && binding == BindingImported && entry)
+	{
+		m.Verbatim = true;
+		return true;
+	}
+	std::vector<std::string> errors;
+	if (!buildForShapes(m.Params, m.Built, errors))
+	{
+		builds = false;
+		why = errors.empty() ? std::string() : errors[0];
+		m.Verbatim = entry != nullptr;
+		return entry != nullptr;
+	}
+	return true;
+}
+
+bool CAssimpBackend::sidecarDifferenceOf(const std::string &name, TBinding binding, const CMaterialParams &params, const NLGLTF::CJsonValue *inFile,
+    SSidecarDifference &difference, QString &problem) const
+{
+	difference = SSidecarDifference();
+	problem.clear();
+	// (a sidecar with errors is not written over; a save that moves the data takes the entries as they are)
+	if (m_NelSource || m_Storage != StorageSidecar || m_SavedStorage != StorageSidecar || !m_Sidecar.clean())
+		return false;
+	if (binding == BindingUnnamed || binding == BindingDuplicate)
+		return false;
+	SSidecarMaterial m;
+	bool builds = true;
+	std::string why;
+	if (!sidecarMaterialOf(name, binding, params, false, m, builds, why) || m.Verbatim)
+		return false;
+	std::string error;
+	difference.Name = name;
+	if (!sidecarReplacedValues(m, difference.Replaced, difference.WithoutBuiltKeys, error, inFile))
+	{
+		problem = fromUtf8(error);
+		return false;
+	}
+	return !difference.Replaced.empty() || difference.WithoutBuiltKeys;
+}
+
+void CAssimpBackend::refreshSidecarDifferences(const CDocument &document)
+{
+	m_SidecarDifferences.clear();
+	const CSidecarAsRead asRead(m_Sidecar);
+	for (TNodeId id : document.topLevel())
+	{
+		const CMaterialNode *node = document.node(id);
+		SSidecarDifference difference;
+		QString problem;
+		if (node && sidecarDifferenceOf(toUtf8(node->name()), node->binding(), node->params(), asRead.entry(toUtf8(node->name())), difference, problem))
+			m_SidecarDifferences.push_back(difference);
+	}
 }
 
 QString CAssimpBackend::saveTargets() const
 {
-	if (!m_Gltf || m_NelSource || m_Storage == StorageModelFile)
-		return QString();
-	return QString("Saving writes the NeL data of the materials into the sidecar '%1' and the material assignments into the model file '%2'.")
-	    .arg(fileNameOf(m_SidecarPath), fileNameOf(m_Path));
+	QStringList lines;
+	if (m_Gltf && !m_NelSource && m_Storage != StorageModelFile)
+		lines << QString("Saving writes the NeL data of the materials into the sidecar '%1' and the material assignments into the model file '%2'.")
+		             .arg(fileNameOf(m_SidecarPath), fileNameOf(m_Path));
+	// (the note under the selector has each value)
+	if (!sidecarDifferencesNote().isEmpty())
+		lines << QString("Saving replaces values the sidecar '%1' holds in the %2 nobody edited: the note under \"NeL data\" lists them.")
+		             .arg(fileNameOf(m_SidecarPath), m_SidecarDifferences.size() == 1 ? QString("entry of a material") : QString("entries of %1 materials").arg(m_SidecarDifferences.size()));
+	return lines.join("\n");
 }
 
 QString CAssimpBackend::storagePlaceNote() const
@@ -669,10 +819,13 @@ void CAssimpBackend::bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMateria
 		std::vector<std::string> ignored;
 		if (entry && entry->HasScript && entry->Built && buildForStorage(bound.Params, stored, ignored)
 		    && (materialBytes(stored) != materialBytes(*entry->Built) || entry->Built->getStainedGlassWindow() != bound.Params.bStainedGlassWindow))
+		{
+			bound.BuiltDiffers = (sint)bound.Problems.size();
 			bound.Problems.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("The built material of %1 (its nel_* keys) differs from what its NeL Material record builds (it was changed outside the "
 			            "editor): the view shows what the record builds, and saving an edit writes the built material from it.")
 			        .arg(place)));
+		}
 		if (bound.Binding == BindingConverted && materialBytes(built) != materialBytes(material))
 			bound.Problems.push_back(SProblem(SeverityInfo, ProblemLoad,
 			    "The view shows the NeL Material made from the model's material. Until it is edited and saved, the export "
@@ -770,6 +923,7 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_NelSource = false;
 	m_Sidecar = SSidecarContent();
 	m_KeptEntries.clear();
+	m_SidecarDifferences.clear();
 	m_Materials.clear();
 	m_Lights.clear();
 	m_Bound.clear();
@@ -935,6 +1089,8 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 
 	// The nodes: one per material of the model, in its order; the id is the material index + 1
 	std::set<std::string> boundNames;
+	// (the entries of the sidecar with the digits of the file, for what a save replaces of them)
+	const CSidecarAsRead sidecarAsRead(m_Sidecar);
 	for (size_t i = 0; i < m_Materials.size(); ++i)
 	{
 		const CMeshUtilsMaterial &mi = m_Materials[i];
@@ -996,8 +1152,62 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			node.setParams(b->second.Params);
 			node.setName(fromUtf8(mi.Name));
 			node.setBinding(b->second.Binding);
+			// What the next save of the sidecar replaces of the entry of this material, which it writes again from the
+			// record whether the material is edited or not: said here, with each member, the value the file has and the
+			// value a save writes, and in the storage note until a save has done it
+			SSidecarDifference difference;
+			QString uncompared;
+			const bool differs = b->second.Ok && sidecarDifferenceOf(mi.Name, b->second.Binding, b->second.Params, sidecarAsRead.entry(mi.Name), difference, uncompared);
+			QStringList view, built, unread;
+			for (const SSidecarReplaced &r : difference.Replaced)
+				(r.Group == SSidecarReplaced::GroupBuilt ? built : (r.Group == SSidecarReplaced::GroupUnread ? unread : view)) << replacedWords(r, false);
 			for (size_t p = 0; p < b->second.Problems.size(); ++p)
-				node.addProblem(b->second.Problems[p]);
+			{
+				// (the built keys that differ are said one by one below)
+				if (built.isEmpty() || (sint)p != b->second.BuiltDiffers)
+					node.addProblem(b->second.Problems[p]);
+			}
+			if (differs)
+			{
+				m_SidecarDifferences.push_back(difference);
+				if (!built.isEmpty())
+					node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+					    QString("The built material of the sidecar entry (its nel_* keys) differs from what its NeL Material record builds (it was "
+					            "changed outside the editor): %1. The export builds the material from the keys as they are in the file; the view shows "
+					            "what the record builds, and the next save of the sidecar writes the keys from the record, whether this material was "
+					            "edited or not.")
+					        .arg(built.join("; ")),
+					    "Set the values wanted in the material here, then save."));
+				if (!view.isEmpty())
+					node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+					    QString("The sidecar entry of this material holds values of its standard glTF members that differ from what the editor "
+					            "writes for the material: %1. The next save of the sidecar replaces them, whether this material was edited or not: "
+					            "the editor writes these members from the NeL Material at every save of the sidecar. No NeL tool reads them.")
+					        .arg(view.join("; ")),
+					    "To have another value written, change the material here; metallicFactor and roughnessFactor are always written as 0 and 1."));
+				if (!unread.isEmpty())
+					node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+					    QString("The sidecar entry of this material holds nel_* keys the export does not read, which the next save of the sidecar "
+					            "takes out or writes from the NeL Material record, whether this material was edited or not: %1. The editor owns "
+					            "every key of the extras of an entry that starts with nel_.")
+					        .arg(unread.join("; ")),
+					    "Keep data of another tool under a key that does not start with nel_."));
+				if (difference.WithoutBuiltKeys)
+					node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+					    "The sidecar entry of this material has a NeL Material record and no built keys (nel_flags and the nel_* keys with it), so "
+					    "the export passes the entry by and converts the model's material itself. The view shows what the record builds. The next "
+					    "save of the sidecar writes the built keys from the record, whether this material was edited or not, and the export then "
+					    "builds the material from them.",
+					    "Save the model here to have the export use the record now, or take the record out of the sidecar to keep the conversion."));
+			}
+			else if (!uncompared.isEmpty())
+			{
+				node.addProblem(SProblem(SeverityWarning, ProblemLoad,
+				    QString("The sidecar entry of this material cannot be compared with what a save writes for it: %1. A save of the sidecar, which "
+				            "writes this entry again, is refused for the same reason.")
+				        .arg(uncompared),
+				    "Repair the entry in the sidecar, then open the model again."));
+			}
 			if (!b->second.Ok)
 				node.setReadOnlyReason("The parameters of the material's NeL data do not build (see the problems): repair its entry in the sidecar "
 				                       "or in the model file.");
@@ -1927,11 +2137,7 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 	}
 	const SFileStamp beforeStamp = SFileStamp::of(target.filePath());
 
-	// A load and a save never change the meaning of a material nobody edited. An edited material, and
-	// one whose entry has the authoring record already, is written with its record and freshly built
-	// keys; a converted one nobody edited gets no entry (the shape process converts it as before); an
-	// imported entry nobody edited is written back as it was, as is the entry of a material whose
-	// parameters do not build (it is never written wrong, and the others are saved)
+	// What the save writes for each material (sidecarMaterialOf: the rule the load compares the entries by)
 	const std::vector<TNodeId> &top = document.topLevel();
 	std::vector<SSidecarMaterial> materials;
 	materials.reserve(top.size());
@@ -1942,46 +2148,23 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 		if (!node || node->binding() == BindingUnnamed || node->binding() == BindingDuplicate)
 			continue;
 		bindable = true;
-		const bool edited = document.isEditedSinceLoad(top[i]);
-		if (!edited && node->binding() == BindingConverted)
-			continue;
 		SSidecarMaterial m;
-		m.Name = toUtf8(node->name());
-		m.Params = node->params();
-		// what the entry holds besides what the editor writes stays
-		const SSidecarEntry *entry = m_Sidecar.find(m.Name);
-		if (entry)
-			m.Previous = entry->Json;
-		// a material nobody edited whose NeL data is in the model file keeps it there
-		if (!edited && !entry)
-			continue;
-		if (!edited && node->binding() == BindingImported && entry)
+		bool builds = true;
+		std::string why;
+		const bool written = sidecarMaterialOf(toUtf8(node->name()), node->binding(), node->params(), document.isEditedSinceLoad(top[i]), m, builds, why);
+		if (!builds)
 		{
-			m.Verbatim = true;
-			materials.push_back(m);
-			continue;
-		}
-		std::vector<std::string> errors;
-		if (!buildForShapes(m.Params, m.Built, errors))
-		{
-			const QString why = fromUtf8(errors.empty() ? std::string() : errors[0]);
-			if (entry)
-			{
-				m.Verbatim = true;
-				materials.push_back(m);
+			if (written)
 				m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). Its entry in the sidecar is "
 				                       "kept as it was; repair the entry in the sidecar.")
-				                   .arg(node->name(), why);
-			}
+				                   .arg(node->name(), fromUtf8(why));
 			else
-			{
 				m_SaveNotes << QString("The material '%1' was not written: its parameters do not build (%2). It has no entry in the "
 				                       "sidecar; the export converts the model's material itself.")
-				                   .arg(node->name(), why);
-			}
-			continue;
+				                   .arg(node->name(), fromUtf8(why));
 		}
-		materials.push_back(m);
+		if (written)
+			materials.push_back(m);
 	}
 	// The properties of the nodes that keep theirs in the sidecar (those of the nodes that keep theirs in the model
 	// file were written with it: saveFiles)
@@ -2164,6 +2347,7 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 	}
 	// the next save starts from what is on disk now
 	parseSidecarText(text, "the sidecar '" + m_SidecarPath + "'", m_Sidecar);
+	refreshSidecarDifferences(document);
 	m_Written << fromUtf8(m_SidecarPath);
 	if (!moved.empty())
 		m_SaveNotes << movedKeysNote(document, target.fileName(), moved);
@@ -2756,6 +2940,8 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 	for (size_t e = 0; e < m_InFile.Entries.size(); ++e)
 		fileHas = fileHas || m_InFile.Entries[e].HasNelKeys;
 	m_BothPlaces = fileHas && m_Sidecar.Exists && !m_Sidecar.Entries.empty();
+	if (sidecarChanged)
+		refreshSidecarDifferences(document);
 	return true;
 }
 

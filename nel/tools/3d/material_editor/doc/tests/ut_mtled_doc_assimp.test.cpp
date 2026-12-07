@@ -33,6 +33,7 @@
 
 #include <gtest/gtest.h>
 
+#include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/3d/material.h>
@@ -53,6 +54,8 @@
 #include "../../../nel_material/material_logic.h"
 
 #include "doc_test_util.h"
+
+#include <cstring>
 
 using namespace NLMTL;
 using namespace NLMTLDOC;
@@ -504,6 +507,217 @@ TEST_F(CUTMtledDocAssimp, SidecarWithBuiltKeysOnly)
 	EXPECT_EQ(BindingScript, again->node(named(again, "Stone"))->binding());
 	EXPECT_TRUE(again->node(named(again, "Stone"))->params().bUnlighted);
 	EXPECT_TRUE(again->node(named(again, "Stone"))->params().bTwoSided);
+}
+
+namespace {
+
+/// The entry of a material in the JSON of a sidecar, to change it
+NLGLTF::CJsonValue *entryNamed(NLGLTF::CJsonValue &root, const char *name)
+{
+	const NLGLTF::CJsonValue *materials = root.get("materials");
+	for (size_t i = 0; materials && i < materials->size(); ++i)
+		if (materials->at(i)->getString("name", "") == name)
+			return const_cast<NLGLTF::CJsonValue *>(materials->at(i));
+	return nullptr;
+}
+
+/// The problems of a material that are about what a save replaces in its sidecar entry
+QStringList replacedProblems(const CDocument *doc, TNodeId id)
+{
+	QStringList texts;
+	for (const SProblem &p : doc->node(id)->problems())
+		if (p.Text.contains("sidecar entry"))
+			texts << p.Text;
+	return texts;
+}
+
+} // namespace
+
+// The save of a sidecar writes the entry of every material bound by a NeL Material record again from the record, edited
+// or not: a value a hand gave such an entry that the record does not give is replaced by the next save, whatever is
+// edited. The load says each such value (the member, the value in the file, the value a save writes), the storage note
+// says them before the save, and the save is not refused. A number written with other digits that reads as the same
+// float, and a member with the value glTF takes without it, are no difference.
+TEST_F(CUTMtledDocAssimp, TheLoadSaysWhatASaveReplacesInAnEntryNobodyEdited)
+{
+	// a sidecar the editor wrote, with an entry for both materials
+	{
+		CSession session;
+		CDocument *doc = open(session);
+		ASSERT_TRUE(doc && doc->isLoaded());
+		ASSERT_TRUE(doc->setParam(named(doc, "Wood"), CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+		ASSERT_TRUE(doc->setParam(named(doc, "Stone"), CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+		QString error;
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	}
+	const std::string asWritten = fileText(m_Sidecar);
+	// as the editor wrote it: a load has nothing to say of it
+	{
+		CSession session;
+		CDocument *doc = open(session);
+		ASSERT_TRUE(doc && doc->isLoaded());
+		EXPECT_EQ(BindingScript, doc->node(named(doc, "Wood"))->binding());
+		EXPECT_TRUE(replacedProblems(doc, named(doc, "Wood")).isEmpty()) << replacedProblems(doc, named(doc, "Wood")).join("\n").toStdString();
+		EXPECT_TRUE(replacedProblems(doc, named(doc, "Stone")).isEmpty());
+		EXPECT_TRUE(doc->metadataStorage().Note.isEmpty()) << doc->metadataStorage().Note.toStdString();
+	}
+
+	// by hand, in the entry of Wood: a metallic factor and an alpha cutoff the editor does not write, another shininess
+	// in the built keys; and what is no other value: the base color with the digits a hand writes, an alpha mode that is
+	// the one glTF takes without it, the diffuse color in capital letters. In the entry of Stone only such things.
+	double shininess = 0.0;
+	{
+		NLGLTF::CJsonValue root;
+		ASSERT_TRUE(root.parse(asWritten));
+		NLGLTF::CJsonValue *wood = entryNamed(root, "Wood"), *stone = entryNamed(root, "Stone");
+		ASSERT_TRUE(wood && stone);
+		NLGLTF::CJsonValue *view = wood->getMutable("pbrMetallicRoughness");
+		ASSERT_TRUE(view);
+		view->setDouble("metallicFactor", 0.5);
+		// (numbers a float holds, which are written as they are, stand in for the digits of a hand below)
+		NLGLTF::CJsonValue *color = view->setArray("baseColorFactor");
+		color->pushDouble(0.125);
+		color->pushDouble(0.25);
+		color->pushDouble(0.375);
+		color->pushInt(1);
+		wood->setString("alphaMode", "OPAQUE");
+		wood->setDouble("alphaCutoff", 0.75);
+		NLGLTF::CJsonValue *extras = wood->getMutable("extras");
+		ASSERT_TRUE(extras && extras->get("nel_shininess") && extras->get("nel_diffuse"));
+		shininess = extras->getDouble("nel_shininess", 0.0);
+		extras->setDouble("nel_shininess", shininess + 2.5);
+		extras->setString("nel_diffuse", NLMISC::toUpperAscii(extras->getString("nel_diffuse", "")));
+		NLGLTF::CJsonValue *stoneView = stone->getMutable("pbrMetallicRoughness");
+		ASSERT_TRUE(stoneView);
+		stoneView->setInt("metallicFactor", 0);
+		stoneView->setInt("roughnessFactor", 1);
+		std::string text;
+		root.writePretty(text, "  ");
+		const char *typed[2][2] = { { "[0.125, 0.25, 0.375, 1]", "[0.8, 0.6, 0.4, 1]" }, { "\"alphaCutoff\": 0.75", "\"alphaCutoff\": 0.33" } };
+		for (size_t i = 0; i < 2; ++i)
+		{
+			const std::string::size_type at = text.find(typed[i][0]);
+			ASSERT_NE(std::string::npos, at) << typed[i][0] << " is not in " << text;
+			text.replace(at, strlen(typed[i][0]), typed[i][1]);
+		}
+		m_Project.write("props/model.obj.nel.gltf", text + "\n");
+	}
+	const QString shininessInFile = fromUtf8(NLGLTF::formatJsonDouble(shininess + 2.5)), shininessWritten = fromUtf8(NLGLTF::formatJsonDouble(shininess));
+
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	EXPECT_FALSE(doc->readOnly()) << doc->readOnlyReason().toStdString();
+	const TNodeId wood = named(doc, "Wood"), stone = named(doc, "Stone");
+	// the load: the members of Wood, each once, with both values
+	const QStringList said = replacedProblems(doc, wood);
+	ASSERT_EQ(2, said.size()) << said.join("\n").toStdString();
+	const QString view = said[0].contains("standard glTF members") ? said[0] : said[1];
+	const QString built = said[0].contains("standard glTF members") ? said[1] : said[0];
+	EXPECT_TRUE(view.contains("pbrMetallicRoughness.metallicFactor is 0.5 in the file and 0.0 when saved")) << view.toStdString();
+	EXPECT_TRUE(view.contains("alphaCutoff is 0.33 in the file and is taken out when saved")) << view.toStdString();
+	EXPECT_TRUE(view.contains("The next save of the sidecar replaces them, whether this material was edited or not")) << view.toStdString();
+	EXPECT_FALSE(view.contains("baseColorFactor")) << "precision alone: " << view.toStdString();
+	EXPECT_FALSE(view.contains("alphaMode")) << "the value glTF takes without the member: " << view.toStdString();
+	EXPECT_TRUE(built.startsWith("The built material of the sidecar entry (its nel_* keys) differs from what its NeL Material record builds")) << built.toStdString();
+	EXPECT_TRUE(built.contains(QString("extras.nel_shininess is %1 in the file and %2 when saved").arg(shininessInFile, shininessWritten))) << built.toStdString();
+	EXPECT_TRUE(built.contains("the next save of the sidecar writes the keys from the record, whether this material was edited or not")) << built.toStdString();
+	EXPECT_FALSE(built.contains("nel_diffuse")) << "the same color in other letters: " << built.toStdString();
+	EXPECT_FALSE(hasProblem(doc->node(wood)->problems(), "saving an edit writes the built material from it")) << "the keys that differ are said once";
+	EXPECT_TRUE(replacedProblems(doc, stone).isEmpty()) << replacedProblems(doc, stone).join("\n").toStdString();
+	// the note of the save, before the save
+	const QString note = doc->metadataStorage().Note;
+	EXPECT_TRUE(note.contains("Saving writes the sidecar entry of every material with a NeL Material record again from the record, edited or not"))
+	    << note.toStdString();
+	EXPECT_TRUE(note.contains("'Wood' (")) << note.toStdString();
+	EXPECT_TRUE(note.contains("pbrMetallicRoughness.metallicFactor 0.5 becomes 0.0")) << note.toStdString();
+	EXPECT_TRUE(note.contains("alphaCutoff 0.33 is taken out")) << note.toStdString();
+	EXPECT_TRUE(note.contains(QString("extras.nel_shininess %1 becomes %2").arg(shininessInFile, shininessWritten))) << note.toStdString();
+	EXPECT_FALSE(note.contains("'Stone'")) << note.toStdString();
+	// (the tooltip of Save points at it)
+	EXPECT_EQ(QString("Saving replaces values the sidecar 'model.obj.nel.gltf' holds in the entry of a material nobody edited: the note under \"NeL data\" "
+	                  "lists them."),
+	    doc->metadataStorage().Targets);
+
+	// an edit of Stone, saved: not refused, and the entry of Wood has what the record gives
+	ASSERT_TRUE(doc->setParam(stone, CParamKey(P_bTwoSided), CParamValue::fromBool(false)));
+	EXPECT_FALSE(doc->isEditedSinceLoad(wood));
+	EXPECT_TRUE(doc->metadataStorage().Note.contains("'Wood' (")) << "until the save has done it";
+	QString error;
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	{
+		NLGLTF::CJsonValue root;
+		ASSERT_TRUE(root.parse(fileText(m_Sidecar)));
+		const NLGLTF::CJsonValue *saved = entryNamed(root, "Wood");
+		ASSERT_TRUE(saved);
+		EXPECT_EQ(0.0, saved->get("pbrMetallicRoughness")->getDouble("metallicFactor", -1.0));
+		EXPECT_FALSE(saved->get("alphaCutoff"));
+		EXPECT_FALSE(saved->get("alphaMode"));
+		EXPECT_EQ(shininess, saved->get("extras")->getDouble("nel_shininess", -1.0));
+	}
+	EXPECT_TRUE(doc->metadataStorage().Note.isEmpty()) << doc->metadataStorage().Note.toStdString();
+	EXPECT_TRUE(doc->metadataStorage().Targets.isEmpty()) << doc->metadataStorage().Targets.toStdString();
+	// loaded again: nothing to say
+	CSession other;
+	CDocument *again = open(other);
+	ASSERT_TRUE(again && again->isLoaded());
+	EXPECT_TRUE(replacedProblems(again, named(again, "Wood")).isEmpty());
+	EXPECT_TRUE(again->metadataStorage().Note.isEmpty());
+}
+
+// An entry with a NeL Material record and no built keys: the export passes it by and converts the model's material,
+// until a save of the sidecar, of any edit, writes the keys. The load and the storage note say so.
+TEST_F(CUTMtledDocAssimp, AnEntryWithARecordAndNoBuiltKeysSaysThatASaveWritesThem)
+{
+	{
+		CSession session;
+		CDocument *doc = open(session);
+		ASSERT_TRUE(doc && doc->isLoaded());
+		ASSERT_TRUE(doc->setParam(named(doc, "Wood"), CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+		ASSERT_TRUE(doc->setParam(named(doc, "Stone"), CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+		ASSERT_EQ(SaveOk, doc->save());
+	}
+	{
+		NLGLTF::CJsonValue root;
+		ASSERT_TRUE(root.parse(fileText(m_Sidecar)));
+		NLGLTF::CJsonValue *wood = entryNamed(root, "Wood");
+		ASSERT_TRUE(wood);
+		std::string script;
+		wood->get("extras")->get(NLMTL::ScriptJsonKey)->write(script);
+		wood->setObject("extras")->set(NLMTL::ScriptJsonKey)->parse(script);
+		std::string text;
+		root.writePretty(text, "  ");
+		m_Project.write("props/model.obj.nel.gltf", text + "\n");
+	}
+	CSession session;
+	CDocument *doc = open(session);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	const TNodeId wood = named(doc, "Wood"), stone = named(doc, "Stone");
+	EXPECT_EQ(BindingScript, doc->node(wood)->binding());
+	const QStringList said = replacedProblems(doc, wood);
+	ASSERT_EQ(1, said.size()) << said.join("\n").toStdString();
+	EXPECT_TRUE(said[0].contains("has a NeL Material record and no built keys")) << said[0].toStdString();
+	EXPECT_TRUE(said[0].contains("the export passes the entry by and converts the model's material itself")) << said[0].toStdString();
+	EXPECT_TRUE(doc->metadataStorage().Note.contains("'Wood' (its built keys are added, which the export then builds the material from)"))
+	    << doc->metadataStorage().Note.toStdString();
+	// the export as the file is: no material from the entry of Wood
+	{
+		TMaterialMap loaded;
+		NLPIPELINE::CToolLogger logger;
+		ASSERT_TRUE(loadMaterialSidecars(std::vector<std::string>(1, m_Sidecar), loaded, logger, m_Model));
+		EXPECT_TRUE(loaded.find("Wood") == loaded.end());
+		EXPECT_TRUE(loaded.find("Stone") != loaded.end());
+	}
+	ASSERT_TRUE(doc->setParam(stone, CParamKey(P_bTwoSided), CParamValue::fromBool(false)));
+	QString error;
+	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	EXPECT_TRUE(doc->metadataStorage().Note.isEmpty()) << doc->metadataStorage().Note.toStdString();
+	{
+		TMaterialMap loaded;
+		NLPIPELINE::CToolLogger logger;
+		ASSERT_TRUE(loadMaterialSidecars(std::vector<std::string>(1, m_Sidecar), loaded, logger, m_Model));
+		EXPECT_TRUE(loaded.find("Wood") != loaded.end()) << "the save wrote the built keys of the entry nobody edited";
+	}
 }
 
 TEST_F(CUTMtledDocAssimp, DamagedSidecarsOpenReadOnly)

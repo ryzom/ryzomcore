@@ -102,6 +102,9 @@ struct SSidecarContent
 {
 	bool Exists;
 	std::vector<SSidecarEntry> Entries;
+	/// The text of the file as it was read, when it was read. RootJson and SSidecarEntry::Json are written again by the
+	/// JSON writer, with their numbers as floats: a message that quotes a value of the file takes it from here.
+	std::string Text;
 	/// The whole file as compact JSON when it parses as an object (empty otherwise): the writer
 	/// carries what it does not own (other top-level members such as nodes or extensionsUsed, the
 	/// members of asset and asset.extras other than version and generator) into the next save.
@@ -190,6 +193,70 @@ struct SSidecarMaterial
  */
 bool writeSidecarText(const std::vector<SSidecarMaterial> &materials, const std::vector<std::string> &keptEntries, std::string &text,
     std::string &error, const std::string &previousRoot = std::string());
+
+/// A member of a sidecar entry whose value a save that writes the entry again from the record of its material replaces.
+struct SSidecarReplaced
+{
+	enum TGroup
+	{
+		/// A member of the standard glTF view of the entry ("alphaMode", "alphaCutoff", "doubleSided", a factor of
+		/// "pbrMetallicRoughness"): written for other glTF tools, read by no NeL tool.
+		GroupView,
+		/// A built key ("extras.nel_*", nel_material_script apart): what the export builds the material from.
+		GroupBuilt,
+		/// A nel_* key of the extras the export does not read as the entry is: one that is no key of the built material
+		/// (the editor owns every key that starts with nel_, and takes out what it does not write), or a key of an entry
+		/// without built keys, which the export passes by.
+		GroupUnread
+	};
+	TGroup Group;
+	/// Its path in the entry: "pbrMetallicRoughness.metallicFactor", "pbrMetallicRoughness.baseColorFactor[1]",
+	/// "extras.nel_shininess".
+	std::string Member;
+	/// Its value in the file and the value the save writes, as JSON (a number as it reads). InFile is empty for a built
+	/// key the file does not have, Written for a member the save takes out.
+	std::string InFile;
+	std::string Written;
+
+	SSidecarReplaced()
+	    : Group(GroupView)
+	{
+	}
+};
+
+/**
+ * What a save changes of the entry a material was read from (material.Previous) when it writes that entry again from
+ * the record of the material (a material that is not Verbatim): the entry is written as writeSidecarText writes it and
+ * compared with the entry of the file, by what the members say and not by their text.
+ *
+ * - The standard glTF view. A member the file has with another value is listed, and one the file has and the save does
+ *   not write, unless the file gives it the value glTF takes without it ("alphaMode": "OPAQUE", "doubleSided": false,
+ *   "alphaCutoff": 0.5). A member the file does not have replaces nothing and is not listed.
+ * - The built keys. They are compared by the material they build (NLGLTF::materialFromExtras against material.Built):
+ *   keys that build the same material are no difference, however they are written. When they build another material,
+ *   each key that differs is listed: one with another value, one the save takes out, one the save adds.
+ *   withoutBuiltKeys says that the file has none (no nel_flags): the export passes such an entry by, and the save
+ *   writes them.
+ * - The nel_* keys the export does not read (GroupUnread): a key that is none of the built material is taken out by the
+ *   save, which owns every key of the extras that starts with nel_; of an entry without built keys, the nel_* keys it
+ *   has all the same, which the save writes from the record or takes out.
+ * - nel_material_script is not compared: it is the record the save writes from, and what the save writes of it reads
+ *   back as the same record (the save checks that). The keys of it the reader does not know or misses are told by the
+ *   read itself (SSidecarEntry::Warnings).
+ *
+ * Precision alone is no difference: two numbers are the same value when they read as the same 32-bit float, which is
+ * what the readers of these members make of them (two whole numbers: when they are the same integer). "0.1" in the
+ * file and 0.100000001 written are one value.
+ *
+ * inFile is the entry as the file has it, parsed from the text of the file (SSidecarContent::Text), so that a value
+ * is quoted with the digits the file has; without it material.Previous stands for it, whose numbers are those of a
+ * float.
+ *
+ * False with the reason when the writer refuses the material (a save refuses it for the same reason), or when the
+ * entry of the file does not read.
+ */
+bool sidecarReplacedValues(const SSidecarMaterial &material, std::vector<SSidecarReplaced> &replaced, bool &withoutBuiltKeys, std::string &error,
+    const NLGLTF::CJsonValue *inFile = nullptr);
 
 /// A temporary file in the directory of a file it is to replace ('<path>.savingN', a name no file has), its content
 /// flushed to the disk before it is closed, so that the replace never reaches the disk before the data. The file is

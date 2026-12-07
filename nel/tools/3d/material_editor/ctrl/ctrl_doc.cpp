@@ -689,7 +689,8 @@ void registerDocMethods(CEditorCtrl &ctrl)
 	    "choosing where the NeL data is kept (choose_storage: the backend's, a .max file holds its materials itself; storage says it per model, a glTF that is "
 	    "not one of the .max converter can switch); whether it is read-only and why, its kind "
 	    "and NeL metadata sidecar, the messages of its load, and the storage selector of the Material panel (shown, the place the next save writes to: file or "
-	    "sidecar, whether it can switch and why not, its note; doc.storage switches it).",
+	    "sidecar, whether it can switch and why not, its note: what a save moves, and the values of sidecar entries nobody edited that the next save of "
+	    "the sidecar replaces, each with the value in the file and the value written; doc.storage switches it).",
 	    documentArgs(), MethodReadOnly | MethodWithDialog, [c](CCtrlCall &call) { methodCapabilities(*c, call); });
 	addMethod(ctrl, "doc.storage",
 	    "Chooses where a glTF keeps the NeL data of its materials, as the storage selector of the Material panel: in the glTF file itself or in its sidecar. One undo "

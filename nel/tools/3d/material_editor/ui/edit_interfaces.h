@@ -760,9 +760,10 @@ public:
 		bool Enabled = false;
 		QString Reason;
 		/// What to know about the place (both hold data, the data moves on the next save, an assignment goes
-		/// into the model file).
+		/// into the model file, the values of sidecar entries nobody edited that the next save replaces).
 		QString Note;
-		/// The files a save writes and what goes into each; empty when it is one file.
+		/// The files a save writes and what goes into each, and that it replaces values of the sidecar; empty
+		/// when it is one file and replaces nothing.
 		QString Targets;
 	};
 	virtual SStorageState storageState() const { return SStorageState(); }

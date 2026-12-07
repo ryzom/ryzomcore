@@ -27,6 +27,7 @@
 
 #include <gtest/gtest.h>
 
+#include <nel/misc/common.h>
 #include <nel/3d/material.h>
 
 #include "doc/sidecar.h"
@@ -36,6 +37,8 @@
 #include "../../../nel_material/material_logic.h"
 
 #include "doc_test_util.h"
+
+#include <cstring>
 
 using namespace NLMTL;
 using namespace NLMTLDOC;
@@ -324,4 +327,225 @@ TEST(CUTMtledDocSidecar, KeepsWhatItDoesNotOwn)
 	std::string again;
 	ASSERT_TRUE(writeSidecarText(materials, std::vector<std::string>(), again, error, after.RootJson)) << error;
 	EXPECT_EQ(text, again);
+}
+
+namespace {
+
+/// What a save replaces of an entry (the entry of a material as the editor wrote it, changed by the test)
+struct SReplacedCase
+{
+	std::vector<SSidecarReplaced> Replaced;
+	bool WithoutBuiltKeys = false;
+	bool Compared = false;
+	std::string Error;
+
+	const SSidecarReplaced *find(const char *member) const
+	{
+		for (size_t i = 0; i < Replaced.size(); ++i)
+			if (Replaced[i].Member == member)
+				return &Replaced[i];
+		return nullptr;
+	}
+};
+
+/// (with digits as a hand writes them: the text from is written by the change, the text to is what the entry holds)
+template <class TChange>
+SReplacedCase replacedAfter(const SSidecarMaterial &material, const std::string &entry, TChange change, const char *from = nullptr, const char *to = nullptr)
+{
+	NLGLTF::CJsonValue json;
+	EXPECT_TRUE(json.parse(entry));
+	change(json);
+	SSidecarMaterial changed = material;
+	json.write(changed.Previous);
+	if (from)
+	{
+		const std::string::size_type at = changed.Previous.find(from);
+		EXPECT_NE(std::string::npos, at) << from << " is not in " << changed.Previous;
+		if (at != std::string::npos)
+			changed.Previous.replace(at, strlen(from), to);
+	}
+	SReplacedCase result;
+	result.Compared = sidecarReplacedValues(changed, result.Replaced, result.WithoutBuiltKeys, result.Error);
+	return result;
+}
+
+} // namespace
+
+// What a save that writes an entry again from the record of its material replaces of the entry of the file: a member the
+// file has with another value, by what it says and not by its digits; a member the save takes out, unless the file gives
+// it the value glTF takes without it; the built keys by the material they build
+TEST(CUTMtledDocSidecar, WhatASaveReplacesOfAnEntry)
+{
+	CMaterialParams params = newMaterialParams("Wood");
+	params.cDiffuse = CColorF(0.2f, 0.4f, 0.6f);
+	std::vector<SSidecarMaterial> materials;
+	addMaterial(materials, "Wood", params);
+	const SSidecarMaterial &wood = materials[0];
+	std::string text, error;
+	ASSERT_TRUE(writeSidecarText(materials, std::vector<std::string>(), text, error)) << error;
+	SSidecarContent content;
+	parseSidecarText(text, "s", content);
+	ASSERT_TRUE(content.find("Wood"));
+	const std::string entry = content.find("Wood")->Json;
+	typedef NLGLTF::CJsonValue J;
+
+	// the entry as a save wrote it, and a new entry: nothing
+	SReplacedCase c = replacedAfter(wood, entry, [](J &) { });
+	ASSERT_TRUE(c.Compared) << c.Error;
+	EXPECT_TRUE(c.Replaced.empty());
+	EXPECT_FALSE(c.WithoutBuiltKeys);
+	{
+		std::vector<SSidecarReplaced> replaced;
+		bool without = true;
+		ASSERT_TRUE(sidecarReplacedValues(wood, replaced, without, error)) << error;
+		EXPECT_TRUE(replaced.empty());
+		EXPECT_FALSE(without);
+	}
+
+	// precision alone: the numbers of the view as a hand writes them (the editor wrote 0.200000003, 0.0, 1.0)
+	c = replacedAfter(
+	    wood, entry, [](J &e) {
+		    J *view = e.getMutable("pbrMetallicRoughness");
+		    J *color = view->setArray("baseColorFactor");
+		    color->pushDouble(0.125);
+		    color->pushDouble(0.25);
+		    color->pushDouble(0.375);
+		    color->pushInt(1);
+		    view->setInt("metallicFactor", 0);
+		    view->setInt("roughnessFactor", 1);
+	    },
+	    "[0.125,0.25,0.375,1]", "[0.2,0.4,0.6,1]");
+	ASSERT_TRUE(c.Compared) << c.Error;
+	EXPECT_TRUE(c.Replaced.empty()) << (c.Replaced.empty() ? std::string() : c.Replaced[0].Member);
+
+	// values that are others: each member with the value of the file and the value a save writes
+	c = replacedAfter(
+	    wood, entry, [](J &e) {
+		    J *view = e.getMutable("pbrMetallicRoughness");
+		    view->setDouble("metallicFactor", 0.5);
+		    J *color = view->setArray("baseColorFactor");
+		    color->pushDouble(0.125);
+		    color->pushDouble(0.25);
+		    color->pushDouble(0.375);
+		    color->pushInt(1);
+	    },
+	    "[0.125,0.25,0.375,1]", "[0.2,0.41,0.6,1]");
+	ASSERT_TRUE(c.Compared) << c.Error;
+	ASSERT_EQ(2u, c.Replaced.size());
+	ASSERT_TRUE(c.find("pbrMetallicRoughness.metallicFactor"));
+	EXPECT_EQ(SSidecarReplaced::GroupView, c.find("pbrMetallicRoughness.metallicFactor")->Group);
+	EXPECT_EQ("0.5", c.find("pbrMetallicRoughness.metallicFactor")->InFile);
+	EXPECT_EQ("0.0", c.find("pbrMetallicRoughness.metallicFactor")->Written);
+	ASSERT_TRUE(c.find("pbrMetallicRoughness.baseColorFactor[1]"));
+	EXPECT_EQ("0.41", c.find("pbrMetallicRoughness.baseColorFactor[1]")->InFile);
+	EXPECT_EQ("0.400000006", c.find("pbrMetallicRoughness.baseColorFactor[1]")->Written);
+
+	// members the save does not write for this material (it is opaque and one sided): with the value glTF takes without
+	// them they say nothing else and are no difference; with another they go
+	c = replacedAfter(wood, entry, [](J &e) {
+		e.setString("alphaMode", "OPAQUE");
+		e.setDouble("alphaCutoff", 0.5);
+		e.setBool("doubleSided", false);
+	});
+	ASSERT_TRUE(c.Compared) << c.Error;
+	EXPECT_TRUE(c.Replaced.empty()) << (c.Replaced.empty() ? std::string() : c.Replaced[0].Member);
+	c = replacedAfter(
+	    wood, entry, [](J &e) {
+		    e.setString("alphaMode", "BLEND");
+		    e.setDouble("alphaCutoff", 0.75);
+		    e.setBool("doubleSided", true);
+	    },
+	    "\"alphaCutoff\":0.75", "\"alphaCutoff\":0.33");
+	ASSERT_TRUE(c.Compared) << c.Error;
+	ASSERT_EQ(3u, c.Replaced.size());
+	ASSERT_TRUE(c.find("alphaMode") && c.find("alphaCutoff") && c.find("doubleSided"));
+	EXPECT_EQ("\"BLEND\"", c.find("alphaMode")->InFile);
+	EXPECT_TRUE(c.find("alphaMode")->Written.empty()) << "taken out";
+	EXPECT_EQ("0.33", c.find("alphaCutoff")->InFile);
+	EXPECT_EQ("true", c.find("doubleSided")->InFile);
+
+	// a view the file does not have replaces nothing
+	c = replacedAfter(wood, entry, [](J &e) {
+		J without(J::Object);
+		for (size_t i = 0; i < e.members().size(); ++i)
+		{
+			if (e.members()[i].first == "pbrMetallicRoughness")
+				continue;
+			std::string value;
+			e.members()[i].second->write(value);
+			without.set(e.members()[i].first.c_str())->parse(value);
+		}
+		std::string all;
+		without.write(all);
+		e.parse(all);
+	});
+	ASSERT_TRUE(c.Compared) << c.Error;
+	EXPECT_TRUE(c.Replaced.empty());
+
+	// the built keys, by the material they build: a color in capital letters and a number with other digits build the
+	// same material and are no difference
+	c = replacedAfter(wood, entry, [](J &e) {
+		J *extras = e.getMutable("extras");
+		extras->setString("nel_diffuse", NLMISC::toUpperAscii(extras->getString("nel_diffuse", "")));
+		extras->setInt("nel_shininess", (sint64)extras->getDouble("nel_shininess", 0.0));
+	});
+	ASSERT_TRUE(c.Compared) << c.Error;
+	EXPECT_TRUE(c.Replaced.empty()) << (c.Replaced.empty() ? std::string() : c.Replaced[0].Member);
+	// another shininess builds another material: that key, and no key that is only written otherwise
+	c = replacedAfter(wood, entry, [](J &e) {
+		J *extras = e.getMutable("extras");
+		extras->setString("nel_diffuse", NLMISC::toUpperAscii(extras->getString("nel_diffuse", "")));
+		extras->setDouble("nel_shininess", extras->getDouble("nel_shininess", 0.0) + 2.5);
+	});
+	ASSERT_TRUE(c.Compared) << c.Error;
+	ASSERT_EQ(1u, c.Replaced.size()) << c.Replaced[0].Member;
+	EXPECT_EQ("extras.nel_shininess", c.Replaced[0].Member);
+	EXPECT_EQ(SSidecarReplaced::GroupBuilt, c.Replaced[0].Group);
+	EXPECT_FALSE(c.Replaced[0].InFile.empty());
+	EXPECT_FALSE(c.Replaced[0].Written.empty());
+	EXPECT_NE(c.Replaced[0].InFile, c.Replaced[0].Written);
+	EXPECT_FALSE(c.WithoutBuiltKeys);
+
+	// a nel_* key that is none of the built material: the keys build the same material, and the save takes the key out
+	c = replacedAfter(wood, entry, [](J &e) { e.getMutable("extras")->setString("nel_note", "by hand"); });
+	ASSERT_TRUE(c.Compared) << c.Error;
+	ASSERT_EQ(1u, c.Replaced.size());
+	EXPECT_EQ("extras.nel_note", c.Replaced[0].Member);
+	EXPECT_EQ(SSidecarReplaced::GroupUnread, c.Replaced[0].Group);
+	EXPECT_EQ("\"by hand\"", c.Replaced[0].InFile);
+	EXPECT_TRUE(c.Replaced[0].Written.empty());
+	// (a key of another tool that does not start with nel_ is kept, and is no difference)
+	c = replacedAfter(wood, entry, [](J &e) { e.getMutable("extras")->setString("author_note", "by hand"); });
+	ASSERT_TRUE(c.Compared) << c.Error;
+	EXPECT_TRUE(c.Replaced.empty());
+
+	// the record is not compared: a key of it the reader does not know is told by the read of the entry
+	c = replacedAfter(wood, entry, [](J &e) { e.getMutable("extras")->getMutable(ScriptJsonKey)->setInt("bogus", 1); });
+	ASSERT_TRUE(c.Compared) << c.Error;
+	EXPECT_TRUE(c.Replaced.empty());
+
+	// an entry with the record alone: no built keys, which the save writes
+	c = replacedAfter(wood, entry, [](J &e) {
+		std::string script;
+		e.get("extras")->get(ScriptJsonKey)->write(script);
+		e.setObject("extras")->set(ScriptJsonKey)->parse(script);
+	});
+	ASSERT_TRUE(c.Compared) << c.Error;
+	EXPECT_TRUE(c.WithoutBuiltKeys);
+	EXPECT_TRUE(c.Replaced.empty());
+	// (with a nel_* key the export does not read either, since it passes the entry by: the save writes it from the record)
+	c = replacedAfter(wood, entry, [](J &e) {
+		std::string script;
+		e.get("extras")->get(ScriptJsonKey)->write(script);
+		const double shininess = e.get("extras")->getDouble("nel_shininess", 0.0);
+		J *extras = e.setObject("extras");
+		extras->set(ScriptJsonKey)->parse(script);
+		extras->setDouble("nel_shininess", shininess + 2.5);
+	});
+	ASSERT_TRUE(c.Compared) << c.Error;
+	EXPECT_TRUE(c.WithoutBuiltKeys);
+	ASSERT_EQ(1u, c.Replaced.size());
+	EXPECT_EQ("extras.nel_shininess", c.Replaced[0].Member);
+	EXPECT_EQ(SSidecarReplaced::GroupUnread, c.Replaced[0].Group);
+	EXPECT_FALSE(c.Replaced[0].Written.empty());
 }
