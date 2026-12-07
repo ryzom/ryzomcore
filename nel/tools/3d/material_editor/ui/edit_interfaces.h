@@ -633,8 +633,8 @@ public:
 		Q_UNUSED(node);
 		return false;
 	}
-	/// What is to know of the name of a node as it is (its Instance shape names the shape of the name it had); empty when
-	/// nothing.
+	/// What is to know of the names of the nodes on a node, as they are (an Instance shape, its own or that of another
+	/// node, that names the shape of the name it or that node had); empty when nothing.
 	virtual QStringList nodeNameNotes(quint32 node) const
 	{
 		Q_UNUSED(node);

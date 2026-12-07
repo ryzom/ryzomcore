@@ -26,9 +26,16 @@
 
 #include "scene_node.h"
 
+#include <nel/misc/common.h>
+
 #include <algorithm>
 
 namespace NLMTLDOC {
+
+bool nodeNameIsSkeletonRoot(const std::string &name)
+{
+	return NLMISC::toLower(name) == "bip01";
+}
 
 const char *sceneNodeKindName(TSceneNodeKind kind)
 {

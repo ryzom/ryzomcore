@@ -116,6 +116,12 @@ const char *sceneNodeKindName(TSceneNodeKind kind);
 /// "instance_group").
 std::vector<const char *> sceneExportNames(uint32 mask);
 
+/// Whether a name is the one the skeleton and animation exports find the root of a skeleton by: Bip01, compared as they
+/// compare it, by the lower case of NLMISC::toLower on both sides (PMAX_RIG::findSkeletonRoot, which both exports start
+/// from, at any depth of the scene, and which refuses several nodes of the name). The one answer of the editor: what a
+/// rename says of the skeleton, and the plan of an export. \a name: UTF-8.
+bool nodeNameIsSkeletonRoot(const std::string &name);
+
 /// One primitive of a node read through assimp (a glTF primitive, an assimp mesh): the material is per
 /// primitive there.
 struct SScenePrimitive

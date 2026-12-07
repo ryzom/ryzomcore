@@ -310,7 +310,8 @@ bool exportContentOf(const CDocument &document, SExportContent &content, QString
 			const QString ig = ligo ? asciiLower(n->InstanceGroup) : n->InstanceGroup;
 			checkName("the instance group", ig, ig + ".ig", content.UnusableNames);
 		}
-		if (n->Name.compare("Bip01", Qt::CaseInsensitive) == 0)
+		// (the root of a skeleton by its name, as the skeleton and animation exports find it)
+		if (nodeNameIsSkeletonRoot(n->Name.toStdString()))
 		{
 			const SSceneNode *parent = document.sceneNode(n->Parent);
 			content.Bip01Nodes << QString("'%1' %2").arg(n->Name, parent ? QString("under '%1'").arg(parent->Name) : QString("at the top of the scene"));

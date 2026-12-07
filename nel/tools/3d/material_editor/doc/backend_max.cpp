@@ -2318,6 +2318,8 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	}
 	// ... and the names of its nodes as the document has them (the name of a patch is one the zone export reads)
 	std::set<const INode *> renamedNodes;
+	std::set<TSceneNodeId> renamedIds(m_SceneNamesPending.begin(), m_SceneNamesPending.end());
+	renamedIds.insert(request.Renamed.begin(), request.Renamed.end());
 	bool patchRenamed = false;
 	for (std::set<TSceneNodeId>::const_iterator it = m_SceneNamesPending.begin(); it != m_SceneNamesPending.end(); ++it)
 	{
@@ -2378,6 +2380,15 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 						affected.insert(sceneNodes.AllNodes[i]);
 			}
 			m_RenamedNames.clear();
+		}
+		// the meshes a renamed node is a morph target of: the mesh build names a blend shape after its target node, so their
+		// shapes have the blend shape under the name the node has now
+		for (std::set<TSceneNodeId>::const_iterator it = renamedIds.begin(); it != renamedIds.end(); ++it)
+		{
+			const std::vector<TSceneNodeId> users = morphTargetUsers(document, *it);
+			for (size_t u = 0; u < users.size(); ++u)
+				if (users[u] != NoSceneNode && users[u] - 1 < m_SceneNodeObjects.size())
+					affected.insert(m_SceneNodeObjects[users[u] - 1]);
 		}
 		std::map<const INode *, int> shapeOf;
 		for (size_t s = 0; s < m_ShapeNodes.size(); ++s)

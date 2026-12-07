@@ -2780,13 +2780,6 @@ QString referenceWords(NLSCENEPROPS::TNodeProp prop)
 	return QString("its radial normals (%1)").arg(nodePropLabel(prop));
 }
 
-/// Whether a name is the one the skeleton and animation exports find the root of a skeleton by: Bip01, compared as they
-/// compare it (the lower case of NLMISC::toLower on both sides)
-bool namesSkeletonRoot(const std::string &name)
-{
-	return NLMISC::toLower(name) == "bip01";
-}
-
 /// Whether a name makes a node a part of a skeleton to the shape process, with the nodes under it when it is at the top of
 /// the scene: one that starts with Bip, in that case of the letters
 bool namesSkeletonPart(const std::string &name)
@@ -2933,13 +2926,37 @@ QStringList CDocument::sceneNodeNameNotes(TSceneNodeId id) const
 {
 	QStringList notes;
 	const SSceneNode *now = sceneNode(id);
-	const SSceneNode *loaded = loadedSceneNode(id);
 	const CNodePropValues *props = nodeProps(id);
-	if (!now || !loaded || !props || now->Name == loaded->Name)
+	if (!now || !props)
 		return notes;
-	const QString note = instanceShapeNote(*now, *props, id, loaded->Name, now->Name);
-	if (!note.isEmpty())
-		notes << note;
+	// An Instance shape that names the shape of the name a node had when the file was loaded or last saved: said of the
+	// node whose Instance shape it is and of the node that was renamed, while the name differs from the file
+	for (std::map<TSceneNodeId, SSceneNode>::const_iterator renamed = m_SceneNodes.begin(); renamed != m_SceneNodes.end(); ++renamed)
+	{
+		const SSceneNode *loaded = loadedSceneNode(renamed->first);
+		if (!loaded || loaded->Name == renamed->second.Name)
+			continue;
+		if (renamed->first != id)
+		{
+			// (another node was renamed: the Instance shape of this one)
+			const QString note = instanceShapeNote(*now, *props, renamed->first, loaded->Name, renamed->second.Name);
+			if (!note.isEmpty())
+				notes << note;
+			continue;
+		}
+		// (this node was renamed: its own Instance shape, then those of the other nodes)
+		const QString own = instanceShapeNote(*now, *props, id, loaded->Name, now->Name);
+		if (!own.isEmpty())
+			notes << own;
+		for (std::map<TSceneNodeId, SSceneNode>::const_iterator other = m_SceneNodes.begin(); other != m_SceneNodes.end(); ++other)
+		{
+			if (other->first == id)
+				continue;
+			const QString note = instanceShapeNote(other->second, *nodeProps(other->first), id, loaded->Name, now->Name);
+			if (!note.isEmpty())
+				notes << note;
+		}
+	}
 	return notes;
 }
 
@@ -2973,11 +2990,11 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 		return refuse(why.isEmpty() ? QString("'%1' cannot take the name '%2' in this file.").arg(node->Name, name) : why);
 	// a second root of the skeleton: the skeleton and animation exports start from the node named Bip01 at any depth of the
 	// scene, found without the case of the letters, and refuse several, as nothing the file stores says which one is meant
-	if (namesSkeletonRoot(to) && !namesSkeletonRoot(from))
+	if (nodeNameIsSkeletonRoot(to) && !nodeNameIsSkeletonRoot(from))
 	{
 		for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
 		{
-			if (it->first == id || !namesSkeletonRoot(toUtf8(it->second.Name)))
+			if (it->first == id || !nodeNameIsSkeletonRoot(toUtf8(it->second.Name)))
 				continue;
 			const SSceneNode *parent = sceneNode(it->second.Parent);
 			return refuse(QString("'%1' cannot be named '%2': the skeleton and animation exports start from the node named Bip01, wherever it is in the scene "
@@ -3392,14 +3409,14 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 
 	// 3. The skeleton. The skeleton export writes the skeleton of the node named Bip01, at any depth of the scene, and the
 	// animation export takes that node first, with the nodes under it; both find it without the case of the letters
-	// (namesSkeletonRoot), and refuse several nodes of the name (PMAX_RIG::findSkeletonRoot). (A second node of the name is
+	// (nodeNameIsSkeletonRoot), and refuse several nodes of the name (PMAX_RIG::findSkeletonRoot). (A second node of the name is
 	// refused above: a rename makes the one root, takes it away, or leaves one of several.)
 	const auto rootOf = [&](const std::vector<std::string> &nodeNames, TSceneNodeId &root, int &named) {
 		root = NoSceneNode;
 		named = 0;
 		for (size_t i = 0; i < ids.size(); ++i)
 		{
-			if (!namesSkeletonRoot(nodeNames[i]))
+			if (!nodeNameIsSkeletonRoot(nodeNames[i]))
 				continue;
 			++named;
 			root = ids[i];

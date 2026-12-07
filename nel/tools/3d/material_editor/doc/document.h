@@ -345,8 +345,10 @@ public:
 	bool renameSceneNode(TSceneNodeId id, const QString &name, QString *error = nullptr, QStringList *consequences = nullptr);
 	/// The name of a node differs from the load or the last save.
 	bool sceneNodeNameEdited(TSceneNodeId id) const;
-	/// What is to know of the name of a node as it is now: its Instance shape names the shape of the name it had when the file
-	/// was loaded or last saved. Empty when nothing.
+	/// What is to know of the names of the nodes on a node, as they are now: an Instance shape that names the shape of the
+	/// name a node had when the file was loaded or last saved. Said of the node whose Instance shape it is, whether the name
+	/// was its own or that of another node, and of the node that was renamed, for its own Instance shape and for those of
+	/// the other nodes; while the name differs from the file. Empty when nothing.
 	QStringList sceneNodeNameNotes(TSceneNodeId id) const;
 
 	// -----------------------------------------------------------------------------------------

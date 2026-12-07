@@ -2418,6 +2418,148 @@ TEST_F(CUTMtledDocNodeProps, ARenameOfAMorphTargetSaysTheBlendShapeAndItsTrack)
 	session.close(doc);
 }
 
+// The view's shape of a mesh has the blend shapes of its morph targets under the names of the target nodes: after the
+// rename of a target the shape of the mesh is built again and has the blend shape under the new name, without a load, and
+// the undo gives the old name back
+TEST_F(CUTMtledDocNodeProps, TheShapeOfAMeshFollowsTheRenameOfItsMorphTarget)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_MORPH, copy);
+	ASSERT_TRUE(doc);
+	// how many times a shape holds a name as one of its texts (the blend shapes of a mesh are stored with their names)
+	const auto named = [](NL3D::IShape *shape, const std::string &name) {
+		const std::string bytes = shapeBytes(shape);
+		const uint32 length = (uint32)name.size();
+		const std::string text = std::string((const char *)&length, 4) + name;
+		uint count = 0;
+		for (std::string::size_type at = bytes.find(text); at != std::string::npos; at = bytes.find(text, at + 1))
+			++count;
+		return count;
+	};
+	// a target and its mesh that the document knows by names of their own, the mesh built with the blend shape of the target
+	TSceneNodeId target = NoSceneNode;
+	int shape = -1;
+	for (const std::pair<std::string, std::string> &t : libraryMorphTargets(copy))
+	{
+		TSceneNodeId targetNode = NoSceneNode, meshNode = NoSceneNode;
+		uint targetCount = 0, meshCount = 0;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			if (toUtf8(doc->sceneNode(id)->Name) == t.first)
+			{
+				targetNode = id;
+				++targetCount;
+			}
+			if (toUtf8(doc->sceneNode(id)->Name) == t.second)
+			{
+				meshNode = id;
+				++meshCount;
+			}
+		}
+		if (targetCount != 1 || meshCount != 1 || doc->sceneNode(meshNode)->Shapes.size() != 1 || !doc->checkSceneNodeRename(targetNode, "renamed_target"))
+			continue;
+		const int built = doc->sceneNode(meshNode)->Shapes[0];
+		if (!doc->shapes()[built].Shape || named(doc->shapes()[built].Shape, t.first) == 0)
+			continue;
+		target = targetNode;
+		shape = built;
+		break;
+	}
+	ASSERT_NE(NoSceneNode, target) << PROPS_MORPH << " has no mesh the editor builds with the blend shape of a morph target";
+	const std::string targetName = toUtf8(doc->sceneNode(target)->Name);
+	const uint before = named(doc->shapes()[shape].Shape, targetName);
+	ASSERT_EQ(0u, named(doc->shapes()[shape].Shape, "renamed_target"));
+	QString error;
+	ASSERT_TRUE(doc->renameSceneNode(target, "renamed_target", &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	ASSERT_TRUE(doc->shapes()[shape].Shape != nullptr);
+	EXPECT_EQ(before, named(doc->shapes()[shape].Shape, "renamed_target")) << "the shape of the mesh has no blend shape under the new name of its target";
+	EXPECT_EQ(0u, named(doc->shapes()[shape].Shape, targetName)) << "the shape of the mesh has a blend shape under the name its target had";
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ(before, named(doc->shapes()[shape].Shape, targetName));
+	EXPECT_EQ(0u, named(doc->shapes()[shape].Shape, "renamed_target"));
+	session.close(doc);
+}
+
+// An Instance shape that names the shape of the name another node had is said while the name differs from the file, on the
+// node whose Instance shape it is and on the node that was renamed, not only once by the rename
+TEST_F(CUTMtledDocNodeProps, AnInstanceShapeThatNamesTheShapeOfARenamedNodeIsSaidOnBothNodes)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_TREE, copy);
+	ASSERT_TRUE(doc);
+	const TSceneNodeId tree = nodeNamed(doc, "FY_S2_palmtree_A"), helper = nodeNamed(doc, "Dummy01");
+	ASSERT_NE(NoSceneNode, tree);
+	ASSERT_NE(NoSceneNode, helper);
+	const std::vector<TSceneNodeId> onlyHelper(1, helper);
+	QString error;
+	ASSERT_TRUE(doc->setNodeProp(onlyHelper, InstanceShape, CPropValue::fromString("FY_S2_palmtree_A.shape"), 0, &error)) << error.toStdString();
+	EXPECT_TRUE(doc->sceneNodeNameNotes(helper).isEmpty());
+	EXPECT_TRUE(doc->sceneNodeNameNotes(tree).isEmpty());
+	const QString note = "The Instance shape of 'Dummy01' is 'FY_S2_palmtree_A.shape', the shape of 'palm_tree' by the name it had: an instance group places "
+	                     "that shape, not 'palm_tree.shape', which the export writes of 'palm_tree' now. Set the Instance shape of 'Dummy01' again if it is "
+	                     "to follow the name.";
+	const QStringList said = renameWithConsequences(doc, tree, "palm_tree");
+	EXPECT_TRUE(said.contains(note)) << said.join("\n").toStdString();
+	// while the name differs from the file: on the node whose Instance shape it is, and on the node that was renamed
+	EXPECT_EQ(note.toStdString(), doc->sceneNodeNameNotes(helper).join("\n").toStdString());
+	EXPECT_EQ(note.toStdString(), doc->sceneNodeNameNotes(tree).join("\n").toStdString());
+	EXPECT_TRUE(doc->sceneNodeNameNotes(nodeNamed(doc, "FY_S2_palmtreeA_X")).isEmpty());
+	// the Instance shape set again: it names the shape the export writes now, and nothing is to say
+	ASSERT_TRUE(doc->setNodeProp(onlyHelper, InstanceShape, CPropValue::fromString("palm_tree.shape"), 0, &error)) << error.toStdString();
+	EXPECT_TRUE(doc->sceneNodeNameNotes(helper).isEmpty());
+	EXPECT_TRUE(doc->sceneNodeNameNotes(tree).isEmpty());
+	doc->undoStack()->undo();
+	EXPECT_EQ(note.toStdString(), doc->sceneNodeNameNotes(helper).join("\n").toStdString());
+	// the rename undone: the node has the name of the file
+	doc->undoStack()->undo();
+	EXPECT_TRUE(doc->sceneNodeNameNotes(helper).isEmpty());
+	EXPECT_TRUE(doc->sceneNodeNameNotes(tree).isEmpty());
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	session.close(doc);
+}
+
+// The root of a skeleton is found by its name as the skeleton and animation exports find it, in the plan of an export as in
+// what a rename says: a name with a letter that the exports lower to a letter of Bip01, and that Qt does not fold to it, is
+// the root to them, and the plan runs the skeleton export
+TEST_F(CUTMtledDocNodeProps, ThePlanOfAnExportFindsTheRootOfASkeletonAsTheExportsDo)
+{
+	// (the capital I with a dot above, which NeL lowers to i)
+	const std::string dotted = "B\xC4\xB0p01";
+	ASSERT_EQ("bip01", NLMISC::toLower(dotted));
+	ASSERT_NE(0, fromUtf8(dotted).compare("Bip01", Qt::CaseInsensitive)) << "Qt folds the letter too: the name no longer tells the two comparisons apart";
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_SKELETON, copy);
+	ASSERT_TRUE(doc);
+	const TSceneNodeId root = nodeNamed(doc, "Bip01");
+	ASSERT_NE(NoSceneNode, root);
+	QString error;
+	SExportContent content;
+	ASSERT_TRUE(exportContentOf(*doc, content, error)) << error.toStdString();
+	EXPECT_EQ(1, content.Bip01Nodes.size());
+	// (its bone scale reference binds the name of the root to that of another node)
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, root), BoneScale, CPropValue::fromBool(false), 0, &error)) << error.toStdString();
+	// renamed to that name it is the root still: the rename says nothing of a skeleton that is no longer written, and the
+	// plan of an export has the skeleton
+	const QStringList said = renameWithConsequences(doc, root, fromUtf8(dotted));
+	EXPECT_TRUE(holding(said, "The skeleton export").isEmpty()) << said.join("\n").toStdString();
+	EXPECT_TRUE(holding(said, "The animation export").isEmpty()) << said.join("\n").toStdString();
+	content = SExportContent();
+	ASSERT_TRUE(exportContentOf(*doc, content, error)) << error.toStdString();
+	EXPECT_EQ(1, content.Bip01Nodes.size()) << "the plan of an export does not find the root of the skeleton that the exports find";
+	while (doc->undoStack()->canUndo())
+		doc->undoStack()->undo();
+	session.close(doc);
+}
+
 // The sequence of a LOD node through a rename: a node in the LOD list of another has no shape of its own; renamed, with the
 // list that follows it, it has none either, and the edit of its material and the assignment that follow leave its emptied
 // shape emptied, while the shape of the node of the list is built with it and reads its material
