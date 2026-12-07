@@ -74,14 +74,19 @@ protected:
 	 */
 	struct CAStarNodeAccess
 	{
+		// clang-format off
 		sint32	InstanceId;
 		uint16	NodeId;
 		uint16	ThroughChain;
+		/// ThroughChain is a chain of the next node's retriever: an interior entered from the landscape through the
+		/// edge of its exterior mesh, a link that only the interior has (CRetrieverInstance::linkEdgeQuad)
+		bool	IntoInterior;
 
-		CAStarNodeAccess() :InstanceId(-1), NodeId(0xffff), ThroughChain(0xffff) {}
+		CAStarNodeAccess() :InstanceId(-1), NodeId(0xffff), ThroughChain(0xffff), IntoInterior(false) {}
 
 		bool	operator == (const CAStarNodeAccess &node) const { return InstanceId == node.InstanceId && NodeId == node.NodeId; }
 		bool	operator != (const CAStarNodeAccess &node) const { return InstanceId != node.InstanceId || NodeId != node.NodeId; }
+		// clang-format on
 	};
 
 	// clang-format off

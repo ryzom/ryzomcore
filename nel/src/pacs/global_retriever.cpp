@@ -870,6 +870,23 @@ uint32 nextAStarSearch()
 		s_Search = 1;
 	return s_Search;
 }
+
+/// A way from a surface of the landscape into an interior. The interior links a border chain to the landscape surface
+/// under the edge of its exterior mesh (CRetrieverInstance::linkEdgeQuad), a door, a city gate or the end of a bridge;
+/// the landscape has no chain back, so the path search went out of interiors but never into them.
+struct CInteriorEntry
+{
+	uint32 Key; // the landscape instance and surface (makeInteriorEntryKey)
+	sint32 Interior;
+	uint16 BorderChain;
+
+	bool operator<(const CInteriorEntry &other) const { return Key < other.Key; }
+};
+
+inline uint32 makeInteriorEntryKey(sint32 instanceId, uint16 surfaceId)
+{
+	return ((uint32)instanceId << 16) | surfaceId;
+}
 } // anonymous namespace
 
 bool NLPACS::CGlobalRetriever::prepareAStarNode(sint32 instanceId, sint32 surfaceId) const
@@ -938,6 +955,7 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 	beginInfo.Parent.InstanceId = -1;
 	beginInfo.Parent.NodeId = 0;
 	beginInfo.Parent.ThroughChain = 0;
+	beginInfo.Parent.IntoInterior = false;
 	beginInfo.Cost = 0;
 	// the heuristic of every node is its distance to the end position: the start's was to the centre of the end
 	// surface, often more than what a way back to it costs, and the start then got a parent and the path a loop
@@ -950,6 +968,29 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 
 	uint	i;
 	// clang-format on
+
+	// the ways into the interiors, from the links of their border chains to the landscape (see CInteriorEntry)
+	vector<CInteriorEntry> interiorEntries;
+	for (i = 0; i < _Instances.size(); ++i)
+	{
+		const CRetrieverInstance &interior = _Instances[i];
+		if (interior.getInstanceId() < 0 || interior.getType() != CLocalRetriever::Interior)
+			continue;
+		const vector<CRetrieverInstance::CLink> &links = interior.getBorderChainLinks();
+		for (uint b = 0; b < links.size(); ++b)
+		{
+			// a link of linkEdgeQuad has no chain on the other side
+			const CRetrieverInstance::CLink &lnk = links[b];
+			if (lnk.Instance == 0xFFFF || lnk.SurfaceId == 0xFFFF || lnk.ChainId != 0xFFFF || lnk.BorderChainId != 0xFFFF)
+				continue;
+			CInteriorEntry entry;
+			entry.Key = makeInteriorEntryKey(lnk.Instance, lnk.SurfaceId);
+			entry.Interior = (sint32)i;
+			entry.BorderChain = (uint16)b;
+			interiorEntries.push_back(entry);
+		}
+	}
+	sort(interiorEntries.begin(), interiorEntries.end());
 
 	for(;;)
 	{
@@ -1011,8 +1052,8 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 			{
 				CRetrieverInstance							&instance = _Instances[path[i].InstanceId];
 				const CLocalRetriever						&retriever = _RetrieverBank->getRetriever(instance.getRetrieverId());
-				nlinfo("pathNode %d = (Inst=%d, Node=%d, Through=%d)", i, path[i].InstanceId, path[i].NodeId, path[i].ThroughChain);
-				if (path[i].ThroughChain != 0xffff)
+				nlinfo("pathNode %d = (Inst=%d, Node=%d, Through=%d%s)", i, path[i].InstanceId, path[i].NodeId, path[i].ThroughChain, path[i].IntoInterior ? " of the next instance" : "");
+				if (path[i].ThroughChain != 0xffff && !path[i].IntoInterior)
 				{
 					const CChain								&chain = retriever.getChain(path[i].ThroughChain);
 					nlinfo("   chain: left=%d right=%d", chain.getLeft(), chain.getRight());
@@ -1044,12 +1085,42 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 		if (PacsPathVerbose)
 			nlinfo("examine node (instance=%d,surf=%d,cost=%g)", node.InstanceId, node.NodeId, inst._NodesInformation[node.NodeId].Cost);
 
-		for (i=0; i<chains.size(); ++i)
+		// after the chains of a surface of the landscape, the ways from it into interiors
+		vector<CInteriorEntry>::const_iterator entryIt = interiorEntries.end();
+		uint entries = 0;
+		if (inst.getType() == CLocalRetriever::Landscape && !interiorEntries.empty())
 		{
-			sint32	nextNodeId = chains[i].Surface;
+			CInteriorEntry key;
+			key.Key = makeInteriorEntryKey(node.InstanceId, node.NodeId);
+			pair<vector<CInteriorEntry>::const_iterator, vector<CInteriorEntry>::const_iterator> range = equal_range(interiorEntries.begin(), interiorEntries.end(), key);
+			entryIt = range.first;
+			entries = (uint)(range.second - range.first);
+		}
+
+		for (i = 0; i < chains.size() + entries; ++i)
+		{
+			const bool intoInterior = (i >= chains.size());
+			sint32 nextNodeId = intoInterior ? 0 : chains[i].Surface;
+			uint16 throughChain = intoInterior ? 0 : (uint16)(chains[i].Chain);
 			CRetrieverInstance::CAStarNodeAccess		nextNode;
 
-			if (CChain::isBorderChainId(nextNodeId))
+			if (intoInterior)
+			{
+				// the surface of the interior's border chain, which is the chain crossed (one of the interior's)
+				const CInteriorEntry &entry = *(entryIt + (i - chains.size()));
+				nextInstance = &_Instances[entry.Interior];
+				if (nextInstance->getRetrieverId() < 0 || !_RetrieverBank->isLoaded(nextInstance->getRetrieverId()))
+					continue;
+				nextRetriever = &(_RetrieverBank->getRetriever(nextInstance->getRetrieverId()));
+				if (entry.BorderChain >= nextRetriever->getBorderChains().size())
+					continue;
+				throughChain = nextRetriever->getBorderChains()[entry.BorderChain];
+				nextNode.InstanceId = entry.Interior;
+				nextNode.NodeId = (uint16)nextRetriever->getChain(throughChain).getLeft();
+				if (!prepareAStarNode(nextNode.InstanceId, nextNode.NodeId))
+					continue;
+			}
+			else if (CChain::isBorderChainId(nextNodeId))
 			{
 				// if the chain points to another retriever
 
@@ -1123,7 +1194,8 @@ void		NLPACS::CGlobalRetriever::findAStarPath(const NLPACS::UGlobalPosition &beg
 			nextInfo.Search = search;
 			nextInfo.List = CRetrieverInstance::CAStarNodeInfo::Open;
 			nextInfo.Parent = node;
-			nextInfo.Parent.ThroughChain = (uint16)(chains[i].Chain);
+			nextInfo.Parent.ThroughChain = throughChain;
+			nextInfo.Parent.IntoInterior = intoInterior;
 			nextInfo.Cost = nextCost;
 			nextInfo.F = nextF;
 
@@ -1257,14 +1329,17 @@ bool	NLPACS::CGlobalRetriever::findPath(const NLPACS::UGlobalPosition &begin,
 			// the end of the path: where the line crosses it, if it does. The middle of the chain, taken before,
 			// made a detour of the length of the chain wherever a long boundary lies across the way (the ground of a
 			// village has many such boundaries between surfaces, which are not walls).
-			const CChain			&chain = retriever.getChain(astarPath[i].ThroughChain);
-			CVector2f s(surf.Start.Estimation);
-			CVector2f e(_Instances[surf.InstanceId].getLocalPosition(getGlobalPosition(end)));
+			// Into an interior from the landscape, the chain is the interior's, and the search is made in its axis.
+			const CRetrieverInstance &chainInstance = _Instances[astarPath[i].IntoInterior ? astarPath[i + 1].InstanceId : surf.InstanceId];
+			const CLocalRetriever &chainRetriever = _RetrieverBank->getRetriever(chainInstance.getRetrieverId());
+			const CChain &chain = chainRetriever.getChain(astarPath[i].ThroughChain);
+			CVector2f s(astarPath[i].IntoInterior ? chainInstance.getLocalPosition(_Instances[surf.InstanceId].getGlobalPosition(surf.Start.Estimation)) : surf.Start.Estimation);
+			CVector2f e(chainInstance.getLocalPosition(getGlobalPosition(end)));
 			float bestDistance = 1.0e30f, bestAlong = 1.0e30f;
 			CVector2f best(0.0f, 0.0f);
 			for (j = 0; j < chain.getSubChains().size(); ++j)
 			{
-				const COrderedChain &ochain = retriever.getOrderedChain(chain.getSubChain(j));
+				const COrderedChain &ochain = chainRetriever.getOrderedChain(chain.getSubChain(j));
 				uint k;
 				for (k = 0; k + 1 < ochain.getVertices().size(); ++k)
 				{
@@ -1281,6 +1356,8 @@ bool	NLPACS::CGlobalRetriever::findPath(const NLPACS::UGlobalPosition &begin,
 			}
 			surf.End.Surface = astarPath[i].NodeId;
 			surf.End.Estimation = CVector(best.x, best.y, 0.0f);
+			if (astarPath[i].IntoInterior)
+				surf.End.Estimation = _Instances[surf.InstanceId].getLocalPosition(chainInstance.getGlobalPosition(surf.End.Estimation));
 		}
 		ThisChainTicks += (CTime::getPerformanceTime()-chainStart);
 

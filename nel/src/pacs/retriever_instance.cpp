@@ -110,6 +110,15 @@ bool NLPACS::CRetrieverInstance::initNodesInformation(const CLocalRetriever &ret
 	for (i = 0; i < _NodesInformation.size(); ++i)
 	{
 		CVector pos = getGlobalPosition(retriever.getSurfaces()[i].getCenter());
+		// A surface of no area may have a centre that is not a number (one of an inn of the Fyros data). The costs of the
+		// path search through it were not a number either, and a node never reached at a lower cost was put back in the
+		// open list for ever: the search hung. It takes the centre of the instance.
+		if (!NLMISC::isValidDouble(pos.x) || !NLMISC::isValidDouble(pos.y))
+		{
+			nlwarning("ASSET ERROR: surface %u of local retriever '%s' (instance %d) has no valid centre, the path search takes the centre of the instance", i,
+			    retriever.getIdentifier().c_str(), _InstanceId);
+			pos = _BBox.getCenter();
+		}
 		_NodesInformation[i].Position = CVector2f(pos.x, pos.y);
 	}
 	return true;
