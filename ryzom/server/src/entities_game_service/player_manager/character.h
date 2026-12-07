@@ -2814,6 +2814,10 @@ public:
 	/// reset temp inventory mode
 	void leaveTempInventoryMode();
 
+	/// send the temp inventory mode to the client again, unchanged: the client then shows its temp inventory window as
+	/// the server has it again, over a window it opened or cleared itself (it opens one for the crafted item of a craft)
+	void resendTempInventoryMode();
+
 	// End of methods from "character_inventory_manipulation.h"
 	////////////////////////////////////////////////////////////////
 	
@@ -3028,7 +3032,7 @@ private:
 	bool abortExchangeIfTooFar(const CCharacter *trader);
 
 	/// end the exchange with trader and tell both why when one of them moved away from where it began, or when they are
-	/// too far apart while one of them does not hold the exchange's static action, return true if it ended
+	/// too far apart, return true if it ended
 	bool abortExchangeIfApart(CCharacter *trader);
 
 	/// whether this player holds a player exchange as its static action, which watches the player's moves

@@ -3367,6 +3367,15 @@ void CCharacter::leaveTempInventoryMode()
 }
 
 // ****************************************************************************
+void CCharacter::resendTempInventoryMode()
+{
+	// The client copies the temp inventory it received over the one it shows whenever a value of the inventory
+	// arrives (once the item moves it made itself are acknowledged), also the values it changed itself (the items it
+	// cleared, the mode it set), so one value sent again is enough for it to show the window as the server has it
+	CBankAccessor_PLR::getINVENTORY().getTEMP().setTYPE(_PropertyDatabase, (uint8)tempInventoryMode(), true);
+}
+
+// ****************************************************************************
 bool CCharacter::wearRightHandItem(float wearFactor)
 {
 	CGameItemPtr item = getRightHandItem();

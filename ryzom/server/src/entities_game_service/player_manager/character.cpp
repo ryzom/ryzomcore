@@ -11656,10 +11656,9 @@ bool CCharacter::abortExchangeIfTooFar(const CCharacter *trader)
 //-----------------------------------------------
 bool CCharacter::abortExchangeIfApart(CCharacter *trader)
 {
-	// A trader who moves further than the static action tolerance from where the exchange began ends it. This comes
-	// before the distance between the two: an exchange begins with them up to MaxTalkingDistSquare apart (players
-	// stand a few metres apart), so a trader walking away from the other passes that distance first, and a character
-	// tick comes only every 8 to 16 game cycles, in which a running trader passes both.
+	// A trader who moves further than the static action tolerance from where the exchange began ends it, and both are
+	// told who moved. This comes before the distance between the two: a character tick comes only every 8 to 16 game
+	// cycles, in which a running trader can pass both.
 	if (m_ExchangeStaticAction && !holdsExchangeStaticAction())
 	{
 		// the static action lasts until the exchange ends: without it, only the distance ends the exchange. Not in
@@ -11684,9 +11683,8 @@ bool CCharacter::abortExchangeIfApart(CCharacter *trader)
 		return true;
 	}
 
-	// the static actions of both bound the distance between them; without one, the distance is what ends it
-	if (held && traderHeld)
-		return false;
+	// The talking distance bounds the distance between them also while both hold the static action: two traders who
+	// each stepped less than its tolerance, the opposite ways, can be nearly twice that tolerance apart
 	return abortExchangeIfTooFar(trader);
 }
 

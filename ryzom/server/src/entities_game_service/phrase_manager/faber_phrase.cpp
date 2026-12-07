@@ -239,6 +239,15 @@ bool CFaberPhrase::validate()
 		return false;
 	}
 
+	// The crafted item goes to the temporary inventory. While that holds the items of another window (a loot, a
+	// quartering, a forage), the craft is refused before its materials are locked, and that window stays as it is.
+	// This is checked again when the craft ends, just before the item is made.
+	if (!c->canEnterTempInventoryMode(TEMP_INV_MODE::Craft))
+	{
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "CANT_CRAFT_TEMP_INVENTORY_IN_USE");
+		return false;
+	}
+
 	// check right hand item is a crafting tool
 	CGameItemPtr rightHandItem = c->getRightHandItem();
 	if (rightHandItem == NULL || rightHandItem->getStaticForm() == NULL || rightHandItem->getStaticForm()->Family != ITEMFAMILY::CRAFTING_TOOL)
@@ -747,8 +756,15 @@ void CFaberPhrase::stop()
 		PHRASE_UTILITIES::sendUpdateBehaviour( _ActorRowId, MBEHAV::FABER_END );
 	}
 
-	// The client opens its temporary inventory window for the crafted item as it sends the craft, refused or not
-	player->sendCloseTempInventoryImpulsion();
+	// The client opens its temporary inventory window for the crafted item as it sends the craft, refused or not, over
+	// what the window showed. Closing it takes every item of the temporary inventory into the bag, so it is closed
+	// only when it is the window of a craft. The window of a loot, a quartering or a forage, which refused the craft,
+	// stays open with its items: the client is sent its mode again, which makes it show the window as the server has it.
+	const TEMP_INV_MODE::TInventoryMode tempInvMode = player->tempInventoryMode();
+	if (tempInvMode == TEMP_INV_MODE::Craft || tempInvMode == TEMP_INV_MODE::Unknown)
+		player->sendCloseTempInventoryImpulsion();
+	else
+		player->resendTempInventoryMode();
 
 	// send message
 	PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FABER_CANCEL");
