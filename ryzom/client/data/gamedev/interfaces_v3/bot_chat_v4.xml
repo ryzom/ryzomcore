@@ -83,7 +83,7 @@
 
 <group id="bot_chat_player_gift" style="bot_chat_window" posref="BL TL" min_w="212" max_w="212" w="212" x="352" y="200" active="false" max_h="208"
 	on_active="proc" on_active_params="memorize_inventory_state"
-	on_deactive="restore_inventory_state"
+	on_deactive="proc" on_deactive_params="restore_inventory_state"
 	title="uiBotChatOffer"
 >
 	<group id="header_opened" h="188" w="196" x="16" y="-8" posref="TL TL">
