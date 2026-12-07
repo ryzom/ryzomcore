@@ -311,10 +311,11 @@ namespace CHARSYNC
 			playerCharacter->setCharName(newName);
 			playerCharacter->update(_RingDB);
 
-			// inform EGS that the character is renamed
+			// inform EGS that the character is renamed (a player of the character who is at the character selection
+			// gets the list again, with the new name)
 			CNameUnifierClientProxy::broadcast_characterRenamed(
-				_UnifierClients.begin(), _UnifierClients.end(), 
-				this, playerCharId, CShardNames::getInstance().makeFullName(newName, playerSessionId), false);
+				_UnifierClients.begin(), _UnifierClients.end(),
+				this, playerCharId, CShardNames::getInstance().makeFullName(newName, playerSessionId), true);
 
 			// all done. New name will be dispatched at next module update 
 			return true;

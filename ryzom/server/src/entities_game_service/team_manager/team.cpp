@@ -1238,17 +1238,15 @@ void CTeam::updateMembersDb()
 
 		CCharacter * ch1 = PlayerManager.getOnlineChar( (*it) );
 
-		if (ch1->getId() == _LeaderId)
-		{
-			CBankAccessor_PLR::getGROUP().setLEADER_INDEX(ch1->_PropertyDatabase, 0xf);
-		}
-		else 
-		{
-			CBankAccessor_PLR::getGROUP().setLEADER_INDEX(ch1->_PropertyDatabase, 0);
-		}
 		///\todo log if nothing
 		if (ch1)
 		{
+			// the leader is first in the list: the others see it in their first slot
+			if (ch1->getId() == _LeaderId)
+				CBankAccessor_PLR::getGROUP().setLEADER_INDEX(ch1->_PropertyDatabase, 0xf);
+			else
+				CBankAccessor_PLR::getGROUP().setLEADER_INDEX(ch1->_PropertyDatabase, 0);
+
 			for (std::list<NLMISC::CEntityId>::iterator it2 = _TeamMembers.begin() ; it2 != _TeamMembers.end() ; ++it2)
 			{
 				if ( (*it) == (*it2) )
