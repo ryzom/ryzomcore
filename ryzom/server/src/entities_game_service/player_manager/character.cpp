@@ -384,6 +384,7 @@ CCharacter::CCharacter():	CEntityBase(false),
 
 	_NbStaticActiveEffects  = 0;
 	_StaticActionInProgress = false;
+	_StaticActionType = STATIC_ACT_TYPES::Unknown;
 
 	_NbUserChannels = 0;
 
@@ -11662,8 +11663,8 @@ bool CCharacter::abortExchangeIfApart(CCharacter *trader)
 	if (m_ExchangeStaticAction && !holdsExchangeStaticAction())
 	{
 		// the static action lasts until the exchange ends: without it, only the distance ends the exchange. Not in
-		// progress with the type Unknown is what staticActionInProgress(false) leaves: the end of another action (a
-		// phrase's end or stop, a quartering before it ended the exchange) cleared it without ending the exchange
+		// progress with the type Unknown is what staticActionInProgress(false) leaves: the end of another action
+		// cleared it without ending the exchange (the ends of phrases and quartering end only their own now)
 		const char *how = _StaticActionInProgress
 		    ? "another static action took its place"
 		    : (_StaticActionType == STATIC_ACT_TYPES::Unknown ? "the end of another action cleared it" : "it was cancelled");
@@ -12843,6 +12844,17 @@ void CCharacter::staticActionInProgress(bool flag,STATIC_ACT_TYPES::TStaticActTy
 } // staticActionInProgress //
 
 //-----------------------------------------------
+// endStaticActionOfType:
+//-----------------------------------------------
+void CCharacter::endStaticActionOfType(STATIC_ACT_TYPES::TStaticActTypes type)
+{
+	// Starting a static action cancels the one in progress, which ends it with its own type still set. Another type
+	// here is the static action of another action: a phrase that failed its first validation never started its own.
+	if (_StaticActionType == type)
+		staticActionInProgress(false);
+} // endStaticActionOfType //
+
+//-----------------------------------------------
 // buildMissionList
 //-----------------------------------------------
 void CCharacter::buildMissionList( CCreature * creature,uint16 sessionId )
@@ -13676,7 +13688,7 @@ void CCharacter::refuseMissionOptionNotNow(const CCreature *bot)
 
 	// the client opens its gift window as it sends a gift option, and the AI stopped the bot for the chat
 	endBotChat();
-	staticActionInProgress(false);
+	endStaticActionOfType(STATIC_ACT_TYPES::BotChat);
 }
 
 //-----------------------------------------------

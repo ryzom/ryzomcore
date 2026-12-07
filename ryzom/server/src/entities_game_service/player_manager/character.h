@@ -1351,6 +1351,11 @@ public:
 	/// set the static action flag
 	void staticActionInProgress(bool flag, STATIC_ACT_TYPES::TStaticActTypes type = STATIC_ACT_TYPES::Neutral);
 
+	/// End the static action in progress if it is of this type. The end of an action ends only its own static action,
+	/// not one another action holds (an exchange accepted meanwhile, a loot, a bot chat): a phrase that fails its first
+	/// validation ends without having started one.
+	void endStaticActionOfType(STATIC_ACT_TYPES::TStaticActTypes type);
+
 	/// receibed emote from client
 	void setEmote( MBEHAV::EBehaviour emote );
 

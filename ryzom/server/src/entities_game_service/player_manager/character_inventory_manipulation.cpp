@@ -419,13 +419,15 @@ void CCharacter::itemPickup( const NLMISC::CEntityId& entity, bool harvest )
 						
 						endHarvest(false);
 
-						// Quartering is another action: it ends an exchange with a player as the other actions do (a
-						// loot of the corpse does, cancelStaticActionInProgress). The static action ended next is the
-						// one of a loot that endHarvest closed; without this, it was the exchange's, and the exchange
-						// stayed open
-						if (isExchanging() && _CurrentInterlocutor.getType() == RYZOMID::player)
-							abortExchange(ExchangeEndOtherAction);
-						staticActionInProgress( false );
+						// Quartering is another action: like a loot (pickUpItem), it cancels the action in progress,
+						// whatever holds the static action: the loot that endHarvest has just closed, an exchange with a
+						// player (ended for both with the other action lines), a cast, a forage action, a craft, a bot
+						// chat. Clearing only the static action left those running without it
+						if (staticActionInProgress() || (isExchanging() && _CurrentInterlocutor.getType() == RYZOMID::player))
+							cancelStaticActionInProgress();
+						// The quartering holds no static action of its own: processStaticAction bounds its moves
+						// (_HarvestOpened) by the type, which the cancel leaves as it was. Nothing holds one now
+						staticActionInProgress(false);
 
 						
 						openHarvest();

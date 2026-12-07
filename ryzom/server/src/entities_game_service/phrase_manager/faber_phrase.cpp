@@ -362,7 +362,7 @@ void  CFaberPhrase::execute()
 	_ExecutionEndDate  = time + _FaberTime ;
 
 	player->setCurrentAction(CLIENT_ACTION_TYPE::Faber,_ExecutionEndDate);
-	player->staticActionInProgress(true);
+	player->staticActionInProgress(true, STATIC_ACT_TYPES::Faber);
 
 	// set behaviour
 	PHRASE_UTILITIES::sendUpdateBehaviour( _ActorRowId, MBEHAV::FABER );
@@ -715,7 +715,7 @@ void CFaberPhrase::end()
 
 	player->unlockFaberRms();
 	player->clearCurrentAction();
-	player->staticActionInProgress(false);
+	player->endStaticActionOfType(STATIC_ACT_TYPES::Faber);
 	//player->sendCloseTempInventoryImpulsion();
 
 	// set behaviour
@@ -736,7 +736,7 @@ void CFaberPhrase::stop()
 
 	player->unlockFaberRms();
 	player->clearCurrentAction();
-	player->staticActionInProgress(false);
+	player->endStaticActionOfType(STATIC_ACT_TYPES::Faber);
 	player->sendCloseTempInventoryImpulsion();
 
 	// set behaviour

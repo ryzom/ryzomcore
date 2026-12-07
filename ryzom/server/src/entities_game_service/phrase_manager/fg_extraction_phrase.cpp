@@ -696,7 +696,7 @@ void CFgExtractionPhrase::end()
 		return;
 
 	player->clearCurrentAction();
-	player->staticActionInProgress(false);
+	player->endStaticActionOfType(STATIC_ACT_TYPES::Forage);
 
 	//egs_feinfo( "Forage phrase end" );
 }
@@ -714,7 +714,7 @@ void CFgExtractionPhrase::stop()
 		return;
 
 	player->clearCurrentAction();
-	player->staticActionInProgress(false);
+	player->endStaticActionOfType(STATIC_ACT_TYPES::Forage);
 
 	// Set behaviour, only if execute() was called (no animation if stop() called after the first validate())
 	// Also must stop forage if the current behaviour is a Forage one

@@ -1843,7 +1843,7 @@ void CMagicPhrase::stop()
 		{
 			CCharacter *player = dynamic_cast<CCharacter*> (entity);
 			if (player)
-				player->staticActionInProgress(false);
+				player->endStaticActionOfType(STATIC_ACT_TYPES::Casting);
 		}
 	}
 
@@ -1867,7 +1867,7 @@ void CMagicPhrase::end()
 		{
 			CCharacter *player = dynamic_cast<CCharacter*> (entity);
 			if (player)
-				player->staticActionInProgress(false);
+				player->endStaticActionOfType(STATIC_ACT_TYPES::Casting);
 		}
 	}
 } // end //

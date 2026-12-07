@@ -30,6 +30,7 @@ namespace STATIC_ACT_TYPES
 		BotChat,
 		Teleport,
 		Mount,
+		Faber,
 		Unknown,
 	};
 }

@@ -1757,7 +1757,7 @@ inline void CMissionManager::closeDynChat( CCharacter * user, const TDataSetRow 
 	// clearing it would orphan that window: its end could no longer clean it up
 	if (user->getBotChatType() == BOTCHATTYPE::UnknownFlag && !user->hasBotGift() && user->getCurrentInterlocutor() == TheDataset.getEntityId(botRow))
 	{
-		user->staticActionInProgress(false);
+		user->endStaticActionOfType(STATIC_ACT_TYPES::BotChat);
 		user->setCurrentInterlocutor(CEntityId::Unknown);
 	}
 	CMessage msgout( "IMPULSION_ID" );
