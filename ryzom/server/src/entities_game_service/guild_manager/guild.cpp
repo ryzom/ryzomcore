@@ -781,7 +781,7 @@ bool CGuild::processMissionEvent( CMissionEvent & event, TAIAlias alias)
 {
 	std::list<CMissionEvent*> listEvents;
 	listEvents.push_back(&event);
-	const bool processed = processGuildMissionEvent(listEvents, alias);
+	const bool processed = processGuildMissionEvent(listEvents, alias, NULL);
 
 	// The event is the caller's. The events its processing added (the MissionDone of a mission it ended, the missions
 	// it spawned) are allocated on the heap: they go to a member online, whose missions, team and guild see them as
@@ -814,14 +814,14 @@ CCharacter *CGuild::getMissionEventsMember() const
 }
 
 //----------------------------------------------------------------------------
-bool CGuild::processGuildMissionEvent(std::list< CMissionEvent *> & eventList, TAIAlias missionAlias)
+bool CGuild::processGuildMissionEvent(std::list<CMissionEvent *> &eventList, TAIAlias missionAlias, CCharacter *member)
 {
 	for (uint i = 0; i < _Missions.size(); i++ )
 	{
 		nlassert( _Missions[i] );
 		if ( missionAlias == CAIAliasTranslator::Invalid	|| _Missions[i]->getTemplateId() == missionAlias )
 		{
-			if ( processGuildMissionStepEvent( eventList, _Missions[i]->getTemplateId() ,0xFFFFFFFF) )
+			if (processGuildMissionStepEvent(eventList, _Missions[i]->getTemplateId(), 0xFFFFFFFF, member))
 				return true;
 		}
 	}
@@ -829,7 +829,7 @@ bool CGuild::processGuildMissionEvent(std::list< CMissionEvent *> & eventList, T
 }
 
 //----------------------------------------------------------------------------
-bool CGuild::processGuildMissionStepEvent(std::list< CMissionEvent*> & eventList, TAIAlias missionAlias, uint32 stepIndex)
+bool CGuild::processGuildMissionStepEvent(std::list<CMissionEvent *> &eventList, TAIAlias missionAlias, uint32 stepIndex, CCharacter *member)
 {
 	CMissionGuild * mission = getMissionByAlias( missionAlias );
 	if (!mission )
@@ -837,8 +837,17 @@ bool CGuild::processGuildMissionStepEvent(std::list< CMissionEvent*> & eventList
 		nlwarning("invalid missionAlias");
 		return false;
 	}
-	// I don't know if i should pass _EId to this function
-	CMissionEvent::TResult result = mission->processEvent(TheDataset.getDataSetRow(getHighestGradeOnlineUser()) /*TheDataset.getDataSetRow( _EId)*/ ,eventList,stepIndex );
+	// The steps see the member whose event it is (the one who visits, casts or talks), and the actions give that member
+	// what they give one member. An event of no member is seen as one of a member online (the highest grade member, who
+	// can be offline, was taken here for every event)
+	CCharacter *eventsUser = (member != NULL) ? member : getMissionEventsMember();
+	const TDataSetRow userRow = (eventsUser != NULL) ? eventsUser->getEntityRowId() : TDataSetRow();
+	NLMISC::CRefPtr<CMissionBaseBehaviour> missionRef = mission;
+	mission->setActingMember((member != NULL) ? member->getId() : NLMISC::CEntityId::Unknown);
+	CMissionEvent::TResult result = mission->processEvent(userRow, eventList, stepIndex);
+	// the processing can remove the mission
+	if (missionRef != nullptr)
+		mission->setActingMember(NLMISC::CEntityId::Unknown);
 	if ( result == CMissionEvent::Nothing )
 		return false;
 	else if ( result == CMissionEvent::MissionFailed )

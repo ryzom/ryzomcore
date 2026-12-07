@@ -220,6 +220,15 @@ void CMissionGuild::forceSuccess()
 }
 
 //----------------------------------------------------------------------------
+CCharacter *CMissionGuild::getReceivingMember()
+{
+	CCharacter *user = (_ActingMember != NLMISC::CEntityId::Unknown) ? PlayerManager.getOnlineChar(_ActingMember) : NULL;
+	if (user == NULL && _Taker != NLMISC::CEntityId::Unknown)
+		user = PlayerManager.getOnlineChar(_Taker);
+	return user;
+}
+
+//----------------------------------------------------------------------------
 CCharacter* CMissionGuild::getMainEntity()
 {
 	CGuild * guild = CGuildManager::getInstance()->getGuildFromId( _GuildId );

@@ -201,8 +201,10 @@ public:
 	/// the member online who processes the events that the guild's missions add (allocated on the heap): the highest
 	/// grade, or the first member online. NULL when no member is online
 	CCharacter *getMissionEventsMember() const;
-	bool processGuildMissionEvent(std::list< CMissionEvent * > & eventList, TAIAlias missionAlias );
-	bool processGuildMissionStepEvent(std::list< CMissionEvent* > & eventList, TAIAlias missionAlias, uint32 stepIndex);
+	/// process the event of a member (member) for the guild's missions; member is NULL for an event of no member (the end of
+	/// a guild mission): the steps then see the member of getMissionEventsMember
+	bool processGuildMissionEvent(std::list<CMissionEvent *> &eventList, TAIAlias missionAlias, CCharacter *member);
+	bool processGuildMissionStepEvent(std::list<CMissionEvent *> &eventList, TAIAlias missionAlias, uint32 stepIndex, CCharacter *member);
 	CMissionGuild* getMissionByAlias( TAIAlias missionAlias );
 	bool isMissionSuccessfull(TAIAlias alias);
 	void sendDynamicMessageToMembers(const std::string &msgName, const TVectorParamCheck &params, const std::set<NLMISC::CEntityId> &excluded) const;

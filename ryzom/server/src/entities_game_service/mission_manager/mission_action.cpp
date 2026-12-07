@@ -298,15 +298,131 @@ static bool failIfInventoryIsFull(CMission *instance)
 	return false;
 }
 
-// The guild storage is in the guild's building: a guild without one has no storage a mission can give items to. Says so
-// with a warning
-static bool hasGuildStorage(CGuild *guild, CMission *instance, const char *action)
+// The guild storage is reached in the guild's building or in the zone of an outpost the guild owns
+// (CGuild::canAccessToGuildInventory): a guild with neither has no storage its members can reach
+static bool guildHasStorage(CGuild *guild)
 {
 	if (guild->getBuilding() != CAIAliasTranslator::Invalid)
 		return true;
-	nlwarning("<MISSIONS> %s : guild in mission %s: guild %u has no building, so no storage: the items are not given", action,
-	    CPrimitivesParser::aliasToString(instance->getTemplateId()).c_str(), guild->getId());
+	std::vector<TAIAlias> ownedOutposts;
+	guild->getOwnedOutposts(ownedOutposts);
+	return !ownedOutposts.empty();
+}
+
+// A guild without a storage its members can reach gets no item from a mission. Says so with a warning
+static bool hasGuildStorage(CGuild *guild, CMission *instance, const char *action)
+{
+	if (guildHasStorage(guild))
+		return true;
+	nlwarning("<MISSIONS> %s : guild in mission %s: guild %u has neither a building nor an outpost, so no storage: the items are not given",
+	    action, CPrimitivesParser::aliasToString(instance->getTemplateId()).c_str(), guild->getId());
 	return false;
+}
+
+// The characters that receive the items of recv_item and recv_named_item, in entities. A solo mission gives them to its
+// character, or with the group option to each member of its team; a team mission to the leader of its team, or with the
+// group option to each member. A guild mission gives them to the member whose event ended the step, else to the member
+// who took it, or with the group option to each member online; when none of them is online they go to the guild storage.
+// Returns true when the items go to the guild storage (the guild option, or that case of a guild mission): entities are
+// then the characters told about it
+static bool getItemReceivers(CMission *instance, bool group, bool guild, std::vector<TDataSetRow> &entities)
+{
+	entities.clear();
+	instance->getEntities(entities);
+	if (guild)
+		return true;
+	CMissionGuild *guildMission = dynamic_cast<CMissionGuild *>(instance);
+	if (guildMission != NULL)
+	{
+		if (!group)
+		{
+			CCharacter *receiver = guildMission->getReceivingMember();
+			if (receiver == NULL)
+				return true;
+			entities.assign(1, receiver->getEntityRowId());
+		}
+		return entities.empty();
+	}
+	if (entities.empty())
+		return false;
+	CCharacter *user = PlayerManager.getChar(entities[0]);
+	CTeam *team = (user != NULL) ? TeamManager.getRealTeam(user->getTeamId()) : NULL;
+	if (team == NULL)
+		return false;
+	if (dynamic_cast<CMissionSolo *>(instance) != NULL)
+	{
+		if (group)
+		{
+			entities.clear();
+			for (list<CEntityId>::const_iterator it = team->getTeamMembers().begin(); it != team->getTeamMembers().end(); ++it)
+				entities.push_back(TheDataset.getDataSetRow(*it));
+		}
+	}
+	else if (!group)
+	{
+		entities.assign(1, TheDataset.getDataSetRow(team->getLeader()));
+	}
+	return false;
+}
+
+// The one character of a team or guild mission that gets what an action gives without its group option, in entities: the
+// leader of the team, or the member of a guild mission that getReceivingMember names (it was the team leader of an
+// arbitrary member online). Returns false when that member of a guild mission is offline: nothing is given, with a warning
+static bool selectOneReceiver(CMission *instance, std::vector<TDataSetRow> &entities, const char *action)
+{
+	CMissionGuild *guildMission = dynamic_cast<CMissionGuild *>(instance);
+	if (guildMission != NULL)
+	{
+		CCharacter *receiver = guildMission->getReceivingMember();
+		if (receiver == NULL)
+		{
+			nlwarning("<MISSIONS> %s : guild mission %s: neither the member whose event ended the step nor the member who took the mission is online, nothing is given",
+			    action, CPrimitivesParser::aliasToString(instance->getTemplateId()).c_str());
+			entities.clear();
+			return false;
+		}
+		entities.assign(1, receiver->getEntityRowId());
+		return true;
+	}
+	CCharacter *user = PlayerManager.getChar(entities[0]);
+	CTeam *team = (user != NULL) ? TeamManager.getRealTeam(user->getTeamId()) : NULL;
+	if (team != NULL)
+		entities.assign(1, TheDataset.getDataSetRow(team->getLeader()));
+	return true;
+}
+
+// Whether one of the characters has room in its bag for the items (what its temporary inventory holds counts as taken):
+// the items of a group fail only when none of its members has room
+static bool hasRoomForItems(const std::vector<TDataSetRow> &entities, sint16 neededSlotCount, uint32 neededBulk)
+{
+	for (uint i = 0; i < entities.size(); i++)
+	{
+		CCharacter *user = PlayerManager.getChar(entities[i]);
+		if (user == NULL)
+			continue;
+		CInventoryPtr invBag = user->getInventory(INVENTORIES::bag);
+		sint16 freeSlotcount = invBag->getFreeSlotCount();
+		uint32 maxBulk = invBag->getMaxBulk();
+
+		CInventoryPtr invTemp = user->getInventory(INVENTORIES::temporary);
+		if (invTemp)
+		{
+			freeSlotcount -= invTemp->getUsedSlotCount();
+			maxBulk -= invTemp->getInventoryBulk();
+		}
+
+		if ((neededSlotCount <= freeSlotcount) && (neededBulk + invBag->getInventoryBulk() <= maxBulk))
+			return true;
+	}
+	return false;
+}
+
+// Whether the guild the items of an action go to has no storage its members can reach, without the warning of
+// hasGuildStorage: for the check made before a mission starts
+static bool guildStorageMissing(CMission *instance, const std::vector<TDataSetRow> &entities, const char *action)
+{
+	CGuild *guild = getActionGuild(instance, entities, action);
+	return guild != NULL && !guildHasStorage(guild);
 }
 
 // Puts an item into a guild storage. A full storage refuses it: the item is deleted, the members online are told, with a
@@ -689,43 +805,15 @@ class CMissionActionRecvItem : public IMissionAction
 
 		static const CSheetId stackId("stack.sitem");
 
+		// with the guild option, or in a guild mission none of whose receivers is online, the items go to the guild
+		// storage, also while no member of a guild mission is online
 		std::vector<TDataSetRow> entities;
-		instance->getEntities(entities);
-		// with the guild option the items go to the guild storage, also while no member of a guild mission is online
-		if (entities.empty() && !_Guild)
+		const bool toGuild = getItemReceivers(instance, _Group, _Guild, entities);
+		if (entities.empty() && !toGuild)
 			return;
-		nlassert(instance);
-		if ( dynamic_cast<CMissionSolo*>(instance) )
-		{
-			if ( _Group )
-			{
-				CCharacter * user = PlayerManager.getChar( entities[0] );
-				CTeam * team = TeamManager.getRealTeam(user->getTeamId());
-				if ( team )
-				{
-					entities.resize( team->getTeamMembers().size() );
-					list<CEntityId>::const_iterator it = team->getTeamMembers().begin();
-					for (uint i = 0; i < team->getTeamMembers().size(); i++)
-					{
-						entities[i] = TheDataset.getDataSetRow( *it );
-						++it;
-					}
-				}
-			}
-		}
-		else if ( !_Group && !_Guild)
-		{
-			CCharacter * user = PlayerManager.getChar( entities[0] );
-			CTeam * team = TeamManager.getRealTeam(user->getTeamId());
-			if ( team )
-			{
-				entities.resize(1);
-				entities[0] = TheDataset.getDataSetRow( team->getLeader() );
-			}
-		}
 
 		// If the case we want to give the item to the guild
-		if (_Guild)
+		if (toGuild)
 		{
 			CGuild *guild = getActionGuild(instance, entities, "recv_item");
 			if (guild == NULL)
@@ -747,17 +835,14 @@ class CMissionActionRecvItem : public IMissionAction
 					LOGMISSIONACTION("sheetId '" + _SheetId.toString() + "' is unknown");
 					return;
 				}
-				if (form->Family != ITEMFAMILY::MISSION_ITEM)
-					return;
-
+				// any item goes to the storage, as the members can put any item they can drop there (a non-mission item was
+				// not given, silently). It is made as CCharacter::createItem makes it, without a character
 				uint quantity = _Quantity;
 				while (quantity > 0)
 				{
-					// a mission item, made as CCharacter::createItem makes one: no character is needed
-					CGameItemPtr item = GameItemManager.createItem(_SheetId, _Quality, true, true);
+					CGameItemPtr item = GameItemManager.createInGameItem(_Quality, quantity, _SheetId);
 					if (item == NULL)
 						break;
-					item->setStackSize(min((uint32)quantity, item->getMaxStackSize()));
 					const uint32 stackSize = item->getStackSize();
 
 					if (!putItemInGuildStorage(guild, item, instance, entities, "recv_item"))
@@ -822,44 +907,9 @@ class CMissionActionRecvItem : public IMissionAction
 			// NB : in case of group, fail happens only if none in the group have enough free space
 			sint16 neededSlotCount = 0;
 			uint32 neededBulk = 0;
-			CSheetId sheet = ( _SheetId != CSheetId::Unknown )?_SheetId:_Item.getSheetId();
-			CGameItemPtr itemTmp = GameItemManager.createItem(sheet, _Quality, true, true);
-			if (itemTmp != NULL)
-			{
-				neededSlotCount = (sint16) ceil( (float)_Quantity / itemTmp->getMaxStackSize() );
-				neededBulk = _Quantity * itemTmp->getStackBulk();
-				itemTmp.deleteItem();
-			}
-			else
-			{
-				LOGMISSIONACTION("can't get static item from sheet " + sheet.toString());
+			if (!getNeededRoom(instance, neededSlotCount, neededBulk))
 				return;
-			}
-
-			bool fail = true;
-			for ( uint i = 0; i < entities.size(); i++ )
-			{
-				CCharacter * user = PlayerManager.getChar( entities[i] );
-				if ( user )
-				{
-					CInventoryPtr invBag = user->getInventory( INVENTORIES::bag );
-					sint16 freeSlotcount = invBag->getFreeSlotCount();
-					uint32 maxBulk = invBag->getMaxBulk();
-
-					CInventoryPtr invTemp = user->getInventory( INVENTORIES::temporary );
-					if( invTemp )
-					{
-						freeSlotcount -= invTemp->getUsedSlotCount();
-						maxBulk -= invTemp->getInventoryBulk();
-					}
-
-					if( (neededSlotCount <= freeSlotcount) && ( neededBulk + invBag->getInventoryBulk() <= maxBulk) )
-					{
-						fail = false;
-						break;
-					}
-				}
-			}
+			const bool fail = !hasRoomForItems(entities, neededSlotCount, neededBulk);
 			if (fail && failIfInventoryIsFull(instance))
 			{
 				// the receivers are told why the mission fails, or does not start (an initial action)
@@ -878,6 +928,9 @@ class CMissionActionRecvItem : public IMissionAction
 				if ( user )
 				{
 					SM_STATIC_PARAMS_3(params, STRING_MANAGER::item, STRING_MANAGER::integer, STRING_MANAGER::integer);
+					uint32 received = 0;
+					// an item that did not fit is deleted
+					bool lost = false;
 					if ( _SheetId != CSheetId::Unknown )
 					{
 						const CStaticItem * form = CSheets::getForm( _SheetId );
@@ -902,6 +955,7 @@ class CMissionActionRecvItem : public IMissionAction
 								if (!user->addItemToInventory(INVENTORIES::temporary, item))
 								{
 									item.deleteItem();
+									lost = true;
 									break;
 								}
 							}
@@ -910,6 +964,7 @@ class CMissionActionRecvItem : public IMissionAction
 								if (!user->addItemToInventory(INVENTORIES::bag, item))
 								{
 									item.deleteItem();
+									lost = true;
 									break;
 								}
 							}
@@ -917,6 +972,7 @@ class CMissionActionRecvItem : public IMissionAction
 
 							quantity -= stackSize;
 						}
+						received = _Quantity - quantity;
 						params[2].Int = _Quality;
 					}
 					else
@@ -938,22 +994,65 @@ class CMissionActionRecvItem : public IMissionAction
 							if (!user->addItemToInventory(INVENTORIES::temporary, item))
 							{
 								item.deleteItem();
+								lost = true;
 								break;
 							}
 							// from here item maybe NULL (because of autostack)
 
 							quantity -= stackSize;
 						}
+						received = _Quantity - quantity;
 						params[2].Int = _Item.getQuality();
 					}
 
-					params[0].SheetId = _SheetId;
-					params[1].Int = _Quantity;
-					PHRASE_UTILITIES::sendDynamicSystemMessage(user->getEntityRowId(),"MIS_RECV_ITEM", params);
+					// the line names what was received (it named the whole quantity, also when nothing fitted); the character
+					// is told when an item did not fit and is gone
+					if (received > 0)
+					{
+						params[0].SheetId = _SheetId;
+						params[1].Int = received;
+						PHRASE_UTILITIES::sendDynamicSystemMessage(user->getEntityRowId(), "MIS_RECV_ITEM", params);
+					}
+					if (received < _Quantity)
+					{
+						nlwarning("<MISSIONS> recv_item : mission %s: %s got %u of %u %s, the others are lost (%s)",
+						    CPrimitivesParser::aliasToString(instance->getTemplateId()).c_str(), user->getId().toString().c_str(),
+						    received, (uint)_Quantity, ((_SheetId != CSheetId::Unknown) ? _SheetId : _Item.getSheetId()).toString().c_str(),
+						    lost ? "no room" : "not created");
+						if (lost)
+							PHRASE_UTILITIES::sendDynamicSystemMessage(user->getEntityRowId(), "TOO_ENCUMBERED");
+					}
 				}
 			}
 		}
 	};
+
+	// The room the items need in a bag
+	bool getNeededRoom(CMission *instance, sint16 &neededSlotCount, uint32 &neededBulk)
+	{
+		CSheetId sheet = (_SheetId != CSheetId::Unknown) ? _SheetId : _Item.getSheetId();
+		CGameItemPtr itemTmp = GameItemManager.createItem(sheet, _Quality, true, true);
+		if (itemTmp == NULL)
+		{
+			LOGMISSIONACTION("can't get static item from sheet " + sheet.toString());
+			return false;
+		}
+		neededSlotCount = (sint16)ceil((float)_Quantity / itemTmp->getMaxStackSize());
+		neededBulk = _Quantity * itemTmp->getStackBulk();
+		itemTmp.deleteItem();
+		return true;
+	}
+
+	bool failsForRoom(CMission *instance) NL_OVERRIDE
+	{
+		std::vector<TDataSetRow> entities;
+		if (getItemReceivers(instance, _Group, _Guild, entities))
+			return guildStorageMissing(instance, entities, "recv_item");
+		sint16 neededSlotCount = 0;
+		uint32 neededBulk = 0;
+		return !entities.empty() && getNeededRoom(instance, neededSlotCount, neededBulk) && !hasRoomForItems(entities, neededSlotCount, neededBulk);
+	}
+
 	CMissionItem _Item;
 	uint16		 _Quality;
 	uint16		 _Quantity;
@@ -1036,44 +1135,15 @@ class CMissionActionRecvNamedItem : public IMissionAction
 		LOGMISSIONACTION("recv_named_item");
 		TLogContext_Item_Mission logContext(getLogCharacterId(instance));
 
-		// get the entities to apply the action
+		// get the entities to apply the action: with the guild option, or in a guild mission none of whose receivers is
+		// online, the item goes to the guild storage, also while no member of a guild mission is online
 		std::vector<TDataSetRow> entities;
-		instance->getEntities(entities);
-		// with the guild option the item goes to the guild storage, also while no member of a guild mission is online
-		if (entities.empty() && !_Guild)
+		const bool toGuild = getItemReceivers(instance, _Group, _Guild, entities);
+		if (entities.empty() && !toGuild)
 			return;
-		nlassert(instance);
-		if ( dynamic_cast<CMissionSolo*>(instance) )
-		{
-			if ( _Group )
-			{
-				CCharacter * user = PlayerManager.getChar( entities[0] );
-				CTeam * team = TeamManager.getRealTeam(user->getTeamId());
-				if ( team )
-				{
-					entities.resize( team->getTeamMembers().size() );
-					list<CEntityId>::const_iterator it = team->getTeamMembers().begin();
-					for (uint i = 0; i < team->getTeamMembers().size(); i++)
-					{
-						entities[i] = TheDataset.getDataSetRow( *it );
-						++it;
-					}
-				}
-			}
-		}
-		else if ( !_Group && !_Guild)
-		{
-			CCharacter * user = PlayerManager.getChar( entities[0] );
-			CTeam * team = TeamManager.getRealTeam(user->getTeamId());
-			if ( team )
-			{
-				entities.resize(1);
-				entities[0] = TheDataset.getDataSetRow( team->getLeader() );
-			}
-		}
 
 		// If the case we want to give the item to the guild
-		if (_Guild)
+		if (toGuild)
 		{
 			CGuild *guild = getActionGuild(instance, entities, "recv_named_item");
 			if (guild == NULL)
@@ -1124,38 +1194,11 @@ class CMissionActionRecvNamedItem : public IMissionAction
 		{
 			// check free room space in inventory
 			// NB : in case of group, fail happens only if noone in the group have enough free space
-			CGameItemPtr itemTmp = CNamedItems::getInstance().createNamedItem(_NamedItem, _Quantity);
-			if( itemTmp != NULL )
+			sint16 neededSlotCount = 0;
+			uint32 neededBulk = 0;
+			if (getNeededRoom(neededSlotCount, neededBulk))
 			{
-				sint16 neededSlotCount = (sint16) ceil( (float)_Quantity / itemTmp->getMaxStackSize() );
-				uint32 neededBulk = _Quantity * itemTmp->getStackBulk();
-				itemTmp.deleteItem();
-
-				bool fail = true;
-				for ( uint i = 0; i < entities.size(); i++ )
-				{
-					CCharacter * user = PlayerManager.getChar( entities[i] );
-					if ( user )
-					{
-						CInventoryPtr invBag = user->getInventory( INVENTORIES::bag );
-						sint16 freeSlotcount = invBag->getFreeSlotCount();
-						uint32 maxBulk = invBag->getMaxBulk();
-
-						CInventoryPtr invTemp = user->getInventory( INVENTORIES::temporary );
-						if( invTemp )
-						{
-							freeSlotcount -= invTemp->getUsedSlotCount();
-							maxBulk -= invTemp->getInventoryBulk();
-						}
-
-						if( (neededSlotCount <= freeSlotcount) && ( neededBulk + invBag->getInventoryBulk() <= maxBulk) )
-						{
-							fail = false;
-							break;
-						}
-					}
-				}
-
+				const bool fail = !hasRoomForItems(entities, neededSlotCount, neededBulk);
 				if (fail && failIfInventoryIsFull(instance))
 				{
 					// the receivers are told why the mission fails, or does not start (an initial action)
@@ -1192,7 +1235,11 @@ class CMissionActionRecvNamedItem : public IMissionAction
 					}
 					if(!user->addItemToInventory(INVENTORIES::temporary, item))
 					{
+						// the item did not fit and is gone: the character is told
+						nlwarning("<MISSIONS> recv_named_item : mission %s: %s did not get %s, no room",
+						    CPrimitivesParser::aliasToString(instance->getTemplateId()).c_str(), user->getId().toString().c_str(), _NamedItem.c_str());
 						item.deleteItem();
+						PHRASE_UTILITIES::sendDynamicSystemMessage(user->getEntityRowId(), "TOO_ENCUMBERED");
 					}
 					else
 					{
@@ -1205,6 +1252,29 @@ class CMissionActionRecvNamedItem : public IMissionAction
 			}
 		}
 	};
+
+	// The room the item needs in a bag
+	bool getNeededRoom(sint16 &neededSlotCount, uint32 &neededBulk)
+	{
+		CGameItemPtr itemTmp = CNamedItems::getInstance().createNamedItem(_NamedItem, _Quantity);
+		if (itemTmp == NULL)
+			return false;
+		neededSlotCount = (sint16)ceil((float)_Quantity / itemTmp->getMaxStackSize());
+		neededBulk = _Quantity * itemTmp->getStackBulk();
+		itemTmp.deleteItem();
+		return true;
+	}
+
+	bool failsForRoom(CMission *instance) NL_OVERRIDE
+	{
+		std::vector<TDataSetRow> entities;
+		if (getItemReceivers(instance, _Group, _Guild, entities))
+			return guildStorageMissing(instance, entities, "recv_named_item");
+		sint16 neededSlotCount = 0;
+		uint32 neededBulk = 0;
+		return !entities.empty() && getNeededRoom(neededSlotCount, neededBulk) && !hasRoomForItems(entities, neededSlotCount, neededBulk);
+	}
+
 	std::string	 _NamedItem;
 	uint16		 _Quantity;
 	bool		 _Group;
@@ -1573,15 +1643,10 @@ class CMissionActionLearnAction : public IMissionAction
 				}
 			}
 		}
-		else if ( !_Group )
+		else if (!_Group)
 		{
-			CCharacter * user = PlayerManager.getChar( entities[0] );
-			CTeam * team = TeamManager.getRealTeam(user->getTeamId());
-			if ( team )
-			{
-				entities.resize(1);
-				entities[0] = TheDataset.getDataSetRow( team->getLeader() );
-			}
+			if (!selectOneReceiver(instance, entities, "learn_action"))
+				return;
 		}
 		for ( uint i = 0; i < entities.size(); i++ )
 		{
@@ -1718,15 +1783,10 @@ class CMissionActionLearnBrick : public IMissionAction
 				}
 			}
 		}
-		else if ( !_Group )
+		else if (!_Group)
 		{
-			CCharacter * user = PlayerManager.getChar( entities[0] );
-			CTeam * team = TeamManager.getRealTeam(user->getTeamId());
-			if ( team )
-			{
-				entities.resize(1);
-				entities[0] = TheDataset.getDataSetRow( team->getLeader() );
-			}
+			if (!selectOneReceiver(instance, entities, "learn_brick"))
+				return;
 		}
 		for ( uint i = 0; i < entities.size(); i++ )
 		{
@@ -1866,15 +1926,10 @@ class CMissionActionUnlearnBrick : public IMissionAction
 				}
 			}
 		}
-		else if ( !_Group )
+		else if (!_Group)
 		{
-			CCharacter * user = PlayerManager.getChar( entities[0] );
-			CTeam * team = TeamManager.getRealTeam(user->getTeamId());
-			if ( team )
-			{
-				entities.resize(1);
-				entities[0] = TheDataset.getDataSetRow( team->getLeader() );
-			}
+			if (!selectOneReceiver(instance, entities, "unlearn_brick"))
+				return;
 		}
 		for ( uint i = 0; i < entities.size(); i++ )
 		{
@@ -5413,6 +5468,19 @@ class CMissionActionCondJumpFactionPoint : public CMissionActionJump
 	MISSION_ACTION_GETNEWPTR(CMissionActionCondJumpFactionPoint)
 };
 MISSION_REGISTER_ACTION(CMissionActionCondJumpFactionPoint,"if_faction_point");
+
+IMissionAction *findActionFailingForRoom(CMission *instance, const std::vector<IMissionAction *> &actions)
+{
+	for (uint i = 0; i < actions.size(); i++)
+	{
+		if (dynamic_cast<CMissionActionJump *>(actions[i]) != NULL || dynamic_cast<CMissionActionEnd *>(actions[i]) != NULL
+		    || dynamic_cast<CMissionActionFail *>(actions[i]) != NULL)
+			return NULL;
+		if (actions[i]->failsForRoom(instance))
+			return actions[i];
+	}
+	return NULL;
+}
 
 /*
 // ----------------------------------------------------------------------------

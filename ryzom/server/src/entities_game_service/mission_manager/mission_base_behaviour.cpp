@@ -684,9 +684,9 @@ CMissionEvent::TResult CMissionBaseBehaviour::processEvent( const TDataSetRow & 
 	if ( _ProcessingState == Complete )
 	{
 		MISDBG("%s ok, step %u done -> mission completed", sDebugPrefix.c_str(), currentStepIdx + 1);
-		// the caller ends the mission, and marks its template done (missionDoneOnce)
-		nlassert(user);
-		if(!user->isShopingListInProgress())
+		// the caller ends the mission, and marks its template done (missionDoneOnce). A guild mission can end by an event of
+		// no member while none is online
+		if (user != NULL && !user->isShopingListInProgress())
 			user->endBotChat();
 		return CMissionEvent::MissionEnds;
 	}
@@ -696,8 +696,7 @@ CMissionEvent::TResult CMissionBaseBehaviour::processEvent( const TDataSetRow & 
 		MISDBG("%s ok, step %u done -> mission failed", sDebugPrefix.c_str(), currentStepIdx + 1);
 		_ProcessingState = Normal;
 		onFailure( true );
-		nlassert(user);
-		if(!user->isShopingListInProgress())
+		if (user != NULL && !user->isShopingListInProgress())
 			user->endBotChat();
 		return CMissionEvent::MissionFailed;
 	}

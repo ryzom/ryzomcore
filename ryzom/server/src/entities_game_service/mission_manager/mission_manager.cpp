@@ -914,6 +914,7 @@ bool CMissionManager::instanciateMission(CCharacter* user,TAIAlias  alias, TAIAl
 		}
 		guildMission->onCreation( giver );
 		guildMission->setGuild(user->getGuildId());
+		guildMission->setTaker(user->getId());
 
 		// Find a suitable client index (for non-invisible missions): the first journal entry after the team's that no
 		// mission of the guild uses (the taker's database misses those taken while the taker was offline), cleared for
@@ -1858,8 +1859,28 @@ inline bool CMissionManager::initInstanciatedMission(CMission *inst, std::list<C
 		inst->setProcessingState(CMission::Init);
 	// the events of the initial actions are kept apart until the mission starts: they are dropped when it does not
 	std::list<CMissionEvent *> initialEvents;
+	// An initial action that would fail (an item that does not fit, with fail_if_inventory_is_full) fails before any other
+	// runs, so that a mission that does not start leaves nothing of them (money, compass, messages): it is launched alone,
+	// and fails without giving anything
+	IMissionAction *launchedFirst = NULL;
+	if (templ->Tags.FailIfInventoryIsFull)
+	{
+		launchedFirst = findActionFailingForRoom(inst, templ->InitialActions);
+		if (launchedFirst != NULL)
+		{
+			launchedFirst->launch(inst, initialEvents);
+			// it is not launched twice when it did not fail after all
+			if (inst->getProcessingState() != CMission::ActionFailed)
+				nlwarning("<MISSIONS> mission %s: an initial action expected to fail for want of room did not: it ran before the others",
+				    CPrimitivesParser::aliasToString(templ->Alias).c_str());
+			if (inst->getProcessingState() == CMission::Normal)
+				inst->setProcessingState(CMission::Init);
+		}
+	}
 	for ( uint i = 0; i < templ->InitialActions.size() && inst->getProcessingState() == CMission::Init; i++ )
 	{
+		if (templ->InitialActions[i] == launchedFirst)
+			continue;
 		templ->InitialActions[i]->launch(inst, initialEvents);
 		if(inst->getProcessingState() == CMission::Normal)
 			inst->setProcessingState(CMission::Init);
@@ -1869,7 +1890,8 @@ inline bool CMissionManager::initInstanciatedMission(CMission *inst, std::list<C
 	{
 		// An initial action failed (an item that does not fit, with fail_if_inventory_is_full): the mission does not
 		// start. It is removed as if it had not been taken: nothing stays in the journal, it is not marked failed, and its
-		// giver offers it again. The action told the player why. What the initial actions before it did stays done
+		// giver offers it again. The action told the player why. An action that fails for want of room fails before the
+		// others (above); what the initial actions before another failure did stays done
 		MISDBG("mission %s. An initial action failed, the mission does not start", CPrimitivesParser::aliasToString(templ->Alias).c_str());
 		for (std::list<CMissionEvent *>::iterator it = initialEvents.begin(); it != initialEvents.end(); ++it)
 			delete *it;

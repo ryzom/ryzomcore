@@ -34,6 +34,15 @@ public:
 
 	inline void setGuild( uint32 guildId );
 	uint32 getGuildId() const { return _GuildId; }
+	/// the member who took the mission. Guild missions are not saved (neither is their guild): it lives as long as the
+	/// mission
+	void setTaker(const NLMISC::CEntityId &taker) { _Taker = taker; }
+	const NLMISC::CEntityId &getTaker() const { return _Taker; }
+	/// the member whose event the guild processes for this mission, set while it is processed (Unknown otherwise)
+	void setActingMember(const NLMISC::CEntityId &member) { _ActingMember = member; }
+	/// The one member that receives what an action gives without its group or guild option: the member whose event ended
+	/// the step, else the member who took the mission, when online. NULL when neither is online
+	CCharacter *getReceivingMember();
 	/// override
 	void updateUsersJournalEntry() NL_OVERRIDE;
 	/// override
@@ -58,6 +67,8 @@ public:
 private:
 	uint32 _GuildId;
 	bool _Chained;
+	NLMISC::CEntityId _Taker;
+	NLMISC::CEntityId _ActingMember;
 };
 
 void CMissionGuild::setGuild( uint32 guildId )

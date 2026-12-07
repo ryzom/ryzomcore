@@ -12246,7 +12246,7 @@ void CCharacter::acceptExchange(uint8 exchangeId)
 				else if ( type == MISSION_DESC::Group )
 					team->processTeamMissionStepEvent( eventList,missionAlias,stepIndex );
 				else if ( type == MISSION_DESC::Guild )
-					guild->processGuildMissionStepEvent( eventList,missionAlias,stepIndex );
+					guild->processGuildMissionStepEvent(eventList, missionAlias, stepIndex, this);
 				// the money event is processed, the events the step added are processed and freed
 				processStepAddedEvents(this, eventList);
 			}
@@ -12266,7 +12266,7 @@ void CCharacter::acceptExchange(uint8 exchangeId)
 						else if ( type == MISSION_DESC::Group )
 							team->processTeamMissionStepEvent( eventList,missionAlias,stepIndex );
 						else if ( type == MISSION_DESC::Guild )
-							guild->processGuildMissionStepEvent( eventList,missionAlias,stepIndex );
+							guild->processGuildMissionStepEvent(eventList, missionAlias, stepIndex, this);
 						// the item event is processed, the events the step added are processed and freed
 						processStepAddedEvents(this, eventList);
 					}
@@ -13276,7 +13276,7 @@ bool CCharacter::processMissionEventList( std::list< CMissionEvent* > & eventLis
 		if (!eventProcessed && guildHolds)// && (event.Restriction != CMissionEvent::NoGroup))
 		{
 			if (guild != NULL)
-				eventProcessed = guild->processGuildMissionEvent(eventList, eventAlias);
+				eventProcessed = guild->processGuildMissionEvent(eventList, eventAlias, this);
 		}
 
 		processed |= eventProcessed;

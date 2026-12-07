@@ -49,11 +49,18 @@ public:
 		nlerror("add reward is only implemented for reward blocs. SERIOUS BUG");
 		return false;
 	}
+	/// true when the action, launched now, would fail its mission for want of room (fail_if_inventory_is_full): an item
+	/// that does not fit, or a guild without a storage. A mission does not start when one of its initial actions would
+	virtual bool failsForRoom(CMission *instance) { return false; }
 private:
 	virtual IMissionAction * getNewPtr() = 0;
 protected:
 	uint32	_SourceLine;
 };
+
+/// the first of the actions that would fail its mission for want of room (failsForRoom) if launched now, among those
+/// before the first one that can change which actions run after it (a jump, an end or a fail). NULL when none would
+IMissionAction *findActionFailingForRoom(CMission *instance, const std::vector<IMissionAction *> &actions);
 
 
 class IMissionActionFactory
