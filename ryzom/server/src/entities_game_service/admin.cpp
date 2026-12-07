@@ -418,9 +418,8 @@ AdminCommandsInit[] =
 #ifdef RYZOM_FORGE
 		"setOrganization",					true,
 		"setOrganizationStatus", 			true,
-#endif
-
 		"addGuildBuilding",					true,
+#endif
 };
 
 static vector<CAdminCommand>	AdminCommands;
@@ -8201,6 +8200,9 @@ NLMISC_COMMAND(setFamePlayer, "set the fame value of a player in the given facti
 
 }
 
+#ifdef RYZOM_FORGE
+// Registers a guild in a guild hall for the web system of the Ryzom Forge build: it does not make the hall the guild's
+// own (no storage, not saved). Players get a guild hall from its caretaker.
 //----------------------------------------------------------------------------
 NLMISC_COMMAND(addGuildBuilding, "sadd a building to guild", "<player eid> <building name>")
 {
@@ -8221,6 +8223,7 @@ NLMISC_COMMAND(addGuildBuilding, "sadd a building to guild", "<player eid> <buil
 
 	return true;
 }
+#endif
 
 #ifdef RYZOM_FORGE
 //----------------------------------------------------------------------------
