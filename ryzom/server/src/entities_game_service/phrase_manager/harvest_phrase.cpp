@@ -401,9 +401,9 @@ void CHarvestPhrase::stop()
 		else*/
 			PHRASE_UTILITIES::sendSimpleMessage( _ActorRowId, "EGS_QUARTER_INTERRUPTED");
 
-		// An interrupted quartering (cancelled from the action bar, or by the player's death) releases the corpse as a
-		// refused one does: its window stayed open, waiting, and the corpse taken from the other players
-		releaseQuartering(player);
+		    // An interrupted quartering (cancelled from the action bar, or by the player's death) releases the corpse as a
+		    // refused one does: its window stayed open, waiting, and the corpse taken from the other players
+		    releaseQuartering(player);
 	}
 
 	// set behaviour
@@ -434,7 +434,6 @@ void CHarvestPhrase::releaseQuartering(CCharacter *player)
 	if (player != NULL && player->tempInventoryMode() == TEMP_INV_MODE::Quarter)
 		player->clearTempInventory();
 } // releaseQuartering //
-
 
 //-----------------------------------------------
 // CHarvestPhrase harvestCorpseResult

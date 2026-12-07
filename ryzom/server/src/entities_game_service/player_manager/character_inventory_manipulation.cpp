@@ -436,18 +436,18 @@ void CCharacter::itemPickup( const NLMISC::CEntityId& entity, bool harvest )
 							}
 							else
 							{
-								// no MP but loot: the loot shows in the quartering window the client opened. A refused
-								// loot leaves the temporary inventory to the window that holds it
-								if (pickUpItem(entity))
-								{
-									leaveTempInventoryMode();
-									enterTempInventoryMode(TEMP_INV_MODE::Quarter);
-								}
-								else
-								{
-									closeRefusedTempInventoryWindow();
-								}
-								return;
+							    // no MP but loot: the loot shows in the quartering window the client opened. A refused
+							    // loot leaves the temporary inventory to the window that holds it
+							    if (pickUpItem(entity))
+							    {
+								    leaveTempInventoryMode();
+								    enterTempInventoryMode(TEMP_INV_MODE::Quarter);
+							    }
+							    else
+							    {
+								    closeRefusedTempInventoryWindow();
+							    }
+							    return;
 							}
 						}
 						
@@ -576,8 +576,7 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 	// window, whose Drop All destroyed them, and the corpse stayed held. The quartering of this corpse shows its loot in its
 	// own window (harvestCorpseResult), and a loot ends a forage session (below). A mode left by a window that holds
 	// nothing any more is left here.
-	if (!canEnterTempInventoryMode(TEMP_INV_MODE::Loot) && _ForageProgress == NULL &&
-		!(tempInventoryMode() == TEMP_INV_MODE::Quarter && harvestedEntity() == entity))
+	if (!canEnterTempInventoryMode(TEMP_INV_MODE::Loot) && _ForageProgress == NULL && !(tempInventoryMode() == TEMP_INV_MODE::Quarter && harvestedEntity() == entity))
 	{
 		if (!tempInventoryEmpty() || _HarvestOpened)
 		{
@@ -708,11 +707,10 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 			// own mode and shows the loot before the materials (harvestCorpseResult). The temporary inventory of another
 			// window refused the loot above; should it still refuse here, the items stay in the corpse and it is released
 			// (before, the items stayed in the temporary inventory of that window and the corpse stayed held)
-			if (totalQuantity > 0 && !(tempInventoryMode() == TEMP_INV_MODE::Quarter && harvestedEntity() == entity) &&
-				!enterTempInventoryMode(TEMP_INV_MODE::Loot))
+			if (totalQuantity > 0 && !(tempInventoryMode() == TEMP_INV_MODE::Quarter && harvestedEntity() == entity) && !enterTempInventoryMode(TEMP_INV_MODE::Loot))
 			{
 				nlwarning("<CCharacter::pickUpItem> %s: the temporary inventory (mode %s) cannot take the loot of %s, its items stay in the corpse",
-					_Id.toString().c_str(), TEMP_INV_MODE::toString(tempInventoryMode()).c_str(), entity.toString().c_str());
+				    _Id.toString().c_str(), TEMP_INV_MODE::toString(tempInventoryMode()).c_str(), entity.toString().c_str());
 				releaseLootContainer();
 				sendDynamicSystemMessage(_EntityRowId, "CANT_LOOT_TEMP_INVENTORY_IN_USE");
 				return pickUpItemRefused();
