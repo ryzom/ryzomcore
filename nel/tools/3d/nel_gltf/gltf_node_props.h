@@ -46,7 +46,17 @@ namespace NLGLTF {
 /// its own time. 1 (a file without the member): the first. 2: the mesh of a LOD node names the materials of its
 /// own node. 3: the properties the nodes store (NodePropsMember) are what a build reads, NodePropsConvertedMember
 /// keeps them as they were converted, and a node its own switches keep out of the export has the data of a shape.
-const int NelDataLayout = 3;
+/// 4: the texture coordinates of a mesh carry the placement of the maps of its materials (the offset, the tiling and
+/// the angles of each), wherever the material does not export its texture matrix, as the shape export bakes it; in
+/// a file of before they are those of the map channel with the crop alone, whatever placement the maps have.
+const int NelDataLayout = 4;
+
+/// What a reader says of a file of the converter with an earlier layout than 4, whose texture coordinates are
+/// without the placement of the maps: the file does not keep the placement of a material that does not export its
+/// texture matrix, so no reader can tell whether a mesh of it is one whose coordinates would differ, and none puts
+/// a placement into them. The text follows the name of the file ("The model 'a.gltf' " or "a.gltf: "); empty for
+/// the layouts from 4.
+std::string unplacedTexCoordsNote(int layout);
 
 /// The member of the NeL data of a node that holds the properties it stores.
 extern const char *const NodePropsMember;

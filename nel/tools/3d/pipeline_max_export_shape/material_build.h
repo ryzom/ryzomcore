@@ -112,6 +112,13 @@ public:
 void setMaterialParamsSource(const IMaterialParamsSource *source);
 const IMaterialParamsSource *materialParamsSource();
 
+// The source file the warnings about materials name ("WARNING: material 'X' in <file>: ..."): a tool sets it for
+// the file it builds, since a material is read from a scene that does not know its file. Empty (the default): the
+// warnings name no file. Process-wide, for the thread that builds. Each message about a material is said once per
+// file, however many nodes have the material and passes build it; naming the same file again keeps what was said.
+void setMessageSource(const std::string &file);
+const std::string &messageSource();
+
 // Whether buildSceneMaterial checks the values of a NeL material before it builds it (NLMTL::checkBuildValues:
 // an item outside its list, an alpha argument with a colour operand, a constant alpha outside 0 to 255): a
 // material NeL would stop on is then built as the default material, with an error on standard error. Off
@@ -208,7 +215,12 @@ bool nelControllerValueAt0(NLMTL::TParamId id, CSceneClass *controller, NLMTL::C
 
 // The texmap fields of one texmap object as a texture slot of a NeL material reads them (kind,
 // name, files, placement, crop, tracks; the slot's enable and texgen flags are left as they are).
-// NULL gives an empty slot.
+// NULL gives an empty slot. A coordinate of the placement that a controller drives is taken at its value at
+// frame 0 where the controller is a Linear Float or Bezier Float one (what the reference exporter plugin bakes
+// for a file exported at its first frame): from the keys of its track by the build (NLMTL::placementAtFrame0), or
+// read into the slot where it has no track or no key; it stays at its default otherwise. slot.Facts names both
+// kinds and the settings of the placement the export does not read. Who holds the map (slot.Facts.MapHolder) is
+// not known to this function: extractNelMaterial sets it from the Standard material under the NeL Material.
 void extractTexMapObject(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::vector<std::string> &messages);
 
 // The same from the material's decoded ParamBlock2 blocks (reference order) and script version;

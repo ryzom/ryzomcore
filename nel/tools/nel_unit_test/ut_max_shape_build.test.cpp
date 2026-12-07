@@ -1149,6 +1149,272 @@ void rewrite(const std::string &path, const std::vector<uint8> &bytes)
 
 } // namespace
 
+// (the placement of a map: its holder, its animated coordinates, the settings that are not read)
+#include "../3d/pipeline_max/builtin/nel_mtl.h"
+#include "../3d/pipeline_max/builtin/std_uv_gen.h"
+#include "../3d/pipeline_max/builtin/control_keyframer.h"
+#include "../3d/nel_material/material_build.h"
+
+namespace {
+
+#define CORPUS_OWN_MAP "stuff/tryker/decors/constructions/tr_barge.max"
+#define CORPUS_MULTI_BITMAP_PLACED "stuff/goo/agents/monsters/coureur/go_mo_filin.max"
+#define CORPUS_UNREAD_PLACEMENT "stuff/fyros/agents/actors/female/fy_hof_armor01.max"
+#define CORPUS_MIRROR_UNDER "stuff/matis/sky/canope_matis.max"
+
+/// The parameters of every NeL Material of a loaded file, by name (the first of a name)
+std::map<std::string, NLMTL::CMaterialParams> nelMaterialsOf(PMAXLOAD::SLoadedMax &lm)
+{
+	std::map<std::string, NLMTL::CMaterialParams> out;
+	CSceneClassContainer *ssc = lm.Scene->container();
+	for (uint32 i = 0; i < ssc->storageObjectCount(); ++i)
+	{
+		CSceneClass *object = dynamic_cast<CSceneClass *>(ssc->getByStorageIndex(i));
+		if (!dynamic_cast<CNelMaterial *>(object))
+			continue;
+		NLMTL::CMaterialParams params;
+		std::vector<std::string> said;
+		if (MATBUILD::extractNelMaterial(object, params, said) && !out.count(params.Name))
+			out[params.Name] = params;
+	}
+	return out;
+}
+
+/// Gives a build the parameters of the NeL Materials as the file has them, with the placement of the texture slots
+/// taken off for one material (by name) or for all
+class CPlacementTakenOff : public MATBUILD::IMaterialParamsSource
+{
+public:
+	std::string Name;
+	bool All = false;
+	const NLMTL::CMaterialParams *materialParams(CSceneClass *mtl) const override
+	{
+		if (!dynamic_cast<CNelMaterial *>(mtl))
+			return nullptr;
+		std::map<CSceneClass *, NLMTL::CMaterialParams>::iterator it = m_Held.find(mtl);
+		if (it == m_Held.end())
+		{
+			NLMTL::CMaterialParams params;
+			std::vector<std::string> said;
+			if (!MATBUILD::extractNelMaterial(mtl, params, said))
+				return nullptr;
+			if (All || params.Name == Name)
+			{
+				const NLMTL::CTextureSlot unplaced;
+				for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
+				{
+					NLMTL::CTextureSlot &slot = params.Slots[s];
+					slot.UOffset = unplaced.UOffset;
+					slot.VOffset = unplaced.VOffset;
+					slot.UTiling = unplaced.UTiling;
+					slot.VTiling = unplaced.VTiling;
+					slot.UAngle = unplaced.UAngle;
+					slot.VAngle = unplaced.VAngle;
+					slot.WAngle = unplaced.WAngle;
+				}
+			}
+			it = m_Held.insert(std::make_pair(mtl, params)).first;
+		}
+		return &it->second;
+	}
+
+private:
+	mutable std::map<CSceneClass *, NLMTL::CMaterialParams> m_Held;
+};
+
+} // namespace
+
+TEST_F(CUTMaxShapeCorpus, WhoHoldsThePlacedMapOfASlotIsRead)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	{
+		// 'Material #47' holds its turned map in texture slot 1 alone (the Standard material under it holds another
+		// Bitmap); 'Material #28' holds a map that is also the Diffuse map of the Standard material under it
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + CORPUS_OWN_MAP, lm));
+		std::map<std::string, NLMTL::CMaterialParams> materials = nelMaterialsOf(lm);
+		ASSERT_TRUE(materials.count("Material #47") && materials.count("Material #28"));
+		EXPECT_EQ(materials["Material #47"].Slots[0].Facts.MapHolder, NLMTL::MapHolderSlotAlone);
+		EXPECT_FLOAT_EQ(materials["Material #47"].Slots[0].WAngle, (float)NLMISC::Pi);
+		EXPECT_EQ(materials["Material #28"].Slots[0].Facts.MapHolder, NLMTL::MapHolderStandardToo);
+		EXPECT_EQ(materials["Material #28"].Slots[0].VTiling, 3.f);
+		EXPECT_FALSE(materials["Material #28"].Slots[0].Facts.StandardMapOff);
+		// an empty slot has no holder
+		EXPECT_EQ(materials["Material #47"].Slots[1].Facts.MapHolder, NLMTL::MapHolderNotKnown);
+		freeScene(lm);
+	}
+	{
+		// a NeL Multi Bitmap takes its placement from the Bitmap it extends; here that Bitmap is not the Diffuse map
+		// of the Standard material, but the two Bitmaps share one placement object
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + CORPUS_MULTI_BITMAP_PLACED, lm));
+		std::map<std::string, NLMTL::CMaterialParams> materials = nelMaterialsOf(lm);
+		ASSERT_TRUE(materials.count("Material #25"));
+		EXPECT_EQ(materials["Material #25"].Slots[0].Kind, NLMTL::TexMapMultiBitmap);
+		EXPECT_EQ(materials["Material #25"].Slots[0].VTiling, 0.9f);
+		EXPECT_EQ(materials["Material #25"].Slots[0].Facts.MapHolder, NLMTL::MapHolderStandardToo);
+		freeScene(lm);
+	}
+	{
+		// the settings of a placement beside its coordinates are named: an Environ map on the WU axes, which the
+		// reference exporter plugin exports as a map of its map channel, as this export does
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + CORPUS_UNREAD_PLACEMENT, lm));
+		std::map<std::string, NLMTL::CMaterialParams> materials = nelMaterialsOf(lm);
+		ASSERT_TRUE(materials.count("Material #27"));
+		EXPECT_EQ(materials["Material #27"].Slots[0].Facts.UnreadPlacement, "UVW axes WU, Environ mapping (screen)");
+		EXPECT_TRUE(materials["Material #27"].Slots[0].Facts.UnreadUnlikeReference.empty());
+		EXPECT_TRUE(materials["Material #27"].Slots[0].Facts.UnreadNotKnown.empty());
+		EXPECT_TRUE(materials["Material #27"].Slots[1].Facts.UnreadPlacement.empty());
+		freeScene(lm);
+	}
+	{
+		// the mirror bit of this file is on the map of the Standard material under 'Material #27', whose own slot
+		// holds another Bitmap without it: the slot, which is what the export reads, has nothing to say
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + CORPUS_MIRROR_UNDER, lm));
+		std::map<std::string, NLMTL::CMaterialParams> materials = nelMaterialsOf(lm);
+		ASSERT_TRUE(materials.count("Material #27"));
+		EXPECT_TRUE(materials["Material #27"].Slots[0].Facts.UnreadPlacement.empty());
+		EXPECT_EQ(materials["Material #27"].Slots[0].Facts.MapHolder, NLMTL::MapHolderSlotAlone);
+		uint mirrored = 0;
+		CSceneClassContainer *ssc = lm.Scene->container();
+		for (uint32 i = 0; i < ssc->storageObjectCount(); ++i)
+			if (const CStdUVGen *placement = dynamic_cast<const CStdUVGen *>(ssc->getByStorageIndex(i)))
+				mirrored += placement->mirrorU() ? 1 : 0;
+		EXPECT_EQ(mirrored, 1u);
+		freeScene(lm);
+	}
+}
+
+TEST_F(CUTMaxShapeCorpus, AnAnimatedCoordinateOfAPlacementIsReadAtFrameZero)
+{
+	// The waterfall materials animate an offset with a Linear Float controller that starts at 0, the default. Its
+	// first key is given another value here: the placement the export takes then has that value (what is baked into
+	// the UVs of a material that does not export its texture matrix, and the static matrix of one that does)
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_WATERFALL, lm));
+	std::map<std::string, NLMTL::CMaterialParams> before = nelMaterialsOf(lm);
+	uint changed = 0;
+	CSceneClassContainer *ssc = lm.Scene->container();
+	for (uint32 i = 0; i < ssc->storageObjectCount(); ++i)
+	{
+		CStdUVGen *placement = dynamic_cast<CStdUVGen *>(ssc->getByStorageIndex(i));
+		CControlFloatLinear *linear = placement ? dynamic_cast<CControlFloatLinear *>(placement->controller(CStdUVGen::VOffset)) : nullptr;
+		if (!linear || linear->keyCount() < 2 || linear->keys()[0].Time != 0)
+			continue;
+		std::vector<sint32> times;
+		std::vector<float> values;
+		for (uint k = 0; k < linear->keyCount(); ++k)
+		{
+			times.push_back(linear->keys()[k].Time);
+			values.push_back(k == 0 ? 0.25f : linear->keys()[k].Val);
+		}
+		std::string err;
+		ASSERT_TRUE(placement->setKeys(CStdUVGen::VOffset, times, values, err)) << err;
+		++changed;
+	}
+	ASSERT_GT(changed, 0u) << "no V offset on a Linear Float controller in the file: the test lost its point";
+	std::map<std::string, NLMTL::CMaterialParams> after = nelMaterialsOf(lm);
+	uint read = 0;
+	for (std::map<std::string, NLMTL::CMaterialParams>::const_iterator it = after.begin(); it != after.end(); ++it)
+	{
+		const NLMTL::CTextureSlot &slot = it->second.Slots[0];
+		if (slot.Tracks[NLMTL::TexMatVOffset].Keys.empty())
+			continue;
+		SCOPED_TRACE(it->first);
+		EXPECT_EQ(before[it->first].Slots[0].VOffset, 0.f);
+		// the slot keeps what it stores, the keys are its track, and the placement the export takes is at frame 0
+		EXPECT_EQ(slot.VOffset, 0.f);
+		EXPECT_EQ(slot.Tracks[NLMTL::TexMatVOffset].Keys[0].Value, 0.25f);
+		EXPECT_EQ(NLMTL::placementAtFrame0(slot).VOffset, 0.25f);
+		EXPECT_EQ(NLMTL::animatedPlacementText(slot), "V offset (Linear Float, 0.25 at frame 0)");
+		EXPECT_TRUE(slot.Facts.AnimatedRead.empty());
+		EXPECT_TRUE(slot.Facts.AnimatedNotRead.empty());
+		// the matrix of the stage carries it
+		NL3D::CMaterial material;
+		NLMTL::SMaterialInfo info;
+		NLMTL::CBuildOptions options;
+		options.CheckValues = false;
+		ASSERT_TRUE(NLMTL::buildMaterial(it->second, NLMTL::CBaseNameResolver(), options, material, info));
+		ASSERT_FALSE(info.RemapChannel.empty());
+		EXPECT_EQ(info.RemapChannel[0].UVMatrix.m[3][1], -0.25f) << "the offset is taken off: v' = v - 0.25";
+		++read;
+	}
+	EXPECT_GT(read, 0u);
+	freeScene(lm);
+}
+
+TEST_F(CUTMaxShapeCorpus, ACoordinateOnAControllerWithoutKeysIsNotAnimated)
+{
+	// The sky domes drive the U offset of their maps with a Bezier Float controller that has no key: it holds one
+	// value, which is read, and nothing of the placement is animated
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "sky_v2/max/de_sky_dome.max", lm));
+	uint keyless = 0;
+	CSceneClassContainer *ssc = lm.Scene->container();
+	for (uint32 i = 0; i < ssc->storageObjectCount(); ++i)
+	{
+		CStdUVGen *placement = dynamic_cast<CStdUVGen *>(ssc->getByStorageIndex(i));
+		CControlFloatBezier *bezier = placement ? dynamic_cast<CControlFloatBezier *>(placement->controller(CStdUVGen::UOffset)) : nullptr;
+		keyless += bezier && bezier->keyCount() == 0 ? 1 : 0;
+	}
+	ASSERT_GT(keyless, 0u) << "no U offset on a Bezier Float controller without keys in the file: the test lost its point";
+	std::map<std::string, NLMTL::CMaterialParams> materials = nelMaterialsOf(lm);
+	ASSERT_TRUE(materials.count("Material #27"));
+	const NLMTL::CTextureSlot &slot = materials["Material #27"].Slots[0];
+	EXPECT_TRUE(slot.Facts.AnimatedRead.empty()) << slot.Facts.AnimatedRead;
+	EXPECT_TRUE(slot.Facts.AnimatedNotRead.empty()) << slot.Facts.AnimatedNotRead;
+	EXPECT_EQ(NLMTL::animatedPlacementText(slot), "");
+	freeScene(lm);
+}
+
+TEST_F(CUTMaxShapeCorpus, ThePlacementOfAMapTheSlotAloneHoldsIsBaked)
+{
+	// tr_barge.max, the node 'tr_barge': 'Material #47' (48 faces) holds its turned map in texture slot 1 alone,
+	// 'Material #27', '#28' and '#29' hold placed maps that the Standard material under each holds too. The shapes
+	// of the original exports are without the half turn of 'Material #47'; this build has it, as it has the others:
+	// the shape is held against builds with a placement taken off by hand
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_OWN_MAP, lm));
+	MAXSHAPE::SSceneShapes all;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), all);
+	INode *node = nullptr;
+	for (size_t i = 0; i < all.Shapes.size(); ++i)
+		if (NLMISC::toLowerAscii(all.Shapes[i].NodeName) == "tr_barge")
+			node = all.Shapes[i].Node;
+	ASSERT_TRUE(node);
+	const auto build = [&](const std::string &takenOff, bool allTakenOff) {
+		CPlacementTakenOff source;
+		source.Name = takenOff;
+		source.All = allTakenOff;
+		MAXSHAPE::SSceneBuildOptions options;
+		options.OnlyNodes.push_back(node);
+		options.MaterialParams = &source;
+		MAXSHAPE::SSceneShapes one;
+		MAXSHAPE::buildSceneShapes(lm, options, one);
+		std::map<std::string, std::vector<uint8>> bytes = shapeBytesByNode(one);
+		return bytes.size() == 1 ? bytes.begin()->second : std::vector<uint8>();
+	};
+	const std::vector<uint8> asTheFileHasIt = build("", false);
+	const std::vector<uint8> material47Unplaced = build("Material #47", false);
+	const std::vector<uint8> material28Unplaced = build("Material #28", false);
+	const std::vector<uint8> nothingPlaced = build("", true);
+	ASSERT_FALSE(asTheFileHasIt.empty());
+	// the shape carries the half turn of the map the slot alone holds ...
+	EXPECT_TRUE(asTheFileHasIt != material47Unplaced);
+	// ... and the placement of a map the Standard material holds too
+	EXPECT_TRUE(asTheFileHasIt != material28Unplaced);
+	EXPECT_TRUE(material47Unplaced != nothingPlaced);
+	EXPECT_TRUE(material28Unplaced != nothingPlaced);
+	// (taking nothing off is the build of the file itself)
+	EXPECT_TRUE(build("No such material", false) == asTheFileHasIt);
+	freeScene(lm);
+}
+
 TEST_F(CUTMaxShapeCorpus, AnotherFileThenTheFirstAgainAfterItChanged)
 {
 	// A, a scene with XRef objects (their scenes go into the cache), is built and freed; B, another

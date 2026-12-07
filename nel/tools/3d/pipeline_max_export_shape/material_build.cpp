@@ -41,7 +41,9 @@
 #include <cstdio>
 #include <cstring>
 #include <cmath>
+#include <set>
 
+#include <nel/misc/mutex.h>
 #include <nel/misc/path.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
@@ -238,20 +240,84 @@ static void getSubMaterials(CSceneClass *mtl, std::vector<CSceneClass *> &subs)
 		        materialName(mtl).c_str(), (uint)subs.size(), count);
 }
 
-static void printMessages(const std::string &mtlName, const std::vector<std::string> &messages)
+static std::string s_MessageSource;
+// What was said of materials since the file was named: a material is built for every node that has it and in every
+// pass of a tool, and each of its messages is said once per file. Guarded, as the editor builds the shapes of its
+// files in threads of their own
+static std::set<std::string> s_MessagesSaid;
+static NLMISC::CMutex s_MessagesMutex;
+
+// True the first time a message is given since the file was named
+static bool firstSaid(const std::string &message)
+{
+	NLMISC::CAutoMutex<NLMISC::CMutex> lock(s_MessagesMutex);
+	return s_MessagesSaid.insert(message).second;
+}
+
+void setMessageSource(const std::string &file)
+{
+	NLMISC::CAutoMutex<NLMISC::CMutex> lock(s_MessagesMutex);
+	// (a tool that runs the flows of other tools on its file, as the converter does, names the file in each flow)
+	if (file != s_MessageSource)
+		s_MessagesSaid.clear();
+	s_MessageSource = file;
+}
+
+const std::string &messageSource()
+{
+	return s_MessageSource;
+}
+
+// " in <file>" for a warning about a material, or nothing when no tool named the file
+static std::string inSource()
+{
+	return s_MessageSource.empty() ? std::string() : " in " + s_MessageSource;
+}
+
+// level: "WARNING" where the export differs from the file, "NOTE" for information only (NLMTL::CBuildReport::Notes)
+static void printMessages(const char *level, const std::string &mtlName, const std::vector<std::string> &messages)
 {
 	for (uint i = 0; i < messages.size(); ++i)
-		fprintf(stderr, "WARNING: material '%s': %s\n", mtlName.c_str(), messages[i].c_str());
+	{
+		const std::string line = std::string(level) + ": material '" + mtlName + "'" + inSource() + ": " + messages[i];
+		if (firstSaid(line))
+			fprintf(stderr, "%s\n", line.c_str());
+	}
 }
 
 // ---------------------------------------------------------------------------------------------
 // Texmaps
 
-// The placement: its map channel, its wrap flags and its constant coordinates (a coordinate that
-// is not stored as a constant, an animated one, keeps its default: 0 for offset and angle, 1 for
-// tiling; its keys go to the track, which drives the matrix at run time; this matches the
-// reference plugin's texmap->GetUVTransform at t=0 for the static case). W Offset is not read: no
-// corpus asset exercises it.
+static void addToList(std::string &list, const std::string &text)
+{
+	if (!list.empty()) list += ", ";
+	list += text;
+}
+
+// The placement: its map channel, its wrap flags and its coordinates. A coordinate a controller drives is taken at
+// its value at frame 0 where the library evaluates the controller (a Linear Float or Bezier Float controller, with
+// or without keys), as the headless exporters read every animated value at tick 0 (the node matrices, the sizes of a
+// PACS primitive). The reference exporter plugin takes the placement at the scene's current time when it exports,
+// which is the time the file was saved at (the build scripts do not move it) and need not be frame 0. The two give
+// the same for every animated placement of the corpus on a material that does not export its texture matrix: there
+// are four, each with a key at frame 0 (both roots, by the placement scan of the material editor tests); two are on
+// nodes the shape process writes (flashmask.max), whose shapes in the shipped client have the texture coordinates of
+// the value at frame 0, and two on no such node. That value is what is baked into the UVs of a material that does
+// not export its texture matrix, and the static matrix of one that does (its keys go to the track, which drives the
+// matrix at run time from that start). Where the slot has a track for the coordinate and the controller has keys,
+// the slot keeps its stored value and the build takes the value at frame 0 from the keys of the track; else it is
+// read into the slot here. A coordinate another controller drives keeps its default (0 for an offset or an angle, 1
+// for a tiling). slot.Facts names both kinds, and the settings beside the coordinates that are not exported; the
+// build says them per map. W Offset is not read: no corpus asset exercises it.
+//
+// The original exports had a defect here. The reference exporter plugin asked the slot's map for its UV transform
+// without evaluating the map first, and the modelling program gives the identity for a map that nothing has
+// evaluated. A map the Standard material under the NeL Material holds as well was evaluated with that material,
+// and was placed. So an export of a file as it is opened left out the placement of a map held by the slot alone,
+// while an export from a session in which that map had been rendered wrote it: the shipped shapes are without it
+// (the bone rings of the barge, the ceiling of the jungle trade module, the energy circle). This exporter reads
+// the placement the file has, for every map; who holds the map (markMapHolder) is a fact for the counts and the
+// comparisons, and decides nothing.
 static void readUVGen(CStdUVGen *uvgen, NLMTL::CTextureSlot &slot)
 {
 	if (!uvgen) return;
@@ -264,10 +330,73 @@ static void readUVGen(CStdUVGen *uvgen, NLMTL::CTextureSlot &slot)
 		slot.WrapV = uvgen->wrapV();
 	}
 	float *values[CStdUVGen::NumCoords] = { &slot.UOffset, &slot.VOffset, &slot.UTiling, &slot.VTiling, &slot.UAngle, &slot.VAngle, &slot.WAngle };
+	static const char *const coordNames[CStdUVGen::NumCoords] = { "U offset", "V offset", "U tiling", "V tiling", "U angle", "V angle", "W angle" };
 	for (uint c = 0; c < CStdUVGen::NumCoords; ++c)
 	{
 		float v;
-		if (uvgen->value((CStdUVGen::TCoord)c, v)) *values[c] = v;
+		if (uvgen->value((CStdUVGen::TCoord)c, v))
+		{
+			*values[c] = v;
+			continue;
+		}
+		if (!uvgen->isAnimated((CStdUVGen::TCoord)c))
+			continue;
+		CReferenceMaker *ctrl = uvgen->controller((CStdUVGen::TCoord)c);
+		const std::string ctrlClass = ctrl ? ucstring(ctrl->classDesc()->displayName()).toUtf8() : std::string("no controller");
+		const CControlKeyFramerBase *kf = dynamic_cast<const CControlKeyFramerBase *>(ctrl);
+		if (kf && (dynamic_cast<const CControlFloatLinear *>(kf) || dynamic_cast<const CControlFloatBezier *>(kf)) && kf->floatValueAt0(v))
+		{
+			// A coordinate with keys that the slot has a track for: the keys go to the track below, and the build
+			// takes the value at frame 0 from them (NLMTL::placementAtFrame0), so that the slot stores nothing its
+			// keys decide. The others are read here
+			bool hasTrack = false;
+			for (uint t = 0; t < NLMTL::NumTexMatCoords; ++t)
+				hasTrack = hasTrack || CStdUVGen::animatableCoord(t) == (CStdUVGen::TCoord)c;
+			if (hasTrack && kf->keyCount() > 0)
+				continue;
+			*values[c] = v;
+			// (a controller without keys holds one value: nothing is animated)
+			if (kf->keyCount() > 0)
+				addToList(slot.Facts.AnimatedRead, std::string(coordNames[c]) + " (" + ctrlClass + NLMISC::toString(", %g at frame 0)", v));
+		}
+		else
+		{
+			addToList(slot.Facts.AnimatedNotRead, std::string(coordNames[c]) + " (" + ctrlClass + ")");
+		}
+	}
+	// The settings beside the coordinates, by what the reference exporter plugin makes of each (measured on planes
+	// exported with one setting each): it exports a mirrored map as an unmirrored one (the texture clamps on that
+	// axis, the modelling program having switched its tile off: WrapU and WrapV above), an Environ map as a map of
+	// its map channel with its placement, whatever its mapping and its axes, and a Texture map on another mapping
+	// than its map channel as one of its map channel: as this export does. It puts the UVW axes of a Texture map
+	// and the real-world scale (the tiling about 0 in place of the middle) into the texture coordinates: this
+	// export does not, and no map of the corpus has either. Noise, show map on back and bit 29 of the flags were
+	// not exported for the measure.
+	{
+		std::string text;
+		const bool environMap = uvgen->setting(CStdUVGen::SettingEnviron, text);
+		for (uint s = 0; s < CStdUVGen::NumSettings; ++s)
+		{
+			if (!uvgen->setting((CStdUVGen::TSetting)s, text))
+				continue;
+			switch (s)
+			{
+			case CStdUVGen::SettingRealWorldScale:
+				addToList(slot.Facts.UnreadUnlikeReference, text);
+				break;
+			case CStdUVGen::SettingAxes:
+				addToList(environMap ? slot.Facts.UnreadPlacement : slot.Facts.UnreadUnlikeReference, text);
+				break;
+			case CStdUVGen::SettingNoise:
+			case CStdUVGen::SettingShowOnBackOff:
+			case CStdUVGen::SettingFlagBit29:
+				addToList(slot.Facts.UnreadNotKnown, text);
+				break;
+			default:
+				addToList(slot.Facts.UnreadPlacement, text);
+				break;
+			}
+		}
 	}
 
 	// The animated coordinates: keys of their controllers.
@@ -357,6 +486,46 @@ static void extractTexMap(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::v
 void extractTexMapObject(CSceneClass *texmap, NLMTL::CTextureSlot &slot, std::vector<std::string> &messages)
 {
 	extractTexMap(texmap, slot, messages);
+}
+
+// The placement object a map's coordinates are read from: that of a Bitmap, or of the Bitmap a NeL Multi Bitmap
+// extends; NULL for another map
+static CStdUVGen *placementOfMap(CSceneClass *texmap)
+{
+	CNelMultiBitmap *multi = dynamic_cast<CNelMultiBitmap *>(texmap);
+	CBitmapTex *bitmap = multi ? multi->bitmap() : dynamic_cast<CBitmapTex *>(texmap);
+	return bitmap ? bitmap->placement() : nullptr;
+}
+
+// Who holds the map a slot's placement was read from: the Standard material given (the one under the NeL Material)
+// has, in its map list, the same map or a map with the same placement object (a Bitmap of its own that shares the
+// Coordinates of the slot's map), or the slot holds its placement alone. Left unknown where the Standard material's
+// map list cannot be read. A fact for the counts and the comparisons that decides nothing: the defect of the
+// original exports it names is told at readUVGen.
+static void markMapHolder(NLMTL::CTextureSlot &slot, CSceneClass *texmap, CSceneClass *standard)
+{
+	if (!texmap || (slot.Kind != NLMTL::TexMapBitmap && slot.Kind != NLMTL::TexMapMultiBitmap))
+		return;
+	const CReferenceMaker *holder = dynamic_cast<const CReferenceMaker *>(standard);
+	const uint count = holder ? CStdMat2::mapCountOf(holder) : 0;
+	if (count == 0)
+		return;
+	const CStdUVGen *placement = placementOfMap(texmap);
+	slot.Facts.MapHolder = NLMTL::MapHolderSlotAlone;
+	bool on = false;
+	for (uint i = 0; i < count; ++i)
+	{
+		bool enabled = false;
+		CSceneClass *held = nullptr;
+		if (!CStdMat2::mapOf(holder, i, enabled, held) || !held)
+			continue;
+		if (held == texmap || (placement && placementOfMap(held) == placement))
+		{
+			slot.Facts.MapHolder = NLMTL::MapHolderStandardToo;
+			on = on || enabled;
+		}
+	}
+	slot.Facts.StandardMapOff = slot.Facts.MapHolder == NLMTL::MapHolderStandardToo && !on;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -485,9 +654,22 @@ bool extractNelMaterial(CSceneClass *mtl, NLMTL::CMaterialParams &params, std::v
 	}
 	std::vector<SPB2Block> blocks;
 	readObjectPB2Blocks(mtl, blocks);
-	if (!extractNelMaterialBlocks(blocks, nelMaterialScriptVersion(mtl), params, messages))
+	const uint32 version = nelMaterialScriptVersion(mtl);
+	if (!extractNelMaterialBlocks(blocks, version, params, messages))
 		return false;
 	params.Name = materialName(mtl);
+	// Who holds the map of each slot: the Standard material under this NeL Material too, or the slot alone
+	if (blocks.size() > NLMTL::BlockTextures)
+	{
+		const CNelMaterial *nel = dynamic_cast<const CNelMaterial *>(mtl);
+		CSceneClass *standard = nel ? nel->delegate() : nullptr;
+		for (uint i = 0; i < NLMTL::NumTextureSlots; ++i)
+		{
+			sint pid = NLMTL::scriptParamId(NLMTL::textureParam(i), version);
+			const SPB2Param *p = pid < 0 ? nullptr : findPB2Param(blocks, NLMTL::BlockTextures, (uint16)pid);
+			markMapHolder(params.Slots[i], p ? pb2RefValue(blocks[NLMTL::BlockTextures], *p) : nullptr, standard);
+		}
+	}
 	return true;
 }
 
@@ -655,11 +837,16 @@ static void buildAStdMaterial(CMaterial &material, SMaterialInfo &materialInfo, 
 			NLMTL::CTextureSlot slot;
 			std::vector<std::string> messages;
 			extractTexMap(pDifTexmap, slot, messages);
+			// (the Diffuse map of the Standard material itself: a map a Standard material holds)
+			slot.Facts.MapHolder = NLMTL::MapHolderStandardToo;
 			NLMTL::CBuildReport report;
 			SMaterialDesc texChannel;
 			ITexture *pTexture = NLMTL::buildSlotTexture(slot, texChannel, false, NLMTL::CBaseNameResolver(), &report);
-			printMessages(mtlName, messages);
-			printMessages(mtlName, report.Warnings);
+			if (texChannel.IndexInMaxMaterial >= 0)
+				NLMTL::placementFactsOfSlot(slot, NLMTL::slotLabel(0, slot), false, &report);
+			printMessages("WARNING", mtlName, messages);
+			printMessages("WARNING", mtlName, report.Warnings);
+			printMessages("NOTE", mtlName, report.Notes);
 			materialInfo.RemapChannel.resize(1);
 			if (texChannel.IndexInMaxMaterial < 0)
 			{
@@ -852,7 +1039,8 @@ static void buildNelParams(const NLMTL::CMaterialParams &params, const std::stri
 		buildDefaultMaterial(material, materialInfo, name);
 		return;
 	}
-	printMessages(name, report.Warnings);
+	printMessages("WARNING", name, report.Warnings);
+	printMessages("NOTE", name, report.Notes);
 }
 
 void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CSceneClass *mtl, bool exportLighting)
@@ -913,7 +1101,7 @@ void buildSceneMaterial(CMaterial &material, SMaterialInfo &materialInfo, CScene
 		buildDefaultMaterial(material, materialInfo, mtlName);
 		return;
 	}
-	printMessages(mtlName, messages);
+	printMessages("WARNING", mtlName, messages);
 	buildNelParams(params, mtlName, exportLighting, material, materialInfo);
 }
 
@@ -1027,6 +1215,23 @@ void buildMaterials(std::vector<NL3D::CMaterial> &materials, SMaxMeshBaseBuild &
 					maxBaseBuild.UVRouting[j] = (uint8)j;
 				}
 			}
+		}
+	}
+
+	// A stage whose map has the map channel of an earlier stage and that this node gives the UV set of that stage:
+	// the mesh stores the set once, placed as the earlier map, and the later map's own placement reaches nothing.
+	// Said once per map and file, with the first node that routes it so (the same choice as the reference exporter
+	// plugin's, which does not say it)
+	for (uint i = 0; i < maxBaseBuild.MaterialInfo.size(); i++)
+	{
+		const SMaterialInfo &info = maxBaseBuild.MaterialInfo[i];
+		for (uint k = 0; k < info.RoutedPlacementStages.size() && k < info.RoutedPlacementNotes.size(); k++)
+		{
+			const uint stage = info.RoutedPlacementStages[k];
+			if (stage < MAX_MAX_TEXTURE && maxBaseBuild.UVRouting[stage] != (uint8)stage
+			    && firstSaid("routed\n" + info.MaterialName + "\n" + info.RoutedPlacementNotes[k]))
+				fprintf(stderr, "WARNING: material '%s'%s, on node '%s': %s\n", info.MaterialName.c_str(), inSource().c_str(), nodeName(node).c_str(),
+				    info.RoutedPlacementNotes[k].c_str());
 		}
 	}
 

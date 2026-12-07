@@ -26,6 +26,10 @@
 
 #include "param_diff.h"
 
+#include <nel/misc/string_common.h>
+
+#include "../../nel_material/material_build.h"
+
 using namespace NLMTL;
 
 namespace NLMTLDOC {
@@ -120,6 +124,62 @@ bool applyDiff(CMaterialParams &params, const SParamsDiff &diff, bool forward, s
 	return true;
 }
 
+bool isPlacementRow(TTexField field)
+{
+	switch (field)
+	{
+	case TexFieldUOffset:
+	case TexFieldVOffset:
+	case TexFieldUTiling:
+	case TexFieldVTiling:
+	case TexFieldUAngle:
+	case TexFieldVAngle:
+	case TexFieldWAngle:
+	case TexFieldMapChannel:
+		return true;
+	default:
+		return false;
+	}
+}
+
+std::string placementNote(const CMaterialParams &params, uint slot)
+{
+	if (slot >= NumTextureSlots)
+		return std::string();
+	const CPlacementFate fate = placementFate(params, slot);
+	if (!fate.Used)
+		return std::string();
+	const CTextureSlot &texture = params.Slots[slot];
+	std::string note;
+	if (fate.ReadsSlot >= 0)
+	{
+		const std::string other = NLMISC::toString("Texture %d", fate.ReadsSlot + 1);
+		note += NLMISC::toString("The placement and crop of this texture are not exported: it uses map channel %d, as ", (sint)texture.MapChannel) + other
+		    + " before it does, so the object stores those texture coordinates once, placed as " + other
+		    + ". Give this texture a map channel of its own, or turn on Export texture matrix. (An object whose other materials use the two textures on "
+		      "different map channels stores both; this placement is exported there.) ";
+	}
+	const std::string alone = ": the texture is exported on its map channel with its offset, tiling and angles alone";
+	if (!texture.Facts.UnreadPlacement.empty())
+		note += "The file sets " + texture.Facts.UnreadPlacement + " for this map, which is not exported" + alone + ", as the 3ds Max plugin exports it. ";
+	if (!texture.Facts.UnreadUnlikeReference.empty())
+		note += "The file sets " + texture.Facts.UnreadUnlikeReference + " for this map, which this export does not do" + alone
+		    + ". The 3ds Max plugin exports that setting, so its shapes differ. ";
+	if (!texture.Facts.UnreadNotKnown.empty())
+		note += "The file sets " + texture.Facts.UnreadNotKnown + " for this map, which is not exported" + alone + ". ";
+	const std::string animated = animatedPlacementText(texture);
+	if (!animated.empty() && !params.bExportTextureMatrix)
+		note += "Animated in the file: " + animated
+		    + ". The material does not export its texture matrix, so the export puts the value at frame 0 into the texture coordinates and the texture "
+		      "does not move: turn on Export texture matrix to export the animation. ";
+	if (!texture.Facts.AnimatedNotRead.empty())
+		note += "Driven by a controller the export does not read: " + texture.Facts.AnimatedNotRead
+		    + ". The export uses 0 for such an offset or angle and 1 for such a tiling; a Linear Float or Bezier Float controller is read. ";
+	if (!note.empty())
+		note.resize(note.size() - 1);
+	return note;
+}
+
 static bool needsShape(const CParamKey &key, const CMaterialParams &before, const CMaterialParams &after)
 {
 	// (a map of a Standard material: the export's own path builds the material again from the scene)
@@ -137,6 +197,15 @@ static bool needsShape(const CParamKey &key, const CMaterialParams &before, cons
 		case TexFieldCropW:
 		case TexFieldCropH:
 			return true;
+		// (the placement of a map is baked into the UVs of the mesh, unless the material exports it as its texture matrix)
+		case TexFieldUOffset:
+		case TexFieldVOffset:
+		case TexFieldUTiling:
+		case TexFieldVTiling:
+		case TexFieldUAngle:
+		case TexFieldVAngle:
+		case TexFieldWAngle:
+			return !before.bExportTextureMatrix || !after.bExportTextureMatrix;
 		default:
 			return false;
 		}
@@ -148,6 +217,8 @@ static bool needsShape(const CParamKey &key, const CMaterialParams &before, cons
 		return true;
 	switch (p)
 	{
+	// (with it the placements of the maps are the texture matrix of the material, without it they are in the UVs)
+	case P_bExportTextureMatrix:
 	case P_bColorVertex:
 	case P_bAlphaVertex:
 	case P_iAlphaVertexChannel:
@@ -175,6 +246,19 @@ uint32 genericRebuild(const CMaterialParams &before, const CMaterialParams &afte
 	uint32 flags = RebuildNone;
 	if (!diff.Tracks.empty())
 		flags |= RebuildAnimation;
+	// A track that starts at another value moves the placement the export takes, which is the one at frame 0
+	// (NLMTL::placementAtFrame0): the texture matrix of a material that exports it, the UVs of the mesh of one
+	// that does not
+	for (size_t i = 0; i < diff.Tracks.size(); ++i)
+	{
+		float was = 0.f, is = 0.f;
+		const bool had = trackValueAt0(diff.Tracks[i].Old, was), has = trackValueAt0(diff.Tracks[i].New, is);
+		if (had == has && (!has || was == is))
+			continue;
+		flags |= RebuildMaterial;
+		if (!before.bExportTextureMatrix || !after.bExportTextureMatrix)
+			flags |= RebuildShape;
+	}
 	if (diff.Edits.empty() && !diff.NameChanged)
 		return flags;
 	flags |= RebuildMaterial;

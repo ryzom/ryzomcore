@@ -34,6 +34,7 @@
 #include "ctrl/editor_ctrl.h"
 
 #include "doc/document.h"
+#include "doc/param_diff.h"
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
 #include "ui/material_rollouts.h"
@@ -243,6 +244,13 @@ CJsonValue keyJson(CEditorCtrl &ctrl, const IMaterialEditTarget *target, const N
 	if (key.isTexField())
 	{
 		const NLMTL::CTexFieldInfo &info = NLMTL::texFieldInfo(key.Field);
+		// what the export makes of the placement beside its values, as the tooltip of its rows says it
+		if (NLMTLDOC::isPlacementRow(key.Field))
+		{
+			const std::string placement = NLMTLDOC::placementNote(target->params(), (uint)NLMTL::paramInfo(key.Param).Slot);
+			if (!placement.empty())
+				p.set("placement_note", windowJson(ctrl, fromUtf8(placement)));
+		}
 		if (details)
 		{
 			p.set("label", info.Label);
@@ -1280,7 +1288,9 @@ void registerMaterialMethods(CEditorCtrl &ctrl)
 	    "version, a part of the mesh of a model file: the map channel, the crop, the placement without an exported texture matrix, the vertex color and alpha, the "
 	    "lightmap channel, with what to do instead), its label, rollout, range, items and tooltip; the eight texture slots with their texmap, files and how they "
 	    "resolve, placement, animated coordinates, and which texture changes are possible; the problems of the material, the information that the view shows a "
-	    "LightMap material without its lightmaps among them. keys narrows it to some names, rollout to one rollout; details false leaves out labels and ranges. "
+	    "LightMap material without its lightmaps among them. A parameter of the placement of a texture (offset, tiling, angle, map channel) has placement_note "
+	    "where the export does not give the texture the placement shown, with the reason as the tooltip of its row says it. keys narrows it to some names, "
+	    "rollout to one rollout; details false leaves out labels and ranges. "
 	    "standard_in_place says that it is a Standard material of a .max file, edited as it is: it has no script_version, only the values the export reads of "
 	    "it take edits, and their ranges are those 3ds Max has for a Standard material.",
 	    materialArgs()

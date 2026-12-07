@@ -67,9 +67,28 @@ struct CUVMatrix
 	bool operator==(const CUVMatrix &o) const;
 };
 
-/// The UV transform of a texmap's placement, as the modelling program computes it: scale by the
-/// tiling, rotate about U, V and W, translate by the offset.
+/// The UV transform of a texmap's placement (uvw' = uvw * matrix): take the offset off, then, about the middle of
+/// the map, (0.5, 0.5, 0.5), rotate about U, V and W and scale by the tiling. The mesh build bakes it into the UVs
+/// of a material that does not export its texture matrix, and it is that matrix of a material that does
+/// (uvMatrixToNel). The composition is not taken from the modelling program: it is the one NeL makes of the same
+/// values of an animated texture matrix, and the one the shapes written by the reference exporter plugin carry in
+/// their UVs: for the placements the corpus has (quarter and half turns about W and one other angle, tilings,
+/// offsets, half turns about U and V), and for a turn about U, about V and about W of planes exported for the
+/// purpose. A turn about U or V goes through the third coordinate of the map channel. See the comment in
+/// material_build.cpp for what is measured and what is not.
 CUVMatrix placementMatrix(const CTextureSlot &slot);
+/// The value at frame 0 of the track of an animated coordinate, as the .max library reads a Linear Float or a Bezier
+/// Float controller there (its floatValueAt0): the key at frame 0, the nearest key when all are before or after it,
+/// and between two keys the interpolation of a Linear track, the earlier key of a Bezier one. False for a track
+/// without keys or of another kind: the coordinate has the value the slot stores.
+bool trackValueAt0(const CParamTrack &track, float &out);
+/// The slot with each coordinate of its placement that has such a track at its value at frame 0: the placement
+/// the export takes, as the reference exporter plugin takes a file exported at its first frame. placementMatrix
+/// and placementText are of this slot.
+CTextureSlot placementAtFrame0(const CTextureSlot &slot);
+/// The coordinates placementAtFrame0 takes from a track, for a message: "V offset (Linear Float, 0.25 at frame 0)",
+/// with what the facts of the file name the same way (CTextureSlotFacts::AnimatedRead); empty when there is none.
+std::string animatedPlacementText(const CTextureSlot &slot);
 /// The same matrix as a NeL texture matrix (the V axis flipped to NeL's UV origin).
 NLMISC::CMatrix uvMatrixToNel(const CUVMatrix &m);
 
@@ -98,6 +117,13 @@ struct SMaterialInfo
 	bool ColorVertex;
 	uint AlphaVertexChannel;
 	bool TextureMatrixEnabled;
+	/// The stages of this material whose map has the map channel of an earlier stage and another placement or
+	/// crop than it, with a text that names the slot and its placement. On a node whose UV routing gives such a
+	/// stage the UV set of the earlier one (every material of the node routes it so), the mesh stores that set
+	/// once, placed as the earlier stage: the later map's own placement reaches nothing, and the export says so
+	/// with this text. Empty for a material that exports its texture matrix (each stage has its matrix then).
+	std::vector<uint8> RoutedPlacementStages;
+	std::vector<std::string> RoutedPlacementNotes;
 
 	SMaterialInfo();
 };
@@ -139,11 +165,55 @@ struct CBuildReport
 {
 	std::vector<std::string> Warnings;
 	std::vector<std::string> Errors;
+	/// What the build says for information only: the export gives what the reference exporter plugin gives, and
+	/// nothing differs from the file in a way the artist could put right (a setting of a placement that both leave
+	/// out). An editor shows a note without marking the material; the exporters print it as a note.
+	std::vector<std::string> Notes;
 };
 
 /// The values a build with CheckValues refuses, one message per problem (parameter, value, why,
 /// remedy). Empty when the parameter set builds.
 void checkBuildValues(const CMaterialParams &params, const CBuildOptions &options, std::vector<std::string> &errors);
+
+/// The placement of a slot as a text for a message: "offset 0 0, tiling 2 2, angles 0 0 3.14159".
+std::string placementText(const CTextureSlot &slot);
+/// The name of a slot's map for a message: "texture slot 2 'Map #2' (noiseb.png)"; slotNumber 0 is the Diffuse map
+/// of a Standard material ("the Diffuse map 'Map #48' (ship.png)").
+std::string slotLabel(uint slotNumber, const CTextureSlot &slot);
+
+/// What the facts of the file about a slot's map (CTextureSlotFacts) mean for a stage that takes texture
+/// coordinates from the mesh: a line per fact in the report, each with the slot, the map and what is exported
+/// instead. A setting the export leaves out as the reference exporter plugin leaves it out (UnreadPlacement) is a
+/// note (CBuildReport::Notes); every other fact is a warning: the export differs from what the file says (an
+/// animated coordinate baked at frame 0, a controller that is not read, a setting the plugin honours, a setting of
+/// which that is not known). exportsMatrix: the material exports its texture matrix (the placement is that matrix,
+/// not the texture coordinates). buildMaterial calls it for each such stage, the Standard material path of the exporters for the
+/// Diffuse map. Who holds the map (CTextureSlotFacts::MapHolder) changes nothing: the placement is exported as the
+/// file has it.
+void placementFactsOfSlot(const CTextureSlot &slot, const std::string &label, bool exportsMatrix, CBuildReport *report);
+
+/// What becomes of the placement of texture slot `slot` (0-based) in the export of a material with these
+/// parameters, by the rules of buildMaterial: for the texts of an editor.
+struct CPlacementFate
+{
+	/// The slot gives a stage with texture coordinates of the mesh: it is on, holds a bitmap, is within the stages
+	/// of the shader and its coordinates are not generated. False: the placement is of no stage, nothing below is set.
+	bool Used;
+	/// The material exports its texture matrix: the placement is the matrix of the stage.
+	bool InTextureMatrix;
+	/// -1, or the earlier slot (0-based) with the same map channel whose UV set the stage reads within this
+	/// material, where this slot's placement or crop is not that slot's and the material does not export its
+	/// texture matrix: on a node whose other materials route the stage the same way, this placement reaches nothing.
+	sint ReadsSlot;
+
+	CPlacementFate()
+	    : Used(false)
+	    , InTextureMatrix(false)
+	    , ReadsSlot(-1)
+	{
+	}
+};
+CPlacementFate placementFate(const CMaterialParams &params, uint slot);
 
 /// The texture of one texture slot and its UV channel description (crop, map channel, UV matrix),
 /// as buildMaterial makes it for each exported stage. forceCubic copies a 2D texture onto the six

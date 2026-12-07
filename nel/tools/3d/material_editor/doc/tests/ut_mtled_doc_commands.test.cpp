@@ -37,8 +37,10 @@
 
 #include "doc/commands.h"
 #include "doc/document.h"
+#include "doc/param_diff.h"
 #include "doc/session.h"
 
+#include "../../../nel_material/material_build.h"
 #include "../../../nel_material/material_logic.h"
 
 #include "doc_test_util.h"
@@ -712,4 +714,156 @@ TEST_F(CUTMtledDocCommands, Revert)
 	EXPECT_EQ(0, stack()->count());
 	EXPECT_FALSE(m_Doc->isDirty());
 	expectLoaded();
+}
+
+// A track that starts at another value moves the placement of the export, which is the one at frame 0: the material
+// is built again, and the shapes too where the placement is in their UVs
+TEST(CUTMtledDocRebuild, ATrackThatStartsElsewhereMovesThePlacement)
+{
+	CMaterialParams before;
+	before.Slots[0].Enabled = true;
+	before.Slots[0].Kind = TexMapBitmap;
+	before.Slots[0].File = "a.png";
+	before.bExportTextureMatrix = true;
+	before.Slots[0].Tracks[TexMatVOffset].Keys.push_back(CTrackKey(0, 0.f));
+	before.Slots[0].Tracks[TexMatVOffset].Keys.push_back(CTrackKey(1600, 1.f));
+	// a later key: the animation alone
+	CMaterialParams later = before;
+	later.Slots[0].Tracks[TexMatVOffset].Keys[1].Value = 2.f;
+	EXPECT_EQ((uint32)RebuildAnimation, genericRebuild(before, later, diffParams(before, later)));
+	// the key at frame 0: the texture matrix of the material starts there
+	CMaterialParams start = before;
+	start.Slots[0].Tracks[TexMatVOffset].Keys[0].Value = 0.5f;
+	EXPECT_EQ((uint32)(RebuildAnimation | RebuildMaterial), genericRebuild(before, start, diffParams(before, start)));
+	// without Export texture matrix the start is in the UVs of the mesh
+	before.bExportTextureMatrix = false;
+	later.bExportTextureMatrix = false;
+	start.bExportTextureMatrix = false;
+	EXPECT_EQ((uint32)RebuildAnimation, genericRebuild(before, later, diffParams(before, later)));
+	EXPECT_EQ((uint32)(RebuildAnimation | RebuildMaterial | RebuildShape), genericRebuild(before, start, diffParams(before, start)));
+	// a track that gets its first keys, or loses them: the coordinate goes from the value the slot stores to that
+	// of the keys, or back
+	CMaterialParams none = before;
+	none.Slots[0].Tracks[TexMatVOffset] = CParamTrack();
+	EXPECT_EQ((uint32)(RebuildAnimation | RebuildMaterial | RebuildShape), genericRebuild(none, before, diffParams(none, before)));
+	EXPECT_EQ((uint32)(RebuildAnimation | RebuildMaterial | RebuildShape), genericRebuild(before, none, diffParams(before, none)));
+}
+
+namespace {
+
+/// A material with a bitmap in each of its first two texture slots
+CMaterialParams twoBitmaps()
+{
+	CMaterialParams params;
+	for (uint s = 0; s < 2; ++s)
+	{
+		params.Slots[s].Enabled = true;
+		params.Slots[s].Kind = TexMapBitmap;
+		params.Slots[s].File = s ? "b.png" : "a.png";
+		params.Slots[s].MapChannel = (sint)s + 1;
+		params.Slots[s].Facts.MapHolder = MapHolderStandardToo;
+	}
+	return params;
+}
+
+bool has(const std::string &text, const char *part)
+{
+	return text.find(part) != std::string::npos;
+}
+
+} // namespace
+
+// What the rows of a placement say beside their values: nothing where the export gives the texture the placement the
+// rows show, and one remark for each case where it does not
+TEST(CUTMtledDocPlacementNote, SaysWhereTheExportDoesNotFollowTheRows)
+{
+	// the rows that say it: the placement and the map channel, not the crop or the kind of the map
+	EXPECT_TRUE(isPlacementRow(TexFieldUOffset));
+	EXPECT_TRUE(isPlacementRow(TexFieldVTiling));
+	EXPECT_TRUE(isPlacementRow(TexFieldWAngle));
+	EXPECT_TRUE(isPlacementRow(TexFieldMapChannel));
+	EXPECT_FALSE(isPlacementRow(TexFieldCropU));
+	EXPECT_FALSE(isPlacementRow(TexFieldKind));
+
+	// a placed map the Standard material holds too, on a map channel of its own: nothing to say
+	CMaterialParams plain = twoBitmaps();
+	plain.Slots[0].UTiling = 2.f;
+	plain.Slots[1].WAngle = 1.f;
+	EXPECT_EQ("", placementNote(plain, 0));
+	EXPECT_EQ("", placementNote(plain, 1));
+	EXPECT_EQ("", placementNote(plain, NumTextureSlots));
+
+	// a map the texture slot alone holds, placed: exported as the rows show it, like any other, so nothing to say
+	CMaterialParams own = twoBitmaps();
+	own.Slots[0].Facts.MapHolder = MapHolderSlotAlone;
+	own.Slots[0].WAngle = 3.14159f;
+	EXPECT_EQ("", placementNote(own, 0));
+	EXPECT_EQ("", placementNote(own, 1));
+
+	// the second texture on the map channel of the first, placed otherwise: the object stores the coordinates once,
+	// with the placement of the first. Not with a channel of its own, the same placement or the texture matrix exported
+	CMaterialParams shared = twoBitmaps();
+	shared.Slots[1].MapChannel = 1;
+	shared.Slots[1].UTiling = 4.f;
+	const std::string second = placementNote(shared, 1);
+	EXPECT_TRUE(has(second, "it uses map channel 1, as Texture 1 before it does")) << second;
+	EXPECT_TRUE(has(second, "placed as Texture 1")) << second;
+	EXPECT_EQ("", placementNote(shared, 0));
+	CMaterialParams sameAsFirst = shared;
+	sameAsFirst.Slots[0].UTiling = 4.f;
+	EXPECT_EQ("", placementNote(sameAsFirst, 1));
+	CMaterialParams matrix = shared;
+	matrix.bExportTextureMatrix = true;
+	EXPECT_EQ("", placementNote(matrix, 1));
+	CMaterialParams cropped = sameAsFirst;
+	cropped.Slots[1].CropApply = true;
+	cropped.Slots[1].CropW = 0.5f;
+	EXPECT_TRUE(has(placementNote(cropped, 1), "The placement and crop of this texture are not exported")) << placementNote(cropped, 1);
+
+	// a setting of the placement the export does not read: said with the setting; a slot that gives no texture with
+	// coordinates of the mesh says nothing
+	CMaterialParams unread = twoBitmaps();
+	unread.Slots[0].Facts.UnreadPlacement = "U mirror";
+	EXPECT_EQ(placementNote(unread, 0), "The file sets U mirror for this map, which is not exported: the texture is exported on its map channel with its offset, "
+	                                    "tiling and angles alone, as the 3ds Max plugin exports it.");
+	unread.Slots[0].Facts.UnreadPlacement.clear();
+	unread.Slots[0].Facts.UnreadUnlikeReference = "real-world scale";
+	EXPECT_TRUE(has(placementNote(unread, 0), "The file sets real-world scale for this map, which this export does not do")) << placementNote(unread, 0);
+	EXPECT_TRUE(has(placementNote(unread, 0), "The 3ds Max plugin exports that setting, so its shapes differ.")) << placementNote(unread, 0);
+	unread.Slots[0].Facts.UnreadUnlikeReference.clear();
+	unread.Slots[0].Facts.UnreadNotKnown = "noise";
+	EXPECT_TRUE(has(placementNote(unread, 0), "The file sets noise for this map, which is not exported:")) << placementNote(unread, 0);
+	unread.Slots[0].TexGen = true;
+	EXPECT_EQ("", placementNote(unread, 0));
+	unread.Slots[0].TexGen = false;
+	unread.Slots[0].Enabled = false;
+	EXPECT_EQ("", placementNote(unread, 0));
+
+	// an animated coordinate: frame 0 is in the texture coordinates unless the texture matrix is exported; a
+	// controller that is not read is said in both cases
+	CMaterialParams animated = twoBitmaps();
+	animated.Slots[0].Facts.AnimatedRead = "V offset (Linear Float, 0.25 at frame 0)";
+	const std::string still = placementNote(animated, 0);
+	EXPECT_TRUE(has(still, "Animated in the file: V offset (Linear Float, 0.25 at frame 0).")) << still;
+	EXPECT_TRUE(has(still, "the value at frame 0")) << still;
+	EXPECT_TRUE(has(still, "turn on Export texture matrix")) << still;
+	animated.bExportTextureMatrix = true;
+	EXPECT_EQ("", placementNote(animated, 0));
+	// (a coordinate with keys is named from its track, with the value its keys give at frame 0)
+	CMaterialParams keyed = twoBitmaps();
+	keyed.Slots[0].Tracks[TexMatUOffset].Keys.push_back(CTrackKey(0, 0.5f));
+	keyed.Slots[0].Tracks[TexMatUOffset].Keys.push_back(CTrackKey(1600, 1.5f));
+	EXPECT_TRUE(has(placementNote(keyed, 0), "Animated in the file: U offset (Linear Float, 0.5 at frame 0).")) << placementNote(keyed, 0);
+	animated.Slots[0].Facts.AnimatedNotRead = "U angle (TCB Float)";
+	const std::string notRead = placementNote(animated, 0);
+	EXPECT_TRUE(has(notRead, "Driven by a controller the export does not read: U angle (TCB Float).")) << notRead;
+
+	// several remarks: one after the other
+	CMaterialParams both = own;
+	both.Slots[0].Facts.UnreadPlacement = "Environ mapping (screen)";
+	both.Slots[0].Facts.AnimatedNotRead = "U angle (TCB Float)";
+	const std::string two = placementNote(both, 0);
+	EXPECT_TRUE(has(two, "The file sets Environ mapping (screen) for this map")) << two;
+	EXPECT_TRUE(has(two, "Driven by a controller the export does not read: U angle (TCB Float).")) << two;
+	EXPECT_NE(' ', two[two.size() - 1]);
 }

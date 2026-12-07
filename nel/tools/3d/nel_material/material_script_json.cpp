@@ -744,11 +744,35 @@ void importFromBuiltMaterial(const CMaterial &material, const std::string &name,
 			convert.setPos(CVector::J);
 			NLMISC::CMatrix d = convert * m.getUserTexMat(i) * convert;
 			CVector ri = d.getI(), rj = d.getJ(), rp = d.getPos();
-			slot.UTiling = sqrtf(ri.x * ri.x + ri.y * ri.y);
-			slot.VTiling = sqrtf(rj.x * rj.x + rj.y * rj.y);
-			slot.WAngle = atan2f(ri.y, ri.x);
-			slot.UOffset = rp.x;
-			slot.VOffset = rp.y;
+			// (placementMatrix: uv' = (uv - offset - middle) * turn * tiling + middle, so the rows of the matrix are
+			// those of the turn with U scaled by the U tiling and V by the V tiling)
+			const float uTiling = sqrtf(ri.x * ri.x + rj.x * rj.x), vTiling = sqrtf(ri.y * ri.y + rj.y * rj.y);
+			slot.UTiling = uTiling;
+			slot.VTiling = vTiling;
+			slot.WAngle = uTiling > 0.f && vTiling > 0.f ? atan2f(ri.y / vTiling, ri.x / uTiling) : 0.f;
+			// the offset: the point that the matrix sends to the middle of the map, less the middle
+			const float det = ri.x * rj.y - ri.y * rj.x;
+			if (det != 0.f)
+			{
+				const float qx = 0.5f - rp.x, qy = 0.5f - rp.y;
+				slot.UOffset = (qx * rj.y - qy * rj.x) / det - 0.5f;
+				slot.VOffset = (qy * ri.x - qx * ri.y) / det - 0.5f;
+			}
+			else
+			{
+				// A matrix without an inverse puts the whole map on a line or a point (a tiling of 0, or U and V along
+				// one line): no offset gives it, and a placement built from what is shown here is not this matrix. The
+				// W angle is read from the matrix unless a tiling is 0
+				const bool noAngle = uTiling == 0.f || vTiling == 0.f;
+				std::string text = "Texture " + NLMISC::toString(i + 1) + " placement: the stored texture matrix has no inverse";
+				if (uTiling == 0.f && vTiling == 0.f)
+					text += " (its U and V tilings are 0)";
+				else if (noAngle)
+					text += uTiling == 0.f ? " (its U tiling is 0)" : " (its V tiling is 0)";
+				text += noAngle ? ": its offset and W angle cannot be read from it and are shown as 0" : ": its offset cannot be read from it and is shown as 0";
+				text += ", so the material built from these values has another texture matrix";
+				undetermined.push_back(text);
+			}
 			char buf[96];
 			snprintf(buf, sizeof(buf), "Texture %u placement: the U and V angles are shown as 0, a negative tiling as positive", i + 1);
 			undetermined.push_back(buf);

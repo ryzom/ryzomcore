@@ -348,6 +348,8 @@ int main(int argc, char **argv)
 	PMAXLOAD::SLoadedMax lm;
 	if (!PMAXLOAD::loadMaxFile(input, lm))
 		return 1;
+	// The warnings about its materials name the file
+	MATBUILD::setMessageSource(input);
 	int ret = pmbExportVegetsForGltf(lm, exportLighting, files, skipped);
 	for (size_t i = 0; i < files.size(); ++i)
 	{

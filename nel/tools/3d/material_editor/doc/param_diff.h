@@ -103,7 +103,9 @@ bool applyDiff(NLMTL::CMaterialParams &params, const SParamsDiff &diff, bool for
  * - RebuildMaterial: everything else that changes the built material. The diffuse colour and the
  *   opacity are also baked into vertex colours: a backend raises those to RebuildShape when a shape
  *   that uses the material has vertex colours (SDocShape::VertexColors).
- * - RebuildAnimation: an animation track.
+ * - RebuildAnimation: an animation track. A track whose value at frame 0 changes also moves the placement the
+ *   export takes (NLMTL::placementAtFrame0): RebuildMaterial for the texture matrix, and RebuildShape where the
+ *   material does not export its texture matrix (the placement is in the UVs of the mesh).
  *
  * A backend refines this for its own build (the assimp route reads no mesh-side parameter).
  */
@@ -111,6 +113,19 @@ uint32 genericRebuild(const NLMTL::CMaterialParams &before, const NLMTL::CMateri
 
 /// Whether a key's change is baked into the vertex colours of a .max mesh build (cDiffuse, pOpacity).
 bool bakedIntoVertexColors(const NLMTL::CParamKey &key);
+
+/// Whether a field of a texture slot is one of its placement: an offset, a tiling, an angle or the map channel.
+bool isPlacementRow(NLMTL::TTexField field);
+
+/// What the user is told of the placement of texture slot `slot` (from 0) of a material with these parameters,
+/// beside its values: where the export does not give the texture the placement its rows show (it reads the texture
+/// coordinates of an earlier texture; the file sets something beside the coordinates that the export does not do,
+/// a mirror, an environment mapping, other axes; a
+/// coordinate is animated and the material does not export its texture matrix, or is driven by a controller the
+/// export does not read). One sentence or two per remark, joined by a space; empty when the placement is exported as
+/// the rows show it, and for a slot that gives no texture with texture coordinates of the mesh. The rows of the
+/// placement show it in their tooltip, the endpoint gives it as "placement_note" of those parameters.
+std::string placementNote(const NLMTL::CMaterialParams &params, uint slot);
 
 } /* namespace NLMTLDOC */
 

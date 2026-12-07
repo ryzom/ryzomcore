@@ -44,6 +44,7 @@
 
 #include "ui/material_rollouts.h"
 #include "doc/path_text.h"
+#include "doc/param_diff.h"
 #include "widgets/color_selector_dialog.h"
 #include "widgets/color_swatch.h"
 #include "widgets/elided_label.h"
@@ -1608,7 +1609,13 @@ void CMaterialRollouts::updateEnabled()
 		const bool mapButton = binding.Key.isParam() && NLMTL::paramInfo(binding.Key.Param).Type == NLMTL::ParamTexMap;
 		if (enabled && m_Target && !mapButton && !m_Target->canEditParam(binding.Key, reason))
 			enabled = false;
-		if (!reason.isEmpty())
+		// what the export makes of the placement beside the values of its rows
+		QString placement;
+		if (binding.Key.isTexField() && NLMTLDOC::isPlacementRow(binding.Key.Field))
+			placement = fromStd(NLMTLDOC::placementNote(params, (uint)NLMTL::paramInfo(binding.Key.Param).Slot));
+		if (!placement.isEmpty())
+			binding.Widget->setToolTip((reason.isEmpty() ? binding.ToolTip : reason) + QStringLiteral("\n") + placement);
+		else if (!reason.isEmpty())
 			binding.Widget->setToolTip(reason);
 		else if (binding.Key.isTexField() || binding.OwnToolTip)
 			binding.Widget->setToolTip(binding.ToolTip);

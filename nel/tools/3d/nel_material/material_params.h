@@ -268,6 +268,60 @@ enum TTexMatCoord
 	NumTexMatCoords
 };
 
+/// Who holds, in a .max file, the map a texture slot's placement is read from.
+enum TMapHolder
+{
+	/// Not read from a .max file, or not looked at.
+	MapHolderNotKnown,
+	/// A Standard material holds it too: the Standard material under the NeL Material has, in its map list, the same
+	/// map (the script gives it the map of texture slot 1 as its Diffuse map) or a map of its own with the same
+	/// placement object; or the map is the Diffuse map of a Standard material that is under no NeL Material.
+	MapHolderStandardToo,
+	/// The texture slot of the NeL Material alone: the maps of the Standard material under it have other placement
+	/// objects (a copy with the same values is another object), or it has no map. The shapes of the original
+	/// exports are without the placement of such a map (see readUVGen of the .max exporters); the export
+	/// writes it as the file has it, like any other.
+	MapHolderSlotAlone
+};
+
+/// What a .max file says of the map of a texture slot and of its placement beside the parameters: facts for the
+/// messages of the export and of the editor, and for the counts of a scan of the corpus. They are no
+/// parameters: CTextureSlot::operator== does not compare them, and no writer writes them.
+struct CTextureSlotFacts
+{
+	TMapHolder MapHolder;
+	/// With MapHolderStandardToo: every map slot of the Standard material that holds the map, or its placement, is
+	/// switched off. (Whether the reference exporter plugin has the placement of such a map is not measured.)
+	bool StandardMapOff;
+	/// The settings of the placement beside its coordinates that the export leaves out as the reference exporter
+	/// plugin does (a mirror, an Environ map with its mapping and axes, a Texture map on another mapping than its
+	/// map channel): the map is exported on its map channel with its coordinates alone, by both. Named for a
+	/// message ("U mirror, Environ mapping (screen)"), a note of the build, not a warning (CBuildReport::Notes);
+	/// empty when there is none.
+	std::string UnreadPlacement;
+	/// Those the reference exporter plugin puts into the texture coordinates and this export does not (real-world
+	/// scale, other UVW axes than UV on a Texture map); empty when there is none, as for every map of the corpus.
+	std::string UnreadUnlikeReference;
+	/// Those of which it is not measured what the reference exporter plugin makes (noise, show map on back off,
+	/// bit 29 of the flags); empty when there is none.
+	std::string UnreadNotKnown;
+	/// The coordinates a controller drives whose value at frame 0 was read into the slot, named for a message
+	/// ("U angle (Bezier Float, 0.25 at frame 0)"); empty when there is none. These are the coordinates the slot has
+	/// no track for (the U and V angle) and those whose controller has no key (its value is the one it stores): a
+	/// coordinate with keys keeps its stored value in the slot, its keys are the track of the slot, and the build
+	/// takes its value at frame 0 from them (NLMTL::placementAtFrame0).
+	std::string AnimatedRead;
+	/// The coordinates a controller drives that the reader does not evaluate (the slot keeps their default), named
+	/// for a message ("U angle (TCB Float)"); empty when there is none.
+	std::string AnimatedNotRead;
+
+	CTextureSlotFacts()
+	    : MapHolder(MapHolderNotKnown)
+	    , StandardMapOff(false)
+	{
+	}
+};
+
 /// One of the eight texture slots: the textures block flags and the texmap in the slot.
 struct CTextureSlot
 {
@@ -297,8 +351,11 @@ struct CTextureSlot
 	/// Animation of the texture matrix coordinates.
 	CParamTrack Tracks[NumTexMatCoords];
 
+	/// What the .max file says of the map beside these parameters (not compared, see CTextureSlotFacts).
+	CTextureSlotFacts Facts;
+
 	CTextureSlot();
-	/// Clear the texmap (kind none, placement and crop at their defaults, no tracks); the
+	/// Clear the texmap (kind none, placement and crop at their defaults, no tracks, no facts); the
 	/// textures block flags stay.
 	void resetTexMap();
 	bool operator==(const CTextureSlot &o) const;

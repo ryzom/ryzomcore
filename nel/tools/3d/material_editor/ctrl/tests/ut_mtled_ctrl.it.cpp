@@ -2119,6 +2119,70 @@ TEST(MtledCtrl, AStandardMaterialEditedInPlace)
 	});
 }
 
+/// A map whose placement sets something the export leaves out, here an Environ mapping on other axes: the parameters
+/// of the placement say what the export makes of it (placement_note), the rows of the panel say the same in their
+/// tooltip, and the crop says nothing
+TEST(MtledCtrl, WhatTheExportLeavesOutOfAPlacementIsSaid)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	QString error;
+	const QString file = "stuff/fyros/agents/actors/female/fy_hof_armor01.max";
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", file.toStdString()).set("timeout_ms", 150000), 160000);
+		const CJsonValue list = ok(client, "material.tree");
+		std::vector<sint64> ids;
+		for (uint i = 0; i < list.get("materials").size(); ++i)
+		{
+			const CJsonValue &m = list.get("materials").at(i);
+			if (m.get("kind").getString() != "Multi/Sub-Object")
+				ids.push_back(m.get("id").getInt(0));
+			for (uint k = 0; k < m.get("slots").size(); ++k)
+				if (m.get("slots").at(k).get("material").getInt(0) != 0)
+					ids.push_back(m.get("slots").at(k).get("material").getInt(0));
+		}
+		uint said = 0, silent = 0;
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			const CJsonValue got = ok(client, "material.get",
+			    CJsonValue::object().set("material", ids[i]).set("keys", json("[\"tTexture_1.wAngle\", \"tTexture_1.mapChannel\", \"tTexture_1.cropU\"]")));
+			ASSERT_EQ(got.get("params").size(), 3u) << got.toString();
+			EXPECT_TRUE(got.get("params").at(2).get("placement_note").isNull()) << got.toString();
+			if (got.get("params").at(0).get("placement_note").isNull())
+			{
+				++silent;
+				continue;
+			}
+			const std::string note = got.get("params").at(0).get("placement_note").getString();
+			if (note.find("Environ mapping") == std::string::npos)
+				continue;
+			EXPECT_EQ(note, "The file sets UVW axes WU, Environ mapping (screen) for this map, which is not exported: the texture is exported on its map channel "
+			                "with its offset, tiling and angles alone, as the 3ds Max plugin exports it.");
+			EXPECT_EQ(note, got.get("params").at(1).get("placement_note").getString());
+			if (said++ > 0)
+				continue;
+			// the same in the tooltip of the row of the panel
+			ok(client, "material.select", CJsonValue::object().set("material", ids[i]));
+			const CJsonValue panel = ok(client, "ui.panel_controls");
+			bool row = false;
+			for (uint c = 0; c < panel.get("controls").size(); ++c)
+			{
+				const CJsonValue &control = panel.get("controls").at(c);
+				if (control.get("param").getString() != "tTexture_1.wAngle")
+					continue;
+				row = true;
+				EXPECT_TRUE(control.get("tooltip").getString().find(note) != std::string::npos) << control.toString();
+			}
+			EXPECT_TRUE(row) << "the panel lists no control of the W angle of texture 1";
+		}
+		EXPECT_GT(said, 0u) << list.toString().substr(0, 600);
+		EXPECT_GT(silent, 0u);
+	});
+}
+
 TEST(MtledCtrl, PanoplyColors)
 {
 	const QString corpus = corpusGraphics();

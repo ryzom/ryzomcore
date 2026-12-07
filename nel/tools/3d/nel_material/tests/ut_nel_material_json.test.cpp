@@ -340,6 +340,17 @@ bool hasLine(const std::vector<std::string> &lines, const std::string &start)
 	return false;
 }
 
+/// The whole line of the list that starts with the text, empty when there is none.
+std::string lineStarting(const std::vector<std::string> &lines, const std::string &start)
+{
+	for (size_t i = 0; i < lines.size(); ++i)
+	{
+		if (lines[i].compare(0, start.size(), start) == 0)
+			return lines[i];
+	}
+	return std::string();
+}
+
 /// The material is imported back from its build to the same build; the lines of what the build
 /// does not determine name the parameters given in present (by the start of the line) and none of
 /// those in absent.
@@ -476,6 +487,45 @@ TEST(NelMaterialJson, ImportTextureMatrix)
 	const float *b = n.getUserTexMat(0).get();
 	for (uint k = 0; k < 16; ++k)
 		EXPECT_NEAR(a[k], b[k], 1e-5f) << k;
+	EXPECT_FALSE(hasLine(undetermined, "Texture 1 placement: the stored texture matrix has no inverse"));
+}
+
+// A texture matrix that cannot be inverted (a tiling of 0, or U and V along one line) gives no offset: the import says
+// so, where it used to show an offset of 0 without a word, and names a tiling only where one is 0
+TEST(NelMaterialJson, ImportOfATextureMatrixThatFlattensTheMapIsSaid)
+{
+	CMaterialParams p = newMaterialParams("t");
+	p.Slots[0].Kind = TexMapBitmap;
+	p.Slots[0].File = "w.tga";
+	p.bExportTextureMatrix = true;
+	p.Slots[0].UOffset = 0.25f;
+	p.Slots[0].VOffset = -0.5f;
+	p.Slots[0].UTiling = 0.f;
+	p.Slots[0].VTiling = 3.f;
+	CMaterial m;
+	SMaterialInfo info;
+	ASSERT_TRUE(buildMaterial(p, CBaseNameResolver(), CBuildOptions(), m, info));
+	CMaterialParams q;
+	std::vector<std::string> undetermined;
+	importFromBuiltMaterial(m, "t", q, undetermined);
+	EXPECT_EQ(lineStarting(undetermined, "Texture 1 placement: the stored texture matrix"),
+	    "Texture 1 placement: the stored texture matrix has no inverse (its U tiling is 0): its offset and W angle cannot be read from it and are shown as 0, so "
+	    "the material built from these values has another texture matrix");
+	EXPECT_EQ(q.Slots[0].UOffset, 0.f);
+	EXPECT_EQ(q.Slots[0].VOffset, 0.f);
+	EXPECT_EQ(q.Slots[0].UTiling, 0.f);
+	EXPECT_NEAR(q.Slots[0].VTiling, 3.f, 1e-5f);
+
+	// U and V along one line with both lengths kept: the angle is read, the offset is not
+	NLMISC::CMatrix line;
+	line.setRot(NLMISC::CVector(1.f, 1.f, 0.f), NLMISC::CVector(2.f, 2.f, 0.f), NLMISC::CVector::K);
+	m.setUserTexMat(0, line);
+	CMaterialParams r;
+	std::vector<std::string> said;
+	importFromBuiltMaterial(m, "t", r, said);
+	EXPECT_EQ(lineStarting(said, "Texture 1 placement: the stored texture matrix"),
+	    "Texture 1 placement: the stored texture matrix has no inverse: its offset cannot be read from it and is shown as 0, so the material built from these "
+	    "values has another texture matrix");
 }
 
 // ---------------------------------------------------------------------------------------------

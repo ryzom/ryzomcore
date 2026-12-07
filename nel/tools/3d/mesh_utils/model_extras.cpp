@@ -276,6 +276,10 @@ bool readModelExtrasBytes(const std::string &bytes, const std::string &path, CMo
 	// the build from that file: readNodeKeys.)
 	const int converterLayout = extras.NelSource ? (int)assetExtras->getInt("nel_layout", 1) : -1;
 	extras.ConverterLayout = converterLayout;
+	// A file of the converter from before the placement of the maps went into its texture coordinates: said for
+	// every such file, as nothing in it tells whether one of its maps is placed
+	if (converterLayout >= 0 && !NLGLTF::unplacedTexCoordsNote(converterLayout).empty())
+		tellSidecarProblem(logger, sourceFilePath, false, toString("The model '%s' ", path.c_str()) + NLGLTF::unplacedTexCoordsNote(converterLayout), messages);
 	const CJsonValue *nodes = root.get("nodes");
 	if (nodes && !nodes->isArray())
 	{

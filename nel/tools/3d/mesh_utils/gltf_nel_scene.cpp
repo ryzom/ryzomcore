@@ -1036,6 +1036,9 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			    settings.SourceFilePath.c_str(), layout, NLGLTF::NelDataLayout);
 			return EXIT_FAILURE;
 		}
+		// (a file from before the placement of the maps went into its texture coordinates is built as it is)
+		if (!NLGLTF::unplacedTexCoordsNote(layout).empty())
+			fprintf(stderr, "WARNING: %s: the file %s\n", settings.SourceFilePath.c_str(), NLGLTF::unplacedTexCoordsNote(layout).c_str());
 	}
 
 	// A file whose nodes carry the NeL properties they store (layout 3 of the NeL data): the properties

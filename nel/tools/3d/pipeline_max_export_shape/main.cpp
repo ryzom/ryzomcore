@@ -157,6 +157,8 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	if (!preloaded && !loadMaxFile(maxPath, lmLocal, true))
 		return 1;
 	SLoadedMax &lm = preloaded ? *preloaded : lmLocal;
+	// The warnings about its materials name the file
+	MATBUILD::setMessageSource(maxPath);
 	// The NeL Materials are checked against the definition the file stores (its Config stream)
 	MATBUILD::CMaterialConfigScope configScope(lm.Config);
 

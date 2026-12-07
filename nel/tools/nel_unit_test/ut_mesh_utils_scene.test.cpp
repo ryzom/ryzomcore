@@ -61,6 +61,7 @@
 #include "../3d/mesh_utils/mesh_utils.h"
 #include "../3d/mesh_utils/scene_context.h"
 #include "../3d/nel_gltf/gltf_material.h"
+#include "../3d/nel_gltf/gltf_node_props.h"
 #include "../3d/nel_gltf/json_value.h"
 #include "../3d/nel_gltf/nel_sidecar_name.h"
 #include "ut_pipeline_scratch.h"
@@ -1438,13 +1439,35 @@ TEST_F(CUTMeshUtilsScene, FileOfTheMaxConverterThroughTheAssimpImport)
 	// asset.extras.nel_source: the exact route reads the other keys, the assimp import tells nothing of them
 	std::vector<std::string> extras(1, "{\"nel_shape\":true,\"nel_cast_shadows\":true,\"nel_lod_dist_max\":300.0}");
 	std::string json = gltf(nodesWithMeshes(1, extras), namedMaterial("A", extrasOf(unlitMaterial())), oneMeshPerMaterial(1), sceneNodes(1));
-	json.replace(json.find("{\"version\":\"2.0\"}"), 17, "{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"a.max\",\"nel_igs\":[]}}");
+	const std::string plain = json;
+	json.replace(json.find("{\"version\":\"2.0\"}"), 17,
+	    "{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"a.max\",\"nel_layout\":" + NLMISC::toString(NLGLTF::NelDataLayout) + ",\"nel_igs\":[]}}");
 	m_Scratch.write("converted.gltf", json);
 	CMeshUtilsScene scene;
 	ASSERT_TRUE(importAndBuild(scene, settingsFor("converted.gltf"))) << scene.error();
 	EXPECT_TRUE(scene.messages().empty()) << scene.messages()[0];
 	EXPECT_EQ(MeshUtilsSourceModelFile, scene.materials()[0].Source);
 	EXPECT_EQ(materialBytes(unlitMaterial()), materialBytes(shapeMaterial(scene, "N0")));
+
+	// A file of the converter from before the layout 4 has its texture coordinates without the placement of the
+	// maps, and does not keep the placement of a material that does not export its texture matrix: said for every
+	// such file, with its layout (1 for a file without the member), and the file is built as it is
+	const char *const older[2][2] = { { ",\"nel_layout\":3", "has the layout 3 of the NeL data" }, { "", "has the layout 1 of the NeL data" } };
+	for (size_t i = 0; i < 2; ++i)
+	{
+		std::string before = plain;
+		before.replace(before.find("{\"version\":\"2.0\"}"), 17,
+		    std::string("{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"a.max\"") + older[i][0] + ",\"nel_igs\":[]}}");
+		m_Scratch.write("converted_before.gltf", before);
+		CMeshUtilsScene told;
+		ASSERT_TRUE(importAndBuild(told, settingsFor("converted_before.gltf"))) << told.error();
+		ASSERT_EQ(1u, told.messages().size());
+		EXPECT_TRUE(hasMessage(told, std::string("converted_before.gltf' ") + older[i][1] + ", from before the placement of a map")) << told.messages()[0];
+		EXPECT_TRUE(hasMessage(told, "the file does not say whether it has such a map. Convert the .max file to glTF again")) << told.messages()[0];
+		EXPECT_EQ(materialBytes(unlitMaterial()), materialBytes(shapeMaterial(told, "N0")));
+	}
+	EXPECT_EQ("", NLGLTF::unplacedTexCoordsNote(NLGLTF::NelDataLayout));
+	EXPECT_EQ("", NLGLTF::unplacedTexCoordsNote(4));
 }
 
 // A glTF of the .max converter that a tool saved without the mark of such a file (asset.extras.nel_source) is refused,

@@ -137,16 +137,149 @@ static CUVMatrix translateMatrix(float tx, float ty, float tz)
 	return r;
 }
 
-CUVMatrix placementMatrix(const CTextureSlot &slot)
+bool trackValueAt0(const CParamTrack &track, float &out)
 {
+	const std::vector<CTrackKey> &keys = track.Keys;
+	if (keys.empty() || (track.Interpolation != CParamTrack::Linear && track.Interpolation != CParamTrack::Bezier))
+		return false;
+	// (CControlKeyFramerBase::floatValueAt0 of the .max library, on the keys as a slot keeps them)
+	size_t index = 0;
+	float towardsNext = 0.f;
+	if (keys.front().Time >= 0)
+		index = 0;
+	else if (keys.back().Time <= 0)
+		index = keys.size() - 1;
+	else
+	{
+		for (size_t i = 0; i + 1 < keys.size(); ++i)
+		{
+			if (keys[i].Time > 0 || keys[i + 1].Time < 0)
+				continue;
+			index = keys[i + 1].Time == 0 ? i + 1 : i;
+			if (keys[i + 1].Time != 0 && keys[i].Time != 0)
+				towardsNext = (0.f - (float)keys[i].Time) / ((float)keys[i + 1].Time - (float)keys[i].Time);
+			break;
+		}
+	}
+	out = keys[index].Value;
+	if (towardsNext != 0.f && track.Interpolation == CParamTrack::Linear)
+		out += towardsNext * (keys[index + 1].Value - keys[index].Value);
+	return true;
+}
+
+static float *placementCoord(CTextureSlot &slot, uint coord)
+{
+	switch (coord)
+	{
+	case TexMatUOffset: return &slot.UOffset;
+	case TexMatVOffset: return &slot.VOffset;
+	case TexMatUTiling: return &slot.UTiling;
+	case TexMatVTiling: return &slot.VTiling;
+	default: return &slot.WAngle;
+	}
+}
+
+CTextureSlot placementAtFrame0(const CTextureSlot &slot)
+{
+	CTextureSlot at0 = slot;
+	for (uint c = 0; c < NumTexMatCoords; ++c)
+	{
+		float v;
+		if (trackValueAt0(slot.Tracks[c], v))
+			*placementCoord(at0, c) = v;
+	}
+	return at0;
+}
+
+static std::string floatText(float v);
+
+std::string animatedPlacementText(const CTextureSlot &slot)
+{
+	static const char *const names[NumTexMatCoords] = { "U offset", "V offset", "U tiling", "V tiling", "W angle" };
+	std::string text;
+	for (uint c = 0; c < NumTexMatCoords; ++c)
+	{
+		float v;
+		if (!trackValueAt0(slot.Tracks[c], v))
+			continue;
+		if (!text.empty())
+			text += ", ";
+		text += std::string(names[c]) + (slot.Tracks[c].Interpolation == CParamTrack::Linear ? " (Linear Float, " : " (Bezier Float, ") + floatText(v) + " at frame 0)";
+	}
+	if (!slot.Facts.AnimatedRead.empty())
+		text += (text.empty() ? "" : ", ") + slot.Facts.AnimatedRead;
+	return text;
+}
+
+CUVMatrix placementMatrix(const CTextureSlot &stored)
+{
+	// (an animated coordinate at its value at frame 0)
+	const CTextureSlot slot = placementAtFrame0(stored);
+	// uvw' = S * R * (uvw - offset - middle) + middle, the middle of the map being (0.5, 0.5, 0.5): the offset is
+	// taken off first, then the map is turned about its middle (about U, V and W), then tiled about it. So an offset
+	// of 0.25 moves the map a quarter of its width along U, a turn turns it in place, and a tiling of 2 keeps its
+	// middle where it was. It is the transform NeL itself makes of the same five values of an animated texture matrix
+	// (CAnimatedMaterial::update, CMaterial::decompUserTexMat), and the shapes the reference exporter plugin wrote
+	// carry it in their UVs: held against them, the middle, the sense of the turn about W, the sign of the offset,
+	// the tiling after the turn and the offset before both are as written here.
+	// A turn about U or V goes through the third coordinate of the map channel, about its middle as well: measured
+	// on planes exported by the reference exporter plugin (w = 0, U tiling 2), a U angle a gives
+	// v' = cos a (v - 1/2) - sin a (w - 1/2) + 1/2, a V angle a gives u' = 2 (cos a (u - 1/2) + sin a (w - 1/2)) + 1/2.
+	// (For a half turn the middle of the third coordinate makes no difference; the corpus has no other turn about U
+	// or V.) Not measured: an offset or a V tiling together with such a turn, and two of the turns together, which
+	// follow the order written here.
 	// The W offset and W tiling of the placement are not read (0 and 1).
 	CUVMatrix tm = CUVMatrix::identity();
-	tm = mul(tm, scaleMatrix(slot.UTiling, slot.VTiling, 1.f));
+	tm = mul(tm, translateMatrix(-0.5f - slot.UOffset, -0.5f - slot.VOffset, -0.5f));
 	tm = mul(tm, rotateXMatrix(slot.UAngle));
 	tm = mul(tm, rotateYMatrix(slot.VAngle));
 	tm = mul(tm, rotateZMatrix(slot.WAngle));
-	tm = mul(tm, translateMatrix(slot.UOffset, slot.VOffset, 0.f));
+	tm = mul(tm, scaleMatrix(slot.UTiling, slot.VTiling, 1.f));
+	tm = mul(tm, translateMatrix(0.5f, 0.5f, 0.5f));
 	return tm;
+}
+
+CPlacementFate placementFate(const CMaterialParams &params, uint slot)
+{
+	// (the rules of buildMaterial: the stages of the shader, the slots that are on and hold a map, generated
+	// coordinates, and the routing of a stage to the first earlier entry of its map channel)
+	CPlacementFate fate;
+	const uint stageCount = materialStageCount(params.iShaderType);
+	if (slot >= NumTextureSlots || slot >= stageCount || slot >= IDRV_MAT_MAXTEXTURES)
+		return fate;
+	const CTextureSlot &own = params.Slots[slot];
+	if (!own.Enabled || (own.Kind != TexMapBitmap && own.Kind != TexMapMultiBitmap))
+		return fate;
+	if (own.TexGen || (slot == 1 && params.iShaderType == ShaderSpecular))
+		return fate;
+	fate.Used = true;
+	fate.InTextureMatrix = params.bExportTextureMatrix;
+	const CUVMatrix ownMatrix = placementMatrix(own);
+	if (!fate.InTextureMatrix)
+	{
+		// the entries of the build skip the slots that are off or empty; an entry is found by its place among them
+		std::vector<uint> entries;
+		for (uint s = 0; s < slot; ++s)
+			if (params.Slots[s].Enabled && params.Slots[s].Kind != TexMapNone)
+				entries.push_back(s);
+		for (uint j = 0; j < slot; ++j)
+		{
+			if (j >= entries.size())
+				continue;
+			const CTextureSlot &other = params.Slots[entries[j]];
+			const bool generated = other.TexGen || (entries[j] == 1 && params.iShaderType == ShaderSpecular);
+			const bool mapped = other.Kind == TexMapBitmap || other.Kind == TexMapMultiBitmap || other.Kind == TexMapCube;
+			if (generated || !mapped || other.MapChannel != own.MapChannel)
+				continue;
+			const CUVMatrix otherMatrix = placementMatrix(other);
+			const bool sameCrop = (own.CropApply ? own.CropU : 0.f) == (other.CropApply ? other.CropU : 0.f) && (own.CropApply ? own.CropV : 0.f) == (other.CropApply ? other.CropV : 0.f)
+			    && (own.CropApply ? own.CropW : 1.f) == (other.CropApply ? other.CropW : 1.f) && (own.CropApply ? own.CropH : 1.f) == (other.CropApply ? other.CropH : 1.f);
+			if (!(ownMatrix == otherMatrix) || !sameCrop)
+				fate.ReadsSlot = (sint)entries[j];
+			break;
+		}
+	}
+	return fate;
 }
 
 NLMISC::CMatrix uvMatrixToNel(const CUVMatrix &m)
@@ -269,6 +402,75 @@ static void warn(CBuildReport *report, const std::string &text)
 {
 	if (report)
 		report->Warnings.push_back(text);
+}
+
+// (information only: see CBuildReport::Notes)
+static void note(CBuildReport *report, const std::string &text)
+{
+	if (report)
+		report->Notes.push_back(text);
+}
+
+static std::string floatText(float v)
+{
+	// (the shortest text that reads back as about the value: a message, not data)
+	std::string s = NLMISC::toString("%g", v);
+	return s == "-0" ? "0" : s;
+}
+
+std::string placementText(const CTextureSlot &stored)
+{
+	const CTextureSlot slot = placementAtFrame0(stored);
+	return "offset " + floatText(slot.UOffset) + " " + floatText(slot.VOffset) + ", tiling " + floatText(slot.UTiling) + " " + floatText(slot.VTiling)
+	    + ", angles " + floatText(slot.UAngle) + " " + floatText(slot.VAngle) + " " + floatText(slot.WAngle);
+}
+
+std::string slotLabel(uint slotNumber, const CTextureSlot &slot)
+{
+	std::string file = slot.Kind == TexMapMultiBitmap ? slot.MultiFiles[0] : slot.File;
+	file = NLMISC::CFile::getFilename(file);
+	std::string label = slotNumber == 0 ? std::string("the Diffuse map") : NLMISC::toString("texture slot %u", slotNumber);
+	label += " '" + slot.Name + "'";
+	if (!file.empty())
+		label += " (" + file + ")";
+	return label;
+}
+
+void placementFactsOfSlot(const CTextureSlot &slot, const std::string &label, bool exportsMatrix, CBuildReport *report)
+{
+	const CTextureSlotFacts &facts = slot.Facts;
+	const std::string where = exportsMatrix ? "the texture matrix of the material" : "the texture coordinates of the mesh";
+	const std::string animated = animatedPlacementText(slot);
+	if (!animated.empty() && !exportsMatrix)
+	{
+		std::string text = label + ": " + animated + " is animated in the file and the material does not export its texture matrix: ";
+		text += "the value at frame 0 is baked into the texture coordinates of the mesh, the animation is not exported";
+		warn(report, text);
+	}
+	if (!facts.AnimatedNotRead.empty())
+	{
+		std::string text = label + ": " + facts.AnimatedNotRead + " is driven by a controller the export does not evaluate: ";
+		text += "the default (0 for an offset or an angle, 1 for a tiling) goes into " + where;
+		text += " instead. A Linear Float or Bezier Float controller, or a constant, is read";
+		warn(report, text);
+	}
+	const std::string alone = ": in " + where + " the map is on its map channel with its offset, its tiling and its angles alone (" + placementText(slot) + ")";
+	const std::string stores = label + ": its placement stores ";
+	// (left out as the reference exporter plugin leaves it out: the export gives what it gives, a note)
+	if (!facts.UnreadPlacement.empty())
+		note(report, stores + facts.UnreadPlacement + ", which is not exported, as in the shapes written by the reference exporter plugin" + alone);
+	if (!facts.UnreadUnlikeReference.empty())
+	{
+		std::string text = stores + facts.UnreadUnlikeReference;
+		text += ", which this export leaves out and the reference exporter plugin puts into the texture coordinates of a mesh";
+		warn(report, text + alone);
+	}
+	if (!facts.UnreadNotKnown.empty())
+	{
+		std::string text = stores + facts.UnreadNotKnown;
+		text += ", which is not exported (what the reference exporter plugin makes of it is not measured)";
+		warn(report, text + alone);
+	}
 }
 
 // buildATexture: the texture of a slot, and its UV channel description.
@@ -548,6 +750,10 @@ bool buildMaterial(const CMaterialParams &p, const ITextureResolver &resolver, c
 		if (specularCube || slot.TexGen)
 			materialDesc.IndexInMaxMaterial = UVGenReflexion;
 
+		// What the file says of the map beside the parameters, said per map
+		if (materialDesc.IndexInMaxMaterial >= 0)
+			placementFactsOfSlot(slot, slotLabel(i + 1, slot), bExportTexMatAnim, report);
+
 		materialInfo.RemapChannel.push_back(materialDesc);
 
 		// UV routing: a stage reuses the UV set of an earlier entry with the same channel. The
@@ -563,6 +769,19 @@ bool buildMaterial(const CMaterialParams &p, const ITextureResolver &resolver, c
 					break;
 			}
 			materialInfo.UVRouting[i] = (uint8)((j == i) ? i : j);
+			// The stage reads the UV set of that earlier entry: where it has another placement or crop of its own,
+			// that one reaches nothing on a node that routes the stage so (the node decides, see SMaterialInfo)
+			if (j != i && !bExportTexMatAnim)
+			{
+				const SMaterialDesc &read = materialInfo.RemapChannel[j];
+				if (!(materialDesc.UVMatrix == read.UVMatrix) || materialDesc.CropU != read.CropU || materialDesc.CropV != read.CropV
+				    || materialDesc.CropW != read.CropW || materialDesc.CropH != read.CropH)
+				{
+					materialInfo.RoutedPlacementStages.push_back((uint8)i);
+					materialInfo.RoutedPlacementNotes.push_back(slotLabel(i + 1, slot) + NLMISC::toString(": it has the map channel of an earlier texture (map channel %d), so the mesh stores those texture coordinates once, with the placement and crop of that texture; its own placement (", (sint)slot.MapChannel)
+					    + placementText(slot) + ") and crop are not exported. Give the map a map channel of its own, or have the material export its texture matrix");
+				}
+			}
 		}
 
 		material.setTexture((uint8)i, pTexture);

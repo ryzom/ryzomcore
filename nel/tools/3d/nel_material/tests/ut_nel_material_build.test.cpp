@@ -28,6 +28,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstring>
 #include <string>
 
 #include <nel/3d/material.h>
@@ -194,17 +195,19 @@ TEST(NelMaterialBuild, CombinerTexAddrAndTextureMatrix)
 	EXPECT_EQ(m.getTexAddressingMode(0), CMaterial::TextureOff);
 	EXPECT_EQ(m.getTexAddressingMode(1), CMaterial::FetchTexture);
 	EXPECT_EQ(m.getTexAddressingMode(2), CMaterial::TextureOff);
-	// Texture matrix on every built stage: u' = 2u + 0.25, v' = 2v - 1.5 in NeL's UV origin
+	// Texture matrix on every built stage. The placement: the offset taken off, then the tiling about the middle of the
+	// map, u' = 2(u - 0.25 - 0.5) + 0.5 and v' = 2(v - 0.5 - 0.5) + 0.5 with V up; in NeL's UV origin (V down from the
+	// top) that is u' = 2u - 1, v' = 2v + 0.5
 	EXPECT_TRUE(info.TextureMatrixEnabled);
 	ASSERT_TRUE(m.isUserTexMatEnabled(0));
 	ASSERT_TRUE(m.isUserTexMatEnabled(1));
 	EXPECT_FALSE(m.isUserTexMatEnabled(2));
 	NLMISC::CVector a = m.getUserTexMat(0) * NLMISC::CVector(0.f, 0.f, 0.f);
 	NLMISC::CVector b = m.getUserTexMat(0) * NLMISC::CVector(1.f, 1.f, 0.f);
-	EXPECT_NEAR(a.x, 0.25f, 1e-6f);
-	EXPECT_NEAR(a.y, -1.5f, 1e-6f);
-	EXPECT_NEAR(b.x, 2.25f, 1e-6f);
-	EXPECT_NEAR(b.y, 0.5f, 1e-6f);
+	EXPECT_NEAR(a.x, -1.f, 1e-6f);
+	EXPECT_NEAR(a.y, 0.5f, 1e-6f);
+	EXPECT_NEAR(b.x, 1.f, 1e-6f);
+	EXPECT_NEAR(b.y, 2.5f, 1e-6f);
 	EXPECT_TRUE(m.getUserTexMat(1).getPos() == NLMISC::CVector(0.f, 0.f, 0.f)) << "identity placement";
 }
 
@@ -502,14 +505,343 @@ TEST(NelMaterialBuild, CheckValues)
 
 TEST(NelMaterialBuild, PlacementMatrix)
 {
+	// uv' = uv * matrix, the rows of the matrix being what U, V and W give and the last row what is added; the values
+	// are worked out by hand from the rule (the offset taken off, then about the middle of the map the turns, then the
+	// tiling), and the cases are those the shapes of the reference exporter plugin show
 	CTextureSlot s;
 	EXPECT_TRUE(placementMatrix(s) == CUVMatrix::identity());
+	// a quarter turn about W turns the map about its middle: (u, v) goes to (1 - v, u)
 	s.WAngle = (float)(NLMISC::Pi / 2);
 	CUVMatrix r = placementMatrix(s);
 	EXPECT_NEAR(r.m[0][0], 0.f, 1e-6f);
 	EXPECT_NEAR(r.m[0][1], 1.f, 1e-6f);
 	EXPECT_NEAR(r.m[1][0], -1.f, 1e-6f);
+	EXPECT_NEAR(r.m[1][1], 0.f, 1e-6f);
+	EXPECT_NEAR(r.m[3][0], 1.f, 1e-6f);
+	EXPECT_NEAR(r.m[3][1], 0.f, 1e-6f);
+	// a tiling keeps the middle of the map where it is: u' = 2u - 0.5, v' = 3v - 1
+	CTextureSlot tiled;
+	tiled.UTiling = 2.f;
+	tiled.VTiling = 3.f;
+	r = placementMatrix(tiled);
+	EXPECT_EQ(r.m[0][0], 2.f);
+	EXPECT_EQ(r.m[1][1], 3.f);
+	EXPECT_EQ(r.m[0][1], 0.f);
+	EXPECT_EQ(r.m[1][0], 0.f);
+	EXPECT_EQ(r.m[3][0], -0.5f);
+	EXPECT_EQ(r.m[3][1], -1.f);
+	// an offset is taken off: the map moves along U by 0.09 of its width, so u' = u - 0.09
+	CTextureSlot moved;
+	moved.UOffset = 0.09f;
+	moved.VOffset = -0.25f;
+	r = placementMatrix(moved);
+	EXPECT_EQ(r.m[0][0], 1.f);
+	EXPECT_EQ(r.m[1][1], 1.f);
+	EXPECT_NEAR(r.m[3][0], -0.09f, 1e-6f);
+	EXPECT_NEAR(r.m[3][1], 0.25f, 1e-6f);
+	// a half turn about U turns V over about the middle: v' = 1 - v
+	CTextureSlot over;
+	over.UAngle = (float)NLMISC::Pi;
+	r = placementMatrix(over);
+	EXPECT_NEAR(r.m[0][0], 1.f, 1e-6f);
+	EXPECT_NEAR(r.m[1][1], -1.f, 1e-6f);
+	EXPECT_NEAR(r.m[3][0], 0.f, 1e-6f);
+	EXPECT_NEAR(r.m[3][1], 1.f, 1e-6f);
+	// all three: an offset of 0.25 and 0.5, a quarter turn about W, a tiling of 2 by 3. With x = u - 0.25 - 0.5 and
+	// y = v - 0.5 - 0.5: turned to (-y, x), tiled to (-2y, 3x), then the middle back: u' = -2v + 2.5, v' = 3u - 1.75
+	CTextureSlot all;
+	all.UTiling = 2.f;
+	all.VTiling = 3.f;
+	all.WAngle = (float)(NLMISC::Pi / 2);
+	all.UOffset = 0.25f;
+	all.VOffset = 0.5f;
+	r = placementMatrix(all);
+	EXPECT_NEAR(r.m[0][0], 0.f, 1e-6f);
+	EXPECT_NEAR(r.m[0][1], 3.f, 1e-6f);
+	EXPECT_NEAR(r.m[1][0], -2.f, 1e-6f);
+	EXPECT_NEAR(r.m[1][1], 0.f, 1e-6f);
+	EXPECT_NEAR(r.m[3][0], 2.5f, 1e-6f);
+	EXPECT_NEAR(r.m[3][1], -1.75f, 1e-6f);
 	CBaseNameResolver res;
 	EXPECT_EQ(res.textureFileName("R:\\graphics\\a\\b.tga"), "b.tga");
 	EXPECT_EQ(res.textureFileName("b.tga"), "b.tga");
+}
+
+TEST(NelMaterialBuild, ATurnAboutUOrVGoesThroughTheThirdCoordinate)
+{
+	// The UVs the reference exporter plugin writes for a plane (third coordinate 0) whose map has a U tiling of 2 and
+	// one angle, as measured: the numbers below are those of the exported planes, to three decimals
+	const auto at = [](const CUVMatrix &m, float u, float v, float w, float &outU, float &outV) {
+		outU = u * m.m[0][0] + v * m.m[1][0] + w * m.m[2][0] + m.m[3][0];
+		outV = u * m.m[0][1] + v * m.m[1][1] + w * m.m[2][1] + m.m[3][1];
+	};
+	const float corners[4][2] = { { 0.f, 0.f }, { 1.f, 0.f }, { 0.f, 1.f }, { 1.f, 1.f } };
+	const float degree = (float)(NLMISC::Pi / 180.0);
+	CTextureSlot uTurn;
+	uTurn.UTiling = 2.f;
+	uTurn.UAngle = 30.f * degree;
+	CTextureSlot vTurn;
+	vTurn.UTiling = 2.f;
+	vTurn.VAngle = 40.f * degree;
+	CTextureSlot wTurn;
+	wTurn.UTiling = 2.f;
+	wTurn.WAngle = 30.f * degree;
+	for (uint c = 0; c < 4; ++c)
+	{
+		const float u = corners[c][0], v = corners[c][1];
+		float pu, pv;
+		// a U angle of 30 degrees: u' = 2u - 0.5, v' = 0.866v + 0.317
+		at(placementMatrix(uTurn), u, v, 0.f, pu, pv);
+		EXPECT_NEAR(pu, 2.f * u - 0.5f, 1e-3f) << c;
+		EXPECT_NEAR(pv, 0.866f * v + 0.317f, 1e-3f) << c;
+		// a V angle of 40 degrees: u' = 1.532u - 0.909, v' = v
+		at(placementMatrix(vTurn), u, v, 0.f, pu, pv);
+		EXPECT_NEAR(pu, 1.532f * u - 0.909f, 1e-3f) << c;
+		EXPECT_NEAR(pv, v, 1e-3f) << c;
+		// a W angle of 30 degrees: u' = 1.732u - v + 0.134, v' = 0.5u + 0.866v - 0.183
+		at(placementMatrix(wTurn), u, v, 0.f, pu, pv);
+		EXPECT_NEAR(pu, 1.732f * u - v + 0.134f, 1e-3f) << c;
+		EXPECT_NEAR(pv, 0.5f * u + 0.866f * v - 0.183f, 1e-3f) << c;
+	}
+	// the third coordinate at its middle stays out of a turn about U: v' = cos a (v - 1/2) + 1/2
+	float pu, pv;
+	at(placementMatrix(uTurn), 0.25f, 1.f, 0.5f, pu, pv);
+	EXPECT_NEAR(pv, 0.866f * 0.5f + 0.5f, 1e-3f);
+	// a map without a turn about U or V takes nothing from the third coordinate, and gives it back as it is
+	const CUVMatrix flat = placementMatrix(wTurn);
+	EXPECT_EQ(flat.m[2][0], 0.f);
+	EXPECT_EQ(flat.m[2][1], 0.f);
+	EXPECT_EQ(flat.m[2][2], 1.f);
+	EXPECT_EQ(flat.m[3][2], 0.f);
+}
+
+TEST(NelMaterialBuild, ThePlacementOfAMapTheSlotAloneHoldsIsExportedAsTheFileHasIt)
+{
+	// Who holds the map decides nothing: the placement is in the UV matrix of the stage (which the mesh build bakes,
+	// or the texture matrix of a material that exports it) for a map the slot alone holds as for any other, and
+	// nothing is said of it
+	CMaterialParams p = bitmapMaterial(ShaderNormal);
+	p.Slots[0].Name = "Map #83";
+	p.Slots[0].File = "R:\\graphics\\tr-os.png";
+	p.Slots[0].WAngle = (float)NLMISC::Pi;
+	const CUVMatrix halfTurn = placementMatrix(p.Slots[0]);
+	ASSERT_FALSE(halfTurn == CUVMatrix::identity());
+	for (int holder = 0; holder < 3; ++holder)
+	{
+		p.Slots[0].Facts.MapHolder = (TMapHolder)holder;
+		for (int matrix = 0; matrix < 2; ++matrix)
+		{
+			SCOPED_TRACE(testing::Message() << "holder " << holder << ", texture matrix " << matrix);
+			p.bExportTextureMatrix = matrix != 0;
+			CMaterial m;
+			SMaterialInfo info;
+			CBuildReport report;
+			ASSERT_TRUE(build(p, m, info, &report));
+			ASSERT_EQ(info.RemapChannel.size(), 1u);
+			EXPECT_TRUE(info.RemapChannel[0].UVMatrix == halfTurn);
+			if (matrix)
+			{
+				ASSERT_TRUE(m.isUserTexMatEnabled(0));
+				float has[16], want[16];
+				m.getUserTexMat(0).get(has);
+				uvMatrixToNel(halfTurn).get(want);
+				EXPECT_EQ(0, memcmp(has, want, sizeof(has)));
+			}
+			EXPECT_TRUE(report.Warnings.empty()) << report.Warnings[0];
+			EXPECT_TRUE(placementFate(p, 0).Used);
+			EXPECT_EQ(placementFate(p, 0).ReadsSlot, -1);
+		}
+	}
+}
+
+TEST(NelMaterialBuild, AnAnimatedCoordinateIsTakenAtFrameZero)
+{
+	// the value of a track at frame 0, as the .max library reads the controller there
+	CParamTrack track;
+	float v = 99.f;
+	EXPECT_FALSE(trackValueAt0(track, v));
+	track.Keys.push_back(CTrackKey(-800, 1.f));
+	track.Keys.push_back(CTrackKey(800, 3.f));
+	track.Keys.push_back(CTrackKey(1600, 7.f));
+	ASSERT_TRUE(trackValueAt0(track, v));
+	EXPECT_EQ(v, 2.f); // a Linear track, between two keys
+	track.Interpolation = CParamTrack::Bezier;
+	ASSERT_TRUE(trackValueAt0(track, v));
+	EXPECT_EQ(v, 1.f); // a Bezier track: the earlier key
+	track.Interpolation = CParamTrack::Other;
+	EXPECT_FALSE(trackValueAt0(track, v));
+	track.Interpolation = CParamTrack::Linear;
+	track.Keys[1].Time = 0;
+	ASSERT_TRUE(trackValueAt0(track, v));
+	EXPECT_EQ(v, 3.f); // a key at frame 0
+	track.Keys.clear();
+	track.Keys.push_back(CTrackKey(160, 0.25f));
+	track.Keys.push_back(CTrackKey(320, 0.75f));
+	ASSERT_TRUE(trackValueAt0(track, v));
+	EXPECT_EQ(v, 0.25f); // every key after frame 0: the first
+	track.Keys[0].Time = -320;
+	track.Keys[1].Time = -160;
+	ASSERT_TRUE(trackValueAt0(track, v));
+	EXPECT_EQ(v, 0.75f); // every key before it: the last
+
+	// the placement of the export has that value, the slot keeps the one it stores, and the build says it per map
+	CMaterialParams p = bitmapMaterial(ShaderNormal);
+	p.Slots[0].Name = "Map #7";
+	p.Slots[0].File = "wave.png";
+	p.Slots[0].Tracks[TexMatVOffset].Keys.push_back(CTrackKey(0, 0.25f));
+	p.Slots[0].Tracks[TexMatVOffset].Keys.push_back(CTrackKey(1600, 1.25f));
+	EXPECT_EQ(p.Slots[0].VOffset, 0.f);
+	EXPECT_EQ(placementAtFrame0(p.Slots[0]).VOffset, 0.25f);
+	EXPECT_EQ(placementMatrix(p.Slots[0]).m[3][1], -0.25f);
+	EXPECT_EQ(animatedPlacementText(p.Slots[0]), "V offset (Linear Float, 0.25 at frame 0)");
+	CMaterial m;
+	SMaterialInfo info;
+	CBuildReport report;
+	ASSERT_TRUE(build(p, m, info, &report));
+	ASSERT_EQ(info.RemapChannel.size(), 1u);
+	EXPECT_EQ(info.RemapChannel[0].UVMatrix.m[3][1], -0.25f);
+	ASSERT_EQ(report.Warnings.size(), 1u);
+	EXPECT_EQ(report.Warnings[0], "texture slot 1 'Map #7' (wave.png): V offset (Linear Float, 0.25 at frame 0) is animated in the file and the material does not "
+	                              "export its texture matrix: the value at frame 0 is baked into the texture coordinates of the mesh, the animation is not exported");
+	// with the texture matrix exported, the matrix starts there and the track plays: nothing to say
+	p.bExportTextureMatrix = true;
+	CMaterial m2;
+	SMaterialInfo info2;
+	CBuildReport report2;
+	ASSERT_TRUE(build(p, m2, info2, &report2));
+	EXPECT_TRUE(report2.Warnings.empty());
+	float has[16], want[16];
+	m2.getUserTexMat(0).get(has);
+	CTextureSlot started;
+	started.VOffset = 0.25f;
+	uvMatrixToNel(placementMatrix(started)).get(want);
+	EXPECT_EQ(0, memcmp(has, want, sizeof(has)));
+}
+
+TEST(NelMaterialBuild, TheFactsOfTheFileAboutAPlacementAreSaidPerMap)
+{
+	CMaterialParams p = bitmapMaterial(ShaderNormal);
+	p.Slots[0].Name = "Map #100";
+	p.Slots[0].File = "ecume01.png";
+	p.Slots[0].UTiling = 300.f;
+	p.Slots[0].Facts.AnimatedRead = "V angle (Bezier Float, 0.25 at frame 0)";
+	p.Slots[0].Facts.AnimatedNotRead = "U angle (TCB Float)";
+	p.Slots[0].Facts.UnreadPlacement = "U mirror, Environ mapping (screen)";
+	p.Slots[0].Facts.UnreadUnlikeReference = "real-world scale";
+	p.Slots[0].Facts.UnreadNotKnown = "noise";
+	CMaterial m;
+	SMaterialInfo info;
+	CBuildReport report;
+	ASSERT_TRUE(build(p, m, info, &report));
+	// where the export differs from what the file says: warnings
+	ASSERT_EQ(report.Warnings.size(), 4u);
+	EXPECT_EQ(report.Warnings[0], "texture slot 1 'Map #100' (ecume01.png): V angle (Bezier Float, 0.25 at frame 0) is animated in the file and the material does not "
+	                              "export its texture matrix: the value at frame 0 is baked into the texture coordinates of the mesh, the animation is not exported");
+	EXPECT_EQ(report.Warnings[1], "texture slot 1 'Map #100' (ecume01.png): U angle (TCB Float) is driven by a controller the export does not evaluate: the default (0 "
+	                              "for an offset or an angle, 1 for a tiling) goes into the texture coordinates of the mesh instead. A Linear Float or Bezier Float "
+	                              "controller, or a constant, is read");
+	const std::string alone = ": in the texture coordinates of the mesh the map is on its map channel with its offset, its tiling and its angles alone (offset 0 0, "
+	                          "tiling 300 1, angles 0 0 0)";
+	EXPECT_EQ(report.Warnings[2], "texture slot 1 'Map #100' (ecume01.png): its placement stores real-world scale, which this export leaves out and the reference "
+	                              "exporter plugin puts into the texture coordinates of a mesh"
+	        + alone);
+	EXPECT_EQ(report.Warnings[3], "texture slot 1 'Map #100' (ecume01.png): its placement stores noise, which is not exported (what the reference exporter plugin makes "
+	                              "of it is not measured)"
+	        + alone);
+	// a setting left out as the reference exporter plugin leaves it out: a note, the export gives what the plugin gives
+	ASSERT_EQ(report.Notes.size(), 1u);
+	EXPECT_EQ(report.Notes[0], "texture slot 1 'Map #100' (ecume01.png): its placement stores U mirror, Environ mapping (screen), which is not exported, as in the "
+	                           "shapes written by the reference exporter plugin"
+	        + alone);
+	// a material that exports its texture matrix plays the animation: nothing is said of a coordinate that is read
+	p.bExportTextureMatrix = true;
+	CMaterial m2;
+	SMaterialInfo info2;
+	CBuildReport report2;
+	ASSERT_TRUE(build(p, m2, info2, &report2));
+	ASSERT_EQ(report2.Warnings.size(), 3u);
+	ASSERT_EQ(report2.Notes.size(), 1u);
+	EXPECT_NE(report2.Warnings[0].find("U angle (TCB Float) is driven by a controller the export does not evaluate"), std::string::npos);
+	EXPECT_NE(report2.Warnings[0].find("goes into the texture matrix of the material instead"), std::string::npos);
+	// a slot whose coordinates are generated takes none from the mesh: nothing of its placement is said
+	p.bExportTextureMatrix = false;
+	p.Slots[0].TexGen = true;
+	CMaterial m3;
+	SMaterialInfo info3;
+	CBuildReport report3;
+	ASSERT_TRUE(build(p, m3, info3, &report3));
+	EXPECT_TRUE(report3.Warnings.empty());
+	EXPECT_TRUE(report3.Notes.empty());
+	EXPECT_FALSE(placementFate(p, 0).Used);
+	// the facts are no parameters: two slots that differ in them alone are the same slot
+	CTextureSlot a, b;
+	b.Facts.MapHolder = MapHolderSlotAlone;
+	b.Facts.StandardMapOff = true;
+	b.Facts.UnreadPlacement = "Environ mapping (spherical)";
+	b.Facts.UnreadUnlikeReference = "UVW axes VW";
+	b.Facts.UnreadNotKnown = "flags bit 29";
+	EXPECT_TRUE(a == b);
+	b.resetTexMap();
+	EXPECT_EQ(b.Facts.MapHolder, MapHolderNotKnown);
+	EXPECT_FALSE(b.Facts.StandardMapOff);
+	EXPECT_TRUE(b.Facts.UnreadPlacement.empty());
+	EXPECT_TRUE(b.Facts.UnreadUnlikeReference.empty());
+	EXPECT_TRUE(b.Facts.UnreadNotKnown.empty());
+}
+
+TEST(NelMaterialBuild, AMapOnTheMapChannelOfAnEarlierTextureIsNotedWithItsPlacement)
+{
+	// the two beam shapes of the corpus: texture 2 on the map channel of texture 1, with a tiling of its own
+	CMaterialParams p = bitmapMaterial(ShaderNormal);
+	p.Slots[1].Enabled = true;
+	p.Slots[1].Kind = TexMapBitmap;
+	p.Slots[1].Name = "Map #2";
+	p.Slots[1].File = "noiseb.png";
+	p.Slots[1].UTiling = 0.2f;
+	{
+		CMaterial m;
+		SMaterialInfo info;
+		ASSERT_TRUE(build(p, m, info));
+		EXPECT_EQ(info.UVRouting[1], 0);
+		ASSERT_EQ(info.RoutedPlacementStages.size(), 1u);
+		EXPECT_EQ(info.RoutedPlacementStages[0], 1);
+		ASSERT_EQ(info.RoutedPlacementNotes.size(), 1u);
+		EXPECT_EQ(info.RoutedPlacementNotes[0], "texture slot 2 'Map #2' (noiseb.png): it has the map channel of an earlier texture (map channel 1), so the mesh stores those "
+		                                        "texture coordinates once, with the placement and crop of that texture; its own placement (offset 0 0, tiling 0.2 1, angles 0 "
+		                                        "0 0) and crop are not exported. Give the map a map channel of its own, or have the material export its texture matrix");
+		EXPECT_EQ(placementFate(p, 1).ReadsSlot, 0);
+		EXPECT_EQ(placementFate(p, 0).ReadsSlot, -1);
+	}
+	// the same placement as the earlier texture: nothing is lost
+	p.Slots[0].UTiling = 0.2f;
+	{
+		CMaterial m;
+		SMaterialInfo info;
+		ASSERT_TRUE(build(p, m, info));
+		EXPECT_EQ(info.UVRouting[1], 0);
+		EXPECT_TRUE(info.RoutedPlacementStages.empty());
+		EXPECT_EQ(placementFate(p, 1).ReadsSlot, -1);
+	}
+	p.Slots[0].UTiling = 1.f;
+	// a material that exports its texture matrix gives each stage its matrix: nothing is lost
+	p.bExportTextureMatrix = true;
+	{
+		CMaterial m;
+		SMaterialInfo info;
+		ASSERT_TRUE(build(p, m, info));
+		EXPECT_TRUE(info.RoutedPlacementStages.empty());
+		EXPECT_EQ(placementFate(p, 1).ReadsSlot, -1);
+		EXPECT_TRUE(placementFate(p, 1).InTextureMatrix);
+	}
+	p.bExportTextureMatrix = false;
+	// a map channel of its own: its own UV set
+	p.Slots[1].MapChannel = 2;
+	{
+		CMaterial m;
+		SMaterialInfo info;
+		ASSERT_TRUE(build(p, m, info));
+		EXPECT_EQ(info.UVRouting[1], 1);
+		EXPECT_TRUE(info.RoutedPlacementStages.empty());
+		EXPECT_EQ(placementFate(p, 1).ReadsSlot, -1);
+	}
 }

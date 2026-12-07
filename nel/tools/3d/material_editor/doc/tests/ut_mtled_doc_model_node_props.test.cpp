@@ -1188,11 +1188,12 @@ TEST_F(CUTMtledDocModelNodeProps, AModelOfWhichNoNodeTakesEditsSaysSoFirst)
 		EXPECT_EQ(1u, tried);
 	};
 	const std::vector<std::string> samples = converterSamples(3000000);
+	const std::string layoutOfThisBuild = "\"nel_layout\":" + NLMISC::toString(NLGLTF::NelDataLayout);
 	std::string sample;
 	for (size_t i = 0; i < samples.size() && sample.empty(); ++i)
 	{
 		const std::string text = fileText(samples[i]);
-		if (text.find("\"nel_props\":") != std::string::npos && text.find("\"nel_layout\":3") != std::string::npos)
+		if (text.find("\"nel_props\":") != std::string::npos && text.find(layoutOfThisBuild) != std::string::npos)
 			sample = samples[i];
 	}
 	if (sample.empty())
@@ -1203,7 +1204,7 @@ TEST_F(CUTMtledDocModelNodeProps, AModelOfWhichNoNodeTakesEditsSaysSoFirst)
 	{
 		const std::string copy = copyConverterFile(sample, m_Project.graphics() + "/layout2");
 		std::string text = fileText(copy);
-		text.replace(text.find("\"nel_layout\":3"), 14, "\"nel_layout\":2");
+		text.replace(text.find(layoutOfThisBuild), layoutOfThisBuild.size(), "\"nel_layout\":2");
 		m_Project.write("layout2/" + NLMISC::CFile::getFilename(copy), text);
 		CSession session;
 		CDocument *doc = open(session, copy, true);

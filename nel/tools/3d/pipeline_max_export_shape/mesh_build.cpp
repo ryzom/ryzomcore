@@ -435,6 +435,12 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 		bool isLighted = material.isLighted();
 
 		const SMaterialInfo &matInfo = maxBaseBuild.MaterialInfo[nMaterialID - maxBaseBuild.FirstMaterial];
+		// The UV entries of the material whose placement moves the coordinates: none when the
+		// material exports its texture matrix (the placement is that matrix then)
+		bool placed[CVertexBuffer::MaxStage];
+		for (uint uv = 0; uv < CVertexBuffer::MaxStage; uv++)
+			placed[uv] = !matInfo.TextureMatrixEnabled && uv < matInfo.RemapChannel.size()
+			    && !(matInfo.RemapChannel[uv].UVMatrix == NLMTL::CUVMatrix::identity());
 
 		for (uint corner = 0; corner < 3; corner++)
 		{
@@ -465,7 +471,10 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 						nMaxChan = matInfo.RemapChannel[uv].IndexInMaxMaterialAlternative;
 
 					// UV transform matrix: identity when TextureMatrixEnabled (the runtime
-					// applies it), else the UVGen matrix (identity until decoded).
+					// applies it), else the placement of the map (NLMTL::placementMatrix), baked
+					// into the UVs here as the reference exporter plugin bakes it. (The original
+					// exports lack the placement of a map that a texture slot holds alone: the
+					// defect of the plugin told at readUVGen in material_build.cpp.)
 					float fCropU = matInfo.RemapChannel[uv].CropU;
 					float fCropV = matInfo.RemapChannel[uv].CropV;
 					float fCropW = matInfo.RemapChannel[uv].CropW;
@@ -478,9 +487,16 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 						if (nMapVert < mc.Verts.size())
 						{
 							const Point3M &mapVert = mc.Verts[nMapVert];
-							// uvTransformed = mapVert * uvMatrix (identity for now)
+							// uvTransformed = mapVert * uvMatrix (a placement that is the identity
+							// leaves the coordinates as they are stored, bit for bit)
 							float u = mapVert.x;
 							float v = mapVert.y;
+							if (placed[uv])
+							{
+								const NLMTL::CUVMatrix &m = matInfo.RemapChannel[uv].UVMatrix;
+								u = mapVert.x * m.m[0][0] + mapVert.y * m.m[1][0] + mapVert.z * m.m[2][0] + m.m[3][0];
+								v = mapVert.x * m.m[0][1] + mapVert.y * m.m[1][1] + mapVert.z * m.m[2][1] + m.m[3][1];
+							}
 							u = u * fCropW + fCropU;
 							v = (1.f - v) * fCropH + fCropV;
 							pCorner.Uvws[uv].U = u;

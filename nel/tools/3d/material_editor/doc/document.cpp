@@ -855,6 +855,9 @@ bool CDocument::buildMaterialFor(TNodeId id, TTextureNames names, NL3D::CMateria
 		problems.push_back(SProblem(SeverityError, ProblemBuild, fromUtf8(report.Errors[i])));
 	for (size_t i = 0; i < report.Warnings.size(); ++i)
 		problems.push_back(SProblem(SeverityWarning, ProblemBuild, fromUtf8(report.Warnings[i])));
+	// (a note of the build is information: it gives the material no mark)
+	for (size_t i = 0; i < report.Notes.size(); ++i)
+		problems.push_back(SProblem(SeverityInfo, ProblemBuild, fromUtf8(report.Notes[i])));
 	// the problems of the node are those of the build the panels and the samples show
 	if (!exportLighting)
 		n->setProblems(ProblemBuild, problems);

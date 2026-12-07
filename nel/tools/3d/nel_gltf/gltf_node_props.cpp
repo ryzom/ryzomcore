@@ -42,6 +42,16 @@ const char *const NodePropsMember = "nel_props";
 const char *const NodePropsConvertedMember = "nel_props_converted";
 const char *const NodePropsRawMember = "nel_props_raw";
 
+std::string unplacedTexCoordsNote(int layout)
+{
+	if (layout >= 4)
+		return std::string();
+	return NLMISC::toString("has the layout %d of the NeL data, from before the placement of a map (its offset, tiling and angles) went into the texture "
+	                        "coordinates of a mesh (the layout 4): a placed map of a material that does not export its texture matrix is unplaced in "
+	                        "what is built from this file, and the file does not say whether it has such a map. Convert the .max file to glTF again",
+	    layout);
+}
+
 void ambiguousNodeReferences(const CJsonValue &nodes, std::vector<std::string> &messages, std::vector<NLSCENEPROPS::SNodeNameReference> *refs)
 {
 	messages.clear();

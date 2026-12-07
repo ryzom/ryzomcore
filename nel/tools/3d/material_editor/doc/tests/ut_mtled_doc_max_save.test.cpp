@@ -77,6 +77,7 @@
 #include <nel/pipeline/asset_paths.h>
 
 #include "doc/document.h"
+#include "doc/export_tools.h"
 #include "doc/session.h"
 #include "doc/sidecar.h"
 
@@ -1819,6 +1820,57 @@ std::string firstTextureOf(const NL3D::CMaterial &material)
 	return std::string();
 }
 
+// The texture coordinate a corner has in a shape with the placement and the crop of `after`, from the one it has
+// with those of `before`: back through the V flip, the crop and the placement of `before` to the coordinate of the
+// map channel, then the placement of `after`, its crop and the flip, as the mesh build does it (turns about U and V
+// aside)
+std::pair<float, float> placedUV(const NLMTL::CTextureSlot &before, const NLMTL::CTextureSlot &after, float u, float v)
+{
+	const NLMTL::CUVMatrix a = NLMTL::placementMatrix(before), b = NLMTL::placementMatrix(after);
+	const double cropA[4] = { before.CropApply ? before.CropU : 0.0, before.CropApply ? before.CropV : 0.0, before.CropApply ? before.CropW : 1.0, before.CropApply ? before.CropH : 1.0 };
+	const double cropB[4] = { after.CropApply ? after.CropU : 0.0, after.CropApply ? after.CropV : 0.0, after.CropApply ? after.CropW : 1.0, after.CropApply ? after.CropH : 1.0 };
+	const double placedU = (u - cropA[0]) / cropA[2], placedV = 1.0 - (v - cropA[1]) / cropA[3];
+	const double det = (double)a.m[0][0] * a.m[1][1] - (double)a.m[0][1] * a.m[1][0];
+	const double x = placedU - a.m[3][0], y = placedV - a.m[3][1];
+	const double storedU = (x * a.m[1][1] - y * a.m[1][0]) / det, storedV = (y * a.m[0][0] - x * a.m[0][1]) / det;
+	const double newU = storedU * b.m[0][0] + storedV * b.m[1][0] + b.m[3][0], newV = storedU * b.m[0][1] + storedV * b.m[1][1] + b.m[3][1];
+	return std::make_pair((float)(newU * cropB[2] + cropB[0]), (float)((1.0 - newV) * cropB[3] + cropB[1]));
+}
+
+// Every vertex of the shapes has, after an edit of a material's placement or crop, either the texture coordinates it
+// had (a vertex of another material) or exactly those the edit gives it, applied once; and some vertex moved
+void expectPlacedUVs(const std::map<std::string, std::vector<float>> &was, const std::map<std::string, std::vector<float>> &is,
+    const NLMTL::CTextureSlot &before, const NLMTL::CTextureSlot &after)
+{
+	ASSERT_EQ(was.size(), is.size());
+	// (a turn about U or V brings the third coordinate of the map channel in, which a shape does not keep)
+	ASSERT_TRUE(before.UAngle == 0.f && before.VAngle == 0.f && after.UAngle == 0.f && after.VAngle == 0.f) << "the map is turned about U or V";
+	size_t moved = 0;
+	for (std::map<std::string, std::vector<float>>::const_iterator it = was.begin(); it != was.end(); ++it)
+	{
+		std::map<std::string, std::vector<float>>::const_iterator now = is.find(it->first);
+		ASSERT_TRUE(now != is.end()) << it->first;
+		ASSERT_EQ(it->second.size(), now->second.size()) << it->first << ": the edit changed the number of vertices";
+		size_t wrong = 0;
+		for (size_t k = 0; k + 1 < it->second.size(); k += 2)
+		{
+			const float u = it->second[k], v = it->second[k + 1], nu = now->second[k], nv = now->second[k + 1];
+			const std::pair<float, float> want = placedUV(before, after, u, v);
+			const float tolerance = 1e-4f * (1.f + std::max(std::abs(want.first), std::abs(want.second)));
+			if (std::abs(nu - want.first) <= tolerance && std::abs(nv - want.second) <= tolerance)
+				moved += (nu != u || nv != v) ? 1 : 0;
+			else if (nu != u || nv != v)
+			{
+				if (wrong++ < 3)
+					ADD_FAILURE() << it->first << ": the vertex with (" << u << ", " << v << ") has (" << nu << ", " << nv << "), not (" << want.first << ", "
+					              << want.second << ")";
+			}
+		}
+		EXPECT_EQ(wrong, 0u) << it->first;
+	}
+	EXPECT_GT(moved, 0u) << "no vertex has the texture coordinates the edit gives";
+}
+
 /// The texture coordinates of every vertex of a mesh shape (of its first level when it has several), channel after
 /// channel; empty for a shape of another class
 std::vector<float> shapeUVs(NL3D::IShape *shape)
@@ -2087,11 +2139,10 @@ TEST_F(CUTMtledDocMaxSave, StandardOpacityMapSwitchedInPlace)
 
 // An edit of the placement or the crop of the Diffuse map of a Standard material builds the shapes that show the
 // material again, and those of the view are the exporter's of the saved file, byte for byte, UVs included: after a U
-// tiling, and after a crop, which the export puts into the UVs of the mesh (its Standard path writes no texture
-// matrix). Of the placement the mesh build of the export takes nothing (pipeline_max_export_shape/mesh_build.cpp, the
-// UVs of a channel: the crop alone), and the view neither, so the U tiling leaves the UVs as they are in both. (The
-// reference exporter plugin bakes the whole UV matrix of the map into the UVs where no texture matrix is exported: the
-// headless build does not do that yet, and this test holds the view to what the headless export writes.)
+// tiling, and after a crop. The export puts both into the UVs of the mesh (its Standard path writes no texture
+// matrix): the placement of the map (pipeline_max_export_shape/mesh_build.cpp, NLMTL::placementMatrix), as the
+// reference exporter plugin bakes it, then the crop. So the U tiling changes the UVs of the view and of the export
+// alike.
 TEST_F(CUTMtledDocMaxSave, StandardDiffuseEditsGiveTheExportersShapes)
 {
 	CSession session;
@@ -2163,6 +2214,14 @@ TEST_F(CUTMtledDocMaxSave, StandardDiffuseEditsGiveTheExportersShapes)
 	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldUTiling), CParamValue::fromFloat(diffuse.UTiling * 2.f + 1.f), 0, &error))
 	    << error.toStdString();
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	std::map<std::string, std::string> tiledBytes;
+	std::map<std::string, std::vector<float>> tiledUVs;
+	viewShapes(tiledBytes, tiledUVs);
+	EXPECT_TRUE(tiledUVs != loadedUVs) << "the view's shapes have the UVs of the load after the U tiling: the placement is not in them";
+	// ... and they are the UVs of the load with the tiling about the middle of the map, once
+	CTextureSlot tiled = diffuse;
+	tiled.UTiling = diffuse.UTiling * 2.f + 1.f;
+	expectPlacedUVs(loadedUVs, tiledUVs, diffuse, tiled);
 	expectExportIsView("U tiling");
 
 	// the crop: the UVs of the shapes are cut to it
@@ -2174,11 +2233,240 @@ TEST_F(CUTMtledDocMaxSave, StandardDiffuseEditsGiveTheExportersShapes)
 	std::map<std::string, std::string> croppedBytes;
 	std::map<std::string, std::vector<float>> croppedUVs;
 	viewShapes(croppedBytes, croppedUVs);
-	EXPECT_TRUE(croppedUVs != loadedUVs) << "the view's shapes have the UVs of the load after the crop";
+	EXPECT_TRUE(croppedUVs != tiledUVs) << "the view's shapes have the UVs from before the crop";
+	// ... the crop cuts the placed coordinates: it comes after the placement
+	CTextureSlot cropped = tiled;
+	cropped.CropApply = true;
+	cropped.CropW = diffuse.CropW == 0.5f ? 0.25f : 0.5f;
+	expectPlacedUVs(tiledUVs, croppedUVs, tiled, cropped);
 	expectExportIsView("crop");
 
 	expectUndoAllGivesOriginal(doc, original);
 	session.close(doc);
+}
+
+// The same for a NeL Material that does not export its texture matrix: the placement of the map of a texture slot is in
+// the UVs of the mesh, so an edit of its offset builds the shapes of the material again, and those of the view are the
+// exporter's of the saved file, byte for byte; with Export texture matrix the placement is the matrix of the material
+// and the UVs stay
+TEST_F(CUTMtledDocMaxSave, NelMaterialPlacementEditsGiveTheExportersShapes)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, "stuff/tryker/vegetations/tr_tr_fleurcollier_a.max", copy);
+	ASSERT_TRUE(doc);
+	const char *others[] = { "stuff/fyros/decors/constructions/fy_acc_table_b.max", "stuff/tryker/decors/constructions/lod/tr_panneau.max" };
+	TNodeId id = NoNode;
+	std::vector<int> shapes;
+	for (size_t file = 0; file <= sizeof(others) / sizeof(others[0]) && id == NoNode; ++file)
+	{
+		if (file > 0)
+		{
+			session.close(doc);
+			doc = openCopy(session, others[file - 1], copy);
+			ASSERT_TRUE(doc);
+		}
+		for (TNodeId n : doc->nodeIds())
+		{
+			const CMaterialNode *m = doc->node(n);
+			if (m->kind() != NodeNel || !doc->canEdit(n) || m->params().bExportTextureMatrix || m->params().Slots[0].Kind != TexMapBitmap
+			    || !m->params().Slots[0].Enabled || m->params().Slots[0].TexGen || !doc->canEditParam(n, CParamKey(textureParam(0), TexFieldUOffset))
+			    || !doc->canEditParam(n, CParamKey(P_bExportTextureMatrix)))
+				continue;
+			shapes.clear();
+			for (int s : doc->shapesUsing(n))
+				if (doc->shapes()[s].Shape && !doc->shapes()[s].Skinned && !shapeUVs(doc->shapes()[s].Shape).empty())
+					shapes.push_back(s);
+			if (!shapes.empty())
+			{
+				id = n;
+				break;
+			}
+		}
+	}
+	ASSERT_NE(NoNode, id) << "no NeL Material with a bitmap in its first slot whose offset takes an edit on a mesh that is not skinned";
+	std::cout << "  NeL Material '" << toUtf8(doc->node(id)->name()) << "' on " << shapes.size() << " shape(s) of " << copy << std::endl;
+	const auto viewUVs = [&]() {
+		std::map<std::string, std::vector<float>> uvs;
+		for (int s : shapes)
+			uvs[NLMISC::toLowerAscii(toUtf8(doc->shapes()[s].Name)) + ".shape"] = shapeUVs(doc->shapes()[s].Shape);
+		return uvs;
+	};
+	const std::map<std::string, std::vector<float>> loadedUVs = viewUVs();
+	QString error;
+	const CTextureSlot slot = doc->node(id)->params().Slots[0];
+	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldUOffset), CParamValue::fromFloat(slot.UOffset + 0.25f), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	const std::map<std::string, std::vector<float>> movedUVs = viewUVs();
+	EXPECT_TRUE(movedUVs != loadedUVs) << "the view's shapes have the UVs of the load after the U offset: the placement is not in them";
+	// ... and they are the UVs of the load with the offset taken off, once
+	CTextureSlot moved = slot;
+	moved.UOffset = slot.UOffset + 0.25f;
+	expectPlacedUVs(loadedUVs, movedUVs, slot, moved);
+	// saved and exported: the exporter's shapes are the view's
+	std::map<std::string, std::string> bytes;
+	for (int s : shapes)
+		bytes[NLMISC::toLowerAscii(toUtf8(doc->shapes()[s].Name)) + ".shape"] = shapeBytes(doc->shapes()[s].Shape);
+	expectSaveOk(doc);
+	SExport ex;
+	ASSERT_TRUE(runExporter(copy, m_Scratch.dir() + "export_nel/", true, ex)) << ex.Output.toStdString();
+	for (std::map<std::string, std::string>::const_iterator it = bytes.begin(); it != bytes.end(); ++it)
+	{
+		std::map<std::string, std::string>::const_iterator exported = ex.Shapes.find(it->first);
+		ASSERT_TRUE(exported != ex.Shapes.end()) << it->first << " is not exported";
+		NLMISC::CSmartPtr<NL3D::IShape> shape = loadShape(exported->second);
+		ASSERT_TRUE(shape) << it->first;
+		EXPECT_TRUE(shapeUVs(shape) == movedUVs.find(it->first)->second) << it->first << ": the exporter's UVs are not the view's";
+		EXPECT_TRUE(shapeBytes(shape) == it->second) << it->first << ": the exporter's shape of the saved file is not the one the view built";
+	}
+	// the texture matrix exported: the placement leaves the UVs, which are those of the map channel again
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	const std::map<std::string, std::vector<float>> matrixUVs = viewUVs();
+	EXPECT_TRUE(matrixUVs != movedUVs) << "the UVs still carry the placement although the material exports it as its texture matrix";
+	// ... they are the coordinates of the map channel with the crop alone, and the placement is the texture matrix of
+	// the first stage of the built material: there once, not in both
+	CTextureSlot unplaced = moved;
+	unplaced.UOffset = unplaced.VOffset = 0.f;
+	unplaced.UTiling = unplaced.VTiling = 1.f;
+	unplaced.UAngle = unplaced.VAngle = unplaced.WAngle = 0.f;
+	expectPlacedUVs(movedUVs, matrixUVs, moved, unplaced);
+	uint matrices = 0;
+	for (int s : shapes)
+	{
+		const SDocShape &shape = doc->shapes()[s];
+		const NL3D::CMeshBase *mesh = dynamic_cast<const NL3D::CMeshBase *>(&*shape.Shape);
+		ASSERT_TRUE(mesh);
+		for (size_t m = 0; m < shape.Materials.size() && m < mesh->getNbMaterial(); ++m)
+		{
+			if (shape.Materials[m] != id)
+				continue;
+			ASSERT_TRUE(mesh->getMaterial((uint)m).isUserTexMatEnabled(0));
+			float has[16], want[16];
+			mesh->getMaterial((uint)m).getUserTexMat(0).get(has);
+			NLMTL::uvMatrixToNel(NLMTL::placementMatrix(moved)).get(want);
+			for (uint k = 0; k < 16; ++k)
+				EXPECT_FLOAT_EQ(has[k], want[k]) << "entry " << k << " of the texture matrix";
+			++matrices;
+		}
+	}
+	EXPECT_GT(matrices, 0u);
+	session.close(doc);
+}
+
+// What the shape exporter says of a placement it does not export as the file has it: a warning per map with the
+// file, the material, the texture slot, the map and what is exported instead, once per map and file, as the converter
+// says it; a note in place of the warning where it leaves a setting out as the reference exporter plugin does
+TEST_F(CUTMtledDocMaxSave, TheExporterSaysPerMapWhatItLeavesOutOfAPlacement)
+{
+	const std::string graphics = graphicsDir();
+	if (graphics.empty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	// the converter of the same build, beside the shape exporter
+	QString converter, why;
+	ASSERT_TRUE(findExportTool("pipeline_max_export_gltf", converter, why)) << why.toStdString();
+	const auto convert = [&](const std::string &file) {
+		const std::string out = m_Scratch.dir() + "convert_said/";
+		NLUTPIPELINE::removeTree(out);
+		NLMISC::CFile::createDirectoryTree(out);
+		QStringList args;
+		args << "--db" << QString::fromStdString(graphics.substr(0, graphics.size() - 1)) << QString::fromStdString(file) << QString::fromStdString(out);
+		QString output;
+		EXPECT_EQ(0, runProgram(converter, args, &output, 900000)) << output.toStdString();
+		NLUTPIPELINE::removeTree(out);
+		return output;
+	};
+	// the second texture on the map channel of the first, with a tiling of its own: the node stores the coordinates once.
+	// Both nodes of the material route it so: said once, with the first
+	{
+		const std::string file = graphics + "sfx/meshtoparticle/beama.max";
+		SExport ex;
+		ASSERT_TRUE(runExporter(file, m_Scratch.dir() + "export_said/", true, ex)) << ex.Output.toStdString();
+		std::string said = "WARNING: material 'Material #25' in " + file + ", on node 'BeamA01': texture slot 2 'Map #25' (noisea.png): ";
+		said += "it has the map channel of an earlier texture (map channel 1), so the mesh stores those texture coordinates once, with the placement ";
+		said += "and crop of that texture; its own placement (offset 0 0, tiling 0.5 1.7, angles 0 0 0) and crop are not exported.";
+		EXPECT_TRUE(ex.Output.contains(QString::fromStdString(said))) << ex.Output.toStdString();
+		const QString map = "texture slot 2 'Map #25' (noisea.png): it has the map channel of an earlier texture";
+		EXPECT_EQ(1, ex.Output.count(map)) << ex.Output.toStdString();
+		EXPECT_EQ(1, convert(file).count(map));
+	}
+	// an Environ map on other axes: exported as a map of its map channel, as the reference exporter plugin exports it,
+	// so a note; each of the two maps once, although each material is built for several nodes
+	{
+		const std::string file = graphics + "stuff/fyros/agents/actors/female/fy_hof_armor01.max";
+		SExport ex;
+		ASSERT_TRUE(runExporter(file, m_Scratch.dir() + "export_said/", true, ex)) << ex.Output.toStdString();
+		std::string said = "NOTE: material 'Material #27' in " + file + ": texture slot 1 'Map #3' (fy_hof_armor01_dos_c1.png): its placement stores ";
+		said += "UVW axes WU, Environ mapping (screen), which is not exported, as in the shapes written by the reference exporter plugin: in the texture ";
+		said += "coordinates of the mesh the map is on its map channel with its offset, its tiling and its angles alone (offset 0 0, tiling 1 1, angles 0 0 0)";
+		EXPECT_TRUE(ex.Output.contains(QString::fromStdString(said))) << ex.Output.toStdString();
+		EXPECT_FALSE(ex.Output.contains("WARNING: material")) << ex.Output.toStdString();
+		const QString converted = convert(file);
+		for (const char *map : { "'Material #27' in ", "'Material #43' in " })
+		{
+			EXPECT_EQ(1, ex.Output.count(QString("NOTE: material ") + map)) << map << " in the export: " << ex.Output.toStdString();
+			EXPECT_EQ(1, converted.count(QString("NOTE: material ") + map)) << map << " in the conversion: " << converted.toStdString();
+		}
+	}
+	// a file with placed maps and nothing of this kind says nothing of a placement
+	{
+		SExport ex;
+		ASSERT_TRUE(runExporter(graphics + "stuff/tryker/decors/constructions/tr_barge.max", m_Scratch.dir() + "export_said/", true, ex)) << ex.Output.toStdString();
+		EXPECT_FALSE(ex.Output.contains("placement")) << ex.Output.toStdString();
+	}
+}
+
+// In the editor the same split: a setting left out as the reference exporter plugin leaves it out is information of
+// the material, which gives it no mark in the Materials panel; an animated coordinate baked at frame 0 is a warning of
+// the material, with the mark
+TEST_F(CUTMtledDocMaxSave, ANoteOfTheExportIsInformationOfTheMaterialAWarningAProblem)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	// the build problems of a material of the document after it is built, by its name
+	const auto buildProblems = [](CDocument *doc, const QString &name, std::vector<SProblem> &out) {
+		out.clear();
+		for (TNodeId n : doc->nodeIds())
+		{
+			if (doc->node(n)->name() != name)
+				continue;
+			NL3D::CMaterial built;
+			QString error;
+			EXPECT_TRUE(doc->buildMaterial(n, TexturesAsExported, built, &error)) << error.toStdString();
+			for (const SProblem &p : doc->node(n)->problems())
+				if (p.Source == ProblemBuild)
+					out.push_back(p);
+			return true;
+		}
+		return false;
+	};
+	std::vector<SProblem> problems;
+	std::string copy;
+	// an Environ map on other axes, exported on its map channel as the reference exporter plugin exports it: a note
+	{
+		CDocument *doc = openCopy(session, "stuff/fyros/agents/actors/female/fy_hof_armor01.max", copy);
+		ASSERT_TRUE(doc);
+		ASSERT_TRUE(buildProblems(doc, "Material #27", problems));
+		ASSERT_EQ(1u, problems.size());
+		EXPECT_EQ(SeverityInfo, problems[0].Severity);
+		EXPECT_TRUE(problems[0].Text.startsWith("texture slot 1 'Map #3' (fy_hof_armor01_dos_c1.png): its placement stores UVW axes WU, Environ mapping (screen)"))
+		    << problems[0].Text.toStdString();
+		session.close(doc);
+	}
+	// a V offset a Bezier Float controller drives, on a material that does not export its texture matrix: a warning
+	{
+		CDocument *doc = openCopy(session, "sfx/meshtoparticle/flashmask.max", copy);
+		ASSERT_TRUE(doc);
+		ASSERT_TRUE(buildProblems(doc, "Material #25", problems));
+		ASSERT_FALSE(problems.empty());
+		for (const SProblem &p : problems)
+		{
+			EXPECT_EQ(SeverityWarning, p.Severity) << p.Text.toStdString();
+			EXPECT_NE(-1, p.Text.indexOf("is animated in the file and the material does not export its texture matrix")) << p.Text.toStdString();
+		}
+		session.close(doc);
+	}
 }
 
 // The Diffuse map of a Standard material whose texmap another map slot of the material shows too: an edit of the
@@ -2446,7 +2734,11 @@ TEST_F(CUTMtledDocMaxSave, AnimatedPlacementKeys)
 	SExport before;
 	ASSERT_TRUE(runExporter(copy, m_Scratch.dir() + "export/", false, before)) << before.Output.toStdString();
 	CParamTrack track = doc->node(id)->params().Slots[slot].Tracks[coord];
-	for (size_t k = 0; k < track.Keys.size(); ++k)
+	// (the value at frame 0 stays: it is where the texture matrix of the exported material starts, see below)
+	float startBefore = 0.f;
+	ASSERT_TRUE(trackValueAt0(track, startBefore));
+	ASSERT_EQ(0, track.Keys.front().Time) << "the track of the sample has no key at frame 0";
+	for (size_t k = 1; k < track.Keys.size(); ++k)
 		track.Keys[k].Value += 0.5f;
 	track.Keys.push_back(CTrackKey(track.Keys.back().Time + 1600, track.Keys.back().Value + 1.f));
 	track.RangeBegin = track.Keys.front().Time;
@@ -2464,6 +2756,24 @@ TEST_F(CUTMtledDocMaxSave, AnimatedPlacementKeys)
 	ASSERT_TRUE(runExporter(copy, m_Scratch.dir() + "export/", false, after)) << after.Output.toStdString();
 	EXPECT_FALSE(before.Anims == after.Anims) << "the animation of the material did not change in the exported animation";
 	EXPECT_TRUE(before.Shapes == after.Shapes) << "only the animation changes";
+	// The key at frame 0 moved: the placement the export takes is the one at frame 0, so the material of the exported
+	// shape starts at the new value (its texture matrix where it exports one, the UVs of its mesh else), and the view
+	// builds the material again
+	std::vector<SMaterialChange> changes;
+	const QMetaObject::Connection watch = QObject::connect(doc, &CDocument::materialChanged, [&changes](const SMaterialChange &c) { changes.push_back(c); });
+	CParamTrack moved = track;
+	moved.Keys.front().Value = startBefore + 0.25f;
+	ASSERT_TRUE(doc->setTrack(id, slot, coord, moved, 0, &error)) << error.toStdString();
+	QObject::disconnect(watch);
+	ASSERT_FALSE(changes.empty());
+	EXPECT_TRUE((changes.back().Rebuild & RebuildMaterial) != 0);
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	expectSaveOk(doc);
+	expectReloadEquals(doc);
+	SExport started;
+	ASSERT_TRUE(runExporter(copy, m_Scratch.dir() + "export/", false, started)) << started.Output.toStdString();
+	EXPECT_FALSE(after.Shapes == started.Shapes) << "the exported shape does not start at the value of the key at frame 0";
+	EXPECT_FALSE(after.Anims == started.Anims);
 	// A track that makes the value constant is refused by the model, with the writer's reason
 	CParamTrack empty = track;
 	empty.Keys.clear();
@@ -4186,7 +4496,11 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusStandardMapsScan)
 // placement into the UVs of the mesh. Read with the library alone (no shape is built), apart for the materials of the
 // nodes the shape process writes a shape of (the LODs of those nodes count with them) and the others; the database
 // root is the graphics folder, so that the node of an XRef object counts by the object it shows, and an XRef object
-// that does not resolve fails the scan. It also counts the maps with a coordinate a controller drives.
+// that does not resolve fails the scan. It also counts the maps with a coordinate a controller drives, and, of the
+// placed maps: who holds the map (the Standard material too, or the texture slot alone), which are of no stage that
+// takes texture coordinates from the mesh, which read the UV set of an earlier slot, which are turned about U or
+// V, and the settings of the placement beside its coordinates that the export leaves out, per stage that takes its
+// coordinates from the mesh (as the reference exporter plugin leaves them out, unlike it, or not measured).
 // MTLED_SAVE_PROPERTY: count=<files>, as for the other scans. MTLED_SCAN_OUT: a file that gets a line per map
 // counted. MTLED_SCAN_EXPORTED: the listing of the .max files of the graphics folder with the processes of the
 // pipeline workspace that export each (max_files.tsv: path, in_roots, exported, processes, ...); with it every count
@@ -4215,6 +4529,20 @@ struct SPlacementCounts
 	// a written node], and the files that hold them
 	uint Animated[2][2] = {};
 	std::set<std::string> AnimatedFiles[2][2];
+	// of the placed maps on materials without Export texture matrix [on a written node]: by who holds the map
+	// (NLMTL::TMapHolder; the Diffuse map of a Standard material counts as held by a Standard material), those of no
+	// stage that takes texture coordinates from the mesh, and those that read the UV set of an earlier slot
+	uint Holder[3][2] = {}, NoStage[2] = {}, ReadsEarlier[2] = {};
+	std::set<std::string> SlotAloneFiles[2];
+	// of those a Standard material holds too: the ones it holds in map slots that are off alone
+	uint StandardOff[2] = {};
+	// of the placed maps: those turned about U or V, and of them those whose turn is no half turn (the third
+	// coordinate of the map channel comes into the texture coordinates)
+	uint TurnUV[2] = {}, TurnUVNotHalf[2] = {};
+	// maps of a stage that takes its coordinates from the mesh whose placement stores a setting that is not read, by
+	// the settings [on a written node], and the files
+	std::map<std::string, uint> Unread[2];
+	std::set<std::string> UnreadFiles[2];
 };
 
 /// The processes of the pipeline workspace that export each .max file, from the listing (lower-case path, '/')
@@ -4287,6 +4615,23 @@ void printPlacementCounts(const std::string &title, const SPlacementCounts &c)
 			std::cout << head << "maps with a coordinate of the placement that a controller drives, on a material that "
 			          << (m ? "exports its texture matrix" : "does not export its texture matrix") << (node ? ", on a node the shape process writes: " : ", on no such node: ")
 			          << c.Animated[m][node] << " in " << c.AnimatedFiles[m][node].size() << " files" << std::endl;
+	for (uint node = 0; node < 2; ++node)
+	{
+		const char *where = node ? ", on a node the shape process writes: " : ", on no such node: ";
+		std::cout << head << "of the placed maps" << where << "a Standard material holds the map too " << c.Holder[NLMTL::MapHolderStandardToo][node]
+		          << ", the texture slot alone holds it " << c.Holder[NLMTL::MapHolderSlotAlone][node] << " (in " << c.SlotAloneFiles[node].size()
+		          << " files), not known " << c.Holder[NLMTL::MapHolderNotKnown][node] << "; of no stage that takes texture coordinates from the mesh "
+		          << c.NoStage[node] << "; reading the UV set of an earlier slot " << c.ReadsEarlier[node] << std::endl;
+		std::cout << head << "of the placed maps" << where << "held by the Standard material in map slots that are off alone " << c.StandardOff[node]
+		          << "; turned about U or V " << c.TurnUV[node] << ", of which by another turn than a half turn " << c.TurnUVNotHalf[node] << std::endl;
+		uint unread = 0;
+		for (std::map<std::string, uint>::const_iterator it = c.Unread[node].begin(); it != c.Unread[node].end(); ++it)
+			unread += it->second;
+		std::cout << head << "maps of a stage with texture coordinates of the mesh whose placement stores a setting that is not exported" << where << unread << " in "
+		          << c.UnreadFiles[node].size() << " files" << std::endl;
+		for (std::map<std::string, uint>::const_iterator it = c.Unread[node].begin(); it != c.Unread[node].end(); ++it)
+			std::cout << head << "  " << it->first << ": " << it->second << std::endl;
+	}
 }
 
 } // namespace
@@ -4321,8 +4666,10 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusPlacementScan)
 	// MTLED_SCAN_OUT: a line for every map with a placement or with a coordinate a controller drives, tab separated: the
 	// file, the material, nel or standard, the slot, the texture, U and V offset, U and V tiling, the three angles,
 	// whether the coordinates are generated, whether the material is on a node the shape process writes, whether it
-	// exports its texture matrix, the processes of the workspace that export the file ("?" without a listing), and the
-	// coordinates a controller drives
+	// exports its texture matrix, the processes of the workspace that export the file ("?" without a listing), the
+	// coordinates a controller drives, who holds the map (standard, slot, unknown), whether the slot is a stage that
+	// takes texture coordinates from the mesh, the earlier slot whose UV set it reads (0: none), and the settings of
+	// the placement that are not exported
 	std::ofstream scanOut;
 	if (!qEnvironmentVariableIsEmpty("MTLED_SCAN_OUT"))
 		scanOut.open(qEnvironmentVariable("MTLED_SCAN_OUT").toStdString().c_str(), std::ios::out | std::ios::trunc);
@@ -4429,12 +4776,34 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusPlacementScan)
 		}
 		std::set<const CSceneClass *> underNel;
 		bool fileHas[2] = { false, false };
-		const auto scanLine = [&](const std::string &name, bool nel, uint slotNumber, const NLMTL::CTextureSlot &slot, bool exportedNode, bool matrixExported) {
+		static const char *const holderNames[3] = { "unknown", "standard", "slot" };
+		// the settings of the placement that are not exported, by what the reference exporter plugin makes of them
+		const auto unreadOf = [](const NLMTL::CTextureSlot &slot) {
+			std::string all;
+			if (!slot.Facts.UnreadPlacement.empty())
+				all += "as the reference exporter plugin: " + slot.Facts.UnreadPlacement;
+			if (!slot.Facts.UnreadUnlikeReference.empty())
+				all += (all.empty() ? "" : "; ") + ("unlike the reference exporter plugin: " + slot.Facts.UnreadUnlikeReference);
+			if (!slot.Facts.UnreadNotKnown.empty())
+				all += (all.empty() ? "" : "; ") + ("not measured: " + slot.Facts.UnreadNotKnown);
+			return all;
+		};
+		const auto scanLine = [&](const std::string &name, bool nel, uint slotNumber, const NLMTL::CTextureSlot &slot, bool exportedNode, bool matrixExported,
+		                          const NLMTL::CPlacementFate &fate) {
 			if (!scanOut.is_open())
 				return;
 			scanOut << relative << '\t' << name << '\t' << (nel ? "nel" : "standard") << '\t' << slotNumber << '\t' << slot.File << '\t' << slot.UOffset << '\t'
 			        << slot.VOffset << '\t' << slot.UTiling << '\t' << slot.VTiling << '\t' << slot.UAngle << '\t' << slot.VAngle << '\t' << slot.WAngle << '\t'
-			        << (slot.TexGen ? 1 : 0) << '\t' << (exportedNode ? 1 : 0) << '\t' << (matrixExported ? 1 : 0) << '\t' << processes << '\t' << animatedOf(slot) << '\n';
+			        << (slot.TexGen ? 1 : 0) << '\t' << (exportedNode ? 1 : 0) << '\t' << (matrixExported ? 1 : 0) << '\t' << processes << '\t' << animatedOf(slot)
+			        << '\t' << holderNames[nel ? slot.Facts.MapHolder : NLMTL::MapHolderStandardToo] << '\t' << (fate.Used ? 1 : 0) << '\t' << (fate.ReadsSlot + 1) << '\t'
+			        << unreadOf(slot) << '\n';
+		};
+		// (the Diffuse map of a Standard material is one stage with the coordinates of the mesh)
+		const auto fateOf = [](bool nel, const NLMTL::CMaterialParams &params, uint s) {
+			NLMTL::CPlacementFate fate = NLMTL::placementFate(params, s);
+			if (!nel)
+				fate.Used = params.Slots[s].Kind == NLMTL::TexMapBitmap || params.Slots[s].Kind == NLMTL::TexMapMultiBitmap;
+			return fate;
 		};
 		const auto placedOf = [&identity](const NLMTL::CTextureSlot &slot, bool &offset, bool &tiling, bool &angles) {
 			offset = slot.UOffset != identity.UOffset || slot.VOffset != identity.VOffset;
@@ -4454,6 +4823,8 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusPlacementScan)
 				const bool animated = !animatedOf(slot).empty();
 				bool offset, tiling, angles;
 				const bool placed = placedOf(slot, offset, tiling, angles);
+				const NLMTL::CPlacementFate fate = fateOf(nel, params, s);
+				const bool unread = fate.Used && !unreadOf(slot).empty();
 				for (SPlacementCounts *c : into)
 				{
 					++c->MapsSeen[nel][exportedNode];
@@ -4462,21 +4833,38 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusPlacementScan)
 						++c->Animated[0][exportedNode];
 						c->AnimatedFiles[0][exportedNode].insert(relative);
 					}
+					if (unread)
+					{
+						++c->Unread[exportedNode][unreadOf(slot)];
+						c->UnreadFiles[exportedNode].insert(relative);
+					}
 				}
 				if (!placed)
 				{
-					if (animated)
-						scanLine(name, nel, s + 1, slot, exportedNode, false);
+					if (animated || unread)
+						scanLine(name, nel, s + 1, slot, exportedNode, false, fate);
 					continue;
 				}
 				++here;
+				const NLMTL::TMapHolder holder = nel ? slot.Facts.MapHolder : NLMTL::MapHolderStandardToo;
 				for (SPlacementCounts *c : into)
 				{
 					++c->Maps[nel][exportedNode];
 					++c->Parts[offset][tiling][angles];
 					c->Generated += exportedNode && slot.TexGen ? 1 : 0;
+					++c->Holder[holder][exportedNode];
+					if (holder == NLMTL::MapHolderSlotAlone)
+						c->SlotAloneFiles[exportedNode].insert(relative);
+					c->NoStage[exportedNode] += fate.Used ? 0 : 1;
+					c->ReadsEarlier[exportedNode] += fate.ReadsSlot >= 0 ? 1 : 0;
+					c->StandardOff[exportedNode] += nel && holder == NLMTL::MapHolderStandardToo && slot.Facts.StandardMapOff ? 1 : 0;
+					if (slot.UAngle != 0.f || slot.VAngle != 0.f)
+					{
+						++c->TurnUV[exportedNode];
+						c->TurnUVNotHalf[exportedNode] += std::abs(std::sin(slot.UAngle)) > 1e-4f || std::abs(std::sin(slot.VAngle)) > 1e-4f ? 1 : 0;
+					}
 				}
-				scanLine(name, nel, s + 1, slot, exportedNode, false);
+				scanLine(name, nel, s + 1, slot, exportedNode, false, fate);
 				if (exportedNode && printed++ < 40)
 					std::cout << "PLACEMENT SCAN " << relative << " '" << name << "' " << (nel ? "NeL Material" : "Standard material") << " slot " << (s + 1) << " '"
 					          << slot.File << "': offset " << slot.UOffset << " " << slot.VOffset << ", tiling " << slot.UTiling << " " << slot.VTiling << ", angles "
@@ -4513,6 +4901,8 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusPlacementScan)
 					const bool animated = !animatedOf(slot).empty();
 					bool offset, tiling, angles;
 					const bool placed = placedOf(slot, offset, tiling, angles);
+					const NLMTL::CPlacementFate fate = fateOf(true, params, s);
+					const bool unread = fate.Used && !unreadOf(slot).empty();
 					for (SPlacementCounts *c : into)
 					{
 						++c->MatrixMaps;
@@ -4522,9 +4912,14 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusPlacementScan)
 							++c->Animated[1][exportedNode];
 							c->AnimatedFiles[1][exportedNode].insert(relative);
 						}
+						if (unread)
+						{
+							++c->Unread[exportedNode][unreadOf(slot)];
+							c->UnreadFiles[exportedNode].insert(relative);
+						}
 					}
-					if (placed || animated)
-						scanLine(nel->name(), true, s + 1, slot, exportedNode, true);
+					if (placed || animated || unread)
+						scanLine(nel->name(), true, s + 1, slot, exportedNode, true, fate);
 				}
 				continue;
 			}

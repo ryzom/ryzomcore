@@ -358,6 +358,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	SLoadedMax lm;
 	if (!loadMaxFile(maxPath, lm, true))
 		return 1;
+	// The warnings about its materials name the file
+	MATBUILD::setMessageSource(maxPath);
 	// The NeL Materials are checked against the definition the file stores (its Config stream), by every flow
 	MATBUILD::CMaterialConfigScope configScope(lm.Config);
 	// A node whose material is not read fails the run once the file is written (exit code 1, an error)

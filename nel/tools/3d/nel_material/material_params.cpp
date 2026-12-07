@@ -65,6 +65,7 @@ CTextureSlot::CTextureSlot()
 void CTextureSlot::resetTexMap()
 {
 	applyTexMapDefaults(*this);
+	Facts = CTextureSlotFacts();
 }
 
 bool CTextureSlot::operator==(const CTextureSlot &o) const
