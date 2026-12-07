@@ -1718,8 +1718,9 @@ public:
 			if (root->isCombat())
 				cast = "not sent yet: with a melee weapon the character first walks to its place to fight the target (always for the first action on a target, "
 				       "and when it does not face the target from within reach), and the action goes to the server once it is there; a walk held by what is in "
-				       "the way never sends it (world.self shows the character not moving): world.face toward a target within reach and the key again send it at "
-				       "once, and a movement key or a world.go_to ends the walk and the action with it";
+				       "the way never sends it (world.self shows walking_to and the character not moving): a movement key, world.go_to, world.face or world.stop "
+				       "ends the walk and the action with it, so walk in with world.go_to to the target (it goes around what is in the way) and press the key "
+				       "again, or with the target within reach, world.face toward it and the key again send it at once";
 			else
 				cast = "not sent yet: the character first walks to the targeted source, and the extraction goes to the server once it is there";
 		}

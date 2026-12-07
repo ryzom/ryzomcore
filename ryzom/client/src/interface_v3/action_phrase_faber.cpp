@@ -1005,8 +1005,20 @@ void		CActionPhraseFaber::validateExecution()
 	pPM->executeCraft(_ExecuteFromMemoryLine, _ExecuteFromMemoryIndex,
 		_ExecuteFromItemPlanBrick->Id.asInt(), mpItemPartList, specificItemList);
 
-	// Open the Interface to get the crafted item
-	CTempInvManager::getInstance()->open(TEMP_INV_MODE::Craft);
+	// Open the Interface to get the crafted item, unless it holds the items of another window (a loot, a quartering, a
+	// forage): the server refuses the craft then and says why, and that window stays as it is. While that window is
+	// shown it grays this one (its modal parent), so only a hidden one gets here. A crafted item still opens it when it
+	// arrives (CTempInvManager::update()).
+	NLGUI::CDBManager *db = NLGUI::CDBManager::getInstance();
+	const uint8 tempMode = db->getDbProp("LOCAL:INVENTORY:TEMP:TYPE")->getValue8();
+	bool tempHeldByOther = false;
+	if (tempMode != TEMP_INV_MODE::Craft && tempMode != TEMP_INV_MODE::Unknown)
+	{
+		for (uint i = 0; i < MAX_TEMPINV_ENTRIES && !tempHeldByOther; ++i)
+			tempHeldByOther = db->getDbProp(toString("LOCAL:INVENTORY:TEMP:%u:SHEET", i))->getValue32() != 0;
+	}
+	if (!tempHeldByOther)
+		CTempInvManager::getInstance()->open(TEMP_INV_MODE::Craft);
 
 	// NO more Close the Execution window (allow refaber quick)
 	/*CInterfaceManager	*pIM= CInterfaceManager::getInstance();
