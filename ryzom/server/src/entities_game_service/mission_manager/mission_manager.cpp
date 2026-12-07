@@ -969,7 +969,12 @@ bool CMissionManager::instanciateMission(CCharacter* user,TAIAlias  alias, TAIAl
 	inst->setMainMissionTemplateId(mainMission);
 
 	STL_ALLOC_TEST
-	initInstanciatedMission(inst, eventList, user);
+	// an initial action that fails keeps the mission from starting: it is removed again
+	if (!initInstanciatedMission(inst, eventList, user))
+	{
+		MISDBG("%s end (an initial action failed, not started)", sDebugPrefix.c_str());
+		return false;
+	}
 	MISDBG("%s end (ok)", sDebugPrefix.c_str());
 	return true;
 }// CMissionManager::instanciateMission
@@ -1831,7 +1836,7 @@ inline void CMissionManager::openDynChat( CCharacter * user,const CCreature * bo
 	CharacterDynChatBeginEnd.DynChatStart.push_back( bot->getEntityRowId() );
 }
 
-inline void CMissionManager::initInstanciatedMission(CMission * inst, std::list< CMissionEvent * > & eventList, CCharacter * user)
+inline bool CMissionManager::initInstanciatedMission(CMission *inst, std::list<CMissionEvent *> &eventList, CCharacter *user)
 {
 	nlassert(inst);
 	nlassert(user);
@@ -1851,12 +1856,51 @@ inline void CMissionManager::initInstanciatedMission(CMission * inst, std::list<
 
 	if(inst->getProcessingState() == CMission::Normal)
 		inst->setProcessingState(CMission::Init);
+	// the events of the initial actions are kept apart until the mission starts: they are dropped when it does not
+	std::list<CMissionEvent *> initialEvents;
 	for ( uint i = 0; i < templ->InitialActions.size() && inst->getProcessingState() == CMission::Init; i++ )
 	{
-		templ->InitialActions[i]->launch( inst, eventList );
+		templ->InitialActions[i]->launch(inst, initialEvents);
 		if(inst->getProcessingState() == CMission::Normal)
 			inst->setProcessingState(CMission::Init);
 	}
+
+	if (inst->getProcessingState() == CMission::ActionFailed)
+	{
+		// An initial action failed (an item that does not fit, with fail_if_inventory_is_full): the mission does not
+		// start. It is removed as if it had not been taken: nothing stays in the journal, it is not marked failed, and its
+		// giver offers it again. The action told the player why. What the initial actions before it did stays done
+		MISDBG("mission %s. An initial action failed, the mission does not start", CPrimitivesParser::aliasToString(templ->Alias).c_str());
+		for (std::list<CMissionEvent *>::iterator it = initialEvents.begin(); it != initialEvents.end(); ++it)
+			delete *it;
+		initialEvents.clear();
+		inst->setProcessingState(CMission::Normal);
+		if (templ->Type == MISSION_DESC::Solo)
+		{
+			user->removeMission(templ->Alias, mr_abandon);
+		}
+		else if (templ->Type == MISSION_DESC::Group)
+		{
+			// the team of the mission is the character's (see instanciateMission)
+			CTeam *team = TeamManager.getRealTeam(user->getTeamId());
+			CMissionTeam *teamMission = dynamic_cast<CMissionTeam *>(inst);
+			if (team != NULL && teamMission != NULL)
+				team->removeMission(teamMission, mr_abandon);
+			else
+				nlwarning("<MISSIONS> mission %s: no team to remove it from", CPrimitivesParser::aliasToString(templ->Alias).c_str());
+		}
+		else if (templ->Type == MISSION_DESC::Guild)
+		{
+			CMissionGuild *guildMission = dynamic_cast<CMissionGuild *>(inst);
+			CGuild *guild = guildMission != NULL ? CGuildManager::getInstance()->getGuildFromId(guildMission->getGuildId()) : NULL;
+			if (guild != NULL)
+				guild->removeMission(guildMission, mr_abandon);
+			else
+				nlwarning("<MISSIONS> mission %s: no guild to remove it from", CPrimitivesParser::aliasToString(templ->Alias).c_str());
+		}
+		return false;
+	}
+	eventList.splice(eventList.end(), initialEvents);
 
 	switch ( inst->getProcessingState() )
 	{
@@ -1864,11 +1908,11 @@ inline void CMissionManager::initInstanciatedMission(CMission * inst, std::list<
 		MISDBG("mission %s. Fail instruction encountered in an initial jump", CPrimitivesParser::aliasToString(templ->Alias).c_str() );
 		inst->setProcessingState( CMission::Normal );
 		inst->onFailure( true );
-		return;
+		return true;
 	case CMission::Complete:
 		MISDBG("mission %s. End instruction encountered in an initial jump", CPrimitivesParser::aliasToString(templ->Alias).c_str() );
 		inst->forceSuccess();
-		return;
+		return true;
 	case CMission::Normal:
 	case CMission::Init:
 		inst->setProcessingState(CMission::Normal);
@@ -1900,13 +1944,14 @@ inline void CMissionManager::initInstanciatedMission(CMission * inst, std::list<
 			NLMISC::CRefPtr<CMissionBaseBehaviour> self = inst;
 			user->processHeapMissionEvents(eventList);
 			if (self == NULL)
-				return;
+				return true;
 		}
 		break;
 	}
 
 	/// activate the steps that should now be active
 	inst->activateInitialSteps( eventList );
+	return true;
 }
 
 void CMissionManager::checkPlaceConstraints ( CMission* mission)

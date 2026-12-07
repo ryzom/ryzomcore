@@ -162,25 +162,6 @@ bool CHarvestPhrase::validate()
 	
 	_BeingProcessed = true;
 
-	// Each refusal tells the player why: a refused first validation ends the quartering without another line, and a
-	// refused validation at the end of the quartering is followed by the line saying it was interrupted (see stop)
-
-	// entities cant harvest if in combat
-	TDataSetRow entityRowId = CPhraseManager::getInstance().getEntityEngagedMeleeBy( _ActorRowId );
-	if (TheDataset.isAccessible(entityRowId))
-	{
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "CANT_QUARTER_ENGAGED_IN_MELEE");
-		_BeingProcessed = false;
-		return false;
-	}
-	entityRowId = CPhraseManager::getInstance().getEntityEngagedRangeBy( _ActorRowId );
-	if (TheDataset.isAccessible(entityRowId))
-	{
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "CANT_QUARTER_ENGAGED_IN_RANGE");
-		_BeingProcessed = false;
-		return false;
-	}
-
 	CCharacter * player = PlayerManager.getChar(_ActorRowId);
 	if (!player)
 	{
@@ -188,24 +169,37 @@ bool CHarvestPhrase::validate()
 		return false;
 	}
 
-	// Death first: the hit points of a dead player can be below the cost, which is not the reason
+	// Each refusal tells the player why: a refused first validation ends the quartering without another line, and a
+	// refused validation at the end of the quartering is followed by the line saying it was interrupted (see stop)
+	const char *refusal = NULL;
+
+	// entities cant harvest if in combat
 	const sint32 hp = player->currentHp();
-	if (hp <= 0	|| player->isDead())
-	{
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "CANT_QUARTER_WHEN_DEAD");
-		_BeingProcessed = false;
-		return false;
-	}
-	if ( hp < _HPCost  )
-	{
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "EGS_TOO_EXPENSIVE_HP");
-		_BeingProcessed = false;
-		return false;
-	}
 	const sint32 sta = player->getScores()._PhysicalScores[ SCORES::stamina ].Current;
-	if ( sta < _StaminaCost  )
+	if (TheDataset.isAccessible(CPhraseManager::getInstance().getEntityEngagedMeleeBy(_ActorRowId)))
+		refusal = "CANT_QUARTER_ENGAGED_IN_MELEE";
+	else if (TheDataset.isAccessible(CPhraseManager::getInstance().getEntityEngagedRangeBy(_ActorRowId)))
+		refusal = "CANT_QUARTER_ENGAGED_IN_RANGE";
+	// Death first: the hit points of a dead player can be below the cost, which is not the reason
+	else if (hp <= 0 || player->isDead())
+		refusal = "CANT_QUARTER_WHEN_DEAD";
+	else if (hp < _HPCost)
+		refusal = "EGS_TOO_EXPENSIVE_HP";
+	else if (sta < _StaminaCost)
+		refusal = "EGS_TOO_EXPENSIVE_STAMINA";
+
+	if (refusal != NULL)
 	{
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "EGS_TOO_EXPENSIVE_STAMINA");
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, refusal);
+
+		// A refused quartering releases the corpse, as the player closing the quartering window does (ITEM:NO_TEMP):
+		// the window closes, and the creature no longer has the player as its quarterer, so another player, or the same
+		// one once able to, can quarter it at once. Kept open, the corpse stayed taken ("already being quartered") until
+		// the player closed the window or moved away. The temporary inventory holds nothing yet: the materials come at
+		// the end of the quartering
+		if (player->tempInventoryMode() == TEMP_INV_MODE::Quarter)
+			player->clearTempInventory();
+
 		_BeingProcessed = false;
 		return false;
 	}

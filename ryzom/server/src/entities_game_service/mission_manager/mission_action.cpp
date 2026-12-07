@@ -255,6 +255,77 @@ static NLMISC::CEntityId getLogCharacterId(CMission *instance)
 	return user != NULL ? user->getId() : NLMISC::CEntityId::Unknown;
 }
 
+// The guild of the guild option of an action. The guild of a guild mission is its own: the action reaches it while no
+// member is online too (its timer or failure actions can run then). The guild of another mission is the guild of its
+// character. NULL, with a warning, when there is none
+static CGuild *getActionGuild(CMission *instance, const std::vector<TDataSetRow> &entities, const char *action)
+{
+	uint32 guildId;
+	CMissionGuild *guildMission = dynamic_cast<CMissionGuild *>(instance);
+	if (guildMission != NULL)
+	{
+		guildId = guildMission->getGuildId();
+	}
+	else
+	{
+		CCharacter *user = entities.empty() ? NULL : PlayerManager.getChar(entities[0]);
+		if (user == NULL)
+		{
+			nlwarning("<MISSIONS> %s : guild in mission %s: no character online, no guild to apply it to", action,
+			    CPrimitivesParser::aliasToString(instance->getTemplateId()).c_str());
+			return NULL;
+		}
+		guildId = user->getGuildId();
+	}
+
+	CGuild *guild = CGuildManager::getInstance()->getGuildFromId(guildId);
+	if (guild == NULL)
+		nlwarning("<MISSIONS> %s : guild in mission %s: invalid guild %u", action,
+		    CPrimitivesParser::aliasToString(instance->getTemplateId()).c_str(), guildId);
+	return guild;
+}
+
+// An item a mission could not give: with fail_if_inventory_is_full the action fails, and the mission with it (an
+// initial action that fails keeps the mission from starting). Returns true when the action failed
+static bool failIfInventoryIsFull(CMission *instance)
+{
+	CMissionTemplate *templ = CMissionManager::getInstance()->getTemplate(instance->getTemplateId());
+	if (templ != NULL && templ->Tags.FailIfInventoryIsFull)
+	{
+		instance->setProcessingState(CMission::ActionFailed);
+		return true;
+	}
+	return false;
+}
+
+// The guild storage is in the guild's building: a guild without one has no storage a mission can give items to. Says so
+// with a warning
+static bool hasGuildStorage(CGuild *guild, CMission *instance, const char *action)
+{
+	if (guild->getBuilding() != CAIAliasTranslator::Invalid)
+		return true;
+	nlwarning("<MISSIONS> %s : guild in mission %s: guild %u has no building, so no storage: the items are not given", action,
+	    CPrimitivesParser::aliasToString(instance->getTemplateId()).c_str(), guild->getId());
+	return false;
+}
+
+// Puts an item into a guild storage. A full storage refuses it: the item is deleted, the members online are told, with a
+// warning. Returns false then
+static bool putItemInGuildStorage(CGuild *guild, CGameItemPtr item, CMission *instance, const std::vector<TDataSetRow> &entities, const char *action)
+{
+	if (guild->putItem(item))
+		return true;
+	nlwarning("<MISSIONS> %s : guild in mission %s: the storage of guild %u is full, the items are not given", action,
+	    CPrimitivesParser::aliasToString(instance->getTemplateId()).c_str(), guild->getId());
+	for (uint i = 0; i < entities.size(); i++)
+	{
+		CCharacter *user = PlayerManager.getChar(entities[i]);
+		if (user != NULL)
+			PHRASE_UTILITIES::sendDynamicSystemMessage(user->getEntityRowId(), "GUILD_ITEM_MAX_BULK");
+	}
+	return false;
+}
+
 static bool evaluateSDBExpr(const std::string &sdbExpr, double &res, bool ignoreUnknownVar)
 {
 	string numExpr;
@@ -620,7 +691,8 @@ class CMissionActionRecvItem : public IMissionAction
 
 		std::vector<TDataSetRow> entities;
 		instance->getEntities(entities);
-		if ( entities.empty() )
+		// with the guild option the items go to the guild storage, also while no member of a guild mission is online
+		if (entities.empty() && !_Guild)
 			return;
 		nlassert(instance);
 		if ( dynamic_cast<CMissionSolo*>(instance) )
@@ -655,24 +727,18 @@ class CMissionActionRecvItem : public IMissionAction
 		// If the case we want to give the item to the guild
 		if (_Guild)
 		{
-			if (entities.size() == 0)
+			CGuild *guild = getActionGuild(instance, entities, "recv_item");
+			if (guild == NULL)
 				return;
-
-			CCharacter * user = PlayerManager.getChar( entities[0] );
-			if (!user)
+			if (!hasGuildStorage(guild, instance, "recv_item"))
 			{
-				LOGMISSIONACTION("recv_fame : Invalid user");
-				return;
-			}
-
-			CGuild * guild = CGuildManager::getInstance()->getGuildFromId(user->getGuildId());
-			if (!guild)
-			{
-				LOGMISSIONACTION("recv_fame : Invalid guild id '" + NLMISC::toString(user->getGuildId()) + "'");
+				failIfInventoryIsFull(instance);
 				return;
 			}
 
 			SM_STATIC_PARAMS_3(params, STRING_MANAGER::item, STRING_MANAGER::integer, STRING_MANAGER::integer);
+			// a full storage keeps the stacks it took before the one it refused
+			bool refused = false;
 			if ( _SheetId != CSheetId::Unknown )
 			{
 				const CStaticItem * form = CSheets::getForm( _SheetId );
@@ -687,22 +753,19 @@ class CMissionActionRecvItem : public IMissionAction
 				uint quantity = _Quantity;
 				while (quantity > 0)
 				{
-					CGameItemPtr item = user->createItem(_Quality, quantity, _SheetId);
+					// a mission item, made as CCharacter::createItem makes one: no character is needed
+					CGameItemPtr item = GameItemManager.createItem(_SheetId, _Quality, true, true);
 					if (item == NULL)
 						break;
+					item->setStackSize(min((uint32)quantity, item->getMaxStackSize()));
 					const uint32 stackSize = item->getStackSize();
 
-					if (!guild->putItem(item))
+					if (!putItemInGuildStorage(guild, item, instance, entities, "recv_item"))
 					{
-						CMissionTemplate * templ = CMissionManager::getInstance()->getTemplate( instance->getTemplateId() );
-						if ( templ )
-						{
-							if ( templ->Tags.FailIfInventoryIsFull )
-							{
-								instance->setProcessingState(CMission::ActionFailed);
-								return;
-							}
-						}
+						if (failIfInventoryIsFull(instance))
+							return;
+						refused = true;
+						break;
 					}
 					// from here item maybe NULL (because of autostack)
 
@@ -726,17 +789,12 @@ class CMissionActionRecvItem : public IMissionAction
 						break;
 
 					const uint32 stackSize = item->getStackSize();
-					if (!guild->putItem(item))
+					if (!putItemInGuildStorage(guild, item, instance, entities, "recv_item"))
 					{
-						CMissionTemplate * templ = CMissionManager::getInstance()->getTemplate( instance->getTemplateId() );
-						if ( templ )
-						{
-							if ( templ->Tags.FailIfInventoryIsFull )
-							{
-								instance->setProcessingState(CMission::ActionFailed);
-								return;
-							}
-						}
+						if (failIfInventoryIsFull(instance))
+							return;
+						refused = true;
+						break;
 					}
 					// from here item maybe NULL (because of autostack)
 
@@ -745,6 +803,8 @@ class CMissionActionRecvItem : public IMissionAction
 				params[2].Int = _Item.getQuality();
 			}
 			linkGuildSaveWithMission(guild, instance);
+			if (refused)
+				return;
 
 			params[0].SheetId = _SheetId;
 			params[1].Int = _Quantity;
@@ -800,17 +860,16 @@ class CMissionActionRecvItem : public IMissionAction
 					}
 				}
 			}
-			if( fail )
+			if (fail && failIfInventoryIsFull(instance))
 			{
-				CMissionTemplate * templ = CMissionManager::getInstance()->getTemplate( instance->getTemplateId() );
-				if ( templ )
+				// the receivers are told why the mission fails, or does not start (an initial action)
+				for (uint i = 0; i < entities.size(); i++)
 				{
-					if ( templ->Tags.FailIfInventoryIsFull )
-					{
-						instance->setProcessingState(CMission::ActionFailed);
-						return;
-					}
+					CCharacter *user = PlayerManager.getChar(entities[i]);
+					if (user)
+						PHRASE_UTILITIES::sendDynamicSystemMessage(user->getEntityRowId(), "TOO_ENCUMBERED");
 				}
+				return;
 			}
 
 			for ( uint i = 0; i < entities.size(); i++ )
@@ -980,7 +1039,8 @@ class CMissionActionRecvNamedItem : public IMissionAction
 		// get the entities to apply the action
 		std::vector<TDataSetRow> entities;
 		instance->getEntities(entities);
-		if ( entities.empty() )
+		// with the guild option the item goes to the guild storage, also while no member of a guild mission is online
+		if (entities.empty() && !_Guild)
 			return;
 		nlassert(instance);
 		if ( dynamic_cast<CMissionSolo*>(instance) )
@@ -1015,20 +1075,12 @@ class CMissionActionRecvNamedItem : public IMissionAction
 		// If the case we want to give the item to the guild
 		if (_Guild)
 		{
-			if (entities.size() == 0)
+			CGuild *guild = getActionGuild(instance, entities, "recv_named_item");
+			if (guild == NULL)
 				return;
-
-			CCharacter * user = PlayerManager.getChar( entities[0] );
-			if (!user)
+			if (!hasGuildStorage(guild, instance, "recv_named_item"))
 			{
-				LOGMISSIONACTION("recv_fame : Invalid user");
-				return;
-			}
-
-			CGuild * guild = CGuildManager::getInstance()->getGuildFromId(user->getGuildId());
-			if (!guild)
-			{
-				LOGMISSIONACTION("recv_fame : Invalid guild id '" + NLMISC::toString(user->getGuildId()) + "'");
+				failIfInventoryIsFull(instance);
 				return;
 			}
 
@@ -1039,17 +1091,18 @@ class CMissionActionRecvNamedItem : public IMissionAction
 				LOGMISSIONACTION("named item '" + _NamedItem + "' is unknown");
 				return;
 			}
-			if (!guild->putItem(item))
+			// the names for the members online are taken first: the storage can stack the item onto another one and
+			// delete it
+			std::vector<uint32> nameIds(entities.size(), 0);
+			for (uint i = 0; i < entities.size(); i++)
 			{
-				CMissionTemplate * templ = CMissionManager::getInstance()->getTemplate( instance->getTemplateId() );
-				if ( templ )
-				{
-					if ( templ->Tags.FailIfInventoryIsFull )
-					{
-						instance->setProcessingState(CMission::ActionFailed);
-						return;
-					}
-				}
+				CCharacter *user = PlayerManager.getChar(entities[i]);
+				if (user != NULL)
+					nameIds[i] = item->sendNameId(user);
+			}
+			if (!putItemInGuildStorage(guild, item, instance, entities, "recv_named_item"))
+			{
+				failIfInventoryIsFull(instance);
 			}
 			else
 			{
@@ -1060,7 +1113,7 @@ class CMissionActionRecvNamedItem : public IMissionAction
 					if ( user )
 					{
 						SM_STATIC_PARAMS_2(params, STRING_MANAGER::dyn_string_id, STRING_MANAGER::integer);
-						params[0].StringId = item->sendNameId(user);
+						params[0].StringId = nameIds[i];
 						params[1].Int = _Quantity;
 						PHRASE_UTILITIES::sendDynamicSystemMessage(user->getEntityRowId(),"MIS_GUILD_RECV_NAMED_ITEM", params);
 					}
@@ -1103,17 +1156,16 @@ class CMissionActionRecvNamedItem : public IMissionAction
 					}
 				}
 
-				if( fail )
+				if (fail && failIfInventoryIsFull(instance))
 				{
-					CMissionTemplate * templ = CMissionManager::getInstance()->getTemplate( instance->getTemplateId() );
-					if ( templ )
+					// the receivers are told why the mission fails, or does not start (an initial action)
+					for (uint i = 0; i < entities.size(); i++)
 					{
-						if ( templ->Tags.FailIfInventoryIsFull )
-						{
-							instance->setProcessingState(CMission::ActionFailed);
-							return;
-						}
+						CCharacter *user = PlayerManager.getChar(entities[i]);
+						if (user)
+							PHRASE_UTILITIES::sendDynamicSystemMessage(user->getEntityRowId(), "TOO_ENCUMBERED");
 					}
+					return;
 				}
 			}
 			else
@@ -1295,7 +1347,9 @@ class CMissionActionDestroyItem :
 		// For all entities affected by the mission
 		std::vector<TDataSetRow> entities;
 		instance->getEntities(entities);
-		if ( entities.empty() )
+		// with the guild option the items are taken from the guild storage, also while no member of a guild mission is
+		// online
+		if (entities.empty() && !_Guild)
 			return;
 
 		// If the "guild" parameter is not set, we destroy the items for the users
@@ -1333,19 +1387,9 @@ class CMissionActionDestroyItem :
 		// We destroy the item in the guild
 		else
 		{
-			CCharacter * user = PlayerManager.getChar( entities[0] );
-			if (!user)
-			{
-				LOGMISSIONACTION("recv_fame : Invalid user");
+			CGuild *guild = getActionGuild(instance, entities, "destroy_item");
+			if (guild == NULL)
 				return;
-			}
-
-			CGuild * guild = CGuildManager::getInstance()->getGuildFromId(user->getGuildId());
-			if (!guild)
-			{
-				LOGMISSIONACTION("recv_fame : Invalid guild id '" + NLMISC::toString(user->getGuildId()) + "'");
-				return;
-			}
 
 			vector<CGuild::CItemSlotId>		itemList;
 			guild->selectItems(_SheetId, _Quality, &itemList);
@@ -1954,6 +1998,8 @@ class CMissionActionRecvMoney : public IMissionAction
 				    CPrimitivesParser::aliasToString(instance->getTemplateId()).c_str(), _Amount);
 				return;
 			}
+			// each character of a team or guild mission receives a share, rounded up (the amount computed here was
+			// given whole to each one)
 			uint amount = _Amount / (uint)entities.size();
 			if ( amount == 0 || _Amount % entities.size() )
 				amount++;
@@ -1962,9 +2008,9 @@ class CMissionActionRecvMoney : public IMissionAction
 				CCharacter * user = PlayerManager.getChar( entities[i] );
 				if ( user )
 				{
-					user->giveMoney( _Amount );
+					user->giveMoney(amount);
 					SM_STATIC_PARAMS_1(params, STRING_MANAGER::integer);
-					params[0].Int = _Amount;
+					params[0].Int = amount;
 					PHRASE_UTILITIES::sendDynamicSystemMessage(user->getEntityRowId(),"MIS_RECV_MONEY",params);
 				}
 			}
@@ -1972,39 +2018,11 @@ class CMissionActionRecvMoney : public IMissionAction
 		// Else we give the money to the guild
 		else
 		{
-			// The guild of a guild mission is its own: it gets the money while no member is online too (its timer can fail
-			// it then). The guild of another mission is the guild of its character
-			uint32 guildId;
-			CMissionGuild *guildMission = dynamic_cast<CMissionGuild *>(instance);
-			if (guildMission != NULL)
-			{
-				guildId = guildMission->getGuildId();
-			}
-			else
-			{
-				if (entities.size() == 0)
-					return;
-
-				CCharacter *user = PlayerManager.getChar(entities[0]);
-				if (!user)
-				{
-					LOGMISSIONACTION("recv_money : Invalid user");
-					return;
-				}
-				guildId = user->getGuildId();
-			}
-
-			CGuild *guild = CGuildManager::getInstance()->getGuildFromId(guildId);
-			if (guild)
-			{
-				guild->addMoney(_Amount);
-				linkGuildSaveWithMission(guild, instance);
-			}
-			else
-			{
-				LOGMISSIONACTION("recv_money : Invalid guild id '" + NLMISC::toString(guildId) + "'");
+			CGuild *guild = getActionGuild(instance, entities, "recv_money");
+			if (guild == NULL)
 				return;
-			}
+			guild->addMoney(_Amount);
+			linkGuildSaveWithMission(guild, instance);
 
 			// tell everyone some money has been given to the guild
 			for ( uint i = 0; i < entities.size(); i++ )
@@ -2096,28 +2114,12 @@ class CMissionActionRecvFame : public IMissionAction
 		// Else we just give it to the guild
 		else
 		{
-			if (entities.size() == 0)
+			CGuild *guild = getActionGuild(instance, entities, "recv_fame");
+			if (guild == NULL)
 				return;
+			CFameInterface::getInstance().addFameIndexed(guild->getEId(), _Faction, _Value, true);
 
-			CCharacter * user = PlayerManager.getChar( entities[0] );
-			if (!user)
-			{
-				LOGMISSIONACTION("recv_fame : Invalid user");
-				return;
-			}
-
-			CGuild * guild = CGuildManager::getInstance()->getGuildFromId(user->getGuildId());
-			if (guild)
-			{
-				CFameInterface::getInstance().addFameIndexed(guild->getEId(), _Faction, _Value, true);
-			}
-			else
-			{
-				LOGMISSIONACTION("recv_fame : Invalid guild id '" + NLMISC::toString(user->getGuildId()) + "'");
-				return;
-			}
-
-			// tell everyone some money has been given to the guild
+			// the members online see the fame of their guild change the missions offered to them
 			for ( uint i = 0; i < entities.size(); i++ )
 			{
 				// Make the client refresh the icons on mission giver NPCs, at once
