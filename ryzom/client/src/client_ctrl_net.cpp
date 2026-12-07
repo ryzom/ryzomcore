@@ -193,6 +193,12 @@ void netImpulse(bool out, const CBitMemStream &message)
 	}
 }
 
+uint32 sentImpulses(const std::string &name)
+{
+	std::map<std::string, CCount>::const_iterator it = s_Counts.find(name);
+	return it != s_Counts.end() ? it->second.Out : 0;
+}
+
 void registerNetMethods(CCtrlEndpoint &endpoint)
 {
 	endpoint.addMethod(new CCtrlFunctionMethod("net.record",

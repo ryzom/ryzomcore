@@ -100,7 +100,7 @@ const char *const s_Instructions
       "first time. Methods that change something take the lease of the instance, so one connection drives an instance at "
       "a time: the sessions that share this server share its connection to an instance, and with it the lease. The lease "
       "lapses when its connection makes no such call for a while (60 s unless the program sets another; a call that runs "
-      "holds it), with a lease event, and a client lets go of the keys and buttons its holder left held; the quit of the "
+      "holds it, and so do get_events, get_log with wait_seconds and wait_for_state while they wait), with a lease event, and a client lets go of the keys and buttons its holder left held; the quit of the "
       "instance (client.quit) goes through whoever holds it. An argument a method's schema "
       "does not have fails the call. launch starts a program of the profile given to this server, logs it in with an account of the "
       "profile, and waits for its endpoint. "
@@ -1977,7 +1977,7 @@ CJsonValue toolList()
 	p.set("instance", instanceProp());
 	p.set("from_idx", rangeProp("integer", "First event index, inclusive.", 0, 4294967295.0));
 	p.set("last", rangeProp("integer", "The last N events.", 0, 4294967295.0));
-	p.set("kinds", stringsProp("Only these kinds (state, lease, exit; a client also system_info, chat, window, message_box, dialog, db)."));
+	p.set("kinds", stringsProp("Only these kinds (state, lease, exit; a client also system_info, chat, window, message_box, dialog, db, target, team, exchange)."));
 	p.set("contains", prop("string", "Only events whose data contains this (case-insensitive)."));
 	p.set("max", rangeProp("integer", "At most this many events (200 by default).", 1, 4294967295.0));
 	p.set("wait_seconds", rangeProp("number", "When no event matches yet, wait up to this long for one.", 0, s_MaxWaitSeconds));

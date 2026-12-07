@@ -158,6 +158,13 @@ void finishAfterPumpOnElement(NLMISC::CCtrlCall &call, const NLMISC::CJsonValue 
 /// For a key whose game action is run_shortcut (params, the slot): the check that says what the action of that slot of
 /// the action bar did, as ui.click on the slot says it; null for an empty slot or a macro (client_ctrl_ui.cpp)
 IInputCheck *newShortcutCheck(const std::string &params);
+/// How many impulses of that name (msg.xml) the client sent since the endpoint started (client_ctrl_net.cpp)
+uint32 sentImpulses(const std::string &name);
+/// The trade with another player as its window shows it, into o: title (naming the partner), accepted,
+/// partner_accepted, money_given, money_received; false when no such trade is open (client_ctrl_ui.cpp)
+bool exchangeJson(NLMISC::CJsonValue &o);
+/// (noteEvent) A system message, for the event of an exchange that ends to give the lines shown around its end
+void noteExchangeLine(const std::string &text);
 /// Drops the input that postMouse and postKey gathered for a call that fails before it is finished
 void discardInput();
 /// The input gathered so far for the call goes in one pump, and what is gathered after it in a later pump, once a

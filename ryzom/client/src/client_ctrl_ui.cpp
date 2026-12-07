@@ -79,6 +79,7 @@
 #include "user_entity.h"
 
 #include <cmath>
+#include <deque>
 
 #ifdef DEBUG_NEW
 #define new DEBUG_NEW
@@ -1516,9 +1517,16 @@ private:
 	NLMISC::CRefPtr<CInterfaceGroup> m_SubMenu;
 };
 
-/// After a left click on a slot of the action bar that holds an action: the action and the bar page, and when no window
-/// opened, why the game cast nothing (it returns without a word from a grayed slot, an action whose bricks the phrase
-/// book lacks, a combat action without a target), or that it went to the server, whose answer comes later
+/// The execute messages the client sent so far (PHRASE:EXECUTE, PHRASE:EXECUTE_CYCLIC): what tells that an action went
+uint32 executesSent()
+{
+	return sentImpulses("PHRASE:EXECUTE") + sentImpulses("PHRASE:EXECUTE_CYCLIC");
+}
+
+/// After a left click on a slot of the action bar that holds an action, or the key of the slot: the action and the bar
+/// page, and what came of it: that it went to the server (whose answer comes later), that the character first walks to
+/// where the action goes out, or why the game sent nothing (it returns without a word from a grayed slot, an action
+/// whose bricks the phrase book lacks, a combat action without a target)
 class CBarSlotCheck : public IInputCheck
 {
 public:
@@ -1526,6 +1534,7 @@ public:
 	    : m_Grayed(slot->getGrayed())
 	    , m_Phrase(slot->getSPhraseId())
 	    , m_Page(CSPhraseManager::getInstance()->getSelectedMemoryLineDB() + 1)
+	    , m_Sent(executesSent())
 	{
 	}
 
@@ -1541,39 +1550,43 @@ public:
 			action.set("first_brick", phrase.Bricks[0].toString());
 		result.set("action", action);
 		const CSBrickSheet *root = phrase.empty() ? nullptr : CSBrickManager::getInstance()->getBrick(phrase.Bricks[0]);
-		// a melee action shows in the action window while the character still walks to its place to fight: nothing went
-		// to the server yet, and a walk held by what is in the way never sends it
-		if (!m_Grayed && root != nullptr && root->isCombat() && UserEntity != nullptr && UserEntity->moveTo()
-		    && EntitiesMngr.entity(UserEntity->targetSlot()) != nullptr)
-		{
-			result.set("cast",
-			    "not sent yet: with a melee weapon the character first walks to its place to fight the target (always for the first action on a target, "
-			    "and when it does not face the target from within reach), and the action goes to the server once it is there; a walk held by what is in "
-			    "the way never sends it (world.self shows the character not moving): world.face toward a target within reach and the key again send it at "
-			    "once, and a movement key or a world.go_to ends the walk and the action with it");
-			return true;
-		}
-		if (!result.get("opened").isNull() || !result.get("modal_opened").isNull())
-			return true;
+		// the action window that opens with it says nothing of whether it went: the execute message does
 		std::string cast;
-		if (m_Grayed)
-			cast = "not cast: the slot is grayed (the hands or the moment do not allow the action), and the game casts nothing from it";
-		else if (phrase.empty())
-			cast = toString("not cast: the phrase book has no bricks for its phrase %d, and the game casts nothing", m_Phrase);
-		else if (root == nullptr)
-			cast = toString("not cast: the client does not know its first brick %s", phrase.Bricks[0].toString().c_str());
-		else if (root->isCombat() && (UserEntity == nullptr || EntitiesMngr.entity(UserEntity->targetSlot()) == nullptr))
-			cast = "not cast: a combat action needs a target";
-		else
+		if (executesSent() != m_Sent)
 		{
 			// the server refuses an action whose power recovers, with a system message
-			const NLMISC::TGameCycle total = pm->getTotalRegenTime(phrase), elapsed = pm->getRegenTime(phrase);
+			const NLMISC::TGameCycle total = phrase.empty() ? 0 : pm->getTotalRegenTime(phrase), elapsed = phrase.empty() ? 0 : pm->getRegenTime(phrase);
 			if (total > elapsed)
 				cast = toString("sent to the server, while its power recovers for %u s more (the actions of one power share it): the server refuses it",
 				    (uint)((total - elapsed + 9) / 10));
 			else
 				cast = "sent to the server: the action window or a system message (get_events) says what it did";
 		}
+		else if (m_Grayed)
+			cast = "not cast: the slot is grayed (the hands or the moment do not allow the action), and the game casts nothing from it";
+		else if (phrase.empty())
+			cast = toString("not cast: the phrase book has no bricks for its phrase %d, and the game casts nothing", m_Phrase);
+		else if (root == nullptr)
+			cast = toString("not cast: the client does not know its first brick %s", phrase.Bricks[0].toString().c_str());
+		else if (root->isFaber())
+			cast = "not sent: a craft action opens the crafting window, and the craft goes to the server from there";
+		else if (root->isCombat() && (UserEntity == nullptr || EntitiesMngr.entity(UserEntity->targetSlot()) == nullptr))
+			cast = "not cast: a combat action needs a target";
+		else if (UserEntity != nullptr && UserEntity->moveTo() && (pm->getNextExecutePhraseId() == (uint32)m_Phrase || pm->getCycleExecutePhraseId() == (uint32)m_Phrase))
+		{
+			// the action window shows the action while the character still walks: nothing went to the server yet, and a
+			// walk held by what is in the way never sends it
+			if (root->isCombat())
+				cast = "not sent yet: with a melee weapon the character first walks to its place to fight the target (always for the first action on a target, "
+				       "and when it does not face the target from within reach), and the action goes to the server once it is there; a walk held by what is in "
+				       "the way never sends it (world.self shows the character not moving): world.face toward a target within reach and the key again send it at "
+				       "once, and a movement key or a world.go_to ends the walk and the action with it";
+			else
+				cast = "not sent yet: the character first walks to the targeted source, and the extraction goes to the server once it is there";
+		}
+		else
+			cast = "not sent: the game sent nothing for it; a system message (get_events) says why when the game gives one (no spell while moving; no "
+			       "fight while sitting, swimming or riding)";
 		result.set("cast", cast);
 		return true;
 	}
@@ -1582,6 +1595,7 @@ private:
 	bool m_Grayed;
 	sint32 m_Phrase;
 	sint32 m_Page;
+	uint32 m_Sent;
 };
 
 void methodClick(CCtrlCall &call)
@@ -1802,9 +1816,11 @@ public:
 			drop = "taken by " + s_LastDrop.On;
 		else
 			drop = "refused by " + s_LastDrop.On + " (its check does not take that from there)";
-		if (!s_LastDrop.CannotDrop.empty())
-			drop += "; then the dragged slot's own handler for a drop nothing took ran: " + s_LastDrop.CannotDrop
-			    + (s_LastDrop.CannotDrop == "put_exchange_item_to_bag" ? " (the item goes back to the bag)" : "");
+		// a give slot of an exchange let go where nothing takes it (the bag among them) gives its item back to the bag
+		if (s_LastDrop.CannotDrop == "put_exchange_item_to_bag")
+			drop = "the item goes back to the bag: " + drop + ", so the give slot's own handler put_exchange_item_to_bag took it out of the exchange";
+		else if (!s_LastDrop.CannotDrop.empty())
+			drop += "; then the dragged slot's own handler for a drop nothing took ran: " + s_LastDrop.CannotDrop;
 		result.set("drop", drop);
 		return true;
 	}
@@ -2231,7 +2247,170 @@ struct CPendingLook
 	}
 };
 
+// *** the trade with another player ***
+
+const char *const s_TradeWindow = "ui:interface:player_trade";
+
+/// The trade with another player as its window shows it
+struct CExchangeLook
+{
+	bool Open;
+	/// The window's title, which names the partner ("Exchange with ...")
+	std::string Title;
+	/// The marks over the offers: the character's accept (player_ready) and the partner's (other_ready)
+	bool Accepted, PartnerAccepted;
+	sint64 MoneyGiven, MoneyReceived;
+	/// What the give and receive slots hold: sheet, quantity and quality of each
+	std::vector<sint32> Offer;
+
+	CExchangeLook()
+	    : Open(false)
+	    , Accepted(false)
+	    , PartnerAccepted(false)
+	    , MoneyGiven(0)
+	    , MoneyReceived(0)
+	{
+	}
+};
+
+sint64 dbValue(const std::string &path)
+{
+	const CCDBNodeLeaf *leaf = CDBManager::getInstance()->getDbProp(path, false);
+	return leaf != nullptr ? leaf->getValue64() : 0;
+}
+
+void lookAtExchange(CExchangeLook &look)
+{
+	CGroupContainer *window = dynamic_cast<CGroupContainer *>(findElement(s_TradeWindow));
+	look.Open = window != nullptr && isShown(window);
+	if (!look.Open)
+		return;
+	look.Title = shownTitle(window);
+	const std::string validation = std::string(s_TradeWindow) + ":header_opened:validation:";
+	const CInterfaceElement *mine = findElement(validation + "player_validation:player_ready");
+	const CInterfaceElement *partner = findElement(validation + "other_player_validation:other_ready");
+	look.Accepted = mine != nullptr && isShown(mine);
+	look.PartnerAccepted = partner != nullptr && isShown(partner);
+	// the money the character offers (its own field), and the partner's
+	look.MoneyGiven = dbValue("UI:MONEY_PROPOSAL");
+	look.MoneyReceived = dbValue("LOCAL:EXCHANGE:MONEY");
+	static const char *const s_Sides[2] = { "LOCAL:EXCHANGE:GIVE", "LOCAL:EXCHANGE:RECEIVE" };
+	for (uint side = 0; side < 2; ++side)
+	{
+		for (uint i = 0; i < 8; ++i)
+		{
+			const std::string base = toString("%s:%u:", s_Sides[side], i);
+			look.Offer.push_back((sint32)dbValue(base + "SHEET"));
+			look.Offer.push_back((sint32)dbValue(base + "QUANTITY"));
+			look.Offer.push_back((sint32)dbValue(base + "QUALITY"));
+		}
+	}
+}
+
+void setExchange(CJsonValue &o, const CExchangeLook &look)
+{
+	o.set("title", look.Title);
+	o.set("accepted", look.Accepted);
+	o.set("partner_accepted", look.PartnerAccepted);
+	o.set("money_given", look.MoneyGiven);
+	o.set("money_received", look.MoneyReceived);
+}
+
+// the trade at the last look, and an end whose event waits for the lines the chat shows around it
+CExchangeLook s_Exchange;
+bool s_ExchangeEnding = false;
+TTime s_ExchangeEndedAt = 0;
+std::string s_ExchangeEndedTitle;
+// ms: the system messages that close to the end of a trade go with its event: the server says why it ended (the other
+// one cancelled, too far, moved away, another action) or that both accepted
+const TTime s_ExchangeLineWindow = 2000;
+// the system messages of the last seconds, with when they came
+std::deque<std::pair<TTime, std::string> > s_RecentSystemLines;
+
+void endExchangeEvent()
+{
+	CJsonValue lines = CJsonValue::array();
+	for (std::deque<std::pair<TTime, std::string> >::const_iterator it = s_RecentSystemLines.begin(); it != s_RecentSystemLines.end(); ++it)
+		if (it->first + s_ExchangeLineWindow >= s_ExchangeEndedAt && it->first <= s_ExchangeEndedAt + s_ExchangeLineWindow)
+			lines.push(it->second);
+	CJsonValue e = CJsonValue::object();
+	e.set("action", "ended");
+	e.set("title", s_ExchangeEndedTitle);
+	e.set("system_lines", lines);
+	addEvent("exchange", e);
+	s_ExchangeEnding = false;
+}
+
+/// At each look at the windows: the exchange events, when the trade window opens, its offers or accepts change, or it
+/// closes
+void trackExchange(TTime now)
+{
+	if (s_ExchangeEnding && now - s_ExchangeEndedAt >= s_ExchangeLineWindow)
+		endExchangeEvent();
+	CExchangeLook look;
+	lookAtExchange(look);
+	CJsonValue e = CJsonValue::object();
+	if (look.Open && !s_Exchange.Open)
+	{
+		if (s_ExchangeEnding)
+			endExchangeEvent();
+		e.set("action", "began");
+	}
+	else if (look.Open && s_Exchange.Open)
+	{
+		if (look.Offer != s_Exchange.Offer || look.MoneyGiven != s_Exchange.MoneyGiven || look.MoneyReceived != s_Exchange.MoneyReceived)
+		{
+			e.set("action", "offer_changed");
+			// a change of either offer takes back both accepts, which the window shows
+			if ((s_Exchange.Accepted && !look.Accepted) || (s_Exchange.PartnerAccepted && !look.PartnerAccepted))
+				e.set("accepts_reset", true);
+		}
+		else if (look.Accepted != s_Exchange.Accepted || look.PartnerAccepted != s_Exchange.PartnerAccepted)
+		{
+			e.set("action", "accepts");
+		}
+	}
+	else if (!look.Open && s_Exchange.Open)
+	{
+		s_ExchangeEnding = true;
+		s_ExchangeEndedAt = now;
+		s_ExchangeEndedTitle = s_Exchange.Title;
+	}
+	if (e.has("action"))
+	{
+		setExchange(e, look);
+		addEvent("exchange", e);
+	}
+	s_Exchange.Open = look.Open;
+	s_Exchange.Title.swap(look.Title);
+	s_Exchange.Accepted = look.Accepted;
+	s_Exchange.PartnerAccepted = look.PartnerAccepted;
+	s_Exchange.MoneyGiven = look.MoneyGiven;
+	s_Exchange.MoneyReceived = look.MoneyReceived;
+	s_Exchange.Offer.swap(look.Offer);
+}
+
 } // anonymous namespace
+
+bool exchangeJson(CJsonValue &o)
+{
+	CExchangeLook look;
+	lookAtExchange(look);
+	if (!look.Open)
+		return false;
+	setExchange(o, look);
+	return true;
+}
+
+void noteExchangeLine(const std::string &text)
+{
+	const TTime now = CTime::getLocalTime();
+	while (!s_RecentSystemLines.empty() && s_RecentSystemLines.front().first + 2 * s_ExchangeLineWindow < now)
+		s_RecentSystemLines.pop_front();
+	if (s_RecentSystemLines.size() >= 64)
+		s_RecentSystemLines.pop_front();
+	s_RecentSystemLines.push_back(std::make_pair(now, text));
+}
 
 void trackWindows()
 {
@@ -2383,6 +2562,7 @@ void trackWindows()
 	}
 	s_ShownWindows.swap(shown);
 	s_FollowedSlots.swap(followed);
+	trackExchange(now);
 	std::string modalId = modal != nullptr ? modal->getId() : std::string();
 	std::string attention;
 	if (!modalId.empty())
@@ -2629,8 +2809,9 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "inside it, the call fails and names that control. In a menu only a line (CViewTextMenu) is clicked by its id: another element of it fails, with line_there, the "
 	    "line its point would run. A line is run by its menu: a grayed line or one that cannot be selected fails, and a left click fails when the menu is still open after it, or had closed before the click reached it; "
 	    "menu_closed or submenu_opened say what it did. A left click on a slot of the action bar (gestionsets:shortcuts:s0..s19) that holds an action gives action (name, "
-	    "phrase_id, bar_page, first_brick) and, when no window opened, cast: why the game cast nothing (a grayed slot, a phrase without bricks, a combat action "
-	    "without a target), or that it went to the server (and whether its power still recovers). Answers once the client has handled the click, with what changed on the screen from just before it (opened with "
+	    "phrase_id, bar_page, first_brick) and cast: that it went to the server (the client sent its execute message; and whether its power still recovers), that "
+	    "the character first walks to its place to fight (a melee action) or to the targeted source, or why the game sent nothing (a grayed slot, a phrase without "
+	    "bricks, a combat action without a target, a craft action, whose crafting window sends the craft, or a refusal the game says in a system message). Answers once the client has handled the click, with what changed on the screen from just before it (opened with "
 	    "titles, and pending for a window whose content is still on its way, as ui.tree says it; closed, modal_opened, modal_closed; calls sent together see each other's "
 	    "changes there); it fails when the interface did not take it (an interface "
 	    "animation holds the buttons while a screen changes). Input sent just before a loading screen is dropped there, and the call fails.",
@@ -2665,7 +2846,7 @@ void registerUiMethods(CCtrlEndpoint &endpoint)
 	    "the item), else a sheet list that takes drops; null, with drop_note, when nothing there takes one (an action let go on nothing stays on the bar: the Delete line "
 	    "of its right-click menu clears it). drop says what the game did at the release: taken by a slot or list, refused by it (an exchange slot takes items from the "
 	    "bag only: not one from another give slot), or nothing there takes a drop, and then the handler the dragged slot runs for a drop nothing took (a give slot "
-	    "of an exchange puts its item back in the bag, as a drop on the bag list does). It fails when no drag started (an empty, grayed or worn slot). What the "
+	    "of an exchange puts its item back in the bag: the bag takes no drop from it, and drop then says the item goes back). It fails when no drag started (an empty, grayed or worn slot). What the "
 	    "drop handler then does may take a server's answer: the window events with action contents say "
 	    "what the slots of an exchange or gift window hold afterwards. Answers once the client has handled the release, with what changed on the screen as ui.click "
 	    "gives it (a stack dialog that opened, a modal that closed); it fails when the interface did not take the press.",

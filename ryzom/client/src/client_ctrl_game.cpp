@@ -536,6 +536,10 @@ void methodInventory(CCtrlCall &call)
 	r.set("inventory", toLowerAscii(name));
 	r.set("slots", slots);
 	r.set("items", items);
+	// the trade with another player, as its window shows it
+	CJsonValue exchange = CJsonValue::object();
+	if ((name == "EXCHANGE_GIVE" || name == "EXCHANGE_RECEIVE") && exchangeJson(exchange))
+		r.set("exchange", exchange);
 	r.set("database", path + (inBag ? ":<slot>:INDEX_IN_BAG, the bag slot plus one (0: nothing); ui.drag moves items between the slots of the windows" : ":<slot>; ui.drag moves items between the slots of the windows"));
 	call.reply(r);
 }
@@ -3909,6 +3913,7 @@ void noteEvent(const std::string &kind, const CJsonValue &data)
 {
 	if (kind == "system_info")
 	{
+		noteExchangeLine(data.get("text").getString());
 		for (uint i = 0; i < s_NpcCalls.size(); ++i)
 			s_NpcCalls[i]->say(CJsonValue::object().set("system", data.get("text").getString()));
 		return;
@@ -4151,7 +4156,11 @@ void registerGameMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(new CCtrlFunctionMethod("inventory.list",
 	    "The items of an inventory, from the database the server fills: slot, sheet, name, quantity, quality. equip and hand hold where the item is in the bag: their items have place and "
 	    "bag_slot, and the item of that bag slot. guild is the guild's bank. exchange_give is what the character offers in a trade with a player or a gift to a bot (a mission's "
-	    "give window, which the game may fill with the item asked for), exchange_receive what the other player offers. Equip, move and drop by ui.drag between the slots of the "
+	    "give window, which the game may fill with the item asked for), exchange_receive what the other player offers. While a trade with a player is open (its window "
+	    "ui:interface:player_trade), these two give exchange, what the window shows: title (\"Exchange with\" the partner), accepted (the character's mark, after its "
+	    "Accept), partner_accepted (the partner's mark), money_given, money_received. Exchange events (kind exchange) say the same with action began, offer_changed "
+	    "(an offer or its money changed; accepts_reset when that took back an accept: both accept again to trade), accepts (a mark came or went), or ended (title, and "
+	    "system_lines, the system messages shown within 2 s of the end: why it ended, or that both accepted). Equip, move and drop by ui.drag between the slots of the "
 	    "windows, or by their action handlers.",
 	    CCtrlSchema().choice("inventory", "bag|equip|hand|pack_animal0|pack_animal1|pack_animal2|pack_animal3|room|temp|share|guild|exchange_give|exchange_receive", "Which (bag by default)."),
 	    true, methodInventory));
