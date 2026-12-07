@@ -2602,13 +2602,13 @@ void CCharacter::processStaticAction()
 		}
 	}
 
-	// A player exchange gives only the accepting player a static action, which compares that player's
-	// position with where the exchange began. Check the distance between the two traders here, for both.
+	// Both traders of a player exchange hold it as a static action, which ends it when either one moves away from
+	// where it began. Check the moves of both here, before the distance between the two.
 	if (isExchanging() && _CurrentInterlocutor.getType() == RYZOMID::player)
 	{
-		const CCharacter *trader = PlayerManager.getChar(_CurrentInterlocutor);
+		CCharacter *trader = PlayerManager.getChar(_CurrentInterlocutor);
 		if (trader != nullptr)
-			abortExchangeIfTooFar(trader);
+			abortExchangeIfApart(trader);
 	}
 
 	// test if the character has moved since last update (if character is in action mode)
@@ -11665,6 +11665,61 @@ bool CCharacter::abortExchangeIfTooFar(const CCharacter *trader)
 }
 
 //-----------------------------------------------
+// abortExchangeIfApart
+//-----------------------------------------------
+bool CCharacter::abortExchangeIfApart(CCharacter *trader)
+{
+	// A trader who moves further than the static action tolerance from where the exchange began ends it. This comes
+	// before the distance between the two: an exchange begins with them up to MaxTalkingDistSquare apart (players
+	// stand a few metres apart), so a trader walking away from the other passes that distance first, and a character
+	// tick comes only every 8 to 16 game cycles, in which a running trader passes both.
+	if (m_ExchangeStaticAction && !holdsExchangeStaticAction())
+	{
+		// the static action lasts until the exchange ends: without it, only the distance ends the exchange
+		nlwarning("<CCharacter::abortExchangeIfApart> %s lost the static action of its exchange with %s (in progress %s, type %s)",
+		    _Id.toString().c_str(), trader->getId().toString().c_str(), _StaticActionInProgress ? "yes" : "no",
+		    NLMISC::toString((uint)_StaticActionType).c_str());
+		m_ExchangeStaticAction = false;
+	}
+	const bool held = holdsExchangeStaticAction();
+	const bool traderHeld = trader->holdsExchangeStaticAction();
+	if (held && movedAwayFromExchange())
+	{
+		abortExchange(ExchangeEndMoved);
+		return true;
+	}
+	if (traderHeld && trader->movedAwayFromExchange())
+	{
+		trader->abortExchange(ExchangeEndMoved);
+		return true;
+	}
+
+	// the static actions of both bound the distance between them; without one, the distance is what ends it
+	if (held && traderHeld)
+		return false;
+	return abortExchangeIfTooFar(trader);
+}
+
+//-----------------------------------------------
+// holdsExchangeStaticAction
+//-----------------------------------------------
+bool CCharacter::holdsExchangeStaticAction() const
+{
+	// any other static action would have ended the exchange when it started
+	return m_ExchangeStaticAction && _StaticActionInProgress && _StaticActionType == STATIC_ACT_TYPES::Neutral;
+}
+
+//-----------------------------------------------
+// movedAwayFromExchange
+//-----------------------------------------------
+bool CCharacter::movedAwayFromExchange() const
+{
+	// the tolerance of the Neutral static actions in processStaticAction
+	double sqrDistance = CVector2d(_EntityState.X() - _OldPosX, _EntityState.Y() - _OldPosY).sqrnorm();
+	return sqrDistance > (MaxHarvestDistance * MaxHarvestDistance * 1000.0 * 1000.0);
+}
+
+//-----------------------------------------------
 // startBotChat
 //-----------------------------------------------
 CCreature *  CCharacter::startBotChat(BOTCHATTYPE::TBotChatFlags chatType)
@@ -12203,8 +12258,8 @@ bool CCharacter::validateExchange()
 		return false;
 	}
 
-	// the distance is checked on character ticks, which do not run every game cycle
-	if (abortExchangeIfTooFar(c))
+	// the moves are checked on character ticks, which do not run every game cycle
+	if (abortExchangeIfApart(c))
 		return false;
 
 	// pet animals are checked when their ticket goes into the exchange, but can be filled or mounted afterwards

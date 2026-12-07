@@ -3015,6 +3015,16 @@ private:
 	/// end the exchange with trader and tell both when they are too far apart, return true if it ended
 	bool abortExchangeIfTooFar(const CCharacter *trader);
 
+	/// end the exchange with trader and tell both why when one of them moved away from where it began, or when they are
+	/// too far apart while one of them does not hold the exchange's static action, return true if it ended
+	bool abortExchangeIfApart(CCharacter *trader);
+
+	/// whether this player holds a player exchange as its static action, which watches the player's moves
+	bool holdsExchangeStaticAction() const;
+
+	/// whether this player is further than the static action tolerance from where its exchange began
+	bool movedAwayFromExchange() const;
+
 	/// tell this player and other why their exchange or exchange invitation ends (the reason is this player's)
 	void tellExchangeEnd(const CCharacter *other, TExchangeEnd reason) const;
 
