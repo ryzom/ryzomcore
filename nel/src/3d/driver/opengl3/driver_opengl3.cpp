@@ -390,6 +390,7 @@ CDriverGL3::CDriverGL3()
 	// m_SupportNonUBOs = false; // testing strict mode, linked-only always implies ubo-only // TODO
 
 	m_Diagnostics = 0;
+	resetProgramBuilds();
 	m_UseMegaLightTableUBO = true;  // implied by m_UseMegaObjectUBO
 	m_UseMegaCameraUBO = true;      // implied by m_UseMegaObjectUBO
 	m_UseMegaObjectUBO = true;
@@ -597,6 +598,8 @@ bool CDriverGL3::setupDisplay()
 
 	// what the display before chose for itself is not this one's
 	initDisplayChoices();
+	// the compiles and links are counted from here to the first buffer swap of the display (logProgramBuildSummary)
+	resetProgramBuilds();
 
 	// Driver caps.
 	//=============
@@ -1166,6 +1169,10 @@ bool CDriverGL3::isFrameReady()
 bool CDriverGL3::swapBuffers()
 {
 	H_AUTO_OGL(CDriverGL3_swapBuffers);
+
+	// The first frame of the display ends: what was compiled and linked for it
+	if (!m_ProgramBuildSummaryLogged)
+		logProgramBuildSummary();
 
 	// Set fence
 	size_t syncI = _SwapBufferCounter % NL3D_GL3_FRAME_QUEUE_MAX;
@@ -2433,7 +2440,7 @@ void CDriverGL3::displayBench (class NLMISC::CLog *log)
 uint32 CDriverGL3::setDiagnostics(uint32 options)
 {
 	uint32 supported = DiagnosticDebugOutput | DiagnosticAllPrograms | DiagnosticProgramSources | DiagnosticNoSeparablePrograms
-	    | DiagnosticFailCombinedVertexProgram | DiagnosticFailLinkedProgram;
+	    | DiagnosticFailCombinedVertexProgram | DiagnosticFailLinkedProgram | DiagnosticUniqueProgramSources;
 #ifndef USE_OPENGLES3
 	// the programs generated for each material are separable GLSL 3.30 programs, which OpenGL ES has not
 	supported |= DiagnosticPerMaterialPrograms;
@@ -2451,6 +2458,58 @@ bool CDriverGL3::getProgramStats(CProgramStats &stats) const
 	stats.PixelClipPlanes = m_PPClipPlanes;
 	stats.HeldPrograms = countCombinedPrograms() + (uint32)m_VPBuiltinCache.size() + (uint32)m_PPBuiltinCache.size();
 	return true;
+}
+
+// ***************************************************************************
+void CDriverGL3::resetProgramBuilds()
+{
+	for (uint i = 0; i < ProgramBuildCount; ++i)
+	{
+		m_ProgramBuilds[i] = 0;
+		m_ProgramBuildTicks[i] = 0;
+	}
+	m_SlowestProgramBuildTicks = 0;
+	m_SlowestProgramBuild.clear();
+	m_DisplaySetupTicks = NLMISC::CTime::getPerformanceTime();
+	m_ProgramBuildSummaryLogged = false;
+}
+
+// ***************************************************************************
+NLMISC::TTicks CDriverGL3::noteProgramBuild(TProgramBuild build, NLMISC::TTicks start, const char *stageName, const std::string &name, const std::string *partner)
+{
+	const NLMISC::TTicks ticks = NLMISC::CTime::getPerformanceTime() - start;
+	++m_ProgramBuilds[build];
+	m_ProgramBuildTicks[build] += ticks;
+	// (a text is made for the build that is slower than every one before it only)
+	if (ticks <= m_SlowestProgramBuildTicks && !m_SlowestProgramBuild.empty())
+		return ticks;
+	m_SlowestProgramBuildTicks = ticks;
+	if (build == ProgramBuildPairLink)
+		m_SlowestProgramBuild = NLMISC::toString("the link of VP '%s' with PP '%s'", name.c_str(), partner ? partner->c_str() : "?");
+	else if (build == ProgramBuildStageLink)
+		m_SlowestProgramBuild = NLMISC::toString("the link of %s '%s' by itself", stageName, name.c_str());
+	else
+		m_SlowestProgramBuild = NLMISC::toString("the compile of %s '%s'", stageName, name.c_str());
+	return ticks;
+}
+
+// ***************************************************************************
+void CDriverGL3::logProgramBuildSummary()
+{
+	m_ProgramBuildSummaryLogged = true;
+	const double compileMs = NLMISC::CTime::ticksToSecond(m_ProgramBuildTicks[ProgramBuildCompile]) * 1000.0;
+	const double stageLinkMs = NLMISC::CTime::ticksToSecond(m_ProgramBuildTicks[ProgramBuildStageLink]) * 1000.0;
+	const double pairLinkMs = NLMISC::CTime::ticksToSecond(m_ProgramBuildTicks[ProgramBuildPairLink]) * 1000.0;
+	const double sinceSetupMs = NLMISC::CTime::ticksToSecond(NLMISC::CTime::getPerformanceTime() - m_DisplaySetupTicks) * 1000.0;
+	std::string slowest;
+	if (!m_SlowestProgramBuild.empty())
+		slowest = NLMISC::toString("; the slowest was %s, %.1f ms", m_SlowestProgramBuild.c_str(), NLMISC::CTime::ticksToSecond(m_SlowestProgramBuildTicks) * 1000.0);
+	nlinfo("GL3: Programs until the first buffer swap of the display: %u shader texts compiled in %.1f ms, %u stages linked by themselves in %.1f ms, "
+	       "%u pairs linked in %.1f ms, together %.1f ms of the %.1f ms since the setup of the display began%s. "
+	       "What the display compiles after this swap is not counted here%s",
+	    m_ProgramBuilds[ProgramBuildCompile], compileMs, m_ProgramBuilds[ProgramBuildStageLink], stageLinkMs,
+	    m_ProgramBuilds[ProgramBuildPairLink], pairLinkMs, compileMs + stageLinkMs + pairLinkMs, sinceSetupMs, slowest.c_str(),
+	    (m_Diagnostics & DiagnosticUniqueProgramSources) ? ". Every shader text was made unique to this run (IDriver::DiagnosticUniqueProgramSources)" : "");
 }
 
 // ***************************************************************************

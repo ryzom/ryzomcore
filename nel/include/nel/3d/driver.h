@@ -1662,7 +1662,11 @@ public:
 		DiagnosticNoPixelShaders = 0x80,
 		/// The display draws with the programs that the driver generates for each material instead of its combined
 		/// ones, as a reference of the same definition (OpenGL 3 on a desktop context with separable programs)
-		DiagnosticPerMaterialPrograms = 0x100
+		DiagnosticPerMaterialPrograms = 0x100,
+		/// For the time a first start takes: every shader text the driver gives to the compiler of the graphics API gets
+		/// a declaration at its end that nothing reads and that no other text has, in this run of the process or in
+		/// another, so that no cache of the graphics driver holds what it compiles to (OpenGL 3)
+		DiagnosticUniqueProgramSources = 0x200
 	};
 	/** Sets the diagnostic options (TDiagnostic bits). Call it before setDisplay(): they take effect when the
 	  * display is set. Returns the options the driver has, the others are ignored.
