@@ -41,6 +41,12 @@ using namespace NLNET;
 
 extern CPlayerManager PlayerManager;
 
+// The static action of a static timed action: mounting tolerates the moves of a mount, the others none
+static STATIC_ACT_TYPES::TStaticActTypes timedActionStaticType(CLIENT_ACTION_TYPE::TClientActionType actionType)
+{
+	return actionType == CLIENT_ACTION_TYPE::Mount ? STATIC_ACT_TYPES::Mount : STATIC_ACT_TYPES::Teleport;
+}
+
 //-----------------------------------------------
 // ctor
 //-----------------------------------------------
@@ -235,16 +241,7 @@ void  CTimedActionPhrase::execute()
 	if (player)
 	{
 		if (_IsStatic)
-		{
-			switch( _ActionType )
-			{
-				case CLIENT_ACTION_TYPE::Mount :
-					player->staticActionInProgress(true, STATIC_ACT_TYPES::Mount);
-					break;
-				default:
-					player->staticActionInProgress(true, STATIC_ACT_TYPES::Teleport);
-			}
-		}
+			player->staticActionInProgress(true, timedActionStaticType(_ActionType));
 		else
 			player->cancelStaticActionInProgress();
 		
@@ -300,6 +297,9 @@ void CTimedActionPhrase::end()
 	if (player)
 	{
 		player->clearCurrentAction();
+		// Left set, the static action lasted until the player moved, and meanwhile the player could not dodge or parry
+		if (_IsStatic)
+			player->endStaticActionOfType(timedActionStaticType(_ActionType));
 	}
 } // end //
 
@@ -311,7 +311,14 @@ void CTimedActionPhrase::stop()
 	CCharacter* player = PlayerManager.getChar(_ActorRowId);
 	if (player)
 	{
-		player->clearCurrentAction();
+		// A timed action that failed its first validation was not executed: the action bar and the static action are
+		// those of another action
+		if (_ExecutionEndDate != 0)
+		{
+			player->clearCurrentAction();
+			if (_IsStatic)
+				player->endStaticActionOfType(timedActionStaticType(_ActionType));
+		}
 		if (_TimedAction != NULL)
 			_TimedAction->stopAction(this, player);
 	}

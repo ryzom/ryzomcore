@@ -2593,6 +2593,9 @@ public:
 	// pick-up item from ground, the item taking is the targeted item
 	bool pickUpItem( const NLMISC::CEntityId& entity );
 
+	/// A loot that takes no loot container ends its static action; returns false, what pickUpItem returns then
+	bool pickUpItemRefused();
+
 	/// pick-up close
 	/// close the temp inv and restore all items to the looted container
 	void pickUpItemClose();

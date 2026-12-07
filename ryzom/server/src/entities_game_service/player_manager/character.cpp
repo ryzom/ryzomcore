@@ -11663,11 +11663,8 @@ bool CCharacter::abortExchangeIfApart(CCharacter *trader)
 	if (m_ExchangeStaticAction && !holdsExchangeStaticAction())
 	{
 		// the static action lasts until the exchange ends: without it, only the distance ends the exchange. Not in
-		// progress with the type Unknown is what staticActionInProgress(false) leaves: the end of another action
-		// cleared it without ending the exchange (the ends of phrases and quartering end only their own now)
-		const char *how = _StaticActionInProgress
-		    ? "another static action took its place"
-		    : (_StaticActionType == STATIC_ACT_TYPES::Unknown ? "the end of another action cleared it" : "it was cancelled");
+		// progress is what the end of another action or a cancel leaves (the ends of actions end only their own now)
+		const char *how = _StaticActionInProgress ? "another static action took its place" : "another action ended or cancelled it";
 		nlwarning("<CCharacter::abortExchangeIfApart> %s lost the static action of its exchange with %s: %s (in progress %s, type %u); "
 		          "only the distance between them ends the exchange now",
 		    _Id.toString().c_str(), trader->getId().toString().c_str(), how, _StaticActionInProgress ? "yes" : "no",
@@ -11830,6 +11827,11 @@ void CCharacter::endBotChat(bool newBotChat, bool closeDynChat)
 	{
 		NLMISC::CEntityId botChatInterlocutor = _CurrentInterlocutor; // save interlocutore for AI botchat end
 		_CurrentInterlocutor = CEntityId::Unknown; // must be done before removeAllUserDynChat() because it can open dyn chat back when processing events
+
+		// The bot chat's static action ends with it, before removeAllUserDynChat() as well: a dyn chat it opens back
+		// starts its own. Left set, without an interlocutor, it lasted until the player moved away or started another
+		// action, and meanwhile the player could not dodge or parry (canEntityDefend)
+		endStaticActionOfType(STATIC_ACT_TYPES::BotChat);
 
 		if ( !newBotChat)
 		{
@@ -12787,10 +12789,10 @@ void CCharacter::cancelStaticActionInProgress(STATIC_ACT_TYPES::TStaticActTypes 
 		 (_CurrentInterlocutor != CEntityId::Unknown && _CurrentInterlocutor.getType() != RYZOMID::player) )
 		noMoreActions = false;
 
-	if ( noMoreActions && _SEffectLinks.empty() )
-	{
-		_StaticActionInProgress = false;
-	}
+	// Nothing is left in progress: no static action of an action, and its type goes back to Unknown, as at the end
+	// of an action (links still held after a death keep the flag). A quartering bounds its moves by this type.
+	if (noMoreActions)
+		staticActionInProgress(false);
 
 	clearCurrentAction();
 
@@ -14710,8 +14712,9 @@ void CCharacter::removeLink( CSLinkEffect * effect, float factorOnSurvivalTime)
 	CBankAccessor_PLR::getEXECUTE_PHRASE().getLINK().getArray(0).setPHRASE(_PropertyDatabase, 0 );
 //	}
 
+	// the links held the static action left by the end of their cast (starting another one stops them)
 	if ( _SEffectLinks.empty() )
-		_StaticActionInProgress = false;
+		staticActionInProgress(false);
 }// removeLink
 
 //-----------------------------------------------

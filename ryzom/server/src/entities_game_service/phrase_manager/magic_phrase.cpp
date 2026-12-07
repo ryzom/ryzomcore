@@ -1836,7 +1836,10 @@ void CMagicPhrase::stop()
 	CEntityBase *entity = CEntityBaseManager::getEntityBasePtr(_ActorRowId);
 	if (entity)
 	{
-		entity->clearCurrentAction();
+		// A cast that failed its first validation was not executed: the action bar is that of another action (the
+		// post-cast latency of the previous cast, a forage action...)
+		if (_ExecutionEndDate != 0)
+			entity->clearCurrentAction();
 		entity->setActionFlag( RYZOMACTIONFLAGS::Attacks, false );
 
 		if ( _IsStatic && entity->getId().getType() == RYZOMID::player)

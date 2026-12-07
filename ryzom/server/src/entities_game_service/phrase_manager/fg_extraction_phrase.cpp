@@ -713,7 +713,9 @@ void CFgExtractionPhrase::stop()
 	if (!player)
 		return;
 
-	player->clearCurrentAction();
+	// A forage action that failed its first validation was not executed: the action bar is that of another action
+	if ( _ExecutionEndDate != 0 )
+		player->clearCurrentAction();
 	player->endStaticActionOfType(STATIC_ACT_TYPES::Forage);
 
 	// Set behaviour, only if execute() was called (no animation if stop() called after the first validate())

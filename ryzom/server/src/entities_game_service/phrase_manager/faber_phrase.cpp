@@ -735,12 +735,20 @@ void CFaberPhrase::stop()
 		return;
 
 	player->unlockFaberRms();
-	player->clearCurrentAction();
-	player->endStaticActionOfType(STATIC_ACT_TYPES::Faber);
-	player->sendCloseTempInventoryImpulsion();
 
-	// set behaviour
-	PHRASE_UTILITIES::sendUpdateBehaviour( _ActorRowId, MBEHAV::FABER_END );
+	// A craft that failed its first validation was not executed: the action bar, the static action and the behaviour
+	// are those of another action
+	if (_ExecutionEndDate != 0)
+	{
+		player->clearCurrentAction();
+		player->endStaticActionOfType(STATIC_ACT_TYPES::Faber);
+
+		// set behaviour
+		PHRASE_UTILITIES::sendUpdateBehaviour( _ActorRowId, MBEHAV::FABER_END );
+	}
+
+	// The client opens its temporary inventory window for the crafted item as it sends the craft, refused or not
+	player->sendCloseTempInventoryImpulsion();
 
 	// send message
 	PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FABER_CANCEL");

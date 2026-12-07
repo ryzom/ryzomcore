@@ -422,12 +422,11 @@ void CCharacter::itemPickup( const NLMISC::CEntityId& entity, bool harvest )
 						// Quartering is another action: like a loot (pickUpItem), it cancels the action in progress,
 						// whatever holds the static action: the loot that endHarvest has just closed, an exchange with a
 						// player (ended for both with the other action lines), a cast, a forage action, a craft, a bot
-						// chat. Clearing only the static action left those running without it
+						// chat. Clearing only the static action left those running without it. The quartering holds no
+						// static action of its own: none is in progress after this, with the type Unknown, by which
+						// processStaticAction bounds the quartering's moves (_HarvestOpened)
 						if (staticActionInProgress() || (isExchanging() && _CurrentInterlocutor.getType() == RYZOMID::player))
 							cancelStaticActionInProgress();
-						// The quartering holds no static action of its own: processStaticAction bounds its moves
-						// (_HarvestOpened) by the type, which the cancel leaves as it was. Nothing holds one now
-						staticActionInProgress(false);
 
 						
 						openHarvest();
@@ -528,6 +527,8 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 	if (_LootContainer != NULL)
 		return false;
 
+	// A loot cancels the action in progress and holds its own static action while its window is open. A loot that
+	// takes no loot container ends it itself (pickUpItemRefused): nothing else would.
 	staticActionInProgress(true);
 
 	CCreature *pCreature = NULL;
@@ -540,7 +541,7 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 		{
 			// Prevent hacking : the creature must be lootable
 			if (! pCreature->getContextualProperty()().lootable())
-				return false;
+				return pickUpItemRefused();
 
 			// And not already looted by someone
 			if (pCreature->getLooter() != CEntityId::Unknown)
@@ -550,7 +551,7 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 				params[1].setEIdAIAlias( pCreature->getLooter(), CAIAliasTranslator::getInstance()->getAIAlias(pCreature->getLooter()) );
 				sendDynamicSystemMessage(_EntityRowId, "HARVEST_LOOT_ALREADY_IN_PROGRESS_OTHER", params);
 
-				return false;
+				return pickUpItemRefused();
 			}
 
 			// Check if this character have loot right
@@ -571,7 +572,7 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 				{
 					TVectorParamCheck params;
 					sendDynamicSystemMessage(_EntityRowId, "YOU_NOT_HAVE_LOOT_RIGHT", params);
-					return false;
+					return pickUpItemRefused();
 				}
 			}
 	
@@ -684,9 +685,22 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 			pCreature->requestDespawn(waitCycles);
 			sendCloseTempInventoryImpulsion();
 		}
+
+		// Not a creature, no longer there, or another looter took it: no loot container was taken. One that was
+		// taken, of a corpse with nothing to loot, stays held with the static action until the player moves away or
+		// does another action, which releases it (cancelStaticActionInProgress)
+		if (_LootContainer == NULL)
+			return pickUpItemRefused();
 	}
 	
 	return !bNothingToLoot;
+}
+
+// ****************************************************************************
+bool CCharacter::pickUpItemRefused()
+{
+	endStaticActionOfType(STATIC_ACT_TYPES::Neutral);
+	return false;
 }
 
 // ****************************************************************************
