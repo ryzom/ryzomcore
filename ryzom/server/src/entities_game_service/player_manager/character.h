@@ -2604,6 +2604,9 @@ public:
 	/// close the temp inv and restore all items to the looted container
 	void pickUpItemClose();
 
+	/// give back the loot container held, as the end of a loot does, without touching the temp inventory
+	void releaseLootContainer();
+
 	/// pickup on entity, for loot or harvest
 	void itemPickup( const NLMISC::CEntityId& entity, bool harvest = false );
 

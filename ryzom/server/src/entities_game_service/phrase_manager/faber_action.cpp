@@ -217,8 +217,21 @@ public:
 			
 			if( c != 0 )
 			{
-				// Add item(s) to Temp Inventory
-				c->enterTempInventoryMode(TEMP_INV_MODE::Craft);
+				// Add item(s) to Temp Inventory. The craft's validations refuse it while the temp inventory holds the items
+				// of another window; should it still be refused here, nothing is made and the materials are kept.
+				if (!c->enterTempInventoryMode(TEMP_INV_MODE::Craft))
+				{
+					nlwarning("<createCraftedItem> %s: the temporary inventory (mode %s) cannot take the crafted item %s, nothing is made and the materials are kept",
+						c->getId().toString().c_str(), TEMP_INV_MODE::toString(c->tempInventoryMode()).c_str(), sheet.toString().c_str());
+					for ( vector<CGameItemPtr>::iterator itSt=itemStacks.begin(); itSt!=itemStacks.end(); ++itSt )
+					{
+						if( (*itSt) != 0 ) (*itSt).deleteItem();
+					}
+					PHRASE_UTILITIES::sendDynamicSystemMessage(phrase->getActor(), "CANT_CRAFT_TEMP_INVENTORY_IN_USE");
+					// the client opened its window for the crafted item over the other one: it shows that one again
+					c->resendTempInventoryMode();
+					return;
+				}
 
 				for ( vector<CGameItemPtr>::iterator itSt=itemStacks.begin(); itSt!=itemStacks.end(); ++itSt )
 				{

@@ -692,8 +692,8 @@ void cbClientPhraseExecuteFaber( NLNET::CMessage& msgin, const std::string &serv
 		return;
 	}
 
-	ch->abortExchange();
-
+	// An exchange in progress ends only once the craft is accepted (CFaberPhrase::execute): a refused craft leaves it
+	// open. Materials offered in the exchange stay locked by it, so a craft that needs them is refused (CANT_LOCK_RM).
 	ch->setCraftPlan( craftPlan );
 
 	ch->clearFaberRms();

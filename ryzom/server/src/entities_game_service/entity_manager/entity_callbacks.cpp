@@ -1793,8 +1793,8 @@ void cbHarvestDeposit( NLNET::CMessage& msgin, const std::string &serviceName, N
 	// deposit harvesting through this message is not implemented: everything below is dead code that
 	// ends in nlerror(), which aborts the service. The client no longer sends the message.
 	nlwarning("<cbHarvestDeposit> %s asked a deposit harvest, which is not implemented", charId.toString().c_str());
-	return;
 
+#if 0 // never reached (see above); it set a static action that nothing ended
 	// check this harvester can use the given skill
 /*	if ( skill >= SKILLS::NUM_SKILLS || character->getSkills()._Skills[skill].Base <= 0 )
 	{
@@ -1827,6 +1827,7 @@ void cbHarvestDeposit( NLNET::CMessage& msgin, const std::string &serviceName, N
 // Changed : Wait new harvest rules ////////////////////////////////////////////////////
 
 //	character->setBehaviour( MBEHAV::HARVESTING );
+#endif
 
 } // cbHarvestDeposit //
 
@@ -1916,6 +1917,7 @@ void cbHarvestInterrupted( NLNET::CMessage& msgin, const std::string &serviceNam
 */
 } // cbHarvestInterrupted //
 
+#if 0 // HARVEST_DB is registered nowhere (deprecated in player_manager.cpp); it set a static action that nothing ended
 //---------------------------------------------------
 // cbHarvestDB:
 //---------------------------------------------------
@@ -1987,6 +1989,7 @@ void cbHarvestDB( NLNET::CMessage& msgin, const std::string &serviceName, NLNET:
 	character->setBehaviour( MBEHAV::IDLE );
 
 } // cbHarvestDB //
+#endif
 
 //---------------------------------------------------
 // cbHarvestDBUpdateQty:

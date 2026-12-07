@@ -394,6 +394,11 @@ void CHarvestPhrase::stop()
 {
 	H_AUTO(CHarvestPhrase_stop);
 	
+	// A quartering that failed its first validation was not executed: the action bar and the behaviour are those of
+	// another action, and nothing was interrupted
+	if (_ExecutionEndDate == 0)
+		return;
+
 	CCharacter* player = PlayerManager.getChar(_ActorRowId);
 	if (player)
 	{

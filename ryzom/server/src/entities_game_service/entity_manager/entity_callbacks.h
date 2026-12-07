@@ -106,8 +106,10 @@ void cbHarvest( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::T
 void cbHarvestDeposit( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId);
 /// the player close the harvest interface and thus stop harvesting
 void cbHarvestClose( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId);
+#if 0 // registered nowhere, see entity_callbacks.cpp
 /// receive infos to update the database for the harvest interface
 void cbHarvestDB( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId);
+#endif
 /// receive infos to update an item quantity in player database (for the harvest interface)
 void cbHarvestDBUpdateQty( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId);
 /// receive clear command for harvest DB

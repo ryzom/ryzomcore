@@ -370,6 +370,10 @@ void  CFaberPhrase::execute()
 
 	_ExecutionEndDate  = time + _FaberTime ;
 
+	// The craft is accepted: like another action, it ends an exchange (with the other action lines), also one whose
+	// static action is gone and is not cancelled with it below. A refused craft leaves the exchange open.
+	player->abortExchange(CCharacter::ExchangeEndOtherAction);
+
 	player->setCurrentAction(CLIENT_ACTION_TYPE::Faber,_ExecutionEndDate);
 	player->staticActionInProgress(true, STATIC_ACT_TYPES::Faber);
 
@@ -766,8 +770,9 @@ void CFaberPhrase::stop()
 	else
 		player->resendTempInventoryMode();
 
-	// send message
-	PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FABER_CANCEL");
+	// Only a craft that started was interrupted: a refused one has told the player why
+	if (_ExecutionEndDate != 0)
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FABER_CANCEL");
 } // stop //
 
 

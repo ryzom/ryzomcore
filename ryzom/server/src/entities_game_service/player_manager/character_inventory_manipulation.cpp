@@ -494,6 +494,15 @@ void CCharacter::pickUpItemClose()
 	// Clean up the temp inventory (so close it)
 	tempInv->clearInventory();
 
+	releaseLootContainer();
+}
+
+// ****************************************************************************
+void CCharacter::releaseLootContainer()
+{
+	if (_LootContainer == NULL)
+		return;
+
 	// For the moment we dont loot any objects
 	nlassert(_EntityLoot.getType() != RYZOMID::object);
 
@@ -528,7 +537,7 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 		return false;
 
 	// A loot cancels the action in progress and holds its own static action while its window is open. A loot that
-	// takes no loot container ends it itself (pickUpItemRefused): nothing else would.
+	// takes no loot container or finds nothing to loot ends it itself (pickUpItemRefused): nothing else would.
 	staticActionInProgress(true);
 
 	CCreature *pCreature = NULL;
@@ -636,17 +645,22 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 			if (size > tempInv->getSlotCount())
 				size = tempInv->getSlotCount();
 			
+			// What there is to loot is counted first: with nothing, the items stay in the loot container (see below)
+			for (uint i = 0; i < size; ++i)
+			{
+				CGameItemPtr item = _LootContainer->getItem(i);
+				if (item != NULL && item->getSheetId() != CSheetId::Unknown)
+					totalQuantity += item->getStackSize();
+			}
+
 			// Move items from loot container to temp inventory
 
-			for (uint i = 0; i < size; ++i)
+			for (uint i = 0; totalQuantity > 0 && i < size; ++i)
 			{
 				if (_LootContainer->getItem(i) != NULL)
 				{
 					CGameItemPtr item = _LootContainer->removeItem(i);
 					tempInv->insertItem(item);
-
-					if (item->getSheetId() != CSheetId::Unknown)
-						totalQuantity += item->getStackSize();
 				}
 			}
 
@@ -686,11 +700,13 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 			sendCloseTempInventoryImpulsion();
 		}
 
-		// Not a creature, no longer there, or another looter took it: no loot container was taken. One that was
-		// taken, of a corpse with nothing to loot, stays held with the static action until the player moves away or
-		// does another action, which releases it (cancelStaticActionInProgress)
-		if (_LootContainer == NULL)
-			return pickUpItemRefused();
+		// The loot container of a corpse with nothing to loot is given back at once, as the end of a loot does: held,
+		// it kept this player from looting another corpse and the others from looting this one until this player moved
+		// away or did another action. The temporary inventory holds nothing of this loot. Without a loot container
+		// (not a creature, no longer there, another looter took it) or with none held now, the loot holds no static
+		// action.
+		releaseLootContainer();
+		return pickUpItemRefused();
 	}
 	
 	return !bNothingToLoot;
