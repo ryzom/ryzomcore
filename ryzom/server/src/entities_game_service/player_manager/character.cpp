@@ -10137,6 +10137,8 @@ bool CCharacter::buyRolemasterPhrase( const NLMISC::CSheetId &phraseId, uint16 k
 		msgName = "PHRASE_BUY_FABER";
 		break;
 	default:
+		// harvest and the other kinds have no message of their own: the generic one names the action and its cost
+		msgName = "PHRASE_BUY";
 		break;
 	};
 
