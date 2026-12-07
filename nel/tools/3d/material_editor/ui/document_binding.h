@@ -183,7 +183,8 @@ public:
 	QString nodePropNote(quint32 node, NLSCENEPROPS::TNodeProp prop) const override;
 	/// CDocument::canRenameSceneNode, checkSceneNodeRename, renameSceneNode, sceneNodeNameEdited, sceneNodeNameNotes
 	bool canRenameNode(quint32 node, QString &reason) const override;
-	bool checkRenameNode(quint32 node, const QString &name, QString &reason, int *references = nullptr, QStringList *consequences = nullptr) const override;
+	bool checkRenameNode(quint32 node, const QString &name, QString &reason, int *references = nullptr, QStringList *consequences = nullptr,
+	    int *general = nullptr) const override;
 	bool renameNode(quint32 node, const QString &name, QString &error, QStringList *consequences = nullptr) override;
 	bool nodeNameEdited(quint32 node) const override;
 	QStringList nodeNameNotes(quint32 node) const override;

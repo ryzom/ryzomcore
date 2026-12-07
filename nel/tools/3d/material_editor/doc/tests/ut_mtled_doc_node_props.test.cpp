@@ -1539,8 +1539,9 @@ TEST_F(CUTMtledDocNodeProps, ANodeRenamedWithTheReferencesThatNameIt)
 	EXPECT_TRUE(doc->sceneNode(lod)->ExportText.contains("'palm_tree'")) << doc->sceneNode(lod)->ExportText.toStdString();
 	EXPECT_EQ(tree, doc->nodeOfShape(treeShape));
 
-	// the pivot: the radial normal group follows; a helper that nothing else knows by its name is renamed without a word
-	EXPECT_TRUE(renameWithConsequences(doc, pivot, "pivot01").isEmpty());
+	// the pivot: the radial normal group follows; of a helper that nothing of this file knows by its name otherwise, the one
+	// thing said is that another file may show it as an XRef object
+	EXPECT_EQ(xrefSentence("Dummy01", "pivot01").toStdString(), renameWithConsequences(doc, pivot, "pivot01").join("\n").toStdString());
 	EXPECT_EQ("Rename 'Dummy01' to 'pivot01' (and in 1 radial normal group)", doc->undoStack()->undoText().toStdString());
 	EXPECT_EQ("pivot01", doc->nodeProps(tree)->value(pivotRow).asString());
 	EXPECT_TRUE(doc->nodePropProblems(tree).empty());
@@ -1664,10 +1665,11 @@ TEST_F(CUTMtledDocNodeProps, ARenameResolvesANameTwoNodesShare)
 		    .arg(whereOf(doc, renamed), whereOf(doc, other));
 	};
 	// the rename says both references that name other nodes after it, each with what the export then does: the name the two
-	// nodes shared is that of the mesh alone, the name no node had is that of the helper. The helper is no node an XRef
-	// object shows: nothing else is said
+	// nodes shared is that of the mesh alone, the name no node had is that of the helper. And, last, that another file may
+	// show the helper as an XRef object
 	const QStringList said = renameWithConsequences(doc, helper, "Dummy01");
-	ASSERT_EQ(2, said.size()) << said.join("\n").toStdString();
+	ASSERT_EQ(3, said.size()) << said.join("\n").toStdString();
+	EXPECT_EQ(xrefSentence("FY_S2_palmtreeA_X", "Dummy01").toStdString(), said[2].toStdString());
 	EXPECT_EQ((shared(helper, mesh) + ": renamed to 'Dummy01', 'FY_S2_palmtreeA_X' leaves the name to the other node, which the export then builds into the "
 	                                  "shape of 'FY_S2_palmtree_A' as that LOD.")
 	              .toStdString(),
@@ -1918,11 +1920,13 @@ TEST_F(CUTMtledDocNodeProps, TheRefusalsOfARenameAndWhatItSays)
 	expectRenameRefused(doc, lod, "tree_lod\xe6\x97\xa5", "names 'tree_lod_'");
 	doc->undoStack()->undo();
 
-	// an Instance shape that names the shape of the old name: said by the rename, and by the notes of the name after it
+	// an Instance shape that names the shape of the old name: said by the rename, before what it says of other files, and by
+	// the notes of the name after it
 	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, pivot), InstanceShape, CPropValue::fromString("Dummy01.shape"), 0, &error)) << error.toStdString();
 	ASSERT_TRUE(doc->renameSceneNode(pivot, "pivot01", &error, &notes)) << error.toStdString();
-	ASSERT_EQ(1, notes.size());
+	ASSERT_EQ(2, notes.size()) << notes.join("\n").toStdString();
 	EXPECT_TRUE(notes[0].contains("Instance shape") && notes[0].contains("'Dummy01.shape'")) << notes[0].toStdString();
+	EXPECT_EQ(xrefSentence("Dummy01", "pivot01").toStdString(), notes[1].toStdString());
 	ASSERT_EQ(1, doc->sceneNodeNameNotes(pivot).size());
 	EXPECT_EQ(notes[0].toStdString(), doc->sceneNodeNameNotes(pivot)[0].toStdString());
 	doc->undoStack()->undo();
@@ -2188,12 +2192,17 @@ TEST_F(CUTMtledDocNodeProps, ARenameSaysTheFilesAndTheNamesOtherFilesKnowTheNode
 		                                            "character LOD), 'Desk.anim' in place of 'FY_Acc_Table_B_1.anim' (its default animation)")))
 		    << said.join("\n").toStdString();
 	}
-	// the case of the letters alone: the shape keeps its file, the other files take the case, and an XRef object finds the node
+	// the case of the letters alone: the shape keeps its file, the other files take the case, which is the same file where
+	// file names take no case and another one where they do, and an XRef object finds the node
 	{
+		const QString sameFiles = "The export names files after the node as its name is written: renamed to '%1', it writes %2, names that differ from the "
+		                          "old ones by the case of their letters alone. Where file names take no case (Windows) that is the same file, written "
+		                          "again under the name it has; where they do (Linux) it is another file, and the file of an earlier export stays beside "
+		                          "it under the old name.";
 		const QStringList said = checkedConsequences(doc, id, "fy_acc_table_b_1");
-		EXPECT_EQ(files.arg("fy_acc_table_b_1", "'fy_acc_table_b_1.veget' in place of 'FY_Acc_Table_B_1.veget' (its vegetable), 'fy_acc_table_b_1.clod' in "
-		                                        "place of 'FY_Acc_Table_B_1.clod' (its character LOD), 'fy_acc_table_b_1.anim' in place of "
-		                                        "'FY_Acc_Table_B_1.anim' (its default animation)")
+		EXPECT_EQ(sameFiles.arg("fy_acc_table_b_1", "'fy_acc_table_b_1.veget' in place of 'FY_Acc_Table_B_1.veget' (its vegetable), 'fy_acc_table_b_1.clod' "
+		                                            "in place of 'FY_Acc_Table_B_1.clod' (its character LOD), 'fy_acc_table_b_1.anim' in place of "
+		                                            "'FY_Acc_Table_B_1.anim' (its default animation)")
 		              .toStdString(),
 		    said.join("\n").toStdString());
 	}
@@ -2237,6 +2246,125 @@ TEST_F(CUTMtledDocNodeProps, ARenameSaysTheFilesAndTheNamesOtherFilesKnowTheNode
 	while (doc->undoStack()->canUndo())
 		doc->undoStack()->undo();
 	session.close(doc);
+}
+
+// What else the exports name after a node is said by its rename: the entries of the skeleton weight template of a node
+// flagged for it; the start of the names of the animation tracks of a node the animation export takes, with Prefix tracks
+// with node name on and no Instance name; the shape of the instance of a node in an instance group without an Instance
+// shape, where this file writes no shape of that name. That another file may show the node as an XRef object is said of
+// the kinds an export takes through such an object, a bone and a helper among them, and last
+TEST_F(CUTMtledDocNodeProps, ARenameSaysTheNamesTheExportsTakeFromTheNode)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	QString error;
+	{
+		CDocument *doc = openCopy(session, PROPS_SKELETON, copy);
+		ASSERT_TRUE(doc);
+		const TSceneNodeId root = nodeNamed(doc, "Bip01");
+		ASSERT_NE(NoSceneNode, root);
+		const std::vector<TSceneNodeId> onlyRoot(1, root);
+		const QString prefixed = QString("'Bip01' has '%1' on and no Instance name, so the animation export starts the names of its tracks, and of those of the "
+		                                 "nodes under it, with the name of the node, '%2.' in place of 'Bip01.'; what plays the animation of this file finds "
+		                                 "the tracks by their names, and does not follow the rename.")
+		                             .arg(nodePropLabel(AnimationPrefixName));
+		// the root of the skeleton is a node the animation export takes: without the switch its tracks have no name of a node
+		EXPECT_TRUE(holding(checkedConsequences(doc, root, "BIP01"), "so the animation export starts the names of its tracks").isEmpty());
+		ASSERT_TRUE(doc->setNodeProp(onlyRoot, AnimationPrefixName, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+		{
+			const QStringList said = checkedConsequences(doc, root, "BIP01");
+			EXPECT_TRUE(said.contains(prefixed.arg("BIP01"))) << said.join("\n").toStdString();
+		}
+		// renamed away from the name the animation export finds it by, it is in no animation, and nothing is said of its
+		// tracks; Export node animation keeps it in
+		ASSERT_TRUE(doc->setNodeProp(onlyRoot, BoneScale, CPropValue::fromBool(false), 0, &error)) << error.toStdString();
+		EXPECT_TRUE(holding(checkedConsequences(doc, root, "Root01"), "so the animation export starts the names of its tracks").isEmpty());
+		ASSERT_TRUE(doc->setNodeProp(onlyRoot, ExportNodeAnimation, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+		{
+			const QStringList said = checkedConsequences(doc, root, "Root01");
+			EXPECT_TRUE(said.contains(prefixed.arg("Root01"))) << said.join("\n").toStdString();
+		}
+
+		// a bone flagged for the skeleton weight template: the entries of the template are named after it. A bone is a node
+		// an XRef object of another file can show too, which is said last
+		TSceneNodeId bone = NoSceneNode;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			const SSceneNode *n = doc->sceneNode(id);
+			if (id == root || n->Kind != SceneNodeBone || n->Hidden || !nodePropApplies(*n, ExportSwt) || !doc->checkSceneNodeRename(id, "a_bone"))
+				continue;
+			bone = id;
+			break;
+		}
+		ASSERT_NE(NoSceneNode, bone) << "the file has no bone that takes a name";
+		const QString boneName = doc->sceneNode(bone)->Name;
+		const QString weighted = QString("'%1' is in the skeleton weight template of this file ('%2' is on), whose entries the export names after the node: "
+		                                 "'a_bone.rotquat', 'a_bone.pos' and 'a_bone.scale' in place of '%1.rotquat', '%1.pos' and '%1.scale'. A template "
+		                                 "weights the animation channels of these names, those of the bones of a skeleton: the skeletons it is used with do "
+		                                 "not follow the rename.")
+		                             .arg(boneName, nodePropLabel(ExportSwt));
+		{
+			const QStringList said = checkedConsequences(doc, bone, "a_bone");
+			EXPECT_TRUE(holding(said, "skeleton weight template").isEmpty()) << said.join("\n").toStdString();
+			ASSERT_FALSE(said.isEmpty());
+			EXPECT_EQ(xrefSentence(boneName, "a_bone").toStdString(), said.last().toStdString());
+		}
+		ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, bone), ExportSwt, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+		{
+			const QStringList said = checkedConsequences(doc, bone, "a_bone");
+			EXPECT_TRUE(said.contains(weighted)) << said.join("\n").toStdString();
+			EXPECT_EQ(xrefSentence(boneName, "a_bone").toStdString(), said.last().toStdString());
+		}
+		while (doc->undoStack()->canUndo())
+			doc->undoStack()->undo();
+		session.close(doc);
+	}
+	{
+		CDocument *doc = openCopy(session, PROPS_TREE, copy);
+		ASSERT_TRUE(doc);
+		const TSceneNodeId tree = nodeNamed(doc, "FY_S2_palmtree_A"), helper = nodeNamed(doc, "Dummy01");
+		ASSERT_NE(NoSceneNode, tree);
+		ASSERT_NE(NoSceneNode, helper);
+		ASSERT_EQ(SceneNodeHelper, doc->sceneNode(helper)->Kind);
+		const std::vector<TSceneNodeId> onlyHelper(1, helper), onlyTree(1, tree);
+		// a helper is a node an XRef object of another file can show (an instance group places a dummy): the one thing the
+		// rename of this one says, and not for the case of its letters alone
+		EXPECT_EQ(xrefSentence("Dummy01", "pivot").toStdString(), checkedConsequences(doc, helper, "pivot").join("\n").toStdString());
+		EXPECT_TRUE(checkedConsequences(doc, helper, "DUMMY01").isEmpty()) << checkedConsequences(doc, helper, "DUMMY01").join("\n").toStdString();
+		// in an instance group without an Instance shape, the shape of its instance has the name of the node, and this file
+		// writes no shape of a helper
+		ASSERT_TRUE(doc->setNodeProp(onlyHelper, InstanceGroup, CPropValue::fromString("street"), 0, &error)) << error.toStdString();
+		const QString placed = "'Dummy01' is in the instance group 'street' without an Instance shape, so the export names the shape of its instance after the "
+		                       "node: the group places 'pivot.shape' in place of 'dummy01.shape' then. This file writes no shape of that name: it has to come "
+		                       "from another file, or the Instance shape of 'Dummy01' is to name the shape it places.";
+		{
+			const QStringList said = checkedConsequences(doc, helper, "pivot");
+			EXPECT_TRUE(said.contains(placed)) << said.join("\n").toStdString();
+			EXPECT_EQ(xrefSentence("Dummy01", "pivot").toStdString(), said.last().toStdString());
+		}
+		// (the case of the letters alone names the same shape; an Instance shape names the shape whatever the node is called)
+		EXPECT_TRUE(holding(checkedConsequences(doc, helper, "DUMMY01"), "without an Instance shape").isEmpty());
+		ASSERT_TRUE(doc->setNodeProp(onlyHelper, InstanceShape, CPropValue::fromString("palm.shape"), 0, &error)) << error.toStdString();
+		EXPECT_TRUE(holding(checkedConsequences(doc, helper, "pivot"), "without an Instance shape").isEmpty());
+		// a node whose shape this file writes: the file of the shape follows the name with the group, which the files say
+		ASSERT_TRUE(doc->setNodeProp(onlyTree, InstanceGroup, CPropValue::fromString("street"), 0, &error)) << error.toStdString();
+		{
+			const QStringList said = checkedConsequences(doc, tree, "palm_tree");
+			EXPECT_TRUE(holding(said, "without an Instance shape").isEmpty()) << said.join("\n").toStdString();
+			EXPECT_EQ(1, holding(said, "'palm_tree.shape' in place of 'fy_s2_palmtree_a.shape' (its shape)").size()) << said.join("\n").toStdString();
+		}
+		// the tracks of a node with Export node animation on start with its name when the switch is on, unless it has an
+		// Instance name, which they start with then
+		ASSERT_TRUE(doc->setNodeProp(onlyTree, ExportNodeAnimation, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->setNodeProp(onlyTree, AnimationPrefixName, CPropValue::fromBool(true), 0, &error)) << error.toStdString();
+		EXPECT_EQ(1, holding(checkedConsequences(doc, tree, "palm_tree"), "with the name of the node, 'palm_tree.' in place of 'FY_S2_palmtree_A.'").size());
+		ASSERT_TRUE(doc->setNodeProp(onlyTree, InstanceName, CPropValue::fromString("door"), 0, &error)) << error.toStdString();
+		EXPECT_TRUE(holding(checkedConsequences(doc, tree, "palm_tree"), "so the animation export starts the names of its tracks").isEmpty());
+		while (doc->undoStack()->canUndo())
+			doc->undoStack()->undo();
+		session.close(doc);
+	}
 }
 
 // A morph target gives its name to the blend shape of the mesh and to the animation track of the blend shape: the rename of a

@@ -896,9 +896,12 @@ bool CNodePage::requestRename(const QString &name)
 	const QString from = shown ? shown->Name : QString();
 	QString error;
 	QStringList consequences;
-	// what the rename would change for the export beyond the name of the node: asked before it is made
-	bool taken = scene->checkRenameNode(node, name, error, nullptr, &consequences);
-	if (taken && !consequences.isEmpty())
+	int general = 0;
+	// what the rename would change for the export beyond the name of the node: asked before it is made, when something of it
+	// is computed from this file. What is said of every such node (another file may show it as an XRef object, which the
+	// tooltip of the field says) does not ask by itself, and is the end of the list when the page asks
+	bool taken = scene->checkRenameNode(node, name, error, nullptr, &consequences, &general);
+	if (taken && consequences.size() > general)
 	{
 		bool wanted = false;
 		if (m_RenameQuestion)
@@ -1113,8 +1116,10 @@ void CNodePage::refreshHeader()
 		m_Name->setToolTip(names.join("\n"));
 	else
 		m_Name->setToolTip(renamable ? QString("The name of the node: type another one and press Enter to rename it (one undo step; the LOD lists, radial normal "
-		                                       "groups and bone scales that name the node follow it, and a rename that changes more for the export than the "
-		                                       "name asks first), Esc gives the name back.")
+		                                       "groups and bone scales that name the node follow it, and a rename that changes more for the export of this "
+		                                       "file than the name asks first), Esc gives the name back. A file that shows the node as an XRef object "
+		                                       "finds it by its name: the editor does not see such files, and their export no longer finds a node that "
+		                                       "was renamed.")
 		                             : renameReason);
 	m_Kind->setText(classes.size() == 1 ? classes[0] : QString("%1 kinds").arg(classes.size()));
 	m_Kind->setToolTip(classes.size() > 1 ? classes.join("\n") : QString());

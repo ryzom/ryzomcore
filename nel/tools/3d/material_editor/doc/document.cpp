@@ -2892,7 +2892,8 @@ bool CDocument::canRenameSceneNode(TSceneNodeId id, QString *reason) const
 	return false;
 }
 
-bool CDocument::checkSceneNodeRename(TSceneNodeId id, const QString &name, QString *reason, int *references, QStringList *consequences) const
+bool CDocument::checkSceneNodeRename(TSceneNodeId id, const QString &name, QString *reason, int *references, QStringList *consequences,
+    int *general) const
 {
 	SNodeRenamePlan plan;
 	const bool taken = planSceneNodeRename(id, name, plan, reason);
@@ -2900,6 +2901,8 @@ bool CDocument::checkSceneNodeRename(TSceneNodeId id, const QString &name, QStri
 		*references = taken ? plan.References : 0;
 	if (consequences)
 		*consequences = taken ? plan.Consequences : QStringList();
+	if (general)
+		*general = taken ? plan.General : 0;
 	return taken;
 }
 
@@ -3482,21 +3485,29 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 	}
 
 	// 5. The files the export names after the node, which it writes under the new name (a node that a LOD list names, or that
-	// its name makes a part of a skeleton, gives no shape of its own: said above)
+	// its name makes a part of a skeleton, gives no shape of its own: said above). The shape is named in lower case; the
+	// vegetable, the character LOD and the default animation as the name is written, so that a change of the case of the
+	// letters alone gives them names that are the same file where file names take no case, and another file where they do.
 	{
 		SSceneNode renamed = *node;
 		if (lodAfter || partIs)
 			renamed.Export &= ~(uint32)ExportShape;
 		const std::vector<SNamedFile> was = filesNamedAfter(*node, props, from), is = filesNamedAfter(renamed, props, to);
-		QStringList files;
+		QStringList files, caseOnly;
 		for (const SNamedFile &old : was)
 			for (const SNamedFile &now : is)
 				if (old.What == now.What && old.File != now.File)
-					files << QString("'%1' in place of '%2' (%3)").arg(fromUtf8(now.File), fromUtf8(old.File), old.What);
+					(NLMISC::toLowerAscii(old.File) == NLMISC::toLowerAscii(now.File) ? caseOnly : files)
+					    << QString("'%1' in place of '%2' (%3)").arg(fromUtf8(now.File), fromUtf8(old.File), old.What);
 		if (!files.isEmpty())
 			said << QString("The export names files after the node: renamed to '%1', it writes %2; the files of an earlier export stay under the old name, and "
 			                "what names them outside this file (a sheet, an instance group or a vegetable set of another file) does not follow the rename.")
 			            .arg(name, files.join(", "));
+		if (!caseOnly.isEmpty())
+			said << QString("The export names files after the node as its name is written: renamed to '%1', it writes %2, names that differ from the old ones "
+			                "by the case of their letters alone. Where file names take no case (Windows) that is the same file, written again under the name "
+			                "it has; where they do (Linux) it is another file, and the file of an earlier export stays beside it under the old name.")
+			            .arg(name, caseOnly.join(", "));
 	}
 
 	// 6. The names the instance group export takes from the node: that of its instance when it has no Instance name (a mesh
@@ -3521,7 +3532,41 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 			                "'%3' in place of '%1'; the game opens and closes a dynamic portal by its name, and what names '%1' there does not follow the "
 			                "rename.")
 			            .arg(node->Name, group, name);
+		// ... and the shape of its instance, when it has no Instance shape: the name of the node, which the game puts in lower
+		// case and adds .shape to. Said where this file writes no shape of that name: of a node that gives a shape, the file
+		// of the shape follows the name with the instance group, which the files above say. (A particle system gives its
+		// instance the name of its file.)
+		const auto shapePlaced = [](const std::string &of) {
+			return fromUtf8(NLMISC::toLowerAscii(of)) + (of.find('.') == std::string::npos ? QString(".shape") : QString());
+		};
+		const bool instance = accelerator == 0 && nodePropApplies(*node, InstanceName) && !props.value(Collision).asBool();
+		const bool shapeThen = shapeNow && !lodAfter && !partIs;
+		const bool shapeAgain = !shapeNow && ((lodNamed(before, self) && !lodAfter) || (partWas && !partIs));
+		if (instance && node->Kind != SceneNodeParticles && props.value(InstanceShape).asString().empty() && !shapeThen && !shapeAgain
+		    && shapePlaced(to) != shapePlaced(from))
+			said << QString("'%1' is in the instance group '%2' without an Instance shape, so the export names the shape of its instance after the node: the "
+			                "group places '%3' in place of '%4' then. This file writes no shape of that name: it has to come from another file, or the "
+			                "Instance shape of '%1' is to name the shape it places.")
+			            .arg(node->Name, group, shapePlaced(to), shapePlaced(from));
 	}
+
+	// The entries of the skeleton weight template of the file: of each node flagged for it that the file does not hide, its
+	// name, a dot and the value (rotquat, pos, scale). A template weights the animation channels of these names.
+	if (props.value(ExportSwt).asBool() && !node->Hidden)
+		said << QString("'%1' is in the skeleton weight template of this file ('%2' is on), whose entries the export names after the node: '%3.rotquat', "
+		                "'%3.pos' and '%3.scale' in place of '%1.rotquat', '%1.pos' and '%1.scale'. A template weights the animation channels of these names, "
+		                "those of the bones of a skeleton: the skeletons it is used with do not follow the rename.")
+		            .arg(node->Name, nodePropLabel(ExportSwt), name);
+
+	// The names of the animation tracks: of a node the animation export takes (the node named Bip01, a node with Export node
+	// animation on), with the prefix switch on, the tracks of the node and of every node under it start with its Instance
+	// name, else with the name of the node, and a dot. Said of a node that is in the animation before and after the rename.
+	if ((animated || rootWas == id) && (animated || rootIs == id) && props.value(AnimationPrefixName).asBool()
+	    && props.value(InstanceName).asString().empty())
+		said << QString("'%1' has '%2' on and no Instance name, so the animation export starts the names of its tracks, and of those of the nodes under it, "
+		                "with the name of the node, '%3.' in place of '%1.'; what plays the animation of this file finds the tracks by their names, and does "
+		                "not follow the rename.")
+		            .arg(node->Name, nodePropLabel(AnimationPrefixName), name);
 
 	// 7. The zone of a patch. The direct zone process takes the number of the zone it writes from the name of its patch, and
 	// leaves out a patch whose name gives none; each zone process leaves out a patch named as a marker of the ligo export.
@@ -3536,21 +3581,28 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 	}
 
 	// 8. Other files. An XRef object finds the node it shows by the name of the node, without the case of the letters. The
-	// editor opens no other file to look for one, so this is said for every node of a kind whose object the export takes
-	// through an XRef object: geometry, a light, a NeL object, and a node that shows an object of another file itself.
+	// editor opens no other file to look for one, so this is one general sentence, the last, counted apart (a caller that
+	// asks the user does not ask for it alone), for every node of a kind whose object an export takes through an XRef
+	// object. The exports that resolve one: the shape process, which builds a shape of the geometry or the shape (a spline)
+	// that the object shows, also through an XRef object of the other file; the instance group export, which places
+	// geometry and a dummy and takes a light; the collision export, which takes geometry. A patch, a camera and a target are
+	// nothing to an export through an XRef object.
 	if (NLMISC::toLowerAscii(from) != NLMISC::toLowerAscii(to))
 	{
 		switch (node->Kind)
 		{
 		case SceneNodeMesh:
 		case SceneNodeShape:
+		case SceneNodeBone:
 		case SceneNodeLight:
+		case SceneNodeHelper:
 		case SceneNodeParticles:
 		case SceneNodeNelObject:
 		case SceneNodeXRef:
 			said << QString("Another file can show '%1' as an XRef object, which finds the node by its name: the editor does not see such files, and their "
 			                "export no longer finds the node once it is renamed to '%2'.")
 			            .arg(node->Name, name);
+			++plan.General;
 			break;
 		default:
 			break;

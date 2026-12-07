@@ -303,9 +303,11 @@ public:
 	bool canRenameSceneNode(TSceneNodeId id, QString *reason = nullptr) const;
 	/// Whether renameSceneNode would take the name, without renaming: the checks of the rename itself, in their order. False
 	/// with the reason of the refusal. references receives how many references by name would take the new name (0 for the
-	/// name the node has), consequences what the rename would change for the export besides (renameSceneNode).
+	/// name the node has), consequences what the rename would change for the export besides (renameSceneNode), general how
+	/// many of them, the last ones, are said of every node of the kind and computed from nothing of this file (that another
+	/// file may show the node as an XRef object): a caller that asks the user asks for the others, and not for these alone.
 	bool checkSceneNodeRename(TSceneNodeId id, const QString &name, QString *reason = nullptr, int *references = nullptr,
-	    QStringList *consequences = nullptr) const;
+	    QStringList *consequences = nullptr, int *general = nullptr) const;
 	/// Gives a node of the scene another name, as one undo step named after it and the references that follow it ("Rename
 	/// 'RenLod1' to 'tree_lod1' (and in 1 LOD list)"). A reference by name that named the node and no other one
 	/// (NLSCENEPROPS::nodeNameReferences: a name of a LOD list, the pivot of a radial normal group, a bone scale reference)
@@ -329,12 +331,17 @@ public:
 	///   of several nodes of that name renamed away (the exports refuse several), a part of a skeleton whose bones other
 	///   files name, a name that makes the node a part of a skeleton or no longer one;
 	/// - the meshes the node is a morph target of (the blend shape and its animation track are named after the target);
-	/// - the files the export names after the node, under their old and new names; the name of the instance, the cluster or
-	///   the dynamic portal of an instance group that the export takes from the node;
+	/// - the files the export names after the node, under their old and new names (names that differ by the case of their
+	///   letters alone are said as what they are: the same file where file names take no case, another where they do); the
+	///   name of the instance, the cluster or the dynamic portal of an instance group that the export takes from the node,
+	///   and the shape of its instance when it has no Instance shape and this file writes no shape of that name;
+	/// - the entries of the skeleton weight template of a node flagged for it, and the start of the names of the animation
+	///   tracks of a node the animation export takes with Prefix tracks with node name on and no Instance name;
 	/// - the zone the zone export writes of a patch: the direct zone process takes the number of the zone from the name of
 	///   its patch and leaves out a patch whose name gives none, and each zone process leaves out a patch named as a marker
 	///   of the ligo export (IBackend::zoneExportWithName runs the export as it is and as it would be);
-	/// - that other files may show the node as an XRef object, which finds it by its name (the editor does not see them).
+	/// - last, that other files may show the node as an XRef object, which finds it by its name (the editor does not see
+	///   them): one general sentence, for a node of a kind an export takes through an XRef object.
 	bool renameSceneNode(TSceneNodeId id, const QString &name, QString *error = nullptr, QStringList *consequences = nullptr);
 	/// The name of a node differs from the load or the last save.
 	bool sceneNodeNameEdited(TSceneNodeId id) const;
@@ -776,6 +783,8 @@ private:
 		QString Text;
 		/// What the rename changes for the export beyond the name of the node (renameSceneNode)
 		QStringList Consequences;
+		/// How many of them, the last ones, are said of every node of the kind, computed from nothing of this file
+		int General = 0;
 	};
 	/// A rename as renameSceneNode makes it, without making it: every check of the rename in its order, then the rows of the
 	/// nodes that follow it as the backend says the file holds them. False with the reason.

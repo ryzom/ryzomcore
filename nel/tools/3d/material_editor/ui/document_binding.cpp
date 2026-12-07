@@ -1112,7 +1112,8 @@ bool CDocumentBindingScene::canRenameNode(quint32 node, QString &reason) const
 	return doc->canRenameSceneNode((NLMTLDOC::TSceneNodeId)node, &reason);
 }
 
-bool CDocumentBindingScene::checkRenameNode(quint32 node, const QString &name, QString &reason, int *references, QStringList *consequences) const
+bool CDocumentBindingScene::checkRenameNode(quint32 node, const QString &name, QString &reason, int *references, QStringList *consequences,
+    int *general) const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();
 	if (!doc)
@@ -1120,7 +1121,7 @@ bool CDocumentBindingScene::checkRenameNode(quint32 node, const QString &name, Q
 		reason = "No model is open.";
 		return false;
 	}
-	return doc->checkSceneNodeRename((NLMTLDOC::TSceneNodeId)node, name, &reason, references, consequences);
+	return doc->checkSceneNodeRename((NLMTLDOC::TSceneNodeId)node, name, &reason, references, consequences, general);
 }
 
 bool CDocumentBindingScene::renameNode(quint32 node, const QString &name, QString &error, QStringList *consequences)

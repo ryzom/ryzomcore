@@ -606,15 +606,19 @@ public:
 	}
 	/// Whether renameNode would take the name, by the checks of the rename itself; false with the reason. references
 	/// receives how many references by name would follow, consequences what the rename would change for the export beyond
-	/// the name of the node, a sentence each (NLMTLDOC::CDocument::renameSceneNode): the window asks with them before it
-	/// renames.
-	virtual bool checkRenameNode(quint32 node, const QString &name, QString &reason, int *references = nullptr, QStringList *consequences = nullptr) const
+	/// the name of the node, a sentence each (NLMTLDOC::CDocument::renameSceneNode), and general how many of them, the last
+	/// ones, are said of every node of the kind and computed from nothing of this file: the window asks before it renames
+	/// when there are others, with all of them.
+	virtual bool checkRenameNode(quint32 node, const QString &name, QString &reason, int *references = nullptr, QStringList *consequences = nullptr,
+	    int *general = nullptr) const
 	{
 		Q_UNUSED(name);
 		if (references)
 			*references = 0;
 		if (consequences)
 			consequences->clear();
+		if (general)
+			*general = 0;
 		return canRenameNode(node, reason);
 	}
 	/// Gives a node another name, one undo step with the references by name that named it; false with the reason (nothing

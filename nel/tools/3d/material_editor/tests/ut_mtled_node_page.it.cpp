@@ -596,30 +596,24 @@ TEST(CUTMtledNodePage, theNameFieldRenamesANode)
 	EXPECT_FALSE(name->isReadOnly()) << name->toolTip().toStdString();
 	EXPECT_TRUE(name->toolTip().contains("press Enter to rename it")) << name->toolTip().toStdString();
 	EXPECT_TRUE(name->toolTip().contains("asks first")) << name->toolTip().toStdString();
-	// the rename of a mesh changes more than its name (another file may show the mesh as an XRef object): asked first, with
-	// that, and not made when the answer is no; the field shows the name the node has
+	// Of the rename of this mesh, a LOD that gives no file, the one thing to say is that another file may show it as an XRef
+	// object: the editor says that of every such node and computes it from nothing of this file. The tooltip of the field
+	// says it, the check of the rename gives it, and the page does not ask. Typed and Enter: one step, and the LOD list of
+	// the tree follows
+	EXPECT_TRUE(name->toolTip().contains("as an XRef object")) << name->toolTip().toStdString();
+	{
+		QString why;
+		QStringList consequences;
+		ASSERT_TRUE(page->scene()->checkRenameNode(lod, "tree_lod1", why, nullptr, &consequences)) << why.toStdString();
+		ASSERT_EQ(1, consequences.size()) << consequences.join("\n").toStdString();
+		EXPECT_TRUE(consequences[0].startsWith("Another file can show 'FY_S2_palmtreeA_X' as an XRef object")) << consequences[0].toStdString();
+	}
 	asked.Answer = false;
 	name->setFocus();
 	name->selectAll();
 	typeText(name, "tree_lod1");
 	keyClick(name, Qt::Key_Return);
-	EXPECT_EQ(1, asked.Count);
-	EXPECT_EQ("FY_S2_palmtreeA_X", asked.From.toStdString());
-	EXPECT_EQ("tree_lod1", asked.To.toStdString());
-	ASSERT_EQ(1, asked.Consequences.size()) << asked.Consequences.join("\n").toStdString();
-	EXPECT_TRUE(asked.Consequences[0].startsWith("Another file can show 'FY_S2_palmtreeA_X' as an XRef object")) << asked.Consequences[0].toStdString();
-	EXPECT_EQ(("Rename 'FY_S2_palmtreeA_X' to 'tree_lod1'? The export changes with the name:\n\n- " + asked.Consequences[0]).toStdString(),
-	    CNodePage::renameQuestionText(asked.From, asked.To, asked.Consequences).toStdString());
-	EXPECT_EQ(0, doc->undoStack()->count());
-	EXPECT_EQ("FY_S2_palmtreeA_X", doc->sceneNode(lod)->Name.toStdString());
-	EXPECT_EQ("FY_S2_palmtreeA_X", name->text().toStdString());
-	asked.Answer = true;
-	// typed, Enter, and the answer yes: one step, and the LOD list of the tree follows
-	name->setFocus();
-	name->selectAll();
-	typeText(name, "tree_lod1");
-	keyClick(name, Qt::Key_Return);
-	EXPECT_EQ(2, asked.Count);
+	EXPECT_EQ(0, asked.Count) << "a rename that changes nothing of this file for the export but the name was asked about";
 	EXPECT_EQ(1, doc->undoStack()->count());
 	EXPECT_EQ("Rename 'FY_S2_palmtreeA_X' to 'tree_lod1' (and in 1 LOD list)", doc->undoStack()->undoText().toStdString());
 	EXPECT_EQ("tree_lod1", doc->sceneNode(lod)->Name.toStdString());
@@ -648,7 +642,7 @@ TEST(CUTMtledNodePage, theNameFieldRenamesANode)
 	EXPECT_TRUE(window->statusBar()->currentMessage().contains("Another node of the scene is named")) << window->statusBar()->currentMessage().toStdString();
 	EXPECT_EQ("tree_lod1", name->text().toStdString());
 	EXPECT_EQ(1, doc->undoStack()->count());
-	EXPECT_EQ(2, asked.Count) << "a name that is refused is not asked about";
+	EXPECT_EQ(0, asked.Count) << "a name that is refused is not asked about";
 	// a name typed for one node is not taken for another one selected meanwhile
 	name->setFocus();
 	name->selectAll();
@@ -668,7 +662,25 @@ TEST(CUTMtledNodePage, theNameFieldRenamesANode)
 	ASSERT_TRUE(list);
 	ASSERT_EQ(1, list->count());
 	EXPECT_EQ("tree_lod1", list->item(0)->text().toStdString());
+	// the rename of the tree changes more for the export of this file than a name, the file of its shape: asked first, with
+	// that and, last, that another file may show the tree as an XRef object; not made when the answer is no, and the field
+	// shows the name the node has
+	EXPECT_FALSE(page->requestRename("palm_tree"));
+	EXPECT_EQ(1, asked.Count);
+	EXPECT_EQ("FY_S2_palmtree_A", asked.From.toStdString());
+	EXPECT_EQ("palm_tree", asked.To.toStdString());
+	ASSERT_EQ(2, asked.Consequences.size()) << asked.Consequences.join("\n").toStdString();
+	EXPECT_TRUE(asked.Consequences[0].contains("'palm_tree.shape' in place of 'fy_s2_palmtree_a.shape' (its shape)")) << asked.Consequences[0].toStdString();
+	EXPECT_TRUE(asked.Consequences[1].startsWith("Another file can show 'FY_S2_palmtree_A' as an XRef object")) << asked.Consequences[1].toStdString();
+	EXPECT_EQ(("Rename 'FY_S2_palmtree_A' to 'palm_tree'? The export changes with the name:\n\n- " + asked.Consequences[0] + "\n\n- " + asked.Consequences[1]).toStdString(),
+	    CNodePage::renameQuestionText(asked.From, asked.To, asked.Consequences).toStdString());
+	EXPECT_EQ(1, doc->undoStack()->count());
+	EXPECT_EQ("FY_S2_palmtree_A", doc->sceneNode(tree)->Name.toStdString());
+	EXPECT_EQ("FY_S2_palmtree_A", name->text().toStdString());
+	// with the answer yes it is made
+	asked.Answer = true;
 	EXPECT_TRUE(page->requestRename("palm_tree"));
+	EXPECT_EQ(2, asked.Count);
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	f.settle(300);
 	EXPECT_EQ("palm_tree", name->text().toStdString());
@@ -677,19 +689,15 @@ TEST(CUTMtledNodePage, theNameFieldRenamesANode)
 		shown = shown || node.second == "palm_tree";
 	EXPECT_TRUE(shown) << "the view does not name the shape of the tree after its new name";
 	EXPECT_TRUE(page->exportLabel()->text().startsWith("Export: a shape")) << page->exportLabel()->text().toStdString();
-	// (the tree gives a shape: the question had the file of the shape under its new name too)
-	EXPECT_EQ(3, asked.Count);
-	EXPECT_EQ(2, asked.Consequences.size()) << asked.Consequences.join("\n").toStdString();
-	EXPECT_TRUE(asked.Consequences.join("\n").contains("'palm_tree.shape' in place of 'fy_s2_palmtree_a.shape' (its shape)")) << asked.Consequences.join("\n").toStdString();
 
-	// a rename that changes nothing but the name, and the references that follow it, is not asked: the pivot of the radial
-	// normals of the tree, a helper
+	// a rename that changes nothing of this file for the export but the name, and the references that follow it, is not
+	// asked: the pivot of the radial normals of the tree, a helper, which another file may show as an XRef object too
 	const quint32 pivot = nodeNamed(doc, "Dummy01");
 	ASSERT_NE(0u, pivot);
 	f.controller()->selectNodes(std::vector<quint32>(1, pivot));
 	f.settle(200);
 	EXPECT_TRUE(page->requestRename("pivot01"));
-	EXPECT_EQ(3, asked.Count);
+	EXPECT_EQ(2, asked.Count);
 	EXPECT_EQ("pivot01", doc->sceneNode(pivot)->Name.toStdString());
 
 	// the name filter of the Scene panel follows a rename: a node renamed out of the filter leaves the rows, and is back with

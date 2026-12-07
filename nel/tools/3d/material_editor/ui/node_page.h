@@ -92,12 +92,15 @@ public:
 	/// nodes for several.
 	QLineEdit *nameEdit() const { return m_Name; }
 	/// Renames the node shown as the field does when its text is taken; false when it is not renamed: refused, with the
-	/// reason said as the field says it, or not wanted after all. A rename that changes more for the export than the name of
-	/// the node (IEditorScene::checkRenameNode gives the consequences) is asked first (setRenameQuestion), and is made when
-	/// the answer is yes.
+	/// reason said as the field says it, or not wanted after all. A rename that changes more for the export of this file than
+	/// the name of the node (IEditorScene::checkRenameNode gives the consequences, and how many of them are general) is
+	/// asked first (setRenameQuestion), and is made when the answer is yes. The general sentence, that another file may show
+	/// the node as an XRef object, does not make the page ask by itself: it is in the tooltip of the field, and the last
+	/// line of a question that is asked.
 	bool requestRename(const QString &name);
 	/// The question before a rename that has consequences: the name the node has, the new one, and the consequences, a
-	/// sentence each; true renames. A message box with renameQuestionText by default; the tests answer.
+	/// sentence each, the general ones last; true renames. A message box with renameQuestionText by default; the tests
+	/// answer.
 	typedef std::function<bool(const QString &from, const QString &to, const QStringList &consequences)> TRenameQuestion;
 	void setRenameQuestion(const TRenameQuestion &question) { m_RenameQuestion = question; }
 	/// The question as the message box asks it.
