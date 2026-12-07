@@ -3440,6 +3440,8 @@ private:
 	std::vector<CFaberMsgItem>	_RmSelectedForFaber;
 	// vector of inventory and index and quantity of raw material formula selected for faber
 	std::vector<CFaberMsgItem>	_RmFormulaSelectedForFaber;
+	// the raw materials lockFaberRms locked, which unlockFaberRms gives back
+	std::vector<CFaberMsgItem>	m_RmLockedForFaber;
 
 	uint16						_SavedVersion;
 

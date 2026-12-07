@@ -965,9 +965,15 @@ void CCharacter::equipCharacter(INVENTORIES::TInventory dstInvId, uint32 dstSlot
 	if (item->getRefInventory() != NULL)
 		return;
 
-	// check item isn't locked
-	if (item->getNonLockedStackSize() == 0)
+	// Check no part of the item is locked: the hands and the equipment refer to the whole stack, and what is held is
+	// used up from it (ammunition), so a stack of which a part is offered in an exchange, or is being consumed or
+	// crafted with, stays in the bag.
+	if (item->getLockCount() != 0)
+	{
+		nldebug("%s: bag slot %u has %u of %u locked, it is not equipped in %s slot %u", _Id.toString().c_str(), bagSlot,
+		    item->getLockCount(), item->getStackSize(), INVENTORIES::toString(dstInvId).c_str(), dstSlot);
 		return;
+	}
 
 	if( checkItemValidityWithSlot( item->getSheetId(), dstInvId, (uint16)dstSlot ) == false )
 		return;
@@ -1525,19 +1531,14 @@ bool CCharacter::lockItem(INVENTORIES::TInventory invId, uint32 slot, uint32 qua
 	if (slot >= inv->getSlotCount())
 		return false;
 
-	// check if slot contains an item
+	// Lock the quantity asked for on top of the locks already there, or nothing when fewer are free: the unlock that
+	// follows gives back that quantity, and must not free what another lock holds (the items offered in an exchange).
 	CGameItemPtr item = inv->getItem(slot);
-	if (item != NULL)
-	{
-		uint32 lockQt = min(item->getNonLockedStackSize(), item->getLockCount() + quantity);
-		if (lockQt > 0)
-		{
-			item->setLockCount(lockQt);
-			return true;
-		}
-	}
+	if (item == NULL || quantity == 0 || item->getNonLockedStackSize() < quantity)
+		return false;
 
-	return false;
+	item->setLockCount(item->getLockCount() + quantity);
+	return true;
 }
 
 // ****************************************************************************
@@ -3614,9 +3615,10 @@ uint CCharacter::destroyItems(const std::vector<CItemSlotId> &itemSlotIns, uint3
 		CGameItemPtr	pItem= getItem(itemSlot.InvId, itemSlot.Slot);
 		if(pItem!=NULL)
 		{
-			// destroy
+			// destroy what is not locked (destroyItem keeps the locked part, offered in an exchange for one), and
+			// count only that
 			uint32	quantityToDestroy= maxQuantity;
-			quantityToDestroy= min(quantityToDestroy, pItem->getStackSize());
+			quantityToDestroy= min(quantityToDestroy, pItem->getNonLockedStackSize());
 			destroyItem(itemSlot.InvId, itemSlot.Slot, quantityToDestroy, false);
 
 			// decrease if not infinity

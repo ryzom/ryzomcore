@@ -4984,41 +4984,31 @@ bool CCharacter::getFillFaberRms( std::vector< const CStaticItem * >& rms, std::
 //-----------------------------------------------
 bool CCharacter::lockFaberRms()
 {
-	uint size = (uint)_RmSelectedForFaber.size();
+	// what an earlier call locked is given back first, so that each material is locked once
+	unlockFaberRms();
 
-	for( uint i = 0; i < size; ++i )
+	for (uint list = 0; list < 2; ++list)
 	{
-		if( (INVENTORIES::TInventory)_RmSelectedForFaber[ i ].getInvId() >= INVENTORIES::pet_animal && (INVENTORIES::TInventory)_RmSelectedForFaber[ i ].getInvId() < INVENTORIES::max_pet_animal )
+		std::vector<CFaberMsgItem> &rms = (list == 0) ? _RmSelectedForFaber : _RmFormulaSelectedForFaber;
+		for (uint i = 0; i < rms.size(); ++i)
 		{
-			uint32 beastindex = _RmSelectedForFaber[ i ].getInvId() - INVENTORIES::pet_animal;
-			if( (_PlayerPets[ beastindex ].AnimalStatus & ANIMAL_STATUS::InventoryAvailableFlag) == 0 )
+			INVENTORIES::TInventory invId = rms[i].getInvId();
+			if (invId >= INVENTORIES::pet_animal && invId < INVENTORIES::max_pet_animal)
 			{
+				uint32 beastindex = invId - INVENTORIES::pet_animal;
+				if ((_PlayerPets[beastindex].AnimalStatus & ANIMAL_STATUS::InventoryAvailableFlag) == 0)
+				{
+					unlockFaberRms();
+					return false;
+				}
+			}
+
+			if (!lockItem(invId, rms[i].IndexInInv, rms[i].Quantity))
+			{
+				unlockFaberRms();
 				return false;
 			}
-		}
-
-		if( lockItem( (INVENTORIES::TInventory)_RmSelectedForFaber[ i ].getInvId(), _RmSelectedForFaber[ i ].IndexInInv, _RmSelectedForFaber[ i ].Quantity ) == false )
-		{
-			return false;
-		}
-	}
-
-	size = (uint)_RmFormulaSelectedForFaber.size();
-
-	for( uint i = 0; i < size; ++i )
-	{
-		if( (INVENTORIES::TInventory)_RmFormulaSelectedForFaber[ i ].getInvId() >= INVENTORIES::pet_animal && (INVENTORIES::TInventory)_RmFormulaSelectedForFaber[ i ].getInvId() < INVENTORIES::max_pet_animal )
-		{
-			uint32 beastindex = _RmFormulaSelectedForFaber[ i ].getInvId() - INVENTORIES::pet_animal;
-			if( (_PlayerPets[ beastindex ].AnimalStatus & ANIMAL_STATUS::InventoryAvailableFlag) == 0 )
-			{
-				return false;
-			}
-		}
-
-		if( lockItem( (INVENTORIES::TInventory)_RmFormulaSelectedForFaber[ i ].getInvId(), _RmFormulaSelectedForFaber[ i ].IndexInInv, _RmFormulaSelectedForFaber[ i ].Quantity ) == false )
-		{
-			return false;
+			m_RmLockedForFaber.push_back(rms[i]);
 		}
 	}
 
@@ -5031,19 +5021,12 @@ bool CCharacter::lockFaberRms()
 //-----------------------------------------------
 void CCharacter::unlockFaberRms()
 {
-	uint size = (uint)_RmSelectedForFaber.size();
-
-	for( uint i = 0; i < size; ++i )
-	{
-		unLockItem( (INVENTORIES::TInventory)_RmSelectedForFaber[ i ].getInvId(), _RmSelectedForFaber[ i ].IndexInInv, _RmSelectedForFaber[ i ].Quantity );
-	}
-
-	size = (uint)_RmFormulaSelectedForFaber.size();
-
-	for( uint i = 0; i < size; ++i )
-	{
-		unLockItem( (INVENTORIES::TInventory)_RmFormulaSelectedForFaber[ i ].getInvId(), _RmFormulaSelectedForFaber[ i ].IndexInInv, _RmFormulaSelectedForFaber[ i ].Quantity );
-	}
+	// Only what lockFaberRms locked is given back. The craft unlocks its selection at every end, also when the lock
+	// failed or never happened, and an unlock of what it did not lock frees what another lock holds: the items
+	// offered in an exchange could then be moved away while the exchange still showed them.
+	for (uint i = 0; i < m_RmLockedForFaber.size(); ++i)
+		unLockItem(m_RmLockedForFaber[i].getInvId(), m_RmLockedForFaber[i].IndexInInv, m_RmLockedForFaber[i].Quantity);
+	m_RmLockedForFaber.clear();
 }
 
 
@@ -12266,6 +12249,15 @@ bool CCharacter::validateExchange()
 	if (!_ExchangeView->checkPetTickets() || !c->_ExchangeView->checkPetTickets())
 	{
 		invalidateExchange();
+		return false;
+	}
+
+	// An item offered is locked in its bag slot, and what changes items refuses a locked one. Should an item have
+	// left its slot, become held or worn, or lost part of the quantity offered anyway, the partner would receive
+	// something else than the offer accepted: nothing changes hands, and both are told.
+	if (!_ExchangeView->isOfferHeld() || !c->_ExchangeView->isOfferHeld())
+	{
+		abortExchange(ExchangeEndItemGone);
 		return false;
 	}
 

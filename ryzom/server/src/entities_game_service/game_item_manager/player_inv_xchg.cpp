@@ -125,6 +125,7 @@ bool CExchangeView::putItemInExchange(uint32 bagSlot, uint32 exchangeSlot, uint3
 
 	_ExchangeSlots[exchangeSlot].BagSlot = bagSlot;
 	_ExchangeSlots[exchangeSlot].Quantity = quantity;
+	_ExchangeSlots[exchangeSlot].ItemRawId = item->getItemId().getRawId();
 
 	// lock the item in the bag while exchanging
 	item->setLockCount(item->getLockCount() + quantity);
@@ -190,6 +191,7 @@ bool CExchangeView::putItemInFirstEmptyExchangeSlot(uint32 bagSlot, uint32 quant
 
 	_ExchangeSlots[exchangeSlot].BagSlot = bagSlot;
 	_ExchangeSlots[exchangeSlot].Quantity = quantity;
+	_ExchangeSlots[exchangeSlot].ItemRawId = item->getItemId().getRawId();
 
 	// lock the item in the bag while exchanging
 	item->setLockCount(item->getLockCount() + quantity);
@@ -340,6 +342,51 @@ bool CExchangeView::checkPetTickets()
 			continue;
 		if (!canGivePetTicket(item))
 			return false;
+	}
+
+	return true;
+}
+
+// ****************************************************************************
+bool CExchangeView::isOfferHeld()
+{
+	for (uint i = 0; i < NbExchangeSlots; i++)
+	{
+		const CExchangeSlot &exchangeSlot = _ExchangeSlots[i];
+		if (exchangeSlot.BagSlot == INVENTORIES::INVALID_INVENTORY_SLOT)
+			continue;
+
+		const char *reason = NULL;
+		CGameItemPtr item;
+		if (exchangeSlot.BagSlot < getInventory()->getSlotCount())
+			item = getInventory()->getItem(exchangeSlot.BagSlot);
+		if (item == NULL)
+			reason = "the bag slot is empty";
+		else if (item->getItemId().getRawId() != exchangeSlot.ItemRawId)
+			reason = "the bag slot holds another item";
+		else if (item->getRefInventory() != NULL)
+			reason = "the item is held or worn";
+		else
+		{
+			// the quantities offered from this bag slot, by this exchange slot and any other
+			uint32 offered = 0;
+			for (uint j = 0; j < NbExchangeSlots; j++)
+			{
+				if (_ExchangeSlots[j].BagSlot == exchangeSlot.BagSlot)
+					offered += _ExchangeSlots[j].Quantity;
+			}
+			if (item->getStackSize() < offered)
+				reason = "the stack holds fewer than offered";
+			else if (item->getLockCount() < offered)
+				reason = "fewer of the stack are locked than offered";
+		}
+
+		if (reason != NULL)
+		{
+			nlwarning("<CExchangeView::isOfferHeld> %s: exchange slot %u (bag slot %u, %u offered): %s",
+			    getCharacter()->getId().toString().c_str(), i, exchangeSlot.BagSlot, exchangeSlot.Quantity, reason);
+			return false;
+		}
 	}
 
 	return true;
@@ -565,4 +612,5 @@ void CExchangeView::CExchangeSlot::reset()
 {
 	BagSlot = INVENTORIES::INVALID_INVENTORY_SLOT;
 	Quantity = 0;
+	ItemRawId = 0;
 }

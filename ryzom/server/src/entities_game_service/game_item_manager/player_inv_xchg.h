@@ -89,6 +89,10 @@ public:
 	/// return false and tell the owner when one cannot
 	bool checkPetTickets();
 
+	/// return true if every item offered is still in the bag slot it was offered from, neither held nor worn, with
+	/// the offered quantity still in its stack and locked by the exchange; log what differs otherwise
+	bool isOfferHeld();
+
 private:
 	/// helper: used to update client when an exchange slot changes
 	void updateExchangeSlot(uint32 exchangeSlot);
@@ -110,6 +114,8 @@ private:
 
 		uint32 BagSlot;
 		uint32 Quantity;
+		/// raw id of the item offered, which the bag slot must still hold when the exchange completes
+		uint64 ItemRawId;
 	};
 
 	/// exchange view of the interlocutor (can be NULL)
