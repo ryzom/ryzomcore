@@ -795,6 +795,9 @@ signals:
 	/// The lights of the model were read again: an edit of the NeL properties of a light (its switches, its group)
 	/// changed what the File set of the lighting takes of them.
 	void fileLightsChanged();
+	/// The landscape zones of the model (previewZones) are others: the rename of a patch changed what the zone export
+	/// makes of the patches.
+	void zonesChanged();
 };
 
 /**

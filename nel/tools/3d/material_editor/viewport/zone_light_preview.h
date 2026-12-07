@@ -109,6 +109,8 @@ signals:
 
 private:
 	void onLightingChanged();
+	/// The zones of the model are others (IEditorDocument::zonesChanged): what was calculated was of the zones before.
+	void onZonesChanged();
 	void start();
 	/// The zones as the export writes them, lit dynamically.
 	void restore();

@@ -66,6 +66,7 @@
 
 namespace PIPELINE {
 namespace MAX {
+class CScene;
 class CSceneClassContainer;
 class CMaxDocument;
 }
@@ -201,6 +202,9 @@ public:
 	/// The nodes whose object has a morph modifier with the node among its targets, as the shape and animation exports
 	/// find the targets of a mesh.
 	std::vector<TSceneNodeId> morphTargetUsers(const CDocument &document, TSceneNodeId node) const override;
+	/// The zone exporter's library is run on the file as loaded, which has the names and the properties of the document:
+	/// as it is, then with the node under the other name, which it is given back after the run.
+	bool zoneExportWithName(const CDocument &document, TSceneNodeId node, const QString &name, SZoneExportByName &zones, QString *reason) const override;
 
 	/// A hook for the tests alone, which the editor never sets: called by load() while it holds the shared build's
 	/// lock, after the file was read (NULL: none). It lets a test hold a load at that point.
@@ -341,6 +345,19 @@ private:
 	std::map<const PIPELINE::MAX::BUILTIN::INode *, SZoneExport> m_ZoneExports;
 	/// The same by the place of the node among the nodes of the scene (id - 1), which a scene read again keeps.
 	std::map<size_t, SZoneExport> m_ZoneExportOfPlace;
+	/// A run of the zone export on a scene of the file (backend_max.cpp)
+	struct SZoneRun;
+	/// Runs the zone export on a scene of the file, as the zone process of the file runs it: the scene of the view (the
+	/// load, a rebuild), or the file as loaded with the names and the properties of the document. What the evaluation of
+	/// the patches substitutes goes to the sink of the caller.
+	void runZoneExport(PIPELINE::MAX::CScene &scene, SZoneRun &run) const;
+	/// What a run makes of each patch node of its scene: the zone the view shows of it, in the order of the patch nodes,
+	/// and the words of what the export makes of it; messages receives what cannot be shown.
+	void describeZones(const SZoneRun &run, std::vector<SDocZone> &zones, std::map<const PIPELINE::MAX::BUILTIN::INode *, SZoneExport> &exports,
+	    std::vector<SProblem> &messages) const;
+	/// The zones of the scene of the view read again, after an edit that changes what the zone export makes of the patch
+	/// nodes (the name of a patch): m_ZoneExportOfPlace, and the zones for the document.
+	void rereadZones(SRebuildResult &result);
 	/// What the last build of each node of the scene (id - 1) gave: the words of what the export makes of it.
 	struct SNodeBuild
 	{

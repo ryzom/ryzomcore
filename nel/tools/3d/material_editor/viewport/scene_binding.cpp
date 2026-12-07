@@ -196,6 +196,7 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 		connect(list, &IMaterialList::materialChanged, this, [this](TMaterialId id) { onMaterialChanged(id); });
 		connect(list, &IMaterialList::listChanged, this, &CSceneBinding::refreshMaterials);
 		connect(document, &IEditorDocument::nodesRebuilt, this, &CSceneBinding::onNodesRebuilt);
+		connect(document, &IEditorDocument::zonesChanged, this, &CSceneBinding::onZonesChanged);
 		connect(document, &IEditorDocument::contentReplaced, this, &CSceneBinding::load);
 		connect(document, &IEditorDocument::animationsChanged, this, [this]() {
 			// taken again from the document, which read them again
@@ -300,13 +301,15 @@ void CSceneBinding::addNode(const SPreviewNode &node)
 	applyVisibility(node.Id);
 }
 
-void CSceneBinding::addZones()
+void CSceneBinding::addZones(bool withBank)
 {
 	const std::vector<SPreviewZone> zones = m_Document->previewZones();
 	if (zones.empty())
 		return;
 	const NL3D::CTileBank *bank = m_Document->landscapeBank();
-	m_Core->setLandscapeBank(bank);
+	// (the landscape is made anew with a bank it is given: its zones and their textures go)
+	if (withBank || (bank != nullptr) != m_Core->hasLandscape())
+		m_Core->setLandscapeBank(bank);
 	// the mesh of the patches: drawn by the pick frames only when the landscape shows the zone, else in the checks
 	// of a texture not found, unlit, so that it cannot be taken for the landscape
 	NL3D::CMaterial material;
@@ -874,6 +877,38 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 	if (m_Playing || !m_Animations.empty())
 		setupAnimations();
 	// the nodes built again show other instances
+	updateOutline();
+}
+
+void CSceneBinding::onZonesChanged()
+{
+	if (!m_Document)
+		return;
+	// the zones of the document are others (what the zone export makes of the patches followed the rename of a patch):
+	// those the view has go, out of the landscape and with the meshes of their patches, and are made again from the
+	// document's. The eyes of the nodes stay, the landscape keeps its tile bank, nothing else of the view is touched
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		// (a flash of a zone holds places of the instance that goes)
+		if (it->second.ZoneView != 0 && m_FlashNodes.contains(it->first))
+		{
+			stopNodeFlash();
+			break;
+		}
+	}
+	for (std::map<quint32, SNodeInstance>::iterator it = m_Nodes.begin(); it != m_Nodes.end();)
+	{
+		if (it->second.ZoneView == 0)
+		{
+			++it;
+			continue;
+		}
+		m_Core->removeInstance(it->second.Instance);
+		if (it->second.Landscape)
+			m_Core->removeLandscapeZone(it->second.ZoneView);
+		it = m_Nodes.erase(it);
+	}
+	addZones(false);
 	updateOutline();
 }
 

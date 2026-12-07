@@ -1272,6 +1272,7 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
 	// a save: no node has unsaved edits of its properties any more (the mark of the Scene panel)
 	connect(document, &NLMTLDOC::CDocument::saved, m_Scene, [this]() { emit m_Scene->nodesChanged(QList<quint32>()); });
 	connect(document, &NLMTLDOC::CDocument::fileLightsChanged, this, &IEditorDocument::fileLightsChanged);
+	connect(document, &NLMTLDOC::CDocument::zonesChanged, this, &IEditorDocument::zonesChanged);
 	connect(document, &NLMTLDOC::CDocument::materialChanged, this, &CDocumentBindingDocument::onMaterialChanged);
 	connect(document, &NLMTLDOC::CDocument::structureChanged, this, &CDocumentBindingDocument::onStructureChanged);
 	connect(document, &NLMTLDOC::CDocument::shapesRebuilt, this, &CDocumentBindingDocument::onShapesRebuilt);

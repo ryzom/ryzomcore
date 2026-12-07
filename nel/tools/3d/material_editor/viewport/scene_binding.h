@@ -334,8 +334,9 @@ private:
 	void stopNodeFlash();
 	void addNode(const SPreviewNode &node);
 	/// The landscape zones of the document: in the view's landscape with the document's tile bank, else as the
-	/// mesh of their patches in the checks of a texture not found.
-	void addZones();
+	/// mesh of their patches in the checks of a texture not found. withBank: the landscape of the view takes the tile
+	/// bank of the document (a load); without it the landscape stays as it is, with the bank it has.
+	void addZones(bool withBank = true);
 	void buildMaterial(TMaterialId id);
 	void assign(TMaterialId id, const NL3D::CMaterial &material);
 	/// The material a place of a lightmapped node shows for the document's material: its lightmap build
@@ -349,6 +350,8 @@ private:
 	NL3D::CMeshBaseInstance *meshInstance(uint32 instance) const;
 	void onMaterialChanged(TMaterialId id);
 	void onNodesRebuilt(const QVector<quint32> &nodes);
+	/// The zones of the document are others (IEditorDocument::zonesChanged): those of the view are made again from them.
+	void onZonesChanged();
 	void stopFlash();
 	/// The animations of the nodes a flash tints hold still while it lasts: an animated material of the
 	/// instance writes all its values when its animation moves, which would take the tint away.

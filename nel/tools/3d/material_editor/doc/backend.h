@@ -201,9 +201,14 @@ struct SRebuildResult
 	/// The lights of the file were read again (properties of a light changed): the document tells it
 	/// (CDocument::fileLightsChanged).
 	bool FileLightsChanged;
+	/// The zones of the patch nodes were read again (the name of a patch changed, which the zone export reads): the
+	/// document takes Zones in place of its own and tells it (CDocument::zonesChanged).
+	bool ZonesRead;
+	std::vector<SDocZone> Zones;
 
 	SRebuildResult()
 	    : FileLightsChanged(false)
+	    , ZonesRead(false)
 	{
 	}
 };
@@ -247,6 +252,33 @@ void resolveLightmapSceneTextures(NL3D::CLightmapScene &scene, const std::map<st
     std::vector<std::string> &missing);
 /// The files of the texture strings of a document's materials as resolveLightmapSceneTextures knows them.
 void documentTextureFiles(const CDocument &document, std::map<std::string, std::string> &known);
+
+/// A zone the zone export writes of a patch node (IBackend::zoneExportWithName).
+struct SZoneWritten
+{
+	TSceneNodeId Node;
+	/// The ligo export: the brick, which it names after the file. Empty for the direct zone process.
+	QString Brick;
+	/// The direct zone process: the number it gives the zone, which it takes from the name of the patch, and the name
+	/// NeL has for the cell of that number ("193_EE").
+	sint32 ZoneId;
+	QString Cell;
+
+	SZoneWritten()
+	    : Node(NoSceneNode)
+	    , ZoneId(0)
+	{
+	}
+};
+
+/// What the zone export of a file writes with the names its nodes have, and what it would write with one node under
+/// another name (IBackend::zoneExportWithName).
+struct SZoneExportByName
+{
+	std::vector<SZoneWritten> Now, Then;
+	/// What the export says with the other name that it does not say now, in the words a load says such lines.
+	QStringList Says;
+};
 
 class IBackend
 {
@@ -533,6 +565,20 @@ public:
 		(void)document;
 		(void)node;
 		return std::vector<TSceneNodeId>();
+	}
+	/// What the zone export of the file writes of its patch nodes with the names the document gives them, and what it
+	/// would write with one node under another name. The direct zone process takes the number of the zone from the name
+	/// of the patch it writes and leaves out a patch whose name gives none, and each zone process leaves out a patch
+	/// named as a marker of the ligo export: a rename says the difference (CDocument::renameSceneNode). False with the
+	/// reason when the export cannot be asked. The default has no zone export: nothing is written either way.
+	virtual bool zoneExportWithName(const CDocument &document, TSceneNodeId node, const QString &name, SZoneExportByName &zones, QString *reason) const
+	{
+		(void)document;
+		(void)node;
+		(void)name;
+		(void)reason;
+		zones = SZoneExportByName();
+		return true;
 	}
 	//@}
 

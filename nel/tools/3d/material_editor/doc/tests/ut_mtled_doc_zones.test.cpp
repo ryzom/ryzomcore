@@ -27,10 +27,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QUndoStack>
 
 #include <gtest/gtest.h>
 
 #include <nel/misc/file.h>
+#include <nel/3d/landscape.h>
 #include <nel/pipeline/asset_paths.h>
 
 #include "doc/document.h"
@@ -77,6 +79,27 @@ protected:
 		QString error;
 		EXPECT_TRUE(session.useProject(QString::fromStdString(m_Root), QString::fromStdString(m_Graphics), &error)) << error.toStdString();
 		CDocument *doc = session.open(QString::fromStdString(m_Graphics + rel), OpenBlocking);
+		EXPECT_TRUE(doc && doc->isLoaded()) << rel << ": " << (doc ? doc->lastMessage().toStdString() : std::string());
+		return doc && doc->isLoaded() ? doc : nullptr;
+	}
+
+	/// A copy of a file of the graphics folder in a folder of the test, opened: it takes edits and a save.
+	CDocument *openCopy(CSession &session, const CScratchDir &scratch, const char *rel, std::string &copy)
+	{
+		session.setProbing(false);
+		QString error;
+		EXPECT_TRUE(session.useProject(QString::fromStdString(m_Root), QString::fromStdString(m_Graphics), &error)) << error.toStdString();
+		copy = scratch.dir() + NLMISC::CFile::getFilename(rel);
+		if (NLMISC::CFile::fileExists(copy))
+			NLMISC::CFile::deleteFile(copy);
+		if (NLMISC::CFile::fileExists(copy + ".bak"))
+			NLMISC::CFile::deleteFile(copy + ".bak");
+		if (!NLMISC::CFile::copyFile(copy, m_Graphics + rel))
+		{
+			ADD_FAILURE() << "cannot copy " << rel;
+			return nullptr;
+		}
+		CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
 		EXPECT_TRUE(doc && doc->isLoaded()) << rel << ": " << (doc ? doc->lastMessage().toStdString() : std::string());
 		return doc && doc->isLoaded() ? doc : nullptr;
 	}
@@ -262,6 +285,185 @@ TEST_F(CUTMtledDocZones, TheDirectZoneProcessExportsTheFirstPatch)
 		EXPECT_TRUE(nodes[i]->ExportText.contains("writes the first patch of the scene only ('193_EE')")) << nodes[i]->ExportText.toStdString();
 		EXPECT_FALSE(doc->zones()[i].Patches.empty());
 	}
+}
+
+// The direct zone process takes the number of the zone it writes from the name of its patch, and leaves out a patch whose
+// name gives none. The rename of a patch says what the export then writes, with the cells of the zone numbers and what the
+// export says of the name; the zones of the document and the words of the patch nodes follow the rename, its undo and its
+// redo without a load; and what the document says then is what the zone exporter makes of the saved file
+TEST_F(CUTMtledDocZones, ARenameOfAPatchSaysTheZoneTheExportWritesAndTheZonesFollow)
+{
+	CScratchDir scratch("doc_zones_rename");
+	CSession session;
+	std::string copy;
+	CDocument *doc = openCopy(session, scratch, ZONE_DIRECT, copy);
+	ASSERT_TRUE(doc);
+	ASSERT_EQ(doc->zones().size(), 4u);
+	const TSceneNodeId first = doc->zones()[0].SceneNode;
+	ASSERT_EQ("193_EE", doc->sceneNode(first)->Name.toStdString());
+	// (200_AB: (200 - 1) * 256 + (A - A) * 26 + (B - A + 1) - 1, the name of no patch of the file)
+	const sint32 was = 192 * 256 + 4 * 26 + 4, moved = 199 * 256 + 1;
+	ASSERT_EQ(was, doc->zones()[0].ZoneId);
+	const QString lead = "The zone export takes the number of the zone it writes from the name of its patch: renamed to '%1', it %2";
+	QString error;
+	// the rename and its check say the same; the zones follow with the rebuild
+	const auto rename = [&](const QString &name) {
+		QStringList checked, said;
+		EXPECT_TRUE(doc->checkSceneNodeRename(first, name, &error, nullptr, &checked)) << error.toStdString();
+		EXPECT_TRUE(doc->renameSceneNode(first, name, &error, &said)) << error.toStdString();
+		EXPECT_EQ(checked.join("\n").toStdString(), said.join("\n").toStdString());
+		EXPECT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		return said;
+	};
+	// the patches the document says the zone export writes a zone of
+	const auto written = [&]() {
+		std::vector<size_t> zones;
+		for (size_t z = 0; z < doc->zones().size(); ++z)
+			if (doc->sceneNode(doc->zones()[z].SceneNode)->Export & ExportZone)
+				zones.push_back(z);
+		return zones;
+	};
+	// what the zone exporter makes of the file as saved is what the document says: the zone of the patch it says the export
+	// writes, byte for byte, or no zone
+	const auto expectTheExporterAgrees = [&](const char *tag) {
+#ifdef MTLED_ZONE_EXPORT_EXE
+		QString saveError;
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &saveError)) << saveError.toStdString();
+		const QString out = QString::fromStdString(scratch.dir()) + tag + ".zone";
+		QFile::remove(out);
+		QString output;
+		const int rc = runProgram(MTLED_ZONE_EXPORT_EXE, QStringList() << "--zone" << out << QString::fromStdString(copy), &output);
+		const std::vector<size_t> zones = written();
+		if (zones.empty())
+		{
+			EXPECT_EQ(2, rc) << tag << ": " << output.toStdString();
+			EXPECT_FALSE(QFileInfo::exists(out)) << tag;
+			return;
+		}
+		ASSERT_EQ(1u, zones.size()) << tag;
+		ASSERT_EQ(0, rc) << tag << ": " << output.toStdString();
+		ASSERT_TRUE(doc->zones()[zones[0]].Exported) << tag << ": the zone the export writes is shown as authored";
+		EXPECT_TRUE(zoneBytes(doc->zones()[zones[0]]) == fileBytes(out)) << tag << ": the zone of the document is not the exporter's";
+#else
+		(void)tag;
+#endif
+	};
+
+	// another zone name: the same patch, written as the zone of another cell
+	{
+		const QStringList said = rename("200_AB");
+		EXPECT_EQ(lead.arg("200_AB",
+		                  QString("writes the zone of '193_EE' under zone number %1 (cell 200_AB) in place of %2 (cell 193_EE), which to the landscape is the "
+		                          "zone of another cell.")
+		                      .arg(moved)
+		                      .arg(was))
+		              .toStdString(),
+		    said.join("\n").toStdString());
+		EXPECT_TRUE(doc->zones()[0].Exported);
+		EXPECT_EQ(moved, doc->zones()[0].ZoneId);
+		const SSceneNode *n = doc->sceneNode(first);
+		EXPECT_TRUE(n->Export & ExportZone) << n->ExportText.toStdString();
+		EXPECT_TRUE(n->ExportText.contains(QString("the zone the export writes (zone number %1, from the patch's name)").arg(moved))) << n->ExportText.toStdString();
+		expectTheExporterAgrees("moved");
+		// undone and done again
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_EQ(was, doc->zones()[0].ZoneId);
+		EXPECT_TRUE(n->ExportText.contains(QString("zone number %1, from the patch's name").arg(was))) << n->ExportText.toStdString();
+		doc->undoStack()->redo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_EQ(moved, doc->zones()[0].ZoneId);
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_EQ(std::vector<size_t>(1, 0), written());
+	}
+
+	// a name that gives no zone number: the export leaves the patch out with an error, and writes the next patch whose name
+	// gives one, or no zone
+	{
+		const std::vector<const SSceneNode *> nodes = patchNodes(*doc);
+		int next = -1, nextId = 0;
+		for (size_t z = 1; z < nodes.size() && next < 0; ++z)
+			if (MAXZONE::zoneIdFromName(nodes[z]->Name.toStdString(), nextId))
+				next = (int)z;
+		const QString nextName = next >= 0 ? nodes[next]->Name : QString();
+		const QStringList said = rename("main_patch");
+		ASSERT_EQ(1, said.size()) << said.join("\n").toStdString();
+		const QString gone = QString("no longer writes the zone of '193_EE' (zone number %1, cell 193_EE)").arg(was);
+		const QString says = " It then says: The name of the patch 'main_patch' gives no zone number (a zone is named like 193_EE).";
+		if (next >= 0)
+		{
+			std::string cell;
+			NL3D::CLandscape::buildZoneName(nextId, cell);
+			EXPECT_EQ((lead.arg("main_patch", QString("%1 and writes the zone of '%2' (zone number %3, cell %4).").arg(gone, nextName).arg(nextId).arg(QString::fromStdString(cell))) + says).toStdString(),
+			    said[0].toStdString());
+			EXPECT_EQ(std::vector<size_t>(1, (size_t)next), written());
+			EXPECT_EQ(nextId, doc->zones()[next].ZoneId);
+			EXPECT_TRUE(nodes[next]->ExportText.contains(QString("the zone the export writes (zone number %1, from the patch's name)").arg(nextId))) << nodes[next]->ExportText.toStdString();
+		}
+		else
+		{
+			EXPECT_EQ((lead.arg("main_patch", gone + ", and writes no zone of this file.") + says + " No patch of the scene is exported as a zone.").toStdString(),
+			    said[0].toStdString());
+			EXPECT_TRUE(written().empty());
+		}
+		EXPECT_FALSE(doc->zones()[0].Exported);
+		const SSceneNode *n = doc->sceneNode(first);
+		EXPECT_FALSE(n->Export & ExportZone) << n->ExportText.toStdString();
+		EXPECT_TRUE(n->ExportText.contains("no zone: the name of the patch gives no zone number (a zone is named like 193_EE), so the export leaves it out")) << n->ExportText.toStdString();
+		expectTheExporterAgrees("unnumbered");
+		// undone: the first patch is the zone again
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_EQ(std::vector<size_t>(1, 0), written());
+		EXPECT_TRUE(doc->zones()[0].Exported);
+		EXPECT_EQ(was, doc->zones()[0].ZoneId);
+		// and a name that gives the number again, from none: the export writes the patch again
+		doc->undoStack()->redo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		const QStringList back = rename("193_EE");
+		ASSERT_EQ(1, back.size()) << back.join("\n").toStdString();
+		EXPECT_TRUE(back[0].startsWith(lead.arg("193_EE", QString()))) << back[0].toStdString();
+		EXPECT_TRUE(back[0].contains(QString("writes the zone of 'main_patch' (zone number %1, cell 193_EE)").arg(was))) << back[0].toStdString();
+		EXPECT_FALSE(back[0].contains("It then says")) << back[0].toStdString();
+		EXPECT_EQ(std::vector<size_t>(1, 0), written());
+	}
+	session.close(doc);
+}
+
+// The ligo export leaves out a patch named as one of its markers: the rename of the patch of a brick to such a name says
+// that the brick is no longer written, the zone of the document goes with the rebuild, and comes back with the undo
+TEST_F(CUTMtledDocZones, ARenameToTheNameOfAMarkerSaysTheBrickTheExportNoLongerWrites)
+{
+	CScratchDir scratch("doc_zones_marker");
+	CSession session;
+	std::string copy;
+	CDocument *doc = openCopy(session, scratch, ZONE_PLAIN, copy);
+	ASSERT_TRUE(doc);
+	ASSERT_EQ(doc->zones().size(), 1u);
+	const TSceneNodeId patch = doc->zones()[0].SceneNode;
+	const QString name = doc->sceneNode(patch)->Name;
+	QString error;
+	QStringList said;
+	// (another name of a patch is nothing to the ligo export, which names a brick after the file)
+	ASSERT_TRUE(doc->checkSceneNodeRename(patch, "another_patch", &error, nullptr, &said)) << error.toStdString();
+	EXPECT_TRUE(said.isEmpty()) << said.join("\n").toStdString();
+	ASSERT_TRUE(doc->renameSceneNode(patch, "[NELLIGO] marker", &error, &said)) << error.toStdString();
+	EXPECT_EQ(QString("Renamed to '[NELLIGO] marker', the zone export no longer writes the brick 'jungle-1' of the patch '%1', and writes no brick of this file.")
+	              .arg(name)
+	              .toStdString(),
+	    said.join("\n").toStdString());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->zones().empty());
+	EXPECT_FALSE(doc->sceneNode(patch)->Export & ExportZone) << doc->sceneNode(patch)->ExportText.toStdString();
+	EXPECT_TRUE(doc->sceneNode(patch)->ExportText.contains("no zone: the export does not take this patch")) << doc->sceneNode(patch)->ExportText.toStdString();
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	ASSERT_EQ(doc->zones().size(), 1u);
+	EXPECT_TRUE(doc->zones()[0].Exported);
+	EXPECT_EQ(patch, doc->zones()[0].SceneNode);
+	EXPECT_TRUE(doc->sceneNode(patch)->Export & ExportZone) << doc->sceneNode(patch)->ExportText.toStdString();
+	session.close(doc);
 }
 
 TEST_F(CUTMtledDocZones, ACityBrickHasItsZoneBesideItsShapes)

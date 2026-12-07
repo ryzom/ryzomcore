@@ -32,6 +32,7 @@
 #include "ui/lighting_panel.h"
 #include "shared_widgets/command_log.h"
 #include "ui/messages_panel.h"
+#include "ui/node_page.h"
 #include "theme.h"
 #include "ui/session_controller.h"
 #include "viewport/lightmap_preview.h"
@@ -58,6 +59,7 @@
 #include <QStatusBar>
 #include <QTabBar>
 #include <QToolButton>
+#include <QUndoStack>
 
 #include <algorithm>
 #include <cstdlib>
@@ -558,6 +560,50 @@ TEST(CUTMtledZones, aLandscapeLightingThatCannotStartFailsWithTheReason)
 
 /// The tabs under the view for review: the messages of a scene of zones without its tile bank and of the jungle zone with its
 /// bank, then the log, in the light and the dark theme
+// The zones of the view follow the rename of a patch, without a load: the patch of a brick renamed to the name of a marker
+// of the ligo export, which that export leaves out, has no zone in the view any more, and its Export line says so; the
+// undo gives the zone back, and the view shows it again
+TEST(CUTMtledZones, theZonesOfTheViewFollowTheRenameOfAPatch)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(PlainZone, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(PlainZone, error)) << error.toStdString();
+	f.settle(300);
+	NLMTLDOC::CDocument *doc = f.document();
+	CSceneBinding *view = f.controller()->scene();
+	quint32 patch = 0;
+	const quint32 zone = firstZone(f, patch);
+	ASSERT_NE(0u, patch);
+	ASSERT_NE(0u, view->instanceOfNode(zone)) << "the view shows the zone of the brick";
+	CNodePage *page = f.window()->nodePage();
+	f.window()->setEditPage(CMainWindow::PageNode);
+	f.controller()->selectNodes(std::vector<quint32>(1, patch));
+	f.settle(200);
+	EXPECT_TRUE(page->exportLabel()->text().contains("the zone brick 'jungle-1' the export writes")) << page->exportLabel()->text().toStdString();
+
+	// (the fixture answers the question of the page with yes)
+	ASSERT_TRUE(page->requestRename("[NELLIGO] marker"));
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_TRUE(doc->zones().empty());
+	EXPECT_EQ(0u, view->instanceOfNode(zone)) << "the view still shows the zone of a patch the export leaves out";
+	EXPECT_TRUE(page->exportLabel()->text().contains("no zone: the export does not take this patch")) << page->exportLabel()->text().toStdString();
+
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	ASSERT_EQ(1u, doc->zones().size());
+	EXPECT_NE(0u, view->instanceOfNode(zone)) << "the view does not show the zone the undo gave back";
+	EXPECT_TRUE(page->exportLabel()->text().contains("the zone brick 'jungle-1' the export writes")) << page->exportLabel()->text().toStdString();
+	EXPECT_FALSE(doc->isDirty());
+}
+
 TEST(CUTMtledZones, reviewPicturesOfTheMessagesAndTheLog)
 {
 	const char *files[] = { NoBank, PlainZone };

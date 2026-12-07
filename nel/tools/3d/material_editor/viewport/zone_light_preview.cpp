@@ -286,12 +286,29 @@ CZoneLightPreview::~CZoneLightPreview()
 void CZoneLightPreview::setDocument(IEditorDocument *document)
 {
 	cancel();
+	if (m_Document)
+		disconnect(m_Document.data(), &IEditorDocument::zonesChanged, this, &CZoneLightPreview::onZonesChanged);
 	m_Document = document;
+	if (document)
+		connect(document, &IEditorDocument::zonesChanged, this, &CZoneLightPreview::onZonesChanged);
 	m_On = false;
 	m_Status = SStatus();
 	m_Core->setLandscapeStaticLighting(false);
 	onLightingChanged();
 	// whether the Lightmaps switch has zones to light follows the model shown, whether the switch is on or not
+	emit changed();
+}
+
+void CZoneLightPreview::onZonesChanged()
+{
+	// the view shows the zones of the model as they are now, unlit (CSceneBinding made them again): a calculation that
+	// runs, and the lumels of one that ended, are of the zones before, so the zones are lit again where the switch is on
+	cancel();
+	m_Core->setLandscapeStaticLighting(false);
+	m_On = false;
+	m_Status = SStatus();
+	onLightingChanged();
+	// (whether the Lightmaps switch has zones to light follows the zones of the model)
 	emit changed();
 }
 

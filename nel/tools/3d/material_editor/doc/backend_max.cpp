@@ -39,6 +39,7 @@
 #include <nel/misc/ucstring.h>
 #include <nel/misc/utf_string_view.h>
 #include <nel/3d/animation.h>
+#include <nel/3d/landscape.h>
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
@@ -943,9 +944,20 @@ private:
 	IPatchEvalMessages *m_Before;
 };
 
+/// Whether a line of the zone export says that the name of a patch gives no zone number, with the name
+bool patchWithoutZoneNumber(const QString &line, QString &patch)
+{
+	const QRegularExpressionMatch m = QRegularExpression("cannot derive zone id from node name '(.*)'").match(line);
+	if (!m.hasMatch())
+		return false;
+	patch = m.captured(1);
+	return true;
+}
+
 SProblem zoneExportMessage(const std::string &line)
 {
 	QString text = fromUtf8(line);
+	QString unnumbered;
 	TSeverity severity = SeverityInfo;
 	if (text.startsWith("ERROR: "))
 	{
@@ -966,8 +978,8 @@ SProblem zoneExportMessage(const std::string &line)
 		text = QString("A patch cannot be mirrored or rotated with the tile bank");
 	else if (text.contains("zone template build failed"))
 		text = QString("The outline of the patch does not fit the 160 m cells of a brick");
-	else if ((m = QRegularExpression("cannot derive zone id from node name '(.*)'").match(text)).hasMatch())
-		text = QString("The name of the patch '%1' gives no zone number (a zone is named like 193_EE)").arg(m.captured(1));
+	else if (patchWithoutZoneNumber(text, unnumbered))
+		text = QString("The name of the patch '%1' gives no zone number (a zone is named like 193_EE)").arg(unnumbered);
 	else if (text.contains("no zone found in project"))
 		text = QString("No patch of the scene is exported as a zone");
 	else if (text.contains("no NelPatchMesh to export"))
@@ -981,43 +993,64 @@ SProblem zoneExportMessage(const std::string &line)
 
 } // namespace
 
-void CMaxBackend::readZones(SLoadResult &result)
+/// The zone export of a scene of the file as the zone process of the file runs it: the ligo export for a file named
+/// after a brick (MAXZONE::ligoProtocol), else the direct zone process, which takes the number of its zone from the name
+/// of the patch it writes; with the patch nodes it meets and what it says
+struct CMaxBackend::SZoneRun
 {
-	using PIPELINE::MAX::BUILTIN::CNodeImpl;
-	m_ZoneExports.clear();
-	std::vector<MAXZONE::SPatchNode> patchNodes;
-	MAXZONE::collectPatchNodes(*m_Scene.Scene, patchNodes);
-	if (patchNodes.empty())
+	/// The name of the file without its extension, which the ligo export names its bricks after
+	std::string Base;
+	MAXZONE::TLigoProtocol Protocol = MAXZONE::LigoNone;
+	/// The tile bank the symmetry and the rotation of a brick need; empty when it is not found
+	QString Bank;
+	std::vector<MAXZONE::SPatchNode> PatchNodes;
+	std::vector<MAXZONE::SExportedZone> Exported;
+	MAXZONE::TZoneMessages Messages;
+	/// The exit code of the tool
+	int Rc = 0;
+};
+
+void CMaxBackend::runZoneExport(PIPELINE::MAX::CScene &scene, SZoneRun &run) const
+{
+	run = SZoneRun();
+	run.Base = NLMISC::CFile::getFilenameWithoutExtension(toUtf8(m_Context.Path));
+	run.Protocol = MAXZONE::ligoProtocol(run.Base);
+	MAXZONE::collectPatchNodes(scene, run.PatchNodes);
+	if (run.PatchNodes.empty())
 		return;
-	// what the evaluation of the patches substitutes, said with the load
-	CZoneEvalMessages evalMessages;
-	std::unique_ptr<CZoneEvalScope> evalScope(new CZoneEvalScope(&evalMessages));
-	// the export as the zone processes run it: the ligo export for a file named after a brick, else the zone
-	// process; the tile bank for the symmetry and the rotation of a brick
-	const std::string base = NLMISC::CFile::getFilenameWithoutExtension(toUtf8(m_Context.Path));
-	const MAXZONE::TLigoProtocol protocol = MAXZONE::ligoProtocol(base);
-	const SZoneBankPlace bank = findZoneBank(m_Context.Graphics, m_Context.Path);
-	std::vector<MAXZONE::SExportedZone> exported;
-	MAXZONE::TZoneMessages messages;
-	int rc = 0;
-	if (protocol != MAXZONE::LigoNone)
+	run.Bank = findZoneBank(m_Context.Graphics, m_Context.Path).Path;
+	if (run.Protocol != MAXZONE::LigoNone)
 	{
 		NLLIGO::CLigoConfig config;
 		config.CellSize = 160.f;
 		config.Snap = 1.f;
-		rc = MAXZONE::buildLigoZones(base, *m_Scene.Scene, config, toUtf8(bank.Path), exported, messages);
+		run.Rc = MAXZONE::buildLigoZones(run.Base, scene, config, toUtf8(run.Bank), run.Exported, run.Messages);
 	}
 	else
 	{
 		MAXZONE::SExportedZone zone;
-		rc = MAXZONE::buildDirectZone(*m_Scene.Scene, toUtf8(bank.Path), -1, zone, messages);
-		if (rc == 0)
-			exported.push_back(zone);
+		run.Rc = MAXZONE::buildDirectZone(scene, toUtf8(run.Bank), -1, zone, run.Messages);
+		if (run.Rc == 0)
+			run.Exported.push_back(zone);
 	}
-	for (const std::string &line : messages)
-		result.Messages.push_back(zoneExportMessage(line));
+}
 
-	for (const MAXZONE::SPatchNode &patch : patchNodes)
+void CMaxBackend::describeZones(const SZoneRun &run, std::vector<SDocZone> &zones, std::map<const INode *, SZoneExport> &exports,
+    std::vector<SProblem> &messages) const
+{
+	const std::string &base = run.Base;
+	const MAXZONE::TLigoProtocol protocol = run.Protocol;
+	const std::vector<MAXZONE::SExportedZone> &exported = run.Exported;
+	const int rc = run.Rc;
+	// the patches the direct zone process left out for their names, as it says them
+	std::set<QString> unnumbered;
+	for (const std::string &line : run.Messages)
+	{
+		QString patch;
+		if (patchWithoutZoneNumber(fromUtf8(line), patch))
+			unnumbered.insert(patch);
+	}
+	for (const MAXZONE::SPatchNode &patch : run.PatchNodes)
 	{
 		const MAXZONE::SExportedZone *zone = nullptr;
 		for (const MAXZONE::SExportedZone &z : exported)
@@ -1039,9 +1072,9 @@ void CMaxBackend::readZones(SLoadResult &result)
 			std::string error;
 			if (!MAXZONE::buildAuthoredPatches(patch.Node, 0, doc.Patches, error))
 			{
-				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 				    QString("The patch '%1' gives no zone to show: %2.").arg(doc.Name, fromUtf8(error))));
-				result.Messages.back().Node = doc.Name;
+				messages.back().Node = doc.Name;
 				doc.Patches.clear();
 			}
 		}
@@ -1071,12 +1104,17 @@ void CMaxBackend::readZones(SLoadResult &result)
 			// the symmetry and the rotation of a brick need the tile bank, which the build gives
 			const bool turned = APPDATA::getScriptAppDataInt(patch.Node, NEL3D_APPDATA_ZONE_SYMMETRY, 0) != 0
 			    || APPDATA::getScriptAppDataInt(patch.Node, NEL3D_APPDATA_ZONE_ROTATE, 0) != 0;
-			if (turned && bank.Path.isEmpty())
+			if (turned && run.Bank.isEmpty())
 				what.Text = QString("no zone shown as exported: mirroring or rotating it needs the tile bank, which was not found; shown dimmed");
 			else if (protocol == MAXZONE::LigoTransition)
 				what.Text = QString("no zone: the export makes no brick of it (see the load messages); shown dimmed");
 			else
 				what.Text = QString("no zone: the export fails on this brick (see the load messages); shown dimmed");
+		}
+		else if (protocol == MAXZONE::LigoNone && unnumbered.count(fromUtf8(ucstring(patch.Node->userName()).toUtf8())))
+		{
+			// (the direct zone process leaves it out, as it says, and goes on to the next patch)
+			what.Text = QString("no zone: the name of the patch gives no zone number (a zone is named like 193_EE), so the export leaves it out; shown dimmed");
 		}
 		else if (protocol == MAXZONE::LigoNone && !exported.empty())
 		{
@@ -1092,21 +1130,39 @@ void CMaxBackend::readZones(SLoadResult &result)
 		QString broken;
 		if (!doc.Patches.empty() && !checkZonePatches(doc.Patches, doc.ZoneId, broken))
 		{
-			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("The patch '%1' cannot be shown: %2. Repair it in 3ds Max.").arg(fromUtf8(ucstring(patch.Node->userName()).toUtf8()), broken)));
-			result.Messages.back().Node = fromUtf8(ucstring(patch.Node->userName()).toUtf8());
+			messages.back().Node = fromUtf8(ucstring(patch.Node->userName()).toUtf8());
 			doc.Patches.clear();
 		}
 		if (doc.Patches.empty())
 			what.Text += QString(", not shown");
-		what.Zone = result.Zones.size();
-		result.Zones.push_back(doc);
-		m_ZoneExports[patch.Node] = what;
+		what.Zone = zones.size();
+		zones.push_back(doc);
+		exports[patch.Node] = what;
 	}
-	evalScope.reset();
+}
+
+void CMaxBackend::readZones(SLoadResult &result)
+{
+	using PIPELINE::MAX::BUILTIN::CNodeImpl;
+	m_ZoneExports.clear();
+	// the export as the zone processes run it, and what the evaluation of the patches substitutes, said with the load
+	CZoneEvalMessages evalMessages;
+	{
+		CZoneEvalScope evalScope(&evalMessages);
+		SZoneRun run;
+		runZoneExport(*m_Scene.Scene, run);
+		if (run.PatchNodes.empty())
+			return;
+		for (const std::string &line : run.Messages)
+			result.Messages.push_back(zoneExportMessage(line));
+		describeZones(run, result.Zones, m_ZoneExports, result.Messages);
+	}
 	result.Messages.insert(result.Messages.end(), evalMessages.Problems.begin(), evalMessages.Problems.end());
 
 	// the tile bank the view draws them with, made from its source
+	const SZoneBankPlace bank = findZoneBank(m_Context.Graphics, m_Context.Path);
 	QString problem = bank.Problem;
 	if (!bank.Path.isEmpty())
 	{
@@ -2260,12 +2316,14 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		}
 		m_ScenePropsPending.clear();
 	}
-	// ... and the names of its nodes as the document has them
+	// ... and the names of its nodes as the document has them (the name of a patch is one the zone export reads)
 	std::set<const INode *> renamedNodes;
+	bool patchRenamed = false;
 	for (std::set<TSceneNodeId>::const_iterator it = m_SceneNamesPending.begin(); it != m_SceneNamesPending.end(); ++it)
 	{
 		CNodeImpl *to = *it - 1 < m_SceneNodeObjects.size() ? dynamic_cast<CNodeImpl *>(m_SceneNodeObjects[*it - 1]) : nullptr;
 		const SSceneNode *s = document.sceneNode(*it);
+		patchRenamed = patchRenamed || (s && s->Kind == SceneNodePatch);
 		std::string why;
 		if (!to || !s)
 			why = "the node is not in the scene";
@@ -2279,8 +2337,13 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	}
 	m_SceneNamesPending.clear();
 	for (size_t i = 0; i < request.Renamed.size(); ++i)
-		if (request.Renamed[i] != NoSceneNode && request.Renamed[i] - 1 < m_SceneNodeObjects.size())
-			renamedNodes.insert(m_SceneNodeObjects[request.Renamed[i] - 1]);
+	{
+		if (request.Renamed[i] == NoSceneNode || request.Renamed[i] - 1 >= m_SceneNodeObjects.size())
+			continue;
+		renamedNodes.insert(m_SceneNodeObjects[request.Renamed[i] - 1]);
+		const SSceneNode *s = document.sceneNode(request.Renamed[i]);
+		patchRenamed = patchRenamed || (s && s->Kind == SceneNodePatch);
+	}
 	// the nodes as the build reads them now
 	MAXSHAPE::SSceneNodes sceneNodes;
 	MAXSHAPE::collectSceneNodes(m_Scene.Scene->container(), sceneNodes);
@@ -2543,6 +2606,10 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 			updates.push_back(TShapeUpdate((int)s, d));
 		}
 	}
+	// what the zone export makes of the patch nodes follows the name of a patch: the direct zone process takes the number
+	// of its zone from it, and each zone process leaves a patch out for its name
+	if (patchRenamed)
+		rereadZones(result);
 	// what the export makes of the nodes now
 	if (described)
 	{
@@ -2810,6 +2877,98 @@ std::vector<TSceneNodeId> CMaxBackend::morphTargetUsers(const CDocument &documen
 			users.push_back((TSceneNodeId)i + 1);
 	}
 	return users;
+}
+
+void CMaxBackend::rereadZones(SRebuildResult &result)
+{
+	// (what the evaluation of the patches substitutes was said with the load)
+	CZoneEvalMessages evalMessages;
+	CZoneEvalScope evalScope(&evalMessages);
+	SZoneRun run;
+	runZoneExport(*m_Scene.Scene, run);
+	std::map<const INode *, SZoneExport> exports;
+	std::vector<SProblem> messages;
+	result.Zones.clear();
+	describeZones(run, result.Zones, exports, messages);
+	m_ZoneExportOfPlace.clear();
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+	{
+		std::map<const INode *, SZoneExport>::const_iterator zone = exports.find(m_SceneNodeObjects[i]);
+		if (zone == exports.end())
+			continue;
+		m_ZoneExportOfPlace[i] = zone->second;
+		result.Zones[zone->second.Zone].SceneNode = (TSceneNodeId)i + 1;
+	}
+	result.ZonesRead = true;
+}
+
+bool CMaxBackend::zoneExportWithName(const CDocument &document, TSceneNodeId node, const QString &name, SZoneExportByName &zones, QString *reason) const
+{
+	using PIPELINE::MAX::BUILTIN::CNodeImpl;
+	zones = SZoneExportByName();
+	const SSceneNode *s = document.sceneNode(node);
+	CNodeImpl *n = writtenNode(node);
+	// (a node that is no patch is nothing to the zone export under any name)
+	if (!s || s->Kind != SceneNodePatch || !n || !m_Loaded)
+		return true;
+	// the export as it is with the names of the document, then with the node of the file as loaded under the other name,
+	// which is given its own again
+	CZoneEvalMessages evalMessages;
+	CZoneEvalScope evalScope(&evalMessages);
+	SZoneRun now, then;
+	runZoneExport(*m_Loaded->scene(), now);
+	const ucstring had = n->userName();
+	std::string why;
+	if (!n->setUserName(toUtf8(name), why))
+	{
+		if (reason)
+			*reason = QString("The name of '%1' cannot be written into the file: %2.").arg(s->Name, fromUtf8(why));
+		return false;
+	}
+	runZoneExport(*m_Loaded->scene(), then);
+	if (!n->setUserNameUnits(had, why))
+	{
+		// the node no longer has the name the document gives it: the rename is refused, and a save says so
+		const QString line = QString("The name of '%1' could not be put back in the file as loaded, after the zone export was asked what it makes of "
+		                             "the name '%2': %3. The file is not saved in this state: revert it, or load it again.")
+		                         .arg(s->Name, name, fromUtf8(why));
+		if (!m_PropErrors.contains(line))
+			m_PropErrors << line;
+		if (reason)
+			*reason = line;
+		return false;
+	}
+	// the zones each run writes, by the nodes of the document
+	std::map<const CNodeImpl *, TSceneNodeId> idOf;
+	for (size_t i = 0; i < m_SceneNodeIndex.size(); ++i)
+		if (const CNodeImpl *written = writtenNode((TSceneNodeId)i + 1))
+			idOf[written] = (TSceneNodeId)i + 1;
+	const auto writes = [&idOf](const SZoneRun &run, std::vector<SZoneWritten> &out) {
+		for (const MAXZONE::SExportedZone &zone : run.Exported)
+		{
+			SZoneWritten w;
+			std::map<const CNodeImpl *, TSceneNodeId>::const_iterator id = idOf.find(zone.Node);
+			w.Node = id != idOf.end() ? id->second : NoSceneNode;
+			if (zone.Ligo)
+			{
+				w.Brick = fromUtf8(zone.Name);
+			}
+			else
+			{
+				std::string cell;
+				NL3D::CLandscape::buildZoneName(zone.ZoneId, cell);
+				w.ZoneId = zone.ZoneId;
+				w.Cell = fromUtf8(cell);
+			}
+			out.push_back(w);
+		}
+	};
+	writes(now, zones.Now);
+	writes(then, zones.Then);
+	for (const std::string &line : then.Messages)
+		if (std::find(now.Messages.begin(), now.Messages.end(), line) == now.Messages.end())
+			zones.Says << zoneExportMessage(line).Text;
+	return true;
 }
 
 void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &writer, bool apply, QStringList &problems, QStringList &notes,

@@ -522,6 +522,9 @@ bool CDocument::flushRebuild(QString *error)
 		n.Shapes = now.Shapes;
 		described.append(now.Id);
 	}
+	// the zones of the patch nodes as the zone export makes them now (the name of a patch changed)
+	if (rebuilt.ZonesRead)
+		m_Zones = rebuilt.Zones;
 	bool topChanged = false;
 	if (!described.isEmpty() && m_TopLevelFromNodes)
 	{
@@ -532,6 +535,8 @@ bool CDocument::flushRebuild(QString *error)
 	}
 	if (!described.isEmpty())
 		emit sceneNodesChanged(described);
+	if (rebuilt.ZonesRead)
+		emit zonesChanged();
 	if (!indices.isEmpty())
 		emit shapesRebuilt(indices);
 	if (topChanged)
@@ -2806,6 +2811,58 @@ QString instanceShapeNote(const SSceneNode &node, const CNodePropValues &props, 
 	    .arg(node.Name, shape, name, written);
 }
 
+/// What a rename changes for the zone export, in a sentence: the zones it writes with the names of now against those it
+/// would write with the node renamed (IBackend::zoneExportWithName), and what it says of the new name. Empty when it
+/// writes the same.
+QString zoneRenameSentence(const CDocument &document, const SZoneExportByName &zones, const QString &name)
+{
+	const auto nameOf = [&document](TSceneNodeId id) {
+		const SSceneNode *node = document.sceneNode(id);
+		return node ? node->Name : QString("(a node the document does not have)");
+	};
+	const auto find = [](const std::vector<SZoneWritten> &written, TSceneNodeId id) -> const SZoneWritten * {
+		for (const SZoneWritten &zone : written)
+			if (zone.Node == id)
+				return &zone;
+		return nullptr;
+	};
+	const auto words = [&nameOf](const SZoneWritten &zone) {
+		return zone.Brick.isEmpty() ? QString("the zone of '%1' (zone number %2, cell %3)").arg(nameOf(zone.Node), QString::number(zone.ZoneId), zone.Cell)
+		                            : QString("the brick '%1' of the patch '%2'").arg(zone.Brick, nameOf(zone.Node));
+	};
+	QStringList parts;
+	// (the direct zone process numbers its zone; a brick of the ligo export has its name from the file)
+	bool numbered = false;
+	for (const SZoneWritten &was : zones.Now)
+	{
+		numbered = numbered || was.Brick.isEmpty();
+		const SZoneWritten *is = find(zones.Then, was.Node);
+		if (!is || is->Brick != was.Brick)
+			parts << QString("no longer writes %1").arg(words(was));
+		else if (is->ZoneId != was.ZoneId)
+			parts << QString("writes the zone of '%1' under zone number %2 (cell %3) in place of %4 (cell %5), which to the landscape is the zone of another "
+			                 "cell")
+			             .arg(nameOf(was.Node), QString::number(is->ZoneId), is->Cell, QString::number(was.ZoneId), was.Cell);
+	}
+	for (const SZoneWritten &is : zones.Then)
+	{
+		numbered = numbered || is.Brick.isEmpty();
+		const SZoneWritten *was = find(zones.Now, is.Node);
+		if (!was || was->Brick != is.Brick)
+			parts << QString("writes %1").arg(words(is));
+	}
+	if (parts.isEmpty())
+		return QString();
+	QString what = parts.join(" and ");
+	if (zones.Then.empty())
+		what += numbered ? QString(", and writes no zone of this file") : QString(", and writes no brick of this file");
+	QString sentence = numbered ? QString("The zone export takes the number of the zone it writes from the name of its patch: renamed to '%1', it %2.").arg(name, what)
+	                            : QString("Renamed to '%1', the zone export %2.").arg(name, what);
+	if (!zones.Says.isEmpty())
+		sentence += QString(" It then says: %1").arg(zones.Says.join(" "));
+	return sentence;
+}
+
 } // namespace
 
 QString CDocument::sceneNodeRenameUnavailable() const
@@ -3466,7 +3523,19 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 			            .arg(node->Name, group, name);
 	}
 
-	// 7. Other files. An XRef object finds the node it shows by the name of the node, without the case of the letters. The
+	// 7. The zone of a patch. The direct zone process takes the number of the zone it writes from the name of its patch, and
+	// leaves out a patch whose name gives none; each zone process leaves out a patch named as a marker of the ligo export.
+	// The export itself is asked what it writes with the names of now and with the new one, and the difference is said.
+	{
+		SZoneExportByName zones;
+		if (!m_Backend->zoneExportWithName(*this, id, name, zones, &why))
+			return refuse(why.isEmpty() ? QString("The zone export cannot be asked what it makes of the name '%1': the rename is not made.").arg(name) : why);
+		const QString sentence = zoneRenameSentence(*this, zones, name);
+		if (!sentence.isEmpty())
+			said << sentence;
+	}
+
+	// 8. Other files. An XRef object finds the node it shows by the name of the node, without the case of the letters. The
 	// editor opens no other file to look for one, so this is said for every node of a kind whose object the export takes
 	// through an XRef object: geometry, a light, a NeL object, and a node that shows an object of another file itself.
 	if (NLMISC::toLowerAscii(from) != NLMISC::toLowerAscii(to))

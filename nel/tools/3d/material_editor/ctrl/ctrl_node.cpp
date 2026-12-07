@@ -657,7 +657,7 @@ void registerNodeMethods(CEditorCtrl &ctrl)
 	    "what the rename changed for the export beyond the name of the node, a sentence each: a reference by name that named no node or several and "
 	    "names other nodes now (a mesh that a LOD list names loses its own shape), a list of the file that cannot hold a character of the name, an "
 	    "Instance shape that names the shape of the old name, the root or a part of a skeleton, a mesh the node is a morph target of, the files the "
-	    "export writes under the new name, the name of its instance, cluster or dynamic portal in an instance group, and that other files may show "
+	    "export writes under the new name, the name of its instance, cluster or dynamic portal in an instance group, the zone the zone export writes of a patch, and that other files may show "
 	    "the node as an XRef object, which the editor does not see. check: true answers, by the checks of the rename itself, whether it would be "
 	    "taken (allowed) and why not (reason), how many references would follow (references) and the same consequences, without renaming. Answers "
 	    "with the node and its name, the name it had (old_name), whether a step was made (changed: false for the name the node has), the properties "

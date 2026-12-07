@@ -331,6 +331,9 @@ public:
 	/// - the meshes the node is a morph target of (the blend shape and its animation track are named after the target);
 	/// - the files the export names after the node, under their old and new names; the name of the instance, the cluster or
 	///   the dynamic portal of an instance group that the export takes from the node;
+	/// - the zone the zone export writes of a patch: the direct zone process takes the number of the zone from the name of
+	///   its patch and leaves out a patch whose name gives none, and each zone process leaves out a patch named as a marker
+	///   of the ligo export (IBackend::zoneExportWithName runs the export as it is and as it would be);
 	/// - that other files may show the node as an XRef object, which finds it by its name (the editor does not see them).
 	bool renameSceneNode(TSceneNodeId id, const QString &name, QString *error = nullptr, QStringList *consequences = nullptr);
 	/// The name of a node differs from the load or the last save.
@@ -345,7 +348,8 @@ public:
 	/// The shapes of the file, built in memory (the .max shape build or the assimp import and build,
 	/// skinned meshes rigid, lightmapped materials with the normal shader).
 	const std::vector<SDocShape> &shapes() const { return m_Shapes; }
-	/// The landscape zones of the patch nodes (a .max file), as the zone export builds them.
+	/// The landscape zones of the patch nodes (a .max file), as the zone export builds them: read at the load, and again
+	/// after the rename of a patch, whose name the zone export reads (zonesChanged).
 	const std::vector<SDocZone> &zones() const { return m_Zones; }
 	/// The tile bank of the zones, made from its source (doc/landscape.h); null with the reason when not found.
 	const NL3D::CTileBank *zoneBank() const { return m_ZoneBank.get(); }
@@ -587,6 +591,9 @@ signals:
 	/// The lights of the file were read again after properties of a light changed (the rebuild that follows the
 	/// edit): what the backend gives of them (CMaxBackend::fileLights) is as the nodes are now.
 	void fileLightsChanged();
+	/// The zones of the patch nodes (zones) were read again after the rename of a patch, with the rebuild that follows it:
+	/// the zone export takes the number of a zone from the name of its patch, and leaves a patch out for its name.
+	void zonesChanged();
 
 private:
 	friend class CSession;
