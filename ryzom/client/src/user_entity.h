@@ -395,6 +395,8 @@ public:
 	/// Return true if the user is indoor and the CFG want to force the FPV Indoor.
 	bool forceIndoorFPV();
 	bool moveTo() const {return (_MoveToSlot != CLFECOMMON::INVALID_SLOT);}
+	/// The action that runs at the end of the move to an entity (None for a plain move, and without a move)
+	TMoveToAction getMoveToAction() const { return _MoveToAction; }
 	/// Return true if the User is following an entity.
 	bool follow() const {return _FollowMode;}
 	/// set true to resetCameraRot if you want that camera rotation follow

@@ -763,6 +763,104 @@ std::string targetAttention(CLFECOMMON::TCLEntityId slot)
 	return brief;
 }
 
+/// What a walk to a target is for: the action the game runs once the character is there (CUserEntity::moveToAction), as
+/// the line of the context menu or the action that started the walk; empty for a plain walk (a double click, the move
+/// of a world.go_to to an entity)
+const char *walkPurpose(CUserEntity::TMoveToAction action)
+{
+	switch (action)
+	{
+	case CUserEntity::Attack:
+	case CUserEntity::CombatPhrase:
+		return "attack";
+	case CUserEntity::Quarter:
+		return "quarter";
+	case CUserEntity::Loot:
+		return "loot";
+	case CUserEntity::PickUp:
+		return "pick up";
+	case CUserEntity::ExtractRM:
+		return "extract from";
+	case CUserEntity::TradeItem:
+	case CUserEntity::TradeFaction:
+	case CUserEntity::TradeCosmetic:
+		return "trade with";
+	case CUserEntity::TradePhrase:
+		return "train with";
+	case CUserEntity::TradePact:
+		return "buy a pact from";
+	case CUserEntity::TradeTeleport:
+		return "buy a teleport from";
+	case CUserEntity::Mission:
+	case CUserEntity::MissionRing:
+		return "take a mission option of";
+	case CUserEntity::DynamicMission:
+	case CUserEntity::StaticMission:
+		return "see the missions of";
+	case CUserEntity::CreateGuild:
+		return "create a guild with";
+	case CUserEntity::News:
+	case CUserEntity::Talk:
+		return "talk to";
+	case CUserEntity::Mount:
+		return "mount";
+	case CUserEntity::WebPage:
+		return "open the web page of";
+	case CUserEntity::Outpost:
+		return "open the outpost window of";
+	case CUserEntity::BuildTotem:
+		return "build a spire at";
+	default:
+		return "";
+	}
+}
+
+/// The entity a walk to a target or follow mode moves the character to: its target (CUserEntity::applyMotion), nullptr
+/// when it has none or it left the vision (the character then stands where it is until the walk ends)
+CEntityCL *walkEntity()
+{
+	CLFECOMMON::TCLEntityId slot = UserEntity->targetSlot();
+	return slot != CLFECOMMON::INVALID_SLOT && slot < slotCount() ? EntitiesMngr.entity(slot) : nullptr;
+}
+
+/// The entity of a walk to a target or follow mode, for world.self: slot, dataset, name
+CJsonValue walkJson()
+{
+	CJsonValue o = CJsonValue::object();
+	CEntityCL *e = walkEntity();
+	if (e == nullptr)
+		return o.set("note", "no target in vision to go to: the character stands where it is until a movement ends it");
+	o.set("slot", (uint32)UserEntity->targetSlot());
+	if (hasDataset(e))
+		o.set("dataset", (uint32)e->dataSetId());
+	return o.set("name", e->getDisplayName());
+}
+
+/// Whether the walk to a target is the move of the world.go_to under way (defined with the moves)
+bool goToWalks();
+
+/** Ends a walk to a target and follow mode as a player's movement does (a movement or turn key: disableFollow, then a
+ * move to no entity, which drops the action that waited for the walk and its action icon: resetAnyMoveTo). The game
+ * moves and turns the character by them before the autowalk or a turn (CUserEntity::applyMotion), and a walk held by
+ * what is in the way short of its target's place pushes on forever. Returns what it ended, empty for nothing.
+ */
+std::string endPendingWalk()
+{
+	CEntityCL *e = walkEntity();
+	const std::string label = e != nullptr ? entityLabel(e) : std::string("a target no longer in vision");
+	std::string ended;
+	if (UserEntity->moveTo())
+	{
+		const std::string purpose = walkPurpose(UserEntity->getMoveToAction());
+		ended = "the walk to " + (purpose.empty() ? label : purpose + " " + label);
+	}
+	if (UserEntity->follow())
+		ended += (ended.empty() ? "following " : ", and following ") + label;
+	UserEntity->disableFollow();
+	UserEntity->moveTo(CLFECOMMON::INVALID_SLOT, 0.0, CUserEntity::None);
+	return ended;
+}
+
 void methodSelf(CCtrlCall &call)
 {
 	if (!requireInGame(call))
@@ -777,6 +875,19 @@ void methodSelf(CCtrlCall &call)
 	r.set("mode", MBEHAV::modeToString(UserEntity->mode()));
 	r.set("continent", ContinentMngr.getCurrentContinentSelectName());
 	r.set("autowalk", UserControls.autowalkState());
+	// the game runs the character to its target while an action waits for the walk there, and while it follows it
+	if (UserEntity->moveTo())
+	{
+		CJsonValue walk = walkJson();
+		const char *purpose = walkPurpose(UserEntity->getMoveToAction());
+		if (*purpose != 0)
+			walk.set("action", purpose);
+		if (goToWalks())
+			walk.set("by", "world.go_to");
+		r.set("walking_to", walk);
+	}
+	if (UserEntity->follow())
+		r.set("following", walkJson());
 	CLFECOMMON::TCLEntityId target = UserEntity->selection();
 	CEntityCL *t = target != CLFECOMMON::INVALID_SLOT ? EntitiesMngr.entity(target) : nullptr;
 	if (t != nullptr)
@@ -2037,6 +2148,8 @@ public:
 	bool StopWhenAttacked;
 	std::vector<uint> Attackers;
 	uint Attacker;
+	// the walk to a target and the follow mode the move ended as it began (endPendingWalk), for the answer
+	std::string Ended;
 
 	CMoveData(CCtrlCall &call)
 	    : Call(&call)
@@ -2353,6 +2466,11 @@ bool ownEntityMove(const CMoveData &data)
 	return data.ToEntity && !data.Pathing && UserEntity->moveTo() && UserEntity->targetSlot() == data.Slot;
 }
 
+bool goToWalks()
+{
+	return s_Move != nullptr && ownEntityMove(*s_Move);
+}
+
 /// The entities that fight the character: in a fight with it as their target; a player in a fight who selects it (a
 /// team mate healing it) only when hostile (PvP, a duel); an NPC or a creature whether it can be attacked or not
 void listAttackers(std::vector<uint> &slots)
@@ -2411,6 +2529,8 @@ void finishMove(CCtrlCall &call, CMoveData &data, const char *result)
 	if (distance >= 0)
 		r.set("distance", round2(distance));
 	r.set("walked", round2(data.Walked));
+	if (!data.Ended.empty())
+		r.set("ended", data.Ended);
 	if (strcmp(result, "another floor") == 0)
 		r.set("heights", CJsonValue::object().set("character", round2(UserEntity->pos().z)).set("target", round2(targetPos.z)));
 	if (data.ToEntity)
@@ -2502,6 +2622,10 @@ void methodGoTo(CCtrlCall &call)
 		finishMove(*s_Move->Call, *s_Move, "replaced by another world.go_to");
 	}
 	CMoveData *data = new CMoveData(call);
+	// the move is the character's movement, as a player's keys make it: a walk to a target that an action waits for, and
+	// follow mode, end first, as the game would move the character by them instead of the autowalk, and run it to
+	// whatever the move selects
+	data->Ended = endPendingWalk();
 	TTime now = CTime::getLocalTime();
 	// to a point, as near as asked down to 0.2 m (a teleport pad); to an entity, a tolerance around its stop place
 	data->Distance = std::max(toPoint ? 0.2 : 0.5, distance);
@@ -2765,9 +2889,13 @@ void methodStop(CCtrlCall &call)
 	bool ended = s_Move != nullptr;
 	if (ended)
 		finishMove(*s_Move->Call, *s_Move, "stopped by world.stop");
-	UserEntity->resetAnyMoveTo();
+	// a walk to a target and follow mode move the character too
+	const std::string walk = endPendingWalk();
 	UserControls.autowalkState(false);
-	call.reply(CJsonValue::object().set("pos", posJson(UserEntity->pos())).set("ended_go_to", ended));
+	CJsonValue r = CJsonValue::object().set("pos", posJson(UserEntity->pos())).set("ended_go_to", ended);
+	if (!walk.empty())
+		r.set("ended", walk);
+	call.reply(r);
 }
 
 CJsonValue cameraJson();
@@ -2798,6 +2926,8 @@ public:
 	double LastYaw, LastCameraYaw, LastPitch, LastDistance;
 	CVectorD LastPos;
 	uint32 Teleports;
+	// the walk to a target and the follow mode a turn of the character ended as it began (endPendingWalk)
+	std::string Ended;
 
 	CTurnData(CCtrlCall &call, bool face)
 	    : Call(&call)
@@ -2916,6 +3046,8 @@ void finishTurn(CCtrlCall &call, CTurnData &d, const char *interrupted)
 	CJsonValue r = d.Face ? CJsonValue::object().set("heading", degrees(UserEntity->frontYaw())) : cameraJson();
 	if (interrupted != nullptr)
 		r.set("interrupted", interrupted);
+	if (!d.Ended.empty())
+		r.set("ended", d.Ended);
 	call.reply(r);
 }
 
@@ -2928,6 +3060,10 @@ void startTurn(CCtrlCall &call, CTurnData *d)
 		applyTurn(*s_Turn, 1.0, d);
 		finishTurn(*s_Turn->Call, *s_Turn, "replaced by another world.face or camera.set");
 	}
+	// a turn of the character is a player's turn key: it ends a walk to a target and follow mode, which turn the
+	// character toward their target every frame (a world.go_to under way ended them, and its move keeps the heading)
+	if (d->TurnCharacter && s_Move == nullptr)
+		d->Ended = endPendingWalk();
 	if (d->Duration <= 0)
 	{
 		applyTurn(*d, 1.0, nullptr);
@@ -2961,7 +3097,11 @@ void pollTurn(CCtrlCall &call)
 	}
 	if (d.Applied && turnedByPlayer(d))
 	{
-		finishTurn(call, d, "interrupted by the player's mouse or keys");
+		// a walk to a target or follow mode (one a turn of the camera alone leaves on, or one started since) turns the
+		// character toward it every frame, and the camera keeps its heading meanwhile
+		finishTurn(call, d,
+		    UserEntity->moveTo() || UserEntity->follow() ? "interrupted by a walk to the target or follow mode, which turn the character toward it"
+		                                                 : "interrupted by the player's mouse or keys");
 		return;
 	}
 	double t = (double)call.getElapsed() / (double)d.Duration;
@@ -4133,7 +4273,12 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	                                               "target event (get_events: the target, its actions, added and removed).";
 	endpoint.addMethod(newMethod("world.self",
 	    std::string("The character: name, slot, dataset id, position, heading, mode, continent, autowalk, and its target (as world.entities gives an entity) "
-	                "with its actions.")
+	                "with its actions. walking_to while the game runs the character to its target for an action that waits until it is there (an attack with "
+	                "a melee weapon, a context menu line on an entity farther away): slot, dataset and name of the entity, action (attack, talk to, loot, trade "
+	                "with...; absent for a plain walk, as a double click makes), by world.go_to for the client's move of a go_to to an entity; following while "
+	                "the character follows its target (follow mode), with the same entity. Both hold the character to their target over the autowalk and turns: "
+	                "a movement key, world.go_to, world.stop and a world.face that turns the character end them (a note says when the target is out of vision: "
+	                "the character then stands still).")
 	        + s_TargetActionsText,
 	    CCtrlSchema(), true, methodSelf));
 	// how the methods that act on an entity name it
@@ -4181,10 +4326,14 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	        "does not reach the entity on its level, then the client's own move takes over: the entity becomes the target, as a click makes it, and the "
 	        "move stops where the client puts the character for that entity (its size and the character's reach away: distance_to_stop), or within "
 	        "range when given. path false walks in a straight line, sliding along what it meets, and to an entity uses only the client's move. Hostile "
-	        "creatures are not avoided. One move at a time: a second go_to or world.stop ends the first.")
+	        "creatures are not avoided. One move at a time: a second go_to or world.stop ends the first. The move is the character's movement, as a "
+	        "player's movement key makes it: as it begins it ends a walk to the target pending from an action (an attack with a melee weapon, a context "
+	        "menu line on an entity farther away: world.self's walking_to), whose action is dropped, and follow mode, which the game would move the "
+	        "character by instead (ended in the answer says which).")
 	        + s_EntityIds
 	        + " The answer: result, pos, distance (on the ground), walked (the metres the character covered on the ground, in all; with elapsed_ms its speed: "
-	          "about 6 m/s running), entity (slot, dataset and name of the one moved to), heights (of the character and the "
+	          "about 6 m/s running), ended (what the move ended as it began: the walk to attack, talk to, loot... an entity, or following one), entity (slot, "
+	          "dataset and name of the one moved to), heights (of the character and the "
 	          "target, for another floor), attacker (as world.entities gives it), and path when one was planned: search (surfaces: PACS found a way; "
 	          "straight: it did not, or the move needed none; none: no collision data), complete (the plan reaches its end), why (what stopped it short), "
 	          "held_by (for wedged), length (of the last plan, from where the character was when it was made: after a replan or a leg it is only the rest of the "
@@ -4215,12 +4364,17 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	                                       "regardless.")
 	        .boolean("details", "The path in the answer with its points and how it was made."),
 	    false, methodGoTo, pollGoTo, cancelGoTo));
-	endpoint.addMethod(newMethod("world.stop", "Stops a move and the autowalk, and ends a world.go_to under way.", CCtrlSchema(), false, methodStop));
+	endpoint.addMethod(newMethod("world.stop",
+	    "Stops a move and the autowalk, and ends a world.go_to under way (ended_go_to), a walk to the target pending from an action (whose action is dropped) "
+	    "and follow mode (ended says which).",
+	    CCtrlSchema(), false, methodStop));
 	endpoint.addMethod(newMethod("world.face",
 	    std::string("Turns the character toward an entity, a point (x, y) or a heading in degrees, and the camera with it unless keep_camera. The turn takes "
 	                "duration_ms (300 by default, eased in and out as a player's mouse turns it; 0 for at once) and the call answers when it is done. Another "
-	                "world.face or camera.set ends it (interrupted); so do the player's mouse or keys turning the character or the camera, and a teleport; during "
-	                "a world.go_to the character's heading is the move's (the camera still turns). Fails when the character leaves the game during the turn.")
+	                "world.face or camera.set ends it (interrupted); so do the player's mouse or keys turning the character or the camera, a walk to the target "
+	                "or follow mode turning the character toward it, and a teleport; during a world.go_to the character's heading is the move's (the camera "
+	                "still turns). Turning the character ends a walk to the target pending from an action (whose action is dropped) and follow mode, as a "
+	                "player's turn key does (ended says which). Fails when the character leaves the game during the turn.")
 	        + s_EntityIds,
 	    CCtrlSchema()
 	        .integer("dataset", "The entity's dataset id.")
@@ -4236,7 +4390,8 @@ void registerWorldMethods(CCtrlEndpoint &endpoint)
 	endpoint.addMethod(newMethod("camera.get", "The camera: heading, its offset from the character's heading, pitch, distance, first person, position.", CCtrlSchema(), true,
 	    methodCameraGet));
 	endpoint.addMethod(newMethod("camera.set",
-	    "Sets the camera as the player moves it: pitch (degrees, up positive), distance (metres), offset from the character's heading (degrees), look_at {x, y} (turns the character), or reset "
+	    "Sets the camera as the player moves it: pitch (degrees, up positive), distance (metres), offset from the character's heading (degrees), look_at {x, y} (turns the character, "
+	    "which ends a walk to the target and follow mode as world.face does: ended), or reset "
 	    "(behind the character, level: for a camera that started pitched up). The distance follows the mouse wheel's rules: the view from behind, from the shortest the configuration allows "
 	    "to the longest the place allows, and refused inside a building that keeps the view from the eyes. The change takes duration_ms (300 by default, eased in and out; 0 for at once) "
 	    "and the call answers when it is done. Another world.face or camera.set ends it (interrupted: the axes it does not change are put where they were going); so do the player's "
