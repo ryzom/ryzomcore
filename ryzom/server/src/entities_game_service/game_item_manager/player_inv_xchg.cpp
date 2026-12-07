@@ -371,12 +371,7 @@ bool CExchangeView::isOfferHeld()
 		else
 		{
 			// the quantities offered from this bag slot, by this exchange slot and any other
-			uint32 offered = 0;
-			for (uint j = 0; j < NbExchangeSlots; j++)
-			{
-				if (_ExchangeSlots[j].BagSlot == exchangeSlot.BagSlot)
-					offered += _ExchangeSlots[j].Quantity;
-			}
+			const uint32 offered = getOfferedQuantity(exchangeSlot.BagSlot);
 			if (item->getStackSize() < offered)
 				reason = "the stack holds fewer than offered";
 			else if (item->getLockCount() < offered)
@@ -392,6 +387,31 @@ bool CExchangeView::isOfferHeld()
 	}
 
 	return true;
+}
+
+// ****************************************************************************
+uint32 CExchangeView::getOfferedQuantity(uint32 bagSlot) const
+{
+	uint32 offered = 0;
+	for (uint i = 0; i < NbExchangeSlots; i++)
+	{
+		if (_ExchangeSlots[i].BagSlot == bagSlot)
+			offered += _ExchangeSlots[i].Quantity;
+	}
+	return offered;
+}
+
+// ****************************************************************************
+void CExchangeView::onItemDeleting(uint32 slot)
+{
+	if (slot == INVENTORIES::INVALID_INVENTORY_SLOT || getOfferedQuantity(slot) == 0)
+		return;
+
+	nlinfo("<CExchangeView::onItemDeleting> %s: the item of bag slot %u, offered in the exchange, is deleted: the exchange ends",
+	    getCharacter()->getId().toString().c_str(), slot);
+
+	// this view is unbound and released by the character's exchange, the inventory holds it meanwhile
+	getCharacter()->abortExchangeItemGone();
 }
 
 // ****************************************************************************

@@ -1130,6 +1130,10 @@ public:
 	/// abort the exchange, telling both players why (the reason is this player's)
 	void abortExchange(TExchangeEnd reason = ExchangeEndOtherAction);
 
+	/// an item this player offers is deleted: end the exchange with a player, or the gift to a bot with its bot chat,
+	/// telling the player (and the partner) that an item of it is gone
+	void abortExchangeItemGone();
+
 	/**
 	 * start the bot chat. 
 	 * \return a pointer on the current interlocutor

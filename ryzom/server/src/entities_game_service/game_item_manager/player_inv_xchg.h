@@ -57,6 +57,10 @@ public:
 	virtual void onItemStackSizeChanged(uint32 slot, uint32 previousStackSize) NL_OVERRIDE {}
 	virtual void forceSlotUpdate(uint32 slot) NL_OVERRIDE {}
 
+	/// an item offered from this bag slot is deleted (by a GM command, a Ring scenario taking its items back...): the
+	/// exchange or the gift ends, which gives back the locks of the offer, and the player is told
+	virtual void onItemDeleting(uint32 slot) NL_OVERRIDE;
+
 	/// put an item in exchange
 	bool putItemInExchange(uint32 bagSlot, uint32 exchangeSlot, uint32 quantity);
 	bool putItemInFirstEmptyExchangeSlot(uint32 bagSlot, uint32 quantity);
@@ -92,6 +96,9 @@ public:
 	/// return true if every item offered is still in the bag slot it was offered from, neither held nor worn, with
 	/// the offered quantity still in its stack and locked by the exchange; log what differs otherwise
 	bool isOfferHeld();
+
+	/// return the quantity offered from a bag slot, by all the exchange slots
+	uint32 getOfferedQuantity(uint32 bagSlot) const;
 
 private:
 	/// helper: used to update client when an exchange slot changes

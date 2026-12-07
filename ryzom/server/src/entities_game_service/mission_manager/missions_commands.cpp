@@ -27,6 +27,7 @@
 #include "player_manager/character.h"
 #include "player_manager/player_manager.h"
 #include "player_manager/player.h"
+#include "game_item_manager/player_inv_xchg.h"
 #include "mission_manager/mission_manager.h"
 #include "mission_manager/mission_log.h"
 #include "primitives_parser.h"
@@ -903,10 +904,19 @@ NLMISC_COMMAND(deleteInventoryItems, "Delete items from the bag of a character: 
 				itNeedItems = need_items.find(sheet+":"+NLMISC::toString("%d", item_quality));
 				if (itNeedItems != need_items.end() && (*itNeedItems).second > 0)
 				{
-					nlinfo("Found : %s %d", sheet.c_str(), item_quality);
-					uint32 quantity = std::min((*itNeedItems).second, itemPtr->getStackSize());
-					slots.insert(make_pair(j, quantity));
-					(*itNeedItems).second -= quantity;
+					// What the character offers in an exchange or a gift is deleted (the exchange ends), what an action
+					// in progress (a craft, an item in use) locked is not.
+					uint32 available = itemPtr->getNonLockedStackSize();
+					CExchangeView *exchangeView = c->getExchangeView();
+					if (exchangeView != NULL && itemPtr->getLockCount() > 0)
+						available = std::min(itemPtr->getStackSize(), available + exchangeView->getOfferedQuantity(j));
+					if (available > 0)
+					{
+						nlinfo("Found : %s %d", sheet.c_str(), item_quality);
+						uint32 quantity = std::min((*itNeedItems).second, available);
+						slots.insert(make_pair(j, quantity));
+						(*itNeedItems).second -= quantity;
+					}
 				}
 			}
 		}
@@ -925,7 +935,9 @@ NLMISC_COMMAND(deleteInventoryItems, "Delete items from the bag of a character: 
 		for ( std::map<uint32, uint32>::iterator it = slots.begin(); it != slots.end(); ++it )
 		{
 			nlinfo("Deleting... %d, %d", (*it).first, (*it).second);
-			inventory->deleteStackItem((*it).first, (*it).second);
+			uint32 deleted = inventory->deleteStackItem((*it).first, (*it).second);
+			if (deleted != (*it).second)
+				log.displayNL("ERR: %u of the %u items of bag slot %u deleted", deleted, (*it).second, (*it).first);
 		}
 	}
 

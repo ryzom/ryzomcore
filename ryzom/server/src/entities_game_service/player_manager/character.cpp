@@ -11560,6 +11560,35 @@ void CCharacter::abortExchange(TExchangeEnd reason)
 } // abortExchange //
 
 //-----------------------------------------------
+// abortExchangeItemGone
+//-----------------------------------------------
+void CCharacter::abortExchangeItemGone()
+{
+	if (_ExchangeView == NULL)
+		return;
+
+	if (_CurrentInterlocutor.getType() == RYZOMID::player)
+	{
+		abortExchange(ExchangeEndItemGone);
+		return;
+	}
+
+	// a gift to a bot: the player is told as when the gift is validated without the item, and the gift window closes
+	// with the bot chat, which clears the gift and its exchange
+	if (_CurrentInterlocutor != CEntityId::Unknown)
+	{
+		SM_STATIC_PARAMS_1(params, STRING_MANAGER::bot);
+		params[0].setEIdAIAlias(_CurrentInterlocutor, CAIAliasTranslator::getInstance()->getAIAlias(_CurrentInterlocutor));
+		sendDynamicSystemMessage(_EntityRowId, "EXCHANGE_GIFT_ITEM_GONE", params);
+	}
+	endBotChat();
+
+	// an exchange view without a bot chat (no interlocutor) is released all the same
+	if (_ExchangeView != NULL)
+		resetExchange();
+}
+
+//-----------------------------------------------
 // resetExchange
 //
 //-----------------------------------------------

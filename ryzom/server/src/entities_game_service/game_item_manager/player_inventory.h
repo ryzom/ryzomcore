@@ -138,7 +138,10 @@ public:
 	 *  onItemChanged() with the itc_inserted flag.
 	 */
 	virtual TInventoryOpResult insertItem(CGameItemPtr &item, uint32 slot = INVENTORIES::INSERT_IN_FIRST_FREE_SLOT, bool autoStack = false);
-	/// Delete the nth item from this inventory
+	/** Delete the nth item from this inventory.
+	 *	An exchange that offers the item ends first (see IInventoryView::onItemDeleting). An item of which an action
+	 *	in progress locked a part (a craft, an item in use) is kept, with a warning.
+	 */
 	virtual void deleteItem(uint32 slot);
 	/// Remove the nth item from this inventory
 	virtual CGameItemPtr removeItem(uint32 slot, uint32 quantity = INVENTORIES::REMOVE_MAX_STACK_QUANTITY, TInventoryOpResult * res = NULL);
@@ -149,6 +152,8 @@ public:
 //	void	moveItem(uint32 slotFrom, uint32 slotTo);
 	/** Delete item from a stack or unstacked item, quantity can be lower than stack size, the stack still exist with updated quantity.
 	 *  If quantity is bigger or egal than the item stack, the stack is deleted.
+	 *  An exchange that offers a part of the stack the deletion needs ends first; the part an action in progress
+	 *  locked stays, and res is then ior_item_locked.
 	 *  Effective deleted item is returned
 	 */
 	virtual uint32 deleteStackItem(uint32 slot, uint32 quantity = INVENTORIES::REMOVE_MAX_STACK_QUANTITY, TInventoryOpResult * res = NULL);
@@ -268,6 +273,8 @@ protected:
 	void copyContentToInventory(CInventoryBase *destInv) const;
 	/// Insert item implementation
 	virtual TInventoryOpResult doInsertItem(CGameItemPtr &item, uint32 slot, bool autoStack, bool ignoreWeightAndBulk);
+	/// Tell the views that the item of the slot is deleted beyond what is free of locks (see IInventoryView::onItemDeleting)
+	void onItemDeleting(uint32 slot);
 
 protected:
 	/// Size of the inventory. Same as _Items.size()
@@ -374,6 +381,10 @@ public:
 	 *	use to reset the client information to normal.
 	 */
 	virtual void forceSlotUpdate(uint32 slot) =0;
+	/** The item of the slot, a part of which is locked, is deleted beyond its free part: a view that locked a part
+	 *	(an exchange that offers it) gives its lock back now, so that the deletion takes it. The view may unbind itself.
+	 */
+	virtual void onItemDeleting(uint32 slot) { }
 	//@}
 
 	/// update prerequisit state of item

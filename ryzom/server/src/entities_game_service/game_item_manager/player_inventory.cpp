@@ -332,13 +332,38 @@ void CInventoryBase::deleteItem(uint32 slot)
 {
 	nlassert(slot < _Items.size());
 
-	if (_Items[slot] != NULL)
+	if (_Items[slot] == NULL)
+		return;
+
+	// removeItem refuses a stack of which a part is locked: an exchange that offers the item ends first
+	if (_Items[slot]->getLockCount() > 0)
 	{
-		// unlink the item
-		CGameItemPtr item = removeItem(slot,_Items[slot]->getStackSize());
-		// delete it
-		item.deleteItem();
+		onItemDeleting(slot);
+		if (_Items[slot] == NULL)
+			return;
 	}
+
+	// unlink the item
+	CGameItemPtr item = removeItem(slot, _Items[slot]->getStackSize());
+	if (item == NULL)
+	{
+		// an action in progress (a craft, an item in use) counts on the part it locked
+		nlwarning("<CInventoryBase::deleteItem> inventory %s slot %u: %u of the %u %s are locked by an action in progress, the item is not deleted",
+		    INVENTORIES::toString(_InventoryId).c_str(), slot, _Items[slot]->getLockCount(), _Items[slot]->getStackSize(),
+		    _Items[slot]->getSheetId().toString().c_str());
+		return;
+	}
+	// delete it
+	item.deleteItem();
+}
+
+// ****************************************************************************
+void CInventoryBase::onItemDeleting(uint32 slot)
+{
+	// a view may unbind itself from this inventory meanwhile (an exchange that ends): go through a copy of the list
+	TViewCont views(_InventoryViews);
+	for (TViewCont::iterator it = views.begin(); it != views.end(); ++it)
+		(*it)->onItemDeleting(slot);
 }
 
 /// Remove the nth item from this inventory
@@ -437,31 +462,50 @@ CGameItemPtr CInventoryBase::removeItem(uint32 slot, uint32 quantity, TInventory
 uint32 CInventoryBase::deleteStackItem(uint32 slot, uint32 quantity, TInventoryOpResult * res)
 {
 	nlassert(slot < _Items.size());
-	
-	uint32 nbDeletedItem = 0;
 
 	CGameItemPtr item = getItem(slot);
-	if(item->getStackSize() > quantity)
+	if (item == NULL)
 	{
-		nbDeletedItem = quantity;
-		item->setStackSize( item->getStackSize() - quantity );
+		if (res != NULL)
+			*res = ior_stack_undersize;
+		return 0;
+	}
+
+	// The locked part of a stack is not deleted. An exchange that offers a part the deletion needs ends first; an
+	// action in progress (a craft, an item in use) keeps what it locked.
+	if (quantity > item->getNonLockedStackSize() && item->getLockCount() > 0)
+		onItemDeleting(slot);
+
+	const uint32 stackSize = item->getStackSize();
+	const uint32 nbDeletedItem = std::min(quantity, item->getNonLockedStackSize());
+	if (nbDeletedItem < std::min(quantity, stackSize))
+	{
+		nlwarning("<CInventoryBase::deleteStackItem> inventory %s slot %u: %u of the %u %s are locked by an action in progress, %u deleted of %u asked",
+		    INVENTORIES::toString(_InventoryId).c_str(), slot, item->getLockCount(), stackSize, item->getSheetId().toString().c_str(),
+		    nbDeletedItem, quantity);
+	}
+
+	if (nbDeletedItem < stackSize)
+	{
+		if (nbDeletedItem > 0)
+			item->setStackSize(stackSize - nbDeletedItem);
 //		log_Item_UpdateQuantity(item->getItemId(), item->getStackSize(), item->getStackSize() - quantity);
-		if( res != NULL )
-			*res = ior_ok;
 	}
 	else
 	{
-		nbDeletedItem = item->getStackSize();
 		// let go of this reference before the item goes, so that it is not left allocated out of its inventory
 		item = NULL;
 		deleteItem(slot);
-		if( res != NULL )
-		{
-			if( quantity == nbDeletedItem )
-				*res = ior_ok;
-			else
-				*res = ior_stack_undersize;
-		}
+	}
+
+	if (res != NULL)
+	{
+		if (nbDeletedItem == quantity)
+			*res = ior_ok;
+		else if (nbDeletedItem < std::min(quantity, stackSize))
+			*res = ior_item_locked;
+		else
+			*res = ior_stack_undersize;
 	}
 	return nbDeletedItem;
 }
