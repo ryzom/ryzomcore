@@ -1007,8 +1007,7 @@ void		CActionPhraseFaber::validateExecution()
 
 	// Open the Interface to get the crafted item, unless it holds the items of another window (a loot, a quartering, a
 	// forage): the server refuses the craft then and says why, and that window stays as it is. While that window is
-	// shown it grays this one (its modal parent), so only a hidden one gets here. A crafted item still opens it when it
-	// arrives (CTempInvManager::update()).
+	// shown it grays this one (its modal parent), so only a hidden one gets here: it is shown again, with its items.
 	NLGUI::CDBManager *db = NLGUI::CDBManager::getInstance();
 	const uint8 tempMode = db->getDbProp("LOCAL:INVENTORY:TEMP:TYPE")->getValue8();
 	bool tempHeldByOther = false;
@@ -1019,6 +1018,8 @@ void		CActionPhraseFaber::validateExecution()
 	}
 	if (!tempHeldByOther)
 		CTempInvManager::getInstance()->open(TEMP_INV_MODE::Craft);
+	else if (!CTempInvManager::getInstance()->isOpened())
+		CTempInvManager::getInstance()->update();
 
 	// NO more Close the Execution window (allow refaber quick)
 	/*CInterfaceManager	*pIM= CInterfaceManager::getInstance();
