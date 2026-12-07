@@ -1183,6 +1183,7 @@ public:
 				{
 					sendError(c, f[1], "cancelled");
 					m_Waiters.erase(m_Waiters.begin() + i);
+					waitEnded(c.Id);
 					return;
 				}
 			}
@@ -1390,7 +1391,7 @@ public:
 	{
 		lapsesIn = 0;
 		std::map<uint32, CConnection *>::iterator it = m_Connections.find(m_LeaseHolder);
-		if (it != m_Connections.end() && it->second->ControlPending > 0)
+		if (it != m_Connections.end() && (it->second->ControlPending > 0 || waits(m_LeaseHolder)))
 			return true;
 		if (m_LeaseLapseMs > 0)
 		{
@@ -1398,6 +1399,23 @@ public:
 			lapsesIn = idle >= m_LeaseLapseMs ? 1 : (uint)((m_LeaseLapseMs - idle + 999) / 1000);
 		}
 		return false;
+	}
+
+	/// Whether the connection waits for events, log lines or a state (a ctrl.events or ctrl.log call with wait_ms, or
+	/// ctrl.wait_state, not answered yet): the lease holder keeps the lease meanwhile, as it waits for what its calls do
+	bool waits(uint32 connection) const
+	{
+		for (uint i = 0; i < m_Waiters.size(); ++i)
+			if (m_Waiters[i].Connection == connection)
+				return true;
+		return false;
+	}
+
+	/// A wait of the connection ended: for the lease holder, the time the lease stays unused counts from then
+	void waitEnded(uint32 connection)
+	{
+		if (m_LeaseHolder == connection)
+			m_LeaseUsed = CTime::getLocalTime();
 	}
 
 	/// What a refusal says of the lease another connection holds: who, and until when; details get the same
@@ -1409,30 +1427,30 @@ public:
 		if (leaseRunning(lapsesIn))
 		{
 			details.set("call_running", true);
-			std::string after = m_LeaseLapseMs > 0 ? toString(", and lapses %u s after its answer unless another such call follows", (uint)(m_LeaseLapseMs / 1000)) : std::string();
-			return "the lease is held by " + holder + " while its call that needs the lease runs" + after;
+			std::string after = m_LeaseLapseMs > 0 ? toString(", and lapses %u s after its answer unless another such call or a wait follows", (uint)(m_LeaseLapseMs / 1000)) : std::string();
+			return "the lease is held by " + holder + " while its call that needs the lease, or its wait for events, a log line or a state, runs" + after;
 		}
 		if (lapsesIn > 0)
 		{
 			details.set("lapses_in_seconds", lapsesIn);
-			return "the lease is held by " + holder + toString(" and lapses in %u s unless it makes another call that needs it", lapsesIn);
+			return "the lease is held by " + holder + toString(" and lapses in %u s unless it makes another call that needs it, or waits for events", lapsesIn);
 		}
 		return "the lease is held by " + holder + " until it gives it back or closes";
 	}
 
-	/// The lease lapses when its holder made no call that needs it for the lapse time, and has none running
+	/// The lease lapses when its holder made no call that needs it for the lapse time, and has none running, nor a wait
 	void checkLease()
 	{
 		if (m_LeaseHolder == 0 || m_LeaseLapseMs == 0)
 			return;
 		std::map<uint32, CConnection *>::iterator it = m_Connections.find(m_LeaseHolder);
 		// one that closed gives it back in dropClosed()
-		if (it == m_Connections.end() || it->second->ControlPending > 0)
+		if (it == m_Connections.end() || it->second->ControlPending > 0 || waits(m_LeaseHolder))
 			return;
 		TTime idle = CTime::getLocalTime() - m_LeaseUsed;
 		if (idle < m_LeaseLapseMs)
 			return;
-		nlinfo("CTRL: the lease of %s lapsed: it made no call that needs it for %u s", it->second->Name.c_str(), (uint)(idle / 1000));
+		nlinfo("CTRL: the lease of %s lapsed: it made no call that needs it, nor waited, for %u s", it->second->Name.c_str(), (uint)(idle / 1000));
 		m_LeaseHolder = 0;
 		m_LeaseHeld = false;
 		// the tools learn that the lease went, and with it what its holder left held (a key, a button), which the process lets go of
@@ -1533,6 +1551,9 @@ public:
 			if (waitMs > s_MaxWaitMs)
 				waitMs = s_MaxWaitMs;
 			w.Deadline = w.Start + waitMs;
+			// a wait of the lease holder holds the lease until it is answered (waits())
+			if (waitMs > 0)
+				waitEnded(c.Id);
 			if (method == "ctrl.wait_state")
 			{
 				CStateCopy state = readState();
@@ -1545,6 +1566,8 @@ public:
 			}
 			if (!answerWaiter(c, w, waitMs == 0))
 				m_Waiters.push_back(w);
+			else if (waitMs > 0)
+				waitEnded(c.Id);
 			return true;
 		}
 		return false;
@@ -1704,9 +1727,15 @@ public:
 		{
 			std::map<uint32, CConnection *>::iterator it = m_Connections.find(m_Waiters[i].Connection);
 			if (it == m_Connections.end() || !it->second->Pipe->isOpen() || answerWaiter(*it->second, m_Waiters[i], false))
+			{
+				const uint32 connection = m_Waiters[i].Connection;
 				m_Waiters.erase(m_Waiters.begin() + i);
+				waitEnded(connection);
+			}
 			else
+			{
 				++i;
+			}
 		}
 	}
 
@@ -2092,7 +2121,7 @@ CCtrlEndpoint::CCtrlEndpoint()
 	info.Name = "ctrl.lease";
 	info.Description = "The lease that methods which change something need: take, release, or status. A connection that calls such a method takes it when nobody holds it; it is released when "
 	                   "that connection closes, or gives it back, which it cannot while a call of its own that needs the lease is not answered, and it lapses when the connection makes no "
-	                   "such call for lapse_seconds (a call that runs holds it; take keeps it too), which a lease event (action lapsed, holder) tells. The quit method of the process (quit "
+	                   "such call for lapse_seconds (a call that runs holds it, and so does a wait of the connection for events, log lines or a state, ctrl.events or ctrl.log with wait_ms or ctrl.wait_state, the time counting from its answer; take keeps it too), which a lease event (action lapsed, holder) tells. The quit method of the process (quit "
 	                   "in ctrl.methods) needs no lease. status: holder, yours, lapse_seconds (0: never), and lapses_in_seconds or call_running.";
 	info.Schema = CCtrlSchema().choice("action", "take|release|status", "What to do (status by default).");
 	m_Impl->m_Methods.push_back(info);

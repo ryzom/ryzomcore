@@ -196,8 +196,9 @@ private:
  * The lease: a method that is not read-only needs it. A connection that calls one takes the lease
  * when nobody holds it; the lease is released when that connection closes or gives it back, which
  * it cannot while such a call of its own is not answered, and it lapses when the connection makes no
- * such call for a while (setLeaseLapse): a call that runs holds it until it is answered, and the
- * time counts from the last answer. The quit method of the process (setQuitMethod) needs no lease:
+ * such call for a while (setLeaseLapse): a call that runs holds it until it is answered, so does a
+ * wait of the connection (ctrl.events or ctrl.log with wait_ms, ctrl.wait_state), and the time counts
+ * from the last answer. The quit method of the process (setQuitMethod) needs no lease:
  * any connection may call it while another holds the lease, as it is the one action an outside tool
  * must always have.
  *
