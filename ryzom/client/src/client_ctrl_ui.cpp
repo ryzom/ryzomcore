@@ -831,7 +831,6 @@ bool isMenuSeparatorPlace(const CInterfaceElement *e)
 /// A shown row of a sheet list, by where it is drawn: top to bottom, then left to right
 struct CListRow
 {
-	uint Index;
 	CDBCtrlSheet *Sheet;
 
 	bool operator<(const CListRow &other) const
@@ -853,7 +852,6 @@ CJsonValue listRows(const IListSheetBase *list, const CUiScale &scale, const std
 	for (uint i = 0; i < list->getNbSheet(); ++i)
 	{
 		CListRow row;
-		row.Index = i;
 		row.Sheet = list->getSheet(i);
 		// the list hides a row its filters leave out, or one that holds nothing
 		if (row.Sheet != nullptr && row.Sheet->getActive())
@@ -867,11 +865,13 @@ CJsonValue listRows(const IListSheetBase *list, const CUiScale &scale, const std
 		CJsonValue o = CJsonValue::object();
 		o.set("id", sheet->getId());
 		setSlot(o, sheet);
-		// a list of text rows draws a text beside each slot, textN beside sheetN
-		CInterfaceGroup *parent = sheet->getParent();
-		CViewText *text = parent != nullptr && dynamic_cast<const CDBGroupListSheetText *>(list) != nullptr
-		    ? dynamic_cast<CViewText *>(parent->getView(toString("text%u", shown[i].Index)))
-		    : nullptr;
+		// a list of text rows draws a text beside each slot, ...:textN beside ...:sheetN (the list sorts its rows, so N
+		// is the slot's own, not its place among the rows)
+		const std::string &id = sheet->getId();
+		const std::string::size_type at = id.rfind(":sheet");
+		CViewText *text = nullptr;
+		if (dynamic_cast<const CDBGroupListSheetText *>(list) != nullptr && at != std::string::npos)
+			text = dynamic_cast<CViewText *>(findElement(id.substr(0, at) + ":text" + id.substr(at + 6)));
 		if (text != nullptr && text->getActive())
 			o.set("text", text->getText());
 		sint32 ux, uy;
@@ -958,15 +958,25 @@ struct CTreeWalk
 			{
 				CJsonValue list = CJsonValue::array();
 				bool any = false;
-				const std::vector<CInterfaceGroup *> &groups = group->getGroups();
-				for (uint i = 0; i < groups.size(); ++i)
-					any = walkChild(groups[i], depth, list) || any;
-				const std::vector<CCtrlBase *> &ctrls = group->getControls();
-				for (uint i = 0; i < ctrls.size(); ++i)
-					any = walkChild(ctrls[i], depth, list) || any;
-				const std::vector<CViewBase *> &views = group->getViews();
-				for (uint i = 0; i < views.size(); ++i)
-					any = walkChild(views[i], depth, list) || any;
+				CGroupList *lines = dynamic_cast<CGroupList *>(group);
+				if (lines != nullptr && dynamic_cast<CGroupSubMenu *>(lines->getParent()) != nullptr)
+				{
+					// the lines of a menu and its separators, in the order the menu shows them
+					for (uint i = 0; i < lines->getNumChildren(); ++i)
+						any = walkChild(lines->getChild(i), depth, list) || any;
+				}
+				else
+				{
+					const std::vector<CInterfaceGroup *> &groups = group->getGroups();
+					for (uint i = 0; i < groups.size(); ++i)
+						any = walkChild(groups[i], depth, list) || any;
+					const std::vector<CCtrlBase *> &ctrls = group->getControls();
+					for (uint i = 0; i < ctrls.size(); ++i)
+						any = walkChild(ctrls[i], depth, list) || any;
+					const std::vector<CViewBase *> &views = group->getViews();
+					for (uint i = 0; i < views.size(); ++i)
+						any = walkChild(views[i], depth, list) || any;
+				}
 				if (list.size() > 0)
 					node.set("children", list);
 				matches = matches || any;
@@ -2037,8 +2047,8 @@ void methodDrag(CCtrlCall &call)
 	if (front != nullptr && !within(toElement, front))
 	{
 		CInterfaceGroup *window = toElement->getRootWindow();
-		covered = toString("the window %s lies in front of %s at the drop point and took the drop, not %s: move that window (ui.drag its title bar) or close it, "
-		                   "and drag again",
+		covered = toString("the window %s lies in front of %s at the drop point, so the drop lands on it, not on %s: move that window (ui.drag its title bar) or "
+		                   "close it, and drag again",
 		    front->getId().c_str(), window != nullptr ? window->getId().c_str() : "the window of to", toElement->getId().c_str());
 		r.set("covered_by", front->getId());
 		r.set("covered_note", covered);

@@ -513,11 +513,15 @@ IListSheetBase *shownBagList()
 /// not_shown, why the list does not show it (it is worn, or the bag's filters leave it out)
 void setBagSlotShown(CJsonValue &o, IListSheetBase *list, uint slot)
 {
-	const std::string db = toString("SERVER:INVENTORY:BAG:%u", slot);
+	// the windows show the client's copy of the bag (LOCAL:INVENTORY:BAG), slot for slot
+	const std::string end = toString(":%u", slot);
 	for (uint i = 0; i < list->getNbSheet(); ++i)
 	{
 		CDBCtrlSheet *sheet = list->getSheet(i);
-		if (sheet == nullptr || sheet->getSheet() != db)
+		if (sheet == nullptr || sheet->getIndexInDB() != slot)
+			continue;
+		const std::string db = sheet->getSheet();
+		if (db.size() < end.size() || db.compare(db.size() - end.size(), end.size(), end) != 0)
 			continue;
 		if (sheet->getActive())
 			o.set("ui_id", sheet->getId());
