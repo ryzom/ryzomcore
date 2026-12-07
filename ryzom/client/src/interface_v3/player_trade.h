@@ -37,6 +37,7 @@ public:
 
 	// Put item to exchange, and remove ALL previous slot (even if same item type exchanged...)
 	void putItemInExchange(CDBCtrlSheet *inventorySlot, CDBCtrlSheet *exchangeSlot, uint quantitySrc);
+	// Empty a give slot, its item going back to the bag
 	void restoreItem(CDBCtrlSheet *exchangeSlot);
 	void restoreAllItems();
 
@@ -60,6 +61,9 @@ private:
 	uint32 _PendingAddSheet[NumTradeSlot];
 	// INFO_VERSION of the give slot sent by the server when the item was asked for
 	uint32 _PendingAddVersion[NumTradeSlot];
+	// bag slot the client offered the item of each give slot from, -1 when the client did not (empty, or the server
+	// filled it, as for a mission gift)
+	sint32 _OfferedBagSlot[NumTradeSlot];
 
 	// called once a whole update of the server database is read, so the sheet and version of a slot agree
 	class CServerGiveObs : public NLMISC::ICDBNode::IPropertyObserver

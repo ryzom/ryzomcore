@@ -58,6 +58,7 @@ CPlayerTrade::CPlayerTrade()
 	{
 		_PendingAddSheet[k] = 0;
 		_PendingAddVersion[k] = 0;
+		_OfferedBagSlot[k] = -1;
 	}
 }
 
@@ -87,11 +88,18 @@ void CPlayerTrade::onServerGiveSlots()
 {
 	for (uint k = 0; k < NumTradeSlot; ++k)
 	{
-		if (_PendingAddSheet[k] == 0)
-			continue;
 		CCDBNodeLeaf *version = NLGUI::CDBManager::getInstance()->getDbProp(toString("SERVER:EXCHANGE:GIVE:%u:INFO_VERSION", k), false);
 		CCDBNodeLeaf *sheet = NLGUI::CDBManager::getInstance()->getDbProp(toString("SERVER:EXCHANGE:GIVE:%u:SHEET", k), false);
-		if (version == nullptr || sheet == nullptr || (uint32)version->getValue32() == _PendingAddVersion[k])
+		if (version == nullptr || sheet == nullptr)
+			continue;
+		if (_PendingAddSheet[k] == 0)
+		{
+			// the server emptied the slot (the trade or the gift ended): no bag slot holds an item for it any more
+			if (sheet->getValue32() == 0)
+				_OfferedBagSlot[k] = -1;
+			continue;
+		}
+		if ((uint32)version->getValue32() == _PendingAddVersion[k])
 			continue;
 
 		// the server sent the slot since the item was asked for: it holds that item, or it refused it and sent the
@@ -99,7 +107,10 @@ void CPlayerTrade::onServerGiveSlots()
 		uint32 asked = _PendingAddSheet[k];
 		_PendingAddSheet[k] = 0;
 		if ((uint32)sheet->getValue32() != asked)
+		{
+			_OfferedBagSlot[k] = -1;
 			CInterfaceManager::getInstance()->displaySystemInfo(CI18N::get("uiCannotExchangeItem"), "CHK");
+		}
 	}
 }
 
@@ -115,18 +126,16 @@ void CPlayerTrade::putItemInExchange(CDBCtrlSheet *src, CDBCtrlSheet *dest, uint
 	{
 		restoreItem(dest);
 		src->copyAspect(dest);
+		dest->setQuantity(quantityMove);
 
-		// Partial copy?
-		sint	quantitySrc= src->getQuantity();
-		if((sint)quantityMove<quantitySrc)
+		// The server keeps an offered item in the bag and holds the offered part of its stack (LOCKED) until the item
+		// is taken back or the trade ends: the bag shows it so until the server's update comes
+		CCDBNodeLeaf *locked = src->getItemLockedPtr();
+		uint exchangeSlot = (uint)dest->getIndexInDB();
+		if (locked != nullptr && src->getInventoryIndex() == INVENTORIES::bag && exchangeSlot < NumTradeSlot)
 		{
-			dest->setQuantity(quantityMove);
-			src->setQuantity(quantitySrc-quantityMove);
-		}
-		// no more item in inventaire
-		else
-		{
-			src->setSheetId(0);
+			locked->setValue32(std::min(locked->getValue32() + (sint32)quantityMove, (sint32)src->getQuantity()));
+			_OfferedBagSlot[exchangeSlot] = src->getIndexInDB();
 		}
 	}
 }
@@ -135,75 +144,22 @@ void CPlayerTrade::restoreItem(CDBCtrlSheet *exchangeSlot)
 {
 	if (!exchangeSlot) return;
 	if (exchangeSlot->getSheetId() == 0) return; // not used
-	CInventoryManager &im = getInventory();
 
-	// *** If not an AMMO, try to 'auto-stack', as server does
-	bool	canAutoStack= false;
-	uint32	autoStackSheetId = 0;
-	sint32	autoStackQuality = 0;
-	sint32	autoStackMaxQuantity = 0;
-	const CItemSheet	*itemSheet= exchangeSlot->asItemSheet();
-	// NB: cannot auto stack ammo because their full props (dammage etc...) are not sent to client
-	if(itemSheet)
+	// The item never left the bag: the server holds the offered part of its stack (LOCKED) and lets it go once the item
+	// is taken back or the trade ends. The client lets it go in the bag slot it offered it from, as the server will.
+	// The item of a slot the server filled itself (a mission gift) stays held until the server's update, as the
+	// client does not know its bag slot; adding it to a stack would show more than the bag holds.
+	uint index = (uint)exchangeSlot->getIndexInDB();
+	if (index < NumTradeSlot && _OfferedBagSlot[index] >= 0)
 	{
-		canAutoStack= itemSheet->Stackable>1 && itemSheet->Family!=ITEMFAMILY::AMMO;
-		autoStackSheetId= itemSheet->Id.asInt();
-		autoStackQuality= exchangeSlot->getQuality();
-		autoStackMaxQuantity= itemSheet->Stackable;
+		const CItemImage &bagItem = getInventory().getBagItem((uint)_OfferedBagSlot[index]);
+		CCDBNodeLeaf *locked = NLGUI::CDBManager::getInstance()->getDbProp(toString(LOCAL_INVENTORY ":BAG:%d:LOCKED", _OfferedBagSlot[index]), false);
+		sint32 quantity = exchangeSlot->getQuantity();
+		if (locked != nullptr && bagItem.getSheetID() == (uint32)exchangeSlot->getSheetId()
+		    && bagItem.getQuality() == exchangeSlot->getQuality() && locked->getValue32() >= quantity)
+			locked->setValue32(locked->getValue32() - quantity);
+		_OfferedBagSlot[index] = -1;
 	}
-
-	// *** find an empty place in the inventory, or if autoStack, distribute over existing slot
-	sint32	emptySlot= -1;
-	sint32	quantityLeft= exchangeSlot->getQuantity();
-	for(uint k = 0; k < MAX_BAGINV_ENTRIES; ++k)
-	{
-		if (im.getBagItem(k).getSheetID() == 0)
-		{
-			emptySlot= k;
-			// if cannot auto stack, don't need to go further
-			if(!canAutoStack)
-				break;
-		}
-		// can auto stack on this slot?
-		else if(canAutoStack)
-		{
-			sint32	dstQuantity= im.getBagItem(k).getQuantity();
-
-			// if same sheet/quality, and if can put some stack in this slot
-			if( im.getBagItem(k).getSheetID()==autoStackSheetId &&
-				im.getBagItem(k).getQuality()==autoStackQuality &&
-				dstQuantity<autoStackMaxQuantity )
-			{
-				// if can put all left stack
-				if(autoStackMaxQuantity-dstQuantity>=quantityLeft)
-				{
-					im.getBagItem(k).setQuantity((uint16)(dstQuantity+quantityLeft));
-					quantityLeft= 0;
-					break;
-				}
-				else
-				{
-					im.getBagItem(k).setQuantity((uint16)autoStackMaxQuantity);
-					quantityLeft-= autoStackMaxQuantity-dstQuantity;
-				}
-			}
-		}
-	}
-
-	// if some quantity not distributed, Move all the remaining exchange slot to the empty slot detected (if any)
-	if(quantityLeft && emptySlot>=0)
-	{
-		im.getBagItem(emptySlot).setSheetID(exchangeSlot->getSheetId());
-		im.getBagItem(emptySlot).setQuality((uint16) exchangeSlot->getQuality());
-		im.getBagItem(emptySlot).setQuantity((uint16) quantityLeft);
-		im.getBagItem(emptySlot).setUserColor((uint8) exchangeSlot->getItemColor());
-		im.getBagItem(emptySlot).setCharacBuffs((uint8) exchangeSlot->getItemCharacBuffs());
-		im.getBagItem(emptySlot).setWeight((uint32) exchangeSlot->getItemWeight());
-		im.getBagItem(emptySlot).setNameId(exchangeSlot->getItemNameId());
-		im.getBagItem(emptySlot).setInfoVersion(exchangeSlot->getItemInfoVersion());
-		im.getBagItem(emptySlot).setResaleFlag(exchangeSlot->getItemResaleFlag());
-	}
-
 
 	// clear item from exchange
 	exchangeSlot->setSheetId(0);

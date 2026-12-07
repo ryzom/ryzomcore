@@ -2039,8 +2039,10 @@ class CHandlerItemMenuCheck : public IActionHandler
 		// Only show lock menu item if inventory contains the info
 		if (pLockUnlock) pLockUnlock->setActive(pCS->canOwnerLock());
 
-		// The server refuses to lock or unlock an item offered in a trade or a gift to a bot until it ends
-		if (pLockUnlock && isItemOfferedInExchange(pCS)) pLockUnlock->setActive(false);
+		// The line above shows the entry again wherever the inventory gives the owner's lock. The server refuses to lock
+		// or unlock an item of the guild inventory, which is the guild's, and an item offered in a trade or a gift to a
+		// bot until it ends
+		if (pLockUnlock && (invId == INVENTORIES::guild || isItemOfferedInExchange(pCS))) pLockUnlock->setActive(false);
 
 		// **** Gray Entries
 		// If ourselves are not available, then gray all
