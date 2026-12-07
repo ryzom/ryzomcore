@@ -254,7 +254,7 @@ bool CDriverD3D::renderSimpleTrianglesWithIndexOffset(uint32 firstIndex, uint32 
 bool CDriverD3D::renderRawPoints(CMaterial& mat, uint32 firstIndex, uint32 numPoints)
 {
 	H_AUTO_D3D(CDriverD3D_renderRawPoints);
-	if (!renderPrimitives(D3DPT_POINTLIST, 1, mat, firstIndex, numPoints))
+	if (!renderPrimitives(D3DPT_POINTLIST, 1, mat, firstIndex, numPoints)) return false;
 	// Stats
 	_PrimitiveProfileIn.NPoints += numPoints;
 	_PrimitiveProfileOut.NPoints += numPoints*_CurrentShaderPassCount;

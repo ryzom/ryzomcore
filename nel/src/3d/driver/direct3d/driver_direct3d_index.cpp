@@ -51,8 +51,6 @@ CIBDrvInfosD3D::CIBDrvInfosD3D(CDriverD3D *drv, ItIBDrvInfoPtrList it, CIndexBuf
 
 // ***************************************************************************
 
-uint indexCount=0;
-
 CIBDrvInfosD3D::~CIBDrvInfosD3D()
 {
 	H_AUTO_D3D(CIBDrvInfosD3D_CIBDrvInfosD3DDtor);
@@ -73,8 +71,8 @@ CIBDrvInfosD3D::~CIBDrvInfosD3D()
 				Driver->_IndexBufferCache.IndexBuffer = NULL;
 				Driver->touchRenderVariable(&Driver->_IndexBufferCache);
 			}
+			Driver->m_IndexBufferCount--;
 		}
-		indexCount--;
 		IndexBuffer->Release();
 	}
 }
@@ -322,7 +320,7 @@ bool CDriverD3D::activeIndexBuffer(CIndexBuffer& IB)
 				}
 				if (!success)
 					return false;
-				++indexCount;
+				++m_IndexBufferCount;
 			}
 			// Force the vertex buffer update
 			touchRenderVariable (&_IndexBufferCache);
