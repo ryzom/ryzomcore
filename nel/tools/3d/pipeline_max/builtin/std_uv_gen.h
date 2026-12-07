@@ -119,6 +119,54 @@ public:
 	bool setMapChannel(sint32 channel, std::string &err);
 	//@}
 
+	//! \name Settings beside the coordinates
+	//@{
+	/// What the placement stores of the Coordinates rollout beside its coordinates, its tile switches and its map
+	/// channel. Measured on a file saved with each setting changed in turn on a map of its own: each changes one
+	/// bit or chunk, Environ two.
+	/// - flags bit 2, bit 3: U mirror, V mirror (the modelling program clears the tile bit of an axis it mirrors);
+	/// - flags bit 4, bit 5: noise on, noise animated (which changes nothing while noise is off);
+	/// - flags bit 27: real-world scale;
+	/// - chunk 0x9003, the UVW axes: 0 UV, 1 VW, 2 WU;
+	/// - chunk 0x9005: 0 Texture, 1 Environ;
+	/// - chunk 0x9006, the mapping of a Texture map: 0 the explicit map channel, 1 planar from object XYZ, 2 the
+	///   vertex colour channel, 3 planar from world XYZ;
+	/// - chunk 0x9009, the mapping of an Environ map: 1 spherical, 2 cylindrical, 3 shrink-wrap, 4 screen (a
+	///   Texture map stores one as well: 4 on a map as it is made, 1 on 74 of the corpus);
+	/// - an empty chunk 0x9008: show map on back switched off.
+	/// No setting of the rollout sets bits 28 to 30 of the flags: bit 30 is on every map as it is made, bit 28 on
+	/// nearly every Bitmap of the corpus, bit 29 on five of its placements.
+	enum TSetting
+	{
+		SettingMirrorU,
+		SettingMirrorV,
+		SettingNoise,
+		SettingRealWorldScale,
+		/// The UVW axes are not UV (of a Texture map or an Environ map)
+		SettingAxes,
+		SettingEnviron,
+		/// The mapping of a Texture map is not its explicit map channel
+		SettingTextureMapping,
+		SettingShowOnBackOff,
+		/// Bit 29 of the flags, which no setting is known to set
+		SettingFlagBit29,
+		NumSettings
+	};
+	/// Whether the placement stores the setting away from what a map has as it is made, and a short text of it
+	/// for a message: "U mirror", "noise", "real-world scale", "UVW axes WU", "Environ mapping (spherical)",
+	/// "Texture mapping planar from object XYZ", "show map on back off", "flags bit 29". A placement like nearly
+	/// all of the corpus has none. Noise is a setting where it is on ("noise, animated" with its animation on too);
+	/// its animation alone is none.
+	bool setting(TSetting s, std::string &text) const;
+	bool mirrorU() const;
+	bool mirrorV() const;
+	/// One of the four 4-byte chunks above: 0x9003, 0x9005, 0x9006 or 0x9009. False for another chunk id or when
+	/// the chunk is not stored as 4 bytes.
+	bool storedSetting(uint16 chunkId, uint32 &out) const;
+	/// The value such a chunk has on a map as it is made (0, and 4 for 0x9009).
+	static uint32 usualSetting(uint16 chunkId);
+	//@}
+
 	//! \name Coordinates
 	//@{
 	bool isAnimated(TCoord c) const;

@@ -185,6 +185,85 @@ bool CStdUVGen::setMapChannel(sint32 channel, std::string &err)
 	return true;
 }
 
+bool CStdUVGen::mirrorU() const
+{
+	uint32 f;
+	return flags(f) && (f & 0x4) != 0;
+}
+
+bool CStdUVGen::mirrorV() const
+{
+	uint32 f;
+	return flags(f) && (f & 0x8) != 0;
+}
+
+bool CStdUVGen::storedSetting(uint16 chunkId, uint32 &out) const
+{
+	if (chunkId != 0x9003 && chunkId != 0x9005 && chunkId != 0x9006 && chunkId != 0x9009) return false;
+	CStorageRaw *raw = findOrphanRaw(chunkId);
+	return raw && raw->getU32(out);
+}
+
+uint32 CStdUVGen::usualSetting(uint16 chunkId)
+{
+	return chunkId == 0x9009 ? 4 : 0;
+}
+
+bool CStdUVGen::setting(TSetting s, std::string &text) const
+{
+	uint32 f = 0, v = 0;
+	const bool hasFlags = flags(f);
+	switch (s)
+	{
+	case SettingMirrorU:
+		text = "U mirror";
+		return hasFlags && (f & 0x4) != 0;
+	case SettingMirrorV:
+		text = "V mirror";
+		return hasFlags && (f & 0x8) != 0;
+	case SettingNoise:
+		// (noise animated with noise off changes nothing on the map)
+		text = (f & 0x20) != 0 ? "noise, animated" : "noise";
+		return hasFlags && (f & 0x10) != 0;
+	case SettingRealWorldScale:
+		text = "real-world scale";
+		return hasFlags && (f & 0x08000000) != 0;
+	case SettingAxes:
+		if (!storedSetting(0x9003, v) || v == 0) return false;
+		if (v == 1) text = "UVW axes VW";
+		else if (v == 2) text = "UVW axes WU";
+		else text = NLMISC::toString("UVW axes %u", v);
+		return true;
+	case SettingEnviron: {
+		if (!storedSetting(0x9005, v) || v == 0) return false;
+		static const char *const mappings[5] = { "", "spherical", "cylindrical", "shrink-wrap", "screen" };
+		uint32 mapping = 0;
+		if (v != 1)
+			text = NLMISC::toString("mapping kind %u", v);
+		else if (storedSetting(0x9009, mapping) && mapping >= 1 && mapping <= 4)
+			text = std::string("Environ mapping (") + mappings[mapping] + ")";
+		else
+			text = "Environ mapping";
+		return true;
+	}
+	case SettingTextureMapping: {
+		if (!storedSetting(0x9006, v) || v == 0) return false;
+		static const char *const mappings[4] = { "", "planar from object XYZ", "vertex colour channel", "planar from world XYZ" };
+		text = v <= 3 ? std::string("Texture mapping ") + mappings[v] : NLMISC::toString("Texture mapping %u", v);
+		return true;
+	}
+	case SettingShowOnBackOff:
+		text = "show map on back off";
+		return findOrphanRaw(0x9008) != nullptr;
+	case SettingFlagBit29:
+		text = "flags bit 29";
+		return hasFlags && (f & 0x20000000) != 0;
+	default:
+		break;
+	}
+	return false;
+}
+
 bool CStdUVGen::isAnimated(TCoord c) const
 {
 	CParamBlock *pb = paramBlock();

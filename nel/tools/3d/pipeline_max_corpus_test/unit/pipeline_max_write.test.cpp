@@ -596,6 +596,108 @@ TEST(PipelineMaxWrite, PlacementValues)
 	uv.setReference(0, nullptr);
 }
 
+TEST(PipelineMaxWrite, PlacementSettingsBesideTheCoordinates)
+{
+	// A placement as nearly all are: nothing to say of it
+	TBytes flags, chan, zero, four;
+	put32(flags, 0x50000003);
+	put32(chan, 1);
+	put32(zero, 0);
+	put32(four, 4);
+	const TBytes usualBytes = concat({ leaf(0x9002, flags), leaf(0x9003, zero), leaf(0x9009, four), leaf(0x9005, zero), leaf(0x9006, zero), leaf(0x900b, chan) });
+	CStdUVGen usual(nullptr);
+	readObject(usual, usualBytes);
+	// (every setting the placement stores away from what a map has as it is made)
+	const auto settingsOf = [](const CStdUVGen &uv) {
+		std::vector<std::string> said;
+		for (uint s = 0; s < CStdUVGen::NumSettings; ++s)
+		{
+			std::string text;
+			if (uv.setting((CStdUVGen::TSetting)s, text))
+				said.push_back(text);
+		}
+		return said;
+	};
+	std::vector<std::string> said = settingsOf(usual);
+	EXPECT_TRUE(said.empty());
+	EXPECT_FALSE(usual.mirrorU());
+	EXPECT_FALSE(usual.mirrorV());
+	uint32 v = 99;
+	ASSERT_TRUE(usual.storedSetting(0x9009, v));
+	EXPECT_EQ(v, 4u);
+	ASSERT_TRUE(usual.storedSetting(0x9003, v));
+	EXPECT_EQ(v, 0u);
+	EXPECT_FALSE(usual.storedSetting(0x900b, v)); // the map channel has its own reader
+	EXPECT_EQ(CStdUVGen::usualSetting(0x9009), 4u);
+	EXPECT_EQ(CStdUVGen::usualSetting(0x9005), 0u);
+
+	// The two placements of the corpus with flags 0x50000006 (U mirror: bit 2 beside the V tile bit), and the 73 with
+	// 0x9003 = 2 and 0x9005 = 1 (an Environ map with the WU axes): each is named, and the bytes stay as they were read
+	TBytes mirrored, two, one;
+	put32(mirrored, 0x50000006);
+	put32(two, 2);
+	put32(one, 1);
+	const TBytes oddBytes = concat({ leaf(0x9002, mirrored), leaf(0x9003, two), leaf(0x9009, four), leaf(0x9005, one), leaf(0x9006, zero), leaf(0x900b, chan) });
+	CStdUVGen odd(nullptr);
+	readObject(odd, oddBytes);
+	EXPECT_TRUE(odd.mirrorU());
+	EXPECT_FALSE(odd.mirrorV());
+	EXPECT_FALSE(odd.wrapU());
+	EXPECT_TRUE(odd.wrapV());
+	said = settingsOf(odd);
+	ASSERT_EQ(said.size(), 3u);
+	EXPECT_EQ(said[0], "U mirror");
+	EXPECT_EQ(said[1], "UVW axes WU");
+	EXPECT_EQ(said[2], "Environ mapping (screen)");
+	EXPECT_EQ(writeObject(odd), oddBytes);
+
+	// The other settings, as a file saved with each one set stores them: V mirror (bit 3), noise on and animated (bits
+	// 4 and 5), real-world scale (bit 27), the VW axes, a spherical Environ map, a Texture map on the vertex colour
+	// channel, show map on back off (an empty chunk), and bit 29, which no setting sets
+	TBytes every, three;
+	put32(every, 0x68000039);
+	put32(three, 3);
+	CStdUVGen all(nullptr);
+	readObject(all, concat({ leaf(0x9002, every), leaf(0x9003, one), leaf(0x9009, one), leaf(0x9005, one), leaf(0x9006, two), leaf(0x9008, TBytes()), leaf(0x900b, chan) }));
+	EXPECT_TRUE(all.mirrorV());
+	EXPECT_FALSE(all.mirrorU());
+	said = settingsOf(all);
+	ASSERT_EQ(said.size(), 8u);
+	EXPECT_EQ(said[0], "V mirror");
+	EXPECT_EQ(said[1], "noise, animated");
+	EXPECT_EQ(said[2], "real-world scale");
+	EXPECT_EQ(said[3], "UVW axes VW");
+	EXPECT_EQ(said[4], "Environ mapping (spherical)");
+	EXPECT_EQ(said[5], "Texture mapping vertex colour channel");
+	EXPECT_EQ(said[6], "show map on back off");
+	EXPECT_EQ(said[7], "flags bit 29");
+	// Noise on alone is noise; noise animated alone (bit 5, as the file saved with that switch alone stores it) changes
+	// nothing while noise is off, and is no setting
+	TBytes noiseOn, noiseAnimatedOnly;
+	put32(noiseOn, 0x50000013);
+	put32(noiseAnimatedOnly, 0x50000023);
+	CStdUVGen noisy(nullptr);
+	readObject(noisy, concat({ leaf(0x9002, noiseOn), leaf(0x900b, chan) }));
+	said = settingsOf(noisy);
+	ASSERT_EQ(said.size(), 1u);
+	EXPECT_EQ(said[0], "noise");
+	CStdUVGen still(nullptr);
+	readObject(still, concat({ leaf(0x9002, noiseAnimatedOnly), leaf(0x900b, chan) }));
+	EXPECT_TRUE(settingsOf(still).empty());
+	// (a Texture map keeps an Environ mapping it does not use: 74 placements of the corpus have 0x9009 = 1 so)
+	CStdUVGen kept(nullptr);
+	readObject(kept, concat({ leaf(0x9002, flags), leaf(0x9003, zero), leaf(0x9009, one), leaf(0x9005, zero), leaf(0x9006, three), leaf(0x900b, chan) }));
+	said = settingsOf(kept);
+	ASSERT_EQ(said.size(), 1u);
+	EXPECT_EQ(said[0], "Texture mapping planar from world XYZ");
+
+	// A placement that stores none of the four chunks (the layout of the placement test above): no setting is read
+	CStdUVGen bare(nullptr);
+	readObject(bare, concat({ leaf(0x9002, flags), leaf(0x900b, chan) }));
+	EXPECT_FALSE(bare.storedSetting(0x9003, v));
+	EXPECT_TRUE(settingsOf(bare).empty());
+}
+
 namespace {
 
 // The buffers of a poly mesh: a quad on the vertices 3 0 4 1 (cut from its corner 0 to its corner 2), a triangle on
