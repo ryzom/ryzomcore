@@ -1135,6 +1135,15 @@ int CExportNel::getVertMapChannel (Texmap& texmap, Matrix3& channelMatrix, TimeV
 	// Set to identity because deafult implementation of texmapGetUVTransform make nothing
 	channelMatrix.IdentityMatrix();
 
+	// Evaluate the map at the time of the export before asking for its UV transform: a map that nothing has
+	// evaluated since its file was loaded gives the identity. A map held by a texture slot of the NeL Material
+	// alone was exported without its placement (offset, tiling, angles) so, unless it had been rendered in the
+	// session, while a map that the Standard material under the NeL Material holds as well, evaluated with that
+	// material, was exported with it. The matrix is baked into the UVs of the mesh, and is the texture matrix of
+	// a material that exports it.
+	Interval valid = FOREVER;
+	texmap.Update (time, valid);
+
 	// Get UV channel matrix
 	texmap.GetUVTransform(channelMatrix);
 

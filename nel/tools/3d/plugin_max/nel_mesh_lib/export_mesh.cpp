@@ -1989,9 +1989,11 @@ NL3D::IShape				*CExportNel::buildWaterShape(INode& node, TimeValue time)
 			CExportNel::convertVector(v1, objectToLocal * pMesh->getVert(i1));
 			CExportNel::convertVector(v2, objectToLocal * pMesh->getVert(i2));
 
-			// get texture matrix
+			// get texture matrix (of the map evaluated at the time of the export, see CExportNel::getVertMapChannel)
 			Matrix3 texMat;
 			texMat.IdentityMatrix();			
+			Interval texValid = FOREVER;
+			maxDiffuseMap->Update (time, texValid);
 			maxDiffuseMap->GetUVTransform(texMat);
 			
 			NLMISC::CMatrix A, B, C;
