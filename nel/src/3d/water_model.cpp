@@ -1974,7 +1974,8 @@ void	CWaterModel::traverseRender()
 			setupMaterialNVertexShader(drv, shape, obsPos, isAbove, zHeight);
 			nlassert(vb.getNumVertices() > 0);
 			drv->activeVertexBuffer(vb);
-			drv->renderRawTriangles(CWaterModel::_WaterMat, _StartTri, _NumTris);
+			// (the draw starts at a vertex: the first of the triangles of this model in the vertex buffer of the scene)
+			drv->renderRawTriangles(CWaterModel::_WaterMat, _StartTri * 3, _NumTris);
 			drv->activeVertexProgram(nullptr);
 			drv->bindUniformBuffer(UBBindingVertexProgram, nullptr);
 		}
@@ -1983,7 +1984,7 @@ void	CWaterModel::traverseRender()
 			setupSimpleRender(shape, obsPos, isAbove);
 			drv->activeVertexBuffer(vb);
 			drv->activeVertexProgram(nullptr);
-			drv->renderRawTriangles(CWaterModel::_SimpleWaterMat, _StartTri, _NumTris);
+			drv->renderRawTriangles(CWaterModel::_SimpleWaterMat, _StartTri * 3, _NumTris);
 		}
 	}
 }

@@ -354,11 +354,11 @@ bool CDriverGL3::renderRawLines(CMaterial& mat, uint32 startIndex, uint32 numLin
 		if (!setupPass(pass))
 			return false;
 
-		// draw the primitives.
+		// draw the primitives. startIndex is the first vertex of the first line (IDriver::renderRawLines)
 		if (numLines)
 		{
 			_DriverGLStates.flushUniformBufferBindings();
-			glDrawArrays(GL_LINES, startIndex << 1, numLines << 1);
+			glDrawArrays(GL_LINES, startIndex, numLines << 1);
 		}
 	}
 	// end multipass.
@@ -398,11 +398,11 @@ bool CDriverGL3::renderRawTriangles(CMaterial& mat, uint32 startIndex, uint32 nu
 		if (!setupPass(pass))
 			return false;
 
-		// draw the primitives.
+		// draw the primitives. startIndex is the first vertex of the first triangle (IDriver::renderRawTriangles)
 		if (numTris)
 		{
 			_DriverGLStates.flushUniformBufferBindings();
-			glDrawArrays(GL_TRIANGLES, startIndex*3, numTris*3);
+			glDrawArrays(GL_TRIANGLES, startIndex, numTris * 3);
 		}
 	}
 	// end multipass.

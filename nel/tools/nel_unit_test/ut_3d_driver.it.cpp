@@ -1881,6 +1881,135 @@ void testStreamedVertices(CDriverIT<D> &)
 }
 
 // ***************************************************************************
+// The raw draws from a start that is not 0: the start is the first vertex the call draws from
+
+/// Eight cells side by side, each with the primitives of one kind in a colour of its own; two of them are drawn, from
+/// the vertex of a cell that is not the first, and these two and no other must show. The cells are placed so that a
+/// driver that took the start for a number of primitives would draw two other cells of the same buffer.
+void checkRawStart(IDriver *drv, const char *driver)
+{
+	struct CKind
+	{
+		const char *Name;
+		uint Vertices;
+		uint First;
+	};
+	const CKind kinds[4] = { { "points", 1, 2 }, { "lines", 2, 2 }, { "triangles", 3, 2 }, { "quads", 4, 1 } };
+	const CVertexBuffer::TBufferUsage usages[3] = { CVertexBuffer::Immutable, CVertexBuffer::SmallStream, CVertexBuffer::FullStream };
+	const char *usageNames[3] = { "Immutable", "SmallStream", "FullStream" };
+	const uint cells = 8, cellPixels = s_Size / cells, drawn = 2;
+	CMaterial mat;
+	mat.initUnlit();
+	mat.setDoubleSided(true);
+	for (uint u = 0; u < 3; ++u)
+	{
+		for (uint k = 0; k < 4; ++k)
+		{
+			const CKind &kind = kinds[k];
+			CVertexBuffer vb;
+			vb.setVertexFormat(CVertexBuffer::PositionFlag | CVertexBuffer::PrimaryColorFlag);
+			vb.setBufferUsage(usages[u], false);
+			vb.setNumVertices(cells * kind.Vertices);
+			std::vector<CRGBA> colours;
+			{
+				CVertexBufferReadWrite vba;
+				vb.lock(vba);
+				for (uint cell = 0; cell < cells; ++cell)
+				{
+					const CRGBA colour((uint8)(60 + 25 * cell), (uint8)(250 - 25 * cell), (cell & 1) ? 220 : 90);
+					colours.push_back(colour);
+					// the cell in the view, which shows x and z from -1 to 1: its edges two pixels inside, and the centre
+					// of its middle pixel
+					const float pixel = 2.f / (float)s_Size;
+					const float x0 = -1.f + pixel * (float)(cell * cellPixels + 2), x1 = -1.f + pixel * (float)((cell + 1) * cellPixels - 2);
+					const float xm = -1.f + pixel * ((float)(cell * cellPixels + cellPixels / 2) + 0.5f);
+					const float zm = 1.f - pixel * ((float)(s_Size / 2) + 0.5f);
+					CVector v[4];
+					switch (k)
+					{
+					case 0:
+						v[0].set(xm, 0.f, zm);
+						break;
+					case 1:
+						v[0].set(xm, 0.f, -0.5f);
+						v[1].set(xm, 0.f, 0.5f);
+						break;
+					case 2:
+						v[0].set(x0, 0.f, -0.5f);
+						v[1].set(x1, 0.f, -0.5f);
+						v[2].set(xm, 0.f, 0.5f);
+						break;
+					default:
+						v[0].set(x0, 0.f, -0.5f);
+						v[1].set(x1, 0.f, -0.5f);
+						v[2].set(x1, 0.f, 0.5f);
+						v[3].set(x0, 0.f, 0.5f);
+						break;
+					}
+					for (uint i = 0; i < kind.Vertices; ++i)
+					{
+						vba.setVertexCoord(cell * kind.Vertices + i, v[i]);
+						vba.setColor(cell * kind.Vertices + i, colour);
+					}
+				}
+			}
+			CBitmap picture;
+			beginFrame(drv);
+			setupFrontView(drv, s_Size, s_Size);
+			drv->activeVertexBuffer(vb);
+			const uint32 start = kind.First * kind.Vertices;
+			switch (k)
+			{
+			case 0:
+				drv->renderRawPoints(mat, start, drawn);
+				break;
+			case 1:
+				drv->renderRawLines(mat, start, drawn);
+				break;
+			case 2:
+				drv->renderRawTriangles(mat, start, drawn);
+				break;
+			default:
+				drv->renderRawQuads(mat, start, drawn);
+				break;
+			}
+			endFrame(drv, picture);
+			savePicture(picture, toString("%s_raw_start_%s_%s.tga", driver, kind.Name, usageNames[u]));
+			for (uint cell = 0; cell < cells; ++cell)
+			{
+				// the colour of the cell around its middle (a line and a point are one pixel wide: the pixels beside it too)
+				bool found = false;
+				const uint column = cell * cellPixels + cellPixels / 2;
+				// (a triangle is looked at in its lower half, where it is wide)
+				const uint row = k == 2 ? s_Size / 2 + s_Size / 8 : s_Size / 2;
+				for (uint y = row - 1; y <= row + 1; ++y)
+					for (uint x = column - 1; x <= column + 1; ++x)
+						found = found || nearColor(pixelAt(picture, x, y), colours[cell], 4);
+				const bool expected = cell >= kind.First && cell < kind.First + drawn;
+				EXPECT_EQ(expected, found) << driver << ", " << usageNames[u] << ", " << kind.Name << " from vertex " << start << ": cell " << cell
+				                           << (expected ? " is not drawn" : " is drawn") << " (" << pixelAt(picture, column, row).toString() << ")";
+			}
+		}
+	}
+}
+
+template <TTestDriver D>
+void testRawStart(CDriverIT<D> &)
+{
+	// A driver of its own: the Direct3D driver keeps the index buffer of its quads until it is released, and it stops at
+	// the release of any of its devices while one of them holds an index buffer (the tests after this one release theirs)
+	CTestDriver own;
+	std::string skip, error;
+	if (!own.open(D, s_Size, s_Size, skip, error))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	checkRawStart(own.driver(), testDriverName(D));
+}
+
+// ***************************************************************************
 // A mesh with the wind tree vertex program, in a scene (the user interface of the drivers)
 
 UDriver::TDriver userDriverType(TTestDriver driver)
@@ -2803,6 +2932,23 @@ void testPerMaterialCases(CDriverIT<D> &)
 	std::cout << report.str();
 	saveText(report.str(), toString("%s_per_material_cases.txt", testDriverName(D)));
 	checkPerMaterialStats(drv);
+}
+
+template <TTestDriver D>
+void testPerMaterialRawStart(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl3)
+		GTEST_SKIP() << "the programs of each material are the OpenGL 3 driver's";
+	CTestDriver own;
+	std::string skip, error;
+	if (!openPerMaterial(own, skip, error))
+	{
+		if (!skip.empty())
+			GTEST_SKIP() << skip;
+		FAIL() << error;
+	}
+	checkRawStart(own.driver(), "OpenGL3_per_material");
+	checkPerMaterialStats(own.driver());
 }
 
 template <TTestDriver D>
@@ -4014,6 +4160,8 @@ NL_DRIVER_TEST(renderTarget, testRenderTarget)
 NL_DRIVER_TEST(compressedTextures, testCompressedTextures)
 NL_DRIVER_TEST(states, testStates)
 NL_DRIVER_TEST(streamedVertices, testStreamedVertices)
+NL_DRIVER_TEST(rawStart, testRawStart)
+NL_DRIVER_TEST(perMaterialRawStart, testPerMaterialRawStart)
 NL_DRIVER_TEST(antiAlias, testAntiAlias)
 NL_DRIVER_TEST(stateAfterLightmap, testStateAfterLightmap)
 NL_DRIVER_TEST(stateAfterLightTable, testStateAfterLightTable)
