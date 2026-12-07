@@ -2003,7 +2003,11 @@ bool CAssimpBackend::saveSidecarOnly(const CDocument &document, QString &error)
 	}
 	// a number the sidecar holds that the text written would change (the sidecar is written at the precision of a float)
 	QString changedValue;
-	if (existed && !sidecarValuesKept(before, text, nodesToSidecar, changedValue))
+	std::set<std::string> regenerated;
+	for (size_t i = 0; i < materials.size(); ++i)
+		if (!materials[i].Verbatim)
+			regenerated.insert(materials[i].Name);
+	if (existed && !sidecarValuesKept(before, text, nodesToSidecar, regenerated, changedValue))
 	{
 		error = QString("The sidecar was not saved: %1. '%2' is as before.").arg(changedValue, fromUtf8(m_SidecarPath));
 		return false;
@@ -2588,7 +2592,12 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 		}
 		// a number the sidecar holds that the text written would change (the sidecar is written at the precision of a float)
 		QString changedValue;
-		if (!deleteSidecar && sidecarExisted && !sidecarValuesKept(sidecarBefore, sidecarText, primitivesOnly ? std::vector<TSceneNodeId>() : nodesToSidecar, changedValue))
+		std::set<std::string> regenerated;
+		for (size_t i = 0; i < sidecarMaterials.size(); ++i)
+			if (!sidecarMaterials[i].Verbatim)
+				regenerated.insert(sidecarMaterials[i].Name);
+		if (!deleteSidecar && sidecarExisted
+		    && !sidecarValuesKept(sidecarBefore, sidecarText, primitivesOnly ? std::vector<TSceneNodeId>() : nodesToSidecar, regenerated, changedValue))
 		{
 			error = QString("Nothing was saved: %1. '%2' and its sidecar are as before.").arg(changedValue, model);
 			return false;

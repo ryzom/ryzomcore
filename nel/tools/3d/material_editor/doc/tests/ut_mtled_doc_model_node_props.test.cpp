@@ -1285,6 +1285,212 @@ TEST_F(CUTMtledDocModelNodeProps, TwoNodesWhoseNamesDifferOnlyByLetterCaseShareN
 	EXPECT_TRUE(why.contains("'bone' and 'Bone' differ only by letter case")) << why.toStdString();
 }
 
+// One edit of both nodes: each takes the edit alone while the other has no entry, so the two together are refused at the
+// edit, with both names, and nothing changes (a save would refuse everything then). A node whose every row is taken out
+// again loses its entry at the save, so its twin takes an edit before that save, and one save writes both
+TEST_F(CUTMtledDocModelNodeProps, TwoNodesWhoseNamesDifferOnlyByLetterCaseAreNotEditedTogether)
+{
+	const CPreferredStorage inSidecar(false);
+	std::vector<int> meshMaterials(2, 0);
+	const std::string model = m_Project.write("props/cases2.gltf", gltfText("{\"name\":\"Bone\",\"mesh\":0},{\"name\":\"bone\",\"mesh\":1}", "{\"name\":\"Wood\"}", meshMaterials, "0,1"));
+	const std::string sidecar = sidecarPathOf(model);
+	CSession session;
+	CDocument *doc = open(session, model);
+	ASSERT_TRUE(doc);
+	ASSERT_FALSE(doc->metadataStorage().InFile);
+	const TSceneNodeId upper = nodeNamed(doc, "Bone"), lower = nodeNamed(doc, "bone");
+	ASSERT_NE(NoSceneNode, upper);
+	ASSERT_NE(NoSceneNode, lower);
+	std::vector<TSceneNodeId> both;
+	both.push_back(upper);
+	both.push_back(lower);
+	QString why;
+	EXPECT_TRUE(doc->canEditNodeProp(upper, LodDistMax, &why)) << why.toStdString();
+	EXPECT_TRUE(doc->canEditNodeProp(lower, LodDistMax, &why)) << why.toStdString();
+	const CPropValue far = CPropValue::fromFloat(150.f);
+	EXPECT_FALSE(doc->checkNodePropEdit(both, LodDistMax, &far, &why));
+	EXPECT_TRUE(why.contains("'Bone' and 'bone' differ only by letter case") && why.contains("on one of them alone")) << why.toStdString();
+	EXPECT_FALSE(doc->setNodeProp(both, LodDistMax, far, 0, &why));
+	EXPECT_FALSE(doc->isDirty());
+	EXPECT_FALSE(doc->nodeProps(upper)->state(LodDistMax).Stored);
+	EXPECT_FALSE(doc->nodeProps(lower)->state(LodDistMax).Stored);
+	// taking the row out of both stores nothing: no refusal
+	EXPECT_TRUE(doc->checkNodePropEdit(both, LodDistMax, nullptr, &why)) << why.toStdString();
+
+	// 'bone' alone, saved: it has the entry
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, lower), LodDistMax, far, 0, &why)) << why.toStdString();
+	ASSERT_TRUE(savedOk(doc));
+	EXPECT_NE(std::string::npos, fileText(sidecar).find("\"name\": \"bone\""));
+	EXPECT_FALSE(doc->canEditNodeProp(upper, LodDistMax, &why));
+	// its row taken out again: the save will drop its entry, so 'Bone' takes the edit now, and the save writes both changes
+	ASSERT_TRUE(doc->resetNodeProp(std::vector<TSceneNodeId>(1, lower), LodDistMax, &why)) << why.toStdString();
+	EXPECT_TRUE(doc->canEditNodeProp(upper, LodDistMax, &why)) << why.toStdString();
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, upper), LodDistMax, CPropValue::fromFloat(160.f), 0, &why)) << why.toStdString();
+	ASSERT_TRUE(savedOk(doc));
+	const std::string text = fileText(sidecar);
+	EXPECT_NE(std::string::npos, text.find("\"name\": \"Bone\"")) << text;
+	EXPECT_EQ(std::string::npos, text.find("\"name\": \"bone\"")) << text;
+	CNodeProperties read;
+	EXPECT_TRUE(sidecarRead(sidecar, "Bone", read));
+	// and 'bone' is the one that is refused now
+	EXPECT_FALSE(doc->canEditNodeProp(lower, LodDistMax, &why));
+	EXPECT_TRUE(why.contains("'bone' and 'Bone' differ only by letter case")) << why.toStdString();
+}
+
+// A sidecar with two entries of one name (its node part cannot be used, and a save keeps the entries as they are): the
+// numbers of the entries are held against each other in their order, the first with the first. Two entries with
+// different numbers a float holds refuse no save of a material; a number of the second entry that the save would change
+// refuses it, with its place
+TEST_F(CUTMtledDocModelNodeProps, TheEntriesOfARepeatedNameAreComparedInTheirOrder)
+{
+	const CPreferredStorage inSidecar(false);
+	const std::string model = threeNodes("props/twice.gltf");
+	const std::string sidecar = sidecarPathOf(model);
+	const auto sidecarWith = [&](const std::string &second) {
+		m_Project.write("props/twice.nel.gltf", "{\"asset\":{\"version\":\"2.0\"},\"materials\":[],\"nodes\":[{\"name\":\"A\",\"extras\":{\"nel_props\":"
+		                                        "{\"lod.dist_max\":10}}},{\"name\":\"A\",\"extras\":"
+		        + second + "}]}");
+	};
+	const auto editWood = [&](CDocument *doc, QString &error) {
+		TNodeId wood = NoNode;
+		for (TNodeId id : doc->topLevel())
+		{
+			if (doc->node(id) && doc->node(id)->name() == "Wood")
+				wood = id;
+		}
+		if (wood == NoNode)
+			return false;
+		return doc->setParam(wood, NLMTL::CParamKey(NLMTL::P_bTwoSided), NLMTL::CParamValue::fromBool(true), 0, &error);
+	};
+	{
+		// another number at the same place in the second entry: the save of a material goes through, the entries stay
+		sidecarWith("{\"nel_props\":{\"lod.dist_max\":20}}");
+		CSession session;
+		CDocument *doc = open(session, model);
+		ASSERT_TRUE(doc);
+		QString error;
+		ASSERT_TRUE(editWood(doc, error)) << error.toStdString();
+		EXPECT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		const std::string text = fileText(sidecar);
+		EXPECT_NE(std::string::npos, text.find("\"lod.dist_max\": 10")) << text;
+		EXPECT_NE(std::string::npos, text.find("\"lod.dist_max\": 20")) << text;
+	}
+	{
+		// a number only the second entry has, which a float does not hold: refused, with its place
+		sidecarWith("{\"other_tool\":{\"fine\":0.1}}");
+		const std::string before = fileText(sidecar);
+		CSession session;
+		CDocument *doc = open(session, model);
+		ASSERT_TRUE(doc);
+		QString error;
+		ASSERT_TRUE(editWood(doc, error)) << error.toStdString();
+		EXPECT_NE(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error));
+		EXPECT_TRUE(error.contains("holds 0.1 in") && error.contains("extras.other_tool.fine of the entry of the node 'A'")) << error.toStdString();
+		EXPECT_TRUE(fileText(sidecar) == before) << "the sidecar after a refused save";
+	}
+}
+
+// The entry of a material in a sidecar holds what other tools put there beside the NeL data, and the writer keeps it: a
+// number of theirs that a save would write otherwise (the sidecar is written at the precision of a float) refuses the
+// save, with its place, as a number outside the materials does; what the writer owns of the entry is written as it is
+TEST_F(CUTMtledDocModelNodeProps, ASidecarIsNotSavedWhenANumberOfAnotherToolInAMaterialEntryWouldChange)
+{
+	const CPreferredStorage inSidecar(false);
+	const std::string model = threeNodes("props/matnumbers.gltf");
+	const std::string sidecar = sidecarPathOf(model);
+	const auto sidecarWith = [&](const std::string &extrasOfWood) {
+		m_Project.write("props/matnumbers.nel.gltf",
+		    "{\"asset\":{\"version\":\"2.0\"},\"materials\":[{\"name\":\"Wood\",\"pbrMetallicRoughness\":{\"metallicFactor\":0.1},\"extras\":" + extrasOfWood + "}]}");
+	};
+	const auto editWood = [&](CDocument *doc, QString &error) {
+		TNodeId wood = NoNode;
+		for (TNodeId id : doc->topLevel())
+		{
+			if (doc->node(id) && doc->node(id)->name() == "Wood")
+				wood = id;
+		}
+		return wood != NoNode && doc->setParam(wood, NLMTL::CParamKey(NLMTL::P_bTwoSided), NLMTL::CParamValue::fromBool(true), 0, &error);
+	};
+	{
+		sidecarWith("{\"other_tool\":{\"fine\":0.1}}");
+		const std::string before = fileText(sidecar);
+		CSession session;
+		CDocument *doc = open(session, model);
+		ASSERT_TRUE(doc);
+		QString error;
+		ASSERT_TRUE(editWood(doc, error)) << error.toStdString();
+		EXPECT_NE(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error));
+		EXPECT_TRUE(error.contains("holds 0.1 in") && error.contains("extras.other_tool.fine of the entry of the material 'Wood'")) << error.toStdString();
+		EXPECT_TRUE(fileText(sidecar) == before) << "the sidecar after a refused save";
+		EXPECT_TRUE(doc->isDirty());
+	}
+	{
+		// numbers a float holds: saved, and the factor the writer owns (0.1 above) is no number of another tool
+		sidecarWith("{\"other_tool\":{\"fine\":0.5,\"count\":7}}");
+		CSession session;
+		CDocument *doc = open(session, model);
+		ASSERT_TRUE(doc);
+		QString error;
+		ASSERT_TRUE(editWood(doc, error)) << error.toStdString();
+		EXPECT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		const std::string text = fileText(sidecar);
+		EXPECT_NE(std::string::npos, text.find("\"fine\": 0.5")) << text;
+		EXPECT_NE(std::string::npos, text.find("\"count\": 7")) << text;
+	}
+}
+
+// The writer of a sidecar writes the entry of a material again from the material when the save writes that material.
+// Every other entry (of no material of the model, of a material whose entry the save keeps as it is) is written again as
+// it was read, at the precision of a float: there the members the writer owns elsewhere (the alpha cutoff, the factors of
+// the PBR view, the nel_* keys) are numbers of the file like any other, and one a save would write otherwise refuses the
+// save, with its place
+TEST_F(CUTMtledDocModelNodeProps, ASidecarIsNotSavedWhenANumberOfAnEntryThatIsKeptAsItIsWouldChange)
+{
+	const CPreferredStorage inSidecar(false);
+	const std::string model = threeNodes("props/keptnumbers.gltf");
+	const std::string sidecar = sidecarPathOf(model);
+	const auto sidecarWith = [&](const std::string &entries) {
+		m_Project.write("props/keptnumbers.nel.gltf", "{\"asset\":{\"version\":\"2.0\"},\"materials\":[" + entries + "]}");
+	};
+	const auto editWood = [&](CDocument *doc, QString &error) {
+		TNodeId wood = NoNode;
+		for (TNodeId id : doc->topLevel())
+		{
+			if (doc->node(id) && doc->node(id)->name() == "Wood")
+				wood = id;
+		}
+		return wood != NoNode && doc->setParam(wood, NLMTL::CParamKey(NLMTL::P_bTwoSided), NLMTL::CParamValue::fromBool(true), 0, &error);
+	};
+	{
+		// an entry of no material of the model, with a cutoff no float holds: the save of Wood would write it as 0.330000013
+		sidecarWith("{\"name\":\"Wood\",\"alphaCutoff\":0.33},{\"name\":\"Stone\",\"alphaMode\":\"MASK\",\"alphaCutoff\":0.33}");
+		const std::string before = fileText(sidecar);
+		CSession session;
+		CDocument *doc = open(session, model);
+		ASSERT_TRUE(doc);
+		QString error;
+		ASSERT_TRUE(editWood(doc, error)) << error.toStdString();
+		EXPECT_NE(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error));
+		EXPECT_TRUE(error.contains("holds 0.33 in") && error.contains("alphaCutoff of the entry of the material 'Stone'")) << error.toStdString();
+		EXPECT_TRUE(error.contains("Change that number in the sidecar")) << "the remedy: " << error.toStdString();
+		EXPECT_TRUE(fileText(sidecar) == before) << "the sidecar after a refused save";
+		EXPECT_TRUE(doc->isDirty());
+	}
+	{
+		// the same cutoff in the entry of the material the save writes is the writer's own: written from the material
+		sidecarWith("{\"name\":\"Wood\",\"alphaCutoff\":0.33},{\"name\":\"Stone\",\"alphaMode\":\"MASK\",\"alphaCutoff\":0.5,"
+		            "\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.5,0.25,1,1]}}");
+		CSession session;
+		CDocument *doc = open(session, model);
+		ASSERT_TRUE(doc);
+		QString error;
+		ASSERT_TRUE(editWood(doc, error)) << error.toStdString();
+		EXPECT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		const std::string text = fileText(sidecar);
+		EXPECT_NE(std::string::npos, text.find("\"alphaCutoff\": 0.5")) << "the entry kept as it is: " << text;
+	}
+}
+
 namespace {
 
 /// A model with a skeleton: Hips the root by its NeL data in the file, Spine and Arm under it; Prop beside it and Body a mesh

@@ -145,6 +145,7 @@ public:
 	/// several nodes, or a name that differs only by letter case from that of another node whose entry the save
 	/// writes), a node the editor cannot match to the file or write into, a converter's file of a layout whose
 	/// properties the export does not read, and in a converter's file the rows a .max file does not store.
+	bool canEditNodePropsTogether(const CDocument &document, const std::vector<TSceneNodeId> &nodes, QString *reason) const override;
 	bool canEditNodeProp(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop, const NLSCENEPROPS::CPropValue *value,
 	    QString *reason) const override;
 	/// The value as given: the JSON of the file holds every character, and each row is a member of its own.
@@ -356,7 +357,11 @@ private:
 	/// entry in the sidecar); false with the reason when it can write them nowhere: in the sidecar also when another
 	/// node whose name differs only by letter case has an entry there, or gets one from the properties the document
 	/// gives it (the export refuses two such entries).
-	bool nodeWriteTarget(const CDocument &document, TSceneNodeId node, bool &inFile, QString *reason) const;
+	bool nodeWriteTarget(const CDocument &document, TSceneNodeId node, bool &inFile, QString *reason, bool atSave = false) const;
+	/// Whether the sidecar has an entry of a node once the document is saved as it is: the entry it has, kept, or the one
+	/// the properties of the node make; false for an entry the save drops (every property of the node taken out, and
+	/// nothing else in the entry). Asked of the writer of the save itself (sidecarRootWithNodes).
+	bool sidecarEntryAfterSave(const CDocument &document, TSceneNodeId node) const;
 	/// The nodes whose properties in the document are not those of the files, each with where they go. False, with
 	/// the reason, when one of them can be written nowhere. forCopy: every node goes into the file (writeGltfCopy).
 	bool changedNodeProps(const CDocument &document, bool forCopy, std::vector<TSceneNodeId> &toFile, std::vector<TSceneNodeId> &toSidecar,
@@ -380,8 +385,11 @@ private:
 	/// written at the precision of a float, which would change a number that holds more (0.1 becomes 0.100000001) or
 	/// one beyond the range of a float (1e39 becomes 0.0). A value of a row is compared as the row reads it, and not
 	/// at all on the nodes the save writes (written: their rows are the document's, which the read-back verifies).
-	/// False, with the number, its place and what it would become in problem.
-	bool sidecarValuesKept(const std::string &before, const std::string &after, const std::vector<TSceneNodeId> &written, QString &problem) const;
+	/// Of the entry of a material the save writes again from the material (regenerated: the names of those) the
+	/// members the writer owns are not compared; every other entry of a material is written again as it was read,
+	/// so all of its numbers are compared. False, with the number, its place and what it would become in problem.
+	bool sidecarValuesKept(const std::string &before, const std::string &after, const std::vector<TSceneNodeId> &written,
+	    const std::set<std::string> &regenerated, QString &problem) const;
 	/// Whether the properties the files would give every node are those of the document (fileBytes: the model
 	/// file, sidecarText: the sidecar, empty: none, and not read for a model whose sidecar the document does not
 	/// use); mismatch names the first that is not, and two roots of the skeleton the files would give. notYet: the

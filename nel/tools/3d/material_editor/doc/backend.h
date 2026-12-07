@@ -450,6 +450,16 @@ public:
 			*reason = "This kind of model stores no NeL properties on its nodes.";
 		return false;
 	}
+	/// Whether the nodes of one edit can store a property together, where each of them can alone (canEditNodeProp):
+	/// false with the reason for nodes the place of their properties cannot tell apart (two nodes of a model whose names
+	/// differ only by letter case, in a sidecar). The document asks it for the nodes an edit stores a value on.
+	virtual bool canEditNodePropsTogether(const CDocument &document, const std::vector<TSceneNodeId> &nodes, QString *reason) const
+	{
+		(void)document;
+		(void)nodes;
+		(void)reason;
+		return true;
+	}
 	/// What the node stores once an edit is made (value NULL: the property taken out), for every property the edit
 	/// touches: the kind of file may store a text otherwise than it was typed (a .max file keeps it in the
 	/// Windows-1252 code page, with '_' for what that cannot hold; replaced receives how many characters), keep

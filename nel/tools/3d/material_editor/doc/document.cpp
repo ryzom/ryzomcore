@@ -2295,6 +2295,8 @@ bool CDocument::planNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENE
 		if (becoming.size() > 1)
 			return refuse(QString("A skeleton has one root, and the export refuses a model with two: make one of %1 the root.").arg(nodeNameList(*this, becoming)));
 	}
+	// the nodes the edit stores a value on: each can take it alone (below), and they must be able to take it together
+	std::vector<TSceneNodeId> storing;
 	for (TSceneNodeId id : targets)
 	{
 		const SSceneNode *n = sceneNode(id);
@@ -2318,6 +2320,8 @@ bool CDocument::planNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENE
 				                      "gives no shape of its own, so the export would write no shape of any of them.")
 				        .arg(sceneNode(ring[1])->Name, n->Name, nodeNameList(*this, ring)));
 		}
+		if (value)
+			storing.push_back(id);
 		std::vector<std::pair<TNodeProp, SNodePropState>> after;
 		uint replaced = 0;
 		if (!m_Backend->nodePropEdit(*this, id, prop, value, after, &replaced, &why))
@@ -2355,6 +2359,9 @@ bool CDocument::planNodePropEdit(const std::vector<TSceneNodeId> &nodes, NLSCENE
 			                         "%3, already.")
 			                     .arg(label, n->Name, nodePropValueText(prop, now->value(prop)));
 	}
+	QString together;
+	if (storing.size() > 1 && !m_Backend->canEditNodePropsTogether(*this, storing, &together))
+		return refuse(together);
 	return true;
 }
 

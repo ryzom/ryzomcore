@@ -153,6 +153,41 @@ bool firstChangedNumber(const NLGLTF::CJsonValue &was, const NLGLTF::CJsonValue 
 	return false;
 }
 
+/// The same for the entry of a material in a sidecar that the writer of the sidecar writes again from the material:
+/// what it keeps of it (writeSidecarText: the members of other tools), not what it owns and writes from the material (its
+/// name, the alpha mode and cutoff, the sides, the three factors of pbrMetallicRoughness, the nel_* keys of its extras).
+/// An entry the writer writes again as it was read (of no material of the model, of a material whose entry the save keeps
+/// as it is) is compared whole, with firstChangedNumber.
+bool firstChangedNumberOfMaterial(const NLGLTF::CJsonValue &was, const NLGLTF::CJsonValue &now, std::string &path, std::string &before,
+    std::string &after)
+{
+	for (const std::pair<std::string, NLGLTF::CJsonValue *> &member : was.members())
+	{
+		const std::string &key = member.first;
+		const NLGLTF::CJsonValue *in = now.get(key.c_str());
+		if (!in || key == "name" || key == "alphaMode" || key == "alphaCutoff" || key == "doubleSided")
+			continue;
+		const bool pbr = key == "pbrMetallicRoughness", extras = key == "extras";
+		if ((!pbr && !extras) || !member.second->isObject() || !in->isObject())
+		{
+			if (firstChangedNumber(*member.second, *in, key, false, path, before, after))
+				return true;
+			continue;
+		}
+		for (const std::pair<std::string, NLGLTF::CJsonValue *> &inner : member.second->members())
+		{
+			const std::string &name = inner.first;
+			const NLGLTF::CJsonValue *inInner = in->get(name.c_str());
+			const bool owned = pbr ? (name == "baseColorFactor" || name == "metallicFactor" || name == "roughnessFactor") : name.compare(0, 4, "nel_") == 0;
+			if (!inInner || owned)
+				continue;
+			if (firstChangedNumber(*inner.second, *inInner, key + "." + name, false, path, before, after))
+				return true;
+		}
+	}
+	return false;
+}
+
 /// The same for the entry of a node in a sidecar: the members of nel_props and the older keys that are values of rows
 /// are compared as the rows read them, and not at all for a node the save writes (written: they are the document's)
 bool firstChangedNumberOfNode(const NLGLTF::CJsonValue &was, const NLGLTF::CJsonValue &now, bool written, std::string &path, std::string &before,
@@ -372,7 +407,7 @@ void CAssimpBackend::loadNodeProps(const CMeshUtilsScene &scene, SLoadResult &re
 	result.NodeProps = m_SavedNodeProps;
 }
 
-bool CAssimpBackend::nodeWriteTarget(const CDocument &document, TSceneNodeId node, bool &inFile, QString *reason) const
+bool CAssimpBackend::nodeWriteTarget(const CDocument &document, TSceneNodeId node, bool &inFile, QString *reason, bool atSave) const
 {
 	QString why;
 	inFile = false;
@@ -409,9 +444,11 @@ bool CAssimpBackend::nodeWriteTarget(const CDocument &document, TSceneNodeId nod
 			{
 				const std::string lower = NLMISC::toLowerAscii(store.Name);
 				std::map<std::string, std::string>::const_iterator other = m_SidecarNodeNames.find(lower);
-				// another node whose name differs only by letter case, whose entry the save writes too: one the sidecar
-				// has, or one that the properties the document gives the node make
+				// another node whose name differs only by letter case, of which the sidecar has an entry once the document is
+				// saved: one it has and keeps, or one that the properties the document gives the node make
 				const SNodeStore *twin = nullptr;
+				// (the entry of the other name is one the save drops)
+				bool entryDropped = false;
 				for (size_t i = 0; i < m_NodeStores.size() && !twin && !store.Name.empty(); ++i)
 				{
 					const SNodeStore &of = m_NodeStores[i];
@@ -419,10 +456,19 @@ bool CAssimpBackend::nodeWriteTarget(const CDocument &document, TSceneNodeId nod
 						continue;
 					const bool hasEntry = other != m_SidecarNodeNames.end() && other->second == of.Name;
 					const CNodePropValues *now = document.nodeProps((TSceneNodeId)i + 1);
-					const bool getsEntry = !of.InFile && m_Storage != StorageModelFile && now && i < m_SavedNodeProps.size() && *now != m_SavedNodeProps[i];
-					if (hasEntry || getsEntry)
+					const bool changed = now && i < m_SavedNodeProps.size() && *now != m_SavedNodeProps[i];
+					const bool toSidecar = hasEntry || (!of.InFile && m_Storage != StorageModelFile);
+					// (a node the save writes: what the save leaves of its entry, which it drops when the node stores nothing any
+					// more and the entry holds nothing else)
+					if (changed && toSidecar ? sidecarEntryAfterSave(document, (TSceneNodeId)i + 1) : hasEntry)
 						twin = &of;
+					else if (hasEntry)
+						entryDropped = true;
 				}
+				// (asked for an edit, the node gets an entry; at a save it may be the one whose entry the save drops, and
+				// then it shares the sidecar with no one)
+				if (twin && atSave && !sidecarEntryAfterSave(document, node))
+					twin = nullptr;
 				if (store.Name.empty())
 					why = "The node has no name: the sidecar binds the NeL properties of a node by its name. Name the node in the source file.";
 				else if (store.NameCount > 1)
@@ -434,7 +480,7 @@ bool CAssimpBackend::nodeWriteTarget(const CDocument &document, TSceneNodeId nod
 					why = QString("The names of the nodes '%1' and '%2' differ only by letter case, and the sidecar '%3' would hold an entry for each: the "
 					              "export refuses two such entries as ambiguous. Give one of the two nodes another name in the source file.")
 					          .arg(name, fromUtf8(twin->Name), fileNameOf(m_SidecarPath));
-				else if (other != m_SidecarNodeNames.end() && other->second != store.Name)
+				else if (other != m_SidecarNodeNames.end() && other->second != store.Name && !entryDropped)
 					why = QString("The sidecar '%1' has an entry for a node '%2', a name that differs from '%3' only by letter case: the export refuses "
 					              "two such entries as ambiguous. Rename or remove that entry in the sidecar.")
 					          .arg(fileNameOf(m_SidecarPath), fromUtf8(other->second), name);
@@ -528,7 +574,7 @@ QString CAssimpBackend::nodePropNote(const CDocument &document, TSceneNodeId nod
 		return QString("This glTF holds %1 as built from the .max file it was saved from. The export does not build %2 from the nodes yet: once this "
 		               "property is no longer what it was when the file was saved from the .max file, the export reports an error and does not write "
 		               "%2. To change it for those too, set it in the .max file and save that as glTF again.")
-		    .arg(wordList(left), left.size() == 1 && shapes.size() == 1 ? QString("it") : QString("them"));
+		    .arg(wordList(left), left.size() == 1 && !left[0].endsWith('s') ? QString("it") : QString("them"));
 	}
 	if (prop == Collision || prop == CollisionExterior)
 		return "The export of a model file leaves a collision mesh out of the shapes, and writes no collision mesh of it: collision meshes are built "
@@ -601,7 +647,7 @@ bool CAssimpBackend::changedNodeProps(const CDocument &document, bool forCopy, s
 				return false;
 			}
 		}
-		else if (!nodeWriteTarget(document, id, inFile, &why))
+		else if (!nodeWriteTarget(document, id, inFile, &why, true))
 		{
 			error = QString("The NeL properties of '%1' cannot be saved: %2").arg(name, why);
 			return false;
@@ -658,6 +704,57 @@ bool CAssimpBackend::patchNodeProps(const CDocument &document, const std::vector
 			            .arg(s ? s->Name : QString::number(id), fromUtf8(m_Path), store.FileNode < 0 ? QString("the node is not matched to the file") : fromUtf8(err));
 			return false;
 		}
+	}
+	return true;
+}
+
+bool CAssimpBackend::sidecarEntryAfterSave(const CDocument &document, TSceneNodeId node) const
+{
+	const std::string &name = m_NodeStores[node - 1].Name;
+	std::string root = m_Sidecar.RootJson;
+	TMovedKeys moved;
+	QString error;
+	NLGLTF::CJsonValue json;
+	// (a sidecar the writer cannot take: the save says so; the entry counts as kept)
+	if (!sidecarRootWithNodes(document, std::vector<TSceneNodeId>(1, node), root, moved, error) || !json.parse(root) || !json.isObject())
+		return true;
+	const NLGLTF::CJsonValue *nodes = json.get("nodes");
+	for (size_t i = 0; nodes && nodes->isArray() && i < nodes->size(); ++i)
+	{
+		if (nodes->at(i)->isObject() && nodes->at(i)->getString("name", std::string()) == name)
+			return true;
+	}
+	return false;
+}
+
+bool CAssimpBackend::canEditNodePropsTogether(const CDocument &document, const std::vector<TSceneNodeId> &nodes, QString *reason) const
+{
+	// two nodes of one edit whose properties go to the sidecar and whose names differ only by letter case: each is
+	// taken alone while the other has no entry, and the edit gives both one
+	std::map<std::string, TSceneNodeId> byLowerName;
+	for (TSceneNodeId node : nodes)
+	{
+		if (node == NoSceneNode || node > m_NodeStores.size())
+			continue;
+		bool inFile = false;
+		if (!nodeWriteTarget(document, node, inFile, nullptr) || inFile)
+			continue;
+		const SNodeStore &store = m_NodeStores[node - 1];
+		const std::string lower = NLMISC::toLowerAscii(store.Name);
+		const std::map<std::string, TSceneNodeId>::const_iterator other = byLowerName.find(lower);
+		if (other == byLowerName.end())
+		{
+			byLowerName[lower] = node;
+			continue;
+		}
+		if (m_NodeStores[other->second - 1].Name == store.Name)
+			continue;
+		if (reason)
+			*reason = QString("The names of the nodes '%1' and '%2' differ only by letter case, and the sidecar '%3' would hold an entry for each: the "
+			                  "export refuses two such entries as ambiguous. Give one of the two nodes another name in the source file, or set the "
+			                  "property on one of them alone.")
+			              .arg(fromUtf8(m_NodeStores[other->second - 1].Name), fromUtf8(store.Name), fileNameOf(m_SidecarPath));
+		return false;
 	}
 	return true;
 }
@@ -873,7 +970,8 @@ QString CAssimpBackend::movedKeysNote(const CDocument &document, const QString &
 	return note;
 }
 
-bool CAssimpBackend::sidecarValuesKept(const std::string &before, const std::string &after, const std::vector<TSceneNodeId> &written, QString &problem) const
+bool CAssimpBackend::sidecarValuesKept(const std::string &before, const std::string &after, const std::vector<TSceneNodeId> &written,
+    const std::set<std::string> &regenerated, QString &problem) const
 {
 	NLGLTF::CJsonValue was, now;
 	std::string err;
@@ -889,31 +987,56 @@ bool CAssimpBackend::sidecarValuesKept(const std::string &before, const std::str
 	std::set<std::string> writtenNames;
 	for (TSceneNodeId id : written)
 		writtenNames.insert(m_NodeStores[id - 1].Name);
-	std::string path, from, to, node;
+	std::string path, from, to, node, material;
 	bool changed = false;
-	// every member of the root but the materials, whose entries the editor writes itself; the entries of the nodes by
-	// their names (those without one in their order, as the save keeps them)
+	// every member of the root; of the entries of the materials what the writer keeps of them, by their names; the entries
+	// of the nodes by their names (those without one in their order, as the save keeps them)
 	for (size_t m = 0; m < was.members().size() && !changed; ++m)
 	{
 		const std::string &key = was.members()[m].first;
 		const NLGLTF::CJsonValue &value = *was.members()[m].second;
 		const NLGLTF::CJsonValue *in = now.get(key.c_str());
-		if (!in || key == "materials")
+		if (!in)
 			continue;
+		if (key == "materials" && value.isArray() && in->isArray())
+		{
+			// (the name of a material is the name of one entry: the writer refuses a repeated one)
+			std::map<std::string, const NLGLTF::CJsonValue *> byName;
+			for (size_t i = 0; i < in->size(); ++i)
+				if (in->at(i)->isObject() && !in->at(i)->getString("name", std::string()).empty())
+					byName.insert(std::make_pair(in->at(i)->getString("name", std::string()), in->at(i)));
+			for (size_t i = 0; i < value.size() && !changed; ++i)
+			{
+				const NLGLTF::CJsonValue *entry = value.at(i);
+				const std::string name = entry->isObject() ? entry->getString("name", std::string()) : std::string();
+				const std::map<std::string, const NLGLTF::CJsonValue *>::const_iterator match = byName.find(name);
+				if (name.empty() || match == byName.end())
+					continue;
+				// (an entry written again as it was read has the numbers the writer owns in the others rewritten too)
+				changed = regenerated.count(name) ? firstChangedNumberOfMaterial(*entry, *match->second, path, from, to)
+				                                  : firstChangedNumber(*entry, *match->second, std::string(), false, path, from, to);
+				if (changed)
+					material = name;
+			}
+			continue;
+		}
 		if (key != "nodes" || !value.isArray() || !in->isArray())
 		{
 			changed = firstChangedNumber(value, *in, key, false, path, from, to);
 			continue;
 		}
-		std::map<std::string, const NLGLTF::CJsonValue *> named;
+		// (a name several entries have, which the export refuses and a save keeps as it is: the entries of the name in
+		// their order, the first with the first)
+		std::map<std::string, std::vector<const NLGLTF::CJsonValue *>> named;
+		std::map<std::string, size_t> taken;
 		std::vector<const NLGLTF::CJsonValue *> nameless;
 		for (size_t i = 0; i < in->size(); ++i)
 		{
 			const std::string name = in->at(i)->isObject() ? in->at(i)->getString("name", std::string()) : std::string();
 			if (name.empty())
 				nameless.push_back(in->at(i));
-			else if (!named.count(name))
-				named[name] = in->at(i);
+			else
+				named[name].push_back(in->at(i));
 		}
 		size_t unnamed = 0;
 		for (size_t i = 0; i < value.size() && !changed; ++i)
@@ -924,11 +1047,17 @@ bool CAssimpBackend::sidecarValuesKept(const std::string &before, const std::str
 			if (name.empty())
 				match = unnamed < nameless.size() ? nameless[unnamed++] : nullptr;
 			else if (named.count(name))
-				match = named[name];
+			{
+				// (an entry the save drops, of a node that stores nothing any more, has no entry after it: the others of the
+				// name are paired in their order all the same, as a dropped entry is one of a name a single entry has)
+				const size_t k = taken[name]++;
+				match = k < named[name].size() ? named[name][k] : nullptr;
+			}
 			if (!match || !entry->isObject() || !match->isObject())
 				continue;
 			changed = firstChangedNumberOfNode(*entry, *match, writtenNames.count(name) != 0, path, from, to);
-			node = name;
+			if (changed)
+				node = name;
 		}
 	}
 	if (!changed)
@@ -936,7 +1065,9 @@ bool CAssimpBackend::sidecarValuesKept(const std::string &before, const std::str
 	problem = QString("the sidecar '%1' holds %2 in %3%4, which the save would write as %5: the editor writes the numbers of a sidecar as floats, "
 	                  "the precision the export reads them at. Change that number in the sidecar to one a float holds, or take it out, then save again")
 	              .arg(fileNameOf(m_SidecarPath), fromUtf8(from), fromUtf8(path),
-	                  node.empty() ? QString() : QString(" of the entry of the node '%1'").arg(fromUtf8(node)), fromUtf8(to));
+	                  !node.empty() ? QString(" of the entry of the node '%1'").arg(fromUtf8(node))
+	                                : (!material.empty() ? QString(" of the entry of the material '%1'").arg(fromUtf8(material)) : QString()),
+	                  fromUtf8(to));
 	return false;
 }
 
