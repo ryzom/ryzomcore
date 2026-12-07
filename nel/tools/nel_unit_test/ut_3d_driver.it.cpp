@@ -64,8 +64,10 @@
 #endif
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <sstream>
 
 using namespace NLMISC;
@@ -4126,6 +4128,229 @@ void testProgramVariants(CDriverIT<D> &)
 	}
 }
 
+// ***************************************************************************
+// IDriver::DiagnosticUniqueProgramSources: every shader text a driver compiles is the text it compiles without the
+// option and a declaration after it that no other text has, of the same driver or of another one of the process, and
+// the driver draws with them what it draws without the option. And the line of the log about what a display compiled
+// and linked until its first buffer swap: once, with what was counted.
+
+/// A shader text that a driver logged (IDriver::DiagnosticProgramSources)
+struct CLoggedSource
+{
+	/// The stage and the name: VP 'name'
+	std::string Name;
+	/// Its lines, without the empty ones at its end
+	std::vector<std::string> Lines;
+};
+
+/// The shader texts in the lines of a log, in the order they were compiled in
+std::vector<CLoggedSource> loggedSources(const std::vector<CLogCapture::CLine> &lines)
+{
+	std::vector<CLoggedSource> sources;
+	bool inSource = false;
+	for (size_t i = 0; i < lines.size(); ++i)
+	{
+		const std::string &text = lines[i].Text;
+		if (text.compare(0, 15, "GL3: source of ") == 0)
+		{
+			// "GL3: source of VP 'name', 12 lines:"
+			sources.push_back(CLoggedSource());
+			const size_t end = text.rfind("', ");
+			sources.back().Name = text.substr(15, end == std::string::npos ? std::string::npos : end + 1 - 15);
+			inSource = true;
+			continue;
+		}
+		// a line of the text: "GL3: 12: line"; the log leaves a space at the end of a line out
+		size_t colon = std::string::npos;
+		const bool sourceLine = inSource && text.compare(0, 5, "GL3: ") == 0 && (colon = text.find(':', 5)) != std::string::npos && colon > 5
+		    && text.find_first_not_of("0123456789", 5) == colon;
+		if (sourceLine)
+			sources.back().Lines.push_back(colon + 2 <= text.size() ? text.substr(colon + 2) : std::string());
+		else
+			inSource = false;
+	}
+	for (size_t i = 0; i < sources.size(); ++i)
+	{
+		while (!sources[i].Lines.empty() && sources[i].Lines.back().empty())
+			sources[i].Lines.pop_back();
+	}
+	return sources;
+}
+
+/// The lines of a shader text as one text, without its last line when asked
+std::string joinSource(const CLoggedSource &source, bool withoutLast)
+{
+	std::string text;
+	const size_t count = source.Lines.size() - (withoutLast && !source.Lines.empty() ? 1 : 0);
+	for (size_t i = 0; i < count; ++i)
+		text += source.Lines[i] + "\n";
+	return text;
+}
+
+/// Whether a line is the declaration of the option: a constant integer whose name is made of hexadecimal numbers
+bool isUniqueDeclaration(const std::string &line)
+{
+	const std::string start = "const int nlUniqueSource_";
+	const std::string end = " = 0;";
+	if (line.size() <= start.size() + end.size() || line.compare(0, start.size(), start) != 0
+	    || line.compare(line.size() - end.size(), end.size(), end) != 0)
+		return false;
+	const std::string name = line.substr(start.size(), line.size() - start.size() - end.size());
+	// (two underscores in a row are reserved in the shading languages)
+	return name.find_first_not_of("0123456789abcdef_") == std::string::npos && name.find("__") == std::string::npos;
+}
+
+/// The number that stands before a text in a line ("33 shader texts"), -1 when the line has no number there
+double numberBefore(const std::string &line, const char *text)
+{
+	const size_t at = line.find(text);
+	if (at == std::string::npos)
+		return -1.0;
+	size_t start = at;
+	while (start > 0 && ((line[start - 1] >= '0' && line[start - 1] <= '9') || line[start - 1] == '.'))
+		--start;
+	if (start == at)
+		return -1.0;
+	return atof(line.substr(start, at - start).c_str());
+}
+
+/// Opens a driver of a test for its shader texts; false when the test is to end (skipped or failed)
+bool openForSources(CTestDriver &own, TTestDriver d, uint32 diagnostics, std::string &skip)
+{
+	std::string error;
+	if (own.open(d, s_Size, s_Size, skip, error, -1, diagnostics))
+		return true;
+	if (skip.empty())
+		ADD_FAILURE() << error;
+	return false;
+}
+
+/// The test of IDriver::DiagnosticUniqueProgramSources runs only when this environment variable is 1. With the option the
+/// graphics driver is handed shader texts it has never seen, which it compiles and keeps: each run of the test grows the
+/// on-disk shader caches of the graphics drivers of the machine, which a run of the tests that nobody asked that of must
+/// not do. The test of the Material Editor that starts the editor with --unique-program-sources reads the same variable.
+const char *const s_UniqueProgramSourcesVariable = "NEL_TEST_UNIQUE_PROGRAM_SOURCES";
+
+template <TTestDriver D>
+void testUniqueProgramSources(CDriverIT<D> &)
+{
+	if (D != TestDriverOpenGl3 && D != TestDriverOpenGlEs3)
+		GTEST_SKIP() << "the " << testDriverName(D) << " driver gives no shader texts to a compiler";
+	const char *const asked = getenv(s_UniqueProgramSourcesVariable);
+	if (!asked || strcmp(asked, "1") != 0)
+		GTEST_SKIP() << s_UniqueProgramSourcesVariable << " is not 1: this test has the graphics driver compile shader texts it has never seen, "
+		             << "and each run of it grows the on-disk shader caches of the graphics drivers of this machine. Set "
+		             << s_UniqueProgramSourcesVariable << "=1 to run it";
+	const uint32 sourcesOnly = IDriver::DiagnosticDebugOutput | IDriver::DiagnosticProgramSources;
+	const uint32 unique = sourcesOnly | IDriver::DiagnosticUniqueProgramSources;
+	const char *const summary = "GL3: Programs until the first buffer swap of the display";
+	std::string skip;
+
+	// the texts of a display without the option, and of the displays of two drivers with it, one after the other
+	std::vector<CLoggedSource> plain, other;
+	{
+		CTestDriver own;
+		if (!openForSources(own, D, sourcesOnly, skip))
+		{
+			if (!skip.empty())
+				GTEST_SKIP() << skip;
+			return;
+		}
+		plain = loggedSources(own.startupLog());
+	}
+	{
+		CTestDriver own;
+		ASSERT_TRUE(openForSources(own, D, unique, skip)) << skip;
+		ASSERT_EQ(own.diagnostics() & unique, unique) << "the driver does not have the option";
+		other = loggedSources(own.startupLog());
+	}
+	CTestDriver own;
+	ASSERT_TRUE(openForSources(own, D, unique, skip)) << skip;
+	const std::vector<CLoggedSource> sources = loggedSources(own.startupLog());
+	ASSERT_GT(plain.size(), 0u) << "the driver logged no shader text";
+	ASSERT_EQ(sources.size(), plain.size());
+	ASSERT_EQ(other.size(), plain.size());
+	std::set<std::string> declarations;
+	for (size_t i = 0; i < plain.size(); ++i)
+	{
+		SCOPED_TRACE(plain[i].Name);
+		ASSERT_EQ(sources[i].Name, plain[i].Name);
+		ASSERT_EQ(other[i].Name, plain[i].Name);
+		ASSERT_FALSE(sources[i].Lines.empty());
+		ASSERT_FALSE(other[i].Lines.empty());
+		// the text without the option, and one line after it
+		EXPECT_EQ(joinSource(sources[i], true), joinSource(plain[i], false));
+		EXPECT_EQ(joinSource(other[i], true), joinSource(plain[i], false));
+		// which declares what no other text declares: the texts of the two drivers, equal without the option, differ
+		EXPECT_TRUE(isUniqueDeclaration(sources[i].Lines.back())) << sources[i].Lines.back();
+		EXPECT_TRUE(isUniqueDeclaration(other[i].Lines.back())) << other[i].Lines.back();
+		EXPECT_TRUE(declarations.insert(sources[i].Lines.back()).second) << "declared twice: " << sources[i].Lines.back();
+		EXPECT_TRUE(declarations.insert(other[i].Lines.back()).second) << "declared twice: " << other[i].Lines.back();
+		EXPECT_NE(joinSource(sources[i], false), joinSource(other[i], false));
+	}
+	std::cout << "  " << plain.size() << " shader texts, the declaration of the first: " << sources[0].Lines.back() << std::endl;
+
+	// the display draws the material cases as a display without the option does, and says nothing of them
+	EXPECT_EQ(countLines(own.startupLog(), CLog::LOG_INFO, summary), 0u) << "the line about the programs comes with the first buffer swap";
+	std::string reason;
+	const bool compared = casePictures(D, reason);
+	own.driver()->activate();
+	const size_t logStart = own.log().size();
+	// (the same programs on the same context: rounding at most)
+	CCaseBound same;
+	same.Mean = 0.25;
+	same.Difference = 2;
+	same.Share = 0.005;
+	std::stringstream report;
+	CBitmap floor;
+	renderMaterialCase(own.driver(), s_MaterialCases[0], floor, false, false);
+	for (uint c = 0; c < s_NumMaterialCases; ++c)
+	{
+		const CMaterialCase &mc = s_MaterialCases[c];
+		CBitmap picture;
+		renderMaterialCase(own.driver(), mc, picture);
+		EXPECT_GT(countDiffering(picture, floor, 8), 300u) << mc.Name << ": the sphere is not drawn";
+		checkKnownPixels(mc, picture, "with unique shader texts");
+		if (compared)
+			compareCase(D, mc, picture, s_CasePictures[D][mc.Name], "the display without the option", report, &same);
+	}
+	const std::vector<CLogCapture::CLine> drawn = own.log().lines(logStart);
+	const std::vector<std::string> problems = problemLines(drawn);
+	for (size_t i = 0; i < problems.size(); ++i)
+		report << "  log: " << problems[i] << "\n";
+	EXPECT_TRUE(problems.empty()) << problems.size() << " lines of the log say that something went wrong";
+	saveText(report.str(), toString("%s_unique_sources_cases.txt", testDriverName(D)));
+	if (!compared)
+		std::cout << "  not compared with a display without the option: " << reason << std::endl;
+
+	// one line about the programs of the display, at its first buffer swap of the many
+	ASSERT_EQ(countLines(drawn, CLog::LOG_INFO, summary), 1u) << formatLog(drawn);
+	std::string line;
+	for (size_t i = 0; i < drawn.size(); ++i)
+	{
+		if (drawn[i].Text.find(summary) != std::string::npos)
+			line = drawn[i].Text;
+	}
+	std::cout << "  " << line << std::endl;
+	// every shader text of the display is a compile, and so is the shader a desktop context compiles to learn what
+	// its OpenGL ES shaders have; the display links its combined programs or compiles them as separable ones
+	const double compiled = numberBefore(line, " shader texts compiled in ");
+	EXPECT_GE(compiled, (double)sources.size()) << line;
+	EXPECT_LE(compiled, (double)sources.size() + 1.0) << line;
+	const double stageLinks = numberBefore(line, " stages linked by themselves in ");
+	const double pairLinks = numberBefore(line, " pairs linked in ");
+	EXPECT_GE(stageLinks, 0.0) << line;
+	EXPECT_GE(pairLinks, 0.0) << line;
+	IDriver::CProgramStats stats;
+	ASSERT_TRUE(own.driver()->getProgramStats(stats));
+	if (stats.LinkedPrograms)
+		EXPECT_GT(pairLinks, 0.0) << line;
+	EXPECT_GT(numberBefore(line, " ms of the "), 0.0) << "the compiles and links took no time: " << line;
+	EXPECT_GE(numberBefore(line, " ms since the setup of the display began"), numberBefore(line, " ms of the ")) << line;
+	EXPECT_NE(line.find("the slowest was the "), std::string::npos) << line;
+	EXPECT_NE(line.find("IDriver::DiagnosticUniqueProgramSources"), std::string::npos) << "the line does not say that the texts were unique: " << line;
+}
+
 } // namespace
 
 // ***************************************************************************
@@ -4140,6 +4365,7 @@ void testProgramVariants(CDriverIT<D> &)
 NL_DRIVER_TEST(startup, testStartup)
 NL_DRIVER_TEST(driverReport, testDriverReport)
 NL_DRIVER_TEST(programVariants, testProgramVariants)
+NL_DRIVER_TEST(uniqueProgramSources, testUniqueProgramSources)
 NL_DRIVER_TEST(lesserContexts, testLesserContexts)
 NL_DRIVER_TEST(displayAgain, testDisplayAgain)
 NL_DRIVER_TEST(releaseKeepsContext, testReleaseKeepsContext)

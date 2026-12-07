@@ -275,6 +275,29 @@ static void logSource(const char *stageName, const std::string &name, const char
 		nldebug("GL3: %i: %s", (int)(i + 1), lines[i].c_str());
 }
 
+/** The text of a shader with a declaration at its end that no other text given to a compiler has, in this run of the
+ * process or in another (IDriver::DiagnosticUniqueProgramSources). The graphics drivers keep what a shader text
+ * compiled to, on disk and in memory, and find it again by the text: a text they never saw is compiled as at a
+ * first start. Some may compare the text without its comments, or what the preprocessor leaves of it, so the
+ * difference is a declaration: a constant integer that nothing reads, named after the run (its second, its
+ * process and the tick of the performance counter at the first text) and the count of the texts so far. It
+ * changes nothing of what the program does. It is valid at the end of a vertex and of a pixel shader in GLSL 3.30
+ * and in OpenGL ES 3.00: both languages have a default precision for int in both stages, and at the end of the
+ * text the #extension lines, which come before every declaration, are behind. Every line of the text keeps its
+ * number. */
+static void appendUniqueDeclaration(const char *source, std::string &result)
+{
+	static std::string s_Run;
+	static uint32 s_Texts = 0;
+	if (s_Run.empty())
+		s_Run = NLMISC::toString("%x_%x_%" NL_I64 "x", (uint)NLMISC::CTime::getSecondsSince1970(), (uint)getpid(), (uint64)NLMISC::CTime::getPerformanceTime());
+	result = source;
+	if (!result.empty() && result[result.size() - 1] != '\n')
+		result += '\n';
+	result += NLMISC::toString("const int nlUniqueSource_%s_%u = 0;\n", s_Run.c_str(), s_Texts);
+	++s_Texts;
+}
+
 #ifndef USE_OPENGLES3
 // The position of the first character from pos on that is not a space, a tab or the carriage return of a CRLF text
 static std::string::size_type skipBlanks(const std::string &text, std::string::size_type pos)
@@ -459,6 +482,13 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 		s = desktopSource.c_str();
 	}
 #endif
+	// IDriver::DiagnosticUniqueProgramSources: the compiler gets a text of this run alone
+	std::string uniqueSource;
+	if (m_Diagnostics & DiagnosticUniqueProgramSources)
+	{
+		appendUniqueDeclaration(s, uniqueSource);
+		s = uniqueSource.c_str();
+	}
 	if (m_Diagnostics & DiagnosticProgramSources)
 		logSource(stageName, src->DisplayName, s);
 	unsigned int id;
@@ -473,11 +503,15 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 			program->m_CompileFailed = true;
 			return false;
 		}
+		// The time up to the compile status, as for a link (see linkPrograms): a driver may compile on another
+		// thread, and the status waits for it
+		const NLMISC::TTicks compileStart = NLMISC::CTime::getPerformanceTime();
 		nglShaderSource(shader, 1, &s, nullptr);
 		nglCompileShader(shader);
 
 		GLint compileOk;
 		nglGetShaderiv(shader, GL_COMPILE_STATUS, &compileOk);
+		noteProgramBuild(ProgramBuildCompile, compileStart, stageName, src->DisplayName);
 		const std::string compileLog = shaderInfoLog(shader);
 		if (compileOk == 0)
 		{
@@ -507,10 +541,12 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 #ifndef USE_OPENGLES3
 		if (m_SupportSSO)
 		{
+			const NLMISC::TTicks linkStart = NLMISC::CTime::getPerformanceTime();
 			nglLinkProgram(id);
 
 			GLint linkOk;
 			nglGetProgramiv(id, GL_LINK_STATUS, &linkOk);
+			noteProgramBuild(ProgramBuildStageLink, linkStart, stageName, src->DisplayName);
 			const std::string linkLog = programInfoLog(id);
 			if (linkOk == 0)
 			{
@@ -532,6 +568,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 	else
 	{
 		// SSO: create separable shader program in one step
+		const NLMISC::TTicks compileStart = NLMISC::CTime::getPerformanceTime();
 		id = nglCreateShaderProgramv(shaderType, 1, &s);
 		if (id == 0)
 		{
@@ -541,6 +578,7 @@ bool CDriverGL3::compileProgram(IProgram *program, GLenum shaderType,
 
 		GLint ok;
 		nglGetProgramiv(id, GL_LINK_STATUS, &ok);
+		noteProgramBuild(ProgramBuildCompile, compileStart, stageName, src->DisplayName);
 		const std::string programLog = programInfoLog(id);
 		if (ok == 0)
 		{
@@ -2792,7 +2830,10 @@ CShaderProgram *CDriverGL3::linkPrograms(
 
 	GLint linkOk;
 	nglGetProgramiv(linkedProg, GL_LINK_STATUS, &linkOk);
-	double linkMs = NLMISC::CTime::ticksToSecond(NLMISC::CTime::getPerformanceTime() - linkStart) * 1000.0;
+	static const std::string s_Unnamed("?");
+	const NLMISC::TTicks linkTicks = noteProgramBuild(ProgramBuildPairLink, linkStart, "VP", vpProg->source() ? vpProg->source()->DisplayName : s_Unnamed,
+	    ppProg->source() ? &ppProg->source()->DisplayName : &s_Unnamed);
+	double linkMs = NLMISC::CTime::ticksToSecond(linkTicks) * 1000.0;
 	const std::string linkLog = programInfoLog(linkedProg);
 	if (linkOk == 0)
 	{
@@ -3542,10 +3583,20 @@ bool CDriverGL3::supportESShaderClipDistance(std::string &log)
 	if (shader == 0)
 		return false;
 	const char *source = s_Source;
+	// (IDriver::DiagnosticUniqueProgramSources: this text as well, and it is a compile as the others)
+	std::string uniqueSource;
+	if (m_Diagnostics & DiagnosticUniqueProgramSources)
+	{
+		appendUniqueDeclaration(source, uniqueSource);
+		source = uniqueSource.c_str();
+	}
+	static const std::string s_Name("the shader that tells whether the OpenGL ES 3.00 shaders have gl_ClipDistance");
+	const NLMISC::TTicks compileStart = NLMISC::CTime::getPerformanceTime();
 	nglShaderSource(shader, 1, &source, nullptr);
 	nglCompileShader(shader);
 	GLint compiled = 0;
 	nglGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+	noteProgramBuild(ProgramBuildCompile, compileStart, "VP", s_Name);
 	log = shaderInfoLog(shader);
 	while (!log.empty() && (log[log.size() - 1] == '\n' || log[log.size() - 1] == '\r' || log[log.size() - 1] == ' '))
 		log.resize(log.size() - 1);
