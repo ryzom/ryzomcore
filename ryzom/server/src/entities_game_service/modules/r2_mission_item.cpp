@@ -28,6 +28,7 @@
 #include "modules/character_control.h"
 #include "player_manager/player_manager.h"
 #include "player_manager/character.h"
+#include "game_item_manager/player_inv_xchg.h"
 #include "server_share/log_item_gen.h"
 #include "egs_sheets/egs_sheets.h"
 
@@ -288,48 +289,93 @@ const R2::TMissionItem * CR2MissionItem::getR2ItemDefinition( TSessionId session
 }
 
 //----------------------------------------------------------------------------
-void CR2MissionItem::destroyMissionItem(const NLMISC::CEntityId &eid, const std::vector< R2::TItemAndQuantity > &items)
+bool CR2MissionItem::destroyMissionItem(const NLMISC::CEntityId &eid, const std::vector<R2::TItemAndQuantity> &items)
 {
 	CCharacter *c = PlayerManager.getChar(eid);
-	if( c != 0 )
+	if (c == 0)
 	{
-		for( uint32 j = 0; j < items.size(); ++j )
-		{
-			CSheetId itemSheetId = items[j].SheetId;
-			uint32 quantity = items[j].Quantity;
+		nlwarning("CR2MissionItem::destroyMissionItem: character %s is not online, nothing destroyed", eid.toString().c_str());
+		return false;
+	}
 
-			const CStaticItem* sitem = CSheets::getForm(items[j].SheetId);
-			if (sitem == NULL)
-			{
-				nlwarning("Attempted to take deprecated sitem sheet %s from player character %s", items[j].SheetId.toString().c_str(), c->getName().toUtf8().c_str());
-			}
-			else if (sitem->Family != ITEMFAMILY::SCROLL_R2)
-			{
-				nlwarning("Attempted hack to take non-R2 item %s from player character %s", items[j].SheetId.toString().c_str(), c->getName().toUtf8().c_str());
-			}
-			else
-			{
-				CInventoryPtr inv = c->getInventory(INVENTORIES::bag);
-				nlassert( inv != NULL );
-				_destroyMissionItem( inv, itemSheetId, quantity );
-				if( quantity > 0)
-				{
-					for( uint32 j = INVENTORIES::pet_animal; j < INVENTORIES::max_pet_animal; ++j )
-					{
-						inv = c->getInventory((INVENTORIES::TInventory)j);
-						nlassert(inv != NULL);
-						_destroyMissionItem( inv, itemSheetId, quantity );
-						if(quantity == 0)
-							break;
-					}
-				}
-				// TODO: if we can't found enough quantity of item to destroy, we need decide if we must manage that as an error
-	//			if(quantity > 0)
-	//			{
-	//			}
-			}
+	for (uint32 j = 0; j < items.size(); ++j)
+	{
+		const CStaticItem *sitem = CSheets::getForm(items[j].SheetId);
+		if (sitem == NULL)
+		{
+			nlwarning("Attempted to take deprecated sitem sheet %s from player character %s, nothing destroyed", items[j].SheetId.toString().c_str(), c->getName().toUtf8().c_str());
+			return false;
+		}
+		else if (sitem->Family != ITEMFAMILY::SCROLL_R2)
+		{
+			nlwarning("Attempted hack to take non-R2 item %s from player character %s, nothing destroyed", items[j].SheetId.toString().c_str(), c->getName().toUtf8().c_str());
+			return false;
 		}
 	}
+
+	// a scenario takes all the items it asks for or none: a part taken would be lost to the player, and the scenario
+	// would not know of it
+	if (!canGiveMissionItems(eid, items, true))
+	{
+		nlwarning("CR2MissionItem::destroyMissionItem: %s cannot give all the asked scenario items, nothing destroyed", eid.toString().c_str());
+		return false;
+	}
+
+	bool allDestroyed = true;
+	for (uint32 j = 0; j < items.size(); ++j)
+	{
+		CSheetId itemSheetId = items[j].SheetId;
+		uint32 quantity = items[j].Quantity;
+
+		CInventoryPtr inv = c->getInventory(INVENTORIES::bag);
+		nlassert(inv != NULL);
+		_destroyMissionItem(inv, itemSheetId, quantity);
+		if (quantity > 0)
+		{
+			for (uint32 k = INVENTORIES::pet_animal; k < INVENTORIES::max_pet_animal; ++k)
+			{
+				inv = c->getInventory((INVENTORIES::TInventory)k);
+				nlassert(inv != NULL);
+				_destroyMissionItem( inv, itemSheetId, quantity );
+				if (quantity == 0)
+					break;
+			}
+		}
+		// the count above found what may be destroyed: a shortfall all the same is reported, what went stays gone
+		if (quantity > 0)
+		{
+			nlwarning("CR2MissionItem::destroyMissionItem: %s: %u of the %u %s not destroyed", eid.toString().c_str(),
+			    quantity, items[j].Quantity, itemSheetId.toString().c_str());
+			allDestroyed = false;
+		}
+	}
+	return allDestroyed;
+}
+
+//----------------------------------------------------------------------------
+bool CR2MissionItem::canGiveMissionItems(const NLMISC::CEntityId &eid, const std::vector<R2::TItemAndQuantity> &items, bool warnShortfall) const
+{
+	if (PlayerManager.getChar(eid) == 0)
+		return false;
+
+	// the same sheet may come several times in the list
+	std::map<NLMISC::CSheetId, uint32> asked;
+	for (uint32 j = 0; j < items.size(); ++j)
+		asked[items[j].SheetId] += items[j].Quantity;
+
+	bool enough = true;
+	for (std::map<NLMISC::CSheetId, uint32>::const_iterator it = asked.begin(); it != asked.end(); ++it)
+	{
+		const uint32 available = getNumberMissionItem(eid, it->first, true);
+		if (available < it->second)
+		{
+			if (warnShortfall)
+				nlwarning("CR2MissionItem::canGiveMissionItems: %s may give %u of the %u %s asked", eid.toString().c_str(),
+				    available, it->second, it->first.toString().c_str());
+			enough = false;
+		}
+	}
+	return enough;
 }
 
 //----------------------------------------------------------------------------
@@ -356,7 +402,7 @@ void CR2MissionItem::_destroyMissionItem( CInventoryPtr inv, const NLMISC::CShee
 }
 
 //----------------------------------------------------------------------------
-uint32 CR2MissionItem::getNumberMissionItem(const NLMISC::CEntityId &eid, const NLMISC::CSheetId &itemSheetId) const
+uint32 CR2MissionItem::getNumberMissionItem(const NLMISC::CEntityId &eid, const NLMISC::CSheetId &itemSheetId, bool givableOnly) const
 {
 	uint32 numberItem = 0;
 	CCharacter *c = PlayerManager.getChar(eid);
@@ -364,19 +410,20 @@ uint32 CR2MissionItem::getNumberMissionItem(const NLMISC::CEntityId &eid, const 
 	{
 		CInventoryPtr inv = c->getInventory(INVENTORIES::bag);
 		nlassert( inv != NULL );
-		numberItem = _getNumberMissionItem( inv, itemSheetId );
+		// only the bag takes part in an exchange
+		numberItem = _getNumberMissionItem(inv, itemSheetId, givableOnly, c->getExchangeView());
 		for( uint32 j = INVENTORIES::pet_animal; j < INVENTORIES::max_pet_animal; ++j )
 		{
 			inv = c->getInventory((INVENTORIES::TInventory)j);
 			nlassert(inv != NULL);
-			numberItem += _getNumberMissionItem( inv, itemSheetId );
+			numberItem += _getNumberMissionItem(inv, itemSheetId, givableOnly);
 		}
 	}
 	return numberItem;
 }
 
 //----------------------------------------------------------------------------
-uint32 CR2MissionItem::_getNumberMissionItem(CInventoryPtr inv, const NLMISC::CSheetId &itemSheetId) const
+uint32 CR2MissionItem::_getNumberMissionItem(CInventoryPtr inv, const NLMISC::CSheetId &itemSheetId, bool givableOnly, const CExchangeView *exchangeView) const
 {
 	uint32 numberItem = 0;
 	for( uint32 i = 0; i < inv->getSlotCount(); ++ i)
@@ -388,7 +435,18 @@ uint32 CR2MissionItem::_getNumberMissionItem(CInventoryPtr inv, const NLMISC::CS
 			{
 				if( itemPtr->getSheetId() == itemSheetId )
 				{
-					numberItem += itemPtr->getStackSize();
+					if (givableOnly)
+					{
+						// a deletion ends an exchange that offers the item, an action in progress keeps what it locked
+						uint32 available = itemPtr->getNonLockedStackSize();
+						if (exchangeView != NULL && itemPtr->getLockCount() > 0)
+							available = std::min(itemPtr->getStackSize(), available + exchangeView->getOfferedQuantity(i));
+						numberItem += available;
+					}
+					else
+					{
+						numberItem += itemPtr->getStackSize();
+					}
 				}
 			}
 		}
@@ -628,7 +686,12 @@ NLMISC_COMMAND(destroyMissionR2Item, "Destroy an R2 itme mission owned by a play
 	std::vector<R2::TItemAndQuantity> items;
 	items.push_back(item);
 
-	CR2MissionItem::getInstance().destroyMissionItem(eid, items);
+	if (!CR2MissionItem::getInstance().destroyMissionItem(eid, items))
+	{
+		log.displayNL("Failed to destroy %s's %u %s: see the warnings", eid.toString().c_str(), item.Quantity, item.SheetId.toString().c_str());
+		return true;
+	}
+	log.displayNL("Destroyed %u %s of %s", item.Quantity, item.SheetId.toString().c_str(), eid.toString().c_str());
 	return true;
 }
 

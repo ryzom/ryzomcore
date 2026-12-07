@@ -1591,10 +1591,12 @@ bool testOffensiveActionAllowed( const NLMISC::CEntityId &actorId, const NLMISC:
 					return false;
 				if ( AllowPVP ) // free PVP everywhere?
 					return true;
-				if ( CPVPManager2::getInstance()->isOffensiveActionValid( actor, target ) )
-					return true;
-				errorCode = "EGS_PVP_NOT_ALLOWED";
-				return false;
+			    // the caller tells the player why, in one line: the reason of the PvP rules when they give one
+			    string refusal;
+			    if (CPVPManager2::getInstance()->isOffensiveActionValid(actor, target, false, &refusal))
+				    return true;
+			    errorCode = refusal.empty() ? "EGS_PVP_NOT_ALLOWED" : refusal;
+			    return false;
 			}
 		}
 		break;
@@ -1609,8 +1611,10 @@ bool testOffensiveActionAllowed( const NLMISC::CEntityId &actorId, const NLMISC:
 				CCharacter* actor = PlayerManager.getChar( actorId );
 				if ( ! actor )
 					return false;
-				if ( CPVPManager2::getInstance()->isOffensiveActionValid( actor, target ) )
-					return true;
+			    // the PvP rules give no reason here: the checks below decide, and the caller tells their reason
+			    string pvpRefusal;
+			    if (CPVPManager2::getInstance()->isOffensiveActionValid(actor, target, false, &pvpRefusal))
+				    return true;
 				if ( CPVPFactionRewardManager::getInstance().isAttackable( actor, target ) )
 					return true;
 				// check if ennemy outpost squad

@@ -28,6 +28,8 @@
 
 #include "game_item_manager/game_item.h"
 
+class CExchangeView;
+
 extern const uint32 MaxItemTypePerScenario;
 
 class CR2MissionItem : public NLMISC::CSingleton<CR2MissionItem>
@@ -57,11 +59,16 @@ public:
 	// return a reference on definition of mission item
 	const R2::TMissionItem * getR2ItemDefinition(TScenarioId scenarioId, const NLMISC::CSheetId &itemSheetId) const;
 
-	// destroy a mission item on character inventory (destroy it)
-	void destroyMissionItem(const NLMISC::CEntityId &eid, const std::vector< R2::TItemAndQuantity > &items);
+	// destroy mission items in the character's inventories; when the character cannot give them all, nothing is
+	// destroyed, the shortfall is warned and false is returned
+	bool destroyMissionItem(const NLMISC::CEntityId &eid, const std::vector<R2::TItemAndQuantity> &items);
 
-	// return number of mission item a player character have
-	uint32 getNumberMissionItem(const NLMISC::CEntityId &eid, const NLMISC::CSheetId &itemSheetId) const;
+	// whether the character holds all these mission items in a part it may give: what an action in progress locked
+	// does not count, what the character offers in an exchange does (the exchange ends); a sheet may come several times
+	bool canGiveMissionItems(const NLMISC::CEntityId &eid, const std::vector<R2::TItemAndQuantity> &items, bool warnShortfall) const;
+
+	// return number of mission item a player character have (givableOnly: only the part canGiveMissionItems counts)
+	uint32 getNumberMissionItem(const NLMISC::CEntityId &eid, const NLMISC::CSheetId &itemSheetId, bool givableOnly = false) const;
 
 	// return R2 mission item a player character have
 	void getMissionItemOwnedByCharacter(const NLMISC::CEntityId & eid, std::vector< R2::TItemAndQuantity > &items) const;
@@ -79,7 +86,7 @@ private:
 	void _removeAllR2ItemsOfInventories(const NLMISC::CEntityId &eid, std::vector< CGameItemPtr > *items = NULL);
 	void _removeAllR2ItemsOfInventory(CInventoryPtr inv, std::vector< CGameItemPtr > *items = NULL);
 	void _destroyMissionItem(CInventoryPtr inv, const NLMISC::CSheetId &itemSheetId, uint32 &quantity);
-	uint32 _getNumberMissionItem(CInventoryPtr inv, const NLMISC::CSheetId &itemSheetId) const;
+	uint32 _getNumberMissionItem(CInventoryPtr inv, const NLMISC::CSheetId &itemSheetId, bool givableOnly = false, const CExchangeView *exchangeView = NULL) const;
 	void _getMissionItemOwnedByCharacter( CInventoryPtr inv, std::vector< R2::TItemAndQuantity > &items) const;
 
 

@@ -909,10 +909,13 @@ bool CPVPManager2::isCurativeActionValid( CCharacter * actor, CEntityBase * targ
 
 
 //----------------------------------------------------------------------------
-bool CPVPManager2::isOffensiveActionValid( CCharacter * actor, CEntityBase * target, bool checkMode ) const
+bool CPVPManager2::isOffensiveActionValid(CCharacter *actor, CEntityBase *target, bool checkMode, std::string *refusal) const
 {
 	nlassert(actor);
 	nlassert(target);
+
+	if (refusal)
+		refusal->clear();
 
 	// cannot hurt a dead entity
 	if ( target->isDead() )
@@ -920,30 +923,37 @@ bool CPVPManager2::isOffensiveActionValid( CCharacter * actor, CEntityBase * tar
 
 	PVP_RELATION::TPVPRelation pvpRelation = getPVPRelation( actor, target );
 	bool actionValid;
+	const char *refusalMsg = NULL;
 	switch( pvpRelation )
 	{
 		case PVP_RELATION::Ally :
 			actionValid = false;
-			if( !checkMode )
-				CCharacter::sendDynamicSystemMessage(actor->getEntityRowId(), "PVP_CANT_ATTACK_ALLY");
-			break;
+		    refusalMsg = "PVP_CANT_ATTACK_ALLY";
+		    break;
 		case PVP_RELATION::Ennemy :
 			actionValid = true;
 			break;
 		case PVP_RELATION::Neutral :
 			actionValid = false;
-			if( !checkMode )
-				CCharacter::sendDynamicSystemMessage(actor->getEntityRowId(), "PVP_CANT_ATTACK_NEUTRAL");
-			break;
+		    refusalMsg = "PVP_CANT_ATTACK_NEUTRAL";
+		    break;
 		case PVP_RELATION::NeutralPVP :
 			actionValid = false;
-			if( !checkMode )
-				CCharacter::sendDynamicSystemMessage(actor->getEntityRowId(), "PVP_CANT_ATTACK_NEUTRAL");
-			break;
+		    refusalMsg = "PVP_CANT_ATTACK_NEUTRAL";
+		    break;
 		default:
 			actionValid = false;
 	}
-	
+
+	if (refusalMsg != NULL && !checkMode)
+	{
+		// a caller that tells the player itself sends one line rather than this one and its own
+		if (refusal)
+			*refusal = refusalMsg;
+		else
+			CCharacter::sendDynamicSystemMessage(actor->getEntityRowId(), refusalMsg);
+	}
+
 	if( actionValid && !checkMode )
 	{
 		CCharacter * pTarget = dynamic_cast<CCharacter*>(target);

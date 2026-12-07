@@ -134,8 +134,9 @@ public:
 	PVP_RELATION::TPVPRelation getPVPRelation( CCharacter * actor, CEntityBase * target, bool curative = false ) const;
 	/// return true if actor can use a curative action on target
 	bool isCurativeActionValid( CCharacter * actor, CEntityBase * target, bool checkMode = false ) const;
-	/// return true if actor can use an offensive action on target
-	bool isOffensiveActionValid( CCharacter * actor, CEntityBase * target, bool checkMode = false  ) const;
+	/// return true if actor can use an offensive action on target; out of check mode the actor is told why not, or with
+	/// refusal given the id of the message that says why is put there for the caller to send (empty when none applies)
+	bool isOffensiveActionValid(CCharacter *actor, CEntityBase *target, bool checkMode = false, std::string *refusal = NULL) const;
 	/// returns true if owner area effect can be applied on areaTarget
 	bool canApplyAreaEffect(CCharacter * actor, CEntityBase * areaTarget, bool offensive, bool ignoreMainTarget) const;
 	/// return true if actor can use gived teleport point

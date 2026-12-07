@@ -103,6 +103,47 @@ CVariable<bool> CombatForceDodgeParry("egs","CombatForceDodgeParry", "Force Dodg
 
 DEFAULT_SPHRASE_FACTORY( CCombatPhrase, BRICK_TYPE::COMBAT );
 
+namespace {
+
+/// The last refusal of a combat action's target told to each player. An attempt may queue several combat actions on
+/// one target, such as an action the client walked in for and the default attack it sends after it: they meet the
+/// same refusal, which is told once.
+struct CTargetRefusal
+{
+	TDataSetRow Target;
+	std::string ErrorCode;
+	NLMISC::TGameCycle Cycle;
+};
+std::map<TDataSetRow, CTargetRefusal> TargetRefusals;
+
+/// game cycles within which the same refusal for the same target is not told again
+const NLMISC::TGameCycle TargetRefusalRepeatCycles = 10;
+
+void sendTargetRefusal(const TDataSetRow &actorRowId, const TDataSetRow &targetRowId, const std::string &errorCode)
+{
+	const NLMISC::TGameCycle now = CTickEventHandler::getGameCycle();
+
+	// forget the refusals of past attempts
+	for (std::map<TDataSetRow, CTargetRefusal>::iterator it = TargetRefusals.begin(); it != TargetRefusals.end();)
+	{
+		if (now - it->second.Cycle > TargetRefusalRepeatCycles)
+			TargetRefusals.erase(it++);
+		else
+			++it;
+	}
+
+	std::map<TDataSetRow, CTargetRefusal>::iterator it = TargetRefusals.find(actorRowId);
+	if (it != TargetRefusals.end() && it->second.Target == targetRowId && it->second.ErrorCode == errorCode)
+		return;
+
+	CTargetRefusal &refusal = TargetRefusals[actorRowId];
+	refusal.Target = targetRowId;
+	refusal.ErrorCode = errorCode;
+	refusal.Cycle = now;
+	PHRASE_UTILITIES::sendSimpleMessage(actorRowId, errorCode);
+}
+
+} // namespace
 
 /// get the sabrina value of a weapon, given the required skill and the acting entity skill
 uint16 getWeaponSabrinaValue(const CCombatWeapon &weapon, sint32 skill)
@@ -1037,7 +1078,7 @@ bool CCombatPhrase::validate()
 		}
 		else
 		{
-			PHRASE_UTILITIES::sendSimpleMessage(_Attacker->getEntityRowId(), errorCode);
+			sendTargetRefusal(_Attacker->getEntityRowId(), targetRowId, errorCode);
 
 			if (_CyclicPhrase)
 			{
@@ -1437,7 +1478,7 @@ bool  CCombatPhrase::update()
 						debugStep = 12;
 						if ( !_CurrentTargetIsValid )
 						{
-							PHRASE_UTILITIES::sendSimpleMessage(actor->getId(), errorCode);
+							sendTargetRefusal(actor->getEntityRowId(), combatDefender->getEntityRowId(), errorCode);
 							//_Idle = true;
 							return false;
 						}

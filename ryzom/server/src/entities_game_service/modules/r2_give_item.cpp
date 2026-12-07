@@ -197,12 +197,9 @@ bool CR2GiveItem::_ValidateGiveItemRequest( const TItemRequest &req )
 	if( bot->isDead() || c->isDead() )
 		return false;
 
-	for( uint i = 0; i < req.ItemsRequest.size(); ++i )
-	{
-		if( req.ItemsRequest[i].Quantity > CR2MissionItem::getInstance().getNumberMissionItem(c->getId(), req.ItemsRequest[i].SheetId ) )
-			return false;
-	}
-	return true;
+	// only what the character may give counts (an action in progress keeps what it locked), and a sheet asked in
+	// several entries counts once with their sum
+	return CR2MissionItem::getInstance().canGiveMissionItems(c->getId(), req.ItemsRequest, false);
 }
 
 //----------------------------------------------------------------------------
@@ -282,11 +279,15 @@ uint32 CR2GiveItem::_regiserLiteralString( TDataSetRow userRowId, const ucstring
 
 				if( vec[i].IsGiveItem )
 				{
-					if( _ValidateGiveItemRequest( vec[i] ) )
+					// a dead player or npc gives nothing
+					if (!c->isDead() && !e->isDead())
 					{
-						CR2MissionItem::getInstance().destroyMissionItem( c->getId(), vec[i].ItemsRequest );
-
-						eventMsg.EventId = 3;
+						// the items are taken all or none: when the character may no longer give them all, the
+						// scenario hears that the player hasn't the requested items, as on a request
+						if (_ValidateGiveItemRequest(vec[i]) && CR2MissionItem::getInstance().destroyMissionItem(c->getId(), vec[i].ItemsRequest))
+							eventMsg.EventId = 3;
+						else
+							eventMsg.EventId = 2;
 						CWorldInstances::instance().msgToAIInstance(eventMsg.InstanceNumber, eventMsg);
 					}
 				}
