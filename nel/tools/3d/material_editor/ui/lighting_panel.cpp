@@ -145,7 +145,7 @@ QString roleText(TLightRole role)
 	case RoleLightmapOnly:
 		return "The game lights nothing with it dynamically: it takes part in lightmaps only.";
 	case RoleUndecoded:
-		return "Its parameters could not be read.";
+		return "The lighting of the view does not read this light, and lights nothing with it.";
 	default:
 		return "Off.";
 	}

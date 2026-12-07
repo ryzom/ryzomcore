@@ -99,7 +99,9 @@ enum TLightRole
 	/// A light of the file that the game does not light dynamically (a .max light not exported as a
 	/// realtime light, a directional light not marked as the sun): it takes part in lightmaps only.
 	RoleLightmapOnly,
-	/// A light of the file whose parameters could not be read (SLight::Note says why).
+	/// A light of the file the lighting of the view does not read (SLight::Decoded false; SLight::Note says why): one
+	/// whose parameters could not be read, and one checked for realtime and not for lightmaps, of which the handles of
+	/// its helper alone are read (SLight::HandlesRead).
 	RoleUndecoded
 };
 

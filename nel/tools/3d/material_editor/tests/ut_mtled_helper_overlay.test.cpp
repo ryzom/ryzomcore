@@ -163,7 +163,13 @@ TEST(CUTMtledHelperOverlay, whatIsBuiltOfALight)
 	spot.Target = NLMISC::CVector(0.f, 0.f, -2.f);
 	overlay.setHelpers(std::vector<SViewHelper>(1, spot));
 	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
-	EXPECT_EQ(3 * ring + 5 + 5, overlay.counts().Lines) << "the cone ends at the target, and the end of the range is a circle across it";
+	EXPECT_EQ(2 * ring + 5 + 5, overlay.counts().Lines) << "the cone ends at the target: what lies beyond it is drawn for the selected light alone";
+	selected.clear();
+	selected.insert(spot.ViewNode);
+	overlay.setSelected(selected);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(3 * ring + 5 + 5, overlay.counts().Lines) << "of the selected light the end of the range, beyond the target, is a circle across the cone";
+	overlay.setSelected(std::set<quint32>());
 
 	// a directional light: an arrow with its head and four more beside it
 	SViewHelper sun = pointLight(HelperViewNodeBase + 3, NLMISC::CVector::Null);
@@ -397,9 +403,10 @@ TEST(CUTMtledHelperOverlay, theArrowOfADirectionalLightIsNoRange)
 	EXPECT_EQ(sun.ViewNode, overlay.pick((int)x, (int)y));
 }
 
-// The cone of a spot with a target goes on to the end of its attenuation where that lies beyond the target: its four
-// lines and its axis reach the circle there
-TEST(CUTMtledHelperOverlay, theConeOfASpotGoesOnToTheEndOfItsAttenuation)
+// The cone of a spot with a target ends at the target. Of the selected spot it goes on to the end of its attenuation
+// where that lies beyond the target: its four lines and its axis reach the circle there. A scene may have tens of lamps
+// whose range is several times the way to their target
+TEST(CUTMtledHelperOverlay, theConeOfTheSelectedSpotGoesOnToTheEndOfItsAttenuation)
 {
 	const SCamera camera;
 	CHelperOverlay overlay;
@@ -409,18 +416,55 @@ TEST(CUTMtledHelperOverlay, theConeOfASpotGoesOnToTheEndOfItsAttenuation)
 	spot.Direction = NLMISC::CVector(0.f, 0.f, -1.f);
 	spot.HasTarget = true;
 	spot.Target = NLMISC::CVector(0.f, 0.f, 2.f);
+	spot.AttenuationBegin = 3.f;
 	spot.AttenuationEnd = 6.f;
 	spot.SpotAngleEnd = 0.3f;
 	overlay.setHelpers(std::vector<SViewHelper>(1, spot));
 	overlay.setKindShown(HelperLight, true);
 	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
-	// a point of the cone 4 m from the light, on its side toward -X (between the target and the end of the attenuation)
-	float x = 0.f, y = 0.f, depth = 0.f;
-	ASSERT_TRUE(overlay.project(NLMISC::CVector(-4.f * tanf(0.3f), 0.f, 0.f), x, y, depth));
-	EXPECT_EQ(spot.ViewNode, overlay.pick((int)x, (int)y)) << "the lines of the cone end at the target";
-	// and its axis, 5 m from the light
-	ASSERT_TRUE(overlay.project(NLMISC::CVector(0.f, 0.f, -1.f), x, y, depth));
-	EXPECT_EQ(spot.ViewNode, overlay.pick((int)x, (int)y)) << "the axis ends at the target";
+	// a point of the cone 4 m from the light, on its side toward -X (between the target and the end of the attenuation),
+	// one of its axis 5 m from the light, one of the circle where the attenuation begins (3 m from the light, beyond the
+	// target) and one of the circle where it ends
+	const NLMISC::CVector onCone(-4.f * tanf(0.3f), 0.f, 0.f), onAxis(0.f, 0.f, -1.f), onBegin(0.f, 3.f * tanf(0.3f), 1.f), onEnd(0.f, 6.f * tanf(0.3f), -2.f);
+	const NLMISC::CVector beyond[4] = { onCone, onAxis, onBegin, onEnd };
+	const char *what[4] = { "a line of the cone", "the axis", "the circle where the attenuation begins", "the circle where the attenuation ends" };
+	const uint notSelected = overlay.counts().Lines;
+	for (uint i = 0; i < 4; ++i)
+	{
+		float x = 0.f, y = 0.f, depth = 0.f;
+		ASSERT_TRUE(overlay.project(beyond[i], x, y, depth));
+		EXPECT_EQ(0u, overlay.pick((int)x, (int)y)) << what[i] << " goes on beyond the target of a spot that is not selected";
+	}
+	// up to the target the cone is there: a point of it 1 m from the light, and the circle of the falloff at the target
+	{
+		float x = 0.f, y = 0.f, depth = 0.f;
+		ASSERT_TRUE(overlay.project(NLMISC::CVector(-1.f * tanf(0.3f), 0.f, 3.f), x, y, depth));
+		EXPECT_EQ(spot.ViewNode, overlay.pick((int)x, (int)y)) << "a line of the cone before the target";
+		ASSERT_TRUE(overlay.project(NLMISC::CVector(0.f, 2.f * tanf(0.3f), 2.f), x, y, depth));
+		EXPECT_EQ(spot.ViewNode, overlay.pick((int)x, (int)y)) << "the circle of the falloff at the target";
+	}
+	std::set<quint32> selected;
+	selected.insert(spot.ViewNode);
+	overlay.setSelected(selected);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	for (uint i = 0; i < 4; ++i)
+	{
+		float x = 0.f, y = 0.f, depth = 0.f;
+		ASSERT_TRUE(overlay.project(beyond[i], x, y, depth));
+		EXPECT_EQ(spot.ViewNode, overlay.pick((int)x, (int)y)) << what[i] << " of the selected spot ends at the target";
+	}
+	EXPECT_GT(overlay.counts().Lines, notSelected) << "the two circles of the attenuation, beyond the target";
+	// a spot whose attenuation ends before its target has its circles within the cone, selected or not
+	overlay.setSelected(std::set<quint32>());
+	spot.AttenuationBegin = 0.5f;
+	spot.AttenuationEnd = 1.5f;
+	overlay.setHelpers(std::vector<SViewHelper>(1, spot));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	const uint within = overlay.counts().Lines;
+	overlay.setSelected(selected);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(within, overlay.counts().Lines);
+	EXPECT_GT(within, notSelected) << "the circles where the attenuation begins and ends, before the target";
 }
 
 // The lines of a buffer are given to a driver in parts of no more than ViewLinesPerDraw lines, each from its own first

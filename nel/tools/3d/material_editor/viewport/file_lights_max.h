@@ -42,20 +42,21 @@ class CDocument;
  * build (CMaxBackend::fileLights): the thread of the window never reads the scene, whose XRefs resolve
  * through the process-wide cache of referenced scenes that a lightmap collection or a load in another
  * thread fills and drops. Their values come from
- * the lightmap decode of the shape exporter, LMSCENE::convertLightmapLight, the only light decode
- * the editor can call: the realtime decode the game's instance groups are built with
- * (convertMaxLight) is file-static in the instance group exporter. The two decodes read the same
- * values (colour, ambient only, position, direction, cone, attenuation radii, light group); the
+ * the lightmap decode of the shape exporter, LMSCENE::convertLightmapLight. The realtime decode the
+ * game's instance groups are built with (LMSCENE::convertRealtimeLight) reads the same values
+ * (colour, ambient only, position, direction, cone, attenuation radii, light group); the
  * realtime rules are applied here on top: the colour without the multiplier, an ambient-only light
  * as an ambient point light, a directional light realtime only when marked as the sun, every other
  * light by its realtime check.
  *
- * What it cannot see (limits()): a light checked for realtime but not for lightmaps (the lightmap
- * decode refuses it; it is listed by name, not decoded); a light whose colour is animated (both
- * decodes skip it); the "realtime ambient adds the sun" flag and the static light setups the game's
- * instance lighter computes for instance groups (at most two shadow-tested lights per instance):
- * the view lights every model with dynamic lights. The affect-diffuse and affect-specular switches
- * of a light are not located in the file by either decode: both are taken as on.
+ * What the view does not light with (limits()): a light checked for realtime but not for lightmaps
+ * (the lightmap decode refuses it; it is listed, and the helper the view draws on it has the handles
+ * the realtime decode reads of it, SLight::HandlesRead); a light whose colour is animated (both
+ * decodes skip it: listed, its helper an icon alone); the "realtime ambient adds the sun" flag and
+ * the static light setups the game's instance lighter computes for instance groups (at most two
+ * shadow-tested lights per instance): the view lights every model with dynamic lights. The
+ * affect-diffuse and affect-specular switches of a light are not located in the file by either
+ * decode: both are taken as on.
  */
 class CMaxFileLights : public IFileLights
 {

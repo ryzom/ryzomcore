@@ -46,6 +46,8 @@
 #include "memory_document.h"
 #include "review_support.h"
 #include "test_tree.h"
+#include "ui/lighting_controller.h"
+#include "ui/lighting_panel.h"
 #include "ui/main_window.h"
 #include "ui/material_panel.h"
 #include "ui/material_rollouts.h"
@@ -2515,6 +2517,28 @@ TEST(CUTMtledReviewDisplay, theHandlesOfALightTheGameAloneReads)
 	ASSERT_FALSE(f.frame().isNull());
 	EXPECT_FALSE(lightOf().Decoded) << "the view lights with a light that is not checked for lightmaps";
 	EXPECT_TRUE(lightOf().HandlesRead);
+	// what the Lighting panel says of it is what the view does: it lights nothing with it, and draws its icon and handles
+	{
+		const SLight light = lightOf();
+		const QString note = QString::fromStdString(light.Note);
+		EXPECT_TRUE(note.contains("the view lights nothing with it")) << light.Note;
+		EXPECT_TRUE(note.contains("it draws its icon and the handles of its kind")) << light.Note;
+		EXPECT_FALSE(note.contains("does not show")) << light.Note;
+		const QString limits = window->lighting()->fileLimits();
+		EXPECT_TRUE(limits.contains("The view lights nothing with a light checked for realtime but not for lightmaps")) << limits.toStdString();
+		EXPECT_TRUE(limits.contains("the view draws their icons")) << limits.toStdString();
+		EXPECT_FALSE(limits.contains("does not show a light")) << limits.toStdString();
+		window->showLightingPanel();
+		QCoreApplication::processEvents();
+		ASSERT_TRUE(window->lightingPopup() && window->lightingPopup()->panel());
+		QLabel *role = window->lightingPopup()->panel()->findChild<QLabel *>(QString("light_%1_role").arg(QString::fromStdString(light.Id)));
+		ASSERT_TRUE(role) << light.Id;
+		EXPECT_EQ(QString("not read"), role->text());
+		EXPECT_TRUE(role->toolTip().startsWith("The lighting of the view does not read this light, and lights nothing with it.")) << role->toolTip().toStdString();
+		EXPECT_TRUE(role->toolTip().contains(note)) << role->toolTip().toStdString();
+		EXPECT_FALSE(role->toolTip().contains("could not be read")) << role->toolTip().toStdString();
+		window->lightingPopup()->hide();
+	}
 	const SViewHelper realtime = helperOf();
 	ASSERT_EQ(HelperViewNodeBase + machine, realtime.ViewNode);
 	EXPECT_FALSE(realtime.Dim) << "a light the instance group export writes has its icon alone";
@@ -2531,6 +2555,7 @@ TEST(CUTMtledReviewDisplay, theHandlesOfALightTheGameAloneReads)
 	ASSERT_FALSE(f.frame().isNull());
 	EXPECT_FALSE(lightOf().HandlesRead);
 	EXPECT_TRUE(helperOf().Dim);
+	EXPECT_EQ(std::string("checked neither for realtime nor for lightmaps: neither the game nor the lightmapper uses it"), lightOf().Note);
 	doc->undoStack()->undo();
 	doc->undoStack()->undo();
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();

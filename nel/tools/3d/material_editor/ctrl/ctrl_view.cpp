@@ -831,7 +831,7 @@ bool applyLightChange(SLighting &lighting, const CJsonValue &change, uint index,
 			}
 			if (value.getBool() && !light->Decoded)
 			{
-				error = name + " was not decoded from the file and cannot be switched on: " + light->Note;
+				error = name + " is not read by the lighting of the view and cannot be switched on: " + light->Note;
 				return false;
 			}
 			light->Enabled = value.getBool();

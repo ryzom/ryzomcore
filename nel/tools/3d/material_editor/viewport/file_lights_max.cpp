@@ -41,8 +41,9 @@ CMaxFileLights::CMaxFileLights(NLMTLDOC::CDocument *document)
 std::string CMaxFileLights::limits() const
 {
 	return "The lights of a .max file as the game uses them (the multiplier is not applied; a directional light lights in realtime only when "
-	       "marked as the sun). The editor does not show a light checked for realtime but not for lightmaps or a light with an animated color, "
-	       "which are listed, nor the static lighting the game computes for instance groups.";
+	       "marked as the sun). The view lights nothing with a light checked for realtime but not for lightmaps, nor with a light with an animated "
+	       "color: they are listed, and with Lights checked in the Show menu the view draws their icons, with the handles of its kind for a point "
+	       "or spot light checked for realtime. The view does not show the static lighting the game computes for instance groups.";
 }
 
 bool CMaxFileLights::readLights(std::vector<SLight> &lights, std::string &error)
@@ -85,7 +86,14 @@ bool CMaxFileLights::readLights(std::vector<SLight> &lights, std::string &error)
 			if (lightmapped)
 				light.Note = "the editor cannot read this light (an animated color, or a kind of light it does not know)";
 			else if (realtime)
-				light.Note = "checked for realtime but not for lightmaps: the editor reads only the lights checked for lightmaps, so the view does not show it";
+				// (the helper of the light has the handles the instance group export reads of it, a point or spot light whose
+				// color is not animated; else its icon alone)
+				light.Note = file.RealtimeDecoded
+				    ? "checked for realtime but not for lightmaps: the lighting of the view reads only the lights checked for lightmaps, so the view "
+				      "lights nothing with it; with Lights checked in the Show menu it draws its icon and the handles of its kind"
+				    : "checked for realtime but not for lightmaps: the lighting of the view reads only the lights checked for lightmaps, so the view "
+				      "lights nothing with it; with Lights checked in the Show menu it draws its icon alone, dimmed (it draws the handles of a "
+				      "point or spot light whose color is not animated)";
 			else
 				light.Note = "checked neither for realtime nor for lightmaps: neither the game nor the lightmapper uses it";
 			if (file.RealtimeDecoded)

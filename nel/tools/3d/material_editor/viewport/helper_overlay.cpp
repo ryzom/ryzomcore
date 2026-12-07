@@ -400,21 +400,23 @@ void CHelperOverlay::addLight(uint helper, const SViewHelper &h, bool selected)
 		addCircle(helper, end, u, v, wide, strong);
 		if (hotspot > 0.f && hotspot < falloff)
 			addCircle(helper, end, u, v, reach * tanf(hotspot), soft);
-		// (the four lines and the axis go on to the end of the attenuation where it lies beyond the target: the circle
-		// there is a part of the same cone)
-		const float length = std::max(reach, h.AttenuationEnd);
+		// (of the selected light the four lines and the axis go on to the end of the attenuation where it lies beyond the
+		// target: the circle there is a part of the same cone. Of the others the cone ends at the reach, and nothing is
+		// drawn beyond it: a scene may have tens of lamps whose range is several times the way to their target)
+		const float length = selected ? std::max(reach, h.AttenuationEnd) : reach;
 		const NLMISC::CVector tip = h.Position + direction * length;
 		const float wideAtTip = length * tanf(falloff);
 		addLine(helper, h.Position, tip + u * wideAtTip, strong);
 		addLine(helper, h.Position, tip - u * wideAtTip, strong);
 		addLine(helper, h.Position, tip + v * wideAtTip, strong);
 		addLine(helper, h.Position, tip - v * wideAtTip, strong);
-		// across the cone, where the attenuation begins and where it ends (unless the cone ends there)
+		// across the cone, where the attenuation begins and where it ends (unless the cone ends there), as far as the cone
+		// is drawn
 		if (h.AttenuationEnd > 0.f)
 		{
-			if (h.AttenuationBegin > 0.f && h.AttenuationBegin < h.AttenuationEnd)
+			if (h.AttenuationBegin > 0.f && h.AttenuationBegin < h.AttenuationEnd && h.AttenuationBegin <= length)
 				addCircle(helper, h.Position + direction * h.AttenuationBegin, u, v, h.AttenuationBegin * tanf(falloff), soft);
-			if (fabsf(h.AttenuationEnd - reach) > 1e-4f * reach)
+			if (fabsf(h.AttenuationEnd - reach) > 1e-4f * reach && h.AttenuationEnd <= length)
 				addCircle(helper, h.Position + direction * h.AttenuationEnd, u, v, h.AttenuationEnd * tanf(falloff), soft);
 		}
 		addLine(helper, h.Position, tip, soft);

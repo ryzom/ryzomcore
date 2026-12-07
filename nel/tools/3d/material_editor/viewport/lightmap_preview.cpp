@@ -1158,7 +1158,7 @@ SLightmapLightUse CLightmapPreview::lightUse(const SLight &light) const
 	{
 		use.Use = LightmapUseNotUsed;
 		use.Label = "not used";
-		use.Tip = "Its parameters could not be read: it takes part neither in the lightmaps nor in the dynamic lighting.";
+		use.Tip = "The lighting of the view does not read this light: it takes part neither in the lightmaps nor in the dynamic lighting of the view.";
 		return use;
 	}
 	bool inScene = false;
