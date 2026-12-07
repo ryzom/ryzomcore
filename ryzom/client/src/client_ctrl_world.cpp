@@ -1043,7 +1043,7 @@ const TTime s_PathLegBudget = 80; // ms of the plan's s_PathBudget those tries m
 // cylinder may be the way (between a tent and a wall, two stalls): a second search on a finer grid, with the
 // character's own size and a smaller area around the start and the goal, given this much more time
 const double s_PathFineCell = 0.3;
-const double s_PathFineMargin = 10.0;
+const double s_PathFineMargin = 16.0;
 const double s_PathFineReach = 25.0; // metres: the goal of a search on the finer grid is at most this far
 const TTime s_PathFineBudget = 150;
 const uint s_PathFineTries = 2; // searches on the finer grid in a plan's joins at most
