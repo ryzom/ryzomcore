@@ -1775,6 +1775,22 @@ bool	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 			   !intersections[intersEnd-1].In && intersections[intersEnd-1].Position > 1.0f-1.0e-4f)
 			--intersEnd;
 
+		// Where the border touches the line at a vertex and turns back, the line crosses its two edges there: an entry and
+		// an exit at the same place, sorted in either order. Such a pair leaves the line where it was and is dropped before
+		// the start is looked at (below, the entry of a pair right after a start on the border was taken for the line
+		// coming in, and the search failed).
+		const float lineLength = CVector(b.x - a.x, b.y - a.y, 0.0f).norm();
+		for (i = intersStart; i + 1 < intersEnd;)
+		{
+			if (intersections[i].In != intersections[i + 1].In && (intersections[i + 1].Position - intersections[i].Position) * lineLength < 0.001f)
+			{
+				intersections.erase(intersections.begin() + i, intersections.begin() + i + 2);
+				intersEnd -= 2;
+				continue;
+			}
+			++i;
+		}
+
 		// A point on a border, such as where the global path crosses from another surface or instance, may be a hair
 		// outside the surface (the vertices are packed to 1/128 m, the point went through world coordinates), and
 		// whether the line leaves the surface right there is then lost: the line comes in further on with no exit
@@ -1791,7 +1807,6 @@ bool	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 		// the line is in the surface (or an exit where it is out of it), then at once the other way. Such a pair, within
 		// 5 cm, leaves the line where it was and is dropped; it ended the search as intersections out of order. The line
 		// starts in the surface (a start a hair outside it left through its edge above).
-		const float lineLength = CVector(b.x - a.x, b.y - a.y, 0.0f).norm();
 		bool inside = true;
 		for (i = intersStart; i < intersEnd;)
 		{
