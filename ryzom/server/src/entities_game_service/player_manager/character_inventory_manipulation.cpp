@@ -688,6 +688,14 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 	// Send message if nothing to loot
 	if (bNothingToLoot)
 	{
+		// The loot container of a corpse with nothing to loot is given back at once, as the end of a loot does, and
+		// before the temporary inventory is closed below (closing it can end a quartering, whose end puts what the
+		// temporary inventory holds into the loot container held). Held, it kept this player from looting another
+		// corpse and the others from looting this one until this player moved away or did another action. The
+		// temporary inventory holds nothing of this loot. Without a loot container (not a creature, no longer there,
+		// another looter took it) or with none held now, the loot holds no static action.
+		releaseLootContainer();
+
 		if ((pCreature != NULL) && (pCreature->getMps().size() == 0))
 		{
 			SM_STATIC_PARAMS_1(params, STRING_MANAGER::entity);
@@ -700,12 +708,6 @@ bool CCharacter::pickUpItem(const CEntityId& entity)
 			sendCloseTempInventoryImpulsion();
 		}
 
-		// The loot container of a corpse with nothing to loot is given back at once, as the end of a loot does: held,
-		// it kept this player from looting another corpse and the others from looting this one until this player moved
-		// away or did another action. The temporary inventory holds nothing of this loot. Without a loot container
-		// (not a creature, no longer there, another looter took it) or with none held now, the loot holds no static
-		// action.
-		releaseLootContainer();
 		return pickUpItemRefused();
 	}
 	
