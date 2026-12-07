@@ -50,6 +50,7 @@
 #include "pvp_manager/pvp.h"
 #include "building_manager/room_instance.h"
 #include "player_manager/gear_latency.h"
+#include "game_item_manager/player_inv_xchg.h"
 #include "outpost_manager/outpost_manager.h"
 #include "pvp_manager/pvp_faction_reward_manager/pvp_faction_reward_manager.h"
 #include "guild_manager/guild_member.h"
@@ -421,6 +422,19 @@ void cbClientItemLock(NLNET::CMessage &msgin, const std::string &serviceName, NL
 	DROP_IF(slot >= invent->getSlotCount(), "Invalid slot specified", return);
 	CGameItemPtr item = invent->getItem(slot);
 	DROP_IF(item == NULL, "Item does not exist", return);
+
+	// The owner neither locks nor unlocks an item offered in an exchange or a gift until it ends: an item its owner
+	// locked is never offered, and the exchange checks when it completes that its items are as offered. The client
+	// shows a lock as soon as it asks: the slot is sent again, as it is here
+	CExchangeView *exchangeView = character->getExchangeView();
+	if (exchangeView != NULL && exchangeView->containsItem(item))
+	{
+		nldebug("<cbClientItemLock> %s tried to %s an item offered in its exchange (inventory %u, slot %u), refused",
+		    eid.toString().c_str(), lock ? "lock" : "unlock", (uint)inventory, (uint)slot);
+		CCharacter::sendDynamicSystemMessage(character->getEntityRowId(), "ITEM_LOCK_IN_EXCHANGE");
+		invent->forceViewUpdateOfSlot(slot);
+		return;
+	}
 
 	item->setLockedByOwner(lock);
 }

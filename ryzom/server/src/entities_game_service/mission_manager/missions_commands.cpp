@@ -859,11 +859,12 @@ NLMISC_COMMAND(getNamedItemList, "get list of named items of character by filter
 }
 
 //----------------------------------------------------------------------------
-NLMISC_COMMAND(deleteInventoryItems, "Delete items from a characters inventory", "<uid> <sheetnames> <quality> <quantity>")
+NLMISC_COMMAND(deleteInventoryItems, "Delete items from the bag of a character: all of them or none if one is missing",
+    "<uid> <sheetnames> <qualities> <quantities> (comma separated lists, one quality and quantity per sheet name, which has its .sitem extension)")
 {
-	if (args.size () < 5)
+	if (args.size() < 4)
 	{
-		log.displayNL("ERR: Invalid number of parameters. Parameters: <inventory> <sheetnames> <quality> <quantity>");
+		log.displayNL("ERR: Invalid number of parameters. Parameters: <uid> <sheetnames> <qualities> <quantities>");
 		return false;
 	}
 

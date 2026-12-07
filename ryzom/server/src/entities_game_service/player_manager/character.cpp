@@ -12117,6 +12117,19 @@ void CCharacter::acceptExchange(uint8 exchangeId)
 			return;
 		}
 
+		// An item offered is locked in its bag slot, and what changes items refuses a locked one. Should an item have
+		// left its slot, become held or worn, or lost part of the quantity offered anyway, the bot would take something
+		// else than the gift validated: nothing is taken (isOfferHeld logs what differs), and the player is told
+		if (!_ExchangeView->isOfferHeld())
+		{
+			SM_STATIC_PARAMS_1(params, STRING_MANAGER::bot);
+			params[0].setEIdAIAlias(_CurrentInterlocutor, CAIAliasTranslator::getInstance()->getAIAlias(_CurrentInterlocutor));
+			sendDynamicSystemMessage(_EntityRowId, "EXCHANGE_GIFT_ITEM_GONE", params);
+			// the client closes its gift window when it validates, release what it offered
+			resetExchange();
+			return;
+		}
+
 		// check the gift again before taking it: a team member may have paid or ended the step since it was offered,
 		// and a modified client can validate a gift that was refused
 		uint32 giftStep;
@@ -13160,21 +13173,40 @@ bool CCharacter::processMissionEventList( std::list< CMissionEvent* > & eventLis
 
 		// Process event
 
+		// An event aimed at one mission goes only to the missions that hold its alias: the character's, the team's or
+		// the guild's. The character's would warn that the mission is not active for the event of a team or guild
+		// mission. An alias that none of them holds is a mission that is gone or was never taken
+		bool soloHolds = true;
+		bool teamHolds = true;
+		bool guildHolds = true;
+		if (eventAlias != CAIAliasTranslator::Invalid)
+		{
+			soloHolds = _Missions->getMissions(eventAlias) != NULL;
+			teamHolds = team != NULL && team->getMissionByAlias(eventAlias) != NULL;
+			guildHolds = guild != NULL && guild->getMissionByAlias(eventAlias) != NULL;
+			if (!soloHolds && !teamHolds && !guildHolds)
+			{
+				const string &mName = CAIAliasTranslator::getInstance()->getMissionNameFromUniqueId(eventAlias);
+				nlwarning("<CCharacter::processMissionEventList> Mission %u(%s) is not active for player %s at the moment, nor for the team or guild, can't process event %u",
+				    (uint)eventAlias, mName.c_str(), _Id.toString().c_str(), (uint)event.Type);
+			}
+		}
+
 		/// FIRST - Check with character missions
-		if (event.Restriction != CMissionEvent::NoSolo)
+		if (soloHolds && event.Restriction != CMissionEvent::NoSolo)
 		{
 			eventProcessed = processMissionUserEvent(eventList, eventAlias);
 		}
 
 		// SECOND - Check with team missions (if event not already processed and char belongs to a team)
-		if (!eventProcessed && (event.Restriction != CMissionEvent::NoGroup))
+		if (!eventProcessed && teamHolds && (event.Restriction != CMissionEvent::NoGroup))
 		{
 			if (team != NULL)
 				eventProcessed = team->processTeamMissionEvent(eventList, eventAlias);
 		}
 
 		// THIRD - Check with guild missions (if event not already processed and char belongs to a guild)
-		if (!eventProcessed)// && (event.Restriction != CMissionEvent::NoGroup))
+		if (!eventProcessed && guildHolds)// && (event.Restriction != CMissionEvent::NoGroup))
 		{
 			if (guild != NULL)
 				eventProcessed = guild->processGuildMissionEvent(eventList, eventAlias);

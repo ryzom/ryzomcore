@@ -173,6 +173,31 @@ void CMissionTeam::onFailure(bool ignoreJumps, bool sendMessage)
 }
 
 //----------------------------------------------------------------------------
+// The event of forceSuccess is its own. The events its processing added to the list (the MissionDone of a mission it
+// ended, the missions it spawned) are allocated on the heap: they go to a member online, whose missions, team and guild
+// see them as when the event of a member ends a team mission, and who frees them
+static void processAddedTeamEvents(CTeam *team, std::list<CMissionEvent *> &eventList)
+{
+	eventList.pop_front();
+	if (eventList.empty())
+		return;
+	CCharacter *user = PlayerManager.getOnlineChar(team->getLeader());
+	for (list<CEntityId>::const_iterator it = team->getTeamMembers().begin(); user == NULL && it != team->getTeamMembers().end(); ++it)
+		user = PlayerManager.getOnlineChar(*it);
+	if (user != NULL)
+	{
+		user->processMissionEventList(eventList, true, CAIAliasTranslator::Invalid);
+	}
+	else
+	{
+		nlwarning("<processAddedTeamEvents> team %u: no member online, the %u events its missions added are dropped",
+		    (uint)team->getTeamId(), (uint)eventList.size());
+		for (std::list<CMissionEvent *>::iterator it = eventList.begin(); it != eventList.end(); ++it)
+			delete *it;
+	}
+}
+
+//----------------------------------------------------------------------------
 void CMissionTeam::forceSuccess()
 {
 	CMissionTemplate * templ = CMissionManager::getInstance()->getTemplate( _Mission->getTemplateId() );
@@ -206,6 +231,7 @@ void CMissionTeam::forceSuccess()
 		if (self == nullptr || getFinished())
 		{
 			team->processTeamMissionEvent(eventList, CAIAliasTranslator::Invalid);
+			processAddedTeamEvents(team, eventList);
 			return;
 		}
 
@@ -223,6 +249,7 @@ void CMissionTeam::forceSuccess()
 		// The mission is done before the event, as when its last step ends: the event can end a parent mission, which
 		// removes its children, this one among them. Nothing of this mission is used from here
 		team->processTeamMissionEvent(eventList, CAIAliasTranslator::Invalid);
+		processAddedTeamEvents(team, eventList);
 	}
 	else
 		nlwarning("<MISSIONS> alias %s : invalid team", CPrimitivesParser::aliasToString(templ->Alias).c_str());

@@ -781,7 +781,29 @@ bool CGuild::processMissionEvent( CMissionEvent & event, TAIAlias alias)
 {
 	std::list<CMissionEvent*> listEvents;
 	listEvents.push_back(&event);
-	return processGuildMissionEvent(listEvents, alias);
+	const bool processed = processGuildMissionEvent(listEvents, alias);
+
+	// The event is the caller's. The events its processing added (the MissionDone of a mission it ended, the missions
+	// it spawned) are allocated on the heap: they go to a member online, whose missions, team and guild see them as
+	// when the event of a member ends a guild mission, and who frees them
+	listEvents.pop_front();
+	if (listEvents.empty())
+		return processed;
+	CCharacter *user = PlayerManager.getOnlineChar(getHighestGradeOnlineUser());
+	for (std::map<EGSPD::TCharacterId, EGSPD::CGuildMemberPD *>::iterator it = getMembersBegin(); user == NULL && it != getMembersEnd(); ++it)
+		user = PlayerManager.getOnlineChar(it->first);
+	if (user != NULL)
+	{
+		user->processMissionEventList(listEvents, true, CAIAliasTranslator::Invalid);
+	}
+	else
+	{
+		nlwarning("<CGuild::processMissionEvent> guild %u: no member online, the %u events its missions added are dropped",
+		    (uint)_Id, (uint)listEvents.size());
+		for (std::list<CMissionEvent *>::iterator it = listEvents.begin(); it != listEvents.end(); ++it)
+			delete *it;
+	}
+	return processed;
 }
 
 //----------------------------------------------------------------------------

@@ -366,6 +366,8 @@ bool CExchangeView::isOfferHeld()
 			reason = "the bag slot holds another item";
 		else if (item->getRefInventory() != NULL)
 			reason = "the item is held or worn";
+		else if (item->getLockedByOwner())
+			reason = "the item is locked by its owner";
 		else
 		{
 			// the quantities offered from this bag slot, by this exchange slot and any other
