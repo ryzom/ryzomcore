@@ -125,13 +125,22 @@ void CR2MissionItem::_removeAllR2ItemsOfInventory(CInventoryPtr inv, std::vector
 			{
 				if( itemPtr->getStaticForm()->Family == ITEMFAMILY::SCROLL_R2 )
 				{
+					// the item goes with its slot: let go of this reference first
+					itemPtr = NULL;
 					if( items == NULL )
 					{
+						// an item of which an action in progress locked a part stays, with a warning
 						inv->deleteItem(i);
 					}
 					else
 					{
-						items->push_back( inv->removeItem(i) );
+						// removeItem refuses a stack of which a part is locked: the item stays, and nothing is dropped for it
+						CGameItemPtr removed = inv->removeItem(i);
+						if (removed != NULL)
+							items->push_back(removed);
+						else
+							nlwarning("<CR2MissionItem::_removeAllR2ItemsOfInventory> inventory %s slot %u: a part of the scenario item is locked, it stays",
+							    INVENTORIES::toString(inv->getInventoryId()).c_str(), i);
 					}
 				}
 			}
@@ -335,6 +344,8 @@ void CR2MissionItem::_destroyMissionItem( CInventoryPtr inv, const NLMISC::CShee
 			{
 				if( itemPtr->getSheetId() == itemSheetId )
 				{
+					// the stack may go with its slot: let go of this reference first
+					itemPtr = NULL;
 					quantity -= inv->deleteStackItem(i, quantity);
 					if(quantity == 0)
 						break;

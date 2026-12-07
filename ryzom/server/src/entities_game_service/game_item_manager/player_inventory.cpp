@@ -300,6 +300,14 @@ CInventoryBase::TInventoryOpResult CInventoryBase::doInsertItem(CGameItemPtr &it
 		if (_Items[slot] != NULL)
 		{
 			deleteItem(slot);
+			// an item of which an action in progress locked a part stays (see deleteItem): the slot is not free
+			if (_Items[slot] != NULL)
+			{
+				nlwarning("<CInventoryBase::doInsertItem> inventory %s slot %u still holds %s, locked by an action in progress: %s is not inserted",
+				    INVENTORIES::toString(_InventoryId).c_str(), slot, _Items[slot]->getSheetId().toString().c_str(),
+				    item->getSheetId().toString().c_str());
+				return ior_item_locked;
+			}
 		}
 		
 		_Items[slot] = item;

@@ -744,7 +744,22 @@ void CGameItemPtr::deleteItem()
 	BOMB_IF(item == NULL, "Attempt to delete an item that is not allocated or has been freed", return);
 
 	if (item->_Inventory != NULL)
-		item->_Inventory->removeItem(item->getInventorySlot());
+	{
+		// An item still in an inventory is deleted by its inventory: an exchange that offers it ends first, and an item
+		// of which an action in progress locked a part stays (see CInventoryBase::deleteItem). This pointer lets go of
+		// the item first, so that the inventory frees it.
+		CInventoryPtr inv = item->_Inventory;
+		const uint32 slot = item->getInventorySlot();
+		decRef();
+		m_Idx = 0;
+		inv->deleteItem(slot);
+		if (inv->getItem(slot) == item)
+		{
+			nlwarning("<CGameItemPtr::deleteItem> %s deleted through a pointer to it stays in inventory %s slot %u, locked by an action in progress; only the pointer lets go of it",
+			    item->getSheetId().toString().c_str(), INVENTORIES::toString(inv->getInventoryId()).c_str(), slot);
+		}
+		return;
+	}
 
 	// FIXME: Item delete can occur outside of context... (character log out)
 	//        This does not match with newItem behaviour.

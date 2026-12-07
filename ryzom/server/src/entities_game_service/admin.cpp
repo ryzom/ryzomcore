@@ -71,6 +71,7 @@
 #include "player_manager/character.h"
 #include "player_manager/character_encyclopedia.h"
 #include "player_manager/player_room.h"
+#include "game_item_manager/player_inv_xchg.h"
 #include "creature_manager/creature_manager.h"
 #include "phrase_manager/phrase_manager.h"
 #include "mission_manager/mission_manager.h"
@@ -5105,6 +5106,9 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 		if (command_args.size() >= 6)
 			is_min_quality = command_args[5] == "1";
 
+		// What the character offers in an exchange or a gift is deleted (the exchange ends), what an action in progress
+		// (a craft, an item in use) locked is not.
+		CExchangeView *exchangeView = (inventory == c->getInventory(INVENTORIES::bag)) ? c->getExchangeView() : NULL;
 		uint32 numberEqualItem = 0;
 		uint32 numberItem = 0;
 		for ( uint32 i = 0; i < inventory->getSlotCount(); ++ i)
@@ -5114,10 +5118,13 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 			{
 				if ( (itemPtr->getSheetId() == sheetId) )
 				{
+					uint32 available = itemPtr->getNonLockedStackSize();
+					if (exchangeView != NULL && itemPtr->getLockCount() > 0)
+						available = std::min(itemPtr->getStackSize(), available + exchangeView->getOfferedQuantity(i));
 					if (itemPtr->quality() == quality)
-						numberEqualItem += itemPtr->getStackSize();
+						numberEqualItem += available;
 					if (itemPtr->quality() >= quality)
-						numberItem += itemPtr->getStackSize();
+						numberItem += available;
 				}
 			}
 		}
@@ -5133,18 +5140,21 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 		numberEqualItem = quantity;
 		for(uint32 i = 0; i < inventory->getSlotCount(); ++i)
 		{
-			const CGameItemPtr itemPtr = inventory->getItem(i);
+			CGameItemPtr itemPtr = inventory->getItem(i);
 			if ( itemPtr != NULL )
 			{
 				if ( (itemPtr->getSheetId() == sheetId) )
 				{
-					if (is_min_quality && itemPtr->quality() >= quality)
+					const uint32 itemQuality = itemPtr->quality();
+					// the stack may go with its slot: let go of this reference first
+					itemPtr = NULL;
+					if (is_min_quality && itemQuality >= quality)
 					{
 						numberEqualItem -= inventory->deleteStackItem(i, numberEqualItem);
 						if(numberEqualItem == 0)
 							break;
 					}
-					else if (!is_min_quality && itemPtr->quality() == quality)
+					else if (!is_min_quality && itemQuality == quality)
 					{
 						numberItem -= inventory->deleteStackItem(i, numberItem);
 						if(numberItem == 0)
@@ -5152,6 +5162,17 @@ NLMISC_COMMAND (webExecCommand, "Execute a web command", "<user id> <web_app_url
 					}
 				}
 			}
+		}
+
+		// the count above found what may be deleted; a shortfall all the same fails as missing items do
+		const uint32 notDeleted = is_min_quality ? numberEqualItem : numberItem;
+		if (notDeleted > 0)
+		{
+			nlwarning("webExecCommand give_item: %s: %u of the %u %s not deleted from inventory %s", c->getId().toString().c_str(),
+			    notDeleted, quantity, sheetId.toString().c_str(), INVENTORIES::toString(inventory->getInventoryId()).c_str());
+			if (send_url)
+				c->sendUrl(web_app_url+"&player_eid="+c->getId().toString()+"&event=failed&desc=no_items");
+			return false;
 		}
 	}
 
@@ -9602,25 +9623,31 @@ NLMISC_COMMAND(deleteInventoryItem, "Delete an item from a characters inventory"
 		return false;
 	}
 
-	if (slot < 0 || quality == 0 || quantity == 0)
+	if (slot < 0 || (uint32)slot >= inventory->getSlotCount() || quality == 0 || quantity == 0)
 	{
 		log.displayNL("Invalid slot or quantity.");
 		return false;
 	}
 
-	const CGameItemPtr itemPtr = inventory->getItem(slot);
+	CGameItemPtr itemPtr = inventory->getItem(slot);
 	if (itemPtr != NULL)
 	{
 		if (itemPtr->getSheetId().toString() == sheet_name &&
 			itemPtr->quality() == quality &&
 			itemPtr->getStackSize() >= quantity)
 		{
-			log.displayNL("Deleted item '%s' in slot %d of inventory '%s'", 
-				itemPtr->getSheetId().toString().c_str(),
-				slot,
-				INVENTORIES::toString(inventory->getInventoryId()).c_str()
-			);
-			inventory->deleteStackItem(slot, quantity);
+			const string itemSheet = itemPtr->getSheetId().toString();
+			// the stack may go with its slot: let go of this reference first
+			itemPtr = NULL;
+			const uint32 deleted = inventory->deleteStackItem(slot, quantity);
+			if (deleted < quantity)
+			{
+				log.displayNL("Deleted %u of the %u '%s' in slot %d of inventory '%s': an action in progress locked the rest",
+				    deleted, quantity, itemSheet.c_str(), slot, INVENTORIES::toString(inventory->getInventoryId()).c_str());
+				return false;
+			}
+			log.displayNL("Deleted item '%s' in slot %d of inventory '%s'", itemSheet.c_str(), slot,
+			    INVENTORIES::toString(inventory->getInventoryId()).c_str());
 			return true;
 		}
 		log.displayNL("Incorrect sheetid, quality, or quantity.");
