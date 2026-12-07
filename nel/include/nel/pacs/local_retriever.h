@@ -580,11 +580,21 @@ protected:
 	/// Get the height of surface that matches the best this position
 	float								getHeight(const ULocalPosition &position) const;
 
+	/// A sliver findPath went straight across: where a chain crosses itself, two crossings of the line in the wrong order
+	struct CSliver
+	{
+		NLMISC::CVector					Position;	// in the axis of the retriever
+		float							Width;		// metres along the line, 0 for none
+
+		CSliver() : Width(0.0f) {}
+	};
+
 	/** Finds a path in a given surface, from the point A to the point B: where the straight line leaves the surface,
 	 * the path goes along the border it meets to where the line comes back. False with a warning when the two points
 	 * are not on the same surface, or when the borders met do not make sense of the line (path left as it was then).
+	 * sliver, when given, gets the widest sliver over 5 cm that the line went straight across (a defect of the data).
 	 */
-	bool								findPath(const CLocalPosition &A, const CLocalPosition &B, std::vector<CVector2s> &path, NLPACS::CCollisionSurfaceTemp &cst) const;
+	bool								findPath(const CLocalPosition &A, const CLocalPosition &B, std::vector<CVector2s> &path, NLPACS::CCollisionSurfaceTemp &cst, CSliver *sliver = nullptr) const;
 
 	///
 	void								unify();

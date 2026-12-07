@@ -1665,7 +1665,8 @@ static float distanceToSegment(const CVector &p, const CVector &p0, const CVecto
 bool	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosition &A,
 										  const NLPACS::CLocalRetriever::CLocalPosition &B,
 										  std::vector<NLPACS::CVector2s> &path,
-										  NLPACS::CCollisionSurfaceTemp &cst) const
+										  NLPACS::CCollisionSurfaceTemp &cst,
+										  NLPACS::CLocalRetriever::CSliver *sliver) const
 // clang-format on
 {
 	if (!_Loaded)
@@ -1776,9 +1777,7 @@ bool	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 			--intersEnd;
 
 		// Where the border touches the line at a vertex and turns back, the line crosses its two edges there: an entry and
-		// an exit at the same place, sorted in either order. Such a pair leaves the line where it was and is dropped before
-		// the start is looked at (below, the entry of a pair right after a start on the border was taken for the line
-		// coming in, and the search failed).
+		// an exit at the same place, sorted in either order. Such a pair leaves the line where it was and is dropped.
 		const float lineLength = CVector(b.x - a.x, b.y - a.y, 0.0f).norm();
 		for (i = intersStart; i + 1 < intersEnd;)
 		{
@@ -1791,6 +1790,32 @@ bool	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 			++i;
 		}
 
+		// A chain may cross itself in a sliver a few centimetres across, where a spike of its vertices comes back over its
+		// own edge. A line through the sliver crosses its two edges in the wrong order: an entry where the line is in the
+		// surface (or an exit where it is out of it), then at once the other way. Such a pair, within 15 cm, leaves the line
+		// where it was and is dropped; it ended the search as intersections out of order. The line is taken to start in the
+		// surface. Slivers over 5 cm (6 and 11 cm in the classic data) are defects of the collision build: the caller is
+		// told, to report them. Both kinds of pair are dropped before the start is looked at (below): the entry of a pair
+		// right after a start on the border was taken for the line coming in, and the search failed.
+		bool inside = true;
+		for (i = intersStart; i < intersEnd;)
+		{
+			const float width = (i + 1 < intersEnd) ? (intersections[i + 1].Position - intersections[i].Position) * lineLength : 0.0f;
+			if (intersections[i].In == inside && i + 1 < intersEnd && intersections[i + 1].In != inside && width < 0.15f)
+			{
+				if (sliver != nullptr && width > 0.05f && width > sliver->Width)
+				{
+					sliver->Width = width;
+					sliver->Position = A.Estimation + (B.Estimation - A.Estimation) * intersections[i].Position;
+				}
+				intersections.erase(intersections.begin() + i, intersections.begin() + i + 2);
+				intersEnd -= 2;
+				continue;
+			}
+			inside = intersections[i].In;
+			++i;
+		}
+
 		// A point on a border, such as where the global path crosses from another surface or instance, may be a hair
 		// outside the surface (the vertices are packed to 1/128 m, the point went through world coordinates), and
 		// whether the line leaves the surface right there is then lost: the line comes in further on with no exit
@@ -1800,25 +1825,6 @@ bool	NLPACS::CLocalRetriever::findPath(const NLPACS::CLocalRetriever::CLocalPosi
 		{
 			intersections.insert(intersections.begin() + intersStart, edgeA);
 			++intersEnd;
-		}
-
-		// A chain may cross itself in a sliver a few millimetres across, where a spike of its vertices (packed to 1/128 m)
-		// comes back over its own edge. A line through the sliver crosses its two edges in the wrong order: an entry where
-		// the line is in the surface (or an exit where it is out of it), then at once the other way. Such a pair, within
-		// 5 cm, leaves the line where it was and is dropped; it ended the search as intersections out of order. The line
-		// starts in the surface (a start a hair outside it left through its edge above).
-		bool inside = true;
-		for (i = intersStart; i < intersEnd;)
-		{
-			if (intersections[i].In == inside && i + 1 < intersEnd && intersections[i + 1].In != inside
-			    && (intersections[i + 1].Position - intersections[i].Position) * lineLength < 0.05f)
-			{
-				intersections.erase(intersections.begin() + i, intersections.begin() + i + 2);
-				intersEnd -= 2;
-				continue;
-			}
-			inside = intersections[i].In;
-			++i;
 		}
 
 		if (intersStart < intersEnd && !intersections[intersEnd - 1].In && nearB < 0.05f)

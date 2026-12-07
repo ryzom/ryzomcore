@@ -1266,6 +1266,19 @@ float closestOnEdge(const CVector2f &s, const CVector2f &e, const CVector2f &p0,
 	return best;
 }
 
+/// Warns once per surface of an instance in a run about a sliver over 5 cm that a path went straight across (see
+/// CLocalRetriever::findPath): a defect of the collision build, listed for a fix there
+void reportSliver(const NLPACS::CRetrieverInstance &instance, const NLPACS::CLocalRetriever &retriever, sint32 surface, const NLPACS::CLocalRetriever::CSliver &sliver)
+{
+	static std::set<std::pair<sint32, sint32> > s_Reported;
+	if (!s_Reported.insert(std::make_pair(instance.getInstanceId(), surface)).second)
+		return;
+	CVector at = instance.getGlobalPosition(sliver.Position);
+	nlwarning("ASSET ERROR: PACS: a chain of surface %d of instance %d (local retriever %d '%s') crosses itself in a sliver %.2f m across at (%.2f, %.2f): "
+	          "paths go straight across it; the collision build should not make such a sliver",
+	    surface, instance.getInstanceId(), instance.getRetrieverId(), retriever.getIdentifier().c_str(), sliver.Width, at.x, at.y);
+}
+
 } // anonymous namespace
 
 // clang-format off
@@ -1362,8 +1375,11 @@ bool	NLPACS::CGlobalRetriever::findPath(const NLPACS::UGlobalPosition &begin,
 		ThisChainTicks += (CTime::getPerformanceTime()-chainStart);
 
 		surfStart = CTime::getPerformanceTime();
-		bool found = retriever.findPath(surf.Start, surf.End, surf.Path, _InternalCST);
+		CLocalRetriever::CSliver sliver;
+		bool found = retriever.findPath(surf.Start, surf.End, surf.Path, _InternalCST, &sliver);
 		ThisSurfTicks += (CTime::getPerformanceTime()-surfStart);
+		if (sliver.Width > 0.0f)
+			reportSliver(_Instances[surf.InstanceId], retriever, surf.Start.Surface, sliver);
 		if (!found)
 		{
 			// the local retriever said why
