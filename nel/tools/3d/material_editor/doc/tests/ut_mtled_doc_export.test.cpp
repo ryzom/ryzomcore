@@ -316,6 +316,10 @@ std::map<QString, QByteArray> pipelineOutputs(const SExportContent &c, bool ligh
 const char *const s_ForeignName = "\xCE\xB1\xCE\xB2\xCE\xB3_\xE6\x97\xA5\xE6\x9C\xAC";
 
 #ifdef _WIN32
+/// The resource type of a manifest in its wide form, for the W resource functions: RT_MANIFEST is MAKEINTRESOURCE(24), narrow or
+/// wide by whether UNICODE is defined, which depends on the Qt version the program links
+const LPCWSTR s_ManifestResourceType = MAKEINTRESOURCEW(24);
+
 BOOL CALLBACK onManifestLanguage(HMODULE, LPCWSTR, LPCWSTR, WORD language, LONG_PTR languages)
 {
 	reinterpret_cast<std::vector<WORD> *>(languages)->push_back(language);
@@ -347,7 +351,7 @@ bool copyToolsWithCodePage(const std::vector<SToolStep> &steps, const QString &f
 		HMODULE module = LoadLibraryExW(path.c_str(), NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
 		if (module)
 		{
-			EnumResourceLanguagesW(module, RT_MANIFEST, MAKEINTRESOURCEW(1), onManifestLanguage, (LONG_PTR)&languages);
+			EnumResourceLanguagesW(module, s_ManifestResourceType, MAKEINTRESOURCEW(1), onManifestLanguage, (LONG_PTR)&languages);
 			FreeLibrary(module);
 		}
 		static const char manifest[] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
@@ -361,9 +365,9 @@ bool copyToolsWithCodePage(const std::vector<SToolStep> &steps, const QString &f
 		HANDLE update = BeginUpdateResourceW(path.c_str(), FALSE);
 		bool updated = update != NULL;
 		for (size_t i = 0; updated && i < languages.size(); ++i)
-			updated = UpdateResourceW(update, RT_MANIFEST, MAKEINTRESOURCEW(1), languages[i], NULL, 0) != FALSE;
+			updated = UpdateResourceW(update, s_ManifestResourceType, MAKEINTRESOURCEW(1), languages[i], NULL, 0) != FALSE;
 		updated = updated
-		    && UpdateResourceW(update, RT_MANIFEST, MAKEINTRESOURCEW(1), MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), (LPVOID)manifest, sizeof(manifest) - 1)
+		    && UpdateResourceW(update, s_ManifestResourceType, MAKEINTRESOURCEW(1), MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), (LPVOID)manifest, sizeof(manifest) - 1)
 		        != FALSE;
 		if (update != NULL && !EndUpdateResourceW(update, updated ? FALSE : TRUE))
 			updated = false;

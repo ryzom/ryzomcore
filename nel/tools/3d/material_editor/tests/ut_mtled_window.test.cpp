@@ -661,9 +661,9 @@ TEST(CUTMtledWindow, theTabsUnderTheViewKeepTheirPlace)
 		// a click on the Log tab opens the panel there, at its share of the column
 		QWidget *focus = QApplication::focusWidget();
 		const QRect logTab = tabs->tabRect(CMainWindow::BottomLog);
-		QMouseEvent press(QEvent::MouseButtonPress, QPointF(logTab.center()), tabs->mapToGlobal(QPointF(logTab.center())), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+		QMouseEvent press(QEvent::MouseButtonPress, QPointF(logTab.center()), QPointF(tabs->mapToGlobal(logTab.center())), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
 		QApplication::sendEvent(tabs, &press);
-		QMouseEvent release(QEvent::MouseButtonRelease, QPointF(logTab.center()), tabs->mapToGlobal(QPointF(logTab.center())), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+		QMouseEvent release(QEvent::MouseButtonRelease, QPointF(logTab.center()), QPointF(tabs->mapToGlobal(logTab.center())), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
 		QApplication::sendEvent(tabs, &release);
 		processEvents();
 		EXPECT_TRUE(window.isBottomPanelShown());
@@ -839,7 +839,7 @@ TEST(CUTMtledWindow, theEditorsSeveritiesTakeTheirOwnColoursInBothThemes)
 		EXPECT_LT(colourDistance(markColour(tree->topLevelItem(2)->icon(0)), text), 40) << markColour(tree->topLevelItem(2)->icon(0)).name().toStdString();
 		EXPECT_LT(colourDistance(markColour(window.bottomTabs()->tabIcon(CMainWindow::BottomMessages)), red), 40) << "the tab marks the worst";
 		EXPECT_LT(colourDistance(markColour(window.loadMessagesButton()->icon()), red), 40);
-		EXPECT_LT(colourDistance(markColour(QIcon(errorIcon->pixmap())), red), 40);
+		EXPECT_LT(colourDistance(markColour(QIcon(errorIcon->pixmap(Qt::ReturnByValue))), red), 40);
 		// the Material panel's error and warning in their colours
 		const QString html = materialMessage->text();
 		EXPECT_NE(html.indexOf(QString("color:%1").arg(red.name())), -1) << html.toStdString();
