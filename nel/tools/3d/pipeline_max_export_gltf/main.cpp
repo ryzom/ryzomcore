@@ -164,9 +164,10 @@ int pmbExportClodsForGltf(PMAXLOAD::SLoadedMax &lm, bool exportLighting,
 
 // From ../pipeline_max_export_cmb/main.cpp: the cmb process's whole-file flow, one
 // (igname, .cmb bytes) pair per collision group. ligoMode: the flow of a ligo brick (the tool's --ligo, with the
-// collision nodes that are objects of other files), for a file named as one (isLigoBrick).
+// collision nodes that are objects of other files), for a file named as one (isLigoBrick). notRead: the nodes whose mesh
+// is not read (their groups are built without them).
 int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode,
-                         std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut);
+    std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut, uint &notRead);
 
 // From ../pipeline_max_export_skel/main.cpp: the skel process's Bip01-rooted whole-file flow —
 // 1 = produced, 3 = no Bip01, -1 = error.
@@ -1377,7 +1378,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	// list. A ligo brick goes through the flow of a brick (the tool's --ligo).
 	{
 		std::vector<std::pair<std::string, std::vector<uint8> > > cmbs;
-		if (pmbExportCmbsForGltf(maxPath, lm, isLigoBrick(maxPath), cmbs) == 0 && !cmbs.empty())
+		uint cnotread = 0;
+		if (pmbExportCmbsForGltf(maxPath, lm, isLigoBrick(maxPath), cmbs, cnotread) == 0 && !cmbs.empty())
 		{
 			embedBlobList(b, "nel_cmbs", cmbs);
 			stats.Others += (uint)cmbs.size();

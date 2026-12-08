@@ -26,6 +26,9 @@ properties are set on a copy (pipeline_max_node_props), and checks the exit code
   cmb    landscape/microveget/primes_racines/pr_web.max with the mesh Pr_Web and the helper Dummy01 flagged as
          collision meshes: the collision script takes the nodes of the geometry, so the collision mesh of Pr_Web is
          written and nothing is said of Dummy01.
+  cmb    interfaces/r2_wk/road_flag.max with Box01, a Boolean object, flagged as a collision mesh: the collision
+         export does not read a Boolean object (the reference plugin does), so the collision mesh of its group is
+         written without it.
 
 The files are files of the graphics folder (--graphics, by default the environment variable NEL_GRAPHICS_DIR): without
 one the test is skipped (exit 77). The copies and the outputs go under --scratch.
@@ -56,6 +59,8 @@ CASES = [
 	    "ERROR: node 'PapillonA01': its shape is not built: its remanence is not built", None, ['papillona02.shape']),
 	('cmb', 'landscape/microveget/primes_racines/pr_web.max', (('Pr_Web', 'collision.mesh', '1'), ('Dummy01', 'collision.mesh', '1')), 0,
 	    None, 'Dummy01', ['unknown_ig.cmb']),
+	('cmb', 'interfaces/r2_wk/road_flag.max', (('Box01', 'collision.mesh', '1'), ), 1,
+	    "ERROR: collision node 'Box01': its mesh is not read", None, ['unknown_ig.cmb']),
 ]
 
 

@@ -570,9 +570,10 @@ bool extractNodeMesh(INode &node, CSceneClass *rawObj, MAXSCENE::SNodeTMCache &t
 // CExportNel::createCollisionMeshBuild (nel_mesh_lib/export_collision.cpp), replicated field-
 // for-field: merge every candidate's world-space mesh into one CCollisionMeshBuild, weld
 // cross-node duplicate vertices, drop degenerate faces, and validate with the real link().
-// Returns false (mesh left as-is, caller must not write it) on any hard failure.
+// Returns false (mesh left as-is, caller must not write it) on any hard failure. A node whose mesh is not read is left
+// out of the group's mesh with an error line and counted in notRead.
 bool buildCollisionMesh(const std::vector<SCandidate *> &group, MAXSCENE::SNodeTMCache &tmCache,
-	NLPACS::CCollisionMeshBuild &cmb, std::string &err)
+    NLPACS::CCollisionMeshBuild &cmb, std::string &err, uint &notRead)
 {
 	cmb.Vertices.clear();
 	cmb.Faces.clear();
@@ -586,13 +587,12 @@ bool buildCollisionMesh(const std::vector<SCandidate *> &group, MAXSCENE::SNodeT
 		std::string nerr;
 		if (!extractNodeMesh(*group[n]->Node, group[n]->Obj, tmCache, mesh, nerr))
 		{
-			// Non-fatal — one bad node drops that node, the group keeps building. Typical cases:
-			// XRef source resolves to a parametric primitive (Box/Cylinder/Sphere) or an
-			// EditablePoly that we don't yet extract to a tri mesh for cmb (ig's own
-			// buildParametricMesh + poly triangulation still lives in ig, not shared). Log the
-			// warning and continue so the other collision nodes in the ig group still ship.
-			fprintf(stderr, "WARNING: cmb: skipping \"%s\": %s\n",
-				ucstring(group[n]->Node->userName()).toUtf8().c_str(), nerr.c_str());
+			// The node is one of the scene's geometry the reference plugin builds into the group, and its mesh is not
+			// read here (an object or a modifier the export does not read): the group's mesh is built without it, and
+			// the run fails once the files are written (exit code 1, an error)
+			fprintf(stderr, "ERROR: collision node '%s': its mesh is not read: %s; the collision mesh of '%s' is written without it\n",
+			    ucstring(group[n]->Node->userName()).toUtf8().c_str(), nerr.c_str(), group[n]->IgName.c_str());
+			++notRead;
 			continue;
 		}
 
@@ -705,9 +705,11 @@ bool buildCollisionMesh(const std::vector<SCandidate *> &group, MAXSCENE::SNodeT
 // Whole-file flow shared by the standalone tool and the max2gltf writer (PMB_CMB_NO_MAIN +
 // nel_cmbs blob list): one code path, the blob and the tool's files cannot drift. Returns 0
 // with (igname, .cmb bytes) pairs, 3 when the scene has no collision geometry, 1 on error
-// (partial output kept when some groups succeeded, matching the tool's behavior).
+// (partial output kept when some groups succeeded, matching the tool's behavior). notRead
+// counts the nodes whose mesh is not read (their groups are built without them): the tool
+// fails its run on them, the glTF writer keeps the collision meshes that were built.
 int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode,
-                         std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut)
+    std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut, uint &notRead)
 {
 	// XRef resolution: shared with pipeline_max_export_ig. --ligo mode's collision nodes are
 	// routinely XRefs into other .max files (§10v open); the registry drives every scene we
@@ -799,7 +801,7 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 		const std::string &igname = groupOrder[g];
 		NLPACS::CCollisionMeshBuild cmb;
 		std::string err;
-		if (!buildCollisionMesh(groups[igname], tmCache, cmb, err))
+		if (!buildCollisionMesh(groups[igname], tmCache, cmb, err, notRead))
 		{
 			std::cerr << "ERROR: group \"" << igname << "\": " << err << "\n";
 			hadError = true;
@@ -861,9 +863,12 @@ int main(int argc, char **argv)
 	PMAXLOAD::SLoadedMax lm;
 	if (!PMAXLOAD::loadMaxFile(inputPath, lm))
 		return 1;
-	int rc = pmbExportCmbsForGltf(inputPath, lm, ligoMode, files);
+	uint notRead = 0;
+	int rc = pmbExportCmbsForGltf(inputPath, lm, ligoMode, files, notRead);
 	if (rc != 0) return rc;
-	bool hadError = false;
+	// a node of a group whose mesh is not read (its error line says why) fails the run once the files are written (exit
+	// code 1, an error), as a node the other export tools do not write
+	bool hadError = notRead != 0;
 	// a group whose name cannot name its file, and a file that is not written, fail the run once the other groups are
 	// written, as in the other export tools (exit code 1, an error), even when other groups were written
 	for (size_t i = 0; i < files.size(); ++i)
