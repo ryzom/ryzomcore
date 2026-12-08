@@ -726,6 +726,11 @@ public:
 	/// primitives, each with the view node HelperViewNodeBase plus its node. (The helpers of the lights are made from
 	/// the lights of the file the lighting reads, SLight::SceneNode.) None by default.
 	virtual std::vector<SViewHelper> previewHelpers() const { return std::vector<SViewHelper>(); }
+	/// The view nodes of the helpers whose nodes the file hides (a light, a PACS primitive): the view starts with them
+	/// hidden, as the eye of the Scene panel hides a node, until their eyes show them, so that every category shown is
+	/// the scene as the modelling program shows it (as SPreviewNode::StartsHidden of a shape the export does not write).
+	/// None by default.
+	virtual std::vector<quint32> previewHiddenHelpers() const { return std::vector<quint32>(); }
 	/// The landscape zones the view shows, and the tile bank they are drawn with (null when there is none:
 	/// landscapeProblem says why, and the view shows the zones in a way that cannot be taken for the landscape).
 	virtual std::vector<SPreviewZone> previewZones() const { return std::vector<SPreviewZone>(); }

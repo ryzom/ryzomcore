@@ -1159,6 +1159,19 @@ bool shapeStartsHidden(const NLMTLDOC::CDocument &document, int shape)
 	return node && node->Hidden;
 }
 
+/// The categories of the helpers the view draws for a node by what it is: on a light, for a PACS primitive (not for one
+/// the export does not write). Those of a node the file hides start hidden (previewHiddenHelpers), as a shape the export
+/// does not write does.
+uint32 helperCategories(const NLMTLDOC::SSceneNode &node)
+{
+	uint32 categories = 0;
+	if (node.FileLight)
+		categories |= showBit(ShowLights);
+	if ((node.Export & NLMTLDOC::ExportPacs) && node.HelperProblem.isEmpty())
+		categories |= showBit(ShowPacs);
+	return categories;
+}
+
 } // namespace
 
 uint32 CDocumentBindingScene::nodeShowCategories(quint32 node) const
@@ -1181,10 +1194,7 @@ uint32 CDocumentBindingScene::nodeShowCategories(quint32 node) const
 			categories |= showBit(ShowExported);
 	}
 	// the helpers the view draws: on a light, for a PACS primitive (not for one the export does not write)
-	if (n->FileLight)
-		categories |= showBit(ShowLights);
-	if ((n->Export & NLMTLDOC::ExportPacs) && n->HelperProblem.isEmpty())
-		categories |= showBit(ShowPacs);
+	categories |= helperCategories(*n);
 	return categories;
 }
 
@@ -1200,6 +1210,9 @@ uint32 CDocumentBindingScene::nodeStartsHiddenCategories(quint32 node) const
 		if (shape >= 0 && shape < (int)doc->shapes().size() && doc->shapes()[shape].Shape && shapeStartsHidden(*doc, shape))
 			categories |= showBit(showCategoryOfRole(doc->shapes()[shape].Role));
 	}
+	// the helpers of a node the file hides start hidden too (previewHiddenHelpers)
+	if (n->Hidden)
+		categories |= helperCategories(*n);
 	return categories;
 }
 
@@ -1551,6 +1564,21 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 		helpers.push_back(helper);
 	}
 	return helpers;
+}
+
+std::vector<quint32> CDocumentBindingDocument::previewHiddenHelpers() const
+{
+	// the helpers of the nodes the file hides (one view node for the helpers of a node)
+	std::vector<quint32> hidden;
+	if (!m_Document)
+		return hidden;
+	for (NLMTLDOC::TSceneNodeId id : m_Document->sceneNodeIds())
+	{
+		const NLMTLDOC::SSceneNode *node = m_Document->sceneNode(id);
+		if (node && node->Hidden && helperCategories(*node) != 0)
+			hidden.push_back(HelperViewNodeBase + (quint32)id);
+	}
+	return hidden;
 }
 
 std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const

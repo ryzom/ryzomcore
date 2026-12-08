@@ -1904,28 +1904,40 @@ TEST(MtledCtrl, APacsPrimitiveThatIsNotDrawnHasNoHelperThroughTheEndpoint)
 		}
 		ASSERT_NE(unread, 0) << scene.toString();
 		ASSERT_EQ(drawn.size(), 2u) << scene.toString();
-		// the view filter counts the two primitives the view draws
+		// the view filter counts the two primitives the view draws; the file hides both, so they start hidden
 		const CJsonValue display = ok(client, "view.display", json("{\"shown\": [\"exported\", \"pacs\"]}"));
 		EXPECT_EQ(display.get("show_categories").at((uint)ShowPacs).get("nodes").getInt(0), 2) << display.toString();
+		EXPECT_EQ(display.get("show_categories").at((uint)ShowPacs).get("hidden_in_file").getInt(0), 2) << display.toString();
 		ASSERT_FALSE(screenshot(client).isNull());
-		EXPECT_EQ(ok(client, "view.display").get("helpers").get("drawn_in_last_frame").getInt(0), 2);
+		EXPECT_EQ(ok(client, "view.display").get("helpers").get("drawn_in_last_frame").getInt(0), 0);
 		// the primitive that is not drawn: nothing to hide, so it is never a hidden node
+		// (the nodes the file hides whose helpers start hidden are hidden nodes from the load on: the answer has them, the two
+		// primitives the view draws among them, and not the primitive that is not drawn)
 		const CJsonValue none = ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(unread)).set("visible", false));
-		EXPECT_EQ(none.get("hidden").size(), 0u) << "a node the window has no eye for is answered as hidden: " << none.toString();
+		const uint hiddenAtStart = none.get("hidden").size();
+		bool drawnHidden = false;
+		for (uint i = 0; i < hiddenAtStart; ++i)
+		{
+			EXPECT_NE(none.get("hidden").at(i).getInt(0), unread) << "a node the window has no eye for is answered as hidden: " << none.toString();
+			drawnHidden = drawnHidden || none.get("hidden").at(i).getInt(0) == drawn[0];
+		}
+		EXPECT_TRUE(drawnHidden) << "a primitive the file hides starts hidden: " << none.toString();
 		EXPECT_TRUE(f.Editor.controller()->isNodeShown((quint32)unread));
 		EXPECT_TRUE(f.Editor.controller()->activeScene()->viewNodes((quint32)unread, false).isEmpty());
-		// a primitive the view draws is hidden and shown as its eye does it
+		// a primitive the view draws is shown and hidden as its eye does it
 		const QVector<quint32> helper = f.Editor.controller()->activeScene()->viewNodes((quint32)drawn[0], false);
 		ASSERT_EQ(helper.size(), 1);
 		EXPECT_EQ(helper[0], HelperViewNodeBase + (quint32)drawn[0]);
-		const CJsonValue hidden = ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(drawn[0])).set("visible", false));
-		ASSERT_EQ(hidden.get("hidden").size(), 1u) << hidden.toString();
-		EXPECT_EQ(hidden.get("hidden").at(0).getInt(0), drawn[0]);
 		EXPECT_FALSE(f.Editor.controller()->isNodeShown((quint32)drawn[0])) << "the eye of the Scene panel";
+		const CJsonValue shown = ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(drawn[0])).set("visible", true));
+		ASSERT_EQ(shown.get("hidden").size() + 1, hiddenAtStart) << shown.toString();
+		for (uint i = 0; i < shown.get("hidden").size(); ++i)
+			EXPECT_NE(shown.get("hidden").at(i).getInt(0), drawn[0]) << shown.toString();
+		EXPECT_TRUE(f.Editor.controller()->isNodeShown((quint32)drawn[0]));
 		ASSERT_FALSE(screenshot(client).isNull());
 		EXPECT_EQ(ok(client, "view.display").get("helpers").get("drawn_in_last_frame").getInt(0), 1);
-		EXPECT_EQ(ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(drawn[0])).set("visible", true)).get("hidden").size(), 0u);
-		EXPECT_TRUE(f.Editor.controller()->isNodeShown((quint32)drawn[0]));
+		EXPECT_EQ(ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(drawn[0])).set("visible", false)).get("hidden").size(), hiddenAtStart);
+		EXPECT_FALSE(f.Editor.controller()->isNodeShown((quint32)drawn[0]));
 	});
 }
 #endif

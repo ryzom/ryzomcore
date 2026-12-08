@@ -259,7 +259,10 @@ void CSceneBinding::load()
 		addNode(node);
 	}
 	addZones();
-	// what the view draws for the nodes that are no shapes (the helpers of the lights come with the lighting)
+	// what the view draws for the nodes that are no shapes (the helpers of the lights come with the lighting); the helper
+	// of a node the file hides starts hidden, until its eye shows it
+	for (quint32 helper : m_Document->previewHiddenHelpers())
+		m_HiddenNodes.insert(helper);
 	m_Core->setDocumentHelpers(m_Document->previewHelpers());
 	applyHelperState();
 	// a new model: the three-quarter view on all of it

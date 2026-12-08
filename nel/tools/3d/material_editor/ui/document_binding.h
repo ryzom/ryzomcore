@@ -224,6 +224,7 @@ public:
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
 	std::vector<SViewHelper> previewHelpers() const override;
+	std::vector<quint32> previewHiddenHelpers() const override;
 	std::vector<SPreviewZone> previewZones() const override;
 	bool hasPreviewZones() const override;
 	const NL3D::CTileBank *landscapeBank() const override;

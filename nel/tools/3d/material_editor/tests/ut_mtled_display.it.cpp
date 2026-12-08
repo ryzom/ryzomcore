@@ -2466,6 +2466,90 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheLights)
 	EXPECT_FALSE(binding->isNodeDrawn(helper));
 }
 
+// The helper of a light and of a PACS primitive whose node the file hides starts hidden, as a shape the export does not
+// write does: drawn by neither category until its eye shows it, its eye off, and the entries of Lights and PACS
+// Primitives say how many of their nodes the file hides. The street lamp hides its light and its primitive
+TEST(CUTMtledReviewDisplay, theHelpersOfWhatTheFileHidesStartHidden)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/jungle/decors/vegetations/zo_lampadaire_black.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CSceneBinding *binding = f.controller()->scene();
+	CViewportCore &core = window->viewport()->core();
+	CScenePanel *panel = window->scenePanel();
+	// the light and the primitive of the lamp, both hidden in the file
+	quint32 light = 0, primitive = 0;
+	uint lights = 0, primitives = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const NLMTLDOC::SSceneNode *n = doc->sceneNode(id);
+		if (n->FileLight)
+		{
+			++lights;
+			light = (quint32)id;
+		}
+		if ((n->Export & NLMTLDOC::ExportPacs) && n->HelperProblem.isEmpty())
+		{
+			++primitives;
+			primitive = (quint32)id;
+		}
+	}
+	ASSERT_EQ(1u, lights) << "the lamp has one light";
+	ASSERT_EQ(1u, primitives) << "the lamp has one PACS primitive";
+	ASSERT_TRUE(doc->sceneNode(light)->Hidden) << "the file hides the light of the lamp";
+	ASSERT_TRUE(doc->sceneNode(primitive)->Hidden) << "the file hides the primitive of the lamp";
+	EXPECT_EQ(showBit(ShowLights), scene->nodeStartsHiddenCategories(light));
+	EXPECT_EQ(showBit(ShowPacs), scene->nodeStartsHiddenCategories(primitive));
+	EXPECT_TRUE(window->showAction(ShowLights)->text().endsWith("(1, 1 hidden in the file)")) << window->showAction(ShowLights)->text().toStdString();
+	EXPECT_TRUE(window->showAction(ShowPacs)->text().endsWith("(1, 1 hidden in the file)")) << window->showAction(ShowPacs)->text().toStdString();
+
+	// both categories shown: neither helper is drawn, and their eyes are off
+	window->showAction(ShowLights)->trigger();
+	window->showAction(ShowPacs)->trigger();
+	window->viewport()->core().frameAll();
+	f.settle(300);
+	f.frame();
+	const quint32 lightHelper = HelperViewNodeBase + light, primitiveHelper = HelperViewNodeBase + primitive;
+	EXPECT_FALSE(binding->isNodeDrawn(lightHelper));
+	EXPECT_FALSE(binding->isNodeDrawn(primitiveHelper));
+	EXPECT_TRUE(binding->isNodeInShow(lightHelper)) << "the category of the light is shown";
+	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+	for (quint32 node : { light, primitive })
+	{
+		EXPECT_FALSE(f.controller()->isNodeShown(node));
+		const QModelIndex row = panel->model()->indexOfNode(node);
+		ASSERT_TRUE(row.isValid());
+		const QModelIndex eye = row.sibling(row.row(), CSceneTreeModel::ColumnShown);
+		EXPECT_TRUE(eye.data(CSceneTreeModel::DrawsRole).toBool()) << "it has an eye";
+		EXPECT_FALSE(eye.data(CSceneTreeModel::ShownRole).toBool()) << "the eye is off";
+	}
+
+	// their eyes show them
+	f.controller()->setNodesShown(std::vector<quint32> { light, primitive }, true);
+	window->viewport()->core().frameAll();
+	f.settle(300);
+	const QImage shown = f.frame();
+	EXPECT_TRUE(shown.save(QString("%1/show_hidden_helpers.png").arg(reviewDisplayDir())));
+	EXPECT_TRUE(binding->isNodeDrawn(lightHelper));
+	EXPECT_TRUE(binding->isNodeDrawn(primitiveHelper));
+	EXPECT_EQ(2u, core.helpersDrawn().Helpers);
+	f.controller()->setNodesShown(std::vector<quint32> { light }, false);
+	f.settle(100);
+	f.frame();
+	EXPECT_EQ(1u, core.helpersDrawn().Helpers);
+	EXPECT_FALSE(binding->isNodeDrawn(lightHelper));
+}
+
 // A light the instance group export writes and the lightmap export does not (checked for realtime, not for lightmaps)
 // keeps the handles of its kind on its helper, though the view lights nothing with it; a light neither export reads has
 // its icon alone, dimmed
