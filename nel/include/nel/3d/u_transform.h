@@ -226,6 +226,8 @@ public:
 	  */
 	// While it is set, the LOD code never changes the opacity or the transparency of the instance: the flags the user
 	// set say which passes the instance is drawn in.
+	// A level that blends with the next is drawn whole in the transparent pass alone, and the opaque pass draws nothing
+	// of it: an instance kept out of the transparent pass shows nothing of a level while it blends.
 	void			setBypassLODOpacityFlag(bool bypass);
 
 	/** Set priority for transparency ordering
