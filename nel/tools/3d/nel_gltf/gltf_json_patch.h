@@ -82,6 +82,40 @@ bool gltfJsonText(const std::string &bytes, std::string &json, std::string &erro
 /// and every byte after the JSON chunk as it was.
 bool joinGltfBytes(const std::string &bytes, const SGltfContainer &container, const std::string &json, std::string &out, std::string &error);
 
+/// The chunks of a .glb as the format has them: after the header the JSON chunk, then at most one binary chunk
+/// (the buffer of the file that has no "uri"), then chunks of other types, which a reader passes by.
+struct SGlbChunks
+{
+	/// The data of the JSON chunk, its padding included.
+	size_t JsonBegin;
+	size_t JsonEnd;
+	/// The file has a binary chunk.
+	bool HasBin;
+	/// Its data, the padding included.
+	size_t BinBegin;
+	size_t BinEnd;
+
+	SGlbChunks()
+	    : JsonBegin(0)
+	    , JsonEnd(0)
+	    , HasBin(false)
+	    , BinBegin(0)
+	    , BinEnd(0)
+	{
+	}
+};
+
+/// Whether the bytes start as a .glb does (the magic "glTF"): what splitGltfBytes takes for a container.
+bool isGlbBytes(const std::string &bytes);
+
+/// Reads the chunks of a .glb and holds the whole container to the format, where splitGltfBytes finds the JSON
+/// text and looks no further: the magic, version 2, the length of the header that of the bytes, every chunk whole
+/// inside the file and of a length that is a multiple of four (the format pads each chunk to four bytes), the JSON
+/// chunk first and the only one, the binary chunk the second chunk when there is one, and the only one. False,
+/// with what is wrong and where, otherwise. For a reader that takes the buffer of the file from its binary chunk
+/// (the export of a glTF of the .max converter); joinGltfBytes writes a container that reads so again.
+bool readGlbChunks(const std::string &bytes, SGlbChunks &chunks, std::string &error);
+
 /// How the text of a file is laid out, for what an edit inserts.
 struct SJsonStyle
 {

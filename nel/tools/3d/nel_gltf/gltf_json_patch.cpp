@@ -43,6 +43,7 @@ namespace {
 
 const uint32 s_GlbMagic = 0x46546C67; // "glTF"
 const uint32 s_ChunkJson = 0x4E4F534A; // "JSON"
+const uint32 s_ChunkBin = 0x004E4942; // "BIN"
 const size_t s_GlbHeader = 12;
 const size_t s_ChunkHeader = 8;
 const int s_MaxDepth = 128;
@@ -391,6 +392,108 @@ bool joinGltfBytes(const std::string &bytes, const SGltfContainer &container, co
 	writeU32(out, s_GlbHeader, (uint32)text.size());
 	out += text;
 	out.append(bytes, container.JsonEnd, rest);
+	return true;
+}
+
+bool isGlbBytes(const std::string &bytes)
+{
+	return bytes.size() >= 4 && readU32(bytes, 0) == s_GlbMagic;
+}
+
+bool readGlbChunks(const std::string &bytes, SGlbChunks &chunks, std::string &error)
+{
+	chunks = SGlbChunks();
+	if (!isGlbBytes(bytes))
+	{
+		error = "The file does not start with the four bytes \"glTF\" of a .glb";
+		return false;
+	}
+	if (bytes.size() < s_GlbHeader)
+	{
+		error = toString("The .glb has %u bytes, fewer than the 12 of its header", (uint)bytes.size());
+		return false;
+	}
+	const uint32 version = readU32(bytes, 4);
+	const uint32 length = readU32(bytes, 8);
+	if (version != 2)
+	{
+		error = toString("The .glb is of version %u; only version 2 is read", version);
+		return false;
+	}
+	if (length != bytes.size())
+	{
+		error = toString("The .glb header gives a length of %u bytes, the file has %u", length, (uint)bytes.size());
+		return false;
+	}
+	// The chunks, one after another to the end of the file (number: counted from 1, for the messages)
+	size_t at = s_GlbHeader;
+	uint number = 0;
+	while (at < bytes.size())
+	{
+		++number;
+		if (bytes.size() - at < s_ChunkHeader)
+		{
+			error = toString("Chunk %u of the .glb starts at byte %u, where %u bytes are left: fewer than the 8 of a chunk header", number, (uint)at,
+			    (uint)(bytes.size() - at));
+			return false;
+		}
+		const uint32 chunkLength = readU32(bytes, at);
+		const uint32 chunkType = readU32(bytes, at + 4);
+		const size_t data = at + s_ChunkHeader;
+		if ((size_t)chunkLength > bytes.size() - data)
+		{
+			error = toString("Chunk %u of the .glb (type 0x%08x, at byte %u) gives %u bytes of data, past the end of the file", number, chunkType, (uint)at,
+			    chunkLength);
+			return false;
+		}
+		if (chunkLength % 4)
+		{
+			error = toString("Chunk %u of the .glb (type 0x%08x, at byte %u) has %u bytes of data, which is no multiple of four: the format pads every "
+			                 "chunk to four bytes",
+			    number, chunkType, (uint)at, chunkLength);
+			return false;
+		}
+		if (number == 1)
+		{
+			if (chunkType != s_ChunkJson)
+			{
+				error = toString("The first chunk of the .glb is of type 0x%08x, not JSON: the JSON chunk is missing, or is not the first", chunkType);
+				return false;
+			}
+			chunks.JsonBegin = data;
+			chunks.JsonEnd = data + chunkLength;
+		}
+		else if (chunkType == s_ChunkJson)
+		{
+			error = toString("Chunk %u of the .glb (at byte %u) is a second JSON chunk: the format has one", number, (uint)at);
+			return false;
+		}
+		else if (chunkType == s_ChunkBin)
+		{
+			if (chunks.HasBin)
+			{
+				error = toString("Chunk %u of the .glb (at byte %u) is a second binary chunk: the format has one", number, (uint)at);
+				return false;
+			}
+			if (number != 2)
+			{
+				error = toString("The binary chunk of the .glb is its chunk %u (at byte %u): the format has it as the second chunk, right after the JSON "
+				                 "chunk",
+				    number, (uint)at);
+				return false;
+			}
+			chunks.HasBin = true;
+			chunks.BinBegin = data;
+			chunks.BinEnd = data + chunkLength;
+		}
+		// (a chunk of another type: passed by, as the format says)
+		at = data + chunkLength;
+	}
+	if (!number)
+	{
+		error = "The .glb has no chunk after its header: its JSON chunk is missing";
+		return false;
+	}
 	return true;
 }
 

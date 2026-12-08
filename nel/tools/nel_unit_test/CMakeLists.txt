@@ -321,7 +321,9 @@ require_test_target(nel_mesh_utils_test mesh_utils "WITH_ASSIMP (with the 3D too
 if (TARGET mesh_utils)
     add_test_executable(nel_mesh_utils_test
             ut_mesh_utils_scene.test.cpp
+            ut_nel_gltf_container.test.cpp
             ut_nel_gltf_json.test.cpp
+            ut_glb_pack.h
             ut_pipeline_scratch.h
     )
     target_link_libraries(nel_mesh_utils_test
