@@ -568,10 +568,28 @@ int convertTest(const std::string &maxFile, bool verbose)
 					held.push_back(h);
 				}
 			}
-			CNelMaterial::SOver over;
+			// the check, asked again after the conversions before this one, says what the conversion then does, and
+			// the record of the conversion finds its objects
+			CNelMaterial::SOver planned, over, found;
+			if (!CNelMaterial::canMakeOver(scene, cd, config, take[t], planned, why))
+			{
+				fail = "a material that takes the edit does not take it after the conversions before it: " + why;
+				break;
+			}
 			if (!CNelMaterial::makeOver(scene, cd, config, take[t], over, why))
 			{
 				fail = "a material that takes the edit was not converted: " + why;
+				break;
+			}
+			std::string what;
+			if (!CNelMaterial::sameOver(planned, over, what) || planned.NotConstant.size() != over.NotConstant.size())
+			{
+				fail = "the check and the conversion differ in " + (what.empty() ? std::string("the values a controller drives") : what);
+				break;
+			}
+			if (!CNelMaterial::findOver(scene, planned, found, why) || found.Material != over.Material || found.Standard != over.Standard)
+			{
+				fail = "the record of the conversion does not find its objects: " + why;
 				break;
 			}
 			made.push_back(over);

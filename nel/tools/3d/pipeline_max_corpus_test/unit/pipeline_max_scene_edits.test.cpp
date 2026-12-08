@@ -41,6 +41,7 @@
 #include <nel/misc/utf_string_view.h>
 
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -68,6 +69,7 @@
 #include "../../pipeline_max/builtin/scripted_plugin.h"
 #include "../../pipeline_max/builtin/multi_mtl.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
+#include "../../pipeline_max/builtin/derived_object.h"
 #include "../../pipeline_max_export_common/node_props.h"
 
 using namespace PIPELINE::MAX;
@@ -1994,7 +1996,14 @@ TEST(PipelineMaxSceneEdits, AClassEntryIsAddedAfterTheLastAndTakenOutAgain)
 	// asked again, it is the entry it made
 	EXPECT_EQ(cd.getOrCreateIndex(&NelMaterialClassDesc), count);
 	EXPECT_EQ(cd.entryCount(), count + 1);
-	ASSERT_TRUE(cd.removeLastEntry());
+	// the last entry is taken out only as the entry of its class at its index
+	std::string why;
+	EXPECT_FALSE(cd.removeLastEntry(CStdMat2::SuperClassId, CStdMat2::ClassId, count, why));
+	EXPECT_EQ(why, NLMISC::toString("the last entry of the class directory is not the one of the class %s at the index %u", CStdMat2::ClassId.toString().c_str(), (uint32)count));
+	EXPECT_FALSE(cd.removeLastEntry(CNelMaterial::SuperClassId, CNelMaterial::ClassId, count - 1, why));
+	EXPECT_EQ(why, NLMISC::toString("the last entry of the class directory is not the one of the class %s at the index %u", CNelMaterial::ClassId.toString().c_str(), (uint32)count - 1));
+	EXPECT_EQ(cd.entryCount(), count + 1);
+	ASSERT_TRUE(cd.removeLastEntry(CNelMaterial::SuperClassId, CNelMaterial::ClassId, count, why)) << why;
 	EXPECT_EQ(cd.entryCount(), count);
 	EXPECT_FALSE(cd.findIndex(CNelMaterial::SuperClassId, CNelMaterial::ClassId, index));
 	EXPECT_EQ(write(), stored);
@@ -2309,19 +2318,26 @@ struct SConvertScene
 	bool Flags = true;
 	/// What the Diffuse element of the maps tab points at
 	sint32 DiffuseMap = (sint32)s_CvDiffuse;
-	/// One more object that holds the Standard material: a reference target of no kind the edit changes
+	/// One more object that holds the Standard material: a reference target of no kind the edit changes; and
+	/// whether the second node shows it as its object
 	bool OtherHolder = false;
+	bool OtherHolderOnNode = false;
+	/// The Standard material has a name chunk
+	bool Named = true;
+	/// The other Standard material has the value blocks of the first (the same objects): without them its values
+	/// are not read
+	bool OtherValues = true;
 	/// The node holds the Standard material; false: only the slot of the Multi/Sub-Object and the lists do
 	bool OnNode = true;
 	bool InSlot = true;
 };
 
-TBytes nodeChunksOf(const char *name, sint32 material)
+TBytes nodeChunksOf(const char *name, sint32 material, sint32 object = 1)
 {
 	TBytes parent;
 	put32(parent, 0);
 	put32(parent, 0);
-	TBytes b = material >= 0 ? refsMap(pairs(1, 1, 3, material, 6, 1)) : refsMap(pairs(1, 1, 6, 1));
+	TBytes b = material >= 0 ? refsMap(pairs(1, object, 3, material, 6, 1)) : refsMap(pairs(1, object, 6, 1));
 	b = joined(b, leaf(0x09ce, u32(0x0c)));
 	b = joined(b, leaf(0x0960, parent));
 	return joined(b, leaf(0x0962, utf16(name)));
@@ -2359,11 +2375,26 @@ std::vector<SObject> convertScene(const SConvertScene &c = SConvertScene())
 		refs.push_back(6);
 		std::vector<TBytes> chunks;
 		chunks.push_back(refsFlat(refs));
-		if (c.Flags)
+		if (c.Flags && c.Named)
 			chunks.push_back(cont(0x4000, { leaf(0x4001, utf16("Wall")), leaf(0x4003, u32(0x208)), leaf(0x4020, u32(0)), leaf(0x4030, joined(TBytes(12, (uint8)0), f32(1.0f))) }));
+		else if (c.Flags)
+			chunks.push_back(cont(0x4000, { leaf(0x4003, u32(0x208)), leaf(0x4020, u32(0)), leaf(0x4030, joined(TBytes(12, (uint8)0), f32(1.0f))) }));
 		o.push_back(SObject(CStdMat2::ClassId, CStdMat2::SuperClassId, chunks));
 	}
-	o.push_back(SObject(CStdMat2::ClassId, CStdMat2::SuperClassId, { cont(0x4000, { leaf(0x4001, utf16("Other")), leaf(0x4003, u32(0x200)) }) }));
+	{
+		std::vector<TBytes> chunks;
+		if (c.OtherValues)
+		{
+			// the shader and the two blocks of the first, no maps
+			std::vector<sint32> refs(6, -1);
+			refs[2] = 10;
+			refs[3] = 7;
+			refs[4] = 8;
+			chunks.push_back(refsFlat(refs));
+		}
+		chunks.push_back(cont(0x4000, { leaf(0x4001, utf16("Other")), leaf(0x4003, u32(0x200)) }));
+		o.push_back(SObject(CStdMat2::ClassId, CStdMat2::SuperClassId, chunks));
+	}
 	// 13: the block of the Multi/Sub-Object; 14: the Multi/Sub-Object, whose second slot holds the Standard material
 	{
 		std::vector<TBytes> block;
@@ -2394,7 +2425,7 @@ std::vector<SObject> convertScene(const SConvertScene &c = SConvertScene())
 	}
 	// 17, 18: a node with the Standard material, a node with the Multi/Sub-Object
 	o.push_back(SObject(CNodeImpl::ClassId, CNodeImpl::SuperClassId, { nodeChunksOf("BoxA", c.OnNode ? (sint32)s_CvStandard : -1) }));
-	o.push_back(SObject(CNodeImpl::ClassId, CNodeImpl::SuperClassId, { nodeChunksOf("BoxB", (sint32)s_CvMulti) }));
+	o.push_back(SObject(CNodeImpl::ClassId, CNodeImpl::SuperClassId, { nodeChunksOf("BoxB", (sint32)s_CvMulti, c.OtherHolderOnNode ? (sint32)s_CvLibrary : 1) }));
 	o.push_back(sceneObject());
 	return o;
 }
@@ -2569,8 +2600,9 @@ TEST(PipelineMaxSceneEdits, AStandardMaterialIsPutUnderANewNelMaterialAndTakenOf
 	EXPECT_EQ(second.FirstIndex, s_CvScene + 10);
 	EXPECT_EQ(multi->subMaterial(0), second.Material);
 	EXPECT_EQ(second.Material->texture(def, 0, why), nullptr);
-	// (its blocks are missing: the values it has none of are named, and are 0)
-	EXPECT_EQ(second.NotConstant.size(), 10u);
+	// (its values are those of the blocks it shares with the first)
+	EXPECT_TRUE(second.NotConstant.empty());
+	EXPECT_EQ(floatOf(second.Material, def, "pOpacity"), 0.4f);
 
 	// the first is not the last one added: it is not taken off before the second
 	EXPECT_FALSE(CNelMaterial::takeOff(&f.Scene->scene(), &cd, &f.Config, made, why));
@@ -2640,6 +2672,68 @@ TEST(PipelineMaxSceneEdits, AConvertedSceneIsWrittenAndReadAgain)
 	EXPECT_EQ(again.write(), written);
 }
 
+TEST(PipelineMaxSceneEdits, TheSameEditInTwoParsesOfAFile)
+{
+	// two parses of one file, as a program that shows a file and saves it holds them; in the second the Specular
+	// map is switched off, as an edit of the first that is not written yet
+	SConvertScene c;
+	CConvertFile a(c);
+	c.SpecularOn = false;
+	CConvertFile b(c);
+	std::string why, what;
+	SScriptClassDef def;
+	CNelMaterial::SOver first, second;
+	ASSERT_TRUE(CNelMaterial::makeOver(&a.Scene->scene(), &a.Scene->classDirectory(), &a.Config, a.standard(), first, why)) << why;
+	EXPECT_TRUE(first.SpecularSlot);
+	EXPECT_EQ(first.StandardIndex, s_CvStandard);
+	EXPECT_EQ(first.MaterialIndex, s_CvScene + 9);
+	EXPECT_EQ(first.ClassIndex, a.Scene->classDirectory().entryCount() - 1);
+	// as stored, the second parse makes another material: the records say which part differs
+	ASSERT_TRUE(CNelMaterial::makeOver(&b.Scene->scene(), &b.Scene->classDirectory(), &b.Config, b.standard(), second, why)) << why;
+	EXPECT_FALSE(second.SpecularSlot);
+	EXPECT_FALSE(CNelMaterial::sameOver(first, second, what));
+	EXPECT_EQ(what, "whether the Specular map is the second texture (1 and 0)");
+	ASSERT_TRUE(CNelMaterial::takeOff(&b.Scene->scene(), &b.Scene->classDirectory(), &b.Config, second, why)) << why;
+	// told what the first parse did, it makes the same one
+	ASSERT_TRUE(CNelMaterial::makeOver(&b.Scene->scene(), &b.Scene->classDirectory(), &b.Config, b.standard(), second, why, CNelMaterial::SpecularTexture)) << why;
+	EXPECT_TRUE(CNelMaterial::sameOver(first, second, what)) << what;
+	ASSERT_TRUE(CNelMaterial::definition(b.Config, def, why)) << why;
+	EXPECT_EQ(second.Material->texture(def, 1, why), b.Scene->object(s_CvSpecular));
+	// the record of the first finds the objects of the second, which the edit is taken off with
+	CNelMaterial::SOver found;
+	ASSERT_TRUE(CNelMaterial::findOver(&b.Scene->scene(), first, found, why)) << why;
+	EXPECT_EQ(found.Material, second.Material);
+	EXPECT_EQ(found.Standard, b.standard());
+	// (a record that names another Standard material finds nothing: the material is over the one it is over)
+	CNelMaterial::SOver wrong = first, none;
+	wrong.StandardIndex = s_CvOther;
+	ASSERT_TRUE(dynamic_cast<CStdMat2 *>(b.Scene->object(s_CvOther)));
+	EXPECT_FALSE(CNelMaterial::findOver(&b.Scene->scene(), wrong, none, why));
+	EXPECT_EQ(none.Material, nullptr);
+	ASSERT_TRUE(CNelMaterial::takeOff(&b.Scene->scene(), &b.Scene->classDirectory(), &b.Config, found, why)) << why;
+	// ... and finds nothing where the edit is not made
+	EXPECT_FALSE(CNelMaterial::findOver(&b.Scene->scene(), first, found, why));
+	EXPECT_EQ(why, NLMISC::toString("the object at storage index %u is no NeL Material over the Standard material at storage index %u", s_CvScene + 9, s_CvStandard));
+	EXPECT_EQ(found.Material, nullptr);
+	// made twice and taken off twice, the scene is stored as it was
+	EXPECT_EQ(b.Scene->write(), b.Stream);
+	// without the map: none as told, and refused when told to take it
+	ASSERT_TRUE(CNelMaterial::takeOff(&a.Scene->scene(), &a.Scene->classDirectory(), &a.Config, first, why)) << why;
+	ASSERT_TRUE(CNelMaterial::makeOver(&a.Scene->scene(), &a.Scene->classDirectory(), &a.Config, a.standard(), first, why, CNelMaterial::NoSpecularTexture)) << why;
+	EXPECT_FALSE(first.SpecularSlot);
+	ASSERT_TRUE(CNelMaterial::definition(a.Config, def, why)) << why;
+	EXPECT_EQ(first.Material->texture(def, 1, why), nullptr);
+	// two records that differ in what held the material
+	CNelMaterial::SOver other = first;
+	other.Nodes = 2;
+	EXPECT_FALSE(CNelMaterial::sameOver(first, other, what));
+	EXPECT_EQ(what, "the nodes that held the material (1 and 2)");
+	other = first;
+	other.ClassIndex = first.ClassIndex + 1;
+	EXPECT_FALSE(CNelMaterial::sameOver(first, other, what));
+	EXPECT_EQ(what, NLMISC::toString("the class index of the NeL Material (%u and %u)", (uint32)first.ClassIndex, (uint32)first.ClassIndex + 1));
+}
+
 TEST(PipelineMaxSceneEdits, WhatAStandardMaterialIsNotPutUnderANelMaterialFor)
 {
 	std::string why;
@@ -2704,6 +2798,36 @@ TEST(PipelineMaxSceneEdits, WhatAStandardMaterialIsNotPutUnderANelMaterialFor)
 		EXPECT_FALSE(f.can(why));
 		EXPECT_NE(why.find("it is also used by"), std::string::npos) << why;
 		EXPECT_NE(why.find("which the edit does not change"), std::string::npos) << why;
+		EXPECT_EQ(why.find(" on the node"), std::string::npos) << why;
+	}
+	{
+		// ... and named with the node it serves, which is where to look for it
+		SConvertScene c;
+		c.OtherHolder = true;
+		c.OtherHolderOnNode = true;
+		CConvertFile f(c);
+		EXPECT_FALSE(f.can(why));
+		const std::string end = " on the node 'BoxB', which the edit does not change";
+		ASSERT_GE(why.size(), end.size()) << why;
+		EXPECT_EQ(why.substr(why.size() - end.size()), end) << why;
+	}
+	{
+		// no name to give the NeL Material
+		SConvertScene c;
+		c.Named = false;
+		CConvertFile f(c);
+		EXPECT_FALSE(f.can(why));
+		EXPECT_EQ(why, "the Standard material stores no name (chunk 0x4001), which the NeL Material takes from it: give it a name in the modelling program");
+	}
+	{
+		// a value that is neither a constant nor read from what drives it (the other material has no value blocks)
+		SConvertScene c;
+		c.OtherValues = false;
+		CConvertFile f(c);
+		CNelMaterial::SOver plan;
+		EXPECT_FALSE(CNelMaterial::canMakeOver(&f.Scene->scene(), &f.Scene->classDirectory(), &f.Config, dynamic_cast<CStdMat2 *>(f.Scene->object(s_CvOther)), plan, why));
+		EXPECT_EQ(why, "the value bTwoSided of the Standard material is not stored as a constant, and the library does not read what drives it: give it a value "
+		               "without a controller in the modelling program");
 	}
 	{
 		// its Diffuse map is no texture map
@@ -2738,6 +2862,107 @@ TEST(PipelineMaxSceneEdits, WhatAStandardMaterialIsNotPutUnderANelMaterialFor)
 	}
 }
 
+namespace {
+
+/// Two files of the same scene in which the Standard material was put under a NeL Material, and the same change made
+/// after it in both by \a change: the second is then asked to take the NeL Material off, which must refuse with
+/// \a refusal and change nothing (both are then stored alike, holders, class directory and Config included)
+void expectTakeOffRefused(const std::function<void(CConvertFile &, const CNelMaterial::SOver &)> &change, const std::string &refusal)
+{
+	CConvertFile a, b;
+	std::string why;
+	CNelMaterial::SOver madeA, madeB;
+	ASSERT_TRUE(CNelMaterial::makeOver(&a.Scene->scene(), &a.Scene->classDirectory(), &a.Config, a.standard(), madeA, why)) << why;
+	ASSERT_TRUE(CNelMaterial::makeOver(&b.Scene->scene(), &b.Scene->classDirectory(), &b.Config, b.standard(), madeB, why)) << why;
+	change(a, madeA);
+	change(b, madeB);
+	bool asBefore = false;
+	EXPECT_FALSE(CNelMaterial::takeOff(&b.Scene->scene(), &b.Scene->classDirectory(), &b.Config, madeB, why, &asBefore));
+	EXPECT_EQ(why, refusal);
+	EXPECT_TRUE(asBefore);
+	// nothing was given back or taken out
+	EXPECT_EQ(dynamic_cast<CNodeImpl *>(b.Scene->object(s_CvNodeA))->material(), madeB.Material);
+	EXPECT_EQ(dynamic_cast<CMultiMtl *>(b.Scene->object(s_CvMulti))->subMaterial(1), madeB.Material);
+	EXPECT_EQ(dynamic_cast<CReferenceMaker *>(b.Scene->object(s_CvLibrary))->getReference(0), madeB.Material);
+	EXPECT_EQ(b.Scene->scene().container()->storageObjectCount(), a.Scene->scene().container()->storageObjectCount());
+	EXPECT_EQ(b.Scene->classDirectory().entryCount(), a.Scene->classDirectory().entryCount());
+	EXPECT_EQ(writeConfig(b.Config), writeConfig(a.Config));
+	EXPECT_EQ(b.Scene->write(), a.Scene->write());
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxSceneEdits, ATakeOffThatIsRefusedChangesNothing)
+{
+	// every step of taking the NeL Material off that can refuse is checked before anything is given back: a holder of a
+	// kind the edit does not change (a sample slot that shows the NeL Material)
+	expectTakeOffRefused(
+	    [](CConvertFile &f, const CNelMaterial::SOver &made) {
+		    std::string why;
+		    ASSERT_TRUE(dynamic_cast<CReferenceMaker *>(f.Scene->object(s_CvSlots))->replaceReference(1, made.Material, why)) << why;
+	    },
+	    "a sample slot of the material editor holds the NeL Material");
+	// an object that stays uses one of the blocks (the other material, in the place of one of its own blocks)
+	expectTakeOffRefused(
+	    [](CConvertFile &f, const CNelMaterial::SOver &made) {
+		    std::string why;
+		    ASSERT_TRUE(dynamic_cast<CReferenceMaker *>(f.Scene->object(s_CvOther))->replaceReference(3, dynamic_cast<CReferenceMaker *>(f.Scene->object(made.FirstIndex)), why)) << why;
+	    },
+	    NLMISC::toString("the object at the storage index %u is still used by the object at %u (Standard 'Other')", s_CvScene, s_CvOther));
+	// the last definition of the Config is another class's
+	expectTakeOffRefused(
+	    [](CConvertFile &f, const CNelMaterial::SOver &) {
+		    SScriptValue definition;
+		    CNelMaterial::definitionOfVersion14(definition);
+		    std::string why;
+		    ASSERT_TRUE(f.Config.addScriptClass(CNelMaterial::SuperClassId, NLMISC::CClassId(0x12345678, 0x9abcdef0), definition, why)) << why;
+	    },
+	    "the last definition of a scripted class the file carries is not that of the class " + CNelMaterial::ClassId.toString());
+	// the last class entry is another class's
+	expectTakeOffRefused(
+	    [](CConvertFile &f, const CNelMaterial::SOver &made) {
+		    ASSERT_FALSE(f.Scene->classDirectory().hasIndex(made.ClassIndex + 1));
+		    f.Scene->classDirectory().getOrCreateIndex(&DerivedObjectClassDesc);
+		    ASSERT_TRUE(f.Scene->classDirectory().hasIndex(made.ClassIndex + 1));
+	    },
+	    NLMISC::toString("the last entry of the class directory is not the one of the class %s at the index %u", CNelMaterial::ClassId.toString().c_str(), 20u));
+}
+
+TEST(PipelineMaxSceneEdits, AMakeOverThatFailsSaysWhetherItTookBackWhatItMade)
+{
+	// a step that fails after the objects were added: what was made is taken out again, and the file is as it was
+	{
+		CConvertFile a, b;
+		std::string why;
+		CNelMaterial::SOver made;
+		bool asBefore = false;
+		CNelMaterial::failNextMakeOverForTests(false);
+		EXPECT_FALSE(CNelMaterial::makeOver(&b.Scene->scene(), &b.Scene->classDirectory(), &b.Config, b.standard(), made, why, CNelMaterial::SpecularAsStored, &asBefore));
+		EXPECT_EQ(why, "a fault made by a test after the objects were added");
+		EXPECT_TRUE(asBefore);
+		EXPECT_EQ(made.Material, nullptr);
+		EXPECT_EQ(dynamic_cast<CNodeImpl *>(b.Scene->object(s_CvNodeA))->material(), b.standard());
+		EXPECT_EQ(b.Scene->classDirectory().entryCount(), a.Scene->classDirectory().entryCount());
+		EXPECT_EQ(writeConfig(b.Config), b.ConfigBytes);
+		EXPECT_EQ(b.Scene->write(), b.Stream);
+	}
+	// and when what was made could not be taken out again, the caller is told the file is not as it was
+	{
+		CConvertFile f;
+		std::string why;
+		CNelMaterial::SOver made;
+		bool asBefore = true;
+		CNelMaterial::failNextMakeOverForTests(true);
+		EXPECT_FALSE(CNelMaterial::makeOver(&f.Scene->scene(), &f.Scene->classDirectory(), &f.Config, f.standard(), made, why, CNelMaterial::SpecularAsStored, &asBefore));
+		EXPECT_EQ(why, "a fault made by a test after the objects were added (and what was made could not be taken out again: a fault made by a test keeps it)");
+		EXPECT_FALSE(asBefore);
+		EXPECT_EQ(f.Scene->scene().container()->storageObjectCount(), s_CvScene + 11);
+		// (the next one is not made to fail)
+		CConvertFile g;
+		EXPECT_TRUE(CNelMaterial::makeOver(&g.Scene->scene(), &g.Scene->classDirectory(), &g.Config, g.standard(), made, why, CNelMaterial::SpecularAsStored, &asBefore)) << why;
+	}
+}
+
 TEST(PipelineMaxSceneEdits, AReferenceIsGivenAnotherObjectInPlace)
 {
 	CConvertFile f;
@@ -2760,8 +2985,10 @@ TEST(PipelineMaxSceneEdits, AReferenceIsGivenAnotherObjectInPlace)
 	ASSERT_TRUE(multi->setSubMaterial(1, other, why)) << why;
 	EXPECT_EQ(multi->subMaterial(1), other);
 	EXPECT_EQ(multi->paramsBlock()->tabReference(0, 1), other);
-	// an object without a reference chunk
-	EXPECT_FALSE(other->canReplaceReference(0, why));
+	// an object without a reference chunk (a Bitmap of the scene)
+	CReferenceMaker *bitmap = dynamic_cast<CReferenceMaker *>(f.Scene->object(s_CvDiffuse));
+	ASSERT_TRUE(bitmap);
+	EXPECT_FALSE(bitmap->canReplaceReference(0, why));
 	EXPECT_NE(why.find("stores no reference chunk"), std::string::npos) << why;
 }
 

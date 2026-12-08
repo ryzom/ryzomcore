@@ -2087,7 +2087,7 @@ TEST_F(CSampleFile, AClassEntryAndADefinitionAddedAreSavedAndTakenOutGiveTheFile
 	}
 	// taken out again, a save writes the streams the file was loaded with
 	ASSERT_TRUE(doc.config()->removeLastScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, err)) << err;
-	ASSERT_TRUE(doc.classDirectory()->removeLastEntry());
+	ASSERT_TRUE(doc.classDirectory()->removeLastEntry(CNelMaterial::SuperClassId, CNelMaterial::ClassId, entries, err)) << err;
 	ASSERT_TRUE(doc.save(err)) << err;
 	EXPECT_TRUE(readStreams(m_File) == m_Orig);
 }

@@ -123,13 +123,32 @@ public:
 	//! A file that holds no NeL Material gets the class entry (CClassDirectory3::getOrCreateIndex) and the
 	//! definition of version 14 (definitionOfVersion14, CConfig::addScriptClass); a file that stores another
 	//! definition of the script is refused. The functions work on a parsed scene with its class directory
-	//! and its Config, so on any parse of a file.
+	//! and its Config, so on any parse of a file. A program that holds a file in several parses makes the edit
+	//! in each of them in the order the edits were made, and holds the records against each other (sameOver):
+	//! the record of one parse finds the objects of the edit in another (findOver).
 	//@{
+	/// Which map of the Standard material becomes texture slot 2 of the new material
+	enum TSpecularTexture
+	{
+		/// Its Specular map when that is there and switched on in this scene (the script's rule)
+		SpecularAsStored,
+		/// Its Specular map, switched on or not: for a caller that holds the switch itself (a parse of the file
+		/// in which the switch was not edited yet, where another parse has it edited)
+		SpecularTexture,
+		/// None
+		NoSpecularTexture
+	};
 	struct SOver
 	{
-		/// The new material and the Standard material under it (makeOver)
+		/// The new material and the Standard material under it (makeOver), in the scene the edit was made in
 		CNelMaterial *Material;
 		CStdMat2 *Standard;
+		/// Their storage indexes, and the class index of the material's class (the entry the file has or gets)
+		uint32 MaterialIndex;
+		uint32 StandardIndex;
+		uint16 ClassIndex;
+		/// Texture slot 2 of the material is the Specular map of the Standard material
+		bool SpecularSlot;
 		/// The storage index of the first object added (the first block), and how many are added: the material
 		/// is the last of them
 		uint32 FirstIndex;
@@ -146,8 +165,8 @@ public:
 		/// on showing it: the material is then both in a slot and under the NeL Material
 		uint SampleSlots;
 		/// The basic values of the Standard material that are no constants (a controller drives them), by the
-		/// name of the parameter of the NeL Material: it has the value at the first frame where the library
-		/// evaluates the controller, and 0 where it does not ("... (not read)")
+		/// name of the parameter of the NeL Material: it has the value at the first frame (a value whose
+		/// controller the library does not evaluate is refused by the check)
 		std::vector<std::string> NotConstant;
 		/// CSceneClassContainer::appendObject's sentence for a file of the later scene version, empty otherwise
 		std::string Unverified;
@@ -155,6 +174,10 @@ public:
 		SOver()
 		    : Material(NULL)
 		    , Standard(NULL)
+		    , MaterialIndex(0)
+		    , StandardIndex(0)
+		    , ClassIndex(0)
+		    , SpecularSlot(false)
 		    , FirstIndex(0)
 		    , Objects(0)
 		    , AddsClassEntry(false)
@@ -170,19 +193,39 @@ public:
 	/// switches). False with why, which names what the file does not allow: a scene version the edits are not
 	/// made for; no Config; another definition of the script, or a definitions chunk of a form a definition is
 	/// not added to; a material that is under a NeL Material already; a material no node and no slot of a
-	/// Multi/Sub-Object holds; a use the edit does not change (an object of another kind, named; a node, a
-	/// slot or a list whose reference is not stored in the form the edit writes); objects whose references
-	/// the library does not read; a Diffuse or Specular map that is no texture map; no flags chunk.
-	static bool canMakeOver(CScene *scene, CClassDirectory3 *classDirectory, const CConfig *config, const CStdMat2 *standard, SOver &plan, std::string &why);
-	/// Makes the NeL Material. False with why, and the scene, the class directory and the Config as they
-	/// were, when canMakeOver refuses or a step fails.
-	static bool makeOver(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, CStdMat2 *standard, SOver &made, std::string &why);
+	/// Multi/Sub-Object holds; a use the edit does not change (an object of another kind, named with the nodes
+	/// it serves; a node, a slot or a list whose reference is not stored in the form the edit writes); objects
+	/// whose references the library does not read; a Diffuse or Specular map that is no texture map; no flags
+	/// chunk; no name chunk; a basic value whose controller the library does not evaluate; a Specular texture
+	/// asked for of a material without a Specular map.
+	static bool canMakeOver(CScene *scene, CClassDirectory3 *classDirectory, const CConfig *config, const CStdMat2 *standard, SOver &plan, std::string &why,
+	    TSpecularTexture specular = SpecularAsStored);
+	/// Makes the NeL Material. False with why when canMakeOver refuses or a step fails: what was made is then
+	/// taken out again, and \a asBefore (when given) says whether that worked: false when the scene, the
+	/// class directory or the Config is left with what was made (a caller holds that parse for broken).
+	static bool makeOver(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, CStdMat2 *standard, SOver &made, std::string &why,
+	    TSpecularTexture specular = SpecularAsStored, bool *asBefore = NULL);
+	/// For the tests of a caller: the next makeOver that gets to add its objects fails after it added them, and
+	/// takes them out again, or (keep) leaves them, as a failed taking back would
+	static void failNextMakeOverForTests(bool keep);
+	/// The objects of an edit in another parse of the same file, in which it was made too: the record with the
+	/// material and the Standard material of that scene, by their storage indexes. False with why when the
+	/// object at the index of the material is no NeL Material over the object at the index of the Standard
+	/// material.
+	static bool findOver(CScene *scene, const SOver &record, SOver &found, std::string &why);
+	/// Whether two records say the same edit: the storage indexes of the two materials and of the first object
+	/// added, the count of objects, the class index, whether the class entry and the definition were added,
+	/// what held the Standard material (nodes, slots, the library, sample slots), the Specular texture. False
+	/// with what differs, as "the nodes that held the material (2 and 1)".
+	static bool sameOver(const SOver &a, const SOver &b, std::string &what);
 	/// Takes the NeL Material off again: everything that holds it holds the Standard material, the objects
 	/// are taken out (CSceneClassContainer::removeLast), with the class entry and the definition when
-	/// makeOver added them. False with why, and nothing changed, when the objects are not the last ones added
-	/// to the scene (what was added after them is taken off first) or a use of the NeL Material is one the
-	/// edit does not change.
-	static bool takeOff(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, const SOver &made, std::string &why);
+	/// makeOver added them. Every step that can refuse is checked before anything changes: false with why,
+	/// and nothing changed, when the objects are not the last ones added to the scene (what was added after
+	/// them is taken off first), a use of the NeL Material is one the edit does not change, an object that
+	/// stays uses one of the objects, or the last definition or the last class entry is not the one the edit
+	/// added. \a asBefore (when given) is false when a step failed after those checks had passed.
+	static bool takeOff(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, const SOver &made, std::string &why, bool *asBefore = NULL);
 	/// The chunks of a NeL Material of script version 14 as makeOver builds them, for a check of the built
 	/// form against stored materials: its references (the material under it, then the blocks), the name as
 	/// its stored bytes, the flags (chunk 0x4003), with chunk headers of the width of the file

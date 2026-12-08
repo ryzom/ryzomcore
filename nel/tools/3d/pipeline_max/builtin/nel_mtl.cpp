@@ -28,6 +28,7 @@
 #include "nel_mtl.h"
 
 // STL includes
+#include <set>
 
 // NeL includes
 #include <nel/misc/common.h>
@@ -326,6 +327,42 @@ std::string nameOfNode(const CNodeImpl *node)
 	return node->userName().toUtf8();
 }
 
+// The nodes an object serves, for a sentence that says where to find it: the referrers of the object are followed
+// up to the first node on each way (a modifier: its derived object, then the node that shows it), as "the node
+// 'Box01'" or "the nodes 'Box01' and 'Box02'"; empty when no node is found that way
+std::string nodesServed(const CReferrerIndex &uses, const CSceneClass *object)
+{
+	std::vector<std::string> names;
+	std::set<const CSceneClass *> seen;
+	std::vector<const CSceneClass *> now(1, object);
+	seen.insert(object);
+	// (a derived object can be under another one: a few steps reach the node of any modifier stack)
+	for (uint depth = 0; depth < 8 && !now.empty(); ++depth)
+	{
+		std::vector<const CSceneClass *> next;
+		for (size_t i = 0; i < now.size(); ++i)
+		{
+			const std::vector<SReferrer> &refs = uses.referrers(now[i]);
+			for (size_t r = 0; r < refs.size(); ++r)
+			{
+				const CSceneClass *owner = refs[r].Owner;
+				if (!owner || !seen.insert(owner).second || CReferrerIndex::isMaterialLibrary(owner) || CReferrerIndex::isMaterialEditorSlots(owner)) continue;
+				if (const CNodeImpl *node = dynamic_cast<const CNodeImpl *>(owner)) names.push_back("'" + nameOfNode(node) + "'");
+				else next.push_back(owner);
+			}
+		}
+		now.swap(next);
+	}
+	if (names.empty()) return std::string();
+	if (names.size() == 1) return "the node " + names[0];
+	std::string s = "the nodes ";
+	const size_t shown = names.size() > 4 ? 3 : names.size();
+	for (size_t i = 0; i < shown; ++i)
+		s += (i == 0 ? "" : (i + 1 == shown && shown == names.size() ? " and " : ", ")) + names[i];
+	if (shown < names.size()) s += NLMISC::toString(" and %u more", (uint32)(names.size() - shown));
+	return s;
+}
+
 // The uses of a material that such an edit changes, the use by \a but aside (the NeL Material that holds the
 // Standard material under it). A sample slot of the modelling program's material editor is no such use: it goes
 // on showing the material it shows (the program gives the material of a slot a custom attribute container of
@@ -403,7 +440,9 @@ bool usesToChange(const CReferrerIndex &uses, const CSceneClass *material, const
 			}
 			if (!ofSlot)
 			{
-				why = "it is also used by " + uses.describe(refs[r]) + ", which the edit does not change";
+				// (named with the nodes it serves: a scene may have the same kind of holder on many nodes)
+				const std::string nodes = nodesServed(uses, owner);
+				why = "it is also used by " + uses.describe(refs[r]) + (nodes.empty() ? std::string() : " on " + nodes) + ", which the edit does not change";
 				return false;
 			}
 		}
@@ -500,6 +539,30 @@ bool mapForSlot(const CStdMat2 *standard, uint mapSlot, bool onlyEnabled, const 
 	return true;
 }
 
+// The Specular map of the Standard material as texture slot 2: its storage index, -1 for none. As stored it
+// is the map that is there and switched on; told to take it, a material without the map is refused
+bool specularForSlot(const CStdMat2 *standard, CNelMaterial::TSpecularTexture specular, sint32 &index, std::string &why)
+{
+	index = -1;
+	if (specular == CNelMaterial::NoSpecularTexture) return true;
+	if (!mapForSlot(standard, CStdMat2::MapSpecular, specular == CNelMaterial::SpecularAsStored, "Specular", index, why)) return false;
+	if (specular == CNelMaterial::SpecularTexture && index < 0)
+	{
+		why = "the Standard material has no Specular map to make the second texture of";
+		return false;
+	}
+	return true;
+}
+
+// A fault the tests of a caller make in the next makeOver (CNelMaterial::failNextMakeOverForTests)
+enum TFailForTests
+{
+	FailNone,
+	FailAndTakeBack,
+	FailAndKeep
+};
+TFailForTests s_FailNextMakeOver = FailNone;
+
 // The basic values of the NeL Material and the values of the Standard material they are taken from
 struct SBasicValue
 {
@@ -521,15 +584,18 @@ const SBasicValue s_BasicValues[] = {
 	{ "bUseSelfIllumColor", CStdMat2::UseSelfIllumColor, 'b' },
 };
 
-// Everything that holds the NeL Material holds the Standard material again, the objects go, and with them
-// the class entry and the definition the edit added. What a step of makeOver that fails calls too.
-bool undoOver(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, const CNelMaterial::SOver &made, uint objects, std::string &why)
+// Everything that holds the NeL Material holds the Standard material again, the objects go (the last \a objects
+// of the scene), and with them the class entry and the definition the edit added. Every step that can refuse is
+// checked before anything is changed: false with why and nothing changed (asBefore true). What a step of makeOver
+// that fails calls too (made.Material then NULL when the material was not made).
+bool undoOver(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, const CNelMaterial::SOver &made, uint objects, std::string &why, bool &asBefore)
 {
+	asBefore = true;
 	CSceneClassContainer *container = scene->container();
+	std::vector<SUseOfMaterial> list;
 	if (made.Material)
 	{
 		const CReferrerIndex uses(container);
-		std::vector<SUseOfMaterial> list;
 		uint sampleSlots = 0;
 		if (!usesToChange(uses, made.Material, nullptr, list, sampleSlots, why)) return false;
 		if (sampleSlots)
@@ -539,12 +605,18 @@ bool undoOver(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, 
 		}
 		for (size_t i = 0; i < list.size(); ++i)
 			if (!canChangeUse(list[i], made.Standard, why)) return false;
-		for (size_t i = 0; i < list.size(); ++i)
-			if (!changeUse(list[i], made.Standard, why)) return false;
 	}
+	// (the holders of the material are given the Standard material first: their references to it do not count)
+	if (!container->canRemoveLast(objects, why, made.Material)) return false;
+	if (made.AddsDefinition && !config->canRemoveLastScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, why)) return false;
+	if (made.AddsClassEntry && !classDirectory->canRemoveLastEntry(CNelMaterial::SuperClassId, CNelMaterial::ClassId, made.ClassIndex, why)) return false;
+	// what was checked above is what is done below: a step that still refuses leaves the parse changed (asBefore false)
+	asBefore = false;
+	for (size_t i = 0; i < list.size(); ++i)
+		if (!changeUse(list[i], made.Standard, why)) return false;
 	if (!container->removeLast(objects, why)) return false;
 	if (made.AddsDefinition && !config->removeLastScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, why)) return false;
-	if (made.AddsClassEntry) classDirectory->removeLastEntry();
+	if (made.AddsClassEntry && !classDirectory->removeLastEntry(CNelMaterial::SuperClassId, CNelMaterial::ClassId, made.ClassIndex, why)) return false;
 	return true;
 }
 
@@ -600,7 +672,8 @@ bool CNelMaterial::buildContent(uint16 sceneVersion, bool wideHeaders, const std
 	return true;
 }
 
-bool CNelMaterial::canMakeOver(CScene *scene, CClassDirectory3 *classDirectory, const CConfig *config, const CStdMat2 *standard, SOver &plan, std::string &why)
+bool CNelMaterial::canMakeOver(CScene *scene, CClassDirectory3 *classDirectory, const CConfig *config, const CStdMat2 *standard, SOver &plan, std::string &why,
+    TSpecularTexture specular)
 {
 	plan = SOver();
 	if (!scene || !classDirectory || !standard)
@@ -637,8 +710,9 @@ bool CNelMaterial::canMakeOver(CScene *scene, CClassDirectory3 *classDirectory, 
 			CConfig::buildScriptClassBytes(SuperClassId, ClassId, definition, written);
 			if (stored != written)
 			{
-				why = NLMISC::toString("the file stores another definition of the NeL Material script (%u bytes) than the one of script version %u that a NeL Material is made of (%u bytes)",
-				    (uint32)stored.size(), Version14, (uint32)written.size());
+				why = NLMISC::toString("the file stores another definition of the NeL Material script than the one of script version %u that a NeL Material is "
+				                       "made of (its NeL Materials were saved by another version of the script)",
+				    Version14);
 				return false;
 			}
 		}
@@ -656,6 +730,9 @@ bool CNelMaterial::canMakeOver(CScene *scene, CClassDirectory3 *classDirectory, 
 		return false;
 	}
 	plan.AddsClassEntry = !classDirectory->findIndex(SuperClassId, ClassId, classIndex);
+	if (plan.AddsClassEntry && !classDirectory->canCreateIndex(&NelMaterialClassDesc, why)) return false;
+	// (a new entry is the last one)
+	plan.ClassIndex = plan.AddsClassEntry ? classDirectory->entryCount() : classIndex;
 	// what the new material takes of the Standard material
 	uint32 flags = 0;
 	if (!flagsOf(standard, flags))
@@ -664,7 +741,8 @@ bool CNelMaterial::canMakeOver(CScene *scene, CClassDirectory3 *classDirectory, 
 		return false;
 	}
 	sint32 map = -1;
-	if (!mapForSlot(standard, CStdMat2::MapDiffuse, false, "Diffuse", map, why) || !mapForSlot(standard, CStdMat2::MapSpecular, true, "Specular", map, why)) return false;
+	if (!mapForSlot(standard, CStdMat2::MapDiffuse, false, "Diffuse", map, why) || !specularForSlot(standard, specular, map, why)) return false;
+	plan.SpecularSlot = map >= 0;
 	// its uses
 	const CReferrerIndex uses(container);
 	if (!uses.unreadUsers().empty())
@@ -686,14 +764,45 @@ bool CNelMaterial::canMakeOver(CScene *scene, CClassDirectory3 *classDirectory, 
 		why = "no node and no slot of a Multi/Sub-Object holds the material: a NeL Material nothing uses is one the modelling program does not keep";
 		return false;
 	}
+	// what the new material takes of the Standard material that is no map (after the holders: a material that is no
+	// candidate says why it is none first)
+	if (!standard->nameBytes())
+	{
+		why = "the Standard material stores no name (chunk 0x4001), which the NeL Material takes from it: give it a name in the modelling program";
+		return false;
+	}
+	// the basic values a controller drives: the material gets their value at the first frame, which the library must
+	// read (a value it does not read would be no value the material is given)
+	for (size_t v = 0; v < sizeof(s_BasicValues) / sizeof(s_BasicValues[0]); ++v)
+	{
+		uint16 id = 0;
+		const CParamBlock2 *from = CStdMat2::valueBlockOf(standard, s_BasicValues[v].Value, id);
+		const CParamBlock2::SParam *p = from ? from->findParam(id) : NULL;
+		if (p && p->HasConstant && !p->IsTab) continue;
+		float f = 0.0f, c[3] = { 0.0f, 0.0f, 0.0f };
+		const char kind = s_BasicValues[v].Kind;
+		if (!from || !((kind == 'f' && from->getFloatAt0(id, f)) || (kind == 'c' && from->getColorAt0(id, c))))
+		{
+			why = std::string("the value ") + s_BasicValues[v].Name + " of the Standard material is not stored as a constant, and the library does not read "
+			    + "what drives it: give it a value without a controller in the modelling program";
+			return false;
+		}
+		plan.NotConstant.push_back(s_BasicValues[v].Name);
+	}
 	plan.FirstIndex = container->storageObjectCount() - 1;
 	plan.Objects = Version14Blocks + 1;
+	plan.MaterialIndex = plan.FirstIndex + Version14Blocks;
+	plan.StandardIndex = standardIndex;
 	return true;
 }
 
-bool CNelMaterial::makeOver(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, CStdMat2 *standard, SOver &made, std::string &why)
+bool CNelMaterial::makeOver(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, CStdMat2 *standard, SOver &made, std::string &why,
+    TSpecularTexture specular, bool *asBefore)
 {
-	if (!canMakeOver(scene, classDirectory, config, standard, made, why)) return false;
+	if (asBefore) *asBefore = true;
+	if (!canMakeOver(scene, classDirectory, config, standard, made, why, specular)) return false;
+	// (named again below, with what the library read of each)
+	made.NotConstant.clear();
 	CSceneClassContainer *container = scene->container();
 	made.Standard = standard;
 	uint32 standardIndex = 0;
@@ -705,16 +814,21 @@ bool CNelMaterial::makeOver(CScene *scene, CClassDirectory3 *classDirectory, CCo
 	uint added = 0;
 	std::string failed;
 	SScriptClassDef def;
-	if (made.AddsDefinition)
+	SScriptValue written;
+	if (made.AddsDefinition) definitionOfVersion14(written);
+	if (materialClass != made.ClassIndex) failed = "the class entry of the NeL Material is not where the check said it would be";
+	if (!failed.empty() || (made.AddsDefinition && !config->addScriptClass(SuperClassId, ClassId, written, failed)))
 	{
-		SScriptValue definition;
-		definitionOfVersion14(definition);
-		if (!config->addScriptClass(SuperClassId, ClassId, definition, failed))
+		// nothing but the class entry was made
+		std::string undone;
+		if (made.AddsClassEntry && !classDirectory->removeLastEntry(SuperClassId, ClassId, materialClass, undone))
 		{
-			if (made.AddsClassEntry) classDirectory->removeLastEntry();
-			why = failed;
-			return false;
+			failed += " (and the class entry made could not be taken out again: " + undone + ")";
+			if (asBefore) *asBefore = false;
 		}
+		made = SOver();
+		why = failed;
+		return false;
 	}
 	if (!definition(*config, def, failed) || def.Blocks.size() != Version14Blocks) failed = failed.empty() ? std::string("the definition of the script does not have its nine blocks") : failed;
 
@@ -739,7 +853,7 @@ bool CNelMaterial::makeOver(CScene *scene, CClassDirectory3 *classDirectory, CCo
 			{
 				references.assign(def.Blocks[b].Params.size() - (size_t)firstTexture, -1);
 				if (mapForSlot(standard, CStdMat2::MapDiffuse, false, "Diffuse", references[0], failed))
-					mapForSlot(standard, CStdMat2::MapSpecular, true, "Specular", references[1], failed);
+					specularForSlot(standard, specular, references[1], failed);
 			}
 		}
 		// (the state of a block the program keeps in its chunk 0x000c: 1 on every block of a material of the
@@ -759,9 +873,10 @@ bool CNelMaterial::makeOver(CScene *scene, CClassDirectory3 *classDirectory, CCo
 			references.push_back((sint32)(made.FirstIndex + b));
 		uint32 flags = 0;
 		flagsOf(standard, flags);
+		// (canMakeOver refused a material without a name)
 		const std::vector<uint8> *name = standard->nameBytes();
 		std::vector<uint8> content;
-		if (buildContent(scene->version(), wide, references, name ? *name : std::vector<uint8>(), flags, content, failed))
+		if (buildContent(scene->version(), wide, references, *name, flags, content, failed))
 		{
 			made.Material = dynamic_cast<CNelMaterial *>(container->appendObject(materialClass, content, failed, &made.Unverified));
 			if (made.Material) ++added;
@@ -788,23 +903,16 @@ bool CNelMaterial::makeOver(CScene *scene, CClassDirectory3 *classDirectory, CCo
 		}
 		else
 		{
-			// no constant: a controller drives the value
+			// no constant: a controller drives the value (canMakeOver refused a value it does not read)
 			float f = 0.0f, c[3] = { 0.0f, 0.0f, 0.0f };
-			if (basic.Kind == 'f' && from && from->getFloatAt0(fromId, f))
-			{
-				set = to->setFloat(toId, f);
-				made.NotConstant.push_back(basic.Name);
-			}
-			else if (basic.Kind == 'c' && from && from->getColorAt0(fromId, c))
-			{
-				set = to->setColor(toId, c);
-				made.NotConstant.push_back(basic.Name);
-			}
-			else
-				made.NotConstant.push_back(std::string(basic.Name) + " (not read)");
+			if (basic.Kind == 'f' && from && from->getFloatAt0(fromId, f)) set = to->setFloat(toId, f);
+			else if (basic.Kind == 'c' && from && from->getColorAt0(fromId, c)) set = to->setColor(toId, c);
+			else set = false;
+			made.NotConstant.push_back(basic.Name);
 		}
 		if (!set) failed = std::string("the parameter '") + basic.Name + "' of the new material did not take its value";
 	}
+	if (failed.empty() && s_FailNextMakeOver != FailNone) failed = "a fault made by a test after the objects were added";
 	// everything that held the Standard material holds the NeL Material
 	if (failed.empty())
 	{
@@ -821,7 +929,15 @@ bool CNelMaterial::makeOver(CScene *scene, CClassDirectory3 *classDirectory, CCo
 	if (!failed.empty())
 	{
 		std::string undone;
-		if (!undoOver(scene, classDirectory, config, made, added, undone)) failed += " (and what was made could not be taken out again: " + undone + ")";
+		bool intact = true;
+		const TFailForTests fault = s_FailNextMakeOver;
+		s_FailNextMakeOver = FailNone;
+		if (fault == FailAndKeep) undone = "a fault made by a test keeps it";
+		if (fault == FailAndKeep || !undoOver(scene, classDirectory, config, made, added, undone, intact))
+		{
+			failed += " (and what was made could not be taken out again: " + undone + ")";
+			if (asBefore) *asBefore = false;
+		}
 		made = SOver();
 		why = failed;
 		return false;
@@ -829,8 +945,14 @@ bool CNelMaterial::makeOver(CScene *scene, CClassDirectory3 *classDirectory, CCo
 	return true;
 }
 
-bool CNelMaterial::takeOff(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, const SOver &made, std::string &why)
+void CNelMaterial::failNextMakeOverForTests(bool keep)
 {
+	s_FailNextMakeOver = keep ? FailAndKeep : FailAndTakeBack;
+}
+
+bool CNelMaterial::takeOff(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, const SOver &made, std::string &why, bool *asBefore)
+{
+	if (asBefore) *asBefore = true;
 	if (!scene || !classDirectory || !config || !made.Material || !made.Standard)
 	{
 		why = "no scene, class directory, Config or material";
@@ -843,7 +965,55 @@ bool CNelMaterial::takeOff(CScene *scene, CClassDirectory3 *classDirectory, CCon
 		why = "the NeL Material is not the last object added to the scene: what was added after it is taken off first";
 		return false;
 	}
-	return undoOver(scene, classDirectory, config, made, made.Objects, why);
+	bool intact = true;
+	if (undoOver(scene, classDirectory, config, made, made.Objects, why, intact)) return true;
+	if (asBefore) *asBefore = intact;
+	return false;
+}
+
+bool CNelMaterial::findOver(CScene *scene, const SOver &record, SOver &found, std::string &why)
+{
+	found = record;
+	found.Material = NULL;
+	found.Standard = NULL;
+	CSceneClassContainer *container = scene ? scene->container() : NULL;
+	const uint32 count = container ? container->storageObjectCount() : 0;
+	CNelMaterial *material = record.MaterialIndex < count ? dynamic_cast<CNelMaterial *>(container->getByStorageIndex(record.MaterialIndex)) : NULL;
+	CStdMat2 *standard = record.StandardIndex < count ? dynamic_cast<CStdMat2 *>(container->getByStorageIndex(record.StandardIndex)) : NULL;
+	if (!material || !standard || material->delegate() != standard)
+	{
+		why = NLMISC::toString("the object at storage index %u is no NeL Material over the Standard material at storage index %u", record.MaterialIndex,
+		    record.StandardIndex);
+		return false;
+	}
+	found.Material = material;
+	found.Standard = standard;
+	return true;
+}
+
+namespace {
+
+bool sameNumber(uint32 a, uint32 b, const char *name, std::string &what)
+{
+	if (a == b) return true;
+	what = NLMISC::toString("%s (%u and %u)", name, a, b);
+	return false;
+}
+
+} /* anonymous namespace */
+
+bool CNelMaterial::sameOver(const SOver &a, const SOver &b, std::string &what)
+{
+	return sameNumber(a.StandardIndex, b.StandardIndex, "the storage index of the Standard material", what)
+	    && sameNumber(a.MaterialIndex, b.MaterialIndex, "the storage index of the NeL Material", what)
+	    && sameNumber(a.FirstIndex, b.FirstIndex, "the storage index of the first object added", what) && sameNumber(a.Objects, b.Objects, "the objects added", what)
+	    && sameNumber(a.ClassIndex, b.ClassIndex, "the class index of the NeL Material", what)
+	    && sameNumber(a.AddsClassEntry ? 1 : 0, b.AddsClassEntry ? 1 : 0, "whether the class entry is added", what)
+	    && sameNumber(a.AddsDefinition ? 1 : 0, b.AddsDefinition ? 1 : 0, "whether the definition of the script is added", what)
+	    && sameNumber(a.Nodes, b.Nodes, "the nodes that held the material", what) && sameNumber(a.Slots, b.Slots, "the slots of Multi/Sub-Objects that held the material", what)
+	    && sameNumber(a.Library ? 1 : 0, b.Library ? 1 : 0, "whether the scene's material library listed the material", what)
+	    && sameNumber(a.SampleSlots, b.SampleSlots, "the sample slots that show the material", what)
+	    && sameNumber(a.SpecularSlot ? 1 : 0, b.SpecularSlot ? 1 : 0, "whether the Specular map is the second texture", what);
 }
 
 CSceneClass *CNelMaterial::delegate() const

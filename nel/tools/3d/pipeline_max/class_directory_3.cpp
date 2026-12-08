@@ -306,10 +306,19 @@ bool CClassDirectory3::canCreateIndex(const ISceneClassDesc *sceneClassDesc, std
 	return false;
 }
 
-bool CClassDirectory3::removeLastEntry()
+bool CClassDirectory3::canRemoveLastEntry(TSClassId superClassId, const NLMISC::CClassId &classId, uint16 index, std::string &why) const
 {
 	nlassert(!m_ChunksOwnsPointers);
-	if (m_Entries.empty()) return false;
+	const CClassEntry *entry = m_Entries.empty() ? NULL : m_Entries.back();
+	if (entry && m_Entries.size() - 1 == index && entry->superClassId() == superClassId && entry->classId() == classId) return true;
+	why = NLMISC::toString("the last entry of the class directory is not the one of the class %s at the index %u", classId.toString().c_str(), (uint32)index);
+	return false;
+}
+
+bool CClassDirectory3::removeLastEntry(TSClassId superClassId, const NLMISC::CClassId &classId, uint16 index, std::string &why)
+{
+	nlassert(!m_ChunksOwnsPointers);
+	if (!canRemoveLastEntry(superClassId, classId, index, why)) return false;
 	CClassEntry *entry = m_Entries.back();
 	m_ClassIdToIndex.erase(TClassKey(entry->superClassId(), entry->classId()));
 	m_Entries.pop_back();

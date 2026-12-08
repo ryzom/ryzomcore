@@ -95,10 +95,14 @@ public:
 	/// directory, so the entry of a class of a plugin file the file does not list would name a dll entry the
 	/// written file does not have: false with why.
 	bool canCreateIndex(const ISceneClassDesc *sceneClassDesc, std::string &why) const;
+	/// Whether the last entry is the entry of (superclass, class id) at \a index: the one an edit made with
+	/// getOrCreateIndex, when entries are added at the end and taken out from the end. False with why.
+	bool canRemoveLastEntry(TSClassId superClassId, const NLMISC::CClassId &classId, uint16 index, std::string &why) const;
 	/// Takes the last entry out again: the inverse of a getOrCreateIndex that made it, for an edit that is
 	/// taken back before a save. The caller makes sure no object of the scene is of that class any more. False
-	/// when the directory has no entry.
-	bool removeLastEntry();
+	/// with why, and nothing changed, when the last entry is not the one of that class at that index
+	/// (canRemoveLastEntry).
+	bool removeLastEntry(TSClassId superClassId, const NLMISC::CClassId &classId, uint16 index, std::string &why);
 
 protected:
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;
