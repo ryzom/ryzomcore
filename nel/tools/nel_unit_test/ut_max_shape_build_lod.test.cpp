@@ -925,6 +925,91 @@ TEST_F(CUTMaxShapeLodCorpus, ALodNodeInTheListsOfTwoNodes)
 #endif
 }
 
+// The converter writes the layout of the NeL data whose meshes of LOD nodes are in the space of the node with the LOD
+// list. A file of an earlier layout has them in their own nodes' space and cannot say whether a LOD node is placed
+// otherwise: the build from it writes no multi-LOD shape with a level of a LOD node, and says why and what to do; a
+// multi-LOD shape whose LOD nodes give no level is built from such a file as from a file of this layout.
+TEST_F(CUTMaxShapeLodCorpus, TheBuildRefusesALodLevelOfAFileOfAnEarlierLayout)
+{
+#ifdef PMB_MESH_EXPORT
+	CScratchDir scratch("max_shape_build_lod_layout");
+	const SLodScene scene = lodScenes()[0];
+	const std::string edited = scratch.dir() + scene.File;
+	std::string why;
+	ASSERT_TRUE(editCopy(m_Graphics + LOD_SCENE, edited, scene.Edits, why)) << why;
+	const std::string gltfDir = scratch.mkdir("gltf");
+	std::string output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + m_Graphics + "\" \"" + edited + "\" \"" + gltfDir + "\"", output)) << output;
+	const std::string base = NLMISC::CFile::getFilenameWithoutExtension(scene.File);
+	SGltfFile gltf;
+	ASSERT_TRUE(gltf.load(gltfDir + base + ".gltf", why)) << why;
+	ASSERT_TRUE(gltf.Json.get("asset") && gltf.Json.get("asset")->get("extras"));
+	EXPECT_EQ(NLGLTF::NelDataLayout, (int)gltf.Json.get("asset")->get("extras")->getInt("nel_layout", 1));
+	EXPECT_EQ(5, NLGLTF::LodLevelsPlacedLayout);
+	EXPECT_GE(NLGLTF::NelDataLayout, NLGLTF::LodLevelsPlacedLayout);
+
+	// the file with another layout written into it (next to its buffer), and optionally without the mesh of the LOD node
+	struct SVariant
+	{
+		const char *File;
+		int Layout;
+		bool WithLodMesh;
+	};
+	const SVariant variants[] = { { "earlier.gltf", NLGLTF::LodLevelsPlacedLayout - 1, true }, { "earlier_no_lod_mesh.gltf", NLGLTF::LodLevelsPlacedLayout - 1, false },
+		{ "this_no_lod_mesh.gltf", NLGLTF::NelDataLayout, false } };
+	std::vector<std::vector<uint8>> shapeOf(3);
+	for (uint v = 0; v < 3; ++v)
+	{
+		SCOPED_TRACE(variants[v].File);
+		SGltfFile variant;
+		ASSERT_TRUE(variant.load(gltfDir + base + ".gltf", why)) << why;
+		variant.Json.getMutable("asset")->getMutable("extras")->setInt("nel_layout", variants[v].Layout);
+		if (!variants[v].WithLodMesh)
+		{
+			NLGLTF::CJsonValue *nodes = variant.Json.getMutable("nodes");
+			ASSERT_TRUE(nodes);
+			bool found = false;
+			for (size_t i = 0; i < nodes->size(); ++i)
+			{
+				const NLGLTF::CJsonValue *node = nodes->at(i);
+				if (node->getString("name", "") == scene.Lod && node->get("mesh"))
+				{
+					const_cast<NLGLTF::CJsonValue *>(node)->getMutable("mesh")->setNull();
+					found = true;
+				}
+			}
+			ASSERT_TRUE(found);
+		}
+		std::string text;
+		variant.Json.write(text);
+		scratch.write("gltf/" + std::string(variants[v].File), text);
+		const std::string outDir = scratch.mkdir(NLMISC::toString("out%u", v));
+		output.clear();
+		const int code = NLUTPIPELINE::runProgram(PMB_MESH_EXPORT, "-d \"" + outDir + "\" \"" + gltfDir + variants[v].File + "\"", output);
+		const std::string shapePath = outDir + NLMISC::toLowerAscii(scene.Lister) + ".shape";
+		if (v == 0)
+		{
+			EXPECT_NE(0, code) << output;
+			EXPECT_FALSE(NLMISC::CFile::fileExists(shapePath)) << "a shape with a level of a LOD node from a file of an earlier layout";
+			EXPECT_NE(std::string::npos, output.find("the shape of the node '" + scene.Lister + "' cannot be built (layout): it is a multi-LOD shape with a level of the LOD node '" + scene.Lod + "'"))
+			    << output;
+			EXPECT_NE(std::string::npos, output.find(NLMISC::toString("the file has the layout %d of the NeL data: it was written before LOD levels were placed", variants[v].Layout)))
+			    << output;
+			EXPECT_NE(std::string::npos, output.find("Convert the .max file again")) << output;
+		}
+		else
+		{
+			EXPECT_EQ(0, code) << output;
+			shapeOf[v] = readBytes(shapePath);
+			EXPECT_FALSE(shapeOf[v].empty()) << "a multi-LOD shape whose LOD nodes give no level is built";
+		}
+	}
+	EXPECT_TRUE(shapeOf[1] == shapeOf[2]) << "a shape whose LOD nodes give no level is built from a file of an earlier layout as from one of this layout";
+#else
+	GTEST_SKIP() << "the build from a glTF (mesh_export) is not in this build";
+#endif
+}
+
 // ---------------------------------------------------------------------------------------------
 // The in-repository sample
 

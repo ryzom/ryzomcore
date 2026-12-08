@@ -1687,6 +1687,25 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				stats.skip("mesh-eval");
 				continue;
 			}
+			// A file of a layout from before the meshes of LOD nodes were in the space of the node with the LOD list has
+			// the level of a LOD node in that node's own space, and does not say whether the node is placed otherwise:
+			// no shape with such a level (a shape whose LOD nodes give none is built as it was)
+			if (layout < NLGLTF::LodLevelsPlacedLayout)
+			{
+				std::string lodNode;
+				for (size_t s = 0; s < slots.size() && lodNode.empty(); ++s)
+					if (slots[s].first != node)
+						lodNode = slots[s].first->getString("name", "");
+				if (!lodNode.empty())
+				{
+					nodeNotBuilt(settings, stats, ret, "layout", name,
+					    NLMISC::toString("it is a multi-LOD shape with a level of the LOD node '%s', and the file has the layout %d of the NeL data: it was "
+					                     "written before LOD levels were placed in the space of the node with the LOD list (the layouts from %d have them "
+					                     "there), so the level may stand elsewhere than in the game. Convert the .max file again",
+					        printableName(lodNode).c_str(), layout, NLGLTF::LodLevelsPlacedLayout));
+					continue;
+				}
+			}
 
 			try
 			{

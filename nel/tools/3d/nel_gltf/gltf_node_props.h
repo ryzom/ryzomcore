@@ -49,7 +49,19 @@ namespace NLGLTF {
 /// 4: the texture coordinates of a mesh carry the placement of the maps of its materials (the offset, the tiling and
 /// the angles of each), wherever the material does not export its texture matrix, as the shape export bakes it; in
 /// a file of before they are those of the map channel with the crop alone, whatever placement the maps have.
-const int NelDataLayout = 4;
+/// 5: the mesh of a LOD node is in the space of the node with the LOD list, as the level of the multi-LOD shape is
+/// built (the exact data: nel_vertices, and the corner normals in the nel_normals of each primitive where they differ
+/// from the viewing tier), and its viewing tier (POSITION, NORMAL) in the node's own space, where a viewer draws it;
+/// the mesh of a LOD node of several nodes is in the space of the first of them that gives a shape (where none does,
+/// of the first carried with its LOD list), and the nel_lod_not_carried of every other node carried with a LOD list
+/// that places it otherwise names it; in a file of before, the mesh of a LOD node is in the node's own space
+/// (LodLevelsPlacedLayout).
+const int NelDataLayout = 5;
+
+/// The first layout whose meshes of LOD nodes are in the space of the node with the LOD list. A build from a file of
+/// an earlier layout writes no multi-LOD shape with a level of a LOD node: such a level may stand elsewhere than in
+/// the game, and the file cannot say whether one of its levels is placed otherwise than its node.
+const int LodLevelsPlacedLayout = 5;
 
 /// What a reader says of a file of the converter with an earlier layout than 4, whose texture coordinates are
 /// without the placement of the maps: the file does not keep the placement of a material that does not export its

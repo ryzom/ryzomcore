@@ -1023,7 +1023,11 @@ does not look). The results of an editor whose content is not trusted come in ne
   <file.max> <folder of its own>` writes for some `.max` files of the graphics folder (a few hundred of every kind
   do). A sample of an older converter has an older layout of the NeL data (`NLGLTF::NelDataLayout`; the layout 4
   has the placement of the maps in the texture coordinates of its meshes, and a load of an earlier file says that
-  its coordinates are without it, `NLGLTF::unplacedTexCoordsNote`). The tools build
+  its coordinates are without it, `NLGLTF::unplacedTexCoordsNote`). The layout 5 has the mesh of a LOD node in the
+  space of the node with the LOD list, as the level of the shape is built (its exact data, with the normals in
+  `nel_normals` where they differ from the ones a viewer draws), and its viewing tier in the node's own space; the
+  tools refuse a multi-LOD shape with a level of a LOD node from a file of an earlier layout
+  (`NLGLTF::LodLevelsPlacedLayout`). The tools build
   from such a file with what it holds (they refuse a multi-LOD shape of the first layout, and a layout newer than
   theirs), which is not what this test expects of the files: the test says so at its start and asks for a new
   sample. Disabled by default: the property
