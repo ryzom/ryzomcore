@@ -1,0 +1,161 @@
+# test_scene: the always-run test scene of the .max tools
+
+`test_scene.max` is one small scene file of version 9 of the modelling program. The always-run tests of the `.max`
+library (`pipeline_max`), the headless exporters and the NeL Material Editor read it. It holds, in 271 nodes, a case
+of each kind those tools must read: plain and special shapes, materials and map placements, LOD lists, lights,
+collision, NeL objects, bones and skins, morphs, animation, patches and the NeL node properties. Every case is made on
+purpose, and every message the tools print for it is listed below.
+
+The file was made from nothing by `test_scene.ms`, in the program, with the NeL plugins and scripts installed. Its
+stored NeL Material definition is byte for byte the one 6,500 corpus files hold. It
+was then redacted on the host by `redact_summary.py` (see "Personal data"). It is test input: a test that edits it
+works on a copy.
+
+## Files
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `test_scene.max` | 3,235,840 | `5CD029796A18429E8E4A349422E2D39F60E4195D1B7B9FBE4FF1918AC9D7379B` |
+| `test_scene.ms` | 91,946 | `EBF4A17D98326FBBDE933E1793AE37310F48BD2D167DE7860A3BAF4A984E54B8` |
+| `redact_summary.py` | 12,913 | `8512CE0FEB6ACC5309212A013C3A6445CF732877E04645CFD8D83A45EE23055C` |
+
+`test_scene.ms` is the script exactly as it ran for this file. The intermediate file it also saves,
+`test_scene_step_slot.max`, is not kept here.
+
+## What it holds
+
+19 groups of the script, 171 items, 271 nodes:
+
+| Group | Cases |
+|---|---|
+| names | names that differ by case (`CaseTwin`, `casetwin`), a name used twice (`dupname`), names outside ASCII, radial normal pivots (`rn_mesh_*`), an application data entry no property reads (`entry_unread`) |
+| geometry | a box with a material (`box_plain`), an Editable Poly, a Multi/Sub-Object at the top level, water, MRM, nodes flagged not to export and hidden, vertex colours, a vegetable (`veget_a`), a wind tree, a remanence (`rem_a`), an Unwrap UVW modifier, a collision mesh outside any group, three nodes on the program's default controllers (`dflt_*`) |
+| splines | a circle, a shape under Edit Spline, open and closed lines, a shape without a vertex |
+| transforms | rotation with non-uniform scale in every form (`case_A` to `case_G`), an object offset, an XForm gizmo, a UVW Map gizmo, a collision mesh and a PACS box turned and scaled |
+| standard, following | Standard materials: values, opacity and specular maps, shared materials and maps, nested and empty Multi/Sub-Object slots, a Blend, a Checker, a Phong shader, a material kept in a sample slot |
+| nel | NeL Materials: every shader, alpha, light map, water, multitexturing, empty slots, the NeL Multi Bitmap, animated parameters and On/Off controllers, vertex colours, names outside ASCII, Reflect/Refract and Mix maps |
+| placements_nel, placements_standard | one plane per map placement (`uv_*`, and `uvs_*` on Standard materials): offset, tiling, angles, mirror, tile off, UVW axes, real-world scale, crop, map channel, Environ, planar, noise, a slot on another slot's channel, texture matrix, shared maps, animated offsets |
+| lod | LOD lists (`lod_*_lister`): turned, scaled, mirrored and offset levels, levels under parents, one level in two lists, coarse and MRM levels, a name that names no node, a skinned lister, a lightmapped one, a lister with a Morpher |
+| lights | omni, spot and directional lights, targets, ambient, switched off, animated, an exclusion list, the NeL Light modifier, a hidden light and a light on a hidden layer |
+| collision | collision meshes, PACS boxes and cylinders (animated, under a modifier, triggers, hidden), portals and clusters of the instance group `TestScene` |
+| nelobjects | particle systems, flares, wave makers, cameras, dummies, a Link Constraint, the instance rows |
+| bones, skin, morph | a plain bone hierarchy under `Bip01` (no biped) with bone scale references and the swt rows and modifier; four skins (three with explicit weights, one by envelopes); Morphers with built channels (`morph_base`, and the LOD lister `lod_morph_lister`) |
+| animation | node animation with a note track, automatic animation, an SSS track, an Euler XYZ rotation the anim tool does not read |
+| patches | the ligo brick `1_AA`, a frozen neighbour, a ligo marker, a patch under an XForm |
+| rows | the property table's stored defaults; clusterize off for the group's members outside the clusters |
+
+Every row of the NeL property table except `interface.file` is stored off its default on some node.
+
+## What each tool prints (exit codes and messages)
+
+All tools exit 0 on the whole file, and the glTF route and the direct route write all 179 outputs alike. The lines
+below are what the file is meant to make the tools say; any other line is a change. Counting lines (`EXPORTED`,
+`LIGHTMAP`, `LMSCENE`, `GLTF`, `SKIPCLASS`, the bones of the skeleton) are not listed.
+
+| Tool | Exit | Writes | Lines, and the case each comes from |
+|---|---|---|---|
+| `pipeline_max_export_shape` | 0 | 168 shapes, 1 shape animation, the light map scene | the two ASSET ERRORs below; the spline, material and placement WARNINGs and NOTEs below; `multilod 'lod_missing_lister': slave LOD 'lod_none' not found`; `SKIP shape 'wave_a'` and `'wave_plain'`: wave maker not implemented; `Skin of 'skin_envelope' ... weighted by envelopes`; `lightmap light 'light_anim' without inline color param`; `mesh extraction ... not implemented` for the light and camera targets, the two flares and the two wave makers |
+| `pipeline_max_export_skel` | 0 | `test_scene.skel` (5 bones) | none |
+| `pipeline_max_export_anim` | 0 | `test_scene.anim` | `node anim_euler: its rotation controller (Euler XYZ) is animated, ... no rotation track` |
+| `pipeline_max_export_swt` | 0 | `test_scene.swt` | none |
+| `pipeline_max_export_clod` | 0 | `skin_clod.clod` | none |
+| `pipeline_max_export_veget` | 0 | `veget_a.veget` (888 bytes) | none |
+| `pipeline_max_export_ig` | 0 | `TestScene.ig` | none |
+| `pipeline_max_export_cmb` | 0 | `TestScene.cmb`, `unknown_ig.cmb` (the collision mesh outside any group) | none |
+| `pipeline_max_export_pacs_prim` | 0 | `test_scene.pacs_prim` | `PACS primitive 'pacs_cyl_anim': its size is animated; the size at tick 0 is exported` |
+| `pipeline_max_export_gltf` | 0 | `test_scene.gltf`, `.bin` | the shape export's lines, and: `LOD slave 'lod_shared_l1' claimed by multiple parents`; `node 'dummy_link' TM controller ... is not PRS; identity local TM used`; `the entry 1423062999 ... is carried as it is stored (nel_props_raw)`; the anim export's line; `SKIP gltf 'wave_a'` and `'wave_plain'`; the PACS line |
+| `mesh_export` (from the glTF) | 0 | the same 179 outputs | the two ASSET ERRORs; the `lod_missing_lister` line |
+| `pipeline_max_export_zone`, direct | 0 | `test_scene.zone` (the brick `1_AA`) | none |
+| `pipeline_max_export_zone --ligo`, on copies named `zonematerial-test-1_aa.max` and `zonespecial-test.max` | 0 | `.zone` and `.ligozone` of the brick | none |
+
+The messages, by case:
+
+- **ASSET ERROR, two cases of a name that two nodes have.** These are ERROR lines that set no exit code.
+  - `rn_mesh_c` names `casetwin` in its radial normals; two nodes have that name by case.
+  - `Bip01 Head`'s bone scale reference names `Bip01 Head_ref_scale`, which two nodes have by case.
+- **Splines.** `shape-class 'Circle01' / 'spline_edit' / 'line_empty' — no spline data decoded`: what the mesh
+  evaluation leaves out. The open lines give empty shapes and the closed `Line06` a capped one, without a message.
+- **Materials:**
+  - `std_spec`: specular texture cube not implemented;
+  - `multi_a` with 6/7 sub materials: the empty slot;
+  - `multi_nested` and `blend_mtl`: unhandled material class (std fallback);
+  - `std_checker`: diffuse texmap class not supported;
+  - `nel_reflect` and `nel_mix`: texmap class not supported.
+- **Placements, one line per map.**
+  - NOTEs, for what the reference exporter also leaves out: `uv_mirror`, `uv_environ`, `uv_environ_screen_wu`,
+    `uv_planar`.
+  - WARNINGs, for what only this export leaves out, or what it bakes: `uv_uvw_vw`, `uv_uvw_wu`, `uv_realworld`,
+    `uv_noise`, `uv_slot2_shared_channel`, and the animated offsets of `uv_anim0`, `uv_anim5` and `uvs_anim0`.
+  - `uv_slot_alone` is baked as the file says, without a message, and differs from the 2014 plugin's shape by design.
+
+## Sizes
+
+- `test_scene.max`: 3,235,840 bytes, the same before and after the redaction.
+- Its streams: Scene 3,106,268; Config 45,885; ClassData 712; DllDirectory 2,662; VideoPostQueue 52;
+  ClassDirectory3 5,478; SummaryInformation 32,476; DocumentSummaryInformation 13,984.
+- The exports of the whole file:
+  - `test_scene.gltf` 2,361,272 and `.bin` 199,720;
+  - the light map scene 864,091;
+  - `test_scene.zone` 20,521;
+  - `TestScene.ig` 2,352;
+  - `test_scene.skel` 973;
+  - `test_scene.anim` 793;
+  - `veget_a.veget` 888.
+
+## The ligo brick `1_AA` sits off the origin
+
+`1_AA` is a NeL patch of 160 x 160 m in 2 x 2 segments: four patches of 80 m with 16 x 16 tiles each (5 m tiles). It
+stands at (400, 400): its cell corners lie on the 160 m grid at 320 and 480, and one vertex lies in the middle of each
+cell edge, off the grid. That middle vertex is what the zone template needs. Each cell edge must have a vertex
+inside it, so that no step of the boundary joins two grid vertices of different cells (`nel/src/ligo/zone_template.cpp`).
+
+The template counts cells from the grid origin. So the brick's `.ligozone` has a 3 x 3 mask with one cell set, (2, 2)
+("filled: no"). The corpus's bricks sit at the origin, with a 1 x 1 mask, filled. A test that needs a brick as the
+build places them takes a corpus brick, or moves this one to the origin in memory. The file is not changed for it.
+
+`1_AA` has no `ligo.use_bounding_box` entry, so the template path is the one exercised. The frozen neighbour `2_AA`
+has the entry, as the corpus's converted bricks have. The zone tool's ligo mode chooses its protocol by the file name,
+so a ligo test copies the file as `zonematerial-<material>-<name>.max` or `zonespecial-<name>.max`.
+
+## How to make the file again
+
+1. **In the machine.** Run `test_scene.ms` in version 9 of the modelling program with the NeL plugins and NeL scripts installed. The script
+   installs and loads none of its own.
+   - It writes into `C:\temp\nel_probe\H_test_scene\`, and refuses to run if `test_scene.max` is already there.
+   - It saves `test_scene.max` at frame 0, then `test_scene_listing.txt` and `log.txt`. It also exports the shapes
+     with the machine's own export plugin into `export\`; these are for comparison only, and not kept here.
+   - It shows no dialog.
+   - The log must end with `items made 171, not made 0` and `H_test_scene finished`, with no `NOT MADE`, `CHECK` or
+     `WARNING` line.
+2. **On the host, the redaction:**
+
+       python -I redact_summary.py test_scene.max test_scene_redacted.max
+
+   It must exit 0 and say that the two values are blank and the copy differs only within them (14 bytes). The
+   redacted copy is renamed `test_scene.max`.
+3. **The checks:**
+   - `pipeline_max_corpus_test <file> --parse --temp-dir <dir>` on the original and on the redacted copy: both parse,
+     every stream.
+   - `pipeline_max_corpus_test <file> --object-dump` on both: the two dumps differ in one line only, the checksum
+     of `_DocumentSummaryInformation` (same size).
+   - Every tool of the table above on the redacted file: the exit codes and lines as listed, and the glTF route
+     writing every output as the direct exporters do.
+
+## Personal data
+
+At each save the program writes the user name and the computer name into the stream
+`\x05DocumentSummaryInformation`, property 13, as "User Name=..." and "Computer Name=..." under "Render Data". They
+occur nowhere else in the file.
+
+`redact_summary.py` blanks the two values in place: each of their characters is set to zero, and the labels, the
+lengths and every other byte stay. It then checks its copy. `--show <file>` says where the values are and how long
+they are, without printing them. In this file both values are blank.
+
+The three text files of this folder were checked for user and computer names, user folders and e-mail addresses;
+none holds any. The paths they contain belong to the machines, not to a person:
+
+- the probe's output folder `C:\temp\nel_probe\H_test_scene\`;
+- the texture folder `R:\graphics\test_scene\`, which the scene's maps name;
+- the Python of the build environment, which `redact_summary.py` names in its usage note.
+
+The textures themselves are not part of the scene. The NeL Material Editor reports them as not found.

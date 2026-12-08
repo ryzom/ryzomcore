@@ -283,7 +283,8 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             NeL::3d
             NeL::pipeline
     )
-    # The exporter the in-memory build is compared with, and the in-repository sample scene
+    # The exporter the in-memory build is compared with, the in-repository sample scene, and the test scene of the .max
+    # tools
     add_dependencies(nel_max_shape_build_test pipeline_max_export_shape pipeline_max_export_gltf)
     target_compile_definitions(nel_max_shape_build_test
             PRIVATE
@@ -291,6 +292,7 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             PMB_SHAPE_EXPORTER="$<TARGET_FILE:pipeline_max_export_shape>"
             PMB_GLTF_CONVERTER="$<TARGET_FILE:pipeline_max_export_gltf>"
             NEL_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
+            PIPELINE_MAX_TEST_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/../3d/pipeline_max/test_scene/test_scene.max"
     )
 endif ()
 # The animation tool's authoring aid on files of the graphics folder (without it that test is skipped)
