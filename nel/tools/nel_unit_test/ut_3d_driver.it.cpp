@@ -4707,6 +4707,78 @@ void testMultiLodFadedCoarseLevel(CDriverIT<D> &)
 	}
 }
 
+// A level that blends is drawn in the transparent pass alone. An instance kept in both passes (the bypass of the LOD
+// flags), in the blend zone of its first level, is drawn as the same instance whose passes the LOD code sets: the
+// opaque pass draws nothing of the blending level, also with the profile of the render. Kept in the opaque pass
+// alone, it shows nothing of the level while it blends; outside the blend zone the opaque pass draws the level.
+template <TTestDriver D>
+void testMultiLodBlendingLevelPass(CDriverIT<D> &)
+{
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	CLogCapture &log = CDriverIT<D>::s_Driver->log();
+	// the first level on the left, the second on the right; the blend zone of the first level is 5 to 10 m
+	const SLodLevel levels[2] = {
+		{ 4, 10.f, 5.f, (uint8)(s_LodBlendIn | s_LodBlendOut | s_LodOpaque), -0.7f },
+		{ 2, 20.f, 5.f, (uint8)(s_LodBlendIn | s_LodBlendOut | s_LodOpaque), 0.7f },
+	};
+	enum TPasses
+	{
+		ByTheLodCode,
+		KeptBoth,
+		KeptBothProfiled,
+		KeptOpaqueAlone
+	};
+	const char *names[] = { "passes set by the LOD code", "both passes kept", "both passes kept, the render profiled", "the opaque pass kept alone" };
+	const float distances[] = { 7.5f, 2.f };
+	for (float distance : distances)
+	{
+		CBitmap pictures[4];
+		for (uint p = ByTheLodCode; p <= KeptOpaqueAlone; ++p)
+		{
+			CLodScene scene(drv, lodShape(levels, 2));
+			ASSERT_TRUE(scene.Instance != nullptr);
+			if (p != ByTheLodCode)
+			{
+				scene.Instance->setBypassLODOpacityFlag(true);
+				scene.Instance->setOpacity(true);
+				scene.Instance->setTransparency(p != KeptOpaqueAlone);
+			}
+			// (a first frame counts the faces of the instance)
+			scene.frame(distance);
+			if (p == KeptBothProfiled)
+				scene.scene().profileNextRender();
+			const size_t first = log.size();
+			scene.frame(distance, &pictures[p]);
+			uint left, right;
+			countDrawn(pictures[p], left, right);
+			std::cout << "  camera at " << distance << " m, " << names[p] << ": first level " << left << " pixels, second level " << right << " pixels" << std::endl;
+			EXPECT_EQ(assertionsSince(log, first), 0u) << "camera at " << distance << " m, " << names[p];
+			if (distance > 5.f)
+			{
+				// in the blend zone: both levels blend, in the transparent pass
+				if (p == KeptOpaqueAlone)
+				{
+					EXPECT_EQ(left + right, 0u) << names[p] << ": something of a blending level is drawn in the opaque pass";
+				}
+				else
+				{
+					EXPECT_GT(left, 50u) << names[p] << ": the first level is not drawn";
+					EXPECT_GT(right, 50u) << names[p] << ": the second level is not drawn";
+				}
+			}
+			else
+			{
+				// the first level alone, which does not blend
+				EXPECT_GT(left, 50u) << names[p] << ": the first level is not drawn";
+				EXPECT_EQ(right, 0u) << names[p];
+			}
+		}
+		EXPECT_EQ(countDiffering(pictures[KeptBoth], pictures[ByTheLodCode], 2), 0u) << "camera at " << distance << " m";
+		EXPECT_EQ(countDiffering(pictures[KeptBothProfiled], pictures[ByTheLodCode], 2), 0u) << "camera at " << distance << " m";
+		savePicture(pictures[KeptBoth], toString("%s_multi_lod_kept_both_%g.tga", testDriverName(D), distance));
+	}
+}
+
 } // namespace
 
 // ***************************************************************************
@@ -4755,3 +4827,4 @@ NL_DRIVER_TEST(engineVertexPrograms, testEngineVertexPrograms)
 NL_DRIVER_TEST(drawCost, testDrawCost)
 NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
 NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)
+NL_DRIVER_TEST(multiLodBlendingLevelPass, testMultiLodBlendingLevelPass)

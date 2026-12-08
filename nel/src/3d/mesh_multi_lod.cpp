@@ -274,10 +274,11 @@ void CMeshMultiLod::render(IDriver *drv, CTransformShape *trans, bool passOpaque
 			renderMeshGeom (instance->Lod0, drv, instance, instance->PolygonCountLod0, rdrFlags, 1, manager);
 		}
 	}
-	else
+	else if (!passOpaque)
 	{
-		// Should not be in opaque
-		nlassert (passOpaque==false);
+		// The first lod blends: it is drawn whole in the transparent pass alone, as the second lod, and the opaque pass
+		// draws nothing of it. The LOD code keeps such an instance out of the opaque pass; an instance whose passes the
+		// user keeps (CTransform::getBypassLODOpacityFlag) may be in it.
 
 		// build rdrFlags to rdr both transparent and opaque materials,
 		// use globalAlphaBlend, BUT Don't disable ZWrite for Lod0
@@ -728,10 +729,9 @@ void	CMeshMultiLod::profileSceneRender(CRenderTrav *rdrTrav, CTransformShape *tr
 			profileMeshGeom (instance->Lod0, rdrTrav, instance, instance->PolygonCountLod0, rdrFlags);
 		}
 	}
-	else
+	else if (!passOpaque)
 	{
-		// Should not be in opaque
-		nlassert (passOpaque==false);
+		// The first lod blends: in the transparent pass alone, as in render()
 
 		// build rdrFlags to rdr both transparent and opaque materials,
 		// use globalAlphaBlend, BUT Don't disable ZWrite for Lod0
