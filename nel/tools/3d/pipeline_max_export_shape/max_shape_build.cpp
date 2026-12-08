@@ -62,6 +62,7 @@
 #include "interface_build.h"
 #include "lm_scene_build.h"
 #include "../nel_gltf/mesh_shape_build.h"
+#include "../nel_gltf/gltf_special_shape.h"
 
 #include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/builtin/i_node.h"
@@ -347,6 +348,19 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		{
 			stats.skip("remanence");
 			return nullptr;
+		}
+		// (a remanence whose trail its render does not draw: an error of the node, as the build from a glTF of the
+		// converter says it of its node)
+		{
+			const NL3D::CSegRemanenceShape *srs = dynamic_cast<const NL3D::CSegRemanenceShape *>(rs);
+			const std::string problem = srs ? NLGLTF::remanenceTrailProblem(srs->getNumCorners(), srs->getNumSlices()) : std::string();
+			if (!problem.empty())
+			{
+				fprintf(stderr, "ERROR: node '%s': its shape is not built: %s\n", name.c_str(), problem.c_str());
+				delete rs;
+				stats.skip("remanence-trail");
+				return nullptr;
+			}
 		}
 		if (info)
 		{

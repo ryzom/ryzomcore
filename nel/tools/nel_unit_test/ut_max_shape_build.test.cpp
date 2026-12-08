@@ -602,6 +602,75 @@ protected:
 
 } // namespace
 
+// A remanence whose trail is longer than its render draws (the corners times the slices plus one above 65536) is an error
+// of its node, in the words the reader of a glTF of the converter uses for it, and gives no shape; with the slices of the
+// file it is built, and with as many as its corners allow (65536 points), and not with one more
+TEST_F(CUTMaxShapeCorpus, ARemanenceLongerThanItsRenderDrawsIsAnErrorOfTheNode)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	// the corners of the remanence of the file, from its first build; the slices of a pass: 0 the file's own, then the
+	// most the corners allow, one more, and 40000
+	uint corners = 0;
+	for (int pass = 0; pass < 4; ++pass)
+	{
+		SCOPED_TRACE(pass);
+		if (pass)
+			ASSERT_GT(corners, 0u);
+		const uint slices = pass == 0 ? 0 : (pass == 1 ? 65536 / corners - 1 : (pass == 2 ? 65536 / corners : 40000));
+		const bool longer = slices > 0 && (uint64)corners * (slices + 1) > 65536;
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + "sfx/meshtoparticle/fy_wea_epee1m_trail.max", lm));
+		CNodeImpl *trail = nullptr;
+		for (CStorageContainer::TStorageObjectConstIt it = lm.Scene->container()->chunks().begin(); it != lm.Scene->container()->chunks().end(); ++it)
+		{
+			CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+			if (node && ucstring(node->userName()).toUtf8() == "Fy_Wea_Epee1M_trail_00")
+				trail = node;
+		}
+		ASSERT_TRUE(trail != nullptr);
+		if (slices)
+		{
+			NODEPROPS::CMaxNodeProps props(trail);
+			std::string why;
+			ASSERT_TRUE(props.set(NLSCENEPROPS::findNodeProp("remanence.slice_number"), NLSCENEPROPS::CPropValue::fromInt(slices), why)) << why;
+		}
+		MAXSHAPE::SSceneShapes shapes;
+		testing::internal::CaptureStderr();
+		MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+		const std::string err = testing::internal::GetCapturedStderr();
+		bool built = false, skipped = false;
+		for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		{
+			if (shapes.Shapes[i].NodeName != "Fy_Wea_Epee1M_trail_00" || shapes.Shapes[i].Class != MAXSHAPE::ShapeRemanence)
+				continue;
+			built = true;
+			const NL3D::CSegRemanenceShape *remanence = dynamic_cast<const NL3D::CSegRemanenceShape *>(shapes.Shapes[i].Shape.getPtr());
+			ASSERT_TRUE(remanence != nullptr);
+			if (!pass)
+				corners = remanence->getNumCorners();
+			else
+				EXPECT_EQ(slices, remanence->getNumSlices());
+		}
+		for (size_t i = 0; i < shapes.Skipped.size(); ++i)
+			skipped |= shapes.Skipped[i].NodeName == "Fy_Wea_Epee1M_trail_00" && shapes.Skipped[i].Reason == "remanence-trail";
+		EXPECT_EQ(!longer, built);
+		EXPECT_EQ(!!longer, skipped);
+		const std::string head = "ERROR: node 'Fy_Wea_Epee1M_trail_00': its shape is not built: its remanence of ";
+		const std::string::size_type at = err.find(head);
+		EXPECT_EQ(!!longer, at != std::string::npos) << err;
+		if (longer && at != std::string::npos)
+		{
+			// (the corners are the knots of the spline of the file)
+			EXPECT_NE(std::string::npos,
+			    err.find(NLMISC::toString("its remanence of %u corners and %u slices has a trail of %u points (the corners times the slices plus one), and a "
+			                              "remanence is drawn with 16-bit indices, which address 65536 points: give it fewer slices or corners\n",
+			        corners, slices, corners * (slices + 1))))
+			    << err;
+		}
+		freeScene(lm);
+	}
+}
+
 TEST_F(CUTMaxShapeCorpus, RepresentativeFiles)
 {
 	MAXSHAPE::setDatabaseRoot(m_Graphics);

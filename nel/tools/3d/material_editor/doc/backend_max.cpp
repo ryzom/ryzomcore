@@ -794,6 +794,9 @@ QString skipWords(const std::string &reason)
 	if (reason == "mrm-numbers")
 		return "the MRM distances, steps count or divisor of the node or of one of its LODs are not ones an MRM can be built with (the finest "
 		       "distance is 0 or more, the middle one above it, the coarsest above the middle; steps and divisor are 1 or more)";
+	if (reason == "remanence-trail")
+		return "its remanence has more points in its trail than can be drawn: give it fewer slices or fewer corners (the corners times the slices plus one "
+		       "are at most 65536)";
 	return fromUtf8(reason);
 }
 
