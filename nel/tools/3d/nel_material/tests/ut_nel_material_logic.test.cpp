@@ -294,6 +294,145 @@ TEST(NelMaterialLogic, NewMaterial)
 	EXPECT_TRUE(p.Notes.empty());
 }
 
+namespace {
+
+// A Standard material as the editor holds one that is edited in place: its values, its Diffuse map in the first
+// texture slot, nothing of a NeL Material
+CMaterialParams standardParams()
+{
+	CMaterialParams s = newMaterialParams("Wall");
+	s.Kind = MaterialOther;
+	for (uint i = 0; i < NumTextureSlots; ++i)
+	{
+		s.Slots[i].Enabled = false;
+		s.Slots[i].resetTexMap();
+	}
+	s.bTwoSided = true;
+	s.cDiffuse = CColorF(0.25f, 0.5f, 0.75f);
+	s.cAmbient = CColorF(0.1f, 0.2f, 0.3f);
+	s.pSpecularLevel = 1.93f;
+	s.pGlossiness = 0.4f;
+	s.pSelfIllumAmount = 0.6f;
+	s.Slots[0].Kind = TexMapBitmap;
+	s.Slots[0].File = "wall.tga";
+	s.Slots[0].Name = "Map #1";
+	s.Slots[0].UTiling = 2.0f;
+	s.Slots[0].Enabled = true;
+	return s;
+}
+
+} // namespace
+
+TEST(NelMaterialLogic, AStandardMaterialMadeANelMaterialKeepsWhatItsExportHad)
+{
+	const CMaterialParams s = standardParams();
+	const CMaterialParams p = standardToNelParams(s, 0, ScriptVersion14);
+	EXPECT_EQ(p.Kind, MaterialNel);
+	EXPECT_EQ(p.Version, ScriptVersion14);
+	EXPECT_EQ(p.Name, "Wall");
+	// the ten values
+	EXPECT_TRUE(p.bTwoSided);
+	EXPECT_EQ(p.cDiffuse, s.cDiffuse);
+	EXPECT_EQ(p.cAmbient, s.cAmbient);
+	EXPECT_EQ(p.cSpecular, s.cSpecular);
+	EXPECT_EQ(p.pOpacity, s.pOpacity);
+	EXPECT_EQ(p.pSpecularLevel, 1.93f);
+	EXPECT_EQ(p.pGlossiness, 0.4f);
+	EXPECT_EQ(p.cSelfIllumColor, s.cSelfIllumColor);
+	EXPECT_EQ(p.pSelfIllumAmount, 0.6f);
+	EXPECT_EQ(p.bUseSelfIllumColor, s.bUseSelfIllumColor);
+	// the Diffuse map is the first texture, switched as its map slot is; no second texture; the Normal shader with
+	// the single texture preset, opaque
+	EXPECT_EQ(p.Slots[0], s.Slots[0]);
+	EXPECT_EQ(p.Slots[1].Kind, TexMapNone);
+	EXPECT_FALSE(p.Slots[1].Enabled);
+	EXPECT_EQ(p.iShaderType, ShaderNormal);
+	EXPECT_TRUE(p.bNormalShader);
+	EXPECT_FALSE(p.bAlphaBlend);
+	EXPECT_FALSE(p.bAlphaTest);
+	EXPECT_FALSE(p.OpacityMap.Present);
+	// every other parameter is a new material's
+	CMaterialParams fresh = newMaterialParams("Wall");
+	fresh.Version = ScriptVersion14;
+	fresh.bTwoSided = p.bTwoSided;
+	fresh.cDiffuse = p.cDiffuse;
+	fresh.cAmbient = p.cAmbient;
+	fresh.pSpecularLevel = p.pSpecularLevel;
+	fresh.pGlossiness = p.pGlossiness;
+	fresh.pSelfIllumAmount = p.pSelfIllumAmount;
+	fresh.Slots[0] = p.Slots[0];
+	fresh.iBlendSrcFunc = p.iBlendSrcFunc;
+	fresh.iBlendDestFunc = p.iBlendDestFunc;
+	EXPECT_TRUE(fresh == p);
+	// the opacity type gives the blend functions: filter is source alpha and inverse source alpha
+	EXPECT_EQ(p.iBlendSrcFunc, 3);
+	EXPECT_EQ(p.iBlendDestFunc, 4);
+}
+
+TEST(NelMaterialLogic, AStandardMaterialMadeANelMaterialByTheRulesOfTheScript)
+{
+	// a Diffuse map that is switched off stays off; a material without one has the first slot of a new material
+	{
+		CMaterialParams s = standardParams();
+		s.Slots[0].Enabled = false;
+		EXPECT_FALSE(standardToNelParams(s, 0, ScriptVersion14).Slots[0].Enabled);
+		s.Slots[0].resetTexMap();
+		const CMaterialParams p = standardToNelParams(s, 0, ScriptVersion14);
+		EXPECT_EQ(p.Slots[0].Kind, TexMapNone);
+		EXPECT_TRUE(p.Slots[0].Enabled);
+	}
+	// a Specular map that is there and switched on: the Specular shader with the map as its second texture; one
+	// that is switched off: the Normal shader, no second texture
+	{
+		CMaterialParams s = standardParams();
+		s.Slots[1].Kind = TexMapBitmap;
+		s.Slots[1].File = "gloss.tga";
+		s.Slots[1].Enabled = true;
+		CMaterialParams p = standardToNelParams(s, 0, ScriptVersion14);
+		EXPECT_EQ(p.iShaderType, ShaderSpecular);
+		EXPECT_TRUE(p.bSpecular);
+		EXPECT_FALSE(p.bNormalShader);
+		EXPECT_EQ(p.Slots[1].File, "gloss.tga");
+		EXPECT_TRUE(p.Slots[1].Enabled);
+		EXPECT_EQ(p.Slots[0], s.Slots[0]);
+		s.Slots[1].Enabled = false;
+		p = standardToNelParams(s, 0, ScriptVersion14);
+		EXPECT_EQ(p.iShaderType, ShaderNormal);
+		EXPECT_EQ(p.Slots[1].Kind, TexMapNone);
+	}
+	// an opacity below 100 %, or an Opacity map whether it is switched on or not: alpha blended
+	{
+		CMaterialParams s = standardParams();
+		s.pOpacity = 0.5f;
+		EXPECT_TRUE(standardToNelParams(s, 0, ScriptVersion14).bAlphaBlend);
+		s.pOpacity = 1.0f;
+		s.OpacityMap.Present = true;
+		s.OpacityMap.Enabled = false;
+		const CMaterialParams p = standardToNelParams(s, 2, ScriptVersion14);
+		EXPECT_TRUE(p.bAlphaBlend);
+		EXPECT_FALSE(p.bAlphaTest);
+		EXPECT_FALSE(p.OpacityMap.Present);
+		// additive: one and one; subtractive keeps the functions of a new material
+		EXPECT_EQ(p.iBlendSrcFunc, 1);
+		EXPECT_EQ(p.iBlendDestFunc, 1);
+		const CMaterialParams fresh = newMaterialParams("Wall");
+		const CMaterialParams sub = standardToNelParams(s, 1, ScriptVersion14);
+		EXPECT_EQ(sub.iBlendSrcFunc, fresh.iBlendSrcFunc);
+		EXPECT_EQ(sub.iBlendDestFunc, fresh.iBlendDestFunc);
+	}
+	// the note of a value a controller drives goes with the value; a note of another parameter does not
+	{
+		CMaterialParams s = standardParams();
+		s.addNote(P_cDiffuse, "driven by a controller");
+		s.addNote(P_bAlphaTest, "of the Standard path");
+		const CMaterialParams p = standardToNelParams(s, 0, ScriptVersionCurrent);
+		EXPECT_EQ(p.Version, ScriptVersionCurrent);
+		ASSERT_EQ(p.Notes.size(), 1u);
+		EXPECT_EQ(p.Notes[0].Param, P_cDiffuse);
+		EXPECT_EQ(p.Notes[0].Text, "driven by a controller");
+	}
+}
+
 TEST(NelMaterialLogic, EnableStateNormal)
 {
 	CMaterialParams p = newMaterialParams("m");

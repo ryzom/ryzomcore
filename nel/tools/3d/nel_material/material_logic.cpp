@@ -371,6 +371,43 @@ CMaterialParams newMaterialParams(const std::string &name)
 	return p;
 }
 
+CMaterialParams standardToNelParams(const CMaterialParams &standard, sint32 opacityType, uint32 scriptVersion)
+{
+	CMaterialParams p = newMaterialParams(standard.Name);
+	p.Version = scriptVersion;
+	// the ten values, as the script's "on create" takes them from the material under it
+	static const TParamId basic[] = { P_bTwoSided, P_cAmbient, P_cDiffuse, P_pOpacity, P_cSpecular, P_pSpecularLevel, P_pGlossiness, P_cSelfIllumColor, P_pSelfIllumAmount,
+		P_bUseSelfIllumColor };
+	for (uint i = 0; i < sizeof(basic) / sizeof(basic[0]); ++i)
+	{
+		setValue(p, CParamKey(basic[i]), getParam(standard, basic[i]));
+		for (size_t n = 0; n < standard.Notes.size(); ++n)
+			if (standard.Notes[n].Param == basic[i]) p.Notes.push_back(standard.Notes[n]);
+	}
+	// texture slot 1: the Diffuse map, switched as its map slot is
+	if (standard.Slots[0].Kind != TexMapNone) p.Slots[0] = standard.Slots[0];
+	// a Specular map that is on: the Specular shader, the map as its second texture
+	if (standard.Slots[1].Kind != TexMapNone && standard.Slots[1].Enabled)
+	{
+		applyShaderType(p, ShaderSpecular);
+		p.Slots[1] = standard.Slots[1];
+		p.Slots[1].Enabled = true;
+	}
+	// transparency, as updateToVersion4 derives it for a material that is not alpha tested
+	p.bAlphaBlend = standard.pOpacity < 1.0f || standard.OpacityMap.Present;
+	if (opacityType == 0)
+	{
+		p.iBlendSrcFunc = BlendSrcAlpha;
+		p.iBlendDestFunc = BlendInvSrcAlpha;
+	}
+	else if (opacityType == 2)
+	{
+		p.iBlendSrcFunc = BlendOne;
+		p.iBlendDestFunc = BlendOne;
+	}
+	return p;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Enable state
 

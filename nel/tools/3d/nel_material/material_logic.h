@@ -124,6 +124,25 @@ void applyStagePreset(CMaterialParams &params, sint32 preset);
 /// and the "Single Texture" preset (on create).
 CMaterialParams newMaterialParams(const std::string &name);
 
+/// The parameters of the NeL Material that Convert to NeL Material makes over a Standard material, from the
+/// parameters such a material is edited with (its ten basic values; its Diffuse map in texture slot 1 and its
+/// Specular map in texture slot 2, each with the enable of its map slot; its Opacity map) and its opacity type
+/// as the Standard material stores it (0 filter, 1 subtractive, 2 additive). The rules are those the NeL
+/// Material script brings an older material up with (its "on create" and updateToVersion4):
+/// - the ten values are kept, with their notes;
+/// - texture slot 1 is the Diffuse map with the enable of its map slot. (The script takes that enable too, and
+///   where it goes on to its preset of a single texture the preset switches the slot on again: the enable is kept
+///   here, so that a map that is switched off stays off in the export.) A material without a Diffuse map has the
+///   first slot of a new material;
+/// - a Specular map that is there and switched on makes the shader Specular, with the map as texture slot 2,
+///   switched on; else the shader is Normal and the material has no second texture;
+/// - Alpha Blend is on when the opacity is below 100 % or the material has an Opacity map (switched on or not),
+///   and the blend functions follow the opacity type (0: source alpha and inverse source alpha; 2: one and one;
+///   another type keeps those of a new material);
+/// - every other parameter is a new material's (newMaterialParams), and the material has no Opacity map slot.
+/// \a scriptVersion is the script version of the material the file gets.
+CMaterialParams standardToNelParams(const CMaterialParams &standard, sint32 opacityType, uint32 scriptVersion);
+
 // ---------------------------------------------------------------------------------------------
 // Enable state
 
