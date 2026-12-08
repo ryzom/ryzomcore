@@ -75,21 +75,27 @@ public:
 	virtual void addChild(INode *node);
 	virtual void removeChild(INode *node); // does not delete
 	virtual const ucstring &userName() const;
+	/// The first child named userName, the case of the letters aside, in the order of children(); NULL when none is
 	INode *find(const ucstring &userName) const;
+	/// The children named userName, the case of the letters aside (the modelling program's lookup by name ignores it),
+	/// in the order of children(). Several of them is a mistake of the file for whoever looks a node up by its name:
+	/// which one the modelling program finds is in nothing the file stores, so the caller reports it and takes none.
+	void findChildren(const ucstring &userName, std::vector<INode *> &found) const;
 
 	// dump
 	void dumpNodes(std::ostream &ostream, const std::string &pad = "") const;
 
 	// read access
-	/// The children that are linked to this node by the parent tag
-	inline const std::set<NLMISC::CRefPtr<INode> > &children() const { return m_Children; }
+	/// The children that are linked to this node by the parent tag, in the order they were linked: a load links them in
+	/// the order the file stores the nodes, which is the order the modelling program has them in after it loads the file
+	inline const std::vector<NLMISC::CRefPtr<INode> > &children() const { return m_Children; }
 
 protected:
 	// inherited
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;
 
 protected:
-	std::set<NLMISC::CRefPtr<INode> > m_Children;
+	std::vector<NLMISC::CRefPtr<INode> > m_Children;
 
 }; /* class INode */
 

@@ -103,7 +103,7 @@ void INode::toStringLocal(std::ostream &ostream, const std::string &pad, uint fi
 	// Print the implied connected children
 	ostream << "\n" << pad << "Children: IMPLICIT { ";
 	uint i = 0;
-	for (std::set<NLMISC::CRefPtr<INode> >::const_iterator it = m_Children.begin(), end = m_Children.end(); it != end; ++it)
+	for (std::vector<NLMISC::CRefPtr<INode> >::const_iterator it = m_Children.begin(), end = m_Children.end(); it != end; ++it)
 	{
 		INode *node = (*it);
 		nlassert(node);
@@ -142,12 +142,25 @@ void INode::setParent(INode *node)
 
 void INode::addChild(INode *node)
 {
-	m_Children.insert(node);
+	// after the children linked before it (a load links the nodes in the order the file stores them); a node is a child
+	// once
+	for (std::vector<NLMISC::CRefPtr<INode> >::const_iterator it = m_Children.begin(), end = m_Children.end(); it != end; ++it)
+		if ((INode *)(*it) == node)
+			return;
+	m_Children.push_back(node);
 }
 
 void INode::removeChild(INode *node)
 {
-	m_Children.erase(node);
+	// the others keep their order
+	for (std::vector<NLMISC::CRefPtr<INode> >::iterator it = m_Children.begin(), end = m_Children.end(); it != end; ++it)
+	{
+		if ((INode *)(*it) == node)
+		{
+			m_Children.erase(it);
+			return;
+		}
+	}
 }
 
 const ucstring &INode::userName() const
@@ -159,7 +172,7 @@ const ucstring &INode::userName() const
 INode *INode::find(const ucstring &userName) const
 {
 	ucstring unl = NLMISC::toLower(userName);
-	for (std::set<NLMISC::CRefPtr<INode> >::const_iterator it = m_Children.begin(), end = m_Children.end(); it != end; ++it)
+	for (std::vector<NLMISC::CRefPtr<INode> >::const_iterator it = m_Children.begin(), end = m_Children.end(); it != end; ++it)
 	{
 		INode *node = (*it);
 		nlassert(node);
@@ -167,6 +180,19 @@ INode *INode::find(const ucstring &userName) const
 			return node;
 	}
 	return nullptr;
+}
+
+void INode::findChildren(const ucstring &userName, std::vector<INode *> &found) const
+{
+	found.clear();
+	ucstring unl = NLMISC::toLower(userName);
+	for (std::vector<NLMISC::CRefPtr<INode> >::const_iterator it = m_Children.begin(), end = m_Children.end(); it != end; ++it)
+	{
+		INode *node = (*it);
+		nlassert(node);
+		if (NLMISC::toLower(node->userName()) == unl)
+			found.push_back(node);
+	}
 }
 
 void INode::dumpNodes(std::ostream &ostream, const std::string &pad) const
@@ -195,7 +221,7 @@ void INode::dumpNodes(std::ostream &ostream, const std::string &pad) const
 	}
 	uint i = 0 ;
 	std::string padpad = pad + "\t";
-	for (std::set<NLMISC::CRefPtr<INode> >::const_iterator it = m_Children.begin(), end = m_Children.end(); it != end; ++it)
+	for (std::vector<NLMISC::CRefPtr<INode> >::const_iterator it = m_Children.begin(), end = m_Children.end(); it != end; ++it)
 	{
 		INode *node = (*it);
 		nlassert(node);

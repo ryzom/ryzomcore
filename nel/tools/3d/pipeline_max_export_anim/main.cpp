@@ -1050,8 +1050,8 @@ static void addParticleSystemTracks(NL3D::CAnimation &animation, INode &node, co
 	}
 }
 
-// Ordered children in scene (container) order — INode::children() is pointer-keyed and
-// unordered; same approach as pipeline_max_export_skel.
+// Ordered children in scene (container) order, the order INode::children() also has; same
+// approach as pipeline_max_export_skel.
 static std::vector<INode *> orderedChildrenOf(INode *parent, CSceneClassContainer *ssc)
 {
 	std::vector<INode *> out;

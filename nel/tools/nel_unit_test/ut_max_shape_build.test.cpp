@@ -2203,4 +2203,81 @@ TEST(CUTMaxShapeProbe, File)
 	out("PROBE\tdone");
 }
 
+// ---------------------------------------------------------------------------------------------
+// The children of a node and a name several of them have
+
+namespace {
+
+// A node of no file, named at its making: the node classes of a file link themselves to their parent when they read
+// their parent chunk; this one is linked by the test
+class CNamedNode : public PIPELINE::MAX::BUILTIN::INode
+{
+public:
+	explicit CNamedNode(const char *name)
+	    : INode(nullptr)
+	    , m_Name(name)
+	{
+	}
+	const ucstring &userName() const override { return m_Name; }
+
+private:
+	ucstring m_Name;
+};
+
+// The children of a node as the node gives them
+std::vector<PIPELINE::MAX::BUILTIN::INode *> childrenOf(const PIPELINE::MAX::BUILTIN::INode &node)
+{
+	return std::vector<PIPELINE::MAX::BUILTIN::INode *>(node.children().begin(), node.children().end());
+}
+
+} // namespace
+
+// The children of a node are in the order they were linked in, the order of the file, whatever the addresses the
+// allocator gave the nodes: the same two children made at a lower and at a higher address, in both arrangements, give
+// the same children and the same nodes for their name
+TEST(CUTMaxShapeBuild, TheChildrenOfANodeAreInTheOrderTheyWereLinkedWhateverTheirAddresses)
+{
+	using PIPELINE::MAX::BUILTIN::INode;
+	for (int arrangement = 0; arrangement < 2; ++arrangement)
+	{
+		SCOPED_TRACE(arrangement ? "the first child at the higher address" : "the first child at the lower address");
+		alignas(CNamedNode) unsigned char storage[2 * sizeof(CNamedNode)];
+		unsigned char *firstAt = storage + (arrangement ? sizeof(CNamedNode) : 0);
+		unsigned char *secondAt = storage + (arrangement ? 0 : sizeof(CNamedNode));
+		CNamedNode parent("Scene Root");
+		CNamedNode *first = new (firstAt) CNamedNode("Bip01");
+		CNamedNode *second = new (secondAt) CNamedNode("BIP01");
+		ASSERT_EQ(arrangement == 1, (void *)second < (void *)first);
+		parent.addChild(first);
+		parent.addChild(second);
+
+		std::vector<INode *> children = childrenOf(parent);
+		ASSERT_EQ(2u, children.size());
+		EXPECT_EQ(first, children[0]);
+		EXPECT_EQ(second, children[1]);
+		// a name two children have, the case of the letters aside: both, in that order; the first of them alone
+		std::vector<INode *> found;
+		parent.findChildren(ucstring("bip01"), found);
+		ASSERT_EQ(2u, found.size());
+		EXPECT_EQ(first, found[0]);
+		EXPECT_EQ(second, found[1]);
+		EXPECT_EQ(first, parent.find(ucstring("bip01")));
+		parent.findChildren(ucstring("Bip02"), found);
+		EXPECT_TRUE(found.empty());
+		// a node linked again is a child once, in its place; one unlinked leaves the others in their order
+		parent.addChild(first);
+		children = childrenOf(parent);
+		ASSERT_EQ(2u, children.size());
+		EXPECT_EQ(first, children[0]);
+		parent.removeChild(first);
+		children = childrenOf(parent);
+		ASSERT_EQ(1u, children.size());
+		EXPECT_EQ(second, children[0]);
+
+		parent.removeChild(second);
+		second->~CNamedNode();
+		first->~CNamedNode();
+	}
+}
+
 /* end of file */

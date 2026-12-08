@@ -1323,9 +1323,8 @@ void clearRigState()
 	g_msBones.clear();
 }
 
-// Build ordered children list per parent by scanning the CSceneClassContainer in scene order.
-// INode::children() is a std::set keyed by pointer, so its iteration order is unstable across
-// runs — Max preserves original scene order (which is how bones get numbered in the .skel).
+// Build ordered children list per parent by scanning the CSceneClassContainer in scene order: the order of the file,
+// which is how bones get numbered in the .skel (INode::children() has the same order).
 std::vector<INode *> orderedChildrenOf(INode *parent, CSceneClassContainer *ssc)
 {
 	std::vector<INode *> out;
