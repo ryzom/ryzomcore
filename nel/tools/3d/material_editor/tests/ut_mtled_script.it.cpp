@@ -249,9 +249,9 @@ TEST(CUTMtledScript, showIsTheViewFilter)
 	EXPECT_TRUE(run.Lines.contains("show: exported,lights,pacs")) << run.Lines.join('\n').toStdString();
 	EXPECT_TRUE(run.Lines.contains("show: lights,pacs")) << run.Lines.join('\n').toStdString();
 	EXPECT_TRUE(run.Lines.contains("show: everything")) << run.Lines.join('\n').toStdString();
-	EXPECT_TRUE(run.Lines.contains("show: exported,other,lights,collision_exterior,pacs,portals,clusters,cameras,bones,bone_scale,pivots")) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("show: exported,other,lights,collision_exterior,pacs,portals,clusters,cameras,bones,bone_scale,pivots,instances,particles")) << run.Lines.join('\n').toStdString();
 	// the portals and the clusters are a category each
-	EXPECT_TRUE(run.Lines.contains("show: exported,other,lights,collision_exterior,pacs,portals,cameras,bones,bone_scale,pivots")) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("show: exported,other,lights,collision_exterior,pacs,portals,cameras,bones,bone_scale,pivots,instances,particles")) << run.Lines.join('\n').toStdString();
 	ASSERT_FALSE(run.Lines.isEmpty());
 	EXPECT_TRUE(run.Lines.last().startsWith("error: show furniture on")) << run.Lines.last().toStdString();
 	EXPECT_TRUE(run.Lines.last().contains("clusters")) << run.Lines.last().toStdString();
@@ -259,7 +259,7 @@ TEST(CUTMtledScript, showIsTheViewFilter)
 	QSettings settings(scratch.filePath("settings.ini"), QSettings::IniFormat);
 	const QVariant kept = settings.value("viewport/show");
 	EXPECT_EQ((kept.userType() == QMetaType::QStringList ? kept.toStringList().join(',') : kept.toString()),
-	    QString("exported,other,lights,collision_exterior,pacs,portals,cameras,bones,bone_scale,pivots"));
+	    QString("exported,other,lights,collision_exterior,pacs,portals,cameras,bones,bone_scale,pivots,instances,particles"));
 	// the settings say which set of boxes the words are written for
 	EXPECT_EQ(settings.value("viewport/show_version").toInt(), (int)ShowTextVersion);
 }

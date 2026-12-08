@@ -3139,6 +3139,119 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheBoneScaleReferencesAndThePivots
 	}
 }
 
+// Instance Group Helpers and Particle Systems of the view filter: in a room of the Zorai, the instances of its group
+// whose shapes are not their own (a mesh with an Instance shape, two Dummies, the particle system), each an icon with the
+// three axes of its node, and the particle system an icon of its own; counted by the entries, drawn while the category is
+// checked, picked, off again (which nodes they are is the document test's)
+TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheInstancesAndTheParticleSystems)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/zorai/decors/constructions/salle_npc/zo_bt_piece_npc.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	// (and the file its XRef objects show: the lift, its Dummies and its mesh)
+	ASSERT_TRUE(f.Project.copyCorpusFile("stuff/zorai/decors/constructions/zo_acc_ascenseur.max", error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CViewportCore &core = window->viewport()->core();
+
+	std::vector<quint32> instances, shownInstances, particles;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const NLMTLDOC::SSceneNode *n = doc->sceneNode(id);
+		EXPECT_EQ((n->Helpers & NLMTLDOC::SceneHelperInstance) != 0, (scene->nodeShowCategories((quint32)id) & showBit(ShowInstances)) != 0) << n->Name.toStdString();
+		EXPECT_EQ((n->Helpers & NLMTLDOC::SceneHelperParticles) != 0, (scene->nodeShowCategories((quint32)id) & showBit(ShowParticles)) != 0) << n->Name.toStdString();
+		if (n->Helpers & NLMTLDOC::SceneHelperInstance)
+		{
+			instances.push_back((quint32)id);
+			if (!n->Hidden)
+				shownInstances.push_back((quint32)id);
+		}
+		if (n->Helpers & NLMTLDOC::SceneHelperParticles)
+			particles.push_back((quint32)id);
+	}
+	ASSERT_EQ(4u, instances.size());
+	ASSERT_EQ(1u, particles.size());
+	ASSERT_FALSE(shownInstances.empty());
+	const uint hiddenInstances = (uint)(instances.size() - shownInstances.size());
+	EXPECT_TRUE(window->showAction(ShowInstances)->text().endsWith(hiddenInstances == 0 ? QString("(4)") : QString("(4, %1 hidden in the file)").arg(hiddenInstances)))
+	    << window->showAction(ShowInstances)->text().toStdString();
+	EXPECT_TRUE(window->showAction(ShowParticles)->text().contains("(1")) << window->showAction(ShowParticles)->text().toStdString();
+
+	// not drawn until the category is checked
+	f.settle(300);
+	const QImage exported = f.frame();
+	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+	window->showAction(ShowInstances)->trigger();
+	window->viewport()->core().frameAll();
+	f.settle(300);
+	const QImage withInstances = f.frame();
+	ASSERT_FALSE(withInstances.isNull());
+	EXPECT_TRUE(withInstances.save(QString("%1/show_instances.png").arg(reviewDisplayDir())));
+	const SViewHelper *first = nullptr;
+	uint instanceHelpers = 0;
+	for (const SViewHelper &h : core.helpers().helpers())
+	{
+		if (h.Kind != HelperInstance)
+			continue;
+		++instanceHelpers;
+		EXPECT_EQ(3u, h.Axes.size()) << "the three axes of the node";
+		if (h.ViewNode == HelperViewNodeBase + shownInstances[0])
+			first = &h;
+	}
+	EXPECT_EQ(4u, instanceHelpers);
+	EXPECT_EQ((uint)shownInstances.size(), core.helpersDrawn().Helpers);
+	EXPECT_EQ((uint)shownInstances.size(), core.helpersDrawn().Icons);
+	EXPECT_EQ(3u * (uint)shownInstances.size(), core.helpersDrawn().Lines) << "a line along each axis";
+	EXPECT_FALSE(withInstances == exported) << "the instances show";
+
+	// a click on the icon selects the node
+	ASSERT_TRUE(first != nullptr);
+	float x = 0.f, y = 0.f, depth = 0.f;
+	ASSERT_TRUE(core.helpers().project(first->Position, x, y, depth));
+	ASSERT_TRUE(x >= 0.f && y >= 0.f && x < (float)core.width() && y < (float)core.height()) << x << ", " << y;
+	f.controller()->selectNodes(std::vector<quint32>());
+	f.settle(100);
+	f.frame();
+	const quint32 picked = core.helpers().pick((int)x, (int)y);
+	ASSERT_NE(0u, picked) << "nothing is picked at the icon of an instance";
+	f.controller()->clickView(QPoint((int)x, (int)y));
+	ASSERT_EQ(1u, scene->selectedNodes().size());
+	EXPECT_EQ(picked - HelperViewNodeBase, scene->selectedNodes()[0]);
+
+	// the particle system alone: its icon
+	window->showAction(ShowInstances)->trigger();
+	window->showAction(ShowParticles)->trigger();
+	window->viewport()->core().frameAll();
+	f.settle(300);
+	const QImage withParticles = f.frame();
+	EXPECT_TRUE(withParticles.save(QString("%1/show_particles.png").arg(reviewDisplayDir())));
+	const bool particleHidden = doc->sceneNode(particles[0])->Hidden;
+	EXPECT_EQ(particleHidden ? 0u : 1u, core.helpersDrawn().Helpers);
+	EXPECT_EQ(particleHidden ? 0u : 1u, core.helpersDrawn().Icons);
+	EXPECT_EQ(0u, core.helpersDrawn().Lines);
+	for (const SViewHelper &h : core.helpers().helpers())
+	{
+		if (h.Kind != HelperParticles)
+			continue;
+		EXPECT_EQ(HelperViewNodeBase + particles[0], h.ViewNode);
+		EXPECT_FALSE(h.Problem);
+	}
+
+	// the category off again: nothing of it is drawn
+	window->showAction(ShowParticles)->trigger();
+	f.settle(100);
+	f.frame();
+	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+}
+
 // The PACS primitives and the collision meshes of the view filter: a primitive is drawn as the game collides with it,
 // a collision mesh in the flat color of its kind and not with its material
 TEST(CUTMtledReviewDisplay, theViewFilterDrawsThePacsPrimitivesAndTheCollision)

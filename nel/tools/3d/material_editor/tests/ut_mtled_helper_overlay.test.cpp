@@ -110,7 +110,7 @@ TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 	EXPECT_EQ(123u, mask);
 	EXPECT_STREQ("portals", showCategoryName(ShowPortals));
 	EXPECT_STREQ("clusters", showCategoryName(ShowClusters));
-	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras, bones, bone_scale, pivots"), showCategoryNames());
+	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras, bones, bone_scale, pivots, instances, particles"), showCategoryNames());
 	EXPECT_EQ(123u, mask) << "a text with a word that is no category changes nothing";
 	EXPECT_FALSE(showMaskFromText("", mask, unknown)) << "an empty text is no choice";
 	EXPECT_FALSE(showMaskFromText("exported,none", mask, unknown)) << "none is the whole text or no word of it";
@@ -263,6 +263,68 @@ TEST(CUTMtledHelperOverlay, aBoneHasItsJointAndItsLines)
 	EXPECT_EQ(ShowBones, helperShowCategory(HelperBone));
 	EXPECT_EQ(ShowBones, helperShowCategory(HelperBoneRoot));
 	EXPECT_STREQ("bones", showCategoryName(ShowBones));
+}
+
+// An instance of an instance group: the icon of its kind and a line along each axis of its node, shown by its own kind,
+// picked on an axis; its box takes the axes with the handles alone. A particle system: a marker of its own kind and
+// category, with the question mark where it names no file
+TEST(CUTMtledHelperOverlay, anInstanceHasItsIconAndTheAxesOfItsNode)
+{
+	const SCamera camera;
+	SViewHelper instance;
+	instance.ViewNode = HelperViewNodeBase + 8;
+	instance.Kind = HelperInstance;
+	instance.Position = NLMISC::CVector::Null;
+	instance.Axes.push_back(NLMISC::CVector(2.f, 0.f, 0.f));
+	instance.Axes.push_back(NLMISC::CVector(0.f, 2.f, 0.f));
+	instance.Axes.push_back(NLMISC::CVector(0.f, 0.f, 2.f));
+	CHelperOverlay overlay;
+	overlay.setHelpers(std::vector<SViewHelper>(1, instance));
+	overlay.setKindShown(HelperDummy, true);
+	overlay.setKindShown(HelperParticles, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(0u, overlay.counts().Helpers) << "an instance is shown by its own kind";
+	overlay.setKindShown(HelperInstance, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Helpers);
+	EXPECT_EQ(1u, overlay.counts().Icons);
+	EXPECT_EQ(3u, overlay.counts().Lines) << "a line along each axis";
+	EXPECT_EQ(instance.ViewNode, overlay.pick(200, 200));
+	EXPECT_EQ(instance.ViewNode, overlay.pick(236, 200)) << "on the X axis, past the icon";
+	EXPECT_EQ(instance.ViewNode, overlay.pick(200, 164)) << "on the Z axis, past the icon";
+	EXPECT_EQ(0u, overlay.pick(236, 164));
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(overlay.bounds(instance.ViewNode, box, true));
+	EXPECT_NEAR(2.f, box.getMax().x, 1e-4f);
+	EXPECT_NEAR(2.f, box.getMax().z, 1e-4f);
+	ASSERT_TRUE(overlay.bounds(instance.ViewNode, box, false));
+	EXPECT_LT(box.getMax().x, 1.f) << "without the handles the box is the marker alone";
+	EXPECT_EQ(ShowInstances, helperShowCategory(HelperInstance));
+	EXPECT_EQ(HelperIconInstance, helperMarkerIcon(HelperInstance));
+	EXPECT_STREQ("instances", showCategoryName(ShowInstances));
+
+	// a particle system 5 m to the left: its icon alone, also with the question mark
+	SViewHelper particles;
+	particles.ViewNode = HelperViewNodeBase + 9;
+	particles.Kind = HelperParticles;
+	particles.Position = NLMISC::CVector(-5.f, 0.f, 0.f);
+	overlay.setHelpers(std::vector<SViewHelper> { instance, particles });
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(2u, overlay.counts().Helpers);
+	EXPECT_EQ(2u, overlay.counts().Icons);
+	EXPECT_EQ(3u, overlay.counts().Lines);
+	EXPECT_EQ(particles.ViewNode, overlay.pick(100, 200));
+	particles.Problem = true;
+	overlay.setHelpers(std::vector<SViewHelper> { instance, particles });
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(2u, overlay.counts().Icons);
+	EXPECT_EQ(particles.ViewNode, overlay.pick(100, 200));
+	overlay.setKindShown(HelperParticles, false);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Helpers) << "a particle system is shown by its own kind";
+	EXPECT_EQ(ShowParticles, helperShowCategory(HelperParticles));
+	EXPECT_EQ(HelperIconParticles, helperMarkerIcon(HelperParticles));
+	EXPECT_STREQ("particles", showCategoryName(ShowParticles));
 }
 
 // Two helpers of one node, of different kinds: each is shown by its own kind, the node is drawn while either is, its eye

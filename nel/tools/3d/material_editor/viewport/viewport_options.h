@@ -104,6 +104,11 @@ enum TShowCategory
 	/// The pivots of the radial normals of the meshes (the four rows of a mesh that name a node): an icon at the pivot,
 	/// a line to each mesh that names it (an overlay of the view).
 	ShowPivots,
+	/// The nodes an instance group places as instances of a shape that is not their own (a Dummy, a particle system, a
+	/// node with an Instance shape): an icon and the three axes of the node (an overlay of the view).
+	ShowInstances,
+	/// The particle systems: an icon at the node (an overlay of the view).
+	ShowParticles,
 	ShowCategoryCount
 };
 
@@ -115,7 +120,7 @@ inline uint32 showBit(TShowCategory category) { return 1u << (uint)category; }
 
 /// The word of a category in the settings, the control endpoint and scripts ("exported", "other", "lights",
 /// "collision_exterior", "collision_interior", "pacs", "portals", "clusters", "cameras", "bones", "bone_scale",
-/// "pivots"), its entry in the Show menu, and what the entry says of itself.
+/// "pivots", "instances", "particles"), its entry in the Show menu, and what the entry says of itself.
 const char *showCategoryName(TShowCategory category);
 const char *showCategoryText(TShowCategory category);
 const char *showCategoryToolTip(TShowCategory category);

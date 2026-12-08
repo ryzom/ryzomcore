@@ -201,6 +201,31 @@ void paintHelperIcons(std::vector<uint8> &rgba, uint cell)
 			painter.setPen(rimPen);
 			painter.drawEllipse(QRectF(5.6 * unit, 5.6 * unit, 4.8 * unit, 4.8 * unit));
 		}
+		else if (kind == HelperIconInstance)
+		{
+			// two boxes, the front one the copy of the one behind it
+			QPainterPath back;
+			back.addRoundedRect(QRectF(1.6 * unit, 1.6 * unit, 8.6 * unit, 8.6 * unit), 1.2 * unit, 1.2 * unit);
+			painter.setBrush(QColor(200, 204, 210));
+			painter.drawPath(back);
+			QPainterPath front;
+			front.addRoundedRect(QRectF(5.8 * unit, 5.8 * unit, 8.6 * unit, 8.6 * unit), 1.2 * unit, 1.2 * unit);
+			painter.setBrush(fill);
+			painter.drawPath(front);
+		}
+		else if (kind == HelperIconParticles)
+		{
+			// sparks rising from a point: a fan of dots over a small base
+			const QPointF sparks[6] = { QPointF(8.0, 2.2), QPointF(4.2, 3.8), QPointF(11.8, 3.8), QPointF(2.6, 7.6), QPointF(13.4, 7.6), QPointF(8.0, 6.6) };
+			for (const QPointF &spark : sparks)
+				painter.drawEllipse(QPointF(spark.x() * unit, spark.y() * unit), 1.6 * unit, 1.6 * unit);
+			QPainterPath base;
+			base.moveTo(8.0 * unit, 9.0 * unit);
+			base.lineTo(11.6 * unit, 14.6 * unit);
+			base.lineTo(4.4 * unit, 14.6 * unit);
+			base.closeSubpath();
+			painter.drawPath(base);
+		}
 		else if (kind == HelperIconProblem)
 		{
 			// a question mark on a disc
@@ -334,6 +359,8 @@ bool CHelperOverlay::bounds(quint32 viewNode, NLMISC::CAABBox &box, bool handles
 			take(helper.Position + NLMISC::CVector(0.25f, 0.25f, 0.25f));
 			for (size_t i = 0; handles && i < helper.Links.size(); ++i)
 				take(helper.Links[i]);
+			for (size_t i = 0; handles && i < helper.Axes.size(); ++i)
+				take(helper.Axes[i]);
 		}
 		else if (helper.Kind == HelperLight)
 		{
@@ -619,6 +646,15 @@ void CHelperOverlay::addBone(uint helper, const SViewHelper &h, bool selected)
 		addLine(helper, h.Position, to, soft);
 }
 
+void CHelperOverlay::addInstance(uint helper, const SViewHelper &h, bool selected)
+{
+	// its icon as a marker's, and the axes of its node in the colors of the axes of the modelling program
+	addMarker(helper, h, selected);
+	static const NLMISC::CRGBA axisColors[3] = { NLMISC::CRGBA(235, 70, 70), NLMISC::CRGBA(80, 210, 80), NLMISC::CRGBA(80, 130, 255) };
+	for (size_t a = 0; a < h.Axes.size() && a < 3; ++a)
+		addLine(helper, h.Position, h.Axes[a], withAlpha(axisColors[a], selected ? 1.f : 0.75f));
+}
+
 void CHelperOverlay::build(const NLMISC::CMatrix &camera, const NL3D::CFrustum &frustum, uint width, uint height, float displayScale)
 {
 	m_Camera = camera;
@@ -643,6 +679,8 @@ void CHelperOverlay::build(const NLMISC::CMatrix &camera, const NL3D::CFrustum &
 			addPacs(i, helper, selected);
 		else if (helper.Kind == HelperBone || helper.Kind == HelperBoneRoot)
 			addBone(i, helper, selected);
+		else if (helper.Kind == HelperInstance)
+			addInstance(i, helper, selected);
 		else
 			addMarker(i, helper, selected);
 		++m_Counts.Helpers;

@@ -105,6 +105,11 @@ enum THelperKind
 	/// The pivot of the radial normals of meshes: its icon at the pivot, a line to each mesh that names it.
 	HelperPivot,
 	//@}
+	/// An instance of an instance group whose shape is not its node's own: its icon, and lines along the three axes of
+	/// its node to SViewHelper::Axes in red, green and blue (addInstance).
+	HelperInstance,
+	/// A particle system: its icon (addMarker).
+	HelperParticles,
 	HelperKindCount
 };
 
@@ -130,6 +135,10 @@ inline TShowCategory helperShowCategory(THelperKind kind)
 		return ShowBoneScale;
 	case HelperPivot:
 		return ShowPivots;
+	case HelperInstance:
+		return ShowInstances;
+	case HelperParticles:
+		return ShowParticles;
 	case HelperKindCount:
 		break;
 	}
@@ -153,6 +162,10 @@ enum THelperIcon
 	HelperIconBoneScale,
 	/// The pivot of radial normals: a dot with rays.
 	HelperIconPivot,
+	/// An instance of an instance group: two boxes, one the copy of the other.
+	HelperIconInstance,
+	/// A particle system: sparks rising from a point.
+	HelperIconParticles,
 	HelperIconCount
 };
 /// How many cells the icon picture is wide: a power of two that holds HelperIconCount (raise it with the icons).
@@ -171,6 +184,10 @@ inline THelperIcon helperMarkerIcon(THelperKind kind)
 		return HelperIconBoneScale;
 	case HelperPivot:
 		return HelperIconPivot;
+	case HelperInstance:
+		return HelperIconInstance;
+	case HelperParticles:
+		return HelperIconParticles;
 	default:
 		return HelperIconDummy;
 	}
@@ -205,9 +222,12 @@ struct SViewHelper
 	/// Lines from Position to these places (the meshes that use a pivot, the node a bone takes its scale from; of a
 	/// bone, its children).
 	std::vector<NLMISC::CVector> Links;
-	/// The marker stands for something that is wrong (a name that names no node): drawn in red, with the question mark
-	/// in place of the icon of its kind.
+	/// The marker stands for something that is wrong (a name that names no node, a particle system that names no file):
+	/// drawn in red, with the question mark in place of the icon of its kind.
 	bool Problem = false;
+	/// An instance: the tips of the X, Y and Z axes of its node, drawn from Position in red, green and blue (none: the icon
+	/// alone).
+	std::vector<NLMISC::CVector> Axes;
 	//@}
 
 	//! \name A light
@@ -335,6 +355,7 @@ private:
 	void addPacs(uint helper, const SViewHelper &h, bool selected);
 	void addMarker(uint helper, const SViewHelper &h, bool selected);
 	void addBone(uint helper, const SViewHelper &h, bool selected);
+	void addInstance(uint helper, const SViewHelper &h, bool selected);
 	float worldPerPixel(const NLMISC::CVector &world) const;
 	void ensureMaterials();
 	void fillBuffers();

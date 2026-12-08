@@ -69,6 +69,7 @@
 #include "../../pipeline_max_export_common/biped_rig.h"
 #include "../../pipeline_max_export_common/node_props.h"
 #include "../../pipeline_max_export_common/export_ids.h"
+#include "../../pipeline_max_export_common/xref_resolve.h"
 #include "../../pipeline_max_export_shape/lm_scene_build.h"
 #include "../../pipeline_max_export_shape/max_shape_build.h"
 #include "../../pipeline_max_export_shape/material_scene.h"
@@ -118,6 +119,9 @@ void prepareSharedState(const std::string &graphics)
 	{
 		MAXSHAPE::dropChangedSceneCaches();
 	}
+	// the XRef objects the reading of the instances resolves (XREFRESOLVE, as the instance group export does) are read
+	// anew with each load: a referenced file may have changed
+	XREFRESOLVE::configure(PMAXLOAD::sceneRegistry());
 }
 
 bool vertexBufferHasColors(const NL3D::CVertexBuffer &vb)
@@ -1659,7 +1663,12 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 			if (s.Kind == SceneNodeParticles)
 			{
 				s.Export |= ExportParticles;
-				what << "a particle system";
+				if (m_InstanceProblems[i] & SceneHelperParticles)
+					what << "a particle system that names no .ps file (the instance group export names its instance after the node)";
+				else if (!m_ParticleFiles[i].empty())
+					what << QString("a particle system of '%1'").arg(fromUtf8(m_ParticleFiles[i]));
+				else
+					what << "a particle system";
 			}
 			if (object && (object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_BOX || object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_CYL))
 			{
@@ -1682,16 +1691,16 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 		// the bone of the skeleton the export writes, the root ringed
 		if (boneOf[i] >= 0)
 			s.Helpers |= m_SkeletonBones[boneOf[i]].Father < 0 ? (uint32)SceneHelperBoneRoot : (uint32)SceneHelperBone;
-		// the marker the view draws on a camera, a dummy and a target (readSceneHelpers places it: where the skeleton walk
-		// places a bone, else where MAXSCENE::getNodeTM does); one it cannot place says why
-		const uint32 placedMarkers = sceneHelperOfKind(s.Kind) | refMarkers[i];
+		// the marker the view draws on a camera, a dummy and a target, on an instance and a particle system (readSceneHelpers
+		// places it: where the skeleton walk places a bone, else where MAXSCENE::getNodeTM does); one it cannot place says why
+		const uint32 placedMarkers = sceneHelperOfKind(s.Kind) | refMarkers[i] | m_InstanceMarks[i];
 		if (placedMarkers)
 		{
 			std::string at;
 			if (boneOf[i] >= 0 || m_TreePlaces.count(s.Id) || nodePlaceRead(*node, at))
 			{
 				s.Helpers |= placedMarkers;
-				s.HelperProblems |= refProblems[i];
+				s.HelperProblems |= refProblems[i] | m_InstanceProblems[i];
 			}
 			else
 			{
@@ -1787,6 +1796,32 @@ void CMaxBackend::readSceneHelpers()
 		helper.Kind = marker;
 		helper.Position = places[i];
 		m_SceneHelpers.push_back(helper);
+	}
+	// the instances of instance groups, each with the three axes of its node (half a metre of its scale; where getNodeTM
+	// places it), and the particle systems, with the problem mark on one that names no .ps file (readInstances)
+	for (size_t i = 0; i < m_SceneNodeObjects.size() && i < m_InstanceMarks.size(); ++i)
+	{
+		INode *node = m_SceneNodeObjects[i];
+		if (!node || !placeOf[i])
+			continue;
+		for (const uint32 kind : { (uint32)SceneHelperInstance, (uint32)SceneHelperParticles })
+		{
+			if (!(m_InstanceMarks[i] & kind))
+				continue;
+			SSceneHelper helper;
+			helper.Node = (uint32)i + 1;
+			helper.Kind = kind;
+			helper.Position = places[i];
+			helper.Problem = (m_InstanceProblems[i] & kind) != 0;
+			std::string at;
+			if (kind == SceneHelperInstance && boneOf[i] < 0 && nodePlaceRead(*node, at))
+			{
+				const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(node, tmCache);
+				for (int a = 0; a < 3; ++a)
+					helper.Axes.push_back(places[i] + NLMISC::CVector(tm.m[a][0], tm.m[a][1], tm.m[a][2]) * 0.5f);
+			}
+			m_SceneHelpers.push_back(helper);
+		}
 	}
 	// the references by name: a bone with a line to the node it takes its scale from, a pivot with a line to each mesh that
 	// names it (LinkNodes: the view draws it to the middle of the shape of the mesh); a name that names no node or several
@@ -1915,6 +1950,35 @@ void CMaxBackend::readSkeleton()
 	PMAX_RIG::clearRigState();
 }
 
+void CMaxBackend::readInstances()
+{
+	// the nodes the instance group export writes as instances of a shape that is not their own (a Dummy, or a node whose
+	// instance takes another shape: a particle system, a flare, a mesh with an Instance shape) and the particle systems,
+	// asked of the functions that export calls; the object of a node through its XRef objects as that export reads it
+	// (XREFRESOLVE, which the load configures: prepareSharedState)
+	m_InstanceMarks.assign(m_SceneNodeObjects.size(), 0);
+	m_InstanceProblems.assign(m_SceneNodeObjects.size(), 0);
+	m_ParticleFiles.assign(m_SceneNodeObjects.size(), std::string());
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+	{
+		INode *node = m_SceneNodeObjects[i];
+		PIPELINE::MAX::BUILTIN::CNodeImpl *n = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(node);
+		if (!n)
+			continue;
+		if (!APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_IGNAME, "").empty() && MAXSCENE::isInstanceGroupInstance(*node)
+		    && (MAXSCENE::isDummy(*node) || MAXSCENE::instanceShapeName(*node) != ucstring(n->userName()).toUtf8()))
+			m_InstanceMarks[i] |= SceneHelperInstance;
+		CSceneClass *object = XREFRESOLVE::baseObjectOf(*node);
+		if (MAXSCENE::isParticleSystemObject(object))
+		{
+			m_InstanceMarks[i] |= SceneHelperParticles;
+			// (the instance group export names the instance of a particle system without a file after its node)
+			if (!MAXSCENE::particleSystemFile(object, m_ParticleFiles[i]) || m_ParticleFiles[i].empty())
+				m_InstanceProblems[i] |= SceneHelperParticles;
+		}
+	}
+}
+
 void CMaxBackend::boneScaleAndPivotReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const
 {
 	std::vector<std::string> names;
@@ -2003,6 +2067,7 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 	}
 
 	readSkeleton();
+	readInstances();
 	describeSceneNodes(result.SceneNodes);
 	// nodes named as parts of a skeleton in a file without the root the skeleton export starts from
 	if (!m_SkeletonRoot)
@@ -2035,6 +2100,15 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			    QString("Node '%1': %2 names '%3', and no node of the scene is named so.")
 			        .arg(fromUtf8(SCENELIB::nodeName(*m_SceneNodeObjects[ref.Node])), QString::fromUtf8(NLSCENEPROPS::nodePropDesc(ref.Prop).Caption), fromUtf8(ref.Name))));
 		}
+	}
+	// a particle system that names no .ps file: said with the load, as on its node
+	for (size_t i = 0; i < m_InstanceProblems.size() && i < m_SceneNodeObjects.size(); ++i)
+	{
+		if ((m_InstanceProblems[i] & SceneHelperParticles) && m_SceneNodeObjects[i])
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': its particle system names no .ps file, so the instance group export names its instance after the node: give it "
+			            "its .ps file in 3ds Max.")
+			        .arg(fromUtf8(SCENELIB::nodeName(*m_SceneNodeObjects[i])))));
 	}
 	for (size_t i = 0; i < result.SceneNodes.size(); ++i)
 	{
@@ -3011,6 +3085,8 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	if (described)
 	{
 		std::vector<SSceneNode> nodesNow;
+		// (a rename can make the shape of an instance another than the node's own)
+		readInstances();
 		describeSceneNodes(nodesNow);
 		for (size_t i = 0; i < nodesNow.size(); ++i)
 		{
@@ -3810,6 +3886,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		mapNodes(m_Scene.Scene->container());
 		// the save holds the shared build
 		readSkeleton();
+		readInstances();
 		readSceneData();
 		// the scene read again has the properties and the names of the nodes as they were written
 		m_ScenePropsPending.clear();

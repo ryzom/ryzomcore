@@ -134,7 +134,14 @@ enum TSceneHelperKind
 	SceneHelperBoneScale = 0x20,
 	/// A node a mesh names as the pivot of its radial normals (NLSCENEPROPS::RadialNormal28..31): a line to each mesh
 	/// that names it; on a mesh whose pivot name names no node or several, the problem mark.
-	SceneHelperPivot = 0x40
+	SceneHelperPivot = 0x40,
+	/// A node the instance group export writes as an instance of a shape that is not its own (of a node with an instance
+	/// group name that MAXSCENE::isInstanceGroupInstance takes: a Dummy, or a node whose MAXSCENE::instanceShapeName is
+	/// not its name): its icon and the three axes of the node.
+	SceneHelperInstance = 0x80,
+	/// A particle system (MAXSCENE::isParticleSystemObject): its icon; on one whose object names no .ps file
+	/// (MAXSCENE::particleSystemFile), the problem mark.
+	SceneHelperParticles = 0x100
 };
 
 /// The marker of a node that is one by what its object is (a camera, a helper, a target); 0 for another kind.
@@ -155,6 +162,9 @@ struct SSceneHelper
 	/// The node at the far end of each line, where it is one (empty, or as many as Links): the view draws a line to the
 	/// middle of the shape of a node that has one, else to the place in Links.
 	std::vector<uint32> LinkNodes;
+	/// An instance (SceneHelperInstance): the tips of the X, Y and Z axes of its node, half a metre of the node's scale
+	/// from Position; empty for another marker, and for an instance whose place the walk of a skeleton gives.
+	std::vector<NLMISC::CVector> Axes;
 	bool Problem;
 
 	SSceneHelper()

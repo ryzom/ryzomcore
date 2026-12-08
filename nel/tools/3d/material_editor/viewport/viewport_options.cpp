@@ -140,6 +140,8 @@ const SShowCategoryText s_ShowCategories[ShowCategoryCount] = {
 	{ "bones",              "&Bones",                "The skeleton the skeleton export writes: the one node named Bip01 at any depth of the scene and every node under it, a line from each bone to each of its children and a mark at each joint, the root ringed in orange. They are drawn over the scene" },
 	{ "bone_scale",         "Bone Sc&ale References", "A line from every bone that takes its scale from another node (Bone Scale, with the extension of its name) to that node, in teal; a red question mark on a bone whose name with the extension names no node, or several. The export tools of this project do not read these: they are drawn as the file holds them" },
 	{ "pivots",             "Radial Nor&mal Pivots", "An icon on every node a mesh names as the pivot of its radial normals, with a line to each mesh that names it, in violet; a red question mark on a mesh whose pivot name names no node, or several. The export tools of this project do not read these: they are drawn as the file holds them" },
+	{ "instances",          "Instance Group &Helpers", "An icon in light blue with the three axes of the node (red, green and blue, half a metre at the scale of the node) on every node an instance group places as an instance of a shape that is not the node's own: a Dummy, a particle system, a flare, a node with an Instance shape. They are drawn over the scene" },
+	{ "particles",          "Par&ticle Systems",     "An orange icon where each particle system is: the view does not run them. A red question mark on one that names no .ps file. They are drawn over the scene" },
 };
 // clang-format on
 

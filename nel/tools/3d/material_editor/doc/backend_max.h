@@ -302,6 +302,10 @@ private:
 	/// The skeleton the skeleton export writes (m_SkeletonBones, m_SkeletonRoot), by the walk that export calls
 	/// (PMAX_RIG::walkSkeleton), under the shared build: the load before the nodes are described, and the reload of a save.
 	void readSkeleton();
+	/// The instances of instance groups and the particle systems of the scene (m_InstanceMarks, m_InstanceProblems,
+	/// m_ParticleFiles), asked of the functions the instance group export calls (MAXSCENE::isInstanceGroupInstance,
+	/// instanceShapeName, isParticleSystemObject, particleSystemFile), under the shared build: beside readSkeleton.
+	void readInstances();
 	/// The nodes of the scene as document data (load, under the shared build).
 	void readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes);
 	/// The zones of the patch nodes, built by the zone exporter's library as the zone process builds them; what
@@ -330,6 +334,12 @@ private:
 	/// a biped that is not under Bip01: the reference rigs of the bone scale), by the same walk from the top node of each
 	/// such tree (readSkeleton).
 	std::map<TSceneNodeId, NLMISC::CVector> m_TreePlaces;
+	/// Of each node (by its id - 1): its markers of an instance and of a particle system (SceneHelperInstance,
+	/// SceneHelperParticles), of those the ones with the problem mark (a particle system that names no .ps file), and the
+	/// .ps file of a particle system (readInstances).
+	std::vector<uint32> m_InstanceMarks;
+	std::vector<uint32> m_InstanceProblems;
+	std::vector<std::string> m_ParticleFiles;
 	/// Every reference by name the nodes hold, of the bone scale and of the radial normal pivots, as the file stores them
 	/// (NLSCENEPROPS::nodeNameReferences; node indices are ids - 1).
 	void boneScaleAndPivotReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const;

@@ -1166,6 +1166,8 @@ const SMarkerKind s_MarkerKinds[] = {
 	{ NLMTLDOC::SceneHelperBoneRoot, HelperBoneRoot, NLMISC::CRGBA(255, 150, 50) },
 	{ NLMTLDOC::SceneHelperBoneScale, HelperBoneScale, NLMISC::CRGBA(80, 205, 195) },
 	{ NLMTLDOC::SceneHelperPivot, HelperPivot, NLMISC::CRGBA(175, 125, 235) },
+	{ NLMTLDOC::SceneHelperInstance, HelperInstance, NLMISC::CRGBA(130, 195, 255) },
+	{ NLMTLDOC::SceneHelperParticles, HelperParticles, NLMISC::CRGBA(255, 165, 60) },
 };
 
 /// The categories of the view filter the markers of a mask are shown with
@@ -1641,6 +1643,7 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 					break;
 				}
 			}
+			helper.Axes = marker.Axes;
 			helper.Problem = marker.Problem;
 			helper.Color = kind.Color;
 			helpers.push_back(helper);

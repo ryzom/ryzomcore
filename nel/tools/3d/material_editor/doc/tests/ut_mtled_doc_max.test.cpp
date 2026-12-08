@@ -73,10 +73,12 @@
 #include "../../../pipeline_max/builtin/nel_objects.h"
 #include "../../../pipeline_max/builtin/node_impl.h"
 #include "../../../pipeline_max/builtin/param_block_2.h"
+#include "../../../pipeline_max_export_common/appdata_util.h"
 #include "../../../pipeline_max_export_common/biped_rig.h"
 #include "../../../pipeline_max_export_common/export_ids.h"
 #include "../../../pipeline_max_export_common/max_scene.h"
 #include "../../../pipeline_max_export_common/node_props.h"
+#include "../../../pipeline_max_export_common/xref_resolve.h"
 #include "../../../pipeline_max_export_shape/material_build.h"
 #include "../../../pipeline_max_export_shape/material_scene.h"
 #include "../../../pipeline_max_export_shape/max_shape_build.h"
@@ -766,6 +768,125 @@ TEST_F(CUTMtledDocMaxCorpus, TheBonesAreThoseOfTheSkeletonExport)
 	for (const SProblem &message : doc->messages())
 		said += message.Text.contains(QString("%1 nodes are named as parts of a skeleton, but the file has no node named Bip01: the skeleton export writes nothing").arg(parts)) ? 1 : 0;
 	EXPECT_EQ(1u, said);
+	session.close(doc);
+}
+
+// The instances of the view are those the instance group export writes as instances of a shape that is not their own,
+// and the particle systems those it reads as such, asked of the functions that export calls (MAXSCENE, the XRef objects
+// through XREFRESOLVE): in a room of the Zorai, a mesh with an Instance shape, two Dummies and a particle system, three of
+// them XRef objects. Each is placed, an instance with the three axes of its node. A copy whose particle system names no
+// file: the problem mark, its Export line and the load say it
+TEST_F(CUTMtledDocMaxCorpus, TheInstancesAreThoseOfTheInstanceGroupExport)
+{
+	const char *room = "stuff/zorai/decors/constructions/salle_npc/zo_bt_piece_npc.max";
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, room);
+	ASSERT_TRUE(doc);
+	const CMaxBackend *backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+
+	// what the export takes, on the file read here (the load configured the resolution of the XRef objects)
+	std::set<std::string> instances, particles;
+	std::string particleName;
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(m_Graphics + room, err)) << err;
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		{
+			PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(container->getByStorageIndex(i));
+			if (!node)
+				continue;
+			const std::string name = ucstring(node->userName()).toUtf8();
+			if (!APPDATA::getScriptAppDataStr(node, NEL3D_APPDATA_IGNAME, "").empty() && MAXSCENE::isInstanceGroupInstance(*node)
+			    && (MAXSCENE::isDummy(*node) || MAXSCENE::instanceShapeName(*node) != name))
+				instances.insert(name);
+			if (MAXSCENE::isParticleSystemObject(XREFRESOLVE::baseObjectOf(*node)))
+			{
+				particles.insert(name);
+				particleName = name;
+			}
+		}
+	}
+	EXPECT_EQ(4u, instances.size()) << "a mesh with an Instance shape, two Dummies, a particle system";
+	ASSERT_EQ(1u, particles.size());
+	EXPECT_EQ(1u, instances.count(particleName)) << "a particle system is an instance of its .ps";
+
+	uint marked = 0;
+	TSceneNodeId particleNode = NoSceneNode;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const SSceneNode *n = doc->sceneNode(id);
+		const std::string name = toUtf8(n->Name);
+		EXPECT_EQ(instances.count(name) != 0, (n->Helpers & SceneHelperInstance) != 0) << name;
+		EXPECT_EQ(particles.count(name) != 0, (n->Helpers & SceneHelperParticles) != 0) << name;
+		EXPECT_EQ(0u, n->HelperProblems) << name;
+		marked += (n->Helpers & SceneHelperInstance) ? 1 : 0;
+		if (n->Helpers & SceneHelperParticles)
+		{
+			particleNode = id;
+			EXPECT_TRUE(n->ExportText.contains("a particle system of '") && n->ExportText.contains("zo_acc_ascenseur.ps'")) << toUtf8(n->ExportText);
+		}
+	}
+	EXPECT_EQ(4u, marked);
+	ASSERT_NE(NoSceneNode, particleNode);
+	uint instanceHelpers = 0, particleHelpers = 0;
+	for (const SSceneHelper &helper : backend->sceneHelpers())
+	{
+		if (helper.Kind == SceneHelperInstance)
+		{
+			++instanceHelpers;
+			ASSERT_EQ(3u, helper.Axes.size()) << "the three axes of the node";
+			for (const NLMISC::CVector &tip : helper.Axes)
+				EXPECT_GT((tip - helper.Position).norm(), 0.f);
+		}
+		if (helper.Kind == SceneHelperParticles)
+		{
+			++particleHelpers;
+			EXPECT_FALSE(helper.Problem);
+			EXPECT_EQ((uint32)particleNode, helper.Node);
+		}
+	}
+	EXPECT_EQ(4u, instanceHelpers);
+	EXPECT_EQ(1u, particleHelpers);
+	session.close(doc);
+
+	// the particle system without its file: the problem mark, said on its node and by the load
+	CScratchDir scratch("doc_max_ps_without_file");
+	const std::string copy = scratch.dir() + "ps_without_file.max";
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(m_Graphics + room, err)) << err;
+		PIPELINE::MAX::BUILTIN::CNelParticleSystem *system = nullptr;
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		for (uint32 i = 0; i < container->storageObjectCount() && !system; ++i)
+			system = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelParticleSystem *>(container->getByStorageIndex(i));
+		ASSERT_TRUE(system);
+		ASSERT_TRUE(system->setFileName("", err)) << err;
+		ASSERT_TRUE(file.saveCopy(copy, err)) << err;
+	}
+	doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	const SSceneNode *system = nullptr;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+		if (doc->sceneNode(id)->Helpers & SceneHelperParticles)
+			system = doc->sceneNode(id);
+	ASSERT_TRUE(system);
+	EXPECT_EQ((uint32)SceneHelperParticles, system->HelperProblems);
+	EXPECT_TRUE(system->ExportText.contains("a particle system that names no .ps file")) << toUtf8(system->ExportText);
+	bool marked2 = false;
+	for (const SSceneHelper &helper : backend->sceneHelpers())
+		marked2 = marked2 || (helper.Kind == SceneHelperParticles && helper.Problem && helper.Node == (uint32)system->Id);
+	EXPECT_TRUE(marked2) << "the problem mark";
+	uint loadSaid = 0;
+	for (const SProblem &message : doc->messages())
+		loadSaid += message.Text.contains(QString("Node '%1': its particle system names no .ps file").arg(system->Name)) ? 1 : 0;
+	EXPECT_EQ(1u, loadSaid);
 	session.close(doc);
 }
 
