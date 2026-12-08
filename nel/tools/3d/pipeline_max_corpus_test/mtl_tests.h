@@ -66,6 +66,18 @@ int layoutCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, P
 /// convert_census.cpp
 int convertCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
 
+/// --mtl-convert-test: the builders of a NeL Material and of its blocks against the materials the file
+/// stores, and Standard materials of the file put under new NeL Materials, read back from the streams a save
+/// writes and taken off again to the streams of the file (lines "C "; "C result=ok ..." or "C result=fail
+/// what=..."). Returns 0 on success. convert_test.cpp
+int convertTest(const std::string &maxFile, bool verbose);
+
+/// --directories-writeback-test: whether the class directory and the Config of the file, parsed and written as a
+/// save that adds a class entry or a definition writes them, give the stored streams back (CMaxDocument::
+/// directoriesWriteBack; lines "W writeback same|classdirectory|config", with "W why ..." for a difference).
+/// Returns 0, or 1 when the file could not be loaded. convert_test.cpp
+int directoriesTest(const std::string &maxFile, bool verbose);
+
 /// --object-dump: print the streams, the directories, the stored script definitions and every object
 /// of a file with its chunks, application data entries and references, as text for comparing two saves
 /// (--verbose: every byte of a chunk instead of its first 40). Returns 0, or 1 when the file could not

@@ -501,7 +501,9 @@ int convertCensus(const std::string &maxFile, CStorageOleIn &in, CSceneClassRegi
 		if (dynamic_cast<CNelMaterial *>(objects[i]) || dynamic_cast<CMultiMtl *>(objects[i])) continue;
 		const bool standard = dynamic_cast<CStdMat2 *>(objects[i]) != nullptr;
 		if (standard) ++standards;
-		lines.add(std::string("material class=") + raw.ClassName + " users=" + SUses::of(uses, raws, objects[i], nullptr));
+		// (a chunk 0x21b0 names the custom attribute container of a material: a material of a sample slot has one)
+		lines.add(std::string("material class=") + raw.ClassName + " users=" + SUses::of(uses, raws, objects[i], nullptr)
+		    + " customattributes=" + (raw.Chunks.count(0x21b0) ? "1" : "0"));
 	}
 	lines.add(NLMISC::toString("file nelmaterials=%s standards=%s version=%04x", nelMaterials ? "some" : "none", standards ? "some" : "none", (uint32)scene.version()));
 	lines.print();

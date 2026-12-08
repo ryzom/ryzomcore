@@ -2450,6 +2450,8 @@ int main(int argc, char **argv)
 	bool doNelCensus = false;
 	bool doLayoutCensus = false;
 	bool doConvertCensus = false;
+	bool doConvertTest = false;
+	bool doDirectoriesTest = false;
 	bool doObjectDump = false;
 	bool doTextCensus = false;
 	bool doAppDataStructural = false;
@@ -2490,6 +2492,8 @@ int main(int argc, char **argv)
 		else if (a == "--nel-census") doNelCensus = true;
 		else if (a == "--layout-census") doLayoutCensus = true;
 		else if (a == "--mtl-convert-census") doConvertCensus = true;
+		else if (a == "--mtl-convert-test") doConvertTest = true;
+		else if (a == "--directories-writeback-test") doDirectoriesTest = true;
 		else if (a == "--object-dump") doObjectDump = true;
 		else if (a == "--text-census") doTextCensus = true;
 		else if (a == "--appdata-structural-test") doAppDataStructural = true;
@@ -2535,6 +2539,10 @@ int main(int argc, char **argv)
 		NLMISC::CApplicationContext appContext;
 		return nelWriteSamples(maxFile, tempPrefix);
 	}
+	if (doConvertTest)
+		return convertTest(maxFile, verbose);
+	if (doDirectoriesTest)
+		return directoriesTest(maxFile, verbose);
 	if (doMtlNullSave || doMtlEditTest)
 	{
 		if (tempDir.empty())
