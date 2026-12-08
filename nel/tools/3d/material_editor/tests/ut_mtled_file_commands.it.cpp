@@ -463,6 +463,53 @@ TEST_F(CFileCommandsTest, aSceneChangedOnDiskIsNotExportedNorSavedAsGltfUntilItI
 	    << commands()->exportAction()->statusTip().toStdString();
 }
 
+TEST_F(CFileCommandsTest, aGltfOfTheConverterTheExportCannotReadIsNotExported)
+{
+	// a glTF of the .max converter with a buffer file that is not there (named by a bufferView no accessor uses: the view
+	// reads the model): Export Scene is disabled with the reason as its status tip, before a folder is chosen
+	const QString model = m_Fixture.Project.writeGltfModel("props/quads.gltf");
+	QString text;
+	{
+		QFile in(model);
+		ASSERT_TRUE(in.open(QIODevice::ReadOnly));
+		text = QString::fromUtf8(in.readAll());
+	}
+	const std::pair<QString, QString> edits[] = {
+		{ "\"asset\":{\"version\":\"2.0\"}", "\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"quads.max\"}}" },
+		{ "\"}],\"bufferViews\":[", "\"},{\"byteLength\":4,\"uri\":\"extra.bin\"}],\"bufferViews\":[" },
+		{ "\"byteLength\":12}],", "\"byteLength\":12},{\"buffer\":1,\"byteLength\":4}]," },
+	};
+	for (const std::pair<QString, QString> &e : edits)
+	{
+		ASSERT_EQ(1, text.count(e.first)) << e.first.toStdString();
+		text.replace(e.first, e.second);
+	}
+	{
+		QFile out(model);
+		ASSERT_TRUE(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		out.write(text.toUtf8());
+	}
+	ASSERT_TRUE(startWith("props/quads.gltf", false));
+	CSceneFileCommands *c = commands();
+	const QString extra = QFileInfo(m_Fixture.document()->path()).path() + "/extra.bin";
+	const QString reason = QString("quads.gltf is not exported: the export cannot read it: buffer 1 is the file '%1', which is not there: put the .bin the converter "
+	                               "wrote beside the file.")
+	                           .arg(extra);
+	for (QAction *a : { c->exportAction(), c->exportLightmapsAction() })
+	{
+		EXPECT_FALSE(a->isEnabled()) << a->text().toStdString();
+		EXPECT_EQ(reason.toStdString(), a->statusTip().toStdString());
+	}
+	// the buffer put there: the command follows it (the model file is the same)
+	{
+		QFile bin(extra);
+		ASSERT_TRUE(bin.open(QIODevice::WriteOnly));
+		bin.write(QByteArray(4, '\0'));
+	}
+	c->updateActions();
+	EXPECT_TRUE(c->exportAction()->isEnabled()) << c->exportAction()->statusTip().toStdString();
+}
+
 TEST_F(CFileCommandsTest, aModelIsNotSavedWhileItsExportReadsIt)
 {
 	m_Fixture.Project.writeGltfModel("props/quads.gltf");

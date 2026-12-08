@@ -30,6 +30,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -295,7 +296,11 @@ bool CSceneFileCommands::canSaveAsGltf(QString &reason) const
 QString CSceneFileCommands::saveAsSuffix() const
 {
 	CDocument *d = document();
-	return d && QFileInfo(d->path()).suffix().compare("glb", Qt::CaseInsensitive) == 0 ? QString("glb") : QString("gltf");
+	if (!d || !isGltfName(d->path()))
+		return "gltf";
+	// the copy is the kind of glTF the model is, by its bytes (a .glb starts with "glTF"), whatever its name says
+	QFile file(d->path());
+	return file.open(QIODevice::ReadOnly) && file.read(4) == "glTF" ? QString("glb") : QString("gltf");
 }
 
 bool CSceneFileCommands::canSaveNelData(bool inFile, QString &reason) const
@@ -385,7 +390,9 @@ bool CSceneFileCommands::canExport(bool lightmaps, QString &reason) const
 	{
 		m_ContentKey = key;
 		m_ContentError.clear();
-		if (!exportContentOf(*d, m_Content, m_ContentError))
+		// (what the export cannot read of a glTF of the converter may lie in a file it names: read again each time, so that
+		// the command follows a buffer put right)
+		if (!exportContentOf(*d, m_Content, m_ContentError) || !m_Content.ConverterProblem.isEmpty())
 			m_ContentKey.clear();
 	}
 	if (!m_ContentError.isEmpty())
@@ -397,7 +404,8 @@ bool CSceneFileCommands::canExport(bool lightmaps, QString &reason) const
 	content.TextureFolders.clear();
 	SExportPlan plan;
 	// the refusals that come before the plan reads the build workspace
-	if (!content.UnusableNames.isEmpty() || !content.NodeProblems.isEmpty() || (lightmaps && d->kind() == DocumentAssimp && !content.LightmapScene))
+	if (!content.UnusableNames.isEmpty() || !content.NodeProblems.isEmpty() || !content.ConverterProblem.isEmpty()
+	    || (lightmaps && d->kind() == DocumentAssimp && !content.LightmapScene))
 		return planSceneExport(content, lightmaps, plan, reason);
 	return true;
 }

@@ -45,6 +45,12 @@
 #include "../../nel_gltf/gltf_json_patch.h"
 #include "../../nel_gltf/json_value.h"
 
+#ifdef NL_MTLED_WITH_ASSIMP
+#include "model_file_access.h"
+
+#include "../../mesh_utils/gltf_nel_scene.h"
+#endif
+
 #ifdef NL_MTLED_WITH_MAX
 #include "landscape.h"
 
@@ -259,30 +265,40 @@ bool exportContentOf(const CDocument &document, SExportContent &content, QString
 	content.TextureFolders = session->textureFolders();
 	if (content.Kind == DocumentAssimp)
 	{
-		// a glTF of the .max converter takes the exact route of mesh_export (a .gltf only)
-		if (QFileInfo(content.File).suffix().compare("gltf", Qt::CaseInsensitive) == 0)
+		// a glTF of the .max converter takes the exact route of mesh_export: told by the check mesh_export goes by (a
+		// .gltf or a .glb, by its bytes)
+#ifdef NL_MTLED_WITH_ASSIMP
+		const QString suffix = QFileInfo(content.File).suffix().toLower();
+		std::string bytes;
+		SNelGltfCheck check;
+		if ((suffix == "gltf" || suffix == "glb") && readFileBytes(content.File.toUtf8().constData(), bytes))
 		{
-			std::string bytes, json, err;
+			// (the buffer files a .gltf names looked for through the rule of the import, as at the load)
+			const CModelFileAccess access(content.File, content.Graphics);
+			checkNelGltfBytes(content.File.toUtf8().constData(), bytes, check, &access);
+		}
+		if (check.Mark == NelGltfMarked)
+		{
+			std::string json, err;
 			NLGLTF::CJsonValue root;
-			if (readFileBytes(content.File.toUtf8().constData(), bytes) && NLGLTF::gltfJsonText(bytes, json, err) && root.parse(json, &err))
+			content.ConverterGltf = true;
+			content.ConverterProblem = QString::fromUtf8(check.Problem.c_str());
+			// (the JSON the check read, with the mark in its asset extras)
+			const NLGLTF::CJsonValue *asset = NLGLTF::gltfJsonText(bytes, json, err) && root.parse(json, &err) ? root.get("asset") : nullptr;
+			const NLGLTF::CJsonValue *extras = asset ? asset->get("extras") : nullptr;
+			if (extras && extras->isObject())
 			{
-				const NLGLTF::CJsonValue *asset = root.get("asset");
-				const NLGLTF::CJsonValue *extras = asset ? asset->get("extras") : nullptr;
-				content.ConverterGltf = extras && extras->isObject() && extras->get("nel_source");
-				const NLGLTF::CJsonValue *scene = content.ConverterGltf ? extras->get("nel_lmscene") : nullptr;
+				const NLGLTF::CJsonValue *scene = extras->get("nel_lmscene");
 				content.LightmapScene = scene && scene->isObject();
-				if (content.ConverterGltf)
-				{
-					content.ConverterLayout = (int)extras->getInt("nel_layout", 1);
-					const NLGLTF::CJsonValue *shapeAnims = extras->get("nel_shape_anims");
-					content.ShapeAnimations = shapeAnims && shapeAnims->isArray() && shapeAnims->size() != 0;
-				}
+				content.ConverterLayout = (int)extras->getInt("nel_layout", 1);
+				const NLGLTF::CJsonValue *shapeAnims = extras->get("nel_shape_anims");
+				content.ShapeAnimations = shapeAnims && shapeAnims->isArray() && shapeAnims->size() != 0;
 				if (content.LightmapScene)
 					content.LightmapSceneName = QString::fromUtf8(scene->getString("name", std::string()).c_str());
-				if (content.ConverterGltf)
-					checkConvertedNames(root, content.UnusableNames);
+				checkConvertedNames(root, content.UnusableNames);
 			}
 		}
+#endif
 		// a node that gives no shape makes mesh_export refuse the model (a converted glTF takes another route)
 		if (!content.ConverterGltf)
 		{
@@ -473,6 +489,11 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 	if (!content.NodeProblems.isEmpty())
 	{
 		error = QString("%1 is not exported: %2").arg(info.fileName(), content.NodeProblems.join(" "));
+		return false;
+	}
+	if (!content.ConverterProblem.isEmpty())
+	{
+		error = QString("%1 is not exported: the export cannot read it: %2.").arg(info.fileName(), content.ConverterProblem);
 		return false;
 	}
 	if (content.Kind == DocumentAssimp)

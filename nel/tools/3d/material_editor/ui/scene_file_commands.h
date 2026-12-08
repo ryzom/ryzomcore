@@ -93,7 +93,8 @@ public:
 
 	// --- what the commands do, without a dialog (the endpoint and the tests)
 	bool canSaveAsGltf(QString &reason) const;
-	/// The suffix of the glTF Save As writes for the scene: "glb" for a .glb, else "gltf".
+	/// The suffix of the glTF Save As writes for the scene: "glb" for a binary glTF (told by its bytes, as every reader
+	/// of a glTF tells one: a binary glTF named .gltf is one), else "gltf".
 	QString saveAsSuffix() const;
 	enum TStart
 	{

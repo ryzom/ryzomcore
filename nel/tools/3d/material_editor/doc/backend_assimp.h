@@ -253,8 +253,8 @@ private:
 	/// The material the built keys written for the parameters hold: as the shape process builds them for
 	/// the place (a glTF of the .max converter: as the shape exporter does, lightmaps with their shader).
 	bool buildForStorage(const NLMTL::CMaterialParams &params, NL3D::CMaterial &material, std::vector<std::string> &errors) const;
-	/// Reads the model's own NeL data from its bytes (m_ModelBytes): m_InFile, m_NelSource,
-	/// m_FileUnwritable, m_FileMaterialProblems, m_LightmapMaterials.
+	/// Reads the model's own NeL data from its bytes (m_ModelBytes): m_InFile, m_NelSource (with m_NelGltfProblem,
+	/// m_NelGltfWarnings and m_NameMismatch), m_FileUnwritable, m_FileMaterialProblems, m_LightmapMaterials.
 	void readModelFile();
 	/// The material index of a top-level node (its id - 1).
 	static uint indexOf(TNodeId id) { return (uint)(id - 1); }
@@ -283,8 +283,15 @@ private:
 	std::string m_Path;
 	std::string m_SidecarPath;
 	SFileStamp m_ModelStamp;
-	/// The model is a glTF the .max converter wrote: its materials are in its own extras.
+	/// The model is a glTF the .max converter wrote: its materials are in its own extras. Told by the check the export
+	/// goes by (checkNelGltfBytes of mesh_utils), which also gives:
 	bool m_NelSource;
+	/// what the export cannot read of such a file (its container, its buffers), empty when it reads it;
+	std::string m_NelGltfProblem;
+	/// what it reads of it in a way the format does not quite give (SNelGltfCheck::Warnings);
+	std::vector<std::string> m_NelGltfWarnings;
+	/// a name of such a file that does not fit its bytes (a binary glTF named .gltf), empty when it fits.
+	std::string m_NameMismatch;
 	SSidecarContent m_Sidecar;
 	/// The import reads the model's sidecar (its node properties) as the shape process does
 	bool m_UseModelSidecar = true;

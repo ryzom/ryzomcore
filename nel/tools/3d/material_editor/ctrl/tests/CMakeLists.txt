@@ -15,6 +15,7 @@ add_test_executable(nl_material_editor_ctrl_test
   ctrl_test_support.cpp
   ctrl_test_support.h
   ut_mtled_ctrl.it.cpp
+  ut_mtled_ctrl_glb.it.cpp
   ut_mtled_ctrl_ui.it.cpp
   ut_mtled_ctrl_process.it.cpp
   ${MTLED_SHELL_TESTS}/integration_support.cpp

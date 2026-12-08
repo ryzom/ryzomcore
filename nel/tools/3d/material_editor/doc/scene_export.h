@@ -67,9 +67,13 @@ struct SExportContent
 	QString Root;
 	QString Graphics;
 	QStringList TextureFolders;
-	/// A glTF written by the .max converter (asset.extras.nel_source), and whether it carries a lightmap scene.
+	/// A glTF written by the .max converter (asset.extras.nel_source, as mesh_export tells one: a .gltf or a .glb), and
+	/// whether it carries a lightmap scene.
 	bool ConverterGltf = false;
 	bool LightmapScene = false;
+	/// Of such a glTF: what mesh_export cannot read of it (its container, its buffers), which makes the export refuse
+	/// it; empty when it reads it.
+	QString ConverterProblem;
 	/// Of such a glTF: the layout of its NeL data (asset.extras.nel_layout, 1 for a file without it), and whether it
 	/// carries default animations of its objects (nel_shape_anims). A converter of the third layout writes them for
 	/// every object flagged for automatic animation; one of before wrote none, whatever the scene has.

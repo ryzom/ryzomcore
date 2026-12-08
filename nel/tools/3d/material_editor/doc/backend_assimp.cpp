@@ -54,6 +54,7 @@
 #include "gltf_files.h"
 #include "param_diff.h"
 
+#include "../../mesh_utils/gltf_nel_scene.h"
 #include "../../mesh_utils/material_sidecar.h"
 #include "../../mesh_utils/model_extras.h"
 #include "../../mesh_utils/nel_sidecar.h"
@@ -402,12 +403,22 @@ const SSidecarEntry *CAssimpBackend::inFileEntry(uint index) const
 void CAssimpBackend::readModelFile()
 {
 	m_InFile = SSidecarContent();
-	m_NelSource = false;
 	m_FileUnwritable.clear();
 	m_FileMaterialProblems.clear();
 	m_MeshesProblem.clear();
 	m_PrimitiveProblems.clear();
 	m_LightmapMaterials.clear();
+	// a glTF of the converter as the export tells one, with what it cannot read of it (the buffer files a .gltf names
+	// looked for through the rule of the import)
+	{
+		const CModelFileAccess access(fromUtf8(m_Path), m_Context.Graphics);
+		SNelGltfCheck check;
+		checkNelGltfBytes(m_Path, m_ModelBytes, check, &access);
+		m_NelSource = check.Mark == NelGltfMarked;
+		m_NelGltfProblem = m_NelSource ? check.Problem : std::string();
+		m_NelGltfWarnings = check.Warnings;
+		m_NameMismatch = check.NameMismatch;
+	}
 	const std::string where = "the model '" + m_Path + "'";
 	std::string json, err;
 	if (!NLGLTF::gltfJsonText(m_ModelBytes, json, err))
@@ -425,9 +436,6 @@ void CAssimpBackend::readModelFile()
 		m_InFile.Errors.push_back(where + " is not a glTF JSON object (" + (err.empty() ? std::string("not an object") : err) + "): repair it");
 		return;
 	}
-	const NLGLTF::CJsonValue *asset = root.get("asset");
-	const NLGLTF::CJsonValue *assetExtras = asset ? asset->get("extras") : nullptr;
-	m_NelSource = assetExtras && assetExtras->isObject() && assetExtras->get("nel_source");
 	parseModelMaterials(root, where, m_InFile);
 	// what the edits of the extras can write into
 	NLGLTF::CGltfExtrasPatch patch;
@@ -921,6 +929,9 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_Path = toUtf8(context.Path);
 	m_SidecarPath = sidecarPathOf(m_Path);
 	m_NelSource = false;
+	m_NelGltfProblem.clear();
+	m_NelGltfWarnings.clear();
+	m_NameMismatch.clear();
 	m_Sidecar = SSidecarContent();
 	m_KeptEntries.clear();
 	m_SidecarDifferences.clear();
@@ -970,6 +981,13 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 		result.Messages.push_back(SProblem(SeverityInfo, ProblemLoad,
 		    "This glTF was saved from a .max file: its export reads the NeL data in the "
 		    "file itself. Edits are saved into the file."));
+		// what the export says of the file, by the check it goes by
+		if (!m_NameMismatch.empty())
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, QString("'%1': %2.").arg(fileNameOf(m_Path), fromUtf8(m_NameMismatch))));
+		for (const std::string &warning : m_NelGltfWarnings)
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, QString("The export reads this glTF with a warning: %1.").arg(fromUtf8(warning))));
+		if (!m_NelGltfProblem.empty())
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, QString("The export of this glTF fails: %1.").arg(fromUtf8(m_NelGltfProblem))));
 		if (QFileInfo::exists(result.SidecarPath))
 			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("The sidecar '%1' is not used: the export of a glTF saved from a .max file reads no sidecar.").arg(result.SidecarPath),
@@ -2638,6 +2656,8 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 		return false;
 	}
 	QString mismatch;
+	// what the export refused the file for before the save and still refuses the written file for (the note of the save)
+	QString stillRefused;
 	if (modelChanged)
 	{
 		std::string json;
@@ -2664,6 +2684,26 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			std::vector<std::string> told;
 			if (!readModelExtrasBytes(newModel, m_Path, extras, quiet, m_Path, &told))
 				mismatch = QString("the export refuses the written file (%1)").arg(fromUtf8(told.empty() ? std::string() : told.back()));
+		}
+		if (mismatch.isEmpty() && m_NelSource)
+		{
+			// a glTF of the converter: the export still takes the written file as one, and refuses it for nothing the save
+			// changed. The file as it is and the written one are checked with the same rule, the buffer files as they are
+			// now (those of a copy are written after it, beside it): what the export refused the file for already does not
+			// refuse the save, and the note of the save says it. (The container of a written .glb is held to the format
+			// above: what is left is of the buffers, which a save does not change.)
+			const CModelFileAccess access(model, m_Context.Graphics);
+			SNelGltfCheck before, after;
+			checkNelGltfBytes(m_Path, m_ModelBytes, before, &access);
+			checkNelGltfBytes(m_Path, newModel, after, &access);
+			if (after.Mark != NelGltfMarked)
+				mismatch = "the export no longer takes the written file for a glTF saved from a .max file";
+			else if (!after.Problem.empty() && before.Problem.empty())
+				mismatch = QString("the export refuses the written file (%1)").arg(fromUtf8(after.Problem));
+			else if (!after.Problem.empty())
+				stillRefused = before.Problem == m_NelGltfProblem
+				    ? QString("The export of this glTF still fails: %1.").arg(fromUtf8(after.Problem))
+				    : QString("The export of this glTF fails now, for a file it names that changed on disk since it was opened: %1.").arg(fromUtf8(after.Problem));
 		}
 		for (size_t i = 0; i < back.Entries.size() && mismatch.isEmpty(); ++i)
 		{
@@ -2760,6 +2800,8 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 	{
 		if (!movedInFile.empty())
 			m_SaveNotes << movedKeysNote(document, QFileInfo(fromUtf8(m_CopyTarget)).fileName(), movedInFile);
+		if (!stillRefused.isEmpty())
+			m_SaveNotes << stillRefused;
 		return writeCopyFiles(modelChanged ? newModel : m_ModelBytes, error);
 	}
 
@@ -2959,6 +3001,8 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 		m_SaveNotes << movedKeysNote(document, fileNameOf(m_Path), movedInFile);
 	if (!movedInSidecar.empty() && sidecarChanged && !deleteSidecar)
 		m_SaveNotes << movedKeysNote(document, target.fileName(), movedInSidecar);
+	if (!stillRefused.isEmpty())
+		m_SaveNotes << stillRefused;
 	m_SavedStorage = m_Storage;
 	bool fileHas = false;
 	for (size_t e = 0; e < m_InFile.Entries.size(); ++e)

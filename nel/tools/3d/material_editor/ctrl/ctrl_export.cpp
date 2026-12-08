@@ -486,7 +486,7 @@ void registerExportMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "doc.export_cancel", "Cancels the export or Save As glTF that runs: the tool is stopped and nothing of it is written. Privileged.", CSchema(),
 	    MethodPrivileged, [c](CCtrlCall &call) { methodExportCancel(*c, call); });
 	addMethod(ctrl, "doc.save_as", "Save As glTF: writes the scene as a glTF with its NeL data inside at path (absolute, or relative to the graphics folder; a .gltf, a .glb for a "
-	                               ".glb model) and opens it in place of the scene, whose undo history does not carry over. A .max file is converted from the file on disk "
+	                               "binary glTF, whatever its name) and opens it in place of the scene, whose undo history does not carry over. A .max file is converted from the file on disk "
 	                               "(refused while it has unsaved edits: doc.save first), a glTF is copied with the edits of its materials. Refused: a scene whose files "
 	                               "changed on disk, an existing file without overwrite, the open file itself, a file the editor would not open, a read-only target, a "
 	                               "sidecar beside the target. Answers when the new file is open (with notes: what the conversion said of the file), or after "

@@ -15,6 +15,7 @@ add_test_executable(nl_material_editor_doc_test
   ut_mtled_doc_assimp.test.cpp
   ut_mtled_doc_commands.test.cpp
   ut_mtled_doc_export.test.cpp
+  ut_mtled_doc_glb.test.cpp
   ut_mtled_doc_infile.test.cpp
   ut_mtled_doc_max.test.cpp
   ut_mtled_doc_max_audit.test.cpp
