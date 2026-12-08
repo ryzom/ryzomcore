@@ -28,6 +28,7 @@
 #include <nel/misc/common.h>
 #include <nel/misc/debug.h>
 #include <nel/misc/displayer.h>
+#include <nel/misc/mem_stream.h>
 #include <nel/misc/plane.h>
 #include <nel/misc/time_nl.h>
 
@@ -47,9 +48,11 @@
 #include <nel/3d/meshvp_wind_tree.h>
 #include <nel/3d/occlusion_query.h>
 #include <nel/3d/primitive_profile.h>
+#include <nel/3d/register_3d.h>
 #include <nel/3d/scene.h>
 #include <nel/3d/scene_user.h>
 #include <nel/3d/scissor.h>
+#include <nel/3d/shape.h>
 #include <nel/3d/shape_bank.h>
 #include <nel/3d/texture_blank.h>
 #include <nel/3d/texture_cube.h>
@@ -4930,6 +4933,174 @@ void testMultiLodCountBeyondLastLevel(CDriverIT<D> &)
 	}
 }
 
+/// A multi LOD mesh of these levels whose level `slot` has no mesh, as a file can hold one (CMeshMultiLod::build gives
+/// every level a mesh): the shape written, then read back with no mesh in place of the one of that level. In the file
+/// the mesh of a level is followed by the 21 bytes of its numbers, then by every later level whole: its version, its
+/// mesh and its numbers (CMeshSlot::serial). The bytes replaced are checked to be the mesh of the level, as written alone.
+CMeshMultiLod *lodShapeWithoutMesh(const SLodLevel *levels, uint count, uint slot, std::string &error)
+{
+	// (the classes a shape file names)
+	registerSerial3d();
+	CMeshMultiLod *built = lodShape(levels, count);
+	CMemStream shapeBytes(false);
+	{
+		CShapeStream stream(built);
+		stream.serial(shapeBytes);
+	}
+	// each mesh as a pointer of its own takes as many bytes as in the shape (every id is a uint64)
+	const uint32 numbers = 5 * sizeof(float) + sizeof(uint8);
+	std::vector<uint32> meshLength(count);
+	std::vector<uint8> meshBytes;
+	for (uint l = 0; l < count; ++l)
+	{
+		bool coarse;
+		IMeshGeom *geom = built->getSlotMesh(l, coarse);
+		CMemStream alone(false);
+		alone.serialPolyPtr(geom);
+		meshLength[l] = alone.length();
+		if (l == slot)
+			meshBytes.assign(alone.buffer(), alone.buffer() + alone.length());
+	}
+	delete built;
+	uint32 after = numbers;
+	for (uint l = slot + 1; l < count; ++l)
+		after += 1 + meshLength[l] + numbers;
+	const uint32 total = shapeBytes.length();
+	if (total < after + meshLength[slot] || meshLength[slot] <= sizeof(uint64))
+	{
+		error = "the shape is shorter than its levels";
+		return nullptr;
+	}
+	const uint32 at = total - after - meshLength[slot];
+	const uint8 *bytes = shapeBytes.buffer();
+	// past the id: the class name and the mesh itself
+	if (memcmp(bytes + at + sizeof(uint64), &meshBytes[sizeof(uint64)], meshLength[slot] - sizeof(uint64)) != 0)
+	{
+		error = "the bytes to replace are not the mesh of the level";
+		return nullptr;
+	}
+	IMeshGeom *none = nullptr;
+	CMemStream nothing(false);
+	nothing.serialPolyPtr(none);
+	std::vector<uint8> damaged(bytes, bytes + at);
+	damaged.insert(damaged.end(), nothing.buffer(), nothing.buffer() + nothing.length());
+	damaged.insert(damaged.end(), bytes + total - after, bytes + total);
+	CMemStream in(true);
+	in.fill(&damaged[0], (uint32)damaged.size());
+	CShapeStream read;
+	try
+	{
+		read.serial(in);
+	}
+	catch (const Exception &e)
+	{
+		error = std::string("the shape does not read back: ") + e.what();
+		return nullptr;
+	}
+	CMeshMultiLod *mesh = dynamic_cast<CMeshMultiLod *>(read.getShapePointer());
+	if (!mesh)
+	{
+		delete read.getShapePointer();
+		error = "the shape read back is no multi LOD mesh";
+	}
+	return mesh;
+}
+
+// A level without a mesh draws nothing. A file can hold a multi LOD mesh one of whose levels has none: an instance draws
+// nothing of that level when it is told to draw it with both passes kept (the bypass of the LOD flags), when it is
+// faded and the load balancing chooses that level for the distance, and when a short budget chooses that level in its
+// blend zone while the next level blends in, which is then drawn alone. The render of the first and the last case is
+// also profiled. In a process of its own.
+template <TTestDriver D>
+void testMultiLodSlotWithoutMesh(CDriverIT<D> &)
+{
+#ifdef NL_OS_WINDOWS
+	const TOwnProcess own = runInOwnProcess(testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(), "multiLodSlotWithoutMesh");
+	if (own == SkippedElsewhere)
+		GTEST_SKIP() << "skipped in its own process";
+	if (own == RanElsewhere)
+		return;
+	// a fault ends this process, and fails the test, without a dialog
+	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	CLogCapture &log = CDriverIT<D>::s_Driver->log();
+	const uint8 blend = (uint8)(s_LodBlendIn | s_LodBlendOut | s_LodOpaque);
+	std::string error;
+	bool coarse;
+	CBitmap picture;
+	uint left, right;
+
+	// two levels, the second without a mesh; the first on the left
+	{
+		const SLodLevel levels[2] = { { 4, 10.f, 5.f, blend, -0.7f }, { 2, 20.f, 5.f, blend, 0.7f } };
+		CMeshMultiLod *mesh = lodShapeWithoutMesh(levels, 2, 1, error);
+		ASSERT_TRUE(mesh != nullptr) << error;
+		ASSERT_EQ(mesh->getNumSlotMesh(), 2u);
+		ASSERT_TRUE(mesh->getSlotMesh(0, coarse) != nullptr);
+		ASSERT_TRUE(mesh->getSlotMesh(1, coarse) == nullptr);
+		CLodScene scene(drv, mesh);
+		ASSERT_TRUE(scene.Instance != nullptr);
+		scene.Instance->setBypassLODOpacityFlag(true);
+		scene.Instance->setOpacity(true);
+		scene.Instance->setTransparency(true);
+
+		// told to draw the level without a mesh
+		scene.Instance->setForcedLod(1);
+		size_t first = log.size();
+		scene.frame(5.f);
+		scene.scene().profileNextRender();
+		scene.frame(5.f, &picture);
+		countDrawn(picture, left, right);
+		std::cout << "  told to draw the level without a mesh, the render profiled: " << left + right << " pixels" << std::endl;
+		EXPECT_EQ(scene.Instance->getLod0(), 0xffffffffu);
+		EXPECT_EQ(left + right, 0u) << "something is drawn of a level without a mesh";
+		EXPECT_EQ(assertionsSince(log, first), 0u);
+
+		// told to draw the first level
+		scene.Instance->setForcedLod(0);
+		scene.frame(5.f, &picture);
+		countDrawn(picture, left, right);
+		EXPECT_GT(left, 50u) << "the first level is not drawn";
+
+		// faded, at 15 m: the level without a mesh asks for no triangles, and the load balancing chooses it
+		scene.Instance->setForcedLod(-1);
+		fadeAsTheClient(scene.Instance, 160);
+		first = log.size();
+		scene.frame(15.f);
+		scene.frame(15.f, &picture);
+		countDrawn(picture, left, right);
+		std::cout << "  faded, the level without a mesh chosen at 15 m: " << left + right << " pixels" << std::endl;
+		EXPECT_EQ(scene.Instance->getLod0(), 0xffffffffu);
+		EXPECT_EQ(left + right, 0u) << "something is drawn of a level without a mesh";
+		EXPECT_EQ(assertionsSince(log, first), 0u);
+	}
+
+	// three levels, the second without a mesh; the first on the left, the third on the right. At 5 m the instance asks
+	// for 12 triangles (those of the first level there) and its group gives it 5: the second level, at 17.5 m in its
+	// range, in its blend zone with the third (15 to 20 m), which blends in at half
+	{
+		const SLodLevel levels[3] = { { 16, 10.f, 5.f, blend, -0.7f }, { 8, 20.f, 5.f, blend, 0.f }, { 4, 30.f, 5.f, blend, 0.7f } };
+		CMeshMultiLod *mesh = lodShapeWithoutMesh(levels, 3, 1, error);
+		ASSERT_TRUE(mesh != nullptr) << error;
+		ASSERT_TRUE(mesh->getSlotMesh(1, coarse) == nullptr);
+		CLodScene scene(drv, mesh);
+		ASSERT_TRUE(scene.Instance != nullptr);
+		scene.scene().setGroupLoadMaxPolygon("nl_3d_driver_it_lod_short", 5);
+		scene.Instance->setLoadBalancingGroup("nl_3d_driver_it_lod_short");
+		const size_t first = log.size();
+		scene.frame(5.f);
+		scene.scene().profileNextRender();
+		scene.frame(5.f, &picture);
+		countDrawn(picture, left, right);
+		std::cout << "  a short budget, the level without a mesh in its blend zone, the render profiled: first level " << left
+		          << " pixels, third level " << right << " pixels" << std::endl;
+		EXPECT_EQ(left, 0u) << "the first level is drawn in place of the level that blends in";
+		EXPECT_GT(right, 20u) << "the third level, which blends in, is not drawn";
+		EXPECT_EQ(assertionsSince(log, first), 0u);
+	}
+}
+
 } // namespace
 
 // ***************************************************************************
@@ -4981,3 +5152,4 @@ NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)
 NL_DRIVER_TEST(multiLodBlendingLevelPass, testMultiLodBlendingLevelPass)
 NL_DRIVER_TEST(multiLodFlatCount, testMultiLodFlatCount)
 NL_DRIVER_TEST(multiLodCountBeyondLastLevel, testMultiLodCountBeyondLastLevel)
+NL_DRIVER_TEST(multiLodSlotWithoutMesh, testMultiLodSlotWithoutMesh)

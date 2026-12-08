@@ -251,6 +251,9 @@ void CMeshMultiLod::render(IDriver *drv, CTransformShape *trans, bool passOpaque
 		renderMeshGeom (instance->Lod1, drv, instance, instance->PolygonCountLod1, rdrFlags, 1.f-instance->BlendFactor, manager);
 	}
 
+	// The slot of the first lod has no mesh: there is nothing to draw of it
+	if (instance->Lod0 == 0xffffffff)
+		return;
 
 	// Have an opaque pass ?
 	if ( (instance->Flags&CMeshMultiLodInstance::Lod0Blend) == 0)
@@ -646,8 +649,8 @@ IMeshGeom		*CMeshMultiLod::supportMeshBlockRendering (CTransformShape *trans, fl
 	// get the instance
 	CMeshMultiLodInstance *instance=safe_cast<CMeshMultiLodInstance*>(trans);
 
-	// Must not be in blend transition.
-	if ( (instance->Flags&CMeshMultiLodInstance::Lod0Blend) == 0)
+	// Must not be in blend transition, and the slot must have a mesh (0xffffffff: there is nothing to draw of it)
+	if ((instance->Flags & CMeshMultiLodInstance::Lod0Blend) == 0 && instance->Lod0 != 0xffffffff)
 	{
 		uint	slot= instance->Lod0;
 		// The slot must not be a CoarseMesh
@@ -713,6 +716,9 @@ void	CMeshMultiLod::profileSceneRender(CRenderTrav *rdrTrav, CTransformShape *tr
 		profileMeshGeom (instance->Lod1, rdrTrav, instance, instance->PolygonCountLod1, rdrFlags);
 	}
 
+	// The slot of the first lod has no mesh: there is nothing to draw of it
+	if (instance->Lod0 == 0xffffffff)
+		return;
 
 	// Have an opaque pass ?
 	if ( (instance->Flags&CMeshMultiLodInstance::Lod0Blend) == 0)

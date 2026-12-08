@@ -126,6 +126,7 @@ void		CMeshMultiLodInstance::traverseLoadBalancing()
 				}
 			}
 			else
+				// the slot has no mesh: there is nothing to draw of it
 				Lod0 = 0xffffffff;
 			return;
 		}
@@ -149,6 +150,8 @@ void		CMeshMultiLodInstance::traverseLoadBalancing()
 
 		// The slot
 		CMeshMultiLod::CMeshSlot	&slot=shape->_MeshVector[Lod0];
+		// Its number: Lod0 says below when there is nothing to draw of the slot, its next level is still the one after it
+		const uint chosen = Lod0;
 
 		// Get the distance with polygon count: the count of a slot falls linearly with the distance over its range
 		// (CMeshMultiLod::build). A slot whose count does not fall (its next level has as many triangles or more) gives
@@ -215,14 +218,15 @@ void		CMeshMultiLodInstance::traverseLoadBalancing()
 				}
 			}
 			else
+				// The slot has no mesh: there is nothing to draw of it
 				Lod0=0xffffffff;
 
 			// Next mesh, BlendIn actived ?
-			if (nextSlot && shape->_MeshVector[Lod0+1].MeshGeom && (nextSlot->Flags&CMeshMultiLod::CMeshSlot::BlendIn))
+			if (nextSlot && nextSlot->MeshGeom && (nextSlot->Flags & CMeshMultiLod::CMeshSlot::BlendIn))
 			{
 				// Render the geom mesh with alpha blending with nextSlot->BeginPolygonCount
 				PolygonCountLod1=nextSlot->MeshGeom->getNumTriangles (distance);
-				Lod1=Lod0+1;
+				Lod1 = chosen + 1;
 				if (!getBypassLODOpacityFlag()) setTransparency(true);
 			}
 		}
@@ -239,6 +243,7 @@ void		CMeshMultiLodInstance::traverseLoadBalancing()
 				Flags&=~CMeshMultiLodInstance::Lod0Blend;
 			}
 			else
+				// The slot has no mesh: there is nothing to draw of it
 				Lod0=0xffffffff;
 		}
 
