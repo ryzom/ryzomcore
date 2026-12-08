@@ -114,6 +114,14 @@ public:
 	void		setCoarseMeshDist(float dist);
 	// If the model has a coarse mesh, it returns its distance if it has been set, or -1 if default is used (or if no coarse mesh present)
 	float		getCoarseMeshDist() const;
+	// If the model has several LODs (a multi LOD mesh), the slot it draws whatever the load balancing gives it: that slot alone, without a blend.
+	// A slot beyond the last is the last. Set to -1 to let the load balancing choose (the default). No-op for another model.
+	void setForcedLod(sint slot);
+	// The slot set by setForcedLod, or -1 (also for a model that is no multi LOD mesh)
+	sint getForcedLod() const;
+	// If the model has a coarse mesh, draw it as a mesh with the materials of the instance in place of the coarse mesh manager (default false)
+	void setCoarseMeshAsMesh(bool asMesh);
+	bool getCoarseMeshAsMesh() const;
 
 
 	/// \name Async Texture Loading

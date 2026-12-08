@@ -210,6 +210,38 @@ float UInstance::getCoarseMeshDist() const
 }
 
 // ***************************************************************************
+void UInstance::setForcedLod(sint slot)
+{
+	CTransformShape *object = getObjectPtr();
+	CMeshMultiLodInstance *mmli = dynamic_cast<CMeshMultiLodInstance *>(object);
+	if (mmli) mmli->setForcedLod(slot);
+}
+
+// ***************************************************************************
+sint UInstance::getForcedLod() const
+{
+	CTransformShape *object = getObjectPtr();
+	CMeshMultiLodInstance *mmli = dynamic_cast<CMeshMultiLodInstance *>(object);
+	return mmli ? mmli->getForcedLod() : -1;
+}
+
+// ***************************************************************************
+void UInstance::setCoarseMeshAsMesh(bool asMesh)
+{
+	CTransformShape *object = getObjectPtr();
+	CMeshMultiLodInstance *mmli = dynamic_cast<CMeshMultiLodInstance *>(object);
+	if (mmli) mmli->setCoarseMeshAsMesh(asMesh);
+}
+
+// ***************************************************************************
+bool UInstance::getCoarseMeshAsMesh() const
+{
+	CTransformShape *object = getObjectPtr();
+	CMeshMultiLodInstance *mmli = dynamic_cast<CMeshMultiLodInstance *>(object);
+	return mmli ? mmli->getCoarseMeshAsMesh() : false;
+}
+
+// ***************************************************************************
 void UInstance::setSliceTime(float duration)
 {
 	CTransformShape	*object = getObjectPtr();
