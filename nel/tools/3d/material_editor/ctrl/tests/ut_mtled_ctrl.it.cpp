@@ -490,7 +490,13 @@ TEST(MtledCtrl, MaterialEdits)
 		// a generic model binds its materials by name
 		EXPECT_TRUE(refused(client, "material.rename", json("{\"new_name\": \"Rock\"}")).find("not renamed") != std::string::npos);
 		EXPECT_EQ(ok(client, "material.tracks").get("tracks").size(), 0u);
-		EXPECT_TRUE(refused(client, "material.convert").size() > 0);
+		const std::string notConverted = refused(client, "material.convert");
+		EXPECT_TRUE(notConverted.size() > 0);
+		// ... and its check answers the same reason, without an error
+		const CJsonValue convertCheck = ok(client, "material.convert", json("{\"check\": true}"));
+		EXPECT_FALSE(convertCheck.get("allowed").getBool(true)) << convertCheck.toString();
+		EXPECT_FALSE(convertCheck.get("reason").getString().empty()) << convertCheck.toString();
+		EXPECT_TRUE(notConverted.find(convertCheck.get("reason").getString()) != std::string::npos) << notConverted;
 
 		// undo it all through Edit > Undo: the model is clean again
 		stack = ok(client, "doc.undo_stack");
@@ -2950,6 +2956,50 @@ TEST(MtledCtrl, TheNelPropertiesOfTheNodes)
 		const CJsonValue modelReset = ok(client, "node.reset", CJsonValue::object().set("nodes", idList(mesh)).set("keys", json("[\"lod.dist_max\", \"instance.dont_export\"]")));
 		EXPECT_TRUE(modelReset.get("changed").getBool()) << modelReset.toString();
 		EXPECT_EQ(ok(client, "scene.nodes", json("{\"filter\": \"Left\"}")).get("nodes").at(0).get("stored_properties").getInt(-1), 0);
+	});
+}
+
+// Convert to NeL Material through the endpoint, in a .max file: the check says what the conversion would change and changes
+// nothing, the call makes it as one undo step and lists the same sentences, and a material that is a NeL Material is
+// refused by the check and by the call with one reason
+TEST(MtledCtrl, ConvertToNelMaterialInAMaxFile)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	QString error;
+	const QString file = "interfaces/anims_max/cp_zo_hom_view_face.max";
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(file, error)) << error.toStdString();
+	f.Editor.Project.writeGltfModel("models/quads.gltf");
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", file.toStdString()).set("timeout_ms", 150000), 160000);
+		// a Standard material on a node
+		ok(client, "material.select", json("{\"name\": \"cheuv\"}"));
+		const CJsonValue check = ok(client, "material.convert", json("{\"check\": true}"));
+		ASSERT_TRUE(check.get("allowed").getBool()) << check.toString();
+		ASSERT_GE(check.get("consequences").size(), 1u) << check.toString();
+		EXPECT_EQ(check.get("consequences").at(0).getString(), "1 node takes the NeL Material, and the scene's material library lists it in place of the Standard "
+		                                                       "material. The Standard material stays in the file as the material under it.");
+		EXPECT_FALSE(check.has("reason"));
+		EXPECT_EQ(ok(client, "doc.undo_stack").get("count").getInt(-1), 0) << "the check changed the document";
+		const CJsonValue done = ok(client, "material.convert");
+		EXPECT_EQ(done.get("consequences").toString(), check.get("consequences").toString());
+		EXPECT_TRUE(done.get("dirty").getBool()) << done.toString();
+		CJsonValue stack = ok(client, "doc.undo_stack");
+		EXPECT_EQ(stack.get("count").getInt(-1), 1) << stack.toString();
+		// what only a NeL Material has takes an edit now
+		ok(client, "material.set", json("{\"values\": {\"bUnlighted\": true}}"));
+		// a NeL Material is not converted: the call and its check say why, with one reason
+		const std::string again = refused(client, "material.convert");
+		const CJsonValue checkedAgain = ok(client, "material.convert", json("{\"check\": true}"));
+		EXPECT_FALSE(checkedAgain.get("allowed").getBool(true)) << checkedAgain.toString();
+		EXPECT_FALSE(checkedAgain.has("consequences"));
+		EXPECT_TRUE(again.find(checkedAgain.get("reason").getString()) != std::string::npos) << again;
+		// taken back: the model is as it was loaded
+		const CJsonValue undone = ok(client, "doc.undo", CJsonValue::object().set("steps", (sint32)2));
+		EXPECT_FALSE(undone.get("dirty").getBool()) << undone.toString();
+		EXPECT_TRUE(ok(client, "material.convert", json("{\"check\": true}")).get("allowed").getBool());
 	});
 }
 

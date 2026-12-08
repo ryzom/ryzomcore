@@ -403,6 +403,41 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		return true;
 	}
 
+	if (name == "convert" || name == "try-convert")
+	{
+		// the edited material, as the button of the Material page converts it: what the conversion changes besides is
+		// printed, as the check of the document says it before the conversion is made. A refusal is an error of the
+		// script, but for the form that tries the conversion, whose answer line says it
+		IEditorDocument *document = m_Window->controller()->activeDocument();
+		IMaterialEditTarget *target = document ? document->materials()->editTarget(m_Window->controller()->editedMaterial()) : nullptr;
+		if (!target)
+		{
+			error = "no material is selected";
+			return false;
+		}
+		QString why;
+		QStringList consequences;
+		bool taken = target->canConvertToNel(why);
+		if (taken)
+		{
+			consequences = target->convertConsequences();
+			QMetaObject::Connection connection = connect(target, &IMaterialEditTarget::editRefused, this, [&why](const QString &reason) { why = reason; });
+			target->requestConvertToNel();
+			disconnect(connection);
+			taken = why.isEmpty();
+		}
+		if (!taken && name == "convert")
+		{
+			error = "refused: " + why;
+			return false;
+		}
+		print(taken ? QString("convert: converted") : "convert: refused: " + why);
+		for (const QString &consequence : consequences)
+			if (taken)
+				print("convert: consequence: " + consequence);
+		return true;
+	}
+
 	if (name == "layout")
 	{
 		const QSplitter *splitters[] = { m_Window->columnsSplitter(), m_Window->leftSplitter(), m_Window->centreSplitter() };

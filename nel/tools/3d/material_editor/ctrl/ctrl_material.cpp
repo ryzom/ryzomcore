@@ -1086,7 +1086,21 @@ void methodConvert(CEditorCtrl &ctrl, CCtrlCall &call)
 	if (!target)
 		return;
 	QString reason;
-	if (!target->canConvertToNel(reason))
+	const bool allowed = target->canConvertToNel(reason);
+	// what the conversion changes, as the check of the document says it before the conversion is made
+	const QStringList consequences = allowed ? target->convertConsequences() : QStringList();
+	if (argBool(call, "check", false))
+	{
+		// the check of the conversion itself: the answer is the call's
+		CJsonValue r = CJsonValue::object().set("allowed", allowed);
+		if (allowed)
+			r.set("consequences", windowJson(ctrl, consequences));
+		else
+			r.set("reason", windowJson(ctrl, reason));
+		call.reply(r);
+		return;
+	}
+	if (!allowed)
 	{
 		failCall(ctrl, call, "the material cannot be converted: " + reason);
 		return;
@@ -1100,7 +1114,11 @@ void methodConvert(CEditorCtrl &ctrl, CCtrlCall &call)
 	}
 	SMaterialEntry entry;
 	document->materials()->entry(id, entry);
-	call.reply(CJsonValue::object().set("material", (uint64)id).set("kind", toJson(SMaterialEntry::kindName(entry.Kind))).set("dirty", document->isDirty()));
+	call.reply(CJsonValue::object()
+	        .set("material", (uint64)id)
+	        .set("kind", toJson(SMaterialEntry::kindName(entry.Kind)))
+	        .set("consequences", windowJson(ctrl, consequences))
+	        .set("dirty", document->isDirty()));
 }
 
 void methodSubEnabled(CEditorCtrl &ctrl, CCtrlCall &call)
@@ -1341,9 +1359,14 @@ void registerMaterialMethods(CEditorCtrl &ctrl)
 	        .list("keys", "The keys, [[ticks, value], ...].", 10000, true),
 	    0, [c](CCtrlCall &call) { methodSetTrack(*c, call); });
 	addMethod(ctrl, "material.convert",
-	    "Turns a Standard material into a NeL Material with the parameters shown for it, as Convert to NeL Material, one undo step; refused with the reason where the "
-	    "backend does not (a .max file, where the editor writes no new material; a model file, whose materials are NeL Materials already).",
-	    materialArgs(), 0, [c](CCtrlCall &call) { methodConvert(*c, call); });
+	    "Turns a Standard material into a NeL Material, as Convert to NeL Material, one undo step. In a .max file the material gets the parameters the NeL "
+	    "Material script gives a material it brings up from a Standard material, and the file gets the NeL Material with the Standard material under it at "
+	    "the next save; the answer lists what the conversion changes besides (consequences: what takes the new material, a sample slot that goes on showing "
+	    "the Standard material, the alpha, the Specular map, the first texture stage). Refused with the reason where the file does not take it (a material "
+	    "nothing of the scene holds, one another kind of object uses, a file that takes no edits; a model file, whose materials are NeL Materials already). "
+	    "With check the call changes nothing and answers allowed with the consequences, or with the reason.",
+	    materialArgs().boolean("check", "Only tell whether the conversion would be taken, and what it would change."), 0,
+	    [c](CCtrlCall &call) { methodConvert(*c, call); });
 	addMethod(ctrl, "material.sub_material_enabled",
 	    "Switches a slot of a Multi/Sub-Object on or off, as its check box in the Multi/Sub-Object panel; refused with the reason where the structure cannot be edited.",
 	    materialArgs().integer("slot", "The slot, from 1.", 1, 1000, true).boolean("enabled", "On or off.", true), 0,

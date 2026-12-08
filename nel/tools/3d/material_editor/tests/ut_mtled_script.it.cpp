@@ -444,6 +444,50 @@ TEST(CUTMtledScript, nodePropSaysWhatTheDocumentMadeOfTheEdit)
 	EXPECT_FALSE(run.Lines.contains("ok: quit"));
 }
 
+// convert says what the document made of the conversion: converted, with a line for each thing the conversion changes
+// besides; a refusal ends the run as an error of the script, and try-convert answers it and the run goes on
+TEST(CUTMtledScript, convertSaysWhatTheConversionChanges)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	CIntegrationProject project;
+	const QString file = "interfaces/anims_max/cp_zo_hom_view_face.max";
+	QString error;
+	ASSERT_TRUE(project.copyCorpusFile(file, error)) << error.toStdString();
+	const SRun run = runEditor(project.scratch(),
+	    QStringList() << "open " + file
+	                  << "wait-loaded"
+	                  << "select-material cheuv"
+	                  << "convert"
+	                  << "expect-undo Undo Convert 'cheuv' to a NeL Material"
+	                  << "expect-dirty yes"
+	                  << "try-convert"
+	                  << "convert"
+	                  << "quit",
+	    QStringList() << "--root" << project.root());
+	EXPECT_EQ(run.ExitCode, 1) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
+	EXPECT_EQ(run.Lines.count("convert: converted"), 1) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("convert: consequence: 1 node takes the NeL Material, and the scene's material library lists it in place of the Standard material. "
+	                               "The Standard material stays in the file as the material under it."))
+	    << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("ok: expect-undo Undo Convert 'cheuv' to a NeL Material")) << run.Lines.join('\n').toStdString();
+	int refused = 0, errors = 0;
+	bool ended = false;
+	for (const QString &line : run.Lines)
+	{
+		refused += line.startsWith("convert: refused: ") ? 1 : 0;
+		errors += line.startsWith("error: ") ? 1 : 0;
+		// the refusal of convert is the error that ends the run
+		ended = ended || line.startsWith("error: convert: refused: ");
+	}
+	// a NeL Material is not converted: try-convert answers it, convert ends the run with it
+	EXPECT_EQ(refused, 1) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("ok: try-convert"));
+	EXPECT_EQ(errors, 1) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(ended) << run.Lines.join('\n').toStdString();
+	EXPECT_FALSE(run.Lines.contains("ok: quit"));
+}
+
 // node-rename says what the document made of the rename: renamed, with a line for each thing the rename changes for the
 // export beyond the name, or unchanged for the name the node has; a refusal ends the run as an error of the script, and
 // try-node-rename answers it and the run goes on

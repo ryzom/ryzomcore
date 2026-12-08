@@ -64,6 +64,11 @@ class CMainWindow;
  *                             beyond the name; a refusal is an error of the script
  *   try-node-rename <name>    the same, where a refusal is the answer line `node-rename: refused: <reason>` and no
  *                             error
+ *   convert                   makes the edited material a NeL Material, as the button Convert to NeL Material of the
+ *                             Material page; prints `convert: converted`, then a line `convert: consequence:
+ *                             <sentence>` for each thing the conversion changes besides; a refusal is an error of the
+ *                             script
+ *   try-convert               the same, where a refusal is the answer line `convert: refused: <reason>` and no error
  *   layout                    prints `layout: <splitter> <size> <size> ...` and
  *                             `window: <width> <height> <device pixel ratio>`
  *   grab <png file>           the window as an image, the frame of the 3D view in its place (never
