@@ -360,6 +360,47 @@ bool gltfJsonText(const std::string &bytes, std::string &json, std::string &erro
 	return true;
 }
 
+namespace {
+
+// Whether chunks follow one another from byte at to the end of the bytes, each header whole and each chunk inside them
+bool chunksReachEnd(const std::string &bytes, size_t at)
+{
+	while (at < bytes.size())
+	{
+		if (bytes.size() - at < s_ChunkHeader)
+			return false;
+		const uint32 length = readU32(bytes, at);
+		if ((size_t)length > bytes.size() - at - s_ChunkHeader)
+			return false;
+		at += s_ChunkHeader + length;
+	}
+	return at == bytes.size();
+}
+
+} // namespace
+
+bool glbChunksBegin(const std::string &bytes, const SGltfContainer &container, size_t &begin, std::string &error)
+{
+	begin = container.JsonEnd;
+	const size_t declared = container.JsonEnd - container.JsonBegin;
+	if (declared % 4 == 0)
+		return true;
+	// a length that does not count the padding of the chunk: the padding after the text, or none; of the two places,
+	// the one from which the chunks run whole to the end of the file
+	const size_t padded = container.JsonEnd + (4 - declared % 4);
+	const bool afterPadding = chunksReachEnd(bytes, padded);
+	if (afterPadding == chunksReachEnd(bytes, container.JsonEnd))
+	{
+		error = toString("The JSON chunk of the .glb gives %u bytes, which is no multiple of four, and where the chunk after it starts cannot be told from "
+		                 "the bytes: write the .glb again with each chunk padded to four bytes, as the format asks",
+		    (uint)declared);
+		return false;
+	}
+	if (afterPadding)
+		begin = padded;
+	return true;
+}
+
 bool joinGltfBytes(const std::string &bytes, const SGltfContainer &container, const std::string &json, std::string &out, std::string &error)
 {
 	if (!container.Binary)
@@ -372,13 +413,17 @@ bool joinGltfBytes(const std::string &bytes, const SGltfContainer &container, co
 		error = "The .glb layout given does not belong to the bytes";
 		return false;
 	}
-	// The padding of the chunk is spaces: the text's own trailing spaces go, the padding is made again
+	// The padding of the chunk is spaces: the text's own trailing spaces go, the padding is made again (in place of
+	// the padding a writer left after a chunk whose length did not count it)
+	size_t chunks = 0;
+	if (!glbChunksBegin(bytes, container, chunks, error))
+		return false;
 	std::string text = json;
 	while (!text.empty() && text[text.size() - 1] == ' ')
 		text.erase(text.size() - 1);
 	while (text.size() % 4)
 		text += ' ';
-	const size_t rest = bytes.size() - container.JsonEnd;
+	const size_t rest = bytes.size() - chunks;
 	const uint64 total = (uint64)s_GlbHeader + s_ChunkHeader + text.size() + rest;
 	if (total > 0xffffffffu)
 	{
@@ -391,7 +436,7 @@ bool joinGltfBytes(const std::string &bytes, const SGltfContainer &container, co
 	writeU32(out, 8, (uint32)total);
 	writeU32(out, s_GlbHeader, (uint32)text.size());
 	out += text;
-	out.append(bytes, container.JsonEnd, rest);
+	out.append(bytes, chunks, rest);
 	return true;
 }
 

@@ -2649,6 +2649,14 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			parseModelMaterials(root, "the written model", back);
 		if (mismatch.isEmpty() && (!back.clean() || back.Entries.size() != m_InFile.Entries.size()))
 			mismatch = "the editor cannot read the materials of the written file back";
+		// a .glb: the whole written container, read as the format has it (every chunk where the lengths say, padded to
+		// four bytes)
+		if (mismatch.isEmpty() && patch.binary())
+		{
+			NLGLTF::SGlbChunks chunks;
+			if (!NLGLTF::readGlbChunks(newModel, chunks, err))
+				mismatch = QString("the written .glb does not read back as a container (%1)").arg(fromUtf8(err));
+		}
 		if (mismatch.isEmpty() && !m_NelSource)
 		{
 			CModelExtras extras;
@@ -2713,8 +2721,11 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 			if (patch.json().compare(a.Begin, a.End - a.Begin, again.json(), b.Begin, b.End - b.Begin) != 0)
 				mismatch = QString("material %1 of the file changed although it was not written").arg(i);
 		}
+		// (the chunks after the JSON chunk, from where they start in the file: after a padding its length did not count)
+		size_t chunksBefore = 0;
 		if (mismatch.isEmpty() && patch.binary()
-		    && m_ModelBytes.compare(patch.container().JsonEnd, std::string::npos, newModel, again.container().JsonEnd, std::string::npos) != 0)
+		    && (!NLGLTF::glbChunksBegin(m_ModelBytes, patch.container(), chunksBefore, err)
+		        || m_ModelBytes.compare(chunksBefore, std::string::npos, newModel, again.container().JsonEnd, std::string::npos) != 0))
 			mismatch = "the binary chunk of the .glb changed";
 		if (mismatch.isEmpty() && !primitives.empty())
 			mismatch = primitivesMismatch(patch, again, primitives);
@@ -2848,6 +2859,19 @@ bool CAssimpBackend::saveWithModelFile(const CDocument &document, QString &error
 	{
 		error = fromUtf8(err);
 		return false;
+	}
+	// a .glb written is read by the import as well, from the file beside, before it takes the place of the model: the
+	// editor opens it so again (readSceneLights: the import's reading of the file, its meshes not processed)
+	if (modelChanged && patch.binary())
+	{
+		const CModelFileAccess access(model, m_Context.Graphics);
+		std::vector<CMeshUtilsLight> lights;
+		std::vector<std::string> refused;
+		if (!readSceneLights(modelTemp.name(), &access, lights, refused, err))
+		{
+			error = QString("Nothing was saved: the import cannot read the written file (%1). '%2' and its sidecar are as before.").arg(fromUtf8(err), model);
+			return false;
+		}
 	}
 	if (sidecarChanged && !deleteSidecar && !sidecarTemp.write(m_SidecarPath, sidecarText, err))
 	{

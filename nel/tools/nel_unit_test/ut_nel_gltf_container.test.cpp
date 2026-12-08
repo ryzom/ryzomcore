@@ -3,7 +3,8 @@
  * \brief The .glb container of the NeL glTF tools: the reader that holds the whole container to the format
  * (NLGLTF::readGlbChunks: what it reads, and every malformed container it refuses with the reason), and the
  * saver (NLGLTF::joinGltfBytes, CGltfExtrasPatch::apply: the JSON chunk written again, padded with spaces to
- * four bytes, the lengths right, every byte after it as it was).
+ * four bytes, the lengths right, every byte after it as it was; from a JSON chunk whose length does not count its
+ * padding, a container held to the format).
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
  */
@@ -300,6 +301,61 @@ TEST(CUTNelGltfContainer, TheExtrasOfAGlbAreEditedInItsJsonChunk)
 	std::string again;
 	ASSERT_TRUE(back.apply(again, error)) << error;
 	EXPECT_EQ(bytes, again);
+}
+
+// A JSON chunk whose length does not count the padding of the chunk: the saver writes a container held to the format,
+// with the chunks after it from where they start (after the padding, or right after the text), byte for byte
+TEST(CUTNelGltfContainer, TheSaverWritesARightContainerFromAJsonChunkWhoseLengthIsNotPadded)
+{
+	// (a text of a length that is no multiple of four)
+	const std::string text = "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":8}],\"x\":1}";
+	ASSERT_NE(0u, text.size() % 4);
+	const std::string padding((4 - text.size() % 4) % 4, ' ');
+	const std::string after = glbChunk(s_Bin, s_Buffer) + glbChunk(s_Other, "abcd");
+	const std::string notCounted = glbU32((uint32)text.size()) + glbU32(s_Json) + text;
+	struct SCase
+	{
+		const char *Name;
+		std::string Bytes;
+		std::string Chunks; // what follows the JSON chunk once written again
+	};
+	const SCase cases[] = {
+		{ "the padding after the text", glbOfChunks(notCounted + padding + after), after },
+		{ "the chunks right after the text", glbOfChunks(notCounted + after), after },
+		{ "the padding and no chunk", glbOfChunks(notCounted + padding), "" },
+		{ "nothing after the text", glbOfChunks(notCounted), "" },
+	};
+	for (const SCase &c : cases)
+	{
+		SCOPED_TRACE(c.Name);
+		EXPECT_TRUE(has(refusal(c.Bytes), "which is no multiple of four")) << "a container the format does not allow, as written";
+		NLGLTF::SGltfContainer container;
+		std::string error, out;
+		ASSERT_TRUE(NLGLTF::splitGltfBytes(c.Bytes, container, error)) << error;
+		ASSERT_TRUE(NLGLTF::joinGltfBytes(c.Bytes, container, text, out, error)) << error;
+		SGlbChunks chunks;
+		ASSERT_TRUE(NLGLTF::readGlbChunks(out, chunks, error)) << error;
+		EXPECT_EQ(text + padding, out.substr(chunks.JsonBegin, chunks.JsonEnd - chunks.JsonBegin));
+		EXPECT_EQ(c.Chunks, out.substr(chunks.JsonEnd));
+		EXPECT_EQ(!c.Chunks.empty(), chunks.HasBin);
+		// and through the edit of the extras
+		NLGLTF::CGltfExtrasPatch patch;
+		ASSERT_TRUE(patch.init(c.Bytes, error)) << error;
+		ASSERT_TRUE(patch.apply(out, error)) << error;
+		ASSERT_TRUE(NLGLTF::readGlbChunks(out, chunks, error)) << error;
+		EXPECT_EQ(c.Chunks, out.substr(chunks.JsonEnd));
+	}
+	// where the chunks after it start cannot be told (from neither place do they run whole to the end of the file): the
+	// saver writes nothing, and says why
+	const std::string neither = glbOfChunks(notCounted + padding + std::string(5, 'x'));
+	NLGLTF::SGltfContainer container;
+	std::string error, out;
+	ASSERT_TRUE(NLGLTF::splitGltfBytes(neither, container, error)) << error;
+	EXPECT_FALSE(NLGLTF::joinGltfBytes(neither, container, text, out, error));
+	EXPECT_EQ(NLMISC::toString("The JSON chunk of the .glb gives %u bytes, which is no multiple of four, and where the chunk after it starts cannot be told "
+	                           "from the bytes: write the .glb again with each chunk padded to four bytes, as the format asks",
+	              (uint)text.size()),
+	    error);
 }
 
 /* end of file */

@@ -76,10 +76,17 @@ bool splitGltfBytes(const std::string &bytes, SGltfContainer &container, std::st
 /// The JSON text of the bytes of a glTF file (splitGltfBytes).
 bool gltfJsonText(const std::string &bytes, std::string &json, std::string &error);
 
+/// Where the chunks after the JSON chunk of a .glb start (container from splitGltfBytes of the same bytes): right
+/// after it, as the format pads every chunk to four bytes. A JSON chunk whose length does not count that padding was
+/// written with the padding after it or with none: of the two places, the one from which the chunks run whole to the
+/// end of the file. False, with the reason, when that is both or neither.
+bool glbChunksBegin(const std::string &bytes, const SGltfContainer &container, size_t &begin, std::string &error);
+
 /// The bytes of a glTF file with json in place of its JSON text (container from splitGltfBytes of the
 /// same bytes): for a .gltf the text itself; for a .glb the header and the JSON chunk written again
 /// (json padded with spaces to a multiple of four bytes, after its own trailing spaces are taken off),
-/// and every byte after the JSON chunk as it was.
+/// and every chunk after it as it was, from where glbChunksBegin finds them (a padding the old chunk did not
+/// count is not kept). False, with the reason, when glbChunksBegin cannot tell where they start.
 bool joinGltfBytes(const std::string &bytes, const SGltfContainer &container, const std::string &json, std::string &out, std::string &error);
 
 /// The chunks of a .glb as the format has them: after the header the JSON chunk, then at most one binary chunk

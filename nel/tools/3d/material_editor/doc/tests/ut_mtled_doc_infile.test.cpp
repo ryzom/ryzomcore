@@ -412,6 +412,65 @@ TEST_F(CUTMtledDocInFile, SaveIntoAGlb)
 	EXPECT_EQ(exportedMaterial(doc, blue), materialBytes(mesh->getMaterial(0)));
 }
 
+TEST_F(CUTMtledDocInFile, SaveIntoAGlbWhoseJsonChunkLengthIsNotPadded)
+{
+	// a .glb whose JSON chunk has a length that does not count the padding of the chunk, with the padding after the
+	// text: the import of the view reads it, and a save writes a container held to the format, the binary chunk byte for
+	// byte, which the strict reader and the import read again
+	CPreferredStorage preferred(true);
+	const std::string padded = glbOf(twoMaterialGltf());
+	NLGLTF::SGlbChunks chunks;
+	std::string error;
+	ASSERT_TRUE(NLGLTF::readGlbChunks(padded, chunks, error)) << error;
+	std::string text = padded.substr(chunks.JsonBegin, chunks.JsonEnd - chunks.JsonBegin);
+	while (!text.empty() && text[text.size() - 1] == ' ')
+		text.erase(text.size() - 1);
+	if (text.size() % 4 == 0)
+		text += '\n';
+	const std::string binChunk = padded.substr(chunks.JsonEnd);
+	const std::string bin = padded.substr(chunks.BinBegin, chunks.BinEnd - chunks.BinBegin);
+	const auto layout = [&](bool paddingAfter) {
+		const std::string padding = paddingAfter ? std::string((4 - text.size() % 4) % 4, ' ') : std::string();
+		std::string out = "glTF";
+		putU32(out, 2);
+		putU32(out, (uint32)(12 + 8 + text.size() + padding.size() + binChunk.size()));
+		putU32(out, (uint32)text.size());
+		putU32(out, 0x4E4F534A);
+		return out + text + padding + binChunk;
+	};
+	const std::string model = m_Project.write("props/unpadded.glb", layout(true));
+	EXPECT_FALSE(NLGLTF::readGlbChunks(fileText(model), chunks, error)) << "a container the format does not allow, as written";
+	{
+		CSession session;
+		CDocument *doc = open(session, model);
+		ASSERT_TRUE(doc && doc->isLoaded());
+		ASSERT_TRUE(doc->setParam(named(doc, "Blue"), CParamKey(P_bTwoSided), CParamValue::fromBool(true)));
+		QString failure;
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &failure)) << failure.toStdString();
+	}
+	const std::string saved = fileText(model);
+	NLGLTF::SGlbChunks after;
+	ASSERT_TRUE(NLGLTF::readGlbChunks(saved, after, error)) << error;
+	ASSERT_TRUE(after.HasBin);
+	EXPECT_TRUE(saved.substr(after.BinBegin, after.BinEnd - after.BinBegin) == bin) << "the binary chunk changed";
+	EXPECT_TRUE(saved.substr(after.JsonEnd) == binChunk);
+	{
+		CSession other;
+		CDocument *again = open(other, model);
+		ASSERT_TRUE(again && again->isLoaded());
+		const TNodeId blue = named(again, "Blue");
+		EXPECT_EQ(BindingScript, again->node(blue)->binding());
+		EXPECT_TRUE(again->node(blue)->params().bTwoSided);
+	}
+	// the chunks right after the text, the length not padded: the import of the view does not read such a file (it
+	// skips the padding the format asks for, into the binary chunk), so the editor does not open it
+	const std::string notRead = m_Project.write("props/unpadded_chunks_right_after.glb", layout(false));
+	CSession third;
+	ASSERT_TRUE(m_Project.initSession(third));
+	CDocument *notOpened = third.open(QString::fromStdString(notRead), OpenBlocking);
+	EXPECT_TRUE(!notOpened || !notOpened->isLoaded());
+}
+
 TEST_F(CUTMtledDocInFile, TheDataMovesBetweenTheFileAndTheSidecar)
 {
 	CPreferredStorage preferred(true);
