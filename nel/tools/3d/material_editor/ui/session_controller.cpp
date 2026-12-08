@@ -1472,10 +1472,13 @@ void CSessionController::updateShownNodes()
 void CSessionController::updateShowCounts()
 {
 	std::vector<uint> counts, hidden;
+	QStringList notShown;
 	if (IEditorScene *scene = activeScene())
 	{
 		counts.assign(ShowCategoryCount, 0);
 		hidden.assign(ShowCategoryCount, 0);
+		for (int i = 0; i < ShowCategoryCount; ++i)
+			notShown << scene->showCategoryNotShown((TShowCategory)i);
 		for (quint32 node : scene->nodeIds())
 		{
 			const uint32 categories = scene->nodeShowCategories(node), startHidden = scene->nodeStartsHiddenCategories(node);
@@ -1486,7 +1489,7 @@ void CSessionController::updateShowCounts()
 			}
 		}
 	}
-	m_Window->setShowCounts(counts, hidden);
+	m_Window->setShowCounts(counts, hidden, notShown);
 }
 
 QString CSessionController::playToolTip() const

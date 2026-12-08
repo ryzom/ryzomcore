@@ -521,6 +521,17 @@ public:
 		Q_UNUSED(node);
 		return 0;
 	}
+	/// Why the view shows nothing of a category for a file of the kind of this scene, whatever the file holds of it, in
+	/// sentences for the user (in a file the .max converter made the node of a light does not carry the light, nor the
+	/// node of a PACS primitive its shape: the file keeps both in outputs it carries). Empty for a category the view
+	/// shows of this kind of file,
+	/// which is every category by default. The Show menu says "not shown for this kind of file" on such an entry, where
+	/// another entry has the number of its nodes: no number then means that the file holds none.
+	virtual QString showCategoryNotShown(TShowCategory category) const
+	{
+		Q_UNUSED(category);
+		return QString();
+	}
 
 	//! \name The NeL properties of the nodes (the rows of NLSCENEPROPS): edits, one undo step each
 	//@{

@@ -288,6 +288,20 @@ public:
 	virtual TDocumentKind kind() const = 0;
 	virtual SBackendCapabilities capabilities() const = 0;
 
+	//! \name What the view cannot show of a file of this kind, whatever the file holds of it
+	//@{
+	/// Why the view draws no light of the loaded file and the lighting reads none, in sentences for the user: in a
+	/// file the .max converter made, the node of a light is there (with its name, its place and its stored
+	/// properties) without the light itself, which the file keeps in the outputs it carries (its instance groups, its
+	/// lightmap scene). Empty: the file holds its lights where the lighting reads them (a .max file, a model file
+	/// with lights of its own).
+	virtual QString lightsNotShown() const { return QString(); }
+	/// Why the view draws no PACS primitive of the loaded file: a PACS primitive is an object of a .max file; in a
+	/// file of the .max converter the node of a primitive is there without its shape and its size, which the file
+	/// keeps in a block of the export, and another model file holds none. Empty: a .max file.
+	virtual QString pacsPrimitivesNotShown() const { return QString(); }
+	//@}
+
 	/// Reads and builds the file. A revert calls it again; it then drops everything an earlier load
 	/// held (the node ids start at 1 again).
 	virtual bool load(const SLoadContext &context, SLoadResult &result) = 0;

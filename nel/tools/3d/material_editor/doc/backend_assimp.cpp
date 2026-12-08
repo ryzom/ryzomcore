@@ -359,6 +359,25 @@ SBackendCapabilities CAssimpBackend::capabilities() const
 	return c;
 }
 
+QString CAssimpBackend::lightsNotShown() const
+{
+	// (a model file with lights of its own: the import reads them, importLights. The converter writes every node of
+	// the scene, a light too, with its name, its place, its class and its stored properties, and nothing of the light)
+	if (!m_NelSource)
+		return QString();
+	return "This file was converted from a .max file: the node of a light does not carry the light itself (its kind, color, range, cone and target), "
+	       "which the file keeps in its instance groups and its lightmap scene. The lighting reads no light from it and the view draws none: open "
+	       "the .max file to see its lights.";
+}
+
+QString CAssimpBackend::pacsPrimitivesNotShown() const
+{
+	if (m_NelSource)
+		return "This file was converted from a .max file: the node of a PACS primitive does not carry its shape and size, which the file keeps in a "
+		       "block of data as the export wrote it. The view draws no primitive from it: open the .max file to see them.";
+	return "PACS primitives are objects of a .max file: a model file of this kind holds none.";
+}
+
 bool CAssimpBackend::buildForShapes(const CMaterialParams &params, NL3D::CMaterial &material, std::vector<std::string> &errors) const
 {
 	CBuildOptions options;

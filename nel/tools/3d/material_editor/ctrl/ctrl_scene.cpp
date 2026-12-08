@@ -570,12 +570,16 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 	CJsonValue drawn, inShow, viewNodes;
 	CJsonValue shownCategories = CJsonValue::array(), categories = CJsonValue::array();
 	std::vector<uint> categoryNodes(ShowCategoryCount, 0), categoryHidden(ShowCategoryCount, 0);
+	QStringList categoryNotShown;
 	bool sceneShown = false;
 	if (CSessionController *controller = ctrl.controller())
 	{
 		if (IEditorScene *scene = controller->activeScene())
 		{
 			sceneShown = true;
+			// (a category the view shows nothing of for this kind of file, with the reason, as its entry of the menu says it)
+			for (int i = 0; i < ShowCategoryCount; ++i)
+				categoryNotShown << scene->showCategoryNotShown((TShowCategory)i);
 			for (quint32 node : scene->nodeIds())
 			{
 				const uint32 of = scene->nodeShowCategories(node), startHidden = scene->nodeStartsHiddenCategories(node);
@@ -614,6 +618,8 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 		{
 			entry.set("nodes", (uint32)categoryNodes[i]);
 			entry.set("hidden_in_file", (uint32)categoryHidden[i]);
+			if (i < categoryNotShown.size() && !categoryNotShown[i].isEmpty())
+				entry.set("not_shown", windowJson(ctrl, categoryNotShown[i]));
 		}
 		categories.push(entry);
 	}
@@ -775,7 +781,9 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "The display switches of the view, as View > Show (the view filter, also the Show button of the toolbar), View > Surfaces, View > Textures and "
 	    "View > Selection Outline set them (the settings keep them; nothing of the model changes). The view filter is a set of categories "
 	    "(show_categories lists them: name, text, shown, nodes, how many nodes of the scene shown are of it, and hidden_in_file, how many of "
-	    "those the file hides, which start hidden in the view until view.visibility shows them): exported (what the game draws: "
+	    "those the file hides, which start hidden in the view until view.visibility shows them; not_shown, for a category the view shows nothing "
+	    "of for the kind of file of the scene, why: in a glTF converted from a .max file the node of a light does not carry the light, nor the node of a PACS primitive its shape): "
+	    "exported (what the game draws: "
 	    "the shapes the export writes), other (geometry the export writes no shape of: nodes flagged not to export), lights (an icon and the "
 	    "handles of its kind on every light node), collision_exterior and collision_interior (the collision meshes, in a flat color), pacs (the "
 	    "PACS primitives as the game collides with them), portals (portals and clusters). shown sets the categories themselves; show sets a "

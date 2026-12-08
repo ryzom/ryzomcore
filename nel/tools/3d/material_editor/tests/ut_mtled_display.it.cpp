@@ -31,6 +31,8 @@
 #include <QCheckBox>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QLabel>
 #include <QMenu>
@@ -2562,6 +2564,86 @@ TEST(CUTMtledReviewDisplay, theHandlesOfALightTheGameAloneReads)
 	f.settle(300);
 	EXPECT_FALSE(helperOf().Dim);
 	EXPECT_TRUE(lightOf().Decoded);
+}
+
+// A glTF the .max converter made has the nodes of the lights and of the PACS primitives of its .max file without their
+// objects: the light itself is in the instance groups and the lightmap scene the file carries, the shape of a primitive
+// in a block of the export, and the view draws nothing for them. The two entries of the view filter say so in place of a
+// number, with the reason in their tooltips, and the File lights of the Lighting panel say the same in place of "This
+// file has no lights."; the categories the view does show of such a file say nothing of the kind
+TEST(CUTMtledReviewDisplay, theViewFilterSaysWhatAConvertersFileDoesNotShow)
+{
+	const QString samples = qEnvironmentVariable("NEL_GLTF_SAMPLE_DIR");
+	const QString folder = samples + "/stuff/fyros/decors/vegetations/fy_s3_termitiere_d.max";
+	if (samples.isEmpty() || !QFileInfo(folder + "/fy_s3_termitiere_d.gltf").exists())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR with the glTF of fy_s3_termitiere_d.max is needed";
+	CEditorFixture f;
+	QDir().mkpath(f.Project.file("converted"));
+	ASSERT_TRUE(QFile::copy(folder + "/fy_s3_termitiere_d.gltf", f.Project.file("converted/fy_s3_termitiere_d.gltf")));
+	ASSERT_TRUE(QFile::copy(folder + "/fy_s3_termitiere_d.bin", f.Project.file("converted/fy_s3_termitiere_d.bin")));
+	// (the file has the node of a PACS primitive, and the primitives as the block of the export)
+	{
+		QFile gltf(f.Project.file("converted/fy_s3_termitiere_d.gltf"));
+		ASSERT_TRUE(gltf.open(QIODevice::ReadOnly));
+		const QByteArray bytes = gltf.readAll();
+		ASSERT_TRUE(bytes.contains("nel_pacs_prim")) << "the sample file holds no PACS primitive block";
+		ASSERT_TRUE(bytes.contains("\"nel_class\":\"pacs_cylinder\"")) << "the sample file has no node of a PACS primitive";
+	}
+	QString error;
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	CMainWindow *window = f.window();
+	// before a file is open no entry says anything
+	for (int i = 0; i < ShowCategoryCount; ++i)
+		EXPECT_FALSE(window->showAction((TShowCategory)i)->text().contains("(")) << window->showAction((TShowCategory)i)->text().toStdString();
+	ASSERT_TRUE(f.open("converted/fy_s3_termitiere_d.gltf", error)) << error.toStdString();
+	IEditorScene *scene = f.controller()->activeScene();
+	ASSERT_TRUE(scene != nullptr);
+
+	const QString notShown("(not shown for this kind of file)");
+	for (int i = 0; i < ShowCategoryCount; ++i)
+	{
+		const TShowCategory category = (TShowCategory)i;
+		const QAction *entry = window->showAction(category);
+		const bool said = category == ShowLights || category == ShowPacs;
+		EXPECT_EQ(said, entry->text().endsWith(notShown)) << entry->text().toStdString();
+		EXPECT_EQ(said, !scene->showCategoryNotShown(category).isEmpty()) << showCategoryName(category);
+		if (said)
+		{
+			// the entry keeps what it says of itself, and adds why nothing of it is shown
+			EXPECT_TRUE(entry->toolTip().startsWith(QString::fromLatin1(showCategoryToolTip(category)))) << entry->toolTip().toStdString();
+			EXPECT_TRUE(entry->toolTip().endsWith(scene->showCategoryNotShown(category))) << entry->toolTip().toStdString();
+			EXPECT_TRUE(entry->toolTip().contains("converted from a .max file")) << entry->toolTip().toStdString();
+			EXPECT_TRUE(entry->isEnabled()) << "the filter is a setting of the view: no entry is disabled";
+		}
+	}
+	EXPECT_TRUE(window->showAction(ShowLights)->toolTip().contains("the node of a light does not carry the light itself"))
+	    << window->showAction(ShowLights)->toolTip().toStdString();
+	EXPECT_TRUE(window->showAction(ShowLights)->toolTip().contains("lightmap scene")) << window->showAction(ShowLights)->toolTip().toStdString();
+	EXPECT_TRUE(window->showAction(ShowPacs)->toolTip().contains("the node of a PACS primitive does not carry its shape and size"))
+	    << window->showAction(ShowPacs)->toolTip().toStdString();
+	EXPECT_TRUE(window->showAction(ShowPacs)->toolTip().contains("block of data")) << window->showAction(ShowPacs)->toolTip().toStdString();
+	// (the node of the primitive is in the scene, as a node of the file)
+	{
+		bool primitiveNode = false;
+		for (quint32 id : scene->nodeIds())
+			primitiveNode = primitiveNode || scene->node(id)->ClassName.contains("PACS");
+		EXPECT_TRUE(primitiveNode) << "the Scene panel has no node of the PACS primitive of the file";
+	}
+	// the exported shapes of the file are counted as ever
+	EXPECT_TRUE(window->showAction(ShowExported)->text().contains("(")) << window->showAction(ShowExported)->text().toStdString();
+
+	// the File lights say why they list none
+	CLightingController *lighting = window->lighting();
+	EXPECT_EQ(scene->showCategoryNotShown(ShowLights), lighting->fileMessage());
+	EXPECT_FALSE(lighting->fileMessage().contains("has no lights")) << lighting->fileMessage().toStdString();
+
+	// without the file the entries say nothing again
+	ASSERT_TRUE(f.controller()->closeScene());
+	f.settle(100);
+	for (int i = 0; i < ShowCategoryCount; ++i)
+		EXPECT_FALSE(window->showAction((TShowCategory)i)->text().contains("(")) << window->showAction((TShowCategory)i)->text().toStdString();
 }
 
 // The PACS primitives and the collision meshes of the view filter: a primitive is drawn as the game collides with it,

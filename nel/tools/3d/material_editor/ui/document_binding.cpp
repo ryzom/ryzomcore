@@ -1203,6 +1203,19 @@ uint32 CDocumentBindingScene::nodeStartsHiddenCategories(quint32 node) const
 	return categories;
 }
 
+QString CDocumentBindingScene::showCategoryNotShown(TShowCategory category) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	if (!doc)
+		return QString();
+	// the helpers the view draws on nodes: where the nodes of a file of this kind do not carry what is drawn, nothing is
+	if (category == ShowLights)
+		return doc->lightsNotShown();
+	if (category == ShowPacs)
+		return doc->pacsPrimitivesNotShown();
+	return QString();
+}
+
 QVector<quint32> CDocumentBindingScene::viewNodes(quint32 node, bool lods) const
 {
 	// the view shows a shape of the document as node shape + 1 (previewNodes)

@@ -1752,11 +1752,19 @@ void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 		emit viewportOptionsChanged();
 }
 
-void CMainWindow::setShowCounts(const std::vector<uint> &counts, const std::vector<uint> &hiddenInFile)
+void CMainWindow::setShowCounts(const std::vector<uint> &counts, const std::vector<uint> &hiddenInFile, const QStringList &notShown)
 {
 	m_ShowCounts = counts;
 	for (int i = 0; i < ShowCategoryCount; ++i)
 	{
+		// a category the view shows nothing of for this kind of file says so, with the reason: without a word, an entry
+		// without a number reads as a file that holds none
+		if (i < notShown.size() && !notShown[i].isEmpty())
+		{
+			m_ShowActions[i]->setText(QString("%1\t(not shown for this kind of file)").arg(QString::fromLatin1(showCategoryText((TShowCategory)i))));
+			m_ShowActions[i]->setToolTip(QString("%1. %2").arg(QString::fromLatin1(showCategoryToolTip((TShowCategory)i)), notShown[i]));
+			continue;
+		}
 		// the entry with the number of nodes of the scene that are of the category, where there are any, and how many of
 		// them the file hides: those start hidden, so that a checked category can show fewer nodes than it counts
 		const QString text = QString::fromLatin1(showCategoryText((TShowCategory)i));

@@ -242,8 +242,10 @@ public:
 	QAction *showExportedOnlyAction() const { return m_ShowExportedOnlyAction; }
 	QToolButton *showButton() const { return m_ShowButton; }
 	/// How many nodes of the scene shown are of each category, and how many of those the file hides, which start hidden
-	/// in the view (ShowCategoryCount numbers each; none for no scene): the entries carry them.
-	void setShowCounts(const std::vector<uint> &counts, const std::vector<uint> &hiddenInFile);
+	/// in the view (ShowCategoryCount numbers each; none for no scene): the entries carry them. notShown: for a category
+	/// the view shows nothing of for the kind of file of the scene, why (IEditorScene::showCategoryNotShown; an entry
+	/// each, or none): its entry says so in place of a number, with the reason in its tooltip.
+	void setShowCounts(const std::vector<uint> &counts, const std::vector<uint> &hiddenInFile, const QStringList &notShown = QStringList());
 	QToolButton *surfaceButton() const { return m_SurfaceButton; }
 	QToolButton *texturesButton() const { return m_TexturesButton; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }

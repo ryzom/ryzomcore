@@ -3803,6 +3803,16 @@ QString CDocument::loadStageText() const
 	return QString();
 }
 
+QString CDocument::lightsNotShown() const
+{
+	return m_Backend && isLoaded() ? m_Backend->lightsNotShown() : QString();
+}
+
+QString CDocument::pacsPrimitivesNotShown() const
+{
+	return m_Backend && isLoaded() ? m_Backend->pacsPrimitivesNotShown() : QString();
+}
+
 void CDocument::setFailed(const QString &message, const std::vector<SProblem> &messages)
 {
 	// a revert that fails ends as an open that fails: the content of the last load goes too

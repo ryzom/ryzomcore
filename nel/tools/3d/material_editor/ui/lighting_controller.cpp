@@ -249,6 +249,19 @@ QStringList CLightingController::lightmapStatusLines() const
 	return lines;
 }
 
+namespace {
+
+/// What the File lights say of a file the lighting read no light of: that it has none, or, for a kind of file whose
+/// light nodes do not carry their lights, why the lighting reads none (IEditorScene::showCategoryNotShown, as the Show
+/// menu says it)
+QString noFileLightsMessage(IEditorDocument *document)
+{
+	const QString notShown = document && document->scene() ? document->scene()->showCategoryNotShown(ShowLights) : QString();
+	return notShown.isEmpty() ? QString("This file has no lights.") : notShown;
+}
+
+} // namespace
+
 void CLightingController::setDocument(IEditorDocument *document)
 {
 	if (document != m_Document)
@@ -278,7 +291,7 @@ void CLightingController::setDocument(IEditorDocument *document)
 		{
 			lights = cached->Lights;
 			m_FileLimits = cached->Limits;
-			m_FileMessage = lights.empty() ? QString("This file has no lights.") : QString();
+			m_FileMessage = lights.empty() ? noFileLightsMessage(document) : QString();
 		}
 		else if (std::unique_ptr<IFileLights> provider = createFileLights(document))
 		{
@@ -292,7 +305,7 @@ void CLightingController::setDocument(IEditorDocument *document)
 			}
 			else
 			{
-				m_FileMessage = lights.empty() ? QString("This file has no lights.") : QString();
+				m_FileMessage = lights.empty() ? noFileLightsMessage(document) : QString();
 				// the lights of this load of the model, until it is loaded again or closed (a read again after an edit of a light
 				// keeps the connection the first read made)
 				if (!m_Watched.contains(document))

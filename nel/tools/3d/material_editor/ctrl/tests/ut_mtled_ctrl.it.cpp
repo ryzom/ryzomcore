@@ -1681,6 +1681,12 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		EXPECT_TRUE(display.get("show_categories").at(0).get("shown").getBool(false));
 		EXPECT_GT(display.get("show_categories").at(0).get("nodes").getInt(0), 0) << display.toString();
 		EXPECT_TRUE(display.get("everything_unavailable").isNull()) << "the reason of the old switch is gone: no entry is disabled";
+		// a category the view shows nothing of for this kind of file says why: a model file holds no PACS primitive, and
+		// the lights of this one (no file of the .max converter) are where the lighting reads them
+		EXPECT_TRUE(display.get("show_categories").at((uint)ShowPacs).get("not_shown").getString().find("objects of a .max file") != std::string::npos)
+		    << display.toString();
+		EXPECT_TRUE(display.get("show_categories").at((uint)ShowLights).get("not_shown").isNull()) << display.toString();
+		EXPECT_TRUE(display.get("show_categories").at((uint)ShowExported).get("not_shown").isNull()) << display.toString();
 		EXPECT_GT(display.get("view_nodes").getInt(0), 0);
 		EXPECT_EQ(display.get("view_nodes").getInt(-1), display.get("view_nodes_in_show").getInt(-2));
 		EXPECT_EQ(display.get("view_nodes").getInt(-1), display.get("view_nodes_drawn").getInt(-2));

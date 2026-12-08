@@ -82,6 +82,8 @@ public:
 
 	TDocumentKind kind() const override { return DocumentAssimp; }
 	SBackendCapabilities capabilities() const override;
+	QString lightsNotShown() const override;
+	QString pacsPrimitivesNotShown() const override;
 	bool load(const SLoadContext &context, SLoadResult &result) override;
 	uint32 refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const override;
 	void meshCarries(bool &crop, bool &placement) const override;

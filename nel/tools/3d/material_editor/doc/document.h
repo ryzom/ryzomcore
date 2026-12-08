@@ -141,6 +141,10 @@ public:
 	bool readOnly() const { return !m_ReadOnlyReason.isEmpty(); }
 	const QString &readOnlyReason() const { return m_ReadOnlyReason; }
 	const SBackendCapabilities &capabilities() const { return m_Capabilities; }
+	/// Why the view draws no light, or no PACS primitive, of a file of this kind whatever it holds of them
+	/// (IBackend::lightsNotShown, pacsPrimitivesNotShown); empty when it draws them.
+	QString lightsNotShown() const;
+	QString pacsPrimitivesNotShown() const;
 
 	// -----------------------------------------------------------------------------------------
 	// The material tree
