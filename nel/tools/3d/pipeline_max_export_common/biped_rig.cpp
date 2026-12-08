@@ -44,6 +44,7 @@
 #include "../pipeline_max/builtin/storage/app_data.h"
 #include "../pipeline_max/builtin/control_keyframer.h"
 #include "../pipeline_max/builtin/node_impl.h"
+#include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/biped/biped_driven.h"
 
 #include "max_scene.h" // non-biped walkNodeMax: DefaultPos from the Max quotient matrix
@@ -1336,6 +1337,38 @@ std::vector<INode *> orderedChildrenOf(INode *parent, CSceneClassContainer *ssc)
 		if (n && n->parent() == parent) out.push_back(n);
 	}
 	return out;
+}
+
+TSkeletonRoot findSkeletonRoot(CSceneClassContainer *ssc, INode *&root, std::string &why)
+{
+	root = nullptr;
+	why.clear();
+	// every node of the name, at any depth, in the order of the file
+	std::vector<INode *> found;
+	const ucstring bip01 = NLMISC::toLower(ucstring("Bip01"));
+	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	{
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
+		if (n && NLMISC::toLower(n->userName()) == bip01) found.push_back(n);
+	}
+	if (found.empty()) return SkeletonRootNone;
+	if (found.size() == 1)
+	{
+		root = found[0];
+		return SkeletonRootFound;
+	}
+	std::string objects;
+	for (size_t i = 0; i < found.size(); ++i)
+	{
+		uint32 index = 0;
+		const bool known = ssc->findStorageIndex(found[i], index);
+		objects += i == 0 ? "" : (i + 1 == found.size() ? " and " : ", ");
+		objects += known ? NLMISC::toString(index) : std::string("?");
+	}
+	why = NLMISC::toString("%u nodes are named Bip01 (the objects %s of the file): the skeleton and the animation start from the node of that "
+	                       "name, and which of them the modelling program finds is in nothing the file stores. Rename all of them but one.",
+	    (uint32)found.size(), objects.c_str());
+	return SkeletonRootSeveral;
 }
 
 // Resolve the Biped (0x9155) system object owning a node's TM controller. Both the per-bone

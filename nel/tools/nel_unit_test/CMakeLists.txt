@@ -293,6 +293,11 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             NEL_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
     )
 endif ()
+# The animation tool's authoring aid on files of the graphics folder (without it that test is skipped)
+if (TARGET nel_max_shape_build_test AND TARGET pipeline_max_export_anim)
+    add_dependencies(nel_max_shape_build_test pipeline_max_export_anim)
+    target_compile_definitions(nel_max_shape_build_test PRIVATE PMB_ANIM_EXPORTER="$<TARGET_FILE:pipeline_max_export_anim>")
+endif ()
 # shape2obj on the multi-LOD shapes of the in-memory build (without it that test is skipped)
 if (TARGET nel_max_shape_build_test AND TARGET shape2obj)
     add_dependencies(nel_max_shape_build_test shape2obj)

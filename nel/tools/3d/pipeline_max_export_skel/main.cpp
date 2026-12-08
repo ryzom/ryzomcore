@@ -585,14 +585,20 @@ static bool writeSkel(const std::string &path, const std::vector<Bone> &bonesIn)
 
 // Whole-file flow shared with the max2gltf writer (PMB_SKEL_NO_MAIN + nel_skel blob): the
 // Bip01-rooted skeleton walk serialized to bytes. Returns 1 with the .skel bytes, 3 when the
-// scene has no Bip01, -1 on error.
+// scene has no Bip01 at its top, -1 on error (with an error line: several nodes named Bip01).
 int pmbExportSkelForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 {
 	bool isBiped = looksLikeBipedFile(*lm.Cd);
 
-	INode *root = lm.Scene->container()->scene()->rootNode();
-	INode *bip01 = root->find(ucstring("Bip01"));
-	if (!bip01) return 3;
+	INode *bip01 = nullptr;
+	std::string why;
+	if (findSkeletonRoot(lm.Scene->container(), bip01, why) == SkeletonRootSeveral)
+	{
+		std::cerr << "ERROR: the skeleton is not written: " << why << "\n";
+		return -1;
+	}
+	// (a skeleton only from a Bip01 at the top of the scene)
+	if (!bip01 || bip01->parent() != lm.Scene->container()->scene()->rootNode()) return 3;
 
 	// Clear the per-run rig caches and rebuild from this scene — a deterministic fresh
 	// reconstruction, so it is byte-neutral whether the caller shares one parsed scene across
@@ -687,9 +693,19 @@ int main(int argc, char **argv)
 	{ std::vector<uint8> b; in.readStream("Scene", b); CStorageStream st(b); scene.serial(st); }
 	scene.parse(VersionUnknown);
 
-	INode *root = scene.container()->scene()->rootNode();
-	INode *bip01 = root->find(ucstring("Bip01"));
-	if (!bip01) { std::cerr << "Bip01 not found in " << maxFile << "\n"; return 2; }
+	INode *bip01 = nullptr;
+	std::string why;
+	if (findSkeletonRoot(scene.container(), bip01, why) == SkeletonRootSeveral)
+	{
+		std::cerr << "ERROR: " << maxFile << ": the skeleton is not written: " << why << "\n";
+		return 1;
+	}
+	// (a skeleton only from a Bip01 at the top of the scene)
+	if (!bip01 || bip01->parent() != scene.container()->scene()->rootNode())
+	{
+		std::cerr << "Bip01 not found in " << maxFile << "\n";
+		return 2;
+	}
 
 	// Per-system rig state (COM, per-limb records) is parsed lazily during the walk: each biped
 	// bone's TM controller references its own Biped (0x9155) system object as getReference(0),

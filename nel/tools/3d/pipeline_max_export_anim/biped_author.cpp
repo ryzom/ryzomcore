@@ -448,17 +448,19 @@ struct SRigCtx
 	}
 };
 
-static bool buildRigCtx(CScene *scene, SRigCtx &ctx)
+static bool buildRigCtx(CScene *scene, const char *path, SRigCtx &ctx)
 {
 	ctx.Ssc = scene->container();
 	ctx.Sys = findBipedSystem(ctx.Ssc);
 	if (!ctx.Sys) { std::cerr << "ERROR: no Biped (0x9155) system object\n"; return false; }
 
+	// the one node named Bip01 at any depth of the scene, as the skeleton and animation exports take it
 	INode *bip01 = nullptr;
-	for (CStorageContainer::TStorageObjectConstIt it = ctx.Ssc->chunks().begin(); it != ctx.Ssc->chunks().end() && !bip01; ++it)
+	std::string why;
+	if (findSkeletonRoot(ctx.Ssc, bip01, why) == SkeletonRootSeveral)
 	{
-		CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
-		if (n && NLMISC::toLower(ucstring(n->userName()).toUtf8()) == "bip01") bip01 = n;
+		std::cerr << "ERROR: " << path << ": the jump is not authored: " << why << "\n";
+		return false;
 	}
 	if (!bip01) { std::cerr << "ERROR: no Bip01 node\n"; return false; }
 
@@ -819,7 +821,7 @@ int runAuthorJump(const char *skelMax, const char *idleMax, const char *outMax)
 	SLoadedMax skel;
 	if (!loadMax(skelMax, &reg, skel, true)) return 1;
 	SRigCtx ctx;
-	if (!buildRigCtx(skel.Scene, ctx)) return 1;
+	if (!buildRigCtx(skel.Scene, skelMax, ctx)) return 1;
 
 	// sanity: template record sizes must match a 2-link-leg, 3-spine-link, 5-finger rig
 	if (tpl.LegR.size() != 110 || tpl.ArmR.size() != 110 || tpl.Spine.size() != 10 || tpl.Head.size() != 12)
@@ -1542,7 +1544,7 @@ int runAuthorJump(const char *skelMax, const char *idleMax, const char *outMax)
 		SLoadedMax check;
 		if (!loadMax(outMax, &reg, check, false)) return 1;
 		SRigCtx cctx;
-		if (!buildRigCtx(check.Scene, cctx)) return 1;
+		if (!buildRigCtx(check.Scene, outMax, cctx)) return 1;
 		CBipedAnimEval evalF(cctx.Sys, *cctx.Rig, cctx.Bones, cctx.BoneOf); // parse from the file
 		if (!evalF.keys().HasRange)
 		{

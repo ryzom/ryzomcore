@@ -361,6 +361,20 @@ void getLocalTransform(PIPELINE::MAX::BUILTIN::CReferenceMaker *tmCtrl,
 NLMISC::CMatrix makeLocalTM(const NLMISC::CVector &pos, const NLMISC::CQuat &rot, const NLMISC::CVector &scale);
 std::vector<PIPELINE::MAX::BUILTIN::INode *> orderedChildrenOf(PIPELINE::MAX::BUILTIN::INode *parent, PIPELINE::MAX::CSceneClassContainer *ssc);
 
+// The node named Bip01 (the case of the letters aside), which the skeleton export and the animation export start from.
+// The export scripts of the build select it by its name, at any depth of the scene, and with several nodes of the name
+// the modelling program finds one by nothing the file stores: several is a mistake of the file, and no node is taken.
+// SkeletonRootFound with root (the skeleton export takes it only at the top of the scene); SkeletonRootNone, root NULL
+// and why empty, when no node has the name; SkeletonRootSeveral, root NULL, when several have it, why saying how many,
+// which objects and the remedy.
+enum TSkeletonRoot
+{
+	SkeletonRootNone,
+	SkeletonRootFound,
+	SkeletonRootSeveral
+};
+TSkeletonRoot findSkeletonRoot(PIPELINE::MAX::CSceneClassContainer *ssc, PIPELINE::MAX::BUILTIN::INode *&root, std::string &why);
+
 // Rig chunk readers (through g_rig)
 const float *bipedChunkFloats(uint16 chunkId, size_t minFloats, size_t *countOut = nullptr);
 const float *bipedSideHalf(uint16 chunkId, bool leftSide, size_t minFloats, size_t *halfOut = nullptr);

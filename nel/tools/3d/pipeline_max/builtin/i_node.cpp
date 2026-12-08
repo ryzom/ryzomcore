@@ -169,19 +169,6 @@ const ucstring &INode::userName() const
 	return v;
 }
 
-INode *INode::find(const ucstring &userName) const
-{
-	ucstring unl = NLMISC::toLower(userName);
-	for (std::vector<NLMISC::CRefPtr<INode> >::const_iterator it = m_Children.begin(), end = m_Children.end(); it != end; ++it)
-	{
-		INode *node = (*it);
-		nlassert(node);
-		if (NLMISC::toLower(node->userName()) == unl)
-			return node;
-	}
-	return nullptr;
-}
-
 void INode::findChildren(const ucstring &userName, std::vector<INode *> &found) const
 {
 	found.clear();

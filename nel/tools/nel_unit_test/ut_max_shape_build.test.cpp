@@ -76,6 +76,7 @@
 #include "../3d/pipeline_max_export_shape/scene_lib.h"
 #include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/db_path.h"
+#include "../3d/pipeline_max_export_common/biped_rig.h"
 #include "../3d/nel_gltf/shape_export_bytes.h"
 #include "../3d/nel_gltf/mesh_shape_build.h"
 #include "../3d/nel_gltf/gltf_node_props.h"
@@ -84,6 +85,7 @@
 #include "../3d/pipeline_max/scene.h"
 #include "../3d/pipeline_max/builtin/i_node.h"
 #include "../3d/pipeline_max/builtin/node_impl.h"
+#include "../3d/pipeline_max/builtin/scene_impl.h"
 #include "../3d/pipeline_max/builtin/reference_maker.h"
 #include "../3d/pipeline_max/builtin/geom_object.h"
 #include "../3d/pipeline_max/builtin/storage/geom_buffers.h"
@@ -554,6 +556,8 @@ namespace {
 #define CORPUS_XREF "stuff/fyros/decors/constructions/fy_cn_hall_conseil/fy_hall_conseil.max"
 // The one file of the folder with Editable Poly objects (untextured, each with a map channel 1)
 #define CORPUS_EDITABLE_POLY "stuff/generique/agents/accessories/mesh_wip/newweapons_max8.max"
+// A work file with two nodes named Bip01 at the top of its scene (the objects 1966 and 2872)
+#define CORPUS_TWO_BIP01 "stuff/generique/agents/actors/male/wip/ge_hom_armor03_poor01.max"
 
 struct SCorpusFile
 {
@@ -2255,13 +2259,12 @@ TEST(CUTMaxShapeBuild, TheChildrenOfANodeAreInTheOrderTheyWereLinkedWhateverThei
 		ASSERT_EQ(2u, children.size());
 		EXPECT_EQ(first, children[0]);
 		EXPECT_EQ(second, children[1]);
-		// a name two children have, the case of the letters aside: both, in that order; the first of them alone
+		// a name two children have, the case of the letters aside: both, in that order
 		std::vector<INode *> found;
 		parent.findChildren(ucstring("bip01"), found);
 		ASSERT_EQ(2u, found.size());
 		EXPECT_EQ(first, found[0]);
 		EXPECT_EQ(second, found[1]);
-		EXPECT_EQ(first, parent.find(ucstring("bip01")));
 		parent.findChildren(ucstring("Bip02"), found);
 		EXPECT_TRUE(found.empty());
 		// a node linked again is a child once, in its place; one unlinked leaves the others in their order
@@ -2278,6 +2281,83 @@ TEST(CUTMaxShapeBuild, TheChildrenOfANodeAreInTheOrderTheyWereLinkedWhateverThei
 		second->~CNamedNode();
 		first->~CNamedNode();
 	}
+}
+
+// A work file of the graphics folder with two skeletons whose roots are both named Bip01, at the top of the scene: the
+// two are found in the order of the file, and they are no root of a skeleton or of an animation, the reason naming them
+TEST_F(CUTMaxShapeCorpus, TwoNodesNamedBip01AreNoRootOfASkeleton)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_TWO_BIP01, lm));
+	PIPELINE::MAX::CSceneClassContainer *ssc = lm.Scene->container();
+	std::vector<PIPELINE::MAX::BUILTIN::INode *> top;
+	ssc->scene()->rootNode()->findChildren(ucstring("Bip01"), top);
+	ASSERT_EQ(2u, top.size());
+	uint32 a = 0, b = 0;
+	ASSERT_TRUE(ssc->findStorageIndex(top[0], a));
+	ASSERT_TRUE(ssc->findStorageIndex(top[1], b));
+	EXPECT_EQ(1966u, a);
+	EXPECT_EQ(2872u, b);
+
+	PIPELINE::MAX::BUILTIN::INode *root = nullptr;
+	std::string why;
+	EXPECT_EQ(PMAX_RIG::SkeletonRootSeveral, PMAX_RIG::findSkeletonRoot(ssc, root, why));
+	EXPECT_TRUE(root == nullptr);
+	EXPECT_NE(std::string::npos, why.find("2 nodes are named Bip01 (the objects 1966 and 2872 of the file)")) << why;
+	freeScene(lm);
+}
+
+// A file with one Bip01, at the top of the scene: it is the root
+TEST_F(CUTMaxShapeCorpus, OneNodeNamedBip01IsTheRootOfTheSkeleton)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_SKINNED, lm));
+	PIPELINE::MAX::CSceneClassContainer *ssc = lm.Scene->container();
+	PIPELINE::MAX::BUILTIN::INode *root = nullptr;
+	std::string why;
+	ASSERT_EQ(PMAX_RIG::SkeletonRootFound, PMAX_RIG::findSkeletonRoot(ssc, root, why)) << why;
+	ASSERT_TRUE(root != nullptr);
+	EXPECT_TRUE(root->parent() == ssc->scene()->rootNode());
+	EXPECT_TRUE(why.empty());
+	freeScene(lm);
+}
+
+// The converter on that file: the glTF is written without a skeleton and an animation, two error lines say why, and the
+// run fails
+TEST_F(CUTMaxShapeCorpus, TheConverterRefusesTheSkeletonAndAnimationOfTwoNodesNamedBip01)
+{
+	CScratchDir scratch("max_shape_build_two_bip01");
+	const std::string outDir = scratch.mkdir("out");
+	std::string output;
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + m_Graphics + "\" \"" + m_Graphics + CORPUS_TWO_BIP01 + "\" \"" + outDir + "\"", output));
+	const std::string reason = "2 nodes are named Bip01 (the objects 1966 and 2872 of the file)";
+	EXPECT_NE(std::string::npos, output.find("ERROR: the skeleton is not written: " + reason)) << output;
+	EXPECT_NE(std::string::npos, output.find("ERROR: the animation is not written: " + reason)) << output;
+	const std::string gltf = outDir + "ge_hom_armor03_poor01.gltf";
+	ASSERT_TRUE(NLMISC::CFile::fileExists(gltf)) << output;
+	std::vector<uint8> text = fileBytes(gltf);
+	const std::string json(text.begin(), text.end());
+	EXPECT_EQ(std::string::npos, json.find("\"nel_skel\""));
+	EXPECT_EQ(std::string::npos, json.find("\"nel_anim\""));
+	EXPECT_EQ(std::string::npos, json.find("\"animations\""));
+}
+
+// The jump the animation tool authors into a skeleton file (--author-jump) starts from the node named Bip01 as the exports
+// do: a file with two nodes of the name is refused with the same reason, and nothing is written
+TEST_F(CUTMaxShapeCorpus, TheAuthoredJumpRefusesTwoNodesNamedBip01)
+{
+#ifndef PMB_ANIM_EXPORTER
+	GTEST_SKIP() << "the animation tool is not built beside the test";
+#else
+	// an idle of a rig with every track the jump takes its first keys from (read before the skeleton file)
+	const std::string idle = m_Graphics + "stuff/fyros/agents/actors/female/animation/anims/fy_hof_co_a1md_attente2.max";
+	CScratchDir scratch("max_shape_build_author_jump");
+	const std::string out = scratch.mkdir("out") + "two.max";
+	std::string output;
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_ANIM_EXPORTER, "--author-jump \"" + m_Graphics + CORPUS_TWO_BIP01 + "\" \"" + idle + "\" \"" + out + "\"", output));
+	EXPECT_NE(std::string::npos, output.find(": the jump is not authored: 2 nodes are named Bip01 (the objects 1966 and 2872 of the file)")) << output;
+	EXPECT_FALSE(NLMISC::CFile::fileExists(out));
+#endif
 }
 
 /* end of file */

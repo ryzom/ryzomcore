@@ -366,6 +366,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	bool unreadMaterials = false;
 	// So does an instance group the flow of the instance groups did not build or give
 	bool missingIgs = false;
+	// And a skeleton or an animation its flow refused (an error line says why)
+	bool refusedFlows = false;
 
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
@@ -1043,7 +1045,10 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	{
 		std::vector<uint8> anim;
 		std::vector<std::string> bareNodes;
-		if (pmbExportAnimForGltf(maxPath, lm, anim, &bareNodes) == 1 && !anim.empty())
+		const int animResult = pmbExportAnimForGltf(maxPath, lm, anim, &bareNodes);
+		if (animResult < 0)
+			refusedFlows = true;
+		if (animResult == 1 && !anim.empty())
 		{
 			std::string animName = NLMISC::toLowerAscii(NLMISC::CFile::getFilenameWithoutExtension(maxPath));
 			embedBlob(b, "nel_anim", animName, anim);
@@ -1190,7 +1195,10 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	// refactor, when a previous flow's freed scene could alias under allocator reuse).
 	{
 		std::vector<uint8> bytes;
-		if (pmbExportSkelForGltf(lm, bytes) == 1 && !bytes.empty())
+		const int skelResult = pmbExportSkelForGltf(lm, bytes);
+		if (skelResult < 0)
+			refusedFlows = true;
+		if (skelResult == 1 && !bytes.empty())
 		{
 			embedBlob(b, "nel_skel", NLMISC::toLowerAscii(NLMISC::CFile::getFilenameWithoutExtension(maxPath)), bytes);
 			++stats.Others;
@@ -1341,7 +1349,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	}
 	if (g_verbose)
 		printf("OK %s\n", outPath.c_str());
-	return (unreadMaterials || missingIgs) ? 1 : 0;
+	return (unreadMaterials || missingIgs || refusedFlows) ? 1 : 0;
 }
 
 int main(int argc, char **argv)

@@ -1633,7 +1633,8 @@ static int runDiffRig(const char *pathA, const char *pathB, const char *outPath)
 // The bytes ride the glTF as the lossless nel_anim blob (dual representation per the plan:
 // sampled interop channels are a later additive tier; the blob is the byte-exact carrier).
 // Loads the .max through this tool's own loader/registry, independent of the caller's state.
-// Returns 1 with animOut filled, 3 when nothing to export, -1 on load/serial failure.
+// Returns 1 with animOut filled, 3 when nothing to export, -1 on load/serial failure and when
+// several nodes are named Bip01 (with an error line).
 int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
                          std::vector<uint8> &animOut,
                          std::vector<std::string> *bareNodesOut)
@@ -1642,19 +1643,17 @@ int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 
 	CSceneClassContainer *ssc = lm.Scene->container();
 
-	// Selection: $Bip01 first (case-insensitive), then every EXPORT_NODE_ANIMATION == "1" node
-	// in scene order — identical to main below.
+	// Selection: $Bip01 first (case-insensitive, at any depth), then every EXPORT_NODE_ANIMATION == "1"
+	// node in scene order — identical to main below.
 	std::vector<INode *> selection;
 	std::set<INode *> selected;
 	INode *rootNode = ssc->scene()->rootNode();
-	INode *bip01 = rootNode ? rootNode->find(ucstring("Bip01")) : nullptr;
-	if (!bip01)
+	INode *bip01 = nullptr;
+	std::string why;
+	if (PMAX_RIG::findSkeletonRoot(ssc, bip01, why) == PMAX_RIG::SkeletonRootSeveral)
 	{
-		for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end() && !bip01; ++it)
-		{
-			CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
-			if (n && NLMISC::toLower(ucstring(n->userName()).toUtf8()) == "bip01") bip01 = n;
-		}
+		fprintf(stderr, "ERROR: the animation is not written: %s\n", why.c_str());
+		return -1;
 	}
 	if (bip01 && selected.insert(bip01).second) selection.push_back(bip01);
 	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
@@ -1780,21 +1779,17 @@ int main(int argc, char **argv)
 
 	CSceneClassContainer *ssc = scene.container();
 
-	// --- Build the selection: $Bip01 first (case-insensitive, like MaxScript), then every node
-	// with EXPORT_NODE_ANIMATION == "1", in scene order.
+	// --- Build the selection: $Bip01 first (case-insensitive and at any depth, as the export scripts select it),
+	// then every node with EXPORT_NODE_ANIMATION == "1", in scene order.
 	std::vector<INode *> selection;
 	std::set<INode *> selected;
 	INode *rootNode = ssc->scene()->rootNode();
-	INode *bip01 = rootNode ? rootNode->find(ucstring("Bip01")) : nullptr;
-	// MaxScript $Bip01 finds the node anywhere in the scene, not only top-level — search the
-	// whole container if the root-level find missed.
-	if (!bip01)
+	INode *bip01 = nullptr;
+	std::string why;
+	if (PMAX_RIG::findSkeletonRoot(ssc, bip01, why) == PMAX_RIG::SkeletonRootSeveral)
 	{
-		for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end() && !bip01; ++it)
-		{
-			CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
-			if (n && NLMISC::toLower(ucstring(n->userName()).toUtf8()) == "bip01") bip01 = n;
-		}
+		std::cerr << "ERROR: " << maxFile << ": the animation is not written: " << why << "\n";
+		return 1;
 	}
 	if (dumpSamples)
 	{

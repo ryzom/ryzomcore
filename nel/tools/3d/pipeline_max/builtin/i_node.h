@@ -75,8 +75,6 @@ public:
 	virtual void addChild(INode *node);
 	virtual void removeChild(INode *node); // does not delete
 	virtual const ucstring &userName() const;
-	/// The first child named userName, the case of the letters aside, in the order of children(); NULL when none is
-	INode *find(const ucstring &userName) const;
 	/// The children named userName, the case of the letters aside (the modelling program's lookup by name ignores it),
 	/// in the order of children(). Several of them is a mistake of the file for whoever looks a node up by its name:
 	/// which one the modelling program finds is in nothing the file stores, so the caller reports it and takes none.
