@@ -103,7 +103,7 @@ bool isWindLevel(TNodeProp prop)
 /// The rows the export of the project does not build yet, whatever the kind of file: the values are kept
 bool isUnbuilt(TNodeProp prop)
 {
-	return (prop >= WindFrequencyScale && prop <= WindSpecular) || (prop >= RadialNormal28 && prop <= RadialNormal31);
+	return prop >= WindFrequencyScale && prop <= WindSpecular;
 }
 
 QString paragraph(const QString &text)

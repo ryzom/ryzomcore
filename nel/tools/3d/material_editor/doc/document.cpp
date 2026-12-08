@@ -2616,8 +2616,14 @@ void CDocument::refreshNodePropProblems()
 		if (ref.Named.empty())
 		{
 			problem.Severity = SeverityWarning;
-			problem.Text = ref.Prop == LodNames ? QString("No node of the scene is named '%1': the export leaves this LOD out.").arg(fromUtf8(ref.Name))
-			                                    : QString("No node of the scene is named '%1'.").arg(fromUtf8(ref.Name));
+			if (ref.Prop == LodNames)
+				problem.Text = QString("No node of the scene is named '%1': the export leaves this LOD out.").arg(fromUtf8(ref.Name));
+			else if (ref.Prop == BoneScaleNameExt)
+				problem.Text = QString("No node of the scene is named '%1'.").arg(fromUtf8(ref.Name));
+			else
+				problem.Text = QString("No node of the scene is named '%1': the export turns the normals of this smoothing group away from the origin of the "
+				                       "object.")
+				                   .arg(fromUtf8(ref.Name));
 		}
 		else
 		{
@@ -3300,9 +3306,9 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 
 	// What the rename changes for the export beyond the name of the node, a sentence each (a reference that followed into a
 	// text the file stores otherwise is said above). The words for what the export does are those of the export tools: the
-	// shape process for the LOD lists and the files, the skeleton and animation exports for the root of a skeleton, the
-	// instance group export for the names of a group, the reference exporter plugin for what the headless tools do not read
-	// (the pivots of radial normals, the bone scale references).
+	// shape process for the LOD lists, the pivots of radial normals and the files, the skeleton and animation exports for the
+	// root of a skeleton, the instance group export for the names of a group, the reference exporter plugin for what the
+	// headless tools do not read (the bone scale references).
 	QStringList &said = plan.Consequences;
 	const auto where = [this](TSceneNodeId n) {
 		const SSceneNode *parent = sceneNode(sceneNode(n)->Parent);
@@ -3406,7 +3412,7 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 			}
 			else
 			{
-				tail = QString("'%1' is that pivot, which an export from 3ds Max then turns the normals of that smoothing group away from").arg(node->Name);
+				tail = QString("'%1' is that pivot, which the export then turns the normals of that smoothing group away from").arg(node->Name);
 			}
 			said << QString("%1, and no node has that name now: renamed to '%2', %3.").arg(head, name, tail);
 		}
@@ -3418,9 +3424,12 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 			          .arg(node->Name)
 			    : QString();
 			// (a list that no build reads keeps no shape from being built: its node gives none whatever the list holds)
-			const QString notFollowed = was.Prop == LodNames && lodListReadForShape(*nodeProps(ids[was.Node]), lodNamed(before, was.Node))
-			    ? QString("so that no export follows it and builds no shape of '%1'").arg(namer)
-			    : QString("so that no export follows it");
+			const QString notFollowed = was.Prop == LodNames
+			    ? (lodListReadForShape(*nodeProps(ids[was.Node]), lodNamed(before, was.Node))
+			              ? QString("so that no export follows it and builds no shape of '%1'").arg(namer)
+			              : QString("so that no export follows it"))
+			    : was.Prop == BoneScaleNameExt ? QString("so that no export follows it")
+			                                   : QString("so that no export follows it and builds no mesh of '%1'").arg(namer);
 			if (is.Named.size() == 1)
 			{
 				const TSceneNodeId other = ids[is.Named[0]];

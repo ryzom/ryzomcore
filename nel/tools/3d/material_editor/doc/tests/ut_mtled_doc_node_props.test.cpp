@@ -1675,7 +1675,7 @@ TEST_F(CUTMtledDocNodeProps, ARenameResolvesANameTwoNodesShare)
 	              .toStdString(),
 	    said[0].toStdString());
 	EXPECT_EQ(QString("'FY_S2_palmtree_A' names 'Dummy01' as the pivot of its radial normals (%1), and no node has that name now: renamed to 'Dummy01', "
-	                  "'FY_S2_palmtreeA_X' is that pivot, which an export from 3ds Max then turns the normals of that smoothing group away from.")
+	                  "'FY_S2_palmtreeA_X' is that pivot, which the export then turns the normals of that smoothing group away from.")
 	              .arg(nodePropLabel(pivotRow))
 	              .toStdString(),
 	    said[1].toStdString());
@@ -1784,7 +1784,7 @@ TEST_F(CUTMtledDocNodeProps, ARenameToANameAReferenceHoldsSaysWhatTheExportMakes
 	{
 		const QStringList said = checkedConsequences(doc, c, "Future_Pivot");
 		EXPECT_TRUE(said.contains(QString("'%1' names 'future_pivot' as the pivot of its radial normals (%2), and no node has that name now: renamed to "
-		                                  "'Future_Pivot', '%3' is that pivot, which an export from 3ds Max then turns the normals of that smoothing group away "
+		                                  "'Future_Pivot', '%3' is that pivot, which the export then turns the normals of that smoothing group away "
 		                                  "from.")
 		        .arg(nameA, nodePropLabel(pivotRow), nameC)))
 		    << said.join("\n").toStdString();
