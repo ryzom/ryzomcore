@@ -15,6 +15,8 @@ properties are set on a copy (pipeline_max_node_props), and checks the exit code
          which the reference plugin refuses as well; nothing is written.
   clod   stuff/lod_actors/lod_fauna/tr_mo_sagass_selle_lod.max with Bip01 flagged as a character LOD as well: the
          character LOD of the skinned node is written, Bip01, which has no skinning, is not.
+  veget  landscape/microveget/primes_racines/pr_web.max with its helper Dummy01 flagged as a vegetable: the veget
+         script takes the nodes of the geometry, so the vegetable Pr_Web is written and nothing is said of Dummy01.
 
 The files are files of the graphics folder (--graphics, by default the environment variable NEL_GRAPHICS_DIR): without
 one the test is skipped (exit 77). The copies and the outputs go under --scratch.
@@ -36,6 +38,8 @@ CASES = [
 	('clod', 'stuff/lod_actors/lod_fauna/tr_mo_sagass_lod.max', (), 1, "ERROR: clod 'TR_MO_sagass_selle' has no skinning", None, []),
 	('clod', 'stuff/lod_actors/lod_fauna/tr_mo_sagass_selle_lod.max', (('Bip01', 'lod.character', '1'), ), 1,
 	    "ERROR: clod 'Bip01' has no skinning", None, ['TR_MO_sagass_selle.clod']),
+	('veget', 'landscape/microveget/primes_racines/pr_web.max', (('Dummy01', 'vegetable.enabled', '1'), ), 0, None, 'Dummy01',
+	    ['Pr_Web.veget']),
 ]
 
 

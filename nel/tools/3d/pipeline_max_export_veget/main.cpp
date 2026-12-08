@@ -107,8 +107,16 @@ static bool isToBeExported(INode &node)
 	std::string name = nodeName(node);
 	if (name == "Bip01") return false;
 
-	CSceneClass *base = baseObjectOf(node, nullptr, nullptr);
+	std::vector<CSceneClass *> mods;
+	CSceneClass *base = baseObjectOf(node, &mods, nullptr);
 	if (!base) return false;
+
+	// The export script takes the nodes of the scene's geometry (for node in geometry), those whose object is geometry
+	// as the modifiers of the node leave it: a helper, a shape, a light or a camera without modifiers flagged as a
+	// vegetable is no node of it. One with modifiers stays taken, as a modifier can make geometry of it (Edit Mesh on a
+	// shape), and its build reads it or says it does not.
+	if (base->classDesc()->superClassId() != SCLASS_GEOMOBJECT && mods.empty())
+		return false;
 
 	// Skip nel_ps
 	NLMISC::CClassId cid = base->classDesc()->classId();
