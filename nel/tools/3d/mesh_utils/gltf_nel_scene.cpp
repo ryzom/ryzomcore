@@ -109,13 +109,13 @@ std::string refusalOf(const std::string &problem)
 // file). Which of the two is told by the bytes of the file (a .glb starts with its magic), as
 // every reader of a glTF here does; the name only admits the file (checkNelGltfBytes).
 
-// The bytes of a file, and their number in size; false when it cannot be opened. std::bad_alloc when they cannot be
-// held in memory.
+// The bytes of a file, and their number in size; false when it cannot be opened (or is a folder, which some systems
+// open). std::bad_alloc when they cannot be held in memory.
 bool readFileBytes(const std::string &path, std::string &bytes, uint64 *size = NULL)
 {
 	bytes.clear();
 	CIFile f;
-	if (!f.open(path))
+	if (CFile::isDirectory(path) || !f.open(path))
 		return false;
 	if (size)
 		*size = f.getFileSize();
@@ -203,7 +203,7 @@ TPathKind pathKind(const std::string &path, std::string &identity)
 // A uri in a reason: a data URI is not written out
 std::string uriInText(const std::string &uri)
 {
-	return uri.compare(0, 5, "data:") == 0 ? std::string("a data URI") : "'" + uri + "'";
+	return uri.compare(0, 5, "data:") == 0 ? std::string("a data URI") : "'" + printableName(uri) + "'";
 }
 
 // What to do when the bytes of a file or a buffer cannot be held in memory (the end of a reason)
@@ -220,11 +220,14 @@ struct SGltfDoc
 		/// that name one file share its bytes.
 		const uint8 *Data;
 		uint64 Size;
+		/// The bytes held at Data (of a file: as many as the buffer that takes the most of it)
+		uint64 Held;
 
 		SBuffer()
 		    : Named(false)
 		    , Data(NULL)
 		    , Size(0)
+		    , Held(0)
 		{
 		}
 	};
@@ -261,6 +264,10 @@ struct SGltfDoc
 	/// data URIs and of files (a file once)
 	std::string Bytes;
 	std::list<std::string> Held;
+	/// Copies of the bytes held at the Data of buffers, from their byte 0 to 3 on, so that a view a float or a 32-bit
+	/// integer is read from that does not start where one can be read starts where it can in a copy: made when a view
+	/// needs one, at most four of the bytes of each file, data URI or binary chunk
+	mutable std::map<std::pair<const uint8 *, uint>, std::vector<uint32> > Aligned;
 
 	SGltfDoc()
 	    : Access(NULL)
@@ -296,6 +303,7 @@ struct SGltfDoc
 		Json.clear();
 		Buffers.clear();
 		Held.clear();
+		Aligned.clear();
 		Warnings.clear();
 		std::string why;
 		const bool binary = NLGLTF::isGlbBytes(bytes);
@@ -307,9 +315,10 @@ struct SGltfDoc
 		}
 		if (!Json.parse(binary ? bytes.substr(chunks.JsonBegin, chunks.JsonEnd - chunks.JsonBegin) : bytes, &why) || !Json.isObject())
 		{
+			// (the reason may quote the text of the file: printable, on one line)
 			if (err)
 				*err = std::string(binary ? "the JSON chunk of the .glb" : "the JSON of the .gltf") + " cannot be read ("
-				    + (why.empty() ? std::string("it is not an object") : why) + "). " + (binary ? s_GlbRemedy : s_GltfRemedy);
+				    + (why.empty() ? std::string("it is not an object") : printableName(why)) + "). " + (binary ? s_GlbRemedy : s_GltfRemedy);
 			Json.clear();
 			return false;
 		}
@@ -388,39 +397,45 @@ struct SGltfDoc
 			if (!binary)
 			{
 				if (err)
-					*err = toString("buffer %u has %u bytes and no \"uri\": a buffer of a .gltf is a file or a data URI (a buffer without one is the binary "
-					                "chunk of a .glb). ",
-					           b, (uint)byteLength)
+					*err = toString("buffer %u has %" NL_I64 "u bytes and no \"uri\": a buffer of a .gltf is a file or a data URI (a buffer without one is the "
+					                "binary chunk of a .glb). ",
+					           b, (uint64)byteLength)
 					    + s_GltfRemedy;
 				return false;
 			}
 			if (b != 0)
 			{
-				if (err) *err = toString("buffer %u has %u bytes and no \"uri\": only the first buffer of a .glb is its binary chunk. ", b, (uint)byteLength) + s_GlbRemedy;
+				if (err)
+					*err = toString("buffer %u has %" NL_I64 "u bytes and no \"uri\": only the first buffer of a .glb is its binary chunk. ", b, (uint64)byteLength)
+					    + s_GlbRemedy;
 				return false;
 			}
 			if (!chunks.HasBin)
 			{
-				if (err) *err = toString("buffer 0 has %u bytes and no \"uri\", and the .glb has no binary chunk that holds it. ", (uint)byteLength) + s_GlbRemedy;
+				if (err)
+					*err = toString("buffer 0 has %" NL_I64 "u bytes and no \"uri\", and the .glb has no binary chunk that holds it. ", (uint64)byteLength) + s_GlbRemedy;
 				return false;
 			}
 			// the chunk is the buffer padded to four bytes; of a longer one the bytes of the buffer are read, as of a file
-			const size_t chunkLength = chunks.BinEnd - chunks.BinBegin;
-			if ((uint64)byteLength > (uint64)chunkLength)
+			const uint64 chunkLength = (uint64)(chunks.BinEnd - chunks.BinBegin);
+			if ((uint64)byteLength > chunkLength)
 			{
 				if (err)
-					*err = toString("the binary chunk of the .glb has %u bytes and buffer 0 %u: the chunk is the buffer, padded to four bytes. ", (uint)chunkLength,
-					           (uint)byteLength)
+					*err = toString("the binary chunk of the .glb has %" NL_I64 "u bytes and buffer 0 %" NL_I64 "u: the chunk is the buffer, padded to four bytes. ",
+					           chunkLength, (uint64)byteLength)
 					    + s_GlbRemedy;
 				return false;
 			}
-			if (chunkLength - (size_t)byteLength > 3)
+			if (chunkLength - (uint64)byteLength > 3)
 				Warnings.push_back(toString("the binary chunk of the .glb has %" NL_I64 "u bytes and buffer 0 %" NL_I64 "u: the first %" NL_I64
 				                            "u are read (the chunk is the buffer, padded to four bytes). ",
-				                       (uint64)chunkLength, (uint64)byteLength, (uint64)byteLength)
+				                       chunkLength, (uint64)byteLength, (uint64)byteLength)
 				    + s_GlbRemedy);
 			if (withBuffers)
+			{
 				out.Data = (const uint8 *)bytes.data() + chunks.BinBegin;
+				out.Held = out.Size;
+			}
 			return true;
 		}
 		if (uri.compare(0, 5, "data:") == 0)
@@ -460,6 +475,7 @@ struct SGltfDoc
 					Held.push_back(std::string());
 					Held.back().swap(data);
 					out.Data = (const uint8 *)Held.back().data();
+					out.Held = out.Size;
 				}
 			}
 			catch (const std::bad_alloc &)
@@ -475,34 +491,50 @@ struct SGltfDoc
 		std::string refused;
 		if (!withBuffers && Access && !Access->allowFile(file, refused))
 			return true;
+		// (only a file is read: a folder or a device it names is said as one, and not opened)
 		std::string identity;
-		if (pathKind(file, identity) != PathFile)
+		const TPathKind kind = pathKind(file, identity);
+		if (kind != PathFile)
 		{
-			if (err) *err = toString("buffer %u is the file '%s', which is not there: put the .bin the converter wrote beside the file", b, file.c_str());
+			if (err && kind == PathMissing)
+				*err = toString("buffer %u is the file '%s', which is not there: put the .bin the converter wrote beside the file", b, printableName(file).c_str());
+			else if (err)
+				*err = toString("buffer %u names '%s', which is %s, not a file. ", b, printableName(file).c_str(), kind == PathFolder ? "a folder" : "a device or a pipe")
+				    + remedy;
 			return false;
 		}
-		// one file under every name of it, read once by readFiles
+		// one file under every name of it, opened here once for its size and read once by readFiles
 		const std::string key = identity.empty() ? "path:" + file : identity;
 		std::map<std::string, SFile>::iterator named = files.find(key);
 		if (named == files.end())
 		{
+			// (its size as the open file has it: CFile::getFileSize takes a name with '@' for a file in a package)
+			CIFile f;
+			if (!f.open(file))
+			{
+				if (err)
+					*err = toString("buffer %u is the file '%s', which cannot be opened for reading: check that it is not locked and not empty", b,
+					    printableName(file).c_str());
+				return false;
+			}
 			named = files.insert(std::make_pair(key, SFile())).first;
 			named->second.Path = file;
 			named->second.Buffer = b;
-			named->second.Size = (uint64)CFile::getFileSize(file);
+			named->second.Size = (uint64)f.getFileSize();
 		}
 		SFile &entry = named->second;
 		if (entry.Size < (uint64)byteLength)
 		{
 			if (err)
-				*err = toString("buffer %u is the file '%s', which has %u bytes, and the buffer %u: put the .bin the converter wrote with the file beside it", b,
-				    file.c_str(), (uint)entry.Size, (uint)byteLength);
+				*err = toString("buffer %u is the file '%s', which has %" NL_I64 "u bytes, and the buffer %" NL_I64
+				                "u: put the .bin the converter wrote with the file beside it",
+				    b, printableName(file).c_str(), entry.Size, (uint64)byteLength);
 			return false;
 		}
 		if (entry.Size - (uint64)byteLength > 3)
 			Warnings.push_back(toString("buffer %u is the file '%s', which has %" NL_I64 "u bytes, and the buffer %" NL_I64 "u: the first %" NL_I64
 			                            "u are read. Put the .bin the converter wrote with the file beside it",
-			    b, file.c_str(), entry.Size, (uint64)byteLength, (uint64)byteLength));
+			    b, printableName(file).c_str(), entry.Size, (uint64)byteLength, (uint64)byteLength));
 		entry.Length = std::max(entry.Length, (uint64)byteLength);
 		entry.Buffers.push_back(b);
 		return true;
@@ -516,14 +548,10 @@ struct SGltfDoc
 		{
 			const SFile &file = it->second;
 			CIFile f;
-			if (!f.open(file.Path))
+			if (!f.open(file.Path) || (uint64)f.getFileSize() < file.Length)
 			{
-				if (err) *err = toString("buffer %u is the file '%s', which cannot be opened for reading: check that it is not locked", file.Buffer, file.Path.c_str());
-				return false;
-			}
-			if ((uint64)f.getFileSize() < file.Length)
-			{
-				if (err) *err = toString("buffer %u is the file '%s', which changed while it was read: export again", file.Buffer, file.Path.c_str());
+				if (err)
+					*err = toString("buffer %u is the file '%s', which changed while it was read: export again", file.Buffer, printableName(file.Path).c_str());
 				return false;
 			}
 			try
@@ -534,7 +562,8 @@ struct SGltfDoc
 			catch (const std::bad_alloc &)
 			{
 				if (err)
-					*err = toString("buffer %u is the file '%s', whose %" NL_I64 "u bytes cannot be held in memory: ", file.Buffer, file.Path.c_str(), file.Length)
+					*err = toString("buffer %u is the file '%s', whose %" NL_I64 "u bytes cannot be held in memory: ", file.Buffer, printableName(file.Path).c_str(),
+					           file.Length)
 					    + s_MemoryRemedy;
 				return false;
 			}
@@ -548,25 +577,53 @@ struct SGltfDoc
 			{
 				if (err)
 					*err = toString("buffer %u is the file '%s', which cannot be read (%s): check that it is not locked, then export again", file.Buffer,
-					    file.Path.c_str(), e.what());
+					    printableName(file.Path).c_str(), printableName(e.what()).c_str());
 				return false;
 			}
 			for (size_t i = 0; i < file.Buffers.size(); ++i)
+			{
 				Buffers[file.Buffers[i]].Data = (const uint8 *)data.data();
+				Buffers[file.Buffers[i]].Held = file.Length;
+			}
 		}
 		return true;
+	}
+
+	// The bytes at byte offset of a buffer where a 32-bit value can be read from them: in a copy of the bytes held at its
+	// Data from the byte they are off on (made once per Data and that byte), as they are not where one can be read
+	const uint8 *alignedCopy(const SBuffer &bin, size_t offset, std::string *err) const
+	{
+		const uint shift = (uint)(offset & 3);
+		const std::pair<const uint8 *, uint> key(bin.Data, shift);
+		std::map<std::pair<const uint8 *, uint>, std::vector<uint32> >::iterator it = Aligned.find(key);
+		if (it == Aligned.end())
+		{
+			try
+			{
+				std::vector<uint32> copy((size_t)((bin.Held - shift + 3) / 4));
+				memcpy(&copy[0], bin.Data + shift, (size_t)(bin.Held - shift));
+				it = Aligned.insert(std::make_pair(key, std::vector<uint32>())).first;
+				it->second.swap(copy);
+			}
+			catch (const std::bad_alloc &)
+			{
+				if (err) *err = toString("the %" NL_I64 "u bytes of a buffer cannot be held in memory a second time, for a view that does not start at a multiple of four bytes", bin.Held);
+				return NULL;
+			}
+		}
+		return (const uint8 *)&it->second[0] + (offset - shift);
 	}
 
 	// The bytes of an accessor, read as the component type and the type asked (elemBytes each), and their number in
 	// count. The members of the accessor and of its view that are taken are checked here, each by itself (its type,
 	// its range, the view inside its buffer, a count the view holds). NULL with the first problem in err, in the
-	// words "<place> is <value>, and <limit>".
-	const uint8 *accessor(sint idx, int componentType, const char *type, size_t elemBytes,
-	                      size_t &count, std::string *err) const
+	// words "<place> is <value>, and <limit>". alignment: 4 for 32-bit values, which are then read where they can be (a
+	// view that does not start at a multiple of four bytes: from a copy), 1 for bytes.
+	const uint8 *accessor(sint idx, int componentType, const char *type, size_t elemBytes, size_t alignment, size_t &count, std::string *err) const
 	{
 		count = 0;
 		CJsonChecks checks;
-		const uint8 *data = checkedAccessor(checks, idx, componentType, type, elemBytes, count);
+		const uint8 *data = checkedAccessor(checks, idx, componentType, type, elemBytes, alignment, count);
 		if (!data)
 		{
 			count = 0;
@@ -575,7 +632,7 @@ struct SGltfDoc
 		return data;
 	}
 
-	const uint8 *checkedAccessor(CJsonChecks &checks, sint idx, int componentType, const char *type, size_t elemBytes, size_t &count) const
+	const uint8 *checkedAccessor(CJsonChecks &checks, sint idx, int componentType, const char *type, size_t elemBytes, size_t alignment, size_t &count) const
 	{
 		const CJsonValue *accessors = Json.get("accessors");
 		const CJsonValue *views = Json.get("bufferViews");
@@ -648,20 +705,37 @@ struct SGltfDoc
 		count = (size_t)elements;
 		// (an accessor of no element in an empty buffer reads nothing)
 		static const uint8 s_NoBytes = 0;
-		return bin.Data ? bin.Data + (size_t)off : &s_NoBytes;
+		if (!bin.Data)
+			return &s_NoBytes;
+		const uint8 *at = bin.Data + (size_t)off;
+		if (count && ((size_t)at % alignment) != 0)
+		{
+			std::string why;
+			const uint8 *copy = alignedCopy(bin, (size_t)off, &why);
+			if (!copy)
+			{
+				const CJsonValue *offset = bv->get("byteOffset");
+				if (offset)
+					checks.fail(jsonPlace(vPlace, "byteOffset"), *offset, why);
+				else
+					checks.failAbsent(jsonPlace(vPlace, "byteOffset"), why);
+			}
+			return copy;
+		}
+		return at;
 	}
 
 	const float *floats(sint idx, const char *type, int nComp, size_t &count, std::string *err) const
 	{
-		return (const float *)accessor(idx, 5126, type, (size_t)nComp * 4, count, err);
+		return (const float *)accessor(idx, 5126, type, (size_t)nComp * 4, 4, count, err);
 	}
 	const uint32 *u32s(sint idx, size_t &count, std::string *err) const
 	{
-		return (const uint32 *)accessor(idx, 5125, "SCALAR", 4, count, err);
+		return (const uint32 *)accessor(idx, 5125, "SCALAR", 4, 4, count, err);
 	}
 	const uint8 *u8vec4(sint idx, size_t &count, std::string *err) const
 	{
-		return accessor(idx, 5121, "VEC4", 4, count, err);
+		return accessor(idx, 5121, "VEC4", 4, 1, count, err);
 	}
 
 	/// The bytes the buffers of the file hold: what a count of the file is held to where each element takes bytes there
@@ -704,7 +778,9 @@ const uint8 *namedAccessor(const SGltfDoc &doc, CJsonChecks &checks, const CJson
 		return NULL;
 	named = jsonPlace(place, key) + NLMISC::toString(" (accessors[%u])", (uint)index);
 	std::string err;
-	const uint8 *data = doc.accessor((sint)index, componentType, type, elemBytes, count, &err);
+	// (the values are read where they can be: bytes anywhere, 16-bit values at two bytes, 32-bit values at four)
+	const size_t alignment = componentType == 5120 || componentType == 5121 ? 1 : componentType == 5122 || componentType == 5123 ? 2 : 4;
+	const uint8 *data = doc.accessor((sint)index, componentType, type, elemBytes, alignment, count, &err);
 	if (!data)
 	{
 		count = 0;
@@ -1887,14 +1963,25 @@ void checkNelGltfBytes(const std::string &filePath, const std::string &bytes, SN
 	const std::string ext = NLMISC::toLowerAscii(CFile::getExtension(filePath));
 	if (ext != "gltf" && ext != "glb")
 		return;
-	// The mark, by the JSON alone, found as the import of another tool's model finds it: the rules of the container are
-	// those of the route a marked file takes, and are told as its problem
+	// The mark, by the JSON alone, found as the import of another tool's model finds it, and in a .glb by the text of its
+	// first chunk whatever else the container holds (a header that does not give the length of the file, padding that is
+	// not spaces): the rules of the container are those of the route a marked file takes, and are told as its problem
 	std::string json, why;
 	CJsonValue root;
-	if (!NLGLTF::gltfJsonText(bytes, json, why) || !root.parse(json, &why))
+	bool parsed = NLGLTF::gltfJsonText(bytes, json, why) && root.parse(json, &why);
+	if (!parsed && NLGLTF::isGlbBytes(bytes) && bytes.size() >= 20)
 	{
+		const uint32 length = (uint32)(uint8)bytes[12] | ((uint32)(uint8)bytes[13] << 8) | ((uint32)(uint8)bytes[14] << 16) | ((uint32)(uint8)bytes[15] << 24);
+		std::string chunk = bytes.compare(16, 4, "JSON") == 0 && length <= bytes.size() - 20 ? bytes.substr(20, length) : std::string();
+		while (!chunk.empty() && (chunk[chunk.size() - 1] == ' ' || chunk[chunk.size() - 1] == '\0'))
+			chunk.erase(chunk.size() - 1);
+		parsed = !chunk.empty() && root.parse(chunk);
+	}
+	if (!parsed)
+	{
+		// (the reason may quote the text of the file: printable, on one line)
 		check.Mark = NelGltfUnknown;
-		check.Problem = why;
+		check.Problem = printableName(why);
 		return;
 	}
 	const CJsonValue *asset = root.isObject() ? root.get("asset") : NULL;

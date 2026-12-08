@@ -149,6 +149,10 @@ TEST(CUTNelGltfJson, AKeyOnceInAnObject)
 		many += NLMISC::toString("\"k%d\": %d, ", i, i);
 	EXPECT_TRUE(has(refusal(many + "\"k7\": 0}"), "the key \"k7\" stands twice"));
 	EXPECT_TRUE(refusal(many + "\"k40\": 0}").empty());
+	// the key quoted as JSON writes it: a reason on one line whatever characters the key holds
+	const std::string escaped = refusal("{\"a\\nb\\u0001\\\"\": 1, \"a\\nb\\u0001\\\"\": 2}");
+	EXPECT_EQ(0u, escaped.find("the key \"a\\nb\\u0001\\\"\" stands twice in one object at line 1, column ")) << escaped;
+	EXPECT_EQ(std::string::npos, escaped.find('\n')) << escaped;
 	// one key in two objects, and keys that differ by letter case, are other keys
 	CJsonValue v;
 	ASSERT_TRUE(v.parse("{\"a\": {\"a\": 1}, \"A\": 2, \"b\": [{\"a\": 1}, {\"a\": 2}]}"));

@@ -835,7 +835,12 @@ bool CJsonValue::parseValue(const char *&p, const char *end, std::string *err, i
 			{
 				p = keyAt;
 				if (err)
-					*err = "the key \"" + key + "\" stands twice in one object";
+				{
+					// (the key as JSON writes it: on one line, whatever characters it holds)
+					std::string quoted;
+					writeEscaped(key, quoted);
+					*err = "the key " + quoted + " stands twice in one object";
+				}
 				return false;
 			}
 			skipWs(p, end);

@@ -42,6 +42,7 @@
 #include <cstdlib>
 #include <map>
 #include <new>
+#include <regex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -429,6 +430,7 @@ TEST_F(CUTMeshUtilsGlb, AGlbTwinOfConverterFilesExportsWhatTheGltfExports)
 		chosen.push_back(samples[i].second);
 	const char *kinds[] = { "nel_vertices", "nel_igs", "nel_cmbs", "nel_skel", "nel_anim", "nel_lmscene", "nel_zones", "nel_vegets", "nel_clods",
 		"nel_pacs_prim", "nel_shape_anims" };
+	std::vector<std::string> byKind;
 	for (const char *kind : kinds)
 	{
 		const std::string key = std::string("\"") + kind + "\":";
@@ -441,6 +443,7 @@ TEST_F(CUTMeshUtilsGlb, AGlbTwinOfConverterFilesExportsWhatTheGltfExports)
 				continue;
 			if (std::find(chosen.begin(), chosen.end(), s.second) == chosen.end())
 				chosen.push_back(s.second);
+			byKind.push_back(s.second);
 			break;
 		}
 	}
@@ -473,6 +476,9 @@ TEST_F(CUTMeshUtilsGlb, AGlbTwinOfConverterFilesExportsWhatTheGltfExports)
 		                           << errGlb;
 		const std::map<std::string, std::string> a = filesUnder(folder + "out_gltf/");
 		const std::map<std::string, std::string> b = filesUnder(folder + "out_glb/");
+		// (a file chosen for an output it holds writes some: the comparison is of something)
+		if (std::find(byKind.begin(), byKind.end(), chosen[i]) != byKind.end())
+			EXPECT_FALSE(a.empty()) << errGltf;
 		EXPECT_EQ(a.size(), b.size());
 		for (const std::pair<const std::string, std::string> &f : a)
 		{
@@ -608,36 +614,83 @@ TEST_F(CUTMeshUtilsGlb, AMarkedFileTheRouteCannotReadIsRefusedWithTheReason)
 	const std::string glbText = glbJson + std::string((4 - glbJson.size() % 4) % 4, ' ');
 	const std::string json = NLUTGLB::glbChunk(0x4E4F534A, glbText);
 	const std::string binChunk = NLUTGLB::glbChunk(0x004E4942, bin);
-	// (a fault the finder of the JSON text does not look for: a header that does not give the length of the file is
-	// one it refuses, and the mark of such a file cannot be told)
+	// (a fault the finder of the JSON text does not look for)
 	const std::string binPast = NLUTGLB::glbU32(84) + NLUTGLB::glbU32(0x004E4942) + bin;
+	// a header that does not give the length of the file (bytes after it), a JSON chunk padded with zeros: the mark is
+	// read from the first chunk, and the container refused
+	const std::string longer = NLUTGLB::glbOf(glbJson, bin) + std::string(4, '\0');
+	const std::string zeroText = glbJson + std::string(glbJson.size() % 4 ? 4 - glbJson.size() % 4 : 4, '\0');
+	const std::string zeroPadded = NLUTGLB::glbOfChunks(NLUTGLB::glbChunk(0x4E4F534A, zeroText) + binChunk);
+	// (the reason of the JSON reader, with the place in the text, as the route quotes it)
+	std::string zeroWhy;
+	{
+		NLGLTF::CJsonValue root;
+		ASSERT_FALSE(root.parse(zeroText, &zeroWhy));
+	}
+	// another version of the container: the mark is read from the first chunk, and the container refused
+	std::string version = NLUTGLB::glbOf(glbJson, bin);
+	version[4] = 3;
 	m_Scratch.write("short.bin", bin.substr(0, 40));
+	m_Scratch.write("zero.bin", std::string());
+	const std::string dir = m_Scratch.dir();
+	const std::string glbRemedy = "Make the .glb again from the .gltf and the .bin the converter wrote (the .bin as its binary chunk, the buffer without a \"uri\"), "
+	                              "or export those";
+	const std::string gltfRemedy = "Write the file again with the converter";
+	const uint binAt = (uint)(12 + json.size());
 	struct SCase
 	{
 		const char *Name;
 		std::string Bytes;
-		const char *Reason;
+		std::string Reason; // the whole of it, with its remedy
 	};
 	const SCase cases[] = {
-		{ "binpast.glb", NLUTGLB::glbOfChunks(json + binPast), "the .glb container cannot be read: Chunk 2 of the .glb (type 0x004e4942, at byte" },
-		{ "twobins.glb", NLUTGLB::glbOfChunks(json + binChunk + binChunk), "the .glb container cannot be read: Chunk 3 of the .glb (at byte" },
-		{ "odd.glb", NLUTGLB::glbOfChunks(json + NLUTGLB::glbChunk(0x004E4942, bin.substr(0, 78))), "which is no multiple of four" },
-		{ "nochunk.glb", NLUTGLB::glbOfChunks(json), "buffer 0 has 80 bytes and no \"uri\", and the .glb has no binary chunk that holds it" },
-		{ "shortchunk.glb", NLUTGLB::glbOfChunks(json + NLUTGLB::glbChunk(0x004E4942, bin.substr(0, 76))), "the binary chunk of the .glb has 76 bytes and buffer 0 80" },
+		{ "binpast.glb", NLUTGLB::glbOfChunks(json + binPast),
+		    NLMISC::toString("the .glb container cannot be read: Chunk 2 of the .glb (type 0x004e4942, at byte %u) gives 84 bytes of data, past the end of the file. ", binAt)
+		        + glbRemedy },
+		{ "longer.glb", longer,
+		    NLMISC::toString("the .glb container cannot be read: The .glb header gives a length of %u bytes, the file has %u. ", (uint)longer.size() - 4, (uint)longer.size())
+		        + glbRemedy },
+		{ "zeropadded.glb", zeroPadded, "the JSON chunk of the .glb cannot be read (" + zeroWhy + "). " + glbRemedy },
+		{ "version.glb", version, "the .glb container cannot be read: The .glb is of version 3; only version 2 is read. " + glbRemedy },
+		// only a file is read: a folder or a device is said as what it is
+		{ "folder.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\".\"}]"), "buffer 0 names '" + dir + ".', which is a folder, not a file. " + gltfRemedy },
+#ifdef NL_OS_WINDOWS
+		{ "device.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"nul\"}]"), "buffer 0 names '" + dir + "nul', which is a device or a pipe, not a file. " + gltfRemedy },
+#endif
+		// (text of the file in the line as it is printable: no line of its own)
+		{ "newline.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"x\\nERROR: forged\"}]"),
+		    "buffer 0 is the file '" + dir + "x\\x0AERROR: forged', which is not there: put the .bin the converter wrote beside the file" },
+		{ "twobins.glb", NLUTGLB::glbOfChunks(json + binChunk + binChunk),
+		    NLMISC::toString("the .glb container cannot be read: Chunk 3 of the .glb (at byte %u) is a second binary chunk: the format has one. ", binAt + (uint)binChunk.size())
+		        + glbRemedy },
+		{ "odd.glb", NLUTGLB::glbOfChunks(json + NLUTGLB::glbChunk(0x004E4942, bin.substr(0, 78))),
+		    NLMISC::toString("the .glb container cannot be read: Chunk 2 of the .glb (type 0x004e4942, at byte %u) has 78 bytes of data, which is no multiple of four: "
+		                     "the format pads every chunk to four bytes. ",
+		        binAt)
+		        + glbRemedy },
+		{ "nochunk.glb", NLUTGLB::glbOfChunks(json), "buffer 0 has 80 bytes and no \"uri\", and the .glb has no binary chunk that holds it. " + glbRemedy },
+		{ "shortchunk.glb", NLUTGLB::glbOfChunks(json + NLUTGLB::glbChunk(0x004E4942, bin.substr(0, 76))),
+		    "the binary chunk of the .glb has 76 bytes and buffer 0 80: the chunk is the buffer, padded to four bytes. " + glbRemedy },
 		{ "second_nouri.glb", NLUTGLB::glbOf(triangleGltf(s_Marked, "[{\"byteLength\":80},{\"byteLength\":80}]", ",{\"buffer\":1,\"byteLength\":4}"), bin),
-		    "buffer 1 has 80 bytes and no \"uri\": only the first buffer of a .glb is its binary chunk" },
-		{ "nouri.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80}]"), "buffer 0 has 80 bytes and no \"uri\": a buffer of a .gltf is a file or a data URI" },
-		{ "notbase64.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"data:application/octet-stream,AAAA\"}]"), "buffer 0 is a data URI whose data is not in base64" },
-		{ "badchar.gltf", triangleGltf(s_Marked, "[" + dataUri("AAAA*AAA") + "]"), "the base64 data of buffer 0 has a character base64 does not use" },
+		    "buffer 1 has 80 bytes and no \"uri\": only the first buffer of a .glb is its binary chunk. " + glbRemedy },
+		{ "nouri.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80}]"),
+		    "buffer 0 has 80 bytes and no \"uri\": a buffer of a .gltf is a file or a data URI (a buffer without one is the binary chunk of a .glb). " + gltfRemedy },
+		{ "notbase64.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"data:application/octet-stream,AAAA\"}]"),
+		    "buffer 0 is a data URI whose data is not in base64 (\"data:<type>;base64,<data>\"): the export reads the data of a data URI in base64. " + gltfRemedy },
+		{ "badchar.gltf", triangleGltf(s_Marked, "[" + dataUri("AAAA*AAA") + "]"),
+		    "the base64 data of buffer 0 has a character base64 does not use, or ends inside a byte. " + gltfRemedy },
 		{ "datalength.gltf", triangleGltf(s_Marked, "[{\"byteLength\":84,\"uri\":\"data:application/octet-stream;base64," + std::string(s_Triangle) + "\"}]"),
-		    "the data URI of buffer 0 holds 80 bytes, and its \"byteLength\" says 84" },
-		{ "missing.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"missing.bin\"}]"), "which is not there: put the .bin the converter wrote beside the file" },
-		{ "shortfile.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"short.bin\"}]"), "which has 40 bytes, and the buffer 80" },
-		{ "notarray.gltf", triangleGltf(s_Marked, "{\"byteLength\":80}"), "its \"buffers\" member is not an array" },
-		{ "urinumber.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":3}]"), "the \"uri\" of buffer 0 is not a text" },
+		    "the data URI of buffer 0 holds 80 bytes, and its \"byteLength\" says 84: the two are the same in a glTF. " + gltfRemedy },
+		{ "missing.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"missing.bin\"}]"),
+		    "buffer 0 is the file '" + dir + "missing.bin', which is not there: put the .bin the converter wrote beside the file" },
+		{ "shortfile.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"short.bin\"}]"),
+		    "buffer 0 is the file '" + dir + "short.bin', which has 40 bytes, and the buffer 80: put the .bin the converter wrote with the file beside it" },
+		{ "zero.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"zero.bin\"}]"),
+		    "buffer 0 is the file '" + dir + "zero.bin', which cannot be opened for reading: check that it is not locked and not empty" },
+		{ "notarray.gltf", triangleGltf(s_Marked, "{\"byteLength\":80}"), "its \"buffers\" member is not an array. " + gltfRemedy },
+		{ "urinumber.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":3}]"), "the \"uri\" of buffer 0 is not a text. " + gltfRemedy },
 		// (a buffer a view names)
-		{ "notobject.gltf", triangleGltf(s_Marked, "[" + dataUri(s_Triangle) + ",3]", ",{\"buffer\":1,\"byteLength\":4}"),
-		    "buffer 1 is not an object. Write the file again with the converter" },
+		{ "notobject.gltf", triangleGltf(s_Marked, "[" + dataUri(s_Triangle) + ",3]", ",{\"buffer\":1,\"byteLength\":4}"), "buffer 1 is not an object. " + gltfRemedy },
 	};
 	for (const SCase &c : cases)
 	{
@@ -647,13 +700,7 @@ TEST_F(CUTMeshUtilsGlb, AMarkedFileTheRouteCannotReadIsRefusedWithTheReason)
 		std::string err;
 		EXPECT_EQ(EXIT_FAILURE, exportCaptured(exportSettings(path, out), err));
 		// one error, the route's, with the path, the reason and the remedy; nothing of another route, nothing written
-		const std::vector<std::string> errors = linesStartingWith(err, "ERROR:");
-		ASSERT_EQ(1u, errors.size()) << err;
-		EXPECT_EQ(0u, errors[0].find("ERROR: " + path + ": ")) << errors[0];
-		EXPECT_NE(std::string::npos, errors[0].find(c.Reason)) << errors[0];
-		const bool glb = NLMISC::toLowerAscii(NLMISC::CFile::getExtension(c.Name)) == "glb";
-		EXPECT_NE(std::string::npos, errors[0].find(glb ? "Make the .glb again from the .gltf and the .bin the converter wrote" : "the converter"))
-		    << errors[0];
+		EXPECT_EQ(std::vector<std::string>(1, "ERROR: " + path + ": " + c.Reason), linesStartingWith(err, "ERROR:")) << err;
 		EXPECT_TRUE(filesUnder(out).empty());
 	}
 }
@@ -662,9 +709,11 @@ TEST_F(CUTMeshUtilsGlb, AFileWhoseJsonCannotBeReadGoesOnAsBefore)
 {
 	// whether it is the converter's cannot be told: said, and the route of another tool's model refuses it in its words
 	const std::string bin = NLMISC::base64::decode(s_Triangle);
-	const char *names[] = { "broken.gltf", "broken.glb" };
-	const std::string bytes[] = { "{\"asset\":{\"extras\":{\"nel_source\":\"a.max\"}", NLUTGLB::glbOf("{\"asset\":{\"extras\":{\"nel_source\":", bin) };
-	for (size_t i = 0; i < 2; ++i)
+	// (and one whose JSON has a key twice, a key with a line break in it: the reasons quote it on one line)
+	const char *names[] = { "broken.gltf", "broken.glb", "twice.gltf" };
+	const std::string bytes[] = { "{\"asset\":{\"extras\":{\"nel_source\":\"a.max\"}", NLUTGLB::glbOf("{\"asset\":{\"extras\":{\"nel_source\":", bin),
+		"{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"a.max\"}},\"x\\nERROR: forged\":1,\"x\\nERROR: forged\":2}" };
+	for (size_t i = 0; i < 3; ++i)
 	{
 		SCOPED_TRACE(names[i]);
 		const std::string path = m_Scratch.write(names[i], bytes[i]);
@@ -673,7 +722,12 @@ TEST_F(CUTMeshUtilsGlb, AFileWhoseJsonCannotBeReadGoesOnAsBefore)
 		const std::vector<std::string> warnings = linesStartingWith(err, "WARNING: " + path + ": whether it is a glTF of the .max converter cannot be told (");
 		EXPECT_EQ(1u, warnings.size()) << err;
 		EXPECT_NE(std::string::npos, err.find("ERROR: ")) << err;
+		EXPECT_TRUE(linesStartingWith(err, "ERROR: forged").empty()) << err;
 	}
+	SNelGltfCheck check;
+	checkNelGltfFile(m_Scratch.dir() + "twice.gltf", check);
+	EXPECT_EQ(NelGltfUnknown, check.Mark);
+	EXPECT_EQ(0u, check.Problem.find("the key \"x\\nERROR: forged\" stands twice in one object at line 1, column ")) << check.Problem;
 }
 
 TEST_F(CUTMeshUtilsGlb, AGlbWithoutTheMarkTakesTheRouteOfAnotherToolsModel)
@@ -849,6 +903,112 @@ TEST_F(CUTMeshUtilsGlb, AFileWhoseBytesCannotBeHeldInMemoryIsRefused)
 	EXPECT_EQ(std::vector<std::string>(1, "ERROR: " + path + ": buffer 0 is the file '" + m_Scratch.dir() + "memory/big.bin', whose 4194304 bytes cannot be held in memory: free memory (close other programs), then export again"),
 	    linesStartingWith(err, "ERROR:"))
 	    << err;
+}
+
+TEST_F(CUTMeshUtilsGlb, AFolderWithAnAtSignInItsName)
+{
+	// a '@' in a name is a file in a package to some functions of the files: the buffer is the file beside the glTF
+	std::string text;
+	const std::string gltf = meshSample(m_Scratch, "plain", text);
+	if (gltf.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	const std::string at = copyConverterFile(gltf, m_Scratch.mkdir("export@v2"));
+	std::string errPlain, errAt;
+	ASSERT_EQ(EXIT_SUCCESS, exportCaptured(exportSettings(gltf, m_Scratch.dir() + "out_plain/"), errPlain)) << errPlain;
+	EXPECT_EQ(EXIT_SUCCESS, exportCaptured(exportSettings(at, m_Scratch.dir() + "out_at/"), errAt)) << errAt;
+	const std::map<std::string, std::string> plain = filesUnder(m_Scratch.dir() + "out_plain/");
+	EXPECT_FALSE(plain.empty());
+	EXPECT_TRUE(plain == filesUnder(m_Scratch.dir() + "out_at/")) << errAt;
+	SNelGltfCheck check;
+	checkNelGltfFile(at, check);
+	EXPECT_EQ(NelGltfMarked, check.Mark);
+	EXPECT_EQ("", check.Problem);
+}
+
+TEST_F(CUTMeshUtilsGlb, AViewThatStartsAtAnyByteIsRead)
+{
+	// the floats and 32-bit integers of a view are read wherever in its buffer the view starts
+	std::string text;
+	const std::string gltf = meshSample(m_Scratch, "unaligned", text);
+	if (gltf.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	std::string uri, without, error, bin, errPlain;
+	ASSERT_TRUE(NLUTGLB::gltfTextWithoutBufferUri(text, uri, without, error)) << error;
+	ASSERT_TRUE(NLUTGLB::readFileBytes(m_Scratch.dir() + "unaligned/" + uri, bin));
+	ASSERT_EQ(EXIT_SUCCESS, exportCaptured(exportSettings(gltf, m_Scratch.dir() + "out_plain/"), errPlain)) << errPlain;
+	const std::map<std::string, std::string> expected = filesUnder(m_Scratch.dir() + "out_plain/");
+	ASSERT_FALSE(expected.empty());
+	// the buffer with one byte before its bytes, and every view one byte further on
+	m_Scratch.write("unaligned/shifted.bin", std::string(1, 'x') + bin);
+	std::string variant;
+	ASSERT_TRUE(withBuffers(text, NLMISC::toString("[{\"byteLength\":%u,\"uri\":\"shifted.bin\"}]", (uint)bin.size() + 1), false, variant, error)) << error;
+	const std::string::size_type views = variant.find("\"bufferViews\":[");
+	ASSERT_NE(std::string::npos, views);
+	const std::string::size_type end = variant.find(']', views);
+	const std::string array = variant.substr(views, end - views);
+	std::string shifted;
+	std::string::size_type done = 0;
+	uint moved = 0;
+	const std::regex view("\\{[^{}]*\\}"), offset("\"byteOffset\":([0-9]+)");
+	for (std::sregex_iterator it(array.begin(), array.end(), view); it != std::sregex_iterator(); ++it, ++moved)
+	{
+		std::string one = it->str();
+		std::smatch number;
+		if (std::regex_search(one, number, offset))
+			one = number.prefix().str() + NLMISC::toString("\"byteOffset\":%u", (uint)std::stoul(number[1].str()) + 1) + number.suffix().str();
+		else
+			one = "{\"byteOffset\":1," + one.substr(1);
+		shifted += array.substr(done, (size_t)it->position() - done) + one;
+		done = (size_t)(it->position() + it->length());
+	}
+	ASSERT_LT(0u, moved);
+	shifted += array.substr(done);
+	const std::string path = m_Scratch.write("unaligned/shifted.gltf", variant.substr(0, views) + shifted + variant.substr(end));
+	std::string err;
+	EXPECT_EQ(EXIT_SUCCESS, exportCaptured(exportSettings(path, m_Scratch.dir() + "out_shifted/"), err)) << err;
+	EXPECT_TRUE(filesUnder(m_Scratch.dir() + "out_shifted/") == expected) << err;
+	EXPECT_TRUE(linesStartingWith(err, "ERROR:").empty()) << err;
+}
+
+TEST_F(CUTMeshUtilsGlb, AViewOutsideItsBufferIsRefused)
+{
+	// a view is held to the bytes of its buffer: one that does not lie in them, or names a buffer the file has not, is
+	// refused by the accessor, never read
+	std::string text;
+	const std::string gltf = meshSample(m_Scratch, "views", text);
+	if (gltf.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	const std::string::size_type views = text.find("\"bufferViews\":[");
+	ASSERT_NE(std::string::npos, views);
+	const std::string::size_type end = text.find(']', views);
+	const std::string edited = text.substr(0, views)
+	    + std::regex_replace(text.substr(views, end - views), std::regex("\"byteOffset\":[0-9]+"), std::string("\"byteOffset\":-8")) + text.substr(end);
+	ASSERT_NE(text, edited);
+	m_Scratch.write("views/" + NLMISC::CFile::getFilename(gltf), edited);
+	std::string err;
+	EXPECT_EQ(EXIT_FAILURE, exportCaptured(exportSettings(gltf, m_Scratch.dir() + "out_views/"), err));
+	EXPECT_NE(std::string::npos, err.find("bufferView out of range")) << err;
+	const std::string otherBuffer = text.substr(0, views)
+	    + std::regex_replace(text.substr(views, end - views), std::regex("\"buffer\":0"), std::string("\"buffer\":7")) + text.substr(end);
+	ASSERT_NE(text, otherBuffer);
+	m_Scratch.write("views/" + NLMISC::CFile::getFilename(gltf), otherBuffer);
+	EXPECT_EQ(EXIT_FAILURE, exportCaptured(exportSettings(gltf, m_Scratch.dir() + "out_other/"), err));
+	EXPECT_NE(std::string::npos, err.find("bufferView of a buffer the file has not")) << err;
+}
+
+TEST_F(CUTMeshUtilsGlb, AnAccessorOfMoreElementsThanItsViewHoldsIsRefused)
+{
+	// an accessor is held to the elements its view holds: one of more is refused by the accessor, never read
+	std::string text;
+	const std::string gltf = meshSample(m_Scratch, "count", text);
+	if (gltf.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	const std::string edited = std::regex_replace(text, std::regex("\"count\":[0-9]+"), std::string("\"count\":4611686018427387904"));
+	ASSERT_NE(text, edited);
+	m_Scratch.write("count/" + NLMISC::CFile::getFilename(gltf), edited);
+	std::string err;
+	EXPECT_EQ(EXIT_FAILURE, exportCaptured(exportSettings(gltf, m_Scratch.dir() + "out_count/"), err));
+	EXPECT_NE(std::string::npos, err.find("bufferView out of range")) << err;
 }
 
 /* end of file */
