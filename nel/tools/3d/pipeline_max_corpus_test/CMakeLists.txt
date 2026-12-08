@@ -256,16 +256,24 @@ IF (Python3_Interpreter_FOUND)
 	SET_TESTS_PROPERTIES(pipeline_max_shape_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
 	# veget_corpus.py: T1/T2 over the VegetSourceDirectories microveget sources + T3 export
-	# byte-compare against ~/pipeline_export/ecosystems/<eco>/veget. Serial-equal counting
+	# compared against ~/pipeline_export/ecosystems/<eco>/veget as parsed content (veget_parse.py;
+	# equal bytes are a shortcut, a byte or size difference is no evidence). Serial-equal counting
 	# (per-file outdirs — the first-pass driver's shared-outdir snapshots raced under -j and
 	# inflated the exported count nondeterministically; the §10z-onze recorded numbers were
-	# that artifact). Measured at gate-wiring: 126 exported = 25 byte-identical + 97 size-eq
-	# + 4 size-diff, 0 not produced.
+	# that artifact). Floors: of the 126 files, at least 124 equal as parsed and at most 2 that differ,
+	# one in its vertices and triangles and one in its normals. The earlier floors counted files of
+	# equal size as equal.
 	ADD_TEST(NAME pipeline_max_veget_corpus
-		COMMAND ${Python3_EXECUTABLE} veget_corpus.py --all --gate-t3 --min-identical 120 --max-diff 4
+		COMMAND ${Python3_EXECUTABLE} veget_corpus.py --all --gate-t3 --min-identical 124 --max-diff 2
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_veget>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_veget_corpus PROPERTIES SKIP_RETURN_CODE 77)
+
+	# veget_parse_test.py: the parsed comparison of .veget files, on files the test builds (needs neither
+	# binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_veget_parse
+		COMMAND ${Python3_EXECUTABLE} veget_parse_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 	# pacs_prim_corpus.py: T1/T2 over PacsPrimSourceDirectories (stuff/<race>/decors/vegetations)
 	# + T3 export against ~/pipeline_export/ecosystems/<eco>/pacs_prim, compared as parsed XML trees

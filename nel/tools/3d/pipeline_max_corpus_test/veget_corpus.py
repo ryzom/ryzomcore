@@ -8,8 +8,15 @@ runs:
 
   T1  structural roundtrip:  pipeline_max_corpus_test, no --parse.
   T2  parse/build roundtrip: pipeline_max_corpus_test --parse.
-  T3  .veget export:         pipeline_max_export_veget, byte-compare against
-        ~/pipeline_export/ecosystems/<eco>/veget/<node>.veget.
+  T3  .veget export:         pipeline_max_export_veget, compared against
+        ~/pipeline_export/ecosystems/<eco>/veget/<node>.veget. Equal bytes are equal; a file whose
+        bytes differ is parsed with its reference (veget_parse.py) and compared value by value, floats
+        within veget_parse.FLOAT_TOL (a float that is not finite is equal to the same value only). Only
+        parsed content decides: a reference export carries bytes that hold no value and fields of earlier
+        versions, so a byte or size comparison is no evidence either way. A file that cannot be read is
+        a difference of that file.
+        --min-identical counts the files equal as parsed (byte-identical included), --max-diff the
+        files that differ as parsed.
 
 Landing (2026-07-09, §10z-onze): first pass of the tool, size-match verified on the samples;
 byte-identity present on the primes_racines sample, float-noise diffs on jungle. Whole-corpus
@@ -18,6 +25,8 @@ buckets are the interesting output.
 
 import argparse, os, re, subprocess, sys, collections
 from concurrent.futures import ThreadPoolExecutor
+
+import veget_parse  # same-directory parsed .veget comparison
 
 SKIP_CODE = 77
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -54,8 +63,10 @@ def main():
     ap.add_argument("--t3", action="store_true")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--gate-t3", action="store_true", help="fail on T3 regressions")
-    ap.add_argument("--min-identical", type=int, default=0)
-    ap.add_argument("--max-diff", type=int, default=1000000)
+    ap.add_argument("--min-identical", type=int, default=0,
+                    help="minimum count of exported files equal to their reference as parsed")
+    ap.add_argument("--max-diff", type=int, default=1000000,
+                    help="maximum count of exported files that differ from their reference as parsed")
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
@@ -122,9 +133,11 @@ def main():
         for res in ex.map(run_file, corpus):
             results.append(res)
 
-    identical = size_eq = size_diff = us_only = 0
+    identical = parsed_equal = parsed_diff = us_only = 0
+    parsed_worst = 0.0
     ref_missing = 0
     diff_samples = []
+    diff_classes = collections.Counter()
     for res in results:
         if res.get("stub"):
             stubs += 1
@@ -147,20 +160,18 @@ def main():
                 if not os.path.isfile(ref):
                     us_only += 1
                     continue
-                a = open(outp, "rb").read()
-                b = open(ref, "rb").read()
-                if a == b:
+                if open(outp, "rb").read() == open(ref, "rb").read():
                     identical += 1
-                elif len(a) == len(b):
-                    size_eq += 1
-                    if len(diff_samples) < 15:
-                        # count byte diffs
-                        d = sum(1 for i in range(len(a)) if a[i] != b[i])
-                        diff_samples.append("SIZE_EQ %s (%d/%d bytes)" % (bn, d, len(a)))
+                    continue
+                verdict, worst, notes = veget_parse.compare_files(outp, ref)
+                if verdict in ("exact", "float", "reordered"):
+                    parsed_equal += 1
+                    parsed_worst = max(parsed_worst, worst)
                 else:
-                    size_diff += 1
+                    parsed_diff += 1
+                    diff_classes[", ".join(n.split(" on ")[0].split(" ")[0] for n in notes)] += 1
                     if len(diff_samples) < 15:
-                        diff_samples.append("SIZE_DIFF %s (%d vs %d)" % (bn, len(a), len(b)))
+                        diff_samples.append("DIFF %s: %s" % (bn, "; ".join(notes[:3])))
 
     # Count missing references (files we should have exported but didn't)
     if args.t3:
@@ -180,18 +191,26 @@ def main():
     if args.t1 or args.t2:
         print("T1: %d pass, %d fail; T2: %d pass, %d fail; %d stubs" % (t1_pass, t1_fail, t2_pass, t2_fail, stubs))
     if args.t3:
-        total = identical + size_eq + size_diff + us_only
-        print("T3: %d exported: %d byte-identical, %d size-eq (byte-diff), %d size-diff, %d without reference; %d references not produced"
-              % (total, identical, size_eq, size_diff, us_only, ref_missing))
+        total = identical + parsed_equal + parsed_diff + us_only
+        print("T3: %d exported: %d byte-identical, %d equal as parsed (bytes differ), %d differ as parsed, %d without reference; %d references not produced"
+              % (total, identical, parsed_equal, parsed_diff, us_only, ref_missing))
+        if parsed_equal:
+            print("    largest float difference among the files equal as parsed: %.3g (tolerance %g)"
+                  % (parsed_worst, veget_parse.FLOAT_TOL))
+        if diff_classes:
+            print("    what differs: %s" % ", ".join("%s=%d" % kv for kv in diff_classes.most_common()))
         print("    export failures: %d" % len(export_fail))
         for s in diff_samples:
             print("    %s" % s)
 
     fails = t1_fail + t2_fail + len(export_fail)
     if args.gate_t3:
-        if identical + size_eq < args.min_identical:
+        if identical + parsed_equal < args.min_identical:
+            print("GATE: %d files equal as parsed, floor %d" % (identical + parsed_equal, args.min_identical))
             fails += 1
-        fails += max(0, size_diff - args.max_diff)
+        if parsed_diff > args.max_diff:
+            print("GATE: %d files differ as parsed, at most %d" % (parsed_diff, args.max_diff))
+            fails += parsed_diff - args.max_diff
     return 1 if fails else 0
 
 
