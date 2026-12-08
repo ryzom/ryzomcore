@@ -58,6 +58,12 @@ bool specialShapeToExtras(NL3D::IShape *shape, CJsonValue &extras, std::string *
 NL3D::IShape *specialShapeFromExtras(const CJsonValue &extras, const std::string &shapeClass,
                                      std::string *err);
 
+/// Why a remanence of \a corners corners and \a slices slices is not drawn as it is, in words with the values; empty
+/// when it is. Its trail is drawn with 16-bit indices (CSegRemanence::render), which address 65536 points: the corners
+/// times the slices plus one. Both routes of the shape build ask here of a remanence they build, and write no shape of
+/// the node then.
+std::string remanenceTrailProblem(uint corners, uint32 slices);
+
 } /* namespace NLGLTF */
 
 #endif /* NL_GLTF_SPECIAL_SHAPE_H */

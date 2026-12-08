@@ -370,6 +370,18 @@ enum
 	MeshUtilsMaxGltfNesting = 20
 };
 
+/** The largest count of steps of an MRM the export of a glTF of the .max converter takes from the file for a node that
+ *	builds one (nel_lod_mrm), as the build reads them: nel_mrm_nlods, or the property mrm.steps once it changed since the
+ *	conversion. A bound on what a file may ask of the MRM builder, which keeps a copy of the mesh for each step. A file
+ *	with more is refused with the value and this limit; below it the builder runs as for the .max file. The steps of a
+ *	node that builds no MRM are not read. The largest count of the project's own files is 50, over the 17270 .max files of
+ *	both graphics roots; the property table gives the row no range.
+ */
+enum
+{
+	MeshUtilsMaxMrmSteps = 1000
+};
+
 /// The lights of a model file, read with assimp without importing its meshes. False, with assimp's reason, when it
 /// cannot read the file (or a glTF nests deeper than MeshUtilsMaxGltfNesting).
 bool readSceneLights(const std::string &path, std::vector<CMeshUtilsLight> &lights, std::string &error);

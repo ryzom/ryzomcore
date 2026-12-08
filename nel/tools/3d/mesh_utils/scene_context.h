@@ -139,8 +139,8 @@ struct CMeshUtilsContext
 /// a superscript 1, 2 or 3, with any extension). False, with why, else.
 bool usableFileName(const std::string &fileName, std::string &why);
 
-/// A name as messages show it: control characters, and every byte past ASCII when it is not valid UTF-8,
-/// as \xNN.
+/// A name as messages show it, on one line (NLGLTF::printableText): control characters, and every byte past ASCII when it is
+/// not valid UTF-8, as \xNN; the characters that end a line in Unicode as \uNNNN.
 std::string printableName(const std::string &name);
 
 /// Writes a shape file (what: "The shape 'Box'", "The skeleton") through a temporary file beside path: false,

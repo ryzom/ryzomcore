@@ -51,11 +51,15 @@ class CJsonValue;
 /// Is this file a nel-extras glTF (extension .gltf and asset.extras.nel_source present)?
 bool isNelGltfFile(const std::string &filePath);
 
-/// Export the nel-extras glTF to .shape files. Returns EXIT_SUCCESS / EXIT_FAILURE: a file that cannot be
-/// written, an entry that cannot be decoded and a node whose data cannot be built are errors (an ERROR line
-/// each, with the place), and the export goes on with the others; the classes the route leaves out as the
-/// direct exporter does (the converter's nel_skip_class, a skinned mesh past the vertex limit, a node
-/// without a mesh) are said by the SKIP and SKIPCLASS lines and are not errors.
+/// Export the nel-extras glTF to .shape files. Returns EXIT_SUCCESS / EXIT_FAILURE. Each value the export takes from the
+/// file is checked before it is used: a file with a value that fails a check is refused whole, with an ERROR line that
+/// names the place of the value in the file, the value and its limit, and none of its outputs is written (each output is
+/// written as it is made to a temporary file beside its place, and they take their places once the whole file is read).
+/// A file that cannot be written and a node whose shape the build cannot make or the export does not write (its name, a
+/// property changed since the conversion, the numbers of an MRM, the trail of a remanence) are errors of their own (an
+/// ERROR line each, with the place), and the export goes on with the others; the classes the route leaves out as the
+/// direct exporter does (the converter's nel_skip_class, a skinned mesh past the vertex limit, a node without a mesh) are
+/// said by the SKIP and SKIPCLASS lines and are not errors.
 int exportNelGltfScene(const CMeshUtilsSettings &settings);
 
 /// The outputs of the export of a .max file that a nel-extras glTF holds as the bytes written at its conversion

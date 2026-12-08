@@ -39,6 +39,7 @@
 
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
+#include <nel/3d/mesh_mrm.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/scene.h>
 #include <nel/3d/shape.h>
@@ -47,6 +48,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -1551,12 +1553,13 @@ TEST_F(CUTMeshUtilsScene, TheExactRouteRefusesNamesThatCannotNameAFile)
 	const int ret = exportNelGltfScene(settings);
 	const std::string err = testing::internal::GetCapturedStderr();
 	EXPECT_EQ(EXIT_FAILURE, ret) << err;
-	const char *expected[] = { "ERROR: node 'Box': its shape name '../../escape_shape' cannot name its shape file, as it holds '/'",
-		"ERROR: instance group '..\\..\\escape_ig': its name cannot name its file, as it holds '\\'",
-		"ERROR: animation 'nul': its name cannot name its file, as it is the name of a device on Windows",
-		"ERROR: nel_vegets 'a/escape_veget': its name cannot name its file, as it holds '/'",
-		"ERROR: nel_swt 'c:escape': its name cannot name its file, as it holds ':'",
-		"ERROR: zone 'zones/../../escape.zone': its name cannot name its file, as it holds '/'",
+	const std::string source = "ERROR: " + settings.SourceFilePath + ": ";
+	const std::string expected[] = { source + "node 'Box': its shape name '../../escape_shape' cannot name its shape file, as it holds '/'",
+		source + "instance group '..\\..\\escape_ig': its name cannot name its file, as it holds '\\'",
+		source + "animation 'nul': its name cannot name its file, as it is the name of a device on Windows",
+		source + "nel_vegets 'a/escape_veget': its name cannot name its file, as it holds '/'",
+		source + "nel_swt 'c:escape': its name cannot name its file, as it holds ':'",
+		source + "zone 'zones/../../escape.zone': its name cannot name its file, as it holds '/'",
 		"ERROR: zone 'other/escape.zone': it is neither zones/<name>.zone nor zoneligos/<name>.ligozone" };
 	for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i)
 		EXPECT_NE(std::string::npos, err.find(expected[i])) << expected[i] << "\n"
@@ -1900,6 +1903,871 @@ TEST_F(CUTMeshUtilsScene, TextureCoordinatesComeInTheVOfNel)
 		EXPECT_EQ(objNel[v][0], uv.U);
 		EXPECT_EQ(objNel[v][1], uv.V);
 	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// The values the export of a glTF of the converter reads from the file are checked before they are used: a minimal file
+// of the converter is made here, each case changes one value of it, and the export refuses the file with its place, the
+// value and its limit, and writes nothing of it.
+
+namespace {
+
+void putFloats(std::string &bin, std::initializer_list<float> values)
+{
+	for (float v : values)
+		bin.append((const char *)&v, 4);
+}
+
+void putU32s(std::string &bin, std::initializer_list<uint32> values)
+{
+	for (uint32 v : values)
+		bin.append((const char *)&v, 4);
+}
+
+/// The values of the binary data of the minimal file that a case changes
+struct SConverterBin
+{
+	uint32 Index2 = 2; // the third index of the triangle
+	uint32 Joint8 = 0; // the bone of the first weight of the third vertex
+	float Weight4 = 1.f; // the first weight of the second vertex
+};
+
+/// The buffer of the minimal file (380 bytes): the accessors 0 to 13 of converterGltf, a view each
+std::string converterBin(const SConverterBin &b = SConverterBin())
+{
+	std::string bin;
+	putFloats(bin, { 0, 0, 0, 1, 0, 0, 0, 1, 0 }); // 0 nel_vertices
+	putFloats(bin, { 0, 0, 0, 1, 0, 0, 0, 1, 0 }); // 36 POSITION
+	putFloats(bin, { 0, 0, 1, 0, 0, 1, 0, 0, 1 }); // 72 NORMAL
+	putU32s(bin, { 0, 1, b.Index2 }); // 108 indices
+	putU32s(bin, { 0, 1, 2 }); // 120 nel_vertex_ids
+	putU32s(bin, { 0 }); // 132 nel_faces
+	putU32s(bin, { 1 }); // 136 nel_smgroups
+	putFloats(bin, { 0, 0, 1, 0, 0, 1 }); // 140 TEXCOORD
+	putFloats(bin, { 1, 0, 0, 0, b.Weight4, 0, 0, 0, 1, 0, 0, 0 }); // 164 nel_skin_weights
+	putU32s(bin, { 0, 0, 0, 0, 0, 0, 0, 0, b.Joint8, 0, 0, 0 }); // 212 nel_skin_joints
+	putFloats(bin, { 0, 0, 0, 1, 0, 0 }); // 260 nel_iface_pos
+	putFloats(bin, { 0, 0, 1, 0, 0, 1 }); // 284 nel_iface_norm
+	putFloats(bin, { 0, 0, 0, 1, 0, 0, 0, 1, 0 }); // 308 nel_bs_0_vertices
+	putFloats(bin, { 0, 0, 1, 0, 0, 1, 0, 0, 1 }); // 344 nel_bs_0_normals
+	return bin;
+}
+
+/// One primitive of the triangle of the minimal file
+const char *const s_TrianglePrimitive = "{\"attributes\":{\"POSITION\":1,\"NORMAL\":2},\"indices\":3,\"material\":0,"
+                                        "\"extras\":{\"nel_material_id\":0,\"nel_vertex_ids\":4,\"nel_faces\":5,\"nel_smgroups\":6}}";
+
+/// A minimal glTF of the converter (its buffer converterBin, box.bin): the triangle node Box, a flare, a remanence, and
+/// a node Lod1 of the same mesh that gives no shape of its own; an instance group in the asset
+std::string converterGltf()
+{
+	std::string material;
+	NLGLTF::CJsonValue extras(NLGLTF::CJsonValue::Object);
+	NL3D::CMaterial unlit;
+	unlit.initUnlit();
+	std::string err;
+	EXPECT_TRUE(NLGLTF::materialToExtras(unlit, extras, &err)) << err;
+	extras.write(material);
+	// (the material of the triangle without its shader and its color, which have their defaults: a case gives them)
+	std::string triangleMaterial = "{";
+	for (const std::pair<std::string, NLGLTF::CJsonValue *> &member : extras.members())
+	{
+		if (member.first == "nel_shader" || member.first == "nel_color")
+			continue;
+		std::string value;
+		member.second->write(value);
+		triangleMaterial += (triangleMaterial.size() > 1 ? ",\"" : "\"") + member.first + "\":" + value;
+	}
+	triangleMaterial += "}";
+	const std::string views[14][2] = { { "0", "36" }, { "36", "36" }, { "72", "36" }, { "108", "12" }, { "120", "12" }, { "132", "4" }, { "136", "4" },
+		{ "140", "24" }, { "164", "48" }, { "212", "48" }, { "260", "24" }, { "284", "24" }, { "308", "36" }, { "344", "36" } };
+	const char *const types[14][3] = { { "5126", "3", "VEC3" }, { "5126", "3", "VEC3" }, { "5126", "3", "VEC3" }, { "5125", "3", "SCALAR" },
+		{ "5125", "3", "SCALAR" }, { "5125", "1", "SCALAR" }, { "5125", "1", "SCALAR" }, { "5126", "3", "VEC2" }, { "5126", "3", "VEC4" },
+		{ "5125", "12", "SCALAR" }, { "5126", "2", "VEC3" }, { "5126", "2", "VEC3" }, { "5126", "3", "VEC3" }, { "5126", "3", "VEC3" } };
+	std::string bufferViews, accessors;
+	for (int i = 0; i < 14; ++i)
+	{
+		bufferViews += std::string(i ? "," : "") + "{\"buffer\":0,\"byteOffset\":" + views[i][0] + ",\"byteLength\":" + views[i][1] + "}";
+		accessors += std::string(i ? "," : "") + "{\"bufferView\":" + NLMISC::toString(i) + ",\"componentType\":" + types[i][0] + ",\"count\":" + types[i][1]
+		    + ",\"type\":\"" + types[i][2] + "\"}";
+	}
+	// (accessor 14: two normals, for a count that differs)
+	accessors += ",{\"bufferView\":2,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"}";
+	const std::string flare = "\"nel_flare_sizes\":[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],\"nel_flare_rel_pos\":[0.0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9],"
+	                          "\"nel_flare_textures\":[\"flare.tga\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]";
+	const std::string remanence = "\"nel_rem_num_slices\":2,\"nel_rem_corners\":[0.0,0.0,0.0,0.0,0.0,1.0],\"nel_rem_material\":" + material;
+	return "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"box.max\",\"nel_layout\":4,\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"4e454c00\"}]}},"
+	       "\"scene\":0,\"scenes\":[{\"nodes\":[0,1,2,3]}],\"nodes\":["
+	       "{\"name\":\"Box\",\"mesh\":0,\"extras\":{\"nel_class\":\"mesh\",\"nel_shape_name\":\"box\",\"nel_cast_shadows\":true}},"
+	       "{\"name\":\"Flare\",\"extras\":{\"nel_class\":\"flare\",\"nel_shape_name\":\"flare\",\"nel_shape_class\":\"flare\","
+	    + flare
+	    + "}},"
+	      "{\"name\":\"Trail\",\"extras\":{\"nel_class\":\"helper\",\"nel_shape_name\":\"trail\",\"nel_shape_class\":\"remanence\","
+	    + remanence
+	    + "}},"
+	      "{\"name\":\"Lod1\",\"mesh\":0,\"extras\":{\"nel_class\":\"mesh\"}}],"
+	      "\"meshes\":[{\"primitives\":["
+	    + s_TrianglePrimitive
+	    + "],\"extras\":{\"nel_vertices\":0,\"nel_vertex_flags\":3,\"nel_uv_routing\":[0,1,2,3,4,5,6,7],\"nel_uv_stages\":[],\"nel_materials\":[0]}}],"
+	      "\"materials\":[{\"name\":\"Mat\",\"extras\":"
+	    + triangleMaterial + "}],\"buffers\":[{\"byteLength\":380,\"uri\":\"box.bin\"}],\"bufferViews\":[" + bufferViews + "],\"accessors\":[" + accessors + "]}";
+}
+
+/// text with the one occurrence of from replaced by to
+std::string replacedOnce(const std::string &text, const std::string &from, const std::string &to)
+{
+	const std::string::size_type at = text.find(from);
+	EXPECT_NE(std::string::npos, at) << from;
+	EXPECT_EQ(std::string::npos, text.find(from, at + 1)) << from << " stands twice";
+	return at == std::string::npos ? text : text.substr(0, at) + to + text.substr(at + from.size());
+}
+
+/// A change of the minimal file: each pair of the list replaced (in order), the binary data as given, and the problem
+/// the export says of the file. What the case makes in the output folder (<case>_out/) before the export: files with
+/// their bytes, folders, and files whose bytes the system refuses a write to (Windows: a lock of the bytes).
+struct SCheckCase
+{
+	std::vector<std::pair<std::string, std::string>> Changes;
+	SConverterBin Bin;
+	std::string Problem;
+	std::vector<std::pair<std::string, std::string>> Files;
+	std::vector<std::string> Folders;
+	std::vector<std::string> Locked;
+	std::string IgFolder = "ig/";
+};
+
+/// A case that changes one text of the minimal file, and the problem the export says of the file
+SCheckCase changed(const std::string &from, const std::string &to, const std::string &problem)
+{
+	SCheckCase c;
+	c.Changes.push_back(std::make_pair(from, to));
+	c.Problem = problem;
+	return c;
+}
+
+#ifdef NL_OS_WINDOWS
+/// A file of 4096 bytes whose bytes a lock keeps any other handle from writing, as a volume that fails does: a small
+/// write to it is buffered by the stream, and the close that writes it fails
+class CLockedFile
+{
+public:
+	explicit CLockedFile(const std::string &path)
+	    : m_Handle(INVALID_HANDLE_VALUE)
+	{
+		NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(path));
+		m_Handle = CreateFileW(NLMISC::utf8ToWide(path).c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+		    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+		std::vector<char> bytes(4096, 'x');
+		DWORD written = 0;
+		if (m_Handle != INVALID_HANDLE_VALUE && WriteFile(m_Handle, &bytes[0], 4096, &written, NULL) && written == 4096)
+			m_Locked = LockFile(m_Handle, 0, 0, 4096, 0) != 0;
+		else
+			m_Locked = false;
+	}
+	~CLockedFile()
+	{
+		if (m_Handle != INVALID_HANDLE_VALUE)
+			CloseHandle(m_Handle);
+	}
+	bool locked() const { return m_Locked; }
+
+private:
+	HANDLE m_Handle;
+	bool m_Locked;
+};
+#endif
+
+/// The output files under a folder
+std::vector<std::string> filesUnderFolder(const std::string &dir)
+{
+	std::vector<std::string> files;
+	if (NLMISC::CFile::isDirectory(dir))
+		NLMISC::CPath::getPathContent(dir, true, false, true, files, nullptr, true);
+	return files;
+}
+
+/// The names of the files of a list of paths, in order
+std::vector<std::string> namesOf(const std::vector<std::string> &paths)
+{
+	std::vector<std::string> names;
+	for (const std::string &f : paths)
+		names.push_back(NLMISC::CFile::getFilename(f));
+	std::sort(names.begin(), names.end());
+	return names;
+}
+
+class CUTMeshUtilsReaderChecks : public testing::Test
+{
+protected:
+	CUTMeshUtilsReaderChecks()
+	    : m_Scratch("mesh_utils_reader_checks")
+	{
+	}
+
+	/// Exports the minimal file with the changes of a case: its exit code, its error output, its output files
+	int exportCase(const std::string &name, const SCheckCase &c, std::string &err, std::vector<std::string> &outputs, std::string &path)
+	{
+		std::string json = converterGltf();
+		for (const std::pair<std::string, std::string> &change : c.Changes)
+			json = replacedOnce(json, change.first, change.second);
+		m_Scratch.write(name + "/box.gltf", json);
+		m_Scratch.write(name + "/box.bin", converterBin(c.Bin));
+		path = m_Scratch.dir() + name + "/box.gltf";
+		const std::string out = m_Scratch.dir() + name + "_out/";
+		for (size_t i = 0; i < c.Folders.size(); ++i)
+			NLMISC::CFile::createDirectoryTree(out + c.Folders[i]);
+		for (size_t i = 0; i < c.Files.size(); ++i)
+			m_Scratch.write(name + "_out/" + c.Files[i].first, c.Files[i].second);
+#ifdef NL_OS_WINDOWS
+		std::vector<std::unique_ptr<CLockedFile>> locked;
+		for (size_t i = 0; i < c.Locked.size(); ++i)
+		{
+			locked.push_back(std::unique_ptr<CLockedFile>(new CLockedFile(out + c.Locked[i])));
+			EXPECT_TRUE(locked.back()->locked()) << c.Locked[i];
+		}
+#endif
+		CMeshUtilsSettings settings;
+		settings.SourceFilePath = path;
+		settings.DestinationDirectoryPath = out + "shape/";
+		settings.IGDirectoryPath = out + c.IgFolder;
+		testing::internal::CaptureStderr();
+		const int ret = exportNelGltfScene(settings);
+		err = testing::internal::GetCapturedStderr();
+#ifdef NL_OS_WINDOWS
+		locked.clear();
+#endif
+		outputs = filesUnderFolder(out);
+		return ret;
+	}
+
+	/// Each case refuses the file with its problem, in one line with the path and the remedy, and writes nothing
+	void expectRefused(const char *group, const std::vector<SCheckCase> &cases)
+	{
+		for (size_t i = 0; i < cases.size(); ++i)
+		{
+			SCOPED_TRACE(cases[i].Problem);
+			std::string err, path;
+			std::vector<std::string> outputs;
+			const int ret = exportCase(NLMISC::toString("%s_%u", group, (uint)i), cases[i], err, outputs, path);
+			EXPECT_EQ(EXIT_FAILURE, ret);
+			EXPECT_EQ("ERROR: " + path + ": " + cases[i].Problem + ". Nothing of the file is written: write the file again with the converter\n", err);
+			EXPECT_TRUE(outputs.empty()) << outputs.size() << " files written, the first " << (outputs.empty() ? std::string() : outputs[0]);
+		}
+	}
+
+	CScratchDir m_Scratch;
+};
+
+/// The skin of the triangle: the palette skin flags, the weights and bones of accessors 8 and 9, one bone
+const std::pair<std::string, std::string> s_Skinned(
+    "\"nel_vertex_flags\":3", "\"nel_vertex_flags\":12291,\"nel_skin_weights\":8,\"nel_skin_joints\":9,\"nel_bones_names\":[\"Bip01\"]");
+
+/// The file without its instance group (a property of an MRM changed since the conversion makes the instance groups the
+/// file holds stale, an error of their own)
+const std::pair<std::string, std::string> s_NoKeptOutput("\"nel_layout\":4,\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"4e454c00\"}]", "\"nel_layout\":4");
+
+} // namespace
+
+TEST_F(CUTMeshUtilsReaderChecks, TheMinimalFileOfTheConverterIsExported)
+{
+	// (the file the cases below change, as it is, and with its skin)
+	for (int skinned = 0; skinned < 2; ++skinned)
+	{
+		SCOPED_TRACE(skinned);
+		SCheckCase c;
+		if (skinned)
+			c.Changes.push_back(s_Skinned);
+		std::string err, path;
+		std::vector<std::string> outputs;
+		EXPECT_EQ(EXIT_SUCCESS, exportCase(skinned ? "valid_skinned" : "valid", c, err, outputs, path)) << err;
+		EXPECT_EQ("", err);
+		std::vector<std::string> names;
+		for (const std::string &f : outputs)
+			names.push_back(NLMISC::CFile::getFilename(f));
+		std::sort(names.begin(), names.end());
+		// (and no temporary file of an output is left beside them)
+		const std::vector<std::string> expected = { "box.shape", "box_ig.ig", "flare.shape", "trail.shape" };
+		EXPECT_EQ(expected, names);
+	}
+}
+
+// A member the converter always writes where it writes its object is there: one that is not is refused, not taken as
+// a default
+TEST_F(CUTMeshUtilsReaderChecks, AMemberTheConverterAlwaysWritesIsThere)
+{
+	expectRefused("absent",
+	    { { { { "\"name\":\"Mat\",\"extras\":{", "\"name\":\"Mat\",\"extras\":{\"nel_tex0_class\":\"cube\"," } }, {},
+	          "the node 'Box': materials[0].extras: nel_tex0_cube_class is not there, and a glTF of the converter has it" },
+	        { { { "\"extras\":{\"nel_material_id\":0,", "\"extras\":{" } }, {},
+	            "the node 'Box': meshes[0].primitives[0].extras.nel_material_id is not there, and a glTF of the converter has it" },
+	        { { { "{\"name\":\"box_ig\",\"data\":\"4e454c00\"}", "{\"name\":\"box_ig\"}" } }, {},
+	            "asset.extras.nel_igs[0].data is not there, and a glTF of the converter has it" } });
+}
+
+TEST_F(CUTMeshUtilsReaderChecks, AnArrayOrObjectOfAnotherTypeIsRefused)
+{
+	expectRefused("type",
+	    { { { { "\"nel_uv_stages\":[]", "\"nel_uv_stages\":{\"a\":1}" } }, {},
+	          "the node 'Box': meshes[0].extras.nel_uv_stages is an object, and it is an array in a glTF of the converter" },
+	        { { { "\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"4e454c00\"}]", "\"nel_igs\":{\"a\":{\"name\":\"box_ig\",\"data\":\"4e454c00\"}}" } }, {},
+	            "asset.extras.nel_igs is an object, and it is an array in a glTF of the converter" },
+	        { { { "\"nel_flare_sizes\":[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0]",
+	              "\"nel_flare_sizes\":{\"a\":1,\"b\":1,\"c\":1,\"d\":1,\"e\":1,\"f\":1,\"g\":1,\"h\":1,\"i\":1,\"j\":1}" } },
+	            {}, "the node 'Flare': nodes[1].extras: nel_flare_sizes is an object, and it is an array in a glTF of the converter" },
+	        { { { "\"meshes\":[{\"primitives\":[", "\"meshes\":[{\"primitives\":[7," } }, {},
+	            "the node 'Box': meshes[0].primitives[0] is 7, and each element is an object in a glTF of the converter" } });
+}
+
+TEST_F(CUTMeshUtilsReaderChecks, AMemberOfAnotherTypeIsNotTakenAsItsDefault)
+{
+	expectRefused("default",
+	    { { { { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":1" } }, {},
+	          "nodes[0].extras.nel_cast_shadows is 1, and it is true or false in a glTF of the converter" },
+	        { { { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_props\":{\"lod.dist_max\":\"far\"}" } }, {},
+	            "nodes[0].extras.nel_props.lod.dist_max is 'far', and the property takes a number, or 'inf', '-inf' or 'nan'" },
+	        { { { "\"name\":\"Mat\",\"extras\":{", "\"name\":\"Mat\",\"extras\":{\"nel_color\":\"fff\"," } }, {},
+	            "the node 'Box': materials[0].extras: nel_color is 'fff', and a color is 8 hexadecimal digits (red, green, blue, alpha)" },
+	        { { { "\"nel_layout\":4", "\"nel_layout\":\"4\"" } }, {}, "asset.extras.nel_layout is '4', and the layout of the NeL data is a whole number from 1" },
+	        { { { "\"name\":\"Box\",\"mesh\":0", "\"name\":\"Box\",\"mesh\":0.5" } }, {},
+	            "nodes[0].mesh is 0.5, and the meshes of the file are 1: it is a whole number from 0 to 0" } });
+}
+
+TEST_F(CUTMeshUtilsReaderChecks, AnIndexOutsideWhatItNamesIsRefused)
+{
+	SCheckCase joint;
+	joint.Changes.push_back(s_Skinned);
+	joint.Bin.Joint8 = 1;
+	joint.Problem = "the node 'Box': meshes[0].extras.nel_skin_joints (accessors[9]) element 8 is 1, and the mesh has 1 bones (meshes[0].extras.nel_bones_names)";
+	SCheckCase index;
+	index.Bin.Index2 = 7;
+	index.Problem = "the node 'Box': meshes[0].primitives[0].indices (accessors[3]) element 2 is 7, and the primitive has 3 vertices";
+	expectRefused("index",
+	    { { { { "\"nel_uv_stages\":[]", "\"nel_uv_stages\":[9]" } }, {},
+	          "the node 'Box': meshes[0].extras.nel_uv_stages[0] is 9, and a vertex buffer has 8 stages, from 0 to 7" },
+	        { { { "\"nel_material_id\":0", "\"nel_material_id\":1" } }, {},
+	            "the node 'Box': meshes[0].primitives[0].extras.nel_material_id is 1, and the materials of the mesh (meshes[0].extras.nel_materials) are 1: it is "
+	            "a whole number from 0 to 0" },
+	        { { { "\"nel_materials\":[0]", "\"nel_materials\":[5]" } }, {},
+	            "the node 'Box': meshes[0].extras.nel_materials[0] is 5, and the materials of the file are 1: it is a whole number from 0 to 0" },
+	        { { { "\"POSITION\":1", "\"POSITION\":99" } }, {},
+	            "the node 'Box': meshes[0].primitives[0].attributes.POSITION is 99, and the accessors of the file are 15: it is a whole number from 0 to 14" },
+	        { { { "\"name\":\"Box\",\"mesh\":0", "\"name\":\"Box\",\"children\":[9],\"mesh\":0" } }, {},
+	            "nodes[0].children[0] is 9, and the nodes of the file are 4: it is a whole number from 0 to 3" },
+	        { { { "\"nel_materials\":[0]", "\"nel_materials\":[0],\"nel_iface_counts\":[2],\"nel_iface_pos\":10,\"nel_iface_norm\":11,\"nel_iface_links\":[1,0,-1,0,-1,0]" } },
+	            {},
+	            "the node 'Box': meshes[0].extras.nel_iface_links[0] is 1, and it is -1 (no interface) or one of the 1 interfaces of "
+	            "meshes[0].extras.nel_iface_counts, from 0" },
+	        { { { "\"nel_materials\":[0]", "\"nel_materials\":[0],\"nel_iface_counts\":[2],\"nel_iface_pos\":10,\"nel_iface_norm\":11,\"nel_iface_links\":[0,5,-1,0,-1,0]" } },
+	            {}, "the node 'Box': meshes[0].extras.nel_iface_links[1] is 5, and the interface 0 has 2 vertices" },
+	        joint, index });
+}
+
+TEST_F(CUTMeshUtilsReaderChecks, ACountBeyondWhatTheFileHoldsIsRefused)
+{
+	// (96 primitives of the one face: more faces than the 380 bytes of the buffer have room for the numbers of)
+	std::string primitives = s_TrianglePrimitive;
+	for (int i = 1; i < 96; ++i)
+		primitives += std::string(",") + s_TrianglePrimitive;
+	expectRefused("count",
+	    { { { { "\"NORMAL\":2", "\"NORMAL\":14" } }, {},
+	          "the node 'Box': meshes[0].primitives[0].attributes.NORMAL (accessors[14]) has 2 elements, and meshes[0].primitives[0].attributes.POSITION "
+	          "(accessors[1]) 3: the attributes of a primitive have one count" },
+	        { { { std::string("[") + s_TrianglePrimitive + "]", "[" + primitives + "]" } }, {},
+	            "the node 'Box': the nel_faces of meshes[0].primitives name 96 faces, and the buffers of the file hold 380 bytes: room for the numbers of 95 faces" },
+	        { { { "\"nel_materials\":[0]", "\"nel_materials\":[0],\"nel_iface_counts\":[3],\"nel_iface_pos\":10,\"nel_iface_norm\":11" } }, {},
+	            "the node 'Box': meshes[0].extras.nel_iface_counts[0] is 3, and meshes[0].extras.nel_iface_pos (accessors[10]) holds 2 positions, 2 of them after "
+	            "the interfaces before it" },
+	        { { { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_lod_mrm\":true" },
+	              { "\"nel_materials\":[0]", "\"nel_materials\":[0],\"nel_bs_geoms\":1,\"nel_bs_0_vertices\":12,\"nel_bs_0_normals\":13" } },
+	            {}, "the node 'Box': meshes[0].extras.nel_bs_geoms is 1, and the node has 0 morph channels (its nel_bs_names): a target per channel at most" },
+	        // (10 targets of vertices alone: their 36 bytes each fit the 380 of the buffer 10 times, their copies of the face
+	        // with them only 9 times)
+	        { { { "\"nel_cast_shadows\":true",
+	                "\"nel_cast_shadows\":true,\"nel_lod_mrm\":true,\"nel_bs_names\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\"]" },
+	              { "\"nel_vertex_flags\":3", "\"nel_vertex_flags\":1" }, { "\"nel_materials\":[0]", "\"nel_materials\":[0],\"nel_bs_geoms\":10" } },
+	            {},
+	            "the node 'Box': meshes[0].extras.nel_bs_geoms is 10, and each target holds 40 bytes of the buffers with a copy of the 1 faces of the mesh (4 "
+	            "bytes a face), and the buffers hold 380" },
+	        { { { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_bs_names\":[\"a\"],\"nel_bs_factors\":[1.0,2.0]" } }, {},
+	            "nodes[0].extras.nel_bs_factors is an array of 2, and each morph channel of nel_bs_names has a factor, and they are 1" },
+	        { { { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_lod_mrm\":true,\"nel_mrm_nlods\":1001" } }, {},
+	            "nodes[0].extras.nel_mrm_nlods is 1001, and an MRM has at most 1000 steps in a file the export reads (a bound on what a file asks of the MRM builder)" },
+	        { { { "\"nel_cast_shadows\":true",
+	              "\"nel_cast_shadows\":true,\"nel_lod_mrm\":true,\"nel_props\":{\"mrm.steps\":1001},\"nel_props_converted\":{\"mrm.steps\":11}" } },
+	            {},
+	            "nodes[0].extras.nel_props.mrm.steps is 1001, and an MRM has at most 1000 steps in a file the export reads (a bound on what a file asks of the MRM "
+	            "builder)" } });
+}
+
+TEST_F(CUTMeshUtilsReaderChecks, AValueOutsideItsEnumerationIsRefused)
+{
+	expectRefused("enum",
+	    { { { { "\"name\":\"Mat\",\"extras\":{", "\"name\":\"Mat\",\"extras\":{\"nel_shader\":12," } }, {},
+	          "the node 'Box': materials[0].extras: nel_shader is 12, and it is one of the 10 shaders of a material, from 0 to 9" },
+	        { { { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_collision_mesh_gen\":5" } }, {},
+	            "nodes[0].extras.nel_collision_mesh_gen is 5, and the camera collision of a mesh is 0 (automatic), 1 (none) or 2 (forced)" },
+	        { { { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_mrm_skin_reduction\":3" } }, {},
+	            "nodes[0].extras.nel_mrm_skin_reduction is 3, and the skin reduction of an MRM is 0 (minimum), 1 (maximum) or 2 (best)" },
+	        { { { "\"name\":\"Mat\",\"extras\":{", "\"name\":\"Mat\",\"extras\":{\"nel_tex0_class\":\"file\",\"nel_tex0_file\":\"a.tga\",\"nel_tex0_wrap_s\":2," } },
+	            {}, "the node 'Box': materials[0].extras: nel_tex0_wrap_s is 2, and it is one of the 2 wrap modes of a texture, from 0 to 1" },
+	        { { { "\"name\":\"Mat\",\"extras\":{", "\"name\":\"Mat\",\"extras\":{\"nel_tex0_env\":10,\"nel_tex0_env_color\":\"ffffffff\"," } }, {},
+	            "the node 'Box': materials[0].extras: nel_tex0_env is 10, and its operators of the color (bits 0 to 3) and of the alpha (bits 16 to 19) are 10 "
+	            "and 0: a stage has 10 operators, from 0 to 9" } });
+}
+
+TEST_F(CUTMeshUtilsReaderChecks, BytesThatAreNotWhatTheyNameAreRefused)
+{
+	expectRefused("bytes",
+	    { { { { "\"name\":\"Mat\",\"extras\":{", "\"name\":\"Mat\",\"extras\":{\"nel_tex0_usermat_blob\":\"00\"," } }, {},
+	          "the node 'Box': materials[0].extras: nel_tex0_usermat_blob holds 1 bytes, which are not one matrix as NeL writes it" },
+	        { { { "\"data\":\"4e454c00\"", "\"data\":\"4e454c0\"" } }, {},
+	            "asset.extras.nel_igs[0].data is '4e454c0', and it is the bytes of the file in hexadecimal digits, two a byte" } });
+}
+
+TEST_F(CUTMeshUtilsReaderChecks, AValueTheBuildsTakeWithoutACheckIsRefused)
+{
+	SCheckCase weight;
+	weight.Changes.push_back(s_Skinned);
+	weight.Bin.Weight4 = 0.f;
+	weight.Problem = "the node 'Box': meshes[0].extras.nel_skin_weights (accessors[8]) element 1 has the weight 0.0 for its bone 0, and a weight is a finite "
+	                 "number of 0 or more, the first above 0";
+	expectRefused("engine",
+	    { { { { "\"name\":\"Mat\",\"extras\":{", "\"name\":\"Mat\",\"extras\":{\"nel_shader\":3,\"nel_tex1_class\":\"file\",\"nel_tex1_file\":\"a.tga\"," } }, {},
+	          "the node 'Box': materials[0].extras: nel_tex1_class is 'file', and a material of the shader LightMap has a texture in stage 0 alone" },
+	        { { { "\"materials\":[{\"name\":\"Mat\",", "\"materials\":[{" },
+	              { "\"nel_cast_shadows\":true",
+	                  "\"nel_cast_shadows\":true,\"nel_props\":{\"animation.materials\":true},\"nel_props_converted\":{\"animation.materials\":true}" } },
+	            {},
+	            "the node 'Box': its material 0 has no name, and the node animates its materials (nel_animated_materials, or the property animation.materials): "
+	            "each of its materials has a name" },
+	        { { { "\"nel_rem_num_slices\":2", "\"nel_rem_num_slices\":1" } }, {},
+	            "the node 'Trail': nodes[2].extras: nel_rem_num_slices is 1, and a remanence has 2 slices or more, a whole number of 32 bits" },
+	        { { { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_lod_count\":1,\"nel_lod_name_0\":\"Lod1\"" },
+	              { "\"nel_class\":\"mesh\"}}]", "\"nel_class\":\"mesh\",\"nel_lod_coarse_mesh\":true,\"nel_lod_mrm\":true}}]" } },
+	            {}, "the node 'Box': nodes[3].extras.nel_lod_coarse_mesh is true, and nodes[3].extras.nel_lod_mrm too: a coarse mesh of a multi-LOD shape is no MRM" },
+	        weight });
+}
+
+// The buffer of the file, the views of it and the accessors that name them are held to what they say: the first of the
+// buffers is a file of the length its byteLength says, a view is a view of that buffer inside its bytes, an accessor is
+// read as the type it says and its view holds its elements. The cases change one member of the first accessor of the minimal
+// file (accessors[0], the vertices of the mesh, which the node Box reads first, of bufferViews[0]) or of the buffer.
+TEST_F(CUTMeshUtilsReaderChecks, TheBufferOfTheFileIsTheFileItNames)
+{
+	const std::string buffer = "[{\"byteLength\":380,\"uri\":\"box.bin\"}]";
+	expectRefused("buffer",
+	    { changed(buffer, "{\"a\":1}", "buffers is an object, and it is an array in a glTF of the converter"),
+	        changed(buffer, "[7]", "buffers[0] is 7, and each element is an object in a glTF of the converter"),
+	        changed("\"uri\":\"box.bin\"", "\"uri\":5", "buffers[0].uri is 5, and it is a text in a glTF of the converter"),
+	        changed("\"uri\":\"box.bin\"", "\"uri\":\"\"", "buffers[0].uri is '', and it names the file of the buffer"),
+	        changed(",\"uri\":\"box.bin\"", "", "buffers[0].uri is not there, and a glTF of the converter has it"),
+	        changed("\"uri\":\"box.bin\"", "\"uri\":\"none.bin\"",
+	            "buffers[0].uri is 'none.bin', and the file it names cannot be opened for reading: put the .bin the converter wrote beside the file, and check "
+	            "that it is not empty or locked"),
+	        changed("\"byteLength\":380", "\"byteLength\":\"380\"", "buffers[0].byteLength is '380', and it is a whole number from 0 to 4294967295"),
+	        changed("\"byteLength\":380", "\"byteLength\":-1", "buffers[0].byteLength is -1, and it is a whole number from 0 to 4294967295"),
+	        changed("\"byteLength\":380", "\"byteLength\":1099511627776", "buffers[0].byteLength is 1099511627776, and it is a whole number from 0 to 4294967295"),
+	        changed("\"byteLength\":380,", "", "buffers[0].byteLength is not there, and a glTF of the converter has it"),
+	        changed("\"byteLength\":380", "\"byteLength\":381",
+	            "buffers[0].byteLength is 381, and the file 'box.bin' has 380 bytes: put the .bin the converter wrote beside the file") });
+}
+
+TEST_F(CUTMeshUtilsReaderChecks, AViewIsAViewOfTheBufferInsideItsBytes)
+{
+	const std::string view0 = "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}";
+	const std::string where = "the node 'Box': meshes[0].extras.nel_vertices (accessors[0]): bufferViews[0].";
+	const std::string offsetLimit = "a view lies inside its buffer, which has 380 bytes: it is a whole number from 0 to 380";
+	SCheckCase viewsObject = changed("\"bufferViews\":[", "\"bufferViews\":{\"a\":[", "bufferViews is an object, and it is an array in a glTF of the converter");
+	viewsObject.Changes.push_back(std::make_pair(std::string("],\"accessors\":["), std::string("]},\"accessors\":[")));
+	expectRefused("view",
+	    { viewsObject,
+	        changed("{\"buffer\":0,\"byteOffset\":108,\"byteLength\":12}", "7", "bufferViews[3] is 7, and each element is an object in a glTF of the converter"),
+	        changed(view0, "{\"buffer\":\"0\",\"byteOffset\":0,\"byteLength\":36}",
+	            where + "buffer is '0', and a glTF of the converter has one buffer, the first (0)"),
+	        changed(view0, "{\"buffer\":1,\"byteOffset\":0,\"byteLength\":36}", where + "buffer is 1, and a glTF of the converter has one buffer, the first (0)"),
+	        changed(view0, "{\"byteOffset\":0,\"byteLength\":36}", where + "buffer is not there, and a glTF of the converter has it"),
+	        changed(view0, "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36,\"byteStride\":12}",
+	            where + "byteStride is 12, and a glTF of the converter has views of tightly packed elements"),
+	        changed(view0, "{\"buffer\":0,\"byteOffset\":\"0\",\"byteLength\":36}", where + "byteOffset is '0', and " + offsetLimit),
+	        changed(view0, "{\"buffer\":0,\"byteOffset\":-16,\"byteLength\":36}", where + "byteOffset is -16, and " + offsetLimit),
+	        changed(view0, "{\"buffer\":0,\"byteOffset\":381,\"byteLength\":0}", where + "byteOffset is 381, and " + offsetLimit),
+	        changed(view0, "{\"buffer\":0,\"byteOffset\":9223372036854775807,\"byteLength\":36}", where + "byteOffset is 9223372036854775807, and " + offsetLimit),
+	        changed(view0, "{\"buffer\":0,\"byteLength\":36}", where + "byteOffset is not there, and a glTF of the converter has it"),
+	        changed(view0, "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":\"36\"}",
+	            where + "byteLength is '36', and a view lies inside its buffer, which has 380 bytes, and this one starts at 0: it is a whole number from 0 to 380"),
+	        changed(view0, "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":-36}",
+	            where + "byteLength is -36, and a view lies inside its buffer, which has 380 bytes, and this one starts at 0: it is a whole number from 0 to 380"),
+	        changed(view0, "{\"buffer\":0,\"byteOffset\":360,\"byteLength\":36}",
+	            where + "byteLength is 36, and a view lies inside its buffer, which has 380 bytes, and this one starts at 360: it is a whole number from 0 to 20"),
+	        changed(view0, "{\"buffer\":0,\"byteOffset\":4,\"byteLength\":9223372036854775807}",
+	            where + "byteLength is 9223372036854775807, and a view lies inside its buffer, which has 380 bytes, and this one starts at 4: it is a whole number "
+	                    "from 0 to 376"),
+	        changed(view0, "{\"buffer\":0,\"byteOffset\":0}", where + "byteLength is not there, and a glTF of the converter has it") });
+}
+
+TEST_F(CUTMeshUtilsReaderChecks, AnAccessorIsReadAsItSaysAndItsViewHoldsItsElements)
+{
+	const std::string accessor0 = "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}";
+	const std::string where = "the node 'Box': meshes[0].extras.nel_vertices (accessors[0]): accessors[0].";
+	const std::string countLimit = "it is a whole number from 0 to 4294967295";
+	const std::string viewsLimit = "the bufferViews of the file are 14: it is a whole number from 0 to 13";
+	SCheckCase accessorsObject = changed("\"accessors\":[", "\"accessors\":{\"a\":[", "accessors is an object, and it is an array in a glTF of the converter");
+	accessorsObject.Changes.push_back(std::make_pair(std::string("\"type\":\"VEC3\"}]}"), std::string("\"type\":\"VEC3\"}]}}")));
+	expectRefused("accessor",
+	    { accessorsObject,
+	        changed("{\"bufferView\":2,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"}", "7", "accessors[14] is 7, and each element is an object in a glTF of the converter"),
+	        changed(accessor0, "{\"bufferView\":0,\"componentType\":\"5126\",\"count\":3,\"type\":\"VEC3\"}",
+	            where + "componentType is '5126', and it is a whole number from 0 to 2147483647"),
+	        changed(accessor0, "{\"bufferView\":0,\"componentType\":5125,\"count\":3,\"type\":\"VEC3\"}",
+	            where + "componentType is 5125, and it is read as the component type 5126 here"),
+	        changed(accessor0, "{\"bufferView\":0,\"count\":3,\"type\":\"VEC3\"}", where + "componentType is not there, and a glTF of the converter has it"),
+	        changed(accessor0, "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":5}", where + "type is 5, and it is a text in a glTF of the converter"),
+	        changed(accessor0, "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"}", where + "type is 'VEC2', and it is read as VEC3 here"),
+	        changed(accessor0, "{\"bufferView\":0,\"componentType\":5126,\"count\":3}", where + "type is not there, and a glTF of the converter has it"),
+	        changed(accessor0, "{\"bufferView\":0,\"byteOffset\":4,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}",
+	            where + "byteOffset is 4, and a glTF of the converter has accessors that start at the first byte of their view"),
+	        changed(accessor0, "{\"bufferView\":0,\"byteOffset\":\"0\",\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}",
+	            where + "byteOffset is '0', and a glTF of the converter has accessors that start at the first byte of their view"),
+	        changed(accessor0, "{\"bufferView\":0,\"componentType\":5126,\"count\":\"3\",\"type\":\"VEC3\"}", where + "count is '3', and " + countLimit),
+	        changed(accessor0, "{\"bufferView\":0,\"componentType\":5126,\"count\":2.5,\"type\":\"VEC3\"}", where + "count is 2.5, and " + countLimit),
+	        changed(accessor0, "{\"bufferView\":0,\"componentType\":5126,\"count\":-1,\"type\":\"VEC3\"}", where + "count is -1, and " + countLimit),
+	        changed(accessor0, "{\"bufferView\":0,\"componentType\":5126,\"count\":4611686018427387906,\"type\":\"VEC3\"}",
+	            where + "count is 4611686018427387906, and " + countLimit),
+	        changed(accessor0, "{\"bufferView\":0,\"componentType\":5126,\"type\":\"VEC3\"}", where + "count is not there, and a glTF of the converter has it"),
+	        changed(accessor0, "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"}",
+	            where + "count is 4, and the 36 bytes of bufferViews[0] hold 3 elements of 12 bytes at most (VEC3)"),
+	        changed(accessor0, "{\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}", where + "bufferView is not there, and a glTF of the converter has it"),
+	        changed(accessor0, "{\"bufferView\":\"0\",\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}", where + "bufferView is '0', and " + viewsLimit),
+	        changed(accessor0, "{\"bufferView\":99,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}", where + "bufferView is 99, and " + viewsLimit),
+	        changed(accessor0, "{\"bufferView\":-1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}", where + "bufferView is -1, and " + viewsLimit) });
+}
+
+namespace {
+
+/// A glTF of the converter of one node Box whose mesh is a strip of the given number of faces, an MRM of the given steps
+std::pair<std::string, std::string> stripGltf(uint faces, uint steps)
+{
+	const uint columns = (faces + 1) / 2 + 1, vertices = columns * 2;
+	std::string positions, normals, indices, ids, faceIds, groups;
+	for (uint c = 0; c < columns; ++c)
+	{
+		putFloats(positions, { (float)c, 0, 0, (float)c, 1, 0 });
+		putFloats(normals, { 0, 0, 1, 0, 0, 1 });
+	}
+	for (uint f = 0; f < faces; ++f)
+	{
+		const uint c = f / 2;
+		if (f % 2 == 0)
+			putU32s(indices, { 2 * c, 2 * c + 2, 2 * c + 1 });
+		else
+			putU32s(indices, { 2 * c + 1, 2 * c + 2, 2 * c + 3 });
+		putU32s(faceIds, { f });
+		putU32s(groups, { 1 });
+	}
+	for (uint v = 0; v < vertices; ++v)
+		putU32s(ids, { v });
+	const std::string parts[7] = { positions, positions, normals, indices, ids, faceIds, groups };
+	const char *const types[7][2] = { { "5126", "VEC3" }, { "5126", "VEC3" }, { "5126", "VEC3" }, { "5125", "SCALAR" }, { "5125", "SCALAR" }, { "5125", "SCALAR" },
+		{ "5125", "SCALAR" } };
+	const uint counts[7] = { vertices, vertices, vertices, faces * 3, vertices, faces, faces };
+	std::string bin, views, accessors;
+	for (int i = 0; i < 7; ++i)
+	{
+		views += NLMISC::toString("%s{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":%u}", i ? "," : "", (uint)bin.size(), (uint)parts[i].size());
+		accessors += NLMISC::toString("%s{\"bufferView\":%d,\"componentType\":%s,\"count\":%u,\"type\":\"%s\"}", i ? "," : "", i, types[i][0], counts[i], types[i][1]);
+		bin += parts[i];
+	}
+	const std::string json = "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"box.max\",\"nel_layout\":4}},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+	                         "\"nodes\":[{\"name\":\"Box\",\"mesh\":0,\"extras\":{\"nel_class\":\"mesh\",\"nel_shape_name\":\"box\",\"nel_lod_mrm\":true,\"nel_mrm_nlods\":"
+	    + NLMISC::toString(steps)
+	    + "}}],\"meshes\":[{\"primitives\":[" + s_TrianglePrimitive
+	    + "],\"extras\":{\"nel_vertices\":0,\"nel_vertex_flags\":3,\"nel_uv_routing\":[0,1,2,3,4,5,6,7],\"nel_uv_stages\":[],\"nel_materials\":[0]}}],"
+	      "\"materials\":[{\"name\":\"Mat\",\"extras\":{\"nel_mtl\":1}}],\"buffers\":[{\"byteLength\":"
+	    + NLMISC::toString((uint)bin.size()) + ",\"uri\":\"box.bin\"}],\"bufferViews\":[" + views + "],\"accessors\":[" + accessors + "]}";
+	return std::make_pair(json, bin);
+}
+
+} // namespace
+
+// An MRM is built and saved whatever its steps make of its mesh: of more steps than its mesh has faces (its levels
+// repeat), and of a mesh its builder reduces nothing of (the coarsest step keeps every face), whose shape reads back with
+// its 11 levels
+TEST_F(CUTMeshUtilsReaderChecks, AnMrmIsBuiltWhateverItsStepsMakeOfItsMesh)
+{
+	for (uint faces : { 5u, 4u, 2u })
+	{
+		SCOPED_TRACE(faces);
+		const std::pair<std::string, std::string> file = stripGltf(faces, 11);
+		const std::string name = NLMISC::toString("strip_%u", faces);
+		m_Scratch.write(name + "/box.gltf", file.first);
+		m_Scratch.write(name + "/box.bin", file.second);
+		CMeshUtilsSettings settings;
+		settings.SourceFilePath = m_Scratch.dir() + name + "/box.gltf";
+		settings.DestinationDirectoryPath = m_Scratch.dir() + name + "_out/";
+		testing::internal::CaptureStderr();
+		const int ret = exportNelGltfScene(settings);
+		const std::string err = testing::internal::GetCapturedStderr();
+		EXPECT_EQ(EXIT_SUCCESS, ret) << err;
+		EXPECT_EQ("", err);
+		NLMISC::CIFile in;
+		ASSERT_TRUE(in.open(settings.DestinationDirectoryPath + "box.shape"));
+		NL3D::CShapeStream stream;
+		stream.serial(in);
+		NL3D::CMeshMRM *mrm = dynamic_cast<NL3D::CMeshMRM *>(stream.getShapePointer());
+		ASSERT_TRUE(mrm != NULL);
+		EXPECT_EQ(11u, mrm->getNbLod());
+		delete mrm;
+	}
+}
+
+// The numbers of an MRM that no build takes (a distance that is not finite, a divisor of 0) are an error of the node,
+// with the file and where the build read them (the members of the node's NeL data, or a property changed since the
+// conversion), for the node and for a LOD of a multi-LOD shape: the other outputs of the file are written
+TEST_F(CUTMeshUtilsReaderChecks, TheNumbersOfAnMrmThatNoBuildTakesAreAnErrorOfTheNode)
+{
+	const std::string lodList = "\"nel_cast_shadows\":true,\"nel_lod_count\":1,\"nel_lod_name_0\":\"Lod1\"";
+	const struct
+	{
+		std::vector<std::pair<std::string, std::string>> Changes;
+		const char *Problem;
+		size_t Outputs;
+	} cases[] = {
+		{ { { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_lod_mrm\":true,\"nel_mrm_nlods\":1,\"nel_mrm_dist_coarsest\":1e39" } },
+		    "a distance of its MRM is not finite (finest 5, middle 30, coarsest inf): the distances are numbers within the range of a float (read from "
+		    "nodes[0].extras.nel_mrm_dist_finest, nodes[0].extras.nel_mrm_dist_middle, nodes[0].extras.nel_mrm_dist_coarsest)",
+		    3 },
+		{ { { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_lod_mrm\":true,\"nel_mrm_divisor\":0" } },
+		    "the steps count (11) and the divisor (0) of its MRM are 1 or more (read from nodes[0].extras.nel_mrm_nlods, nodes[0].extras.nel_mrm_divisor)", 3 },
+		{ { { "\"nel_cast_shadows\":true",
+		        "\"nel_cast_shadows\":true,\"nel_lod_mrm\":true,\"nel_props\":{\"mrm.divisor\":0},\"nel_props_converted\":{\"mrm.divisor\":20}" },
+		      s_NoKeptOutput },
+		    "the steps count (11) and the divisor (0) of its MRM are 1 or more (read from nodes[0].extras.nel_mrm_nlods, nodes[0].extras.nel_props.mrm.divisor)",
+		    2 },
+		{ { { "\"nel_cast_shadows\":true", lodList }, { "\"nel_class\":\"mesh\"}}]", "\"nel_class\":\"mesh\",\"nel_lod_mrm\":true,\"nel_mrm_divisor\":0}}]" } },
+		    "its LOD 'Lod1': the steps count (11) and the divisor (0) of its MRM are 1 or more (read from nodes[3].extras.nel_mrm_nlods, "
+		    "nodes[3].extras.nel_mrm_divisor)",
+		    3 },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		SCOPED_TRACE(cases[i].Problem);
+		SCheckCase c;
+		c.Changes = cases[i].Changes;
+		std::string err, path;
+		std::vector<std::string> outputs;
+		EXPECT_EQ(EXIT_FAILURE, exportCase(NLMISC::toString("mrm_%u", (uint)i), c, err, outputs, path));
+		EXPECT_EQ("ERROR: " + path + ": node 'Box': its shape is not built: " + cases[i].Problem + "\n", err);
+		EXPECT_EQ(cases[i].Outputs, outputs.size());
+	}
+}
+
+// What the direct route exports from the .max file is not refused: the steps of an MRM a node does not build, and a LOD
+// list of more than 10 names (both builds take its first 10)
+TEST_F(CUTMeshUtilsReaderChecks, WhatTheDirectRouteExportsIsNotRefused)
+{
+	const std::vector<std::vector<std::pair<std::string, std::string>>> changes = {
+		{ { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_mrm_nlods\":2000" } },
+		{ { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_props\":{\"mrm.steps\":2000},\"nel_props_converted\":{\"mrm.steps\":11}" },
+		    s_NoKeptOutput },
+		{ { "\"nel_cast_shadows\":true", "\"nel_cast_shadows\":true,\"nel_lod_count\":12,\"nel_lod_name_0\":\"Lod1\"" } },
+	};
+	for (size_t i = 0; i < changes.size(); ++i)
+	{
+		SCOPED_TRACE(changes[i][0].second);
+		SCheckCase c;
+		c.Changes = changes[i];
+		std::string err, path;
+		std::vector<std::string> outputs;
+		EXPECT_EQ(EXIT_SUCCESS, exportCase(NLMISC::toString("direct_%u", (uint)i), c, err, outputs, path)) << err;
+		EXPECT_EQ("", err);
+		EXPECT_EQ(changes[i].size() > 1 ? 3u : 4u, outputs.size());
+	}
+}
+
+// A remanence whose trail is longer than its render draws (the corners times the slices plus one above 65536) is an error
+// of its node, said as the build of the .max file says it: the other outputs of the file are written. Of 2 corners,
+// 32767 slices are the most it takes (65536 points).
+TEST_F(CUTMeshUtilsReaderChecks, ARemanenceLongerThanItsRenderDrawsIsAnErrorOfTheNode)
+{
+	const struct
+	{
+		uint Slices;
+		uint Points;
+	} cases[] = { { 32767, 65536 }, { 32768, 65538 }, { 40000, 80002 } };
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		SCOPED_TRACE(cases[i].Slices);
+		SCheckCase c;
+		c.Changes.push_back(std::make_pair(std::string("\"nel_rem_num_slices\":2"), std::string(NLMISC::toString("\"nel_rem_num_slices\":%u", cases[i].Slices))));
+		std::string err, path;
+		std::vector<std::string> outputs;
+		const int ret = exportCase(NLMISC::toString("remanence_trail_%u", cases[i].Slices), c, err, outputs, path);
+		std::vector<std::string> names = namesOf(outputs);
+		if (cases[i].Points <= 65536)
+		{
+			EXPECT_EQ(EXIT_SUCCESS, ret) << err;
+			EXPECT_EQ("", err);
+			EXPECT_EQ(4u, outputs.size());
+			EXPECT_NE(names.end(), std::find(names.begin(), names.end(), std::string("trail.shape")));
+			continue;
+		}
+		EXPECT_EQ(EXIT_FAILURE, ret);
+		EXPECT_EQ("ERROR: " + path + ": node 'Trail': its shape is not built: "
+		        + NLMISC::toString("its remanence of 2 corners and %u slices has a trail of %u points (the corners times the slices plus one), and a remanence is "
+		                           "drawn with 16-bit indices, which address 65536 points: give it fewer slices or corners (read from nodes[2].extras.nel_rem_corners "
+		                           "and nodes[2].extras.nel_rem_num_slices)\n",
+		            cases[i].Slices, cases[i].Points),
+		    err);
+		EXPECT_EQ(3u, outputs.size());
+		EXPECT_EQ(names.end(), std::find(names.begin(), names.end(), std::string("trail.shape")));
+	}
+}
+
+// A file refused at its third node, after the outputs of the instance group and of the two nodes before it were made,
+// leaves no file: neither the outputs nor the temporary files they were written to
+TEST_F(CUTMeshUtilsReaderChecks, AFileRefusedAfterOutputsWereMadeLeavesNoFile)
+{
+	SCheckCase c;
+	c.Changes.push_back(std::make_pair(std::string("\"nel_rem_num_slices\":2"), std::string("\"nel_rem_num_slices\":1")));
+	std::string err, path;
+	std::vector<std::string> outputs;
+	EXPECT_EQ(EXIT_FAILURE, exportCase("refused_late", c, err, outputs, path));
+	EXPECT_NE(std::string::npos, err.find(". Nothing of the file is written: write the file again with the converter\n")) << err;
+	EXPECT_TRUE(outputs.empty()) << outputs.size() << " files left, the first " << (outputs.empty() ? std::string() : outputs[0]);
+}
+// A node whose LOD list names a name two nodes have gives no shape, and says so with the path of the file: the other
+// outputs of the file are written
+TEST_F(CUTMeshUtilsReaderChecks, ALodListThatNamesTwoNodesIsAnErrorOfTheNodeWithTheFile)
+{
+	SCheckCase c;
+	c.Changes.push_back(std::make_pair(std::string("\"nel_cast_shadows\":true"), std::string("\"nel_cast_shadows\":true,\"nel_lod_count\":1,\"nel_lod_name_0\":\"Lod1\"")));
+	c.Changes.push_back(std::make_pair(std::string("\"name\":\"Flare\""), std::string("\"name\":\"Lod1\"")));
+	std::string err, path;
+	std::vector<std::string> outputs;
+	EXPECT_EQ(EXIT_FAILURE, exportCase("lod_twice", c, err, outputs, path));
+	EXPECT_EQ("ERROR: " + path + ": node 'Box': its shape is not built: its LOD list names 'Lod1', and 2 nodes of the scene have that name (the ASSET ERROR of "
+	                             "this node says which)\n",
+	    err.substr(0, err.find('\n') + 1));
+	EXPECT_EQ(3u, outputs.size());
+}
+
+// A shape name that cannot name its shape file is an error of its node, with the path of the file
+TEST_F(CUTMeshUtilsReaderChecks, AShapeNameThatCannotNameItsFileIsAnErrorOfTheNodeWithTheFile)
+{
+	SCheckCase c;
+	c.Changes.push_back(std::make_pair(std::string("\"nel_shape_name\":\"box\""), std::string("\"nel_shape_name\":\"a/b\"")));
+	std::string err, path;
+	std::vector<std::string> outputs;
+	EXPECT_EQ(EXIT_FAILURE, exportCase("shape_name", c, err, outputs, path));
+	const std::string head = "ERROR: " + path + ": node 'Box': its shape name 'a/b' cannot name its shape file, as it holds '/'";
+	EXPECT_EQ(0u, err.find(head)) << err;
+	EXPECT_EQ(err.size() - 1, err.find('\n')) << err;
+	EXPECT_EQ(3u, outputs.size());
+}
+
+// An output that cannot be opened (its folder is a file) is an error of its own with the system's reason and what to
+// check; the other outputs are written
+TEST_F(CUTMeshUtilsReaderChecks, AnOutputThatCannotBeOpenedIsAnErrorWithTheReason)
+{
+	SCheckCase c;
+	c.Files.push_back(std::make_pair(std::string("ig"), std::string("x")));
+	std::string err, path;
+	std::vector<std::string> outputs;
+	EXPECT_EQ(EXIT_FAILURE, exportCase("open_fails", c, err, outputs, path));
+	const std::string igFile = m_Scratch.dir() + "open_fails_out/ig/box_ig.ig";
+	const std::string head = "ERROR: " + igFile + ": '" + igFile + "' cannot be opened for writing (";
+	const std::string tail = "): check that its folder exists and can be written to\n";
+	ASSERT_EQ(0u, err.find(head)) << err;
+	ASSERT_EQ(err.size() - tail.size(), err.find(tail)) << err;
+	// (a reason is given: the system's words for it)
+	EXPECT_LT(head.size(), err.size() - tail.size()) << err;
+	EXPECT_EQ(std::string::npos, err.find("no reason given")) << err;
+	const std::vector<std::string> expected = { "ig", "box.shape", "flare.shape", "trail.shape" };
+	std::vector<std::string> expectedSorted = expected;
+	std::sort(expectedSorted.begin(), expectedSorted.end());
+	EXPECT_EQ(expectedSorted, namesOf(outputs));
+}
+
+#ifdef NL_OS_WINDOWS
+// A path past the 259 characters Windows takes cannot be opened: the error says so, with the remedy (a system that
+// takes longer paths opens it, and the case has nothing to say)
+TEST_F(CUTMeshUtilsReaderChecks, AnOutputOfAPathPastWhatWindowsTakesSaysWhatToDo)
+{
+	SCheckCase c;
+	c.IgFolder = std::string(250, 'a') + "/";
+	std::string err, path;
+	std::vector<std::string> outputs;
+	exportCase("open_long", c, err, outputs, path);
+	if (err.empty())
+		GTEST_SKIP() << "this system opens a path of more than 259 characters";
+	EXPECT_NE(std::string::npos, err.find("cannot be opened for writing")) << err;
+	EXPECT_NE(std::string::npos, err.find("; its path and that of the temporary file written beside it are longer than the 259 characters Windows takes, which is "
+	                                      "not supported: write to a shorter path\n"))
+	    << err;
+}
+#endif
+
+// A close of the output that fails (a volume that fails, a disk that is full: the small output was in the buffer of
+// the stream until then) is an error of its own, the output is not taken as written, and its file is as it was
+TEST_F(CUTMeshUtilsReaderChecks, AnOutputThatIsNotWrittenCompletelyIsAnErrorAndItsFileIsAsItWas)
+{
+#ifdef NL_OS_WINDOWS
+	SCheckCase c;
+	c.Files.push_back(std::make_pair(std::string("ig/box_ig.ig"), std::string("the file as it was")));
+	c.Locked.push_back("ig/box_ig.ig.tmp0");
+	std::string err, path;
+	std::vector<std::string> outputs;
+	EXPECT_EQ(EXIT_FAILURE, exportCase("close_fails", c, err, outputs, path));
+	const std::string igFile = m_Scratch.dir() + "close_fails_out/ig/box_ig.ig";
+	EXPECT_NE(std::string::npos,
+	    err.find("ERROR: " + igFile + ": '" + igFile + "' is not written completely (check that its folder has room and can be written to): it is as it was\n"))
+	    << err;
+	EXPECT_EQ("the file as it was", fileText(igFile));
+	// (no temporary file is left, and the other outputs are written)
+	const std::vector<std::string> expected = { "box.shape", "box_ig.ig", "flare.shape", "trail.shape" };
+	EXPECT_EQ(expected, namesOf(outputs));
+#else
+	GTEST_SKIP() << "the failing close is made with a lock of the bytes of the temporary file, which Windows has";
+#endif
+}
+
+// An output that cannot take its place (a folder has its name) is an error of its own and its temporary file is
+// deleted; the outputs before and after it are written
+TEST_F(CUTMeshUtilsReaderChecks, AnOutputThatCannotTakeItsPlaceIsAnErrorAndTheOthersAreWritten)
+{
+	SCheckCase c;
+	c.Folders.push_back("shape/flare.shape");
+	std::string err, path;
+	std::vector<std::string> outputs;
+	EXPECT_EQ(EXIT_FAILURE, exportCase("rename_fails", c, err, outputs, path));
+	const std::string flare = m_Scratch.dir() + "rename_fails_out/shape/flare.shape";
+	EXPECT_NE(std::string::npos, err.find("ERROR: " + flare + ": the written file cannot take the place of '" + flare + "' (is it open in another program?): it is as it was\n"))
+	    << err;
+	// (the folder is no file: the others are there, and no temporary file)
+	const std::vector<std::string> expected = { "box.shape", "box_ig.ig", "trail.shape" };
+	EXPECT_EQ(expected, namesOf(outputs));
+}
+
+// The values of a property changed since the conversion are text of the file too, in an error that is not a refusal
+TEST_F(CUTMeshUtilsReaderChecks, APropertyValueInAMessageStaysOnOneLine)
+{
+	SCheckCase c;
+	c.Changes.push_back(std::make_pair(std::string("\"nel_cast_shadows\":true"),
+	    std::string("\"nel_cast_shadows\":true,\"nel_props\":{\"instance.group\":\"a\\nb\\u2028\"},\"nel_props_converted\":{\"instance.group\":\"old\"}")));
+	std::string err, path;
+	std::vector<std::string> outputs;
+	EXPECT_EQ(EXIT_FAILURE, exportCase("prop_line", c, err, outputs, path));
+	EXPECT_NE(std::string::npos, err.find("the NeL property 'instance.group' of the node 'Box' was \"old\" when the file was converted and is \"a\\x0Ab\\u2028\" now"))
+	    << err;
+	EXPECT_EQ(err.size() - 1, err.find('\n')) << err;
+}
+
+TEST_F(CUTMeshUtilsReaderChecks, TextOfTheFileInAMessageStaysOnOneLine)
+{
+	expectRefused("line",
+	    { { { { "\"name\":\"Box\"", "\"name\":\"Bo\\nx\\u2028\"" }, { "\"nel_uv_stages\":[]", "\"nel_uv_stages\":[9]" } }, {},
+	          "the node 'Bo\\x0Ax\\u2028': meshes[0].extras.nel_uv_stages[0] is 9, and a vertex buffer has 8 stages, from 0 to 7" },
+	        { { { "\"nel_layout\":4", "\"nel_layout\":\"4\\r\"" } }, {}, "asset.extras.nel_layout is '4\\x0D', and the layout of the NeL data is a whole number from 1" } });
 }
 
 /* end of file */

@@ -36,6 +36,7 @@
 #include "gltf_nel_scene.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -51,6 +52,7 @@
 #include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/mrm_parameters.h>
+#include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/vertex_buffer.h>
 #include <nel/3d/index_buffer.h>
@@ -62,6 +64,7 @@
 #include "../nel_gltf/mesh_shape_build.h"
 #include "../nel_gltf/hex_blob.h"
 #include "../nel_gltf/gltf_node_props.h"
+#include "../nel_gltf/json_checks.h"
 
 #include "mesh_utils.h"
 #include "scene_context.h"
@@ -72,13 +75,25 @@ using namespace NLGLTF;
 
 namespace {
 
+// What to do with a file that fails a check: the end of its refusal
+const char *const s_RewriteRemedy = "write the file again with the converter";
+
+// The refusal of a file: the problem, and that nothing of the file is written
+std::string refusalOf(const std::string &problem)
+{
+	return problem + ". Nothing of the file is written: " + s_RewriteRemedy;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Document + accessor access (strict to what pipeline_max_export_gltf emits: one buffer with a
-// uri, one tightly-packed bufferView per accessor, no accessor byteOffset)
+// uri, one tightly-packed bufferView per accessor, no accessor byteOffset). Each member of the buffers, the views and
+// the accessors the reader takes is checked where it is taken (CJsonChecks: its type, its range, a view inside its
+// buffer, a count the view holds), and the first that fails refuses the file.
 
 struct SGltfDoc
 {
 	CJsonValue Json;
+	/// The bytes of the buffer the views read: the first of the buffers, as long as its byteLength
 	std::vector<uint8> Bin;
 	std::string Path;
 
@@ -99,73 +114,143 @@ struct SGltfDoc
 		}
 		if (!Json.parse(content, err))
 			return false;
-		const CJsonValue *buffers = Json.get("buffers");
-		if (buffers && buffers->size())
+		// The buffer: the file the first of the buffers names, which the views read (the converter writes one, with its
+		// name and its length)
+		CJsonChecks checks;
+		const CJsonValue *buffers = checks.arrayOfObjects(&Json, "", "buffers", false);
+		const CJsonValue *buf = buffers ? buffers->at(0) : NULL;
+		const std::string place = jsonPlace("buffers", (size_t)0);
+		std::string uri;
+		sint64 byteLength = 0;
+		if (buf)
 		{
-			const CJsonValue *buf = buffers->at(0);
-			std::string uri = buf->getString("uri", "");
-			if (uri.empty())
+			if (checks.text(buf, place, "uri", uri, true) && uri.empty())
+				checks.fail(jsonPlace(place, "uri"), *buf->get("uri"), "it names the file of the buffer");
+			checks.integer(buf, place, "byteLength", 0, 0xFFFFFFFF, byteLength, true);
+		}
+		// (an empty buffer is not read: a file of no mesh has one, and CIFile::open refuses a file of no byte)
+		if (checks.ok() && byteLength > 0)
+		{
+			CIFile f;
+			if (!f.open(CFile::getPath(path) + uri))
+				checks.fail(jsonPlace(place, "uri"), *buf->get("uri"),
+				    "the file it names cannot be opened for reading: put the .bin the converter wrote beside the file, and check that it is not empty or locked");
+			else if ((uint64)f.getFileSize() < (uint64)byteLength)
+				checks.fail(jsonPlace(place, "byteLength"), *buf->get("byteLength"),
+				    NLMISC::toString("the file '%s' has %u bytes: put the .bin the converter wrote beside the file", printableText(uri).c_str(), (uint)f.getFileSize()));
+			else
 			{
-				if (err) *err = "buffer without uri";
-				return false;
-			}
-			// Tolerate an empty buffer (mesh-less scene, e.g. ig-only or all-skip files):
-			// CIFile::open refuses zero-byte files.
-			if (buf->getInt("byteLength", 0) > 0)
-			{
-				std::string binPath = CFile::getPath(path) + uri;
-				CIFile f;
-				if (!f.open(binPath))
+				try
 				{
-					if (err) *err = "cannot open " + binPath;
-					return false;
-				}
-				Bin.resize(f.getFileSize());
-				if (!Bin.empty())
+					Bin.resize((size_t)byteLength);
 					f.serialBuffer(&Bin[0], (uint)Bin.size());
+				}
+				catch (const std::exception &e)
+				{
+					Bin.clear();
+					checks.fail(jsonPlace(place, "uri"), *buf->get("uri"),
+					    "the file it names cannot be read (" + printableText(e.what()) + "): check that it is not locked, then export again");
+				}
 			}
+		}
+		if (!checks.ok())
+		{
+			if (err) *err = refusalOf(checks.problem());
+			return false;
 		}
 		return true;
 	}
 
-	// Raw accessor payload; validates componentType/type and returns element count.
+	// The bytes of an accessor, read as the component type and the type asked (elemBytes each), and their number in
+	// count. The members of the accessor and of its view that are taken are checked here, each by itself (its type,
+	// its range, the view inside its buffer, a count the view holds). NULL with the first problem in err, in the
+	// words "<place> is <value>, and <limit>".
 	const uint8 *accessor(sint idx, int componentType, const char *type, size_t elemBytes,
 	                      size_t &count, std::string *err) const
 	{
+		count = 0;
+		CJsonChecks checks;
+		const uint8 *data = checkedAccessor(checks, idx, componentType, type, elemBytes, count);
+		if (!data)
+		{
+			count = 0;
+			if (err) *err = checks.problem();
+		}
+		return data;
+	}
+
+	const uint8 *checkedAccessor(CJsonChecks &checks, sint idx, int componentType, const char *type, size_t elemBytes, size_t &count) const
+	{
 		const CJsonValue *accessors = Json.get("accessors");
 		const CJsonValue *views = Json.get("bufferViews");
-		const CJsonValue *ac = accessors ? accessors->at((size_t)idx) : NULL;
-		if (!ac)
+		const std::string acPlace = jsonPlace("accessors", idx < 0 ? (size_t)0 : (size_t)idx);
+		const CJsonValue *ac = idx >= 0 && accessors && accessors->isArray() ? accessors->at((size_t)idx) : NULL;
+		if (!ac || !ac->isObject())
 		{
-			if (err) *err = "missing accessor";
+			checks.failAbsent(acPlace, "an accessor of the file is an object");
 			return NULL;
 		}
-		if (ac->getInt("componentType", 0) != componentType || ac->getString("type", "") != type
-			|| ac->getInt("byteOffset", 0) != 0)
+		// the format: the accessor is read as the component type and the type of the member that names it
+		sint64 value = 0;
+		std::string text;
+		if (!checks.integer(ac, acPlace, "componentType", 0, 0x7FFFFFFF, value, true))
+			return NULL;
+		if (value != componentType)
 		{
-			if (err) *err = "accessor format mismatch";
+			checks.fail(jsonPlace(acPlace, "componentType"), *ac->get("componentType"), NLMISC::toString("it is read as the component type %d here", componentType));
 			return NULL;
 		}
-		count = (size_t)ac->getInt("count", 0);
-		const CJsonValue *bv = views ? views->at((size_t)ac->getInt("bufferView", -1)) : NULL;
-		if (!bv)
+		if (!checks.text(ac, acPlace, "type", text, true))
+			return NULL;
+		if (text != type)
 		{
-			if (err) *err = "missing bufferView";
+			checks.fail(jsonPlace(acPlace, "type"), *ac->get("type"), NLMISC::toString("it is read as %s here", type));
+			return NULL;
+		}
+		if (!checks.integer(ac, acPlace, "byteOffset", 0, 0, value, false, "a glTF of the converter has accessors that start at the first byte of their view"))
+			return NULL;
+		sint64 elements = 0;
+		if (!checks.integer(ac, acPlace, "count", 0, 0xFFFFFFFF, elements, true))
+			return NULL;
+		size_t v = 0;
+		if (!checks.index(ac, acPlace, "bufferView", views && views->isArray() ? views->size() : 0, "the bufferViews of the file", v, true))
+			return NULL;
+		// the view: of the one buffer, tightly packed, inside its bytes (the offset against the bytes there are, the length
+		// against those after the offset)
+		const CJsonValue *bv = views->at(v);
+		const std::string vPlace = jsonPlace("bufferViews", v);
+		if (!bv->isObject())
+		{
+			checks.fail(vPlace, *bv, "each element is an object in a glTF of the converter");
 			return NULL;
 		}
 		if (bv->get("byteStride"))
 		{
-			if (err) *err = "strided bufferView not supported";
+			checks.fail(jsonPlace(vPlace, "byteStride"), *bv->get("byteStride"), "a glTF of the converter has views of tightly packed elements");
 			return NULL;
 		}
-		size_t off = (size_t)bv->getInt("byteOffset", 0);
-		size_t len = (size_t)bv->getInt("byteLength", 0);
-		if (len < count * elemBytes || off + len > Bin.size())
+		if (!checks.integer(bv, vPlace, "buffer", 0, 0, value, true, "a glTF of the converter has one buffer, the first (0)"))
+			return NULL;
+		const sint64 size = (sint64)Bin.size();
+		sint64 off = 0, len = 0;
+		if (!checks.integer(bv, vPlace, "byteOffset", 0, size, off, true,
+		        NLMISC::toString("a view lies inside its buffer, which has %u bytes: it is a whole number from 0 to %u", (uint)size, (uint)size)))
+			return NULL;
+		if (!checks.integer(bv, vPlace, "byteLength", 0, size - off, len, true,
+		        NLMISC::toString("a view lies inside its buffer, which has %u bytes, and this one starts at %u: it is a whole number from 0 to %u", (uint)size,
+		            (uint)off, (uint)(size - off))))
+			return NULL;
+		if (!elemBytes || (uint64)elements > (uint64)len / elemBytes)
 		{
-			if (err) *err = "bufferView out of range";
+			checks.fail(jsonPlace(acPlace, "count"), *ac->get("count"),
+			    NLMISC::toString("the %u bytes of %s hold %u elements of %u bytes at most (%s)", (uint)len, vPlace.c_str(), (uint)(elemBytes ? (uint64)len / elemBytes : 0),
+			        (uint)elemBytes, type));
 			return NULL;
 		}
-		return &Bin[off];
+		count = (size_t)elements;
+		// (an accessor of no element in an empty buffer reads nothing)
+		static const uint8 s_NoBytes = 0;
+		return Bin.empty() ? &s_NoBytes : &Bin[0] + (size_t)off;
 	}
 
 	const float *floats(sint idx, const char *type, int nComp, size_t &count, std::string *err) const
@@ -180,7 +265,96 @@ struct SGltfDoc
 	{
 		return accessor(idx, 5121, "VEC4", 4, count, err);
 	}
+
+	/// The bytes the buffers of the file hold: what a count of the file is held to where each element takes bytes there
+	uint64 bufferBytes() const
+	{
+		// (where several buffers can name one file or data, this is the bytes held in memory, each once: the binary chunk,
+		// each data URI and each file once, not a sum over the buffers that name them nor over their declared lengths, so
+		// that a count stays bound by what the file holds)
+		return (uint64)Bin.size();
+	}
 };
+
+// ---------------------------------------------------------------------------------------------
+// The values of the file as the route takes them: each member and each number is checked where it is read
+// (NLGLTF::CJsonChecks), and the first that fails refuses the file with its place, its value and its limit. The places
+// are those of the JSON ("meshes[2].primitives[0].extras.nel_material_id").
+
+// The accessor a member names (an index of the accessors of the file), read as the type asked; NULL with the problem
+// otherwise. named: the member and the accessor, for the problems that follow ("<place>.NORMAL (accessors[8])").
+const uint8 *namedAccessor(const SGltfDoc &doc, CJsonChecks &checks, const CJsonValue &object, const std::string &place, const char *key,
+    int componentType, const char *type, size_t elemBytes, size_t &count, std::string &named)
+{
+	count = 0;
+	const CJsonValue *accessors = doc.Json.get("accessors");
+	size_t index = 0;
+	if (!checks.index(&object, place, key, accessors && accessors->isArray() ? accessors->size() : 0, "the accessors of the file", index, true))
+		return NULL;
+	named = jsonPlace(place, key) + NLMISC::toString(" (accessors[%u])", (uint)index);
+	std::string err;
+	const uint8 *data = doc.accessor((sint)index, componentType, type, elemBytes, count, &err);
+	if (!data)
+	{
+		count = 0;
+		checks.fail(named + ": " + err);
+		return NULL;
+	}
+	return data;
+}
+
+const float *floatsOf(const SGltfDoc &doc, CJsonChecks &checks, const CJsonValue &object, const std::string &place, const char *key, const char *type,
+    int nComp, size_t &count, std::string &named)
+{
+	return (const float *)namedAccessor(doc, checks, object, place, key, 5126, type, (size_t)nComp * 4, count, named);
+}
+
+const uint32 *u32sOf(const SGltfDoc &doc, CJsonChecks &checks, const CJsonValue &object, const std::string &place, const char *key, size_t &count,
+    std::string &named)
+{
+	return (const uint32 *)namedAccessor(doc, checks, object, place, key, 5125, "SCALAR", 4, count, named);
+}
+
+const uint8 *u8vec4Of(const SGltfDoc &doc, CJsonChecks &checks, const CJsonValue &object, const std::string &place, const char *key, size_t &count,
+    std::string &named)
+{
+	return namedAccessor(doc, checks, object, place, key, 5121, "VEC4", 4, count, named);
+}
+
+// The count of an accessor where it must be the count of another ("<named> has 200 elements, and <other> 206: <why>")
+bool sameCount(CJsonChecks &checks, const std::string &named, size_t count, const std::string &other, size_t expected, const char *why)
+{
+	if (count == expected)
+		return true;
+	return checks.fail(NLMISC::toString("%s has %u elements, and %s %u: %s", named.c_str(), (uint)count, other.c_str(), (uint)expected, why));
+}
+
+// An element of an accessor that is outside its limit ("<named> element 5 is 300, and <limit>")
+bool badElement(CJsonChecks &checks, const std::string &named, size_t element, uint64 value, const std::string &limit)
+{
+	return checks.fail(NLMISC::toString("%s element %u is %" NL_I64 "u, and ", named.c_str(), (uint)element, value) + limit);
+}
+
+// nel_uv_stages of a mesh (ex: the place of its extras): the stage of the vertex buffer each TEXCOORD_<n> of its
+// primitives goes to, one of the CVertexBuffer::MaxStage stages
+bool readUvStages(const CJsonValue &mex, const std::string &ex, CJsonChecks &checks, std::vector<uint> &stages)
+{
+	stages.clear();
+	const CJsonValue *st = checks.array(&mex, ex, "nel_uv_stages", false);
+	if (!checks.ok())
+		return false;
+	const std::string place = jsonPlace(ex, "nel_uv_stages");
+	if (st && st->size() > CVertexBuffer::MaxStage)
+		return checks.fail(place, *st, "a vertex buffer has 8 stages");
+	for (size_t s = 0; st && s < st->size(); ++s)
+	{
+		sint64 stage = 0;
+		if (!checks.integerAt(*st, place, s, 0, CVertexBuffer::MaxStage - 1, stage, "a vertex buffer has 8 stages, from 0 to 7"))
+			return false;
+		stages.push_back((uint)stage);
+	}
+	return true;
+}
 
 // ---------------------------------------------------------------------------------------------
 
@@ -201,82 +375,100 @@ struct SStats
 	}
 };
 
-bool reconstructMeshBuild(const SGltfDoc &doc, const CJsonValue &mesh, const CJsonValue &nodeExtras,
-                          CMesh::CMeshBuild &mb, std::string *err)
+// The mesh build of a mesh of the file, from its nel_* data (meshPlace: its place in the file, "meshes[3]"). Every value
+// is checked where it is read: false with the problem in checks, and nothing of the mesh is used then.
+bool reconstructMeshBuild(const SGltfDoc &doc, const CJsonValue &mesh, const std::string &meshPlace, CMesh::CMeshBuild &mb, CJsonChecks &checks)
 {
-	const CJsonValue *mex = mesh.get("extras");
+	const CJsonValue *mex = checks.object(&mesh, meshPlace, "extras", true);
 	if (!mex)
-	{
-		if (err) *err = "mesh without extras";
 		return false;
-	}
+	const std::string ex = jsonPlace(meshPlace, "extras");
 
-	mb.VertexFlags = (sint32)mex->getInt("nel_vertex_flags", 0);
+	// (a mask of the flags of a vertex buffer: CVertexBuffer, bits 0 to 15)
+	sint64 vertexFlags = 0;
+	if (!checks.integer(mex, ex, "nel_vertex_flags", 0, 0xFFFF, vertexFlags, false, "it is a mask of the flags of a vertex buffer, from 0 to 65535"))
+		return false;
+	mb.VertexFlags = (sint32)vertexFlags;
 	{
-		const CJsonValue *r = mex->get("nel_uv_routing");
+		const CJsonValue *routing = checks.array(mex, ex, "nel_uv_routing", false);
+		if (!checks.ok())
+			return false;
+		const std::string place = jsonPlace(ex, "nel_uv_routing");
+		if (routing && routing->size() > CVertexBuffer::MaxStage)
+			return checks.fail(place, *routing, "a vertex buffer has 8 stages");
 		for (uint i = 0; i < CVertexBuffer::MaxStage; ++i)
 		{
-			const CJsonValue *v = r ? r->at(i) : NULL;
-			mb.UVRouting[i] = v ? (uint8)v->asInt() : (uint8)i;
+			sint64 stage = i;
+			if (routing && i < routing->size()
+			    && !checks.integerAt(*routing, place, i, 0, CVertexBuffer::MaxStage - 1, stage, "a vertex buffer has 8 stages, from 0 to 7"))
+				return false;
+			mb.UVRouting[i] = (uint8)stage;
 		}
 	}
 	std::vector<uint> uvStages;
+	if (!readUvStages(*mex, ex, checks, uvStages))
+		return false;
+
+	// Original vertex array (the converter writes -1 for a mesh without vertices)
+	const CJsonValue *vertices = mex->get("nel_vertices");
+	if (vertices && !(vertices->isInt() && vertices->asInt() == -1))
 	{
-		const CJsonValue *st = mex->get("nel_uv_stages");
-		for (size_t s = 0; st && s < st->size(); ++s)
-			uvStages.push_back((uint)st->at(s)->asInt());
+		size_t count = 0;
+		std::string named;
+		const float *v = floatsOf(doc, checks, *mex, ex, "nel_vertices", "VEC3", 3, count, named);
+		if (!v)
+			return false;
+		mb.Vertices.resize(count);
+		for (size_t i = 0; i < count; ++i)
+			mb.Vertices[i].set(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]);
 	}
 
-	// Original vertex array
-	{
-		sint acc = (sint)mex->getInt("nel_vertices", -1);
-		if (acc >= 0)
-		{
-			size_t count = 0;
-			const float *v = doc.floats(acc, "VEC3", 3, count, err);
-			if (!v) return false;
-			mb.Vertices.resize(count);
-			for (size_t i = 0; i < count; ++i)
-				mb.Vertices[i].set(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]);
-		}
-	}
+	// The materials of the mesh, which its faces name by their number (nel_material_id)
+	const CJsonValue *materials = checks.array(mex, ex, "nel_materials", false);
+	if (!checks.ok())
+		return false;
+	const size_t numMaterials = materials ? materials->size() : 0;
+	const std::string materialsWhat = "the materials of the mesh (" + jsonPlace(ex, "nel_materials") + ")";
 
-	// Default transform from the node's bit-exact TRS extras (same values
-	// buildBaseMeshInterface derived from the local matrix on the writer side)
-	(void)nodeExtras;
-
-	// Faces from the primitives, scattered into original global order
-	const CJsonValue *prims = mesh.get("primitives");
-	size_t totalFaces = 0;
+	// Faces from the primitives, scattered into original global order. Each face has its number in the nel_faces of its
+	// primitive, four bytes of the buffers: the faces of the mesh are held to what the buffers can hold before any is made.
+	const CJsonValue *prims = checks.arrayOfObjects(&mesh, meshPlace, "primitives", false);
+	if (!checks.ok())
+		return false;
+	const std::string primsPlace = jsonPlace(meshPlace, "primitives");
+	uint64 totalFaces = 0;
 	for (size_t p = 0; prims && p < prims->size(); ++p)
 	{
-		const CJsonValue *prim = prims->at(p);
-		const CJsonValue *pex = prim->get("extras");
+		const std::string pp = jsonPlace(primsPlace, p);
+		const CJsonValue *pex = checks.object(prims->at(p), pp, "extras", true);
 		if (!pex)
-		{
-			if (err) *err = "primitive without extras";
 			return false;
-		}
 		size_t nf = 0;
-		std::string dummy;
-		const uint32 *faces = doc.u32s((sint)pex->getInt("nel_faces", -1), nf, err);
-		if (!faces) return false;
+		std::string named;
+		if (!u32sOf(doc, checks, *pex, jsonPlace(pp, "extras"), "nel_faces", nf, named))
+			return false;
 		totalFaces += nf;
 	}
-	mb.Faces.resize(totalFaces);
-	std::vector<bool> faceSeen(totalFaces, false);
+	if (totalFaces > doc.bufferBytes() / 4)
+		return checks.fail(NLMISC::toString("the nel_faces of %s name %" NL_I64 "u faces, and the buffers of the file hold %" NL_I64
+		                                    "u bytes: room for the numbers of %" NL_I64 "u faces",
+		    primsPlace.c_str(), totalFaces, doc.bufferBytes(), doc.bufferBytes() / 4));
+	mb.Faces.resize((size_t)totalFaces);
+	std::vector<bool> faceSeen((size_t)totalFaces, false);
 
 	for (size_t p = 0; prims && p < prims->size(); ++p)
 	{
 		const CJsonValue *prim = prims->at(p);
+		const std::string pp = jsonPlace(primsPlace, p);
 		const CJsonValue *pex = prim->get("extras");
-		const CJsonValue *attrs = prim->get("attributes");
+		const std::string pe = jsonPlace(pp, "extras");
+		const CJsonValue *attrs = checks.object(prim, pp, "attributes", true);
 		if (!attrs)
-		{
-			if (err) *err = "primitive without attributes";
 			return false;
-		}
-		sint matId = (sint)pex->getInt("nel_material_id", -1);
+		const std::string pa = jsonPlace(pp, "attributes");
+		size_t matId = 0;
+		if (!checks.index(pex, pe, "nel_material_id", numMaterials, materialsWhat.c_str(), matId, true))
+			return false;
 
 		// Of the attributes of a primitive, the viewing tier a glTF viewer draws, the exact build takes:
 		//  - POSITION for its count alone (the positions are nel_vertices);
@@ -287,80 +479,79 @@ bool reconstructMeshBuild(const SGltfDoc &doc, const CJsonValue &mesh, const CJs
 		//  - no TANGENT (the converter writes none); the skin from nel_skin_*, the weld from nel_iface_* and the
 		//    morph targets from nel_bs_*, the exact data of their own.
 		// An attribute added to the exact build is asked the same: does the space of a mesh change it?
-		size_t nVerts = 0, nIdx = 0, nFaces = 0, nSm = 0, nVid = 0, nColor = 0;
-		const float *pos = doc.floats((sint)attrs->getInt("POSITION", -1), "VEC3", 3, nVerts, err);
-		if (!pos) return false;
-		const size_t nPositions = nVerts;
-		const float *norm = doc.floats((sint)attrs->getInt("NORMAL", -1), "VEC3", 3, nVerts, err);
-		if (!norm) return false;
+		// The attributes of the primitive have one count.
+		size_t nVerts = 0, n = 0;
+		std::string posNamed, named;
+		if (!floatsOf(doc, checks, *attrs, pa, "POSITION", "VEC3", 3, nVerts, posNamed))
+			return false;
+		const float *norm = floatsOf(doc, checks, *attrs, pa, "NORMAL", "VEC3", 3, n, named);
+		if (!norm || !sameCount(checks, named, n, posNamed, nVerts, "the attributes of a primitive have one count"))
+			return false;
 		if (pex && pex->get("nel_normals"))
 		{
-			size_t nExact = 0;
-			norm = doc.floats((sint)pex->getInt("nel_normals", -1), "VEC3", 3, nExact, err);
-			if (!norm) return false;
-			if (nExact != nPositions)
-			{
-				if (err)
-					*err = NLMISC::toString("primitive %u: nel_normals has %u elements, and POSITION %u: the attributes of a primitive have one count", (uint)p,
-					    (uint)nExact, (uint)nPositions);
+			norm = floatsOf(doc, checks, *pex, pe, "nel_normals", "VEC3", 3, n, named);
+			if (!norm || !sameCount(checks, named, n, posNamed, nVerts, "the attributes of a primitive have one count"))
 				return false;
-			}
 		}
 		std::vector<const float *> uvs(uvStages.size(), (const float *)NULL);
 		for (size_t s = 0; s < uvStages.size(); ++s)
 		{
 			char an[24];
 			snprintf(an, sizeof(an), "TEXCOORD_%u", (uint)s);
-			uvs[s] = doc.floats((sint)attrs->getInt(an, -1), "VEC2", 2, nVerts, err);
-			if (!uvs[s]) return false;
+			uvs[s] = floatsOf(doc, checks, *attrs, pa, an, "VEC2", 2, n, named);
+			if (!uvs[s] || !sameCount(checks, named, n, posNamed, nVerts, "the attributes of a primitive have one count"))
+				return false;
 		}
 		const uint8 *colors = NULL;
 		if ((uint32)mb.VertexFlags & CVertexBuffer::PrimaryColorFlag)
 		{
-			colors = doc.u8vec4((sint)attrs->getInt("COLOR_0", -1), nColor, err);
-			if (!colors) return false;
+			colors = u8vec4Of(doc, checks, *attrs, pa, "COLOR_0", n, named);
+			if (!colors || !sameCount(checks, named, n, posNamed, nVerts, "the attributes of a primitive have one count"))
+				return false;
 		}
-		const uint32 *indices = doc.u32s((sint)prim->getInt("indices", -1), nIdx, err);
-		if (!indices) return false;
-		const uint32 *faces = doc.u32s((sint)pex->getInt("nel_faces", -1), nFaces, err);
-		if (!faces) return false;
-		const uint32 *smGroups = doc.u32s((sint)pex->getInt("nel_smgroups", -1), nSm, err);
-		if (!smGroups) return false;
-		const uint32 *vertexIds = doc.u32s((sint)pex->getInt("nel_vertex_ids", -1), nVid, err);
-		if (!vertexIds) return false;
-		if (nIdx != nFaces * 3 || nSm != nFaces || nVid != nVerts)
-		{
-			if (err) *err = "primitive extras count mismatch";
+		size_t nIdx = 0, nFaces = 0, nSm = 0, nVid = 0;
+		std::string indicesNamed, facesNamed, smNamed, vidNamed;
+		const uint32 *indices = u32sOf(doc, checks, *prim, pp, "indices", nIdx, indicesNamed);
+		if (!indices)
 			return false;
-		}
+		const uint32 *faces = u32sOf(doc, checks, *pex, pe, "nel_faces", nFaces, facesNamed);
+		if (!faces)
+			return false;
+		const uint32 *smGroups = u32sOf(doc, checks, *pex, pe, "nel_smgroups", nSm, smNamed);
+		if (!smGroups)
+			return false;
+		const uint32 *vertexIds = u32sOf(doc, checks, *pex, pe, "nel_vertex_ids", nVid, vidNamed);
+		if (!vertexIds)
+			return false;
+		if (nIdx != nFaces * 3)
+			return checks.fail(NLMISC::toString("%s has %u elements, and %s %u faces: three indices per face", indicesNamed.c_str(), (uint)nIdx,
+			    facesNamed.c_str(), (uint)nFaces));
+		if (!sameCount(checks, smNamed, nSm, facesNamed, nFaces, "a smoothing group per face")
+		    || !sameCount(checks, vidNamed, nVid, posNamed, nVerts, "a vertex of the mesh per vertex of the primitive"))
+			return false;
 
 		for (size_t k = 0; k < nFaces; ++k)
 		{
-			uint32 gf = faces[k];
-			if (gf >= totalFaces || faceSeen[gf])
-			{
-				if (err) *err = "bad nel_faces ordering";
-				return false;
-			}
+			const uint32 gf = faces[k];
+			if (gf >= totalFaces)
+				return badElement(checks, facesNamed, k, gf,
+				    NLMISC::toString("the primitives of the mesh have %" NL_I64 "u faces: it is from 0 to %" NL_I64 "d", totalFaces, (sint64)totalFaces - 1));
+			if (faceSeen[gf])
+				return badElement(checks, facesNamed, k, gf, "a nel_faces of the mesh names that face before it: each face is named once");
 			faceSeen[gf] = true;
 			CMesh::CFace &face = mb.Faces[gf];
-			face.MaterialId = matId;
+			face.MaterialId = (sint32)matId;
 			face.SmoothGroup = (sint32)smGroups[k];
 			for (uint c = 0; c < 3; ++c)
 			{
-				uint32 gv = indices[k * 3 + c];
+				const uint32 gv = indices[k * 3 + c];
 				if (gv >= nVerts)
-				{
-					if (err) *err = "index out of range";
-					return false;
-				}
+					return badElement(checks, indicesNamed, k * 3 + c, gv, NLMISC::toString("the primitive has %u vertices", (uint)nVerts));
 				CMesh::CCorner &corner = face.Corner[c];
+				if (vertexIds[gv] >= mb.Vertices.size())
+					return badElement(checks, vidNamed, gv, vertexIds[gv],
+					    NLMISC::toString("the mesh has %u vertices (%s)", (uint)mb.Vertices.size(), jsonPlace(ex, "nel_vertices").c_str()));
 				corner.Vertex = (sint32)vertexIds[gv];
-				if (corner.Vertex < 0 || (size_t)corner.Vertex >= mb.Vertices.size())
-				{
-					if (err) *err = "nel_vertex_ids out of range";
-					return false;
-				}
 				corner.Normal.set(norm[gv * 3], norm[gv * 3 + 1], norm[gv * 3 + 2]);
 				for (size_t s = 0; s < uvStages.size(); ++s)
 				{
@@ -378,57 +569,72 @@ bool reconstructMeshBuild(const SGltfDoc &doc, const CJsonValue &mesh, const CJs
 			}
 		}
 	}
-	for (size_t f = 0; f < totalFaces; ++f)
+	for (size_t f = 0; f < faceSeen.size(); ++f)
 		if (!faceSeen[f])
-		{
-			if (err) *err = "nel_faces does not cover the face range";
-			return false;
-		}
+			return checks.fail(NLMISC::toString("no nel_faces of %s names the face %u of the %" NL_I64 "u faces of the mesh: each face is named once",
+			    primsPlace.c_str(), (uint)f, totalFaces));
 
 	// Interface weld state
 	{
-		const CJsonValue *counts = mex->get("nel_iface_counts");
+		const CJsonValue *counts = checks.array(mex, ex, "nel_iface_counts", false);
+		if (!checks.ok())
+			return false;
 		if (counts && counts->size())
 		{
 			size_t nPos = 0, nNorm = 0;
-			const float *ipos = doc.floats((sint)mex->getInt("nel_iface_pos", -1), "VEC3", 3, nPos, err);
-			if (!ipos) return false;
-			const float *inorm = doc.floats((sint)mex->getInt("nel_iface_norm", -1), "VEC3", 3, nNorm, err);
-			if (!inorm) return false;
+			std::string posNamed, normNamed;
+			const float *ipos = floatsOf(doc, checks, *mex, ex, "nel_iface_pos", "VEC3", 3, nPos, posNamed);
+			if (!ipos)
+				return false;
+			const float *inorm = floatsOf(doc, checks, *mex, ex, "nel_iface_norm", "VEC3", 3, nNorm, normNamed);
+			if (!inorm || !sameCount(checks, normNamed, nNorm, posNamed, nPos, "a normal per position"))
+				return false;
+			const std::string place = jsonPlace(ex, "nel_iface_counts");
 			size_t at = 0;
 			mb.Interfaces.resize(counts->size());
 			for (size_t m = 0; m < counts->size(); ++m)
 			{
-				size_t n = (size_t)counts->at(m)->asInt();
-				if (at + n > nPos || nPos != nNorm)
-				{
-					if (err) *err = "nel_iface_counts out of range";
+				// (the positions of each interface follow those of the one before it)
+				sint64 n = 0;
+				if (!checks.integerAt(*counts, place, m, 0, (sint64)(nPos - at), n,
+				        NLMISC::toString("%s holds %u positions, %u of them after the interfaces before it", posNamed.c_str(), (uint)nPos, (uint)(nPos - at))))
 					return false;
-				}
-				mb.Interfaces[m].Vertices.resize(n);
-				for (size_t k = 0; k < n; ++k)
+				mb.Interfaces[m].Vertices.resize((size_t)n);
+				for (size_t k = 0; k < (size_t)n; ++k)
 				{
 					mb.Interfaces[m].Vertices[k].Pos.set(ipos[(at + k) * 3], ipos[(at + k) * 3 + 1], ipos[(at + k) * 3 + 2]);
 					mb.Interfaces[m].Vertices[k].Normal.set(inorm[(at + k) * 3], inorm[(at + k) * 3 + 1], inorm[(at + k) * 3 + 2]);
 				}
-				at += n;
+				at += (size_t)n;
 			}
 		}
-		const CJsonValue *links = mex->get("nel_iface_links");
+		const CJsonValue *links = checks.array(mex, ex, "nel_iface_links", false);
+		if (!checks.ok())
+			return false;
 		if (links && links->size())
 		{
+			const std::string place = jsonPlace(ex, "nel_iface_links");
 			if (links->size() != mb.Vertices.size() * 2)
-			{
-				if (err) *err = "nel_iface_links count mismatch";
-				return false;
-			}
+				return checks.fail(place, *links,
+				    NLMISC::toString("it holds a pair (interface, vertex of the interface) per vertex of the mesh, which has %u", (uint)mb.Vertices.size()));
 			mb.InterfaceLinks.resize(mb.Vertices.size());
 			mb.InterfaceVertexFlag.resize((uint)mb.Vertices.size());
+			const std::string interfaces = NLMISC::toString("it is -1 (no interface) or one of the %u interfaces of %s, from 0", (uint)mb.Interfaces.size(),
+			    jsonPlace(ex, "nel_iface_counts").c_str());
 			for (size_t k = 0; k < mb.InterfaceLinks.size(); ++k)
 			{
-				mb.InterfaceLinks[k].InterfaceId = (sint)links->at(k * 2)->asInt();
-				mb.InterfaceLinks[k].InterfaceVertexId = (uint)links->at(k * 2 + 1)->asInt();
-				if (mb.InterfaceLinks[k].InterfaceId >= 0)
+				sint64 id = -1, vertex = 0;
+				if (!checks.integerAt(*links, place, k * 2, -1, (sint64)mb.Interfaces.size() - 1, id, interfaces))
+					return false;
+				// (the vertex of a link to no interface is not read)
+				const sint64 maxVertex = id >= 0 ? (sint64)mb.Interfaces[(size_t)id].Vertices.size() - 1 : (sint64)0xFFFFFFFF;
+				if (!checks.integerAt(*links, place, k * 2 + 1, 0, maxVertex, vertex,
+				        id >= 0 ? NLMISC::toString("the interface %d has %u vertices", (sint)id, (uint)mb.Interfaces[(size_t)id].Vertices.size())
+				                : std::string("it is a whole number from 0 to 4294967295")))
+					return false;
+				mb.InterfaceLinks[k].InterfaceId = (sint)id;
+				mb.InterfaceLinks[k].InterfaceVertexId = (uint)vertex;
+				if (id >= 0)
 					mb.InterfaceVertexFlag.set((uint)k);
 			}
 		}
@@ -439,25 +645,42 @@ bool reconstructMeshBuild(const SGltfDoc &doc, const CJsonValue &mesh, const CJs
 	if ((uint32)mb.VertexFlags & CVertexBuffer::PaletteSkinFlag)
 	{
 		size_t nW = 0, nJ = 0;
-		const float *weights = doc.floats((sint)mex->getInt("nel_skin_weights", -1), "VEC4", 4, nW, err);
-		if (!weights) return false;
-		const uint32 *joints = doc.u32s((sint)mex->getInt("nel_skin_joints", -1), nJ, err);
-		if (!joints) return false;
-		if (nW != mb.Vertices.size() || nJ != nW * 4)
-		{
-			if (err) *err = "nel_skin_* count mismatch";
+		std::string weightsNamed, jointsNamed;
+		const float *weights = floatsOf(doc, checks, *mex, ex, "nel_skin_weights", "VEC4", 4, nW, weightsNamed);
+		if (!weights || !sameCount(checks, weightsNamed, nW, jsonPlace(ex, "nel_vertices"), mb.Vertices.size(), "a weight per vertex of the mesh"))
 			return false;
+		const uint32 *joints = u32sOf(doc, checks, *mex, ex, "nel_skin_joints", nJ, jointsNamed);
+		if (!joints)
+			return false;
+		if (nJ != nW * 4)
+			return checks.fail(NLMISC::toString("%s has %u elements, and %s %u vertices: four bones per vertex", jointsNamed.c_str(), (uint)nJ,
+			    weightsNamed.c_str(), (uint)nW));
+		const CJsonValue *bones = checks.array(mex, ex, "nel_bones_names", false);
+		if (!checks.ok())
+			return false;
+		for (size_t i = 0; bones && i < bones->size(); ++i)
+		{
+			std::string bone;
+			if (!checks.textAt(*bones, jsonPlace(ex, "nel_bones_names"), i, bone))
+				return false;
+			mb.BonesNames.push_back(bone);
 		}
+		// (the builds take the bone of each weight above 0, and that of the first weight, which is above 0)
 		mb.SkinWeights.resize(nW);
 		for (size_t i = 0; i < nW; ++i)
 			for (uint k = 0; k < NL3D_MESH_SKINNING_MAX_MATRIX; ++k)
 			{
-				mb.SkinWeights[i].Weights[k] = weights[i * 4 + k];
-				mb.SkinWeights[i].MatrixId[k] = joints[i * 4 + k];
+				const float w = weights[i * 4 + k];
+				if (!(w >= 0.f && w <= FLT_MAX) || (k == 0 && !(w > 0.f)))
+					return checks.fail(NLMISC::toString("%s element %u has the weight %s for its bone %u, and a weight is a finite number of 0 or more, the first above 0",
+					    weightsNamed.c_str(), (uint)i, formatJsonDouble(w).c_str(), k));
+				const uint32 joint = joints[i * 4 + k];
+				if ((w > 0.f || k == 0) && joint >= mb.BonesNames.size())
+					return badElement(checks, jointsNamed, i * 4 + k, joint,
+					    NLMISC::toString("the mesh has %u bones (%s)", (uint)mb.BonesNames.size(), jsonPlace(ex, "nel_bones_names").c_str()));
+				mb.SkinWeights[i].Weights[k] = w;
+				mb.SkinWeights[i].MatrixId[k] = joint;
 			}
-		const CJsonValue *bones = mex->get("nel_bones_names");
-		for (size_t i = 0; bones && i < bones->size(); ++i)
-			mb.BonesNames.push_back(bones->at(i)->asString());
 	}
 
 	mb.VertLink.clear();
@@ -469,20 +692,32 @@ bool reconstructMeshBuild(const SGltfDoc &doc, const CJsonValue &mesh, const CJs
 // attribute streams in global face order. The bs meshes' own face topology is never read by
 // CMRMBuilder::buildBlendShapes (it iterates the BASE faces), so topology fields are copied
 // from the base build. Caller owns (and deletes) the returned builds, like the direct route.
-bool reconstructBsList(const SGltfDoc &doc, const CJsonValue &mex, const CMesh::CMeshBuild &base,
-                       std::vector<CMesh::CMeshBuild *> &bsList, std::string *err)
+// channels: the morph channels of the node (its nel_bs_names), each target is one of them.
+bool reconstructBsList(const SGltfDoc &doc, const CJsonValue &mex, const std::string &ex, const CMesh::CMeshBuild &base, size_t channels,
+    std::vector<CMesh::CMeshBuild *> &bsList, CJsonChecks &checks)
 {
-	sint count = (sint)mex.getInt("nel_bs_geoms", 0);
 	std::vector<uint> uvStages;
-	{
-		const CJsonValue *st = mex.get("nel_uv_stages");
-		for (size_t s = 0; st && s < st->size(); ++s)
-			uvStages.push_back((uint)st->at(s)->asInt());
-	}
+	if (!readUvStages(mex, ex, checks, uvStages))
+		return false;
 	bool hasColor = ((uint32)base.VertexFlags & CVertexBuffer::PrimaryColorFlag) != 0;
 	bool hasNormal = ((uint32)base.VertexFlags & CVertexBuffer::NormalFlag) != 0;
 	size_t nCorners = base.Faces.size() * 3;
-	for (sint i = 0; i < count; ++i)
+	// The targets: a morph channel of the node each, and each holds its vertices and the data of the corners of the base
+	// in the buffers (what a target takes of them, for the bound of their number)
+	sint64 count = 0;
+	if (!checks.integer(&mex, ex, "nel_bs_geoms", 0, (sint64)channels, count, false,
+	        NLMISC::toString("the node has %u morph channels (its nel_bs_names): a target per channel at most", (uint)channels)))
+		return false;
+	// (each target also takes a copy of the faces of the mesh, counted as 4 bytes of the buffers a face, as the faces of
+	// the mesh are, so that the copies stay in proportion to what the file holds)
+	const uint64 perTarget = (uint64)base.Vertices.size() * 12 + (uint64)nCorners * ((hasNormal ? 12 : 0) + (hasColor ? 4 : 0) + 8 * (uint64)uvStages.size())
+	    + (uint64)base.Faces.size() * 4;
+	if (count && perTarget && (uint64)count > doc.bufferBytes() / perTarget)
+		return checks.fail(jsonPlace(ex, "nel_bs_geoms")
+		    + NLMISC::toString(" is %" NL_I64 "d, and each target holds %" NL_I64 "u bytes of the buffers with a copy of the %u faces of the mesh (4 bytes a "
+		                       "face), and the buffers hold %" NL_I64 "u",
+		        count, perTarget, (uint)base.Faces.size(), doc.bufferBytes()));
+	for (sint i = 0; i < (sint)count; ++i)
 	{
 		char keyBuf[40];
 		CMesh::CMeshBuild *bs = new CMesh::CMeshBuild;
@@ -495,56 +730,45 @@ bool reconstructBsList(const SGltfDoc &doc, const CJsonValue &mex, const CMesh::
 		}
 		{
 			size_t nV = 0;
+			std::string named;
 			snprintf(keyBuf, sizeof(keyBuf), "nel_bs_%u_vertices", (uint)i);
-			const float *v = doc.floats((sint)mex.getInt(keyBuf, -1), "VEC3", 3, nV, err);
-			if (!v) return false;
-			if (nV != base.Vertices.size())
-			{
-				if (err) *err = "morph target vertex count mismatch";
+			const float *v = floatsOf(doc, checks, mex, ex, keyBuf, "VEC3", 3, nV, named);
+			if (!v || !sameCount(checks, named, nV, jsonPlace(ex, "nel_vertices"), base.Vertices.size(), "a target has the vertices of its mesh"))
 				return false;
-			}
 			bs->Vertices.resize(nV);
 			for (size_t k = 0; k < nV; ++k)
 				bs->Vertices[k].set(v[k * 3], v[k * 3 + 1], v[k * 3 + 2]);
 		}
+		const std::string corners = NLMISC::toString("the %u faces of the mesh have", (uint)base.Faces.size());
 		const float *norms = NULL;
 		const uint8 *cols = NULL;
 		std::vector<const float *> uvs(uvStages.size(), (const float *)NULL);
 		if (hasNormal && nCorners)
 		{
 			size_t n = 0;
+			std::string named;
 			snprintf(keyBuf, sizeof(keyBuf), "nel_bs_%u_normals", (uint)i);
-			norms = doc.floats((sint)mex.getInt(keyBuf, -1), "VEC3", 3, n, err);
-			if (!norms) return false;
-			if (n != nCorners)
-			{
-				if (err) *err = "morph target normal count mismatch";
+			norms = floatsOf(doc, checks, mex, ex, keyBuf, "VEC3", 3, n, named);
+			if (!norms || !sameCount(checks, named, n, corners, nCorners, "a target has a normal per corner"))
 				return false;
-			}
 		}
 		if (hasColor && nCorners)
 		{
 			size_t n = 0;
+			std::string named;
 			snprintf(keyBuf, sizeof(keyBuf), "nel_bs_%u_colors", (uint)i);
-			cols = doc.u8vec4((sint)mex.getInt(keyBuf, -1), n, err);
-			if (!cols) return false;
-			if (n != nCorners)
-			{
-				if (err) *err = "morph target color count mismatch";
+			cols = u8vec4Of(doc, checks, mex, ex, keyBuf, n, named);
+			if (!cols || !sameCount(checks, named, n, corners, nCorners, "a target has a color per corner"))
 				return false;
-			}
 		}
 		for (size_t s = 0; s < uvStages.size() && nCorners; ++s)
 		{
 			size_t n = 0;
+			std::string named;
 			snprintf(keyBuf, sizeof(keyBuf), "nel_bs_%u_uvw%u", (uint)i, uvStages[s]);
-			uvs[s] = doc.floats((sint)mex.getInt(keyBuf, -1), "VEC2", 2, n, err);
-			if (!uvs[s]) return false;
-			if (n != nCorners)
-			{
-				if (err) *err = "morph target uv count mismatch";
+			uvs[s] = floatsOf(doc, checks, mex, ex, keyBuf, "VEC2", 2, n, named);
+			if (!uvs[s] || !sameCount(checks, named, n, corners, nCorners, "a target has texture coordinates per corner"))
 				return false;
-			}
 		}
 		bs->Faces.resize(base.Faces.size());
 		for (size_t f = 0; f < base.Faces.size(); ++f)
@@ -600,18 +824,16 @@ bool nodePropChanged(const CJsonValue &extras, bool carriesProps, NLSCENEPROPS::
 	    != NLSCENEPROPS::nodePropValue(NLGLTF::CGltfNodeProps(&extras, NLGLTF::NodePropsConvertedMember), prop);
 }
 
-/// (mesh: the mesh of the node, NULL for the node with the LOD list of a multi-LOD shape that has none)
-bool reconstructBaseBuild(const SGltfDoc &doc, const CJsonValue &node, const CJsonValue *mesh,
-    CMeshBase::CMeshBaseBuild &bbm, std::vector<std::string> &matNames,
-    std::string *err)
+/// (mesh: the mesh of the node, NULL for the node with the LOD list of a multi-LOD shape that has none; nodePlace and
+/// meshPlace: their places in the file. The members of the NeL data of the nodes are checked before, by checkNodes;
+/// those of the mesh and the materials it names here)
+bool reconstructBaseBuild(const SGltfDoc &doc, const CJsonValue &node, const std::string &nodePlace, const CJsonValue *mesh, const std::string &meshPlace,
+    CMeshBase::CMeshBaseBuild &bbm, std::vector<std::string> &matNames, CJsonChecks &checks)
 {
-	const CJsonValue *extras = node.get("extras");
-	const CJsonValue *mex = mesh ? mesh->get("extras") : NULL;
-	if (!extras || (mesh && !mex))
-	{
-		if (err) *err = "missing extras";
+	const CJsonValue *extras = checks.object(&node, nodePlace, "extras", true);
+	const CJsonValue *mex = mesh ? checks.object(mesh, meshPlace, "extras", true) : NULL;
+	if (!checks.ok())
 		return false;
-	}
 
 	bbm.bCastShadows = extras->getBool("nel_cast_shadows", true);
 	bbm.bRcvShadows = extras->getBool("nel_rcv_shadows", true);
@@ -633,52 +855,43 @@ bool reconstructBaseBuild(const SGltfDoc &doc, const CJsonValue &node, const CJs
 	bbm.DefaultRotEuler.set(0, 0, 0);
 	bbm.DefaultPivot.set(0, 0, 0);
 
-	// Morph channel defaults
+	// Morph channel defaults (texts, and numbers as many: checkNodes)
 	{
 		const CJsonValue *bsn = extras->get("nel_bs_names");
 		const CJsonValue *bsf = extras->get("nel_bs_factors");
 		for (size_t i = 0; bsn && i < bsn->size(); ++i)
 		{
 			bbm.BSNames.push_back(bsn->at(i)->asString());
-			bbm.DefaultBSFactors.push_back(bsf && i < bsf->size() ? bsf->at(i)->asFloat() : 0.0f);
+			bbm.DefaultBSFactors.push_back(bsf ? bsf->at(i)->asFloat() : 0.0f);
 		}
 	}
 
 	// Materials: those of the mesh, or, for a node without a mesh that is the node with the LOD list of a
-	// multi-LOD shape, those the node itself carries
-	const CJsonValue *mats = mex ? mex->get("nel_materials") : extras->get("nel_base_materials");
-	const CJsonValue *gltfMats = doc.Json.get("materials");
+	// multi-LOD shape, those the node itself carries: each the index of a material of the file
+	const std::string owner = mex ? jsonPlace(meshPlace, "extras") : jsonPlace(nodePlace, "extras");
+	const char *const key = mex ? "nel_materials" : "nel_base_materials";
+	const CJsonValue *mats = checks.array(mex ? mex : extras, owner, key, true);
 	if (!mats)
-	{
-		if (err) *err = mex ? "mesh without nel_materials" : "node without a mesh and without nel_base_materials";
 		return false;
-	}
+	const CJsonValue *gltfMats = doc.Json.get("materials");
 	bbm.Materials.resize(mats->size());
 	matNames.resize(mats->size());
 	for (size_t i = 0; i < mats->size(); ++i)
 	{
-		sint gi = (sint)mats->at(i)->asInt();
-		const CJsonValue *jm = gltfMats ? gltfMats->at((size_t)gi) : NULL;
-		const CJsonValue *jex = jm ? jm->get("extras") : NULL;
-		if (!jex)
-		{
-			if (err) *err = "material without nel extras";
+		size_t gi = 0;
+		if (!checks.indexAt(*mats, jsonPlace(owner, key), i, gltfMats ? gltfMats->size() : 0, "the materials of the file", gi))
 			return false;
-		}
-		if (!materialFromExtras(*jex, bbm.Materials[i], err))
+		const CJsonValue *jm = gltfMats->at(gi);
+		const std::string place = jsonPlace("materials", gi);
+		const CJsonValue *jex = checks.object(jm, place, "extras", true);
+		if (!jex || !checks.text(jm, place, "name", matNames[i]))
 			return false;
-		matNames[i] = jm->getString("name", "");
+		std::string err;
+		if (!materialFromExtras(*jex, bbm.Materials[i], &err))
+			return checks.fail(jsonPlace(place, "extras") + ": " + err);
 	}
 
 	return true;
-}
-
-// Emit a decoded blob to its file — the shared re-emission discipline of every nel_* blob
-// block below (igs, anim, per-node lists, singles, zones, shape blobs). Through a temporary file
-// (writeOutputFile): a write that fails leaves the file as it was, and no temporary file behind.
-bool writeBlobFile(const std::string &path, std::vector<uint8> &bytes, std::string *err)
-{
-	return writeOutputFile(path, bytes, err);
 }
 
 // MRM parameters from a node's nel_mrm_* extras (defaults = buildMRMParameters' defaults on the
@@ -720,38 +933,74 @@ void mrmParamsFromExtras(const CJsonValue &extras, bool carriesProps, CMRMParame
 		parameters.DistanceCoarsest = NLSCENEPROPS::nodePropFloat(props, NLSCENEPROPS::MrmDistCoarsest);
 }
 
+// Numbers of an MRM that its builder takes but that no build takes as meant: a distance that is not finite (a number of the
+// file above the range of a float, or a property 'inf'). Empty when none.
+std::string mrmLimitsProblem(const CMRMParameters &parameters)
+{
+	const float d[3] = { parameters.DistanceFinest, parameters.DistanceMiddle, parameters.DistanceCoarsest };
+	for (uint i = 0; i < 3; ++i)
+		if (!(d[i] - d[i] == 0.f))
+			return NLMISC::toString("a distance of its MRM is not finite (finest %g, middle %g, coarsest %g): the distances are numbers within the range of a "
+			                        "float",
+			    parameters.DistanceFinest, parameters.DistanceMiddle, parameters.DistanceCoarsest);
+	return std::string();
+}
+
+// The numbers of the MRM a node builds (mrmParamsFromExtras), and why its build does not take them, in words with the
+// numbers and where the build read them: the members of the node's NeL data, or its properties that changed since the
+// conversion (nodePlace: the place of the node in the file). Empty when the build takes them. The build of the .max
+// file says the same of its node.
+std::string mrmNumbersProblem(const CJsonValue &extras, const std::string &nodePlace, bool carriesProps, CMRMParameters &parameters)
+{
+	mrmParamsFromExtras(extras, carriesProps, parameters);
+	std::string problem = mrmParametersProblem(parameters);
+	if (problem.empty())
+		problem = mrmLimitsProblem(parameters);
+	if (problem.empty())
+		return problem;
+	// (the distances, when the problem stays with a steps count and a divisor the build takes; else those two)
+	CMRMParameters distancesOnly = parameters;
+	distancesOnly.NLods = distancesOnly.Divisor = 1;
+	const bool distances = !mrmParametersProblem(distancesOnly).empty() || !mrmLimitsProblem(parameters).empty();
+	static const struct
+	{
+		NLSCENEPROPS::TNodeProp Prop;
+		const char *Key;
+	} s_Numbers[5] = { { NLSCENEPROPS::MrmDistFinest, "nel_mrm_dist_finest" }, { NLSCENEPROPS::MrmDistMiddle, "nel_mrm_dist_middle" },
+		{ NLSCENEPROPS::MrmDistCoarsest, "nel_mrm_dist_coarsest" }, { NLSCENEPROPS::MrmSteps, "nel_mrm_nlods" }, { NLSCENEPROPS::MrmDivisor, "nel_mrm_divisor" } };
+	const std::string ep = jsonPlace(nodePlace, "extras");
+	std::string places;
+	for (uint k = distances ? 0 : 3; k < (distances ? 3u : 5u); ++k)
+		places += (places.empty() ? "" : ", ")
+		    + (nodePropChanged(extras, carriesProps, s_Numbers[k].Prop) ? jsonPlace(jsonPlace(ep, NLGLTF::NodePropsMember), NLSCENEPROPS::nodePropDesc(s_Numbers[k].Prop).Key)
+		                                                                : jsonPlace(ep, s_Numbers[k].Key));
+	return problem + " (read from " + places + ")";
+}
+
 // IMeshGeom for one multilod slot — the slot node's own nel_lod_mrm extras pick the branch;
 // the geom build itself is the shared NLGLTF::buildMeshGeom the direct route calls too.
 // firstMaterial: where the materials of the slot's node start in the base of the shape (the faces of
-// the mesh name them from 0).
-IMeshGeom *buildGeomForSlot(const SGltfDoc &doc, const CJsonValue &slotExtras,
-    const CJsonValue &mesh, uint numMaxMaterial, uint firstMaterial, std::string *err)
+// the mesh name them from 0). NULL with the problem in checks for a value of the file. (The numbers of its MRM are asked
+// before, mrmNumbersProblem.)
+IMeshGeom *buildGeomForSlot(const SGltfDoc &doc, const CJsonValue &slotExtras, const CJsonValue &mesh, const std::string &meshPlace, uint numMaxMaterial,
+    uint firstMaterial, CJsonChecks &checks)
 {
 	CMesh::CMeshBuild mb;
-	if (!reconstructMeshBuild(doc, mesh, slotExtras, mb, err))
+	if (!reconstructMeshBuild(doc, mesh, meshPlace, mb, checks))
 		return NULL;
 	for (size_t f = 0; f < mb.Faces.size(); ++f)
 	{
 		mb.Faces[f].MaterialId += (sint32)firstMaterial;
 		if (mb.Faces[f].MaterialId < 0 || (uint)mb.Faces[f].MaterialId >= numMaxMaterial)
 		{
-			if (err) *err = "a face of the slot names a material its node does not have";
+			checks.fail(NLMISC::toString("a face of %s names the material %d of the shape, which has %u", meshPlace.c_str(), (sint)mb.Faces[f].MaterialId, numMaxMaterial));
 			return NULL;
 		}
 	}
 	bool wantMrm = slotExtras.getBool("nel_lod_mrm", false);
 	CMRMParameters parameters;
 	if (wantMrm)
-	{
 		mrmParamsFromExtras(slotExtras, fileCarriesProps(doc), parameters);
-		// (numbers the builder would end the program on: no shape, as the build of the .max file)
-		const std::string problem = mrmParametersProblem(parameters);
-		if (!problem.empty())
-		{
-			if (err) *err = problem;
-			return NULL;
-		}
-	}
 	return buildMeshGeom(mb, numMaxMaterial, wantMrm, parameters);
 }
 
@@ -784,8 +1033,8 @@ std::string changedPropText(const CJsonValue &node, NLSCENEPROPS::TNodeProp prop
 {
 	const CJsonValue *extras = node.get("extras");
 	return "the NeL property '" + std::string(NLSCENEPROPS::nodePropDesc(prop).Key) + "' of the node '" + printableName(node.getString("name", "")) + "' was "
-	    + NLSCENEPROPS::nodePropValue(NLGLTF::CGltfNodeProps(extras, NLGLTF::NodePropsConvertedMember), prop).toString() + " when the file was converted and is "
-	    + NLSCENEPROPS::nodePropValue(NLGLTF::CGltfNodeProps(extras), prop).toString() + " now";
+	    + printableText(NLSCENEPROPS::nodePropValue(NLGLTF::CGltfNodeProps(extras, NLGLTF::NodePropsConvertedMember), prop).toString())
+	    + " when the file was converted and is " + printableText(NLSCENEPROPS::nodePropValue(NLGLTF::CGltfNodeProps(extras), prop).toString()) + " now";
 }
 
 // Whether a changed property of a node may give the file an output of a kind it does not hold yet (kind: one
@@ -894,18 +1143,327 @@ void nodeNotBuilt(const CMeshUtilsSettings &settings, SStats &stats, int &ret, c
 {
 	stats.skip(kind);
 	fprintf(stderr, "ERROR: %s: the shape of the node '%s' cannot be built (%s): %s; write the file again with the converter\n",
-	    settings.SourceFilePath.c_str(), name.c_str(), kind, why.c_str());
+	    settings.SourceFilePath.c_str(), printableName(name).c_str(), kind, printableName(why).c_str());
 	ret = EXIT_FAILURE;
 }
 
+// A node whose shape is not built for numbers of its own that no build takes (kind: the numbers of an MRM, the trail
+// of a remanence): an error of the node with the file and the problem, which says where the numbers are, as the build
+// of the .max file says it of its node. The other outputs of the file are written.
+void nodeShapeNotBuilt(const CMeshUtilsSettings &settings, SStats &stats, int &ret, const char *kind, const std::string &name, const std::string &problem)
+{
+	stats.skip(kind);
+	fprintf(stderr, "ERROR: %s: node '%s': its shape is not built: %s\n", settings.SourceFilePath.c_str(), printableName(name).c_str(), problem.c_str());
+	ret = EXIT_FAILURE;
+}
+
+// The limit of the steps of an MRM a file gives (MeshUtilsMaxMrmSteps)
+const std::string s_MrmStepsLimit = NLMISC::toString("an MRM has at most %d steps in a file the export reads (a bound on what a file asks of the MRM builder)", (int)MeshUtilsMaxMrmSteps);
+
+// The type a property of the table takes, for a problem
+std::string propTypeLimit(NLSCENEPROPS::TNodeProp prop)
+{
+	switch (NLSCENEPROPS::nodePropDesc(prop).Type)
+	{
+	case NLSCENEPROPS::PropBool:
+		return "the property takes true or false";
+	case NLSCENEPROPS::PropInt:
+	case NLSCENEPROPS::PropEnum:
+		return "the property takes a whole number of 32 bits";
+	case NLSCENEPROPS::PropFloat:
+		return "the property takes a number, or 'inf', '-inf' or 'nan'";
+	case NLSCENEPROPS::PropString:
+		return "the property takes a text";
+	case NLSCENEPROPS::PropColor:
+		return "the property takes a color, an array of 3 or 4 whole numbers from 0 to 255";
+	case NLSCENEPROPS::PropStringList:
+		return "the property takes an array of texts";
+	}
+	return "the property takes a value of its row of the node properties";
+}
+
+// The members of the nodes the export reads, checked once before any is read: each node an object, its name a text, its
+// mesh and its children indices, the members of its NeL data of the types the converter writes (a number that is a
+// value of an enumeration of the engine in its range, the LOD list at most as long as the table's), and the properties
+// of the table it stores of the types of their rows (carriesProps: the file carries them, the layout 3 and later; a
+// file of before is read for one row alone, the automatic animation, and its nel_props_converted not at all)
+bool checkNodes(const CJsonValue *nodes, size_t meshCount, bool carriesProps, CJsonChecks &checks)
+{
+	static const char *const s_Texts[] = { "nel_name", "nel_class", "nel_shape_name", "nel_shape_class", "nel_shape_blob", "nel_skip_class" };
+	static const char *const s_Bools[] = { "nel_shape", "nel_coarse", "nel_cast_shadows", "nel_rcv_shadows", "nel_lighting_local_atten", "nel_lod_mrm",
+		"nel_lod_dynamic_mesh", "nel_lod_blend_in", "nel_lod_blend_out", "nel_lod_coarse_mesh", "nel_animated_materials", "nel_auto_anim", "nel_lightmap" };
+	static const char *const s_Numbers[] = { "nel_tx", "nel_ty", "nel_tz", "nel_rx", "nel_ry", "nel_rz", "nel_rw", "nel_sx", "nel_sy", "nel_sz",
+		"nel_lod_dist_max", "nel_lod_blend_length", "nel_mrm_dist_finest", "nel_mrm_dist_middle", "nel_mrm_dist_coarsest" };
+	const size_t count = nodes ? nodes->size() : 0;
+	for (size_t n = 0; n < count; ++n)
+	{
+		const CJsonValue *node = nodes->at(n);
+		const std::string np = jsonPlace("nodes", n);
+		std::string text;
+		size_t index = 0;
+		if (!checks.text(node, np, "name", text) || !checks.index(node, np, "mesh", meshCount, "the meshes of the file", index, false))
+			return false;
+		const CJsonValue *children = checks.array(node, np, "children", false);
+		for (size_t c = 0; children && c < children->size(); ++c)
+			if (!checks.indexAt(*children, jsonPlace(np, "children"), c, count, "the nodes of the file", index))
+				return false;
+		const CJsonValue *extras = checks.object(node, np, "extras", false);
+		if (!checks.ok())
+			return false;
+		if (!extras)
+			continue;
+		const std::string ep = jsonPlace(np, "extras");
+		bool b = false;
+		double d = 0.0;
+		sint64 i = 0;
+		for (size_t k = 0; k < sizeof(s_Texts) / sizeof(s_Texts[0]); ++k)
+			if (!checks.text(extras, ep, s_Texts[k], text))
+				return false;
+		for (size_t k = 0; k < sizeof(s_Bools) / sizeof(s_Bools[0]); ++k)
+			if (!checks.boolean(extras, ep, s_Bools[k], b))
+				return false;
+		for (size_t k = 0; k < sizeof(s_Numbers) / sizeof(s_Numbers[0]); ++k)
+			if (!checks.number(extras, ep, s_Numbers[k], d))
+				return false;
+		for (uint l = 0; l < NLSCENEPROPS::LodNamesMax; ++l)
+			if (!checks.text(extras, ep, NLMISC::toString("nel_lod_name_%u", l).c_str(), text))
+				return false;
+		// (the count of the LOD list as the converter writes it, the count the .max file stores: the build takes its
+		// first 10 names, as the build of the .max file does)
+		if (!checks.integer(extras, ep, "nel_lod_count", 0, 0xFFFFFFFF, i, false, "the count of a LOD list is a whole number of 32 bits")
+		    || !checks.integer(extras, ep, "nel_collision_mesh_gen", 0, CMeshBase::ForceCameraCol, i, false,
+		        "the camera collision of a mesh is 0 (automatic), 1 (none) or 2 (forced)")
+		    || !checks.integer(extras, ep, "nel_mrm_skin_reduction", 0, CMRMParameters::SkinReductionBest, i, false,
+		        "the skin reduction of an MRM is 0 (minimum), 1 (maximum) or 2 (best)")
+		    || !checks.integer(extras, ep, "nel_mrm_nlods", -(sint64)0x80000000, 0x7FFFFFFF, i)
+		    || !checks.integer(extras, ep, "nel_mrm_divisor", -(sint64)0x80000000, 0x7FFFFFFF, i))
+			return false;
+		const CJsonValue *names = checks.array(extras, ep, "nel_bs_names", false);
+		const CJsonValue *factors = checks.array(extras, ep, "nel_bs_factors", false);
+		for (size_t k = 0; checks.ok() && names && k < names->size(); ++k)
+			checks.textAt(*names, jsonPlace(ep, "nel_bs_names"), k, text);
+		for (size_t k = 0; checks.ok() && factors && k < factors->size(); ++k)
+			checks.numberAt(*factors, jsonPlace(ep, "nel_bs_factors"), k, d);
+		if (!checks.ok())
+			return false;
+		if (factors && (!names || factors->size() != names->size()))
+			return checks.fail(jsonPlace(ep, "nel_bs_factors"), *factors,
+			    NLMISC::toString("each morph channel of nel_bs_names has a factor, and they are %u", names ? (uint)names->size() : 0));
+		// the properties of the table the node stores
+		for (uint m = 0; m < (carriesProps ? 2u : 1u); ++m)
+		{
+			const char *const member = m ? NLGLTF::NodePropsConvertedMember : NLGLTF::NodePropsMember;
+			const CJsonValue *props = checks.object(extras, ep, member, false);
+			if (!checks.ok())
+				return false;
+			for (size_t p = 0; props && p < props->members().size(); ++p)
+			{
+				const NLSCENEPROPS::TNodeProp prop = NLSCENEPROPS::findNodeProp(props->members()[p].first);
+				if (prop == NLSCENEPROPS::NodePropCount || (!carriesProps && prop != NLSCENEPROPS::AutomaticAnimation))
+					continue;
+				NLSCENEPROPS::CPropValue value;
+				if (!NLGLTF::propValueFromJson(prop, *props->members()[p].second, value))
+					return checks.fail(jsonPlace(jsonPlace(ep, member), props->members()[p].first.c_str()), *props->members()[p].second, propTypeLimit(prop));
+			}
+		}
+		// The steps of the MRM the node builds (nel_lod_mrm) as the build takes them (mrmParamsFromExtras): the property
+		// when it changed since the conversion, else nel_mrm_nlods. A node that builds no MRM has steps nothing reads.
+		if (extras->getBool("nel_lod_mrm", false))
+		{
+			if (nodePropChanged(*extras, carriesProps, NLSCENEPROPS::MrmSteps))
+			{
+				const char *const key = NLSCENEPROPS::nodePropDesc(NLSCENEPROPS::MrmSteps).Key;
+				const CJsonValue *props = extras->get(NLGLTF::NodePropsMember);
+				const CJsonValue *steps = props ? props->get(key) : NULL;
+				if (steps && NLSCENEPROPS::nodePropInt(NLGLTF::CGltfNodeProps(extras), NLSCENEPROPS::MrmSteps) > MeshUtilsMaxMrmSteps)
+					return checks.fail(jsonPlace(jsonPlace(ep, NLGLTF::NodePropsMember), key), *steps, s_MrmStepsLimit);
+			}
+			else if (!checks.integer(extras, ep, "nel_mrm_nlods", -(sint64)0x80000000, MeshUtilsMaxMrmSteps, i, false, s_MrmStepsLimit))
+				return false;
+		}
+	}
+	return true;
+}
+
+// The outputs the file holds as the bytes of the conversion, checked once before any is read: each list an array of
+// objects, each single entry an object, and the name and the data of each entry texts that are there (the data is
+// checked for its digits where it is decoded, the name by the rule of the names of files where it names one)
+bool checkKeptOutputs(const CJsonValue *assetExtras, CJsonChecks &checks)
+{
+	static const char *const s_Lists[] = { "nel_igs", "nel_vegets", "nel_clods", "nel_cmbs", "nel_zones", "nel_shape_anims" };
+	static const char *const s_Singles[] = { "nel_anim", "nel_swt", "nel_pacs_prim", "nel_skel", "nel_lmscene" };
+	const std::string ap = "asset.extras";
+	std::string text;
+	for (size_t k = 0; k < sizeof(s_Lists) / sizeof(s_Lists[0]); ++k)
+	{
+		const CJsonValue *list = checks.arrayOfObjects(assetExtras, ap, s_Lists[k], false);
+		for (size_t e = 0; checks.ok() && list && e < list->size(); ++e)
+		{
+			const std::string place = jsonPlace(jsonPlace(ap, s_Lists[k]), e);
+			if (checks.text(list->at(e), place, "name", text, true) && text.empty())
+				checks.fail(jsonPlace(place, "name"), *list->at(e)->get("name"), "an entry names its file");
+			checks.text(list->at(e), place, "data", text, true);
+		}
+		if (!checks.ok())
+			return false;
+	}
+	for (size_t k = 0; k < sizeof(s_Singles) / sizeof(s_Singles[0]); ++k)
+	{
+		const CJsonValue *entry = checks.object(assetExtras, ap, s_Singles[k], false);
+		if (entry)
+		{
+			const std::string place = jsonPlace(ap, s_Singles[k]);
+			if (checks.text(entry, place, "name", text, true) && text.empty())
+				checks.fail(jsonPlace(place, "name"), *entry->get("name"), "an entry names its file");
+			checks.text(entry, place, "data", text, true);
+		}
+		if (!checks.ok())
+			return false;
+	}
+	return true;
+}
+
+// The bytes of the data of an entry the file holds (its hexadecimal digits, checked by checkKeptOutputs for a text)
+bool entryBytes(const CJsonValue &entry, const std::string &place, std::vector<uint8> &bytes, CJsonChecks &checks)
+{
+	const CJsonValue *data = entry.get("data");
+	if (!data || !hexToBytes(data->asString(), bytes) || bytes.empty())
+		return checks.fail(jsonPlace(place, "data"), data ? *data : entry, "it is the bytes of the file in hexadecimal digits, two a byte");
+	return true;
+}
+
+// An output of the export: its path, the temporary file beside it that holds its bytes, the count of the summary it adds
+// to, and the head of its error line
+struct SOutput
+{
+	std::string Path;
+	std::string Temp;
+	uint *Counter;
+	std::string What;
+	SOutput()
+	    : Counter(NULL)
+	{
+	}
+};
+
+// The outputs of the export of a file. Each is written as it is made to a temporary file beside its place, named as NeL
+// names the temporary file of a file it writes (<file>.tmp<n>, n the outputs made before it: a name no longer than the
+// file's own and five characters, which the longest paths of Windows allow for), and they take their places once the
+// whole file is read and none of its values failed a check (commit). A file that fails one gives none of them: the
+// temporary files are deleted, as they are when the export ends otherwise.
+struct COutputs
+{
+	std::vector<SOutput> List;
+	~COutputs()
+	{
+		for (size_t o = 0; o < List.size(); ++o)
+			if (CFile::fileExists(List[o].Temp))
+				CFile::deleteFile(List[o].Temp);
+	}
+
+	// Writes the bytes of an output to its temporary file; an output that cannot be written is an error of its own, said
+	// with its head, and the others go on. The file of the output is as it was then.
+	void add(const std::string &path, const std::vector<uint8> &bytes, uint &counter, const std::string &what, int &ret)
+	{
+		SOutput output;
+		output.Path = path;
+		output.Temp = path + NLMISC::toString(".tmp%u", (uint)List.size());
+		output.Counter = &counter;
+		output.What = what;
+		CFile::createDirectoryTree(CFile::getPath(path));
+		std::string err;
+		COFile file;
+		if (!file.open(output.Temp))
+		{
+			const int error = errno;
+			err = NLMISC::toString("'%s' cannot be opened for writing (%s): check that its folder exists and can be written to", path.c_str(),
+			    error ? strerror(error) : "no reason given");
+#ifdef NL_OS_WINDOWS
+			// (the temporary file has ".tmp" and a number more than the file)
+			if (NLMISC::utf8ToWide(output.Temp).size() > 259)
+				err += "; its path and that of the temporary file written beside it are longer than the 259 characters Windows takes, which is not "
+				       "supported: write to a shorter path";
+#endif
+		}
+		else
+		{
+			try
+			{
+				if (!bytes.empty())
+					file.serialBuffer(const_cast<uint8 *>(&bytes[0]), (uint)bytes.size());
+				// (what a small output holds is in the buffer of the stream until its close: a disk that is full, or a volume that
+				// fails, shows there, and a close that returns false has not written it completely)
+				if (!file.close())
+					err = NLMISC::toString("'%s' is not written completely (check that its folder has room and can be written to): it is as it was", path.c_str());
+			}
+			catch (const NLMISC::EDiskFullError &)
+			{
+				err = NLMISC::toString("the disk is full: '%s' is as it was", path.c_str());
+			}
+			catch (const NLMISC::Exception &e)
+			{
+				err = NLMISC::toString("%s: '%s' is as it was", e.what(), path.c_str());
+			}
+		}
+		if (!err.empty())
+		{
+			file.close();
+			if (CFile::fileExists(output.Temp))
+				CFile::deleteFile(output.Temp);
+			fprintf(stderr, "ERROR: %s: %s\n", what.c_str(), err.c_str());
+			ret = EXIT_FAILURE;
+			return;
+		}
+		List.push_back(output);
+	}
+
+	// Each temporary file takes the place of its output, in the order they were made (of two outputs of one path the later
+	// stays): a move that fails leaves that output as it was, and its temporary file is deleted
+	void commit(int &ret)
+	{
+		for (size_t o = 0; o < List.size(); ++o)
+		{
+			if (CFile::replaceFile(List[o].Path, List[o].Temp))
+				++*List[o].Counter;
+			else
+			{
+				CFile::deleteFile(List[o].Temp);
+				fprintf(stderr, "ERROR: %s: the written file cannot take the place of '%s' (is it open in another program?): it is as it was\n", List[o].What.c_str(),
+				    List[o].Path.c_str());
+				ret = EXIT_FAILURE;
+			}
+		}
+		List.clear();
+	}
+};
+
+// The stream versions of the export era for the shapes of an export (as the direct exporter writes them), the versions
+// before back once it ends
+struct CExportStreamVersions
+{
+	bool OldVB, OldIB;
+	CExportStreamVersions()
+	    : OldVB(CVertexBuffer::SerialOldPreferredMemory)
+	    , OldIB(CIndexBuffer::SerialOldPreferredMemory)
+	{
+		CVertexBuffer::SerialOldPreferredMemory = true;
+		CIndexBuffer::SerialOldPreferredMemory = true;
+	}
+	~CExportStreamVersions()
+	{
+		CVertexBuffer::SerialOldPreferredMemory = OldVB;
+		CIndexBuffer::SerialOldPreferredMemory = OldIB;
+	}
+};
+
 // A file named after a name the glTF carries (a node, an instance group, an entry of the NeL data): the name must
-// name a file in its output folder. Else an error of that entry, with the entry and the reason
-bool usableOutputName(const std::string &fileName, const char *what, const std::string &name, int &ret)
+// name a file in its output folder. Else an error of that entry, with the file, the entry and the reason
+bool usableOutputName(const std::string &source, const std::string &fileName, const char *what, const std::string &name, int &ret)
 {
 	std::string why;
 	if (CFile::isUsableFileName(fileName, &why))
 		return true;
-	fprintf(stderr, "ERROR: %s '%s': its name cannot name its file, as %s\n", what, printableName(name).c_str(), why.c_str());
+	fprintf(stderr, "ERROR: %s: %s '%s': its name cannot name its file, as %s\n", source.c_str(), what, printableName(name).c_str(), why.c_str());
 	ret = EXIT_FAILURE;
 	return false;
 }
@@ -1021,11 +1579,40 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		return EXIT_FAILURE;
 	}
 
+	// The values of the file, each checked where it is read: the first that fails refuses the file, with its place, its
+	// value and its limit, and none of its outputs takes its place (they are written to temporary files until the whole
+	// file is read: COutputs)
+	CJsonChecks checks;
+	std::string refusal;
+	COutputs outputs;
+
+	// The members the export reads more than once, checked once: the arrays of the file, the asset and its layout, the
+	// outputs the file holds, the nodes
+	const CJsonValue *nodes = checks.arrayOfObjects(&doc.Json, "", "nodes", false);
+	const CJsonValue *meshes = checks.arrayOfObjects(&doc.Json, "", "meshes", false);
+	checks.arrayOfObjects(&doc.Json, "", "materials", false);
+	checks.arrayOfObjects(&doc.Json, "", "accessors", false);
+	checks.arrayOfObjects(&doc.Json, "", "bufferViews", false);
+	// (the mark, asset.extras.nel_source, makes the asset and its extras objects)
+	const CJsonValue *asset = doc.Json.get("asset");
+	const CJsonValue *assetExtras = asset ? asset->get("extras") : NULL;
+	sint64 layoutValue = 1;
+	if (checks.ok())
+		checks.integer(assetExtras, "asset.extras", "nel_layout", 1, 0x7FFFFFFF, layoutValue, false, "the layout of the NeL data is a whole number from 1");
+	const int layout = (int)layoutValue;
+	if (checks.ok() && layout <= NLGLTF::NelDataLayout)
+	{
+		checkKeptOutputs(assetExtras, checks);
+		checkNodes(nodes, meshes ? meshes->size() : 0, layout >= 3, checks);
+	}
+	if (!checks.ok())
+	{
+		fprintf(stderr, "ERROR: %s: %s\n", settings.SourceFilePath.c_str(), refusalOf(checks.problem()).c_str());
+		return EXIT_FAILURE;
+	}
+
 	// Export-era stream versions, matching the direct exporter (see pipeline_max_export_shape).
-	bool oldVB = CVertexBuffer::SerialOldPreferredMemory;
-	bool oldIB = CIndexBuffer::SerialOldPreferredMemory;
-	CVertexBuffer::SerialOldPreferredMemory = true;
-	CIndexBuffer::SerialOldPreferredMemory = true;
+	CExportStreamVersions streamVersions;
 
 	std::string outDir = CPath::standardizePath(settings.DestinationDirectoryPath, true);
 	std::string coarseDir = settings.ShapeCoarseDirectoryPath.empty() ? outDir
@@ -1035,24 +1622,18 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		CFile::createDirectoryTree(coarseDir);
 
 	SStats stats;
-	const CJsonValue *nodes = doc.Json.get("nodes");
-	const CJsonValue *meshes = doc.Json.get("meshes");
 	int ret = EXIT_SUCCESS;
 	// A property that names a node by a name several nodes have: a mistake in the file, said once for the scene,
 	// as the export of the .max file says it. The shape that follows such a reference is not built (below).
-	if (nodes && nodes->isArray())
+	if (nodes)
 	{
 		std::vector<std::string> mistakes;
 		NLGLTF::ambiguousNodeReferences(*nodes, mistakes);
 		for (size_t i = 0; i < mistakes.size(); ++i)
-			fprintf(stderr, "%s\n", mistakes[i].c_str());
+			fprintf(stderr, "%s\n", printableName(mistakes[i]).c_str());
 	}
 	// The layout of the NeL data (the converter writes it into the asset; a file without it is of the first)
-	int layout = 1;
 	{
-		const CJsonValue *asset = doc.Json.get("asset");
-		const CJsonValue *assetExtras = asset ? asset->get("extras") : NULL;
-		layout = assetExtras ? (int)assetExtras->getInt("nel_layout", 1) : 1;
 		if (layout > NLGLTF::NelDataLayout)
 		{
 			fprintf(stderr, "ERROR: %s: the file has the layout %d of the NeL data, and this build reads up to the layout %d: it is written by a newer "
@@ -1078,8 +1659,6 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	uint32 staleOutputs = 0;
 	std::vector<std::vector<NLSCENEPROPS::TNodeProp> > changedOfNode(nodes ? nodes->size() : 0);
 	{
-		const CJsonValue *asset = doc.Json.get("asset");
-		const CJsonValue *assetExtras = asset ? asset->get("extras") : NULL;
 		carriesProps = layout >= 3;
 		// A file of the layout before carries the properties of its nodes already, and its build inputs alone are
 		// what this build and the editor's import read of it: said once, so that an edit of them is not expected to count
@@ -1100,17 +1679,14 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		for (size_t ni = 0; carriesProps && nodes && ni < nodes->size(); ++ni)
 			changedNodeProps(nodes->at(ni)->get("extras"), changedOfNode[ni]);
 		const SKept *const kept = s_Kept;
-		// (the nodes that are a child of another: the others are at the top of the scene)
+		// (the nodes that are a child of another: the others are at the top of the scene; the children are indices of
+		// the nodes, checkNodes)
 		std::vector<bool> childNode(nodes ? nodes->size() : 0, false);
 		for (size_t ni = 0; carriesProps && nodes && ni < nodes->size(); ++ni)
 		{
 			const CJsonValue *children = nodes->at(ni)->get("children");
-			for (size_t c = 0; children && children->isArray() && c < children->size(); ++c)
-			{
-				const sint64 child = children->at(c)->isInt() ? children->at(c)->asInt() : -1;
-				if (child >= 0 && (size_t)child < childNode.size())
-					childNode[(size_t)child] = true;
-			}
+			for (size_t c = 0; children && c < children->size(); ++c)
+				childNode[(size_t)children->at(c)->asInt()] = true;
 		}
 		// The nodes with LightMap materials: a receiver of the lightmap scene, each, once it gives a shape. A file
 		// that has such nodes and no lightmap scene is one where none of them gave a shape at the conversion (or
@@ -1186,35 +1762,19 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	// serial stream (dual representation — the per-node nel_ig_name tags are the editable
 	// view; rebuilding an edited ig from them is future work, the blob is authoritative).
 	{
-		const CJsonValue *asset = doc.Json.get("asset");
-		const CJsonValue *aex = asset ? asset->get("extras") : NULL;
-		const CJsonValue *igs = aex && !(staleOutputs & NLSCENEPROPS::KeptInstanceGroups) ? aex->get("nel_igs") : NULL;
+		const CJsonValue *igs = assetExtras && !(staleOutputs & NLSCENEPROPS::KeptInstanceGroups) ? assetExtras->get("nel_igs") : NULL;
 		std::string igDir = settings.IGDirectoryPath.empty() ? outDir
 			: CPath::standardizePath(settings.IGDirectoryPath, true);
-		if (igs && igs->size())
-			CFile::createDirectoryTree(igDir);
-		for (size_t i = 0; igs && i < igs->size(); ++i)
+		for (size_t i = 0; checks.ok() && igs && i < igs->size(); ++i)
 		{
 			const CJsonValue *e = igs->at(i);
 			std::string name = e->getString("name", "");
 			std::vector<uint8> bytes;
-			if (name.empty() || !hexToBytes(e->getString("data", ""), bytes) || bytes.empty())
-			{
-				fprintf(stderr, "ERROR: bad nel_igs entry %u\n", (uint)i);
-				ret = EXIT_FAILURE;
+			if (!entryBytes(*e, jsonPlace("asset.extras.nel_igs", i), bytes, checks))
+				break;
+			if (!usableOutputName(settings.SourceFilePath, name + ".ig", "instance group", name, ret))
 				continue;
-			}
-			if (!usableOutputName(name + ".ig", "instance group", name, ret))
-				continue;
-			std::string igPath = igDir + name + ".ig";
-			std::string werr;
-			if (writeBlobFile(igPath, bytes, &werr))
-				++stats.Igs;
-			else
-			{
-				fprintf(stderr, "ERROR: %s: %s\n", igPath.c_str(), werr.c_str());
-				ret = EXIT_FAILURE;
-			}
+			outputs.add(igDir + name + ".ig", bytes, stats.Igs, igDir + name + ".ig", ret);
 		}
 	}
 
@@ -1222,32 +1782,16 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	// anim process built (dual representation — sampled glTF channels are a later additive
 	// interop tier; the blob is authoritative).
 	{
-		const CJsonValue *asset = doc.Json.get("asset");
-		const CJsonValue *aex = asset ? asset->get("extras") : NULL;
-		const CJsonValue *anim = aex && !(staleOutputs & NLSCENEPROPS::KeptAnimation) ? aex->get("nel_anim") : NULL;
-		if (anim)
+		const CJsonValue *anim = assetExtras && !(staleOutputs & NLSCENEPROPS::KeptAnimation) ? assetExtras->get("nel_anim") : NULL;
+		std::vector<uint8> bytes;
+		if (anim && checks.ok() && entryBytes(*anim, "asset.extras.nel_anim", bytes, checks))
 		{
 			std::string name = anim->getString("name", "");
-			std::vector<uint8> bytes;
-			if (name.empty() || !hexToBytes(anim->getString("data", ""), bytes) || bytes.empty())
-			{
-				fprintf(stderr, "ERROR: bad nel_anim entry\n");
-				ret = EXIT_FAILURE;
-			}
-			else if (usableOutputName(name + ".anim", "animation", name, ret))
+			if (usableOutputName(settings.SourceFilePath, name + ".anim", "animation", name, ret))
 			{
 				std::string animDir = settings.AnimDirectoryPath.empty() ? outDir
 					: CPath::standardizePath(settings.AnimDirectoryPath, true);
-				CFile::createDirectoryTree(animDir);
-				std::string animPath = animDir + name + ".anim";
-				std::string werr;
-				if (writeBlobFile(animPath, bytes, &werr))
-					++stats.Anims;
-				else
-				{
-					fprintf(stderr, "ERROR: %s: %s\n", animPath.c_str(), werr.c_str());
-					ret = EXIT_FAILURE;
-				}
+				outputs.add(animDir + name + ".anim", bytes, stats.Anims, animDir + name + ".anim", ret);
 			}
 		}
 	}
@@ -1255,15 +1799,13 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	// The default animations of the shapes (nel_shape_anims): one file per node flagged for automatic animation, named
 	// after the node, as the shape process writes them. Written where the caller names their folder, as the shape
 	// export writes them only with its animation folder.
-	if (!settings.ShapeAnimDirectoryPath.empty())
+	if (!settings.ShapeAnimDirectoryPath.empty() && checks.ok())
 	{
-		const CJsonValue *asset = doc.Json.get("asset");
-		const CJsonValue *aex = asset ? asset->get("extras") : NULL;
-		const CJsonValue *anims = aex && !(staleOutputs & NLSCENEPROPS::KeptShapeAnimations) ? aex->get("nel_shape_anims") : NULL;
+		const CJsonValue *anims = assetExtras && !(staleOutputs & NLSCENEPROPS::KeptShapeAnimations) ? assetExtras->get("nel_shape_anims") : NULL;
 		// A file of a layout before the third was written by a converter that carried no default animation, whatever
 		// the scene has. Where its nodes say that the scene has some, they are missing from this export, which the
 		// export of the .max file writes: said, as what else such a file lacks is said.
-		if (!carriesProps && !(aex && aex->get("nel_shape_anims")))
+		if (!carriesProps && !(assetExtras && assetExtras->get("nel_shape_anims")))
 		{
 			uint flagged = 0;
 			std::string first;
@@ -1289,29 +1831,16 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			}
 		}
 		const std::string animDir = CPath::standardizePath(settings.ShapeAnimDirectoryPath, true);
-		if (anims && anims->size())
-			CFile::createDirectoryTree(animDir);
-		for (size_t i = 0; anims && i < anims->size(); ++i)
+		for (size_t i = 0; checks.ok() && anims && i < anims->size(); ++i)
 		{
 			const CJsonValue *e = anims->at(i);
 			const std::string name = e->getString("name", "");
 			std::vector<uint8> bytes;
-			if (name.empty() || !hexToBytes(e->getString("data", ""), bytes) || bytes.empty())
-			{
-				fprintf(stderr, "ERROR: bad nel_shape_anims entry %u\n", (uint)i);
-				ret = EXIT_FAILURE;
+			if (!entryBytes(*e, jsonPlace("asset.extras.nel_shape_anims", i), bytes, checks))
+				break;
+			if (!usableOutputName(settings.SourceFilePath, name + ".anim", "default animation", name, ret))
 				continue;
-			}
-			if (!usableOutputName(name + ".anim", "default animation", name, ret))
-				continue;
-			std::string werr;
-			if (writeBlobFile(animDir + name + ".anim", bytes, &werr))
-				++stats.Anims;
-			else
-			{
-				fprintf(stderr, "ERROR: %s%s.anim: %s\n", animDir.c_str(), name.c_str(), werr.c_str());
-				ret = EXIT_FAILURE;
-			}
+			outputs.add(animDir + name + ".anim", bytes, stats.Anims, animDir + name + ".anim", ret);
 		}
 	}
 
@@ -1321,36 +1850,22 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		static const struct { const char *Key; const char *Ext; } kLists[] = {
 			{ "nel_vegets", ".veget" }, { "nel_clods", ".clod" }, { "nel_cmbs", ".cmb" },
 		};
-		const CJsonValue *asset = doc.Json.get("asset");
-		const CJsonValue *aex = asset ? asset->get("extras") : NULL;
 		static const uint32 kListKinds[3] = { NLSCENEPROPS::KeptVegetables, NLSCENEPROPS::KeptCharacterLods, NLSCENEPROPS::KeptCollision };
-		for (uint li = 0; aex && li < 3; ++li)
+		for (uint li = 0; assetExtras && checks.ok() && li < 3; ++li)
 		{
 			if (staleOutputs & kListKinds[li])
 				continue;
-			const CJsonValue *list = aex->get(kLists[li].Key);
-			for (size_t vi = 0; list && vi < list->size(); ++vi)
+			const CJsonValue *list = assetExtras->get(kLists[li].Key);
+			for (size_t vi = 0; checks.ok() && list && vi < list->size(); ++vi)
 			{
 				const CJsonValue *entry = list->at(vi);
 				std::string name = entry->getString("name", "");
 				std::vector<uint8> bytes;
-				if (name.empty() || !hexToBytes(entry->getString("data", ""), bytes) || bytes.empty())
-				{
-					fprintf(stderr, "ERROR: bad %s entry %u\n", kLists[li].Key, (uint)vi);
-					ret = EXIT_FAILURE;
+				if (!entryBytes(*entry, jsonPlace(jsonPlace("asset.extras", kLists[li].Key), vi), bytes, checks))
+					break;
+				if (!usableOutputName(settings.SourceFilePath, name + kLists[li].Ext, kLists[li].Key, name, ret))
 					continue;
-				}
-				if (!usableOutputName(name + kLists[li].Ext, kLists[li].Key, name, ret))
-					continue;
-				std::string outPath2 = outDir + name + kLists[li].Ext;
-				std::string werr;
-				if (writeBlobFile(outPath2, bytes, &werr))
-					++stats.Others;
-				else
-				{
-					fprintf(stderr, "ERROR: %s: %s\n", outPath2.c_str(), werr.c_str());
-					ret = EXIT_FAILURE;
-				}
+				outputs.add(outDir + name + kLists[li].Ext, bytes, stats.Others, outDir + name + kLists[li].Ext, ret);
 			}
 		}
 	}
@@ -1363,36 +1878,22 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			{ "nel_swt", ".swt" }, { "nel_pacs_prim", ".pacs_prim" }, { "nel_skel", ".skel" },
 			{ "nel_lmscene", ".lmscene" },
 		};
-		const CJsonValue *asset = doc.Json.get("asset");
-		const CJsonValue *aex = asset ? asset->get("extras") : NULL;
 		static const uint32 kSingleKinds[4] = { NLSCENEPROPS::KeptSkeletonWeights, NLSCENEPROPS::KeptPacsPrimitives, NLSCENEPROPS::KeptSkeleton,
 			NLSCENEPROPS::KeptLightmapScene };
-		for (uint si = 0; aex && si < 4; ++si)
+		for (uint si = 0; assetExtras && checks.ok() && si < 4; ++si)
 		{
 			if (staleOutputs & kSingleKinds[si])
 				continue;
-			const CJsonValue *entry = aex->get(kSingles[si].Key);
+			const CJsonValue *entry = assetExtras->get(kSingles[si].Key);
 			if (!entry)
 				continue;
 			std::string name = entry->getString("name", "");
 			std::vector<uint8> bytes;
-			if (name.empty() || !hexToBytes(entry->getString("data", ""), bytes) || bytes.empty())
-			{
-				fprintf(stderr, "ERROR: bad %s entry\n", kSingles[si].Key);
-				ret = EXIT_FAILURE;
+			if (!entryBytes(*entry, jsonPlace("asset.extras", kSingles[si].Key), bytes, checks))
+				break;
+			if (!usableOutputName(settings.SourceFilePath, name + kSingles[si].Ext, kSingles[si].Key, name, ret))
 				continue;
-			}
-			if (!usableOutputName(name + kSingles[si].Ext, kSingles[si].Key, name, ret))
-				continue;
-			std::string outPath2 = outDir + name + kSingles[si].Ext;
-			std::string werr;
-			if (writeBlobFile(outPath2, bytes, &werr))
-				++stats.Others;
-			else
-			{
-				fprintf(stderr, "ERROR: %s: %s\n", outPath2.c_str(), werr.c_str());
-				ret = EXIT_FAILURE;
-			}
+			outputs.add(outDir + name + kSingles[si].Ext, bytes, stats.Others, outDir + name + kSingles[si].Ext, ret);
 		}
 	}
 
@@ -1401,22 +1902,16 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	// verbatim. The tessellated nel_proxy nodes are viewing meshes only and are naturally
 	// ignored below (they carry no nel_shape).
 	{
-		const CJsonValue *asset = doc.Json.get("asset");
-		const CJsonValue *aex = asset ? asset->get("extras") : NULL;
-		const CJsonValue *zones = aex && !(staleOutputs & NLSCENEPROPS::KeptZones) ? aex->get("nel_zones") : NULL;
+		const CJsonValue *zones = assetExtras && !(staleOutputs & NLSCENEPROPS::KeptZones) ? assetExtras->get("nel_zones") : NULL;
 		std::string zoneDir = settings.ZoneDirectoryPath.empty() ? outDir
 			: CPath::standardizePath(settings.ZoneDirectoryPath, true);
-		for (size_t i = 0; zones && i < zones->size(); ++i)
+		for (size_t i = 0; checks.ok() && zones && i < zones->size(); ++i)
 		{
 			const CJsonValue *e = zones->at(i);
 			std::string name = e->getString("name", "");
 			std::vector<uint8> bytes;
-			if (name.empty() || !hexToBytes(e->getString("data", ""), bytes) || bytes.empty())
-			{
-				fprintf(stderr, "ERROR: bad nel_zones entry %u\n", (uint)i);
-				ret = EXIT_FAILURE;
-				continue;
-			}
+			if (!entryBytes(*e, jsonPlace("asset.extras.nel_zones", i), bytes, checks))
+				break;
 			// the name holds the folder of its kind, as the zone tool writes them: zones/<name>.zone or
 			// zoneligos/<name>.ligozone, and nothing else
 			const std::string::size_type slash = name.find('/');
@@ -1429,20 +1924,13 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				ret = EXIT_FAILURE;
 				continue;
 			}
-			if (!usableOutputName(file, "zone", name, ret))
+			if (!usableOutputName(settings.SourceFilePath, file, "zone", name, ret))
 				continue;
-			std::string zonePath = zoneDir + name;
-			CFile::createDirectoryTree(CFile::getPath(zonePath));
-			std::string werr;
-			if (writeBlobFile(zonePath, bytes, &werr))
-				++stats.Zones;
-			else
-			{
-				fprintf(stderr, "ERROR: %s: %s\n", zonePath.c_str(), werr.c_str());
-				ret = EXIT_FAILURE;
-			}
+			outputs.add(zoneDir + name, bytes, stats.Zones, zoneDir + name, ret);
 		}
 	}
+	if (!checks.ok())
+		refusal = checks.problem();
 
 	// Case-insensitive node lookup for multilod slave resolution, by the name the node has in the scene (nel_name
 	// where the file writes the node under another name). A LOD list that names a name several nodes have gives no
@@ -1458,13 +1946,14 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		++nodesOfLowerName[lower];
 	}
 
-	for (size_t ni = 0; nodes && ni < nodes->size(); ++ni)
+	for (size_t ni = 0; refusal.empty() && nodes && ni < nodes->size(); ++ni)
 	{
 		const CJsonValue *node = nodes->at(ni);
 		const CJsonValue *extras = node->get("extras");
 		if (!extras)
 			continue;
 		std::string name = node->getString("name", "");
+		const std::string nodePlace = jsonPlace("nodes", ni);
 		if (carriesProps)
 		{
 			// A node with the data of a shape gives one unless a switch of its own says otherwise, as the shape
@@ -1493,13 +1982,15 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			std::string why;
 			if (!CFile::isUsableFileName(shapeName + ".shape", &why))
 			{
-				fprintf(stderr, "ERROR: node '%s': its shape name '%s' cannot name its shape file, as %s\n", printableName(name).c_str(),
-				    printableName(shapeName).c_str(), why.c_str());
+				fprintf(stderr, "ERROR: %s: node '%s': its shape name '%s' cannot name its shape file, as %s\n", settings.SourceFilePath.c_str(),
+				    printableName(name).c_str(), printableName(shapeName).c_str(), why.c_str());
 				ret = EXIT_FAILURE;
 				stats.skip("unusable-name");
 				continue;
 			}
 		}
+		// a value of the file that fails a check refuses the file: said with the node
+		const std::string ofNode = "the node '" + printableName(name) + "': ";
 
 		// Special IShape classes (water/remanence/flare): normally carried as STRUCTURAL
 		// nel_water_*/nel_rem_*/nel_flare_* extras (full parity — the writer self-checked
@@ -1515,36 +2006,53 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			{
 				if (!hexToBytes(blobHex, blob) || blob.empty())
 				{
-					fprintf(stderr, "ERROR: bad nel_shape_blob for '%s'\n", name.c_str());
-					ret = EXIT_FAILURE;
-					continue;
+					refusal = ofNode + jsonPlace(nodePlace, "extras.nel_shape_blob") + " is not the bytes of a shape in hexadecimal digits, two a byte";
+					break;
 				}
 			}
 			else if (shapeClass == "water" || shapeClass == "remanence" || shapeClass == "flare")
 			{
 				std::string cerr;
-				NL3D::IShape *shape = specialShapeFromExtras(*extras, shapeClass, &cerr);
-				if (!shape || !shapeToExportFileBytes(shape, blob, &cerr) || blob.empty())
+				NL3D::IShape *shape = NULL;
+				try
 				{
-					fprintf(stderr, "ERROR: structural %s rebuild failed for '%s': %s\n",
-					        shapeClass.c_str(), name.c_str(), cerr.c_str());
+					shape = specialShapeFromExtras(*extras, shapeClass, &cerr);
+					if (!shape)
+					{
+						refusal = ofNode + jsonPlace(nodePlace, "extras") + ": " + cerr;
+						break;
+					}
+					// (a remanence whose trail its render does not draw: an error of the node, as the build of the .max file
+					// says it of its node)
+					const NL3D::CSegRemanenceShape *remanence = dynamic_cast<const NL3D::CSegRemanenceShape *>(shape);
+					const std::string trail = remanence ? remanenceTrailProblem(remanence->getNumCorners(), remanence->getNumSlices()) : std::string();
+					if (!trail.empty())
+					{
+						delete shape;
+						nodeShapeNotBuilt(settings, stats, ret, "remanence-trail", name,
+						    trail + " (read from " + jsonPlace(nodePlace, "extras.nel_rem_corners") + " and " + jsonPlace(nodePlace, "extras.nel_rem_num_slices") + ")");
+						continue;
+					}
+					if (!shapeToExportFileBytes(shape, blob, &cerr) || blob.empty())
+					{
+						fprintf(stderr, "ERROR: structural %s rebuild failed for '%s': %s\n", shapeClass.c_str(), printableName(name).c_str(), cerr.c_str());
+						delete shape;
+						ret = EXIT_FAILURE;
+						continue;
+					}
+				}
+				catch (const std::exception &e)
+				{
+					// (the build cannot be made: what the engine throws, an allocation it cannot have included)
 					delete shape;
-					ret = EXIT_FAILURE;
+					nodeNotBuilt(settings, stats, ret, "build", name, e.what());
 					continue;
 				}
 				delete shape;
 			}
 			if (!blob.empty())
 			{
-				std::string outPath = outDir + shapeName + ".shape";
-				std::string werr;
-				if (writeBlobFile(outPath, blob, &werr))
-					++stats.Exported;
-				else
-				{
-					fprintf(stderr, "ERROR: %s: %s\n", outPath.c_str(), werr.c_str());
-					ret = EXIT_FAILURE;
-				}
+				outputs.add(outDir + shapeName + ".shape", blob, stats.Exported, outDir + shapeName + ".shape", ret);
 				continue;
 			}
 		}
@@ -1578,8 +2086,9 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			// shape before any geometry is built. A slot whose mesh is absent because the
 			// writer's eval or Physique decode failed (nel_skip_class "mesh-eval"/
 			// "skinned-physique", or an unselected node) drops out silently — the direct route
-			// drops that slot the same way.
+			// drops that slot the same way. (A node's mesh is an index of the meshes: checkNodes.)
 			std::vector<std::pair<const CJsonValue *, const CJsonValue *> > slots;
+			std::vector<size_t> slotNodes;
 			std::string stagedSlot;
 			std::string changedSlot;
 			std::string ambiguousSlot;
@@ -1594,9 +2103,12 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			}
 			{
 				const CJsonValue *jmesh = node->get("mesh");
-				const CJsonValue *mesh = (jmesh && jmesh->isNumber() && meshes) ? meshes->at((size_t)jmesh->asInt()) : NULL;
+				const CJsonValue *mesh = jmesh ? meshes->at((size_t)jmesh->asInt()) : NULL;
 				if (mesh)
+				{
 					slots.push_back(std::make_pair(node, mesh));
+					slotNodes.push_back(ni);
+				}
 				else
 				{
 					std::string sc = extras->getString("nel_skip_class", "");
@@ -1614,14 +2126,14 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				std::map<std::string, size_t>::const_iterator it = nodesByLowerName.find(NLMISC::toLowerAscii(slaveName));
 				if (it != nodesByLowerName.end() && nodesOfLowerName[NLMISC::toLowerAscii(slaveName)] > 1)
 				{
-					ambiguousSlot = NLMISC::toString("its LOD list names '%s', and %u nodes of the scene have that name", slaveName.c_str(),
+					ambiguousSlot = NLMISC::toString("its LOD list names '%s', and %u nodes of the scene have that name", printableName(slaveName).c_str(),
 					    nodesOfLowerName[NLMISC::toLowerAscii(slaveName)]);
 					break;
 				}
 				if (it == nodesByLowerName.end())
 				{
 					fprintf(stderr, "WARNING: multilod '%s': slave LOD '%s' not found\n",
-					        name.c_str(), slaveName.c_str());
+					    printableName(name).c_str(), printableName(slaveName).c_str());
 					continue;
 				}
 				const CJsonValue *slave = nodes->at(it->second);
@@ -1631,7 +2143,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					break;
 				}
 				const CJsonValue *jmesh = slave->get("mesh");
-				const CJsonValue *mesh = (jmesh && jmesh->isNumber() && meshes) ? meshes->at((size_t)jmesh->asInt()) : NULL;
+				const CJsonValue *mesh = jmesh ? meshes->at((size_t)jmesh->asInt()) : NULL;
 				if (!mesh)
 				{
 					const CJsonValue *sx = slave->get("extras");
@@ -1646,6 +2158,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					break;
 				}
 				slots.push_back(std::make_pair(slave, mesh));
+				slotNodes.push_back(it->second);
 			}
 			if (!notCarriedSlot.empty())
 			{
@@ -1668,7 +2181,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			}
 			if (!ambiguousSlot.empty())
 			{
-				fprintf(stderr, "ERROR: node '%s': its shape is not built: %s (the ASSET ERROR of this node says which)\n",
+				fprintf(stderr, "ERROR: %s: node '%s': its shape is not built: %s (the ASSET ERROR of this node says which)\n", settings.SourceFilePath.c_str(),
 				    printableName(name).c_str(), ambiguousSlot.c_str());
 				stats.skip("ambiguous-lod-name");
 				ret = EXIT_FAILURE;
@@ -1676,9 +2189,9 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			}
 			if (!stagedSlot.empty())
 			{
-				stats.skip("multilod-" + stagedSlot);
+				stats.skip("multilod-" + printableName(stagedSlot));
 				fprintf(stderr, "SKIP gltf-import '%s': multilod slot class '%s' not carried yet\n",
-				        name.c_str(), stagedSlot.c_str());
+				    printableName(name).c_str(), printableName(stagedSlot).c_str());
 				continue;
 			}
 			if (slots.empty())
@@ -1716,10 +2229,12 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				// node's own mesh carries its materials; a node without one (its mesh was not evaluated) carries them
 				// itself.
 				CMeshBase::CMeshBaseBuild &base = mlBuild.BaseMesh;
-				if (!reconstructBaseBuild(doc, *node, slots[0].first == node ? slots[0].second : NULL, base, matNames, &err))
+				const bool ownMesh = slots[0].first == node;
+				const std::string ownMeshPlace = ownMesh ? jsonPlace("meshes", (size_t)node->get("mesh")->asInt()) : std::string();
+				if (!reconstructBaseBuild(doc, *node, nodePlace, ownMesh ? slots[0].second : NULL, ownMeshPlace, base, matNames, checks))
 				{
-					nodeNotBuilt(settings, stats, ret, "base-build", name, err);
-					continue;
+					refusal = ofNode + checks.problem();
+					break;
 				}
 				// what the shape keeps of the node with the LOD list, whatever a slot puts into the base after it
 				const CVector lod0Scale = base.DefaultScale;
@@ -1734,21 +2249,21 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				for (size_t s = 0; s < slots.size(); ++s)
 				{
 					const CJsonValue *sx = slots[s].first->get("extras");
+					const std::string slotPlace = jsonPlace("nodes", slotNodes[s]);
+					const std::string slotMeshPlace = jsonPlace("meshes", (size_t)slots[s].first->get("mesh")->asInt());
 					// the materials of the slot's node: those of the base for the node with the LOD list, its own
 					// after them for a LOD node, with the flags of its node over those of the slot before it
 					uint firstMaterial = 0;
-					uint slotMaterials = numMaterials;
 					if (slots[s].first != node)
 					{
 						CMeshBase::CMeshBaseBuild slotBase;
 						std::vector<std::string> slotNames;
-						if (!reconstructBaseBuild(doc, *slots[s].first, slots[s].second, slotBase, slotNames, &err))
+						if (!reconstructBaseBuild(doc, *slots[s].first, slotPlace, slots[s].second, slotMeshPlace, slotBase, slotNames, checks))
 						{
 							slotFail = true;
 							break;
 						}
 						firstMaterial = (uint)base.Materials.size();
-						slotMaterials = (uint)slotBase.Materials.size();
 						base.Materials.insert(base.Materials.end(), slotBase.Materials.begin(), slotBase.Materials.end());
 						matNames.insert(matNames.end(), slotNames.begin(), slotNames.end());
 						base.bCastShadows = slotBase.bCastShadows;
@@ -1758,6 +2273,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 						base.DefaultBSFactors.insert(base.DefaultBSFactors.end(), slotBase.DefaultBSFactors.begin(), slotBase.DefaultBSFactors.end());
 						numMaterials = (uint)base.Materials.size();
 					}
+					const uint slotMaterials = numMaterials - firstMaterial;
 					CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
 					slot.DistMax = nodeFloat(*sx, carriesProps, NLSCENEPROPS::LodDistMax, "nel_lod_dist_max", 1000.0);
 					slot.BlendLength = nodeFloat(*sx, carriesProps, NLSCENEPROPS::LodBlendLength, "nel_lod_blend_length", 0.0);
@@ -1767,14 +2283,23 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					if (nodeBool(*sx, carriesProps, NLSCENEPROPS::LodBlendOut, "nel_lod_blend_out", false))
 						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
 					if (sx->getBool("nel_lod_coarse_mesh", false))
+					{
+						// (the build of a multi-LOD shape takes a coarse mesh of a plain mesh alone: CMeshMultiLod::build)
+						if (sx->getBool("nel_lod_mrm", false))
+						{
+							checks.fail(jsonPlace(slotPlace, "extras.nel_lod_coarse_mesh") + " is true, and " + jsonPlace(slotPlace, "extras.nel_lod_mrm")
+							    + " too: a coarse mesh of a multi-LOD shape is no MRM");
+							slotFail = true;
+							break;
+						}
 						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
+					}
 					// the render passes of the slot, from the materials of its node as the direct route sets them
 					slot.Flags |= NLGLTF::lodSlotOpacityFlags(base.Materials, firstMaterial, slotMaterials);
 					if (sx->getBool("nel_lod_mrm", false))
 					{
 						CMRMParameters slotParameters;
-						mrmParamsFromExtras(*sx, carriesProps, slotParameters);
-						mrmProblem = mrmParametersProblem(slotParameters);
+						mrmProblem = mrmNumbersProblem(*sx, slotPlace, carriesProps, slotParameters);
 						if (!mrmProblem.empty())
 						{
 							if (slots[s].first != node)
@@ -1783,7 +2308,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 							break;
 						}
 					}
-					slot.MeshGeom = buildGeomForSlot(doc, *sx, *slots[s].second, numMaterials, firstMaterial, &err);
+					slot.MeshGeom = buildGeomForSlot(doc, *sx, *slots[s].second, slotMeshPlace, numMaterials, firstMaterial, checks);
 					if (!slot.MeshGeom)
 					{
 						slotFail = true;
@@ -1795,14 +2320,12 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				{
 					for (size_t s = 0; s < mlBuild.LodMeshes.size(); ++s)
 						delete mlBuild.LodMeshes[s].MeshGeom;
-					if (!mrmProblem.empty())
+					if (!checks.ok())
 					{
-						stats.skip("mrm-numbers");
-						fprintf(stderr, "ERROR: node '%s': its shape is not built: %s\n", printableName(name).c_str(), mrmProblem.c_str());
-						ret = EXIT_FAILURE;
+						refusal = ofNode + checks.problem();
+						break;
 					}
-					else
-						nodeNotBuilt(settings, stats, ret, "mesh-build", name, err);
+					nodeShapeNotBuilt(settings, stats, ret, "mrm-numbers", name, mrmProblem);
 					continue;
 				}
 				base.DefaultScale = lod0Scale;
@@ -1816,8 +2339,9 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					materialRemap[m] = (sint)m;
 				meshBase = ml;
 			}
-			catch (const NLMISC::Exception &e)
+			catch (const std::exception &e)
 			{
+				// (the build cannot be made: what the engine throws, an allocation it cannot have included)
 				nodeNotBuilt(settings, stats, ret, "build", name, e.what());
 				continue;
 			}
@@ -1827,53 +2351,41 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			bool wantMrm = extras->getBool("nel_lod_mrm", false);
 
 			const CJsonValue *jmesh = node->get("mesh");
-			const CJsonValue *mesh = (jmesh && jmesh->isNumber() && meshes) ? meshes->at((size_t)jmesh->asInt()) : NULL;
+			const CJsonValue *mesh = jmesh ? meshes->at((size_t)jmesh->asInt()) : NULL;
 			if (!mesh)
 			{
 				stats.skip("no-mesh");
 				continue;
 			}
+			const std::string meshPlace = jsonPlace("meshes", (size_t)jmesh->asInt());
 
-			CMeshBase::CMeshBaseBuild bbm;
-			if (!reconstructBaseBuild(doc, *node, mesh, bbm, matNames, &err))
-			{
-				nodeNotBuilt(settings, stats, ret, "base-build", name, err);
-				continue;
-			}
-			CMesh::CMeshBuild mb;
-			if (!reconstructMeshBuild(doc, *mesh, *extras, mb, &err))
-			{
-				nodeNotBuilt(settings, stats, ret, "mesh-build", name, err);
-				continue;
-			}
-
-			// MRM morph targets (nel_bs_* streams — the direct route's buildBSList output)
 			std::vector<CMesh::CMeshBuild *> bsList;
-			if (wantMrm && !reconstructBsList(doc, *mesh->get("extras"), mb, bsList, &err))
-			{
-				for (size_t k = 0; k < bsList.size(); ++k)
-					delete bsList[k];
-				nodeNotBuilt(settings, stats, ret, "mesh-build", name, err);
-				continue;
-			}
-
-			// Replay the shape build — the shared NLGLTF::buildMeshShape the direct route's
-			// buildShapeForNode mesh path calls too (identical inputs through identical code).
 			try
 			{
+				CMeshBase::CMeshBaseBuild bbm;
+				CMesh::CMeshBuild mb;
+				// MRM morph targets (nel_bs_* streams — the direct route's buildBSList output)
+				if (!reconstructBaseBuild(doc, *node, nodePlace, mesh, meshPlace, bbm, matNames, checks) || !reconstructMeshBuild(doc, *mesh, meshPlace, mb, checks)
+				    || (wantMrm && !reconstructBsList(doc, *mesh->get("extras"), jsonPlace(meshPlace, "extras"), mb, bbm.BSNames.size(), bsList, checks)))
+				{
+					for (size_t k = 0; k < bsList.size(); ++k)
+						delete bsList[k];
+					refusal = ofNode + checks.problem();
+					break;
+				}
+
+				// Replay the shape build — the shared NLGLTF::buildMeshShape the direct route's
+				// buildShapeForNode mesh path calls too (identical inputs through identical code).
 				CMRMParameters parameters;
 				if (wantMrm)
 				{
-					mrmParamsFromExtras(*extras, carriesProps, parameters);
-					// (numbers the builder would end the program on: no shape, as the build of the .max file)
-					const std::string problem = mrmParametersProblem(parameters);
+					// (numbers of an MRM its build does not take: no shape, as the build of the .max file)
+					const std::string problem = mrmNumbersProblem(*extras, nodePlace, carriesProps, parameters);
 					if (!problem.empty())
 					{
 						for (size_t k = 0; k < bsList.size(); ++k)
 							delete bsList[k];
-						stats.skip("mrm-numbers");
-						fprintf(stderr, "ERROR: node '%s': its shape is not built: %s\n", printableName(name).c_str(), problem.c_str());
-						ret = EXIT_FAILURE;
+						nodeShapeNotBuilt(settings, stats, ret, "mrm-numbers", name, problem);
 						continue;
 					}
 				}
@@ -1882,14 +2394,16 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				                          &skipReason);
 				for (size_t k = 0; k < bsList.size(); ++k)
 					delete bsList[k];
+				bsList.clear();
 				if (!meshBase)
 				{
 					stats.skip(skipReason.empty() ? "build" : skipReason);
 					continue;
 				}
 			}
-			catch (const NLMISC::Exception &e)
+			catch (const std::exception &e)
 			{
+				// (the build cannot be made: what the engine throws, an allocation it cannot have included)
 				for (size_t k = 0; k < bsList.size(); ++k)
 					delete bsList[k];
 				nodeNotBuilt(settings, stats, ret, "build", name, e.what());
@@ -1902,8 +2416,22 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			for (uint i = 0; i < matNames.size(); ++i)
 			{
 				sint dstMatId = i < materialRemap.size() ? materialRemap[i] : (sint)i;
-				if (dstMatId >= 0)
-					meshBase->setAnimatedMaterial((uint)dstMatId, matNames[i]);
+				if (dstMatId < 0)
+					continue;
+				// (an animated material is found by its name: CMeshBase::setAnimatedMaterial takes no material without one)
+				if (matNames[i].empty())
+				{
+					refusal = ofNode + NLMISC::toString("its material %u has no name, and the node animates its materials (nel_animated_materials, or the "
+					                                    "property animation.materials): each of its materials has a name",
+					              i);
+					break;
+				}
+				meshBase->setAnimatedMaterial((uint)dstMatId, matNames[i]);
+			}
+			if (!refusal.empty())
+			{
+				delete meshBase;
+				break;
 			}
 		}
 		if (nodeBool(*extras, carriesProps, NLSCENEPROPS::AutomaticAnimation, "nel_auto_anim", false))
@@ -1913,18 +2441,39 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 
 		std::string outPath = (extras->getBool("nel_coarse", false) ? coarseDir : outDir)
 			+ shapeName + ".shape";
-		if (!writeShapeExportFile(meshBase, outPath, &err))
+		std::vector<uint8> bytes;
+		bool serialized = false;
+		try
 		{
-			fprintf(stderr, "ERROR: gltf-import '%s': %s\n", name.c_str(), err.c_str());
+			serialized = shapeToExportFileBytes(meshBase, bytes, &err);
+		}
+		catch (const std::exception &e)
+		{
+			// (what the engine throws, an allocation it cannot have included)
+			delete meshBase;
+			nodeNotBuilt(settings, stats, ret, "build", name, e.what());
+			continue;
+		}
+		if (!serialized)
+		{
+			fprintf(stderr, "ERROR: gltf-import '%s': %s\n", printableName(name).c_str(), err.c_str());
 			ret = EXIT_FAILURE;
 		}
 		else
-			++stats.Exported;
+			outputs.add(outPath, bytes, stats.Exported, "gltf-import '" + printableName(name) + "'", ret);
 		delete meshBase;
 	}
 
-	CVertexBuffer::SerialOldPreferredMemory = oldVB;
-	CIndexBuffer::SerialOldPreferredMemory = oldIB;
+	// A value that failed a check: the file is refused, and none of its outputs takes its place (the temporary files of
+	// those made are deleted)
+	if (!refusal.empty())
+	{
+		fprintf(stderr, "ERROR: %s: %s\n", settings.SourceFilePath.c_str(), refusalOf(refusal).c_str());
+		return EXIT_FAILURE;
+	}
+
+	// The outputs take their places
+	outputs.commit(ret);
 
 	printf("GLTF-IMPORT %s (%u shapes, %u igs, %u anims, %u zones, %u others, %u skipped)\n", settings.SourceFilePath.c_str(),
 	       stats.Exported, stats.Igs, stats.Anims, stats.Zones, stats.Others, stats.Skipped);

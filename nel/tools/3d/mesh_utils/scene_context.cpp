@@ -29,6 +29,7 @@
 #include <nel/misc/path.h>
 #include <nel/pipeline/tool_logger.h>
 
+#include "../nel_gltf/json_checks.h"
 #include "../nel_gltf/json_value.h"
 
 using namespace std;
@@ -44,17 +45,7 @@ bool usableFileName(const std::string &fileName, std::string &why)
 
 std::string printableName(const std::string &name)
 {
-	const bool utf8 = NLGLTF::isValidUtf8(name);
-	std::string res;
-	for (size_t i = 0; i < name.size(); ++i)
-	{
-		const unsigned char c = (unsigned char)name[i];
-		if (c < 0x20 || c == 0x7F || (!utf8 && c >= 0x80))
-			res += toString("\\x%02X", (uint)c);
-		else
-			res += (char)c;
-	}
-	return res;
+	return NLGLTF::printableText(name);
 }
 
 std::string nodeRuleName(const CMeshUtilsContext &context, const void *node, const std::string &name)
