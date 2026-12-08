@@ -86,6 +86,19 @@ public:
 	uint16 getOrCreateIndex(const ISceneClassDesc *sceneClassDesc);
 	// Find the chunk index of the entry for (superclass, class id), false when there is none
 	bool findIndex(TSClassId superClassId, const NLMISC::CClassId &classId, uint16 &index) const;
+	/// The number of entries (parsed). An entry getOrCreateIndex makes is the last one: a file then stores the
+	/// class after the class of its scene object, as files of the modelling program do too (1,178 of the 8,636
+	/// files of the graphics repository store classes after it).
+	uint16 entryCount() const;
+	/// Whether an edit of a file may give it an entry of the class (getOrCreateIndex): a class of the library's
+	/// own or of a script (no dll entry), or of a plugin file the file lists already. A save writes no dll
+	/// directory, so the entry of a class of a plugin file the file does not list would name a dll entry the
+	/// written file does not have: false with why.
+	bool canCreateIndex(const ISceneClassDesc *sceneClassDesc, std::string &why) const;
+	/// Takes the last entry out again: the inverse of a getOrCreateIndex that made it, for an edit that is
+	/// taken back before a save. The caller makes sure no object of the scene is of that class any more. False
+	/// when the directory has no entry.
+	bool removeLastEntry();
 
 protected:
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;

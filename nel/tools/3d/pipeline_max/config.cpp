@@ -38,6 +38,7 @@
 #include <nel/misc/vector.h>
 
 // Project includes
+#include "storage_stream.h"
 
 using namespace std;
 // using namespace NLMISC;
@@ -50,6 +51,7 @@ namespace MAX {
 ////////////////////////////////////////////////////////////////////////
 
 CConfig::CConfig()
+    : m_MadeDefinitionsContainer(false)
 {
 
 }
@@ -154,6 +156,157 @@ static std::string metaValueText(uint16 id, const IStorageObject *so)
 	return "(value 0x" + NLMISC::toString("%04x", (uint32)id) + ")";
 }
 
+// A chunk of a stored definition as a value; false with err for a chunk that is none.
+static bool metaValue(uint16 id, const IStorageObject *so, SScriptValue &out, std::string &err)
+{
+	out = SScriptValue();
+	switch (id)
+	{
+	case 0x0001:
+		if (const CStorageValue<uint32> *v = dynamic_cast<const CStorageValue<uint32> *>(so))
+		{
+			out.Kind = SScriptValue::Bool;
+			out.I = (sint32)v->Value;
+			return true;
+		}
+		break;
+	case 0x0003:
+		if (const CStorageValue<sint32> *v = dynamic_cast<const CStorageValue<sint32> *>(so))
+		{
+			out.Kind = SScriptValue::Int;
+			out.I = v->Value;
+			return true;
+		}
+		break;
+	case 0x0004:
+		if (const CStorageValue<float> *v = dynamic_cast<const CStorageValue<float> *>(so))
+		{
+			out.Kind = SScriptValue::Float;
+			out.F[0] = v->Value;
+			return true;
+		}
+		break;
+	case 0x0005:
+	case 0x0006:
+		if (const CConfigScriptMetaString *v = dynamic_cast<const CConfigScriptMetaString *>(so))
+		{
+			out.Kind = id == 0x0005 ? SScriptValue::Text : SScriptValue::Name;
+			out.S = v->Value;
+			return true;
+		}
+		break;
+	case 0x0008:
+		if (const CStorageValue<NLMISC::CVector> *v = dynamic_cast<const CStorageValue<NLMISC::CVector> *>(so))
+		{
+			out.Kind = SScriptValue::Color;
+			out.F[0] = v->Value.x;
+			out.F[1] = v->Value.y;
+			out.F[2] = v->Value.z;
+			return true;
+		}
+		break;
+	case 0x0007: {
+		std::vector<std::pair<uint16, const IStorageObject *> > el;
+		if (!metaElements(so, el, err, "a list of a stored definition")) return false;
+		out.Kind = SScriptValue::List;
+		out.Values.resize(el.size());
+		for (size_t i = 0; i < el.size(); ++i)
+			if (!metaValue(el[i].first, el[i].second, out.Values[i], err)) return false;
+		return true;
+	}
+	}
+	err = NLMISC::toString("a stored definition holds a chunk 0x%04x, which is no value the library reads and writes", (uint32)id);
+	return false;
+}
+
+// A value as the chunk the Config stream stores it as; id receives the id of the chunk.
+static IStorageObject *metaChunk(const SScriptValue &value, uint16 &id)
+{
+	switch (value.Kind)
+	{
+	case SScriptValue::Bool: {
+		CStorageValue<uint32> *v = new CStorageValue<uint32>();
+		v->Value = (uint32)value.I;
+		id = 0x0001;
+		return v;
+	}
+	case SScriptValue::Int: {
+		CStorageValue<sint32> *v = new CStorageValue<sint32>();
+		v->Value = value.I;
+		id = 0x0003;
+		return v;
+	}
+	case SScriptValue::Float: {
+		CStorageValue<float> *v = new CStorageValue<float>();
+		v->Value = value.F[0];
+		id = 0x0004;
+		return v;
+	}
+	case SScriptValue::Text:
+	case SScriptValue::Name: {
+		CConfigScriptMetaString *v = new CConfigScriptMetaString();
+		v->Value = value.S;
+		id = value.Kind == SScriptValue::Text ? 0x0005 : 0x0006;
+		return v;
+	}
+	case SScriptValue::Color: {
+		CStorageValue<NLMISC::CVector> *v = new CStorageValue<NLMISC::CVector>();
+		v->Value = NLMISC::CVector(value.F[0], value.F[1], value.F[2]);
+		id = 0x0008;
+		return v;
+	}
+	case SScriptValue::List:
+		break;
+	}
+	CConfigScriptMetaContainer *list = new CConfigScriptMetaContainer();
+	CStorageValue<uint32> *count = new CStorageValue<uint32>();
+	count->Value = (uint32)value.Values.size();
+	list->chunksMut().push_back(CStorageContainer::TStorageObjectWithId(0x0060, count));
+	for (size_t i = 0; i < value.Values.size(); ++i)
+	{
+		uint16 childId;
+		IStorageObject *child = metaChunk(value.Values[i], childId);
+		list->chunksMut().push_back(CStorageContainer::TStorageObjectWithId(childId, child));
+	}
+	id = 0x0007;
+	return list;
+}
+
+// The entry of a definition (chunk 0x0040): its header and the tree.
+static CConfigScriptEntry *makeScriptEntry(uint32 superClassId, const NLMISC::CClassId &classId, const SScriptValue &definition)
+{
+	CConfigScriptEntry *entry = new CConfigScriptEntry();
+	CConfigScriptHeader *header = new CConfigScriptHeader();
+	header->SuperClassID = superClassId;
+	header->ClassID = classId;
+	entry->chunksMut().push_back(CStorageContainer::TStorageObjectWithId(0x0050, header));
+	uint16 id;
+	IStorageObject *tree = metaChunk(definition, id);
+	entry->chunksMut().push_back(CStorageContainer::TStorageObjectWithId(id, tree));
+	return entry;
+}
+
+// The entry of the definition of a class in a definitions container, NULL when it has none.
+static const CConfigScriptEntry *findScriptEntry(const CConfigScript *script, uint32 superClassId, const NLMISC::CClassId &classId)
+{
+	for (CStorageContainer::TStorageObjectConstIt et = script->chunks().begin(); et != script->chunks().end(); ++et)
+	{
+		if (et->first != 0x0040) continue;
+		const CConfigScriptEntry *entry = dynamic_cast<const CConfigScriptEntry *>(et->second);
+		if (!entry) continue;
+		const CConfigScriptHeader *header = dynamic_cast<const CConfigScriptHeader *>(entry->findStorageObject(0x0050));
+		if (header && header->SuperClassID == superClassId && header->ClassID == classId) return entry;
+	}
+	return nullptr;
+}
+
+static void entryBytes(const CConfigScriptEntry *entry, std::vector<uint8> &out)
+{
+	CStorageStream ss;
+	const_cast<CConfigScriptEntry *>(entry)->serial(ss);
+	ss.swapBuffer(out);
+}
+
 static bool decodeScriptBlock(const IStorageObject *so, SScriptBlockDef &block, std::string &err, const std::string &where)
 {
 	std::vector<std::pair<uint16, const IStorageObject *> > el;
@@ -210,13 +363,23 @@ static bool decodeScriptBlock(const IStorageObject *so, SScriptBlockDef &block, 
 		}
 		std::vector<std::pair<uint16, const IStorageObject *> > attr;
 		if (!metaElements(pe[1].second, attr, err, (pw + " '" + param.Name + "' attributes").c_str())) return false;
+		bool typed = false;
 		for (size_t a = 0; a + 1 < attr.size(); a += 2)
 		{
 			std::string k;
-			if (metaString(attr[a].second, k) && NLMISC::nlstricmp(k, "type") == 0)
+			if (!metaString(attr[a].second, k)) continue;
+			if (!typed && NLMISC::nlstricmp(k, "type") == 0)
 			{
 				param.Type = metaValueText(attr[a + 1].first, attr[a + 1].second);
-				break;
+				typed = true;
+			}
+			else if (!param.HasDefault && NLMISC::nlstricmp(k, "default") == 0)
+			{
+				// a default of a kind that is no value of a record (a string, a list) is none a record takes
+				std::string ignored;
+				if (metaValue(attr[a + 1].first, attr[a + 1].second, param.Default, ignored) && param.Default.Kind != SScriptValue::List
+				    && param.Default.Kind != SScriptValue::Text && param.Default.Kind != SScriptValue::Name)
+					param.HasDefault = true;
 			}
 		}
 		block.Params.push_back(param);
@@ -341,6 +504,195 @@ bool CConfig::findScriptClass(uint32 superClassId, const NLMISC::CClassId &class
 			return decodeScriptEntry(entry, out, err);
 		}
 	}
+	return false;
+}
+
+SScriptValue SScriptValue::makeBool(bool v)
+{
+	SScriptValue r;
+	r.Kind = Bool;
+	r.I = v ? 1 : 0;
+	return r;
+}
+
+SScriptValue SScriptValue::makeInt(sint32 v)
+{
+	SScriptValue r;
+	r.Kind = Int;
+	r.I = v;
+	return r;
+}
+
+SScriptValue SScriptValue::makeFloat(float v)
+{
+	SScriptValue r;
+	r.Kind = Float;
+	r.F[0] = v;
+	return r;
+}
+
+SScriptValue SScriptValue::makeName(const std::string &v)
+{
+	SScriptValue r;
+	r.Kind = Name;
+	r.S = v;
+	return r;
+}
+
+SScriptValue SScriptValue::makeColor(float r, float g, float b)
+{
+	SScriptValue v;
+	v.Kind = Color;
+	v.F[0] = r;
+	v.F[1] = g;
+	v.F[2] = b;
+	return v;
+}
+
+SScriptValue SScriptValue::makeList()
+{
+	return SScriptValue();
+}
+
+SScriptValue &SScriptValue::add(const SScriptValue &v)
+{
+	Values.push_back(v);
+	return *this;
+}
+
+uint CConfig::scriptClassCount() const
+{
+	uint count = 0;
+	for (TStorageObjectConstIt it = m_Chunks.begin(); it != m_Chunks.end(); ++it)
+	{
+		if (it->first != 0x2180) continue;
+		const CConfigScript *script = dynamic_cast<const CConfigScript *>(it->second);
+		if (!script) continue;
+		for (TStorageObjectConstIt et = script->chunks().begin(); et != script->chunks().end(); ++et)
+			if (et->first == 0x0040) ++count;
+	}
+	return count;
+}
+
+bool CConfig::readScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, SScriptValue &out, std::string &err) const
+{
+	err.clear();
+	for (TStorageObjectConstIt it = m_Chunks.begin(); it != m_Chunks.end(); ++it)
+	{
+		if (it->first != 0x2180) continue;
+		const CConfigScript *script = dynamic_cast<const CConfigScript *>(it->second);
+		const CConfigScriptEntry *entry = script ? findScriptEntry(script, superClassId, classId) : nullptr;
+		if (!entry) continue;
+		const IStorageObject *tree = entry->findStorageObject(0x0007);
+		if (!tree)
+		{
+			err = "the stored definition has no tree of values";
+			return false;
+		}
+		return metaValue(0x0007, tree, out, err);
+	}
+	return false;
+}
+
+bool CConfig::scriptClassBytes(uint32 superClassId, const NLMISC::CClassId &classId, std::vector<uint8> &out) const
+{
+	out.clear();
+	for (TStorageObjectConstIt it = m_Chunks.begin(); it != m_Chunks.end(); ++it)
+	{
+		if (it->first != 0x2180) continue;
+		const CConfigScript *script = dynamic_cast<const CConfigScript *>(it->second);
+		const CConfigScriptEntry *entry = script ? findScriptEntry(script, superClassId, classId) : nullptr;
+		if (!entry) continue;
+		entryBytes(entry, out);
+		return true;
+	}
+	return false;
+}
+
+void CConfig::buildScriptClassBytes(uint32 superClassId, const NLMISC::CClassId &classId, const SScriptValue &definition, std::vector<uint8> &out)
+{
+	CConfigScriptEntry *entry = makeScriptEntry(superClassId, classId, definition);
+	entryBytes(entry, out);
+	delete entry;
+}
+
+bool CConfig::addScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, const SScriptValue &definition, std::string &err)
+{
+	if (definition.Kind != SScriptValue::List)
+	{
+		err = "the definition of a scripted class is a list of its blocks";
+		return false;
+	}
+	for (TStorageObjectIterator it = m_Chunks.begin(); it != m_Chunks.end(); ++it)
+	{
+		if (it->first != 0x2180) continue;
+		CConfigScript *script = dynamic_cast<CConfigScript *>(it->second);
+		if (!script)
+		{
+			// a file without an object of a scripted class: an empty leaf
+			CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second);
+			if (!raw || !raw->Value.empty())
+			{
+				err = "the chunk of the definitions of scripted classes (0x2180 of the Config stream) is neither a container nor an empty leaf";
+				return false;
+			}
+			script = new CConfigScript();
+			if (raw->wasRead64BitChunkKnown()) script->setWas64BitChunk(raw->wasRead64BitChunk());
+			delete raw;
+			it->second = script;
+			m_MadeDefinitionsContainer = true;
+		}
+		else if (findScriptEntry(script, superClassId, classId))
+		{
+			err = "the file carries a definition of the scripted class " + classId.toString() + " already";
+			return false;
+		}
+		script->chunksMut().push_back(TStorageObjectWithId(0x0040, makeScriptEntry(superClassId, classId, definition)));
+		return true;
+	}
+	err = "the Config stream has no chunk of the definitions of scripted classes (0x2180)";
+	return false;
+}
+
+bool CConfig::canRemoveLastScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, std::string &err) const
+{
+	for (TStorageObjectConstIt it = m_Chunks.begin(); it != m_Chunks.end(); ++it)
+	{
+		if (it->first != 0x2180) continue;
+		const CConfigScript *script = dynamic_cast<const CConfigScript *>(it->second);
+		if (!script) break;
+		const TStorageObjectContainer &entries = script->chunks();
+		const CConfigScriptEntry *last = entries.empty() || entries.back().first != 0x0040 ? nullptr : dynamic_cast<const CConfigScriptEntry *>(entries.back().second);
+		const CConfigScriptHeader *header = last ? dynamic_cast<const CConfigScriptHeader *>(last->findStorageObject(0x0050)) : nullptr;
+		if (!header || header->SuperClassID != superClassId || header->ClassID != classId) break;
+		return true;
+	}
+	err = "the last definition of a scripted class the file carries is not that of the class " + classId.toString();
+	return false;
+}
+
+bool CConfig::removeLastScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, std::string &err)
+{
+	if (!canRemoveLastScriptClass(superClassId, classId, err)) return false;
+	for (TStorageObjectIterator it = m_Chunks.begin(); it != m_Chunks.end(); ++it)
+	{
+		if (it->first != 0x2180) continue;
+		CConfigScript *script = dynamic_cast<CConfigScript *>(it->second);
+		if (!script) break;
+		TStorageObjectContainer &entries = script->chunksMut();
+		delete entries.back().second;
+		entries.pop_back();
+		if (entries.empty() && m_MadeDefinitionsContainer)
+		{
+			CStorageRaw *raw = new CStorageRaw();
+			if (script->wasRead64BitChunkKnown()) raw->setWas64BitChunk(script->wasRead64BitChunk());
+			delete script;
+			it->second = raw;
+			m_MadeDefinitionsContainer = false;
+		}
+		return true;
+	}
+	err = "the last definition of a scripted class the file carries is not that of the class " + classId.toString();
 	return false;
 }
 

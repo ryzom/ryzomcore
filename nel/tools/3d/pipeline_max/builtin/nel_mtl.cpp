@@ -62,6 +62,8 @@ const char *CNelMaterial::InternalName = "NelMaterial";
 const NLMISC::CClassId CNelMaterial::ClassId = NLMISC::CClassId(0x64c75fec, 0x222b9eb9);
 const TSClassId CNelMaterial::SuperClassId = 0x00000c00;
 const CNelMaterialClassDesc NelMaterialClassDesc(&DllPluginDescScript);
+const uint32 CNelMaterial::Version14;
+const uint32 CNelMaterial::Version14Blocks;
 
 void CNelMaterial::parse(uint16 version, uint filter)
 {
@@ -118,6 +120,181 @@ bool CNelMaterial::definition(const CConfig &config, SScriptClassDef &out, std::
 	if (config.findScriptClass(SuperClassId, ClassId, out, err)) return true;
 	if (err.empty()) err = "the file stores no definition of the NeL Material script in its Config stream";
 	return false;
+}
+
+namespace {
+
+// A parameter of the script as its definition is stored: the type keyword, the default (0: none; 'b' a
+// boolean, 'i' an integer, 'f' a float, 'c' a color, of the kind of the literal the script wrote) and the
+// control ("ui"), NULL for none.
+struct SDefinitionRow
+{
+	const char *Name;
+	const char *Type;
+	char Default;
+	sint32 I;
+	float F0, F1, F2;
+	const char *Ui;
+};
+
+// clang-format off
+const SDefinitionRow s_Nlbp14[] = {
+	{ "bTwoSided",          "boolean", 0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "cAmbient",           "color",   0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "cDiffuse",           "color",   0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "pOpacity",           "percent", 0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "cSpecular",          "color",   0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "pSpecularLevel",     "percent", 0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "pGlossiness",        "percent", 0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "cSelfIllumColor",    "color",   0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "pSelfIllumAmount",   "percent", 0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "bUseSelfIllumColor", "boolean", 0, 0, 0.0f, 0.0f, 0.0f, NULL },
+};
+
+const SDefinitionRow s_Main14[] = {
+	{ "bLightMap",                 "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "bUnlighted",                "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbUnlighted" },
+	{ "bStainedGlassWindow",       "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbStainedGlassWindow" },
+	{ "bAlphaTest",                "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbAlphaTest" },
+	{ "bForceZWrite",              "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbForceZWrite" },
+	{ "bForceNoZWrite",            "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbForceNoZWrite" },
+	{ "bWater",                    "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "bWaterUseSceneEnvMapAbove", "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbWaterUseSceneEnvMapAbove" },
+	{ "bWaterUseSceneEnvMapUnder", "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbWaterUseSceneEnvMapUnder" },
+	{ "fBumpUScale",               "float",   'f', 0, 0.01f, 0.0f, 0.0f, "cfBumpUScale" },
+	{ "fBumpVScale",               "float",   'f', 0, 0.01f, 0.0f, 0.0f, "cfBumpVScale" },
+	{ "fBumpUSpeed",               "float",   'f', 0, 0.01f, 0.0f, 0.0f, "cfBumpUSpeed" },
+	{ "fBumpVSpeed",               "float",   'f', 0, 0.01f, 0.0f, 0.0f, "cfBumpVSpeed" },
+	{ "fDisplaceMapUScale",        "float",   'f', 0, 0.005f, 0.0f, 0.0f, "cfDisplaceMapUScale" },
+	{ "fDisplaceMapVScale",        "float",   'f', 0, 0.005f, 0.0f, 0.0f, "cfDisplaceMapVScale" },
+	{ "fDisplaceMapUSpeed",        "float",   'f', 0, 0.005f, 0.0f, 0.0f, "cfDisplaceMapUSpeed" },
+	{ "fDisplaceMapVSpeed",        "float",   'f', 0, 0.005f, 0.0f, 0.0f, "cfDisplaceMapVSpeed" },
+	{ "fWaterHeightFactor",        "float",   'f', 0, 1.0f, 0.0f, 0.0f, "cfWaterHeightFactor" },
+	{ "iWaterPoolID",              "integer", 'i', 0, 0.0f, 0.0f, 0.0f, "ciWaterPoolID" },
+	{ "bCalcWaterLightmap",        "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbCalcWaterLightmap" },
+	{ "bEnableWaterSplash",        "boolean", 'b', 1, 0.0f, 0.0f, 0.0f, "cbEnableWaterSplash" },
+	{ "bColorVertex",              "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbColorVertex" },
+	{ "bAlphaVertex",              "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbAlphaVertex" },
+	{ "iAlphaVertexChannel",       "integer", 'i', 0, 0.0f, 0.0f, 0.0f, "ciAlphaVertexChannel" },
+	{ "bAlphaBlend",               "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbAlphaBlend" },
+	{ "iBlendSrcFunc",             "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iBlendDestFunc",            "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iShader",                   "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	// (the script writes the default of this float as the integer 0, and so it is stored)
+	{ "fZBias",                    "float",   'i', 0, 0.0f, 0.0f, 0.0f, "cfZBias" },
+	{ "iLightMapChannel",          "integer", 'i', 2, 0.0f, 0.0f, 0.0f, "ciLightMapChannel" },
+	{ "iShaderType",               "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "bUserColor",                "boolean", 0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "bSpecular",                 "boolean", 0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "bNormalShader",             "boolean", 0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "bPerPixelLightingShader",   "boolean", 0, 0, 0.0f, 0.0f, 0.0f, NULL },
+	{ "cUserColor",                "color",   'c', 0, 255.0f, 0.0f, 255.0f, "cpUserColor" },
+	{ "bExportTextureMatrix",      "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbExportTextureMatrix" },
+};
+
+// One of the four slot blocks: the names without the "_<slot>" every one of them ends in
+const SDefinitionRow s_Slot14[] = {
+	{ "cConstant",         "color",   'c', 0, 255.0f, 255.0f, 255.0f, "cpConstant" },
+	{ "iRgbOperation",     "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iRgbBlendSource",   "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iRgbArg0",          "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iRgbArg1",          "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iRgbArg2",          "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iRgbArg0Operand",   "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iRgbArg1Operand",   "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iRgbArg2Operand",   "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iAlphaOperation",   "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iAlphaBlendSource", "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iAlphaArg0",        "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iAlphaArg1",        "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iAlphaArg2",        "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iAlphaArg0Operand", "integer", 'i', 3, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iAlphaArg1Operand", "integer", 'i', 3, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iAlphaArg2Operand", "integer", 'i', 3, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iTextureShader",    "integer", 'i', 1, 0.0f, 0.0f, 0.0f, NULL },
+	{ "iConstantAlpha",    "integer", 'i', 255, 0.0f, 0.0f, 0.0f, "sdConstantAlpha" },
+};
+// clang-format on
+
+// A parameter as a definition stores it: its name, then its keywords with their values
+SScriptValue definitionParam(const std::string &name, const char *type, char def, sint32 i, float f0, float f1, float f2, const std::string &ui)
+{
+	SScriptValue keywords = SScriptValue::makeList();
+	keywords.add(SScriptValue::makeName("type")).add(SScriptValue::makeName(type));
+	if (def)
+	{
+		keywords.add(SScriptValue::makeName("default"));
+		if (def == 'b') keywords.add(SScriptValue::makeBool(i != 0));
+		else if (def == 'i') keywords.add(SScriptValue::makeInt(i));
+		else if (def == 'f') keywords.add(SScriptValue::makeFloat(f0));
+		else keywords.add(SScriptValue::makeColor(f0, f1, f2));
+	}
+	if (!ui.empty())
+	{
+		SScriptValue controls = SScriptValue::makeList();
+		controls.add(SScriptValue::makeName(ui));
+		keywords.add(SScriptValue::makeName("ui")).add(controls);
+	}
+	SScriptValue param = SScriptValue::makeList();
+	param.add(SScriptValue::makeName(name)).add(keywords);
+	return param;
+}
+
+SScriptValue definitionParam(const SDefinitionRow &row, const std::string &suffix)
+{
+	return definitionParam(row.Name + suffix, row.Type, row.Default, row.I, row.F0, row.F1, row.F2, row.Ui ? row.Ui : "");
+}
+
+// A block as a definition stores it, without its parameters: its name, its block id, the reference of the
+// object that holds it, its keywords (the rollout, when it has one)
+SScriptValue definitionBlock(const char *name, sint32 blockId, const char *rollout)
+{
+	SScriptValue keywords = SScriptValue::makeList();
+	if (rollout) keywords.add(SScriptValue::makeName("rollout")).add(SScriptValue::makeName(rollout));
+	SScriptValue block = SScriptValue::makeList();
+	// reference 0 of the material is the Standard material under it: block i is reference i + 1
+	block.add(SScriptValue::makeName(name)).add(SScriptValue::makeInt(blockId)).add(SScriptValue::makeInt(blockId + 1)).add(keywords);
+	return block;
+}
+
+} /* anonymous namespace */
+
+void CNelMaterial::definitionOfVersion14(SScriptValue &out)
+{
+	out = SScriptValue::makeList();
+	{
+		SScriptValue block = definitionBlock("nlbp", 0, "nelBasicParameters");
+		for (size_t i = 0; i < sizeof(s_Nlbp14) / sizeof(s_Nlbp14[0]); ++i)
+			block.add(definitionParam(s_Nlbp14[i], ""));
+		out.add(block);
+	}
+	{
+		SScriptValue block = definitionBlock("main", 1, "NelParams");
+		for (size_t i = 0; i < sizeof(s_Main14) / sizeof(s_Main14[0]); ++i)
+			block.add(definitionParam(s_Main14[i], ""));
+		out.add(block);
+	}
+	{
+		// eight enables, eight texture coordinate generation switches, eight textures
+		SScriptValue block = definitionBlock("textures", 2, "NelTexture");
+		for (uint s = 1; s <= 8; ++s)
+			block.add(definitionParam("bEnableSlot_" + NLMISC::toString(s), "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbEnableSlot_" + NLMISC::toString(s)));
+		for (uint s = 1; s <= 8; ++s)
+			block.add(definitionParam("bTexGen_" + NLMISC::toString(s), "boolean", 'b', 0, 0.0f, 0.0f, 0.0f, "cbTexGen_" + NLMISC::toString(s)));
+		for (uint s = 1; s <= 8; ++s)
+			block.add(definitionParam("tTexture_" + NLMISC::toString(s), "textureMap", 0, 0, 0.0f, 0.0f, 0.0f, "mbTexture_" + NLMISC::toString(s)));
+		out.add(block);
+	}
+	for (uint s = 1; s <= 4; ++s)
+	{
+		SScriptValue block = definitionBlock(("slot" + NLMISC::toString(s)).c_str(), (sint32)s + 2, ("NelMultitextureSlot" + NLMISC::toString(s)).c_str());
+		for (size_t i = 0; i < sizeof(s_Slot14) / sizeof(s_Slot14[0]); ++i)
+			block.add(definitionParam(s_Slot14[i], "_" + NLMISC::toString(s)));
+		out.add(block);
+	}
+	// two blocks without a parameter and without a rollout
+	out.add(definitionBlock("slot5", 7, NULL));
+	out.add(definitionBlock("slot6", 8, NULL));
 }
 
 CSceneClass *CNelMaterial::delegate() const

@@ -110,6 +110,9 @@ public:
 	void reset();
 	// Get or create the chunk index for a dll by dll plugin description
 	sint32 getOrCreateIndex(const IDllPluginDescInternal *dllPluginDesc);
+	/// The chunk index of a dll the directory lists (or the index of the library's own classes, -1, or of
+	/// scripts, -2), without making an entry; false when it does not list the dll
+	bool findIndex(const IDllPluginDescInternal *dllPluginDesc, sint32 &index) const;
 
 private:
 	void addInternalIndices();

@@ -255,6 +255,18 @@ void rebuildScene(CScene &scene, std::vector<uint8> &out)
 	scene.parse(VersionUnknown);
 }
 
+// The ClassDirectory3 stream of a parsed class directory; the directory is parsed again afterwards.
+void rebuildClassDirectory(CClassDirectory3 &cd, std::vector<uint8> &out)
+{
+	cd.clean();
+	cd.build(VersionUnknown);
+	cd.disown();
+	CStorageStream ss;
+	cd.serial(ss);
+	ss.swapBuffer(out);
+	cd.parse(VersionUnknown);
+}
+
 std::string firstDifference(const std::vector<uint8> &rebuilt, const std::vector<uint8> *stored)
 {
 	size_t at = 0;
@@ -262,6 +274,63 @@ std::string firstDifference(const std::vector<uint8> &rebuilt, const std::vector
 		++at;
 	return "from byte " + NLMISC::toString((uint32)at) + " (" + NLMISC::toString((uint32)rebuilt.size()) + " bytes rebuilt, "
 	    + NLMISC::toString((uint32)(stored ? stored->size() : 0)) + " stored)";
+}
+
+// The null rebuild of the two streams buildStreams writes from their parsed objects when an edit added a class
+// entry or a definition: each parsed from its stored bytes on its own and written the way buildStreams writes it.
+// False with why when a stream does not come back byte for byte
+bool directoriesComeBack(const std::vector<CMaxDocument::TStream> &streams, bool withConfig, std::string &why)
+{
+	const char *step = "ClassDirectory3";
+	try
+	{
+		const std::vector<uint8> *dllBytes = findStream(streams, "DllDirectory");
+		const std::vector<uint8> *cdBytes = findStream(streams, "ClassDirectory3");
+		if (!dllBytes || !cdBytes) throw EStorage("no DllDirectory or ClassDirectory3 stream");
+		CDllDirectory dll;
+		{
+			CStorageStream ss(*dllBytes);
+			dll.serial(ss);
+			dll.parse(VersionUnknown);
+		}
+		CClassDirectory3 cd(&dll);
+		{
+			CStorageStream ss(*cdBytes);
+			cd.serial(ss);
+			cd.parse(VersionUnknown);
+		}
+		std::vector<uint8> bytes;
+		rebuildClassDirectory(cd, bytes);
+		if (bytes != *cdBytes)
+		{
+			why = "this file's class directory is not written back as stored: it differs " + firstDifference(bytes, cdBytes);
+			return false;
+		}
+		if (!withConfig) return true;
+		step = "Config";
+		const std::vector<uint8> *configBytes = findStream(streams, "Config");
+		if (!configBytes) throw EStorage("no Config stream");
+		CConfig config;
+		{
+			CStorageStream ss(*configBytes);
+			config.serial(ss);
+			config.parse(VersionUnknown);
+		}
+		CStorageStream ss;
+		config.serial(ss);
+		ss.swapBuffer(bytes);
+		if (bytes != *configBytes)
+		{
+			why = "this file's definitions of scripted classes (its Config stream) are not written back as stored: they differ " + firstDifference(bytes, configBytes);
+			return false;
+		}
+	}
+	catch (const std::exception &e)
+	{
+		why = std::string("this file's ") + step + " stream is not written back as stored: " + e.what();
+		return false;
+	}
+	return true;
 }
 
 // Whether a file holds exactly these bytes; why says what differs
@@ -362,6 +431,8 @@ CMaxDocument::CMaxDocument(const CSceneClassRegistry *registry)
     , m_LoadInterrupted(false)
     , m_Broken(false)
     , m_Rebuilds(false)
+    , m_StoredClassEntries(0)
+    , m_StoredScriptClasses(0)
 {
 	memset(m_ClassId, 0, sizeof(m_ClassId));
 }
@@ -393,6 +464,8 @@ void CMaxDocument::clear()
 	m_Broken = false;
 	m_Rebuilds = false;
 	m_RebuildError.clear();
+	m_StoredClassEntries = 0;
+	m_StoredScriptClasses = 0;
 	m_LastSave = SSaveReport();
 }
 
@@ -522,6 +595,7 @@ bool CMaxDocument::loadImage(const std::string &path, const std::vector<uint8> &
 	m_Dll = dll;
 	m_ClassDirectory = cd;
 	m_Scene = scene;
+	m_StoredClassEntries = cd->entryCount();
 
 	if (loadConfig)
 	{
@@ -536,6 +610,7 @@ bool CMaxDocument::loadImage(const std::string &path, const std::vector<uint8> &
 				config->serial(ss);
 				config->parse(VersionUnknown);
 				m_Config = config;
+				m_StoredScriptClasses = config->scriptClassCount();
 			}
 			catch (const std::exception &e)
 			{
@@ -624,6 +699,16 @@ bool CMaxDocument::changedOnDisk(std::string &why) const
 	return false;
 }
 
+bool CMaxDocument::directoriesWriteBack(std::string &why) const
+{
+	if (!m_Scene)
+	{
+		why = "no file is loaded";
+		return false;
+	}
+	return directoriesComeBack(m_Streams, m_Config != NULL, why);
+}
+
 bool CMaxDocument::buildStreams(std::vector<TStream> &out, std::string &err)
 {
 	if (!isWritable(err)) return false;
@@ -642,6 +727,55 @@ bool CMaxDocument::buildStreams(std::vector<TStream> &out, std::string &err)
 	out = m_Streams;
 	for (size_t i = 0; i < out.size(); ++i)
 		if (out[i].first == "Scene") out[i].second.swap(scene);
+	// The two directories an edit that adds an object of a class the file did not have changes: written from
+	// their parsed objects when they hold another number of entries than the stored streams, and only then (a
+	// file without such an edit keeps both streams byte for byte; entries are added and taken out at the end,
+	// so the same number is the same entries)
+	if (m_ClassDirectory->entryCount() != m_StoredClassEntries)
+	{
+		std::vector<uint8> bytes;
+		try
+		{
+			rebuildClassDirectory(*m_ClassDirectory, bytes);
+		}
+		catch (const std::exception &e)
+		{
+			m_Broken = true;
+			err = std::string("the class directory could not be rebuilt: ") + e.what();
+			return false;
+		}
+		bool found = false;
+		for (size_t i = 0; i < out.size(); ++i)
+		{
+			if (out[i].first != "ClassDirectory3") continue;
+			out[i].second.swap(bytes);
+			found = true;
+		}
+		if (!found)
+		{
+			err = "the file has no ClassDirectory3 stream to write the changed class directory to";
+			return false;
+		}
+	}
+	if (m_Config && m_Config->scriptClassCount() != m_StoredScriptClasses)
+	{
+		std::vector<uint8> bytes;
+		CStorageStream ss;
+		m_Config->serial(ss);
+		ss.swapBuffer(bytes);
+		bool found = false;
+		for (size_t i = 0; i < out.size(); ++i)
+		{
+			if (out[i].first != "Config") continue;
+			out[i].second.swap(bytes);
+			found = true;
+		}
+		if (!found)
+		{
+			err = "the file has no Config stream to write the changed definitions of its scripted classes to";
+			return false;
+		}
+	}
 	return true;
 }
 
@@ -886,6 +1020,8 @@ bool CMaxDocument::save(std::string &err, const SSaveOptions &options)
 	if (!writeVerified(m_Path, streams, options, true, image, err)) return false;
 	// The bytes verified on disk are the reference for the next save.
 	m_Streams.swap(streams);
+	m_StoredClassEntries = m_ClassDirectory->entryCount();
+	if (m_Config) m_StoredScriptClasses = m_Config->scriptClassCount();
 	m_FileBytes.swap(image);
 	m_FileSize = (uint32)m_FileBytes.size();
 	m_FileTime = NLMISC::CFile::getFileModificationDate(m_Path);

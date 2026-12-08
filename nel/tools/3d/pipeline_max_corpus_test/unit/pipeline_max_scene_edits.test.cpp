@@ -51,6 +51,7 @@
 #include "../../pipeline_max/stored_text.h"
 #include "../../pipeline_max/class_directory_3.h"
 #include "../../pipeline_max/dll_directory.h"
+#include "../../pipeline_max/biped/biped_system.h"
 #include "../../pipeline_max/config.h"
 #include "../../pipeline_max/scene.h"
 #include "../../pipeline_max/full_registry.h"
@@ -1693,6 +1694,380 @@ TEST(PipelineMaxSceneEdits, NodeNameRefusals)
 		EXPECT_FALSE(node->setUserNameUnits(NLMISC::CUtfStringView(std::string("Box03")).toUtf16(), why));
 		EXPECT_NE(why.find("this file is 0x2004"), std::string::npos) << why;
 		EXPECT_EQ(s.write(), stream);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// What an edit that adds an object of a class a file does not have needs: objects taken out again, a
+// class entry, the definition of a scripted class
+
+namespace {
+
+uint32 crc32Of(const TBytes &v)
+{
+	uint32 crc = 0xffffffffu;
+	for (size_t i = 0; i < v.size(); ++i)
+	{
+		crc ^= v[i];
+		for (int k = 0; k < 8; ++k)
+			crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+	}
+	return ~crc;
+}
+
+/// A container chunk of this content
+TBytes contOf(uint16 id, const TBytes &content)
+{
+	TBytes b;
+	put16(b, id);
+	put32(b, (uint32)(content.size() + 6) | 0x80000000u);
+	b.insert(b.end(), content.begin(), content.end());
+	return b;
+}
+
+TBytes joined(const TBytes &a, const TBytes &b)
+{
+	TBytes r = a;
+	r.insert(r.end(), b.begin(), b.end());
+	return r;
+}
+
+/// A Config stream with this chunk of the definitions of scripted classes between two others
+TBytes configStream(const TBytes &definitions)
+{
+	return joined(joined(leaf(0x2090, u32(0)), definitions), leaf(0x20e0, u32(7)));
+}
+
+void readConfig(CConfig &config, const TBytes &bytes)
+{
+	CStorageStream in(bytes);
+	config.serial(in);
+	config.parse(VersionUnknown);
+}
+
+TBytes writeConfig(CConfig &config)
+{
+	CStorageStream out;
+	config.serial(out);
+	TBytes b;
+	out.swapBuffer(b);
+	return b;
+}
+
+/// The definition of another scripted class: one block of one parameter
+SScriptValue otherDefinition()
+{
+	SScriptValue keywords = SScriptValue::makeList();
+	keywords.add(SScriptValue::makeName("type")).add(SScriptValue::makeName("integer"));
+	SScriptValue param = SScriptValue::makeList();
+	param.add(SScriptValue::makeName("Reaction")).add(keywords);
+	SScriptValue block = SScriptValue::makeList();
+	block.add(SScriptValue::makeName("pblock")).add(SScriptValue::makeInt(0)).add(SScriptValue::makeInt(1)).add(SScriptValue::makeList()).add(param);
+	SScriptValue definition = SScriptValue::makeList();
+	definition.add(block);
+	return definition;
+}
+
+const NLMISC::CClassId s_OtherScripted(0x7f374277, 0x5d3971df);
+const uint32 s_OtherScriptedSuper = 0x00000010;
+
+TBytes nelDefinitionEntry()
+{
+	SScriptValue definition;
+	CNelMaterial::definitionOfVersion14(definition);
+	TBytes entry;
+	CConfig::buildScriptClassBytes(CNelMaterial::SuperClassId, CNelMaterial::ClassId, definition, entry);
+	return entry;
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxSceneEdits, TheDefinitionOfTheNelMaterialScriptHasTheBytesFilesStore)
+{
+	// every file of the graphics repository that holds a NeL Material stores this definition: 20,865 bytes
+	// of this checksum (pipeline_max_corpus_test --mtl-convert-census, 6,500 files)
+	SScriptValue definition;
+	CNelMaterial::definitionOfVersion14(definition);
+	TBytes bytes;
+	CConfig::buildScriptClassBytes(CNelMaterial::SuperClassId, CNelMaterial::ClassId, definition, bytes);
+	EXPECT_EQ(bytes.size(), 20865u);
+	EXPECT_EQ(crc32Of(bytes), 0x51da7a7cu);
+	// one parameter less is another definition
+	definition.Values[1].Values.pop_back();
+	CConfig::buildScriptClassBytes(CNelMaterial::SuperClassId, CNelMaterial::ClassId, definition, bytes);
+	EXPECT_NE(crc32Of(bytes), 0x51da7a7cu);
+}
+
+TEST(PipelineMaxSceneEdits, ADefinitionIsAddedToAFileWithoutScriptedObjectsAndTakenOutAgain)
+{
+	// such a file stores its definitions chunk as an empty leaf
+	const TBytes stored = configStream(leaf(0x2180, TBytes()));
+	CConfig config;
+	readConfig(config, stored);
+	EXPECT_EQ(config.scriptClassCount(), 0u);
+	SScriptValue definition;
+	CNelMaterial::definitionOfVersion14(definition);
+	std::string err;
+	SScriptClassDef def;
+	EXPECT_FALSE(CNelMaterial::definition(config, def, err));
+	ASSERT_TRUE(config.addScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, definition, err)) << err;
+	EXPECT_EQ(config.scriptClassCount(), 1u);
+
+	// the leaf is a container with the one definition, the other chunks are as they were
+	const TBytes entry = nelDefinitionEntry();
+	EXPECT_EQ(writeConfig(config), configStream(contOf(0x2180, contOf(0x0040, entry))));
+	TBytes back;
+	ASSERT_TRUE(config.scriptClassBytes(CNelMaterial::SuperClassId, CNelMaterial::ClassId, back));
+	EXPECT_EQ(back, entry);
+
+	// it reads as the script declares its blocks
+	ASSERT_TRUE(CNelMaterial::definition(config, def, err)) << err;
+	ASSERT_EQ(def.Blocks.size(), 9u);
+	const char *names[] = { "nlbp", "main", "textures", "slot1", "slot2", "slot3", "slot4", "slot5", "slot6" };
+	const size_t counts[] = { 10, 37, 24, 19, 19, 19, 19, 0, 0 };
+	for (size_t b = 0; b < 9; ++b)
+	{
+		EXPECT_EQ(def.Blocks[b].Name, names[b]);
+		EXPECT_EQ(def.Blocks[b].BlockId, (sint32)b);
+		EXPECT_EQ(def.Blocks[b].RefIndex, (sint32)b + 1);
+		EXPECT_EQ(def.Blocks[b].Params.size(), counts[b]);
+	}
+	EXPECT_FALSE(def.Blocks[0].Params[1].HasDefault);
+	const SScriptParamDef &bump = def.Blocks[1].Params[9];
+	EXPECT_EQ(bump.Name, "fBumpUScale");
+	EXPECT_EQ(bump.Type, "float");
+	ASSERT_TRUE(bump.HasDefault);
+	EXPECT_EQ(bump.Default.Kind, SScriptValue::Float);
+	EXPECT_EQ(bump.Default.F[0], 0.01f);
+	// a float whose default the script wrote as an integer
+	const SScriptParamDef &bias = def.Blocks[1].Params[28];
+	EXPECT_EQ(bias.Name, "fZBias");
+	ASSERT_TRUE(bias.HasDefault);
+	EXPECT_EQ(bias.Default.Kind, SScriptValue::Int);
+	EXPECT_FALSE(def.Blocks[1].Params[31].HasDefault);
+	const SScriptParamDef &user = def.Blocks[1].Params[35];
+	EXPECT_EQ(user.Name, "cUserColor");
+	ASSERT_TRUE(user.HasDefault);
+	EXPECT_EQ(user.Default.Kind, SScriptValue::Color);
+	EXPECT_EQ(user.Default.F[0], 255.0f);
+	EXPECT_EQ(user.Default.F[1], 0.0f);
+	EXPECT_EQ(def.Blocks[2].Params[16].Name, "tTexture_1");
+	EXPECT_EQ(def.Blocks[2].Params[16].Type, "textureMap");
+	EXPECT_EQ(def.Blocks[6].Params[18].Name, "iConstantAlpha_4");
+
+	// the tree read back writes the same bytes
+	SScriptValue tree;
+	ASSERT_TRUE(config.readScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, tree, err)) << err;
+	CConfig::buildScriptClassBytes(CNelMaterial::SuperClassId, CNelMaterial::ClassId, tree, back);
+	EXPECT_EQ(back, entry);
+
+	// a second one of the class is refused, and so is taking out one of another class
+	EXPECT_FALSE(config.addScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, definition, err));
+	EXPECT_NE(err.find("already"), std::string::npos) << err;
+	EXPECT_FALSE(config.removeLastScriptClass(s_OtherScriptedSuper, s_OtherScripted, err));
+	EXPECT_EQ(config.scriptClassCount(), 1u);
+
+	// taken out, the stream is the stored one: the container is the empty leaf again
+	ASSERT_TRUE(config.removeLastScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, err)) << err;
+	EXPECT_EQ(config.scriptClassCount(), 0u);
+	EXPECT_EQ(writeConfig(config), stored);
+	EXPECT_FALSE(config.removeLastScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, err));
+	// and added once more
+	ASSERT_TRUE(config.addScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, definition, err)) << err;
+	EXPECT_EQ(writeConfig(config), configStream(contOf(0x2180, contOf(0x0040, entry))));
+}
+
+TEST(PipelineMaxSceneEdits, ADefinitionIsAddedAfterTheDefinitionsAFileHas)
+{
+	TBytes other;
+	CConfig::buildScriptClassBytes(s_OtherScriptedSuper, s_OtherScripted, otherDefinition(), other);
+	const TBytes stored = configStream(contOf(0x2180, contOf(0x0040, other)));
+	CConfig config;
+	readConfig(config, stored);
+	EXPECT_EQ(config.scriptClassCount(), 1u);
+	SScriptValue definition;
+	CNelMaterial::definitionOfVersion14(definition);
+	std::string err;
+	ASSERT_TRUE(config.addScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, definition, err)) << err;
+	EXPECT_EQ(config.scriptClassCount(), 2u);
+	EXPECT_EQ(writeConfig(config), configStream(contOf(0x2180, joined(contOf(0x0040, other), contOf(0x0040, nelDefinitionEntry())))));
+	// the definition the file had reads as before
+	SScriptClassDef def;
+	ASSERT_TRUE(config.findScriptClass(s_OtherScriptedSuper, s_OtherScripted, def, err)) << err;
+	ASSERT_EQ(def.Blocks.size(), 1u);
+	EXPECT_EQ(def.Blocks[0].Params[0].Name, "Reaction");
+	// the definition of the file is not the last one: it is not taken out
+	EXPECT_FALSE(config.removeLastScriptClass(s_OtherScriptedSuper, s_OtherScripted, err));
+	ASSERT_TRUE(config.removeLastScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, err)) << err;
+	EXPECT_EQ(writeConfig(config), stored);
+}
+
+TEST(PipelineMaxSceneEdits, ADefinitionIsNotAddedToADefinitionsChunkOfAnotherForm)
+{
+	SScriptValue definition;
+	CNelMaterial::definitionOfVersion14(definition);
+	std::string err;
+	{
+		// a leaf that holds something
+		const TBytes stored = configStream(leaf(0x2180, u32(1)));
+		CConfig config;
+		readConfig(config, stored);
+		EXPECT_FALSE(config.addScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, definition, err));
+		EXPECT_NE(err.find("neither a container nor an empty leaf"), std::string::npos) << err;
+		EXPECT_EQ(writeConfig(config), stored);
+	}
+	{
+		// no definitions chunk
+		const TBytes stored = joined(leaf(0x2090, u32(0)), leaf(0x20e0, u32(7)));
+		CConfig config;
+		readConfig(config, stored);
+		EXPECT_FALSE(config.addScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, definition, err));
+		EXPECT_NE(err.find("no chunk of the definitions"), std::string::npos) << err;
+		EXPECT_EQ(writeConfig(config), stored);
+	}
+	{
+		// a definition that is no list of blocks
+		const TBytes stored = configStream(leaf(0x2180, TBytes()));
+		CConfig config;
+		readConfig(config, stored);
+		EXPECT_FALSE(config.addScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, SScriptValue::makeInt(1), err));
+		EXPECT_EQ(writeConfig(config), stored);
+	}
+}
+
+TEST(PipelineMaxSceneEdits, AClassEntryIsAddedAfterTheLastAndTakenOutAgain)
+{
+	TBytes stored, stream;
+	sceneBytes(Version9, nodeScene(refsMap(pairs(1, 1, 6, 1))), stored, stream);
+	CDllDirectory dll;
+	{
+		const TBytes none;
+		CStorageStream ds(none);
+		dll.serial(ds);
+		dll.parse(VersionUnknown);
+	}
+	CClassDirectory3 cd(&dll);
+	{
+		CStorageStream cs(stored);
+		cd.serial(cs);
+		cd.parse(VersionUnknown);
+	}
+	const auto write = [&cd]() {
+		cd.clean();
+		cd.build(VersionUnknown);
+		cd.disown();
+		CStorageStream out;
+		cd.serial(out);
+		TBytes b;
+		out.swapBuffer(b);
+		cd.parse(VersionUnknown);
+		return b;
+	};
+	const uint16 count = cd.entryCount();
+	EXPECT_EQ(count, 7u);
+	EXPECT_EQ(write(), stored);
+	uint16 index = 0;
+	EXPECT_FALSE(cd.findIndex(CNelMaterial::SuperClassId, CNelMaterial::ClassId, index));
+	// a class of a plugin file the file does not list is not given an entry: a save writes no list of plugin files
+	{
+		std::string why;
+		EXPECT_FALSE(cd.canCreateIndex(&PIPELINE::MAX::BIPED::BipedSystemClassDesc, why));
+		EXPECT_EQ(why, "the class '" + ucstring(PIPELINE::MAX::BIPED::BipedSystemClassDesc.displayName()).toUtf8() + "' is of the plugin file '" + ucstring(PIPELINE::MAX::BIPED::BipedSystemClassDesc.dllPluginDesc()->internalName()).toUtf8() + "', which the file does not list, and a save does not write the list of plugin files of a file");
+		EXPECT_TRUE(cd.canCreateIndex(&NelMaterialClassDesc, why)) << why;
+		EXPECT_EQ(cd.entryCount(), count);
+	}
+	// the class of a script: no dll entry (the index -2), after the class of the scene object
+	EXPECT_EQ(cd.getOrCreateIndex(&NelMaterialClassDesc), count);
+	EXPECT_EQ(cd.entryCount(), count + 1);
+	ASSERT_TRUE(cd.findIndex(CNelMaterial::SuperClassId, CNelMaterial::ClassId, index));
+	EXPECT_EQ(index, count);
+	EXPECT_EQ(cd.get(index)->dllIndex(), -2);
+	TBytes header;
+	put32(header, 0xfffffffeu);
+	put32(header, 0x64c75fecu);
+	put32(header, 0x222b9eb9u);
+	put32(header, 0x00000c00u);
+	// as the files store the entry
+	EXPECT_EQ(write(), joined(stored, cont(0x2040, { leaf(0x2060, header), leaf(0x2042, utf16("NeL Material")) })));
+	// asked again, it is the entry it made
+	EXPECT_EQ(cd.getOrCreateIndex(&NelMaterialClassDesc), count);
+	EXPECT_EQ(cd.entryCount(), count + 1);
+	ASSERT_TRUE(cd.removeLastEntry());
+	EXPECT_EQ(cd.entryCount(), count);
+	EXPECT_FALSE(cd.findIndex(CNelMaterial::SuperClassId, CNelMaterial::ClassId, index));
+	EXPECT_EQ(write(), stored);
+}
+
+TEST(PipelineMaxSceneEdits, ObjectsAddedAreTakenOutAgain)
+{
+	TBytes cd, stream;
+	sceneBytes(Version9, nodeScene(refsMap(pairs(1, 1, 6, 1))), cd, stream);
+	{
+		CMemoryScene s(cd, stream);
+		CSceneClassContainer *container = s.scene().container();
+		const uint32 count = container->storageObjectCount();
+		std::string why;
+		// two Standard materials (class 3 of the directory)
+		ASSERT_TRUE(container->appendObject(3, TBytes(), why)) << why;
+		ASSERT_TRUE(container->appendObject(3, TBytes(), why)) << why;
+		EXPECT_EQ(container->storageObjectCount(), count + 2);
+		// more than were added, or than the scene holds before its scene object
+		EXPECT_FALSE(container->removeLast(count + 2, why));
+		EXPECT_NE(why.find("cannot be taken out"), std::string::npos) << why;
+		EXPECT_TRUE(container->removeLast(0, why));
+		ASSERT_TRUE(container->removeLast(2, why)) << why;
+		EXPECT_EQ(container->storageObjectCount(), count);
+		EXPECT_TRUE(dynamic_cast<CSceneImpl *>(s.object(count - 1)));
+		EXPECT_EQ(container->scene(), s.object(count - 1));
+		uint32 index = 0;
+		ASSERT_TRUE(container->findStorageIndex(container->scene(), index));
+		EXPECT_EQ(index, count - 1);
+		// the scene is the stored one
+		EXPECT_EQ(s.write(), stream);
+	}
+	{
+		// an object that stays uses the one added: it is not taken out, and nothing changes
+		CMemoryScene s(cd, stream);
+		CSceneClassContainer *container = s.scene().container();
+		const uint32 count = container->storageObjectCount();
+		std::string why;
+		CReferenceMaker *added = dynamic_cast<CReferenceMaker *>(container->appendObject(3, TBytes(), why));
+		ASSERT_TRUE(added) << why;
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(s.object(s_Node));
+		ASSERT_TRUE(node);
+		ASSERT_TRUE(node->setMaterial(added, why)) << why;
+		EXPECT_FALSE(container->removeLast(1, why));
+		EXPECT_NE(why.find("still used by the object at 5"), std::string::npos) << why;
+		EXPECT_EQ(container->storageObjectCount(), count + 1);
+		EXPECT_EQ(node->material(), added);
+		// with its use taken back, it goes; an object that goes may use another that goes
+		ASSERT_TRUE(node->setMaterial(nullptr, why)) << why;
+		TBytes refs;
+		{
+			std::vector<sint32> one(1, (sint32)(count - 1));
+			refs = refsFlat(one);
+		}
+		ASSERT_TRUE(container->appendObject(1, refs, why)) << why;
+		ASSERT_TRUE(container->removeLast(2, why)) << why;
+		EXPECT_EQ(container->storageObjectCount(), count);
+	}
+	{
+		// a scene that is not parsed
+		CDllDirectory dll;
+		CClassDirectory3 directory(&dll);
+		CScene scene(fullSceneClassRegistry(), &dll, &directory);
+		const TBytes none;
+		CStorageStream ds(none);
+		dll.serial(ds);
+		dll.parse(VersionUnknown);
+		CStorageStream cs(cd);
+		directory.serial(cs);
+		directory.parse(VersionUnknown);
+		CStorageStream ss(stream);
+		scene.serial(ss);
+		std::string why;
+		EXPECT_FALSE(scene.container()->removeLast(1, why));
+		EXPECT_NE(why.find("not parsed"), std::string::npos) << why;
 	}
 }
 

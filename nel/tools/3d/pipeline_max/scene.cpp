@@ -34,6 +34,7 @@
 
 // STL includes
 #include <iostream>
+#include <set>
 
 // NeL includes
 // #include <nel/misc/debug.h>
@@ -44,6 +45,7 @@
 #include "class_directory_3.h"
 #include "scene_class_registry.h"
 #include "scene_class_unknown.h"
+#include "scene_referrers.h"
 #include "builtin/scene_impl.h"
 #include "builtin/node_impl.h"
 #include "builtin/derived_object.h"
@@ -358,6 +360,71 @@ CSceneClass *CSceneClassContainer::appendObject(uint16 classIndex, const std::ve
 	// its references resolve against the objects as they are numbered now
 	object->parse(m_ParseVersion);
 	return object;
+}
+
+bool CSceneClassContainer::canRemoveLast(uint count, std::string &why, const CSceneClass *givenBack) const
+{
+	if (m_StorageObjectByIndex.empty() || m_Chunks.size() != m_StorageObjectByIndex.size())
+	{
+		why = "the scene is not parsed";
+		return false;
+	}
+	if (count == 0) return true;
+	if ((size_t)count + 1 > m_StorageObjectByIndex.size())
+	{
+		why = NLMISC::toString("the scene holds %u objects before the scene object, %u cannot be taken out", (uint32)m_StorageObjectByIndex.size() - 1, count);
+		return false;
+	}
+	const size_t first = m_StorageObjectByIndex.size() - 1 - count;
+	std::set<const CSceneClass *> going;
+	for (size_t i = first; i + 1 < m_StorageObjectByIndex.size(); ++i)
+		going.insert(m_StorageObjectByIndex[i]);
+	// nothing that stays may refer to an object that goes (but to the one the caller gives its holders back from)
+	const CReferrerIndex uses(const_cast<CSceneClassContainer *>(this));
+	for (size_t i = first; i + 1 < m_StorageObjectByIndex.size(); ++i)
+	{
+		if (m_StorageObjectByIndex[i] == givenBack) continue;
+		const std::vector<SReferrer> &refs = uses.referrers(m_StorageObjectByIndex[i]);
+		for (size_t r = 0; r < refs.size(); ++r)
+		{
+			if (going.count(refs[r].Owner)) continue;
+			why = NLMISC::toString("the object at the storage index %u is still used by the object at %u (%s)", (uint32)i, uses.storageIndex(refs[r].Owner),
+			    uses.describe(refs[r]).c_str());
+			return false;
+		}
+	}
+	return true;
+}
+
+bool CSceneClassContainer::removeLast(uint count, std::string &why)
+{
+	if (!canRemoveLast(count, why)) return false;
+	if (count == 0) return true;
+	const size_t first = m_StorageObjectByIndex.size() - 1 - count;
+	// each object gives its chunks back as a save would, and goes
+	std::vector<CSceneClass *> removed(m_StorageObjectByIndex.begin() + first, m_StorageObjectByIndex.end() - 1);
+	for (size_t i = removed.size(); i > 0; --i)
+	{
+		CSceneClass *object = removed[i - 1];
+		object->clean();
+		object->build(m_ParseVersion);
+		object->disown();
+	}
+	TStorageObjectIterator last = m_Chunks.end();
+	--last;
+	for (uint i = 0; i < count; ++i)
+	{
+		TStorageObjectIterator it = last;
+		--it;
+		m_Chunks.erase(it);
+	}
+	m_StorageObjectByIndex.erase(m_StorageObjectByIndex.begin() + first, m_StorageObjectByIndex.end() - 1);
+	m_StorageObjectToIndex.clear();
+	for (std::vector<CSceneClass *>::size_type i = 0; i < m_StorageObjectByIndex.size(); ++i)
+		m_StorageObjectToIndex[m_StorageObjectByIndex[i]] = (uint32)i;
+	for (size_t i = 0; i < removed.size(); ++i)
+		delete removed[i];
+	return true;
 }
 
 bool CSceneClassContainer::findStorageIndex(const CSceneClass *storageObject, uint32 &index) const

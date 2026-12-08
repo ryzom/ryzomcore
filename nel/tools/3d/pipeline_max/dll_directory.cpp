@@ -271,6 +271,15 @@ void CDllDirectory::reset()
 	addInternalIndices();
 }
 
+bool CDllDirectory::findIndex(const IDllPluginDescInternal *dllPluginDesc, sint32 &index) const
+{
+	nlassert(!m_ChunksOwnsPointers);
+	std::map<ucstring, sint32>::const_iterator it = m_InternalNameToIndex.find(NLMISC::toLower(ucstring(dllPluginDesc->internalName())));
+	if (it == m_InternalNameToIndex.end()) return false;
+	index = it->second;
+	return true;
+}
+
 // Parallel to CClassDirectory3
 sint32 CDllDirectory::getOrCreateIndex(const IDllPluginDescInternal *dllPluginDesc)
 {

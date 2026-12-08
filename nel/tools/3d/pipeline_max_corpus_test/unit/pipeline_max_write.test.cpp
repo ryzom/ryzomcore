@@ -2033,4 +2033,63 @@ TEST(PipelineMaxWriteCorpus, ANodeIsHiddenAsTheProgramReportsIt)
 	}
 }
 
+TEST_F(CSampleFile, AClassEntryAndADefinitionAddedAreSavedAndTakenOutGiveTheFileBack)
+{
+	CMaxDocument doc;
+	std::string err;
+	ASSERT_TRUE(doc.load(m_File, err)) << err;
+	ASSERT_TRUE(doc.config() != nullptr) << doc.configError();
+	// the sample holds no NeL Material: no class entry, no definition
+	uint16 index = 0;
+	ASSERT_FALSE(doc.classDirectory()->findIndex(CNelMaterial::SuperClassId, CNelMaterial::ClassId, index));
+	const uint16 entries = doc.classDirectory()->entryCount();
+	ASSERT_EQ(doc.config()->scriptClassCount(), 0u);
+	// the two streams the edit makes a save write come back as stored when they are written from their parse
+	EXPECT_TRUE(doc.directoriesWriteBack(err)) << err;
+	EXPECT_EQ(doc.classDirectory()->entryCount(), entries);
+	EXPECT_EQ(doc.classDirectory()->getOrCreateIndex(&NelMaterialClassDesc), entries);
+	SScriptValue definition;
+	CNelMaterial::definitionOfVersion14(definition);
+	ASSERT_TRUE(doc.config()->addScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, definition, err)) << err;
+	ASSERT_TRUE(doc.save(err)) << err;
+	// the two streams are written from the parsed objects, every other stream is the stored one
+	const SStreams saved = readStreams(m_File);
+	ASSERT_EQ(saved.S.size(), m_Orig.S.size());
+	for (size_t i = 0; i < saved.S.size(); ++i)
+	{
+		const TBytes *before = nullptr;
+		for (size_t k = 0; k < m_Orig.S.size(); ++k)
+			if (m_Orig.S[k].first == saved.S[i].first) before = &m_Orig.S[k].second;
+		ASSERT_TRUE(before) << saved.S[i].first;
+		if (saved.S[i].first == "ClassDirectory3" || saved.S[i].first == "Config")
+			EXPECT_GT(saved.S[i].second.size(), before->size()) << saved.S[i].first;
+		else
+			EXPECT_TRUE(saved.S[i].second == *before) << saved.S[i].first;
+	}
+	// a second save of the document writes the same streams: what it wrote is its reference
+	ASSERT_TRUE(doc.save(err)) << err;
+	EXPECT_TRUE(readStreams(m_File) == saved);
+	{
+		// read again, the entry and the definition are there, and a save without an edit keeps them
+		CMaxDocument again;
+		ASSERT_TRUE(again.load(m_File, err)) << err;
+		EXPECT_EQ(again.classDirectory()->entryCount(), entries + 1);
+		ASSERT_TRUE(again.classDirectory()->findIndex(CNelMaterial::SuperClassId, CNelMaterial::ClassId, index));
+		EXPECT_EQ(index, entries);
+		EXPECT_EQ(again.classDirectory()->get(index)->dllIndex(), -2);
+		ASSERT_TRUE(again.config() != nullptr) << again.configError();
+		EXPECT_EQ(again.config()->scriptClassCount(), 1u);
+		SScriptClassDef def;
+		ASSERT_TRUE(CNelMaterial::definition(*again.config(), def, err)) << err;
+		EXPECT_EQ(def.Blocks.size(), 9u);
+		ASSERT_TRUE(again.saveCopy(m_Dir + "again.max", err)) << err;
+		EXPECT_TRUE(readStreams(m_Dir + "again.max") == saved);
+	}
+	// taken out again, a save writes the streams the file was loaded with
+	ASSERT_TRUE(doc.config()->removeLastScriptClass(CNelMaterial::SuperClassId, CNelMaterial::ClassId, err)) << err;
+	ASSERT_TRUE(doc.classDirectory()->removeLastEntry());
+	ASSERT_TRUE(doc.save(err)) << err;
+	EXPECT_TRUE(readStreams(m_File) == m_Orig);
+}
+
 /* end of file */

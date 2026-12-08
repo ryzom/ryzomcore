@@ -66,7 +66,11 @@ bool replaceFileBytes(const std::string &target, const std::vector<uint8> &bytes
  * storages or with stream names this library cannot keep is refused), parses DllDirectory,
  * ClassDirectory3 and Scene (and optionally Config), and saves the file back: the Scene rebuilt
  * from the parsed scene (clean, build, disown, serial, then parsed again so editing goes on on
- * the same objects), every other stream as it was loaded.
+ * the same objects), every other stream as it was loaded. Two streams more are written from
+ * their parsed objects, when an edit that adds an object of a class the file did not have
+ * changed them and only then: ClassDirectory3 with the class entry added (CClassDirectory3::
+ * getOrCreateIndex) and Config with the definition of a scripted class added (CConfig::
+ * addScriptClass).
  *
  * What makes a file writable is the library alone: the load rebuilds the untouched Scene once,
  * and a file whose Scene does not come back byte for byte is not saved (isWritable says from
@@ -192,9 +196,16 @@ public:
 	/// modification time or content); why says what differs. A missing file counts as changed.
 	bool changedOnDisk(std::string &why) const;
 
-	/// The streams a save would write now: the rebuilt Scene and every other stream as stored.
+	/// The streams a save would write now: the rebuilt Scene, ClassDirectory3 and Config when an edit
+	/// changed the number of their entries (see the class comment), and every other stream as stored.
 	/// Rebuilding parses the scene again afterwards.
 	bool buildStreams(std::vector<TStream> &out, std::string &err);
+	/// Whether ClassDirectory3 and Config (when it was loaded), parsed from the stored streams and written as
+	/// buildStreams writes them, give the stored bytes back: the null rebuild of the two streams an edit that
+	/// adds a class entry or a definition makes a save write. Nothing of the document changes. An edit that adds
+	/// objects is to be refused on a file where this is false: why says which stream differs and where
+	/// ("this file's class directory is not written back as stored: ...").
+	bool directoriesWriteBack(std::string &why) const;
 
 	/// Save over path() (see the class comment). False with err when the file is not writable,
 	/// changed on disk (unless OverwriteChanged), is read-only, or when the write or a check fails
@@ -252,6 +263,10 @@ private:
 	/// The null rebuild of the load gave the stored Scene back
 	bool m_Rebuilds;
 	std::string m_RebuildError;
+	/// The entries the stored ClassDirectory3 stream holds and the definitions of scripted classes the stored
+	/// Config stream holds: a save writes either stream from its parsed object when that holds another number
+	uint16 m_StoredClassEntries;
+	uint m_StoredScriptClasses;
 	SSaveReport m_LastSave;
 };
 

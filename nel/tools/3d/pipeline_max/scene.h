@@ -146,6 +146,16 @@ public:
 	/// is logged once per scene and given in \a unverified when the caller asks for it (empty for a file
 	/// of version 0x200e).
 	CSceneClass *appendObject(uint16 classIndex, const std::vector<uint8> &content, std::string &why, std::string *unverified = NULL);
+	/// Takes the last \a count objects before the scene object out of a parsed scene again: the inverse of
+	/// as many calls of appendObject, for an edit that is taken back before a save. The scene object gets the
+	/// storage index it had before them, and the objects are deleted. Returns false with why, and nothing
+	/// changed, when the scene is not parsed, holds fewer objects, or an object that stays refers to one of
+	/// them (a reference, an element of a reference tab or the inline index of a parameter: CReferrerIndex;
+	/// the owner a parameter block names in its header is not one: it is the object that holds the block).
+	bool removeLast(uint count, std::string &why);
+	/// Whether removeLast takes the objects out, without changing anything; the references to \a givenBack
+	/// (one of the objects) are not counted, for a caller that gives every holder of it another object first.
+	bool canRemoveLast(uint count, std::string &why, const CSceneClass *givenBack = NULL) const;
 
 	/// TODO: Evaluate the references tree to build new indexes.
 

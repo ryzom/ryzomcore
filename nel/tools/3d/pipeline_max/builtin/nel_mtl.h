@@ -93,6 +93,17 @@ public:
 
 	/// The definition of the NeL Material script the file was saved with (its Config stream)
 	static bool definition(const CConfig &config, SScriptClassDef &out, std::string &err);
+	/// The definition of version 14 of the NeL Material script as a file stores it, for a file that holds no
+	/// NeL Material yet (CConfig::addScriptClass). Every file of the graphics repository that holds a NeL
+	/// Material stores exactly this definition (6,500 files, 20,865 bytes each), and so does the modelling
+	/// program of version 9 with that script today: the nine blocks nlbp, main, textures, slot1 to slot6
+	/// with their rollouts, and every parameter with its type, its default and its control, in the words of
+	/// the script. The script of the repository is a later version (five parameters more in main): no file
+	/// of it exists to check a write against.
+	static void definitionOfVersion14(SScriptValue &out);
+	/// The script version and the block count a material of that definition stores (chunk 0x0010)
+	static const uint32 Version14 = 14;
+	static const uint32 Version14Blocks = 9;
 
 	//! \name Read (valid between parse and clean/disown)
 	//@{

@@ -45,6 +45,51 @@
 namespace PIPELINE {
 namespace MAX {
 
+/// A value of the stored definition of a scripted plugin class. The Config stream keeps a definition as a
+/// tree of these, each a chunk of the id of its kind: the blocks of the class, each with its name, block
+/// id, reference index, keywords and parameters, each parameter with its name and its keywords ("type",
+/// "default", "ui") as the script wrote them.
+struct SScriptValue
+{
+	enum TKind
+	{
+		/// Chunk 0x0001: a boolean, in four bytes (I)
+		Bool,
+		/// Chunk 0x0003: an integer (I)
+		Int,
+		/// Chunk 0x0004: a float (F[0])
+		Float,
+		/// Chunk 0x0005: a string value (S)
+		Text,
+		/// Chunk 0x0006: a name or a keyword (S)
+		Name,
+		/// Chunk 0x0008: three floats (F), a color as the script wrote it (0 to 255)
+		Color,
+		/// Chunk 0x0007: a count (chunk 0x0060) and that many values (Values)
+		List
+	};
+	TKind Kind;
+	sint32 I;
+	float F[3];
+	std::string S;
+	std::vector<SScriptValue> Values;
+
+	SScriptValue()
+	    : Kind(List)
+	    , I(0)
+	{
+		F[0] = F[1] = F[2] = 0.0f;
+	}
+	static SScriptValue makeBool(bool v);
+	static SScriptValue makeInt(sint32 v);
+	static SScriptValue makeFloat(float v);
+	static SScriptValue makeName(const std::string &v);
+	static SScriptValue makeColor(float r, float g, float b);
+	static SScriptValue makeList();
+	/// Adds a value to a list and returns the list
+	SScriptValue &add(const SScriptValue &v);
+};
+
 /// One parameter of a scripted plugin's parameter block, as stored in the file's Config stream.
 /// The parameter id the ParamBlock2 records carry is the position of the parameter in its block.
 struct SScriptParamDef
@@ -52,6 +97,15 @@ struct SScriptParamDef
 	std::string Name;
 	/// The "type" keyword as written by the script (case as stored: "boolean", "Boolean", "color", ...)
 	std::string Type;
+	/// The "default" keyword: whether the script gives the parameter one, and its value as stored (a Bool, an
+	/// Int, a Float or a Color: the kind of the literal the script wrote, so a float parameter may have an Int)
+	bool HasDefault;
+	SScriptValue Default;
+
+	SScriptParamDef()
+	    : HasDefault(false)
+	{
+	}
 };
 
 /// One parameter block of a scripted plugin definition.
@@ -126,8 +180,42 @@ public:
 	/// and fills err on the first definition that does not have the expected layout.
 	bool scriptClasses(std::vector<SScriptClassDef> &out, std::string &err) const;
 
+	//! \name The stored definitions as they are written (an edit that adds the first object of a scripted
+	//! class to a file adds the definition of the class: the modelling program stores one per scripted
+	//! class a file holds an object of)
+	//@{
+	/// The number of definitions the file carries
+	uint scriptClassCount() const;
+	/// The whole stored definition of a class as a tree of values (a List of its blocks). False when the
+	/// file carries none for the class (err is then empty), or when it holds a chunk that is no value of
+	/// SScriptValue (err names it).
+	bool readScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, SScriptValue &out, std::string &err) const;
+	/// The bytes of the stored definition of a class (its entry of the definitions chunk: the header and the
+	/// tree), for comparing two definitions; false when the file carries none for the class
+	bool scriptClassBytes(uint32 superClassId, const NLMISC::CClassId &classId, std::vector<uint8> &out) const;
+	/// The bytes addScriptClass stores for a definition, without a file
+	static void buildScriptClassBytes(uint32 superClassId, const NLMISC::CClassId &classId, const SScriptValue &definition, std::vector<uint8> &out);
+	/// Adds the definition of a class after the definitions the file carries. A file without an object of
+	/// a scripted class stores its definitions chunk (0x2180) as an empty leaf: it becomes a container, the
+	/// form the modelling program gives it with the first scripted object. Returns false with err, and
+	/// nothing changed, when the file carries a definition of the class already, has no definitions chunk, or
+	/// stores it in another form than an empty leaf or a container, or when the definition is no List.
+	bool addScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, const SScriptValue &definition, std::string &err);
+	/// Takes the definition of a class out again when it is the last one: the inverse of the addScriptClass
+	/// that added it, for an edit that is taken back before a save (a container that addScriptClass made of
+	/// an empty leaf becomes the empty leaf again when it holds no definition any more). False with err, and
+	/// nothing changed, when the last definition is not of that class.
+	bool removeLastScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, std::string &err);
+	/// Whether removeLastScriptClass takes the last definition out: it is that of the class. False with err.
+	bool canRemoveLastScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, std::string &err) const;
+	//@}
+
 protected:
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;
+
+private:
+	/// The definitions chunk was an empty leaf that addScriptClass made a container
+	bool m_MadeDefinitionsContainer;
 
 }; /* class CConfig */
 

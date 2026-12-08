@@ -34,6 +34,7 @@
 
 // NeL includes
 // #include <nel/misc/debug.h>
+#include <nel/misc/common.h>
 
 // Project includes
 #include "dll_directory.h"
@@ -285,6 +286,34 @@ bool CClassDirectory3::findIndex(TSClassId superClassId, const NLMISC::CClassId 
 	std::map<TClassKey, uint16>::const_iterator it = m_ClassIdToIndex.find(TClassKey(superClassId, classId));
 	if (it == m_ClassIdToIndex.end()) return false;
 	index = it->second;
+	return true;
+}
+
+uint16 CClassDirectory3::entryCount() const
+{
+	nlassert(!m_ChunksOwnsPointers);
+	return (uint16)m_Entries.size();
+}
+
+bool CClassDirectory3::canCreateIndex(const ISceneClassDesc *sceneClassDesc, std::string &why) const
+{
+	nlassert(!m_ChunksOwnsPointers);
+	if (m_ClassIdToIndex.find(TClassKey(sceneClassDesc->superClassId(), sceneClassDesc->classId())) != m_ClassIdToIndex.end()) return true;
+	sint32 dll = 0;
+	if (m_DllDirectory->findIndex(sceneClassDesc->dllPluginDesc(), dll)) return true;
+	why = "the class '" + ucstring(sceneClassDesc->displayName()).toUtf8() + "' is of the plugin file '" + ucstring(sceneClassDesc->dllPluginDesc()->internalName()).toUtf8()
+	    + "', which the file does not list, and a save does not write the list of plugin files of a file";
+	return false;
+}
+
+bool CClassDirectory3::removeLastEntry()
+{
+	nlassert(!m_ChunksOwnsPointers);
+	if (m_Entries.empty()) return false;
+	CClassEntry *entry = m_Entries.back();
+	m_ClassIdToIndex.erase(TClassKey(entry->superClassId(), entry->classId()));
+	m_Entries.pop_back();
+	delete entry;
 	return true;
 }
 
