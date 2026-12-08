@@ -134,7 +134,9 @@ struct CMeshUtilsSettings
 
 	// The files the import of assimp may open besides the model file (IMeshUtilsFileAccess); NULL opens what the format
 	// names (the exporters). A file refused is not read: the format goes on without it or fails, and the scene's
-	// messages name it with the reason. Not owned.
+	// messages name it with the reason. The exact route of a glTF of the converter (exportScene, exportNelGltfScene) does
+	// not take it: it reads the buffer files the glTF names as they are (a caller that checks such a file through a rule
+	// gives it to checkNelGltfBytes). Not owned.
 	const IMeshUtilsFileAccess *FileAccess;
 
 	// Relative Directories
@@ -144,9 +146,10 @@ struct CMeshUtilsSettings
 };
 
 /// Imports, builds and writes a model file: the shapes and the skeleton go to DestinationDirectoryPath, the depend and
-/// error logs to ToolDependLog and ToolErrorLog. A nel-extras glTF (max2gltf output) takes the exact-tier route
-/// unless IgnoreNelExtras is set. Returns EXIT_SUCCESS, or EXIT_FAILURE when a step fails (importScene, buildScene,
-/// exportSceneFiles; their reason is printed as an ERROR line).
+/// error logs to ToolDependLog and ToolErrorLog. A nel-extras glTF (max2gltf output, or a .glb it was packed into:
+/// checkNelGltfFile of gltf_nel_scene.h tells NelGltfMarked) takes the exact-tier route unless IgnoreNelExtras is set,
+/// and is refused there when its container or buffers cannot be read. Returns EXIT_SUCCESS, or EXIT_FAILURE when a step
+/// fails (importScene, buildScene, exportSceneFiles; their reason is printed as an ERROR line).
 int exportScene(const CMeshUtilsSettings &settings);
 
 // ---------------------------------------------------------------------------------------------

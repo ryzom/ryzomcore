@@ -1,11 +1,11 @@
 /**
  * \file gltf_nel_scene.h
- * \brief Exact-tier glTF import for NeL: when a .gltf carries the nel_* extras written by
- * pipeline_max_export_gltf (max2gltf), reconstruct the pre-build CMeshBuild/CMeshBaseBuild/
- * CMaterial state directly from the glTF JSON + buffer (no assimp — the extras and the NeL
- * reconstruction accessors are read from the document itself, per the max2gltf plan), then
- * replay the same NL3D build calls the direct .max exporter runs. Output .shape files are
- * byte-comparable with the direct route's.
+ * \brief Exact-tier glTF import for NeL: when a glTF (a .gltf, or a .glb such a file was packed
+ * into) carries the nel_* extras written by pipeline_max_export_gltf (max2gltf), reconstruct the
+ * pre-build CMeshBuild/CMeshBaseBuild/CMaterial state directly from the glTF JSON + buffers (no
+ * assimp — the extras and the NeL reconstruction accessors are read from the document itself, per
+ * the max2gltf plan), then replay the same NL3D build calls the direct .max exporter runs. Output
+ * .shape files are byte-comparable with the direct route's.
  *
  * Artist-authored glTF without nel_* extras (or with --no-nel-extras) keeps going through the
  * assimp route in mesh_utils.cpp.
@@ -43,23 +43,71 @@
 #include "../nel_scene_props/scene_props.h"
 
 struct CMeshUtilsSettings;
+class IMeshUtilsFileAccess;
 
 namespace NLGLTF {
 class CJsonValue;
 }
 
-/// Is this file a nel-extras glTF (extension .gltf and asset.extras.nel_source present)?
+/// What a file is to the exports of a glTF. mesh_export (exportScene), the material editor's load and its Export
+/// Scene decide by this one check (checkNelGltfBytes).
+enum TNelGltfMark
+{
+	/// Not a glTF (its name is neither .gltf nor .glb), or a glTF whose JSON has no mark of the .max converter: the
+	/// import of another tool's model (assimp)
+	NelGltfNotMarked,
+	/// A glTF whose JSON carries the mark of the .max converter (asset.extras.nel_source): the exact route
+	/// (exportNelGltfScene), whatever else is wrong with the file
+	NelGltfMarked,
+	/// A glTF whose JSON cannot be read (the file cannot be opened, its JSON is not found or does not parse): whether
+	/// it has the mark cannot be told. It goes on to the import of another tool's model, which refuses it in its words
+	NelGltfUnknown
+};
+
+/// What checkNelGltfBytes tells of a file.
+struct SNelGltfCheck
+{
+	TNelGltfMark Mark;
+	/// NelGltfUnknown: why the JSON cannot be read. NelGltfMarked: why the exact route cannot read the file (its
+	/// container, its buffers), with the remedy; empty when it reads it.
+	std::string Problem;
+	/// NelGltfMarked: the name does not fit the bytes (a binary glTF named .gltf, a glTF text named .glb), with what
+	/// the route does and the remedy; empty when it fits. The route goes by the bytes.
+	std::string NameMismatch;
+	/// NelGltfMarked: what the exact route reads in a way the format does not quite give, each with what it reads and
+	/// the remedy (a binary chunk or a buffer file longer than its buffer by more than the padding of a chunk: the bytes
+	/// of the buffer are read; a binary chunk no buffer is). The route says them as warnings.
+	std::vector<std::string> Warnings;
+
+	SNelGltfCheck()
+	    : Mark(NelGltfNotMarked)
+	{
+	}
+};
+
+/// Checks a glTF whose bytes the caller has read: the mark by its JSON, found as the import of another tool's model
+/// finds it; for a marked file its container and the buffers its bufferViews name by the rules of the exact route,
+/// which reads such a buffer as a file beside the glTF, a base64 data URI, or the binary chunk of a .glb (its first
+/// buffer when that has no "uri"); a buffer no view names is not looked at. The files the buffers name are looked for
+/// and their sizes checked, not read; through \a access when it is given (a file it refuses is not looked at: the
+/// import that reads the model through the same rule says why).
+void checkNelGltfBytes(const std::string &filePath, const std::string &bytes, SNelGltfCheck &check, const IMeshUtilsFileAccess *access = NULL);
+/// The same of the file on disk: a file that cannot be read is NelGltfUnknown.
+void checkNelGltfFile(const std::string &filePath, SNelGltfCheck &check);
+/// Whether the exact route takes the file (checkNelGltfFile tells NelGltfMarked).
 bool isNelGltfFile(const std::string &filePath);
 
 /// Export the nel-extras glTF to .shape files. Returns EXIT_SUCCESS / EXIT_FAILURE. Each value the export takes from the
-/// file is checked before it is used: a file with a value that fails a check is refused whole, with an ERROR line that
-/// names the place of the value in the file, the value and its limit, and none of its outputs is written (each output is
-/// written as it is made to a temporary file beside its place, and they take their places once the whole file is read).
-/// A file that cannot be written and a node whose shape the build cannot make or the export does not write (its name, a
-/// property changed since the conversion, the numbers of an MRM, the trail of a remanence) are errors of their own (an
-/// ERROR line each, with the place), and the export goes on with the others; the classes the route leaves out as the
-/// direct exporter does (the converter's nel_skip_class, a skinned mesh past the vertex limit, a node without a mesh) are
-/// said by the SKIP and SKIPCLASS lines and are not errors.
+/// file is checked before it is used: a file with a value that fails a check, or whose container or buffers cannot be
+/// read, is refused whole, with an ERROR line that says why (the place of the value in the file, the value and its
+/// limit), and none of its outputs is written (each output is written as it is made to a temporary file beside its
+/// place, and they take their places once the whole file is read; the bytes of a file the buffers name are read once,
+/// however many buffers name it, and a failed allocation of them is such a refusal); what SNelGltfCheck::Warnings tells
+/// is said as WARNING lines. A file that cannot be written and a node whose shape the build cannot make or the export
+/// does not write (its name, a property changed since the conversion, the numbers of an MRM, the trail of a remanence)
+/// are errors of their own (an ERROR line each, with the place), and the export goes on with the others; the classes
+/// the route leaves out as the direct exporter does (the converter's nel_skip_class, a skinned mesh past the vertex
+/// limit, a node without a mesh) are said by the SKIP and SKIPCLASS lines and are not errors.
 int exportNelGltfScene(const CMeshUtilsSettings &settings);
 
 /// The outputs of the export of a .max file that a nel-extras glTF holds as the bytes written at its conversion

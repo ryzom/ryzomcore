@@ -1,0 +1,854 @@
+/**
+ * \file ut_mesh_utils_glb.test.cpp
+ * \brief The route of a glTF of the .max converter in mesh_utils whatever its container: the one check that tells a
+ * marked file (checkNelGltfBytes), .glb twins of converter files that export what their .gltf exports, the buffers
+ * the exact route reads (files, base64 data URIs, the binary chunk of a .glb, further buffers), the files it
+ * refuses with the reason, and a name that does not fit the bytes.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026 by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE. If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <gtest/gtest.h>
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/base64.h>
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
+#include <nel/misc/path.h>
+// (mesh_utils.h holds smart pointers of shapes)
+#include <nel/3d/shape.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <map>
+#include <new>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "../3d/mesh_utils/gltf_nel_scene.h"
+#include "../3d/mesh_utils/mesh_utils.h"
+#include "../3d/nel_gltf/gltf_json_patch.h"
+#include "../3d/nel_gltf/json_value.h"
+#include "ut_glb_pack.h"
+#include "ut_pipeline_scratch.h"
+
+using NLUTPIPELINE::CScratchDir;
+
+// ---------------------------------------------------------------------------------------------
+// The memory the program holds, for the tests of what the exact route reads: the global allocation functions are
+// replaced for the whole test program. They hand out what malloc gives, count the bytes held and the most held at once,
+// and refuse an allocation from a size on while a test asks for that (s_RefuseFrom, 0: none).
+
+namespace {
+
+std::atomic<size_t> s_Held(0);
+std::atomic<size_t> s_MostHeld(0);
+std::atomic<size_t> s_RefuseFrom(0);
+
+// (the size before the block, in a header that keeps the alignment malloc gives)
+const size_t s_Header = 16;
+
+} // namespace
+
+void *operator new(size_t size)
+{
+	const size_t refuse = s_RefuseFrom.load();
+	if (refuse && size >= refuse)
+		throw std::bad_alloc();
+	void *block = malloc(size + s_Header);
+	if (!block)
+		throw std::bad_alloc();
+	*(size_t *)block = size;
+	const size_t held = s_Held.fetch_add(size) + size;
+	size_t most = s_MostHeld.load();
+	while (held > most && !s_MostHeld.compare_exchange_weak(most, held))
+	{
+	}
+	return (char *)block + s_Header;
+}
+
+void operator delete(void *p) noexcept
+{
+	if (!p)
+		return;
+	void *block = (char *)p - s_Header;
+	s_Held.fetch_sub(*(size_t *)block);
+	free(block);
+}
+
+void *operator new[](size_t size)
+{
+	return operator new(size);
+}
+
+void operator delete[](void *p) noexcept
+{
+	operator delete(p);
+}
+
+void operator delete(void *p, size_t) noexcept
+{
+	operator delete(p);
+}
+
+void operator delete[](void *p, size_t) noexcept
+{
+	operator delete(p);
+}
+
+void *operator new(size_t size, const std::nothrow_t &) noexcept
+{
+	try
+	{
+		return operator new(size);
+	}
+	catch (const std::bad_alloc &)
+	{
+		return nullptr;
+	}
+}
+
+void *operator new[](size_t size, const std::nothrow_t &) noexcept
+{
+	try
+	{
+		return operator new(size);
+	}
+	catch (const std::bad_alloc &)
+	{
+		return nullptr;
+	}
+}
+
+void operator delete(void *p, const std::nothrow_t &) noexcept
+{
+	operator delete(p);
+}
+
+void operator delete[](void *p, const std::nothrow_t &) noexcept
+{
+	operator delete(p);
+}
+
+namespace {
+
+// One triangle: positions, normals, indices (uint16, padded): 80 bytes
+const char *const s_Triangle = "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAABAAIAAAA=";
+
+/// A glTF of one triangle node; assetExtras: the members of asset.extras ("" for none), buffers: the "buffers" array,
+/// moreViews: bufferViews after the three of the triangle (each with a comma before it)
+std::string triangleGltf(const std::string &assetExtras, const std::string &buffers, const std::string &moreViews = std::string())
+{
+	return "{\"asset\":{\"version\":\"2.0\"" + (assetExtras.empty() ? std::string() : ",\"extras\":{" + assetExtras + "}")
+	    + "},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"Tri\",\"mesh\":0}],"
+	      "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":2}]}],"
+	      "\"buffers\":"
+	    + buffers
+	    + ",\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},"
+	      "{\"buffer\":0,\"byteOffset\":72,\"byteLength\":6}"
+	    + moreViews
+	    + "],"
+	      "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},"
+	      "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+	      "{\"bufferView\":2,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}]}";
+}
+
+std::string dataUri(const std::string &base64)
+{
+	return "{\"byteLength\":80,\"uri\":\"data:application/octet-stream;base64," + base64 + "\"}";
+}
+
+const char *const s_Marked = "\"nel_source\":\"a.max\"";
+
+/// The files under a folder, by their path relative to it, with their bytes
+std::map<std::string, std::string> filesUnder(const std::string &dir)
+{
+	std::map<std::string, std::string> out;
+	std::vector<std::string> files;
+	if (NLMISC::CFile::isDirectory(dir))
+		NLMISC::CPath::getPathContent(dir, true, false, true, files, nullptr, true);
+	for (const std::string &f : files)
+	{
+		std::string bytes;
+		NLUTGLB::readFileBytes(f, bytes);
+		out[f.substr(dir.size())] = bytes;
+	}
+	return out;
+}
+
+/// Settings that write every output of the exact route into folders of their own under out
+CMeshUtilsSettings exportSettings(const std::string &source, const std::string &out)
+{
+	CMeshUtilsSettings s;
+	s.SourceFilePath = source;
+	s.DestinationDirectoryPath = out + "shape/";
+	s.ShapeCoarseDirectoryPath = out + "coarse/";
+	s.IGDirectoryPath = out + "ig/";
+	s.AnimDirectoryPath = out + "anim/";
+	s.ShapeAnimDirectoryPath = out + "shape_anim/";
+	s.ZoneDirectoryPath = out + "zone/";
+	return s;
+}
+
+/// exportScene with its stderr
+int exportCaptured(const CMeshUtilsSettings &settings, std::string &err)
+{
+	testing::internal::CaptureStderr();
+	const int ret = exportScene(settings);
+	err = testing::internal::GetCapturedStderr();
+	return ret;
+}
+
+/// The lines of a text that start with prefix
+std::vector<std::string> linesStartingWith(const std::string &text, const std::string &prefix)
+{
+	std::vector<std::string> lines, out;
+	NLMISC::explode(text, std::string("\n"), lines, true);
+	for (const std::string &l : lines)
+		if (l.compare(0, prefix.size(), prefix) == 0)
+			out.push_back(l);
+	return out;
+}
+
+/// The glTF files of the .max converter in NEL_GLTF_SAMPLE_DIR with their sizes, smallest first; empty without it
+std::vector<std::pair<size_t, std::string>> converterSamples()
+{
+	std::vector<std::pair<size_t, std::string>> out;
+	const char *dir = getenv("NEL_GLTF_SAMPLE_DIR");
+	if (!dir || !*dir)
+		return out;
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(dir, true, false, true, files, nullptr, true);
+	for (const std::string &f : files)
+		if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(f)) == "gltf")
+			out.push_back(std::make_pair((size_t)NLMISC::CFile::getFileSize(f), f));
+	std::sort(out.begin(), out.end());
+	return out;
+}
+
+/// Copies a converter glTF and the .bin it names into a folder; the copy's path
+std::string copyConverterFile(const std::string &gltf, const std::string &folder)
+{
+	NLMISC::CFile::createDirectoryTree(folder);
+	const std::string copy = folder + NLMISC::CFile::getFilename(gltf);
+	NLMISC::CFile::copyFile(copy, gltf);
+	std::string text, uri, without, error;
+	NLUTGLB::readFileBytes(gltf, text);
+	if (NLUTGLB::gltfTextWithoutBufferUri(text, uri, without, error))
+		NLMISC::CFile::copyFile(folder + uri, NLMISC::CFile::getPath(gltf) + uri);
+	return copy;
+}
+
+/// The text of a converter glTF with its "buffers" array replaced, and when allToSecond every bufferView on the second
+/// buffer (the converter writes them all on the first). False with the reason for a text not laid out so.
+bool withBuffers(const std::string &gltfText, const std::string &buffers, bool allToSecond, std::string &out, std::string &error)
+{
+	std::string uri, without;
+	if (!NLUTGLB::gltfTextWithoutBufferUri(gltfText, uri, without, error))
+		return false;
+	const std::string::size_type begin = gltfText.find("\"buffers\":[");
+	const std::string::size_type end = begin == std::string::npos ? begin : gltfText.find(']', begin);
+	if (end == std::string::npos || gltfText.find("\"buffers\":[", begin + 1) != std::string::npos)
+	{
+		error = "the text has not one \"buffers\" array";
+		return false;
+	}
+	out = gltfText.substr(0, begin) + "\"buffers\":" + buffers + gltfText.substr(end + 1);
+	if (!allToSecond)
+		return true;
+	// (a bufferView holds no array: the first ']' ends the array of them)
+	const std::string::size_type views = out.find("\"bufferViews\":[");
+	const std::string::size_type viewsEnd = views == std::string::npos ? views : out.find(']', views);
+	if (viewsEnd == std::string::npos)
+	{
+		error = "the text has no \"bufferViews\" array";
+		return false;
+	}
+	std::string array = out.substr(views, viewsEnd - views);
+	for (std::string::size_type at = array.find("\"buffer\":0"); at != std::string::npos; at = array.find("\"buffer\":0", at))
+		array.replace(at, 10, "\"buffer\":1");
+	out = out.substr(0, views) + array + out.substr(viewsEnd);
+	NLGLTF::CJsonValue root;
+	if (!root.parse(out, &error))
+		return false;
+	const NLGLTF::CJsonValue *list = root.get("bufferViews");
+	for (size_t i = 0; list && i < list->size(); ++i)
+	{
+		if (list->at(i)->getInt("buffer", -1) != 1)
+		{
+			error = NLMISC::toString("bufferView %u is not on the second buffer", (uint)i);
+			return false;
+		}
+	}
+	return true;
+}
+
+class CUTMeshUtilsGlb : public testing::Test
+{
+protected:
+	CUTMeshUtilsGlb()
+	    : m_Scratch("mesh_utils_glb")
+	{
+	}
+
+	CScratchDir m_Scratch;
+};
+
+} // namespace
+
+TEST_F(CUTMeshUtilsGlb, TheCheckTellsTheMarkByTheJsonAlone)
+{
+	const std::string bin = NLMISC::base64::decode(s_Triangle);
+	ASSERT_EQ(80u, bin.size());
+	const std::string marked = triangleGltf(s_Marked, "[" + dataUri(s_Triangle) + "]");
+	const std::string glbJson = triangleGltf(s_Marked, "[{\"byteLength\":80}]");
+	const std::string glbRemedy = "Make the .glb again from the .gltf and the .bin the converter wrote (the .bin as its binary chunk, the buffer without a \"uri\"), "
+	                              "or export those";
+	struct SCase
+	{
+		const char *Name;
+		std::string Bytes;
+		TNelGltfMark Mark;
+		std::string Problem; // "" for none
+		const char *Mismatch; // "" for none
+		std::string Warning; // "" for none
+	};
+	const SCase cases[] = {
+		{ "plain.gltf", triangleGltf("", "[" + dataUri(s_Triangle) + "]"), NelGltfNotMarked, "", "", "" },
+		{ "plain.glb", NLUTGLB::glbOf(triangleGltf("", "[{\"byteLength\":80}]"), bin), NelGltfNotMarked, "", "", "" },
+		{ "marked.gltf", marked, NelGltfMarked, "", "", "" },
+		{ "marked.glb", NLUTGLB::glbOf(glbJson, bin), NelGltfMarked, "", "", "" },
+		// the name admits the file, the bytes say what it is
+		{ "marked.obj", marked, NelGltfNotMarked, "", "", "" },
+		{ "MARKED.GLB", NLUTGLB::glbOf(glbJson, bin), NelGltfMarked, "", "", "" },
+		{ "binary.gltf", NLUTGLB::glbOf(glbJson, bin), NelGltfMarked, "", "it is a binary glTF (a .glb) named .gltf: it is read as the .glb it is. Rename it to .glb", "" },
+		{ "text.glb", marked, NelGltfMarked, "", "it is a glTF text named .glb: it is read as the .gltf it is, with the buffers it names. Rename it to .gltf", "" },
+		// what cannot be read once the mark is read is the problem of a marked file
+		{ "nobin.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"nobin.bin\"}]"), NelGltfMarked,
+		    "buffer 0 is the file '" + m_Scratch.dir() + "nobin.bin', which is not there: put the .bin the converter wrote beside the file", "", "" },
+		// a buffer no view names is not looked at
+		{ "unnamed.gltf", triangleGltf(s_Marked, "[" + dataUri(s_Triangle) + ",{\"byteLength\":80,\"uri\":\"nobin.bin\"},4]"), NelGltfMarked, "", "", "" },
+		// what is read in a way the format does not quite give: read, with a warning
+		{ "longchunk.glb", NLUTGLB::glbOfChunks(NLUTGLB::glbChunk(0x4E4F534A, glbJson + std::string((4 - glbJson.size() % 4) % 4, ' ')) + NLUTGLB::glbChunk(0x004E4942, bin + std::string(8, '\0'))),
+		    NelGltfMarked, "", "", "the binary chunk of the .glb has 88 bytes and buffer 0 80: the first 80 are read (the chunk is the buffer, padded to four bytes). " + glbRemedy },
+		{ "uri_and_chunk.glb", NLUTGLB::glbOf(triangleGltf(s_Marked, "[" + dataUri(s_Triangle) + "]"), bin), NelGltfMarked, "", "",
+		    "the first buffer of the .glb names a data URI, so its binary chunk is not read: the binary chunk is the first buffer when that has no \"uri\". " + glbRemedy },
+		// the JSON cannot be read: nobody can tell
+		{ "broken.gltf", "{\"asset\":{\"extras\":{\"nel_source\":\"a.max\"}", NelGltfUnknown, "", "", "" },
+		{ "broken.glb", NLUTGLB::glbOf("{\"asset\":{\"extras\":{\"nel_source\":", bin), NelGltfUnknown, "", "", "" },
+		{ "cut.glb", NLUTGLB::glbOf(glbJson, bin).substr(0, 40), NelGltfUnknown, "", "", "" },
+	};
+	for (const SCase &c : cases)
+	{
+		SCOPED_TRACE(c.Name);
+		SNelGltfCheck check;
+		checkNelGltfBytes(m_Scratch.dir() + c.Name, c.Bytes, check);
+		EXPECT_EQ(c.Mark, check.Mark) << check.Problem;
+		if (c.Mark == NelGltfUnknown)
+			EXPECT_FALSE(check.Problem.empty()) << "the reason it cannot be told";
+		else
+			EXPECT_EQ(c.Problem, check.Problem);
+		EXPECT_EQ(std::string(c.Mismatch), check.NameMismatch);
+		EXPECT_EQ(c.Warning.empty() ? std::vector<std::string>() : std::vector<std::string>(1, c.Warning), check.Warnings);
+		// the file on disk is told the same
+		m_Scratch.write(c.Name, c.Bytes);
+		SNelGltfCheck onDisk;
+		checkNelGltfFile(m_Scratch.dir() + c.Name, onDisk);
+		EXPECT_EQ(check.Mark, onDisk.Mark);
+		EXPECT_EQ(check.Problem, onDisk.Problem);
+		EXPECT_EQ(c.Mark == NelGltfMarked, isNelGltfFile(m_Scratch.dir() + c.Name));
+	}
+	// a file that cannot be read cannot be told
+	SNelGltfCheck missing;
+	checkNelGltfFile(m_Scratch.dir() + "missing.glb", missing);
+	EXPECT_EQ(NelGltfUnknown, missing.Mark);
+	EXPECT_EQ("the file cannot be opened for reading", missing.Problem);
+}
+
+namespace {
+
+/// A rule that refuses every file
+class CRefuseAll : public IMeshUtilsFileAccess
+{
+public:
+	bool allowFile(const std::string &path, std::string &reason) const override
+	{
+		m_Asked.push_back(path);
+		reason = "refused";
+		return false;
+	}
+	mutable std::vector<std::string> m_Asked;
+};
+
+} // namespace
+
+TEST_F(CUTMeshUtilsGlb, TheCheckLooksAtNoFileTheRuleRefuses)
+{
+	// the buffer a .gltf names is looked for through the rule of the caller (the editor's), and only through it
+	const std::string text = triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"elsewhere.bin\"}]");
+	CRefuseAll rule;
+	SNelGltfCheck check;
+	checkNelGltfBytes(m_Scratch.dir() + "a.gltf", text, check, &rule);
+	EXPECT_EQ(NelGltfMarked, check.Mark);
+	EXPECT_EQ("", check.Problem) << "a file the rule refuses is not looked at: the import says why";
+	ASSERT_EQ(1u, rule.m_Asked.size());
+	EXPECT_EQ(m_Scratch.dir() + "elsewhere.bin", rule.m_Asked[0]);
+	checkNelGltfBytes(m_Scratch.dir() + "a.gltf", text, check);
+	EXPECT_NE(std::string::npos, check.Problem.find("which is not there")) << check.Problem;
+}
+
+TEST_F(CUTMeshUtilsGlb, AGlbTwinOfConverterFilesExportsWhatTheGltfExports)
+{
+	const std::vector<std::pair<size_t, std::string>> samples = converterSamples();
+	if (samples.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	// the smallest files, and the smallest under 3 MB that holds each kind of output the file keeps as bytes
+	std::vector<std::string> chosen;
+	for (size_t i = 0; i < samples.size() && i < 6; ++i)
+		chosen.push_back(samples[i].second);
+	const char *kinds[] = { "nel_vertices", "nel_igs", "nel_cmbs", "nel_skel", "nel_anim", "nel_lmscene", "nel_zones", "nel_vegets", "nel_clods",
+		"nel_pacs_prim", "nel_shape_anims" };
+	for (const char *kind : kinds)
+	{
+		const std::string key = std::string("\"") + kind + "\":";
+		for (const std::pair<size_t, std::string> &s : samples)
+		{
+			if (s.first > 3000000)
+				break;
+			std::string text;
+			if (!NLUTGLB::readFileBytes(s.second, text) || text.find(key) == std::string::npos)
+				continue;
+			if (std::find(chosen.begin(), chosen.end(), s.second) == chosen.end())
+				chosen.push_back(s.second);
+			break;
+		}
+	}
+	uint shapes = 0, files = 0;
+	for (size_t i = 0; i < chosen.size(); ++i)
+	{
+		SCOPED_TRACE(chosen[i]);
+		const std::string folder = m_Scratch.mkdir(NLMISC::toString("twin%u", (uint)i));
+		const std::string gltf = copyConverterFile(chosen[i], folder);
+		const std::string glb = folder + NLMISC::CFile::getFilenameWithoutExtension(gltf) + "_twin.glb";
+		std::string error;
+		ASSERT_TRUE(NLUTGLB::packGltfFile(gltf, glb, error)) << error;
+		// the container holds the .bin as its binary chunk, byte for byte
+		{
+			std::string bytes, text, uri, without, bin;
+			ASSERT_TRUE(NLUTGLB::readFileBytes(glb, bytes));
+			NLGLTF::SGlbChunks chunks;
+			ASSERT_TRUE(NLGLTF::readGlbChunks(bytes, chunks, error)) << error;
+			ASSERT_TRUE(NLUTGLB::readFileBytes(gltf, text));
+			ASSERT_TRUE(NLUTGLB::gltfTextWithoutBufferUri(text, uri, without, error)) << error;
+			ASSERT_TRUE(NLUTGLB::readFileBytes(folder + uri, bin));
+			ASSERT_TRUE(chunks.HasBin);
+			EXPECT_EQ(bin, bytes.substr(chunks.BinBegin, bin.size()));
+		}
+		ASSERT_TRUE(isNelGltfFile(glb));
+		std::string errGltf, errGlb;
+		const int retGltf = exportCaptured(exportSettings(gltf, folder + "out_gltf/"), errGltf);
+		const int retGlb = exportCaptured(exportSettings(glb, folder + "out_glb/"), errGlb);
+		EXPECT_EQ(retGltf, retGlb) << errGltf << "\n----\n"
+		                           << errGlb;
+		const std::map<std::string, std::string> a = filesUnder(folder + "out_gltf/");
+		const std::map<std::string, std::string> b = filesUnder(folder + "out_glb/");
+		EXPECT_EQ(a.size(), b.size());
+		for (const std::pair<const std::string, std::string> &f : a)
+		{
+			std::map<std::string, std::string>::const_iterator other = b.find(f.first);
+			if (other == b.end())
+			{
+				ADD_FAILURE() << f.first << " is not written from the .glb";
+				continue;
+			}
+			EXPECT_TRUE(f.second == other->second) << f.first << " differs";
+			++files;
+			if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(f.first)) == "shape")
+				++shapes;
+		}
+		// the errors the route tells are those of the file, with its own path
+		std::string expected = errGltf;
+		for (std::string::size_type at = expected.find(gltf); at != std::string::npos; at = expected.find(gltf, at + glb.size()))
+			expected.replace(at, gltf.size(), glb);
+		EXPECT_EQ(linesStartingWith(expected, "ERROR:"), linesStartingWith(errGlb, "ERROR:"));
+		NLUTPIPELINE::removeTree(folder);
+	}
+	EXPECT_LE(10u, chosen.size());
+	EXPECT_LT(10u, files);
+	EXPECT_LT(0u, shapes);
+	RecordProperty("twins", (int)chosen.size());
+	RecordProperty("files", (int)files);
+}
+
+TEST_F(CUTMeshUtilsGlb, TheExactRouteReadsEveryLayoutOfTheBuffers)
+{
+	const std::vector<std::pair<size_t, std::string>> samples = converterSamples();
+	if (samples.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	// the smallest file whose meshes the route builds from its buffer
+	std::string source;
+	for (const std::pair<size_t, std::string> &s : samples)
+	{
+		std::string text;
+		if (s.first < 200000 && NLUTGLB::readFileBytes(s.second, text) && text.find("\"nel_vertices\":") != std::string::npos)
+		{
+			source = s.second;
+			break;
+		}
+	}
+	ASSERT_FALSE(source.empty()) << "no file of the sample under 200 KB has meshes";
+	const std::string folder = m_Scratch.mkdir("layouts");
+	const std::string gltf = copyConverterFile(source, folder);
+	std::string text, uri, without, bin, error;
+	ASSERT_TRUE(NLUTGLB::readFileBytes(gltf, text));
+	ASSERT_TRUE(NLUTGLB::gltfTextWithoutBufferUri(text, uri, without, error)) << error;
+	ASSERT_TRUE(NLUTGLB::readFileBytes(folder + uri, bin));
+	NLMISC::CFile::copyFile(folder + "second.bin", folder + uri);
+	const std::string length = NLMISC::toString((uint)bin.size());
+	const std::string small = "{\"byteLength\":4,\"uri\":\"data:application/octet-stream;base64,AAAAAA==\"}";
+	const std::string dataBuffer = "{\"byteLength\":" + length + ",\"uri\":\"data:application/gltf-buffer;base64," + NLMISC::base64::encode(bin) + "\"}";
+	const std::string glbRemedy = "Make the .glb again from the .gltf and the .bin the converter wrote (the .bin as its binary chunk, the buffer without a \"uri\"), "
+	                              "or export those";
+	struct SLayout
+	{
+		const char *Name;
+		std::string Bytes;
+		std::string Warning; // the WARNING line of the file after its path, "" for none
+	};
+	std::vector<SLayout> layouts;
+	std::string variant;
+	// the buffer as a data URI
+	ASSERT_TRUE(withBuffers(text, "[" + dataBuffer + "]", false, variant, error)) << error;
+	layouts.push_back({ "data_uri.gltf", variant, "" });
+	// a second buffer that every bufferView reads, a file, beside a first one the export would read wrongly
+	ASSERT_TRUE(withBuffers(text, "[" + small + ",{\"byteLength\":" + length + ",\"uri\":\"second.bin\"}]", true, variant, error)) << error;
+	layouts.push_back({ "second_file.gltf", variant, "" });
+	// the same in a .glb: its binary chunk of four bytes the first buffer, the file the second
+	ASSERT_TRUE(withBuffers(text, "[{\"byteLength\":4},{\"byteLength\":" + length + ",\"uri\":\"second.bin\"}]", true, variant, error)) << error;
+	layouts.push_back({ "chunk_and_file.glb", NLUTGLB::glbOf(variant, std::string(4, '\0')), "" });
+	// a .glb whose first buffer has a "uri": the file or the data it names, and the binary chunk is not read
+	ASSERT_TRUE(withBuffers(text, "[{\"byteLength\":" + length + ",\"uri\":\"second.bin\"}]", false, variant, error)) << error;
+	layouts.push_back({ "uri_and_chunk.glb", NLUTGLB::glbOf(variant, std::string(8, '\0')),
+	    "the first buffer of the .glb names 'second.bin', so its binary chunk is not read: the binary chunk is the first buffer when that has no \"uri\". "
+	        + glbRemedy });
+	ASSERT_TRUE(withBuffers(text, "[" + dataBuffer + "]", false, variant, error)) << error;
+	layouts.push_back({ "data_uri_and_chunk.glb", NLUTGLB::glbOf(variant, bin),
+	    "the first buffer of the .glb names a data URI, so its binary chunk is not read: the binary chunk is the first buffer when that has no \"uri\". "
+	        + glbRemedy });
+	// the packed twin, and the same under the names of the other kind
+	std::string twin;
+	ASSERT_TRUE(NLUTGLB::packGltfBytes(gltf, twin, error)) << error;
+	layouts.push_back({ "twin.glb", twin, "" });
+	layouts.push_back({ "twin_binary.gltf", twin, "it is a binary glTF (a .glb) named .gltf: it is read as the .glb it is. Rename it to .glb" });
+	layouts.push_back({ "text.glb", text, "it is a glTF text named .glb: it is read as the .gltf it is, with the buffers it names. Rename it to .gltf" });
+	// a binary chunk, and a buffer file, longer than the buffer by more than the padding of a chunk: the bytes of the
+	// buffer, as the glTF readers take them, with a warning
+	{
+		std::string json, chunkBin;
+		NLGLTF::SGlbChunks chunks;
+		ASSERT_TRUE(NLGLTF::readGlbChunks(twin, chunks, error)) << error;
+		json = twin.substr(chunks.JsonBegin, chunks.JsonEnd - chunks.JsonBegin);
+		chunkBin = twin.substr(chunks.BinBegin, chunks.BinEnd - chunks.BinBegin);
+		const std::string longer = chunkBin + std::string(8, '\0');
+		layouts.push_back({ "long_chunk.glb", NLUTGLB::glbOfChunks(NLUTGLB::glbChunk(0x4E4F534A, json) + NLUTGLB::glbChunk(0x004E4942, longer)),
+		    NLMISC::toString("the binary chunk of the .glb has %u bytes and buffer 0 %u: the first %u are read (the chunk is the buffer, padded to four bytes). ",
+		        (uint)longer.size(), (uint)bin.size(), (uint)bin.size())
+		        + glbRemedy });
+	}
+	m_Scratch.write("layouts/long.bin", bin + std::string(8, 'x'));
+	ASSERT_TRUE(withBuffers(text, "[{\"byteLength\":" + length + ",\"uri\":\"long.bin\"}]", false, variant, error)) << error;
+	layouts.push_back({ "long_file.gltf", variant,
+	    NLMISC::toString("buffer 0 is the file '%slong.bin', which has %u bytes, and the buffer %u: the first %u are read. Put the .bin the converter wrote with "
+	                     "the file beside it",
+	        folder.c_str(), (uint)bin.size() + 8, (uint)bin.size(), (uint)bin.size()) });
+	std::string errGltf;
+	ASSERT_EQ(EXIT_SUCCESS, exportCaptured(exportSettings(gltf, folder + "out_gltf/"), errGltf)) << errGltf;
+	const std::map<std::string, std::string> expected = filesUnder(folder + "out_gltf/");
+	ASSERT_FALSE(expected.empty());
+	for (const SLayout &l : layouts)
+	{
+		SCOPED_TRACE(l.Name);
+		const std::string path = m_Scratch.write("layouts/" + std::string(l.Name), l.Bytes);
+		const std::string out = folder + "out_" + NLMISC::CFile::getFilenameWithoutExtension(l.Name) + "/";
+		std::string err;
+		EXPECT_EQ(EXIT_SUCCESS, exportCaptured(exportSettings(path, out), err)) << err;
+		const std::map<std::string, std::string> got = filesUnder(out);
+		EXPECT_TRUE(got == expected) << "the outputs differ from those of the .gltf as the converter wrote it\n"
+		                             << err;
+		const std::vector<std::string> warnings = linesStartingWith(err, "WARNING: " + path + ": ");
+		EXPECT_EQ(l.Warning.empty() ? std::vector<std::string>() : std::vector<std::string>(1, "WARNING: " + path + ": " + l.Warning), warnings) << err;
+	}
+}
+
+TEST_F(CUTMeshUtilsGlb, AMarkedFileTheRouteCannotReadIsRefusedWithTheReason)
+{
+	const std::string bin = NLMISC::base64::decode(s_Triangle);
+	const std::string glbJson = triangleGltf(s_Marked, "[{\"byteLength\":80}]");
+	const std::string glbText = glbJson + std::string((4 - glbJson.size() % 4) % 4, ' ');
+	const std::string json = NLUTGLB::glbChunk(0x4E4F534A, glbText);
+	const std::string binChunk = NLUTGLB::glbChunk(0x004E4942, bin);
+	// (a fault the finder of the JSON text does not look for: a header that does not give the length of the file is
+	// one it refuses, and the mark of such a file cannot be told)
+	const std::string binPast = NLUTGLB::glbU32(84) + NLUTGLB::glbU32(0x004E4942) + bin;
+	m_Scratch.write("short.bin", bin.substr(0, 40));
+	struct SCase
+	{
+		const char *Name;
+		std::string Bytes;
+		const char *Reason;
+	};
+	const SCase cases[] = {
+		{ "binpast.glb", NLUTGLB::glbOfChunks(json + binPast), "the .glb container cannot be read: Chunk 2 of the .glb (type 0x004e4942, at byte" },
+		{ "twobins.glb", NLUTGLB::glbOfChunks(json + binChunk + binChunk), "the .glb container cannot be read: Chunk 3 of the .glb (at byte" },
+		{ "odd.glb", NLUTGLB::glbOfChunks(json + NLUTGLB::glbChunk(0x004E4942, bin.substr(0, 78))), "which is no multiple of four" },
+		{ "nochunk.glb", NLUTGLB::glbOfChunks(json), "buffer 0 has 80 bytes and no \"uri\", and the .glb has no binary chunk that holds it" },
+		{ "shortchunk.glb", NLUTGLB::glbOfChunks(json + NLUTGLB::glbChunk(0x004E4942, bin.substr(0, 76))), "the binary chunk of the .glb has 76 bytes and buffer 0 80" },
+		{ "second_nouri.glb", NLUTGLB::glbOf(triangleGltf(s_Marked, "[{\"byteLength\":80},{\"byteLength\":80}]", ",{\"buffer\":1,\"byteLength\":4}"), bin),
+		    "buffer 1 has 80 bytes and no \"uri\": only the first buffer of a .glb is its binary chunk" },
+		{ "nouri.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80}]"), "buffer 0 has 80 bytes and no \"uri\": a buffer of a .gltf is a file or a data URI" },
+		{ "notbase64.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"data:application/octet-stream,AAAA\"}]"), "buffer 0 is a data URI whose data is not in base64" },
+		{ "badchar.gltf", triangleGltf(s_Marked, "[" + dataUri("AAAA*AAA") + "]"), "the base64 data of buffer 0 has a character base64 does not use" },
+		{ "datalength.gltf", triangleGltf(s_Marked, "[{\"byteLength\":84,\"uri\":\"data:application/octet-stream;base64," + std::string(s_Triangle) + "\"}]"),
+		    "the data URI of buffer 0 holds 80 bytes, and its \"byteLength\" says 84" },
+		{ "missing.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"missing.bin\"}]"), "which is not there: put the .bin the converter wrote beside the file" },
+		{ "shortfile.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"short.bin\"}]"), "which has 40 bytes, and the buffer 80" },
+		{ "notarray.gltf", triangleGltf(s_Marked, "{\"byteLength\":80}"), "its \"buffers\" member is not an array" },
+		{ "urinumber.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":3}]"), "the \"uri\" of buffer 0 is not a text" },
+		// (a buffer a view names)
+		{ "notobject.gltf", triangleGltf(s_Marked, "[" + dataUri(s_Triangle) + ",3]", ",{\"buffer\":1,\"byteLength\":4}"),
+		    "buffer 1 is not an object. Write the file again with the converter" },
+	};
+	for (const SCase &c : cases)
+	{
+		SCOPED_TRACE(c.Name);
+		const std::string path = m_Scratch.write(c.Name, c.Bytes);
+		const std::string out = m_Scratch.dir() + "out_" + NLMISC::CFile::getFilenameWithoutExtension(c.Name) + "/";
+		std::string err;
+		EXPECT_EQ(EXIT_FAILURE, exportCaptured(exportSettings(path, out), err));
+		// one error, the route's, with the path, the reason and the remedy; nothing of another route, nothing written
+		const std::vector<std::string> errors = linesStartingWith(err, "ERROR:");
+		ASSERT_EQ(1u, errors.size()) << err;
+		EXPECT_EQ(0u, errors[0].find("ERROR: " + path + ": ")) << errors[0];
+		EXPECT_NE(std::string::npos, errors[0].find(c.Reason)) << errors[0];
+		const bool glb = NLMISC::toLowerAscii(NLMISC::CFile::getExtension(c.Name)) == "glb";
+		EXPECT_NE(std::string::npos, errors[0].find(glb ? "Make the .glb again from the .gltf and the .bin the converter wrote" : "the converter"))
+		    << errors[0];
+		EXPECT_TRUE(filesUnder(out).empty());
+	}
+}
+
+TEST_F(CUTMeshUtilsGlb, AFileWhoseJsonCannotBeReadGoesOnAsBefore)
+{
+	// whether it is the converter's cannot be told: said, and the route of another tool's model refuses it in its words
+	const std::string bin = NLMISC::base64::decode(s_Triangle);
+	const char *names[] = { "broken.gltf", "broken.glb" };
+	const std::string bytes[] = { "{\"asset\":{\"extras\":{\"nel_source\":\"a.max\"}", NLUTGLB::glbOf("{\"asset\":{\"extras\":{\"nel_source\":", bin) };
+	for (size_t i = 0; i < 2; ++i)
+	{
+		SCOPED_TRACE(names[i]);
+		const std::string path = m_Scratch.write(names[i], bytes[i]);
+		std::string err;
+		EXPECT_EQ(EXIT_FAILURE, exportCaptured(exportSettings(path, m_Scratch.dir() + "out/"), err));
+		const std::vector<std::string> warnings = linesStartingWith(err, "WARNING: " + path + ": whether it is a glTF of the .max converter cannot be told (");
+		EXPECT_EQ(1u, warnings.size()) << err;
+		EXPECT_NE(std::string::npos, err.find("ERROR: ")) << err;
+	}
+}
+
+TEST_F(CUTMeshUtilsGlb, AGlbWithoutTheMarkTakesTheRouteOfAnotherToolsModel)
+{
+	// unchanged: assimp reads it, and the build writes the shape of its node
+	const std::string bin = NLMISC::base64::decode(s_Triangle);
+	const std::string path = m_Scratch.write("plain.glb", NLUTGLB::glbOf(triangleGltf("", "[{\"byteLength\":80}]"), bin));
+	CMeshUtilsSettings settings;
+	settings.SourceFilePath = path;
+	settings.DestinationDirectoryPath = m_Scratch.mkdir("out");
+	std::string err;
+	EXPECT_EQ(EXIT_SUCCESS, exportCaptured(settings, err)) << err;
+	EXPECT_TRUE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + "Tri.shape")) << err;
+	EXPECT_TRUE(linesStartingWith(err, "WARNING: " + path).empty()) << err;
+	EXPECT_TRUE(linesStartingWith(err, "ERROR:").empty()) << err;
+	// and so is a marked one when the caller asks for that route (--no-nel-extras)
+	const std::string marked = m_Scratch.write("marked.glb", NLUTGLB::glbOf(triangleGltf(s_Marked, "[{\"byteLength\":80}]"), bin));
+	settings.SourceFilePath = marked;
+	settings.IgnoreNelExtras = true;
+	settings.DestinationDirectoryPath = m_Scratch.mkdir("out_marked");
+	EXPECT_EQ(EXIT_SUCCESS, exportCaptured(settings, err)) << err;
+	EXPECT_TRUE(NLMISC::CFile::fileExists(settings.DestinationDirectoryPath + "Tri.shape")) << err;
+}
+
+namespace {
+
+/// The smallest converter file of the sample whose meshes the route builds, copied into a folder of the scratch; its
+/// text in text. Empty without the sample.
+std::string meshSample(const CScratchDir &scratch, const std::string &folder, std::string &text)
+{
+	for (const std::pair<size_t, std::string> &s : converterSamples())
+	{
+		if (s.first < 200000 && NLUTGLB::readFileBytes(s.second, text) && text.find("\"nel_vertices\":") != std::string::npos)
+			return copyConverterFile(s.second, scratch.mkdir(folder));
+	}
+	return std::string();
+}
+
+/// The "buffers" entry a converter glTF has (its one buffer), as {"byteLength":N,"uri":"..."} with another uri;
+/// empty for a text not laid out so
+std::string bufferEntry(const std::string &gltfText, const std::string &uri)
+{
+	NLGLTF::CJsonValue root;
+	if (!root.parse(gltfText))
+		return std::string();
+	const NLGLTF::CJsonValue *buffers = root.get("buffers");
+	if (!buffers || !buffers->isArray() || buffers->size() != 1)
+		return std::string();
+	return NLMISC::toString("{\"byteLength\":%u,\"uri\":\"", (uint)buffers->at(0)->getInt("byteLength", 0)) + uri + "\"}";
+}
+
+/// The text of a converter glTF whose bufferViews (all on the first buffer, as the converter writes them) are spread
+/// over count buffers in turn: view v on buffer v % count
+std::string spreadViews(const std::string &gltfText, uint count)
+{
+	const std::string::size_type views = gltfText.find("\"bufferViews\":[");
+	// (a bufferView holds no array: the first ']' ends the array of them)
+	const std::string::size_type end = views == std::string::npos ? views : gltfText.find(']', views);
+	if (end == std::string::npos)
+		return std::string();
+	std::string array = gltfText.substr(views, end - views);
+	uint v = 0;
+	for (std::string::size_type at = array.find("\"buffer\":0"); at != std::string::npos; at = array.find("\"buffer\":0", at + 1), ++v)
+		array.replace(at, 10, NLMISC::toString("\"buffer\":%u", v % count));
+	return gltfText.substr(0, views) + array + gltfText.substr(end);
+}
+
+} // namespace
+
+TEST_F(CUTMeshUtilsGlb, ABufferNoViewNamesIsNotRead)
+{
+	// a buffer no bufferView names is not read, whatever it holds: the file exports what it exports without it
+	std::string text;
+	const std::string gltf = meshSample(m_Scratch, "unnamed", text);
+	if (gltf.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	std::string uri, without, error, errPlain;
+	ASSERT_TRUE(NLUTGLB::gltfTextWithoutBufferUri(text, uri, without, error)) << error;
+	const std::string converted = bufferEntry(text, uri);
+	ASSERT_FALSE(converted.empty());
+	ASSERT_EQ(EXIT_SUCCESS, exportCaptured(exportSettings(gltf, m_Scratch.dir() + "out_plain/"), errPlain)) << errPlain;
+	const std::map<std::string, std::string> expected = filesUnder(m_Scratch.dir() + "out_plain/");
+	ASSERT_FALSE(expected.empty());
+	const std::pair<const char *, const char *> unnamed[] = {
+		{ "missing", "{\"byteLength\":80,\"uri\":\"missing.bin\"}" },
+		{ "number", "3" },
+		{ "badbase64", "{\"byteLength\":80,\"uri\":\"data:application/octet-stream;base64,AA*A\"}" },
+		{ "nouri", "{\"byteLength\":80}" },
+		{ "folder", "{\"byteLength\":80,\"uri\":\".\"}" },
+	};
+	for (const std::pair<const char *, const char *> &u : unnamed)
+	{
+		SCOPED_TRACE(u.first);
+		std::string variant;
+		ASSERT_TRUE(withBuffers(text, "[" + converted + "," + u.second + "]", false, variant, error)) << error;
+		const std::string path = m_Scratch.write("unnamed/" + std::string(u.first) + ".gltf", variant);
+		const std::string out = m_Scratch.dir() + "out_" + u.first + "/";
+		std::string err;
+		EXPECT_EQ(EXIT_SUCCESS, exportCaptured(exportSettings(path, out), err)) << err;
+		EXPECT_TRUE(filesUnder(out) == expected) << err;
+		EXPECT_TRUE(linesStartingWith(err, "ERROR:").empty()) << err;
+		EXPECT_TRUE(linesStartingWith(err, "WARNING: " + path).empty()) << err;
+	}
+}
+
+TEST_F(CUTMeshUtilsGlb, AFileNamedByManyBuffersIsReadOnce)
+{
+	// buffers that name one file, in any spelling of its name, share its bytes, held once
+	std::string text;
+	const std::string gltf = meshSample(m_Scratch, "shared", text);
+	if (gltf.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	std::string uri, without, error, errPlain;
+	ASSERT_TRUE(NLUTGLB::gltfTextWithoutBufferUri(text, uri, without, error)) << error;
+	ASSERT_EQ(EXIT_SUCCESS, exportCaptured(exportSettings(gltf, m_Scratch.dir() + "out_plain/"), errPlain)) << errPlain;
+	const std::map<std::string, std::string> expected = filesUnder(m_Scratch.dir() + "out_plain/");
+	ASSERT_FALSE(expected.empty());
+	m_Scratch.mkdir("shared/sub");
+	std::vector<std::string> names = { uri, "./" + uri, "sub/../" + uri, "././" + uri };
+#ifdef NL_OS_WINDOWS
+	// (a system that ignores the case of the letters)
+	names.push_back(NLMISC::toUpperAscii(uri));
+#endif
+	std::string buffers = "[";
+	for (size_t i = 0; i < names.size(); ++i)
+		buffers += (i ? "," : "") + bufferEntry(text, names[i]);
+	std::string variant;
+	ASSERT_TRUE(withBuffers(text, buffers + "]", false, variant, error)) << error;
+	variant = spreadViews(variant, (uint)names.size());
+	ASSERT_FALSE(variant.empty());
+	const std::string path = m_Scratch.write("shared/spelled.gltf", variant);
+	std::string err;
+	EXPECT_EQ(EXIT_SUCCESS, exportCaptured(exportSettings(path, m_Scratch.dir() + "out_spelled/"), err)) << err;
+	EXPECT_TRUE(filesUnder(m_Scratch.dir() + "out_spelled/") == expected) << err;
+	EXPECT_TRUE(linesStartingWith(err, "ERROR:").empty()) << err;
+	// a file of 4 MB that 64 buffers name, each in another spelling and each named by a view: its bytes held once
+	const size_t size = 4 << 20;
+	std::string big = NLMISC::base64::decode(s_Triangle);
+	big.resize(size, '\0');
+	m_Scratch.write("shared/big.bin", big);
+	std::string many = "[", views;
+	std::string name = "big.bin";
+	for (uint i = 0; i < 64; ++i, name = "./" + name)
+	{
+		many += NLMISC::toString("%s{\"byteLength\":%u,\"uri\":\"", i ? "," : "", (uint)size) + name + "\"}";
+		if (i)
+			views += NLMISC::toString(",{\"buffer\":%u,\"byteLength\":4}", i);
+	}
+	const std::string manyPath = m_Scratch.write("shared/many.gltf", triangleGltf(s_Marked, many + "]", views));
+	const size_t before = s_Held.load();
+	s_MostHeld.store(before);
+	err.clear();
+	exportCaptured(exportSettings(manyPath, m_Scratch.dir() + "out_many/"), err);
+	const size_t most = s_MostHeld.load() - before;
+	EXPECT_LT(most, 2 * size) << most << " bytes held at once\n"
+	                          << err;
+	EXPECT_TRUE(linesStartingWith(err, "ERROR:").empty()) << err;
+	RecordProperty("most_held", (int)most);
+}
+
+TEST_F(CUTMeshUtilsGlb, AFileWhoseBytesCannotBeHeldInMemoryIsRefused)
+{
+	// an allocation that fails refuses the file, with the path and the size asked: the export goes on to its end
+	std::string big = NLMISC::base64::decode(s_Triangle);
+	big.resize(4 << 20, '\0');
+	m_Scratch.write("memory/big.bin", big);
+	const std::string path = m_Scratch.write("memory/big.gltf", triangleGltf(s_Marked, "[{\"byteLength\":4194304,\"uri\":\"big.bin\"}]"));
+	std::string err;
+	s_RefuseFrom.store(1 << 20);
+	const int ret = exportCaptured(exportSettings(path, m_Scratch.dir() + "out_memory/"), err);
+	s_RefuseFrom.store(0);
+	EXPECT_EQ(EXIT_FAILURE, ret);
+	EXPECT_EQ(std::vector<std::string>(1, "ERROR: " + path + ": buffer 0 is the file '" + m_Scratch.dir() + "memory/big.bin', whose 4194304 bytes cannot be held in memory: free memory (close other programs), then export again"),
+	    linesStartingWith(err, "ERROR:"))
+	    << err;
+}
+
+/* end of file */

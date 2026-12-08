@@ -320,6 +320,7 @@ endif ()
 require_test_target(nel_mesh_utils_test mesh_utils "WITH_ASSIMP (with the 3D tools)" "${NL_UT_ASSIMP}" "the tests of the assimp route")
 if (TARGET mesh_utils)
     add_test_executable(nel_mesh_utils_test
+            ut_mesh_utils_glb.test.cpp
             ut_mesh_utils_scene.test.cpp
             ut_nel_gltf_container.test.cpp
             ut_nel_gltf_json.test.cpp

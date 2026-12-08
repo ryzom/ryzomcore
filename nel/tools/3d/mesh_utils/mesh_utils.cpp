@@ -1220,17 +1220,38 @@ bool exportSceneFiles(CMeshUtilsScene &meshUtilsScene)
 
 int exportScene(const CMeshUtilsSettings &settings)
 {
-	// nel-extras glTF (max2gltf output): exact-tier import through the glTF JSON directly, no
-	// assimp — see gltf_nel_scene.h. --no-nel-extras forces the generic assimp route.
-	if (!settings.IgnoreNelExtras && isNelGltfFile(settings.SourceFilePath))
+	// nel-extras glTF (max2gltf output, or a .glb it was packed into): exact-tier import through the glTF JSON
+	// directly, no assimp — see gltf_nel_scene.h. A file with the mark takes it whatever else is wrong with it (the
+	// reason is told here); one whose JSON cannot be read goes on to the assimp route, which refuses it in its words.
+	// --no-nel-extras forces the generic assimp route. The exact route reads the files the glTF names as they are:
+	// settings.FileAccess is a rule of the assimp import only.
+	if (!settings.IgnoreNelExtras)
 	{
-		if (!settings.MaterialSidecarPaths.empty())
-			nlwarning("Materials sidecar ignored: '%s' carries nel_* extras (exact-tier import; materials ride in-file)",
-			    settings.SourceFilePath.c_str());
-		if (settings.ModelSidecar && NLMISC::CFile::fileExists(NLGLTF::nelSidecarPathOf(settings.SourceFilePath)))
-			nlwarning("NeL sidecar '%s' ignored: '%s' carries nel_* extras (exact-tier import; materials and nodes ride in-file)",
-			    NLGLTF::nelSidecarPathOf(settings.SourceFilePath).c_str(), settings.SourceFilePath.c_str());
-		return exportNelGltfScene(settings);
+		SNelGltfCheck check;
+		checkNelGltfFile(settings.SourceFilePath, check);
+		if (check.Mark == NelGltfMarked)
+		{
+			if (!check.NameMismatch.empty())
+				fprintf(stderr, "WARNING: %s: %s\n", settings.SourceFilePath.c_str(), check.NameMismatch.c_str());
+			if (!check.Problem.empty())
+			{
+				// (the route says its warnings when it reads the file; refused here, it does not)
+				for (size_t i = 0; i < check.Warnings.size(); ++i)
+					fprintf(stderr, "WARNING: %s: %s\n", settings.SourceFilePath.c_str(), check.Warnings[i].c_str());
+				fprintf(stderr, "ERROR: %s: %s\n", settings.SourceFilePath.c_str(), check.Problem.c_str());
+				return EXIT_FAILURE;
+			}
+			if (!settings.MaterialSidecarPaths.empty())
+				nlwarning("Materials sidecar ignored: '%s' carries nel_* extras (exact-tier import; materials ride in-file)",
+				    settings.SourceFilePath.c_str());
+			if (settings.ModelSidecar && NLMISC::CFile::fileExists(NLGLTF::nelSidecarPathOf(settings.SourceFilePath)))
+				nlwarning("NeL sidecar '%s' ignored: '%s' carries nel_* extras (exact-tier import; materials and nodes ride in-file)",
+				    NLGLTF::nelSidecarPathOf(settings.SourceFilePath).c_str(), settings.SourceFilePath.c_str());
+			return exportNelGltfScene(settings);
+		}
+		if (check.Mark == NelGltfUnknown)
+			fprintf(stderr, "WARNING: %s: whether it is a glTF of the .max converter cannot be told (%s): it is read as a model of another tool\n",
+			    settings.SourceFilePath.c_str(), check.Problem.c_str());
 	}
 
 	CMeshUtilsScene scene;

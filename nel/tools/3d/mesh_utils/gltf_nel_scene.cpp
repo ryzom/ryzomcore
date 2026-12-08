@@ -39,11 +39,14 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <list>
 #include <map>
+#include <new>
 #include <set>
 #include <string>
 #include <vector>
 
+#include <nel/misc/base64.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
@@ -58,6 +61,7 @@
 #include <nel/3d/index_buffer.h>
 
 #include "../nel_gltf/json_value.h"
+#include "../nel_gltf/gltf_json_patch.h"
 #include "../nel_gltf/gltf_material.h"
 #include "../nel_gltf/gltf_special_shape.h"
 #include "../nel_gltf/shape_export_bytes.h"
@@ -68,6 +72,19 @@
 
 #include "mesh_utils.h"
 #include "scene_context.h"
+
+// (last: what a buffer of a glTF names is asked of the system, see pathKind)
+#ifdef NL_OS_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
 
 using namespace NLMISC;
 using namespace NL3D;
@@ -85,78 +102,457 @@ std::string refusalOf(const std::string &problem)
 }
 
 // ---------------------------------------------------------------------------------------------
-// Document + accessor access (strict to what pipeline_max_export_gltf emits: one buffer with a
-// uri, one tightly-packed bufferView per accessor, no accessor byteOffset). Each member of the buffers, the views and
-// the accessors the reader takes is checked where it is taken (CJsonChecks: its type, its range, a view inside its
-// buffer, a count the view holds), and the first that fails refuses the file.
+// Document + accessor access (strict to what pipeline_max_export_gltf emits: one tightly-packed
+// bufferView per accessor, no accessor byteOffset). The file is a .gltf, whose buffers are files
+// beside it that its JSON names (the converter writes one) or base64 data URIs, or a .glb, whose
+// first buffer may be its binary chunk (a .gltf of the converter and its .bin packed into one
+// file). Which of the two is told by the bytes of the file (a .glb starts with its magic), as
+// every reader of a glTF here does; the name only admits the file (checkNelGltfBytes).
+
+// The bytes of a file, and their number in size; false when it cannot be opened. std::bad_alloc when they cannot be
+// held in memory.
+bool readFileBytes(const std::string &path, std::string &bytes, uint64 *size = NULL)
+{
+	bytes.clear();
+	CIFile f;
+	if (!f.open(path))
+		return false;
+	if (size)
+		*size = f.getFileSize();
+	bytes.resize(f.getFileSize());
+	if (!bytes.empty())
+		f.serialBuffer((uint8 *)&bytes[0], (uint)bytes.size());
+	return true;
+}
+
+// What to do with a .glb or a .gltf the export cannot read (the end of a reason)
+const char *const s_GlbRemedy = "Make the .glb again from the .gltf and the .bin the converter wrote (the .bin as its binary chunk, the buffer without a "
+                                "\"uri\"), or export those";
+const char *const s_GltfRemedy = "Write the file again with the converter";
+
+// The bytes of the base64 text of a data URI from begin on, their number in length; bytes NULL: the number alone. False
+// for a character base64 does not use, a '=' that is not at the end, or a text that ends inside a byte.
+bool decodeBase64(const std::string &text, size_t begin, std::string *bytes, uint64 &length)
+{
+	size_t end = text.size();
+	for (uint pad = 0; pad < 2 && end > begin && text[end - 1] == '='; ++pad)
+		--end;
+	for (size_t i = begin; i < end; ++i)
+	{
+		const char c = text[i];
+		if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/'))
+			return false;
+	}
+	if ((end - begin) % 4 == 1)
+		return false;
+	// (each four characters are three bytes, two or three at the end are one or two)
+	length = (uint64)(end - begin) * 3 / 4;
+	if (bytes)
+		*bytes = base64::decode(text.substr(begin, end - begin));
+	return true;
+}
+
+// What a path names, asked without opening it to read: nothing, a file, a folder, or something else (a device, a
+// pipe). For a file, identity is the same for every name of it (another spelling of the path, a link, a short name,
+// another case of the letters where the system ignores it), empty when the system cannot be asked.
+enum TPathKind
+{
+	PathMissing,
+	PathFile,
+	PathFolder,
+	PathOther
+};
+
+TPathKind pathKind(const std::string &path, std::string &identity)
+{
+	identity.clear();
+#ifdef NL_OS_WINDOWS
+	const std::wstring wide = NLMISC::utf8ToWide(path);
+	const DWORD attributes = GetFileAttributesW(wide.c_str());
+	if (attributes == INVALID_FILE_ATTRIBUTES)
+		return PathMissing;
+	if (attributes & FILE_ATTRIBUTE_DIRECTORY)
+		return PathFolder;
+	// (no access asked: the handle only names what is there, and nothing is read from a device)
+	const HANDLE handle
+	    = CreateFileW(wide.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+	if (handle == INVALID_HANDLE_VALUE)
+		return PathFile;
+	const DWORD type = GetFileType(handle);
+	BY_HANDLE_FILE_INFORMATION info;
+	const bool known = type == FILE_TYPE_DISK && GetFileInformationByHandle(handle, &info) != 0;
+	CloseHandle(handle);
+	if (type != FILE_TYPE_DISK)
+		return PathOther;
+	if (known)
+		identity = toString("%08x:%08x%08x", (uint)info.dwVolumeSerialNumber, (uint)info.nFileIndexHigh, (uint)info.nFileIndexLow);
+	return PathFile;
+#else
+	struct stat st;
+	if (stat(path.c_str(), &st) != 0)
+		return PathMissing;
+	if (S_ISDIR(st.st_mode))
+		return PathFolder;
+	if (!S_ISREG(st.st_mode))
+		return PathOther;
+	identity = toString("%" NL_I64 "u:%" NL_I64 "u", (uint64)st.st_dev, (uint64)st.st_ino);
+	return PathFile;
+#endif
+}
+
+// A uri in a reason: a data URI is not written out
+std::string uriInText(const std::string &uri)
+{
+	return uri.compare(0, 5, "data:") == 0 ? std::string("a data URI") : "'" + uri + "'";
+}
+
+// What to do when the bytes of a file or a buffer cannot be held in memory (the end of a reason)
+const char *const s_MemoryRemedy = "free memory (close other programs), then export again";
 
 struct SGltfDoc
 {
-	CJsonValue Json;
-	/// The bytes of the buffer the views read: the first of the buffers, as long as its byteLength
-	std::vector<uint8> Bin;
-	std::string Path;
+	/// A buffer of the file
+	struct SBuffer
+	{
+		/// A bufferView names it: it is read (one no view names is not looked at: nothing reads it)
+		bool Named;
+		/// Its bytes and their number (Data NULL for an empty buffer, and in a check, which reads none). The buffers
+		/// that name one file share its bytes.
+		const uint8 *Data;
+		uint64 Size;
 
+		SBuffer()
+		    : Named(false)
+		    , Data(NULL)
+		    , Size(0)
+		{
+		}
+	};
+	/// A file the buffers name: read once, however many of them name it and however they spell it
+	struct SFile
+	{
+		std::string Path;
+		/// The first buffer that names it (for the messages), its size, the most bytes a buffer takes of it, and the
+		/// buffers that name it
+		uint Buffer;
+		uint64 Size;
+		uint64 Length;
+		std::vector<uint> Buffers;
+
+		SFile()
+		    : Buffer(0)
+		    , Size(0)
+		    , Length(0)
+		{
+		}
+	};
+
+	CJsonValue Json;
+	/// The buffers, by their index in "buffers"
+	std::vector<SBuffer> Buffers;
+	std::string Path;
+	/// What the export reads in a way the format does not quite give (a binary chunk no buffer is, a binary chunk or a
+	/// buffer file longer than its buffer), each with the remedy
+	std::vector<std::string> Warnings;
+	/// For a check (read with withBuffers false): the rule for the files the buffers name. A file it refuses is not
+	/// looked at. NULL: any file is.
+	const IMeshUtilsFileAccess *Access;
+	/// The bytes of the file (loaded: the binary chunk of a .glb is read from them), and the bytes the buffers hold of
+	/// data URIs and of files (a file once)
+	std::string Bytes;
+	std::list<std::string> Held;
+
+	SGltfDoc()
+	    : Access(NULL)
+	{
+	}
+
+	// Reads the file and the buffers its views name. False with the reason and the remedy (the caller says the path).
 	bool load(const std::string &path, std::string *err)
 	{
 		Path = path;
-		std::string content;
+		uint64 size = 0;
+		try
 		{
-			CIFile f;
-			if (!f.open(path))
+			if (!readFileBytes(path, Bytes, &size))
 			{
-				if (err) *err = "cannot open " + path;
+				if (err) *err = "the file cannot be opened for reading: check that it is there and not locked";
 				return false;
 			}
-			content.resize(f.getFileSize());
-			if (!content.empty())
-				f.serialBuffer((uint8 *)&content[0], (uint)content.size());
 		}
-		if (!Json.parse(content, err))
+		catch (const std::bad_alloc &)
+		{
+			Bytes.clear();
+			if (err) *err = toString("its %" NL_I64 "u bytes cannot be held in memory: ", size) + s_MemoryRemedy;
 			return false;
-		// The buffer: the file the first of the buffers names, which the views read (the converter writes one, with its
-		// name and its length)
-		CJsonChecks checks;
-		const CJsonValue *buffers = checks.arrayOfObjects(&Json, "", "buffers", false);
-		const CJsonValue *buf = buffers ? buffers->at(0) : NULL;
-		const std::string place = jsonPlace("buffers", (size_t)0);
-		std::string uri;
-		sint64 byteLength = 0;
-		if (buf)
-		{
-			if (checks.text(buf, place, "uri", uri, true) && uri.empty())
-				checks.fail(jsonPlace(place, "uri"), *buf->get("uri"), "it names the file of the buffer");
-			checks.integer(buf, place, "byteLength", 0, 0xFFFFFFFF, byteLength, true);
 		}
-		// (an empty buffer is not read: a file of no mesh has one, and CIFile::open refuses a file of no byte)
-		if (checks.ok() && byteLength > 0)
+		return read(Bytes, true, err);
+	}
+
+	// The same of the bytes of the file at Path (loaded: Bytes, which the buffers may point into). withBuffers false:
+	// the files the buffers name are looked for and their sizes checked, not read (a check of the file).
+	bool read(const std::string &bytes, bool withBuffers, std::string *err)
+	{
+		Json.clear();
+		Buffers.clear();
+		Held.clear();
+		Warnings.clear();
+		std::string why;
+		const bool binary = NLGLTF::isGlbBytes(bytes);
+		NLGLTF::SGlbChunks chunks;
+		if (binary && !NLGLTF::readGlbChunks(bytes, chunks, why))
 		{
-			CIFile f;
-			if (!f.open(CFile::getPath(path) + uri))
-				checks.fail(jsonPlace(place, "uri"), *buf->get("uri"),
-				    "the file it names cannot be opened for reading: put the .bin the converter wrote beside the file, and check that it is not empty or locked");
-			else if ((uint64)f.getFileSize() < (uint64)byteLength)
-				checks.fail(jsonPlace(place, "byteLength"), *buf->get("byteLength"),
-				    NLMISC::toString("the file '%s' has %u bytes: put the .bin the converter wrote beside the file", printableText(uri).c_str(), (uint)f.getFileSize()));
-			else
+			if (err) *err = "the .glb container cannot be read: " + why + ". " + s_GlbRemedy;
+			return false;
+		}
+		if (!Json.parse(binary ? bytes.substr(chunks.JsonBegin, chunks.JsonEnd - chunks.JsonBegin) : bytes, &why) || !Json.isObject())
+		{
+			if (err)
+				*err = std::string(binary ? "the JSON chunk of the .glb" : "the JSON of the .gltf") + " cannot be read ("
+				    + (why.empty() ? std::string("it is not an object") : why) + "). " + (binary ? s_GlbRemedy : s_GltfRemedy);
+			Json.clear();
+			return false;
+		}
+		// The buffers: none (a file without meshes may have none), the one the converter writes, or more
+		const CJsonValue *buffers = Json.get("buffers");
+		if (!buffers)
+			return true;
+		if (!buffers->isArray())
+		{
+			if (err) *err = std::string("its \"buffers\" member is not an array. ") + (binary ? s_GlbRemedy : s_GltfRemedy);
+			return false;
+		}
+		Buffers.resize(buffers->size());
+		// (the format: the binary chunk is the first buffer when that has no "uri"; one that has one is what it names)
+		const CJsonValue *first = buffers->at(0);
+		const CJsonValue *firstUri = first && first->isObject() ? first->get("uri") : NULL;
+		if (binary && chunks.HasBin && firstUri && firstUri->isString())
+			Warnings.push_back("the first buffer of the .glb names " + uriInText(firstUri->asString())
+			    + ", so its binary chunk is not read: the binary chunk is the first buffer when that has no \"uri\". " + s_GlbRemedy);
+		// the buffers the views name (a buffer no view names is not read: nothing reads it)
+		const CJsonValue *views = Json.get("bufferViews");
+		for (size_t v = 0; views && views->isArray() && v < views->size(); ++v)
+		{
+			const CJsonValue *view = views->at(v);
+			const sint64 b = view->isObject() ? view->getInt("buffer", 0) : -1;
+			if (b >= 0 && (uint64)b < (uint64)Buffers.size())
+				Buffers[(size_t)b].Named = true;
+		}
+		std::map<std::string, SFile> files;
+		for (size_t b = 0; b < buffers->size(); ++b)
+		{
+			if (Buffers[b].Named && !readBuffer((uint)b, *buffers->at(b), binary, bytes, chunks, withBuffers, files, err))
 			{
-				try
-				{
-					Bin.resize((size_t)byteLength);
-					f.serialBuffer(&Bin[0], (uint)Bin.size());
-				}
-				catch (const std::exception &e)
-				{
-					Bin.clear();
-					checks.fail(jsonPlace(place, "uri"), *buf->get("uri"),
-					    "the file it names cannot be read (" + printableText(e.what()) + "): check that it is not locked, then export again");
-				}
+				Buffers.clear();
+				Held.clear();
+				return false;
 			}
 		}
-		if (!checks.ok())
+		if (withBuffers && !readFiles(files, err))
 		{
-			if (err) *err = refusalOf(checks.problem());
+			Buffers.clear();
+			Held.clear();
 			return false;
+		}
+		return true;
+	}
+
+	// Buffer b, which a view names: an empty one, the binary chunk of a .glb (its first buffer when that has no "uri"),
+	// the data of a base64 data URI, or a file named relative to the folder of the glTF (into files, which readFiles
+	// reads). As the glTF readers take a buffer: byteLength bytes of the data, which is that long (a data URI) or longer
+	// (a file, the binary chunk: by more than the three bytes that pad a chunk to four, a warning).
+	bool readBuffer(uint b, const CJsonValue &buf, bool binary, const std::string &bytes, const NLGLTF::SGlbChunks &chunks, bool withBuffers,
+	    std::map<std::string, SFile> &files, std::string *err)
+	{
+		const char *const remedy = binary ? s_GlbRemedy : s_GltfRemedy;
+		if (!buf.isObject())
+		{
+			if (err) *err = toString("buffer %u is not an object. ", b) + remedy;
+			return false;
+		}
+		const CJsonValue *uriValue = buf.get("uri");
+		if (uriValue && !uriValue->isString())
+		{
+			if (err) *err = toString("the \"uri\" of buffer %u is not a text. ", b) + remedy;
+			return false;
+		}
+		const std::string uri = uriValue ? uriValue->asString() : std::string();
+		// (an empty buffer is read as one, wherever it is: the converter gives a file without meshes such a buffer)
+		const sint64 byteLength = buf.getInt("byteLength", 0);
+		if (byteLength <= 0)
+			return true;
+		SBuffer &out = Buffers[b];
+		out.Size = (uint64)byteLength;
+		if (!uriValue)
+		{
+			if (!binary)
+			{
+				if (err)
+					*err = toString("buffer %u has %u bytes and no \"uri\": a buffer of a .gltf is a file or a data URI (a buffer without one is the binary "
+					                "chunk of a .glb). ",
+					           b, (uint)byteLength)
+					    + s_GltfRemedy;
+				return false;
+			}
+			if (b != 0)
+			{
+				if (err) *err = toString("buffer %u has %u bytes and no \"uri\": only the first buffer of a .glb is its binary chunk. ", b, (uint)byteLength) + s_GlbRemedy;
+				return false;
+			}
+			if (!chunks.HasBin)
+			{
+				if (err) *err = toString("buffer 0 has %u bytes and no \"uri\", and the .glb has no binary chunk that holds it. ", (uint)byteLength) + s_GlbRemedy;
+				return false;
+			}
+			// the chunk is the buffer padded to four bytes; of a longer one the bytes of the buffer are read, as of a file
+			const size_t chunkLength = chunks.BinEnd - chunks.BinBegin;
+			if ((uint64)byteLength > (uint64)chunkLength)
+			{
+				if (err)
+					*err = toString("the binary chunk of the .glb has %u bytes and buffer 0 %u: the chunk is the buffer, padded to four bytes. ", (uint)chunkLength,
+					           (uint)byteLength)
+					    + s_GlbRemedy;
+				return false;
+			}
+			if (chunkLength - (size_t)byteLength > 3)
+				Warnings.push_back(toString("the binary chunk of the .glb has %" NL_I64 "u bytes and buffer 0 %" NL_I64 "u: the first %" NL_I64
+				                            "u are read (the chunk is the buffer, padded to four bytes). ",
+				                       (uint64)chunkLength, (uint64)byteLength, (uint64)byteLength)
+				    + s_GlbRemedy);
+			if (withBuffers)
+				out.Data = (const uint8 *)bytes.data() + chunks.BinBegin;
+			return true;
+		}
+		if (uri.compare(0, 5, "data:") == 0)
+		{
+			// data:[<media type>][;base64],<data>
+			const std::string::size_type comma = uri.find(',');
+			const std::string head = comma == std::string::npos ? std::string() : NLMISC::toLowerAscii(uri.substr(5, comma - 5));
+			if (head.size() < 7 || head.compare(head.size() - 7, 7, ";base64") != 0)
+			{
+				if (err)
+					*err = toString("buffer %u is a data URI whose data is not in base64 (\"data:<type>;base64,<data>\"): the export reads the data of a data URI "
+					                "in base64. ",
+					           b)
+					    + remedy;
+				return false;
+			}
+			// (a check counts the bytes of the data without decoding them)
+			std::string data;
+			uint64 length = 0;
+			try
+			{
+				if (!decodeBase64(uri, comma + 1, withBuffers ? &data : NULL, length))
+				{
+					if (err) *err = toString("the base64 data of buffer %u has a character base64 does not use, or ends inside a byte. ", b) + remedy;
+					return false;
+				}
+				if (length != (uint64)byteLength)
+				{
+					if (err)
+						*err = toString("the data URI of buffer %u holds %" NL_I64 "u bytes, and its \"byteLength\" says %" NL_I64 "u: the two are the same in a glTF. ",
+						           b, length, (uint64)byteLength)
+						    + remedy;
+					return false;
+				}
+				if (withBuffers)
+				{
+					Held.push_back(std::string());
+					Held.back().swap(data);
+					out.Data = (const uint8 *)Held.back().data();
+				}
+			}
+			catch (const std::bad_alloc &)
+			{
+				if (err) *err = toString("the %" NL_I64 "u bytes of the data URI of buffer %u cannot be held in memory: ", (uint64)byteLength, b) + s_MemoryRemedy;
+				return false;
+			}
+			return true;
+		}
+		// a file, named relative to the folder of the glTF (a check through a rule looks at none it refuses: the import
+		// that reads the model through the same rule says why)
+		const std::string file = CFile::getPath(Path) + uri;
+		std::string refused;
+		if (!withBuffers && Access && !Access->allowFile(file, refused))
+			return true;
+		std::string identity;
+		if (pathKind(file, identity) != PathFile)
+		{
+			if (err) *err = toString("buffer %u is the file '%s', which is not there: put the .bin the converter wrote beside the file", b, file.c_str());
+			return false;
+		}
+		// one file under every name of it, read once by readFiles
+		const std::string key = identity.empty() ? "path:" + file : identity;
+		std::map<std::string, SFile>::iterator named = files.find(key);
+		if (named == files.end())
+		{
+			named = files.insert(std::make_pair(key, SFile())).first;
+			named->second.Path = file;
+			named->second.Buffer = b;
+			named->second.Size = (uint64)CFile::getFileSize(file);
+		}
+		SFile &entry = named->second;
+		if (entry.Size < (uint64)byteLength)
+		{
+			if (err)
+				*err = toString("buffer %u is the file '%s', which has %u bytes, and the buffer %u: put the .bin the converter wrote with the file beside it", b,
+				    file.c_str(), (uint)entry.Size, (uint)byteLength);
+			return false;
+		}
+		if (entry.Size - (uint64)byteLength > 3)
+			Warnings.push_back(toString("buffer %u is the file '%s', which has %" NL_I64 "u bytes, and the buffer %" NL_I64 "u: the first %" NL_I64
+			                            "u are read. Put the .bin the converter wrote with the file beside it",
+			    b, file.c_str(), entry.Size, (uint64)byteLength, (uint64)byteLength));
+		entry.Length = std::max(entry.Length, (uint64)byteLength);
+		entry.Buffers.push_back(b);
+		return true;
+	}
+
+	// Each file the buffers name, once, as many bytes of it as the buffer that takes the most: the buffers that name it
+	// share them
+	bool readFiles(const std::map<std::string, SFile> &files, std::string *err)
+	{
+		for (std::map<std::string, SFile>::const_iterator it = files.begin(); it != files.end(); ++it)
+		{
+			const SFile &file = it->second;
+			CIFile f;
+			if (!f.open(file.Path))
+			{
+				if (err) *err = toString("buffer %u is the file '%s', which cannot be opened for reading: check that it is not locked", file.Buffer, file.Path.c_str());
+				return false;
+			}
+			if ((uint64)f.getFileSize() < file.Length)
+			{
+				if (err) *err = toString("buffer %u is the file '%s', which changed while it was read: export again", file.Buffer, file.Path.c_str());
+				return false;
+			}
+			try
+			{
+				Held.push_back(std::string());
+				Held.back().resize((size_t)file.Length);
+			}
+			catch (const std::bad_alloc &)
+			{
+				if (err)
+					*err = toString("buffer %u is the file '%s', whose %" NL_I64 "u bytes cannot be held in memory: ", file.Buffer, file.Path.c_str(), file.Length)
+					    + s_MemoryRemedy;
+				return false;
+			}
+			std::string &data = Held.back();
+			try
+			{
+				if (!data.empty())
+					f.serialBuffer((uint8 *)&data[0], (uint)data.size());
+			}
+			catch (const NLMISC::Exception &e)
+			{
+				if (err)
+					*err = toString("buffer %u is the file '%s', which cannot be read (%s): check that it is not locked, then export again", file.Buffer,
+					    file.Path.c_str(), e.what());
+				return false;
+			}
+			for (size_t i = 0; i < file.Buffers.size(); ++i)
+				Buffers[file.Buffers[i]].Data = (const uint8 *)data.data();
 		}
 		return true;
 	}
@@ -229,9 +625,11 @@ struct SGltfDoc
 			checks.fail(jsonPlace(vPlace, "byteStride"), *bv->get("byteStride"), "a glTF of the converter has views of tightly packed elements");
 			return NULL;
 		}
-		if (!checks.integer(bv, vPlace, "buffer", 0, 0, value, true, "a glTF of the converter has one buffer, the first (0)"))
+		size_t bufferIndex = 0;
+		if (!checks.index(bv, vPlace, "buffer", Buffers.size(), "the buffers of the file", bufferIndex, true))
 			return NULL;
-		const sint64 size = (sint64)Bin.size();
+		const SBuffer &bin = Buffers[bufferIndex];
+		const sint64 size = (sint64)bin.Size;
 		sint64 off = 0, len = 0;
 		if (!checks.integer(bv, vPlace, "byteOffset", 0, size, off, true,
 		        NLMISC::toString("a view lies inside its buffer, which has %u bytes: it is a whole number from 0 to %u", (uint)size, (uint)size)))
@@ -250,7 +648,7 @@ struct SGltfDoc
 		count = (size_t)elements;
 		// (an accessor of no element in an empty buffer reads nothing)
 		static const uint8 s_NoBytes = 0;
-		return Bin.empty() ? &s_NoBytes : &Bin[0] + (size_t)off;
+		return bin.Data ? bin.Data + (size_t)off : &s_NoBytes;
 	}
 
 	const float *floats(sint idx, const char *type, int nComp, size_t &count, std::string *err) const
@@ -269,10 +667,23 @@ struct SGltfDoc
 	/// The bytes the buffers of the file hold: what a count of the file is held to where each element takes bytes there
 	uint64 bufferBytes() const
 	{
-		// (where several buffers can name one file or data, this is the bytes held in memory, each once: the binary chunk,
-		// each data URI and each file once, not a sum over the buffers that name them nor over their declared lengths, so
-		// that a count stays bound by what the file holds)
-		return (uint64)Bin.size();
+		// (the bytes held in memory, each once: the binary chunk, each data URI and each file once, not a sum over the
+		// buffers that name them nor over their declared lengths, so that a count stays bound by what the file holds; the
+		// buffers that name one file share its bytes, and count once, as the most of them a buffer takes)
+		std::map<const uint8 *, uint64> held;
+		for (size_t b = 0; b < Buffers.size(); ++b)
+		{
+			const SBuffer &buf = Buffers[b];
+			if (!buf.Data)
+				continue;
+			uint64 &size = held[buf.Data];
+			if (buf.Size > size)
+				size = buf.Size;
+		}
+		uint64 total = 0;
+		for (std::map<const uint8 *, uint64>::const_iterator it = held.begin(); it != held.end(); ++it)
+			total += it->second;
+		return total;
 	}
 };
 
@@ -1470,20 +1881,70 @@ bool usableOutputName(const std::string &source, const std::string &fileName, co
 
 } // anonymous namespace
 
+void checkNelGltfBytes(const std::string &filePath, const std::string &bytes, SNelGltfCheck &check, const IMeshUtilsFileAccess *access)
+{
+	check = SNelGltfCheck();
+	const std::string ext = NLMISC::toLowerAscii(CFile::getExtension(filePath));
+	if (ext != "gltf" && ext != "glb")
+		return;
+	// The mark, by the JSON alone, found as the import of another tool's model finds it: the rules of the container are
+	// those of the route a marked file takes, and are told as its problem
+	std::string json, why;
+	CJsonValue root;
+	if (!NLGLTF::gltfJsonText(bytes, json, why) || !root.parse(json, &why))
+	{
+		check.Mark = NelGltfUnknown;
+		check.Problem = why;
+		return;
+	}
+	const CJsonValue *asset = root.isObject() ? root.get("asset") : NULL;
+	const CJsonValue *extras = asset && asset->isObject() ? asset->get("extras") : NULL;
+	if (!extras || !extras->isObject() || !extras->get("nel_source"))
+		return;
+	check.Mark = NelGltfMarked;
+	const bool binary = NLGLTF::isGlbBytes(bytes);
+	if (binary && ext == "gltf")
+		check.NameMismatch = "it is a binary glTF (a .glb) named .gltf: it is read as the .glb it is. Rename it to .glb";
+	else if (!binary && ext == "glb")
+		check.NameMismatch = "it is a glTF text named .glb: it is read as the .gltf it is, with the buffers it names. Rename it to .gltf";
+	SGltfDoc doc;
+	doc.Path = filePath;
+	doc.Access = access;
+	doc.read(bytes, false, &check.Problem);
+	check.Warnings = doc.Warnings;
+}
+
+void checkNelGltfFile(const std::string &filePath, SNelGltfCheck &check)
+{
+	check = SNelGltfCheck();
+	const std::string ext = NLMISC::toLowerAscii(CFile::getExtension(filePath));
+	if (ext != "gltf" && ext != "glb")
+		return;
+	std::string bytes;
+	uint64 size = 0;
+	try
+	{
+		if (!readFileBytes(filePath, bytes, &size))
+		{
+			check.Mark = NelGltfUnknown;
+			check.Problem = "the file cannot be opened for reading";
+			return;
+		}
+	}
+	catch (const std::bad_alloc &)
+	{
+		check.Mark = NelGltfUnknown;
+		check.Problem = toString("its %" NL_I64 "u bytes cannot be held in memory", size);
+		return;
+	}
+	checkNelGltfBytes(filePath, bytes, check);
+}
+
 bool isNelGltfFile(const std::string &filePath)
 {
-	std::string ext = NLMISC::toLowerAscii(CFile::getExtension(filePath));
-	if (ext != "gltf")
-		return false;
-	// Cheap sniff: nel_source in the asset extras (full parse; files are small relative to the
-	// asset pipeline's budget, and only .gltf inputs reach this).
-	SGltfDoc doc;
-	std::string err;
-	if (!doc.load(filePath, &err))
-		return false;
-	const CJsonValue *asset = doc.Json.get("asset");
-	const CJsonValue *extras = asset ? asset->get("extras") : NULL;
-	return extras && extras->get("nel_source");
+	SNelGltfCheck check;
+	checkNelGltfFile(filePath, check);
+	return check.Mark == NelGltfMarked;
 }
 
 uint32 nelGltfKeptOutputs(const NLGLTF::CJsonValue &root)
@@ -1573,7 +2034,10 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 {
 	SGltfDoc doc;
 	std::string err;
-	if (!doc.load(settings.SourceFilePath, &err))
+	const bool loaded = doc.load(settings.SourceFilePath, &err);
+	for (size_t i = 0; i < doc.Warnings.size(); ++i)
+		fprintf(stderr, "WARNING: %s: %s\n", settings.SourceFilePath.c_str(), doc.Warnings[i].c_str());
+	if (!loaded)
 	{
 		fprintf(stderr, "ERROR: %s: %s\n", settings.SourceFilePath.c_str(), err.c_str());
 		return EXIT_FAILURE;
