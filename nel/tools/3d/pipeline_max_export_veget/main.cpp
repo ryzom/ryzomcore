@@ -359,6 +359,11 @@ int main(int argc, char **argv)
 	// The warnings about its materials name the file
 	MATBUILD::setMessageSource(input);
 	int ret = pmbExportVegetsForGltf(lm, exportLighting, files, skipped);
+	// a node flagged as a vegetable whose file is not built (its error line says why) fails the run once the files of the
+	// others are written (exit code 1, an error); the flow itself returns 0 then, as the glTF writer keeps the
+	// vegetables that were built
+	if (skipped != 0)
+		ret = 1;
 	for (size_t i = 0; i < files.size(); ++i)
 	{
 		// the file is named after the node: a name that cannot name a file in the output folder is the node's error

@@ -17,6 +17,9 @@ properties are set on a copy (pipeline_max_node_props), and checks the exit code
          character LOD of the skinned node is written, Bip01, which has no skinning, is not.
   veget  landscape/microveget/primes_racines/pr_web.max with its helper Dummy01 flagged as a vegetable: the veget
          script takes the nodes of the geometry, so the vegetable Pr_Web is written and nothing is said of Dummy01.
+  veget  stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max with its two meshes flagged as vegetables:
+         FY_S2_palmtreeA_X is written, FY_S2_palmtree_A, whose three materials give three render passes, is not, as
+         the reference plugin refuses it.
 
 The files are files of the graphics folder (--graphics, by default the environment variable NEL_GRAPHICS_DIR): without
 one the test is skipped (exit 77). The copies and the outputs go under --scratch.
@@ -40,6 +43,9 @@ CASES = [
 	    "ERROR: clod 'Bip01' has no skinning", None, ['TR_MO_sagass_selle.clod']),
 	('veget', 'landscape/microveget/primes_racines/pr_web.max', (('Dummy01', 'vegetable.enabled', '1'), ), 0, None, 'Dummy01',
 	    ['Pr_Web.veget']),
+	('veget', 'stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max',
+	    (('FY_S2_palmtree_A', 'vegetable.enabled', '1'), ('FY_S2_palmtreeA_X', 'vegetable.enabled', '1')), 1,
+	    "ERROR: veget 'FY_S2_palmtree_A' must have exactly 1 render pass", None, ['FY_S2_palmtreeA_X.veget']),
 ]
 
 
