@@ -268,7 +268,8 @@ IF (Python3_Interpreter_FOUND)
 	SET_TESTS_PROPERTIES(pipeline_max_veget_corpus PROPERTIES SKIP_RETURN_CODE 77)
 
 	# pacs_prim_corpus.py: T1/T2 over PacsPrimSourceDirectories (stuff/<race>/decors/vegetations)
-	# + T3 export byte-compare against ~/pipeline_export/ecosystems/<eco>/pacs_prim. Landing state:
+	# + T3 export against ~/pipeline_export/ecosystems/<eco>/pacs_prim, compared as parsed XML trees
+	# where the bytes differ (xml_compare.py; only a parsed difference fails). Landing state:
 	# 509 corpus files, 493 with PACS primitives, all byte-identical.
 	ADD_TEST(NAME pipeline_max_pacs_prim_corpus
 		COMMAND ${Python3_EXECUTABLE} pacs_prim_corpus.py --all --gate-t3

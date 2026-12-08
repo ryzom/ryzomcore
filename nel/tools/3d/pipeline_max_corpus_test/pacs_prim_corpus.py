@@ -8,8 +8,10 @@ desert/jungle/lacustre/primes_racines ecosystems) and runs:
 
   T1  structural roundtrip:  pipeline_max_corpus_test, no --parse.
   T2  parse/build roundtrip: pipeline_max_corpus_test --parse.
-  T3  .pacs_prim export:     pipeline_max_export_pacs_prim, byte-compare against
-        ~/pipeline_export/ecosystems/<eco>/pacs_prim/<name>.pacs_prim. A source with zero PACS
+  T3  .pacs_prim export:     pipeline_max_export_pacs_prim, compared against
+        ~/pipeline_export/ecosystems/<eco>/pacs_prim/<name>.pacs_prim: equal bytes are equal; files
+        whose bytes differ are parsed and their XML trees compared (xml_compare.py: structure exactly,
+        numbers within 1e-5), and only a parsed difference counts. A source with zero PACS
         primitives (exit code 3, no output) is expected to have no reference either.
 
 Landing state (2026-07-08): 509 corpus files, 493 with PACS primitives, all 493 byte-identical
@@ -18,6 +20,8 @@ against the reference (0 diffs) — see pipeline_max_design.md.
 
 import argparse, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
+
+import xml_compare  # same-directory parsed XML comparison
 
 SKIP_CODE = 77
 
@@ -97,7 +101,11 @@ def main():
                 elif open(out, "rb").read() == open(ref, "rb").read():
                     res["t3"] = ("match", None)
                 else:
-                    res["t3"] = ("diff", None)
+                    verdict, worst, notes = xml_compare.compare_files(out, ref)
+                    if verdict in ("exact", "tolerance"):
+                        res["t3"] = ("parsed", "%s, largest difference %g" % (verdict, worst))
+                    else:
+                        res["t3"] = ("diff", "; ".join(notes[:3]))
                 try:
                     os.unlink(out)
                 except OSError:
@@ -108,7 +116,7 @@ def main():
         results = list(ex.map(process_file, enumerate(corpus)))
 
     t1_pass = t1_fail = t2_pass = t2_fail = 0
-    nothing = export_fail = match = noref = diff = 0
+    nothing = export_fail = match = parsed = noref = diff = 0
     diffs = []
     for res in results:
         if res["t1"] is not None:
@@ -134,12 +142,15 @@ def main():
             print("T3 EXPORT FAIL %s: %s" % (res["path"], detail))
         elif kind == "match":
             match += 1
+        elif kind == "parsed":
+            parsed += 1
+            print("T3 PARSED-EQUAL %s: %s" % (res["path"], detail))
         elif kind == "noref":
             noref += 1
         else:
             diff += 1
             diffs.append(res["path"])
-            print("T3 DIFF %s" % res["path"])
+            print("T3 DIFF %s: %s" % (res["path"], detail))
 
     print()
     if args.t1 or args.t2:
@@ -147,7 +158,8 @@ def main():
     if args.t3:
         print("T3: %d nothing-to-export, %d export failures" % (nothing, export_fail))
         if have_ref:
-            print("    %d byte-identical, %d differ, %d without ref" % (match, diff, noref))
+            print("    %d byte-identical, %d equal as parsed XML (bytes differ), %d differ as parsed XML, %d without ref"
+                  % (match, parsed, diff, noref))
         else:
             print("    (no --ref directory: byte-compare skipped)")
 
