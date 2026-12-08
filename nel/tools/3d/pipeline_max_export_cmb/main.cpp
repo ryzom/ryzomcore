@@ -497,6 +497,35 @@ struct SCandidate
 	std::string IgName;
 };
 
+// Is the node one of the scene's geometry, which the collision script takes (for m in geometry): one whose object, as
+// the modifiers of the node leave it, is geometry? A node whose object is of another kind (a shape, a helper) and has no
+// modifiers is not; one with modifiers is taken, as a modifier can make geometry of it (Edit Mesh on a shape), and its
+// mesh is read or said not to be; so is one whose external reference cannot be followed.
+bool isGeometryNode(CSceneClass *rawObj)
+{
+	CSceneClass *obj = rawObj;
+	bool modified = false;
+	int guard = 64;
+	while (obj && guard-- > 0)
+	{
+		if (isXRefObject(obj))
+		{
+			CSceneClass *resolved = resolveXRefObject(obj, 0);
+			if (!resolved)
+				return true;
+			obj = resolved;
+			continue;
+		}
+		CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj);
+		if (!derived)
+			break;
+		if (derived->modifierCount() > 0)
+			modified = true;
+		obj = derived->baseObject();
+	}
+	return modified || (obj && obj->classDesc()->superClassId() == 0x00000010); // GEOMOBJECT_CLASS_ID
+}
+
 // A world-space mesh extracted from one node, ready to be merged into a CCollisionMeshBuild.
 struct SNodeMesh
 {
@@ -728,6 +757,7 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 		bool collision = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_COLLISION, 0) == 1;
 		bool exterior = APPDATA::getScriptAppDataInt(node, NEL3D_APPDATA_COLLISION_EXTERIOR, 0) == 1;
 		if (!collision && !exterior) continue; // not selected by the maxscript at all
+		if (!isGeometryNode(rawObj)) continue; // a shape or a helper without modifiers is no node of the scene's geometry
 
 		SCandidate c;
 		c.Node = node;

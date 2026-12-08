@@ -23,6 +23,9 @@ properties are set on a copy (pipeline_max_node_props), and checks the exit code
   shape  sfx/meshtoparticle/papillona.max with PapillonA01 flagged as a remanence: its object is a mesh, not the
          curve a remanence is built of, which the reference plugin refuses as well; the shape of PapillonA02 is
          written, that of PapillonA01 is not.
+  cmb    landscape/microveget/primes_racines/pr_web.max with the mesh Pr_Web and the helper Dummy01 flagged as
+         collision meshes: the collision script takes the nodes of the geometry, so the collision mesh of Pr_Web is
+         written and nothing is said of Dummy01.
 
 The files are files of the graphics folder (--graphics, by default the environment variable NEL_GRAPHICS_DIR): without
 one the test is skipped (exit 77). The copies and the outputs go under --scratch.
@@ -51,6 +54,8 @@ CASES = [
 	    "ERROR: veget 'FY_S2_palmtree_A' must have exactly 1 render pass", None, ['FY_S2_palmtreeA_X.veget']),
 	('shape', 'sfx/meshtoparticle/papillona.max', (('PapillonA01', 'remanence.enabled', '1'), ), 1,
 	    "ERROR: node 'PapillonA01': its shape is not built: its remanence is not built", None, ['papillona02.shape']),
+	('cmb', 'landscape/microveget/primes_racines/pr_web.max', (('Pr_Web', 'collision.mesh', '1'), ('Dummy01', 'collision.mesh', '1')), 0,
+	    None, 'Dummy01', ['unknown_ig.cmb']),
 ]
 
 
