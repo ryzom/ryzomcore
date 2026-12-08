@@ -51,10 +51,15 @@ one run, one after another); then each row is edited alone on fresh copies, and 
               fails.
   NOT-SAVED   the edit is stored in both files and a saved copy is its source unchanged. The test fails.
 
+With --glb the glTF of the unedited file is packed into a .glb (glb_pack.py: the .bin as its binary chunk, in a folder
+of its own without the .bin), and every glTF of the test is that .glb: the edit of the tool writes its JSON chunk again
+with the binary chunk as it was, the editor opens and saves the .glb. So a .glb of the converter takes the route of
+its .gltf, with the same outcomes.
+
 usage: gltf_props_route.py --bin <tools dir> --externals <dir of the externals> --graphics <graphics folder>
                            --max <file relative to it> --node <name> --work <scratch dir>
                            [--with <key>=<value>[,<key>=<value>...]] [--only <key>[,<key>...]] [--report <file>]
-                           [--editor <nl_material_editor executable>]
+                           [--editor <nl_material_editor executable>] [--glb]
 
 --with sets properties on the node before anything else (on a copy), for the rows that count only together with
 another: the prefix of the animation tracks with the instance name.
@@ -69,6 +74,9 @@ import os
 import shutil
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import glb_pack
 
 KIND_OF_EXT = {'.shape': 'shape', '.veget': 'veget', '.clod': 'clod', '.cmb': 'cmb', '.swt': 'swt', '.pacs_prim': 'pacs_prim',
 	'.skel': 'skel', '.lmscene': 'lmscene'}
@@ -160,6 +168,19 @@ def convert(bin_dir, graphics, env, max_path, dst):
 	code, out = run([bin_dir + '/pipeline_max_export_gltf.exe', '--db', graphics, max_path, dst], dst, env)
 	gltf = [n for n in os.listdir(dst) if n.lower().endswith('.gltf')]
 	return code, out, (dst + '/' + gltf[0] if gltf else None)
+
+
+def packed(gltf, dst):
+	"""The .glb of a converter's glTF, in a folder of its own (dst), without the .bin beside it; its path."""
+	os.makedirs(dst, exist_ok=True)
+	return glb_pack.pack(gltf, dst + '/' + os.path.splitext(os.path.basename(gltf))[0] + '.glb')
+
+
+def gltf_json_text(path):
+	"""The JSON text of a glTF: the file of a .gltf, the JSON chunk of a .glb (told by its bytes)."""
+	with open(path, 'rb') as f:
+		data = f.read()
+	return glb_pack.json_text(data) if data[:4] == b'glTF' else data.decode('utf-8')
 
 
 def gltf_exports(bin_dir, env, gltf, dst):
@@ -321,6 +342,7 @@ def main():
 	ap.add_argument('--only')
 	ap.add_argument('--report')
 	ap.add_argument('--editor')
+	ap.add_argument('--glb', action='store_true')
 	a = ap.parse_args()
 	a.bin = a.bin.replace('\\', '/').rstrip('/')
 	a.graphics = a.graphics.replace('\\', '/').rstrip('/')
@@ -360,8 +382,9 @@ def main():
 	if not base_gltf:
 		print('the converter writes no glTF of the unedited file (exit %s): %s' % (code, out[-400:]))
 		return 2
-	with open(base_gltf, encoding='utf-8') as f:
-		base_doc = json.load(f)
+	if a.glb:
+		base_gltf = packed(base_gltf, work + '/base_glb')
+	base_doc = json.loads(gltf_json_text(base_gltf))
 	hits = [n for n in base_doc.get('nodes', []) if n.get('extras', {}).get('nel_name', n.get('name')) == a.node]
 	if len(hits) != 1:
 		print('%d nodes of the glTF are named %s' % (len(hits), a.node))
@@ -384,10 +407,10 @@ def main():
 
 	def gltf_copy(dst, whole_file):
 		"""The glTF of the unedited file with what it names beside it, in a folder of its own; the path of the copy
-		(whole_file: the .gltf too, else it is left for the caller to write)."""
+		(whole_file: the glTF too, else it is left for the caller to write)."""
 		os.makedirs(dst)
 		for name in os.listdir(os.path.dirname(base_gltf)):
-			if whole_file or not name.lower().endswith('.gltf'):
+			if whole_file or name != os.path.basename(base_gltf):
 				shutil.copy2(os.path.join(os.path.dirname(base_gltf), name), dst + '/' + name)
 		return dst + '/' + os.path.basename(base_gltf)
 
@@ -513,12 +536,18 @@ def main():
 				continue
 			# the same edit in the glTF of the unedited file
 			gltf_copy(case + '/gltf', False)
-			with open(base_gltf, encoding='utf-8') as f:
-				doc = json.load(f)
+			doc = json.loads(gltf_json_text(base_gltf))
 			node = [x for x in doc['nodes'] if x.get('extras', {}).get('nel_name', x.get('name')) == a.node][0]
 			node.setdefault('extras', {}).setdefault('nel_props', {})[key] = value
-			with open(test_gltf, 'w', encoding='utf-8', newline='\n') as f:
-				json.dump(doc, f, separators=(',', ':'))
+			if a.glb:
+				# the JSON chunk written again, the binary chunk as it was
+				with open(base_gltf, 'rb') as f:
+					container = f.read()
+				with open(test_gltf, 'wb') as f:
+					f.write(glb_pack.with_json(container, json.dumps(doc, separators=(',', ':'))))
+			else:
+				with open(test_gltf, 'w', encoding='utf-8', newline='\n') as f:
+					json.dump(doc, f, separators=(',', ':'))
 		ref, ref_codes, ref_text = max_exports(a.bin, a.graphics, env, edited_max, case + '/ref', ligo)
 		test, test_code, test_text = gltf_exports(a.bin, env, test_gltf, case + '/test_out')
 
@@ -554,8 +583,8 @@ def main():
 		lines.append('%-40s %-9s %s = %s; %s' % (key, outcome, key, text, note))
 		shutil.rmtree(case, ignore_errors=True)
 
-	summary = '%s, node %s%s: %d rows: same %d, partly %d, refused %d, not taken by the .max file %d, SILENT %d; unedited: %d outputs the routes do not write alike' % (
-		a.max, a.node, (' with ' + a.preset) if a.preset else '', sum(counts.values()), counts['same'], counts['partly'], counts['refused'],
+	summary = '%s%s, node %s%s: %d rows: same %d, partly %d, refused %d, not taken by the .max file %d, SILENT %d; unedited: %d outputs the routes do not write alike' % (
+		a.max, ' (its glTF as a .glb)' if a.glb else '', a.node, (' with ' + a.preset) if a.preset else '', sum(counts.values()), counts['same'], counts['partly'], counts['refused'],
 		counts['not-set'], counts['SILENT'], len(unequal) + (1 if base_fails else 0))
 	if a.editor:
 		summary += ('; edited by the editor: DIFFERS %d (taken or stored in one file and not in the other), not-edited %d (the edit of its own '
