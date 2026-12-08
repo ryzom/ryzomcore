@@ -4779,6 +4779,78 @@ void testMultiLodBlendingLevelPass(CDriverIT<D> &)
 	}
 }
 
+// A level whose triangle count does not fall with the distance (the next level has as many triangles or more) is
+// drawn alone, without a blend, when the polygon count the load balancing gives it is at least what it asks: an
+// instance scaled 2 as an instance group places one (it is given more faces), and an instance in a group whose budget
+// no model reaches. With the budget of the game at scale 1, equal levels are drawn as before: the first in its range
+// and its blend zone, the second beyond; and a first level with fewer triangles than the second is passed over: the
+// second level is drawn over its range, near the camera blending out on its own line.
+template <TTestDriver D>
+void testMultiLodFlatCount(CDriverIT<D> &)
+{
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	CLogCapture &log = CDriverIT<D>::s_Driver->log();
+	const uint8 blend = (uint8)(s_LodBlendIn | s_LodBlendOut | s_LodOpaque);
+	// the first level on the left, the second on the right; the blend zone of the first level is 5 to 10 m
+	const SLodLevel equal[2] = { { 2, 10.f, 5.f, blend, -0.7f }, { 2, 20.f, 5.f, blend, 0.7f } };
+	const SLodLevel rising[2] = { { 2, 10.f, 5.f, blend, -0.7f }, { 4, 20.f, 5.f, blend, 0.7f } };
+	struct SCase
+	{
+		const char *Name;
+		const SLodLevel *Levels;
+		float Scale;
+		bool Unbounded;
+		float Distance;
+		bool First;
+		bool Blends;
+	};
+	const SCase cases[] = {
+		{ "equal levels, scaled 2", equal, 2.f, false, 8.f, true, false },
+		{ "equal levels, scaled 2", equal, 2.f, false, 16.f, true, false },
+		{ "equal levels, a budget no model reaches", equal, 1.f, true, 4.f, true, false },
+		{ "equal levels, a budget no model reaches", equal, 1.f, true, 15.f, true, false },
+		{ "the second level with more triangles, a budget no model reaches", rising, 1.f, true, 4.f, true, false },
+		{ "equal levels, scale 1", equal, 1.f, false, 4.f, true, false },
+		{ "equal levels, scale 1", equal, 1.f, false, 8.f, true, false },
+		{ "equal levels, scale 1", equal, 1.f, false, 12.f, false, false },
+		{ "the second level with more triangles, scale 1", rising, 1.f, false, 4.f, false, true },
+		{ "the second level with more triangles, scale 1", rising, 1.f, false, 8.f, false, false },
+	};
+	for (const SCase &c : cases)
+	{
+		CLodScene scene(drv, lodShape(c.Levels, 2));
+		ASSERT_TRUE(scene.Instance != nullptr);
+		if (c.Scale != 1.f)
+			scene.Instance->setScale(CVector(c.Scale, c.Scale, c.Scale));
+		if (c.Unbounded)
+		{
+			scene.scene().setPolygonBalancingMode(CScene::PolygonBalancingOn);
+			scene.scene().setGroupLoadMaxPolygon("nl_3d_driver_it_lod_unbounded", 0x7fffffff);
+			scene.Instance->setLoadBalancingGroup("nl_3d_driver_it_lod_unbounded");
+		}
+		const size_t first = log.size();
+		CBitmap picture;
+		scene.frame(c.Distance);
+		scene.frame(c.Distance, &picture);
+		uint left, right;
+		countDrawn(picture, left, right);
+		std::cout << "  " << c.Name << ", camera at " << c.Distance << " m: first level " << left << " pixels, second level " << right << " pixels, opaque "
+		          << (scene.Instance->isOpaque() ? 1 : 0) << ", transparent " << (scene.Instance->isTransparent() ? 1 : 0) << std::endl;
+		EXPECT_EQ(assertionsSince(log, first), 0u) << c.Name << ", camera at " << c.Distance << " m";
+		if (c.First)
+		{
+			EXPECT_GT(left, 20u) << c.Name << ", camera at " << c.Distance << " m: the first level is not drawn";
+			EXPECT_EQ(right, 0u) << c.Name << ", camera at " << c.Distance << " m: the second level is drawn";
+		}
+		else
+		{
+			EXPECT_EQ(left, 0u) << c.Name << ", camera at " << c.Distance << " m: the first level is drawn";
+			EXPECT_GT(right, 20u) << c.Name << ", camera at " << c.Distance << " m: the second level is not drawn";
+		}
+		EXPECT_EQ(scene.Instance->isTransparent() != 0, c.Blends) << c.Name << ", camera at " << c.Distance << " m: a level blends, or none";
+	}
+}
+
 } // namespace
 
 // ***************************************************************************
@@ -4828,3 +4900,4 @@ NL_DRIVER_TEST(drawCost, testDrawCost)
 NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
 NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)
 NL_DRIVER_TEST(multiLodBlendingLevelPass, testMultiLodBlendingLevelPass)
+NL_DRIVER_TEST(multiLodFlatCount, testMultiLodFlatCount)

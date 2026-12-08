@@ -118,8 +118,17 @@ void		CMeshMultiLodInstance::traverseLoadBalancing()
 		// The slot
 		CMeshMultiLod::CMeshSlot	&slot=shape->_MeshVector[Lod0];
 
-		// Get the distance with polygon count
-		float distance=(polygonCount-slot.B)/slot.A;
+		// Get the distance with polygon count: the count of a slot falls linearly with the distance over its range
+		// (CMeshMultiLod::build). A slot whose count does not fall (its next level has as many triangles or more) gives
+		// no distance for a count. Chosen above, which a count at least that of the end of its range does (a budget
+		// above what the models ask, a model drawn larger), it is drawn alone, as where its range begins, without a
+		// blend. A smaller count passes a rising slot over above: the next level is drawn over that range.
+		const bool countFalls = slot.A < 0;
+		float distance;
+		if (countFalls)
+			distance = (polygonCount - slot.B) / slot.A;
+		else
+			distance = Lod0 == 0 ? 0.f : shape->_MeshVector[Lod0 - 1].DistMax;
 
 		// Get the final polygon count
 		if (slot.MeshGeom)
@@ -145,7 +154,7 @@ void		CMeshMultiLodInstance::traverseLoadBalancing()
 			startBlend=slot.DistMax-slot.BlendLength;
 
 		// In blend zone ?
-		if ( startBlend < distance )
+		if (countFalls && startBlend < distance)
 		{
 			// Alpha factor for main Lod
 			BlendFactor = (slot.DistMax-distance)/(slot.DistMax-startBlend);
