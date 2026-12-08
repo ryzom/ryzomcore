@@ -548,3 +548,92 @@ function game:chatUrlCopy()
 	runAH(nil, "copy_to_clipboard", SavedUrl)
 end
 
+------------------------------------------------------------------------------------------------------------
+-- Skill tracker window: shows the last skill that gained experience
+-- (observers are declared per skill in interaction.xml, they call skillTrackerChanged(skillId))
+local SkillTrackerSeen = {}
+local SkillTrackerStartTick = nil
+local SKILL_TRACKER_GRACE_TICKS = 50 -- ignore the initial database transfer after login (about 5 seconds)
+
+function game:skillTrackerRefresh()
+	local ui = getUI("ui:interface:skill_tracker")
+	if ui == nil then return end
+
+	local wgName = ui:find("name")
+	local wgLevel = ui:find("level")
+	local wgHint = ui:find("hint")
+	local wgLvlBg = ui:find("lvl_bg")
+	local wgPct = ui:find("pct")
+	local wgBar = ui:find("bar")
+	local wgJauge = ui:find("jauge_bar")
+
+	local skill = getDbProp("UI:SAVE:SKILL_TRACKER:SKILL")
+	if skill < 0 then
+		wgName.active = false
+		wgLevel.active = false
+		wgBar.active = false
+		wgLvlBg.active = false
+		wgHint.active = true
+		wgHint.hardtext = i18n.get("uiSkillTrackerHint")
+		return
+	end
+
+	local base = getDbProp("SERVER:CHARACTER_INFO:SKILLS:" .. skill .. ":BaseSKILL")
+	local progress = getDbProp("SERVER:CHARACTER_INFO:SKILLS:" .. skill .. ":PROGRESS_BAR") -- 0..255
+	local pct = math.floor(progress * 100 / 255)
+
+
+	wgHint.active = false
+	wgName.active = true
+	wgLevel.active = true
+	wgBar.active = true
+	wgLvlBg.active = true
+	wgName.hardtext = getSkillLocalizedName(skill)
+	wgLevel.hardtext = tostring(base)
+	-- same colours as the level circle of the target window
+	local forceColor = getDefine("region_force_" .. tostring(levelToForceRegion(base)))
+	wgLvlBg.color = forceColor
+	wgLevel.color = forceColor
+	wgPct.hardtext = tostring(pct) .. "%"
+	wgJauge.w = math.floor(156 * progress / 255)
+end
+
+function game:skillTrackerChanged(skill)
+	local base = getDbProp("SERVER:CHARACTER_INFO:SKILLS:" .. skill .. ":BaseSKILL")
+	local progress = getDbProp("SERVER:CHARACTER_INFO:SKILLS:" .. skill .. ":PROGRESS_BAR")
+
+	local tick = getDbProp("UI:VARIABLES:CURRENT_SERVER_TICK")
+	if SkillTrackerStartTick == nil or tick < SkillTrackerStartTick then
+		-- first event of this session (or a new connection)
+		SkillTrackerStartTick = tick
+		SkillTrackerSeen = {}
+	end
+
+	local prev = SkillTrackerSeen[skill]
+	SkillTrackerSeen[skill] = { base, progress }
+
+	local inGrace = (tick - SkillTrackerStartTick) < SKILL_TRACKER_GRACE_TICKS
+	if inGrace then
+		-- initial values: just refresh the display of the remembered skill
+		if skill == getDbProp("UI:SAVE:SKILL_TRACKER:SKILL") then
+			game:skillTrackerRefresh()
+		end
+		return
+	end
+
+	if prev ~= nil and prev[1] == base and prev[2] == progress then
+		return
+	end
+
+	if getDbProp("UI:SAVE:SKILL_TRACKER:SKILL") ~= skill then
+		setDbProp("UI:SAVE:SKILL_TRACKER:SKILL", skill) -- triggers the refresh
+	else
+		game:skillTrackerRefresh()
+	end
+end
+
+-- the skill progress window looks like the target window (transparent frame, see reset.xml set_transparent)
+function game:transparentWindowShown(win, var)
+	setDbProp("UI:VARIABLES:ISACTIVE:" .. var, 1)
+	runAH(nil, "set_transparent", "ui:interface:" .. win)
+end

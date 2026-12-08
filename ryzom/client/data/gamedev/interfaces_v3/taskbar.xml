@@ -997,7 +997,10 @@
 		<instance template="win_button" id="bonus_malus"		color="UI:SAVE:WIN:COLORS:PLA" text="uimwBonusMalus" posparent="jauge" posref="BL TL" x="0" y="-4"
 			pushflag="UI:VARIABLES:ISACTIVE:BONUS_MALUS"	win_name="bonus_malus" />
 
-		<instance template="win_button" id="ency"		color="UI:SAVE:WIN:COLORS:PLA" text="uimwEncyclopedia" posparent="bonus_malus" posref="BL TL" x="0" y="-4"
+		<instance template="win_button" id="skill_tracker"		color="UI:SAVE:WIN:COLORS:PLA" text="uiSkillTracker" posparent="bonus_malus" posref="BL TL" x="0" y="-4"
+			pushflag="UI:VARIABLES:ISACTIVE:SKILL_TRACKER"	win_name="skill_tracker" />
+
+		<instance template="win_button" id="ency"		color="UI:SAVE:WIN:COLORS:PLA" text="uimwEncyclopedia" posparent="skill_tracker" posref="BL TL" x="0" y="-4"
 			pushflag="UI:VARIABLES:ISACTIVE:ENCYCLOPEDIA"	win_name="encyclopedia" />
 
 	</group>
@@ -1197,6 +1200,7 @@
 	<param value="status:target|target" />
 	<param value="status:jauge|player" />
 	<param value="status:bonus_malus|bonus_malus" />
+	<param value="status:skill_tracker|skill_tracker" />
 	<param value="status:ency|encyclopedia" />
 
 	<param value="inventory:hands|gestionsets" />
