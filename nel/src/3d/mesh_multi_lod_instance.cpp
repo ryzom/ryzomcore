@@ -41,6 +41,13 @@ namespace NL3D
 	_CoarseMeshDistance = -1.f;
 	_LastCoarseMesh = nullptr;
 	_LastCoarseMeshNumVertices= 0;
+	_ForcedLod = -1;
+	_CoarseMeshAsMesh = false;
+	Lod0 = 0;
+	Lod1 = 0xffffffff;
+	PolygonCountLod0 = 0.f;
+	PolygonCountLod1 = 0.f;
+	BlendFactor = 1.f;
 }
 
 // ***************************************************************************
@@ -96,6 +103,31 @@ void		CMeshMultiLodInstance::traverseLoadBalancing()
 		{
 			setTransparency(false);
 			setOpacity(false);
+		}
+
+		// A forced slot: that slot alone, without a blend, at the detail it has where its range begins
+		if (_ForcedLod >= 0)
+		{
+			uint forcedCount = (uint)shape->_MeshVector.size();
+			Lod0 = (uint)_ForcedLod < forcedCount ? (uint)_ForcedLod : forcedCount - 1;
+			Lod1 = 0xffffffff;
+			BlendFactor = 1.f;
+			Flags &= ~CMeshMultiLodInstance::Lod0Blend;
+			CMeshMultiLod::CMeshSlot &forcedSlot = shape->_MeshVector[Lod0];
+			if (forcedSlot.MeshGeom)
+			{
+				// its range begins at the camera for the first slot, else where the range of the slot before it ends
+				float forcedDistance = Lod0 == 0 ? 0.f : shape->_MeshVector[Lod0 - 1].DistMax;
+				PolygonCountLod0 = forcedSlot.MeshGeom->getNumTriangles(forcedDistance);
+				if (!getBypassLODOpacityFlag())
+				{
+					setTransparency(forcedSlot.isTransparent());
+					setOpacity(forcedSlot.isOpaque());
+				}
+			}
+			else
+				Lod0 = 0xffffffff;
+			return;
 		}
 
 		// Get the wanted number of polygons

@@ -255,8 +255,8 @@ void CMeshMultiLod::render(IDriver *drv, CTransformShape *trans, bool passOpaque
 	// Have an opaque pass ?
 	if ( (instance->Flags&CMeshMultiLodInstance::Lod0Blend) == 0)
 	{
-		// Is this slot a CoarseMesh?
-		if ( _MeshVector[instance->Lod0].Flags&CMeshSlot::CoarseMesh )
+		// Is this slot a CoarseMesh? (an instance may ask for it as a mesh)
+		if ((_MeshVector[instance->Lod0].Flags & CMeshSlot::CoarseMesh) && !instance->getCoarseMeshAsMesh())
 		{
 			// render as a CoarseMesh the lod 0, only in opaque pass
 			if(passOpaque)
@@ -457,7 +457,8 @@ void CMeshMultiLod::renderMeshGeom (uint slot, IDriver *drv, CMeshMultiLodInstan
 	if (slotRef.MeshGeom)
 	{
 		// NB Here, the meshGeom may still be a coarseMesh, but rendered through CMeshGeom
-		if(slotRef.Flags&CMeshSlot::CoarseMesh)
+		// (an instance may ask for it as a mesh, with its own materials)
+		if ((slotRef.Flags & CMeshSlot::CoarseMesh) && !trans->getCoarseMeshAsMesh())
 		{
 			// Render only for opaque material
 			if(manager && (rdrFlags & IMeshGeom::RenderOpaqueMaterial) )
@@ -678,7 +679,7 @@ void	CMeshMultiLod::profileMeshGeom (uint slot, CRenderTrav *rdrTrav, CMeshMulti
 	if (slotRef.MeshGeom)
 	{
 		// NB Here, the meshGeom may still be a coarseMesh, but rendered through CMeshGeom
-		if(slotRef.Flags&CMeshSlot::CoarseMesh)
+		if ((slotRef.Flags & CMeshSlot::CoarseMesh) && !trans->getCoarseMeshAsMesh())
 		{
 			// Render only for opaque material
 			if(rdrFlags & IMeshGeom::RenderOpaqueMaterial)
@@ -717,7 +718,7 @@ void	CMeshMultiLod::profileSceneRender(CRenderTrav *rdrTrav, CTransformShape *tr
 	if ( (instance->Flags&CMeshMultiLodInstance::Lod0Blend) == 0)
 	{
 		// Is this slot a CoarseMesh?
-		if ( _MeshVector[instance->Lod0].Flags&CMeshSlot::CoarseMesh )
+		if ((_MeshVector[instance->Lod0].Flags & CMeshSlot::CoarseMesh) && !instance->getCoarseMeshAsMesh())
 		{
 		}
 		else

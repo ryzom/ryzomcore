@@ -78,6 +78,24 @@ public:
 	void			 setCoarseMeshDist(float dist) { _CoarseMeshDistance = dist; }
 	float            getCoarseMeshDist() const { return _CoarseMeshDistance; }
 
+	/** Force the slot this instance draws, whatever polygon count the load balancing gives it: the slot alone,
+	 *	without a blend with its neighbour, at the detail it has where its range of distances begins. A slot
+	 *	beyond the last of the shape is the last. -1 (the default): the load balancing chooses.
+	 *	For a tool that shows a level of a shape; a game leaves it at -1.
+	 */
+	void setForcedLod(sint slot) { _ForcedLod = slot < 0 ? -1 : slot; }
+	sint getForcedLod() const { return _ForcedLod; }
+
+	/** Draw a slot flagged as a coarse mesh as a mesh, with the materials of the instance, in place of the coarse
+	 *	mesh manager and its texture. Off by default.
+	 *	For a tool that shows a shape without the coarse texture of a build; a game leaves it off.
+	 */
+	void setCoarseMeshAsMesh(bool asMesh) { _CoarseMeshAsMesh = asMesh; }
+	bool getCoarseMeshAsMesh() const { return _CoarseMeshAsMesh; }
+
+	/// The slot the last load balancing traversal chose to draw (0xffffffff: none, a slot without a mesh).
+	uint getLod0() const { return Lod0; }
+
 	// From CTransformShape
 	virtual float				getNumTriangles (float distance) NL_OVERRIDE;
 
@@ -114,6 +132,12 @@ private:
 
 	/// Corse mesh distance (-1 is the one for the mesh is used)
 	float   _CoarseMeshDistance;
+
+	/// The slot to draw whatever the load balancing gives (-1: none forced)
+	sint _ForcedLod;
+
+	/// A coarse mesh slot is drawn as a mesh
+	bool _CoarseMeshAsMesh;
 
 	static CTransform	*creator() {return new CMeshMultiLodInstance;}
 	friend	class CMeshMultiLod;
