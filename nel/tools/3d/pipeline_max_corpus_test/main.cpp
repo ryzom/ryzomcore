@@ -1630,7 +1630,18 @@ static int appDataSelfTest(CStorageOleIn &in, CSceneClassRegistry *reg, bool ver
 				++nNonString;
 				continue;
 			}
-			if (!ad->setScriptString(subIds[i], value)) { ++nSetFail; continue; }
+			if (!ad->setScriptString(subIds[i], value))
+			{
+				++nSetFail;
+				if (verbose)
+				{
+					// why the write path refused the entry, in its own words (one line "S " per entry, for a tally)
+					std::string why;
+					if (ad->scriptStringWritable(subIds[i], why)) why = value.find('\0') != std::string::npos ? "the value holds a NUL character" : "the entry was not made";
+					std::cout << "S setfail subid=" << subIds[i] << " why=" << why << "\n";
+				}
+				continue;
+			}
 			std::string back;
 			if (!ad->getScriptString(subIds[i], back) || back != value) ++nReadbackFail;
 		}
