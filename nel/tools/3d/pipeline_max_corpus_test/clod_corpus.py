@@ -13,6 +13,11 @@ and runs:
   T3  .clod export:          pipeline_max_export_clod, field-compare against
         ~/pipeline_export/common/{fauna,characters}/clod_export/<node>.clod.
 
+A file whose export is expected to fail (a character LOD without skinning, which the reference plugin
+refuses as well) is named by a clod entry of --expected-tool-failures (the list and its format are those of
+tool_failures.py); a failure of another file, or of a listed file without '?' that does not happen, fails
+--gate-t3.
+
 Landing (2026-07-10, §10z-clod): last MISSING format on the pipeline_max surface.
 PHYSIQUESKIN shared + weight-exact since §10z-treize; path is CMeshMRM NLods=1/Divisor=1
 → CLodCharacterShapeBuild serial.
@@ -27,6 +32,9 @@ chaotic-sign cancellation vert on sagass_selle), all codegen-stable under VS2008
 
 import argparse, os, struct, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import tool_failures  # the list of the tools expected to fail on files
 
 SKIP_CODE = 77
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -190,7 +198,10 @@ def main():
                     help="gate: minimum IDENTICAL+FLOATEQ count")
     ap.add_argument("--max-diff", type=int, default=1000000,
                     help="gate: maximum hard DIFF count")
-    ap.add_argument("--max-export-fail", type=int, default=0)
+    ap.add_argument("--max-export-fail", type=int, default=0,
+                    help="gate: maximum export failures of files the list does not name")
+    ap.add_argument("--expected-tool-failures", metavar="FILE", default=None,
+                    help="the files expected to fail: the clod entries of the list of tool_failures.py")
     ap.add_argument("--max-not-produced", type=int, default=0)
     ap.add_argument("--only", default=None)
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
@@ -200,6 +211,13 @@ def main():
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
         args.t1 = args.t2 = True
+
+    expected_fail = {}
+    if args.expected_tool_failures:
+        expected_fail, error = tool_failures.read(args.expected_tool_failures)
+        if error:
+            print(error)
+            return 2
 
     corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test")
     export_bin = os.path.join(args.bin, "pipeline_max_export_clod")
@@ -219,6 +237,8 @@ def main():
 
     t1_pass = t1_fail = t2_pass = t2_fail = stubs = 0
     export_fail = []
+    expected_export_fail = []
+    export_not_failed = []
     os.makedirs(args.out, exist_ok=True)
 
     def run_file(item):
@@ -273,11 +293,18 @@ def main():
                 t2_fail += 1
                 print("T2 FAIL %s" % res["path"])
         if args.t3:
+            listed = expected_fail.get(os.path.relpath(res["path"], args.graphics).replace("\\", "/").lower(), {}).get("clod")
             if res.get("t3rc") != 0:
-                export_fail.append(res["path"])
-                print("T3 EXPORT FAIL %s" % res["path"])
+                if listed is not None:
+                    expected_export_fail.append(res["path"])
+                else:
+                    export_fail.append(res["path"])
+                print("T3 EXPORT FAIL%s %s" % (" EXPECTED" if listed is not None else "", res["path"]))
                 sys.stdout.write((res.get("t3err") or "")[-800:])
                 print()
+            elif listed is False:
+                export_not_failed.append(res["path"])
+                print("T3 EXPORT DID NOT FAIL (listed without '?') %s" % res["path"])
             # Map-Extender-tagged nodes (exporter MAPEXT lines): reference UVs are the
             # plugin-missing pass-through, not comparable — UV compare masked.
             mapext_nodes = set()
@@ -333,13 +360,14 @@ def main():
         print("T3: %d exported: %d byte-identical, %d float-eq, %d hard-diff, "
               "%d without reference; %d references not produced; %d mapext-uvmasked"
               % (total, identical, floateq, hard_diff, us_only, ref_missing, mapext_masked))
-        print("    export failures: %d" % len(export_fail))
+        print("    export failures: %d (and %d expected, %d expected that did not happen)"
+              % (len(export_fail), len(expected_export_fail), len(export_not_failed)))
         for s in diff_samples:
             print("    %s" % s)
 
     fails = t1_fail + t2_fail
     if args.gate_t3:
-        fails += max(0, len(export_fail) - args.max_export_fail)
+        fails += max(0, len(export_fail) - args.max_export_fail) + len(export_not_failed)
         fails += max(0, ref_missing - args.max_not_produced)
         if identical + floateq < args.min_floateq:
             fails += 1

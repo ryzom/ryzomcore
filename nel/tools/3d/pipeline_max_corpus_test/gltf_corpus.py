@@ -15,6 +15,13 @@ route produces are always failures.
 
 Per-file outputs are deleted right after comparison (disk stays flat over the 2850-file
 corpus); pass --keep-diff to retain the artifacts of mismatching files for triage.
+
+A tool that fails on a file fails the run, unless the file of --expected-tool-failures names
+that tool and file (the format is that of tool_failures.py: one <tool>:<path> per line, the
+path relative to the graphics folder, '#' starts a comment). A file whose failing tools are
+those it is expected to fail with is listed apart, and an expected failure that does not
+happen fails the run, so the list stays true.
+Tools: shape, gltf, mesh_export, ig, anim, zone, swt, pacs_prim, veget, clod, cmb, skel.
 """
 
 import argparse, os, shutil, subprocess, sys, collections
@@ -29,8 +36,14 @@ import veget_corpus  # microveget source enumeration (VegetSourceDirectories)
 import clod_corpus   # character-lod source enumeration
 import cmb_corpus    # collision-mesh source lists (DIRECT_SOURCES; ligo bricks = zone corpus)
 import skel_corpus   # skeleton source enumeration (SkelSourceDirectories)
+import tool_failures # the list of the tools expected to fail on files
 
 SKIP_CODE = 77
+
+# the tools of a file's run, by the name the expected failures give them, and the key of their exit code
+TOOL_RC = (("shape", "direct_rc"), ("gltf", "gltf_rc"), ("mesh_export", "import_rc"), ("ig", "ig_rc"), ("anim", "anim_rc"),
+           ("zone", "zone_rc"), ("swt", "swt_rc"), ("pacs_prim", "pacs_rc"), ("veget", "veget_rc"), ("clod", "clod_rc"),
+           ("cmb", "cmb_rc"), ("skel", "skel_rc"))
 
 
 def main():
@@ -52,8 +65,16 @@ def main():
                     help="minimum byte-identical co-produced zone file count for --gate")
     ap.add_argument("--min-singles", type=int, default=0,
                     help="minimum byte-identical single-output process file count for --gate")
+    ap.add_argument("--expected-tool-failures", metavar="FILE", default=None,
+                    help="the tools expected to fail on files: <tool>:<path> per line, '#' comments (see tool_failures.py)")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
+    expected_fail = {}
+    if args.expected_tool_failures:
+        expected_fail, error = tool_failures.read(args.expected_tool_failures, [t for t, _ in TOOL_RC])
+        if error:
+            print(error)
+            return 2
 
     shape_bin = os.path.join(args.bin, "pipeline_max_export_shape")
     gltf_bin = os.path.join(args.bin, "pipeline_max_export_gltf")
@@ -590,21 +611,29 @@ def main():
     via_only = []
     direct_only = 0
     tool_fail = []
+    tool_fail_expected = []
     skip_direct = collections.Counter()
     skip_via = collections.Counter()
     for res in results:
         if res.get("stub"):
             stubs += 1
             continue
-        if res.get("direct_rc") != 0 or res.get("gltf_rc") != 0 or res.get("import_rc") != 0 \
-           or res.get("ig_rc", 0) != 0 or res.get("anim_rc", 0) != 0 or res.get("zone_rc", 0) != 0 \
-           or res.get("swt_rc", 0) != 0 or res.get("pacs_rc", 0) != 0 or res.get("veget_rc", 0) != 0 \
-           or res.get("clod_rc", 0) != 0 or res.get("cmb_rc", 0) != 0 or res.get("skel_rc", 0) != 0:
-            tool_fail.append("%s (rc d=%s g=%s i=%s ig=%s a=%s z=%s s=%s p=%s v=%s c=%s m=%s)"
-                             % (res["path"], res.get("direct_rc"), res.get("gltf_rc"),
-                                res.get("import_rc"), res.get("ig_rc", 0), res.get("anim_rc", 0),
-                                res.get("zone_rc", 0), res.get("swt_rc", 0), res.get("pacs_rc", 0),
-                                res.get("veget_rc", 0), res.get("clod_rc", 0), res.get("cmb_rc", 0)))
+        failed = set(t for t, k in TOOL_RC if res.get(k, 0) != 0)
+        expected = expected_fail.get(os.path.relpath(res["path"], args.graphics).replace("\\", "/").lower(), {})
+        if failed or expected:
+            line = ("%s (rc d=%s g=%s i=%s ig=%s a=%s z=%s s=%s p=%s v=%s c=%s m=%s)"
+                    % (res["path"], res.get("direct_rc"), res.get("gltf_rc"),
+                       res.get("import_rc"), res.get("ig_rc", 0), res.get("anim_rc", 0),
+                       res.get("zone_rc", 0), res.get("swt_rc", 0), res.get("pacs_rc", 0),
+                       res.get("veget_rc", 0), res.get("clod_rc", 0), res.get("cmb_rc", 0)))
+            verdict = tool_failures.verdict(failed, expected)
+            if verdict == "expected":
+                tool_fail_expected.append(line)
+            elif verdict == "unexpected":
+                tool_fail.append(line + (" (expected to fail: %s)" % ", ".join(sorted(expected)) if expected else ""))
+            elif verdict == "did not":
+                tool_fail.append(line + " (expected to fail, did not: %s)"
+                                 % ", ".join(sorted(t for t, optional in expected.items() if not optional and t not in failed)))
         ident += res.get("ident", 0)
         ig_ident += res.get("ig_ident", 0)
         anim_ident += res.get("anim_ident", 0)
@@ -642,6 +671,8 @@ def main():
         print("    VIA-ONLY %s" % s)
     for s in tool_fail[:10]:
         print("    TOOL FAIL %s" % s)
+    for s in tool_fail_expected:
+        print("    TOOL FAIL EXPECTED %s" % s)
 
     fails = len(tool_fail)
     if args.gate:

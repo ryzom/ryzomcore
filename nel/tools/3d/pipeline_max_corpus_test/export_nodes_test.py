@@ -3,12 +3,18 @@
 
   export_nodes_test.py --bin <dir> --scratch <dir> [--graphics <dir>]
 
-A tool takes the nodes the export script of its process gives the reference plugin, by the same test.
+A tool takes the nodes the export script of its process gives the reference plugin, by the same test. A node it takes and
+does not write fails the run: exit code 1, once the files of the other nodes are written, with an error line that names
+the node.
 Each case runs a tool on a file as the pipeline runs it (<tool> --db <graphics> <file> <folder>), after node
 properties are set on a copy (pipeline_max_node_props), and checks the exit code, the lines and the files written:
 
   clod   landscape/microveget/primes_racines/pr_web.max with its helper Dummy01 flagged as a character LOD: the
          clodbank script takes the nodes of the geometry, so the tool takes no node and says nothing of Dummy01.
+  clod   stuff/lod_actors/lod_fauna/tr_mo_sagass_lod.max: its one node flagged as a character LOD has no skinning,
+         which the reference plugin refuses as well; nothing is written.
+  clod   stuff/lod_actors/lod_fauna/tr_mo_sagass_selle_lod.max with Bip01 flagged as a character LOD as well: the
+         character LOD of the skinned node is written, Bip01, which has no skinning, is not.
 
 The files are files of the graphics folder (--graphics, by default the environment variable NEL_GRAPHICS_DIR): without
 one the test is skipped (exit 77). The copies and the outputs go under --scratch.
@@ -27,6 +33,9 @@ SKIP_CODE = 77
 # output may hold (None: none), the files expected in the output folder
 CASES = [
 	('clod', 'landscape/microveget/primes_racines/pr_web.max', (('Dummy01', 'lod.character', '1'), ), 0, None, 'Dummy01', []),
+	('clod', 'stuff/lod_actors/lod_fauna/tr_mo_sagass_lod.max', (), 1, "ERROR: clod 'TR_MO_sagass_selle' has no skinning", None, []),
+	('clod', 'stuff/lod_actors/lod_fauna/tr_mo_sagass_selle_lod.max', (('Bip01', 'lod.character', '1'), ), 1,
+	    "ERROR: clod 'Bip01' has no skinning", None, ['TR_MO_sagass_selle.clod']),
 ]
 
 

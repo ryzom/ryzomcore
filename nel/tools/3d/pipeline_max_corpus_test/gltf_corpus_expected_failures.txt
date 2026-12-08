@@ -1,0 +1,20 @@
+# The tools gltf_corpus.py and clod_corpus.py expect to fail on files of the graphics folder
+# (--expected-tool-failures, read by tool_failures.py): one <tool>:<path> per line, the path
+# relative to the graphics folder; '#' starts a comment. A tool name followed by '?'
+# (<tool>?:<path>) is for a file that fails in one version of the graphics folder and builds in
+# another: it may fail or not, and a failure is expected. A file whose failing tools are those
+# listed for it is listed apart; a tool that fails on another file, or an expected failure that
+# does not happen (one without '?'), fails the test. A node a tool is asked to write and does
+# not write fails its run. Listed are only nodes the reference plugin is given and refuses as well,
+# each with its reason; a node a tool does not build for a gap of its own is a failure of the test.
+
+# clod: the one node of the file flagged as a character LOD, TR_MO_sagass_selle, has no skinning,
+# which the reference plugin's character LOD build requires
+clod:stuff/lod_actors/lod_fauna/tr_mo_sagass_lod.max
+
+# clod: the character LOD meshes of these files have no skinning (no Physique or Skin modifier) in
+# some versions of the graphics folder, which the reference plugin's character LOD build requires,
+# and have it in others: the files differ by folder, so the export may fail or not
+clod?:stuff/lod_actors/lod_fauna/tr_mo_kami_warlord_lod.max
+clod?:stuff/lod_actors/lod_fauna/tr_mo_kitin_queen_lod.max
+clod?:stuff/lod_actors/lod_fauna/tr_mo_mektoub_hom_lod.max

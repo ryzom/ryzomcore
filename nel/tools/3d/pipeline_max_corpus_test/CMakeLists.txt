@@ -198,8 +198,13 @@ IF (Python3_Interpreter_FOUND)
 	# 5329 anims + 2640 zone files + 6266 process files (skel/swt/pacs_prim/veget/clod/cmb), 0 direct-only,
 	# 0 via-only — TOTAL co-production; the only skips, mesh-eval=253 and skinned-maxverts=1,
 	# are identical on both routes).
+	# The tools expected to fail on files, each with its reason, are in gltf_corpus_expected_failures.txt
+	# (a tool that fails on another file fails the test, and so does an expected failure that does not
+	# happen): a node a tool is asked to write and does not write fails its run; the list holds the nodes
+	# the reference plugin refuses as well.
 	ADD_TEST(NAME pipeline_max_gltf_corpus
 		COMMAND ${Python3_EXECUTABLE} gltf_corpus.py --gate --min-identical 29880 --min-anims 5040 --min-zones 2630 --min-singles 6300
+			--expected-tool-failures gltf_corpus_expected_failures.txt
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_shape>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_gltf_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -288,9 +293,13 @@ IF (Python3_Interpreter_FOUND)
 	# classes — 99 field-exact (FLOATEQ, 2 of them mapext-UV-masked), 6 residual (the RVertex
 	# merge-order dedup family: kitinega x2 / warlord / vampignon x2, + 1 chaotic-sign
 	# cancellation vert on sagass_selle — all codegen-stable under VS2008/x87).
+	# The exports expected to fail are the clod entries of gltf_corpus_expected_failures.txt, each with
+	# its reason (a character LOD without skinning, which the reference plugin refuses as well; a refused
+	# node fails the run); a file that fails and is not listed fails the test, and so does a listed file
+	# that does not fail, unless its entry says the files of the graphics folders differ.
 	ADD_TEST(NAME pipeline_max_clod_corpus
 		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 99 --max-diff 6
-			--max-not-produced 0
+			--max-not-produced 0 --expected-tool-failures gltf_corpus_expected_failures.txt
 			--bin $<TARGET_FILE_DIR:pipeline_max_export_clod>
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_clod_corpus PROPERTIES SKIP_RETURN_CODE 77)
@@ -299,10 +308,11 @@ IF (Python3_Interpreter_FOUND)
 	# pipeline_max_skel_corpus_vs2008: confirms T1/T2 byte-identity and the T3 floor hold under
 	# the Max-2010-matching compiler/float model (measured identical buckets to x64 on
 	# 2026-07-10: 99 field-exact + 6 residual, same file list — the residual classes are model
-	# gaps, not codegen). Self-skips (exit 77) without that build tree.
+	# gaps, not codegen); the same expected export failures. Self-skips (exit 77) without that build
+	# tree.
 	ADD_TEST(NAME pipeline_max_clod_corpus_vs2008
 		COMMAND ${Python3_EXECUTABLE} clod_corpus.py --all --gate-t3 --min-floateq 99 --max-diff 6
-			--max-not-produced 0
+			--max-not-produced 0 --expected-tool-failures gltf_corpus_expected_failures.txt
 			--bin $ENV{HOME}/build_vs2008_wine_pipeline/winebin
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_clod_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
