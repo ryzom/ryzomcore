@@ -652,7 +652,7 @@ void registerNodeMethods(CEditorCtrl &ctrl)
 	    "and the bone scale reference of the node itself goes on naming the node it named. Refused with the reason, and nothing changes: an empty "
 	    "name, a name another node of the scene has (the case of the letters aside), a name that cannot name a file for a node the export names files "
 	    "after (its shape, vegetable, character LOD, default animation), a reference that cannot follow, a LOD list that would name its own node or "
-	    "close a ring of LOD lists, a name that would make the node a second root of the skeleton (Bip01 at the top of the scene, in any case of the "
+	    "close a ring of LOD lists, a name that would make the node a second root of the skeleton (Bip01 at any depth of the scene, in any case of the "
 	    "letters), and a node of a model file (a model binds its nodes by their names). The call does not ask: it renames, and says in consequences "
 	    "what the rename changed for the export beyond the name of the node, a sentence each: a reference by name that named no node or several and "
 	    "names other nodes now (a mesh that a LOD list names loses its own shape), a list of the file that cannot hold a character of the name, an "

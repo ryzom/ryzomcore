@@ -2910,18 +2910,20 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 		return refuse(QString("'%1' holds a part of a character that is no character on its own: type the name again.").arg(name));
 	if (!m_Backend->canRenameNode(*this, id, &name, &why))
 		return refuse(why.isEmpty() ? QString("'%1' cannot take the name '%2' in this file.").arg(node->Name, name) : why);
-	// a second root of the skeleton: the skeleton export writes the skeleton of the node named Bip01 among the nodes at the top
-	// of the scene, found without the case of the letters, and with two of them nothing says which one it finds
-	if (node->Parent == NoSceneNode && namesSkeletonRoot(to) && !namesSkeletonRoot(from))
+	// a second root of the skeleton: the skeleton and animation exports start from the node named Bip01 at any depth of the
+	// scene, found without the case of the letters, and refuse several, as nothing the file stores says which one is meant
+	if (namesSkeletonRoot(to) && !namesSkeletonRoot(from))
 	{
 		for (std::map<TSceneNodeId, SSceneNode>::const_iterator it = m_SceneNodes.begin(); it != m_SceneNodes.end(); ++it)
 		{
-			if (it->first == id || it->second.Parent != NoSceneNode || !namesSkeletonRoot(toUtf8(it->second.Name)))
+			if (it->first == id || !namesSkeletonRoot(toUtf8(it->second.Name)))
 				continue;
-			return refuse(QString("'%1' cannot be named '%2': the skeleton export writes the skeleton of the node named Bip01 at the top of the scene, whatever "
-			                      "the case of its letters, and '%3' is that node already. With two of them, nothing says which one the export takes. Rename "
-			                      "'%3' first, or choose another name.")
-			        .arg(node->Name, name, it->second.Name));
+			const SSceneNode *parent = sceneNode(it->second.Parent);
+			return refuse(QString("'%1' cannot be named '%2': the skeleton and animation exports start from the node named Bip01, wherever it is in the scene "
+			                      "and whatever the case of its letters, and '%3' (%4) has that name already. With two nodes of the name, which of them 3ds "
+			                      "Max finds is in nothing the file stores, and the exports write neither the skeleton nor the animation. Rename '%3' first, "
+			                      "or choose another name.")
+			        .arg(node->Name, name, it->second.Name, parent ? QString("under '%1'").arg(parent->Name) : QString("at the top of the scene")));
 		}
 	}
 	// the name of another node, the case of the letters aside: the export writes the files of a node under its name, and a
@@ -3303,53 +3305,63 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 			said << note;
 	}
 
-	// 3. The skeleton. The skeleton export writes the skeleton of the node named Bip01 among the nodes at the top of the
-	// scene; the animation export takes that node first, with the nodes under it, and without one at the top the first node
-	// of that name anywhere, in the order of the file. Both find it without the case of the letters (namesSkeletonRoot).
-	const auto rootsOf = [&](const std::vector<std::string> &nodeNames, TSceneNodeId &skeleton, TSceneNodeId &animation) {
-		skeleton = animation = NoSceneNode;
+	// 3. The skeleton. The skeleton export writes the skeleton of the node named Bip01, at any depth of the scene, and the
+	// animation export takes that node first, with the nodes under it; both find it without the case of the letters
+	// (namesSkeletonRoot), and refuse several nodes of the name (PMAX_RIG::findSkeletonRoot). (A second node of the name is
+	// refused above: a rename makes the one root, takes it away, or leaves one of several.)
+	const auto rootOf = [&](const std::vector<std::string> &nodeNames, TSceneNodeId &root, int &named) {
+		root = NoSceneNode;
+		named = 0;
 		for (size_t i = 0; i < ids.size(); ++i)
 		{
 			if (!namesSkeletonRoot(nodeNames[i]))
 				continue;
-			if (skeleton == NoSceneNode && sceneNode(ids[i])->Parent == NoSceneNode)
-				skeleton = ids[i];
-			if (animation == NoSceneNode)
-				animation = ids[i];
+			++named;
+			root = ids[i];
 		}
-		if (skeleton != NoSceneNode)
-			animation = skeleton;
+		if (named != 1)
+			root = NoSceneNode;
 	};
-	TSceneNodeId skeletonWas, animationWas, skeletonIs, animationIs;
-	rootsOf(names, skeletonWas, animationWas);
-	rootsOf(namesAfter, skeletonIs, animationIs);
-	if (skeletonWas == id && skeletonIs == NoSceneNode)
-		said << QString("The skeleton export writes the skeleton of the node named Bip01 at the top of the scene: renamed to '%1', '%2' is no longer that node, "
-		                "and the export writes no skeleton of this file.")
-		            .arg(name, node->Name);
-	else if (skeletonWas == id && skeletonIs != id)
-		said << QString("The skeleton export writes the skeleton of the node named Bip01 at the top of the scene: renamed to '%1', '%2' is no longer that node, "
-		                "and the export writes the skeleton of '%3' in its place.")
-		            .arg(name, node->Name, sceneNode(skeletonIs)->Name);
-	else if (skeletonWas != id && skeletonIs == id)
-		said << QString("The skeleton export writes the skeleton of the node named Bip01 at the top of the scene, whatever the case of the letters: renamed to "
-		                "'%1', '%2' is that node, and the export writes a skeleton of it and the nodes under it.")
-		            .arg(name, node->Name);
+	TSceneNodeId rootWas, rootIs;
+	int namedWas, namedIs;
+	rootOf(names, rootWas, namedWas);
+	rootOf(namesAfter, rootIs, namedIs);
 	// (a node with Export node animation on is in the animation by that switch, whatever its name)
 	const bool animated = props.value(ExportNodeAnimation).asBool();
-	if (animationWas == id && animationIs == NoSceneNode && !animated)
-		said << QString("The animation export takes the node named Bip01 first, with the nodes under it: renamed to '%1', '%2' is no longer that node, and the "
-		                "animation of this file no longer holds its animation and that of the nodes under it (a node with Export node animation on keeps "
-		                "its own).")
+	if (rootWas == id && rootIs == NoSceneNode)
+	{
+		said << QString("The skeleton export writes the skeleton of the node named Bip01, wherever it is in the scene: renamed to '%1', '%2' is no longer that "
+		                "node, and the export writes no skeleton of this file.")
 		            .arg(name, node->Name);
-	else if (animationWas == id && animationIs != id && animationIs != NoSceneNode)
-		said << QString("The animation export takes the node named Bip01 first, with the nodes under it: renamed to '%1', '%2' is no longer that node, and the "
-		                "export takes '%3' in its place.")
-		            .arg(name, node->Name, sceneNode(animationIs)->Name);
-	else if (animationWas != id && animationIs == id && !animated)
-		said << QString("The animation export takes the node named Bip01 first, whatever the case of the letters, with the nodes under it: renamed to '%1', "
-		                "'%2' is that node, and the animation of this file holds its animation and that of the nodes under it.")
+		if (!animated)
+			said << QString("The animation export takes the node named Bip01 first, with the nodes under it: renamed to '%1', '%2' is no longer that node, and "
+			                "the animation of this file no longer holds its animation and that of the nodes under it (a node with Export node animation on "
+			                "keeps its own).")
+			            .arg(name, node->Name);
+	}
+	else if (rootWas != id && rootIs == id)
+	{
+		said << QString("The skeleton export writes the skeleton of the node named Bip01, wherever it is in the scene and whatever the case of the letters: "
+		                "renamed to '%1', '%2' is that node, and the export writes a skeleton of it and the nodes under it.")
 		            .arg(name, node->Name);
+		if (!animated)
+			said << QString("The animation export takes the node named Bip01 first, whatever the case of the letters, with the nodes under it: renamed to '%1', "
+			                "'%2' is that node, and the animation of this file holds its animation and that of the nodes under it.")
+			            .arg(name, node->Name);
+	}
+	else if (namedWas > 1 && namedIs < namedWas)
+	{
+		// one node of several of the name renamed away: the error of the file goes when one is left
+		const QString head = QString("%1 nodes are named Bip01, and the skeleton and animation exports write neither the skeleton nor the animation of this file "
+		                             "with several: renamed to '%2', '%3' is no longer one of them, ")
+		                         .arg(QString::number(namedWas), name, node->Name);
+		if (rootIs != NoSceneNode)
+			said << head + QString("and the exports start from '%1' (%2), the one node of the name left: the skeleton export writes the skeleton of it and the "
+			                       "nodes under it, and the animation export takes it first, with the nodes under it.")
+			                   .arg(sceneNode(rootIs)->Name, where(rootIs));
+		else
+			said << head + QString("but %1 nodes still have the name, and the error of the file stays.").arg(namedIs);
+	}
 	// a part of a skeleton: the bones are bound by their names to what other files export of the skeleton; and a name that
 	// starts with Bip, which makes a node a part of a skeleton to the shape process, with the nodes under it when it is at the
 	// top of the scene

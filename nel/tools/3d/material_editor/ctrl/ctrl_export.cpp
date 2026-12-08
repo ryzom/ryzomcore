@@ -161,6 +161,7 @@ CJsonValue planJson(CEditorCtrl &ctrl, const SExportContent &content, const SExp
 	}
 	r.set("steps", steps);
 	r.set("notes", toJson(plan.Notes));
+	r.set("problems", toJson(plan.Problems));
 	return r;
 }
 
@@ -467,7 +468,8 @@ void registerExportMethods(CEditorCtrl &ctrl)
 	    "when not), the folder of the chosen folder each goes into, the tools with their arguments and whether they are installed beside the editor (the "
 	    "path of each while the content of the endpoint is trusted; with untrusted content, the arguments without places outside the graphics folder), the "
 	    "shape options of the "
-	    "lightmaps and the workspace project they come from, and the notes (what is needed beside the outputs to look at them).",
+	    "lightmaps and the workspace project they come from, the notes (what is needed beside the outputs to look at them), and the problems (the "
+	    "mistakes of the file that keep kinds from being exported, each with the reason and the remedy: several nodes named Bip01).",
 	    CSchema().boolean("lightmaps", "The plan of Export Scene and Lightmaps."), MethodReadOnly, [c](CCtrlCall &call) { methodExportPlan(*c, call); });
 	addMethod(ctrl, "doc.export", "Exports the scene as File > Export Scene does, into folder (absolute, existing), each kind of output into its folder there; lightmaps also runs "
 	                              "the lightmapper as Export Scene and Lightmaps. Refused while the scene has unsaved edits (the tools read the file: doc.save first), while its "

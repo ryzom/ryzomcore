@@ -312,8 +312,8 @@ bool exportContentOf(const CDocument &document, SExportContent &content, QString
 		}
 		if (n->Name.compare("Bip01", Qt::CaseInsensitive) == 0)
 		{
-			content.Bip01 = true;
-			content.Bip01AtTop = content.Bip01AtTop || n->Parent == NoSceneNode;
+			const SSceneNode *parent = document.sceneNode(n->Parent);
+			content.Bip01Nodes << QString("'%1' %2").arg(n->Name, parent ? QString("under '%1'").arg(parent->Name) : QString("at the top of the scene"));
 		}
 		content.Collision = content.Collision || (n->Export & ExportCollision) != 0;
 		content.Pacs = content.Pacs || (n->Export & ExportPacs) != 0;
@@ -627,8 +627,19 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		}
 	}
 
-	// 2. The skeleton: the tool takes the node Bip01 at the top of the scene
-	if (content.Bip01AtTop)
+	// 2. The skeleton: the tool takes the one node named Bip01, at any depth of the scene, and refuses several, as the
+	// animation tool does (the words of their error line)
+	QString severalBip01;
+	if (content.Bip01Nodes.size() > 1)
+	{
+		severalBip01 = QString("%1 nodes are named Bip01 (%2): the skeleton and the animation start from the node of that name, and which of them 3ds Max "
+		                       "finds is in nothing the file stores. Rename all of them but one.")
+		                   .arg(content.Bip01Nodes.size())
+		                   .arg(content.Bip01Nodes.join("; "));
+		// a mistake of the file, which the tools report as an error: the result says it as a warning
+		plan.Problems << severalBip01;
+	}
+	if (content.Bip01Nodes.size() == 1)
 	{
 		SToolStep skel;
 		skel.Id = "skel";
@@ -639,15 +650,19 @@ bool planSceneExport(const SExportContent &content, bool lightmaps, SExportPlan 
 		skel.NothingLine = "Bip01 not found";
 		skel.Outputs.push_back(output("skel", "skel"));
 		plan.Steps.push_back(skel);
-		plan.Kinds.push_back(kind("skel", "Skeleton", true, "The skeleton of the node Bip01 and the bones below it."));
+		plan.Kinds.push_back(kind("skel", "Skeleton", true, "The skeleton of the node Bip01, wherever it is in the scene, and the bones below it."));
 	}
 	else
 	{
-		plan.Kinds.push_back(kind("skel", "Skeleton", false,
-		    content.Bip01 ? QString("Bip01 is not at the top of the scene, and only a Bip01 there is exported as a skeleton.") : QString("The scene has no Bip01.")));
+		plan.Kinds.push_back(kind("skel", "Skeleton", false, severalBip01.isEmpty() ? QString("The scene has no Bip01.") : severalBip01));
 	}
 
-	// 3. The animation of the file: Bip01 and the nodes flagged to export theirs (the tool tells)
+	// 3. The animation of the file: Bip01 and the nodes flagged to export theirs (the tool tells), none with several Bip01
+	if (!severalBip01.isEmpty())
+	{
+		plan.Kinds.push_back(kind("anim", "Animation", false, severalBip01));
+	}
+	else
 	{
 		SToolStep anim;
 		anim.Id = "anim";
@@ -919,6 +934,12 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 			add("    " + problems[e], e < r.Errors.size() ? SeverityError : SeverityWarning);
 		if (problems.size() > maxListed)
 			add(QString("    and %1 more (the log of the editor has them all)").arg(problems.size() - maxListed), r.Errors.isEmpty() ? SeverityWarning : SeverityError);
+	}
+	// the mistakes of the file that keep kinds from being exported, which the user fixes in the file
+	if (!plan.Problems.isEmpty())
+	{
+		add(QString(), SeverityInfo);
+		addAll(plan.Problems, SeverityWarning);
 	}
 	QStringList skipped;
 	for (const SExportKind &k : plan.Kinds)

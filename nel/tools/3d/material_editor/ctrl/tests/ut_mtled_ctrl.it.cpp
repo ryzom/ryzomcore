@@ -856,6 +856,8 @@ TEST(MtledCtrl, SaveAsTheNelDataAndTheExport)
 		ASSERT_EQ(plan.get("steps").size(), 1u) << plan.toString();
 		EXPECT_EQ(plan.get("steps").at(0).get("tool").getString(), "mesh_export");
 		EXPECT_EQ(plan.get("kind").getString(), "assimp");
+		// (a model has none of the mistakes that keep kinds of a .max file from being exported)
+		EXPECT_TRUE(plan.has("problems") && plan.get("problems").size() == 0u) << plan.toString();
 		EXPECT_TRUE(refused(client, "doc.export_plan", json("{\"lightmaps\": true}")).find("no lightmap setup") != std::string::npos);
 		EXPECT_TRUE(refused(client, "doc.export", json("{\"folder\": \"relative/out\"}")).find("absolute") != std::string::npos);
 		tool = plan.get("steps").at(0).get("installed").getBool();

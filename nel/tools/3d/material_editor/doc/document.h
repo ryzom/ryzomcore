@@ -316,17 +316,18 @@ public:
 	/// a reference that cannot follow (a bone scale reference that no extension makes name the node after the step, a row the
 	/// file cannot hold the new text in, a text the file stores otherwise that would name another node); a LOD list that would
 	/// name its own node or close a ring of LOD lists; a name that would make the node a second root of the skeleton (the
-	/// skeleton export takes the node named Bip01 at the top of the scene, whatever the case of the letters). Nothing happens
-	/// for the name the node has already. consequences receives what the rename changes for the export beyond the name of
-	/// the node, a sentence each that names the node, the property and what the export then does; a caller that asks the user
-	/// asks with them before the rename (checkSceneNodeRename gives the same list), one that does not gives them with its
-	/// answer:
+	/// skeleton and animation exports start from the node named Bip01 at any depth of the scene, whatever the case of the
+	/// letters, and refuse several). Nothing happens for the name the node has already. consequences receives what the rename
+	/// changes for the export beyond the name of the node, a sentence each that names the node, the property and what the
+	/// export then does; a caller that asks the user asks with them before the rename (checkSceneNodeRename gives the same
+	/// list), one that does not gives them with its answer:
 	/// - a reference by name that did not follow because it named no node or several, and names another set of nodes after
 	///   the rename (a LOD list entry that named no node names this one, which then gives no shape of its own; a name two
 	///   nodes shared is one node's alone); a reference that followed into a text the file stores otherwise and names no node;
 	/// - an Instance shape that names the shape of the old name;
-	/// - the root of the skeleton (the node named Bip01, to the skeleton and animation exports) renamed away or made, a part
-	///   of a skeleton whose bones other files name, a name that makes the node a part of a skeleton or no longer one;
+	/// - the root of the skeleton (the node named Bip01, to the skeleton and animation exports) renamed away or made, or one
+	///   of several nodes of that name renamed away (the exports refuse several), a part of a skeleton whose bones other
+	///   files name, a name that makes the node a part of a skeleton or no longer one;
 	/// - the meshes the node is a morph target of (the blend shape and its animation track are named after the target);
 	/// - the files the export names after the node, under their old and new names; the name of the instance, the cluster or
 	///   the dynamic portal of an instance group that the export takes from the node;

@@ -47,6 +47,7 @@
 
 #include "doc/document.h"
 #include "doc/node_props.h"
+#include "doc/scene_export.h"
 #include "doc/session.h"
 
 #include "doc_test_util.h"
@@ -1829,10 +1830,11 @@ TEST_F(CUTMtledDocNodeProps, TheRefusalsOfARenameAndWhatItSays)
 	session.close(doc);
 }
 
-// The root of a skeleton is the node named Bip01 at the top of the scene to the skeleton export, and the node the animation
-// export takes first; both find it without the case of the letters. A rename away from that name and one to it say what the
-// two exports then do, a change of the case alone says nothing of them, and a name that would make a second root at the top
-// of the scene is refused with the two nodes; under another node, such a name is the name of another node
+// The root of a skeleton is the node named Bip01, at any depth of the scene, to the skeleton export, and the node the animation
+// export takes first; both find it without the case of the letters and refuse a file with several nodes of the name. A rename
+// away from that name and one to it say what the two exports then do, a change of the case alone says nothing of them, and a
+// name that would make a second node of the name, at the top of the scene or under another node, is refused with the node that
+// has it
 TEST_F(CUTMtledDocNodeProps, ARenameOfTheRootOfASkeletonSaysWhatItsExportsDo)
 {
 	CSession session;
@@ -1862,20 +1864,25 @@ TEST_F(CUTMtledDocNodeProps, ARenameOfTheRootOfASkeletonSaysWhatItsExportsDo)
 	ASSERT_NE(NoSceneNode, inner) << "the file has no node under another one that takes a name";
 	const QString topName = doc->sceneNode(top)->Name, innerName = doc->sceneNode(inner)->Name;
 	QString error;
-	const QString skeletonTo = "The skeleton export writes the skeleton of the node named Bip01 at the top of the scene, whatever the case of the letters: "
-	                           "renamed to '%1', '%2' is that node, and the export writes a skeleton of it and the nodes under it.";
+	const QString skeletonTo = "The skeleton export writes the skeleton of the node named Bip01, wherever it is in the scene and whatever the case of the "
+	                           "letters: renamed to '%1', '%2' is that node, and the export writes a skeleton of it and the nodes under it.";
 	const QString animationTo = "The animation export takes the node named Bip01 first, whatever the case of the letters, with the nodes under it: renamed to "
 	                            "'%1', '%2' is that node, and the animation of this file holds its animation and that of the nodes under it.";
 
-	// a second root at the top of the scene: refused, in any case of the letters, with the node that is the root
-	for (const char *name : { "bip01", "BIP01" })
+	// a second node of the name, at the top of the scene or under another node: refused, in any case of the letters, with the
+	// node that has the name and where it is (before the rule of the name of another node, of which it is a case)
+	for (const TSceneNodeId at : { top, inner })
 	{
-		expectRenameRefused(doc, top, name, "the skeleton export writes the skeleton of the node named Bip01 at the top of the scene");
-		expectRenameRefused(doc, top, name, "'Bip01' is that node already");
-		expectRenameRefused(doc, top, name, "Rename 'Bip01' first, or choose another name.");
+		for (const char *name : { "bip01", "BIP01" })
+		{
+			expectRenameRefused(doc, at, name,
+			    QString("'%1' cannot be named '%2': the skeleton and animation exports start from the node named Bip01, wherever it is in the scene and "
+			            "whatever the case of its letters, and 'Bip01' (at the top of the scene) has that name already. With two nodes of the name, which of "
+			            "them 3ds Max finds is in nothing the file stores, and the exports write neither the skeleton nor the animation. Rename 'Bip01' "
+			            "first, or choose another name.")
+			        .arg(doc->sceneNode(at)->Name, QString::fromUtf8(name)));
+		}
 	}
-	// under another node it is no root to the skeleton export: the name of another node, as any
-	expectRenameRefused(doc, inner, "bip01", "Another node of the scene is named 'Bip01'");
 	// the case of the letters alone: the same root to both exports
 	{
 		const QStringList said = checkedConsequences(doc, root, "BIP01");
@@ -1889,7 +1896,7 @@ TEST_F(CUTMtledDocNodeProps, ARenameOfTheRootOfASkeletonSaysWhatItsExportsDo)
 	expectRenameRefused(doc, root, "Root01", "'Bip01_ref_scale' does not start with 'Root01'");
 	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, root), BoneScale, CPropValue::fromBool(false), 0, &error)) << error.toStdString();
 	const QStringList away = renameWithConsequences(doc, root, "Root01");
-	EXPECT_TRUE(away.contains("The skeleton export writes the skeleton of the node named Bip01 at the top of the scene: renamed to 'Root01', 'Bip01' is no "
+	EXPECT_TRUE(away.contains("The skeleton export writes the skeleton of the node named Bip01, wherever it is in the scene: renamed to 'Root01', 'Bip01' is no "
 	                          "longer that node, and the export writes no skeleton of this file."))
 	    << away.join("\n").toStdString();
 	EXPECT_TRUE(away.contains("The animation export takes the node named Bip01 first, with the nodes under it: renamed to 'Root01', 'Bip01' is no longer that "
@@ -1918,29 +1925,57 @@ TEST_F(CUTMtledDocNodeProps, ARenameOfTheRootOfASkeletonSaysWhatItsExportsDo)
 		EXPECT_TRUE(said.contains(animationTo.arg("Bip01", topName))) << said.join("\n").toStdString();
 		EXPECT_EQ(1, holding(said, "A name that starts with Bip makes 'Bip01' a part of a skeleton to the export").size()) << said.join("\n").toStdString();
 	}
-	// under another node: the animation export alone takes it
+	// under another node: the root of the skeleton to both exports as well
 	{
 		const QStringList said = checkedConsequences(doc, inner, "BIP01");
-		EXPECT_TRUE(holding(said, "The skeleton export").isEmpty()) << said.join("\n").toStdString();
+		EXPECT_TRUE(said.contains(skeletonTo.arg("BIP01", innerName))) << said.join("\n").toStdString();
 		EXPECT_TRUE(said.contains(animationTo.arg("BIP01", innerName))) << said.join("\n").toStdString();
 	}
 	while (doc->undoStack()->canUndo())
 		doc->undoStack()->undo();
 	session.close(doc);
 
-	// A file with a second node of the name under another node, as the library writes it: the animation export takes the one
-	// at the top first, and with that one renamed away the other one, which the rename says; the skeleton export takes none
+	// A file with a second node of the name under another node, as the library writes it: the exports refuse the file, and so
+	// does the plan of an export, with the two nodes; with one of them renamed away the exports take the other one, which the
+	// rename says, and a third node of the name is refused as a second one is
 	const std::string second = m_Scratch.dir() + "files/second_" + NLMISC::CFile::getFilename(copy);
 	ASSERT_TRUE(writeRenamed(copy, second, toUtf8(innerName), "bip01"));
 	doc = session.open(QString::fromStdString(second), OpenBlocking);
 	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
 	ASSERT_EQ("Bip01", toUtf8(doc->sceneNode(root)->Name));
+	ASSERT_EQ("bip01", toUtf8(doc->sceneNode(inner)->Name));
+	const QString innerParent = doc->sceneNode(doc->sceneNode(inner)->Parent)->Name;
+	{
+		SExportContent content;
+		SExportPlan plan;
+		ASSERT_TRUE(exportContentOf(*doc, content, error)) << error.toStdString();
+		EXPECT_EQ(2, content.Bip01Nodes.size()) << content.Bip01Nodes.join("; ").toStdString();
+		EXPECT_TRUE(content.Bip01Nodes.contains("'Bip01' at the top of the scene")) << content.Bip01Nodes.join("; ").toStdString();
+		EXPECT_TRUE(content.Bip01Nodes.contains(QString("'bip01' under '%1'").arg(innerParent))) << content.Bip01Nodes.join("; ").toStdString();
+		ASSERT_TRUE(planSceneExport(content, false, plan, error)) << error.toStdString();
+		EXPECT_EQ(1, plan.Problems.size()) << plan.Problems.join("\n").toStdString();
+		for (const SExportKind &k : plan.Kinds)
+		{
+			if (k.Id != "skel" && k.Id != "anim")
+				continue;
+			EXPECT_FALSE(k.Runs) << k.Id.toStdString();
+			EXPECT_TRUE(k.Reason.startsWith("2 nodes are named Bip01 (")) << k.Reason.toStdString();
+			EXPECT_TRUE(k.Reason.endsWith("Rename all of them but one.")) << k.Reason.toStdString();
+		}
+		for (const SToolStep &s : plan.Steps)
+			EXPECT_TRUE(s.Id != "skel" && s.Id != "anim") << s.Id.toStdString();
+	}
+	expectRenameRefused(doc, top, "BIP01", "has that name already. With two nodes of the name");
 	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, root), BoneScale, CPropValue::fromBool(false), 0, &error)) << error.toStdString();
 	{
 		const QStringList said = checkedConsequences(doc, root, "Root01");
-		EXPECT_EQ(1, holding(said, "and the export writes no skeleton of this file").size()) << said.join("\n").toStdString();
-		EXPECT_TRUE(said.contains("The animation export takes the node named Bip01 first, with the nodes under it: renamed to 'Root01', 'Bip01' is no longer "
-		                          "that node, and the export takes 'bip01' in its place."))
+		EXPECT_TRUE(holding(said, "The skeleton export writes").isEmpty()) << said.join("\n").toStdString();
+		EXPECT_TRUE(holding(said, "The animation export takes").isEmpty()) << said.join("\n").toStdString();
+		EXPECT_TRUE(said.contains(QString("2 nodes are named Bip01, and the skeleton and animation exports write neither the skeleton nor the animation of this "
+		                                  "file with several: renamed to 'Root01', 'Bip01' is no longer one of them, and the exports start from 'bip01' (under "
+		                                  "'%1'), the one node of the name left: the skeleton export writes the skeleton of it and the nodes under it, and the "
+		                                  "animation export takes it first, with the nodes under it.")
+		        .arg(innerParent)))
 		    << said.join("\n").toStdString();
 	}
 	session.close(doc);

@@ -10,7 +10,7 @@
  * - a .max file: the shape process (pipeline_max_export_shape, with the folders of the shapes with a
  *   coarse mesh and of the default animations; for the lightmaps with the lightmap scene, then
  *   shape_lightmapper with the shape options of the workspace project that exports the file), the
- *   skeleton (a node Bip01 at the top of the scene), the animation, the skeleton weight template, the
+ *   skeleton (one node Bip01, at any depth of the scene), the animation, the skeleton weight template, the
  *   character LODs, the vegetables, the instance groups (a node in one), the collision meshes (a node
  *   flagged for collision), the PACS primitives (a PACS object), and the zone (a patch mesh: a ligo
  *   brick by its file name, its instance groups and collision meshes with it, else a zone of the zone
@@ -78,11 +78,12 @@ struct SExportContent
 	/// The name mesh_export gives the lightmap scene it writes ('<name>.lmscene': the name of its blob, the stem of
 	/// the .max file in lower case).
 	QString LightmapSceneName;
-	/// What the scene of a .max file holds (SSceneNode): a node Bip01 at its top, one anywhere, nodes of the
-	/// collision process, PACS primitives, nodes in an instance group, a patch the zone export writes a zone of
-	/// (ExportZone, as the document read its zones with the zone exporter's library), patch meshes at all.
-	bool Bip01AtTop = false;
-	bool Bip01 = false;
+	/// What the scene of a .max file holds (SSceneNode): the nodes named Bip01 at any depth, each in words ("'Bip01' at
+	/// the top of the scene", "'bip01' under 'stick_1'": the skeleton and animation exports start from the one node of the
+	/// name, and refuse several, PMAX_RIG::findSkeletonRoot), nodes of the collision process, PACS primitives, nodes in an
+	/// instance group, a patch the zone export writes a zone of (ExportZone, as the document read its zones with the zone
+	/// exporter's library), patch meshes at all.
+	QStringList Bip01Nodes;
 	bool Collision = false;
 	bool Pacs = false;
 	bool InstanceGroup = false;
@@ -155,6 +156,10 @@ struct SExportPlan
 	bool Snapshot = false;
 	/// What the user needs beside the outputs to look at them, and what to know about the export.
 	QStringList Notes;
+	/// The mistakes of the file that keep kinds of output from being exported, each with its reason and the remedy (several
+	/// nodes named Bip01, which the skeleton and animation tools refuse with an error): the result says them as warnings,
+	/// before the kinds that are not exported.
+	QStringList Problems;
 };
 
 /// The export of the content; lightmaps for Export Scene and Lightmaps. False with the reason when the model cannot
@@ -168,12 +173,14 @@ QString exportFolderOf(const QString &kind);
 
 /// What an export did, in words for the user: a line of the whole, per step what it wrote (the files by folder), why it
 /// wrote nothing or failed, what it left undone, and the error lines of its tool (per node where it names them), the
-/// kinds that do not apply and why, the tools' warnings, the files not put in place and the older lightmaps removed or
+/// mistakes of the file that keep kinds from being exported (SExportPlan::Problems), the kinds that do not apply and why,
+/// the tools' warnings, the files not put in place and the older lightmaps removed or
 /// not, the notes of the plan, and the staging folders an export that did not end left in the folder. folder is the
 /// folder as the text names it (an endpoint with untrusted content gives it relative to the graphics folder); the leftovers
 /// are named by their folder names.
 /// severities, when given, gets the severity of each line of the text: an error (what failed, what the tools reported as errors and
-/// what was not written), a warning (what the tools said besides, what was left undone or not removed, the folders left), else
+/// what was not written), a warning (the mistakes of the file, what the tools said besides, what was left undone or not removed,
+/// the folders left), else
 /// a note; the window colours them.
 QString exportResultText(const QString &source, const SExportPlan &plan, const SToolJobResult &result, const QString &folder, const QStringList &leftovers,
     std::vector<TSeverity> *severities = nullptr);

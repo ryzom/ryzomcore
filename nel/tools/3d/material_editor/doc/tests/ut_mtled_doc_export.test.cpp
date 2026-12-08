@@ -449,14 +449,9 @@ TEST(CUTMtledDocExport, aPlainMaxSceneRunsTheShapeExportAndTheToolsThatTellThems
 TEST(CUTMtledDocExport, theSceneDecidesTheSkeletonInstanceGroupsCollisionAndPacs)
 {
 	SExportContent c = maxContent("C:/project/graphics/stuff/a/Fy_Hom_Skel.max");
-	c.Bip01 = true;
 	SExportPlan plan;
 	QString error;
-	ASSERT_TRUE(planSceneExport(c, false, plan, error));
-	EXPECT_FALSE(stepOf(plan, "skel")) << "a Bip01 below another node: the tool takes one at the top only";
-	EXPECT_FALSE(kindOf(plan, "skel")->Runs);
-	EXPECT_NE(-1, kindOf(plan, "skel")->Reason.indexOf("not at the top"));
-	c.Bip01AtTop = true;
+	c.Bip01Nodes << "'Bip01' at the top of the scene";
 	c.InstanceGroup = true;
 	c.Collision = true;
 	c.Pacs = true;
@@ -471,6 +466,66 @@ TEST(CUTMtledDocExport, theSceneDecidesTheSkeletonInstanceGroupsCollisionAndPacs
 	ASSERT_TRUE(stepOf(plan, "pacs_prim"));
 	EXPECT_TRUE(stepOf(plan, "pacs_prim")->Arguments.contains("{stage:pacs_prim}/Fy_Hom_Skel.pacs_prim"));
 	EXPECT_FALSE(stepOf(plan, "zone"));
+}
+
+// The skeleton and animation tools start from the one node named Bip01 wherever it is in the scene (an animated skeleton can
+// be attached under a mount) and refuse a file with several nodes of the name: the plan runs the skeleton of a Bip01 under
+// another node, and neither the skeleton nor the animation with several, with the reason of the tools and the nodes, which
+// the result says as a warning
+TEST(CUTMtledDocExport, theSkeletonIsOfTheOneBip01AtAnyDepthAndOfNoneOfSeveral)
+{
+	SExportContent c = maxContent("C:/project/graphics/stuff/a/Fy_Mount_Attack.max");
+	c.Bip01Nodes << "'Bip01' under 'stick_1'";
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(planSceneExport(c, false, plan, error)) << error.toStdString();
+	ASSERT_TRUE(stepOf(plan, "skel")) << "a Bip01 under another node is the root of the skeleton";
+	EXPECT_TRUE(stepOf(plan, "skel")->Arguments.contains("{stage:skel}/Fy_Mount_Attack.skel"));
+	EXPECT_TRUE(kindOf(plan, "skel")->Runs);
+	ASSERT_TRUE(stepOf(plan, "anim"));
+	EXPECT_TRUE(kindOf(plan, "anim")->Runs);
+	EXPECT_TRUE(plan.Problems.isEmpty());
+	// a second one, anywhere: neither runs, and both say why
+	c.Bip01Nodes << "'bip01' at the top of the scene";
+	ASSERT_TRUE(planSceneExport(c, false, plan, error)) << error.toStdString();
+	EXPECT_FALSE(stepOf(plan, "skel"));
+	EXPECT_FALSE(stepOf(plan, "anim"));
+	const std::string reason = "2 nodes are named Bip01 ('Bip01' under 'stick_1'; 'bip01' at the top of the scene): the skeleton and the animation start "
+	                           "from the node of that name, and which of them 3ds Max finds is in nothing the file stores. Rename all of them but one.";
+	ASSERT_TRUE(kindOf(plan, "skel") && kindOf(plan, "anim"));
+	EXPECT_FALSE(kindOf(plan, "skel")->Runs);
+	EXPECT_EQ(reason, kindOf(plan, "skel")->Reason.toStdString());
+	EXPECT_FALSE(kindOf(plan, "anim")->Runs);
+	EXPECT_EQ(reason, kindOf(plan, "anim")->Reason.toStdString());
+	// the other tools run as for any scene
+	for (const char *id : { "shape", "swt", "clod", "veget" })
+		EXPECT_TRUE(stepOf(plan, id)) << id;
+	// a mistake of the file, which the tools report as an error: the result says it as a warning, on a line of its own before
+	// the kinds that are not exported, which stay notes
+	EXPECT_EQ(QStringList() << QString::fromStdString(reason), plan.Problems);
+	{
+		std::vector<TSeverity> severities;
+		const QStringList text = exportResultText(c.File, plan, SToolJobResult(), "C:/out", QStringList(), &severities).split('\n');
+		ASSERT_EQ((size_t)text.size(), severities.size());
+		const int problem = text.indexOf(QString::fromStdString(reason));
+		ASSERT_NE(-1, problem) << text.join("\n").toStdString();
+		EXPECT_EQ(SeverityWarning, severities[problem]);
+		const int skipped = text.indexOf("Not exported for this file:");
+		ASSERT_GT(skipped, problem) << text.join("\n").toStdString();
+		for (const char *title : { "Skeleton", "Animation" })
+		{
+			const int line = text.indexOf(QString("    %1: %2").arg(QString::fromUtf8(title), QString::fromStdString(reason)));
+			ASSERT_GT(line, skipped) << title << ": " << text.join("\n").toStdString();
+			EXPECT_EQ(SeverityInfo, severities[line]) << title;
+		}
+	}
+	// none: the animation runs (the nodes flagged to export theirs), the skeleton does not, and the file has no mistake
+	c.Bip01Nodes.clear();
+	ASSERT_TRUE(planSceneExport(c, false, plan, error)) << error.toStdString();
+	EXPECT_FALSE(stepOf(plan, "skel"));
+	EXPECT_EQ("The scene has no Bip01.", kindOf(plan, "skel")->Reason.toStdString());
+	EXPECT_TRUE(stepOf(plan, "anim"));
+	EXPECT_TRUE(plan.Problems.isEmpty());
 }
 
 TEST(CUTMtledDocExport, aLigoBrickRunsTheLigoZoneInstanceGroupAndCollisionExports)
@@ -1064,6 +1119,91 @@ TEST_F(CUTMtledDocExportCorpus, aSkeleton)
 	EXPECT_TRUE(has("skel/fy_hom_skel.skel"));
 	compare("stuff/fyros/agents/actors/male/animation/skeletons/fy_hom_skel.max", true, "doc_export_skel_lm");
 	EXPECT_TRUE(has("skel/fy_hom_skel.skel"));
+}
+
+// A Bip01 under another node (a rider's skeleton attached under its mount): the plan runs the skeleton tool, which writes the
+// skeleton of it as it does run directly
+TEST_F(CUTMtledDocExportCorpus, aSkeletonUnderAnotherNode)
+{
+	compare("stuff/fyros/agents/actors/female/animation/anims/fy_hof_monture_aquatique_demitour_gauche_attack.max", false, "doc_export_nested_skel");
+	EXPECT_TRUE(has("skel/fy_hof_monture_aquatique_demitour_gauche_attack.skel"));
+	EXPECT_TRUE(has("anim/fy_hof_monture_aquatique_demitour_gauche_attack.anim"));
+}
+
+// Two nodes named Bip01: the skeleton and animation tools refuse the file with an error line, and the plan runs neither and
+// says the same of it, with the nodes
+TEST_F(CUTMtledDocExportCorpus, twoNodesNamedBip01GiveNeitherASkeletonNorAnAnimation)
+{
+	const char *rel = "stuff/generique/agents/actors/male/wip/ge_hom_armor03_poor01.max";
+	CDocument *doc = open(rel);
+	if (!doc)
+	{
+		if (!QFileInfo(QString::fromStdString(m_Graphics + rel)).isFile())
+			GTEST_SKIP() << rel << " is not in the graphics checkout";
+		return;
+	}
+	SExportContent content;
+	SExportPlan plan;
+	QString error;
+	ASSERT_TRUE(exportContentOf(*doc, content, error)) << error.toStdString();
+	m_Session.close(doc);
+	ASSERT_EQ(2, content.Bip01Nodes.size()) << content.Bip01Nodes.join("; ").toStdString();
+	ASSERT_TRUE(planSceneExport(content, false, plan, error)) << error.toStdString();
+	EXPECT_FALSE(stepOf(plan, "skel"));
+	EXPECT_FALSE(stepOf(plan, "anim"));
+	ASSERT_TRUE(kindOf(plan, "skel") && kindOf(plan, "anim"));
+	EXPECT_FALSE(kindOf(plan, "skel")->Runs);
+	EXPECT_FALSE(kindOf(plan, "anim")->Runs);
+	const QString reason = kindOf(plan, "skel")->Reason;
+	EXPECT_EQ(reason.toStdString(), kindOf(plan, "anim")->Reason.toStdString());
+	EXPECT_EQ(QStringList() << reason, plan.Problems);
+	// what the plan and the error lines of the tools both say: how many nodes, the rule and the remedy
+	const QStringList same = { "2 nodes are named Bip01 (", "): the skeleton and the animation start from the node of that name, and which of them ",
+		" finds is in nothing the file stores. Rename all of them but one." };
+	for (const QString &part : same)
+		EXPECT_NE(-1, reason.indexOf(part)) << reason.toStdString();
+	CScratchProject scratch("doc_export_two_bip01");
+	const QString work = QString::fromStdString(scratch.scratch().mkdir("direct"));
+	for (const char *tool : { "skel", "anim" })
+	{
+		const QString out = work + "/" + QFileInfo(content.File).completeBaseName() + "." + tool;
+		QString output;
+		EXPECT_EQ(1, runTool(QString("pipeline_max_export_") + tool, QStringList() << QDir::toNativeSeparators(content.File) << QDir::toNativeSeparators(out), work + "/cwd", output))
+		    << tool << ": " << output.toStdString();
+		EXPECT_FALSE(QFileInfo::exists(out)) << tool;
+		for (const QString &part : same)
+			EXPECT_NE(-1, output.indexOf(part)) << tool << ": " << output.toStdString();
+	}
+	// Export Scene on the file, as the window runs it: the steps it runs (the shapes and the tools that tell themselves; no
+	// skeleton, no animation) end without a failure, and the result says the mistake of the file as a warning
+	const QString exported = QString::fromStdString(scratch.scratch().mkdir("export"));
+	CToolJob job(exported, plan.Steps);
+	job.setSource(content.File, plan.Snapshot);
+	ASSERT_TRUE(runJob(job, 1800000));
+	const SToolJobResult &result = job.result();
+	ASSERT_EQ(plan.Steps.size(), (size_t)result.Steps.size());
+	const auto statusName = [](SStepResult::TStatus status) {
+		if (status == SStepResult::Written)
+			return "written";
+		if (status == SStepResult::Nothing)
+			return "nothing";
+		return status == SStepResult::Failed ? "failed" : "other";
+	};
+	for (size_t i = 0; i < plan.Steps.size(); ++i)
+	{
+		const SStepResult &r = result.Steps[i];
+		std::cout << plan.Steps[i].Id.toStdString() << ": " << statusName(r.Status) << ", " << r.Files.size() << " files, " << r.Errors.size() << " error lines"
+		          << std::endl;
+		EXPECT_NE(SStepResult::Failed, r.Status) << plan.Steps[i].Id.toStdString() << ": " << r.Error.toStdString();
+	}
+	EXPECT_EQ(0, result.failedCount());
+	std::vector<TSeverity> severities;
+	const QStringList text = exportResultText(content.File, plan, result, exported, QStringList(), &severities).split('\n');
+	ASSERT_EQ((size_t)text.size(), severities.size());
+	const int problem = text.indexOf(reason);
+	ASSERT_NE(-1, problem) << text.join("\n").toStdString();
+	EXPECT_EQ(SeverityWarning, severities[problem]);
+	std::cout << text.join("\n").toStdString() << std::endl;
 }
 
 TEST_F(CUTMtledDocExportCorpus, aCharacterWithItsSkin)
