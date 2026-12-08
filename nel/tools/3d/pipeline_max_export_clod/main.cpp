@@ -163,6 +163,17 @@ static bool buildLodCharacter(INode &node, SNodeTMCache &tmCache, CSceneClassCon
 		return false;
 	}
 
+	// A radial normal group whose pivot name several nodes have: which of them is meant is in nothing the file stores,
+	// so no character LOD, as no shape of such a node is built
+	{
+		const std::string problem = ambiguousRadialPivot(node);
+		if (!problem.empty())
+		{
+			fprintf(stderr, "ERROR: clod '%s' is not built: %s. Give each of those nodes a name of its own\n", name.c_str(), problem.c_str());
+			return false;
+		}
+	}
+
 	// Map Extender tag (same convention as the shape exporter): the reference .clod of a
 	// mapext-carrying node was exported with the plugin missing (pass-through → the base
 	// map channel), while we apply the recovered cache — the reference's UV channel is not

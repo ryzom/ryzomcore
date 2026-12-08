@@ -407,8 +407,8 @@ TEST(NelSceneProps, ARowTheShapeProcessDoesNotReadIsInNoneOfItsSources)
 		NL_ROW(AnimationPrefixName), NL_ROW(ExportNoteTrack), NL_ROW(ExportSssTrack), NL_ROW(WindFrequencyScale), NL_ROW(WindDistanceScale),
 		NL_ROW(WindFrequency0), NL_ROW(WindFrequency1), NL_ROW(WindFrequency2), NL_ROW(WindFrequencyWindFactor0), NL_ROW(WindFrequencyWindFactor1),
 		NL_ROW(WindFrequencyWindFactor2), NL_ROW(WindDistXY0), NL_ROW(WindDistXY1), NL_ROW(WindDistXY2), NL_ROW(WindDistZ0), NL_ROW(WindDistZ1),
-		NL_ROW(WindDistZ2), NL_ROW(WindBias0), NL_ROW(WindBias1), NL_ROW(WindBias2), NL_ROW(WindSpecular), NL_ROW(RadialNormal28), NL_ROW(RadialNormal29),
-		NL_ROW(RadialNormal30), NL_ROW(RadialNormal31), NL_ROW(LumelSizeMul), NL_ROW(SoftShadowRadius), NL_ROW(SoftShadowConeLength),
+		NL_ROW(WindDistZ2), NL_ROW(WindBias0), NL_ROW(WindBias1), NL_ROW(WindBias2), NL_ROW(WindSpecular), NL_ROW(LumelSizeMul),
+		NL_ROW(SoftShadowRadius), NL_ROW(SoftShadowConeLength),
 		NL_ROW(RealtimeLight), NL_ROW(SunLight), NL_ROW(LightmapLight), NL_ROW(LightGroup), NL_ROW(RealtimeAmbientAddSun), NL_ROW(LmcEnabled),
 		NL_ROW(LmcAmbientAlways), NL_ROW(LmcAmbientSun), NL_ROW(LmcAmbientNight), NL_ROW(LmcDiffuseAlways), NL_ROW(LmcDiffuseSun),
 		NL_ROW(LmcDiffuseNight), NL_ROW(AnimatedLight), NL_ROW(AnimatedLightName)
@@ -469,7 +469,7 @@ TEST(NelSceneProps, ARowAProcessReadsHasThatProcessInItsKeptOutputs)
 		const char *Name;
 		TNodeProp Prop;
 	} named[] = { NL_ROW(DontExport), NL_ROW(Collision), NL_ROW(CollisionExterior), NL_ROW(CharacterLod), NL_ROW(Vegetable),
-		NL_ROW(LmcAmbientAlways), NL_ROW(LmcDiffuseAlways), NL_ROW(LodCoarseMesh) };
+		NL_ROW(LmcAmbientAlways), NL_ROW(LmcDiffuseAlways), NL_ROW(LodCoarseMesh), NL_ROW(RadialNormal28) };
 #undef NL_ROW
 	uint checked = 0;
 	for (size_t p = 0; p < sizeof(processes) / sizeof(processes[0]); ++p)

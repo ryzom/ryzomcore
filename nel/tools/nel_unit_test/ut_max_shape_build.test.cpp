@@ -75,6 +75,7 @@
 #include "../3d/pipeline_max_export_shape/max_shape_build.h"
 #include "../3d/pipeline_max_export_shape/material_scene.h"
 #include "../3d/pipeline_max_export_shape/material_build.h"
+#include "../3d/pipeline_max_export_shape/mesh_build.h"
 #include "../3d/pipeline_max_export_shape/mesh_eval.h"
 #include "../3d/pipeline_max_export_shape/scene_lib.h"
 #include "../3d/pipeline_max_export_common/max_load.h"
@@ -803,6 +804,139 @@ TEST_F(CUTMaxShapeCorpus, AllGeometryNodes)
 		if (!all.Shapes[i].ExportedByShapeProcess)
 			++notExported;
 	EXPECT_EQ(all.Shapes.size() - exported.Shapes.size(), notExported);
+	freeScene(lm);
+}
+
+namespace {
+
+/// The node of a loaded scene that has a name (the first in the file), or none
+INode *nodeOfName(PMAXLOAD::SLoadedMax &lm, const std::string &name)
+{
+	CSceneClassContainer *container = lm.Scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+		if (CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second))
+			if (SCENELIB::nodeName(*node) == name)
+				return node;
+	return nullptr;
+}
+
+/// The mesh build of a node as the exporters make it: its base, then the mesh of its evaluated object
+bool buildNodeMesh(INode &node, SCENELIB::SNodeTMCache &tmCache, NL3D::CMesh::CMeshBuild &mesh)
+{
+	MATBUILD::SMaxMeshBaseBuild maxBase;
+	NL3D::CMeshBase::CMeshBaseBuild base;
+	MESHBUILD::buildBaseMeshInterface(base, maxBase, node, tmCache, MESHBUILD::getLocalMatrix(node, tmCache), true);
+	MESHEVAL::SEvalMesh evaluated;
+	std::vector<std::string> warnings;
+	if (!MESHEVAL::evalNodeMesh(node, evaluated, &warnings))
+		return false;
+	MESHBUILD::buildMeshInterface(evaluated, mesh, base, maxBase, node, tmCache);
+	return true;
+}
+
+/// Each corner of the faces whose one radial smoothing group (29 to 32) is \a group has as normal the direction from
+/// \a from to its vertex, in the space of the mesh build (the node's own, where the object offset is a rotation and a
+/// translation). Returns the number of corners.
+uint expectNormalsAwayFrom(const NL3D::CMesh::CMeshBuild &mesh, uint group, const NLMISC::CVector &from)
+{
+	const uint32 bit = 1u << (group - 1);
+	uint corners = 0;
+	for (size_t f = 0; f < mesh.Faces.size(); ++f)
+	{
+		if ((mesh.Faces[f].SmoothGroup & 0xf0000000u) != bit)
+			continue;
+		for (uint c = 0; c < 3; ++c)
+		{
+			const NL3D::CMesh::CCorner &corner = mesh.Faces[f].Corner[c];
+			NLMISC::CVector expected = mesh.Vertices[corner.Vertex] - from;
+			expected.normalize();
+			EXPECT_NEAR(expected.x, corner.Normal.x, 1e-4f) << "face " << f << ", corner " << c;
+			EXPECT_NEAR(expected.y, corner.Normal.y, 1e-4f) << "face " << f << ", corner " << c;
+			EXPECT_NEAR(expected.z, corner.Normal.z, 1e-4f) << "face " << f << ", corner " << c;
+			++corners;
+		}
+	}
+	return corners;
+}
+
+} // namespace
+
+// A node names a pivot node for a smoothing group 29 to 32: the faces of the group take at each corner the direction from
+// the pivot to the vertex as normal, as the reference exporter plugin builds radial normals (export_radial_normal.cpp)
+TEST_F(CUTMaxShapeCorpus, TheNormalsOfARadialGroupPointAwayFromItsPivot)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "landscape/microveget/desert/fy_braisea.max", lm));
+	INode *node = nodeOfName(lm, "Fy_BraiseA");
+	INode *pivot = nodeOfName(lm, "Dummy01");
+	ASSERT_TRUE(node && pivot);
+	ASSERT_EQ("Dummy01", NODEPROPS::nodePropString(node, NLSCENEPROPS::RadialNormal29));
+	SCENELIB::SNodeTMCache tmCache;
+	NL3D::CMesh::CMeshBuild mesh;
+	ASSERT_TRUE(buildNodeMesh(*node, tmCache, mesh));
+	// the pivot in the space of the node
+	NLMISC::CMatrix worldToNode;
+	MAXSCENE::convertMatrix(worldToNode, SCENELIB::getNodeTM(node, tmCache));
+	worldToNode.invert();
+	const MAXMATH::Matrix3M pivotTM = SCENELIB::getNodeTM(pivot, tmCache);
+	const NLMISC::CVector from = worldToNode * NLMISC::CVector(pivotTM.m[3][0], pivotTM.m[3][1], pivotTM.m[3][2]);
+	const uint corners = expectNormalsAwayFrom(mesh, 30, from);
+	EXPECT_EQ(mesh.Faces.size() * 3, corners) << "every face of the vegetable is in the radial group";
+	EXPECT_GT(corners, 0u);
+	freeScene(lm);
+}
+
+// A radial group whose pivot name no node has stays radial around the origin of the object, as the reference exports of
+// these palm trees have it (the plugin leaves that pivot unset)
+TEST_F(CUTMaxShapeCorpus, ARadialGroupThatNamesNoNodePointsAwayFromTheOriginOfTheObject)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "stuff/fyros/decors/constructions/fy_cn_appart_joueur/fy_appart_joueur.max", lm));
+	INode *node = nodeOfName(lm, "FY_TR_palmtree_A_04");
+	ASSERT_TRUE(node);
+	ASSERT_EQ("30", NODEPROPS::nodePropString(node, NLSCENEPROPS::RadialNormal29));
+	ASSERT_FALSE(nodeOfName(lm, "30"));
+	SCENELIB::SNodeTMCache tmCache;
+	NL3D::CMesh::CMeshBuild mesh;
+	ASSERT_TRUE(buildNodeMesh(*node, tmCache, mesh));
+	// the origin of the object in the space of the node: the position of its object offset
+	MAXMATH::Point3M position;
+	MAXMATH::QuatM rotation;
+	MAXMATH::ScaleValueM scale;
+	SCENELIB::readObjectOffset(node, position, rotation, scale);
+	EXPECT_GT(expectNormalsAwayFrom(mesh, 30, NLMISC::CVector(position.x, position.y, position.z)), 0u);
+	freeScene(lm);
+}
+
+// Two trees of a ligo brick name the pivots of their radial normals by names two helpers have each: which of them the
+// modelling program takes is in nothing the file stores, so they give no shape, as a LOD list that names such a name;
+// a tree of the same file whose pivot has a name of its own does
+TEST_F(CUTMaxShapeCorpus, ANodeWhoseRadialPivotNameSeveralNodesHaveGivesNoShape)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "landscape/ligo/jungle/max/zonematerial-jungle-18_village_b.max", lm));
+	INode *ambiguous = nodeOfName(lm, "ZO_imm_arbre_zo_imm_1_village_b");
+	INode *named = nodeOfName(lm, "ZO_bar_arbre_zo_bar_village_b");
+	ASSERT_TRUE(ambiguous && named);
+	const std::string problem = MESHBUILD::ambiguousRadialPivot(*ambiguous);
+	EXPECT_NE(std::string::npos, problem.find("'Bigzo_imm_TreeDummy', and 2 nodes of the scene have that name")) << problem;
+	EXPECT_EQ("", MESHBUILD::ambiguousRadialPivot(*named));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	std::set<std::string> built, refused;
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		built.insert(shapes.Shapes[i].NodeName);
+	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
+		if (shapes.Skipped[i].Reason == "ambiguous-radial-pivot")
+			refused.insert(shapes.Skipped[i].NodeName);
+	EXPECT_EQ(0u, built.count("ZO_imm_arbre_zo_imm_1_village_b"));
+	EXPECT_EQ(0u, built.count("ZO_imm_arbre_zo_imm_2_village_b"));
+	EXPECT_EQ(1u, refused.count("ZO_imm_arbre_zo_imm_1_village_b"));
+	EXPECT_EQ(1u, refused.count("ZO_imm_arbre_zo_imm_2_village_b"));
+	EXPECT_EQ(1u, built.count("ZO_bar_arbre_zo_bar_village_b"));
 	freeScene(lm);
 }
 

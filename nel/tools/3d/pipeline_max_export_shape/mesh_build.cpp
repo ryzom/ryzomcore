@@ -254,6 +254,167 @@ static void getLocalNormal(const SEvalMesh &mesh, const SRenderNormals &rn, uint
 	memcpy(out, &rn.FaceNormals[face * 3], 12);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Radial normals: CRadialVertices of the reference exporter plugin (nel_mesh_lib/export_radial_normal.cpp).
+//
+// A node names a pivot node for each of the smoothing groups 29 to 32 it wants radial (the rows RadialNormal28
+// to RadialNormal31, the bits 28 to 31 of the group of a face). A face in one of those groups takes at each
+// corner, in place of the normal of its smoothing groups, the sum over its radial groups of the direction from
+// the pivot to the vertex, normalized. The pivot and the vertex are in the object space of the node, and the
+// normal then goes through the export matrix as every other. So the normal is one of the vertex: the corners
+// of a vertex in the same radial groups have the same normal, whatever face they are of. The other faces keep
+// the normals of their smoothing groups, which are computed over the whole mesh, the radial faces included.
+
+static const uint RadialFirstGroupBit = 28;
+static const uint RadialGroupCount = 4;
+
+struct SRadialNormals
+{
+	/// The bits of the smoothing groups whose faces take radial normals
+	uint32 Mask;
+	/// The pivot of each group, in the object space of the node
+	NLMISC::CVector Pivot[RadialGroupCount];
+
+	SRadialNormals()
+	    : Mask(0)
+	{
+		for (uint k = 0; k < RadialGroupCount; ++k)
+			Pivot[k] = NLMISC::CVector::Null;
+	}
+};
+
+/// The row of the pivot of a radial group (0 for the smoothing group 29)
+static NLSCENEPROPS::TNodeProp radialPivotRow(uint k)
+{
+	return (NLSCENEPROPS::TNodeProp)(NLSCENEPROPS::RadialNormal28 + k);
+}
+
+/// The nodes of the scene of a node that have a name, the case of the letters aside (as the modelling program finds a
+/// node by its name)
+static void nodesOfName(INode &node, const std::string &name, std::vector<INode *> &found)
+{
+	found.clear();
+	CSceneClassContainer *container = node.container();
+	if (!container)
+		return;
+	const std::string lower = NLMISC::toLowerAscii(name);
+	for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+	{
+		CNodeImpl *other = dynamic_cast<CNodeImpl *>(it->second);
+		if (other && NLMISC::toLowerAscii(nodeName(*other)) == lower)
+			found.push_back(other);
+	}
+}
+
+/// The words of a radial group whose pivot name several nodes have, for the error of a caller
+static std::string ambiguousRadialPivotText(uint k, const std::string &pivot, uint count)
+{
+	return NLMISC::toString("its radial normals of smoothing group %u (%s) name the pivot '%s', and %u nodes of the scene have that name",
+	    RadialFirstGroupBit + k + 1, NLSCENEPROPS::nodePropDesc(radialPivotRow(k)).Key, pivot.c_str(), count);
+}
+
+std::string ambiguousRadialPivot(INode &node)
+{
+	for (uint k = 0; k < RadialGroupCount; ++k)
+	{
+		const std::string pivot = NODEPROPS::nodePropString(&node, radialPivotRow(k));
+		if (pivot.empty())
+			continue;
+		std::vector<INode *> found;
+		nodesOfName(node, pivot, found);
+		if (found.size() > 1)
+			return ambiguousRadialPivotText(k, pivot, (uint)found.size());
+	}
+	return std::string();
+}
+
+/// The radial groups of a node and their pivots (CRadialVertices::init): the pivot is the translation of the transform
+/// of the node of its name, taken into object space by the inverse of the object transform of the node, as NeL matrices
+static void buildRadialNormals(INode &node, SNodeTMCache &tmCache, const Matrix3M &objectTM, SRadialNormals &radial)
+{
+	radial = SRadialNormals();
+	NLMISC::CMatrix worldToObject;
+	bool haveWorldToObject = false;
+	for (uint k = 0; k < RadialGroupCount; ++k)
+	{
+		const std::string pivot = NODEPROPS::nodePropString(&node, radialPivotRow(k));
+		if (pivot.empty())
+			continue;
+		std::vector<INode *> found;
+		nodesOfName(node, pivot, found);
+		if (found.size() > 1)
+		{
+			// Which of them the reference took is in nothing the file stores: an export writes no mesh of such a node
+			// (ambiguousRadialPivot), and a mesh made of it anyway keeps the normals of the smoothing groups there
+			fprintf(stderr, "WARNING: node '%s': %s: the faces of that group keep the normals of their smoothing groups in this mesh, and the export "
+			                "writes no shape, vegetable or character LOD of the node. Give each of those nodes a name of its own\n",
+			    nodeName(node).c_str(), ambiguousRadialPivotText(k, pivot, (uint)found.size()).c_str());
+			continue;
+		}
+		radial.Mask |= 1u << (RadialFirstGroupBit + k);
+		if (found.empty())
+		{
+			// The reference says it cannot find the node and keeps the group radial around a pivot it never sets; its
+			// exports of such nodes have the normals of the group point away from the origin of the object
+			fprintf(stderr, "WARNING: node '%s': its radial normals of smoothing group %u (%s) name the pivot '%s', and no node of the scene has that "
+			                "name: the normals of that group point away from the origin of the object. Name an existing node as the pivot, or take "
+			                "the faces out of that smoothing group\n",
+			    nodeName(node).c_str(), RadialFirstGroupBit + k + 1, NLSCENEPROPS::nodePropDesc(radialPivotRow(k)).Key, pivot.c_str());
+			continue;
+		}
+		if (!haveWorldToObject)
+		{
+			convertMatrix(worldToObject, objectTM);
+			worldToObject.invert();
+			haveWorldToObject = true;
+		}
+		const Matrix3M pivotTM = getNodeTM(found[0], tmCache);
+		radial.Pivot[k] = worldToObject * NLMISC::CVector(pivotTM.m[3][0], pivotTM.m[3][1], pivotTM.m[3][2]);
+	}
+}
+
+/// The radial normal of a vertex for a face of the smoothing groups \a smGroup, in object space
+/// (CRadialVertices::getLocalNormal). False for a sum without a length (a vertex at its pivot, or groups whose
+/// directions cancel): the normal is zero then, as the reference gives it.
+static bool radialLocalNormal(const SEvalMesh &mesh, const SRadialNormals &radial, uint32 vertex, uint32 smGroup, float out[3])
+{
+	const Point3M &v = mesh.Verts[vertex];
+	float sum[3] = { 0.f, 0.f, 0.f };
+	for (uint k = 0; k < RadialGroupCount; ++k)
+	{
+		const uint32 bit = 1u << (RadialFirstGroupBit + k);
+		if (!(radial.Mask & bit) || !(smGroup & bit))
+			continue;
+		// CVector arithmetic: the difference in float, divided by its norm through the inverse (CVector::normalize);
+		// the sum of the squares at extended precision, as the x87 build of the reference has it
+		float dx = v.x - radial.Pivot[k].x;
+		float dy = v.y - radial.Pivot[k].y;
+		float dz = v.z - radial.Pivot[k].z;
+		const float norm = (float)sqrtl((long double)dx * dx + (long double)dy * dy + (long double)dz * dz);
+		if (norm != 0.f)
+		{
+			const float inverse = 1.f / norm;
+			dx *= inverse;
+			dy *= inverse;
+			dz *= inverse;
+		}
+		sum[0] += dx;
+		sum[1] += dy;
+		sum[2] += dz;
+	}
+	// the normalization of the sum, as the smoothing group normals take theirs (buildRenderNormals)
+	const long double length = sqrtl((long double)sum[0] * sum[0] + (long double)sum[1] * sum[1] + (long double)sum[2] * sum[2]);
+	if (length > 0.0)
+	{
+		out[0] = (float)(sum[0] / length);
+		out[1] = (float)(sum[1] / length);
+		out[2] = (float)(sum[2] / length);
+		return true;
+	}
+	out[0] = out[1] = out[2] = 0.f;
+	return false;
+}
+
 void buildBaseMeshInterface(CMeshBase::CMeshBaseBuild &buildMesh, SMaxMeshBaseBuild &maxBaseBuild,
                             INode &node, SNodeTMCache &tmCache, const Matrix3M &nodeBasis,
                             bool exportLighting)
@@ -345,6 +506,7 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 	// both cases (buildBaseMeshInterface is unconditional in the reference too).
 	NLMISC::CMatrix toExportSpace;
 	NLMISC::CMatrix fromExportSpace;
+	SRadialNormals radial;
 	{
 		Matrix3M nodeTM = getNodeTM(&node, tmCache);
 		Point3M opos;
@@ -353,6 +515,7 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 		readObjectOffset(n, opos, orot, oscale);
 		Matrix3M offsetTM = composePRS(opos, orot, oscale);
 		Matrix3M objectTM = offsetTM * nodeTM;
+		buildRadialNormals(node, tmCache, objectTM, radial);
 		if (skinned)
 		{
 			convertMatrix(toExportSpace, objectTM);
@@ -417,9 +580,12 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 	// Faces
 	uint nNumFaces = (uint)mesh.Faces.size();
 	buildMesh.Faces.resize(nNumFaces);
+	uint zeroRadialNormals = 0;
 	for (uint face = 0; face < nNumFaces; face++)
 	{
 		const SEvalFace &pFace = mesh.Faces[face];
+		// A face in a radial group takes radial normals (CRadialVertices::isUsingRadialNormals)
+		const bool useRadialNormal = (pFace.SmGroup & radial.Mask) != 0;
 
 		// Material ID
 		sint nMaterialID = (sint)pFace.matID();
@@ -453,7 +619,15 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 
 			// Normal: transform through the inverted matrix as a plane (see the reference)
 			float vNormal[3];
-			getLocalNormal(mesh, renderNormals, face, corner, vNormal);
+			if (useRadialNormal)
+			{
+				if (!radialLocalNormal(mesh, radial, pCorner.Vertex, pFace.SmGroup, vNormal))
+					++zeroRadialNormals;
+			}
+			else
+			{
+				getLocalNormal(mesh, renderNormals, face, corner, vNormal);
+			}
 			NLMISC::CPlane plane(vNormal[0], vNormal[1], vNormal[2], 0.f);
 			plane = plane * fromExportSpace;
 			pCorner.Normal = plane.getNormal();
@@ -575,6 +749,11 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 			}
 		}
 	}
+
+	if (zeroRadialNormals)
+		fprintf(stderr, "WARNING: node '%s': %u corners of its radial normals have a vertex at the pivot, or radial groups whose directions "
+		                "cancel there: their normal is zero, as in the reference export. Move the pivot off the mesh\n",
+		    nodeName(node).c_str(), zeroRadialNormals);
 
 	// Interfaces (MRM normal correction): none until the interface-mesh decode lands.
 	buildMesh.Interfaces.clear();

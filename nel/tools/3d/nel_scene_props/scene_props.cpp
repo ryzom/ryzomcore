@@ -507,7 +507,7 @@ bool nodePropReadByShapeProcess(TNodeProp prop)
 	// read for the default animation of a node alone
 	case AnimatedLight:
 	case AnimatedLightName:
-	// read by no process yet: the wind tree program and the radial normals are not built
+	// read by no process yet: the wind tree program is not built
 	case WindFrequencyScale:
 	case WindDistanceScale:
 	case WindFrequency0:
@@ -526,10 +526,6 @@ bool nodePropReadByShapeProcess(TNodeProp prop)
 	case WindBias1:
 	case WindBias2:
 	case WindSpecular:
-	case RadialNormal28:
-	case RadialNormal29:
-	case RadialNormal30:
-	case RadialNormal31:
 		return false;
 	default:
 		return true;
@@ -647,12 +643,13 @@ uint32 nodePropKeptOutputs(TNodeProp prop)
 	case AnimatedLight:
 	case AnimatedLightName:
 		return KeptInstanceGroups | KeptLightmapScene | KeptShapeAnimations;
-	// read by no process yet (the radial normals are not built): no output depends on them
+	// the radial normals are normals of the mesh build: of the meshes of the lightmap scene, of the vegetables and of the
+	// character LODs (the instance groups hold no mesh)
 	case RadialNormal28:
 	case RadialNormal29:
 	case RadialNormal30:
 	case RadialNormal31:
-		return 0;
+		return KeptLightmapScene | KeptVegetables | KeptCharacterLods;
 	default:
 		break;
 	}

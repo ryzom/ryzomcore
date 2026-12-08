@@ -506,6 +506,36 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		}
 	}
 
+	// A radial normal group whose pivot name several nodes of the scene have (MESHBUILD::ambiguousRadialPivot): no
+	// shape, as for a LOD list that names such a name. Asked of the node and of each of its LOD nodes, before anything
+	// of the node is collected (a LOD name several nodes have is refused below).
+	{
+		std::vector<INode *> meshNodes(1, &node);
+		for (uint i = 0; i < lodCount && i < 10; ++i)
+		{
+			const std::string lower = NLMISC::toLowerAscii(getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + i, ""));
+			std::map<std::string, uint>::const_iterator count = nodes.NodesOfName.find(lower);
+			if (count != nodes.NodesOfName.end() && count->second == 1)
+				meshNodes.push_back(nodes.NodesByName.find(lower)->second);
+		}
+		for (size_t i = 0; i < meshNodes.size(); ++i)
+		{
+			const std::string problem = ambiguousRadialPivot(*meshNodes[i]);
+			if (problem.empty())
+				continue;
+			if (!lmOnly)
+			{
+				if (meshNodes[i] == &node)
+					fprintf(stderr, "ERROR: node '%s': its shape is not built: %s (the ASSET ERROR of this node says which)\n", name.c_str(), problem.c_str());
+				else
+					fprintf(stderr, "ERROR: node '%s': its shape is not built: its LOD '%s': %s (the ASSET ERROR of that node says which)\n", name.c_str(),
+					    nodeName(*meshNodes[i]).c_str(), problem.c_str());
+			}
+			stats.skip("ambiguous-radial-pivot");
+			return nullptr;
+		}
+	}
+
 	// Interface meshes (border normal welding against another .max via INTERFACE_FILE appdata)
 	// are applied post-build per mesh below (IFACEBUILD::applyInterfaceToMeshBuild — the
 	// headless replication of the reference's export_mesh_interface.cpp).
