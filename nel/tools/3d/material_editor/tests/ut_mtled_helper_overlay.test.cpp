@@ -91,8 +91,26 @@ TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 	EXPECT_TRUE(showMaskFromText(" collision_exterior , collision_interior ", mask, unknown));
 	EXPECT_EQ(showBit(ShowCollisionExterior) | showBit(ShowCollisionInterior), mask);
 	mask = 123;
-	EXPECT_FALSE(showMaskFromText("exported,bones", mask, unknown));
-	EXPECT_EQ(std::string("bones"), unknown);
+	EXPECT_FALSE(showMaskFromText("exported,furniture", mask, unknown));
+	EXPECT_EQ(std::string("furniture"), unknown);
+	// the text of the settings by the version of its boxes: "portals" of the first filter was the portals and the clusters
+	mask = 123;
+	EXPECT_TRUE(showMaskFromSettings("exported,portals", 1, mask, unknown));
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowPortals) | showBit(ShowClusters), mask);
+	EXPECT_TRUE(showMaskFromSettings("exported,portals", ShowTextVersion, mask, unknown));
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowPortals), mask);
+	EXPECT_TRUE(showMaskFromSettings("exported,clusters", ShowTextVersion, mask, unknown));
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowClusters), mask);
+	EXPECT_TRUE(showMaskFromSettings("exported", 1, mask, unknown));
+	EXPECT_EQ(ShowExportedOnly, mask);
+	EXPECT_TRUE(showMaskFromSettings("everything", 1, mask, unknown));
+	EXPECT_EQ(ShowEverything, mask);
+	mask = 123;
+	EXPECT_FALSE(showMaskFromSettings("exported,furniture", 1, mask, unknown));
+	EXPECT_EQ(123u, mask);
+	EXPECT_STREQ("portals", showCategoryName(ShowPortals));
+	EXPECT_STREQ("clusters", showCategoryName(ShowClusters));
+	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters"), showCategoryNames());
 	EXPECT_EQ(123u, mask) << "a text with a word that is no category changes nothing";
 	EXPECT_FALSE(showMaskFromText("", mask, unknown)) << "an empty text is no choice";
 	EXPECT_FALSE(showMaskFromText("exported,none", mask, unknown)) << "none is the whole text or no word of it";

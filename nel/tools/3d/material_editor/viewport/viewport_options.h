@@ -89,8 +89,10 @@ enum TShowCategory
 	ShowCollisionInterior,
 	/// The PACS primitives, as the collision of the game takes them (an overlay of the view).
 	ShowPacs,
-	/// The portals and the clusters.
+	/// The portals.
 	ShowPortals,
+	/// The clusters.
+	ShowClusters,
 	ShowCategoryCount
 };
 
@@ -101,8 +103,8 @@ const uint32 ShowExportedOnly = 1u << ShowExported;
 inline uint32 showBit(TShowCategory category) { return 1u << (uint)category; }
 
 /// The word of a category in the settings, the control endpoint and scripts ("exported", "other", "lights",
-/// "collision_exterior", "collision_interior", "pacs", "portals"), its entry in the Show menu, and what the entry
-/// says of itself.
+/// "collision_exterior", "collision_interior", "pacs", "portals", "clusters"), its entry in the Show menu, and what
+/// the entry says of itself.
 const char *showCategoryName(TShowCategory category);
 const char *showCategoryText(TShowCategory category);
 const char *showCategoryToolTip(TShowCategory category);
@@ -115,6 +117,16 @@ std::string showCategoryNames();
 std::string showMaskText(uint32 mask);
 /// The mask of such a text; false with the word that is no category (the mask is not changed then).
 bool showMaskFromText(const std::string &text, uint32 &mask, std::string &unknown);
+
+/// The set of boxes a text of the settings is written for (the settings keep it beside the text, viewport/show_version;
+/// a text without it is of version 1). 1: the seven boxes of the first filter, Portals and Clusters one of them under
+/// the word "portals". 2: Clusters apart. A box added later needs no version: its word is in no older text, so it is
+/// unchecked there, and "everything" checks it.
+const uint ShowTextVersion = 2;
+/// The mask of a text the settings kept for the boxes of a version, read as its writer meant it: a text of version 1
+/// that has "portals" checks Portals and Clusters, the one box it had for both. "exported", "everything" and "none"
+/// mean the whole of what they name at every version. False as showMaskFromText.
+bool showMaskFromSettings(const std::string &text, uint version, uint32 &mask, std::string &unknown);
 /// "exported" or "everything" when the mask is that preset, else "custom".
 const char *showPresetName(uint32 mask);
 

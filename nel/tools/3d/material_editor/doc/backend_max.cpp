@@ -189,9 +189,7 @@ TShapeRole shapeRoleOf(INode &node, bool exported)
 		return ShapeCollisionExterior;
 	if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::Collision))
 		return ShapeCollision;
-	if (NODEPROPS::nodePropInt(n, NLSCENEPROPS::AccelType) != 0)
-		return ShapeAccelerator;
-	return ShapeNotExported;
+	return acceleratorRole(NODEPROPS::nodePropInt(n, NLSCENEPROPS::AccelType));
 }
 
 /// The geometry the shape process does not write that the view shows no shape of either: a LOD of another node (the
@@ -1565,10 +1563,13 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 				s.Export |= ExportCollision;
 				what << "a collision mesh";
 			}
-			if (NODEPROPS::nodePropInt(n, NLSCENEPROPS::AccelType) != 0)
+			if (const sint32 accelerator = NODEPROPS::nodePropInt(n, NLSCENEPROPS::AccelType))
 			{
 				s.Export |= ExportAccelerator;
-				what << "a portal or cluster";
+				what << (accelerator == 1 ? QString("a portal")
+				                          : (accelerator == 2 ? QString("a cluster")
+				                                              : QString("neither a portal nor a cluster by its Accelerator, which the instance group export "
+				                                                        "takes for nothing")));
 			}
 			if (SCENELIB::startsWithBip(SCENELIB::nodeName(*node)) || SCENELIB::startsWithBip(SCENELIB::nodeName(*SCENELIB::rootOf(node))))
 			{

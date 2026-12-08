@@ -134,7 +134,8 @@ const SShowCategoryText s_ShowCategories[ShowCategoryCount] = {
 	{ "collision_exterior", "Collision E&xteriors",  "The collision meshes of the exterior, in blue" },
 	{ "collision_interior", "Collision &Interiors",  "The collision meshes of the interiors, in green" },
 	{ "pacs",               "&PACS Primitives",      "The PACS boxes and cylinders as the game collides with them: upright, turned about the vertical axis, in magenta" },
-	{ "portals",            "Po&rtals and Clusters", "The portals and the clusters" },
+	{ "portals",            "Po&rtals",              "The portals: the openings between the clusters of an interior" },
+	{ "clusters",           "&Clusters",             "The clusters: the volumes an interior is divided into" },
 };
 // clang-format on
 
@@ -230,6 +231,18 @@ bool showMaskFromText(const std::string &text, uint32 &mask, std::string &unknow
 		begin = end + 1;
 	}
 	mask = result;
+	return true;
+}
+
+bool showMaskFromSettings(const std::string &text, uint version, uint32 &mask, std::string &unknown)
+{
+	uint32 read = 0;
+	if (!showMaskFromText(text, read, unknown))
+		return false;
+	// (the one box of the first filter for the portals and the clusters)
+	if (version < 2 && (read & showBit(ShowPortals)))
+		read |= showBit(ShowClusters);
+	mask = read;
 	return true;
 }
 

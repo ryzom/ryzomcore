@@ -705,7 +705,7 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "file names it, parent, children, whether the file hides it, what the NeL export makes of it (flags and text; problem: why a node with meshes gives no shape; not_drawn: why the view draws nothing for a PACS primitive the export does not write), its material (a .max node) or "
 	    "the materials of its primitives (a model read through assimp: each with its index in the node, from 0, and file_mesh and file_primitive, the "
 	    "indices of the file itself; the window counts the primitives of a node from 1), the shapes it builds and what each is to the export "
-	    "(shape_roles: exported, collision, collision_exterior, accelerator, not_exported; view.display's show), whether it takes a material and why "
+	    "(shape_roles: exported, collision, collision_exterior, portal, cluster, not_exported; view.display's show), whether it takes a material and why "
 	    "not, how many NeL properties it stores (stored_properties; node.get gives them) and whether an edit changed them (properties_edited), and for a "
 	    "node renamed since the file was loaded or saved name_edited with the name the file has (saved_name; node.rename renames). Paged with "
 	    "offset and limit, filtered by a name part, a kind or a parent; the top level, the selection and the current material come with it.",
@@ -786,7 +786,8 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "exported (what the game draws: "
 	    "the shapes the export writes), other (geometry the export writes no shape of: nodes flagged not to export), lights (an icon and the "
 	    "handles of its kind on every light node), collision_exterior and collision_interior (the collision meshes, in a flat color), pacs (the "
-	    "PACS primitives as the game collides with them), portals (portals and clusters). shown sets the categories themselves; show sets a "
+	    "PACS primitives as the game collides with them), portals and clusters (each its own category: before, portals was both, and a caller that "
+	    "gives portals alone now gets the portals alone). shown sets the categories themselves; show sets a "
 	    "preset, exported (the exported shapes alone) or everything (every category), and answers the preset in force or custom. The lights "
 	    "and the PACS primitives are helpers the view draws over the scene (helpers: how many the view has, and how many of them, with how many "
 	    "lines and icons, the last frame drew); they are no part of the exported scene. scene.nodes gives the role of each shape as "

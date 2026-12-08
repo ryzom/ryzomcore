@@ -288,8 +288,22 @@ SViewportOptions CEditorSettings::viewportOptions() const
 	// (an ini file holds words with commas between them as a list unless they are quoted)
 	const QVariant stored = m_Store->value("viewport/show", QString::fromStdString(showMaskText(defaults.Shown)));
 	const QString show = stored.userType() == QMetaType::QStringList ? stored.toStringList().join(',') : stored.toString();
+	// the set of boxes the text was written for: a text without a version is of the first filter, whose one box
+	// "portals" was the portals and the clusters, and is read as its writer meant it (showMaskFromSettings)
+	uint version = 1;
+	if (m_Store->contains("viewport/show_version"))
+	{
+		bool number = false;
+		const int stated = m_Store->value("viewport/show_version").toInt(&number);
+		if (!number || stated < 1 || stated > (int)ShowTextVersion)
+			m_Problems << QString("Settings: the version '%1' of the view's 'show' in '%2' is not a number from 1 to %3 (a newer version of the "
+			                      "editor may have written it); its words are read as this version writes them")
+			                  .arg(m_Store->value("viewport/show_version").toString(), m_Store->fileName())
+			                  .arg(ShowTextVersion);
+		version = number && stated >= 1 && stated <= (int)ShowTextVersion ? (uint)stated : ShowTextVersion;
+	}
 	std::string unknown;
-	if (!showMaskFromText(show.toStdString(), options.Shown, unknown))
+	if (!showMaskFromSettings(show.toStdString(), version, options.Shown, unknown))
 		m_Problems << QString("Settings: '%1' in the view's '%2' of '%3' is none of %4, everything, none; the view shows the exported shapes until "
 		                      "a choice is made in View > Show")
 		                  .arg(QString::fromStdString(unknown), show, m_Store->fileName(), QString::fromStdString(showCategoryNames()));
@@ -304,6 +318,7 @@ void CEditorSettings::setViewportOptions(const SViewportOptions &options)
 	m_Store->setValue("viewport/textures", QString(textureModeName(options.Textures)));
 	m_Store->setValue("viewport/outline", options.Outline);
 	m_Store->setValue("viewport/show", QString::fromStdString(showMaskText(options.Shown)));
+	m_Store->setValue("viewport/show_version", (int)ShowTextVersion);
 	emit changed();
 }
 

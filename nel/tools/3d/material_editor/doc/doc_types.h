@@ -246,17 +246,26 @@ enum TShapeRole
 	ShapeCollision,
 	/// The geometry of a collision mesh of the exterior.
 	ShapeCollisionExterior,
-	/// The geometry of a portal or a cluster.
-	ShapeAccelerator,
+	/// The geometry of a portal (the Accelerator of its node is Portal).
+	ShapePortal,
+	/// The geometry of a cluster.
+	ShapeCluster,
 	/// Any other geometry the shape process does not write: a node flagged not to export, a node of a class the
 	/// shape process leaves to another one.
 	ShapeNotExported,
 	ShapeRoleCount
 };
 
-/// Short names for messages and the control endpoint ("exported", "collision", "collision_exterior", "accelerator",
+/// Short names for messages and the control endpoint ("exported", "collision", "collision_exterior", "portal", "cluster",
 /// "not_exported").
 const char *shapeRoleName(TShapeRole role);
+/// The role of a node that is no collision mesh by the Accelerator of its node (the row accel.type: 1 a portal, 2 a
+/// cluster, as the instance group export tells them). Another value that is not 0 is neither to that export, which
+/// then takes the node for nothing: its geometry is of no category but the other shapes.
+inline TShapeRole acceleratorRole(sint32 accelType)
+{
+	return accelType == 1 ? ShapePortal : (accelType == 2 ? ShapeCluster : ShapeNotExported);
+}
 
 /// One built shape of a document: a node of the scene with its shape in memory. The index of a shape
 /// in CDocument::shapes() is stable for the life of the document; a rebuild replaces Shape.

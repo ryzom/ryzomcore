@@ -1375,8 +1375,18 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 		result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, fromUtf8(issues[i].Message)));
 	readSceneNodes(scene, result);
 	loadNodeProps(scene, result);
+	// a portal and a cluster are told by the rows of the node, which are read now
+	for (size_t s = 0; s < shapes.size() && s < result.Shapes.size(); ++s)
+		if (shapes[s].Node >= 0 && (size_t)shapes[s].Node < result.NodeProps.size())
+			acceleratorRoleOf(result.Shapes[s], &result.NodeProps[shapes[s].Node]);
 	result.Ok = true;
 	return true;
+}
+
+void CAssimpBackend::acceleratorRoleOf(SDocShape &d, const CNodePropValues *rows)
+{
+	if (d.Role == ShapePortal && rows)
+		d.Role = acceleratorRole(rows->value(NLSCENEPROPS::AccelType).asInt());
 }
 
 void CAssimpBackend::takeShape(const CMeshUtilsShape &ms, SDocShape &d) const
@@ -1397,7 +1407,8 @@ void CAssimpBackend::takeShape(const CMeshUtilsShape &ms, SDocShape &d) const
 		d.Role = ShapeCollisionExterior;
 		break;
 	case CNodeProperties::Accelerator:
-		d.Role = ShapeAccelerator;
+		// (the import says that the node is a portal or a cluster, not which: acceleratorRoleOf, with its rows)
+		d.Role = ShapePortal;
 		break;
 	default:
 		d.Role = ShapeNotExported;
@@ -1567,7 +1578,7 @@ void CAssimpBackend::describeNode(const CMeshUtilsScene &scene, size_t i, const 
 			break;
 		case CNodeProperties::Accelerator:
 			s.Export |= ExportAccelerator;
-			what << "a portal or cluster";
+			what << "a portal or a cluster";
 			break;
 		default:
 			break;
@@ -1981,6 +1992,7 @@ bool CAssimpBackend::rebuildShapes(const CDocument &document, const SRebuildRequ
 			{
 				// the materials of its slots too: an assignment changes them
 				takeShape(shapes[s], d);
+				acceleratorRoleOf(d, shapes[s].Node >= 0 ? document.nodeProps((TSceneNodeId)shapes[s].Node + 1) : nullptr);
 				break;
 			}
 		}

@@ -35,6 +35,7 @@
 #include "integration_support.h"
 #include "review_support.h"
 #include "test_tree.h"
+#include "viewport/viewport_options.h"
 
 #include <gtest/gtest.h>
 
@@ -239,7 +240,8 @@ TEST(CUTMtledScript, showIsTheViewFilter)
 	                  << "show exported off"
 	                  << "show-preset everything"
 	                  << "show collision_interior off"
-	                  << "show bones on"
+	                  << "show clusters off"
+	                  << "show furniture on"
 	                  << "quit",
 	    QStringList() << "--root" << scratch.filePath("project"));
 	EXPECT_EQ(run.ExitCode, 1);
@@ -247,14 +249,19 @@ TEST(CUTMtledScript, showIsTheViewFilter)
 	EXPECT_TRUE(run.Lines.contains("show: exported,lights,pacs")) << run.Lines.join('\n').toStdString();
 	EXPECT_TRUE(run.Lines.contains("show: lights,pacs")) << run.Lines.join('\n').toStdString();
 	EXPECT_TRUE(run.Lines.contains("show: everything")) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("show: exported,other,lights,collision_exterior,pacs,portals,clusters")) << run.Lines.join('\n').toStdString();
+	// the portals and the clusters are a category each
 	EXPECT_TRUE(run.Lines.contains("show: exported,other,lights,collision_exterior,pacs,portals")) << run.Lines.join('\n').toStdString();
 	ASSERT_FALSE(run.Lines.isEmpty());
-	EXPECT_TRUE(run.Lines.last().startsWith("error: show bones on")) << run.Lines.last().toStdString();
+	EXPECT_TRUE(run.Lines.last().startsWith("error: show furniture on")) << run.Lines.last().toStdString();
+	EXPECT_TRUE(run.Lines.last().contains("clusters")) << run.Lines.last().toStdString();
 	EXPECT_TRUE(run.Lines.last().contains("collision_exterior")) << "the error names the categories: " << run.Lines.last().toStdString();
 	QSettings settings(scratch.filePath("settings.ini"), QSettings::IniFormat);
 	const QVariant kept = settings.value("viewport/show");
 	EXPECT_EQ((kept.userType() == QMetaType::QStringList ? kept.toStringList().join(',') : kept.toString()),
 	    QString("exported,other,lights,collision_exterior,pacs,portals"));
+	// the settings say which set of boxes the words are written for
+	EXPECT_EQ(settings.value("viewport/show_version").toInt(), (int)ShowTextVersion);
 }
 
 TEST(CUTMtledScript, neverWritesIntoTheGraphicsFolder)

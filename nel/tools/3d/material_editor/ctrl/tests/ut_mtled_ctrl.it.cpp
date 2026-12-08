@@ -1715,7 +1715,7 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		EXPECT_EQ(ok(client, "view.state").get("shown").getString(), "exported,lights,pacs");
 		EXPECT_TRUE(f.Editor.window()->showAction(ShowLights)->isChecked());
 		EXPECT_FALSE(f.Editor.window()->showAction(ShowOther)->isChecked());
-		EXPECT_EQ(f.Editor.window()->showButton()->text(), QString("Show: 3 of 7"));
+		EXPECT_EQ(f.Editor.window()->showButton()->text(), QString("Show: 3 of %1").arg((int)ShowCategoryCount));
 		EXPECT_FALSE(refused(client, "view.display", json("{\"shown\": [\"exported\", \"bones\"]}")).empty()) << "a word that is no category";
 		EXPECT_FALSE(refused(client, "view.display", json("{\"show\": \"exported\", \"shown\": [\"lights\"]}")).empty()) << "a preset and a list";
 		EXPECT_EQ(ok(client, "view.display").get("show").getString(), "custom") << "a refused call changes nothing";
@@ -1752,21 +1752,35 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		{
 			const CJsonValue exported = ok(client, "view.display");
 			EXPECT_EQ(exported.get("show").getString(), "exported") << exported.toString();
-			EXPECT_GT(exported.get("show_categories").at((uint)ShowPortals).get("nodes").getInt(0), 0) << exported.toString();
+			// (the street has portals and clusters: each has its own category, and its own word)
+			const sint64 portals = exported.get("show_categories").at((uint)ShowPortals).get("nodes").getInt(0);
+			const sint64 clusters = exported.get("show_categories").at((uint)ShowClusters).get("nodes").getInt(0);
+			EXPECT_GT(portals, 0) << exported.toString();
+			EXPECT_GT(clusters, 0) << exported.toString();
+			EXPECT_EQ(exported.get("show_categories").at((uint)ShowPortals).get("name").getString(), "portals");
+			EXPECT_EQ(exported.get("show_categories").at((uint)ShowClusters).get("name").getString(), "clusters");
 			const sint64 all = exported.get("view_nodes").getInt(0);
 			EXPECT_GT(all, exported.get("view_nodes_in_show").getInt(0)) << exported.toString();
 			EXPECT_EQ(exported.get("view_nodes_in_show").getInt(-1), exported.get("view_nodes_drawn").getInt(-2));
 			const CJsonValue everything = ok(client, "view.display", json("{\"show\": \"everything\"}"));
 			EXPECT_EQ(everything.get("view_nodes_in_show").getInt(-1), all) << everything.toString();
-			bool viewOnly = false;
+			sint64 portalShapes = 0, clusterShapes = 0;
 			const CJsonValue nodes = ok(client, "scene.nodes");
-			for (uint i = 0; i < nodes.get("nodes").size() && !viewOnly; ++i)
+			for (uint i = 0; i < nodes.get("nodes").size(); ++i)
 			{
 				const CJsonValue &roles = nodes.get("nodes").at(i).get("shape_roles");
-				for (uint r = 0; r < roles.size() && !viewOnly; ++r)
-					viewOnly = roles.at(r).getString() == "accelerator";
+				for (uint r = 0; r < roles.size(); ++r)
+				{
+					portalShapes += roles.at(r).getString() == "portal" ? 1 : 0;
+					clusterShapes += roles.at(r).getString() == "cluster" ? 1 : 0;
+					EXPECT_NE(roles.at(r).getString(), "accelerator") << "the one role of both is gone";
+				}
 			}
-			EXPECT_TRUE(viewOnly) << "no shape of a portal or a cluster among the nodes";
+			EXPECT_EQ(portals, portalShapes) << "the nodes of the Portals category are those whose shape is a portal";
+			EXPECT_EQ(clusters, clusterShapes);
+			// the portals alone: the clusters stay out of the view
+			const CJsonValue portalsOnly = ok(client, "view.display", json("{\"shown\": [\"exported\", \"portals\"]}"));
+			EXPECT_EQ(portalsOnly.get("view_nodes_in_show").getInt(-1), exported.get("view_nodes_in_show").getInt(0) + portals) << portalsOnly.toString();
 			ok(client, "view.display", json("{\"show\": \"exported\"}"));
 		}
 		const CJsonValue streetScene = ok(client, "scene.nodes", json("{\"kind\": \"mesh\"}"));

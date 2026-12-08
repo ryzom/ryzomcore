@@ -1771,9 +1771,21 @@ void CMainWindow::setShowCounts(const std::vector<uint> &counts, const std::vect
 		const QString toolTip = QString::fromLatin1(showCategoryToolTip((TShowCategory)i));
 		const uint count = (size_t)i < counts.size() ? counts[i] : 0;
 		const uint hidden = (size_t)i < hiddenInFile.size() ? hiddenInFile[i] : 0;
-		if (count == 0)
+		if (counts.empty())
+		{
+			// no scene: nothing to say
 			m_ShowActions[i]->setText(text);
-		else if (hidden == 0)
+			m_ShowActions[i]->setToolTip(toolTip);
+			continue;
+		}
+		if (count == 0)
+		{
+			// a category the open file holds nothing of says so: checking it does nothing, and the entry says why
+			m_ShowActions[i]->setText(QString("%1\t(none)").arg(text));
+			m_ShowActions[i]->setToolTip(QString("%1. The open file has none.").arg(toolTip));
+			continue;
+		}
+		if (hidden == 0)
 			m_ShowActions[i]->setText(QString("%1\t(%2)").arg(text).arg(count));
 		else
 			m_ShowActions[i]->setText(QString("%1\t(%2, %3 hidden in the file)").arg(text).arg(count).arg(hidden));

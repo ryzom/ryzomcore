@@ -1212,6 +1212,7 @@ TRebuildOutcome CAssimpBackend::tryRebuild(const CDocument &document, const SReb
 		{
 			SDocShape d;
 			takeShape(shapes[s], d);
+			acceleratorRoleOf(d, shapes[s].Node >= 0 ? document.nodeProps((TSceneNodeId)shapes[s].Node + 1) : nullptr);
 			docShape[s] = (int)(current.size() + result.NewShapes.size());
 			result.NewShapes.push_back(d);
 			continue;
@@ -1224,6 +1225,7 @@ TRebuildOutcome CAssimpBackend::tryRebuild(const CDocument &document, const SReb
 			continue;
 		SDocShape d = current[index];
 		takeShape(shapes[s], d);
+		acceleratorRoleOf(d, shapes[s].Node >= 0 ? document.nodeProps((TSceneNodeId)shapes[s].Node + 1) : nullptr);
 		result.Updates.push_back(TShapeUpdate(index, d));
 	}
 	for (size_t i = 0; i < current.size(); ++i)

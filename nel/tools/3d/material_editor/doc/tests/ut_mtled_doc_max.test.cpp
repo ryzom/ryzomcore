@@ -818,7 +818,8 @@ TEST_F(CUTMtledDocMaxCorpus, EveryGeometryNodeAddsShapesAndKeepsTheScene)
 				EXPECT_NE(0u, node->Export & ExportCollision) << toUtf8(shape.Name);
 				++collisions;
 				break;
-			case ShapeAccelerator:
+			case ShapePortal:
+			case ShapeCluster:
 				EXPECT_NE(0u, node->Export & ExportAccelerator) << toUtf8(shape.Name);
 				++accelerators;
 				break;

@@ -1902,7 +1902,12 @@ TEST(CUTMtledReviewDisplay, theViewFilterShowsTheOtherShapes)
 	EXPECT_EQ(QString("Show: Exported"), window->showButton()->text());
 	EXPECT_TRUE(window->showAction(ShowOther)->text().contains("(")) << "the entry of a category the scene has nodes of carries their number: "
 	                                                                 << window->showAction(ShowOther)->text().toStdString();
-	EXPECT_FALSE(window->showAction(ShowPacs)->text().contains("(")) << "the character has no PACS primitive";
+	// a category the open file holds nothing of says so, in its entry and at the end of its tooltip
+	EXPECT_TRUE(window->showAction(ShowPacs)->text().endsWith("\t(none)")) << "the character has no PACS primitive: "
+	                                                                       << window->showAction(ShowPacs)->text().toStdString();
+	EXPECT_TRUE(window->showAction(ShowPacs)->toolTip().endsWith(". The open file has none.")) << window->showAction(ShowPacs)->toolTip().toStdString();
+	EXPECT_TRUE(window->showAction(ShowPacs)->isEnabled()) << "no entry is disabled: the filter holds for the next file";
+	EXPECT_FALSE(window->showAction(ShowOther)->toolTip().contains("has none")) << window->showAction(ShowOther)->toolTip().toStdString();
 	// every entry of the menu has a key of its own: a key two entries share would only move between them
 	{
 		QStringList keys;
@@ -1941,7 +1946,7 @@ TEST(CUTMtledReviewDisplay, theViewFilterShowsTheOtherShapes)
 	const NLMISC::CVector camera = window->viewport()->core().navigation().getViewMatrix().getPos();
 	window->showAction(ShowOther)->trigger();
 	EXPECT_EQ(ShowExportedOnly | showBit(ShowOther), window->viewportOptions().Shown);
-	EXPECT_EQ(QString("Show: 2 of 7"), window->showButton()->text());
+	EXPECT_EQ(QString("Show: 2 of %1").arg((int)ShowCategoryCount), window->showButton()->text());
 	EXPECT_EQ(window->viewportOptions().Shown, binding->shown()) << "the view follows at once";
 	EXPECT_TRUE(binding->isNodeDrawn(views[0]));
 	EXPECT_GT(panel->model()->rowsShown(), rowsExported);
@@ -2064,7 +2069,11 @@ TEST(CUTMtledReviewDisplay, whatTheFileHidesStartsHidden)
 		    << window->showAction(ShowOther)->toolTip().toStdString();
 		EXPECT_TRUE(window->showAction(ShowOther)->toolTip().contains("Show All in the View")) << window->showAction(ShowOther)->toolTip().toStdString();
 		EXPECT_FALSE(window->showAction(ShowExported)->text().contains("hidden")) << "an exported shape is shown whether the file hides it or not";
-		EXPECT_EQ(QString::fromLatin1(showCategoryToolTip(ShowExported)), window->showAction(ShowExported)->toolTip());
+		// (the entry of the exported shapes says nothing of hidden nodes: what it says of itself, and, of a file without an
+		// exported shape, that it has none)
+		const QString exportedToolTip = QString::fromLatin1(showCategoryToolTip(ShowExported));
+		EXPECT_EQ(exported == 0 ? exportedToolTip + ". The open file has none." : exportedToolTip, window->showAction(ShowExported)->toolTip());
+		EXPECT_EQ(exported == 0, window->showAction(ShowExported)->text().endsWith("\t(none)")) << window->showAction(ShowExported)->text().toStdString();
 	}
 	// the eye shows one
 	ASSERT_NE(0u, one);

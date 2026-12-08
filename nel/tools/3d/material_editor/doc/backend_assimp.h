@@ -272,6 +272,9 @@ private:
 	void readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &result) const;
 	/// A built shape of the import as the document holds it: its materials by slot.
 	void takeShape(const CMeshUtilsShape &shape, SDocShape &d) const;
+	/// The role of a shape takeShape gave the role of a portal, by the rows of its node: the import says of a node that it
+	/// is a portal or a cluster, the row accel.type which of the two (acceleratorRole). Without rows it stays as it is.
+	static void acceleratorRoleOf(SDocShape &d, const CNodePropValues *rows);
 	/// A save that writes into the model file, or moves the data between the places, with the materials of
 	/// the primitives; primitivesOnly writes only those (the NeL data stays in the sidecar).
 	bool saveWithModelFile(const CDocument &document, QString &error, bool primitivesOnly = false);

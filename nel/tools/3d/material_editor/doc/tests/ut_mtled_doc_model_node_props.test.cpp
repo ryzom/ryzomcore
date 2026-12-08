@@ -984,7 +984,15 @@ TEST_F(CUTMtledDocModelNodeProps, TheRoleOfAShapeFollowsTheSwitchesOfItsNode)
 	EXPECT_TRUE(doc->sceneNode(a)->Export & ExportCollision);
 	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, a), AccelType, CPropValue::fromInt(1), 0, &error)) << error.toStdString();
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
-	EXPECT_EQ(ShapeAccelerator, shapeNamed(doc, "A")->Role);
+	EXPECT_EQ(ShapePortal, shapeNamed(doc, "A")->Role);
+	// a cluster is told from a portal by the same row
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, a), AccelType, CPropValue::fromInt(2), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ(ShapeCluster, shapeNamed(doc, "A")->Role);
+	EXPECT_STREQ("cluster", shapeRoleName(shapeNamed(doc, "A")->Role));
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ(ShapePortal, shapeNamed(doc, "A")->Role);
 	doc->undoStack()->undo();
 	doc->undoStack()->undo();
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();

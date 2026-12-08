@@ -428,8 +428,10 @@ inline TShowCategory showCategoryOfRole(NLMTLDOC::TShapeRole role)
 		return ShowCollisionInterior;
 	case NLMTLDOC::ShapeCollisionExterior:
 		return ShowCollisionExterior;
-	case NLMTLDOC::ShapeAccelerator:
+	case NLMTLDOC::ShapePortal:
 		return ShowPortals;
+	case NLMTLDOC::ShapeCluster:
+		return ShowClusters;
 	case NLMTLDOC::ShapeNotExported:
 		return ShowOther;
 	default:

@@ -181,17 +181,66 @@ TEST(CUTMtledSettings, theViewFilter)
 		EXPECT_EQ(showBit(ShowExported) | showBit(ShowCollisionInterior), settings.viewportOptions().Shown);
 		EXPECT_TRUE(settings.takeProblems().isEmpty());
 		// a word that is no category
-		store.setValue("viewport/show", "exported,bones");
+		store.setValue("viewport/show", "exported,furniture");
 		EXPECT_EQ(ShowExportedOnly, settings.viewportOptions().Shown);
 		const QStringList problems = settings.takeProblems();
 		ASSERT_EQ(problems.size(), 1) << problems.join("\n").toStdString();
-		EXPECT_TRUE(problems[0].contains("'bones'") && problems[0].contains("show.ini") && problems[0].contains("View > Show")) << problems[0].toStdString();
+		EXPECT_TRUE(problems[0].contains("'furniture'") && problems[0].contains("show.ini") && problems[0].contains("View > Show")) << problems[0].toStdString();
 		// every category is written as the word, so that a category of a later version is shown too
 		SViewportOptions options = settings.viewportOptions();
 		options.Shown = ShowEverything;
 		settings.setViewportOptions(options);
 		EXPECT_EQ(QString("everything"), store.value("viewport/show").toString());
 	}
+}
+
+// The words of the view filter are written with the version of the set of boxes they are for. A value an older build
+// wrote has none: its one box "portals" was the portals and the clusters, and is read as both, so that who had it
+// checked still sees the clusters; a box that did not exist then is unchecked; the two presets are whole. A value of
+// this version is read word for word. A version the build does not know is said
+TEST(CUTMtledSettings, theViewFilterOfAnOlderBuild)
+{
+	CScratchDir scratch;
+	const QString file = scratch.filePath("show_old.ini");
+	QSettings store(file, QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	// as the build before the Clusters box wrote it: no version
+	store.setValue("viewport/show", "exported,lights,portals");
+	ASSERT_FALSE(store.contains("viewport/show_version"));
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowClusters), settings.viewportOptions().Shown);
+	store.setValue("viewport/show", "exported,lights");
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights), settings.viewportOptions().Shown) << "without the old box the clusters are not shown";
+	store.setValue("viewport/show", "everything");
+	EXPECT_EQ(ShowEverything, settings.viewportOptions().Shown);
+	store.setValue("viewport/show", "exported");
+	EXPECT_EQ(ShowExportedOnly, settings.viewportOptions().Shown);
+	EXPECT_TRUE(settings.takeProblems().isEmpty());
+	// the same words with the version of this build: the portals alone
+	store.setValue("viewport/show", "exported,lights,portals");
+	store.setValue("viewport/show_version", 2);
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals), settings.viewportOptions().Shown);
+	store.setValue("viewport/show_version", 1);
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowClusters), settings.viewportOptions().Shown);
+	EXPECT_TRUE(settings.takeProblems().isEmpty());
+	// written by this build: with its version, and read back as written
+	{
+		SViewportOptions options = settings.viewportOptions();
+		options.Shown = showBit(ShowExported) | showBit(ShowPortals);
+		settings.setViewportOptions(options);
+		EXPECT_EQ((int)ShowTextVersion, store.value("viewport/show_version").toInt());
+		EXPECT_EQ(showBit(ShowExported) | showBit(ShowPortals), settings.viewportOptions().Shown);
+		options.Shown = showBit(ShowExported) | showBit(ShowClusters);
+		settings.setViewportOptions(options);
+		const QVariant kept = store.value("viewport/show");
+		EXPECT_EQ(QString("exported,clusters"), kept.userType() == QMetaType::QStringList ? kept.toStringList().join(',') : kept.toString());
+	}
+	// a version this build does not know: said, and the words are read as this build writes them
+	store.setValue("viewport/show", "exported,portals");
+	store.setValue("viewport/show_version", 9);
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowPortals), settings.viewportOptions().Shown);
+	const QStringList problems = settings.takeProblems();
+	ASSERT_EQ(problems.size(), 1) << problems.join("\n").toStdString();
+	EXPECT_TRUE(problems[0].contains("'9'") && problems[0].contains("show_old.ini") && problems[0].contains("from 1 to 2")) << problems[0].toStdString();
 }
 
 // What moves while the animation plays (View > While Playing): on until set, kept, a value that is no switch said

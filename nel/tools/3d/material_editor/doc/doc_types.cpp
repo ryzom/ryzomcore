@@ -43,8 +43,10 @@ const char *shapeRoleName(TShapeRole role)
 		return "collision";
 	case ShapeCollisionExterior:
 		return "collision_exterior";
-	case ShapeAccelerator:
-		return "accelerator";
+	case ShapePortal:
+		return "portal";
+	case ShapeCluster:
+		return "cluster";
 	case ShapeNotExported:
 	case ShapeRoleCount:
 		break;
