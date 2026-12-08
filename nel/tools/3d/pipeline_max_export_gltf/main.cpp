@@ -53,6 +53,7 @@
 #include <nel/3d/u_track.h>
 #include <nel/misc/mem_stream.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -324,13 +325,19 @@ struct SBaseCtx
 
 typedef std::map<INode *, SBaseCtx> TBaseCtxCache;
 
-// Whether a matrix is the identity, bit for bit
-static bool isIdentityMatrix(const NLMISC::CMatrix &m)
+// Whether two matrices are the same, bit for bit
+static bool sameMatrix(const NLMISC::CMatrix &m, const NLMISC::CMatrix &n)
 {
 	float a[16], b[16];
 	m.get(a);
-	NLMISC::CMatrix::Identity.get(b);
+	n.get(b);
 	return memcmp(a, b, sizeof(a)) == 0;
+}
+
+// Whether a matrix is the identity, bit for bit
+static bool isIdentityMatrix(const NLMISC::CMatrix &m)
+{
+	return sameMatrix(m, NLMISC::CMatrix::Identity);
 }
 
 static SBaseCtx *baseCtxFor(INode *node, SNodeTMCache &tmCache, bool exportLighting,
@@ -361,6 +368,28 @@ static SBaseCtx *baseCtxFor(INode *node, SNodeTMCache &tmCache, bool exportLight
 	return &ctx;
 }
 
+// What a node with a LOD list is to the LOD nodes it lists, in the glTF
+enum TLodListerKind
+{
+	/// no build reads its LOD list: no geometry, a part of a skeleton, an object of a class the shape process does not
+	/// build, or a LOD node itself
+	LodListerNotCarried,
+	/// the glTF carries it with its LOD list, and a switch of its own keeps it out (flagged not to export, a collision
+	/// mesh, a portal or a cluster): turned in the glTF, the switch gives its shape
+	LodListerSwitchedOff,
+	/// it gives a shape (the shape process selects it)
+	LodListerGivesShape
+};
+
+static TLodListerKind lodListerKind(INode &node, const std::set<std::string> &lodNames)
+{
+	CSceneClass *base = baseObjectOf(node);
+	if (!base || !isGeometryOrShape(base) || lodNames.count(NLMISC::toLowerAscii(nodeName(node)))
+	    || !shapeProcessConsidersNode(node, base->classDesc()->classId()))
+		return LodListerNotCarried;
+	return shapeProcessSwitchedOff(node) ? LodListerSwitchedOff : LodListerGivesShape;
+}
+
 static int exportFile(const std::string &maxPath, const std::string &outPath, bool exportLighting,
                       SExportStats &stats)
 {
@@ -377,6 +406,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	bool missingIgs = false;
 	// And a skeleton or an animation its flow refused (an error line says why)
 	bool refusedFlows = false;
+	// And a level of a LOD node the glTF cannot carry for a node that lists it (lodNotCarried below)
+	bool notCarriedLevels = false;
 
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
@@ -404,9 +435,11 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			fprintf(stderr, "%s\n", mistakes[i].c_str());
 	}
 
-	// LOD slave set + slave -> parent (first claimant wins; duplicates warn)
+	// LOD slave set + every node that lists each LOD node, in the order of the file + the one whose space its mesh is
+	// carried in (slaveOwner, below)
 	std::set<std::string> lodNames;
 	std::map<std::string, INode *> slaveOwner;
+	std::map<std::string, std::vector<INode *> > slaveListers;
 	for (uint i = 0; i < allNodes.size(); ++i)
 	{
 		CNodeImpl *n = dynamic_cast<CNodeImpl *>(allNodes[i]);
@@ -417,10 +450,70 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			if (nm.empty()) continue;
 			std::string key = NLMISC::toLowerAscii(nm);
 			lodNames.insert(key);
-			if (slaveOwner.count(key) && slaveOwner[key] != allNodes[i])
-				fprintf(stderr, "WARNING: LOD slave '%s' claimed by multiple parents\n", nm.c_str());
+			std::vector<INode *> &listers = slaveListers[key];
+			if (std::find(listers.begin(), listers.end(), allNodes[i]) == listers.end())
+				listers.push_back(allNodes[i]);
+		}
+	}
+	// The glTF carries the mesh of a LOD node once, in the space of one node that lists it (the basis of
+	// MESHBUILD::lodNodeBasis): the first of the file that gives a shape, else the first the glTF carries with its LOD
+	// list (a switch of its own keeps it out), else the first. Every other node the glTF carries with its LOD list that
+	// has another basis for it (to the bit) cannot take its level from that mesh: its slot is marked as not carried
+	// (nel_lod_not_carried) whatever its switches say, and the build from the glTF refuses its shape. Said with an error
+	// for a node that gives a shape, with a warning for one a switch keeps out (its shape is refused once the switch is
+	// turned in the glTF). The shape exporter builds each level in the space of its own node.
+	std::map<INode *, std::vector<std::string> > lodNotCarried;
+	for (std::map<std::string, std::vector<INode *> >::const_iterator it = slaveListers.begin(); it != slaveListers.end(); ++it)
+	{
+		const std::vector<INode *> &listers = it->second;
+		std::vector<TLodListerKind> kinds(listers.size());
+		size_t owner = 0;
+		for (size_t k = 0; k < listers.size(); ++k)
+		{
+			kinds[k] = lodListerKind(*listers[k], lodNames);
+			if (kinds[k] > kinds[owner])
+				owner = k;
+		}
+		slaveOwner[it->first] = listers[owner];
+		std::map<std::string, INode *>::const_iterator slaveIt = nodesByName.find(it->first);
+		if (listers.size() < 2 || slaveIt == nodesByName.end())
+			continue;
+		INode &slave = *slaveIt->second;
+		// (a skinned mesh is in world space and takes no basis)
+		{
+			std::vector<CSceneClass *> slaveMods;
+			baseObjectOf(slave, &slaveMods, nullptr);
+			if (PHYSIQUESKIN::hasSkinModifier(slaveMods) && !isCoarseMeshSlot(dynamic_cast<CNodeImpl *>(&slave)))
+				continue;
+		}
+		INode &first = *listers[owner];
+		std::vector<CSceneClass *> firstMods;
+		baseObjectOf(first, &firstMods, nullptr);
+		const NLMISC::CMatrix firstBasis = lodNodeBasis(slave, first, tmCache, PHYSIQUESKIN::hasSkinModifier(firstMods));
+		for (size_t k = 0; k < listers.size(); ++k)
+		{
+			if (k == owner || kinds[k] == LodListerNotCarried)
+				continue;
+			INode &other = *listers[k];
+			std::vector<CSceneClass *> otherMods;
+			baseObjectOf(other, &otherMods, nullptr);
+			if (sameMatrix(firstBasis, lodNodeBasis(slave, other, tmCache, PHYSIQUESKIN::hasSkinModifier(otherMods))))
+				continue;
+			lodNotCarried[&other].push_back(nodeName(slave));
+			if (kinds[k] == LodListerGivesShape)
+			{
+				fprintf(stderr, "ERROR: node '%s': its level in the shape of '%s' is not carried: it is a LOD node of '%s' too, which places it otherwise, "
+				                "and the glTF carries the mesh of a LOD node once, in the space of one node that lists it. The shape of '%s' is not built "
+				                "from this glTF (the shape exporter builds it from the .max file); give each of the two a LOD node of its own\n",
+				    nodeName(slave).c_str(), nodeName(other).c_str(), nodeName(first).c_str(), nodeName(other).c_str());
+				notCarriedLevels = true;
+			}
 			else
-				slaveOwner[key] = allNodes[i];
+				fprintf(stderr, "WARNING: node '%s': its level in the shape of '%s' is not carried: it is a LOD node of '%s' too, which places it "
+				                "otherwise, and the glTF carries the mesh of a LOD node once, in the space of one node that lists it. '%s' gives no shape, "
+				                "a switch of its own keeps it out; turned in the glTF, that switch gives a shape the build from the glTF does not write "
+				                "(the shape exporter builds it from the .max file); give each of the two a LOD node of its own\n",
+				    nodeName(slave).c_str(), nodeName(other).c_str(), nodeName(first).c_str(), nodeName(other).c_str());
 		}
 	}
 
@@ -757,7 +850,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			else
 			{
 				// The mesh of a LOD node is in the space of the node with its LOD list, as the slot of the shape is
-				// built (MESHBUILD::lodNodeBasis); that node is the first that names it
+				// built (MESHBUILD::lodNodeBasis); of several, the one slaveOwner names (the first that gives a shape)
 				NLMISC::CMatrix lodBasis;
 				const NLMISC::CMatrix *basis = nullptr;
 				if (isSlave)
@@ -972,6 +1065,14 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			}
 			if (NODEPROPS::nodePropBool(n, NLSCENEPROPS::LodDynamicMesh))
 				extras->setBool("nel_lod_dynamic_mesh", true);
+			// the LOD nodes whose level the glTF does not carry for this node (their mesh is in the space of another)
+			std::map<INode *, std::vector<std::string> >::const_iterator notCarried = lodNotCarried.find(&node);
+			if (notCarried != lodNotCarried.end())
+			{
+				CJsonValue *names = extras->setArray("nel_lod_not_carried");
+				for (size_t k = 0; k < notCarried->second.size(); ++k)
+					names->pushString(notCarried->second[k]);
+			}
 		}
 		extras->setBool("nel_coarse", haveCoarse);
 		if (getScriptAppDataInt(n, NEL3D_APPDATA_EXPORT_ANIMATED_MATERIALS, 0))
@@ -1357,7 +1458,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	}
 	if (g_verbose)
 		printf("OK %s\n", outPath.c_str());
-	return (unreadMaterials || missingIgs || refusedFlows) ? 1 : 0;
+	return (unreadMaterials || missingIgs || refusedFlows || notCarriedLevels) ? 1 : 0;
 }
 
 int main(int argc, char **argv)

@@ -59,6 +59,7 @@
 #include "../3d/pipeline_max_export_common/max_scene.h"
 #include "../3d/pipeline_max_export_common/physique_skin.h"
 #include "../3d/pipeline_max_export_common/node_props.h"
+#include "../3d/nel_gltf/gltf_node_props.h"
 #include "../3d/nel_gltf/json_value.h"
 #include "../3d/nel_gltf/shape_export_bytes.h"
 #include "../3d/nel_scene_props/scene_props.h"
@@ -721,6 +722,207 @@ TEST_F(CUTMaxShapeLodCorpus, AViewerOfTheGltfDrawsTheLodNodeWhereTheGameDrawsIts
 		}
 		EXPECT_EQ(2u, checkedMeshes);
 	}
+}
+
+// A LOD node in the lists of two nodes. The building of this file has nodes at the scene root placed alike to the bit
+// ('chaudiere' and 'brasierchauf') and others placed otherwise ('ambre' and 'fy_smokehouse_canape'): where the two
+// nodes with the list give the LOD node the same basis, its one mesh serves both, and both routes build both shapes
+// alike; where they give it another, the shape exporter builds the level of each in the space of its own node, and
+// the converter, which carries the mesh of a node once (in the space of the first node of the file that lists it and
+// gives a shape), says that it does not carry the level for the other, marks that node's slot (nel_lod_not_carried),
+// and the build from the glTF refuses that node's shape, with the reason and the remedy, instead of building it
+// misplaced; so too for a node a switch of its own keeps out, once the switch is turned in the glTF.
+TEST_F(CUTMaxShapeLodCorpus, ALodNodeInTheListsOfTwoNodes)
+{
+	using NLSCENEPROPS::CPropValue;
+	CScratchDir scratch("max_shape_build_lod_shared");
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	const char *const file = "stuff/fyros/decors/constructions/fy_cn_smokehouse.max";
+	const char *const sameA = "chaudiere";
+	const char *const sameB = "brasierchauf";
+	const char *const sameLod = "lumfum";
+	const char *const otherA = "ambre";
+	const char *const otherB = "fy_smokehouse_canape";
+	const char *const otherLod = "lumlucarne";
+	std::vector<SPropEdit> edits;
+	const char *const listers[4] = { sameA, sameB, otherA, otherB };
+	for (uint l = 0; l < 4; ++l)
+	{
+		edits.push_back(SPropEdit(listers[l], "lod.names", CPropValue::fromStringList(std::vector<std::string>(1, l < 2 ? sameLod : otherLod))));
+		edits.push_back(SPropEdit(listers[l], "lod.dist_max", CPropValue::fromFloat(10.f)));
+	}
+	edits.push_back(SPropEdit(sameLod, "lod.dist_max", CPropValue::fromFloat(20.f)));
+	edits.push_back(SPropEdit(otherLod, "lod.dist_max", CPropValue::fromFloat(20.f)));
+	const std::string edited = scratch.dir() + "shared.max";
+	std::string why;
+	ASSERT_TRUE(editCopy(m_Graphics + file, edited, edits, why)) << why;
+
+	// the scene is as said: the same basis to the bit for one LOD node, another for the other
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(edited, lm));
+	{
+		SCENELIB::SNodeTMCache cache;
+		cache.SceneRoot = nullptr;
+		INode *nodes[6] = { findNode(lm, sameA), findNode(lm, sameB), findNode(lm, sameLod), findNode(lm, otherA), findNode(lm, otherB), findNode(lm, otherLod) };
+		for (uint k = 0; k < 6; ++k)
+			ASSERT_TRUE(nodes[k]);
+		EXPECT_EQ(0.f, matrixDistance(MESHBUILD::lodNodeBasis(*nodes[2], *nodes[0], cache, false), MESHBUILD::lodNodeBasis(*nodes[2], *nodes[1], cache, false)));
+		EXPECT_GT(matrixDistance(MESHBUILD::lodNodeBasis(*nodes[5], *nodes[3], cache, false), MESHBUILD::lodNodeBasis(*nodes[5], *nodes[4], cache, false)), 1.f);
+	}
+
+	// the shape exporter: every shape as the build in memory makes it, each level in the space of its own node
+	const std::string shapeDir = scratch.mkdir("shape");
+	std::string output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "--db \"" + m_Graphics + "\" \"" + edited + "\" \"" + shapeDir + "\"", output)) << output;
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	std::vector<std::vector<NLMISC::CVector>> levels(4);
+	for (uint l = 0; l < 4; ++l)
+	{
+		SCOPED_TRACE(listers[l]);
+		const MAXSHAPE::SBuiltShape *shape = findShape(shapes, listers[l]);
+		ASSERT_TRUE(shape);
+		ASSERT_EQ(MAXSHAPE::ShapeMultiLod, shape->Class);
+		NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shape->Shape);
+		ASSERT_TRUE(ml);
+		ASSERT_EQ(2u, ml->getNumSlotMesh());
+		bool coarse = false;
+		SVertices level;
+		ASSERT_TRUE(vertices(ml->getSlotMesh(1, coarse), level));
+		levels[l] = level.Positions;
+		std::vector<uint8> bytes;
+		ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(shape->Shape, bytes, &why)) << why;
+		EXPECT_TRUE(bytes == readBytes(shapeDir + NLMISC::toLowerAscii(shape->NodeName) + ".shape")) << "the exporter wrote another shape";
+	}
+	EXPECT_TRUE(levels[0] == levels[1]) << "the same basis gives the same level";
+	EXPECT_GT(setDistance(levels[2], levels[3]), 1.f) << "the level of each node is in the space of its own node";
+	freeLoaded(lm);
+
+	// the converter: the level it cannot carry is said and marked, on the later node of the file of the two
+	const std::string gltfDir = scratch.mkdir("gltf");
+	output.clear();
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + m_Graphics + "\" \"" + edited + "\" \"" + gltfDir + "\"", output)) << output;
+	EXPECT_NE(std::string::npos, output.find(std::string("ERROR: node '") + otherLod + "': its level in the shape of '")) << output;
+	EXPECT_EQ(std::string::npos, output.find(std::string("ERROR: node '") + sameLod + "'")) << output;
+	SGltfFile gltf;
+	ASSERT_TRUE(gltf.load(gltfDir + "shared.gltf", why)) << why;
+	const NLGLTF::CJsonValue *nodes = gltf.Json.get("nodes");
+	ASSERT_TRUE(nodes);
+	std::string firstOther, laterOther;
+	for (size_t i = 0; i < nodes->size(); ++i)
+	{
+		const std::string name = nodes->at(i)->getString("name", "");
+		const NLGLTF::CJsonValue *notCarried = nodes->at(i)->get("extras") ? nodes->at(i)->get("extras")->get("nel_lod_not_carried") : NULL;
+		if (name == otherA || name == otherB)
+		{
+			if (firstOther.empty())
+			{
+				firstOther = name;
+				EXPECT_FALSE(notCarried) << name << ": the first node that lists the LOD node has its level";
+			}
+			else
+			{
+				laterOther = name;
+				ASSERT_TRUE(notCarried && notCarried->size() == 1) << name;
+				EXPECT_EQ(std::string(otherLod), notCarried->at(0)->asString());
+			}
+		}
+		else if (name == sameA || name == sameB)
+			EXPECT_FALSE(notCarried) << name << ": the same basis, its level is carried";
+	}
+	ASSERT_FALSE(laterOther.empty());
+	EXPECT_NE(std::string::npos, output.find("in the shape of '" + laterOther + "' is not carried: it is a LOD node of '" + firstOther + "' too")) << output;
+
+#ifdef PMB_MESH_EXPORT
+	// the build from the glTF: every shape the exporter wrote, but the refused one
+	const std::string viaDir = scratch.mkdir("via_gltf");
+	output.clear();
+	EXPECT_NE(0, NLUTPIPELINE::runProgram(PMB_MESH_EXPORT, "-d \"" + viaDir + "\" \"" + gltfDir + "shared.gltf\"", output)) << output;
+	EXPECT_NE(std::string::npos, output.find("the shape of the node '" + laterOther + "' is not written: its LOD node '" + otherLod + "' is a LOD node of another node too"))
+	    << output;
+	EXPECT_NE(std::string::npos, output.find("Build the shape from the .max file, or give each of the two a LOD node of its own")) << output;
+	std::vector<std::string> written;
+	NLMISC::CPath::getPathContent(shapeDir, false, false, true, written, nullptr, true);
+	uint compared = 0;
+	for (size_t i = 0; i < written.size(); ++i)
+	{
+		const std::string name = NLMISC::CFile::getFilename(written[i]);
+		if (name == NLMISC::toLowerAscii(laterOther) + ".shape")
+		{
+			EXPECT_FALSE(NLMISC::CFile::fileExists(viaDir + name)) << name << ": built from the glTF with a level of another node's space";
+			continue;
+		}
+		EXPECT_TRUE(readBytes(written[i]) == readBytes(viaDir + name)) << name << ": the glTF route wrote another shape than the exporter";
+		++compared;
+	}
+	EXPECT_EQ(written.size() - 1, compared);
+
+	// One of the two nodes switched off (flagged not to export), the first of the file and then the later one: the glTF
+	// carries it with its LOD list, and the mesh of the LOD node in the space of the other, which gives a shape, whose
+	// shape the build from the glTF writes as the exporter does. The slot of the switched-off node is marked whatever its
+	// switch says, with a warning, so that once the switch is turned in the glTF its shape is refused as well.
+	const std::string inFileOrder[2] = { firstOther, laterOther };
+	for (uint off = 0; off < 2; ++off)
+	{
+		const std::string &switchedOff = inFileOrder[off];
+		const std::string &givesShape = inFileOrder[1 - off];
+		SCOPED_TRACE(switchedOff + " switched off");
+		std::vector<SPropEdit> offEdits = edits;
+		offEdits.push_back(SPropEdit(switchedOff, "instance.dont_export", CPropValue::fromBool(true)));
+		const std::string offBase = NLMISC::toString("shared_off%u", off);
+		const std::string offFile = scratch.dir() + offBase + ".max";
+		ASSERT_TRUE(editCopy(m_Graphics + file, offFile, offEdits, why)) << why;
+		const std::string offGltf = scratch.mkdir(offBase + "_gltf");
+		output.clear();
+		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + m_Graphics + "\" \"" + offFile + "\" \"" + offGltf + "\"", output)) << output;
+		EXPECT_NE(std::string::npos,
+		    output.find("WARNING: node '" + std::string(otherLod) + "': its level in the shape of '" + switchedOff + "' is not carried: it is a LOD node of '"
+		        + givesShape + "' too"))
+		    << output;
+		EXPECT_EQ(std::string::npos, output.find(std::string("ERROR: node '") + otherLod + "'")) << output;
+		SGltfFile offDoc;
+		ASSERT_TRUE(offDoc.load(offGltf + offBase + ".gltf", why)) << why;
+		const NLGLTF::CJsonValue *offNodes = offDoc.Json.get("nodes");
+		ASSERT_TRUE(offNodes);
+		NLGLTF::CJsonValue *switchedOffProps = NULL;
+		for (size_t i = 0; i < offNodes->size(); ++i)
+		{
+			const NLGLTF::CJsonValue *extras = offNodes->at(i)->get("extras");
+			const NLGLTF::CJsonValue *notCarried = extras ? extras->get("nel_lod_not_carried") : NULL;
+			const std::string name = offNodes->at(i)->getString("name", "");
+			if (name == switchedOff)
+			{
+				EXPECT_TRUE(notCarried && notCarried->size() == 1 && notCarried->at(0)->asString() == otherLod) << name << ": the slot of a switched-off node is marked";
+				switchedOffProps = const_cast<NLGLTF::CJsonValue *>(extras)->getMutable(NLGLTF::NodePropsMember);
+			}
+			else if (name == givesShape)
+				EXPECT_FALSE(notCarried) << name << ": the node that gives a shape has the level";
+		}
+		ASSERT_TRUE(switchedOffProps);
+		const std::string givesShapeFile = NLMISC::toLowerAscii(givesShape) + ".shape";
+		const std::string switchedOffFile = NLMISC::toLowerAscii(switchedOff) + ".shape";
+		// built from the glTF as converted
+		const std::string asConverted = scratch.mkdir(offBase + "_via_gltf");
+		output.clear();
+		EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_MESH_EXPORT, "-d \"" + asConverted + "\" \"" + offGltf + offBase + ".gltf\"", output)) << output;
+		EXPECT_TRUE(readBytes(shapeDir + givesShapeFile) == readBytes(asConverted + givesShapeFile)) << givesShapeFile << ": the glTF route wrote another shape";
+		EXPECT_FALSE(NLMISC::CFile::fileExists(asConverted + switchedOffFile));
+		// the switch turned in the glTF: that node's shape is refused
+		switchedOffProps->setBool("instance.dont_export", false);
+		std::string text;
+		offDoc.Json.write(text);
+		scratch.write(offBase + "_gltf/switched_on.gltf", text);
+		const std::string switchedOn = scratch.mkdir(offBase + "_switched_on");
+		output.clear();
+		EXPECT_NE(0, NLUTPIPELINE::runProgram(PMB_MESH_EXPORT, "-d \"" + switchedOn + "\" \"" + offGltf + "switched_on.gltf\"", output)) << output;
+		EXPECT_NE(std::string::npos, output.find("the shape of the node '" + switchedOff + "' is not written: its LOD node '" + otherLod + "' is a LOD node of another node too"))
+		    << output;
+		EXPECT_FALSE(NLMISC::CFile::fileExists(switchedOn + switchedOffFile)) << "built from the glTF with a level of another node's space";
+		EXPECT_TRUE(readBytes(shapeDir + givesShapeFile) == readBytes(switchedOn + givesShapeFile)) << givesShapeFile << ": the glTF route wrote another shape";
+	}
+#else
+	GTEST_SKIP() << "the build from a glTF (mesh_export) is not in this build: the glTF route is not compared";
+#endif
 }
 
 // ---------------------------------------------------------------------------------------------

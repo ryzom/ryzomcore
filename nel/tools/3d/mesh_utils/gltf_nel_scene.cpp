@@ -39,6 +39,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1582,6 +1583,15 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			std::string stagedSlot;
 			std::string changedSlot;
 			std::string ambiguousSlot;
+			std::string notCarriedSlot;
+			// the LOD nodes whose level the file does not carry for this node: a LOD node of several nodes has its mesh
+			// in the space of the first of them, and this node places it otherwise (the converter said so)
+			std::set<std::string> notCarried;
+			{
+				const CJsonValue *nc = extras->get("nel_lod_not_carried");
+				for (size_t k = 0; nc && nc->isArray() && k < nc->size(); ++k)
+					notCarried.insert(NLMISC::toLowerAscii(nc->at(k)->asString()));
+			}
 			{
 				const CJsonValue *jmesh = node->get("mesh");
 				const CJsonValue *mesh = (jmesh && jmesh->isNumber() && meshes) ? meshes->at((size_t)jmesh->asInt()) : NULL;
@@ -1630,7 +1640,22 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 						stagedSlot = sc;
 					continue;
 				}
+				if (notCarried.count(NLMISC::toLowerAscii(slaveName)))
+				{
+					notCarriedSlot = slaveName;
+					break;
+				}
 				slots.push_back(std::make_pair(slave, mesh));
+			}
+			if (!notCarriedSlot.empty())
+			{
+				fprintf(stderr, "ERROR: %s: the shape of the node '%s' is not written: its LOD node '%s' is a LOD node of another node too, which places it "
+				                "otherwise, and the file carries its mesh in the space of that node alone. Build the shape from the .max file, or give each "
+				                "of the two a LOD node of its own\n",
+				    settings.SourceFilePath.c_str(), printableName(name).c_str(), printableName(notCarriedSlot).c_str());
+				stats.skip("lod-not-carried");
+				ret = EXIT_FAILURE;
+				continue;
 			}
 			if (!changedSlot.empty())
 			{
