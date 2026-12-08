@@ -3960,9 +3960,10 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	m_DiskImage = saved.fileBytes();
 	m_Written << m_Context.Path;
 	m_SaveNotes = notes;
-	// the conversions this save wrote for the first time
+	// The conversions this save wrote for the first time: what an artist has to know of each. (That a file with a
+	// conversion is one the modelling program opens, lists as written and saves again is said in the README, "Opened by
+	// the modelling program", so the save does not say that it made one.)
 	{
-		QStringList names;
 		for (size_t i = 0; i < m_Conversions.size(); ++i)
 		{
 			SConversion &c = m_Conversions[i];
@@ -3971,7 +3972,6 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			c.Saved = true;
 			const CMaterialNode *n = document.node(c.Material);
 			const QString name = n ? n->name() : QString::number(c.Material);
-			names << QString("'%1'").arg(name);
 			if (c.Record.SampleSlots)
 				m_SaveNotes << QString("'%1' is still shown as a Standard material in %2 of the 3ds Max Material Editor: edits made there do not reach the "
 				                       "NeL Material's values. To edit the NeL Material in 3ds Max, get it from the scene into the slot there.")
@@ -3983,13 +3983,6 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 			if (!c.Record.Unverified.empty())
 				m_SaveNotes << QString("'%1': %2").arg(name, libraryWords(c.Record.Unverified));
 		}
-		const QString first = QStringList(names.mid(0, 5)).join(", ") + (names.size() > 5 ? QString(" and %1 more").arg(names.size() - 5) : QString());
-		const QString unopened = "as 3ds Max 9 stores a NeL Material. No file the editor wrote this way has been opened in 3ds Max yet: open it there once before "
-		                         "relying on it.";
-		if (names.size() == 1)
-			m_SaveNotes << QString("This save made %1 a NeL Material with its Standard material under it, %2").arg(first, unopened);
-		else if (names.size() > 1)
-			m_SaveNotes << QString("This save made %1 materials NeL Materials (%2) with their Standard materials under them, %3").arg(names.size()).arg(first, unopened);
 	}
 	const PIPELINE::MAX::CMaxDocument::SSaveReport &report = fresh.lastSaveReport();
 	const QString bak = QFileInfo(fromUtf8(report.BackupPath)).fileName();

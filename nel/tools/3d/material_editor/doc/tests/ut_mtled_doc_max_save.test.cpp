@@ -5241,12 +5241,13 @@ std::map<std::string, std::string> diffuseNamed(const std::map<std::string, std:
 	return out;
 }
 
-/// The note of a save that made one material a NeL Material
-QString convertedNote(const QString &name)
+/// Whether the notes of a save say that the save made a material a NeL Material: a save says what an artist has to know of
+/// a conversion (a sample slot that still shows the Standard material, the alpha), not that one was made
+bool saysConversion(const QStringList &notes)
 {
-	return QString("This save made '%1' a NeL Material with its Standard material under it, as 3ds Max 9 stores a NeL Material. No file the editor wrote this "
-	               "way has been opened in 3ds Max yet: open it there once before relying on it.")
-	    .arg(name);
+	for (const QString &note : notes)
+		if (note.startsWith("This save made")) return true;
+	return false;
 }
 
 /// What the hook of the tests does to a parse of the file before a conversion is made in it: the first node that holds
@@ -5316,10 +5317,10 @@ TEST_F(CUTMtledDocMaxSave, AMaterialInASampleSlotIsConvertedAndTheSlotKeepsTheSt
 	ASSERT_TRUE(doc->convertStandard(id, &error)) << error.toStdString();
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	expectSaveOk(doc);
-	EXPECT_EQ(1, doc->saveNotes().count("'KeepStd' is still shown as a Standard material in a sample slot of the 3ds Max Material Editor: edits made there do not reach "
-	                                    "the NeL Material's values. To edit the NeL Material in 3ds Max, get it from the scene into the slot there."))
-	    << doc->saveNotes().join("\n").toStdString();
-	EXPECT_EQ(1, doc->saveNotes().count(convertedNote("KeepStd")));
+	const QString slotNote = "'KeepStd' is still shown as a Standard material in a sample slot of the 3ds Max Material Editor: edits made there do not reach the NeL "
+	                         "Material's values. To edit the NeL Material in 3ds Max, get it from the scene into the slot there.";
+	EXPECT_EQ(1, doc->saveNotes().count(slotNote)) << doc->saveNotes().join("\n").toStdString();
+	EXPECT_FALSE(saysConversion(doc->saveNotes())) << doc->saveNotes().join("\n").toStdString();
 	{
 		// the file: the sample slot holds the Standard material, which is stored as it was with what it holds; the node, the
 		// slot of the Multi/Sub-Object and the library hold the NeL Material
@@ -5380,6 +5381,10 @@ TEST_F(CUTMtledDocMaxSave, AMaterialInASampleSlotIsConvertedAndTheSlotKeepsTheSt
 		ASSERT_TRUE(init(other));
 		expectReloadShowsNel(other, doc, id);
 	}
+	// the note of the slot is said by the save that writes the conversion for the first time, not by the next one
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bUnlighted), CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+	expectSaveOk(doc);
+	EXPECT_EQ(0, doc->saveNotes().count(slotNote)) << doc->saveNotes().join("\n").toStdString();
 	expectUndoAllGivesOriginal(doc, original);
 	session.close(doc);
 }
@@ -5674,9 +5679,9 @@ TEST_F(CUTMtledDocMaxSave, AStandardMaterialIsMadeANelMaterial)
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	EXPECT_TRUE(shapeFiles(doc, shapes) == viewAfter);
 
-	// saved: the note of the conversion, once
+	// saved: the save does not say that it made a NeL Material (the material has no sample slot and keeps its alpha)
 	expectSaveOk(doc);
-	EXPECT_EQ(1, doc->saveNotes().count(convertedNote(name))) << doc->saveNotes().join("\n").toStdString();
+	EXPECT_FALSE(saysConversion(doc->saveNotes())) << doc->saveNotes().join("\n").toStdString();
 	// the file: ten objects more, the last of them the NeL Material over the Standard material; every object it had is
 	// stored as it was but what held the material
 	{
@@ -5727,10 +5732,9 @@ TEST_F(CUTMtledDocMaxSave, AStandardMaterialIsMadeANelMaterial)
 		expectReloadShowsNel(other, doc, id);
 	}
 
-	// an edit of the NeL Material, saved in the same session: the conversion is written again and not said again
+	// an edit of the NeL Material, saved in the same session: the conversion is written again with the edit
 	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bUnlighted), CParamValue::fromBool(!plan.Params.bUnlighted), 0, &error)) << error.toStdString();
 	expectSaveOk(doc);
-	EXPECT_EQ(0, doc->saveNotes().count(convertedNote(name)));
 	{
 		CSession other;
 		ASSERT_TRUE(init(other));
@@ -5913,10 +5917,7 @@ TEST_F(CUTMtledDocMaxSave, ConversionsAreMadeInTheirOrderAndTakenBackOneByOne)
 	EXPECT_EQ(firstIndex + 10, secondIndex);
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	expectSaveOk(doc);
-	const QString both = QString("This save made 2 materials NeL Materials ('%1', '%2') with their Standard materials under them, as 3ds Max 9 stores a NeL "
-	                             "Material. No file the editor wrote this way has been opened in 3ds Max yet: open it there once before relying on it.")
-	                         .arg(doc->node(first)->name(), doc->node(second)->name());
-	EXPECT_EQ(1, doc->saveNotes().count(both)) << doc->saveNotes().join("\n").toStdString();
+	EXPECT_FALSE(saysConversion(doc->saveNotes())) << doc->saveNotes().join("\n").toStdString();
 	std::set<uint32> changed;
 	uint32 before = 0, after = 0;
 	ASSERT_TRUE(objectsStoredOtherwise(kept, copy, changed, before, after, why)) << why;
