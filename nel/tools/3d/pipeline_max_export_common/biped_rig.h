@@ -442,6 +442,16 @@ NLMISC::CMatrix skeletonParentWorld(PIPELINE::MAX::BUILTIN::INode *root, PIPELIN
 // Biped file detection (ClassDirectory3 scan)
 bool looksLikeBipedFile(PIPELINE::MAX::CClassDirectory3 &cd);
 
+// The skeleton the skeleton export writes: the one node named Bip01 at any depth of the scene
+// (findSkeletonRoot, any case) and every node under it in the order of the file, walked from the
+// world matrix of its parent (skeletonParentWorld) by walkNodeMax in a file without a biped class,
+// else by walkNode and then patchFootstepsGround. The rig state is cleared first (clearRigState),
+// so one caller at a time. False, with no bone, when the scene has no such node, or several: then
+// why, when given, says how many, which objects and the remedy (empty for none). The skeleton
+// export and the glTF converter take their bones from it; another tool that shows the skeleton
+// asks it the same.
+bool walkSkeleton(PIPELINE::MAX::CScene &scene, PIPELINE::MAX::CClassDirectory3 &cd, std::vector<Bone> &bones, std::string *why = NULL);
+
 } /* namespace PMAX_RIG */
 
 #endif /* PIPELINE_MAX_RIG_BIPED_RIG_H */

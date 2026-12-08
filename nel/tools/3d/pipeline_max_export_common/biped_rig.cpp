@@ -1944,6 +1944,48 @@ bool looksLikeBipedFile(CClassDirectory3 &cd)
 	return false;
 }
 
+bool walkSkeleton(CScene &scene, CClassDirectory3 &cd, std::vector<Bone> &bones, std::string *why)
+{
+	bones.clear();
+	if (why)
+		why->clear();
+	bool isBiped = looksLikeBipedFile(cd);
+
+	// the one node named Bip01 at any depth of the scene: an animated skeleton can be attached under a mount
+	INode *bip01 = NULL;
+	std::string several;
+	if (findSkeletonRoot(scene.container(), bip01, several) == SkeletonRootSeveral)
+	{
+		if (why)
+			*why = several;
+		return false;
+	}
+	if (!bip01) return false;
+
+	// Per-system rig state (COM, per-limb records) is parsed lazily during the walk: each biped
+	// bone's TM controller references its own Biped (0x9155) system object as getReference(0),
+	// which handles files with multiple bipeds (e.g. tr_mo_kitin_queen's Bip01 + Bip02) correctly.
+	// Cleared first: a deterministic fresh reconstruction from this scene.
+	clearRigState();
+
+	// the bones in their world matrices, as the reference takes the bind pose: a Bip01 under other nodes is walked from
+	// the matrix of its parent
+	const NLMISC::CMatrix parentWorld = skeletonParentWorld(bip01, scene.container(), isBiped);
+	std::set<std::string> nameSet;
+	if (!isBiped)
+	{
+		// Non-biped (all-PRS) skeletons: walkNode's arithmetic with DefaultPos taken from the
+		// reference's Max quotient matrix (max_scene decompMatrix) instead of the raw controller
+		// position — a float-precision refinement, no regression on any other field.
+		walkNodeMax(bip01, -1, parentWorld, scene.container(), bones, nameSet);
+	}
+	else
+	{
+		walkNode(bip01, -1, parentWorld, scene.container(), bones, nameSet);
+		patchFootstepsGround(bones);
+	}
+	return true;
+}
 
 } /* namespace PMAX_RIG */
 

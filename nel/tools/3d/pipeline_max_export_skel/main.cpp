@@ -588,39 +588,17 @@ static bool writeSkel(const std::string &path, const std::vector<Bone> &bonesIn)
 // scene has no Bip01, -1 on error (with an error line: several nodes named Bip01).
 int pmbExportSkelForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 {
-	bool isBiped = looksLikeBipedFile(*lm.Cd);
-
-	// the one node named Bip01 at any depth of the scene: an animated skeleton can be attached under a mount
-	INode *bip01 = nullptr;
-	std::string why;
-	if (findSkeletonRoot(lm.Scene->container(), bip01, why) == SkeletonRootSeveral)
-	{
-		std::cerr << "ERROR: the skeleton is not written: " << why << "\n";
-		return -1;
-	}
-	if (!bip01) return 3;
-
-	// Clear the per-run rig caches and rebuild from this scene — a deterministic fresh
+	// The walk clears the per-run rig caches and rebuilds from this scene — a deterministic fresh
 	// reconstruction, so it is byte-neutral whether the caller shares one parsed scene across
 	// flows (the writer, since the single-parse refactor) or loads its own (the standalone
-	// main, which does the same reset).
-	g_bipedRigs.clear();
-	g_rig = nullptr;
-	g_msBones.clear();
-
-	// the bones in their world matrices, as the reference takes the bind pose: a Bip01 under other nodes is walked from
-	// the matrix of its parent
-	const NLMISC::CMatrix parentWorld = skeletonParentWorld(bip01, lm.Scene->container(), isBiped);
+	// main, which does the same).
 	std::vector<Bone> bones;
-	std::set<std::string> nameSet;
-	if (!isBiped)
+	std::string why;
+	if (!walkSkeleton(*lm.Scene, *lm.Cd, bones, &why))
 	{
-		walkNodeMax(bip01, -1, parentWorld, lm.Scene->container(), bones, nameSet);
-	}
-	else
-	{
-		walkNode(bip01, -1, parentWorld, lm.Scene->container(), bones, nameSet);
-		patchFootstepsGround(bones);
+		if (why.empty()) return 3;
+		std::cerr << "ERROR: the skeleton is not written: " << why << "\n";
+		return -1;
 	}
 	if (bones.empty()) return 3;
 
@@ -695,47 +673,41 @@ int main(int argc, char **argv)
 	{ std::vector<uint8> b; in.readStream("Scene", b); CStorageStream st(b); scene.serial(st); }
 	scene.parse(VersionUnknown);
 
-	// the one node named Bip01 at any depth of the scene: an animated skeleton can be attached under a mount
-	INode *bip01 = nullptr;
-	std::string why;
-	if (findSkeletonRoot(scene.container(), bip01, why) == SkeletonRootSeveral)
-	{
-		std::cerr << "ERROR: " << maxFile << ": the skeleton is not written: " << why << "\n";
-		return 1;
-	}
-	if (!bip01)
-	{
-		std::cerr << "Bip01 not found in " << maxFile << "\n";
-		return 2;
-	}
-
-	// Per-system rig state (COM, per-limb records) is parsed lazily during the walk: each biped
-	// bone's TM controller references its own Biped (0x9155) system object as getReference(0),
-	// which handles files with multiple bipeds (e.g. tr_mo_kitin_queen's Bip01 + Bip02) correctly.
-	g_bipedRigs.clear();
-	g_rig = nullptr;
-	g_msBones.clear();
-
-	// the bones in their world matrices, as the reference takes the bind pose: a Bip01 under other nodes is walked from
-	// the matrix of its parent
-	const NLMISC::CMatrix parentWorld = skeletonParentWorld(bip01, scene.container(), isBiped);
 	std::vector<Bone> bones;
-	std::set<std::string> nameSet;
 	if (g_useDouble && !isBiped)
 	{
+		// the world matrices accumulated in double: the one walk the skeleton export does not share; the one node named
+		// Bip01 at any depth of the scene, walked from the matrix of its parent, as walkSkeleton takes it
+		INode *bip01 = NULL;
+		std::string why;
+		if (findSkeletonRoot(scene.container(), bip01, why) == SkeletonRootSeveral)
+		{
+			std::cerr << "ERROR: " << maxFile << ": the skeleton is not written: " << why << "\n";
+			return 1;
+		}
+		if (!bip01)
+		{
+			std::cerr << "Bip01 not found in " << maxFile << "\n";
+			return 2;
+		}
+		clearRigState();
+		std::set<std::string> nameSet;
+		const NLMISC::CMatrix parentWorld = skeletonParentWorld(bip01, scene.container(), isBiped);
 		walkNodeD(bip01, -1, Mat4D::fromMatrix(parentWorld), scene.container(), bones, nameSet);
-	}
-	else if (!isBiped)
-	{
-		// Non-biped (all-PRS) skeletons: walkNode's arithmetic with DefaultPos taken from the
-		// reference's Max quotient matrix (max_scene decompMatrix) instead of the raw controller
-		// position — a float-precision refinement, no regression on any other field.
-		walkNodeMax(bip01, -1, parentWorld, scene.container(), bones, nameSet);
 	}
 	else
 	{
-		walkNode(bip01, -1, parentWorld, scene.container(), bones, nameSet);
-		patchFootstepsGround(bones);
+		std::string why;
+		if (!walkSkeleton(scene, cd, bones, &why))
+		{
+			if (!why.empty())
+			{
+				std::cerr << "ERROR: " << maxFile << ": the skeleton is not written: " << why << "\n";
+				return 1;
+			}
+			std::cerr << "Bip01 not found in " << maxFile << "\n";
+			return 2;
+		}
 	}
 
 	std::cout << "Extracted " << bones.size() << " bones from " << maxFile << "\n";
