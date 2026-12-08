@@ -379,6 +379,10 @@ public:
 	/// The material as the view shows it (buildPreviewMaterial); false with the reason. For a
 	/// Multi/Sub-Object: the material of its first slot, for the sample.
 	virtual bool previewMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error) = 0;
+	/// The material for a sample of it on an object of its own (the sphere of the Materials grid): previewMaterial
+	/// with what the meshes of the document carry in their texture coordinates, the crop and the placement of a
+	/// map, shown on the sample as on the objects. The default is previewMaterial.
+	virtual bool sampleMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error);
 	/// The material as the lightmap preview shows it on a lightmapped shape: built as the exporter
 	/// builds it for the lightmapper (a LightMap material keeps its shader, unlit), with the textures of
 	/// previewMaterial and without lightmaps (the preview gives them). False with the reason; the default

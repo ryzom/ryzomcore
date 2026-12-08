@@ -92,6 +92,13 @@ std::string animatedPlacementText(const CTextureSlot &slot);
 /// The same matrix as a NeL texture matrix (the V axis flipped to NeL's UV origin).
 NLMISC::CMatrix uvMatrixToNel(const CUVMatrix &m);
 
+struct SMaterialDesc;
+/// What the mesh build puts into a set of texture coordinates, as a NeL texture matrix on the plain coordinates of
+/// the map channel (V from the top, no placement, no crop): the placement of the entry where \a placed (a material
+/// that does not export its texture matrix), then its crop where \a cropped. For the sample of a material on an
+/// object that has the plain coordinates: with this matrix a stage shows there what it shows on the meshes.
+NLMISC::CMatrix meshSideMatrix(const SMaterialDesc &entry, bool cropped, bool placed);
+
 /// One UV channel of a material (one per exported stage, plus one for the lightmap UVs).
 struct SMaterialDesc
 {

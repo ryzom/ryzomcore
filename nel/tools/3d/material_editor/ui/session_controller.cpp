@@ -433,7 +433,7 @@ void CSessionController::onDriverReady()
 			return false;
 		}
 		NL3D::CMaterial material;
-		if (!m_Active->materials()->previewMaterial(id, material, error))
+		if (!m_Active->materials()->sampleMaterial(id, material, error))
 			return false;
 		image = viewport->samples().renderImage(material, size, error);
 		return !image.isNull();

@@ -813,7 +813,7 @@ void methodSample(CEditorCtrl &ctrl, CCtrlCall &call)
 		return;
 	NL3D::CMaterial material;
 	QString error;
-	if (!document->materials()->previewMaterial(id, material, error))
+	if (!document->materials()->sampleMaterial(id, material, error))
 	{
 		failCall(ctrl, call, "the material has no sample: " + error);
 		return;

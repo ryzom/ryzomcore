@@ -2119,6 +2119,62 @@ TEST(MtledCtrl, AStandardMaterialEditedInPlace)
 	});
 }
 
+/// The sample of a material shows a placed map as the objects of the file show it: the picture changes with the
+/// tiling, and it is the same picture whether the placement is in the texture coordinates of the meshes or, with
+/// Export texture matrix, the texture matrix of the material
+TEST(MtledCtrl, TheSampleShowsThePlacementOfAMap)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	QString error;
+	const QString file = "stuff/tryker/decors/constructions/tr_barge.max";
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", file.toStdString()).set("timeout_ms", 150000), 160000);
+		const CJsonValue list = ok(client, "material.tree");
+		sint64 id = 0;
+		for (uint i = 0; i < list.get("materials").size() && id == 0; ++i)
+		{
+			const CJsonValue &m = list.get("materials").at(i);
+			for (uint k = 0; k < m.get("slots").size() && id == 0; ++k)
+			{
+				const sint64 sub = m.get("slots").at(k).get("material").getInt(0);
+				if (sub == 0)
+					continue;
+				const CJsonValue got = ok(client, "material.get",
+				    CJsonValue::object().set("material", sub).set("details", false).set("keys", json("[\"tTexture_1.vTiling\", \"bExportTextureMatrix\"]")));
+				// (the material of the deck: its map is tiled three times along V and turned by a quarter)
+				if (got.get("name").getString() == "Material #28" && got.get("params").at(0).get("enabled").getBool()
+				    && got.get("params").at(1).get("enabled").getBool())
+				{
+					EXPECT_NEAR(got.get("params").at(0).get("value").getNumber(), 3.0, 1e-6);
+					EXPECT_FALSE(got.get("params").at(1).get("value").getBool());
+					id = sub;
+				}
+			}
+		}
+		ASSERT_NE(id, 0) << list.toString().substr(0, 600);
+		const auto sample = [&client, id]() {
+			const SCtrlAnswer answer = client.call("ui.sample", CJsonValue::object().set("material", id).set("size", 96));
+			EXPECT_TRUE(answer.Ok) << answer.Error;
+			return answer.Ok && !answer.Data.empty() ? decodeImage(answer.Data[0].second) : QImage();
+		};
+		const QImage asTheFileHasIt = sample();
+		ASSERT_EQ(asTheFileHasIt.width(), 96);
+		// the texture matrix exported: the placement moves from the meshes into the material, the look stays
+		ok(client, "material.set", CJsonValue::object().set("material", id).set("values", json("{\"bExportTextureMatrix\": true}")));
+		const QImage inTheMatrix = sample();
+		EXPECT_LT(differingPixels(asTheFileHasIt, inTheMatrix, 24), 40);
+		ok(client, "doc.undo");
+		EXPECT_LT(differingPixels(asTheFileHasIt, sample(), 24), 10);
+		// another tiling is another picture
+		ok(client, "material.set", CJsonValue::object().set("material", id).set("values", json("{\"tTexture_1.vTiling\": 1.0}")));
+		EXPECT_GT(differingPixels(asTheFileHasIt, sample(), 24), 300);
+	});
+}
+
 /// A map whose placement sets something the export leaves out, here an Environ mapping on other axes: the parameters
 /// of the placement say what the export makes of it (placement_note), the rows of the panel say the same in their
 /// tooltip, and the crop says nothing

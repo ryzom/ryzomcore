@@ -302,6 +302,25 @@ NLMISC::CMatrix uvMatrixToNel(const CUVMatrix &m)
 	return dest;
 }
 
+NLMISC::CMatrix meshSideMatrix(const SMaterialDesc &entry, bool cropped, bool placed)
+{
+	// the mesh build: (u, v) = the coordinate of the map channel through the placement, then
+	// u' = u * CropW + CropU, v' = (1 - v) * CropH + CropV; in NeL's convention the placement is uvMatrixToNel
+	NLMISC::CMatrix m;
+	m.identity();
+	if (placed)
+		m = uvMatrixToNel(entry.UVMatrix);
+	if (cropped)
+	{
+		NLMISC::CMatrix crop;
+		crop.identity();
+		crop.setRot(NLMISC::CVector(entry.CropW, 0.f, 0.f), NLMISC::CVector(0.f, entry.CropH, 0.f), NLMISC::CVector::K);
+		crop.setPos(NLMISC::CVector(entry.CropU, entry.CropV, 0.f));
+		m = crop * m;
+	}
+	return m;
+}
+
 // ---------------------------------------------------------------------------------------------
 
 SMaterialDesc::SMaterialDesc()

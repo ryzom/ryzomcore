@@ -654,6 +654,46 @@ TEST(NelMaterialBuild, ThePlacementOfAMapTheSlotAloneHoldsIsExportedAsTheFileHas
 	}
 }
 
+TEST(NelMaterialBuild, WhatTheMeshCarriesAsATextureMatrix)
+{
+	// NeL's coordinates (V from the top) of an object without placement and crop, through the matrix: what the mesh
+	// build gives the same corner. A tiling of 2 by 4 about the middle, an offset of 0.25 along V and a crop to the
+	// right half, upper three quarters
+	CTextureSlot slot;
+	slot.UTiling = 2.f;
+	slot.VTiling = 4.f;
+	slot.VOffset = 0.25f;
+	SMaterialDesc entry;
+	entry.UVMatrix = placementMatrix(slot);
+	entry.CropU = 0.5f;
+	entry.CropV = 0.f;
+	entry.CropW = 0.5f;
+	entry.CropH = 0.75f;
+	const float corners[3][2] = { { 0.f, 0.f }, { 1.f, 0.25f }, { 0.3f, 1.f } };
+	for (uint c = 0; c < 3; ++c)
+	{
+		SCOPED_TRACE(c);
+		const float u = corners[c][0], nelV = corners[c][1];
+		// as the mesh build has it: the coordinate of the map channel (v from the bottom) placed, then cropped
+		const float v = 1.f - nelV;
+		const float placedU = 2.f * (u - 0.5f) + 0.5f, placedV = 4.f * (v - 0.25f - 0.5f) + 0.5f;
+		const float meshU = placedU * 0.5f + 0.5f, meshV = (1.f - placedV) * 0.75f + 0.f;
+		const NLMISC::CVector both = meshSideMatrix(entry, true, true) * NLMISC::CVector(u, nelV, 0.f);
+		EXPECT_NEAR(both.x, meshU, 1e-5f);
+		EXPECT_NEAR(both.y, meshV, 1e-5f);
+		// the placement alone, the crop alone, neither
+		const NLMISC::CVector placedOnly = meshSideMatrix(entry, false, true) * NLMISC::CVector(u, nelV, 0.f);
+		EXPECT_NEAR(placedOnly.x, placedU, 1e-5f);
+		EXPECT_NEAR(placedOnly.y, 1.f - placedV, 1e-5f);
+		const NLMISC::CVector croppedOnly = meshSideMatrix(entry, true, false) * NLMISC::CVector(u, nelV, 0.f);
+		EXPECT_NEAR(croppedOnly.x, u * 0.5f + 0.5f, 1e-5f);
+		EXPECT_NEAR(croppedOnly.y, nelV * 0.75f, 1e-5f);
+		const NLMISC::CVector plain = meshSideMatrix(entry, false, false) * NLMISC::CVector(u, nelV, 0.f);
+		EXPECT_EQ(plain.x, u);
+		EXPECT_EQ(plain.y, nelV);
+	}
+}
+
 TEST(NelMaterialBuild, AnAnimatedCoordinateIsTakenAtFrameZero)
 {
 	// the value of a track at frame 0, as the .max library reads the controller there

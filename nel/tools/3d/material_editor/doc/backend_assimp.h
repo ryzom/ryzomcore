@@ -84,6 +84,7 @@ public:
 	SBackendCapabilities capabilities() const override;
 	bool load(const SLoadContext &context, SLoadResult &result) override;
 	uint32 refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const override;
+	void meshCarries(bool &crop, bool &placement) const override;
 	bool rebuildShapes(const CDocument &document, const SRebuildRequest &request, std::vector<TShapeUpdate> &updates, QString &error) override;
 	/// With changed properties of nodes: the import is built again with the properties the document has (the hook of
 	/// the import, IMeshUtilsNodePropsHook), a node the properties keep out of the export or bring back changes the

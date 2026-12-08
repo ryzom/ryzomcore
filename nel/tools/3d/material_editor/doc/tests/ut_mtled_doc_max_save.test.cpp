@@ -2355,6 +2355,84 @@ TEST_F(CUTMtledDocMaxSave, NelMaterialPlacementEditsGiveTheExportersShapes)
 	session.close(doc);
 }
 
+// The material of a sample: on a sphere with the plain coordinates of a map channel it shows a map as the meshes of
+// the file do, which carry the placement and the crop in their coordinates where the material does not export its
+// texture matrix
+TEST_F(CUTMtledDocMaxSave, TheSampleOfAMaterialCarriesWhatTheMeshesCarry)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, "stuff/tryker/decors/constructions/tr_barge.max", copy);
+	ASSERT_TRUE(doc);
+	const auto matrixOf = [](const NL3D::CMaterial &m, std::vector<float> &out) {
+		out.assign(16, 0.f);
+		if (!m.isUserTexMatEnabled(0))
+			return false;
+		m.getUserTexMat(0).get(out.data());
+		return true;
+	};
+	uint placedSeen = 0, plainSeen = 0;
+	TNodeId placedId = NoNode;
+	for (TNodeId n : doc->nodeIds())
+	{
+		const CMaterialNode *m = doc->node(n);
+		if (m->kind() != NodeNel || m->params().bExportTextureMatrix || !m->params().Slots[0].Enabled || m->params().Slots[0].Kind != TexMapBitmap
+		    || m->params().Slots[0].TexGen)
+			continue;
+		const CTextureSlot &slot = m->params().Slots[0];
+		const bool placed = !(placementMatrix(slot) == CUVMatrix::identity()) || slot.CropApply;
+		NL3D::CMaterial view, sample;
+		QString error;
+		ASSERT_TRUE(doc->buildMaterial(n, TexturesAsExported, view, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->buildSampleMaterial(n, TexturesAsExported, sample, &error)) << error.toStdString();
+		std::vector<float> has, want(16);
+		// the material of the view has no texture matrix: its meshes carry the placement
+		EXPECT_FALSE(matrixOf(view, has)) << toUtf8(m->name());
+		if (!placed)
+		{
+			EXPECT_FALSE(matrixOf(sample, has)) << toUtf8(m->name());
+			++plainSeen;
+			continue;
+		}
+		ASSERT_TRUE(matrixOf(sample, has)) << toUtf8(m->name());
+		SMaterialDesc entry;
+		entry.UVMatrix = placementMatrix(slot);
+		if (slot.CropApply)
+		{
+			entry.CropU = slot.CropU;
+			entry.CropV = slot.CropV;
+			entry.CropW = slot.CropW;
+			entry.CropH = slot.CropH;
+		}
+		meshSideMatrix(entry, true, true).get(want.data());
+		EXPECT_TRUE(has == want) << toUtf8(m->name());
+		if (placedSeen++ == 0 && !slot.CropApply && doc->canEditParam(n, CParamKey(P_bExportTextureMatrix)))
+			placedId = n;
+	}
+	EXPECT_GT(placedSeen, 3u) << "the file has placed maps on several materials";
+	EXPECT_GT(plainSeen, 0u);
+	// with Export texture matrix the material has the placement as its texture matrix, and the sample is that material
+	ASSERT_NE(NoNode, placedId);
+	NL3D::CMaterial before;
+	QString error;
+	ASSERT_TRUE(doc->buildSampleMaterial(placedId, TexturesAsExported, before, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(placedId, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	NL3D::CMaterial view, sample;
+	ASSERT_TRUE(doc->buildMaterial(placedId, TexturesAsExported, view, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->buildSampleMaterial(placedId, TexturesAsExported, sample, &error)) << error.toStdString();
+	std::vector<float> a, b, c;
+	ASSERT_TRUE(matrixOf(view, a));
+	ASSERT_TRUE(matrixOf(sample, b));
+	ASSERT_TRUE(matrixOf(before, c));
+	EXPECT_TRUE(a == b) << "the placement is on the sample twice, or not at all";
+	// ... and it is the look the sample had: the same matrix, whichever of the two places holds the placement
+	for (uint k = 0; k < 16; ++k)
+		EXPECT_FLOAT_EQ(b[k], c[k]) << k;
+	session.close(doc);
+}
+
 // What the shape exporter says of a placement it does not export as the file has it: a warning per map with the
 // file, the material, the texture slot, the map and what is exported instead, once per map and file, as the converter
 // says it; a note in place of the warning where it leaves a setting out as the reference exporter plugin does

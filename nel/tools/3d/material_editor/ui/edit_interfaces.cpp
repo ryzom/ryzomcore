@@ -111,6 +111,11 @@ bool IMaterialList::isMultiSub(TMaterialId id) const
 	return entry(id, found) && found.Kind == SMaterialEntry::KindMultiSub;
 }
 
+bool IMaterialList::sampleMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error)
+{
+	return previewMaterial(id, material, error);
+}
+
 bool IMaterialList::previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error)
 {
 	Q_UNUSED(id);

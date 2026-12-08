@@ -1503,6 +1503,14 @@ bool CAssimpBackend::primitiveChanges(const CDocument &document, const NLGLTF::C
 	return true;
 }
 
+void CAssimpBackend::meshCarries(bool &crop, bool &placement) const
+{
+	// the meshes of a glTF of the .max converter are the ones the converter built from the parameters: cropped, and
+	// placed from the layout 4 of its NeL data (NLGLTF::NelDataLayout); a model of another tool has its own coordinates
+	crop = m_NelSource;
+	placement = m_NelSource && m_ConverterLayout >= 4;
+}
+
 uint32 CAssimpBackend::refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const
 {
 	(void)document;

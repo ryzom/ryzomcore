@@ -260,6 +260,18 @@ public:
 	/// held (the node ids start at 1 again).
 	virtual bool load(const SLoadContext &context, SLoadResult &result) = 0;
 
+	/// What the texture coordinates of the meshes of the document carry of the parameters of a material, for the
+	/// sample of a material on an object of its own (CDocument::buildSampleMaterial): the crop of its maps, and
+	/// their placement where the material does not export its texture matrix. A .max file builds its meshes from
+	/// the parameters: both. A glTF of the .max converter holds the meshes the converter built from them: the crop,
+	/// and the placement from the layout of its NeL data that has it. Another model has the coordinates of its
+	/// file: neither, the default.
+	virtual void meshCarries(bool &crop, bool &placement) const
+	{
+		crop = false;
+		placement = false;
+	}
+
 	/// The material of a node that is not built from its parameters (a Standard material as the
 	/// exporter builds it, the default material of an unsupported one): false when it is built from its
 	/// parameters (a NeL material) or has none.

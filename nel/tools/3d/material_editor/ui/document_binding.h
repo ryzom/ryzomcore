@@ -133,10 +133,13 @@ public:
 	void requestSubMaterialEnabled(TMaterialId multi, int slot, bool enabled) override;
 	IMaterialEditTarget *editTarget(TMaterialId id) override;
 	bool previewMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error) override;
+	bool sampleMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error) override;
 	bool previewLightmapMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error) override;
 
 private:
 	friend class CDocumentBindingDocument;
+	/// previewMaterial, or sampleMaterial (CDocument::buildSampleMaterial in place of buildMaterial)
+	bool viewMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error, bool sample);
 	/// The materials a node uses itself, read again after an assignment or a reload.
 	void forgetUses() { m_OnNodeKnown = false; }
 

@@ -848,6 +848,16 @@ IMaterialEditTarget *CDocumentMaterialList::editTarget(TMaterialId id)
 
 bool CDocumentMaterialList::previewMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error)
 {
+	return viewMaterial(id, material, error, false);
+}
+
+bool CDocumentMaterialList::sampleMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error)
+{
+	return viewMaterial(id, material, error, true);
+}
+
+bool CDocumentMaterialList::viewMaterial(TMaterialId id, NL3D::CMaterial &material, QString &error, bool sample)
+{
 	NLMTLDOC::CDocument *doc = m_Owner->document();
 	const NLMTLDOC::CMaterialNode *node = doc ? doc->node((NLMTLDOC::TNodeId)id) : nullptr;
 	if (!node)
@@ -862,9 +872,10 @@ bool CDocumentMaterialList::previewMaterial(TMaterialId id, NL3D::CMaterial &mat
 			error = "The Multi/Sub-Object has no sub-material.";
 			return false;
 		}
-		return previewMaterial(node->subSlots().front().Child, material, error);
+		return viewMaterial(node->subSlots().front().Child, material, error, sample);
 	}
-	if (!doc->buildMaterial(node->id(), NLMTLDOC::TexturesForPreview, material, &error))
+	if (!(sample ? doc->buildSampleMaterial(node->id(), NLMTLDOC::TexturesForPreview, material, &error)
+	             : doc->buildMaterial(node->id(), NLMTLDOC::TexturesForPreview, material, &error)))
 		return false;
 	usePreviewTextures(material);
 	// The material of a water shape is not drawn as a material: the water shape takes its maps. Its

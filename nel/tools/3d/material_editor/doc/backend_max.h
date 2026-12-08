@@ -129,6 +129,11 @@ public:
 	SBackendCapabilities capabilities() const override;
 	bool load(const SLoadContext &context, SLoadResult &result) override;
 	bool fixedMaterial(TNodeId id, NL3D::CMaterial &material) const override;
+	void meshCarries(bool &crop, bool &placement) const override
+	{
+		crop = true;
+		placement = true;
+	}
 	uint32 refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const override;
 	/// The shapes are built from the loaded scene with the document's assignments put into its nodes first
 	/// (under the shared build): the build reads them as it reads a saved file.

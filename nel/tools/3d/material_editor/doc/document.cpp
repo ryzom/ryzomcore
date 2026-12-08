@@ -45,6 +45,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <deque>
 #include <functional>
 #include <thread>
@@ -788,6 +789,70 @@ bool CDocument::buildMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &
 bool CDocument::buildLightmapMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error)
 {
 	return buildMaterialFor(id, names, material, error, true);
+}
+
+bool CDocument::buildSampleMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error)
+{
+	if (!buildMaterialFor(id, names, material, error, false))
+		return false;
+	bool crop = false, placement = false;
+	if (m_Backend)
+		m_Backend->meshCarries(crop, placement);
+	const CMaterialNode *n = node(id);
+	if (!n || (!crop && !placement))
+		return true;
+	// the set of texture coordinates each stage reads, as the mesh build fills it
+	SMaterialInfo info;
+	if (n->kind() == NodeNel)
+	{
+		CBuildOptions options;
+		options.CheckValues = false;
+		NL3D::CMaterial built;
+		if (!NLMTL::buildMaterial(n->params(), CBaseNameResolver(), options, built, info))
+			return true;
+	}
+	else if (n->kind() == NodeStandard)
+	{
+		// (the Diffuse map is the texture of the first stage, on its map channel; no texture matrix is exported)
+		const CTextureSlot &diffuse = n->params().Slots[0];
+		if (!diffuse.Enabled || (diffuse.Kind != TexMapBitmap && diffuse.Kind != TexMapMultiBitmap))
+			return true;
+		SMaterialDesc entry;
+		entry.IndexInMaxMaterial = diffuse.MapChannel;
+		entry.UVMatrix = placementMatrix(diffuse);
+		if (diffuse.CropApply)
+		{
+			entry.CropU = diffuse.CropU;
+			entry.CropV = diffuse.CropV;
+			entry.CropW = diffuse.CropW;
+			entry.CropH = diffuse.CropH;
+		}
+		info.RemapChannel.push_back(entry);
+		info.UVRouting[0] = 0;
+	}
+	else
+	{
+		return true;
+	}
+	for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES && stage < NumUVRoutings; ++stage)
+	{
+		if (!material.getTexture((uint8)stage) || material.getTexCoordGen(stage))
+			continue;
+		const uint entry = info.UVRouting[stage];
+		if (entry >= info.RemapChannel.size() || info.RemapChannel[entry].IndexInMaxMaterial < 0)
+			continue;
+		const NLMISC::CMatrix mesh = meshSideMatrix(info.RemapChannel[entry], crop, placement && !info.TextureMatrixEnabled);
+		float has[16], none[16];
+		mesh.get(has);
+		NLMISC::CMatrix::Identity.get(none);
+		if (memcmp(has, none, sizeof(has)) == 0)
+			continue;
+		const bool exported = material.isUserTexMatEnabled(stage);
+		const NLMISC::CMatrix own = exported ? material.getUserTexMat(stage) : NLMISC::CMatrix::Identity;
+		material.enableUserTexMat(stage);
+		material.setUserTexMat(stage, own * mesh);
+	}
+	return true;
 }
 
 std::unique_ptr<ILightmapSceneSource> CDocument::lightmapSceneSource(QString &reason) const
