@@ -78,9 +78,9 @@ namespace {
 const char *s_ShapeCache = "nl_material_editor";
 
 /// The load balancing group of the instances: a budget no model reaches, with balancing on, so that
-/// every model is drawn at its finest level (the first slot of a multi LOD mesh, the full MRM
-/// detail) however far the camera is. Coarse meshes would need the build's coarse texture, which the
-/// graphics folder does not have.
+/// every model is drawn at its finest level (the full MRM detail) however far the camera is. A multi
+/// LOD mesh is told to draw its first slot (createInstance): its level does not follow the budget.
+/// Coarse meshes would need the build's coarse texture, which the graphics folder does not have.
 const char *s_LoadBalancingGroup = "nl_material_editor";
 const uint s_LoadBalancingFaces = 0x7fffffff;
 
@@ -1556,7 +1556,7 @@ bool CViewportCore::instanceBounds(const std::vector<uint32> &ids, NLMISC::CAABB
 		if (it == m_Instances.end())
 			continue;
 		NLMISC::CAABBox local;
-		// a multi LOD mesh is drawn at its first level (see s_LoadBalancingGroup): its box, not the
+		// a multi LOD mesh is drawn at its first level (see createInstance): its box, not the
 		// one of every level
 		NL3D::CMeshMultiLod *multiLod = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)it->second.Shape);
 		bool coarse = false;
@@ -1616,6 +1616,10 @@ bool CViewportCore::createInstance(SInstance &entry)
 		entry.Instance.setBypassLODOpacityFlag(true);
 		entry.Instance.setOpacity(true);
 		entry.Instance.setTransparency(true);
+		// The view draws the first level of a multi LOD mesh alone, at any distance: no polygon budget gives
+		// that (beyond the distance where the last level asks for no triangles, a count is zero whatever the
+		// budget). The level selector of the view replaces this rule.
+		entry.Instance.setForcedLod(0);
 	}
 	return true;
 }

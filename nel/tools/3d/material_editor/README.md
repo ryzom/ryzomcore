@@ -333,6 +333,9 @@ What each kind of file allows:
   distance of a shape (that of its node, 1000 m by default; the last level of a multi-LOD mesh), beyond
   which the game skips the model, is not applied, since the framing of a large scene (a zone, a village)
   places the camera farther than it.
+- A multi-LOD shape is drawn at its first level alone, without a blend, at any distance: the view tells
+  each instance which level to draw, as no polygon budget gives the first level beyond the distance where
+  the last level asks for no triangles. The level selector replaces this rule.
 - The framing and the closest approach follow the size of the scene
   (`CNavMouseListener::setMinFrameRadius`, `setMinTargetDistance`), so small models frame closely.
 - The navigation cube (View > Navigation Cube, on by default, kept by the settings as `view/navigationCube`): a cube at
