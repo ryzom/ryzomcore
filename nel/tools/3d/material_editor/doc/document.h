@@ -137,9 +137,13 @@ public:
 	/// What the load does now (loadStage()), empty when the document is not loading.
 	QString loadStageText() const;
 
-	/// A read-only document can be viewed and its nodes built, but not edited or saved.
-	bool readOnly() const { return !m_ReadOnlyReason.isEmpty(); }
-	const QString &readOnlyReason() const { return m_ReadOnlyReason; }
+	/// A read-only document can be viewed and its nodes built, but not edited or saved. A document whose backend no longer
+	/// takes edits (structureError) is read-only with that reason until it is loaded again.
+	bool readOnly() const { return !m_ReadOnlyReason.isEmpty() || !m_StructureError.isEmpty(); }
+	const QString &readOnlyReason() const { return m_StructureError.isEmpty() ? m_ReadOnlyReason : m_StructureError; }
+	/// Why the backend takes no further edit and no save of the document (IBackend::structureError, with the remedy: a
+	/// reload); empty when it does.
+	const QString &structureError() const { return m_StructureError; }
 	const SBackendCapabilities &capabilities() const { return m_Capabilities; }
 	/// Why the view draws no light, or no PACS primitive, of a file of this kind whatever it holds of them
 	/// (IBackend::lightsNotShown, pacsPrimitivesNotShown); empty when it draws them.
@@ -493,8 +497,13 @@ public:
 	bool moveSubMaterial(TNodeId multi, int from, int to, QString *error = nullptr);
 	/// A new top-level NeL material. Returns its id, NoNode when refused.
 	TNodeId newMaterial(const QString &name, QString *error = nullptr);
-	/// A Standard material becomes a NeL material with the parameters shown for it.
-	bool convertStandard(TNodeId id, QString *error = nullptr);
+	/// What convertStandard would do with a material, without doing it: whether the edit is taken (with the reason when
+	/// not), the parameters the material has after it, and what it changes, a sentence each. The kind of file says most of
+	/// it (IBackend::planConvertStandard).
+	void planConvertStandard(TNodeId id, SConvertPlan &plan) const;
+	/// A Standard material becomes a NeL Material, as planConvertStandard says: with the parameters of the plan, one undo
+	/// step. consequences receives the sentences of the plan.
+	bool convertStandard(TNodeId id, QString *error = nullptr, QStringList *consequences = nullptr);
 
 	// -----------------------------------------------------------------------------------------
 	// Saving
@@ -644,6 +653,12 @@ private:
 	void setSubSlots(TNodeId multi, const std::vector<SSubSlot> &subSlots);
 	TNodeId allocateId() { return ++m_LastId; }
 	void notifyStructure();
+	/// A structural edit redone or undone: the backend is told (IBackend::structureChanged). A refusal there is one the
+	/// backend keeps (structureError); it is logged here. False when refused.
+	bool backendStructureChanged(const SStructuralEdit &edit, bool done);
+	/// Takes what the backend says of its copies of the file (IBackend::structureError): the document is read-only with
+	/// it, and says so with structureChanged.
+	void refreshStructureError();
 	/// The place of the NeL data (CMetadataStorageCommand).
 	void applyMetadataStorage(bool inFile);
 	/// Sets the materials of nodes and primitives (CAssignMaterialCommand): the top level follows, the
@@ -718,6 +733,8 @@ private:
 	};
 	std::vector<SReplacedText> m_Replaced;
 	QString m_ReadOnlyReason;
+	/// IBackend::structureError as last taken (refreshStructureError); cleared by a load.
+	QString m_StructureError;
 	/// m_ReadOnlyReason is the model file being read-only on disk alone (SLoadResult::ReadOnlyOnDisk).
 	bool m_ReadOnlyOnDisk = false;
 

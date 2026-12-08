@@ -260,7 +260,7 @@ bool CDocument::canEdit(TNodeId id, QString *reason) const
 	else if (m_LoadState != LoadLoaded)
 		why = "The file is not loaded.";
 	else if (readOnly())
-		why = m_ReadOnlyReason;
+		why = readOnlyReason();
 	else if (!n)
 		why = QString("There is no material %1 in the document.").arg(id);
 	else if (!n->readOnlyReason().isEmpty())
@@ -460,6 +460,8 @@ bool CDocument::flushRebuild(QString *error)
 		}
 		if (outcome == RebuildFailed && failure.isEmpty())
 			failure = "The shapes cannot be built again.";
+		// (the scene of the view may have been left apart from the file by a structural edit)
+		refreshStructureError();
 	}
 	if (!failure.isEmpty())
 	{
@@ -1338,7 +1340,7 @@ bool CDocument::rename(TNodeId id, const QString &name, QString *error)
 	else if (m_LoadState != LoadLoaded)
 		why = "The file is not loaded.";
 	else if (readOnly())
-		why = m_ReadOnlyReason;
+		why = readOnlyReason();
 	else if (!n)
 		why = QString("There is no material %1 in the document.").arg(id);
 	else if (!n->readOnlyReason().isEmpty())
@@ -1368,7 +1370,7 @@ bool CDocument::canRename(TNodeId id, QString *reason) const
 	else if (m_LoadState != LoadLoaded)
 		why = "The file is not loaded.";
 	else if (readOnly())
-		why = m_ReadOnlyReason;
+		why = readOnlyReason();
 	else if (!n)
 		why = QString("There is no material %1 in the document.").arg(id);
 	else if (!n->readOnlyReason().isEmpty())
@@ -1389,7 +1391,7 @@ TNodeId CDocument::addSubMaterial(TNodeId multi, int position, const QString &na
 	if (!m_Capabilities.CanEditSubMaterials)
 		why = m_Capabilities.SubMaterialsUnavailable;
 	else if (m_LoadState != LoadLoaded || readOnly())
-		why = readOnly() ? m_ReadOnlyReason : QString("The file is not loaded.");
+		why = readOnly() ? readOnlyReason() : QString("The file is not loaded.");
 	else if (!n || n->kind() != NodeMultiSub)
 		why = "Sub-materials are added to a Multi/Sub-Object.";
 	if (!why.isEmpty())
@@ -1415,7 +1417,7 @@ bool CDocument::removeSubMaterial(TNodeId multi, int position, QString *error)
 	if (!m_Capabilities.CanEditSubMaterials)
 		why = m_Capabilities.SubMaterialsUnavailable;
 	else if (m_LoadState != LoadLoaded || readOnly())
-		why = readOnly() ? m_ReadOnlyReason : QString("The file is not loaded.");
+		why = readOnly() ? readOnlyReason() : QString("The file is not loaded.");
 	else if (!n || n->kind() != NodeMultiSub)
 		why = "Sub-materials are removed from a Multi/Sub-Object.";
 	else if (position < 0 || position >= (int)n->subSlots().size())
@@ -1437,7 +1439,7 @@ bool CDocument::moveSubMaterial(TNodeId multi, int from, int to, QString *error)
 	if (!m_Capabilities.CanEditSubMaterials)
 		why = m_Capabilities.SubMaterialsUnavailable;
 	else if (m_LoadState != LoadLoaded || readOnly())
-		why = readOnly() ? m_ReadOnlyReason : QString("The file is not loaded.");
+		why = readOnly() ? readOnlyReason() : QString("The file is not loaded.");
 	else if (!n || n->kind() != NodeMultiSub)
 		why = "Sub-materials are moved within a Multi/Sub-Object.";
 	else if (from < 0 || from >= (int)n->subSlots().size() || to < 0 || to >= (int)n->subSlots().size())
@@ -1460,7 +1462,7 @@ TNodeId CDocument::newMaterial(const QString &name, QString *error)
 	if (!m_Capabilities.CanAddMaterial)
 		why = m_Capabilities.AddMaterialUnavailable;
 	else if (m_LoadState != LoadLoaded || readOnly())
-		why = readOnly() ? m_ReadOnlyReason : QString("The file is not loaded.");
+		why = readOnly() ? readOnlyReason() : QString("The file is not loaded.");
 	else if (name.isEmpty())
 		why = "A material needs a name.";
 	if (!why.isEmpty())
@@ -1478,31 +1480,79 @@ TNodeId CDocument::newMaterial(const QString &name, QString *error)
 	return n.id();
 }
 
-bool CDocument::convertStandard(TNodeId id, QString *error)
+void CDocument::planConvertStandard(TNodeId id, SConvertPlan &plan) const
 {
-	QString why;
+	plan = SConvertPlan();
 	const CMaterialNode *n = node(id);
 	if (!m_Capabilities.CanConvertStandard)
-		why = m_Capabilities.ConvertStandardUnavailable;
+		plan.Reason = m_Capabilities.ConvertStandardUnavailable;
 	else if (m_LoadState != LoadLoaded || readOnly())
-		why = readOnly() ? m_ReadOnlyReason : QString("The file is not loaded.");
+		plan.Reason = readOnly() ? readOnlyReason() : QString("The file is not loaded.");
 	else if (!n || n->kind() != NodeStandard)
-		why = "Only a material of another class than the NeL Material is converted.";
-	if (!why.isEmpty())
+		plan.Reason = "Only a material of another class than the NeL Material is converted.";
+	if (!plan.Reason.isEmpty())
+		return;
+	// what a kind of file does that keeps the NeL data of a material beside the model: the material is a NeL Material
+	// with the parameters it is shown with. The kind of file says the rest
+	plan.Taken = true;
+	plan.Params = n->params();
+	plan.Params.Kind = MaterialNel;
+	if (m_Backend)
+		m_Backend->planConvertStandard(*this, id, plan);
+	if (!plan.Taken && plan.Reason.isEmpty())
+		plan.Reason = "The file does not take the conversion.";
+}
+
+bool CDocument::convertStandard(TNodeId id, QString *error, QStringList *consequences)
+{
+	SConvertPlan plan;
+	planConvertStandard(id, plan);
+	const CMaterialNode *n = node(id);
+	QString why = plan.Reason;
+	SStructuralEdit edit;
+	edit.Kind = SStructuralEdit::ConvertStandard;
+	edit.Material = id;
+	// the file first: a refusal there leaves the document as it is
+	if (plan.Taken && m_Backend && !m_Backend->structureChanged(*this, edit, true, &why))
+		plan.Taken = false;
+	// (a step of the file that could not be taken back leaves the backend's copies apart: no further edit then)
+	refreshStructureError();
+	if (!plan.Taken)
 	{
 		if (error)
-			*error = why;
+			*error = why.isEmpty() ? QString("The file does not take the conversion.") : why;
 		return false;
 	}
 	CMaterialNode after = *n;
 	after.setKind(NodeNel);
-	CMaterialParams params = n->params();
-	params.Kind = MaterialNel;
-	after.setParams(params);
+	after.setParams(plan.Params);
 	after.setName(n->name());
 	after.setReadOnlyReason(QString());
-	m_UndoStack->push(new CConvertStandardCommand(this, *n, after));
+	m_UndoStack->push(new CConvertStandardCommand(this, *n, after, edit));
+	if (consequences)
+		*consequences = plan.Consequences;
 	return true;
+}
+
+bool CDocument::backendStructureChanged(const SStructuralEdit &edit, bool done)
+{
+	QString why;
+	const bool ok = !m_Backend || m_Backend->structureChanged(*this, edit, done, &why);
+	if (!ok)
+		nlwarning("Material editor: '%s': a structural edit of material %u was not %s in the file: %s", toUtf8(m_Path).c_str(), (uint32)edit.Material,
+		    done ? "made again" : "taken back", toUtf8(why).c_str());
+	refreshStructureError();
+	return ok;
+}
+
+void CDocument::refreshStructureError()
+{
+	const QString error = m_Backend ? m_Backend->structureError() : QString();
+	if (error == m_StructureError)
+		return;
+	m_StructureError = error;
+	// read-only from now on, with the reason: the panels and the window ask again
+	emit structureChanged();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1838,7 +1888,7 @@ bool CDocument::canAssignMaterial(TSceneNodeId id, sint primitive, TNodeId mater
 	else if (m_LoadState != LoadLoaded)
 		why = "The file is not loaded.";
 	else if (readOnly())
-		why = m_ReadOnlyReason;
+		why = readOnlyReason();
 	else if (material != NoNode && !node(material))
 		why = QString("There is no material %1 in the document.").arg(material);
 	std::vector<SMaterialAssignment> expanded;
@@ -2023,7 +2073,7 @@ QString CDocument::nodePropsUnavailable() const
 	if (m_LoadState != LoadLoaded)
 		return "The file is not loaded.";
 	if (readOnly())
-		return m_ReadOnlyReason;
+		return readOnlyReason();
 	QString why;
 	if (!storesNodeProps(&why))
 		return why;
@@ -2865,7 +2915,7 @@ QString CDocument::sceneNodeRenameUnavailable() const
 	if (m_LoadState != LoadLoaded)
 		return "The file is not loaded.";
 	if (readOnly())
-		return m_ReadOnlyReason;
+		return readOnlyReason();
 	if (!m_Backend)
 		return "The document has no backend.";
 	return QString();
@@ -3739,7 +3789,7 @@ SMetadataStorage CDocument::metadataStorage() const
 	if (s.Applies && s.CanChoose && readOnly())
 	{
 		s.CanChoose = false;
-		s.Reason = m_ReadOnlyReason;
+		s.Reason = readOnlyReason();
 	}
 	return s;
 }
@@ -3883,6 +3933,8 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	if (m_TopLevelFromNodes)
 		m_TopLevel = topLevelFromNodes();
 	m_PendingSceneRebuild.clear();
+	// (a load makes the backend's copies of the file again)
+	m_StructureError.clear();
 	m_NodeProps.clear();
 	for (size_t i = 0; i < result.SceneNodes.size() && i < result.NodeProps.size(); ++i)
 		if (!result.NodeProps[i].empty())
@@ -4109,7 +4161,7 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	else if (!m_Capabilities.CanSave)
 		why = m_Capabilities.SaveUnavailable;
 	else if (readOnly())
-		why = m_ReadOnlyReason;
+		why = readOnlyReason();
 	if (!why.isEmpty())
 	{
 		if (error)
@@ -4135,6 +4187,7 @@ TSaveResult CDocument::save(TSaveMode mode, QString *error)
 	const bool done = m_Backend->save(*this, mode == SaveOverwrite, failure);
 	// what the save said besides its result, whether it wrote or not, and the texts the file's form changed
 	setSaveNotes(m_Backend->saveNotes() + replacedNotes() + replacedNodeTextNotes());
+	refreshStructureError();
 	if (done)
 	{
 		m_Replaced.clear();

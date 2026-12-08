@@ -22,6 +22,17 @@
  * turns on the shape build's shared state (the database root, the cached referenced scenes); on the
  * thread of the window a rebuild or a save never waits for a load that holds it: the rebuild is queued
  * (tryRebuildShapes is busy) and the save refused with the reason.
+ *
+ * Convert to NeL Material is the one edit that adds objects to the file (PIPELINE::MAX::BUILTIN::CNelMaterial::makeOver:
+ * a NeL Material with its nine parameter blocks over the Standard material, which every node, slot and list that
+ * held it then holds). The backend holds the file three times: the scene the view builds from, the file as loaded
+ * for the queries, and the parse of a save. An object added must have the same storage index in all three, so the
+ * backend keeps the conversions in effect in the order they were made (an undo takes the last one off), and the
+ * one library function makes them in that order: in the file as loaded when the edit is made, in the scene of the
+ * view at its next rebuild, in the parse of a save before the values are written. Each parse is held against the
+ * record of the first (CNelMaterial::sameOver): a parse that takes the edit otherwise refuses it, and says that
+ * the editor's own state is inconsistent. The material of the document keeps its id; its object is the Standard
+ * material until it is converted and the NeL Material while the conversion is in effect (storageIndex).
  */
 
 /*
@@ -59,6 +70,7 @@
 
 #include "backend.h"
 
+#include "../../pipeline_max/builtin/nel_mtl.h"
 #include "../../pipeline_max_export_common/max_load.h"
 #include "../../pipeline_max_export_common/max_scene.h"
 #include "../../pipeline_max_export_common/node_props.h"
@@ -204,6 +216,19 @@ public:
 	/// The nodes whose object has a morph modifier with the node among its targets, as the shape and animation exports
 	/// find the targets of a mesh.
 	std::vector<TSceneNodeId> morphTargetUsers(const CDocument &document, TSceneNodeId node) const override;
+	/// Convert to NeL Material in a .max file: whether the file takes it (a Standard material the editor edits in place,
+	/// which a node or a slot of a Multi/Sub-Object holds and nothing holds that the edit does not change; a file that
+	/// stores no other definition of the NeL Material script than the one the editor writes), the parameters the script
+	/// gives a material it brings up from a Standard material (NLMTL::standardToNelParams), and what changes: what takes
+	/// the NeL Material, a sample slot of the program's material editor that goes on showing the Standard material, the
+	/// alpha, the Specular map, a value a controller drives.
+	void planConvertStandard(const CDocument &document, TNodeId id, SConvertPlan &plan) const override;
+	/// A conversion made or the last one taken back: the file as loaded takes it (the queries then answer for the NeL
+	/// Material, or for the Standard material again), the scene of the view at its next rebuild.
+	bool structureChanged(const CDocument &document, const SStructuralEdit &edit, bool done, QString *error) override;
+	/// The first of the states the backend cannot go on from (m_StructureErrors): a redo or an undo the file as loaded did not
+	/// take, objects of a conversion that could not be taken out of the file as loaded or of the scene of the view.
+	QString structureError() const override;
 	/// The zone exporter's library is run on the file as loaded, which has the names and the properties of the document:
 	/// as it is, then with the node under the other name, which it is given back after the run.
 	bool zoneExportWithName(const CDocument &document, TSceneNodeId node, const QString &name, SZoneExportByName &zones, QString *reason) const override;
@@ -211,6 +236,10 @@ public:
 	/// A hook for the tests alone, which the editor never sets: called by load() while it holds the shared build's
 	/// lock, after the file was read (NULL: none). It lets a test hold a load at that point.
 	static void setLoadHookForTests(void (*hook)());
+	/// A hook for the tests alone, which the editor never sets: called before a conversion is made in a parse of the file
+	/// (parse 0: the file as loaded, 1: the scene of the view, 2: the parse of a save), with the scene of that parse. It
+	/// lets a test make one parse differ from the others.
+	static void setConversionHookForTests(void (*hook)(PIPELINE::MAX::CScene *scene, int parse));
 
 	// MATBUILD::IMaterialParamsSource: the current parameters of an edited NeL material during a rebuild
 	const NLMTL::CMaterialParams *materialParams(PIPELINE::MAX::CSceneClass *mtl) const override;
@@ -267,8 +296,54 @@ private:
 		std::vector<SSubSlot> SubSlots;
 	};
 
+	/// A NeL Material made over a Standard material of the file (CDocument::convertStandard) that is in effect.
+	struct SConversion
+	{
+		TNodeId Material = NoNode;
+		/// The edit as the file as loaded took it: the storage indexes of the two materials and of the objects added, the
+		/// class index, what held the material. Every other parse of the file takes it the same way.
+		PIPELINE::MAX::BUILTIN::CNelMaterial::SOver Record;
+		/// The material the export's Standard path built of it for the view, which comes back when the edit is taken off,
+		/// and whether that path alpha tested it.
+		bool HadFixed = false;
+		NL3D::CMaterial Fixed;
+		bool AlphaTested = false;
+		/// A save of this session wrote it.
+		bool Saved = false;
+	};
+	/// What CNelMaterial::canMakeOver says of a material in the file as loaded.
+	struct SOverCheck
+	{
+		bool Ok = false;
+		std::string Why;
+		PIPELINE::MAX::BUILTIN::CNelMaterial::SOver Plan;
+	};
+
 	void freeScene();
 	void mapNodes(PIPELINE::MAX::CSceneClassContainer *container);
+	/// The storage index a material has in a parse of the file that holds the given conversions: the one it was loaded
+	/// with, or that of its NeL Material. False for an id the load did not make.
+	bool indexIn(const std::vector<SConversion> &has, TNodeId id, uint32 &index) const;
+	/// The materials of the nodes by storage index (assignmentsByIndex), in a parse that holds the given conversions: as
+	/// the document assigns them, or (document NULL) as the file was loaded.
+	std::map<uint32, uint32> assignmentsIn(const CDocument *document, const std::vector<SConversion> &has) const;
+	const SConversion *conversionOf(TNodeId id) const;
+	/// The Standard material at a storage index of the file as loaded; NULL when there is none.
+	PIPELINE::MAX::BUILTIN::CStdMat2 *loadedStandard(uint32 index) const;
+	const SOverCheck &overCheck(TNodeId id, uint32 index, int specular) const;
+	/// Makes a conversion in a parse of the file as its record says, and holds what the parse did against the record:
+	/// false with why, the parse as it was (asBefore false: what was made could not be taken out again).
+	static bool makeConversion(PIPELINE::MAX::CScene *scene, PIPELINE::MAX::CClassDirectory3 *classDirectory, PIPELINE::MAX::CConfig *config,
+	    const SConversion &conversion, int parse, QString &why, bool &asBefore);
+	/// The file as loaded changed its objects: the writer of the queries is made again, what was checked is forgotten.
+	void loadedStructureChanged();
+	/// Whether the scene of the view holds other conversions than those in effect.
+	bool sceneConversionsPending() const;
+	/// Brings the scene of the view in step with the conversions in effect (under the shared build): those it has and
+	/// that are no longer in effect are taken off, the others made in their order, with the nodes holding the materials
+	/// the file was loaded with, as the parse the edit was first made in has them. False with the reason: the scene then
+	/// holds what it could take.
+	bool syncSceneConversions(const CDocument &document, QString &error);
 	/// The structural changes and the values the writer cannot write; with apply the values are
 	/// written into the writer's document. With overrideId, that material is taken with
 	/// overrideParams instead of its parameters in the document.
@@ -359,6 +434,22 @@ private:
 	std::unique_ptr<CMaxMaterialWriter> m_LoadedWriter;
 	QString m_SaveUnavailable;
 	std::map<TNodeId, uint32> m_StorageOf;
+	/// The storage index each material was loaded with (m_StorageOf: the one it has with the conversions in effect).
+	std::map<TNodeId, uint32> m_LoadedStorageOf;
+	/// The conversions in effect, in the order they were made (the file as loaded, m_Loaded, holds them), and those the
+	/// scene of the view holds.
+	std::vector<SConversion> m_Conversions;
+	std::vector<SConversion> m_SceneConversions;
+	/// What could not be brought in step with the document (an edit redone or undone that the file as loaded did not
+	/// take; the scene of the view that did not take what the file took): a save refuses while there is one, and no
+	/// further conversion is made.
+	QStringList m_StructureErrors;
+	QString m_SceneStructureError;
+	mutable std::map<std::pair<TNodeId, int>, SOverCheck> m_OverChecks;
+	/// Whether the class directory and the Config of the file as loaded come back as stored when written from their parse
+	/// (PIPELINE::MAX::CMaxDocument::directoriesWriteBack), asked once per load: the reason when they do not.
+	mutable bool m_DirectoriesChecked = false;
+	mutable QString m_DirectoriesError;
 	std::vector<uint32> m_ShapeNodeIndex;
 	std::map<TNodeId, SLoadedNode> m_LoadedNodes;
 	QStringList m_Written;

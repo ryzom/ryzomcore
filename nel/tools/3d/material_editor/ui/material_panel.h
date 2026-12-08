@@ -93,6 +93,9 @@ public:
 	/// without a copy, which the bar says too, visible without hovering.
 	void setDiskChanged(bool changed, const QString &fileName = QString(), bool hasEdits = true, bool writableAgain = false,
 	    const QString &consequence = QString(), bool withoutCopy = false);
+	/// The bar of a model that is loaded again before it takes edits (the editor's own copies of the file no longer agree):
+	/// the text and Reload alone.
+	void setReloadNeeded(const QString &text);
 	bool isDiskBarVisible() const;
 	QPushButton *reloadButton() const { return m_Reload; }
 	QPushButton *overwriteButton() const { return m_Overwrite; }

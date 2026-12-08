@@ -82,6 +82,8 @@ public:
 	void requestTextureChange(const STextureChange &change) override;
 	bool canConvertToNel(QString &reason) const override;
 	void requestConvertToNel() override;
+	bool isStandardMaterial() const override;
+	QStringList convertConsequences() const override;
 	bool isStandardInPlace(QString *exportText = nullptr) const override;
 	bool paramRange(const NLMTL::CParamKey &key, float &minimum, float &maximum) const override;
 	QString name() const override;
@@ -222,6 +224,7 @@ public:
 	QString overwriteConsequence() const override;
 	bool overwriteWithoutCopy() const override;
 	bool isWritableAgain() const override;
+	QString structureError() const override;
 	void checkDisk() override;
 	std::vector<SPreviewNode> previewNodes() const override;
 	std::vector<SViewHelper> previewHelpers() const override;
@@ -264,6 +267,8 @@ private:
 	std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>> m_Targets;
 	bool m_ChangedOnDisk = false;
 	bool m_WritableAgain = false;
+	/// NLMTLDOC::CDocument::structureError as the window was last told of it (diskStateChanged)
+	QString m_StructureError;
 	quint64 m_ContentRevision = 1;
 
 	struct SWaterView

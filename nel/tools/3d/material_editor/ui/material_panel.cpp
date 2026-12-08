@@ -282,8 +282,8 @@ void CMaterialPanel::updateState()
 			if (shortened != reason)
 				tips.prepend(reason);
 		}
-		// a material of another class that cannot become a NeL Material here: what to do instead, in place of a
-		// button that could never be used (once: a read-only document gives its own reason for both)
+		// a material of another class that cannot become a NeL Material here: what to do instead, beside the disabled
+		// button (once: a read-only document gives its own reason for both)
 		QString why;
 		if (m_Target->params().Kind != NLMTL::MaterialNel && !m_Target->canConvertToNel(why) && !why.isEmpty() && why != reason)
 		{
@@ -340,12 +340,22 @@ void CMaterialPanel::updateState()
 	                                "Specular map that are switched on. %1")
 	        .arg(exportText));
 	m_StandardInfo->setVisible(standard);
-	// the conversion where the document can make it; its reason is in the message area otherwise
+	// the conversion of a material of another class: disabled with its reason where it cannot be made, as every command of the
+	// window that cannot run
 	QString why;
 	const bool convertible = !nel && m_Target->canConvertToNel(why);
-	m_Convert->setVisible(convertible);
+	m_Convert->setVisible(!nel && m_Target->isStandardMaterial());
 	m_Convert->setEnabled(convertible);
-	m_Convert->setToolTip(convertible ? QString("Make it a NeL Material with the values it shows") : QString());
+	// what the conversion changes is said before it is made
+	QString tip = why;
+	if (convertible)
+	{
+		tip = "Make it a NeL Material with the values it shows";
+		const QStringList consequences = m_Target->convertConsequences();
+		for (int i = 0; i < consequences.size(); ++i)
+			tip += "\n- " + consequences[i];
+	}
+	m_Convert->setToolTip(tip);
 }
 
 void CMaterialPanel::setTitle(const QString &title)
@@ -452,6 +462,14 @@ void CMaterialPanel::setDiskChanged(bool changed, const QString &fileName, bool 
 	                                                          : QString("Save the edits made here over the file on disk. %1").arg(consequence))
 	                                 : QString("There are no edits to write over the file; Reload takes the file as it is now"));
 	m_DiskBar->setVisible(changed);
+}
+
+void CMaterialPanel::setReloadNeeded(const QString &text)
+{
+	m_DiskText->setText(text);
+	m_Reload->setToolTip("Load the file again from disk; the edits made here since it was last saved are dropped");
+	m_Overwrite->hide();
+	m_DiskBar->show();
 }
 
 bool CMaterialPanel::isDiskBarVisible() const

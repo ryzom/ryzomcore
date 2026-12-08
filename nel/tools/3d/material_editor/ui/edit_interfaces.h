@@ -225,6 +225,12 @@ public:
 	/// edit); false with the reason. The default: not available.
 	virtual bool canConvertToNel(QString &reason) const;
 	virtual void requestConvertToNel();
+	/// The material is a Standard material, edited in place or not: the window offers its conversion, disabled with the
+	/// reason where it cannot be made. The default: no.
+	virtual bool isStandardMaterial() const;
+	/// What the conversion changes beside the kind of the material, a sentence each, for a material that can be converted
+	/// (what takes the new material, what the export makes otherwise of it); none by default.
+	virtual QStringList convertConsequences() const;
 	/// The material is a Standard material that is edited in place: its page is the short one, with the values the
 	/// export reads of it, which are the NeL Basic Parameters of a NeL Material (canEditParam takes those and refuses
 	/// the others). exportText, when given, receives what the export makes of the material as it is, in a sentence
@@ -724,6 +730,9 @@ public:
 	/// isChangedOnDisk holds because the model, read-only on disk when it was loaded, can be written now: a
 	/// reload opens it for editing (the file itself did not change).
 	virtual bool isWritableAgain() const { return false; }
+	/// Why the model takes no further edit and no save until it is loaded again: the editor's own copies of the file no longer
+	/// agree (with the remedy); empty when they do. The window offers the reload, as for a change on disk (diskStateChanged).
+	virtual QString structureError() const { return QString(); }
 
 	/// Increases whenever the whole content is replaced (contentReplaced: a revert, a reload): what was
 	/// read from one load of the model (its lights) holds while it stays.

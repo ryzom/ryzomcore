@@ -280,6 +280,19 @@ struct SZoneExportByName
 	QStringList Says;
 };
 
+/// What Convert to NeL Material would do with a material (CDocument::planConvertStandard): the check of the edit and the
+/// edit share it, so that the edit makes what the check said.
+struct SConvertPlan
+{
+	/// The edit is taken; Reason says why not, with the way to a NeL Material where there is one.
+	bool Taken = false;
+	QString Reason;
+	/// The parameters the material has as a NeL Material.
+	NLMTL::CMaterialParams Params;
+	/// What the edit changes beside the kind of the material, a sentence each.
+	QStringList Consequences;
+};
+
 class IBackend
 {
 public:
@@ -593,6 +606,40 @@ public:
 		(void)reason;
 		zones = SZoneExportByName();
 		return true;
+	}
+	//@}
+
+	//! \name Edits that change the objects of the file (SBackendCapabilities::CanConvertStandard)
+	//@{
+	/// What Convert to NeL Material would do with a Standard material in this kind of file. The document checked its own
+	/// rules and filled the plan with what it does itself (the edit is taken, the material keeps the parameters it is shown
+	/// with); the backend refuses the edit with the reason, or gives the parameters the material has as a NeL Material of its
+	/// file and what the edit changes there. Nothing is changed by the call. The default leaves the plan as it is.
+	virtual void planConvertStandard(const CDocument &document, TNodeId id, SConvertPlan &plan) const
+	{
+		(void)document;
+		(void)id;
+		(void)plan;
+	}
+	/// The document makes a structural edit (done) or takes back the last one it made: the backend brings what a save writes
+	/// in step. It is called before the document changes, the material of the edit being as it is before the edit is made and
+	/// as it is before it is taken back. False with the reason when the backend does not follow: a conversion is then not
+	/// made (CDocument::convertStandard), and nothing was changed; a redo (SStructuralEdit::Again) or an undo it does not
+	/// follow is one it keeps (structureError), and the document stays as it was. The default has nothing to follow.
+	virtual bool structureChanged(const CDocument &document, const SStructuralEdit &edit, bool done, QString *error)
+	{
+		(void)document;
+		(void)edit;
+		(void)done;
+		(void)error;
+		return true;
+	}
+	/// Why the backend takes no further edit and no save of the document: its copies of the file no longer agree on the
+	/// edits in effect (a redo or an undo it did not follow, objects of an edit that could not be taken out again), with
+	/// the remedy, a reload of the file. Empty while they agree; a load clears it. The default has none.
+	virtual QString structureError() const
+	{
+		return QString();
 	}
 	//@}
 

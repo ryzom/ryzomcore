@@ -521,6 +521,13 @@ void CDocumentEditTarget::requestTextureChange(const STextureChange &change)
 	refused(error);
 }
 
+bool CDocumentEditTarget::isStandardMaterial() const
+{
+	NLMTLDOC::CDocument *doc = document();
+	const NLMTLDOC::CMaterialNode *node = doc ? doc->node(m_Node) : nullptr;
+	return node && node->kind() == NLMTLDOC::NodeStandard;
+}
+
 bool CDocumentEditTarget::canConvertToNel(QString &reason) const
 {
 	NLMTLDOC::CDocument *doc = document();
@@ -536,17 +543,21 @@ bool CDocumentEditTarget::canConvertToNel(QString &reason) const
 		reason = "Only a Standard material is converted.";
 		return false;
 	}
-	if (doc->readOnly())
-	{
-		reason = doc->readOnlyReason();
-		return false;
-	}
-	if (!doc->capabilities().CanConvertStandard)
-	{
-		reason = doc->capabilities().ConvertStandardUnavailable;
-		return false;
-	}
-	return true;
+	// what the document and its kind of file say of this material: the check the conversion itself makes
+	NLMTLDOC::SConvertPlan plan;
+	doc->planConvertStandard(m_Node, plan);
+	if (!plan.Taken)
+		reason = plan.Reason;
+	return plan.Taken;
+}
+
+QStringList CDocumentEditTarget::convertConsequences() const
+{
+	NLMTLDOC::CDocument *doc = document();
+	NLMTLDOC::SConvertPlan plan;
+	if (doc)
+		doc->planConvertStandard(m_Node, plan);
+	return plan.Taken ? plan.Consequences : QStringList();
 }
 
 bool CDocumentEditTarget::paramRange(const NLMTL::CParamKey &key, float &minimum, float &maximum) const
@@ -1490,6 +1501,11 @@ bool CDocumentBindingDocument::isChangedOnDisk() const
 	return m_ChangedOnDisk;
 }
 
+QString CDocumentBindingDocument::structureError() const
+{
+	return m_Document ? m_Document->structureError() : QString();
+}
+
 QString CDocumentBindingDocument::overwriteConsequence() const
 {
 	return m_Document ? m_Document->overwriteConsequence() : QString();
@@ -1914,6 +1930,13 @@ void CDocumentBindingDocument::setViewLightmaps(bool on, const QString &unavaila
 
 void CDocumentBindingDocument::onStructureChanged()
 {
+	// the editor's copies of the file no longer agree, or agree again after a load: the window offers the reload
+	const QString broken = m_Document ? m_Document->structureError() : QString();
+	if (broken != m_StructureError)
+	{
+		m_StructureError = broken;
+		emit diskStateChanged(m_ChangedOnDisk);
+	}
 	m_List->forgetUses();
 	// targets of nodes that left the document go; the panel drops them with their objects
 	for (std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>>::iterator it = m_Targets.begin(); it != m_Targets.end();)

@@ -78,6 +78,7 @@ protected:
 	void replaceNode(const CMaterialNode &node);
 	void setSubSlots(TNodeId multi, const std::vector<SSubSlot> &subSlots);
 	void notifyStructure();
+	bool structureChanged(const SStructuralEdit &edit, bool done);
 	void applyMetadataStorage(bool inFile);
 	void applyAssignments(const std::vector<SMaterialAssignment> &assignments);
 	void applyNodeProps(const std::vector<SNodePropChange> &changes, bool forward);
@@ -281,16 +282,23 @@ private:
 	std::vector<SNodePropChange> m_Changes;
 };
 
-/// A Standard material becomes a NeL material with the parameters shown for it.
+/// A Standard material becomes a NeL Material with the parameters of the plan (CDocument::planConvertStandard). The
+/// backend of the file is told of the edit before the material changes, each way; the document told it of the first
+/// time itself, before it made the command (CDocument::convertStandard). A redo the backend refuses leaves the material as
+/// it is (the backend keeps the refusal, CDocument::structureError).
 class CConvertStandardCommand : public CDocumentCommand
 {
 public:
-	CConvertStandardCommand(CDocument *document, const CMaterialNode &before, const CMaterialNode &after);
+	CConvertStandardCommand(CDocument *document, const CMaterialNode &before, const CMaterialNode &after, const SStructuralEdit &edit);
 	void redo() override;
 	void undo() override;
 
 private:
 	CMaterialNode m_Before, m_After;
+	SStructuralEdit m_Edit;
+	bool m_Told;
+	/// The last redo was refused by the file: the material stayed as it was
+	bool m_Refused;
 };
 
 } /* namespace NLMTLDOC */

@@ -107,6 +107,8 @@ public:
 	QString title() const override;
 	QString name() const override;
 	bool canConvertToNel(QString &reason) const override;
+	/// A top level material of another kind than a NeL Material (addMaterial) is the Standard material of this document
+	bool isStandardMaterial() const override;
 	const NLMTL::CMaterialParams &params() const override;
 	QString readOnlyReason() const override;
 	QString useText() const override;

@@ -134,6 +134,16 @@ void IMaterialEditTarget::requestConvertToNel()
 {
 }
 
+bool IMaterialEditTarget::isStandardMaterial() const
+{
+	return false;
+}
+
+QStringList IMaterialEditTarget::convertConsequences() const
+{
+	return QStringList();
+}
+
 bool IMaterialEditTarget::isStandardInPlace(QString *exportText) const
 {
 	Q_UNUSED(exportText);

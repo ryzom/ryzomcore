@@ -107,6 +107,21 @@ bool s_DatabaseRootSet = false;
 std::mutex s_SharedBuild;
 void (*s_LoadHook)() = nullptr;
 
+/// A reason of the .max library in the words of the editor: the library does not name the program
+QString libraryWords(const std::string &why)
+{
+	return QString::fromUtf8(why.c_str()).replace("the modelling program", "3ds Max");
+}
+
+/// What the editor says when its copies of a file do not agree on an edit that adds objects: the edit is not made, or
+/// what was made is not written; and the way out, a reload of the file
+QString inconsistentState(const QString &what)
+{
+	return QString("The editor's own state is inconsistent (%1): nothing was changed in the file. Reload the file to go on; the edits made since it "
+	               "was last saved are lost.")
+	    .arg(what);
+}
+
 void prepareSharedState(const std::string &graphics)
 {
 	if (!s_DatabaseRootSet || s_DatabaseRoot != graphics)
@@ -669,12 +684,15 @@ bool CMaxBackend::fileLights(std::vector<SFileLight> &lights, std::string &error
 
 void CMaxBackend::mapNodes(PIPELINE::MAX::CSceneClassContainer *container)
 {
-	// The objects of another load of the same file, by storage index
+	// The objects of another load of the same file, by storage index: a material that is converted in the scene is its
+	// NeL Material there
 	m_NodeOf.clear();
 	m_MaterialOf.clear();
-	for (std::map<TNodeId, uint32>::const_iterator it = m_StorageOf.begin(); it != m_StorageOf.end(); ++it)
+	for (std::map<TNodeId, uint32>::const_iterator it = m_LoadedStorageOf.begin(); it != m_LoadedStorageOf.end(); ++it)
 	{
-		CSceneClass *sc = it->second < container->storageObjectCount() ? container->getByStorageIndex(it->second) : nullptr;
+		uint32 index = it->second;
+		indexIn(m_SceneConversions, it->first, index);
+		CSceneClass *sc = index < container->storageObjectCount() ? container->getByStorageIndex(index) : nullptr;
 		if (!sc)
 			continue;
 		m_NodeOf[sc] = it->first;
@@ -2151,18 +2169,36 @@ bool CMaxBackend::sceneNodeStorageIndex(TSceneNodeId id, uint32 &index) const
 
 std::map<uint32, uint32> CMaxBackend::assignmentsByIndex(const CDocument &document) const
 {
+	return assignmentsIn(&document, m_Conversions);
+}
+
+bool CMaxBackend::indexIn(const std::vector<SConversion> &has, TNodeId id, uint32 &index) const
+{
+	std::map<TNodeId, uint32>::const_iterator it = m_LoadedStorageOf.find(id);
+	if (it == m_LoadedStorageOf.end())
+		return false;
+	index = it->second;
+	for (size_t c = 0; c < has.size(); ++c)
+		if (has[c].Material == id)
+			index = has[c].Record.MaterialIndex;
+	return true;
+}
+
+std::map<uint32, uint32> CMaxBackend::assignmentsIn(const CDocument *document, const std::vector<SConversion> &has) const
+{
 	std::map<uint32, uint32> result;
 	for (size_t i = 0; i < m_SceneNodeIndex.size(); ++i)
 	{
-		const SSceneNode *s = document.sceneNode((TSceneNodeId)i + 1);
-		if (!s || m_SceneNodeIndex[i] == NoStorageIndex)
+		const SSceneNode *s = document ? document->sceneNode((TSceneNodeId)i + 1) : nullptr;
+		if ((document && !s) || (!document && i >= m_LoadedAssignment.size()) || m_SceneNodeIndex[i] == NoStorageIndex)
 			continue;
+		const TNodeId id = s ? s->Material : m_LoadedAssignment[i];
 		uint32 material = NoStorageIndex;
-		if (s->Material != NoNode && !storageIndex(s->Material, material))
+		if (id != NoNode && !indexIn(has, id, material))
 		{
-			nlwarning("Material editor: node '%s' of '%s' has material %u, which is not an object of the file as loaded: the shape build keeps the "
+			nlwarning("Material editor: node %u of '%s' has material %u, which is not an object of the file as loaded: the shape build keeps the "
 			          "material the file gives it",
-			    toUtf8(s->Name).c_str(), toUtf8(m_Context.Path).c_str(), (uint32)s->Material);
+			    (uint32)i + 1, toUtf8(m_Context.Path).c_str(), (uint32)id);
 			continue;
 		}
 		result[m_SceneNodeIndex[i]] = material;
@@ -2221,10 +2257,8 @@ SBackendCapabilities CMaxBackend::capabilities() const
 	c.CanAddMaterial = false;
 	c.AddMaterialUnavailable = "The editor edits the materials a .max file has and creates none: add the material in 3ds Max and "
 	                           "assign it to its objects there.";
-	c.CanConvertStandard = false;
-	c.ConvertStandardUnavailable = "A Standard material of a .max file is made a NeL Material in 3ds Max: in its Material Editor, change the type from "
-	                               "Standard to NeL Material and keep the old material as sub-material. The values and the maps the export reads of "
-	                               "a Standard material are edited here as they are.";
+	// (whether a material of the file takes it: planConvertStandard)
+	c.CanConvertStandard = true;
 	c.CanEditStandard = true;
 	c.CanChooseStorage = false;
 	c.ChooseStorageUnavailable = "A .max file holds its NeL materials itself.";
@@ -2268,6 +2302,14 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_PropErrors.clear();
 	m_SceneNamesPending.clear();
 	m_RenamedNames.clear();
+	m_LoadedStorageOf.clear();
+	m_Conversions.clear();
+	m_SceneConversions.clear();
+	m_StructureErrors.clear();
+	m_SceneStructureError.clear();
+	m_OverChecks.clear();
+	m_DirectoriesChecked = false;
+	m_DirectoriesError.clear();
 	m_Context = context;
 	result = SLoadResult();
 	result.Files << context.Path;
@@ -2549,6 +2591,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 			std::map<const CSceneClass *, uint32>::const_iterator found = indexOf.find(m_ShapeNodes[i]);
 			m_ShapeNodeIndex.push_back(found != indexOf.end() ? found->second : 0xffffffff);
 		}
+		m_LoadedStorageOf = m_StorageOf;
 	}
 	for (size_t i = 0; i < result.Nodes.size(); ++i)
 	{
@@ -2710,7 +2753,9 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		if (n && n->kind() == NodeStandard && n->readOnlyReason().isEmpty() && m_MaterialOf.count(nodes[i]))
 			standards.push_back(nodes[i]);
 	}
-	if (indexSet.empty() && standards.empty() && !described)
+	// the conversions the scene of the view has not taken yet, or has and that were taken back
+	const bool structure = sceneConversionsPending();
+	if (indexSet.empty() && standards.empty() && !described && !structure)
 		return RebuildDone;
 
 	std::unique_lock<std::mutex> lock(s_SharedBuild, std::defer_lock);
@@ -2724,6 +2769,10 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		return RebuildBusy;
 	}
 	MAXSHAPE::dropChangedSceneCaches();
+	// the scene the build reads has the objects of the file as edited: a material that was made a NeL Material is one
+	// there, built by the export's own path from the parameters of the document
+	if (structure && !syncSceneConversions(document, error))
+		return RebuildFailed;
 	// the scene the build reads has the values of the Standard materials as edited, as a saved file would, and the
 	// material the view shows of each is the one the exporter's path builds from them
 	for (size_t i = 0; i < standards.size(); ++i)
@@ -2747,7 +2796,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 	if (indexSet.empty() && !described)
 		return RebuildDone;
 	// the scene the build reads has the materials the document assigns, as a saved file would
-	putAssignments(assignmentsByIndex(document));
+	putAssignments(assignmentsIn(&document, m_SceneConversions));
 
 	// ... and the NeL properties of its nodes as the document has them: the entries the edits touched, from the nodes
 	// a save writes them from
@@ -3457,7 +3506,13 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 		if (loaded == m_LoadedNodes.end())
 			problems << QString("'%1' is a new material: adding materials to a .max file is not available.").arg(n->name());
 		else if (loaded->second.Kind != n->kind())
-			problems << QString("'%1' was converted to another kind of material: that is not available for .max files.").arg(n->name());
+		{
+			// a Standard material made a NeL Material is one the file as loaded holds the conversion of
+			if (!(conversionOf(ids[i]) && loaded->second.Kind == NodeStandard && n->kind() == NodeNel))
+				problems << QString("'%1' was converted to another kind of material: that is not available for .max files.").arg(n->name());
+		}
+		else if (conversionOf(ids[i]))
+			problems << inconsistentState(QString("'%1' is a Standard material in the document and a NeL Material in the editor's copy of the file").arg(n->name()));
 		else if (loaded->second.SubSlots != n->subSlots())
 			problems << QString("The sub-materials of '%1' were added, removed or moved: that is not available for .max files.").arg(n->name());
 	}
@@ -3472,7 +3527,7 @@ void CMaxBackend::collectChanges(const CDocument &document, CMaxMaterialWriter &
 		const CMaterialNode *n = document.node(ids[i]);
 		std::map<TNodeId, uint32>::const_iterator si = m_StorageOf.find(ids[i]);
 		std::map<TNodeId, SLoadedNode>::const_iterator loaded = m_LoadedNodes.find(ids[i]);
-		if (si == m_StorageOf.end() || loaded == m_LoadedNodes.end() || loaded->second.Kind != n->kind())
+		if (si == m_StorageOf.end() || loaded == m_LoadedNodes.end() || (loaded->second.Kind != n->kind() && !conversionOf(ids[i])))
 			continue;
 		if (n->kind() == NodeNel)
 		{
@@ -3636,6 +3691,27 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		error = QString("Saving '%1' failed: the file as it was loaded cannot be read again: %2.").arg(m_Context.Path, fromUtf8(err));
 		return false;
 	}
+	// The conversions in effect, in the order they were made and each as the file as loaded took it: the objects of a
+	// converted material are then at the storage indexes the document's materials are written by. Their values follow
+	// with those of every other NeL Material
+	if (!m_StructureErrors.isEmpty() || !m_SceneStructureError.isEmpty())
+	{
+		error = QString("Nothing was written: %1").arg(m_StructureErrors.isEmpty() ? m_SceneStructureError : m_StructureErrors.join("\n"));
+		return false;
+	}
+	for (size_t i = 0; i < m_Conversions.size(); ++i)
+	{
+		QString why;
+		// (this parse is dropped with the save: whatever it is left with goes with it)
+		bool asBefore = true;
+		if (makeConversion(fresh.scene(), fresh.classDirectory(), fresh.config(), m_Conversions[i], 2, why, asBefore))
+			continue;
+		const CMaterialNode *n = document.node(m_Conversions[i].Material);
+		error = QString("Nothing was written: %1")
+		            .arg(inconsistentState(QString("the file as it was loaded does not take the conversion of '%1' as it took it when the conversion was made (%2)")
+		                    .arg(n ? n->name() : QString::number(m_Conversions[i].Material), why)));
+		return false;
+	}
 	QStringList problems, notes;
 	{
 		CMaxMaterialWriter writer(fresh);
@@ -3725,13 +3801,36 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	// The saved file read again by the exporter's extraction: every material as the document has it
 	QStringList differences;
 	PIPELINE::MAX::CMaxDocument saved;
-	if (!saved.load(path, err, false))
+	// (with the definitions of the scripted classes when a conversion is held against the one the file stores)
+	if (!saved.load(path, err, !m_Conversions.empty()))
 	{
 		differences << QString("the saved file does not load: %1").arg(fromUtf8(err));
 	}
 	else
 	{
 		PIPELINE::MAX::CSceneClassContainer *container = saved.scene()->container();
+		// every conversion: at the storage index of the material there is a NeL Material of the script version the editor
+		// writes, over its Standard material, with the blocks of the definition the saved file stores
+		for (size_t i = 0; i < m_Conversions.size(); ++i)
+		{
+			using PIPELINE::MAX::BUILTIN::CNelMaterial;
+			const CMaterialNode *n = document.node(m_Conversions[i].Material);
+			const QString name = n ? n->name() : QString::number(m_Conversions[i].Material);
+			CNelMaterial::SOver found;
+			std::string why;
+			PIPELINE::MAX::SScriptClassDef def;
+			if (!CNelMaterial::findOver(saved.scene(), m_Conversions[i].Record, found, why))
+				differences << QString("'%1': %2").arg(name, fromUtf8(why));
+			else if (!found.Material->hasScriptVersion() || found.Material->scriptVersion() != CNelMaterial::Version14
+			    || found.Material->blockCount() != CNelMaterial::Version14Blocks)
+				differences << QString("'%1': the NeL Material does not read back as one of version %2 of the script with its %3 blocks")
+				                   .arg(name)
+				                   .arg(CNelMaterial::Version14)
+				                   .arg(CNelMaterial::Version14Blocks);
+			else if (!saved.config() || !CNelMaterial::definition(*saved.config(), def, why) || !found.Material->checkBlocks(def, why))
+				differences << QString("'%1': the NeL Material does not match the definition of the script the saved file stores: %2")
+				                   .arg(name, why.empty() ? QString("the definitions of the file were not read") : fromUtf8(why));
+		}
 		const std::vector<TNodeId> ids = document.nodeIds();
 		for (size_t i = 0; i < ids.size(); ++i)
 		{
@@ -3861,6 +3960,37 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 	m_DiskImage = saved.fileBytes();
 	m_Written << m_Context.Path;
 	m_SaveNotes = notes;
+	// the conversions this save wrote for the first time
+	{
+		QStringList names;
+		for (size_t i = 0; i < m_Conversions.size(); ++i)
+		{
+			SConversion &c = m_Conversions[i];
+			if (c.Saved)
+				continue;
+			c.Saved = true;
+			const CMaterialNode *n = document.node(c.Material);
+			const QString name = n ? n->name() : QString::number(c.Material);
+			names << QString("'%1'").arg(name);
+			if (c.Record.SampleSlots)
+				m_SaveNotes << QString("'%1' is still shown as a Standard material in %2 of the 3ds Max Material Editor: edits made there do not reach the "
+				                       "NeL Material's values. To edit the NeL Material in 3ds Max, get it from the scene into the slot there.")
+				                   .arg(name, c.Record.SampleSlots == 1 ? QString("a sample slot") : QString("%1 sample slots").arg(c.Record.SampleSlots));
+			if (c.AlphaTested && n && n->params().bAlphaBlend)
+				m_SaveNotes << QString("'%1' was alpha tested as a Standard material and is alpha blended as a NeL Material, as the NeL Material script "
+				                       "converts it: check it in the view.")
+				                   .arg(name);
+			if (!c.Record.Unverified.empty())
+				m_SaveNotes << QString("'%1': %2").arg(name, libraryWords(c.Record.Unverified));
+		}
+		const QString first = QStringList(names.mid(0, 5)).join(", ") + (names.size() > 5 ? QString(" and %1 more").arg(names.size() - 5) : QString());
+		const QString unopened = "as 3ds Max 9 stores a NeL Material. No file the editor wrote this way has been opened in 3ds Max yet: open it there once before "
+		                         "relying on it.";
+		if (names.size() == 1)
+			m_SaveNotes << QString("This save made %1 a NeL Material with its Standard material under it, %2").arg(first, unopened);
+		else if (names.size() > 1)
+			m_SaveNotes << QString("This save made %1 materials NeL Materials (%2) with their Standard materials under them, %3").arg(names.size()).arg(first, unopened);
+	}
 	const PIPELINE::MAX::CMaxDocument::SSaveReport &report = fresh.lastSaveReport();
 	const QString bak = QFileInfo(fromUtf8(report.BackupPath)).fileName();
 	if (report.Backup == PIPELINE::MAX::CMaxDocument::SSaveReport::BackupReplaced)
@@ -3883,6 +4013,9 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		freeScene();
 		m_Scene = view;
 		MAXSHAPE::dropChangedSceneCaches();
+		// (the saved file holds every conversion in effect, at the storage indexes of their records)
+		m_SceneConversions = m_Conversions;
+		m_SceneStructureError.clear();
 		mapNodes(m_Scene.Scene->container());
 		// the save holds the shared build
 		readSkeleton();
@@ -3926,6 +4059,429 @@ bool CMaxBackend::storageIndex(TNodeId id, uint32 &index) const
 		return false;
 	index = it->second;
 	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Convert to NeL Material
+
+namespace {
+
+/// A hook of the tests (CMaxBackend::setConversionHookForTests)
+void (*s_ConversionHook)(PIPELINE::MAX::CScene *scene, int parse) = nullptr;
+
+/// Which map a conversion makes the second texture: the Specular map when the document has it switched on. The library
+/// is told, so that every parse of the file makes the same material whatever it holds of that switch
+PIPELINE::MAX::BUILTIN::CNelMaterial::TSpecularTexture specularTextureOf(const NLMTL::CMaterialParams &standard)
+{
+	using PIPELINE::MAX::BUILTIN::CNelMaterial;
+	return standard.Slots[1].Kind != NLMTL::TexMapNone && standard.Slots[1].Enabled ? CNelMaterial::SpecularTexture : CNelMaterial::NoSpecularTexture;
+}
+
+/// The opacity type a Standard material stores (0 filter, 1 subtractive, 2 additive): filter where it stores none
+sint32 opacityTypeOf(const PIPELINE::MAX::BUILTIN::CStdMat2 *standard)
+{
+	using PIPELINE::MAX::BUILTIN::CParamBlock2;
+	using PIPELINE::MAX::BUILTIN::CStdMat2;
+	uint16 id = 0;
+	const CParamBlock2 *block = CStdMat2::valueBlockOf(standard, CStdMat2::OpacityType, id);
+	const CParamBlock2::SParam *p = block ? block->findParam(id) : nullptr;
+	return p && p->HasConstant && !p->IsTab ? p->I : 0;
+}
+
+/// Why a material is not made a NeL Material here, with the way to one
+QString convertRefusal(const QString &name, const QString &why)
+{
+	return QString("'%1' is not made a NeL Material here: %2. Make it one in 3ds Max: in its Material Editor, change the type from Standard to NeL "
+	               "Material and keep the old material as sub-material.")
+	    .arg(name, why);
+}
+
+QString countOf(uint count, const char *one, const char *several)
+{
+	return count == 1 ? QString("1 %1").arg(QLatin1String(one)) : QString("%1 %2").arg(count).arg(QLatin1String(several));
+}
+
+} // namespace
+
+void CMaxBackend::setConversionHookForTests(void (*hook)(PIPELINE::MAX::CScene *scene, int parse))
+{
+	s_ConversionHook = hook;
+}
+
+const CMaxBackend::SConversion *CMaxBackend::conversionOf(TNodeId id) const
+{
+	for (size_t i = 0; i < m_Conversions.size(); ++i)
+		if (m_Conversions[i].Material == id)
+			return &m_Conversions[i];
+	return nullptr;
+}
+
+PIPELINE::MAX::BUILTIN::CStdMat2 *CMaxBackend::loadedStandard(uint32 index) const
+{
+	PIPELINE::MAX::CSceneClassContainer *container = m_Loaded && m_Loaded->scene() ? m_Loaded->scene()->container() : nullptr;
+	return container && index < container->storageObjectCount() ? dynamic_cast<PIPELINE::MAX::BUILTIN::CStdMat2 *>(container->getByStorageIndex(index)) : nullptr;
+}
+
+const CMaxBackend::SOverCheck &CMaxBackend::overCheck(TNodeId id, uint32 index, int specular) const
+{
+	using PIPELINE::MAX::BUILTIN::CNelMaterial;
+	// (what holds a material in the file as loaded changes with a conversion only: loadedStructureChanged)
+	const std::pair<TNodeId, int> key(id, specular);
+	std::map<std::pair<TNodeId, int>, SOverCheck>::const_iterator it = m_OverChecks.find(key);
+	if (it != m_OverChecks.end())
+		return it->second;
+	SOverCheck check;
+	PIPELINE::MAX::BUILTIN::CStdMat2 *standard = loadedStandard(index);
+	if (!standard)
+		check.Why = "it is no Standard material of the file as it was loaded";
+	else
+		check.Ok = CNelMaterial::canMakeOver(m_Loaded->scene(), m_Loaded->classDirectory(), m_Loaded->config(), standard, check.Plan, check.Why,
+		    (CNelMaterial::TSpecularTexture)specular);
+	return m_OverChecks[key] = check;
+}
+
+void CMaxBackend::loadedStructureChanged()
+{
+	m_LoadedWriter.reset(new CMaxMaterialWriter(*m_Loaded));
+	m_OverChecks.clear();
+	// (a conversion the scene of the view did not take, taken back: the scene is in step again)
+	if (!sceneConversionsPending())
+		m_SceneStructureError.clear();
+}
+
+void CMaxBackend::planConvertStandard(const CDocument &document, TNodeId id, SConvertPlan &plan) const
+{
+	using PIPELINE::MAX::BUILTIN::CNelMaterial;
+	const CMaterialNode *n = document.node(id);
+	const QString name = n ? n->name() : QString::number(id);
+	const auto refuse = [&plan](const QString &why) {
+		plan.Taken = false;
+		plan.Reason = why;
+	};
+	uint32 index = NoStorageIndex;
+	std::string why;
+	if (!m_SaveUnavailable.isEmpty() || !m_Loaded || !m_LoadedWriter)
+		return refuse(m_SaveUnavailable.isEmpty() ? QString("The file is not loaded.") : m_SaveUnavailable);
+	if (!m_StructureErrors.isEmpty() || !m_SceneStructureError.isEmpty())
+		return refuse(m_StructureErrors.isEmpty() ? m_SceneStructureError : m_StructureErrors.first());
+	if (!n || n->kind() != NodeStandard || conversionOf(id) || !storageIndex(id, index))
+		return refuse(convertRefusal(name, "it is no Standard material of the file as it was loaded"));
+	// only a Standard material that is edited in place: one the editor cannot write is not one to put under a NeL Material
+	if (!n->readOnlyReason().isEmpty())
+	{
+		QString reason = n->readOnlyReason();
+		while (reason.endsWith('.'))
+			reason.chop(1);
+		return refuse(convertRefusal(name, QString("only a Standard material the editor edits in place is, and this one is not (%1)").arg(reason)));
+	}
+	if (!m_LoadedWriter->standardWritable(index, why))
+		return refuse(convertRefusal(name, QString("only a Standard material the editor edits in place is, and this one is not (%1)").arg(libraryWords(why))));
+	// the class directory and the Config of the file, which a save writes from their parse when the edit adds to them, come
+	// back as stored (once per load)
+	if (!m_DirectoriesChecked)
+	{
+		m_DirectoriesChecked = true;
+		std::string err;
+		if (!m_Loaded->directoriesWriteBack(err))
+			m_DirectoriesError = libraryWords(err);
+	}
+	if (!m_DirectoriesError.isEmpty())
+		return refuse(convertRefusal(name, m_DirectoriesError));
+	// the conversion is made on the nodes the file as loaded holds the material on, which are the ones the window shows only
+	// while no assignment of this session put it on a node or took it off one
+	for (size_t i = 0; i < m_SceneNodeIndex.size() && i < m_LoadedAssignment.size(); ++i)
+	{
+		const SSceneNode *s = document.sceneNode((TSceneNodeId)i + 1);
+		if (s && m_SceneNodeIndex[i] != NoStorageIndex && (s->Material == id) != (m_LoadedAssignment[i] == id))
+			return refuse(QString("'%1' is not made a NeL Material here yet: it was put on nodes or taken off nodes since the file was loaded, and the "
+			                      "conversion follows the nodes the file holds it on. Save the file, close it and open it again, then convert it.")
+			        .arg(name));
+	}
+	const SOverCheck &check = overCheck(id, index, (int)specularTextureOf(n->params()));
+	if (!check.Ok)
+		return refuse(convertRefusal(name, libraryWords(check.Why)));
+	const CNelMaterial::SOver &over = check.Plan;
+
+	// the parameters, by the rules the script brings a material up with
+	const NLMTL::CMaterialParams &before = n->params();
+	plan.Taken = true;
+	plan.Reason.clear();
+	const sint32 opacityType = opacityTypeOf(loadedStandard(index));
+	plan.Params = NLMTL::standardToNelParams(before, opacityType, CNelMaterial::Version14);
+
+	// what changes
+	plan.Consequences.clear();
+	{
+		QStringList holders;
+		if (over.Nodes)
+			holders << countOf(over.Nodes, "node", "nodes");
+		if (over.Slots)
+			holders << countOf(over.Slots, "slot of a Multi/Sub-Object", "slots of Multi/Sub-Objects");
+		QString uses = QString("%1 %2 the NeL Material").arg(holders.join(" and "), over.Nodes + over.Slots == 1 ? QString("takes") : QString("take"));
+		if (over.Library)
+			uses += ", and the scene's material library lists it in place of the Standard material";
+		plan.Consequences << uses + ". The Standard material stays in the file as the material under it.";
+	}
+	if (over.AddsDefinition)
+		plan.Consequences << QString("The file has no NeL Material yet: it gets the definition of the NeL Material script, version %1.").arg(CNelMaterial::Version14);
+	if (over.SampleSlots)
+		plan.Consequences << QString("%1 of the 3ds Max Material Editor %2 this material and will go on showing the Standard material: edits made there will not "
+		                             "reach the NeL Material's values. To edit the NeL Material in 3ds Max, get it from the scene into the slot there.")
+		                         .arg(over.SampleSlots == 1 ? QString("A sample slot") : QString("%1 sample slots").arg(over.SampleSlots),
+		                             over.SampleSlots == 1 ? QString("shows") : QString("show"));
+	{
+		std::map<TNodeId, NL3D::CMaterial>::const_iterator fixed = m_Fixed.find(id);
+		const bool tested = fixed != m_Fixed.end() && fixed->second.getAlphaTest();
+		if (plan.Params.bAlphaBlend && tested)
+			plan.Consequences << QString("'%1' is alpha tested as a Standard material and will be alpha blended as a NeL Material, as the NeL Material script "
+			                             "converts it: check it in the view.")
+			                         .arg(name);
+		else if (plan.Params.bAlphaBlend)
+			plan.Consequences << QString("'%1' is not alpha tested as a Standard material and will be alpha blended as a NeL Material (its opacity is below 100, "
+			                             "or it has an Opacity map), as the NeL Material script converts it: check it in the view.")
+			                         .arg(name);
+		// the blend functions the script gives a material by its opacity type, which only a blended material uses: of an opaque
+		// material of another type than Filter the export writes other ones than of a Standard material
+		else if (opacityType == 1 || opacityType == 2)
+			plan.Consequences << QString("The exported shape of this material changes in its blend settings and looks the same: it is not blended, and as the "
+			                             "NeL Material script converts it, it takes the blend functions of its %1 opacity type, which only a blended material "
+			                             "uses.")
+			                         .arg(opacityType == 2 ? QString("Additive") : QString("Subtractive"));
+	}
+	if (over.SpecularSlot)
+		plan.Consequences << QString("The shader will be Specular with the Specular map as its second texture; of a Standard material the export uses that "
+		                             "shader without the map.");
+	{
+		// the script's preset of a single texture names the diffuse color as the second argument of the first stage and
+		// leaves the stages without a texture on replace; the export's path of a Standard material leaves every stage as
+		// NeL makes it, which names the stage before and modulates
+		std::map<TNodeId, NL3D::CMaterial>::const_iterator fixed = m_Fixed.find(id);
+		const NLMTL::CTextureSlot &first = plan.Params.Slots[0];
+		const bool textured = first.Enabled && (first.Kind == NLMTL::TexMapBitmap || first.Kind == NLMTL::TexMapMultiBitmap);
+		if (textured && !over.SpecularSlot && fixed != m_Fixed.end() && const_cast<NL3D::CMaterial &>(fixed->second).getTexture(0))
+			plan.Consequences << QString("The exported shape of this material changes in its texture stage settings and looks the same: as the NeL Material script "
+			                             "sets them, the first stage takes the diffuse color by name where a Standard material's takes it as the stage before, "
+			                             "and the stages without a texture are set to replace.");
+	}
+	for (size_t i = 0; i < over.NotConstant.size(); ++i)
+	{
+		NLMTL::TParamId param;
+		const QString label = NLMTL::findParam(over.NotConstant[i], param) ? fromUtf8(paramLabel(NLMTL::CParamKey(param))) : fromUtf8(over.NotConstant[i]);
+		plan.Consequences << QString("%1 is driven by a controller: the NeL Material takes the value the export uses for it today, and the animation stays "
+		                             "on the Standard material, where the animation export reads it.")
+		                         .arg(label);
+	}
+	if (m_Loaded->sceneVersion() != PIPELINE::MAX::Version9)
+		plan.Consequences << QString("This file was saved by a later version than 3ds Max 9 (Scene version 0x%1): that a file of that version opens there with "
+		                             "objects the editor added has not been checked in 3ds Max.")
+		                         .arg(m_Loaded->sceneVersion(), 4, 16, QChar('0'));
+}
+
+bool CMaxBackend::makeConversion(PIPELINE::MAX::CScene *scene, PIPELINE::MAX::CClassDirectory3 *classDirectory, PIPELINE::MAX::CConfig *config,
+    const SConversion &conversion, int parse, QString &why, bool &asBefore)
+{
+	using PIPELINE::MAX::BUILTIN::CNelMaterial;
+	using PIPELINE::MAX::BUILTIN::CStdMat2;
+	asBefore = true;
+	if (s_ConversionHook)
+		s_ConversionHook(scene, parse);
+	PIPELINE::MAX::CSceneClassContainer *container = scene ? scene->container() : nullptr;
+	const uint32 index = conversion.Record.StandardIndex;
+	CStdMat2 *standard = container && index < container->storageObjectCount() ? dynamic_cast<CStdMat2 *>(container->getByStorageIndex(index)) : nullptr;
+	if (!standard)
+	{
+		why = QString("there is no Standard material at storage index %1").arg(index);
+		return false;
+	}
+	CNelMaterial::SOver made;
+	std::string err, what;
+	if (!CNelMaterial::makeOver(scene, classDirectory, config, standard, made, err, conversion.Record.SpecularSlot ? CNelMaterial::SpecularTexture : CNelMaterial::NoSpecularTexture,
+	        &asBefore))
+	{
+		why = libraryWords(err);
+		return false;
+	}
+	if (CNelMaterial::sameOver(conversion.Record, made, what))
+		return true;
+	why = QString("it differs in %1").arg(fromUtf8(what));
+	if (!CNelMaterial::takeOff(scene, classDirectory, config, made, err))
+	{
+		why += QString(", and it could not be taken off again: %1").arg(libraryWords(err));
+		asBefore = false;
+	}
+	return false;
+}
+
+QString CMaxBackend::structureError() const
+{
+	return m_StructureErrors.isEmpty() ? QString() : m_StructureErrors.first();
+}
+
+bool CMaxBackend::structureChanged(const CDocument &document, const SStructuralEdit &edit, bool done, QString *error)
+{
+	using PIPELINE::MAX::BUILTIN::CNelMaterial;
+	const CMaterialNode *n = document.node(edit.Material);
+	const QString name = n ? n->name() : QString::number(edit.Material);
+	QString why;
+	uint32 index = NoStorageIndex;
+	if (edit.Kind != SStructuralEdit::ConvertStandard)
+		why = "This kind of edit is not one a .max file takes.";
+	else if (!m_SaveUnavailable.isEmpty() || !m_Loaded || !m_Loaded->scene())
+		why = m_SaveUnavailable.isEmpty() ? QString("The file is not loaded.") : m_SaveUnavailable;
+	else if (done && !m_StructureErrors.isEmpty())
+		why = m_StructureErrors.first();
+	else if (done)
+	{
+		SConversion c;
+		c.Material = edit.Material;
+		if (conversionOf(edit.Material) || !n || n->kind() != NodeStandard || !storageIndex(edit.Material, index))
+			why = inconsistentState(QString("'%1' is not a Standard material in both the document and the editor's copy of the file").arg(name));
+		else if (!loadedStandard(index))
+			why = convertRefusal(name, "it is no Standard material of the file as it was loaded");
+		else
+		{
+			if (s_ConversionHook)
+				s_ConversionHook(m_Loaded->scene(), 0);
+			std::string err;
+			bool asBefore = true;
+			if (!CNelMaterial::makeOver(m_Loaded->scene(), m_Loaded->classDirectory(), m_Loaded->config(), loadedStandard(index), c.Record, err,
+			        specularTextureOf(n->params()), &asBefore))
+			{
+				why = convertRefusal(name, libraryWords(err));
+				// what the library made could not be taken out again: the file as loaded in memory holds objects no edit lists
+				if (!asBefore)
+				{
+					m_StructureErrors << inconsistentState(QString("the file as loaded in the editor's memory is no longer consistent: the conversion of '%1' failed (%2), "
+					                                               "and what it made could not be taken out again")
+					        .arg(name, libraryWords(err)));
+					why = m_StructureErrors.last();
+				}
+			}
+		}
+		// a redo the file does not take: the document stays as it was before the redo, and the backend keeps the refusal
+		if (!why.isEmpty() && edit.Again && m_StructureErrors.isEmpty())
+			m_StructureErrors << QString("The conversion of '%1' to a NeL Material was not made again: %2 The document shows the material as it was "
+			                             "before; nothing was written. Reload the file to go on; the edits made since it was last saved are lost.")
+			                         .arg(name, why);
+		if (why.isEmpty())
+		{
+			std::map<TNodeId, NL3D::CMaterial>::iterator fixed = m_Fixed.find(edit.Material);
+			if (fixed != m_Fixed.end())
+			{
+				c.HadFixed = true;
+				c.Fixed = fixed->second;
+				c.AlphaTested = fixed->second.getAlphaTest();
+				m_Fixed.erase(fixed);
+			}
+			m_Conversions.push_back(c);
+			m_StorageOf[edit.Material] = c.Record.MaterialIndex;
+			loadedStructureChanged();
+		}
+	}
+	else if (m_Conversions.empty() || m_Conversions.back().Material != edit.Material)
+	{
+		why = inconsistentState(QString("the conversion of '%1' is not the last one made in the editor's copy of the file").arg(name));
+		m_StructureErrors << why;
+	}
+	else
+	{
+		const SConversion c = m_Conversions.back();
+		CNelMaterial::SOver found;
+		std::string err;
+		if (!CNelMaterial::findOver(m_Loaded->scene(), c.Record, found, err)
+		    || !CNelMaterial::takeOff(m_Loaded->scene(), m_Loaded->classDirectory(), m_Loaded->config(), found, err))
+		{
+			why = inconsistentState(QString("the conversion of '%1' could not be taken off the editor's copy of the file (%2)").arg(name, libraryWords(err)));
+			m_StructureErrors << why;
+		}
+		else
+		{
+			m_Conversions.pop_back();
+			m_StorageOf[edit.Material] = c.Record.StandardIndex;
+			if (c.HadFixed)
+				m_Fixed[edit.Material] = c.Fixed;
+			loadedStructureChanged();
+		}
+	}
+	if (why.isEmpty())
+		return true;
+	nlwarning("Material editor: '%s': %s", toUtf8(m_Context.Path).c_str(), toUtf8(why).c_str());
+	if (error)
+		*error = why;
+	return false;
+}
+
+bool CMaxBackend::sceneConversionsPending() const
+{
+	using PIPELINE::MAX::BUILTIN::CNelMaterial;
+	if (m_SceneConversions.size() != m_Conversions.size())
+		return true;
+	std::string what;
+	for (size_t i = 0; i < m_Conversions.size(); ++i)
+		if (m_SceneConversions[i].Material != m_Conversions[i].Material || !CNelMaterial::sameOver(m_SceneConversions[i].Record, m_Conversions[i].Record, what))
+			return true;
+	return false;
+}
+
+bool CMaxBackend::syncSceneConversions(const CDocument &document, QString &error)
+{
+	using PIPELINE::MAX::BUILTIN::CNelMaterial;
+	// the conversions the scene has that are those in effect, from the first
+	size_t same = 0;
+	std::string what;
+	while (same < m_SceneConversions.size() && same < m_Conversions.size() && m_SceneConversions[same].Material == m_Conversions[same].Material
+	    && CNelMaterial::sameOver(m_SceneConversions[same].Record, m_Conversions[same].Record, what))
+		++same;
+	// The nodes of the scene hold the materials the file was loaded with while a conversion is made or taken off: the
+	// parse the edit was first made in never takes the assignments of the document, and what holds a material must be
+	// the same in both (the rebuild puts the document's assignments back)
+	putAssignments(assignmentsIn(nullptr, m_SceneConversions));
+	QString why;
+	while (why.isEmpty() && m_SceneConversions.size() > same)
+	{
+		const SConversion &c = m_SceneConversions.back();
+		const CMaterialNode *n = document.node(c.Material);
+		CNelMaterial::SOver found;
+		std::string err;
+		bool asBefore = true;
+		if (!CNelMaterial::findOver(m_Scene.Scene, c.Record, found, err) || !CNelMaterial::takeOff(m_Scene.Scene, m_Scene.Cd, m_Scene.Config, found, err, &asBefore))
+		{
+			why = inconsistentState(QString("the view's copy of the file does not give up the conversion of '%1' (%2)")
+			        .arg(n ? n->name() : QString::number(c.Material), libraryWords(err)));
+			// (it holds what it holds: neither an undo nor a redo brings it in step again)
+			if (!asBefore)
+				m_StructureErrors << why;
+		}
+		else
+			m_SceneConversions.pop_back();
+	}
+	for (size_t i = same; why.isEmpty() && i < m_Conversions.size(); ++i)
+	{
+		const SConversion &c = m_Conversions[i];
+		const CMaterialNode *n = document.node(c.Material);
+		QString differs;
+		bool asBefore = true;
+		if (!makeConversion(m_Scene.Scene, m_Scene.Cd, m_Scene.Config, c, 1, differs, asBefore))
+		{
+			why = inconsistentState(QString("the view's copy of the file does not take the conversion of '%1' as the file took it (%2)")
+			        .arg(n ? n->name() : QString::number(c.Material), differs));
+			// the scene of the view holds objects of a conversion it does not list: no undo takes them out
+			if (!asBefore)
+				m_StructureErrors << why;
+		}
+		else
+			m_SceneConversions.push_back(c);
+	}
+	// the objects of the materials as the scene has them now
+	mapNodes(m_Scene.Scene->container());
+	m_SceneStructureError = why;
+	if (why.isEmpty())
+		return true;
+	// the view stays as it was, with the materials the document assigns where the scene has them
+	putAssignments(assignmentsIn(&document, m_SceneConversions));
+	nlwarning("Material editor: '%s': %s", toUtf8(m_Context.Path).c_str(), toUtf8(why).c_str());
+	error = m_StructureErrors.contains(why) ? why : why + " The view was left as it was: undoing the conversion also brings it back in step.";
+	return false;
 }
 
 namespace {
@@ -4300,6 +4856,12 @@ std::unique_ptr<ILightmapSceneSource> CMaxBackend::lightmapSceneSource(const CDo
 	if (!m_Scene.Scene || self.get() != this)
 	{
 		reason = "The scene of the model is not loaded.";
+		return std::unique_ptr<ILightmapSceneSource>();
+	}
+	// the scene is collected from as the view has it: with every conversion in effect
+	if (sceneConversionsPending())
+	{
+		reason = "The view has not taken a conversion to a NeL Material yet: the lightmaps are calculated once it has.";
 		return std::unique_ptr<ILightmapSceneSource>();
 	}
 	// a model without a LightMap material has no receiver: said without a collection

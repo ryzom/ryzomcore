@@ -446,14 +446,16 @@ TEST(CUTMtledRollouts, readOnlyAndStandardMaterials)
 		EXPECT_FALSE(f.rollouts()->control(key)->isEnabled()) << paramKeyName(key);
 	EXPECT_TRUE(f.rollouts()->rollout(CMaterialRollouts::RolloutMaterial)->isVisibleTo(&f.Panel));
 
-	// a Standard material: its reason, no rollouts, and no conversion where the document cannot make it: why not
-	// is in the message area instead
+	// a Standard material: its reason, no rollouts, and the conversion disabled with why it cannot be made, which the
+	// message area says too
 	f.select(f.Standard);
 	EXPECT_TRUE(f.Panel.messageText().contains("Standard"));
 	EXPECT_FALSE(f.rollouts()->rollout(CMaterialRollouts::RolloutBasic)->isVisibleTo(&f.Panel));
-	EXPECT_FALSE(f.Panel.convertButton()->isVisibleTo(&f.Panel));
 	QString convertReason;
 	ASSERT_FALSE(f.Document.materials()->editTarget(f.Standard)->canConvertToNel(convertReason));
+	EXPECT_TRUE(f.Panel.convertButton()->isVisibleTo(&f.Panel));
+	EXPECT_FALSE(f.Panel.convertButton()->isEnabled());
+	EXPECT_EQ(convertReason, f.Panel.convertButton()->toolTip());
 	EXPECT_TRUE(f.Panel.messageText().contains(convertReason)) << f.Panel.messageText().toStdString();
 
 	// back to a NeL material
@@ -630,7 +632,9 @@ TEST(CUTMtledRollouts, aReadOnlyStandardMaterialSaysItsReasonOnce)
 	ASSERT_FALSE(f.Document.materials()->editTarget(f.Standard)->canConvertToNel(convert));
 	ASSERT_EQ(convert, reason);
 	EXPECT_EQ(f.Panel.messageText().count(reason), 1) << f.Panel.messageText().toStdString();
-	EXPECT_FALSE(f.Panel.convertButton()->isVisibleTo(&f.Panel));
+	EXPECT_TRUE(f.Panel.convertButton()->isVisibleTo(&f.Panel));
+	EXPECT_FALSE(f.Panel.convertButton()->isEnabled());
+	EXPECT_EQ(reason, f.Panel.convertButton()->toolTip());
 }
 
 TEST(CUTMtledRollouts, theTitleSaysWhereASubMaterialWithoutANameIs)

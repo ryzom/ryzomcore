@@ -62,6 +62,8 @@
 
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
+
+#include <functional>
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
 #include <nel/3d/animation.h>
@@ -89,7 +91,11 @@
 #include "doc/max_writer.h"
 #include "doc/param_diff.h"
 
+#include "../../../pipeline_max/class_directory_3.h"
+#include "../../../pipeline_max/config.h"
 #include "../../../pipeline_max/scene.h"
+#include "../../../pipeline_max/scene_referrers.h"
+#include "../../../pipeline_max/builtin/node_impl.h"
 #include "../../../pipeline_max/scene_class.h"
 #include "../../../pipeline_max/storage_object.h"
 #include "../../../pipeline_max/storage_stream.h"
@@ -1611,8 +1617,6 @@ TEST_F(CUTMtledDocMaxSave, StandardMaterialEditedInPlace)
 	EXPECT_FALSE(doc->canEditParam(id, CParamKey(P_bAlphaBlend), &error));
 	EXPECT_TRUE(error.contains("make the material a NeL Material in 3ds Max")) << error.toStdString();
 	EXPECT_FALSE(doc->setParam(id, CParamKey(P_bUnlighted), CParamValue::fromBool(true), 0, &error));
-	EXPECT_FALSE(doc->convertStandard(id, &error));
-	EXPECT_TRUE(error.contains("is made a NeL Material in 3ds Max")) << error.toStdString();
 
 	// a color, a factor and a switch
 	const CColorF diffuse(0.25f, 0.5f, 0.75f);
@@ -5051,6 +5055,1787 @@ TEST_F(CUTMtledDocMaxSave, DISABLED_CorpusPlacementScan)
 	                          << "): their nodes are counted as nodes the shape process does not write, so the counts on written nodes are too low";
 	EXPECT_EQ(notListed, 0u) << "files of the folder are not in the listing of MTLED_SCAN_EXPORTED (the first: " << (notListedFirst.empty() ? std::string() : notListedFirst[0])
 	                         << "): make the listing again for this folder";
+}
+
+// ---------------------------------------------------------------------------------------------
+// Convert to NeL Material: a NeL Material made over a Standard material of the file
+
+namespace {
+
+/// The first Standard material of a document that takes the conversion, is shown on a mesh that is not skinned (when
+/// shapes is given), and that want takes; NoNode when there is none
+TNodeId convertible(CDocument *doc, const std::function<bool(const SConvertPlan &, const CMaterialParams &)> &want, std::vector<int> *shapes = nullptr, TNodeId but = NoNode)
+{
+	for (TNodeId n : doc->nodeIds())
+	{
+		const CMaterialNode *m = doc->node(n);
+		if (n == but || m->kind() != NodeStandard) continue;
+		SConvertPlan plan;
+		doc->planConvertStandard(n, plan);
+		if (!plan.Taken || !want(plan, m->params())) continue;
+		std::vector<int> used;
+		for (int s : doc->shapesUsing(n))
+			if (doc->shapes()[s].Shape && !doc->shapes()[s].Skinned) used.push_back(s);
+		if (shapes && used.empty()) continue;
+		if (shapes) *shapes = used;
+		return n;
+	}
+	return NoNode;
+}
+
+/// Shapes of a document by the name of their files, as this process writes them
+std::map<std::string, std::string> shapeFiles(CDocument *doc, const std::vector<int> &shapes)
+{
+	std::map<std::string, std::string> files;
+	for (int s : shapes)
+		files[NLMISC::toLowerAscii(toUtf8(doc->shapes()[s].Name)) + ".shape"] = shapeBytes(doc->shapes()[s].Shape);
+	return files;
+}
+
+/// The exporter's shapes of a file, read and written as this process writes them (the exporter writes the stream
+/// versions of the game's older readers)
+bool exportedShapes(const std::string &file, const std::string &scratch, std::map<std::string, std::string> &out, std::string &output)
+{
+	SExport ex;
+	const bool ok = runExporter(file, scratch, true, ex);
+	output = ex.Output.toStdString();
+	for (std::map<std::string, std::string>::const_iterator it = ex.Shapes.begin(); it != ex.Shapes.end(); ++it)
+	{
+		NLMISC::CSmartPtr<NL3D::IShape> shape = loadShape(it->second);
+		if (shape) out[it->first] = shapeBytes(shape);
+	}
+	return ok;
+}
+
+/// The Scene objects a file stores otherwise than another, among those both have before their last one (the scene
+/// object), and how many objects each has; false with why when a file does not read
+bool objectsStoredOtherwise(const std::string &before, const std::string &after, std::set<uint32> &changed, uint32 &countBefore, uint32 &countAfter, std::string &why)
+{
+	using namespace PIPELINE::MAX;
+	PIPELINE::MAX::CMaxDocument a, b;
+	if (!a.load(before, why, false) || !b.load(after, why, false)) return false;
+	CStorageContainer ta, tb;
+	{
+		CStorageStream s(*a.stream("Scene"));
+		ta.serial(s);
+	}
+	{
+		CStorageStream s(*b.stream("Scene"));
+		tb.serial(s);
+	}
+	const CStorageContainer *oa = ta.chunks().empty() ? nullptr : dynamic_cast<const CStorageContainer *>(ta.chunks().begin()->second);
+	const CStorageContainer *ob = tb.chunks().empty() ? nullptr : dynamic_cast<const CStorageContainer *>(tb.chunks().begin()->second);
+	if (!oa || !ob)
+	{
+		why = "a Scene stream holds no objects";
+		return false;
+	}
+	countBefore = (uint32)oa->chunks().size();
+	countAfter = (uint32)ob->chunks().size();
+	CStorageContainer::TStorageObjectConstIt ia = oa->chunks().begin(), ib = ob->chunks().begin();
+	for (uint32 i = 0; i + 1 < countBefore && i + 1 < countAfter; ++ia, ++ib, ++i)
+	{
+		const CStorageContainer *ca = dynamic_cast<const CStorageContainer *>(ia->second);
+		const CStorageContainer *cb = dynamic_cast<const CStorageContainer *>(ib->second);
+		const CStorageRaw *ra = dynamic_cast<const CStorageRaw *>(ia->second);
+		const CStorageRaw *rb = dynamic_cast<const CStorageRaw *>(ib->second);
+		if (!(ia->first == ib->first && ((ca && cb && sameTree(*ca, *cb)) || (ra && rb && ra->Value == rb->Value)))) changed.insert(i);
+	}
+	return true;
+}
+
+/// The bytes of a file kept beside it, for a comparison with what a save made of it
+bool keepBytes(const std::string &path, const std::vector<uint8> &bytes)
+{
+	NLMISC::COFile out;
+	if (!out.open(path)) return false;
+	if (!bytes.empty()) out.serialBuffer(const_cast<uint8 *>(&bytes[0]), (uint)bytes.size());
+	out.close();
+	return true;
+}
+
+/// A built material in words, for telling what differs between two
+std::string materialWords(const NL3D::CMaterial &m)
+{
+	std::string s = NLMISC::toString("shader=%d flags=%x ambient=%s diffuse=%s specular=%s emissive=%s shininess=%g blend=%d/%d/%d alphatest=%d/%g zwrite=%d zfunc=%d zbias=%g color=%s",
+	    (int)m.getShader(), m.getFlags(), m.getAmbient().toString().c_str(), m.getDiffuse().toString().c_str(), m.getSpecular().toString().c_str(),
+	    m.getEmissive().toString().c_str(), m.getShininess(), (int)m.getBlend(), (int)m.getSrcBlend(), (int)m.getDstBlend(), (int)m.getAlphaTest(), m.getAlphaTestThreshold(),
+	    (int)m.getZWrite(), (int)m.getZFunc(), m.getZBias(), m.getColor().toString().c_str());
+	for (uint stage = 0; stage < 4; ++stage)
+		s += NLMISC::toString(" env%u=%x/%s", stage, const_cast<NL3D::CMaterial &>(m).getTexEnvMode(stage), const_cast<NL3D::CMaterial &>(m).getTexConstantColor(stage).toString().c_str());
+	for (uint stage = 0; stage < 4; ++stage)
+	{
+		const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(const_cast<NL3D::CMaterial &>(m).getTexture((uint8)stage));
+		if (const_cast<NL3D::CMaterial &>(m).getTexture((uint8)stage))
+			s += NLMISC::toString(" tex%u=%s env=%x constant=%s wrap=%d/%d filter=%d/%d format=%d degrade=%d", stage, file ? file->getFileName().c_str() : "(other)",
+			    const_cast<NL3D::CMaterial &>(m).getTexEnvMode(stage), const_cast<NL3D::CMaterial &>(m).getTexConstantColor(stage).toString().c_str(),
+			    (int)const_cast<NL3D::CMaterial &>(m).getTexture((uint8)stage)->getWrapS(), (int)const_cast<NL3D::CMaterial &>(m).getTexture((uint8)stage)->getWrapT(),
+			    (int)const_cast<NL3D::CMaterial &>(m).getTexture((uint8)stage)->getMagFilter(), (int)const_cast<NL3D::CMaterial &>(m).getTexture((uint8)stage)->getMinFilter(),
+			    (int)const_cast<NL3D::CMaterial &>(m).getTexture((uint8)stage)->getUploadFormat(), file ? (int)file->allowDegradation() : -1);
+	}
+	return s;
+}
+
+/// The saved file loaded in a session of its own shows the converted material as a NeL Material with the parameters and
+/// the name the document has for it: there its id is the one of the NeL Material's storage index, which the document that
+/// made the conversion has under the id the Standard material had
+void expectReloadShowsNel(CSession &other, CDocument *doc, TNodeId id)
+{
+	uint32 index = 0;
+	ASSERT_TRUE(maxBackend(doc)->storageIndex(id, index));
+	CDocument *reloaded = other.open(doc->path(), OpenBlocking);
+	ASSERT_TRUE(reloaded && reloaded->isLoaded());
+	const CMaterialNode *read = reloaded->node((TNodeId)index + 1);
+	ASSERT_TRUE(read) << "the saved file has no material at the storage index of the NeL Material";
+	EXPECT_EQ(NodeNel, read->kind());
+	EXPECT_TRUE(read->name() == doc->node(id)->name());
+	EXPECT_TRUE(read->readOnlyReason().isEmpty()) << read->readOnlyReason().toStdString();
+	const std::vector<std::string> d = paramDifferences(read->params(), doc->node(id)->params());
+	for (size_t i = 0; i < d.size(); ++i)
+		ADD_FAILURE() << "after reload: " << d[i];
+	// the Standard material is the one under it now, not a material of the file
+	EXPECT_FALSE(reloaded->node(id) && reloaded->node(id)->kind() == NodeStandard) << "the Standard material is still listed as a material of the file";
+	EXPECT_EQ(reloaded->nodeIds().size() + 0, doc->nodeIds().size());
+	other.close(reloaded);
+}
+
+/// The sentence of the plan about the first texture stage of a converted material
+const char *const s_FirstStage = "The exported shape of this material changes in its texture stage settings and looks the same: as the NeL Material script sets "
+                                 "them, the first stage takes the diffuse color by name where a Standard material's takes it as the stage before, and the "
+                                 "stages without a texture are set to replace.";
+
+/// A material with a texture in its first stage as a driver draws it: at the first stage a driver takes the diffuse color
+/// for an argument that names the stage before (the Direct3D driver treats the two alike there,
+/// driver_direct3d_material.cpp; the OpenGL 3 driver's pixel program writes the fragment color for both,
+/// driver_opengl3_pixel_program.cpp; the fixed pipeline of OpenGL defines the stage before the first as the primary color),
+/// and it sets up no stage that has no texture. So the first stage gets the diffuse color by name, and the stages without
+/// a texture the settings NeL gives a new stage. Two materials whose bytes are equal after it are drawn alike and differ
+/// in nothing but those settings: that is how "looks the same" is held, on the material the document builds, on the
+/// shapes of the view and on the exporter's shapes of the file before and after
+void nameDiffuse(NL3D::CMaterial &m)
+{
+	if (!m.getTexture(0)) return;
+	NL3D::CMaterial::CTexEnv env;
+	env.EnvPacked = m.getTexEnvMode(0);
+	if (env.Env.SrcArg1RGB == NL3D::CMaterial::Previous) env.Env.SrcArg1RGB = NL3D::CMaterial::Diffuse;
+	if (env.Env.SrcArg1Alpha == NL3D::CMaterial::Previous) env.Env.SrcArg1Alpha = NL3D::CMaterial::Diffuse;
+	m.setTexEnvMode(0, env.EnvPacked);
+	NL3D::CMaterial::CTexEnv unused;
+	unused.setDefault();
+	for (uint stage = 1; stage < (uint)NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+		if (!m.getTexture((uint8)stage)) m.setTexEnvMode(stage, unused.EnvPacked);
+}
+
+/// Shape files with every material's first stage so named (nameDiffuse)
+std::map<std::string, std::string> diffuseNamed(const std::map<std::string, std::string> &files)
+{
+	std::map<std::string, std::string> out;
+	for (std::map<std::string, std::string>::const_iterator it = files.begin(); it != files.end(); ++it)
+	{
+		NLMISC::CSmartPtr<NL3D::IShape> shape = loadShape(it->second);
+		NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(shape.getPtr());
+		for (uint m = 0; mesh && m < mesh->getNbMaterial(); ++m)
+			nameDiffuse(mesh->getMaterial(m));
+		out[it->first] = shape ? shapeBytes(shape) : it->second;
+	}
+	return out;
+}
+
+/// The note of a save that made one material a NeL Material
+QString convertedNote(const QString &name)
+{
+	return QString("This save made '%1' a NeL Material with its Standard material under it, as 3ds Max 9 stores a NeL Material. No file the editor wrote this "
+	               "way has been opened in 3ds Max yet: open it there once before relying on it.")
+	    .arg(name);
+}
+
+/// What the hook of the tests does to a parse of the file before a conversion is made in it: the first node that holds
+/// the material loses it, so that the parse makes the conversion otherwise than the others (of a material on two nodes:
+/// with one node in place of two)
+uint32 s_HookStandard = 0;
+int s_HookParse = -1;
+void takeTheMaterialOffANode(PIPELINE::MAX::CScene *scene, int parse)
+{
+	using namespace PIPELINE::MAX;
+	using namespace PIPELINE::MAX::BUILTIN;
+	if (parse != s_HookParse) return;
+	CSceneClassContainer *container = scene->container();
+	CReferenceMaker *standard = dynamic_cast<CReferenceMaker *>(container->getByStorageIndex(s_HookStandard));
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(container->getByStorageIndex(i));
+		std::string why;
+		if (node && standard && node->material() == standard)
+		{
+			node->setMaterial(nullptr, why);
+			return;
+		}
+	}
+}
+
+void expectOnlyHoldersChanged(PIPELINE::MAX::CSceneClassContainer *container, const std::set<uint32> &changed, uint32 standardIndex, uint32 nelIndex);
+QString assignedRefusal(const QString &name);
+
+} // namespace
+
+/// A material that is on a node, in a slot of a Multi/Sub-Object, in the scene's material library and in a sample slot
+/// of the program's material editor (no file of the graphics repository has one: the plain scene of the probe
+/// H_convert_program2, which MTLED_PROBE_PLAIN names): the node, the slot and the library take the NeL Material, the
+/// sample slot goes on holding the Standard material, which the plan and the note of the save say; the file gets the
+/// class entry and the definition of the script, having no scripted object.
+TEST_F(CUTMtledDocMaxSave, AMaterialInASampleSlotIsConvertedAndTheSlotKeepsTheStandardMaterial)
+{
+	const std::string plain = toUtf8(QString::fromLocal8Bit(qgetenv("MTLED_PROBE_PLAIN")));
+	if (plain.empty() || !NLMISC::CFile::fileExists(plain))
+		GTEST_SKIP() << "MTLED_PROBE_PLAIN does not name the plain scene of the probe (the one file with a material on a node and in a sample slot)";
+	CSession session;
+	ASSERT_TRUE(init(session));
+	const std::string copy = m_Scratch.dir() + "files/plain.max";
+	ASSERT_TRUE(copyTo(plain, copy));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	TNodeId id = NoNode;
+	for (TNodeId n : doc->nodeIds())
+		if (doc->node(n)->name() == "KeepStd" && doc->node(n)->kind() == NodeStandard) id = n;
+	ASSERT_NE(NoNode, id) << "the scene has no Standard material KeepStd";
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	uint32 standardIndex = 0;
+	ASSERT_TRUE(backend->storageIndex(id, standardIndex));
+	SConvertPlan plan;
+	doc->planConvertStandard(id, plan);
+	ASSERT_TRUE(plan.Taken) << plan.Reason.toStdString();
+	ASSERT_GE(plan.Consequences.size(), 3);
+	EXPECT_EQ(plan.Consequences[0].toStdString(), "1 node and 1 slot of a Multi/Sub-Object take the NeL Material, and the scene's material library lists it in place of the "
+	                                              "Standard material. The Standard material stays in the file as the material under it.");
+	EXPECT_EQ(plan.Consequences[1].toStdString(), "The file has no NeL Material yet: it gets the definition of the NeL Material script, version 14.");
+	EXPECT_EQ(plan.Consequences[2].toStdString(), "A sample slot of the 3ds Max Material Editor shows this material and will go on showing the Standard material: edits "
+	                                              "made there will not reach the NeL Material's values. To edit the NeL Material in 3ds Max, get it from the scene "
+	                                              "into the slot there.");
+	QString error;
+	ASSERT_TRUE(doc->convertStandard(id, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	expectSaveOk(doc);
+	EXPECT_EQ(1, doc->saveNotes().count("'KeepStd' is still shown as a Standard material in a sample slot of the 3ds Max Material Editor: edits made there do not reach "
+	                                    "the NeL Material's values. To edit the NeL Material in 3ds Max, get it from the scene into the slot there."))
+	    << doc->saveNotes().join("\n").toStdString();
+	EXPECT_EQ(1, doc->saveNotes().count(convertedNote("KeepStd")));
+	{
+		// the file: the sample slot holds the Standard material, which is stored as it was with what it holds; the node, the
+		// slot of the Multi/Sub-Object and the library hold the NeL Material
+		using namespace PIPELINE::MAX;
+		using namespace PIPELINE::MAX::BUILTIN;
+		std::set<uint32> changed;
+		uint32 before = 0, after = 0, nelIndex = 0;
+		std::string why;
+		const std::string kept = m_Scratch.dir() + "files/original.max";
+		ASSERT_TRUE(keepBytes(kept, original));
+		ASSERT_TRUE(objectsStoredOtherwise(kept, copy, changed, before, after, why)) << why;
+		EXPECT_EQ(before + 10, after);
+		ASSERT_TRUE(backend->storageIndex(id, nelIndex));
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, why, true)) << why;
+		CSceneClassContainer *container = saved.scene()->container();
+		CSceneClass *standard = container->getByStorageIndex(standardIndex);
+		CSceneClass *nel = container->getByStorageIndex(nelIndex);
+		ASSERT_TRUE(dynamic_cast<CNelMaterial *>(nel));
+		uint sampleSlots = 0, nodes = 0, multis = 0, libraries = 0;
+		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		{
+			CSceneClass *object = container->getByStorageIndex(i);
+			CReferenceMaker *maker = dynamic_cast<CReferenceMaker *>(object);
+			for (uint r = 0; maker && r < maker->nbReferences(); ++r)
+			{
+				if (CReferrerIndex::isMaterialEditorSlots(object))
+				{
+					EXPECT_NE(maker->getReference(r), nel) << "a sample slot holds the NeL Material";
+					if (maker->getReference(r) == standard)
+					{
+						++sampleSlots;
+						EXPECT_FALSE(changed.count(i)) << "the object of the sample slots was rewritten";
+					}
+					continue;
+				}
+				if (maker->getReference(r) != nel) continue;
+				if (dynamic_cast<CNodeImpl *>(object)) ++nodes;
+				else if (dynamic_cast<CMultiMtl *>(object)) ++multis;
+				else if (CReferrerIndex::isMaterialLibrary(object)) ++libraries;
+			}
+		}
+		EXPECT_EQ(1u, sampleSlots);
+		EXPECT_EQ(1u, nodes);
+		EXPECT_EQ(1u, multis);
+		EXPECT_EQ(1u, libraries);
+		// the Standard material and everything stored before the objects added is as it was, but what took the NeL Material
+		expectOnlyHoldersChanged(container, changed, standardIndex, nelIndex);
+		// the file had no scripted class: it has the class entry of the NeL Material and its definition now
+		PIPELINE::MAX::CMaxDocument first;
+		ASSERT_TRUE(first.load(kept, why, true)) << why;
+		EXPECT_EQ(first.classDirectory()->entryCount() + 1, saved.classDirectory()->entryCount());
+		ASSERT_TRUE(first.config() && saved.config());
+		EXPECT_EQ(first.config()->scriptClassCount() + 1, saved.config()->scriptClassCount());
+	}
+	{
+		CSession other;
+		ASSERT_TRUE(init(other));
+		expectReloadShowsNel(other, doc, id);
+	}
+	expectUndoAllGivesOriginal(doc, original);
+	session.close(doc);
+}
+
+/// Not a test: writes the files the probe H_check_written4 opens in the program into the folder MTLED_PROBE_OUT, each with
+/// a text file that names the materials converted and the notes of the save (MTLED_PROBE_PLAIN names the plain scene of
+/// the probe H_convert_program2)
+TEST_F(CUTMtledDocMaxSave, DISABLED_WrittenConvertFilesForTheProbe)
+{
+	const std::string out = NLMISC::CPath::standardizePath(toUtf8(QString::fromLocal8Bit(qgetenv("MTLED_PROBE_OUT"))), true);
+	const std::string plain = toUtf8(QString::fromLocal8Bit(qgetenv("MTLED_PROBE_PLAIN")));
+	if (out.size() <= 1) GTEST_SKIP() << "MTLED_PROBE_OUT is not set";
+	NLMISC::CFile::createDirectoryTree(out);
+	typedef std::function<std::vector<TNodeId>(CDocument *)> TPick;
+	const auto byName = [](const char *a, const char *b) {
+		return TPick([a, b](CDocument *doc) {
+			std::vector<TNodeId> ids;
+			for (const char *name : { a, b })
+				for (TNodeId n : doc->nodeIds())
+					if (name && doc->node(n)->name() == name && doc->node(n)->kind() == NodeStandard) ids.push_back(n);
+			return ids;
+		});
+	};
+	const auto write = [&](const char *name, const std::string &source, const TPick &pick) {
+		SCOPED_TRACE(name);
+		CSession session;
+		ASSERT_TRUE(init(session));
+		const std::string copy = m_Scratch.dir() + "files/" + name + ".max";
+		ASSERT_TRUE(copyTo(source, copy)) << source;
+		CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded());
+		const std::vector<TNodeId> ids = pick(doc);
+		ASSERT_FALSE(ids.empty()) << "no material to convert";
+		QString error, text = QString("%1.max, from %2\n").arg(name, QString::fromStdString(source));
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			QStringList consequences;
+			ASSERT_TRUE(doc->convertStandard(ids[i], &error, &consequences)) << error.toStdString();
+			text += QString("converted: '%1'\n  - %2\n").arg(doc->node(ids[i])->name(), consequences.join("\n  - "));
+		}
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		expectSaveOk(doc);
+		text += "notes of the save:\n  - " + doc->saveNotes().join("\n  - ") + "\n";
+		session.close(doc);
+		ASSERT_TRUE(copyTo(copy, out + name + ".max"));
+		NLMISC::COFile file;
+		ASSERT_TRUE(file.open(out + name + ".txt"));
+		const QByteArray utf8 = text.toUtf8();
+		file.serialBuffer((uint8 *)utf8.data(), (uint)utf8.size());
+		std::cout << "  wrote " << out << name << ".max" << std::endl;
+	};
+	if (!plain.empty() && NLMISC::CFile::fileExists(plain))
+	{
+		write("plain_slot", plain, byName("KeepStd", nullptr));
+		write("plain_node", plain, byName("KeepGlass", nullptr));
+		write("plain_both", plain, byName("KeepStd", "KeepGlass"));
+	}
+	else
+		std::cout << "  MTLED_PROBE_PLAIN does not name the plain scene: the three files of it are not written" << std::endl;
+	write("nel_slot", m_Graphics + SAVE_STANDARD_MAPS, [](CDocument *doc) {
+		return std::vector<TNodeId>(1, convertible(doc, [](const SConvertPlan &plan, const CMaterialParams &before) {
+			return !plan.Params.bAlphaBlend && before.Slots[0].Kind == TexMapBitmap && before.Slots[0].Enabled;
+		}));
+	});
+	write("nel_nodes", m_Graphics + "landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max", [](CDocument *doc) {
+		std::vector<TNodeId> ids;
+		ids.push_back(convertible(doc, [](const SConvertPlan &plan, const CMaterialParams &) { return plan.Consequences[0].contains("node"); }));
+		ids.push_back(convertible(
+		    doc, [](const SConvertPlan &plan, const CMaterialParams &) { return !plan.Consequences[0].contains("node"); }, nullptr, ids[0]));
+		return ids;
+	});
+	write("alpha", m_Graphics + "stuff/tryker/vegetations/tr_tr_fleurcollier_a.max", [](CDocument *doc) {
+		return std::vector<TNodeId>(1, convertible(doc, [](const SConvertPlan &plan, const CMaterialParams &) { return plan.Params.bAlphaBlend; }));
+	});
+}
+
+/// Not a test of the suite (it runs the exporter twice per file): files of MTLED_CONVERT_FILES (paths in the graphics
+/// folder, separated by ';') converted, saved and exported. In each, the first Standard material on a node and the first
+/// that only slots hold are converted when they are opaque and without a Specular map; the exporter's shapes of the saved
+/// file are those of the file before with the texture stages as a driver draws them, the second load shows NeL Materials,
+/// and the undo of everything gives the file back byte for byte. Prints a line per file
+TEST_F(CUTMtledDocMaxSave, DISABLED_ConvertSampleOfFiles)
+{
+	const QStringList files = QString::fromLocal8Bit(qgetenv("MTLED_CONVERT_FILES")).split(';', Qt::SkipEmptyParts);
+	if (files.isEmpty()) GTEST_SKIP() << "MTLED_CONVERT_FILES is not set";
+	uint filesConverted = 0, conversions = 0, shapesCompared = 0, shapesDiffer = 0, adding = 0;
+	for (const QString &file : files)
+	{
+		SCOPED_TRACE(toUtf8(file));
+		CSession session;
+		ASSERT_TRUE(init(session));
+		std::string copy;
+		CDocument *doc = openCopy(session, toUtf8(file).c_str(), copy);
+		ASSERT_TRUE(doc);
+		const auto plain = [](const SConvertPlan &plan) { return !plan.Params.bAlphaBlend && plan.Params.iShaderType == ShaderNormal; };
+		std::vector<TNodeId> ids;
+		const TNodeId onNode = convertible(doc, [&](const SConvertPlan &plan, const CMaterialParams &) { return plain(plan) && plan.Consequences[0].contains("node"); });
+		if (onNode != NoNode) ids.push_back(onNode);
+		const TNodeId inSlot = convertible(doc, [&](const SConvertPlan &plan, const CMaterialParams &) { return plain(plan) && !plan.Consequences[0].contains("node"); });
+		if (inSlot != NoNode) ids.push_back(inSlot);
+		if (ids.empty())
+		{
+			std::cout << "  " << toUtf8(file) << ": no Standard material that takes the conversion" << std::endl;
+			session.close(doc);
+			continue;
+		}
+		const std::vector<uint8> original = bytesOf(copy);
+		std::map<std::string, std::string> before, after;
+		std::string output;
+		ASSERT_TRUE(exportedShapes(copy, m_Scratch.dir() + "export/", before, output)) << output;
+		QString error;
+		bool adds = false;
+		QStringList names;
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			QStringList consequences;
+			ASSERT_TRUE(doc->convertStandard(ids[i], &error, &consequences)) << error.toStdString();
+			names << doc->node(ids[i])->name();
+			for (const QString &line : consequences)
+				adds = adds || line.startsWith("The file has no NeL Material yet");
+		}
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		expectSaveOk(doc);
+		ASSERT_TRUE(exportedShapes(copy, m_Scratch.dir() + "export/", after, output)) << output;
+		EXPECT_EQ(before.size(), after.size());
+		EXPECT_TRUE(diffuseNamed(after) == diffuseNamed(before)) << "the exporter's shapes changed with the conversion";
+		uint differ = 0;
+		for (std::map<std::string, std::string>::const_iterator it = before.begin(); it != before.end(); ++it)
+			if (after.count(it->first) && after[it->first] != it->second) ++differ;
+		expectExportMatches(doc);
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			CSession other;
+			ASSERT_TRUE(init(other));
+			expectReloadShowsNel(other, doc, ids[i]);
+		}
+		expectUndoAllGivesOriginal(doc, original);
+		std::cout << "  " << toUtf8(file) << ": converted '" << toUtf8(names.join("', '")) << "'" << (adds ? ", the file got the class entry and the definition" : "") << "; "
+		          << before.size() << " shapes exported before and after, " << differ << " differ, in the settings of the texture stages alone" << std::endl;
+		++filesConverted;
+		conversions += (uint)ids.size();
+		shapesCompared += (uint)before.size();
+		shapesDiffer += differ;
+		adding += adds ? 1 : 0;
+		session.close(doc);
+	}
+	std::cout << "  sample: " << files.size() << " files, " << filesConverted << " with a conversion, " << conversions << " conversions, " << adding
+	          << " files that got the class entry and the definition, " << shapesCompared << " shapes compared, " << shapesDiffer << " differ" << std::endl;
+}
+
+/// Not a test: what the conversion would do with every Standard material of the files of MTLED_CONVERT_FILES (paths in
+/// the graphics folder, separated by ';'), for choosing the files of the tests below
+TEST_F(CUTMtledDocMaxSave, DISABLED_ConvertPlansOfFiles)
+{
+	const QStringList files = QString::fromLocal8Bit(qgetenv("MTLED_CONVERT_FILES")).split(';', Qt::SkipEmptyParts);
+	if (files.isEmpty()) GTEST_SKIP() << "MTLED_CONVERT_FILES is not set";
+	CSession session;
+	ASSERT_TRUE(init(session));
+	for (const QString &file : files)
+	{
+		std::string copy;
+		CDocument *doc = openCopy(session, toUtf8(file).c_str(), copy);
+		if (!doc) continue;
+		std::cout << "  " << toUtf8(file) << std::endl;
+		for (TNodeId n : doc->nodeIds())
+		{
+			const CMaterialNode *m = doc->node(n);
+			if (m->kind() != NodeStandard) continue;
+			SConvertPlan plan;
+			doc->planConvertStandard(n, plan);
+			uint shapes = 0;
+			for (int s : doc->shapesUsing(n))
+				if (doc->shapes()[s].Shape && !doc->shapes()[s].Skinned) ++shapes;
+			std::cout << "    '" << toUtf8(m->name()) << "' shapes=" << shapes << " diffuse=" << (int)m->params().Slots[0].Kind << (m->params().Slots[0].Enabled ? "on" : "off")
+			          << " specular=" << (int)m->params().Slots[1].Kind << (m->params().Slots[1].Enabled ? "on" : "off") << " opacitymap=" << m->params().OpacityMap.Present
+			          << (m->params().OpacityMap.Enabled ? "on" : "off") << " opacity=" << m->params().pOpacity;
+			if (plan.Taken)
+				std::cout << " TAKEN blend=" << plan.Params.bAlphaBlend << " shader=" << plan.Params.iShaderType << " | " << plan.Consequences.join(" | ").toStdString() << std::endl;
+			else
+				std::cout << " refused: " << plan.Reason.left(150).toStdString() << std::endl;
+		}
+		session.close(doc);
+	}
+}
+
+/// A Standard material with a Diffuse map, opaque, without a Specular map that is switched on: the rules of the conversion
+/// change nothing the export makes of it. The view builds the shapes from a NeL Material and they are the ones it built
+/// from the Standard material; the saved file has ten objects more, every object it had is as it was but what held the
+/// material, the exporter's shapes of the saved file are those of the file before, a second load shows a NeL Material
+/// with the same parameters, and the undo of the conversion, after the save, gives the file back byte for byte.
+TEST_F(CUTMtledDocMaxSave, AStandardMaterialIsMadeANelMaterial)
+{
+	const char *files[] = { SAVE_STANDARD_MAPS, "interfaces/anims_max/cp_zo_hom_view_face.max", SAVE_STATIC };
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = nullptr;
+	TNodeId id = NoNode;
+	std::vector<int> shapes;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && id == NoNode; ++f)
+	{
+		doc = openCopy(session, files[f], copy);
+		ASSERT_TRUE(doc);
+		id = convertible(
+		    doc,
+		    [](const SConvertPlan &plan, const CMaterialParams &before) {
+			    return !plan.Params.bAlphaBlend && plan.Params.iShaderType == ShaderNormal && before.Slots[0].Kind == TexMapBitmap && before.Slots[0].Enabled;
+		    },
+		    &shapes);
+		if (id == NoNode)
+			session.close(doc);
+		else
+			std::cout << "  " << files[f] << ": Standard material '" << toUtf8(doc->node(id)->name()) << "' on " << shapes.size() << " shape(s)" << std::endl;
+	}
+	ASSERT_NE(NoNode, id) << "none of the files has an opaque Standard material with a Diffuse Bitmap on a mesh that takes the conversion";
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	const QString name = doc->node(id)->name();
+	const CMaterialParams standard = doc->node(id)->params();
+	uint32 standardIndex = 0;
+	ASSERT_TRUE(backend->storageIndex(id, standardIndex));
+	std::map<std::string, std::string> exportedBefore;
+	std::string output;
+	ASSERT_TRUE(exportedShapes(copy, m_Scratch.dir() + "export/", exportedBefore, output)) << output;
+	const std::map<std::string, std::string> viewBefore = shapeFiles(doc, shapes);
+	NL3D::CMaterial builtBefore;
+	ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, builtBefore));
+
+	// the plan says what the edit makes, and the edit makes it
+	SConvertPlan plan;
+	doc->planConvertStandard(id, plan);
+	ASSERT_TRUE(plan.Taken) << plan.Reason.toStdString();
+	for (const QString &line : plan.Consequences)
+		std::cout << "  - " << line.toStdString() << std::endl;
+	EXPECT_EQ(MaterialNel, plan.Params.Kind);
+	EXPECT_EQ(14u, plan.Params.Version);
+	EXPECT_EQ(standard.cDiffuse, plan.Params.cDiffuse);
+	EXPECT_EQ(standard.Slots[0].File, plan.Params.Slots[0].File);
+	ASSERT_FALSE(plan.Consequences.isEmpty());
+	EXPECT_TRUE(plan.Consequences[0].contains("the NeL Material") && plan.Consequences[0].endsWith("The Standard material stays in the file as the material under it."))
+	    << plan.Consequences[0].toStdString();
+	const int steps = doc->undoStack()->count();
+	QString error;
+	QStringList said;
+	ASSERT_TRUE(doc->convertStandard(id, &error, &said)) << error.toStdString();
+	EXPECT_EQ(plan.Consequences, said);
+	EXPECT_EQ(steps + 1, doc->undoStack()->count());
+	EXPECT_EQ(NodeNel, doc->node(id)->kind());
+	EXPECT_TRUE(doc->node(id)->params() == plan.Params);
+	EXPECT_EQ(name, doc->node(id)->name());
+	EXPECT_TRUE(doc->isDirty());
+	// it is a NeL Material now: what only a NeL Material has takes edits, and it is not converted again
+	EXPECT_TRUE(doc->canEditParam(id, CParamKey(P_bAlphaBlend), &error)) << error.toStdString();
+	EXPECT_TRUE(backend->unwritableChanges(*doc).isEmpty()) << backend->unwritableChanges(*doc).join("\n").toStdString();
+	EXPECT_FALSE(doc->convertStandard(id, &error));
+	uint32 nelIndex = 0;
+	ASSERT_TRUE(backend->storageIndex(id, nelIndex));
+	EXPECT_NE(standardIndex, nelIndex);
+
+	// the view: the shapes are built from a NeL Material by the export's own path, and are those of the Standard material
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(dynamic_cast<PIPELINE::MAX::BUILTIN::CNelMaterial *>(backend->sceneMaterial(id))) << "the scene of the view holds no NeL Material for the material";
+	NL3D::CMaterial builtAfter;
+	ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, builtAfter));
+	// (the one setting the script's preset gives a material with a texture another value for: the plan says it)
+	const bool firstStage = materialBytes(builtAfter) != materialBytes(builtBefore);
+	EXPECT_EQ(firstStage, plan.Consequences.contains(s_FirstStage)) << plan.Consequences.join("\n").toStdString();
+	NL3D::CMaterial named = builtBefore, namedAfter = builtAfter;
+	nameDiffuse(named);
+	nameDiffuse(namedAfter);
+	EXPECT_TRUE(materialBytes(namedAfter) == materialBytes(named)) << "the material the document builds changed with the conversion:\n  " << materialWords(builtBefore)
+	                                                               << "\n  " << materialWords(builtAfter);
+	EXPECT_EQ(firstStage, shapeFiles(doc, shapes) != viewBefore);
+	EXPECT_TRUE(diffuseNamed(shapeFiles(doc, shapes)) == diffuseNamed(viewBefore)) << "the view's shapes changed with the conversion";
+	const std::map<std::string, std::string> viewAfter = shapeFiles(doc, shapes);
+
+	// taken back before a save, and made again
+	doc->undoStack()->undo();
+	EXPECT_EQ(NodeStandard, doc->node(id)->kind());
+	EXPECT_TRUE(doc->node(id)->params() == standard);
+	EXPECT_TRUE(doc->canEdit(id));
+	uint32 index = 0;
+	ASSERT_TRUE(backend->storageIndex(id, index));
+	EXPECT_EQ(standardIndex, index);
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(dynamic_cast<PIPELINE::MAX::BUILTIN::CStdMat2 *>(backend->sceneMaterial(id)));
+	EXPECT_TRUE(shapeFiles(doc, shapes) == viewBefore);
+	doc->undoStack()->redo();
+	EXPECT_EQ(NodeNel, doc->node(id)->kind());
+	ASSERT_TRUE(backend->storageIndex(id, index));
+	EXPECT_EQ(nelIndex, index);
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(shapeFiles(doc, shapes) == viewAfter);
+
+	// saved: the note of the conversion, once
+	expectSaveOk(doc);
+	EXPECT_EQ(1, doc->saveNotes().count(convertedNote(name))) << doc->saveNotes().join("\n").toStdString();
+	// the file: ten objects more, the last of them the NeL Material over the Standard material; every object it had is
+	// stored as it was but what held the material
+	{
+		using namespace PIPELINE::MAX;
+		using namespace PIPELINE::MAX::BUILTIN;
+		std::set<uint32> changed;
+		uint32 before = 0, after = 0;
+		std::string why;
+		const std::string kept = m_Scratch.dir() + "files/original.max";
+		ASSERT_TRUE(keepBytes(kept, original));
+		ASSERT_TRUE(objectsStoredOtherwise(kept, copy, changed, before, after, why)) << why;
+		EXPECT_EQ(before + 10, after);
+		EXPECT_EQ(before - 1 + 9, nelIndex);
+		PIPELINE::MAX::CMaxDocument saved;
+		ASSERT_TRUE(saved.load(copy, why, true)) << why;
+		CSceneClassContainer *container = saved.scene()->container();
+		CNelMaterial *nel = dynamic_cast<CNelMaterial *>(container->getByStorageIndex(nelIndex));
+		ASSERT_TRUE(nel);
+		EXPECT_EQ(nel->delegate(), container->getByStorageIndex(standardIndex));
+		EXPECT_EQ(14u, nel->scriptVersion());
+		EXPECT_FALSE(changed.empty());
+		expectOnlyHoldersChanged(container, changed, standardIndex, nelIndex);
+	}
+	// the exporter's shapes of the saved file are those of the file before, and the view's
+	std::map<std::string, std::string> exportedAfter;
+	ASSERT_TRUE(exportedShapes(copy, m_Scratch.dir() + "export/", exportedAfter, output)) << output;
+	EXPECT_FALSE(exportedBefore.empty());
+	EXPECT_EQ(firstStage, exportedAfter != exportedBefore);
+	{
+		const std::map<std::string, std::string> before = diffuseNamed(exportedBefore), after = diffuseNamed(exportedAfter);
+		EXPECT_EQ(before.size(), after.size());
+		uint differ = 0;
+		for (std::map<std::string, std::string>::const_iterator it = exportedBefore.begin(); it != exportedBefore.end(); ++it)
+		{
+			std::map<std::string, std::string>::const_iterator now = exportedAfter.find(it->first);
+			ASSERT_TRUE(now != exportedAfter.end()) << it->first << " is not exported any more";
+			if (now->second != it->second) ++differ;
+			EXPECT_TRUE(after.find(it->first)->second == before.find(it->first)->second) << it->first << ": the exporter's shape changed with the conversion";
+		}
+		std::cout << "  exporter: " << exportedBefore.size() << " shape files before and after, " << differ << " differ, in the settings of the texture stages alone"
+		          << std::endl;
+	}
+	expectExportMatches(doc);
+	// a second load shows a NeL Material with the same parameters
+	{
+		CSession other;
+		ASSERT_TRUE(init(other));
+		expectReloadShowsNel(other, doc, id);
+	}
+
+	// an edit of the NeL Material, saved in the same session: the conversion is written again and not said again
+	ASSERT_TRUE(doc->setParam(id, CParamKey(P_bUnlighted), CParamValue::fromBool(!plan.Params.bUnlighted), 0, &error)) << error.toStdString();
+	expectSaveOk(doc);
+	EXPECT_EQ(0, doc->saveNotes().count(convertedNote(name)));
+	{
+		CSession other;
+		ASSERT_TRUE(init(other));
+		expectReloadShowsNel(other, doc, id);
+	}
+
+	// taken back after the saves: the Standard material again, and the file as it was
+	expectUndoAllGivesOriginal(doc, original);
+	EXPECT_EQ(NodeStandard, doc->node(id)->kind());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(dynamic_cast<PIPELINE::MAX::BUILTIN::CStdMat2 *>(backend->sceneMaterial(id)));
+	EXPECT_TRUE(shapeFiles(doc, shapes) == viewBefore);
+	session.close(doc);
+}
+
+/// The rules of the script where they change what the export makes: a material the Standard path alpha tests is alpha
+/// blended as a NeL Material, which the plan and the note of the save say; a Specular map that is switched on makes
+/// the shader Specular with the map as the second texture. The material the document builds is the exporter's of the
+/// saved file, and a second load reads the same parameters.
+TEST_F(CUTMtledDocMaxSave, AConvertedMaterialFollowsTheRulesOfTheScript)
+{
+	const char *files[] = { "stuff/tryker/vegetations/tr_tr_fleurcollier_a.max", SAVE_STANDARD_MAPS, "stuff/zorai/agents/actors/female/animation/anims/zo_hof_fus_course.max",
+		"stuff/zorai/agents/actors/female/animation/anims/zo_hof_sit_init.max", "sfx/meshtoparticle/flymesh.max", "sfx/3dsmax_projects/varynx_shootimpact.max" };
+	bool alpha = false, specular = false;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && !(alpha && specular); ++f)
+	{
+		CSession session;
+		ASSERT_TRUE(init(session));
+		std::string copy;
+		CDocument *doc = openCopy(session, files[f], copy);
+		ASSERT_TRUE(doc);
+		const std::vector<uint8> original = bytesOf(copy);
+		QString error;
+		std::vector<TNodeId> converted;
+		if (!alpha)
+		{
+			// (a material the Standard path alpha tests: the note of the save is held then)
+			TNodeId id = NoNode;
+			for (TNodeId n : doc->nodeIds())
+			{
+				if (id != NoNode || doc->node(n)->kind() != NodeStandard) continue;
+				SConvertPlan taken;
+				doc->planConvertStandard(n, taken);
+				NL3D::CMaterial built;
+				if (taken.Taken && taken.Params.bAlphaBlend && doc->buildMaterial(n, TexturesAsExported, built) && built.getAlphaTest()) id = n;
+			}
+			if (id != NoNode)
+			{
+				const QString name = doc->node(id)->name();
+				NL3D::CMaterial before, after;
+				ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, before));
+				SConvertPlan plan;
+				doc->planConvertStandard(id, plan);
+				const QString said = before.getAlphaTest() ? QString("'%1' is alpha tested as a Standard material and will be alpha blended as a NeL Material, as the "
+				                                                     "NeL Material script converts it: check it in the view.")
+				                                                 .arg(name)
+				                                           : QString("'%1' is not alpha tested as a Standard material and will be alpha blended as a NeL Material (its "
+				                                                     "opacity is below 100, or it has an Opacity map), as the NeL Material script converts it: check "
+				                                                     "it in the view.")
+				                                                 .arg(name);
+				EXPECT_TRUE(plan.Consequences.contains(said)) << plan.Consequences.join("\n").toStdString();
+				ASSERT_TRUE(doc->convertStandard(id, &error)) << error.toStdString();
+				ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+				ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, after));
+				EXPECT_TRUE(after.getBlend());
+				EXPECT_FALSE(after.getAlphaTest());
+				expectSaveOk(doc);
+				const QString note = QString("'%1' was alpha tested as a Standard material and is alpha blended as a NeL Material, as the NeL Material script "
+				                             "converts it: check it in the view.")
+				                         .arg(name);
+				EXPECT_TRUE(before.getAlphaTest());
+				EXPECT_EQ(1, doc->saveNotes().count(note)) << doc->saveNotes().join("\n").toStdString();
+				std::cout << "  " << files[f] << ": '" << toUtf8(name) << "' alpha " << (before.getAlphaTest() ? "tested" : "opaque") << " before, blended after" << std::endl;
+				alpha = true;
+				converted.push_back(id);
+			}
+		}
+		if (!specular)
+		{
+			// a Specular map that is switched on; one the file has switched off is switched on here, in place and not saved:
+			// the conversion follows the switch the document has, in every copy of the file the editor holds
+			const TNodeId id = convertible(doc, [](const SConvertPlan &, const CMaterialParams &before) { return before.Slots[1].Kind != TexMapNone; });
+			if (id != NoNode)
+			{
+				if (!doc->node(id)->params().Slots[1].Enabled)
+				{
+					SConvertPlan off;
+					doc->planConvertStandard(id, off);
+					EXPECT_EQ(ShaderNormal, off.Params.iShaderType);
+					EXPECT_EQ(TexMapNone, off.Params.Slots[1].Kind);
+					ASSERT_TRUE(doc->setParam(id, CParamKey(enableSlotParam(1)), CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+					std::cout << "  (its Specular map is switched on here, in place)" << std::endl;
+				}
+				const CMaterialParams before = doc->node(id)->params();
+				SConvertPlan plan;
+				doc->planConvertStandard(id, plan);
+				ASSERT_TRUE(plan.Taken) << plan.Reason.toStdString();
+				EXPECT_EQ(ShaderSpecular, plan.Params.iShaderType);
+				EXPECT_TRUE(plan.Consequences.contains("The shader will be Specular with the Specular map as its second texture; of a Standard material the export "
+				                                       "uses that shader without the map."))
+				    << plan.Consequences.join("\n").toStdString();
+				EXPECT_NE(TexMapNone, plan.Params.Slots[1].Kind);
+				EXPECT_TRUE(plan.Params.Slots[1].Enabled);
+				EXPECT_EQ(before.Slots[1].File, plan.Params.Slots[1].File);
+				ASSERT_TRUE(doc->convertStandard(id, &error)) << error.toStdString();
+				ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+				expectSaveOk(doc);
+				std::cout << "  " << files[f] << ": '" << toUtf8(doc->node(id)->name()) << "' with a Specular map" << std::endl;
+				specular = true;
+				converted.push_back(id);
+			}
+		}
+		if (!converted.empty())
+		{
+			expectExportMatches(doc);
+			for (size_t i = 0; i < converted.size(); ++i)
+			{
+				CSession other;
+				ASSERT_TRUE(init(other));
+				expectReloadShowsNel(other, doc, converted[i]);
+			}
+			expectUndoAllGivesOriginal(doc, original);
+		}
+		session.close(doc);
+	}
+	EXPECT_TRUE(alpha) << "none of the files has a Standard material that is alpha tested and the conversion makes alpha blended";
+	// (no Standard material of the graphics repository that is no part of a NeL Material has a Specular map: the census of
+	// the conversion over its 8,636 files finds none; the rule is then held by the tests of the library and of the rules)
+	if (!specular) std::cout << "  no file of the list has a Standard material with a Specular map: the Specular rule is not exercised here" << std::endl;
+}
+
+/// Two conversions in one file, one of them of a material that only slots of a Multi/Sub-Object hold: the objects of
+/// each are in the file in the order the conversions were made, a second load reads both, and they are taken back one
+/// by one, each save writing the file as loaded with the conversions that are left.
+TEST_F(CUTMtledDocMaxSave, ConversionsAreMadeInTheirOrderAndTakenBackOneByOne)
+{
+	// (small files first: the exporter runs on the file before and after)
+	const char *files[] = { "interfaces/anims_max/cp_zo_hom_view_face.max", "landscape/ligo/lacustre/max/transition-bassin-peek.max",
+		"landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max" };
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = nullptr;
+	TNodeId first = NoNode, second = NoNode;
+	// (both opaque and without a Specular map, so that the export makes of them what it made before, but for the name of
+	// the second argument of the first stage of one that has a texture)
+	const auto onNode = [](const SConvertPlan &plan, const CMaterialParams &) {
+		return plan.Consequences[0].contains("node") && !plan.Params.bAlphaBlend && plan.Params.iShaderType == ShaderNormal;
+	};
+	const auto inSlot = [](const SConvertPlan &plan, const CMaterialParams &) {
+		return plan.Consequences[0].contains("Multi/Sub-Object") && !plan.Consequences[0].contains("node") && !plan.Params.bAlphaBlend
+		    && plan.Params.iShaderType == ShaderNormal;
+	};
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && second == NoNode; ++f)
+	{
+		doc = openCopy(session, files[f], copy);
+		ASSERT_TRUE(doc);
+		first = convertible(doc, onNode);
+		second = first != NoNode ? convertible(doc, inSlot, nullptr, first) : NoNode;
+		if (second == NoNode)
+			session.close(doc);
+		else
+			std::cout << "  " << files[f] << ": '" << toUtf8(doc->node(first)->name()) << "' (on nodes) and '" << toUtf8(doc->node(second)->name()) << "' (in slots)"
+			          << std::endl;
+	}
+	ASSERT_NE(NoNode, second) << "none of the files has a Standard material on a node and one in slots of a Multi/Sub-Object that take the conversion";
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	std::string why, output;
+	std::map<std::string, std::string> exportedBefore, exportedAfter;
+	ASSERT_TRUE(exportedShapes(copy, m_Scratch.dir() + "export/", exportedBefore, output)) << output;
+	const std::string kept = m_Scratch.dir() + "files/original.max";
+	ASSERT_TRUE(keepBytes(kept, original));
+	QString error;
+	ASSERT_TRUE(doc->convertStandard(first, &error)) << error.toStdString();
+	// (the plan of the second is made with the first in effect)
+	ASSERT_TRUE(doc->convertStandard(second, &error)) << error.toStdString();
+	uint32 firstIndex = 0, secondIndex = 0;
+	ASSERT_TRUE(backend->storageIndex(first, firstIndex) && backend->storageIndex(second, secondIndex));
+	EXPECT_EQ(firstIndex + 10, secondIndex);
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	expectSaveOk(doc);
+	const QString both = QString("This save made 2 materials NeL Materials ('%1', '%2') with their Standard materials under them, as 3ds Max 9 stores a NeL "
+	                             "Material. No file the editor wrote this way has been opened in 3ds Max yet: open it there once before relying on it.")
+	                         .arg(doc->node(first)->name(), doc->node(second)->name());
+	EXPECT_EQ(1, doc->saveNotes().count(both)) << doc->saveNotes().join("\n").toStdString();
+	std::set<uint32> changed;
+	uint32 before = 0, after = 0;
+	ASSERT_TRUE(objectsStoredOtherwise(kept, copy, changed, before, after, why)) << why;
+	EXPECT_EQ(before + 20, after);
+	// the exporter's shapes of the saved file are those of the file before, every one of them
+	ASSERT_TRUE(exportedShapes(copy, m_Scratch.dir() + "export/", exportedAfter, output)) << output;
+	EXPECT_FALSE(exportedBefore.empty());
+	EXPECT_TRUE(diffuseNamed(exportedAfter) == diffuseNamed(exportedBefore)) << "the exporter's shapes changed with the two conversions";
+	expectExportMatches(doc);
+	{
+		CSession other;
+		ASSERT_TRUE(init(other));
+		expectReloadShowsNel(other, doc, first);
+		expectReloadShowsNel(other, doc, second);
+	}
+	// the last one taken back: the file as loaded with the first
+	doc->undoStack()->undo();
+	EXPECT_EQ(NodeStandard, doc->node(second)->kind());
+	EXPECT_EQ(NodeNel, doc->node(first)->kind());
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	expectSaveOk(doc);
+	changed.clear();
+	ASSERT_TRUE(objectsStoredOtherwise(kept, copy, changed, before, after, why)) << why;
+	EXPECT_EQ(before + 10, after);
+	{
+		CSession other;
+		ASSERT_TRUE(init(other));
+		expectReloadShowsNel(other, doc, first);
+		// (the second is a Standard material of the file again, under its own id)
+		CDocument *reloaded = other.open(doc->path(), OpenBlocking);
+		ASSERT_TRUE(reloaded && reloaded->isLoaded());
+		ASSERT_TRUE(reloaded->node(second));
+		EXPECT_EQ(NodeStandard, reloaded->node(second)->kind());
+		other.close(reloaded);
+	}
+	// and the first: the file as it was
+	expectUndoAllGivesOriginal(doc, original);
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	session.close(doc);
+}
+
+/// What the conversion is refused for, each with the reason and the way to a NeL Material: a material that is one
+/// already, a material nothing of the scene holds (the sample slots of the program's material editor show it), a
+/// material another kind of object uses.
+TEST_F(CUTMtledDocMaxSave, WhatAMaterialIsNotMadeANelMaterialFor)
+{
+	const QString way = " Make it one in 3ds Max: in its Material Editor, change the type from Standard to NeL Material and keep the old material as sub-material.";
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	QString error;
+	{
+		CDocument *doc = openCopy(session, SAVE_STATIC, copy);
+		ASSERT_TRUE(doc);
+		EXPECT_TRUE(doc->capabilities().CanConvertStandard);
+		bool nel = false, unused = false;
+		for (TNodeId n : doc->nodeIds())
+		{
+			const CMaterialNode *m = doc->node(n);
+			SConvertPlan plan;
+			doc->planConvertStandard(n, plan);
+			if (m->kind() == NodeNel && !nel)
+			{
+				nel = true;
+				EXPECT_FALSE(plan.Taken);
+				EXPECT_EQ(plan.Reason, "Only a material of another class than the NeL Material is converted.");
+				EXPECT_FALSE(doc->convertStandard(n, &error));
+				EXPECT_EQ(error, plan.Reason);
+			}
+			if (m->kind() == NodeStandard && doc->parents(n).empty() && doc->shapesUsing(n).empty() && !plan.Taken && !unused
+			    && plan.Reason.contains("no node and no slot"))
+			{
+				unused = true;
+				EXPECT_EQ(plan.Reason, QString("'%1' is not made a NeL Material here: no node and no slot of a Multi/Sub-Object holds the material: a NeL Material "
+				                               "nothing uses is one 3ds Max does not keep.")
+				                           .arg(m->name())
+				        + way);
+				const int steps = doc->undoStack()->count();
+				EXPECT_FALSE(doc->convertStandard(n, &error));
+				EXPECT_EQ(error, plan.Reason);
+				EXPECT_EQ(steps, doc->undoStack()->count());
+				EXPECT_EQ(NodeStandard, doc->node(n)->kind());
+			}
+		}
+		EXPECT_TRUE(nel) << "the file has no NeL Material";
+		EXPECT_TRUE(unused) << "the file has no Standard material that only the sample slots hold";
+		EXPECT_FALSE(doc->isDirty());
+		session.close(doc);
+	}
+	{
+		// a material the parameter block of an Unwrap UVW modifier uses: the holder is named
+		const char *files[] = { "interfaces/anims_max/cp_fy_hom_view_face.max", "interfaces/anims_max/cp_hom_select.max", "interfaces/anims_max/cp_ma_hof_view_face.max" };
+		bool found = false;
+		for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && !found; ++f)
+		{
+			CDocument *doc = openCopy(session, files[f], copy);
+			ASSERT_TRUE(doc);
+			for (TNodeId n : doc->nodeIds())
+			{
+				SConvertPlan plan;
+				doc->planConvertStandard(n, plan);
+				if (doc->node(n)->kind() != NodeStandard || plan.Taken || !plan.Reason.contains("Unwrap UVW")) continue;
+				found = true;
+				// (named with the node whose modifier it is, which the window lists)
+				bool named = false;
+				for (TSceneNodeId s : doc->sceneNodeIds())
+					named = named
+					    || plan.Reason
+					        == QString("'%1' is not made a NeL Material here: it is also used by Unwrap UVW on the node '%2', which the edit does not change.")
+					                .arg(doc->node(n)->name(), doc->sceneNode(s)->Name)
+					            + way;
+				EXPECT_TRUE(named) << plan.Reason.toStdString();
+				EXPECT_FALSE(doc->convertStandard(n, &error));
+				EXPECT_EQ(error, plan.Reason);
+				break;
+			}
+			session.close(doc);
+		}
+		EXPECT_TRUE(found) << "none of the files has a Standard material an Unwrap UVW modifier uses";
+	}
+}
+
+/// The three parses the editor holds of a file take a conversion the same way, or it is refused: a parse that is made
+/// to differ (the hook of the tests takes the material, which two nodes hold, off one of them there) makes the conversion
+/// with one node, which is held against the record of the file as loaded and taken off again; the message says that
+/// the editor's own state is inconsistent and what differs, and nothing is written. For the scene of the view: the rebuild fails, a
+/// save is refused and no further conversion is made until the conversion is taken back. For the parse of a save: the
+/// save is refused, the file stays as it was.
+TEST_F(CUTMtledDocMaxSave, AParseThatTakesAConversionOtherwiseRefusesIt)
+{
+	const char *files[] = { SAVE_STATIC, "stuff/fyros/decors/constructions/fy_cn_smokehouse.max", "sfx/meshtoparticle/beama.max", SAVE_MULTI_SUB };
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = nullptr;
+	TNodeId id = NoNode;
+	std::vector<int> shapes;
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && id == NoNode; ++f)
+	{
+		doc = openCopy(session, files[f], copy);
+		ASSERT_TRUE(doc);
+		id = convertible(doc, [](const SConvertPlan &plan, const CMaterialParams &) { return plan.Consequences[0].startsWith("2 nodes take the NeL Material"); }, &shapes);
+		if (id == NoNode) session.close(doc);
+	}
+	ASSERT_NE(NoNode, id) << "none of the files has a Standard material on two nodes that takes the conversion";
+	CMaxBackend *backend = maxBackend(doc);
+	const std::vector<uint8> original = bytesOf(copy);
+	const QString name = doc->node(id)->name();
+	ASSERT_TRUE(backend->storageIndex(id, s_HookStandard));
+	QString error;
+	struct SHookOff
+	{
+		~SHookOff()
+		{
+			s_HookParse = -1;
+			CMaxBackend::setConversionHookForTests(nullptr);
+		}
+	} hookOff;
+	CMaxBackend::setConversionHookForTests(takeTheMaterialOffANode);
+
+	// the scene of the view
+	s_HookParse = 1;
+	ASSERT_TRUE(doc->convertStandard(id, &error)) << error.toStdString();
+	EXPECT_FALSE(doc->flushRebuild(&error));
+	EXPECT_EQ(error.toStdString(), "The editor's own state is inconsistent (the view's copy of the file does not take the conversion of '" + toUtf8(name) + "' as the file took it (it differs in the nodes that held the material (2 and 1))): nothing was changed in the file. Reload the file to go on; the edits "
+	                                                                                                                                                        "made since it was last saved are lost. The view was left as it was: undoing the conversion also brings it back in step.");
+	EXPECT_TRUE(dynamic_cast<PIPELINE::MAX::BUILTIN::CStdMat2 *>(backend->sceneMaterial(id))) << "the scene of the view does not hold the Standard material any more";
+	s_HookParse = -1;
+	EXPECT_NE(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error));
+	EXPECT_TRUE(error.startsWith("Nothing was written: The editor's own state is inconsistent (")) << error.toStdString();
+	EXPECT_TRUE(bytesOf(copy) == original);
+	{
+		const TNodeId other = [&]() {
+			for (TNodeId n : doc->nodeIds())
+				if (n != id && doc->node(n)->kind() == NodeStandard) return n;
+			return (TNodeId)NoNode;
+		}();
+		if (other != NoNode)
+		{
+			SConvertPlan plan;
+			doc->planConvertStandard(other, plan);
+			EXPECT_FALSE(plan.Taken);
+			EXPECT_TRUE(plan.Reason.startsWith("The editor's own state is inconsistent (")) << plan.Reason.toStdString();
+		}
+	}
+	// taken back: the three are in step again
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_FALSE(doc->isDirty());
+
+	// The material given to one more node, an assignment no save has written: the conversion follows the nodes of the file as
+	// loaded, so it is refused until the file is opened again (the plan would count two nodes where the window shows three)
+	{
+		TSceneNodeId extra = NoSceneNode;
+		for (TSceneNodeId s : doc->sceneNodeIds())
+			if (extra == NoSceneNode && doc->sceneNode(s)->Material != id && doc->canAssignMaterial(s, -1, id)) extra = s;
+		ASSERT_NE(NoSceneNode, extra) << "no other node of the file takes the material";
+		ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, extra), id, -1, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_FALSE(doc->convertStandard(id, &error));
+		EXPECT_EQ(error.toStdString(), assignedRefusal(name).toStdString());
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	}
+
+	// the parse of a save
+	ASSERT_TRUE(doc->convertStandard(id, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	s_HookParse = 2;
+	EXPECT_NE(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error));
+	EXPECT_EQ(error.toStdString(), "Nothing was written: The editor's own state is inconsistent (the file as it was loaded does not take the conversion of '" + toUtf8(name) + "' as it took it when the conversion was made (it differs in the nodes that held the material (2 and 1))): nothing was changed in the file. Reload the "
+	                                                                                                                                                                           "file to go on; the edits made since it was last saved are lost.");
+	EXPECT_TRUE(bytesOf(copy) == original);
+	EXPECT_TRUE(doc->isDirty());
+	// without the difference the same document saves
+	s_HookParse = -1;
+	expectSaveOk(doc);
+	{
+		CSession other;
+		ASSERT_TRUE(init(other));
+		expectReloadShowsNel(other, doc, id);
+	}
+	expectUndoAllGivesOriginal(doc, original);
+	session.close(doc);
+}
+
+namespace {
+
+/// Files with Standard materials that take the conversion: on nodes, on one node, in slots, with a Diffuse Bitmap
+const char *const s_ConvertFiles[] = { "interfaces/anims_max/cp_zo_hom_view_face.max", SAVE_STANDARD_MAPS, "stuff/fyros/decors/constructions/fy_cn_smokehouse.max",
+	"sfx/meshtoparticle/beama.max", SAVE_MULTI_SUB, "landscape/ligo/lacustre/max/transition-bassin-peek.max", "landscape/ligo/desert/max/zonematerial-converted-1_mz_city.max" };
+
+/// The refusal of the conversion of a material for a reason of the file, with the way to a NeL Material in the program
+QString refusalOf(const QString &name, const QString &why)
+{
+	return QString("'%1' is not made a NeL Material here: %2. Make it one in 3ds Max: in its Material Editor, change the type from Standard to NeL Material "
+	               "and keep the old material as sub-material.")
+	    .arg(name, why);
+}
+
+/// The refusal of the conversion of a material put on nodes or taken off nodes in the session
+QString assignedRefusal(const QString &name)
+{
+	return QString("'%1' is not made a NeL Material here yet: it was put on nodes or taken off nodes since the file was loaded, and the conversion follows "
+	               "the nodes the file holds it on. Save the file, close it and open it again, then convert it.")
+	    .arg(name);
+}
+
+/// The objects a material is made of in a file: its references and theirs (its blocks, its shader, its maps and theirs)
+void partsOf(PIPELINE::MAX::CSceneClassContainer *container, PIPELINE::MAX::CSceneClass *object, std::set<uint32> &out, uint depth = 0)
+{
+	PIPELINE::MAX::BUILTIN::CReferenceMaker *maker = dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(object);
+	for (uint r = 0; maker && r < maker->nbReferences(); ++r)
+	{
+		uint32 index = 0;
+		PIPELINE::MAX::CSceneClass *part = maker->getReference(r);
+		if (part && container->findStorageIndex(part, index) && out.insert(index).second && depth < 4)
+			partsOf(container, part, out, depth + 1);
+	}
+}
+
+/// Of a file saved with a conversion, the objects stored otherwise than in the file before (objectsStoredOtherwise) are only
+/// what holds the NeL Material: a node, a Multi/Sub-Object, the scene's material library, the parameter block of a
+/// Multi/Sub-Object that lists it. The Standard material and every object it is made of are stored as they were, chunk for
+/// chunk
+void expectOnlyHoldersChanged(PIPELINE::MAX::CSceneClassContainer *container, const std::set<uint32> &changed, uint32 standardIndex, uint32 nelIndex)
+{
+	using namespace PIPELINE::MAX;
+	using namespace PIPELINE::MAX::BUILTIN;
+	CSceneClass *nel = container->getByStorageIndex(nelIndex);
+	std::set<uint32> parts;
+	parts.insert(standardIndex);
+	partsOf(container, container->getByStorageIndex(standardIndex), parts);
+	for (std::set<uint32>::const_iterator it = parts.begin(); it != parts.end(); ++it)
+		EXPECT_FALSE(changed.count(*it)) << "object " << *it << " of the Standard material was rewritten";
+	std::set<const CSceneClass *> listing;
+	for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+	{
+		const CMultiMtl *multi = dynamic_cast<const CMultiMtl *>(container->getByStorageIndex(i));
+		for (uint s = 0; multi && multi->paramsBlock() && s + 1 < multi->nbReferences(); ++s)
+			if (multi->getReference(s + 1) == nel) listing.insert(multi->paramsBlock());
+	}
+	for (std::set<uint32>::const_iterator it = changed.begin(); it != changed.end(); ++it)
+	{
+		CSceneClass *object = container->getByStorageIndex(*it);
+		const bool holder = dynamic_cast<CNodeImpl *>(object) || dynamic_cast<CMultiMtl *>(object) || CReferrerIndex::isMaterialLibrary(object) || listing.count(object);
+		EXPECT_TRUE(holder) << "Scene object " << *it << " changed and is nothing that holds the NeL Material";
+	}
+}
+
+/// A material whose blending is off as a driver draws it: the blend functions are not used, so they are put to one value
+void ignoreUnusedBlend(NL3D::CMaterial &m)
+{
+	if (!m.getBlend()) m.setBlendFunc(NL3D::CMaterial::srcalpha, NL3D::CMaterial::invsrcalpha);
+}
+
+/// Shape files with every material drawn alike (nameDiffuse, ignoreUnusedBlend)
+std::map<std::string, std::string> drawnAlike(const std::map<std::string, std::string> &files)
+{
+	std::map<std::string, std::string> out;
+	for (std::map<std::string, std::string>::const_iterator it = files.begin(); it != files.end(); ++it)
+	{
+		NLMISC::CSmartPtr<NL3D::IShape> shape = loadShape(it->second);
+		NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>(shape.getPtr());
+		for (uint m = 0; mesh && m < mesh->getNbMaterial(); ++m)
+		{
+			nameDiffuse(mesh->getMaterial(m));
+			ignoreUnusedBlend(mesh->getMaterial(m));
+		}
+		out[it->first] = shape ? shapeBytes(shape) : it->second;
+	}
+	return out;
+}
+
+} // namespace
+
+/// The conversion follows the nodes the file as loaded holds the material on: a material put on a node or taken off one in
+/// the session (an assignment no save has written, and the file as loaded is the base of every save) is refused with that
+/// reason until the file is opened again, in either direction; the plan counts what the window shows otherwise.
+TEST_F(CUTMtledDocMaxSave, AMaterialPutOnOrTakenOffNodesInTheSessionIsConvertedAfterTheFileIsOpenedAgain)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	QString error;
+	// taken off the one node that holds it
+	TNodeId id = NoNode;
+	CDocument *doc = nullptr;
+	for (size_t f = 0; f < sizeof(s_ConvertFiles) / sizeof(s_ConvertFiles[0]) && id == NoNode; ++f)
+	{
+		doc = openCopy(session, s_ConvertFiles[f], copy);
+		ASSERT_TRUE(doc);
+		id = convertible(doc, [](const SConvertPlan &plan, const CMaterialParams &) { return plan.Consequences[0].startsWith("1 node takes the NeL Material"); });
+		if (id == NoNode) session.close(doc);
+	}
+	ASSERT_NE(NoNode, id) << "none of the files has a Standard material on one node that takes the conversion";
+	const TNodeId single = id;
+	TSceneNodeId node = NoSceneNode;
+	for (TSceneNodeId s : doc->sceneNodeIds())
+		if (doc->sceneNode(s)->Material == single) node = s;
+	ASSERT_NE(NoSceneNode, node);
+	TNodeId other = NoNode;
+	for (TNodeId n : doc->nodeIds())
+		if (other == NoNode && n != single && doc->parents(n).empty() && doc->canAssignMaterial(node, -1, n)) other = n;
+	ASSERT_NE(NoNode, other);
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, node), other, -1, &error)) << error.toStdString();
+	SConvertPlan plan;
+	doc->planConvertStandard(single, plan);
+	EXPECT_FALSE(plan.Taken);
+	EXPECT_EQ(plan.Reason.toStdString(), assignedRefusal(doc->node(single)->name()).toStdString());
+	const int steps = doc->undoStack()->count();
+	EXPECT_FALSE(doc->convertStandard(single, &error));
+	EXPECT_EQ(error, plan.Reason);
+	EXPECT_EQ(steps, doc->undoStack()->count());
+	EXPECT_EQ(NodeStandard, doc->node(single)->kind());
+	// the assignment taken back: what the window shows is the file's again
+	doc->undoStack()->undo();
+	doc->planConvertStandard(single, plan);
+	EXPECT_TRUE(plan.Taken) << plan.Reason.toStdString();
+	session.close(doc);
+
+	// put on a node: a material that no node and no slot holds in the file
+	doc = openCopy(session, SAVE_STATIC, copy);
+	ASSERT_TRUE(doc);
+	TNodeId unused = NoNode;
+	TSceneNodeId target = NoSceneNode;
+	for (TNodeId n : doc->nodeIds())
+	{
+		if (unused != NoNode || doc->node(n)->kind() != NodeStandard) continue;
+		doc->planConvertStandard(n, plan);
+		if (plan.Taken || !plan.Reason.contains("no node and no slot")) continue;
+		for (TSceneNodeId s : doc->sceneNodeIds())
+			if (target == NoSceneNode && doc->canAssignMaterial(s, -1, n)) target = s;
+		if (target != NoSceneNode) unused = n;
+	}
+	ASSERT_NE(NoNode, unused) << "the file has no Standard material that nothing holds and a node takes";
+	const QString name = doc->node(unused)->name();
+	ASSERT_TRUE(doc->assignMaterial(std::vector<TSceneNodeId>(1, target), unused, -1, &error)) << error.toStdString();
+	doc->planConvertStandard(unused, plan);
+	EXPECT_FALSE(plan.Taken);
+	EXPECT_EQ(plan.Reason.toStdString(), assignedRefusal(name).toStdString());
+	EXPECT_FALSE(doc->convertStandard(unused, &error));
+	EXPECT_EQ(error, plan.Reason);
+	// saved, the file holds it on the node: opened again, the conversion takes the node
+	expectSaveOk(doc);
+	doc->planConvertStandard(unused, plan);
+	EXPECT_EQ(plan.Reason.toStdString(), assignedRefusal(name).toStdString()) << "a save does not make the file as loaded again";
+	session.close(doc);
+	doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	ASSERT_TRUE(doc->node(unused) && doc->node(unused)->name() == name);
+	doc->planConvertStandard(unused, plan);
+	ASSERT_TRUE(plan.Taken) << plan.Reason.toStdString();
+	EXPECT_TRUE(plan.Consequences[0].startsWith("1 node takes the NeL Material")) << plan.Consequences[0].toStdString();
+	ASSERT_TRUE(doc->convertStandard(unused, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	expectSaveOk(doc);
+	session.close(doc);
+}
+
+/// An opaque Standard material whose opacity type is Subtractive or Additive (no material of the graphics repository that a
+/// node or a slot holds has one; the types are given to the materials of a copy here): the NeL Material takes the blend
+/// functions of the type as the script converts it, which the plan says; the material is not blended, so it is drawn as
+/// before, and the exported shapes differ in the blend functions (and the texture stages) alone.
+TEST_F(CUTMtledDocMaxSave, AnOpaqueMaterialOfAnotherOpacityTypeTakesItsBlendFunctions)
+{
+	for (sint32 type = 1; type <= 2; ++type)
+	{
+		CSession session;
+		ASSERT_TRUE(init(session));
+		CDocument *doc = nullptr;
+		TNodeId id = NoNode;
+		std::vector<int> shapes;
+		std::string copy;
+		for (size_t f = 0; f < sizeof(s_ConvertFiles) / sizeof(s_ConvertFiles[0]) && id == NoNode; ++f)
+		{
+			copy = m_Scratch.dir() + NLMISC::toString("files/opacitytype%d_", type) + NLMISC::CFile::getFilename(s_ConvertFiles[f]);
+			ASSERT_TRUE(copyTo(m_Graphics + s_ConvertFiles[f], copy));
+			{
+				using namespace PIPELINE::MAX;
+				using namespace PIPELINE::MAX::BUILTIN;
+				CMaxDocument d;
+				std::string err;
+				ASSERT_TRUE(d.load(copy, err, true)) << err;
+				CSceneClassContainer *c = d.scene()->container();
+				uint given = 0;
+				for (uint32 i = 0; i < c->storageObjectCount(); ++i)
+				{
+					CStdMat2 *standard = dynamic_cast<CStdMat2 *>(c->getByStorageIndex(i));
+					uint16 id = 0;
+					CParamBlock2 *block = standard ? CStdMat2::valueBlockOf(standard, CStdMat2::OpacityType, id) : nullptr;
+					const CParamBlock2::SParam *p = block ? block->findParam(id) : nullptr;
+					if (p && p->HasConstant && !p->IsTab && block->setInt(id, type)) ++given;
+				}
+				ASSERT_GT(given, 0u);
+				ASSERT_TRUE(d.save(err)) << err;
+			}
+			doc = session.open(QString::fromStdString(copy), OpenBlocking);
+			ASSERT_TRUE(doc && doc->isLoaded());
+			id = convertible(
+			    doc, [](const SConvertPlan &plan, const CMaterialParams &) { return !plan.Params.bAlphaBlend && plan.Params.iShaderType == ShaderNormal; }, &shapes);
+			if (id == NoNode) session.close(doc);
+		}
+		ASSERT_NE(NoNode, id) << "none of the files has an opaque Standard material on a mesh that takes the conversion";
+		SConvertPlan plan;
+		doc->planConvertStandard(id, plan);
+		const QString said = QString("The exported shape of this material changes in its blend settings and looks the same: it is not blended, and as the NeL "
+		                             "Material script converts it, it takes the blend functions of its %1 opacity type, which only a blended material uses.")
+		                         .arg(type == 2 ? QString("Additive") : QString("Subtractive"));
+		EXPECT_TRUE(plan.Consequences.contains(said)) << plan.Consequences.join("\n").toStdString();
+		std::map<std::string, std::string> exportedBefore, exportedAfter;
+		std::string output;
+		ASSERT_TRUE(exportedShapes(copy, m_Scratch.dir() + "export/", exportedBefore, output)) << output;
+		NL3D::CMaterial before, after;
+		ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, before));
+		QString error;
+		ASSERT_TRUE(doc->convertStandard(id, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		ASSERT_TRUE(doc->buildMaterial(id, TexturesAsExported, after));
+		// not blended either way; other blend functions, and drawn alike
+		EXPECT_FALSE(before.getBlend());
+		EXPECT_FALSE(after.getBlend());
+		EXPECT_TRUE(before.getSrcBlend() != after.getSrcBlend() || before.getDstBlend() != after.getDstBlend()) << materialWords(after);
+		std::cout << "  opacity type " << type << ": blend functions " << (int)before.getSrcBlend() << "/" << (int)before.getDstBlend() << " as a Standard material, "
+		          << (int)after.getSrcBlend() << "/" << (int)after.getDstBlend() << " as a NeL Material" << std::endl;
+		nameDiffuse(before);
+		nameDiffuse(after);
+		ignoreUnusedBlend(before);
+		ignoreUnusedBlend(after);
+		EXPECT_TRUE(materialBytes(before) == materialBytes(after)) << materialWords(before) << "\n"
+		                                                           << materialWords(after);
+		expectSaveOk(doc);
+		ASSERT_TRUE(exportedShapes(copy, m_Scratch.dir() + "export/", exportedAfter, output)) << output;
+		EXPECT_FALSE(exportedBefore.empty());
+		EXPECT_TRUE(exportedAfter != exportedBefore);
+		EXPECT_TRUE(drawnAlike(exportedAfter) == drawnAlike(exportedBefore)) << "the exporter's shapes differ in more than the blend functions and the texture stages";
+		session.close(doc);
+	}
+}
+
+/// A conversion whose objects the library could not take out of the file as loaded again (a fault of the tests): the
+/// editor's copies of the file no longer agree, so the document takes no further edit and no save, says so with the
+/// remedy, and a load gives it the file again.
+TEST_F(CUTMtledDocMaxSave, AConversionWhoseObjectsCannotBeTakenOutStopsTheEditsOfTheFile)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	TNodeId id = NoNode;
+	CDocument *doc = nullptr;
+	for (size_t f = 0; f < sizeof(s_ConvertFiles) / sizeof(s_ConvertFiles[0]) && id == NoNode; ++f)
+	{
+		doc = openCopy(session, s_ConvertFiles[f], copy);
+		ASSERT_TRUE(doc);
+		id = convertible(doc, [](const SConvertPlan &, const CMaterialParams &) { return true; });
+		if (id == NoNode) session.close(doc);
+	}
+	ASSERT_NE(NoNode, id) << "none of the files has a Standard material that takes the conversion";
+	const std::vector<uint8> original = bytesOf(copy);
+	const QString name = doc->node(id)->name();
+	const int steps = doc->undoStack()->count();
+	QString error;
+	PIPELINE::MAX::BUILTIN::CNelMaterial::failNextMakeOverForTests(true);
+	EXPECT_FALSE(doc->convertStandard(id, &error));
+	const QString broken = QString("The editor's own state is inconsistent (the file as loaded in the editor's memory is no longer consistent: the conversion of '%1' "
+	                               "failed (a fault made by a test after the objects were added (and what was made could not be taken out again: a fault made by "
+	                               "a test keeps it)), and what it made could not be taken out again): nothing was changed in the file. Reload the file to go on; "
+	                               "the edits made since it was last saved are lost.")
+	                           .arg(name);
+	EXPECT_EQ(error.toStdString(), broken.toStdString());
+	EXPECT_EQ(doc->structureError().toStdString(), broken.toStdString());
+	EXPECT_TRUE(doc->readOnly());
+	EXPECT_EQ(doc->readOnlyReason(), broken);
+	EXPECT_EQ(NodeStandard, doc->node(id)->kind());
+	EXPECT_EQ(steps, doc->undoStack()->count());
+	// no further edit, no save
+	EXPECT_FALSE(doc->canEdit(id));
+	for (TNodeId n : doc->nodeIds())
+	{
+		if (n == id || doc->node(n)->kind() != NodeStandard) continue;
+		SConvertPlan plan;
+		doc->planConvertStandard(n, plan);
+		EXPECT_FALSE(plan.Taken);
+		EXPECT_EQ(plan.Reason, broken);
+		break;
+	}
+	EXPECT_EQ(SaveUnavailable, doc->save(SaveIfUnchangedOnDisk, &error));
+	EXPECT_EQ(error, broken);
+	EXPECT_TRUE(bytesOf(copy) == original);
+	// loaded again, the copies agree and the edit is made
+	session.close(doc);
+	doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	EXPECT_TRUE(doc->structureError().isEmpty());
+	EXPECT_FALSE(doc->readOnly());
+	ASSERT_TRUE(doc->convertStandard(id, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	session.close(doc);
+}
+
+/// A redo of a conversion that the file as loaded does not take (a fault of the tests in the library): the material stays
+/// as it was before the redo, the backend keeps the refusal with its reason, and the save says that reason.
+TEST_F(CUTMtledDocMaxSave, ARedoTheFileDoesNotTakeIsKeptWithItsReason)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	TNodeId id = NoNode;
+	CDocument *doc = nullptr;
+	for (size_t f = 0; f < sizeof(s_ConvertFiles) / sizeof(s_ConvertFiles[0]) && id == NoNode; ++f)
+	{
+		doc = openCopy(session, s_ConvertFiles[f], copy);
+		ASSERT_TRUE(doc);
+		id = convertible(doc, [](const SConvertPlan &, const CMaterialParams &) { return true; });
+		if (id == NoNode) session.close(doc);
+	}
+	ASSERT_NE(NoNode, id) << "none of the files has a Standard material that takes the conversion";
+	const std::vector<uint8> original = bytesOf(copy);
+	const QString name = doc->node(id)->name();
+	QString error;
+	ASSERT_TRUE(doc->convertStandard(id, &error)) << error.toStdString();
+	doc->undoStack()->undo();
+	EXPECT_EQ(NodeStandard, doc->node(id)->kind());
+	EXPECT_TRUE(doc->structureError().isEmpty());
+	PIPELINE::MAX::BUILTIN::CNelMaterial::failNextMakeOverForTests(false);
+	doc->undoStack()->redo();
+	EXPECT_EQ(NodeStandard, doc->node(id)->kind()) << "the material changed though the file did not take the redo";
+	const QString refused = QString("The conversion of '%1' to a NeL Material was not made again: %2 The document shows the material as it was before; nothing was "
+	                                "written. Reload the file to go on; the edits made since it was last saved are lost.")
+	                            .arg(name, refusalOf(name, "a fault made by a test after the objects were added"));
+	EXPECT_EQ(doc->structureError().toStdString(), refused.toStdString());
+	EXPECT_EQ(SaveUnavailable, doc->save(SaveIfUnchangedOnDisk, &error));
+	EXPECT_EQ(error.toStdString(), refused.toStdString());
+	EXPECT_TRUE(bytesOf(copy) == original);
+	// (an undo of the redo that was not made changes nothing)
+	doc->undoStack()->undo();
+	EXPECT_EQ(NodeStandard, doc->node(id)->kind());
+	session.close(doc);
+}
+
+/// The refusals of the conversion in the editor, each with its whole message: a document that takes no edits, a Standard
+/// material the editor does not edit in place, a file whose stored definition of the script is another, a node that shows
+/// an XRef object, and a refusal of the file as loaded after the plan said the edit is taken (the hook of the tests takes the
+/// material off its node there), which leaves the document and its undo steps as they were.
+TEST_F(CUTMtledDocMaxSave, TheRefusalsOfTheConversionSayWhyAndTheWay)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	QString error;
+	{
+		// a file that is read-only on disk: the document's own reason
+		const std::string copy = m_Scratch.dir() + "files/readonly_" + NLMISC::CFile::getFilename(SAVE_STATIC);
+		ASSERT_TRUE(copyTo(m_Graphics + SAVE_STATIC, copy));
+		QFile(QString::fromStdString(copy)).setPermissions(QFileDevice::ReadOwner | QFileDevice::ReadUser | QFileDevice::ReadGroup | QFileDevice::ReadOther);
+		CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded() && doc->readOnly());
+		bool seen = false;
+		for (TNodeId n : doc->nodeIds())
+		{
+			if (seen || doc->node(n)->kind() != NodeStandard) continue;
+			seen = true;
+			SConvertPlan plan;
+			doc->planConvertStandard(n, plan);
+			EXPECT_FALSE(plan.Taken);
+			EXPECT_EQ(plan.Reason, doc->readOnlyReason());
+			EXPECT_FALSE(doc->convertStandard(n, &error));
+			EXPECT_EQ(error, doc->readOnlyReason());
+		}
+		EXPECT_TRUE(seen);
+		session.close(doc);
+		QFile(QString::fromStdString(copy)).setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+	}
+	{
+		// a Standard material the editor does not edit in place (its shader is that of the Standard material under a NeL
+		// Material, which a copy is given here): its own reason
+		const std::string copy = m_Scratch.dir() + "files/shared_" + NLMISC::CFile::getFilename(SAVE_STATIC);
+		ASSERT_TRUE(copyTo(m_Graphics + SAVE_STATIC, copy));
+		{
+			using namespace PIPELINE::MAX;
+			using namespace PIPELINE::MAX::BUILTIN;
+			CMaxDocument d;
+			std::string err;
+			ASSERT_TRUE(d.load(copy, err, true)) << err;
+			CSceneClassContainer *c = d.scene()->container();
+			CReferenceMaker *shader = nullptr;
+			std::set<CSceneClass *> delegates;
+			for (uint32 i = 0; i < c->storageObjectCount(); ++i)
+				if (CNelMaterial *nel = dynamic_cast<CNelMaterial *>(c->getByStorageIndex(i)))
+					if (CStdMat2 *under = nel->standardDelegate())
+					{
+						delegates.insert(under);
+						if (!shader && under->nbReferences() > 2) shader = dynamic_cast<CReferenceMaker *>(under->getReference(2));
+					}
+			ASSERT_TRUE(shader);
+			bool given = false;
+			for (uint32 i = 0; i < c->storageObjectCount() && !given; ++i)
+			{
+				CStdMat2 *standard = dynamic_cast<CStdMat2 *>(c->getByStorageIndex(i));
+				given = standard && !delegates.count(standard) && standard->canReplaceReference(2, err) && standard->replaceReference(2, shader, err);
+			}
+			ASSERT_TRUE(given) << err;
+			ASSERT_TRUE(d.save(err)) << err;
+		}
+		bool seen = false;
+		{
+			CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+			ASSERT_TRUE(doc && doc->isLoaded());
+			for (TNodeId n : doc->nodeIds())
+			{
+				const CMaterialNode *m = doc->node(n);
+				if (seen || m->kind() != NodeStandard || m->readOnlyReason().isEmpty()) continue;
+				seen = true;
+				QString reason = m->readOnlyReason();
+				while (reason.endsWith('.'))
+					reason.chop(1);
+				SConvertPlan plan;
+				doc->planConvertStandard(n, plan);
+				EXPECT_EQ(plan.Reason.toStdString(),
+				    refusalOf(m->name(), QString("only a Standard material the editor edits in place is, and this one is not (%1)").arg(reason)).toStdString());
+				std::cout << "  '" << toUtf8(m->name()) << "' is not edited in place: " << toUtf8(m->readOnlyReason()) << std::endl;
+			}
+			session.close(doc);
+		}
+		EXPECT_TRUE(seen) << "none of the files has a Standard material that is not edited in place";
+	}
+	{
+		// another definition of the script than the one the editor writes (one byte of a copy's stored definition changed)
+		const std::string copy = m_Scratch.dir() + "files/definition_" + NLMISC::CFile::getFilename(SAVE_STATIC);
+		ASSERT_TRUE(copyTo(m_Graphics + SAVE_STATIC, copy));
+		{
+			PIPELINE::MAX::CMaxDocument d;
+			std::string err;
+			ASSERT_TRUE(d.load(copy, err, true)) << err;
+			std::vector<uint8> config = *d.stream("Config");
+			const std::string rollout = "nelBasicParameters";
+			std::vector<uint8>::iterator at = std::search(config.begin(), config.end(), rollout.begin(), rollout.end());
+			ASSERT_TRUE(at != config.end()) << "the stored definition holds no rollout nelBasicParameters";
+			*(at + rollout.size() - 1) = 'z';
+			PIPELINE::MAX::CMaxDocument::SSaveOptions options;
+			options.ReplaceStreams.push_back(PIPELINE::MAX::CMaxDocument::TStream("Config", config));
+			ASSERT_TRUE(d.save(err, options)) << err;
+		}
+		CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded());
+		bool seen = false;
+		for (TNodeId n : doc->nodeIds())
+		{
+			if (seen || doc->node(n)->kind() != NodeStandard || !doc->node(n)->readOnlyReason().isEmpty()) continue;
+			seen = true;
+			SConvertPlan plan;
+			doc->planConvertStandard(n, plan);
+			EXPECT_EQ(plan.Reason.toStdString(), refusalOf(doc->node(n)->name(), "the file stores another definition of the NeL Material script than the one of script version 14 "
+			                                                                     "that a NeL Material is made of (its NeL Materials were saved by another version of the script)")
+			                                         .toStdString());
+		}
+		EXPECT_TRUE(seen);
+		session.close(doc);
+	}
+	{
+		// a node that shows an XRef object: the node named
+		const char *files[] = { "landscape/ligo/desert/max/zonematerial-converted-165_eg.max", "landscape/ligo/desert/max/zonematerial-desert-nb01.max" };
+		bool seen = false;
+		for (size_t f = 0; f < sizeof(files) / sizeof(files[0]) && !seen; ++f)
+		{
+			std::string copy;
+			CDocument *doc = openCopy(session, files[f], copy);
+			ASSERT_TRUE(doc);
+			for (TNodeId n : doc->nodeIds())
+			{
+				if (seen || doc->node(n)->kind() != NodeStandard) continue;
+				SConvertPlan plan;
+				doc->planConvertStandard(n, plan);
+				if (plan.Taken || !plan.Reason.contains("XRef")) continue;
+				seen = true;
+				bool named = false;
+				for (TSceneNodeId s : doc->sceneNodeIds())
+					named = named || (doc->sceneNode(s)->Material == n && plan.Reason == refusalOf(doc->node(n)->name(), QString("the node '%1' does not take another material: the node shows an XRef object of "
+					                                                                                                             "another file, whose material comes with it")
+					                                                                                                         .arg(doc->sceneNode(s)->Name)));
+				EXPECT_TRUE(named) << plan.Reason.toStdString();
+			}
+			session.close(doc);
+		}
+		EXPECT_TRUE(seen) << "none of the files has a Standard material on a node that shows an XRef object";
+	}
+	{
+		// refused by the file as loaded after the plan said it is taken: nothing of the document changes
+		std::string copy;
+		TNodeId id = NoNode;
+		CDocument *doc = nullptr;
+		for (size_t f = 0; f < sizeof(s_ConvertFiles) / sizeof(s_ConvertFiles[0]) && id == NoNode; ++f)
+		{
+			doc = openCopy(session, s_ConvertFiles[f], copy);
+			ASSERT_TRUE(doc);
+			id = convertible(doc, [](const SConvertPlan &plan, const CMaterialParams &) {
+				return plan.Consequences[0] == "1 node takes the NeL Material, and the scene's material library lists it in place of the Standard material. The Standard "
+				                               "material stays in the file as the material under it.";
+			});
+			if (id == NoNode) session.close(doc);
+		}
+		ASSERT_NE(NoNode, id) << "none of the files has a Standard material on one node alone that takes the conversion";
+
+		ASSERT_TRUE(maxBackend(doc)->storageIndex(id, s_HookStandard));
+		struct SHookOff
+		{
+			~SHookOff()
+			{
+				s_HookParse = -1;
+				CMaxBackend::setConversionHookForTests(nullptr);
+			}
+		} hookOff;
+		CMaxBackend::setConversionHookForTests(takeTheMaterialOffANode);
+		s_HookParse = 0;
+		const int steps = doc->undoStack()->count();
+		EXPECT_FALSE(doc->convertStandard(id, &error));
+		EXPECT_EQ(error.toStdString(), refusalOf(doc->node(id)->name(), "no node and no slot of a Multi/Sub-Object holds the material: a NeL Material nothing uses is one 3ds "
+		                                                                "Max does not keep")
+		                                   .toStdString());
+		EXPECT_EQ(steps, doc->undoStack()->count());
+		EXPECT_EQ(NodeStandard, doc->node(id)->kind());
+		EXPECT_FALSE(doc->isDirty());
+		EXPECT_TRUE(doc->structureError().isEmpty());
+		session.close(doc);
+	}
+}
+
+/// A material on a node and in a sample slot of the program's material editor, in a copy of a file whose sample slot is given
+/// the material by the library (no file of the graphics repository has a material of a node in a sample slot): the node and
+/// the library take the NeL Material, the sample slot goes on holding the Standard material, which the plan and the note of
+/// the save say.
+TEST_F(CUTMtledDocMaxSave, AMaterialASampleSlotShowsIsConvertedAndTheSlotKeepsTheStandardMaterial)
+{
+	using namespace PIPELINE::MAX;
+	using namespace PIPELINE::MAX::BUILTIN;
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	uint32 standardIndex = 0;
+	TNodeId id = NoNode;
+	CDocument *doc = nullptr;
+	for (size_t f = 0; f < sizeof(s_ConvertFiles) / sizeof(s_ConvertFiles[0]) && id == NoNode; ++f)
+	{
+		doc = openCopy(session, s_ConvertFiles[f], copy);
+		ASSERT_TRUE(doc);
+		id = convertible(doc, [](const SConvertPlan &plan, const CMaterialParams &) { return plan.Consequences[0].contains("node"); });
+		if (id == NoNode) session.close(doc);
+	}
+	ASSERT_NE(NoNode, id) << "none of the files has a Standard material on a node that takes the conversion";
+	ASSERT_TRUE(maxBackend(doc)->storageIndex(id, standardIndex));
+	session.close(doc);
+	{
+		// the first sample slot that shows a material shows this one
+		CMaxDocument d;
+		std::string err;
+		ASSERT_TRUE(d.load(copy, err, true)) << err;
+		CSceneClassContainer *c = d.scene()->container();
+		CReferenceMaker *standard = dynamic_cast<CReferenceMaker *>(c->getByStorageIndex(standardIndex));
+		ASSERT_TRUE(standard);
+		bool given = false;
+		for (uint32 i = 0; i < c->storageObjectCount() && !given; ++i)
+		{
+			CReferenceMaker *editorSlots = dynamic_cast<CReferenceMaker *>(c->getByStorageIndex(i));
+			if (!editorSlots || !CReferrerIndex::isMaterialEditorSlots(editorSlots)) continue;
+			for (uint r = 0; r < editorSlots->nbReferences() && !given; ++r)
+				given = editorSlots->canReplaceReference(r, err) && editorSlots->replaceReference(r, standard, err);
+		}
+		ASSERT_TRUE(given) << err;
+		ASSERT_TRUE(d.save(err)) << err;
+	}
+	const std::vector<uint8> original = bytesOf(copy);
+	doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	const QString name = doc->node(id)->name();
+	SConvertPlan plan;
+	doc->planConvertStandard(id, plan);
+	ASSERT_TRUE(plan.Taken) << plan.Reason.toStdString();
+	EXPECT_TRUE(plan.Consequences.contains("A sample slot of the 3ds Max Material Editor shows this material and will go on showing the Standard material: edits made "
+	                                       "there will not reach the NeL Material's values. To edit the NeL Material in 3ds Max, get it from the scene into the slot "
+	                                       "there."))
+	    << plan.Consequences.join("\n").toStdString();
+	QString error;
+	ASSERT_TRUE(doc->convertStandard(id, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	expectSaveOk(doc);
+	const QString slotNote = QString("'%1' is still shown as a Standard material in a sample slot of the 3ds Max Material Editor: edits made there do not reach the NeL "
+	                                 "Material's values. To edit the NeL Material in 3ds Max, get it from the scene into the slot there.")
+	                             .arg(name);
+	EXPECT_EQ(1, doc->saveNotes().count(slotNote)) << doc->saveNotes().join("\n").toStdString();
+	{
+		uint32 nelIndex = 0;
+		ASSERT_TRUE(maxBackend(doc)->storageIndex(id, nelIndex));
+		CMaxDocument saved;
+		std::string why;
+		ASSERT_TRUE(saved.load(copy, why, true)) << why;
+		CSceneClassContainer *container = saved.scene()->container();
+		uint shown = 0;
+		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		{
+			CReferenceMaker *editorSlots = dynamic_cast<CReferenceMaker *>(container->getByStorageIndex(i));
+			for (uint r = 0; editorSlots && CReferrerIndex::isMaterialEditorSlots(editorSlots) && r < editorSlots->nbReferences(); ++r)
+			{
+				EXPECT_NE(editorSlots->getReference(r), container->getByStorageIndex(nelIndex)) << "a sample slot holds the NeL Material";
+				if (editorSlots->getReference(r) == container->getByStorageIndex(standardIndex)) ++shown;
+			}
+		}
+		EXPECT_EQ(1u, shown);
+	}
+	expectUndoAllGivesOriginal(doc, original);
+	session.close(doc);
+}
+
+/// A texture of a converted material is edited like the texture of any NeL Material: the Bitmap of its first texture is the
+/// Diffuse map of the Standard material under it (the same object), which the edit and the save write once.
+TEST_F(CUTMtledDocMaxSave, TheFirstTextureOfAConvertedMaterialIsEdited)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	TNodeId id = NoNode;
+	CDocument *doc = nullptr;
+	for (size_t f = 0; f < sizeof(s_ConvertFiles) / sizeof(s_ConvertFiles[0]) && id == NoNode; ++f)
+	{
+		doc = openCopy(session, s_ConvertFiles[f], copy);
+		ASSERT_TRUE(doc);
+		id = convertible(doc, [](const SConvertPlan &plan, const CMaterialParams &before) {
+			return plan.Params.iShaderType == ShaderNormal && before.Slots[0].Kind == TexMapBitmap && before.Slots[0].Enabled;
+		});
+		if (id == NoNode) session.close(doc);
+	}
+	ASSERT_NE(NoNode, id) << "none of the files has a Standard material with a Diffuse Bitmap that takes the conversion";
+
+	QString error;
+	ASSERT_TRUE(doc->convertStandard(id, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	const CParamKey key(textureParam(0), TexFieldFile);
+	QString why;
+	const bool editable = doc->canEditParam(id, key, &why);
+	std::cout << "  the file of the first texture of the converted material: " << (editable ? std::string("takes edits") : "refused: " + toUtf8(why)) << std::endl;
+	ASSERT_TRUE(editable) << why.toStdString();
+	// another texture of the folder of the one it has
+	const NLPIPELINE::CAssetPathResult current = session.assetPaths().resolveTexture(doc->node(id)->params().Slots[0].File);
+	ASSERT_TRUE(current.ok()) << current.Message;
+	std::vector<std::string> files;
+	NLMISC::CPath::getPathContent(NLMISC::CFile::getPath(current.Path), false, false, true, files);
+	std::string otherFile;
+	for (size_t i = 0; i < files.size() && otherFile.empty(); ++i)
+	{
+		const std::string ext = NLMISC::toLowerAscii(NLMISC::CFile::getExtension(files[i]));
+		if ((ext == "tga" || ext == "dds" || ext == "png") && NLMISC::nlstricmp(NLMISC::CFile::getFilename(files[i]), NLMISC::CFile::getFilename(current.Path)) != 0)
+			otherFile = files[i];
+	}
+	ASSERT_FALSE(otherFile.empty()) << "no other texture beside " << current.Path;
+	NLPIPELINE::CAssetPathResult authored = session.assetPaths().toAuthoredPath(otherFile);
+	ASSERT_TRUE(authored.ok()) << authored.Message;
+	ASSERT_TRUE(doc->setParam(id, key, CParamValue::fromString(authored.Authored), 0, &error)) << error.toStdString();
+	expectSaveOk(doc);
+	{
+		using namespace PIPELINE::MAX;
+		using namespace PIPELINE::MAX::BUILTIN;
+		uint32 index = 0;
+		ASSERT_TRUE(maxBackend(doc)->storageIndex(id, index));
+		CMaxDocument d;
+		std::string err, path;
+		ASSERT_TRUE(d.load(copy, err, true)) << err;
+		SScriptClassDef def;
+		ASSERT_TRUE(CNelMaterial::definition(*d.config(), def, err)) << err;
+		CNelMaterial *nel = dynamic_cast<CNelMaterial *>(d.scene()->container()->getByStorageIndex(index));
+		ASSERT_TRUE(nel);
+		CBitmapTex *tex = dynamic_cast<CBitmapTex *>(nel->texture(def, 0, err));
+		ASSERT_TRUE(tex) << err;
+		ASSERT_TRUE(tex->path(path, err)) << err;
+		EXPECT_EQ(authored.Authored, path);
+		// the same object is the Diffuse map of the Standard material under it
+		bool enabled = false;
+		CSceneClass *diffuse = nullptr;
+		ASSERT_TRUE(CStdMat2::mapOf(nel->standardDelegate(), CStdMat2::MapDiffuse, enabled, diffuse));
+		EXPECT_EQ(diffuse, tex);
+	}
+	session.close(doc);
 }
 
 TEST(CUTMtledDocMaxSaveSample, TheFileVersionsTheWriterEdits)

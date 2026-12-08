@@ -355,6 +355,12 @@ bool CMemoryEditTarget::canConvertToNel(QString &reason) const
 	return IMaterialEditTarget::canConvertToNel(reason);
 }
 
+bool CMemoryEditTarget::isStandardMaterial() const
+{
+	const CMemoryDocument::SMaterial *material = m_Document->material(m_Id);
+	return material && material->Params.Kind == NLMTL::MaterialOther && material->Slots.isEmpty();
+}
+
 QString CMemoryEditTarget::title() const
 {
 	const CMemoryDocument::SMaterial *material = m_Document->material(m_Id);

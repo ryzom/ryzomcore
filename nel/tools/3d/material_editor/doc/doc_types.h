@@ -360,6 +360,27 @@ enum TTextureNames
 	TexturesAsExported
 };
 
+/// An edit of the document that changes the objects of its file, as the backend of the file is told of it
+/// (IBackend::structureChanged): the document makes its own change, the backend makes the file's.
+struct SStructuralEdit
+{
+	enum TKind
+	{
+		/// A Standard material becomes a NeL Material (CDocument::convertStandard): Material keeps its id
+		ConvertStandard
+	};
+	TKind Kind;
+	TNodeId Material;
+	/// The edit is made again by a redo (the first time, the document told the backend before it made the command)
+	bool Again;
+	SStructuralEdit()
+	    : Kind(ConvertStandard)
+	    , Material(NoNode)
+	    , Again(false)
+	{
+	}
+};
+
 /// What the backend of a document can do; the user interface offers an action only when its flag is
 /// set and shows the reason otherwise.
 struct SBackendCapabilities

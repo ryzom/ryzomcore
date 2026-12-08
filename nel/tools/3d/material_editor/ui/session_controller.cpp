@@ -1552,7 +1552,7 @@ void CSessionController::updateActions()
 	if (m_Active)
 	{
 		const bool loading = m_Session->isLoading(m_Active->path());
-		const bool revertable = !loading && (m_Active->isDirty() || m_Active->isChangedOnDisk());
+		const bool revertable = !loading && (m_Active->isDirty() || m_Active->isChangedOnDisk() || !m_Active->structureError().isEmpty());
 		revert->setEnabled(revertable);
 		revert->setToolTip(loading                          ? QString("%1 is being loaded").arg(fileNameOf(m_Active->path()))
 		        : revertable && m_Active->isWritableAgain() ? QString("Load %1 again from disk: it can be written now and opens for editing").arg(fileNameOf(m_Active->path()))
@@ -1568,6 +1568,13 @@ void CSessionController::updateActions()
 
 void CSessionController::updateDiskBar()
 {
+	// the editor's own copies of the file no longer agree: the way out is a reload, offered where a change on disk offers it
+	const QString broken = m_Active ? m_Active->structureError() : QString();
+	if (!broken.isEmpty())
+	{
+		m_Window->materialPanel()->setReloadNeeded(broken);
+		return;
+	}
 	const bool changed = m_Active && m_Active->isChangedOnDisk();
 	m_Window->materialPanel()->setDiskChanged(changed, m_Active ? fileNameOf(m_Active->path()) : QString(), m_Active && m_Active->isDirty(),
 	    m_Active && m_Active->isWritableAgain(), changed ? m_Active->overwriteConsequence() : QString(), changed && m_Active->overwriteWithoutCopy());

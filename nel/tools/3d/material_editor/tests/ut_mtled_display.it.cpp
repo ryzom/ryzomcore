@@ -70,6 +70,8 @@
 #include "widgets/rollout_layout.h"
 #include "widgets/spinner.h"
 
+#include "../../pipeline_max/builtin/nel_mtl.h"
+
 #include <nel/misc/aabbox.h>
 #include <nel/misc/bitmap.h>
 
@@ -2248,10 +2250,25 @@ TEST(CUTMtledReviewDisplay, standardMaterialPage)
 		EXPECT_FALSE(rollouts->rollout((CMaterialRollouts::TRolloutId)id)->isVisibleTo(panel)) << id;
 	EXPECT_TRUE(panel->standardInfo()->isVisibleTo(panel));
 	EXPECT_TRUE(panel->standardInfo()->text().contains(exportText));
-	EXPECT_FALSE(panel->convertButton()->isVisibleTo(panel)) << "a .max file takes no new material yet";
+	// the conversion: shown for a Standard material, enabled where the file takes it of this material, with what it changes in
+	// the tooltip of the button; where it does not, disabled with the reason as its tooltip, which names the way to a NeL
+	// Material in the modelling program
 	QString why;
-	EXPECT_FALSE(target->canConvertToNel(why));
-	EXPECT_TRUE(why.contains("in 3ds Max")) << why.toStdString();
+	const bool convertible = target->canConvertToNel(why);
+	EXPECT_TRUE(panel->convertButton()->isVisibleTo(panel));
+	EXPECT_EQ(convertible, panel->convertButton()->isEnabled());
+	if (convertible)
+	{
+		const QStringList consequences = target->convertConsequences();
+		ASSERT_FALSE(consequences.isEmpty());
+		EXPECT_TRUE(panel->convertButton()->toolTip().startsWith("Make it a NeL Material with the values it shows\n- " + consequences[0]))
+		    << panel->convertButton()->toolTip().toStdString();
+	}
+	else
+	{
+		EXPECT_TRUE(why.contains("in 3ds Max")) << why.toStdString();
+		EXPECT_EQ(why, panel->convertButton()->toolTip());
+	}
 	// its values take edits, the others say what they are
 	EXPECT_TRUE(target->canEditParam(NLMTL::CParamKey(NLMTL::P_cDiffuse), why)) << why.toStdString();
 	EXPECT_FALSE(target->canEditParam(NLMTL::CParamKey(NLMTL::P_bAlphaBlend), why));
@@ -2346,6 +2363,22 @@ TEST(CUTMtledReviewDisplay, standardMaterialPage)
 			EXPECT_EQ(80.0, glossiness->maximum());
 			break;
 		}
+	}
+	// a conversion whose objects cannot be taken out of the editor's copy of the file again (a fault the library makes for
+	// the tests): the bar of the Material panel says so and offers Reload alone
+	if (convertible)
+	{
+		f.controller()->selectNodes(std::vector<quint32>(1, node));
+		f.settle(300);
+		EXPECT_FALSE(panel->isDiskBarVisible());
+		PIPELINE::MAX::BUILTIN::CNelMaterial::failNextMakeOverForTests(true);
+		panel->convertButton()->click();
+		f.settle(300);
+		EXPECT_FALSE(doc->structureError().isEmpty());
+		EXPECT_TRUE(panel->isDiskBarVisible());
+		EXPECT_EQ(doc->structureError(), panel->diskText()->text());
+		EXPECT_TRUE(panel->reloadButton()->isVisibleTo(panel));
+		EXPECT_FALSE(panel->overwriteButton()->isVisibleTo(panel));
 	}
 }
 

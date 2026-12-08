@@ -98,6 +98,11 @@ void CDocumentCommand::notifyStructure()
 	m_Document->notifyStructure();
 }
 
+bool CDocumentCommand::structureChanged(const SStructuralEdit &edit, bool done)
+{
+	return m_Document->backendStructureChanged(edit, done);
+}
+
 void CDocumentCommand::applyMetadataStorage(bool inFile)
 {
 	m_Document->applyMetadataStorage(inFile);
@@ -413,21 +418,41 @@ void CAssignMaterialCommand::undo()
 
 // ---------------------------------------------------------------------------------------------
 
-CConvertStandardCommand::CConvertStandardCommand(CDocument *document, const CMaterialNode &before, const CMaterialNode &after)
+CConvertStandardCommand::CConvertStandardCommand(CDocument *document, const CMaterialNode &before, const CMaterialNode &after, const SStructuralEdit &edit)
     : CDocumentCommand(document, QString("Convert '%1' to a NeL Material").arg(before.name()))
     , m_Before(before)
     , m_After(after)
+    , m_Edit(edit)
+    , m_Told(true)
+    , m_Refused(false)
 {
 }
 
 void CConvertStandardCommand::redo()
 {
+	// the file first, then the material: what is asked of the material while it changes is answered for the file as it is then.
+	// A redo the file does not take leaves the material as it is: the backend keeps the refusal, and the document takes no
+	// further edit (CDocument::structureError)
+	m_Refused = false;
+	if (!m_Told)
+	{
+		SStructuralEdit again = m_Edit;
+		again.Again = true;
+		m_Refused = !structureChanged(again, true);
+	}
+	m_Told = false;
+	if (m_Refused)
+		return;
 	replaceNode(m_After);
 	notifyStructure();
 }
 
 void CConvertStandardCommand::undo()
 {
+	// (a redo the file did not take made nothing to take back)
+	if (m_Refused)
+		return;
+	structureChanged(m_Edit, false);
 	replaceNode(m_Before);
 	notifyStructure();
 }
