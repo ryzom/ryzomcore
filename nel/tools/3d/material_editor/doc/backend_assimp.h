@@ -389,6 +389,9 @@ private:
 	/// NLSCENEPROPS::TKeptOutput).
 	int m_ConverterLayout = -1;
 	std::vector<uint32> m_KeptOutputsChangedBy;
+	/// A glTF of the converter: the outputs of the export of its .max file that it holds as they were written
+	/// (nelGltfKeptOutputs, the same mask).
+	uint32 m_KeptOutputs = 0;
 	/// The rows each node stores, read from the JSON of the model file and of the sidecar (either NULL: none) as
 	/// the import reads them; stores, when given, receives where each node has them. Needs the FileNode and the
 	/// Name of m_NodeStores.
@@ -454,6 +457,14 @@ private:
 	/// builds (docShape: per shape of the import, its index in the document's shapes, -1: none).
 	void describeNode(const CMeshUtilsScene &scene, size_t index, const std::vector<int> &docShape, const std::vector<std::string> &converted,
 	    SSceneNode &s) const;
+	/// A glTF of the converter, after describeNode: what the export makes of a node whose object the file does not
+	/// carry on the node (a light, a PACS primitive, a particle system, a member of an instance group), said from the
+	/// rows the node stores as the .max backend says it of the same node, with the outputs the file holds as they
+	/// were written that the export writes it from and leaves out once a row that went into them is changed (the table
+	/// of the notes of the rows: m_KeptOutputsChangedBy, m_KeptOutputs). objectKind: what the converter says the
+	/// object of the node was (CMeshUtilsNode::ObjectKind). Another node, and a node that says something already, is
+	/// left as it is.
+	void describeKeptData(SSceneNode &s, const std::string &objectKind, const CNodePropValues *rows) const;
 	/// What the extras of the nodes of a converter's file say of the shape process, per node of the file.
 	void convertedWords(std::vector<std::string> &converted, std::vector<SProblem> *messages) const;
 };

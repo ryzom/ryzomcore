@@ -350,11 +350,13 @@ void CAssimpBackend::refreshNodeStores()
 	}
 	m_ConverterLayout = -1;
 	m_KeptOutputsChangedBy.assign(NodePropCount, 0);
+	m_KeptOutputs = 0;
 	if (m_NelSource && haveFile)
 	{
 		const NLGLTF::CJsonValue *asset = fileRoot.get("asset");
 		const NLGLTF::CJsonValue *assetExtras = asset ? asset->get("extras") : nullptr;
 		m_ConverterLayout = assetExtras ? (int)assetExtras->getInt("nel_layout", 1) : 1;
+		m_KeptOutputs = nelGltfKeptOutputs(fileRoot);
 		for (uint p = 0; p < (uint)NodePropCount; ++p)
 			m_KeptOutputsChangedBy[p] = nelGltfKeptOutputsChangedBy(fileRoot, (TNodeProp)p);
 		// the multi-LOD shapes each node is a level of, as the export builds them
@@ -405,6 +407,85 @@ void CAssimpBackend::loadNodeProps(const CMeshUtilsScene &scene, SLoadResult &re
 		                                 "Repair it, then open the model again.")
 		                             .arg(fileNameOf(m_SidecarPath));
 	result.NodeProps = m_SavedNodeProps;
+	// a converter's file: what the export makes of the nodes whose objects the file keeps in its outputs, by their rows
+	for (size_t i = 0; i < nodes.size() && i < result.SceneNodes.size() && i < result.NodeProps.size(); ++i)
+		describeKeptData(result.SceneNodes[i], nodes[i].ObjectKind, &result.NodeProps[i]);
+}
+
+void CAssimpBackend::describeKeptData(SSceneNode &s, const std::string &objectKind, const CNodePropValues *rows) const
+{
+	if (!m_NelSource || !rows || s.ExportText != QString("not exported"))
+		return;
+	// The rows that make the node what it is to the export, read as the .max backend reads them on the node of the .max
+	// file, and for each the outputs of the conversion a change of it leaves out, of those the file holds (the table of
+	// the notes of the rows)
+	const auto changedBy = [this](TNodeProp prop) { return (uint)prop < m_KeptOutputsChangedBy.size() ? m_KeptOutputsChangedBy[prop] : 0u; };
+	QStringList what;
+	uint32 kept = 0;
+	if (s.Kind == SceneNodeLight)
+	{
+		if (rows->value(LightmapLight).asBool())
+		{
+			s.Export |= ExportLightmapLight;
+			what << QString("a lightmap light of group %1").arg(rows->value(LightGroup).asInt());
+			kept |= changedBy(LightmapLight);
+		}
+		if (rows->value(RealtimeLight).asBool())
+		{
+			s.Export |= ExportRealtimeLight;
+			what << "a realtime light";
+			kept |= changedBy(RealtimeLight);
+		}
+		if (rows->value(SunLight).asBool())
+		{
+			s.Export |= ExportSun;
+			what << "the sun";
+			kept |= changedBy(SunLight);
+		}
+	}
+	else if (objectKind == "pacs_box" || objectKind == "pacs_cylinder")
+	{
+		s.Export |= ExportPacs;
+		what << "a PACS primitive";
+		// (no row makes a node a PACS primitive: the primitives are the block of the export the file holds)
+		kept |= m_KeptOutputs & (uint32)KeptPacsPrimitives;
+		// the view draws no primitive of such a file: the node says why, as a primitive the view does not draw says it
+		s.HelperProblem = pacsPrimitivesNotShown();
+	}
+	else if (s.Kind == SceneNodeParticles)
+	{
+		s.Export |= ExportParticles;
+		what << "a particle system";
+	}
+	const std::string group = rows->value(InstanceGroup).asString();
+	if (!group.empty())
+	{
+		s.Export |= ExportInstanceGroup;
+		s.InstanceGroup = fromUtf8(group);
+		what << QString("in the instance group '%1'").arg(s.InstanceGroup);
+		kept |= changedBy(InstanceGroup);
+	}
+	if (what.isEmpty())
+		return;
+	s.PropKinds = nodePropKinds(s.Kind, s.Export);
+	s.ExportText = what.join(", ");
+	std::vector<std::string> words;
+	nelGltfKeptOutputWords(kept, words);
+	if (words.empty())
+		return;
+	QStringList outputs;
+	for (const std::string &word : words)
+		outputs << fromUtf8(word);
+	// whether a row the export reads on the node goes into one of them: the export leaves that output out then
+	uint32 changeable = 0;
+	for (uint p = 0; p < (uint)NodePropCount; ++p)
+		if (nodePropApplies(s, (TNodeProp)p))
+			changeable |= changedBy((TNodeProp)p);
+	s.ExportText += QString("; the node does not carry it in this file: the export writes it with what the file holds as built from the .max file (%1)")
+	                    .arg(wordList(outputs));
+	if (kept & changeable)
+		s.ExportText += QString(", and no longer writes that once a property of the node that went into it is changed (the note of a property says "
+		                        "which)");
 }
 
 bool CAssimpBackend::nodeWriteTarget(const CDocument &document, TSceneNodeId node, bool &inFile, QString *reason, bool atSave) const
@@ -1164,11 +1245,12 @@ TRebuildOutcome CAssimpBackend::tryRebuild(const CDocument &document, const SReb
 	{
 		SSceneNode now;
 		describeNode(scene, i, docShape, converted, now);
+		describeKeptData(now, scene.nodes()[i].ObjectKind, document.nodeProps(now.Id));
 		const SSceneNode *had = document.sceneNode(now.Id);
 		if (!had)
 			continue;
 		if (had->Export != now.Export || had->ExportText != now.ExportText || had->ShapeProcess != now.ShapeProcess || had->PropKinds != now.PropKinds
-		    || had->Shapes != now.Shapes)
+		    || had->Shapes != now.Shapes || had->InstanceGroup != now.InstanceGroup || had->HelperProblem != now.HelperProblem)
 			result.SceneNodes.push_back(now);
 	}
 	return RebuildDone;

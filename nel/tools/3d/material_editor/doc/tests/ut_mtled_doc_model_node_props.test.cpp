@@ -724,6 +724,121 @@ TEST_F(CUTMtledDocModelNodeProps, AGltfOfTheConverterSaysWhatItsExportDoesNotBui
 #endif
 }
 
+// A glTF of the converter has the node of a light, of a PACS primitive and of a member of an instance group without the
+// object: the export writes it with the outputs the file holds as built from the .max file. Such a node says what it is to
+// the export, by the rows it stores as the .max file says it of the same node, and which outputs those are, by the table
+// the notes of the rows use; it no longer says "not exported". A PACS primitive also says why the view draws nothing for it
+TEST_F(CUTMtledDocModelNodeProps, AGltfOfTheConverterSaysWhatTheExportMakesOfANodeWithoutItsObject)
+{
+	const std::vector<std::string> samples = converterSamples(3000000);
+	if (samples.empty())
+		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
+	// the smallest files of the sample with a light, with a PACS primitive, and with a helper in an instance group, in a
+	// file of the layout whose nodes store their rows
+	std::string withLight, withPacs, withMember;
+	for (const std::string &sample : samples)
+	{
+		const std::string text = fileText(sample);
+		if (text.find("\"nel_props\":") == std::string::npos)
+			continue;
+		if (withLight.empty() && text.find("\"nel_class\":\"light\"") != std::string::npos && text.find("\"nel_lmscene\"") != std::string::npos)
+			withLight = sample;
+		if (withPacs.empty() && text.find("\"nel_class\":\"pacs_") != std::string::npos && text.find("\"nel_pacs_prim\"") != std::string::npos)
+			withPacs = sample;
+		if (withMember.empty() && text.find("\"nel_class\":\"helper\"") != std::string::npos && text.find("\"nel_ig_name\"") != std::string::npos
+		    && text.find("\"nel_igs\"") != std::string::npos)
+			withMember = sample;
+	}
+	ASSERT_FALSE(withLight.empty()) << "no file of NEL_GLTF_SAMPLE_DIR up to 3 MB has a light and a lightmap scene";
+	ASSERT_FALSE(withPacs.empty()) << "no file of NEL_GLTF_SAMPLE_DIR up to 3 MB has a PACS primitive";
+	const QString carried("; the node does not carry it in this file: the export writes it with what the file holds as built from the .max file (");
+	const QString changed("and no longer writes that once a property of the node that went into it is changed");
+	uint lights = 0, primitives = 0, members = 0;
+	{
+		CSession session;
+		CDocument *doc = open(session, copyConverterFile(withLight, m_Project.graphics() + "/kept/light"), true);
+		ASSERT_TRUE(doc);
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			const SSceneNode *node = doc->sceneNode(id);
+			if (node->Kind != SceneNodeLight)
+				continue;
+			const CNodePropValues *rows = doc->nodeProps(id);
+			ASSERT_TRUE(rows != nullptr);
+			const bool lightmap = rows->value(LightmapLight).asBool(), realtime = rows->value(RealtimeLight).asBool(), sun = rows->value(SunLight).asBool();
+			if (!lightmap && !realtime && !sun)
+			{
+				EXPECT_EQ(QString("not exported"), node->ExportText) << node->Name.toStdString();
+				continue;
+			}
+			++lights;
+			// what it is, as the .max file says it of the node, and its flags
+			EXPECT_EQ(lightmap, node->ExportText.contains(QString("a lightmap light of group %1").arg(rows->value(LightGroup).asInt()))) << node->ExportText.toStdString();
+			EXPECT_EQ(realtime, node->ExportText.contains("a realtime light")) << node->ExportText.toStdString();
+			EXPECT_EQ(sun, node->ExportText.contains("the sun")) << node->ExportText.toStdString();
+			EXPECT_EQ(lightmap, (node->Export & ExportLightmapLight) != 0);
+			EXPECT_EQ(realtime, (node->Export & ExportRealtimeLight) != 0);
+			EXPECT_EQ(sun, (node->Export & ExportSun) != 0);
+			EXPECT_FALSE(node->ExportText.contains("not exported")) << node->ExportText.toStdString();
+			// the outputs: those the note of the row names (the file holds a lightmap scene, which a light row goes into)
+			EXPECT_TRUE(node->ExportText.contains(carried)) << node->ExportText.toStdString();
+			EXPECT_TRUE(node->ExportText.contains("the lightmap scene")) << node->ExportText.toStdString();
+			EXPECT_TRUE(node->ExportText.contains(changed)) << node->ExportText.toStdString();
+			const QString note = doc->nodePropNote(id, lightmap ? LightmapLight : (realtime ? RealtimeLight : SunLight));
+			EXPECT_TRUE(note.contains("the lightmap scene")) << "the note of the row and the line of the node name the same outputs: " << note.toStdString();
+			// the view draws no light for the node: the Lights entry says why for the file
+			EXPECT_FALSE(node->FileLight);
+		}
+		EXPECT_GT(lights, 0u) << withLight;
+		EXPECT_FALSE(doc->lightsNotShown().isEmpty());
+	}
+	{
+		CSession session;
+		CDocument *doc = open(session, copyConverterFile(withPacs, m_Project.graphics() + "/kept/pacs"), true);
+		ASSERT_TRUE(doc);
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			const SSceneNode *node = doc->sceneNode(id);
+			if (!node->ClassName.startsWith("PACS"))
+				continue;
+			++primitives;
+			EXPECT_TRUE(node->ExportText.startsWith("a PACS primitive")) << node->ExportText.toStdString();
+			EXPECT_NE(0u, node->Export & ExportPacs);
+			EXPECT_TRUE(node->ExportText.contains(carried)) << node->ExportText.toStdString();
+			EXPECT_TRUE(node->ExportText.contains("PACS primitives")) << node->ExportText.toStdString();
+			// why the view draws nothing for it, as the PACS Primitives entry says it for the file
+			EXPECT_EQ(doc->pacsPrimitivesNotShown(), node->HelperProblem);
+			EXPECT_FALSE(node->HelperProblem.isEmpty());
+		}
+		EXPECT_GT(primitives, 0u) << withPacs;
+	}
+	if (!withMember.empty())
+	{
+		CSession session;
+		CDocument *doc = open(session, copyConverterFile(withMember, m_Project.graphics() + "/kept/member"), true);
+		ASSERT_TRUE(doc);
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			const SSceneNode *node = doc->sceneNode(id);
+			const CNodePropValues *rows = doc->nodeProps(id);
+			if (node->Kind != SceneNodeHelper || !rows || rows->value(InstanceGroup).asString().empty())
+				continue;
+			++members;
+			const QString group = fromUtf8(rows->value(InstanceGroup).asString());
+			EXPECT_TRUE(node->ExportText.startsWith(QString("in the instance group '%1'").arg(group))) << node->ExportText.toStdString();
+			EXPECT_EQ(group, node->InstanceGroup);
+			EXPECT_NE(0u, node->Export & ExportInstanceGroup);
+			EXPECT_TRUE(node->ExportText.contains(carried)) << node->ExportText.toStdString();
+			EXPECT_TRUE(node->ExportText.contains("the instance groups")) << node->ExportText.toStdString();
+			EXPECT_TRUE(node->ExportText.contains(changed)) << node->ExportText.toStdString();
+		}
+		EXPECT_GT(members, 0u) << withMember;
+	}
+	std::cout << "[ INFO     ] " << lights << " lights of " << NLMISC::CFile::getFilename(withLight) << ", " << primitives << " PACS primitives of "
+	          << NLMISC::CFile::getFilename(withPacs) << ", " << members << " helpers in an instance group of "
+	          << (withMember.empty() ? std::string("no file") : NLMISC::CFile::getFilename(withMember)) << std::endl;
+}
+
 // A glTF that keeps its NeL data in itself: the properties of a node go into the extras of that node as nel_props,
 // every other byte of the file stays, the import follows the edit before the save, and the undo of every edit gives
 // the file from before
