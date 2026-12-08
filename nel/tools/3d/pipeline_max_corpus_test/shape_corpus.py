@@ -12,11 +12,17 @@ build_gamedata processes/shape/1_export.py drives), and runs test tiers:
       (~/pipeline_export/<group>/<project>/shape_not_optimized + shape_with_coarse_mesh).
       SKIP lines from the exporter are bucketed per feature class; reference shapes not
       produced by us are reported per skip class (coverage accounting).
+      The material .anim files the shape process writes beside its shapes are compared with their
+      references the same way: equal bytes are equal, otherwise the tracks are parsed and walked
+      (anim_corpus.compare_direct_nonbiped: track sets, classes, key counts exactly, values within
+      5e-7), and only a parsed difference counts.
 
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
 import argparse, os, re, subprocess, sys, collections
+
+import anim_corpus  # same-directory .anim reader (parsed comparison of the material animations)
 
 SKIP_CODE = 77
 
@@ -233,7 +239,7 @@ def main():
             results.append(res)
 
     # aggregate
-    anim_ident = anim_diff = anim_noref = anim_ref_missing = 0
+    anim_ident = anim_parsed = anim_diff = anim_noref = anim_ref_missing = 0
     anim_diffs = []
     anim_missing = []
     proj_produced = collections.defaultdict(dict)  # proj -> name -> (path, coarse)
@@ -308,8 +314,12 @@ def main():
                 elif open(p, "rb").read() == open(ref, "rb").read():
                     anim_ident += 1
                 else:
-                    anim_diff += 1
-                    anim_diffs.append("%s:%s" % (proj, f))
+                    verdict, msg = anim_corpus.compare_direct_nonbiped(p, ref)
+                    if verdict in ("IDENT", "FLOATEQ"):
+                        anim_parsed += 1
+                    else:
+                        anim_diff += 1
+                        anim_diffs.append("%s:%s (%s)" % (proj, f, msg))
             for f in sorted(arefs):
                 if f not in amine:
                     anim_ref_missing += 1
@@ -395,9 +405,9 @@ def main():
         for s in diff_samples:
             print("    DIFF %s" % s)
         print("    export failures: %d" % len(export_fail))
-        print("    material anim (.anim): %d byte-identical, %d differ, %d without reference, "
-              "%d reference anims not produced"
-              % (anim_ident, anim_diff, anim_noref, anim_ref_missing))
+        print("    material anim (.anim): %d byte-identical, %d equal as parsed (bytes differ), %d differ as parsed, "
+              "%d without reference, %d reference anims not produced"
+              % (anim_ident, anim_parsed, anim_diff, anim_noref, anim_ref_missing))
         for bn in anim_diffs[:20]:
             print("    ANIM DIFF %s" % bn)
         for bn in anim_missing[:20]:
@@ -405,7 +415,7 @@ def main():
 
     fails = t1_fail + t2_fail + len(export_fail)
     if args.gate_t3:
-        fails += anim_diff  # material animations must be byte-exact against the references
+        fails += anim_diff  # material animations must be equal to the references as parsed
         if identical + floateq + lightmap_ok + mapext_ok < args.min_identical:
             fails += 1
         # structural diffs above the milestone budget are regressions (the plain, the

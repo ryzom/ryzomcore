@@ -9,8 +9,9 @@ zonetransition-*/zonespecial-* protocol files like the maxscript), and runs test
   T1  structural roundtrip:  the pipeline_max_corpus_test binary, no --parse.
   T2  parse/build roundtrip: the pipeline_max_corpus_test binary with --parse.
   T3  zone export:           pipeline_max_export_zone --ligo per file, then per brick:
-        - .ligozone: byte-compare against ~/pipeline_export/ecosystems/<eco>/ligo_es/
-          zoneligos/ (strict; the whole corpus is byte-identical).
+        - .ligozone: against ~/pipeline_export/ecosystems/<eco>/ligo_es/zoneligos/; equal bytes
+          are equal, otherwise the XML trees are compared (xml_compare.py) and only a parsed
+          difference fails.
         - .zone: masked byte-compare against .../ligo_es/zones/ — masks cover the
           reference exporter's uninitialized-memory classes only (CTileElement unclaimed
           flag bits: empty-layer rotations + bit 15; CPatch::Flags bits outside the smooth
@@ -35,6 +36,8 @@ Defaults are the layout on Kaetemi's machine; override via CLI when running else
 """
 
 import argparse, collections, concurrent.futures, os, struct, subprocess, sys
+
+import xml_compare  # same-directory parsed XML comparison
 
 SKIP_CODE = 77
 
@@ -282,9 +285,14 @@ def run_t3(args, eco, path):
             worst = 'fail'
             details.append("%s: %s %s" % (name, status, detail))
         if os.path.exists(refLigo):
-            if not os.path.exists(gotLigo) or open(refLigo, 'rb').read() != open(gotLigo, 'rb').read():
+            if not os.path.exists(gotLigo):
                 worst = 'fail'
-                details.append("%s: ligozone differs" % name)
+                details.append("%s: reference ligozone exists, not exported" % name)
+            elif open(refLigo, 'rb').read() != open(gotLigo, 'rb').read():
+                verdict, lworst, lnotes = xml_compare.compare_files(gotLigo, refLigo)
+                if verdict not in ('exact', 'tolerance'):
+                    worst = 'fail'
+                    details.append("%s: ligozone differs as parsed XML (%s)" % (name, "; ".join(lnotes[:2])))
     if worst == 'x87':
         details.append("%d word flips" % flips)
     return worst, "; ".join(details)

@@ -102,8 +102,8 @@ def _kf_track(r, keyfn):
     for _ in range(n):
         t = r.f32()
         keys.append((t,) + keyfn(r))
-    r.u8(); r.f32(); r.f32(); r.u8()
-    return {'keys': keys}
+    # ITrackKeyFramer::serial: _RangeLock, _RangeBegin, _RangeEnd, _LoopMode
+    return {'keys': keys, 'range': (r.u8(), r.f32(), r.f32(), r.u8())}
 
 def _k_vec(r): r.ver(); return r.vec()
 def _k_quat(r): r.ver(); return r.quat()
@@ -115,6 +115,7 @@ def _k_bez_quat(r): r.ver(); return r.quat()
 def _k_bez_float(r): r.ver(); return (r.f32(), r.f32(), r.f32(), r.u8())
 def _k_bool(r): r.ver(); return (r.u8(),)
 def _k_string(r): r.ver(); return (r.s(),)
+def _k_rgba(r): r.ver(); return (r.u8(), r.u8(), r.u8(), r.u8())
 
 def _timeblocks(r):
     n = r.u32()
@@ -163,6 +164,11 @@ _TRACKS = {
     'CTrackKeyFramerLinearFloat':  lambda r: _kf_track(r, _k_float),
     'CTrackKeyFramerConstBool':    lambda r: _kf_track(r, _k_bool),
     'CTrackKeyFramerConstString':  lambda r: _kf_track(r, _k_string),
+    # the colour tracks (the light animations the shape process writes): a bezier or TCB colour track keeps its keys
+    # as vectors (CKeyBezierVector, CKeyTCBVector), a linear one as colours (CKeyRGBA)
+    'CTrackKeyFramerBezierRGBA':   lambda r: _kf_track(r, _k_bez_vec),
+    'CTrackKeyFramerTCBRGBA':      lambda r: _kf_track(r, _k_tcb_vec),
+    'CTrackKeyFramerLinearRGBA':   lambda r: _kf_track(r, _k_rgba),
     'CTrackSampledQuat':           _sampled_quat,
     'CTrackSampledVector':         _sampled_vector,
     'CTrackDefaultQuat':           lambda r: _default_track(r, _R.quat),
@@ -172,7 +178,8 @@ _TRACKS = {
 
 def parse_anim(path, header=None):
     """Parse tracks; when `header` is a dict, also fill it with the post-track fields
-    (min_end_time, sss_shapes — CAnimation::serial v1/v2)."""
+    (min_end_time, sss_shapes — CAnimation::serial v1/v2), as the animation holds them once
+    loaded: a version that does not store a field has its default (-FLT_MAX, no SSS shape)."""
     data = open(path, 'rb').read()
     r = _R(data)
     if data[0:8] != b'NEL_ANIM':
@@ -191,6 +198,8 @@ def parse_anim(path, header=None):
         cls = r.s()
         tracks[idbyname.get(i, '#%d' % i)] = (cls, _TRACKS[cls](r))
     if header is not None:
+        header['min_end_time'] = -3.4028234663852886e+38
+        header['sss_shapes'] = []
         if ver >= 1:
             header['min_end_time'] = r.f32()
         if ver >= 2:
@@ -238,6 +247,12 @@ def _eval_sampled(keys, framemap, frame, isquat, fs):
         return _slerp(a, b, t)
     return tuple(u + t*(v-u) for u, v in zip(a, b))
 
+def _absdiff(u, v):
+    """abs(u - v); a value that is not finite is equal to the same value only (0), else infinitely different."""
+    if math.isfinite(u) and math.isfinite(v):
+        return abs(u - v)
+    return 0.0 if struct.pack('<d', u) == struct.pack('<d', v) else math.inf
+
 def _key_delta(cls, x, y):
     xt = x if isinstance(x, tuple) else (x,)
     yt = y if isinstance(y, tuple) else (y,)
@@ -249,28 +264,31 @@ def _key_delta(cls, x, y):
         # near-identity keys whose rederived axis bits are reference-era noise; compare the
         # angle and TCB params only there.
         def _d(a, b):
-            return max(abs(u - v) for u, v in zip(a, b))
+            return max(_absdiff(u, v) for u, v in zip(a, b))
         if abs(xt[4]) < 1e-5 and abs(yt[4]) < 1e-5:
-            return max(_d(xt[:1] + xt[5:], yt[:1] + yt[5:]), abs(xt[4] - yt[4]))
+            # a degenerate axis may hold any finite value; one that is not finite is a value like any other
+            axis = max((_absdiff(u, v) for u, v in zip(xt[1:4], yt[1:4]) if not (math.isfinite(u) and math.isfinite(v))),
+                       default=0.0)
+            return max(_d(xt[:1] + xt[5:], yt[:1] + yt[5:]), _absdiff(xt[4], yt[4]), axis)
         yflip = (yt[0], -yt[1], -yt[2], -yt[3], -yt[4]) + yt[5:]
         return min(_d(xt, yt), _d(xt, yflip))
     if 'Quat' in cls and len(xt) >= 4:
         q = xt[-4:]
-        d1 = max(abs(u - v) for u, v in zip(q, yt[-4:]))
-        d2 = max(abs(-u - v) for u, v in zip(q, yt[-4:]))
+        d1 = max(_absdiff(u, v) for u, v in zip(q, yt[-4:]))
+        d2 = max(_absdiff(-u, v) for u, v in zip(q, yt[-4:]))
         d = min(d1, d2)
         for u, v in zip(xt[:-4], yt[:-4]):
             if isinstance(u, str):
                 if u != v: return float('inf')
                 continue
-            d = max(d, abs(u - v))
+            d = max(d, _absdiff(u, v))
         return d
     d = 0.0
     for u, v in zip(xt, yt):
         if isinstance(u, str):
             if u != v: return float('inf')
             continue
-        d = max(d, abs(u - v))
+        d = max(d, _absdiff(u, v))
     return d
 
 # Tolerances derive from the optimizer's own key-drop thresholds: a borderline drop decision
@@ -341,10 +359,26 @@ def compare_optimized(a_path, b_path):
 # Same FLOATEQ tier as the shape/skel/zone exporters; kept 100x tighter than shape's 2e-6.
 NB_DIRECT_EPS = 5e-7
 
+def _range_difference(ta, tb):
+    """What differs in the range and loop mode of two keyframer tracks (range lock and loop mode exactly, range begin
+    and end within NB_DIRECT_EPS), or None."""
+    ra, rb = ta.get('range'), tb.get('range')
+    if ra is None and rb is None:
+        return None
+    if ra is None or rb is None:
+        return 'only one of the tracks keeps a range'
+    if ra[0] != rb[0]:
+        return 'range lock %d vs %d' % (ra[0], rb[0])
+    if ra[3] != rb[3]:
+        return 'loop mode %d vs %d' % (ra[3], rb[3])
+    if max(_absdiff(ra[1], rb[1]), _absdiff(ra[2], rb[2])) > NB_DIRECT_EPS:
+        return 'range %g..%g vs %g..%g' % (ra[1], ra[2], rb[1], rb[2])
+    return None
+
 def compare_direct_nonbiped(a_path, b_path):
     """(verdict, msg) with verdict IDENT | FLOATEQ | FAIL — byte-identity, else float-level
-    walk where every difference must be within NB_DIRECT_EPS (track sets, classes, key counts
-    and string/step fields must match exactly)."""
+    walk where every difference must be within NB_DIRECT_EPS (track sets, classes, key counts,
+    the range lock and loop mode of a keyframer track and string/step fields must match exactly)."""
     da = open(a_path, 'rb').read(); db = open(b_path, 'rb').read()
     if da == db:
         return 'IDENT', ''
@@ -366,6 +400,9 @@ def compare_direct_nonbiped(a_path, b_path):
         ka, kb = ta['keys'], tb['keys']
         if len(ka) != len(kb):
             return 'FAIL', '%s: keycount %d vs %d' % (name, len(ka), len(kb))
+        why = _range_difference(ta, tb)
+        if why:
+            return 'FAIL', '%s: %s' % (name, why)
         for x, y in zip(ka, kb):
             d = _key_delta(ca, x, y)
             if d > worst: worst = d

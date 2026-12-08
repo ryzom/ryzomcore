@@ -43,9 +43,9 @@ ENDIF()
 # checkouts and reference core4_data .skel files that aren't part of this repo, so it self-skips
 # (exit 77) rather than failing when those aren't present — e.g. any machine other than
 # Kaetemi's. T1/T2 byte-identity mismatches fail the test; T3 .skel-export accuracy is gated
-# against the recorded accuracy floor (--gate-t3: biped size-match 100%, drot exact >= 97%,
-# dpos exact+close >= 72%, non-biped bit-exact) so decode regressions fail while byte-exactness
-# remains an aspiration, not a requirement.
+# against the recorded accuracy floor (--gate-t3: bone map and levels of detail 100%, biped bone
+# set 100%, drot exact >= 97%, dpos exact+close >= 72%, non-biped bit-exact) so decode regressions
+# fail while byte-exactness remains an aspiration, not a requirement.
 FIND_PACKAGE(Python3 COMPONENTS Interpreter)
 IF (Python3_Interpreter_FOUND)
 	ADD_TEST(NAME pipeline_max_skel_corpus
@@ -273,6 +273,12 @@ IF (Python3_Interpreter_FOUND)
 	# binaries nor an asset checkout).
 	ADD_TEST(NAME pipeline_max_veget_parse
 		COMMAND ${Python3_EXECUTABLE} veget_parse_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+	# anim_skel_compare_test.py: the parsed comparisons of .anim files (anim_corpus.py) and .skel files
+	# (skel_corpus.py), on files the test builds (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_anim_skel_compare
+		COMMAND ${Python3_EXECUTABLE} anim_skel_compare_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 	# pacs_prim_corpus.py: T1/T2 over PacsPrimSourceDirectories (stuff/<race>/decors/vegetations)

@@ -7,8 +7,14 @@ git-lfs stubs, and runs three test tiers:
 
   T1  structural roundtrip:  the pipeline_max_corpus_test binary, no --parse.
   T2  parse/build roundtrip: the pipeline_max_corpus_test binary with --parse.
-  T3  .skel export:          pipeline_max_export_skel, byte-compare vs the reference in --ref
-                             (defaults to ~/core4_data/characters_skeletons if present).
+  T3  .skel export:          pipeline_max_export_skel, compared bone by bone with the reference
+                             in --ref (defaults to ~/core4_data/characters_skeletons if present):
+                             the bone set (count and names in order) and every stored field, then
+                             what follows the bones (the bone map and the levels of detail) and
+                             the end of the file.
+                             The byte and size counts are printed for information only: a reference
+                             export carries bytes of earlier serial versions and bytes that hold no
+                             value, so they are no evidence; every gate reads parsed bones.
 
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
@@ -58,13 +64,15 @@ def is_biped(path):
     with open(path, "rb") as f:
         return marker in f.read()
 
-def read_skel_bones(path):
-    """Parse a .skel fully into per-bone dicts. Every float is returned both as a Python float
-    and as its raw uint32 bit pattern (key + '_b'), so callers can do bit-exact and ULP-level
-    comparisons, not just epsilon comparisons."""
+def _read_skel(path, with_tail):
     with open(path, "rb") as f: data = f.read()
     pos = [0]
-    def rd(n): v = data[pos[0]:pos[0]+n]; pos[0] += n; return v
+    def rd(n):
+        v = data[pos[0]:pos[0]+n]
+        if n < 0 or len(v) != n:
+            raise ValueError("file ends at byte %d, %d bytes wanted" % (pos[0], n))
+        pos[0] += n
+        return v
     def u8(): return rd(1)[0]
     def u32(): return struct.unpack("<I", rd(4))[0]
     def i32(): return struct.unpack("<i", rd(4))[0]
@@ -78,7 +86,8 @@ def read_skel_bones(path):
         for _ in range(n):
             f, b = f32b(); fs.append(f); bs.append(b)
         return tuple(fs), tuple(bs)
-    rd(4); u64(); str_(); u8(); bc = i32()
+    rd(4); u64(); str_(); skel_ver = u8(); bc = i32()
+    if skel_ver == 0xFF: skel_ver = u32()
     out = []
     for i in range(bc):
         bone = {}
@@ -88,6 +97,10 @@ def read_skel_bones(path):
         u8(); state = u32()
         bone["ibp_state"] = state
         bone["ibp_scale33"], bone["ibp_scale33_b"] = f32b()
+        # Scale33 is a value of the matrix only with a uniform scale (CMatrix::getScaleUniform gives 1
+        # otherwise); an earlier serial wrote whatever memory held there, the current one writes 1
+        if (state & (4|8)) != 4:
+            bone["ibp_scale33"], bone["ibp_scale33_b"] = 1.0, 0x3F800000
         rot = ((), ()); trans = ((), ()); proj = ((), ())
         if state & (2|4|8): rot = vecb(9)
         if state & 1: trans = vecb(3)
@@ -97,7 +110,10 @@ def read_skel_bones(path):
         bone["ibp_proj"], bone["ibp_proj_b"] = proj
         bone["father"] = i32()
         bone["unherit"] = u8()
-        bone["lod"], bone["lod_b"] = f32b()
+        if boneVer >= 1:
+            bone["lod"], bone["lod_b"] = f32b()
+        else:
+            bone["lod"], bone["lod_b"] = 0.0, 0
         u8(); bone["dpos"], bone["dpos_b"] = vecb(3)
         u8(); bone["euler"], bone["euler_b"] = vecb(3)
         u8(); bone["drot"], bone["drot_b"] = vecb(4)
@@ -106,9 +122,62 @@ def read_skel_bones(path):
         if boneVer >= 2:
             bone["skinscale"], bone["skinscale_b"] = vecb(3)
         else:
-            bone["skinscale"], bone["skinscale_b"] = (1.0, 1.0, 1.0), None
+            bone["skinscale"], bone["skinscale_b"] = (1.0, 1.0, 1.0), (0x3F800000, 0x3F800000, 0x3F800000)
         out.append(bone)
-    return out
+    if not with_tail:
+        return out
+    # what CSkeletonShape::serial writes after the bones: the bone map, then (version 1) the levels of detail
+    bone_map = {}
+    n = i32()
+    for _ in range(n):
+        name = str_(); bone_map[name] = u32()
+    if skel_ver >= 1:
+        lods = []
+        n = i32()
+        for _ in range(n):
+            u8(); bits = f32b()[1]; active = rd(i32())
+            lods.append((bits, active))
+    else:
+        # a skeleton shape without levels of detail holds the one level of every bone enabled
+        lods = [(0, bytes([0xFF]) * bc)]
+    if pos[0] != len(data):
+        raise ValueError("%d bytes after the levels of detail" % (len(data) - pos[0]))
+    return out, bone_map, lods
+
+def read_skel_bones(path):
+    """Parse a .skel fully into per-bone dicts. Every float is returned both as a Python float
+    and as its raw uint32 bit pattern (key + '_b'), so callers can do bit-exact and ULP-level
+    comparisons, not just epsilon comparisons. A field a bone's serial version does not store
+    has the value the bone holds once loaded (CBoneBase::serial: LodDisableDistance 0 before
+    version 1, SkinScale 1 1 1 before version 2), so an older reference is not a difference by
+    its version alone; likewise the Scale33 of an InvBindPos without a uniform scale is 1."""
+    return _read_skel(path, False)
+
+def read_skel(path):
+    """(bones, bone map, levels of detail) of a .skel: the bones as read_skel_bones gives them, the bone
+    map {name: index}, the levels of detail [(distance as its float bits, bytes of the enabled bones)]. A file
+    that does not end where the last level of detail does is not read (ValueError)."""
+    return _read_skel(path, True)
+
+def compare_skel_tail(a, b):
+    """What differs in what follows the bones of two skeletons read by read_skel: the bone map and the levels of
+    detail, as a list of texts (empty when equal)."""
+    notes = []
+    if a[1] != b[1]:
+        moved = sorted(n for n in a[1] if n in b[1] and a[1][n] != b[1][n])
+        notes.append("bone map: %d vs %d names, %d only in ours, %d only in the reference, %d with another index%s"
+                     % (len(a[1]), len(b[1]), len(set(a[1]) - set(b[1])), len(set(b[1]) - set(a[1])), len(moved),
+                        " (%s)" % moved[0] if moved else ""))
+    if a[2] != b[2]:
+        if len(a[2]) != len(b[2]):
+            notes.append("levels of detail: %d vs %d" % (len(a[2]), len(b[2])))
+        else:
+            k = next(i for i in range(len(a[2])) if a[2][i] != b[2][i])
+            notes.append("level of detail %d: distance %g vs %g, %d vs %d bones enabled"
+                         % (k, struct.unpack("<f", struct.pack("<I", a[2][k][0]))[0],
+                            struct.unpack("<f", struct.pack("<I", b[2][k][0]))[0],
+                            sum(1 for x in a[2][k][1] if x), sum(1 for x in b[2][k][1] if x)))
+    return notes
 
 def read_skel_dpos(path):
     """Back-compat wrapper: [(bone_name, dpos_tuple, drot_tuple), ...]."""
@@ -272,6 +341,25 @@ def run_tests(bin_dir, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, outp
             with open(ref, "rb") as f: theirs = f.read()
             # Aggregate per-bone dpos + drot accuracy (works even when total-size differs from ref).
             acc = bone_accuracy(out_skel, ref)
+            try:
+                same_bones = [x["name"] for x in read_skel_bones(out_skel)] == [x["name"] for x in read_skel_bones(ref)]
+            except Exception:
+                same_bones = False
+            b.setdefault("t3_boneset_match", 0)
+            if same_bones:
+                b["t3_boneset_match"] += 1
+            else:
+                b.setdefault("t3_boneset_diff", []).append(name)
+            # what follows the bones: the bone map and the levels of detail, and the end of the file
+            try:
+                tail_notes = compare_skel_tail(read_skel(out_skel), read_skel(ref))
+            except Exception as e:
+                tail_notes = ["not read: %s" % e]
+            b.setdefault("t3_tail_match", 0)
+            if tail_notes:
+                b.setdefault("t3_tail_diff", []).append((name, "; ".join(tail_notes)))
+            else:
+                b["t3_tail_match"] += 1
             b.setdefault("t3_bones_total", 0); b["t3_bones_total"] += acc["total"]
             b.setdefault("t3_bones_exact", 0); b["t3_bones_exact"] += acc["dp_exact"]
             b.setdefault("t3_bones_close", 0); b["t3_bones_close"] += acc["dp_close"]
@@ -325,8 +413,10 @@ def report(buckets, do_t1, do_t2, do_t3, verbose):
             err_avg = (b.get("t3_bones_err", 0.0) / bt) if bt else 0.0
             dre = b.get("t3_drot_exact", 0); drc = b.get("t3_drot_close", 0)
             drerr_avg = (b.get("t3_drot_err", 0.0) / bt) if bt else 0.0
-            line += (f", T3 {b['t3_pass']}/{total-missing} exact"
-                     f" (size-match {sm}, avg byte-match {avg:.1f}%, missing-ref={missing};"
+            line += (f", T3 bone set {b.get('t3_boneset_match', 0)}/{total-missing},"
+                     f" bone map and levels of detail {b.get('t3_tail_match', 0)}/{total-missing}"
+                     f" (bytes, for information: {b['t3_pass']} identical, size-match {sm}, avg byte-match {avg:.1f}%;"
+                     f" missing-ref={missing};"
                      f" dpos {be}+{bc_}/{bt} exact+close, err {err_avg:.4f};"
                      f" drot {dre}+{drc}/{bt} exact+close, err {drerr_avg:.4f})")
         print(line)
@@ -345,6 +435,10 @@ def report(buckets, do_t1, do_t2, do_t3, verbose):
             print(f"  invbindpos: state-bits {b.get('t3_ibp_state_ok',0)}/{bt},"
                   f" bit-exact bones {b.get('t3_ibp_bit',0)}/{bt},"
                   f" element ULP [{histstr}] max={b.get('t3_ibp_ulp_max',0)}")
+        for name in b.get("t3_boneset_diff", [])[:20]:
+            print(f"  T3 BONE SET DIFFERS {name}")
+        for name, notes in b.get("t3_tail_diff", [])[:20]:
+            print(f"  T3 BONE MAP OR LEVELS OF DETAIL DIFFER {name}: {notes}")
         if verbose:
             for name, summary, err in b.get("t1_fail", [])[:20]:
                 print(f"  T1 FAIL {name}: {summary}")
@@ -370,8 +464,8 @@ def main():
     ap.add_argument("--all", action="store_true", help="shortcut for --t1 --t2 --t3")
     ap.add_argument("--gate-t3", action="store_true",
                     help="fail (exit 1) when T3 export accuracy regresses below the recorded floor: "
-                         "biped size-match 100%%, drot exact >= 97%%, dpos exact+close >= 72%%; "
-                         "non-biped dpos and drot 100%% exact")
+                         "bone map and levels of detail 100%%; biped bone set 100%%, drot exact >= 97%%, "
+                         "dpos exact+close >= 72%%; non-biped dpos and drot 100%% exact")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
@@ -416,12 +510,15 @@ def main():
         gates = []
         n_cmp = bb.get("total", 0) - len(bb.get("t3_missing_ref", []))
         if n_cmp:
-            sm = bb.get("t3_size_match", 0) + bb.get("t3_pass", 0)
-            gates.append(("biped size-match", sm >= n_cmp))
+            gates.append(("biped bone set (count and names) 100%", bb.get("t3_boneset_match", 0) >= n_cmp))
+            gates.append(("biped bone map and levels of detail 100%", bb.get("t3_tail_match", 0) >= n_cmp))
             gates.append(("biped drot exact >= 97%", frac(bb, "t3_drot_exact", "t3_bones_total") >= 0.97))
             dp_ec = bb.get("t3_bones_exact", 0) + bb.get("t3_bones_close", 0)
             bt = bb.get("t3_bones_total", 0)
             gates.append(("biped dpos exact+close >= 72%", (dp_ec / bt if bt else 1.0) >= 0.72))
+        n_cmp_nb = nb.get("total", 0) - len(nb.get("t3_missing_ref", []))
+        if n_cmp_nb:
+            gates.append(("nonbiped bone map and levels of detail 100%", nb.get("t3_tail_match", 0) >= n_cmp_nb))
         nt = nb.get("t3_bones_total", 0)
         if nt:
             gates.append(("nonbiped dpos 100% exact", nb.get("t3_bones_exact", 0) >= nt))
