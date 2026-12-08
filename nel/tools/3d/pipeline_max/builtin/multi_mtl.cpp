@@ -33,9 +33,11 @@
 #include <cstring>
 
 // NeL includes
+#include <nel/misc/common.h>
 
 // Project includes
 #include "param_block_2.h"
+#include "../scene.h"
 #include "../stored_text.h"
 
 using namespace std;
@@ -180,6 +182,71 @@ bool CMultiMtl::slotMaterialId(uint slot, sint32 &id) const
 	if (!p || slot >= p->TabI.size()) return false;
 	id = p->TabI[slot];
 	return true;
+}
+
+namespace {
+
+// The parameter of the block that lists the materials of the slots: a material tab
+const CParamBlock2::SParam *materialTab(const CParamBlock2 *pb2)
+{
+	if (!pb2) return nullptr;
+	for (size_t i = 0; i < pb2->params().size(); ++i)
+	{
+		const CParamBlock2::SParam &p = pb2->params()[i];
+		if (p.IsTab && p.baseType() == CParamBlock2::TYPE_MTL) return &p;
+	}
+	return nullptr;
+}
+
+} /* anonymous namespace */
+
+bool CMultiMtl::canSetSubMaterial(uint slot, std::string &why) const
+{
+	if (slot >= m_NumSubMaterials)
+	{
+		why = NLMISC::toString("the Multi/Sub-Object has %u slots, there is no slot %u", m_NumSubMaterials, slot + 1);
+		return false;
+	}
+	if (!canReplaceReference(slot + 1, why)) return false;
+	// the block may list the material again
+	const CParamBlock2::SParam *tab = materialTab(paramsBlock());
+	if (tab && slot < tab->TabI.size() && tab->TabI[slot] >= 0)
+	{
+		uint32 index = 0;
+		if (!container() || !container()->findStorageIndex(getReference(slot + 1), index) || (sint32)index != tab->TabI[slot])
+		{
+			why = NLMISC::toString("the parameter block of the Multi/Sub-Object lists another object for slot %u than the slot holds", slot + 1);
+			return false;
+		}
+		if (!tab->TabComplete || slot >= tab->TabFlags.size() || tab->TabFlags[slot] != 0x40)
+		{
+			why = NLMISC::toString("the parameter block of the Multi/Sub-Object stores the material of slot %u in a form the edit does not write", slot + 1);
+			return false;
+		}
+	}
+	return true;
+}
+
+bool CMultiMtl::setSubMaterial(uint slot, CReferenceMaker *material, std::string &why)
+{
+	if (!canSetSubMaterial(slot, why)) return false;
+	uint32 index = 0;
+	if (!material || !container() || material->container() != container() || !container()->findStorageIndex(material, index))
+	{
+		why = "the material is none of this scene";
+		return false;
+	}
+	CParamBlock2 *pb2 = paramsBlock();
+	const CParamBlock2::SParam *tab = materialTab(pb2);
+	if (tab && slot < tab->TabI.size() && tab->TabI[slot] >= 0)
+	{
+		if (!pb2->setTabRefIndex(tab->Id, slot, (sint32)index))
+		{
+			why = NLMISC::toString("the parameter block of the Multi/Sub-Object did not take the material of slot %u", slot + 1);
+			return false;
+		}
+	}
+	return replaceReference(slot + 1, material, why);
 }
 
 void CMultiMtl::toStringLocal(std::ostream &ostream, const std::string &pad, uint filter) const

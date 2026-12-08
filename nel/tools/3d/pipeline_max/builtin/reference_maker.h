@@ -94,6 +94,20 @@ public:
 	inline uint32 referencesArrayLength() const { return m_References2034Count; }
 	//@}
 
+	//! \name A reference given another object in place
+	//@{
+	/// Whether replaceReference can give the reference another object: the scene is of a version the edits
+	/// were checked on, the object stores a reference chunk, and the reference holds an object now, so that
+	/// the edit changes one stored index and nothing else (which references are filled stays as it is, and
+	/// with it the chunks that count them). False with why otherwise.
+	bool canReplaceReference(uint index, std::string &why) const;
+	/// Gives the reference another object of the same scene, in place. For the lists that hold materials as
+	/// plain references: the sample slots of the modelling program's material editor, the scene's material
+	/// library, the slots of a Multi/Sub-Object (CMultiMtl::setSubMaterial). False with why, and nothing
+	/// changed, when canReplaceReference refuses or the object is none of this scene.
+	bool replaceReference(uint index, CReferenceMaker *object, std::string &why);
+	//@}
+
 protected:
 	// inherited
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;

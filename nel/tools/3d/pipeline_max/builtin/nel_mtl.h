@@ -44,6 +44,7 @@
 namespace PIPELINE {
 namespace MAX {
 class CConfig;
+class CClassDirectory3;
 namespace BUILTIN {
 
 class CStdMat2;
@@ -104,6 +105,91 @@ public:
 	/// The script version and the block count a material of that definition stores (chunk 0x0010)
 	static const uint32 Version14 = 14;
 	static const uint32 Version14Blocks = 9;
+
+	//! \name A NeL Material made over a Standard material of a scene (Convert to NeL Material)
+	//! The Standard material becomes the material under a new NeL Material of script version 14, and every
+	//! node, every slot of a Multi/Sub-Object and the entry of the scene's material library that held the
+	//! Standard material hold the NeL Material: the form the modelling program stores and loads when the
+	//! existing Standard material is put in the place of the one it makes under a new NeL Material (its name
+	//! kept, nothing of it rewritten). A sample slot of the program's material editor that shows the Standard
+	//! material goes on showing it: the program gives the material of a slot a custom attribute container of
+	//! its own, which is not made here. Ten objects are added
+	//! (CSceneClassContainer::appendObject): the nine parameter blocks of the script in their order, each
+	//! built from the definition the file stores (CParamBlock2::buildContent), then the material. The ten
+	//! basic values of the NeL Material are those of the Standard material (the script's "on create"), its
+	//! texture slot 1 is the Diffuse map of the Standard material and its slot 2 the Specular map when that is
+	//! there and switched on (the script's rule for the Specular shader): the same objects. Every other value
+	//! is the default of the script, for a caller to set. The Standard material is not rewritten.
+	//! A file that holds no NeL Material gets the class entry (CClassDirectory3::getOrCreateIndex) and the
+	//! definition of version 14 (definitionOfVersion14, CConfig::addScriptClass); a file that stores another
+	//! definition of the script is refused. The functions work on a parsed scene with its class directory
+	//! and its Config, so on any parse of a file.
+	//@{
+	struct SOver
+	{
+		/// The new material and the Standard material under it (makeOver)
+		CNelMaterial *Material;
+		CStdMat2 *Standard;
+		/// The storage index of the first object added (the first block), and how many are added: the material
+		/// is the last of them
+		uint32 FirstIndex;
+		uint Objects;
+		/// The file gets the class entry and the definition of the script
+		bool AddsClassEntry;
+		bool AddsDefinition;
+		/// What held the Standard material and holds the NeL Material after: nodes, slots of Multi/Sub-Objects,
+		/// the scene's material library
+		uint Nodes;
+		uint Slots;
+		bool Library;
+		/// The sample slots of the modelling program's material editor that show the Standard material, and go
+		/// on showing it: the material is then both in a slot and under the NeL Material
+		uint SampleSlots;
+		/// The basic values of the Standard material that are no constants (a controller drives them), by the
+		/// name of the parameter of the NeL Material: it has the value at the first frame where the library
+		/// evaluates the controller, and 0 where it does not ("... (not read)")
+		std::vector<std::string> NotConstant;
+		/// CSceneClassContainer::appendObject's sentence for a file of the later scene version, empty otherwise
+		std::string Unverified;
+
+		SOver()
+		    : Material(NULL)
+		    , Standard(NULL)
+		    , FirstIndex(0)
+		    , Objects(0)
+		    , AddsClassEntry(false)
+		    , AddsDefinition(false)
+		    , Nodes(0)
+		    , Slots(0)
+		    , Library(false)
+		    , SampleSlots(0)
+		{
+		}
+	};
+	/// Whether makeOver takes the Standard material, and what it would do (plan: the counts and the two
+	/// switches). False with why, which names what the file does not allow: a scene version the edits are not
+	/// made for; no Config; another definition of the script, or a definitions chunk of a form a definition is
+	/// not added to; a material that is under a NeL Material already; a material no node and no slot of a
+	/// Multi/Sub-Object holds; a use the edit does not change (an object of another kind, named; a node, a
+	/// slot or a list whose reference is not stored in the form the edit writes); objects whose references
+	/// the library does not read; a Diffuse or Specular map that is no texture map; no flags chunk.
+	static bool canMakeOver(CScene *scene, CClassDirectory3 *classDirectory, const CConfig *config, const CStdMat2 *standard, SOver &plan, std::string &why);
+	/// Makes the NeL Material. False with why, and the scene, the class directory and the Config as they
+	/// were, when canMakeOver refuses or a step fails.
+	static bool makeOver(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, CStdMat2 *standard, SOver &made, std::string &why);
+	/// Takes the NeL Material off again: everything that holds it holds the Standard material, the objects
+	/// are taken out (CSceneClassContainer::removeLast), with the class entry and the definition when
+	/// makeOver added them. False with why, and nothing changed, when the objects are not the last ones added
+	/// to the scene (what was added after them is taken off first) or a use of the NeL Material is one the
+	/// edit does not change.
+	static bool takeOff(CScene *scene, CClassDirectory3 *classDirectory, CConfig *config, const SOver &made, std::string &why);
+	/// The chunks of a NeL Material of script version 14 as makeOver builds them, for a check of the built
+	/// form against stored materials: its references (the material under it, then the blocks), the name as
+	/// its stored bytes, the flags (chunk 0x4003), with chunk headers of the width of the file
+	/// (storage_bytes.h). False with why for another scene version than the two the layout is known for.
+	static bool buildContent(uint16 sceneVersion, bool wideHeaders, const std::vector<sint32> &references, const std::vector<uint8> &nameBytes, uint32 flags,
+	    std::vector<uint8> &content, std::string &why);
+	//@}
 
 	//! \name Read (valid between parse and clean/disown)
 	//@{

@@ -167,6 +167,10 @@ public:
 	// payloads and insert/erase elements in place; the container keeps ownership)
 	inline TStorageObjectContainer &chunksMut() { return m_Chunks; }
 	IStorageObject *findStorageObject(uint16 id, uint nb = 0) const; // find storage object with given id, nb count in case there are more
+	/// Whether a chunk this container was read with had the wide header (14 bytes: the size in 64 bits) and
+	/// not the narrow one (6 bytes): the width a file stores the chunks of its objects with, which the content
+	/// of a new object is built with (storage_bytes.h)
+	inline bool chunksWere64Bit() const { return m_Was64Bit; }
 	IStorageObject *findLastStorageObject(uint16 id) const;
 
 public: // should be protected but that doesn't compile, nice c++!

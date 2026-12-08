@@ -66,6 +66,7 @@
 #include "../../pipeline_max/builtin/texmap_container.h"
 #include "../../pipeline_max/builtin/param_block_2.h"
 #include "../../pipeline_max/builtin/scripted_plugin.h"
+#include "../../pipeline_max/builtin/multi_mtl.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
 #include "../../pipeline_max_export_common/node_props.h"
 
@@ -250,6 +251,7 @@ public:
 	}
 	CSceneClass *object(uint32 index) { return m_Scene.container()->getByStorageIndex(index); }
 	CScene &scene() { return m_Scene; }
+	CClassDirectory3 &classDirectory() { return m_Cd; }
 	/// The Scene stream as the library writes it (the scene is not usable afterwards)
 	TBytes write()
 	{
@@ -2069,6 +2071,698 @@ TEST(PipelineMaxSceneEdits, ObjectsAddedAreTakenOutAgain)
 		EXPECT_FALSE(scene.container()->removeLast(1, why));
 		EXPECT_NE(why.find("not parsed"), std::string::npos) << why;
 	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// A parameter block and a NeL Material built as files store them, a Standard material put under a new
+// NeL Material
+
+namespace {
+
+TBytes f32(float v)
+{
+	uint32 bits;
+	memcpy(&bits, &v, 4);
+	return u32(bits);
+}
+
+TBytes rgb(float r, float g, float b)
+{
+	return joined(joined(f32(r), f32(g)), f32(b));
+}
+
+/// A record as a block of a scripted object stores it: the id, the type, the ten bytes of its head, the
+/// flag, the value
+TBytes builtRecord(uint16 id, uint16 type, uint16 animatable, uint16 mark, uint8 flag, const TBytes &value)
+{
+	TBytes b;
+	put16(b, id);
+	put16(b, type);
+	put16(b, 0);
+	put16(b, animatable);
+	put16(b, mark);
+	put32(b, 0);
+	b.push_back(flag);
+	b.insert(b.end(), value.begin(), value.end());
+	return leaf(0x000e, b);
+}
+
+/// The chunks that follow a reference chunk in a file of the scene version 0x200e: a zero, then the count of
+/// the references with a zero mask and with the mask of those that are filled, then an empty chunk
+TBytes referenceState(uint32 count, uint32 mask)
+{
+	return joined(leaf(0x2045, u32(0)),
+	    cont(0x2047, { cont(0x2048, { leaf(0x2700, joined(u32(count), u32(0))) }), cont(0x2049, { leaf(0x2700, joined(u32(count), u32(mask))) }), leaf(0x204a, TBytes()) }));
+}
+
+SScriptParamDef paramDef(const char *name, const char *type, const char *ui = nullptr)
+{
+	SScriptParamDef p;
+	p.Name = name;
+	p.Type = type;
+	p.Keywords.push_back("type");
+	if (ui) p.Keywords.push_back("ui");
+	return p;
+}
+
+SScriptParamDef paramDef(const char *name, const char *type, const SScriptValue &value, const char *ui = nullptr)
+{
+	SScriptParamDef p = paramDef(name, type);
+	p.HasDefault = true;
+	p.Default = value;
+	p.Keywords.push_back("default");
+	if (ui) p.Keywords.push_back("ui");
+	return p;
+}
+
+/// A block of one parameter of each kind a record is built of
+SScriptBlockDef builtBlockDef()
+{
+	SScriptBlockDef block;
+	block.Name = "kinds";
+	block.BlockId = 5;
+	block.RefIndex = 6;
+	block.Params.push_back(paramDef("bOn", "boolean", SScriptValue::makeBool(true), "cbOn"));
+	block.Params.push_back(paramDef("iCount", "integer", SScriptValue::makeInt(3)));
+	block.Params.push_back(paramDef("fBias", "float", SScriptValue::makeInt(2), "cfBias"));
+	block.Params.push_back(paramDef("pAmount", "percent"));
+	block.Params.push_back(paramDef("cTint", "color", SScriptValue::makeColor(255.0f, 0.0f, 51.0f)));
+	block.Params.push_back(paramDef("fScale", "float", SScriptValue::makeFloat(0.25f)));
+	block.Params.push_back(paramDef("tFirst", "textureMap", "mbFirst"));
+	block.Params.push_back(paramDef("tSecond", "textureMap", "mbSecond"));
+	return block;
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxSceneEdits, ABlockIsBuiltFromItsDefinitionAsFilesStoreIt)
+{
+	const SScriptBlockDef block = builtBlockDef();
+	std::vector<sint32> references;
+	references.push_back(-1);
+	references.push_back(17);
+	TBytes content;
+	std::string why;
+	ASSERT_TRUE(CParamBlock2::buildContent(block, Version9, false, 13, 376, 1, references, content, why)) << why;
+	// the references in the pairs form with their state, the empty chunk, the header (the class and the storage
+	// index of the object that holds the block, the block id, the marks of the version, the number of parameters),
+	// a record per parameter, the state of the block
+	TBytes header;
+	put32(header, 13);
+	put16(header, 5);
+	put16(header, 0x1500);
+	put16(header, 0x2328);
+	put16(header, 8);
+	put32(header, 376);
+	TBytes want = leaf(0x2035, joined(u32(2), joined(u32(1), u32(17))));
+	want = joined(want, referenceState(2, 0x2));
+	want = joined(want, leaf(0x0007, TBytes()));
+	want = joined(want, leaf(0x0009, header));
+	// a parameter with a default has the mark 0x82, one without 0x80; a color is stored from 0 to 1; a float whose
+	// default the script wrote as an integer is a float
+	want = joined(want, builtRecord(0, CParamBlock2::TYPE_BOOL, 1, 0x82, 0xc0, u32(1)));
+	want = joined(want, builtRecord(1, CParamBlock2::TYPE_INT, 1, 0x82, 0xc0, u32(3)));
+	want = joined(want, builtRecord(2, CParamBlock2::TYPE_FLOAT, 1, 0x82, 0xc0, f32(2.0f)));
+	want = joined(want, builtRecord(3, CParamBlock2::TYPE_PCNT_FRAC, 1, 0x80, 0xc0, f32(0.0f)));
+	want = joined(want, builtRecord(4, CParamBlock2::TYPE_RGBA, 1, 0x82, 0xc0, rgb(1.0f, 0.0f, 0.2f)));
+	want = joined(want, builtRecord(5, CParamBlock2::TYPE_FLOAT, 1, 0x82, 0xc0, f32(0.25f)));
+	want = joined(want, builtRecord(6, CParamBlock2::TYPE_TEXMAP, 0, 0x81, 0x40, TBytes()));
+	want = joined(want, builtRecord(7, CParamBlock2::TYPE_TEXMAP, 0, 0x81, 0x40, TBytes()));
+	want = joined(want, leaf(0x000c, joined(joined(u32(1), u32(1)), TBytes(2, (uint8)0))));
+	EXPECT_EQ(content, want);
+
+	// without a reference given, none is filled; the state of the block is the one given
+	ASSERT_TRUE(CParamBlock2::buildContent(block, Version9, false, 13, 376, 0, std::vector<sint32>(), content, why)) << why;
+	EXPECT_EQ(TBytes(content.begin(), content.begin() + 10), leaf(0x2035, u32(2)));
+	EXPECT_EQ(TBytes(content.end() - 16, content.end()), leaf(0x000c, joined(joined(u32(1), u32(0)), TBytes(2, (uint8)0))));
+
+	// the later version has other marks and one byte in the place of the reference state
+	ASSERT_TRUE(CParamBlock2::buildContent(block, Version2010, false, 13, 376, 1, references, content, why)) << why;
+	header.clear();
+	put32(header, 13);
+	put16(header, 5);
+	put16(header, 0x2100);
+	put16(header, 0x2ee0);
+	put16(header, 8);
+	put32(header, 376);
+	TBytes head2010 = leaf(0x2035, joined(u32(2), joined(u32(1), u32(17))));
+	head2010 = joined(head2010, leaf(0x204b, TBytes(1, (uint8)0x2e)));
+	head2010 = joined(head2010, leaf(0x0007, TBytes()));
+	head2010 = joined(head2010, leaf(0x0009, header));
+	ASSERT_GE(content.size(), head2010.size());
+	EXPECT_EQ(TBytes(content.begin(), content.begin() + head2010.size()), head2010);
+
+	// with wide headers every chunk has eight bytes more: a zero where the size was, then the size in 64 bits
+	TBytes wide;
+	ASSERT_TRUE(CParamBlock2::buildContent(block, Version9, true, 13, 376, 1, references, wide, why)) << why;
+	EXPECT_EQ(wide.size(), want.size() + 8 * 19);
+	const uint8 wideStart[] = { 0x35, 0x20, 0, 0, 0, 0, 14 + 12, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0 };
+	EXPECT_EQ(TBytes(wide.begin(), wide.begin() + sizeof(wideStart)), TBytes(wideStart, wideStart + sizeof(wideStart)));
+
+	// a block without a parameter that is a reference has no reference chunk
+	SScriptBlockDef plain = block;
+	plain.Params.resize(6);
+	ASSERT_TRUE(CParamBlock2::buildContent(plain, Version9, false, 13, 376, 1, std::vector<sint32>(), content, why)) << why;
+	EXPECT_EQ(TBytes(content.begin(), content.begin() + 6), leaf(0x0007, TBytes()));
+
+	// what the records are not built of
+	EXPECT_FALSE(CParamBlock2::buildContent(block, 0x2004, false, 13, 376, 1, references, content, why));
+	EXPECT_NE(why.find("this file is 0x2004"), std::string::npos) << why;
+	EXPECT_TRUE(content.empty());
+	EXPECT_FALSE(CParamBlock2::buildContent(block, Version9, false, 13, 376, 1, std::vector<sint32>(3, -1), content, why));
+	EXPECT_NE(why.find("2 parameters that are references, and 3 references are given"), std::string::npos) << why;
+	{
+		SScriptBlockDef other = plain;
+		other.Params[1] = paramDef("sName", "string");
+		EXPECT_FALSE(CParamBlock2::buildContent(other, Version9, false, 13, 376, 1, std::vector<sint32>(), content, why));
+		EXPECT_NE(why.find("parameter 'sName' of the block 'kinds' is of the type 'string', of which no record is built"), std::string::npos) << why;
+		other.Params[1] = paramDef("iList", "intTab");
+		EXPECT_FALSE(CParamBlock2::buildContent(other, Version9, false, 13, 376, 1, std::vector<sint32>(), content, why));
+		EXPECT_NE(why.find("'intTab'"), std::string::npos) << why;
+		other.Params[1] = paramDef("iCount", "integer");
+		other.Params[1].Keywords.push_back("animatable");
+		EXPECT_FALSE(CParamBlock2::buildContent(other, Version9, false, 13, 376, 1, std::vector<sint32>(), content, why));
+		EXPECT_NE(why.find("has the keyword 'animatable'"), std::string::npos) << why;
+		other.Params[1] = paramDef("bOn", "boolean", SScriptValue::makeFloat(1.0f));
+		EXPECT_FALSE(CParamBlock2::buildContent(other, Version9, false, 13, 376, 1, std::vector<sint32>(), content, why));
+		EXPECT_NE(why.find("a default of a kind its type 'boolean' does not take"), std::string::npos) << why;
+		other.Params[1] = paramDef("tMap", "textureMap", SScriptValue::makeInt(0));
+		EXPECT_FALSE(CParamBlock2::buildContent(other, Version9, false, 13, 376, 1, std::vector<sint32>(), content, why));
+		EXPECT_NE(why.find("a texture with a default"), std::string::npos) << why;
+	}
+}
+
+TEST(PipelineMaxSceneEdits, ANelMaterialIsBuiltAsFilesStoreIt)
+{
+	std::vector<sint32> references;
+	references.push_back(366);
+	for (sint32 b = 367; b <= 375; ++b)
+		references.push_back(b);
+	TBytes content;
+	std::string why;
+	ASSERT_TRUE(CNelMaterial::buildContent(Version9, false, references, utf16("ProbeStd"), 0x200, content, why)) << why;
+	// as the modelling program stores a NeL Material: its references (the material under it, the nine blocks),
+	// their state, the script version and the number of blocks, the name, the flags, and two chunks of one value
+	TBytes refs;
+	for (size_t i = 0; i < references.size(); ++i)
+		put32(refs, (uint32)references[i]);
+	TBytes want = leaf(0x2034, refs);
+	want = joined(want, referenceState(10, 0x3ff));
+	want = joined(want, leaf(0x0010, joined(u32(14), u32(9))));
+	want = joined(want, leaf(0x4001, utf16("ProbeStd")));
+	want = joined(want, leaf(0x4003, u32(0x200)));
+	want = joined(want, leaf(0x4020, u32(0)));
+	want = joined(want, leaf(0x4030, joined(TBytes(12, (uint8)0), f32(1.0f))));
+	EXPECT_EQ(content, want);
+	// the checksums the census found on every material: of the two halves of the reference state
+	EXPECT_EQ(crc32Of(joined(u32(10), u32(0))), 0xf4e2c3a1u);
+	EXPECT_EQ(crc32Of(joined(u32(10), u32(0x3ff))), 0x28a17b09u);
+
+	ASSERT_TRUE(CNelMaterial::buildContent(Version2010, false, references, TBytes(), 0x208, content, why)) << why;
+	want = joined(leaf(0x2034, refs), leaf(0x204b, TBytes(1, (uint8)0x2e)));
+	want = joined(want, leaf(0x0010, joined(u32(14), u32(9))));
+	want = joined(want, leaf(0x4001, TBytes()));
+	want = joined(want, leaf(0x4003, u32(0x208)));
+	want = joined(want, leaf(0x4020, u32(0)));
+	want = joined(want, leaf(0x4030, joined(TBytes(12, (uint8)0), f32(1.0f))));
+	EXPECT_EQ(content, want);
+
+	EXPECT_FALSE(CNelMaterial::buildContent(0x2004, false, references, TBytes(), 0x208, content, why));
+	EXPECT_NE(why.find("this file is 0x2004"), std::string::npos) << why;
+}
+
+namespace {
+
+// The objects of the scene a Standard material is converted in
+const uint32 s_CvDiffuse = 3, s_CvSpecular = 4, s_CvStandard = 11, s_CvOther = 12, s_CvMultiBlock = 13, s_CvMulti = 14, s_CvLibrary = 15, s_CvSlots = 16, s_CvNodeA = 17,
+             s_CvNodeB = 18, s_CvScene = 19;
+
+struct SConvertScene
+{
+	/// The Specular map is switched on
+	bool SpecularOn = true;
+	/// The parameter block of the Multi/Sub-Object lists the materials of its slots (an older form), and what it
+	/// lists for the slot that holds the Standard material
+	bool MultiTab = true;
+	sint32 MultiTabSecond = (sint32)s_CvStandard;
+	/// The Standard material has its base container with the flags
+	bool Flags = true;
+	/// What the Diffuse element of the maps tab points at
+	sint32 DiffuseMap = (sint32)s_CvDiffuse;
+	/// One more object that holds the Standard material: a reference target of no kind the edit changes
+	bool OtherHolder = false;
+	/// The node holds the Standard material; false: only the slot of the Multi/Sub-Object and the lists do
+	bool OnNode = true;
+	bool InSlot = true;
+};
+
+TBytes nodeChunksOf(const char *name, sint32 material)
+{
+	TBytes parent;
+	put32(parent, 0);
+	put32(parent, 0);
+	TBytes b = material >= 0 ? refsMap(pairs(1, 1, 3, material, 6, 1)) : refsMap(pairs(1, 1, 6, 1));
+	b = joined(b, leaf(0x09ce, u32(0x0c)));
+	b = joined(b, leaf(0x0960, parent));
+	return joined(b, leaf(0x0962, utf16(name)));
+}
+
+std::vector<SObject> convertScene(const SConvertScene &c = SConvertScene())
+{
+	const NLMISC::CClassId blinn(0x00000038, 0x00000000), library(0x00003333, 0x00000000), slots(0x00000c80, 0x00000000);
+	std::vector<SObject> o = sceneStart();
+	// 3, 4: two bitmaps; 5: the Texmaps object; 6: the maps block (three slots: ambient, diffuse, specular)
+	o.push_back(SObject(CBitmapTex::ClassId, CBitmapTex::SuperClassId));
+	o.push_back(SObject(CBitmapTex::ClassId, CBitmapTex::SuperClassId));
+	o.push_back(SObject(CTexmapContainer::ClassId, CTexmapContainer::SuperClassId, { refsFlat(texmapRefs(-1, (sint32)s_CvDiffuse, (sint32)s_CvSpecular)), leaf(0x5003, u32(0x6)) }));
+	o.push_back(SObject(CParamBlock2::ClassId, CParamBlock2::SuperClassId,
+	    { pb2Header(CStdMat2::BlockMaps, 2), record(0, CParamBlock2::TYPE_BOOL | CParamBlock2::TYPE_TAB_FLAG, 0x40, tab32(three(0, 1, c.SpecularOn ? 1 : 0))),
+	        record(1, CParamBlock2::TYPE_TEXMAP | CParamBlock2::TYPE_TAB_FLAG, 0x40, tab32(three(-1, c.DiffuseMap, (sint32)s_CvSpecular))) }));
+	// 7: the block with 2-Sided; 8: the block with the opacity; 9: the block of the shader; 10: the shader
+	o.push_back(SObject(CParamBlock2::ClassId, CParamBlock2::SuperClassId, { pb2Header(CStdMat2::BlockShader, 3), record(2, CParamBlock2::TYPE_BOOL, 0x40, bool32(true)) }));
+	o.push_back(SObject(CParamBlock2::ClassId, CParamBlock2::SuperClassId,
+	    { pb2Header(CStdMat2::BlockExtended, 2), record(0, CParamBlock2::TYPE_INT, 0x40, u32(0)), record(1, CParamBlock2::TYPE_PCNT_FRAC, 0x40, f32(0.4f)) }));
+	o.push_back(SObject(CParamBlock2::ClassId, CParamBlock2::SuperClassId,
+	    { pb2Header(0, 11), record(0, CParamBlock2::TYPE_RGBA, 0x40, rgb(0.1f, 0.2f, 0.3f)), record(1, CParamBlock2::TYPE_RGBA, 0x40, rgb(0.25f, 0.5f, 0.75f)),
+	        record(2, CParamBlock2::TYPE_RGBA, 0x40, rgb(0.9f, 0.9f, 0.9f)), record(6, CParamBlock2::TYPE_BOOL, 0x40, bool32(true)),
+	        record(7, CParamBlock2::TYPE_PCNT_FRAC, 0x40, f32(0.6f)), record(8, CParamBlock2::TYPE_RGBA, 0x40, rgb(0.0f, 0.0f, 0.5f)),
+	        record(9, CParamBlock2::TYPE_PCNT_FRAC, 0x40, f32(1.93f)), record(10, CParamBlock2::TYPE_PCNT_FRAC, 0x40, f32(0.1f)) }));
+	o.push_back(SObject(blinn, 0x000010b0, { refsFlat(std::vector<sint32>(1, 9)) }));
+	// 11: the Standard material; 12: another one
+	{
+		std::vector<sint32> refs;
+		refs.push_back(-1);
+		refs.push_back(5);
+		refs.push_back(10);
+		refs.push_back(7);
+		refs.push_back(8);
+		refs.push_back(6);
+		std::vector<TBytes> chunks;
+		chunks.push_back(refsFlat(refs));
+		if (c.Flags)
+			chunks.push_back(cont(0x4000, { leaf(0x4001, utf16("Wall")), leaf(0x4003, u32(0x208)), leaf(0x4020, u32(0)), leaf(0x4030, joined(TBytes(12, (uint8)0), f32(1.0f))) }));
+		o.push_back(SObject(CStdMat2::ClassId, CStdMat2::SuperClassId, chunks));
+	}
+	o.push_back(SObject(CStdMat2::ClassId, CStdMat2::SuperClassId, { cont(0x4000, { leaf(0x4001, utf16("Other")), leaf(0x4003, u32(0x200)) }) }));
+	// 13: the block of the Multi/Sub-Object; 14: the Multi/Sub-Object, whose second slot holds the Standard material
+	{
+		std::vector<TBytes> block;
+		block.push_back(pb2Header(0, 4));
+		std::vector<sint32> listed;
+		listed.push_back(c.MultiTab ? (sint32)s_CvOther : -1);
+		listed.push_back(c.MultiTab ? c.MultiTabSecond : -1);
+		block.push_back(record(0, CParamBlock2::TYPE_MTL | CParamBlock2::TYPE_TAB_FLAG, 0x40, tab32(listed)));
+		o.push_back(SObject(CParamBlock2::ClassId, CParamBlock2::SuperClassId, block));
+		std::vector<sint32> refs;
+		refs.push_back((sint32)s_CvMultiBlock);
+		refs.push_back((sint32)s_CvOther);
+		refs.push_back(c.InSlot ? (sint32)s_CvStandard : (sint32)s_CvOther);
+		o.push_back(SObject(CMultiMtl::ClassId, CMultiMtl::SuperClassId, { refsFlat(refs), leaf(0x4002, u32(2)) }));
+	}
+	// 15: the scene's material library; 16: the sample slots, the first of which shows the Standard material
+	{
+		std::vector<sint32> refs;
+		refs.push_back((sint32)s_CvStandard);
+		refs.push_back((sint32)s_CvMulti);
+		if (c.OtherHolder) refs.push_back((sint32)s_CvStandard);
+		o.push_back(SObject(c.OtherHolder ? s_Filler : library, c.OtherHolder ? CReferenceTarget::SuperClassId : 0x00000100, { refsFlat(refs), leaf(0x4110, u32(2)) }));
+		std::vector<sint32> shown;
+		shown.push_back(-1);
+		shown.push_back((sint32)s_CvStandard);
+		shown.push_back((sint32)s_CvOther);
+		o.push_back(SObject(slots, 0x00000100, { refsFlat(shown) }));
+	}
+	// 17, 18: a node with the Standard material, a node with the Multi/Sub-Object
+	o.push_back(SObject(CNodeImpl::ClassId, CNodeImpl::SuperClassId, { nodeChunksOf("BoxA", c.OnNode ? (sint32)s_CvStandard : -1) }));
+	o.push_back(SObject(CNodeImpl::ClassId, CNodeImpl::SuperClassId, { nodeChunksOf("BoxB", (sint32)s_CvMulti) }));
+	o.push_back(sceneObject());
+	return o;
+}
+
+/// A file made of the objects: the scene with its class directory, and a Config of this definitions chunk
+struct CConvertFile
+{
+	TBytes Directory, Stream, ConfigBytes;
+	std::unique_ptr<CMemoryScene> Scene;
+	CConfig Config;
+	CConvertFile(const SConvertScene &c = SConvertScene(), uint16 version = Version9, const TBytes &definitions = leaf(0x2180, TBytes()))
+	{
+		sceneBytes(version, convertScene(c), Directory, Stream);
+		Scene.reset(new CMemoryScene(Directory, Stream));
+		ConfigBytes = configStream(definitions);
+		readConfig(Config, ConfigBytes);
+	}
+	CStdMat2 *standard() { return dynamic_cast<CStdMat2 *>(Scene->object(s_CvStandard)); }
+	bool can(std::string &why)
+	{
+		CNelMaterial::SOver plan;
+		return CNelMaterial::canMakeOver(&Scene->scene(), &Scene->classDirectory(), &Config, standard(), plan, why);
+	}
+};
+
+float floatOf(const CNelMaterial *nel, const SScriptClassDef &def, const char *name)
+{
+	CParamBlock2 *pb2 = nullptr;
+	uint16 id = 0;
+	std::string err;
+	float v = -1.0f;
+	if (nel->findParam(def, name, pb2, id, err)) pb2->getFloat(id, v);
+	return v;
+}
+
+} /* anonymous namespace */
+
+TEST(PipelineMaxSceneEdits, AStandardMaterialIsPutUnderANewNelMaterialAndTakenOffAgain)
+{
+	CConvertFile f;
+	CSceneClassContainer *container = f.Scene->scene().container();
+	CClassDirectory3 &cd = f.Scene->classDirectory();
+	CStdMat2 *standard = f.standard();
+	ASSERT_TRUE(standard);
+	const uint16 classes = cd.entryCount();
+	std::string why;
+	CNelMaterial::SOver plan;
+	ASSERT_TRUE(CNelMaterial::canMakeOver(&f.Scene->scene(), &cd, &f.Config, standard, plan, why)) << why;
+	EXPECT_EQ(plan.Nodes, 1u);
+	EXPECT_EQ(plan.Slots, 1u);
+	EXPECT_TRUE(plan.Library);
+	EXPECT_EQ(plan.SampleSlots, 1u);
+	EXPECT_TRUE(plan.AddsClassEntry);
+	EXPECT_TRUE(plan.AddsDefinition);
+	EXPECT_EQ(plan.FirstIndex, s_CvScene);
+	EXPECT_EQ(plan.Objects, 10u);
+	// the check changes nothing
+	EXPECT_EQ(container->storageObjectCount(), s_CvScene + 1);
+	EXPECT_EQ(cd.entryCount(), classes);
+	EXPECT_EQ(f.Config.scriptClassCount(), 0u);
+
+	CNelMaterial::SOver made;
+	ASSERT_TRUE(CNelMaterial::makeOver(&f.Scene->scene(), &cd, &f.Config, standard, made, why)) << why;
+	ASSERT_TRUE(made.Material);
+	EXPECT_EQ(made.Standard, standard);
+	EXPECT_TRUE(made.NotConstant.empty());
+	EXPECT_TRUE(made.Unverified.empty());
+	// ten objects before the scene object: the nine blocks, then the material; the class entry and the definition
+	EXPECT_EQ(container->storageObjectCount(), s_CvScene + 11);
+	EXPECT_EQ(f.Scene->object(s_CvScene + 9), made.Material);
+	EXPECT_TRUE(dynamic_cast<CSceneImpl *>(f.Scene->object(s_CvScene + 10)));
+	EXPECT_EQ(cd.entryCount(), classes + 1);
+	EXPECT_EQ(f.Config.scriptClassCount(), 1u);
+	SScriptClassDef def;
+	ASSERT_TRUE(CNelMaterial::definition(f.Config, def, why)) << why;
+
+	// the material: version 14 with its nine blocks in order, over the Standard material, with its name
+	CNelMaterial *nel = made.Material;
+	EXPECT_EQ(nel->scriptVersion(), 14u);
+	EXPECT_EQ(nel->blockCount(), 9u);
+	EXPECT_EQ(nel->delegate(), standard);
+	EXPECT_EQ(nel->name(), "Wall");
+	EXPECT_EQ(standard->name(), "Wall");
+	ASSERT_EQ(nel->nbReferences(), 10u);
+	EXPECT_TRUE(nel->checkBlocks(def, why)) << why;
+	EXPECT_TRUE(nel->checkPositionalBlocks(def, 7, why)) << why;
+	for (uint b = 0; b < 9; ++b)
+	{
+		const CParamBlock2 *pb2 = dynamic_cast<CParamBlock2 *>(nel->getReference(b + 1));
+		ASSERT_TRUE(pb2) << b;
+		EXPECT_EQ(pb2, f.Scene->object(s_CvScene + b));
+		EXPECT_EQ(pb2->blockId(), b);
+		EXPECT_EQ(pb2->ownerStorageIndex(), s_CvScene + 9);
+		uint16 classIndex = 0;
+		ASSERT_TRUE(cd.findIndex(CNelMaterial::SuperClassId, CNelMaterial::ClassId, classIndex));
+		EXPECT_EQ(pb2->ownerClassIndex(), classIndex);
+	}
+	// its ten values are those of the Standard material
+	{
+		CParamBlock2 *pb2 = nullptr;
+		uint16 id = 0;
+		bool on = false;
+		float c[3] = { 0, 0, 0 };
+		ASSERT_TRUE(nel->findParam(def, "bTwoSided", pb2, id, why)) << why;
+		EXPECT_TRUE(pb2->getBool(id, on) && on);
+		ASSERT_TRUE(nel->findParam(def, "cDiffuse", pb2, id, why)) << why;
+		ASSERT_TRUE(pb2->getColor(id, c));
+		EXPECT_EQ(c[0], 0.25f);
+		EXPECT_EQ(c[1], 0.5f);
+		EXPECT_EQ(c[2], 0.75f);
+		ASSERT_TRUE(nel->findParam(def, "cAmbient", pb2, id, why)) << why;
+		ASSERT_TRUE(pb2->getColor(id, c));
+		EXPECT_EQ(c[2], 0.3f);
+		ASSERT_TRUE(nel->findParam(def, "cSelfIllumColor", pb2, id, why)) << why;
+		ASSERT_TRUE(pb2->getColor(id, c));
+		EXPECT_EQ(c[2], 0.5f);
+		ASSERT_TRUE(nel->findParam(def, "bUseSelfIllumColor", pb2, id, why)) << why;
+		EXPECT_TRUE(pb2->getBool(id, on) && on);
+		EXPECT_EQ(floatOf(nel, def, "pOpacity"), 0.4f);
+		EXPECT_EQ(floatOf(nel, def, "pSpecularLevel"), 1.93f);
+		EXPECT_EQ(floatOf(nel, def, "pGlossiness"), 0.1f);
+		EXPECT_EQ(floatOf(nel, def, "pSelfIllumAmount"), 0.6f);
+		// every other value is the default of the script
+		sint32 shader = 0;
+		ASSERT_TRUE(nel->findParam(def, "iLightMapChannel", pb2, id, why)) << why;
+		EXPECT_TRUE(pb2->getInt(id, shader));
+		EXPECT_EQ(shader, 2);
+		ASSERT_TRUE(nel->findParam(def, "bEnableSlot_1", pb2, id, why)) << why;
+		EXPECT_TRUE(pb2->getBool(id, on) && !on);
+		ASSERT_TRUE(nel->findParam(def, "cUserColor", pb2, id, why)) << why;
+		ASSERT_TRUE(pb2->getColor(id, c));
+		EXPECT_EQ(c[0], 1.0f);
+		EXPECT_EQ(c[1], 0.0f);
+	}
+	// its first texture is the Diffuse map of the Standard material, its second the Specular map, which is on:
+	// the same objects
+	EXPECT_EQ(nel->texture(def, 0, why), f.Scene->object(s_CvDiffuse));
+	EXPECT_EQ(nel->texture(def, 1, why), f.Scene->object(s_CvSpecular));
+	EXPECT_EQ(nel->texture(def, 2, why), nullptr);
+
+	// what held the Standard material holds the NeL Material: the node, the slot (with the element of the block
+	// that lists it), the scene's material library; the sample slot shows the Standard material as before
+	CNodeImpl *nodeA = dynamic_cast<CNodeImpl *>(f.Scene->object(s_CvNodeA));
+	CNodeImpl *nodeB = dynamic_cast<CNodeImpl *>(f.Scene->object(s_CvNodeB));
+	CMultiMtl *multi = dynamic_cast<CMultiMtl *>(f.Scene->object(s_CvMulti));
+	CReferenceMaker *library = dynamic_cast<CReferenceMaker *>(f.Scene->object(s_CvLibrary));
+	CReferenceMaker *slots = dynamic_cast<CReferenceMaker *>(f.Scene->object(s_CvSlots));
+	ASSERT_TRUE(nodeA && nodeB && multi && library && slots);
+	EXPECT_EQ(nodeA->material(), nel);
+	EXPECT_EQ(nodeB->material(), multi);
+	EXPECT_EQ(multi->subMaterial(0), f.Scene->object(s_CvOther));
+	EXPECT_EQ(multi->subMaterial(1), nel);
+	EXPECT_EQ(multi->paramsBlock()->tabReference(0, 1), nel);
+	EXPECT_EQ(multi->paramsBlock()->tabReference(0, 0), f.Scene->object(s_CvOther));
+	EXPECT_EQ(library->getReference(0), nel);
+	EXPECT_EQ(library->getReference(1), multi);
+	EXPECT_EQ(slots->getReference(1), standard);
+	EXPECT_EQ(made.Nodes, 1u);
+	EXPECT_EQ(made.Slots, 1u);
+	EXPECT_EQ(made.SampleSlots, 1u);
+
+	// it is under a NeL Material now: not converted again
+	EXPECT_FALSE(f.can(why));
+	EXPECT_NE(why.find("it is the Standard material under the NeL Material 'Wall' already"), std::string::npos) << why;
+
+	// a second material, which only the Multi/Sub-Object holds: the file has the class and the definition now
+	CStdMat2 *other = dynamic_cast<CStdMat2 *>(f.Scene->object(s_CvOther));
+	CNelMaterial::SOver second;
+	ASSERT_TRUE(CNelMaterial::makeOver(&f.Scene->scene(), &cd, &f.Config, other, second, why)) << why;
+	EXPECT_FALSE(second.AddsClassEntry);
+	EXPECT_FALSE(second.AddsDefinition);
+	EXPECT_EQ(second.FirstIndex, s_CvScene + 10);
+	EXPECT_EQ(multi->subMaterial(0), second.Material);
+	EXPECT_EQ(second.Material->texture(def, 0, why), nullptr);
+	// (its blocks are missing: the values it has none of are named, and are 0)
+	EXPECT_EQ(second.NotConstant.size(), 10u);
+
+	// the first is not the last one added: it is not taken off before the second
+	EXPECT_FALSE(CNelMaterial::takeOff(&f.Scene->scene(), &cd, &f.Config, made, why));
+	EXPECT_NE(why.find("not the last object added"), std::string::npos) << why;
+	EXPECT_EQ(nodeA->material(), nel);
+	ASSERT_TRUE(CNelMaterial::takeOff(&f.Scene->scene(), &cd, &f.Config, second, why)) << why;
+	EXPECT_EQ(multi->subMaterial(0), other);
+	EXPECT_EQ(cd.entryCount(), classes + 1);
+	EXPECT_EQ(f.Config.scriptClassCount(), 1u);
+	ASSERT_TRUE(CNelMaterial::takeOff(&f.Scene->scene(), &cd, &f.Config, made, why)) << why;
+	// everything is as the file had it: the holders, the objects, the class directory, the Config, the Scene
+	EXPECT_EQ(nodeA->material(), standard);
+	EXPECT_EQ(multi->subMaterial(1), standard);
+	EXPECT_EQ(multi->paramsBlock()->tabReference(0, 1), standard);
+	EXPECT_EQ(library->getReference(0), standard);
+	EXPECT_EQ(slots->getReference(1), standard);
+	EXPECT_EQ(container->storageObjectCount(), s_CvScene + 1);
+	EXPECT_EQ(cd.entryCount(), classes);
+	EXPECT_EQ(f.Config.scriptClassCount(), 0u);
+	EXPECT_EQ(writeConfig(f.Config), f.ConfigBytes);
+	EXPECT_EQ(f.Scene->write(), f.Stream);
+}
+
+TEST(PipelineMaxSceneEdits, AConvertedSceneIsWrittenAndReadAgain)
+{
+	SConvertScene c;
+	c.SpecularOn = false;
+	c.MultiTab = false;
+	CConvertFile f(c);
+	std::string why;
+	CNelMaterial::SOver made;
+	ASSERT_TRUE(CNelMaterial::makeOver(&f.Scene->scene(), &f.Scene->classDirectory(), &f.Config, f.standard(), made, why)) << why;
+	SScriptClassDef def;
+	ASSERT_TRUE(CNelMaterial::definition(f.Config, def, why)) << why;
+	// a Specular map that is switched off is no texture of the material
+	EXPECT_EQ(made.Material->texture(def, 0, why), f.Scene->object(s_CvDiffuse));
+	EXPECT_EQ(made.Material->texture(def, 1, why), nullptr);
+	// the block of the Multi/Sub-Object lists no material: it is not written
+	CMultiMtl *multi = dynamic_cast<CMultiMtl *>(f.Scene->object(s_CvMulti));
+	EXPECT_EQ(multi->subMaterial(1), made.Material);
+	EXPECT_EQ(multi->paramsBlock()->tabReference(0, 1), nullptr);
+
+	// the class directory with the entry, as files store it
+	TBytes header;
+	put32(header, 0xfffffffeu);
+	put32(header, 0x64c75fecu);
+	put32(header, 0x222b9eb9u);
+	put32(header, 0x00000c00u);
+	const TBytes directory = joined(f.Directory, cont(0x2040, { leaf(0x2060, header), leaf(0x2042, utf16("NeL Material")) }));
+	const TBytes written = f.Scene->write();
+	// every object of the file but the holders is its stored bytes: the scene is the stored one up to the
+	// library, whose first reference changed
+	CMemoryScene again(directory, written);
+	EXPECT_EQ(again.scene().container()->storageObjectCount(), s_CvScene + 11);
+	CNelMaterial *nel = dynamic_cast<CNelMaterial *>(again.object(s_CvScene + 9));
+	ASSERT_TRUE(nel);
+	EXPECT_EQ(nel->delegate(), again.object(s_CvStandard));
+	EXPECT_EQ(nel->name(), "Wall");
+	EXPECT_TRUE(nel->checkBlocks(def, why)) << why;
+	EXPECT_EQ(nel->texture(def, 0, why), again.object(s_CvDiffuse));
+	EXPECT_EQ(dynamic_cast<CNodeImpl *>(again.object(s_CvNodeA))->material(), nel);
+	EXPECT_EQ(dynamic_cast<CMultiMtl *>(again.object(s_CvMulti))->subMaterial(1), nel);
+	EXPECT_EQ(dynamic_cast<CReferenceMaker *>(again.object(s_CvLibrary))->getReference(0), nel);
+	EXPECT_EQ(dynamic_cast<CReferenceMaker *>(again.object(s_CvSlots))->getReference(1), again.object(s_CvStandard));
+	// the blocks and the material as their builders give them, with the values of the Standard material
+	EXPECT_EQ(floatOf(nel, def, "pOpacity"), 0.4f);
+	EXPECT_EQ(again.write(), written);
+}
+
+TEST(PipelineMaxSceneEdits, WhatAStandardMaterialIsNotPutUnderANelMaterialFor)
+{
+	std::string why;
+	{
+		// a scene version the edits are not made for
+		CConvertFile f(SConvertScene(), 0x2004);
+		EXPECT_FALSE(f.can(why));
+		EXPECT_NE(why.find("this file is 0x2004"), std::string::npos) << why;
+	}
+	{
+		// no Config
+		CConvertFile f;
+		CNelMaterial::SOver plan;
+		EXPECT_FALSE(CNelMaterial::canMakeOver(&f.Scene->scene(), &f.Scene->classDirectory(), nullptr, f.standard(), plan, why));
+		EXPECT_NE(why.find("Config stream) were not read"), std::string::npos) << why;
+	}
+	{
+		// another definition of the script than the one a material is made of
+		SScriptValue definition;
+		CNelMaterial::definitionOfVersion14(definition);
+		definition.Values[1].Values.pop_back();
+		TBytes other;
+		CConfig::buildScriptClassBytes(CNelMaterial::SuperClassId, CNelMaterial::ClassId, definition, other);
+		CConvertFile f(SConvertScene(), Version9, contOf(0x2180, contOf(0x0040, other)));
+		EXPECT_FALSE(f.can(why));
+		EXPECT_NE(why.find("the file stores another definition of the NeL Material script"), std::string::npos) << why;
+		CNelMaterial::SOver made;
+		EXPECT_FALSE(CNelMaterial::makeOver(&f.Scene->scene(), &f.Scene->classDirectory(), &f.Config, f.standard(), made, why));
+		EXPECT_EQ(made.Material, nullptr);
+		EXPECT_EQ(writeConfig(f.Config), f.ConfigBytes);
+		EXPECT_EQ(f.Scene->write(), f.Stream);
+	}
+	{
+		// the definition the file has is the one: nothing is added to the Config
+		CConvertFile f(SConvertScene(), Version9, contOf(0x2180, contOf(0x0040, nelDefinitionEntry())));
+		CNelMaterial::SOver plan;
+		ASSERT_TRUE(CNelMaterial::canMakeOver(&f.Scene->scene(), &f.Scene->classDirectory(), &f.Config, f.standard(), plan, why)) << why;
+		EXPECT_FALSE(plan.AddsDefinition);
+		EXPECT_TRUE(plan.AddsClassEntry);
+	}
+	{
+		// a definitions chunk a definition is not added to
+		CConvertFile f(SConvertScene(), Version9, leaf(0x2180, u32(1)));
+		EXPECT_FALSE(f.can(why));
+		EXPECT_NE(why.find("neither a container nor an empty leaf"), std::string::npos) << why;
+	}
+	{
+		// nothing but a sample slot and the scene's list holds it
+		SConvertScene c;
+		c.OnNode = false;
+		c.InSlot = false;
+		c.MultiTabSecond = (sint32)s_CvOther;
+		CConvertFile f(c);
+		EXPECT_FALSE(f.can(why));
+		EXPECT_NE(why.find("no node and no slot of a Multi/Sub-Object holds the material"), std::string::npos) << why;
+	}
+	{
+		// an object of another kind holds it too
+		SConvertScene c;
+		c.OtherHolder = true;
+		CConvertFile f(c);
+		EXPECT_FALSE(f.can(why));
+		EXPECT_NE(why.find("it is also used by"), std::string::npos) << why;
+		EXPECT_NE(why.find("which the edit does not change"), std::string::npos) << why;
+	}
+	{
+		// its Diffuse map is no texture map
+		SConvertScene c;
+		c.DiffuseMap = 1;
+		CConvertFile f(c);
+		EXPECT_FALSE(f.can(why));
+		EXPECT_NE(why.find("its Diffuse map is no texture map of the scene"), std::string::npos) << why;
+	}
+	{
+		// no flags to give the new material
+		SConvertScene c;
+		c.Flags = false;
+		CConvertFile f(c);
+		EXPECT_FALSE(f.can(why));
+		EXPECT_NE(why.find("stores no flags chunk"), std::string::npos) << why;
+	}
+	{
+		// the block of the Multi/Sub-Object lists another object for the slot than the slot holds
+		SConvertScene c;
+		c.MultiTabSecond = (sint32)s_CvOther;
+		CConvertFile f(c);
+		EXPECT_FALSE(f.can(why));
+		EXPECT_NE(why.find("slot 2 of the Multi/Sub-Object"), std::string::npos) << why;
+		EXPECT_NE(why.find("lists another object for slot 2 than the slot holds"), std::string::npos) << why;
+		// and nothing is made
+		CNelMaterial::SOver made;
+		EXPECT_FALSE(CNelMaterial::makeOver(&f.Scene->scene(), &f.Scene->classDirectory(), &f.Config, f.standard(), made, why));
+		EXPECT_EQ(f.Scene->classDirectory().entryCount(), 20u);
+		EXPECT_EQ(writeConfig(f.Config), f.ConfigBytes);
+		EXPECT_EQ(f.Scene->write(), f.Stream);
+	}
+}
+
+TEST(PipelineMaxSceneEdits, AReferenceIsGivenAnotherObjectInPlace)
+{
+	CConvertFile f;
+	CReferenceMaker *slots = dynamic_cast<CReferenceMaker *>(f.Scene->object(s_CvSlots));
+	CReferenceMaker *other = dynamic_cast<CReferenceMaker *>(f.Scene->object(s_CvOther));
+	CMultiMtl *multi = dynamic_cast<CMultiMtl *>(f.Scene->object(s_CvMulti));
+	ASSERT_TRUE(slots && other && multi);
+	std::string why;
+	// a reference that holds nothing, or that the object does not have, is no change in place
+	EXPECT_FALSE(slots->canReplaceReference(0, why));
+	EXPECT_NE(why.find("holds nothing at its reference 0"), std::string::npos) << why;
+	EXPECT_FALSE(slots->replaceReference(7, other, why));
+	EXPECT_FALSE(slots->replaceReference(1, nullptr, why));
+	EXPECT_NE(why.find("none of this scene"), std::string::npos) << why;
+	ASSERT_TRUE(slots->replaceReference(1, other, why)) << why;
+	EXPECT_EQ(slots->getReference(1), other);
+	// a slot of the Multi/Sub-Object: the reference, and the element of its block that lists the material
+	EXPECT_FALSE(multi->canSetSubMaterial(2, why));
+	EXPECT_NE(why.find("has 2 slots, there is no slot 3"), std::string::npos) << why;
+	ASSERT_TRUE(multi->setSubMaterial(1, other, why)) << why;
+	EXPECT_EQ(multi->subMaterial(1), other);
+	EXPECT_EQ(multi->paramsBlock()->tabReference(0, 1), other);
+	// an object without a reference chunk
+	EXPECT_FALSE(other->canReplaceReference(0, why));
+	EXPECT_NE(why.find("stores no reference chunk"), std::string::npos) << why;
 }
 
 /* end of file */

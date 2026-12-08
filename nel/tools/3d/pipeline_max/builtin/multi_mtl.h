@@ -102,6 +102,19 @@ public:
 	bool slotMaterialId(uint slot, sint32 &id) const;
 	//@}
 
+	//! \name A slot given another material
+	//@{
+	/// Whether setSubMaterial can give slot \a slot another material: the slot holds a material (reference
+	/// slot + 1, changed in place: CReferenceMaker::canReplaceReference), and where the parameter block lists
+	/// the materials of the slots again (a material tab of storage indices: an older form, the files the
+	/// modelling program of version 9 writes hold -1 there), the element of the slot is the same material,
+	/// stored in the form the tab setter writes. False with why otherwise.
+	bool canSetSubMaterial(uint slot, std::string &why) const;
+	/// Gives slot \a slot another material of the same scene: the reference, and the element of the material
+	/// tab where the block stores the material there. False with why, and nothing changed, otherwise.
+	bool setSubMaterial(uint slot, CReferenceMaker *material, std::string &why);
+	//@}
+
 protected:
 	// inherited
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;

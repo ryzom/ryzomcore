@@ -40,6 +40,8 @@
 #include <nel/misc/common.h>
 
 // Project includes
+#include "../config.h"
+#include "../storage_bytes.h"
 #include "control_keyframer.h"
 
 using namespace std;
@@ -141,8 +143,13 @@ bool CParamBlock2::typeOfScriptKeyword(const std::string &keyword, uint16 &type)
 	return true;
 }
 
-CParamBlock2::CParamBlock2(CScene *scene) : CReferenceTarget(scene),
-	m_HasHeader(false), m_ScriptVersion(0), m_BlockId(0), m_ParamCount(0)
+CParamBlock2::CParamBlock2(CScene *scene)
+    : CReferenceTarget(scene)
+    , m_HasHeader(false)
+    , m_ScriptVersion(0)
+    , m_BlockId(0)
+    , m_ParamCount(0)
+    , m_OwnerStorageIndex(0)
 {
 
 }
@@ -185,6 +192,7 @@ void CParamBlock2::disown()
 	m_ScriptVersion = 0;
 	m_BlockId = 0;
 	m_ParamCount = 0;
+	m_OwnerStorageIndex = 0;
 	CReferenceTarget::disown();
 }
 
@@ -388,6 +396,7 @@ void CParamBlock2::decodeModel()
 	m_ScriptVersion = 0;
 	m_BlockId = 0;
 	m_ParamCount = 0;
+	m_OwnerStorageIndex = 0;
 
 	sint refSlot = 0;
 	const TStorageObjectContainer &orphans = orphanedChunks();
@@ -402,6 +411,7 @@ void CParamBlock2::decodeModel()
 			memcpy(&m_ScriptVersion, nlVectorData(raw->Value), 4);
 			memcpy(&m_BlockId, nlVectorData(raw->Value) + 4, 2);
 			memcpy(&m_ParamCount, nlVectorData(raw->Value) + 10, 2);
+			memcpy(&m_OwnerStorageIndex, nlVectorData(raw->Value) + 12, 4);
 			m_HasHeader = true;
 		}
 		else if (it->first == PMB_PB2_PARAM_CHUNK_ID && raw->Value.size() >= PMB_PB2_PARAM_HDR_MODERN)
@@ -415,6 +425,172 @@ void CParamBlock2::decodeModel()
 			decodeParamRecord(p, raw, PMB_PB2_PARAM_HDR_MAX3, refSlot, m_Params);
 		}
 	}
+}
+
+bool CParamBlock2::buildContent(const SScriptBlockDef &block, uint16 sceneVersion, bool wideHeaders, uint32 ownerClassIndex, uint32 ownerStorageIndex, uint32 state,
+    const std::vector<sint32> &references, std::vector<uint8> &content, std::string &why)
+{
+	const bool wide = wideHeaders;
+	content.clear();
+	// the two marks of the header are those of the version that saved the file
+	uint16 mark, magic;
+	if (sceneVersion == Version9)
+	{
+		mark = 0x1500;
+		magic = 0x2328;
+	}
+	else if (sceneVersion == Version2010)
+	{
+		mark = 0x2100;
+		magic = 0x2ee0;
+	}
+	else
+	{
+		why = NLMISC::toString("a parameter block is built for files of the Scene versions 0x%04x and 0x%04x, this file is 0x%04x", (uint32)Version9, (uint32)Version2010,
+		    (uint32)sceneVersion);
+		return false;
+	}
+	if (block.BlockId < 0 || block.BlockId > 0xffff || block.Params.size() > 0xffff)
+	{
+		why = "the definition of the block '" + block.Name + "' has no block id a header holds";
+		return false;
+	}
+	// the records, and how many of the parameters are references
+	std::vector<uint8> records;
+	uint refs = 0;
+	for (size_t i = 0; i < block.Params.size(); ++i)
+	{
+		const SScriptParamDef &p = block.Params[i];
+		const std::string label = "parameter '" + p.Name + "' of the block '" + block.Name + "'";
+		uint16 type;
+		if (!typeOfScriptKeyword(p.Type, type) || (type & TYPE_TAB_FLAG))
+		{
+			why = label + " is of the type '" + p.Type + "', of which no record is built";
+			return false;
+		}
+		for (size_t k = 0; k < p.Keywords.size(); ++k)
+		{
+			if (NLMISC::nlstricmp(p.Keywords[k], "type") == 0 || NLMISC::nlstricmp(p.Keywords[k], "default") == 0 || NLMISC::nlstricmp(p.Keywords[k], "ui") == 0) continue;
+			why = label + " has the keyword '" + p.Keywords[k] + "', which the records that are built were not checked with";
+			return false;
+		}
+		std::vector<uint8> record;
+		bytesPut16(record, (uint16)i);
+		bytesPut16(record, type);
+		if (type == TYPE_TEXMAP)
+		{
+			if (p.HasDefault)
+			{
+				why = label + " is a texture with a default, which no record is built for";
+				return false;
+			}
+			bytesPut16(record, 0);
+			bytesPut16(record, 0);
+			bytesPut16(record, 0x0081);
+			bytesPut32(record, 0);
+			record.push_back(0x40);
+			++refs;
+		}
+		else
+		{
+			const bool isBool = type == TYPE_BOOL, isInt = type == TYPE_INT, isFloat = type == TYPE_FLOAT || type == TYPE_PCNT_FRAC, isColor = type == TYPE_RGBA;
+			if (!isBool && !isInt && !isFloat && !isColor)
+			{
+				why = label + " is of the type '" + p.Type + "', of which no record is built";
+				return false;
+			}
+			bytesPut16(record, 0);
+			bytesPut16(record, 1);
+			bytesPut16(record, (uint16)(p.HasDefault ? 0x0082 : 0x0080));
+			bytesPut32(record, 0);
+			record.push_back(0xc0);
+			const SScriptValue::TKind kind = p.Default.Kind;
+			if (!p.HasDefault)
+			{
+				bytesPut32(record, 0);
+				if (isColor)
+				{
+					bytesPut32(record, 0);
+					bytesPut32(record, 0);
+				}
+			}
+			else if ((isBool || isInt) && (kind == SScriptValue::Bool || kind == SScriptValue::Int))
+			{
+				bytesPut32(record, (uint32)p.Default.I);
+			}
+			else if (isFloat && kind == SScriptValue::Float)
+			{
+				bytesPutFloat(record, p.Default.F[0]);
+			}
+			else if (isFloat && kind == SScriptValue::Int)
+			{
+				// the script wrote the default of a float as an integer
+				bytesPutFloat(record, (float)p.Default.I);
+			}
+			else if (isColor && kind == SScriptValue::Color)
+			{
+				// a script writes a color from 0 to 255, a record stores it from 0 to 1
+				for (uint c = 0; c < 3; ++c)
+					bytesPutFloat(record, p.Default.F[c] / 255.0f);
+			}
+			else
+			{
+				why = label + " has a default of a kind its type '" + p.Type + "' does not take";
+				return false;
+			}
+		}
+		bytesPutLeaf(records, PMB_PB2_PARAM_CHUNK_ID, record, wide);
+	}
+	if (!references.empty() && references.size() != refs)
+	{
+		why = NLMISC::toString("the block '%s' has %u parameters that are references, and %u references are given", block.Name.c_str(), refs, (uint32)references.size());
+		return false;
+	}
+	// the references, in the pairs form: the number of reference slots, then a pair per slot that is filled
+	if (refs)
+	{
+		std::vector<uint8> pairs;
+		std::vector<bool> filled(refs, false);
+		bytesPut32(pairs, refs);
+		for (size_t r = 0; r < references.size(); ++r)
+		{
+			if (references[r] < 0) continue;
+			filled[r] = true;
+			bytesPut32(pairs, (uint32)r);
+			bytesPut32(pairs, (uint32)references[r]);
+		}
+		bytesPutLeaf(content, 0x2035, pairs, wide);
+		if (sceneVersion == Version9)
+		{
+			bytesPutReferenceState(content, filled, wide);
+		}
+		else
+		{
+			// the later version stores one byte in the place of the reference state
+			std::vector<uint8> one(1, (uint8)0x2e);
+			bytesPutLeaf(content, 0x204b, one, wide);
+		}
+	}
+	bytesPutLeaf(content, 0x0007, std::vector<uint8>(), wide);
+	{
+		std::vector<uint8> header;
+		bytesPut32(header, ownerClassIndex);
+		bytesPut16(header, (uint16)block.BlockId);
+		bytesPut16(header, mark);
+		bytesPut16(header, magic);
+		bytesPut16(header, (uint16)block.Params.size());
+		bytesPut32(header, ownerStorageIndex);
+		bytesPutLeaf(content, PMB_PB2_HEADER_CHUNK_ID, header, wide);
+	}
+	content.insert(content.end(), records.begin(), records.end());
+	{
+		std::vector<uint8> tail;
+		bytesPut32(tail, 1);
+		bytesPut32(tail, state);
+		bytesPut16(tail, 0);
+		bytesPutLeaf(content, 0x000c, tail, wide);
+	}
+	return true;
 }
 
 const CParamBlock2::SParam *CParamBlock2::findParam(uint16 id) const

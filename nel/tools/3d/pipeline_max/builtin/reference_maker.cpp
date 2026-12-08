@@ -35,8 +35,10 @@
 
 // NeL includes
 // #include <nel/misc/debug.h>
+#include <nel/misc/common.h>
 
 // Project includes
+#include "../scene.h"
 
 using namespace std;
 // using namespace NLMISC;
@@ -235,6 +237,35 @@ void CReferenceMaker::disown()
 void CReferenceMaker::init()
 {
 	CAnimatable::init();
+}
+
+bool CReferenceMaker::canReplaceReference(uint index, std::string &why) const
+{
+	if (!layoutVersionKnown(why)) return false;
+	if (!m_HasReferencesChunk)
+	{
+		why = "the object stores no reference chunk";
+		return false;
+	}
+	if (index >= nbReferences() || !getReference(index))
+	{
+		why = NLMISC::toString("the object holds nothing at its reference %u: giving it an object there is no change in place", index);
+		return false;
+	}
+	return true;
+}
+
+bool CReferenceMaker::replaceReference(uint index, CReferenceMaker *object, std::string &why)
+{
+	if (!canReplaceReference(index, why)) return false;
+	uint32 storageIndex;
+	if (!object || !container() || object->container() != container() || !container()->findStorageIndex(object, storageIndex))
+	{
+		why = "the object to refer to is none of this scene";
+		return false;
+	}
+	setReference(index, object);
+	return true;
 }
 
 bool CReferenceMaker::inherits(const NLMISC::CClassId classId) const

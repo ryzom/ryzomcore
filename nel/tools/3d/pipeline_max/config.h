@@ -101,6 +101,8 @@ struct SScriptParamDef
 	/// Int, a Float or a Color: the kind of the literal the script wrote, so a float parameter may have an Int)
 	bool HasDefault;
 	SScriptValue Default;
+	/// The keywords of the parameter in stored order ("type", "default", "ui", ...), as the script wrote them
+	std::vector<std::string> Keywords;
 
 	SScriptParamDef()
 	    : HasDefault(false)
@@ -195,6 +197,9 @@ public:
 	bool scriptClassBytes(uint32 superClassId, const NLMISC::CClassId &classId, std::vector<uint8> &out) const;
 	/// The bytes addScriptClass stores for a definition, without a file
 	static void buildScriptClassBytes(uint32 superClassId, const NLMISC::CClassId &classId, const SScriptValue &definition, std::vector<uint8> &out);
+	/// Whether addScriptClass can add the definition of a class: the file has a definitions chunk, as an empty
+	/// leaf or as a container, and carries no definition of the class. False with err otherwise.
+	bool canAddScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, std::string &err) const;
 	/// Adds the definition of a class after the definitions the file carries. A file without an object of
 	/// a scripted class stores its definitions chunk (0x2180) as an empty leaf: it becomes a container, the
 	/// form the modelling program gives it with the first scripted object. Returns false with err, and

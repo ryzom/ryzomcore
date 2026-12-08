@@ -368,6 +368,7 @@ static bool decodeScriptBlock(const IStorageObject *so, SScriptBlockDef &block, 
 		{
 			std::string k;
 			if (!metaString(attr[a].second, k)) continue;
+			param.Keywords.push_back(k);
 			if (!typed && NLMISC::nlstricmp(k, "type") == 0)
 			{
 				param.Type = metaValueText(attr[a + 1].first, attr[a + 1].second);
@@ -614,6 +615,30 @@ void CConfig::buildScriptClassBytes(uint32 superClassId, const NLMISC::CClassId 
 	CConfigScriptEntry *entry = makeScriptEntry(superClassId, classId, definition);
 	entryBytes(entry, out);
 	delete entry;
+}
+
+bool CConfig::canAddScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, std::string &err) const
+{
+	for (TStorageObjectConstIt it = m_Chunks.begin(); it != m_Chunks.end(); ++it)
+	{
+		if (it->first != 0x2180) continue;
+		const CConfigScript *script = dynamic_cast<const CConfigScript *>(it->second);
+		if (!script)
+		{
+			const CStorageRaw *raw = dynamic_cast<const CStorageRaw *>(it->second);
+			if (raw && raw->Value.empty()) return true;
+			err = "the chunk of the definitions of scripted classes (0x2180 of the Config stream) is neither a container nor an empty leaf";
+			return false;
+		}
+		if (findScriptEntry(script, superClassId, classId))
+		{
+			err = "the file carries a definition of the scripted class " + classId.toString() + " already";
+			return false;
+		}
+		return true;
+	}
+	err = "the Config stream has no chunk of the definitions of scripted classes (0x2180)";
+	return false;
 }
 
 bool CConfig::addScriptClass(uint32 superClassId, const NLMISC::CClassId &classId, const SScriptValue &definition, std::string &err)

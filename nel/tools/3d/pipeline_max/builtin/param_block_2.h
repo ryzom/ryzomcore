@@ -42,6 +42,7 @@
 
 namespace PIPELINE {
 namespace MAX {
+struct SScriptBlockDef;
 namespace BUILTIN {
 
 /**
@@ -51,8 +52,11 @@ namespace BUILTIN {
  * \author Claude Opus 4.8
  *
  * The Max ParamBlock2 (superclass 0x82). A ParamBlock2 scene object stores a single parameter
- * block: a header chunk 0x0009 = { u32 scriptVersion, u16 blockId, u16 (owner class marker),
- * u16 magic (0x2328 modern / 0x0c1c Max 3), u16 paramCount, u32 ownerSceneIndex }, followed by
+ * block: a header chunk 0x0009 = { u32 class index of the object that holds the block (the files of
+ * the graphics repository: equal to the class index of its NeL Material in every block of every
+ * material; scriptVersion() is the old name of the accessor), u16 blockId, u16 (a mark of the
+ * version that saved the file), u16 magic (0x2328 modern / 0x0c1c Max 3), u16 paramCount, u32
+ * storage index of the object that holds the block }, followed by
  * one parameter record per param. Modern Max 4+ uses chunk **0x000e** = { u16 paramId, u16 type,
  * 10 opaque bytes, u8 flagByte, payload }; Max 3 uses chunk **0x000a** with the same fields but
  * only 6 opaque bytes (11-byte header before payload). flagByte bit 0x40 (and Max 3's 0xc0) =
@@ -194,6 +198,9 @@ public:
 	/// True when a 0x0009 header chunk was found.
 	inline bool hasHeader() const { return m_HasHeader; }
 	inline uint32 scriptVersion() const { return m_ScriptVersion; }
+	/// The class index and the storage index of the object that holds the block, as the header stores them
+	inline uint32 ownerClassIndex() const { return m_ScriptVersion; }
+	inline uint32 ownerStorageIndex() const { return m_OwnerStorageIndex; }
 	inline uint16 blockId() const { return m_BlockId; }
 	/// Parameter count declared in the header (may exceed the number of stored records — Max
 	/// only writes records for parameters that carry a value or a reference).
@@ -284,6 +291,33 @@ public:
 	bool setTabRefIndex(uint16 id, uint index, sint32 storageIndex);
 	//@}
 
+	//! \name A new block
+	//@{
+	/// The content of a new block of an object of a scripted class, as CSceneClassContainer::appendObject
+	/// takes it, built from the block's definition as the file stores it (CConfig): the reference chunk when
+	/// the block has parameters that are references (the pairs form, with the chunks of the reference state
+	/// that go with it), the empty chunk 0x0007, the header, one record per parameter of the definition in its
+	/// order, the chunk 0x000c. A record is the id (the position of the parameter), the type of its "type"
+	/// keyword, ten bytes that follow from the parameter (0, the word 1, the word 0x80 with 0x02 for a
+	/// parameter the script gives a default, 0; a texture: 0, 0, 0x81, 0), the flag byte (0xc0, a texture
+	/// 0x40) and the value: the default of the definition (a color divided by 255, as a record stores it),
+	/// zero without one. Proven on the nine blocks of the NeL Material: every block of every material of
+	/// the graphics repository whose values are constants is these bytes with its values in them
+	/// (pipeline_max_corpus_test --mtl-convert-test).
+	/// \a ownerClassIndex and \a ownerStorageIndex are the class and the storage index of the object that
+	/// will hold the block, \a state the second value of the chunk 0x000c (a state the modelling program
+	/// keeps per block: 1 on every block of a NeL Material of the repository but the textures block, 0 there),
+	/// \a references one storage index per parameter that is a reference, in the order of the parameters, -1
+	/// for none (empty: none at all), \a wideHeaders the width of the chunk headers, which is the file's
+	/// (storage_bytes.h).
+	/// Returns false with why for a scene version the layout is not known for, and for a definition the
+	/// records were not proven on: a parameter of another type than boolean, integer, float, percent, color or
+	/// texturemap, a tab, a keyword other than "type", "default" and "ui", a default of a kind its type
+	/// does not take.
+	static bool buildContent(const SScriptBlockDef &block, uint16 sceneVersion, bool wideHeaders, uint32 ownerClassIndex, uint32 ownerStorageIndex, uint32 state,
+	    const std::vector<sint32> &references, std::vector<uint8> &content, std::string &why);
+	//@}
+
 	/// The 0x0003 container that immediately follows a TYPE_BITMAP record (the PBBitmap value),
 	/// NULL when the parameter is absent, not a bitmap, or not followed by a container.
 	CStorageContainer *bitmapContainer(uint16 id) const;
@@ -312,6 +346,7 @@ private:
 	uint32 m_ScriptVersion;
 	uint16 m_BlockId;
 	uint16 m_ParamCount;
+	uint32 m_OwnerStorageIndex;
 	std::vector<SParam> m_Params;
 
 }; /* class CParamBlock2 */
