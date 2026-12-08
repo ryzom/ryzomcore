@@ -1,0 +1,305 @@
+/**
+ * \file ut_3d_mesh_mrm.test.cpp
+ * \brief NL3D::CMeshMRMGeom streams: an MRM whose finer levels add no wedge (one that reduces nothing, plain or
+ * skinned, and one whose last collapse joins two corners at one place) saved and read back to the same levels, by
+ * the whole load and level by level, and an MRM without such a level saved to the bytes it always had.
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+// NeL - MMORPG Framework <https://wiki.ryzom.dev/>
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstring>
+#include <new>
+#include <string>
+#include <vector>
+
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
+#include <nel/misc/sha1.h>
+
+#include <nel/3d/index_buffer.h>
+#include <nel/3d/mesh.h>
+#include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mrm_parameters.h>
+#include <nel/3d/vertex_buffer.h>
+
+#include "ut_pipeline_scratch.h"
+
+namespace {
+
+// A strip of faces along x, one unit wide, over the vertices of its two rows: a normal up and texture coordinates
+// that repeat the positions, so that every value the build keeps is a copy of one of these numbers. Skinned, each
+// vertex is bound to one bone with the weight 1.
+NL3D::CMesh::CMeshBuild strip(uint faces, bool skinned = false)
+{
+	NL3D::CMesh::CMeshBuild mb;
+	mb.VertexFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag | NL3D::CVertexBuffer::TexCoord0Flag;
+	const uint columns = (faces + 1) / 2 + 1;
+	for (uint i = 0; i < columns; ++i)
+	{
+		mb.Vertices.push_back(NLMISC::CVector((float)i, 0.f, 0.f));
+		mb.Vertices.push_back(NLMISC::CVector((float)i, 1.f, 0.f));
+	}
+	if (skinned)
+	{
+		mb.VertexFlags |= NL3D::CVertexBuffer::PaletteSkinFlag;
+		mb.SkinWeights.resize(mb.Vertices.size());
+		for (size_t v = 0; v < mb.Vertices.size(); ++v)
+		{
+			mb.SkinWeights[v].MatrixId[0] = 0;
+			mb.SkinWeights[v].Weights[0] = 1.f;
+		}
+		mb.BonesNames.push_back("Bip01");
+	}
+	for (uint f = 0; f < faces; ++f)
+	{
+		const uint c = f / 2;
+		const sint32 corners[3] = { (sint32)(f % 2 ? 2 * c + 1 : 2 * c), (sint32)(2 * c + 2), (sint32)(f % 2 ? 2 * c + 3 : 2 * c + 1) };
+		NL3D::CMesh::CFace face;
+		face.MaterialId = 0;
+		face.SmoothGroup = 1;
+		for (uint k = 0; k < 3; ++k)
+		{
+			face.Corner[k].Vertex = corners[k];
+			face.Corner[k].Normal = NLMISC::CVector(0.f, 0.f, 1.f);
+			face.Corner[k].Uvws[0] = NLMISC::CUVW(mb.Vertices[corners[k]].x, mb.Vertices[corners[k]].y, 0.f);
+		}
+		mb.Faces.push_back(face);
+	}
+	return mb;
+}
+
+// The strip of 4 faces and a fifth face over a vertex that repeats the first one: two of its corners at one place,
+// whose edge is the finest step's only collapse, which makes no new wedge
+NL3D::CMesh::CMeshBuild stripWithAFaceOfTwoCornersAtOnePlace()
+{
+	NL3D::CMesh::CMeshBuild mb = strip(4);
+	const sint32 repeated = (sint32)mb.Vertices.size();
+	mb.Vertices.push_back(mb.Vertices[0]);
+	NL3D::CMesh::CFace face = mb.Faces[0];
+	face.Corner[0].Vertex = 0;
+	face.Corner[1].Vertex = repeated;
+	face.Corner[2].Vertex = 1;
+	for (uint k = 0; k < 3; ++k)
+	{
+		const NLMISC::CVector &p = mb.Vertices[face.Corner[k].Vertex];
+		face.Corner[k].Uvws[0] = NLMISC::CUVW(p.x, p.y, 0.f);
+	}
+	mb.Faces.push_back(face);
+	return mb;
+}
+
+void build(NL3D::CMeshMRMGeom &geom, NL3D::CMesh::CMeshBuild mb, uint32 divisor)
+{
+	NL3D::CMRMParameters params;
+	params.NLods = 11;
+	params.Divisor = divisor;
+	std::vector<NL3D::CMesh::CMeshBuild *> blendShapes;
+	geom.build(mb, blendShapes, 1, params);
+}
+
+// The save goes to a file (it seeks back to write the offset of each level, which a stream in memory does not take),
+// and gives the bytes written
+std::vector<uint8> save(NL3D::CMeshMRMGeom &geom, const std::string &path)
+{
+	{
+		NLMISC::COFile out;
+		if (!out.open(path))
+			return std::vector<uint8>();
+		geom.serial(out);
+	}
+	NLMISC::CIFile in;
+	std::vector<uint8> bytes;
+	if (in.open(path))
+	{
+		bytes.resize(in.getFileSize());
+		if (!bytes.empty())
+			in.serialBuffer(&bytes[0], (uint)bytes.size());
+	}
+	return bytes;
+}
+
+void loadWhole(NL3D::CMeshMRMGeom &geom, const std::string &path)
+{
+	NLMISC::CIFile in;
+	ASSERT_TRUE(in.open(path)) << path;
+	geom.serial(in);
+}
+
+// The first level, then the others one by one from their offsets, as the levels of a shape are streamed in
+void loadLevelByLevel(NL3D::CMeshMRMGeom &geom, const std::string &path)
+{
+	NLMISC::CIFile in;
+	ASSERT_TRUE(in.open(path)) << path;
+	geom.loadFirstLod(in);
+	for (uint i = 0; i < geom.getNbLod() && geom.getNbLodLoaded() < geom.getNbLod(); ++i)
+		geom.loadNextLod(in);
+}
+
+// One past the largest wedge the coarsest level draws: the whole buffer when no finer level adds a wedge
+uint wedgesOfTheCoarsestLevel(const NL3D::CMeshMRMGeom &geom)
+{
+	uint wedges = 0;
+	for (uint p = 0; p < geom.getNbRdrPass(0); ++p)
+	{
+		const NL3D::CIndexBuffer &indices = geom.getRdrPassPrimitiveBlock(0, p);
+		NL3D::CIndexBufferRead read;
+		indices.lock(read);
+		for (uint i = 0; i < indices.getNumIndexes(); ++i)
+		{
+			const uint index = indices.getFormat() == NL3D::CIndexBuffer::Indices16 ? ((const uint16 *)read.getPtr())[i] : ((const uint32 *)read.getPtr())[i];
+			wedges = std::max(wedges, index + 1);
+		}
+	}
+	return wedges;
+}
+
+// The first difference between the levels of two MRMs (their passes, materials, indices and geomorphs, the vertices
+// of the buffer and the skin weights), or an empty text when there is none
+std::string firstDifference(const NL3D::CMeshMRMGeom &a, const NL3D::CMeshMRMGeom &b)
+{
+	if (a.getNbLod() != b.getNbLod())
+		return NLMISC::toString("%u levels against %u", a.getNbLod(), b.getNbLod());
+	if (b.getNbLodLoaded() != b.getNbLod())
+		return NLMISC::toString("%u levels of %u loaded", b.getNbLodLoaded(), b.getNbLod());
+	for (uint l = 0; l < a.getNbLod(); ++l)
+	{
+		if (a.getNbRdrPass(l) != b.getNbRdrPass(l))
+			return NLMISC::toString("level %u: %u passes against %u", l, a.getNbRdrPass(l), b.getNbRdrPass(l));
+		for (uint p = 0; p < a.getNbRdrPass(l); ++p)
+		{
+			if (a.getRdrPassMaterial(l, p) != b.getRdrPassMaterial(l, p))
+				return NLMISC::toString("level %u pass %u: the material", l, p);
+			const NL3D::CIndexBuffer &ia = a.getRdrPassPrimitiveBlock(l, p);
+			const NL3D::CIndexBuffer &ib = b.getRdrPassPrimitiveBlock(l, p);
+			if (ia.getNumIndexes() != ib.getNumIndexes() || ia.getFormat() != ib.getFormat())
+				return NLMISC::toString("level %u pass %u: %u indices against %u", l, p, ia.getNumIndexes(), ib.getNumIndexes());
+			NL3D::CIndexBufferRead ra, rb;
+			ia.lock(ra);
+			ib.lock(rb);
+			if (ia.getNumIndexes() && memcmp(ra.getPtr(), rb.getPtr(), ia.getNumIndexes() * ia.getIndexNumBytes()) != 0)
+				return NLMISC::toString("level %u pass %u: the indices", l, p);
+		}
+		const std::vector<NL3D::CMRMWedgeGeom> &ga = a.getGeomorphs(l);
+		const std::vector<NL3D::CMRMWedgeGeom> &gb = b.getGeomorphs(l);
+		if (ga.size() != gb.size())
+			return NLMISC::toString("level %u: %u geomorphs against %u", l, (uint)ga.size(), (uint)gb.size());
+		for (size_t g = 0; g < ga.size(); ++g)
+			if (ga[g].Start != gb[g].Start || ga[g].End != gb[g].End)
+				return NLMISC::toString("level %u: geomorph %u", l, (uint)g);
+	}
+	const NL3D::CVertexBuffer &va = a.getVertexBuffer();
+	const NL3D::CVertexBuffer &vb = b.getVertexBuffer();
+	if (va.getNumVertices() != vb.getNumVertices() || va.getVertexFormat() != vb.getVertexFormat() || va.getVertexSize() != vb.getVertexSize())
+		return NLMISC::toString("%u vertices of %u bytes against %u of %u", va.getNumVertices(), va.getVertexSize(), vb.getNumVertices(), vb.getVertexSize());
+	if (va.getNumVertices())
+	{
+		NL3D::CVertexBufferRead ra, rb;
+		va.lock(ra);
+		vb.lock(rb);
+		if (memcmp(ra.getVertexCoordPointer(0), rb.getVertexCoordPointer(0), va.getNumVertices() * va.getVertexSize()) != 0)
+			return "the vertices";
+	}
+	const std::vector<NL3D::CMesh::CSkinWeight> &sa = a.getSkinWeights();
+	const std::vector<NL3D::CMesh::CSkinWeight> &sb = b.getSkinWeights();
+	if (sa.size() != sb.size())
+		return NLMISC::toString("%u skin weights against %u", (uint)sa.size(), (uint)sb.size());
+	for (size_t v = 0; v < sa.size(); ++v)
+		for (uint k = 0; k < NL3D_MESH_SKINNING_MAX_MATRIX; ++k)
+			if (sa[v].MatrixId[k] != sb[v].MatrixId[k] || sa[v].Weights[k] != sb[v].Weights[k])
+				return NLMISC::toString("the skin weight of vertex %u", (uint)v);
+	return std::string();
+}
+
+// Builds the MRM of 11 steps, sees that its levels after the first add no wedge (\a finestFaces: the faces of the
+// finest level, the others having 4), saves it and reads it back both ways to the same levels
+void expectSavedAndReadBack(const char *name, const NL3D::CMesh::CMeshBuild &mb, uint32 divisor, uint finestFaces)
+{
+	NL3D::CMeshMRMGeom built;
+	build(built, mb, divisor);
+	ASSERT_EQ(11u, built.getNbLod());
+	ASSERT_EQ(mb.SkinWeights.empty(), built.getSkinWeights().empty()) << "the precondition: the MRM is skinned when its mesh is";
+	ASSERT_EQ(built.getVertexBuffer().getNumVertices(), wedgesOfTheCoarsestLevel(built)) << "the precondition: the coarsest level draws every wedge, so that no finer level adds one";
+	uint faces = 0;
+	for (uint p = 0; p < built.getNbRdrPass(10); ++p)
+		faces += built.getRdrPassPrimitiveBlock(10, p).getNumIndexes() / 3;
+	ASSERT_EQ(finestFaces, faces);
+
+	NLUTPIPELINE::CScratchDir scratch(name);
+	const std::string path = scratch.dir() + "mrm.bin";
+	ASSERT_FALSE(save(built, path).empty());
+	NL3D::CMeshMRMGeom whole;
+	loadWhole(whole, path);
+	EXPECT_EQ("", firstDifference(built, whole)) << "read back whole";
+	NL3D::CMeshMRMGeom levels;
+	loadLevelByLevel(levels, path);
+	EXPECT_EQ("", firstDifference(built, levels)) << "read back level by level";
+}
+
+} // namespace
+
+// An MRM its builder reduces nothing of (4 faces, the coarsest step keeps 4): every level after the first draws the
+// wedges of the first and adds none
+TEST(CUT3DMeshMRM, anMrmThatReducesNothingIsSavedAndReadBack)
+{
+	expectSavedAndReadBack("mesh_mrm_reduces_nothing", strip(4), 20, 4);
+}
+
+// The same, skinned: an MRM of the engine's general class (a skinned shape is of it when it does not fit the class of
+// skinned MRMs, which saves its buffer whole)
+TEST(CUT3DMeshMRM, aSkinnedMrmThatReducesNothingIsSavedAndReadBack)
+{
+	expectSavedAndReadBack("mesh_mrm_skinned", strip(4, true), 20, 4);
+}
+
+// A mesh of 5 faces, one of them with two corners at one place: the finest step collapses that edge, which makes no
+// new wedge, so the finest level adds none
+TEST(CUT3DMeshMRM, anMrmWhoseFinestStepAddsNoWedgeIsSavedAndReadBack)
+{
+	expectSavedAndReadBack("mesh_mrm_finest_adds_none", stripWithAFaceOfTwoCornersAtOnePlace(), 20, 5);
+}
+
+// An MRM each level of which adds a wedge (a strip of 5 faces), and one of vertices and no face, are saved to the
+// bytes the save wrote before a level that adds no wedge was written as 0..0 (the length and the SHA-1 of those bytes)
+TEST(CUT3DMeshMRM, anMrmWithoutALevelThatAddsNoWedgeIsSavedAsBefore)
+{
+	NLUTPIPELINE::CScratchDir scratch("mesh_mrm_as_before");
+	NL3D::CMeshMRMGeom five;
+	build(five, strip(5), 20);
+	const std::vector<uint8> fiveBytes = save(five, scratch.dir() + "five.bin");
+	ASSERT_FALSE(fiveBytes.empty());
+	EXPECT_EQ(1934u, (uint)fiveBytes.size());
+	EXPECT_EQ("73E5CCB4DCF3B6B5EA502246BBCDA74F2A1D7FE2", NLMISC::getSHA1(&fiveBytes[0], (uint32)fiveBytes.size()).toString());
+
+	// The build of a mesh without a face sets no level detail (its distances and face counts), which the save writes:
+	// the geometry is made in memory that holds zeros, so that these bytes are the same from run to run
+	NL3D::CMesh::CMeshBuild noFace = strip(4);
+	noFace.Faces.clear();
+	void *memory = ::operator new(sizeof(NL3D::CMeshMRMGeom));
+	memset(memory, 0, sizeof(NL3D::CMeshMRMGeom));
+	NL3D::CMeshMRMGeom *none = new (memory) NL3D::CMeshMRMGeom();
+	build(*none, noFace, 20);
+	const std::vector<uint8> noneBytes = save(*none, scratch.dir() + "none.bin");
+	none->~CMeshMRMGeom();
+	::operator delete(memory);
+	EXPECT_EQ(124u, (uint)noneBytes.size());
+	EXPECT_EQ("9C9C0E50BE4AB555EBAA5646DC82024B150DB09A", noneBytes.empty() ? "" : NLMISC::getSHA1(&noneBytes[0], (uint32)noneBytes.size()).toString());
+}

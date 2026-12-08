@@ -1913,7 +1913,18 @@ void	CMeshMRMGeom::save(NLMISC::IStream &f)
 	f.serial(_LevelDetail.DistanceCoarsest);
 	f.serial(_LevelDetail.OODistanceDelta);
 	f.serial(_LevelDetail.DistancePow);
-	f.serialCont(_LodInfos);
+	// The range of wedges each lod adds. A lod that adds none (the finest steps of an MRM whose last collapses make no
+	// new wedge, or every step after the first of an MRM that reduces nothing) has an empty range, at the end of the
+	// wedges: it is written as 0..0, the same empty range, so that the subset check of every reader takes it. Only the
+	// serial reads these ranges, the render does not.
+	std::vector<CLodInfo> lodInfos(_LodInfos);
+	const uint32 numWedges = _VBufferFinal.getNumVertices();
+	for (i = 0; i < lodInfos.size(); i++)
+	{
+		if (lodInfos[i].StartAddWedge == lodInfos[i].EndAddWedges && lodInfos[i].StartAddWedge >= numWedges)
+			lodInfos[i].StartAddWedge = lodInfos[i].EndAddWedges = 0;
+	}
+	f.serialCont(lodInfos);
 
 	// save number of wedges.
 	uint32	nWedges;
@@ -1975,7 +1986,7 @@ void	CMeshMRMGeom::save(NLMISC::IStream &f)
 		// write the lod face data.
 		f.serial(_Lods[i]);
 		// write the lod vertex data.
-		serialLodVertexData(f, _LodInfos[i].StartAddWedge, _LodInfos[i].EndAddWedges);
+		serialLodVertexData(f, lodInfos[i].StartAddWedge, lodInfos[i].EndAddWedges);
 	}
 
 
