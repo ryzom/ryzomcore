@@ -61,7 +61,8 @@ struct Bone
 	NLMISC::CQuat DefaultRotQuat;
 	NLMISC::CVector DefaultScale;
 	// OrigPos/RotQuat are the REAL local transform from the PRS controller — used for
-	// InvBindPos world-matrix accumulation and for glTF output.
+	// InvBindPos world-matrix accumulation and for glTF output. A root walked from the matrix of
+	// a parent (skeletonParentWorld) has its world transform here: it heads the glTF.
 	NLMISC::CVector OrigPos;
 	NLMISC::CQuat OrigRot;
 	NLMISC::CMatrix InvBindPos; // inverse of world TM
@@ -102,6 +103,25 @@ struct Mat4D
 		r.m[9] = (2*(yz + wx))   * s.y;
 		r.m[10] = (1 - 2*(xx+yy)) * s.z;
 		r.m[3] = t.x; r.m[7] = t.y; r.m[11] = t.z;
+		return r;
+	}
+	// A NeL matrix: its columns I, J, K and its position
+	static Mat4D fromMatrix(const NLMISC::CMatrix &mat)
+	{
+		const NLMISC::CVector i = mat.getI(), j = mat.getJ(), k = mat.getK(), p = mat.getPos();
+		Mat4D r = identity();
+		r.m[0] = i.x;
+		r.m[4] = i.y;
+		r.m[8] = i.z;
+		r.m[1] = j.x;
+		r.m[5] = j.y;
+		r.m[9] = j.z;
+		r.m[2] = k.x;
+		r.m[6] = k.y;
+		r.m[10] = k.z;
+		r.m[3] = p.x;
+		r.m[7] = p.y;
+		r.m[11] = p.z;
 		return r;
 	}
 	Mat4D operator*(const Mat4D &o) const
@@ -362,11 +382,11 @@ NLMISC::CMatrix makeLocalTM(const NLMISC::CVector &pos, const NLMISC::CQuat &rot
 std::vector<PIPELINE::MAX::BUILTIN::INode *> orderedChildrenOf(PIPELINE::MAX::BUILTIN::INode *parent, PIPELINE::MAX::CSceneClassContainer *ssc);
 
 // The node named Bip01 (the case of the letters aside), which the skeleton export and the animation export start from.
-// The export scripts of the build select it by its name, at any depth of the scene, and with several nodes of the name
-// the modelling program finds one by nothing the file stores: several is a mistake of the file, and no node is taken.
-// SkeletonRootFound with root (the skeleton export takes it only at the top of the scene); SkeletonRootNone, root NULL
-// and why empty, when no node has the name; SkeletonRootSeveral, root NULL, when several have it, why saying how many,
-// which objects and the remedy.
+// The export scripts of the build select it by its name, at any depth of the scene: an animated skeleton can be attached
+// under a mount, so its Bip01 is not at the top of the scene; an ordinary skeleton is. With several nodes of the name the
+// modelling program finds one by nothing the file stores: several is a mistake of the file, and no node is taken.
+// SkeletonRootFound with root; SkeletonRootNone, root NULL and why empty, when no node has the name;
+// SkeletonRootSeveral, root NULL, when several have it, why saying how many, which objects and the remedy.
 enum TSkeletonRoot
 {
 	SkeletonRootNone,
@@ -374,6 +394,9 @@ enum TSkeletonRoot
 	SkeletonRootSeveral
 };
 TSkeletonRoot findSkeletonRoot(PIPELINE::MAX::CSceneClassContainer *ssc, PIPELINE::MAX::BUILTIN::INode *&root, std::string &why);
+// The same from the root node of a scene, through the children in the order of the file: every node of the name, in
+// found, which has one node for SkeletonRootFound
+TSkeletonRoot findSkeletonRoot(PIPELINE::MAX::BUILTIN::INode *sceneRoot, std::vector<PIPELINE::MAX::BUILTIN::INode *> &found);
 
 // Rig chunk readers (through g_rig)
 const float *bipedChunkFloats(uint16 chunkId, size_t minFloats, size_t *countOut = nullptr);
@@ -405,9 +428,16 @@ void patchFootstepsGround(std::vector<Bone> &bones);
 // Non-biped skeleton walk: walkNode's arithmetic with DefaultPos taken from the reference's Max
 // quotient matrix (max_scene decompMatrix) — a float-precision refinement over the raw controller
 // position, no regression on any other field (see biped_rig.cpp).
-void walkNodeMax(PIPELINE::MAX::BUILTIN::INode *node, sint32 fatherId,
-                 PIPELINE::MAX::CSceneClassContainer *ssc,
-                 std::vector<Bone> &bones, std::set<std::string> &nameSet);
+void walkNodeMax(PIPELINE::MAX::BUILTIN::INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
+    PIPELINE::MAX::CSceneClassContainer *ssc,
+    std::vector<Bone> &bones, std::set<std::string> &nameSet);
+// The world matrix of the parent of the root of a skeleton, which the walk of the skeleton starts from. The reference
+// takes the bind pose of every bone, the root's included, from the bone's world matrix, so the walk of a root under
+// other nodes (an animated skeleton attached under a mount) starts from the matrix the walk gives that parent: the
+// identity for a root at the top of the scene; else the matrix of the parent in a walk from the node at the top of the
+// scene that holds it, walkNode and the ground of the footsteps for a biped file, walkNodeMax for another, as the
+// skeleton export walks. The rig state that walk fills is cleared.
+NLMISC::CMatrix skeletonParentWorld(PIPELINE::MAX::BUILTIN::INode *root, PIPELINE::MAX::CSceneClassContainer *ssc, bool biped);
 
 // Biped file detection (ClassDirectory3 scan)
 bool looksLikeBipedFile(PIPELINE::MAX::CClassDirectory3 &cd);

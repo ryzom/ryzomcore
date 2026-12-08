@@ -464,12 +464,14 @@ static bool buildRigCtx(CScene *scene, const char *path, SRigCtx &ctx)
 	}
 	if (!bip01) { std::cerr << "ERROR: no Bip01 node\n"; return false; }
 
+	// the bones in their world matrices, as the skeleton export walks them: a Bip01 under other nodes is walked from the
+	// matrix of its parent (taken first: its own walk clears the rig state)
+	const NLMISC::CMatrix parentWorld = skeletonParentWorld(bip01, ctx.Ssc, true);
 	g_bipedRigs.clear();
 	g_rig = nullptr;
 	g_msBones.clear();
 	std::set<std::string> nameSet;
-	NLMISC::CMatrix rootMat; rootMat.identity();
-	walkNode(bip01, -1, rootMat, ctx.Ssc, ctx.Bones, nameSet);
+	walkNode(bip01, -1, parentWorld, ctx.Ssc, ctx.Bones, nameSet);
 	patchFootstepsGround(ctx.Bones);
 
 	std::map<CSceneClass *, SBipedRig>::iterator rit = g_bipedRigs.find(ctx.Sys);

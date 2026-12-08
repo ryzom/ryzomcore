@@ -54,6 +54,8 @@
 #include <nel/pipeline/asset_paths.h>
 #include <nel/pipeline/project_config.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -2283,6 +2285,39 @@ TEST(CUTMaxShapeBuild, TheChildrenOfANodeAreInTheOrderTheyWereLinkedWhateverThei
 	}
 }
 
+// The root of a skeleton is the one node named Bip01 at any depth of the scene (an animated skeleton can be attached
+// under a mount); two nodes of the name, at different depths, are refused
+TEST(CUTMaxShapeBuild, TheRootOfASkeletonIsTheOneNodeNamedBip01AtAnyDepth)
+{
+	using PIPELINE::MAX::BUILTIN::INode;
+	CNamedNode scene("Scene Root"), mount("Mount"), saddle("Saddle"), bip01("Bip01"), pelvis("Bip01 Pelvis"), second("BIP01");
+	std::vector<INode *> found;
+	EXPECT_EQ(PMAX_RIG::SkeletonRootNone, PMAX_RIG::findSkeletonRoot(&scene, found));
+	EXPECT_TRUE(found.empty());
+
+	// a skeleton under a saddle under a mount
+	scene.addChild(&mount);
+	mount.addChild(&saddle);
+	saddle.addChild(&bip01);
+	bip01.addChild(&pelvis);
+	EXPECT_EQ(PMAX_RIG::SkeletonRootFound, PMAX_RIG::findSkeletonRoot(&scene, found));
+	ASSERT_EQ(1u, found.size());
+	EXPECT_EQ(&bip01, found[0]);
+
+	// a second node of the name, the case of the letters aside, at the top of the scene: both, and no root
+	scene.addChild(&second);
+	EXPECT_EQ(PMAX_RIG::SkeletonRootSeveral, PMAX_RIG::findSkeletonRoot(&scene, found));
+	ASSERT_EQ(2u, found.size());
+	EXPECT_EQ(&bip01, found[0]);
+	EXPECT_EQ(&second, found[1]);
+
+	scene.removeChild(&second);
+	bip01.removeChild(&pelvis);
+	saddle.removeChild(&bip01);
+	mount.removeChild(&saddle);
+	scene.removeChild(&mount);
+}
+
 // A work file of the graphics folder with two skeletons whose roots are both named Bip01, at the top of the scene: the
 // two are found in the order of the file, and they are no root of a skeleton or of an animation, the reason naming them
 TEST_F(CUTMaxShapeCorpus, TwoNodesNamedBip01AreNoRootOfASkeleton)
@@ -2320,6 +2355,206 @@ TEST_F(CUTMaxShapeCorpus, OneNodeNamedBip01IsTheRootOfTheSkeleton)
 	EXPECT_TRUE(root->parent() == ssc->scene()->rootNode());
 	EXPECT_TRUE(why.empty());
 	freeScene(lm);
+}
+
+namespace {
+
+// The largest difference between the entries of two matrices (the columns I, J, K and the position)
+float matrixDistance(const NLMISC::CMatrix &a, const NLMISC::CMatrix &b)
+{
+	const NLMISC::CVector d[4] = { a.getI() - b.getI(), a.getJ() - b.getJ(), a.getK() - b.getK(), a.getPos() - b.getPos() };
+	float worst = 0.f;
+	for (int i = 0; i < 4; ++i)
+		worst = std::max(worst, std::max(std::fabs(d[i].x), std::max(std::fabs(d[i].y), std::fabs(d[i].z))));
+	return worst;
+}
+
+// The world matrix of a node, the node's matrix the reference takes from the modelling program
+NLMISC::CMatrix nodeWorld(PIPELINE::MAX::BUILTIN::INode *node, MAXSCENE::SNodeTMCache &cache)
+{
+	NLMISC::CMatrix m;
+	MAXSCENE::convertMatrix(m, MAXSCENE::getNodeTM(node, cache));
+	return m;
+}
+
+// The skeleton the skeleton export writes from a root: the walk of a biped file or of another, from the matrix of the
+// root's parent
+std::vector<PMAX_RIG::Bone> walkedSkeleton(PIPELINE::MAX::BUILTIN::INode *root, PIPELINE::MAX::CSceneClassContainer *ssc, bool biped)
+{
+	const NLMISC::CMatrix parentWorld = PMAX_RIG::skeletonParentWorld(root, ssc, biped);
+	PMAX_RIG::clearRigState();
+	std::vector<PMAX_RIG::Bone> bones;
+	std::set<std::string> nameSet;
+	if (biped)
+	{
+		PMAX_RIG::walkNode(root, -1, parentWorld, ssc, bones, nameSet);
+		PMAX_RIG::patchFootstepsGround(bones);
+	}
+	else
+	{
+		PMAX_RIG::walkNodeMax(root, -1, parentWorld, ssc, bones, nameSet);
+	}
+	PMAX_RIG::clearRigState();
+	return bones;
+}
+
+// The first node at the top of the scene, in the order of the file, beside the given one, whose world matrix is turned
+// and moved
+PIPELINE::MAX::BUILTIN::CNodeImpl *movedTopNode(PIPELINE::MAX::CSceneClassContainer *ssc, PIPELINE::MAX::BUILTIN::INode *beside, MAXSCENE::SNodeTMCache &cache)
+{
+	const std::vector<NLMISC::CRefPtr<PIPELINE::MAX::BUILTIN::INode>> &top = ssc->scene()->rootNode()->children();
+	for (size_t i = 0; i < top.size(); ++i)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>((PIPELINE::MAX::BUILTIN::INode *)top[i]);
+		if (!node || node == beside)
+			continue;
+		const NLMISC::CMatrix world = nodeWorld(node, cache);
+		if (world.getPos().norm() > 0.05f && std::fabs(world.getRot().w) < 0.999f)
+			return node;
+	}
+	return nullptr;
+}
+
+} // namespace
+
+// A skeleton under a node that is turned and moved: the file of the level of detail of a character without a biped,
+// whose Bip01 is under Box19, against the same skeleton made by linking Bip01 at the top of the scene. The reference
+// binds every bone at its world matrix, the root's included (CExportNel::buildSkeleton,
+// plugin_max/nel_mesh_lib/export_skinning.cpp: the inverse of the node's matrix), and the root keeps a zero position and no
+// rotation whatever its parent: so every bone has the same fields in both, and its world matrix under Box19 is the
+// world matrix of Box19 times the one it has at the top of the scene, the world matrix the modelling program gives it.
+TEST_F(CUTMaxShapeCorpus, TheBonesOfASkeletonUnderAnotherNodeAreBoundAtTheirWorldMatrices)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "stuff/lod_actors/lod_fauna/tr_mo_electroalg_lod.max", lm));
+	PIPELINE::MAX::CSceneClassContainer *ssc = lm.Scene->container();
+	ASSERT_FALSE(PMAX_RIG::looksLikeBipedFile(*lm.Cd));
+	PIPELINE::MAX::BUILTIN::INode *bip01 = nullptr;
+	std::string why;
+	ASSERT_EQ(PMAX_RIG::SkeletonRootFound, PMAX_RIG::findSkeletonRoot(ssc, bip01, why)) << why;
+	PIPELINE::MAX::BUILTIN::CNodeImpl *root = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(bip01);
+	ASSERT_TRUE(root != nullptr);
+	PIPELINE::MAX::BUILTIN::INode *box19 = root->parent();
+	ASSERT_EQ("Box19", ucstring(box19->userName()).toUtf8());
+	ASSERT_TRUE(box19->parent() == ssc->scene()->rootNode());
+
+	MAXSCENE::SNodeTMCache cache;
+	const NLMISC::CMatrix box19World = nodeWorld(box19, cache);
+	ASSERT_GT(box19World.getPos().norm(), 0.05f) << "Box19 is moved";
+	ASSERT_LT(std::fabs(box19World.getRot().w), 0.999f) << "Box19 is turned";
+	const NLMISC::CMatrix parentWorld = PMAX_RIG::skeletonParentWorld(root, ssc, false);
+	EXPECT_LT(matrixDistance(box19World, parentWorld), 1e-5f);
+	const std::vector<PMAX_RIG::Bone> nested = walkedSkeleton(root, ssc, false);
+	std::vector<NLMISC::CMatrix> nodeWorlds;
+	for (size_t i = 0; i < nested.size(); ++i)
+		nodeWorlds.push_back(nodeWorld(nested[i].Node, cache));
+
+	// at the top of the scene the walk starts from the identity
+	root->setParent(ssc->scene()->rootNode());
+	EXPECT_EQ(0.f, matrixDistance(NLMISC::CMatrix::Identity, PMAX_RIG::skeletonParentWorld(root, ssc, false)));
+	const std::vector<PMAX_RIG::Bone> top = walkedSkeleton(root, ssc, false);
+	root->setParent(box19);
+
+	ASSERT_EQ(34u, nested.size());
+	ASSERT_EQ(nested.size(), top.size());
+	for (size_t i = 0; i < top.size(); ++i)
+	{
+		SCOPED_TRACE(top[i].Name);
+		EXPECT_EQ(top[i].Name, nested[i].Name);
+		EXPECT_EQ(top[i].FatherId, nested[i].FatherId);
+		EXPECT_EQ(top[i].UnheritScale, nested[i].UnheritScale);
+		EXPECT_EQ(top[i].DefaultScale, nested[i].DefaultScale);
+		EXPECT_EQ(top[i].DefaultRotQuat, nested[i].DefaultRotQuat);
+		EXPECT_LT((top[i].DefaultPos - nested[i].DefaultPos).norm(), 1e-5f);
+		const NLMISC::CMatrix bound = nested[i].InvBindPos.inverted();
+		EXPECT_LT(matrixDistance(parentWorld * top[i].WorldTM, bound), 1e-5f);
+		EXPECT_LT(matrixDistance(nodeWorlds[i], bound), 1e-4f);
+	}
+	EXPECT_EQ(NLMISC::CVector::Null, nested[0].DefaultPos);
+	EXPECT_EQ(NLMISC::CQuat::Identity, nested[0].DefaultRotQuat);
+	// the root heads the glTF of the skeleton with its world transform
+	EXPECT_LT((nested[0].OrigPos - nested[0].WorldTM.getPos()).norm(), 1e-5f);
+	freeScene(lm);
+}
+
+// The same with a biped: its Bip01 linked under a node that is turned and moved. The walk takes the world matrix of the
+// root of a biped, the node of its centre of mass, from the figure the biped stores, as it does for the second biped of
+// a file that is linked under a bone of the first: under a parent, every bone keeps its fields and its world matrix
+TEST_F(CUTMaxShapeCorpus, TheBonesOfABipedUnderAnotherNodeAreBoundAtTheirFigure)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + CORPUS_SKINNED, lm));
+	PIPELINE::MAX::CSceneClassContainer *ssc = lm.Scene->container();
+	ASSERT_TRUE(PMAX_RIG::looksLikeBipedFile(*lm.Cd));
+	PIPELINE::MAX::BUILTIN::INode *bip01 = nullptr;
+	std::string why;
+	ASSERT_EQ(PMAX_RIG::SkeletonRootFound, PMAX_RIG::findSkeletonRoot(ssc, bip01, why)) << why;
+	PIPELINE::MAX::BUILTIN::CNodeImpl *root = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(bip01);
+	ASSERT_TRUE(root && PMAX_RIG::isBipedComNode(root));
+	const std::vector<PMAX_RIG::Bone> top = walkedSkeleton(root, ssc, true);
+	ASSERT_GT(top.size(), 2u);
+
+	MAXSCENE::SNodeTMCache cache;
+	PIPELINE::MAX::BUILTIN::CNodeImpl *mount = movedTopNode(ssc, root, cache);
+	ASSERT_TRUE(mount != nullptr) << "the file has a node at the top of the scene that is turned and moved";
+	root->setParent(mount);
+	const NLMISC::CMatrix parentWorld = PMAX_RIG::skeletonParentWorld(root, ssc, true);
+	EXPECT_GT(matrixDistance(NLMISC::CMatrix::Identity, parentWorld), 0.05f);
+	const std::vector<PMAX_RIG::Bone> nested = walkedSkeleton(root, ssc, true);
+
+	ASSERT_EQ(top.size(), nested.size());
+	for (size_t i = 0; i < top.size(); ++i)
+	{
+		SCOPED_TRACE(top[i].Name);
+		EXPECT_EQ(top[i].Name, nested[i].Name);
+		EXPECT_EQ(top[i].FatherId, nested[i].FatherId);
+		EXPECT_EQ(top[i].UnheritScale, nested[i].UnheritScale);
+		EXPECT_EQ(top[i].DefaultScale, nested[i].DefaultScale);
+		EXPECT_LT((top[i].DefaultPos - nested[i].DefaultPos).norm(), 1e-5f);
+		EXPECT_LT(matrixDistance(top[i].InvBindPos.inverted(), nested[i].InvBindPos.inverted()), 1e-5f);
+	}
+	EXPECT_EQ(NLMISC::CVector::Null, nested[0].DefaultPos);
+	EXPECT_EQ(NLMISC::CQuat::Identity, nested[0].DefaultRotQuat);
+
+	root->setParent(ssc->scene()->rootNode());
+	freeScene(lm);
+}
+
+// The skeleton of a file of the level of detail of a character, whose Bip01 is under another node: bound at the world
+// matrices of the same bones in the skeleton file of that character, where the bone the file names Bip01 is Box18
+TEST_F(CUTMaxShapeCorpus, ASkeletonUnderAnotherNodeIsBoundAsInItsSkeletonFile)
+{
+	std::vector<PMAX_RIG::Bone> lod, skel;
+	{
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + "stuff/lod_actors/lod_fauna/tr_mo_electroalg_lod.max", lm));
+		PIPELINE::MAX::BUILTIN::INode *bip01 = nullptr;
+		std::string why;
+		ASSERT_EQ(PMAX_RIG::SkeletonRootFound, PMAX_RIG::findSkeletonRoot(lm.Scene->container(), bip01, why)) << why;
+		ASSERT_TRUE(bip01->parent() != lm.Scene->container()->scene()->rootNode());
+		lod = walkedSkeleton(bip01, lm.Scene->container(), PMAX_RIG::looksLikeBipedFile(*lm.Cd));
+		freeScene(lm);
+	}
+	{
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + "stuff/tryker/agents/monsters/plante_carnivore/electroalg/animation/skeletons/tr_mo_electroalg.max", lm));
+		PIPELINE::MAX::BUILTIN::INode *bip01 = nullptr;
+		std::string why;
+		ASSERT_EQ(PMAX_RIG::SkeletonRootFound, PMAX_RIG::findSkeletonRoot(lm.Scene->container(), bip01, why)) << why;
+		skel = walkedSkeleton(bip01, lm.Scene->container(), PMAX_RIG::looksLikeBipedFile(*lm.Cd));
+		freeScene(lm);
+	}
+	std::map<std::string, size_t> skelBone;
+	for (size_t i = 0; i < skel.size(); ++i)
+		skelBone[skel[i].Name] = i;
+	ASSERT_EQ(34u, lod.size());
+	for (size_t i = 0; i < lod.size(); ++i)
+	{
+		const std::string name = i == 0 ? std::string("Box18") : lod[i].Name;
+		SCOPED_TRACE(name);
+		ASSERT_EQ(1u, skelBone.count(name));
+		EXPECT_LT(matrixDistance(skel[skelBone[name]].InvBindPos.inverted(), lod[i].InvBindPos.inverted()), 1e-4f);
+	}
 }
 
 // The converter on that file: the glTF is written without a skeleton and an animation, two error lines say why, and the

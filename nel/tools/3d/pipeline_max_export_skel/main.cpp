@@ -585,11 +585,12 @@ static bool writeSkel(const std::string &path, const std::vector<Bone> &bonesIn)
 
 // Whole-file flow shared with the max2gltf writer (PMB_SKEL_NO_MAIN + nel_skel blob): the
 // Bip01-rooted skeleton walk serialized to bytes. Returns 1 with the .skel bytes, 3 when the
-// scene has no Bip01 at its top, -1 on error (with an error line: several nodes named Bip01).
+// scene has no Bip01, -1 on error (with an error line: several nodes named Bip01).
 int pmbExportSkelForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 {
 	bool isBiped = looksLikeBipedFile(*lm.Cd);
 
+	// the one node named Bip01 at any depth of the scene: an animated skeleton can be attached under a mount
 	INode *bip01 = nullptr;
 	std::string why;
 	if (findSkeletonRoot(lm.Scene->container(), bip01, why) == SkeletonRootSeveral)
@@ -597,8 +598,7 @@ int pmbExportSkelForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 		std::cerr << "ERROR: the skeleton is not written: " << why << "\n";
 		return -1;
 	}
-	// (a skeleton only from a Bip01 at the top of the scene)
-	if (!bip01 || bip01->parent() != lm.Scene->container()->scene()->rootNode()) return 3;
+	if (!bip01) return 3;
 
 	// Clear the per-run rig caches and rebuild from this scene — a deterministic fresh
 	// reconstruction, so it is byte-neutral whether the caller shares one parsed scene across
@@ -608,16 +608,18 @@ int pmbExportSkelForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 	g_rig = nullptr;
 	g_msBones.clear();
 
+	// the bones in their world matrices, as the reference takes the bind pose: a Bip01 under other nodes is walked from
+	// the matrix of its parent
+	const NLMISC::CMatrix parentWorld = skeletonParentWorld(bip01, lm.Scene->container(), isBiped);
 	std::vector<Bone> bones;
 	std::set<std::string> nameSet;
 	if (!isBiped)
 	{
-		walkNodeMax(bip01, -1, lm.Scene->container(), bones, nameSet);
+		walkNodeMax(bip01, -1, parentWorld, lm.Scene->container(), bones, nameSet);
 	}
 	else
 	{
-		NLMISC::CMatrix rootMat; rootMat.identity();
-		walkNode(bip01, -1, rootMat, lm.Scene->container(), bones, nameSet);
+		walkNode(bip01, -1, parentWorld, lm.Scene->container(), bones, nameSet);
 		patchFootstepsGround(bones);
 	}
 	if (bones.empty()) return 3;
@@ -693,6 +695,7 @@ int main(int argc, char **argv)
 	{ std::vector<uint8> b; in.readStream("Scene", b); CStorageStream st(b); scene.serial(st); }
 	scene.parse(VersionUnknown);
 
+	// the one node named Bip01 at any depth of the scene: an animated skeleton can be attached under a mount
 	INode *bip01 = nullptr;
 	std::string why;
 	if (findSkeletonRoot(scene.container(), bip01, why) == SkeletonRootSeveral)
@@ -700,8 +703,7 @@ int main(int argc, char **argv)
 		std::cerr << "ERROR: " << maxFile << ": the skeleton is not written: " << why << "\n";
 		return 1;
 	}
-	// (a skeleton only from a Bip01 at the top of the scene)
-	if (!bip01 || bip01->parent() != scene.container()->scene()->rootNode())
+	if (!bip01)
 	{
 		std::cerr << "Bip01 not found in " << maxFile << "\n";
 		return 2;
@@ -714,24 +716,25 @@ int main(int argc, char **argv)
 	g_rig = nullptr;
 	g_msBones.clear();
 
+	// the bones in their world matrices, as the reference takes the bind pose: a Bip01 under other nodes is walked from
+	// the matrix of its parent
+	const NLMISC::CMatrix parentWorld = skeletonParentWorld(bip01, scene.container(), isBiped);
 	std::vector<Bone> bones;
 	std::set<std::string> nameSet;
 	if (g_useDouble && !isBiped)
 	{
-		Mat4D rootMatD = Mat4D::identity();
-		walkNodeD(bip01, -1, rootMatD, scene.container(), bones, nameSet);
+		walkNodeD(bip01, -1, Mat4D::fromMatrix(parentWorld), scene.container(), bones, nameSet);
 	}
 	else if (!isBiped)
 	{
 		// Non-biped (all-PRS) skeletons: walkNode's arithmetic with DefaultPos taken from the
 		// reference's Max quotient matrix (max_scene decompMatrix) instead of the raw controller
 		// position — a float-precision refinement, no regression on any other field.
-		walkNodeMax(bip01, -1, scene.container(), bones, nameSet);
+		walkNodeMax(bip01, -1, parentWorld, scene.container(), bones, nameSet);
 	}
 	else
 	{
-		NLMISC::CMatrix rootMat; rootMat.identity();
-		walkNode(bip01, -1, rootMat, scene.container(), bones, nameSet);
+		walkNode(bip01, -1, parentWorld, scene.container(), bones, nameSet);
 		patchFootstepsGround(bones);
 	}
 

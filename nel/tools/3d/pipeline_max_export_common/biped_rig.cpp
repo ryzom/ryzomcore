@@ -1339,31 +1339,57 @@ std::vector<INode *> orderedChildrenOf(INode *parent, CSceneClassContainer *ssc)
 	return out;
 }
 
+namespace {
+
+// every node of the name under node, at any depth, depth first through the children in the order of the file
+void findNamedUnder(INode *node, const ucstring &lowerName, std::vector<INode *> &found)
+{
+	const std::vector<NLMISC::CRefPtr<INode> > &children = node->children();
+	for (std::vector<NLMISC::CRefPtr<INode> >::const_iterator it = children.begin(), end = children.end(); it != end; ++it)
+	{
+		INode *child = *it;
+		if (!child)
+			continue;
+		if (NLMISC::toLower(child->userName()) == lowerName)
+			found.push_back(child);
+		findNamedUnder(child, lowerName, found);
+	}
+}
+
+} /* anonymous namespace */
+
+TSkeletonRoot findSkeletonRoot(INode *sceneRoot, std::vector<INode *> &found)
+{
+	found.clear();
+	if (sceneRoot)
+		findNamedUnder(sceneRoot, NLMISC::toLower(ucstring("Bip01")), found);
+	if (found.empty()) return SkeletonRootNone;
+	return found.size() == 1 ? SkeletonRootFound : SkeletonRootSeveral;
+}
+
 TSkeletonRoot findSkeletonRoot(CSceneClassContainer *ssc, INode *&root, std::string &why)
 {
 	root = nullptr;
 	why.clear();
-	// every node of the name, at any depth, in the order of the file
 	std::vector<INode *> found;
-	const ucstring bip01 = NLMISC::toLower(ucstring("Bip01"));
-	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
-	{
-		CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
-		if (n && NLMISC::toLower(n->userName()) == bip01) found.push_back(n);
-	}
-	if (found.empty()) return SkeletonRootNone;
-	if (found.size() == 1)
-	{
+	const TSkeletonRoot result = findSkeletonRoot(ssc->scene()->rootNode(), found);
+	if (result == SkeletonRootFound)
 		root = found[0];
-		return SkeletonRootFound;
-	}
-	std::string objects;
+	if (result != SkeletonRootSeveral)
+		return result;
+	// the objects in the order of the file
+	std::vector<uint32> indices;
 	for (size_t i = 0; i < found.size(); ++i)
 	{
 		uint32 index = 0;
-		const bool known = ssc->findStorageIndex(found[i], index);
-		objects += i == 0 ? "" : (i + 1 == found.size() ? " and " : ", ");
-		objects += known ? NLMISC::toString(index) : std::string("?");
+		indices.push_back(ssc->findStorageIndex(found[i], index) ? index : 0xffffffff);
+	}
+	std::sort(indices.begin(), indices.end());
+	std::string objects;
+	for (size_t i = 0; i < indices.size(); ++i)
+	{
+		objects += i == 0 ? "" : (i + 1 == indices.size() ? " and " : ", ");
+		objects += indices[i] != 0xffffffff ? NLMISC::toString(indices[i]) : std::string("?");
 	}
 	why = NLMISC::toString("%u nodes are named Bip01 (the objects %s of the file): the skeleton and the animation start from the node of that "
 	                       "name, and which of them the modelling program finds is in nothing the file stores. Rename all of them but one.",
@@ -1435,6 +1461,12 @@ SBipedRig &rigFor(CSceneClass *sys, CSceneClassContainer *ssc)
 	parseNeckAngles(rig);
 	computeMaxLegLink(rig, ssc);
 	return rig;
+}
+
+// Whether a matrix is the identity, entry for entry
+static bool isIdentityMatrix(const NLMISC::CMatrix &m)
+{
+	return m.getI() == NLMISC::CVector::I && m.getJ() == NLMISC::CVector::J && m.getK() == NLMISC::CVector::K && m.getPos() == NLMISC::CVector::Null;
 }
 
 // walkNode has two overloads for the two accumulation modes. They're structurally identical
@@ -1516,9 +1548,16 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 	NLMISC::CMatrix localTM = makeLocalTM(realPos, realRot, realScale);
 	NLMISC::CMatrix worldTM = parentWorld * localTM;
 
-	// REAL local transform preserved for glTF emission (see the writeGltf comment).
+	// REAL local transform preserved for glTF emission (see the writeGltf comment); the root heads the glTF of the
+	// skeleton, so a root under other nodes keeps its world transform there
 	b.OrigPos = realPos;
 	b.OrigRot = realRot;
+	if (fatherId < 0 && !isIdentityMatrix(parentWorld))
+	{
+		b.OrigPos = worldTM.getPos();
+		b.OrigRot = parentWorld.getRot() * realRot;
+		b.OrigRot.normalize();
+	}
 
 	if (fatherId < 0)
 	{
@@ -1723,8 +1762,18 @@ void walkNodeD(INode *node, sint32 fatherId, const Mat4D &parentWorld,
 	Mat4D localTM = Mat4D::fromTRS(realPos, realRot, realScale);
 	Mat4D worldTM = parentWorld * localTM;
 
+	// the root heads the glTF of the skeleton: a root under other nodes keeps its world transform there
 	b.OrigPos = realPos;
 	b.OrigRot = realRot;
+	if (fatherId < 0 && memcmp(parentWorld.m, Mat4D::identity().m, sizeof(parentWorld.m)) != 0)
+	{
+		b.OrigPos = worldTM.getPos();
+		NLMISC::CMatrix pm;
+		pm.identity();
+		pm.setRot(parentWorld.getI(), parentWorld.getJ(), parentWorld.getK());
+		b.OrigRot = pm.getRot() * realRot;
+		b.OrigRot.normalize();
+	}
 
 	if (fatherId < 0)
 	{
@@ -1798,6 +1847,13 @@ static void walkNodeMaxRec(INode *node, sint32 fatherId, MAXSCENE::SNodeTMCache 
 
 	b.OrigPos = qPos;   // glTF carries the real local; DefaultPos is what the .skel stores
 	b.OrigRot = realRot;
+	// the root heads the glTF of the skeleton: a root under other nodes keeps its world transform there
+	if (fatherId < 0 && !isIdentityMatrix(nelParentWorld))
+	{
+		b.OrigPos = worldNel.getPos();
+		b.OrigRot = nelParentWorld.getRot() * realRot;
+		b.OrigRot.normalize();
+	}
 	if (fatherId < 0) { b.DefaultPos = NLMISC::CVector::Null; b.DefaultRotQuat = NLMISC::CQuat::Identity; }
 	else { b.DefaultPos = qPos; b.DefaultRotQuat = realRot; }
 	b.DefaultScale = realScale;
@@ -1817,12 +1873,44 @@ static void walkNodeMaxRec(INode *node, sint32 fatherId, MAXSCENE::SNodeTMCache 
 		walkNodeMaxRec(*ci, myId, cache, worldNel, ssc, bones, nameSet);
 }
 
-void walkNodeMax(INode *node, sint32 fatherId, CSceneClassContainer *ssc,
-                 std::vector<Bone> &bones, std::set<std::string> &nameSet)
+void walkNodeMax(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld, CSceneClassContainer *ssc,
+    std::vector<Bone> &bones, std::set<std::string> &nameSet)
 {
 	MAXSCENE::SNodeTMCache cache;
-	NLMISC::CMatrix root; root.identity();
-	walkNodeMaxRec(node, fatherId, cache, root, ssc, bones, nameSet);
+	walkNodeMaxRec(node, fatherId, cache, parentWorld, ssc, bones, nameSet);
+}
+
+NLMISC::CMatrix skeletonParentWorld(INode *root, CSceneClassContainer *ssc, bool biped)
+{
+	NLMISC::CMatrix world;
+	world.identity();
+	INode *sceneRoot = ssc->scene()->rootNode();
+	INode *parent = root->parent();
+	if (!parent || parent == sceneRoot)
+		return world;
+	// the node at the top of the scene that holds the root
+	INode *top = parent;
+	while (top->parent() && top->parent() != sceneRoot)
+		top = top->parent();
+	clearRigState();
+	std::vector<Bone> bones;
+	std::set<std::string> nameSet;
+	if (biped)
+	{
+		walkNode(top, -1, world, ssc, bones, nameSet);
+		patchFootstepsGround(bones);
+	}
+	else
+	{
+		walkNodeMax(top, -1, world, ssc, bones, nameSet);
+	}
+	clearRigState();
+	// the walk from the top reaches every node under it, the parent among them
+	for (size_t i = 0; i < bones.size(); ++i)
+		if (bones[i].Node == parent)
+			return bones[i].WorldTM;
+	nlerror("skeletonParentWorld: the walk from '%s' does not reach '%s'", ucstring(top->userName()).toUtf8().c_str(), ucstring(parent->userName()).toUtf8().c_str());
+	return world;
 }
 
 // Biped ClassIds are confirmed from the character-studio MAXScript reference:
