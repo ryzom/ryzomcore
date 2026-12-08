@@ -26,10 +26,13 @@
 
 #include <nel/misc/app_context.h>
 #include <nel/misc/common.h>
+#include <nel/misc/debug.h>
+#include <nel/misc/displayer.h>
 #include <nel/misc/plane.h>
 #include <nel/misc/time_nl.h>
 
 #include <nel/3d/bloom_effect.h>
+#include <nel/3d/camera.h>
 #include <nel/3d/driver_user.h>
 #include <nel/3d/flare_model.h>
 #include <nel/3d/flare_shape.h>
@@ -39,9 +42,12 @@
 #include <nel/3d/light.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
+#include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/mesh_multi_lod_instance.h>
 #include <nel/3d/meshvp_wind_tree.h>
 #include <nel/3d/occlusion_query.h>
 #include <nel/3d/primitive_profile.h>
+#include <nel/3d/scene.h>
 #include <nel/3d/scene_user.h>
 #include <nel/3d/scissor.h>
 #include <nel/3d/shape_bank.h>
@@ -4357,6 +4363,350 @@ void testUniqueProgramSources(CDriverIT<D> &)
 	EXPECT_NE(line.find("IDriver::DiagnosticUniqueProgramSources"), std::string::npos) << "the line does not say that the texts were unique: " << line;
 }
 
+// ***************************************************************************
+// A multi LOD mesh in a scene: the level an instance draws and the passes it is drawn in
+
+/// A quad of a metre centred at (x, 0, 0), facing the camera on the -y axis, made of as many triangles as asked (the
+/// same two again and again): the levels of a test shape have the triangle counts a case needs, and side by side they
+/// tell in the picture which level is drawn
+CMeshGeom *lodQuadGeom(uint triangles, float x)
+{
+	CMesh::CMeshBuild build;
+	build.VertexFlags = CVertexBuffer::PositionFlag;
+	build.Vertices.push_back(CVector(x - 0.5f, 0.f, -0.5f));
+	build.Vertices.push_back(CVector(x + 0.5f, 0.f, -0.5f));
+	build.Vertices.push_back(CVector(x + 0.5f, 0.f, 0.5f));
+	build.Vertices.push_back(CVector(x - 0.5f, 0.f, 0.5f));
+	build.Faces.resize(triangles);
+	const sint32 corners[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+	for (uint f = 0; f < triangles; ++f)
+	{
+		build.Faces[f].MaterialId = 0;
+		for (uint k = 0; k < 3; ++k)
+			build.Faces[f].Corner[k].Vertex = corners[f % 2][k];
+	}
+	CMeshGeom *geom = new CMeshGeom();
+	geom->build(build, 1);
+	return geom;
+}
+
+/// A level of a test shape
+struct SLodLevel
+{
+	uint Triangles;
+	float DistMax;
+	float BlendLength;
+	uint8 Flags;
+	/// Where its quad is: the first level on the left of the picture and the second on the right, or both in the middle
+	float X;
+};
+
+const uint8 s_LodOpaque = CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::IsOpaque;
+const uint8 s_LodBlendIn = CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendIn;
+const uint8 s_LodBlendOut = CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
+
+/// A multi LOD mesh of these levels, with one unlit material seen from both sides
+CMeshMultiLod *lodShape(const SLodLevel *levels, uint count)
+{
+	CMeshMultiLod::CMeshMultiLodBuild build;
+	build.BaseMesh.Materials.resize(1);
+	build.BaseMesh.Materials[0].initUnlit();
+	build.BaseMesh.Materials[0].setColor(CRGBA(220, 120, 40));
+	build.BaseMesh.Materials[0].setDoubleSided(true);
+	build.LodMeshes.resize(count);
+	for (uint l = 0; l < count; ++l)
+	{
+		build.LodMeshes[l].MeshGeom = lodQuadGeom(levels[l].Triangles, levels[l].X);
+		build.LodMeshes[l].DistMax = levels[l].DistMax;
+		build.LodMeshes[l].BlendLength = levels[l].BlendLength;
+		build.LodMeshes[l].Flags = levels[l].Flags;
+	}
+	CMeshMultiLod *mesh = new CMeshMultiLod();
+	mesh->build(build);
+	return mesh;
+}
+
+/// A scene drawn by the driver of a test, with one instance of a multi LOD shape at the origin and the camera on the -y
+/// axis looking at it, balanced as the main scene of the client is (the default group of the instance has no budget).
+/// A failed assertion during its renders is a line of the log the test reads, not a report and the end of the program.
+class CLodScene
+{
+public:
+	CLodScene(IDriver *drv, CMeshMultiLod *shape)
+	    : Instance(nullptr)
+	    , m_Driver(drv)
+	{
+		CScene::registerBasics();
+		m_Scene = new CScene(false);
+		m_Scene->initDefaultRoots();
+		m_Scene->setDriver(drv);
+		m_Scene->setViewport(CViewport());
+		m_Scene->initQuadGridClipManager();
+		m_Scene->setShapeBank(&m_Bank);
+		m_Scene->setPolygonBalancingMode(CScene::PolygonBalancingClamp);
+		m_Camera = static_cast<CCamera *>(m_Scene->createModel(CameraId));
+		m_Camera->setPerspective(float(Pi / 3.0), 1.f, 0.1f, 1000.f);
+		m_Camera->setTransformMode(ITransformable::DirectMatrix);
+		m_Scene->setCam(m_Camera);
+		m_Bank.add("nl_3d_driver_it_lod.shape", shape);
+		Instance = dynamic_cast<CMeshMultiLodInstance *>(m_Scene->createInstance("nl_3d_driver_it_lod.shape"));
+		m_MsgBox = DefaultMsgBoxDisplayer;
+		if (m_MsgBox)
+			AssertLog->removeDisplayer(m_MsgBox);
+		m_NoAssert = INelContext::getInstance().getNoAssert();
+		INelContext::getInstance().setNoAssert(true);
+	}
+	~CLodScene()
+	{
+		INelContext::getInstance().setNoAssert(m_NoAssert);
+		if (m_MsgBox)
+			AssertLog->addDisplayer(m_MsgBox);
+		if (Instance)
+			m_Scene->deleteInstance(Instance);
+		m_Scene->release();
+		m_Scene->setDriver(nullptr);
+		m_Scene->setCam(nullptr);
+		delete m_Scene;
+	}
+
+	CScene &scene() { return *m_Scene; }
+
+	/// The vertical field of view of the camera, in radians (a third of pi by default)
+	void setFieldOfView(float radians) { m_Camera->setPerspective(radians, 1.f, 0.1f, 1000.f); }
+
+	/// A frame with the camera at this distance from the instance, its picture read back when asked
+	void frame(float distance, CBitmap *picture = nullptr)
+	{
+		CMatrix camera;
+		camera.identity();
+		camera.setPos(CVector(0.f, -distance, 0.f));
+		m_Camera->setMatrix(camera);
+		beginFrame(m_Driver);
+		m_Scene->animate(m_Time);
+		m_Time += 0.1;
+		m_Scene->render();
+		if (picture)
+			m_Driver->getBuffer(*picture);
+		m_Driver->swapBuffers();
+	}
+
+	CMeshMultiLodInstance *Instance;
+
+private:
+	CShapeBank m_Bank;
+	CScene *m_Scene;
+	CCamera *m_Camera;
+	IDriver *m_Driver;
+	CMsgBoxDisplayer *m_MsgBox;
+	bool m_NoAssert;
+	double m_Time = 1.0;
+};
+
+/// The failed assertions among the lines of the log from this one on
+uint assertionsSince(CLogCapture &log, size_t first)
+{
+	const std::vector<CLogCapture::CLine> lines = log.lines(first);
+	uint count = 0;
+	for (size_t i = 0; i < lines.size(); ++i)
+	{
+		if (lines[i].Type == CLog::LOG_ASSERT)
+			++count;
+	}
+	return count;
+}
+
+/// The pixels of a picture besides the background, in its left and its right half
+void countDrawn(const CBitmap &picture, uint &left, uint &right)
+{
+	left = right = 0;
+	for (uint y = 0; y < s_Size; ++y)
+	{
+		for (uint x = 0; x < s_Size; ++x)
+		{
+			if (!nearColor(pixelAt(picture, x, y), s_Background, 3))
+				(x < s_Size / 2 ? left : right) += 1;
+		}
+	}
+}
+
+/// An instance faded as makeInstanceTransparent of the client fades one with an opacity below 255: the transparent pass
+/// alone, kept with the bypass of the LOD flags, and every material blending at that opacity (the diffuse alpha of a
+/// lit material, the alpha of the color of an unlit one)
+void fadeAsTheClient(CMeshMultiLodInstance *instance, uint8 opacity)
+{
+	instance->setOpacity(false);
+	instance->setTransparency(true);
+	instance->setBypassLODOpacityFlag(true);
+	for (uint m = 0; m < instance->Materials.size(); ++m)
+	{
+		CMaterial &material = instance->Materials[m];
+		material.setBlend(true);
+		material.setBlendFunc(CMaterial::srcalpha, CMaterial::invsrcalpha);
+		if (material.isLighted())
+		{
+			material.setOpacity(opacity);
+		}
+		else
+		{
+			CRGBA color = material.getColor();
+			color.A = opacity;
+			material.setColor(color);
+		}
+	}
+}
+
+// An instance whose opacity and transparency the user keeps (the bypass of the LOD flags) keeps them in every blend
+// zone of a multi LOD mesh: faded as the client fades an instance, through the blend zone of a level that does not
+// blend out and then that of a level that does, it stays out of the opaque pass and is drawn in each zone
+template <TTestDriver D>
+void testMultiLodKeptPasses(CDriverIT<D> &)
+{
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	CLogCapture &log = CDriverIT<D>::s_Driver->log();
+	// the blend zone of the first level is 5 to 10 m, that of the second 15 to 20 m
+	const SLodLevel levels[2] = {
+		{ 4, 10.f, 5.f, (uint8)(s_LodBlendIn | s_LodOpaque), 0.f },
+		{ 2, 20.f, 5.f, (uint8)(s_LodBlendIn | s_LodBlendOut | s_LodOpaque), 0.f },
+	};
+	struct SRun
+	{
+		const char *Name;
+		float Distances[3];
+		uint Count;
+	};
+	const SRun runs[] = {
+		{ "the first level's blend zone, then the second's", { 8.f, 18.f }, 2 },
+		{ "the first level's blend zone, none, then the second's", { 8.f, 12.f, 18.f }, 3 },
+		{ "the second level's blend zone alone", { 18.f }, 1 },
+		{ "no blend zone, then the second's", { 2.f, 18.f }, 2 },
+	};
+	for (const SRun &run : runs)
+	{
+		CLodScene scene(drv, lodShape(levels, 2));
+		ASSERT_TRUE(scene.Instance != nullptr);
+		fadeAsTheClient(scene.Instance, 160);
+		for (uint i = 0; i < run.Count; ++i)
+		{
+			const float distance = run.Distances[i];
+			const size_t first = log.size();
+			CBitmap picture;
+			scene.frame(distance, &picture);
+			uint left, right;
+			countDrawn(picture, left, right);
+			std::cout << "  " << run.Name << ", camera at " << distance << " m: opaque " << (scene.Instance->isOpaque() ? 1 : 0) << ", transparent "
+			          << (scene.Instance->isTransparent() ? 1 : 0) << ", " << left + right << " pixels drawn" << std::endl;
+			EXPECT_FALSE(scene.Instance->isOpaque()) << run.Name << ", camera at " << distance << " m: a level put the instance in the opaque pass";
+			EXPECT_TRUE(scene.Instance->isTransparent()) << run.Name << ", camera at " << distance << " m";
+			EXPECT_EQ(assertionsSince(log, first), 0u) << run.Name << ", camera at " << distance << " m";
+			// (the quad of a metre covers about 36 pixels at 18 m)
+			EXPECT_GT(left + right, 20u) << run.Name << ", camera at " << distance << " m: the instance is not drawn";
+		}
+	}
+}
+
+/// A quad as lodQuadGeom, whose texture coordinates are on a white texel of the texture the coarse mesh manager has
+/// without the file of a build (so that its alpha test keeps the pixels): a level drawn as a coarse mesh
+CMeshGeom *lodCoarseQuadGeom(uint triangles, float x)
+{
+	CMesh::CMeshBuild build;
+	build.VertexFlags = CVertexBuffer::PositionFlag | CVertexBuffer::TexCoord0Flag;
+	build.Vertices.push_back(CVector(x - 0.5f, 0.f, -0.5f));
+	build.Vertices.push_back(CVector(x + 0.5f, 0.f, -0.5f));
+	build.Vertices.push_back(CVector(x + 0.5f, 0.f, 0.5f));
+	build.Vertices.push_back(CVector(x - 0.5f, 0.f, 0.5f));
+	build.Faces.resize(triangles);
+	const sint32 corners[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+	for (uint f = 0; f < triangles; ++f)
+	{
+		build.Faces[f].MaterialId = 0;
+		for (uint k = 0; k < 3; ++k)
+		{
+			build.Faces[f].Corner[k].Vertex = corners[f % 2][k];
+			build.Faces[f].Corner[k].Uvws[0] = CUVW(7.5f / 32.f, 3.5f / 32.f, 0.f);
+		}
+	}
+	CMeshGeom *geom = new CMeshGeom();
+	geom->build(build, 1);
+	return geom;
+}
+
+// A faded instance whose far level is a coarse mesh (the coarse mesh manager draws one in the opaque pass alone, with
+// its own material): the levels of a lamppost, a first level to 35 m that does not blend out, then a coarse level to
+// 300 m that blends in and out over 15 m. Faded, the instance shows the coarse level in its blend zones alone, at the
+// blend factor, and nothing of it between them, wherever the camera came from; not faded, it shows the coarse level
+// over its whole range
+template <TTestDriver D>
+void testMultiLodFadedCoarseLevel(CDriverIT<D> &)
+{
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	CLogCapture &log = CDriverIT<D>::s_Driver->log();
+	struct SStep
+	{
+		float Distance;
+		bool First;
+		bool CoarseFaded;
+		bool CoarseNotFaded;
+	};
+	// the cross-fade of the two levels is 20 to 35 m, the blend out of the coarse level 285 to 300 m
+	const SStep steps[] = {
+		{ 10.f, true, false, false },
+		{ 25.f, true, true, true },
+		{ 34.f, true, true, true },
+		{ 36.f, false, false, true },
+		{ 100.f, false, false, true },
+		{ 284.f, false, false, true },
+		{ 286.f, false, true, true },
+		{ 292.f, false, true, true },
+		{ 299.f, false, true, true },
+	};
+	for (uint faded = 0; faded < 2; ++faded)
+	{
+		CMeshMultiLod::CMeshMultiLodBuild build;
+		build.BaseMesh.Materials.resize(1);
+		build.BaseMesh.Materials[0].initUnlit();
+		build.BaseMesh.Materials[0].setColor(CRGBA(220, 120, 40));
+		build.BaseMesh.Materials[0].setDoubleSided(true);
+		build.LodMeshes.resize(2);
+		build.LodMeshes[0].MeshGeom = lodQuadGeom(4, -0.7f);
+		build.LodMeshes[0].DistMax = 35.f;
+		build.LodMeshes[0].BlendLength = 0.f;
+		build.LodMeshes[0].Flags = s_LodOpaque;
+		build.LodMeshes[1].MeshGeom = lodCoarseQuadGeom(2, 0.7f);
+		build.LodMeshes[1].DistMax = 300.f;
+		build.LodMeshes[1].BlendLength = 15.f;
+		build.LodMeshes[1].Flags = (uint8)(s_LodBlendIn | s_LodBlendOut | s_LodOpaque | CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh);
+		CMeshMultiLod *mesh = new CMeshMultiLod();
+		mesh->build(build);
+		CLodScene scene(drv, mesh);
+		ASSERT_TRUE(scene.Instance != nullptr);
+		if (faded)
+			fadeAsTheClient(scene.Instance, 160);
+		const char *name = faded ? "faded" : "not faded";
+		// away from the instance and back again: what is drawn does not depend on where the camera came from
+		for (uint way = 0; way < 2; ++way)
+		{
+			for (uint s = 0; s < sizeof(steps) / sizeof(steps[0]); ++s)
+			{
+				const SStep &step = steps[way == 0 ? s : sizeof(steps) / sizeof(steps[0]) - 1 - s];
+				// the view is 6 m high at every distance
+				scene.setFieldOfView(2.f * atanf(3.f / step.Distance));
+				const size_t first = log.size();
+				CBitmap picture;
+				scene.frame(step.Distance);
+				scene.frame(step.Distance, &picture);
+				uint left, right;
+				countDrawn(picture, left, right);
+				std::cout << "  " << name << ", " << (way == 0 ? "away" : "back") << ", camera at " << step.Distance << " m: first level " << left
+				          << " pixels, coarse level " << right << " pixels" << std::endl;
+				EXPECT_EQ(assertionsSince(log, first), 0u) << name << ", camera at " << step.Distance << " m";
+				EXPECT_EQ(left > 20u, step.First) << name << ", camera at " << step.Distance << " m: the first level, " << left << " pixels";
+				const bool coarse = faded ? step.CoarseFaded : step.CoarseNotFaded;
+				EXPECT_EQ(right > 20u, coarse) << name << ", camera at " << step.Distance << " m: the coarse level, " << right << " pixels";
+			}
+		}
+	}
+}
+
 } // namespace
 
 // ***************************************************************************
@@ -4403,3 +4753,5 @@ NL_DRIVER_TEST(windTree, testWindTree)
 NL_DRIVER_TEST(flareFade, testFlareFade)
 NL_DRIVER_TEST(engineVertexPrograms, testEngineVertexPrograms)
 NL_DRIVER_TEST(drawCost, testDrawCost)
+NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
+NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)

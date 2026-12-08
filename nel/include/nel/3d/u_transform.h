@@ -224,6 +224,8 @@ public:
 	  * the corresponding flags for this transform (thus, setTransparency / setOpacity have no effect on multi-lod)
 	  * unless this is set)
 	  */
+	// While it is set, the LOD code never changes the opacity or the transparency of the instance: the flags the user
+	// set say which passes the instance is drawn in.
 	void			setBypassLODOpacityFlag(bool bypass);
 
 	/** Set priority for transparency ordering

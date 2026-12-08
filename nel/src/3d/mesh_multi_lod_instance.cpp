@@ -90,7 +90,8 @@ void		CMeshMultiLodInstance::traverseLoadBalancing()
 		// Get a pointer on the shape
 		CMeshMultiLod *shape=safe_cast<CMeshMultiLod*> ((IShape*)Shape);
 
-		// Reset render pass
+		// Reset render pass. An instance whose opacity and transparency the user keeps (getBypassLODOpacityFlag())
+		// keeps them: no line of this traversal changes them then
 		if	(!getBypassLODOpacityFlag())
 		{
 			setTransparency(false);
@@ -164,8 +165,11 @@ void		CMeshMultiLodInstance::traverseLoadBalancing()
 				else
 				{
 					// Render the geom mesh without alpha blending with goodPolyCount
-					if (!getBypassLODOpacityFlag()) setTransparency (slot.isTransparent());
-					setOpacity (slot.isOpaque());
+					if (!getBypassLODOpacityFlag())
+					{
+						setTransparency(slot.isTransparent());
+						setOpacity(slot.isOpaque());
+					}
 					Flags&=~CMeshMultiLodInstance::Lod0Blend;
 				}
 			}
