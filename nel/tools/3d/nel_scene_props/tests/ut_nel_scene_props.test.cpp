@@ -371,6 +371,9 @@ TEST(NelSceneProps, ARowTheShapeProcessDoesNotReadIsInNoneOfItsSources)
 		// (the lightmap scene and the default animations are outputs of their own, held by the test of the kept outputs)
 		if (name.compare(0, 15, "lm_scene_build.") == 0 || name.compare(0, 11, "anim_build.") == 0)
 			continue;
+		// (and the instances of an instance group are the instance group export's, which the editor asks of the same file)
+		if (name == "max_scene_instances.cpp")
+			continue;
 		const std::string text = textOf(files[f]);
 		ASSERT_FALSE(text.empty()) << files[f];
 		wordsAfter(text, "NEL3D_APPDATA_", defines);

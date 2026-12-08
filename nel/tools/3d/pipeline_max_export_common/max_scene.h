@@ -189,6 +189,42 @@ void pacsPrimitiveNodes(PIPELINE::MAX::CSceneClassContainer *container, std::vec
 // both ask this function, so that what the editor says the export does with a node is what the export does.
 bool pacsPrimitive(PIPELINE::MAX::BUILTIN::INode &node, SNodeTMCache &cache, SPacsPrimitive &primitive, std::string &err);
 
+// ---------------------------------------------------------------------------------------------
+// The instances of an instance group, as the instance group export takes them (CExportNel::buildInstanceGroup and
+// getNelObjectName of the reference plugin). The object of a node is its base object through the derived objects and
+// the XRef objects (XREFRESOLVE::baseObjectOf: XREFRESOLVE::configure is called first). The instance group export and
+// the Material Editor both ask these, so that what the editor shows as an instance is what the export writes. They are
+// defined in max_scene_instances.cpp, apart from the sources of the shape process, which reads none of the rows they read.
+
+// The object of the node is the NeL patch object of a landscape zone (CExportNel::isZone).
+bool isZone(PIPELINE::MAX::BUILTIN::INode &node);
+
+// CExportNel::isMesh: the object of the node converts to a mesh. Headless: a geometry object that is not the target of
+// a light or a camera (the one geometry object of the graphics folder that converts to no mesh); with excludeCollision,
+// not a node flagged as a collision mesh.
+bool isMesh(PIPELINE::MAX::BUILTIN::INode &node, bool excludeCollision = true);
+
+// The object of the node is the Dummy helper.
+bool isDummy(PIPELINE::MAX::BUILTIN::INode &node);
+
+// The object is the NeL particle system object (matched on the first part of its class id: the second part changes with
+// every edit of the script).
+bool isParticleSystemObject(PIPELINE::MAX::CSceneClass *object);
+
+// The file of the particle system an object holds: the constant string parameter 0 of its parameter block, as the file
+// stores it. False when the object has no such parameter, or one a controller drives.
+bool particleSystemFile(PIPELINE::MAX::CSceneClass *object, std::string &file);
+
+// The instance group export writes the node as an instance of the group it names (the test it makes in each of its
+// passes over the nodes of a group): no accelerator (the two bits of the Accelerator are 0), no landscape patch, a mesh
+// or a Dummy.
+bool isInstanceGroupInstance(PIPELINE::MAX::BUILTIN::INode &node);
+
+// CExportNel::getNelObjectName: the name of the shape of the instance the export writes for the node: of a particle
+// system the file it holds without its folder; else the node's Instance shape (the node's name when it is empty); else
+// the Instance shape of its object without its folder (the node's name when it is empty); else the node's name.
+std::string instanceShapeName(PIPELINE::MAX::BUILTIN::INode &node);
+
 } /* namespace MAXSCENE */
 
 #endif /* PIPELINE_MAX_EXPORT_COMMON_MAX_SCENE_H */

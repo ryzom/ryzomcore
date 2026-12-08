@@ -68,6 +68,13 @@ void configure(PIPELINE::MAX::CSceneClassRegistry *registry);
 /// replaces. \a depth is the recursion guard for nested XRefs; callers pass 0.
 PIPELINE::MAX::CSceneClass *resolveXRefObject(PIPELINE::MAX::CSceneClass *xrefObj, int depth);
 
+/// The object reference of the node \a xrefObj names, as the referenced file stores it: no derived object unwrapped and
+/// no XRef resolved further (the object the modelling program's GetSourceObject gives, which may itself be an XRef).
+/// NULL, without a warning, when the record is missing or incomplete, the file cannot be located or has no node of that
+/// name; a file that does not load warns as for resolveXRefObject. The instance group export reads the XRef objects of
+/// a ligo brick by it.
+PIPELINE::MAX::CSceneClass *sourceObject(PIPELINE::MAX::CSceneClass *xrefObj);
+
 /// Walk \a obj through OSM/WSM Derived wrappers (the typed CDerivedObject::baseObject at each
 /// step) and through XRefObject resolutions (recursively), returning the concrete base object
 /// at the end. Returns \a obj itself when it's already a base object; returns the XRef wrapper

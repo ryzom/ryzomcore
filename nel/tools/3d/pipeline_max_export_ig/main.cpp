@@ -103,6 +103,7 @@
 #include "../pipeline_max_export_common/export_ids.h"
 #include "../pipeline_max_export_common/max_load.h"
 #include "../pipeline_max_export_common/edit_mesh_mod.h"
+#include "../pipeline_max_export_common/xref_resolve.h"
 #include "../pipeline_max_export_shape/lm_scene_build.h"
 
 using namespace PIPELINE::MAX;
@@ -116,13 +117,15 @@ using MAXSCENE::scaleValueAt0;
 using MAXSCENE::readObjectOffset;
 using MAXSCENE::getNodeTM;
 using MAXSCENE::SNodeTMCache;
-
-// Scene class ids (the PRS/LookAt TM controllers are the typed CControlPRS/CControlLookAt;
-// OSM/WSM Derived wrappers are the typed CDerivedObject/CWSMDerivedObject now)
-static const NLMISC::CClassId CLASSID_RPO(0x368c679f, 0x711c22ee);
-static const NLMISC::CClassId CLASSID_TARGET(0x00001020, 0x00000000);
-static const uint32 CLASSID_PARTA_DUMMY = 0x876234;
-static const NLMISC::CClassId CLASSID_PARAM_BLOCK_2(0x00000082, 0x00000000);
+// Which nodes are instances and the name of the shape of each (shared with the Material Editor); see max_scene.h.
+using MAXSCENE::instanceShapeName;
+using MAXSCENE::isDummy;
+using MAXSCENE::isInstanceGroupInstance;
+using MAXSCENE::isMesh;
+using MAXSCENE::isParticleSystemObject;
+using MAXSCENE::isZone;
+// The object of a node through its derived objects and its XRef objects (shared with the cmb tool and MAXSCENE).
+using XREFRESOLVE::baseObjectOf;
 
 // Superclass ids
 static const TSClassId SCLASS_GEOMOBJECT = 0x00000010;
@@ -138,8 +141,8 @@ static std::vector<std::string> g_psSearchPaths;
 // Database root for XRef resolution (the ryzomcore_graphics checkout) lives in DBPATH now
 // (shared with pipeline_max_export_shape) — deduced from the input path or passed via --db;
 // --path-alias registers additional DBPATH::addAlias() roots for corpus content that doesn't
-// follow the "R:\graphics\..." / "R:\database\..." convention.
-static CSceneClassRegistry *g_registry = nullptr;
+// follow the "R:\graphics\..." / "R:\database\..." convention. The XRef objects are resolved by
+// XREFRESOLVE, configured with the registry the scene was parsed with.
 
 // ---------------------------------------------------------------------------------------------
 // AppData access. Script entries are keyed (MAXSCRIPT_UTILITY_CLASS_ID, 4128, subId) and hold
@@ -152,153 +155,7 @@ using APPDATA::getScriptAppDataStr;
 using APPDATA::getScriptAppDataInt;
 
 // ---------------------------------------------------------------------------------------------
-// Object resolution.
-
-static CSceneClass *resolveXRefObject(CSceneClass *xrefObj, int depth);
-
-// The node's object reference, derived-object wrappers unwrapped down to the base object,
-// XRef objects resolved into the referenced scene (EvalWorldState semantics).
-static CSceneClass *baseObjectOfObj(CSceneClass *obj, int depth)
-{
-	int guard = 16;
-	while (obj && guard-- > 0)
-	{
-		if (obj->classDesc()->classId().a() == 0x92aab38c)
-		{
-			// XRefObject: resolve to the referenced file's object.
-			CSceneClass *resolved = resolveXRefObject(obj, depth);
-			if (!resolved) return obj; // unresolvable: keep the wrapper (classified none)
-			obj = resolved;
-			continue;
-		}
-		// Derived object (typed): unwrap to the base object (the last non-modifier reference).
-		CDerivedObject *derived = dynamic_cast<CDerivedObject *>(obj);
-		if (!derived) break;
-		CSceneClass *base = derived->baseObject();
-		if (!base) break;
-		obj = base;
-	}
-	return obj;
-}
-
-static CSceneClass *baseObjectOf(INode &node)
-{
-	return baseObjectOfObj(dynamic_cast<CSceneClass *>(node.getReference(1)), 0);
-}
-
-// ---------------------------------------------------------------------------------------------
-// XRef resolution: the XRefObject's 0x0170 record stores the source file (UTF-16, authored-era
-// Windows path like R:\graphics\stuff\...) and the source node name. Load the referenced .max
-// (cached per resolved path) and resolve the named node's base object.
-
-struct SLoadedMax
-{
-	CDllDirectory *Dll;
-	CClassDirectory3 *Cd;
-	CScene *Scene;
-	SLoadedMax() : Dll(nullptr)
-	    , Cd(nullptr)
-	    , Scene(nullptr) { }
-};
-
-static std::map<std::string, SLoadedMax> g_xrefScenes;
-
-static SLoadedMax *loadMaxFileCached(const std::string &path)
-{
-	std::map<std::string, SLoadedMax>::iterator it = g_xrefScenes.find(path);
-	if (it != g_xrefScenes.end()) return it->second.Scene ? &it->second : nullptr;
-	SLoadedMax &lm = g_xrefScenes[path]; // inserted empty: failure is cached too
-	CStorageOleIn in;
-	if (!in.open(path)) { fprintf(stderr, "WARNING: xref: not an OLE compound file: %s\n", path.c_str()); return nullptr; }
-	CDllDirectory *dll = new CDllDirectory();
-	CClassDirectory3 *cd = new CClassDirectory3(dll);
-	CScene *scene = new CScene(g_registry, dll, cd);
-	bool ok = true;
-	{ std::vector<uint8> b; if (in.readStream("DllDirectory", b)) { CStorageStream st(b); dll->serial(st); dll->parse(VersionUnknown); } else ok = false; }
-	if (ok) { std::vector<uint8> b; if (in.readStream("ClassDirectory3", b)) { CStorageStream st(b); cd->serial(st); cd->parse(VersionUnknown); } else ok = false; }
-	if (ok) { std::vector<uint8> b; if (in.readStream("Scene", b)) { CStorageStream st(b); scene->serial(st); scene->parse(VersionUnknown); } else ok = false; }
-	if (!ok)
-	{
-		fprintf(stderr, "WARNING: xref: missing streams in %s\n", path.c_str());
-		delete scene; delete cd; delete dll;
-		return nullptr;
-	}
-	lm.Dll = dll;
-	lm.Cd = cd;
-	lm.Scene = scene;
-	return &lm;
-}
-
-// Read the ucstring value of a child chunk in a raw container.
-static bool xrefChildString(CStorageContainer *cont, uint16 id, std::string &out)
-{
-	for (CStorageContainer::TStorageObjectConstIt it = cont->chunks().begin(); it != cont->chunks().end(); ++it)
-	{
-		if (it->first != id) continue;
-		CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second);
-		if (!raw) return false;
-		ucstring us;
-		us.resize(raw->Value.size() / 2);
-		if (!us.empty()) memcpy(&us[0], nlVectorData(raw->Value), us.size() * 2);
-		out = us.toUtf8();
-		return true;
-	}
-	return false;
-}
-
-static CSceneClass *resolveXRefObject(CSceneClass *xrefObj, int depth)
-{
-	if (depth > 8)
-	{
-		fprintf(stderr, "WARNING: xref: recursion depth exceeded\n");
-		return nullptr;
-	}
-	// Find the 0x0170 record among the orphaned chunks.
-	CStorageContainer *rec = nullptr;
-	const CStorageContainer::TStorageObjectContainer &orphans = xrefObj->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-	{
-		if (it->first != 0x0170) continue;
-		rec = dynamic_cast<CStorageContainer *>(it->second);
-		break;
-	}
-	if (!rec)
-	{
-		fprintf(stderr, "WARNING: xref: no 0x0170 record on XRefObject\n");
-		return nullptr;
-	}
-	std::string file, objName;
-	if (!xrefChildString(rec, 0x0100, file) || !xrefChildString(rec, 0x0110, objName))
-	{
-		fprintf(stderr, "WARNING: xref: incomplete 0x0170 record\n");
-		return nullptr;
-	}
-
-	// Authored path (R:\graphics\... or an explicit --path-alias prefix) -> on-disk path.
-	std::string resolved;
-	if (!DBPATH::resolve(file, resolved))
-	{
-		fprintf(stderr, "WARNING: xref: cannot resolve '%s' under db root '%s'\n",
-		        file.c_str(), DBPATH::defaultRoot().c_str());
-		return nullptr;
-	}
-
-	SLoadedMax *lm = loadMaxFileCached(resolved);
-	if (!lm) return nullptr;
-
-	// Find the named node in the referenced scene.
-	CSceneClassContainer *ssc = lm->Scene->container();
-	std::string wantLower = NLMISC::toLowerAscii(objName);
-	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
-	{
-		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
-		if (!node) continue;
-		if (NLMISC::toLowerAscii(ucstring(node->userName()).toUtf8()) != wantLower) continue;
-		return baseObjectOfObj(dynamic_cast<CSceneClass *>(node->getReference(1)), depth + 1);
-	}
-	fprintf(stderr, "WARNING: xref: node '%s' not found in %s\n", objName.c_str(), resolved.c_str());
-	return nullptr;
-}
+// Object resolution: XREFRESOLVE::baseObjectOf.
 
 // The category superclass the maxscript selection passes see (geometry/lights/helpers object
 // sets in MaxScript go by the evaluated object's superclass).
@@ -307,109 +164,6 @@ static TSClassId nodeCategory(INode &node)
 	CSceneClass *obj = baseObjectOf(node);
 	if (!obj) return 0;
 	return obj->classDesc()->superClassId();
-}
-
-static bool isZone(INode &node)
-{
-	CSceneClass *obj = baseObjectOf(node);
-	return obj && obj->classDesc()->classId() == CLASSID_RPO;
-}
-
-static bool objIsParticleSystem(CSceneClass *obj)
-{
-	return obj && obj->classDesc()->classId().a() == CLASSID_PARTA_NEL_PS;
-}
-
-// CExportNel::isMesh (excludeCollision=true variant): the evaluated object converts to a
-// TriObject. Headless: GeomObject superclass, excluding the camera/light target object (the
-// only corpus GeomObject that refuses TriObject conversion), excluding collision-flagged nodes.
-static bool isMesh(INode &node, bool excludeCollision = true)
-{
-	CSceneClass *obj = baseObjectOf(node);
-	if (!obj) return false;
-	if (obj->classDesc()->superClassId() != SCLASS_GEOMOBJECT) return false;
-	if (obj->classDesc()->classId() == CLASSID_TARGET) return false;
-	if (excludeCollision)
-	{
-		CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
-		if (n && getScriptAppDataInt(n, NEL3D_APPDATA_COLLISION, 0) == 1) return false;
-	}
-	return true;
-}
-
-static bool isDummy(INode &node)
-{
-	CSceneClass *obj = baseObjectOf(node);
-	return obj && obj->classDesc()->classId().a() == CLASSID_PARTA_DUMMY;
-}
-
-// ---------------------------------------------------------------------------------------------
-// ParamBlock2 constant string parameter (ps_file_name on the scripted particle system object).
-// PB2 0x000e param records: [u16 param-id][u16 type][10 bytes][flag byte(+payload)]; flag bit
-// 0x40 = constant value follows. For TYPE_STRING the payload is a length-prefixed string.
-
-static bool getPB2StringParam(CSceneClass *obj, uint16 paramId, std::string &out)
-{
-	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(obj);
-	if (!rm) return false;
-	CReferenceMaker *pb2 = nullptr;
-	for (uint i = 0; i < rm->nbReferences() && !pb2; ++i)
-	{
-		CReferenceMaker *r = dynamic_cast<CReferenceMaker *>(rm->getReference(i));
-		if (r && dynamic_cast<CSceneClass *>(r) && dynamic_cast<CSceneClass *>(r)->classDesc()->classId() == CLASSID_PARAM_BLOCK_2)
-			pb2 = r;
-	}
-	if (!pb2) return false;
-	const CStorageContainer::TStorageObjectContainer &orphans = pb2->orphanedChunks();
-	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
-	{
-		if (it->first != 0x000e) continue;
-		CStorageRaw *raw = dynamic_cast<CStorageRaw *>(it->second);
-		if (!raw || raw->Value.size() < 15) continue;
-		uint16 id;
-		memcpy(&id, nlVectorData(raw->Value), 2);
-		if (id != paramId) continue;
-		uint8 flag = raw->Value[14];
-		if (!(flag & 0x40)) return false; // controller-backed, not a constant
-		// Constant payload after the flag byte. Strings are u32-length-prefixed, then chars
-		// (null included in the length in the observed corpus records).
-		if (raw->Value.size() < 15 + 4) return false;
-		uint32 len;
-		memcpy(&len, nlVectorData(raw->Value) + 15, 4);
-		if (len > raw->Value.size() - 19) len = (uint32)(raw->Value.size() - 19);
-		std::string s((const char *)nlVectorData(raw->Value) + 19, len);
-		while (!s.empty() && s[s.size() - 1] == '\0') s.resize(s.size() - 1);
-		out = s;
-		return true;
-	}
-	return false;
-}
-
-// CExportNel::getNelObjectName.
-static std::string getNelObjectName(INode &node)
-{
-	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
-	std::string nodeName = n ? ucstring(n->userName()).toUtf8() : std::string();
-	CSceneClass *obj = baseObjectOf(node);
-
-	// Particle system: shape name from the PB2 ps_file_name parameter.
-	if (objIsParticleSystem(obj))
-	{
-		std::string psName;
-		if (getPB2StringParam(obj, 0, psName) && !psName.empty())
-			return NLMISC::CFile::getFilename(psName);
-	}
-
-	// Node-level NEL3D_APPDATA_INSTANCE_SHAPE
-	std::string s;
-	if (n && getScriptAppData(n, NEL3D_APPDATA_INSTANCE_SHAPE, s))
-		return s.empty() ? nodeName : s;
-
-	// Object-level NEL3D_APPDATA_INSTANCE_SHAPE
-	if (obj && getScriptAppData(obj, NEL3D_APPDATA_INSTANCE_SHAPE, s))
-		return s.empty() ? nodeName : NLMISC::CFile::getFilename(s);
-
-	return nodeName;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -928,8 +682,8 @@ static bool extractObjectMesh(CSceneClass *obj, std::vector<NLMISC::CVector> &ve
 static bool psShapeBBoxVerts(INode &node, CSceneClass *obj, SNodeTMCache &tmCache, std::vector<NLMISC::CVector> &out)
 {
 	std::string psFilePath;
-	if (!getPB2StringParam(obj, 0, psFilePath) || psFilePath.empty())
-		psFilePath = getNelObjectName(node);
+	if (!MAXSCENE::particleSystemFile(obj, psFilePath) || psFilePath.empty())
+		psFilePath = instanceShapeName(node);
 	if (psFilePath.empty()) return false;
 	std::string base = NLMISC::toLowerAscii(NLMISC::CFile::getFilename(psFilePath));
 	std::string found;
@@ -1116,7 +870,7 @@ static bool nodeWorldMesh(INode &node, SNodeTMCache &tmCache, SMeshData &out)
 			NLMISC::CClassId cid = obj->classDesc()->classId();
 			if (cid.a() == 0x92aab38c)
 			{
-				CSceneClass *resolved = resolveXRefObject(obj, 0);
+				CSceneClass *resolved = XREFRESOLVE::resolveXRefObject(obj, 0);
 				if (!resolved) break;
 				obj = resolved;
 				continue;
@@ -1284,11 +1038,8 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vect
 	for (i = 0; i < vectNode.size(); ++i)
 	{
 		INode *pNode = vectNode[i];
-		int nAccelType = getScriptAppDataInt(dynamic_cast<CNodeImpl *>(pNode), NEL3D_APPDATA_ACCEL, 32);
-		if ((nAccelType & 3) == 0)
-			if (!isZone(*pNode))
-				if (isMesh(*pNode) || isDummy(*pNode))
-					++nNbInstance;
+		if (isInstanceGroupInstance(*pNode))
+			++nNbInstance;
 	}
 
 	// Check integrity of the hierarchy and set the parents
@@ -1297,11 +1048,8 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vect
 	{
 		INode *pNode = vectNode[i];
 		CNodeImpl *pNodeImpl = dynamic_cast<CNodeImpl *>(pNode);
-		int nAccelType = getScriptAppDataInt(pNodeImpl, NEL3D_APPDATA_ACCEL, 32);
 
-		if ((nAccelType & 3) == 0)
-		if (!isZone(*pNode))
-		if (isMesh(*pNode) || isDummy(*pNode))
+		if (isInstanceGroupInstance(*pNode))
 		{
 			aIGArray[nNumIG].DontAddToScene = getScriptAppDataInt(pNodeImpl, NEL3D_APPDATA_DONT_ADD_TO_SCENE, 0) ? true : false;
 			aIGArray[nNumIG].InstanceName = getScriptAppDataStr(pNodeImpl, NEL3D_APPDATA_INSTANCE_NAME, "");
@@ -1371,13 +1119,10 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vect
 	for (i = 0; i < vectNode.size(); ++i)
 	{
 		INode *pNode = vectNode[i];
-		int nAccelType = getScriptAppDataInt(dynamic_cast<CNodeImpl *>(pNode), NEL3D_APPDATA_ACCEL, 32);
 
-		if ((nAccelType & 3) == 0)
-		if (!isZone(*pNode))
-		if (isMesh(*pNode) || isDummy(*pNode))
+		if (isInstanceGroupInstance(*pNode))
 		{
-			aIGArray[nNumIG].Name = getNelObjectName(*pNode);
+			aIGArray[nNumIG].Name = instanceShapeName(*pNode);
 
 			// localTM = nodeTM(0) * Inverse(parentTM(0))
 			Matrix3M nodeTM = getNodeTM(pNode, tmCache);
@@ -1565,9 +1310,7 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vect
 		CNodeImpl *pNodeImpl = dynamic_cast<CNodeImpl *>(pNode);
 		int nAccelType = getScriptAppDataInt(pNodeImpl, NEL3D_APPDATA_ACCEL, 32);
 
-		if ((nAccelType & 3) == 0)
-		if (!isZone(*pNode))
-		if (isMesh(*pNode) || isDummy(*pNode))
+		if (isInstanceGroupInstance(*pNode))
 		{
 			if (nAccelType & 32) // clusterize flag
 			{
@@ -1578,7 +1321,7 @@ static NL3D::CInstanceGroup *buildInstanceGroup(const std::vector<INode *> &vect
 				SMeshData mesh;
 				CSceneClass *baseObj = baseObjectOf(*pNode);
 				bool haveVerts = false;
-				if (objIsParticleSystem(baseObj))
+				if (isParticleSystemObject(baseObj))
 				{
 					haveVerts = psShapeBBoxVerts(*pNode, baseObj, tmCache, mesh.Vertices);
 					if (!haveVerts)
@@ -1744,38 +1487,9 @@ static NL3D::CInstanceGroup *exportIgForName(CSceneClassContainer *ssc, SNodeTMC
 
 			// Single-step XRef source resolution. The maxscript's `GetSourceObject false` never
 			// unwraps a nested XRef — it returns the direct target object as stored on the XRef,
-			// which may itself be an XRefObject if the source .max chains a reference.
-			// resolveXRefObject() by itself would recurse through baseObjectOfObj at the end,
-			// so we call it and then peel back one step: what we want is the OBJECT REFERENCE of
-			// the resolved source node, not its fully-unwrapped base — inline the same loader
-			// path resolveXRefObject uses and stop at `node->getReference(1)`.
-			CSceneClass *source = nullptr;
-			{
-				CStorageContainer *rec170 = nullptr;
-				const CStorageContainer::TStorageObjectContainer &orphans = directObj->orphanedChunks();
-				for (CStorageContainer::TStorageObjectConstIt oi = orphans.begin(); oi != orphans.end(); ++oi)
-					if (oi->first == 0x0170) { rec170 = dynamic_cast<CStorageContainer *>(oi->second); break; }
-				std::string srcFile, srcObj, srcOnDisk;
-				SLoadedMax *lm = nullptr;
-				if (rec170 &&
-				    xrefChildString(rec170, 0x0100, srcFile) &&
-				    xrefChildString(rec170, 0x0110, srcObj) &&
-				    DBPATH::resolve(srcFile, srcOnDisk))
-					lm = loadMaxFileCached(srcOnDisk);
-				if (lm)
-				{
-					CSceneClassContainer *sub = lm->Scene->container();
-					std::string wantLower = NLMISC::toLowerAscii(srcObj);
-					for (CStorageContainer::TStorageObjectConstIt si = sub->chunks().begin(); si != sub->chunks().end(); ++si)
-					{
-						CNodeImpl *n2 = dynamic_cast<CNodeImpl *>(si->second);
-						if (!n2) continue;
-						if (NLMISC::toLowerAscii(ucstring(n2->userName()).toUtf8()) != wantLower) continue;
-						source = dynamic_cast<CSceneClass *>(n2->getReference(1));
-						break;
-					}
-				}
-			}
+			// which may itself be an XRefObject if the source .max chains a reference: the OBJECT
+			// REFERENCE of the source node, not its fully-unwrapped base (XREFRESOLVE::sourceObject).
+			CSceneClass *source = XREFRESOLVE::sourceObject(directObj);
 			if (!source) continue; // unresolvable → maxscript's `sourceObject == undefined` fall-through
 			// Nested-XRef check: maxscript raises "FAIL XREF STILL XREF" and skips.
 			if (source->classDesc()->classId().a() == 0x92aab38c) continue;
@@ -2064,7 +1778,7 @@ static void dumpNodes(CSceneClassContainer *ssc, SNodeTMCache &tmCache)
 		       obj ? obj->className().c_str() : "-",
 		       getScriptAppDataInt(node, NEL3D_APPDATA_ACCEL, 32),
 		       objectCategory, objectCategoryFound ? "" : " (none)",
-		       getNelObjectName(*node).c_str(),
+		       instanceShapeName(*node).c_str(),
 		       tm.m[3][0], tm.m[3][1], tm.m[3][2]);
 	}
 }
@@ -2467,10 +2181,8 @@ struct CLigoIgBytes : public ILigoIgSink
 int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode, float cellSize,
     std::vector<std::pair<std::string, std::vector<uint8> > > &igsOut)
 {
-	// The XRef machinery below resolves referenced scenes against g_registry — point it at the
-	// shared registry the caller's scene was parsed with.
-	CSceneClassRegistry *prevReg = g_registry;
-	g_registry = PMAXLOAD::sceneRegistry();
+	// The XRef objects are resolved against the shared registry the caller's scene was parsed with.
+	XREFRESOLVE::configure(PMAXLOAD::sceneRegistry());
 
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
@@ -2482,7 +2194,6 @@ int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, 
 		CLigoIgBytes sink;
 		sink.Out = &igsOut;
 		ret = exportLigoIg(ssc, tmCache, NLMISC::CFile::getFilenameWithoutExtension(inputPath), sink, cellSize);
-		g_registry = prevReg;
 		return ret;
 	}
 
@@ -2510,7 +2221,6 @@ int pmbExportIgsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, 
 		delete ig;
 	}
 
-	g_registry = prevReg;
 	return ret;
 }
 
@@ -2626,7 +2336,7 @@ int main(int argc, char **argv)
 	EPOLY::CEPoly::registerClasses(&reg);
 	BIPED::CBiped::registerClasses(&reg);
 	NELPATCH::CNelPatch::registerClasses(&reg);
-	g_registry = &reg;
+	XREFRESOLVE::configure(&reg);
 
 	// Deduce the database root for XRef resolution when not passed: the ancestor directory of
 	// the input that holds the database tree (contains "stuff").

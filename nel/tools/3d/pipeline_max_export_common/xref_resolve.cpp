@@ -177,6 +177,39 @@ CSceneClass *resolveXRefObject(CSceneClass *xrefObj, int depth)
 	return nullptr;
 }
 
+CSceneClass *sourceObject(CSceneClass *xrefObj)
+{
+	if (!g_registry)
+	{
+		fprintf(stderr, "WARNING: xref: not configured (call XREFRESOLVE::configure at startup)\n");
+		return nullptr;
+	}
+	// (the record and the file as resolveXRefObject reads them; a record, a path or a node not found is no warning)
+	CStorageContainer *rec = nullptr;
+	const CStorageContainer::TStorageObjectContainer &orphans = xrefObj->orphanedChunks();
+	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
+	{
+		if (it->first != 0x0170) continue;
+		rec = dynamic_cast<CStorageContainer *>(it->second);
+		break;
+	}
+	std::string file, objName, resolved;
+	SLoadedMax *lm = nullptr;
+	if (rec && xrefChildString(rec, 0x0100, file) && xrefChildString(rec, 0x0110, objName) && DBPATH::resolve(file, resolved))
+		lm = loadMaxFileCached(resolved);
+	if (!lm) return nullptr;
+	CSceneClassContainer *ssc = lm->Scene->container();
+	std::string wantLower = NLMISC::toLowerAscii(objName);
+	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+		if (!node) continue;
+		if (NLMISC::toLowerAscii(ucstring(node->userName()).toUtf8()) != wantLower) continue;
+		return dynamic_cast<CSceneClass *>(node->getReference(1));
+	}
+	return nullptr;
+}
+
 CSceneClass *baseObjectOfObj(CSceneClass *obj, int depth)
 {
 	int guard = 16;
