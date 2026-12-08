@@ -722,6 +722,12 @@ private:
 public:
 	// tmp for test : set regen tick range locally
 	void setRegenTickRange(uint powerIndex, const CTickRange &tickRange);
+
+	/** Phrases not fully known whose skill requirement was not met with the old base skill values (SKILLS::NUM_SKILLS
+	 *	entries) and is met with the current ones, fame allowing. Enchant phrases are not listed; the bricks a phrase
+	 *	requires (an earlier stanza of the same line) are not checked. Used for the 'new stanzas unlocked' notification.
+	 */
+	void getNewlyBuyablePhrases(const sint32 *oldBaseValues, std::vector<uint32> &phrases);
 };
 
 #endif // NL_SPHRASE_MANAGER_H

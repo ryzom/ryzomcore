@@ -108,13 +108,15 @@ public:
 
 	// return true if the requirement formula completes regarding the actual player state (through CSkillMananger). return true if empty()
 	bool		evaluate() const;
+	// same, but with the base skill values given in baseValues (SKILLS::NUM_SKILLS entries) instead of the current ones (e.g. what was reachable before a level up)
+	bool		evaluate(const sint32 *baseValues) const;
 
 private:
 	// regroup SkillValueAnd together where possible
 	void		optimizeOR();
 
 	// true if the sv.Skill current base value is >= sv.Value
-	bool		isSkillValueTrained(const CSkillValue	&sv) const;
+	bool		isSkillValueTrained(const CSkillValue	&sv, const sint32 *baseValues= NULL) const;
 };
 
 

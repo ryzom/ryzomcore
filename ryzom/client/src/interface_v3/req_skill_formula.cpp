@@ -383,6 +383,12 @@ void		CReqSkillFormula::getInfoText(string &info) const
 // ***************************************************************************
 bool		CReqSkillFormula::evaluate() const
 {
+	return evaluate(NULL);
+}
+
+// ***************************************************************************
+bool		CReqSkillFormula::evaluate(const sint32 *baseValues) const
+{
 	if(empty())
 		return true;
 
@@ -402,7 +408,7 @@ bool		CReqSkillFormula::evaluate() const
 		{
 			const CSkillValue	&sv= *itAnd;
 			// failed for this val?
-			if(!isSkillValueTrained(sv))
+			if(!isSkillValueTrained(sv, baseValues))
 			{
 				ok= false;
 				break;
@@ -419,12 +425,14 @@ bool		CReqSkillFormula::evaluate() const
 
 
 // ***************************************************************************
-bool		CReqSkillFormula::isSkillValueTrained(const CSkillValue	&sv) const
+bool		CReqSkillFormula::isSkillValueTrained(const CSkillValue	&sv, const sint32 *baseValues) const
 {
 	CSkillManager	*pSM= CSkillManager::getInstance();
 
 	sint	reqValue= sv.Value;
 	sint	currentValue= pSM->getBaseSkillValue(sv.Skill);
+	if(baseValues && (uint)sv.Skill < SKILLS::NUM_SKILLS)
+		currentValue= baseValues[sv.Skill];
 	sint	maxValue= pSM->getMaxSkillValue(sv.Skill);
 
 	// if the current skill value is >= the required value, ok!
@@ -450,7 +458,7 @@ bool		CReqSkillFormula::isSkillValueTrained(const CSkillValue	&sv) const
 					sonSV.Skill= children[i];
 					sonSV.Value= reqValue;
 					// if works with this branch ok!
-					if(isSkillValueTrained(sonSV))
+					if(isSkillValueTrained(sonSV, baseValues))
 						return true;
 				}
 			}
