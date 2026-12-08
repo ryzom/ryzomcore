@@ -95,7 +95,7 @@ static bool g_verbose = false;
 // ---------------------------------------------------------------------------------------------
 
 // Is this node a scene-root geometry node eligible for lod-character export?
-// Mirrors clod_export.ms::isToBeExported + isLodCharacter (parent == undefined, CHARACTER_LOD).
+// Mirrors clod_export.ms (for node in geometry, parent == undefined, isToBeExported, isLodCharacter).
 static bool isToBeExported(INode &node)
 {
 	// Root only: parent must be the scene root (not a CNodeImpl)
@@ -105,8 +105,16 @@ static bool isToBeExported(INode &node)
 	if (p && dynamic_cast<CNodeImpl *>(p))
 		return false; // has a non-root parent
 
-	CSceneClass *base = baseObjectOf(node, nullptr, nullptr);
+	std::vector<CSceneClass *> mods;
+	CSceneClass *base = baseObjectOf(node, &mods, nullptr);
 	if (!base) return false;
+
+	// The export script takes the nodes of the scene's geometry (for node in geometry), those whose object is geometry
+	// as the modifiers of the node leave it: a helper, a shape, a light or a camera without modifiers flagged as a
+	// character LOD is no node of it. One with modifiers stays taken, as a modifier can make geometry of it (Edit Mesh
+	// on a shape), and its build reads it or says it does not.
+	if (base->classDesc()->superClassId() != SCLASS_GEOMOBJECT && mods.empty())
+		return false;
 
 	NLMISC::CClassId cid = base->classDesc()->classId();
 	// Skip RklPatch

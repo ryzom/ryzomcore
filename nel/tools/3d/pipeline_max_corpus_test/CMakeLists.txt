@@ -307,6 +307,17 @@ IF (Python3_Interpreter_FOUND)
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 	SET_TESTS_PROPERTIES(pipeline_max_clod_corpus_vs2008 PROPERTIES SKIP_RETURN_CODE 77)
 
+	# export_nodes_test.py: the nodes an export tool takes (those the export script of its process gives
+	# the reference plugin) and what it does with one it takes and does not write. Cases on files of the
+	# graphics folder named by NEL_GRAPHICS_DIR (skipped without one), with node properties set on a copy
+	# by pipeline_max_node_props. Scratch in the build tree.
+	ADD_TEST(NAME pipeline_max_export_nodes
+		COMMAND ${Python3_EXECUTABLE} export_nodes_test.py
+			--bin $<TARGET_FILE_DIR:pipeline_max_export_clod>
+			--scratch ${CMAKE_CURRENT_BINARY_DIR}/export_nodes_scratch
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+	SET_TESTS_PROPERTIES(pipeline_max_export_nodes PROPERTIES SKIP_RETURN_CODE 77)
+
 	# Standalone lightmapper (design doc §11-lm / §11-lm-bis): export --lm-scene per shape
 	# source, run shape_lightmapper, compare lightmapped shapes + lightmap TGAs + light-list
 	# logs against the reference shape_not_optimized / shape_lightmap_not_optimized sets.
@@ -378,6 +389,6 @@ IF (Python3_Interpreter_FOUND)
 	SET_TESTS_PROPERTIES(pipeline_max_mtl_census PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
 
 	IF (TARGET unit_test)
-		ADD_DEPENDENCIES(unit_test pipeline_max_corpus_test pipeline_max_export_skel pipeline_max_export_anim pipeline_max_export_swt pipeline_max_export_ig pipeline_max_export_zone pipeline_max_export_shape pipeline_max_export_pacs_prim pipeline_max_export_cmb pipeline_max_export_veget pipeline_max_export_clod shape_lightmapper)
+		ADD_DEPENDENCIES(unit_test pipeline_max_corpus_test pipeline_max_export_skel pipeline_max_export_anim pipeline_max_export_swt pipeline_max_export_ig pipeline_max_export_zone pipeline_max_export_shape pipeline_max_export_pacs_prim pipeline_max_export_cmb pipeline_max_export_veget pipeline_max_export_clod pipeline_max_node_props shape_lightmapper)
 	ENDIF (TARGET unit_test)
 ENDIF (Python3_Interpreter_FOUND)

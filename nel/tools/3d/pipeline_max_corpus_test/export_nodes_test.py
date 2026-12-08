@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""The nodes an export tool takes, and the run of one that does not write a node it takes.
+
+  export_nodes_test.py --bin <dir> --scratch <dir> [--graphics <dir>]
+
+A tool takes the nodes the export script of its process gives the reference plugin, by the same test.
+Each case runs a tool on a file as the pipeline runs it (<tool> --db <graphics> <file> <folder>), after node
+properties are set on a copy (pipeline_max_node_props), and checks the exit code, the lines and the files written:
+
+  clod   landscape/microveget/primes_racines/pr_web.max with its helper Dummy01 flagged as a character LOD: the
+         clodbank script takes the nodes of the geometry, so the tool takes no node and says nothing of Dummy01.
+
+The files are files of the graphics folder (--graphics, by default the environment variable NEL_GRAPHICS_DIR): without
+one the test is skipped (exit 77). The copies and the outputs go under --scratch.
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+
+SKIP_CODE = 77
+
+# tool, file (relative to the graphics folder), the node properties set on a copy first ((node, key, value), ...), the
+# exit code expected, a part of a line the output must have (None: no line starts with ERROR), a text no line of the
+# output may hold (None: none), the files expected in the output folder
+CASES = [
+	('clod', 'landscape/microveget/primes_racines/pr_web.max', (('Dummy01', 'lod.character', '1'), ), 0, None, 'Dummy01', []),
+]
+
+
+def program(folder, name):
+	path = os.path.join(folder, name)
+	return path + '.exe' if os.name == 'nt' else path
+
+
+def run(cmd, cwd):
+	try:
+		r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors='replace', timeout=600)
+	except subprocess.TimeoutExpired:
+		return None, 'TIMEOUT'
+	return r.returncode, r.stdout + r.stderr
+
+
+def main():
+	ap = argparse.ArgumentParser()
+	ap.add_argument('--bin', required=True)
+	ap.add_argument('--scratch', required=True)
+	ap.add_argument('--graphics', default=os.environ.get('NEL_GRAPHICS_DIR', ''))
+	args = ap.parse_args()
+	graphics = args.graphics if args.graphics and os.path.isdir(args.graphics) else ''
+
+	fails = []
+	ran = 0
+	for index, (tool, rel, props, code_expected, line, absent, expected) in enumerate(CASES):
+		name = '%s %s' % (tool, os.path.basename(rel))
+		if props:
+			name += ' (%s)' % ', '.join('%s %s %s' % p for p in props)
+		source = os.path.join(graphics, rel) if graphics else ''
+		if not source or not os.path.isfile(source):
+			print('skip %s: not in the graphics folder' % name)
+			continue
+		tools = [program(args.bin, 'pipeline_max_export_' + tool)] + ([program(args.bin, 'pipeline_max_node_props')] if props else [])
+		missing = [t for t in tools if not os.path.isfile(t)]
+		if missing:
+			print('skip %s: %s not built' % (name, ', '.join(missing)))
+			continue
+		ran += 1
+		work = os.path.join(args.scratch, 'case%d' % index)
+		shutil.rmtree(work, ignore_errors=True)
+		out = os.path.join(work, 'out')
+		os.makedirs(out)
+		# the properties on a copy, one after the other
+		problem = None
+		for step, (node, key, value) in enumerate(props):
+			edited = os.path.join(work, 'edit%d.max' % step)
+			code, text = run([program(args.bin, 'pipeline_max_node_props'), 'set', source, edited, node, key, value], work)
+			if code != 0:
+				problem = 'pipeline_max_node_props set %s %s %s: exit %s: %s' % (node, key, value, code, text.strip()[-300:])
+				break
+			source = edited
+		if not problem:
+			code, text = run([tools[0], '--db', graphics, source, out], work)
+			written = sorted(os.listdir(out))
+			errors = [l for l in text.splitlines() if l.strip().startswith('ERROR')]
+			if code != code_expected:
+				problem = 'exit %s, not %d' % (code, code_expected)
+			elif line is not None and line not in text:
+				problem = 'no line "%s"' % line
+			elif line is None and errors:
+				problem = 'an error line: %s' % errors[0]
+			elif absent is not None and absent in text:
+				problem = 'a line names %s' % absent
+			elif written != sorted(expected):
+				problem = 'written %s, not %s' % (written, sorted(expected))
+			if problem:
+				problem += '\n' + text.strip()[-800:]
+		print('%s %s%s' % ('ok  ' if not problem else 'FAIL', name, (': ' + problem) if problem else ''))
+		if problem:
+			fails.append(name)
+		else:
+			shutil.rmtree(work, ignore_errors=True)
+
+	if not ran:
+		print('SKIP: no case ran (the tools are not built in --bin, or NEL_GRAPHICS_DIR names no graphics folder)')
+		return SKIP_CODE
+	print('%d of %d cases failed' % (len(fails), ran))
+	return 1 if fails else 0
+
+
+if __name__ == '__main__':
+	sys.exit(main())
