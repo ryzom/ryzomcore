@@ -353,8 +353,11 @@ float CMeshMultiLod::getNumTrianglesWithCoarsestDist(float distance, float coars
 		// Is mesh present ?
 		if (slot.MeshGeom)
 		{
-			// Get the polygon count with the distance
+			// Get the polygon count with the distance. The count of the last slot falls on past the end of its range: from
+			// where it reaches zero, it is zero, a count is never below zero
 			float polyCount=slot.A * distance + slot.B;
+			if (polyCount < 0)
+				polyCount = 0;
 
 			/*// Get the perfect polygon count in this slot for the asked distance
 			float goodPolyCount=slot.MeshGeom->getNumTriangles (distance);

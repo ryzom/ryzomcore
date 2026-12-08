@@ -4851,6 +4851,85 @@ void testMultiLodFlatCount(CDriverIT<D> &)
 	}
 }
 
+// The triangle count a multi LOD shape asks for is never below zero. Its last level's count falls on past the end of
+// its range and reaches zero further: an instance kept beyond that distance (no maximum distance of its own), alone in
+// a group of the load balancing whose budget no model reaches, asks for no faces, whatever the budget, and is at its
+// last level past the end of that level's blend zone, at a blend factor of 0. A last level that does not blend out is
+// drawn there, alone; one that blends out shows nothing (drawn in the transparent pass at an alpha of 0: a driver
+// without a blend constant color does not apply that alpha to an unlit material). A count below zero made the group's
+// total and ratio negative, and the first level was drawn.
+template <TTestDriver D>
+void testMultiLodCountBeyondLastLevel(CDriverIT<D> &)
+{
+	IDriver *drv = CDriverIT<D>::s_Driver->driver();
+	CLogCapture &log = CDriverIT<D>::s_Driver->log();
+	// the first level on the left, the second on the right; the count of the second falls from 2 at 10 m to 1 at 20 m
+	// (CMeshMultiLod::build halves the count of a last level whose mesh has as many triangles at both ends), and would
+	// reach zero at 30 m
+	const SLodLevel stays[2] = {
+		{ 4, 10.f, 5.f, (uint8)(s_LodBlendIn | s_LodBlendOut | s_LodOpaque), -0.7f },
+		{ 2, 20.f, 5.f, (uint8)(s_LodBlendIn | s_LodOpaque), 0.7f },
+	};
+	const SLodLevel fades[2] = {
+		{ 4, 10.f, 5.f, (uint8)(s_LodBlendIn | s_LodBlendOut | s_LodOpaque), -0.7f },
+		{ 2, 20.f, 5.f, (uint8)(s_LodBlendIn | s_LodBlendOut | s_LodOpaque), 0.7f },
+	};
+	const float distances[] = { 40.f, 100.f };
+	for (float distance : distances)
+	{
+		CLodScene scene(drv, lodShape(stays, 2));
+		ASSERT_TRUE(scene.Instance != nullptr);
+		EXPECT_GE(scene.Instance->getNumTriangles(distance), 0.f) << "camera at " << distance << " m";
+		scene.setFieldOfView(0.1f);
+		scene.scene().setPolygonBalancingMode(CScene::PolygonBalancingOn);
+		scene.scene().setGroupLoadMaxPolygon("nl_3d_driver_it_lod_beyond", 0x7fffffff);
+		scene.Instance->setLoadBalancingGroup("nl_3d_driver_it_lod_beyond");
+		scene.Instance->setDistMax(-1.f);
+		const size_t first = log.size();
+		CBitmap picture;
+		scene.frame(distance);
+		scene.frame(distance, &picture);
+		uint left, right;
+		countDrawn(picture, left, right);
+		const float asked = scene.scene().getGroupNbFaceAsked("nl_3d_driver_it_lod_beyond");
+		std::cout << "  last level without blend out, camera at " << distance << " m: the group asks for " << asked << " faces; first level " << left
+		          << " pixels, second level " << right << " pixels" << std::endl;
+		EXPECT_EQ(asked, 0.f) << "camera at " << distance << " m";
+		EXPECT_EQ(assertionsSince(log, first), 0u) << "camera at " << distance << " m";
+		EXPECT_EQ(left, 0u) << "camera at " << distance << " m: the first level is drawn";
+		EXPECT_GT(right, 20u) << "camera at " << distance << " m: the last level is not drawn";
+		EXPECT_TRUE(scene.Instance->isOpaque()) << "camera at " << distance << " m";
+		EXPECT_FALSE(scene.Instance->isTransparent()) << "camera at " << distance << " m: the last level blends";
+	}
+	for (float distance : distances)
+	{
+		CLodScene scene(drv, lodShape(fades, 2));
+		ASSERT_TRUE(scene.Instance != nullptr);
+		scene.setFieldOfView(0.1f);
+		scene.scene().setPolygonBalancingMode(CScene::PolygonBalancingOn);
+		scene.scene().setGroupLoadMaxPolygon("nl_3d_driver_it_lod_beyond", 0x7fffffff);
+		scene.Instance->setLoadBalancingGroup("nl_3d_driver_it_lod_beyond");
+		scene.Instance->setDistMax(-1.f);
+		const size_t first = log.size();
+		CBitmap picture;
+		scene.frame(distance);
+		scene.frame(distance, &picture);
+		uint left, right;
+		countDrawn(picture, left, right);
+		const float asked = scene.scene().getGroupNbFaceAsked("nl_3d_driver_it_lod_beyond");
+		std::cout << "  last level blending out, camera at " << distance << " m: the group asks for " << asked << " faces; first level " << left
+		          << " pixels, second level " << right << " pixels" << std::endl;
+		EXPECT_EQ(asked, 0.f) << "camera at " << distance << " m";
+		EXPECT_EQ(assertionsSince(log, first), 0u) << "camera at " << distance << " m";
+		EXPECT_EQ(left, 0u) << "camera at " << distance << " m: the first level is drawn";
+		// the last level blends at a factor of 0, in the transparent pass alone
+		EXPECT_FALSE(scene.Instance->isOpaque()) << "camera at " << distance << " m";
+		EXPECT_TRUE(scene.Instance->isTransparent()) << "camera at " << distance << " m";
+		if (drv->supportBlendConstantColor())
+			EXPECT_EQ(right, 0u) << "camera at " << distance << " m: the last level shows at a blend factor of 0";
+	}
+}
+
 } // namespace
 
 // ***************************************************************************
@@ -4901,3 +4980,4 @@ NL_DRIVER_TEST(multiLodKeptPasses, testMultiLodKeptPasses)
 NL_DRIVER_TEST(multiLodFadedCoarseLevel, testMultiLodFadedCoarseLevel)
 NL_DRIVER_TEST(multiLodBlendingLevelPass, testMultiLodBlendingLevelPass)
 NL_DRIVER_TEST(multiLodFlatCount, testMultiLodFlatCount)
+NL_DRIVER_TEST(multiLodCountBeyondLastLevel, testMultiLodCountBeyondLastLevel)
