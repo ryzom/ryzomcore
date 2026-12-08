@@ -73,18 +73,19 @@ struct ScaleValueM
 	QuatM q;
 };
 
-// Compose the PRS local matrix exactly like the Max PRS controller does on an identity parent:
-// M = S * R * T for row vectors (scale applied first).
+// The local matrix of a position, a rotation and a scale with its axis system, as the modelling program composes it:
+// M = S * R * T for row vectors (the scale first). It belongs together with the input adapter of decompAffine (see
+// max_math.cpp): never change one of the two alone.
 Matrix3M composePRS(const Point3M &pos, const QuatM &rot, const ScaleValueM &scale);
 
 // Max Point3 * Matrix3 (row-vector convention).
 Point3M transformPoint(const Point3M &v, const Matrix3M &m);
 
 // ---------------------------------------------------------------------------------------------
-// Graphics Gems IV affine matrix decomposition (Ken Shoemake, "Polar Matrix Decomposition").
-// Max 2010 core.dll decomp_affine gold: convert Matrix3 → column-vector HMatrix (transpose 3x3
-// + translation in column W), run gems, conjugate q/u into Max MakeMatrix convention.
-// Validated offline against Max 2010 SP2 geom/core under a VS2008/Wine LoadLibrary host.
+// Graphics Gems IV affine matrix decomposition (Ken Shoemake, "Polar Matrix Decomposition"), with the input adapter
+// of the modelling program's decomposition: the 3x3 transposed into the gems matrix, the translation in its column W,
+// q and u conjugated back into the convention of quatToMatrix3. It belongs together with the order of composePRS (see
+// max_math.cpp): never change one of the two alone.
 
 struct AffinePartsM
 {

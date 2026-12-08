@@ -1210,10 +1210,9 @@ TEST_F(CUTMaxShapeLodCorpus, LevelsOfTurnedScaledAndMirroredLodNodesAreAtTheRefe
 }
 
 // The level of a LOD node whose rotation and non-uniform scale do not commute: the basis takes the LOD node's local
-// matrix, which MAXMATH::composePRS composes with the rotation and the scale in the other order than the modelling
-// program (the reference shapes show it composing the scale first): such a level is off by that difference until the
-// order is the modelling program's.
-TEST_F(CUTMaxShapeLodCorpus, DISABLED_LevelsOfLodNodesWhoseRotationAndScaleDoNotCommuteAreAtTheReference)
+// matrix, which MAXMATH::composePRS composes as the modelling program does, the scale first (with the rotation first,
+// such a level is off by the difference between the two orders).
+TEST_F(CUTMaxShapeLodCorpus, LevelsOfLodNodesWhoseRotationAndScaleDoNotCommuteAreAtTheReference)
 {
 	for (size_t i = 0; i < sizeof(s_NonCommutingLevels) / sizeof(s_NonCommutingLevels[0]); ++i)
 		expectAtReference(m_Graphics, s_NonCommutingLevels[i]);

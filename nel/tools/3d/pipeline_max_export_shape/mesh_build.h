@@ -76,9 +76,7 @@ void buildMeshInterface(const MESHEVAL::SEvalMesh &mesh, NL3D::CMesh::CMeshBuild
 // which the game places the shape with. That is inverse(parent) * the LOD node's local matrix, where parent is the
 // default transform of the node with the list, the position, the rotation and the scale of the decomposition of its
 // local matrix composed again (position * rotation * scale, buildNeLMatrix of the reference), or, when the node with
-// the list is skinned, the LOD node's own node matrix. (The local matrix of a node whose rotation and non-uniform
-// scale do not commute is composed by MAXMATH::composePRS in the other order than the modelling program composes it:
-// the level of such a LOD node is off by that difference.)
+// the list is skinned, the LOD node's own node matrix.
 NLMISC::CMatrix lodNodeBasis(INode &lodNode, INode &lister, SNodeTMCache &tmCache, bool listerSkinned);
 // The same from the matrices it is made of: the LOD node's local matrix (to its parent) and its node matrix (world),
 // and the position, rotation and scale of the default transform of the node with the list.

@@ -4,11 +4,11 @@
  * "Polar Matrix Decomposition" reference code (Ken Shoemake), which is what the SDK's
  * decomp_affine wraps; the gems code carries no license restrictions ("free to reuse").
  *
- * Max 2010 gold alignment (2026-07-09, offline geom.dll/core.dll probe under VS2008 Wine):
- * Matrix3 is converted to the gems column-vector HMatrix by transposing the 3x3 and placing
- * translation in column W; the resulting rotation/stretch quats are conjugated into Max's
- * row-vector / MakeMatrix convention. Without that adapter, stretch factors (k) and essential
- * rotation (q) diverge from Max on rot*scale composites.
+ * composePRS and the input adapter of decompAffine are a pair: a node matrix is composed as the
+ * modelling program composes it (the scale with its axis system, then the rotation, then the
+ * position), and decomposed with the 3x3 transposed into the gems matrix and the rotation and
+ * stretch quats conjugated back, which gives the parts the modelling program gives of its own
+ * matrices. Never change one of the two alone (see both functions).
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
  * \author Grok 4.5
@@ -123,10 +123,19 @@ Matrix3M quatToMatrix3(const QuatM &q)
 
 Matrix3M composePRS(const Point3M &pos, const QuatM &rot, const ScaleValueM &scale)
 {
-	// M = R * S * T in this row-vector convention: the scale is applied in the PARENT frame
-	// (after the rotation), which is what the polar stretch of the reference node matrices
-	// shows — a rotated node with local scale (1.03,1,1) decomposes to Scale (1,1.03,1) in the
-	// reference igs (the fy_asc_1porte doors). The rotation row block times the scale matrix.
+	// The modelling program composes a position, a rotation and a scale as the scale first, then the rotation, then
+	// the position: M = S * R * T in this row-vector convention, S being the stretch along the axes of the scale's
+	// axis system (Inverse(srtm) * stm * srtm). A scale applied along world axes after a rotation is stored as such a
+	// turned stretch and composed the same way: "rotation, then scale in the parent frame" describes how such a stored
+	// value comes about, not how a stored value is composed.
+	//
+	// This order and the input adapter of decompAffine belong together. With both, the matrix is the modelling
+	// program's and its decomposition gives back the stored rotation and stretch, as the decomposed values of the
+	// reference outputs hold them. With one of the two alone, the decomposed values (the instances of an instance
+	// group, the default transform of a shape, the transform of a glTF node, a bone) of every node whose rotation and
+	// non-uniform scale do not commute get their scale along the wrong axes; with the rotation first and the rows of
+	// the matrix copied into the decomposition, they are right but the matrix itself is not (a mesh through an object
+	// offset or a modifier gizmo, the level of a LOD node, a collision mesh, the world matrix of a child).
 	Matrix3M r = quatToMatrix3(rot);
 
 	Matrix3M s = Matrix3M::identity();
@@ -148,7 +157,7 @@ Matrix3M composePRS(const Point3M &pos, const QuatM &rot, const ScaleValueM &sca
 		s = inverseM3(srtm) * stm * srtm;
 	}
 
-	Matrix3M m = r * s;
+	Matrix3M m = s * r;
 	m.m[3][0] = pos.x;
 	m.m[3][1] = pos.y;
 	m.m[3][2] = pos.z;
@@ -167,9 +176,7 @@ Point3M transformPoint(const Point3M &v, const Matrix3M &m)
 
 // ---------------------------------------------------------------------------------------------
 // Graphics Gems IV decomp_affine port. HMatrix is the gems 4x4 float, column-vector convention
-// (translation in column W). The SDK adapter copies the Matrix3 rows straight into the HMatrix
-// rows (so the gems code effectively decomposes the TRANSPOSE of the row-vector matrix, which
-// is the same matrix in column convention) and reads the translation from the Matrix3 row 3.
+// (translation in column W); decompAffine transposes the row-vector matrix into it (see there).
 
 typedef float HMatrix[4][4];
 
@@ -688,30 +695,26 @@ static QuatG snuggle(QuatG q, float k[3])
 
 void decompAffine(const Matrix3M &a, AffinePartsM &parts)
 {
-	// SDK adaptation: Matrix3 rows into the HMatrix rows (the gems code then works on the
-	// column-convention view of the same values), translation from row 3.
+	// The input adapter of the modelling program's decomposition: the 3x3 of the row-vector matrix transposed into
+	// the gems matrix (column vectors, the translation in column W), and the rotation and the stretch rotation
+	// conjugated at the end, back into the convention of quatToMatrix3. The parts then recompose the matrix scale
+	// first, Inverse(srtm) * stm * srtm * rtm * ftm * ptm, and for a matrix of composePRS they are its stored rotation
+	// and stretch.
 	//
-	// A 2026-07-09 "gold alignment" round swapped this for a transpose-into-column-vector
-	// adapter + conjugated output quats, matching an offline Max 2010 core.dll decomp_affine
-	// probe on synthetic rot*scale composites — REVERTED 2026-07-10 against corpus evidence:
-	// the shipped reference igs are the authoritative oracle for how the reference exporter
-	// CONSUMED decomp_affine (the §10g decompMatrix convention: nelRot = (q.x,q.y,q.z,-q.w),
-	// scale = f·diag(Inverse(srtm)·stm·srtm)), and the rows-as-rows adaptation is what
-	// reproduces them (ligo-ig 8-diff budget + ig processed-ref 40/40 with this form; 47
-	// diffs / 36+4 with the transposed form — real Scale/Pos/cluster-containment divergence,
-	// not ULP noise; skel moves only +7/222 bit-exact non-biped DefaultPos the other way).
-	// The offline probe validated reassembly (|M − R·S·T|), which is convention-invariant and
-	// cannot discriminate the transpose duality; the corpus can. If the transposed adapter is
-	// ever wanted, it must ship with a matching consumption-side change and re-gate
-	// ig/ligo-ig/shape/skel/zone together — never swap this function alone.
+	// This adapter and the order of composePRS belong together. With both, the decomposed values (the instances of an
+	// instance group, the default transform of a shape, the transform of a glTF node, a bone) are the stored ones, as
+	// the reference outputs hold them. With this adapter alone (composePRS putting the rotation first) or composePRS
+	// alone (the rows of the matrix copied into the gems matrix), every node whose rotation and non-uniform scale do
+	// not commute gets its decomposed scale along the wrong axes.
 	HMatrix A, Q, S, U;
 	for (int i = 0; i < 3; ++i)
 	{
 		for (int j = 0; j < 3; ++j)
-			A[i][j] = a.m[i][j];
-		A[i][3] = 0.0f;
+			A[i][j] = a.m[j][i];
+		A[i][3] = a.m[3][i];
 	}
-	A[3][0] = a.m[3][0]; A[3][1] = a.m[3][1]; A[3][2] = a.m[3][2]; A[3][3] = 1.0f;
+	A[3][0] = A[3][1] = A[3][2] = 0.0f;
+	A[3][3] = 1.0f;
 
 	parts.t.x = a.m[3][0];
 	parts.t.y = a.m[3][1];
@@ -737,15 +740,14 @@ void decompAffine(const Matrix3M &a, AffinePartsM &parts)
 	p = snuggle(u, k);
 	u = qtMul(u, p);
 
-	// Signed-zero alignment with the SDK's essential-rotation quat: Max's decomp_affine emits
-	// its rotation as conj(qtFromMatrix(Q^T-view)) relative to this adaptation — bit-identical
-	// to the q computed above for every NONZERO component ((a-b) vs -(b-a) is float-exact), but
-	// exactly-zero vector components come out as MINUS zero through the trailing conjugation.
-	// Reproducing that closes the "(0,0,0,-1) vs (-0,-0,-0,-1)" byte class the shape corpus
-	// documented on identity-rotation nodes (remanence §10z-dix, water §10z round 3, and ~45
-	// skinned CMeshMRMSkinned in common/characters alone); consumers that compare numerically
-	// (ig, skel) are unaffected since -0 == +0 in float compare. w keeps its own sign (conj
-	// does not negate it).
+	// Back from the gems convention (column vectors) into that of quatToMatrix3.
+	q = qtConj(q);
+	u = qtConj(u);
+
+	// A vector component of the rotation that is exactly zero is minus zero, as the reference shapes hold it on nodes
+	// without a rotation ((-0, -0, -0, -1) as a NeL default rotation). The conjugation gives that for every zero the gems
+	// code computes as plus zero; this also gives it for one computed as minus zero. Consumers that compare numerically
+	// (ig, skel) see no difference (-0 == +0); w keeps its own sign.
 	if (q.x == 0.0f) q.x = -0.0f;
 	if (q.y == 0.0f) q.y = -0.0f;
 	if (q.z == 0.0f) q.z = -0.0f;

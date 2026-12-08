@@ -192,8 +192,7 @@ The mesh of a LOD node is built in the space of the node with the LOD list, as t
 it (`MESHBUILD::lodNodeBasis`): the game places the shape with the default transform of that node, and a level stands
 where the reference puts it, which is where the scene has the LOD node when it and the node with the list share a
 parent (a LOD node under another parent is placed against the parent of the node with the list, as in the reference).
-A LOD node whose rotation and non-uniform scale do not commute stays off by the order in which its matrix is composed
-(`MAXMATH::composePRS`). Whether the node with the list is skinned, which chooses the basis, is asked of its modifiers
+Whether the node with the list is skinned, which chooses the basis, is asked of its modifiers
 (`PHYSIQUESKIN::hasSkinModifier`): the view, which builds a skinned mesh rigid, shows the levels where the export puts
 them.
 
