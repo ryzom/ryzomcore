@@ -1,0 +1,676 @@
+/**
+ * \file ut_max_shape_build_lod.test.cpp
+ * \brief The levels of a multi-LOD shape built from a .max scene: the mesh of each LOD node is in the space of the
+ * node that holds the LOD list (MESHBUILD::lodNodeBasis), as the reference exporter plugin builds it, so that the
+ * game, which places the shape with the default transform of that node, draws each level where the reference puts
+ * it. The basis alone on the in-repository sample and on the test scene of the .max tools (always run); on copies of
+ * a plant of the graphics folder with its LOD list set, through the build, the exporter and the glTF route, and on
+ * files of the graphics folder against the positions of the reference shapes (NEL_GRAPHICS_DIR).
+ * \author Jan Boon (Kaetemi)
+ * \author Claude Opus 5.5
+ */
+
+/*
+ * Copyright (C) 2026  by authors
+ *
+ * This file is part of RYZOM CORE PIPELINE.
+ * RYZOM CORE PIPELINE is free software: you can redistribute it
+ * and/or modify it under the terms of the GNU Affero General Public
+ * License as published by the Free Software Foundation, either
+ * version 3 of the License, or (at your option) any later version.
+ *
+ * RYZOM CORE PIPELINE is distributed in the hope that it will be
+ * useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+ * of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public
+ * License along with RYZOM CORE PIPELINE.  If not, see
+ * <http://www.gnu.org/licenses/>.
+ */
+
+#include <gtest/gtest.h>
+
+#include <nel/misc/types_nl.h>
+#include <nel/misc/common.h>
+#include <nel/misc/file.h>
+#include <nel/misc/matrix.h>
+#include <nel/misc/path.h>
+#include <nel/misc/plane.h>
+#include <nel/misc/ucstring.h>
+
+#include <nel/3d/mesh.h>
+#include <nel/3d/mesh_base.h>
+#include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/vertex_buffer.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+#include "../3d/pipeline_max_export_shape/max_shape_build.h"
+#include "../3d/pipeline_max_export_shape/mesh_build.h"
+#include "../3d/pipeline_max_export_shape/interface_build.h"
+#include "../3d/pipeline_max_export_shape/scene_lib.h"
+#include "../3d/pipeline_max_export_common/max_load.h"
+#include "../3d/pipeline_max_export_common/max_scene.h"
+#include "../3d/pipeline_max_export_common/physique_skin.h"
+#include "../3d/pipeline_max_export_common/node_props.h"
+#include "../3d/nel_gltf/shape_export_bytes.h"
+#include "../3d/nel_scene_props/scene_props.h"
+#include "../3d/pipeline_max/max_document.h"
+#include "../3d/pipeline_max/scene.h"
+#include "../3d/pipeline_max/builtin/i_node.h"
+#include "../3d/pipeline_max/builtin/node_impl.h"
+
+#include "ut_pipeline_scratch.h"
+
+using namespace PIPELINE::MAX;
+using namespace PIPELINE::MAX::BUILTIN;
+using NLUTPIPELINE::CScratchDir;
+
+namespace {
+
+const std::string s_StreetSample = std::string(NEL_REPO_SOURCE) + "nel/samples/3d/cluster_viewer/max/street.max";
+
+std::vector<uint8> readBytes(const std::string &path)
+{
+	std::vector<uint8> res;
+	FILE *f = NLMISC::nlfopen(path, "rb");
+	if (!f)
+		return res;
+	uint8 buffer[65536];
+	size_t n;
+	while ((n = fread(buffer, 1, sizeof(buffer), f)) > 0)
+		res.insert(res.end(), buffer, buffer + n);
+	fclose(f);
+	return res;
+}
+
+void freeLoaded(PMAXLOAD::SLoadedMax &lm)
+{
+	delete lm.Scene;
+	delete lm.Cd;
+	delete lm.Dll;
+	lm = PMAXLOAD::SLoadedMax();
+}
+
+INode *findNode(const PMAXLOAD::SLoadedMax &lm, const std::string &name)
+{
+	CSceneClassContainer *container = lm.Scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+	{
+		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
+		if (node && SCENELIB::nodeName(*node) == name)
+			return node;
+	}
+	return NULL;
+}
+
+const MAXSHAPE::SBuiltShape *findShape(const MAXSHAPE::SSceneShapes &shapes, const std::string &nodeName)
+{
+	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		if (NLMISC::toLowerAscii(shapes.Shapes[i].NodeName) == NLMISC::toLowerAscii(nodeName))
+			return &shapes.Shapes[i];
+	return NULL;
+}
+
+/// A NeL property of a node of a .max file to set
+struct SPropEdit
+{
+	std::string Node;
+	std::string Key;
+	NLSCENEPROPS::CPropValue Value;
+	SPropEdit(const std::string &node, const std::string &key, const NLSCENEPROPS::CPropValue &value)
+	    : Node(node)
+	    , Key(key)
+	    , Value(value)
+	{
+	}
+};
+
+/// Sets NeL properties of nodes of a .max file as pipeline_max_node_props set does, and saves the result to another
+/// file. False with the reason.
+bool editCopy(const std::string &source, const std::string &target, const std::vector<SPropEdit> &edits, std::string &why)
+{
+	CMaxDocument document;
+	if (!document.load(source, why, true))
+		return false;
+	CSceneClassContainer *container = document.scene()->container();
+	for (size_t e = 0; e < edits.size(); ++e)
+	{
+		CNodeImpl *node = NULL;
+		uint found = 0;
+		for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+		{
+			CNodeImpl *n = dynamic_cast<CNodeImpl *>(it->second);
+			if (n && ucstring(n->userName()).toUtf8() == edits[e].Node)
+			{
+				node = n;
+				++found;
+			}
+		}
+		if (found != 1)
+		{
+			why = NLMISC::toString("%u nodes are named '%s'", found, edits[e].Node.c_str());
+			return false;
+		}
+		const NLSCENEPROPS::TNodeProp prop = NLSCENEPROPS::findNodeProp(edits[e].Key);
+		if (prop == NLSCENEPROPS::NodePropCount)
+		{
+			why = "'" + edits[e].Key + "' is no key of the property table";
+			return false;
+		}
+		NODEPROPS::CMaxNodeProps props(node);
+		if (!props.set(prop, edits[e].Value, why))
+			return false;
+	}
+	CMaxDocument::SSaveOptions options;
+	options.KeepBackup = false;
+	return document.saveCopy(target, why, options);
+}
+
+// A plant of the graphics folder (the in-repository sample is of a version of the modelling program whose stored
+// layouts the library does not edit): the plant 'PR_S3_amoeba_A' is at the scene root, unturned, and lists its coarse
+// LOD node 'PR_S3_amoeba_A_X', which is at the scene root as well, turned 29.5 degrees about z and placed elsewhere;
+// both are unscaled. The LOD node is no coarse slot in these scenes (the vertex format of a coarse slot has no
+// normals to compare), and the second scene has the list the other way, held by the turned node.
+#define LOD_SCENE "stuff/primes_racines/decors/vegetations/pr_s3_amoeba_a.max"
+#define LOD_SCENE_PLANT "PR_S3_amoeba_A"
+#define LOD_SCENE_COARSE "PR_S3_amoeba_A_X"
+
+struct SLodScene
+{
+	std::string File; ///< the name of the edited copy
+	std::string Why;
+	std::string Lister;
+	std::string Lod;
+	std::vector<SPropEdit> Edits;
+};
+
+std::vector<SLodScene> lodScenes()
+{
+	using NLSCENEPROPS::CPropValue;
+	std::vector<SLodScene> scenes(2);
+	scenes[0].File = "turned_lod.max";
+	scenes[0].Why = "a LOD node turned and placed elsewhere";
+	scenes[0].Lister = LOD_SCENE_PLANT;
+	scenes[0].Lod = LOD_SCENE_COARSE;
+	scenes[0].Edits.push_back(SPropEdit(LOD_SCENE_COARSE, "lod.coarse_mesh", CPropValue::fromBool(false)));
+	scenes[1].File = "turned_lister.max";
+	scenes[1].Why = "a turned node with the list";
+	scenes[1].Lister = LOD_SCENE_COARSE;
+	scenes[1].Lod = LOD_SCENE_PLANT;
+	scenes[1].Edits.push_back(SPropEdit(LOD_SCENE_PLANT, "lod.names", CPropValue::fromStringList(std::vector<std::string>())));
+	scenes[1].Edits.push_back(SPropEdit(LOD_SCENE_COARSE, "lod.names", CPropValue::fromStringList(std::vector<std::string>(1, LOD_SCENE_PLANT))));
+	scenes[1].Edits.push_back(SPropEdit(LOD_SCENE_COARSE, "lod.coarse_mesh", CPropValue::fromBool(false)));
+	scenes[1].Edits.push_back(SPropEdit(LOD_SCENE_COARSE, "instance.dont_export", CPropValue::fromBool(false)));
+	// (the first level is the nearest: the distance orders the levels)
+	scenes[1].Edits.push_back(SPropEdit(LOD_SCENE_COARSE, "lod.dist_max", CPropValue::fromFloat(10.f)));
+	return scenes;
+}
+
+class CUTMaxShapeLodCorpus : public testing::Test
+{
+protected:
+	void SetUp() override
+	{
+		const char *graphics = getenv("NEL_GRAPHICS_DIR");
+		if (!graphics || !*graphics)
+			GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+		m_Graphics = NLMISC::CPath::standardizePath(graphics, true);
+	}
+	void TearDown() override { MAXSHAPE::setDatabaseRoot(""); }
+	std::string m_Graphics;
+};
+
+/// The vertices of a built geometry, in the order of its vertex buffer
+struct SVertices
+{
+	std::vector<NLMISC::CVector> Positions;
+	std::vector<NLMISC::CVector> Normals;
+};
+
+bool vertices(const NL3D::IMeshGeom *geom, SVertices &out)
+{
+	const NL3D::CMeshGeom *mg = dynamic_cast<const NL3D::CMeshGeom *>(geom);
+	if (!mg)
+		return false;
+	const NL3D::CVertexBuffer &vb = mg->getVertexBuffer();
+	NL3D::CVertexBufferRead vba;
+	vb.lock(vba);
+	const bool normals = (vb.getVertexFormat() & NL3D::CVertexBuffer::NormalFlag) != 0;
+	for (uint32 i = 0; i < vb.getNumVertices(); ++i)
+	{
+		out.Positions.push_back(*vba.getVertexCoordPointer(i));
+		if (normals)
+			out.Normals.push_back(*vba.getNormalCoordPointer(i));
+	}
+	return true;
+}
+
+/// The mesh of a node built as a shape of its own: that of a mesh, the first level of a multi-LOD shape (the mesh of
+/// the node with the list)
+const NL3D::IMeshGeom *ownMeshOf(const MAXSHAPE::SBuiltShape &shape)
+{
+	if (NL3D::CMesh *mesh = dynamic_cast<NL3D::CMesh *>((NL3D::IShape *)shape.Shape))
+		return &mesh->getMeshGeom();
+	if (NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shape.Shape))
+	{
+		bool coarse = false;
+		return ml->getNumSlotMesh() ? ml->getSlotMesh(0, coarse) : NULL;
+	}
+	return NULL;
+}
+
+/// The matrix the game places a shape with: its default position, rotation and scale
+NLMISC::CMatrix defaultTransform(NL3D::CMeshBase &mb)
+{
+	NLMISC::CMatrix scaleTM, rotTM, posTM;
+	scaleTM.identity();
+	scaleTM.scale(mb.getDefaultScale()->getDefaultValue());
+	rotTM.identity();
+	rotTM.setRot(mb.getDefaultRotQuat()->getDefaultValue());
+	posTM.identity();
+	posTM.setPos(mb.getDefaultPos()->getDefaultValue());
+	return posTM * rotTM * scaleTM;
+}
+
+/// The largest difference between the entries of two matrices
+float matrixDistance(const NLMISC::CMatrix &a, const NLMISC::CMatrix &b)
+{
+	float fa[16], fb[16];
+	a.get(fa);
+	b.get(fb);
+	float d = 0.f;
+	for (uint i = 0; i < 16; ++i)
+		d = std::max(d, (float)fabs(fa[i] - fb[i]));
+	return d;
+}
+
+/// Whether each position of a has one of b within tolerance, and each of b one of a; the largest such distance
+float setDistance(const std::vector<NLMISC::CVector> &a, const std::vector<NLMISC::CVector> &b)
+{
+	float worst = 0.f;
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		const std::vector<NLMISC::CVector> &from = pass ? b : a;
+		const std::vector<NLMISC::CVector> &to = pass ? a : b;
+		for (size_t i = 0; i < from.size(); ++i)
+		{
+			float best = 1e30f;
+			for (size_t k = 0; k < to.size(); ++k)
+				best = std::min(best, (from[i] - to[k]).norm());
+			worst = std::max(worst, best);
+		}
+	}
+	return worst;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+// Scenes made from a plant of the graphics folder (NEL_GRAPHICS_DIR)
+
+// Each level of a LOD node is the LOD node's own mesh (the same node built as a mesh of its own, from the unedited
+// scene) through inverse(the default transform of the shape) * the LOD node's local matrix, with its normals turned
+// alike: placed by the default transform, the level stands where the scene has the LOD node. The first level is the
+// mesh of the node with the list as it is.
+TEST_F(CUTMaxShapeLodCorpus, TheLevelsOfLodNodesAreInTheSpaceOfTheNodeWithTheList)
+{
+	CScratchDir scratch("max_shape_build_lod_levels");
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax plain;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(m_Graphics + LOD_SCENE, plain));
+	MAXSHAPE::SSceneShapes own;
+	MAXSHAPE::SSceneBuildOptions allNodes;
+	allNodes.AllGeometryNodes = true;
+	MAXSHAPE::buildSceneShapes(plain, allNodes, own);
+	const std::vector<SLodScene> scenes = lodScenes();
+	for (size_t sc = 0; sc < scenes.size(); ++sc)
+	{
+		const SLodScene &scene = scenes[sc];
+		SCOPED_TRACE(scene.Why);
+		const std::string edited = scratch.dir() + scene.File;
+		std::string why;
+		ASSERT_TRUE(editCopy(m_Graphics + LOD_SCENE, edited, scene.Edits, why)) << why;
+		PMAXLOAD::SLoadedMax lods;
+		ASSERT_TRUE(PMAXLOAD::loadMaxFile(edited, lods));
+		MAXSHAPE::SSceneShapes built;
+		MAXSHAPE::buildSceneShapes(lods, MAXSHAPE::SSceneBuildOptions(), built);
+		SCENELIB::SNodeTMCache cache;
+		cache.SceneRoot = nullptr;
+		const MAXSHAPE::SBuiltShape *shape = findShape(built, scene.Lister);
+		ASSERT_TRUE(shape) << "no shape of the node with the list";
+		ASSERT_EQ(MAXSHAPE::ShapeMultiLod, shape->Class);
+		NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shape->Shape);
+		ASSERT_TRUE(ml);
+		ASSERT_EQ(2u, ml->getNumSlotMesh());
+		bool coarse = false;
+
+		// the first level: the mesh of the node with the list, untouched
+		{
+			const MAXSHAPE::SBuiltShape *alone = findShape(own, scene.Lister);
+			ASSERT_TRUE(alone);
+			SVertices expected, level;
+			ASSERT_TRUE(vertices(ownMeshOf(*alone), expected));
+			ASSERT_TRUE(vertices(ml->getSlotMesh(0, coarse), level));
+			EXPECT_FALSE(coarse);
+			EXPECT_TRUE(expected.Positions == level.Positions) << "the first level moved";
+			EXPECT_TRUE(expected.Normals == level.Normals) << "the normals of the first level changed";
+		}
+
+		// the level of the LOD node
+		const MAXSHAPE::SBuiltShape *alone = findShape(own, scene.Lod);
+		ASSERT_TRUE(alone) << "the LOD node built as a mesh of its own";
+		SVertices ownMesh, level;
+		ASSERT_TRUE(vertices(ownMeshOf(*alone), ownMesh));
+		ASSERT_TRUE(vertices(ml->getSlotMesh(1, coarse), level));
+		EXPECT_FALSE(coarse);
+		INode *lodNode = findNode(lods, scene.Lod);
+		ASSERT_TRUE(lodNode);
+		NLMISC::CMatrix local;
+		MAXSCENE::convertMatrix(local, MAXSCENE::getLocalMatrix(*lodNode, cache));
+		const NLMISC::CMatrix toLevel = defaultTransform(*ml).inverted() * local;
+		const NLMISC::CMatrix normalsToLevel = toLevel.inverted();
+		ASSERT_EQ(ownMesh.Positions.size(), level.Positions.size());
+		ASSERT_EQ(ownMesh.Normals.size(), level.Normals.size());
+		ASSERT_FALSE(level.Positions.empty());
+		float moved = 0.f, worst = 0.f, worstNormal = 0.f;
+		for (size_t v = 0; v < level.Positions.size(); ++v)
+		{
+			const NLMISC::CVector expected = toLevel * ownMesh.Positions[v];
+			moved = std::max(moved, (expected - ownMesh.Positions[v]).norm());
+			worst = std::max(worst, (expected - level.Positions[v]).norm());
+			NLMISC::CPlane plane(ownMesh.Normals[v].x, ownMesh.Normals[v].y, ownMesh.Normals[v].z, 0.f);
+			plane = plane * normalsToLevel;
+			NLMISC::CVector normal = plane.getNormal();
+			normal.normalize();
+			worstNormal = std::max(worstNormal, (normal - level.Normals[v]).norm());
+		}
+		// (the scene is so made that the level is far from the LOD node's own mesh)
+		EXPECT_GT(moved, 0.1f);
+		EXPECT_LT(worst, 1e-4f) << "a position of the level is not the LOD node's mesh in the space of the node with the list";
+		EXPECT_LT(worstNormal, 1e-4f) << "a normal of the level is not turned as its positions are";
+		freeLoaded(lods);
+	}
+	freeLoaded(plain);
+}
+
+// The exporter writes the shapes of the scenes as the build in memory makes them, and the glTF route (the converter,
+// then the build from its glTF) writes the same bytes
+TEST_F(CUTMaxShapeLodCorpus, TheExporterAndTheGltfRouteWriteTheLevelsAlike)
+{
+	CScratchDir scratch("max_shape_build_lod_routes");
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	const std::vector<SLodScene> scenes = lodScenes();
+	for (size_t sc = 0; sc < scenes.size(); ++sc)
+	{
+		const SLodScene &scene = scenes[sc];
+		SCOPED_TRACE(scene.Why);
+		const std::string edited = scratch.dir() + scene.File;
+		std::string why;
+		ASSERT_TRUE(editCopy(m_Graphics + LOD_SCENE, edited, scene.Edits, why)) << why;
+		const std::string base = NLMISC::CFile::getFilenameWithoutExtension(scene.File);
+		const std::string shapeDir = scratch.mkdir(base + "_shape");
+		std::string output;
+		ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "--db \"" + m_Graphics + "\" \"" + edited + "\" \"" + shapeDir + "\"", output)) << output;
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(PMAXLOAD::loadMaxFile(edited, lm));
+		MAXSHAPE::SSceneShapes shapes;
+		MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+		std::vector<std::string> written;
+		NLMISC::CPath::getPathContent(shapeDir, false, false, true, written, nullptr, true);
+		EXPECT_EQ(written.size(), shapes.Shapes.size());
+		uint multiLod = 0;
+		for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		{
+			const MAXSHAPE::SBuiltShape &s = shapes.Shapes[i];
+			if (s.Class == MAXSHAPE::ShapeMultiLod)
+				++multiLod;
+			std::vector<uint8> bytes;
+			ASSERT_TRUE(NLGLTF::shapeToExportFileBytes(s.Shape, bytes, &why)) << why;
+			EXPECT_TRUE(bytes == readBytes(shapeDir + NLMISC::toLowerAscii(s.NodeName) + ".shape")) << s.NodeName << ": the exporter wrote another shape";
+		}
+		EXPECT_EQ(1u, multiLod);
+		freeLoaded(lm);
+
+#ifdef PMB_MESH_EXPORT
+		const std::string gltfDir = scratch.mkdir(base + "_gltf");
+		output.clear();
+		ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + m_Graphics + "\" \"" + edited + "\" \"" + gltfDir + "\"", output)) << output;
+		const std::string viaDir = scratch.mkdir(base + "_via_gltf");
+		output.clear();
+		ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_MESH_EXPORT, "-d \"" + viaDir + "\" \"" + gltfDir + base + ".gltf\"", output)) << output;
+		// (the build from the glTF writes the outputs of the other processes too)
+		std::vector<std::string> via;
+		NLMISC::CPath::getPathContent(viaDir, false, false, true, via, nullptr, true);
+		uint viaShapes = 0;
+		for (size_t i = 0; i < via.size(); ++i)
+			if (NLMISC::toLowerAscii(NLMISC::CFile::getExtension(via[i])) == "shape")
+				++viaShapes;
+		EXPECT_EQ(written.size(), viaShapes);
+		for (size_t i = 0; i < written.size(); ++i)
+		{
+			const std::string name = NLMISC::CFile::getFilename(written[i]);
+			EXPECT_TRUE(readBytes(written[i]) == readBytes(viaDir + name)) << name << ": the glTF route wrote another shape than the exporter";
+		}
+#endif
+	}
+#ifndef PMB_MESH_EXPORT
+	GTEST_SKIP() << "the build from a glTF (mesh_export) is not in this build: the glTF route is not compared";
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------
+// The in-repository sample
+
+// The basis alone: a node that is its own node with the list has the identity; with a skinned node with the list, the
+// basis is the LOD node's local matrix against its node matrix, the identity at the scene root; the weld of a mesh
+// built with a basis maps the mesh back through it (export_mesh.cpp:1118-1122)
+TEST(CUTMaxShapeLod, TheBasisOfANodeOfItsOwnOfASkinnedListerAndOfTheWeld)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(s_StreetSample, lm));
+	SCENELIB::SNodeTMCache cache;
+	cache.SceneRoot = nullptr;
+	INode *sphere = findNode(lm, "Sphere01");
+	INode *portal = findNode(lm, "Portal01");
+	ASSERT_TRUE(sphere && portal);
+	EXPECT_LT(matrixDistance(NLMISC::CMatrix::Identity, MESHBUILD::lodNodeBasis(*sphere, *sphere, cache, false)), 1e-5f);
+	EXPECT_LT(matrixDistance(NLMISC::CMatrix::Identity, MESHBUILD::lodNodeBasis(*portal, *portal, cache, false)), 1e-5f);
+	EXPECT_LT(matrixDistance(NLMISC::CMatrix::Identity, MESHBUILD::lodNodeBasis(*portal, *sphere, cache, true)), 1e-5f);
+	const NLMISC::CMatrix basis = MESHBUILD::lodNodeBasis(*portal, *sphere, cache, false);
+	EXPECT_GT(matrixDistance(NLMISC::CMatrix::Identity, basis), 1.f);
+	EXPECT_LT(matrixDistance(IFACEBUILD::interfaceToWorldMat(*portal, cache, false) * basis.inverted(),
+	              IFACEBUILD::interfaceToWorldMat(*portal, cache, false, &basis)),
+	    1e-4f);
+	EXPECT_EQ(0.f, matrixDistance(NLMISC::CMatrix::Identity, IFACEBUILD::interfaceToWorldMat(*portal, cache, true, &basis)));
+	freeLoaded(lm);
+}
+
+// The basis on two cases of the test scene of the .max tools (nel/tools/3d/pipeline_max/test_scene) that the scenes of
+// the graphics folder cannot give. The matrices of the nodes are read from the file as the export reads them
+// (MESHBUILD::lodNodeBasis of the nodes, and whether the node with the list is skinned asked of its modifiers); the
+// expected positions are those of the same level in the shape the reference exporter plugin wrote of that scene (the
+// reference export the scene's script makes beside the file, read with shape2obj; it is not in the repository). The
+// mesh of each LOD node is a box of 1 x 2 x 3 with its pivot at a corner.
+TEST(CUTMaxShapeLod, TheBasisOfTheCasesOfTheTestSceneGivesTheLevelsOfTheReference)
+{
+	using NLMISC::CVector;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(PIPELINE_MAX_TEST_SCENE, lm)) << PIPELINE_MAX_TEST_SCENE << ": the test scene is not read";
+	SCENELIB::SNodeTMCache cache;
+	cache.SceneRoot = nullptr;
+	const CVector box[8] = { CVector(0, 0, 0), CVector(1, 0, 0), CVector(1, 2, 0), CVector(0, 2, 0), CVector(0, 0, 3), CVector(1, 0, 3), CVector(1, 2, 3),
+		CVector(0, 2, 3) };
+	struct SCase
+	{
+		const char *Why;
+		const char *Lister;
+		const char *Lod;
+		bool ListerSkinned;
+		CVector Reference[8];
+	};
+	SCase cases[2];
+	// lod_skin_lister, skinned, at (39, 70.5, 1), lists lod_skin_l1, a child of lod_skin_l1_parent (at (0, 40, 0), turned
+	// -30 degrees about z): the LOD node is unturned in the world, turned +30 degrees against its parent. The basis of a
+	// skinned node with the list: inverse(the LOD node's node matrix) * its local matrix
+	cases[0].Why = "a skinned node with the list, a LOD node under a turned parent";
+	cases[0].Lister = "lod_skin_lister";
+	cases[0].Lod = "lod_skin_l1";
+	cases[0].ListerSkinned = true;
+	const CVector skinLevel[8] = { CVector(0.133975f, -39.5f, 0), CVector(-0.866026f, -37.7679f, 0), CVector(-1.19209e-07f, -37.2679f, 0), CVector(1, -39, 0),
+		CVector(0.133975f, -39.5f, 3), CVector(1, -39, 3), CVector(-1.19209e-07f, -37.2679f, 3), CVector(-0.866026f, -37.7679f, 3) };
+	// lod_pdiff_lister, a child of lod_pdiff_parent (at (20, 0, 0), turned -90 degrees about z), at (2, 0, 0) and turned
+	// +90 degrees against it (in the world at (20, -2, 0), unturned), lists lod_pdiff_l1, at the scene root at (19, 3, 1),
+	// turned -30 degrees: the local matrices of the two give the reference's level, their world matrices do not
+	cases[1].Why = "a node with the list and its LOD node under different parents";
+	cases[1].Lister = "lod_pdiff_lister";
+	cases[1].Lod = "lod_pdiff_l1";
+	cases[1].ListerSkinned = false;
+	const CVector pdiffLevel[8] = { CVector(3, -17, 1), CVector(4.73205f, -18, 1), CVector(4.23205f, -18.866f, 1), CVector(2.5f, -17.866f, 1), CVector(3, -17, 4),
+		CVector(2.5f, -17.866f, 4), CVector(4.23205f, -18.866f, 4), CVector(4.73205f, -18, 4) };
+	for (uint v = 0; v < 8; ++v)
+	{
+		cases[0].Reference[v] = skinLevel[v];
+		cases[1].Reference[v] = pdiffLevel[v];
+	}
+	for (uint c = 0; c < 2; ++c)
+	{
+		SCOPED_TRACE(cases[c].Why);
+		INode *lister = findNode(lm, cases[c].Lister);
+		INode *lod = findNode(lm, cases[c].Lod);
+		ASSERT_TRUE(lister && lod) << cases[c].Lister << ", " << cases[c].Lod << ": not in the test scene";
+		std::vector<CSceneClass *> mods;
+		SCENELIB::baseObjectOf(*lister, &mods, nullptr);
+		const bool skinned = PHYSIQUESKIN::hasSkinModifier(mods);
+		EXPECT_EQ(cases[c].ListerSkinned, skinned);
+		const NLMISC::CMatrix basis = MESHBUILD::lodNodeBasis(*lod, *lister, cache, skinned);
+		std::vector<CVector> level, reference(cases[c].Reference, cases[c].Reference + 8);
+		for (uint v = 0; v < 8; ++v)
+			level.push_back(basis * box[v]);
+		EXPECT_LT(setDistance(level, reference), 1e-4f) << "the level is not the reference's";
+		if (c != 1)
+			continue;
+		// (with the world matrix of the node with the list in place of its local one, the second case misses)
+		NLMISC::CMatrix lodLocal, lodNodeTM;
+		MAXSCENE::convertMatrix(lodLocal, MAXSCENE::getLocalMatrix(*lod, cache));
+		MAXSCENE::convertMatrix(lodNodeTM, MAXSCENE::getNodeTM(lod, cache));
+		CVector worldScale, worldPos;
+		NLMISC::CQuat worldRot;
+		MAXSCENE::decompMatrix(worldScale, worldRot, worldPos, MAXSCENE::getNodeTM(lister, cache));
+		const NLMISC::CMatrix world = MESHBUILD::lodNodeBasis(lodLocal, lodNodeTM, worldScale, worldRot, worldPos, false);
+		std::vector<CVector> worldLevel;
+		for (uint v = 0; v < 8; ++v)
+			worldLevel.push_back(world * box[v]);
+		EXPECT_GT(setDistance(worldLevel, reference), 1.f);
+	}
+	freeLoaded(lm);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Files of the graphics folder (NEL_GRAPHICS_DIR): the second level of a multi-LOD shape against the positions of the
+// same level of the shape the reference exporter plugin wrote (the shapes of the client), as the vertex buffer of the
+// slot holds them
+
+namespace {
+
+struct SReferenceLevel
+{
+	const char *File; ///< relative to the graphics folder
+	const char *Shape; ///< the node with the LOD list
+	const char *Why;
+	const float *Positions;
+	uint Count;
+};
+
+// clang-format off
+// A LOD node turned 90 degrees about x against the node with the list
+const float s_FoS2ArbragrelotLevel1[] = {
+	-14.4556f, -1.06525e-06f, 24.0386f, -14.4556f, -1.06525e-06f, 6.14913f, -5.23412f, -1.06525e-06f, 6.02645f,
+	-0.00961745f, -13.0415f, 6.06442f, -0.00961781f, -4.21496f, 6.11799f, -0.00961685f, -13.0415f, 24.0386f,
+	3.94418f, -1.06525e-06f, 5.90435f, 11.4791f, -1.06525e-06f, 5.8041f, 11.4791f, -1.06525e-06f, 24.0386f,
+	-5.61431f, -1.06525e-06f, -3.41741f, 4.8399f, -1.06525e-06f, -3.41741f, -0.00961816f, 5.10651f, 6.17456f,
+	-0.00961792f, 14.1899f, 24.0386f, -0.00961804f, -6.06573f, -3.4174f, -0.00961852f, 4.80948f, -3.4174f,
+	-0.00961852f, 14.1899f, 6.2297f };
+// A LOD node scaled otherwise than the node with the list, which is scaled
+const float s_FoS3FougereLevel1[] = {
+	-3.10194f, -0.101458f, 3.37622f, -3.10194f, -0.101458f, -0.233544f, 2.31249f, -0.101458f, 3.37622f,
+	2.31249f, -0.101458f, -0.233544f, -0.136721f, -2.59619f, 3.37622f, -0.136721f, -2.5962f, -0.233544f,
+	-0.136721f, 2.26046f, 3.37622f, -0.136721f, 2.26046f, -0.233544f };
+// A LOD node mirrored (the scale -1, -1, -1), with the faces of the reference's winding
+const float s_PrS3CokamoolCLevel1[] = {
+	0.119542f, -0.0753772f, -0.0306177f, -0.234366f, 0.0334169f, -0.0531114f, 0.119588f, 0.0671384f, -0.0313655f };
+// LOD nodes whose rotation and non-uniform scale do not commute
+const float s_JuS3BambooLevel1[] = {
+	-0.229728f, -2.35812f, -0.780058f, -0.229728f, 1.97268f, -0.780058f, -0.229728f, 1.97268f, 5.97727f,
+	-0.229728f, -2.35812f, 5.97727f, -2.43538f, -3.42727e-07f, -0.780058f, 2.06864f, -3.42727e-07f, -0.780058f,
+	2.06864f, 5.96046e-08f, 5.97727f, -2.43538f, 5.96046e-08f, 5.97727f };
+const float s_FyS2CoconutsBLevel1[] = {
+	-0.0196553f, -3.88225f, -0.529706f, -0.0196553f, 5.68328f, -0.529706f, -0.0196553f, 5.68328f, 13.0948f,
+	-0.0196553f, -3.88225f, 13.0948f, -5.44564f, -2.26525f, 6.28255f, 6.78545f, -2.26525f, 6.28255f,
+	6.78545f, 0.395467f, 13.0948f, -5.44564f, -1.01026f, -0.529706f, -5.44564f, 0.395466f, 13.0948f,
+	6.78545f, -1.01026f, -0.529706f };
+const float s_PrS2MycotreeALevel1[] = {
+	-0.886915f, -1.06815f, -0.0992066f, 0.0703008f, 0.817689f, 0.135481f, 1.75944f, 0.667696f, 0.107607f };
+const float s_PrS3CokamoolBLevel1[] = {
+	0.396859f, -0.0448535f, -0.056758f, -0.164246f, 0.153105f, -0.0509816f, -0.166945f, -0.0847917f, -0.0509664f };
+
+const SReferenceLevel s_PlacedLevels[] = {
+	{ "stuff/jungle/decors/vegetations/fo_s2_arbragrelot.max", "FO_S2_arbragrelot", "rotation", s_FoS2ArbragrelotLevel1, sizeof(s_FoS2ArbragrelotLevel1) / sizeof(float) / 3 },
+	{ "stuff/jungle/decors/vegetations/fo_s3_fougere.max", "FO_S3_fougere", "scale", s_FoS3FougereLevel1, sizeof(s_FoS3FougereLevel1) / sizeof(float) / 3 },
+	{ "stuff/primes_racines/decors/vegetations/pr_s3_cokamool_c.max", "PR_S3_cokamool_C", "mirror", s_PrS3CokamoolCLevel1, sizeof(s_PrS3CokamoolCLevel1) / sizeof(float) / 3 },
+};
+const SReferenceLevel s_NonCommutingLevels[] = {
+	{ "stuff/jungle/decors/vegetations/ju_s3_bamboo.max", "JU_S3_bamboo", "120 degrees, a scale along x", s_JuS3BambooLevel1, sizeof(s_JuS3BambooLevel1) / sizeof(float) / 3 },
+	{ "stuff/fyros/decors/vegetations/fy_s2_coconuts_b.max", "FY_S2_coconuts_B", "120 degrees, a scale along x", s_FyS2CoconutsBLevel1, sizeof(s_FyS2CoconutsBLevel1) / sizeof(float) / 3 },
+	{ "stuff/primes_racines/decors/vegetations/pr_s2_mycotree_a.max", "PR_S2_mycotree_A", "a flattened triangle", s_PrS2MycotreeALevel1, sizeof(s_PrS2MycotreeALevel1) / sizeof(float) / 3 },
+	{ "stuff/primes_racines/decors/vegetations/pr_s3_cokamool_b.max", "PR_S3_cokamool_B", "90 degrees, three scales", s_PrS3CokamoolBLevel1, sizeof(s_PrS3CokamoolBLevel1) / sizeof(float) / 3 },
+};
+// clang-format on
+
+void expectAtReference(const std::string &graphics, const SReferenceLevel &ref)
+{
+	SCOPED_TRACE(std::string(ref.File) + " (" + ref.Why + ")");
+	MAXSHAPE::setDatabaseRoot(graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(graphics + ref.File, lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	const MAXSHAPE::SBuiltShape *shape = findShape(shapes, ref.Shape);
+	ASSERT_TRUE(shape);
+	NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shape->Shape);
+	ASSERT_TRUE(ml);
+	ASSERT_EQ(2u, ml->getNumSlotMesh());
+	bool coarse = false;
+	SVertices level;
+	ASSERT_TRUE(vertices(ml->getSlotMesh(1, coarse), level));
+	std::vector<NLMISC::CVector> reference;
+	for (uint i = 0; i < ref.Count; ++i)
+		reference.push_back(NLMISC::CVector(ref.Positions[i * 3], ref.Positions[i * 3 + 1], ref.Positions[i * 3 + 2]));
+	EXPECT_LT(setDistance(level.Positions, reference), 0.002f) << "the level is not where the reference shape has it";
+	freeLoaded(lm);
+}
+
+} // namespace
+
+TEST_F(CUTMaxShapeLodCorpus, LevelsOfTurnedScaledAndMirroredLodNodesAreAtTheReference)
+{
+	for (size_t i = 0; i < sizeof(s_PlacedLevels) / sizeof(s_PlacedLevels[0]); ++i)
+		expectAtReference(m_Graphics, s_PlacedLevels[i]);
+}
+
+// The level of a LOD node whose rotation and non-uniform scale do not commute: the basis takes the LOD node's local
+// matrix, which MAXMATH::composePRS composes with the rotation and the scale in the other order than the modelling
+// program (the reference shapes show it composing the scale first): such a level is off by that difference until the
+// order is the modelling program's.
+TEST_F(CUTMaxShapeLodCorpus, DISABLED_LevelsOfLodNodesWhoseRotationAndScaleDoNotCommuteAreAtTheReference)
+{
+	for (size_t i = 0; i < sizeof(s_NonCommutingLevels) / sizeof(s_NonCommutingLevels[0]); ++i)
+		expectAtReference(m_Graphics, s_NonCommutingLevels[i]);
+}
+
+/* end of file */

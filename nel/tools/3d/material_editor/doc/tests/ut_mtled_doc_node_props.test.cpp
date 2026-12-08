@@ -56,11 +56,19 @@
 
 #include "doc/backend_max.h"
 
+#include <nel/3d/mesh.h>
+#include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/vertex_buffer.h>
+
 #include "../../../pipeline_max/max_document.h"
 #include "../../../pipeline_max/scene.h"
 #include "../../../pipeline_max/builtin/derived_object.h"
 #include "../../../pipeline_max/builtin/node_impl.h"
+#include "../../../pipeline_max_export_common/max_load.h"
 #include "../../../pipeline_max_export_common/node_props.h"
+#include "../../../pipeline_max_export_shape/max_shape_build.h"
+#include "../../../pipeline_max_export_shape/mesh_build.h"
 
 using namespace NLMTLDOC;
 using namespace NLSCENEPROPS;
@@ -75,6 +83,8 @@ namespace {
 #define PROPS_TREE "stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max"
 #define PROPS_SKELETON "stuff/fyros/agents/actors/female/animation/skeletons/fy_hof_skel_big.max"
 #define PROPS_MORPH "stuff/fyros/agents/actors/male/animation/anims_faciales/fy_hom_emot_sorry_face.max"
+// a skinned glove, and a mesh without a skin elsewhere in the same file
+#define PROPS_SKINNED "stuff/zorai/agents/actors/female/zo_hof_armor01_hand_fp.max"
 
 std::vector<uint8> bytesOf(const std::string &path)
 {
@@ -2452,6 +2462,113 @@ TEST_F(CUTMtledDocNodeProps, ABoneScaleReferenceFollowsTheRename)
 	ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
 	EXPECT_TRUE(bytesOf(copy) == original) << "the name put back and saved does not give the original file";
 	session.close(doc);
+}
+
+namespace {
+
+/// The positions of the second level of a multi-LOD shape (the level of its first LOD node)
+bool secondLevelPositions(NL3D::IShape *shape, std::vector<NLMISC::CVector> &positions)
+{
+	NL3D::CMeshMultiLod *multiLod = dynamic_cast<NL3D::CMeshMultiLod *>(shape);
+	bool coarse = false;
+	const NL3D::IMeshGeom *level = multiLod && multiLod->getNumSlotMesh() > 1 ? multiLod->getSlotMesh(1, coarse) : nullptr;
+	const NL3D::CVertexBuffer *vb = nullptr;
+	if (const NL3D::CMeshGeom *geom = dynamic_cast<const NL3D::CMeshGeom *>(level))
+		vb = &geom->getVertexBuffer();
+	else if (const NL3D::CMeshMRMGeom *mrm = dynamic_cast<const NL3D::CMeshMRMGeom *>(level))
+		vb = &mrm->getVertexBuffer();
+	if (!vb)
+		return false;
+	NL3D::CVertexBufferRead vba;
+	vb->lock(vba);
+	for (uint32 i = 0; i < vb->getNumVertices(); ++i)
+		positions.push_back(*vba.getVertexCoordPointer(i));
+	return !positions.empty();
+}
+
+/// The largest distance from a position of one set to the nearest of the other, both ways
+float setDistance(const std::vector<NLMISC::CVector> &a, const std::vector<NLMISC::CVector> &b)
+{
+	float worst = 0.f;
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		const std::vector<NLMISC::CVector> &from = pass ? b : a;
+		const std::vector<NLMISC::CVector> &to = pass ? a : b;
+		for (const NLMISC::CVector &p : from)
+		{
+			float best = std::numeric_limits<float>::max();
+			for (const NLMISC::CVector &q : to)
+				best = std::min(best, (p - q).norm());
+			worst = std::max(worst, best);
+		}
+	}
+	return worst;
+}
+
+PIPELINE::MAX::BUILTIN::INode *loadedNode(const PMAXLOAD::SLoadedMax &lm, const std::string &name)
+{
+	PIPELINE::MAX::CSceneClassContainer *container = lm.Scene->container();
+	for (PIPELINE::MAX::CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(it->second);
+		if (node && SCENELIB::nodeName(*node) == name)
+			return node;
+	}
+	return nullptr;
+}
+
+} // namespace
+
+// The level of a LOD node of a skinned node with the list: the view, which builds a skinned mesh rigid, builds the level
+// with the basis the export builds it with (whether the node with the list is skinned is asked of its modifiers), so it
+// shows the level where the export puts it. The file is a copy of a skinned glove whose LOD list names a mesh of the
+// file without a skin; the basis of a skinned node with the list and that of a node without a skin place that level
+// apart.
+TEST_F(CUTMtledDocNodeProps, TheLevelOfALodNodeOfASkinnedNodeIsWhereTheExportPutsIt)
+{
+	const char *const lister = "ZO_HOF_armor01_hand_FP";
+	const char *const lod = "ZO_HOF_armor01_armpad";
+	const std::string copy = m_Scratch.dir() + "files/skinned_lod.max";
+	NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(copy));
+	std::map<std::string, std::vector<std::string>> lists;
+	lists[lister] = std::vector<std::string>(1, lod);
+	ASSERT_TRUE(writeLodLists(m_Graphics + PROPS_SKINNED, copy, lists));
+
+	// the level as the view builds it
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const TSceneNodeId listerId = nodeNamed(doc, lister);
+	ASSERT_NE(NoSceneNode, listerId);
+	std::vector<NLMISC::CVector> shown;
+	for (int shape : doc->sceneNode(listerId)->Shapes)
+		if (shape >= 0 && shape < (int)doc->shapes().size() && secondLevelPositions(doc->shapes()[shape].Shape, shown))
+			break;
+	ASSERT_FALSE(shown.empty()) << "the view has no level of the LOD node in a shape of the node with the list";
+	session.close(doc);
+
+	// the level as the export builds it, and the two bases apart for this LOD node
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(copy, lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	std::vector<NLMISC::CVector> exported;
+	for (const MAXSHAPE::SBuiltShape &shape : shapes.Shapes)
+		if (shape.NodeName == lister)
+			secondLevelPositions(shape.Shape, exported);
+	PIPELINE::MAX::BUILTIN::INode *listerNode = loadedNode(lm, lister);
+	PIPELINE::MAX::BUILTIN::INode *lodNode = loadedNode(lm, lod);
+	ASSERT_TRUE(listerNode && lodNode);
+	SCENELIB::SNodeTMCache cache;
+	cache.SceneRoot = nullptr;
+	const NLMISC::CMatrix skinned = MESHBUILD::lodNodeBasis(*lodNode, *listerNode, cache, true);
+	const NLMISC::CMatrix unskinned = MESHBUILD::lodNodeBasis(*lodNode, *listerNode, cache, false);
+	PMAXLOAD::freeLoadedMax(lm);
+	ASSERT_FALSE(exported.empty()) << "the export has no level of the LOD node in the shape of the node with the list";
+	EXPECT_GT((skinned.getPos() - unskinned.getPos()).norm(), 0.1f) << "the two bases do not place the level apart in this file";
+
+	EXPECT_LT(setDistance(shown, exported), 1e-4f) << "the view shows the level of the LOD node elsewhere than the export puts it";
 }
 
 #endif // NL_MTLED_WITH_MAX

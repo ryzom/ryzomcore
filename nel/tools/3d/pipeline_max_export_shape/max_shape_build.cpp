@@ -226,14 +226,14 @@ static bool tryApplyPhysique(INode &node, NL3D::CMesh::CMeshBuild &buildMesh,
 }
 
 // Apply the interface weld when the node carries the appdata (post skinning, like the
-// reference; morph targets would skip — none are built yet).
+// reference; morph targets would skip — none are built yet). `newBasis`: the basis the mesh was built with.
 static void tryApplyInterface(INode &node, NL3D::CMesh::CMeshBuild &buildMesh,
-                              SNodeTMCache &tmCache, bool skinned)
+    SNodeTMCache &tmCache, bool skinned, const NLMISC::CMatrix *newBasis = nullptr)
 {
 	if (!IFACEBUILD::useInterfaceMesh(node))
 		return;
 	IFACEBUILD::applyInterfaceToMeshBuild(node, buildMesh,
-	                                      IFACEBUILD::interfaceToWorldMat(node, tmCache, skinned), tmCache);
+	    IFACEBUILD::interfaceToWorldMat(node, tmCache, skinned, newBasis), tmCache);
 }
 
 // buildBSList (Morpher blend-shape target list) lives in mesh_build — shared with the glTF
@@ -396,18 +396,18 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 		return ws;
 	}
 
-	// Skinning detection (Physique/Skin). Both decode in PHYSIQUESKIN (a Skin first when a node has
-	// both, as the reference export does); the skin is applied after the mesh evaluation, which leaves
-	// both modifiers out. Physique detection is on (ClassId, SuperClassId): the ClassId (0x100, 0) is
-	// shared by four classes (Physique is SuperClassId 0x810).
-	bool hasPhysique = false;
+	// Skinning detection (Physique/Skin): PHYSIQUESKIN::hasSkinModifier, the rule of the converter and of the editor's
+	// view as well. Both decode in PHYSIQUESKIN (a Skin first when a node has both, as the reference export does); the
+	// skin is applied after the mesh evaluation, which leaves both modifiers out. Both are asked on (ClassId,
+	// SuperClassId): the ClassId (0x100, 0) is shared by four classes (Physique is SuperClassId 0x810).
+	const bool skinModifier = PHYSIQUESKIN::hasSkinModifier(mods);
+	bool hasPhysique = skinModifier;
 	for (uint i = 0; i < mods.size(); ++i)
 	{
 		NLMISC::CClassId mcid = mods[i]->classDesc()->classId();
 		TSClassId mscid = mods[i]->classDesc()->superClassId();
-		bool isPhysique = (mcid == SCENELIB::CLASSID_PHYSIQUE && mscid == SCENELIB::SCLASS_OSMODIFIER)
-		                  || PHYSIQUESKIN::isPhysiqueModifier(mods[i]);
-		bool isSkin = (mcid == SCENELIB::CLASSID_SKIN) || PHYSIQUESKIN::isSkinModifier(mods[i]);
+		bool isPhysique = PHYSIQUESKIN::isPhysiqueModifier(mods[i]);
+		bool isSkin = PHYSIQUESKIN::isSkinModifier(mods[i]);
 		if (isPhysique || isSkin)
 		{
 			if (getenv("PMB_SKIN_DUMP"))
@@ -436,8 +436,6 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 					}
 				}
 			}
-			hasPhysique = true;
-			// continue into the mesh path; the skinning is applied after the mesh evaluation
 		}
 	}
 	if (hasPhysique && getenv("PMB_NO_SKIN"))
@@ -699,9 +697,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			std::vector<CSceneClass *> sMods;
 			std::vector<CStorageContainer *> sApps;
 			baseObjectOf(*slave, &sMods, &sApps);
-			bool slavePhys = false;
-			for (uint mi = 0; mi < sMods.size(); ++mi)
-				if (PHYSIQUESKIN::isPhysiqueModifier(sMods[mi]) || PHYSIQUESKIN::isSkinModifier(sMods[mi])) { slavePhys = true; break; }
+			bool slavePhys = PHYSIQUESKIN::hasSkinModifier(sMods);
 			if (options.SkinnedRigid)
 				slavePhys = false;
 			const bool slaveCoarse = isCoarseMeshSlot(sn);
@@ -744,8 +740,12 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			SMaxMeshBaseBuild slaveBase;
 			NL3D::CMeshBase::CMeshBaseBuild slotBaseMesh = buildBaseMesh;
 			buildBaseMeshInterface(slotBaseMesh, slaveBase, *slave, tmCache, localTM, exportLighting);
+			// The mesh of the slot in the space of the node with the LOD list, which places the shape. Whether that node is
+			// skinned is asked of its modifiers, not of how this build makes its mesh: the editor's view, which builds a
+			// skinned mesh rigid (SkinnedRigid), places the levels as the export does
+			const NLMISC::CMatrix slaveBasis = lodNodeBasis(*slave, node, tmCache, skinModifier);
 			NL3D::CMesh::CMeshBuild buildMesh;
-			buildMeshInterface(slaveMesh, buildMesh, slotBaseMesh, slaveBase, *slave, tmCache, slavePhys);
+			buildMeshInterface(slaveMesh, buildMesh, slotBaseMesh, slaveBase, *slave, tmCache, slavePhys, nullptr, &slaveBasis);
 			if (slavePhys && !tryApplyPhysique(*slave, buildMesh, sMods, sApps, ssc, stats))
 				continue;
 			buildBaseMesh = slotBaseMesh;
@@ -754,7 +754,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				lodMaterialNames.push_back(slaveBase.MaterialInfo[m].MaterialName);
 			lodSlotBases.push_back(std::make_pair(slave, slaveBase));
 			anySkinned |= slavePhys;
-			tryApplyInterface(*slave, buildMesh, tmCache, slavePhys);
+			tryApplyInterface(*slave, buildMesh, tmCache, slavePhys, &slaveBasis);
 			if (slaveCoarse)
 				buildMesh.VertexFlags = coarseMeshVertexFormat();
 			NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;

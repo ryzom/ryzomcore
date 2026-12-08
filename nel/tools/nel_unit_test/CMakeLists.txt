@@ -270,6 +270,7 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
     )
     add_test_executable(nel_max_shape_build_test
             ut_max_shape_build.test.cpp
+            ut_max_shape_build_lod.test.cpp
             ut_pipeline_scratch.h
             ${MAX_SHAPE_SOURCES}
     )
@@ -304,6 +305,11 @@ endif ()
 if (TARGET nel_max_shape_build_test AND TARGET shape2obj)
     add_dependencies(nel_max_shape_build_test shape2obj)
     target_compile_definitions(nel_max_shape_build_test PRIVATE PMB_SHAPE2OBJ="$<TARGET_FILE:shape2obj>")
+endif ()
+# The build from a glTF of the converter, for the tests that compare the glTF route with the exporter
+if (TARGET nel_max_shape_build_test AND TARGET mesh_export)
+    add_dependencies(nel_max_shape_build_test mesh_export)
+    target_compile_definitions(nel_max_shape_build_test PRIVATE PMB_MESH_EXPORT="$<TARGET_FILE:mesh_export>")
 endif ()
 
 # The import / build / export steps of the assimp route (tool library)

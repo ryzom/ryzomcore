@@ -607,10 +607,9 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		// flare build through the SAME class builders the direct route uses; the built shape
 		// serializes (same version patches) into a per-node nel_shape_blob — dual
 		// representation, structural extras when Blender authoring needs them. A NULL builder
-		// result tags the node like the direct route's skip. Physique is CARRIED (skinning
-		// applies onto the mesh build below); the Max-4+ Skin modifier skips the whole node
-		// exactly like the direct route does. The direct multilod slave loop re-detects
-		// Physique ONLY — mirror that asymmetry.
+		// result tags the node like the direct route's skip. A Skin or a Physique modifier is
+		// CARRIED (skinning applies onto the mesh build below), on a LOD node as on any node:
+		// PHYSIQUESKIN::hasSkinModifier, the rule of the direct route.
 		const char *skipClass = nullptr;
 		bool hasPhysique = false;
 		NL3D::IShape *specialShape = nullptr;
@@ -632,27 +631,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			specialShape = WATERBUILD::buildWaterShape(node, tmCache);
 			if (specialShape) specialClass = "water"; else skipClass = "water";
 		}
-		else if (!isSlave)
-		{
-			for (uint m = 0; m < mods.size(); ++m)
-			{
-				NLMISC::CClassId mcid = mods[m]->classDesc()->classId();
-				TSClassId mscid = mods[m]->classDesc()->superClassId();
-				if ((mcid == SCENELIB::CLASSID_PHYSIQUE && mscid == SCLASS_OSMODIFIER)
-					|| PHYSIQUESKIN::isPhysiqueModifier(mods[m])
-					|| PHYSIQUESKIN::isSkinModifier(mods[m]))
-					hasPhysique = true; // Skin or Physique, both decoded by PHYSIQUESKIN
-			}
-		}
 		else
-		{
-			for (uint m = 0; m < mods.size(); ++m)
-				if (PHYSIQUESKIN::isPhysiqueModifier(mods[m]) || PHYSIQUESKIN::isSkinModifier(mods[m]))
-				{
-					hasPhysique = true;
-					break;
-				}
-		}
+			hasPhysique = PHYSIQUESKIN::hasSkinModifier(mods);
 		// a coarse mesh slot has no skin, is never MRM and has the vertex format of the coarse mesh manager,
 		// as the direct route builds it. Only a slot of a multi-LOD shape is one (the node with the LOD list and
 		// the nodes it names): a mesh on its own keeps its skin, its MRM and its format whatever the switch says
@@ -767,8 +747,20 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			}
 			else
 			{
+				// The mesh of a LOD node is in the space of the node with its LOD list, as the slot of the shape is
+				// built (MESHBUILD::lodNodeBasis); that node is the first that names it
+				NLMISC::CMatrix lodBasis;
+				const NLMISC::CMatrix *basis = nullptr;
+				if (isSlave)
+				{
+					INode *owner = slaveOwner.find(NLMISC::toLowerAscii(name))->second;
+					std::vector<CSceneClass *> ownerMods;
+					baseObjectOf(*owner, &ownerMods, nullptr);
+					lodBasis = lodNodeBasis(node, *owner, tmCache, PHYSIQUESKIN::hasSkinModifier(ownerMods));
+					basis = &lodBasis;
+				}
 				NL3D::CMesh::CMeshBuild mb;
-				buildMeshInterface(mesh, mb, ctx->Bbm, ctx->MaxBB, node, tmCache, hasPhysique);
+				buildMeshInterface(mesh, mb, ctx->Bbm, ctx->MaxBB, node, tmCache, hasPhysique, nullptr, basis);
 				std::string err;
 				bool physOk = true;
 				std::vector<INode *> skinJointNodes; // BonesNames order (glTF skins tier)
@@ -793,8 +785,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 					if (IFACEBUILD::useInterfaceMesh(node))
 					{
 						IFACEBUILD::applyInterfaceToMeshBuild(node, mb,
-							IFACEBUILD::interfaceToWorldMat(node, tmCache, hasPhysique),
-							tmCache);
+						    IFACEBUILD::interfaceToWorldMat(node, tmCache, hasPhysique, basis),
+						    tmCache);
 						extras->setBool("nel_interface", true);
 					}
 					if (coarseSlot)

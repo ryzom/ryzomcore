@@ -61,6 +61,14 @@ bool isSkinModifier(CSceneClass *mod)
 	return mod->classDesc()->classId() == CLASSID_SKIN && mod->classDesc()->superClassId() == SCLASS_OSMODIFIER;
 }
 
+bool hasSkinModifier(const std::vector<CSceneClass *> &mods)
+{
+	for (size_t i = 0; i < mods.size(); ++i)
+		if (isPhysiqueModifier(mods[i]) || isSkinModifier(mods[i]))
+			return true;
+	return false;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Mod-app payload walk
 

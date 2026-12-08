@@ -59,11 +59,31 @@ void buildBaseMeshInterface(NL3D::CMeshBase::CMeshBaseBuild &buildMesh, MATBUILD
 // = the SOURCE node's NodeTM, which lands the target in the source's world frame
 // (objectToLocal·nodeTM == objectTM for the source itself — why the reference's non-skinned
 // formula + finalSpace equals the skinned world space on the base mesh).
+//
+// `newBasis` non-NULL = the reference's newBasis (export_mesh.cpp:649, :725): the non-skinned export space gets it
+// left-multiplied, `toExportSpace = newBasis * objectToLocal * finalSpace`. The mesh of a LOD node is built so, with
+// the basis lodNodeBasis gives, in the space of the node that holds the LOD list. A skinned mesh is in world space
+// and takes no basis, as in the reference.
 void buildMeshInterface(const MESHEVAL::SEvalMesh &mesh, NL3D::CMesh::CMeshBuild &buildMesh,
-                        const NL3D::CMeshBase::CMeshBaseBuild &buildBaseMesh,
-                        const MATBUILD::SMaxMeshBaseBuild &maxBaseBuild,
-                        INode &node, SNodeTMCache &tmCache, bool skinned = false,
-                        const NLMISC::CMatrix *morphFinalSpace = nullptr);
+    const NL3D::CMeshBase::CMeshBaseBuild &buildBaseMesh,
+    const MATBUILD::SMaxMeshBaseBuild &maxBaseBuild,
+    INode &node, SNodeTMCache &tmCache, bool skinned = false,
+    const NLMISC::CMatrix *morphFinalSpace = nullptr,
+    const NLMISC::CMatrix *newBasis = nullptr);
+
+// The basis of the mesh of a LOD node of a multi-LOD shape, as the reference exporter plugin computes it
+// (export_mesh.cpp:283-297, :1351-1358): the mesh of every slot is in the space of the node that holds the LOD list,
+// which the game places the shape with. That is inverse(parent) * the LOD node's local matrix, where parent is the
+// default transform of the node with the list, the position, the rotation and the scale of the decomposition of its
+// local matrix composed again (position * rotation * scale, buildNeLMatrix of the reference), or, when the node with
+// the list is skinned, the LOD node's own node matrix. (The local matrix of a node whose rotation and non-uniform
+// scale do not commute is composed by MAXMATH::composePRS in the other order than the modelling program composes it:
+// the level of such a LOD node is off by that difference.)
+NLMISC::CMatrix lodNodeBasis(INode &lodNode, INode &lister, SNodeTMCache &tmCache, bool listerSkinned);
+// The same from the matrices it is made of: the LOD node's local matrix (to its parent) and its node matrix (world),
+// and the position, rotation and scale of the default transform of the node with the list.
+NLMISC::CMatrix lodNodeBasis(const NLMISC::CMatrix &lodLocal, const NLMISC::CMatrix &lodNodeTM, const NLMISC::CVector &listerScale,
+    const NLMISC::CQuat &listerRot, const NLMISC::CVector &listerPos, bool listerSkinned);
 
 // buildMRMParameters replication (appdata-driven).
 void buildMRMParameters(CSceneClass *node, NL3D::CMRMParameters &params);

@@ -324,10 +324,10 @@ void buildBaseMeshInterface(CMeshBase::CMeshBaseBuild &buildMesh, SMaxMeshBaseBu
 }
 
 void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
-                        const CMeshBase::CMeshBaseBuild &buildBaseMesh,
-                        const SMaxMeshBaseBuild &maxBaseBuild,
-                        INode &node, SNodeTMCache &tmCache, bool skinned,
-                        const NLMISC::CMatrix *morphFinalSpace)
+    const CMeshBase::CMeshBaseBuild &buildBaseMesh,
+    const SMaxMeshBaseBuild &maxBaseBuild,
+    INode &node, SNodeTMCache &tmCache, bool skinned,
+    const NLMISC::CMatrix *morphFinalSpace, const NLMISC::CMatrix *newBasis)
 {
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 
@@ -361,6 +361,10 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 		{
 			Matrix3M objectToLocal = objectTM * inverseM3(nodeTM);
 			convertMatrix(toExportSpace, objectToLocal);
+			// The basis of a LOD node: into the space of the node with the LOD list (reference
+			// export_mesh.cpp:725, `ToExportSpace = newBasis*ToExportSpace*finalSpace`)
+			if (newBasis)
+				toExportSpace = (*newBasis) * toExportSpace;
 			// Morph target: right-multiply the caller's finalSpace (reference
 			// export_mesh.cpp:725, `ToExportSpace = newBasis*ToExportSpace*finalSpace` with
 			// newBasis = Identity from createMeshBuild) — see the header comment.
@@ -579,6 +583,44 @@ void buildMeshInterface(const SEvalMesh &mesh, CMesh::CMeshBuild &buildMesh,
 	// Vertex program
 	buildMesh.MeshVertexProgram = nullptr;
 	// TODO: CMeshVPWindTree from the VPWT appdata; per-pixel-lighting VP from material shaders.
+}
+
+NLMISC::CMatrix lodNodeBasis(const NLMISC::CMatrix &lodLocal, const NLMISC::CMatrix &lodNodeTM, const NLMISC::CVector &listerScale,
+    const NLMISC::CQuat &listerRot, const NLMISC::CVector &listerPos, bool listerSkinned)
+{
+	// The parent matrix of the slot (reference export_mesh.cpp:283-297)
+	NLMISC::CMatrix parent;
+	if (listerSkinned)
+	{
+		parent = lodNodeTM;
+	}
+	else
+	{
+		// the default transform of the node with the list composed again as buildNeLMatrix does
+		// (export_mesh.cpp:53-63)
+		NLMISC::CMatrix scaleTM, rotTM, posTM;
+		scaleTM.identity();
+		scaleTM.scale(listerScale);
+		rotTM.identity();
+		rotTM.setRot(listerRot);
+		posTM.identity();
+		posTM.setPos(listerPos);
+		parent = posTM * rotTM * scaleTM;
+	}
+	// The LOD node's local matrix, as a matrix (export_mesh.cpp:1351-1354), into the parent (:1358)
+	return parent.inverted() * lodLocal;
+}
+
+NLMISC::CMatrix lodNodeBasis(INode &lodNode, INode &lister, SNodeTMCache &tmCache, bool listerSkinned)
+{
+	NLMISC::CMatrix lodLocal, lodNodeTM;
+	convertMatrix(lodLocal, getLocalMatrix(lodNode, tmCache));
+	convertMatrix(lodNodeTM, getNodeTM(&lodNode, tmCache));
+	// the default transform of the node with the list is that of its base (buildBaseMeshInterface)
+	NLMISC::CVector scale, pos;
+	NLMISC::CQuat rot;
+	decompMatrix(scale, rot, pos, getLocalMatrix(lister, tmCache));
+	return lodNodeBasis(lodLocal, lodNodeTM, scale, rot, pos, listerSkinned);
 }
 
 bool isCoarseMeshSlot(CSceneClass *node)

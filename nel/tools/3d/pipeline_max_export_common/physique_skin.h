@@ -69,6 +69,11 @@ const PIPELINE::MAX::TSClassId SCLASS_OSMODIFIER = 0x00000810;
 bool isPhysiqueModifier(PIPELINE::MAX::CSceneClass *mod);
 bool isSkinModifier(PIPELINE::MAX::CSceneClass *mod);
 
+/// Whether the modifiers of a node (those baseObjectOf gives) skin its mesh: a Skin or a Physique modifier, the two
+/// applyPhysiqueSkinning decodes. The one rule the shape build, the converter and the editor's view ask of a node,
+/// and of the node with a LOD list for the basis of its LOD nodes (MESHBUILD::lodNodeBasis).
+bool hasSkinModifier(const std::vector<PIPELINE::MAX::CSceneClass *> &mods);
+
 /// One resolved per-bone influence on a vertex (pre top-4 / normalize).
 struct SBoneWeight
 {
