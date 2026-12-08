@@ -1752,7 +1752,8 @@ void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 		emit viewportOptionsChanged();
 }
 
-void CMainWindow::setShowCounts(const std::vector<uint> &counts, const std::vector<uint> &hiddenInFile, const QStringList &notShown)
+void CMainWindow::setShowCounts(const std::vector<uint> &counts, const std::vector<uint> &hiddenInFile, const QStringList &notShown,
+    const std::vector<uint> &unresolved)
 {
 	m_ShowCounts = counts;
 	for (int i = 0; i < ShowCategoryCount; ++i)
@@ -1785,17 +1786,28 @@ void CMainWindow::setShowCounts(const std::vector<uint> &counts, const std::vect
 			m_ShowActions[i]->setToolTip(QString("%1. The open file has none.").arg(toolTip));
 			continue;
 		}
-		if (hidden == 0)
-			m_ShowActions[i]->setText(QString("%1\t(%2)").arg(text).arg(count));
-		else
-			m_ShowActions[i]->setText(QString("%1\t(%2, %3 hidden in the file)").arg(text).arg(count).arg(hidden));
-		m_ShowActions[i]->setToolTip(hidden == 0 ? toolTip
-		                                         : QString("%1. %2 of these %3 %4 hidden in the file and %5 hidden in the view: the eye of a node in the Scene "
-		                                                   "panel shows it, and Show All in the View, in the right-click menu of the Scene panel, shows all of them.")
-		                                               .arg(toolTip)
-		                                               .arg(hidden)
-		                                               .arg(count)
-		                                               .arg(hidden == 1 ? QString("is") : QString("are"), hidden == 1 ? QString("starts") : QString("start")));
+		// (and how many of them hold a name that names no node, or several: each has the problem mark)
+		const uint wrong = (size_t)i < unresolved.size() ? unresolved[i] : 0;
+		QString counted = QString::number(count);
+		if (hidden != 0)
+			counted += QString(", %1 hidden in the file").arg(hidden);
+		if (wrong != 0)
+			counted += QString(", %1 %2 no node").arg(wrong).arg(wrong == 1 ? QString("names") : QString("name"));
+		m_ShowActions[i]->setText(QString("%1\t(%2)").arg(text, counted));
+		QString tip = hidden == 0 ? toolTip
+		                          : QString("%1. %2 of these %3 %4 hidden in the file and %5 hidden in the view: the eye of a node in the Scene "
+		                                    "panel shows it, and Show All in the View, in the right-click menu of the Scene panel, shows all of them.")
+		                                .arg(toolTip)
+		                                .arg(hidden)
+		                                .arg(count)
+		                                .arg(hidden == 1 ? QString("is") : QString("are"), hidden == 1 ? QString("starts") : QString("start"));
+		if (wrong != 0)
+			tip += QString("%1 %2 of these %3 a name that names no node of the scene, or several: a red question mark is drawn on each, and the Node "
+			               "page says which name.")
+			           .arg(hidden == 0 ? QString(". ") : QString(" "))
+			           .arg(wrong)
+			           .arg(wrong == 1 ? QString("holds") : QString("hold"));
+		m_ShowActions[i]->setToolTip(tip);
 	}
 }
 

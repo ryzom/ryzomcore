@@ -3012,6 +3012,133 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheBones)
 	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
 }
 
+// Bone Scale References and Radial Normal Pivots of the view filter: a bone with a line to the node it takes its scale
+// from (the reference rig of the female skeleton, outside the walk from Bip01, placed by the walk of its own tree), a
+// bone whose name with the extension names several nodes with the red question mark, counted by the entry; the pivot of
+// the baobab with a line to the middle of the mesh that names it, picked
+TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheBoneScaleReferencesAndThePivots)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString skeleton = "stuff/fyros/agents/actors/female/animation/skeletons/fy_hof_skel_big.max";
+	const QString baobab = "stuff/fyros/decors/vegetations/fy_s1_baobab_a.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(skeleton, error)) << error.toStdString();
+	ASSERT_TRUE(f.Project.copyCorpusFile(baobab, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	CMainWindow *window = f.window();
+	CViewportCore &core = window->viewport()->core();
+
+	// the skeleton: its bones with a reference, the problems among them
+	ASSERT_TRUE(f.open(skeleton, error)) << error.toStdString();
+	{
+		NLMTLDOC::CDocument *doc = f.document();
+		IEditorScene *scene = f.controller()->activeScene();
+		uint withReference = 0, problems = 0;
+		for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+		{
+			const NLMTLDOC::SSceneNode *n = doc->sceneNode(id);
+			if (!(n->Helpers & NLMTLDOC::SceneHelperBoneScale))
+				continue;
+			++withReference;
+			EXPECT_NE(0u, scene->nodeShowCategories((quint32)id) & showBit(ShowBoneScale));
+			if (n->HelperProblems & NLMTLDOC::SceneHelperBoneScale)
+			{
+				++problems;
+				EXPECT_EQ(showBit(ShowBoneScale), scene->nodeUnresolvedCategories((quint32)id) & showBit(ShowBoneScale));
+				// (the Node page says which name)
+				bool said = false;
+				for (const NLMTLDOC::SNodePropProblem &problem : scene->nodePropProblems((quint32)id))
+					said = said || problem.Prop == NLSCENEPROPS::BoneScaleNameExt;
+				EXPECT_TRUE(said) << n->Name.toStdString();
+			}
+		}
+		ASSERT_GT(withReference, 50u);
+		ASSERT_GT(problems, 0u) << "the female skeleton has bones whose reference names two nodes";
+		std::cout << "[ INFO     ] " << withReference << " bones with a bone scale reference, " << problems << " of them naming no node or several" << std::endl;
+		EXPECT_TRUE(window->showAction(ShowBoneScale)->text().contains(QString("(%1").arg(withReference))) << window->showAction(ShowBoneScale)->text().toStdString();
+		EXPECT_TRUE(window->showAction(ShowBoneScale)->text().contains(QString("%1 name%2 no node").arg(problems).arg(problems == 1 ? "s" : ""))) << window->showAction(ShowBoneScale)->text().toStdString();
+		EXPECT_TRUE(window->showAction(ShowBoneScale)->toolTip().contains("do not read these")) << window->showAction(ShowBoneScale)->toolTip().toStdString();
+		uint markers = 0, marked = 0, linked = 0;
+		for (const SViewHelper &h : core.helpers().helpers())
+		{
+			if (h.Kind != HelperBoneScale)
+				continue;
+			++markers;
+			marked += h.Problem ? 1 : 0;
+			linked += !h.Problem && h.Links.size() == 1 ? 1 : 0;
+			if (!h.Problem && !h.Links.empty())
+				EXPECT_GT((h.Links[0] - h.Position).norm(), 0.f) << "the reference stands apart from its bone";
+		}
+		EXPECT_EQ(withReference, markers) << "a marker per bone with a reference";
+		EXPECT_EQ(problems, marked) << "the problem marks";
+		EXPECT_GT(linked, 0u) << "no reference node is placed (the walk of its own tree)";
+		window->showAction(ShowBoneScale)->trigger();
+		window->viewport()->core().frameAll();
+		f.settle(300);
+		const QImage withReferences = f.frame();
+		EXPECT_TRUE(withReferences.save(QString("%1/show_bone_scale.png").arg(reviewDisplayDir())));
+		EXPECT_GE(core.helpersDrawn().Helpers, markers - 1);
+		EXPECT_GT(core.helpersDrawn().Icons, 0u);
+		window->showExportedOnlyAction()->trigger();
+	}
+
+	// the baobab: its pivot Dummy01, named by the trunk, with a line to the middle of the shape of the trunk
+	ASSERT_TRUE(f.open(baobab, error)) << error.toStdString();
+	{
+		NLMTLDOC::CDocument *doc = f.document();
+		IEditorScene *scene = f.controller()->activeScene();
+		quint32 pivot = 0, trunk = 0;
+		for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+		{
+			if (doc->sceneNode(id)->Name == "Dummy01")
+				pivot = (quint32)id;
+			if (doc->sceneNode(id)->Name == "FY_S1_baobab_A")
+				trunk = (quint32)id;
+		}
+		ASSERT_NE(0u, pivot);
+		ASSERT_NE(0u, trunk);
+		EXPECT_NE(0u, doc->sceneNode(pivot)->Helpers & NLMTLDOC::SceneHelperPivot);
+		EXPECT_EQ(0u, doc->sceneNode(trunk)->Helpers & NLMTLDOC::SceneHelperPivot) << "the mesh that names a pivot has no mark of its own";
+		EXPECT_TRUE(window->showAction(ShowPivots)->text().endsWith("(1)")) << window->showAction(ShowPivots)->text().toStdString();
+		const SViewHelper *mark = nullptr;
+		for (const SViewHelper &h : core.helpers().helpers())
+			if (h.Kind == HelperPivot)
+				mark = &h;
+		ASSERT_TRUE(mark);
+		EXPECT_EQ(HelperViewNodeBase + pivot, mark->ViewNode);
+		ASSERT_EQ(1u, mark->Links.size());
+		// the middle of the shape of the trunk
+		const NLMTLDOC::SDocShape *shape = nullptr;
+		for (int s : doc->sceneNode(trunk)->Shapes)
+			if (doc->nodeOfShape(s) == trunk && doc->shapes()[s].Shape)
+				shape = &doc->shapes()[s];
+		ASSERT_TRUE(shape);
+		NLMISC::CAABBox box;
+		shape->Shape->getAABBox(box);
+		EXPECT_LT((mark->Links[0] - shape->WorldMatrix * box.getCenter()).norm(), 1e-3f);
+		window->showAction(ShowPivots)->trigger();
+		window->viewport()->core().frameAll();
+		f.settle(300);
+		const QImage withPivot = f.frame();
+		EXPECT_TRUE(withPivot.save(QString("%1/show_pivots.png").arg(reviewDisplayDir())));
+		EXPECT_EQ(1u, core.helpersDrawn().Helpers);
+		EXPECT_EQ(1u, core.helpersDrawn().Icons);
+		float x = 0.f, y = 0.f, depth = 0.f;
+		ASSERT_TRUE(core.helpers().project(mark->Position, x, y, depth));
+		f.controller()->selectNodes(std::vector<quint32>());
+		f.settle(100);
+		f.frame();
+		EXPECT_EQ(HelperViewNodeBase + pivot, core.helpers().pick((int)x, (int)y));
+		f.controller()->clickView(QPoint((int)x, (int)y));
+		ASSERT_EQ(1u, scene->selectedNodes().size());
+		EXPECT_EQ(pivot, scene->selectedNodes()[0]);
+	}
+}
+
 // The PACS primitives and the collision meshes of the view filter: a primitive is drawn as the game collides with it,
 // a collision mesh in the flat color of its kind and not with its material
 TEST(CUTMtledReviewDisplay, theViewFilterDrawsThePacsPrimitivesAndTheCollision)

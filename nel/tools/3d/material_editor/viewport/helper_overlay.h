@@ -98,6 +98,13 @@ enum THelperKind
 	/// The root of the skeleton: a bone with a ring around its mark.
 	HelperBoneRoot,
 	//@}
+	//! \name Markers of references by name (addMarker): the icon at the node that names or is named, its lines
+	//@{
+	/// A bone that takes its scale from another node: its icon at the bone, a line to that node.
+	HelperBoneScale,
+	/// The pivot of the radial normals of meshes: its icon at the pivot, a line to each mesh that names it.
+	HelperPivot,
+	//@}
 	HelperKindCount
 };
 
@@ -119,6 +126,10 @@ inline TShowCategory helperShowCategory(THelperKind kind)
 	case HelperBone:
 	case HelperBoneRoot:
 		return ShowBones;
+	case HelperBoneScale:
+		return ShowBoneScale;
+	case HelperPivot:
+		return ShowPivots;
 	case HelperKindCount:
 		break;
 	}
@@ -138,10 +149,14 @@ enum THelperIcon
 	HelperIconTarget,
 	/// A question mark: a helper that stands for a reference that resolves to nothing (SViewHelper::Problem).
 	HelperIconProblem,
+	/// A bone that takes its scale from another node: two arrows apart.
+	HelperIconBoneScale,
+	/// The pivot of radial normals: a dot with rays.
+	HelperIconPivot,
 	HelperIconCount
 };
 /// How many cells the icon picture is wide: a power of two that holds HelperIconCount (raise it with the icons).
-const uint HelperIconColumns = 8;
+const uint HelperIconColumns = 16;
 
 /// The icon of a marker kind.
 inline THelperIcon helperMarkerIcon(THelperKind kind)
@@ -152,6 +167,10 @@ inline THelperIcon helperMarkerIcon(THelperKind kind)
 		return HelperIconCamera;
 	case HelperTarget:
 		return HelperIconTarget;
+	case HelperBoneScale:
+		return HelperIconBoneScale;
+	case HelperPivot:
+		return HelperIconPivot;
 	default:
 		return HelperIconDummy;
 	}

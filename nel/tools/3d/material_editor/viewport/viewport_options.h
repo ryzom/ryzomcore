@@ -98,6 +98,12 @@ enum TShowCategory
 	/// The skeleton the skeleton export writes: the root named Bip01 and every node under it, a line from each bone to
 	/// each of its children (an overlay of the view).
 	ShowBones,
+	/// The bones that take their scale from another node (Bone Scale and its name extension): a line from the bone to
+	/// that node (an overlay of the view).
+	ShowBoneScale,
+	/// The pivots of the radial normals of the meshes (the four rows of a mesh that name a node): an icon at the pivot,
+	/// a line to each mesh that names it (an overlay of the view).
+	ShowPivots,
 	ShowCategoryCount
 };
 
@@ -108,8 +114,8 @@ const uint32 ShowExportedOnly = 1u << ShowExported;
 inline uint32 showBit(TShowCategory category) { return 1u << (uint)category; }
 
 /// The word of a category in the settings, the control endpoint and scripts ("exported", "other", "lights",
-/// "collision_exterior", "collision_interior", "pacs", "portals", "clusters", "cameras", "bones"), its entry in the Show
-/// menu, and what the entry says of itself.
+/// "collision_exterior", "collision_interior", "pacs", "portals", "clusters", "cameras", "bones", "bone_scale",
+/// "pivots"), its entry in the Show menu, and what the entry says of itself.
 const char *showCategoryName(TShowCategory category);
 const char *showCategoryText(TShowCategory category);
 const char *showCategoryToolTip(TShowCategory category);

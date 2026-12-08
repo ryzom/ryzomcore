@@ -134,7 +134,7 @@ bool SSceneNode::sameContent(const SSceneNode &o, QString *difference) const
 		what = "whether it is a light of the file";
 	else if (HelperProblem != o.HelperProblem)
 		what = QString("reason the view draws nothing for it ('%1' / '%2')").arg(HelperProblem, o.HelperProblem);
-	else if (Helpers != o.Helpers)
+	else if (Helpers != o.Helpers || HelperProblems != o.HelperProblems)
 		what = "markers the view draws on it";
 	if (what.isEmpty())
 		return true;

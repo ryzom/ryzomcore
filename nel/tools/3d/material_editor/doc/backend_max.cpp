@@ -1461,6 +1461,27 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 	for (size_t b = 0; b < m_SkeletonBones.size(); ++b)
 		if (m_SkeletonBones[b].Node != NoSceneNode && m_SkeletonBones[b].Node <= boneOf.size())
 			boneOf[m_SkeletonBones[b].Node - 1] = (sint32)b;
+	// the markers of the references by name: a bone with its bone scale reference, a pivot of radial normals; the node
+	// that holds a name that names no node or several has the problem mark of its category
+	std::vector<uint32> refMarkers(m_SceneNodeObjects.size(), 0), refProblems(m_SceneNodeObjects.size(), 0);
+	{
+		std::vector<NLSCENEPROPS::SNodeNameReference> refs;
+		boneScaleAndPivotReferences(refs);
+		for (const NLSCENEPROPS::SNodeNameReference &ref : refs)
+		{
+			const uint32 kind = ref.Prop == NLSCENEPROPS::BoneScaleNameExt ? (uint32)SceneHelperBoneScale : (uint32)SceneHelperPivot;
+			if (ref.Named.size() != 1)
+			{
+				refMarkers[ref.Node] |= kind;
+				refProblems[ref.Node] |= kind;
+			}
+			else
+			{
+				// (a bone at the bone, a pivot at the pivot)
+				refMarkers[kind == SceneHelperBoneScale ? ref.Node : ref.Named[0]] |= kind;
+			}
+		}
+	}
 
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{
@@ -1663,13 +1684,19 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 			s.Helpers |= m_SkeletonBones[boneOf[i]].Father < 0 ? (uint32)SceneHelperBoneRoot : (uint32)SceneHelperBone;
 		// the marker the view draws on a camera, a dummy and a target (readSceneHelpers places it: where the skeleton walk
 		// places a bone, else where MAXSCENE::getNodeTM does); one it cannot place says why
-		if (const uint32 marker = sceneHelperOfKind(s.Kind))
+		const uint32 placedMarkers = sceneHelperOfKind(s.Kind) | refMarkers[i];
+		if (placedMarkers)
 		{
 			std::string at;
-			if (boneOf[i] >= 0 || nodePlaceRead(*node, at))
-				s.Helpers |= marker;
+			if (boneOf[i] >= 0 || m_TreePlaces.count(s.Id) || nodePlaceRead(*node, at))
+			{
+				s.Helpers |= placedMarkers;
+				s.HelperProblems |= refProblems[i];
+			}
 			else
+			{
 				s.HelperProblem = markerUnplaced(at);
+			}
 		}
 
 		// what can take a material: the geometry and the shapes of this file
@@ -1706,9 +1733,10 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 
 void CMaxBackend::readSceneHelpers()
 {
-	// the markers of the nodes that are one by what their object is, each where MAXSCENE::getNodeTM places its node (the
-	// matrix the instance group, PACS primitive and zone exports place their nodes by); a node that function does not
-	// place has none (describeSceneNodes says why on the node)
+	// the markers of the nodes that are one by what their object is, each at the place of its node (where the skeleton walk
+	// places a bone, else where MAXSCENE::getNodeTM places it, the matrix the instance group, PACS primitive and zone
+	// exports place their nodes by, else where the walk of its own tree does); a node none of these places has none
+	// (describeSceneNodes says why on the node)
 	m_SceneHelpers.clear();
 	if (!m_Scene.Scene)
 		return;
@@ -1717,6 +1745,34 @@ void CMaxBackend::readSceneHelpers()
 	for (size_t b = 0; b < m_SkeletonBones.size(); ++b)
 		if (m_SkeletonBones[b].Node != NoSceneNode && m_SkeletonBones[b].Node <= boneOf.size())
 			boneOf[m_SkeletonBones[b].Node - 1] = (sint32)b;
+	// the place of each node: where the skeleton walk places a bone, else where getNodeTM does, else where the walk of its
+	// own tree does (m_TreePlaces)
+	std::vector<bool> placeOf(m_SceneNodeObjects.size(), false);
+	std::vector<NLMISC::CVector> places(m_SceneNodeObjects.size(), NLMISC::CVector::Null);
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+	{
+		INode *node = m_SceneNodeObjects[i];
+		if (!node)
+			continue;
+		std::string at;
+		std::map<TSceneNodeId, NLMISC::CVector>::const_iterator tree = m_TreePlaces.find((TSceneNodeId)i + 1);
+		if (boneOf[i] >= 0)
+		{
+			places[i] = m_SkeletonBones[boneOf[i]].Position;
+			placeOf[i] = true;
+		}
+		else if (nodePlaceRead(*node, at))
+		{
+			const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(node, tmCache);
+			places[i] = NLMISC::CVector(tm.m[3][0], tm.m[3][1], tm.m[3][2]);
+			placeOf[i] = true;
+		}
+		else if (tree != m_TreePlaces.end())
+		{
+			places[i] = tree->second;
+			placeOf[i] = true;
+		}
+	}
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{
 		INode *node = m_SceneNodeObjects[i];
@@ -1724,25 +1780,50 @@ void CMaxBackend::readSceneHelpers()
 		if (!node)
 			continue;
 		const uint32 marker = sceneHelperOfKind(kindOf(shownObject(*node), n && n->showsXRefObject()));
-		if (!marker)
+		if (!marker || !placeOf[i])
 			continue;
-		// (a node of the skeleton where the walk places it)
 		SSceneHelper helper;
 		helper.Node = (uint32)i + 1;
 		helper.Kind = marker;
-		if (boneOf[i] >= 0)
-		{
-			helper.Position = m_SkeletonBones[boneOf[i]].Position;
-		}
-		else
-		{
-			std::string at;
-			if (!nodePlaceRead(*node, at))
-				continue;
-			const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(node, tmCache);
-			helper.Position = NLMISC::CVector(tm.m[3][0], tm.m[3][1], tm.m[3][2]);
-		}
+		helper.Position = places[i];
 		m_SceneHelpers.push_back(helper);
+	}
+	// the references by name: a bone with a line to the node it takes its scale from, a pivot with a line to each mesh that
+	// names it (LinkNodes: the view draws it to the middle of the shape of the mesh); a name that names no node or several
+	// is the problem mark at the node that holds it
+	{
+		std::vector<NLSCENEPROPS::SNodeNameReference> refs;
+		boneScaleAndPivotReferences(refs);
+		std::map<std::pair<size_t, uint32>, size_t> markerOf;
+		for (const NLSCENEPROPS::SNodeNameReference &ref : refs)
+		{
+			const uint32 kind = ref.Prop == NLSCENEPROPS::BoneScaleNameExt ? (uint32)SceneHelperBoneScale : (uint32)SceneHelperPivot;
+			const bool problem = ref.Named.size() != 1;
+			const size_t at = (problem || kind == SceneHelperBoneScale) ? ref.Node : ref.Named[0];
+			if (at >= placeOf.size() || !placeOf[at])
+				continue;
+			// one marker per node and kind, a problem apart
+			const std::pair<size_t, uint32> key(at, problem ? kind | 0x80000000u : kind);
+			std::map<std::pair<size_t, uint32>, size_t>::const_iterator known = markerOf.find(key);
+			if (known == markerOf.end())
+			{
+				SSceneHelper helper;
+				helper.Node = (uint32)at + 1;
+				helper.Kind = kind;
+				helper.Position = places[at];
+				helper.Problem = problem;
+				known = markerOf.insert(std::make_pair(key, m_SceneHelpers.size())).first;
+				m_SceneHelpers.push_back(helper);
+			}
+			if (problem)
+				continue;
+			// (the node at the other end of the line, where it can be placed)
+			const size_t to = kind == SceneHelperBoneScale ? ref.Named[0] : ref.Node;
+			if (to >= placeOf.size() || !placeOf[to])
+				continue;
+			m_SceneHelpers[known->second].Links.push_back(places[to]);
+			m_SceneHelpers[known->second].LinkNodes.push_back((uint32)to + 1);
+		}
 	}
 	// the bones of the skeleton the skeleton export writes, each where the walk places it, with a line to each of its
 	// children
@@ -1789,6 +1870,70 @@ void CMaxBackend::readSkeleton()
 		b.Position = bone.WorldTM.getPos();
 		m_SkeletonBones.push_back(b);
 	}
+	// the trees outside it that hold a node getNodeTM does not place (a part of a biped that is not under Bip01): the same
+	// walk from the top node of each, for the places of their nodes
+	m_TreePlaces.clear();
+	std::set<TSceneNodeId> walked;
+	for (const SSkeletonBone &b : m_SkeletonBones)
+		walked.insert(b.Node);
+	std::set<INode *> tops;
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+	{
+		INode *node = m_SceneNodeObjects[i];
+		std::string at;
+		if (node && !walked.count((TSceneNodeId)i + 1) && !nodePlaceRead(*node, at))
+			tops.insert(SCENELIB::rootOf(node));
+	}
+	const bool biped = PMAX_RIG::looksLikeBipedFile(*m_Scene.Cd);
+	for (INode *top : tops)
+	{
+		std::map<const INode *, TSceneNodeId>::const_iterator topId = idOf.find(top);
+		if (!top || topId == idOf.end() || walked.count(topId->second))
+			continue;
+		std::vector<PMAX_RIG::Bone> tree;
+		std::set<std::string> nameSet;
+		PMAX_RIG::clearRigState();
+		// (a top node of the scene: its parent is the scene, whose world is the identity)
+		NLMISC::CMatrix identity;
+		identity.identity();
+		if (biped)
+		{
+			PMAX_RIG::walkNode(top, -1, identity, m_Scene.Scene->container(), tree, nameSet);
+			PMAX_RIG::patchFootstepsGround(tree);
+		}
+		else
+		{
+			PMAX_RIG::walkNodeMax(top, -1, identity, m_Scene.Scene->container(), tree, nameSet);
+		}
+		for (const PMAX_RIG::Bone &bone : tree)
+		{
+			std::map<const INode *, TSceneNodeId>::const_iterator id = idOf.find(bone.Node);
+			if (id != idOf.end())
+				m_TreePlaces[id->second] = bone.WorldTM.getPos();
+		}
+	}
+	PMAX_RIG::clearRigState();
+}
+
+void CMaxBackend::boneScaleAndPivotReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const
+{
+	std::vector<std::string> names;
+	std::vector<NODEPROPS::CMaxNodeProps> sources;
+	sources.reserve(m_SceneNodeObjects.size());
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+	{
+		sources.push_back(NODEPROPS::CMaxNodeProps(dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(m_SceneNodeObjects[i])));
+		names.push_back(m_SceneNodeObjects[i] ? SCENELIB::nodeName(*m_SceneNodeObjects[i]) : std::string());
+	}
+	std::vector<const NLSCENEPROPS::INodePropSource *> props;
+	for (size_t i = 0; i < sources.size(); ++i)
+		props.push_back(m_SceneNodeObjects[i] ? &sources[i] : nullptr);
+	std::vector<NLSCENEPROPS::SNodeNameReference> all;
+	NLSCENEPROPS::nodeNameReferences(names, props, all);
+	refs.clear();
+	for (const NLSCENEPROPS::SNodeNameReference &ref : all)
+		if (ref.Prop != NLSCENEPROPS::LodNames)
+			refs.push_back(ref);
 }
 
 void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes)
@@ -1876,6 +2021,20 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			            "this file.")
 			        .arg(parts),
 			    m_SkeletonSeveral));
+	}
+	// a bone scale reference or a radial normal pivot that names no node: said with the load, as the Node page says it (one
+	// that names several nodes is said above, with the other references by such a name)
+	{
+		std::vector<NLSCENEPROPS::SNodeNameReference> refs;
+		boneScaleAndPivotReferences(refs);
+		for (const NLSCENEPROPS::SNodeNameReference &ref : refs)
+		{
+			if (!ref.Named.empty() || ref.Node >= m_SceneNodeObjects.size() || !m_SceneNodeObjects[ref.Node])
+				continue;
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': %2 names '%3', and no node of the scene is named so.")
+			        .arg(fromUtf8(SCENELIB::nodeName(*m_SceneNodeObjects[ref.Node])), QString::fromUtf8(NLSCENEPROPS::nodePropDesc(ref.Prop).Caption), fromUtf8(ref.Name))));
+		}
 	}
 	for (size_t i = 0; i < result.SceneNodes.size(); ++i)
 	{

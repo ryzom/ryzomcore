@@ -170,6 +170,37 @@ void paintHelperIcons(std::vector<uint8> &rgba, uint cell)
 				painter.drawLine(QPointF(1.6 * unit, 8.0 * unit), QPointF(14.4 * unit, 8.0 * unit));
 			}
 		}
+		else if (kind == HelperIconBoneScale)
+		{
+			// two arrows pointing apart along the diagonal, with a small square at the middle
+			painter.setBrush(Qt::NoBrush);
+			for (int pass = 0; pass < 2; ++pass)
+			{
+				painter.setPen(pass == 0 ? QPen(rim, 3.0 * unit, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin) : QPen(fill, 1.3 * unit, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+				painter.drawLine(QPointF(2.4 * unit, 13.6 * unit), QPointF(13.6 * unit, 2.4 * unit));
+				painter.drawLine(QPointF(13.6 * unit, 2.4 * unit), QPointF(9.0 * unit, 2.4 * unit));
+				painter.drawLine(QPointF(13.6 * unit, 2.4 * unit), QPointF(13.6 * unit, 7.0 * unit));
+				painter.drawLine(QPointF(2.4 * unit, 13.6 * unit), QPointF(7.0 * unit, 13.6 * unit));
+				painter.drawLine(QPointF(2.4 * unit, 13.6 * unit), QPointF(2.4 * unit, 9.0 * unit));
+				painter.drawRect(QRectF(6.2 * unit, 6.2 * unit, 3.6 * unit, 3.6 * unit));
+			}
+		}
+		else if (kind == HelperIconPivot)
+		{
+			// a dot with eight rays: the normals point away from it
+			for (int ray = 0; ray < 8; ++ray)
+			{
+				const qreal angle = (qreal)ray * 3.14159265358979323846 / 4.0 + 3.14159265358979323846 / 8.0;
+				const QPointF from(8 * unit + 3.4 * unit * std::cos(angle), 8 * unit + 3.4 * unit * std::sin(angle));
+				const QPointF to(8 * unit + 7 * unit * std::cos(angle), 8 * unit + 7 * unit * std::sin(angle));
+				painter.setPen(QPen(rim, 2.6 * unit, Qt::SolidLine, Qt::RoundCap));
+				painter.drawLine(from, to);
+				painter.setPen(QPen(fill, 1.2 * unit, Qt::SolidLine, Qt::RoundCap));
+				painter.drawLine(from, to);
+			}
+			painter.setPen(rimPen);
+			painter.drawEllipse(QRectF(5.6 * unit, 5.6 * unit, 4.8 * unit, 4.8 * unit));
+		}
 		else if (kind == HelperIconProblem)
 		{
 			// a question mark on a disc

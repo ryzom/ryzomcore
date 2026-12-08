@@ -138,6 +138,8 @@ const SShowCategoryText s_ShowCategories[ShowCategoryCount] = {
 	{ "clusters",           "&Clusters",             "The clusters: the volumes an interior is divided into" },
 	{ "cameras",            "Cameras and &Dummies",  "An icon on every camera, dummy and target of the file: nodes the game does not draw, which a property of another node can name or an instance group place. They are drawn over the scene and are no part of what is exported" },
 	{ "bones",              "&Bones",                "The skeleton the skeleton export writes: the one node named Bip01 at any depth of the scene and every node under it, a line from each bone to each of its children and a mark at each joint, the root ringed in orange. They are drawn over the scene" },
+	{ "bone_scale",         "Bone Sc&ale References", "A line from every bone that takes its scale from another node (Bone Scale, with the extension of its name) to that node, in teal; a red question mark on a bone whose name with the extension names no node, or several. The export tools of this project do not read these: they are drawn as the file holds them" },
+	{ "pivots",             "Radial Nor&mal Pivots", "An icon on every node a mesh names as the pivot of its radial normals, with a line to each mesh that names it, in violet; a red question mark on a mesh whose pivot name names no node, or several. The export tools of this project do not read these: they are drawn as the file holds them" },
 };
 // clang-format on
 

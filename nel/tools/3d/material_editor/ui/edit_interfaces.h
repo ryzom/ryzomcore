@@ -523,6 +523,13 @@ public:
 		Q_UNUSED(node);
 		return 0;
 	}
+	/// The categories in which a node holds a reference by name that names no node of the scene, or several (the red
+	/// question mark of the view): the Show menu counts them. None by default.
+	virtual uint32 nodeUnresolvedCategories(quint32 node) const
+	{
+		Q_UNUSED(node);
+		return 0;
+	}
 	/// Why the view shows nothing of a category for a file of the kind of this scene, whatever the file holds of it, in
 	/// sentences for the user (in a file the .max converter made the node of a light does not carry the light, nor the
 	/// node of a PACS primitive its shape: the file keeps both in outputs it carries). Empty for a category the view

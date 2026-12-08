@@ -169,6 +169,7 @@ public:
 	quint32 nodeOfViewNode(quint32 viewNode) const override;
 	uint32 nodeShowCategories(quint32 node) const override;
 	uint32 nodeStartsHiddenCategories(quint32 node) const override;
+	uint32 nodeUnresolvedCategories(quint32 node) const override;
 	QString showCategoryNotShown(TShowCategory category) const override;
 	const NLMTLDOC::CNodePropValues *nodeProps(quint32 node) const override;
 	bool nodePropsEdited(quint32 node) const override;

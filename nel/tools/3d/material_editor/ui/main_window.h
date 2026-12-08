@@ -245,7 +245,8 @@ public:
 	/// in the view (ShowCategoryCount numbers each; none for no scene): the entries carry them. notShown: for a category
 	/// the view shows nothing of for the kind of file of the scene, why (IEditorScene::showCategoryNotShown; an entry
 	/// each, or none): its entry says so in place of a number, with the reason in its tooltip.
-	void setShowCounts(const std::vector<uint> &counts, const std::vector<uint> &hiddenInFile, const QStringList &notShown = QStringList());
+	void setShowCounts(const std::vector<uint> &counts, const std::vector<uint> &hiddenInFile, const QStringList &notShown = QStringList(),
+	    const std::vector<uint> &unresolved = std::vector<uint>());
 	QToolButton *surfaceButton() const { return m_SurfaceButton; }
 	QToolButton *texturesButton() const { return m_TexturesButton; }
 	QComboBox *textureSetCombo() const { return m_TextureSet; }

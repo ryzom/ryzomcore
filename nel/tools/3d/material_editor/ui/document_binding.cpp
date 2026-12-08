@@ -1164,6 +1164,8 @@ const SMarkerKind s_MarkerKinds[] = {
 	{ NLMTLDOC::SceneHelperTarget, HelperTarget, NLMISC::CRGBA(205, 210, 220) },
 	{ NLMTLDOC::SceneHelperBone, HelperBone, NLMISC::CRGBA(240, 228, 150) },
 	{ NLMTLDOC::SceneHelperBoneRoot, HelperBoneRoot, NLMISC::CRGBA(255, 150, 50) },
+	{ NLMTLDOC::SceneHelperBoneScale, HelperBoneScale, NLMISC::CRGBA(80, 205, 195) },
+	{ NLMTLDOC::SceneHelperPivot, HelperPivot, NLMISC::CRGBA(175, 125, 235) },
 };
 
 /// The categories of the view filter the markers of a mask are shown with
@@ -1252,6 +1254,13 @@ uint32 CDocumentBindingScene::nodeStartsHiddenCategories(quint32 node) const
 	if (n->Hidden)
 		categories |= helperCategories(*n);
 	return categories;
+}
+
+uint32 CDocumentBindingScene::nodeUnresolvedCategories(quint32 node) const
+{
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::SSceneNode *n = doc ? doc->sceneNode((NLMTLDOC::TSceneNodeId)node) : nullptr;
+	return n ? markerCategories(n->HelperProblems) : 0;
 }
 
 QString CDocumentBindingScene::showCategoryNotShown(TShowCategory category) const
@@ -1617,6 +1626,21 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 			helper.Kind = kind.Kind;
 			helper.Position = marker.Position;
 			helper.Links = marker.Links;
+			// (a line to a node that has a shape of its own goes to the middle of its shape: a mesh that names a pivot)
+			for (size_t l = 0; l < marker.LinkNodes.size() && l < helper.Links.size(); ++l)
+			{
+				const NLMTLDOC::SSceneNode *to = m_Document->sceneNode((NLMTLDOC::TSceneNodeId)marker.LinkNodes[l]);
+				for (size_t s = 0; to && s < to->Shapes.size(); ++s)
+				{
+					const int shape = to->Shapes[s];
+					if (shape < 0 || shape >= (int)m_Document->shapes().size() || !m_Document->shapes()[shape].Shape || m_Document->nodeOfShape(shape) != to->Id)
+						continue;
+					NLMISC::CAABBox box;
+					m_Document->shapes()[shape].Shape->getAABBox(box);
+					helper.Links[l] = m_Document->shapes()[shape].WorldMatrix * box.getCenter();
+					break;
+				}
+			}
 			helper.Problem = marker.Problem;
 			helper.Color = kind.Color;
 			helpers.push_back(helper);

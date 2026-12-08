@@ -110,7 +110,7 @@ TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 	EXPECT_EQ(123u, mask);
 	EXPECT_STREQ("portals", showCategoryName(ShowPortals));
 	EXPECT_STREQ("clusters", showCategoryName(ShowClusters));
-	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras, bones"), showCategoryNames());
+	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras, bones, bone_scale, pivots"), showCategoryNames());
 	EXPECT_EQ(123u, mask) << "a text with a word that is no category changes nothing";
 	EXPECT_FALSE(showMaskFromText("", mask, unknown)) << "an empty text is no choice";
 	EXPECT_FALSE(showMaskFromText("exported,none", mask, unknown)) << "none is the whole text or no word of it";
@@ -186,6 +186,31 @@ TEST(CUTMtledHelperOverlay, aMarkerHasItsIconAndItsLinks)
 	EXPECT_EQ(HelperIconDummy, helperMarkerIcon(HelperDummy));
 	EXPECT_EQ(HelperIconTarget, helperMarkerIcon(HelperTarget));
 	EXPECT_STREQ("cameras", showCategoryName(ShowCameras));
+	// the markers of references by name: each kind its category and its icon
+	EXPECT_EQ(ShowBoneScale, helperShowCategory(HelperBoneScale));
+	EXPECT_EQ(ShowPivots, helperShowCategory(HelperPivot));
+	EXPECT_EQ(HelperIconBoneScale, helperMarkerIcon(HelperBoneScale));
+	EXPECT_EQ(HelperIconPivot, helperMarkerIcon(HelperPivot));
+	EXPECT_STREQ("bone_scale", showCategoryName(ShowBoneScale));
+	EXPECT_STREQ("pivots", showCategoryName(ShowPivots));
+	{
+		// a pivot with a line to each of two meshes is its icon and two lines with their squares, picked on a line
+		SViewHelper pivot;
+		pivot.ViewNode = HelperViewNodeBase + 7;
+		pivot.Kind = HelperPivot;
+		pivot.Links.push_back(NLMISC::CVector(3.f, 0.f, 0.f));
+		pivot.Links.push_back(NLMISC::CVector(-3.f, 0.f, 0.f));
+		CHelperOverlay pivots;
+		pivots.setHelpers(std::vector<SViewHelper>(1, pivot));
+		pivots.setKindShown(HelperDummy, true);
+		pivots.build(camera.Matrix, camera.Frustum, 400, 400);
+		EXPECT_EQ(0u, pivots.counts().Helpers) << "a pivot is shown by its own kind";
+		pivots.setKindShown(HelperPivot, true);
+		pivots.build(camera.Matrix, camera.Frustum, 400, 400);
+		EXPECT_EQ(1u, pivots.counts().Icons);
+		EXPECT_EQ(10u, pivots.counts().Lines);
+		EXPECT_EQ(pivot.ViewNode, pivots.pick(160, 200)) << "on the line to the mesh 3 m to the left";
+	}
 }
 
 // A bone: a diamond at its joint and a line to each of its children, no icon, shown by its own kind; the root has a ring

@@ -128,7 +128,13 @@ enum TSceneHelperKind
 	/// A bone of the skeleton the skeleton export writes (PMAX_RIG::walkSkeleton): its joint, with lines to its children.
 	SceneHelperBone = 0x8,
 	/// The root of that skeleton (the one node named Bip01 of the scene, at any depth), drawn as a bone with a ring.
-	SceneHelperBoneRoot = 0x10
+	SceneHelperBoneRoot = 0x10,
+	/// A bone that takes its scale from another node (NLSCENEPROPS::BoneScaleNameExt): a line to that node; on a bone
+	/// whose name with the extension names no node or several, the problem mark.
+	SceneHelperBoneScale = 0x20,
+	/// A node a mesh names as the pivot of its radial normals (NLSCENEPROPS::RadialNormal28..31): a line to each mesh
+	/// that names it; on a mesh whose pivot name names no node or several, the problem mark.
+	SceneHelperPivot = 0x40
 };
 
 /// The marker of a node that is one by what its object is (a camera, a helper, a target); 0 for another kind.
@@ -146,6 +152,9 @@ struct SSceneHelper
 	uint32 Kind;
 	NLMISC::CVector Position;
 	std::vector<NLMISC::CVector> Links;
+	/// The node at the far end of each line, where it is one (empty, or as many as Links): the view draws a line to the
+	/// middle of the shape of a node that has one, else to the place in Links.
+	std::vector<uint32> LinkNodes;
 	bool Problem;
 
 	SSceneHelper()
@@ -254,6 +263,9 @@ struct SSceneNode
 	/// The markers the view draws on the node (a mask of TSceneHelperKind bits; 0: none): what a category of the view
 	/// filter counts and the eye of the node hides. Not set for a marker the view cannot place (HelperProblem says why).
 	uint32 Helpers;
+	/// Of Helpers, the markers that stand for a reference by name the node holds that names no node or several (the
+	/// problem mark): what the entry of their category counts as names that name no node.
+	uint32 HelperProblems;
 
 	SSceneNode()
 	    : Id(NoSceneNode)
@@ -269,6 +281,7 @@ struct SSceneNode
 	    , PropKinds(0)
 	    , FileLight(false)
 	    , Helpers(0)
+	    , HelperProblems(0)
 	{
 	}
 	/// The materials of the node: Material, or those of its primitives (in order, without repeats).

@@ -569,7 +569,7 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 	// what of the scene the view shows (the view filter), and how many of its nodes it draws now
 	CJsonValue drawn, inShow, viewNodes;
 	CJsonValue shownCategories = CJsonValue::array(), categories = CJsonValue::array();
-	std::vector<uint> categoryNodes(ShowCategoryCount, 0), categoryHidden(ShowCategoryCount, 0);
+	std::vector<uint> categoryNodes(ShowCategoryCount, 0), categoryHidden(ShowCategoryCount, 0), categoryUnresolved(ShowCategoryCount, 0);
 	QStringList categoryNotShown;
 	bool sceneShown = false;
 	if (CSessionController *controller = ctrl.controller())
@@ -583,10 +583,12 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 			for (quint32 node : scene->nodeIds())
 			{
 				const uint32 of = scene->nodeShowCategories(node), startHidden = scene->nodeStartsHiddenCategories(node);
+				const uint32 wrong = scene->nodeUnresolvedCategories(node);
 				for (int i = 0; i < ShowCategoryCount; ++i)
 				{
 					categoryNodes[i] += (of & showBit((TShowCategory)i)) ? 1 : 0;
 					categoryHidden[i] += (startHidden & showBit((TShowCategory)i)) ? 1 : 0;
+					categoryUnresolved[i] += (wrong & showBit((TShowCategory)i)) ? 1 : 0;
 				}
 			}
 		}
@@ -618,6 +620,7 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 		{
 			entry.set("nodes", (uint32)categoryNodes[i]);
 			entry.set("hidden_in_file", (uint32)categoryHidden[i]);
+			entry.set("unresolved", (uint32)categoryUnresolved[i]);
 			if (i < categoryNotShown.size() && !categoryNotShown[i].isEmpty())
 				entry.set("not_shown", windowJson(ctrl, categoryNotShown[i]));
 		}
@@ -781,14 +784,17 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "The display switches of the view, as View > Show (the view filter, also the Show button of the toolbar), View > Surfaces, View > Textures and "
 	    "View > Selection Outline set them (the settings keep them; nothing of the model changes). The view filter is a set of categories "
 	    "(show_categories lists them: name, text, shown, nodes, how many nodes of the scene shown are of it, and hidden_in_file, how many of "
-	    "those the file hides, which start hidden in the view until view.visibility shows them; not_shown, for a category the view shows nothing "
+	    "those the file hides, which start hidden in the view until view.visibility shows them; unresolved, how many of them hold a name that "
+	    "names no node or several (a red question mark in the view); not_shown, for a category the view shows nothing "
 	    "of for the kind of file of the scene, why: in a glTF converted from a .max file the node of a light does not carry the light, nor the node of a PACS primitive its shape): "
 	    "exported (what the game draws: "
 	    "the shapes the export writes), other (geometry the export writes no shape of: nodes flagged not to export), lights (an icon and the "
 	    "handles of its kind on every light node), collision_exterior and collision_interior (the collision meshes, in a flat color), pacs (the "
 	    "PACS primitives as the game collides with them), portals and clusters (each its own category: before, portals was both, and a caller that "
 	    "gives portals alone now gets the portals alone), cameras (an icon on every camera, dummy and target of a .max file), bones (the skeleton "
-	    "the skeleton export writes, from the one node named Bip01 of a .max file, at any depth: a mark at each joint, a line to each child, the root ringed). "
+	    "the skeleton export writes, from the one node named Bip01 of a .max file, at any depth: a mark at each joint, a line to each child, the root ringed), "
+	    "bone_scale (a line from a bone that takes its scale from another node to that node), pivots (an icon at the pivot of the radial "
+	    "normals of meshes, a line to each mesh that names it). "
 	    "shown sets the "
 	    "categories themselves; show sets a "
 	    "preset, exported (the exported shapes alone) or everything (every category), and answers the preset in force or custom. The lights "
