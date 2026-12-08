@@ -1121,6 +1121,15 @@ static bool sampleBipedSubtree(INode &root, CSceneClassContainer *ssc, SBipedSam
 {
 	using namespace PMAX_RIG;
 
+	// The walked world matrix of the parent of a COM the walk starts from, when that parent is a node of the scene
+	// rather than the scene root: the track of that COM is taken against it when the biped stores no link pair (below).
+	// Taken before the figure walk, as its own walk clears the rig state that walk fills.
+	INode *sceneRoot = ssc->scene()->rootNode();
+	NLMISC::CMatrix rootParentWorld;
+	rootParentWorld.identity();
+	if (isBipedComNode(&root) && root.parent() && root.parent() != sceneRoot)
+		rootParentWorld = skeletonParentWorld(&root, ssc, true);
+
 	// figure-time walk (fills g_bipedRigs and per-bone figure world transforms)
 	g_bipedRigs.clear();
 	g_rig = nullptr;
@@ -1194,10 +1203,23 @@ static bool sampleBipedSubtree(INode &root, CSceneClassContainer *ssc, SBipedSam
 			// with the exported quat = the conjugate of L's rotation. Fallback: the figure
 			// attach from the walked WorldTMs (position-close on figure-consistent files)
 			// when the chunk pair is missing.
-			if (PMAX_RIG::isBipedComNode(node) && parent)
+			// The COM the walk starts from is linked the same way when its parent is a node of the
+			// scene rather than the scene root (an animated skeleton attached under a mount, its
+			// Bip01 under the mount's node): the reference takes the track of every biped node
+			// against its parent (getLocalMatrix: the node's TM times the inverse of its parent's,
+			// export_anim.cpp overSampleBipedAnimation, export_misc.cpp), whether or not the
+			// parent is in the animation; a COM at the top of the scene has the scene root, whose
+			// TM is the identity, as parent, and keeps its world TM. Without the stored pair, the
+			// track is the COM's walked TM against its parent's: the walk places a COM at the
+			// world TM of its figure record whatever matrix it starts from, so its walked TM is a
+			// world TM, and so is that of a parent in the walk; the parent of the COM the walk
+			// starts from is outside it, and its world TM is the one a walk from the node at the
+			// top of the scene that holds it gives it (rootParentWorld, skeletonParentWorld).
+			const bool walkRoot = node == &root;
+			if (PMAX_RIG::isBipedComNode(node) && parent && parent != sceneRoot)
 			{
 				std::map<INode *, size_t>::const_iterator bi = boneOf.find(node), pi = boneOf.find(parent);
-				if (bi != boneOf.end() && pi != boneOf.end())
+				if (bi != boneOf.end() && (pi != boneOf.end() || walkRoot))
 				{
 					const PMAX_RIG::SBipedRig *rig = nullptr;
 					CSceneClass *sys = PMAX_RIG::bipedSystemOfCtrl(dynamic_cast<CReferenceMaker *>(node->getReference(0)));
@@ -1214,7 +1236,8 @@ static bool sampleBipedSubtree(INode &root, CSceneClassContainer *ssc, SBipedSam
 					}
 					else
 					{
-						NLMISC::CMatrix loc = bones[pi->second].WorldTM.inverted() * bones[bi->second].WorldTM;
+						const NLMISC::CMatrix &parentWorld = pi != boneOf.end() ? bones[pi->second].WorldTM : rootParentWorld;
+						NLMISC::CMatrix loc = parentWorld.inverted() * bones[bi->second].WorldTM;
 						out.Rot[node].push_back(loc.getRot());
 						out.Pos[node].push_back(loc.getPos());
 					}
