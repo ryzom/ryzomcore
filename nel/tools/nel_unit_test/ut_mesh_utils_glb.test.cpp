@@ -987,13 +987,13 @@ TEST_F(CUTMeshUtilsGlb, AViewOutsideItsBufferIsRefused)
 	m_Scratch.write("views/" + NLMISC::CFile::getFilename(gltf), edited);
 	std::string err;
 	EXPECT_EQ(EXIT_FAILURE, exportCaptured(exportSettings(gltf, m_Scratch.dir() + "out_views/"), err));
-	EXPECT_NE(std::string::npos, err.find("bufferView out of range")) << err;
+	EXPECT_NE(std::string::npos, err.find("byteOffset is -8, and a view lies inside its buffer")) << err;
 	const std::string otherBuffer = text.substr(0, views)
 	    + std::regex_replace(text.substr(views, end - views), std::regex("\"buffer\":0"), std::string("\"buffer\":7")) + text.substr(end);
 	ASSERT_NE(text, otherBuffer);
 	m_Scratch.write("views/" + NLMISC::CFile::getFilename(gltf), otherBuffer);
 	EXPECT_EQ(EXIT_FAILURE, exportCaptured(exportSettings(gltf, m_Scratch.dir() + "out_other/"), err));
-	EXPECT_NE(std::string::npos, err.find("bufferView of a buffer the file has not")) << err;
+	EXPECT_NE(std::string::npos, err.find("buffer is 7, and the buffers of the file are 1")) << err;
 }
 
 TEST_F(CUTMeshUtilsGlb, AnAccessorOfMoreElementsThanItsViewHoldsIsRefused)
@@ -1003,12 +1003,14 @@ TEST_F(CUTMeshUtilsGlb, AnAccessorOfMoreElementsThanItsViewHoldsIsRefused)
 	const std::string gltf = meshSample(m_Scratch, "count", text);
 	if (gltf.empty())
 		GTEST_SKIP() << "NEL_GLTF_SAMPLE_DIR is not set (the glTF files of the .max converter)";
-	const std::string edited = std::regex_replace(text, std::regex("\"count\":[0-9]+"), std::string("\"count\":4611686018427387904"));
+	// (the most a count can be, far beyond what a view of the file holds)
+	const std::string edited = std::regex_replace(text, std::regex("\"count\":[0-9]+"), std::string("\"count\":4294967295"));
 	ASSERT_NE(text, edited);
 	m_Scratch.write("count/" + NLMISC::CFile::getFilename(gltf), edited);
 	std::string err;
 	EXPECT_EQ(EXIT_FAILURE, exportCaptured(exportSettings(gltf, m_Scratch.dir() + "out_count/"), err));
-	EXPECT_NE(std::string::npos, err.find("bufferView out of range")) << err;
+	EXPECT_NE(std::string::npos, err.find("count is 4294967295, and the ")) << err;
+	EXPECT_NE(std::string::npos, err.find("bytes at most")) << err;
 }
 
 /* end of file */

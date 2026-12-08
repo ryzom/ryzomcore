@@ -586,8 +586,10 @@ TEST_F(CUTMaxShapeLodCorpus, TheExactNormalsOfAPrimitiveHaveTheCountOfItsPositio
 		output.clear();
 		EXPECT_NE(0, NLUTPIPELINE::runProgram(PMB_MESH_EXPORT, "-d \"" + outDir + "\" \"" + gltfDir + file + "\"", output)) << output;
 		EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + NLMISC::toLowerAscii(scene.Lister) + ".shape")) << "a shape built with normals of another count than the positions";
-		EXPECT_NE(std::string::npos, output.find("the shape of the node '" + scene.Lister + "' cannot be built")) << output;
+		// (the reader refuses the file where it takes the counts, before any shape is built)
+		EXPECT_NE(std::string::npos, output.find("the node '" + scene.Lister + "': meshes[")) << output;
 		EXPECT_NE(std::string::npos, output.find("the attributes of a primitive have one count")) << output;
+		EXPECT_NE(std::string::npos, output.find("Nothing of the file is written")) << output;
 		if (!withNormal)
 		{
 			EXPECT_NE(std::string::npos, output.find("nel_normals")) << output;
@@ -982,6 +984,16 @@ TEST_F(CUTMaxShapeLodCorpus, TheBuildRefusesALodLevelOfAFileOfAnEarlierLayout)
 		}
 		std::string text;
 		variant.Json.write(text);
+		if (!variants[v].WithLodMesh)
+		{
+			// a node without a mesh has no "mesh" member, as the converter writes it (a member that is there is an index of
+			// the meshes of the file)
+			const std::string members[2] = { ",\"mesh\":null", "\"mesh\":null," };
+			for (const std::string &member : members)
+				for (std::string::size_type at = text.find(member); at != std::string::npos; at = text.find(member))
+					text.erase(at, member.size());
+			ASSERT_EQ(std::string::npos, text.find("\"mesh\":null")) << "the mesh of the LOD node is taken out of the file";
+		}
 		scratch.write("gltf/" + std::string(variants[v].File), text);
 		const std::string outDir = scratch.mkdir(NLMISC::toString("out%u", v));
 		output.clear();
