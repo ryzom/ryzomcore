@@ -21,6 +21,7 @@
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h> 
 #include <nel/3d/mesh_mrm_skinned.h> 
+#include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/scene.h> 
 #include <nel/3d/register_3d.h>
 #include <nel/misc/app_context.h>
@@ -82,15 +83,30 @@ const CIndexBuffer *getRdrPassPrimitiveBlock(const CMeshMRMSkinnedGeom *mesh, ui
 
 // ***************************************************************************
 
+// Says what the OBJ file of a mesh without normals or without texture coordinates has in their place
+void sayMissing(const std::string &filename, const CVertexBuffer &vertexBuffer)
+{
+	if (!(vertexBuffer.getVertexFormat() & CVertexBuffer::NormalFlag))
+		cout << "Note : " << filename << ".obj: the mesh has no normals, written as 0 0 0" << endl;
+	if (!(vertexBuffer.getVertexFormat() & CVertexBuffer::TexCoord0Flag))
+		cout << "Note : " << filename << ".obj: the mesh has no texture coordinates, written as 0 0" << endl;
+}
+
+// ***************************************************************************
+
 bool ProcessMeshMRMSkinned(const std::string &filename, IShape *shapeMesh);
 bool ProcessMeshMRM(const std::string &filename, IShape *shapeMesh);
 bool ProcessMesh(const std::string &filename, IShape *shapeMesh);
+bool ProcessMeshMultiLod(const std::string &filename, IShape *shapeMesh);
+bool ProcessMeshMRMGeom(const std::string &filename, CMeshMRMGeom *meshIn);
+bool ProcessMeshGeom(const std::string &filename, const CMeshGeom *meshIn);
 
 int main(int argc, char* argv[])
 {
 	if (argc < 2)
 	{
 		cout << "Syntax : shape2obj <NeL .shape file>" << endl;
+		cout << "Writes <file>.obj; of a multi-LOD shape its first level, and each further level as <file>.lod<N>.obj" << endl;
 
 		return 1;
 	}
@@ -129,8 +145,42 @@ int main(int argc, char* argv[])
 	if (ProcessMeshMRMSkinned(filename, shapeMesh)) return 0;
 	if (ProcessMeshMRM(filename, shapeMesh)) return 0;
 	if (ProcessMesh(filename, shapeMesh)) return 0;
+	if (ProcessMeshMultiLod(filename, shapeMesh)) return 0;
 
 	return 1;
+}
+
+// A multi-LOD shape: each level is written as a mesh of its own, the first (the most detailed) as <file>.obj and
+// the level N after it as <file>.lod<N>.obj. False when the shape is of another class, or a level is of a kind
+// that is not written.
+bool ProcessMeshMultiLod(const std::string &filename, IShape *shapeMesh)
+{
+	CMeshMultiLod *mesh = dynamic_cast<CMeshMultiLod*>(shapeMesh);
+
+	if (!mesh) return false;
+
+	bool ok = mesh->getNumSlotMesh() > 0;
+	for (uint slot = 0; slot < mesh->getNumSlotMesh(); ++slot)
+	{
+		bool coarse = false;
+		IMeshGeom *geom = mesh->getSlotMesh(slot, coarse);
+		const std::string name = slot == 0 ? filename : filename + ".lod" + toString(slot);
+		if (!geom)
+		{
+			cout << "Error : level " << slot << " of the multi-LOD shape has no mesh" << endl;
+			ok = false;
+		}
+		else if (CMeshMRMGeom *mrm = dynamic_cast<CMeshMRMGeom *>(geom))
+			ok = ProcessMeshMRMGeom(name, mrm) && ok;
+		else if (CMeshGeom *plain = dynamic_cast<CMeshGeom*>(geom))
+			ok = ProcessMeshGeom(name, plain) && ok;
+		else
+		{
+			cout << "Error : level " << slot << " of the multi-LOD shape is of a kind that is not written" << endl;
+			ok = false;
+		}
+	}
+	return ok;
 }
 
 bool ProcessMeshMRMSkinned(const std::string &filename, IShape *shapeMesh)
@@ -147,6 +197,7 @@ bool ProcessMeshMRMSkinned(const std::string &filename, IShape *shapeMesh)
 	meshIn->getSkinWeights(skinWeights);
 	CVertexBuffer vertexBuffer;
 	meshIn->getVertexBuffer(vertexBuffer);
+	sayMissing(filename, vertexBuffer);
 
 	CVertexBufferRead vba;
 	vertexBuffer.lock (vba);
@@ -224,8 +275,9 @@ bool ProcessMeshMRMSkinned(const std::string &filename, IShape *shapeMesh)
 			CVertex shadowVert;
 			CUV uv;
 			shadowVert.vertex = *(CVector*)vba.getVertexCoordPointer(i);
-			shadowVert.normal = *(CVector*)vba.getNormalCoordPointer(i);
-			shadowVert.uv = *(CUV*)vba.getTexCoordPointer(i);
+			// (a mesh without normals, as a coarse mesh is, or without texture coordinates has zeros there)
+			shadowVert.normal = (vertexBuffer.getVertexFormat() & CVertexBuffer::NormalFlag) ? *(CVector*)vba.getNormalCoordPointer(i) : CVector::Null;
+			shadowVert.uv = (vertexBuffer.getVertexFormat() & CVertexBuffer::TexCoord0Flag) ? *(CUV*)vba.getTexCoordPointer(i) : CUV(0.f, 0.f);
 /*
 			// Select the best Matrix.
 			CMesh::CSkinWeight		sw= skinWeights[i];
@@ -342,12 +394,16 @@ bool ProcessMeshMRM(const std::string &filename, IShape *shapeMesh)
 
 	if (!mesh) return false;
 
-	COFile ofile;
+	return ProcessMeshMRMGeom(filename, (CMeshMRMGeom*)&mesh->getMeshGeom());
+}
 
-	CMeshMRMGeom* meshIn = (CMeshMRMGeom*)&mesh->getMeshGeom();
+bool ProcessMeshMRMGeom(const std::string &filename, CMeshMRMGeom *meshIn)
+{
+	COFile ofile;
 
 	std::vector<CMesh::CSkinWeight>	skinWeights = meshIn->getSkinWeights();
 	CVertexBuffer vertexBuffer = meshIn->getVertexBuffer();
+	sayMissing(filename, vertexBuffer);
 
 	CVertexBufferRead vba;
 	vertexBuffer.lock (vba);
@@ -364,8 +420,9 @@ bool ProcessMeshMRM(const std::string &filename, IShape *shapeMesh)
 
 	// **** First, for the best lod indicate what vertex is used or not. Also index geomorphs to know what real vertex is used
 	vector<sint>		vertexUsed;
-	// -1 means "not used"
-	vertexUsed.resize(skinWeights.size(), -1);
+	// -1 means "not used" (one per vertex of the buffer: a mesh without skinning, as a level of a multi-LOD
+	// shape is, has no skin weights to count them by)
+	vertexUsed.resize(vertexBuffer.getNumVertices(), -1);
 	// Parse all triangles.
 	for(i=0;i<meshIn->getNbRdrPass(lodId); ++i)
 	{
@@ -425,8 +482,9 @@ bool ProcessMeshMRM(const std::string &filename, IShape *shapeMesh)
 			CVertex shadowVert;
 			CUV uv;
 			shadowVert.vertex = *(CVector*)vba.getVertexCoordPointer(i);
-			shadowVert.normal = *(CVector*)vba.getNormalCoordPointer(i);
-			shadowVert.uv = *(CUV*)vba.getTexCoordPointer(i);
+			// (a mesh without normals, as a coarse mesh is, or without texture coordinates has zeros there)
+			shadowVert.normal = (vertexBuffer.getVertexFormat() & CVertexBuffer::NormalFlag) ? *(CVector*)vba.getNormalCoordPointer(i) : CVector::Null;
+			shadowVert.uv = (vertexBuffer.getVertexFormat() & CVertexBuffer::TexCoord0Flag) ? *(CUV*)vba.getTexCoordPointer(i) : CUV(0.f, 0.f);
 /*
 			// Select the best Matrix.
 			CMesh::CSkinWeight		sw= skinWeights[i];
@@ -544,11 +602,15 @@ bool ProcessMesh(const std::string &filename, IShape *shapeMesh)
 
 	if (!mesh) return false;
 
+	return ProcessMeshGeom(filename, &mesh->getMeshGeom());
+}
+
+bool ProcessMeshGeom(const std::string &filename, const CMeshGeom *meshIn)
+{
 	COFile ofile;
 
-	const CMeshGeom *meshIn = &mesh->getMeshGeom();
-
 	CVertexBuffer vertexBuffer = meshIn->getVertexBuffer();
+	sayMissing(filename, vertexBuffer);
 
 	CVertexBufferRead vba;
 	vertexBuffer.lock (vba);
@@ -604,8 +666,9 @@ bool ProcessMesh(const std::string &filename, IShape *shapeMesh)
 			CVertex shadowVert;
 			CUV uv;
 			shadowVert.vertex = *(CVector*)vba.getVertexCoordPointer(i);
-			shadowVert.normal = *(CVector*)vba.getNormalCoordPointer(i);
-			shadowVert.uv = *(CUV*)vba.getTexCoordPointer(i);
+			// (a mesh without normals, as a coarse mesh is, or without texture coordinates has zeros there)
+			shadowVert.normal = (vertexBuffer.getVertexFormat() & CVertexBuffer::NormalFlag) ? *(CVector*)vba.getNormalCoordPointer(i) : CVector::Null;
+			shadowVert.uv = (vertexBuffer.getVertexFormat() & CVertexBuffer::TexCoord0Flag) ? *(CUV*)vba.getTexCoordPointer(i) : CUV(0.f, 0.f);
 
 			// Append
 			uint	index= shadowVertices.size();

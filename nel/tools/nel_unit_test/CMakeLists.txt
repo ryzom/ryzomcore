@@ -293,6 +293,11 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             NEL_REPO_SOURCE="${CMAKE_SOURCE_DIR}/"
     )
 endif ()
+# shape2obj on the multi-LOD shapes of the in-memory build (without it that test is skipped)
+if (TARGET nel_max_shape_build_test AND TARGET shape2obj)
+    add_dependencies(nel_max_shape_build_test shape2obj)
+    target_compile_definitions(nel_max_shape_build_test PRIVATE PMB_SHAPE2OBJ="$<TARGET_FILE:shape2obj>")
+endif ()
 
 # The import / build / export steps of the assimp route (tool library)
 require_test_target(nel_mesh_utils_test mesh_utils "WITH_ASSIMP (with the 3D tools)" "${NL_UT_ASSIMP}" "the tests of the assimp route")

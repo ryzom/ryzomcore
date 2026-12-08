@@ -820,6 +820,83 @@ TEST_F(CUTMaxShapeCorpus, TheSlotsOfAMultiLodShapeHaveTheMaterialsOfTheirNodes)
 	freeScene(lm);
 }
 
+// shape2obj writes each level of a multi-LOD shape, the first as <file>.obj and the level N after it as
+// <file>.lod<N>.obj, each with the faces of its mesh; a coarse mesh, which has no normals, is written too and the tool
+// says what it writes in their place. (A level may be an MRM mesh, written with its most detailed step; no multi-LOD
+// shape of the corpus nor of the shipped shapes has one.)
+TEST_F(CUTMaxShapeCorpus, Shape2ObjWritesTheLevelsOfAMultiLodShape)
+{
+#ifndef PMB_SHAPE2OBJ
+	GTEST_SKIP() << "shape2obj is not built with these tests";
+#else
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	CScratchDir scratch("max_shape_build_shape2obj");
+	// (the faces shape2obj writes of a level: the render passes of the first matrix block of a plain mesh, those of
+	// the last step of an MRM mesh)
+	const auto facesOf = [](NL3D::IMeshGeom *geom) {
+		uint faces = 0;
+		if (NL3D::CMeshMRMGeom *mrm = dynamic_cast<NL3D::CMeshMRMGeom *>(geom))
+		{
+			const uint lod = mrm->getNbLod() - 1;
+			for (uint p = 0; p < mrm->getNbRdrPass(lod); ++p)
+				faces += mrm->getRdrPassPrimitiveBlock(lod, p).getNumIndexes() / 3;
+		}
+		else if (NL3D::CMeshGeom *plain = dynamic_cast<NL3D::CMeshGeom *>(geom))
+		{
+			for (uint p = 0; p < plain->getNbRdrPass(0); ++p)
+				faces += plain->getRdrPassPrimitiveBlock(0, p).getNumIndexes() / 3;
+		}
+		return faces;
+	};
+	uint levels = 0, coarseLevels = 0;
+	const char *files[] = { CORPUS_MULTI_LOD, "stuff/fyros/decors/vegetations/fy_s2_papaleaf_a.max" };
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + files[f], lm));
+		MAXSHAPE::SSceneShapes shapes;
+		MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+		for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+		{
+			NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shapes.Shapes[i].Shape);
+			if (!ml)
+				continue;
+			const std::string path = scratch.dir() + NLMISC::toString("file%u_shape%u.shape", (uint)f, (uint)i);
+			std::string err, output;
+			ASSERT_TRUE(NLGLTF::writeShapeExportFile(ml, path, &err)) << err;
+			EXPECT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE2OBJ, "\"" + path + "\"", output)) << output;
+			for (uint slot = 0; slot < ml->getNumSlotMesh(); ++slot)
+			{
+				bool coarse = false;
+				NL3D::IMeshGeom *geom = ml->getSlotMesh(slot, coarse);
+				const std::string obj = slot == 0 ? path + ".obj" : path + NLMISC::toString(".lod%u.obj", slot);
+				ASSERT_TRUE(NLMISC::CFile::fileExists(obj)) << obj << " is not written: " << output;
+				NLMISC::CIFile in;
+				ASSERT_TRUE(in.open(obj, true));
+				uint faces = 0;
+				char line[1024];
+				while (!in.eof())
+				{
+					in.getline(line, sizeof(line));
+					faces += line[0] == 'f' && line[1] == ' ' ? 1 : 0;
+				}
+				EXPECT_GT(faces, 0u) << obj;
+				EXPECT_EQ(facesOf(geom), faces) << obj;
+				// (a coarse mesh has no normals: the tool says what it writes in their place)
+				if (coarse)
+					EXPECT_NE(std::string::npos, output.find(obj + ": the mesh has no normals, written as 0 0 0")) << output;
+				++levels;
+				coarseLevels += coarse ? 1 : 0;
+			}
+		}
+		freeScene(lm);
+	}
+	EXPECT_GT(levels, 2u);
+	EXPECT_GT(coarseLevels, 0u) << "no level is a coarse mesh: the test lost a part of its point";
+#endif
+}
+
 // The glTF the converter writes of a .max file: every node of the scene is a node of the glTF, in the order of the
 // file, and carries in its nel_props what the node stores: for every node and every row of the property table the
 // glTF reader gives what the .max reader gives, stored or not, and so the same value in effect
