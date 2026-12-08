@@ -59,6 +59,13 @@ int nelCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPE
 /// the file could not be read.
 int layoutCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
 
+/// --mtl-convert-census: print the census lines of what a NeL Material made over a Standard material is
+/// stored as (lines "V "): the chunks, references and parameter blocks of every NeL Material with the header
+/// of each record, where its parts are stored, the definition of the script and its class entry, and what
+/// uses a Standard material that is under no NeL Material. Returns 0, or 1 when the file could not be read.
+/// convert_census.cpp
+int convertCensus(const std::string &maxFile, PIPELINE::MAX::CStorageOleIn &in, PIPELINE::MAX::CSceneClassRegistry *reg, bool verbose);
+
 /// --object-dump: print the streams, the directories, the stored script definitions and every object
 /// of a file with its chunks, application data entries and references, as text for comparing two saves
 /// (--verbose: every byte of a chunk instead of its first 40). Returns 0, or 1 when the file could not

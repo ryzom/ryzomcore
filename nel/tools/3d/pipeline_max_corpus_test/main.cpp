@@ -2449,6 +2449,7 @@ int main(int argc, char **argv)
 	bool doMtlCensus = false;
 	bool doNelCensus = false;
 	bool doLayoutCensus = false;
+	bool doConvertCensus = false;
 	bool doObjectDump = false;
 	bool doTextCensus = false;
 	bool doAppDataStructural = false;
@@ -2488,6 +2489,7 @@ int main(int argc, char **argv)
 		else if (a == "--mtl-census") doMtlCensus = true;
 		else if (a == "--nel-census") doNelCensus = true;
 		else if (a == "--layout-census") doLayoutCensus = true;
+		else if (a == "--mtl-convert-census") doConvertCensus = true;
 		else if (a == "--object-dump") doObjectDump = true;
 		else if (a == "--text-census") doTextCensus = true;
 		else if (a == "--appdata-structural-test") doAppDataStructural = true;
@@ -2566,6 +2568,8 @@ int main(int argc, char **argv)
 		return nelCensus(maxFile, in, &reg, verbose);
 	if (doLayoutCensus)
 		return layoutCensus(maxFile, in, &reg, verbose);
+	if (doConvertCensus)
+		return convertCensus(maxFile, in, &reg, verbose);
 	if (doObjectDump)
 		return objectDump(maxFile, in, &reg, verbose);
 	if (doTextCensus)

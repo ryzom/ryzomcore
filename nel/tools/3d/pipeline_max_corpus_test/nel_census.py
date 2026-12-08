@@ -27,7 +27,7 @@ SKIP_CODE = 77
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 EXAMPLES = 4
 # mode: the flag of pipeline_max_corpus_test and the prefix of its lines
-MODES = {'nel': ('--nel-census', 'N '), 'layout': ('--layout-census', 'L '), 'appdata': ('--appdata-structural-test', 'A '), 'objects': ('--nel-object-test', 'O '), 'clone': ('--nel-clone-test', 'K '), 'text': ('--text-census', 'X ')}
+MODES = {'nel': ('--nel-census', 'N '), 'layout': ('--layout-census', 'L '), 'appdata': ('--appdata-structural-test', 'A '), 'objects': ('--nel-object-test', 'O '), 'clone': ('--nel-clone-test', 'K '), 'text': ('--text-census', 'X '), 'convert': ('--mtl-convert-census', 'V ')}
 
 
 def list_max(root):
@@ -63,7 +63,7 @@ def main():
 	ap.add_argument('--out', required=True)
 	ap.add_argument('--match', default='')
 	ap.add_argument('--limit', type=int, default=0)
-	ap.add_argument('--mode', default='nel', choices=sorted(MODES), help='nel: --nel-census (lines "N "); layout: --layout-census (lines "L "); appdata: --appdata-structural-test (lines "A "); objects: --nel-object-test (lines "O "); clone: --nel-clone-test (lines "K "); text: --text-census (lines "X ", every string that is not pure ASCII, listed with its file in strings.tsv)')
+	ap.add_argument('--mode', default='nel', choices=sorted(MODES), help='nel: --nel-census (lines "N "); layout: --layout-census (lines "L "); appdata: --appdata-structural-test (lines "A "); objects: --nel-object-test (lines "O "); clone: --nel-clone-test (lines "K "); text: --text-census (lines "X ", every string that is not pure ASCII, listed with its file in strings.tsv); convert: --mtl-convert-census (lines "V ")')
 	args = ap.parse_args()
 	if not args.graphics or not os.path.isdir(args.graphics):
 		print('SKIP: no graphics folder (set NEL_GRAPHICS_DIR)')
