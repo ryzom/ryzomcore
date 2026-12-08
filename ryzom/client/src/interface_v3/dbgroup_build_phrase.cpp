@@ -42,6 +42,8 @@ using namespace NLMISC;
 // ***************************************************************************
 const std::string	CDBGroupBuildPhrase::BrickSelectionModal= "ui:interface:build_phrase_select_brick";
 const std::string	CDBGroupBuildPhrase::BrickSelectionDB= "UI:PHRASE:SELECT";
+const std::string	CDBGroupBuildPhrase::BrickIconSelectionModal= "ui:interface:build_phrase_select_icon";
+const std::string	CDBGroupBuildPhrase::BrickIconSelectionDB= "UI:PHRASE:SELECT_ICON";
 const std::string	CDBGroupBuildPhrase::BrickBuildDB= "UI:PHRASE:BUILD";
 
 
@@ -273,6 +275,7 @@ void			CDBGroupBuildPhrase::clearBuildingPhrase()
 		return;
 
 	// update display
+	_IconBrick= CSheetId::Unknown;
 	_MainWords[0].reset();
 	_MainWords[0].setBrick(0);
 	updateDisplayFromRootBrick();
@@ -375,6 +378,10 @@ void			CDBGroupBuildPhrase::startComposition(const CSPhraseCom &phrase)
 	// set the editable name.
 	if(_UserSentenceName)
 		_UserSentenceName->setInputString(name);
+
+	// set the icon of the edited phrase (after the bricks, because a change of the root brick resets it)
+	_IconBrick= phrase.empty() ? CSheetId::Unknown : phrase.IconBrick;
+	updateSpellView();
 }
 
 
@@ -1794,6 +1801,108 @@ void			CDBGroupBuildPhrase::buildCurrentPhrase(CSPhraseCom &newPhrase)
 	{
 		newPhrase.Name= ucstring::makeFromUtf8(_UserSentenceName->getInputString());
 	}
+
+	// Set the icon
+	checkIconBrick();
+	newPhrase.IconBrick= _IconBrick;
+}
+
+
+// ***************************************************************************
+void			CDBGroupBuildPhrase::checkIconBrick()
+{
+	if(_IconBrick==CSheetId::Unknown)
+		return;
+
+	CSBrickManager		*pBM= CSBrickManager::getInstance();
+	const CSBrickSheet	*rootBrick= getRootBrick();
+	const CSBrickSheet	*iconBrick= pBM->getBrick(_IconBrick);
+	if( !rootBrick || !iconBrick || !pBM->isBrickKnown(_IconBrick) ||
+		rootBrick->getBrickType()==BRICK_TYPE::UNKNOWN ||
+		rootBrick->getBrickType()!=iconBrick->getBrickType() )
+	{
+		_IconBrick= CSheetId::Unknown;
+	}
+}
+
+
+// ***************************************************************************
+void			CDBGroupBuildPhrase::fillSelectionIcon()
+{
+	CSBrickManager		*pBM= CSBrickManager::getInstance();
+	NLGUI::CDBManager	*pDB= NLGUI::CDBManager::getInstance();
+
+	std::vector<CSheetId>	icons;
+	_AutoIconBrick= CSheetId::Unknown;
+
+	const CSBrickSheet		*rootBrick= getRootBrick();
+	if(_GroupValid && rootBrick && rootBrick->getBrickType()!=BRICK_TYPE::UNKNOWN)
+	{
+		// the automatic icon comes first
+		CSPhraseCom		currentPhrase;
+		buildCurrentPhrase(currentPhrase);
+		_AutoIconBrick= pBM->getSabrinaCom().getPhraseBestDisplayBrick(currentPhrase.Bricks);
+
+		// a brick is shown in the action with its icon (or its over slot icon) and its over2 icon: keep one brick
+		// per different look, since many levels of a brick share the same icon
+		struct CIconKey
+		{
+			static string	get(const CSBrickManager *pBM, const CSBrickSheet *brick)
+			{
+				bool	over2NotSuitable;
+				bool	inOver= pBM->getSabrinaCom().isMainDisplayIconInOverSlot(brick->Id, over2NotSuitable);
+				string	main= inOver ? brick->getIconOver() : brick->getIcon();
+				if(main.empty())
+					return string();
+				return main + "|" + (over2NotSuitable ? string() : brick->getIconOver2());
+			}
+		};
+		set<string>		seen;
+		const CSBrickSheet	*autoBrick= pBM->getBrick(_AutoIconBrick);
+		if(autoBrick)
+		{
+			icons.push_back(_AutoIconBrick);
+			seen.insert(CIconKey::get(pBM, autoBrick));
+		}
+
+		for(uint family=0;family<pBM->getNbFamilies() && icons.size()<(uint)MaxIconSelection;family++)
+		{
+			const std::vector<CSheetId>	&bricks= pBM->getFamilyBricks(family);
+			for(uint i=0;i<bricks.size() && icons.size()<(uint)MaxIconSelection;i++)
+			{
+				const CSBrickSheet	*brick= pBM->getBrick(bricks[i]);
+				if(!brick || brick->getBrickType()!=rootBrick->getBrickType() || !pBM->isBrickKnown(bricks[i]))
+					continue;
+				string	key= CIconKey::get(pBM, brick);
+				if(key.empty() || !seen.insert(key).second)
+					continue;
+				icons.push_back(bricks[i]);
+			}
+		}
+	}
+
+	// fill the DB
+	for(uint i=0;i<(uint)MaxIconSelection;i++)
+	{
+		pDB->getDbProp(BrickIconSelectionDB+ ":" + toString(i) + ":SHEET")->setValue32(i<icons.size() ? icons[i].asInt() : 0);
+	}
+}
+
+
+// ***************************************************************************
+void			CDBGroupBuildPhrase::validateIcon(const CSBrickSheet *sheet)
+{
+	if(!_GroupValid || !sheet)
+		return;
+
+	// the first icon of the list is the automatic one
+	if(sheet->Id==_AutoIconBrick)
+		_IconBrick= CSheetId::Unknown;
+	else
+		_IconBrick= sheet->Id;
+
+	// update the icon of the edited phrase
+	updateSpellView();
 }
 
 

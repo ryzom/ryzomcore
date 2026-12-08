@@ -434,6 +434,53 @@ REGISTER_ACTION_HANDLER( CHandlerPhraseSelectMainBrick, "phrase_select_main_bric
 
 
 // ***************************************************************************
+// Click on the icon of the edited action: choose another icon
+class CHandlerPhraseSelectIcon : public IActionHandler
+{
+public:
+	virtual void execute(CCtrlBase *pCaller, const string &/* Params */) NL_OVERRIDE
+	{
+		CDBGroupBuildPhrase	*buildGroup= dynamic_cast<CDBGroupBuildPhrase*>( CWidgetManager::getInstance()->getElementFromId(PhraseCompositionGroup) );
+		if(!buildGroup)
+			return;
+
+		// build the list of possible icons
+		buildGroup->fillSelectionIcon();
+
+		// launch the modal
+		CInterfaceGroup	*group= dynamic_cast<CInterfaceGroup*>( CWidgetManager::getInstance()->getElementFromId( CDBGroupBuildPhrase::BrickIconSelectionModal ) );
+		if(group)
+			CWidgetManager::getInstance()->enableModalWindow(pCaller, group);
+	}
+};
+REGISTER_ACTION_HANDLER( CHandlerPhraseSelectIcon, "phrase_select_icon" );
+
+
+// ***************************************************************************
+class CHandlerPhraseValidateIcon : public IActionHandler
+{
+public:
+	virtual void execute(CCtrlBase *pCaller, const string &/* Params */) NL_OVERRIDE
+	{
+		CDBCtrlSheet *pCSSrc = dynamic_cast<CDBCtrlSheet*>(pCaller);
+		if(!pCSSrc || !pCSSrc->isSBrick())
+			return;
+		const CSBrickSheet	*brick= pCSSrc->asSBrickSheet();
+		if(brick == nullptr)
+			return;
+
+		CDBGroupBuildPhrase	*buildGroup= dynamic_cast<CDBGroupBuildPhrase*>( CWidgetManager::getInstance()->getElementFromId(PhraseCompositionGroup) );
+		if(buildGroup)
+			buildGroup->validateIcon(brick);
+
+		// And hide the modal
+		CWidgetManager::getInstance()->disableModalWindow();
+	}
+};
+REGISTER_ACTION_HANDLER( CHandlerPhraseValidateIcon, "phrase_validate_icon" );
+
+
+// ***************************************************************************
 class CHandlerPhraseSelectParamBrick : public IActionHandler
 {
 public:
@@ -1657,6 +1704,7 @@ REGISTER_ACTION_HANDLER(CHandlerPhraseSelectShortcutBar2, "select_shortcut_bar_2
 // ***************************************************************************
 // This expr is used only for define in phrase.xml.
 DECLARE_INTERFACE_CONSTANT(getPhraseBrickSelectionMax, CDBGroupBuildPhrase::MaxSelection)
+DECLARE_INTERFACE_CONSTANT(getPhraseIconSelectionMax, CDBGroupBuildPhrase::MaxIconSelection)
 
 
 // ***************************************************************************
