@@ -1716,7 +1716,7 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		EXPECT_TRUE(f.Editor.window()->showAction(ShowLights)->isChecked());
 		EXPECT_FALSE(f.Editor.window()->showAction(ShowOther)->isChecked());
 		EXPECT_EQ(f.Editor.window()->showButton()->text(), QString("Show: 3 of %1").arg((int)ShowCategoryCount));
-		EXPECT_FALSE(refused(client, "view.display", json("{\"shown\": [\"exported\", \"bones\"]}")).empty()) << "a word that is no category";
+		EXPECT_FALSE(refused(client, "view.display", json("{\"shown\": [\"exported\", \"furniture\"]}")).empty()) << "a word that is no category";
 		EXPECT_FALSE(refused(client, "view.display", json("{\"show\": \"exported\", \"shown\": [\"lights\"]}")).empty()) << "a preset and a list";
 		EXPECT_EQ(ok(client, "view.display").get("show").getString(), "custom") << "a refused call changes nothing";
 		EXPECT_EQ(ok(client, "view.display", json("{\"shown\": []}")).get("view_nodes_in_show").getInt(-1), 0) << "an empty view";

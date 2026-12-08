@@ -137,6 +137,7 @@ const SShowCategoryText s_ShowCategories[ShowCategoryCount] = {
 	{ "portals",            "Po&rtals",              "The portals: the openings between the clusters of an interior" },
 	{ "clusters",           "&Clusters",             "The clusters: the volumes an interior is divided into" },
 	{ "cameras",            "Cameras and &Dummies",  "An icon on every camera, dummy and target of the file: nodes the game does not draw, which a property of another node can name or an instance group place. They are drawn over the scene and are no part of what is exported" },
+	{ "bones",              "&Bones",                "The skeleton the skeleton export writes: the one node named Bip01 at any depth of the scene and every node under it, a line from each bone to each of its children and a mark at each joint, the root ringed in orange. They are drawn over the scene" },
 };
 // clang-format on
 

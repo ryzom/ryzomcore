@@ -110,7 +110,7 @@ TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 	EXPECT_EQ(123u, mask);
 	EXPECT_STREQ("portals", showCategoryName(ShowPortals));
 	EXPECT_STREQ("clusters", showCategoryName(ShowClusters));
-	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras"), showCategoryNames());
+	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras, bones"), showCategoryNames());
 	EXPECT_EQ(123u, mask) << "a text with a word that is no category changes nothing";
 	EXPECT_FALSE(showMaskFromText("", mask, unknown)) << "an empty text is no choice";
 	EXPECT_FALSE(showMaskFromText("exported,none", mask, unknown)) << "none is the whole text or no word of it";
@@ -186,6 +186,58 @@ TEST(CUTMtledHelperOverlay, aMarkerHasItsIconAndItsLinks)
 	EXPECT_EQ(HelperIconDummy, helperMarkerIcon(HelperDummy));
 	EXPECT_EQ(HelperIconTarget, helperMarkerIcon(HelperTarget));
 	EXPECT_STREQ("cameras", showCategoryName(ShowCameras));
+}
+
+// A bone: a diamond at its joint and a line to each of its children, no icon, shown by its own kind; the root has a ring
+// around its diamond. A click on the diamond or on a line to a child selects the bone; its box takes the children with
+// the handles alone
+TEST(CUTMtledHelperOverlay, aBoneHasItsJointAndItsLines)
+{
+	const SCamera camera;
+	CHelperOverlay overlay;
+	SViewHelper bone;
+	bone.ViewNode = HelperViewNodeBase + 5;
+	bone.Kind = HelperBone;
+	bone.Position = NLMISC::CVector::Null;
+	bone.Links.push_back(NLMISC::CVector(3.f, 0.f, 0.f));
+	bone.Links.push_back(NLMISC::CVector(0.f, 0.f, 3.f));
+	SViewHelper root;
+	root.ViewNode = HelperViewNodeBase + 6;
+	root.Kind = HelperBoneRoot;
+	root.Position = NLMISC::CVector(-5.f, 0.f, 0.f);
+	overlay.setHelpers(std::vector<SViewHelper> { bone, root });
+	overlay.setKindShown(HelperCamera, true);
+	overlay.setKindShown(HelperDummy, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(0u, overlay.counts().Helpers) << "a bone is shown by its own kind";
+	overlay.setKindShown(HelperBone, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Helpers);
+	EXPECT_EQ(0u, overlay.counts().Icons) << "a bone is lines";
+	EXPECT_EQ(4u + 2u, overlay.counts().Lines) << "the four sides of the diamond and a line to each child";
+	EXPECT_EQ(bone.ViewNode, overlay.pick(200, 200)) << "at the joint";
+	EXPECT_EQ(bone.ViewNode, overlay.pick(240, 200)) << "on the line to the child 3 m to the right (60 pixels)";
+	EXPECT_EQ(bone.ViewNode, overlay.pick(200, 160)) << "on the line to the child 3 m up";
+	EXPECT_EQ(0u, overlay.pick(240, 160));
+	EXPECT_EQ(0u, overlay.pick(100, 200)) << "the root is shown by its own kind";
+
+	// the root: its diamond and a ring around it, here without children
+	overlay.setKindShown(HelperBoneRoot, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(2u, overlay.counts().Helpers);
+	EXPECT_EQ(6u + 4u + 32u, overlay.counts().Lines) << "the diamond of the root and its ring";
+	EXPECT_EQ(root.ViewNode, overlay.pick(100, 200)) << "the root, 5 m to the left";
+	EXPECT_EQ(root.ViewNode, overlay.pick(110, 200)) << "on its ring";
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(overlay.bounds(bone.ViewNode, box, true));
+	EXPECT_NEAR(3.f, box.getMax().x, 1e-4f);
+	EXPECT_NEAR(3.f, box.getMax().z, 1e-4f);
+	ASSERT_TRUE(overlay.bounds(bone.ViewNode, box, false));
+	EXPECT_LT(box.getMax().x, 1.f) << "without the handles the box is the joint alone";
+
+	EXPECT_EQ(ShowBones, helperShowCategory(HelperBone));
+	EXPECT_EQ(ShowBones, helperShowCategory(HelperBoneRoot));
+	EXPECT_STREQ("bones", showCategoryName(ShowBones));
 }
 
 // Two helpers of one node, of different kinds: each is shown by its own kind, the node is drawn while either is, its eye

@@ -124,7 +124,11 @@ enum TSceneHelperKind
 	/// A dummy or another helper object.
 	SceneHelperDummy = 0x2,
 	/// The target a light or a camera looks at.
-	SceneHelperTarget = 0x4
+	SceneHelperTarget = 0x4,
+	/// A bone of the skeleton the skeleton export writes (PMAX_RIG::walkSkeleton): its joint, with lines to its children.
+	SceneHelperBone = 0x8,
+	/// The root of that skeleton (the one node named Bip01 of the scene, at any depth), drawn as a bone with a ring.
+	SceneHelperBoneRoot = 0x10
 };
 
 /// The marker of a node that is one by what its object is (a camera, a helper, a target); 0 for another kind.

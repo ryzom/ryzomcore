@@ -2701,7 +2701,7 @@ TEST(CUTMtledReviewDisplay, theViewFilterSaysWhatAConvertersFileDoesNotShow)
 		const QAction *entry = window->showAction(category);
 		// (the lights and the PACS primitives, whose nodes do not carry them in such a file, and the markers, which the
 		// editor reads of a .max file only)
-		const bool marker = category == ShowCameras;
+		const bool marker = category >= ShowCameras;
 		const bool said = category == ShowLights || category == ShowPacs || marker;
 		EXPECT_EQ(said, entry->text().endsWith(notShown)) << entry->text().toStdString();
 		EXPECT_EQ(said, !scene->showCategoryNotShown(category).isEmpty()) << showCategoryName(category);
@@ -2773,20 +2773,22 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheCamerasAndTheDummies)
 	{
 		const NLMTLDOC::SSceneNode *n = doc->sceneNode(id);
 		const uint32 marker = NLMTLDOC::sceneHelperOfKind(n->Kind);
+		// (a node of the skeleton is a bone besides: the markers of this category alone)
+		const uint32 ofCategory = n->Helpers & (NLMTLDOC::SceneHelperCamera | NLMTLDOC::SceneHelperDummy | NLMTLDOC::SceneHelperTarget);
 		if (!marker)
 		{
-			EXPECT_EQ(0u, n->Helpers) << n->Name.toStdString();
+			EXPECT_EQ(0u, ofCategory) << n->Name.toStdString();
 			continue;
 		}
-		if (n->Helpers)
+		if (ofCategory)
 		{
-			EXPECT_EQ(marker, n->Helpers) << n->Name.toStdString();
+			EXPECT_EQ(marker, ofCategory) << n->Name.toStdString();
 			EXPECT_TRUE(n->HelperProblem.isEmpty()) << n->HelperProblem.toStdString();
-			EXPECT_EQ(showBit(ShowCameras), scene->nodeShowCategories((quint32)id)) << n->Name.toStdString();
+			EXPECT_NE(0u, scene->nodeShowCategories((quint32)id) & showBit(ShowCameras)) << n->Name.toStdString();
 			EXPECT_TRUE(scene->viewNodes((quint32)id, false).contains(HelperViewNodeBase + (quint32)id));
 			placed.push_back((quint32)id);
 			(n->Hidden ? startHidden : startShown).push_back((quint32)id);
-			EXPECT_EQ(n->Hidden ? showBit(ShowCameras) : 0u, scene->nodeStartsHiddenCategories((quint32)id)) << n->Name.toStdString();
+			EXPECT_EQ(n->Hidden ? showBit(ShowCameras) : 0u, scene->nodeStartsHiddenCategories((quint32)id) & showBit(ShowCameras)) << n->Name.toStdString();
 			cameras += n->Kind == NLMTLDOC::SceneNodeCamera ? 1 : 0;
 			dummies += n->Kind == NLMTLDOC::SceneNodeHelper ? 1 : 0;
 		}
@@ -2823,7 +2825,7 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheCamerasAndTheDummies)
 	const SViewHelper *first = nullptr;
 	for (const SViewHelper &h : core.helpers().helpers())
 	{
-		if (h.Kind < HelperCamera)
+		if (helperShowCategory(h.Kind) != ShowCameras)
 			continue;
 		++markers;
 		if (h.ViewNode == helper)
@@ -2885,6 +2887,126 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheCamerasAndTheDummies)
 
 	// the category off again: nothing of it is drawn
 	window->showAction(ShowCameras)->trigger();
+	f.settle(100);
+	f.frame();
+	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+}
+
+// Bones of the view filter: the skeleton the skeleton export writes, a diamond at each joint and a line to each child,
+// the root ringed, counted by the entry, drawn while the category is checked, picked, hidden by the eye of its node
+// (which bones the walk gives is the document test's)
+TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheBones)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/agents/actors/female/animation/skeletons/fy_hof_skel_big.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CSceneBinding *binding = f.controller()->scene();
+	CViewportCore &core = window->viewport()->core();
+	CScenePanel *panel = window->scenePanel();
+
+	// the bones of the file: each with its view node, the root alone ringed
+	std::vector<quint32> bones;
+	uint startHidden = 0;
+	quint32 root = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const NLMTLDOC::SSceneNode *n = doc->sceneNode(id);
+		const uint32 bone = n->Helpers & (NLMTLDOC::SceneHelperBone | NLMTLDOC::SceneHelperBoneRoot);
+		if (!bone)
+		{
+			EXPECT_EQ(0u, scene->nodeShowCategories((quint32)id) & showBit(ShowBones)) << n->Name.toStdString();
+			continue;
+		}
+		bones.push_back((quint32)id);
+		startHidden += n->Hidden ? 1 : 0;
+		EXPECT_NE(0u, scene->nodeShowCategories((quint32)id) & showBit(ShowBones)) << n->Name.toStdString();
+		EXPECT_TRUE(scene->viewNodes((quint32)id, false).contains(HelperViewNodeBase + (quint32)id));
+		if (bone & NLMTLDOC::SceneHelperBoneRoot)
+		{
+			EXPECT_EQ(0u, root) << "a second root";
+			root = (quint32)id;
+		}
+	}
+	ASSERT_GT(bones.size(), 50u);
+	ASSERT_NE(0u, root);
+	EXPECT_TRUE(NLMTLDOC::nodeNameIsSkeletonRoot(doc->sceneNode(root)->Name.toStdString()));
+	EXPECT_TRUE(window->showAction(ShowBones)->text().endsWith(startHidden == 0 ? QString("(%1)").arg(bones.size())
+	                                                                            : QString("(%1, %2 hidden in the file)").arg(bones.size()).arg(startHidden)))
+	    << window->showAction(ShowBones)->text().toStdString();
+
+	// not drawn until the category is checked
+	f.settle(300);
+	const QImage exported = f.frame();
+	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+	const quint32 helper = HelperViewNodeBase + root;
+	EXPECT_FALSE(binding->isNodeDrawn(helper));
+	const bool dirty = doc->isDirty();
+	window->showAction(ShowBones)->trigger();
+	window->viewport()->core().frameAll();
+	f.settle(300);
+	const QImage withBones = f.frame();
+	ASSERT_FALSE(withBones.isNull());
+	EXPECT_TRUE(withBones.save(QString("%1/show_bones.png").arg(reviewDisplayDir())));
+	uint boneHelpers = 0, rootHelpers = 0;
+	NLMISC::CVector rootPlace = NLMISC::CVector::Null;
+	for (const SViewHelper &h : core.helpers().helpers())
+	{
+		if (h.Kind != HelperBone && h.Kind != HelperBoneRoot)
+			continue;
+		++boneHelpers;
+		if (h.Kind == HelperBoneRoot)
+		{
+			++rootHelpers;
+			rootPlace = h.Position;
+			EXPECT_EQ(helper, h.ViewNode);
+			EXPECT_FALSE(h.Links.empty()) << "the root has children";
+		}
+	}
+	EXPECT_EQ((uint)bones.size(), boneHelpers);
+	EXPECT_EQ(1u, rootHelpers);
+	EXPECT_EQ((uint)bones.size() - startHidden, core.helpersDrawn().Helpers);
+	EXPECT_EQ(0u, core.helpersDrawn().Icons) << "a bone is lines";
+	EXPECT_GT(core.helpersDrawn().Lines, (uint)bones.size() * 4) << "a diamond at each joint and the lines to the children";
+	EXPECT_FALSE(withBones == exported) << "the bones show";
+	EXPECT_TRUE(binding->isNodeDrawn(helper));
+	EXPECT_EQ(dirty, doc->isDirty()) << "the filter is no edit";
+	{
+		const QModelIndex row = panel->model()->indexOfNode(root);
+		EXPECT_TRUE(row.sibling(row.row(), CSceneTreeModel::ColumnShown).data(CSceneTreeModel::DrawsRole).toBool()) << "a bone that is drawn has an eye";
+	}
+
+	// a click at the root selects a bone (the root, or a bone of a line through its place); the eye of the root hides it
+	float x = 0.f, y = 0.f, depth = 0.f;
+	ASSERT_TRUE(core.helpers().project(rootPlace, x, y, depth));
+	ASSERT_TRUE(x >= 0.f && y >= 0.f && x < (float)core.width() && y < (float)core.height()) << x << ", " << y;
+	f.controller()->selectNodes(std::vector<quint32>());
+	f.settle(100);
+	f.frame();
+	const quint32 picked = core.helpers().pick((int)x, (int)y);
+	ASSERT_NE(0u, picked) << "nothing is picked at the joint of the root";
+	f.controller()->clickView(QPoint((int)x, (int)y));
+	ASSERT_EQ(1u, scene->selectedNodes().size());
+	EXPECT_EQ(picked - HelperViewNodeBase, scene->selectedNodes()[0]);
+	EXPECT_NE(0u, doc->sceneNode(scene->selectedNodes()[0])->Helpers & (NLMTLDOC::SceneHelperBone | NLMTLDOC::SceneHelperBoneRoot));
+	f.controller()->setNodesShown(std::vector<quint32>(1, root), false);
+	f.settle(100);
+	f.frame();
+	EXPECT_EQ((uint)bones.size() - startHidden - 1, core.helpersDrawn().Helpers);
+	EXPECT_FALSE(binding->isNodeDrawn(helper));
+	f.controller()->setNodesShown(std::vector<quint32>(1, root), true);
+
+	// the category off again: nothing of it is drawn
+	window->showAction(ShowBones)->trigger();
 	f.settle(100);
 	f.frame();
 	EXPECT_EQ(0u, core.helpersDrawn().Helpers);

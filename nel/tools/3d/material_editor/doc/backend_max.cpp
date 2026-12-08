@@ -66,6 +66,7 @@
 #include "../../pipeline_max/builtin/multi_mtl.h"
 #include "../../pipeline_max/builtin/node_impl.h"
 #include "../../pipeline_max_export_common/appdata_util.h"
+#include "../../pipeline_max_export_common/biped_rig.h"
 #include "../../pipeline_max_export_common/node_props.h"
 #include "../../pipeline_max_export_common/export_ids.h"
 #include "../../pipeline_max_export_shape/lm_scene_build.h"
@@ -1455,6 +1456,11 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 	lodRelations(nodes, lodOf, lodListers);
 	// what the PACS primitive export does with the primitives of the file
 	const SPacsExport pacs = pacsExportOf(container);
+	// the bone of the skeleton the skeleton export writes, of each node that is one (readSkeleton)
+	std::vector<sint32> boneOf(m_SceneNodeObjects.size(), -1);
+	for (size_t b = 0; b < m_SkeletonBones.size(); ++b)
+		if (m_SkeletonBones[b].Node != NoSceneNode && m_SkeletonBones[b].Node <= boneOf.size())
+			boneOf[m_SkeletonBones[b].Node - 1] = (sint32)b;
 
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{
@@ -1605,7 +1611,15 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 			if (SCENELIB::startsWithBip(SCENELIB::nodeName(*node)) || SCENELIB::startsWithBip(SCENELIB::nodeName(*SCENELIB::rootOf(node))))
 			{
 				s.Export |= ExportSkeleton;
-				what << "a part of a skeleton";
+				if (boneOf[i] >= 0)
+					what << "a part of a skeleton";
+				else if (!m_SkeletonRoot)
+					what << (m_SkeletonSeveral.isEmpty()
+					        ? QString("a part of a skeleton by its name, but the file has no node named Bip01: the skeleton export writes nothing of it")
+					        : QString("a part of a skeleton by its name, but several nodes of the file are named Bip01: the skeleton export writes nothing "
+					                  "of it"));
+				else
+					what << "a part of a skeleton by its name, but not under Bip01: no bone of the skeleton the export writes";
 			}
 			if (s.Kind == SceneNodePatch)
 			{
@@ -1644,12 +1658,15 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 		}
 		s.ExportText = what.isEmpty() ? QString("not exported") : what.join(", ");
 		s.PropKinds = nodePropKinds(s.Kind, s.Export);
-		// the marker the view draws on a camera, a dummy and a target (readSceneHelpers places it); one it cannot place
-		// says why
+		// the bone of the skeleton the export writes, the root ringed
+		if (boneOf[i] >= 0)
+			s.Helpers |= m_SkeletonBones[boneOf[i]].Father < 0 ? (uint32)SceneHelperBoneRoot : (uint32)SceneHelperBone;
+		// the marker the view draws on a camera, a dummy and a target (readSceneHelpers places it: where the skeleton walk
+		// places a bone, else where MAXSCENE::getNodeTM does); one it cannot place says why
 		if (const uint32 marker = sceneHelperOfKind(s.Kind))
 		{
 			std::string at;
-			if (nodePlaceRead(*node, at))
+			if (boneOf[i] >= 0 || nodePlaceRead(*node, at))
 				s.Helpers |= marker;
 			else
 				s.HelperProblem = markerUnplaced(at);
@@ -1696,6 +1713,10 @@ void CMaxBackend::readSceneHelpers()
 	if (!m_Scene.Scene)
 		return;
 	SCENELIB::SNodeTMCache tmCache;
+	std::vector<sint32> boneOf(m_SceneNodeObjects.size(), -1);
+	for (size_t b = 0; b < m_SkeletonBones.size(); ++b)
+		if (m_SkeletonBones[b].Node != NoSceneNode && m_SkeletonBones[b].Node <= boneOf.size())
+			boneOf[m_SkeletonBones[b].Node - 1] = (sint32)b;
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{
 		INode *node = m_SceneNodeObjects[i];
@@ -1703,15 +1724,70 @@ void CMaxBackend::readSceneHelpers()
 		if (!node)
 			continue;
 		const uint32 marker = sceneHelperOfKind(kindOf(shownObject(*node), n && n->showsXRefObject()));
-		std::string at;
-		if (!marker || !nodePlaceRead(*node, at))
+		if (!marker)
 			continue;
-		const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(node, tmCache);
+		// (a node of the skeleton where the walk places it)
 		SSceneHelper helper;
 		helper.Node = (uint32)i + 1;
 		helper.Kind = marker;
-		helper.Position = NLMISC::CVector(tm.m[3][0], tm.m[3][1], tm.m[3][2]);
+		if (boneOf[i] >= 0)
+		{
+			helper.Position = m_SkeletonBones[boneOf[i]].Position;
+		}
+		else
+		{
+			std::string at;
+			if (!nodePlaceRead(*node, at))
+				continue;
+			const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(node, tmCache);
+			helper.Position = NLMISC::CVector(tm.m[3][0], tm.m[3][1], tm.m[3][2]);
+		}
 		m_SceneHelpers.push_back(helper);
+	}
+	// the bones of the skeleton the skeleton export writes, each where the walk places it, with a line to each of its
+	// children
+	for (size_t b = 0; b < m_SkeletonBones.size(); ++b)
+	{
+		const SSkeletonBone &bone = m_SkeletonBones[b];
+		if (bone.Node == NoSceneNode)
+			continue;
+		SSceneHelper helper;
+		helper.Node = bone.Node;
+		helper.Kind = bone.Father < 0 ? (uint32)SceneHelperBoneRoot : (uint32)SceneHelperBone;
+		helper.Position = bone.Position;
+		for (size_t c = 0; c < m_SkeletonBones.size(); ++c)
+			if (m_SkeletonBones[c].Father == (sint32)b)
+				helper.Links.push_back(m_SkeletonBones[c].Position);
+		m_SceneHelpers.push_back(helper);
+	}
+}
+
+void CMaxBackend::readSkeleton()
+{
+	// the skeleton the skeleton export writes, by the walk that export calls; the walk keeps its rig state in globals,
+	// keyed by objects of the scene: read under the shared build, and cleared after it
+	m_SkeletonBones.clear();
+	m_SkeletonRoot = false;
+	m_SkeletonSeveral.clear();
+	if (!m_Scene.Scene || !m_Scene.Cd)
+		return;
+	std::map<const INode *, TSceneNodeId> idOf;
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+		if (m_SceneNodeObjects[i])
+			idOf[m_SceneNodeObjects[i]] = (TSceneNodeId)i + 1;
+	std::vector<PMAX_RIG::Bone> bones;
+	std::string several;
+	m_SkeletonRoot = PMAX_RIG::walkSkeleton(*m_Scene.Scene, *m_Scene.Cd, bones, &several);
+	m_SkeletonSeveral = QString::fromStdString(several);
+	PMAX_RIG::clearRigState();
+	for (const PMAX_RIG::Bone &bone : bones)
+	{
+		SSkeletonBone b;
+		std::map<const INode *, TSceneNodeId>::const_iterator id = idOf.find(bone.Node);
+		b.Node = id != idOf.end() ? id->second : NoSceneNode;
+		b.Father = bone.FatherId;
+		b.Position = bone.WorldTM.getPos();
+		m_SkeletonBones.push_back(b);
 	}
 }
 
@@ -1781,7 +1857,26 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		}
 	}
 
+	readSkeleton();
 	describeSceneNodes(result.SceneNodes);
+	// nodes named as parts of a skeleton in a file without the root the skeleton export starts from
+	if (!m_SkeletonRoot)
+	{
+		uint parts = 0;
+		for (const SSceneNode &node : result.SceneNodes)
+			parts += (node.Export & ExportSkeleton) ? 1 : 0;
+		if (parts && m_SkeletonSeveral.isEmpty())
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("%1 nodes are named as parts of a skeleton, but the file has no node named Bip01: the skeleton export writes nothing of this file.")
+			        .arg(parts),
+			    QString("In 3ds Max, name the root of the skeleton Bip01.")));
+		else if (parts)
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("%1 nodes are named as parts of a skeleton, but several nodes of the file are named Bip01: the skeleton export writes nothing of "
+			            "this file.")
+			        .arg(parts),
+			    m_SkeletonSeveral));
+	}
 	for (size_t i = 0; i < result.SceneNodes.size(); ++i)
 	{
 		m_LoadedAssignment.push_back(result.SceneNodes[i].Material);
@@ -3555,6 +3650,7 @@ bool CMaxBackend::saveLocked(const CDocument &document, bool overwriteChanged, Q
 		MAXSHAPE::dropChangedSceneCaches();
 		mapNodes(m_Scene.Scene->container());
 		// the save holds the shared build
+		readSkeleton();
 		readSceneData();
 		// the scene read again has the properties and the names of the nodes as they were written
 		m_ScenePropsPending.clear();

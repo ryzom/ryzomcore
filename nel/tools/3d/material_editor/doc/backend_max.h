@@ -296,8 +296,12 @@ private:
 	void readFileLights();
 	/// The PACS primitives of readSceneData (m_PacsPrimitives): those the PACS primitive export can read.
 	void readPacsPrimitives();
-	/// The markers of readSceneData (m_SceneHelpers): the cameras, the dummies and the targets the editor can place.
+	/// The markers of readSceneData (m_SceneHelpers): the cameras, the dummies and the targets the editor can place, and
+	/// the bones of the skeleton (m_SkeletonBones).
 	void readSceneHelpers();
+	/// The skeleton the skeleton export writes (m_SkeletonBones, m_SkeletonRoot), by the walk that export calls
+	/// (PMAX_RIG::walkSkeleton), under the shared build: the load before the nodes are described, and the reload of a save.
+	void readSkeleton();
 	/// The nodes of the scene as document data (load, under the shared build).
 	void readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes);
 	/// The zones of the patch nodes, built by the zone exporter's library as the zone process builds them; what
@@ -308,6 +312,20 @@ private:
 	std::vector<SFileLight> m_FileLights;
 	std::vector<SPacsPrimitive> m_PacsPrimitives;
 	std::vector<SSceneHelper> m_SceneHelpers;
+	/// A bone of the skeleton the skeleton export writes: its node, its father among the bones (-1: the root) and its place
+	/// in the scene (PMAX_RIG::Bone::WorldTM).
+	struct SSkeletonBone
+	{
+		TSceneNodeId Node = NoSceneNode;
+		sint32 Father = -1;
+		NLMISC::CVector Position = NLMISC::CVector::Null;
+	};
+	std::vector<SSkeletonBone> m_SkeletonBones;
+	/// The scene has the node the skeleton export starts from: the one node named Bip01, at any depth.
+	bool m_SkeletonRoot = false;
+	/// Several nodes are named Bip01, so the skeleton export writes nothing of the file: how many, which, and the remedy
+	/// (empty otherwise).
+	QString m_SkeletonSeveral;
 	std::string m_FileLightsError;
 	bool m_FileLightsRead = false;
 	/// Per shape of the document: whether its node exports a default animation (a flag of the node,

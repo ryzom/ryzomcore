@@ -1162,6 +1162,8 @@ const SMarkerKind s_MarkerKinds[] = {
 	{ NLMTLDOC::SceneHelperCamera, HelperCamera, NLMISC::CRGBA(205, 210, 220) },
 	{ NLMTLDOC::SceneHelperDummy, HelperDummy, NLMISC::CRGBA(190, 196, 208) },
 	{ NLMTLDOC::SceneHelperTarget, HelperTarget, NLMISC::CRGBA(205, 210, 220) },
+	{ NLMTLDOC::SceneHelperBone, HelperBone, NLMISC::CRGBA(240, 228, 150) },
+	{ NLMTLDOC::SceneHelperBoneRoot, HelperBoneRoot, NLMISC::CRGBA(255, 150, 50) },
 };
 
 /// The categories of the view filter the markers of a mask are shown with

@@ -95,6 +95,9 @@ enum TShowCategory
 	ShowClusters,
 	/// The cameras, the dummies (helper objects) and the targets of the file: an icon on each (an overlay of the view).
 	ShowCameras,
+	/// The skeleton the skeleton export writes: the root named Bip01 and every node under it, a line from each bone to
+	/// each of its children (an overlay of the view).
+	ShowBones,
 	ShowCategoryCount
 };
 
@@ -105,8 +108,8 @@ const uint32 ShowExportedOnly = 1u << ShowExported;
 inline uint32 showBit(TShowCategory category) { return 1u << (uint)category; }
 
 /// The word of a category in the settings, the control endpoint and scripts ("exported", "other", "lights",
-/// "collision_exterior", "collision_interior", "pacs", "portals", "clusters", "cameras"), its entry in the Show menu,
-/// and what the entry says of itself.
+/// "collision_exterior", "collision_interior", "pacs", "portals", "clusters", "cameras", "bones"), its entry in the Show
+/// menu, and what the entry says of itself.
 const char *showCategoryName(TShowCategory category);
 const char *showCategoryText(TShowCategory category);
 const char *showCategoryToolTip(TShowCategory category);

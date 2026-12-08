@@ -1,9 +1,10 @@
 /**
  * \file helper_overlay.h
  * \brief What the view draws over the scene for the nodes that are no shapes: the lights, the PACS primitives, and
- * the markers of the further categories of the view filter (cameras, dummies and targets).
+ * the markers of the further categories of the view filter (cameras, dummies and targets, the bones of a skeleton).
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -90,6 +91,13 @@ enum THelperKind
 	/// The target a light or a camera looks at.
 	HelperTarget,
 	//@}
+	//! \name Bones of a skeleton: a mark at the joint and a line to each of SViewHelper::Links, the children (addBone)
+	//@{
+	/// A bone.
+	HelperBone,
+	/// The root of the skeleton: a bone with a ring around its mark.
+	HelperBoneRoot,
+	//@}
 	HelperKindCount
 };
 
@@ -108,6 +116,9 @@ inline TShowCategory helperShowCategory(THelperKind kind)
 	case HelperDummy:
 	case HelperTarget:
 		return ShowCameras;
+	case HelperBone:
+	case HelperBoneRoot:
+		return ShowBones;
 	case HelperKindCount:
 		break;
 	}
@@ -172,7 +183,8 @@ struct SViewHelper
 
 	//! \name A marker (the kinds from HelperCamera on): an icon at Position, in Color
 	//@{
-	/// Lines from Position to these places (the meshes that use a pivot, the node a bone takes its scale from).
+	/// Lines from Position to these places (the meshes that use a pivot, the node a bone takes its scale from; of a
+	/// bone, its children).
 	std::vector<NLMISC::CVector> Links;
 	/// The marker stands for something that is wrong (a name that names no node): drawn in red, with the question mark
 	/// in place of the icon of its kind.
@@ -303,6 +315,7 @@ private:
 	void addLight(uint helper, const SViewHelper &h, bool selected);
 	void addPacs(uint helper, const SViewHelper &h, bool selected);
 	void addMarker(uint helper, const SViewHelper &h, bool selected);
+	void addBone(uint helper, const SViewHelper &h, bool selected);
 	float worldPerPixel(const NLMISC::CVector &world) const;
 	void ensureMaterials();
 	void fillBuffers();

@@ -73,6 +73,7 @@
 #include "../../../pipeline_max/builtin/nel_objects.h"
 #include "../../../pipeline_max/builtin/node_impl.h"
 #include "../../../pipeline_max/builtin/param_block_2.h"
+#include "../../../pipeline_max_export_common/biped_rig.h"
 #include "../../../pipeline_max_export_common/export_ids.h"
 #include "../../../pipeline_max_export_common/max_scene.h"
 #include "../../../pipeline_max_export_common/node_props.h"
@@ -645,6 +646,126 @@ TEST_F(CUTMtledDocMaxCorpus, ANodeIsHiddenInTheFileAsTheProgramShowsIt)
 	EXPECT_TRUE(hidden["FY_S1_baobab_A_X"]);
 	EXPECT_FALSE(hidden["Dummy01"]) << "a helper the program shows";
 	EXPECT_TRUE(hidden["PACS Cyl01"]);
+	session.close(doc);
+}
+
+// The bones of the view are the skeleton the skeleton export writes, asked of the function that export calls: a node has
+// the mark of a bone when the walk has it, at the place of the walk, the root (Bip01) ringed, a line to each child; a
+// node named as a part of a skeleton that the walk does not reach says so. A copy with Bip01 renamed: the skeleton
+// export writes nothing of it, which the load and each such node say
+TEST_F(CUTMtledDocMaxCorpus, TheBonesAreThoseOfTheSkeletonExport)
+{
+	const char *skeleton = "stuff/fyros/agents/actors/female/animation/skeletons/fy_hof_skel_big.max";
+	// the walk of the skeleton export, on the file read here
+	std::map<std::string, std::vector<NLMISC::CVector>> walked;
+	std::string rootName;
+	size_t boneCount = 0, children = 0;
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(m_Graphics + skeleton, err)) << err;
+		std::vector<PMAX_RIG::Bone> bones;
+		ASSERT_TRUE(PMAX_RIG::walkSkeleton(*file.scene(), *file.classDirectory(), bones));
+		PMAX_RIG::clearRigState();
+		for (const PMAX_RIG::Bone &bone : bones)
+		{
+			const std::string name = ucstring(bone.Node->userName()).toUtf8();
+			walked[name].push_back(bone.WorldTM.getPos());
+			if (bone.FatherId < 0)
+				rootName = name;
+			else
+				++children;
+		}
+		boneCount = bones.size();
+	}
+	ASSERT_GT(boneCount, 50u);
+	EXPECT_TRUE(nodeNameIsSkeletonRoot(rootName)) << rootName;
+
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, skeleton);
+	ASSERT_TRUE(doc);
+	const CMaxBackend *backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	size_t marked = 0, roots = 0, outside = 0;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const SSceneNode *n = doc->sceneNode(id);
+		const uint32 bone = n->Helpers & (SceneHelperBone | SceneHelperBoneRoot);
+		const std::string name = toUtf8(n->Name);
+		EXPECT_EQ(walked.count(name) != 0, bone != 0) << name;
+		if (bone)
+		{
+			++marked;
+			roots += (bone & SceneHelperBoneRoot) ? 1 : 0;
+			EXPECT_EQ((bone & SceneHelperBoneRoot) != 0, name == rootName) << name;
+		}
+		else if (n->Export & ExportSkeleton)
+		{
+			++outside;
+			EXPECT_TRUE(n->ExportText.contains("not under Bip01: no bone of the skeleton the export writes")) << toUtf8(n->ExportText);
+		}
+	}
+	EXPECT_EQ(boneCount, marked);
+	EXPECT_EQ(1u, roots);
+	// each bone where the walk places it, with a line to each of its children
+	size_t helpers = 0, links = 0;
+	for (const SSceneHelper &helper : backend->sceneHelpers())
+	{
+		if (helper.Kind != SceneHelperBone && helper.Kind != SceneHelperBoneRoot)
+			continue;
+		++helpers;
+		links += helper.Links.size();
+		const std::string name = toUtf8(doc->sceneNode(helper.Node)->Name);
+		ASSERT_EQ(1u, walked.count(name)) << name;
+		bool at = false;
+		for (const NLMISC::CVector &place : walked[name])
+			at = at || (place - helper.Position).norm() < 1e-4f;
+		EXPECT_TRUE(at) << name;
+	}
+	EXPECT_EQ(boneCount, helpers);
+	EXPECT_EQ(children, links) << "a line to each child";
+	std::cout << "[ INFO     ] " << boneCount << " bones, " << outside << " nodes named as parts of a skeleton outside the walk" << std::endl;
+	for (const SProblem &message : doc->messages())
+		EXPECT_FALSE(message.Text.contains("no node named Bip01")) << toUtf8(message.Text);
+	session.close(doc);
+
+	// Bip01 renamed: no skeleton, said once by the load and on each node named as a part of one
+	CScratchDir scratch("doc_max_no_bip01");
+	const std::string copy = scratch.dir() + "no_bip01.max";
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(m_Graphics + skeleton, err)) << err;
+		PIPELINE::MAX::BUILTIN::CNodeImpl *root = nullptr;
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		for (uint32 i = 0; i < container->storageObjectCount() && !root; ++i)
+		{
+			PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(container->getByStorageIndex(i));
+			if (node && ucstring(node->userName()).toUtf8() == rootName)
+				root = node;
+		}
+		ASSERT_TRUE(root);
+		ASSERT_TRUE(root->setUserName("Bip_root", err)) << err;
+		ASSERT_TRUE(file.saveCopy(copy, err)) << err;
+	}
+	doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	uint parts = 0;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const SSceneNode *n = doc->sceneNode(id);
+		EXPECT_EQ(0u, n->Helpers & (SceneHelperBone | SceneHelperBoneRoot)) << toUtf8(n->Name);
+		if (!(n->Export & ExportSkeleton))
+			continue;
+		++parts;
+		EXPECT_TRUE(n->ExportText.contains("the file has no node named Bip01: the skeleton export writes nothing of it")) << toUtf8(n->ExportText);
+	}
+	EXPECT_GT(parts, 0u);
+	uint said = 0;
+	for (const SProblem &message : doc->messages())
+		said += message.Text.contains(QString("%1 nodes are named as parts of a skeleton, but the file has no node named Bip01: the skeleton export writes nothing").arg(parts)) ? 1 : 0;
+	EXPECT_EQ(1u, said);
 	session.close(doc);
 }
 

@@ -1,9 +1,10 @@
 /**
  * \file helper_overlay.cpp
  * \brief What the view draws over the scene for the nodes that are no shapes: the lights, the PACS primitives, and
- * the markers of the further categories of the view filter (cameras, dummies and targets).
+ * the markers of the further categories of the view filter (cameras, dummies and targets, the bones of a skeleton).
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
+ * \author Claude Opus 5.5
  */
 
 /*
@@ -567,6 +568,26 @@ void CHelperOverlay::addMarker(uint helper, const SViewHelper &h, bool selected)
 	}
 }
 
+void CHelperOverlay::addBone(uint helper, const SViewHelper &h, bool selected)
+{
+	// a diamond at the joint that keeps its size on the screen, a line to each child; the root also has a ring around its
+	// diamond
+	NLMISC::CRGBA tint = h.Color;
+	tint.A = 255;
+	const NLMISC::CRGBA strong = withAlpha(tint, selected ? 1.f : 0.85f);
+	const NLMISC::CRGBA soft = withAlpha(tint, selected ? 1.f : 0.6f);
+	const float size = (float)MarkPixels * m_DisplayScale * worldPerPixel(h.Position);
+	const NLMISC::CVector right = m_Camera.getI() * size, up = m_Camera.getK() * size;
+	addLine(helper, h.Position - right, h.Position + up, strong);
+	addLine(helper, h.Position + up, h.Position + right, strong);
+	addLine(helper, h.Position + right, h.Position - up, strong);
+	addLine(helper, h.Position - up, h.Position - right, strong);
+	if (h.Kind == HelperBoneRoot)
+		addCircle(helper, h.Position, m_Camera.getI(), m_Camera.getK(), 2.f * size, strong);
+	for (const NLMISC::CVector &to : h.Links)
+		addLine(helper, h.Position, to, soft);
+}
+
 void CHelperOverlay::build(const NLMISC::CMatrix &camera, const NL3D::CFrustum &frustum, uint width, uint height, float displayScale)
 {
 	m_Camera = camera;
@@ -589,6 +610,8 @@ void CHelperOverlay::build(const NLMISC::CMatrix &camera, const NL3D::CFrustum &
 			addLight(i, helper, selected);
 		else if (helper.Kind == HelperPacsBox || helper.Kind == HelperPacsCylinder)
 			addPacs(i, helper, selected);
+		else if (helper.Kind == HelperBone || helper.Kind == HelperBoneRoot)
+			addBone(i, helper, selected);
 		else
 			addMarker(i, helper, selected);
 		++m_Counts.Helpers;
