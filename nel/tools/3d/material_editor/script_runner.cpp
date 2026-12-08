@@ -589,6 +589,34 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		return true;
 	}
 
+	// the view on the whole scene, as View > Frame All, or on the selected nodes, as View > Frame Selection
+	if (name == "frame")
+	{
+		if (argument == "selection")
+		{
+			QString frameError;
+			if (!controller->frameSelection(&frameError))
+			{
+				error = frameError;
+				return false;
+			}
+		}
+		else if (argument.isEmpty())
+		{
+			m_Window->frameAction()->trigger();
+		}
+		else
+		{
+			error = "expected: frame, or frame selection";
+			return false;
+		}
+		// where the view looks now: the point it turns about and how far the camera is from it
+		const NL3D::CNavMouseListener &navigation = m_Window->viewport()->core().navigation();
+		const NLMISC::CVector target = navigation.target();
+		print(QString("frame: target %1 %2 %3, distance %4").arg(target.x, 0, 'g', 6).arg(target.y, 0, 'g', 6).arg(target.z, 0, 'g', 6).arg(navigation.targetDistance(), 0, 'g', 6));
+		return true;
+	}
+
 	if (name == "animation-time")
 	{
 		bool ok = false;

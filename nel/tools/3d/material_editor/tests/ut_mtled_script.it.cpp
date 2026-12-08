@@ -264,6 +264,46 @@ TEST(CUTMtledScript, showIsTheViewFilter)
 	EXPECT_EQ(settings.value("viewport/show_version").toInt(), (int)ShowTextVersion);
 }
 
+// frame and frame selection frame the view as View > Frame All and Frame Selection, and say where the view looks: the
+// selection framed is another view than the whole scene, and frame takes the view back to the whole scene; frame selection
+// without a selection and another word are errors of the script
+TEST(CUTMtledScript, frameIsFrameAllAndFrameSelection)
+{
+	CIntegrationProject project;
+	project.writeGltfModel("models/quads.gltf");
+	const SRun run = runEditor(project.scratch(),
+	    QStringList() << "open models/quads.gltf"
+	                  << "wait-loaded"
+	                  << "frame"
+	                  << "remember-view all"
+	                  << "select-node Left"
+	                  << "frame selection"
+	                  << "expect-view different all"
+	                  << "frame"
+	                  << "frame sideways"
+	                  << "quit",
+	    QStringList() << "--root" << project.root());
+	EXPECT_EQ(run.ExitCode, 1) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
+	EXPECT_TRUE(run.Lines.contains("ok: frame selection")) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("ok: expect-view different all")) << run.Lines.join('\n').toStdString();
+	QStringList framed;
+	for (const QString &line : run.Lines)
+		if (line.startsWith("frame: target "))
+			framed << line;
+	ASSERT_EQ(3, framed.size()) << run.Lines.join('\n').toStdString();
+	EXPECT_NE(framed[0], framed[1]) << "the selection is framed apart from the whole scene";
+	EXPECT_EQ(framed[0], framed[2]) << "frame takes the view back to the whole scene";
+	ASSERT_FALSE(run.Lines.isEmpty());
+	EXPECT_TRUE(run.Lines.last().startsWith("error: frame sideways")) << run.Lines.last().toStdString();
+	EXPECT_TRUE(run.Lines.last().contains("expected: frame, or frame selection")) << run.Lines.last().toStdString();
+	// nothing selected: the view cannot be framed on the selection
+	const SRun none = runEditor(project.scratch(), QStringList() << "open models/quads.gltf" << "wait-loaded" << "frame selection" << "quit",
+	    QStringList() << "--root" << project.root());
+	EXPECT_EQ(none.ExitCode, 1);
+	ASSERT_FALSE(none.Lines.isEmpty());
+	EXPECT_TRUE(none.Lines.last().startsWith("error: frame selection")) << none.Lines.last().toStdString();
+}
+
 TEST(CUTMtledScript, neverWritesIntoTheGraphicsFolder)
 {
 	CScratchDir scratch;

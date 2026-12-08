@@ -103,7 +103,10 @@ nl_material_editor [--root <dir>] [--graphics <dir>] [--driver opengl|opengl3|di
 - `--script` and `--offscreen` are for tests: the window is the real one, never shown; the view
   draws into a hidden native window. `--settings` keeps the settings in an ini file instead of the
   user's store. A script run needs `NL_MTLED_USER_DIR` (see Per-user files), so that it writes
-  nothing into the user's own folders. The commands are listed in `script_runner.h`.
+  nothing into the user's own folders. The commands are listed in `script_runner.h`. `frame` and
+  `frame selection` frame the view as View > Frame All and Frame Selection do (the second is an error of the
+  script when no node is selected or the selected nodes draw nothing) and print where the view looks,
+  `frame: target <x> <y> <z>, distance <d>`, so that a script can take its picture of what the view filter shows.
 - `--probe <file>` is the child process that loads a file for the editor (`doc/probe.h`): it loads
   and builds the file as the document backends do, without a window or a driver, prints one
   `PROBE` line (ok, or failed with the reason) and exits with 0 or 1; a file the libraries stop on

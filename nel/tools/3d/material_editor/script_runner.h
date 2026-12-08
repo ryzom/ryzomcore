@@ -86,11 +86,16 @@ class CMainWindow;
  *   open-rollouts             opens every rollout of the Material panel
  *   remember-view <name>      keeps the frame of the 3D view under a name
  *   expect-view <same|different> <name>  the frame of the 3D view against a kept one
+ *   frame                     the view on the whole scene, as View > Frame All; prints
+ *                             `frame: target <x> <y> <z>, distance <d>`, the point the view turns about and how far
+ *                             the camera is from it
+ *   frame selection           the view on the selected nodes, as View > Frame Selection, with the same line; an error
+ *                             of the script when no node is selected or they draw nothing
  *   play <on|off>             View > Play Animation
  *   play-<check> <on|off>     a check of View > While Playing by its name: play-water, the water moves while the
  *                             animation plays
- *   show <category> <on|off>  a category of the view filter (View > Show) by its word: exported, other, lights,
- *                             collision_exterior, collision_interior, pacs, portals; prints `show: <what is shown>`
+ *   show <category> <on|off>  a category of the view filter (View > Show) by its word (showCategoryNames: exported,
+ *                             other, lights, ...); prints `show: <what is shown>`
  *   show-preset <exported|everything>  a preset of the view filter: the exported shapes alone, or every category
  *   animation-time <seconds>  evaluates the default animations at a time
  *   close-answer <save|discard|cancel>  the answer to the question about unsaved models when the
