@@ -178,6 +178,33 @@ struct SRaw
 	}
 };
 
+// The places of a stored object where a four-byte value equals one of three values (the storage index of the scene
+// object, and the two beside it, which no object stores as an index of the scene object: the noise of a value that
+// happens to be equal), outside its reference chunks: "class chunk-path at" (the offset; "large" in a chunk of more
+// than 64 bytes, where values of geometry and tables make the offset meaningless)
+void valuesOfIndex(const std::string &className, const IStorageObject *so, const std::string &path, const uint32 values[3], std::set<std::string> found[3])
+{
+	if (const CStorageContainer *c = dynamic_cast<const CStorageContainer *>(so))
+	{
+		for (CStorageContainer::TStorageObjectConstIt it = c->chunks().begin(); it != c->chunks().end(); ++it)
+		{
+			// (the references of an object, in either form, and the one byte a later version stores beside them)
+			if (path.empty() && (it->first == 0x2034 || it->first == 0x2035 || it->first == 0x204b)) continue;
+			valuesOfIndex(className, it->second, path + NLMISC::toString(path.empty() ? "%x" : "/%x", (uint32)it->first), values, found);
+		}
+		return;
+	}
+	const CStorageRaw *raw = dynamic_cast<const CStorageRaw *>(so);
+	if (!raw || raw->Value.size() < 4) return;
+	for (size_t at = 0; at + 4 <= raw->Value.size(); ++at)
+	{
+		const uint32 v = (uint32)raw->Value[at] | ((uint32)raw->Value[at + 1] << 8) | ((uint32)raw->Value[at + 2] << 16) | ((uint32)raw->Value[at + 3] << 24);
+		for (uint k = 0; k < 3; ++k)
+			if (v == values[k])
+				found[k].insert("class=" + className + " chunk=" + path + (raw->Value.size() > 64 ? std::string(" at=large") : NLMISC::toString(" at=%u", (uint32)at)));
+	}
+}
+
 } // namespace
 
 int convertCensus(const std::string &maxFile, CStorageOleIn &in, CSceneClassRegistry *reg, bool verbose)
@@ -316,6 +343,21 @@ int convertCensus(const std::string &maxFile, CStorageOleIn &in, CSceneClassRegi
 			}
 			r.Chunks[c->first] = deepText(c->second, 64);
 		}
+	}
+	// Objects added to a file move the storage index of the scene object, the last one, which a reference names by its
+	// place: a stored value elsewhere that is that index would keep the old one. Every chunk outside the references, as
+	// stored, against the index and the two values beside it (lines "sceneindex value=index|below|above ...", one per file
+	// and place)
+	{
+		const uint32 sceneIndex = objects.empty() ? 0 : (uint32)objects.size() - 1;
+		const uint32 values[3] = { sceneIndex, sceneIndex - 1, sceneIndex + 1 };
+		const char *names[3] = { "index", "below", "above" };
+		std::set<std::string> found[3];
+		for (size_t i = 0; i < objects.size(); ++i)
+			valuesOfIndex(raws[objects[i]].ClassName, objects[i], std::string(), values, found);
+		for (uint k = 0; k < 3; ++k)
+			for (std::set<std::string>::const_iterator it = found[k].begin(); it != found[k].end(); ++it)
+				lines.add(std::string("sceneindex value=") + names[k] + " " + *it);
 	}
 	// the class entry of the NeL Material, and whether the class of the scene object is the last entry
 	{
@@ -502,8 +544,49 @@ int convertCensus(const std::string &maxFile, CStorageOleIn &in, CSceneClassRegi
 		const bool standard = dynamic_cast<CStdMat2 *>(objects[i]) != nullptr;
 		if (standard) ++standards;
 		// (a chunk 0x21b0 names the custom attribute container of a material: a material of a sample slot has one)
+		// (the maps the conversion reads of a Standard material: its Diffuse, Specular and Opacity maps, each none, off or on)
+		std::string maps;
+		if (standard)
+		{
+			static const struct
+			{
+				const char *Name;
+				uint Map;
+			} slots[] = { { "diffuse", CStdMat2::MapDiffuse }, { "specular", CStdMat2::MapSpecular }, { "opacitymap", CStdMat2::MapOpacity } };
+			for (uint s = 0; s < sizeof(slots) / sizeof(slots[0]); ++s)
+			{
+				bool enabled = false;
+				CSceneClass *texmap = nullptr;
+				const bool has = CStdMat2::mapOf(dynamic_cast<CStdMat2 *>(objects[i]), slots[s].Map, enabled, texmap) && texmap;
+				maps += std::string(" ") + slots[s].Name + "=" + (!has ? "none" : (enabled ? "on" : "off"));
+			}
+			// (its opacity type and whether it is opaque: the blend functions the conversion gives follow the type)
+			uint16 id = 0;
+			const CParamBlock2 *block = CStdMat2::valueBlockOf(dynamic_cast<CStdMat2 *>(objects[i]), CStdMat2::OpacityType, id);
+			const CParamBlock2::SParam *type = block ? block->findParam(id) : nullptr;
+			maps += type && type->HasConstant && !type->IsTab ? NLMISC::toString(" opacitytype=%d", (sint32)type->I) : std::string(" opacitytype=none");
+			block = CStdMat2::valueBlockOf(dynamic_cast<CStdMat2 *>(objects[i]), CStdMat2::Opacity, id);
+			const CParamBlock2::SParam *opacity = block ? block->findParam(id) : nullptr;
+			maps += opacity && opacity->HasConstant && !opacity->IsTab ? (opacity->F[0] >= 1.0f ? " opacity=full" : " opacity=below") : " opacity=driven";
+		}
 		lines.add(std::string("material class=") + raw.ClassName + " users=" + SUses::of(uses, raws, objects[i], nullptr)
-		    + " customattributes=" + (raw.Chunks.count(0x21b0) ? "1" : "0"));
+		    + " customattributes=" + (raw.Chunks.count(0x21b0) ? "1" : "0") + maps);
+	}
+	// (objects added to a file move the storage index of the scene object, the last one: a parameter block whose header
+	// names the scene object as its owner would keep the old index)
+	{
+		uint owned = 0, headers = 0;
+		const uint32 sceneIndex = objects.empty() ? 0 : (uint32)objects.size() - 1;
+		for (size_t i = 0; i < objects.size(); ++i)
+		{
+			const CParamBlock2 *pb2 = dynamic_cast<const CParamBlock2 *>(objects[i]);
+			if (!pb2 || !pb2->hasHeader()) continue;
+			++headers;
+			if (pb2->ownerStorageIndex() == sceneIndex) ++owned;
+		}
+		lines.add(NLMISC::toString("sceneowner blocks=%s headers=%s", owned ? "some" : "none", headers ? "some" : "none"));
+		for (uint k = 0; k < owned; ++k)
+			lines.add("sceneownerblock");
 	}
 	lines.add(NLMISC::toString("file nelmaterials=%s standards=%s version=%04x", nelMaterials ? "some" : "none", standards ? "some" : "none", (uint32)scene.version()));
 	lines.print();
