@@ -386,9 +386,16 @@ struct SGltfDoc
 			return false;
 		}
 		const std::string uri = uriValue ? uriValue->asString() : std::string();
-		// (an empty buffer is read as one, wherever it is: the converter gives a file without meshes such a buffer)
-		const sint64 byteLength = buf.getInt("byteLength", 0);
-		if (byteLength <= 0)
+		// (its length is there and a whole number the format allows; an empty buffer is read as one, wherever it is: the
+		// converter gives a file without meshes such a buffer)
+		CJsonChecks lengthChecks;
+		sint64 byteLength = 0;
+		if (!lengthChecks.integer(&buf, jsonPlace("buffers", (size_t)b), "byteLength", 0, 0xFFFFFFFF, byteLength, true))
+		{
+			if (err) *err = lengthChecks.problem() + ". " + remedy;
+			return false;
+		}
+		if (byteLength == 0)
 			return true;
 		SBuffer &out = Buffers[b];
 		out.Size = (uint64)byteLength;

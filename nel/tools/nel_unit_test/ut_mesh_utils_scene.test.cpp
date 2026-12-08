@@ -1996,7 +1996,7 @@ std::string converterGltf()
 	const std::string flare = "\"nel_flare_sizes\":[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0],\"nel_flare_rel_pos\":[0.0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9],"
 	                          "\"nel_flare_textures\":[\"flare.tga\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]";
 	const std::string remanence = "\"nel_rem_num_slices\":2,\"nel_rem_corners\":[0.0,0.0,0.0,0.0,0.0,1.0],\"nel_rem_material\":" + material;
-	return "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"box.max\",\"nel_layout\":4,\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"4e454c00\"}]}},"
+	return "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"box.max\",\"nel_layout\":5,\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"4e454c00\"}]}},"
 	       "\"scene\":0,\"scenes\":[{\"nodes\":[0,1,2,3]}],\"nodes\":["
 	       "{\"name\":\"Box\",\"mesh\":0,\"extras\":{\"nel_class\":\"mesh\",\"nel_shape_name\":\"box\",\"nel_cast_shadows\":true}},"
 	       "{\"name\":\"Flare\",\"extras\":{\"nel_class\":\"flare\",\"nel_shape_name\":\"flare\",\"nel_shape_class\":\"flare\","
@@ -2034,6 +2034,9 @@ struct SCheckCase
 	std::vector<std::string> Folders;
 	std::vector<std::string> Locked;
 	std::string IgFolder = "ig/";
+	/// The end of the line after the problem: a value of the file that fails a check, or (the reading of the buffers)
+	/// the remedy of a file whose buffers cannot be read
+	std::string Remedy = ". Nothing of the file is written: write the file again with the converter";
 };
 
 /// A case that changes one text of the minimal file, and the problem the export says of the file
@@ -2042,6 +2045,15 @@ SCheckCase changed(const std::string &from, const std::string &to, const std::st
 	SCheckCase c;
 	c.Changes.push_back(std::make_pair(from, to));
 	c.Problem = problem;
+	return c;
+}
+
+/// A case whose buffers cannot be read: the problem ("<dir>/" stands for the folder of the file), with the remedy of
+/// the reading of the buffers
+SCheckCase bufferRefused(const std::string &from, const std::string &to, const std::string &problem)
+{
+	SCheckCase c = changed(from, to, problem);
+	c.Remedy = ". Write the file again with the converter";
 	return c;
 }
 
@@ -2150,7 +2162,11 @@ protected:
 			std::vector<std::string> outputs;
 			const int ret = exportCase(NLMISC::toString("%s_%u", group, (uint)i), cases[i], err, outputs, path);
 			EXPECT_EQ(EXIT_FAILURE, ret);
-			EXPECT_EQ("ERROR: " + path + ": " + cases[i].Problem + ". Nothing of the file is written: write the file again with the converter\n", err);
+			std::string problem = cases[i].Problem;
+			const std::string dirMark = "<dir>/";
+			for (size_t at = problem.find(dirMark); at != std::string::npos; at = problem.find(dirMark))
+				problem.replace(at, dirMark.size(), NLMISC::CFile::getPath(path));
+			EXPECT_EQ("ERROR: " + path + ": " + problem + cases[i].Remedy + "\n", err);
 			EXPECT_TRUE(outputs.empty()) << outputs.size() << " files written, the first " << (outputs.empty() ? std::string() : outputs[0]);
 		}
 	}
@@ -2164,7 +2180,7 @@ const std::pair<std::string, std::string> s_Skinned(
 
 /// The file without its instance group (a property of an MRM changed since the conversion makes the instance groups the
 /// file holds stale, an error of their own)
-const std::pair<std::string, std::string> s_NoKeptOutput("\"nel_layout\":4,\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"4e454c00\"}]", "\"nel_layout\":4");
+const std::pair<std::string, std::string> s_NoKeptOutput("\"nel_layout\":5,\"nel_igs\":[{\"name\":\"box_ig\",\"data\":\"4e454c00\"}]", "\"nel_layout\":5");
 
 } // namespace
 
@@ -2227,7 +2243,7 @@ TEST_F(CUTMeshUtilsReaderChecks, AMemberOfAnotherTypeIsNotTakenAsItsDefault)
 	            "nodes[0].extras.nel_props.lod.dist_max is 'far', and the property takes a number, or 'inf', '-inf' or 'nan'" },
 	        { { { "\"name\":\"Mat\",\"extras\":{", "\"name\":\"Mat\",\"extras\":{\"nel_color\":\"fff\"," } }, {},
 	            "the node 'Box': materials[0].extras: nel_color is 'fff', and a color is 8 hexadecimal digits (red, green, blue, alpha)" },
-	        { { { "\"nel_layout\":4", "\"nel_layout\":\"4\"" } }, {}, "asset.extras.nel_layout is '4', and the layout of the NeL data is a whole number from 1" },
+	        { { { "\"nel_layout\":5", "\"nel_layout\":\"5\"" } }, {}, "asset.extras.nel_layout is '5', and the layout of the NeL data is a whole number from 1" },
 	        { { { "\"name\":\"Box\",\"mesh\":0", "\"name\":\"Box\",\"mesh\":0.5" } }, {},
 	            "nodes[0].mesh is 0.5, and the meshes of the file are 1: it is a whole number from 0 to 0" } });
 }
@@ -2348,28 +2364,31 @@ TEST_F(CUTMeshUtilsReaderChecks, AValueTheBuildsTakeWithoutACheckIsRefused)
 	        weight });
 }
 
-// The buffer of the file, the views of it and the accessors that name them are held to what they say: the first of the
-// buffers is a file of the length its byteLength says, a view is a view of that buffer inside its bytes, an accessor is
+// The buffers of the file, the views of them and the accessors that name them are held to what they say: a buffer is a
+// file of the length its byteLength says, a view is a view of a buffer of the file inside its bytes, an accessor is
 // read as the type it says and its view holds its elements. The cases change one member of the first accessor of the minimal
 // file (accessors[0], the vertices of the mesh, which the node Box reads first, of bufferViews[0]) or of the buffer.
 TEST_F(CUTMeshUtilsReaderChecks, TheBufferOfTheFileIsTheFileItNames)
 {
 	const std::string buffer = "[{\"byteLength\":380,\"uri\":\"box.bin\"}]";
+	SCheckCase missing = bufferRefused("\"uri\":\"box.bin\"", "\"uri\":\"none.bin\"",
+	    "buffer 0 is the file '<dir>/none.bin', which is not there: put the .bin the converter wrote beside the file");
+	missing.Remedy.clear();
+	SCheckCase shorter = bufferRefused("\"byteLength\":380", "\"byteLength\":381",
+	    "buffer 0 is the file '<dir>/box.bin', which has 380 bytes, and the buffer 381: put the .bin the converter wrote with the file beside it");
+	shorter.Remedy.clear();
 	expectRefused("buffer",
-	    { changed(buffer, "{\"a\":1}", "buffers is an object, and it is an array in a glTF of the converter"),
-	        changed(buffer, "[7]", "buffers[0] is 7, and each element is an object in a glTF of the converter"),
-	        changed("\"uri\":\"box.bin\"", "\"uri\":5", "buffers[0].uri is 5, and it is a text in a glTF of the converter"),
-	        changed("\"uri\":\"box.bin\"", "\"uri\":\"\"", "buffers[0].uri is '', and it names the file of the buffer"),
-	        changed(",\"uri\":\"box.bin\"", "", "buffers[0].uri is not there, and a glTF of the converter has it"),
-	        changed("\"uri\":\"box.bin\"", "\"uri\":\"none.bin\"",
-	            "buffers[0].uri is 'none.bin', and the file it names cannot be opened for reading: put the .bin the converter wrote beside the file, and check "
-	            "that it is not empty or locked"),
-	        changed("\"byteLength\":380", "\"byteLength\":\"380\"", "buffers[0].byteLength is '380', and it is a whole number from 0 to 4294967295"),
-	        changed("\"byteLength\":380", "\"byteLength\":-1", "buffers[0].byteLength is -1, and it is a whole number from 0 to 4294967295"),
-	        changed("\"byteLength\":380", "\"byteLength\":1099511627776", "buffers[0].byteLength is 1099511627776, and it is a whole number from 0 to 4294967295"),
-	        changed("\"byteLength\":380,", "", "buffers[0].byteLength is not there, and a glTF of the converter has it"),
-	        changed("\"byteLength\":380", "\"byteLength\":381",
-	            "buffers[0].byteLength is 381, and the file 'box.bin' has 380 bytes: put the .bin the converter wrote beside the file") });
+	    { bufferRefused(buffer, "{\"a\":1}", "its \"buffers\" member is not an array"), bufferRefused(buffer, "[7]", "buffer 0 is not an object"),
+	        bufferRefused("\"uri\":\"box.bin\"", "\"uri\":5", "the \"uri\" of buffer 0 is not a text"),
+	        bufferRefused("\"uri\":\"box.bin\"", "\"uri\":\"\"", "buffer 0 names '<dir>/', which is a folder, not a file"),
+	        bufferRefused(",\"uri\":\"box.bin\"", "",
+	            "buffer 0 has 380 bytes and no \"uri\": a buffer of a .gltf is a file or a data URI (a buffer without one is the binary chunk of a .glb)"),
+	        missing,
+	        bufferRefused("\"byteLength\":380", "\"byteLength\":\"380\"", "buffers[0].byteLength is '380', and it is a whole number from 0 to 4294967295"),
+	        bufferRefused("\"byteLength\":380", "\"byteLength\":-1", "buffers[0].byteLength is -1, and it is a whole number from 0 to 4294967295"),
+	        bufferRefused("\"byteLength\":380", "\"byteLength\":1099511627776",
+	            "buffers[0].byteLength is 1099511627776, and it is a whole number from 0 to 4294967295"),
+	        bufferRefused("\"byteLength\":380,", "", "buffers[0].byteLength is not there, and a glTF of the converter has it"), shorter });
 }
 
 TEST_F(CUTMeshUtilsReaderChecks, AViewIsAViewOfTheBufferInsideItsBytes)
@@ -2383,8 +2402,8 @@ TEST_F(CUTMeshUtilsReaderChecks, AViewIsAViewOfTheBufferInsideItsBytes)
 	    { viewsObject,
 	        changed("{\"buffer\":0,\"byteOffset\":108,\"byteLength\":12}", "7", "bufferViews[3] is 7, and each element is an object in a glTF of the converter"),
 	        changed(view0, "{\"buffer\":\"0\",\"byteOffset\":0,\"byteLength\":36}",
-	            where + "buffer is '0', and a glTF of the converter has one buffer, the first (0)"),
-	        changed(view0, "{\"buffer\":1,\"byteOffset\":0,\"byteLength\":36}", where + "buffer is 1, and a glTF of the converter has one buffer, the first (0)"),
+	            where + "buffer is '0', and the buffers of the file are 1: it is a whole number from 0 to 0"),
+	        changed(view0, "{\"buffer\":1,\"byteOffset\":0,\"byteLength\":36}", where + "buffer is 1, and the buffers of the file are 1: it is a whole number from 0 to 0"),
 	        changed(view0, "{\"byteOffset\":0,\"byteLength\":36}", where + "buffer is not there, and a glTF of the converter has it"),
 	        changed(view0, "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36,\"byteStride\":12}",
 	            where + "byteStride is 12, and a glTF of the converter has views of tightly packed elements"),
@@ -2477,7 +2496,7 @@ std::pair<std::string, std::string> stripGltf(uint faces, uint steps)
 		accessors += NLMISC::toString("%s{\"bufferView\":%d,\"componentType\":%s,\"count\":%u,\"type\":\"%s\"}", i ? "," : "", i, types[i][0], counts[i], types[i][1]);
 		bin += parts[i];
 	}
-	const std::string json = "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"box.max\",\"nel_layout\":4}},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+	const std::string json = "{\"asset\":{\"version\":\"2.0\",\"extras\":{\"nel_source\":\"box.max\",\"nel_layout\":5}},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
 	                         "\"nodes\":[{\"name\":\"Box\",\"mesh\":0,\"extras\":{\"nel_class\":\"mesh\",\"nel_shape_name\":\"box\",\"nel_lod_mrm\":true,\"nel_mrm_nlods\":"
 	    + NLMISC::toString(steps)
 	    + "}}],\"meshes\":[{\"primitives\":[" + s_TrianglePrimitive
@@ -2767,7 +2786,7 @@ TEST_F(CUTMeshUtilsReaderChecks, TextOfTheFileInAMessageStaysOnOneLine)
 	expectRefused("line",
 	    { { { { "\"name\":\"Box\"", "\"name\":\"Bo\\nx\\u2028\"" }, { "\"nel_uv_stages\":[]", "\"nel_uv_stages\":[9]" } }, {},
 	          "the node 'Bo\\x0Ax\\u2028': meshes[0].extras.nel_uv_stages[0] is 9, and a vertex buffer has 8 stages, from 0 to 7" },
-	        { { { "\"nel_layout\":4", "\"nel_layout\":\"4\\r\"" } }, {}, "asset.extras.nel_layout is '4\\x0D', and the layout of the NeL data is a whole number from 1" } });
+	        { { { "\"nel_layout\":5", "\"nel_layout\":\"5\\r\"" } }, {}, "asset.extras.nel_layout is '5\\x0D', and the layout of the NeL data is a whole number from 1" } });
 }
 
 /* end of file */
