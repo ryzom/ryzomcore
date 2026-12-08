@@ -277,11 +277,34 @@ bool reconstructMeshBuild(const SGltfDoc &doc, const CJsonValue &mesh, const CJs
 		}
 		sint matId = (sint)pex->getInt("nel_material_id", -1);
 
+		// Of the attributes of a primitive, the viewing tier a glTF viewer draws, the exact build takes:
+		//  - POSITION for its count alone (the positions are nel_vertices);
+		//  - NORMAL as the exact corner normals, unless the primitive has nel_normals: a mesh in another space than
+		//    its node's (the mesh of a LOD node is in the space of the node with the LOD list, layout 5) has its
+		//    viewing tier in its node's space, and its exact normals there;
+		//  - TEXCOORD_n and COLOR_0 as they are (no space changes them);
+		//  - no TANGENT (the converter writes none); the skin from nel_skin_*, the weld from nel_iface_* and the
+		//    morph targets from nel_bs_*, the exact data of their own.
+		// An attribute added to the exact build is asked the same: does the space of a mesh change it?
 		size_t nVerts = 0, nIdx = 0, nFaces = 0, nSm = 0, nVid = 0, nColor = 0;
 		const float *pos = doc.floats((sint)attrs->getInt("POSITION", -1), "VEC3", 3, nVerts, err);
 		if (!pos) return false;
+		const size_t nPositions = nVerts;
 		const float *norm = doc.floats((sint)attrs->getInt("NORMAL", -1), "VEC3", 3, nVerts, err);
 		if (!norm) return false;
+		if (pex && pex->get("nel_normals"))
+		{
+			size_t nExact = 0;
+			norm = doc.floats((sint)pex->getInt("nel_normals", -1), "VEC3", 3, nExact, err);
+			if (!norm) return false;
+			if (nExact != nPositions)
+			{
+				if (err)
+					*err = NLMISC::toString("primitive %u: nel_normals has %u elements, and POSITION %u: the attributes of a primitive have one count", (uint)p,
+					    (uint)nExact, (uint)nPositions);
+				return false;
+			}
+		}
 		std::vector<const float *> uvs(uvStages.size(), (const float *)NULL);
 		for (size_t s = 0; s < uvStages.size(); ++s)
 		{

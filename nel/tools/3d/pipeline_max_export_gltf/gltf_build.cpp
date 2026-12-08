@@ -14,15 +14,17 @@
  *    deduped with the same key CCornerTmp uses — the interop view any glTF consumer sees;
  *  - per-primitive extras accessors: nel_vertex_ids (original CMeshBuild vertex id per glTF
  *    vertex), nel_faces (original global face index per triangle), nel_smgroups (smoothing
- *    group dword per triangle);
+ *    group dword per triangle), and nel_normals (the exact corner normals per glTF vertex) for a
+ *    build in another space than its node's (the mesh of a LOD node, in the space of the node
+ *    with the LOD list): POSITION and NORMAL then carry it in its node's space for a viewer;
  *  - per-mesh extras: nel_vertices (accessor with the full original vertex array, verbatim),
  *    nel_vertex_flags, nel_uv_routing, nel_materials, and the interface-weld arrays when the
  *    node carried one (nel_iface_*).
  *
  * The reader reconstructs the exact CMeshBuild: Vertices from nel_vertices, Faces by scattering
  * every primitive's triangles into nel_faces order with corners rebuilt from the primitive
- * attributes + nel_vertex_ids. UVW W components are always zero at this stage (asserted here),
- * so TEXCOORD_n stays VEC2.
+ * attributes + nel_vertex_ids (the normals from nel_normals where a primitive has it). UVW W
+ * components are always zero at this stage (asserted here), so TEXCOORD_n stays VEC2.
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5
  */
@@ -61,6 +63,7 @@
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
+#include <nel/misc/plane.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
 #include <nel/3d/texture_cube.h>
@@ -467,9 +470,9 @@ static void cornerKey(const CMesh::CCorner &c, const std::vector<uint> &uvStages
 }
 
 sint CGltfBuilder::addMesh(const std::string &name, const CMesh::CMeshBuild &mb,
-                           const std::vector<sint> &materialIdx, std::string *err,
-                           const std::vector<NL3D::CMesh::CMeshBuild *> *bsList,
-                           bool *skinInterop)
+    const std::vector<sint> &materialIdx, std::string *err,
+    const std::vector<NL3D::CMesh::CMeshBuild *> *bsList,
+    bool *skinInterop, const NLMISC::CMatrix *viewFromExact)
 {
 	// Carried flag surface: position+normal+uv[0..7]+primary color+palette skin. Anything else
 	// means a build class the encoding doesn't carry yet — refuse loudly.
@@ -501,6 +504,16 @@ sint CGltfBuilder::addMesh(const std::string &name, const CMesh::CMeshBuild &mb,
 		if (err) *err = "inconsistent skin weight state";
 		return -1;
 	}
+	// A build in another space than its node's: the viewing tier through viewFromExact, the exact normals beside it.
+	// (A skinned build is in world space and morph targets are deltas of the viewing tier: neither takes one.)
+	if (viewFromExact && (hasSkin || (bsList && !bsList->empty())))
+	{
+		if (err) *err = "a mesh in another space than its node's is not carried with a skin or morph targets";
+		return -1;
+	}
+	NLMISC::CMatrix exactFromView;
+	if (viewFromExact)
+		exactFromView = viewFromExact->inverted();
 
 	// JOINTS_0/WEIGHTS_0 viewing tier: only when the weighted MatrixIds fit the interop form
 	// (they index BonesNames, which the caller's skin.joints mirrors; u16 component type).
@@ -598,7 +611,7 @@ sint CGltfBuilder::addMesh(const std::string &name, const CMesh::CMeshBuild &mb,
 
 		// Dedup corners into the primitive's vertex streams
 		std::map<std::string, uint32> dedup;
-		std::vector<float> pos, norm;
+		std::vector<float> pos, norm, exactNorm;
 		std::vector<std::vector<float> > uvs(uvStages.size());
 		std::vector<uint8> colors;
 		std::vector<uint16> joints16;
@@ -623,13 +636,26 @@ sint CGltfBuilder::addMesh(const std::string &name, const CMesh::CMeshBuild &mb,
 				{
 					vid = (uint32)(pos.size() / 3);
 					dedup[key] = vid;
-					const CVector &v = mb.Vertices[(size_t)corner.Vertex];
+					CVector v = mb.Vertices[(size_t)corner.Vertex];
+					CVector n = corner.Normal;
+					if (viewFromExact)
+					{
+						exactNorm.push_back(n.x);
+						exactNorm.push_back(n.y);
+						exactNorm.push_back(n.z);
+						v = (*viewFromExact) * v;
+						// the normal through the inverse matrix, as a plane, as the mesh build turns it
+						NLMISC::CPlane plane(n.x, n.y, n.z, 0.f);
+						plane = plane * exactFromView;
+						n = plane.getNormal();
+						n.normalize();
+					}
 					pos.push_back(v.x);
 					pos.push_back(v.y);
 					pos.push_back(v.z);
-					norm.push_back(corner.Normal.x);
-					norm.push_back(corner.Normal.y);
-					norm.push_back(corner.Normal.z);
+					norm.push_back(n.x);
+					norm.push_back(n.y);
+					norm.push_back(n.z);
 					for (size_t s = 0; s < uvStages.size(); ++s)
 					{
 						uvs[s].push_back(corner.Uvws[uvStages[s]].U);
@@ -719,6 +745,8 @@ sint CGltfBuilder::addMesh(const std::string &name, const CMesh::CMeshBuild &mb,
 		pex->setInt("nel_vertex_ids", addAccessorU32(&vertexIds[0], vertexIds.size(), 0));
 		pex->setInt("nel_faces", addAccessorU32(&faces[0], faces.size(), 0));
 		pex->setInt("nel_smgroups", addAccessorU32(&smGroups[0], smGroups.size(), 0));
+		if (viewFromExact)
+			pex->setInt("nel_normals", addAccessorFloat(&exactNorm[0], nVerts, 3, 0, false));
 	}
 
 	// Mesh-level NeL data

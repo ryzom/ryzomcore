@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -58,6 +59,7 @@
 #include "../3d/pipeline_max_export_common/max_scene.h"
 #include "../3d/pipeline_max_export_common/physique_skin.h"
 #include "../3d/pipeline_max_export_common/node_props.h"
+#include "../3d/nel_gltf/json_value.h"
 #include "../3d/nel_gltf/shape_export_bytes.h"
 #include "../3d/nel_scene_props/scene_props.h"
 #include "../3d/pipeline_max/max_document.h"
@@ -462,6 +464,263 @@ TEST_F(CUTMaxShapeLodCorpus, TheExporterAndTheGltfRouteWriteTheLevelsAlike)
 #ifndef PMB_MESH_EXPORT
 	GTEST_SKIP() << "the build from a glTF (mesh_export) is not in this build: the glTF route is not compared";
 #endif
+}
+
+namespace {
+
+/// A glTF of the converter with its buffer, for reading its accessors
+struct SGltfFile
+{
+	NLGLTF::CJsonValue Json;
+	std::vector<uint8> Bin;
+
+	bool load(const std::string &path, std::string &why)
+	{
+		const std::vector<uint8> text = readBytes(path);
+		if (text.empty())
+		{
+			why = path + ": not read";
+			return false;
+		}
+		if (!Json.parse(std::string((const char *)&text[0], text.size()), &why))
+			return false;
+		const NLGLTF::CJsonValue *buffers = Json.get("buffers");
+		if (!buffers || buffers->size() != 1)
+		{
+			why = path + ": not one buffer";
+			return false;
+		}
+		Bin = readBytes(NLMISC::CFile::getPath(path) + buffers->at(0)->getString("uri", ""));
+		return true;
+	}
+
+	/// The floats of an accessor of float components, `comps` per element
+	bool floats(sint64 accessor, uint comps, std::vector<float> &out) const
+	{
+		out.clear();
+		const NLGLTF::CJsonValue *accessors = Json.get("accessors");
+		const NLGLTF::CJsonValue *views = Json.get("bufferViews");
+		if (accessor < 0 || !accessors || !views || (size_t)accessor >= accessors->size())
+			return false;
+		const NLGLTF::CJsonValue *a = accessors->at((size_t)accessor);
+		if (a->getInt("componentType", 0) != 5126)
+			return false;
+		const NLGLTF::CJsonValue *v = views->at((size_t)a->getInt("bufferView", -1));
+		if (!v || v->getInt("byteStride", 0) != 0)
+			return false;
+		const size_t offset = (size_t)(v->getInt("byteOffset", 0) + a->getInt("byteOffset", 0));
+		const size_t count = (size_t)a->getInt("count", 0) * comps;
+		if (offset + count * 4 > Bin.size())
+			return false;
+		out.resize(count);
+		if (count)
+			memcpy(&out[0], &Bin[offset], count * 4);
+		return true;
+	}
+};
+
+std::vector<NLMISC::CVector> vectors(const std::vector<float> &f)
+{
+	std::vector<NLMISC::CVector> res;
+	for (size_t i = 0; i + 2 < f.size(); i += 3)
+		res.push_back(NLMISC::CVector(f[i], f[i + 1], f[i + 2]));
+	return res;
+}
+
+/// The normal n through a matrix, as the build turns normals (through the inverse, as a plane)
+NLMISC::CVector turnedNormal(const NLMISC::CMatrix &m, const NLMISC::CVector &n)
+{
+	NLMISC::CPlane plane(n.x, n.y, n.z, 0.f);
+	plane = plane * m.inverted();
+	NLMISC::CVector res = plane.getNormal();
+	res.normalize();
+	return res;
+}
+
+} // namespace
+
+// The build from the glTF takes the exact normals of a primitive (nel_normals) with the count of the primitive's
+// POSITION, as every attribute of a primitive has one count: a file whose nel_normals has another count, alone or with
+// NORMAL, is refused, with the counts and the reason
+TEST_F(CUTMaxShapeLodCorpus, TheExactNormalsOfAPrimitiveHaveTheCountOfItsPositions)
+{
+#ifdef PMB_MESH_EXPORT
+	CScratchDir scratch("max_shape_build_lod_normals");
+	const SLodScene scene = lodScenes()[0];
+	const std::string edited = scratch.dir() + scene.File;
+	std::string why;
+	ASSERT_TRUE(editCopy(m_Graphics + LOD_SCENE, edited, scene.Edits, why)) << why;
+	const std::string gltfDir = scratch.mkdir("gltf");
+	std::string output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + m_Graphics + "\" \"" + edited + "\" \"" + gltfDir + "\"", output)) << output;
+	const std::string base = NLMISC::CFile::getFilenameWithoutExtension(scene.File);
+	for (uint withNormal = 0; withNormal < 2; ++withNormal)
+	{
+		SCOPED_TRACE(withNormal ? "nel_normals and NORMAL of another count" : "nel_normals of another count");
+		SGltfFile variant;
+		ASSERT_TRUE(variant.load(gltfDir + base + ".gltf", why)) << why;
+		// the first primitive of the mesh of the LOD node, which has nel_normals, with one element fewer in them
+		const NLGLTF::CJsonValue *nodes = variant.Json.get("nodes");
+		const NLGLTF::CJsonValue *meshes = variant.Json.get("meshes");
+		const NLGLTF::CJsonValue *accessors = variant.Json.get("accessors");
+		ASSERT_TRUE(nodes && meshes && accessors);
+		const NLGLTF::CJsonValue *primitive = NULL;
+		for (size_t i = 0; i < nodes->size() && !primitive; ++i)
+			if (nodes->at(i)->getString("name", "") == scene.Lod && nodes->at(i)->getInt("mesh", -1) >= 0)
+				primitive = meshes->at((size_t)nodes->at(i)->getInt("mesh", -1))->get("primitives")->at(0);
+		ASSERT_TRUE(primitive && primitive->get("extras") && primitive->get("extras")->get("nel_normals") && primitive->get("attributes"));
+		const NLGLTF::CJsonValue *attributes = primitive->get("attributes");
+		// (the texture coordinates of the primitive have the count of its positions)
+		ASSERT_TRUE(attributes->get("TEXCOORD_0"));
+		const sint64 positions = accessors->at((size_t)attributes->getInt("POSITION", -1))->getInt("count", 0);
+		ASSERT_GT(positions, 1);
+		const_cast<NLGLTF::CJsonValue *>(accessors->at((size_t)primitive->get("extras")->getInt("nel_normals", -1)))->setInt("count", positions - 1);
+		if (withNormal)
+			const_cast<NLGLTF::CJsonValue *>(accessors->at((size_t)attributes->getInt("NORMAL", -1)))->setInt("count", positions - 1);
+		std::string text;
+		variant.Json.write(text);
+		const std::string file = NLMISC::toString("count%u.gltf", withNormal);
+		scratch.write("gltf/" + file, text);
+		const std::string outDir = scratch.mkdir(NLMISC::toString("out%u", withNormal));
+		output.clear();
+		EXPECT_NE(0, NLUTPIPELINE::runProgram(PMB_MESH_EXPORT, "-d \"" + outDir + "\" \"" + gltfDir + file + "\"", output)) << output;
+		EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + NLMISC::toLowerAscii(scene.Lister) + ".shape")) << "a shape built with normals of another count than the positions";
+		EXPECT_NE(std::string::npos, output.find("the shape of the node '" + scene.Lister + "' cannot be built")) << output;
+		EXPECT_NE(std::string::npos, output.find("the attributes of a primitive have one count")) << output;
+		if (!withNormal)
+		{
+			EXPECT_NE(std::string::npos, output.find("nel_normals")) << output;
+			EXPECT_NE(std::string::npos, output.find(NLMISC::toString("has %u elements, and ", (uint)(positions - 1)))) << output;
+		}
+	}
+#else
+	GTEST_SKIP() << "the build from a glTF (mesh_export) is not in this build";
+#endif
+}
+
+// A glTF viewer draws a mesh of the converter's glTF through its node's transform. The viewing tier of the mesh of a
+// LOD node (POSITION, NORMAL) is in that node's own space, so the viewer draws it where the game draws the level (the
+// level of the direct build placed by the default transform of the shape), and the exact build the file carries for
+// the build from it (nel_vertices, and the exact normals in nel_normals) is the level itself. The mesh of the node
+// with the list has no nel_normals: its viewing tier is its exact build.
+TEST_F(CUTMaxShapeLodCorpus, AViewerOfTheGltfDrawsTheLodNodeWhereTheGameDrawsItsLevel)
+{
+	CScratchDir scratch("max_shape_build_lod_viewer");
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	const std::vector<SLodScene> scenes = lodScenes();
+	for (size_t sc = 0; sc < scenes.size(); ++sc)
+	{
+		const SLodScene &scene = scenes[sc];
+		SCOPED_TRACE(scene.Why);
+		const std::string edited = scratch.dir() + scene.File;
+		std::string why;
+		ASSERT_TRUE(editCopy(m_Graphics + LOD_SCENE, edited, scene.Edits, why)) << why;
+		const std::string base = NLMISC::CFile::getFilenameWithoutExtension(scene.File);
+		const std::string gltfDir = scratch.mkdir(base + "_gltf");
+		std::string output;
+		ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + m_Graphics + "\" \"" + edited + "\" \"" + gltfDir + "\"", output)) << output;
+
+		// the level as the direct build makes it, and where the game draws it
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(PMAXLOAD::loadMaxFile(edited, lm));
+		MAXSHAPE::SSceneShapes shapes;
+		MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+		const MAXSHAPE::SBuiltShape *shape = findShape(shapes, scene.Lister);
+		ASSERT_TRUE(shape);
+		NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shape->Shape);
+		ASSERT_TRUE(ml);
+		ASSERT_EQ(2u, ml->getNumSlotMesh());
+		bool coarse = false;
+		SVertices level;
+		ASSERT_TRUE(vertices(ml->getSlotMesh(1, coarse), level));
+		const NLMISC::CMatrix placed = defaultTransform(*ml);
+		std::vector<NLMISC::CVector> drawnLevel;
+		for (size_t v = 0; v < level.Positions.size(); ++v)
+			drawnLevel.push_back(placed * level.Positions[v]);
+		freeLoaded(lm);
+
+		// the glTF
+		SGltfFile gltf;
+		ASSERT_TRUE(gltf.load(gltfDir + base + ".gltf", why)) << why;
+		const NLGLTF::CJsonValue *nodes = gltf.Json.get("nodes");
+		const NLGLTF::CJsonValue *meshes = gltf.Json.get("meshes");
+		ASSERT_TRUE(nodes && meshes);
+		uint checkedMeshes = 0;
+		for (size_t i = 0; i < nodes->size(); ++i)
+		{
+			const NLGLTF::CJsonValue *node = nodes->at(i);
+			const std::string name = node->getString("name", "");
+			if ((name != scene.Lod && name != scene.Lister) || node->getInt("mesh", -1) < 0)
+				continue;
+			const bool lod = name == scene.Lod;
+			SCOPED_TRACE(name);
+			// (both nodes are at the scene root: the node's transform is its translation, rotation and scale)
+			for (size_t k = 0; k < nodes->size(); ++k)
+			{
+				const NLGLTF::CJsonValue *children = nodes->at(k)->get("children");
+				for (size_t c = 0; children && c < children->size(); ++c)
+					ASSERT_NE((sint64)i, children->at(c)->asInt()) << "the node is not at the scene root";
+			}
+			NLMISC::CMatrix nodeTransform;
+			{
+				const NLGLTF::CJsonValue *t = node->get("translation");
+				const NLGLTF::CJsonValue *r = node->get("rotation");
+				const NLGLTF::CJsonValue *s = node->get("scale");
+				NLMISC::CMatrix scaleTM, rotTM, posTM;
+				scaleTM.identity();
+				if (s)
+					scaleTM.scale(NLMISC::CVector(s->at(0)->asFloat(), s->at(1)->asFloat(), s->at(2)->asFloat()));
+				rotTM.identity();
+				if (r)
+					rotTM.setRot(NLMISC::CQuat(r->at(0)->asFloat(), r->at(1)->asFloat(), r->at(2)->asFloat(), r->at(3)->asFloat()));
+				posTM.identity();
+				if (t)
+					posTM.setPos(NLMISC::CVector(t->at(0)->asFloat(), t->at(1)->asFloat(), t->at(2)->asFloat()));
+				nodeTransform = posTM * rotTM * scaleTM;
+			}
+			const NLGLTF::CJsonValue *mesh = meshes->at((size_t)node->getInt("mesh", -1));
+			const NLGLTF::CJsonValue *prims = mesh->get("primitives");
+			ASSERT_TRUE(prims && prims->size());
+			std::vector<NLMISC::CVector> drawn;
+			float worstNormal = 0.f;
+			for (size_t p = 0; p < prims->size(); ++p)
+			{
+				const NLGLTF::CJsonValue *attrs = prims->at(p)->get("attributes");
+				const NLGLTF::CJsonValue *pex = prims->at(p)->get("extras");
+				ASSERT_TRUE(attrs && pex);
+				std::vector<float> pos, norm, exact;
+				ASSERT_TRUE(gltf.floats(attrs->getInt("POSITION", -1), 3, pos));
+				ASSERT_TRUE(gltf.floats(attrs->getInt("NORMAL", -1), 3, norm));
+				const std::vector<NLMISC::CVector> positions = vectors(pos), normals = vectors(norm);
+				for (size_t v = 0; v < positions.size(); ++v)
+					drawn.push_back(nodeTransform * positions[v]);
+				EXPECT_EQ(lod, pex->get("nel_normals") != NULL) << "nel_normals on the mesh of the node with the list, or not on that of the LOD node";
+				if (!lod)
+					continue;
+				ASSERT_TRUE(gltf.floats(pex->getInt("nel_normals", -1), 3, exact));
+				const std::vector<NLMISC::CVector> exactNormals = vectors(exact);
+				ASSERT_EQ(normals.size(), exactNormals.size());
+				// each normal a viewer draws is the exact one where the game draws it
+				for (size_t v = 0; v < normals.size(); ++v)
+					worstNormal = std::max(worstNormal, (turnedNormal(nodeTransform, normals[v]) - turnedNormal(placed, exactNormals[v])).norm());
+			}
+			++checkedMeshes;
+			if (!lod)
+				continue;
+			EXPECT_LT(setDistance(drawn, drawnLevel), 1e-4f) << "a viewer does not draw the LOD node where the game draws its level";
+			EXPECT_LT(worstNormal, 1e-4f) << "a viewer does not draw the normals of the LOD node as the game draws those of its level";
+			// the exact build is the level
+			std::vector<float> exactPositions;
+			ASSERT_TRUE(gltf.floats(mesh->get("extras")->getInt("nel_vertices", -1), 3, exactPositions));
+			EXPECT_LT(setDistance(vectors(exactPositions), level.Positions), 1e-6f) << "the exact build of the LOD node is not the level";
+			// (the scene is so made that the exact build drawn through the LOD node's transform is elsewhere)
+			std::vector<NLMISC::CVector> exactDrawn = vectors(exactPositions);
+			for (size_t v = 0; v < exactDrawn.size(); ++v)
+				exactDrawn[v] = nodeTransform * exactDrawn[v];
+			EXPECT_GT(setDistance(drawn, exactDrawn), 0.1f);
+		}
+		EXPECT_EQ(2u, checkedMeshes);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------

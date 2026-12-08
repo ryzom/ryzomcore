@@ -33,6 +33,7 @@
 #include <nel/misc/types_nl.h>
 #include <nel/misc/vector.h>
 #include <nel/misc/quat.h>
+#include <nel/misc/matrix.h>
 #include <nel/3d/mesh.h>
 
 #include <map>
@@ -82,11 +83,16 @@ public:
 	// true, standard JOINTS_0/WEIGHTS_0 attributes are also emitted per primitive (viewing tier;
 	// values = the CSkinWeight MatrixId/Weights, so the caller's skin.joints must follow
 	// BonesNames order) — cleared to false (never an error) when the weights don't fit the
-	// interop form, so the caller knows not to attach a skin. Returns mesh index or -1 with *err.
+	// interop form, so the caller knows not to attach a skin. `viewFromExact` (optional): the build is in another
+	// space than the one its node's transform places (the mesh of a LOD node is in the space of the node with the
+	// LOD list): the matrix from the space of the build to that of its node. The viewing tier (POSITION, NORMAL)
+	// then carries the mesh through it, and each primitive carries the exact normals in nel_normals besides
+	// (nel_vertices holds the exact positions as always). Not with morph targets or a skin. Returns mesh index or
+	// -1 with *err.
 	sint addMesh(const std::string &name, const NL3D::CMesh::CMeshBuild &mb,
-	             const std::vector<sint> &materialIdx, std::string *err,
-	             const std::vector<NL3D::CMesh::CMeshBuild *> *bsList = nullptr,
-	             bool *skinInterop = nullptr);
+	    const std::vector<sint> &materialIdx, std::string *err,
+	    const std::vector<NL3D::CMesh::CMeshBuild *> *bsList = nullptr,
+	    bool *skinInterop = nullptr, const NLMISC::CMatrix *viewFromExact = nullptr);
 
 	// --- skins (viewing tier) ---
 	// glTF skin object: joints are node indices (BonesNames order), ibms is joints.size()*16

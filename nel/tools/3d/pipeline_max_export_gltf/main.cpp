@@ -324,6 +324,15 @@ struct SBaseCtx
 
 typedef std::map<INode *, SBaseCtx> TBaseCtxCache;
 
+// Whether a matrix is the identity, bit for bit
+static bool isIdentityMatrix(const NLMISC::CMatrix &m)
+{
+	float a[16], b[16];
+	m.get(a);
+	NLMISC::CMatrix::Identity.get(b);
+	return memcmp(a, b, sizeof(a)) == 0;
+}
+
 static SBaseCtx *baseCtxFor(INode *node, SNodeTMCache &tmCache, bool exportLighting,
                             CGltfBuilder &b, TBaseCtxCache &cache)
 {
@@ -823,8 +832,15 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 						}
 					}
 
+					// A viewer draws the mesh of a LOD node through that node's transform: its viewing tier is in the
+					// node's own space, the exact build in the space of the node with the list (where the basis moves
+					// it; a skinned mesh is in world space and has none)
+					NLMISC::CMatrix viewFromExact;
+					const bool otherSpace = basis && !hasPhysique && !isIdentityMatrix(*basis);
+					if (otherSpace)
+						viewFromExact = basis->inverted();
 					sint meshIdx = b.addMesh(name, mb, ctx->GltfMats, &err,
-					                         bsList.empty() ? nullptr : &bsList, &skinInterop);
+					    bsList.empty() ? nullptr : &bsList, &skinInterop, otherSpace ? &viewFromExact : nullptr);
 					size_t bsCount = bsList.size();
 					for (uint bi = 0; bi < bsList.size(); ++bi)
 						delete bsList[bi];
