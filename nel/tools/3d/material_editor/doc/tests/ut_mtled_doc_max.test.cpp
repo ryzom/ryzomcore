@@ -627,6 +627,27 @@ TEST_F(CUTMtledDocMaxCorpus, TheMaterialOfALodNodeIsInTheShapeOfItsParent)
 	session.close(doc);
 }
 
+// What the document takes for hidden in the file is what the modelling program reported of the same nodes (the probe
+// listing H_check_written of the material editor work): the collision mesh and the PACS primitive of the baobab hidden,
+// its mesh and its dummy shown
+TEST_F(CUTMtledDocMaxCorpus, ANodeIsHiddenInTheFileAsTheProgramShowsIt)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "stuff/fyros/decors/vegetations/fy_s1_baobab_a.max");
+	ASSERT_TRUE(doc);
+	std::map<QString, bool> hidden;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+		hidden[doc->sceneNode(id)->Name] = doc->sceneNode(id)->Hidden;
+	ASSERT_EQ(1u, hidden.count("FY_S1_baobab_A"));
+	ASSERT_EQ(1u, hidden.count("Dummy01"));
+	EXPECT_FALSE(hidden["FY_S1_baobab_A"]);
+	EXPECT_TRUE(hidden["FY_S1_baobab_A_X"]);
+	EXPECT_FALSE(hidden["Dummy01"]) << "a helper the program shows";
+	EXPECT_TRUE(hidden["PACS Cyl01"]);
+	session.close(doc);
+}
+
 // A PACS primitive whose parameters the PACS primitive export cannot read (one of them is no stored value, as a
 // parameter a controller drives is none): the export stops on it and writes no primitive of the file. The node says so,
 // with the reason the export gives and the remedy, the view has no primitive for it, the load says it, and the other

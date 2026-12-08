@@ -100,11 +100,19 @@ int pmbExportSwtForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 	{
 		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
 		if (!node) continue;
-		// `max select all` skips hidden nodes; the swt maxscript unhides categories but not
-		// per-node hidden state. Node flag chunk 0x0963 bit 0x40 = hidden (byte-validated on
-		// max_top.max, whose hidden Dummy01..18 carry the SWT appdata but are absent from the
-		// reference export). Typed CNodeImpl overlay (formerly an inline chunk walk here).
-		if (node->isHidden()) continue;
+		// The reference export takes what `max select all` selects after the script's
+		// unhidecategory (processes/swt/maxscript/swt_export.ms): that passes over hidden, frozen,
+		// hidden-layer and hidden-category nodes, and the script unhides the first node of each
+		// category. Of these this export passes over the shapes, the helpers and the nodes that show
+		// an object of another file alone (the category of the node's object,
+		// CNodeImpl::objectCategory: 0x40 a shape, 0x50 a helper, 0x60 an XRef object; it read them
+		// as one bit before), which reproduces max_top.max, whose Dummy01..18 carry the SWT appdata
+		// but are absent from the reference export: none of them is hidden or frozen and the file
+		// has one visible layer, so the helper category was hidden in that file. The rest of the
+		// reference's rule is not reproduced (the library reads neither the categories a scene hides
+		// nor layers).
+		uint32 category = 0;
+		if (node->objectCategory(category) && (category == 0x40 || category == 0x50 || category == 0x60)) continue;
 		std::string flag;
 		if (!getNodeScriptAppDataString(node, NEL3D_APPDATA_EXPORT_SWT, flag)) continue;
 		if (atoi(flag.c_str()) == 0) continue; // BST_UNCHECKED

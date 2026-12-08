@@ -194,6 +194,10 @@ of text: shape, LOD of another node, collision or PACS primitive, accelerator, l
 sun, skeleton, zone, particle system, instance group, not exported), its material (a `.max` node) or the
 materials of its primitives (a model read through assimp, with the mesh and primitive of the file each
 comes from), the shapes the document built from it, and whether it takes a material and why not.
+Whether the file hides a node is the node's own hidden flag, as the modelling program reports it
+(`CNodeImpl::isHidden`: a bit of the flags the parent chunk of the node stores). A node that is not hidden
+itself but sits on a layer the file hides is not shown by the modelling program and is shown here: the
+`.max` library does not read layers.
 A LOD of another node gives the multi-LOD shape of that node its own materials, after those of the node
 with the LOD list, for the faces of its slot (`MAXSHAPE::SBuiltMaterial::LodNode`, as the exporters build
 it): the material of a LOD node is a material of the top level, the shape's slots are bound to it, and

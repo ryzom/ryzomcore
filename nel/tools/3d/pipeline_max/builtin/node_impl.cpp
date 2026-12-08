@@ -168,16 +168,16 @@ void CNodeImpl::decodeStateChunks()
 	}
 }
 
-bool CNodeImpl::nodeFlags(uint32 &flags) const
+bool CNodeImpl::objectCategory(uint32 &category) const
 {
 	if (!m_HasNodeFlags) return false;
-	flags = m_NodeFlags;
+	category = m_NodeFlags;
 	return true;
 }
 
 bool CNodeImpl::isHidden() const
 {
-	return m_HasNodeFlags && (m_NodeFlags & 0x40) != 0;
+	return (m_ParentFlags & 0x00100000) != 0;
 }
 
 bool CNodeImpl::renderFlags(uint32 &flags) const
@@ -381,10 +381,12 @@ void CNodeImpl::toStringLocal(std::ostream &ostream, const std::string &pad, uin
 	{
 		ostream << "NULL";
 	}
-	ostream << "\n" << pad << "ParentFlags: " << m_ParentFlags;
+	ostream << "\n"
+	        << pad << "ParentFlags: " << m_ParentFlags << (isHidden() ? " (hidden)" : "");
 	ostream << "\n" << pad << "UserName: " << m_UserName.toUtf8() << " ";
 	if (m_HasNodeFlags)
-		ostream << "\n" << pad << "NodeFlags: 0x" << std::hex << m_NodeFlags << std::dec << (isHidden() ? " (hidden)" : "");
+		ostream << "\n"
+		        << pad << "ObjectCategory: 0x" << std::hex << m_NodeFlags << std::dec;
 	if (m_HasRenderFlags)
 		ostream << "\n" << pad << "RenderFlags: 0x" << std::hex << m_RenderFlags << std::dec;
 	if (m_HasObjOffsetPos)

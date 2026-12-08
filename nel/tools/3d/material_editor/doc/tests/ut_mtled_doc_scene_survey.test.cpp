@@ -219,7 +219,7 @@ TEST(CUTMtledDocSceneSurvey, DISABLED_SceneSurvey)
 			const std::string kind = className(lm.Cd, object);
 			objectClasses.add(kind, rel);
 			uint32 flags = 0;
-			if (node->nodeFlags(flags))
+			if (node->objectCategory(flags))
 			{
 				for (uint b = 0; b < 32; ++b)
 					if (flags & (1u << b)) flagBits.add(NLMISC::toString("bit %2u ", b) + kind, rel);

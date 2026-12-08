@@ -1991,4 +1991,46 @@ TEST(PipelineMaxWriteCorpus, ANodeOfAFileOfTheCorpusIsRenamed)
 		NLMISC::CFile::deleteFile(f);
 }
 
+// Whether a node is hidden, against what the modelling program reported of the same nodes (the probe listings of the
+// material editor work: H_check_written for fy_s1_baobab_a.max, D_unread_materials for chutea.max): a helper that the
+// program shows and a mesh and a PACS primitive it hides, whatever the category of their objects says
+TEST(PipelineMaxWriteCorpus, ANodeIsHiddenAsTheProgramReportsIt)
+{
+	const char *graphics = getenv("NEL_GRAPHICS_DIR");
+	if (!graphics || !graphics[0])
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the files of the corpus are needed";
+	struct SCase
+	{
+		const char *File;
+		const char *Node;
+		bool Hidden;
+		uint32 Category;
+	};
+	const SCase cases[] = {
+		{ "stuff/fyros/decors/vegetations/fy_s1_baobab_a.max", "FY_S1_baobab_A", false, 0x10 },
+		{ "stuff/fyros/decors/vegetations/fy_s1_baobab_a.max", "FY_S1_baobab_A_X", true, 0x10 },
+		{ "stuff/fyros/decors/vegetations/fy_s1_baobab_a.max", "Dummy01", false, 0x50 },
+		{ "stuff/fyros/decors/vegetations/fy_s1_baobab_a.max", "PACS Cyl01", true, 0x10 },
+		{ "landscape/water/datasreusable/chute/chutea.max", "Box02", true, 0x10 },
+		{ "landscape/water/datasreusable/chute/chutea.max", "ChuteA", false, 0x10 },
+	};
+	for (const SCase &c : cases)
+	{
+		const std::string source = NLMISC::CPath::standardizePath(graphics) + c.File;
+		if (!NLMISC::CFile::fileExists(source))
+			GTEST_SKIP() << source << " is not in the graphics folder";
+		CMaxDocument doc;
+		std::string err;
+		ASSERT_TRUE(doc.load(source, err)) << err;
+		uint32 index = 0;
+		CNodeImpl *node = nodeNamed(doc, c.Node, index);
+		ASSERT_TRUE(node) << "no node " << c.Node << " in " << source;
+		EXPECT_EQ(c.Hidden, node->isHidden()) << c.File << ": " << c.Node;
+		EXPECT_EQ(c.Hidden, (node->parentFlags() & 0x00100000) != 0) << c.Node;
+		uint32 category = 0;
+		ASSERT_TRUE(node->objectCategory(category)) << c.Node;
+		EXPECT_EQ(c.Category, category) << c.Node;
+	}
+}
+
 /* end of file */

@@ -414,16 +414,16 @@ static std::string getNelObjectName(INode &node)
 
 // ---------------------------------------------------------------------------------------------
 // Node flag chunks on CNodeImpl:
-//   0x0963 (8 bytes, 2 dwords): node state flags; bit 0x40 of dword 0 = hidden (established by
-//     the swt exporter).
+//   0x0963 (8 bytes, 2 dwords): the category of the node's object, a value (0x10 geometry, 0x20
+//     camera, 0x30 light, 0x40 shape, 0x50 helper, 0x60 an XRef object), not the hidden state:
+//     that is a bit of the flags the parent chunk stores (CNodeImpl::isHidden).
 //   0x0974 (4 bytes): node wireframe color (BGR dword) — NOT flags; documented here because two
 //     earlier cast-shadow hypotheses pattern-matched on it by coincidence.
 //   0x099c (4 bytes): the rendering-control flag word (object-properties Rendering Control).
 //     Observed 0x4b00f0xx / 0x4b00f6xx / 0x4b00d6xx; bits 0x0200/0x0400 clear exactly on the
 //     nodes whose reference ig instances carry DontCastShadow=true (cast+receive shadow pair;
 //     0x0200 = cast-shadows, 0x0400 = receive-shadows — discriminated by the canope class: 0x4b00d4xx receives but does not cast, matching DontCastShadow=true in its reference).
-// The 0x0963/0x099c reads themselves are the typed CNodeImpl overlay now (nodeFlags/renderFlags).
-#define NODE_FLAG_HIDDEN 0x00000040
+// The 0x0963/0x099c reads themselves are the typed CNodeImpl overlay now (objectCategory/renderFlags).
 #define NODE_RENDERFLAG_CASTSHADOW 0x00000200
 
 // ---------------------------------------------------------------------------------------------
@@ -2048,13 +2048,13 @@ static void dumpNodes(CSceneClassContainer *ssc, SNodeTMCache &tmCache)
 		CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second);
 		if (!node) continue;
 		CSceneClass *obj = baseObjectOf(*node);
-		uint32 flags = 0;
-		bool flagsFound = node->nodeFlags(flags);
+		uint32 objectCategory = 0;
+		bool objectCategoryFound = node->objectCategory(objectCategory);
 		std::string ig = getScriptAppDataStr(node, NEL3D_APPDATA_IGNAME, "");
 		Matrix3M tm = getNodeTM(node, tmCache);
 		INode *parent = node->parent();
 		std::string parentName = parent && dynamic_cast<CNodeImpl *>(parent) ? ucstring(dynamic_cast<CNodeImpl *>(parent)->userName()).toUtf8() : std::string("<root>");
-		printf("node '%s' tree=%d parent='%s' ig='%s' cat=0x%x obj=%s (%s) accel=%d flags=0x%08x%s shape='%s' pos=(%g,%g,%g)\n",
+		printf("node '%s' tree=%d parent='%s' ig='%s' cat=0x%x obj=%s (%s) accel=%d objectcategory=0x%x%s shape='%s' pos=(%g,%g,%g)\n",
 		       ucstring(node->userName()).toUtf8().c_str(),
 		       treeOrderOf(treeOrder, node),
 		       parentName.c_str(),
@@ -2063,7 +2063,7 @@ static void dumpNodes(CSceneClassContainer *ssc, SNodeTMCache &tmCache)
 		       obj ? obj->classDesc()->classId().toString().c_str() : "none",
 		       obj ? obj->className().c_str() : "-",
 		       getScriptAppDataInt(node, NEL3D_APPDATA_ACCEL, 32),
-		       flags, flagsFound ? "" : " (noflags)",
+		       objectCategory, objectCategoryFound ? "" : " (none)",
 		       getNelObjectName(*node).c_str(),
 		       tm.m[3][0], tm.m[3][1], tm.m[3][2]);
 	}

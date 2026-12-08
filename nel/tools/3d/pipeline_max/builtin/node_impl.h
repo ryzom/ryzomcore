@@ -116,11 +116,27 @@ public:
 	//! state on build, but the optional chunks sit among other orphans (AppData, material refs)
 	//! whose relative order a claim-and-re-put would disturb.
 	//@{
-	/// Node state flags (chunk 0x0963, first dword; observed 8 bytes = 2 dwords). Bit 0x40 =
-	/// node hidden (byte-validated on max_top.max, swt export).
-	bool nodeFlags(uint32 &flags) const;
-	/// True when the node is hidden (flags bit 0x40); false when the flags chunk is absent.
+	/// The category of the node's object (chunk 0x0963, first dword; observed 8 bytes = 2 equal
+	/// dwords): a value, not a set of flags, the superclass of the object as the scene shows it. In
+	/// the test scene of the material editor work (max_probes/H_test_scene, 261 nodes) it is 0x10 on
+	/// every geometry node, 0x20 on the cameras, 0x30 on the lights, 0x40 on the shapes and 0x50 on
+	/// the helpers, whatever their hidden state; a node that shows an object of another file (an
+	/// XRef object, superclass 0x60) has 0x60. Over the 8636 files of the graphics folder: 0x10 on
+	/// 390351 nodes, 0x20 on 263, 0x30 on 14598, 0x40 on 5879, 0x50 on 87626, 0x60 on 13851, 0x830
+	/// on 4. False when the chunk is absent.
+	bool objectCategory(uint32 &category) const;
+	/// Whether the node itself is hidden: bit 0x00100000 of the flags the parent chunk stores
+	/// (parentFlags). The modelling program reports a node as hidden exactly when it is set: in
+	/// the test scene a node hidden by the program's hide and its twin that differs in nothing
+	/// else differ in that bit alone, and it agrees with the program's own report on every node of
+	/// that scene but the one on a hidden layer (260 of 261), and on the 90 nodes of three files of
+	/// the graphics folder the probes listed (tr_mo_mektoub_engarde_demitour_droite.max, chutea.max,
+	/// fy_s1_baobab_a.max, the last also as the program itself saved it again). A node on a hidden
+	/// layer stores nothing of it: the layer does (not read by this library).
 	bool isHidden() const;
+	/// The flags the parent chunk stores beside the parent (bit 0x00100000: hidden, isHidden;
+	/// bit 0x00200000: frozen, by the same scene; the other bits not established).
+	inline uint32 parentFlags() const { return m_ParentFlags; }
 	/// Rendering-control flags (chunk 0x099c, first dword; e.g. bit 0x200 = cast shadows).
 	bool renderFlags(uint32 &flags) const;
 	/// Object-offset PRS (chunks 0x096a pos CVector / 0x096b rot Quat x,y,z,w as stored /
