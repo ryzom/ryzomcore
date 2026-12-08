@@ -1,6 +1,7 @@
 /**
  * \file helper_overlay.h
- * \brief What the view draws over the scene for the nodes that are no shapes: the lights and the PACS primitives.
+ * \brief What the view draws over the scene for the nodes that are no shapes: the lights, the PACS primitives, and
+ * the markers of the further categories of the view filter (cameras, dummies and targets).
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
  */
@@ -45,6 +46,8 @@
 #include <nel/misc/smart_ptr.h>
 #include <nel/misc/vector.h>
 
+#include "viewport/viewport_options.h"
+
 namespace NL3D {
 class IDriver;
 }
@@ -78,8 +81,70 @@ enum THelperKind
 	HelperPacsBox,
 	/// A PACS cylinder.
 	HelperPacsCylinder,
+	//! \name Markers: an icon at the node, lines from it to SViewHelper::Links, in SViewHelper::Color (addMarker)
+	//@{
+	/// A camera of the file.
+	HelperCamera,
+	/// A dummy or another helper object of the file.
+	HelperDummy,
+	/// The target a light or a camera looks at.
+	HelperTarget,
+	//@}
 	HelperKindCount
 };
+
+/// The category of the view filter the helpers of a kind are shown with: the one place that ties a kind to its box.
+/// A kind added to THelperKind gets its case here (the compiler names a missing one).
+inline TShowCategory helperShowCategory(THelperKind kind)
+{
+	switch (kind)
+	{
+	case HelperLight:
+		return ShowLights;
+	case HelperPacsBox:
+	case HelperPacsCylinder:
+		return ShowPacs;
+	case HelperCamera:
+	case HelperDummy:
+	case HelperTarget:
+		return ShowCameras;
+	case HelperKindCount:
+		break;
+	}
+	return ShowLights;
+}
+
+/// The cells of the icon picture (paintHelperIcons), left to right. The first four are the kinds of light, in the
+/// order of THelperLight.
+enum THelperIcon
+{
+	HelperIconLightDirectional = 0,
+	HelperIconLightPoint,
+	HelperIconLightSpot,
+	HelperIconLightAmbient,
+	HelperIconCamera,
+	HelperIconDummy,
+	HelperIconTarget,
+	/// A question mark: a helper that stands for a reference that resolves to nothing (SViewHelper::Problem).
+	HelperIconProblem,
+	HelperIconCount
+};
+/// How many cells the icon picture is wide: a power of two that holds HelperIconCount (raise it with the icons).
+const uint HelperIconColumns = 8;
+
+/// The icon of a marker kind.
+inline THelperIcon helperMarkerIcon(THelperKind kind)
+{
+	switch (kind)
+	{
+	case HelperCamera:
+		return HelperIconCamera;
+	case HelperTarget:
+		return HelperIconTarget;
+	default:
+		return HelperIconDummy;
+	}
+}
 
 /// The kind of a light as its handles are drawn (TLightKind of lighting.h without the header).
 enum THelperLight
@@ -97,16 +162,28 @@ enum THelperLight
  */
 struct SViewHelper
 {
-	/// The view node (the Scene panel hides it, the selection outlines it; unique among the helpers).
+	/// The view node (the Scene panel hides it, the selection outlines it): HelperViewNodeBase plus the node of the
+	/// scene. A node may have several helpers, of different kinds (a dummy that is also a pivot): the eye of the node
+	/// hides all of them, each is shown by the category of its own kind, and a click on any selects the node.
 	quint32 ViewNode = 0;
 	THelperKind Kind = HelperLight;
 	/// Where it is, in the space of the view.
 	NLMISC::CVector Position = NLMISC::CVector::Null;
 
+	//! \name A marker (the kinds from HelperCamera on): an icon at Position, in Color
+	//@{
+	/// Lines from Position to these places (the meshes that use a pivot, the node a bone takes its scale from).
+	std::vector<NLMISC::CVector> Links;
+	/// The marker stands for something that is wrong (a name that names no node): drawn in red, with the question mark
+	/// in place of the icon of its kind.
+	bool Problem = false;
+	//@}
+
 	//! \name A light
 	//@{
 	THelperLight Light = HelperLightPoint;
-	/// The color of the light; the icon and the handles are drawn in it (a dark one lightened, so that it is seen).
+	/// The color of the light; the icon and the handles are drawn in it (a dark one lightened, so that it is seen). Of a
+	/// marker: the color of its icon and its lines.
 	NLMISC::CRGBA Color = NLMISC::CRGBA::White;
 	/// Drawn dim, with its icon and the line to its target alone: a light whose parameters no export of the file reads
 	/// (the target is that of its node, whatever reads the light).
@@ -175,12 +252,15 @@ public:
 	/// part of the radius of the scene).
 	void setArrowLength(float length) { m_ArrowLength = length; }
 
-	/// Whether the kind of a helper is shown, hidden or not; false for a view node that is no helper.
-	bool isShown(quint32 viewNode) const;
-	/// Whether a helper is drawn: its kind is shown and it is not hidden; false for a view node that is no helper.
-	bool isDrawn(quint32 viewNode) const;
-	/// The box a helper takes in the world: the primitive; the light, with handles also its target and its range;
+	/// Whether the kind of a helper of the view node is shown, hidden or not (of several helpers: of any of them);
 	/// false for a view node that is no helper.
+	bool isShown(quint32 viewNode) const;
+	/// Whether a helper of the view node is drawn: its kind is shown and the view node is not hidden; false for a view
+	/// node that is no helper.
+	bool isDrawn(quint32 viewNode) const;
+	/// The box the helpers of a view node take in the world, those whose kind is shown: the primitive; the light, with
+	/// handles also its target and its range; a marker, with handles also the places of its links. False for a view
+	/// node without a helper of a kind that is shown.
 	bool bounds(quint32 viewNode, NLMISC::CAABBox &box, bool handles) const;
 
 	/// Builds the lines and the icons for a camera (its matrix in the world, its frustum, the size of the view in
@@ -222,6 +302,7 @@ private:
 	void addCircle(uint helper, const NLMISC::CVector &centre, const NLMISC::CVector &u, const NLMISC::CVector &v, float radius, NLMISC::CRGBA color);
 	void addLight(uint helper, const SViewHelper &h, bool selected);
 	void addPacs(uint helper, const SViewHelper &h, bool selected);
+	void addMarker(uint helper, const SViewHelper &h, bool selected);
 	float worldPerPixel(const NLMISC::CVector &world) const;
 	void ensureMaterials();
 	void fillBuffers();
@@ -255,8 +336,8 @@ private:
 	bool m_MaterialsReady = false;
 };
 
-/// The picture of the icons of the lights, one cell per THelperLight side by side, each \a cell pixels square: RGBA
-/// rows from the top, white shapes with a dark rim (the view tints them with the color of the light).
+/// The picture of the icons, one cell per THelperIcon side by side in HelperIconColumns cells, each \a cell pixels
+/// square: RGBA rows from the top, white shapes with a dark rim (the view tints them with the color of the helper).
 void paintHelperIcons(std::vector<uint8> &rgba, uint cell);
 
 #endif // NL_MATERIAL_EDITOR_HELPER_OVERLAY_H

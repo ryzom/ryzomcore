@@ -124,6 +124,8 @@ public:
 	CMaxBackend();
 	/// The PACS primitives of the scene as its load read them.
 	const std::vector<SPacsPrimitive> &pacsPrimitives() const { return m_PacsPrimitives; }
+	/// The markers of the scene as its load read them (the nodes with SSceneNode::Helpers, each at its place).
+	const std::vector<SSceneHelper> &sceneHelpers() const { return m_SceneHelpers; }
 	~CMaxBackend() override;
 
 	TDocumentKind kind() const override { return DocumentMax; }
@@ -294,6 +296,8 @@ private:
 	void readFileLights();
 	/// The PACS primitives of readSceneData (m_PacsPrimitives): those the PACS primitive export can read.
 	void readPacsPrimitives();
+	/// The markers of readSceneData (m_SceneHelpers): the cameras, the dummies and the targets the editor can place.
+	void readSceneHelpers();
 	/// The nodes of the scene as document data (load, under the shared build).
 	void readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes);
 	/// The zones of the patch nodes, built by the zone exporter's library as the zone process builds them; what
@@ -303,6 +307,7 @@ private:
 	PMAXLOAD::SLoadedMax m_Scene;
 	std::vector<SFileLight> m_FileLights;
 	std::vector<SPacsPrimitive> m_PacsPrimitives;
+	std::vector<SSceneHelper> m_SceneHelpers;
 	std::string m_FileLightsError;
 	bool m_FileLightsRead = false;
 	/// Per shape of the document: whether its node exports a default animation (a flag of the node,

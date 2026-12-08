@@ -1149,6 +1149,40 @@ QStringList CDocumentBindingScene::nodeNameNotes(quint32 node) const
 
 namespace {
 
+/// The kind of helper the view draws for each marker of a node (a bit of SSceneNode::Helpers), and its color. The one
+/// table that ties the markers of the document to the helpers of the view: a marker added to TSceneHelperKind gets
+/// its row here, and its category follows from the kind (helperShowCategory)
+struct SMarkerKind
+{
+	uint32 Bit;
+	THelperKind Kind;
+	NLMISC::CRGBA Color;
+};
+const SMarkerKind s_MarkerKinds[] = {
+	{ NLMTLDOC::SceneHelperCamera, HelperCamera, NLMISC::CRGBA(205, 210, 220) },
+	{ NLMTLDOC::SceneHelperDummy, HelperDummy, NLMISC::CRGBA(190, 196, 208) },
+	{ NLMTLDOC::SceneHelperTarget, HelperTarget, NLMISC::CRGBA(205, 210, 220) },
+};
+
+/// The categories of the view filter the markers of a mask are shown with
+uint32 markerCategories(uint32 helpers)
+{
+	uint32 categories = 0;
+	for (const SMarkerKind &marker : s_MarkerKinds)
+		if (helpers & marker.Bit)
+			categories |= showBit(helperShowCategory(marker.Kind));
+	return categories;
+}
+
+/// Whether a category is one of markers, which the editor reads of a .max file only
+bool isMarkerCategory(TShowCategory category)
+{
+	for (const SMarkerKind &marker : s_MarkerKinds)
+		if (helperShowCategory(marker.Kind) == category)
+			return true;
+	return false;
+}
+
 /// A shape the export does not write whose node the file hides starts hidden in the view, until its eye shows it
 /// (SPreviewNode::StartsHidden): the scene as the modelling program shows it. An exported shape is shown either way.
 bool shapeStartsHidden(const NLMTLDOC::CDocument &document, int shape)
@@ -1160,8 +1194,8 @@ bool shapeStartsHidden(const NLMTLDOC::CDocument &document, int shape)
 }
 
 /// The categories of the helpers the view draws for a node by what it is: on a light, for a PACS primitive (not for one
-/// the export does not write). Those of a node the file hides start hidden (previewHiddenHelpers), as a shape the export
-/// does not write does.
+/// the export does not write), and its markers. Those of a node the file hides start hidden (previewHiddenHelpers), as a
+/// shape the export does not write does.
 uint32 helperCategories(const NLMTLDOC::SSceneNode &node)
 {
 	uint32 categories = 0;
@@ -1169,6 +1203,7 @@ uint32 helperCategories(const NLMTLDOC::SSceneNode &node)
 		categories |= showBit(ShowLights);
 	if ((node.Export & NLMTLDOC::ExportPacs) && node.HelperProblem.isEmpty())
 		categories |= showBit(ShowPacs);
+	categories |= markerCategories(node.Helpers);
 	return categories;
 }
 
@@ -1193,7 +1228,8 @@ uint32 CDocumentBindingScene::nodeShowCategories(quint32 node) const
 		if (doc->zones()[z].SceneNode == n->Id && !doc->zones()[z].Patches.empty())
 			categories |= showBit(ShowExported);
 	}
-	// the helpers the view draws: on a light, for a PACS primitive (not for one the export does not write)
+	// the helpers the view draws: on a light, for a PACS primitive (not for one the export does not write), and the
+	// markers of the node, each in the category of its kind
 	categories |= helperCategories(*n);
 	return categories;
 }
@@ -1210,7 +1246,7 @@ uint32 CDocumentBindingScene::nodeStartsHiddenCategories(quint32 node) const
 		if (shape >= 0 && shape < (int)doc->shapes().size() && doc->shapes()[shape].Shape && shapeStartsHidden(*doc, shape))
 			categories |= showBit(showCategoryOfRole(doc->shapes()[shape].Role));
 	}
-	// the helpers of a node the file hides start hidden too (previewHiddenHelpers)
+	// the helpers of a node the file hides start hidden too, its markers among them (previewHiddenHelpers)
 	if (n->Hidden)
 		categories |= helperCategories(*n);
 	return categories;
@@ -1226,6 +1262,9 @@ QString CDocumentBindingScene::showCategoryNotShown(TShowCategory category) cons
 		return doc->lightsNotShown();
 	if (category == ShowPacs)
 		return doc->pacsPrimitivesNotShown();
+	// the markers are read of a .max file only
+	if (isMarkerCategory(category) && doc->kind() != NLMTLDOC::DocumentMax)
+		return QString("The editor shows these for a .max file only.");
 	return QString();
 }
 
@@ -1248,8 +1287,9 @@ QVector<quint32> CDocumentBindingScene::viewNodes(quint32 node, bool lods) const
 		if (doc->zones()[z].SceneNode == n->Id && !doc->zones()[z].Patches.empty())
 			result.append(ZoneViewNodeBase + (quint32)z);
 	}
-	// a light and a PACS primitive show the helper the view draws for them
-	if (n->FileLight || ((n->Export & NLMTLDOC::ExportPacs) && n->HelperProblem.isEmpty()))
+	// a light, a PACS primitive and a node with markers show the helpers the view draws for them (one view node for all
+	// the helpers of a node)
+	if (n->FileLight || ((n->Export & NLMTLDOC::ExportPacs) && n->HelperProblem.isEmpty()) || n->Helpers != 0)
 		result.append(HelperViewNodeBase + (quint32)n->Id);
 	return result;
 }
@@ -1562,6 +1602,23 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 		helper.Length[1] = primitive.Placement.Length[1];
 		helper.Height = primitive.Placement.Height;
 		helpers.push_back(helper);
+	}
+	// the markers of the scene, each as the helper of its kind
+	for (const NLMTLDOC::SSceneHelper &marker : backend->sceneHelpers())
+	{
+		for (const SMarkerKind &kind : s_MarkerKinds)
+		{
+			if (marker.Kind != kind.Bit)
+				continue;
+			SViewHelper helper;
+			helper.ViewNode = HelperViewNodeBase + (quint32)marker.Node;
+			helper.Kind = kind.Kind;
+			helper.Position = marker.Position;
+			helper.Links = marker.Links;
+			helper.Problem = marker.Problem;
+			helper.Color = kind.Color;
+			helpers.push_back(helper);
+		}
 	}
 	return helpers;
 }

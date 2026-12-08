@@ -424,9 +424,9 @@ void CSceneBinding::applyShown()
 void CSceneBinding::applyHelperState()
 {
 	CHelperOverlay &helpers = m_Core->helpers();
-	helpers.setKindShown(HelperLight, (m_Shown & showBit(ShowLights)) != 0);
-	helpers.setKindShown(HelperPacsBox, (m_Shown & showBit(ShowPacs)) != 0);
-	helpers.setKindShown(HelperPacsCylinder, (m_Shown & showBit(ShowPacs)) != 0);
+	// (each kind of helper by the category of the view filter it is shown with)
+	for (int kind = 0; kind < HelperKindCount; ++kind)
+		helpers.setKindShown((THelperKind)kind, (m_Shown & showBit(helperShowCategory((THelperKind)kind))) != 0);
 	std::set<quint32> hidden, selected;
 	for (quint32 node : m_HiddenNodes)
 		if (isHelperNode(node))

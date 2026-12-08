@@ -110,7 +110,7 @@ TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 	EXPECT_EQ(123u, mask);
 	EXPECT_STREQ("portals", showCategoryName(ShowPortals));
 	EXPECT_STREQ("clusters", showCategoryName(ShowClusters));
-	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters"), showCategoryNames());
+	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras"), showCategoryNames());
 	EXPECT_EQ(123u, mask) << "a text with a word that is no category changes nothing";
 	EXPECT_FALSE(showMaskFromText("", mask, unknown)) << "an empty text is no choice";
 	EXPECT_FALSE(showMaskFromText("exported,none", mask, unknown)) << "none is the whole text or no word of it";
@@ -121,6 +121,144 @@ TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 		EXPECT_EQ(i, (int)category);
 		EXPECT_NE(std::string(), std::string(showCategoryText((TShowCategory)i)));
 		EXPECT_NE(std::string(), std::string(showCategoryToolTip((TShowCategory)i)));
+	}
+}
+
+// A marker (a camera, a dummy, a target): the icon of its kind, shown by its own kind, with a line and a small square to
+// each place it links to; picked at its icon and on its lines; its box takes the links with the handles alone. Each kind
+// of helper is shown by one category of the view filter, and each marker kind has its icon in the picture
+TEST(CUTMtledHelperOverlay, aMarkerHasItsIconAndItsLinks)
+{
+	const SCamera camera;
+	CHelperOverlay overlay;
+	SViewHelper dummy;
+	dummy.ViewNode = HelperViewNodeBase + 4;
+	dummy.Kind = HelperDummy;
+	dummy.Position = NLMISC::CVector::Null;
+	overlay.setHelpers(std::vector<SViewHelper>(1, dummy));
+	overlay.setKindShown(HelperLight, true);
+	overlay.setKindShown(HelperPacsBox, true);
+	overlay.setKindShown(HelperCamera, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(0u, overlay.counts().Helpers) << "a dummy is shown by its own kind";
+	EXPECT_FALSE(overlay.isShown(dummy.ViewNode));
+	overlay.setKindShown(HelperDummy, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Helpers);
+	EXPECT_EQ(1u, overlay.counts().Icons);
+	EXPECT_EQ(0u, overlay.counts().Lines) << "a marker without links is its icon";
+	EXPECT_EQ(dummy.ViewNode, overlay.pick(200, 200));
+	EXPECT_EQ(dummy.ViewNode, overlay.pick(200 + (int)CHelperOverlay::IconPixels / 2 - 1, 200));
+	EXPECT_EQ(0u, overlay.pick(300, 200));
+
+	// two links: a line and the four sides of a square each; the lines are picked as the icon is
+	dummy.Links.push_back(NLMISC::CVector(5.f, 0.f, 0.f));
+	dummy.Links.push_back(NLMISC::CVector(0.f, 0.f, 5.f));
+	overlay.setHelpers(std::vector<SViewHelper>(1, dummy));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Icons);
+	EXPECT_EQ(10u, overlay.counts().Lines);
+	EXPECT_EQ(dummy.ViewNode, overlay.pick(260, 200)) << "on the line to the place 5 m to the right (100 pixels)";
+	EXPECT_EQ(dummy.ViewNode, overlay.pick(200, 130)) << "on the line to the place 5 m up";
+	EXPECT_EQ(0u, overlay.pick(260, 130));
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(overlay.bounds(dummy.ViewNode, box, true));
+	EXPECT_NEAR(5.f, box.getMax().x, 1e-4f);
+	EXPECT_NEAR(5.f, box.getMax().z, 1e-4f);
+	ASSERT_TRUE(overlay.bounds(dummy.ViewNode, box, false));
+	EXPECT_LT(box.getMax().x, 1.f) << "without the handles the box is the marker alone";
+
+	// something wrong (a name that names no node): a marker like any other to the counts and the pick
+	dummy.Problem = true;
+	overlay.setHelpers(std::vector<SViewHelper>(1, dummy));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Icons);
+	EXPECT_EQ(dummy.ViewNode, overlay.pick(200, 200));
+
+	// the one place that ties a kind of helper to its category, and a marker kind to its icon
+	EXPECT_EQ(ShowLights, helperShowCategory(HelperLight));
+	EXPECT_EQ(ShowPacs, helperShowCategory(HelperPacsBox));
+	EXPECT_EQ(ShowPacs, helperShowCategory(HelperPacsCylinder));
+	EXPECT_EQ(ShowCameras, helperShowCategory(HelperCamera));
+	EXPECT_EQ(ShowCameras, helperShowCategory(HelperDummy));
+	EXPECT_EQ(ShowCameras, helperShowCategory(HelperTarget));
+	EXPECT_EQ(HelperIconCamera, helperMarkerIcon(HelperCamera));
+	EXPECT_EQ(HelperIconDummy, helperMarkerIcon(HelperDummy));
+	EXPECT_EQ(HelperIconTarget, helperMarkerIcon(HelperTarget));
+	EXPECT_STREQ("cameras", showCategoryName(ShowCameras));
+}
+
+// Two helpers of one node, of different kinds: each is shown by its own kind, the node is drawn while either is, its eye
+// hides both, a click on either gives the node, and its box is that of the helpers shown
+TEST(CUTMtledHelperOverlay, aNodeMayHaveSeveralHelpers)
+{
+	const SCamera camera;
+	CHelperOverlay overlay;
+	const quint32 node = HelperViewNodeBase + 9;
+	std::vector<SViewHelper> helpers;
+	helpers.push_back(pointLight(node, NLMISC::CVector::Null));
+	SViewHelper dummy;
+	dummy.ViewNode = node;
+	dummy.Kind = HelperDummy;
+	dummy.Position = NLMISC::CVector(2.f, 0.f, 0.f);
+	helpers.push_back(dummy);
+	overlay.setHelpers(helpers);
+	EXPECT_FALSE(overlay.isShown(node));
+	NLMISC::CAABBox box;
+	EXPECT_FALSE(overlay.bounds(node, box, true)) << "no kind of the node is shown";
+
+	// the second kind alone: the node is drawn, by its dummy
+	overlay.setKindShown(HelperDummy, true);
+	EXPECT_TRUE(overlay.isShown(node));
+	EXPECT_TRUE(overlay.isDrawn(node));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Helpers);
+	EXPECT_EQ(node, overlay.pick(240, 200)) << "the dummy, 2 m to the right";
+	EXPECT_EQ(0u, overlay.pick(200, 200)) << "the light of the node is not shown";
+	ASSERT_TRUE(overlay.bounds(node, box, true));
+	EXPECT_GT(box.getMin().x, 1.f) << "the box of the helper that is shown";
+
+	// both
+	overlay.setKindShown(HelperLight, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(2u, overlay.counts().Helpers);
+	EXPECT_EQ(node, overlay.pick(200, 200));
+	EXPECT_EQ(node, overlay.pick(240, 200));
+	ASSERT_TRUE(overlay.bounds(node, box, true));
+	EXPECT_LT(box.getMin().x, 0.f);
+	EXPECT_GT(box.getMax().x, 2.f);
+
+	// the eye of the node hides both
+	std::set<quint32> hidden;
+	hidden.insert(node);
+	overlay.setHidden(hidden);
+	EXPECT_TRUE(overlay.isShown(node));
+	EXPECT_FALSE(overlay.isDrawn(node));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(0u, overlay.counts().Helpers);
+	EXPECT_EQ(0u, overlay.pick(200, 200));
+}
+
+// The picture of the icons: a row of HelperIconColumns cells, one for each icon, none of them empty, and nothing in the
+// cells no icon has
+TEST(CUTMtledHelperOverlay, everyIconHasItsCell)
+{
+	ASSERT_LE((uint)HelperIconCount, HelperIconColumns);
+	EXPECT_EQ(0u, HelperIconColumns & (HelperIconColumns - 1)) << "the picture is a power of two wide";
+	const uint cell = 32;
+	std::vector<uint8> rgba;
+	paintHelperIcons(rgba, cell);
+	ASSERT_EQ((size_t)cell * HelperIconColumns * cell * 4, rgba.size());
+	std::vector<uint> opaque(HelperIconColumns, 0);
+	for (uint y = 0; y < cell; ++y)
+		for (uint x = 0; x < cell * HelperIconColumns; ++x)
+			opaque[x / cell] += rgba[((size_t)y * cell * HelperIconColumns + x) * 4 + 3] > 128 ? 1 : 0;
+	for (uint icon = 0; icon < HelperIconColumns; ++icon)
+	{
+		if (icon < (uint)HelperIconCount)
+			EXPECT_GT(opaque[icon], 60u) << "icon " << icon << " is empty";
+		else
+			EXPECT_EQ(0u, opaque[icon]) << "cell " << icon << " has no icon";
 	}
 }
 
@@ -300,19 +438,20 @@ TEST(CUTMtledHelperOverlay, aHelperIsPickedByItsIconAndItsLines)
 	EXPECT_EQ(0u, overlay.pick(200, 200));
 }
 
-// The picture of the icons: a cell per kind of light, each with something drawn in it and nothing at its corners
+// The picture of the icons: a cell per kind of light at the start of its row, each with something drawn in it and
+// nothing at its corners
 TEST(CUTMtledHelperOverlay, thePictureOfTheIcons)
 {
 	std::vector<uint8> rgba;
 	const uint cell = 32;
 	paintHelperIcons(rgba, cell);
-	ASSERT_EQ((size_t)cell * HelperLightCount * cell * 4, rgba.size());
+	ASSERT_EQ((size_t)cell * HelperIconColumns * cell * 4, rgba.size());
 	for (uint kind = 0; kind < HelperLightCount; ++kind)
 	{
 		uint opaque = 0;
 		for (uint y = 0; y < cell; ++y)
 			for (uint x = 0; x < cell; ++x)
-				opaque += rgba[((size_t)y * cell * HelperLightCount + kind * cell + x) * 4 + 3] > 128 ? 1 : 0;
+				opaque += rgba[((size_t)y * cell * HelperIconColumns + kind * cell + x) * 4 + 3] > 128 ? 1 : 0;
 		EXPECT_GT(opaque, cell * cell / 8) << "the icon of kind " << kind << " is nearly empty";
 		EXPECT_LT(opaque, cell * cell) << "the icon of kind " << kind << " fills its cell";
 		EXPECT_EQ(0, (int)rgba[((size_t)kind * cell) * 4 + 3]) << "the top left corner of kind " << kind;

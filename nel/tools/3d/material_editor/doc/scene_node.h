@@ -36,6 +36,8 @@
 
 #include <vector>
 
+#include <nel/misc/vector.h>
+
 #include "doc_types.h"
 
 namespace NLMTLDOC {
@@ -111,6 +113,45 @@ enum TSceneExportFlag
 /// Short names for messages and the control endpoint ("mesh", "patch", "shape", "light", "camera",
 /// "helper", "bone", "particles", "target", "xref", "nel_object", "plain", "other").
 const char *sceneNodeKindName(TSceneNodeKind kind);
+
+/// The markers the view draws on nodes that are no shapes, lights or PACS primitives: one bit per kind
+/// (SSceneNode::Helpers is a mask of them). Each kind is shown by a category of the view filter of its own or shared
+/// (the view ties them: helperShowCategory of viewport/helper_overlay.h, through the kind the binding gives it).
+enum TSceneHelperKind
+{
+	/// A camera.
+	SceneHelperCamera = 0x1,
+	/// A dummy or another helper object.
+	SceneHelperDummy = 0x2,
+	/// The target a light or a camera looks at.
+	SceneHelperTarget = 0x4
+};
+
+/// The marker of a node that is one by what its object is (a camera, a helper, a target); 0 for another kind.
+inline uint32 sceneHelperOfKind(TSceneNodeKind kind)
+{
+	return kind == SceneNodeCamera ? (uint32)SceneHelperCamera
+	                               : (kind == SceneNodeHelper ? (uint32)SceneHelperDummy : (kind == SceneNodeTarget ? (uint32)SceneHelperTarget : 0u));
+}
+
+/// One marker of the scene as a backend read it: the node it is drawn on, which kind (one TSceneHelperKind bit), where
+/// it is in the scene, the places it has lines to, and whether it stands for a reference that resolves to nothing.
+struct SSceneHelper
+{
+	uint32 Node;
+	uint32 Kind;
+	NLMISC::CVector Position;
+	std::vector<NLMISC::CVector> Links;
+	bool Problem;
+
+	SSceneHelper()
+	    : Node(0)
+	    , Kind(0)
+	    , Position(NLMISC::CVector::Null)
+	    , Problem(false)
+	{
+	}
+};
 /// The flags of an export mask by name ("shape", "lod", "collision", "pacs", "accelerator",
 /// "lightmap_light", "realtime_light", "sun", "skeleton", "zone", "particles", "flagged_off", "no_shape",
 /// "instance_group").
@@ -201,10 +242,14 @@ struct SSceneNode
 	/// A light of the lights of the file (the File set of the lighting lists it): a light node, and in a .max file also
 	/// a node that shows a light of another file (Kind SceneNodeXRef). The view draws its helper on it.
 	bool FileLight;
-	/// A node the export takes for something the view draws a helper for (a PACS primitive) that the view draws
-	/// nothing for: why, in words for the user (a primitive under a modifier, one whose parameters the export cannot
-	/// read, one it cannot place). Empty when the helper is drawn, and for every other node.
+	/// A node the view draws a helper for by what it is (a PACS primitive of the export, a marker of Helpers) that the
+	/// view draws nothing for: why, in words for the user (a primitive under a modifier, one whose parameters the
+	/// export cannot read, one it cannot place; a marker whose place the editor does not read). Empty when the helper
+	/// is drawn, and for every other node.
 	QString HelperProblem;
+	/// The markers the view draws on the node (a mask of TSceneHelperKind bits; 0: none): what a category of the view
+	/// filter counts and the eye of the node hides. Not set for a marker the view cannot place (HelperProblem says why).
+	uint32 Helpers;
 
 	SSceneNode()
 	    : Id(NoSceneNode)
@@ -219,6 +264,7 @@ struct SSceneNode
 	    , ShapeProcess(false)
 	    , PropKinds(0)
 	    , FileLight(false)
+	    , Helpers(0)
 	{
 	}
 	/// The materials of the node: Material, or those of its primitives (in order, without repeats).

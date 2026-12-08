@@ -136,6 +136,7 @@ const SShowCategoryText s_ShowCategories[ShowCategoryCount] = {
 	{ "pacs",               "&PACS Primitives",      "The PACS boxes and cylinders as the game collides with them: upright, turned about the vertical axis, in magenta" },
 	{ "portals",            "Po&rtals",              "The portals: the openings between the clusters of an interior" },
 	{ "clusters",           "&Clusters",             "The clusters: the volumes an interior is divided into" },
+	{ "cameras",            "Cameras and &Dummies",  "An icon on every camera, dummy and target of the file: nodes the game does not draw, which a property of another node can name or an instance group place. They are drawn over the scene and are no part of what is exported" },
 };
 // clang-format on
 

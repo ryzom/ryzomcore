@@ -537,6 +537,7 @@ void CMaxBackend::readSceneData()
 {
 	readFileLights();
 	readPacsPrimitives();
+	readSceneHelpers();
 	if (!m_Scene.Scene)
 		return;
 
@@ -889,6 +890,36 @@ QString pacsProblemOf(INode &node, const SPacsExport &pacs, QString &words)
 	words = pacs.StopsOn ? QString("a PACS primitive, which the export does not write while it stops on '%1'").arg(fromUtf8(SCENELIB::nodeName(*pacs.StopsOn)))
 	                     : QString("a PACS primitive");
 	return QString();
+}
+
+/// Whether MAXSCENE::getNodeTM evaluates the place of a node: every transform controller from the node up to the root of
+/// the scene is a Position/Rotation/Scale or a Look At controller. False with the name of the node whose controller is
+/// another (a part of a biped, whose place is the skeleton walk's to read)
+bool nodePlaceRead(INode &node, std::string &at)
+{
+	std::set<INode *> seen;
+	for (INode *n = &node; n && seen.insert(n).second;)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *impl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(n);
+		if (!impl)
+			break;
+		PIPELINE::MAX::BUILTIN::CReferenceMaker *tm = dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(impl->getReference(0));
+		if (!dynamic_cast<PIPELINE::MAX::BUILTIN::CControlPRS *>(tm) && !dynamic_cast<PIPELINE::MAX::BUILTIN::CControlLookAt *>(tm))
+		{
+			at = SCENELIB::nodeName(*n);
+			return false;
+		}
+		n = impl->parent();
+	}
+	return true;
+}
+
+/// Why the view draws no marker for a node whose place the editor does not read, in words for the user
+QString markerUnplaced(const std::string &at)
+{
+	return QString("The view draws nothing for this node: its place follows '%1', whose transform the editor does not read (a part of a biped, or a "
+	               "controller that is no Position/Rotation/Scale). Its properties are edited as those of any node.")
+	    .arg(fromUtf8(at));
 }
 
 TSceneNodeKind kindOf(const CSceneClass *object, bool xref)
@@ -1613,6 +1644,16 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 		}
 		s.ExportText = what.isEmpty() ? QString("not exported") : what.join(", ");
 		s.PropKinds = nodePropKinds(s.Kind, s.Export);
+		// the marker the view draws on a camera, a dummy and a target (readSceneHelpers places it); one it cannot place
+		// says why
+		if (const uint32 marker = sceneHelperOfKind(s.Kind))
+		{
+			std::string at;
+			if (nodePlaceRead(*node, at))
+				s.Helpers |= marker;
+			else
+				s.HelperProblem = markerUnplaced(at);
+		}
 
 		// what can take a material: the geometry and the shapes of this file
 		switch (s.Kind)
@@ -1644,6 +1685,34 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 	for (size_t i = 0; i < out.size(); ++i)
 		if (out[i].Parent != NoSceneNode)
 			out[out[i].Parent - 1].Children.push_back(out[i].Id);
+}
+
+void CMaxBackend::readSceneHelpers()
+{
+	// the markers of the nodes that are one by what their object is, each where MAXSCENE::getNodeTM places its node (the
+	// matrix the instance group, PACS primitive and zone exports place their nodes by); a node that function does not
+	// place has none (describeSceneNodes says why on the node)
+	m_SceneHelpers.clear();
+	if (!m_Scene.Scene)
+		return;
+	SCENELIB::SNodeTMCache tmCache;
+	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
+	{
+		INode *node = m_SceneNodeObjects[i];
+		PIPELINE::MAX::BUILTIN::CNodeImpl *n = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(node);
+		if (!node)
+			continue;
+		const uint32 marker = sceneHelperOfKind(kindOf(shownObject(*node), n && n->showsXRefObject()));
+		std::string at;
+		if (!marker || !nodePlaceRead(*node, at))
+			continue;
+		const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(node, tmCache);
+		SSceneHelper helper;
+		helper.Node = (uint32)i + 1;
+		helper.Kind = marker;
+		helper.Position = NLMISC::CVector(tm.m[3][0], tm.m[3][1], tm.m[3][2]);
+		m_SceneHelpers.push_back(helper);
+	}
 }
 
 void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShapes &shapes)
@@ -1718,8 +1787,9 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 		m_LoadedAssignment.push_back(result.SceneNodes[i].Material);
 		if (result.SceneNodes[i].Parent == NoSceneNode)
 			result.SceneTopLevel.push_back(result.SceneNodes[i].Id);
-		// a PACS primitive the view draws nothing for: said with the load, as on its node
-		if (!result.SceneNodes[i].HelperProblem.isEmpty())
+		// a PACS primitive the view draws nothing for: said with the load, as on its node (a marker the editor cannot place
+		// says it on its node alone: a character has tens of them)
+		if (!result.SceneNodes[i].HelperProblem.isEmpty() && (result.SceneNodes[i].Export & ExportPacs))
 			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad, QString("Node '%1': %2").arg(result.SceneNodes[i].Name, result.SceneNodes[i].HelperProblem)));
 	}
 

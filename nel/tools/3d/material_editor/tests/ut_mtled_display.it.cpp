@@ -2699,7 +2699,10 @@ TEST(CUTMtledReviewDisplay, theViewFilterSaysWhatAConvertersFileDoesNotShow)
 	{
 		const TShowCategory category = (TShowCategory)i;
 		const QAction *entry = window->showAction(category);
-		const bool said = category == ShowLights || category == ShowPacs;
+		// (the lights and the PACS primitives, whose nodes do not carry them in such a file, and the markers, which the
+		// editor reads of a .max file only)
+		const bool marker = category == ShowCameras;
+		const bool said = category == ShowLights || category == ShowPacs || marker;
 		EXPECT_EQ(said, entry->text().endsWith(notShown)) << entry->text().toStdString();
 		EXPECT_EQ(said, !scene->showCategoryNotShown(category).isEmpty()) << showCategoryName(category);
 		if (said)
@@ -2707,7 +2710,8 @@ TEST(CUTMtledReviewDisplay, theViewFilterSaysWhatAConvertersFileDoesNotShow)
 			// the entry keeps what it says of itself, and adds why nothing of it is shown
 			EXPECT_TRUE(entry->toolTip().startsWith(QString::fromLatin1(showCategoryToolTip(category)))) << entry->toolTip().toStdString();
 			EXPECT_TRUE(entry->toolTip().endsWith(scene->showCategoryNotShown(category))) << entry->toolTip().toStdString();
-			EXPECT_TRUE(entry->toolTip().contains("converted from a .max file")) << entry->toolTip().toStdString();
+			EXPECT_TRUE(entry->toolTip().contains(marker ? "The editor shows these for a .max file only." : "converted from a .max file"))
+			    << entry->toolTip().toStdString();
 			EXPECT_TRUE(entry->isEnabled()) << "the filter is a setting of the view: no entry is disabled";
 		}
 	}
@@ -2737,6 +2741,153 @@ TEST(CUTMtledReviewDisplay, theViewFilterSaysWhatAConvertersFileDoesNotShow)
 	f.settle(100);
 	for (int i = 0; i < ShowCategoryCount; ++i)
 		EXPECT_FALSE(window->showAction((TShowCategory)i)->text().contains("(")) << window->showAction((TShowCategory)i)->text().toStdString();
+}
+
+// Cameras and Dummies of the view filter: a marker on every camera, dummy and target of the file the editor can place,
+// counted by the entry, drawn while the category is checked, picked, hidden by the eye of its node; a node whose place
+// the editor does not read (under a part of a biped) has none and says why
+TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheCamerasAndTheDummies)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/tryker/agents/monsters/kitin/animation/anims/tr_mo_kitin_run.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CSceneBinding *binding = f.controller()->scene();
+	CViewportCore &core = window->viewport()->core();
+	CScenePanel *panel = window->scenePanel();
+
+	// the cameras, the dummies and the targets of the file: one the editor places has its marker, another says why not;
+	// a marker of a node the file hides starts hidden
+	std::vector<quint32> placed, startHidden, startShown;
+	uint unplaced = 0, cameras = 0, dummies = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const NLMTLDOC::SSceneNode *n = doc->sceneNode(id);
+		const uint32 marker = NLMTLDOC::sceneHelperOfKind(n->Kind);
+		if (!marker)
+		{
+			EXPECT_EQ(0u, n->Helpers) << n->Name.toStdString();
+			continue;
+		}
+		if (n->Helpers)
+		{
+			EXPECT_EQ(marker, n->Helpers) << n->Name.toStdString();
+			EXPECT_TRUE(n->HelperProblem.isEmpty()) << n->HelperProblem.toStdString();
+			EXPECT_EQ(showBit(ShowCameras), scene->nodeShowCategories((quint32)id)) << n->Name.toStdString();
+			EXPECT_TRUE(scene->viewNodes((quint32)id, false).contains(HelperViewNodeBase + (quint32)id));
+			placed.push_back((quint32)id);
+			(n->Hidden ? startHidden : startShown).push_back((quint32)id);
+			EXPECT_EQ(n->Hidden ? showBit(ShowCameras) : 0u, scene->nodeStartsHiddenCategories((quint32)id)) << n->Name.toStdString();
+			cameras += n->Kind == NLMTLDOC::SceneNodeCamera ? 1 : 0;
+			dummies += n->Kind == NLMTLDOC::SceneNodeHelper ? 1 : 0;
+		}
+		else
+		{
+			++unplaced;
+			EXPECT_TRUE(n->HelperProblem.contains("its place follows")) << n->Name.toStdString() << ": " << n->HelperProblem.toStdString();
+			EXPECT_EQ(0u, scene->nodeShowCategories((quint32)id) & showBit(ShowCameras)) << n->Name.toStdString();
+			EXPECT_FALSE(scene->viewNodes((quint32)id, false).contains(HelperViewNodeBase + (quint32)id));
+		}
+	}
+	ASSERT_FALSE(startShown.empty()) << "no camera, dummy or target of the file is placed and shown by the file";
+	std::cout << "[ INFO     ] " << placed.size() << " markers (" << cameras << " cameras, " << dummies << " dummies; " << startHidden.size()
+	          << " of nodes the file hides), " << unplaced << " nodes the editor does not place" << std::endl;
+	EXPECT_TRUE(window->showAction(ShowCameras)->text().endsWith(startHidden.empty() ? QString("(%1)").arg(placed.size()) : QString("(%1, %2 hidden in the file)").arg(placed.size()).arg(startHidden.size())))
+	    << window->showAction(ShowCameras)->text().toStdString();
+
+	// not drawn until the category is checked
+	f.settle(300);
+	const QImage exported = f.frame();
+	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+	const quint32 helper = HelperViewNodeBase + startShown[0];
+	EXPECT_FALSE(binding->isNodeDrawn(helper));
+	const bool dirty = doc->isDirty();
+	window->showAction(ShowCameras)->trigger();
+	EXPECT_NE(0u, window->viewportOptions().Shown & showBit(ShowCameras));
+	// (the markers lie around the scene: the view on all of it)
+	window->viewport()->core().frameAll();
+	f.settle(300);
+	const QImage withMarkers = f.frame();
+	ASSERT_FALSE(withMarkers.isNull());
+	EXPECT_TRUE(withMarkers.save(QString("%1/show_cameras.png").arg(reviewDisplayDir())));
+	uint markers = 0;
+	const SViewHelper *first = nullptr;
+	for (const SViewHelper &h : core.helpers().helpers())
+	{
+		if (h.Kind < HelperCamera)
+			continue;
+		++markers;
+		if (h.ViewNode == helper)
+			first = &h;
+	}
+	EXPECT_EQ((uint)placed.size(), markers);
+	// (those of the nodes the file hides start hidden: their eyes are off)
+	EXPECT_EQ((uint)startShown.size(), core.helpersDrawn().Helpers);
+	EXPECT_EQ((uint)startShown.size(), core.helpersDrawn().Icons);
+	EXPECT_FALSE(withMarkers == exported) << "the markers show";
+	EXPECT_TRUE(binding->isNodeDrawn(helper));
+	EXPECT_EQ(dirty, doc->isDirty()) << "the filter is no edit";
+	ASSERT_TRUE(first != nullptr);
+	{
+		const QModelIndex row = panel->model()->indexOfNode(startShown[0]);
+		EXPECT_TRUE(row.sibling(row.row(), CSceneTreeModel::ColumnShown).data(CSceneTreeModel::DrawsRole).toBool()) << "a marker that is drawn has an eye";
+	}
+	if (!startHidden.empty())
+	{
+		// the eye of a node the file hides is off, and shows its marker
+		const quint32 hiddenHelper = HelperViewNodeBase + startHidden[0];
+		EXPECT_FALSE(binding->isNodeDrawn(hiddenHelper));
+		EXPECT_FALSE(f.controller()->isNodeShown(startHidden[0]));
+		f.controller()->setNodesShown(std::vector<quint32>(1, startHidden[0]), true);
+		f.settle(100);
+		f.frame();
+		EXPECT_TRUE(binding->isNodeDrawn(hiddenHelper));
+		EXPECT_EQ((uint)startShown.size() + 1, core.helpersDrawn().Helpers);
+		f.controller()->setNodesShown(std::vector<quint32>(1, startHidden[0]), false);
+		f.settle(100);
+		f.frame();
+		EXPECT_EQ((uint)startShown.size(), core.helpersDrawn().Helpers);
+	}
+
+	// a click on the icon selects the node; its eye hides the marker
+	float x = 0.f, y = 0.f, depth = 0.f;
+	ASSERT_TRUE(core.helpers().project(first->Position, x, y, depth));
+	if (x >= 0.f && y >= 0.f && x < (float)core.width() && y < (float)core.height())
+	{
+		f.controller()->selectNodes(std::vector<quint32>());
+		f.settle(100);
+		f.frame();
+		const quint32 picked = core.helpers().pick((int)x, (int)y);
+		EXPECT_TRUE(SViewHelper().ViewNode != picked) << "nothing is picked at the place of a marker";
+		f.controller()->clickView(QPoint((int)x, (int)y));
+		ASSERT_EQ(1u, scene->selectedNodes().size());
+		EXPECT_EQ(picked - HelperViewNodeBase, scene->selectedNodes()[0]) << "the click selects the node of the marker in front";
+	}
+	else
+	{
+		ADD_FAILURE() << "the first marker is outside the view after Frame All (" << x << ", " << y << ")";
+	}
+	f.controller()->setNodesShown(std::vector<quint32>(1, startShown[0]), false);
+	f.settle(100);
+	f.frame();
+	EXPECT_EQ((uint)startShown.size() - 1, core.helpersDrawn().Helpers);
+	EXPECT_FALSE(binding->isNodeDrawn(helper));
+	f.controller()->setNodesShown(std::vector<quint32>(1, startShown[0]), true);
+
+	// the category off again: nothing of it is drawn
+	window->showAction(ShowCameras)->trigger();
+	f.settle(100);
+	f.frame();
+	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
 }
 
 // The PACS primitives and the collision meshes of the view filter: a primitive is drawn as the game collides with it,

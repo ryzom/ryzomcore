@@ -1,6 +1,7 @@
 /**
  * \file helper_overlay.cpp
- * \brief What the view draws over the scene for the nodes that are no shapes: the lights and the PACS primitives.
+ * \brief What the view draws over the scene for the nodes that are no shapes: the lights, the PACS primitives, and
+ * the markers of the further categories of the view filter (cameras, dummies and targets).
  * \author Jan Boon (Kaetemi)
  * \author Claude Fable 5.2
  */
@@ -40,8 +41,10 @@ namespace {
 
 /// The segments of a circle of a handle.
 const uint CircleSegments = 32;
-/// The cell of the icon picture, in texels (the picture is HelperLightCount cells wide: a power of two each way).
+/// The cell of the icon picture, in texels (the picture is HelperIconColumns cells wide: a power of two each way).
 const uint IconCell = 32;
+/// A marker that stands for something wrong, and its lines
+const NLMISC::CRGBA ProblemColor(240, 70, 60, 255);
 /// What a surface covers is drawn at this part of its opacity: the lines, and the icons, which must still be found.
 const float GhostAlpha = 0.18f;
 const float GhostIconAlpha = 0.4f;
@@ -110,7 +113,7 @@ std::vector<SLineDraw> viewLineDraws(uint firstVertex, uint lines, uint perDraw)
 
 void paintHelperIcons(std::vector<uint8> &rgba, uint cell)
 {
-	QImage image((int)(cell * HelperLightCount), (int)cell, QImage::Format_RGBA8888);
+	QImage image((int)(cell * HelperIconColumns), (int)cell, QImage::Format_RGBA8888);
 	image.fill(Qt::transparent);
 	QPainter painter(&image);
 	painter.setRenderHint(QPainter::Antialiasing);
@@ -118,13 +121,66 @@ void paintHelperIcons(std::vector<uint8> &rgba, uint cell)
 	const QColor rim(20, 22, 28, 235);
 	const QColor fill(255, 255, 255, 255);
 	const QPen rimPen(rim, 1.3 * unit, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-	for (int kind = 0; kind < HelperLightCount; ++kind)
+	for (int kind = 0; kind < HelperIconCount; ++kind)
 	{
 		painter.save();
 		painter.translate((qreal)(kind * (int)cell), 0.0);
 		painter.setPen(rimPen);
 		painter.setBrush(fill);
-		if (kind == HelperLightDirectional)
+		if (kind == HelperIconCamera)
+		{
+			// a camera: its body, and the cone of its lens to the right
+			QPainterPath lens;
+			lens.moveTo(9.4 * unit, 8.0 * unit);
+			lens.lineTo(14.6 * unit, 4.4 * unit);
+			lens.lineTo(14.6 * unit, 11.6 * unit);
+			lens.closeSubpath();
+			painter.setBrush(QColor(200, 204, 210));
+			painter.drawPath(lens);
+			QPainterPath body;
+			body.addRoundedRect(QRectF(1.4 * unit, 4.2 * unit, 8.6 * unit, 7.6 * unit), 1.2 * unit, 1.2 * unit);
+			painter.setBrush(fill);
+			painter.drawPath(body);
+		}
+		else if (kind == HelperIconDummy)
+		{
+			// a dummy: a box seen from a corner, its back square behind its front one
+			painter.setBrush(Qt::NoBrush);
+			for (int pass = 0; pass < 2; ++pass)
+			{
+				painter.setPen(pass == 0 ? QPen(rim, 3.0 * unit, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin) : QPen(fill, 1.3 * unit, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+				painter.drawRect(QRectF(2.4 * unit, 5.6 * unit, 8.0 * unit, 8.0 * unit));
+				painter.drawRect(QRectF(5.6 * unit, 2.4 * unit, 8.0 * unit, 8.0 * unit));
+				painter.drawLine(QPointF(2.4 * unit, 5.6 * unit), QPointF(5.6 * unit, 2.4 * unit));
+				painter.drawLine(QPointF(10.4 * unit, 5.6 * unit), QPointF(13.6 * unit, 2.4 * unit));
+				painter.drawLine(QPointF(2.4 * unit, 13.6 * unit), QPointF(5.6 * unit, 10.4 * unit));
+				painter.drawLine(QPointF(10.4 * unit, 13.6 * unit), QPointF(13.6 * unit, 10.4 * unit));
+			}
+		}
+		else if (kind == HelperIconTarget)
+		{
+			// a target: a ring with a cross through it
+			painter.setBrush(Qt::NoBrush);
+			for (int pass = 0; pass < 2; ++pass)
+			{
+				painter.setPen(pass == 0 ? QPen(rim, 3.0 * unit, Qt::SolidLine, Qt::RoundCap) : QPen(fill, 1.3 * unit, Qt::SolidLine, Qt::RoundCap));
+				painter.drawEllipse(QRectF(4.0 * unit, 4.0 * unit, 8.0 * unit, 8.0 * unit));
+				painter.drawLine(QPointF(8.0 * unit, 1.6 * unit), QPointF(8.0 * unit, 14.4 * unit));
+				painter.drawLine(QPointF(1.6 * unit, 8.0 * unit), QPointF(14.4 * unit, 8.0 * unit));
+			}
+		}
+		else if (kind == HelperIconProblem)
+		{
+			// a question mark on a disc
+			painter.drawEllipse(QRectF(1.6 * unit, 1.6 * unit, 12.8 * unit, 12.8 * unit));
+			QFont font = painter.font();
+			font.setPixelSize((int)(10.0 * unit));
+			font.setBold(true);
+			painter.setFont(font);
+			painter.setPen(rim);
+			painter.drawText(QRectF(0.0, 0.0, 16.0 * unit, 16.0 * unit), Qt::AlignCenter, QString("?"));
+		}
+		else if (kind == HelperLightDirectional)
 		{
 			// a sun: a disc with eight rays
 			for (int ray = 0; ray < 8; ++ray)
@@ -209,36 +265,45 @@ void CHelperOverlay::setKindShown(THelperKind kind, bool shown)
 
 bool CHelperOverlay::isShown(quint32 viewNode) const
 {
+	// (a node may have helpers of several kinds: any of them)
 	for (const SViewHelper &helper : m_Helpers)
 	{
-		if (helper.ViewNode == viewNode)
-			return m_KindShown[helper.Kind];
+		if (helper.ViewNode == viewNode && m_KindShown[helper.Kind])
+			return true;
 	}
 	return false;
 }
 
 bool CHelperOverlay::isDrawn(quint32 viewNode) const
 {
-	for (const SViewHelper &helper : m_Helpers)
-	{
-		if (helper.ViewNode == viewNode)
-			return m_KindShown[helper.Kind] && !m_Hidden.count(viewNode);
-	}
-	return false;
+	return !m_Hidden.count(viewNode) && isShown(viewNode);
 }
 
 bool CHelperOverlay::bounds(quint32 viewNode, NLMISC::CAABBox &box, bool handles) const
 {
+	bool any = false;
+	NLMISC::CVector low, high;
 	for (const SViewHelper &helper : m_Helpers)
 	{
-		if (helper.ViewNode != viewNode)
+		if (helper.ViewNode != viewNode || !m_KindShown[helper.Kind])
 			continue;
-		NLMISC::CVector low = helper.Position, high = helper.Position;
+		if (!any)
+			low = high = helper.Position;
+		any = true;
 		const auto take = [&low, &high](const NLMISC::CVector &point) {
 			low.minof(low, point);
 			high.maxof(high, point);
 		};
-		if (helper.Kind == HelperLight)
+		take(helper.Position);
+		if (helper.Kind >= HelperCamera)
+		{
+			// a marker is a point: a box of half a metre around it, and with handles the places it links to
+			take(helper.Position - NLMISC::CVector(0.25f, 0.25f, 0.25f));
+			take(helper.Position + NLMISC::CVector(0.25f, 0.25f, 0.25f));
+			for (size_t i = 0; handles && i < helper.Links.size(); ++i)
+				take(helper.Links[i]);
+		}
+		else if (helper.Kind == HelperLight)
 		{
 			if (handles && helper.HasTarget)
 				take(helper.Target);
@@ -269,10 +334,10 @@ bool CHelperOverlay::bounds(quint32 viewNode, NLMISC::CAABBox &box, bool handles
 			take(helper.Position - NLMISC::CVector(reach, reach, 0.f));
 			take(helper.Position + NLMISC::CVector(reach, reach, helper.Height));
 		}
-		box.setMinMax(low, high);
-		return true;
 	}
-	return false;
+	if (any)
+		box.setMinMax(low, high);
+	return any;
 }
 
 bool CHelperOverlay::project(const NLMISC::CVector &world, float &x, float &y, float &depth) const
@@ -476,6 +541,32 @@ void CHelperOverlay::addPacs(uint helper, const SViewHelper &h, bool selected)
 	addLine(helper, corner[1], corner[3], soft);
 }
 
+void CHelperOverlay::addMarker(uint helper, const SViewHelper &h, bool selected)
+{
+	// the icon of its kind in its color; a marker of something wrong: the question mark, in red
+	NLMISC::CRGBA tint = h.Problem ? ProblemColor : h.Color;
+	tint.A = 255;
+	SIcon icon;
+	icon.Centre = h.Position;
+	icon.Half = 0.5f * (float)IconPixels * m_DisplayScale * worldPerPixel(h.Position);
+	icon.Cell = (uint)(h.Problem ? HelperIconProblem : helperMarkerIcon(h.Kind));
+	icon.Color = withAlpha(tint, selected ? 1.f : 0.85f);
+	icon.Helper = helper;
+	m_Icons.push_back(icon);
+	// its links: a line to each place, with a small square at the far end that keeps its size on the screen
+	const NLMISC::CRGBA line = withAlpha(tint, selected ? 1.f : 0.6f);
+	for (const NLMISC::CVector &to : h.Links)
+	{
+		addLine(helper, h.Position, to, line);
+		const float mark = 0.6f * (float)MarkPixels * m_DisplayScale * worldPerPixel(to);
+		const NLMISC::CVector right = m_Camera.getI() * mark, up = m_Camera.getK() * mark;
+		addLine(helper, to - right - up, to + right - up, line);
+		addLine(helper, to + right - up, to + right + up, line);
+		addLine(helper, to + right + up, to - right + up, line);
+		addLine(helper, to - right + up, to - right - up, line);
+	}
+}
+
 void CHelperOverlay::build(const NLMISC::CMatrix &camera, const NL3D::CFrustum &frustum, uint width, uint height, float displayScale)
 {
 	m_Camera = camera;
@@ -496,8 +587,10 @@ void CHelperOverlay::build(const NLMISC::CMatrix &camera, const NL3D::CFrustum &
 		const bool selected = m_Selected.count(helper.ViewNode) != 0;
 		if (helper.Kind == HelperLight)
 			addLight(i, helper, selected);
-		else
+		else if (helper.Kind == HelperPacsBox || helper.Kind == HelperPacsCylinder)
 			addPacs(i, helper, selected);
+		else
+			addMarker(i, helper, selected);
 		++m_Counts.Helpers;
 	}
 	m_Counts.Lines = (uint)m_Lines.size();
@@ -560,7 +653,7 @@ void CHelperOverlay::ensureMaterials()
 	m_IconGhostMaterial.setZFunc(NL3D::CMaterial::always);
 	// the icons: their picture tinted by the color of the vertices
 	paintHelperIcons(m_IconPixels, IconCell);
-	NL3D::CTextureMem *texture = new NL3D::CTextureMem(&m_IconPixels[0], (uint32)m_IconPixels.size(), false, false, IconCell * HelperLightCount, IconCell,
+	NL3D::CTextureMem *texture = new NL3D::CTextureMem(&m_IconPixels[0], (uint32)m_IconPixels.size(), false, false, IconCell * HelperIconColumns, IconCell,
 	    NLMISC::CBitmap::RGBA);
 	texture->setFilterMode(NL3D::ITexture::Linear, NL3D::ITexture::LinearMipMapOff);
 	texture->setWrapS(NL3D::ITexture::Clamp);
@@ -630,7 +723,7 @@ void CHelperOverlay::fillBuffers()
 			for (const SIcon &icon : m_Icons)
 			{
 				const NLMISC::CRGBA color = pass == 0 ? icon.Color : withAlpha(icon.Color, GhostIconAlpha);
-				const float u0 = (float)icon.Cell / (float)HelperLightCount, u1 = (float)(icon.Cell + 1) / (float)HelperLightCount;
+				const float u0 = (float)icon.Cell / (float)HelperIconColumns, u1 = (float)(icon.Cell + 1) / (float)HelperIconColumns;
 				const NLMISC::CVector x = right * icon.Half, z = up * icon.Half;
 				// (the top row of the picture is v = 0)
 				vertices.setVertexCoord(at, icon.Centre - x - z);

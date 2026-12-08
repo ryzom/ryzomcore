@@ -560,7 +560,7 @@ bool CSceneTreeModel::shown(quint32 node) const
 bool CSceneTreeModel::draws(const NLMTLDOC::SSceneNode &node) const
 {
 	// (its shapes, or the helper the view draws for a light and for a PACS primitive the export writes)
-	const bool can = !node.Shapes.empty() || node.FileLight || ((node.Export & NLMTLDOC::ExportPacs) != 0 && node.HelperProblem.isEmpty());
+	const bool can = !node.Shapes.empty() || node.FileLight || ((node.Export & NLMTLDOC::ExportPacs) != 0 && node.HelperProblem.isEmpty()) || node.Helpers != 0;
 	return can && (!m_DrawsQuery || m_DrawsQuery(node.Id));
 }
 
