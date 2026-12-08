@@ -165,7 +165,9 @@ public:
 	 */
 	void			setTransparency(bool v);
 	void			setOpacity(bool v);
-	// no op for non multi-lod object, else, force the opacity /
+	// No op for a model that is not a multi LOD instance. For one, the opacity and the transparency the user sets are
+	// kept: while the flag is set, the LOD code never changes them, and they say which passes the instance is drawn in
+	// (see UTransform::setBypassLODOpacityFlag)
 	void			setBypassLODOpacityFlag(bool bypass);
 	bool			getBypassLODOpacityFlag() const{ return getStateFlag(BypassLODOpacity) != 0;  }
 	// return a non-zero value if true
