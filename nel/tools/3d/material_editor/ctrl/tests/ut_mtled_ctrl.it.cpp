@@ -1674,8 +1674,10 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		ok(client, "view.display", json("{\"surface\": \"shaded\", \"textures\": \"textured\", \"outline\": true}"));
 		// what of the scene the view shows, the view filter: every shape of this model is an exported one
 		EXPECT_EQ(display.get("show").getString(), "exported") << display.toString();
-		ASSERT_EQ(display.get("shown").size(), 1u) << display.toString();
+		// (the preset of what the game draws: the exported shapes and the landscape zones)
+		ASSERT_EQ(display.get("shown").size(), 2u) << display.toString();
 		EXPECT_EQ(display.get("shown").at(0).getString(), "exported");
+		EXPECT_EQ(display.get("shown").at(1).getString(), "zones");
 		ASSERT_EQ(display.get("show_categories").size(), (uint)ShowCategoryCount) << display.toString();
 		EXPECT_EQ(display.get("show_categories").at(0).get("name").getString(), "exported");
 		EXPECT_TRUE(display.get("show_categories").at(0).get("shown").getBool(false));

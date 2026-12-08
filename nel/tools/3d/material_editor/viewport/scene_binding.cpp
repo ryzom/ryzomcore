@@ -405,12 +405,18 @@ bool CSceneBinding::roleShown(NLMTLDOC::TShapeRole role) const
 	return (m_Shown & showBit(showCategoryOfRole(role))) != 0;
 }
 
+bool CSceneBinding::entryShown(const SNodeInstance &entry) const
+{
+	// a landscape zone is shown by its own category, a shape by its role
+	return entry.ZoneView != 0 ? (m_Shown & showBit(ShowZones)) != 0 : roleShown(entry.Role);
+}
+
 bool CSceneBinding::isNodeDrawn(quint32 node) const
 {
 	if (isHelperNode(node))
 		return m_Core->helpers().isDrawn(node);
 	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
-	return it != m_Nodes.end() && !m_HiddenNodes.count(node) && roleShown(it->second.Role);
+	return it != m_Nodes.end() && !m_HiddenNodes.count(node) && entryShown(it->second);
 }
 
 bool CSceneBinding::isNodeInShow(quint32 node) const
@@ -418,7 +424,7 @@ bool CSceneBinding::isNodeInShow(quint32 node) const
 	if (isHelperNode(node))
 		return m_Core->helpers().isShown(node);
 	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
-	return it != m_Nodes.end() && roleShown(it->second.Role);
+	return it != m_Nodes.end() && entryShown(it->second);
 }
 
 void CSceneBinding::applyShown()
@@ -710,7 +716,7 @@ QStringList CSceneBinding::textureFiles() const
 	// the materials of the nodes the view shows (the view filter), whether their eye hides them or not
 	std::set<TMaterialId> shown;
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
-		if (roleShown(it->second.Role))
+		if (entryShown(it->second))
 			shown.insert(it->second.Materials.begin(), it->second.Materials.end());
 	QStringList files;
 	for (const QMap<TMaterialId, NL3D::CMaterial> *built : { &m_Built, &m_BuiltLightmap })

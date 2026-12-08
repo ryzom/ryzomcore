@@ -327,6 +327,8 @@ private:
 	bool drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode> &codes);
 	void applyVisibility(quint32 node);
 	bool roleShown(NLMTLDOC::TShapeRole role) const;
+	/// Whether the view filter shows a node of the view: a landscape zone by Landscape Zones, a shape by its role.
+	bool entryShown(const SNodeInstance &entry) const;
 	/// The kinds of helpers the filter shows, the hidden and the selected ones, given to the view.
 	void applyHelperState();
 	/// The materials of the look of its role on the instance of a collision mesh (again when the driver came).

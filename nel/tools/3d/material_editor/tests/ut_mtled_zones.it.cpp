@@ -175,6 +175,50 @@ TEST(CUTMtledZones, theLandscapeIsDrawnPickedAndHiddenWithEachDriver)
 	}
 }
 
+// Landscape Zones of the view filter: the landscape is a category of its own, counted by its entry, shown with the
+// exported shapes by the default and the preset; unchecked, nothing of it is drawn or picked and what stands on the
+// ground stays, and checked again it is back
+TEST(CUTMtledZones, theViewFilterHidesTheLandscape)
+{
+	CEditorFixture f;
+	ZONES_SETUP(f, PlainZone);
+	CMainWindow *window = f.window();
+	ASSERT_TRUE(window->viewport()->core().hasLandscape());
+	quint32 patch = 0;
+	const quint32 zone = firstZone(f, patch);
+	ASSERT_NE(patch, 0u);
+	CSceneBinding *scene = f.controller()->scene();
+	IEditorScene *editorScene = f.active()->scene();
+	EXPECT_EQ(showBit(ShowZones), editorScene->nodeShowCategories(patch)) << "a patch is of the landscape, not of the exported shapes";
+	EXPECT_EQ(ShowExportedOnly, window->viewportOptions().Shown) << "the default shows the landscape";
+	EXPECT_TRUE(window->showAction(ShowZones)->text().endsWith("(1)")) << window->showAction(ShowZones)->text().toStdString();
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(scene->boundsOfNodes(QVector<quint32>() << zone, box));
+	window->viewport()->core().frameBox(box);
+	f.settle(200);
+	const QImage shown = f.frame();
+	const QColor background = shown.pixelColor(0, 0);
+	const int covered = foregroundPixels(shown, background);
+	EXPECT_GT(covered, shown.width() * shown.height() / 4);
+
+	// unchecked: nothing of the landscape is drawn or picked
+	window->showAction(ShowZones)->trigger();
+	EXPECT_EQ(showBit(ShowExported), window->viewportOptions().Shown);
+	EXPECT_FALSE(scene->isNodeDrawn(zone));
+	const QImage without = f.frame();
+	EXPECT_TRUE(without.save(reviewZonesDir() + "/without_zones.png"));
+	EXPECT_LT(foregroundPixels(without, background), covered / 100);
+	quint32 picked = 0;
+	uint index = 0;
+	TMaterialId material = 0;
+	EXPECT_FALSE(scene->pickPlace(without.width() / 2, without.height() / 2, picked, index, material));
+
+	// the preset of the exported shapes takes it back
+	window->showExportedOnlyAction()->trigger();
+	EXPECT_TRUE(scene->isNodeDrawn(zone));
+	EXPECT_GT(foregroundPixels(f.frame(), background), covered * 9 / 10);
+}
+
 TEST(CUTMtledZones, withoutATileBankTheZonesShowInChecks)
 {
 	CEditorFixture f;

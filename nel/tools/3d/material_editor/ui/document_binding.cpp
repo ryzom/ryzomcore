@@ -1228,11 +1228,11 @@ uint32 CDocumentBindingScene::nodeShowCategories(quint32 node) const
 		if (shape >= 0 && shape < (int)doc->shapes().size() && doc->shapes()[shape].Shape)
 			categories |= showBit(showCategoryOfRole(doc->shapes()[shape].Role));
 	}
-	// a patch shows its zone, which the game draws
+	// a patch shows its zone, which the game draws as its landscape
 	for (size_t z = 0; z < doc->zones().size(); ++z)
 	{
 		if (doc->zones()[z].SceneNode == n->Id && !doc->zones()[z].Patches.empty())
-			categories |= showBit(ShowExported);
+			categories |= showBit(ShowZones);
 	}
 	// the helpers the view draws: on a light, for a PACS primitive (not for one the export does not write), and the
 	// markers of the node, each in the category of its kind
@@ -1275,8 +1275,8 @@ QString CDocumentBindingScene::showCategoryNotShown(TShowCategory category) cons
 		return doc->lightsNotShown();
 	if (category == ShowPacs)
 		return doc->pacsPrimitivesNotShown();
-	// the markers are read of a .max file only
-	if (isMarkerCategory(category) && doc->kind() != NLMTLDOC::DocumentMax)
+	// the markers and the landscape zones are read of a .max file only
+	if ((isMarkerCategory(category) || category == ShowZones) && doc->kind() != NLMTLDOC::DocumentMax)
 		return QString("The editor shows these for a .max file only.");
 	return QString();
 }

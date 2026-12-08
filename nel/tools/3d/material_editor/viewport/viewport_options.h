@@ -109,18 +109,22 @@ enum TShowCategory
 	ShowInstances,
 	/// The particle systems: an icon at the node (an overlay of the view).
 	ShowParticles,
+	/// The landscape zones: the patches the zone export writes, drawn as the landscape of the game draws them. Apart from
+	/// the exported shapes, so that what stands on the ground can be seen without it.
+	ShowZones,
 	ShowCategoryCount
 };
 
-/// Every category, and the exported shapes alone (the two presets at the foot of the Show menu).
+/// Every category, and what the game draws: the exported shapes and the landscape zones (the two presets at the foot of
+/// the Show menu; the second is the default).
 const uint32 ShowEverything = (1u << ShowCategoryCount) - 1;
-const uint32 ShowExportedOnly = 1u << ShowExported;
+const uint32 ShowExportedOnly = (1u << ShowExported) | (1u << ShowZones);
 
 inline uint32 showBit(TShowCategory category) { return 1u << (uint)category; }
 
 /// The word of a category in the settings, the control endpoint and scripts ("exported", "other", "lights",
 /// "collision_exterior", "collision_interior", "pacs", "portals", "clusters", "cameras", "bones", "bone_scale",
-/// "pivots", "instances", "particles"), its entry in the Show menu, and what the entry says of itself.
+/// "pivots", "instances", "particles", "zones"), its entry in the Show menu, and what the entry says of itself.
 const char *showCategoryName(TShowCategory category);
 const char *showCategoryText(TShowCategory category);
 const char *showCategoryToolTip(TShowCategory category);
@@ -136,11 +140,13 @@ bool showMaskFromText(const std::string &text, uint32 &mask, std::string &unknow
 
 /// The set of boxes a text of the settings is written for (the settings keep it beside the text, viewport/show_version;
 /// a text without it is of version 1). 1: the seven boxes of the first filter, Portals and Clusters one of them under
-/// the word "portals". 2: Clusters apart. A box added later needs no version: its word is in no older text, so it is
-/// unchecked there, and "everything" checks it.
-const uint ShowTextVersion = 2;
+/// the word "portals". 2: Clusters apart. 3: the landscape zones apart from the exported shapes, whose box showed them
+/// before. A box added later needs no version when its word is in no older text and the box was no part of another: it
+/// is unchecked there, and "everything" checks it.
+const uint ShowTextVersion = 3;
 /// The mask of a text the settings kept for the boxes of a version, read as its writer meant it: a text of version 1
-/// that has "portals" checks Portals and Clusters, the one box it had for both. "exported", "everything" and "none"
+/// that has "portals" checks Portals and Clusters, the one box it had for both, and a text before version 3 that has
+/// "exported" checks Exported Shapes and Landscape Zones, as that box showed the zones. "exported", "everything" and "none"
 /// mean the whole of what they name at every version. False as showMaskFromText.
 bool showMaskFromSettings(const std::string &text, uint version, uint32 &mask, std::string &unknown);
 /// "exported" or "everything" when the mask is that preset, else "custom".

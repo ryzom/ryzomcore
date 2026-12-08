@@ -142,6 +142,7 @@ const SShowCategoryText s_ShowCategories[ShowCategoryCount] = {
 	{ "pivots",             "Radial Nor&mal Pivots", "An icon on every node a mesh names as the pivot of its radial normals, with a line to each mesh that names it, in violet; a red question mark on a mesh whose pivot name names no node, or several. The export tools of this project do not read these: they are drawn as the file holds them" },
 	{ "instances",          "Instance Group &Helpers", "An icon in light blue with the three axes of the node (red, green and blue, half a metre at the scale of the node) on every node an instance group places as an instance of a shape that is not the node's own: a Dummy, a particle system, a flare, a node with an Instance shape. They are drawn over the scene" },
 	{ "particles",          "Par&ticle Systems",     "An orange icon where each particle system is: the view does not run them. A red question mark on one that names no .ps file. They are drawn over the scene" },
+	{ "zones",              "Landscape &Zones",      "The landscape: the zones the zone export writes of the patches of the file, as the game draws them. Uncheck it to see what stands on the ground. Show Exported Shapes Only shows it with the exported shapes" },
 };
 // clang-format on
 
@@ -248,6 +249,9 @@ bool showMaskFromSettings(const std::string &text, uint version, uint32 &mask, s
 	// (the one box of the first filter for the portals and the clusters)
 	if (version < 2 && (read & showBit(ShowPortals)))
 		read |= showBit(ShowClusters);
+	// (the box of the exported shapes, which showed the landscape zones too)
+	if (version < 3 && (read & showBit(ShowExported)))
+		read |= showBit(ShowZones);
 	mask = read;
 	return true;
 }

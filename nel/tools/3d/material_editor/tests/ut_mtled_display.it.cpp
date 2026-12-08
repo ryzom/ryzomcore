@@ -1946,7 +1946,8 @@ TEST(CUTMtledReviewDisplay, theViewFilterShowsTheOtherShapes)
 	const NLMISC::CVector camera = window->viewport()->core().navigation().getViewMatrix().getPos();
 	window->showAction(ShowOther)->trigger();
 	EXPECT_EQ(ShowExportedOnly | showBit(ShowOther), window->viewportOptions().Shown);
-	EXPECT_EQ(QString("Show: 2 of %1").arg((int)ShowCategoryCount), window->showButton()->text());
+	// (the exported shapes, the landscape zones and the other shapes)
+	EXPECT_EQ(QString("Show: 3 of %1").arg((int)ShowCategoryCount), window->showButton()->text());
 	EXPECT_EQ(window->viewportOptions().Shown, binding->shown()) << "the view follows at once";
 	EXPECT_TRUE(binding->isNodeDrawn(views[0]));
 	EXPECT_GT(panel->model()->rowsShown(), rowsExported);

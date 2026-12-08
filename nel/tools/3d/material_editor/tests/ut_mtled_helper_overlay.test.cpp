@@ -72,7 +72,7 @@ SViewHelper pointLight(quint32 viewNode, const NLMISC::CVector &position)
 TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 {
 	EXPECT_EQ(std::string("everything"), showMaskText(ShowEverything));
-	EXPECT_EQ(std::string("exported"), showMaskText(ShowExportedOnly));
+	EXPECT_EQ(std::string("exported,zones"), showMaskText(ShowExportedOnly)) << "what the game draws: the shapes and the landscape";
 	EXPECT_EQ(std::string("none"), showMaskText(0));
 	EXPECT_EQ(std::string("exported,lights,pacs"), showMaskText(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPacs)));
 	EXPECT_STREQ("exported", showPresetName(ShowExportedOnly));
@@ -96,13 +96,20 @@ TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 	// the text of the settings by the version of its boxes: "portals" of the first filter was the portals and the clusters
 	mask = 123;
 	EXPECT_TRUE(showMaskFromSettings("exported,portals", 1, mask, unknown));
-	EXPECT_EQ(showBit(ShowExported) | showBit(ShowPortals) | showBit(ShowClusters), mask);
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowPortals) | showBit(ShowClusters) | showBit(ShowZones), mask);
 	EXPECT_TRUE(showMaskFromSettings("exported,portals", ShowTextVersion, mask, unknown));
 	EXPECT_EQ(showBit(ShowExported) | showBit(ShowPortals), mask);
 	EXPECT_TRUE(showMaskFromSettings("exported,clusters", ShowTextVersion, mask, unknown));
 	EXPECT_EQ(showBit(ShowExported) | showBit(ShowClusters), mask);
 	EXPECT_TRUE(showMaskFromSettings("exported", 1, mask, unknown));
 	EXPECT_EQ(ShowExportedOnly, mask);
+	// before version 3 the box of the exported shapes showed the landscape zones too
+	EXPECT_TRUE(showMaskFromSettings("exported,lights", 2, mask, unknown));
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowZones), mask);
+	EXPECT_TRUE(showMaskFromSettings("lights", 2, mask, unknown));
+	EXPECT_EQ(showBit(ShowLights), mask);
+	EXPECT_TRUE(showMaskFromSettings("exported", ShowTextVersion, mask, unknown));
+	EXPECT_EQ(showBit(ShowExported), mask) << "a text of this version is read word for word";
 	EXPECT_TRUE(showMaskFromSettings("everything", 1, mask, unknown));
 	EXPECT_EQ(ShowEverything, mask);
 	mask = 123;
@@ -110,7 +117,7 @@ TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 	EXPECT_EQ(123u, mask);
 	EXPECT_STREQ("portals", showCategoryName(ShowPortals));
 	EXPECT_STREQ("clusters", showCategoryName(ShowClusters));
-	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras, bones, bone_scale, pivots, instances, particles"), showCategoryNames());
+	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras, bones, bone_scale, pivots, instances, particles, zones"), showCategoryNames());
 	EXPECT_EQ(123u, mask) << "a text with a word that is no category changes nothing";
 	EXPECT_FALSE(showMaskFromText("", mask, unknown)) << "an empty text is no choice";
 	EXPECT_FALSE(showMaskFromText("exported,none", mask, unknown)) << "none is the whole text or no word of it";

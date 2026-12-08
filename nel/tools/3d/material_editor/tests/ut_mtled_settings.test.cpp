@@ -169,14 +169,16 @@ TEST(CUTMtledSettings, theViewFilter)
 		QSettings store(file, QSettings::IniFormat);
 		CEditorSettings settings(&store);
 		EXPECT_EQ(three, settings.viewportOptions().Shown);
-		// the values the switch Exported / Everything wrote
+		// the values the switch Exported / Everything wrote (without a version: "exported" showed the landscape too)
+		store.remove("viewport/show_version");
 		store.setValue("viewport/show", "everything");
 		EXPECT_EQ(ShowEverything, settings.viewportOptions().Shown);
 		store.setValue("viewport/show", "exported");
 		EXPECT_EQ(ShowExportedOnly, settings.viewportOptions().Shown);
 		store.setValue("viewport/show", "none");
 		EXPECT_EQ(0u, settings.viewportOptions().Shown);
-		// a list as an ini file gives words with commas that are not quoted
+		// a list as an ini file gives words with commas that are not quoted (as this build writes it)
+		store.setValue("viewport/show_version", (int)ShowTextVersion);
 		store.setValue("viewport/show", QStringList() << "exported" << "collision_interior");
 		EXPECT_EQ(showBit(ShowExported) | showBit(ShowCollisionInterior), settings.viewportOptions().Shown);
 		EXPECT_TRUE(settings.takeProblems().isEmpty());
@@ -207,20 +209,25 @@ TEST(CUTMtledSettings, theViewFilterOfAnOlderBuild)
 	// as the build before the Clusters box wrote it: no version
 	store.setValue("viewport/show", "exported,lights,portals");
 	ASSERT_FALSE(store.contains("viewport/show_version"));
-	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowClusters), settings.viewportOptions().Shown);
+	// (and the box of the exported shapes showed the landscape zones until version 3)
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowClusters) | showBit(ShowZones), settings.viewportOptions().Shown);
 	store.setValue("viewport/show", "exported,lights");
-	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights), settings.viewportOptions().Shown) << "without the old box the clusters are not shown";
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowZones), settings.viewportOptions().Shown) << "without the old box the clusters are not shown";
+	store.setValue("viewport/show", "lights");
+	EXPECT_EQ(showBit(ShowLights), settings.viewportOptions().Shown) << "without the box of the exported shapes the zones are not shown";
 	store.setValue("viewport/show", "everything");
 	EXPECT_EQ(ShowEverything, settings.viewportOptions().Shown);
 	store.setValue("viewport/show", "exported");
 	EXPECT_EQ(ShowExportedOnly, settings.viewportOptions().Shown);
 	EXPECT_TRUE(settings.takeProblems().isEmpty());
-	// the same words with the version of this build: the portals alone
+	// the same words with the version of this build: the portals alone, and no zones
 	store.setValue("viewport/show", "exported,lights,portals");
-	store.setValue("viewport/show_version", 2);
+	store.setValue("viewport/show_version", (int)ShowTextVersion);
 	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals), settings.viewportOptions().Shown);
+	store.setValue("viewport/show_version", 2);
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowZones), settings.viewportOptions().Shown);
 	store.setValue("viewport/show_version", 1);
-	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowClusters), settings.viewportOptions().Shown);
+	EXPECT_EQ(showBit(ShowExported) | showBit(ShowLights) | showBit(ShowPortals) | showBit(ShowClusters) | showBit(ShowZones), settings.viewportOptions().Shown);
 	EXPECT_TRUE(settings.takeProblems().isEmpty());
 	// written by this build: with its version, and read back as written
 	{
@@ -240,7 +247,7 @@ TEST(CUTMtledSettings, theViewFilterOfAnOlderBuild)
 	EXPECT_EQ(showBit(ShowExported) | showBit(ShowPortals), settings.viewportOptions().Shown);
 	const QStringList problems = settings.takeProblems();
 	ASSERT_EQ(problems.size(), 1) << problems.join("\n").toStdString();
-	EXPECT_TRUE(problems[0].contains("'9'") && problems[0].contains("show_old.ini") && problems[0].contains("from 1 to 2")) << problems[0].toStdString();
+	EXPECT_TRUE(problems[0].contains("'9'") && problems[0].contains("show_old.ini") && problems[0].contains("from 1 to 3")) << problems[0].toStdString();
 }
 
 // What moves while the animation plays (View > While Playing): on until set, kept, a value that is no switch said
