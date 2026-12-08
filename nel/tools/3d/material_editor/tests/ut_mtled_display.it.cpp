@@ -3377,6 +3377,75 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsThePacsPrimitivesAndTheCollision)
 	}
 }
 
+// Portals and Clusters of the view filter: a portal and a cluster are drawn in looks of their own, as a collision mesh
+// is (flat, lit, translucent: a portal yellow, a cluster cyan), and show no material of the document. A room of the
+// Zorai: two clusters and the portal between them
+TEST(CUTMtledReviewDisplay, thePortalsAndTheClustersHaveLooksOfTheirOwn)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/zorai/decors/constructions/salle_npc/zo_bt_piece_npc.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.Project.copyCorpusFile("stuff/zorai/decors/constructions/zo_acc_ascenseur.max", error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CSceneBinding *binding = f.controller()->scene();
+	quint32 portal = 0, cluster = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const uint32 categories = scene->nodeShowCategories((quint32)id);
+		if (categories == showBit(ShowPortals))
+			portal = (quint32)id;
+		if (categories == showBit(ShowClusters) && !cluster)
+			cluster = (quint32)id;
+	}
+	ASSERT_NE(0u, portal) << "the room has no portal";
+	ASSERT_NE(0u, cluster) << "the room has no cluster";
+	window->viewport()->core().frameAll();
+	f.settle(300);
+	const QImage exported = f.frame();
+
+	// each in turn: many pixels turn toward its color, and it shows no material of the document
+	const struct
+	{
+		TShowCategory Category;
+		quint32 Node;
+		const char *Picture;
+	} roles[] = { { ShowClusters, cluster, "show_clusters.png" }, { ShowPortals, portal, "show_portals.png" } };
+	for (const auto &role : roles)
+	{
+		const QVector<quint32> views = scene->viewNodes(role.Node, false);
+		ASSERT_EQ(1, views.size());
+		window->showExportedOnlyAction()->trigger();
+		window->showAction(role.Category)->trigger();
+		EXPECT_TRUE(binding->isNodeDrawn(views[0]));
+		f.settle(300);
+		const QImage shown = f.frame();
+		EXPECT_TRUE(shown.save(QString("%1/%2").arg(reviewDisplayDir(), role.Picture)));
+		int toward = 0;
+		for (int y = 0; y < shown.height(); ++y)
+			for (int x = 0; x < shown.width(); ++x)
+			{
+				const QColor before = exported.pixelColor(x, y), now = shown.pixelColor(x, y);
+				if (before == now)
+					continue;
+				const int dr = now.red() - before.red(), dg = now.green() - before.green(), db = now.blue() - before.blue();
+				// (a cluster cyan: green and blue gain on red; a portal yellow: red and green gain on blue)
+				const int gain = role.Category == ShowClusters ? (dg + db) / 2 - dr : (dr + dg) / 2 - db;
+				toward += gain > 8 ? 1 : 0;
+			}
+		EXPECT_GT(toward, 200) << showCategoryName(role.Category) << " is not drawn in the color of its look";
+		EXPECT_EQ(0u, binding->materialAt(binding->instanceOfNode(views[0]), 0)) << showCategoryName(role.Category) << " shows a material";
+	}
+}
+
 // ---------------------------------------------------------------------------------------------
 // The helpers of the view filter with each driver, in a view of its own
 

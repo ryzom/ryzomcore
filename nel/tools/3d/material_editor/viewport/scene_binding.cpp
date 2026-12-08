@@ -151,17 +151,34 @@ CSceneBinding::~CSceneBinding()
 namespace {
 
 /// A role whose shapes the view draws in a look of its own, not with the materials of the document: the collision
-/// meshes, which the game never draws.
+/// meshes, the portals and the clusters, which the game never draws.
 bool roleHasOwnLook(NLMTLDOC::TShapeRole role)
 {
-	return role == NLMTLDOC::ShapeCollision || role == NLMTLDOC::ShapeCollisionExterior;
+	return role == NLMTLDOC::ShapeCollision || role == NLMTLDOC::ShapeCollisionExterior || role == NLMTLDOC::ShapePortal || role == NLMTLDOC::ShapeCluster;
 }
 
-/// The look of a collision mesh: one flat color (green for an interior, blue for the exterior), lit by the lights of
-/// the view so that its form reads, translucent so that what it covers is seen, both sides drawn.
+/// The color of a role that has a look of its own: green for the collision of an interior, blue for that of the
+/// exterior, yellow for a portal, cyan for a cluster.
+NLMISC::CRGBA roleLookColor(NLMTLDOC::TShapeRole role)
+{
+	switch (role)
+	{
+	case NLMTLDOC::ShapeCollisionExterior:
+		return NLMISC::CRGBA(70, 130, 255);
+	case NLMTLDOC::ShapePortal:
+		return NLMISC::CRGBA(255, 215, 50);
+	case NLMTLDOC::ShapeCluster:
+		return NLMISC::CRGBA(40, 215, 225);
+	default:
+		return NLMISC::CRGBA(70, 215, 105);
+	}
+}
+
+/// The look of a role that has one: its flat color (roleLookColor), lit by the lights of the view so that its form
+/// reads, translucent so that what it covers is seen, both sides drawn.
 NL3D::CMaterial roleLook(NLMTLDOC::TShapeRole role)
 {
-	const NLMISC::CRGBA color = role == NLMTLDOC::ShapeCollisionExterior ? NLMISC::CRGBA(70, 130, 255) : NLMISC::CRGBA(70, 215, 105);
+	const NLMISC::CRGBA color = roleLookColor(role);
 	const NLMISC::CRGBA ambient((uint8)(color.R * 6 / 10), (uint8)(color.G * 6 / 10), (uint8)(color.B * 6 / 10));
 	NL3D::CMaterial look;
 	look.initLighted();
