@@ -504,6 +504,22 @@ TEST(CUTMaxTransformReader, TheTestSceneNodesAreReadAndTheGapsAreSaid)
 	freeLoaded(lm);
 }
 
+#ifdef PMB_ANIM_EXPORTER
+// The animation tool says of the Euler XYZ rotation of anim_euler what it always said (the plugin samples it, the tool
+// does not), and lists no other animated controller it gives no track: every animated controller of the test scene is
+// one it builds a track from
+TEST(CUTMaxTransformReader, TheAnimationToolListsNoControllerOfTheTestSceneItDoesNotSample)
+{
+	NLUTPIPELINE::CScratchDir scratch("transform_reader_anim");
+	const std::string anim = scratch.dir() + "test_scene.anim";
+	std::string output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_ANIM_EXPORTER, "\"" + std::string(PIPELINE_MAX_TEST_SCENE) + "\" \"" + anim + "\"", output)) << output;
+	EXPECT_TRUE(NLMISC::CFile::fileExists(anim)) << output;
+	EXPECT_NE(output.find("node anim_euler: its rotation controller (Euler XYZ) is animated"), std::string::npos) << output;
+	EXPECT_EQ(output.find("animated controller the exporter does not read"), std::string::npos) << output;
+}
+#endif
+
 #ifdef PMB_SKEL_EXPORTER
 // The camera of an animation file hangs on the skeleton's tree with a Look At controller, whose rotation the reader does
 // not evaluate: the skeleton tool says so for the node, once, and writes the skeleton

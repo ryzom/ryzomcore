@@ -827,6 +827,76 @@ static void warnUnsampledXYZ(INode &node, CReferenceMaker *ctrl, const char *val
 	}
 }
 
+// ---------------------------------------------------------------------------------------------
+// The animated controllers this export gives no track. The reference plugin lists them once at the end of its export
+// ("CLASS of OWNER (VALUE TYPE)", each entry once): every controller a track was asked of that is animated and gave no
+// track, but the controllers of the biped, which its biped path builds or leaves out by design. A controller is animated
+// as the reference counts it: a key controller with keys, any controller with an animated controller below it, a Noise
+// controller (which varies with time without keys). The Euler XYZ rotation and Position XYZ position controllers the
+// plugin samples and this export does not keep their own line (warnUnsampledXYZ).
+
+static std::vector<std::string> s_UnsampledAnimations;
+
+static const NLMISC::CClassId CLASSID_BIPED_DRIVEN_CTRL(0x00009154, 0x00000000);
+static const NLMISC::CClassId CLASSID_BIPED_FOOTSTEPS_CTRL(0x00003011, 0x00000000);
+
+static bool isBipedControllerClass(const NLMISC::CClassId &cid)
+{
+	return cid == CLASSID_BIPED_DRIVEN_CTRL || cid == CLASSID_BIPED_VHT_CTRL || cid == CLASSID_BIPED_FOOTSTEPS_CTRL;
+}
+
+// Noise Float, Position, Rotation and Scale
+static bool isNoiseControllerClass(const NLMISC::CClassId &cid)
+{
+	return cid.b() == 0 && (cid.a() == 0x87a6df24 || cid.a() == 0x87a6df25 || cid.a() == 0x87a6df27 || cid.a() == 0x87a6df28);
+}
+
+static bool isAnimatedController(CReferenceMaker *ctrl, uint depth)
+{
+	if (!ctrl || depth > 8)
+		return false;
+	if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl))
+		return kf->keyCount() != 0;
+	CSceneClass *sc = dynamic_cast<CSceneClass *>(ctrl);
+	if (sc && isNoiseControllerClass(sc->classDesc()->classId()))
+		return true;
+	for (uint i = 0; i < ctrl->nbReferences(); ++i)
+	{
+		// the controllers below it: a reference that is a node or an object is no part of the controller
+		CSceneClass *below = dynamic_cast<CSceneClass *>(ctrl->getReference(i));
+		if (below && (below->classDesc()->superClassId() >> 8) == 0x90 && isAnimatedController(ctrl->getReference(i), depth + 1))
+			return true;
+	}
+	return false;
+}
+
+// A controller a track was asked of for a value of the type: noted when it is animated and gave none
+static void noteUnsampled(CReferenceMaker *ctrl, const NL3D::ITrack *track, const std::string &owner, TNelValueType type)
+{
+	CSceneClass *sc = dynamic_cast<CSceneClass *>(ctrl);
+	if (track || !sc)
+		return;
+	const NLMISC::CClassId cid = sc->classDesc()->classId();
+	if (isBipedControllerClass(cid))
+		return;
+	if ((type == typeRotation && cid == CLASSID_EULER_XYZ) || (type == typePos && cid == CLASSID_POSITION_XYZ))
+		return;
+	if (!isAnimatedController(ctrl, 0))
+		return;
+	const char *valueType = type == typePos ? "position" : (type == typeRotation ? "rotation" : (type == typeScale ? "scale" : "float"));
+	const std::string entry = ucstring(sc->classDesc()->displayName()).toUtf8() + " of " + owner + " (" + valueType + ")";
+	if (std::find(s_UnsampledAnimations.begin(), s_UnsampledAnimations.end(), entry) == s_UnsampledAnimations.end())
+		s_UnsampledAnimations.push_back(entry);
+}
+
+// The list of the export, at its end: one line each, in the order they were met
+static void sayUnsampledAnimations()
+{
+	for (size_t i = 0; i < s_UnsampledAnimations.size(); ++i)
+		fprintf(stderr, "WARNING: animated controller the exporter does not read, its animation is not exported: %s\n", s_UnsampledAnimations[i].c_str());
+	s_UnsampledAnimations.clear();
+}
+
 static void addTrackChecked(NL3D::CAnimation &animation, const std::string &name, NL3D::ITrack *track)
 {
 	if (!track) return;
@@ -865,11 +935,14 @@ static void addNodeTracks(NL3D::CAnimation &animation, INode &node, const std::s
 	CControlPRS *prs = dynamic_cast<CControlPRS *>(transform);
 	CControlLookAt *lookAt = dynamic_cast<CControlLookAt *>(transform);
 
+	const std::string owner = ucstring(node.userName()).toUtf8();
 	if (prs || lookAt)
 	{
 		// Export order matches the reference: scale, rotation, position, then camera extras
 		// (typed sub-controller slots on CControlPRS/CControlLookAt — §10j-dix).
-		NL3D::ITrack *track = buildATrack(prs ? prs->scaleController() : lookAt->scaleController(), typeScale);
+		CReferenceMaker *scaleCtrl = prs ? prs->scaleController() : lookAt->scaleController();
+		NL3D::ITrack *track = buildATrack(scaleCtrl, typeScale);
+		noteUnsampled(scaleCtrl, track, owner, typeScale);
 		addTrackChecked(animation, parentName + NL3D::ITransformable::getScaleValueName(), track);
 
 		if (prs)
@@ -877,18 +950,22 @@ static void addNodeTracks(NL3D::CAnimation &animation, INode &node, const std::s
 			track = buildATrack(prs->rotationController(), typeRotation);
 			if (!track)
 				warnUnsampledXYZ(node, prs->rotationController(), "rotation");
+			noteUnsampled(prs->rotationController(), track, owner, typeRotation);
 			addTrackChecked(animation, parentName + NL3D::ITransformable::getRotQuatValueName(), track);
 		}
 
-		track = buildATrack(prs ? prs->positionController() : lookAt->positionController(), typePos);
+		CReferenceMaker *posCtrl = prs ? prs->positionController() : lookAt->positionController();
+		track = buildATrack(posCtrl, typePos);
 		if (!track)
-			warnUnsampledXYZ(node, prs ? prs->positionController() : lookAt->positionController(), "position");
+			warnUnsampledXYZ(node, posCtrl, "position");
+		noteUnsampled(posCtrl, track, owner, typePos);
 		addTrackChecked(animation, parentName + NL3D::ITransformable::getPosValueName(), track);
 
 		// Camera roll + target position (reference: only when isCamera(node)).
 		if (lookAt && nodeIsCamera(node))
 		{
 			track = buildATrack(lookAt->rollController(), typeFloat);
+			noteUnsampled(lookAt->rollController(), track, owner, typeFloat);
 			addTrackChecked(animation, parentName + NL3D::CCamera::getRollValueName(), track);
 
 			CNodeImpl *target = dynamic_cast<CNodeImpl *>(lookAt->targetNode());
@@ -897,9 +974,20 @@ static void addNodeTracks(NL3D::CAnimation &animation, INode &node, const std::s
 				if (CControlPRS *tprs = dynamic_cast<CControlPRS *>(target->getReference(0)))
 				{
 					track = buildATrack(tprs->positionController(), typePos);
+					noteUnsampled(tprs->positionController(), track, ucstring(target->userName()).toUtf8(), typePos);
 					addTrackChecked(animation, parentName + NL3D::CCamera::getTargetValueName(), track);
 				}
 			}
+		}
+	}
+	else if (CSceneClass *transformClass = dynamic_cast<CSceneClass *>(transform))
+	{
+		// a transform controller of another class (a constraint, a list, a script): no track is built of it
+		if (!isBipedControllerClass(transformClass->classDesc()->classId()) && isAnimatedController(transform, 0))
+		{
+			const std::string entry = ucstring(transformClass->classDesc()->displayName()).toUtf8() + " of " + owner + " (matrix)";
+			if (std::find(s_UnsampledAnimations.begin(), s_UnsampledAnimations.end(), entry) == s_UnsampledAnimations.end())
+				s_UnsampledAnimations.push_back(entry);
 		}
 	}
 
@@ -936,6 +1024,7 @@ static void addMorphTracks(NL3D::CAnimation &animation, INode &node, const std::
 		CReferenceMaker *pblock = morpher->getReference(i + 1);
 		if (!pblock) continue;
 		NL3D::ITrack *track = buildATrack(pblock->getReference(0), typeFloat);
+		noteUnsampled(pblock->getReference(0), track, ucstring(morpher->classDesc()->displayName()).toUtf8(), typeFloat);
 		std::string name = parentName + ucstring(target->userName()).toUtf8() + "MorphFactor";
 		addTrackChecked(animation, name, track);
 	}
@@ -1030,6 +1119,7 @@ static void addParticleSystemTracks(NL3D::CAnimation &animation, INode &node, co
 		std::map<uint16, uint>::iterator it = ctrlSlotOfParam.find((uint16)(1 + k));
 		if (it == ctrlSlotOfParam.end()) continue;
 		NL3D::ITrack *track = buildATrack(pb2->getReference(it->second), typeFloat);
+		noteUnsampled(pb2->getReference(it->second), track, ucstring(obj->classDesc()->displayName()).toUtf8(), typeFloat);
 		std::string name = parentName + NL3D::CParticleSystemModel::getPSParamName((uint)NL3D::CParticleSystemModel::PSParam0 + k);
 		addTrackChecked(animation, name, track);
 	}
@@ -1712,6 +1802,7 @@ int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 			bareNodesOut->push_back(ucstring(node->userName()).toUtf8());
 		addAnimation(animFile, *node, nodeName, root, ssc);
 	}
+	sayUnsampledAnimations();
 
 	try
 	{
@@ -1859,6 +1950,7 @@ int main(int argc, char **argv)
 			        (int)root, prefixe.c_str());
 		addAnimation(animFile, *node, nodeName, root, ssc);
 	}
+	sayUnsampledAnimations();
 
 	// --- Serialize through the real NL3D CAnimation.
 	try

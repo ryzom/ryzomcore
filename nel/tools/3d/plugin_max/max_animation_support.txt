@@ -48,7 +48,12 @@ Watch out: the Bezier color controler is not supported! Use a point3 interpolati
 
 -> The animated controlers the export does not read are listed in one warning at the end of the
    export, their animation is not exported. The biped controlers are not listed, the biped export
-   handles them.
+   handles them. The headless exporter pipeline_max_export_anim lists them the same way, one WARNING
+   line each at the end of its export ("animated controller the exporter does not read, its animation
+   is not exported: CLASS of OWNER (VALUE TYPE)"), and counts a controller as animated as the plugin
+   does: a key controller with keys, any controller with an animated controller below it, a Noise
+   controller. The Euler XYZ and Position XYZ controllers it does not sample are named in their own
+   warning, not in the list.
 
 -> Biped controlers are oversampled at export. They are compressed by a post process in build_gamedata
 
