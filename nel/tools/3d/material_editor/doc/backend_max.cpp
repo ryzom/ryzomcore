@@ -1103,6 +1103,24 @@ SProblem zoneExportMessage(const std::string &line)
 	return SProblem(severity, ProblemLoad, text + ".");
 }
 
+/// The height of the plane the cells of a brick are drawn at: the middle of the heights of its patches.
+float patchesMiddleHeight(const std::vector<NL3D::CPatchInfo> &patches)
+{
+	float low = 0.f, high = 0.f;
+	bool any = false;
+	for (const NL3D::CPatchInfo &patch : patches)
+	{
+		for (uint v = 0; v < 4; ++v)
+		{
+			const float z = patch.Patch.Vertices[v].z;
+			low = any ? std::min(low, z) : z;
+			high = any ? std::max(high, z) : z;
+			any = true;
+		}
+	}
+	return 0.5f * (low + high);
+}
+
 } // namespace
 
 /// The zone export of a scene of the file as the zone process of the file runs it: the ligo export for a file named
@@ -1147,13 +1165,20 @@ void CMaxBackend::runZoneExport(PIPELINE::MAX::CScene &scene, SZoneRun &run) con
 	}
 }
 
-void CMaxBackend::describeZones(const SZoneRun &run, std::vector<SDocZone> &zones, std::map<const INode *, SZoneExport> &exports,
-    std::vector<SProblem> &messages) const
+void CMaxBackend::describeZones(const SZoneRun &run, std::vector<SDocZone> &zones, std::vector<SDocLigoCell> &ligoCells,
+    std::map<const INode *, SZoneExport> &exports, std::vector<SProblem> &messages) const
 {
 	const std::string &base = run.Base;
 	const MAXZONE::TLigoProtocol protocol = run.Protocol;
 	const std::vector<MAXZONE::SExportedZone> &exported = run.Exported;
 	const int rc = run.Rc;
+	// the cells of the transition scheme, and the bricks of the run that stand on them
+	std::vector<MAXZONE::STransitionCell> scheme;
+	std::vector<bool> brickWritten(9, false);
+	float schemeHeight = 0.f;
+	uint schemeBricks = 0;
+	if (protocol == MAXZONE::LigoTransition)
+		MAXZONE::ligoTransitionCells(scheme);
 	// the patches the direct zone process left out for their names, as it says them
 	std::set<QString> unnumbered;
 	for (const std::string &line : run.Messages)
@@ -1205,7 +1230,7 @@ void CMaxBackend::describeZones(const SZoneRun &run, std::vector<SDocZone> &zone
 			}
 			if (zone->Transformed)
 				what.Text += protocol == MAXZONE::LigoTransition ? QString(", which the export mirrors, rotates and moves onto the transition scheme; shown as authored")
-				                                                 : QString(", which the export mirrors or rotates as its zone properties say; shown as authored");
+				                                                 : QString(", which the export mirrors or rotates as its zone properties say; shown as authored; the cells of its mask are not drawn");
 		}
 		else if (patch.Frozen && protocol != MAXZONE::LigoNone)
 		{
@@ -1250,8 +1275,63 @@ void CMaxBackend::describeZones(const SZoneRun &run, std::vector<SDocZone> &zone
 		if (doc.Patches.empty())
 			what.Text += QString(", not shown");
 		what.Zone = zones.size();
+		// the cells the view draws of a brick of the ligo export: the cells of its mask where the brick lies as the patch is shown
+		// (a brick the export mirrors, rotates or moves is not where its patch is shown: its mask is of the brick as the export
+		// builds it), the cell it stands on of the transition scheme with its number
+		if (zone && zone->Ligo && !doc.Patches.empty())
+		{
+			const float height = patchesMiddleHeight(doc.Patches);
+			SDocLigoCell cell;
+			cell.Zone = (sint32)zones.size();
+			cell.Z = height;
+			if (protocol == MAXZONE::LigoTransition)
+			{
+				if (zone->Brick >= 0 && zone->Brick < (int)scheme.size())
+				{
+					cell.X = scheme[zone->Brick].X;
+					cell.Y = scheme[zone->Brick].Y;
+					cell.Number = zone->Brick;
+					ligoCells.push_back(cell);
+					brickWritten[zone->Brick] = true;
+					schemeHeight += height;
+					++schemeBricks;
+					what.LigoCells = true;
+				}
+			}
+			else if (!zone->Transformed)
+			{
+				for (uint y = 0; y < zone->MaskHeight; ++y)
+				{
+					for (uint x = 0; x < zone->MaskWidth; ++x)
+					{
+						if (!zone->Mask[x + y * zone->MaskWidth])
+							continue;
+						cell.X = (sint32)x;
+						cell.Y = (sint32)y;
+						ligoCells.push_back(cell);
+						what.LigoCells = true;
+					}
+				}
+			}
+		}
 		zones.push_back(doc);
 		exports[patch.Node] = what;
+	}
+	// a cell of the transition scheme the export writes no brick of: no patch stands on it (or its brick does not build, which the
+	// load messages say)
+	if (protocol == MAXZONE::LigoTransition && !zones.empty())
+	{
+		for (size_t b = 0; b < scheme.size(); ++b)
+		{
+			if (brickWritten[b])
+				continue;
+			SDocLigoCell cell;
+			cell.X = scheme[b].X;
+			cell.Y = scheme[b].Y;
+			cell.Number = (sint32)b;
+			cell.Z = schemeBricks != 0 ? schemeHeight / (float)schemeBricks : 0.f;
+			ligoCells.push_back(cell);
+		}
 	}
 }
 
@@ -1269,7 +1349,7 @@ void CMaxBackend::readZones(SLoadResult &result)
 			return;
 		for (const std::string &line : run.Messages)
 			result.Messages.push_back(zoneExportMessage(line));
-		describeZones(run, result.Zones, m_ZoneExports, result.Messages);
+		describeZones(run, result.Zones, result.LigoCells, m_ZoneExports, result.Messages);
 	}
 	result.Messages.insert(result.Messages.end(), evalMessages.Problems.begin(), evalMessages.Problems.end());
 
@@ -1672,6 +1752,8 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 				{
 					if (zone->second.Exports)
 						s.Export |= ExportZone;
+					if (zone->second.LigoCells)
+						s.Helpers |= SceneHelperLigo;
 					what << zone->second.Text;
 				}
 				else
@@ -3152,7 +3234,8 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 			if (!had)
 				continue;
 			const bool sameExport = had->Export == now.Export && had->ExportText == now.ExportText && had->LodOf == now.LodOf && had->Lod == now.Lod;
-			const bool sameRest = had->InstanceGroup == now.InstanceGroup && had->ShapeProcess == now.ShapeProcess && had->PropKinds == now.PropKinds;
+			const bool sameRest = had->InstanceGroup == now.InstanceGroup && had->ShapeProcess == now.ShapeProcess && had->PropKinds == now.PropKinds
+			    && (had->Helpers & SceneHelperLigo) == (now.Helpers & SceneHelperLigo);
 			if (!sameExport || !sameRest || had->Shapes != now.Shapes)
 				result.SceneNodes.push_back(now);
 		}
@@ -3419,7 +3502,8 @@ void CMaxBackend::rereadZones(SRebuildResult &result)
 	std::map<const INode *, SZoneExport> exports;
 	std::vector<SProblem> messages;
 	result.Zones.clear();
-	describeZones(run, result.Zones, exports, messages);
+	result.LigoCells.clear();
+	describeZones(run, result.Zones, result.LigoCells, exports, messages);
 	m_ZoneExportOfPlace.clear();
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{

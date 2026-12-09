@@ -1179,6 +1179,7 @@ const SMarkerKind s_MarkerKinds[] = {
 	{ NLMTLDOC::SceneHelperPivot, HelperPivot, NLMISC::CRGBA(175, 125, 235) },
 	{ NLMTLDOC::SceneHelperInstance, HelperInstance, NLMISC::CRGBA(130, 195, 255) },
 	{ NLMTLDOC::SceneHelperParticles, HelperParticles, NLMISC::CRGBA(255, 165, 60) },
+	{ NLMTLDOC::SceneHelperLigo, HelperLigo, NLMISC::CRGBA(150, 225, 150) },
 };
 
 /// The categories of the view filter the markers of a mask are shown with
@@ -1663,6 +1664,48 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 			helper.Problem = marker.Problem;
 			helper.Color = kind.Color;
 			helpers.push_back(helper);
+		}
+	}
+	// the cells of the ligo grid of the bricks of the ligo export: one helper for the cells of a brick, which its patch node
+	// stands behind, one for each cell of the transition scheme no brick stands on (it has no node)
+	{
+		NLMISC::CRGBA color(150, 225, 150);
+		for (const SMarkerKind &kind : s_MarkerKinds)
+			if (kind.Kind == HelperLigo)
+				color = kind.Color;
+		std::map<sint32, size_t> byZone;
+		quint32 unbound = 0;
+		for (const NLMTLDOC::SDocLigoCell &cell : m_Document->ligoCells())
+		{
+			size_t at = 0;
+			std::map<sint32, size_t>::const_iterator known = cell.Zone >= 0 ? byZone.find(cell.Zone) : byZone.end();
+			if (known != byZone.end())
+			{
+				at = known->second;
+			}
+			else
+			{
+				SViewHelper helper;
+				helper.Kind = HelperLigo;
+				helper.Color = color;
+				helper.CellSize = NLMTLDOC::LigoCellSize;
+				helper.Position = NLMISC::CVector((cell.X + 0.5f) * NLMTLDOC::LigoCellSize, (cell.Y + 0.5f) * NLMTLDOC::LigoCellSize, cell.Z);
+				if (cell.Zone >= 0 && (size_t)cell.Zone < m_Document->zones().size())
+					helper.ViewNode = HelperViewNodeBase + (quint32)m_Document->zones()[cell.Zone].SceneNode;
+				else
+					helper.ViewNode = UnboundLigoViewNodeBase + unbound++;
+				at = helpers.size();
+				if (cell.Zone >= 0)
+					byZone[cell.Zone] = at;
+				helpers.push_back(helper);
+			}
+			SViewCell view;
+			view.X = cell.X;
+			view.Y = cell.Y;
+			view.Z = cell.Z;
+			view.Number = cell.Number;
+			view.Problem = cell.Zone < 0;
+			helpers[at].Cells.push_back(view);
 		}
 	}
 	return helpers;

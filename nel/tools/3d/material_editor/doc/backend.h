@@ -129,6 +129,8 @@ struct SLoadResult
 	/// The landscape zones of the patch nodes (a .max file), the tile bank they are drawn with (null when it is
 	/// not found: ZoneBankProblem says what was looked for and where).
 	std::vector<SDocZone> Zones;
+	/// The cells of the ligo grid the view draws for the bricks of the ligo export, of the zones above (Zones).
+	std::vector<SDocLigoCell> LigoCells;
 	std::shared_ptr<NL3D::CTileBank> ZoneBank;
 	/// The source file the bank is made from.
 	QString ZoneBankFile;
@@ -205,6 +207,7 @@ struct SRebuildResult
 	/// document takes Zones in place of its own and tells it (CDocument::zonesChanged).
 	bool ZonesRead;
 	std::vector<SDocZone> Zones;
+	std::vector<SDocLigoCell> LigoCells;
 
 	SRebuildResult()
 	    : FileLightsChanged(false)

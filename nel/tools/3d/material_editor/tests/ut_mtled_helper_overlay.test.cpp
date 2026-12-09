@@ -117,7 +117,7 @@ TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 	EXPECT_EQ(123u, mask);
 	EXPECT_STREQ("portals", showCategoryName(ShowPortals));
 	EXPECT_STREQ("clusters", showCategoryName(ShowClusters));
-	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras, bones, bone_scale, pivots, instances, particles, zones"), showCategoryNames());
+	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras, bones, bone_scale, pivots, instances, particles, zones, ligo"), showCategoryNames());
 	EXPECT_EQ(123u, mask) << "a text with a word that is no category changes nothing";
 	EXPECT_FALSE(showMaskFromText("", mask, unknown)) << "an empty text is no choice";
 	EXPECT_FALSE(showMaskFromText("exported,none", mask, unknown)) << "none is the whole text or no word of it";
@@ -332,6 +332,96 @@ TEST(CUTMtledHelperOverlay, anInstanceHasItsIconAndTheAxesOfItsNode)
 	EXPECT_EQ(ShowParticles, helperShowCategory(HelperParticles));
 	EXPECT_EQ(HelperIconParticles, helperMarkerIcon(HelperParticles));
 	EXPECT_STREQ("particles", showCategoryName(ShowParticles));
+}
+
+// The cells of the ligo grid of a brick: each cell's edges on the ground in the color of the helper, the edge two cells share
+// once, the number of a cell on a disc at its middle (in red for a cell that stands for something missing); picked at the
+// disc and on the edges; its box takes the cells; shown by Ligo Zones
+TEST(CUTMtledHelperOverlay, theCellsOfTheLigoGridAreOutlinedWithTheirNumbers)
+{
+	const SCamera camera;
+	CHelperOverlay overlay;
+	SViewHelper ligo;
+	ligo.ViewNode = HelperViewNodeBase + 7;
+	ligo.Kind = HelperLigo;
+	ligo.Color = NLMISC::CRGBA(150, 225, 150);
+	// (cells of 2 m: the camera sees 20 pixels a metre at the depth of the cells' middle)
+	ligo.CellSize = 2.f;
+	ligo.Position = NLMISC::CVector(1.f, 1.f, 0.f);
+	SViewCell first, second;
+	first.X = 0;
+	first.Y = 0;
+	first.Number = 3;
+	second.X = 1;
+	second.Y = 0;
+	ligo.Cells.push_back(first);
+	ligo.Cells.push_back(second);
+	overlay.setHelpers(std::vector<SViewHelper>(1, ligo));
+	overlay.setKindShown(HelperLight, true);
+	overlay.setKindShown(HelperCamera, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(0u, overlay.counts().Helpers) << "the cells are shown by their own kind";
+	EXPECT_EQ(ShowLigo, helperShowCategory(HelperLigo));
+	EXPECT_STREQ("ligo", showCategoryName(ShowLigo));
+	overlay.setKindShown(HelperLigo, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(1u, overlay.counts().Helpers);
+	EXPECT_EQ(7u, overlay.counts().Lines) << "the edges of two cells side by side: the one they share is drawn once";
+	EXPECT_EQ(1u, overlay.counts().Icons) << "the number of the first cell; the second has none";
+	// the disc of the first cell is at its middle (1, 0, 1)... in the plane of the cells, which the camera sees edge on: the middle of
+	// the view
+	EXPECT_EQ(ligo.ViewNode, overlay.pick(220, 200)) << "the disc";
+	EXPECT_EQ(ligo.ViewNode, overlay.pick(270, 200)) << "the edge of the second cell, 3 m to the right";
+	EXPECT_EQ(0u, overlay.pick(320, 200));
+	EXPECT_EQ(0u, overlay.pick(250, 300));
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(overlay.bounds(ligo.ViewNode, box, false));
+	EXPECT_NEAR(0.f, box.getMin().x, 1e-4f);
+	EXPECT_NEAR(4.f, box.getMax().x, 1e-4f) << "the box takes every cell";
+	EXPECT_NEAR(2.f, box.getMax().y, 1e-4f);
+
+	// a cell that stands for something missing: its number too, in red
+	ligo.Cells[1].Number = 5;
+	ligo.Cells[1].Problem = true;
+	overlay.setHelpers(std::vector<SViewHelper>(1, ligo));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(2u, overlay.counts().Icons);
+	EXPECT_EQ(ligo.ViewNode, overlay.pick(260, 200)) << "the disc of the second cell, 3 m to the right";
+
+	// two cells apart: nothing is shared
+	ligo.Cells[1].X = 3;
+	overlay.setHelpers(std::vector<SViewHelper>(1, ligo));
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(8u, overlay.counts().Lines);
+	// an eye that hides the node
+	std::set<quint32> hidden;
+	hidden.insert(ligo.ViewNode);
+	overlay.setHidden(hidden);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(0u, overlay.counts().Helpers);
+	EXPECT_EQ(0u, overlay.pick(220, 200));
+}
+
+// The numbers of the icon picture: a disc with each number of 0 to HelperIconNumbers - 1 in its own cell, no two the same
+TEST(CUTMtledHelperOverlay, theNumberIconsAreEachTheirOwn)
+{
+	const uint cell = 32;
+	std::vector<uint8> rgba;
+	paintHelperIcons(rgba, cell);
+	ASSERT_EQ((size_t)cell * HelperIconColumns * cell * 4, rgba.size());
+	const auto pixels = [&](uint icon) {
+		std::vector<uint8> out;
+		for (uint y = 0; y < cell; ++y)
+			for (uint x = 0; x < cell * 4; ++x)
+				out.push_back(rgba[((size_t)y * cell * HelperIconColumns + icon * cell) * 4 + x]);
+		return out;
+	};
+	for (uint a = 0; a < HelperIconNumbers; ++a)
+	{
+		for (uint b = a + 1; b < HelperIconNumbers; ++b)
+			EXPECT_NE(pixels((uint)HelperIconNumber0 + a), pixels((uint)HelperIconNumber0 + b)) << "the numbers " << a << " and " << b;
+	}
+	EXPECT_EQ((uint)HelperIconNumber0 + HelperIconNumbers, (uint)HelperIconCount);
 }
 
 // Two helpers of one node, of different kinds: each is shown by its own kind, the node is drawn while either is, its eye

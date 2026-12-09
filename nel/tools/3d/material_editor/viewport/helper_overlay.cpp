@@ -226,6 +226,18 @@ void paintHelperIcons(std::vector<uint8> &rgba, uint cell)
 			base.closeSubpath();
 			painter.drawPath(base);
 		}
+		else if (kind >= HelperIconNumber0 && kind < (int)HelperIconNumber0 + (int)HelperIconNumbers)
+		{
+			// a number on a disc: the digits of the number in the color of the rim
+			const int number = kind - (int)HelperIconNumber0;
+			painter.drawEllipse(QRectF(1.0 * unit, 1.0 * unit, 14.0 * unit, 14.0 * unit));
+			QFont font = painter.font();
+			font.setPixelSize((int)((number > 9 ? 8.0 : 10.5) * unit));
+			font.setBold(true);
+			painter.setFont(font);
+			painter.setPen(rim);
+			painter.drawText(QRectF(0.0, 0.0, 16.0 * unit, 16.0 * unit), Qt::AlignCenter, QString::number(number));
+		}
 		else if (kind == HelperIconProblem)
 		{
 			// a question mark on a disc
@@ -352,7 +364,16 @@ bool CHelperOverlay::bounds(quint32 viewNode, NLMISC::CAABBox &box, bool handles
 			high.maxof(high, point);
 		};
 		take(helper.Position);
-		if (helper.Kind >= HelperCamera)
+		if (helper.Kind == HelperLigo)
+		{
+			// the cells themselves
+			for (const SViewCell &cell : helper.Cells)
+			{
+				take(NLMISC::CVector((float)cell.X * helper.CellSize, (float)cell.Y * helper.CellSize, cell.Z));
+				take(NLMISC::CVector((float)(cell.X + 1) * helper.CellSize, (float)(cell.Y + 1) * helper.CellSize, cell.Z));
+			}
+		}
+		else if (helper.Kind >= HelperCamera)
 		{
 			// a marker is a point: a box of half a metre around it, and with handles the places it links to
 			take(helper.Position - NLMISC::CVector(0.25f, 0.25f, 0.25f));
@@ -655,6 +676,42 @@ void CHelperOverlay::addInstance(uint helper, const SViewHelper &h, bool selecte
 		addLine(helper, h.Position, h.Axes[a], withAlpha(axisColors[a], selected ? 1.f : 0.75f));
 }
 
+void CHelperOverlay::addLigo(uint helper, const SViewHelper &h, bool selected)
+{
+	// the edges of each cell in the color of the helper, in red for a cell that stands for something missing; the edge two cells
+	// share is drawn once (a cell draws its lower and its left edge, and the upper and the right one when no cell of the helper
+	// is there); the number of a cell on a disc at its middle
+	NLMISC::CRGBA tint = h.Color;
+	tint.A = 255;
+	const NLMISC::CRGBA good = withAlpha(tint, selected ? 1.f : 0.8f);
+	const NLMISC::CRGBA bad = withAlpha(ProblemColor, selected ? 1.f : 0.9f);
+	std::set<std::pair<sint32, sint32>> cells;
+	for (const SViewCell &cell : h.Cells)
+		cells.insert(std::make_pair(cell.X, cell.Y));
+	const float size = h.CellSize;
+	for (const SViewCell &cell : h.Cells)
+	{
+		const NLMISC::CRGBA color = cell.Problem ? bad : good;
+		const float x0 = (float)cell.X * size, x1 = x0 + size, y0 = (float)cell.Y * size, y1 = y0 + size;
+		const NLMISC::CVector low0(x0, y0, cell.Z), low1(x1, y0, cell.Z), high0(x0, y1, cell.Z), high1(x1, y1, cell.Z);
+		addLine(helper, low0, low1, color);
+		addLine(helper, low0, high0, color);
+		if (!cells.count(std::make_pair(cell.X, cell.Y + 1)))
+			addLine(helper, high0, high1, color);
+		if (!cells.count(std::make_pair(cell.X + 1, cell.Y)))
+			addLine(helper, low1, high1, color);
+		if (cell.Number < 0 || cell.Number >= (sint32)HelperIconNumbers)
+			continue;
+		SIcon icon;
+		icon.Centre = NLMISC::CVector(0.5f * (x0 + x1), 0.5f * (y0 + y1), cell.Z);
+		icon.Half = 0.5f * (float)IconPixels * m_DisplayScale * worldPerPixel(icon.Centre);
+		icon.Cell = (uint)HelperIconNumber0 + (uint)cell.Number;
+		icon.Color = cell.Problem ? bad : withAlpha(tint, selected ? 1.f : 0.9f);
+		icon.Helper = helper;
+		m_Icons.push_back(icon);
+	}
+}
+
 void CHelperOverlay::build(const NLMISC::CMatrix &camera, const NL3D::CFrustum &frustum, uint width, uint height, float displayScale)
 {
 	m_Camera = camera;
@@ -681,6 +738,8 @@ void CHelperOverlay::build(const NLMISC::CMatrix &camera, const NL3D::CFrustum &
 			addBone(i, helper, selected);
 		else if (helper.Kind == HelperInstance)
 			addInstance(i, helper, selected);
+		else if (helper.Kind == HelperLigo)
+			addLigo(i, helper, selected);
 		else
 			addMarker(i, helper, selected);
 		++m_Counts.Helpers;

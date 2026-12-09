@@ -337,6 +337,34 @@ struct SDocZone
 	}
 };
 
+/// The side of a cell of the ligo grid, in metres: the cell size the zone export of the editor is configured with, as the
+/// ligo bricks of the game are.
+const float LigoCellSize = 160.f;
+
+/// One cell of the ligo grid the view draws for a brick of the ligo export (SLoadResult::LigoCells): the square of
+/// LigoCellSize metres whose lower corner is (X, Y) cells from the origin of the scene, at the height Z.
+struct SDocLigoCell
+{
+	/// The zone of the brick it belongs to, an index of the document's zones (CDocument::zones); -1 for a cell of the transition
+	/// scheme that no brick the export writes stands on.
+	sint32 Zone;
+	sint32 X;
+	sint32 Y;
+	float Z;
+	/// The number of the brick, 0 to 8, of a cell of the transition scheme of a zonetransition file; -1 for a cell of the mask
+	/// of a brick.
+	sint32 Number;
+
+	SDocLigoCell()
+	    : Zone(-1)
+	    , X(0)
+	    , Y(0)
+	    , Z(0.f)
+	    , Number(-1)
+	{
+	}
+};
+
 /// A mesh that casts shadows on the landscape zones when the zone lighter lights them: a shape of a node of an
 /// instance group of the file, its node's cast shadow flag on and its "don't cast shadow on the exterior" off (as
 /// zone_lighter takes the instances of the groups placed on a zone). The shape is kept serialised, so that a

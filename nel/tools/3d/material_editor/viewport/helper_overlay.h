@@ -58,6 +58,9 @@ class IDriver;
 /// scene is found for start at UnboundHelperViewNodeBase (plus the index of the light among the lights of the file).
 const quint32 HelperViewNodeBase = 0x40000000u;
 const quint32 UnboundHelperViewNodeBase = 0x60000000u;
+/// The view nodes of the cells of the ligo grid that no node of the scene stands behind (a cell of the transition scheme no brick
+/// stands on): this plus the index of the cell.
+const quint32 UnboundLigoViewNodeBase = UnboundHelperViewNodeBase + 0x01000000u;
 
 /// The most lines one draw of the view gives a driver. The Direct3D driver takes fewer primitives a call than the cap of
 /// its device, which is 65535 on the least of them.
@@ -110,6 +113,8 @@ enum THelperKind
 	HelperInstance,
 	/// A particle system: its icon (addMarker).
 	HelperParticles,
+	/// Cells of the ligo grid, outlined on the ground, each with the number of its brick where it has one (addLigo).
+	HelperLigo,
 	HelperKindCount
 };
 
@@ -139,11 +144,17 @@ inline TShowCategory helperShowCategory(THelperKind kind)
 		return ShowInstances;
 	case HelperParticles:
 		return ShowParticles;
+	case HelperLigo:
+		return ShowLigo;
 	case HelperKindCount:
 		break;
 	}
 	return ShowLights;
 }
+
+/// How many number cells the icon picture has: the numbers 0 to 11 on a disc (the bricks of a transition scheme, the levels of a
+/// LOD list).
+const uint HelperIconNumbers = 12;
 
 /// The cells of the icon picture (paintHelperIcons), left to right. The first four are the kinds of light, in the
 /// order of THelperLight.
@@ -166,10 +177,12 @@ enum THelperIcon
 	HelperIconInstance,
 	/// A particle system: sparks rising from a point.
 	HelperIconParticles,
-	HelperIconCount
+	/// The number 0 on a disc; the cell of the number n is this plus n, up to HelperIconNumbers - 1.
+	HelperIconNumber0,
+	HelperIconCount = HelperIconNumber0 + HelperIconNumbers
 };
 /// How many cells the icon picture is wide: a power of two that holds HelperIconCount (raise it with the icons).
-const uint HelperIconColumns = 16;
+const uint HelperIconColumns = 32;
 
 /// The icon of a marker kind.
 inline THelperIcon helperMarkerIcon(THelperKind kind)
@@ -203,6 +216,19 @@ enum THelperLight
 	HelperLightCount
 };
 
+/// One cell of the ligo grid a helper of kind HelperLigo outlines: the square of SViewHelper::CellSize metres whose lower corner
+/// is (X, Y) cells from the origin of the world, in the plane at the height Z.
+struct SViewCell
+{
+	sint32 X = 0;
+	sint32 Y = 0;
+	float Z = 0.f;
+	/// The number drawn at the middle of the cell (the brick of a cell of the transition scheme), -1: none.
+	sint32 Number = -1;
+	/// Drawn in red: the cell stands for something that is missing (a cell no brick stands on).
+	bool Problem = false;
+};
+
 /**
  * One thing the view draws over the scene for a node that is no shape. A helper is no part of the exported scene: it
  * is no instance of the scene, takes no light, casts nothing and is written by no export.
@@ -228,6 +254,13 @@ struct SViewHelper
 	/// An instance: the tips of the X, Y and Z axes of its node, drawn from Position in red, green and blue (none: the icon
 	/// alone).
 	std::vector<NLMISC::CVector> Axes;
+	//@}
+
+	//! \name Cells of the ligo grid (HelperLigo): Position is the middle of the first, Color the color of their edges
+	//@{
+	std::vector<SViewCell> Cells;
+	/// The side of a cell, in metres.
+	float CellSize = 160.f;
 	//@}
 
 	//! \name A light
@@ -356,6 +389,7 @@ private:
 	void addMarker(uint helper, const SViewHelper &h, bool selected);
 	void addBone(uint helper, const SViewHelper &h, bool selected);
 	void addInstance(uint helper, const SViewHelper &h, bool selected);
+	void addLigo(uint helper, const SViewHelper &h, bool selected);
 	float worldPerPixel(const NLMISC::CVector &world) const;
 	void ensureMaterials();
 	void fillBuffers();

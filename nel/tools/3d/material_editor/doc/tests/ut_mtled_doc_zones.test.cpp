@@ -326,6 +326,152 @@ TEST_F(CUTMtledDocZones, TheTransitionSchemeIsTheOneThePatchesAreClassifiedBy)
 	EXPECT_EQ(9u, bricks.size());
 }
 
+// The cells of the ligo grid the view draws for a brick of the ligo export of an unturned patch are the cells of its mask, where
+// the patch is shown: the cells are 160 m squares from the origin of the scene that cover the patches, the patch node has the
+// marker, a frozen neighbour brick (which the export does not write) has none
+TEST_F(CUTMtledDocZones, TheCellsOfABrickAreTheCellsOfItsMaskWhereThePatchesAre)
+{
+	const char *files[] = { ZONE_PLAIN, ZONE_CITY, ZONE_SPECIAL };
+	for (const char *file : files)
+	{
+		CSession session;
+		CDocument *doc = open(session, file);
+		ASSERT_TRUE(doc) << file;
+		int brick = -1;
+		for (size_t z = 0; z < doc->zones().size(); ++z)
+		{
+			const SSceneNode *n = doc->sceneNode(doc->zones()[z].SceneNode);
+			ASSERT_TRUE(n);
+			if (doc->zones()[z].Exported)
+			{
+				EXPECT_EQ(-1, brick) << file << ": one brick";
+				brick = (int)z;
+				EXPECT_TRUE(n->Helpers & SceneHelperLigo) << file;
+			}
+			else
+			{
+				EXPECT_FALSE(n->Helpers & SceneHelperLigo) << file << ": a frozen neighbour has no cells";
+			}
+		}
+		ASSERT_GE(brick, 0) << file;
+		std::set<std::pair<int, int>> cells;
+		int low[2] = { 1 << 30, 1 << 30 }, high[2] = { -(1 << 30), -(1 << 30) };
+		for (const SDocLigoCell &cell : doc->ligoCells())
+		{
+			EXPECT_EQ(brick, cell.Zone) << file << ": the cells are of the brick";
+			EXPECT_EQ(-1, cell.Number) << file << ": a mask has no numbers";
+			EXPECT_TRUE(cells.insert(std::make_pair((int)cell.X, (int)cell.Y)).second) << file << ": a cell once";
+			low[0] = std::min(low[0], (int)cell.X);
+			low[1] = std::min(low[1], (int)cell.Y);
+			high[0] = std::max(high[0], (int)cell.X);
+			high[1] = std::max(high[1], (int)cell.Y);
+		}
+		ASSERT_FALSE(cells.empty()) << file;
+		// the cells hold the patches as they are shown: the box of the cells is the box of the vertices, in cells, and the middle of
+		// each patch is in a cell
+		float vertexLow[2] = { 1e30f, 1e30f }, vertexHigh[2] = { -1e30f, -1e30f };
+		float height[2] = { 1e30f, -1e30f };
+		for (const NL3D::CPatchInfo &patch : doc->zones()[brick].Patches)
+		{
+			float middle[2] = { 0.f, 0.f };
+			for (uint v = 0; v < 4; ++v)
+			{
+				const NLMISC::CVector &p = patch.Patch.Vertices[v];
+				vertexLow[0] = std::min(vertexLow[0], p.x);
+				vertexLow[1] = std::min(vertexLow[1], p.y);
+				vertexHigh[0] = std::max(vertexHigh[0], p.x);
+				vertexHigh[1] = std::max(vertexHigh[1], p.y);
+				height[0] = std::min(height[0], p.z);
+				height[1] = std::max(height[1], p.z);
+				middle[0] += 0.25f * p.x;
+				middle[1] += 0.25f * p.y;
+			}
+			EXPECT_TRUE(cells.count(std::make_pair((int)floorf(middle[0] / NLMTLDOC::LigoCellSize), (int)floorf(middle[1] / NLMTLDOC::LigoCellSize))))
+			    << file << ": a patch outside the cells of its mask";
+		}
+		EXPECT_EQ(low[0], (int)floorf(vertexLow[0] / NLMTLDOC::LigoCellSize + 1e-3f)) << file;
+		EXPECT_EQ(low[1], (int)floorf(vertexLow[1] / NLMTLDOC::LigoCellSize + 1e-3f)) << file;
+		EXPECT_EQ(high[0], (int)ceilf(vertexHigh[0] / NLMTLDOC::LigoCellSize - 1e-3f) - 1) << file;
+		EXPECT_EQ(high[1], (int)ceilf(vertexHigh[1] / NLMTLDOC::LigoCellSize - 1e-3f) - 1) << file;
+		// the cells are drawn in the plane through the middle of the heights of the patches
+		for (const SDocLigoCell &cell : doc->ligoCells())
+			EXPECT_NEAR(0.5f * (height[0] + height[1]), cell.Z, 1e-3f) << file;
+		EXPECT_EQ(doc->ligoCells().size(), cells.size());
+	}
+}
+
+// A brick the export mirrors or rotates as its zone properties say is not where its patch is shown: the view draws no cells of
+// it, and its node says so
+TEST_F(CUTMtledDocZones, ATurnedBrickHasNoCellsDrawn)
+{
+	CSession session;
+	CDocument *doc = open(session, "landscape/ligo/jungle/max/zonespecial-gp_15br.max");
+	ASSERT_TRUE(doc);
+	ASSERT_EQ(1u, doc->zones().size());
+	EXPECT_FALSE(doc->zones()[0].Exported) << "the brick the export writes is not the patch as it is shown";
+	const SSceneNode *n = doc->sceneNode(doc->zones()[0].SceneNode);
+	ASSERT_TRUE(n);
+	EXPECT_TRUE(n->Export & ExportZone);
+	EXPECT_FALSE(n->Helpers & SceneHelperLigo);
+	EXPECT_TRUE(doc->ligoCells().empty());
+	EXPECT_TRUE(n->ExportText.contains("mirrors or rotates as its zone properties say; shown as authored; the cells of its mask are not drawn")) << n->ExportText.toStdString();
+}
+
+// A file of the transition scheme has the nine cells of the scheme, each with the number of its brick; a cell the export writes
+// no brick of (its patch is not a patch of the export: a marker's name) is one no brick stands on, and has no zone; the cells
+// follow the rename of the patch and its undo
+TEST_F(CUTMtledDocZones, ATransitionFileHasTheNineCellsOfTheSchemeAndOneNoBrickStandsOnWhenAPatchIsLeftOut)
+{
+	CSession session;
+	// (in the graphics folder: the tile bank the bricks that the export turns need is found there)
+	CDocument *doc = open(session, ZONE_TRANSITION);
+	ASSERT_TRUE(doc);
+	std::vector<MAXZONE::STransitionCell> scheme;
+	MAXZONE::ligoTransitionCells(scheme);
+	const auto check = [&](const char *when, int leftOut) {
+		ASSERT_EQ(9u, doc->ligoCells().size()) << when;
+		std::set<int> numbers;
+		uint without = 0;
+		for (const SDocLigoCell &cell : doc->ligoCells())
+		{
+			ASSERT_TRUE(cell.Number >= 0 && cell.Number < 9) << when;
+			numbers.insert(cell.Number);
+			EXPECT_EQ(scheme[cell.Number].X, cell.X) << when;
+			EXPECT_EQ(scheme[cell.Number].Y, cell.Y) << when;
+			if (cell.Zone < 0)
+			{
+				++without;
+				EXPECT_EQ(leftOut, cell.Number) << when << ": the cell no brick stands on";
+				continue;
+			}
+			ASSERT_TRUE((size_t)cell.Zone < doc->zones().size()) << when;
+			// (the zone of the cell is the brick of its number)
+			EXPECT_EQ(cell.Number, doc->zones()[cell.Zone].Name.section('-', -1).toInt()) << when;
+			const SSceneNode *n = doc->sceneNode(doc->zones()[cell.Zone].SceneNode);
+			ASSERT_TRUE(n) << when;
+			EXPECT_TRUE(n->Helpers & SceneHelperLigo) << when;
+		}
+		EXPECT_EQ(9u, numbers.size()) << when << ": a cell for each brick";
+		EXPECT_EQ(leftOut >= 0 ? 1u : 0u, without) << when;
+	};
+	check("as it is", -1);
+
+	// a patch the export leaves out: the cell of its brick is one no brick stands on
+	const TSceneNodeId patch = doc->zones()[4].SceneNode;
+	const int brick = doc->zones()[4].Name.section('-', -1).toInt();
+	QString error;
+	QStringList said;
+	ASSERT_TRUE(doc->renameSceneNode(patch, "[NELLIGO] marker", &error, &said)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_FALSE(doc->sceneNode(patch)->Helpers & SceneHelperLigo) << "the patch the export leaves out has no cells";
+	check("a patch left out", brick);
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(doc->sceneNode(patch)->Helpers & SceneHelperLigo);
+	check("the rename undone", -1);
+	session.close(doc);
+}
+
 TEST_F(CUTMtledDocZones, TheDirectZoneProcessExportsTheFirstPatch)
 {
 	CSession session;

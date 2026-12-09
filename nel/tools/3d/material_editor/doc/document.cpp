@@ -522,11 +522,16 @@ bool CDocument::flushRebuild(QString *error)
 		n.ShapeProcess = now.ShapeProcess;
 		n.PropKinds = now.PropKinds;
 		n.Shapes = now.Shapes;
+		// (the patch of a brick whose cells the view draws: they follow the zones)
+		n.Helpers = (n.Helpers & ~(uint32)SceneHelperLigo) | (now.Helpers & (uint32)SceneHelperLigo);
 		described.append(now.Id);
 	}
 	// the zones of the patch nodes as the zone export makes them now (the name of a patch changed)
 	if (rebuilt.ZonesRead)
+	{
 		m_Zones = rebuilt.Zones;
+		m_LigoCells = rebuilt.LigoCells;
+	}
 	bool topChanged = false;
 	if (!described.isEmpty() && m_TopLevelFromNodes)
 	{
@@ -3890,6 +3895,7 @@ void CDocument::setFailed(const QString &message, const std::vector<SProblem> &m
 	m_TopLevel.clear();
 	m_Shapes.clear();
 	m_Zones.clear();
+	m_LigoCells.clear();
 	m_ZoneBank.reset();
 	m_ZoneBankProblem.clear();
 	m_ZoneBankFile.clear();
@@ -3927,6 +3933,7 @@ void CDocument::takeLoadResult(SLoadResult &result)
 	m_TopLevel = result.TopLevel;
 	m_Shapes = result.Shapes;
 	m_Zones = result.Zones;
+	m_LigoCells = result.LigoCells;
 	m_ZoneBank = result.ZoneBank;
 	m_ZoneBankProblem = result.ZoneBankProblem;
 	m_ZoneBankFile = result.ZoneBankFile;

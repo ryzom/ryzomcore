@@ -141,7 +141,10 @@ enum TSceneHelperKind
 	SceneHelperInstance = 0x80,
 	/// A particle system (MAXSCENE::isParticleSystemObject): its icon; on one whose object names no .ps file
 	/// (MAXSCENE::particleSystemFile), the problem mark.
-	SceneHelperParticles = 0x100
+	SceneHelperParticles = 0x100,
+	/// A patch of a brick of the ligo export whose cells the view draws (SDocLigoCell): the cells of its mask, or its cell of the
+	/// transition scheme.
+	SceneHelperLigo = 0x200
 };
 
 /// The marker of a node that is one by what its object is (a camera, a helper, a target); 0 for another kind.

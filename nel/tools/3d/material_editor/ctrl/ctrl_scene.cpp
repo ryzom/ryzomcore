@@ -796,7 +796,7 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "bone_scale (a line from a bone that takes its scale from another node to that node), pivots (an icon at the pivot of the radial "
 	    "normals of meshes, a line to each mesh that names it), instances (an icon and the three axes of the node on every node an instance "
 	    "group places as an instance of a shape that is not its own: a Dummy, a particle system, a node with an Instance shape), particles (an "
-	    "icon at every particle system), zones (the landscape: the zones the zone export writes of the patches of a .max file). "
+	    "icon at every particle system), zones (the landscape: the zones the zone export writes of the patches of a .max file), ligo (the cells of the ligo grid of the bricks of the ligo export of a .max file: the cells of the mask of a brick, the nine cells of the transition scheme with the number of each brick, a cell no brick stands on in red). "
 	    "shown sets the "
 	    "categories themselves; show sets a "
 	    "preset, exported (what the game draws: the exported shapes and the landscape zones) or everything (every category), and answers the preset in force or custom. The lights "

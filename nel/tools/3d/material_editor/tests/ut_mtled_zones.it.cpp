@@ -63,6 +63,8 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <set>
+#include <utility>
 
 #include <gtest/gtest.h>
 
@@ -189,7 +191,7 @@ TEST(CUTMtledZones, theViewFilterHidesTheLandscape)
 	ASSERT_NE(patch, 0u);
 	CSceneBinding *scene = f.controller()->scene();
 	IEditorScene *editorScene = f.active()->scene();
-	EXPECT_EQ(showBit(ShowZones), editorScene->nodeShowCategories(patch)) << "a patch is of the landscape, not of the exported shapes";
+	EXPECT_EQ(showBit(ShowZones) | showBit(ShowLigo), editorScene->nodeShowCategories(patch)) << "a patch of a brick is of the landscape and of the ligo cells, not of the exported shapes";
 	EXPECT_EQ(ShowExportedOnly, window->viewportOptions().Shown) << "the default shows the landscape";
 	EXPECT_TRUE(window->showAction(ShowZones)->text().endsWith("(1)")) << window->showAction(ShowZones)->text().toStdString();
 	NLMISC::CAABBox box;
@@ -217,6 +219,139 @@ TEST(CUTMtledZones, theViewFilterHidesTheLandscape)
 	window->showExportedOnlyAction()->trigger();
 	EXPECT_TRUE(scene->isNodeDrawn(zone));
 	EXPECT_GT(foregroundPixels(f.frame(), background), covered * 9 / 10);
+}
+
+// Ligo Zones of the view filter, with each driver: a brick of the ligo export has the cells of its mask drawn on the ground (the
+// edges in light green, no numbers), counted by its entry, picked at its edges as its patch node, and not drawn while the
+// category is unchecked; a file of the transition scheme has its nine cells, each with the number of its brick on a disc, and a
+// cell the export writes no brick of (a patch it leaves out: renamed as a marker) in red, which no node stands behind
+TEST(CUTMtledZones, theLigoCellsAreDrawnPickedAndHiddenWithEachDriver)
+{
+	const auto edges = [](const NLMTLDOC::CDocument *doc) {
+		std::set<std::pair<int, int>> cells;
+		for (const NLMTLDOC::SDocLigoCell &cell : doc->ligoCells())
+			cells.insert(std::make_pair((int)cell.X, (int)cell.Y));
+		uint lines = 0;
+		for (const std::pair<int, int> &cell : cells)
+			lines += 2 + (cells.count(std::make_pair(cell.first, cell.second + 1)) ? 0 : 1) + (cells.count(std::make_pair(cell.first + 1, cell.second)) ? 0 : 1);
+		return lines;
+	};
+	for (int d = 0; d < ViewportDriverCount; ++d)
+	{
+		SCOPED_TRACE(driverName((TViewportDriver)d));
+		{
+			CEditorFixture f((TViewportDriver)d);
+			ZONES_SETUP(f, PlainZone);
+			CMainWindow *window = f.window();
+			CViewportCore &core = window->viewport()->core();
+			quint32 patch = 0;
+			const quint32 zone = firstZone(f, patch);
+			ASSERT_NE(patch, 0u);
+			CSceneBinding *scene = f.controller()->scene();
+			IEditorScene *editorScene = f.active()->scene();
+			const NLMTLDOC::CDocument *doc = f.document();
+			ASSERT_FALSE(doc->ligoCells().empty());
+			EXPECT_EQ(showBit(ShowZones) | showBit(ShowLigo), editorScene->nodeShowCategories(patch)) << "a patch of a brick is of the landscape and of the ligo cells";
+			EXPECT_TRUE(window->showAction(ShowLigo)->text().endsWith("(1)")) << window->showAction(ShowLigo)->text().toStdString();
+			NLMISC::CAABBox box;
+			ASSERT_TRUE(scene->boundsOfNodes(QVector<quint32>() << zone, box));
+			core.frameBox(box);
+			f.settle(200);
+			const QImage before = f.frame();
+			EXPECT_EQ(0u, core.helpersDrawn().Helpers) << "not drawn until the category is checked";
+			window->showAction(ShowLigo)->trigger();
+			core.frameAll();
+			f.settle(200);
+			const QImage with = f.frame();
+			EXPECT_TRUE(with.save(reviewZonesDir() + QString("/ligo_brick_%1.png").arg(driverName((TViewportDriver)d))));
+			EXPECT_EQ(1u, core.helpersDrawn().Helpers);
+			EXPECT_EQ(0u, core.helpersDrawn().Icons) << "a mask has no numbers";
+			EXPECT_EQ(edges(doc), core.helpersDrawn().Lines);
+			EXPECT_FALSE(with == before) << "the cells show";
+			// a click on an edge of the first cell selects the patch node
+			const NLMTLDOC::SDocLigoCell &cell = doc->ligoCells()[0];
+			const NLMISC::CVector onEdge(((float)cell.X + 0.5f) * NLMTLDOC::LigoCellSize, (float)cell.Y * NLMTLDOC::LigoCellSize, cell.Z);
+			float x = 0.f, y = 0.f, depth = 0.f;
+			ASSERT_TRUE(core.helpers().project(onEdge, x, y, depth));
+			ASSERT_TRUE(x >= 0.f && y >= 0.f && x < (float)core.width() && y < (float)core.height()) << x << ", " << y;
+			f.controller()->selectNodes(std::vector<quint32>());
+			f.settle(100);
+			f.frame();
+			EXPECT_EQ(HelperViewNodeBase + patch, core.helpers().pick((int)x, (int)y));
+			f.controller()->clickView(QPoint((int)x, (int)y));
+			ASSERT_EQ(1u, editorScene->selectedNodes().size());
+			EXPECT_EQ(patch, editorScene->selectedNodes()[0]);
+			// the category unchecked: nothing of it is drawn
+			window->showAction(ShowLigo)->trigger();
+			f.settle(100);
+			f.frame();
+			EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+		}
+		{
+			CEditorFixture f((TViewportDriver)d);
+			ZONES_SETUP(f, "landscape/ligo/jungle/max/zonetransition-foret-jungle-1.max");
+			CMainWindow *window = f.window();
+			CViewportCore &core = window->viewport()->core();
+			CSceneBinding *scene = f.controller()->scene();
+			IEditorScene *editorScene = f.active()->scene();
+			NLMTLDOC::CDocument *doc = f.document();
+			ASSERT_EQ(9u, doc->ligoCells().size());
+			EXPECT_TRUE(window->showAction(ShowLigo)->text().endsWith("(9)")) << window->showAction(ShowLigo)->text().toStdString();
+			window->setViewportOptions([&] {
+				SViewportOptions options = window->viewportOptions();
+				options.Shown = showBit(ShowLigo);
+				return options;
+			}());
+			core.frameAll();
+			f.settle(200);
+			const QImage nine = f.frame();
+			EXPECT_TRUE(nine.save(reviewZonesDir() + QString("/ligo_transition_%1.png").arg(driverName((TViewportDriver)d))));
+			EXPECT_EQ(9u, core.helpersDrawn().Helpers) << "a helper for the cells of each brick";
+			EXPECT_EQ(9u, core.helpersDrawn().Icons) << "the number of each brick";
+			EXPECT_EQ(9u * 4u, core.helpersDrawn().Lines) << "four edges for each cell: a cell of another brick is another helper";
+
+			// a patch the export leaves out: the cell of its brick has no node behind it, and is red
+			const quint32 patch = doc->zones()[4].SceneNode;
+			const int brick = doc->zones()[4].Name.section('-', -1).toInt();
+			QString error;
+			QStringList said;
+			ASSERT_TRUE(doc->renameSceneNode(patch, "[NELLIGO] marker", &error, &said)) << error.toStdString();
+			ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+			f.settle(200);
+			const QImage eight = f.frame();
+			EXPECT_TRUE(eight.save(reviewZonesDir() + QString("/ligo_transition_one_left_out_%1.png").arg(driverName((TViewportDriver)d))));
+			EXPECT_EQ(9u, core.helpersDrawn().Helpers);
+			EXPECT_EQ(9u, core.helpersDrawn().Icons) << "the cell no brick stands on has its number";
+			EXPECT_FALSE(eight == nine) << "its cell is red now";
+			const SViewHelper *unbound = nullptr;
+			for (const SViewHelper &h : core.helpers().helpers())
+			{
+				if (h.ViewNode < UnboundLigoViewNodeBase)
+					continue;
+				EXPECT_EQ(nullptr, unbound) << "one cell";
+				unbound = &h;
+			}
+			ASSERT_TRUE(unbound);
+			ASSERT_EQ(1u, unbound->Cells.size());
+			EXPECT_TRUE(unbound->Cells[0].Problem);
+			EXPECT_EQ(brick, unbound->Cells[0].Number);
+			EXPECT_EQ(0u, editorScene->nodeOfViewNode(unbound->ViewNode));
+			// (the patch that is left out has no cells: the number of nodes the entry counts is eight)
+			EXPECT_TRUE(window->showAction(ShowLigo)->text().endsWith("(8)")) << window->showAction(ShowLigo)->text().toStdString();
+			// a click on its disc selects no node
+			float x = 0.f, y = 0.f, depth = 0.f;
+			const NLMISC::CVector middle(((float)unbound->Cells[0].X + 0.5f) * NLMTLDOC::LigoCellSize, ((float)unbound->Cells[0].Y + 0.5f) * NLMTLDOC::LigoCellSize,
+			    unbound->Cells[0].Z);
+			ASSERT_TRUE(core.helpers().project(middle, x, y, depth));
+			f.controller()->selectNodes(std::vector<quint32>(1, doc->zones()[0].SceneNode));
+			f.settle(100);
+			f.frame();
+			EXPECT_EQ(unbound->ViewNode, core.helpers().pick((int)x, (int)y));
+			f.controller()->clickView(QPoint((int)x, (int)y));
+			EXPECT_TRUE(editorScene->selectedNodes().empty());
+			(void)scene;
+		}
+	}
 }
 
 TEST(CUTMtledZones, withoutATileBankTheZonesShowInChecks)

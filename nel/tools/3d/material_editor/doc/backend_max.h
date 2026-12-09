@@ -472,6 +472,8 @@ private:
 		QString Text;
 		bool Exports = false;
 		size_t Zone = 0;
+		/// The view draws cells of the ligo grid for it (SDocLigoCell).
+		bool LigoCells = false;
 	};
 	std::map<const PIPELINE::MAX::BUILTIN::INode *, SZoneExport> m_ZoneExports;
 	/// The same by the place of the node among the nodes of the scene (id - 1), which a scene read again keeps.
@@ -484,8 +486,8 @@ private:
 	void runZoneExport(PIPELINE::MAX::CScene &scene, SZoneRun &run) const;
 	/// What a run makes of each patch node of its scene: the zone the view shows of it, in the order of the patch nodes,
 	/// and the words of what the export makes of it; messages receives what cannot be shown.
-	void describeZones(const SZoneRun &run, std::vector<SDocZone> &zones, std::map<const PIPELINE::MAX::BUILTIN::INode *, SZoneExport> &exports,
-	    std::vector<SProblem> &messages) const;
+	void describeZones(const SZoneRun &run, std::vector<SDocZone> &zones, std::vector<SDocLigoCell> &ligoCells,
+	    std::map<const PIPELINE::MAX::BUILTIN::INode *, SZoneExport> &exports, std::vector<SProblem> &messages) const;
 	/// The zones of the scene of the view read again, after an edit that changes what the zone export makes of the patch
 	/// nodes (the name of a patch): m_ZoneExportOfPlace, and the zones for the document.
 	void rereadZones(SRebuildResult &result);

@@ -935,6 +935,9 @@ void CSceneBinding::onZonesChanged()
 		it = m_Nodes.erase(it);
 	}
 	addZones(false);
+	// (the cells of the ligo grid of the bricks are read with the zones)
+	m_Core->setDocumentHelpers(m_Document->previewHelpers());
+	applyHelperState();
 	updateOutline();
 }
 

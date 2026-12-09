@@ -368,6 +368,10 @@ public:
 	/// The landscape zones of the patch nodes (a .max file), as the zone export builds them: read at the load, and again
 	/// after the rename of a patch, whose name the zone export reads (zonesChanged).
 	const std::vector<SDocZone> &zones() const { return m_Zones; }
+	/// The cells of the ligo grid of the bricks of those zones that the view draws (a brick of the ligo export of an unturned
+	/// patch: the cells of its mask; a file of the transition scheme: the cell of each brick, and those no brick stands on),
+	/// read with the zones.
+	const std::vector<SDocLigoCell> &ligoCells() const { return m_LigoCells; }
 	/// The tile bank of the zones, made from its source (doc/landscape.h); null with the reason when not found.
 	const NL3D::CTileBank *zoneBank() const { return m_ZoneBank.get(); }
 	const QString &zoneBankProblem() const { return m_ZoneBankProblem; }
@@ -743,6 +747,7 @@ private:
 	std::map<TNodeId, CMaterialNode> m_LoadedNodes;
 	std::vector<SDocShape> m_Shapes;
 	std::vector<SDocZone> m_Zones;
+	std::vector<SDocLigoCell> m_LigoCells;
 	std::shared_ptr<NL3D::CTileBank> m_ZoneBank;
 	QString m_ZoneBankProblem;
 	QString m_ZoneBankFile;
