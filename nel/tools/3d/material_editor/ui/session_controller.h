@@ -325,6 +325,8 @@ private:
 	void applyPick(bool hit, quint32 view, TMaterialId material, TPick pick);
 	/// The view's nodes of the selected nodes (a LOD with the shape of its node).
 	QVector<quint32> selectedViewNodes() const;
+	/// The levels of the selected LOD nodes in the shapes they are a slot of (IEditorScene::nodeLodSlots), in the order of the selection.
+	std::vector<std::pair<quint32, uint>> selectedLodSlots() const;
 	void updateDirty(IEditorDocument *document);
 	void updateActions();
 	/// The tooltip of Play: what it moves, or why it moves nothing

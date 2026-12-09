@@ -86,6 +86,7 @@ class CMaxDocument;
 
 namespace MAXSHAPE {
 struct SSceneShapes;
+struct SBuiltShape;
 struct SSceneNodes;
 }
 
@@ -357,6 +358,8 @@ private:
 	PIPELINE::MAX::BUILTIN::CNodeImpl *writtenNode(TSceneNodeId id) const;
 	/// What the last build of each node gave (m_NodeBuilds), from the result of a build of some nodes.
 	void recordBuilds(const MAXSHAPE::SSceneShapes &shapes);
+	/// The levels of a built multi-LOD shape: the scene node, the distance and whether it is a coarse mesh of each slot.
+	std::vector<SDocLodLevel> lodLevelsOf(const MAXSHAPE::SBuiltShape &built) const;
 	/// Whether the build gives a node a shape of its own, as the load chose the nodes it builds: every node the shape
 	/// process writes, and with SDocumentOptions::AllGeometryNodes the rest of the geometry but the LODs of other nodes
 	/// and the parts of a skeleton. A node that is not built has its shape emptied by a rebuild.

@@ -170,6 +170,7 @@ public:
 	QVector<quint32> viewNodes(quint32 node, bool lods) const override;
 	quint32 nodeOfViewNode(quint32 viewNode) const override;
 	uint32 nodeShowCategories(quint32 node) const override;
+	QVector<QPair<quint32, uint>> nodeLodSlots(quint32 node) const override;
 	uint32 nodeStartsHiddenCategories(quint32 node) const override;
 	uint32 nodeUnresolvedCategories(quint32 node) const override;
 	QString showCategoryNotShown(TShowCategory category) const override;

@@ -283,6 +283,14 @@ SViewportOptions CEditorSettings::viewportOptions() const
 		m_Problems << QString("Settings: the textures '%1' in '%2' are not one of textured, checker, off; the view shows the textures until one is chosen")
 		                  .arg(textures, m_Store->fileName());
 	options.Outline = switchValue(m_Store, "viewport/outline", defaults.Outline, m_Problems);
+	// the level of detail the view draws: finest or distance (a numbered level is of the session)
+	const QString lod = m_Store->value("viewport/lod", QString::fromStdString(lodText(defaults.Lod))).toString();
+	if ((lod != "finest" && lod != "distance") || !lodFromText(lod.toStdString(), options.Lod))
+	{
+		m_Problems << QString("Settings: the LOD level '%1' in '%2' is not one of finest, distance; the view shows the finest level until one is chosen")
+		                  .arg(lod, m_Store->fileName());
+		options.Lod = defaults.Lod;
+	}
 	// the categories of the view filter by their words, "everything" or "none" (the two words the switch before the
 	// filter wrote, exported and everything, are the two presets and mean what they meant)
 	// (an ini file holds words with commas between them as a list unless they are quoted)
@@ -317,6 +325,9 @@ void CEditorSettings::setViewportOptions(const SViewportOptions &options)
 	m_Store->setValue("viewport/surface", QString(surfaceModeName(options.Surface)));
 	m_Store->setValue("viewport/textures", QString(textureModeName(options.Textures)));
 	m_Store->setValue("viewport/outline", options.Outline);
+	// (a numbered level is of the session: the setting keeps what it had)
+	if (options.Lod == LodFinest || options.Lod == LodByDistance)
+		m_Store->setValue("viewport/lod", QString::fromStdString(lodText(options.Lod)));
 	m_Store->setValue("viewport/show", QString::fromStdString(showMaskText(options.Shown)));
 	m_Store->setValue("viewport/show_version", (int)ShowTextVersion);
 	emit changed();

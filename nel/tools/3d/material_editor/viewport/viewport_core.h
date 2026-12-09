@@ -153,6 +153,24 @@ public:
 	/// Whether sceneBounds counts an instance (Frame All, the first view of a scene): by default it does, shown or
 	/// hidden. What stands in for something drawn another way stays counted; what the view leaves out is not.
 	void setInstanceFramed(uint32 id, bool framed);
+	/// The slot of a multi-LOD instance the view draws: that slot alone, without a blend and at the detail it begins with, whatever
+	/// the distance (a slot beyond the last is the last); -1: the engine's choice, the levels and blends of the distance of the camera
+	/// (setLodByDistance). 0, the first level, is what an instance starts with. No effect on another kind of instance; kept when
+	/// the driver comes again.
+	void setInstanceLod(uint32 id, sint slot);
+	/// The slot told by setInstanceLod; 0 for an unknown id.
+	sint instanceLod(uint32 id) const;
+	/// Whether the instance shows a multi-LOD shape.
+	bool instanceIsMultiLod(uint32 id) const;
+	/// How many slots the multi-LOD shape of the instance has; 0 for an instance that shows none.
+	uint instanceLodCount(uint32 id) const;
+	/// The slot the instance draws: the one it is told (at most the last of its shape), else the one the last frame chose; 0 before a
+	/// frame and for an instance that is no multi-LOD shape.
+	uint instanceLodShown(uint32 id) const;
+	/// The scene's polygon balancing off, so that a multi-LOD instance that is not told a slot draws the levels the game chooses by
+	/// the distance of the camera; on (the default), the budget of the view's load balancing group, which no model reaches.
+	void setLodByDistance(bool byDistance);
+	bool lodByDistance() const { return m_LodByDistance; }
 	/// The shape of an id; null for an unknown id.
 	NL3D::IShape *shape(uint32 id) const;
 	std::vector<uint32> instanceIds() const;
@@ -313,6 +331,8 @@ private:
 		NL3D::UInstance Instance;
 		bool Hidden = false;
 		bool Framed = true;
+		/// The slot of a multi-LOD shape it draws (setInstanceLod), -1: the engine's choice.
+		sint Lod = 0;
 		/// The materials of the wireframe, one per material of the instance (drawWireframe), and the texture they were made with.
 		std::vector<NL3D::CMaterial> Wire;
 		NL3D::ITexture *WireTexture = nullptr;
@@ -399,6 +419,7 @@ private:
 	bool m_ViewPlaced;
 
 	std::map<uint32, SInstance> m_Instances;
+	bool m_LodByDistance = false;
 	/// The bank name of each shape object in the bank, and the names whose shape no instance shows.
 	std::map<NL3D::IShape *, std::string> m_BankNames;
 	std::vector<std::string> m_Retired;

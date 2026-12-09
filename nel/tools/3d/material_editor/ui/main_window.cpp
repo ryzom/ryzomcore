@@ -522,6 +522,31 @@ void CMainWindow::createActions()
 		options.Shown = ShowExportedOnly;
 		applyViewportOptions(options);
 	});
+	// the level of detail the view draws of the shapes that have several: View > LOD Level, and the menu of the LOD button
+	m_LodMenu = new QMenu("LOD &Level", this);
+	m_LodMenu->setObjectName("lodMenu");
+	m_LodMenu->setToolTipsVisible(true);
+	m_LodGroup = new QActionGroup(this);
+	m_LodGroup->setExclusive(true);
+	const auto addLod = [this](const QString &text, const QString &name, sint32 lod, const QString &toolTip) {
+		QAction *action = m_LodMenu->addAction(text);
+		action->setObjectName(name);
+		action->setCheckable(true);
+		action->setToolTip(toolTip);
+		m_LodGroup->addAction(action);
+		connect(action, &QAction::triggered, this, [this, lod]() {
+			SViewportOptions options = m_ViewportOptions;
+			options.Lod = lod;
+			applyViewportOptions(options);
+		});
+		return action;
+	};
+	m_LodFinestAction = addLod("&Finest", "lodAction_finest", LodFinest, "Every shape at its first level and in full detail, at any distance");
+	m_LodDistanceAction = addLod("By &Distance", "lodAction_distance", LodByDistance,
+	    "The level and the detail the game chooses by the distance of the camera, with its blends between levels. The game also lowers the "
+	    "detail when many objects are in view, which the view does not do.");
+	m_LodFinestAction->setChecked(true);
+	rebuildLodMenu();
 	// the keys of the modelling program: F3 between the wireframe and the shaded view it came from, F4 the edges over the
 	// surfaces on and off
 	m_WireframeKeyAction = new QAction(this);
@@ -1060,6 +1085,7 @@ void CMainWindow::createMenus()
 	view->addAction(m_OutlineAction);
 	view->addAction(m_NavCubeAction);
 	view->addMenu(m_ShowMenu);
+	view->addMenu(m_LodMenu);
 	QMenu *surfaces = view->addMenu(Icons::surfaceShadedWire(), "S&urfaces");
 	surfaces->setObjectName("surfacesMenu");
 	for (QAction *action : m_SurfaceActions)
@@ -1132,6 +1158,14 @@ void CMainWindow::createToolBar()
 	m_ShowButton->setAutoRaise(true);
 	m_ShowButton->setMenu(m_ShowMenu);
 	toolBar->addWidget(m_ShowButton);
+	// the level of detail of the shapes that have several
+	m_LodButton = new QToolButton();
+	m_LodButton->setObjectName("lodButton");
+	m_LodButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+	m_LodButton->setPopupMode(QToolButton::InstantPopup);
+	m_LodButton->setAutoRaise(true);
+	m_LodButton->setMenu(m_LodMenu);
+	toolBar->addWidget(m_LodButton);
 	updateDisplayButtons();
 	toolBar->addAction(m_BackgroundAction);
 	m_LightingButton = new QToolButton();
@@ -1745,6 +1779,8 @@ void CMainWindow::applyViewportOptions(const SViewportOptions &options)
 	m_TexturesActions[options.Textures]->setChecked(true);
 	for (int i = 0; i < ShowCategoryCount; ++i)
 		m_ShowActions[i]->setChecked((options.Shown & showBit((TShowCategory)i)) != 0);
+	if (QAction *lod = lodAction(options.Lod))
+		lod->setChecked(true);
 	updateDisplayButtons();
 	if (m_Settings->viewportOptions() != options)
 		m_Settings->setViewportOptions(options);
@@ -1818,8 +1854,112 @@ void CMainWindow::setShowCounts(const std::vector<uint> &counts, const std::vect
 	}
 }
 
+QAction *CMainWindow::lodAction(sint32 lod) const
+{
+	if (lod == LodFinest)
+		return m_LodFinestAction;
+	if (lod == LodByDistance)
+		return m_LodDistanceAction;
+	return lod >= 2 && (size_t)(lod - 2) < m_LodLevelActions.size() ? m_LodLevelActions[lod - 2] : nullptr;
+}
+
+void CMainWindow::setLodLevels(uint levels, const std::vector<bool> &coarseInSome, const std::vector<bool> &coarseInAll)
+{
+	if (levels == m_LodLevels && coarseInSome == m_LodCoarseSome && coarseInAll == m_LodCoarseAll)
+		return;
+	m_LodLevels = levels;
+	m_LodCoarseSome = coarseInSome;
+	m_LodCoarseAll = coarseInAll;
+	rebuildLodMenu();
+}
+
+void CMainWindow::rebuildLodMenu()
+{
+	// the entries of the levels from 2, and the remark: made again for the levels of the scene shown
+	for (QAction *action : m_LodLevelActions)
+	{
+		m_LodGroup->removeAction(action);
+		m_LodMenu->removeAction(action);
+		delete action;
+	}
+	m_LodLevelActions.clear();
+	if (m_LodRemarkAction)
+	{
+		m_LodMenu->removeAction(m_LodRemarkAction);
+		delete m_LodRemarkAction;
+		m_LodRemarkAction = nullptr;
+	}
+	for (uint level = 2; level <= m_LodLevels; ++level)
+	{
+		const bool some = level < m_LodCoarseSome.size() && m_LodCoarseSome[level], all = level < m_LodCoarseAll.size() && m_LodCoarseAll[level];
+		QString text = level < 10 ? QString("Level &%1").arg(level) : QString("Level %1").arg(level);
+		QString toolTip = QString("Level %1 of every shape with a LOD list: the node itself is level 1, its LOD nodes follow in the order of the list. "
+		                          "A shape with fewer levels shows its last. A shape without a LOD list stays at its finest.")
+		                      .arg(level);
+		if (some)
+		{
+			text += all ? QString("\t(coarse mesh)") : QString("\t(coarse mesh in some shapes)");
+			toolTip += " A coarse mesh level: the game draws it from the coarse texture of the build, which the editor does not make, so the view "
+			           "draws it as a mesh with the materials of its own node.";
+		}
+		QAction *action = m_LodMenu->addAction(text);
+		action->setObjectName(QString("lodAction_%1").arg(level));
+		action->setCheckable(true);
+		action->setToolTip(toolTip);
+		m_LodGroup->addAction(action);
+		const sint32 lod = (sint32)level;
+		connect(action, &QAction::triggered, this, [this, lod]() {
+			SViewportOptions options = m_ViewportOptions;
+			options.Lod = lod;
+			applyViewportOptions(options);
+		});
+		m_LodLevelActions.push_back(action);
+	}
+	if (m_LodLevels <= 1)
+	{
+		// a remark, not a choice
+		m_LodRemarkAction = m_LodMenu->addAction("(no shape of this file has LOD levels)");
+		m_LodRemarkAction->setObjectName("lodRemark");
+		m_LodRemarkAction->setEnabled(false);
+	}
+	if (QAction *lod = lodAction(m_ViewportOptions.Lod))
+		lod->setChecked(true);
+	updateLodButton();
+}
+
+void CMainWindow::setLodOfSelection(uint level)
+{
+	if (level == m_LodOfSelection)
+		return;
+	m_LodOfSelection = level;
+	updateLodButton();
+}
+
+void CMainWindow::resetNumberedLod()
+{
+	if (m_ViewportOptions.Lod < 2)
+		return;
+	SViewportOptions options = m_ViewportOptions;
+	options.Lod = m_Settings->viewportOptions().Lod;
+	applyViewportOptions(options);
+}
+
+void CMainWindow::updateLodButton()
+{
+	if (!m_LodButton)
+		return;
+	const sint32 lod = m_ViewportOptions.Lod;
+	QString text = lod == LodByDistance ? QString("LOD: By Distance") : (lod >= 2 ? QString("LOD: Level %1").arg(lod) : QString("LOD: Finest"));
+	if (m_LodOfSelection != 0)
+		text += QString(" (level %1 of the selection)").arg(m_LodOfSelection);
+	m_LodButton->setText(text);
+	m_LodButton->setToolTip("Which level of detail the view draws of the shapes that have several. Selecting a LOD node shows its level while it is "
+	                        "selected.");
+}
+
 void CMainWindow::updateDisplayButtons()
 {
+	updateLodButton();
 	if (m_ShowButton)
 	{
 		// what is in force: a preset by its name, else how many categories of all

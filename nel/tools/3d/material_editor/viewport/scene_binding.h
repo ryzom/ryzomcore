@@ -172,6 +172,23 @@ public:
 	bool isNodeInShow(quint32 node) const;
 	/// Whether the view draws a node: the filter shows it and it is not hidden.
 	bool isNodeDrawn(quint32 node) const;
+	/// The level of detail the view draws of every multi-LOD shape (SViewportOptions::Lod of the view's options, followed at the next
+	/// frame or at once through applyLod): the first level of every shape (finest), the level the game chooses by the distance of the
+	/// camera (by distance), or level n of every shape that has it, the last of one that has fewer; a LOD node selected shows its level
+	/// in the shapes it is a slot of, until the selection changes (setSelectionLod).
+	void applyLod();
+	/// The most levels a multi-LOD shape the view shows has; 1 when none shows has levels.
+	uint lodLevels() const;
+	/// Whether level n (2 and up) is a coarse mesh in some of the shapes that have it, and in all of them.
+	void lodCoarseLevels(std::vector<bool> &inSome, std::vector<bool> &inAll) const;
+	/// The levels the selection shows, as the view nodes of the shapes and the slots (setSelectionLod); the level (from 1) of the last
+	/// of them, 0 when the selection shows none.
+	uint lodOfSelection() const;
+	/// The levels of the selected LOD nodes: for each shape (its view node), the slot a selected node is of, the one selected last for a
+	/// shape with several.
+	void setSelectionLod(const std::vector<std::pair<quint32, uint>> &slotsOfViewNodes);
+	/// The slot the instance of a node draws now; 0 for a node whose shape has no levels.
+	uint lodShownOfNode(quint32 node) const;
 	/// A view node of a helper (a light, a PACS primitive: CViewportCore::helpers), not of a shape or a zone.
 	static bool isHelperNode(quint32 node) { return node >= HelperViewNodeBase && node < ZoneViewNodeBase; }
 	/// The material drawn at every pixel of the view, row by row from the top, from one drawing;
@@ -273,6 +290,8 @@ signals:
 	void materialsBuilt();
 	/// The view filter changed which nodes the view draws.
 	void shownNodesChanged();
+	/// The levels the view offers (lodLevels, lodCoarseLevels) or the level the selection shows (lodOfSelection) changed.
+	void lodShownChanged();
 
 private:
 	struct SNodeInstance
@@ -284,6 +303,8 @@ private:
 		/// The lightmapped shape the node shows and its instance; the stand-in's instance is hidden then.
 		NLMISC::CSmartPtr<NL3D::IShape> Lightmapped;
 		uint32 LightmappedInstance = 0;
+		/// The levels of a multi-LOD shape (SPreviewNode::LodLevels).
+		std::vector<SPreviewLodLevel> LodLevels;
 		/// A landscape zone: its id in the view's landscape; Landscape when the landscape draws it, Instance then
 		/// being the mesh of its patches that only the pick frames draw (without a tile bank the mesh shows it).
 		uint16 ZoneView = 0;
@@ -385,6 +406,15 @@ private:
 	const CPanoplyView *m_Panoply = nullptr;
 	int m_AssignCount = 0;
 	TTextureMode m_ShownTextures = TexturesShown;
+	/// The level of detail applied to the instances (applyLod), and the levels the selection shows.
+	sint32 m_AppliedLod = 0;
+	std::vector<std::pair<quint32, uint>> m_SelectionLod;
+	uint m_ReportedLodLevels = 1;
+	std::vector<bool> m_ReportedCoarseSome, m_ReportedCoarseAll;
+	/// The slot a node's instances are told: the level the selection gives it, else the one of the view's option.
+	sint lodSlotOf(quint32 node) const;
+	/// Tells the instances of a node their slot.
+	void applyLodOf(quint32 node);
 	uint32 m_Shown = ShowExportedOnly;
 	CTextureModes m_TextureModes;
 	std::string m_ReportedTextureProblem;

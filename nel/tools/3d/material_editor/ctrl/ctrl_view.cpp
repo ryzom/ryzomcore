@@ -685,6 +685,7 @@ CJsonValue stateJson(CEditorCtrl &ctrl)
 	r.set("surface", toJson(QString::fromLatin1(surfaceModeName(options.Surface))));
 	r.set("textures", toJson(QString::fromLatin1(textureModeName(options.Textures))));
 	r.set("outline", options.Outline);
+	r.set("lod", toJson(QString::fromStdString(lodText(options.Lod))));
 	r.set("outlined_in_last_frame", (uint32)window->viewport()->core().outlinedInLastFrame());
 	r.set("show", std::string(showPresetName(options.Shown)));
 	r.set("shown", toJson(QString::fromStdString(showMaskText(options.Shown))));

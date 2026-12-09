@@ -1277,6 +1277,25 @@ uint32 CDocumentBindingScene::nodeUnresolvedCategories(quint32 node) const
 	return n ? markerCategories(n->HelperProblems) : 0;
 }
 
+QVector<QPair<quint32, uint>> CDocumentBindingScene::nodeLodSlots(quint32 node) const
+{
+	QVector<QPair<quint32, uint>> found;
+	NLMTLDOC::CDocument *doc = m_Owner->document();
+	const NLMTLDOC::SSceneNode *n = doc ? doc->sceneNode((NLMTLDOC::TSceneNodeId)node) : nullptr;
+	if (!n)
+		return found;
+	for (int shape : n->Shapes)
+	{
+		if (shape < 0 || shape >= (int)doc->shapes().size())
+			continue;
+		const std::vector<NLMTLDOC::SDocLodLevel> &levels = doc->shapes()[shape].LodLevels;
+		for (size_t s = 1; s < levels.size(); ++s)
+			if (levels[s].Node == node)
+				found.append(qMakePair((quint32)shape + 1, (uint)s));
+	}
+	return found;
+}
+
 QString CDocumentBindingScene::showCategoryNotShown(TShowCategory category) const
 {
 	NLMTLDOC::CDocument *doc = m_Owner->document();
@@ -1757,6 +1776,14 @@ std::vector<SPreviewNode> CDocumentBindingDocument::previewNodes() const
 		}
 		node.Matrix = shapes[i].WorldMatrix;
 		node.HasAnimation = shapes[i].HasAnimation;
+		for (const NLMTLDOC::SDocLodLevel &level : shapes[i].LodLevels)
+		{
+			SPreviewLodLevel lod;
+			lod.Node = level.Node;
+			lod.DistMax = level.DistMax;
+			lod.Coarse = level.Coarse;
+			node.LodLevels.push_back(lod);
+		}
 		for (NLMTLDOC::TNodeId material : shapes[i].Materials)
 			node.Materials.push_back(material);
 		nodes.push_back(node);

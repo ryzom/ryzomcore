@@ -1730,6 +1730,26 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		EXPECT_EQ(ok(client, "view.display", json("{\"shown\": []}")).get("view_nodes_in_show").getInt(-1), 0) << "an empty view";
 		EXPECT_EQ(ok(client, "view.display", json("{\"show\": \"exported\"}")).get("show").getString(), "exported");
 		EXPECT_EQ(ok(client, "app.state").get("dirty").toString(), dirtyBefore) << "the switch is no edit";
+		// the level of detail: finest by default, the answer says the levels of the scene shown (one: no multi-LOD shape), none of a
+		// selection, and the coarse ones; a level the scene has not, and a word that is none, are refused and change nothing
+		{
+			const CJsonValue lod = ok(client, "view.display");
+			EXPECT_EQ(lod.get("lod").getString(), "finest") << lod.toString();
+			EXPECT_EQ(lod.get("lod_levels").getInt(-1), 1);
+			EXPECT_TRUE(lod.get("lod_of_selection").isNull());
+			EXPECT_EQ(lod.get("lod_coarse_levels").size(), 0u);
+			EXPECT_EQ(ok(client, "view.state").get("lod").getString(), "finest");
+			EXPECT_EQ(ok(client, "view.display", json("{\"lod\": \"distance\"}")).get("lod").getString(), "distance");
+			EXPECT_EQ(ok(client, "view.state").get("lod").getString(), "distance");
+			EXPECT_TRUE(f.Editor.window()->lodAction(LodByDistance)->isChecked()) << "the menu follows";
+			EXPECT_EQ(f.Editor.window()->lodButton()->text(), QString("LOD: By Distance"));
+			const std::string tooDeep = refused(client, "view.display", json("{\"lod\": \"2\"}"));
+			EXPECT_TRUE(tooDeep.find("lod: the scene shown has no level 2 (its deepest shape has 1 levels)") != std::string::npos) << tooDeep;
+			const std::string word = refused(client, "view.display", json("{\"lod\": \"coarse\"}"));
+			EXPECT_TRUE(word.find("lod: 'coarse' is not finest, distance or a level number from 2") != std::string::npos) << word;
+			EXPECT_EQ(ok(client, "view.state").get("lod").getString(), "distance") << "a refused call changes nothing";
+			EXPECT_EQ(ok(client, "view.display", json("{\"lod\": \"finest\"}")).get("lod").getString(), "finest");
+		}
 		// the left button as in the window: a drag from empty space pans, a drag from the node selects it without panning
 		const std::string atStart = ok(client, "view.camera").get("position").toString();
 		ok(client, "scene.select", json("{\"nodes\": []}"));

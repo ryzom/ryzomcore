@@ -26,6 +26,10 @@
 
 #include "viewport/viewport_options.h"
 
+#include <nel/misc/string_common.h>
+
+#include <cstdlib>
+
 const char *viewportDriverName(TViewportDriver driver)
 {
 	switch (driver)
@@ -263,12 +267,47 @@ const char *showPresetName(uint32 mask)
 	return mask == ShowEverything ? "everything" : (mask == ShowExportedOnly ? "exported" : "custom");
 }
 
+std::string lodText(sint32 lod)
+{
+	if (lod == LodByDistance)
+		return "distance";
+	if (lod >= 2)
+		return NLMISC::toString("%d", (int)lod);
+	return "finest";
+}
+
+bool lodFromText(const std::string &text, sint32 &lod)
+{
+	if (text == "finest")
+	{
+		lod = LodFinest;
+		return true;
+	}
+	if (text == "distance")
+	{
+		lod = LodByDistance;
+		return true;
+	}
+	// a level number: digits alone, 2 or more
+	if (text.empty() || text.size() > 4)
+		return false;
+	for (size_t i = 0; i < text.size(); ++i)
+		if (text[i] < '0' || text[i] > '9')
+			return false;
+	const int level = atoi(text.c_str());
+	if (level < 2)
+		return false;
+	lod = (sint32)level;
+	return true;
+}
+
 SViewportOptions::SViewportOptions()
     : Background(78, 80, 84)
     , Grid(false)
     , Surface(SurfaceShaded)
     , Textures(TexturesShown)
     , Outline(true)
+    , Lod(LodFinest)
     , Shown(ShowExportedOnly)
 {
 }
@@ -276,5 +315,5 @@ SViewportOptions::SViewportOptions()
 bool SViewportOptions::operator==(const SViewportOptions &other) const
 {
 	return Background == other.Background && Grid == other.Grid && Surface == other.Surface && Textures == other.Textures && Outline == other.Outline
-	    && Shown == other.Shown;
+	    && Lod == other.Lod && Shown == other.Shown;
 }

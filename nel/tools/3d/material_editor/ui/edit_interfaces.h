@@ -404,6 +404,15 @@ signals:
 };
 
 /// One node of the model as the view shows it.
+/// One level of a multi-LOD shape the view shows: the scene node its slot is built from, the distance its slot reaches and whether it
+/// is a coarse mesh (SDocLodLevel).
+struct SPreviewLodLevel
+{
+	quint32 Node = 0;
+	float DistMax = 0.f;
+	bool Coarse = false;
+};
+
 struct SPreviewNode
 {
 	quint32 Id = 0;
@@ -422,6 +431,9 @@ struct SPreviewNode
 	/// the Scene panel hides a node, so that every category shown is the scene as the modelling program shows it. (The export
 	/// writes the shape of a hidden node like any other: an exported node is shown whether the file hides it or not.)
 	bool StartsHidden = false;
+	/// The levels of a multi-LOD shape, in the order of its slots; empty for a shape that is none, and for a model file, whose import
+	/// does not join the nodes of a LOD list.
+	std::vector<SPreviewLodLevel> LodLevels;
 };
 
 /// The category of the view filter a shape of a role is shown with (the roles that are geometry: the lights and the
@@ -515,6 +527,13 @@ public:
 	virtual QVector<quint32> viewNodes(quint32 node, bool lods) const = 0;
 	/// The node a view node is built for (a multi-LOD shape: the node whose LODs it holds); 0 when none.
 	virtual quint32 nodeOfViewNode(quint32 viewNode) const = 0;
+	/// The multi-LOD shapes a node is a level of beyond the first (a LOD node: the node with the list is the first level of its own),
+	/// each as its view node and the slot of the node in it (from 1). None by default.
+	virtual QVector<QPair<quint32, uint>> nodeLodSlots(quint32 node) const
+	{
+		Q_UNUSED(node);
+		return QVector<QPair<quint32, uint>>();
+	}
 	/// The categories of the view filter a node draws something in (a mask of TShowCategory bits): those of its shapes
 	/// by their roles (the multi-LOD shape a LOD is a part of among them), of its zone, and of the helper the view draws
 	/// for a light or a PACS primitive. By default the exported shapes for every node with view nodes.

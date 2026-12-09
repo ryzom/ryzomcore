@@ -3286,6 +3286,108 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheInstancesAndTheParticleSystems)
 	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
 }
 
+// The level selector of the view: the menu offers the levels of the deepest shape of the scene shown (the plant here has two, the
+// second a coarse mesh, which the entry says); Finest draws the first level, Level 2 the second, a picture each, the button says
+// which; a LOD node selected shows its level while it is selected, the selector staying where it is, and the node with the list
+// ends that; By Distance follows the camera
+TEST(CUTMtledReviewDisplay, theLodSelectorShowsEachLevel)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/vegetations/fy_s2_papaleaf_a.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CSceneBinding *binding = f.controller()->scene();
+	CViewportCore &core = window->viewport()->core();
+	int shapeIndex = -1;
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+		if (doc->shapes()[s].LodLevels.size() == 2)
+			shapeIndex = (int)s;
+	ASSERT_GE(shapeIndex, 0) << "the plant gives no multi-LOD shape";
+	const NLMTLDOC::SDocShape &shape = doc->shapes()[shapeIndex];
+	const quint32 viewNode = (quint32)shapeIndex + 1;
+	const quint32 owner = shape.LodLevels[0].Node, lodNode = shape.LodLevels[1].Node;
+
+	// the menu: Finest, By Distance, Level 2 as a coarse mesh; no remark that no shape has levels
+	EXPECT_EQ(2u, binding->lodLevels());
+	ASSERT_TRUE(window->lodAction(LodFinest) && window->lodAction(LodByDistance) && window->lodAction(2));
+	EXPECT_EQ(nullptr, window->lodAction(3));
+	EXPECT_TRUE(window->lodAction(LodFinest)->isChecked());
+	EXPECT_TRUE(window->lodAction(2)->text().contains("(coarse mesh)")) << window->lodAction(2)->text().toStdString();
+	EXPECT_TRUE(window->lodAction(2)->toolTip().contains("A coarse mesh level")) << window->lodAction(2)->toolTip().toStdString();
+	for (QAction *action : window->lodMenu()->actions())
+		EXPECT_FALSE(action->text().contains("no shape of this file")) << action->text().toStdString();
+	EXPECT_EQ(QString("LOD: Finest"), window->lodButton()->text());
+
+	// Finest: the first level; Level 2: the second, another picture; the box of the framing follows the level
+	window->viewport()->core().frameAll();
+	f.settle(300);
+	EXPECT_EQ(0u, binding->lodShownOfNode(viewNode));
+	NLMISC::CAABBox finestBox;
+	ASSERT_TRUE(core.instanceBounds(std::vector<uint32>(1, binding->instanceOfNode(viewNode)), finestBox));
+	const QImage finest = f.frame();
+	EXPECT_TRUE(finest.save(QString("%1/show_lod_finest.png").arg(reviewDisplayDir())));
+	window->lodAction(2)->trigger();
+	EXPECT_EQ(2, window->viewportOptions().Lod);
+	EXPECT_EQ(QString("LOD: Level 2"), window->lodButton()->text());
+	f.settle(300);
+	EXPECT_EQ(1u, binding->lodShownOfNode(viewNode));
+	NLMISC::CAABBox secondBox;
+	ASSERT_TRUE(core.instanceBounds(std::vector<uint32>(1, binding->instanceOfNode(viewNode)), secondBox));
+	EXPECT_FALSE(finestBox.getMin() == secondBox.getMin() && finestBox.getMax() == secondBox.getMax()) << "the box is that of the level shown";
+	const QImage second = f.frame();
+	EXPECT_TRUE(second.save(QString("%1/show_lod_level2.png").arg(reviewDisplayDir())));
+	EXPECT_FALSE(second == finest) << "the second level is another picture";
+	window->lodAction(LodFinest)->trigger();
+	f.settle(200);
+	EXPECT_EQ(0u, binding->lodShownOfNode(viewNode));
+	EXPECT_EQ(QString("LOD: Finest"), window->lodButton()->text());
+
+	// a LOD node selected shows its level in the shape it is a slot of, the selector staying where it is
+	f.controller()->selectNodes(std::vector<quint32>(1, lodNode));
+	f.settle(300);
+	EXPECT_EQ(2u, binding->lodOfSelection());
+	EXPECT_EQ(1u, binding->lodShownOfNode(viewNode));
+	EXPECT_EQ(QString("LOD: Finest (level 2 of the selection)"), window->lodButton()->text());
+	EXPECT_TRUE(window->lodAction(LodFinest)->isChecked());
+	EXPECT_FALSE(f.frame() == finest) << "the selected LOD node shows its level";
+	// the node with the list is the first level of its own: it ends that
+	f.controller()->selectNodes(std::vector<quint32>(1, owner));
+	f.settle(300);
+	EXPECT_EQ(0u, binding->lodOfSelection());
+	EXPECT_EQ(0u, binding->lodShownOfNode(viewNode));
+	EXPECT_EQ(QString("LOD: Finest"), window->lodButton()->text());
+	f.controller()->selectNodes(std::vector<quint32>());
+	(void)scene;
+
+	// By Distance: the level follows the camera, the first near the shape and the second beyond the range of the first
+	window->lodAction(LodByDistance)->trigger();
+	f.settle(100);
+	EXPECT_TRUE(core.lodByDistance());
+	const NLMISC::CVector at = shape.WorldMatrix.getPos();
+	const auto level = [&](float distance) {
+		NLMISC::CMatrix camera;
+		camera.identity();
+		camera.setPos(at + NLMISC::CVector(0.f, -distance, 0.f));
+		core.navigation().setMatrix(camera);
+		f.settle(100);
+		f.frame();
+		return binding->lodShownOfNode(viewNode);
+	};
+	const float reach = shape.LodLevels[0].DistMax;
+	EXPECT_EQ(0u, level(0.2f * reach)) << "near: the first level";
+	if (shape.LodLevels[1].DistMax > reach)
+		EXPECT_EQ(1u, level(0.5f * (reach + shape.LodLevels[1].DistMax))) << "beyond the first level's range: the second";
+}
+
 // The PACS primitives and the collision meshes of the view filter: a primitive is drawn as the game collides with it,
 // a collision mesh in the flat color of its kind and not with its material
 TEST(CUTMtledReviewDisplay, theViewFilterDrawsThePacsPrimitivesAndTheCollision)

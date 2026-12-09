@@ -624,6 +624,27 @@ bool CScriptRunner::run(const QString &command, QString &error)
 		return true;
 	}
 
+	// the level of detail of the shapes that have several: finest, distance or the number of a level
+	if (name == "lod")
+	{
+		sint32 lod = LodFinest;
+		if (!lodFromText(argument.toStdString(), lod))
+		{
+			error = QString("lod: '%1' is not finest, distance or a level number from 2").arg(argument);
+			return false;
+		}
+		if (lod >= 2 && (uint)lod > controller->scene()->lodLevels())
+		{
+			error = QString("lod: the scene shown has no level %1 (its deepest shape has %2 levels)").arg(lod).arg(controller->scene()->lodLevels());
+			return false;
+		}
+		SViewportOptions options = m_Window->viewportOptions();
+		options.Lod = lod;
+		m_Window->setViewportOptions(options);
+		m_Output(QString("lod: %1").arg(QString::fromStdString(lodText(options.Lod))));
+		return true;
+	}
+
 	// the view on the whole scene, as View > Frame All, or on the selected nodes, as View > Frame Selection
 	if (name == "frame")
 	{

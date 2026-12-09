@@ -626,6 +626,21 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 		}
 		categories.push(entry);
 	}
+	// the level of detail: the option, the levels of the deepest shape shown, the level a selected LOD node shows, and the levels that
+	// are a coarse mesh in a shape shown
+	CJsonValue lodOfSelection, coarseLevels = CJsonValue::array();
+	uint32 lodLevels = 1;
+	if (CSessionController *controller = ctrl.controller())
+	{
+		lodLevels = controller->scene()->lodLevels();
+		if (controller->scene()->lodOfSelection() != 0)
+			lodOfSelection = CJsonValue((uint32)controller->scene()->lodOfSelection());
+		std::vector<bool> some, all;
+		controller->scene()->lodCoarseLevels(some, all);
+		for (size_t level = 2; level < some.size(); ++level)
+			if (some[level])
+				coarseLevels.push(CJsonValue((uint32)level));
+	}
 	// the helpers the view draws for the lights and the PACS primitives: how many it has, and what the last frame drew
 	const CHelperOverlay::SCounts &helpersDrawn = core.helpersDrawn();
 	CJsonValue helpers = CJsonValue::object()
@@ -635,6 +650,10 @@ CJsonValue displayJson(CEditorCtrl &ctrl)
 	                         .set("icons_in_last_frame", (uint32)helpersDrawn.Icons);
 	return CJsonValue::object()
 	    .set("show", std::string(showPresetName(options.Shown)))
+	    .set("lod", toJson(QString::fromStdString(lodText(options.Lod))))
+	    .set("lod_levels", lodLevels)
+	    .set("lod_of_selection", lodOfSelection)
+	    .set("lod_coarse_levels", coarseLevels)
 	    .set("shown", shownCategories)
 	    .set("show_categories", categories)
 	    .set("helpers", helpers)
@@ -692,6 +711,23 @@ void methodDisplay(CEditorCtrl &ctrl, CCtrlCall &call)
 			mask |= showBit(category);
 		}
 		options.Shown = mask;
+	}
+	// the level of detail: finest, distance, or the number of a level of the deepest shape of the scene shown
+	if (!call.getArgs().get("lod").isNull())
+	{
+		sint32 lod = LodFinest;
+		const std::string word = toUtf8(argText(call, "lod"));
+		if (!lodFromText(word, lod))
+		{
+			call.fail(NLMISC::toString("lod: '%s' is not finest, distance or a level number from 2", word.c_str()));
+			return;
+		}
+		if (lod >= 2 && ctrl.controller() && (uint)lod > ctrl.controller()->scene()->lodLevels())
+		{
+			call.fail(NLMISC::toString("lod: the scene shown has no level %d (its deepest shape has %u levels)", (int)lod, ctrl.controller()->scene()->lodLevels()));
+			return;
+		}
+		options.Lod = lod;
 	}
 	window->setViewportOptions(options);
 	call.reply(displayJson(ctrl));
@@ -816,7 +852,8 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	        .strings("shown", "The categories the view shows, by their names (show_categories of the answer lists them); an empty list shows nothing.", 32)
 	        .choice("surface", "shaded|shaded_wire|wire", "How the surfaces are drawn.")
 	        .choice("textures", "textured|checker|off", "What the textures show.")
-	        .boolean("outline", "The selection outline on or off."),
+	        .boolean("outline", "The selection outline on or off.")
+	        .str("lod", "The level of detail of the shapes that have several: finest (the first level of every shape, the default), distance (the level and the detail the game chooses by the distance of the camera) or the number of a level from 2 (that level of every shape that has it, the last of one that has fewer; the scene shown must have it).", false, 16),
 	    0, [c](CCtrlCall &call) { methodDisplay(*c, call); });
 }
 

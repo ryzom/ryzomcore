@@ -246,6 +246,7 @@ void CSceneBinding::unload()
 	m_HeldHighlight = false;
 	m_HeldAnimations.clear();
 	m_Nodes.clear();
+	m_SelectionLod.clear();
 	m_Built.clear();
 	m_BuiltLightmap.clear();
 	m_Core->clear();
@@ -282,6 +283,7 @@ void CSceneBinding::load()
 		m_HiddenNodes.insert(helper);
 	m_Core->setDocumentHelpers(m_Document->previewHelpers());
 	applyHelperState();
+	applyLod();
 	// a new model: the three-quarter view on all of it
 	m_Core->resetView();
 	// the sizes of its textures read again, the Textures switch as it is now
@@ -312,6 +314,7 @@ void CSceneBinding::addNode(const SPreviewNode &node)
 	entry.Name = node.Name;
 	entry.Matrix = node.Matrix;
 	entry.Role = node.Role;
+	entry.LodLevels = node.LodLevels;
 	// a collision mesh is drawn in the look of its role, with none of the materials of the document
 	if (roleHasOwnLook(node.Role))
 	{
@@ -319,6 +322,7 @@ void CSceneBinding::addNode(const SPreviewNode &node)
 		applyRoleLook(entry);
 	}
 	applyVisibility(node.Id);
+	applyLodOf(node.Id);
 }
 
 void CSceneBinding::addZones(bool withBank)
@@ -427,6 +431,107 @@ bool CSceneBinding::isNodeInShow(quint32 node) const
 	return it != m_Nodes.end() && entryShown(it->second);
 }
 
+sint CSceneBinding::lodSlotOf(quint32 node) const
+{
+	// a LOD node selected shows its level, the last one selected of a shape having its way
+	for (std::vector<std::pair<quint32, uint>>::const_reverse_iterator it = m_SelectionLod.rbegin(); it != m_SelectionLod.rend(); ++it)
+		if (it->first == node)
+			return (sint)it->second;
+	const sint32 lod = m_Core->options().Lod;
+	if (lod >= 2)
+		return (sint)lod - 1;
+	return lod == LodByDistance ? -1 : 0;
+}
+
+void CSceneBinding::applyLodOf(quint32 node)
+{
+	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
+	if (it == m_Nodes.end() || it->second.ZoneView != 0)
+		return;
+	for (uint32 instance : { it->second.Instance, it->second.LightmappedInstance })
+		if (instance != 0 && m_Core->instanceIsMultiLod(instance))
+			m_Core->setInstanceLod(instance, lodSlotOf(node));
+}
+
+void CSceneBinding::applyLod()
+{
+	const sint32 lod = m_Core->options().Lod;
+	m_AppliedLod = lod;
+	m_Core->setLodByDistance(lod == LodByDistance);
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		applyLodOf(it->first);
+	// the framing and the outline are those of the level shown
+	updateOutline();
+	const uint levels = lodLevels();
+	std::vector<bool> some, all;
+	lodCoarseLevels(some, all);
+	if (levels != m_ReportedLodLevels || some != m_ReportedCoarseSome || all != m_ReportedCoarseAll)
+	{
+		m_ReportedLodLevels = levels;
+		m_ReportedCoarseSome = some;
+		m_ReportedCoarseAll = all;
+		emit lodShownChanged();
+	}
+}
+
+uint CSceneBinding::lodLevels() const
+{
+	uint levels = 1;
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->second.ZoneView != 0 || !isNodeInShow(it->first))
+			continue;
+		levels = std::max(levels, m_Core->instanceLodCount(it->second.Instance));
+	}
+	return levels;
+}
+
+void CSceneBinding::lodCoarseLevels(std::vector<bool> &inSome, std::vector<bool> &inAll) const
+{
+	// level n (the slot n - 1) of the shapes shown that have levels
+	const uint levels = lodLevels();
+	inSome.assign(levels + 1, false);
+	inAll.assign(levels + 1, true);
+	std::vector<uint> have(levels + 1, 0);
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		if (it->second.ZoneView != 0 || !isNodeInShow(it->first))
+			continue;
+		for (size_t s = 0; s < it->second.LodLevels.size() && s < levels; ++s)
+		{
+			++have[s + 1];
+			if (it->second.LodLevels[s].Coarse)
+				inSome[s + 1] = true;
+			else
+				inAll[s + 1] = false;
+		}
+	}
+	for (uint level = 0; level <= levels; ++level)
+		if (have[level] == 0)
+			inAll[level] = false;
+}
+
+uint CSceneBinding::lodOfSelection() const
+{
+	return m_SelectionLod.empty() ? 0 : m_SelectionLod.back().second + 1;
+}
+
+void CSceneBinding::setSelectionLod(const std::vector<std::pair<quint32, uint>> &slotsOfViewNodes)
+{
+	if (slotsOfViewNodes == m_SelectionLod)
+		return;
+	m_SelectionLod = slotsOfViewNodes;
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		applyLodOf(it->first);
+	emit lodShownChanged();
+}
+
+uint CSceneBinding::lodShownOfNode(quint32 node) const
+{
+	std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.find(node);
+	return it == m_Nodes.end() ? 0 : m_Core->instanceLodShown(it->second.shown());
+}
+
 void CSceneBinding::applyShown()
 {
 	const uint32 shown = m_Core->options().Shown;
@@ -438,6 +543,8 @@ void CSceneBinding::applyShown()
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		applyVisibility(it->first);
 	applyHelperState();
+	// (the levels the shapes shown have)
+	applyLod();
 	updateOutline();
 	// Play is there for what the view shows
 	emit animationAvailable(playable());
@@ -509,6 +616,7 @@ bool CSceneBinding::setLightmappedShape(quint32 node, const NLMISC::CSmartPtr<NL
 	// the stand-in stays, hidden, so that it comes back exactly as it was
 	if (shape)
 		entry.LightmappedInstance = m_Core->addInstance(shape, entry.Matrix);
+	applyLodOf(node);
 	applyVisibility(node);
 	// the outline goes around the instance shown now
 	updateOutline();
@@ -1294,6 +1402,9 @@ void CSceneBinding::beforeFrame()
 		applyTextureMode();
 	// and what of the scene is shown
 	applyShown();
+	// and the level of detail
+	if (m_Core->options().Lod != m_AppliedLod)
+		applyLod();
 	// what the stand-ins could not keep, once it is new
 	if (m_TextureModes.problem() != m_ReportedTextureProblem)
 	{

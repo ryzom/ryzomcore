@@ -196,6 +196,41 @@ TEST(CUTMtledSettings, theViewFilter)
 	}
 }
 
+// The level of detail the view draws: the settings keep finest or distance; a numbered level is of the session, so the key keeps
+// what it had; a word that is neither is said, and the view shows the finest level until one is chosen
+TEST(CUTMtledSettings, theLodLevel)
+{
+	CScratchDir scratch;
+	QSettings store(scratch.filePath("lod.ini"), QSettings::IniFormat);
+	CEditorSettings settings(&store);
+	EXPECT_EQ(LodFinest, settings.viewportOptions().Lod) << "finest until one is chosen";
+	EXPECT_TRUE(settings.takeProblems().isEmpty());
+	SViewportOptions options = settings.viewportOptions();
+	options.Lod = LodByDistance;
+	settings.setViewportOptions(options);
+	EXPECT_EQ(QString("distance"), store.value("viewport/lod").toString());
+	EXPECT_EQ(LodByDistance, settings.viewportOptions().Lod);
+	// a numbered level is not written: the key keeps what it had
+	options.Lod = 3;
+	settings.setViewportOptions(options);
+	EXPECT_EQ(QString("distance"), store.value("viewport/lod").toString());
+	EXPECT_EQ(LodByDistance, settings.viewportOptions().Lod);
+	options.Lod = LodFinest;
+	settings.setViewportOptions(options);
+	EXPECT_EQ(QString("finest"), store.value("viewport/lod").toString());
+	EXPECT_TRUE(settings.takeProblems().isEmpty());
+	// a word the build does not write, a level number among them
+	store.setValue("viewport/lod", "level_3");
+	EXPECT_EQ(LodFinest, settings.viewportOptions().Lod);
+	QStringList problems = settings.takeProblems();
+	ASSERT_EQ(1, problems.size()) << problems.join('\n').toStdString();
+	EXPECT_TRUE(problems[0].startsWith("Settings: the LOD level 'level_3' in '")) << problems[0].toStdString();
+	EXPECT_TRUE(problems[0].contains("is not one of finest, distance; the view shows the finest level until one is chosen")) << problems[0].toStdString();
+	store.setValue("viewport/lod", "3");
+	EXPECT_EQ(LodFinest, settings.viewportOptions().Lod);
+	EXPECT_EQ(1, settings.takeProblems().size());
+}
+
 // The words of the view filter are written with the version of the set of boxes they are for. A value an older build
 // wrote has none: its one box "portals" was the portals and the clusters, and is read as both, so that who had it
 // checked still sees the clusters; a box that did not exist then is unchecked; the two presets are whole. A value of

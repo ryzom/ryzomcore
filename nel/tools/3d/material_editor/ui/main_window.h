@@ -241,6 +241,20 @@ public:
 	QAction *showEverythingAction() const { return m_ShowEverythingAction; }
 	QAction *showExportedOnlyAction() const { return m_ShowExportedOnlyAction; }
 	QToolButton *showButton() const { return m_ShowButton; }
+	/// The level of detail the view draws of the shapes that have several: View > LOD Level, which is also the menu of the LOD button after
+	/// the Show button. Finest, By Distance, then a Level n for each level of the deepest shape of the scene shown (the actions are the
+	/// option, as View > Surfaces are: the endpoint, the script and the settings go through the options). lodAction is null for a level
+	/// the scene shown does not have.
+	QMenu *lodMenu() const { return m_LodMenu; }
+	QAction *lodAction(sint32 lod) const;
+	QToolButton *lodButton() const { return m_LodButton; }
+	/// The levels the scene shown has (1 without a multi-LOD shape) and which of them are a coarse mesh in some and in all of the shapes
+	/// that have them (index n for level n): the entries of the menu follow.
+	void setLodLevels(uint levels, const std::vector<bool> &coarseInSome, const std::vector<bool> &coarseInAll);
+	/// The level (from 1) the selection shows in the shapes of the selected LOD nodes, 0 when it shows none: the button says so.
+	void setLodOfSelection(uint level);
+	/// A numbered level is of the session and of the model: back to what the settings keep (finest or by distance).
+	void resetNumberedLod();
 	/// How many nodes of the scene shown are of each category, and how many of those the file hides, which start hidden
 	/// in the view (ShowCategoryCount numbers each; none for no scene): the entries carry them. notShown: for a category
 	/// the view shows nothing of for the kind of file of the scene, why (IEditorScene::showCategoryNotShown; an entry
@@ -430,6 +444,19 @@ private:
 	QAction *m_ShowEverythingAction = nullptr;
 	QAction *m_ShowExportedOnlyAction = nullptr;
 	QToolButton *m_ShowButton = nullptr;
+	QMenu *m_LodMenu = nullptr;
+	QActionGroup *m_LodGroup = nullptr;
+	QToolButton *m_LodButton = nullptr;
+	QAction *m_LodFinestAction = nullptr;
+	QAction *m_LodDistanceAction = nullptr;
+	/// The entries of the levels from 2 (m_LodLevelActions[n - 2]) and the remark of a scene without levels
+	std::vector<QAction *> m_LodLevelActions;
+	QAction *m_LodRemarkAction = nullptr;
+	uint m_LodLevels = 1;
+	uint m_LodOfSelection = 0;
+	std::vector<bool> m_LodCoarseSome, m_LodCoarseAll;
+	void rebuildLodMenu();
+	void updateLodButton();
 	std::vector<uint> m_ShowCounts;
 	QAction *m_WireframeKeyAction = nullptr;
 	QAction *m_EdgedFacesKeyAction = nullptr;

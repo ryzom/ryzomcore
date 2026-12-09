@@ -334,6 +334,27 @@ TEST(CUTMtledHelperOverlay, anInstanceHasItsIconAndTheAxesOfItsNode)
 	EXPECT_STREQ("particles", showCategoryName(ShowParticles));
 }
 
+// The words of the level of detail: finest, distance, the number of a level from 2, in both directions; no other word is a level
+TEST(CUTMtledHelperOverlay, theWordsOfTheLevelOfDetail)
+{
+	EXPECT_EQ(std::string("finest"), lodText(LodFinest));
+	EXPECT_EQ(std::string("distance"), lodText(LodByDistance));
+	EXPECT_EQ(std::string("2"), lodText(2));
+	EXPECT_EQ(std::string("12"), lodText(12));
+	for (sint32 lod : { LodFinest, LodByDistance, (sint32)2, (sint32)3, (sint32)11 })
+	{
+		sint32 back = 77;
+		ASSERT_TRUE(lodFromText(lodText(lod), back)) << lodText(lod);
+		EXPECT_EQ(lod, back);
+	}
+	sint32 lod = 77;
+	for (const char *word : { "", "1", "0", "-1", "level2", "2 ", "a", "FINEST", "10000", "3.5" })
+	{
+		EXPECT_FALSE(lodFromText(word, lod)) << "'" << word << "'";
+		EXPECT_EQ(77, lod) << "a word that is no level changes nothing";
+	}
+}
+
 // The cells of the ligo grid of a brick: each cell's edges on the ground in the color of the helper, the edge two cells share
 // once, the number of a cell on a disc at its middle (in red for a cell that stands for something missing); picked at the
 // disc and on the edges; its box takes the cells; shown by Ligo Zones

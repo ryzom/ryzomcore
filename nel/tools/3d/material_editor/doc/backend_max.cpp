@@ -1526,6 +1526,33 @@ void CMaxBackend::recordBuilds(const MAXSHAPE::SSceneShapes &shapes)
 	}
 }
 
+std::vector<SDocLodLevel> CMaxBackend::lodLevelsOf(const MAXSHAPE::SBuiltShape &built) const
+{
+	std::vector<SDocLodLevel> levels;
+	NL3D::CMeshMultiLod *multi = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)built.Shape);
+	if (!multi)
+		return levels;
+	// (the nodes in the order of the scene nodes of the document, which the load reads after its shapes)
+	MAXSHAPE::SSceneNodes nodes;
+	MAXSHAPE::collectSceneNodes(m_Scene.Scene->container(), nodes);
+	std::map<const INode *, TSceneNodeId> idOf;
+	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
+		idOf[nodes.AllNodes[i]] = (TSceneNodeId)i + 1;
+	for (size_t s = 0; s < built.LodSlots.size() && s < multi->getNumSlotMesh(); ++s)
+	{
+		SDocLodLevel level;
+		std::map<const INode *, TSceneNodeId>::const_iterator id = idOf.find(built.LodSlots[s]);
+		level.Node = id != idOf.end() ? (quint32)id->second : 0u;
+		// (the distance the slot reaches is the one of the node of the slot, as the build takes it)
+		level.DistMax = APPDATA::getScriptAppDataFloat(built.LodSlots[s], NEL3D_APPDATA_LOD_DIST_MAX, 1000.f);
+		bool coarse = false;
+		multi->getSlotMesh((uint)s, coarse);
+		level.Coarse = coarse;
+		levels.push_back(level);
+	}
+	return levels;
+}
+
 bool CMaxBackend::buildsShape(INode &node, const MAXSHAPE::SSceneNodes &nodes) const
 {
 	return m_Context.Options.AllGeometryNodes ? builtForTheView(node, nodes) : MAXSHAPE::shapeProcessExportsNode(node, nodes);
@@ -2556,6 +2583,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 		// the shape process writes the default animation of the nodes it writes
 		d.HasAnimation = s.HasDefaultAnimation && s.ExportedByShapeProcess;
 		d.Materials.assign(shapeMaterialCount(s.Shape), NoNode);
+		d.LodLevels = lodLevelsOf(s);
 		for (size_t k = 0; k < s.Materials.size(); ++k)
 		{
 			const MAXSHAPE::SBuiltMaterial &m = s.Materials[k];
@@ -3092,6 +3120,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		d.VertexColors = hasVertexColors(b.Shape);
 		d.HasAnimation = b.HasDefaultAnimation && b.ExportedByShapeProcess;
 		d.Materials.assign(shapeMaterialCount(b.Shape), NoNode);
+		d.LodLevels = lodLevelsOf(b);
 		d.UsedNodes.clear();
 		for (size_t k = 0; k < b.Materials.size(); ++k)
 		{
@@ -3164,6 +3193,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 		d.VertexColors = false;
 		d.Materials.clear();
 		d.UsedNodes.clear();
+		d.LodLevels.clear();
 		animate((size_t)gone[i], false);
 		updates.push_back(TShapeUpdate(gone[i], d));
 	}

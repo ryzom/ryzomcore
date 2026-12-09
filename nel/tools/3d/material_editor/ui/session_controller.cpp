@@ -253,6 +253,13 @@ CSessionController::CSessionController(CMainWindow *window, IDocumentSession *se
 	});
 	connect(m_Window, &CMainWindow::viewportOptionsChanged, m_Scene, &CSceneBinding::applyShown);
 	connect(m_Scene, &CSceneBinding::shownNodesChanged, this, [this]() { m_Window->scenePanel()->refreshDraws(); });
+	// the levels the view offers, and the one a selected LOD node shows
+	connect(m_Scene, &CSceneBinding::lodShownChanged, this, [this]() {
+		std::vector<bool> some, all;
+		m_Scene->lodCoarseLevels(some, all);
+		m_Window->setLodLevels(m_Scene->lodLevels(), some, all);
+		m_Window->setLodOfSelection(m_Scene->lodOfSelection());
+	});
 	// the eyes of the nodes the view starts hidden, and how many nodes of the scene each category of the filter has
 	// (the counts follow the edits of the scene too: adopt)
 	connect(m_Scene, &CSceneBinding::documentShown, this, [this]() {
@@ -811,7 +818,10 @@ void CSessionController::activate(IEditorDocument *document)
 	m_Window->scenePanel()->setScene(document ? document->scene() : nullptr, document ? document->materials() : nullptr);
 	m_Window->nodePage()->setScene(document ? document->scene() : nullptr);
 	m_Selecting = false;
+	// a numbered level of detail is of the session and of the model shown: another model opens at what the settings keep
+	m_Window->resetNumberedLod();
 	m_Scene->setDocument(document);
+	m_Scene->setSelectionLod(selectedLodSlots());
 	m_Scene->setOutlinedNodes(selectedViewNodes());
 	if (document)
 	{
@@ -1017,6 +1027,7 @@ void CSessionController::onSceneSelectionChanged()
 	}
 	// the selected nodes flash in the view (View > Highlight Selection) and keep their outline (View > Selection Outline)
 	m_Scene->flashNodes(selectedViewNodes());
+	m_Scene->setSelectionLod(selectedLodSlots());
 	m_Scene->setOutlinedNodes(selectedViewNodes());
 	updateAssignActions();
 	const std::vector<quint32> selected = scene->selectedNodes();
@@ -1085,6 +1096,32 @@ QVector<quint32> CSessionController::selectedViewNodes() const
 		}
 	}
 	return views;
+}
+
+std::vector<std::pair<quint32, uint>> CSessionController::selectedLodSlots() const
+{
+	// a selected LOD node shows its level in the shapes it is a slot of; of two selected levels of one shape the one selected last
+	std::vector<std::pair<quint32, uint>> levels;
+	IEditorScene *scene = activeScene();
+	if (!scene)
+		return levels;
+	for (quint32 node : scene->selectedNodes())
+	{
+		const QVector<QPair<quint32, uint>> shown = scene->nodeLodSlots(node);
+		for (const QPair<quint32, uint> &slot : shown)
+		{
+			for (size_t i = 0; i < levels.size(); ++i)
+			{
+				if (levels[i].first == slot.first)
+				{
+					levels.erase(levels.begin() + (std::ptrdiff_t)i);
+					break;
+				}
+			}
+			levels.push_back(std::make_pair(slot.first, slot.second));
+		}
+	}
+	return levels;
 }
 
 void CSessionController::onViewClicked(const QPoint &pixel, Qt::KeyboardModifiers modifiers)

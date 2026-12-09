@@ -247,8 +247,8 @@ void checkDriver(TViewportDriver driver)
 }
 
 /// A level of a multi LOD mesh: a quad of 10 m centred at (x, 0, 0), facing the camera on the -y axis, of 12 triangles (the
-/// same two six times over)
-NL3D::CMeshGeom *levelGeom(float x)
+/// same two six times over), or of the number given
+NL3D::CMeshGeom *levelGeom(float x, uint triangles = 12)
 {
 	NL3D::CMesh::CMeshBuild build;
 	build.VertexFlags = NL3D::CVertexBuffer::PositionFlag;
@@ -256,9 +256,9 @@ NL3D::CMeshGeom *levelGeom(float x)
 	build.Vertices.push_back(NLMISC::CVector(x + 5.f, 0.f, -5.f));
 	build.Vertices.push_back(NLMISC::CVector(x + 5.f, 0.f, 5.f));
 	build.Vertices.push_back(NLMISC::CVector(x - 5.f, 0.f, 5.f));
-	build.Faces.resize(12);
+	build.Faces.resize(triangles);
 	const sint32 corners[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
-	for (uint f = 0; f < 12; ++f)
+	for (uint f = 0; f < triangles; ++f)
 	{
 		build.Faces[f].MaterialId = 0;
 		for (uint k = 0; k < 3; ++k)
@@ -284,6 +284,103 @@ NL3D::CMeshMultiLod *equalLevelsShape()
 	for (uint l = 0; l < 2; ++l)
 	{
 		build.LodMeshes[l].MeshGeom = levelGeom(l == 0 ? -6.f : 6.f);
+		build.LodMeshes[l].DistMax = l == 0 ? 10.f : 20.f;
+		build.LodMeshes[l].BlendLength = 5.f;
+		build.LodMeshes[l].Flags = flags;
+	}
+	NL3D::CMeshMultiLod *mesh = new NL3D::CMeshMultiLod();
+	mesh->build(build);
+	return mesh;
+}
+
+void drawnHalves(const NLMISC::CBitmap &frame, const NLMISC::CRGBA &background, uint &left, uint &right);
+
+/// A multi LOD mesh whose second level is a coarse mesh (a slot flagged so, which the engine draws through its coarse mesh manager
+/// and its texture, unless an instance asks for it as a mesh)
+NL3D::CMeshMultiLod *coarseSecondLevelShape()
+{
+	NL3D::CMeshMultiLod::CMeshMultiLodBuild build;
+	build.BaseMesh.Materials.resize(1);
+	build.BaseMesh.Materials[0].initLighted();
+	build.BaseMesh.Materials[0].setEmissive(NLMISC::CRGBA(220, 120, 40));
+	build.BaseMesh.Materials[0].setDiffuse(NLMISC::CRGBA(0, 0, 0, 255));
+	build.BaseMesh.Materials[0].setAmbient(NLMISC::CRGBA(0, 0, 0, 255));
+	build.BaseMesh.Materials[0].setDoubleSided(true);
+	build.LodMeshes.resize(2);
+	for (uint l = 0; l < 2; ++l)
+	{
+		build.LodMeshes[l].MeshGeom = levelGeom(l == 0 ? -6.f : 6.f);
+		build.LodMeshes[l].DistMax = l == 0 ? 10.f : 20.f;
+		build.LodMeshes[l].BlendLength = 5.f;
+		build.LodMeshes[l].Flags = NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::IsOpaque
+		    | (l == 1 ? NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh : 0);
+	}
+	NL3D::CMeshMultiLod *mesh = new NL3D::CMeshMultiLod();
+	mesh->build(build);
+	return mesh;
+}
+
+/// A level that is a coarse mesh is drawn as a mesh with the materials of its node when the view tells its instance that level
+void checkCoarseLevelAsAMesh(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	const uint32 size = 256;
+	CHiddenWindow window(size, size);
+	ASSERT_TRUE(window.isValid());
+	CViewportCore core;
+	SViewportOptions options;
+	options.Grid = false;
+	core.setOptions(options);
+	core.setTestObjectVisible(false);
+	std::string error;
+	if (!core.init(driver, window.child(), size, size, error))
+	{
+		if (error.find("cannot be loaded") != std::string::npos)
+			GTEST_SKIP() << error;
+		FAIL() << error;
+	}
+	NLMISC::CMatrix origin;
+	origin.identity();
+	const uint32 id = core.addInstance(coarseSecondLevelShape(), origin);
+	core.setInstanceLod(id, 1);
+	NLMISC::CMatrix camera;
+	camera.identity();
+	camera.setPos(NLMISC::CVector(0.f, -31.f, 0.f));
+	core.navigation().setMatrix(camera);
+	ASSERT_TRUE(core.render(false, false));
+	NLMISC::CBitmap frame;
+	core.readBack(frame);
+	core.render(true, false);
+	uint left = 0, right = 0;
+	drawnHalves(frame, options.Background, left, right);
+	savePicture(frame, QString("multi_lod_coarse_%1.png").arg(viewportDriverName(driver)));
+	EXPECT_EQ(0u, left);
+	EXPECT_GT(right, 50u) << "the coarse level told is not drawn as a mesh";
+	core.release();
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only; on X11 and macOS the view is not tested here";
+#endif
+}
+
+/// A multi LOD mesh whose count of triangles falls from one level to the next (24, then 12), so that the engine blends the levels
+/// between them: the first level out and the second in over the 5 m before the end of the range of the first (10 m)
+NL3D::CMeshMultiLod *fallingLevelsShape()
+{
+	NL3D::CMeshMultiLod::CMeshMultiLodBuild build;
+	build.BaseMesh.Materials.resize(1);
+	// (a lit material: its opacity is the alpha of its diffuse color, which is what the blend of the levels sets)
+	build.BaseMesh.Materials[0].initLighted();
+	build.BaseMesh.Materials[0].setEmissive(NLMISC::CRGBA(220, 120, 40));
+	build.BaseMesh.Materials[0].setDiffuse(NLMISC::CRGBA(0, 0, 0, 255));
+	build.BaseMesh.Materials[0].setAmbient(NLMISC::CRGBA(0, 0, 0, 255));
+	build.BaseMesh.Materials[0].setDoubleSided(true);
+	build.LodMeshes.resize(2);
+	const uint8 flags = NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendIn | NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut
+	    | NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::IsOpaque;
+	for (uint l = 0; l < 2; ++l)
+	{
+		build.LodMeshes[l].MeshGeom = levelGeom(l == 0 ? -6.f : 6.f, l == 0 ? 24 : 12);
 		build.LodMeshes[l].DistMax = l == 0 ? 10.f : 20.f;
 		build.LodMeshes[l].BlendLength = 5.f;
 		build.LodMeshes[l].Flags = flags;
@@ -350,7 +447,146 @@ void checkMultiLodFirstLevel(TViewportDriver driver)
 #endif
 }
 
+/// The pixels of a frame that are not the background, on the left and the right half of it
+void drawnHalves(const NLMISC::CBitmap &frame, const NLMISC::CRGBA &background, uint &left, uint &right)
+{
+	left = right = 0;
+	for (uint y = 0; y < frame.getHeight(); ++y)
+		for (uint x = 0; x < frame.getWidth(); ++x)
+			if (!samePixel(frame, x, y, background, 3))
+				(x < frame.getWidth() / 2 ? left : right) += 1;
+}
+
+/// The level of detail the view draws: By Distance lets the engine choose the level of the distance of the camera (the first alone
+/// near, the two of the blend between them, the second alone, none beyond the last), a level told is that level alone at any
+/// distance and the engine's choice comes back with -1; the level shown says which, the box of the instance is that level's
+void checkMultiLodSelector(TViewportDriver driver)
+{
+#ifdef NL_OS_WINDOWS
+	const uint32 size = 256;
+	CHiddenWindow window(size, size);
+	ASSERT_TRUE(window.isValid());
+	CViewportCore core;
+	SViewportOptions options;
+	options.Grid = false;
+	core.setOptions(options);
+	core.setTestObjectVisible(false);
+	std::string error;
+	if (!core.init(driver, window.child(), size, size, error))
+	{
+		if (error.find("cannot be loaded") != std::string::npos)
+			GTEST_SKIP() << error;
+		FAIL() << error;
+	}
+	NLMISC::CMatrix origin;
+	origin.identity();
+	const uint32 id = core.addInstance(fallingLevelsShape(), origin);
+	EXPECT_TRUE(core.instanceIsMultiLod(id));
+	EXPECT_EQ(0, core.instanceLod(id)) << "an instance starts at its first level";
+	const auto draw = [&](float distance, uint &left, uint &right) {
+		NLMISC::CMatrix camera;
+		camera.identity();
+		camera.setPos(NLMISC::CVector(0.f, -distance, 0.f));
+		core.navigation().setMatrix(camera);
+		ASSERT_TRUE(core.render(false, false));
+		NLMISC::CBitmap frame;
+		core.readBack(frame);
+		core.render(true, false);
+		ASSERT_EQ(frame.getWidth(), size);
+		drawnHalves(frame, options.Background, left, right);
+		savePicture(frame, QString("multi_lod_selector_%1_%2.png").arg(viewportDriverName(driver)).arg((int)(distance * 10)));
+	};
+	uint left = 0, right = 0;
+
+	// By Distance: the engine chooses (the first level to 10 m with a blend from 5 m, the second to 20 m, blending out from 15 m)
+	core.setLodByDistance(true);
+	core.setInstanceLod(id, -1);
+	struct SCase
+	{
+		float Distance;
+		bool First, Second;
+		uint Shown;
+	};
+	const SCase cases[] = { { 4.f, true, false, 0 }, { 7.5f, true, true, 0 }, { 12.f, false, true, 1 }, { 31.f, false, false, 0 } };
+	for (const SCase &c : cases)
+	{
+		draw(c.Distance, left, right);
+		std::cout << "the " << viewportDriverName(driver) << " view by distance at " << c.Distance << " m: first level " << left << " pixels, second level "
+		          << right << " pixels" << std::endl;
+		EXPECT_EQ(c.First, left > 50u) << "by distance at " << c.Distance << " m: the first level";
+		EXPECT_EQ(c.Second, right > 50u) << "by distance at " << c.Distance << " m: the second level";
+		if (c.Distance < 20.f)
+			EXPECT_EQ(c.Shown, core.instanceLodShown(id)) << "by distance at " << c.Distance << " m: the level shown";
+	}
+	core.setLodByDistance(false);
+
+	// a level told: that level alone at any distance; a level beyond the last is the last
+	core.setInstanceLod(id, 1);
+	EXPECT_EQ(1, core.instanceLod(id));
+	for (float distance : { 4.f, 31.f, 150.f })
+	{
+		draw(distance, left, right);
+		EXPECT_EQ(0u, left) << "level 2 told at " << distance << " m: the first level is drawn";
+		EXPECT_GT(right, 50u) << "level 2 told at " << distance << " m: the second level is not drawn";
+		EXPECT_EQ(1u, core.instanceLodShown(id));
+	}
+	NLMISC::CAABBox box;
+	ASSERT_TRUE(core.instanceBounds(std::vector<uint32>(1, id), box));
+	EXPECT_GT(box.getMin().x, 0.f) << "the box is that of the second level";
+	core.setInstanceLod(id, 7);
+	draw(31.f, left, right);
+	EXPECT_EQ(1u, core.instanceLodShown(id));
+	EXPECT_GT(right, 50u);
+	core.setInstanceLod(id, 0);
+	draw(150.f, left, right);
+	EXPECT_GT(left, 50u);
+	EXPECT_EQ(0u, right);
+	ASSERT_TRUE(core.instanceBounds(std::vector<uint32>(1, id), box));
+	EXPECT_LT(box.getMax().x, 0.f) << "the box is that of the first level";
+	core.release();
+#else
+	(void)driver;
+	GTEST_SKIP() << "the hidden native window of this test is made for Windows only; on X11 and macOS the view is not tested here";
+#endif
+}
+
 } // namespace
+
+TEST(CUTMtledViewport, coarseLevelAsAMeshLegacyOpenGl)
+{
+	checkCoarseLevelAsAMesh(ViewportOpenGl);
+}
+
+TEST(CUTMtledViewport, coarseLevelAsAMeshOpenGl3)
+{
+	checkCoarseLevelAsAMesh(ViewportOpenGl3);
+}
+
+TEST(CUTMtledViewport, coarseLevelAsAMeshDirect3d)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "Direct3D is a Windows driver";
+#endif
+	checkCoarseLevelAsAMesh(ViewportDirect3d);
+}
+
+TEST(CUTMtledViewport, multiLodSelectorLegacyOpenGl)
+{
+	checkMultiLodSelector(ViewportOpenGl);
+}
+
+TEST(CUTMtledViewport, multiLodSelectorOpenGl3)
+{
+	checkMultiLodSelector(ViewportOpenGl3);
+}
+
+TEST(CUTMtledViewport, multiLodSelectorDirect3d)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "Direct3D is a Windows driver";
+#endif
+	checkMultiLodSelector(ViewportDirect3d);
+}
 
 TEST(CUTMtledViewport, legacyOpenGlInAHiddenWindow)
 {

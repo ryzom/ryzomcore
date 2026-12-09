@@ -267,6 +267,24 @@ inline TShapeRole acceleratorRole(sint32 accelType)
 	return accelType == 1 ? ShapePortal : (accelType == 2 ? ShapeCluster : ShapeNotExported);
 }
 
+/// One level of a multi-LOD shape: the node its slot is built from (the node with the LOD list for the first, then each node of its
+/// list that gave a mesh), the distance its slot reaches and whether it is a coarse mesh (the game draws such a level from the coarse
+/// texture of the build, which the editor does not make).
+struct SDocLodLevel
+{
+	/// The scene node (SSceneNode::Id), 0 for a node of the build the document has none of.
+	quint32 Node;
+	float DistMax;
+	bool Coarse;
+
+	SDocLodLevel()
+	    : Node(0)
+	    , DistMax(0.f)
+	    , Coarse(false)
+	{
+	}
+};
+
 /// One built shape of a document: a node of the scene with its shape in memory. The index of a shape
 /// in CDocument::shapes() is stable for the life of the document; a rebuild replaces Shape.
 struct SDocShape
@@ -294,6 +312,8 @@ struct SDocShape
 	/// Every node the build of this shape read, also those that give no material index (a material the
 	/// optimisation dropped, the material of a water shape, which is built from its parameters).
 	std::vector<TNodeId> UsedNodes;
+	/// The levels of a multi-LOD shape, in the order of its slots (SDocLodLevel); empty for a shape that is none.
+	std::vector<SDocLodLevel> LodLevels;
 	/// Increases with every rebuild of this shape.
 	uint32 Revision;
 	/// Why the last rebuild gave no shape ("mesh-eval", "water", ...).

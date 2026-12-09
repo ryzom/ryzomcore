@@ -454,9 +454,33 @@ read-back, and the three kinds of test. What each needs beyond that:
   distance of a shape (that of its node, 1000 m by default; the last level of a multi-LOD mesh), beyond
   which the game skips the model, is not applied, since the framing of a large scene (a zone, a village)
   places the camera farther than it.
-- A multi-LOD shape is drawn at its first level alone, without a blend, at any distance: the view tells
-  each instance which level to draw, as no polygon budget gives the first level beyond the distance where
-  the last level asks for no triangles. The level selector replaces this rule.
+- A multi-LOD shape is drawn at one level alone, without a blend, at any distance, unless the view is told to
+  choose by distance: the view tells each instance which slot to draw (`CViewportCore::setInstanceLod`,
+  `CMeshMultiLodInstance::setForcedLod`), as no polygon budget gives the first level beyond the distance where
+  the last level asks for no triangles. **The level selector** (the LOD button after Show in the toolbar, also
+  View > LOD Level; `SViewportOptions::Lod`, no undo step) chooses the level: **Finest** (the default: the first
+  level of every shape, at its full detail), **By Distance** (the engine chooses by the distance of the camera:
+  the levels, their blends and their detail; the scene's polygon balancing is off for it,
+  `CViewportCore::setLodByDistance`, and the game's own lowering of the detail when many objects are in view is
+  not made: the tooltip says so; a level that blends is drawn in the transparent pass
+  alone) and **Level n**, one entry for each level of the deepest multi-LOD shape of the scene
+  shown (`CSceneBinding::lodLevels`): every multi-LOD shape of the view at that slot, the last of a shape that
+  has fewer; a shape without a LOD list stays at its finest. A scene without a multi-LOD shape has the first two
+  entries and a remark that no shape of the file has levels (a disabled line: it is no choice). The levels of a
+  shape are the nodes of its slots, which the shape build says (`SBuiltShape::LodSlots`: the node with the list,
+  then each node of its list that gave a mesh; `SDocShape::LodLevels`, `SDocLodLevel`: the scene node, the
+  distance and whether the slot is a coarse mesh). A level that is a coarse mesh is drawn as a mesh with the
+  materials of its own node (`CMeshMultiLodInstance::setCoarseMeshAsMesh`, set on every multi-LOD instance): the
+  game draws it from the coarse texture of the build, which the graphics folder does not have; its entry says
+  "(coarse mesh)" (or "in some shapes"). **A LOD node selected shows its level** in the shapes it is a slot of,
+  until the selection changes, the selector staying where it is ("LOD: Finest (level 2 of the selection)";
+  `CSceneBinding::setSelectionLod`, `IEditorScene::nodeLodSlots`); the framing and the outline are those of the level shown
+  (`CViewportCore::instanceBounds`). The settings keep finest or distance (`viewport/lod`; a numbered level is of
+  the session and of the model: another model opens at what the settings keep, and the key keeps what it had when
+  a number is chosen). The endpoint has `lod` in `view.display` (argument and answer: finest, distance or a level
+  number from 2; also `lod_levels`, `lod_of_selection`, `lod_coarse_levels`), in `view.state` and in the event
+  `view_options_changed`; the script has `lod <finest|distance|n>`, which fails on another word and on a level
+  the scene shown does not have.
 - The framing and the closest approach follow the size of the scene
   (`CNavMouseListener::setMinFrameRadius`, `setMinTargetDistance`), so small models frame closely.
 - The navigation cube (View > Navigation Cube, on by default, kept by the settings as `view/navigationCube`): a cube at

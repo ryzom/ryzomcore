@@ -304,6 +304,36 @@ TEST(CUTMtledScript, frameIsFrameAllAndFrameSelection)
 	EXPECT_TRUE(none.Lines.last().startsWith("error: frame selection")) << none.Lines.last().toStdString();
 }
 
+// lod is the level selector: finest, distance or the number of a level, which the scene shown must have; another word and a level the
+// scene has not are errors of the script
+TEST(CUTMtledScript, lodIsTheLevelSelector)
+{
+	CIntegrationProject project;
+	project.writeGltfModel("models/quads.gltf");
+	const SRun run = runEditor(project.scratch(),
+	    QStringList() << "lod distance"
+	                  << "lod finest"
+	                  << "open models/quads.gltf"
+	                  << "wait-loaded"
+	                  << "lod distance"
+	                  << "lod 2"
+	                  << "quit",
+	    QStringList() << "--root" << project.root());
+	EXPECT_EQ(run.ExitCode, 1) << run.Lines.join('\n').toStdString() << run.Errors.toStdString();
+	EXPECT_TRUE(run.Lines.contains("lod: distance")) << run.Lines.join('\n').toStdString();
+	EXPECT_TRUE(run.Lines.contains("lod: finest")) << run.Lines.join('\n').toStdString();
+	ASSERT_FALSE(run.Lines.isEmpty());
+	EXPECT_TRUE(run.Lines.last().startsWith("error: lod 2")) << run.Lines.last().toStdString();
+	EXPECT_TRUE(run.Lines.last().contains("lod: the scene shown has no level 2 (its deepest shape has 1 levels)")) << run.Lines.last().toStdString();
+	const SRun word = runEditor(project.scratch(), QStringList() << "lod coarse" << "quit", QStringList() << "--root" << project.root());
+	ASSERT_FALSE(word.Lines.isEmpty());
+	EXPECT_TRUE(word.Lines.last().startsWith("error: lod coarse")) << word.Lines.last().toStdString();
+	EXPECT_TRUE(word.Lines.last().contains("is not finest, distance or a level number from 2")) << word.Lines.last().toStdString();
+	const SRun one = runEditor(project.scratch(), QStringList() << "lod 1" << "quit", QStringList() << "--root" << project.root());
+	ASSERT_FALSE(one.Lines.isEmpty());
+	EXPECT_TRUE(one.Lines.last().contains("is not finest, distance or a level number from 2")) << one.Lines.last().toStdString();
+}
+
 TEST(CUTMtledScript, neverWritesIntoTheGraphicsFolder)
 {
 	CScratchDir scratch;

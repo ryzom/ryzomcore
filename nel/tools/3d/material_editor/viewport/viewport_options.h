@@ -155,6 +155,14 @@ bool showMaskFromSettings(const std::string &text, uint version, uint32 &mask, s
 /// "exported" or "everything" when the mask is that preset, else "custom".
 const char *showPresetName(uint32 mask);
 
+/// The values of SViewportOptions::Lod that are no level number.
+const sint32 LodFinest = 0;
+const sint32 LodByDistance = -1;
+/// The word of a level of detail in the settings, the control endpoint and scripts: "finest", "distance", the number of a level.
+std::string lodText(sint32 lod);
+/// The value of such a word; false for another word (a level number is 2 or more).
+bool lodFromText(const std::string &text, sint32 &lod);
+
 /// The names in the settings and the control endpoint: shaded, shaded_wire, wire; textured, checker, off.
 const char *surfaceModeName(TSurfaceMode mode);
 bool surfaceModeFromName(const std::string &name, TSurfaceMode &mode);
@@ -172,6 +180,9 @@ struct SViewportOptions
 	TTextureMode Textures;
 	/// The outline around the silhouette of the selected nodes (CViewportCore::setOutlinedInstances), on by default.
 	bool Outline;
+	/// Which level of a multi-LOD shape the view draws: LodFinest (the first level of every shape), LodByDistance (the level the game
+	/// chooses by the distance of the camera), or the number n of a level, 2 and up (that level of every shape that has it).
+	sint32 Lod;
 	/// What of the scene is shown: the categories of the view filter, a mask of TShowCategory bits (CSceneBinding shows
 	/// the nodes by it); the exported shapes alone by default.
 	uint32 Shown;

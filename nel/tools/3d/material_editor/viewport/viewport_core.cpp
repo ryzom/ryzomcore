@@ -44,6 +44,7 @@
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base_instance.h>
 #include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/mesh_multi_lod_instance.h>
 #include <nel/3d/point_light_model.h>
 #include <nel/3d/render_target_manager.h>
 #include <nel/3d/scene_user.h>
@@ -243,7 +244,7 @@ bool CViewportCore::init(TViewportDriver driverType, nlWindow window, uint32 wid
 	NL3D::CShapeBank *bank = static_cast<NL3D::CSceneUser *>(m_Scene)->getScene().getShapeBank();
 	bank->addShapeCache(s_ShapeCache);
 	bank->setShapeCacheSize(s_ShapeCache, 0);
-	m_Scene->setPolygonBalancingMode(NL3D::UScene::PolygonBalancingOn);
+	m_Scene->setPolygonBalancingMode(m_LodByDistance ? NL3D::UScene::PolygonBalancingOff : NL3D::UScene::PolygonBalancingOn);
 	m_Scene->setGroupLoadMaxPolygon(s_LoadBalancingGroup, s_LoadBalancingFaces);
 	// the lines of the grid take their colours, behind what the scene drew
 	m_GridMaterial = m_Driver->createMaterial();
@@ -1540,6 +1541,58 @@ bool CViewportCore::sceneBounds(NLMISC::CAABBox &box) const
 	return any;
 }
 
+void CViewportCore::setInstanceLod(uint32 id, sint slot)
+{
+	std::map<uint32, SInstance>::iterator it = m_Instances.find(id);
+	if (it == m_Instances.end())
+		return;
+	it->second.Lod = slot < 0 ? -1 : slot;
+	if (!it->second.Instance.empty())
+		it->second.Instance.setForcedLod(it->second.Lod);
+}
+
+sint CViewportCore::instanceLod(uint32 id) const
+{
+	std::map<uint32, SInstance>::const_iterator it = m_Instances.find(id);
+	return it == m_Instances.end() ? 0 : it->second.Lod;
+}
+
+bool CViewportCore::instanceIsMultiLod(uint32 id) const
+{
+	std::map<uint32, SInstance>::const_iterator it = m_Instances.find(id);
+	return it != m_Instances.end() && dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)it->second.Shape) != nullptr;
+}
+
+uint CViewportCore::instanceLodCount(uint32 id) const
+{
+	std::map<uint32, SInstance>::const_iterator it = m_Instances.find(id);
+	NL3D::CMeshMultiLod *multiLod = it == m_Instances.end() ? nullptr : dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)it->second.Shape);
+	return multiLod ? multiLod->getNumSlotMesh() : 0;
+}
+
+uint CViewportCore::instanceLodShown(uint32 id) const
+{
+	std::map<uint32, SInstance>::const_iterator it = m_Instances.find(id);
+	if (it == m_Instances.end())
+		return 0;
+	NL3D::CMeshMultiLod *multiLod = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)it->second.Shape);
+	if (!multiLod || multiLod->getNumSlotMesh() == 0)
+		return 0;
+	const uint last = multiLod->getNumSlotMesh() - 1;
+	if (it->second.Lod >= 0)
+		return std::min((uint)it->second.Lod, last);
+	// what the last frame chose
+	NL3D::CMeshMultiLodInstance *drawn = it->second.Instance.empty() ? nullptr : dynamic_cast<NL3D::CMeshMultiLodInstance *>(it->second.Instance.getObjectPtr());
+	return drawn && drawn->getLod0() <= last ? drawn->getLod0() : 0;
+}
+
+void CViewportCore::setLodByDistance(bool byDistance)
+{
+	m_LodByDistance = byDistance;
+	if (m_Scene)
+		m_Scene->setPolygonBalancingMode(byDistance ? NL3D::UScene::PolygonBalancingOff : NL3D::UScene::PolygonBalancingOn);
+}
+
 void CViewportCore::setInstanceFramed(uint32 id, bool framed)
 {
 	std::map<uint32, SInstance>::iterator it = m_Instances.find(id);
@@ -1556,11 +1609,10 @@ bool CViewportCore::instanceBounds(const std::vector<uint32> &ids, NLMISC::CAABB
 		if (it == m_Instances.end())
 			continue;
 		NLMISC::CAABBox local;
-		// a multi LOD mesh is drawn at its first level (see createInstance): its box, not the
-		// one of every level
+		// a multi LOD mesh is drawn at one level (see createInstance): its box, not the one of every level
 		NL3D::CMeshMultiLod *multiLod = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)it->second.Shape);
 		bool coarse = false;
-		NL3D::IMeshGeom *first = multiLod && multiLod->getNumSlotMesh() > 0 ? multiLod->getSlotMesh(0, coarse) : nullptr;
+		NL3D::IMeshGeom *first = multiLod && multiLod->getNumSlotMesh() > 0 ? multiLod->getSlotMesh(instanceLodShown(id), coarse) : nullptr;
 		if (first)
 			local = first->getBoundingBox().getAABBox();
 		else
@@ -1616,10 +1668,12 @@ bool CViewportCore::createInstance(SInstance &entry)
 		entry.Instance.setBypassLODOpacityFlag(true);
 		entry.Instance.setOpacity(true);
 		entry.Instance.setTransparency(true);
-		// The view draws the first level of a multi LOD mesh alone, at any distance: no polygon budget gives
-		// that (beyond the distance where the last level asks for no triangles, a count is zero whatever the
-		// budget). The level selector of the view replaces this rule.
-		entry.Instance.setForcedLod(0);
+		// The view draws the level it is told (setInstanceLod), the first alone at any distance by default: no polygon
+		// budget gives that (beyond the distance where the last level asks for no triangles, a count is zero whatever the
+		// budget). A level that is a coarse mesh is drawn as a mesh with the materials of its own node: the game draws it from
+		// the coarse texture of the build, which the graphics folder does not have.
+		entry.Instance.setCoarseMeshAsMesh(true);
+		entry.Instance.setForcedLod(entry.Lod);
 	}
 	return true;
 }

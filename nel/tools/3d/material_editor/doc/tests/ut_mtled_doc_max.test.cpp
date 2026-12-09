@@ -633,6 +633,38 @@ TEST_F(CUTMtledDocMaxCorpus, TheMaterialOfALodNodeIsInTheShapeOfItsParent)
 // What the document takes for hidden in the file is what the modelling program reported of the same nodes (the probe
 // listing H_check_written of the material editor work): the collision mesh and the PACS primitive of the baobab hidden,
 // its mesh and its dummy shown
+// The levels of a multi-LOD shape are the nodes of its slots: the node with the LOD list, then its LOD node, which is the level a
+// coarse mesh; a shape that is no multi-LOD shape has none; each level says the scene node, the distance it reaches and whether it is
+// a coarse mesh
+TEST_F(CUTMtledDocMaxCorpus, TheLevelsOfAMultiLodShapeAreTheNodesOfItsSlots)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "stuff/fyros/decors/vegetations/fy_s2_papaleaf_a.max");
+	ASSERT_TRUE(doc);
+	int multi = -1;
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+		if (!doc->shapes()[s].LodLevels.empty())
+			multi = (int)s;
+	ASSERT_GE(multi, 0) << "the file gives no multi-LOD shape";
+	const SDocShape &shape = doc->shapes()[multi];
+	ASSERT_EQ(2u, shape.LodLevels.size());
+	const TSceneNodeId owner = doc->nodeOfShape(multi);
+	EXPECT_EQ((quint32)owner, shape.LodLevels[0].Node) << "the first level is the node with the list";
+	EXPECT_FALSE(shape.LodLevels[0].Coarse);
+	const SSceneNode *level = doc->sceneNode(shape.LodLevels[1].Node);
+	ASSERT_TRUE(level);
+	EXPECT_EQ(owner, level->LodOf) << "the second level is the LOD node of the list";
+	EXPECT_EQ(1u, level->Lod);
+	EXPECT_TRUE(shape.LodLevels[1].Coarse) << "the LOD node of this plant is a coarse mesh";
+	EXPECT_GT(shape.LodLevels[0].DistMax, 0.f);
+	EXPECT_GT(shape.LodLevels[1].DistMax, shape.LodLevels[0].DistMax - 1e-3f);
+	// the shapes that are none have no levels
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+		if ((int)s != multi && doc->shapes()[s].ClassName != "multi_lod")
+			EXPECT_TRUE(doc->shapes()[s].LodLevels.empty()) << doc->shapes()[s].Name.toStdString();
+}
+
 TEST_F(CUTMtledDocMaxCorpus, ANodeIsHiddenInTheFileAsTheProgramShowsIt)
 {
 	CSession session;
