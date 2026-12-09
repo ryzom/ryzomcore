@@ -121,23 +121,8 @@ Matrix3M quatToMatrix3(const QuatM &q)
 	return r;
 }
 
-Matrix3M composePRS(const Point3M &pos, const QuatM &rot, const ScaleValueM &scale)
+Matrix3M stretchM3(const ScaleValueM &scale)
 {
-	// The modelling program composes a position, a rotation and a scale as the scale first, then the rotation, then
-	// the position: M = S * R * T in this row-vector convention, S being the stretch along the axes of the scale's
-	// axis system (Inverse(srtm) * stm * srtm). A scale applied along world axes after a rotation is stored as such a
-	// turned stretch and composed the same way: "rotation, then scale in the parent frame" describes how such a stored
-	// value comes about, not how a stored value is composed.
-	//
-	// This order and the input adapter of decompAffine belong together. With both, the matrix is the modelling
-	// program's and its decomposition gives back the stored rotation and stretch, as the decomposed values of the
-	// reference outputs hold them. With one of the two alone, the decomposed values (the instances of an instance
-	// group, the default transform of a shape, the transform of a glTF node, a bone) of every node whose rotation and
-	// non-uniform scale do not commute get their scale along the wrong axes; with the rotation first and the rows of
-	// the matrix copied into the decomposition, they are right but the matrix itself is not (a mesh through an object
-	// offset or a modifier gizmo, the level of a LOD node, a collision mesh, the world matrix of a child).
-	Matrix3M r = quatToMatrix3(rot);
-
 	Matrix3M s = Matrix3M::identity();
 	bool qIdentity = (scale.q.x == 0.0f && scale.q.y == 0.0f && scale.q.z == 0.0f);
 	if (qIdentity)
@@ -156,6 +141,26 @@ Matrix3M composePRS(const Point3M &pos, const QuatM &rot, const ScaleValueM &sca
 		stm.m[2][2] = scale.s.z;
 		s = inverseM3(srtm) * stm * srtm;
 	}
+	return s;
+}
+
+Matrix3M composePRS(const Point3M &pos, const QuatM &rot, const ScaleValueM &scale)
+{
+	// The modelling program composes a position, a rotation and a scale as the scale first, then the rotation, then
+	// the position: M = S * R * T in this row-vector convention, S being the stretch along the axes of the scale's
+	// axis system (Inverse(srtm) * stm * srtm). A scale applied along world axes after a rotation is stored as such a
+	// turned stretch and composed the same way: "rotation, then scale in the parent frame" describes how such a stored
+	// value comes about, not how a stored value is composed.
+	//
+	// This order and the input adapter of decompAffine belong together. With both, the matrix is the modelling
+	// program's and its decomposition gives back the stored rotation and stretch, as the decomposed values of the
+	// reference outputs hold them. With one of the two alone, the decomposed values (the instances of an instance
+	// group, the default transform of a shape, the transform of a glTF node, a bone) of every node whose rotation and
+	// non-uniform scale do not commute get their scale along the wrong axes; with the rotation first and the rows of
+	// the matrix copied into the decomposition, they are right but the matrix itself is not (a mesh through an object
+	// offset or a modifier gizmo, the level of a LOD node, a collision mesh, the world matrix of a child).
+	Matrix3M r = quatToMatrix3(rot);
+	Matrix3M s = stretchM3(scale);
 
 	Matrix3M m = s * r;
 	m.m[3][0] = pos.x;

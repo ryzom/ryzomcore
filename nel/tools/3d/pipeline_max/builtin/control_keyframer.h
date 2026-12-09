@@ -246,6 +246,20 @@ public:
 	bool scaleValueAt0(float out[7]) const;
 	//@}
 
+	//! \name Stored value
+	//! The value the controller holds of its own whatever keys it has: its default-value chunk. The modelling
+	//! program writes there the value the controller has at the time its file was saved at (a keyed controller with
+	//! two keys holds the value at the frame of the time slider), which is the value the skeleton export takes. It
+	//! differs from the value at tick 0 when the time slider was not at tick 0, and for a controller whose keys
+	//! were made after its value was set. The same widths as the values at tick 0. False when the controller
+	//! holds no default-value chunk of the size.
+	//@{
+	bool floatStoredValue(float &out) const;
+	bool posStoredValue(float out[3]) const;
+	bool rotStoredValue(float out[4]) const;
+	bool scaleStoredValue(float out[7]) const;
+	//@}
+
 protected:
 	// inherited
 	virtual IStorageObject *createChunkById(uint16 id, bool container) NL_OVERRIDE;

@@ -82,22 +82,141 @@ bool readObjectOffset(PIPELINE::MAX::BUILTIN::INode *node,
                       MAXMATH::Point3M &pos, MAXMATH::QuatM &rot, MAXMATH::ScaleValueM &scale);
 
 // ---------------------------------------------------------------------------------------------
+// One reader of a node's transform: the controllers of the position, the rotation and the scale of its transform
+// controller, in the value the caller asks for, and what it did not read.
+
+// Which value of a key controller the reader takes. KeyValueAt0 is the value at tick 0: the key table bracketed at tick 0
+// (a Linear Position interpolated between the two keys around it), else the stored value. KeyValueStored is the value the
+// controller stores of its own, whatever its keys: the one the skeleton export takes (the reference export evaluates
+// at the time its file was saved at, which is the time the stored value is written for). The Position XYZ, Euler XYZ and
+// Scale XYZ controllers give the value of their components in the same mode.
+enum TKeyValue
+{
+	KeyValueAt0,
+	KeyValueStored
+};
+
+// A controller the reader did not read, with the value it used for it: the position none, the rotation none, the scale 1.
+struct STransformGap
+{
+	enum TKind
+	{
+		// The transform controller of the node is neither a Position/Rotation/Scale nor a Look At controller: no position,
+		// rotation or scale
+		Transform,
+		// The controller of the position, the rotation or the scale is not a key controller, a Position XYZ, an Euler XYZ
+		// or a Scale XYZ (or holds no value)
+		Position,
+		Rotation,
+		Scale,
+		// A component of a Position XYZ, Euler XYZ or Scale XYZ controller is not a key controller: Part says which
+		// controller, Index which of its three components
+		Component,
+		// The Euler XYZ rotation controller has an axis order the reader does not know
+		EulerOrder,
+		// The rotation of a Look At node follows its target node, which the reader does not evaluate
+		LookAtRotation
+	};
+
+	TKind Kind;
+	// The name of the node (set by localPRS)
+	std::string Node;
+	// A component: the part the XYZ controller drives (Position, Rotation or Scale) and the index of the component
+	TKind Part;
+	uint Index;
+	// The controller that was not read (a component: the XYZ controller, and the component's own controller below)
+	NLMISC::CClassId ClassId;
+	std::string ClassName;
+	NLMISC::CClassId ComponentClassId;
+	std::string ComponentClassName;
+	// The axis order of an Euler XYZ controller (EulerOrder)
+	sint32 AxisOrder;
+
+	STransformGap()
+	    : Kind(Transform)
+	    , Part(Position)
+	    , Index(0)
+	    , AxisOrder(0)
+	{
+	}
+};
+
+// The line that says a gap, without the name of the node: "its rotation controller Noise Rotation (0x.., 0x..) is not
+// read; no rotation used". transformGapText has the node in front ("node 'NAME': ...").
+std::string transformGapWhat(const STransformGap &gap);
+std::string transformGapText(const STransformGap &gap);
+
+// Where the gaps are said: a program that shows them (the NeL Material Editor) gives a sink, the others the standard
+// error, one WARNING line per text.
+class ITransformGapSink
+{
+public:
+	virtual ~ITransformGapSink() { }
+	virtual void transformGap(const STransformGap &gap) = 0;
+};
+
+// Says the gaps: to the sink, else to the standard error as WARNING lines, each text once in the run of the program.
+void sayTransformGaps(const std::vector<STransformGap> &gaps, ITransformGapSink *sink);
+
+// The local position, rotation and scale of the transform controller of a node.
+struct SLocalPRS
+{
+	MAXMATH::Point3M Pos;
+	// The rotation in the stored convention (the inverse of the node matrix's rotation), the identity where it was not read
+	MAXMATH::QuatM Rot;
+	MAXMATH::ScaleValueM Scale;
+	// Rot is the value of a controller (a Look At node has none)
+	bool RotRead;
+	// The transform controller is a Look At controller: Pos and Scale are the ones of its position and its scale
+	// controller, Rot is the identity and stands for the rotation toward the target
+	bool LookAt;
+
+	SLocalPRS()
+	    : RotRead(false)
+	    , LookAt(false)
+	{
+	}
+};
+
+// Reads the transform controller of a node: a Position/Rotation/Scale controller through its three, a Look At controller
+// through its position and its scale controller. What it does not read gives the identity of its part and is appended to
+// gaps, with the name of the node: a transform controller of another class, a controller of a part that is no key
+// controller and no XYZ controller, a component of an XYZ controller that is no key controller, an Euler XYZ with an axis
+// order it does not know, and the rotation of a Look At node. A node without a transform controller reads as the
+// identity, without a gap.
+void localPRS(PIPELINE::MAX::BUILTIN::INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STransformGap> &gaps);
+
+// The value of the controller of a part, in the mode, for the callers that hold the controller and no node. The gaps the
+// controller has are appended without a node name.
+MAXMATH::Point3M posValue(PIPELINE::MAX::CSceneClass *ctrl, TKeyValue keyValue, std::vector<STransformGap> &gaps);
+MAXMATH::QuatM rotValue(PIPELINE::MAX::CSceneClass *ctrl, TKeyValue keyValue, std::vector<STransformGap> &gaps);
+MAXMATH::ScaleValueM scaleValue(PIPELINE::MAX::CSceneClass *ctrl, TKeyValue keyValue, std::vector<STransformGap> &gaps);
+
+// ---------------------------------------------------------------------------------------------
 // Node transforms.
 
 // Per-run memoization of getNodeTM. Construct one per file; SceneRoot may be left NULL (a node
-// whose class is not CNodeImpl — e.g. the scene root — already resolves to identity).
+// whose class is not CNodeImpl — e.g. the scene root — already resolves to identity). Gaps holds what each node's
+// transform was not read of (getNodeTM says it when it computes the node, to Sink, else to the standard error).
 struct SNodeTMCache
 {
 	PIPELINE::MAX::BUILTIN::INode *SceneRoot;
 	std::map<PIPELINE::MAX::BUILTIN::INode *, MAXMATH::Matrix3M> TM;
-	SNodeTMCache() : SceneRoot(nullptr) { }
+	std::map<PIPELINE::MAX::BUILTIN::INode *, std::vector<STransformGap> > Gaps;
+	ITransformGapSink *Sink;
+	SNodeTMCache()
+	    : SceneRoot(nullptr)
+	    , Sink(nullptr)
+	{
+	}
 };
 
 // The node's world TM at t=0 — Max's GetNodeTM(time) reproduced by composing the node's PRS
 // controller (composePRS) with its parent's world TM (Max Matrix3 order: local * parent),
-// recursively and memoized. Nodes that are not CNodeImpl (the scene root) and LookAt-only
-// rotations return identity for the rotation part (LookAt supplies a position only). A non-PRS,
-// non-LookAt controller warns once and yields an identity local TM.
+// recursively and memoized. Nodes that are not CNodeImpl (the scene root) return identity; a Look At node gives its
+// position only. What the transform controller of a node does not give is said once per node and per controller
+// (localPRS), except the rotation of a Look At node whose object is a light or a camera: those exports take the
+// direction from the target.
 MAXMATH::Matrix3M getNodeTM(PIPELINE::MAX::BUILTIN::INode *node, SNodeTMCache &cache);
 
 // CExportNel::getLocalMatrix: nodeTM * Inverse(parentTM) in Max Matrix3 math.

@@ -73,6 +73,12 @@ struct ScaleValueM
 	QuatM q;
 };
 
+// The stretch of a scale with its axis system: Inverse(srtm) * stm * srtm for row vectors, srtm the rotation of the axis
+// system and stm the matrix of the three factors. The identity axis system gives the factors on the diagonal, as they
+// are. The diagonal of this matrix is the scale the reference export writes for a stored scale (its factors turned by the
+// axis system, then read along the axes). composePRS composes with it.
+Matrix3M stretchM3(const ScaleValueM &scale);
+
 // The local matrix of a position, a rotation and a scale with its axis system, as the modelling program composes it:
 // M = S * R * T for row vectors (the scale first). It belongs together with the input adapter of decompAffine (see
 // max_math.cpp): never change one of the two alone.

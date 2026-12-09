@@ -25,6 +25,7 @@
  */
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/string_common.h>
 #include "max_scene.h"
 
 #include <cmath>
@@ -48,33 +49,45 @@ using namespace MAXMATH;
 namespace MAXSCENE {
 
 // ---------------------------------------------------------------------------------------------
-// Controller value at t=0. The evaluation lives in the library (CControlKeyFramerBase::
-// {pos,rot,scale,float}ValueAt0 — key-bracket at tick 0 else default-value chunk); these wrap it
+// Controller value in the mode. The evaluation lives in the library (CControlKeyFramerBase::
+// {pos,rot,scale,float}ValueAt0 — key-bracket at tick 0 else default-value chunk — and the
+// {pos,rot,scale,float}StoredValue of the default-value chunk alone); these wrap it
 // into the MAXMATH value types. There is deliberately NO raw-chunk fallback for non-keyframer
 // controllers: the corpus-wide 0x9008 inventory (design doc §10j-dix) established that no
 // non-keyframer sub-controller carries a default-value chunk (0x2501/0x2503/0x2504/0x2505)
 // anywhere, Max 3 included — the historical fallback never fired, and a non-keyframer resolves
-// to the caller-side identity/zero default exactly as before.
+// to the default of its part (what the gap, when the caller asks for the gaps, says).
 // The composite controllers that split a value into one float controller per component are
 // evaluated through those: Position XYZ and Scale XYZ (references 0, 1, 2 are x, y, z) and Euler XYZ
 // (three angles in radians, the axis order in chunk 0x1003). Any other controller that is not a
-// keyframer warns once per class and gives the default.
+// keyframer is a gap: said by the caller that asked for the gaps, else warned once per class (the callers
+// that hold a controller and no node: the gizmos).
 
 static const NLMISC::CClassId CLASSID_POSITION_XYZ(0x118f7e02, 0xffee238a);
 static const NLMISC::CClassId CLASSID_SCALE_XYZ(0x118f7c01, 0xfeee238b);
 static const NLMISC::CClassId CLASSID_EULER_XYZ(0x00002012, 0x00000000);
 
-static float componentAt0(CSceneClass *ctrl, uint i, float def)
+// The super classes of the objects of a light and of a camera
+static const TSClassId SCLASS_OBJECT_CAMERA = 0x00000020;
+static const TSClassId SCLASS_OBJECT_LIGHT = 0x00000030;
+
+// What a reading is asked for: the mode, and where its gaps go (NULL: the old once-per-class warning)
+struct SReadCtx
 {
-	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(ctrl);
-	CSceneClass *sub = rm && i < rm->nbReferences() ? dynamic_cast<CSceneClass *>(rm->getReference(i)) : nullptr;
-	if (sub && !dynamic_cast<CControlKeyFramerBase *>(sub))
+	TKeyValue Mode;
+	std::vector<STransformGap> *Gaps;
+};
+
+static STransformGap makeGap(STransformGap::TKind kind, CSceneClass *ctrl)
+{
+	STransformGap gap;
+	gap.Kind = kind;
+	if (ctrl)
 	{
-		fprintf(stderr, "WARNING: controller (0x%08x, 0x%08x) under a component controller not supported; default "
-		        "used\n", sub->classDesc()->classId().a(), sub->classDesc()->classId().b());
-		return def;
+		gap.ClassId = ctrl->classDesc()->classId();
+		gap.ClassName = ucstring(ctrl->classDesc()->displayName()).toUtf8();
 	}
-	return sub ? floatValueAt0(sub, def) : def;
+	return gap;
 }
 
 static void warnController(CSceneClass *ctrl, const char *what)
@@ -83,6 +96,50 @@ static void warnController(CSceneClass *ctrl, const char *what)
 	const NLMISC::CClassId cid = ctrl->classDesc()->classId();
 	if (s_Warned.insert(cid).second)
 		fprintf(stderr, "WARNING: %s controller (0x%08x, 0x%08x) not supported; default used\n", what, cid.a(), cid.b());
+}
+
+// A controller that is read as nothing: its gap, or without a node to say it for the once-per-class warning
+static void notRead(const SReadCtx &c, STransformGap::TKind kind, CSceneClass *ctrl, const char *what)
+{
+	if (c.Gaps)
+		c.Gaps->push_back(makeGap(kind, ctrl));
+	else
+		warnController(ctrl, what);
+}
+
+// The component i (0, 1, 2) of an XYZ controller: the value of the key controller below it in the mode, else def
+static float componentValue(CSceneClass *ctrl, uint i, float def, const SReadCtx &c, STransformGap::TKind part)
+{
+	CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(ctrl);
+	CSceneClass *sub = rm && i < rm->nbReferences() ? dynamic_cast<CSceneClass *>(rm->getReference(i)) : nullptr;
+	if (!sub)
+		return def;
+	CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(sub);
+	if (!kf)
+	{
+		if (c.Gaps)
+		{
+			STransformGap gap = makeGap(STransformGap::Component, ctrl);
+			gap.Part = part;
+			gap.Index = i;
+			gap.ComponentClassId = sub->classDesc()->classId();
+			gap.ComponentClassName = ucstring(sub->classDesc()->displayName()).toUtf8();
+			c.Gaps->push_back(gap);
+		}
+		else
+		{
+			fprintf(stderr, "WARNING: controller (0x%08x, 0x%08x) under a component controller not supported; default "
+			                "used\n",
+			    sub->classDesc()->classId().a(), sub->classDesc()->classId().b());
+		}
+		return def;
+	}
+	float v = def;
+	if (c.Mode == KeyValueStored)
+		kf->floatStoredValue(v);
+	else
+		kf->floatValueAt0(v);
+	return v;
 }
 
 // The quaternion whose quatToMatrix3 is the rotation part of m.
@@ -125,34 +182,56 @@ static QuatM rotationToQuat(const Matrix3M &m)
 	return q;
 }
 
-Point3M posValueAt0(CSceneClass *ctrl)
+static Point3M readPos(CSceneClass *ctrl, const SReadCtx &c)
 {
 	Point3M p = { 0.0f, 0.0f, 0.0f };
 	if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl))
 	{
 		float v[3];
-		if (kf->posValueAt0(v)) { p.x = v[0]; p.y = v[1]; p.z = v[2]; }
+		if (c.Mode == KeyValueStored ? kf->posStoredValue(v) : kf->posValueAt0(v))
+		{
+			p.x = v[0];
+			p.y = v[1];
+			p.z = v[2];
+		}
+		else if (c.Gaps)
+		{
+			c.Gaps->push_back(makeGap(STransformGap::Position, ctrl));
+		}
 	}
 	else if (ctrl && ctrl->classDesc()->classId() == CLASSID_POSITION_XYZ)
 	{
-		p.x = componentAt0(ctrl, 0, 0.0f);
-		p.y = componentAt0(ctrl, 1, 0.0f);
-		p.z = componentAt0(ctrl, 2, 0.0f);
+		p.x = componentValue(ctrl, 0, 0.0f, c, STransformGap::Position);
+		p.y = componentValue(ctrl, 1, 0.0f, c, STransformGap::Position);
+		p.z = componentValue(ctrl, 2, 0.0f, c, STransformGap::Position);
 	}
 	else if (ctrl)
 	{
-		warnController(ctrl, "position");
+		notRead(c, STransformGap::Position, ctrl, "position");
 	}
 	return p;
 }
 
-QuatM rotValueAt0(CSceneClass *ctrl)
+// read: the rotation is the value of a controller, not the identity of a gap or of a slot without controller
+static QuatM readRot(CSceneClass *ctrl, const SReadCtx &c, bool &read)
 {
 	QuatM q = { 0.0f, 0.0f, 0.0f, 1.0f };
+	read = false;
 	if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl))
 	{
 		float v[4];
-		if (kf->rotValueAt0(v)) { q.x = v[0]; q.y = v[1]; q.z = v[2]; q.w = v[3]; }
+		if (c.Mode == KeyValueStored ? kf->rotStoredValue(v) : kf->rotValueAt0(v))
+		{
+			q.x = v[0];
+			q.y = v[1];
+			q.z = v[2];
+			q.w = v[3];
+			read = true;
+		}
+		else if (c.Gaps)
+		{
+			c.Gaps->push_back(makeGap(STransformGap::Rotation, ctrl));
+		}
 	}
 	else if (ctrl && ctrl->classDesc()->classId() == CLASSID_EULER_XYZ)
 	{
@@ -175,24 +254,35 @@ QuatM rotValueAt0(CSceneClass *ctrl)
 		const sint32 order = stored % 100;
 		if (stored < 0 || order > 8)
 		{
-			fprintf(stderr, "WARNING: Euler rotation controller with axis order %i not supported; no rotation used\n",
-			        (int)stored);
+			if (c.Gaps)
+			{
+				STransformGap gap = makeGap(STransformGap::EulerOrder, ctrl);
+				gap.AxisOrder = stored;
+				c.Gaps->push_back(gap);
+			}
+			else
+			{
+				fprintf(stderr, "WARNING: Euler rotation controller with axis order %i not supported; no rotation used\n",
+				    (int)stored);
+			}
 			return q;
 		}
-		const float ang[3] = { componentAt0(ctrl, 0, 0.0f), componentAt0(ctrl, 1, 0.0f), componentAt0(ctrl, 2, 0.0f) };
+		const float ang[3] = { componentValue(ctrl, 0, 0.0f, c, STransformGap::Rotation), componentValue(ctrl, 1, 0.0f, c, STransformGap::Rotation),
+			componentValue(ctrl, 2, 0.0f, c, STransformGap::Rotation) };
 		Matrix3M m = Matrix3M::identity();
 		for (int i = 0; i < 3; ++i)
 			m = rotateAxisM3(m, s_Orders[order][i], perAxis && order < 6 ? ang[s_Orders[order][i]] : ang[i]);
 		q = rotationToQuat(m);
+		read = true;
 	}
 	else if (ctrl)
 	{
-		warnController(ctrl, "rotation");
+		notRead(c, STransformGap::Rotation, ctrl, "rotation");
 	}
 	return q;
 }
 
-ScaleValueM scaleValueAt0(CSceneClass *ctrl)
+static ScaleValueM readScale(CSceneClass *ctrl, const SReadCtx &c)
 {
 	ScaleValueM s;
 	s.s.x = s.s.y = s.s.z = 1.0f;
@@ -201,24 +291,66 @@ ScaleValueM scaleValueAt0(CSceneClass *ctrl)
 	if (CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl))
 	{
 		float v[7];
-		if (kf->scaleValueAt0(v))
+		if (c.Mode == KeyValueStored ? kf->scaleStoredValue(v) : kf->scaleValueAt0(v))
 		{
 			s.s.x = v[0]; s.s.y = v[1]; s.s.z = v[2];
 			s.q.x = v[3]; s.q.y = v[4]; s.q.z = v[5]; s.q.w = v[6];
+		}
+		else if (c.Gaps)
+		{
+			c.Gaps->push_back(makeGap(STransformGap::Scale, ctrl));
 		}
 	}
 	else if (ctrl && ctrl->classDesc()->classId() == CLASSID_SCALE_XYZ)
 	{
 		// the scale axis stays the identity
-		s.s.x = componentAt0(ctrl, 0, 1.0f);
-		s.s.y = componentAt0(ctrl, 1, 1.0f);
-		s.s.z = componentAt0(ctrl, 2, 1.0f);
+		s.s.x = componentValue(ctrl, 0, 1.0f, c, STransformGap::Scale);
+		s.s.y = componentValue(ctrl, 1, 1.0f, c, STransformGap::Scale);
+		s.s.z = componentValue(ctrl, 2, 1.0f, c, STransformGap::Scale);
 	}
 	else if (ctrl)
 	{
-		warnController(ctrl, "scale");
+		notRead(c, STransformGap::Scale, ctrl, "scale");
 	}
 	return s;
+}
+
+Point3M posValueAt0(CSceneClass *ctrl)
+{
+	SReadCtx c = { KeyValueAt0, nullptr };
+	return readPos(ctrl, c);
+}
+
+QuatM rotValueAt0(CSceneClass *ctrl)
+{
+	SReadCtx c = { KeyValueAt0, nullptr };
+	bool read;
+	return readRot(ctrl, c, read);
+}
+
+ScaleValueM scaleValueAt0(CSceneClass *ctrl)
+{
+	SReadCtx c = { KeyValueAt0, nullptr };
+	return readScale(ctrl, c);
+}
+
+Point3M posValue(CSceneClass *ctrl, TKeyValue keyValue, std::vector<STransformGap> &gaps)
+{
+	SReadCtx c = { keyValue, &gaps };
+	return readPos(ctrl, c);
+}
+
+QuatM rotValue(CSceneClass *ctrl, TKeyValue keyValue, std::vector<STransformGap> &gaps)
+{
+	SReadCtx c = { keyValue, &gaps };
+	bool read;
+	return readRot(ctrl, c, read);
+}
+
+ScaleValueM scaleValue(CSceneClass *ctrl, TKeyValue keyValue, std::vector<STransformGap> &gaps)
+{
+	SReadCtx c = { keyValue, &gaps };
+	return readScale(ctrl, c);
 }
 
 float floatValueAt0(CSceneClass *ctrl, float def)
@@ -258,7 +390,108 @@ bool readObjectOffset(INode *node, Point3M &pos, QuatM &rot, ScaleValueM &scale)
 }
 
 // ---------------------------------------------------------------------------------------------
-// Node transforms.
+// The transform of a node.
+
+std::string transformGapWhat(const STransformGap &gap)
+{
+	const unsigned a = gap.ClassId.a(), b = gap.ClassId.b();
+	switch (gap.Kind)
+	{
+	case STransformGap::Transform:
+		return NLMISC::toString("its transform controller %s (0x%08x, 0x%08x) is not read; no position, rotation or scale used",
+		    gap.ClassName.c_str(), a, b);
+	case STransformGap::Position:
+		return NLMISC::toString("its position controller %s (0x%08x, 0x%08x) is not read; no position used", gap.ClassName.c_str(), a, b);
+	case STransformGap::Rotation:
+		return NLMISC::toString("its rotation controller %s (0x%08x, 0x%08x) is not read; no rotation used", gap.ClassName.c_str(), a, b);
+	case STransformGap::Scale:
+		return NLMISC::toString("its scale controller %s (0x%08x, 0x%08x) is not read; scale 1 used", gap.ClassName.c_str(), a, b);
+	case STransformGap::Component: {
+		const char *part = gap.Part == STransformGap::Position ? "position" : (gap.Part == STransformGap::Rotation ? "rotation" : "scale");
+		const char *used = gap.Part == STransformGap::Scale ? "1" : "0";
+		return NLMISC::toString("component %u of its %s controller %s (0x%08x, 0x%08x) is a %s (0x%08x, 0x%08x), which is not read; %s used",
+		    (unsigned)gap.Index, part, gap.ClassName.c_str(), a, b, gap.ComponentClassName.c_str(), (unsigned)gap.ComponentClassId.a(),
+		    (unsigned)gap.ComponentClassId.b(), used);
+	}
+	case STransformGap::EulerOrder:
+		return NLMISC::toString("its rotation controller %s (0x%08x, 0x%08x) has the axis order %d, which is not read; no rotation used",
+		    gap.ClassName.c_str(), a, b, (int)gap.AxisOrder);
+	case STransformGap::LookAtRotation:
+		return "its rotation follows the target of its Look At controller and is not evaluated; no rotation used";
+	}
+	return std::string();
+}
+
+std::string transformGapText(const STransformGap &gap)
+{
+	return "node '" + gap.Node + "': " + transformGapWhat(gap);
+}
+
+void sayTransformGaps(const std::vector<STransformGap> &gaps, ITransformGapSink *sink)
+{
+	static std::set<std::string> s_Said;
+	for (size_t i = 0; i < gaps.size(); ++i)
+	{
+		if (sink)
+		{
+			sink->transformGap(gaps[i]);
+			continue;
+		}
+		const std::string text = transformGapText(gaps[i]);
+		if (s_Said.insert(text).second)
+			fprintf(stderr, "WARNING: %s\n", text.c_str());
+	}
+}
+
+void localPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STransformGap> &gaps)
+{
+	prs = SLocalPRS();
+	prs.Pos.x = prs.Pos.y = prs.Pos.z = 0.0f;
+	prs.Rot.x = prs.Rot.y = prs.Rot.z = 0.0f;
+	prs.Rot.w = 1.0f;
+	prs.Scale.s.x = prs.Scale.s.y = prs.Scale.s.z = 1.0f;
+	prs.Scale.q.x = prs.Scale.q.y = prs.Scale.q.z = 0.0f;
+	prs.Scale.q.w = 1.0f;
+	if (!node)
+		return;
+
+	const size_t first = gaps.size();
+	SReadCtx c = { keyValue, &gaps };
+	CReferenceMaker *tm = dynamic_cast<CReferenceMaker *>(node->getReference(0));
+	if (CControlPRS *ctrl = dynamic_cast<CControlPRS *>(tm))
+	{
+		prs.Pos = readPos(dynamic_cast<CSceneClass *>(ctrl->positionController()), c);
+		prs.Rot = readRot(dynamic_cast<CSceneClass *>(ctrl->rotationController()), c, prs.RotRead);
+		prs.Scale = readScale(dynamic_cast<CSceneClass *>(ctrl->scaleController()), c);
+	}
+	else if (CControlLookAt *la = dynamic_cast<CControlLookAt *>(tm))
+	{
+		// Look At (target lights/cameras): the position of its reference 1 and the scale of its reference 3; the
+		// rotation is computed from the target node, which is not evaluated
+		prs.LookAt = true;
+		prs.Pos = readPos(dynamic_cast<CSceneClass *>(la->positionController()), c);
+		prs.Scale = readScale(dynamic_cast<CSceneClass *>(la->scaleController()), c);
+		gaps.push_back(makeGap(STransformGap::LookAtRotation, dynamic_cast<CSceneClass *>(la)));
+	}
+	else if (CSceneClass *tmsc = dynamic_cast<CSceneClass *>(tm))
+	{
+		gaps.push_back(makeGap(STransformGap::Transform, tmsc));
+	}
+
+	const std::string name = ucstring(node->userName()).toUtf8();
+	for (size_t i = first; i < gaps.size(); ++i)
+		gaps[i].Node = name;
+}
+
+// Whether the object of the node is a light or a camera: their exports take the direction from the target node
+static bool isLightOrCamera(INode *node)
+{
+	CSceneClass *obj = dynamic_cast<CSceneClass *>(node->getReference(1));
+	if (!obj)
+		return false;
+	const TSClassId sc = obj->classDesc()->superClassId();
+	return sc == SCLASS_OBJECT_LIGHT || sc == SCLASS_OBJECT_CAMERA;
+}
 
 Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 {
@@ -267,33 +500,34 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 	std::map<INode *, Matrix3M>::iterator it = cache.TM.find(node);
 	if (it != cache.TM.end()) return it->second;
 
-	Point3M pos = { 0.0f, 0.0f, 0.0f };
-	QuatM rot = { 0.0f, 0.0f, 0.0f, 1.0f };
-	ScaleValueM scale;
-	scale.s.x = scale.s.y = scale.s.z = 1.0f;
-	scale.q.x = scale.q.y = scale.q.z = 0.0f;
-	scale.q.w = 1.0f;
+	SLocalPRS prs;
+	std::vector<STransformGap> gaps;
+	localPRS(node, KeyValueAt0, prs, gaps);
+	if (prs.LookAt)
+	{
+		// the node of a Look At controller is placed by its position alone: its rotation and its scale are left out
+		prs.Rot.x = prs.Rot.y = prs.Rot.z = 0.0f;
+		prs.Rot.w = 1.0f;
+		prs.Scale.s.x = prs.Scale.s.y = prs.Scale.s.z = 1.0f;
+		prs.Scale.q.x = prs.Scale.q.y = prs.Scale.q.z = 0.0f;
+		prs.Scale.q.w = 1.0f;
+	}
+	if (!gaps.empty())
+	{
+		// the direction of a light or a camera comes from its target
+		const bool targeted = isLightOrCamera(node);
+		std::vector<STransformGap> said;
+		for (size_t i = 0; i < gaps.size(); ++i)
+			if (gaps[i].Kind != STransformGap::LookAtRotation || !targeted)
+				said.push_back(gaps[i]);
+		if (!said.empty())
+		{
+			sayTransformGaps(said, cache.Sink);
+			cache.Gaps[node] = said;
+		}
+	}
 
-	CReferenceMaker *tm = dynamic_cast<CReferenceMaker *>(node->getReference(0));
-	if (CControlPRS *prs = dynamic_cast<CControlPRS *>(tm))
-	{
-		pos = posValueAt0(dynamic_cast<CSceneClass *>(prs->positionController()));
-		rot = rotValueAt0(dynamic_cast<CSceneClass *>(prs->rotationController()));
-		scale = scaleValueAt0(dynamic_cast<CSceneClass *>(prs->scaleController()));
-	}
-	else if (CControlLookAt *la = dynamic_cast<CControlLookAt *>(tm))
-	{
-		// LookAt (target lights/cameras): position from ref 1; rotation is target-computed and not
-		// needed for the current consumers (identity rotation part).
-		pos = posValueAt0(dynamic_cast<CSceneClass *>(la->positionController()));
-	}
-	else if (CSceneClass *tmsc = dynamic_cast<CSceneClass *>(tm))
-	{
-		fprintf(stderr, "WARNING: node '%s' TM controller %s is not PRS; identity local TM used\n",
-		        ucstring(node->userName()).toUtf8().c_str(), tmsc->classDesc()->classId().toString().c_str());
-	}
-
-	Matrix3M local = composePRS(pos, rot, scale);
+	Matrix3M local = composePRS(prs.Pos, prs.Rot, prs.Scale);
 	Matrix3M world = local * getNodeTM(node->parent(), cache);
 	cache.TM[node] = world;
 	return world;

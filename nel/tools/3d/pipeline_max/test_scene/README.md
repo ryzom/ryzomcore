@@ -63,7 +63,7 @@ below are what the file is meant to make the tools say; any other line is a chan
 | `pipeline_max_export_ig` | 0 | `TestScene.ig` | none |
 | `pipeline_max_export_cmb` | 0 | `TestScene.cmb`, `unknown_ig.cmb` (the collision mesh outside any group) | none |
 | `pipeline_max_export_pacs_prim` | 0 | `test_scene.pacs_prim` | `PACS primitive 'pacs_cyl_anim': its size is animated; the size at tick 0 is exported` |
-| `pipeline_max_export_gltf` | 0 | `test_scene.gltf`, `.bin` | the shape export's lines, and: `LOD slave 'lod_shared_l1' claimed by multiple parents`; `node 'dummy_link' TM controller ... is not PRS; identity local TM used`; `the entry 1423062999 ... is carried as it is stored (nel_props_raw)`; the anim export's line; `SKIP gltf 'wave_a'` and `'wave_plain'`; the PACS line |
+| `pipeline_max_export_gltf` | 0 | `test_scene.gltf`, `.bin` | the shape export's lines, and: `LOD slave 'lod_shared_l1' claimed by multiple parents`; `node 'dummy_link': its transform controller Link Constraint (0x873fe764, 0xaabe8601) is not read; no position, rotation or scale used`; `the entry 1423062999 ... is carried as it is stored (nel_props_raw)`; the anim export's line; `SKIP gltf 'wave_a'` and `'wave_plain'`; the PACS line |
 | `mesh_export` (from the glTF) | 0 | the same 179 outputs | the two ASSET ERRORs; the `lod_missing_lister` line |
 | `pipeline_max_export_zone`, direct | 0 | `test_scene.zone` (the brick `1_AA`) | none |
 | `pipeline_max_export_zone --ligo`, on copies named `zonematerial-test-1_aa.max` and `zonespecial-test.max` | 0 | `.zone` and `.ligozone` of the brick | none |

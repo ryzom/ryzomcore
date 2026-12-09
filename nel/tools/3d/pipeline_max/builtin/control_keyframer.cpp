@@ -313,6 +313,11 @@ bool CControlKeyFramerBase::floatValueAt0(float &out) const
 			return true;
 		}
 	}
+	return floatStoredValue(out);
+}
+
+bool CControlKeyFramerBase::floatStoredValue(float &out) const
+{
 	uint sz = 0;
 	const uint8 *d = defaultValue(sz);
 	if (d && sz >= 4) { memcpy(&out, d, 4); return true; }
@@ -350,6 +355,11 @@ bool CControlKeyFramerBase::posValueAt0(float out[3]) const
 			return true;
 		}
 	}
+	return posStoredValue(out);
+}
+
+bool CControlKeyFramerBase::posStoredValue(float out[3]) const
+{
 	uint sz = 0;
 	const uint8 *d = defaultValue(sz);
 	if (d && sz >= 12) { memcpy(out, d, 12); return true; }
@@ -374,6 +384,11 @@ bool CControlKeyFramerBase::rotValueAt0(float out[4]) const
 			return true;
 		}
 	}
+	return rotStoredValue(out);
+}
+
+bool CControlKeyFramerBase::rotStoredValue(float out[4]) const
+{
 	uint sz = 0;
 	const uint8 *d = defaultValue(sz);
 	if (d && sz >= 16) { memcpy(out, d, 16); return true; }
@@ -382,9 +397,6 @@ bool CControlKeyFramerBase::rotValueAt0(float out[4]) const
 
 bool CControlKeyFramerBase::scaleValueAt0(float out[7]) const
 {
-	// identity default
-	out[0] = out[1] = out[2] = 1.0f;
-	out[3] = out[4] = out[5] = 0.0f; out[6] = 1.0f;
 	if (keyCount())
 	{
 		bool l; float f;
@@ -407,6 +419,15 @@ bool CControlKeyFramerBase::scaleValueAt0(float out[7]) const
 			return true;
 		}
 	}
+	return scaleStoredValue(out);
+}
+
+bool CControlKeyFramerBase::scaleStoredValue(float out[7]) const
+{
+	// identity default
+	out[0] = out[1] = out[2] = 1.0f;
+	out[3] = out[4] = out[5] = 0.0f;
+	out[6] = 1.0f;
 	uint sz = 0;
 	const uint8 *d = defaultValue(sz);
 	if (d && sz >= 28) { memcpy(out, d, 12); memcpy(out + 3, d + 12, 16); return true; }
