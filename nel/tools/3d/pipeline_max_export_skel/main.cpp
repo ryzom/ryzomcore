@@ -10,10 +10,15 @@
 // Reads Bip01, walks children in scene order, and emits the .skel binary in the same format
 // NeL's CShapeStream + CSkeletonShape + CBoneBase produce (including skeleton LODs built from
 // the NEL3D_APPDATA_BONE_LOD_DISTANCE AppData, same algorithm as CSkeletonShape::build).
-// Non-biped bones take their local transforms from the PRS controller's Bezier Position /
-// TCB Rotation / Bezier Scale sub-controllers (default values at chunks 0x2503/0x2504/0x2505);
-// biped bones are reconstructed from the figure-mode records on their Biped (0x9155) system
-// object (see the reconstruction section below and pipeline_max_design.md).
+// Non-biped bones take their local transforms from the common reader of a node's transform
+// (MAXSCENE::localPRS) in its stored-value mode: the value a key controller of the position, rotation and
+// scale stores of its own (the value the modelling program holds of it at the time the file was saved at,
+// which is what the reference export evaluates), and the components of a Position XYZ, Euler XYZ or
+// Scale XYZ controller in the same way. What the reader does not read (a controller of another class, the
+// rotation toward the target of a Look At node) is said as a warning per node and controller, with the
+// value the walk uses for it; no skeleton is refused for it. Biped bones are reconstructed from the
+// figure-mode records on their Biped (0x9155) system object (see the reconstruction section below and
+// pipeline_max_design.md).
 
 #include <nel/misc/cmd_args.h>
 #include <nel/misc/types_nl.h>
@@ -601,6 +606,7 @@ int pmbExportSkelForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 		return -1;
 	}
 	if (bones.empty()) return 3;
+	sayBoneGaps(bones);
 
 	try
 	{
@@ -710,6 +716,7 @@ int main(int argc, char **argv)
 		}
 	}
 
+	sayBoneGaps(bones);
 	std::cout << "Extracted " << bones.size() << " bones from " << maxFile << "\n";
 	for (size_t i = 0; i < bones.size() && i < 10; ++i)
 	{

@@ -402,6 +402,29 @@ TEST(CUTMaxTransformReader, TheTestSceneNodesAreReadAndTheGapsAreSaid)
 	freeLoaded(lm);
 }
 
+#ifdef PMB_SKEL_EXPORTER
+// The camera of an animation file hangs on the skeleton's tree with a Look At controller, whose rotation the reader does
+// not evaluate: the skeleton tool says so for the node, once, and writes the skeleton
+TEST(CUTMaxTransformReader, ALookAtNodeOfASkeletonIsSaidAndTheSkeletonIsWritten)
+{
+	const char *graphics = getenv("NEL_GRAPHICS_DIR");
+	if (!graphics || !*graphics)
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set";
+	const std::string source = std::string(graphics) + "/stuff/fyros/agents/actors/male/animation/anims/fy_hom_first_pioche_ramasse.max";
+	if (!NLMISC::CFile::fileExists(source))
+		GTEST_SKIP() << source << " is not in the graphics folder";
+	NLUTPIPELINE::CScratchDir scratch("transform_reader_skel");
+	const std::string skel = scratch.dir() + "pioche.skel";
+	std::string output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_SKEL_EXPORTER, "\"" + source + "\" \"" + skel + "\"", output)) << output;
+	EXPECT_TRUE(NLMISC::CFile::fileExists(skel)) << output;
+	const std::string said = "WARNING: node 'Camera01': its rotation follows the target of its Look At controller and is not evaluated; no rotation used";
+	const size_t first = output.find(said);
+	ASSERT_NE(first, std::string::npos) << output;
+	EXPECT_EQ(output.find(said, first + 1), std::string::npos) << "once: " << output;
+}
+#endif
+
 #ifdef PMB_ZONE_EXPORTER
 // The brick of the test scene stands at (400, 400, 0) by the Position XYZ of its node: the zone the tool writes is
 // there, where it was written at the origin when the zone export read its own copy of the transform

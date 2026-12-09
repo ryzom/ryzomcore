@@ -418,6 +418,8 @@ std::string transformGapWhat(const STransformGap &gap)
 		    gap.ClassName.c_str(), a, b, (int)gap.AxisOrder);
 	case STransformGap::LookAtRotation:
 		return "its rotation follows the target of its Look At controller and is not evaluated; no rotation used";
+	case STransformGap::Footsteps:
+		return "the transform of a biped's footsteps is not read; the node is placed at its COM";
 	}
 	return std::string();
 }

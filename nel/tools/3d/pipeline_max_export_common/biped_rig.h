@@ -48,6 +48,8 @@
 #include "../pipeline_max/builtin/node_impl.h"
 #include "../pipeline_max/builtin/reference_maker.h"
 
+#include "max_scene.h"
+
 namespace PMAX_RIG {
 
 struct Bone
@@ -73,6 +75,8 @@ struct Bone
 	// World transform at figure time (float path; set by walkNode) — the anim evaluator derives
 	// its attach offsets and link lengths from these.
 	NLMISC::CMatrix WorldTM;
+	// What the reader did not read of the transform of the node (getLocalTransform), with the value the walk used
+	std::vector<MAXSCENE::STransformGap> Gaps;
 };
 
 // Row-major 4x4 double matrix for accumulate-in-double mode.
@@ -369,15 +373,25 @@ extern const float BIPED_EPS_TWIST;
 
 // Chunk access + node helpers
 PIPELINE::MAX::IStorageObject *findChunkAnywhere(PIPELINE::MAX::CSceneClass *sc, uint16 id);
-bool readCtrlDefault(PIPELINE::MAX::CSceneClass *sc, uint16 chunkId, void *dst, size_t nBytes);
 bool isBipedBoneNode(PIPELINE::MAX::BUILTIN::INode *node);
 bool isBipedComNode(PIPELINE::MAX::BUILTIN::INode *node);
 PIPELINE::MAX::CSceneClass *bipedSystemOfCtrl(PIPELINE::MAX::BUILTIN::CReferenceMaker *tmCtrl);
 bool readBipDrivenIdLink(PIPELINE::MAX::BUILTIN::INode *node, uint32 &boneId, uint32 &linkIdx);
 NLMISC::CVector readNodeBoneDimensions(PIPELINE::MAX::BUILTIN::INode *node);
 float getNodeScriptAppDataFloat(PIPELINE::MAX::BUILTIN::INode *node, uint32 subId, float def);
-void getLocalTransform(PIPELINE::MAX::BUILTIN::CReferenceMaker *tmCtrl,
-                       NLMISC::CVector &pos, NLMISC::CQuat &rot, NLMISC::CVector &scale);
+// The footsteps node of a biped (the class of its transform controller): the biped reconstruction places it
+bool isBipedFootstepsNode(PIPELINE::MAX::BUILTIN::INode *node);
+// The local transform of a node as the skeleton export takes it: the common reader (MAXSCENE::localPRS) in its
+// stored-value mode, as the reference export evaluates a skeleton at the time its file was saved at (for the 22 breast and
+// wrist bones of 19 skeleton files the value at tick 0 and the stored value differ by up to 1.4, and the reference
+// holds the stored value). The rotation is in the convention of a NeL quat (inverted). What the reader did not read is
+// appended to gaps (none is said here: the callers say them once, sayBoneGaps). The controllers of the biped itself
+// (BipDriven, the COM's, the footsteps') are the biped reconstruction's: the footsteps node gives the identity here, as
+// the walk places it on the ground; the others go to the reader as any controller it does not read.
+void getLocalTransform(PIPELINE::MAX::BUILTIN::INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, NLMISC::CVector &scale,
+    std::vector<MAXSCENE::STransformGap> *gaps);
+// Says what the reader did not read of the bones of a walk, once per node and controller (MAXSCENE::sayTransformGaps)
+void sayBoneGaps(const std::vector<Bone> &bones);
 NLMISC::CMatrix makeLocalTM(const NLMISC::CVector &pos, const NLMISC::CQuat &rot, const NLMISC::CVector &scale);
 std::vector<PIPELINE::MAX::BUILTIN::INode *> orderedChildrenOf(PIPELINE::MAX::BUILTIN::INode *parent, PIPELINE::MAX::CSceneClassContainer *ssc);
 

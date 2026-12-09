@@ -1139,6 +1139,7 @@ static bool sampleBipedSubtree(INode &root, CSceneClassContainer *ssc, SBipedSam
 	NLMISC::CMatrix rootMat; rootMat.identity();
 	walkNode(&root, -1, rootMat, ssc, bones, nameSet);
 	patchFootstepsGround(bones);
+	sayBoneGaps(bones);
 
 	std::map<INode *, size_t> boneOf;
 	for (size_t i = 0; i < bones.size(); ++i)
@@ -1444,6 +1445,7 @@ static int dumpBipedSamples(INode &root, CSceneClassContainer *ssc, const char *
 	NLMISC::CMatrix rootMat; rootMat.identity();
 	walkNode(&root, -1, rootMat, ssc, bones, nameSet);
 	patchFootstepsGround(bones);
+	sayBoneGaps(bones);
 	std::map<INode *, size_t> boneOf;
 	for (size_t i = 0; i < bones.size(); ++i)
 		if (bones[i].Node) boneOf[bones[i].Node] = i;

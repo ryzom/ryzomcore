@@ -115,7 +115,10 @@ struct STransformGap
 		// The Euler XYZ rotation controller has an axis order the reader does not know
 		EulerOrder,
 		// The rotation of a Look At node follows its target node, which the reader does not evaluate
-		LookAtRotation
+		LookAtRotation,
+		// The transform of the footsteps node of a biped is not read: the converter places the node at its COM (said by the
+		// converter, which does not hand the node to the reader)
+		Footsteps
 	};
 
 	TKind Kind;

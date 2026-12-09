@@ -78,33 +78,6 @@ IStorageObject *findChunkAnywhere(CSceneClass *sc, uint16 id)
 	return nullptr;
 }
 
-// Read a controller's default-value chunk (0x2503 pos CVector / 0x2504 rot CQuat / 0x2505 scale
-// CVector+CQuat) through the typed keyframer (CControlKeyFramerBase claims the default-value
-// chunk out of the orphan list). No raw-chunk fallback: the corpus-wide 0x9008 sub-controller
-// inventory (design doc §10j-dix) established that no non-keyframer controller carries any of
-// those chunks, so the historical raw orphan scan here never fired.
-bool readCtrlDefault(CSceneClass *sc, uint16 chunkId, void *dst, size_t nBytes)
-{
-	(void)chunkId;
-	PIPELINE::MAX::BUILTIN::CControlKeyFramerBase *ctrl = dynamic_cast<PIPELINE::MAX::BUILTIN::CControlKeyFramerBase *>(sc);
-	if (ctrl)
-	{
-		uint size = 0;
-		const uint8 *data = ctrl->defaultValue(size);
-		if (data && size >= nBytes)
-		{
-			memcpy(dst, data, nBytes);
-			return true;
-		}
-	}
-	return false;
-}
-
-// PRS controller chunk ids (super 0x900b/c/d Bezier variants)
-#define CHUNK_BEZIER_POS_VALUE 0x2503 // CVector
-#define CHUNK_TCB_QUAT_VALUE   0x2504 // CQuat
-#define CHUNK_BEZIER_SCALE_VALUE 0x2505 // CVector + CQuat (28 bytes) — take first CVector
-
 // Node-level chunks (on every CNodeImpl, orphaned):
 //   0x096a  12 bytes  CVector — pivot-like offset; observed all-zero on biped bones and small
 //                                garbage-looking values on non-biped roots. Not used.
@@ -185,27 +158,33 @@ bool readBipDrivenIdLink(INode *node, uint32 &boneId, uint32 &linkIdx)
 	return true;
 }
 
-void getLocalTransform(CReferenceMaker *tmCtrl,
-                              NLMISC::CVector &pos, NLMISC::CQuat &rot, NLMISC::CVector &scale)
+// The footsteps controller of a biped: class 0x3011
+static const NLMISC::CClassId CLASSID_BIPED_FOOTSTEPS_CTRL(0x00003011, 0x00000000);
+
+bool isBipedFootstepsNode(INode *node)
+{
+	CSceneClass *tmsc = node ? dynamic_cast<CSceneClass *>(node->getReference(0)) : nullptr;
+	return tmsc && tmsc->classDesc()->classId() == CLASSID_BIPED_FOOTSTEPS_CTRL;
+}
+
+void getLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, NLMISC::CVector &scale,
+    std::vector<MAXSCENE::STransformGap> *gaps)
 {
 	pos = NLMISC::CVector::Null;
 	rot = NLMISC::CQuat::Identity;
 	scale = NLMISC::CVector(1, 1, 1);
 
-	if (!tmCtrl) return;
-	if (tmCtrl->nbReferences() < 3) return;
+	if (!node) return;
+	// the footsteps are placed by the walk, at the ground: the identity local transform it starts from is no gap
+	if (isBipedFootstepsNode(node)) return;
 
-	CReferenceMaker *posCtrl = tmCtrl->getReference(0);
-	CReferenceMaker *rotCtrl = tmCtrl->getReference(1);
-	CReferenceMaker *scaleCtrl = tmCtrl->getReference(2);
-
-	CSceneClass *posSc = dynamic_cast<CSceneClass *>(posCtrl);
-	CSceneClass *rotSc = dynamic_cast<CSceneClass *>(rotCtrl);
-	CSceneClass *scaleSc = dynamic_cast<CSceneClass *>(scaleCtrl);
-
-	if (posSc) readCtrlDefault(posSc, CHUNK_BEZIER_POS_VALUE, &pos, 12);
-	if (rotSc && readCtrlDefault(rotSc, CHUNK_TCB_QUAT_VALUE, &rot, 16))
+	MAXSCENE::SLocalPRS prs;
+	std::vector<MAXSCENE::STransformGap> found;
+	MAXSCENE::localPRS(node, MAXSCENE::KeyValueStored, prs, found);
+	pos.set(prs.Pos.x, prs.Pos.y, prs.Pos.z);
+	if (prs.RotRead)
 	{
+		rot.set(prs.Rot.x, prs.Rot.y, prs.Rot.z, prs.Rot.w);
 		// Max stores rotation-controller values in the inverse convention relative to the node
 		// TM rotation (the reference exporter never hit this because it read GetNodeTM matrices,
 		// not controller values). Without this, every non-180deg/non-identity PRS rotation in the
@@ -213,7 +192,14 @@ void getLocalTransform(CReferenceMaker *tmCtrl,
 		// identity rotations are self-conjugate, which is why they matched either way.
 		rot.invert();
 	}
-	if (scaleSc) readCtrlDefault(scaleSc, CHUNK_BEZIER_SCALE_VALUE, &scale, 12);
+	scale = NLMISC::CVector(prs.Scale.s.x, prs.Scale.s.y, prs.Scale.s.z);
+	if (gaps) gaps->insert(gaps->end(), found.begin(), found.end());
+}
+
+void sayBoneGaps(const std::vector<Bone> &bones)
+{
+	for (size_t i = 0; i < bones.size(); ++i)
+		MAXSCENE::sayTransformGaps(bones[i].Gaps, nullptr);
 }
 
 // Biped plugin internal bone-id constants — 0-based, one less than the MaxScript-facing IDs in
@@ -1520,12 +1506,12 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 		}
 		else
 		{
-			getLocalTransform(tmCtrl, realPos, realRot, realScale);
+			getLocalTransform(node, realPos, realRot, realScale, &b.Gaps);
 		}
 	}
 	else
 	{
-		getLocalTransform(tmCtrl, realPos, realRot, realScale);
+		getLocalTransform(node, realPos, realRot, realScale, &b.Gaps);
 		// PRS children of a biped COM node don't inherit the COM's rotation: their stored
 		// rotation value is world-frame (position stays parent-relative). Verified bit-exact on
 		// every corpus 'name' tag marker, including tilted-COM rigs (tr_mo_c03).
@@ -1755,7 +1741,7 @@ void walkNodeD(INode *node, sint32 fatherId, const Mat4D &parentWorld,
 	}
 	else
 	{
-		getLocalTransform(tmCtrl, realPos, realRot, realScale);
+		getLocalTransform(node, realPos, realRot, realScale, &b.Gaps);
 	}
 	realRot.normalize();
 
@@ -1835,7 +1821,7 @@ static void walkNodeMaxRec(INode *node, sint32 fatherId, MAXSCENE::SNodeTMCache 
 
 	// Direct PRS-controller values + NeL CMatrix world (the shipped walkNode arithmetic).
 	NLMISC::CVector realPos, realScale; NLMISC::CQuat realRot;
-	getLocalTransform(node->getReference(0), realPos, realRot, realScale);
+	getLocalTransform(node, realPos, realRot, realScale, &b.Gaps);
 	realRot.normalize();
 	NLMISC::CMatrix localNel = makeLocalTM(realPos, realRot, realScale);
 	NLMISC::CMatrix worldNel = nelParentWorld * localNel;
