@@ -167,12 +167,12 @@ bool isBipedFootstepsNode(INode *node)
 	return tmsc && tmsc->classDesc()->classId() == CLASSID_BIPED_FOOTSTEPS_CTRL;
 }
 
-void getLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, NLMISC::CVector &scale,
+void getLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, MAXMATH::ScaleValueM &scale,
     std::vector<MAXSCENE::STransformGap> *gaps)
 {
 	pos = NLMISC::CVector::Null;
 	rot = NLMISC::CQuat::Identity;
-	scale = NLMISC::CVector(1, 1, 1);
+	scale = plainStretch(NLMISC::CVector(1, 1, 1));
 
 	if (!node) return;
 	// the footsteps are placed by the walk, at the ground: the identity local transform it starts from is no gap
@@ -192,7 +192,7 @@ void getLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, NL
 		// identity rotations are self-conjugate, which is why they matched either way.
 		rot.invert();
 	}
-	scale = NLMISC::CVector(prs.Scale.s.x, prs.Scale.s.y, prs.Scale.s.z);
+	scale = prs.Scale;
 	if (gaps) gaps->insert(gaps->end(), found.begin(), found.end());
 }
 
@@ -214,6 +214,44 @@ NLMISC::CMatrix makeLocalTM(const NLMISC::CVector &pos, const NLMISC::CQuat &rot
 	m.setPos(pos);
 	m.setRot(rot);
 	m.scale(scale);
+	return m;
+}
+
+MAXMATH::ScaleValueM plainStretch(const NLMISC::CVector &scale)
+{
+	MAXMATH::ScaleValueM s;
+	s.s.x = scale.x;
+	s.s.y = scale.y;
+	s.s.z = scale.z;
+	s.q.x = s.q.y = s.q.z = 0.0f;
+	s.q.w = 1.0f;
+	return s;
+}
+
+NLMISC::CVector boneScale(const MAXMATH::ScaleValueM &scale)
+{
+	if (!isTurnedScale(scale))
+		return NLMISC::CVector(scale.s.x, scale.s.y, scale.s.z);
+	const MAXMATH::Matrix3M stretch = MAXMATH::stretchM3(scale);
+	return NLMISC::CVector(stretch.m[0][0], stretch.m[1][1], stretch.m[2][2]);
+}
+
+NLMISC::CMatrix makeLocalTM(const NLMISC::CVector &pos, const NLMISC::CQuat &rot, const MAXMATH::ScaleValueM &scale)
+{
+	if (!isTurnedScale(scale))
+		return makeLocalTM(pos, rot, NLMISC::CVector(scale.s.x, scale.s.y, scale.s.z));
+	// the columns of the rotation matrix combined by the stretch, which is symmetric: the rotation of the bone applied
+	// after the stretch along the axes of the scale's axis system
+	NLMISC::CMatrix r;
+	r.identity();
+	r.setRot(rot);
+	const NLMISC::CVector i = r.getI(), j = r.getJ(), k = r.getK();
+	const MAXMATH::Matrix3M s = MAXMATH::stretchM3(scale);
+	NLMISC::CMatrix m;
+	m.identity();
+	m.setRot(i * s.m[0][0] + j * s.m[1][0] + k * s.m[2][0], i * s.m[0][1] + j * s.m[1][1] + k * s.m[2][1],
+	    i * s.m[0][2] + j * s.m[1][2] + k * s.m[2][2]);
+	m.setPos(pos);
 	return m;
 }
 
@@ -1477,6 +1515,7 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 	b.LodDisableDistance = std::max(0.0f, getNodeScriptAppDataFloat(node, NEL3D_APPDATA_BONE_LOD_DISTANCE, 0.0f));
 
 	NLMISC::CVector realPos, realScale;
+	MAXMATH::ScaleValueM realStretch = plainStretch(NLMISC::CVector(1, 1, 1));
 	NLMISC::CQuat realRot;
 	CReferenceMaker *tmCtrl = node->getReference(0);
 	CSceneClass *bipedSys = bipedSystemOfCtrl(tmCtrl);
@@ -1502,16 +1541,19 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 			// direction.
 			NLMISC::CQuat worldRotOut;
 			getBipedLocal(node, parentWorld, realPos, realRot, realScale, worldRotOut);
+			realStretch = plainStretch(realScale);
 			b.UnheritScale = true; // biped bones always unherit their parent's scale (see plugin_max/nel_mesh_lib)
 		}
 		else
 		{
-			getLocalTransform(node, realPos, realRot, realScale, &b.Gaps);
+			getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps);
+			realScale = boneScale(realStretch);
 		}
 	}
 	else
 	{
-		getLocalTransform(node, realPos, realRot, realScale, &b.Gaps);
+		getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps);
+		realScale = boneScale(realStretch);
 		// PRS children of a biped COM node don't inherit the COM's rotation: their stored
 		// rotation value is world-frame (position stays parent-relative). Verified bit-exact on
 		// every corpus 'name' tag marker, including tilted-COM rigs (tr_mo_c03).
@@ -1531,7 +1573,7 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 	}
 	realRot.normalize();
 
-	NLMISC::CMatrix localTM = makeLocalTM(realPos, realRot, realScale);
+	NLMISC::CMatrix localTM = makeLocalTM(realPos, realRot, realStretch);
 	NLMISC::CMatrix worldTM = parentWorld * localTM;
 
 	// REAL local transform preserved for glTF emission (see the writeGltf comment); the root heads the glTF of the
@@ -1723,6 +1765,7 @@ void walkNodeD(INode *node, sint32 fatherId, const Mat4D &parentWorld,
 	b.LodDisableDistance = std::max(0.0f, getNodeScriptAppDataFloat(node, NEL3D_APPDATA_BONE_LOD_DISTANCE, 0.0f));
 
 	NLMISC::CVector realPos, realScale;
+	MAXMATH::ScaleValueM realStretch = plainStretch(NLMISC::CVector(1, 1, 1));
 	NLMISC::CQuat realRot;
 	CReferenceMaker *tmCtrl = node->getReference(0);
 	CSceneClass *bipedSys = bipedSystemOfCtrl(tmCtrl);
@@ -1737,15 +1780,17 @@ void walkNodeD(INode *node, sint32 fatherId, const Mat4D &parentWorld,
 		pm.setPos(parentWorld.getPos());
 		NLMISC::CQuat worldRotOut;
 		getBipedLocal(node, pm, realPos, realRot, realScale, worldRotOut);
+		realStretch = plainStretch(realScale);
 		b.UnheritScale = true; // biped bones always unherit their parent's scale (see plugin_max/nel_mesh_lib)
 	}
 	else
 	{
-		getLocalTransform(node, realPos, realRot, realScale, &b.Gaps);
+		getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps);
+		realScale = boneScale(realStretch);
 	}
 	realRot.normalize();
 
-	Mat4D localTM = Mat4D::fromTRS(realPos, realRot, realScale);
+	Mat4D localTM = Mat4D::fromTRS(realPos, realRot, realStretch);
 	Mat4D worldTM = parentWorld * localTM;
 
 	// the root heads the glTF of the skeleton: a root under other nodes keeps its world transform there
@@ -1820,10 +1865,13 @@ static void walkNodeMaxRec(INode *node, sint32 fatherId, MAXSCENE::SNodeTMCache 
 	b.LodDisableDistance = std::max(0.0f, getNodeScriptAppDataFloat(node, NEL3D_APPDATA_BONE_LOD_DISTANCE, 0.0f));
 
 	// Direct PRS-controller values + NeL CMatrix world (the shipped walkNode arithmetic).
-	NLMISC::CVector realPos, realScale; NLMISC::CQuat realRot;
-	getLocalTransform(node, realPos, realRot, realScale, &b.Gaps);
+	NLMISC::CVector realPos;
+	NLMISC::CQuat realRot;
+	MAXMATH::ScaleValueM realStretch;
+	getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps);
+	const NLMISC::CVector realScale = boneScale(realStretch);
 	realRot.normalize();
-	NLMISC::CMatrix localNel = makeLocalTM(realPos, realRot, realScale);
+	NLMISC::CMatrix localNel = makeLocalTM(realPos, realRot, realStretch);
 	NLMISC::CMatrix worldNel = nelParentWorld * localNel;
 
 	// DefaultPos from the reference's Max quotient matrix (getLocalMatrix = nodeTM·Inverse(parentTM)).

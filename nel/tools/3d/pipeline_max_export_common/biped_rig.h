@@ -52,6 +52,13 @@
 
 namespace PMAX_RIG {
 
+// A scale whose axis system is turned and whose factors are not all equal is a stretch along turned axes: only then it
+// is more than its three factors. Otherwise its factors are all of it, as they are stored.
+inline bool isTurnedScale(const MAXMATH::ScaleValueM &scale)
+{
+	return (scale.q.x != 0.0f || scale.q.y != 0.0f || scale.q.z != 0.0f) && !(scale.s.x == scale.s.y && scale.s.y == scale.s.z);
+}
+
 struct Bone
 {
 	std::string Name;
@@ -107,6 +114,22 @@ struct Mat4D
 		r.m[9] = (2*(yz + wx))   * s.y;
 		r.m[10] = (1 - 2*(xx+yy)) * s.z;
 		r.m[3] = t.x; r.m[7] = t.y; r.m[11] = t.z;
+		return r;
+	}
+	// As above with a scale along the axes of its axis system (MAXMATH::stretchM3): the columns of the rotation matrix
+	// combined by the stretch, which is symmetric. A scale without a turned axis system is the one above, bit for bit.
+	static Mat4D fromTRS(const NLMISC::CVector &t, const NLMISC::CQuat &q, const MAXMATH::ScaleValueM &scale)
+	{
+		if (!isTurnedScale(scale))
+			return fromTRS(t, q, NLMISC::CVector(scale.s.x, scale.s.y, scale.s.z));
+		Mat4D r = fromTRS(t, q, NLMISC::CVector(1, 1, 1));
+		const MAXMATH::Matrix3M s = MAXMATH::stretchM3(scale);
+		for (int row = 0; row < 3; ++row)
+		{
+			const double a = r.m[row * 4], b = r.m[row * 4 + 1], c = r.m[row * 4 + 2];
+			for (int col = 0; col < 3; ++col)
+				r.m[row * 4 + col] = a * s.m[0][col] + b * s.m[1][col] + c * s.m[2][col];
+		}
 		return r;
 	}
 	// A NeL matrix: its columns I, J, K and its position
@@ -381,6 +404,12 @@ NLMISC::CVector readNodeBoneDimensions(PIPELINE::MAX::BUILTIN::INode *node);
 float getNodeScriptAppDataFloat(PIPELINE::MAX::BUILTIN::INode *node, uint32 subId, float def);
 // The footsteps node of a biped (the class of its transform controller): the biped reconstruction places it
 bool isBipedFootstepsNode(PIPELINE::MAX::BUILTIN::INode *node);
+// The scale of a bone as the reference export writes it as the default scale of the bone: the diagonal of the stretch
+// (MAXMATH::stretchM3) of the scale with its axis system, the factors as they are for a scale that is not a turned
+// stretch. The scale with its axis system is the stretch the bone's matrix holds: makeLocalTM below.
+NLMISC::CVector boneScale(const MAXMATH::ScaleValueM &scale);
+// The three factors of a scale as a scale without a turned axis system
+MAXMATH::ScaleValueM plainStretch(const NLMISC::CVector &scale);
 // The local transform of a node as the skeleton export takes it: the common reader (MAXSCENE::localPRS) in its
 // stored-value mode, as the reference export evaluates a skeleton at the time its file was saved at (for the 22 breast and
 // wrist bones of 19 skeleton files the value at tick 0 and the stored value differ by up to 1.4, and the reference
@@ -388,11 +417,14 @@ bool isBipedFootstepsNode(PIPELINE::MAX::BUILTIN::INode *node);
 // appended to gaps (none is said here: the callers say them once, sayBoneGaps). The controllers of the biped itself
 // (BipDriven, the COM's, the footsteps') are the biped reconstruction's: the footsteps node gives the identity here, as
 // the walk places it on the ground; the others go to the reader as any controller it does not read.
-void getLocalTransform(PIPELINE::MAX::BUILTIN::INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, NLMISC::CVector &scale,
+void getLocalTransform(PIPELINE::MAX::BUILTIN::INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, MAXMATH::ScaleValueM &scale,
     std::vector<MAXSCENE::STransformGap> *gaps);
 // Says what the reader did not read of the bones of a walk, once per node and controller (MAXSCENE::sayTransformGaps)
 void sayBoneGaps(const std::vector<Bone> &bones);
 NLMISC::CMatrix makeLocalTM(const NLMISC::CVector &pos, const NLMISC::CQuat &rot, const NLMISC::CVector &scale);
+// The local matrix of a bone, translation then rotation then the scale with its axis system (the stretch turned by its
+// axes first, as the modelling program composes a node's matrix), the one above for a scale that is not a turned stretch
+NLMISC::CMatrix makeLocalTM(const NLMISC::CVector &pos, const NLMISC::CQuat &rot, const MAXMATH::ScaleValueM &scale);
 std::vector<PIPELINE::MAX::BUILTIN::INode *> orderedChildrenOf(PIPELINE::MAX::BUILTIN::INode *parent, PIPELINE::MAX::CSceneClassContainer *ssc);
 
 // The node named Bip01 (the case of the letters aside), which the skeleton export and the animation export start from.

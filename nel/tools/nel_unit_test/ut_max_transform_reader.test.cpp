@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "ut_pipeline_scratch.h"
+#include "../3d/pipeline_max_export_common/biped_rig.h"
 #include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/max_math.h"
 #include "../3d/pipeline_max_export_common/max_scene.h"
@@ -329,6 +330,107 @@ TEST(CUTMaxTransformReader, TheStretchOfAScaleIsWhatComposePRSComposes)
 	EXPECT_EQ(diagonal.m[1][1], plain.s.y);
 	EXPECT_EQ(diagonal.m[2][2], plain.s.z);
 	EXPECT_EQ(diagonal.m[0][1], 0.0f);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The scale of a bone
+
+namespace {
+
+MAXMATH::ScaleValueM scaleOf(const uint32 *factors, const uint32 *axis)
+{
+	MAXMATH::ScaleValueM s;
+	s.s.x = fromBits(factors[0]);
+	s.s.y = fromBits(factors[1]);
+	s.s.z = fromBits(factors[2]);
+	s.q.x = fromBits(axis[0]);
+	s.q.y = fromBits(axis[1]);
+	s.q.z = fromBits(axis[2]);
+	s.q.w = fromBits(axis[3]);
+	return s;
+}
+
+/// The local matrix of a bone the walk makes (the rotation inverted into the convention of a NeL quat) against the matrix
+/// the modelling program composes of the same stored values: the basis vectors are the rows of the one and the columns of
+/// the other
+void expectBoneMatrixIsTheComposedOne(const uint32 *pos, const uint32 *rot, const MAXMATH::ScaleValueM &scale)
+{
+	MAXMATH::Point3M p;
+	p.x = fromBits(pos[0]);
+	p.y = fromBits(pos[1]);
+	p.z = fromBits(pos[2]);
+	MAXMATH::QuatM q;
+	q.x = fromBits(rot[0]);
+	q.y = fromBits(rot[1]);
+	q.z = fromBits(rot[2]);
+	q.w = fromBits(rot[3]);
+	const MAXMATH::Matrix3M composed = MAXMATH::composePRS(p, q, scale);
+	NLMISC::CQuat nelRot(q.x, q.y, q.z, q.w);
+	nelRot.invert();
+	const NLMISC::CMatrix local = PMAX_RIG::makeLocalTM(NLMISC::CVector(p.x, p.y, p.z), nelRot, scale);
+	const NLMISC::CVector columns[4] = { local.getI(), local.getJ(), local.getK(), local.getPos() };
+	for (int i = 0; i < 4; ++i)
+	{
+		EXPECT_NEAR(columns[i].x, composed.m[i][0], 1.0e-5) << "row " << i;
+		EXPECT_NEAR(columns[i].y, composed.m[i][1], 1.0e-5) << "row " << i;
+		EXPECT_NEAR(columns[i].z, composed.m[i][2], 1.0e-5) << "row " << i;
+	}
+}
+
+} // namespace
+
+// The Dummy02 bone of a skeleton file (a child of Box01): factors (2.53448, 7.60345, 2.42841) on an axis system turned
+// about x by about 14 degrees, no keys. The reference export writes the diagonal of the turned stretch as its default
+// scale, (2.53448, 7.27903, 2.75284), and holds the stretch itself in its bind matrix; the raw factors are off by 0.32 in y and z.
+TEST(CUTMaxTransformReader, ABoneScaleIsComposedWithItsAxisSystemAsTheReferenceDoes)
+{
+	const uint32 factors[3] = { 0x402234f7, 0x40f34f76, 0x401b6b25 };
+	const uint32 axis[4] = { 0xbe013a48, 0x80000000, 0x80000000, 0x3f7df40a };
+	const uint32 position[3] = { 0xbb12edb2, 0x3d02dca5, 0x3e9506ac };
+	const uint32 rotation[4] = { 0x3e013a49, 0x80000000, 0x80000000, 0x3f7df40a };
+	const MAXMATH::ScaleValueM scale = scaleOf(factors, axis);
+	ASSERT_TRUE(PMAX_RIG::isTurnedScale(scale));
+
+	const NLMISC::CVector bone = PMAX_RIG::boneScale(scale);
+	EXPECT_NEAR(bone.x, fromBits(0x402234f7), 1.0e-6);
+	EXPECT_NEAR(bone.y, fromBits(0x40e8edc8), 1.0e-6);
+	EXPECT_NEAR(bone.z, fromBits(0x40302e7e), 1.0e-6);
+	EXPECT_GT(fabs(scale.s.y - fromBits(0x40e8edc8)), 0.1f) << "the factors as they are stored are not the scale of the reference";
+
+	expectBoneMatrixIsTheComposedOne(position, rotation, scale);
+}
+
+// A scale that is no turned stretch stays what it was: the factors bit for bit (equal factors on a turned axis system, any
+// factors on an identity one) and the matrix the walk made before
+TEST(CUTMaxTransformReader, AScaleThatIsNoTurnedStretchKeepsItsFactors)
+{
+	// the stored values of the first node of the node matrix test: turned 120 degrees about (1, 1, 1), scaled (0.6, 1, 1)
+	const uint32 position[3] = { 0x41200000, 0x00000000, 0x00000000 };
+	const uint32 rotation[4] = { 0x3f000000, 0x3f000000, 0x3f000000, 0x3effffff };
+	const uint32 factors[3] = { 0x3f19999a, 0x3f800000, 0x3f800000 };
+	const uint32 identityAxis[4] = { 0x00000000, 0x00000000, 0x00000000, 0x3f800000 };
+	MAXMATH::ScaleValueM scale = scaleOf(factors, identityAxis);
+	EXPECT_FALSE(PMAX_RIG::isTurnedScale(scale));
+	NLMISC::CVector bone = PMAX_RIG::boneScale(scale);
+	EXPECT_EQ(bone.x, fromBits(factors[0]));
+	EXPECT_EQ(bone.y, fromBits(factors[1]));
+	EXPECT_EQ(bone.z, fromBits(factors[2]));
+	expectBoneMatrixIsTheComposedOne(position, rotation, scale);
+
+	const uint32 equal[3] = { 0x3f31800a, 0x3f31800a, 0x3f31800a };
+	const uint32 turnedAxis[4] = { 0xbe013a48, 0x80000000, 0x80000000, 0x3f7df40a };
+	scale = scaleOf(equal, turnedAxis);
+	EXPECT_FALSE(PMAX_RIG::isTurnedScale(scale));
+	bone = PMAX_RIG::boneScale(scale);
+	EXPECT_EQ(bone.x, fromBits(equal[0]));
+	EXPECT_EQ(bone.y, fromBits(equal[1]));
+	EXPECT_EQ(bone.z, fromBits(equal[2]));
+	NLMISC::CQuat nelRot(0.0f, 0.0f, 0.0f, 1.0f);
+	const NLMISC::CMatrix walked = PMAX_RIG::makeLocalTM(NLMISC::CVector(1, 2, 3), nelRot, scale);
+	const NLMISC::CMatrix before = PMAX_RIG::makeLocalTM(NLMISC::CVector(1, 2, 3), nelRot, bone);
+	EXPECT_EQ(walked.getI().x, before.getI().x);
+	EXPECT_EQ(walked.getJ().y, before.getJ().y);
+	EXPECT_EQ(walked.getK().z, before.getK().z);
 }
 
 // ---------------------------------------------------------------------------------------------

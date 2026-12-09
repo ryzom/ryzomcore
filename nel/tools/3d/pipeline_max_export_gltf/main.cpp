@@ -281,7 +281,9 @@ static void computeNodeTRS(INode *node, const NLMISC::CMatrix &parentWorld,
 		// PRS child of a COM node: stored rotation is world-frame, position parent-relative
 		// (walkNode's rule, verified bit-exact on the corpus marker bones)
 		std::vector<MAXSCENE::STransformGap> gaps;
-		getLocalTransform(node, t.Pos, t.Rot, t.Scale, &gaps);
+		MAXMATH::ScaleValueM stretch;
+		getLocalTransform(node, t.Pos, t.Rot, stretch, &gaps);
+		t.Scale = boneScale(stretch);
 		if (isBipedFootstepsNode(node))
 		{
 			// the skeleton puts the footsteps on the ground; the node of the glTF stays at its COM
