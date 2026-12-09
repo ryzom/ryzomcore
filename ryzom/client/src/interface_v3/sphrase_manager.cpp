@@ -87,6 +87,26 @@ void CSPhraseManager::releaseInstance()
 }
 
 // ***************************************************************************
+// Classic+: the skill points type of a skill, by its code: 0 fight (SF), 1 magic (SM), 2 craft (SC), 3 harvest (SH);
+// -1 for none (no skill, or one of another kind). The Action Progression window shows the points of that type.
+static sint32 skillPointsTypeOf(SKILLS::ESkills skill)
+{
+	if (skill == SKILLS::unknown)
+		return -1;
+	const std::string code = SKILLS::toString(skill);
+	if (code.size() < 2 || code[0] != 'S')
+		return -1;
+	switch (code[1])
+	{
+	case 'F': return 0;
+	case 'M': return 1;
+	case 'C': return 2;
+	case 'H': return 3;
+	}
+	return -1;
+}
+
+// ***************************************************************************
 CSPhraseManager::CSPhraseManager()
 {
 	reset();
@@ -115,6 +135,8 @@ void			CSPhraseManager::initInGame()
 	// Init Database values.
 	CInterfaceManager	*pIM= CInterfaceManager::getInstance();
 	uint	i;
+	// the skill points shown in the Action Progression window: none until a skill is selected (see setBookFilter)
+	NLGUI::CDBManager::getInstance()->getDbProp("UI:PHRASE:BOOK_SP_TYPE")->setValue32(skillPointsTypeOf(_BookSkillFitler));
 	_BookDbLeaves.resize(PHRASE_MAX_BOOK_SLOT, nullptr);
 	for(i=0;i<PHRASE_MAX_BOOK_SLOT;i++)
 	{
@@ -677,6 +699,9 @@ void				CSPhraseManager::setBookFilter(BRICK_TYPE::EBrickType brickTypeFilter, S
 	// set the filter
 	_BookBrickTypeFilter = brickTypeFilter;
 	_BookSkillFitler = skillFilter;
+
+	// Classic+: the skill points of the selected skill's tree are shown beside the tabs of the Action Progression window
+	NLGUI::CDBManager::getInstance()->getDbProp("UI:PHRASE:BOOK_SP_TYPE")->setValue32(skillPointsTypeOf(skillFilter));
 
 	// the DB book may change
 	updateBookDB();
