@@ -145,6 +145,35 @@ struct SExportStats
 // ---------------------------------------------------------------------------------------------
 // Per-file export
 
+// What the build of a node left out, by the reason it counted (MAXSHAPE::SBuildStats::skip), for the error line of a node
+// whose shape is not built; the warnings are what the mesh evaluation of the node said it does not read
+static std::string notBuiltText(const std::string &reason, const std::vector<std::string> &warnings)
+{
+	std::string text;
+	if (reason == "mesh-eval")
+		text = "its object is not read as a mesh";
+	else if (reason == "skinned-physique")
+		text = "its skinning is not read";
+	else if (reason == "skinned-maxverts")
+		text = "its skinned MRM mesh has more vertices than the buffer of the skin manager holds";
+	else if (reason == "wavemaker")
+		text = "it is a wave maker, which the export does not build";
+	else if (reason == "remanence" || reason == "flare" || reason == "water")
+		text = "its " + reason + " is not built";
+	else if (!reason.empty())
+		text = "its mesh is not built (" + reason + ")";
+	else
+		text = "its build gave none";
+	if (!warnings.empty())
+	{
+		text += " (";
+		for (size_t i = 0; i < warnings.size(); ++i)
+			text += (i ? ", " : "") + warnings[i];
+		text += ")";
+	}
+	return text;
+}
+
 static int exportFile(const std::string &maxPath, const std::string &outDir, const std::string &outDirCoarse,
                       const std::string &animDir, const std::string &lmSceneDir,
                       bool exportLighting, SExportStats &stats,
@@ -195,8 +224,9 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 	MAXSHAPE::SBuildOptions buildOptions;
 	buildOptions.ExportLighting = exportLighting;
 	buildOptions.PrintHarnessTags = true;
-	// A file of a node that its name cannot name, or of one whose material is not read, fails the run once every
-	// other file is written, as in the other export tools: exit code 1 (an error), the error lines naming each node
+	// A file of a node that its name cannot name, of one whose material is not read, or of one whose shape is not built
+	// fails the run once every other file is written, as in the other export tools: exit code 1 (an error), the error
+	// lines naming each node
 	int ret = 0;
 
 	// Per node
@@ -248,19 +278,31 @@ static int exportFile(const std::string &maxPath, const std::string &outDir, con
 
 		const uint unreadBefore = stats.Build.SkipReasons["unread-material"] + stats.Build.SkipReasons["ambiguous-lod-name"]
 		    + stats.Build.SkipReasons["mrm-numbers"] + stats.Build.SkipReasons["remanence-trail"];
+		const uint skippedBefore = stats.Build.Skipped;
+		const size_t warningsBefore = stats.Build.EvalWarnings.size();
 		NL3D::IShape *shape = MAXSHAPE::buildNodeShape(node, tmCache, nodes, buildOptions, stats.Build, ssc, lmc, lmOnly, nullptr);
-		if (!shape)
+		// A node whose shape, or a LOD of its shape, is not built is an error of the run, as above (its other files and
+		// those of the other nodes are written): a material of a LOD of the node that is not read, a LOD list that names
+		// a name several nodes have, numbers of an MRM the builder does not take and the trail of a remanence longer than
+		// its render draws have their error line from the build; for the others (an object not read as a mesh, a skinning
+		// not read, a special shape not built) the build says what it left out, and the error line is said here
+		if (!lmOnly && (!shape || stats.Build.Skipped != skippedBefore))
 		{
-			// a material of a LOD of the node is not read, its LOD list names a name several nodes have, the numbers of an
-			// MRM are not ones the builder takes, or the trail of a remanence is longer than its render draws (the build
-			// said which): an error of the run, as above
 			if (stats.Build.SkipReasons["unread-material"] + stats.Build.SkipReasons["ambiguous-lod-name"] + stats.Build.SkipReasons["mrm-numbers"]
-			            + stats.Build.SkipReasons["remanence-trail"]
-			        != unreadBefore
-			    && !lmOnly)
-				ret = 1;
-			continue;
+			        + stats.Build.SkipReasons["remanence-trail"]
+			    == unreadBefore)
+			{
+				const std::vector<std::string> warnings(stats.Build.EvalWarnings.begin() + warningsBefore, stats.Build.EvalWarnings.end());
+				const std::string what = notBuiltText(stats.Build.Skipped != skippedBefore ? stats.Build.LastSkipReason : std::string(), warnings);
+				if (shape)
+					fprintf(stderr, "ERROR: node '%s': a LOD of its shape is not built: %s; its shape is written without it\n", name.c_str(), what.c_str());
+				else
+					fprintf(stderr, "ERROR: node '%s': its shape is not built: %s\n", name.c_str(), what.c_str());
+			}
+			ret = 1;
 		}
+		if (!shape)
+			continue;
 		if (lmOnly)
 		{
 			// Collection happened inside the build; no shape file output in this mode.

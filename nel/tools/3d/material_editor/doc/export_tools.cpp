@@ -569,7 +569,7 @@ void CToolJob::onStepFinished(int exitCode, bool crashed)
 		}
 		else if (!result.Errors.isEmpty())
 		{
-			// the tool says what went wrong without an error code (the shape tool on a file it cannot write)
+			// the tool says what went wrong without an error code
 			result.Status = SStepResult::Failed;
 			result.Error = QString("the tool reported errors and wrote nothing: %1").arg(result.Errors.first());
 		}

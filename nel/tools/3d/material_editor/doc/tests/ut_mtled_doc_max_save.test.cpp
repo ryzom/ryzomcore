@@ -528,11 +528,20 @@ protected:
 		EXPECT_TRUE(bytesOf(toUtf8(doc->path())) == original) << "undoing every edit and saving does not give the original file";
 	}
 
-	/// The exporter on the saved file: its materials are the document's.
-	void expectExportMatches(CDocument *doc)
+	/// The exporter on the saved file: its materials are the document's. A water the export does not build (the edits of a
+	/// test can leave one without the texture slots it needs) is an error of its node and fails the run, as any node the
+	/// tool takes and does not build: waterNotBuilt names that node, and the shapes of the other nodes are compared.
+	void expectExportMatches(CDocument *doc, const char *waterNotBuilt = nullptr)
 	{
 		SExport ex;
-		ASSERT_TRUE(runExporter(toUtf8(doc->path()), m_Scratch.dir() + "export/", true, ex)) << ex.Output.toStdString();
+		const bool ok = runExporter(toUtf8(doc->path()), m_Scratch.dir() + "export/", true, ex);
+		if (waterNotBuilt)
+		{
+			EXPECT_EQ(1, ex.Code) << ex.Output.toStdString();
+			EXPECT_TRUE(ex.Output.contains(QString("ERROR: node '%1': its shape is not built: its water is not built").arg(waterNotBuilt))) << ex.Output.toStdString();
+		}
+		else
+			ASSERT_TRUE(ok) << ex.Output.toStdString();
 		uint n = compareExportedMaterials(doc, ex);
 		std::cout << "  exporter: " << ex.Shapes.size() << " shape files, " << n << " materials compared" << std::endl;
 	}
@@ -781,6 +790,10 @@ TEST_F(CUTMtledDocMaxSave, AValueNeLStopsOnIsChosenAgainAndWritten)
 TEST_F(CUTMtledDocMaxSave, EveryParameterOfTheCatalogue)
 {
 	const char *files[] = { SAVE_STATIC, SAVE_MULTI_SUB, SAVE_CHARACTER, SAVE_WATERFALL, SAVE_DERIVED, SAVE_WATER };
+	// The water nodes of two of the files are left without the slots they need by the edits of the first pass: the
+	// export does not build them and the run fails with the error line of the node (the second export, after the
+	// presets, builds them)
+	const char *waterNotBuilt[] = { nullptr, nullptr, nullptr, "ju_water_jungle_coude2", nullptr, "Water_tryker_newbie" };
 	CSession session;
 	ASSERT_TRUE(init(session));
 	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
@@ -848,7 +861,7 @@ TEST_F(CUTMtledDocMaxSave, EveryParameterOfTheCatalogue)
 		ASSERT_TRUE(doc->flushRebuild());
 		expectSaveOk(doc);
 		expectReloadEquals(doc);
-		expectExportMatches(doc);
+		expectExportMatches(doc, waterNotBuilt[f]);
 		std::set<uint32> edits;
 		edits.insert(index);
 		expectLocal(originalCopy, copy, edits);

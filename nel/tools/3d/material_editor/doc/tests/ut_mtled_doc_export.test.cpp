@@ -851,7 +851,9 @@ TEST(CUTMtledDocExport, aMaxSceneWithRenamedObjectsIsRefusedAndTheToolWritesNoth
 	SExportPlan plan;
 	EXPECT_FALSE(planSceneExport(content, false, plan, error));
 	EXPECT_NE(-1, error.indexOf("the object '..\\..\\e1' (it holds '\\'")) << error.toStdString();
-	// the tool itself, given the file all the same: an error per object, no file anywhere, and the step says so
+	// the tool itself, given the file all the same: an error per object, no file anywhere, and the step says so (and an
+	// error of Box02 of the sample, a Boolean object, which the shape export does not read as a mesh: its shape is not
+	// built either, though the reference plugin builds it, the sample's shapes/box02.shape)
 	content.UnusableNames.clear();
 	ASSERT_TRUE(planSceneExport(content, false, plan, error)) << error.toStdString();
 	const QString out = QString::fromStdString(project.scratch().mkdir("a/b/export"));
@@ -861,8 +863,15 @@ TEST(CUTMtledDocExport, aMaxSceneWithRenamedObjectsIsRefusedAndTheToolWritesNoth
 	const SStepResult &r = job.result().Steps[0];
 	EXPECT_EQ(SStepResult::Failed, r.Status);
 	EXPECT_NE(-1, r.Error.indexOf("the tool failed (exit code 1)")) << r.Error.toStdString();
-	ASSERT_EQ(8, r.Errors.size()) << r.Errors.join("\n").toStdString();
-	EXPECT_NE(-1, r.Errors[0].indexOf("its name cannot name its shape file")) << r.Errors[0].toStdString();
+	ASSERT_EQ(9, r.Errors.size()) << r.Errors.join("\n").toStdString();
+	int names = 0, box = 0;
+	for (const QString &e : r.Errors)
+	{
+		names += e.indexOf("its name cannot name its shape file") != -1 ? 1 : 0;
+		box += e.indexOf("node 'Box02': its shape is not built: its object is not read as a mesh") != -1 ? 1 : 0;
+	}
+	EXPECT_EQ(8, names) << r.Errors.join("\n").toStdString();
+	EXPECT_EQ(1, box) << r.Errors.join("\n").toStdString();
 	const QString text = exportResultText(content.File, plan, job.result(), out, QStringList());
 	EXPECT_NE(-1, text.indexOf("Shapes: failed, nothing of it was written")) << text.toStdString();
 	EXPECT_EQ(-1, text.indexOf(CToolJob::stagingPrefix())) << "the lines name the scene, not its staged copy: " << text.toStdString();

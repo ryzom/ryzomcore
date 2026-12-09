@@ -294,21 +294,27 @@ void freeScene(PMAXLOAD::SLoadedMax &lm)
 	lm = PMAXLOAD::SLoadedMax();
 }
 
-/// Runs the shape exporter on a file into a folder; returns its exit code
-int runExporter(const std::string &maxPath, const std::string &outDir, const std::string &db)
+/// Runs the shape exporter on a file into a folder; returns its exit code, and its output in output
+int runExporter(const std::string &maxPath, const std::string &outDir, const std::string &db, std::string &output)
 {
 	std::string args;
 	if (!db.empty())
 		args += "--db \"" + db + "\" ";
 	args += "\"" + maxPath + "\" \"" + outDir + "\"";
-	return NLMISC::launchProgramAndWaitForResult(PMB_SHAPE_EXPORTER, args, false);
+	return NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, args, output);
 }
 
-/// Compares the in-memory shapes of a file with the files the exporter writes for it
-void expectSameAsExporter(const std::string &maxPath, const std::string &db, const CScratchDir &scratch, const std::string &sub)
+/// Compares the in-memory shapes of a file with the files the exporter writes for it: the exporter ends with the exit
+/// code given (1 when a node it takes is not built, with the error line of the node among those it says), and writes
+/// the shape of every node that is built
+void expectSameAsExporter(const std::string &maxPath, const std::string &db, const CScratchDir &scratch, const std::string &sub,
+    int exitCode = 0, const std::string &errorLine = std::string())
 {
 	std::string outDir = scratch.mkdir(sub);
-	ASSERT_EQ(0, runExporter(maxPath, outDir, db)) << maxPath;
+	std::string output;
+	ASSERT_EQ(exitCode, runExporter(maxPath, outDir, db, output)) << maxPath << ": " << output;
+	if (!errorLine.empty())
+		EXPECT_NE(std::string::npos, output.find(errorLine)) << output;
 	MAXSHAPE::setDatabaseRoot(db);
 	PMAXLOAD::SLoadedMax lm;
 	ASSERT_TRUE(load(maxPath, lm)) << maxPath;
@@ -369,8 +375,11 @@ TEST(CUTMaxShapeBuild, StreetSampleBuildsWithAConsistentMapping)
 
 TEST(CUTMaxShapeBuild, StreetSampleIsWhatTheExporterWrites)
 {
+	// Box02 of the sample is a Boolean object, which the shape export does not read as a mesh (the reference plugin
+	// builds it): the node is not built, so the run fails with its error line, and the shapes of the other nodes are
+	// written, the ones the build gives
 	CScratchDir scratch("max_shape_build_street");
-	expectSameAsExporter(s_Street, "", scratch, "out");
+	expectSameAsExporter(s_Street, "", scratch, "out", 1, "ERROR: node 'Box02': its shape is not built: its object is not read as a mesh");
 }
 
 TEST(CUTMaxShapeBuild, TheExporterRefusesANodeNameThatCannotNameItsFile)

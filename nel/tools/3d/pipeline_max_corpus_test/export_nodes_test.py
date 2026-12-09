@@ -20,6 +20,9 @@ properties are set on a copy (pipeline_max_node_props), and checks the exit code
   veget  stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max with its two meshes flagged as vegetables:
          FY_S2_palmtreeA_X is written, FY_S2_palmtree_A, whose three materials give three render passes, is not, as
          the reference plugin refuses it.
+  shape  sfx/meshtoparticle/papillona.max with PapillonA01 flagged as a remanence: its object is a mesh, not the
+         curve a remanence is built of, which the reference plugin refuses as well; the shape of PapillonA02 is
+         written, that of PapillonA01 is not.
 
 The files are files of the graphics folder (--graphics, by default the environment variable NEL_GRAPHICS_DIR): without
 one the test is skipped (exit 77). The copies and the outputs go under --scratch.
@@ -46,6 +49,8 @@ CASES = [
 	('veget', 'stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max',
 	    (('FY_S2_palmtree_A', 'vegetable.enabled', '1'), ('FY_S2_palmtreeA_X', 'vegetable.enabled', '1')), 1,
 	    "ERROR: veget 'FY_S2_palmtree_A' must have exactly 1 render pass", None, ['FY_S2_palmtreeA_X.veget']),
+	('shape', 'sfx/meshtoparticle/papillona.max', (('PapillonA01', 'remanence.enabled', '1'), ), 1,
+	    "ERROR: node 'PapillonA01': its shape is not built: its remanence is not built", None, ['papillona02.shape']),
 ]
 
 

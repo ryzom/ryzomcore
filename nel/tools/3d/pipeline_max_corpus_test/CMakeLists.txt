@@ -201,7 +201,7 @@ IF (Python3_Interpreter_FOUND)
 	# The tools expected to fail on files, each with its reason, are in gltf_corpus_expected_failures.txt
 	# (a tool that fails on another file fails the test, and so does an expected failure that does not
 	# happen): a node a tool is asked to write and does not write fails its run; the list holds the nodes
-	# the reference plugin refuses as well.
+	# the reference plugin refuses as well and the object kinds not built yet.
 	ADD_TEST(NAME pipeline_max_gltf_corpus
 		COMMAND ${Python3_EXECUTABLE} gltf_corpus.py --gate --min-identical 29880 --min-anims 5040 --min-zones 2630 --min-singles 6300
 			--expected-tool-failures gltf_corpus_expected_failures.txt
