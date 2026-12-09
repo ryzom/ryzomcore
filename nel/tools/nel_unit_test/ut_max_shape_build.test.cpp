@@ -59,6 +59,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -70,6 +71,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/wait.h>
 #endif
 
 #include "../3d/pipeline_max_export_shape/max_shape_build.h"
@@ -1202,6 +1207,177 @@ TEST_F(CUTMaxShapeCorpus, Shape2ObjWritesTheLevelsOfAMultiLodShape)
 	EXPECT_GT(levels, 2u);
 	EXPECT_GT(coarseLevels, 0u) << "no level is a coarse mesh: the test lost a part of its point";
 #endif
+}
+
+namespace {
+
+// An environment variable of this process for the programs it starts, as it was again at the end
+class CTestEnvironmentVariable
+{
+public:
+	CTestEnvironmentVariable(const char *name, const std::string &value)
+	    : m_Name(name)
+	{
+		const char *old = getenv(name);
+		m_HadValue = old != nullptr;
+		if (old)
+			m_Value = old;
+		set(&value);
+	}
+	~CTestEnvironmentVariable() { set(m_HadValue ? &m_Value : nullptr); }
+
+private:
+	void set(const std::string *value)
+	{
+#ifdef NL_OS_WINDOWS
+		SetEnvironmentVariableW(NLMISC::utf8ToWide(m_Name).c_str(), value ? NLMISC::utf8ToWide(*value).c_str() : nullptr);
+#else
+		if (value)
+			setenv(m_Name.c_str(), value->c_str(), 1);
+		else
+			unsetenv(m_Name.c_str());
+#endif
+	}
+	std::string m_Name;
+	std::string m_Value;
+	bool m_HadValue;
+};
+
+// Starts a program, calls atStart with its process number as soon as it runs, waits for its end and gives its exit code (-1:
+// it could not be started or did not exit); what it wrote is in logPath
+int runProgramAndPlant(const std::string &program, const std::vector<std::string> &arguments, const std::string &logPath,
+    const std::function<void(uint)> &atStart)
+{
+#ifdef NL_OS_WINDOWS
+	std::string command = "\"" + program + "\"";
+	for (size_t i = 0; i < arguments.size(); ++i)
+		command += " \"" + arguments[i] + "\"";
+	const std::wstring wide = NLMISC::utf8ToWide(command);
+	std::vector<wchar_t> line(wide.begin(), wide.end());
+	line.push_back(0);
+	SECURITY_ATTRIBUTES inherit;
+	ZeroMemory(&inherit, sizeof(inherit));
+	inherit.nLength = sizeof(inherit);
+	inherit.bInheritHandle = TRUE;
+	HANDLE log = CreateFileW(NLMISC::utf8ToWide(logPath).c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (log == INVALID_HANDLE_VALUE)
+		return -1;
+	STARTUPINFOW startup;
+	ZeroMemory(&startup, sizeof(startup));
+	startup.cb = sizeof(startup);
+	startup.dwFlags = STARTF_USESTDHANDLES;
+	startup.hStdInput = INVALID_HANDLE_VALUE;
+	startup.hStdOutput = log;
+	startup.hStdError = log;
+	PROCESS_INFORMATION process;
+	ZeroMemory(&process, sizeof(process));
+	const BOOL started = CreateProcessW(nullptr, &line[0], nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process);
+	CloseHandle(log);
+	if (!started)
+		return -1;
+	atStart((uint)process.dwProcessId);
+	WaitForSingleObject(process.hProcess, INFINITE);
+	DWORD code = (DWORD)-1;
+	GetExitCodeProcess(process.hProcess, &code);
+	CloseHandle(process.hProcess);
+	CloseHandle(process.hThread);
+	return (int)code;
+#else
+	const pid_t child = fork();
+	if (child < 0)
+		return -1;
+	if (child == 0)
+	{
+		const int log = open(logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (log >= 0)
+		{
+			dup2(log, 1);
+			dup2(log, 2);
+		}
+		std::vector<char *> argv;
+		argv.push_back(const_cast<char *>(program.c_str()));
+		for (size_t i = 0; i < arguments.size(); ++i)
+			argv.push_back(const_cast<char *>(arguments[i].c_str()));
+		argv.push_back(nullptr);
+		execv(program.c_str(), &argv[0]);
+		_exit(127);
+	}
+	atStart((uint)child);
+	int status = 0;
+	if (waitpid(child, &status, 0) < 0)
+		return -1;
+	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+}
+
+} // namespace
+
+// The ligo flow of the converter embeds the files it wrote in the run, and no others: a folder of the temporary folder that
+// an earlier process of the same process number left, with files in it, is neither read nor changed, and nothing of the run
+// stays in the temporary folder
+TEST_F(CUTMaxShapeCorpus, TheZoneFlowOfTheConverterEmbedsOnlyTheFilesItWrote)
+{
+	const std::string brick = "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max";
+	CScratchDir scratch("max_shape_build_zone_temp");
+	const std::string tempDir = scratch.mkdir("temp");
+	const std::string outDir = scratch.mkdir("out");
+	const std::string logPath = scratch.dir() + "converter.log";
+	std::string left;
+	int exitCode = -1;
+	{
+		CTestEnvironmentVariable temp("TEMP", tempDir);
+		CTestEnvironmentVariable tmp("TMP", tempDir);
+		const std::vector<std::string> arguments = { "--db", m_Graphics, m_Graphics + brick, outDir };
+		exitCode = runProgramAndPlant(PMB_GLTF_CONVERTER, arguments, logPath, [&](uint processId) {
+			// the folder the converter used to make for itself, with the files an earlier process left in it
+			left = NLMISC::toString("pipeline_max_export_gltf_zone.%u", processId);
+			scratch.write("temp/" + left + "/zones/stray_left.zone", "left by an earlier process");
+			scratch.write("temp/" + left + "/zoneligos/stray_left.ligozone", "left by an earlier process");
+		});
+	}
+	const std::vector<uint8> logBytes = fileBytes(logPath);
+	const std::string log(logBytes.begin(), logBytes.end());
+	ASSERT_EQ(0, exitCode) << log;
+	ASSERT_FALSE(left.empty());
+
+	const std::vector<uint8> bytes = fileBytes(outDir + "zonematerial-jungle-2_waterfall.gltf");
+	ASSERT_FALSE(bytes.empty()) << log;
+	NLGLTF::CJsonValue doc;
+	std::string error;
+	ASSERT_TRUE(doc.parse(std::string((const char *)&bytes[0], bytes.size()), &error)) << error;
+	const NLGLTF::CJsonValue *asset = doc.get("asset");
+	const NLGLTF::CJsonValue *extras = asset ? asset->get("extras") : nullptr;
+	const NLGLTF::CJsonValue *zones = extras ? extras->get("nel_zones") : nullptr;
+	ASSERT_TRUE(zones && zones->isArray());
+	std::vector<std::string> names;
+	for (size_t i = 0; i < zones->size(); ++i)
+		names.push_back(zones->at(i)->getString("name", ""));
+	const std::vector<std::string> expected = { "zones/jungle-2_waterfall.zone", "zoneligos/jungle-2_waterfall.ligozone" };
+	EXPECT_EQ(expected, names);
+
+	// the temporary folder holds what was planted, as it was, and nothing of the run
+	std::vector<std::string> files, folders;
+	NLMISC::CPath::getPathContent(tempDir, true, false, true, files, nullptr, true);
+	NLMISC::CPath::getPathContent(tempDir, true, true, false, folders, nullptr, true);
+	const std::string root = NLMISC::CPath::standardizePath(tempDir, true);
+	std::vector<std::string> *lists[2] = { &files, &folders };
+	for (size_t l = 0; l < 2; ++l)
+	{
+		for (size_t i = 0; i < lists[l]->size(); ++i)
+		{
+			std::string &path = (*lists[l])[i];
+			path = NLMISC::CPath::standardizePath(path, false);
+			path = path.substr(root.size());
+			if (!path.empty() && path[path.size() - 1] == '/')
+				path.erase(path.size() - 1);
+		}
+	}
+	std::sort(files.begin(), files.end());
+	std::sort(folders.begin(), folders.end());
+	const std::vector<std::string> expectedFiles = { left + "/zoneligos/stray_left.ligozone", left + "/zones/stray_left.zone" };
+	const std::vector<std::string> expectedFolders = { left, left + "/zoneligos", left + "/zones" };
+	EXPECT_EQ(expectedFiles, files);
+	EXPECT_EQ(expectedFolders, folders);
 }
 
 // The glTF the converter writes of a .max file: every node of the scene is a node of the glTF, in the order of the

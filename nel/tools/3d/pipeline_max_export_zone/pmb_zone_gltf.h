@@ -52,7 +52,11 @@ struct SPmbZoneProxy
 // (optional) receives the scene's RklPatch nodes as authored CPatchInfo sets for the
 // tessellated viewing proxies. Returns the produced file count, 0 when the basename is not a
 // ligo protocol name or the scene has nothing to export, -1 on failure (the same authoring
-// errors the standalone tool refuses — e.g. multiple non-frozen NelPatchMesh).
+// errors the standalone tool refuses — e.g. multiple non-frozen NelPatchMesh), -2 when a
+// folder or a file of the run could not be made, read back or removed (an error line says the
+// path and the remedy). The flow writes into a folder made new for the call under the temporary
+// folder, hands back the files it wrote and no others, and removes the folder before it
+// returns, whatever way the call ends.
 int pmbExportZonesForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
                           const std::string &bankPath,
                           float cellSize, float snap,

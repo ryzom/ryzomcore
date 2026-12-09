@@ -67,6 +67,7 @@
 #include <nel/misc/file.h>
 #include <nel/misc/o_xml.h>
 #include <nel/misc/path.h>
+#include <nel/misc/time_nl.h>
 
 #include <nel/3d/register_3d.h>
 #include <nel/3d/tile_bank.h>
@@ -79,6 +80,7 @@
 #include "../pipeline_max/storage_ole.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -217,18 +219,24 @@ struct SLigoOutputs
 {
 	std::string ZonesDir;     // <out>/zones
 	std::string ZoneLigosDir; // <out>/zoneligos
+	// The paths of the files the flow wrote, each named before it is written: what the flow made, whatever else its
+	// folders hold
+	std::vector<std::string> ZoneFiles;
+	std::vector<std::string> ZoneLigoFiles;
 };
 
-static bool writeLigoBrick(MAXZONE::SExportedZone &brick, const SLigoOutputs &out, std::string &err)
+static bool writeLigoBrick(MAXZONE::SExportedZone &brick, SLigoOutputs &out, std::string &err)
 {
 	// The .zone
 	NL3D::CZone zone;
 	zone.build(0, brick.Patches, std::vector<NL3D::CBorderVertex>());
 	std::string zonePath = out.ZonesDir + "/" + brick.Name + ".zone";
+	out.ZoneFiles.push_back(zonePath);
 	if (!writeZoneV4(zone, zonePath)) { err = "cannot write " + zonePath; return false; }
 
 	// The .ligozone
 	std::string ligozonePath = out.ZoneLigosDir + "/" + brick.Name + ".ligozone";
+	out.ZoneLigoFiles.push_back(ligozonePath);
 	if (!writeLigozone(brick.Categories, brick.Mask, brick.MaskWidth, brick.MaskHeight, ligozonePath))
 	{
 		err = "cannot write " + ligozonePath;
@@ -240,7 +248,7 @@ static bool writeLigoBrick(MAXZONE::SExportedZone &brick, const SLigoOutputs &ou
 }
 
 static int exportLigoFile(const std::string &inputBase, CScene &scene, const NLLIGO::CLigoConfig &config,
-    const std::string &bankPath, const SLigoOutputs &out)
+    const std::string &bankPath, SLigoOutputs &out)
 {
 	std::vector<MAXZONE::SExportedZone> bricks;
 	MAXZONE::TZoneMessages messages;
@@ -471,24 +479,103 @@ static int surveyFile(const std::string &inputBase, CScene &scene)
 #define PMB_ZONE_GETPID getpid
 #endif
 
-static void pmbCollectDirFiles(const std::string &dir, const std::string &relPrefix,
-                               std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut)
+// The folder of one run of the flow: made new for the run (the system makes a folder only when nothing of its name
+// exists, so a folder an earlier run left under the same process number is never taken), it holds what the run writes,
+// and it is removed when the run ends, whatever way it ends. A fault of it is an error that says the path and the remedy.
+
+static void pmbRunFolderFault(const char *what, const std::string &path, const std::string &reason, const char *remedy)
 {
-	std::vector<std::string> content;
-	NLMISC::CPath::getPathContent(dir, false, false, true, content);
-	std::sort(content.begin(), content.end());
-	for (size_t i = 0; i < content.size(); ++i)
+	fprintf(stderr, "ERROR: ligo zone flow: cannot %s %s%s%s: %s\n", what, path.c_str(),
+	    reason.empty() ? "" : " - ", reason.c_str(), remedy);
+}
+
+static const char *const s_PmbMakeFolderRemedy = "set TEMP to a folder that exists and that this account can write to";
+static const char *const s_PmbRemoveFolderRemedy = "close what holds it (a file of it in use, another program writing in it) and delete it by hand";
+
+static bool pmbMakeFolder(const std::string &path)
+{
+	if (NLMISC::CFile::createDirectory(path))
+		return true;
+	const int error = errno;
+	pmbRunFolderFault("create", path, error ? strerror(error) : "", s_PmbMakeFolderRemedy);
+	return false;
+}
+
+static bool pmbMakeRunFolder(std::string &folder)
+{
+	const std::string root = NLMISC::CPath::getTemporaryDirectory();
+	const uint processId = (uint)PMB_ZONE_GETPID();
+	const uint seconds = (uint)NLMISC::CTime::getSecondsSince1970();
+	const uint maxTries = 16;
+	for (uint i = 0; i < maxTries; ++i)
+	{
+		folder = root + NLMISC::toString("pipeline_max_export_gltf_zone.%u.%u.%u", processId, seconds, i);
+		if (NLMISC::CFile::createDirectory(folder))
+			return true;
+		const int error = errno;
+		// a folder of that name exists: it is not this run's, the next name is tried
+		if (!NLMISC::CFile::isExists(folder))
+		{
+			pmbRunFolderFault("create", folder, error ? strerror(error) : "", s_PmbMakeFolderRemedy);
+			return false;
+		}
+	}
+	fprintf(stderr, "ERROR: ligo zone flow: cannot create a folder of its own in %s: the %u names of the form "
+	                "pipeline_max_export_gltf_zone.%u.%u.<n> are taken: delete the folders pipeline_max_export_gltf_zone.* "
+	                "there, which earlier runs left\n",
+	    root.c_str(), maxTries, processId, seconds);
+	return false;
+}
+
+// What the run wrote, and then its folders, removed; every fault is said, the rest is still removed
+static bool pmbRemoveRunFolder(const std::string &folder, const SLigoOutputs &out)
+{
+	bool removed = true;
+	std::vector<std::string> files = out.ZoneFiles;
+	files.insert(files.end(), out.ZoneLigoFiles.begin(), out.ZoneLigoFiles.end());
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		// (a name written twice is there once)
+		if (NLMISC::CFile::isExists(files[i]) && !NLMISC::CFile::deleteFile(files[i]))
+		{
+			pmbRunFolderFault("remove", files[i], std::string(), s_PmbRemoveFolderRemedy);
+			removed = false;
+		}
+	}
+	const std::string *folders[3] = { &out.ZonesDir, &out.ZoneLigosDir, &folder };
+	for (size_t i = 0; i < 3; ++i)
+	{
+		if (!folders[i]->empty() && NLMISC::CFile::isExists(*folders[i]) && !NLMISC::CFile::deleteDirectory(*folders[i]))
+		{
+			pmbRunFolderFault("remove", *folders[i], std::string(), s_PmbRemoveFolderRemedy);
+			removed = false;
+		}
+	}
+	return removed;
+}
+
+// The files the run wrote, read back and named by their place under its folder, in the order of their names
+static bool pmbCollectFiles(std::vector<std::string> paths, const std::string &relPrefix,
+    std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut)
+{
+	std::sort(paths.begin(), paths.end());
+	paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+	for (size_t i = 0; i < paths.size(); ++i)
 	{
 		NLMISC::CIFile f;
-		if (!f.open(content[i]))
-			continue;
+		if (!f.open(paths[i]))
+		{
+			pmbRunFolderFault("read back the file it wrote,", paths[i], std::string(),
+			    "check that no other program deletes or locks files of the temporary folder");
+			return false;
+		}
 		std::vector<uint8> bytes(f.getFileSize());
 		if (!bytes.empty())
 			f.serialBuffer(&bytes[0], (uint)bytes.size());
 		f.close();
-		filesOut.push_back(std::make_pair(relPrefix + NLMISC::CFile::getFilename(content[i]), bytes));
-		NLMISC::CFile::deleteFile(content[i]);
+		filesOut.push_back(std::make_pair(relPrefix + NLMISC::CFile::getFilename(paths[i]), bytes));
 	}
+	return true;
 }
 
 int pmbExportZonesForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
@@ -536,24 +623,39 @@ int pmbExportZonesForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 		}
 	}
 
-	// The ligo flow into a private temp dir, collected back as blobs
-	std::string tmpDir = NLMISC::CPath::getTemporaryDirectory() + NLMISC::toString("pipeline_max_export_gltf_zone.%d", (int)PMB_ZONE_GETPID());
+	// The ligo flow into a folder of this run's own, collected back as blobs: the files the flow wrote, and no others
+	std::string tmpDir;
+	if (!pmbMakeRunFolder(tmpDir))
+		return -2;
 	NLLIGO::CLigoConfig config;
 	config.CellSize = cellSize;
 	config.Snap = snap;
 	SLigoOutputs out;
 	out.ZonesDir = tmpDir + "/zones";
 	out.ZoneLigosDir = tmpDir + "/zoneligos";
-	NLMISC::CFile::createDirectoryTree(out.ZonesDir);
-	NLMISC::CFile::createDirectoryTree(out.ZoneLigosDir);
-	int rc = exportLigoFile(inputBase, scene, config, bankPath, out);
-	pmbCollectDirFiles(out.ZonesDir, "zones/", filesOut);
-	pmbCollectDirFiles(out.ZoneLigosDir, "zoneligos/", filesOut);
-	::remove(out.ZonesDir.c_str());
-	::remove(out.ZoneLigosDir.c_str());
-	::remove(tmpDir.c_str());
-	if (rc != 0)
-		return -1;
+	// 0 the flow made its files, -1 it refused the file, -2 a folder or a file of the run could not be made, read back
+	// or removed
+	int result = 0;
+	std::vector<std::pair<std::string, std::vector<uint8> > > files;
+	try
+	{
+		if (!pmbMakeFolder(out.ZonesDir) || !pmbMakeFolder(out.ZoneLigosDir))
+			result = -2;
+		else if (exportLigoFile(inputBase, scene, config, bankPath, out) != 0)
+			result = -1;
+		else if (!pmbCollectFiles(out.ZoneFiles, "zones/", files) || !pmbCollectFiles(out.ZoneLigoFiles, "zoneligos/", files))
+			result = -2;
+	}
+	catch (...)
+	{
+		pmbRemoveRunFolder(tmpDir, out);
+		throw;
+	}
+	if (!pmbRemoveRunFolder(tmpDir, out))
+		result = -2;
+	if (result != 0)
+		return result;
+	filesOut.insert(filesOut.end(), files.begin(), files.end());
 	return (int)filesOut.size();
 }
 

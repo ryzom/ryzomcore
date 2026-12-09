@@ -1397,6 +1397,9 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		if (nZones < 0)
 			fprintf(stderr, "WARNING: ligo zone flow failed for %s (nel_zones not emitted)\n",
 			        maxPath.c_str());
+		// (a folder of the run that cannot be made or removed is a fault of the run, not of the file)
+		if (nZones == -2)
+			refusedFlows = true;
 		if (nZones > 0)
 		{
 			embedBlobList(b, "nel_zones", zoneFiles);
