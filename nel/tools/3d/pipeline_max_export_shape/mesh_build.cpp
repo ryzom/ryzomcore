@@ -346,10 +346,16 @@ static void buildRadialNormals(INode &node, SNodeTMCache &tmCache, const Matrix3
 		{
 			// The reference says it cannot find the node and keeps the group radial around a pivot it never sets; its
 			// exports of such nodes have the normals of the group point away from the origin of the object
-			fprintf(stderr, "WARNING: node '%s': its radial normals of smoothing group %u (%s) name the pivot '%s', and no node of the scene has that "
-			                "name: the normals of that group point away from the origin of the object. Name an existing node as the pivot, or take "
-			                "the faces out of that smoothing group\n",
-			    nodeName(node).c_str(), RadialFirstGroupBit + k + 1, NLSCENEPROPS::nodePropDesc(radialPivotRow(k)).Key, pivot.c_str());
+			// (said once per file: the node is built in more than one pass of a tool)
+			const std::string source = MATBUILD::messageSource();
+			const std::string line = NLMISC::toString(
+			    "WARNING: node '%s'%s: its radial normals of smoothing group %u (%s) name the pivot '%s', and no node of the scene has that name: the "
+			    "normals of that group point away from the origin of the object. Name an existing node as the pivot, or take the faces out of that "
+			    "smoothing group",
+			    nodeName(node).c_str(), source.empty() ? "" : (" in " + source).c_str(), RadialFirstGroupBit + k + 1,
+			    NLSCENEPROPS::nodePropDesc(radialPivotRow(k)).Key, pivot.c_str());
+			if (MATBUILD::firstSaid(line))
+				fprintf(stderr, "%s\n", line.c_str());
 			continue;
 		}
 		if (!haveWorldToObject)

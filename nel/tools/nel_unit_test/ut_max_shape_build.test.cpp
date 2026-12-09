@@ -916,19 +916,38 @@ TEST_F(CUTMaxShapeCorpus, TheNormalsOfARadialGroupPointAwayFromItsPivot)
 }
 
 // A radial group whose pivot name no node has stays radial around the origin of the object, as the reference exports of
-// these palm trees have it (the plugin leaves that pivot unset)
+// these palm trees have it (the plugin leaves that pivot unset); the build says so once per file, in a warning that names
+// the file, however many passes of a tool build the node
 TEST_F(CUTMaxShapeCorpus, ARadialGroupThatNamesNoNodePointsAwayFromTheOriginOfTheObject)
 {
 	MAXSHAPE::setDatabaseRoot(m_Graphics);
 	PMAXLOAD::SLoadedMax lm;
-	ASSERT_TRUE(load(m_Graphics + "stuff/fyros/decors/constructions/fy_cn_appart_joueur/fy_appart_joueur.max", lm));
+	const std::string file = m_Graphics + "stuff/fyros/decors/constructions/fy_cn_appart_joueur/fy_appart_joueur.max";
+	ASSERT_TRUE(load(file, lm));
 	INode *node = nodeOfName(lm, "FY_TR_palmtree_A_04");
 	ASSERT_TRUE(node);
 	ASSERT_EQ("30", NODEPROPS::nodePropString(node, NLSCENEPROPS::RadialNormal29));
 	ASSERT_FALSE(nodeOfName(lm, "30"));
 	SCENELIB::SNodeTMCache tmCache;
 	NL3D::CMesh::CMeshBuild mesh;
-	ASSERT_TRUE(buildNodeMesh(*node, tmCache, mesh));
+	MATBUILD::setMessageSource(file);
+	testing::internal::CaptureStderr();
+	const bool built = buildNodeMesh(*node, tmCache, mesh);
+	const std::string said = testing::internal::GetCapturedStderr();
+	// (the same node built again, as the next pass of a tool builds it)
+	testing::internal::CaptureStderr();
+	NL3D::CMesh::CMeshBuild again;
+	const bool builtAgain = buildNodeMesh(*node, tmCache, again);
+	const std::string saidAgain = testing::internal::GetCapturedStderr();
+	MATBUILD::setMessageSource(std::string());
+	ASSERT_TRUE(built);
+	ASSERT_TRUE(builtAgain);
+	const std::string expected = NLMISC::toString("WARNING: node 'FY_TR_palmtree_A_04' in %s: its radial normals of smoothing group 30 (%s) name the pivot "
+	                                              "'30', and no node of the scene has that name: the normals of that group point away from the origin of the "
+	                                              "object. Name an existing node as the pivot, or take the faces out of that smoothing group\n",
+	    file.c_str(), NLSCENEPROPS::nodePropDesc(NLSCENEPROPS::RadialNormal29).Key);
+	EXPECT_NE(std::string::npos, said.find(expected)) << "expected: " << expected << "\nsaid: " << said;
+	EXPECT_EQ(std::string::npos, saidAgain.find("name the pivot '30'")) << saidAgain;
 	// the origin of the object in the space of the node: the position of its object offset
 	MAXMATH::Point3M position;
 	MAXMATH::QuatM rotation;
