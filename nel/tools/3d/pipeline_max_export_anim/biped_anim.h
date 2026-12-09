@@ -208,6 +208,10 @@ public:
 	// overrideKeys: evaluate these keys instead of parsing the system object's keytracks — the
 	// animation-authoring passes (biped_author.cpp) iterate candidate key sets against the same
 	// evaluator math without touching the scene. NULL = parse from rigSys (the export path).
+	// The evaluator keeps rigSys, the nodes of bones and rig by address (every evalAt reads rig): they must outlive
+	// it (bones and boneOfNode themselves are read in the constructor only). The rigs of
+	// PMAX_RIG::g_bipedRigs do not outlive a later figure-time walk, which clears that map: an evaluator used after
+	// another walk is built on a rig of its own.
 	CBipedAnimEval(PIPELINE::MAX::CSceneClass *rigSys, PMAX_RIG::SBipedRig &rig,
 	               const std::vector<PMAX_RIG::Bone> &bones,
 	               const std::map<PIPELINE::MAX::BUILTIN::INode *, size_t> &boneOfNode,

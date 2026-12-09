@@ -427,7 +427,10 @@ struct SRigCtx
 {
 	CSceneClassContainer *Ssc;
 	CBipedSystem *Sys;
+	// The rig of the system object, kept by address by every evaluator built on it. It is the copy RigOwn, which lives as
+	// long as this context: the rig the walk fills (an element of g_bipedRigs) is freed by the next buildRigCtx.
 	SBipedRig *Rig;
+	SBipedRig RigOwn;
 	std::vector<Bone> Bones;
 	std::map<INode *, size_t> BoneOf;
 	INode *Com;
@@ -446,6 +449,13 @@ struct SRigCtx
 		const NLMISC::CVector &p = Bones[it->second].OrigPos;
 		return Vec(p.x, p.y, p.z);
 	}
+
+	SRigCtx() : Ssc(nullptr), Sys(nullptr), Rig(nullptr), Com(nullptr) { }
+
+private:
+	// not copied: Rig points into the context
+	SRigCtx(const SRigCtx &);
+	SRigCtx &operator=(const SRigCtx &);
 };
 
 static bool buildRigCtx(CScene *scene, const char *path, SRigCtx &ctx)
@@ -476,8 +486,9 @@ static bool buildRigCtx(CScene *scene, const char *path, SRigCtx &ctx)
 
 	std::map<CSceneClass *, SBipedRig>::iterator rit = g_bipedRigs.find(ctx.Sys);
 	if (rit == g_bipedRigs.end()) { std::cerr << "ERROR: walk produced no rig for the system object\n"; return false; }
-	ctx.Rig = &rit->second;
-	g_rig = ctx.Rig;
+	ctx.RigOwn = rit->second;
+	ctx.Rig = &ctx.RigOwn;
+	g_rig = &rit->second;
 
 	ctx.Com = nullptr;
 	for (size_t i = 0; i < ctx.Bones.size(); ++i)
