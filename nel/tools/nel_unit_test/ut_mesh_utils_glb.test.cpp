@@ -348,6 +348,15 @@ TEST_F(CUTMeshUtilsGlb, TheCheckTellsTheMarkByTheJsonAlone)
 		// what cannot be read once the mark is read is the problem of a marked file
 		{ "nobin.gltf", triangleGltf(s_Marked, "[{\"byteLength\":80,\"uri\":\"nobin.bin\"}]"), NelGltfMarked,
 		    "buffer 0 is the file '" + m_Scratch.dir() + "nobin.bin', which is not there: put the .bin the converter wrote beside the file", "", "" },
+		// a file with the mark is the converter's whatever its buffers hold: the reader refuses it with its message
+		{ "bufferobject.gltf", triangleGltf(s_Marked, "{\"byteLength\":80}"), NelGltfMarked,
+		    "its \"buffers\" member is not an array. Write the file again with the converter", "", "" },
+		{ "bufferobject.glb", NLUTGLB::glbOf(triangleGltf(s_Marked, "{\"byteLength\":80}"), bin), NelGltfMarked,
+		    "its \"buffers\" member is not an array. Make the .glb again from the .gltf and the .bin the converter wrote (the .bin as its binary chunk, the buffer without a \"uri\"), or export those", "", "" },
+		{ "buffersnull.gltf", triangleGltf(s_Marked, "null"), NelGltfMarked,
+		    "its \"buffers\" member is not an array. Write the file again with the converter", "", "" },
+		{ "bufferstext.gltf", triangleGltf(s_Marked, "\"x\""), NelGltfMarked,
+		    "its \"buffers\" member is not an array. Write the file again with the converter", "", "" },
 		// a buffer no view names is not looked at
 		{ "unnamed.gltf", triangleGltf(s_Marked, "[" + dataUri(s_Triangle) + ",{\"byteLength\":80,\"uri\":\"nobin.bin\"},4]"), NelGltfMarked, "", "", "" },
 		// what is read in a way the format does not quite give: read, with a warning

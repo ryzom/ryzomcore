@@ -675,8 +675,9 @@ struct SGltfDoc
 		size_t v = 0;
 		if (!checks.index(ac, acPlace, "bufferView", views && views->isArray() ? views->size() : 0, "the bufferViews of the file", v, true))
 			return NULL;
-		// the view: of the one buffer, tightly packed, inside its bytes (the offset against the bytes there are, the length
-		// against those after the offset)
+		// the view: of the buffer it names (any buffer of the file: the binary chunk of a .glb, a file or a data URI), tightly
+		// packed, inside the bytes of that buffer (the offset against the bytes there are, the length against those after the
+		// offset)
 		const CJsonValue *bv = views->at(v);
 		const std::string vPlace = jsonPlace("bufferViews", v);
 		if (!bv->isObject())
