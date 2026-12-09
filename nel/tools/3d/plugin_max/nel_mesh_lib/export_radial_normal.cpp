@@ -20,6 +20,7 @@
 #include "stdafx.h"
 #include "export_radial_normal.h"
 #include "export_nel.h"
+#include "nel/misc/common.h"
 
 using namespace std;
 using namespace NLMISC;
@@ -34,15 +35,17 @@ CRadialVertices::CRadialVertices ()
 
 // ***************************************************************************
 
-// The nodes named name under node, depth first in the order of the children of each node
-static void nodesOfName (INode *node, const std::string &name, std::vector<INode *> &found)
+// The nodes named name under node, depth first in the order of the children of each node; the name is compared without
+// the case of its letters, as a lookup by name finds a node and as the headless exporters compare it (lowerName is
+// the name in lower case)
+static void nodesOfName (INode *node, const std::string &lowerName, std::vector<INode *> &found)
 {
 	for (int i = 0; i < node->NumberOfChildren (); i++)
 	{
 		INode *child = node->GetChildNode (i);
-		if (MaxTStrToUtf8 (child->GetName ()) == name)
+		if (NLMISC::toLowerAscii (MaxTStrToUtf8 (child->GetName ())) == lowerName)
 			found.push_back (child);
-		nodesOfName (child, name, found);
+		nodesOfName (child, lowerName, found);
 	}
 }
 
@@ -82,7 +85,7 @@ void CRadialVertices::init (INode *node, Mesh *mesh, TimeValue time, Interface &
 			// the nearest of them to this node is taken (the first in the order of the scene on a tie), as the headless
 			// exporters do, and a warning says so
 			std::vector<INode *> found;
-			nodesOfName (ip.GetRootNode (), pivotName, found);
+			nodesOfName (ip.GetRootNode (), NLMISC::toLowerAscii (pivotName), found);
 			CVector &nelPivot = _Pivot[app-NEL3D_RADIAL_FIRST_SM];
 			if (!found.empty ())
 			{
