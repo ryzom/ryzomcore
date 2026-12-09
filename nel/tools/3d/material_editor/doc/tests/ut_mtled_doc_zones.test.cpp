@@ -31,6 +31,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <map>
+#include <set>
+
 #include <nel/misc/file.h>
 #include <nel/3d/landscape.h>
 #include <nel/pipeline/asset_paths.h>
@@ -265,6 +269,61 @@ TEST_F(CUTMtledDocZones, TransitionBricksAreShownWhereTheNodesAre)
 		EXPECT_TRUE(n->ExportText.contains("moves onto the transition scheme")) << n->ExportText.toStdString();
 		EXPECT_FALSE(zone.Patches.empty());
 	}
+}
+
+// The transition scheme of a zonetransition file is nine cells, one for each brick, and the export puts the patch of a brick
+// on the cell of its number: the cell of the centre of the patch as the file has it (the zones of the document are the
+// patches where the nodes are)
+TEST_F(CUTMtledDocZones, TheTransitionSchemeIsTheOneThePatchesAreClassifiedBy)
+{
+	std::vector<MAXZONE::STransitionCell> cells;
+	MAXZONE::ligoTransitionCells(cells);
+	ASSERT_EQ(9u, cells.size());
+	std::set<std::pair<int, int>> places;
+	std::map<std::string, uint> types;
+	for (size_t b = 0; b < cells.size(); ++b)
+	{
+		EXPECT_EQ((int)b, cells[b].Brick);
+		EXPECT_GE(cells[b].X, 0);
+		EXPECT_GE(cells[b].Y, 0);
+		places.insert(std::make_pair(cells[b].X, cells[b].Y));
+		++types[cells[b].Type];
+	}
+	EXPECT_EQ(9u, places.size()) << "a cell for each brick";
+	EXPECT_EQ(3u, types["CornerA"]);
+	EXPECT_EQ(3u, types["CornerB"]);
+	EXPECT_EQ(3u, types["Flat"]);
+	EXPECT_STREQ("CornerA", cells[0].Type);
+	EXPECT_STREQ("Flat", cells[2].Type);
+	EXPECT_STREQ("CornerB", cells[4].Type);
+
+	CSession session;
+	CDocument *doc = open(session, ZONE_TRANSITION);
+	ASSERT_TRUE(doc);
+	ASSERT_EQ(9u, doc->zones().size());
+	std::set<int> bricks;
+	for (const SDocZone &zone : doc->zones())
+	{
+		bool ok = false;
+		const int brick = zone.Name.section('-', -1).toInt(&ok);
+		ASSERT_TRUE(ok) << zone.Name.toStdString();
+		ASSERT_TRUE(brick >= 0 && brick < 9) << brick;
+		bricks.insert(brick);
+		NLMISC::CVector low(1e30f, 1e30f, 0.f), high(-1e30f, -1e30f, 0.f);
+		for (const NL3D::CPatchInfo &patch : zone.Patches)
+		{
+			for (uint v = 0; v < 4; ++v)
+			{
+				low.x = std::min(low.x, patch.Patch.Vertices[v].x);
+				low.y = std::min(low.y, patch.Patch.Vertices[v].y);
+				high.x = std::max(high.x, patch.Patch.Vertices[v].x);
+				high.y = std::max(high.y, patch.Patch.Vertices[v].y);
+			}
+		}
+		EXPECT_EQ(cells[brick].X, (int)((low.x + high.x) * 0.5f / 160.f)) << zone.Name.toStdString();
+		EXPECT_EQ(cells[brick].Y, (int)((low.y + high.y) * 0.5f / 160.f)) << zone.Name.toStdString();
+	}
+	EXPECT_EQ(9u, bricks.size());
 }
 
 TEST_F(CUTMtledDocZones, TheDirectZoneProcessExportsTheFirstPatch)

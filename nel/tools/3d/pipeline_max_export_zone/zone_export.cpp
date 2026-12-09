@@ -319,6 +319,25 @@ bool usableBrickName(const std::string &inputBase, const std::string &name, TZon
 
 } // namespace
 
+void ligoTransitionCells(std::vector<STransitionCell> &cells)
+{
+	cells.assign(9, STransitionCell());
+	for (int y = 0; y < 4; ++y)
+	{
+		for (int x = 0; x < TransitionIdsLen[y]; ++x)
+		{
+			const int id = TransitionIds[y][x];
+			if (id < 1 || id > 9)
+				continue;
+			STransitionCell &cell = cells[id - 1];
+			cell.X = x;
+			cell.Y = y;
+			cell.Brick = id - 1;
+			cell.Type = TransitionType[id - 1];
+		}
+	}
+}
+
 TLigoProtocol ligoProtocol(const std::string &inputBase)
 {
 	std::vector<std::string> tokens;
@@ -469,6 +488,7 @@ int buildLigoZones(const std::string &inputBase, CScene &scene, const NLLIGO::CL
 			zone.Name = zoneBaseName;
 			zone.Node = node;
 			zone.Transformed = true;
+			zone.Brick = brick;
 			if (!buildLigoBrick(ep, objectTM, symmetry, rotate, useBB, passable, cats, config, ctx, zone, err))
 			{
 				messages.push_back(NLMISC::toString("ERROR: %s: %s", zoneBaseName.c_str(), err.c_str()));

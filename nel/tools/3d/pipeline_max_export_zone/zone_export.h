@@ -66,6 +66,31 @@ enum TLigoProtocol
 
 TLigoProtocol ligoProtocol(const std::string &inputBase);
 
+/// One cell of the transition scheme of a zonetransition file (nel_ligo_export.ms): the nine bricks stand on nine cells of
+/// the ligo grid, the patch of brick n on the cell (X, Y) of CellSize metres from the origin of the scene (the cell its
+/// centre is in: x = (int)(centre.x / CellSize)).
+struct STransitionCell
+{
+	int X;
+	int Y;
+	/// The brick, 0 to 8: the number of its zone name and its place among the cells.
+	int Brick;
+	/// The transtype category of the brick: "CornerA", "CornerB" or "Flat".
+	const char *Type;
+
+	STransitionCell()
+	    : X(0)
+	    , Y(0)
+	    , Brick(-1)
+	    , Type("")
+	{
+	}
+};
+
+/// The nine cells of the transition scheme, in the order of the bricks (cells[b].Brick == b): the table buildLigoZones
+/// classifies the patches of a zonetransition file by, and gives each brick its transtype from.
+void ligoTransitionCells(std::vector<STransitionCell> &cells);
+
 /// One zone the export makes of a patch node.
 struct SExportedZone
 {
@@ -82,6 +107,9 @@ struct SExportedZone
 	/// A brick of the ligo export, with its .ligozone: the categories of the brick (without filled,
 	/// square and size, which the writer adds from the mask) and its mask.
 	bool Ligo;
+	/// The brick of a zonetransition file, 0 to 8 (the number its name ends with, the cell of the scheme it stands on, see
+	/// ligoTransitionCells); -1 for every other zone.
+	int Brick;
 	std::vector<std::pair<std::string, std::string> > Categories;
 	std::vector<bool> Mask;
 	uint MaskWidth;
@@ -92,6 +120,7 @@ struct SExportedZone
 	    , ZoneId(0)
 	    , Transformed(false)
 	    , Ligo(false)
+	    , Brick(-1)
 	    , MaskWidth(0)
 	    , MaskHeight(0)
 	{
