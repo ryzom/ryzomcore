@@ -601,6 +601,8 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 	// those of each slot), and the materials each LOD node gave
 	std::vector<std::string> lodMaterialNames;
 	std::vector<std::pair<INode *, SMaxMeshBaseBuild> > lodSlotBases;
+	// the node of each slot of a multi-LOD shape, in the order of its slots
+	std::vector<INode *> lodSlots;
 
 	if (lodCount > 0)
 	{
@@ -670,6 +672,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				}
 				slot.MeshGeom = buildMeshGeomFor(node, buildMesh, numMaterials);
 				mlBuild.LodMeshes.push_back(slot);
+				lodSlots.push_back(&node);
 				anyOk = true;
 			}
 		}
@@ -803,6 +806,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			}
 			slot.MeshGeom = buildMeshGeomFor(*slave, buildMesh, numMaterials);
 			mlBuild.LodMeshes.push_back(slot);
+			lodSlots.push_back(slave);
 			anyOk = true;
 		}
 
@@ -942,6 +946,7 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 	{
 		info->Class = classOfShape(meshBase);
 		info->Skinned = anySkinned;
+		info->LodSlots = lodSlots;
 		fillMeshMaterials(node, buildBaseMesh, maxBaseBuild, materialRemap, info->Materials);
 		// the materials the LOD nodes gave a multi-LOD shape follow, each with the node it is of
 		for (size_t s = 0; s < lodSlotBases.size(); ++s)
@@ -1107,6 +1112,7 @@ void buildSceneShapes(PMAXLOAD::SLoadedMax &scene, const SSceneBuildOptions &opt
 		built.ExportedByShapeProcess = exported;
 		built.HasDefaultAnimation = SHAPEANIM::isAnimToBeExported(node);
 		built.Materials.swap(info.Materials);
+		built.LodSlots.swap(info.LodSlots);
 		built.EvalWarnings.swap(stats.EvalWarnings);
 	}
 }

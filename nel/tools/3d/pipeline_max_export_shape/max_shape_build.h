@@ -177,6 +177,10 @@ struct SNodeShapeInfo
 	/// identity matrix) and a skeleton poses it.
 	bool Skinned;
 	std::vector<SBuiltMaterial> Materials;
+	/// The node each slot of a multi-LOD shape is built from, in the order of the slots (CMeshMultiLod::getSlotMesh): the node
+	/// with the LOD list, then each node of its list that gave a mesh. A name of the list that names no node, and a node that
+	/// gives no mesh, are no slot. Empty for a shape that is no multi-LOD shape.
+	std::vector<INode *> LodSlots;
 
 	SNodeShapeInfo()
 	    : Class(ShapeOther)
@@ -246,6 +250,8 @@ struct SBuiltShape
 	bool HasDefaultAnimation;
 	/// The built materials in build order.
 	std::vector<SBuiltMaterial> Materials;
+	/// The node of each slot of a multi-LOD shape, as SNodeShapeInfo::LodSlots.
+	std::vector<INode *> LodSlots;
 	/// What the mesh evaluation left out of the shape (SBuildStats::EvalWarnings).
 	std::vector<std::string> EvalWarnings;
 

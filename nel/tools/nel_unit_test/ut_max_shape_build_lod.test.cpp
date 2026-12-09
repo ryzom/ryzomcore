@@ -1049,6 +1049,36 @@ TEST(CUTMaxShapeLod, TheBasisOfANodeOfItsOwnOfASkinnedListerAndOfTheWeld)
 	freeLoaded(lm);
 }
 
+// The node of each slot of a multi-LOD shape, in the order of the slots: the node with the LOD list, then each node of its list
+// that gave a mesh. The list of lod_missing_lister names lod_none, which no node of the test scene has, before lod_missing_l1:
+// the name that names no node is no slot, the shape has two. A shape that is no multi-LOD shape has none.
+TEST(CUTMaxShapeLod, TheBuildSaysTheNodeOfEachSlotOfAMultiLodShape)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(PIPELINE_MAX_TEST_SCENE, lm)) << PIPELINE_MAX_TEST_SCENE << ": the test scene is not read";
+	INode *lister = findNode(lm, "lod_missing_lister");
+	INode *level = findNode(lm, "lod_missing_l1");
+	INode *plain = findNode(lm, "poly_box");
+	ASSERT_TRUE(lister && level && plain) << "the test scene has no lod_missing_lister, lod_missing_l1 or poly_box";
+	MAXSHAPE::SSceneBuildOptions options;
+	options.OnlyNodes.push_back(lister);
+	options.OnlyNodes.push_back(plain);
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, options, shapes);
+	const MAXSHAPE::SBuiltShape *multi = findShape(shapes, "lod_missing_lister");
+	ASSERT_TRUE(multi) << "no shape of lod_missing_lister";
+	NL3D::CMeshMultiLod *ml = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)multi->Shape);
+	ASSERT_TRUE(ml);
+	EXPECT_EQ(2u, ml->getNumSlotMesh());
+	ASSERT_EQ(2u, multi->LodSlots.size());
+	EXPECT_EQ(lister, multi->LodSlots[0]);
+	EXPECT_EQ(level, multi->LodSlots[1]) << "the name that names no node is no slot; the node after it is the second";
+	const MAXSHAPE::SBuiltShape *single = findShape(shapes, "poly_box");
+	ASSERT_TRUE(single) << "no shape of poly_box";
+	EXPECT_TRUE(single->LodSlots.empty());
+	freeLoaded(lm);
+}
+
 // The basis on two cases of the test scene of the .max tools (nel/tools/3d/pipeline_max/test_scene) that the scenes of
 // the graphics folder cannot give. The matrices of the nodes are read from the file as the export reads them
 // (MESHBUILD::lodNodeBasis of the nodes, and whether the node with the list is skinned asked of its modifiers); the
