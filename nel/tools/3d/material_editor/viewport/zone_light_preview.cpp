@@ -209,7 +209,8 @@ int runZoneLightChild(const QString &request)
 					throw NLMISC::Exception("the result cannot be written into " + (base + ".part").toStdString());
 				output.serial(out);
 				out.close();
-				QFile::rename(base + ".part", base + ".zone");
+				if (!QFile::rename(base + ".part", base + ".zone"))
+					throw NLMISC::Exception("the result cannot be renamed to " + (base + ".zone").toStdString());
 			}
 			catch (const std::exception &e)
 			{
@@ -217,6 +218,12 @@ int runZoneLightChild(const QString &request)
 				if (error.open(QIODevice::WriteOnly))
 					error.write(e.what());
 			}
+			// The editor reads the result of the zone once this file is there, not once the result has its name: the system
+			// keeps a handle of the rename open for a moment after the new name shows, and a read that opens the file in that
+			// moment is refused (permission denied). Here the rename has returned and the files are closed.
+			QFile ready(base + ".ready");
+			if (!ready.open(QIODevice::WriteOnly))
+				throw NLMISC::Exception("the result of a zone cannot be announced: the file " + (base + ".ready").toStdString() + " cannot be written");
 		}
 		QFile done(folder + "/done");
 		done.open(QIODevice::WriteOnly);
@@ -466,7 +473,10 @@ void CZoneLightPreview::poll()
 	const std::vector<SPreviewZone> zones = m_Document->previewZones();
 	while (m_Next < m_Status.Total)
 	{
+		// (the child makes the .ready file when the result of the zone, the zone or its error, is written and closed)
 		const QString base = QString("%1/zone%2").arg(m_Folder, QString::number(m_Next));
+		if (!QFileInfo(base + ".ready").isFile())
+			break;
 		if (QFileInfo(base + ".zone").isFile())
 		{
 			NL3D::CZone zone;
@@ -500,7 +510,7 @@ void CZoneLightPreview::poll()
 		}
 		else
 		{
-			break;
+			m_Status.Failures << QString("'%1': the landscape lighting left no result for the zone").arg(m_Next < zones.size() ? zones[m_Next].Name : QString());
 		}
 		++m_Next;
 		++m_Status.Done;
