@@ -939,71 +939,89 @@ TEST_F(CUTMaxShapeCorpus, ARadialGroupThatNamesNoNodePointsAwayFromTheOriginOfTh
 // Two trees of a ligo brick name the pivots of their radial normals by names two helpers have each: the build takes the
 // nearest of the helpers of the name (by the translation of the transforms, world to world) and says so, as a warning that
 // names the file, the node, the smoothing group, the name, the count, the helper taken with its distance, and the remedy;
-// the shapes of both trees are built. A tree of the same file whose pivot has a name of its own says nothing of it
+// the shapes of both trees are built. The nearest helper of a name is the first the file stores for the first tree and a
+// later one for the second, so that the test tells the nearest from the first. A tree of the same file whose pivot has a
+// name of its own says nothing of it
 TEST_F(CUTMaxShapeCorpus, ARadialPivotNameSeveralNodesHaveTakesTheNearestOfThem)
 {
 	MAXSHAPE::setDatabaseRoot(m_Graphics);
 	const std::string file = m_Graphics + "landscape/ligo/jungle/max/zonematerial-jungle-18_village_b.max";
 	PMAXLOAD::SLoadedMax lm;
 	ASSERT_TRUE(load(file, lm));
-	INode *tree = nodeOfName(lm, "ZO_imm_arbre_zo_imm_1_village_b");
 	INode *named = nodeOfName(lm, "ZO_bar_arbre_zo_bar_village_b");
-	ASSERT_TRUE(tree && named);
+	ASSERT_TRUE(named);
 	SCENELIB::SNodeTMCache tmCache;
-	NL3D::CMesh::CMeshBuild mesh;
-	MATBUILD::setMessageSource(file);
-	testing::internal::CaptureStderr();
-	const bool built = buildNodeMesh(*tree, tmCache, mesh);
-	const std::string said = testing::internal::GetCapturedStderr();
-	MATBUILD::setMessageSource(std::string());
-	ASSERT_TRUE(built);
-	// the pivot of each group is the nearest of the helpers of its name: the normals of the faces of that group alone point
-	// away from it (in the space of the mesh build)
-	NLMISC::CMatrix worldToNode;
-	const MAXMATH::Matrix3M treeTM = SCENELIB::getNodeTM(tree, tmCache);
-	MAXSCENE::convertMatrix(worldToNode, treeTM);
-	worldToNode.invert();
-	uint groups = 0, corners = 0;
-	for (uint k = 0; k < 4; ++k)
+	uint nearestIsFirst = 0, nearestIsLater = 0;
+	const char *const treeNames[] = { "ZO_imm_arbre_zo_imm_1_village_b", "ZO_imm_arbre_zo_imm_2_village_b" };
+	for (size_t t = 0; t < sizeof(treeNames) / sizeof(treeNames[0]); ++t)
 	{
-		const NLSCENEPROPS::TNodeProp row = (NLSCENEPROPS::TNodeProp)(NLSCENEPROPS::RadialNormal28 + k);
-		const std::string pivotName = NODEPROPS::nodePropString(tree, row);
-		if (pivotName.empty())
-			continue;
-		std::vector<INode *> helpers = nodesOfName(lm, pivotName);
-		ASSERT_GT(helpers.size(), 1u) << "the tree names '" << pivotName << "' by a name two helpers have";
-		size_t nearest = 0;
-		double nearestSquared = 0.0;
-		std::vector<double> squared;
-		for (size_t i = 0; i < helpers.size(); ++i)
+		const std::string treeName = treeNames[t];
+		SCOPED_TRACE(treeName);
+		INode *tree = nodeOfName(lm, treeName);
+		ASSERT_TRUE(tree);
+		NL3D::CMesh::CMeshBuild mesh;
+		MATBUILD::setMessageSource(file);
+		testing::internal::CaptureStderr();
+		const bool built = buildNodeMesh(*tree, tmCache, mesh);
+		const std::string said = testing::internal::GetCapturedStderr();
+		MATBUILD::setMessageSource(std::string());
+		ASSERT_TRUE(built);
+		// the pivot of each group is the nearest of the helpers of its name: the normals of the faces of that group alone point
+		// away from it (in the space of the mesh build)
+		NLMISC::CMatrix worldToNode;
+		const MAXMATH::Matrix3M treeTM = SCENELIB::getNodeTM(tree, tmCache);
+		MAXSCENE::convertMatrix(worldToNode, treeTM);
+		worldToNode.invert();
+		uint groups = 0, corners = 0;
+		for (uint k = 0; k < 4; ++k)
 		{
-			const MAXMATH::Matrix3M tm = SCENELIB::getNodeTM(helpers[i], tmCache);
-			double sum = 0.0;
-			for (uint c = 0; c < 3; ++c)
-				sum += ((double)tm.m[3][c] - (double)treeTM.m[3][c]) * ((double)tm.m[3][c] - (double)treeTM.m[3][c]);
-			squared.push_back(sum);
-			if (i == 0 || sum < nearestSquared)
+			const NLSCENEPROPS::TNodeProp row = (NLSCENEPROPS::TNodeProp)(NLSCENEPROPS::RadialNormal28 + k);
+			const std::string pivotName = NODEPROPS::nodePropString(tree, row);
+			if (pivotName.empty())
+				continue;
+			std::vector<INode *> helpers = nodesOfName(lm, pivotName);
+			ASSERT_GT(helpers.size(), 1u) << "the tree names '" << pivotName << "' by a name two helpers have";
+			size_t nearest = 0;
+			double nearestSquared = 0.0;
+			std::vector<double> squared;
+			for (size_t i = 0; i < helpers.size(); ++i)
 			{
-				nearest = i;
-				nearestSquared = sum;
+				const MAXMATH::Matrix3M tm = SCENELIB::getNodeTM(helpers[i], tmCache);
+				double sum = 0.0;
+				for (uint c = 0; c < 3; ++c)
+					sum += ((double)tm.m[3][c] - (double)treeTM.m[3][c]) * ((double)tm.m[3][c] - (double)treeTM.m[3][c]);
+				squared.push_back(sum);
+				if (i == 0 || sum < nearestSquared)
+				{
+					nearest = i;
+					nearestSquared = sum;
+				}
 			}
+			for (size_t i = 0; i < squared.size(); ++i)
+				if (i != nearest)
+					EXPECT_NE(nearestSquared, squared[i]) << "the helpers are at the same distance: the test tells nothing of the nearest";
+			if (nearest == 0)
+				++nearestIsFirst;
+			else
+				++nearestIsLater;
+			const MAXMATH::Matrix3M pivotTM = SCENELIB::getNodeTM(helpers[nearest], tmCache);
+			const NLMISC::CVector from = worldToNode * NLMISC::CVector(pivotTM.m[3][0], pivotTM.m[3][1], pivotTM.m[3][2]);
+			corners += expectNormalsAwayFrom(mesh, 29 + k, from);
+			++groups;
+			const std::string expected = NLMISC::toString("WARNING: node '%s' in %s: its radial normals of smoothing group %u (%s) "
+			                                              "name the pivot '%s', and %u nodes of the scene have that name: the nearest of them is taken, '%s' %s, at "
+			                                              "a distance of %.3f units from the node. Give each of those nodes a name of its own",
+			    treeName.c_str(), file.c_str(), 29 + k, NLSCENEPROPS::nodePropDesc(row).Key, pivotName.c_str(), (uint)helpers.size(), pivotName.c_str(),
+			    NODEPROPS::CMaxNodeProps(helpers[nearest]).whereInScene().c_str(), sqrt(nearestSquared));
+			EXPECT_NE(std::string::npos, said.find(expected)) << "expected: " << expected << "\nsaid: " << said;
 		}
-		for (size_t i = 0; i < squared.size(); ++i)
-			if (i != nearest)
-				EXPECT_NE(nearestSquared, squared[i]) << "the helpers are at the same distance: the test tells nothing of the nearest";
-		const MAXMATH::Matrix3M pivotTM = SCENELIB::getNodeTM(helpers[nearest], tmCache);
-		const NLMISC::CVector from = worldToNode * NLMISC::CVector(pivotTM.m[3][0], pivotTM.m[3][1], pivotTM.m[3][2]);
-		corners += expectNormalsAwayFrom(mesh, 29 + k, from);
-		++groups;
-		const std::string expected = NLMISC::toString("WARNING: node 'ZO_imm_arbre_zo_imm_1_village_b' in %s: its radial normals of smoothing group %u (%s) "
-		                                              "name the pivot '%s', and %u nodes of the scene have that name: the nearest of them is taken, '%s' %s, at "
-		                                              "a distance of %.3f units from the node. Give each of those nodes a name of its own",
-		    file.c_str(), 29 + k, NLSCENEPROPS::nodePropDesc(row).Key, pivotName.c_str(), (uint)helpers.size(), pivotName.c_str(),
-		    NODEPROPS::CMaxNodeProps(helpers[nearest]).whereInScene().c_str(), sqrt(nearestSquared));
-		EXPECT_NE(std::string::npos, said.find(expected)) << "expected: " << expected << "\nsaid: " << said;
+		EXPECT_GT(groups, 0u);
+		EXPECT_GT(corners, 0u);
 	}
-	EXPECT_GT(groups, 0u);
-	EXPECT_GT(corners, 0u);
+	// the trees are made so that the nearest of the helpers of a name is the first of them for one tree and a later one for
+	// the other: a build that takes the first of the helpers does not pass
+	EXPECT_GT(nearestIsFirst, 0u);
+	EXPECT_GT(nearestIsLater, 0u);
 	// the shapes of the trees are built, the one whose pivot has a name of its own as before
 	MAXSHAPE::SSceneShapes shapes;
 	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
