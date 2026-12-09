@@ -3009,7 +3009,10 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 			affected.insert(listers.begin(), listers.end());
 		}
 		// the nodes whose LOD list names a name a node had or has since the last rebuild: the list may find another node by it
-		// (a name several nodes had is one node's alone now, a name no node had names the renamed one)
+		// (a name several nodes had is one node's alone now, a name no node had names the renamed one); and the nodes whose
+		// radial normals name such a name as their pivot: the pivot of a group is the node of that name, the nearest of them when
+		// several have it, so the normals of the group are built from another node (the shapes that hold the mesh of such a node
+		// as a LOD are built again with it)
 		if (!m_RenamedNames.empty())
 		{
 			for (size_t i = 0; i < sceneNodes.AllNodes.size(); ++i)
@@ -3019,6 +3022,15 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 				for (uint l = 0; l < count && l < 10; ++l)
 					if (m_RenamedNames.count(NLMISC::toLowerAscii(APPDATA::getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, ""))))
 						affected.insert(sceneNodes.AllNodes[i]);
+				for (int row = NLSCENEPROPS::RadialNormal28; row <= NLSCENEPROPS::RadialNormal31; ++row)
+				{
+					const std::string pivot = NODEPROPS::nodePropString(n, (NLSCENEPROPS::TNodeProp)row);
+					if (pivot.empty() || !m_RenamedNames.count(NLMISC::toLowerAscii(pivot)))
+						continue;
+					affected.insert(sceneNodes.AllNodes[i]);
+					const std::vector<const INode *> &listers = lodListers[sceneNodes.AllNodes[i]];
+					affected.insert(listers.begin(), listers.end());
+				}
 			}
 			m_RenamedNames.clear();
 		}

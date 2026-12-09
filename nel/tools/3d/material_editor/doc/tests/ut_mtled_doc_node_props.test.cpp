@@ -81,6 +81,8 @@ namespace {
 #define PROPS_CHARACTER "stuff/matis/agents/actors/female/ma_hof_caster01.max"
 #define PROPS_LIGO "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max"
 #define PROPS_TREE "stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max"
+// trees whose radial normals name pivots by names two helpers have each
+#define PROPS_PIVOT_NAMES "landscape/ligo/jungle/max/zonematerial-jungle-18_village_b.max"
 #define PROPS_SKELETON "stuff/fyros/agents/actors/female/animation/skeletons/fy_hof_skel_big.max"
 #define PROPS_MORPH "stuff/fyros/agents/actors/male/animation/anims_faciales/fy_hom_emot_sorry_face.max"
 // a skinned glove, and a mesh without a skin elsewhere in the same file
@@ -276,6 +278,24 @@ protected:
 		}
 		ADD_FAILURE() << "no node " << from << " in " << source;
 		return false;
+	}
+
+	/// The shapes of the meshes of a document whose radial normals name a pivot, as bytes, by node
+	static std::map<TSceneNodeId, std::string> pivotShapes(const CDocument *doc, const std::string &pivot)
+	{
+		const TNodeProp rows[] = { findNodeProp("radial_normal.29"), findNodeProp("radial_normal.30"), findNodeProp("radial_normal.31"),
+			findNodeProp("radial_normal.32") };
+		std::map<TSceneNodeId, std::string> shapes;
+		for (TSceneNodeId id : doc->sceneNodeIds())
+		{
+			bool names = false;
+			for (const TNodeProp row : rows)
+				names = names || NLMISC::toLowerAscii(doc->nodeProps(id)->value(row).asString()) == NLMISC::toLowerAscii(pivot);
+			const SSceneNode *n = doc->sceneNode(id);
+			if (names && n->Shapes.size() == 1 && doc->shapes()[n->Shapes[0]].Shape)
+				shapes[id] = shapeBytes(doc->shapes()[n->Shapes[0]].Shape);
+		}
+		return shapes;
 	}
 
 	/// The rename and its check give the same answer: refused, with this in the reason; nothing changes
@@ -1710,6 +1730,95 @@ TEST_F(CUTMtledDocNodeProps, ARenameResolvesANameTwoNodesShare)
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	session.close(doc);
 	NLMISC::CFile::deleteFile(twins);
+}
+
+// The pivot of a radial normal group is the node of its name: a rename that gives a name no node had to a helper changes the
+// normals of the node that names it, though no row of that node changes. The view builds the node again, to the shape a
+// load of the file with that name builds, and the undo gives the shape of the name no node has back
+TEST_F(CUTMtledDocNodeProps, ARenameThatGivesARadialPivotNameANodeBuildsTheNodeThatNamesItAgain)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_TREE, copy);
+	ASSERT_TRUE(doc);
+	const std::map<TSceneNodeId, std::string> named = pivotShapes(doc, "Dummy01");
+	ASSERT_EQ(1u, named.size());
+	const TSceneNodeId tree = named.begin()->first;
+	session.close(doc);
+	// the file with the helper named otherwise: the group has its pivot at the origin of the object
+	const std::string away = m_Scratch.dir() + "files/pivot_away_" + NLMISC::CFile::getFilename(copy);
+	ASSERT_TRUE(writeRenamed(copy, away, "Dummy01", "pivot_away"));
+	doc = session.open(QString::fromStdString(away), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	const TSceneNodeId helper = nodeNamed(doc, "pivot_away");
+	ASSERT_NE(NoSceneNode, helper);
+	const std::map<TSceneNodeId, std::string> before = pivotShapes(doc, "Dummy01");
+	ASSERT_TRUE(before.count(tree));
+	ASSERT_TRUE(before.at(tree) != named.at(tree)) << "the shape does not depend on its pivot: the test shows nothing here";
+	QString error;
+	ASSERT_TRUE(doc->renameSceneNode(helper, "Dummy01", &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(pivotShapes(doc, "Dummy01").at(tree) == named.at(tree)) << "the shape of the node has not the pivot the name finds now";
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_TRUE(pivotShapes(doc, "Dummy01").at(tree) == before.at(tree)) << "the shape of the node has the pivot the name found";
+	session.close(doc);
+	NLMISC::CFile::deleteFile(away);
+}
+
+// Two helpers have the name of the pivot of the radial normals of the trees of a brick, which takes the nearest of them: a
+// rename of one of the two leaves the name to the other, and the trees whose nearest it was are built again, to the shapes a
+// load of the saved file builds; the undo gives the shapes of the load of the file back
+TEST_F(CUTMtledDocNodeProps, ARenameOfOneOfTwoNodesOfARadialPivotNameBuildsTheNodesThatNameItAgain)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	if (!NLMISC::CFile::fileExists(m_Graphics + PROPS_PIVOT_NAMES))
+		GTEST_SKIP() << PROPS_PIVOT_NAMES << " is not in the graphics checkout";
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_PIVOT_NAMES, copy);
+	ASSERT_TRUE(doc);
+	std::vector<TSceneNodeId> twins;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+		if (NLMISC::toLowerAscii(toUtf8(doc->sceneNode(id)->Name)) == "bigzo_imm_treedummy")
+			twins.push_back(id);
+	ASSERT_EQ(2u, twins.size());
+	const std::map<TSceneNodeId, std::string> before = pivotShapes(doc, "Bigzo_imm_TreeDummy");
+	ASSERT_GT(before.size(), 1u);
+	// each of the two renamed in turn: the other one is the pivot of every group that names the name
+	size_t changed = 0;
+	QString error;
+	for (size_t t = 0; t < twins.size(); ++t)
+	{
+		SCOPED_TRACE(t);
+		ASSERT_TRUE(doc->renameSceneNode(twins[t], "pivot_twin", &error)) << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		const std::map<TSceneNodeId, std::string> after = pivotShapes(doc, "Bigzo_imm_TreeDummy");
+		ASSERT_EQ(before.size(), after.size());
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+		CSession other;
+		ASSERT_TRUE(init(other));
+		CDocument *reloaded = other.open(doc->path(), OpenBlocking);
+		ASSERT_TRUE(reloaded && reloaded->isLoaded());
+		const std::map<TSceneNodeId, std::string> loaded = pivotShapes(reloaded, "Bigzo_imm_TreeDummy");
+		ASSERT_EQ(after.size(), loaded.size());
+		for (std::map<TSceneNodeId, std::string>::const_iterator it = after.begin(); it != after.end(); ++it)
+		{
+			ASSERT_TRUE(loaded.count(it->first));
+			EXPECT_TRUE(loaded.at(it->first) == it->second) << "the shape of '" << toUtf8(doc->sceneNode(it->first)->Name) << "' is not the one a load builds";
+			changed += before.at(it->first) != it->second ? 1 : 0;
+		}
+		other.close(reloaded);
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		const std::map<TSceneNodeId, std::string> back = pivotShapes(doc, "Bigzo_imm_TreeDummy");
+		for (std::map<TSceneNodeId, std::string>::const_iterator it = before.begin(); it != before.end(); ++it)
+			EXPECT_TRUE(back.at(it->first) == it->second) << "the shape of '" << toUtf8(doc->sceneNode(it->first)->Name) << "' is not the one of the load";
+		ASSERT_EQ(SaveOk, doc->save(SaveIfUnchangedOnDisk, &error)) << error.toStdString();
+	}
+	EXPECT_GT(changed, 0u) << "no node has the nearest of the two as its pivot: the test shows nothing here";
+	session.close(doc);
 }
 
 // A rename to a name that a reference of the file holds and no node has: the reference names the renamed node after it. The
