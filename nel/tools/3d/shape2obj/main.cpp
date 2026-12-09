@@ -94,6 +94,15 @@ void sayMissing(const std::string &filename, const CVertexBuffer &vertexBuffer)
 
 // ***************************************************************************
 
+// An MRM mesh built from a mesh without faces has no level to write: says so, and that no object is written for it
+bool sayNoLevels(const std::string &filename)
+{
+	cout << "Error : " << filename << ".obj: the MRM mesh has no levels (it was built from a mesh without faces), so no object is written for it: export the shape from a mesh that has faces" << endl;
+	return false;
+}
+
+// ***************************************************************************
+
 bool ProcessMeshMRMSkinned(const std::string &filename, IShape *shapeMesh);
 bool ProcessMeshMRM(const std::string &filename, IShape *shapeMesh);
 bool ProcessMesh(const std::string &filename, IShape *shapeMesh);
@@ -192,6 +201,8 @@ bool ProcessMeshMRMSkinned(const std::string &filename, IShape *shapeMesh)
 	COFile ofile;
 
 	CMeshMRMSkinnedGeom* meshIn = (CMeshMRMSkinnedGeom*)&mesh->getMeshGeom();
+
+	if (meshIn->getNbLod() == 0) return sayNoLevels(filename);
 
 	std::vector<CMesh::CSkinWeight>	skinWeights;
 	meshIn->getSkinWeights(skinWeights);
@@ -400,6 +411,8 @@ bool ProcessMeshMRM(const std::string &filename, IShape *shapeMesh)
 bool ProcessMeshMRMGeom(const std::string &filename, CMeshMRMGeom *meshIn)
 {
 	COFile ofile;
+
+	if (meshIn->getNbLod() == 0) return sayNoLevels(filename);
 
 	std::vector<CMesh::CSkinWeight>	skinWeights = meshIn->getSkinWeights();
 	CVertexBuffer vertexBuffer = meshIn->getVertexBuffer();

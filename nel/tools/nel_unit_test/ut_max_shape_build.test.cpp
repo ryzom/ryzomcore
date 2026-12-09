@@ -43,6 +43,7 @@
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
@@ -1233,6 +1234,47 @@ TEST_F(CUTMaxShapeCorpus, Shape2ObjWritesTheLevelsOfAMultiLodShape)
 	}
 	EXPECT_GT(levels, 2u);
 	EXPECT_GT(coarseLevels, 0u) << "no level is a coarse mesh: the test lost a part of its point";
+#endif
+}
+
+// An MRM mesh built from a mesh without faces has no level: shape2obj writes no object for it and says which
+TEST(CUTMaxShapeBuild, Shape2ObjWritesNoObjectForAnMrmMeshWithoutLevels)
+{
+#ifndef PMB_SHAPE2OBJ
+	GTEST_SKIP() << "shape2obj is not built with these tests";
+#else
+	CScratchDir scratch("max_shape_build_shape2obj_no_levels");
+	NL3D::CMesh::CMeshBuild noFaces;
+	noFaces.VertexFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag | NL3D::CVertexBuffer::TexCoord0Flag;
+	noFaces.Vertices.push_back(NLMISC::CVector(0.f, 0.f, 0.f));
+	noFaces.Vertices.push_back(NLMISC::CVector(1.f, 0.f, 0.f));
+	noFaces.Vertices.push_back(NLMISC::CVector(0.f, 1.f, 0.f));
+	NL3D::CMeshBase::CMeshBaseBuild base;
+	base.Materials.resize(1);
+	base.Materials[0].initUnlit();
+	std::vector<NL3D::CMesh::CMeshBuild *> blendShapes;
+
+	NL3D::CMeshMRM mrm;
+	mrm.build(base, noFaces, blendShapes);
+	ASSERT_EQ(0u, mrm.getNbLod()) << "the precondition: a mesh without faces has no level";
+	NL3D::CMesh::CMeshBuild skinnedNoFaces = noFaces;
+	skinnedNoFaces.VertexFlags |= NL3D::CVertexBuffer::PaletteSkinFlag;
+	NL3D::CMeshMRMSkinned skinned;
+	skinned.build(base, skinnedNoFaces);
+	ASSERT_EQ(0u, skinned.getNbLod()) << "the precondition: a mesh without faces has no level";
+
+	NL3D::IShape *shapes[] = { &mrm, &skinned };
+	const char *names[] = { "mrm", "skinned" };
+	for (size_t i = 0; i < 2; ++i)
+	{
+		SCOPED_TRACE(names[i]);
+		const std::string path = scratch.dir() + names[i] + ".shape";
+		std::string err, output;
+		ASSERT_TRUE(NLGLTF::writeShapeExportFile(shapes[i], path, &err)) << err;
+		EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_SHAPE2OBJ, "\"" + path + "\"", output)) << output;
+		EXPECT_FALSE(NLMISC::CFile::fileExists(path + ".obj")) << output;
+		EXPECT_NE(std::string::npos, output.find(path + ".obj: the MRM mesh has no levels")) << output;
+	}
 #endif
 }
 
