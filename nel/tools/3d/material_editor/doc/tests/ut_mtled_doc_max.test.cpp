@@ -771,6 +771,66 @@ TEST_F(CUTMtledDocMaxCorpus, TheBonesAreThoseOfTheSkeletonExport)
 	session.close(doc);
 }
 
+// A file with several nodes named Bip01 (the male armor below has two): the skeleton export refuses it, so the Bones
+// category has no bone to show, and says why instead of "no node named Bip01": each node named as a part of a skeleton
+// says that several nodes are named Bip01, the load warns once with the objects of the file and the remedy, as the walk of
+// the skeleton export gives them
+TEST_F(CUTMtledDocMaxCorpus, SeveralBip01GiveNoBonesAndTheLoadSaysWhich)
+{
+	const char *several = "stuff/generique/agents/actors/male/wip/ge_hom_armor03_poor01.max";
+	// the walk of the skeleton export, on the file read here
+	std::string why;
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(m_Graphics + several, err)) << err;
+		std::vector<PMAX_RIG::Bone> bones;
+		EXPECT_FALSE(PMAX_RIG::walkSkeleton(*file.scene(), *file.classDirectory(), bones, &why));
+		PMAX_RIG::clearRigState();
+		EXPECT_TRUE(bones.empty());
+	}
+	ASSERT_FALSE(why.empty()) << "the walk gives no reason for a file with several Bip01";
+	EXPECT_NE(std::string::npos, why.find("2 nodes are named Bip01 (the objects ")) << why;
+	EXPECT_NE(std::string::npos, why.find("Rename all of them but one.")) << why;
+
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, several);
+	ASSERT_TRUE(doc);
+	const CMaxBackend *backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	// no bone: no mark on a node, no helper, and each node named as a part of a skeleton says why it is none
+	uint parts = 0;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const SSceneNode *n = doc->sceneNode(id);
+		EXPECT_EQ(0u, n->Helpers & (SceneHelperBone | SceneHelperBoneRoot)) << toUtf8(n->Name);
+		if (!(n->Export & ExportSkeleton))
+			continue;
+		++parts;
+		EXPECT_TRUE(n->ExportText.contains("several nodes of the file are named Bip01: the skeleton export writes nothing of it")) << toUtf8(n->ExportText);
+		EXPECT_FALSE(n->ExportText.contains("has no node named Bip01")) << toUtf8(n->ExportText);
+	}
+	EXPECT_GT(parts, 0u);
+	for (const SSceneHelper &helper : backend->sceneHelpers())
+		EXPECT_TRUE(helper.Kind != SceneHelperBone && helper.Kind != SceneHelperBoneRoot) << "a bone helper at node " << helper.Node;
+	// the load warns once, with the reason of the walk as its remedy
+	uint said = 0;
+	for (const SProblem &message : doc->messages())
+	{
+		EXPECT_FALSE(message.Text.contains("has no node named Bip01")) << toUtf8(message.Text);
+		if (message.Text != QString("%1 nodes are named as parts of a skeleton, but several nodes of the file are named Bip01: the skeleton export writes "
+		                            "nothing of this file.")
+		                        .arg(parts))
+			continue;
+		++said;
+		EXPECT_EQ(SeverityWarning, message.Severity);
+		EXPECT_EQ(fromUtf8(why), message.Remedy);
+	}
+	EXPECT_EQ(1u, said);
+	session.close(doc);
+}
+
 // The instances of the view are those the instance group export writes as instances of a shape that is not their own,
 // and the particle systems those it reads as such, asked of the functions that export calls (MAXSCENE, the XRef objects
 // through XREFRESOLVE): in a room of the Zorai, a mesh with an Instance shape, two Dummies and a particle system, three of
