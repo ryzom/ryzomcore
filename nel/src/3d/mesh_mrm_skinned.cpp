@@ -227,6 +227,14 @@ void			CMeshMRMSkinnedGeom::build(CMesh::CMeshBuild &m,
 		_Lods.clear();
 		_BBox.setCenter(CVector::Null);
 		_BBox.setSize(CVector::Null);
+		// No face to count and no distances to set: the level detail is zero (and it is written by serial())
+		_LevelDetail.MaxFaceUsed = 0;
+		_LevelDetail.MinFaceUsed = 0;
+		_LevelDetail.DistanceFinest = 0;
+		_LevelDetail.DistanceMiddle = 0;
+		_LevelDetail.DistanceCoarsest = 0;
+		_LevelDetail.OODistanceDelta = 0;
+		_LevelDetail.DistancePow = 0;
 		return;
 	}
 	nlassert(numMaxMaterial>0);

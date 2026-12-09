@@ -458,10 +458,11 @@ public:
 		// Build it
 		void build (const CVertexBuffer &buffer, const std::vector<CMesh::CSkinWeight> &skinWeight);
 
-		// Clear it
+		// Clear it (the position scale goes back to the one of a buffer made of no vertex)
 		void clear ()
 		{
 			_PackedBuffer.clear();
+			_DecompactScale = NL3D_MESH_MRM_SKINNED_DEFAULT_POS_SCALE;
 		}
 
 		// Reset

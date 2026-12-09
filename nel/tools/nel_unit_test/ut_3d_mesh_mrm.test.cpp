@@ -38,6 +38,7 @@
 #include <nel/3d/index_buffer.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mrm_parameters.h>
 #include <nel/3d/vertex_buffer.h>
 
@@ -116,9 +117,19 @@ void build(NL3D::CMeshMRMGeom &geom, NL3D::CMesh::CMeshBuild mb, uint32 divisor)
 	geom.build(mb, blendShapes, 1, params);
 }
 
+// The geometry of the skinned class, which takes no blend shapes
+void build(NL3D::CMeshMRMSkinnedGeom &geom, NL3D::CMesh::CMeshBuild mb, uint32 divisor)
+{
+	NL3D::CMRMParameters params;
+	params.NLods = 11;
+	params.Divisor = divisor;
+	geom.build(mb, 1, params);
+}
+
 // The save goes to a file (it seeks back to write the offset of each level, which a stream in memory does not take),
 // and gives the bytes written
-std::vector<uint8> save(NL3D::CMeshMRMGeom &geom, const std::string &path)
+template <class TGeom>
+std::vector<uint8> save(TGeom &geom, const std::string &path)
 {
 	{
 		NLMISC::COFile out;
@@ -134,6 +145,23 @@ std::vector<uint8> save(NL3D::CMeshMRMGeom &geom, const std::string &path)
 		if (!bytes.empty())
 			in.serialBuffer(&bytes[0], (uint)bytes.size());
 	}
+	return bytes;
+}
+
+// The geometry of a mesh of vertices and no face is built and saved in memory that held a byte of the given value
+// before the geometry was made in it, so that whatever the build leaves out shows in the bytes
+template <class TGeom>
+std::vector<uint8> savedWithoutAFace(const std::string &path, int fill)
+{
+	NL3D::CMesh::CMeshBuild noFace = strip(4);
+	noFace.Faces.clear();
+	void *memory = ::operator new(sizeof(TGeom));
+	memset(memory, fill, sizeof(TGeom));
+	TGeom *geom = new (memory) TGeom();
+	build(*geom, noFace, 20);
+	const std::vector<uint8> bytes = save(*geom, path);
+	geom->~TGeom();
+	::operator delete(memory);
 	return bytes;
 }
 
@@ -289,17 +317,29 @@ TEST(CUT3DMeshMRM, anMrmWithoutALevelThatAddsNoWedgeIsSavedAsBefore)
 	EXPECT_EQ(1934u, (uint)fiveBytes.size());
 	EXPECT_EQ("73E5CCB4DCF3B6B5EA502246BBCDA74F2A1D7FE2", NLMISC::getSHA1(&fiveBytes[0], (uint32)fiveBytes.size()).toString());
 
-	// The build of a mesh without a face sets no level detail (its distances and face counts), which the save writes:
-	// the geometry is made in memory that holds zeros, so that these bytes are the same from run to run
-	NL3D::CMesh::CMeshBuild noFace = strip(4);
-	noFace.Faces.clear();
-	void *memory = ::operator new(sizeof(NL3D::CMeshMRMGeom));
-	memset(memory, 0, sizeof(NL3D::CMeshMRMGeom));
-	NL3D::CMeshMRMGeom *none = new (memory) NL3D::CMeshMRMGeom();
-	build(*none, noFace, 20);
-	const std::vector<uint8> noneBytes = save(*none, scratch.dir() + "none.bin");
-	none->~CMeshMRMGeom();
-	::operator delete(memory);
+	// The geometry of vertices and no face
+	const std::vector<uint8> noneBytes = savedWithoutAFace<NL3D::CMeshMRMGeom>(scratch.dir() + "none.bin", 0x00);
 	EXPECT_EQ(124u, (uint)noneBytes.size());
 	EXPECT_EQ("9C9C0E50BE4AB555EBAA5646DC82024B150DB09A", noneBytes.empty() ? "" : NLMISC::getSHA1(&noneBytes[0], (uint32)noneBytes.size()).toString());
+}
+
+// A mesh without a face has no level detail to measure, and the geometry of it is saved to the same bytes whatever
+// the memory it was made in held: the face counts and the distances of the level detail are written as zeros
+TEST(CUT3DMeshMRM, anMrmWithoutAFaceIsSavedToTheSameBytesFromAnyMemory)
+{
+	NLUTPIPELINE::CScratchDir scratch("mesh_mrm_no_face_memory");
+	const std::vector<uint8> first = savedWithoutAFace<NL3D::CMeshMRMGeom>(scratch.dir() + "first.bin", 0xCD);
+	const std::vector<uint8> second = savedWithoutAFace<NL3D::CMeshMRMGeom>(scratch.dir() + "second.bin", 0x5A);
+	ASSERT_FALSE(first.empty());
+	EXPECT_EQ(first, second);
+}
+
+// The same for the geometry of the skinned class
+TEST(CUT3DMeshMRM, aSkinnedMrmClassWithoutAFaceIsSavedToTheSameBytesFromAnyMemory)
+{
+	NLUTPIPELINE::CScratchDir scratch("mesh_mrm_skinned_no_face_memory");
+	const std::vector<uint8> first = savedWithoutAFace<NL3D::CMeshMRMSkinnedGeom>(scratch.dir() + "first.bin", 0xCD);
+	const std::vector<uint8> second = savedWithoutAFace<NL3D::CMeshMRMSkinnedGeom>(scratch.dir() + "second.bin", 0x5A);
+	ASSERT_FALSE(first.empty());
+	EXPECT_EQ(first, second);
 }
