@@ -32,6 +32,7 @@
 
 #include <nel/misc/types_nl.h>
 #include <nel/misc/app_context.h>
+#include <nel/misc/class_registry.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
@@ -1276,6 +1277,61 @@ TEST(CUTMaxShapeBuild, Shape2ObjWritesNoObjectForAnMrmMeshWithoutLevels)
 		EXPECT_NE(std::string::npos, output.find(path + ".obj: the MRM mesh has no levels")) << output;
 	}
 #endif
+}
+
+namespace {
+
+// The path of the temporary file the shape serializer of the export tools writes through
+std::string shapeBytesTemporaryPath()
+{
+#ifdef NL_OS_WINDOWS
+	const int process = (int)GetCurrentProcessId();
+#else
+	const int process = (int)getpid();
+#endif
+	return NLMISC::CPath::getTemporaryDirectory() + NLMISC::toString("nel_gltf_shape_bytes.%d.tmp", process);
+}
+
+// A shape whose stream fails once its writing has begun
+class CShapeThatCannotBeWritten : public NL3D::IShape
+{
+public:
+	NLMISC_DECLARE_CLASS(CShapeThatCannotBeWritten);
+	static bool s_TemporaryFileExisted;
+	void serial(NLMISC::IStream &) override
+	{
+		s_TemporaryFileExisted = NLMISC::CFile::fileExists(shapeBytesTemporaryPath());
+		throw NLMISC::Exception("the shape cannot be written");
+	}
+	void render(NL3D::IDriver *, NL3D::CTransformShape *, bool) override { }
+	void flushTextures(NL3D::IDriver &, uint) override { }
+	float getNumTriangles(float) override { return 0.f; }
+};
+bool CShapeThatCannotBeWritten::s_TemporaryFileExisted = false;
+
+} // namespace
+
+// A shape that fails while it is written leaves no temporary file behind, and the reason is given
+TEST(CUTMaxShapeBuild, AShapeThatFailsWhileItIsWrittenLeavesNoTemporaryFile)
+{
+	static bool registered = false;
+	if (!registered)
+	{
+		NLMISC_REGISTER_CLASS(CShapeThatCannotBeWritten);
+		registered = true;
+	}
+	const std::string temporary = shapeBytesTemporaryPath();
+	NLMISC::CFile::deleteFile(temporary);
+	CShapeThatCannotBeWritten shape;
+	std::vector<uint8> bytes;
+	std::string err;
+	EXPECT_FALSE(NLGLTF::shapeToExportFileBytes(&shape, bytes, &err));
+	EXPECT_EQ("the shape cannot be written", err);
+	EXPECT_TRUE(CShapeThatCannotBeWritten::s_TemporaryFileExisted) << "the precondition: the temporary file was written through";
+	const bool left = NLMISC::CFile::fileExists(temporary);
+	if (left)
+		NLMISC::CFile::deleteFile(temporary);
+	EXPECT_FALSE(left) << temporary << " is kept";
 }
 
 namespace {

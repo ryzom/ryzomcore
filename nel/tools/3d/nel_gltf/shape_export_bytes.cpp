@@ -129,6 +129,9 @@ bool shapeToExportFileBytes(IShape *shape, std::vector<uint8> &out, std::string 
 	catch (const NLMISC::Exception &e)
 	{
 		if (err && err->empty()) *err = e.what();
+		// what was written is not kept (the files are closed: they were in the block that was left)
+		if (CFile::fileExists(tmpPath))
+			CFile::deleteFile(tmpPath);
 	}
 	CVertexBuffer::SerialOldPreferredMemory = oldVB;
 	CIndexBuffer::SerialOldPreferredMemory = oldIB;
