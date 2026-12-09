@@ -28,6 +28,7 @@
 
 #include "ui/edit_interfaces.h"
 #include "doc/landscape.h"
+#include "doc/path_text.h"
 #include "doc/user_folders.h"
 #include "ui/lighting_controller.h"
 #include "viewport/lighting.h"
@@ -228,7 +229,9 @@ int runZoneLightChild(const QString &request)
 				throw NLMISC::Exception("the result of a zone cannot be announced: the file " + (base + ".ready").toStdString() + " cannot be written");
 		}
 		QFile done(folder + "/done");
-		done.open(QIODevice::WriteOnly);
+		if (!done.open(QIODevice::WriteOnly))
+			throw NLMISC::Exception("the end of the landscape lighting cannot be announced: the file " + (folder + "/done").toStdString() + " cannot be written ("
+			    + done.errorString().toStdString() + ")");
 	}
 	catch (const std::exception &e)
 	{
@@ -238,6 +241,24 @@ int runZoneLightChild(const QString &request)
 		return 1;
 	}
 	return 0;
+}
+
+bool readZoneLightFile(const QString &path, QString &text, QString &error)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly))
+	{
+		error = QString("'%1' cannot be opened (%2)").arg(NLMTLDOC::pathInText(path), file.errorString());
+		return false;
+	}
+	const QByteArray bytes = file.readAll();
+	if (file.error() != QFileDevice::NoError)
+	{
+		error = QString("'%1' cannot be read (%2)").arg(NLMTLDOC::pathInText(path), file.errorString());
+		return false;
+	}
+	text = QString::fromUtf8(bytes);
+	return true;
 }
 
 void evictZoneLightCache()
@@ -506,9 +527,10 @@ void CZoneLightPreview::poll()
 		}
 		else if (QFileInfo(base + ".error").isFile())
 		{
-			QFile error(base + ".error");
-			error.open(QIODevice::ReadOnly);
-			m_Status.Failures << QString("'%1': %2").arg(m_Next < zones.size() ? zones[m_Next].Name : QString(), QString::fromUtf8(error.readAll()));
+			QString reason, why;
+			if (!readZoneLightFile(base + ".error", reason, why))
+				reason = QString("the landscape lighting failed, and the reason it left cannot be read: %1. Turn the Lightmaps switch off and on to light it again").arg(why);
+			m_Status.Failures << QString("'%1': %2").arg(m_Next < zones.size() ? zones[m_Next].Name : QString(), reason);
 		}
 		else
 		{
@@ -534,9 +556,10 @@ void CZoneLightPreview::takeEnd()
 	m_Process = nullptr;
 	if (QFileInfo(m_Folder + "/failed").isFile())
 	{
-		QFile failed(m_Folder + "/failed");
-		failed.open(QIODevice::ReadOnly);
-		m_Status.Failures << QString::fromUtf8(failed.readAll());
+		QString reason, why;
+		if (!readZoneLightFile(m_Folder + "/failed", reason, why))
+			reason = QString("The landscape lighting failed, and the reason it left cannot be read: %1. Turn the Lightmaps switch off and on to light the landscape again").arg(why);
+		m_Status.Failures << reason;
 	}
 	else if (crashed && m_Status.Done < m_Status.Total)
 	{

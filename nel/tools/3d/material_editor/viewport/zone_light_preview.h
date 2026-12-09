@@ -151,6 +151,10 @@ private:
 /// reason), then "done". Returns the exit code.
 int runZoneLightChild(const QString &request);
 
+/// The text of a file the child process of the zone lighting wrote (the reason a zone or the run failed): false, with the path
+/// and the system's reason in error, when the file cannot be read.
+bool readZoneLightFile(const QString &path, QString &text, QString &error);
+
 /// The folders of calculations older than a day in cache/zone_light of the per-user folder go (an editor that stopped
 /// left them; no calculation runs that long): at each start, said in the log.
 void evictZoneLightCache();

@@ -27,6 +27,7 @@
 #include "integration_support.h"
 
 #include "doc/document.h"
+#include "doc/path_text.h"
 #include "ui/edit_interfaces.h"
 #include "ui/lighting_controller.h"
 #include "ui/lighting_panel.h"
@@ -50,6 +51,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QImage>
 #include <QKeyEvent>
@@ -67,6 +69,13 @@
 #include <utility>
 
 #include <gtest/gtest.h>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -735,6 +744,56 @@ TEST(CUTMtledZones, aLandscapeLightingThatCannotStartFailsWithTheReason)
 	EXPECT_TRUE(preview->status().Failures.join(" ").contains("The landscape lighting could not start: ")) << preview->status().Failures.join(" ").toStdString();
 	// the program is the editor itself, whose place on disk the text does not give
 	EXPECT_FALSE(preview->status().Failures.join(" ").contains("no_such_editor")) << preview->status().Failures.join(" ").toStdString();
+}
+
+// The reason a zone, or the whole run, failed is a file the child process wrote: its text is read as it is, and a file the
+// system does not let the editor open is a failure of its own that gives the path and the system's reason
+TEST(CUTMtledZones, aFileOfTheLandscapeLightingThatCannotBeOpenedGivesItsPathAndTheSystemsReason)
+{
+	CScratchDir scratch;
+	ASSERT_TRUE(scratch.isValid());
+	const QString readable = scratch.filePath("zone0.error");
+	{
+		QFile out(readable);
+		ASSERT_TRUE(out.open(QIODevice::WriteOnly));
+		out.write("the patches of the zone have no neighbour");
+	}
+	QString text, error;
+	EXPECT_TRUE(readZoneLightFile(readable, text, error)) << error.toStdString();
+	EXPECT_EQ("the patches of the zone have no neighbour", text.toStdString());
+
+	// a file that is there and cannot be opened: held by a handle that shares nothing, or without the permission to read it
+	const QString held = scratch.filePath("zone1.error");
+	{
+		QFile out(held);
+		ASSERT_TRUE(out.open(QIODevice::WriteOnly));
+		out.write("x");
+	}
+#ifdef Q_OS_WIN
+	HANDLE handle = CreateFileW(reinterpret_cast<const wchar_t *>(QDir::toNativeSeparators(held).utf16()), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+	    FILE_ATTRIBUTE_NORMAL, nullptr);
+	ASSERT_NE(INVALID_HANDLE_VALUE, handle);
+#else
+	ASSERT_TRUE(QFile::setPermissions(held, QFileDevice::Permissions()));
+	if (QFile(held).open(QIODevice::ReadOnly))
+		GTEST_SKIP() << "the permissions of a file do not keep this user from reading it";
+#endif
+	text.clear();
+	error.clear();
+	const bool read = readZoneLightFile(held, text, error);
+#ifdef Q_OS_WIN
+	CloseHandle(handle);
+#endif
+	EXPECT_FALSE(read);
+	EXPECT_TRUE(text.isEmpty());
+	EXPECT_TRUE(error.startsWith("'" + NLMTLDOC::pathInText(held) + "' cannot be opened (")) << error.toStdString();
+	EXPECT_FALSE(error.endsWith("()")) << "the system's reason is given: " << error.toStdString();
+
+	// a file that is not there
+	const QString missing = scratch.filePath("zone2.error");
+	error.clear();
+	EXPECT_FALSE(readZoneLightFile(missing, text, error));
+	EXPECT_TRUE(error.startsWith("'" + NLMTLDOC::pathInText(missing) + "' cannot be opened (")) << error.toStdString();
 }
 
 /// The tabs under the view for review: the messages of a scene of zones without its tile bank and of the jungle zone with its
