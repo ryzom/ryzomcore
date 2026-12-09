@@ -1512,6 +1512,16 @@ void CMaxBackend::recordBuilds(const MAXSHAPE::SSceneShapes &shapes)
 		b.ViewOnly = !shapes.Shapes[i].ExportedByShapeProcess;
 		b.NoVertex = hasNoVertex(shapes.Shapes[i].Shape);
 		b.LeftOut = evalWarningWords(m_Scene, shapes.Shapes[i].EvalWarnings);
+		// the nodes of the slots of a multi-LOD shape: each is a level, with a numbered mark in the view
+		if (shapes.Shapes[i].LodSlots.size() >= 2)
+		{
+			for (size_t k = 0; k < shapes.Shapes[i].LodSlots.size(); ++k)
+			{
+				std::map<const INode *, size_t>::const_iterator slot = placeOf.find(shapes.Shapes[i].LodSlots[k]);
+				if (slot != placeOf.end())
+					b.LodSlotNodes.push_back((uint32)slot->second);
+			}
+		}
 		// the LOD nodes whose slot is in a shape the export writes: they give that shape their own materials
 		if (shapes.Shapes[i].ExportedByShapeProcess)
 		{
@@ -1819,6 +1829,10 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 		// the bone of the skeleton the export writes, the root ringed
 		if (boneOf[i] >= 0)
 			s.Helpers |= m_SkeletonBones[boneOf[i]].Father < 0 ? (uint32)SceneHelperBoneRoot : (uint32)SceneHelperBone;
+		// a level of a multi-LOD shape of two levels or more has its numbered mark
+		for (size_t b = 0; b < m_NodeBuilds.size() && !(s.Helpers & SceneHelperLodLevel); ++b)
+			if (std::find(m_NodeBuilds[b].LodSlotNodes.begin(), m_NodeBuilds[b].LodSlotNodes.end(), (uint32)i) != m_NodeBuilds[b].LodSlotNodes.end())
+				s.Helpers |= SceneHelperLodLevel;
 		// the marker the view draws on a camera, a dummy and a target, on an instance and a particle system (readSceneHelpers
 		// places it: where the skeleton walk places a bone, else where MAXSCENE::getNodeTM does); one it cannot place says why
 		const uint32 placedMarkers = sceneHelperOfKind(s.Kind) | refMarkers[i] | m_InstanceMarks[i];
@@ -3265,7 +3279,7 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 				continue;
 			const bool sameExport = had->Export == now.Export && had->ExportText == now.ExportText && had->LodOf == now.LodOf && had->Lod == now.Lod;
 			const bool sameRest = had->InstanceGroup == now.InstanceGroup && had->ShapeProcess == now.ShapeProcess && had->PropKinds == now.PropKinds
-			    && (had->Helpers & SceneHelperLigo) == (now.Helpers & SceneHelperLigo);
+			    && (had->Helpers & (SceneHelperLigo | SceneHelperLodLevel)) == (now.Helpers & (SceneHelperLigo | SceneHelperLodLevel));
 			if (!sameExport || !sameRest || had->Shapes != now.Shapes)
 				result.SceneNodes.push_back(now);
 		}

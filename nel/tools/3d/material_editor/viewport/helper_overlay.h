@@ -115,6 +115,8 @@ enum THelperKind
 	HelperParticles,
 	/// Cells of the ligo grid, outlined on the ground, each with the number of its brick where it has one (addLigo).
 	HelperLigo,
+	/// One level of a multi-LOD shape: its number on a disc, in a row at the shape with the marks of the other levels (addLodLevel).
+	HelperLodLevel,
 	HelperKindCount
 };
 
@@ -146,6 +148,8 @@ inline TShowCategory helperShowCategory(THelperKind kind)
 		return ShowParticles;
 	case HelperLigo:
 		return ShowLigo;
+	case HelperLodLevel:
+		return ShowLods;
 	case HelperKindCount:
 		break;
 	}
@@ -256,6 +260,14 @@ struct SViewHelper
 	std::vector<NLMISC::CVector> Axes;
 	//@}
 
+	//! \name A level of a multi-LOD shape (HelperLodLevel): Position is where the row of the shape begins, the same for every level
+	//@{
+	/// The level, from 1 (the node with the LOD list); its mark stands (Level - 1) marks to the right of the first, on the screen.
+	uint Level = 0;
+	/// The view node of the shape (CSceneBinding's), which setLodShown says the level of that is drawn.
+	quint32 Group = 0;
+	//@}
+
 	//! \name Cells of the ligo grid (HelperLigo): Position is the middle of the first, Color the color of their edges
 	//@{
 	std::vector<SViewCell> Cells;
@@ -328,6 +340,8 @@ public:
 	/// The kinds that are drawn (the view filter): a helper of another kind is neither drawn nor picked.
 	void setKindShown(THelperKind kind, bool shown);
 	bool kindShown(THelperKind kind) const { return m_KindShown[kind]; }
+	/// The level each multi-LOD shape draws now, by the view node of the shape (the mark of that level is bright).
+	void setLodShown(const std::map<quint32, uint> &shown) { m_LodShown = shown; }
 	/// The view nodes that are not drawn (the eyes of the Scene panel).
 	void setHidden(const std::set<quint32> &hidden) { m_Hidden = hidden; }
 	/// The view nodes drawn brighter (the selection).
@@ -390,6 +404,7 @@ private:
 	void addBone(uint helper, const SViewHelper &h, bool selected);
 	void addInstance(uint helper, const SViewHelper &h, bool selected);
 	void addLigo(uint helper, const SViewHelper &h, bool selected);
+	void addLodLevel(uint helper, const SViewHelper &h, bool selected);
 	float worldPerPixel(const NLMISC::CVector &world) const;
 	void ensureMaterials();
 	void fillBuffers();
@@ -398,6 +413,7 @@ private:
 	bool m_KindShown[HelperKindCount];
 	std::set<quint32> m_Hidden;
 	std::set<quint32> m_Selected;
+	std::map<quint32, uint> m_LodShown;
 	float m_ArrowLength = 1.f;
 
 	// the last build

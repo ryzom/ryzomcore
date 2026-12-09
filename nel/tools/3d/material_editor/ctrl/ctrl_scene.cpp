@@ -130,6 +130,29 @@ CJsonValue nodeJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const N
 		j.set("not_drawn", windowJson(ctrl, n.HelperProblem));
 	if (n.LodOf != NLMTLDOC::NoSceneNode)
 		j.set("lod_of", (uint32)n.LodOf).set("lod", (uint32)n.Lod);
+	// the levels of the multi-LOD shape a node is part of, as the build made its slots: for the node with the list the nodes of its
+	// levels (the node itself the first), for a LOD node its level
+	for (int shape : n.Shapes)
+	{
+		if (shape < 0 || shape >= (int)model.shapes().size())
+			continue;
+		const std::vector<NLMTLDOC::SDocLodLevel> &levels = model.shapes()[shape].LodLevels;
+		if (levels.size() < 2)
+			continue;
+		if (levels[0].Node == (quint32)n.Id)
+		{
+			CJsonValue list = CJsonValue::array();
+			for (size_t l = 0; l < levels.size(); ++l)
+				list.push(CJsonValue::object().set("level", (uint32)l + 1).set("node", (uint32)levels[l].Node).set("dist_max", (double)levels[l].DistMax).set("coarse", levels[l].Coarse));
+			j.set("lod_levels", list);
+		}
+		else
+		{
+			for (size_t l = 1; l < levels.size(); ++l)
+				if (levels[l].Node == (quint32)n.Id)
+					j.set("lod_level", (uint32)l + 1).set("lod_coarse", levels[l].Coarse);
+		}
+	}
 	if (!n.InstanceGroup.isEmpty())
 		j.set("instance_group", toJson(n.InstanceGroup));
 	if (n.Primitives.empty())
@@ -842,7 +865,7 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "the reason of the disabled switch this filter replaced, is gone: no entry of the filter is ever disabled, and nodes says what a "
 	    "category has to show.) Answered with the count of the view's nodes that are shapes, of those the filter shows "
 	    "and of those drawn (not hidden either); surface shaded, shaded_wire (the edges of the triangles over the surfaces) or wire (the edges alone); "
-	    "textures textured, checker (a checker at the size of each texture, cells of checker_cell_texels texels) or off; outline on or off. "
+	    "textures textured, checker (a checker at the size of each texture, cells of checker_cell_texels texels) or off; outline on or off; lod finest (the first level of every multi-LOD shape), distance (the level the game chooses by the distance of the camera) or a level number from 2, a level the scene shown must have. Answered with lod, lod_levels (the most levels a multi-LOD shape of the scene shown has, 1 when none), lod_of_selection (the level a selected LOD node shows, null when none) and lod_coarse_levels (the levels that are a coarse mesh in a shape shown). "
 	    "Answers them with the nodes the outline goes around, how many instances the last frame outlined (a pick, as a press in the view "
 	    "makes, draws a frame of its own without the outline: 0 until the view draws again), the outline's thickness and problem, and what "
 	    "the stand-ins of Checker and Textures Off keep of the textures' alpha: alpha_texels_kept against alpha_texels_budget, "

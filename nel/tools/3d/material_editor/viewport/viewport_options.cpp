@@ -148,6 +148,7 @@ const SShowCategoryText s_ShowCategories[ShowCategoryCount] = {
 	{ "particles",          "Par&ticle Systems",     "An orange icon where each particle system is: the view does not run them. A red question mark on one that names no .ps file. They are drawn over the scene" },
 	{ "zones",              "Landscape &Zones",      "The landscape: the zones the zone export writes of the patches of the file, as the game draws them. Uncheck it to see what stands on the ground. Show Exported Shapes Only shows it with the exported shapes" },
 	{ "ligo",               "Li&go Zones",           "The cells of the ligo grid, 160 m squares, in light green: for a brick of the ligo export (a zonematerial or zonespecial file) the cells its mask covers; for a zonetransition file the nine cells of the transition scheme, each with the number of its brick, and in red the number of a cell no brick stands on. A brick the export mirrors or rotates has no cells drawn. They are drawn over the scene and are no part of what is exported" },
+	{ "lods",               "LOD Node&s",            "A row of numbered marks at every shape that has several levels: 1 for the node with the LOD list, then one for each of its LOD nodes in the order of the list, the mark of the level the view draws bright. A click on a mark selects the node of that level, and the view then shows that level of the shape while it is selected. They are drawn over the scene and are no part of what is exported" },
 };
 // clang-format on
 

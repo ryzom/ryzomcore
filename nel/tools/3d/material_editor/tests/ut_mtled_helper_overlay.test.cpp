@@ -117,7 +117,7 @@ TEST(CUTMtledHelperOverlay, theWordsOfTheViewFilter)
 	EXPECT_EQ(123u, mask);
 	EXPECT_STREQ("portals", showCategoryName(ShowPortals));
 	EXPECT_STREQ("clusters", showCategoryName(ShowClusters));
-	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras, bones, bone_scale, pivots, instances, particles, zones, ligo"), showCategoryNames());
+	EXPECT_EQ(std::string("exported, other, lights, collision_exterior, collision_interior, pacs, portals, clusters, cameras, bones, bone_scale, pivots, instances, particles, zones, ligo, lods"), showCategoryNames());
 	EXPECT_EQ(123u, mask) << "a text with a word that is no category changes nothing";
 	EXPECT_FALSE(showMaskFromText("", mask, unknown)) << "an empty text is no choice";
 	EXPECT_FALSE(showMaskFromText("exported,none", mask, unknown)) << "none is the whole text or no word of it";
@@ -332,6 +332,47 @@ TEST(CUTMtledHelperOverlay, anInstanceHasItsIconAndTheAxesOfItsNode)
 	EXPECT_EQ(ShowParticles, helperShowCategory(HelperParticles));
 	EXPECT_EQ(HelperIconParticles, helperMarkerIcon(HelperParticles));
 	EXPECT_STREQ("particles", showCategoryName(ShowParticles));
+}
+
+// The row of the levels of a multi-LOD shape: a numbered mark for each, to the right of the first at a constant step on the screen, the
+// one of the level the shape draws bright; picked at its mark; shown by LOD Nodes
+TEST(CUTMtledHelperOverlay, theLevelsOfAShapeAreARowOfNumberedMarks)
+{
+	const SCamera camera;
+	CHelperOverlay overlay;
+	std::vector<SViewHelper> helpers;
+	for (uint level = 1; level <= 3; ++level)
+	{
+		SViewHelper mark;
+		mark.Kind = HelperLodLevel;
+		mark.ViewNode = HelperViewNodeBase + 10 + level;
+		mark.Position = NLMISC::CVector::Null;
+		mark.Level = level;
+		mark.Group = 5;
+		mark.Color = NLMISC::CRGBA(235, 235, 235);
+		helpers.push_back(mark);
+	}
+	overlay.setHelpers(helpers);
+	overlay.setKindShown(HelperLight, true);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(0u, overlay.counts().Helpers) << "the marks are shown by their own kind";
+	EXPECT_EQ(ShowLods, helperShowCategory(HelperLodLevel));
+	EXPECT_STREQ("lods", showCategoryName(ShowLods));
+	overlay.setKindShown(HelperLodLevel, true);
+	std::map<quint32, uint> drawn;
+	drawn[5] = 2;
+	overlay.setLodShown(drawn);
+	overlay.build(camera.Matrix, camera.Frustum, 400, 400);
+	EXPECT_EQ(3u, overlay.counts().Helpers);
+	EXPECT_EQ(3u, overlay.counts().Icons);
+	EXPECT_EQ(0u, overlay.counts().Lines);
+	// the first mark at the place of the shape, the others one step of the size of a mark and two pixels to the right, whatever the
+	// distance (the shape at 10 m: a metre is 20 pixels)
+	const int step = (int)CHelperOverlay::IconPixels + 2;
+	EXPECT_EQ(HelperViewNodeBase + 11, overlay.pick(200, 200));
+	EXPECT_EQ(HelperViewNodeBase + 12, overlay.pick(200 + step, 200));
+	EXPECT_EQ(HelperViewNodeBase + 13, overlay.pick(200 + 2 * step, 200));
+	EXPECT_EQ(0u, overlay.pick(200 + 4 * step, 200));
 }
 
 // The words of the level of detail: finest, distance, the number of a level from 2, in both directions; no other word is a level

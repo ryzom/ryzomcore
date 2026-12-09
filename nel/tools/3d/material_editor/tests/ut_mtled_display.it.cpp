@@ -3388,6 +3388,103 @@ TEST(CUTMtledReviewDisplay, theLodSelectorShowsEachLevel)
 		EXPECT_EQ(1u, level(0.5f * (reach + shape.LodLevels[1].DistMax))) << "beyond the first level's range: the second";
 }
 
+// LOD Nodes of the view filter: a row of numbered marks at a shape that has levels (1 the node with the LOD list, 2 its LOD node), the
+// entry counting the nodes of the levels; a click on a mark selects the node of that level, and the view then shows that level of the
+// shape; the category off again draws nothing
+TEST(CUTMtledReviewDisplay, theLodMarksSelectTheLevels)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/vegetations/fy_s2_papaleaf_a.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CSceneBinding *binding = f.controller()->scene();
+	CViewportCore &core = window->viewport()->core();
+	int shapeIndex = -1;
+	for (size_t s = 0; s < doc->shapes().size(); ++s)
+		if (doc->shapes()[s].LodLevels.size() == 2)
+			shapeIndex = (int)s;
+	ASSERT_GE(shapeIndex, 0) << "the plant gives no multi-LOD shape";
+	const quint32 viewNode = (quint32)shapeIndex + 1;
+	const quint32 first = doc->shapes()[shapeIndex].LodLevels[0].Node, second = doc->shapes()[shapeIndex].LodLevels[1].Node;
+	ASSERT_NE(0u, first);
+	ASSERT_NE(0u, second);
+
+	// the category is the nodes of the levels, and no other
+	uint marked = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const bool level = (quint32)id == first || (quint32)id == second;
+		EXPECT_EQ(level, (scene->nodeShowCategories((quint32)id) & showBit(ShowLods)) != 0) << doc->sceneNode(id)->Name.toStdString();
+		marked += level ? 1 : 0;
+	}
+	EXPECT_EQ(2u, marked);
+	EXPECT_TRUE(window->showAction(ShowLods)->text().contains("(2")) << window->showAction(ShowLods)->text().toStdString();
+	// not drawn until the category is checked; the marks of a node the file hides start hidden, its eye shows them
+	f.settle(300);
+	f.frame();
+	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+	window->showAction(ShowLods)->trigger();
+	for (quint32 node : { first, second })
+		binding->setNodeVisible(HelperViewNodeBase + node, true);
+	window->viewport()->core().frameAll();
+	f.settle(300);
+	const QImage withMarks = f.frame();
+	EXPECT_TRUE(withMarks.save(QString("%1/show_lods.png").arg(reviewDisplayDir())));
+	EXPECT_EQ(2u, core.helpersDrawn().Helpers);
+	EXPECT_EQ(2u, core.helpersDrawn().Icons);
+	const SViewHelper *marks[2] = { nullptr, nullptr };
+	for (const SViewHelper &h : core.helpers().helpers())
+		if (h.Kind == HelperLodLevel && h.Level >= 1 && h.Level <= 2)
+			marks[h.Level - 1] = &h;
+	ASSERT_TRUE(marks[0] && marks[1]);
+	EXPECT_EQ(HelperViewNodeBase + first, marks[0]->ViewNode);
+	EXPECT_EQ(HelperViewNodeBase + second, marks[1]->ViewNode);
+	EXPECT_EQ(viewNode, marks[1]->Group);
+
+	// a click on the mark of level 2 selects the node of the level, and the shape shows that level; a click on the mark of level 1 shows
+	// the first again
+	const auto markPixel = [&](uint level, int &x, int &y) {
+		float px = 0.f, py = 0.f, depth = 0.f;
+		ASSERT_TRUE(core.helpers().project(marks[0]->Position, px, py, depth));
+		x = (int)px + (int)((float)(level - 1) * (float)(CHelperOverlay::IconPixels + 2) * core.displayScale());
+		y = (int)py;
+	};
+	int x = 0, y = 0;
+	markPixel(2, x, y);
+	f.controller()->selectNodes(std::vector<quint32>());
+	f.settle(100);
+	f.frame();
+	EXPECT_EQ(HelperViewNodeBase + second, core.helpers().pick(x, y));
+	f.controller()->clickView(QPoint(x, y));
+	ASSERT_EQ(1u, scene->selectedNodes().size());
+	EXPECT_EQ(second, scene->selectedNodes()[0]);
+	f.settle(200);
+	EXPECT_EQ(1u, binding->lodShownOfNode(viewNode)) << "the level of the mark shows";
+	EXPECT_EQ(2u, binding->lodOfSelection());
+	markPixel(1, x, y);
+	f.frame();
+	f.controller()->clickView(QPoint(x, y));
+	ASSERT_EQ(1u, scene->selectedNodes().size());
+	EXPECT_EQ(first, scene->selectedNodes()[0]);
+	f.settle(200);
+	EXPECT_EQ(0u, binding->lodShownOfNode(viewNode));
+
+	// the category off again: nothing of it is drawn
+	window->showAction(ShowLods)->trigger();
+	f.settle(100);
+	f.frame();
+	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+}
+
 // The PACS primitives and the collision meshes of the view filter: a primitive is drawn as the game collides with it,
 // a collision mesh in the flat color of its kind and not with its material
 TEST(CUTMtledReviewDisplay, theViewFilterDrawsThePacsPrimitivesAndTheCollision)

@@ -42,6 +42,7 @@
 #include <nel/misc/path.h>
 
 #include <nel/3d/material.h>
+#include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/texture_blend.h>
 #include <nel/3d/texture_cube.h>
 #include <nel/3d/water_shape.h>
@@ -1180,6 +1181,7 @@ const SMarkerKind s_MarkerKinds[] = {
 	{ NLMTLDOC::SceneHelperInstance, HelperInstance, NLMISC::CRGBA(130, 195, 255) },
 	{ NLMTLDOC::SceneHelperParticles, HelperParticles, NLMISC::CRGBA(255, 165, 60) },
 	{ NLMTLDOC::SceneHelperLigo, HelperLigo, NLMISC::CRGBA(150, 225, 150) },
+	{ NLMTLDOC::SceneHelperLodLevel, HelperLodLevel, NLMISC::CRGBA(235, 235, 235) },
 };
 
 /// The categories of the view filter the markers of a mask are shown with
@@ -1682,6 +1684,36 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 			helper.Axes = marker.Axes;
 			helper.Problem = marker.Problem;
 			helper.Color = kind.Color;
+			helpers.push_back(helper);
+		}
+	}
+	// the levels of the multi-LOD shapes: a numbered mark for each, at the middle of the box of the first level of its shape in the world,
+	// under the view node of the node of the level (a click on it selects that node, which then shows its level)
+	for (size_t s = 0; s < m_Document->shapes().size(); ++s)
+	{
+		const NLMTLDOC::SDocShape &shape = m_Document->shapes()[s];
+		NL3D::CMeshMultiLod *multi = shape.Shape ? dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shape.Shape) : nullptr;
+		if (!multi || shape.LodLevels.size() < 2)
+			continue;
+		NLMISC::CAABBox box;
+		bool coarse = false;
+		NL3D::IMeshGeom *first = multi->getNumSlotMesh() > 0 ? multi->getSlotMesh(0, coarse) : nullptr;
+		if (first)
+			box = first->getBoundingBox().getAABBox();
+		else
+			multi->getAABBox(box);
+		const NLMISC::CVector anchor = shape.WorldMatrix * box.getCenter();
+		for (size_t l = 0; l < shape.LodLevels.size(); ++l)
+		{
+			if (shape.LodLevels[l].Node == 0)
+				continue;
+			SViewHelper helper;
+			helper.Kind = HelperLodLevel;
+			helper.ViewNode = HelperViewNodeBase + shape.LodLevels[l].Node;
+			helper.Position = anchor;
+			helper.Level = (uint)l + 1;
+			helper.Group = (quint32)s + 1;
+			helper.Color = NLMISC::CRGBA(235, 235, 235);
 			helpers.push_back(helper);
 		}
 	}

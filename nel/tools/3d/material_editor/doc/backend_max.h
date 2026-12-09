@@ -508,6 +508,8 @@ private:
 		QStringList LeftOut;
 		/// The LOD nodes (id - 1) whose slots are in its shape, when the shape process writes it.
 		std::vector<uint32> LodNodes;
+		/// The nodes (id - 1) of every slot of its multi-LOD shape of two slots or more, the node itself first.
+		std::vector<uint32> LodSlotNodes;
 	};
 	std::vector<SNodeBuild> m_NodeBuilds;
 	/// What each node of the scene (id - 1) stored of the NeL property table when the file was loaded.

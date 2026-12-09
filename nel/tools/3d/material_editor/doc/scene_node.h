@@ -144,7 +144,10 @@ enum TSceneHelperKind
 	SceneHelperParticles = 0x100,
 	/// A patch of a brick of the ligo export whose cells the view draws (SDocLigoCell): the cells of its mask, or its cell of the
 	/// transition scheme.
-	SceneHelperLigo = 0x200
+	SceneHelperLigo = 0x200,
+	/// A level of a multi-LOD shape of two levels or more (the node with the LOD list is the first, each LOD node that gave a slot
+	/// the next): its numbered mark in the row of the shape.
+	SceneHelperLodLevel = 0x400
 };
 
 /// The marker of a node that is one by what its object is (a camera, a helper, a target); 0 for another kind.

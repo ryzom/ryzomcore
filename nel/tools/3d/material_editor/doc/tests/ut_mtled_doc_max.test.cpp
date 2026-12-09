@@ -659,6 +659,12 @@ TEST_F(CUTMtledDocMaxCorpus, TheLevelsOfAMultiLodShapeAreTheNodesOfItsSlots)
 	EXPECT_TRUE(shape.LodLevels[1].Coarse) << "the LOD node of this plant is a coarse mesh";
 	EXPECT_GT(shape.LodLevels[0].DistMax, 0.f);
 	EXPECT_GT(shape.LodLevels[1].DistMax, shape.LodLevels[0].DistMax - 1e-3f);
+	// the nodes of the levels, and no other node, are the nodes with the mark of a level (LOD Nodes)
+	for (TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const bool inRow = (quint32)id == shape.LodLevels[0].Node || (quint32)id == shape.LodLevels[1].Node;
+		EXPECT_EQ(inRow, (doc->sceneNode(id)->Helpers & SceneHelperLodLevel) != 0) << doc->sceneNode(id)->Name.toStdString();
+	}
 	// the shapes that are none have no levels
 	for (size_t s = 0; s < doc->shapes().size(); ++s)
 		if ((int)s != multi && doc->shapes()[s].ClassName != "multi_lod")

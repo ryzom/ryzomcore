@@ -115,6 +115,9 @@ enum TShowCategory
 	/// The cells of the ligo grid of the bricks the ligo export writes: the cells of the mask of a brick, the nine cells of the
 	/// transition scheme with the number of each brick (an overlay of the view).
 	ShowLigo,
+	/// The levels of the multi-LOD shapes: a row of numbered marks at each shape, one for the node with the list and one for each LOD
+	/// node, which select the level (an overlay of the view).
+	ShowLods,
 	ShowCategoryCount
 };
 
@@ -127,7 +130,7 @@ inline uint32 showBit(TShowCategory category) { return 1u << (uint)category; }
 
 /// The word of a category in the settings, the control endpoint and scripts ("exported", "other", "lights",
 /// "collision_exterior", "collision_interior", "pacs", "portals", "clusters", "cameras", "bones", "bone_scale",
-/// "pivots", "instances", "particles", "zones", "ligo"), its entry in the Show menu, and what the entry says of itself.
+/// "pivots", "instances", "particles", "zones", "ligo", "lods"), its entry in the Show menu, and what the entry says of itself.
 const char *showCategoryName(TShowCategory category);
 const char *showCategoryText(TShowCategory category);
 const char *showCategoryToolTip(TShowCategory category);

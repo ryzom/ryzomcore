@@ -1405,6 +1405,12 @@ void CSceneBinding::beforeFrame()
 	// and the level of detail
 	if (m_Core->options().Lod != m_AppliedLod)
 		applyLod();
+	// the level each multi-LOD shape draws, for the marks of its levels (By Distance follows the camera, a frame late)
+	std::map<quint32, uint> drawnLevels;
+	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+		if (it->second.LodLevels.size() >= 2)
+			drawnLevels[it->first] = m_Core->instanceLodShown(it->second.shown()) + 1;
+	m_Core->helpers().setLodShown(drawnLevels);
 	// what the stand-ins could not keep, once it is new
 	if (m_TextureModes.problem() != m_ReportedTextureProblem)
 	{

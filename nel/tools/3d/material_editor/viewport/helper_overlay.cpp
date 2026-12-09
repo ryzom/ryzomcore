@@ -712,6 +712,24 @@ void CHelperOverlay::addLigo(uint helper, const SViewHelper &h, bool selected)
 	}
 }
 
+void CHelperOverlay::addLodLevel(uint helper, const SViewHelper &h, bool selected)
+{
+	// the number of the level on a disc, in a row to the right of the first, a mark and a gap of two pixels apart whatever the distance;
+	// the mark of the level the shape draws now is bright
+	NLMISC::CRGBA tint = h.Color;
+	tint.A = 255;
+	std::map<quint32, uint>::const_iterator drawn = m_LodShown.find(h.Group);
+	const bool bright = drawn != m_LodShown.end() && drawn->second == h.Level;
+	const float pixel = m_DisplayScale * worldPerPixel(h.Position);
+	SIcon icon;
+	icon.Centre = h.Position + m_Camera.getI() * ((float)(h.Level - 1) * (float)(IconPixels + 2) * pixel);
+	icon.Half = 0.5f * (float)IconPixels * pixel;
+	icon.Cell = (uint)HelperIconNumber0 + std::min(h.Level, HelperIconNumbers - 1);
+	icon.Color = withAlpha(tint, bright || selected ? 1.f : 0.55f);
+	icon.Helper = helper;
+	m_Icons.push_back(icon);
+}
+
 void CHelperOverlay::build(const NLMISC::CMatrix &camera, const NL3D::CFrustum &frustum, uint width, uint height, float displayScale)
 {
 	m_Camera = camera;
@@ -740,6 +758,8 @@ void CHelperOverlay::build(const NLMISC::CMatrix &camera, const NL3D::CFrustum &
 			addInstance(i, helper, selected);
 		else if (helper.Kind == HelperLigo)
 			addLigo(i, helper, selected);
+		else if (helper.Kind == HelperLodLevel)
+			addLodLevel(i, helper, selected);
 		else
 			addMarker(i, helper, selected);
 		++m_Counts.Helpers;

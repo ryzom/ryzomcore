@@ -102,6 +102,9 @@ class CMainWindow;
  *   show <category> <on|off>  a category of the view filter (View > Show) by its word (showCategoryNames: exported,
  *                             other, lights, ...); prints `show: <what is shown>`
  *   show-preset <exported|everything>  a preset of the view filter: the exported shapes alone, or every category
+ *   lod <finest|distance|n>   the level of detail of the shapes that have several (the LOD button, View > LOD Level): the
+ *                             first level of every shape, the level the game chooses by the distance of the camera, or
+ *                             level n of every shape that has it (the scene shown must have it); prints `lod: <word>`
  *   animation-time <seconds>  evaluates the default animations at a time
  *   close-answer <save|discard|cancel>  the answer to the question about unsaved models when the
  *                             window closes (discard by default); never a dialog
