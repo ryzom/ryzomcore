@@ -1005,11 +1005,12 @@ class CZoneEvalMessages : public IPatchEvalMessages
 public:
 	std::vector<SProblem> Problems;
 
-	void notPrsController(const std::string &node, const std::string &classId) override
+	void transformNotRead(const std::string &node, const std::string &what) override
 	{
-		add("tm\t" + node, node, QString("The patch '%1' is placed without a position, rotation and scale of its own: its transform controller %2 is not one "
-		                                 "the export reads, so the export, and the view, take none. Give it a Position/Rotation/Scale controller in 3ds Max.")
-		                             .arg(fromUtf8(node), fromUtf8(classId)));
+		add("tm\t" + node + "\t" + what, node,
+		    QString("The patch '%1' is placed without part of its transform: %2. The export, and the view, place it so. Give it a "
+		            "Position/Rotation/Scale controller of key controllers, Position XYZ, Euler XYZ or Scale XYZ.")
+		        .arg(fromUtf8(node), fromUtf8(what)));
 	}
 
 	void passedModifier(const std::string &node, const std::string &classId) override

@@ -30,12 +30,16 @@
 #include <gtest/gtest.h>
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/file.h>
+#include <nel/3d/register_3d.h>
+#include <nel/3d/zone.h>
 
 #include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
 
+#include "ut_pipeline_scratch.h"
 #include "../3d/pipeline_max_export_common/max_load.h"
 #include "../3d/pipeline_max_export_common/max_math.h"
 #include "../3d/pipeline_max_export_common/max_scene.h"
@@ -397,3 +401,25 @@ TEST(CUTMaxTransformReader, TheTestSceneNodesAreReadAndTheGapsAreSaid)
 	}
 	freeLoaded(lm);
 }
+
+#ifdef PMB_ZONE_EXPORTER
+// The brick of the test scene stands at (400, 400, 0) by the Position XYZ of its node: the zone the tool writes is
+// there, where it was written at the origin when the zone export read its own copy of the transform
+TEST(CUTMaxTransformReader, TheZoneOfTheTestSceneStandsWhereItsNodeIs)
+{
+	NLUTPIPELINE::CScratchDir scratch("transform_reader_zone");
+	const std::string zone = scratch.dir() + "test_scene.zone";
+	std::string output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_ZONE_EXPORTER, "--zone \"" + zone + "\" \"" + PIPELINE_MAX_TEST_SCENE + "\"", output)) << output;
+	ASSERT_TRUE(NLMISC::CFile::fileExists(zone)) << output;
+	NL3D::registerSerial3d();
+	NLMISC::CIFile file;
+	ASSERT_TRUE(file.open(zone));
+	NL3D::CZone built;
+	built.serial(file);
+	const NLMISC::CVector centre = built.getZoneBB().getCenter();
+	EXPECT_NEAR(centre.x, 400.0f, 1.0f);
+	EXPECT_NEAR(centre.y, 400.0f, 1.0f);
+	EXPECT_EQ(output.find("WARNING"), std::string::npos) << output;
+}
+#endif

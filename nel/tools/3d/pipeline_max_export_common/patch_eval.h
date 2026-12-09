@@ -6,8 +6,7 @@
  * \author Claude Fable 5
  *
  * The zone exporter's evaluated-patch machinery, shared with the standalone zone painter
- * (design doc §14-paint): node TM at t=0 (the zone-local no-lerp readers — deliberately NOT
- * MAXSCENE's interpolating ones, see §10j-dix), the NeL Edit Patch / NeL Patch Painter
+ * (design doc §14-paint): node TM at t=0 (the common reader, MAXSCENE::getNodeTM), the NeL Edit Patch / NeL Patch Painter
  * modifier-stack evaluation (editPatchLocalData / applyEditPatch / evalNodePatch), the
  * binding/interior refresh at x87-model extended precision, buildPatchInfo (the
  * RPatchMesh::exportZone replication), exportZoneToPatchInfo (+ SExportContext tile-bank
@@ -64,8 +63,10 @@ class IPatchEvalMessages
 {
 public:
 	virtual ~IPatchEvalMessages() { }
-	// The TM controller of the node is not a PRS one: the identity local TM is used.
-	virtual void notPrsController(const std::string &node, const std::string &classId) = 0;
+	// The reader of the node's transform did not read a controller of it, and used the identity of its part: the text
+	// says which controller and what was used ("its rotation controller Noise Rotation (0x..., 0x...) is not read; no
+	// rotation used"). Said once per node and controller.
+	virtual void transformNotRead(const std::string &node, const std::string &what) = 0;
 	// A modifier of the patch stack of the node is not a NeL patch one: passed through.
 	virtual void passedModifier(const std::string &node, const std::string &classId) = 0;
 };
@@ -97,185 +98,40 @@ static const NLMISC::CClassId CLASSID_NEL_PATCH_PAINT(0x0c49560f, 0x3c3d68e7);
 #define NODE_FROZEN_CHUNK_ID 0x0976
 
 // ---------------------------------------------------------------------------------------------
-// PRS controller values at t=0 and node TM (GetNodeTM(0)); same replication as the ig exporter.
+// Node TM at t=0 (GetNodeTM(0)): the common reader's (MAXSCENE::getNodeTM), the transform every export of the tools
+// reads, at tick 0 as the reference zone export takes the node matrix. A controller of the transform it does not read
+// is said once per node and controller, and the value the reader uses for it is in the line.
 
-// Read a controller's default-value chunk through the typed keyframer. No raw-chunk fallback:
-// the corpus-wide 0x9008 inventory (design doc §10j-dix) established that no non-keyframer
-// sub-controller carries a 0x2503/0x2504/0x2505 chunk anywhere, so the historical raw-orphan
-// scan here never fired. (The zone TM path otherwise keeps its own local, no-lerp t=0
-// evaluation — zone is x87-precision-sensitive, so it is deliberately NOT folded onto
-// MAXSCENE's interpolating readers.)
-static bool readCtrlDefaultBytes(CSceneClass *sc, void *dst, size_t nBytes)
+// Where the gaps of the reader go: the sink of the program when it sets one (patchEvalMessages), else the standard error
+class CPatchEvalGaps : public MAXSCENE::ITransformGapSink
 {
-	CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(sc);
-	if (kf)
+public:
+	static CPatchEvalGaps *instance()
 	{
-		uint size = 0;
-		const uint8 *data = kf->defaultValue(size);
-		if (data && size >= nBytes)
+		static CPatchEvalGaps s_Gaps;
+		return &s_Gaps;
+	}
+
+	virtual void transformGap(const MAXSCENE::STransformGap &gap)
+	{
+		if (IPatchEvalMessages *sink = patchEvalMessages())
 		{
-			memcpy(dst, data, nBytes);
-			return true;
+			sink->transformNotRead(gap.Node, MAXSCENE::transformGapWhat(gap));
+		}
+		else
+		{
+			std::vector<MAXSCENE::STransformGap> one(1, gap);
+			MAXSCENE::sayTransformGaps(one, NULL);
 		}
 	}
-	return false;
-}
-
-template <typename TKey>
-static uint keyIndexAt0(const TKey *keys, uint numKeys)
-{
-	if (keys[0].Time >= 0) return 0;
-	if (keys[numKeys - 1].Time <= 0) return numKeys - 1;
-	for (uint i = 0; i + 1 < numKeys; ++i)
-		if (keys[i].Time <= 0 && keys[i + 1].Time >= 0)
-			return (keys[i + 1].Time == 0) ? i + 1 : i;
-	return 0;
-}
-
-static Point3M posValueAt0(CSceneClass *ctrl)
-{
-	Point3M p = { 0.0f, 0.0f, 0.0f };
-	CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl);
-	if (kf && kf->keyCount())
-	{
-		if (CControlPosLinear *c = dynamic_cast<CControlPosLinear *>(kf))
-		{
-			const CStorageLinPoint3Key *k = c->keys();
-			uint i = keyIndexAt0(k, kf->keyCount());
-			p.x = k[i].Val[0]; p.y = k[i].Val[1]; p.z = k[i].Val[2];
-			return p;
-		}
-		if (CControlPosBezier *c = dynamic_cast<CControlPosBezier *>(kf))
-		{
-			const CStorageBezPoint3Key *k = c->keys();
-			uint i = keyIndexAt0(k, kf->keyCount());
-			p.x = k[i].Val[0]; p.y = k[i].Val[1]; p.z = k[i].Val[2];
-			return p;
-		}
-		if (CControlPosTCB *c = dynamic_cast<CControlPosTCB *>(kf))
-		{
-			const CStorageTCBPoint3Key *k = c->keys();
-			uint i = keyIndexAt0(k, kf->keyCount());
-			p.x = k[i].Val[0]; p.y = k[i].Val[1]; p.z = k[i].Val[2];
-			return p;
-		}
-	}
-	readCtrlDefaultBytes(ctrl, &p, 12);
-	return p;
-}
-
-static QuatM rotValueAt0(CSceneClass *ctrl)
-{
-	QuatM q = { 0.0f, 0.0f, 0.0f, 1.0f };
-	CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl);
-	if (kf && kf->keyCount())
-	{
-		if (CControlRotLinear *c = dynamic_cast<CControlRotLinear *>(kf))
-		{
-			const CStorageLinRotKey *k = c->keys();
-			uint i = keyIndexAt0(k, kf->keyCount());
-			q.x = k[i].Quat[0]; q.y = k[i].Quat[1]; q.z = k[i].Quat[2]; q.w = k[i].Quat[3];
-			return q;
-		}
-		if (CControlRotTCB *c = dynamic_cast<CControlRotTCB *>(kf))
-		{
-			const CStorageTCBRotKey *k = c->keys();
-			uint i = keyIndexAt0(k, kf->keyCount());
-			q.x = k[i].AbsQuat[0]; q.y = k[i].AbsQuat[1]; q.z = k[i].AbsQuat[2]; q.w = k[i].AbsQuat[3];
-			return q;
-		}
-	}
-	readCtrlDefaultBytes(ctrl, &q, 16);
-	return q;
-}
-
-static ScaleValueM scaleValueAt0(CSceneClass *ctrl)
-{
-	ScaleValueM s;
-	s.s.x = s.s.y = s.s.z = 1.0f;
-	s.q.x = s.q.y = s.q.z = 0.0f;
-	s.q.w = 1.0f;
-	CControlKeyFramerBase *kf = dynamic_cast<CControlKeyFramerBase *>(ctrl);
-	if (kf && kf->keyCount())
-	{
-		if (CControlScaleLinear *c = dynamic_cast<CControlScaleLinear *>(kf))
-		{
-			const CStorageLinScaleKey *k = c->keys();
-			uint i = keyIndexAt0(k, kf->keyCount());
-			memcpy(&s.s, k[i].S, 12);
-			memcpy(&s.q, k[i].Q, 16);
-			return s;
-		}
-		if (CControlScaleBezier *c = dynamic_cast<CControlScaleBezier *>(kf))
-		{
-			const CStorageBezScaleKey *k = c->keys();
-			uint i = keyIndexAt0(k, kf->keyCount());
-			memcpy(&s.s, k[i].S, 12);
-			memcpy(&s.q, k[i].Q, 16);
-			return s;
-		}
-		if (CControlScaleTCB *c = dynamic_cast<CControlScaleTCB *>(kf))
-		{
-			const CStorageTCBScaleKey *k = c->keys();
-			uint i = keyIndexAt0(k, kf->keyCount());
-			memcpy(&s.s, k[i].S, 12);
-			memcpy(&s.q, k[i].Q, 16);
-			return s;
-		}
-	}
-	uint8 buf[28];
-	if (readCtrlDefaultBytes(ctrl, buf, 28))
-	{
-		memcpy(&s.s, buf, 12);
-		memcpy(&s.q, buf + 12, 16);
-	}
-	else if (readCtrlDefaultBytes(ctrl, buf, 12))
-	{
-		memcpy(&s.s, buf, 12);
-	}
-	return s;
-}
-
-struct SNodeTMCache
-{
-	std::map<INode *, Matrix3M> TM;
 };
 
-static Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
+// The cache of the common reader, with the gaps going where the evaluation says what it substitutes; getNodeTM of the
+// cache is MAXSCENE::getNodeTM
+struct SNodeTMCache : public MAXSCENE::SNodeTMCache
 {
-	if (!node || dynamic_cast<CRootNode *>(node)) return Matrix3M::identity();
-	std::map<INode *, Matrix3M>::iterator it = cache.TM.find(node);
-	if (it != cache.TM.end()) return it->second;
-
-	Point3M pos = { 0.0f, 0.0f, 0.0f };
-	QuatM rot = { 0.0f, 0.0f, 0.0f, 1.0f };
-	ScaleValueM scale;
-	scale.s.x = scale.s.y = scale.s.z = 1.0f;
-	scale.q.x = scale.q.y = scale.q.z = 0.0f;
-	scale.q.w = 1.0f;
-
-	CReferenceMaker *tm = dynamic_cast<CReferenceMaker *>(node->getReference(0));
-	if (CControlPRS *prs = dynamic_cast<CControlPRS *>(tm))
-	{
-		pos = posValueAt0(dynamic_cast<CSceneClass *>(prs->positionController()));
-		rot = rotValueAt0(dynamic_cast<CSceneClass *>(prs->rotationController()));
-		scale = scaleValueAt0(dynamic_cast<CSceneClass *>(prs->scaleController()));
-	}
-	else if (CSceneClass *tmsc = dynamic_cast<CSceneClass *>(tm))
-	{
-		const std::string name = ucstring(node->userName()).toUtf8();
-		const std::string classId = tmsc->classDesc()->classId().toString();
-		if (IPatchEvalMessages *sink = patchEvalMessages())
-			sink->notPrsController(name, classId);
-		else
-			fprintf(stderr, "WARNING: node '%s' TM controller %s is not PRS; identity local TM used\n", name.c_str(), classId.c_str());
-	}
-
-	Matrix3M local = composePRS(pos, rot, scale);
-	Matrix3M world = local * getNodeTM(node->parent(), cache);
-	cache.TM[node] = world;
-	return world;
-}
+	SNodeTMCache() { Sink = CPatchEvalGaps::instance(); }
+};
 
 // Node object-offset TRS (chunks 0x096a pos, 0x096b rot, 0x096c ScaleValue) -> the offset
 // matrix; objectTM = offsetTM * nodeTM.
@@ -289,7 +145,7 @@ static Matrix3M getObjectTM(CNodeImpl *node, SNodeTMCache &cache)
 	scale.q.w = 1.0f;
 	// Typed CNodeImpl overlay via the shared reader (formerly an inline orphan walk here).
 	bool any = MAXSCENE::readObjectOffset(node, pos, rot, scale);
-	Matrix3M nodeTM = getNodeTM(node, cache);
+	Matrix3M nodeTM = MAXSCENE::getNodeTM(node, cache);
 	if (!any) return nodeTM;
 	Matrix3M offsetTM = composePRS(pos, rot, scale);
 	return offsetTM * nodeTM;

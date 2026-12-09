@@ -301,6 +301,11 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             PIPELINE_MAX_TEST_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/../3d/pipeline_max/test_scene/test_scene.max"
     )
 endif ()
+# The zone tool on the test scene (without it that test is left out)
+if (TARGET nel_max_shape_build_test AND TARGET pipeline_max_export_zone)
+    add_dependencies(nel_max_shape_build_test pipeline_max_export_zone)
+    target_compile_definitions(nel_max_shape_build_test PRIVATE PMB_ZONE_EXPORTER="$<TARGET_FILE:pipeline_max_export_zone>")
+endif ()
 # The animation tool's authoring aid on files of the graphics folder (without it that test is skipped)
 if (TARGET nel_max_shape_build_test AND TARGET pipeline_max_export_anim)
     add_dependencies(nel_max_shape_build_test pipeline_max_export_anim)
