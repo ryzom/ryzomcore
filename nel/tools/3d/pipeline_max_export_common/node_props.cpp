@@ -409,7 +409,7 @@ void ambiguousNodeReferences(const std::vector<PIPELINE::MAX::BUILTIN::CNodeImpl
 	NLSCENEPROPS::nodeNameReferences(names, props, all);
 	for (size_t r = 0; r < all.size(); ++r)
 	{
-		if (all[r].Named.size() < 2)
+		if (all[r].Named.size() < 2 || NLSCENEPROPS::nodePropIsRadialPivot(all[r].Prop))
 			continue;
 		// (a node that shares its own name with another says the same of the same name: once)
 		const std::string text = NLSCENEPROPS::ambiguousNodeReferenceText(names, where, all[r]);

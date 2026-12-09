@@ -248,7 +248,7 @@ static std::set<std::string> s_MessagesSaid;
 static NLMISC::CMutex s_MessagesMutex;
 
 // True the first time a message is given since the file was named
-static bool firstSaid(const std::string &message)
+bool firstSaid(const std::string &message)
 {
 	NLMISC::CAutoMutex<NLMISC::CMutex> lock(s_MessagesMutex);
 	return s_MessagesSaid.insert(message).second;

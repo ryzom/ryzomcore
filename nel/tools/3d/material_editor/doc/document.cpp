@@ -2627,8 +2627,9 @@ void CDocument::refreshNodePropProblems()
 		}
 		else
 		{
+			// (the pivot of a radial normal group: the export takes the nearest of the nodes of the name, and says so)
 			const QString text = fromUtf8(ambiguousNodeReferenceText(names, where, ref));
-			problem.Severity = SeverityError;
+			problem.Severity = nodePropIsRadialPivot(ref.Prop) ? SeverityWarning : SeverityError;
 			problem.Text = text.startsWith("ASSET ERROR: ") ? text.mid(13) : text;
 		}
 		std::vector<SNodePropProblem> &of = m_NodePropProblems[ids[ref.Node]];
@@ -3429,7 +3430,7 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 			              ? QString("so that no export follows it and builds no shape of '%1'").arg(namer)
 			              : QString("so that no export follows it"))
 			    : was.Prop == BoneScaleNameExt ? QString("so that no export follows it")
-			                                   : QString("so that no export follows it and builds no mesh of '%1'").arg(namer);
+			                                   : QString("so that the export takes the nearest of them to '%1' as the pivot").arg(namer);
 			if (is.Named.size() == 1)
 			{
 				const TSceneNodeId other = ids[is.Named[0]];

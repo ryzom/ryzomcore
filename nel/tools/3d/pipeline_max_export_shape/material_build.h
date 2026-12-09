@@ -118,6 +118,9 @@ const IMaterialParamsSource *materialParamsSource();
 // file, however many nodes have the material and passes build it; naming the same file again keeps what was said.
 void setMessageSource(const std::string &file);
 const std::string &messageSource();
+// True the first time a message is given since the file was named (setMessageSource): what a build says of a node that
+// is built in several passes of a tool is said once per file. Guarded, as the editor builds in threads of its own.
+bool firstSaid(const std::string &message);
 
 // Whether buildSceneMaterial checks the values of a NeL material before it builds it (NLMTL::checkBuildValues:
 // an item outside its list, an alpha argument with a colour operand, a constant alpha outside 0 to 255): a

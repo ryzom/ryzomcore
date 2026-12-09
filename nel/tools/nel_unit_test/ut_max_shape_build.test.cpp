@@ -820,6 +820,18 @@ INode *nodeOfName(PMAXLOAD::SLoadedMax &lm, const std::string &name)
 	return nullptr;
 }
 
+/// The nodes of a loaded scene that have a name, in the order the file stores them
+std::vector<INode *> nodesOfName(PMAXLOAD::SLoadedMax &lm, const std::string &name)
+{
+	std::vector<INode *> found;
+	CSceneClassContainer *container = lm.Scene->container();
+	for (CStorageContainer::TStorageObjectConstIt it = container->chunks().begin(); it != container->chunks().end(); ++it)
+		if (CNodeImpl *node = dynamic_cast<CNodeImpl *>(it->second))
+			if (SCENELIB::nodeName(*node) == name)
+				found.push_back(node);
+	return found;
+}
+
 /// The mesh build of a node as the exporters make it: its base, then the mesh of its evaluated object
 bool buildNodeMesh(INode &node, SCENELIB::SNodeTMCache &tmCache, NL3D::CMesh::CMeshBuild &mesh)
 {
@@ -910,34 +922,114 @@ TEST_F(CUTMaxShapeCorpus, ARadialGroupThatNamesNoNodePointsAwayFromTheOriginOfTh
 	freeScene(lm);
 }
 
-// Two trees of a ligo brick name the pivots of their radial normals by names two helpers have each: which of them the
-// modelling program takes is in nothing the file stores, so they give no shape, as a LOD list that names such a name;
-// a tree of the same file whose pivot has a name of its own does
-TEST_F(CUTMaxShapeCorpus, ANodeWhoseRadialPivotNameSeveralNodesHaveGivesNoShape)
+// Two trees of a ligo brick name the pivots of their radial normals by names two helpers have each: the build takes the
+// nearest of the helpers of the name (by the translation of the transforms, world to world) and says so, as a warning that
+// names the file, the node, the smoothing group, the name, the count, the helper taken with its distance, and the remedy;
+// the shapes of both trees are built. A tree of the same file whose pivot has a name of its own says nothing of it
+TEST_F(CUTMaxShapeCorpus, ARadialPivotNameSeveralNodesHaveTakesTheNearestOfThem)
 {
 	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	const std::string file = m_Graphics + "landscape/ligo/jungle/max/zonematerial-jungle-18_village_b.max";
 	PMAXLOAD::SLoadedMax lm;
-	ASSERT_TRUE(load(m_Graphics + "landscape/ligo/jungle/max/zonematerial-jungle-18_village_b.max", lm));
-	INode *ambiguous = nodeOfName(lm, "ZO_imm_arbre_zo_imm_1_village_b");
+	ASSERT_TRUE(load(file, lm));
+	INode *tree = nodeOfName(lm, "ZO_imm_arbre_zo_imm_1_village_b");
 	INode *named = nodeOfName(lm, "ZO_bar_arbre_zo_bar_village_b");
-	ASSERT_TRUE(ambiguous && named);
-	const std::string problem = MESHBUILD::ambiguousRadialPivot(*ambiguous);
-	EXPECT_NE(std::string::npos, problem.find("'Bigzo_imm_TreeDummy', and 2 nodes of the scene have that name")) << problem;
-	EXPECT_EQ("", MESHBUILD::ambiguousRadialPivot(*named));
+	ASSERT_TRUE(tree && named);
+	SCENELIB::SNodeTMCache tmCache;
+	NL3D::CMesh::CMeshBuild mesh;
+	MATBUILD::setMessageSource(file);
+	testing::internal::CaptureStderr();
+	const bool built = buildNodeMesh(*tree, tmCache, mesh);
+	const std::string said = testing::internal::GetCapturedStderr();
+	MATBUILD::setMessageSource(std::string());
+	ASSERT_TRUE(built);
+	// the pivot of each group is the nearest of the helpers of its name: the normals of the faces of that group alone point
+	// away from it (in the space of the mesh build)
+	NLMISC::CMatrix worldToNode;
+	const MAXMATH::Matrix3M treeTM = SCENELIB::getNodeTM(tree, tmCache);
+	MAXSCENE::convertMatrix(worldToNode, treeTM);
+	worldToNode.invert();
+	uint groups = 0, corners = 0;
+	for (uint k = 0; k < 4; ++k)
+	{
+		const NLSCENEPROPS::TNodeProp row = (NLSCENEPROPS::TNodeProp)(NLSCENEPROPS::RadialNormal28 + k);
+		const std::string pivotName = NODEPROPS::nodePropString(tree, row);
+		if (pivotName.empty())
+			continue;
+		std::vector<INode *> helpers = nodesOfName(lm, pivotName);
+		ASSERT_GT(helpers.size(), 1u) << "the tree names '" << pivotName << "' by a name two helpers have";
+		size_t nearest = 0;
+		double nearestSquared = 0.0;
+		std::vector<double> squared;
+		for (size_t i = 0; i < helpers.size(); ++i)
+		{
+			const MAXMATH::Matrix3M tm = SCENELIB::getNodeTM(helpers[i], tmCache);
+			double sum = 0.0;
+			for (uint c = 0; c < 3; ++c)
+				sum += ((double)tm.m[3][c] - (double)treeTM.m[3][c]) * ((double)tm.m[3][c] - (double)treeTM.m[3][c]);
+			squared.push_back(sum);
+			if (i == 0 || sum < nearestSquared)
+			{
+				nearest = i;
+				nearestSquared = sum;
+			}
+		}
+		for (size_t i = 0; i < squared.size(); ++i)
+			if (i != nearest)
+				EXPECT_NE(nearestSquared, squared[i]) << "the helpers are at the same distance: the test tells nothing of the nearest";
+		const MAXMATH::Matrix3M pivotTM = SCENELIB::getNodeTM(helpers[nearest], tmCache);
+		const NLMISC::CVector from = worldToNode * NLMISC::CVector(pivotTM.m[3][0], pivotTM.m[3][1], pivotTM.m[3][2]);
+		corners += expectNormalsAwayFrom(mesh, 29 + k, from);
+		++groups;
+		const std::string expected = NLMISC::toString("WARNING: node 'ZO_imm_arbre_zo_imm_1_village_b' in %s: its radial normals of smoothing group %u (%s) "
+		                                              "name the pivot '%s', and %u nodes of the scene have that name: the nearest of them is taken, '%s' %s, at "
+		                                              "a distance of %.3f units from the node. Give each of those nodes a name of its own",
+		    file.c_str(), 29 + k, NLSCENEPROPS::nodePropDesc(row).Key, pivotName.c_str(), (uint)helpers.size(), pivotName.c_str(),
+		    NODEPROPS::CMaxNodeProps(helpers[nearest]).whereInScene().c_str(), sqrt(nearestSquared));
+		EXPECT_NE(std::string::npos, said.find(expected)) << "expected: " << expected << "\nsaid: " << said;
+	}
+	EXPECT_GT(groups, 0u);
+	EXPECT_GT(corners, 0u);
+	// the shapes of the trees are built, the one whose pivot has a name of its own as before
 	MAXSHAPE::SSceneShapes shapes;
 	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
-	std::set<std::string> built, refused;
+	std::set<std::string> builtNames;
 	for (size_t i = 0; i < shapes.Shapes.size(); ++i)
-		built.insert(shapes.Shapes[i].NodeName);
-	for (size_t i = 0; i < shapes.Skipped.size(); ++i)
-		if (shapes.Skipped[i].Reason == "ambiguous-radial-pivot")
-			refused.insert(shapes.Skipped[i].NodeName);
-	EXPECT_EQ(0u, built.count("ZO_imm_arbre_zo_imm_1_village_b"));
-	EXPECT_EQ(0u, built.count("ZO_imm_arbre_zo_imm_2_village_b"));
-	EXPECT_EQ(1u, refused.count("ZO_imm_arbre_zo_imm_1_village_b"));
-	EXPECT_EQ(1u, refused.count("ZO_imm_arbre_zo_imm_2_village_b"));
-	EXPECT_EQ(1u, built.count("ZO_bar_arbre_zo_bar_village_b"));
+		builtNames.insert(shapes.Shapes[i].NodeName);
+	EXPECT_EQ(1u, builtNames.count("ZO_imm_arbre_zo_imm_1_village_b"));
+	EXPECT_EQ(1u, builtNames.count("ZO_imm_arbre_zo_imm_2_village_b"));
+	EXPECT_EQ(1u, builtNames.count("ZO_bar_arbre_zo_bar_village_b"));
+	testing::internal::CaptureStderr();
+	NL3D::CMesh::CMeshBuild namedMesh;
+	ASSERT_TRUE(buildNodeMesh(*named, tmCache, namedMesh));
+	EXPECT_EQ(std::string::npos, testing::internal::GetCapturedStderr().find("nodes of the scene have that name"));
 	freeScene(lm);
+}
+
+// Of the nodes that have the name of a pivot, the nearest is the one taken; of several at the same distance, the first
+TEST(CUTMaxShapeBuild, TheNearestOfTheNodesOfAPivotNameIsTheFirstAtTheLeastDistance)
+{
+	uint tied = 9;
+	EXPECT_EQ(0u, MESHBUILD::nearestOfSquaredDistances(std::vector<double>(1, 5.0), tied));
+	EXPECT_EQ(0u, tied);
+	std::vector<double> squared;
+	squared.push_back(25.0);
+	squared.push_back(4.0);
+	squared.push_back(9.0);
+	EXPECT_EQ(1u, MESHBUILD::nearestOfSquaredDistances(squared, tied));
+	EXPECT_EQ(0u, tied);
+	// two at the least distance: the first of them, and the count of the others says so
+	squared.push_back(4.0);
+	EXPECT_EQ(1u, MESHBUILD::nearestOfSquaredDistances(squared, tied));
+	EXPECT_EQ(1u, tied);
+	// a nearer one after a tie: no tie
+	squared.push_back(1.0);
+	EXPECT_EQ(4u, MESHBUILD::nearestOfSquaredDistances(squared, tied));
+	EXPECT_EQ(0u, tied);
+	// the first two as near as each other, and the third too
+	const double same[] = { 2.0, 2.0, 2.0, 7.0 };
+	EXPECT_EQ(0u, MESHBUILD::nearestOfSquaredDistances(std::vector<double>(same, same + 4), tied));
+	EXPECT_EQ(2u, tied);
 }
 
 // The render passes of a slot are those of the materials of its own node: the range of the base its node gave

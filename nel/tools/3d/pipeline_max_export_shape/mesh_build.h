@@ -67,8 +67,8 @@ void buildBaseMeshInterface(NL3D::CMeshBase::CMeshBaseBuild &buildMesh, MATBUILD
 // Radial normals as the reference builds them: a face in a smoothing group 29 to 32 whose row RadialNormal28..31
 // names a pivot node takes at each corner the direction from the pivot to the vertex (in object space, summed over
 // the radial groups of the face and normalized). A name no node has keeps the group radial around the origin of the
-// object, with a warning. A name several nodes have leaves the group to its smoothing groups, with a warning: an
-// export writes no mesh of such a node (ambiguousRadialPivot), and callers that write one ask that first.
+// object, with a warning. A name several nodes have takes the nearest of them to the node (the translations of the
+// transforms, in world space), with a warning that says which.
 void buildMeshInterface(const MESHEVAL::SEvalMesh &mesh, NL3D::CMesh::CMeshBuild &buildMesh,
     const NL3D::CMeshBase::CMeshBaseBuild &buildBaseMesh,
     const MATBUILD::SMaxMeshBaseBuild &maxBaseBuild,
@@ -88,12 +88,9 @@ NLMISC::CMatrix lodNodeBasis(INode &lodNode, INode &lister, SNodeTMCache &tmCach
 NLMISC::CMatrix lodNodeBasis(const NLMISC::CMatrix &lodLocal, const NLMISC::CMatrix &lodNodeTM, const NLMISC::CVector &listerScale,
     const NLMISC::CQuat &listerRot, const NLMISC::CVector &listerPos, bool listerSkinned);
 
-// A radial normal group of the node whose pivot name several nodes of the scene have: which of them the modelling
-// program takes is in nothing the file stores, so no export builds a mesh of the node, as for a LOD list that names
-// such a name (the ASSET ERROR of the scene names the nodes). Empty when there is none; else the group, the name
-// and the count in words, for the error of the caller ("its radial normals of smoothing group 30 (radial_normal.30)
-// name the pivot 'x', and 2 nodes of the scene have that name").
-std::string ambiguousRadialPivot(INode &node);
+// The index of the nearest of candidates, given as their squared distances (the first of those at the least distance
+// when several are at it); \a tied: how many others are at that same distance. 0 for none.
+size_t nearestOfSquaredDistances(const std::vector<double> &squared, uint &tied);
 
 // buildMRMParameters replication (appdata-driven).
 void buildMRMParameters(CSceneClass *node, NL3D::CMRMParameters &params);

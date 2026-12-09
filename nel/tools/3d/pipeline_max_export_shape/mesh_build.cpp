@@ -306,30 +306,29 @@ static void nodesOfName(INode &node, const std::string &name, std::vector<INode 
 	}
 }
 
-/// The words of a radial group whose pivot name several nodes have, for the error of a caller
-static std::string ambiguousRadialPivotText(uint k, const std::string &pivot, uint count)
+size_t nearestOfSquaredDistances(const std::vector<double> &squared, uint &tied)
 {
-	return NLMISC::toString("its radial normals of smoothing group %u (%s) name the pivot '%s', and %u nodes of the scene have that name",
-	    RadialFirstGroupBit + k + 1, NLSCENEPROPS::nodePropDesc(radialPivotRow(k)).Key, pivot.c_str(), count);
-}
-
-std::string ambiguousRadialPivot(INode &node)
-{
-	for (uint k = 0; k < RadialGroupCount; ++k)
+	size_t nearest = 0;
+	tied = 0;
+	for (size_t i = 1; i < squared.size(); ++i)
 	{
-		const std::string pivot = NODEPROPS::nodePropString(&node, radialPivotRow(k));
-		if (pivot.empty())
-			continue;
-		std::vector<INode *> found;
-		nodesOfName(node, pivot, found);
-		if (found.size() > 1)
-			return ambiguousRadialPivotText(k, pivot, (uint)found.size());
+		if (squared[i] < squared[nearest])
+		{
+			nearest = i;
+			tied = 0;
+		}
+		else if (squared[i] == squared[nearest])
+		{
+			++tied;
+		}
 	}
-	return std::string();
+	return nearest;
 }
 
 /// The radial groups of a node and their pivots (CRadialVertices::init): the pivot is the translation of the transform
-/// of the node of its name, taken into object space by the inverse of the object transform of the node, as NeL matrices
+/// of the node of its name, taken into object space by the inverse of the object transform of the node, as NeL matrices.
+/// Of several nodes of the name, the one nearest to the node (by the translations of the transforms, in world space) is
+/// the pivot, the first in the order the file stores its nodes on a tie, and the warning says so
 static void buildRadialNormals(INode &node, SNodeTMCache &tmCache, const Matrix3M &objectTM, SRadialNormals &radial)
 {
 	radial = SRadialNormals();
@@ -342,15 +341,6 @@ static void buildRadialNormals(INode &node, SNodeTMCache &tmCache, const Matrix3
 			continue;
 		std::vector<INode *> found;
 		nodesOfName(node, pivot, found);
-		if (found.size() > 1)
-		{
-			// Which of them the reference took is in nothing the file stores: an export writes no mesh of such a node
-			// (ambiguousRadialPivot), and a mesh made of it anyway keeps the normals of the smoothing groups there
-			fprintf(stderr, "WARNING: node '%s': %s: the faces of that group keep the normals of their smoothing groups in this mesh, and the export "
-			                "writes no shape, vegetable or character LOD of the node. Give each of those nodes a name of its own\n",
-			    nodeName(node).c_str(), ambiguousRadialPivotText(k, pivot, (uint)found.size()).c_str());
-			continue;
-		}
 		radial.Mask |= 1u << (RadialFirstGroupBit + k);
 		if (found.empty())
 		{
@@ -368,7 +358,40 @@ static void buildRadialNormals(INode &node, SNodeTMCache &tmCache, const Matrix3
 			worldToObject.invert();
 			haveWorldToObject = true;
 		}
-		const Matrix3M pivotTM = getNodeTM(found[0], tmCache);
+		INode *pivotNode = found[0];
+		if (found.size() > 1)
+		{
+			// Which of them the modelling program takes is in nothing the file stores: the nearest one is taken
+			const Matrix3M nodeTM = getNodeTM(&node, tmCache);
+			std::vector<double> squared;
+			for (size_t i = 0; i < found.size(); ++i)
+			{
+				const Matrix3M tm = getNodeTM(found[i], tmCache);
+				double sum = 0.0;
+				for (uint c = 0; c < 3; ++c)
+				{
+					const double d = (double)tm.m[3][c] - (double)nodeTM.m[3][c];
+					sum += d * d;
+				}
+				squared.push_back(sum);
+			}
+			uint tied = 0;
+			const size_t nearest = nearestOfSquaredDistances(squared, tied);
+			pivotNode = found[nearest];
+			// (said once per file: the node is built in more than one pass of a tool)
+			const std::string source = MATBUILD::messageSource();
+			const std::string line = NLMISC::toString(
+			    "WARNING: node '%s'%s: its radial normals of smoothing group %u (%s) name the pivot '%s', and %u nodes of the scene have that name: the "
+			    "nearest of them is taken, '%s' %s, at a distance of %.3f units from the node%s. Give each of those nodes a name of its own",
+			    nodeName(node).c_str(), source.empty() ? "" : (" in " + source).c_str(), RadialFirstGroupBit + k + 1,
+			    NLSCENEPROPS::nodePropDesc(radialPivotRow(k)).Key, pivot.c_str(), (uint)found.size(), nodeName(*pivotNode).c_str(),
+			    NODEPROPS::CMaxNodeProps(pivotNode).whereInScene().c_str(), sqrt(squared[nearest]),
+			    tied ? NLMISC::toString(" (%u nodes are at that distance: the first of them in the order the file stores its nodes is taken)", tied + 1).c_str()
+			         : "");
+			if (MATBUILD::firstSaid(line))
+				fprintf(stderr, "%s\n", line.c_str());
+		}
+		const Matrix3M pivotTM = getNodeTM(pivotNode, tmCache);
 		radial.Pivot[k] = worldToObject * NLMISC::CVector(pivotTM.m[3][0], pivotTM.m[3][1], pivotTM.m[3][2]);
 	}
 }

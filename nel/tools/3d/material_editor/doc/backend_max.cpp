@@ -813,8 +813,6 @@ QString skipWords(const std::string &reason)
 		return "no shape is built for a node of its kind";
 	if (reason == "ambiguous-lod-name")
 		return "its LOD list names a node by a name several nodes have";
-	if (reason == "ambiguous-radial-pivot")
-		return "a radial normal group of the node or of one of its LODs names its pivot by a name several nodes have";
 	if (reason == "mrm-numbers")
 		return "the MRM distances, steps count or divisor of the node or of one of its LODs are not ones an MRM can be built with (the finest "
 		       "distance is 0 or more, the middle one above it, the coarsest above the middle; steps and divisor are 1 or more)";
@@ -2107,18 +2105,25 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 			        .arg(parts),
 			    m_SkeletonSeveral));
 	}
-	// a bone scale reference or a radial normal pivot that names no node: said with the load, as the Node page says it (one
-	// that names several nodes is said above, with the other references by such a name)
+	// a bone scale reference or a radial normal pivot that names no node, and a radial normal pivot that names several: said
+	// with the load, as the Node page says it (a bone scale reference that names several nodes is said above, with the other
+	// references by such a name; the export takes the nearest node for a pivot)
 	{
 		std::vector<NLSCENEPROPS::SNodeNameReference> refs;
 		boneScaleAndPivotReferences(refs);
 		for (const NLSCENEPROPS::SNodeNameReference &ref : refs)
 		{
-			if (!ref.Named.empty() || ref.Node >= m_SceneNodeObjects.size() || !m_SceneNodeObjects[ref.Node])
+			if (ref.Node >= m_SceneNodeObjects.size() || !m_SceneNodeObjects[ref.Node])
 				continue;
-			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("Node '%1': %2 names '%3', and no node of the scene is named so.")
-			        .arg(fromUtf8(SCENELIB::nodeName(*m_SceneNodeObjects[ref.Node])), QString::fromUtf8(NLSCENEPROPS::nodePropDesc(ref.Prop).Caption), fromUtf8(ref.Name))));
+			const QString node = fromUtf8(SCENELIB::nodeName(*m_SceneNodeObjects[ref.Node]));
+			const QString caption = QString::fromUtf8(NLSCENEPROPS::nodePropDesc(ref.Prop).Caption);
+			if (ref.Named.empty())
+				result.Messages.push_back(
+				    SProblem(SeverityWarning, ProblemLoad, QString("Node '%1': %2 names '%3', and no node of the scene is named so.").arg(node, caption, fromUtf8(ref.Name))));
+			else if (ref.Named.size() > 1 && NLSCENEPROPS::nodePropIsRadialPivot(ref.Prop))
+				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+				    QString("Node '%1': %2 names '%3', and %4 nodes of the scene are named so: the export takes the nearest of them to the node as the pivot.")
+				        .arg(node, caption, fromUtf8(ref.Name), QString::number(ref.Named.size()))));
 		}
 	}
 	// a particle system that names no .ps file: said with the load, as on its node

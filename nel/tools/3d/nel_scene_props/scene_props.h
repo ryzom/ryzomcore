@@ -368,12 +368,16 @@ struct SNodeNameReference
 	std::string Name;
 	/// The nodes that have that name (any case, as the modelling program finds a node by its name), by their
 	/// indices. One: a reference a tool can follow. None: it names nothing. Several: a mistake in the file, as
-	/// which of them the modelling program takes is in nothing the file stores.
+	/// which of them the modelling program takes is in nothing the file stores (but for the pivot of a radial normal
+	/// group: the builds take the nearest of the nodes of the name, and say so).
 	std::vector<size_t> Named;
 };
 /// Every such reference of the nodes of a scene. \a names: the name each node has in the scene. \a props: what
 /// each stores (NULL: a node that stores nothing).
 void nodeNameReferences(const std::vector<std::string> &names, const std::vector<const INodePropSource *> &props, std::vector<SNodeNameReference> &refs);
+/// Whether a row names the pivot of a radial normal group (RadialNormal28 to RadialNormal31). A name several nodes have
+/// is a warning there, not a mistake: the builds take the nearest of the nodes of the name.
+bool nodePropIsRadialPivot(TNodeProp prop);
 /// The message of a reference whose name several nodes have, for the log of a tool and for an editor: it names
 /// the node, the property, the name and the nodes that have it. \a where: what tells each node of the scene from
 /// another of its name ("at the top of the scene", "under 'tree'").

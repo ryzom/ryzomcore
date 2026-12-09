@@ -431,6 +431,11 @@ void nodeNameReferences(const std::vector<std::string> &names, const std::vector
 	}
 }
 
+bool nodePropIsRadialPivot(TNodeProp prop)
+{
+	return prop >= RadialNormal28 && prop <= RadialNormal31;
+}
+
 std::string ambiguousNodeReferenceText(const std::vector<std::string> &names, const std::vector<std::string> &where, const SNodeNameReference &ref)
 {
 	const SNodePropDesc &d = nodePropDesc(ref.Prop);
@@ -443,6 +448,11 @@ std::string ambiguousNodeReferenceText(const std::vector<std::string> &names, co
 		if (ref.Named[i] < where.size() && !where[ref.Named[i]].empty())
 			nodes += " " + where[ref.Named[i]];
 	}
+	if (nodePropIsRadialPivot(ref.Prop))
+		return NLMISC::toString("the node '%s' names the node '%s' (%s: %s, %s), and %u nodes of the scene have that name (%s). The export takes the "
+		                        "nearest of them to the node as the pivot (the first the file stores when two are as near): give each of these nodes a name of "
+		                        "its own",
+		    ref.Node < names.size() ? names[ref.Node].c_str() : "", ref.Name.c_str(), d.Group, d.Caption, d.Key, (uint)ref.Named.size(), nodes.c_str());
 	return NLMISC::toString("ASSET ERROR: the node '%s' names the node '%s' (%s: %s, %s), and %u nodes of the scene have that name (%s). Which of "
 	                        "them is meant is in nothing the file stores, and no export follows the reference: give each of these nodes a name "
 	                        "of its own",

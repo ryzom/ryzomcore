@@ -134,17 +134,6 @@ static bool buildVegetableShape(INode &node, SNodeTMCache &tmCache, NL3D::CVeget
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 	std::string name = nodeName(node);
 
-	// A radial normal group whose pivot name several nodes have: which of them is meant is in nothing the file stores,
-	// so no vegetable, as no shape of such a node is built
-	{
-		const std::string problem = ambiguousRadialPivot(node);
-		if (!problem.empty())
-		{
-			fprintf(stderr, "ERROR: veget '%s' is not built: %s. Give each of those nodes a name of its own\n", name.c_str(), problem.c_str());
-			return false;
-		}
-	}
-
 	// Base mesh (materials, transform)
 	Matrix3M localTM = getLocalMatrix(node, tmCache);
 	SMaxMeshBaseBuild maxBaseBuild;

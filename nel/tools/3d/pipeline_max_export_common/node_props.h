@@ -131,7 +131,8 @@ private:
 
 /// The references by name of the nodes of a scene whose name several nodes have (NLSCENEPROPS::nodeNameReferences),
 /// each as its message (NLSCENEPROPS::ambiguousNodeReferenceText), a message once. \a refs, when given, receives
-/// them, with the indices of \a nodes.
+/// them, with the indices of \a nodes. The pivot of a radial normal group is none (the mesh build takes the nearest of
+/// the nodes of the name, and says so).
 void ambiguousNodeReferences(const std::vector<PIPELINE::MAX::BUILTIN::CNodeImpl *> &nodes, std::vector<std::string> &messages,
     std::vector<NLSCENEPROPS::SNodeNameReference> *refs = NULL);
 

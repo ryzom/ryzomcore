@@ -2183,26 +2183,14 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	int ret = EXIT_SUCCESS;
 	// A property that names a node by a name several nodes have: a mistake in the file, said once for the scene,
 	// as the export of the .max file says it. The shape that follows such a reference is not built (below).
-	// The pivot of a radial normal group is such a reference: a node whose group names a name several nodes have gives
-	// no shape, nor a multi-LOD shape it is a level of (the mesh the converter carried of it has that group without its
-	// radial normals)
-	std::map<size_t, std::string> ambiguousRadialPivots;
+	// (The pivot of a radial normal group is none: the mesh the converter carried has the normals of the pivot it took,
+	// the nearest of the nodes of the name, and said so.)
 	if (nodes)
 	{
 		std::vector<std::string> mistakes;
-		std::vector<NLSCENEPROPS::SNodeNameReference> refs;
-		NLGLTF::ambiguousNodeReferences(*nodes, mistakes, &refs);
+		NLGLTF::ambiguousNodeReferences(*nodes, mistakes);
 		for (size_t i = 0; i < mistakes.size(); ++i)
 			fprintf(stderr, "%s\n", printableName(mistakes[i]).c_str());
-		for (size_t r = 0; r < refs.size(); ++r)
-		{
-			const int group = (int)refs[r].Prop - (int)NLSCENEPROPS::RadialNormal28;
-			if (group < 0 || group > 3 || ambiguousRadialPivots.count(refs[r].Node))
-				continue;
-			ambiguousRadialPivots[refs[r].Node] = NLMISC::toString("its radial normals of smoothing group %d (%s) name the pivot '%s', and %u nodes of the scene "
-			                                                       "have that name",
-			    group + 29, NLSCENEPROPS::nodePropDesc(refs[r].Prop).Key, printableName(refs[r].Name).c_str(), (uint)refs[r].Named.size());
-		}
 	}
 	// The layout of the NeL data (the converter writes it into the asset; a file without it is of the first)
 	{
@@ -2629,15 +2617,6 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			}
 		}
 
-		if (ambiguousRadialPivots.count(ni))
-		{
-			fprintf(stderr, "ERROR: node '%s': its shape is not built: %s (the ASSET ERROR of this node says which)\n", printableName(name).c_str(),
-			    ambiguousRadialPivots[ni].c_str());
-			stats.skip("ambiguous-radial-pivot");
-			ret = EXIT_FAILURE;
-			continue;
-		}
-
 		uint lodCount = (uint)extras->getInt("nel_lod_count", 0);
 		if (lodCount > 0 && layout < 2)
 		{
@@ -2682,7 +2661,6 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 				for (size_t k = 0; nc && nc->isArray() && k < nc->size(); ++k)
 					notCarried.insert(NLMISC::toLowerAscii(nc->at(k)->asString()));
 			}
-			const char *ambiguousSlotReason = "ambiguous-lod-name";
 			{
 				const CJsonValue *jmesh = node->get("mesh");
 				const CJsonValue *mesh = jmesh ? meshes->at((size_t)jmesh->asInt()) : NULL;
@@ -2717,12 +2695,6 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 					fprintf(stderr, "WARNING: multilod '%s': slave LOD '%s' not found\n",
 					    printableName(name).c_str(), printableName(slaveName).c_str());
 					continue;
-				}
-				if (ambiguousRadialPivots.count(it->second))
-				{
-					ambiguousSlot = NLMISC::toString("its LOD '%s': %s", slaveName.c_str(), ambiguousRadialPivots[it->second].c_str());
-					ambiguousSlotReason = "ambiguous-radial-pivot";
-					break;
 				}
 				const CJsonValue *slave = nodes->at(it->second);
 				if (carriesProps && firstChangeNotBuilt(changedOfNode[it->second], false) != NLSCENEPROPS::NodePropCount)
@@ -2771,7 +2743,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 			{
 				fprintf(stderr, "ERROR: %s: node '%s': its shape is not built: %s (the ASSET ERROR of this node says which)\n", settings.SourceFilePath.c_str(),
 				    printableName(name).c_str(), ambiguousSlot.c_str());
-				stats.skip(ambiguousSlotReason);
+				stats.skip("ambiguous-lod-name");
 				ret = EXIT_FAILURE;
 				continue;
 			}

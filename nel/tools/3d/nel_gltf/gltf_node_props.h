@@ -81,7 +81,8 @@ extern const char *const NodePropsConvertedMember;
 /// each as its message (NLSCENEPROPS::ambiguousNodeReferenceText). A node is known by the name it has in the scene
 /// (nel_name of its NeL data, where the file writes it under another name), and told from another of that name by
 /// its parent, as a node of a .max file is. \a nodes: the array of the nodes of the file. \a refs, when given,
-/// receives the references, with the indices of the array.
+/// receives the references, with the indices of the array. The pivot of a radial normal group is none (the mesh the
+/// converter carried has the normals of the nearest of the nodes of the name).
 void ambiguousNodeReferences(const CJsonValue &nodes, std::vector<std::string> &messages, std::vector<NLSCENEPROPS::SNodeNameReference> *refs = NULL);
 
 /// The member that holds the entries of the node that are no value of a row of the table, as the .max file
