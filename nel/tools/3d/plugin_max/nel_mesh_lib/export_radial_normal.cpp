@@ -34,6 +34,20 @@ CRadialVertices::CRadialVertices ()
 
 // ***************************************************************************
 
+// The nodes named name under node, depth first in the order of the children of each node
+static void nodesOfName (INode *node, const std::string &name, std::vector<INode *> &found)
+{
+	for (int i = 0; i < node->NumberOfChildren (); i++)
+	{
+		INode *child = node->GetChildNode (i);
+		if (MaxTStrToUtf8 (child->GetName ()) == name)
+			found.push_back (child);
+		nodesOfName (child, name, found);
+	}
+}
+
+// ***************************************************************************
+
 void CRadialVertices::init (INode *node, Mesh *mesh, TimeValue time, Interface &ip, CExportNel &nelExport)
 {
 	// Reset the mask
@@ -64,15 +78,46 @@ void CRadialVertices::init (INode *node, Mesh *mesh, TimeValue time, Interface &
 			// Add the mask
 			_SmoothingGroupMask |= (1<<app);
 
-			// Get the node by name
-			INode *pivotNode = ip.GetINodeByName(MaxTStrFromUtf8(pivotName));
-			if (pivotNode)
+			// The nodes of that name. Which one a lookup by name gives when several have it is in nothing the file stores, so
+			// the nearest of them to this node is taken (the first in the order of the scene on a tie), as the headless
+			// exporters do, and a warning says so
+			std::vector<INode *> found;
+			nodesOfName (ip.GetRootNode (), pivotName, found);
+			CVector &nelPivot = _Pivot[app-NEL3D_RADIAL_FIRST_SM];
+			if (!found.empty ())
 			{
+				INode *pivotNode = found[0];
+				if (found.size () > 1)
+				{
+					Point3 nodePos = _NodePtr->GetNodeTM (time).GetTrans ();
+					double bestSquared = 0.0;
+					uint tied = 0;
+					for (uint i = 0; i < found.size (); i++)
+					{
+						Point3 d = found[i]->GetNodeTM (time).GetTrans () - nodePos;
+						double squared = (double)d.x * d.x + (double)d.y * d.y + (double)d.z * d.z;
+						if (i == 0 || squared < bestSquared)
+						{
+							bestSquared = squared;
+							pivotNode = found[i];
+							tied = 0;
+						}
+						else if (squared == bestSquared)
+						{
+							tied++;
+						}
+					}
+					std::string msg = NLMISC::toString ("Node '%s': its radial normals of smoothing group %u name the pivot '%s', and %u nodes of the scene have that name: "
+						"the nearest of them is taken, at a distance of %.3f units from the node%s. Give each of those nodes a name of its own",
+						MaxTStrToUtf8 (_NodePtr->GetName ()).c_str (), app + 1, pivotName.c_str (), (uint)found.size (), sqrt (bestSquared),
+						tied ? " (several are at that distance: the first of them in the order of the scene is taken)" : "");
+					nelExport.outputWarningMessage (msg);
+				}
+
 				// Get the world Pivot point
 				Point3 pivot = pivotNode->GetNodeTM (time).GetTrans ();
 
 				// Nel vector
-				CVector &nelPivot = _Pivot[app-NEL3D_RADIAL_FIRST_SM];
 				nelPivot.set (pivot.x, pivot.y, pivot.z);
 
 				// Object space pivot
@@ -80,9 +125,13 @@ void CRadialVertices::init (INode *node, Mesh *mesh, TimeValue time, Interface &
 			}
 			else
 			{
+				// No node of that name: the normals of the group are turned away from the origin of the object, as the
+				// exports made before this pivot was set showed, and as the headless exporters do
+				nelPivot.set (0.f, 0.f, 0.f);
+
 				// Output error message
 				char msg[512];
-				smprintf (msg, 512, "Can't find pivot node named '%s' of length %u", pivotName.c_str(), (uint)pivotName.length());
+				smprintf (msg, 512, "Can't find pivot node named '%s' of length %u: the normals of its smoothing group are turned away from the origin of the object", pivotName.c_str(), (uint)pivotName.length());
 				nelExport.outputErrorMessage (msg);
 			}
 		}
