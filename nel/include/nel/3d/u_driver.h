@@ -168,6 +168,9 @@ public:
 	// The calling application may skip some part of its rendering when it is the case (this is not a requirement, but may save cpu for other applications)
 	virtual	bool			isLost() const = 0;
 
+	// Upload to the GPU what the touched textures hold, without a frame of rendering. See IDriver::flushTextureUploads().
+	virtual	bool			flushTextureUploads() = 0;
+
 
 	/// \name Disable Hardware Feature
 	/**	Disable some Feature that may be supported by the Hardware

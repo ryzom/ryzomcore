@@ -2466,6 +2466,12 @@ bool mainLoop()
 			// logic then run at the rate this leaves, about 20 frames per second
 			else if (isWindowMinimizedOrWithoutArea())
 			{
+				// The lighting of the landscape and its upload to the GPU advance at this rate as well, so a
+				// stretch of the loop without frames of the scene does not leave the lighting behind nor pile up
+				// what waits to go to the GPU. While the frames render anyway (the picture of the minimized
+				// window on Windows), the render and the draws have already done both.
+				Landscape->updateLighting();
+				Driver->flushTextureUploads();
 				nlSleep(50);
 			}
 		}

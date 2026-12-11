@@ -691,6 +691,29 @@ bool CDriverGL::setupTexture (ITexture& tex)
 }
 
 // ***************************************************************************
+bool CDriverGL::flushTextureUploads ()
+{
+	H_AUTO_OGL(flushTextureUploads)
+
+	// Bring every touched texture to the GPU, the way a bind would during a draw. A texture that the driver does
+	// not know holds nothing pending: it never was set up, hence never touched by an upload.
+
+	for (ItTexDrvSharePtrList it = _TexDrvShares.begin(); it != _TexDrvShares.end(); ++it)
+	{
+		if (!(*it))
+			continue;
+		ITexture *tex = (*it)->getOwnerTexture();
+		if (tex && tex->touched())
+		{
+			if (!setupTexture(*tex))
+				return false;
+		}
+	}
+
+	return true;
+}
+
+// ***************************************************************************
 #ifndef NL_DEBUG
 	inline
 #endif

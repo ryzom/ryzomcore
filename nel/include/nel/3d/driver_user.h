@@ -139,6 +139,7 @@ public:
 	// @}
 
 	virtual	bool			isLost() const NL_OVERRIDE;
+	virtual	bool			flushTextureUploads() NL_OVERRIDE;
 
 	/// \name Window / driver management.
 	// @{
