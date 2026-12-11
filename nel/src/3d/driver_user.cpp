@@ -1955,6 +1955,13 @@ bool CDriverUser::isLost() const
 }
 
 // ***************************************************************************
+bool CDriverUser::flushTextureUploads()
+{
+	NL3D_HAUTO_UI_DRIVER
+	return _Driver->flushTextureUploads();
+}
+
+// ***************************************************************************
 void CDriverUser::beginDialogMode()
 {
 	NL3D_HAUTO_UI_DRIVER

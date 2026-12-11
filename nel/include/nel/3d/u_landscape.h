@@ -183,6 +183,14 @@ public:
 	 */
 	virtual	bool	isUpdateLightingComplete() const =0;
 
+	/** Advance the incremental lighting by the real time since the last advance, whether a scene render calls it
+	 *	or not. The renders of the scene advance it once per frame; an application whose window shows nothing
+	 *	(minimized) may advance it at its own pace, so the lighting keeps its rate without frames, and
+	 *	UDriver::flushTextureUploads() can then bring what it touched to the GPU. Both take the same real clock,
+	 *	so the calls of the render and of the application split the time of one frame between them.
+	 */
+	virtual	void	updateLighting() =0;
+
 
 	/** Set additive Lighting. Disabled by default.
 	  * \param enable is true to activbe additive, false to disactive it.

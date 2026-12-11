@@ -715,6 +715,7 @@ public:
 	virtual bool			setupTexture (ITexture& tex) NL_OVERRIDE;
 
 	virtual bool			setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded, bool bMustRecreateSharedTexture= false) NL_OVERRIDE;
+	virtual bool			flushTextureUploads () NL_OVERRIDE;
 	virtual bool			uploadTexture (ITexture& tex, NLMISC::CRect& rect, uint8 nNumMipMap) NL_OVERRIDE;
 	virtual bool			uploadTextureCube (ITexture& tex, NLMISC::CRect& rect, uint8 nNumMipMap, uint8 nNumFace) NL_OVERRIDE;
 

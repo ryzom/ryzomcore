@@ -936,6 +936,7 @@ public:
 	// Textures
 	virtual bool			isTextureExist(const ITexture&tex);
 	virtual bool			setupTexture (ITexture& tex);
+	virtual bool			flushTextureUploads ();
 	virtual bool			setupTextureEx (ITexture& tex, bool bUpload, bool &bAllUploaded, bool bMustRecreateSharedTexture= false);
 	virtual bool			uploadTexture (ITexture& tex, NLMISC::CRect& rect, uint8 nNumMipMap);
 	// todo hulud d3d texture
