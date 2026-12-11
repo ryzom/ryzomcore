@@ -643,10 +643,12 @@
         </group>
         <group type="menu" id="friend_list_menu_online_unblocked" extends="friend_list_menu">
                 <action id="remove" name="uimTell" handler="menu_tell_contact" params="" />
+                <action id="invite" name="uimInvite" handler="contact_team_invite" params="" />
                 <!-- <action id="block" name="uimBlock" handler="block_contact" params=""/> -->
         </group>
         <group type="menu" id="friend_list_menu_online_abroad_unblocked" extends="friend_list_menu">
                 <action id="remove" name="uimTell" handler="menu_tell_contact" params="" />
+                <action id="invite" name="uimInvite" handler="contact_team_invite" params="" />
                 <!-- <action id="block" name="uimBlock" handler="block_contact" params=""/> -->
         </group>
         <group type="menu" id="friend_list_menu_offline_blocked" extends="friend_list_menu">
@@ -654,10 +656,12 @@
         </group>
         <group type="menu" id="friend_list_menu_online_blocked" extends="friend_list_menu">
                 <action id="remove" name="uimTell" handler="tell_contact" params="" />
+                <action id="invite" name="uimInvite" handler="contact_team_invite" params="" />
                 <!-- <action id="block" name="uimUnBlock" handler="block_contact" params=""/> -->
         </group>
         <group type="menu" id="friend_list_menu_online_abroad_blocked" extends="friend_list_menu">
                 <action id="remove" name="uimTell" handler="tell_contact" params="" />
+                <action id="invite" name="uimInvite" handler="contact_team_invite" params="" />
                 <!-- <action id="block" name="uimUnBlock" handler="block_contact" params=""/> -->
         </group>
         <group type="menu" id="ignore_list_menu" extends="base_menu_with_color">
