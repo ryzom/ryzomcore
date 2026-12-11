@@ -252,6 +252,9 @@ CLandscape::CLandscape() :
 	_ULNearPixelsToUpdate= 0;
 	_ULRootNearPatch = nullptr;
 	_ULNearCurrentTessBlockId= 0;
+	// Default: no lighting pass asked (isUpdateLightingComplete() true).
+	_ULFarPixelsToComplete= 0;
+	_ULNearPixelsToComplete= 0;
 
 
 	// Dynamic Lighting.
@@ -2963,6 +2966,12 @@ void			CLandscape::setupStaticLight (const CRGBA &diffuse, const CRGBA &ambiant,
 		_LightValue[i].B=uint8(b);
 		_LightValue[i].A=255;
 	}
+
+	// A new static light must reach every patch: ask a full cycle of the incremental lighting, which the caller
+	// paces with setUpdateLightingFrequency(). Until the cycle has run, the patches it has not reached yet keep
+	// the light of before, and the caller should not stop the incremental update (isUpdateLightingComplete()).
+	_ULFarPixelsToComplete= (float)_ULTotalFarPixels;
+	_ULNearPixelsToComplete= (float)_ULTotalNearPixels;
 }
 
 // ***************************************************************************
@@ -3665,6 +3674,11 @@ void			CLandscape::updateLighting(double time)
 	// compute delta time from last update.
 	float dt= float(_ULTime - _ULPrecTime);
 	_ULPrecTime= _ULTime;
+	// A frame that follows a long stop (a minimized window, a lost device) would touch the whole landscape at once,
+	// and the next draws would upload all of it in one go. The update keeps its gradual pace instead: the pass of
+	// the last setupStaticLight() still completes (it runs until isUpdateLightingComplete()), at the rate the
+	// frames really allow.
+	dt= min(dt, 0.25f);
 
 
 	// If not disabled
@@ -3675,6 +3689,12 @@ void			CLandscape::updateLighting(double time)
 		updateLightingTextureNear(dt * _ULFrequency);
 	}
 
+}
+
+// ***************************************************************************
+bool			CLandscape::isUpdateLightingComplete() const
+{
+	return _ULFarPixelsToComplete <= 0.f && _ULNearPixelsToComplete <= 0.f;
 }
 
 
@@ -3761,10 +3781,13 @@ void			CLandscape::updateLightingTextureFar(float ratio)
 	}*/
 
 	// while there is still some pixels to update.
+	float	pixelsTouched= 0;
 	while(_ULFarPixelsToUpdate > 0 && _ULRootTextureFar)
 	{
 		// update patch (if not null) in the textureFar.
-		_ULFarPixelsToUpdate-= _ULRootTextureFar->touchPatchULAndNext();
+		uint	touched= _ULRootTextureFar->touchPatchULAndNext();
+		_ULFarPixelsToUpdate-= touched;
+		pixelsTouched+= touched;
 
 		// last patch in the texture??
 		if( _ULRootTextureFar->endPatchULTouch() )
@@ -3777,6 +3800,13 @@ void			CLandscape::updateLightingTextureFar(float ratio)
 	}
 
 	// Now, _ULFarPixelsToUpdate should be <=0. (most of the time < 0)
+
+	// what was really touched advances the lighting pass of the last setupStaticLight(). A full cycle of the
+	// textureFars touches exactly _ULTotalFarPixels lumels, hence the pass completes when every patch was
+	// reached once, even if the frames (and with them the update) were missing for a while.
+	_ULFarPixelsToComplete-= pixelsTouched;
+	if(_ULFarPixelsToComplete < 0)
+		_ULFarPixelsToComplete= 0;
 }
 
 
@@ -3790,10 +3820,13 @@ void			CLandscape::updateLightingTextureNear(float ratio)
 
 
 	// while there is still some pixels to update.
+	float	pixelsTouched= 0;
 	while(_ULNearPixelsToUpdate > 0 && _ULRootNearPatch)
 	{
 		// update tessBlock (if lightmap exist for this tessBlock) in the patch.
-		_ULNearPixelsToUpdate-= _ULRootNearPatch->updateTessBlockLighting(_ULNearCurrentTessBlockId);
+		uint	touched= _ULRootNearPatch->updateTessBlockLighting(_ULNearCurrentTessBlockId);
+		_ULNearPixelsToUpdate-= touched;
+		pixelsTouched+= touched;
 		// Next tessBlock to process.
 		_ULNearCurrentTessBlockId++;
 
@@ -3807,6 +3840,11 @@ void			CLandscape::updateLightingTextureNear(float ratio)
 		}
 	}
 
+	// what was really touched advances the lighting pass of the last setupStaticLight(). A full cycle of the
+	// patches touches exactly _ULTotalNearPixels lumels: the tessBlocks without a lightmap are not in the total.
+	_ULNearPixelsToComplete-= pixelsTouched;
+	if(_ULNearPixelsToComplete < 0)
+		_ULNearPixelsToComplete= 0;
 }
 
 

@@ -173,6 +173,16 @@ public:
 	 */
 	virtual	void	updateLightingAll() =0;
 
+	/** Tell whether the lighting pass of the last setupStaticLight() has covered all the patches: the incremental
+	 *	update (setUpdateLightingFrequency()) has walked a full cycle of the far textures and of the near patches
+	 *	since. A caller that stops the incremental update when the static light no longer changes should ask this
+	 *	first: the cycle is complete only when the update actually ran, and the update runs in UScene::render(),
+	 *	which a window without frames (minimized, or with the driver lost) does not call, while the hour of the
+	 *	static light keeps advancing without it. A new zone loaded in between takes the light of the hour at its
+	 *	load, hence is covered too.
+	 */
+	virtual	bool	isUpdateLightingComplete() const =0;
+
 
 	/** Set additive Lighting. Disabled by default.
 	  * \param enable is true to activbe additive, false to disactive it.

@@ -109,6 +109,7 @@ public:
 	virtual	void	setUpdateLightingFrequency(float freq) NL_OVERRIDE;
 
 	virtual	void	updateLightingAll() NL_OVERRIDE;
+	virtual	bool	isUpdateLightingComplete() const NL_OVERRIDE;
 
 	// @}
 

@@ -400,9 +400,13 @@ void CLightCycleManager::setHour(float hour, const CWeatherManagerClient &wm, NL
 
 	if (Landscape)
 	{
-		if (!isInInterval(_Desc.DawnTransitionStartHour, _Desc.DawnTransitionEndHour + 4.f * updateDuration, hour)
-			&& !isInInterval(_Desc.NightTransitionStartHour, _Desc.NightTransitionEndHour + 4.f * updateDuration, hour)
-		   )
+		// The frequency stops when the hour left the transitions and the last lighting pass covered every patch.
+		// The pass runs in the render of the scene: while frames are missing (a minimized window, a lost device),
+		// it does not advance, and stopping it by the hour alone would leave the patches it had not reached yet
+		// with the light of before the transition, until the next transition.
+		if ((!isInInterval(_Desc.DawnTransitionStartHour, _Desc.DawnTransitionEndHour + 4.f * updateDuration, hour)
+			 && !isInInterval(_Desc.NightTransitionStartHour, _Desc.NightTransitionEndHour + 4.f * updateDuration, hour))
+			&& Landscape->isUpdateLightingComplete())
 		{
 			Landscape->setUpdateLightingFrequency(0);
 		}
