@@ -1,0 +1,60 @@
+<interface_config>
+<!-- "New stanzas unlocked" banner (logic in stanza_unlock.lua, shown from the C++ skill level up detection in sphrase_manager.cpp).
+     Small, see-through with rounded corners, high at the top of the screen so it does not cover the character in a fight.
+     It fades in and out; the small bar above the title fills until it closes. -->
+<lua file="stanza_unlock.lua" />
+<group type="container" id="stanza_unlock" header_active="false" options="no_bordure" openable="false" savable="false" active="false" resizer="false" movable="false" right_button="false" opened="true" global_color="false" use_cursor="true" win_priority="%win_priority_highest" posref="TL TL" x="0" y="0" w="300" h="128" pop_min_w="300" pop_max_w="300" pop_min_h="128" pop_max_h="128">
+<group id="header_closed" x="0" y="0" w="300" h="1" posref="TL TL" />
+<group id="header_opened" x="0" y="0" w="300" h="1" posref="TL TL" />
+<group id="content" x="0" y="0" w="300" h="128" posref="TL TL">
+<view type="text" id="title" posref="TM TM" x="0" y="-15" fontsize="12" shadow="true" color="255 210 90 255" global_color="false" hardtext="uiStanzaUnlockTitle" />
+<view type="bitmap" id="pbg" posref="TM TM" x="0" y="-6" w="36" h="6" scale="true" texture="slot_jauge.tga" color="255 255 255 255" global_color="false" />
+<view type="bitmap" id="pfill" posparent="pbg" posref="TL TL" x="1" y="-1" w="0" h="4" scale="true" texture="jauge.tga" color="214 170 40 255" global_color="false" />
+<group id="c0" posref="TL TL" x="10" y="-40" w="140" h="20" active="false">
+<view type="bitmap" id="b0" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b1" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b2" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b3" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="text" id="n" posref="ML ML" x="24" y="0" fontsize="9" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
+</group>
+<group id="c1" posref="TL TL" x="155" y="-40" w="140" h="20" active="false">
+<view type="bitmap" id="b0" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b1" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b2" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b3" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="text" id="n" posref="ML ML" x="24" y="0" fontsize="9" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
+</group>
+<group id="c2" posref="TL TL" x="10" y="-62" w="140" h="20" active="false">
+<view type="bitmap" id="b0" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b1" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b2" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b3" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="text" id="n" posref="ML ML" x="24" y="0" fontsize="9" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
+</group>
+<group id="c3" posref="TL TL" x="155" y="-62" w="140" h="20" active="false">
+<view type="bitmap" id="b0" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b1" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b2" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b3" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="text" id="n" posref="ML ML" x="24" y="0" fontsize="9" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
+</group>
+<group id="c4" posref="TL TL" x="10" y="-84" w="140" h="20" active="false">
+<view type="bitmap" id="b0" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b1" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b2" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b3" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="text" id="n" posref="ML ML" x="24" y="0" fontsize="9" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
+</group>
+<group id="c5" posref="TL TL" x="155" y="-84" w="140" h="20" active="false">
+<view type="bitmap" id="b0" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b1" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b2" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="bitmap" id="b3" posref="ML ML" x="0" y="0" w="20" h="20" scale="true" texture="blank.tga" color="255 255 255 0" global_color="false" />
+<view type="text" id="n" posref="ML ML" x="24" y="0" fontsize="9" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
+</group>
+<view type="text" id="more" posref="BM BM" x="0" y="3" fontsize="8" shadow="true" color="190 230 185 255" global_color="false" hardtext="" />
+<ctrl type="button" id="hit" button_type="push_button" posref="TL TL" x="0" y="0" sizeref="wh" w="0" h="0" tx_normal="blank.tga" tx_pushed="blank.tga" tx_over="blank.tga" scale="true" color="255 255 255 0" col_pushed="255 255 255 0" col_over="255 255 255 0" global_color_normal="false" global_color_pushed="false" global_color_over="false" onclick_l="lua" params_l="game:stanzaUnlockClose()" />
+</group>
+</group>
+<tree node="stanza_unlock" />
+</interface_config>
