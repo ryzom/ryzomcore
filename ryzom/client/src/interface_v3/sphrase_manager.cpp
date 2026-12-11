@@ -4022,18 +4022,15 @@ void				CSPhraseManager::insertProgressionSkillRecurs(SKILLS::ESkills skill, uin
 // ***************************************************************************
 uint32				CSPhraseManager::getPhraseSectionFromLevel(uint32 level)
 {
-	uint32	ret= level/5;
-	ret= min(ret, (uint32)((MaxSkillValue-1)/5));
-	return ret;
+	// one section per exact required level
+	return min(level, (uint32)MaxSkillValue);
 }
 
 // ***************************************************************************
 void				CSPhraseManager::getPhraseLevelFromSection(uint32 section, uint32 &minLevel, uint32 &maxLevel)
 {
-	minLevel= section*5;
-	maxLevel= (section+1)*5-1;
-	if(maxLevel==MaxSkillValue-1)
-		maxLevel= MaxSkillValue;
+	minLevel= section;
+	maxLevel= section;
 }
 
 // ***************************************************************************
