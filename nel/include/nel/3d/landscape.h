@@ -600,6 +600,12 @@ public:
 	 */
 	void			updateLightingAll();
 
+	/** Tell whether the lighting pass of the last setupStaticLight() has covered all the patches: the incremental
+	 *	update has walked a full cycle of the far textures and of the near patches since. True when no
+	 *	setupStaticLight() of new colors was called yet. \see ULandscape::isUpdateLightingComplete()
+	 */
+	bool			isUpdateLightingComplete() const;
+
 
 	// @}
 
@@ -1001,6 +1007,14 @@ private:
 	CPatch						*_ULRootNearPatch;
 	/// Current tessBlock id in the current patch processed
 	uint						_ULNearCurrentTessBlockId;
+
+
+	/// Far and near lumels that the incremental lighting still has to walk to cover every patch with the light of
+	/// the last setupStaticLight(). Armed by setupStaticLight(), consumed by updateLightingTextureFar/Near() by
+	/// what they really touched (a full cycle of the lists touches exactly these totals). Both 0 means the pass is
+	/// complete, and then nothing of the landscape keeps the light of before.
+	float						_ULFarPixelsToComplete;
+	float						_ULNearPixelsToComplete;
 
 	/// Used by Patch to link/unlink from _ULRootNearPatch
 	void			linkPatchToNearUL(CPatch *patch);
