@@ -62,6 +62,15 @@ installPath = InstallDirectory + "/" + LightmapInstallDirectory
 mkPath(log, installPath)
 mkPath(log, ExportBuildDirectory + "/" + ShapeLightmap16BitsBuildDirectory)
 copyFilesExtNoTreeIfNeeded(log, ExportBuildDirectory + "/" + ShapeLightmap16BitsBuildDirectory, installPath, ".tga")
+copyFilesExtNoTreeIfNeeded(log, ExportBuildDirectory + "/" + ShapeLightmap16BitsBuildDirectory, installPath, ".dds")
+# Do not leave a stale TGA shadowing a migrated DDS (or vice versa).
+for name in os.listdir(ExportBuildDirectory + "/" + ShapeLightmap16BitsBuildDirectory):
+	stem, ext = os.path.splitext(name)
+	if ext.lower() in (".dds", ".tga") and os.path.isfile(os.path.join(installPath, name)):
+		oldFile = os.path.join(installPath, stem + (".tga" if ext.lower() == ".dds" else ".dds"))
+		if os.path.isfile(oldFile):
+			os.remove(oldFile)
+
 
 printLog(log, "")
 log.close()

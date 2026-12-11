@@ -104,23 +104,25 @@ for i in lightmap/*.[tT][gG][aA] ; do
 
 	if ( test -f $i )
 	then
-		# Destination file
-		dest=`echo $i | sed -e 's/lightmap/lightmap_16_bits/g'`
-
-		# Convert the lightmap in 16 bits mode
-		if ( ! test -e $dest ) || ( test $i -nt $dest )
+		fileTest=`basename "$i"`
+		base="lightmap_16_bits/${fileTest%.*}"
+		if grep -F -i -x -q "$fileTest" ./list_lm_8bit.txt
 		then
-			fileTest=`echo $i | sed -e 's&lightmap/&&g'`
-			file8Bit=`cat ./list_lm_8bit.txt | grep "$fileTest"`
-			if ( test "$file8Bit" = "$fileTest" )
-			then
-				echo "export $fileTest in 8bit format"
-				$tga_2_dds $i -o $dest -a tga8 2>> log.log
-			else
-				echo "export $fileTest in 16bit format"
-				$tga_2_dds $i -o $dest -a tga16 2>> log.log
-			fi
+			dest="lightmap_16_bits/$fileTest"
+			old="$base.dds"
+			algo=tga8
+		else
+			dest="$base.dds"
+			old="lightmap_16_bits/$fileTest"
+			algo=rgb565
 		fi
+		if ( ! test -e "$dest" ) || ( test "$i" -nt "$dest" ) ||
+		   { test "$algo" = rgb565 && test "`command -v "$tga_2_dds"`" -nt "$dest"; }
+		then
+			$tga_2_dds "$i" -o "$dest" -a "$algo" 2>> log.log || exit 1
+		fi
+		rm -f "$old"
+
 	fi
 
 	# Idle

@@ -238,7 +238,8 @@ The name of the lightmap is the name of the object followed by a number of one d
 The extension of the lightmap is .tga.
 
 Build:
-The build process will first convert the lightmaps in 16 bits tga files.
+The build process converts color lightmaps to kernel-switching-dithered RGB565 DDS files.
+Grayscale lightmaps remain 8-bit TGA files.
 Those computed lightmaps will be builded in folder build_gamedata/processes/shape/lightmap_16_bits.
 Then, the build process will compute the coarses mesh and there big texture.
 The final coarses meshes are builded in folder build_gamedata/processes/shape/shape_with_coarse_mesh_builded.

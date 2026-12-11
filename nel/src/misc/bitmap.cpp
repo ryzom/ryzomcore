@@ -627,11 +627,68 @@ uint8 CBitmap::readDDS(NLMISC::IStream &f, uint mipMapSkip, uint32 maxSize)
 	if (!readDDSHeader(f, _DDSSurfaceDesc, maxSize))
 		throw EDDSBadHeader();
 
+	// Legacy uncompressed R5G6B5. Decode into RGBA so existing texture
+	// upload, CPU sampling and image operations retain their usual contract.
+	if (_DDSSurfaceDesc[19] == 0x40 && _DDSSurfaceDesc[20] == 0 &&
+		_DDSSurfaceDesc[21] == 16 && _DDSSurfaceDesc[22] == 0xf800 &&
+		_DDSSurfaceDesc[23] == 0x07e0 && _DDSSurfaceDesc[24] == 0x001f &&
+		_DDSSurfaceDesc[25] == 0)
+	{
+		uint32 w = _DDSSurfaceDesc[3], h = _DDSSurfaceDesc[2];
+		uint32 levels = (_DDSSurfaceDesc[1] & 0x20000) ? _DDSSurfaceDesc[6] : 1;
+		if (!levels) levels = 1;
+		uint32 maxLevels = 1;
+		for (uint32 extent = std::max(w, h); extent > 1; extent >>= 1) ++maxLevels;
+		if (!w || !h || levels > MAX_MIPMAP || levels > maxLevels ||
+			(levels > 1 && ((w & (w - 1)) || (h & (h - 1)))) ||
+			_DDSSurfaceDesc[5] > 1 || _DDSSurfaceDesc[27] != 0)
+			throw EDDSBadHeader(); // Only a single 2D texture.
+		uint32 skip = std::min(uint32(mipMapSkip), levels - 1);
+		PixelFormat = RGBA;
+		_MipMapCount = uint8(levels - skip);
+		for (uint32 level = 0; level < levels; ++level)
+		{
+			uint64 tightPitch = uint64(w) * 2;
+			uint64 pitch = (level == 0 && (_DDSSurfaceDesc[1] & 0x8))
+				? _DDSSurfaceDesc[4] : tightPitch;
+			if (pitch < tightPitch || pitch * h > 0x7fffffff || uint64(w) * h * 4 > 0x7fffffff)
+				throw EDDSBadHeader();
+			if (level < skip)
+			{
+				if (!f.seek(sint32(pitch * h), IStream::current)) throw ESeekFailed();
+			}
+			else
+			{
+				if (level == skip) { _Width = w; _Height = h; }
+				CObjectVector<uint8> &pixels = _Data[level - skip];
+				pixels.resize(w * h * 4);
+				std::vector<uint8> row((size_t)pitch);
+				for (uint32 y = 0; y < h; ++y)
+				{
+					f.serialBuffer(&row[0], uint32(pitch));
+					for (uint32 x = 0; x < w; ++x)
+					{
+						uint16 v = uint16(row[x * 2] | (uint16(row[x * 2 + 1]) << 8));
+						uint8 *dst = pixels.getPtr() + (y * w + x) * 4;
+						// Scaled DDS expansion; truncating back to 5/6 bits is exact.
+						dst[0] = uint8((((v >> 11) & 31) * 255 + 15) / 31);
+						dst[1] = uint8((((v >> 5) & 63) * 255 + 31) / 63);
+						dst[2] = uint8(((v & 31) * 255 + 15) / 31);
+						dst[3] = 255;
+					}
+				}
+			}
+			w = std::max(uint32(1), w >> 1);
+			h = std::max(uint32(1), h >> 1);
+		}
+		return 16;
+	}
+
 	// flags determines which members of the header structure contain valid data
 	uint32 flags = _DDSSurfaceDesc[1];
 
 	//verify if file have linearsize set
-	if(!(flags & DDSD_LINEARSIZE))
+	if(!(flags & (DDSD_LINEARSIZE | 0x8)))
     {
 		nlwarning("A DDS doesn't have the flag DDSD_LINEARSIZE");
 		//throw EDDSBadHeader();
@@ -657,6 +714,8 @@ uint8 CBitmap::readDDS(NLMISC::IStream &f, uint mipMapSkip, uint32 maxSize)
 	case DXTC5HEADER:
 		PixelFormat=DXTC5;
 		break;
+	default:
+		throw EDDSBadHeader();
 	}
 
 	flags = _DDSSurfaceDesc[19]; //PixelFormat flags
@@ -1734,6 +1793,9 @@ uint32 CBitmap::blend(uint32 &n0, uint32 &n1, uint32 coef0)
 \*-------------------------------------------------------------------*/
 inline void CBitmap::uncompress(uint16 color, NLMISC::CRGBA &r)
 {
+	// TODO: Align DXT decoding with the D3DX9 canonical U8 values: scaled
+	// RGB565 endpoint expansion instead of bit replication. Also update the
+	// callers' interpolants from byte blending to the D3DX9 reference arithmetic.
 	r.A= 0;
 	r.R= ((color>>11)&31) << 3; r.R+= r.R>>5;
 	r.G= ((color>>5)&63) << 2;  r.G+= r.G>>6;
@@ -2934,6 +2996,55 @@ uint8 CBitmap::readTGA(NLMISC::IStream &f, uint32 maxSize)
 /*-------------------------------------------------------------------*\
 							writeTGA
 \*-------------------------------------------------------------------*/
+bool CBitmap::writeDDSRGB565(NLMISC::IStream &f)
+{
+	if (f.isReading() || PixelFormat != RGBA || !_Width || !_Height || !_MipMapCount ||
+		(_MipMapCount > 1 && ((_Width & (_Width - 1)) || (_Height & (_Height - 1)))))
+		return false;
+	// DDS_HEADER + DDS_PIXELFORMAT, serialized as little-endian words.
+	uint32 magic = DDS_HEADER;
+	uint32 header[31] = {0};
+	header[0] = 124;
+	header[1] = 0x100f; // CAPS | HEIGHT | WIDTH | PITCH | PIXELFORMAT
+	header[2] = _Height;
+	header[3] = _Width;
+	header[4] = _Width * 2;
+	header[6] = _MipMapCount;
+	header[18] = 32;
+	header[19] = 0x40; // DDPF_RGB
+	header[21] = 16;
+	header[22] = 0xf800;
+	header[23] = 0x07e0;
+	header[24] = 0x001f;
+	header[26] = 0x1000; // DDSCAPS_TEXTURE
+	if (_MipMapCount > 1)
+	{
+		header[1] |= 0x20000; // DDSD_MIPMAPCOUNT
+		header[26] |= 0x400008; // DDSCAPS_MIPMAP | DDSCAPS_COMPLEX
+	}
+	f.serial(magic);
+	for (uint i = 0; i < 31; ++i) f.serial(header[i]);
+	for (uint level = 0; level < _MipMapCount; ++level)
+	{
+		uint32 w = getWidth(level), h = getHeight(level);
+		std::vector<uint8> row(w * 2);
+		for (uint32 y = 0; y < h; ++y)
+		{
+			const uint8 *src = _Data[level].getPtr() + y * w * 4;
+			for (uint32 x = 0; x < w; ++x)
+			{
+				uint16 v = uint16(((src[x * 4] >> 3) << 11) |
+					((src[x * 4 + 1] >> 2) << 5) | (src[x * 4 + 2] >> 3));
+				row[x * 2] = uint8(v);
+				row[x * 2 + 1] = uint8(v >> 8);
+			}
+			f.serialBuffer(&row[0], w * 2);
+		}
+	}
+	return true;
+}
+
+// ***************************************************************************
 bool CBitmap::writeTGA( NLMISC::IStream &f, uint32 d, bool upsideDown)
 {
 	if(f.isReading()) return false;
@@ -3733,7 +3844,7 @@ void	CBitmap::loadSize(NLMISC::IStream &f, uint32 &retWidth, uint32 &retHeight)
 		uint32 flags = _DDSSurfaceDesc[1];
 
 		//verify if file have linearsize set
-		if(!(flags & DDSD_LINEARSIZE))
+		if(!(flags & (DDSD_LINEARSIZE | 0x8)))
 		{
 			nlwarning("A DDS doesn't have the flag DDSD_LINEARSIZE");
 			//throw EDDSBadHeader();
