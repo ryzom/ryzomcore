@@ -837,7 +837,7 @@ void cbClientPhraseLearn( NLNET::CMessage& msgin, const std::string &serviceName
 		phrase.Name.resize(length);
 	}
 
-	ch->learnPhrase( phrase.Bricks, phraseId, phrase.Name );
+	ch->learnPhrase( phrase.Bricks, phraseId, phrase.Name, phrase.IconBrick );
 	ch->setAfkState(false);
 }
 

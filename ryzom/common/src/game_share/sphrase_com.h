@@ -60,6 +60,7 @@ public:
 	{
 		Bricks.clear();
 		Name.clear();
+		IconBrick = NLMISC::CSheetId::Unknown;
 	}
 
 	// List Of SBricks composing the phrase.
@@ -67,6 +68,9 @@ public:
 
 	// Name Of the Phrase. Saved on server, read on client.
 	ucstring						Name; // FIXME: UTF-8 (serial)
+
+	// Optional icon brick chosen by the player (Unknown = automatic). Not part of the phrase identity (== and <).
+	NLMISC::CSheetId				IconBrick;
 
 	/// The comparison is made only on Bricks
 	bool	operator==(const CSPhraseCom &p) const;

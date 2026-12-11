@@ -1159,6 +1159,7 @@ static void displayWarning(const std::string& s)
 	FLAG0(CLEAR,clear())\
 	PROP2(Name,string,Name.toUtf8(),Name.fromUtf8(val))\
 	PROP_VECT(CSheetId,Bricks)\
+	LPROP(CSheetId,IconBrick,if(IconBrick!=CSheetId::Unknown))\
 
 //#pragma message( PERSISTENT_GENERATION_MESSAGE )
 #include "game_share/persistent_data_template.h"
