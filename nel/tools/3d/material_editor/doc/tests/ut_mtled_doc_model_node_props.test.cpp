@@ -61,6 +61,10 @@ using namespace NLMTLDOC;
 using namespace NLSCENEPROPS;
 using namespace MTLEDTEST;
 
+// The tests of the nodes of a model file run the backend of the files assimp reads, and read the sidecar
+// and the extras of a model through mesh_utils, which is built with assimp only (WITH_ASSIMP)
+#ifdef NL_MTLED_WITH_ASSIMP
+
 namespace {
 
 /// A value of the type of a row that is not its default (\a variant: another one of them)
@@ -1769,5 +1773,7 @@ TEST_F(CUTMtledDocModelNodeProps, ANodeOfAModelFileIsNotRenamed)
 	refused(doc, doc->sceneNodeIds()[0], "Rename the node in the .max file and save that as glTF again");
 	session.close(doc);
 }
+
+#endif /* NL_MTLED_WITH_ASSIMP */
 
 /* end of file */
