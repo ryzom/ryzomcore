@@ -106,6 +106,9 @@ static ISoundDriver::TDriver getAutoDriver()
 #	else
 	return ISoundDriver::DriverAuto;
 #	endif
+#elif defined(NL_OS_WINDOWS) && defined(_MSC_VER) && (_MSC_VER < 1500)
+	// no XAudio2 in the DirectX SDKs Visual C++ 2005 and earlier build with, and DirectSound needs nothing installed
+	return ISoundDriver::DriverDSound;
 #elif defined(NL_OS_WINDOWS)
 	return ISoundDriver::DriverXAudio2;
 #else
