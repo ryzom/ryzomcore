@@ -68,8 +68,6 @@ const char *CNelMaterial::InternalName = "NelMaterial";
 const NLMISC::CClassId CNelMaterial::ClassId = NLMISC::CClassId(0x64c75fec, 0x222b9eb9);
 const TSClassId CNelMaterial::SuperClassId = 0x00000c00;
 const CNelMaterialClassDesc NelMaterialClassDesc(&DllPluginDescScript);
-const uint32 CNelMaterial::Version14;
-const uint32 CNelMaterial::Version14Blocks;
 
 void CNelMaterial::parse(uint16 version, uint filter)
 {

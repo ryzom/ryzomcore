@@ -102,9 +102,17 @@ public:
 	/// the script. The script of the repository is a later version (five parameters more in main): no file
 	/// of it exists to check a write against.
 	static void definitionOfVersion14(SScriptValue &out);
-	/// The script version and the block count a material of that definition stores (chunk 0x0010)
-	static const uint32 Version14 = 14;
-	static const uint32 Version14Blocks = 9;
+	/// The script version and the block count a material of that definition stores (chunk 0x0010).
+	/// An enumeration, not static const members of an integral type: the compiler of Visual Studio 2008
+	/// emits the definition of such a member into every compilation unit that includes this header
+	/// (nel_mtl.cpp.obj and builtin.cpp.obj then collide on them at the link of a program, LNK2005),
+	/// and refuses the definition written again with its initializer (C2374). The values are only
+	/// read, and hold in a uint32 wherever they are stored.
+	enum
+	{
+		Version14 = 14,
+		Version14Blocks = 9
+	};
 
 	//! \name A NeL Material made over a Standard material of a scene (Convert to NeL Material)
 	//! The Standard material becomes the material under a new NeL Material of script version 14, and every
