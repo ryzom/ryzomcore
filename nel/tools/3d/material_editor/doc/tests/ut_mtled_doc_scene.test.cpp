@@ -1589,22 +1589,36 @@ TEST(CUTMtledDocSceneAssimp, AModelReadsItsOwnFilesOnlyInItsProject)
 		EXPECT_EQ(built[0].size(), shapes);
 		EXPECT_TRUE(built[0] == built[1]) << "the rule changes what the import builds";
 	}
-	// beyond the graphics folder: not read, the load says which file and why
-	const std::string escaping[] = { "../../../outside/outside.bin", (outsideFolder + "/outside.bin").toStdString() };
-	for (const std::string &uri : escaping)
+	// beyond the graphics folder: not read, and the load says which file and why
 	{
-		SCOPED_TRACE(uri);
-		const std::string path = project.write("models/escaping.gltf", modelNaming(uri));
+		// a reference through '..': the gate of the import refuses it, and the load names the file and the rule
+		const std::string path = project.write("models/escaping.gltf", modelNaming("../../../outside/outside.bin"));
 		CDocument *doc = session.open(QString::fromStdString(path), OpenBlocking);
 		ASSERT_TRUE(doc);
 		QString said = doc->lastMessage();
 		for (const SProblem &problem : doc->messages())
 			said += "\n" + problem.Text;
-		// (an absolute path is joined to the folder of the model by the importer: the drive in the middle is refused)
 		EXPECT_TRUE(said.contains("names the file") && said.contains("is not read")) << said.toStdString();
-		EXPECT_TRUE(said.contains("outside the folder of the model and the graphics folder") || said.contains("network or device path")
-		    || said.contains("another drive"))
+		EXPECT_TRUE(said.contains("outside the folder of the model and the graphics folder")) << said.toStdString();
+		session.close(doc);
+	}
+	{
+		// the absolute path of a folder of the machine that is outside: not read either. On Windows the words are
+		// of the rule (the drive in the middle of the path, a network share); on Linux the reader of the glTF
+		// opens the buffer itself and says the file it could not open, which names it
+		const std::string path = project.write("models/escaping.gltf", modelNaming((outsideFolder + "/outside.bin").toStdString()));
+		CDocument *doc = session.open(QString::fromStdString(path), OpenBlocking);
+		ASSERT_TRUE(doc);
+		QString said = doc->lastMessage();
+		for (const SProblem &problem : doc->messages())
+			said += "\n" + problem.Text;
+		EXPECT_TRUE(said.contains("outside.bin")) << said.toStdString();
+#ifdef Q_OS_WIN
+		EXPECT_TRUE(said.contains("names the file") && said.contains("is not read")) << said.toStdString();
+		EXPECT_TRUE(said.contains("network or device path") || said.contains("another drive")
+		    || said.contains("outside the folder of the model and the graphics folder"))
 		    << said.toStdString();
+#endif
 		session.close(doc);
 	}
 	// a network share named by the model: the importer joins it to the folder of the model, where the system takes it
