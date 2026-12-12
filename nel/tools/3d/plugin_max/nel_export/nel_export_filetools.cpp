@@ -94,7 +94,7 @@ ULONG CNelExport::SelectDir(HWND Parent, const TCHAR* Title, std::string &Path)
 	bi.lParam=0;
 	bi.iImage=0;
 
-	PIDLIST_ABSOLUTE pidl = SHBrowseForFolder(&bi);
+	LPITEMIDLIST pidl = SHBrowseForFolder(&bi);
 
 	if (!SHGetPathFromIDList(pidl,str) ) 
 	{

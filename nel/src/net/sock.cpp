@@ -30,11 +30,14 @@
 #		define NOMINMAX
 #	endif
 #	include <winsock2.h>
-#   include <ws2ipdef.h>
+#   include <ws2tcpip.h> // `sockaddr_in6`
 #	include <windows.h>
 #	define socklen_t int
 #	define ERROR_NUM WSAGetLastError()
 #	define ERROR_WOULDBLOCK WSAEWOULDBLOCK
+#	ifndef IPV6_V6ONLY // Windows Vista, newer than the Platform SDK of Visual C++ 2005
+#		define IPV6_V6ONLY 27
+#	endif
 
 #elif defined NL_OS_UNIX
 

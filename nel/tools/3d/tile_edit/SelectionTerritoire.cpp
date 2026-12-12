@@ -521,7 +521,7 @@ void SelectionTerritoire::OnPath()
 	info.ulFlags=BIF_RETURNONLYFSDIRS;
 
 	// Select the path
-	PIDLIST_ABSOLUTE list = SHBrowseForFolder(&info);
+	LPITEMIDLIST list = SHBrowseForFolder(&info);
 	if (list)
 	{
 		// Convert item into path string

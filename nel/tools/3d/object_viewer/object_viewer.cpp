@@ -4007,7 +4007,7 @@ bool browseFolder(const CString &caption, CString &destFolder, HWND parent)
 	bi.lpfn = NULL;
 	bi.lParam = NULL;
 	bi.iImage = 0;
-	PIDLIST_ABSOLUTE result = SHBrowseForFolder(&bi);
+	LPITEMIDLIST result = SHBrowseForFolder(&bi);
 	if (result != NULL && SHGetPathFromIDList(result, chosenPath))
 	{
 		destFolder = chosenPath;

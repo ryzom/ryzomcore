@@ -31,7 +31,6 @@
 #ifdef NL_OS_WINDOWS
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include <ws2ipdef.h>
 // for Windows 2000 compatibility
 #include <wspiapi.h>
 #elif defined NL_OS_UNIX

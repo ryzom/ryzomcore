@@ -24,9 +24,7 @@
 #include "nel/net/sock.h"
 
 #ifdef NL_OS_WINDOWS
-// Windows includes for `sockaddr_in6` and `WSAStringToAddressW`
-#include <ws2ipdef.h>
-// Windows includes for `inet_pton` and `getaddrinfo`
+// Windows includes for `sockaddr_in6`, `WSAStringToAddressW`, `inet_pton` and `getaddrinfo`
 #include <ws2tcpip.h>
 // For Windows 2000 compatibility
 #include <wspiapi.h>

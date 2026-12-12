@@ -30,7 +30,7 @@
 #endif
 #include <windows.h>
 // Windows includes for `sockaddr_in6` and `WSAStringToAddressW`
-#include <ws2ipdef.h>
+#include <ws2tcpip.h>
 typedef sint socklen_t;
 
 #elif defined NL_OS_UNIX

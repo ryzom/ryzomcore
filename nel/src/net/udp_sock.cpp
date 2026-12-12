@@ -29,7 +29,7 @@
 #	endif
 #	include <windows.h>
 // Windows includes for `sockaddr_in6` and `WSAStringToAddressW`
-#	include <ws2ipdef.h>
+#	include <ws2tcpip.h>
 #	define socklen_t int
 #	define ERROR_NUM WSAGetLastError()
 #elif defined NL_OS_UNIX
