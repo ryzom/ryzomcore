@@ -45,9 +45,9 @@
 
 namespace NLMTLUI {
 
-const int CThumbnailCache::DefaultSize = 128;
-const int CThumbnailCache::MaxSourceSize = 8192;
-const int CThumbnailCache::FormatVersion = 3;
+const int CThumbnailCache::DefaultSize;
+const int CThumbnailCache::MaxSourceSize;
+const int CThumbnailCache::FormatVersion;
 
 namespace {
 

@@ -59,7 +59,7 @@ using namespace NLMTL;
 
 namespace NLMTLDOC {
 
-const uint32 CMaxMaterialWriter::NoMaterial = 0xffffffff;
+const uint32 CMaxMaterialWriter::NoMaterial;
 
 namespace {
 

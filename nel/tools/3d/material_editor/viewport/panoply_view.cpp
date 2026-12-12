@@ -81,7 +81,7 @@ void CPanoplyTexture::serial(NLMISC::IStream &f)
 // ---------------------------------------------------------------------------------------------
 // CPanoplyView
 
-const qint64 CPanoplyView::CacheBytes = 256 * 1024 * 1024;
+const qint64 CPanoplyView::CacheBytes;
 
 namespace {
 

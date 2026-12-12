@@ -41,7 +41,7 @@
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
 
-const uint32 CPreviewTextureFile::MaxSize = 8192;
+const uint32 CPreviewTextureFile::MaxSize;
 
 namespace {
 

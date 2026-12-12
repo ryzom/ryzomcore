@@ -39,8 +39,8 @@
 
 namespace NLMTLUI {
 
-const int CTextureListModel::PictureCacheKiB = 64 * 1024;
-const int CTextureBrowser::SplitGap = 6;
+const int CTextureListModel::PictureCacheKiB;
+const int CTextureBrowser::SplitGap;
 
 namespace {
 

@@ -33,7 +33,7 @@
 
 #include <functional>
 
-const uint CSceneTreeModel::AllKinds = (1u << KindGroupCount) - 1;
+const uint CSceneTreeModel::AllKinds;
 
 namespace {
 

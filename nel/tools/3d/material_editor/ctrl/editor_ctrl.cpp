@@ -66,7 +66,7 @@ using NLMISC::CJsonValue;
 
 namespace NLMTLCTRL {
 
-const int CEditorCtrl::PumpInterval = 5;
+const int CEditorCtrl::PumpInterval;
 
 // ---------------------------------------------------------------------------------------------
 // The texture chooser of the window while the endpoint runs

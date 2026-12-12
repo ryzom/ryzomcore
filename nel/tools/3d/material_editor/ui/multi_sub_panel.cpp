@@ -38,7 +38,7 @@
 #include "ui/sample_cache.h"
 #include "widgets/spinner.h"
 
-const int CMultiSubPanel::SampleSize = 22;
+const int CMultiSubPanel::SampleSize;
 
 namespace {
 

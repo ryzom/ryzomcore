@@ -36,8 +36,8 @@
 #include <algorithm>
 #include <cmath>
 
-const int CEditorSettings::MaxRecentFiles = 12;
-const int CEditorSettings::MaxExportFolders = 32;
+const int CEditorSettings::MaxRecentFiles;
+const int CEditorSettings::MaxExportFolders;
 
 namespace {
 

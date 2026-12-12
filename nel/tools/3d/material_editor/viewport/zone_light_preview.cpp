@@ -63,7 +63,7 @@
 #include <windows.h>
 #endif
 
-const int CZoneLightPreview::LimitMinutes = 30;
+const int CZoneLightPreview::LimitMinutes;
 
 namespace {
 

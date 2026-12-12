@@ -42,8 +42,8 @@
 // the lighter tone of the cells of trame.png at its corners (a fit of its 64 cells: within 5 of every one)
 const NLMISC::CRGBA CCheckerTexture::LightCorners[4] = { NLMISC::CRGBA(236, 171, 123), NLMISC::CRGBA(237, 125, 208), NLMISC::CRGBA(24, 91, 128), NLMISC::CRGBA(25, 126, 44) };
 const NLMISC::CRGBA CCheckerTexture::DarkCorners[4] = { NLMISC::CRGBA(200, 106, 36), NLMISC::CRGBA(200, 39, 157), NLMISC::CRGBA(15, 61, 88), NLMISC::CRGBA(15, 86, 29) };
-const uint32 CCheckerTexture::CellTexels = 64;
-const uint64 CTextureModes::AlphaBudgetTexels = 32ull * 1024 * 1024;
+const uint32 CCheckerTexture::CellTexels;
+const uint64 CTextureModes::AlphaBudgetTexels;
 
 namespace {
 

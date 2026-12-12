@@ -48,7 +48,7 @@
 #include <algorithm>
 #include <cmath>
 
-const int CSceneBinding::FlashDuration = 650;
+const int CSceneBinding::FlashDuration;
 
 namespace {
 

@@ -44,7 +44,7 @@
 #include <algorithm>
 #include <cmath>
 
-const int CNavCubeControl::TurnMilliseconds = 300;
+const int CNavCubeControl::TurnMilliseconds;
 
 namespace {
 

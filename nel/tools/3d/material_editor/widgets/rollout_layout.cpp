@@ -49,7 +49,7 @@
 
 namespace NLMTLUI {
 
-const int CRolloutLayout::LegacyWidth = 328;
+const int CRolloutLayout::LegacyWidth;
 
 namespace {
 
