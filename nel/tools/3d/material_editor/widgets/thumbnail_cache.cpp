@@ -45,6 +45,10 @@
 
 namespace NLMTLUI {
 
+const int CThumbnailCache::DefaultSize = 128;
+const int CThumbnailCache::MaxSourceSize = 8192;
+const int CThumbnailCache::FormatVersion = 3;
+
 namespace {
 
 const char *const s_KeySize = "NL_ASSET_SIZE";

@@ -63,6 +63,8 @@
 #include <windows.h>
 #endif
 
+const int CZoneLightPreview::LimitMinutes = 30;
+
 namespace {
 
 /// The sun the zones are lit with, from the lighting as it is (not the last frame drawn, which may be older): the

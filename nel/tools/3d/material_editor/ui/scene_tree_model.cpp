@@ -33,6 +33,8 @@
 
 #include <functional>
 
+const uint CSceneTreeModel::AllKinds = (1u << KindGroupCount) - 1;
+
 namespace {
 
 /// The tooltip of the place of the eye of a node the view draws nothing for now: a PACS primitive the export does not

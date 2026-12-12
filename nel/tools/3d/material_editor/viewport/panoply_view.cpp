@@ -81,6 +81,8 @@ void CPanoplyTexture::serial(NLMISC::IStream &f)
 // ---------------------------------------------------------------------------------------------
 // CPanoplyView
 
+const qint64 CPanoplyView::CacheBytes = 256 * 1024 * 1024;
+
 namespace {
 
 QString slotTitle(const std::string &mask)

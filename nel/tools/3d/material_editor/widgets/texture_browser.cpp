@@ -39,6 +39,9 @@
 
 namespace NLMTLUI {
 
+const int CTextureListModel::PictureCacheKiB = 64 * 1024;
+const int CTextureBrowser::SplitGap = 6;
+
 namespace {
 
 /// One file has one key, whatever the spelling of its path

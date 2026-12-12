@@ -48,6 +48,8 @@
 #include <algorithm>
 #include <cmath>
 
+const int CSceneBinding::FlashDuration = 650;
+
 namespace {
 
 bool isWater(const NL3D::IShape &shape)

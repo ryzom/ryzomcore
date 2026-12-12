@@ -59,6 +59,8 @@ using namespace NLMTL;
 
 namespace NLMTLDOC {
 
+const uint32 CMaxMaterialWriter::NoMaterial = 0xffffffff;
+
 namespace {
 
 // What the NeL Material script means (not how the file stores it)

@@ -36,6 +36,9 @@
 #include <algorithm>
 #include <cmath>
 
+const int CEditorSettings::MaxRecentFiles = 12;
+const int CEditorSettings::MaxExportFolders = 32;
+
 namespace {
 
 QString colourText(const NLMISC::CRGBA &colour)

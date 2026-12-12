@@ -49,6 +49,8 @@
 
 namespace NLMTLUI {
 
+const int CRolloutLayout::LegacyWidth = 328;
+
 namespace {
 
 /// A drop-down list that is not focused does not take the wheel: the wheel scrolls the panel instead, as the old

@@ -41,6 +41,8 @@
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
 
+const uint32 CPreviewTextureFile::MaxSize = 8192;
+
 namespace {
 
 /// The share names of the editor's textures cannot meet those of the game's textures.

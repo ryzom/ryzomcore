@@ -38,6 +38,10 @@
 #include <nel/3d/driver.h>
 #include <nel/3d/texture_mem.h>
 
+const uint CHelperOverlay::IconPixels = 24;
+const uint CHelperOverlay::PickPixels = 5;
+const uint CHelperOverlay::MarkPixels = 5;
+
 namespace {
 
 /// The segments of a circle of a handle.

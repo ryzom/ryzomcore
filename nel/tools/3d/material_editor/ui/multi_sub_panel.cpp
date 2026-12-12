@@ -38,6 +38,8 @@
 #include "ui/sample_cache.h"
 #include "widgets/spinner.h"
 
+const int CMultiSubPanel::SampleSize = 22;
+
 namespace {
 
 /// The width of the id column.

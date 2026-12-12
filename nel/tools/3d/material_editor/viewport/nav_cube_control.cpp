@@ -44,6 +44,8 @@
 #include <algorithm>
 #include <cmath>
 
+const int CNavCubeControl::TurnMilliseconds = 300;
+
 namespace {
 
 /// The axes red, green and blue, as the gizmo of the Zone Painter draws them.
