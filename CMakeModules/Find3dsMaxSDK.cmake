@@ -69,7 +69,9 @@ FIND_PATH(MAXSDK_INCLUDE_DIR
   ${MAXSDK_DIR}/include
 )
 
-FIND_PATH(MAXSDK_CS_INCLUDE_DIR bipexp.h
+# BIPEXP.H is the spelling of the 3ds Max 9 SDK, which matters on a case-sensitive host
+FIND_PATH(MAXSDK_CS_INCLUDE_DIR
+  NAMES bipexp.h BIPEXP.H
   HINTS
   ${MAXSDK_DIR}/include/CS
 )

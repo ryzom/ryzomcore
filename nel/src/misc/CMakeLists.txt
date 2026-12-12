@@ -244,6 +244,10 @@ ENDIF()
 
 IF(WIN32)
   TARGET_LINK_LIBRARIES(nelmisc PUBLIC winmm.lib dbghelp)
+  IF(MSVC AND MSVC_VERSION LESS 1500)
+    # the Platform SDK of Visual C++ 2005 has no ddraw.h, system_utils.cpp takes it from the DirectX SDK
+    TARGET_INCLUDE_DIRECTORIES(nelmisc PRIVATE ${DXSDK_INCLUDE_DIR})
+  ENDIF()
 ENDIF()
 
 #TODO: needed for hunter aswell?

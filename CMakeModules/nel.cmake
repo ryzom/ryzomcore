@@ -247,7 +247,9 @@ MACRO(NL_MFC_DLL_WORKAROUND name)
     TARGET_COMPILE_DEFINITIONS(${name} PRIVATE _USRDLL)
     # The static-portion MFC lib is toolset-versioned (mfcs90u for VC9, mfcs140u for
     # VS2015+); pick by compiler version rather than hardcoding the modern one.
-    IF(MSVC_VERSION LESS 1600)
+    IF(MSVC_VERSION LESS 1500)
+      SET(_NL_MFCS_VER 80)
+    ELSEIF(MSVC_VERSION LESS 1600)
       SET(_NL_MFCS_VER 90)
     ELSE()
       SET(_NL_MFCS_VER 140)
