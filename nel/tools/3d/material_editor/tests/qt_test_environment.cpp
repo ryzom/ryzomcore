@@ -29,6 +29,8 @@
 
 #include "theme.h"
 
+#include <locale.h>
+
 #include <nel/misc/app_context.h>
 
 #include <gtest/gtest.h>
@@ -81,6 +83,10 @@ public:
 		static char s_Name[] = "nl_material_editor_shell_test";
 		static char *s_Argv[] = { s_Name, nullptr };
 		m_Application.reset(new QApplication(s_Argc, s_Argv));
+		// Qt takes the locale of the environment for the process (its platform themes bring GTK, which calls
+		// setlocale): NeL reads the numbers of its files in words of the C locale only, and refuses a config
+		// file while the numeric locale is not C (CConfigFile::load)
+		setlocale(LC_NUMERIC, "C");
 #ifdef Q_OS_WIN
 		// the offscreen platform takes the first font of the folder: the one the windows platform
 		// gives, so that the pictures look as the window does

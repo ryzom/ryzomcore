@@ -32,6 +32,8 @@
 #include <QSettings>
 #include <QTimer>
 
+#include <locale.h>
+
 #include "app_log.h"
 #include "command_line.h"
 #include "ctrl/editor_ctrl.h"
@@ -189,6 +191,10 @@ int main(int argc, char *argv[])
 	QCoreApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
 
 	QApplication app(argc, argv);
+	// Qt takes the locale of the environment for the process (its platform themes bring GTK, which calls
+	// setlocale): NeL reads the numbers of its files in words of the C locale only, and refuses a config
+	// file while the numeric locale is not C (CConfigFile::load)
+	setlocale(LC_NUMERIC, "C");
 	QApplication::setApplicationName("NeL Material Editor");
 #ifdef Q_OS_WIN
 	// the offscreen platform takes the first font of the folder; the font the windows platform gives,

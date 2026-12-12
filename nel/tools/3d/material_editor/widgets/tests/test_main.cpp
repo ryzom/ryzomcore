@@ -40,6 +40,8 @@
 #include <QStyleFactory>
 #include <QStringList>
 
+#include <locale.h>
+
 namespace {
 
 /// Creates the QApplication before the first test. The platform is forced to offscreen here, not only by the test
@@ -76,6 +78,10 @@ public:
 		m_Argv[1] = nullptr;
 		m_Argc = 1;
 		m_App = new QApplication(m_Argc, m_Argv);
+		// Qt takes the locale of the environment for the process (its platform themes bring GTK, which calls
+		// setlocale): NeL reads the numbers of its files in words of the C locale only, and refuses a config
+		// file while the numeric locale is not C (CConfigFile::load)
+		setlocale(LC_NUMERIC, "C");
 		QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
 		// the interface font of the platform the artists work on, when this machine has it
 		const QStringList candidates = { QStringLiteral("Segoe UI"), QStringLiteral("Tahoma"), QStringLiteral("DejaVu Sans"), QStringLiteral("Arial") };

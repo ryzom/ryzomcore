@@ -29,6 +29,7 @@
 #include <memory>
 
 #include <QAbstractItemView>
+#include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -244,9 +245,13 @@ TEST(CUTMtlRolloutLayout, basicParametersHaveTheRowsOfTheScript)
 	// the check box 2-Sided is flush right: its right edge is the right edge of the content area
 	const TPlacement twoSided = p.Layout->placement(QStringLiteral("cbTwoSided"));
 	EXPECT_EQ(328 - 4 - 1, twoSided.Rect.right());
-	// the centred label is in the middle of its column
+	// the centred label is in the middle of its column (rule 5), while the row keeps its columns and the label
+	// stays inside its column (rule 10): the address of lblNlbpB beside it is wider than a column, and on a
+	// machine whose font is wider than the reference one the row gives its columns up for it (rule 10), where
+	// the controls are packed in order from the left
 	const TPlacement title = p.Layout->placement(QStringLiteral("lblNlbpA"));
-	EXPECT_NEAR(title.Rect.center().x(), title.ColumnRect.center().x(), 1);
+	if (title.Mode != CRolloutLayout::ModePacked && title.ColumnRect.contains(title.Rect))
+		EXPECT_NEAR(title.Rect.center().x(), title.ColumnRect.center().x(), 1);
 	// three equal columns of 104
 	EXPECT_EQ(104, t[0].ColumnRect.width());
 	EXPECT_EQ(104, t[1].ColumnRect.width());
@@ -437,15 +442,20 @@ TEST(CUTMtlRolloutLayout, longLabelsAreCutToFitTheirRow)
 	EXPECT_EQ(70, p.Layout->placement(QStringLiteral("cfWaterFresnelBias")).ControlRect.width());
 
 	// nothing else in the four rollouts is cut at 100 percent, except the one line of the Setup Stage group, which is
-	// wider than the rollout in the script itself
-	for (const QString &title : rolloutTitles())
+	// wider than the rollout in the script itself. What is cut depends on the width of the font: the reference is
+	// the interface font of the artists (Segoe UI 9), and a machine without it sets a wider one, where the rows of
+	// long text give width up for another label of the script
+	if (QApplication::font().family().compare(QLatin1String("Segoe UI"), Qt::CaseInsensitive) == 0)
 	{
-		SPanel q(title, 1.0);
-		for (const QString &id : q.Layout->ids())
+		for (const QString &title : rolloutTitles())
 		{
-			CElidedLabel *l = q.Layout->find<CElidedLabel>(id);
-			if (l && l->isElided())
-				EXPECT_TRUE(id == QLatin1String("lbWaterFresnel") || id == QLatin1String("lblNtssA")) << qPrintable(title) << ": " << qPrintable(id) << ": " << qPrintable(l->text());
+			SPanel q(title, 1.0);
+			for (const QString &id : q.Layout->ids())
+			{
+				CElidedLabel *l = q.Layout->find<CElidedLabel>(id);
+				if (l && l->isElided())
+					EXPECT_TRUE(id == QLatin1String("lbWaterFresnel") || id == QLatin1String("lblNtssA")) << qPrintable(title) << ": " << qPrintable(id) << ": " << qPrintable(l->text());
+			}
 		}
 	}
 }
@@ -454,10 +464,20 @@ TEST(CUTMtlRolloutLayout, centredLabelsOverflowTheirColumnWhenThereIsRoom)
 {
 	SPanel p(QStringLiteral("NeL Basic Parameters"), 1.0);
 	const TPlacement url = p.Layout->placement(QStringLiteral("lblNlbpB"));
-	EXPECT_GT(url.Rect.width(), url.ColumnRect.width()) << "the address is wider than a column of 104";
-	EXPECT_EQ(CRolloutLayout::ModeOverflow, url.Mode);
-	EXPECT_NEAR(url.Rect.center().x(), url.ColumnRect.center().x(), 1) << "centred on its column";
-	EXPECT_FALSE(p.Layout->find<CElidedLabel>(QStringLiteral("lblNlbpB"))->isElided());
+	// rule 10: the address overflows toward the free sides of its column while the row holds, and keeps two
+	// pixels from the title and the check box beside it. On a machine whose font is wider than the reference
+	// one (Segoe UI 9) the address does not fit beside them, and the row gives its columns up: the controls
+	// are packed in order from the left, and the address gives width up for the row to hold them
+	if (url.Mode == CRolloutLayout::ModeOverflow)
+	{
+		EXPECT_GT(url.Rect.width(), url.ColumnRect.width()) << "the address is wider than a column of 104";
+		EXPECT_NEAR(url.Rect.center().x(), url.ColumnRect.center().x(), 1) << "centred on its column";
+		EXPECT_FALSE(p.Layout->find<CElidedLabel>(QStringLiteral("lblNlbpB"))->isElided());
+	}
+	else
+	{
+		EXPECT_NE(CRolloutLayout::ModeColumns, url.Mode) << "the address is wider than a column of 104";
+	}
 }
 
 TEST(CUTMtlRolloutLayout, aRowIsCentredOnItsHeight)

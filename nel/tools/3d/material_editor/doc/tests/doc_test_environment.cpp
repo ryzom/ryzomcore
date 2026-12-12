@@ -28,6 +28,8 @@
 
 #include <QCoreApplication>
 
+#include <locale.h>
+
 #include <nel/misc/app_context.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/scene.h>
@@ -72,6 +74,10 @@ public:
 		static char s_Name[] = "nl_material_editor_doc_test";
 		static char *s_Argv[] = { s_Name, nullptr };
 		m_Application.reset(new QCoreApplication(s_Argc, s_Argv));
+		// Qt takes the locale of the environment for the process: NeL reads the numbers of its files in
+		// words of the C locale only, and refuses a config file while the numeric locale is not C
+		// (CConfigFile::load)
+		setlocale(LC_NUMERIC, "C");
 	}
 
 	void TearDown() override { m_Application.reset(); }
