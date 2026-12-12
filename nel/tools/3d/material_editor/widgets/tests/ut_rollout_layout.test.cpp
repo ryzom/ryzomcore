@@ -441,21 +441,17 @@ TEST(CUTMtlRolloutLayout, longLabelsAreCutToFitTheirRow)
 	EXPECT_EQ(power.InnerRect.right(), power.Rect.right());
 	EXPECT_EQ(70, p.Layout->placement(QStringLiteral("cfWaterFresnelBias")).ControlRect.width());
 
-	// nothing else in the four rollouts is cut at 100 percent, except the one line of the Setup Stage group, which is
-	// wider than the rollout in the script itself. What is cut depends on the width of the font: the reference is
-	// the interface font of the artists (Segoe UI 9), and a machine without it sets a wider one, where the rows of
-	// long text give width up for another label of the script
-	if (QApplication::font().family().compare(QLatin1String("Segoe UI"), Qt::CaseInsensitive) == 0)
+	// nothing else in the four rollouts is cut at 100 percent, except the line of the Setup Stage group, which is
+	// wider than the rollout in the script itself, and the line of the texture format, which the wider fonts of
+	// Linux (DejaVu Sans) cut where the narrower ones of Windows (Segoe UI) still hold it
+	for (const QString &title : rolloutTitles())
 	{
-		for (const QString &title : rolloutTitles())
+		SPanel q(title, 1.0);
+		for (const QString &id : q.Layout->ids())
 		{
-			SPanel q(title, 1.0);
-			for (const QString &id : q.Layout->ids())
-			{
-				CElidedLabel *l = q.Layout->find<CElidedLabel>(id);
-				if (l && l->isElided())
-					EXPECT_TRUE(id == QLatin1String("lbWaterFresnel") || id == QLatin1String("lblNtssA")) << qPrintable(title) << ": " << qPrintable(id) << ": " << qPrintable(l->text());
-			}
+			CElidedLabel *l = q.Layout->find<CElidedLabel>(id);
+			if (l && l->isElided())
+				EXPECT_TRUE(id == QLatin1String("lbWaterFresnel") || id == QLatin1String("lblNtssA") || id == QLatin1String("lblNttA")) << qPrintable(title) << ": " << qPrintable(id) << ": " << qPrintable(l->text());
 		}
 	}
 }

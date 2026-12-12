@@ -68,7 +68,12 @@ void CElidedLabel::setAlignment(Qt::Alignment alignment)
 
 QString CElidedLabel::displayedText() const
 {
-	return fontMetrics().elidedText(m_Text, m_ElideMode, width());
+	// the width the text layout reads can sit a pixel beside the advance of the metrics (both round):
+	// while the widget holds the whole text, the text is shown whole, as isElided says
+	const QFontMetrics metrics = fontMetrics();
+	if (width() >= metrics.horizontalAdvance(m_Text))
+		return m_Text;
+	return metrics.elidedText(m_Text, m_ElideMode, width());
 }
 
 bool CElidedLabel::isElided() const
