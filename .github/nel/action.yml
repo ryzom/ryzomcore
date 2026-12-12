@@ -69,6 +69,7 @@ runs:
           libsquish-dev \
           liblzma-dev \
           libgsf-1-dev \
+          libassimp-dev \
           qtbase5-dev qttools5-dev qttools5-dev-tools
 
     - uses: actions/cache@v5

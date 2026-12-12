@@ -45,7 +45,8 @@
       "name": "ci-linux-nel-static",
       "cacheVariables": {
         "BUILD_SHARED_LIBS": false,
-        "WITH_STATIC": true
+        "WITH_STATIC": true,
+        "WITH_ASSIMP": true
       }
     },
     {
@@ -57,7 +58,8 @@
       "name": "ci-linux-nel-dynamic",
       "cacheVariables": {
         "BUILD_SHARED_LIBS": true,
-        "WITH_STATIC": false
+        "WITH_STATIC": false,
+        "WITH_ASSIMP": true
       }
     },
     {
