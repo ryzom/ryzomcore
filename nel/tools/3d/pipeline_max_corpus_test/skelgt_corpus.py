@@ -18,6 +18,7 @@ Self-skips (exit 77) when ~/skel_gt or the binaries aren't present.
 
 import argparse, collections, math, os, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 from skel_corpus import enumerate_corpus, is_git_lfs_stub, SKIP_CODE
 
 

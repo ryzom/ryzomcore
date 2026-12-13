@@ -18,6 +18,7 @@ Fixture: one skinned character .max exported by pipeline_max_export_gltf. Assert
 
 import json, os, shutil, struct, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import shape_corpus
 
 SKIP_CODE = 77

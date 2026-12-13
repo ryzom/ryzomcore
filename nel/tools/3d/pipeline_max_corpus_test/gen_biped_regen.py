@@ -15,6 +15,7 @@ Same asset-checkout requirements as skel_corpus.py.
 
 import argparse, os, subprocess, sys, tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 from skel_corpus import enumerate_corpus, is_git_lfs_stub, is_biped, SKIP_CODE
 
 HEADER = r'''-- ============================================================================

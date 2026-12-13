@@ -23,6 +23,7 @@ The graphics database root on the Max machine is a GFX_ROOT variable at the top 
 
 import argparse, os, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 from skel_corpus import enumerate_corpus, is_git_lfs_stub, SKIP_CODE
 
 HEADER = r'''-- ============================================================================

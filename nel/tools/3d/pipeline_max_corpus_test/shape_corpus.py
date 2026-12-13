@@ -22,6 +22,7 @@ Defaults are the layout on Kaetemi's machine; override via CLI when running else
 
 import argparse, os, re, subprocess, sys, collections
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import anim_corpus  # same-directory .anim reader (parsed comparison of the material animations)
 
 SKIP_CODE = 77

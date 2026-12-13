@@ -26,6 +26,7 @@ buckets are the interesting output.
 import argparse, os, re, subprocess, sys, collections
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import veget_parse  # same-directory parsed .veget comparison
 
 SKIP_CODE = 77

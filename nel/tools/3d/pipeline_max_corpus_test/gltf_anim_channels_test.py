@@ -11,6 +11,7 @@ authoritative; this view is lossy by design. Asserted on one real clip fixture:
 
 import json, os, shutil, struct, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import shape_corpus
 
 SKIP_CODE = 77

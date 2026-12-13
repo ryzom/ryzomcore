@@ -20,6 +20,7 @@ Asserted behaviors:
 
 import argparse, json, os, shutil, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import shape_corpus  # same-directory corpus defaults
 
 SKIP_CODE = 77

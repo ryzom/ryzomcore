@@ -21,6 +21,7 @@ against the reference (0 diffs) — see pipeline_max_design.md.
 import argparse, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
 
 SKIP_CODE = 77

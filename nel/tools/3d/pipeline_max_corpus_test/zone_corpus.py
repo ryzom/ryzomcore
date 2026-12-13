@@ -37,6 +37,7 @@ Defaults are the layout on Kaetemi's machine; override via CLI when running else
 
 import argparse, collections, concurrent.futures, os, struct, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
 
 SKIP_CODE = 77

@@ -26,6 +26,7 @@ Tools: shape, gltf, mesh_export, ig, anim, zone, swt, pacs_prim, veget, clod, cm
 
 import argparse, os, shutil, subprocess, sys, collections
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import shape_corpus  # same-directory corpus enumeration + helpers
 import ig_corpus     # ig-process source enumeration (the standalone 116-file ig corpus)
 import anim_corpus   # anim-source enumeration (fauna/characters/sky AnimSourceDirectories)
