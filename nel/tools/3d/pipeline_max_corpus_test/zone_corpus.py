@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of 
 import xml_compare  # same-directory parsed XML comparison
 
 SKIP_CODE = 77
+EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
 DEF_GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
 DEF_REF = os.path.expanduser("~/pipeline_export")
@@ -235,7 +236,7 @@ def brick_names(base):
 
 
 def run_t1t2(args, path, parse):
-    cmd = [os.path.join(args.bin, "pipeline_max_corpus_test")]
+    cmd = [os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)]
     if parse:
         cmd.append("--parse")
     cmd.append(path)
@@ -250,7 +251,7 @@ def run_t3(args, eco, path):
     outdir = os.path.join(args.workdir, eco)
     bank = os.path.join(args.ref, "ecosystems", eco, "smallbank", eco + ".smallbank")
     refdir = os.path.join(args.ref, "ecosystems", eco, "ligo_es")
-    r = subprocess.run([os.path.join(args.bin, "pipeline_max_export_zone"),
+    r = subprocess.run([os.path.join(args.bin, "pipeline_max_export_zone" + EXE),
                         "--ligo", outdir, "--bank", bank, path],
                        capture_output=True, text=True)
     for key, reason in BUDGET.items():
@@ -321,6 +322,15 @@ def main():
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.ref):
         print("SKIP: asset checkouts not present")
         return SKIP_CODE
+    tools = []
+    if args.t1 or args.t2:
+        tools.append(os.path.join(args.bin, "pipeline_max_corpus_test" + EXE))
+    if args.t3:
+        tools.append(os.path.join(args.bin, "pipeline_max_export_zone" + EXE))
+    for b in tools:
+        if not os.path.isfile(b):
+            print("SKIP: binaries not built: no %s" % b)
+            return SKIP_CODE
 
     corpus = enumerate_corpus(args.graphics)
     if args.filter:

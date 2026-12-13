@@ -28,7 +28,7 @@ def main():
         from biped_coverage import DECODED
     except Exception:
         DECODED = set()
-    diffrig = os.path.join(args.bin, "pipeline_max_export_anim")
+    diffrig = os.path.join(args.bin, "pipeline_max_export_anim" + (".exe" if os.name == "nt" else ""))
     baseline = os.path.join(args.folder, "f00_baseline.max")
     if not os.path.isfile(diffrig):
         print(f"SKIP: missing {diffrig}"); sys.exit(77)

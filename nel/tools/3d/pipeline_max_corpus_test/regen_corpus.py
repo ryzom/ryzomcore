@@ -23,6 +23,7 @@ import argparse, collections, os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 SKIP_CODE = 77
+EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
 # Manifest floats are MAXScript "as string" (6 significant digits), so GT resolution is ~1e-6
 # relative. Positions are world meters (up to ~29 on the kite rigs) -> relative-aware threshold.
@@ -126,8 +127,8 @@ def main():
     if not os.path.isdir(args.regen) or not os.path.isfile(manifest_path):
         print(f"SKIP: regen corpus not present at {args.regen} (run gen_biped_regen.py's script in Max 9 first)")
         sys.exit(SKIP_CODE)
-    corpus_test = os.path.join(args.bin, "pipeline_max_corpus_test")
-    export_skel = os.path.join(args.bin, "pipeline_max_export_skel")
+    corpus_test = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
+    export_skel = os.path.join(args.bin, "pipeline_max_export_skel" + EXE)
     for need in ((corpus_test,) if args.t12 else ()) + ((export_skel,) if args.gt else ()):
         if not os.path.isfile(need):
             print(f"SKIP: missing binary {need} (build it first)")

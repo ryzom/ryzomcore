@@ -27,7 +27,7 @@ byte-identical or informational and unaffected by IK heuristics. Compares agains
 import argparse, os, random, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from anim_corpus import compare_direct_float, enumerate_corpus, is_git_lfs_stub, is_biped
+from anim_corpus import compare_direct_float, enumerate_corpus, is_git_lfs_stub, is_biped, EXE
 
 # Known worst offenders (the strike/coup/run class) + historical flip-floppers, always included so
 # a change's effect on the files it is meant to help is visible even at -n 0. Extend as new
@@ -87,7 +87,7 @@ def main():
     ap.add_argument("-j", "--jobs", type=int, default=12)
     args = ap.parse_args()
 
-    export_bin = os.path.join(args.bin, "pipeline_max_export_anim")
+    export_bin = os.path.join(args.bin, "pipeline_max_export_anim" + EXE)
     if not os.path.isfile(export_bin):
         print(f"SKIP: missing binary {export_bin}")
         return 77

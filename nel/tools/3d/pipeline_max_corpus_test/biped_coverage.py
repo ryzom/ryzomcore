@@ -55,8 +55,8 @@ def main():
     ap.add_argument("--sample", type=int, default=0, help="cap at N biped files (0 = all)")
     args = ap.parse_args()
 
-    from anim_corpus import enumerate_corpus, is_biped, is_git_lfs_stub
-    dump = os.path.join(args.bin, "pipeline_max_export_anim")
+    from anim_corpus import enumerate_corpus, is_biped, is_git_lfs_stub, EXE
+    dump = os.path.join(args.bin, "pipeline_max_export_anim" + EXE)
     if not os.path.isfile(dump):
         print(f"SKIP: missing {dump}"); sys.exit(77)
     if not os.path.isdir(args.graphics):

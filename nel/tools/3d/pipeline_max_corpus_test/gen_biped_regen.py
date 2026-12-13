@@ -16,7 +16,7 @@ Same asset-checkout requirements as skel_corpus.py.
 import argparse, os, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-from skel_corpus import enumerate_corpus, is_git_lfs_stub, is_biped, SKIP_CODE
+from skel_corpus import enumerate_corpus, is_git_lfs_stub, is_biped, SKIP_CODE, EXE
 
 HEADER = r'''-- ============================================================================
 -- biped_regen_max9.ms — regenerate the skel corpus bipeds from the headless
@@ -173,7 +173,7 @@ def main():
     ap.add_argument("--out", default="biped_regen_max9.ms")
     args = ap.parse_args()
 
-    export_skel = os.path.join(args.bin, "pipeline_max_export_skel")
+    export_skel = os.path.join(args.bin, "pipeline_max_export_skel" + EXE)
     if not os.path.isfile(export_skel):
         print(f"SKIP: missing binary {export_skel}")
         sys.exit(SKIP_CODE)

@@ -33,6 +33,7 @@ import argparse, os, re, struct, subprocess, sys, collections, bisect, math, shu
 from concurrent.futures import ThreadPoolExecutor
 
 SKIP_CODE = 77
+EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
 # ---------------------------------------------------------------------------------------------
 # Corpus enumeration
@@ -510,9 +511,9 @@ def process_one(args, corpus_test, export_anim, out_dir, item):
 _deltalog = open(os.environ["PMB_ANIM_DELTALOG"], "w") if os.environ.get("PMB_ANIM_DELTALOG") else None
 
 def run_tests(args, files):
-    corpus_test = os.path.join(args.bin, "pipeline_max_corpus_test")
-    export_anim = os.path.join(args.bin, "pipeline_max_export_anim")
-    anim_builder = os.path.join(args.bin, "anim_builder")
+    corpus_test = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
+    export_anim = os.path.join(args.bin, "pipeline_max_export_anim" + EXE)
+    anim_builder = os.path.join(args.bin, "anim_builder" + EXE)
     if (args.t1 or args.t2) and not os.path.isfile(corpus_test):
         print(f"SKIP: missing binary {corpus_test} (build it first)")
         sys.exit(SKIP_CODE)
@@ -595,7 +596,7 @@ def run_tests(args, files):
             for kind, name, base, out_anim, opt_ref in items:
                 shutil.copyfile(out_anim, os.path.join(src, base + ".anim"))
             if not os.path.isfile(anim_builder) or not os.path.isfile(cfg):
-                print(f"note: anim_builder or cfg missing for group {group}; optimized T3 skipped")
+                print(f"note: {anim_builder if not os.path.isfile(anim_builder) else cfg} missing for group {group}; optimized T3 skipped")
                 for kind, name, base, out_anim, opt_ref in items:
                     buckets[kind]["t3_missing_ref"] += 1
                 continue

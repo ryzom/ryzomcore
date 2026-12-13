@@ -92,6 +92,9 @@ def main():
 	exe = os.path.join(args.bin, 'pipeline_max_corpus_test')
 	if os.name == 'nt':
 		exe += '.exe'
+	if not os.path.isfile(exe):
+		print('SKIP: no ' + exe)
+		return SKIP_CODE
 	files = list_max(args.graphics)
 	print('%d .max files' % len(files), flush=True)
 

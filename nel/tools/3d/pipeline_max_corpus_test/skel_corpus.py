@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 # doesn't have Kaetemi's local asset checkouts. The CMake `add_test()` registration for this
 # script sets the SKIP_RETURN_CODE test property to 77 to match.
 SKIP_CODE = 77
+EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
 def parse_workspace(path):
     dirs = []
@@ -259,8 +260,8 @@ def bone_accuracy(ours, ref_path):
     return r
 
 def run_tests(bin_dir, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, output_dir, jobs=1):
-    corpus_test = os.path.join(bin_dir, "pipeline_max_corpus_test")
-    export_skel = os.path.join(bin_dir, "pipeline_max_export_skel")
+    corpus_test = os.path.join(bin_dir, "pipeline_max_corpus_test" + EXE)
+    export_skel = os.path.join(bin_dir, "pipeline_max_export_skel" + EXE)
     if (do_t1 or do_t2) and not os.path.isfile(corpus_test):
         print(f"SKIP: missing binary {corpus_test} (build it first)")
         sys.exit(SKIP_CODE)

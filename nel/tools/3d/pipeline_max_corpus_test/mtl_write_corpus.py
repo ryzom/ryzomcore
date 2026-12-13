@@ -85,6 +85,9 @@ def main():
 	exe = os.path.join(args.bin, 'pipeline_max_corpus_test')
 	if os.name == 'nt':
 		exe += '.exe'
+	if not os.path.isfile(exe):
+		print('SKIP: no ' + exe)
+		return SKIP_CODE
 	tiers = [t for t in args.tiers.split(',') if t]
 	for t in tiers:
 		if t not in TIERS:

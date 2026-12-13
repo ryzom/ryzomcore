@@ -39,15 +39,15 @@ def main():
     args = ap.parse_args()
     graphics = args.graphics
     bindir = args.bin
-    gltf_bin = os.path.join(bindir, "pipeline_max_export_gltf")
-    import_bin = os.path.join(bindir, "mesh_export")
+    gltf_bin = os.path.join(bindir, "pipeline_max_export_gltf" + shape_corpus.EXE)
+    import_bin = os.path.join(bindir, "mesh_export" + shape_corpus.EXE)
     max_path = os.path.join(graphics, FIXTURE)
     if not os.path.isfile(max_path):
         print("SKIP: corpus fixture not present")
         return SKIP_CODE
     for b in (gltf_bin, import_bin):
         if not os.path.isfile(b):
-            print("SKIP: %s not built" % os.path.basename(b))
+            print("SKIP: %s not built: no %s" % (os.path.basename(b), b))
             return SKIP_CODE
 
     out = "/tmp/materials_sidecar_test.%d" % os.getpid()

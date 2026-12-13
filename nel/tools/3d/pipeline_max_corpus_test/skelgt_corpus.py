@@ -19,7 +19,7 @@ Self-skips (exit 77) when ~/skel_gt or the binaries aren't present.
 import argparse, collections, math, os, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
-from skel_corpus import enumerate_corpus, is_git_lfs_stub, SKIP_CODE
+from skel_corpus import enumerate_corpus, is_git_lfs_stub, SKIP_CODE, EXE
 
 
 def pos_tol(p):
@@ -95,7 +95,7 @@ def main():
     if not os.path.isfile(manifest_path):
         print(f"SKIP: legacy GT dump not present at {args.gt} (run skel_gt_dump_max9.ms in Max 9 first)")
         sys.exit(SKIP_CODE)
-    export_skel = os.path.join(args.bin, "pipeline_max_export_skel")
+    export_skel = os.path.join(args.bin, "pipeline_max_export_skel" + EXE)
     if not os.path.isfile(export_skel):
         print(f"SKIP: missing binary {export_skel}")
         sys.exit(SKIP_CODE)

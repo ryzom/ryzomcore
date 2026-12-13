@@ -12,6 +12,7 @@ Self-skips (exit 77) when the dataset or the binary is missing.
 import os, subprocess, sys
 
 SKIP_CODE = 77
+EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 DEF_DATASET = os.path.expanduser("~/prim_mesh_dataset/manifest.txt")
 
@@ -49,13 +50,13 @@ def parse_manifest(path):
 
 def main():
     binpath = os.path.join(sys.argv[sys.argv.index("--bin") + 1] if "--bin" in sys.argv else DEF_BIN,
-                           "pipeline_max_export_ig")
+                           "pipeline_max_export_ig" + EXE)
     dataset = DEF_DATASET
     if not os.path.isfile(dataset):
         print("SKIP: ~/prim_mesh_dataset not present")
         return SKIP_CODE
     if not os.path.isfile(binpath):
-        print("SKIP: pipeline_max_export_ig not built")
+        print("SKIP: pipeline_max_export_ig not built: no %s" % binpath)
         return SKIP_CODE
 
     gt = parse_manifest(dataset)

@@ -134,6 +134,7 @@ def main():
         return 77
 
     def tool(n):
+        n += ".exe" if os.name == "nt" else ""
         if args.bin_dir:
             p = os.path.join(args.bin_dir, n)
             if os.path.isfile(p):

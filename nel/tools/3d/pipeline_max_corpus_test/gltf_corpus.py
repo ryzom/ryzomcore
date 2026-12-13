@@ -40,6 +40,7 @@ import skel_corpus   # skeleton source enumeration (SkelSourceDirectories)
 import tool_failures # the list of the tools expected to fail on files
 
 SKIP_CODE = 77
+EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
 # the tools of a file's run, by the name the expected failures give them, and the key of their exit code
 TOOL_RC = (("shape", "direct_rc"), ("gltf", "gltf_rc"), ("mesh_export", "import_rc"), ("ig", "ig_rc"), ("anim", "anim_rc"),
@@ -77,15 +78,25 @@ def main():
             print(error)
             return 2
 
-    shape_bin = os.path.join(args.bin, "pipeline_max_export_shape")
-    gltf_bin = os.path.join(args.bin, "pipeline_max_export_gltf")
-    import_bin = os.path.join(args.bin, "mesh_export")
+    shape_bin = os.path.join(args.bin, "pipeline_max_export_shape" + EXE)
+    gltf_bin = os.path.join(args.bin, "pipeline_max_export_gltf" + EXE)
+    import_bin = os.path.join(args.bin, "mesh_export" + EXE)
+    ig_bin = os.path.join(args.bin, "pipeline_max_export_ig" + EXE)
+    anim_bin = os.path.join(args.bin, "pipeline_max_export_anim" + EXE)
+    zone_bin = os.path.join(args.bin, "pipeline_max_export_zone" + EXE)
+    swt_bin = os.path.join(args.bin, "pipeline_max_export_swt" + EXE)
+    pacs_bin = os.path.join(args.bin, "pipeline_max_export_pacs_prim" + EXE)
+    veget_bin = os.path.join(args.bin, "pipeline_max_export_veget" + EXE)
+    clod_bin = os.path.join(args.bin, "pipeline_max_export_clod" + EXE)
+    cmb_bin = os.path.join(args.bin, "pipeline_max_export_cmb" + EXE)
+    skel_bin = os.path.join(args.bin, "pipeline_max_export_skel" + EXE)
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
         print("SKIP: asset checkouts not present")
         return SKIP_CODE
-    for b in (shape_bin, gltf_bin, import_bin):
+    for b in (shape_bin, gltf_bin, import_bin, ig_bin, anim_bin, zone_bin, swt_bin, pacs_bin, veget_bin, clod_bin, cmb_bin,
+              skel_bin):
         if not os.path.isfile(b):
-            print("SKIP: %s not built" % os.path.basename(b))
+            print("SKIP: %s not built: no %s" % (os.path.basename(b), b))
             return SKIP_CODE
 
     corpus = shape_corpus.enumerate_corpus(args.graphics, args.workspace)
@@ -194,15 +205,6 @@ def main():
         print("SKIP: no corpus files found")
         return SKIP_CODE
 
-    ig_bin = os.path.join(args.bin, "pipeline_max_export_ig")
-    anim_bin = os.path.join(args.bin, "pipeline_max_export_anim")
-    zone_bin = os.path.join(args.bin, "pipeline_max_export_zone")
-    swt_bin = os.path.join(args.bin, "pipeline_max_export_swt")
-    pacs_bin = os.path.join(args.bin, "pipeline_max_export_pacs_prim")
-    veget_bin = os.path.join(args.bin, "pipeline_max_export_veget")
-    clod_bin = os.path.join(args.bin, "pipeline_max_export_clod")
-    cmb_bin = os.path.join(args.bin, "pipeline_max_export_cmb")
-    skel_bin = os.path.join(args.bin, "pipeline_max_export_skel")
     ps_paths = [d for d in (os.path.expanduser("~/pipeline_export/common/sfx/ps"),) if os.path.isdir(d)]
 
     os.makedirs(args.out, exist_ok=True)

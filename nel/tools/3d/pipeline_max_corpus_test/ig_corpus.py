@@ -26,6 +26,7 @@ import argparse, os, re, subprocess, sys, collections
 from concurrent.futures import ThreadPoolExecutor
 
 SKIP_CODE = 77
+EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
 DEF_GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
 DEF_WORKSPACE = os.path.expanduser("~/ryzomcore_leveldesign/workspace")
@@ -132,14 +133,15 @@ def main():
     if not (args.t1 or args.t2 or args.t3):
         args.t1 = args.t2 = True
 
-    corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test")
-    export_bin = os.path.join(args.bin, "pipeline_max_export_ig")
+    corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
+    export_bin = os.path.join(args.bin, "pipeline_max_export_ig" + EXE)
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
         print("SKIP: asset checkouts not present")
         return SKIP_CODE
-    if not os.path.isfile(corpus_bin) or not os.path.isfile(export_bin):
-        print("SKIP: binaries not built")
-        return SKIP_CODE
+    for b in (corpus_bin, export_bin):
+        if not os.path.isfile(b):
+            print("SKIP: binaries not built: no %s" % b)
+            return SKIP_CODE
 
     corpus = enumerate_corpus(args.graphics, args.workspace)
     if args.only:

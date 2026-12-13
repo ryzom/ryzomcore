@@ -11,6 +11,7 @@ an in-order subset of ours and every extra node is in the documented era list be
 import argparse, os, struct, subprocess, sys
 
 SKIP_CODE = 77
+EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
 # Nodes whose SWT flag postdates the reference export (max file authoritative, see
 # pipeline_max_design.md T3 triage rules). Keyed by source basename.
@@ -54,11 +55,12 @@ def main():
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
         print("SKIP: asset checkouts not present")
         sys.exit(SKIP_CODE)
-    corpus_test = os.path.join(args.bin, "pipeline_max_corpus_test")
-    export_swt = os.path.join(args.bin, "pipeline_max_export_swt")
-    if not (os.path.isfile(corpus_test) and os.path.isfile(export_swt)):
-        print("SKIP: missing binaries (build first)")
-        sys.exit(SKIP_CODE)
+    corpus_test = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
+    export_swt = os.path.join(args.bin, "pipeline_max_export_swt" + EXE)
+    for b in (corpus_test, export_swt):
+        if not os.path.isfile(b):
+            print("SKIP: missing binary %s (build first)" % b)
+            sys.exit(SKIP_CODE)
 
     files = []
     cfg = os.path.join(args.workspace, "common", "characters", "directories.py")

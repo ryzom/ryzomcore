@@ -21,6 +21,7 @@ import argparse, os, re, shutil, struct, subprocess, sys, collections
 from concurrent.futures import ThreadPoolExecutor
 
 SKIP_CODE = 77
+EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
 DEF_GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
 DEF_WORKSPACE = os.path.expanduser("~/ryzomcore_leveldesign/workspace")
@@ -203,8 +204,8 @@ def run_file(args, proj, path, refdirs):
     for d in (scenes, shapes, out, lmdir):
         os.makedirs(d, exist_ok=True)
 
-    exporter = os.path.join(args.bin, "pipeline_max_export_shape")
-    lmtool = os.path.join(args.bin, "shape_lightmapper")
+    exporter = os.path.join(args.bin, "pipeline_max_export_shape" + EXE)
+    lmtool = os.path.join(args.bin, "shape_lightmapper" + EXE)
 
     r = subprocess.run([exporter, "--lm-scene", scenes, path, shapes, "--coarse-out", shapes],
                        capture_output=True, text=True, timeout=1800)
@@ -349,6 +350,10 @@ def main():
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
         print("SKIP: private asset checkouts not present")
         sys.exit(SKIP_CODE)
+    for b in (os.path.join(args.bin, "pipeline_max_export_shape" + EXE), os.path.join(args.bin, "shape_lightmapper" + EXE)):
+        if not os.path.isfile(b):
+            print("SKIP: binaries not built: no %s" % b)
+            sys.exit(SKIP_CODE)
 
     corpus = enumerate_corpus(args.graphics, args.workspace)
     if args.project:

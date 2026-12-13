@@ -28,6 +28,7 @@ import argparse, math, os, struct, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 SKIP_CODE = 77
+EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
 ECOSYSTEMS = ["desert", "jungle", "lacustre", "primes_racines"]
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -159,14 +160,15 @@ def main():
     if not (args.t1 or args.t2 or args.t3):
         args.t1 = args.t2 = True
 
-    corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test")
-    export_bin = os.path.join(args.bin, "pipeline_max_export_cmb")
+    corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
+    export_bin = os.path.join(args.bin, "pipeline_max_export_cmb" + EXE)
     if not os.path.isdir(args.graphics):
         print("SKIP: asset checkout not present")
         return SKIP_CODE
-    if not os.path.isfile(corpus_bin) or (args.t3 and not os.path.isfile(export_bin)):
-        print("SKIP: binaries not built")
-        return SKIP_CODE
+    for b in [corpus_bin] + ([export_bin] if args.t3 else []):
+        if not os.path.isfile(b):
+            print("SKIP: binaries not built: no %s" % b)
+            return SKIP_CODE
 
     direct_files = []
     for race, subdir, fn in DIRECT_SOURCES:

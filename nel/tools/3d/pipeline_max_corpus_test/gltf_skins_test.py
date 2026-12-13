@@ -61,13 +61,13 @@ def main():
             bindir = args[1]; args = args[2:]
         else:
             print("unknown arg %s" % args[0]); return 2
-    gltf_bin = os.path.join(bindir, "pipeline_max_export_gltf")
+    gltf_bin = os.path.join(bindir, "pipeline_max_export_gltf" + shape_corpus.EXE)
     max_path = os.path.join(graphics, FIXTURE)
     if not os.path.isfile(max_path):
         print("SKIP: corpus fixture not present")
         return SKIP_CODE
     if not os.path.isfile(gltf_bin):
-        print("SKIP: pipeline_max_export_gltf not built")
+        print("SKIP: pipeline_max_export_gltf not built: no %s" % gltf_bin)
         return SKIP_CODE
 
     out = "/tmp/gltf_skins_test.%d" % os.getpid()

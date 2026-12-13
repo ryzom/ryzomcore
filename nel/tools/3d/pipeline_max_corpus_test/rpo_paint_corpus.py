@@ -21,6 +21,7 @@ snapshots, all v9). Self-skips (exit 77) when the asset workspaces aren't presen
 import argparse, concurrent.futures, os, re, subprocess, sys
 
 SKIP_CODE = 77
+EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 DEF_GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
@@ -67,7 +68,10 @@ def main():
     if not os.path.isdir(args.graphics):
         print("SKIP: no graphics workspace at %s" % args.graphics)
         return SKIP_CODE
-    binp = os.path.join(args.bin, "pipeline_max_corpus_test")
+    binp = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
+    if not os.path.isfile(binp):
+        print("SKIP: binaries not built: no %s" % binp)
+        return SKIP_CODE
 
     files = enumerate_corpus([args.graphics, args.snowballs])
     if args.filter:
