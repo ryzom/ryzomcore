@@ -24,10 +24,7 @@ def main():
     ap.add_argument("--out", default=None, help="dir for the per-case diff txts (default: <folder>/diffs)")
     args = ap.parse_args()
 
-    try:
-        from biped_coverage import DECODED
-    except Exception:
-        DECODED = set()
+    from biped_coverage import DECODED
     diffrig = os.path.join(args.bin, "pipeline_max_export_anim" + (".exe" if os.name == "nt" else ""))
     baseline = os.path.join(args.folder, "f00_baseline.max")
     if not os.path.isfile(diffrig):
