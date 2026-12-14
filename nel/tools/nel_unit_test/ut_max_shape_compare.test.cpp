@@ -925,3 +925,114 @@ TEST(CUTMaxShapeCompare, AVertexAtNaNDiffersInItsPosition)
 		EXPECT_TRUE(contains(c.Text, "  shadow skin: positions 1 (3 vs 3 vertices, 1 vs 1 triangles)\n")) << c.Text;
 	}
 }
+
+namespace {
+
+/// How the test grid is lightmapped, and what else of it is changed
+enum TLightmapVariant
+{
+	/// Lightmap UVs that repeat the positions: the vertices are shared as in the grid
+	LightmapShared,
+	/// Lightmap UVs of their own at each corner of each face: every corner a vertex of its own, another packing
+	LightmapSplit,
+	/// As LightmapShared, every vertex moved 5 m along x and mirrored in z, the normals turned over
+	LightmapMoved,
+	/// As LightmapShared, the first UVs shifted by a quarter
+	LightmapOtherUvs
+};
+
+/// The test grid with lightmap UVs (the second UV set)
+NL3D::CMesh::CMeshBuild lightmappedGrid(TLightmapVariant variant)
+{
+	NL3D::CMesh::CMeshBuild mb = grid(false);
+	mb.VertexFlags |= NL3D::CVertexBuffer::TexCoord1Flag;
+	if (variant == LightmapMoved)
+		for (size_t v = 0; v < mb.Vertices.size(); ++v)
+			mb.Vertices[v] = NLMISC::CVector(mb.Vertices[v].x + 5.f, mb.Vertices[v].y, -mb.Vertices[v].z);
+	for (size_t f = 0; f < mb.Faces.size(); ++f)
+	{
+		for (uint k = 0; k < 3; ++k)
+		{
+			NL3D::CMesh::CCorner &corner = mb.Faces[f].Corner[k];
+			const NLMISC::CVector &p = grid(false).Vertices[corner.Vertex];
+			corner.Uvws[1] = variant == LightmapSplit ? NLMISC::CUVW(0.01f * f + 0.003f * k, 0.5f, 0.f) : NLMISC::CUVW(p.x, p.y, 0.f);
+			if (variant == LightmapMoved)
+				corner.Normal = -corner.Normal;
+			if (variant == LightmapOtherUvs)
+				corner.Uvws[0].U += 0.25f;
+		}
+	}
+	return mb;
+}
+
+/// The comparison of two shapes under the lightmap mask; deletes them
+SHAPECOMPARE::CComparison comparedUnderTheLightmapMask(NL3D::IShape *a, NL3D::IShape *b)
+{
+	SHAPECOMPARE::CComparison comparison;
+	SHAPECOMPARE::compareShapes(a, b, SHAPECOMPARE::MaskLightmap, comparison);
+	delete a;
+	delete b;
+	return comparison;
+}
+
+NL3D::IShape *plainShape(const NL3D::CMesh::CMeshBuild &mb)
+{
+	NL3D::CMeshBase::CMeshBaseBuild base = oneMaterial();
+	NL3D::CMesh::CMeshBuild build = mb;
+	NL3D::CMesh *mesh = new NL3D::CMesh();
+	mesh->build(base, build);
+	return mesh;
+}
+
+/// A multi-LOD shape of a plain level of the mesh and a level of the grid without lightmap UVs
+NL3D::IShape *multiLodOf(const NL3D::CMesh::CMeshBuild &mb)
+{
+	NL3D::CMeshMultiLod::CMeshMultiLodBuild build;
+	build.BaseMesh = oneMaterial();
+	build.LodMeshes.resize(2);
+	NL3D::CMeshGeom *geom = new NL3D::CMeshGeom();
+	NL3D::CMesh::CMeshBuild level = mb;
+	geom->build(level, 1);
+	build.LodMeshes[0].MeshGeom = geom;
+	build.LodMeshes[0].DistMax = 50.f;
+	NL3D::CMeshGeom *coarser = new NL3D::CMeshGeom();
+	NL3D::CMesh::CMeshBuild unlit = grid(false);
+	coarser->build(unlit, 1);
+	build.LodMeshes[1].MeshGeom = coarser;
+	build.LodMeshes[1].DistMax = 200.f;
+	NL3D::CMeshMultiLod *mesh = new NL3D::CMeshMultiLod();
+	mesh->build(build);
+	return mesh;
+}
+
+} // namespace
+
+// Under the lightmap mask the lightmap UVs, and the vertices split or shared on them, may differ: a mesh, an MRM and a
+// multi-LOD level whose lightmaps are packed otherwise are equal
+TEST(CUTMaxShapeCompare, AnotherPackingOfTheLightmapsIsEqualUnderTheLightmapMask)
+{
+	SHAPECOMPARE::CComparison c = comparedUnderTheLightmapMask(plainShape(lightmappedGrid(LightmapShared)), plainShape(lightmappedGrid(LightmapSplit)));
+	EXPECT_EQ(SHAPECOMPARE::VerdictEqual, c.Verdict) << c.Text;
+	c = comparedUnderTheLightmapMask(mrmShape(lightmappedGrid(LightmapShared)), mrmShape(lightmappedGrid(LightmapSplit)));
+	EXPECT_EQ(SHAPECOMPARE::VerdictEqual, c.Verdict) << c.Text;
+	c = comparedUnderTheLightmapMask(multiLodOf(lightmappedGrid(LightmapShared)), multiLodOf(lightmappedGrid(LightmapSplit)));
+	EXPECT_EQ(SHAPECOMPARE::VerdictEqual, c.Verdict) << c.Text;
+}
+
+// Under the lightmap mask the positions, the normals and the first UVs are compared all the same: a mesh, an MRM and a
+// multi-LOD level whose vertices moved, or whose first UVs changed, differ
+TEST(CUTMaxShapeCompare, MovedVerticesDifferUnderTheLightmapMask)
+{
+	SHAPECOMPARE::CComparison c = comparedUnderTheLightmapMask(plainShape(lightmappedGrid(LightmapShared)), plainShape(lightmappedGrid(LightmapMoved)));
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  without the lightmap UVs: ")) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  bounding box: ")) << c.Text;
+	c = comparedUnderTheLightmapMask(mrmShape(lightmappedGrid(LightmapShared)), mrmShape(lightmappedGrid(LightmapMoved)));
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  without the lightmap UVs: ")) << c.Text;
+	c = comparedUnderTheLightmapMask(multiLodOf(lightmappedGrid(LightmapShared)), multiLodOf(lightmappedGrid(LightmapMoved)));
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	c = comparedUnderTheLightmapMask(plainShape(lightmappedGrid(LightmapShared)), plainShape(lightmappedGrid(LightmapOtherUvs)));
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  without the lightmap UVs: ")) << c.Text;
+}

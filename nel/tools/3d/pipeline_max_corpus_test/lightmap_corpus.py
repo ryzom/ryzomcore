@@ -181,7 +181,9 @@ def _only_lightmap_uv_diff(details):
 def _equal_but_lightmap_uvs(exporter, ours, ref, details):
     """A DIFF whose materials (their lightmap stages, names and colours) and light infos are equal and which is equal
     under the lightmap mask: the lightmap UVs differ, and the vertices the meshes keep for them (each level of a
-    multi-LOD shape is reported in lines of its own, which _only_lightmap_uv_diff does not read)."""
+    multi-LOD shape is reported in lines of its own, which _only_lightmap_uv_diff does not read). The mask compares the
+    vertices without their lightmap UVs and the triangles over them as sets, and the bounding boxes: moved vertices,
+    other normals or other first UVs stay a DIFF."""
     for d in details:
         if d.startswith("material") or d.startswith("light infos"):
             return False

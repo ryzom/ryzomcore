@@ -48,7 +48,8 @@ enum TMask
 {
 	MaskNone,
 	/// The reference was lightmapped at its export (lightmap textures and a second UV set added, the vertices
-	/// deduplicated on it): the fields the lightmapper does not touch are compared (--compare-lightmap-mask)
+	/// deduplicated on it): the fields the lightmapper does not touch are compared (--compare-lightmap-mask), the
+	/// vertices without their lightmap UVs and the triangles over them as sets (of an MRM, its finest level)
 	MaskLightmap,
 	/// The UVs of the reference are garbage (the mapping modifier the old export read from uninitialised memory): what
 	/// such UVs cannot change is compared, not the UV values, the vertex sets nor the index content (--compare-mapext-mask)
