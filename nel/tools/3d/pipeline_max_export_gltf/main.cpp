@@ -1666,11 +1666,43 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	}
 
 	// Collision mesh builds (.cmb): per-igname outputs from the cmb process, in the nel_cmbs
-	// list. A ligo brick goes through the flow of a brick (the tool's --ligo).
+	// list. A ligo brick goes through the flow of a brick (the tool's --ligo). A collision node whose mesh is not read
+	// (the collision mesh of its group is built without it), collision meshes the flow does not build (1; 3 is a file
+	// without collision geometry) and a group whose name cannot name its file fail the run once the file is written, as
+	// they fail the collision tool's (the flow's error lines say which and why); the list holds the collision meshes
+	// that were built.
 	{
 		std::vector<std::pair<std::string, std::vector<uint8> > > cmbs;
 		uint cnotread = 0;
-		if (pmbExportCmbsForGltf(maxPath, lm, isLigoBrick(maxPath), cmbs, cnotread) == 0 && !cmbs.empty())
+		const int cmbResult = pmbExportCmbsForGltf(maxPath, lm, isLigoBrick(maxPath), cmbs, cnotread);
+		if (cnotread != 0)
+		{
+			if (cnotread == 1)
+				fprintf(stderr, "ERROR: %s: a collision node of the file is not read (the line above says which, and why): the glTF carries the collision mesh "
+				                "of its group without it\n",
+				    maxPath.c_str());
+			else
+				fprintf(stderr, "ERROR: %s: %u collision nodes of the file are not read (the lines above say which, and why): the glTF carries the collision "
+				                "meshes of their groups without them\n",
+				    maxPath.c_str(), cnotread);
+			unbuiltOutputs = true;
+		}
+		if (cmbResult != 0 && cmbResult != 3)
+		{
+			fprintf(stderr, "ERROR: %s: the collision meshes of the file are not built (the lines above say why)\n", maxPath.c_str());
+			unbuiltOutputs = true;
+		}
+		for (size_t i = 0; i < cmbs.size(); ++i)
+		{
+			std::string unusable;
+			if (!NLMISC::CFile::isUsableFileName(cmbs[i].first + ".cmb", &unusable))
+			{
+				fprintf(stderr, "ERROR: %s: instance group '%s': its name cannot name its collision file (%s): rename it on its nodes\n", maxPath.c_str(),
+				    cmbs[i].first.c_str(), unusable.c_str());
+				unbuiltOutputs = true;
+			}
+		}
+		if (!cmbs.empty())
 		{
 			embedBlobList(b, "nel_cmbs", cmbs);
 			stats.Others += (uint)cmbs.size();

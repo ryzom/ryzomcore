@@ -350,4 +350,27 @@ TEST_F(CUTMaxGltfConverterCorpus, ACharacterLodThatIsNotBuiltFailsTheRun)
 	EXPECT_EQ(std::vector<std::string>(1, "TR_MO_sagass_selle"), names);
 }
 
+// Box01 of road_flag.max, a Boolean object, flagged as a collision mesh: the collision export does not read a Boolean
+// object (the reference plugin does), builds the collision mesh of its group without it and fails its run; the converter
+// carries that collision mesh, says the file, and fails as well (the shape export is not asked for a collision mesh, so
+// the mesh of the node not carried is said by a SKIP line)
+TEST_F(CUTMaxGltfConverterCorpus, ACollisionNodeWhoseMeshIsNotReadFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_cmb");
+	const std::string copy = edited(scratch, "interfaces/r2_wk/road_flag.max", "road_flag.max",
+	    std::vector<SPropEdit>(1, SPropEdit("Box01", "collision.mesh", CPropValue::fromBool(true))));
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: collision node 'Box01': its mesh is not read")) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + copy + ": a collision node of the file is not read (the line above says which, and why): the glTF "
+	                                                              "carries the collision mesh of its group without it\n"))
+	    << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("SKIP gltf 'Box01': its object is not read as a mesh")) << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_TRUE(c.listNames("nel_cmbs", names));
+	EXPECT_EQ(std::vector<std::string>(1, "unknown_ig"), names);
+}
+
 /* end of file */

@@ -707,7 +707,7 @@ bool buildCollisionMesh(const std::vector<SCandidate *> &group, MAXSCENE::SNodeT
 // with (igname, .cmb bytes) pairs, 3 when the scene has no collision geometry, 1 on error
 // (partial output kept when some groups succeeded, matching the tool's behavior). notRead
 // counts the nodes whose mesh is not read (their groups are built without them): the tool
-// fails its run on them, the glTF writer keeps the collision meshes that were built.
+// fails its run on them, and so does the glTF writer, which keeps the collision meshes that were built.
 int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode,
     std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut, uint &notRead)
 {
