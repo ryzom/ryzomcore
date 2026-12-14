@@ -1394,7 +1394,10 @@ void setVideoMode(const UDriver::CMode &mode)
 	if (WindowDesktop::isRequested() && !newMode.Windowed)
 	{
 		nlwarning("The client stays in a window on the virtual desktop '%s': a full screen mode would take the monitor of the desktop shown", WindowDesktop::getRequested().c_str());
+		// the size of the full screen mode is no size for a window (its frame would be beyond the screen): the window
+		// has the size a client leaving full screen gets, and the configuration keeps the full screen mode
 		newMode.Windowed = true;
+		getWindowSizeLeavingFullscreen(newMode.Width, newMode.Height);
 	}
 	oldMode.Windowed = true; // getCurrentScreenMode may fail if first init ...
 	Driver->getCurrentScreenMode(oldMode);
