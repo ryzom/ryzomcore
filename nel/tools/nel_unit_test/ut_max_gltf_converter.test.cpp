@@ -673,6 +673,25 @@ TEST_F(CUTMaxGltfConverterCorpus, ACollisionGroupNameThatCannotNameItsFileFailsT
 	EXPECT_EQ(std::vector<std::string>(1, "pr\\web"), names);
 }
 
+// Pr_Web of pr_web.max in the instance group 'pr\web': the instance group tool fails its run on a group name that cannot
+// name its file, and so does the converter, which carries the group, with the file, the name and why
+TEST_F(CUTMaxGltfConverterCorpus, AnInstanceGroupNameThatCannotNameItsFileFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_ig_name");
+	const std::string copy = edited(scratch, "landscape/microveget/primes_racines/pr_web.max", "pr_web.max",
+	    std::vector<SPropEdit>(1, SPropEdit("Pr_Web", "instance.group", CPropValue::fromString("pr\\web"))));
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + copy + ": instance group 'pr\\web': its name cannot name its file (it holds '\\', which a file name "
+	                                                              "cannot hold on every system): rename it on its nodes\n"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_TRUE(c.listNames("nel_igs", names));
+	EXPECT_EQ(std::vector<std::string>(1, "pr\\web"), names);
+}
+
 // The instance groups of a ligo brick are those of the ligo process, whose export script names each in lower case:
 // zonematerial-converted-154_dz.max carries converted-154_dz and fy_oasis_inn_a, which its nodes name converted-154_DZ
 // and FY_Oasis_inn_A, and its collision mesh keeps the name of the nodes, as that process writes it. The ig process,

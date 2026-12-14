@@ -454,7 +454,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	MATBUILD::CMaterialConfigScope configScope(lm.Config);
 	// A node whose material is not read fails the run once the file is written (exit code 1, an error)
 	bool unreadMaterials = false;
-	// So does an instance group the flow of the instance groups did not build or give
+	// So does an instance group the flow of the instance groups did not build or give, and one whose name cannot name its file
 	bool missingIgs = false;
 	// And a skeleton or an animation its flow refused (an error line says why)
 	bool refusedFlows = false;
@@ -1402,6 +1402,19 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			fprintf(stderr, "ERROR: %s: not every instance group of the file is in the glTF (the lines above say which is not, and why): it carries %u\n",
 			    maxPath.c_str(), (uint)igs.size());
 			missingIgs = true;
+		}
+		// (the instance group tool names the file of a group after it: a name that cannot name it fails its run, and the
+		// build from the glTF refuses it as well; the glTF carries the group. The flow of a brick builds no group of such a
+		// name, and its error line says so)
+		for (size_t i = 0; i < igs.size(); ++i)
+		{
+			std::string unusable;
+			if (!NLMISC::CFile::isUsableFileName(igs[i].first + ".ig", &unusable))
+			{
+				fprintf(stderr, "ERROR: %s: instance group '%s': its name cannot name its file (%s): rename it on its nodes\n", maxPath.c_str(),
+				    igs[i].first.c_str(), unusable.c_str());
+				missingIgs = true;
+			}
 		}
 		if (!igs.empty())
 		{
