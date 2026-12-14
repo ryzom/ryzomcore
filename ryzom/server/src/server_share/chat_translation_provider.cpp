@@ -62,7 +62,7 @@ const sint32 s_MaxTokens = 256;
 // parser and output guard stay anyway, because an endpoint may ignore or strip the field.
 const char *const s_ResponseGrammar = "root ::= \"{\\\"source\\\":\\\"\" code \"\\\",\\\"translation\\\":\\\"\" text \"\\\"}\"\n"
                                       "code ::= \"DE\"|\"EN\"|\"FR\"|\"ES\"|\"RU\"|\"JA\"\n"
-                                      "text ::= [^\"\\{}@\n]+\n";
+                                      "text ::= [^\"\\x5c{}@\\r\\n]+\n";
 
 std::string trim(const std::string &text)
 {
@@ -98,6 +98,21 @@ bool isSupportedTargetLang(const std::string &targetLang)
 {
 	const std::string code = toLowerAscii(trim(targetLang));
 	return code == "de" || code == "en" || code == "fr" || code == "es" || code == "ru" || code == "ja";
+}
+
+// The prompt names the target language with its English name next to the code. A 4B model given
+// only the code ("de") echoes a French or Spanish line unchanged instead of translating it
+// (measured against Qwen3-4B: "Bonjour..." came back as translation "Bonjour..."), while
+// "de (German)" translates every source language.
+std::string targetLanguageName(const std::string &code)
+{
+	if (code == "de") return "German";
+	if (code == "en") return "English";
+	if (code == "fr") return "French";
+	if (code == "es") return "Spanish";
+	if (code == "ru") return "Russian";
+	if (code == "ja") return "Japanese";
+	return code;
 }
 
 std::string normaliseSourceLanguage(const std::string &value)
@@ -418,14 +433,20 @@ void COpenAICompatProvider::release()
 
 std::string COpenAICompatProvider::buildSystemPrompt(const std::string &targetLang) const
 {
+	const std::string targetCode = toLowerAscii(trim(targetLang));
+	const std::string targetName = targetCode + " (" + targetLanguageName(targetCode) + ")";
+	// Measured against Qwen3-4B and Qwen3-4B-Instruct-2507 over 40 annotated lines: this compact
+	// wording produces no echoed line in either target language, while the longer wording it
+	// replaces echoed 3 of 20 (en) and 2 of 20 (de). The "do not copy" rule is what removes the
+	// echoes; a retry with the same prompt does not (measured 3/3 echoes at temperature 0 and 0.3).
 	std::string prompt;
-	prompt += "You are a game chat translator for the MMORPG Ryzom, set on the planet Atys.\n";
-	prompt += "Translate the user message to " + targetLang + ". Keep it short and chat-like.\n";
-	prompt += "Never translate or alter player names, guild names, place names and these Ryzom terms; copy them exactly as written: " + _KeepList + ".\n";
-	prompt += "Reply with exactly one JSON object and nothing else:\n";
-	prompt += "{\"source\":\"<code>\",\"translation\":\"<text>\"}\n";
-	prompt += "<code> is the language the user message is written in: DE, EN, FR, ES, RU or JA.\n";
-	prompt += "<text> is the translation. No quote, backslash, brace or @ inside <text>.";
+	prompt += "Translate Ryzom game chat to " + targetName + ", short and chat-like.\n";
+	prompt += "Do not copy the message. Never translate player names, guild names, place names or: " + _KeepList + ".\n";
+	// A small model reads <code> as the language it answers in once a masked tag sits in the line
+	// ("Hello, how are __TAG_0__ you" came back as source DE), and the translator then drops the
+	// result as source-equals-target. Spell the difference out.
+	prompt += "Answer only {\"source\":\"<code>\",\"translation\":\"<text>\"}; <code> is the message language (DE EN FR ES RU JA), not the target.\n";
+	prompt += "Copy __TAG_n__ unchanged. No quote, backslash, brace or @ in <text>.";
 	return prompt;
 }
 

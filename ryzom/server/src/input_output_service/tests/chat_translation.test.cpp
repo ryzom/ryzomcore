@@ -281,7 +281,9 @@ TEST(ChatTranslationProvider, OpenAINormalRoundTrip)
 	EXPECT_NE(transport.Body.find("\"temperature\":0"), std::string::npos);
 	// the JSON grammar and the JSON instruction reach the server with every request
 	EXPECT_NE(transport.Body.find("\"grammar\":"), std::string::npos);
-	EXPECT_NE(transport.Body.find("exactly one JSON object"), std::string::npos);
+	EXPECT_NE(transport.Body.find("Answer only"), std::string::npos);
+	// the anti-echo rule that removed the measured echoes is part of every request
+	EXPECT_NE(transport.Body.find("Do not copy the message"), std::string::npos);
 	EXPECT_NE(transport.Body.find("\"chat_template_kwargs\":{\"enable_thinking\":false}"), std::string::npos);
 	// the built-in v1 vocabulary reaches the prompt (the keep file is empty in this test)
 	EXPECT_NE(transport.Body.find("player names, guild names, place names"), std::string::npos);
