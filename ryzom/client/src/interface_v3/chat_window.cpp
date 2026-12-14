@@ -269,11 +269,53 @@ void CChatWindow::registerChatLine(NLGUI::CViewBase *child, NLGUI::CGroupList *l
 	_ChatLineRecords.push_back(record);
 	while (_ChatLineRecords.size() > 32)
 		_ChatLineRecords.pop_front();
+
+	// a translation of this line may already have arrived (cached translations overtake the broadcast)
+	applyPendingTranslation(_ChatLineRecords.back());
 }
 
 
 //=================================================================================
-bool CChatWindow::rewriteChatLine(CChatLineRecord &record, uint32 displayMode, const string &translatedDisplayContent)
+bool CChatWindow::applyPendingTranslation(CChatLineRecord &record)
+{
+	if (_PendingTranslations.empty())
+		return false;
+	const uint32 now = NLMISC::CTime::getSecondsSince1970();
+	for (std::deque<CPendingTranslation>::iterator it = _PendingTranslations.begin(); it != _PendingTranslations.end();)
+	{
+		if (now > it->Stamp + 10)
+		{
+			it = _PendingTranslations.erase(it);
+			continue;
+		}
+		if (it->Msg.CompressedIndex != record.CompressedIndex
+			|| it->Msg.ChatMode != (uint8)record.ChatMode
+			|| it->Msg.DynChatChanID != record.DynChatChanID
+			|| it->Msg.TextHash != record.TextHash)
+		{
+			++it;
+			continue;
+		}
+
+		const CPendingTranslation pending = *it;
+		// the same line is registered once per list that shows it (tab list and user chat list): keep
+		// the entry for the other copies of that line, drop it once a different line took it
+		if (it->AppliedSerial != 0 && it->AppliedSerial != record.LineSerial)
+			it = _PendingTranslations.erase(it);
+		else
+		{
+			it->AppliedSerial = record.LineSerial;
+			++it;
+		}
+		nldebug("ChatTranslation: applied a translation that arrived before its line, hash %llx", record.TextHash);
+		return rewriteChatLine(record, pending.DisplayMode, pending.Translated, pending.Msg.SourceLanguage);
+	}
+	return false;
+}
+
+
+//=================================================================================
+bool CChatWindow::rewriteChatLine(CChatLineRecord &record, uint32 displayMode, const string &translatedDisplayContent, const string &sourceTag)
 {
 	if (record.Child == nullptr || record.List == nullptr || record.DisplayContent.empty())
 		return false;
@@ -290,13 +332,28 @@ bool CChatWindow::rewriteChatLine(CChatLineRecord &record, uint32 displayMode, c
 		return false;
 	const string::size_type contentPos = record.FinalString.size() - record.DisplayContent.size();
 
+	// the language marker is a chat-text colour tag of its own: colour it, then restore the colour
+	// the content had at that position so the translated text keeps its channel colour
+	string translated = translatedDisplayContent;
+	if (!sourceTag.empty())
+	{
+		string prefix = "@{6CFF}[" + sourceTag + "]";
+		const string::size_type tagAt = contentPos > 0 ? record.FinalString.rfind("@{", contentPos - 1) : string::npos;
+		if (tagAt != string::npos && tagAt + 6 < contentPos && record.FinalString[tagAt + 6] == '}')
+			prefix += record.FinalString.substr(tagAt, 7);
+		else
+			encodeColorTag(record.Color, prefix, true);
+		prefix += ' ';
+		translated = prefix + translated;
+	}
+
 	string newFinalString;
 	if (displayMode == 1)
-		newFinalString = record.FinalString + " " + translatedDisplayContent;
+		newFinalString = record.FinalString + " " + translated;
 	else if (displayMode == 2)
-		newFinalString = translatedDisplayContent;
+		newFinalString = translated;
 	else
-		newFinalString = record.FinalString.substr(0, contentPos) + translatedDisplayContent + record.FinalString.substr(contentPos + record.DisplayContent.size());
+		newFinalString = record.FinalString.substr(0, contentPos) + translated + record.FinalString.substr(contentPos + record.DisplayContent.size());
 
 	// keep the reading position: remember the scroll value, swap the child, relayout, restore.
 	// Known limitation (accepted, VERIFICATION-2 F-5): restoring the same absolute value is only
@@ -318,7 +375,7 @@ bool CChatWindow::rewriteChatLine(CChatLineRecord &record, uint32 displayMode, c
 	record.Child = newChild;
 	record.FinalString = newFinalString;
 	if (displayMode != 1)
-		record.DisplayContent = translatedDisplayContent;
+		record.DisplayContent = translated;
 	record.Claimed = true;
 	return true;
 }
@@ -344,7 +401,18 @@ bool CChatWindow::applyChatTranslation(const CChatTranslationMsg &msg, uint32 di
 		}
 	}
 	if (found < 0)
+	{
+		// the line is not displayed yet: keep the translation and let registerChatLine apply it
+		CPendingTranslation pending;
+		pending.Msg = msg;
+		pending.Translated = translatedDisplayContent;
+		pending.DisplayMode = displayMode;
+		pending.Stamp = NLMISC::CTime::getSecondsSince1970();
+		_PendingTranslations.push_back(pending);
+		while (_PendingTranslations.size() > 32)
+			_PendingTranslations.pop_front();
 		return false;
+	}
 
 	// every copy of that same line in this window (tab list and user chat list) is rewritten too
 	const uint64 serial = _ChatLineRecords[(std::deque<CChatLineRecord>::size_type)found].LineSerial;
@@ -352,7 +420,7 @@ bool CChatWindow::applyChatTranslation(const CChatTranslationMsg &msg, uint32 di
 	for (std::deque<CChatLineRecord>::iterator it = _ChatLineRecords.begin(); it != _ChatLineRecords.end(); ++it)
 	{
 		if (!it->Claimed && it->LineSerial == serial)
-			rewritten = rewriteChatLine(*it, displayMode, translatedDisplayContent) || rewritten;
+			rewritten = rewriteChatLine(*it, displayMode, translatedDisplayContent, msg.SourceLanguage) || rewritten;
 	}
 	return rewritten;
 }

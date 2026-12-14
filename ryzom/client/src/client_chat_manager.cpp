@@ -600,6 +600,14 @@ void CClientChatManager::processChatTranslationString( NLMISC::CBitMemStream& bm
 	string translated = translationMsg.Translated.toUtf8();
 	stripChatDisplayTokens(translated);
 
+	// mark the language the line was translated from, so a translated line is recognisable: "[EN] ...".
+	// The chat window adds the coloured marker to the rendered line; the message carries the code.
+	for (string::size_type i = 0; i < translationMsg.SourceLanguage.size(); ++i)
+	{
+		if (translationMsg.SourceLanguage[i] >= 'a' && translationMsg.SourceLanguage[i] <= 'z')
+			translationMsg.SourceLanguage[i] = (char)(translationMsg.SourceLanguage[i] - 'a' + 'A');
+	}
+
 	// the filter whose listening windows own the matching mode, exactly as in displayChat's routing
 	CChatInputFilter *filter = nullptr;
 	switch (type)

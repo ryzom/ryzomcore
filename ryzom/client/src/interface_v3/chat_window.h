@@ -237,7 +237,26 @@ protected:
 	};
 	std::deque<CChatLineRecord> _ChatLineRecords;
 	void registerChatLine(NLGUI::CViewBase *child, NLGUI::CGroupList *list, const std::string &finalString, const NLMISC::CRGBA &col, const CChatLineRecordContext &context);
-	bool rewriteChatLine(CChatLineRecord &record, uint32 displayMode, const std::string &translatedDisplayContent);
+	bool rewriteChatLine(CChatLineRecord &record, uint32 displayMode, const std::string &translatedDisplayContent, const std::string &sourceTag);
+	/// A translation that arrived before the line it belongs to was registered (cached answers overtake
+	/// the broadcast). Kept briefly and applied by registerChatLine when the line shows up.
+	struct CPendingTranslation
+	{
+		CChatTranslationMsg Msg;
+		std::string Translated;
+		uint32 DisplayMode;
+		uint32 Stamp; // NLMISC::CTime::getSecondsSince1970() when it arrived
+		uint64 AppliedSerial; // LineSerial of the line it was applied to, 0 while unused
+
+		CPendingTranslation()
+		    : DisplayMode(0)
+		    , Stamp(0)
+		    , AppliedSerial(0)
+		{
+		}
+	};
+	std::deque<CPendingTranslation> _PendingTranslations;
+	bool applyPendingTranslation(CChatLineRecord &record);
 protected:
 	friend class CChatWindowManager;
 	friend class CHandlerChatBoxEntry;
