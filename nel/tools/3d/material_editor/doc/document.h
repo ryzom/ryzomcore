@@ -389,11 +389,15 @@ public:
 	/// read it, or why the view draws none.
 	const std::vector<SDocParticleSystem> &particleSystems() const { return m_ParticleSystems; }
 	/// Files of the particle systems changed on disk: each system read from one of them reads it again, and has a new revision
-	/// when it reads. A file that is gone or does not read leaves the system as it was read last, with why in its Stale and in
-	/// notes ("'<file>' <why>", once for each file). What the export makes of the nodes and what the load said of them follow
-	/// the systems as they are now (particleSystemState; sceneNodesChanged, sceneHelpersChanged, messagesChanged). True when a
-	/// system was read again.
+	/// when it reads. A file that is gone is looked up again in the particle folders listed again: another file of its name there
+	/// is read, as the load would have found it. A file that is gone (with no other) or does not read leaves the system as it was
+	/// read last, with why in its Stale and in notes ("'<file>' <why>", once for each file). What the export makes of the nodes
+	/// and what the load said of them follow the systems as they are now (particleSystemState; sceneNodesChanged,
+	/// sceneHelpersChanged, messagesChanged). True when a system was read again.
 	bool rereadParticleSystems(const QStringList &files, QStringList &notes);
+	/// The particle folders of the project of the session (the PsSourceDirectories of its build workspace, as the session reads
+	/// it); none without a session. The thread of the window.
+	SParticleFolders particleFolders() const;
 	/// The problems of the textures of every material, found again by the path rules (files changed on disk: a texture may be
 	/// found now, or no longer). The materials whose problems changed.
 	std::vector<TNodeId> refreshTextureProblems();

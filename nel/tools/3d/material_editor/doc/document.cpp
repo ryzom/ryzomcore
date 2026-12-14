@@ -701,6 +701,8 @@ bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &not
 	bool read = false;
 	bool changed = false;
 	QSet<QString> said;
+	// the particle folders listed again, once, when a file is gone: another file of its name there is the one now
+	std::unique_ptr<CParticleFiles> listed;
 	for (SDocParticleSystem &system : m_ParticleSystems)
 	{
 		if (system.Found.File.isEmpty())
@@ -713,7 +715,22 @@ bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &not
 		NLMISC::CSmartPtr<NL3D::IShape> shape;
 		QString error;
 		if (!QFileInfo(system.Found.File).isFile())
+		{
+			if (!listed)
+				listed.reset(new CParticleFiles(particleFolders()));
+			const SParticleFileLookup found = lookUpParticleFile(*listed, system.Authored);
+			if (!found.File.isEmpty())
+			{
+				// what the load would have found, said as at the load (describeParticleSystems)
+				system.Found = found;
+				system.Stale.clear();
+				system.SystemError = found.Shape ? particleSystemError(*found.Shape) : QString();
+				++system.Revision;
+				read = true;
+				continue;
+			}
 			error = "is no longer on disk";
+		}
 		else if (!readParticleShape(system.Found.File, shape, error))
 			error = QString("does not load (%1)").arg(error);
 		else if (!(error = particleSystemError(*shape)).isEmpty())
@@ -4224,11 +4241,18 @@ SLoadContext CDocument::loadContext() const
 		context.Options = m_Session->options();
 		context.ConfigMessages = context.Project->configurationMessages();
 		// the particle folders of the build workspace, which the session reads on this thread (the load runs in a thread of its own)
-		context.ParticleFolders = std::make_shared<SParticleFolders>(
-		    particleFoldersOf(context.Project->root(), m_Session->workspaceFolders().workspace(), context.Graphics));
+		context.ParticleFolders = std::make_shared<SParticleFolders>(particleFolders());
 	}
 	context.PreferStorageInFile = preferredMetadataStorage();
 	return context;
+}
+
+SParticleFolders CDocument::particleFolders() const
+{
+	if (!m_Session)
+		return particleFoldersOf(QString(), SWorkspace(), QString());
+	const std::shared_ptr<const CSessionProject> project = m_Session->project();
+	return particleFoldersOf(project->root(), m_Session->workspaceFolders().workspace(), project->graphics());
 }
 
 bool CDocument::loadNow(QString *error)

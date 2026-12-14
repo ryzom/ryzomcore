@@ -576,7 +576,9 @@ read-back, and the three kinds of test. What each needs beyond that:
   taken. A notified file is taken once it has settled: the same size and time at two checks 250 ms apart and readable, so that a file
   being written is never taken half written and several writes in a row are one change; a file replaced by a rename (as image editors
   save) or deleted and created again is watched again. Then (`IEditorDocument::dependenciesChanged`, `CSceneBinding::reloadTextures`):
-  the path rules list their folders again; a particle system reads its file again (`CDocument::rereadParticleSystems`) and the view
+  the path rules list their folders again; a particle system reads its file again (`CDocument::rereadParticleSystems`; a file that is
+  gone is looked up again in the particle folders listed again, and another file of its name there is read, as the load would have
+  found it and said as the load says it) and the view
   makes its system and its instances again, as does a system whose textures changed; the problems of the textures of every material
   are found again (`CDocument::refreshTextureProblems`), and each material that reads a changed file is told as changed without shapes
   to build (`IMaterialList::materialChanged`): the view builds it again, its sample is drawn again, the Material panel and the Messages

@@ -1643,6 +1643,80 @@ TEST_F(CUTMtledDocMaxCorpus, WhatANodeSaysOfItsParticleSystemFollowsTheSystem)
 	session.close(doc);
 }
 
+namespace {
+
+/// A copy of the table of fyros whose particle system names name, in a project whose workspace lists the particle folders folders
+bool tableProject(const std::string &graphics, const CScratchProject &project, const char *name, const QStringList &folders, std::string &copy, std::string &err)
+{
+	const QString workspace = QString::fromStdString(project.root()) + "/leveldesign/workspace/common/sfx/directories.py";
+	QDir().mkpath(QFileInfo(workspace).absolutePath());
+	QFile list(workspace);
+	if (!list.open(QIODevice::WriteOnly))
+		return false;
+	list.write("PsSourceDirectories = [ ]\n");
+	for (const QString &folder : folders)
+		list.write(QString("PsSourceDirectories += [ \"%1\" ]\n").arg(folder).toUtf8());
+	list.close();
+	PIPELINE::MAX::CMaxDocument file;
+	if (!file.load(graphics + "stuff/fyros/decors/constructions/fy_acc_table_b.max", err))
+		return false;
+	PIPELINE::MAX::BUILTIN::CNelParticleSystem *object = nullptr;
+	PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+	for (uint32 i = 0; i < container->storageObjectCount() && !object; ++i)
+		object = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelParticleSystem *>(container->getByStorageIndex(i));
+	if (!object || !object->setFileName(name, err))
+		return false;
+	copy = project.graphics() + "/stuff/table.max";
+	NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(copy));
+	return file.saveCopy(copy, err);
+}
+
+} // namespace
+
+// A file of a particle system gone from disk while another file of its name is in another particle folder: the system read again is
+// that file, which the load would have found, and its node and the load say it as they would have at the load
+TEST_F(CUTMtledDocMaxCorpus, AParticleSystemWhoseFileIsGoneTakesAnotherFileOfItsName)
+{
+	CScratchProject project("doc_max_ps_other");
+	const std::string candle = m_Graphics + "sfx/buildings/fy_candle_flame.ps";
+	project.write("sfx/aaa/twice.ps", fileText(candle));
+	project.write("sfx/bbb/twice.ps", fileText(candle));
+	std::string copy, err;
+	ASSERT_TRUE(tableProject(m_Graphics, project, "R:\\graphics\\sfx\\twice.ps", QStringList() << "sfx/aaa" << "sfx/bbb", copy, err)) << err;
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	ASSERT_EQ(1u, doc->particleSystems().size());
+	const QString first = doc->particleSystems()[0].Found.File;
+	ASSERT_TRUE(first.endsWith("sfx/aaa/twice.ps")) << toUtf8(first);
+	ASSERT_EQ(1, doc->particleSystems()[0].Found.Others.size());
+	const auto duplicates = [&]() {
+		int count = 0;
+		for (const SProblem &message : doc->messages())
+			count += message.Text.contains("several files of the particle folders") ? 1 : 0;
+		return count;
+	};
+	EXPECT_EQ(1, duplicates());
+
+	ASSERT_TRUE(QFile::remove(first));
+	QStringList notes;
+	EXPECT_TRUE(doc->rereadParticleSystems(QStringList() << first, notes));
+	const SDocParticleSystem &system = doc->particleSystems()[0];
+	EXPECT_TRUE(system.Found.File.endsWith("sfx/bbb/twice.ps")) << toUtf8(system.Found.File);
+	EXPECT_TRUE(system.Found.Others.isEmpty());
+	EXPECT_TRUE(system.Stale.isEmpty()) << toUtf8(system.Stale);
+	EXPECT_EQ(1u, system.Revision);
+	EXPECT_TRUE(particleSystemState(system).Drawn);
+	EXPECT_TRUE(notes.isEmpty()) << toUtf8(notes.join("\n"));
+	const SSceneNode *n = doc->sceneNode((TSceneNodeId)system.SceneNode);
+	ASSERT_TRUE(n);
+	EXPECT_TRUE(n->ExportText.contains(QString("the view shows '%1'").arg(pathInText(system.Found.File)))) << toUtf8(n->ExportText);
+	EXPECT_FALSE(n->ExportText.contains("the first of")) << toUtf8(n->ExportText);
+	EXPECT_EQ(0, duplicates()) << "one file of the name now";
+	session.close(doc);
+}
+
 // The particle folders are those of PsSourceDirectories of the workspace, whose files the ps process copies without their subfolders:
 // a file of a folder no list names is not found, and the lookup says where it is; files of one name in unlisted folders are no
 // duplicates of the listed one
