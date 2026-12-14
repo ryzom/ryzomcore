@@ -33,13 +33,19 @@
 #include <iostream>
 #include <set>
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
 #include <nel/misc/path.h>
+#include <nel/3d/texture_file.h>
 #include <nel/pipeline/asset_paths.h>
 
 #include "doc/document.h"
 #include "doc/export_tools.h"
+#include "doc/particle_system.h"
 #include "doc/scene_export.h"
 #include "doc/session.h"
 
@@ -248,6 +254,129 @@ TEST_F(CUTMtledDocGltfView, EachKindOfSceneDiffersOnlyInTheAspectsLeft)
 		          << differencesText(differences, 400) << std::endl;
 	}
 	EXPECT_EQ(scenes().size(), compared);
+}
+
+// The particle system of a table, whose file changes on disk while the .max file and the glTF the converter makes of it are open, in
+// a project whose workspace lists two particle folders: at the load and after each reading of the file, the glTF's document holds
+// the system as the .max file's does (the file as it was when read among it, which the watch of the view starts from), and its node
+// and the load say it the same way (particleSystemState): no particle folder has
+// the file, which appears with a system that does not load, then whole, broken again (the system read last stays drawn), gone while
+// another file of its name is in the other particle folder (that one is read), and gone
+TEST_F(CUTMtledDocGltfView, TheParticleSystemOfAConvertedFileFollowsItsFileAsThatOfItsMaxFile)
+{
+	using namespace DocAspect;
+	CScratchProject project("doc_gltf_view_ps");
+	{
+		const QString workspace = QString::fromStdString(project.root()) + "/leveldesign/workspace/common/sfx/directories.py";
+		QDir().mkpath(QFileInfo(workspace).absolutePath());
+		QFile file(workspace);
+		ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+		file.write("PsSourceDirectories = [ ]\nPsSourceDirectories += [ \"sfx/aaa\" ]\nPsSourceDirectories += [ \"sfx/bbb\" ]\n");
+	}
+	const QString graphics = QString::fromStdString(project.graphics());
+	QDir().mkpath(graphics + "/sfx/aaa");
+	QDir().mkpath(graphics + "/sfx/bbb");
+	const std::string table = project.write("stuff/table.max", fileText(m_Graphics + "stuff/fyros/decors/constructions/fy_acc_table_b.max"));
+	const std::string candle = fileText(m_Graphics + "sfx/buildings/fy_candle_flame.ps");
+	ASSERT_FALSE(candle.empty());
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *max = open(session, table);
+	ASSERT_TRUE(max);
+	std::string said;
+	const std::string converted = convert(*max, said);
+	ASSERT_FALSE(converted.empty()) << said;
+	CDocument *gltf = open(session, converted);
+	ASSERT_TRUE(gltf);
+	ASSERT_EQ(1u, max->particleSystems().size());
+	ASSERT_EQ(1u, gltf->particleSystems().size());
+	const std::string name = NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(gltf->particleSystems()[0].Authored, false));
+	const QString ps = graphics + "/sfx/aaa/" + QString::fromStdString(name);
+	const QString other = graphics + "/sfx/bbb/" + QString::fromStdString(name);
+
+	// what the two documents say of the system: its facts, the words and the marks of its node, the messages of the load; and the file
+	// as it was when each read it, which the watch of the view starts from
+	const auto same = [&]() {
+		const std::string node = toUtf8(max->sceneNode((TSceneNodeId)max->particleSystems()[0].SceneNode)->Name);
+		std::vector<SDocDifference> differences;
+		for (const SDocDifference &d : compareFacts(documentFacts(*max), documentFacts(*gltf)))
+			if (d.Aspect == Particles || d.Aspect == ParticleMessages || ((d.Aspect == NodeText || d.Aspect == NodeHelpers) && d.Subject == node))
+				differences.push_back(d);
+		EXPECT_TRUE(differences.empty()) << differencesText(differences);
+		EXPECT_TRUE(max->particleSystems()[0].Found.Read == gltf->particleSystems()[0].Found.Read) << "the stamps the watch starts from";
+	};
+	const auto node = [&]() { return gltf->sceneNode((TSceneNodeId)gltf->particleSystems()[0].SceneNode); };
+	const auto messages = [&]() {
+		QStringList lines;
+		for (const SProblem &message : gltf->messages())
+			if (message.Text.contains("particle system"))
+				lines << message.Text;
+		return lines;
+	};
+	// a file of the folders read again by both documents, as the watch of the view gives it to them
+	const auto reread = [&](const QString &file) {
+		QStringList maxNotes, gltfNotes;
+		const bool maxRead = max->rereadParticleSystems(QStringList() << file, maxNotes);
+		const bool gltfRead = gltf->rereadParticleSystems(QStringList() << file, gltfNotes);
+		EXPECT_EQ(maxRead, gltfRead);
+		EXPECT_EQ(maxNotes, gltfNotes);
+		return gltfRead;
+	};
+	ASSERT_TRUE(node());
+
+	// no particle folder has the file
+	EXPECT_TRUE(gltf->particleSystems()[0].Found.File.isEmpty());
+	EXPECT_NE(0u, node()->HelperProblems & SceneHelperParticles);
+	EXPECT_TRUE(node()->ExportText.contains("that file is in none of the 2 folders of PsSourceDirectories")) << toUtf8(node()->ExportText);
+	EXPECT_EQ(1, messages().size()) << toUtf8(messages().join("\n"));
+	same();
+
+	// it appears, its system does not load
+	ASSERT_FALSE(writeParticleFile(ps, 2, new NL3D::CTextureFile("r26.tga")).isEmpty());
+	EXPECT_TRUE(reread(ps));
+	EXPECT_TRUE(gltf->particleSystems()[0].SystemError.contains("zones that collide")) << toUtf8(gltf->particleSystems()[0].SystemError);
+	EXPECT_FALSE(particleSystemState(gltf->particleSystems()[0]).Drawn);
+	EXPECT_NE(0u, node()->HelperProblems & SceneHelperParticles);
+	EXPECT_TRUE(node()->ExportText.contains("whose system does not load (")) << toUtf8(node()->ExportText);
+	EXPECT_EQ(1, messages().size()) << toUtf8(messages().join("\n"));
+	same();
+
+	// whole: drawn, nothing said
+	project.write("sfx/aaa/" + name, candle);
+	EXPECT_TRUE(reread(ps));
+	EXPECT_TRUE(particleSystemState(gltf->particleSystems()[0]).Drawn);
+	EXPECT_EQ(0u, node()->HelperProblems & SceneHelperParticles);
+	EXPECT_TRUE(node()->ExportText.contains("the view shows")) << toUtf8(node()->ExportText);
+	EXPECT_TRUE(messages().isEmpty()) << toUtf8(messages().join("\n"));
+	same();
+
+	// broken: the system read last stays drawn, and what the file is now is said
+	project.write("sfx/aaa/" + name, candle.substr(0, candle.size() / 3));
+	EXPECT_FALSE(reread(ps));
+	EXPECT_FALSE(gltf->particleSystems()[0].Stale.isEmpty());
+	EXPECT_TRUE(particleSystemState(gltf->particleSystems()[0]).Drawn);
+	EXPECT_EQ(0u, node()->HelperProblems & SceneHelperParticles);
+	EXPECT_TRUE(node()->ExportText.contains("the view keeps the particle system it read last")) << toUtf8(node()->ExportText);
+	EXPECT_EQ(1, messages().size()) << toUtf8(messages().join("\n"));
+	same();
+
+	// gone, while the other particle folder has a file of its name: that one is read
+	project.write("sfx/bbb/" + name, candle);
+	ASSERT_TRUE(QFile::remove(ps));
+	EXPECT_TRUE(reread(ps));
+	EXPECT_EQ(QDir::cleanPath(other).toLower(), gltf->particleSystems()[0].Found.File.toLower());
+	EXPECT_TRUE(gltf->particleSystems()[0].Stale.isEmpty()) << toUtf8(gltf->particleSystems()[0].Stale);
+	EXPECT_TRUE(messages().isEmpty()) << toUtf8(messages().join("\n"));
+	same();
+
+	// gone: the system read last stays, and the node says the file is no longer on disk
+	ASSERT_TRUE(QFile::remove(other));
+	EXPECT_FALSE(reread(other));
+	EXPECT_TRUE(node()->ExportText.contains("which is no longer on disk")) << toUtf8(node()->ExportText);
+	EXPECT_EQ(1, messages().size()) << toUtf8(messages().join("\n"));
+	same();
+	session.close(gltf);
+	session.close(max);
 }
 
 #endif

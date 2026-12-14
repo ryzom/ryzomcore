@@ -45,6 +45,7 @@
 namespace NL3D {
 class CMaterial;
 class IShape;
+class ITexture;
 }
 
 namespace MTLEDTEST {
@@ -73,6 +74,10 @@ private:
 
 std::string fileText(const std::string &path);
 std::string shapeBytes(NL3D::IShape *shape);
+/// A .ps file of a system of two locateds, the second's plane colliding with the first's particles; the first counts
+/// extraCollisions more zones than collide with it, as a damaged file would hold (its system does not load then), and its
+/// particles take texture. Returns path, empty when the file cannot be written.
+QString writeParticleFile(const QString &path, uint extraCollisions, NL3D::ITexture *texture);
 
 /// The OBJ of two boxes and its materials (Wood with a texture, Stone; Plane uses "wood", a duplicate
 /// of Wood ignoring case when duplicate is set).

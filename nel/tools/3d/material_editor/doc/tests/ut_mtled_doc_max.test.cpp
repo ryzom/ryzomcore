@@ -56,9 +56,6 @@
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/particle_system.h>
 #include <nel/3d/particle_system_shape.h>
-#include <nel/3d/ps_face_look_at.h>
-#include <nel/3d/ps_located.h>
-#include <nel/3d/ps_zone.h>
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/water_shape.h>
@@ -1473,37 +1470,6 @@ public:
 	}
 	NLMISC_DECLARE_CLASS(CUTAllocFailingTexture);
 };
-
-/// A .ps file of a system of two locateds, the second's plane colliding with the first's particles; the first counts
-/// extraCollisions more zones than collide with it, as a damaged file would hold, and its particles take texture
-QString writeParticleFile(const QString &path, uint extraCollisions, NL3D::ITexture *texture)
-{
-	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
-	NL3D::CPSLocated *a = new NL3D::CPSLocated;
-	NL3D::CPSLocated *b = new NL3D::CPSLocated;
-	system->attach(a);
-	system->attach(b);
-	NL3D::CPSZonePlane *zone = new NL3D::CPSZonePlane;
-	b->bind(zone);
-	zone->attachTarget(a);
-	NL3D::CPSFaceLookAt *face = new NL3D::CPSFaceLookAt;
-	a->bind(face);
-	static_cast<NL3D::CPSTexturedParticle *>(face)->setTexture(texture);
-	for (uint k = 0; k < extraCollisions; ++k)
-		a->queryCollisionInfo();
-	NL3D::CParticleSystemShape *shape = new NL3D::CParticleSystemShape;
-	shape->buildFromPS(*system);
-	for (uint k = 0; k < extraCollisions; ++k)
-		a->releaseCollisionInfo();
-	delete system;
-	NLMISC::COFile file;
-	if (!file.open(toUtf8(path)))
-		return QString();
-	NL3D::CShapeStream(shape).serial(file);
-	file.close();
-	delete shape;
-	return path;
-}
 
 } // namespace
 

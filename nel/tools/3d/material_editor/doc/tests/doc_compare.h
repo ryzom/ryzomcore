@@ -79,8 +79,12 @@ const char *const MaterialParams = "material.params";
 const char *const ShapePlace = "shape.place";
 /// The default animation the view plays on it (its tracks) and the materials it animates
 const char *const ShapeAnimation = "shape.animation";
-/// The particle systems the view runs: the node of each, the file it names, the file found of it and where it stands
+/// The particle systems the view runs: the node of each, the file it names, the file found of it, whether the view draws it and why
+/// not (particleSystemState) and where it stands
 const char *const Particles = "particles";
+/// What the load says of them in the Messages tab: the text of each message (its remedy aside, which says where the file of the node
+/// is chosen: in the .max file a glTF of the converter is saved from)
+const char *const ParticleMessages = "particles.messages";
 /// The landscape zones and the cells of the ligo grid
 const char *const Zone = "zone";
 const char *const Ligo = "ligo";

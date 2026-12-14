@@ -410,9 +410,27 @@ void CAssimpBackend::loadNodeProps(const CMeshUtilsScene &scene, SLoadResult &re
 		                                 "Repair it, then open the model again.")
 		                             .arg(fileNameOf(m_SidecarPath));
 	result.NodeProps = m_SavedNodeProps;
-	// a converter's file: what the export makes of the nodes whose objects the file keeps in its outputs, by their rows
+	// a converter's file: what the export makes of the nodes whose objects the file keeps in its outputs, by their rows (the
+	// nodes that place a particle system kept for particleSystemsChanged)
+	m_ParticleNodes.clear();
 	for (size_t i = 0; i < nodes.size() && i < result.SceneNodes.size() && i < result.NodeProps.size(); ++i)
-		describeKeptData(result.SceneNodes[i], nodes[i].ObjectKind, nodes[i].ParticleFile, &result.NodeProps[i]);
+	{
+		SSceneNode &s = result.SceneNodes[i];
+		const SSceneNode described = s.Kind == SceneNodeParticles ? s : SSceneNode();
+		describeKeptData(s, nodes[i].ObjectKind, nodes[i].ParticleFile, &result.NodeProps[i]);
+		keepParticleNode(described, s, nodes[i].ObjectKind, nodes[i].ParticleFile);
+	}
+}
+
+void CAssimpBackend::keepParticleNode(const SSceneNode &described, const SSceneNode &s, const std::string &objectKind, const std::string &particleFile)
+{
+	m_ParticleNodes.erase(s.Id);
+	if (s.Kind != SceneNodeParticles || particleFile.empty() || !(s.Helpers & SceneHelperParticles))
+		return;
+	SParticleNode &node = m_ParticleNodes[s.Id];
+	node.Described = described;
+	node.ObjectKind = objectKind;
+	node.File = particleFile;
 }
 
 const SParticleFileLookup &CAssimpBackend::particleLookup(const std::string &authored) const
@@ -426,6 +444,93 @@ const SParticleFileLookup &CAssimpBackend::particleLookup(const std::string &aut
 	if (!m_ParticleFolders)
 		m_ParticleFolders.reset(new CParticleFiles(m_Context.ParticleFolders ? *m_Context.ParticleFolders : particleFoldersOf(QString(), SWorkspace(), m_Context.Graphics)));
 	return m_ParticleLookups[authored] = lookUpParticleFile(*m_ParticleFolders, authored);
+}
+
+SDocParticleSystem CAssimpBackend::particleSystemNow(const std::string &authored) const
+{
+	// as the document holds it since it told it (particleSystemsChanged), else as the load found its file
+	std::map<std::string, SDocParticleSystem>::const_iterator known = m_ParticleSystemsNow.find(authored);
+	if (known != m_ParticleSystemsNow.end())
+		return known->second;
+	SDocParticleSystem system;
+	system.Authored = authored;
+	system.Found = particleLookup(authored);
+	return system;
+}
+
+std::vector<SProblem> CAssimpBackend::particleMessages() const
+{
+	// the messages the load of the .max file says of its nodes, by the same decision; the remedy that changes the file of the
+	// node says where that is chosen
+	std::vector<SProblem> messages;
+	for (const std::pair<const TSceneNodeId, SParticleNode> &node : m_ParticleNodes)
+	{
+		const SDocParticleSystem system = particleSystemNow(node.second.File);
+		const SParticleSystemState state = particleSystemState(system);
+		const QString &name = node.second.Described.Name;
+		const QString file = fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)));
+		if (system.Found.File.isEmpty() && !system.Found.Uncopied.isEmpty())
+			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), state.Problem),
+			    QString("Put %1 into one of the particle folders, or list its folder '%2' in PsSourceDirectories of a project's directories.py in the "
+			            "build workspace.")
+			        .arg(file, pathInText(QFileInfo(system.Found.Uncopied.first()).absolutePath()))));
+		else if (system.Found.File.isEmpty())
+			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), state.Problem),
+			    QString("Put %1 into one of those folders, or give the node a .ps file of this project in its .max file and save that as glTF "
+			            "again.")
+			        .arg(file)));
+		else if (!state.Problem.isEmpty())
+			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': its particle system is '%2', %3.").arg(name, pathInText(system.Found.File), state.Problem),
+			    QFileInfo(system.Found.File).isFile()
+			        ? QString("Save it again from the particle editor (Object Viewer).")
+			        : QString("Put the file back, or give the node another .ps file in its .max file and save that as glTF again.")));
+		if (!system.Found.Others.isEmpty())
+		{
+			QStringList others;
+			for (const QString &other : system.Found.Others)
+				others << QString("'%1'").arg(pathInText(other));
+			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': several files of the particle folders are named %2: '%3' and %4. %5 The view shows '%3', of the folder listed "
+			            "first.")
+			        .arg(name, file, pathInText(system.Found.File), others.join(", "), particleCopiesText(*m_ParticleFolders, system.Found)),
+			    QString("Keep one file named %1 in the particle folders.").arg(file)));
+		}
+	}
+	return messages;
+}
+
+bool CAssimpBackend::particleSystemsChanged(const CDocument &document, const std::vector<SDocParticleSystem> &systems, SRebuildResult &result)
+{
+	if (!m_NelSource || m_ParticleNodes.empty())
+		return false;
+	// the systems as the document holds them now: what the export makes of their nodes follows, as at a rebuild of the nodes
+	// (the markers and the Export lines of the nodes that place one, of which those that changed are given)
+	m_ParticleSystemsNow.clear();
+	for (const SDocParticleSystem &system : systems)
+		m_ParticleSystemsNow[system.Authored] = system;
+	for (const std::pair<const TSceneNodeId, SParticleNode> &node : m_ParticleNodes)
+	{
+		SSceneNode now = node.second.Described;
+		describeKeptData(now, node.second.ObjectKind, node.second.File, document.nodeProps(node.first));
+		const SSceneNode *had = document.sceneNode(node.first);
+		if (!had || (had->ExportText == now.ExportText && had->Helpers == now.Helpers && had->HelperProblems == now.HelperProblems))
+			continue;
+		result.SceneNodes.push_back(now);
+		result.HelpersChanged = result.HelpersChanged || had->Helpers != now.Helpers || had->HelperProblems != now.HelperProblems;
+	}
+	// and what the load says of them
+	const std::vector<SProblem> said = particleMessages();
+	if (said != m_ParticleMessages)
+	{
+		result.MessagesChanged = true;
+		result.MessagesReplaced = m_ParticleMessages;
+		result.Messages = said;
+		m_ParticleMessages = said;
+	}
+	return !result.SceneNodes.empty() || result.MessagesChanged;
 }
 
 void CAssimpBackend::describeKeptData(SSceneNode &s, const std::string &objectKind, const std::string &particleFile, const CNodePropValues *rows) const
@@ -502,21 +607,23 @@ void CAssimpBackend::describeKeptData(SSceneNode &s, const std::string &objectKi
 		else
 		{
 			// what an instance group writes of it, the shape the game finds by its name (the file without its folders,
-			// MAXSCENE::instanceShapeName), and the file the view shows, as of the .max file
-			const SParticleFileLookup &found = particleLookup(particleFile);
+			// MAXSCENE::instanceShapeName), and the file the view shows, as the state of the system decides, as of the .max file
+			const SDocParticleSystem system = particleSystemNow(particleFile);
+			const SParticleFileLookup &found = system.Found;
+			const SParticleSystemState state = particleSystemState(system);
 			QString words = QString("a particle system of '%1', which an instance group places as an instance of the shape '%2'")
 			                    .arg(fromUtf8(particleFile), fromUtf8(NLMISC::CFile::getFilename(particleFile)));
 			if (found.File.isEmpty())
-				words += QString(": that file is %1").arg(found.Problem);
-			else if (!found.Problem.isEmpty())
-				words += QString(": that file is '%1', %2").arg(pathInText(found.File), found.Problem);
+				words += QString(": that file is %1").arg(state.Problem);
+			else if (!state.Problem.isEmpty())
+				words += QString(": that file is '%1', %2").arg(pathInText(found.File), state.Problem);
 			else
 				words += QString(": the view shows '%1'%2")
 				             .arg(pathInText(found.File),
 				                 found.Others.isEmpty() ? QString() : QString(" (the first of %1 files of that name in the particle folders)").arg(found.Others.size() + 1));
 			what << words;
 			s.Helpers |= SceneHelperParticles;
-			if (!found.Problem.isEmpty() || found.File.isEmpty())
+			if (!state.Drawn)
 				s.HelperProblems |= SceneHelperParticles;
 		}
 	}
@@ -1326,7 +1433,9 @@ TRebuildOutcome CAssimpBackend::tryRebuild(const CDocument &document, const SReb
 		{
 			SSceneNode now;
 			describeNode(scene, i, docShape, converted, now, &converter);
+			const SSceneNode described = now.Kind == SceneNodeParticles ? now : SSceneNode();
 			describeKeptData(now, scene.nodes()[i].ObjectKind, scene.nodes()[i].ParticleFile, document.nodeProps(now.Id));
+			keepParticleNode(described, now, scene.nodes()[i].ObjectKind, scene.nodes()[i].ParticleFile);
 			const SSceneNode *had = document.sceneNode(now.Id);
 			if (!had)
 				continue;

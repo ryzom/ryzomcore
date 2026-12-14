@@ -27,9 +27,11 @@
 
 #include <QAction>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QMenu>
 #include <QProcess>
+#include <QSaveFile>
 
 #include <gtest/gtest.h>
 
@@ -44,6 +46,7 @@
 #include "doc/scene_export.h"
 #include "doc/scene_node.h"
 #include "integration_support.h"
+#include "ui/dependency_watcher.h"
 #include "ui/edit_interfaces.h"
 #include "ui/main_window.h"
 #include "ui/session_controller.h"
@@ -221,6 +224,118 @@ TEST(CUTMtledGltfView, TheParticleSystemsOfAConvertedFileAreThoseOfItsMaxFile)
 	// (the building places one system the view reads)
 	EXPECT_EQ(1, std::count_if(max.begin(), max.end(), [](const std::string &l) { return l.compare(0, 10, "system of ") == 0; }));
 	EXPECT_EQ(max, converted);
+}
+
+// A table whose .ps file is gone when the glTF the converter made of it is opened: the view watches for the file of its name in the
+// particle folders, as for the .max file, and once the file appears it draws the system, its node no longer has the problem mark and
+// View > Show counts no system it does not draw
+TEST(CUTMtledGltfView, TheParticleSystemOfAConvertedFileNotFoundAtTheOpeningIsDrawnWhenItsFileAppears)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const char *file = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	QString said;
+	const QString gltf = convertShown(f, said);
+	ASSERT_FALSE(gltf.isEmpty()) << said.toStdString();
+	const QString ps = f.Project.file("sfx/buildings/fy_candle_flame.ps");
+	QFile in(ps);
+	ASSERT_TRUE(in.open(QIODevice::ReadOnly)) << ps.toStdString();
+	const QByteArray bytes = in.readAll();
+	in.close();
+	ASSERT_TRUE(QFile::remove(ps));
+	ASSERT_TRUE(f.openFile(gltf, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	ASSERT_EQ(NLMTLDOC::DocumentAssimp, doc->kind());
+	ASSERT_EQ(1u, doc->particleSystems().size());
+	ASSERT_TRUE(doc->particleSystems()[0].Found.File.isEmpty());
+	const quint32 node = doc->particleSystems()[0].SceneNode;
+	const quint32 view = HelperViewNodeBase + node;
+	CSceneBinding *binding = f.controller()->scene();
+	EXPECT_NE(0u, doc->sceneNode(node)->HelperProblems & NLMTLDOC::SceneHelperParticles);
+	EXPECT_EQ(0u, binding->particleInstance(view));
+	EXPECT_TRUE(f.window()->showAction(ShowParticles)->text().endsWith("(1, 1 not drawn)")) << f.window()->showAction(ShowParticles)->text().toStdString();
+	CDependencyWatcher *watcher = f.controller()->dependencies();
+	ASSERT_TRUE(waitUntil([&]() { return watcher->files().contains(QDir::cleanPath(ps), Qt::CaseInsensitive); }, 5000)) << "the .ps file is not watched for";
+
+	QFile out(ps);
+	ASSERT_TRUE(out.open(QIODevice::WriteOnly));
+	ASSERT_EQ(bytes.size(), out.write(bytes));
+	out.close();
+	ASSERT_TRUE(waitUntil([&]() { return doc->particleSystems()[0].Revision > 0; }, 5000)) << "the .ps file that appeared was not read";
+	f.settle(200);
+	EXPECT_EQ(QDir::cleanPath(ps).toLower(), doc->particleSystems()[0].Found.File.toLower());
+	EXPECT_EQ(0u, doc->sceneNode(node)->HelperProblems & NLMTLDOC::SceneHelperParticles) << "the problem mark goes";
+	EXPECT_TRUE(doc->sceneNode(node)->ExportText.contains("the view shows")) << doc->sceneNode(node)->ExportText.toStdString();
+	EXPECT_TRUE(f.window()->showAction(ShowParticles)->text().endsWith("(1)")) << f.window()->showAction(ShowParticles)->text().toStdString();
+	EXPECT_NE(0u, binding->particleInstance(view));
+	EXPECT_TRUE(binding->isParticleSystemDrawn(view));
+}
+
+// The .ps file of a table written after the load of the glTF the converter made of the table read it and before the watch of the view
+// started (as the scene becomes open, before the view's files are listed for the watch) is taken, as for the .max file: the view keeps
+// the system it read and says the file does not load; written whole again, it is read
+TEST(CUTMtledGltfView, TheParticleSystemOfAConvertedFileWrittenAsTheSceneOpensIsTaken)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const char *file = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	QString said;
+	const QString gltf = convertShown(f, said);
+	ASSERT_FALSE(gltf.isEmpty()) << said.toStdString();
+	const QString ps = f.Project.file("sfx/buildings/fy_candle_flame.ps");
+	QFile in(ps);
+	ASSERT_TRUE(in.open(QIODevice::ReadOnly)) << ps.toStdString();
+	const QByteArray bytes = in.readAll();
+	in.close();
+	// written to another file and renamed over it, as a save does
+	const auto replace = [&ps](const QByteArray &with) {
+		QSaveFile out(ps);
+		if (!out.open(QIODevice::WriteOnly))
+			return false;
+		out.write(with);
+		return out.commit();
+	};
+	// written broken as the glTF's scene becomes open, in the same turn of the event loop
+	bool written = false;
+	QObject context;
+	QObject::connect(f.controller(), &CSessionController::sceneChanged, &context, [&]() {
+		NLMTLDOC::CDocument *doc = f.document();
+		if (!written && f.controller()->sceneState() == CSessionController::SceneOpen && doc && doc->kind() == NLMTLDOC::DocumentAssimp)
+			written = replace(bytes.left(bytes.size() / 3));
+	});
+	ASSERT_TRUE(f.openFile(gltf, error)) << error.toStdString();
+	ASSERT_TRUE(written);
+	NLMTLDOC::CDocument *doc = f.document();
+	ASSERT_EQ(NLMTLDOC::DocumentAssimp, doc->kind());
+	ASSERT_EQ(1u, doc->particleSystems().size());
+	ASSERT_EQ(0, QDir::cleanPath(ps).compare(doc->particleSystems()[0].Found.File, Qt::CaseInsensitive)) << doc->particleSystems()[0].Found.File.toStdString();
+	ASSERT_TRUE(doc->particleSystems()[0].Found.Shape) << "the load read the file whole";
+	ASSERT_TRUE(waitUntil([&]() { return !doc->particleSystems()[0].Stale.isEmpty(); }, 5000)) << "the file written before the watch started was not taken";
+	EXPECT_TRUE(doc->particleSystems()[0].Stale.startsWith("does not load")) << doc->particleSystems()[0].Stale.toStdString();
+	const NLMTLDOC::SSceneNode *node = doc->sceneNode(doc->particleSystems()[0].SceneNode);
+	ASSERT_TRUE(node);
+	EXPECT_TRUE(node->ExportText.contains("the view keeps the particle system it read last")) << node->ExportText.toStdString();
+	EXPECT_TRUE(f.window()->errorText().contains("keeps the particle system it read last")) << f.window()->errorText().toStdString();
+
+	ASSERT_TRUE(replace(bytes));
+	ASSERT_TRUE(waitUntil([&]() { return doc->particleSystems()[0].Revision == 1; }, 5000)) << "the file written whole again was not read";
+	EXPECT_TRUE(doc->particleSystems()[0].Stale.isEmpty());
+	EXPECT_TRUE(doc->sceneNode(doc->particleSystems()[0].SceneNode)->ExportText.contains("the view shows"))
+	    << doc->sceneNode(doc->particleSystems()[0].SceneNode)->ExportText.toStdString();
 }
 
 // A skinned character piece: the view of the glTF the converter makes of its .max file draws the shapes the export builds, skinned

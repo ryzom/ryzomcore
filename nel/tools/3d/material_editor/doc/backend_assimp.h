@@ -93,6 +93,9 @@ public:
 	{
 		return m_NelSource ? (uint32)SceneHelperLodLevel | (m_ConverterLayout >= NLGLTF::NodeStateLayout ? (uint32)SceneHelperParticles : 0u) : 0u;
 	}
+	/// A glTF of the converter: the nodes that place the particle systems say them as the document holds them now, and so do
+	/// the messages of the load, as the .max backend says them of the nodes of the .max file (particleSystemState).
+	bool particleSystemsChanged(const CDocument &document, const std::vector<SDocParticleSystem> &systems, SRebuildResult &result) override;
 	bool load(const SLoadContext &context, SLoadResult &result) override;
 	uint32 refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const override;
 	void meshCarries(bool &crop, bool &placement) const override;
@@ -516,14 +519,35 @@ private:
 	/// of the notes of the rows: m_KeptOutputsChangedBy, m_KeptOutputs). objectKind: what the converter says the
 	/// object of the node was (CMeshUtilsNode::ObjectKind); particleFile: the file a particle system names
 	/// (CMeshUtilsNode::ParticleFile), whose system the view runs where it finds the file, as for the .max file, with the
-	/// marker of Particle Systems (the problem mark where it does not). Another node, and a node that says something
-	/// already, is left as it is.
+	/// marker of Particle Systems (the problem mark where the view draws none: particleSystemState of the system as the
+	/// document holds it now). Another node, and a node that says something already, is left as it is.
 	void describeKeptData(SSceneNode &s, const std::string &objectKind, const std::string &particleFile, const CNodePropValues *rows) const;
-	/// The particle folders of the project and what was found of each file a particle system names, as the .max backend
-	/// finds them (lookUpParticleFile), listed at the first particle system a load meets.
+	/// The particle folders of the project (those of the load's context, as the .max backend takes them) and what was found of
+	/// each file a particle system names (lookUpParticleFile), listed at the first particle system a load meets.
 	mutable std::unique_ptr<CParticleFiles> m_ParticleFolders;
 	mutable std::map<std::string, SParticleFileLookup> m_ParticleLookups;
 	const SParticleFileLookup &particleLookup(const std::string &authored) const;
+	/// The particle systems as the document holds them now (particleSystemsChanged), by the string the file stores; and the
+	/// system of a string as the document holds it, else as the load found its file.
+	std::map<std::string, SDocParticleSystem> m_ParticleSystemsNow;
+	SDocParticleSystem particleSystemNow(const std::string &authored) const;
+	/// A node of a glTF of the converter that places the particle system of a file: the node as describeNode said it, before
+	/// describeKeptData says its system, what the converter says its object was and the file; by the id of the node. The load
+	/// and each rebuild of the nodes keep them (keepParticleNode), particleSystemsChanged says them again.
+	struct SParticleNode
+	{
+		SSceneNode Described;
+		std::string ObjectKind;
+		std::string File;
+	};
+	std::map<TSceneNodeId, SParticleNode> m_ParticleNodes;
+	/// Keeps the node s as an SParticleNode when describeKeptData said it places the particle system of a file (described: the
+	/// node as describeNode said it), else forgets the node of its id.
+	void keepParticleNode(const SSceneNode &described, const SSceneNode &s, const std::string &objectKind, const std::string &particleFile);
+	/// What the load says of the particle systems of the nodes (not found, not loaded, several files of a name), as they are
+	/// now, as the load of the .max file says it of its nodes; and what it said last.
+	std::vector<SProblem> particleMessages() const;
+	std::vector<SProblem> m_ParticleMessages;
 	/// What the extras of the nodes of a converter's file say of the shape process, per node of the file.
 	void convertedWords(std::vector<std::string> &converted, std::vector<SProblem> *messages) const;
 };

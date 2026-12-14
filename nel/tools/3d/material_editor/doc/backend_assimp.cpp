@@ -1082,6 +1082,11 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_DiskMaterials.clear();
 	m_ImportToLoaded.clear();
 	m_FileOnlyMaterials.clear();
+	m_ParticleFolders.reset();
+	m_ParticleLookups.clear();
+	m_ParticleSystemsNow.clear();
+	m_ParticleNodes.clear();
+	m_ParticleMessages.clear();
 	result = SLoadResult();
 	result.SidecarPath = fromUtf8(m_SidecarPath);
 	result.Files << context.Path;
@@ -1545,41 +1550,19 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 			        .arg(m_ConverterLayout),
 			    "Save the .max file as glTF again."));
 		// The particle systems the nodes place, each where the import places its node (the instance group export places its
-		// instance where the node is), with what was found of its file, said with the load as of a .max file
-		for (size_t i = 0; i < scene.nodes().size() && i < result.SceneNodes.size(); ++i)
+		// instance where the node is), with what was found of its file, said with the load as of a .max file (the nodes that
+		// place one: loadNodeProps)
+		for (const std::pair<const TSceneNodeId, SParticleNode> &node : m_ParticleNodes)
 		{
-			const SSceneNode &s = result.SceneNodes[i];
-			const std::string &file = scene.nodes()[i].ParticleFile;
-			if (!(s.Helpers & SceneHelperParticles) || file.empty())
-				continue;
 			SDocParticleSystem system;
-			system.SceneNode = s.Id;
-			system.Authored = file;
-			system.Found = particleLookup(file);
-			system.Matrix = scene.nodes()[i].WorldMatrix;
+			system.SceneNode = node.first;
+			system.Authored = node.second.File;
+			system.Found = particleLookup(node.second.File);
+			system.Matrix = scene.nodes()[node.first - 1].WorldMatrix;
 			result.ParticleSystems.push_back(system);
-			const QString name = s.Name;
-			const QString fileName = fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(file, false)));
-			if (system.Found.File.isEmpty())
-				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-				    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(file), system.Found.Problem),
-				    QString("Put %1 into one of those folders, or give the node a .ps file of this project in its .max file.").arg(fileName)));
-			else if (!system.Found.Problem.isEmpty())
-				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-				    QString("Node '%1': its particle system is '%2', %3.").arg(name, pathInText(system.Found.File), system.Found.Problem),
-				    QString("Save it again from the particle editor (Object Viewer).")));
-			if (!system.Found.Others.isEmpty())
-			{
-				QStringList others;
-				for (const QString &other : system.Found.Others)
-					others << QString("'%1'").arg(pathInText(other));
-				result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-				    QString("Node '%1': several files of the particle folders are named %2: '%3' and %4. The ps process copies them into one folder of the "
-				            "game data, where one replaces the others; the view shows the first, '%3'.")
-				        .arg(name, fileName, pathInText(system.Found.File), others.join(", ")),
-				    QString("Keep one file named %1 below graphics/sfx.").arg(fileName)));
-			}
 		}
+		m_ParticleMessages = particleMessages();
+		result.Messages.insert(result.Messages.end(), m_ParticleMessages.begin(), m_ParticleMessages.end());
 		result.Ok = true;
 		return true;
 	}

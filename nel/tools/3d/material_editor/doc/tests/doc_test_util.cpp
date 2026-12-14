@@ -34,7 +34,13 @@
 #include <QThread>
 
 #include <nel/misc/common.h>
+#include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
+#include <nel/3d/particle_system.h>
+#include <nel/3d/particle_system_shape.h>
+#include <nel/3d/ps_face_look_at.h>
+#include <nel/3d/ps_located.h>
+#include <nel/3d/ps_zone.h>
 #include <nel/3d/shape.h>
 
 #include <cstdlib>
@@ -83,6 +89,35 @@ std::string shapeBytes(NL3D::IShape *shape)
 	NL3D::CShapeStream stream(shape);
 	stream.serial(s);
 	return std::string((const char *)s.buffer(), (size_t)s.length());
+}
+
+QString writeParticleFile(const QString &path, uint extraCollisions, NL3D::ITexture *texture)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *a = new NL3D::CPSLocated;
+	NL3D::CPSLocated *b = new NL3D::CPSLocated;
+	system->attach(a);
+	system->attach(b);
+	NL3D::CPSZonePlane *zone = new NL3D::CPSZonePlane;
+	b->bind(zone);
+	zone->attachTarget(a);
+	NL3D::CPSFaceLookAt *face = new NL3D::CPSFaceLookAt;
+	a->bind(face);
+	static_cast<NL3D::CPSTexturedParticle *>(face)->setTexture(texture);
+	for (uint k = 0; k < extraCollisions; ++k)
+		a->queryCollisionInfo();
+	NL3D::CParticleSystemShape *shape = new NL3D::CParticleSystemShape;
+	shape->buildFromPS(*system);
+	for (uint k = 0; k < extraCollisions; ++k)
+		a->releaseCollisionInfo();
+	delete system;
+	NLMISC::COFile file;
+	if (!file.open(path.toUtf8().constData()))
+		return QString();
+	NL3D::CShapeStream(shape).serial(file);
+	file.close();
+	delete shape;
+	return path;
 }
 
 std::string objText(bool duplicate)

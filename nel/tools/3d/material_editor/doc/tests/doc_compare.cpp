@@ -402,9 +402,16 @@ TDocFacts documentFacts(CDocument &document)
 	}
 
 	for (const SDocParticleSystem &system : document.particleSystems())
+	{
+		// whether the view draws it and why not, as the one decision says it
+		const SParticleSystemState state = particleSystemState(system);
 		put(facts, DocAspect::Particles, nodeName(system.SceneNode),
 		    system.Authored + " found=" + NLMISC::toLowerAscii(NLMISC::CFile::getFilename(toUtf8(system.Found.File))) + (system.Found.Shape ? " read" : "")
-		        + (system.Found.Problem.isEmpty() ? "" : " problem=" + toUtf8(system.Found.Problem)) + " at " + matrixText(system.Matrix));
+		        + (state.Drawn ? " drawn" : " not drawn") + (state.Problem.isEmpty() ? "" : " problem=" + toUtf8(state.Problem)) + " at " + matrixText(system.Matrix));
+	}
+	for (const SProblem &message : document.messages())
+		if (message.Source == ProblemLoad && message.Text.startsWith("Node '") && (message.Text.contains("particle system") || message.Text.contains("particle folders")))
+			put(facts, DocAspect::ParticleMessages, toUtf8(message.Text), "said");
 
 	for (size_t s = 0; s < document.shapes().size(); ++s)
 	{
