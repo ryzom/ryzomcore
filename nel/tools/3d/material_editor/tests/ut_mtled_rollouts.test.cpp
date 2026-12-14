@@ -622,6 +622,43 @@ TEST(CUTMtledRollouts, textureSlotFlows)
 	EXPECT_FALSE(r->rollout(CMaterialRollouts::RolloutMultiBitmap)->isVisibleTo(&f.Panel));
 }
 
+// A coordinate of a placement with keys is greyed, and the reason says whether View > Play Animation moves it: only
+// where the material exports its texture matrix, on a node that exports its animated materials
+TEST(CUTMtledRollouts, anAnimatedCoordinateSaysWhetherPlayMovesIt)
+{
+	CPanelFixture f;
+	CMaterialParams moving = newMaterialParams("moving");
+	moving.Version = ScriptVersion14;
+	moving.Slots[0].Enabled = true;
+	moving.Slots[0].Kind = TexMapBitmap;
+	moving.Slots[0].File = "a.png";
+	moving.Slots[0].Tracks[TexMatUOffset].Keys.push_back(CTrackKey(0, 0.f));
+	moving.Slots[0].Tracks[TexMatUOffset].Keys.push_back(CTrackKey(4800, 1.f));
+	moving.bExportTextureMatrix = true;
+	CMaterialParams still = moving;
+	still.Name = "still";
+	still.bExportTextureMatrix = false;
+	const TMaterialId movingId = f.Document.addMaterial(moving);
+	const TMaterialId stillId = f.Document.addMaterial(still);
+
+	f.select(movingId);
+	QWidget *offset = f.field<QWidget>(0, TexFieldUOffset);
+	ASSERT_TRUE(offset);
+	EXPECT_FALSE(offset->isEnabled());
+	EXPECT_TRUE(offset->toolTip().startsWith("U Offset is animated in the file (2 keys): View > Play Animation plays it on a node that exports its animated "
+	                                         "materials (Export animated materials, and in a .max file Allow automatic animation)"))
+	    << offset->toolTip().toStdString();
+
+	f.select(stillId);
+	offset = f.field<QWidget>(0, TexFieldUOffset);
+	ASSERT_TRUE(offset);
+	EXPECT_FALSE(offset->isEnabled());
+	EXPECT_TRUE(offset->toolTip().startsWith("U Offset is animated in the file (2 keys), but the material exports no texture matrix: View > Play Animation "
+	                                         "does not move it, nor does the game"))
+	    << offset->toolTip().toStdString();
+	EXPECT_FALSE(offset->toolTip().contains("plays it")) << offset->toolTip().toStdString();
+}
+
 TEST(CUTMtledRollouts, aReadOnlyStandardMaterialSaysItsReasonOnce)
 {
 	CPanelFixture f;

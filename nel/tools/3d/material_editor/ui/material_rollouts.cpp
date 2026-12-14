@@ -1595,8 +1595,20 @@ void CMaterialRollouts::updateEnabled()
 			if (coord >= 0 && !texture.Tracks[coord].Keys.empty())
 			{
 				enabled = false;
-				reason = QString("%1 is animated in the file (%2 keys): View > Play Animation plays it; its keys cannot be edited here.")
-				             .arg(fromStd(NLMTL::texFieldInfo(binding.Key.Field).Label), QString::number(texture.Tracks[coord].Keys.size()));
+				// the default animation of a node (in a .max file one with Allow automatic animation) has the tracks of a
+				// material only where the material exports its texture matrix (SHAPEANIM::buildNodeAnim, the assimp backend's
+				// buildAnimation), and only for a node that exports its animated materials: without the matrix nothing of it
+				// plays, in the view as in the game
+				const QString field = fromStd(NLMTL::texFieldInfo(binding.Key.Field).Label);
+				const QString keys = QString::number(texture.Tracks[coord].Keys.size());
+				if (params.Kind == NLMTL::MaterialNel && params.bExportTextureMatrix)
+					reason = QString("%1 is animated in the file (%2 keys): View > Play Animation plays it on a node that exports its animated materials "
+					                 "(Export animated materials, and in a .max file Allow automatic animation); its keys cannot be edited here.")
+					             .arg(field, keys);
+				else
+					reason = QString("%1 is animated in the file (%2 keys), but the material exports no texture matrix: View > Play Animation does not move "
+					                 "it, nor does the game; its keys cannot be edited here.")
+					             .arg(field, keys);
 			}
 		}
 		else
