@@ -226,11 +226,12 @@ void localPRS(PIPELINE::MAX::BUILTIN::INode *node, TKeyValue keyValue, SLocalPRS
 // The matrix of a Look At node, as the Look At controller of the modelling program makes it for the settings of every Look At
 // of the graphics folders (axis Z, not flipped: the controller of target cameras, lights and tape measures): the node at eye,
 // its -Z axis toward target, its X axis level (the world's Z axis crossed with its Z axis; the world's X axis when it looks
-// straight up or down), turned about its Z axis by the roll (X toward Y), the scale of its scale controller first: S * Rz *
-// R for row vectors. The rotation and the scale of the father do not enter (the father places only the eye). Checked against
-// the program's matrices of the test scene's target camera and target lights (one tilted, two looking straight down, no roll);
-// the sense of the roll, the order of the scale and the case of a node looking straight up are unconfirmed. False, out
-// untouched, when the target is at the eye.
+// straight up or down), its Y axis Z crossed with X, turned about its Z axis by the roll (X toward Y), the scale of its scale
+// controller first: S * Rz * R for row vectors. The rotation and the scale of the father do not enter (the father places only
+// the eye). Confirmed by the program's matrices of the test scene's target camera and target lights and of the probe P_lookat
+// (rolled, scaled, under a turned and under a scaled father, straight up and down and near it, a tape measure): bit for bit
+// on every node without a father, a few float steps off under a father (the arithmetic of the program's evaluation there is
+// not known). False, out untouched, when the target is at the eye.
 bool lookAtMatrix(const MAXMATH::Point3M &eye, const MAXMATH::Point3M &target, float roll, const MAXMATH::ScaleValueM &scale, MAXMATH::Matrix3M &out);
 
 // The value of the controller of a part, in the mode, for the callers that hold the controller and no node. The gaps the

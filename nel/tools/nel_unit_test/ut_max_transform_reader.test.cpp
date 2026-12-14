@@ -644,6 +644,133 @@ TEST(CUTMaxTransformReader, TheLookAtNodesOfTheTestSceneArePlacedAsTheProgramPla
 	freeLoaded(lm);
 }
 
+namespace {
+
+/// A Look At node of the probe P_lookat, each float as its bits: the position of its controller, the place of its target, its
+/// roll (radians, as its roll controller stores it), its scale, and the node matrix the modelling program listed (the rows X,
+/// Y, Z and the position)
+struct SProbeNode
+{
+	const char *Node;
+	uint32 Pos[3];
+	uint32 Target[3];
+	uint32 Roll;
+	uint32 Scale[3];
+	uint32 Program[12];
+};
+
+MAXMATH::Point3M pointOf(const uint32 *bits)
+{
+	const MAXMATH::Point3M p = { fromBits(bits[0]), fromBits(bits[1]), fromBits(bits[2]) };
+	return p;
+}
+
+MAXMATH::ScaleValueM scaleOf(const uint32 *bits)
+{
+	MAXMATH::ScaleValueM s;
+	s.s = pointOf(bits);
+	s.q.x = s.q.y = s.q.z = 0.0f;
+	s.q.w = 1.0f;
+	return s;
+}
+
+MAXMATH::Matrix3M matrixOf(const uint32 *bits)
+{
+	MAXMATH::Matrix3M m;
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 3; ++j)
+			m.m[i][j] = fromBits(bits[i * 3 + j]);
+	return m;
+}
+
+} // namespace
+
+// The Look At nodes without a father of the probe P_lookat, which asked the modelling program for the matrices of target
+// cameras rolled (0.5, -0.5 and 2 degrees), scaled (2, 1, 0.5) and both, looking straight up and down, 1.1e-5 and 5.4e-4 of
+// the length off the vertical both ways, rolled while looking straight up, of a tape measure, of nodes looking at a target
+// under a turned father, and of the axis Z of a Look At given to a teapot (A_upNode takes its target, unturned, as the up
+// node): bit for bit as it listed them. Before, Y was the cross product of Z and X in float, a float step off in 18 floats of
+// 11 of these nodes (the roll carries it into X).
+TEST(CUTMaxTransformReader, TheLookAtNodesOfTheProbeArePlacedAsTheProgramPlacesThem)
+{
+	const SProbeNode nodes[] = {
+		{ "R_roll0", { 0x00000000, 0x00000000, 0x40a00000 }, { 0x41200000, 0x40a00000, 0x3f800000 }, 0x00000000, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3ee4f92e, 0xbf64f92e, 0x00000000, 0x3e9a43a8, 0x3e1a43a8, 0x3f7109b7, 0xbf579745, 0xbed79745, 0x3eac7904, 0x00000000, 0x00000000, 0x40a00000 } },
+		{ "R_rollP", { 0x41a00000, 0x00000000, 0x40a00000 }, { 0x41f00000, 0x40a00000, 0x3f800000 }, 0x3c0efa35, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3ee64f92, 0xbf64a0ca, 0x3c069e89, 0x3e9842a1, 0x3e224040, 0x3f71075d, 0xbf579745, 0xbed79745, 0x3eac7904, 0x41a00000, 0x00000000, 0x40a00000 } },
+		{ "R_rollN", { 0x42200000, 0x00000000, 0x40a00000 }, { 0x42480000, 0x40a00000, 0x3f800000 }, 0xbc0efa35, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3ee39e52, 0xbf654d1a, 0xbc069e89, 0x3e9c41ad, 0x3e12440e, 0x3f71075d, 0xbf579745, 0xbed79745, 0x3eac7904, 0x42200000, 0x00000000, 0x40a00000 } },
+		{ "R_roll2", { 0x42700000, 0x00000000, 0x40a00000 }, { 0x428c0000, 0x40a00000, 0x3f800000 }, 0x3d0efa35, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3eea37b6, 0xbf637cea, 0x3d0697f9, 0x3e922de3, 0x3e3a2270, 0x3f70e420, 0xbf579745, 0xbed79745, 0x3eac7904, 0x42700000, 0x00000000, 0x40a00000 } },
+		{ "S_scale", { 0x00000000, 0x00000000, 0x40a00000 }, { 0x41200000, 0x40a00000, 0x3f800000 }, 0x00000000, { 0x40000000, 0x3f800000, 0x3f000000 },
+		    { 0x3f64f92e, 0xbfe4f92e, 0x00000000, 0x3e9a43a8, 0x3e1a43a8, 0x3f7109b7, 0xbed79745, 0xbe579745, 0x3e2c7904, 0x00000000, 0x00000000, 0x40a00000 } },
+		{ "S_scaleRoll", { 0x41a00000, 0x00000000, 0x40a00000 }, { 0x41f00000, 0x40a00000, 0x3f800000 }, 0x3c0efa35, { 0x40000000, 0x3f800000, 0x3f000000 },
+		    { 0x3f664f92, 0xbfe4a0ca, 0x3c869e89, 0x3e9842a1, 0x3e224040, 0x3f71075d, 0xbed79745, 0xbe579745, 0x3e2c7904, 0x41a00000, 0x00000000, 0x40a00000 } },
+		{ "P_targetUnder", { 0x42c80000, 0x00000000, 0x40a00000 }, { 0x42dc0001, 0x40a00004, 0x3f800000 }, 0x00000000, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3ee4f929, 0xbf64f92f, 0x00000000, 0x3e9a43a3, 0x3e1a439f, 0x3f7109b8, 0xbf579747, 0xbed79741, 0x3eac78fd, 0x42c80000, 0x00000000, 0x40a00000 } },
+		{ "U_up", { 0x00000000, 0x00000000, 0x00000000 }, { 0x00000000, 0x00000000, 0x41200000 }, 0x00000000, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3f800000, 0x00000000, 0x00000000, 0x00000000, 0xbf800000, 0x00000000, 0x00000000, 0x00000000, 0xbf800000, 0x00000000, 0x00000000, 0x00000000 } },
+		{ "U_down", { 0x41200000, 0x00000000, 0x41200000 }, { 0x41200000, 0x00000000, 0x00000000 }, 0x00000000, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3f800000, 0x00000000, 0x00000000, 0x00000000, 0x3f800000, 0x00000000, 0x00000000, 0x00000000, 0x3f800000, 0x41200000, 0x00000000, 0x41200000 } },
+		{ "U_nearDown", { 0x41a00000, 0x00000000, 0x41200000 }, { 0x41a00034, 0x3851b717, 0x00000000 }, 0x00000000, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3ee67aeb, 0xbf649859, 0x00000000, 0x3f649859, 0x3ee67aeb, 0x373a5943, 0xb7266666, 0xb6a7c5ac, 0x3f800000, 0x41a00000, 0x00000000, 0x41200000 } },
+		{ "U_nearUp", { 0x41f00000, 0x00000000, 0x00000000 }, { 0x41f00034, 0x3851b717, 0x41200000 }, 0x00000000, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3ee67aeb, 0xbf649859, 0x00000000, 0xbf649859, 0xbee67aeb, 0x373a5943, 0xb7266666, 0xb6a7c5ac, 0xbf800000, 0x41f00000, 0x00000000, 0x00000000 } },
+		{ "U_upRoll", { 0x42200000, 0x00000000, 0x00000000 }, { 0x42200000, 0x00000000, 0x41200000 }, 0x3c0efa35, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3f7ffd81, 0xbc0ef9be, 0x00000000, 0xbc0ef9be, 0xbf7ffd81, 0x00000000, 0x00000000, 0x00000000, 0xbf800000, 0x42200000, 0x00000000, 0x00000000 } },
+		{ "U_nearDown2", { 0x42480000, 0x00000000, 0x41200000 }, { 0x4248051f, 0x3b03126f, 0x00000000 }, 0x00000000, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3ebe1df6, 0xbf6db271, 0x00000000, 0x3f6db26e, 0x3ebe1df4, 0x3a0d31e1, 0xba031998, 0xb951b716, 0x3f7ffffe, 0x42480000, 0x00000000, 0x41200000 } },
+		{ "U_nearUp2", { 0x42700000, 0x00000000, 0x00000000 }, { 0x4270051f, 0x3b03126f, 0x41200000 }, 0x00000000, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3ebe1df6, 0xbf6db271, 0x00000000, 0xbf6db26e, 0xbebe1df4, 0x3a0d31e1, 0xba031998, 0xb951b716, 0xbf7ffffe, 0x42700000, 0x00000000, 0x00000000 } },
+		{ "A_default", { 0x00000000, 0x41a00000, 0x40a00000 }, { 0x41200000, 0x40a00000, 0x3f800000 }, 0x00000000, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0xbf550140, 0xbf0e00d5, 0x00000000, 0x3df613b7, 0xbe388eca, 0x3f79ec07, 0xbf0aa1bc, 0x3f4ff29a, 0x3e5dcf93, 0x00000000, 0x41a00000, 0x40a00000 } },
+		{ "A_z", { 0x00000000, 0x42a00000, 0x40a00000 }, { 0x41200000, 0x40a00000, 0x3f800000 }, 0x00000000, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0xbf7dc11d, 0xbe0755ed, 0x00000000, 0x3be4a0a2, 0xbd565698, 0x3f7fa49d, 0xbe07259d, 0x3f7d6687, 0x3d583c2f, 0x00000000, 0x42a00000, 0x40a00000 } },
+		{ "A_upNode", { 0x00000000, 0x430c0000, 0x40a00000 }, { 0x41200000, 0x40a00000, 0x3f800000 }, 0x00000000, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0xbf7f4cf1, 0xbd974a0a, 0x00000000, 0x3b0efd81, 0xbcf14bca, 0x3f7fe368, 0xbd973924, 0x3f7f306d, 0x3cf1f507, 0x00000000, 0x430c0000, 0x40a00000 } },
+		{ "T_tape", { 0x00000000, 0x00000000, 0x40a00000 }, { 0x41200000, 0x40a00000, 0x3f800000 }, 0x00000000, { 0x3f800000, 0x3f800000, 0x3f800000 },
+		    { 0x3ee4f92e, 0xbf64f92e, 0x00000000, 0x3e9a43a8, 0x3e1a43a8, 0x3f7109b7, 0xbf579745, 0xbed79745, 0x3eac7904, 0x00000000, 0x00000000, 0x40a00000 } },
+	};
+	for (const SProbeNode &n : nodes)
+	{
+		MAXMATH::Matrix3M tm = MAXMATH::Matrix3M::identity();
+		ASSERT_TRUE(MAXSCENE::lookAtMatrix(pointOf(n.Pos), pointOf(n.Target), fromBits(n.Roll), scaleOf(n.Scale), tm)) << n.Node;
+		EXPECT_EQ(matrixText(tm), matrixText(matrixOf(n.Program))) << n.Node;
+	}
+}
+
+// The two nodes of the probe P_lookat under a father, a Dummy turned 40 degrees about (1, 0.3, 0.2) and one turned 25 degrees
+// about (0.2, 1, 0) and scaled (1, 2, 0.5), their scale controllers holding 0.9999998 after the link: the eye placed by the
+// father (as getNodeTM places it) and the rule of the nodes without a father give the program's matrices within 1.5e-7 in the
+// rows and 2e-6 in the position (a few float steps: the arithmetic of the program's evaluation under a father is not known)
+TEST(CUTMaxTransformReader, TheLookAtNodesOfTheProbeUnderAFatherArePlacedWithinAFewFloatSteps)
+{
+	struct SFathered
+	{
+		SProbeNode Node;
+		uint32 Father[12];
+	};
+	const SFathered nodes[] = {
+		{ { "P_underTurned", { 0x402576a4, 0x408f4f28, 0x4056c145 }, { 0x41400000, 0x40c00000, 0x3f800000 }, 0x00000000, { 0x3f7ffffd, 0x3f7ffffc, 0x3f7fffff },
+		      { 0x3ecff160, 0xbf69ef8b, 0xb2800000, 0x3eb00df6, 0x3e1c7e2f, 0x3f6d2f44, 0xbf58bdf8, 0xbec0a8dc, 0x3ec0a8d8, 0x403ffffe, 0x40000001, 0x409ffffe } },
+		    { 0x3f791c15, 0x3e3b712a, 0xbe0f5b66, 0xbd70f21c, 0x3f48e0a8, 0x3f1dfaac, 0x3e642926, 0xbf179e6f, 0x3f463a3b, 0x00000000, 0x00000000, 0x00000000 } },
+		{ { "P_underScaled", { 0xc073e2e0, 0x3fd72d64, 0x4252a2f8 }, { 0x42780000, 0x40c00000, 0x3f800000 }, 0x00000000, { 0x3f7fffff, 0x3f7fffff, 0x3f7fffff },
+		      { 0x3ecff15d, 0xbf69ef8e, 0x00000000, 0x3eb00dfa, 0x3e1c7e30, 0x3f6d2f45, 0xbf58bdf9, 0xbec0a8d9, 0x3ec0a8dd, 0x42540000, 0x40000006, 0x40a00000 } },
+		    { 0x3f68eff3, 0x3c9399ee, 0xbed42db8, 0x3d1399ee, 0x3fff13d7, 0x3e29be2d, 0x3e542db7, 0xbd29be2d, 0x3ee803c8, 0x4235fb76, 0x3f66a084, 0xc1a5c3b8 } },
+	};
+	for (const SFathered &f : nodes)
+	{
+		const SProbeNode &n = f.Node;
+		const MAXMATH::Point3M eye = MAXMATH::transformPoint(pointOf(n.Pos), matrixOf(f.Father));
+		MAXMATH::Matrix3M tm = MAXMATH::Matrix3M::identity();
+		ASSERT_TRUE(MAXSCENE::lookAtMatrix(eye, pointOf(n.Target), fromBits(n.Roll), scaleOf(n.Scale), tm)) << n.Node;
+		const MAXMATH::Matrix3M program = matrixOf(n.Program);
+		for (int i = 0; i < 4; ++i)
+			for (int j = 0; j < 3; ++j)
+				EXPECT_NEAR(tm.m[i][j], program.m[i][j], i < 3 ? 1.5e-7 : 2.0e-6) << n.Node << " row " << i << " column " << j;
+	}
+}
+
 // The settings of the Look At controller of the test scene's camera are those of every Look At of the graphics folders
 // (axis 2, no flip). With another axis, which the reader does not evaluate, the node is placed by its position and its scale
 // (1 for this camera), and the gap says which setting it holds; the roll is not composed then.
@@ -714,8 +841,8 @@ bool graphicsFile(const std::string &path, std::string &file, std::string &skip)
 } // namespace
 
 // A target spot rolled by 2.126 radians about its look axis, which is tilted 27 degrees from the vertical: its -Z axis looks
-// at its target and its X axis is turned from the level axis by the roll, X toward Y (the sense of the roll is
-// unconfirmed: no output of the reference export holds the rotation of a rolled node). Before, the node was placed
+// at its target and its X axis is turned from the level axis by the roll, X toward Y (the sense the probe P_lookat's rolled
+// cameras confirm; no output of the reference export holds the rotation of a rolled node). Before, the node was placed
 // unturned.
 TEST(CUTMaxTransformReader, ARolledLookAtTurnsAboutItsLookAxis)
 {
@@ -747,9 +874,9 @@ TEST(CUTMaxTransformReader, ARolledLookAtTurnsAboutItsLookAxis)
 
 // A target spot of a ligo brick whose Look At scale mirrors it (-1, 1, 1, on an axis system turned about X) and whose roll
 // is 2.35 radians: the scale is composed, so the node's matrix is mirrored (its determinant -1) while its -Z axis still looks
-// at the target. The reader puts the scale first, as in a Position/Rotation/Scale controller; this test does not tell the
-// order of the scale and the roll, which is unconfirmed: the mirror and the look axis hold whichever comes first. Before, the
-// scale of a Look At node was left out.
+// at the target. The reader puts the scale first, as in a Position/Rotation/Scale controller (the order the probe P_lookat's
+// rolled and scaled camera confirms); this test does not tell the order of the scale and the roll: the mirror and the look
+// axis hold whichever comes first. Before, the scale of a Look At node was left out.
 TEST(CUTMaxTransformReader, AMirroredLookAtKeepsItsScale)
 {
 	std::string file, skip;
@@ -836,8 +963,8 @@ TEST(CUTMaxTransformReader, ALookAtWhoseRotationIsNotEvaluatedKeepsItsScaleAsThe
 
 // A target spot of a ligo brick under a Dummy turned -90 degrees about X, its target under the same Dummy: the father places
 // the eye, the spot looks at the target's place in the world, its X axis level in the world (the up axis is the world's Z
-// axis, not the father's: unconfirmed, as for the roll), and the father's rotation does not enter otherwise. Before, the
-// spot had the father's rotation.
+// axis, not the father's, as the probe P_lookat's camera under a turned father confirms), and the father's rotation does not
+// enter otherwise. Before, the spot had the father's rotation.
 TEST(CUTMaxTransformReader, ALookAtUnderATurnedFatherLooksAtItsTargetLevelInTheWorld)
 {
 	std::string file, skip;

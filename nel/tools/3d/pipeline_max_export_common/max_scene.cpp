@@ -552,8 +552,10 @@ bool lookAtMatrix(const Point3M &eye, const Point3M &target, float roll, const S
 	z.y = (float)(d[1] / len);
 	z.z = (float)(d[2] / len);
 	// The X axis is level: the world's Z axis crossed with the Z axis (written out, so that the signs of the zeros are the
-	// program's: its target camera has X = (1, 0, -0)). Looking straight down, the program gives the world's X axis
-	// (the test scene's two target lights above their targets); looking straight up is taken alike (unconfirmed).
+	// program's: its target camera has X = (1, 0, -0)). Looking straight up or down, the program gives the world's X axis
+	// (the test scene's two target lights above their targets, the probe P_lookat's nodes straight above and below their
+	// targets); 1.1e-5 of the length off the vertical, it still gives the level axis of the tilt, so only a level axis of
+	// length 0 is taken as vertical (the probe reaches no closer).
 	const float upX = 0.0f, upY = 0.0f, upZ = 1.0f;
 	const float c[3] = { upY * z.z - upZ * z.y, upZ * z.x - upX * z.z, upX * z.y - upY * z.x };
 	const double clen = sqrt((double)c[0] * c[0] + (double)c[1] * c[1] + (double)c[2] * c[2]);
@@ -570,11 +572,14 @@ bool lookAtMatrix(const Point3M &eye, const Point3M &target, float roll, const S
 		x.y = (float)(c[1] / clen);
 		x.z = (float)(c[2] / clen);
 	}
-	// Y = Z crossed with X
+	// Y = Z crossed with X, its length taken and divided by in double as for X: so the probe P_lookat's Y rows are the
+	// program's bit for bit, where the cross product alone is a float step off in 7 of its 13 unrolled nodes
+	const float yc[3] = { z.y * x.z - z.z * x.y, z.z * x.x - z.x * x.z, z.x * x.y - z.y * x.x };
+	const double ylen = sqrt((double)yc[0] * yc[0] + (double)yc[1] * yc[1] + (double)yc[2] * yc[2]);
 	Point3M y;
-	y.x = z.y * x.z - z.z * x.y;
-	y.y = z.z * x.x - z.x * x.z;
-	y.z = z.x * x.y - z.y * x.x;
+	y.x = (float)(yc[0] / ylen);
+	y.y = (float)(yc[1] / ylen);
+	y.z = (float)(yc[2] / ylen);
 	Matrix3M m = Matrix3M::identity();
 	m.m[0][0] = x.x;
 	m.m[0][1] = x.y;
@@ -585,10 +590,11 @@ bool lookAtMatrix(const Point3M &eye, const Point3M &target, float roll, const S
 	m.m[2][0] = z.x;
 	m.m[2][1] = z.y;
 	m.m[2][2] = z.z;
-	// the roll turns the node about its own Z axis (a rotation of its local frame: the roll before the look)
+	// the roll turns the node about its own Z axis (a rotation of its local frame: the roll before the look), X toward Y for a
+	// positive roll; the scale of the node comes first, as in a Position/Rotation/Scale controller: S * Rz * R, as the probe
+	// P_lookat's rolled and scaled nodes have it (Rz * S * R is 0.008 off on the one both rolled and scaled)
 	if (roll != 0.0f)
 		m = rotateAxisM3(Matrix3M::identity(), 2, roll) * m;
-	// the scale of the node comes first, as in a Position/Rotation/Scale controller
 	const bool scaled = scale.s.x != 1.0f || scale.s.y != 1.0f || scale.s.z != 1.0f;
 	if (scaled)
 		m = stretchM3(scale) * m;
