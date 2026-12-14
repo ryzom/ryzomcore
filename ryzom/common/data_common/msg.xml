@@ -1,5 +1,5 @@
 <client_messages_description>
-  <!-- deployed_signature content="ec77d8b78e8be83d1bf0a92f027fe942" md5="b820fd606f07032eee6b01fdb2006d7f" (what this file says, and the MD5 of the file as it is deployed: CGenericXmlMsgHeaderManager::findDeployedSignature) -->
+  <!-- deployed_signature content="0ceadd4c686739650b1963a595402b10" md5="78770af261a458d8f2b187497a140a2b" (what this file says, and the MD5 of the file as it is deployed: CGenericXmlMsgHeaderManager::findDeployedSignature) -->
   <!-- stream_class:
     The classes of messages that the frontend sends on QUIC streams instead of in the datagrams, to the clients of
     protocol level ryzomcore/4.2. Each class is one stream, in this order, of which a client allows 16. A branch or a
@@ -121,6 +121,8 @@
     <leaf name="DYN_STRING" description="system send a dyn string to the client system chat: $u32" />
     <leaf name="DYN_STRING_GROUP" description="system send a dyn string to the client gived group chat: $u32 $u16" />
     <leaf name="AFK_TXT" sendto="IOS" format="uc" description="the client sets an afk custom text" />
+    <leaf name="CHAT_TRANSLATION" description="server sends the translation of a chat line to the client" />
+    <leaf name="CHAT_TRANSLATION_SETTINGS" sendto="IOS" description="the client sends its translation settings: on/off, target language, opt-out languages (sent by the /translation command; the later GUI sends the same message)" />
   </branch>
   <branch name="STUN">
     <leaf name="STUN" />

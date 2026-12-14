@@ -30,6 +30,7 @@
 
 #include "server_share/chat_translation_provider.h"
 #include "chat_translator.h"
+#include "game_share/chat_translation.h"
 
 using namespace TRANSLATION;
 
@@ -367,6 +368,22 @@ TEST(ChatTranslationProvider, OpenAIUnsupportedTargetIsSkipped)
 	EXPECT_EQ(result.Reason, CResult::Unsupported);
 	EXPECT_EQ(transport.Calls, 0);
 	provider.release();
+}
+
+//-----------------------------------------------
+//	chatTextHash (game_share): frozen values, so a build host cannot drift the matching key
+//-----------------------------------------------
+
+TEST(ChatTranslationHash, FrozenValues)
+{
+	EXPECT_EQ(chatTextHash(std::string("")), 14695981039346656037ULL);
+	EXPECT_EQ(chatTextHash(std::string("Hello, world!")), 4094109891673226228ULL);
+	EXPECT_EQ(chatTextHash(std::string("WTS {no_bubble} now")), 5036306800652687051ULL);
+
+	ucstring unicode;
+	unicode.fromUtf8("Bonjour le monde");
+	EXPECT_EQ(chatTextHash(unicode), 14538794171787802450ULL);
+	EXPECT_EQ(chatTextHash(unicode), chatTextHash(std::string("Bonjour le monde")));
 }
 
 //-----------------------------------------------
