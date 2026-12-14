@@ -311,14 +311,11 @@ struct CNodeFace
 typedef NL3D::CQuadGrid<CNodeFace> TNodeFaceQG;
 
 /** Append faces from a node tree to the given quadgrid
+  * The faces are taken with the modifiers of each node as they are when this runs: with their skin, or in their bind
+  * pose when the caller disabled the skins of the scene (applyInterfaceToMeshBuild)
   */ 
 static void AddNodeToQuadGrid(const NLMISC::CAABBox &delimiter, TNodeFaceQG &destQuadGrid, INode &node, TimeValue time)
 {	 
-	// The faces of a node are taken without its skin, as the mesh of the node that is exported is (its skin is disabled
-	// by then, and is left alone here): the normals of a seam are those of the bind pose of the nodes around it, whatever
-	// pose the scene has at the time of the export
-	bool skinDisabled = CExportNel::disableEnabledSkinModifier(node);
-
 	CAABBox nodeBBox;
 	if (CExportNel::buildMeshAABBox(node, nodeBBox, time))
 	{
@@ -377,10 +374,6 @@ static void AddNodeToQuadGrid(const NLMISC::CAABBox &delimiter, TNodeFaceQG &des
 			}
 		}
 	}
-
-	// The skin this call disabled is enabled again
-	if (skinDisabled)
-		CExportNel::enableSkinModifier(node, true);
 
 	// deals with sons
 	for(sint k = 0; k < node.NumberOfChildren(); ++k)
@@ -736,7 +729,19 @@ void CExportNel::applyInterfaceToMeshBuild(INode &node, CMesh::CMeshBuild &mbuil
 	}
 	else
 	{
-		::ApplyMeshInterfacesUsingSceneNormals(*CExportNel::getRootNode(), meshInterface, mbuild, toWorldMat, threshold, time);
+		// The faces of the scene are taken in the pose of the mesh that is exported. A mesh in its bind pose (its skin
+		// disabled by the caller for a skinned export, or no skin on it) takes them in the bind pose, as the headless
+		// exporters do: the skins of the scene are disabled once for the sweeps of all the interfaces, and the ones
+		// disabled here are enabled again when this block ends, also on an exception; a skin that is disabled already is
+		// left as it is. A mesh whose skin is enabled keeps its deformation in the export (a mesh of a scene or an instance
+		// group, the view, a skin without a skeleton root): the faces of the scene are taken as they are, in the one pose
+		// the scene has at the time of the export.
+		INode *rootNode = CExportNel::getRootNode();
+		CSkinsDisabled sceneSkins;
+		Modifier *skin = getSkinModifier(node);
+		if (!skin || !skin->IsEnabled())
+			sceneSkins.disableTree(*rootNode);
+		::ApplyMeshInterfacesUsingSceneNormals(*rootNode, meshInterface, mbuild, toWorldMat, threshold, time);
 	}	
 }
 

@@ -1273,20 +1273,58 @@ void CExportNel::enableSkinModifier (INode& node, bool enable)
 
 // ***************************************************************************
 
-bool CExportNel::disableEnabledSkinModifier (INode& node)
+Modifier* CExportNel::getSkinModifier (INode& node)
 {
-	// The modifier enableSkinModifier takes: the skin modifier, else the physique modifier
-	Modifier* skin=getModifier (&node, SKIN_CLASSID);
+	// The modifier enableSkinModifier takes: the skin modifier, else the physique modifier, looked for in the derived
+	// objects without an evaluation, so that a node without either costs no evaluation
+	Modifier* skin=findModifier (&node, SKIN_CLASSID);
 	if (!skin)
-		skin=getModifier (&node, PHYSIQUE_CLASS_ID);
+		skin=findModifier (&node, PHYSIQUE_CLASS_ID);
 
-	// Enabled ?
-	if (skin && skin->IsEnabled ())
-	{
-		skin->DisableMod ();
-		return true;
-	}
-	return false;
+	// getModifier's rule, which evaluates the node at time 0: the same nodes have none as for getModifier
+	if (skin && !canHaveModifier (&node))
+		return NULL;
+	return skin;
+}
+
+// ***************************************************************************
+
+CSkinsDisabled::CSkinsDisabled ()
+{
+}
+
+// ***************************************************************************
+
+CSkinsDisabled::~CSkinsDisabled ()
+{
+	// In the reverse order of the disables
+	for (std::vector<Modifier*>::reverse_iterator it=m_Disabled.rbegin (); it!=m_Disabled.rend (); ++it)
+		(*it)->EnableMod ();
+}
+
+// ***************************************************************************
+
+bool CSkinsDisabled::disable (INode& node)
+{
+	Modifier* skin=CExportNel::getSkinModifier (node);
+
+	// None, or disabled already (by the user, by the caller, or here through another node it is instanced on)
+	if (!skin || !skin->IsEnabled ())
+		return false;
+
+	// Kept first, so that a modifier is never disabled without the destructor knowing it
+	m_Disabled.push_back (skin);
+	skin->DisableMod ();
+	return true;
+}
+
+// ***************************************************************************
+
+void CSkinsDisabled::disableTree (INode& node)
+{
+	disable (node);
+	for (sint k=0; k<node.NumberOfChildren (); ++k)
+		disableTree (*node.GetChildNode (k));
 }
 
 // ***************************************************************************

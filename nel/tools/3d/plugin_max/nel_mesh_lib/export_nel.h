@@ -505,9 +505,9 @@ public:
 	// Enable / disable the skin modifier
 	static void						enableSkinModifier (INode& node, bool enable);
 
-	// Disable the skin modifier of the node (the one enableSkinModifier takes) when the node has one that is enabled.
-	// Returns true when it disabled it: enableSkinModifier (node, true) then enables it again.
-	static bool						disableEnabledSkinModifier (INode& node);
+	// The skin modifier of the node, else its physique modifier: the one enableSkinModifier takes, NULL for the nodes
+	// getModifier finds none on. The node is evaluated (canHaveModifier) only when its derived objects hold one.
+	static Modifier*				getSkinModifier (INode& node);
 
 	/// return true if the bone must unherit his father scale. Special cases for biped, biped father etc...
 	bool							getNELUnHeritFatherScale(INode &node);
@@ -632,6 +632,14 @@ public:
 
 	// Get the first modifier in the pipeline of a node by its class identifier
 	static Modifier*				getModifier (INode* pNode, Class_ID modCID);
+
+	// getModifier's rule: false for a node whose pipeline gives an object that is neither a geometry nor a light, which
+	// has no modifier for getModifier. Evaluates the node at time 0.
+	static bool						canHaveModifier (INode* pNode);
+
+	// The first modifier of the class in the derived objects of a node, as getModifier walks them, without evaluating
+	// the node: canHaveModifier is not checked
+	static Modifier*				findModifier (INode* pNode, Class_ID modCID);
 
 	// Get the ambient value
 	NLMISC::CRGBA					getAmbientColor (TimeValue time);
@@ -1104,6 +1112,33 @@ private:
 
 	// Animated controllers that gave no track, as "class of owner (value)", in the order they were met
 	std::vector<std::string>		_UnexportedAnimations;
+};
+
+/** Skin modifiers disabled for the life of the object, so that the meshes they deform are evaluated in their bind pose.
+  * Only a skin modifier that is enabled is disabled, and kept: the destructor enables again the ones this object
+  * disabled, also when an exception leaves the scope. A skin modifier that was disabled before stays as it is.
+  */
+class CSkinsDisabled
+{
+public:
+	CSkinsDisabled();
+
+	/// Enables again the skin modifiers this object disabled
+	~CSkinsDisabled();
+
+	/// Disables the skin modifier of the node (CExportNel::getSkinModifier) when it is enabled. True when this did.
+	bool							disable (INode& node);
+
+	/// Disables the skin modifiers of the node and of all the nodes below it
+	void							disableTree (INode& node);
+
+private:
+	// The modifiers this object disabled, a modifier instanced on several nodes once
+	std::vector<Modifier*>			m_Disabled;
+
+	// Not copied: two objects would enable the same modifiers
+	CSkinsDisabled (const CSkinsDisabled&);
+	CSkinsDisabled& operator= (const CSkinsDisabled&);
 };
 
 /** replacment for sprintf scanf (because of localisation in max)

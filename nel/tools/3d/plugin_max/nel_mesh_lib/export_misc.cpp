@@ -470,16 +470,37 @@ bool CExportNel::getValueByNameUsingParamBlock2 (Animatable& node, const char* s
 // Get the first modifier in the pipeline of a node by its class identifier
 Modifier* CExportNel::getModifier (INode* pNode, Class_ID modCID)
 {
-	Object* pObj = pNode->GetObjectRef();
-
-	if (!pObj)
+	if (!pNode->GetObjectRef())
 		return NULL;
 
+	if (!canHaveModifier (pNode))
+		return NULL;
+
+	return findModifier (pNode, modCID);
+}
+
+// --------------------------------------------------
+
+// getModifier's rule, for which it evaluates the node at time 0: a node whose pipeline gives an object that is neither
+// a geometry nor a light (a shape, a helper, a camera) has no modifier for it; a pipeline that gives no object is not
+// refused
+bool CExportNel::canHaveModifier (INode* pNode)
+{
 	ObjectState os = pNode->EvalWorldState(0);
 	if (os.obj && (os.obj->SuperClassID() != GEOMOBJECT_CLASS_ID) && (os.obj->SuperClassID() != LIGHT_CLASS_ID) )
 	{
-		return NULL;
+		return false;
 	}
+	return true;
+}
+
+// --------------------------------------------------
+
+// The first modifier of the class in the derived objects of a node, as getModifier walks them, without its evaluation
+// of the node and without its rule (canHaveModifier)
+Modifier* CExportNel::findModifier (INode* pNode, Class_ID modCID)
+{
+	Object* pObj = pNode->GetObjectRef();
 
 	// For all derived objects (can be > 1)
 	while (pObj && (pObj->SuperClassID() == GEN_DERIVOB_CLASS_ID))
