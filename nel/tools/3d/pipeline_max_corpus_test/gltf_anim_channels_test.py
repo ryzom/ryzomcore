@@ -9,7 +9,7 @@ authoritative; this view is lossy by design. Asserted on one real clip fixture:
      (no long-way slerp flips)
 """
 
-import json, os, shutil, struct, subprocess, sys
+import json, os, shutil, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import shape_corpus
@@ -38,7 +38,7 @@ def main():
         print("SKIP: pipeline_max_export_gltf not built: no %s" % gltf_bin)
         return SKIP_CODE
 
-    out = "/tmp/gltf_anim_channels_test.%d" % os.getpid()
+    out = os.path.join(tempfile.gettempdir(), "gltf_anim_channels_test.%d" % os.getpid())
     os.makedirs(out, exist_ok=True)
     fails = []
 

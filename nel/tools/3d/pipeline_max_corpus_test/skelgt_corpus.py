@@ -16,7 +16,7 @@ the dump's NODE lines (which include PRS markers, footsteps and nubs — not onl
 Self-skips (exit 77) when ~/skel_gt or the binaries aren't present.
 """
 
-import argparse, collections, math, os, subprocess, sys
+import argparse, collections, math, os, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 from skel_corpus import enumerate_corpus, is_git_lfs_stub, SKIP_CODE, EXE
@@ -116,7 +116,7 @@ def main():
     errors = sorted(b for b, v in gt.items() if v is None)
     print(f"legacy GT: {len(bases)} dumped files ({len(errors)} load errors in Max: {', '.join(errors[:5])}{'...' if len(errors) > 5 else ''})")
 
-    tmp = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"skelgt.{os.getpid()}")
+    tmp = os.path.join(tempfile.gettempdir(), f"skelgt.{os.getpid()}")
     agg = dict(files=0, files_ok=0, bones=0, pos_exact=0, pos_close=0, rot_exact=0, rot_close=0,
                pos_err=0.0, rot_err=0.0, missing=0)
     worst = []

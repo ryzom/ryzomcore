@@ -16,7 +16,7 @@ Fixture: one skinned character .max exported by pipeline_max_export_gltf. Assert
   4. the biped rig is not degenerate: a known biped bone has a non-identity local TRS
 """
 
-import json, os, shutil, struct, subprocess, sys
+import json, os, shutil, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import shape_corpus
@@ -70,7 +70,7 @@ def main():
         print("SKIP: pipeline_max_export_gltf not built: no %s" % gltf_bin)
         return SKIP_CODE
 
-    out = "/tmp/gltf_skins_test.%d" % os.getpid()
+    out = os.path.join(tempfile.gettempdir(), "gltf_skins_test.%d" % os.getpid())
     os.makedirs(out, exist_ok=True)
     fails = []
 

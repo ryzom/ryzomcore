@@ -20,7 +20,7 @@ build_gamedata processes/shape/1_export.py drives), and runs test tiers:
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, os, re, subprocess, sys, collections
+import argparse, os, re, subprocess, sys, collections, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import anim_corpus  # same-directory .anim reader (parsed comparison of the material animations)
@@ -131,7 +131,7 @@ def main():
     ap.add_argument("--workspace", default=DEF_WORKSPACE)
     ap.add_argument("--ref", default=DEF_REF)
     ap.add_argument("--bin", default=DEF_BIN)
-    ap.add_argument("--out", default="/tmp/shape_corpus_out.%d" % os.getpid())
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "shape_corpus_out.%d" % os.getpid()))
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
@@ -197,11 +197,12 @@ def main():
         if not is_ole(path):
             res["stub"] = True
             return res
+        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
         if args.t1:
-            r = subprocess.run([corpus_bin, path], capture_output=True)
+            r = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), path], capture_output=True)
             res["t1"] = r.returncode == 0
         if args.t2:
-            r = subprocess.run([corpus_bin, "--parse", path], capture_output=True)
+            r = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), "--parse", path], capture_output=True)
             res["t2"] = r.returncode == 0
         if args.t3:
             flat = proj.replace("/", "_")

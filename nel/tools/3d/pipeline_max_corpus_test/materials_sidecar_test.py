@@ -18,7 +18,7 @@ Asserted behaviors:
   6. nel-extras input + --materials -> sidecar ignored with a warning, exact import proceeds
 """
 
-import argparse, json, os, shutil, subprocess, sys
+import argparse, json, os, shutil, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import shape_corpus  # same-directory corpus defaults
@@ -50,7 +50,7 @@ def main():
             print("SKIP: %s not built: no %s" % (os.path.basename(b), b))
             return SKIP_CODE
 
-    out = "/tmp/materials_sidecar_test.%d" % os.getpid()
+    out = os.path.join(tempfile.gettempdir(), "materials_sidecar_test.%d" % os.getpid())
     os.makedirs(out, exist_ok=True)
     fails = []
 

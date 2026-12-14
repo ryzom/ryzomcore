@@ -18,7 +18,7 @@ sit slightly under the observed totals so a moved workspace fails loud, a grown 
 all). Self-skips (exit 77) when the asset workspaces aren't present.
 """
 
-import argparse, concurrent.futures, os, subprocess, sys, re
+import argparse, concurrent.futures, os, subprocess, sys, re, tempfile
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -81,7 +81,9 @@ def main():
 
     def run(p):
         try:
-            r = subprocess.run([binp, "--pm-modify-save-test", p], capture_output=True, text=True, timeout=900)
+            # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
+            r = subprocess.run([binp, "--temp-dir", tempfile.gettempdir(), "--pm-modify-save-test", p],
+                               capture_output=True, text=True, timeout=900)
         except subprocess.TimeoutExpired:
             return (p, None, "", "TIMEOUT")
         return (p, r.returncode, r.stdout, r.stderr)

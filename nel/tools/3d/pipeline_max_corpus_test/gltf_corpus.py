@@ -24,7 +24,7 @@ happen fails the run, so the list stays true.
 Tools: shape, gltf, mesh_export, ig, anim, zone, swt, pacs_prim, veget, clod, cmb, skel.
 """
 
-import argparse, os, shutil, subprocess, sys, collections
+import argparse, os, shutil, subprocess, sys, collections, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import shape_corpus  # same-directory corpus enumeration + helpers
@@ -53,7 +53,7 @@ def main():
     ap.add_argument("--graphics", default=shape_corpus.DEF_GRAPHICS)
     ap.add_argument("--workspace", default=shape_corpus.DEF_WORKSPACE)
     ap.add_argument("--bin", default=shape_corpus.DEF_BIN)
-    ap.add_argument("--out", default="/tmp/gltf_corpus_out.%d" % os.getpid())
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "gltf_corpus_out.%d" % os.getpid()))
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("--project", default=None, help="substring filter on the project")
     ap.add_argument("--keep-diff", action="store_true",

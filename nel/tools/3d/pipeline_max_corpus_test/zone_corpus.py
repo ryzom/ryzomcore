@@ -35,7 +35,7 @@ Known budgeted deviations (see pipeline_max_design.md section 10h):
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, collections, concurrent.futures, os, struct, subprocess, sys
+import argparse, collections, concurrent.futures, os, struct, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
@@ -236,7 +236,8 @@ def brick_names(base):
 
 
 def run_t1t2(args, path, parse):
-    cmd = [os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)]
+    # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
+    cmd = [os.path.join(args.bin, "pipeline_max_corpus_test" + EXE), "--temp-dir", tempfile.gettempdir()]
     if parse:
         cmd.append("--parse")
     cmd.append(path)
@@ -305,7 +306,7 @@ def main():
     ap.add_argument("--graphics", default=DEF_GRAPHICS)
     ap.add_argument("--ref", default=DEF_REF)
     ap.add_argument("--bin", default=DEF_BIN)
-    ap.add_argument("--workdir", default="/tmp/pipeline_max_zone_corpus.%d" % os.getpid())
+    ap.add_argument("--workdir", default=os.path.join(tempfile.gettempdir(), "pipeline_max_zone_corpus.%d" % os.getpid()))
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")

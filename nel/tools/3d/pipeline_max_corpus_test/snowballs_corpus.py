@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 HOME = os.path.expanduser("~")
@@ -118,7 +119,7 @@ def main():
     ap.add_argument("--bin-dir", default=None, help="directory with pipeline_max_* tools")
     ap.add_argument("--src", default=SRC)
     ap.add_argument("--ref", default=REF)
-    ap.add_argument("--out", default="/tmp/snowballs_corpus_out")
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "snowballs_corpus_out"))
     ap.add_argument("--jobs", "-j", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--skip-t12", action="store_true")
     ap.add_argument("--skip-zone", action="store_true")
@@ -156,7 +157,8 @@ def main():
         ok = fail = 0
         fails = []
         def one_t12(path):
-            rc, out = run([corpus, "--parse", path])
+            # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
+            rc, out = run([corpus, "--temp-dir", tempfile.gettempdir(), "--parse", path])
             return path, rc, out
         with ThreadPoolExecutor(max_workers=args.jobs) as ex:
             futs = [ex.submit(one_t12, p) for p in maxes]

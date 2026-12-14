@@ -29,7 +29,7 @@ non-biped by scanning for the "Biped Object" UTF-16 marker, filters git-lfs stub
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, os, re, struct, subprocess, sys, collections, bisect, math, shutil
+import argparse, os, re, struct, subprocess, sys, collections, bisect, math, shutil, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 SKIP_CODE = 77
@@ -461,7 +461,8 @@ def process_one(args, corpus_test, export_anim, out_dir, item):
     res["kind"] = kind
 
     if args.t1 or args.t2:
-        cmd = [corpus_test, full]
+        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
+        cmd = [corpus_test, "--temp-dir", tempfile.gettempdir(), full]
         if args.t2: cmd.insert(1, "--parse")
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         summary = r.stdout.strip()
@@ -521,7 +522,7 @@ def run_tests(args, files):
         print(f"SKIP: missing binary {export_anim} (build it first)")
         sys.exit(SKIP_CODE)
 
-    out_dir = args.output or "/tmp/pipeline_max_anim_corpus.%d" % os.getpid()
+    out_dir = args.output or os.path.join(tempfile.gettempdir(), "pipeline_max_anim_corpus.%d" % os.getpid())
     if args.t3:
         os.makedirs(os.path.join(out_dir, "export"), exist_ok=True)
 

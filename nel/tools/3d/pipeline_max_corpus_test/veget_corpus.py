@@ -23,7 +23,7 @@ byte-identity present on the primes_racines sample, float-noise diffs on jungle.
 buckets are the interesting output.
 """
 
-import argparse, os, re, subprocess, sys, collections
+import argparse, os, re, subprocess, sys, collections, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
@@ -59,7 +59,7 @@ def main():
     ap.add_argument("--graphics", default=os.path.expanduser("~/ryzomcore_graphics"))
     ap.add_argument("--ref", default=os.path.expanduser("~/pipeline_export"))
     ap.add_argument("--bin", default=os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin"))
-    ap.add_argument("--out", default="/tmp/veget_corpus_out.%d" % os.getpid())
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "veget_corpus_out.%d" % os.getpid()))
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
@@ -105,11 +105,12 @@ def main():
         if not is_ole(path):
             res["stub"] = True
             return res
+        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
         if args.t1:
-            r = subprocess.run([corpus_bin, path], capture_output=True)
+            r = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), path], capture_output=True)
             res["t1"] = r.returncode == 0
         if args.t2:
-            r = subprocess.run([corpus_bin, "--parse", path], capture_output=True)
+            r = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), "--parse", path], capture_output=True)
             res["t2"] = r.returncode == 0
         if args.t3:
             # Per-FILE outdir: the old shared per-eco outdir with before/after dir-listing

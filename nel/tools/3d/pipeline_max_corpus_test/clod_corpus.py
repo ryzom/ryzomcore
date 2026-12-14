@@ -30,7 +30,7 @@ below) + 6 residual. The 6 are the shape-shared Max-closed-source accumulation t
 chaotic-sign cancellation vert on sagass_selle), all codegen-stable under VS2008/x87.
 """
 
-import argparse, os, struct, subprocess, sys
+import argparse, os, struct, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
@@ -189,7 +189,7 @@ def main():
     ap.add_argument("--graphics", default=os.path.expanduser("~/ryzomcore_graphics"))
     ap.add_argument("--ref", default=os.path.expanduser("~/pipeline_export"))
     ap.add_argument("--bin", default=os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin"))
-    ap.add_argument("--out", default="/tmp/clod_corpus_out.%d" % os.getpid())
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "clod_corpus_out.%d" % os.getpid()))
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
@@ -249,11 +249,12 @@ def main():
         if not is_ole(path):
             res["stub"] = True
             return res
+        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
         if args.t1:
-            r = subprocess.run([corpus_bin, path], capture_output=True)
+            r = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), path], capture_output=True)
             res["t1"] = r.returncode == 0
         if args.t2:
-            r = subprocess.run([corpus_bin, "--parse", path], capture_output=True)
+            r = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), "--parse", path], capture_output=True)
             res["t2"] = r.returncode == 0
         if args.t3:
             stem = os.path.splitext(os.path.basename(path))[0]

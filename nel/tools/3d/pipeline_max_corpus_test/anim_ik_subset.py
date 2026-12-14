@@ -24,7 +24,7 @@ Only biped direct-ref files are swept (the IK class); non-biped and optimized-fa
 byte-identical or informational and unaffected by IK heuristics. Compares against
 ~/pipeline_export/common/characters/anim_export (the pre-optimizer direct reference anim_corpus uses).
 """
-import argparse, os, random, subprocess, sys
+import argparse, os, random, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from anim_corpus import compare_direct_float, enumerate_corpus, is_git_lfs_stub, is_biped, EXE
@@ -116,7 +116,8 @@ def main():
         g, d, name, full = item
         base = name[:-4]
         ref = os.path.join(args.ref, base + ".anim")
-        ob, oa = f"/tmp/iksub_b_{base}.anim", f"/tmp/iksub_a_{base}.anim"
+        ob = os.path.join(tempfile.gettempdir(), f"iksub_b_{base}.anim")
+        oa = os.path.join(tempfile.gettempdir(), f"iksub_a_{base}.anim")
         subprocess.run([export_bin, full, ob], capture_output=True)
         env = dict(os.environ); env.update(env_overrides)
         subprocess.run([export_bin, full, oa], capture_output=True, env=env)

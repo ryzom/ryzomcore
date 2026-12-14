@@ -17,7 +17,7 @@ Per-file scratch directories (no shared-outdir races — the veget_corpus lesson
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, os, re, shutil, struct, subprocess, sys, collections
+import argparse, os, re, shutil, struct, subprocess, sys, collections, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 SKIP_CODE = 77
@@ -331,7 +331,7 @@ def main():
     ap.add_argument("--workspace", default=DEF_WORKSPACE)
     ap.add_argument("--ref", default=DEF_REF)
     ap.add_argument("--bin", default=DEF_BIN)
-    ap.add_argument("--scratch", default="/tmp/lightmap_corpus")
+    ap.add_argument("--scratch", default=os.path.join(tempfile.gettempdir(), "lightmap_corpus"))
     ap.add_argument("--project", default=None, help="restrict to one project (e.g. continents/matis)")
     ap.add_argument("--only", default=None, help="restrict to .max basenames containing this substring")
     ap.add_argument("--limit", type=int, default=0)

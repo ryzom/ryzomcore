@@ -19,7 +19,7 @@ Defaults are the layout on Kaetemi's machine; self-skips (exit 77) when ~/biped_
 binaries aren't present.
 """
 
-import argparse, collections, os, subprocess, sys
+import argparse, collections, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 SKIP_CODE = 77
@@ -147,7 +147,7 @@ def main():
     role_stats = collections.defaultdict(lambda: [0, 0, 0, 0.0, 0.0])  # n, pos_exact, rot_exact, pos_err, rot_err
     worst = []
 
-    tmpdir = os.environ.get("TMPDIR", "/tmp")
+    tmpdir = tempfile.gettempdir()
 
     # Parallel pre-pass: T12 parse + ground-truth export/parse per rig, concurrently, each writing
     # its own temp dump/skel (no collision). Aggregation stays serial, in manifest order, over the
@@ -159,7 +159,8 @@ def main():
         if not pr["exists"]:
             return pr
         if args.t12:
-            r = subprocess.run([corpus_test, "--parse", full], capture_output=True, text=True, timeout=120)
+            # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
+            r = subprocess.run([corpus_test, "--temp-dir", tmpdir, "--parse", full], capture_output=True, text=True, timeout=120)
             pr["t12_ok"] = (r.returncode == 0 and "FAIL" not in r.stdout)
             pr["t12_out"] = r.stdout.strip(); pr["t12_err"] = r.stderr.strip()
         if args.gt:

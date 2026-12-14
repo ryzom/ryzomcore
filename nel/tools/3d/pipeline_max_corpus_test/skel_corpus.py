@@ -19,7 +19,7 @@ git-lfs stubs, and runs three test tiers:
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, os, re, struct, subprocess, sys, collections
+import argparse, os, re, struct, subprocess, sys, collections, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 # Autotools/CTest skip convention: exit 77 means "test could not run here", distinct from a real
@@ -284,13 +284,15 @@ def run_tests(bin_dir, files, do_t1, do_t2, do_t3, ref_biped, ref_nonbiped, outp
             return {"stub": True}
         pr = {"stub": False, "kind": "biped" if is_biped(full) else "nonbiped"}
         if do_t1 or do_t2:
-            a = [corpus_test, full]
+            # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
+            a = [corpus_test, "--temp-dir", tempfile.gettempdir(), full]
             if do_t2: a.insert(1, "--parse")
             r = subprocess.run(a, capture_output=True, text=True, timeout=120)
             pr["t12_out"] = r.stdout.strip(); pr["t12_err"] = r.stderr.strip()
         if do_t3:
             base = os.path.splitext(name)[0]
-            out_skel = os.path.join(output_dir, base + ".skel") if output_dir else ("/tmp/skel_test_%d.skel" % idx)
+            out_skel = (os.path.join(output_dir, base + ".skel") if output_dir
+                        else os.path.join(tempfile.gettempdir(), "skel_test_%d.skel" % idx))
             r = subprocess.run([export_skel, full, out_skel], capture_output=True, text=True, timeout=120)
             pr["t3_rc"] = r.returncode; pr["t3_err"] = r.stderr.strip(); pr["out_skel"] = out_skel
         return pr

@@ -22,7 +22,7 @@ build_gamedata processes/ig/1_export.py drives), and runs test tiers:
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, os, re, subprocess, sys, collections
+import argparse, os, re, subprocess, sys, collections, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 SKIP_CODE = 77
@@ -117,7 +117,7 @@ def main():
     ap.add_argument("--ref", default=DEF_REF)
     ap.add_argument("--igref", default=DEF_IGREF)
     ap.add_argument("--bin", default=DEF_BIN)
-    ap.add_argument("--out", default="/tmp/ig_corpus_out.%d" % os.getpid())
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "ig_corpus_out.%d" % os.getpid()))
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
@@ -183,10 +183,13 @@ def main():
         if not is_ole(path):
             res["stub"] = True
             return res
+        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
         if args.t1:
-            res["t1"] = subprocess.run([corpus_bin, path], capture_output=True).returncode == 0
+            res["t1"] = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), path],
+                                       capture_output=True).returncode == 0
         if args.t2:
-            res["t2"] = subprocess.run([corpus_bin, "--parse", path], capture_output=True).returncode == 0
+            res["t2"] = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), "--parse", path],
+                                       capture_output=True).returncode == 0
         if args.t3:
             outdir = os.path.join(args.out, "f%d" % idx)
             os.makedirs(outdir, exist_ok=True)

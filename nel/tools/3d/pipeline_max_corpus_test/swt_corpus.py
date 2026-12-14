@@ -8,7 +8,7 @@ the reference export appear as extra entries; a file passes when the reference e
 an in-order subset of ours and every extra node is in the documented era list below.
 """
 
-import argparse, os, struct, subprocess, sys
+import argparse, os, struct, subprocess, sys, tempfile
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -77,11 +77,13 @@ def main():
     fails = 0
     for full in files:
         base = os.path.splitext(os.path.basename(full))[0]
-        r = subprocess.run([corpus_test, "--parse", full], capture_output=True, text=True, timeout=300)
+        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
+        r = subprocess.run([corpus_test, "--temp-dir", tempfile.gettempdir(), "--parse", full],
+                           capture_output=True, text=True, timeout=300)
         if r.returncode != 0 or "FAIL" in r.stdout:
             print("T1/T2 FAIL %s: %s" % (base, r.stdout.strip()[:160])); fails += 1
             continue
-        out = "/tmp/swt_corpus.%d.%s.swt" % (os.getpid(), base)
+        out = os.path.join(tempfile.gettempdir(), "swt_corpus.%d.%s.swt" % (os.getpid(), base))
         r = subprocess.run([export_swt, full, out], capture_output=True, text=True, timeout=300)
         if r.returncode != 0:
             print("T3 FAIL %s: exporter rc=%d %s" % (base, r.returncode, r.stderr.strip()[:160])); fails += 1

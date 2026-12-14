@@ -18,7 +18,7 @@ Landing state (2026-07-08): 509 corpus files, 493 with PACS primitives, all 493 
 against the reference (0 diffs) — see pipeline_max_design.md.
 """
 
-import argparse, os, re, subprocess, sys
+import argparse, os, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
@@ -85,13 +85,16 @@ def main():
     def process_file(indexed):
         idx, (eco, path) = indexed
         res = {"eco": eco, "path": path, "t1": None, "t2": None, "t3": None}
+        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
         if args.t1:
-            res["t1"] = subprocess.run([corpus_bin, path], capture_output=True).returncode == 0
+            res["t1"] = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), path],
+                                       capture_output=True).returncode == 0
         if args.t2:
-            res["t2"] = subprocess.run([corpus_bin, "--parse", path], capture_output=True).returncode == 0
+            res["t2"] = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), "--parse", path],
+                                       capture_output=True).returncode == 0
         if args.t3:
             base = os.path.splitext(os.path.basename(path))[0]
-            out = "/tmp/pacs_prim_corpus.%d.%s.pacs_prim" % (os.getpid(), base)
+            out = os.path.join(tempfile.gettempdir(), "pacs_prim_corpus.%d.%s.pacs_prim" % (os.getpid(), base))
             r = subprocess.run([export_bin, path, out], capture_output=True, text=True)
             if r.returncode == 3:
                 res["t3"] = ("nothing", None)

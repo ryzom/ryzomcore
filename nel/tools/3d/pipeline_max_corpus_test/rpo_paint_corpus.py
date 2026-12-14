@@ -18,7 +18,7 @@ Gate floors pin corpus coverage (2026-07-18 landing sweep: 8743 files, 7190 rpo 
 snapshots, all v9). Self-skips (exit 77) when the asset workspaces aren't present.
 """
 
-import argparse, concurrent.futures, os, re, subprocess, sys
+import argparse, concurrent.futures, os, re, subprocess, sys, tempfile
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -82,7 +82,8 @@ def main():
 
     def run(mode, p):
         try:
-            r = subprocess.run([binp, mode, p], capture_output=True, text=True, timeout=900)
+            # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
+            r = subprocess.run([binp, "--temp-dir", tempfile.gettempdir(), mode, p], capture_output=True, text=True, timeout=900)
         except subprocess.TimeoutExpired:
             return (p, None, "", "TIMEOUT")
         return (p, r.returncode, r.stdout, r.stderr)

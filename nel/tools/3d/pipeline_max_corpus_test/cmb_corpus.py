@@ -24,7 +24,7 @@ on regression past the observed count; tighten as diffs close).
           way ligo_ig_corpus.py does. Tighten the budget as diffs close.
 """
 
-import argparse, math, os, struct, subprocess, sys
+import argparse, math, os, struct, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 SKIP_CODE = 77
@@ -146,7 +146,7 @@ def main():
     ap.add_argument("--graphics", default=os.path.expanduser("~/ryzomcore_graphics"))
     ap.add_argument("--ref", default=os.path.expanduser("~/pipeline_export"))
     ap.add_argument("--bin", default=os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin"))
-    ap.add_argument("--out", default="/tmp/cmb_corpus_out.%d" % os.getpid())
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "cmb_corpus_out.%d" % os.getpid()))
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
@@ -190,10 +190,13 @@ def main():
     def process_direct(indexed):
         idx, path = indexed
         res = {"path": path, "t1": None, "t2": None, "igs": []}
+        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
         if args.t1:
-            res["t1"] = subprocess.run([corpus_bin, path], capture_output=True).returncode == 0
+            res["t1"] = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), path],
+                                       capture_output=True).returncode == 0
         if args.t2:
-            res["t2"] = subprocess.run([corpus_bin, "--parse", path], capture_output=True).returncode == 0
+            res["t2"] = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), "--parse", path],
+                                       capture_output=True).returncode == 0
         if args.t3:
             outdir = os.path.join(args.out, "direct%d" % idx)
             os.makedirs(outdir, exist_ok=True)

@@ -46,7 +46,7 @@ Known open diff classes (--gate-t3 budgets these; not silently passed — see DI
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
-import argparse, collections, os, subprocess, sys
+import argparse, collections, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 SKIP_CODE = 77
@@ -104,7 +104,7 @@ def main():
     ap.add_argument("--graphics", default=DEF_GRAPHICS)
     ap.add_argument("--ref", default=DEF_REF)
     ap.add_argument("--bin", default=DEF_BIN)
-    ap.add_argument("--out", default="/tmp/ligo_ig_corpus_out.%d" % os.getpid())
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "ligo_ig_corpus_out.%d" % os.getpid()))
     ap.add_argument("--t1", action="store_true")
     ap.add_argument("--t2", action="store_true")
     ap.add_argument("--t3", action="store_true")
@@ -154,10 +154,13 @@ def main():
     def process_file(indexed):
         idx, (eco, path) = indexed
         res = {"eco": eco, "path": path, "t1": None, "t2": None, "t3": None, "igs": []}
+        # --temp-dir: the corpus tool writes its temporary files to /tmp/ otherwise
         if args.t1:
-            res["t1"] = subprocess.run([corpus_bin, path], capture_output=True).returncode == 0
+            res["t1"] = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), path],
+                                       capture_output=True).returncode == 0
         if args.t2:
-            res["t2"] = subprocess.run([corpus_bin, "--parse", path], capture_output=True).returncode == 0
+            res["t2"] = subprocess.run([corpus_bin, "--temp-dir", tempfile.gettempdir(), "--parse", path],
+                                       capture_output=True).returncode == 0
         if args.t3:
             outdir = os.path.join(args.out, "f%d" % idx)
             os.makedirs(outdir, exist_ok=True)
