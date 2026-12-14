@@ -377,13 +377,22 @@ CTranslationResult processJob(const CTranslationJob &job, uint64 enqueueMs)
 			return result;
 		}
 
+		// reaching here with a past open-until means this call is the half-open probe:
+		// its failure reopens immediately, its success (below) closes the breaker again
+		const bool probing = _BreakerOpenUntilMs != 0;
 		incStat(_Stats.ProviderCalls);
 		const TRANSLATION::CResult providerResult = provider->translate(TRANSLATION::CRequest(masked, target));
 
 		if (providerResult.Status == TRANSLATION::CResult::Failed)
 		{
 			incStat(_Stats.ProviderFailures);
-			if (ChatTranslationMaxErrors.get() != 0)
+			if (probing)
+			{
+				_BreakerOpenUntilMs = nowMs() + (uint64)ChatTranslationCooldownSec.get() * 1000;
+				_ConsecutiveFailures = 0;
+				incStat(_Stats.BreakerOpens);
+			}
+			else if (ChatTranslationMaxErrors.get() != 0)
 			{
 				++_ConsecutiveFailures;
 				if (_ConsecutiveFailures >= ChatTranslationMaxErrors.get())
@@ -401,6 +410,7 @@ CTranslationResult processJob(const CTranslationJob &job, uint64 enqueueMs)
 		}
 
 		_ConsecutiveFailures = 0;
+		_BreakerOpenUntilMs = 0; // an answered probe (Ok or Skipped) closes the breaker
 
 		if (providerResult.Status == TRANSLATION::CResult::Skipped)
 		{
@@ -521,7 +531,27 @@ void workerLoop()
 			continue;
 		}
 
-		CTranslationResult result = processJob(entry.Job, entry.EnqueueMs);
+		CTranslationResult result;
+		try
+		{
+			result = processJob(entry.Job, entry.EnqueueMs);
+		}
+		catch (...)
+		{
+			// one bad job must never take the worker (and test/release waits) down with it
+			result = CTranslationResult();
+			result.SenderKey = entry.Job.SenderKey;
+			result.TargetLang = entry.Job.TargetLang;
+			result.CompressedIndex = entry.Job.CompressedIndex;
+			result.ChatMode = entry.Job.ChatMode;
+			result.DynChatChanID = entry.Job.DynChatChanID;
+			result.TextHash = entry.Job.TextHash;
+			result.Receivers = entry.Job.Receivers;
+			result.Status = CTranslationResult::Failed;
+			result.Reason = CTranslationResult::ProviderFailed;
+			result.Error = "internal translator error";
+			incStat(_Stats.ProviderFailures);
+		}
 
 		{
 			CAutoMutex<CMutex> lock(_Mutex);
@@ -631,8 +661,20 @@ bool restoreTranslationTags(const std::string &maskedTranslation, const std::vec
 		{
 			const std::smatch &match = *it;
 			restored.append(maskedTranslation, pos, match.position() - (std::string::difference_type)pos);
-			const long index = std::atol(match[1].str().c_str());
-			if (index < 0 || (std::vector<std::string>::size_type)index >= tags.size())
+			// checked index parse: atol() on an absurd digit run is undefined behaviour
+			const std::string digits = match[1].str();
+			std::vector<std::string>::size_type index = 0;
+			bool indexValid = true;
+			for (std::string::size_type d = 0; d < digits.size(); ++d)
+			{
+				if (index > 1000000)
+				{
+					indexValid = false;
+					break;
+				}
+				index = index * 10 + (digits[d] - '0');
+			}
+			if (!indexValid || index >= tags.size())
 				return false;
 			++used[(std::vector<std::string>::size_type)index];
 			restored += tags[(std::vector<std::string>::size_type)index];
@@ -855,12 +897,9 @@ void CChatTranslator::release()
 		_Provider.reset(); // owned provider is deleted here; a test provider stays owned by the test
 	}
 	_ProviderFromTest = false;
-	if (_TestProvider)
-	{
-		delete _TestProvider;
-		_TestProvider = 0;
-		_TestProviderSet = false;
-	}
+	// a pending test provider stays owned by the test (see setProviderForTest): never deleted here
+	_TestProvider = 0;
+	_TestProviderSet = false;
 	{
 		CAutoMutex<CMutex> lock(_Mutex);
 		_Queue.clear();
@@ -966,8 +1005,7 @@ void CChatTranslator::setResultCallback(TResultCallback callback)
 
 void CChatTranslator::setProviderForTest(TRANSLATION::IProvider *provider)
 {
-	if (_TestProvider)
-		delete _TestProvider;
+	// not owned: a replaced pending pointer is simply forgotten (the caller still owns it)
 	_TestProvider = provider;
 	_TestProviderSet = provider != 0;
 }

@@ -501,6 +501,8 @@ TEST(ChatTranslationMasking, LostOrInventedPlaceholderFails)
 	EXPECT_FALSE(restoreTranslationTags("no placeholder here", tags, restored));
 	EXPECT_FALSE(restoreTranslationTags("__TAG_0__ __TAG_1__", tags, restored));
 	EXPECT_FALSE(restoreTranslationTags("__TAG_0__ __TAG_0__", tags, restored));
+	// an absurd digit run must fail cleanly, not overflow the index parse
+	EXPECT_FALSE(restoreTranslationTags("__TAG_999999999999999999999__", tags, restored));
 }
 
 TEST(ChatTranslationMasking, OutputGuard)
@@ -737,6 +739,39 @@ TEST(ChatTranslator, BreakerOpensAfterMaxErrors)
 	EXPECT_EQ(g_Results[2].Status, CTranslationResult::Skipped);
 	EXPECT_EQ(g_Results[2].Reason, CTranslationResult::BreakerOpen);
 	EXPECT_EQ(scope.Fake.callCount(), 2u); // the third line never reached the provider
+}
+
+TEST(ChatTranslator, BreakerProbeFailureReopensImmediately)
+{
+	CTranslatorScope scope;
+	scope.Fake.setFailEvery(1);
+	ChatTranslationMaxErrors.set(2);
+	ChatTranslationCooldownSec.set(1);
+
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "probe line one", "en")));
+	ASSERT_TRUE(scope.waitResults(1));
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "probe line two", "en")));
+	ASSERT_TRUE(scope.waitResults(2));
+	EXPECT_EQ(CChatTranslator::getStats().BreakerOpens, 1u);
+
+	// still cooling down: no provider call
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "probe line three", "en")));
+	ASSERT_TRUE(scope.waitResults(3));
+	EXPECT_EQ(g_Results[2].Reason, CTranslationResult::BreakerOpen);
+	EXPECT_EQ(scope.Fake.callCount(), 2u);
+
+	// after the cooldown the probe goes through, fails, and reopens at once
+	std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "probe line four", "en")));
+	ASSERT_TRUE(scope.waitResults(4));
+	EXPECT_EQ(g_Results[3].Status, CTranslationResult::Failed);
+	EXPECT_EQ(scope.Fake.callCount(), 3u);
+	EXPECT_EQ(CChatTranslator::getStats().BreakerOpens, 2u);
+
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "probe line five", "en")));
+	ASSERT_TRUE(scope.waitResults(5));
+	EXPECT_EQ(g_Results[4].Reason, CTranslationResult::BreakerOpen);
+	EXPECT_EQ(scope.Fake.callCount(), 3u);
 }
 
 TEST(ChatTranslator, LruEvictsLeastRecentlyUsed)

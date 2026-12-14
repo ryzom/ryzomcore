@@ -275,11 +275,12 @@ void CChatWindow::registerChatLine(NLGUI::CViewBase *child, NLGUI::CGroupList *l
 //=================================================================================
 bool CChatWindow::rewriteChatLine(CChatLineRecord &record, uint32 displayMode, const string &translatedDisplayContent)
 {
-	if (record.Child == nullptr || record.List == nullptr)
+	if (record.Child == nullptr || record.List == nullptr || record.DisplayContent.empty())
 		return false;
 	const sint32 index = record.List->getElementIndex(record.Child);
 	if (index < 0)
 		return false; // the line scrolled out of the list (or the list was cleared)
+	const uint oldOrder = record.List->getOrder((uint)index); // addChildAtIndex would reset it to 0
 
 	// the content is the tail of the rendered line (color tags are only inserted into the sender
 	// part), so anchor at the suffix: a forward search could hit the same text inside the sender
@@ -309,6 +310,7 @@ bool CChatWindow::rewriteChatLine(CChatLineRecord &record, uint32 displayMode, c
 	NLGUI::CViewBase *newChild = ctm.createMsgText(newFinalString, record.Color);
 	record.List->delChild((uint)index);
 	record.List->addChildAtIndex(newChild, (uint)index);
+	record.List->setOrder((uint)index, oldOrder);
 	record.List->updateCoords();
 	if (scroll != nullptr)
 		scroll->setValue(scrollValue);
