@@ -591,11 +591,19 @@ read-back, and the three kinds of test. What each needs beyond that:
   (`SDocParticleSystem::Stale`); a system that did not load is drawn once its file loads, and its node no longer has the problem mark. The log has a line for each file, with what it is
   to the model; the status bar says it, and a file gone or a system that does not load is an error line of the status bar (which the
   log has too). The endpoint has the event `files_changed` (`changed`, `vanished`). The work is done when a change has
-  settled, never at a frame. Not watched: the model itself (its file is checked when the window is activated, before a save and
-  when it is shown, and a change offers to reload or overwrite it, as before), the `.max` files its XRef objects show, the tile bank
-  and the tile textures of the landscape (made at the load: Revert reads them again), the textures of the casters of the landscape
-  lighting, the masks of the panoply colors (a variant is named after their stamps: a mask changed is taken at the next change of a
-  texture or of the colors), and the shapes of mesh particles (not read). A material only the Materials panel shows is watched as
+  settled, never at a frame. A file the view looked for and did not find is watched for too, and taken when it appears: for a
+  particle system no particle folder has a file of, the file of its name in each particle folder (read then as the load reads it);
+  for a texture the path rules find no file of, of a material or of a particle, its name and its stem with each extension the rules
+  try (png, tga, dds, jpg) in each texture folder of `graphics/nel.cfg`, where the rules look for a name (`missingTextureFiles`).
+  That costs one change handle per texture folder, shared by every texture not found, and five names per texture not found and
+  texture folder in the list the watch compares at a notification of that folder: a scene with 200 textures not found and 20 texture
+  folders adds 20,000 names and at most 20 handles. Not watched: the folder of the authored path of a texture not found (a file put
+  there, outside the texture folders, is taken at the next change of another file or at Revert), the model itself (its file is
+  checked when the window is activated, before a save and when it is shown, and a change offers to reload or overwrite it, as
+  before), the `.max` files its XRef objects show, the tile bank and the tile textures of the landscape (made at the load: Revert
+  reads them again), the textures of the casters of the landscape lighting, the masks of the panoply colors (a variant is named
+  after their stamps: a mask changed is taken at the next change of a texture or of the colors), and the shapes of mesh particles
+  (not read). A material only the Materials panel shows is watched as
   well. Whether the cache of the size of the textures of an animated group of particles follows a change of their size is NeL's
   (`CTextureGrouped` keeps the size of a group by its name for the process).
 - The background color is in View > Background Color; the lights are in the Lighting panel.

@@ -407,6 +407,70 @@ TEST(CUTMtledDependencies, aParticleSystemReplacedOnDiskIsTheNewOne)
 	EXPECT_FALSE(saidInMessages("")) << "the Messages tab follows";
 }
 
+// Files the view looked for and did not find are watched for: the particle system of a candle's flame and a texture of a material,
+// missing when the model is opened, are taken when they appear (the .ps file in its particle folder, the texture in its texture
+// folder), the system drawn and the material no longer saying its texture is not found
+TEST(CUTMtledDependencies, filesNotFoundAtTheOpeningAreTakenWhenTheyAppear)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	// a texture of the table in a texture folder of the project, and the .ps file, gone before the opening
+	QFile config(f.Project.file("nel.cfg"));
+	ASSERT_TRUE(config.open(QIODevice::ReadOnly));
+	const QString configText = QString::fromUtf8(config.readAll());
+	config.close();
+	QString texture;
+	for (const QString &copied : f.Project.copiedFiles())
+		if (texture.isEmpty() && (copied.endsWith(".tga", Qt::CaseInsensitive) || copied.endsWith(".png", Qt::CaseInsensitive))
+		    && configText.contains("\"" + QFileInfo(copied).path() + "\""))
+			texture = f.Project.file(copied);
+	ASSERT_FALSE(texture.isEmpty()) << "no texture of the table in a texture folder";
+	const QString ps = f.Project.file("sfx/buildings/fy_candle_flame.ps");
+	QByteArray psBytes, textureBytes;
+	for (const std::pair<QString, QByteArray *> &one : { std::make_pair(ps, &psBytes), std::make_pair(texture, &textureBytes) })
+	{
+		QFile in(one.first);
+		ASSERT_TRUE(in.open(QIODevice::ReadOnly)) << one.first.toStdString();
+		*one.second = in.readAll();
+		in.close();
+		ASSERT_TRUE(QFile::remove(one.first));
+	}
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	CSceneBinding *binding = f.controller()->scene();
+	CDependencyWatcher *watcher = f.controller()->dependencies();
+	ASSERT_EQ(1u, doc->particleSystems().size());
+	ASSERT_TRUE(doc->particleSystems()[0].Found.File.isEmpty());
+	const quint32 view = HelperViewNodeBase + doc->particleSystems()[0].SceneNode;
+	EXPECT_EQ(0u, binding->particleInstance(view));
+	const auto notFound = [&]() {
+		for (const SLoadMessage &message : f.active()->loadMessages())
+			if (message.Text.contains(QFileInfo(texture).fileName(), Qt::CaseInsensitive) && message.Text.contains("not found"))
+				return true;
+		return false;
+	};
+	EXPECT_TRUE(notFound());
+	ASSERT_TRUE(waitUntil([&]() { return watcher->files().contains(QDir::cleanPath(ps), Qt::CaseInsensitive); }, 5000)) << "the .ps file is not watched for";
+	EXPECT_TRUE(watcher->files().contains(QDir::cleanPath(texture), Qt::CaseInsensitive)) << "the texture is not watched for";
+
+	ASSERT_TRUE(writeInPlace(ps, psBytes));
+	ASSERT_TRUE(waitUntil([&]() { return doc->particleSystems()[0].Revision > 0; }, 5000)) << "the .ps file that appeared was not read";
+	f.settle(200);
+	EXPECT_EQ(QDir::cleanPath(ps).toLower(), doc->particleSystems()[0].Found.File.toLower());
+	EXPECT_EQ(0u, doc->sceneNode(doc->particleSystems()[0].SceneNode)->HelperProblems & NLMTLDOC::SceneHelperParticles);
+	EXPECT_NE(0u, binding->particleInstance(view));
+
+	ASSERT_TRUE(writeInPlace(texture, textureBytes));
+	ASSERT_TRUE(waitUntil([&]() { return !notFound(); }, 5000)) << "the texture that appeared was not taken";
+}
+
 // The particle system of a candle's flame whose .ps file is broken when the model is opened, then saved whole (written to another
 // name and renamed over it): the view draws none of it at first, which the problem mark of its node, its Export line, the Messages
 // tab and the count of View > Show say; once the file is whole, the view draws it, and none of them says anything any more

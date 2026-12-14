@@ -2083,6 +2083,9 @@ const CDocumentBindingDocument::SParticleView &CDocumentBindingDocument::particl
 	});
 	view.Shape = preview.Shape;
 	view.TextureFiles = preview.TextureFiles;
+	// (and the files a texture not found would be: the view is made again when one appears)
+	for (const QString &missing : preview.MissingTextures)
+		view.TextureFiles << missingTextureFiles(missing.toUtf8().constData());
 	// what the view does not show of it as the game does, once for the file however many nodes place it
 	const auto say = [&view, &file](TProblemLevel level, const QString &sentence) {
 		view.Notes << sentence;
@@ -2178,9 +2181,31 @@ QStringList CDocumentBindingDocument::materialTextureFiles(NLMTLDOC::TNodeId id)
 			const NLPIPELINE::CAssetPathResult found = m_Document->resolveTexture(authored);
 			if (found.ok())
 				files << QDir::cleanPath(QString::fromUtf8(found.Path.c_str()));
+			else
+				files << missingTextureFiles(authored);
 		}
 	}
 	files.removeDuplicates();
+	return files;
+}
+
+QStringList CDocumentBindingDocument::missingTextureFiles(const std::string &authored) const
+{
+	QStringList files;
+	if (!m_Session || !m_Session->initialised())
+		return files;
+	// (as findTexture: the name, then the stem with each extension, in each texture folder)
+	const QString name = QString::fromUtf8(NLPIPELINE::CAssetPaths::bareName(NLMISC::CPath::standardizePath(authored, false)).c_str());
+	if (name.isEmpty())
+		return files;
+	const QString stem = QFileInfo(name).completeBaseName();
+	QStringList names = QStringList() << name;
+	for (const char *extension : { "png", "tga", "dds", "jpg" })
+		if (!names.contains(stem + "." + extension, Qt::CaseInsensitive))
+			names << stem + "." + extension;
+	for (const std::string &folder : m_Session->assetPaths().textureFolders())
+		for (const QString &file : names)
+			files << QDir::cleanPath(QString::fromUtf8(folder.c_str()) + "/" + file);
 	return files;
 }
 
@@ -2229,12 +2254,23 @@ IEditorDocument::SDependencies CDocumentBindingDocument::viewDependencies() cons
 	for (size_t s = 0; s < m_Document->shapes().size(); ++s)
 		for (const QString &file : flareTextureFiles((int)s))
 			use(file, QString("a texture of the flare '%1'").arg(m_Document->shapes()[s].Name));
-	// the particle systems and the texture files of their particles
+	// the particle systems and the texture files of their particles; for a system whose file no particle folder has, the file of
+	// its name in each particle folder, which is read when it appears
+	QStringList particleFolders;
+	bool particleFoldersRead = false;
 	for (const NLMTLDOC::SDocParticleSystem &system : m_Document->particleSystems())
 	{
-		if (system.Found.File.isEmpty())
-			continue;
 		const NLMTLDOC::SSceneNode *node = m_Document->sceneNode((NLMTLDOC::TSceneNodeId)system.SceneNode);
+		if (system.Found.File.isEmpty())
+		{
+			if (!particleFoldersRead)
+				particleFolders = NLMTLDOC::particleFolderPaths(m_Document->particleFolders());
+			particleFoldersRead = true;
+			const QString name = QString::fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)).c_str());
+			for (const QString &folder : particleFolders)
+				use(folder + "/" + name, QString("the particle system of '%1', which is not found yet").arg(node ? node->Name : QString()));
+			continue;
+		}
 		use(system.Found.File, QString("the particle system of '%1'").arg(node ? node->Name : QString()));
 		if (!system.Found.Shape)
 			continue;

@@ -310,9 +310,13 @@ private:
 	mutable std::map<QString, SParticleView> m_ParticleViews;
 	const SParticleView &particleView(const NLMTLDOC::SDocParticleSystem &system) const;
 	/// The texture files a material reads, as the path rules find them now (every texture set of a multi bitmap, the faces of
-	/// a cube); and the files each read when viewDependencies was last asked, so that the materials of a file that is gone are
-	/// known.
+	/// a cube), and for a texture they find no file of the files that would be it if they appeared (missingTextureFiles); and
+	/// the files each read when viewDependencies was last asked, so that the materials of a file that is gone are known.
 	QStringList materialTextureFiles(NLMTLDOC::TNodeId id) const;
+	/// The files a texture the path rules find no file of would be if one appeared: its name, and its stem with each extension
+	/// the rules try (png, tga, dds, jpg), in each texture folder of the project (CAssetPaths::findTexture searches them so). The
+	/// folder of its authored path is not among them.
+	QStringList missingTextureFiles(const std::string &authored) const;
 	struct SMaterialFiles
 	{
 		uint32 Revision = 0;

@@ -1717,6 +1717,39 @@ TEST_F(CUTMtledDocMaxCorpus, AParticleSystemWhoseFileIsGoneTakesAnotherFileOfIts
 	session.close(doc);
 }
 
+// A particle system whose file no particle folder has at the load: a file of its name that appears in a particle folder is read (the
+// view watches the file of its name there), as the load would have found it
+TEST_F(CUTMtledDocMaxCorpus, AParticleSystemNotFoundIsReadWhenItsFileAppears)
+{
+	CScratchProject project("doc_max_ps_late");
+	std::string copy, err;
+	ASSERT_TRUE(tableProject(m_Graphics, project, "R:\\graphics\\sfx\\late.ps", QStringList() << "sfx/aaa", copy, err)) << err;
+	QDir().mkpath(QString::fromStdString(project.graphics()) + "/sfx/aaa");
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	ASSERT_EQ(1u, doc->particleSystems().size());
+	EXPECT_TRUE(doc->particleSystems()[0].Found.File.isEmpty());
+	const SSceneNode *n = doc->sceneNode((TSceneNodeId)doc->particleSystems()[0].SceneNode);
+	ASSERT_TRUE(n);
+	EXPECT_NE(0u, n->HelperProblems & SceneHelperParticles);
+
+	QStringList notes;
+	const QString other = QString::fromStdString(project.write("sfx/aaa/other.ps", fileText(m_Graphics + "sfx/buildings/fy_candle_flame.ps")));
+	EXPECT_FALSE(doc->rereadParticleSystems(QStringList() << other, notes)) << "a file of another name";
+	const QString late = QString::fromStdString(project.write("sfx/aaa/LATE.ps", fileText(m_Graphics + "sfx/buildings/fy_candle_flame.ps")));
+	EXPECT_TRUE(doc->rereadParticleSystems(QStringList() << late, notes));
+	const SDocParticleSystem &system = doc->particleSystems()[0];
+	EXPECT_EQ(QDir::cleanPath(late).toLower(), system.Found.File.toLower());
+	EXPECT_EQ(1u, system.Revision);
+	EXPECT_TRUE(particleSystemState(system).Drawn);
+	n = doc->sceneNode((TSceneNodeId)system.SceneNode);
+	EXPECT_EQ(0u, n->HelperProblems & SceneHelperParticles) << "the problem mark goes";
+	EXPECT_TRUE(n->ExportText.contains("the view shows")) << toUtf8(n->ExportText);
+	session.close(doc);
+}
+
 // The particle folders are those of PsSourceDirectories of the workspace, whose files the ps process copies without their subfolders:
 // a file of a folder no list names is not found, and the lookup says where it is; files of one name in unlisted folders are no
 // duplicates of the listed one

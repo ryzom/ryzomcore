@@ -706,7 +706,27 @@ bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &not
 	for (SDocParticleSystem &system : m_ParticleSystems)
 	{
 		if (system.Found.File.isEmpty())
+		{
+			// a file of its name that appeared (the view watches the file of its name in each particle folder): looked up as at the
+			// load, and read when a particle folder has it
+			const QString name = fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)));
+			bool appeared = false;
+			for (const QString &file : files)
+				appeared = appeared || QFileInfo(file).fileName().compare(name, Qt::CaseInsensitive) == 0;
+			if (!appeared)
+				continue;
+			if (!listed)
+				listed.reset(new CParticleFiles(particleFolders()));
+			const SParticleFileLookup found = lookUpParticleFile(*listed, system.Authored);
+			if (found.File.isEmpty())
+				continue;
+			system.Found = found;
+			system.Stale.clear();
+			system.SystemError = found.Shape ? particleSystemError(*found.Shape) : QString();
+			++system.Revision;
+			read = true;
 			continue;
+		}
 		bool named = false;
 		for (const QString &file : files)
 			named = named || QDir::cleanPath(QDir::fromNativeSeparators(file)).compare(system.Found.File, Qt::CaseInsensitive) == 0;
