@@ -719,3 +719,121 @@ TEST(CUTMaxShapeCompare, AnMrmOfAnotherVertexProgramIsOfTheClassOfOtherFields)
 	EXPECT_EQ("FINEST EQUAL, OTHER FIELDS DIFFER", c.ClassLine) << c.Text;
 	EXPECT_TRUE(contains(c.Text, "  vertex program CMeshVPWindTree: its parameters differ\n")) << c.Text;
 }
+
+// ---------------------------------------------------------------------------------------------
+// The cases of the comparison of the levels and of the finest level
+
+// Under a mask (the UVs of the reference are garbage, its vertex set follows them), an MRM pair of another collapse has
+// no class: the finest level is not compared
+TEST(CUTMaxShapeCompare, AnMrmPairUnderAMaskHasNoClass)
+{
+	NL3D::IShape *a = mrmShape(grid(false)), *b = mrmShape(grid(false, true));
+	SHAPECOMPARE::CComparison c;
+	SHAPECOMPARE::compareShapes(a, b, SHAPECOMPARE::MaskMapExt, c);
+	delete a;
+	delete b;
+	EXPECT_EQ(SHAPECOMPARE::MrmNone, c.MrmClass) << c.ClassLine;
+	EXPECT_TRUE(c.ClassLine.empty()) << c.ClassLine;
+	EXPECT_FALSE(contains(c.Text, "finest level")) << c.Text;
+}
+
+// In the output of the compare mode, the class line comes after the lines of the fields, before the verdict
+TEST(CUTMaxShapeCompare, TheClassLineIsBeforeTheVerdict)
+{
+	std::string output;
+	EXPECT_EQ(1, comparedFiles(mrmShape(grid(false)), mrmShape(grid(false, true)), "shape_compare_class_line", output)) << output;
+	const std::string::size_type at = output.find("\nFINEST EQUAL, COLLAPSE DIFFERS: ");
+	ASSERT_NE(std::string::npos, at) << output;
+	const std::string::size_type end = output.find('\n', at + 1);
+	EXPECT_EQ(output.size() - std::string("VERDICT DIFF\n").size() - 1, end) << output;
+	EXPECT_TRUE(contains(output, "  finest level: 81 vs 81 vertices")) << output;
+	EXPECT_LT(output.find("  finest level: 81 vs 81 vertices"), at) << output;
+}
+
+// Two multi-LOD shapes of another count of levels differ, and their levels are not compared one by one
+TEST(CUTMaxShapeCompare, MultiLodShapesOfAnotherCountOfLevelsDiffer)
+{
+	std::vector<SLevel> two = threeLevels();
+	two.pop_back();
+	const SHAPECOMPARE::CComparison c = compared(multiLod(threeLevels()), multiLod(two));
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  levels: 3 vs 2\n")) << c.Text;
+	EXPECT_FALSE(contains(c.Text, "  level 0 (")) << c.Text;
+}
+
+// A level whose mesh is of another class (an MRM against a plain mesh) differs, and the line names the classes
+TEST(CUTMaxShapeCompare, ALevelOfAnotherMeshClassDiffers)
+{
+	NL3D::CMeshMultiLod::CMeshMultiLodBuild build;
+	build.BaseMesh = oneMaterial();
+	build.LodMeshes.resize(2);
+	SLevel plain = { 2, 0.f, 0.f, 0, 0 };
+	build.LodMeshes[0].MeshGeom = levelGeom(plain);
+	build.LodMeshes[0].DistMax = 50.f;
+	build.LodMeshes[1].MeshGeom = levelGeom(plain);
+	build.LodMeshes[1].DistMax = 200.f;
+	NL3D::CMeshMultiLod *plainLevels = new NL3D::CMeshMultiLod();
+	plainLevels->build(build);
+	const SHAPECOMPARE::CComparison c = compared(multiLodWithAnMrmLevel(grid(false)), plainLevels);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  level 0: mesh CMeshMRMGeom vs CMeshGeom\n")) << c.Text;
+}
+
+/// The grid with its middle vertex doubled: the second at x + secondDx, the first moved by firstDx, the faces of the
+/// right of the middle vertex on the second; the faces in their order or the other way round
+NL3D::CMesh::CMeshBuild gridWithADoubledVertex(float firstDx, float secondDx, bool reversed)
+{
+	NL3D::CMesh::CMeshBuild mb = grid(false, reversed);
+	const sint32 second = (sint32)mb.Vertices.size();
+	mb.Vertices.push_back(mb.Vertices[s_MiddleVertex]);
+	mb.Vertices.back().x += secondDx;
+	mb.Vertices[s_MiddleVertex].x += firstDx;
+	for (size_t f = 0; f < mb.Faces.size(); ++f)
+	{
+		bool right = true;
+		for (uint k = 0; k < 3; ++k)
+			if (mb.Faces[f].Corner[k].Vertex != (sint32)s_MiddleVertex)
+				right = right && mb.Vertices[mb.Faces[f].Corner[k].Vertex].x >= mb.Vertices[s_MiddleVertex].x - 0.01f;
+		for (uint k = 0; k < 3 && right; ++k)
+			if (mb.Faces[f].Corner[k].Vertex == (sint32)s_MiddleVertex)
+				mb.Faces[f].Corner[k].Vertex = second;
+	}
+	return mb;
+}
+
+// Two near-duplicate vertices of the finest level within the tolerances of each other, which the first pass of the pairing
+// pairs crosswise (the first of A with the second of B, nearer): their triangles are the same corner by corner, and the
+// finest levels are equal
+TEST(CUTMaxShapeCompare, NearDuplicateVerticesPairedCrosswiseAreEqual)
+{
+	const SHAPECOMPARE::CComparison c = compared(mrmShape(gridWithADoubledVertex(0.f, 1.5e-6f, false)), mrmShape(gridWithADoubledVertex(1.4e-6f, 0.1e-6f, true)));
+	ASSERT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << "the precondition: the collapse differs; " << c.Text;
+	EXPECT_EQ(SHAPECOMPARE::MrmCollapse, c.MrmClass) << c.Text << c.ClassLine;
+	EXPECT_TRUE(contains(c.Text, "  finest level: 82 vs 82 vertices, 128 vs 128 triangles\n")) << c.Text;
+	EXPECT_FALSE(contains(c.Text, "  finest level: 1 ")) << c.Text;
+}
+
+// A triangle of the finest level turned the other way, and one of another material: the class counts the triangles of
+// each level that the other does not have, and the triangles of another material
+TEST(CUTMaxShapeCompare, TheClassCountsTrianglesOfOneLevelOnlyAndOfAnotherMaterial)
+{
+	NL3D::CMesh::CMeshBuild turned = grid(false);
+	std::swap(turned.Faces[0].Corner[1], turned.Faces[0].Corner[2]);
+	SHAPECOMPARE::CComparison c = compared(mrmShape(grid(false)), mrmShape(turned));
+	EXPECT_EQ(SHAPECOMPARE::MrmFinestDiffers, c.MrmClass) << c.Text << c.ClassLine;
+	EXPECT_EQ("FINEST DIFFERS: triangles 2 (81 vs 81 vertices, 128 vs 128 triangles)", c.ClassLine) << c.Text;
+
+	NL3D::CMeshBase::CMeshBaseBuild twoMaterials = oneMaterial();
+	twoMaterials.Materials.push_back(twoMaterials.Materials[0]);
+	twoMaterials.Materials[1].setDoubleSided(true);
+	NL3D::CMesh::CMeshBuild other = grid(false), same = grid(false);
+	other.Faces[0].MaterialId = 1;
+	NL3D::CMeshMRM *a = new NL3D::CMeshMRM(), *b = new NL3D::CMeshMRM();
+	std::vector<NL3D::CMesh::CMeshBuild *> blendShapes;
+	NL3D::CMeshBase::CMeshBaseBuild baseA = twoMaterials, baseB = twoMaterials;
+	a->build(baseA, same, blendShapes, NL3D::CMRMParameters());
+	b->build(baseB, other, blendShapes, NL3D::CMRMParameters());
+	c = compared(a, b);
+	EXPECT_EQ(SHAPECOMPARE::MrmFinestDiffers, c.MrmClass) << c.Text << c.ClassLine;
+	EXPECT_TRUE(contains(c.ClassLine, "materials 1 (81 vs 81 vertices, 128 vs 128 triangles)")) << c.ClassLine;
+}
