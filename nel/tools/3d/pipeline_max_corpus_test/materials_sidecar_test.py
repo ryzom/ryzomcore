@@ -9,7 +9,8 @@ Fixture: one corpus .max is exported by pipeline_max_export_gltf; from its .gltf
     without asset.extras.nel_source it takes the assimp route naturally)
 
 Asserted behaviors:
-  1. every scene material with a sidecar entry binds ("bound from materials sidecar"), and the
+  1. every scene material with a sidecar entry binds ("bound from a materials library", the words
+     of mesh_utils for a file of --materials), and the
      resulting .shape differs from a no-sidecar export (the exact materials actually landed)
   2. no sidecar -> plain assimp conversion still succeeds
   3. sidecar missing one name -> per-material warning + fallback, export still succeeds
@@ -25,6 +26,8 @@ import shape_corpus  # same-directory corpus defaults
 
 SKIP_CODE = 77
 FIXTURE = "stuff/fyros/decors/constructions/fy_acc_ascenseur.max"  # 6 used + 4 unused-slot materials
+# what the import logs for a material bound from a file of --materials (mesh_utils/assimp_material.cpp)
+BOUND = "bound from a materials library"
 
 
 def run(cmd, **kw):
@@ -98,7 +101,7 @@ def main():
         # 1. full sidecar: every used material binds, shapes produced
         r = run([import_bin, "-d", os.path.join(out, "o_sidecar"), "--materials",
                  os.path.join(out, "sidecar.gltf"), stripped_path])
-        bound = r.stdout.count("bound from materials sidecar")
+        bound = r.stdout.count(BOUND)
         check("bind-all", r.returncode == 0 and bound == len(used_names),
               "bound %d of %d" % (bound, len(used_names)))
         shape = os.path.join(out, "o_sidecar", "FY_acc_ascenseur.shape")
@@ -119,7 +122,7 @@ def main():
                  os.path.join(out, "partial.gltf"), stripped_path])
         check("partial-fallback", r.returncode == 0
               and r.stdout.count("not found in materials sidecar") == 1
-              and r.stdout.count("bound from materials sidecar") == len(used_names) - 1)
+              and r.stdout.count(BOUND) == len(used_names) - 1)
 
         # 4. tampered nel_flags: hard failure
         tampered = json.loads(json.dumps(sidecar))
@@ -136,7 +139,7 @@ def main():
         overrides = r.stdout.count("overrides earlier sidecar")
         check("stack-overrides", r.returncode == 0
               and overrides == len(partial["materials"])
-              and r.stdout.count("bound from materials sidecar") == len(used_names))
+              and r.stdout.count(BOUND) == len(used_names))
         r = run([import_bin, "-d", os.path.join(out, "o_stack2"),
                  "--materials", os.path.join(out, "tampered.gltf"),
                  "--materials", os.path.join(out, "sidecar.gltf"), stripped_path])
