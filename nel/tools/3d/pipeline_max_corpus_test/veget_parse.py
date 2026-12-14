@@ -13,8 +13,10 @@ The layout read (nel/src/3d/vegetable_shape.cpp, nel/src/3d/vertex_buffer.cpp):
 compare(a, b) compares two parsed files value by value: flags, value types, counts, the bools, the bend mode,
 the indices, colours and other integer values exactly, float values within FLOAT_TOL (relative above 1). A float
 that is not finite is equal to the same value only. The memory or usage and the name of the vertex buffer are no
-content of the vegetable and are not compared. When the vertices or the triangles are in another order, the vertices
-are matched by value (floats within the same tolerance) and the triangles compared as triples of matched vertices.
+content of the vegetable and are not compared; versions 3 and 4 of the vertex buffer header hold the same fields (4
+writes the buffer usage where 3 writes the memory hint) and are no difference, other versions are. When the vertices
+or the triangles are in another order, the vertices are matched by value (floats within the same tolerance) and the
+triangles compared as triples of matched vertices.
 
     parse(path) -> dict          raises ValueError for a file that does not read to its end, holds a version this
                                  reader does not know, or has a triangle index outside its vertices
@@ -201,6 +203,8 @@ def compare(a, b):
     for k in sorted(set(a) | set(b)):
         if k.startswith('meta_') or k == 'vb_values' or k == 'indices':
             continue
+        if k == 'vb_header_version' and a.get(k) in (3, 4) and b.get(k) in (3, 4):
+            continue  # the same fields: the memory hint of 3 is the buffer usage of 4, no content
         if a.get(k) != b.get(k):
             notes.append('%s %r vs %r' % (k, a.get(k), b.get(k)))
     if notes:

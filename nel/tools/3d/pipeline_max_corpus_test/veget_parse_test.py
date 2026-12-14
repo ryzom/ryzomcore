@@ -176,9 +176,17 @@ class VegetParseTest(unittest.TestCase):
                 self.parsed(BASE, TRIANGLES, **kw)
 
     def test_other_version_differs(self):
+        ours = self.parsed(BASE, TRIANGLES, header_version=2)
+        ref = self.parsed(BASE, TRIANGLES, header_version=3)
+        self.assertEqual(self.verdict(ours, ref), "differ")
+
+    def test_header_versions_3_and_4_are_equal(self):
+        # the two versions hold the same fields: version 4 writes the buffer usage where version 3 writes the memory
+        # hint, and neither is content of the vegetable
         ours = self.parsed(BASE, TRIANGLES, header_version=3)
         ref = self.parsed(BASE, TRIANGLES, header_version=4)
-        self.assertEqual(self.verdict(ours, ref), "differ")
+        self.assertEqual(self.verdict(ours, ref), "exact")
+        self.assertEqual(self.verdict(ref, ours), "exact")
 
     def test_unreadable_file_is_a_difference_of_the_pair(self):
         good = self.write(veget_bytes(BASE, TRIANGLES))
