@@ -34,13 +34,19 @@
 #include <nel/misc/file.h>
 #include <nel/misc/mem_stream.h>
 
+#include <nel/3d/animated_material.h>
+#include <nel/3d/animated_morph.h>
 #include <nel/3d/index_buffer.h>
+#include <nel/3d/lod_character_texture.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base.h>
+#include <nel/3d/mesh_morpher.h>
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/mesh_vertex_program.h>
 #include <nel/3d/seg_remanence_shape.h>
+#include <nel/3d/shadow_skin.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/texture_blend.h>
 #include <nel/3d/texture_file.h>
@@ -118,9 +124,12 @@ struct CMrmView
 	std::vector<CLod> Lods;
 	NL3D::CMRMLevelDetail LevelDetail;
 	NLMISC::CAABBoxExt BBox;
-	uint BlendShapes;
-	bool VertexProgram;
-	uint ShadowSkinVertices;
+	/// The blend shapes, whose vertices are those of the buffer; null for the class of skinned MRMs, which has none
+	const NL3D::CMeshMorpher *Morpher;
+	/// The vertex program, null when there is none
+	NL3D::IMeshVertexProgram *VertexProgram;
+	/// The shadow skin, a mesh of its own over the bones
+	const NL3D::CShadowSkin *ShadowSkin;
 };
 
 void readIndices(const NL3D::CIndexBuffer &ib, CMrmView::CPass &pass)
@@ -159,9 +168,9 @@ bool mrmViewOf(const NL3D::IMeshGeom *geom, CMrmView &view)
 		view.Skinned = g->isSkinned();
 		view.LevelDetail = g->getLevelDetail();
 		view.BBox = g->getBoundingBox();
-		view.BlendShapes = g->getNbBlendShapes();
-		view.VertexProgram = g->hasMeshVertexProgram();
-		view.ShadowSkinVertices = g->getNumShadowSkinVertices();
+		view.Morpher = &g->getMeshMorpher();
+		view.VertexProgram = g->getMeshVertexProgram();
+		view.ShadowSkin = &g->getShadowSkin();
 		return true;
 	}
 	if (const NL3D::CMeshMRMSkinnedGeom *g = dynamic_cast<const NL3D::CMeshMRMSkinnedGeom *>(geom))
@@ -200,9 +209,9 @@ bool mrmViewOf(const NL3D::IMeshGeom *geom, CMrmView &view)
 		view.Skinned = true;
 		view.LevelDetail = g->getLevelDetail();
 		view.BBox = g->getBoundingBox();
-		view.BlendShapes = 0;
-		view.VertexProgram = false;
-		view.ShadowSkinVertices = g->getNumShadowSkinVertices();
+		view.Morpher = nullptr;
+		view.VertexProgram = nullptr;
+		view.ShadowSkin = &g->getShadowSkin();
 		return true;
 	}
 	return false;
@@ -771,6 +780,56 @@ void compareFinest(const CFinestLevel &a, const CFinestLevel &b, const CFinestTo
 			++c.TrianglesOnlyB;
 }
 
+/// The shadow skin of an MRM as a set: its vertices by their positions and the names of their bones, its triangles over
+/// them (a triangle of a vertex that is not there counts as a corner outside the buffer)
+void shadowSkinLevel(const NL3D::CShadowSkin &skin, const std::vector<std::string> &bones, CFinestLevel &level)
+{
+	level.OutOfBuffer = 0;
+	level.Vertices.resize(skin.Vertices.size());
+	for (size_t v = 0; v < skin.Vertices.size(); ++v)
+	{
+		const NL3D::CShadowVertex &vertex = skin.Vertices[v];
+		level.Vertices[v].Pos = vertex.Vertex;
+		level.Vertices[v].Weights.push_back(
+		    std::make_pair(vertex.MatrixId < bones.size() ? bones[vertex.MatrixId] : NLMISC::toString("#%u", vertex.MatrixId), 1.f));
+	}
+	for (size_t t = 0; t + 2 < skin.Triangles.size(); t += 3)
+	{
+		CFinestTriangle triangle;
+		triangle.Material = 0;
+		bool inside = true;
+		for (uint k = 0; k < 3; ++k)
+		{
+			triangle.Vertex[k] = skin.Triangles[t + k];
+			inside = inside && triangle.Vertex[k] < skin.Vertices.size();
+		}
+		if (inside)
+			level.Triangles.push_back(triangle);
+		else
+			++level.OutOfBuffer;
+	}
+}
+
+/// The fields of a vertex program as it is saved (its class and its parameters, as parsed); empty for none
+std::string vertexProgramBytes(NL3D::IMeshVertexProgram *program)
+{
+	if (!program)
+		return std::string();
+	NLMISC::CMemStream stream;
+	NL3D::IMeshVertexProgram *saved = program;
+	stream.serialPolyPtr(saved);
+	return std::string((const char *)stream.buffer(), stream.length());
+}
+
+/// The bytes of a serialisable object as it is saved (its fields as parsed)
+template <class T>
+std::string savedBytes(const T &object)
+{
+	NLMISC::CMemStream stream;
+	const_cast<T &>(object).serial(stream);
+	return std::string((const char *)stream.buffer(), stream.length());
+}
+
 /// The names of the flags of a slot of a multi-LOD mesh
 std::string slotFlagsText(uint8 flags)
 {
@@ -835,15 +894,21 @@ private:
 
 	void compareVB(const NL3D::CVertexBuffer &va, const NL3D::CVertexBuffer &vb);
 	void compareMeshBase(NL3D::CMeshBase *ma, NL3D::CMeshBase *mb);
+	void compareMeshBaseFields(NL3D::CMeshBase *ma, NL3D::CMeshBase *mb);
 	void compareTexture(const char *label, NL3D::ITexture *ta, NL3D::ITexture *tb);
 	void compareWaterShape(NL3D::CWaterShape *wa, NL3D::CWaterShape *wb);
 	void compareRemanence(NL3D::CSegRemanenceShape *ra, NL3D::CSegRemanenceShape *rb);
 	void compareMeshGeom(const NL3D::CMeshGeom &ga, const NL3D::CMeshGeom &gb);
+	void compareMeshGeomFields(const NL3D::CMeshGeom &ga, const NL3D::CMeshGeom &gb);
+	void compareBoundingBox(const NLMISC::CAABBoxExt &a, const NLMISC::CAABBoxExt &b, float step);
+	void compareBones(const std::vector<std::string> &a, const std::vector<std::string> &b);
+	void compareBlendShapes(const NL3D::CMeshMorpher *a, const NL3D::CMeshMorpher *b, bool content);
+	void compareVertexProgram(NL3D::IMeshVertexProgram *a, NL3D::IMeshVertexProgram *b);
+	void compareShadowSkin(const CMrmView &a, const CMrmView &b);
 	void compareMrm(const CMrmView &a, const CMrmView &b);
 	void compareMrmStrict(const CMrmView &a, const CMrmView &b);
 	void compareMrmFields(const CMrmView &a, const CMrmView &b);
 	void compareMrmFinest(const CMrmView &a, const CMrmView &b);
-	void compareMeshBaseRest(NL3D::CMeshBase *ma, NL3D::CMeshBase *mb);
 	void compareMultiLod(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb);
 	uint compareLevel(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb, uint level);
 
@@ -864,6 +929,8 @@ private:
 	bool m_NormalsOnly;
 	/// What differs by the collapse in each MRM geometry whose finest level is equal
 	std::vector<std::string> m_Collapse;
+	/// What of the MRM geometry being compared follows the collapse and is not compared, for its collapse words
+	std::vector<std::string> m_NotCompared;
 	/// The level of a multi-LOD shape being compared ("level 1: "), empty for a shape of its own
 	std::string m_Level;
 	std::string m_Text;
@@ -1146,6 +1213,126 @@ void CComparer::compareMeshBase(NL3D::CMeshBase *ma, NL3D::CMeshBase *mb)
 	}
 }
 
+// The fields of the mesh base that compareMeshBase does not compare, by their kind: the pivot and the Euler rotation as
+// the other transform defaults, the dist max within float noise, the switches (automatic animation, lightable, local
+// attenuation of the lighting, the camera collision) equal, the blend shape factors by their names (their defaults
+// within float noise), the animated materials and the texture of the character LOD as they are saved, and the light
+// infos of the lightmapped stages equal but under a mask (the lightmapper of the reference made them)
+void CComparer::compareMeshBaseFields(NL3D::CMeshBase *ma, NL3D::CMeshBase *mb)
+{
+	const char *vectorNames[2] = { "DefaultPivot", "DefaultRotEuler" };
+	NL3D::CTrackDefaultVector *vectorsA[2] = { ma->getDefaultPivot(), ma->getDefaultRotEuler() };
+	NL3D::CTrackDefaultVector *vectorsB[2] = { mb->getDefaultPivot(), mb->getDefaultRotEuler() };
+	for (uint i = 0; i < 2; ++i)
+	{
+		const NLMISC::CVector va = vectorsA[i]->getDefaultValue(), vb = vectorsB[i]->getDefaultValue();
+		if (va != vb)
+		{
+			line("  %s: (%.9g %.9g %.9g) vs (%.9g %.9g %.9g)", vectorNames[i], va.x, va.y, va.z, vb.x, vb.y, vb.z);
+			raiseVerdict(vectorNoise(va, vb) ? 1 : 2);
+		}
+	}
+	if (ma->getDistMax() != mb->getDistMax())
+	{
+		line("  dist max: %g vs %g", ma->getDistMax(), mb->getDistMax());
+		raiseVerdict(floatNoise(ma->getDistMax(), mb->getDistMax()) ? 1 : 2);
+	}
+	if (ma->getAutoAnim() != mb->getAutoAnim())
+	{
+		line("  automatic animation: %s vs %s", ma->getAutoAnim() ? "yes" : "no", mb->getAutoAnim() ? "yes" : "no");
+		raiseVerdict(2);
+	}
+	if (ma->isLightable() != mb->isLightable())
+	{
+		line("  lightable: %s vs %s", ma->isLightable() ? "yes" : "no", mb->isLightable() ? "yes" : "no");
+		raiseVerdict(2);
+	}
+	if (ma->useLightingLocalAttenuation() != mb->useLightingLocalAttenuation())
+	{
+		line("  local attenuation of the lighting: %s vs %s", ma->useLightingLocalAttenuation() ? "yes" : "no",
+		    mb->useLightingLocalAttenuation() ? "yes" : "no");
+		raiseVerdict(2);
+	}
+	if (ma->getCollisionMeshGeneration() != mb->getCollisionMeshGeneration())
+	{
+		line("  camera collision: %d vs %d", (int)ma->getCollisionMeshGeneration(), (int)mb->getCollisionMeshGeneration());
+		raiseVerdict(2);
+	}
+
+	// The blend shape factors
+	const std::vector<NL3D::CMorphBase> &morphA = ma->getAnimatedMorph(), &morphB = mb->getAnimatedMorph();
+	if (morphA.size() != morphB.size())
+	{
+		line("  blend shape factors: %u vs %u", (uint)morphA.size(), (uint)morphB.size());
+		raiseVerdict(2);
+	}
+	else
+	{
+		for (size_t i = 0; i < morphA.size(); ++i)
+		{
+			const float fa = morphA[i].DefaultFactor.getDefaultValue();
+			const float fb = morphB[i].DefaultFactor.getDefaultValue();
+			if (morphA[i].Name != morphB[i].Name)
+			{
+				line("  blend shape factor %u: '%s' vs '%s'", (uint)i, morphA[i].Name.c_str(), morphB[i].Name.c_str());
+				raiseVerdict(2);
+			}
+			else if (fa != fb)
+			{
+				line("  blend shape factor '%s': default %g vs %g", morphA[i].Name.c_str(), fa, fb);
+				raiseVerdict(floatNoise(fa, fb) ? 1 : 2);
+			}
+		}
+	}
+
+	// The animated materials, by the material they animate
+	const uint materials = std::min(ma->getNbMaterial(), mb->getNbMaterial());
+	for (uint i = 0; i < materials; ++i)
+	{
+		NL3D::CMaterialBase *animatedA = ma->getAnimatedMaterial(i), *animatedB = mb->getAnimatedMaterial(i);
+		if (!animatedA && !animatedB)
+			continue;
+		if (!animatedA || !animatedB)
+		{
+			line("  material %u: animated %s vs %s", i, animatedA ? "yes" : "no", animatedB ? "yes" : "no");
+			raiseVerdict(2);
+		}
+		else if (animatedA->Name != animatedB->Name)
+		{
+			line("  material %u: animated as '%s' vs '%s'", i, animatedA->Name.c_str(), animatedB->Name.c_str());
+			raiseVerdict(2);
+		}
+		else if (savedBytes(*animatedA) != savedBytes(*animatedB))
+		{
+			line("  material %u: the default tracks of its animation '%s' differ", i, animatedA->Name.c_str());
+			raiseVerdict(2);
+		}
+	}
+
+	// The texture of the character LOD
+	const NL3D::CLodCharacterTexture *lodA = ma->getLodCharacterTexture(), *lodB = mb->getLodCharacterTexture();
+	if ((lodA != nullptr) != (lodB != nullptr) || (lodA && savedBytes(*lodA) != savedBytes(*lodB)))
+	{
+		line("  texture of the character LOD: %s vs %s%s", lodA ? "yes" : "no", lodB ? "yes" : "no", lodA && lodB ? ", its fields differ" : "");
+		raiseVerdict(2);
+	}
+
+	// The light infos
+	if (!uvMask())
+	{
+		const NL3D::CMeshBase::TLightMapInfo &infosA = ma->getLightInfos(), &infosB = mb->getLightInfos();
+		bool same = infosA.size() == infosB.size();
+		for (size_t i = 0; i < infosA.size() && same; ++i)
+			same = savedBytes(infosA[i]) == savedBytes(infosB[i]);
+		if (!same)
+		{
+			line("  light infos of the lightmapped stages: %u vs %u light groups%s", (uint)infosA.size(), (uint)infosB.size(),
+			    infosA.size() == infosB.size() ? ", their fields differ" : "");
+			raiseVerdict(2);
+		}
+	}
+}
+
 // Compare two textures by class name + file path. Handles CTextureFile, CTextureMultiFile,
 // CTextureBlend (recursive on its two blend inputs). NULL vs NULL = match; NULL vs !NULL = raise.
 // Takes non-const refs because ITexture::getClassName is non-const (IClassable convention).
@@ -1402,14 +1589,14 @@ void CComparer::compareRemanence(NL3D::CSegRemanenceShape *ra, NL3D::CSegRemanen
 }
 
 // The geometry of a plain mesh (a CMesh, or a level of a multi-LOD mesh): the VB, then the passes of each matrix block,
-// their materials and their indices
+// their materials and their indices, then its other fields (compareMeshGeomFields)
 void CComparer::compareMeshGeom(const NL3D::CMeshGeom &ga, const NL3D::CMeshGeom &gb)
 {
 	compareVB(ga.getVertexBuffer(), gb.getVertexBuffer());
 	line("  matrix blocks: %u vs %u", ga.getNbMatrixBlock(), gb.getNbMatrixBlock());
 	if (ga.getNbMatrixBlock() != gb.getNbMatrixBlock())
-		return;
-	for (uint mbk = 0; mbk < ga.getNbMatrixBlock(); ++mbk)
+		raiseVerdict(2);
+	for (uint mbk = 0; mbk < ga.getNbMatrixBlock() && ga.getNbMatrixBlock() == gb.getNbMatrixBlock(); ++mbk)
 	{
 		if (ga.getNbRdrPass(mbk) != gb.getNbRdrPass(mbk))
 		{
@@ -1449,22 +1636,226 @@ void CComparer::compareMeshGeom(const NL3D::CMeshGeom &ga, const NL3D::CMeshGeom
 			}
 		}
 	}
+	compareMeshGeomFields(ga, gb);
 }
 
-// An MRM geometry: strictly (its buffer, weights, bones and levels as they are); when that differs, its finest level
-// as a set and the fields that do not follow from the collapse, which say whether the input differs or the collapse
+// The fields of a plain mesh besides its buffer and its passes: its bounding box, whether it is skinned, its bones and
+// the bones each matrix block uses (by their names; under a mask, which changes how the faces group, the set of the
+// bones), its vertex program and its blend shapes
+void CComparer::compareMeshGeomFields(const NL3D::CMeshGeom &ga, const NL3D::CMeshGeom &gb)
+{
+	compareBoundingBox(ga.getBoundingBox(), gb.getBoundingBox(), 0.f);
+	if (ga.isSkinned() != gb.isSkinned())
+	{
+		line("  skinned: %s vs %s", ga.isSkinned() ? "yes" : "no", gb.isSkinned() ? "yes" : "no");
+		raiseVerdict(2);
+	}
+	compareBones(ga.getBonesName(), gb.getBonesName());
+	if (!uvMask() && ga.getNbMatrixBlock() == gb.getNbMatrixBlock())
+	{
+		for (uint block = 0; block < ga.getNbMatrixBlock(); ++block)
+		{
+			std::string bonesA, bonesB;
+			for (uint m = 0; m < ga.getNbMatrixInBlock(block); ++m)
+			{
+				const uint32 id = ga.getMatrixBlockMatrixId(block, m);
+				bonesA += (m ? ", " : "") + (id < ga.getBonesName().size() ? ga.getBonesName()[id] : NLMISC::toString("#%u", id));
+			}
+			for (uint m = 0; m < gb.getNbMatrixInBlock(block); ++m)
+			{
+				const uint32 id = gb.getMatrixBlockMatrixId(block, m);
+				bonesB += (m ? ", " : "") + (id < gb.getBonesName().size() ? gb.getBonesName()[id] : NLMISC::toString("#%u", id));
+			}
+			if (bonesA != bonesB)
+			{
+				line("  matrix block %u: bones %s vs %s", block, bonesA.c_str(), bonesB.c_str());
+				raiseVerdict(2);
+			}
+		}
+	}
+	compareVertexProgram(ga.getMeshVertexProgram(), gb.getMeshVertexProgram());
+	compareBlendShapes(ga.getMeshMorpher(), gb.getMeshMorpher(), true);
+}
+
+// The bounding box of a mesh, of the positions of its build: within float noise, or one step of the packed positions of
+// a skinned MRM (positions that pack to the same values may be that far apart); not under a mask, where the positions of
+// the buffer are not compared either (the reference's lightmapper or its mapping moved them by more than the noise)
+void CComparer::compareBoundingBox(const NLMISC::CAABBoxExt &a, const NLMISC::CAABBoxExt &b, float step)
+{
+	if (uvMask())
+		return;
+	const NLMISC::CVector minA = a.getMin(), maxA = a.getMax(), minB = b.getMin(), maxB = b.getMax();
+	if (minA != minB || maxA != maxB)
+	{
+		line("  bounding box: (%.9g %.9g %.9g) to (%.9g %.9g %.9g) vs (%.9g %.9g %.9g) to (%.9g %.9g %.9g)", minA.x, minA.y, minA.z,
+		    maxA.x, maxA.y, maxA.z, minB.x, minB.y, minB.z, maxB.x, maxB.y, maxB.z);
+		const bool noise = floatEqual(minA.x, minB.x, 2e-6f, step) && floatEqual(minA.y, minB.y, 2e-6f, step) && floatEqual(minA.z, minB.z, 2e-6f, step)
+		    && floatEqual(maxA.x, maxB.x, 2e-6f, step) && floatEqual(maxA.y, maxB.y, 2e-6f, step) && floatEqual(maxA.z, maxB.z, 2e-6f, step);
+		raiseVerdict(noise ? 1 : 2);
+	}
+}
+
+// The bones of a skinned mesh in their order; under a mask, whose vertex order follows other UVs and so the order in
+// which the bones are first used, as a set
+void CComparer::compareBones(const std::vector<std::string> &a, const std::vector<std::string> &b)
+{
+	if (a == b)
+		return;
+	std::vector<std::string> sortA = a, sortB = b;
+	std::sort(sortA.begin(), sortA.end());
+	std::sort(sortB.begin(), sortB.end());
+	if (!uvMask() || sortA != sortB)
+	{
+		line("  bones: %u vs %u (%s mismatch)", (uint)a.size(), (uint)b.size(), sortA == sortB ? "order" : "set");
+		raiseVerdict(2);
+	}
+}
+
+// The blend shapes: their count and names, and with content (a plain mesh, whose blend shapes follow its buffer vertex by
+// vertex) the vertices each moves and by how much (within float noise; normals and the rest within 1e-4). Those of an MRM
+// are compared through its finest level.
+void CComparer::compareBlendShapes(const NL3D::CMeshMorpher *a, const NL3D::CMeshMorpher *b, bool content)
+{
+	static const std::vector<NL3D::CBlendShape> none;
+	const std::vector<NL3D::CBlendShape> &sa = a ? a->BlendShapes : none, &sb = b ? b->BlendShapes : none;
+	if (sa.size() != sb.size())
+	{
+		line("  blend shapes: %u vs %u", (uint)sa.size(), (uint)sb.size());
+		raiseVerdict(2);
+		return;
+	}
+	for (size_t i = 0; i < sa.size(); ++i)
+	{
+		const NL3D::CBlendShape &x = sa[i], &y = sb[i];
+		// (the names of the blend shapes of a mesh are those of its mesh base; the shapes of the geometry are by their index)
+		const std::string label = NLMISC::toString("%u", (uint)i) + (x.Name.empty() ? std::string() : " '" + x.Name + "'");
+		if (x.Name != y.Name)
+		{
+			line("  blend shape %u: '%s' vs '%s'", (uint)i, x.Name.c_str(), y.Name.c_str());
+			raiseVerdict(2);
+			continue;
+		}
+		const bool layout = (x.deltaPos.empty() == y.deltaPos.empty()) && (x.deltaNorm.empty() == y.deltaNorm.empty())
+		    && (x.deltaTgSpace.empty() == y.deltaTgSpace.empty()) && (x.deltaUV.empty() == y.deltaUV.empty())
+		    && (x.deltaCol.empty() == y.deltaCol.empty());
+		if (!layout)
+		{
+			line("  blend shape %s: moves other kinds of values", label.c_str());
+			raiseVerdict(2);
+			continue;
+		}
+		if (!content)
+			continue;
+		if (x.VertRefs != y.VertRefs || x.deltaPos.size() != y.deltaPos.size() || x.deltaNorm.size() != y.deltaNorm.size()
+		    || x.deltaTgSpace.size() != y.deltaTgSpace.size() || x.deltaUV.size() != y.deltaUV.size() || x.deltaCol.size() != y.deltaCol.size())
+		{
+			line("  blend shape %s: moves %u vs %u vertices%s", label.c_str(), (uint)x.VertRefs.size(), (uint)y.VertRefs.size(),
+			    x.VertRefs.size() == y.VertRefs.size() ? ", other ones" : "");
+			raiseVerdict(2);
+			continue;
+		}
+		uint verdict = VerdictEqual;
+		for (size_t v = 0; v < x.deltaPos.size(); ++v)
+			if (x.deltaPos[v] != y.deltaPos[v])
+				verdict = std::max(verdict, (uint)(vectorNoise(x.deltaPos[v], y.deltaPos[v]) ? 1 : 2));
+		const std::vector<NLMISC::CVector> *vectorsX[2] = { &x.deltaNorm, &x.deltaTgSpace }, *vectorsY[2] = { &y.deltaNorm, &y.deltaTgSpace };
+		for (uint k = 0; k < 2; ++k)
+			for (size_t v = 0; v < vectorsX[k]->size(); ++v)
+			{
+				const NLMISC::CVector &p = (*vectorsX[k])[v], &q = (*vectorsY[k])[v];
+				if (p != q)
+					verdict = std::max(verdict, (uint)(floatNoiseTol(p.x, q.x, 1e-4f) && floatNoiseTol(p.y, q.y, 1e-4f) && floatNoiseTol(p.z, q.z, 1e-4f) ? 1 : 2));
+			}
+		for (size_t v = 0; v < x.deltaUV.size(); ++v)
+			if (x.deltaUV[v].U != y.deltaUV[v].U || x.deltaUV[v].V != y.deltaUV[v].V)
+				verdict = std::max(verdict, (uint)(floatNoise(x.deltaUV[v].U, y.deltaUV[v].U) && floatNoise(x.deltaUV[v].V, y.deltaUV[v].V) ? 1 : 2));
+		for (size_t v = 0; v < x.deltaCol.size(); ++v)
+		{
+			const NLMISC::CRGBAF &p = x.deltaCol[v], &q = y.deltaCol[v];
+			if (p.R != q.R || p.G != q.G || p.B != q.B || p.A != q.A)
+				verdict = std::max(verdict, (uint)(floatNoiseTol(p.R, q.R, 1e-4f) && floatNoiseTol(p.G, q.G, 1e-4f) && floatNoiseTol(p.B, q.B, 1e-4f) && floatNoiseTol(p.A, q.A, 1e-4f) ? 1 : 2));
+		}
+		if (verdict != VerdictEqual)
+		{
+			line("  blend shape %s: its deltas differ%s", label.c_str(), verdict == VerdictFloatNoise ? " within float noise" : "");
+			raiseVerdict(verdict);
+		}
+	}
+}
+
+// A vertex program by its class and its parameters as they are saved
+void CComparer::compareVertexProgram(NL3D::IMeshVertexProgram *a, NL3D::IMeshVertexProgram *b)
+{
+	if (!a && !b)
+		return;
+	const std::string classA = a ? a->getClassName() : std::string("none"), classB = b ? b->getClassName() : std::string("none");
+	if (classA != classB)
+	{
+		line("  vertex program: %s vs %s", classA.c_str(), classB.c_str());
+		raiseVerdict(2);
+	}
+	else if (vertexProgramBytes(a) != vertexProgramBytes(b))
+	{
+		line("  vertex program %s: its parameters differ", classA.c_str());
+		raiseVerdict(2);
+	}
+}
+
+// The shadow skins of two MRM geometries as sets (a mesh of their own over the bones). One is built from a level of the
+// MRM, so for a pair whose MRM geometry differs, by the collapse or the finest level, the comparison does not say that it
+// differs on its own: the collapse words name it as not compared.
+void CComparer::compareShadowSkin(const CMrmView &a, const CMrmView &b)
+{
+	const NL3D::CShadowSkin &sa = *a.ShadowSkin, &sb = *b.ShadowSkin;
+	if (sa.Vertices.empty() && sb.Vertices.empty() && sa.Triangles.empty() && sb.Triangles.empty())
+		return;
+	CFinestLevel la, lb;
+	shadowSkinLevel(sa, a.Bones, la);
+	shadowSkinLevel(sb, b.Bones, lb);
+	CFinestTolerance tolerance;
+	tolerance.Packed = false;
+	tolerance.PositionStep = 0.f;
+	CFinestComparison c;
+	compareFinest(la, lb, tolerance, c);
+	if (c.equal())
+	{
+		bool same = sa.Triangles == sb.Triangles && sa.Vertices.size() == sb.Vertices.size();
+		for (size_t v = 0; v < sa.Vertices.size() && same; ++v)
+			same = sa.Vertices[v].Vertex == sb.Vertices[v].Vertex && la.Vertices[v].Weights == lb.Vertices[v].Weights;
+		if (!same)
+		{
+			line("  shadow skin: equal as sets within float noise (%u vertices, %u triangles)", c.VerticesA, c.TrianglesA);
+			raiseVerdict(1);
+		}
+		return;
+	}
+	if (m_MrmVerdict >= VerdictDiffers)
+	{
+		line("  shadow skin: %s; it is built from a level of the MRM, whose geometry differs: not compared", c.classText().c_str());
+		raiseStrict(2);
+		m_NotCompared.push_back("shadow skin");
+		return;
+	}
+	line("  shadow skin: %s", c.classText().c_str());
+	raiseVerdict(2);
+}
+
+// An MRM geometry: strictly (its buffer, weights, bones and levels as they are), then the fields that do not follow from
+// the collapse; when the strict comparison differs, its finest level as a set, which says with those fields whether the
+// input differs or the collapse
 void CComparer::compareMrm(const CMrmView &a, const CMrmView &b)
 {
 	m_MrmVerdict = VerdictEqual;
 	m_MrmBufferDiffers = false;
 	m_MrmWeightsDiffer = false;
+	m_NotCompared.clear();
 	m_InMrmGeometry = true;
 	compareMrmStrict(a, b);
 	m_InMrmGeometry = false;
+	compareMrmFields(a, b);
 	if (m_MrmVerdict < VerdictDiffers || uvMask())
 		return;
 	m_MrmDiffers = true;
-	compareMrmFields(a, b);
 	compareMrmFinest(a, b);
 }
 
@@ -1548,6 +1939,17 @@ void CComparer::compareMrmStrict(const CMrmView &a, const CMrmView &b)
 	}
 	for (uint l = 0; l < a.Lods.size(); ++l)
 	{
+		// The geomorphs of the level (which wedges each slot is drawn between), but under a mask, where they follow the
+		// vertex set as the indices do
+		const std::vector<NL3D::CMRMWedgeGeom> &ga = a.Lods[l].Geomorphs, &gb = b.Lods[l].Geomorphs;
+		bool geomorphs = ga.size() == gb.size();
+		for (size_t g = 0; g < ga.size() && geomorphs; ++g)
+			geomorphs = ga[g].Start == gb[g].Start && ga[g].End == gb[g].End;
+		if (!geomorphs && !uvMask())
+		{
+			line("  lod %u geomorphs: %u vs %u%s", l, (uint)ga.size(), (uint)gb.size(), ga.size() == gb.size() ? ", other wedges" : "");
+			raiseVerdict(2);
+		}
 		const std::vector<CMrmView::CPass> &pa = a.Lods[l].Passes;
 		const std::vector<CMrmView::CPass> &pb = b.Lods[l].Passes;
 		if (pa.size() != pb.size())
@@ -1581,9 +1983,10 @@ void CComparer::compareMrmStrict(const CMrmView &a, const CMrmView &b)
 	}
 }
 
-// The fields of an MRM geometry that do not follow from the collapse: its count of levels, its set of bones, its vertex
-// format, whether it is skinned, its bounding box (of the mesh before the collapse), its level detail but the faces of
-// the coarsest level, its blend shapes, its vertex program and its shadow skin
+// The fields of an MRM geometry that do not follow from the collapse, for every pair: its count of levels, its set of
+// bones, its vertex format, whether it is skinned, its bounding box (of the mesh before the collapse), its level detail
+// but the faces of the coarsest level (not under a mask, where the faces follow other UVs), its blend shapes by their
+// names and, for a pair of the same buffer, their deltas, its vertex program and its shadow skin
 void CComparer::compareMrmFields(const CMrmView &a, const CMrmView &b)
 {
 	// (the strict comparison gave the lines of these three)
@@ -1597,21 +2000,16 @@ void CComparer::compareMrmFields(const CMrmView &a, const CMrmView &b)
 		line("  skinned: %s vs %s", a.Skinned ? "yes" : "no", b.Skinned ? "yes" : "no");
 		raiseVerdict(2);
 	}
-	const NLMISC::CVector minA = a.BBox.getMin(), maxA = a.BBox.getMax(), minB = b.BBox.getMin(), maxB = b.BBox.getMax();
-	if (minA != minB || maxA != maxB)
-	{
-		line("  bounding box: (%.9g %.9g %.9g) to (%.9g %.9g %.9g) vs (%.9g %.9g %.9g) to (%.9g %.9g %.9g)", minA.x, minA.y,
-		    minA.z, maxA.x, maxA.y, maxA.z, minB.x, minB.y, minB.z, maxB.x, maxB.y, maxB.z);
-		raiseVerdict(vectorNoise(minA, minB) && vectorNoise(maxA, maxB) ? 1 : 2);
-	}
+	compareBoundingBox(a.BBox, b.BBox, std::max(a.PositionStep, b.PositionStep));
 	const NL3D::CMRMLevelDetail &la = a.LevelDetail, &lb = b.LevelDetail;
-	if (la.MaxFaceUsed != lb.MaxFaceUsed)
+	if (!uvMask() && la.MaxFaceUsed != lb.MaxFaceUsed)
 	{
 		line("  level detail: %u vs %u faces at the finest level", la.MaxFaceUsed, lb.MaxFaceUsed);
 		raiseVerdict(2);
 	}
-	if (la.DistanceFinest != lb.DistanceFinest || la.DistanceMiddle != lb.DistanceMiddle || la.DistanceCoarsest != lb.DistanceCoarsest
-	    || la.OODistanceDelta != lb.OODistanceDelta || la.DistancePow != lb.DistancePow)
+	if (!uvMask()
+	    && (la.DistanceFinest != lb.DistanceFinest || la.DistanceMiddle != lb.DistanceMiddle || la.DistanceCoarsest != lb.DistanceCoarsest
+	        || la.OODistanceDelta != lb.OODistanceDelta || la.DistancePow != lb.DistancePow))
 	{
 		line("  level detail: distances %g %g %g (%g, power %g) vs %g %g %g (%g, power %g)", la.DistanceFinest,
 		    la.DistanceMiddle, la.DistanceCoarsest, la.OODistanceDelta, la.DistancePow, lb.DistanceFinest, lb.DistanceMiddle,
@@ -1621,21 +2019,10 @@ void CComparer::compareMrmFields(const CMrmView &a, const CMrmView &b)
 		    && floatNoise(la.DistancePow, lb.DistancePow);
 		raiseVerdict(noise ? 1 : 2);
 	}
-	if (a.BlendShapes != b.BlendShapes)
-	{
-		line("  blend shapes: %u vs %u", a.BlendShapes, b.BlendShapes);
-		raiseVerdict(2);
-	}
-	if (a.VertexProgram != b.VertexProgram)
-	{
-		line("  vertex program: %s vs %s", a.VertexProgram ? "yes" : "no", b.VertexProgram ? "yes" : "no");
-		raiseVerdict(2);
-	}
-	if (a.ShadowSkinVertices != b.ShadowSkinVertices)
-	{
-		line("  shadow skin: %u vs %u vertices", a.ShadowSkinVertices, b.ShadowSkinVertices);
-		raiseVerdict(2);
-	}
+	// (with the same buffer, the blend shapes are compared vertex by vertex as those of a plain mesh)
+	compareBlendShapes(a.Morpher, b.Morpher, m_MrmVerdict < VerdictDiffers && !uvMask());
+	compareVertexProgram(a.VertexProgram, b.VertexProgram);
+	compareShadowSkin(a, b);
 }
 
 // The finest level of two MRM geometries as sets: its lines, and the words of its class (what differs, or what differs
@@ -1717,46 +2104,11 @@ void CComparer::compareMrmFinest(const CMrmView &a, const CMrmView &b)
 	std::string text;
 	for (size_t i = 0; i < collapse.size(); ++i)
 		text += (i ? ", " : "") + collapse[i];
+	// (what follows the collapse and is not compared, said: the class claims no equality that was not checked)
+	for (size_t i = 0; i < m_NotCompared.size(); ++i)
+		text += (i ? ", " : " (not compared, as it follows the collapse: ") + m_NotCompared[i] + (i + 1 == m_NotCompared.size() ? ")" : "");
 	line("  collapse: %s", text.c_str());
 	m_Collapse.push_back(m_Level + text);
-}
-
-// The mesh base of two shapes whose MRM geometry differs, as it is saved (the file sizes differ by the collapse, so that
-// the size no longer stands for the fields the comparison does not name): equal but for the transform defaults within
-// float noise, which compareMeshBase graded
-void CComparer::compareMeshBaseRest(NL3D::CMeshBase *ma, NL3D::CMeshBase *mb)
-{
-	NL3D::CTrackDefaultVector *vectorsA[4] = { ma->getDefaultPos(), ma->getDefaultPivot(), ma->getDefaultRotEuler(), ma->getDefaultScale() };
-	NL3D::CTrackDefaultVector *vectorsB[4] = { mb->getDefaultPos(), mb->getDefaultPivot(), mb->getDefaultRotEuler(), mb->getDefaultScale() };
-	NLMISC::CVector savedB[4];
-	for (uint i = 0; i < 4; ++i)
-	{
-		savedB[i] = vectorsB[i]->getDefaultValue();
-		if (vectorNoise(vectorsA[i]->getDefaultValue(), savedB[i]))
-			vectorsB[i]->setDefaultValue(vectorsA[i]->getDefaultValue());
-	}
-	const NLMISC::CQuat qa = ma->getDefaultRotQuat()->getDefaultValue();
-	const NLMISC::CQuat savedQuatB = mb->getDefaultRotQuat()->getDefaultValue();
-	const NLMISC::CQuat &qb = savedQuatB;
-	const bool direct = floatNoise(qa.x, qb.x) && floatNoise(qa.y, qb.y) && floatNoise(qa.z, qb.z) && floatNoise(qa.w, qb.w);
-	const bool negated = floatNoise(qa.x, -qb.x) && floatNoise(qa.y, -qb.y) && floatNoise(qa.z, -qb.z) && floatNoise(qa.w, -qb.w);
-	if (direct || negated)
-		mb->getDefaultRotQuat()->setDefaultValue(qa);
-	NLMISC::CMemStream sa, sb;
-	ma->serialMeshBase(sa);
-	mb->serialMeshBase(sb);
-	for (uint i = 0; i < 4; ++i)
-		vectorsB[i]->setDefaultValue(savedB[i]);
-	mb->getDefaultRotQuat()->setDefaultValue(savedQuatB);
-	if (sa.length() != sb.length() || memcmp(sa.buffer(), sb.buffer(), sa.length()) != 0)
-	{
-		uint32 off = 0;
-		const uint32 n = std::min(sa.length(), sb.length());
-		while (off < n && sa.buffer()[off] == sb.buffer()[off])
-			++off;
-		line("  mesh base: serialized %u vs %u bytes, first difference at 0x%x", sa.length(), sb.length(), off);
-		raiseVerdict(2);
-	}
 }
 
 // The levels of a multi-LOD mesh (its mesh base is compared by the caller): whether it is static, the count of its
@@ -1878,7 +2230,10 @@ void CComparer::compareFields(NL3D::IShape *sa, NL3D::IShape *sb)
 	NL3D::CMeshBase *mba = dynamic_cast<NL3D::CMeshBase *>(sa);
 	NL3D::CMeshBase *mbb = dynamic_cast<NL3D::CMeshBase *>(sb);
 	if (mba && mbb)
+	{
 		compareMeshBase(mba, mbb);
+		compareMeshBaseFields(mba, mbb);
+	}
 	NL3D::CWaterShape *wa = dynamic_cast<NL3D::CWaterShape *>(sa);
 	NL3D::CWaterShape *wb = dynamic_cast<NL3D::CWaterShape *>(sb);
 	if (wa && wb)
@@ -1934,12 +2289,6 @@ void CComparer::compareFields(NL3D::IShape *sa, NL3D::IShape *sb)
 void CComparer::compareShapes(NL3D::IShape *sa, NL3D::IShape *sb)
 {
 	compareFields(sa, sb);
-	// With an MRM geometry that differs, the size of the files no longer stands for the fields not named: the mesh
-	// base is compared as it is saved
-	NL3D::CMeshBase *mba = dynamic_cast<NL3D::CMeshBase *>(sa);
-	NL3D::CMeshBase *mbb = dynamic_cast<NL3D::CMeshBase *>(sb);
-	if (m_MrmDiffers && mba && mbb)
-		compareMeshBaseRest(mba, mbb);
 }
 
 void CComparer::result(CComparison &comparison) const

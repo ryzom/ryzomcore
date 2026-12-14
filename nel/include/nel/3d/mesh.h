@@ -444,6 +444,16 @@ public:
 	/// get the number of BlendShapes
 	uint getNbBlendShapes() const { if(_MeshMorpher) return (uint)_MeshMorpher->BlendShapes.size(); return 0; }
 
+	/// get the blend shapes (NULL when the mesh has no morpher)
+	const CMeshMorpher *getMeshMorpher() const { return _MeshMorpher; }
+
+	/// get the names of the bones of a skinned mesh, which the matrix blocks name by their index
+	const std::vector<std::string> &getBonesName() const { return _BonesName; }
+
+	/// get the number of matrices a matrix block uses, and the index of the bone of each
+	uint getNbMatrixInBlock(uint matrixBlockIndex) const { return _MatrixBlocks[matrixBlockIndex].NumMatrix; }
+	uint32 getMatrixBlockMatrixId(uint matrixBlockIndex, uint matrixIndex) const { return _MatrixBlocks[matrixBlockIndex].MatrixId[matrixIndex]; }
+
 	/** Tool function to retrieve vector geometry only of the mesh.
 	 *	return false if the vbuffer cannot be read (resident)
 	 */

@@ -39,8 +39,10 @@
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/meshvp_wind_tree.h>
 #include <nel/3d/index_buffer.h>
 #include <nel/3d/mrm_parameters.h>
+#include <nel/3d/shadow_skin.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/vertex_buffer.h>
 
@@ -264,6 +266,44 @@ NL3D::IShape *multiLodWithAnMrmLevel(NL3D::CMesh::CMeshBuild mb)
 	return mesh;
 }
 
+/// A plain mesh of the grid, its geometry given a vertex program when one is given
+NL3D::CMesh *plainMesh(NL3D::IMeshVertexProgram *program = nullptr)
+{
+	NL3D::CMeshBase::CMeshBaseBuild base = oneMaterial();
+	NL3D::CMesh::CMeshBuild mb = grid(false);
+	mb.MeshVertexProgram = program;
+	NL3D::CMesh *mesh = new NL3D::CMesh();
+	mesh->build(base, mb);
+	return mesh;
+}
+
+/// An MRM of the grid with a blend shape that moves its middle vertex up by dz, the faces in their order or the other way
+/// round
+NL3D::IShape *mrmWithABlendShape(float dz, bool reversed = false)
+{
+	NL3D::CMeshBase::CMeshBaseBuild base = oneMaterial();
+	base.BSNames.push_back("up");
+	base.DefaultBSFactors.push_back(0.f);
+	NL3D::CMesh::CMeshBuild mb = grid(false, reversed);
+	NL3D::CMesh::CMeshBuild target = mb;
+	target.Vertices[s_MiddleVertex].z += dz;
+	std::vector<NL3D::CMesh::CMeshBuild *> blendShapes(1, &target);
+	NL3D::CMeshMRM *mrm = new NL3D::CMeshMRM();
+	mrm->build(base, mb, blendShapes, NL3D::CMRMParameters());
+	return mrm;
+}
+
+/// Saves two shapes and compares the files; returns the exit code of the compare mode
+int comparedFiles(NL3D::IShape *a, NL3D::IShape *b, const std::string &name, std::string &output)
+{
+	NLUTPIPELINE::CScratchDir scratch(name);
+	save(a, scratch.dir() + "a.shape");
+	save(b, scratch.dir() + "b.shape");
+	delete a;
+	delete b;
+	return SHAPECOMPARE::compareShapeFiles(scratch.dir() + "a.shape", scratch.dir() + "b.shape", SHAPECOMPARE::MaskNone, output);
+}
+
 } // namespace
 
 // Two multi-LOD shapes of the same levels are equal: the levels are compared, as the mesh of a plain shape is
@@ -453,4 +493,101 @@ TEST(CUTMaxShapeCompare, AMultiLodShapeOfAnMrmLevelOfAnotherCollapseDiffersByIts
 	EXPECT_EQ(SHAPECOMPARE::MrmCollapse, c.MrmClass) << c.Text << c.ClassLine;
 	EXPECT_EQ(0u, c.ClassLine.find("FINEST EQUAL, COLLAPSE DIFFERS: level 0: ")) << c.ClassLine;
 	EXPECT_TRUE(contains(c.Text, "  level 0 (CMeshMRMGeom):\n")) << c.Text;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The fields besides the geometry and the materials
+
+// Two multi-LOD shapes of the same levels, one animated automatically: the files are of the same size, and the pair
+// differs in that field, which the line names
+TEST(CUTMaxShapeCompare, AMultiLodShapeAnimatedAutomaticallyDiffers)
+{
+	NL3D::CMeshMultiLod *animated = multiLod(threeLevels());
+	animated->setAutoAnim(true);
+	std::string output;
+	EXPECT_EQ(1, comparedFiles(multiLod(threeLevels()), animated, "shape_compare_auto_anim", output)) << output;
+	EXPECT_TRUE(contains(output, "  automatic animation: no vs yes\n")) << output;
+	EXPECT_TRUE(contains(output, "VERDICT DIFF\n")) << output;
+}
+
+// A plain mesh of another dist max, or of another pivot, differs
+TEST(CUTMaxShapeCompare, AMeshOfAnotherDistMaxOrPivotDiffers)
+{
+	NL3D::CMesh *farther = plainMesh();
+	farther->setDistMax(50.f);
+	SHAPECOMPARE::CComparison c = compared(plainMesh(), farther);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  dist max: -1 vs 50\n")) << c.Text;
+
+	NL3D::CMesh *moved = plainMesh();
+	moved->getDefaultPivot()->setDefaultValue(NLMISC::CVector(0.f, 0.f, 1.f));
+	c = compared(plainMesh(), moved);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  DefaultPivot: (0 0 0) vs (0 0 1)\n")) << c.Text;
+}
+
+// A plain mesh whose vertex program has other parameters differs, and one without a vertex program as well
+TEST(CUTMaxShapeCompare, AMeshOfAnotherVertexProgramDiffers)
+{
+	NL3D::CMeshVPWindTree *program = new NL3D::CMeshVPWindTree();
+	program->Frequency[1] = 2.f;
+	SHAPECOMPARE::CComparison c = compared(plainMesh(new NL3D::CMeshVPWindTree()), plainMesh(program));
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  vertex program CMeshVPWindTree: its parameters differ\n")) << c.Text;
+
+	c = compared(plainMesh(new NL3D::CMeshVPWindTree()), plainMesh());
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  vertex program: CMeshVPWindTree vs none\n")) << c.Text;
+
+	c = compared(plainMesh(new NL3D::CMeshVPWindTree()), plainMesh(new NL3D::CMeshVPWindTree()));
+	EXPECT_EQ(SHAPECOMPARE::VerdictEqual, c.Verdict) << c.Text;
+}
+
+// Two MRMs of the same mesh and collapse whose blend shape moves the middle vertex by another height: the buffers are the
+// same, and the pair differs in the deltas of the blend shape
+TEST(CUTMaxShapeCompare, AnMrmOfTheSameCollapseWithOtherBlendShapeDeltasDiffers)
+{
+	const SHAPECOMPARE::CComparison c = compared(mrmWithABlendShape(0.5f), mrmWithABlendShape(0.9f));
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  blend shape 0: its deltas differ\n")) << c.Text;
+	EXPECT_EQ(SHAPECOMPARE::MrmNone, c.MrmClass) << c.ClassLine;
+}
+
+// An MRM of the same mesh and collapse with a shadow skin of a vertex moved differs; the same shadow skin in another
+// order is float noise
+TEST(CUTMaxShapeCompare, AnMrmOfTheSameCollapseWithAnotherShadowSkinDiffers)
+{
+	std::vector<NL3D::CShadowVertex> vertices(3);
+	for (uint v = 0; v < 3; ++v)
+	{
+		vertices[v].Vertex = NLMISC::CVector((float)v, (float)(v % 2), 1.f);
+		vertices[v].MatrixId = v % 2;
+	}
+	std::vector<uint32> triangles;
+	triangles.push_back(0);
+	triangles.push_back(1);
+	triangles.push_back(2);
+	NL3D::CMeshMRMSkinned *a = static_cast<NL3D::CMeshMRMSkinned *>(mrmShape(grid(true)));
+	NL3D::CMeshMRMSkinned *b = static_cast<NL3D::CMeshMRMSkinned *>(mrmShape(grid(true)));
+	NL3D::CMeshMRMSkinned *c2 = static_cast<NL3D::CMeshMRMSkinned *>(mrmShape(grid(true)));
+	const_cast<NL3D::CMeshMRMSkinnedGeom &>(a->getMeshGeom()).setShadowMesh(vertices, triangles);
+	std::vector<NL3D::CShadowVertex> moved = vertices;
+	moved[2].Vertex.z = 2.f;
+	const_cast<NL3D::CMeshMRMSkinnedGeom &>(b->getMeshGeom()).setShadowMesh(moved, triangles);
+	std::vector<NL3D::CShadowVertex> turned(vertices.rbegin(), vertices.rend());
+	std::vector<uint32> turnedTriangles;
+	turnedTriangles.push_back(2);
+	turnedTriangles.push_back(1);
+	turnedTriangles.push_back(0);
+	const_cast<NL3D::CMeshMRMSkinnedGeom &>(c2->getMeshGeom()).setShadowMesh(turned, turnedTriangles);
+	NL3D::CMeshMRMSkinned *a2 = static_cast<NL3D::CMeshMRMSkinned *>(mrmShape(grid(true)));
+	const_cast<NL3D::CMeshMRMSkinnedGeom &>(a2->getMeshGeom()).setShadowMesh(vertices, triangles);
+
+	SHAPECOMPARE::CComparison c = compared(a, b);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  shadow skin: positions 1 (3 vs 3 vertices, 1 vs 1 triangles)\n")) << c.Text;
+
+	c = compared(a2, c2);
+	EXPECT_EQ(SHAPECOMPARE::VerdictFloatNoise, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  shadow skin: equal as sets within float noise (3 vertices, 1 triangles)\n")) << c.Text;
 }

@@ -287,6 +287,12 @@ public:
 	// Is this mesh Geom has a VertexProgram bound?
 	virtual bool	hasMeshVertexProgram() const NL_OVERRIDE {return _MeshVertexProgram != nullptr; }
 
+	// get the Mesh VertexProgram
+	IMeshVertexProgram *getMeshVertexProgram() const { return _MeshVertexProgram; }
+
+	/// get the blend shapes, whose vertices are those of the vertex buffer
+	const CMeshMorpher &getMeshMorpher() const { return _MeshMorpher; }
+
 	/// \name ShadowMap Skin rendering
 	// @{
 	/// Setup the ShadowMesh
@@ -294,6 +300,9 @@ public:
 
 	/// Get the num of shadow skin vertices
 	uint			getNumShadowSkinVertices() const;
+
+	/// Get the ShadowMesh
+	const CShadowSkin &getShadowSkin() const { return _ShadowSkin; }
 
 	/// Render the ShadowSkin (SkinGroup like)
 	bool			supportShadowSkinGrouping() const {return _SupportShadowSkinGrouping;}

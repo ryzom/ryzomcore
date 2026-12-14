@@ -107,9 +107,9 @@ struct CComparison
 	}
 };
 
-/// Compares two loaded shapes field by field. The shapes are left as they were; the transform defaults of b are set
-/// for a moment when an MRM geometry differs (to compare the mesh base as it is saved), so b is not to be shared with
-/// another thread meanwhile.
+/// Compares two loaded shapes field by field, every field each class saves (the mesh base, the geometry, the levels of
+/// a multi-LOD shape) by its kind: equal, or within the float noise of two builds where the kind has noise. The shapes
+/// are not changed.
 void compareShapes(NL3D::IShape *a, NL3D::IShape *b, TMask mask, CComparison &comparison);
 
 /// The shape of a file, or nullptr when it cannot be read (the reason on stderr); the caller deletes it

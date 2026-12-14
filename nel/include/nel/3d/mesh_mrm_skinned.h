@@ -260,6 +260,9 @@ public:
 	/// Get the num of shadow skin vertices
 	uint			getNumShadowSkinVertices() const;
 
+	/// Get the ShadowMesh
+	const CShadowSkin &getShadowSkin() const { return _ShadowSkin; }
+
 	/// Render the ShadowSkin (SkinGroup like)
 	bool			supportShadowSkinGrouping() const {return _SupportShadowSkinGrouping;}
 

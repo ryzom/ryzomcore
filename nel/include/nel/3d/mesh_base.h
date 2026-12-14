@@ -228,6 +228,15 @@ public:
 	bool						getAutoAnim() const { return _AutoAnim; }
 	// @}
 
+	/// \name Serialised fields, read only (tools that compare shapes)
+	// @{
+	/// the default factors of the blend shapes, by their names
+	const std::vector<CMorphBase> &getAnimatedMorph() const { return _AnimatedMorph; }
+	/// the light groups of the lightmapped stages of the materials
+	const TLightMapInfo &getLightInfos() const { return _LightInfos; }
+	/// whether the camera collision mesh is built
+	TCameraCollisionGenerate getCollisionMeshGeneration() const { return _CollisionMeshGeneration; }
+	// @}
 
 	/// \name LodCharacterTexture
 	// @{
