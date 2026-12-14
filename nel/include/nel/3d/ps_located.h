@@ -404,6 +404,14 @@ public:
 	/// test whether this located has collision infos
 	bool hasCollisionInfos() const { return _CollisionNextPos != nullptr; }
 
+	/** Reading a system, once its processes are read: throws NLMISC::EStream when what they hold of each other is not as
+	  * the system and its objects make it: each process is one of the system; the targets of a force or a zone and the
+	  * type an emitter emits are locateds of the system, each of which tells exactly the objects that name it when it goes
+	  * (registerDtorObserver) and counts the zones that collide with it (queryCollisionInfo). So a damaged file is a
+	  * stream error rather than an assertion when the system goes.
+	  */
+	static void checkReadLinks(const NLMISC::IStream &f, CParticleSystem &system);
+
 	// Compute spawns. Should be called only inside the sim loop.
 	void computeSpawns(uint firstInstanceIndex, bool includeEmitOnce);
 

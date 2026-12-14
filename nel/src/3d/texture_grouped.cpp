@@ -19,6 +19,7 @@
 #include "nel/3d/texture_grouped.h"
 #include "nel/3d/texture_file.h"
 #include "nel/misc/common.h"
+#include "nel/misc/mem_stream.h"
 #include "nel/misc/path.h"
 
 #include <algorithm>
@@ -320,6 +321,11 @@ void CTextureGrouped::serial(NLMISC::IStream &f)
 		/// read the number of textures
 		uint32 nbTex;
 		f.serial(nbTex);
+		// (setTextures takes one texture or more, each written as the id of its reference at least: a damaged stream is
+		// a stream error before anything is allocated for it)
+		const NLMISC::CMemStream *memory = dynamic_cast<const NLMISC::CMemStream *>(&f);
+		if (nbTex == 0 || (memory && memory->isReading() && (uint64)nbTex * sizeof(uint64) > memory->length() - (uint32)memory->getPos()))
+			throw NLMISC::EStream(f, NLMISC::toString("an animated texture of %u textures, which the stream does not hold", nbTex));
 
 		/// cerate a vector of textures
 		ITexture *ptTex = nullptr;
@@ -327,6 +333,8 @@ void CTextureGrouped::serial(NLMISC::IStream &f)
 		for (uint k = 0; k < nbTex; ++k)
 		{
 			f.serialPolyPtr(ptTex);
+			if (!ptTex)
+				throw NLMISC::EStream(f, "an animated texture with an empty place among its textures");
 			texList.push_back(ptTex);
 		}
 

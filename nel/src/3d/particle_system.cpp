@@ -34,6 +34,7 @@
 #include "nel/3d/ps_sound.h"
 #include "nel/3d/particle_system_shape.h"
 #include "nel/3d/ps_located.h"
+#include "nel/3d/ps_read_check.h"
 #include "nel/misc/aabbox.h"
 #include "nel/misc/file.h"
 #include "nel/misc/stream.h"
@@ -855,6 +856,7 @@ void CParticleSystem::serial(NLMISC::IStream &f)
 		_ProcessVect.clear();
 
 		f.serialContPolyPtr(_ProcessVect);
+		CPSLocated::checkReadLinks(f, *this);
 
 		_FontGenerator = nullptr;
 		_FontManager = nullptr;
@@ -880,9 +882,7 @@ void CParticleSystem::serial(NLMISC::IStream &f)
 		if (f.isReading() && !getSerializeIdentifierFlag())
 		{
 			// just skip the name
-			sint32 len;
-			f.serial(len);
-			f.seek(len, NLMISC::IStream::current);
+			skipPSReadName(f);
 		}
 		else
 		{
@@ -924,6 +924,8 @@ void CParticleSystem::serial(NLMISC::IStream &f)
 		f.serial(destroyModelWhenOutOfRange);
 		_DestroyModelWhenOutOfRange = destroyModelWhenOutOfRange;
 		f.serialEnum(_DieCondition);
+		if (f.isReading())
+			checkPSReadEnum(f, (uint32)_DieCondition, (uint32)noMoreParticlesAndEmitters + 1, "a die condition");
 		if (_DieCondition != none)
 		{
 			f.serial(_DelayBeforeDieTest);
@@ -956,6 +958,11 @@ void CParticleSystem::serial(NLMISC::IStream &f)
 	{
 		f.serialEnum(_AnimType);
 		f.serialEnum(_PresetBehaviour);
+		if (f.isReading())
+		{
+			checkPSReadEnum(f, (uint32)_AnimType, (uint32)LastValue, "an animation type");
+			checkPSReadEnum(f, (uint32)_PresetBehaviour, (uint32)PresetLast, "a preset behaviour");
+		}
 	}
 
 	if (version > 8)
@@ -1397,6 +1404,8 @@ bool CParticleSystem::merge(CParticleSystemShape *pss)
 	nlassert(pss);
 	nlassert(_Scene);
 	CParticleSystem *duplicate = pss->instanciatePS(*this->_Scene); // duplicate the p.s. to merge
+	if (!duplicate) // (its system does not read, which instanciatePS says)
+		return false;
 	// now we transfer the located of the duplicated ps to this object...
 	for (TProcessVect::iterator it = duplicate->_ProcessVect.begin(); it != duplicate->_ProcessVect.end(); ++it)
 	{

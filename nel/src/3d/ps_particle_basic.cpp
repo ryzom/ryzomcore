@@ -527,6 +527,8 @@ void CPSMaterial::serialMaterial(NLMISC::IStream &f)
 	sint ver = f.serialVersion(3);
 	TBlendingMode m = getBlendingMode();
 	f.serialEnum(m);
+	if (f.isReading())
+		checkPSReadEnum(f, (uint32)m, (uint32)alphaTest + 1, "a blending mode");
 	setBlendingMode(m);
 	if (ver == 2)
 	{
@@ -740,6 +742,8 @@ void	CPSMultiTexturedParticle::serialMultiTex(NLMISC::IStream &f)
 	if (isMultiTextureEnabled())
 	{
 		f.serialEnum(_MainOp);
+		if (f.isReading())
+			checkPSReadEnum(f, (uint32)_MainOp, (uint32)EnvBumpMap + 1, "an operator of a second texture");
 		if (_MainOp == EnvBumpMap && ver >= 1)
 		{
 			f.serial(_BumpFactor);
@@ -760,6 +764,8 @@ void	CPSMultiTexturedParticle::serialMultiTex(NLMISC::IStream &f)
 		if (isAlternateTexEnabled())
 		{
 			f.serialEnum(_AlternateOp);
+			if (f.isReading())
+				checkPSReadEnum(f, (uint32)_AlternateOp, (uint32)EnvBumpMap + 1, "an operator of an alternate texture");
 			if (f.isReading())
 			{
 				f.serialPolyPtr(tex);

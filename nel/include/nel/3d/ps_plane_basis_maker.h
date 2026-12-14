@@ -136,6 +136,8 @@ class CPSPlaneBasisFollowSpeed : public CPSAttribMaker<CPlaneBasis>
 			if (ver >= 2)
 			{
 				f.serialEnum(_ProjectionPlane);
+				if (f.isReading())
+					checkPSReadEnum(f, (uint32)_ProjectionPlane, (uint32)ProjectionPlaneLast, "a projection plane");
 			}
 			else
 			{

@@ -274,6 +274,9 @@ void CPSShockWave::serial(NLMISC::IStream &f)
 	CPSRotated2DParticle::serialAngle2DScheme(f);
 	serialMaterial(f);
 	f.serial(_NbSeg, _RadiusCut);
+	// (setNbSegs takes 3 to 64 segments)
+	if (f.isReading())
+		checkPSRead(f, _NbSeg > 2 && _NbSeg <= 64, "a shock wave of fewer than 3 or more than 64 segments");
 	if (ver > 1)
 	{
 		f.serial(_UFactor);

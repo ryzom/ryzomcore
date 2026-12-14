@@ -324,7 +324,13 @@ void CSpinnerFunctor::serial(NLMISC::IStream &f)
 {
 	f.serialVersion(1);
 	f.serial(_Axis, _NbSamples);
-	if (f.isReading()) updateSamples();
+	if (f.isReading())
+	{
+		// (setNumSamples takes one sample or more; updateSamples makes a table of samples + 1)
+		checkPSRead(f, _NbSamples > 0, "a spinner of no sample");
+		checkPSReadCount(f, _NbSamples, PSMaxReadElements, 0, "the samples of a spinner");
+		updateSamples();
+	}
 }
 
 ///============================================================================

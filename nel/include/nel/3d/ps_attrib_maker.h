@@ -63,6 +63,8 @@ struct CPSInputType
 	void serial(NLMISC::IStream &f)
 	{
 		f.serialEnum(InputType);
+		if (f.isReading())
+			checkPSReadEnum(f, (uint32)InputType, (uint32)attrClampedSquareLOD + 1, "an input of an attribute");
 		switch(InputType)
 		{
 			case attrUserParam:

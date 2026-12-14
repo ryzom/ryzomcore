@@ -304,6 +304,8 @@ void CPSFace::serial(NLMISC::IStream &f)
 	{
 		uint32 nbConfigurations;
 		f.serial(nbConfigurations);
+		// (made at random when read, not stored)
+		checkPSReadCount(f, nbConfigurations, PSMaxReadElements, 0, "the prerotated faces of a face particle");
 		if (nbConfigurations)
 		{
 			f.serial(_MinAngularVelocity, _MaxAngularVelocity);

@@ -146,8 +146,13 @@ public:
 	  * A particle system may need to call this when a system is back in the frustum
 	  * An contiguous block allocator may be provided for fast alloc, init will be called on such allocator with 0
 	  * if num bytes is unknown of with the size needed otherwise.
+	  * NULL when the bytes of the system do not read (a damaged file): an ASSET ERROR names the shape and the reason
+	  * once, and the shape gives no system from then on.
 	  */
 	CParticleSystem *instanciatePS(CScene &scene, NLMISC::CContiguousBlockAllocator *blockAllocator = nullptr);
+
+	/// Whether the bytes of the system were found not to read (instanciatePS gives none)
+	bool			isSystemRefused() const { return _SystemRefused; }
 public:
 	/// inherited from ishape
 	virtual void				flushTextures (IDriver &driver, uint selectedTexture) NL_OVERRIDE;
@@ -186,6 +191,14 @@ protected:
 	// If the amount is known, a big block can be allocated for fast contiguous allocations
 	// Given that a .ps can allocate numerous small block, this can be slow indeed..
 	uint				_NumBytesWanted;
+
+	// The bytes of the system do not read (readSystem): why, and whether an instanciation said it
+	bool				_SystemRefused;
+	bool				_SystemRefusalSaid;
+	std::string			_SystemRefusal;
+
+	/// The system read from the prototype, the lock held; NULL when it does not read, which refuses it
+	CParticleSystem		*readSystem();
 
 public:
 	#ifdef PS_FAST_ALLOC

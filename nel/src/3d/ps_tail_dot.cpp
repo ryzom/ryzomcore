@@ -128,11 +128,12 @@ void CPSTailDot::serial(NLMISC::IStream &f)
 		_ColorFading = colorFading;
 		_NbSegs = tailNbSegs >> 1;
 		if (_NbSegs < 2) _NbSegs = 2;
+		checkPSReadCount(f, _NbSegs, PSMaxReadRibbonSegments, 0, "the segments of a tail");
 		setInterpolationMode(Linear);
 		serialMaterial(f);
 
 
-		nlassert(_Owner);
+		checkPSRead(f, isPSReadObjectOf(_Owner), "a tail without its located");
 		resize(_Owner->getMaxSize());
 		initDateVect();
 		resetFromOwner();

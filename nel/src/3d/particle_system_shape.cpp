@@ -23,10 +23,12 @@
 #include "nel/3d/particle_system_shape.h"
 #include "nel/3d/particle_system_model.h"
 #include "nel/3d/scene.h"
+#include "nel/3d/shape_bank.h"
 #include "nel/3d/driver.h"
 #include "nel/3d/skeleton_model.h"
 #include "nel/3d/texture_file.h"
 #include "nel/3d/ps_allocator.h"
+#include "nel/misc/class_registry.h"
 #include "nel/misc/file.h"
 #include "nel/misc/mem_stream.h"
 #include "nel/misc/hierarchical_timer.h"
@@ -101,7 +103,9 @@ CParticleSystemShape::CParticleSystemShape() : _MaxViewDist(100.f),
 											   _DestroyModelWhenOutOfRange(false),
 											   _UsePrecomputedBBox(false),
 											   _Sharing(false),
-											   _NumBytesWanted(0)
+											   _NumBytesWanted(0),
+											   _SystemRefused(false),
+											   _SystemRefusalSaid(false)
 {
 	/* ***********************************************
 	 *	WARNING: This Class/Method must be thread-safe (ctor/dtor/serial): no static access for instance
@@ -136,7 +140,13 @@ void	CParticleSystemShape::serial(NLMISC::IStream &f)
 	{
 		std::vector<uint8> buf;
 		f.serialCont(buf);
+		if (buf.empty())
+			throw NLMISC::EStream(f, "the particle system shape holds no system");
 		_ParticleSystemProto.fill(&buf[0], (uint32)buf.size());
+		// (the bytes of the system are read when it is instanciated)
+		_SystemRefused = false;
+		_SystemRefusalSaid = false;
+		_SystemRefusal.clear();
 	}
 	else
 	{
@@ -191,6 +201,9 @@ void CParticleSystemShape::buildFromPS(const CParticleSystem &ps)
 	nlassert(myPs);
 	// build the prototype
 	_ParticleSystemProto.serialPtr(myPs);
+	_SystemRefused = false;
+	_SystemRefusalSaid = false;
+	_SystemRefusal.clear();
 
 	// mirror some system values
 	_MaxViewDist = myPs->getMaxViewDist();
@@ -247,22 +260,25 @@ CParticleSystem *CParticleSystemShape::instanciatePS(CScene &scene, NLMISC::CCon
 
 	//NLMISC::TTicks start = NLMISC::CTime::getPerformanceTime();
 	// copy the datas
-	CParticleSystem *myInstance = nullptr;
-
-	// serialize from the memory stream
-	if (!_ParticleSystemProto.isReading()) // we must be sure that we are reading the stream
-	{
-		_ParticleSystemProto.invert();
-	}
-
-	_ParticleSystemProto.resetPtrTable();
-	_ParticleSystemProto.seek(0, NLMISC::IStream::begin);
-
-//	NLMISC::TTicks start = NLMISC::CTime::getPerformanceTime();
-	_ParticleSystemProto.serialPtr(myInstance); // instanciate the system
+	CParticleSystem *myInstance = readSystem(); // instanciate the system
 /*	NLMISC::TTicks end = NLMISC::CTime::getPerformanceTime();
 	nlinfo("instanciation time = %.2f", (float) (1000 * NLMISC::CTime::ticksToSecond(end - start)));
 */
+	if (!myInstance)
+	{
+		#ifdef PS_FAST_ALLOC
+			PSBlockAllocator = NULL;
+		#endif
+		// a damaged file: said once, with the name the shape has in the bank of the scene, and no system is drawn
+		if (!_SystemRefusalSaid)
+		{
+			_SystemRefusalSaid = true;
+			const std::string *name = scene.getShapeBank() ? scene.getShapeBank()->getShapeNameFromShapePtr(this) : nullptr;
+			nlwarning("ASSET ERROR: the particle system of the shape '%s' does not read, so its instances draw none: %s",
+			    name ? name->c_str() : "(a shape of no shape bank)", _SystemRefusal.c_str());
+		}
+		return nullptr;
+	}
 
 	myInstance->setScene(&scene);
 
@@ -308,6 +324,44 @@ CParticleSystem *CParticleSystemShape::instanciatePS(CScene &scene, NLMISC::CCon
 	/*NLMISC::TTicks end = NLMISC::CTime::getPerformanceTime();
 	nlinfo("instanciation time = %.2f", (float) (1000 * NLMISC::CTime::ticksToSecond(end - start)));	*/
 	return myInstance;
+}
+
+///===========================================================================
+CParticleSystem *CParticleSystemShape::readSystem()
+{
+	if (_SystemRefused)
+		return nullptr;
+	// serialize from the memory stream
+	if (!_ParticleSystemProto.isReading()) // we must be sure that we are reading the stream
+	{
+		_ParticleSystemProto.invert();
+	}
+	_ParticleSystemProto.resetPtrTable();
+	_ParticleSystemProto.seek(0, NLMISC::IStream::begin);
+	CParticleSystem *system = nullptr;
+	try
+	{
+		_ParticleSystemProto.serialPtr(system);
+		if (!system)
+			_SystemRefusal = "the shape holds no system";
+	}
+	catch (const NLMISC::EStream &e)
+	{
+		_SystemRefusal = e.what();
+		system = nullptr;
+	}
+	catch (const NLMISC::ERegistry &e)
+	{
+		_SystemRefusal = e.what();
+		system = nullptr;
+	}
+	if (system)
+		return system;
+	// What the read made of the system is left allocated: the destructors of the particle classes check what their objects
+	// hold of each other, which a damaged stream breaks
+	_SystemRefused = true;
+	_ParticleSystemProto.resetPtrTable();
+	return nullptr;
 }
 
 ///===========================================================================
@@ -401,8 +455,6 @@ void CParticleSystemShape::flushTextures(IDriver &driver, uint selectedTexture)
 		NLMISC::CAutoMutex<NLMISC::CMutex> lock(s_PSSMutex);
 
 		// must create an instance just to flush the textures
-		CParticleSystem *myInstance = nullptr;
-
 		#ifdef PS_FAST_ALLOC
 			nlassert(PSBlockAllocator == NULL);
 			NLMISC::CContiguousBlockAllocator blockAllocator;
@@ -410,16 +462,18 @@ void CParticleSystemShape::flushTextures(IDriver &driver, uint selectedTexture)
 			blockAllocator.init(300000); // we release memory just after, and we don't want to fragment the memory, so provide large enough mem
 		#endif
 		// serialize from the memory stream
-		if (!_ParticleSystemProto.isReading()) // we must be sure that we are reading the stream
-		{
-			_ParticleSystemProto.invert();
-		}
-		_ParticleSystemProto.resetPtrTable();
-		_ParticleSystemProto.seek(0, NLMISC::IStream::begin);
-		_ParticleSystemProto.serialPtr(myInstance); // instanciate the system
+		CParticleSystem *myInstance = readSystem(); // instanciate the system
 		#ifdef PS_FAST_ALLOC
 			_NumBytesWanted = blockAllocator.getNumAllocatedBytes(); // next allocation will be fast because we know how much memory to allocate
 		#endif
+		if (!myInstance)
+		{
+			// (a damaged file: the instanciation that gives no system says it, with the name of the shape)
+			#ifdef PS_FAST_ALLOC
+				PSBlockAllocator = NULL;
+			#endif
+			return;
+		}
 		myInstance->enumTexs(_CachedTex, driver);
 		// tmp
 		/*

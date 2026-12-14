@@ -759,6 +759,14 @@ void CPSRibbonBase::serial(NLMISC::IStream &f)
 	f.serialEnum(_RibbonMode);
 	f.serialEnum(_InterpolationMode);
 	f.serial(_NbSegs, _SegDuration);
+	if (f.isReading())
+	{
+		checkPSReadEnum(f, (uint32)_RibbonMode, (uint32)RibbonModeLast, "a ribbon mode");
+		checkPSReadEnum(f, (uint32)_InterpolationMode, (uint32)InterpModeLast, "an interpolation mode");
+		// (setTailNbSeg takes one segment or more)
+		checkPSRead(f, _NbSegs >= 1, "a ribbon or a tail of no segment");
+		checkPSReadCount(f, _NbSegs, PSMaxReadRibbonSegments, 0, "the segments of a ribbon or a tail");
+	}
 	if (_RibbonMode == FixedSize)
 	{
 		f.serial(_RibbonLength);
@@ -783,6 +791,8 @@ void CPSRibbonBase::serial(NLMISC::IStream &f)
 	if (ver >= 2)
 	{
 		f.serialEnum(_MatrixMode);
+		if (f.isReading())
+			checkPSReadEnum(f, (uint32)_MatrixMode, (uint32)MatrixModeCount, "a matrix mode of a ribbon");
 	}
 }
 

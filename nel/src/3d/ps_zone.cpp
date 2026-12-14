@@ -56,6 +56,7 @@ void CPSZone::serial(NLMISC::IStream &f)
 	f.serial(_BounceFactor);
 	if (f.isReading())
 	{
+		checkPSReadEnum(f, (uint32)_CollisionBehaviour, (uint32)destroy + 1, "a collision behaviour");
 		for (TTargetCont::iterator it = _Targets.begin(); it != _Targets.end(); ++it)
 		{
 			// though this is not a force, this prevent parametric motion

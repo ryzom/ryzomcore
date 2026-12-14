@@ -486,6 +486,7 @@ SOURCE_GROUP(Fx\\Particles FILES
         ../../include/nel/3d/ps_located.h
         ../../include/nel/3d/ps_lod.h
         ../../include/nel/3d/ps_misc.h
+        ../../include/nel/3d/ps_read_check.h
         ../../include/nel/3d/ps_spawn_info.h
         ps_util.cpp
         ../../include/nel/3d/ps_util.h)
