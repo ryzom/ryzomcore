@@ -237,14 +237,21 @@ static bool readLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat 
 	{
 		MAXSCENE::STransformGap gap;
 		gap.Node = ucstring(node->userName()).toUtf8();
-		gap.Target = ucstring(prs.Target->userName()).toUtf8();
-		NLMISC::CVector target;
+		if (prs.Target)
+			gap.Target = ucstring(prs.Target->userName()).toUtf8();
+		NLMISC::CVector target = NLMISC::CVector::Null;
 		// the rotation toward a target this reading does not place: a reading of the local transform alone, or a walk that has
-		// not reached the target (it says why)
+		// not reached the target (it says why); without a target the node turns toward the origin, which is that of the world
+		// only for a father at it (as getNodeTM takes it)
 		MAXSCENE::STransformGap::TKind unplaced = MAXSCENE::STransformGap::LookAtRotation;
-		if (!places || !walkTargetPlace(prs.Target, *places, target, found, unplaced))
+		if (!places || (prs.Target && !walkTargetPlace(prs.Target, *places, target, found, unplaced)))
 		{
 			gap.Kind = unplaced;
+			found.push_back(gap);
+		}
+		else if (!prs.Target && places->ParentWorld.getPos() != NLMISC::CVector::Null)
+		{
+			gap.Kind = MAXSCENE::STransformGap::LookAtTarget;
 			found.push_back(gap);
 		}
 		else

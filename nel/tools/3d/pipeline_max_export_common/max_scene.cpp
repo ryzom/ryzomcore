@@ -421,11 +421,15 @@ std::string transformGapWhat(const STransformGap &gap)
 		return NLMISC::toString("its rotation controller %s (0x%08x, 0x%08x) has the axis order %d, which is not read; no rotation used",
 		    gap.ClassName.c_str(), a, b, (int)gap.AxisOrder);
 	case STransformGap::LookAtRotation:
-		return "its rotation follows the target of its Look At controller and is not evaluated; no rotation used";
+		return "its rotation follows the target of its Look At controller (the origin without one) and is not evaluated; no rotation used";
 	case STransformGap::Footsteps:
 		return "the transform of a biped's footsteps is not read; the node is placed at its COM";
 	case STransformGap::LookAtTarget:
-		return "its Look At controller has no target node; no rotation used";
+		if (!gap.ClassName.empty())
+			return NLMISC::toString("the target of its Look At controller is a %s (0x%08x, 0x%08x), which is not a node; no rotation used",
+			    gap.ClassName.c_str(), a, b);
+		return "its Look At controller has no target node, so it turns toward the origin, and its father is not at the origin of the world "
+		       "(whether the origin of the world or that of its father is not confirmed); no rotation used";
 	case STransformGap::LookAtSettings:
 		if (gap.AxisOrder < 0)
 			return "the axis settings of its Look At controller are not stored as the reader knows them; no rotation used";
@@ -448,6 +452,9 @@ std::string transformGapWhat(const STransformGap &gap)
 	case STransformGap::LookAtCycle:
 		return "the target '" + gap.Target + "' of its Look At controller is placed through the node itself; no rotation used";
 	case STransformGap::LookAtDirection:
+		if (gap.Target.empty())
+			return "its Look At controller has no target node, so it turns toward the origin, and the node is at the origin, so it gives no "
+			       "direction; no rotation used";
 		return "the target '" + gap.Target + "' of its Look At controller is where the node is, so it gives no direction; no rotation used";
 	case STransformGap::LookAtRoll:
 		return NLMISC::toString("the roll controller %s (0x%08x, 0x%08x) of its Look At controller is not read; roll 0 used", gap.ClassName.c_str(), a, b);
@@ -570,10 +577,12 @@ void localPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STran
 			else
 				understood = true;
 		}
+		// a node to look at, or none (the callers turn the node toward the origin then)
 		prs.Target = dynamic_cast<INode *>(la->targetNode());
-		if (!prs.Target)
-			gaps.push_back(makeGap(STransformGap::LookAtTarget, la));
-		prs.LookAtRead = understood && prs.Target;
+		CSceneClass *notNode = prs.Target ? nullptr : dynamic_cast<CSceneClass *>(la->targetNode());
+		if (notNode)
+			gaps.push_back(makeGap(STransformGap::LookAtTarget, notNode));
+		prs.LookAtRead = understood && !notNode;
 	}
 	else if (CSceneClass *tmsc = dynamic_cast<CSceneClass *>(tm))
 	{
@@ -709,24 +718,38 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 		// the target node's place the point it looks at
 		const Matrix3M parentTM = getNodeTM(node->parent(), cache);
 		const Point3M eye = transformPoint(prs.Pos, parentTM);
-		cache.Placing.insert(node);
-		const Matrix3M targetTM = getNodeTM(prs.Target, cache);
-		cache.Placing.erase(node);
 		STransformGap gap;
 		gap.Node = ucstring(node->userName()).toUtf8();
-		gap.Target = ucstring(prs.Target->userName()).toUtf8();
-		bool placed = false;
-		if (cache.CameBack.erase(node))
+		Point3M at;
+		at.x = at.y = at.z = 0.0f;
+		bool aimed = true;
+		if (prs.Target)
 		{
-			gap.Kind = STransformGap::LookAtCycle;
-			gaps.push_back(gap);
-		}
-		else
-		{
-			Point3M at;
+			gap.Target = ucstring(prs.Target->userName()).toUtf8();
+			cache.Placing.insert(node);
+			const Matrix3M targetTM = getNodeTM(prs.Target, cache);
+			cache.Placing.erase(node);
+			if (cache.CameBack.erase(node))
+			{
+				gap.Kind = STransformGap::LookAtCycle;
+				gaps.push_back(gap);
+				aimed = false;
+			}
 			at.x = targetTM.m[3][0];
 			at.y = targetTM.m[3][1];
 			at.z = targetTM.m[3][2];
+		}
+		else if (parentTM.m[3][0] != 0.0f || parentTM.m[3][1] != 0.0f || parentTM.m[3][2] != 0.0f)
+		{
+			// Without a target the node turns toward the origin (the probe P_lookat's nodes without a target, which have no
+			// father): the origin of the world and that of the father are the same point only for a father at the former
+			gap.Kind = STransformGap::LookAtTarget;
+			gaps.push_back(gap);
+			aimed = false;
+		}
+		bool placed = false;
+		if (aimed)
+		{
 			placed = lookAtMatrix(eye, at, prs.LookAtAxis, prs.LookAtFlip, prs.Roll, prs.Scale, world, gap.Kind);
 			if (!placed)
 			{

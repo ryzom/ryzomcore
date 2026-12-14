@@ -122,7 +122,9 @@ struct STransformGap
 		// The transform of the footsteps node of a biped is not read: the converter places the node at its COM (said by the
 		// converter, which does not hand the node to the reader)
 		Footsteps,
-		// The Look At controller has no target node: no rotation
+		// The target of the Look At controller is not a node (ClassId, ClassName: what it is); or it has no target, toward the
+		// origin then, and the father of the node is not at the origin of the world (ClassName empty): which origin is not
+		// confirmed. No rotation
 		LookAtTarget,
 		// The Look At controller has settings the reader does not know (AxisOrder: its axis setting, other than 0, 1 and 2; -1
 		// when the settings are not stored as the reader knows them): no rotation
@@ -209,10 +211,11 @@ struct SLocalPRS
 	// controller, Rot is the identity and stands for the rotation toward the target, which a caller that places the node
 	// and its target evaluates (lookAtMatrix)
 	bool LookAt;
-	// A Look At node: the node it looks at, the roll about the look axis (radians, the value of its roll controller in the
-	// mode, 0 where it is not read), the settings of the controller (CControlLookAt::axisSettings: the axis toward the
-	// target, whether it is flipped, whether the target is the up node), and whether its rotation can be evaluated (a target,
-	// and settings, a roll and a scale lookAtMatrix evaluates)
+	// A Look At node: the node it looks at (NULL: none, the node turns toward the origin), the roll about the look axis
+	// (radians, the value of its roll controller in the mode, 0 where it is not read), the settings of the controller
+	// (CControlLookAt::axisSettings: the axis toward the target, whether it is flipped, whether the target is the up node),
+	// and whether its rotation can be evaluated (settings, a roll and a scale lookAtMatrix evaluates, and a target that is a
+	// node or none)
 	PIPELINE::MAX::BUILTIN::INode *Target;
 	float Roll;
 	uint32 LookAtAxis;
@@ -238,9 +241,11 @@ struct SLocalPRS
 // identity of its part and is appended to gaps, with the name of the node: a transform controller of another class, a
 // controller of a part that is no key controller and no XYZ controller, a component of an XYZ controller that is no key
 // controller, an Euler XYZ with an axis order it does not know; of a Look At controller a roll controller that is no key
-// controller (roll 0), settings, a roll or a scale lookAtMatrix does not evaluate, the target as the up node, and no target
-// (no rotation). The rotation of a Look At node needs the places of the node and its target: getNodeTM and the skeleton walk
-// evaluate it. A node without a transform controller reads as the identity, without a gap.
+// controller (roll 0), settings, a roll or a scale lookAtMatrix does not evaluate, the target as the up node, and a target
+// that is not a node (no rotation). The rotation of a Look At node needs the places of the node and its target: getNodeTM and
+// the skeleton walk evaluate it, toward the origin of the world for a node without a target (as the probe P_lookat's nodes
+// without a target turn) where its father is at that origin, a gap otherwise (whether the origin of the world or that of
+// the father is not confirmed). A node without a transform controller reads as the identity, without a gap.
 void localPRS(PIPELINE::MAX::BUILTIN::INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STransformGap> &gaps);
 
 // The matrix of a Look At node, as the Look At controller of the modelling program makes it. For the settings of every Look
@@ -293,10 +298,11 @@ struct SNodeTMCache
 // The node's world TM at t=0 — Max's GetNodeTM(time) reproduced by composing the node's PRS
 // controller (composePRS) with its parent's world TM (Max Matrix3 order: local * parent),
 // recursively and memoized. Nodes that are not CNodeImpl (the scene root) return identity. A Look At node is placed by
-// lookAtMatrix: the eye its position in the frame of its father, the target where getNodeTM places the target node; a Look
-// At node whose rotation cannot be evaluated is placed by its position and the scale of its scale controller, as a node
-// without rotation under its father (as the skeleton walk places such a node). What the transform controller of a node does
-// not give is said once per node and per controller (localPRS).
+// lookAtMatrix: the eye its position in the frame of its father, the target where getNodeTM places the target node (the
+// origin of the world for a node without a target, under no father or a father at that origin); a Look At node whose
+// rotation cannot be evaluated is placed by its position and the scale of its scale controller, as a node without rotation
+// under its father (as the skeleton walk places such a node). What the transform controller of a node does not give is said
+// once per node and per controller (localPRS).
 MAXMATH::Matrix3M getNodeTM(PIPELINE::MAX::BUILTIN::INode *node, SNodeTMCache &cache);
 
 // CExportNel::getLocalMatrix: nodeTM * Inverse(parentTM) in Max Matrix3 math.
