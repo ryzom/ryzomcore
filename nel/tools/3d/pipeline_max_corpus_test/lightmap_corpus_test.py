@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Tests of the parts of lightmap_corpus.py that need no binaries and no asset checkout: the texture folders it gives the
+lightmapper (those of the file's tree, then the texture folders of the graphics tree's nel.cfg) and the textures the
+lightmapper says it did not find.
+
+  lightmap_corpus_test.py
+
+Exit 0 when every case holds, 1 otherwise.
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+# the folder of the script is not on the path of every Python (the embeddable builds leave it off)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import lightmap_corpus
+
+
+class TextureFolders(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="lightmap_corpus_test_")
+        self.graphics = os.path.join(self.root, "graphics")
+        self.extra = os.path.join(self.root, "elsewhere")
+        for d in ("stuff/generique/decors/_textures", "stuff/tryker/decors/_textures/batiments",
+                  "stuff/tryker/decors/constructions", "landscape/ligo/lacustre/max"):
+            os.makedirs(os.path.join(self.graphics, *d.split("/")))
+        os.makedirs(self.extra)
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def folder(self, rel):
+        return os.path.normpath(os.path.join(self.graphics, *rel.split("/")))
+
+    def write_cfg(self, entries):
+        with open(os.path.join(self.graphics, "nel.cfg"), "w", encoding="latin-1") as f:
+            f.write('Identifier = "NL_DATABASE_ROOT";\n\n// the folders\nDatabaseTextureSearchPaths = {\n')
+            for e in entries:
+                f.write('\t"%s",\n' % e)
+            f.write("};\n")
+
+    def test_a_landscape_file_takes_the_folders_of_nel_cfg_after_its_own(self):
+        # the landscape has no textures folder of its own: the generic textures, the file's folder, then nel.cfg's
+        # existing entries in their order (relative to the graphics folder, or absolute), each once
+        self.write_cfg(["stuff/tryker/decors/_textures/batiments", "stuff/none", self.extra.replace("\\", "/"),
+                        "stuff/generique/decors/_textures"])
+        path = os.path.join(self.folder("landscape/ligo/lacustre/max"), "zonematerial-bassin-village.max")
+        self.assertEqual(lightmap_corpus.texture_folders(self.graphics, path), [
+            self.folder("stuff/generique/decors/_textures"),
+            self.folder("landscape/ligo/lacustre/max"),
+            self.folder("stuff/tryker/decors/_textures/batiments"),
+            os.path.normpath(self.extra),
+        ])
+
+    def test_a_file_of_a_stuff_tree_takes_its_tree_first(self):
+        self.write_cfg(["stuff/tryker/decors/_textures/batiments"])
+        path = os.path.join(self.folder("stuff/tryker/decors/constructions"), "tr_saucisse.max")
+        os.makedirs(self.folder("stuff/tryker/decors/_textures"), exist_ok=True)
+        self.assertEqual(lightmap_corpus.texture_folders(self.graphics, path), [
+            self.folder("stuff/tryker/decors/_textures"),
+            self.folder("stuff/generique/decors/_textures"),
+            self.folder("stuff/tryker/decors/constructions"),
+            self.folder("stuff/tryker/decors/_textures/batiments"),
+        ])
+
+    def test_without_nel_cfg_the_folders_of_the_file_alone(self):
+        path = os.path.join(self.folder("landscape/ligo/lacustre/max"), "zonematerial-bassin-village.max")
+        self.assertEqual(lightmap_corpus.nel_cfg_texture_folders(self.graphics), [])
+        self.assertEqual(lightmap_corpus.texture_folders(self.graphics, path), [
+            self.folder("stuff/generique/decors/_textures"),
+            self.folder("landscape/ligo/lacustre/max"),
+        ])
+
+
+class MissingTextures(unittest.TestCase):
+    def test_each_texture_the_lightmapper_did_not_find_once_in_order(self):
+        output = ("WRN  30ec texture_file.cpp 62 NL3D::CTextureFile::buildBitmapFromFile shape_lightmapper.exe : "
+                  "Missing textureFile: tr-sauciss.png\n"
+                  "INF  30ec path.cpp 1082 something else\n"
+                  "WRN  30ec texture_file.cpp 62 NL3D::CTextureFile::buildBitmapFromFile shape_lightmapper.exe : "
+                  "Missing textureFile: fo_giant_tree_branche.tga\n"
+                  "WRN  30ec texture_file.cpp 62 NL3D::CTextureFile::buildBitmapFromFile shape_lightmapper.exe : "
+                  "Missing textureFile: tr-sauciss.png\n")
+        self.assertEqual(lightmap_corpus.missing_textures(output), ["tr-sauciss.png", "fo_giant_tree_branche.tga"])
+        self.assertEqual(lightmap_corpus.missing_textures("LIGHTMAPPED 3 shapes, 0 failed\n"), [])
+
+
+if __name__ == "__main__":
+    result = unittest.main(exit=False, verbosity=2).result
+    sys.exit(0 if result.wasSuccessful() else 1)

@@ -279,6 +279,12 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} veget_parse_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+	# lightmap_corpus_test.py: the texture folders lightmap_corpus.py gives the lightmapper and the textures it reads
+	# as not found, on folders the test makes (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_lightmap_corpus_folders
+		COMMAND ${Python3_EXECUTABLE} lightmap_corpus_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# anim_skel_compare_test.py: the parsed comparisons of .anim files (anim_corpus.py) and .skel files
 	# (skel_corpus.py), on files the test builds (needs neither binaries nor an asset checkout).
 	ADD_TEST(NAME pipeline_max_anim_skel_compare
