@@ -89,9 +89,11 @@ bool nodeHandle(CNodeImpl *n, uint32 &out)
 	return false;
 }
 
-// Light-object chunk 0x2800: the exclusion list (see lm_scene_build.h)
-static void readExclusionList(CSceneClass *obj, const std::map<uint32, std::string> &nodeByHandle,
-                              std::set<std::string> &out)
+// Light-object chunk 0x2800: the exclusion list (see lm_scene_build.h). The list of a light of the node's own file names
+// nodes of that file (nodeByHandle); the list of a light an XRef object brings names nodes of the XRef's file, which the
+// scene does not hold: it excludes nothing, and notes says what it names.
+static void readExclusionList(CSceneClass *obj, INode &node, const std::map<uint32, std::string> &nodeByHandle,
+    std::set<std::string> &out, SLightExclusionNotes *notes)
 {
 	const CStorageContainer::TStorageObjectContainer &orphans = obj->orphanedChunks();
 	for (CStorageContainer::TStorageObjectConstIt it = orphans.begin(); it != orphans.end(); ++it)
@@ -114,13 +116,43 @@ static void readExclusionList(CSceneClass *obj, const std::map<uint32, std::stri
 				memcpy(&handles[0], &raw->Value[0], handles.size() * 4);
 			}
 		}
-		for (uint i = 0; i < handles.size() && i < count; ++i)
+		if (handles.size() > count)
+			handles.resize(count);
+		if (handles.empty())
+			return;
+
+		CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+		if (obj->container() && n && obj->container() != n->container())
+		{
+			// The light object is in the scene of the XRef's file: the names its handles give there
+			if (!notes)
+				return;
+			notes->FromXRef = true;
+			xrefSourceOf(node, notes->XRefFile, notes->XRefObject);
+			std::map<uint32, std::string> sourceByHandle;
+			const CStorageContainer::TStorageObjectContainer &chunks = obj->container()->chunks();
+			for (CStorageContainer::TStorageObjectConstIt s = chunks.begin(); s != chunks.end(); ++s)
+			{
+				CNodeImpl *sourceNode = dynamic_cast<CNodeImpl *>(s->second);
+				uint32 h;
+				if (sourceNode && nodeHandle(sourceNode, h))
+					sourceByHandle[h] = nodeName(*sourceNode);
+			}
+			for (uint i = 0; i < handles.size(); ++i)
+			{
+				std::map<uint32, std::string>::const_iterator hit = sourceByHandle.find(handles[i]);
+				notes->XRefNames.push_back(hit != sourceByHandle.end() ? hit->second : NLMISC::toString("handle %u", handles[i]));
+			}
+			return;
+		}
+
+		for (uint i = 0; i < handles.size(); ++i)
 		{
 			std::map<uint32, std::string>::const_iterator hit = nodeByHandle.find(handles[i]);
 			if (hit != nodeByHandle.end())
 				out.insert(hit->second);
-			else
-				fprintf(stderr, "WARNING: light exclusion handle %u not found in scene\n", handles[i]);
+			else if (notes)
+				notes->Unresolved.push_back(handles[i]);
 		}
 		return;
 	}
@@ -128,7 +160,7 @@ static void readExclusionList(CSceneClass *obj, const std::map<uint32, std::stri
 
 // ---------------------------------------------------------------------------------------------
 bool convertLightmapLight(NL3D::CLightmapLight &out, INode &node, SCENELIB::SNodeTMCache &tmCache,
-                          const std::map<uint32, std::string> &nodeByHandle)
+    const std::map<uint32, std::string> &nodeByHandle, SLightExclusionNotes *notes)
 {
 	CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
 	if (!n) return false;
@@ -310,7 +342,7 @@ bool convertLightmapLight(NL3D::CLightmapLight &out, INode &node, SCENELIB::SNod
 	// Exclusion list: chunk 0x2800 (node handles, see lm_scene_build.h). Projectors stay
 	// unused corpus-wide (no projector storage on any light scanned).
 	out.setExclusion.clear();
-	readExclusionList(obj, nodeByHandle, out.setExclusion);
+	readExclusionList(obj, node, nodeByHandle, out.setExclusion, notes);
 
 	return true;
 }

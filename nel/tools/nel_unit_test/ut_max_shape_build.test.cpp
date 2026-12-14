@@ -81,6 +81,7 @@
 #endif
 
 #include "../3d/pipeline_max_export_shape/max_shape_build.h"
+#include "../3d/pipeline_max_export_shape/lm_scene_build.h"
 #include "../3d/pipeline_max_export_shape/material_scene.h"
 #include "../3d/pipeline_max_export_shape/material_build.h"
 #include "../3d/pipeline_max_export_shape/mesh_build.h"
@@ -2880,6 +2881,87 @@ TEST_F(CUTMaxShapeCorpus, SceneLightsDecodeBothWays)
 		EXPECT_GT(realtime, 0u);
 		freeScene(lm);
 	}
+}
+
+namespace {
+
+/// The lightmap decode of the light node of a name, with the nodes of the scene by their handles as the export maps them
+/// (plus the extra entries given)
+bool decodeSceneLight(PMAXLOAD::SLoadedMax &lm, const std::string &lightName, const std::map<uint32, std::string> &extra,
+    NL3D::CLightmapLight &light, LMSCENE::SLightExclusionNotes &notes)
+{
+	MAXSHAPE::SSceneNodes nodes;
+	MAXSHAPE::collectSceneNodes(lm.Scene->container(), nodes);
+	std::map<uint32, std::string> nodeByHandle = extra;
+	PIPELINE::MAX::BUILTIN::INode *found = nullptr;
+	for (size_t i = 0; i < nodes.AllNodes.size(); ++i)
+	{
+		PIPELINE::MAX::BUILTIN::CNodeImpl *n = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(nodes.AllNodes[i]);
+		uint32 h;
+		if (n && LMSCENE::nodeHandle(n, h))
+			nodeByHandle[h] = SCENELIB::nodeName(*n);
+		if (SCENELIB::nodeName(*nodes.AllNodes[i]) == lightName)
+			found = nodes.AllNodes[i];
+	}
+	if (!found)
+		return false;
+	SCENELIB::SNodeTMCache tmCache;
+	tmCache.SceneRoot = nullptr;
+	return LMSCENE::convertLightmapLight(light, *found, tmCache, nodeByHandle, &notes);
+}
+
+} // namespace
+
+// The exclusion list of the light of an XRef object was saved with the light in the XRef's file and names nodes of that
+// file by their handles there: it is not read against the handles of the exported scene, it excludes nothing, and the
+// export says what it names in a note. A list of a light of the file itself names nodes of the scene.
+TEST_F(CUTMaxShapeCorpus, TheExclusionListOfTheLightOfAnXRefNamesNodesOfItsOwnFile)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	const std::string village = m_Graphics + "landscape/ligo/desert/max/zonematerial-desert-nb01.max";
+	const std::string light = "Omni_applique_murale_module_nb01";
+	{
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(village, lm));
+		// the light of fy_cn_module.max excludes FY_CN_module there, its node of handle 24; no node of the village has that
+		// handle, so one is given here: the list would name it if it were read against the handles of the village
+		std::map<uint32, std::string> extra;
+		extra[24] = "a node of the village";
+		NL3D::CLightmapLight decoded;
+		LMSCENE::SLightExclusionNotes notes;
+		ASSERT_TRUE(decodeSceneLight(lm, light, extra, decoded, notes));
+		EXPECT_TRUE(decoded.setExclusion.empty()) << *decoded.setExclusion.begin();
+		EXPECT_TRUE(notes.FromXRef);
+		EXPECT_EQ("Omni_applique_murale", notes.XRefObject);
+		EXPECT_EQ("fy_cn_module.max", NLMISC::toLowerAscii(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(notes.XRefFile, false))));
+		ASSERT_EQ(1u, notes.XRefNames.size());
+		EXPECT_EQ("FY_CN_module", notes.XRefNames[0]);
+		EXPECT_TRUE(notes.Unresolved.empty());
+		freeScene(lm);
+	}
+	{
+		// a list of a light of the file: the names of the nodes of the scene
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(load(m_Graphics + "stuff/zorai/decors/constructions/zo_cn_mairie.max", lm));
+		NL3D::CLightmapLight decoded;
+		LMSCENE::SLightExclusionNotes notes;
+		ASSERT_TRUE(decodeSceneLight(lm, "zo_mairie_omniamb", std::map<uint32, std::string>(), decoded, notes));
+		EXPECT_FALSE(decoded.setExclusion.empty());
+		EXPECT_FALSE(notes.FromXRef);
+		EXPECT_TRUE(notes.Unresolved.empty());
+		freeScene(lm);
+	}
+	// the export: a note on the light, no warning
+	CScratchDir scratch("max_shape_build_xref_light_exclusions");
+	const std::string outDir = scratch.mkdir("shapes");
+	const std::string sceneDir = scratch.mkdir("scenes");
+	std::string output;
+	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_SHAPE_EXPORTER, "--db \"" + m_Graphics + "\" --lm-scene \"" + sceneDir + "\" \"" + village + "\" \"" + outDir + "\"", output))
+	    << output;
+	EXPECT_NE(std::string::npos, output.find("NOTE: light '" + light + "' in " + village + " is the light 'Omni_applique_murale' of ")) << output;
+	EXPECT_NE(std::string::npos, output.find("its exclusion list holds the handles of nodes of that file (FY_CN_module), not of nodes of this scene")) << output;
+	EXPECT_EQ(std::string::npos, output.find("exclusion handle")) << output;
+	EXPECT_EQ(std::string::npos, output.find("WARNING: light")) << output;
 }
 
 TEST_F(CUTMaxShapeCorpus, LightmapsDoNotDependOnReceiverOrderOrThreads)
