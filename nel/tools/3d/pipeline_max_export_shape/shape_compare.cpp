@@ -54,7 +54,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace SHAPECOMPARE {
@@ -107,10 +109,18 @@ struct CMrmView
 	/// The class of skinned MRMs (CMeshMRMSkinnedGeom), whose values are packed: positions to 16 bits with a step,
 	/// normals and UVs to fixed steps, weights to bytes
 	bool Packed;
+	/// The step of the packed positions, 0 for floats
+	float PositionStep;
+	bool Skinned;
 	NL3D::CVertexBuffer VB;
 	std::vector<NL3D::CMesh::CSkinWeight> SkinWeights;
 	std::vector<std::string> Bones;
 	std::vector<CLod> Lods;
+	NL3D::CMRMLevelDetail LevelDetail;
+	NLMISC::CAABBoxExt BBox;
+	uint BlendShapes;
+	bool VertexProgram;
+	uint ShadowSkinVertices;
 };
 
 void readIndices(const NL3D::CIndexBuffer &ib, CMrmView::CPass &pass)
@@ -145,6 +155,13 @@ bool mrmViewOf(const NL3D::IMeshGeom *geom, CMrmView &view)
 			}
 			view.Lods[l].Geomorphs = g->getGeomorphs(l);
 		}
+		view.PositionStep = 0.f;
+		view.Skinned = g->isSkinned();
+		view.LevelDetail = g->getLevelDetail();
+		view.BBox = g->getBoundingBox();
+		view.BlendShapes = g->getNbBlendShapes();
+		view.VertexProgram = g->hasMeshVertexProgram();
+		view.ShadowSkinVertices = g->getNumShadowSkinVertices();
 		return true;
 	}
 	if (const NL3D::CMeshMRMSkinnedGeom *g = dynamic_cast<const NL3D::CMeshMRMSkinnedGeom *>(geom))
@@ -166,9 +183,592 @@ bool mrmViewOf(const NL3D::IMeshGeom *geom, CMrmView &view)
 			}
 			view.Lods[l].Geomorphs = g->getGeomorphs(l);
 		}
+		// The positions are packed to 16 bits with a step: the largest coordinate of the buffer packs to 32767 steps,
+		// and the step is never under the default one (CPackedVertexBuffer::build)
+		float largest = 0.f;
+		if (view.VB.getNumVertices())
+		{
+			NL3D::CVertexBufferRead read;
+			view.VB.lock(read);
+			for (uint v = 0; v < view.VB.getNumVertices(); ++v)
+			{
+				const NLMISC::CVector &p = *read.getVertexCoordPointer(v);
+				largest = std::max(largest, std::max(fabsf(p.x), std::max(fabsf(p.y), fabsf(p.z))));
+			}
+		}
+		view.PositionStep = std::max(NL3D_MESH_MRM_SKINNED_DEFAULT_POS_SCALE, largest / 32767.f);
+		view.Skinned = true;
+		view.LevelDetail = g->getLevelDetail();
+		view.BBox = g->getBoundingBox();
+		view.BlendShapes = 0;
+		view.VertexProgram = false;
+		view.ShadowSkinVertices = g->getNumShadowSkinVertices();
 		return true;
 	}
 	return false;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The finest level of an MRM as a set
+
+/// The kinds of values of a vertex, as the comparison of the finest level counts them
+enum TValueKind
+{
+	KindPosition,
+	KindNormal,
+	KindUv,
+	KindColour,
+	KindWeights,
+	KindOther,
+	NumKinds
+};
+
+/// The names of the kinds: in "differ in their ... only" and in the counts of the class line
+const char *s_KindName[NumKinds] = { "position", "normal", "UVs", "colours", "weights", "other values" };
+const char *s_KindCount[NumKinds] = { "positions", "normals", "UVs", "colours", "weights", "other values" };
+
+/// A vertex of the finest level by its values
+struct CFinestVertex
+{
+	NLMISC::CVector Pos;
+	/// The normal and the tangent
+	std::vector<float> Normal;
+	/// The texture coordinates of every stage
+	std::vector<float> Uv;
+	/// The primary and secondary colours
+	std::vector<uint8> Colour;
+	/// The weights by the name of their bone, sorted by name (the indices of the bones follow the order of the list of
+	/// bones, which follows the buffer)
+	std::vector<std::pair<std::string, float> > Weights;
+	/// The other values byte by byte: the weights and palette of the buffer when the skin weights are not used, the fog
+	std::vector<uint8> Other;
+};
+
+struct CFinestTriangle
+{
+	uint32 Material;
+	uint32 Vertex[3];
+};
+
+/// The finest level of an MRM: the wedges it draws, its geomorph slots resolved to the wedges they are at the finest
+/// level, and its triangles over them
+struct CFinestLevel
+{
+	std::vector<CFinestVertex> Vertices;
+	std::vector<CFinestTriangle> Triangles;
+	/// Corners whose wedge is not in the buffer
+	uint OutOfBuffer;
+};
+
+void appendBytes(std::vector<uint8> &dest, const uint8 *bytes, uint size)
+{
+	dest.insert(dest.end(), bytes, bytes + size);
+}
+
+void resolveFinest(const CMrmView &view, CFinestLevel &level)
+{
+	level.OutOfBuffer = 0;
+	if (view.Lods.empty())
+		return;
+	// A geomorph slot of a level is drawn between the wedges Start and End, at Start when the level is drawn whole
+	// (CMeshMRMGeom::applyGeomorph); the finest level drawn whole is the mesh before the collapse
+	const CMrmView::CLod &lod = view.Lods.back();
+	std::map<uint32, uint32> vertexOfWedge;
+	std::vector<uint32> wedges;
+	for (uint p = 0; p < lod.Passes.size(); ++p)
+	{
+		const CMrmView::CPass &pass = lod.Passes[p];
+		for (uint t = 0; t + 2 < pass.Indices.size(); t += 3)
+		{
+			CFinestTriangle triangle;
+			triangle.Material = pass.Material;
+			for (uint k = 0; k < 3; ++k)
+			{
+				const uint32 index = pass.Indices[t + k];
+				const uint32 wedge = index < lod.Geomorphs.size() ? lod.Geomorphs[index].Start : index;
+				std::map<uint32, uint32>::const_iterator it = vertexOfWedge.find(wedge);
+				if (it == vertexOfWedge.end())
+				{
+					it = vertexOfWedge.insert(std::make_pair(wedge, (uint32)wedges.size())).first;
+					wedges.push_back(wedge);
+				}
+				triangle.Vertex[k] = it->second;
+			}
+			level.Triangles.push_back(triangle);
+		}
+	}
+
+	level.Vertices.resize(wedges.size());
+	const NL3D::CVertexBuffer &vb = view.VB;
+	NL3D::CVertexBufferRead read;
+	if (vb.getNumVertices())
+		vb.lock(read);
+	const uint16 format = vb.getVertexFormat();
+	for (uint v = 0; v < wedges.size(); ++v)
+	{
+		CFinestVertex &vertex = level.Vertices[v];
+		const uint32 wedge = wedges[v];
+		if (wedge >= vb.getNumVertices())
+		{
+			++level.OutOfBuffer;
+			continue;
+		}
+		const uint8 *bytes = (const uint8 *)read.getVertexCoordPointer(wedge);
+		for (uint value = 0; value < NL3D::CVertexBuffer::NumValue; ++value)
+		{
+			if (!(format & (1 << value)))
+				continue;
+			const NL3D::CVertexBuffer::TType type = vb.getValueType(value);
+			const uint8 *data = bytes + vb.getValueOffEx((NL3D::CVertexBuffer::TValue)value);
+			const uint size = NL3D::CVertexBuffer::SizeType[type];
+			const bool isFloat = type == NL3D::CVertexBuffer::Float1 || type == NL3D::CVertexBuffer::Float2
+			    || type == NL3D::CVertexBuffer::Float3 || type == NL3D::CVertexBuffer::Float4;
+			std::vector<float> *floats = nullptr;
+			if (value == NL3D::CVertexBuffer::Position && type == NL3D::CVertexBuffer::Float3)
+				memcpy(&vertex.Pos, data, sizeof(NLMISC::CVector));
+			else if (isFloat && (value == NL3D::CVertexBuffer::Normal || value == NL3D::CVertexBuffer::Tangent))
+				floats = &vertex.Normal;
+			else if (isFloat && value >= NL3D::CVertexBuffer::TexCoord0 && value <= NL3D::CVertexBuffer::TexCoord7)
+				floats = &vertex.Uv;
+			else if (value == NL3D::CVertexBuffer::PrimaryColor || value == NL3D::CVertexBuffer::SecondaryColor)
+				appendBytes(vertex.Colour, data, size);
+			else if ((value == NL3D::CVertexBuffer::Weight || value == NL3D::CVertexBuffer::PaletteSkin) && !view.SkinWeights.empty())
+				continue; // the skin weights by the names of their bones instead
+			else
+				appendBytes(vertex.Other, data, size);
+			if (floats)
+			{
+				const uint n = NL3D::CVertexBuffer::NumComponentsType[type];
+				for (uint c = 0; c < n; ++c)
+				{
+					float f;
+					memcpy(&f, data + c * sizeof(float), sizeof(float));
+					floats->push_back(f);
+				}
+			}
+		}
+		if (wedge < view.SkinWeights.size())
+		{
+			std::map<std::string, float> byName;
+			const NL3D::CMesh::CSkinWeight &skin = view.SkinWeights[wedge];
+			for (uint k = 0; k < NL3D_MESH_SKINNING_MAX_MATRIX; ++k)
+			{
+				if (skin.Weights[k] <= 0.f)
+					continue;
+				const uint32 bone = skin.MatrixId[k];
+				byName[bone < view.Bones.size() ? view.Bones[bone] : NLMISC::toString("#%u", bone)] += skin.Weights[k];
+			}
+			vertex.Weights.assign(byName.begin(), byName.end());
+		}
+	}
+}
+
+/// The tolerances of the values of the finest level: those of the field comparison (positions and UVs within 2e-6
+/// or 32 ulp, normals within 1e-4 or 32 ulp, weights within 2e-4), and for the packed class one step of its packing
+/// (positions one position step, UVs 1/8192, weights 1.5/255; its normal step 1/32767 is under 1e-4)
+struct CFinestTolerance
+{
+	bool Packed;
+	float PositionStep;
+};
+
+bool floatEqual(float a, float b, float absTol, float step)
+{
+	return floatNoiseTol(a, b, absTol) || (step > 0.f && fabsf(a - b) <= step * 1.001f);
+}
+
+bool floatsEqual(const std::vector<float> &a, const std::vector<float> &b, float absTol, float step)
+{
+	if (a.size() != b.size())
+		return false;
+	for (size_t i = 0; i < a.size(); ++i)
+		if (!floatEqual(a[i], b[i], absTol, step))
+			return false;
+	return true;
+}
+
+bool positionEqual(const NLMISC::CVector &a, const NLMISC::CVector &b, const CFinestTolerance &tolerance)
+{
+	return floatEqual(a.x, b.x, 2e-6f, tolerance.PositionStep) && floatEqual(a.y, b.y, 2e-6f, tolerance.PositionStep)
+	    && floatEqual(a.z, b.z, 2e-6f, tolerance.PositionStep);
+}
+
+/// The largest difference of the weights of two vertices by the names of their bones (a bone one of them does not have
+/// has the weight 0 there)
+float weightsDifference(const std::vector<std::pair<std::string, float> > &a, const std::vector<std::pair<std::string, float> > &b)
+{
+	float largest = 0.f;
+	size_t i = 0, j = 0;
+	while (i < a.size() || j < b.size())
+	{
+		if (j == b.size() || (i < a.size() && a[i].first < b[j].first))
+			largest = std::max(largest, a[i++].second);
+		else if (i == a.size() || b[j].first < a[i].first)
+			largest = std::max(largest, b[j++].second);
+		else
+			largest = std::max(largest, fabsf(a[i++].second - b[j++].second));
+	}
+	return largest;
+}
+
+/// The kinds of values in which two vertices differ, as bits
+uint differingKinds(const CFinestVertex &a, const CFinestVertex &b, const CFinestTolerance &tolerance)
+{
+	uint kinds = 0;
+	if (!positionEqual(a.Pos, b.Pos, tolerance))
+		kinds |= 1 << KindPosition;
+	if (!floatsEqual(a.Normal, b.Normal, 1e-4f, 0.f))
+		kinds |= 1 << KindNormal;
+	if (!floatsEqual(a.Uv, b.Uv, 2e-6f, tolerance.Packed ? 1.f / 8192.f : 0.f))
+		kinds |= 1 << KindUv;
+	if (a.Colour != b.Colour)
+		kinds |= 1 << KindColour;
+	if (weightsDifference(a.Weights, b.Weights) > (tolerance.Packed ? 1.5f / 255.f : 2e-4f))
+		kinds |= 1 << KindWeights;
+	if (a.Other != b.Other)
+		kinds |= 1 << KindOther;
+	return kinds;
+}
+
+float largestOf(const std::vector<float> &a, const std::vector<float> &b)
+{
+	float largest = 0.f;
+	for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+		largest = std::max(largest, fabsf(a[i] - b[i]));
+	return a.size() == b.size() ? largest : 1e30f;
+}
+
+float colourDifference(const std::vector<uint8> &a, const std::vector<uint8> &b)
+{
+	float largest = 0.f;
+	for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+		largest = std::max(largest, (float)abs((int)a[i] - (int)b[i]));
+	return largest;
+}
+
+/// How much two vertices differ in one kind of value (the largest difference of a component)
+float kindDifference(const CFinestVertex &a, const CFinestVertex &b, uint kind)
+{
+	switch (kind)
+	{
+	case KindPosition:
+		return std::max(fabsf(a.Pos.x - b.Pos.x), std::max(fabsf(a.Pos.y - b.Pos.y), fabsf(a.Pos.z - b.Pos.z)));
+	case KindNormal:
+		return largestOf(a.Normal, b.Normal);
+	case KindUv:
+		return largestOf(a.Uv, b.Uv);
+	case KindWeights:
+		return weightsDifference(a.Weights, b.Weights);
+	case KindColour:
+		return colourDifference(a.Colour, b.Colour);
+	default:
+		return 0.f;
+	}
+}
+
+/// The vertices of a triangle turned so that the least comes first (its winding kept)
+struct CTriangleKey
+{
+	uint32 V[3];
+	bool operator<(const CTriangleKey &o) const
+	{
+		return V[0] != o.V[0] ? V[0] < o.V[0] : (V[1] != o.V[1] ? V[1] < o.V[1] : V[2] < o.V[2]);
+	}
+};
+
+CTriangleKey triangleKey(uint32 a, uint32 b, uint32 c)
+{
+	CTriangleKey key;
+	if (a <= b && a <= c)
+	{
+		key.V[0] = a;
+		key.V[1] = b;
+		key.V[2] = c;
+	}
+	else if (b <= a && b <= c)
+	{
+		key.V[0] = b;
+		key.V[1] = c;
+		key.V[2] = a;
+	}
+	else
+	{
+		key.V[0] = c;
+		key.V[1] = a;
+		key.V[2] = b;
+	}
+	return key;
+}
+
+/// The comparison of two finest levels as sets
+struct CFinestComparison
+{
+	uint VerticesA, VerticesB, TrianglesA, TrianglesB;
+	/// Vertices of A that differ from their vertex of B in one kind of value only, and the largest such difference
+	uint Kind[NumKinds];
+	float Largest[NumKinds];
+	/// Vertices of A at the place of a vertex of B that differ from it in several kinds of values
+	uint Several;
+	/// Vertices without a vertex at their place in the other level
+	uint UnpairedA, UnpairedB;
+	/// Triangles of one level that are not in the other, between the vertices paired above
+	uint TrianglesOnlyA, TrianglesOnlyB;
+	/// Triangles of A that are in B with another material
+	uint Materials;
+	/// Corners whose wedge is not in the buffer
+	uint OutOfBuffer;
+
+	CFinestComparison()
+	    : VerticesA(0)
+	    , VerticesB(0)
+	    , TrianglesA(0)
+	    , TrianglesB(0)
+	    , Several(0)
+	    , UnpairedA(0)
+	    , UnpairedB(0)
+	    , TrianglesOnlyA(0)
+	    , TrianglesOnlyB(0)
+	    , Materials(0)
+	    , OutOfBuffer(0)
+	{
+		for (uint k = 0; k < NumKinds; ++k)
+		{
+			Kind[k] = 0;
+			Largest[k] = 0.f;
+		}
+	}
+
+	bool equal() const
+	{
+		for (uint k = 0; k < NumKinds; ++k)
+			if (Kind[k])
+				return false;
+		return !Several && !UnpairedA && !UnpairedB && !TrianglesOnlyA && !TrianglesOnlyB && !Materials && !OutOfBuffer;
+	}
+
+	bool normalsOnly() const
+	{
+		for (uint k = 0; k < NumKinds; ++k)
+			if (k != KindNormal && Kind[k])
+				return false;
+		return Kind[KindNormal] && !Several && !UnpairedA && !UnpairedB && !TrianglesOnlyA && !TrianglesOnlyB && !Materials
+		    && !OutOfBuffer;
+	}
+
+	/// The words of the class line: "normals only (12 of 310 vertices)", or the counts of what differs
+	std::string classText() const
+	{
+		if (normalsOnly())
+			return NLMISC::toString("normals only (%u of %u vertices)", Kind[KindNormal], VerticesA);
+		std::string text;
+		for (uint k = 0; k < NumKinds; ++k)
+			if (Kind[k])
+				text += NLMISC::toString("%s%s %u", text.empty() ? "" : ", ", s_KindCount[k], Kind[k]);
+		if (Several)
+			text += NLMISC::toString("%sseveral values %u", text.empty() ? "" : ", ", Several);
+		if (UnpairedA + UnpairedB)
+			text += NLMISC::toString("%sunpaired %u", text.empty() ? "" : ", ", UnpairedA + UnpairedB);
+		if (TrianglesOnlyA + TrianglesOnlyB)
+			text += NLMISC::toString("%striangles %u", text.empty() ? "" : ", ", TrianglesOnlyA + TrianglesOnlyB);
+		if (Materials)
+			text += NLMISC::toString("%smaterials %u", text.empty() ? "" : ", ", Materials);
+		if (OutOfBuffer)
+			text += NLMISC::toString("%soutside the buffer %u", text.empty() ? "" : ", ", OutOfBuffer);
+		return text + NLMISC::toString(" (%u vs %u vertices, %u vs %u triangles)", VerticesA, VerticesB, TrianglesA, TrianglesB);
+	}
+};
+
+void compareFinest(const CFinestLevel &a, const CFinestLevel &b, const CFinestTolerance &tolerance, CFinestComparison &c)
+{
+	const uint na = (uint)a.Vertices.size(), nb = (uint)b.Vertices.size();
+	c.VerticesA = na;
+	c.VerticesB = nb;
+	c.TrianglesA = (uint)a.Triangles.size();
+	c.TrianglesB = (uint)b.Triangles.size();
+	c.OutOfBuffer = a.OutOfBuffer + b.OutOfBuffer;
+	std::vector<sint32> pairOfA(na, -1);
+	std::vector<bool> paired(nb, false);
+
+	// The vertices equal in every value, the nearest first, found among those of B sorted by x
+	std::vector<std::pair<float, uint32> > byX(nb);
+	for (uint j = 0; j < nb; ++j)
+		byX[j] = std::make_pair(b.Vertices[j].Pos.x, j);
+	std::sort(byX.begin(), byX.end());
+	for (uint i = 0; i < na; ++i)
+	{
+		const float x = a.Vertices[i].Pos.x;
+		// wider than any tolerance of a coordinate: 2e-6, 32 ulp of x, one step of the packed positions
+		const float window = std::max(std::max(4e-6f, fabsf(x) * 8e-6f), tolerance.PositionStep * 2.f);
+		std::vector<std::pair<float, uint32> >::const_iterator it = std::lower_bound(byX.begin(), byX.end(), std::make_pair(x - window, (uint32)0));
+		sint32 best = -1;
+		float bestDistance = 0.f;
+		for (; it != byX.end() && it->first <= x + window; ++it)
+		{
+			const uint32 j = it->second;
+			if (paired[j] || differingKinds(a.Vertices[i], b.Vertices[j], tolerance))
+				continue;
+			const float distance = (a.Vertices[i].Pos - b.Vertices[j].Pos).norm() + largestOf(a.Vertices[i].Normal, b.Vertices[j].Normal)
+			    + largestOf(a.Vertices[i].Uv, b.Vertices[j].Uv);
+			if (best < 0 || distance < bestDistance)
+			{
+				best = (sint32)j;
+				bestDistance = distance;
+			}
+		}
+		if (best >= 0)
+		{
+			pairOfA[i] = best;
+			paired[best] = true;
+		}
+	}
+
+	// The others: a vertex of B that differs in one kind of value only (the nearest in it, normals first), else one at
+	// the same place that differs in several
+	std::vector<uint32> restB;
+	for (uint j = 0; j < nb; ++j)
+		if (!paired[j])
+			restB.push_back(j);
+	static const uint order[NumKinds] = { KindNormal, KindPosition, KindUv, KindColour, KindWeights, KindOther };
+	for (uint i = 0; i < na; ++i)
+	{
+		if (pairOfA[i] >= 0)
+			continue;
+		sint32 best = -1;
+		uint bestRank = NumKinds;
+		float bestDifference = 0.f;
+		sint32 samePlace = -1;
+		for (size_t r = 0; r < restB.size(); ++r)
+		{
+			const uint32 j = restB[r];
+			if (paired[j])
+				continue;
+			const uint kinds = differingKinds(a.Vertices[i], b.Vertices[j], tolerance);
+			uint rank = NumKinds;
+			for (uint o = 0; o < NumKinds; ++o)
+				if (kinds == (1u << order[o]))
+					rank = o;
+			if (rank < NumKinds)
+			{
+				const float difference = kindDifference(a.Vertices[i], b.Vertices[j], order[rank]);
+				if (best < 0 || rank < bestRank || (rank == bestRank && difference < bestDifference))
+				{
+					best = (sint32)j;
+					bestRank = rank;
+					bestDifference = difference;
+				}
+			}
+			else if (samePlace < 0 && !(kinds & (1 << KindPosition)))
+			{
+				samePlace = (sint32)j;
+			}
+		}
+		if (best >= 0)
+		{
+			pairOfA[i] = best;
+			paired[best] = true;
+			++c.Kind[order[bestRank]];
+			c.Largest[order[bestRank]] = std::max(c.Largest[order[bestRank]], bestDifference);
+		}
+		else if (samePlace >= 0)
+		{
+			pairOfA[i] = samePlace;
+			paired[samePlace] = true;
+			++c.Several;
+		}
+		else
+		{
+			++c.UnpairedA;
+		}
+	}
+	for (uint j = 0; j < nb; ++j)
+		if (!paired[j])
+			++c.UnpairedB;
+
+	// The triangles between the paired vertices, per material
+	std::map<CTriangleKey, std::vector<uint32> > materialsOfB;
+	for (size_t t = 0; t < b.Triangles.size(); ++t)
+	{
+		const CFinestTriangle &triangle = b.Triangles[t];
+		materialsOfB[triangleKey(triangle.Vertex[0], triangle.Vertex[1], triangle.Vertex[2])].push_back(triangle.Material);
+	}
+	std::vector<const CFinestTriangle *> leftA;
+	for (size_t t = 0; t < a.Triangles.size(); ++t)
+	{
+		const CFinestTriangle &triangle = a.Triangles[t];
+		const sint32 v0 = pairOfA[triangle.Vertex[0]], v1 = pairOfA[triangle.Vertex[1]], v2 = pairOfA[triangle.Vertex[2]];
+		std::map<CTriangleKey, std::vector<uint32> >::iterator it = v0 < 0 || v1 < 0 || v2 < 0 ? materialsOfB.end() : materialsOfB.find(triangleKey(v0, v1, v2));
+		if (it == materialsOfB.end() || it->second.empty())
+		{
+			leftA.push_back(&triangle);
+			continue;
+		}
+		std::vector<uint32>::iterator material = std::find(it->second.begin(), it->second.end(), triangle.Material);
+		if (material == it->second.end())
+		{
+			material = it->second.begin();
+			++c.Materials;
+		}
+		it->second.erase(material);
+	}
+	std::vector<CFinestTriangle> leftB;
+	for (std::map<CTriangleKey, std::vector<uint32> >::const_iterator it = materialsOfB.begin(); it != materialsOfB.end(); ++it)
+		for (size_t m = 0; m < it->second.size(); ++m)
+		{
+			CFinestTriangle triangle;
+			triangle.Material = it->second[m];
+			for (uint k = 0; k < 3; ++k)
+				triangle.Vertex[k] = it->first.V[k];
+			leftB.push_back(triangle);
+		}
+
+	// The triangles left are the same when their corners are at the same places in the same turn, each corner of A equal
+	// to the corner of B but in what the vertex of A differs from its pair in already: vertices equal within the
+	// tolerances, or at one place differing in the same values, may have paired the other way round. The same material
+	// first, then another.
+	std::vector<uint> allowed(na);
+	for (uint i = 0; i < na; ++i)
+		allowed[i] = pairOfA[i] >= 0 ? differingKinds(a.Vertices[i], b.Vertices[pairOfA[i]], tolerance) : ~0u;
+	std::vector<bool> usedB(leftB.size(), false);
+	for (uint pass = 0; pass < 2; ++pass)
+	{
+		for (size_t i = 0; i < leftA.size(); ++i)
+		{
+			if (!leftA[i])
+				continue;
+			const CFinestTriangle &ta = *leftA[i];
+			for (size_t j = 0; j < leftB.size(); ++j)
+			{
+				const CFinestTriangle &tb = leftB[j];
+				if (usedB[j] || (pass == 0 && ta.Material != tb.Material))
+					continue;
+				bool same = false;
+				for (uint turn = 0; turn < 3 && !same; ++turn)
+				{
+					same = true;
+					for (uint k = 0; k < 3 && same; ++k)
+					{
+						const uint32 va = ta.Vertex[k], vb = tb.Vertex[(turn + k) % 3];
+						same = positionEqual(a.Vertices[va].Pos, b.Vertices[vb].Pos, tolerance)
+						    && !(differingKinds(a.Vertices[va], b.Vertices[vb], tolerance) & ~allowed[va]);
+					}
+				}
+				if (same)
+				{
+					usedB[j] = true;
+					leftA[i] = nullptr;
+					if (pass)
+						++c.Materials;
+					break;
+				}
+			}
+		}
+	}
+	for (size_t i = 0; i < leftA.size(); ++i)
+		if (leftA[i])
+			++c.TrianglesOnlyA;
+	for (size_t j = 0; j < leftB.size(); ++j)
+		if (!usedB[j])
+			++c.TrianglesOnlyB;
 }
 
 /// The names of the flags of a slot of a multi-LOD mesh
@@ -206,17 +806,31 @@ public:
 	CComparer(TMask mask)
 	    : m_Mask(mask)
 	    , m_Verdict(VerdictEqual)
+	    , m_OtherVerdict(VerdictEqual)
+	    , m_MrmVerdict(VerdictEqual)
+	    , m_MrmBufferDiffers(false)
+	    , m_MrmWeightsDiffer(false)
+	    , m_InMrmGeometry(false)
+	    , m_MrmDiffers(false)
+	    , m_NormalsOnly(true)
 	{
 	}
 
 	void compareShapes(NL3D::IShape *sa, NL3D::IShape *sb);
 
-	TVerdict verdict() const { return m_Verdict; }
-	const std::string &text() const { return m_Text; }
+	/// The verdict, the lines and the MRM class
+	void result(CComparison &comparison) const;
 
 private:
+	void compareFields(NL3D::IShape *sa, NL3D::IShape *sb);
 	void line(const char *format, ...);
+	/// Raises the verdict for a field that differs: the strict verdict, and the verdict of the MRM geometry being
+	/// compared, or the verdict of the fields that do not follow from the collapse
 	void raiseVerdict(uint v);
+	/// Raises the strict verdict only, for a field derived from the meshes (the polygon counts of a multi-LOD level)
+	void raiseStrict(uint v);
+	/// A field that does not follow from the collapse differs, which a line of the strict comparison said
+	void otherDiffers() { m_OtherVerdict = VerdictDiffers; }
 	bool uvMask() const { return m_Mask != MaskNone; }
 
 	void compareVB(const NL3D::CVertexBuffer &va, const NL3D::CVertexBuffer &vb);
@@ -226,11 +840,32 @@ private:
 	void compareRemanence(NL3D::CSegRemanenceShape *ra, NL3D::CSegRemanenceShape *rb);
 	void compareMeshGeom(const NL3D::CMeshGeom &ga, const NL3D::CMeshGeom &gb);
 	void compareMrm(const CMrmView &a, const CMrmView &b);
+	void compareMrmStrict(const CMrmView &a, const CMrmView &b);
+	void compareMrmFields(const CMrmView &a, const CMrmView &b);
+	void compareMrmFinest(const CMrmView &a, const CMrmView &b);
+	void compareMeshBaseRest(NL3D::CMeshBase *ma, NL3D::CMeshBase *mb);
 	void compareMultiLod(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb);
-	void compareLevel(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb, uint level);
+	uint compareLevel(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb, uint level);
 
 	TMask m_Mask;
 	TVerdict m_Verdict;
+	/// The verdict of the fields that do not follow from the collapse of an MRM
+	TVerdict m_OtherVerdict;
+	/// The verdict of the MRM geometry being compared, and whether its buffer, and its skin weights vertex by vertex,
+	/// differ strictly
+	TVerdict m_MrmVerdict;
+	bool m_MrmBufferDiffers;
+	bool m_MrmWeightsDiffer;
+	bool m_InMrmGeometry;
+	/// An MRM geometry of the pair differs
+	bool m_MrmDiffers;
+	/// The words of each MRM geometry whose finest level differs, and whether all differ in normals only
+	std::vector<std::string> m_FinestDiffers;
+	bool m_NormalsOnly;
+	/// What differs by the collapse in each MRM geometry whose finest level is equal
+	std::vector<std::string> m_Collapse;
+	/// The level of a multi-LOD shape being compared ("level 1: "), empty for a shape of its own
+	std::string m_Level;
 	std::string m_Text;
 	/// Put before each line: the lines of the mesh of a level of a multi-LOD shape are indented under it
 	std::string m_Indent;
@@ -250,6 +885,14 @@ void CComparer::line(const char *format, ...)
 }
 
 void CComparer::raiseVerdict(uint v)
+{
+	raiseStrict(v);
+	TVerdict &part = m_InMrmGeometry ? m_MrmVerdict : m_OtherVerdict;
+	if (v > (uint)part)
+		part = (TVerdict)v;
+}
+
+void CComparer::raiseStrict(uint v)
 {
 	if (v > (uint)m_Verdict)
 		m_Verdict = (TVerdict)v;
@@ -808,12 +1451,29 @@ void CComparer::compareMeshGeom(const NL3D::CMeshGeom &ga, const NL3D::CMeshGeom
 	}
 }
 
+// An MRM geometry: strictly (its buffer, weights, bones and levels as they are); when that differs, its finest level
+// as a set and the fields that do not follow from the collapse, which say whether the input differs or the collapse
+void CComparer::compareMrm(const CMrmView &a, const CMrmView &b)
+{
+	m_MrmVerdict = VerdictEqual;
+	m_MrmBufferDiffers = false;
+	m_MrmWeightsDiffer = false;
+	m_InMrmGeometry = true;
+	compareMrmStrict(a, b);
+	m_InMrmGeometry = false;
+	if (m_MrmVerdict < VerdictDiffers || uvMask())
+		return;
+	m_MrmDiffers = true;
+	compareMrmFields(a, b);
+	compareMrmFinest(a, b);
+}
+
 // CMeshMRM / CMeshMRMSkinned: compare bones, skin weights, the (dequantized) VB, and the
 // per-lod rdrpass structure. MRM construction is deterministic on bit-equal inputs (whole
 // skinned files compare byte-identical since the world-space fix), so same-topology output
 // within the quantization/float-noise tier is FLOATEQ; topology differences (different
 // simplification order from float-noise inputs) stay DIFF.
-void CComparer::compareMrm(const CMrmView &a, const CMrmView &b)
+void CComparer::compareMrmStrict(const CMrmView &a, const CMrmView &b)
 {
 	// Bones + weights
 	if (a.Bones != b.Bones)
@@ -869,11 +1529,16 @@ void CComparer::compareMrm(const CMrmView &a, const CMrmView &b)
 		{
 			line("  skin weights: %u verts differ", nDiff);
 			raiseVerdict(2);
+			m_MrmWeightsDiffer = true;
 		}
 	}
 	// VB (dequantized for the skinned class; positions there snap to int16 quanta, so
 	// matching inputs give bit-equal dequantized floats).
+	const TVerdict beforeBuffer = m_MrmVerdict;
+	m_MrmVerdict = VerdictEqual;
 	compareVB(a.VB, b.VB);
+	m_MrmBufferDiffers = m_MrmVerdict >= VerdictDiffers;
+	m_MrmVerdict = std::max(m_MrmVerdict, beforeBuffer);
 	// Lods / rdrpass structure
 	if (a.Lods.size() != b.Lods.size())
 	{
@@ -916,6 +1581,184 @@ void CComparer::compareMrm(const CMrmView &a, const CMrmView &b)
 	}
 }
 
+// The fields of an MRM geometry that do not follow from the collapse: its count of levels, its set of bones, its vertex
+// format, whether it is skinned, its bounding box (of the mesh before the collapse), its level detail but the faces of
+// the coarsest level, its blend shapes, its vertex program and its shadow skin
+void CComparer::compareMrmFields(const CMrmView &a, const CMrmView &b)
+{
+	// (the strict comparison gave the lines of these three)
+	std::vector<std::string> sortA = a.Bones, sortB = b.Bones;
+	std::sort(sortA.begin(), sortA.end());
+	std::sort(sortB.begin(), sortB.end());
+	if (a.Lods.size() != b.Lods.size() || sortA != sortB || a.VB.getVertexFormat() != b.VB.getVertexFormat())
+		otherDiffers();
+	if (a.Skinned != b.Skinned)
+	{
+		line("  skinned: %s vs %s", a.Skinned ? "yes" : "no", b.Skinned ? "yes" : "no");
+		raiseVerdict(2);
+	}
+	const NLMISC::CVector minA = a.BBox.getMin(), maxA = a.BBox.getMax(), minB = b.BBox.getMin(), maxB = b.BBox.getMax();
+	if (minA != minB || maxA != maxB)
+	{
+		line("  bounding box: (%.9g %.9g %.9g) to (%.9g %.9g %.9g) vs (%.9g %.9g %.9g) to (%.9g %.9g %.9g)", minA.x, minA.y,
+		    minA.z, maxA.x, maxA.y, maxA.z, minB.x, minB.y, minB.z, maxB.x, maxB.y, maxB.z);
+		raiseVerdict(vectorNoise(minA, minB) && vectorNoise(maxA, maxB) ? 1 : 2);
+	}
+	const NL3D::CMRMLevelDetail &la = a.LevelDetail, &lb = b.LevelDetail;
+	if (la.MaxFaceUsed != lb.MaxFaceUsed)
+	{
+		line("  level detail: %u vs %u faces at the finest level", la.MaxFaceUsed, lb.MaxFaceUsed);
+		raiseVerdict(2);
+	}
+	if (la.DistanceFinest != lb.DistanceFinest || la.DistanceMiddle != lb.DistanceMiddle || la.DistanceCoarsest != lb.DistanceCoarsest
+	    || la.OODistanceDelta != lb.OODistanceDelta || la.DistancePow != lb.DistancePow)
+	{
+		line("  level detail: distances %g %g %g (%g, power %g) vs %g %g %g (%g, power %g)", la.DistanceFinest,
+		    la.DistanceMiddle, la.DistanceCoarsest, la.OODistanceDelta, la.DistancePow, lb.DistanceFinest, lb.DistanceMiddle,
+		    lb.DistanceCoarsest, lb.OODistanceDelta, lb.DistancePow);
+		const bool noise = floatNoise(la.DistanceFinest, lb.DistanceFinest) && floatNoise(la.DistanceMiddle, lb.DistanceMiddle)
+		    && floatNoise(la.DistanceCoarsest, lb.DistanceCoarsest) && floatNoise(la.OODistanceDelta, lb.OODistanceDelta)
+		    && floatNoise(la.DistancePow, lb.DistancePow);
+		raiseVerdict(noise ? 1 : 2);
+	}
+	if (a.BlendShapes != b.BlendShapes)
+	{
+		line("  blend shapes: %u vs %u", a.BlendShapes, b.BlendShapes);
+		raiseVerdict(2);
+	}
+	if (a.VertexProgram != b.VertexProgram)
+	{
+		line("  vertex program: %s vs %s", a.VertexProgram ? "yes" : "no", b.VertexProgram ? "yes" : "no");
+		raiseVerdict(2);
+	}
+	if (a.ShadowSkinVertices != b.ShadowSkinVertices)
+	{
+		line("  shadow skin: %u vs %u vertices", a.ShadowSkinVertices, b.ShadowSkinVertices);
+		raiseVerdict(2);
+	}
+}
+
+// The finest level of two MRM geometries as sets: its lines, and the words of its class (what differs, or what differs
+// by the collapse when it is equal)
+void CComparer::compareMrmFinest(const CMrmView &a, const CMrmView &b)
+{
+	CFinestLevel fa, fb;
+	resolveFinest(a, fa);
+	resolveFinest(b, fb);
+	CFinestTolerance tolerance;
+	tolerance.Packed = a.Packed;
+	tolerance.PositionStep = std::max(a.PositionStep, b.PositionStep);
+	CFinestComparison c;
+	compareFinest(fa, fb, tolerance, c);
+	line("  finest level: %u vs %u vertices, %u vs %u triangles", c.VerticesA, c.VerticesB, c.TrianglesA, c.TrianglesB);
+	for (uint k = 0; k < NumKinds; ++k)
+		if (c.Kind[k])
+			line("  finest level: %u vertices differ in their %s only (largest difference %g)", c.Kind[k], s_KindName[k], c.Largest[k]);
+	if (c.Several)
+		line("  finest level: %u vertices differ in several values", c.Several);
+	if (c.UnpairedA || c.UnpairedB)
+		line("  finest level: %u vertices of A and %u of B have no vertex at their place in the other", c.UnpairedA, c.UnpairedB);
+	if (c.TrianglesOnlyA || c.TrianglesOnlyB)
+		line("  finest level: %u triangles of A are not in B, %u of B are not in A", c.TrianglesOnlyA, c.TrianglesOnlyB);
+	if (c.Materials)
+		line("  finest level: %u triangles have another material", c.Materials);
+	if (c.OutOfBuffer)
+		line("  finest level: %u corners have a vertex outside the buffer", c.OutOfBuffer);
+	if (!c.equal())
+	{
+		m_FinestDiffers.push_back(m_Level + c.classText());
+		m_NormalsOnly = m_NormalsOnly && c.normalsOnly();
+		return;
+	}
+
+	// What differs by the collapse
+	std::vector<std::string> collapse;
+	if (a.VB.getNumVertices() != b.VB.getNumVertices())
+		collapse.push_back(NLMISC::toString("buffer %u vs %u vertices", a.VB.getNumVertices(), b.VB.getNumVertices()));
+	else if (m_MrmBufferDiffers)
+		collapse.push_back("order of the buffer");
+	else if (m_MrmWeightsDiffer)
+		collapse.push_back("weights of the buffer");
+	bool geomorphs = a.Lods.size() != b.Lods.size();
+	for (uint l = 0; l < a.Lods.size() && l < b.Lods.size() && !geomorphs; ++l)
+	{
+		const std::vector<NL3D::CMRMWedgeGeom> &ga = a.Lods[l].Geomorphs, &gb = b.Lods[l].Geomorphs;
+		geomorphs = ga.size() != gb.size();
+		for (size_t g = 0; g < ga.size() && !geomorphs; ++g)
+			geomorphs = ga[g].Start != gb[g].Start || ga[g].End != gb[g].End;
+	}
+	if (geomorphs)
+		collapse.push_back("geomorphs");
+	if (a.Bones != b.Bones)
+		collapse.push_back("bones in another order");
+	std::string facesA, facesB;
+	for (uint l = 0; l + 1 < a.Lods.size(); ++l)
+	{
+		uint faces = 0;
+		for (uint p = 0; p < a.Lods[l].Passes.size(); ++p)
+			faces += (uint)a.Lods[l].Passes[p].Indices.size() / 3;
+		facesA += NLMISC::toString("%s%u", facesA.empty() ? "" : " ", faces);
+	}
+	for (uint l = 0; l + 1 < b.Lods.size(); ++l)
+	{
+		uint faces = 0;
+		for (uint p = 0; p < b.Lods[l].Passes.size(); ++p)
+			faces += (uint)b.Lods[l].Passes[p].Indices.size() / 3;
+		facesB += NLMISC::toString("%s%u", facesB.empty() ? "" : " ", faces);
+	}
+	if (facesA != facesB)
+	{
+		line("  coarser levels: %s vs %s faces", facesA.c_str(), facesB.c_str());
+		collapse.push_back("faces of the coarser levels");
+	}
+	// Else the passes of the levels: their indices, counts or materials
+	if (collapse.empty())
+		collapse.push_back("indices of the levels");
+	std::string text;
+	for (size_t i = 0; i < collapse.size(); ++i)
+		text += (i ? ", " : "") + collapse[i];
+	line("  collapse: %s", text.c_str());
+	m_Collapse.push_back(m_Level + text);
+}
+
+// The mesh base of two shapes whose MRM geometry differs, as it is saved (the file sizes differ by the collapse, so that
+// the size no longer stands for the fields the comparison does not name): equal but for the transform defaults within
+// float noise, which compareMeshBase graded
+void CComparer::compareMeshBaseRest(NL3D::CMeshBase *ma, NL3D::CMeshBase *mb)
+{
+	NL3D::CTrackDefaultVector *vectorsA[4] = { ma->getDefaultPos(), ma->getDefaultPivot(), ma->getDefaultRotEuler(), ma->getDefaultScale() };
+	NL3D::CTrackDefaultVector *vectorsB[4] = { mb->getDefaultPos(), mb->getDefaultPivot(), mb->getDefaultRotEuler(), mb->getDefaultScale() };
+	NLMISC::CVector savedB[4];
+	for (uint i = 0; i < 4; ++i)
+	{
+		savedB[i] = vectorsB[i]->getDefaultValue();
+		if (vectorNoise(vectorsA[i]->getDefaultValue(), savedB[i]))
+			vectorsB[i]->setDefaultValue(vectorsA[i]->getDefaultValue());
+	}
+	const NLMISC::CQuat qa = ma->getDefaultRotQuat()->getDefaultValue();
+	const NLMISC::CQuat savedQuatB = mb->getDefaultRotQuat()->getDefaultValue();
+	const NLMISC::CQuat &qb = savedQuatB;
+	const bool direct = floatNoise(qa.x, qb.x) && floatNoise(qa.y, qb.y) && floatNoise(qa.z, qb.z) && floatNoise(qa.w, qb.w);
+	const bool negated = floatNoise(qa.x, -qb.x) && floatNoise(qa.y, -qb.y) && floatNoise(qa.z, -qb.z) && floatNoise(qa.w, -qb.w);
+	if (direct || negated)
+		mb->getDefaultRotQuat()->setDefaultValue(qa);
+	NLMISC::CMemStream sa, sb;
+	ma->serialMeshBase(sa);
+	mb->serialMeshBase(sb);
+	for (uint i = 0; i < 4; ++i)
+		vectorsB[i]->setDefaultValue(savedB[i]);
+	mb->getDefaultRotQuat()->setDefaultValue(savedQuatB);
+	if (sa.length() != sb.length() || memcmp(sa.buffer(), sb.buffer(), sa.length()) != 0)
+	{
+		uint32 off = 0;
+		const uint32 n = std::min(sa.length(), sb.length());
+		while (off < n && sa.buffer()[off] == sb.buffer()[off])
+			++off;
+		line("  mesh base: serialized %u vs %u bytes, first difference at 0x%x", sa.length(), sb.length(), off);
+		raiseVerdict(2);
+	}
+}
+
 // The levels of a multi-LOD mesh (its mesh base is compared by the caller): whether it is static, the count of its
 // levels, and per level its distance, its blend, its flags, its polygon counts and its mesh by the comparison of its
 // class
@@ -933,11 +1776,19 @@ void CComparer::compareMultiLod(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb
 		raiseVerdict(2);
 		return;
 	}
+	uint polygons = VerdictEqual;
 	for (uint l = 0; l < ma->getNumSlotMesh(); ++l)
-		compareLevel(ma, mb, l);
+		polygons = std::max(polygons, compareLevel(ma, mb, l));
+	// The polygon counts of a level follow from the meshes of the level and of the next one: from the collapse when an
+	// MRM level differs by it
+	if (m_MrmDiffers)
+		raiseStrict(polygons);
+	else
+		raiseVerdict(polygons);
 }
 
-void CComparer::compareLevel(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb, uint level)
+// A level of a multi-LOD mesh; returns the verdict of its polygon counts, which the caller raises
+uint CComparer::compareLevel(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb, uint level)
 {
 	// A level is drawn from the distance of the level before it, less its own blend length, to its own distance
 	const float distA = ma->getSlotDistMax(level), distB = mb->getSlotDistMax(level);
@@ -966,11 +1817,12 @@ void CComparer::compareLevel(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb, u
 	float aA, bA, endA, aB, bB, endB;
 	ma->getSlotPolygonCount(level, aA, bA, endA);
 	mb->getSlotPolygonCount(level, aB, bB, endB);
+	uint polygons = VerdictEqual;
 	if (aA != aB || bA != bB || endA != endB)
 	{
 		line("  level %u: polygons %g * distance + %g, %g at its end vs %g * distance + %g, %g at its end", level,
 		    aA, bA, endA, aB, bB, endB);
-		raiseVerdict(floatNoise(aA, aB) && floatNoise(bA, bB) && floatNoise(endA, endB) ? 1 : 2);
+		polygons = floatNoise(aA, aB) && floatNoise(bA, bB) && floatNoise(endA, endB) ? VerdictFloatNoise : VerdictDiffers;
 	}
 
 	// The mesh of the level, by the comparison of its class; its lines under a line that names the level
@@ -983,13 +1835,14 @@ void CComparer::compareLevel(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb, u
 	{
 		line("  level %u: mesh %s vs %s", level, classA.c_str(), classB.c_str());
 		raiseVerdict(2);
-		return;
+		return polygons;
 	}
 	if (!ga)
-		return;
+		return polygons;
 	const std::string::size_type before = m_Text.size();
 	const std::string indent = m_Indent;
 	m_Indent += "  ";
+	m_Level = NLMISC::toString("level %u: ", level);
 	if (const NL3D::CMeshGeom *meshA = dynamic_cast<const NL3D::CMeshGeom *>(ga))
 	{
 		compareMeshGeom(*meshA, *dynamic_cast<const NL3D::CMeshGeom *>(gb));
@@ -1007,12 +1860,14 @@ void CComparer::compareLevel(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb, u
 			raiseVerdict(2);
 		}
 	}
+	m_Level.clear();
 	m_Indent = indent;
 	if (m_Text.size() != before)
 		m_Text.insert(before, m_Indent + NLMISC::toString("  level %u (%s):\n", level, classA.c_str()));
+	return polygons;
 }
 
-void CComparer::compareShapes(NL3D::IShape *sa, NL3D::IShape *sb)
+void CComparer::compareFields(NL3D::IShape *sa, NL3D::IShape *sb)
 {
 	line("  class: %s vs %s", sa->getClassName().c_str(), sb->getClassName().c_str());
 	if (sa->getClassName() != sb->getClassName())
@@ -1076,14 +1931,55 @@ void CComparer::compareShapes(NL3D::IShape *sa, NL3D::IShape *sb)
 	raiseVerdict(2);
 }
 
+void CComparer::compareShapes(NL3D::IShape *sa, NL3D::IShape *sb)
+{
+	compareFields(sa, sb);
+	// With an MRM geometry that differs, the size of the files no longer stands for the fields not named: the mesh
+	// base is compared as it is saved
+	NL3D::CMeshBase *mba = dynamic_cast<NL3D::CMeshBase *>(sa);
+	NL3D::CMeshBase *mbb = dynamic_cast<NL3D::CMeshBase *>(sb);
+	if (m_MrmDiffers && mba && mbb)
+		compareMeshBaseRest(mba, mbb);
+}
+
+void CComparer::result(CComparison &comparison) const
+{
+	comparison.Verdict = m_Verdict;
+	comparison.Text = m_Text;
+	comparison.MrmClass = MrmNone;
+	comparison.NormalsOnly = false;
+	comparison.ClassLine.clear();
+	if (!m_MrmDiffers)
+		return;
+	if (!m_FinestDiffers.empty())
+	{
+		comparison.MrmClass = MrmFinestDiffers;
+		comparison.NormalsOnly = m_NormalsOnly;
+		comparison.ClassLine = "FINEST DIFFERS: ";
+		for (size_t i = 0; i < m_FinestDiffers.size(); ++i)
+			comparison.ClassLine += (i ? "; " : "") + m_FinestDiffers[i];
+	}
+	else if (m_OtherVerdict >= VerdictDiffers)
+	{
+		comparison.MrmClass = MrmOtherFields;
+		comparison.ClassLine = "FINEST EQUAL, OTHER FIELDS DIFFER";
+	}
+	else
+	{
+		comparison.MrmClass = MrmCollapse;
+		comparison.ClassLine = "FINEST EQUAL, COLLAPSE DIFFERS: ";
+		for (size_t i = 0; i < m_Collapse.size(); ++i)
+			comparison.ClassLine += (i ? "; " : "") + m_Collapse[i];
+	}
+}
+
 } /* anonymous namespace */
 
 void compareShapes(NL3D::IShape *a, NL3D::IShape *b, TMask mask, CComparison &comparison)
 {
 	CComparer comparer(mask);
 	comparer.compareShapes(a, b);
-	comparison.Verdict = comparer.verdict();
-	comparison.Text = comparer.text();
+	comparer.result(comparison);
 }
 
 NL3D::IShape *loadShapeFile(const std::string &path)
@@ -1141,6 +2037,8 @@ int compareShapeFiles(const std::string &a, const std::string &b, TMask mask, st
 		CComparison comparison;
 		compareShapes(sa, sb, mask, comparison);
 		output += comparison.Text;
+		if (!comparison.ClassLine.empty())
+			output += comparison.ClassLine + "\n";
 		verdict = std::max(verdict, (uint)comparison.Verdict);
 	}
 	delete sa;

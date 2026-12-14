@@ -1,7 +1,8 @@
 /**
  * \file ut_max_shape_compare.test.cpp
  * \brief The comparison of two shapes as parsed (the compare mode of the shape tool, SHAPECOMPARE), on shapes built in
- * memory: the levels of two multi-LOD shapes, equal, within float noise, at another distance, with another mesh.
+ * memory: the levels of two multi-LOD shapes, equal, within float noise, at another distance, with another mesh; two
+ * MRM shapes of the same finest level and another collapse, and of a finest level that differs in one normal.
  * \author Jan Boon (Kaetemi)
  * \author Claude Opus 5.5
  */
@@ -35,9 +36,13 @@
 
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
+#include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/mrm_parameters.h>
 #include <nel/3d/shape.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -141,6 +146,122 @@ void save(NL3D::IShape *shape, const std::string &path)
 	stream.serial(out);
 }
 
+/// The squares of the test grid of MRM meshes along x and y
+const uint s_GridSquares = 8;
+
+/// The vertex at the middle of the grid, away from its border
+const uint s_MiddleVertex = (s_GridSquares / 2) * (s_GridSquares + 1) + s_GridSquares / 2;
+
+/** A flat grid of squares at the height 1, two triangles a square, a normal up and texture coordinates that repeat the
+ *	positions, so that the collapse of its MRM is decided by the order of equal costs. Skinned, each vertex is bound to
+ *	the bone of the quarter of the grid it is in and to the next one. The faces are given in their order, or the other
+ *	way round.
+ */
+NL3D::CMesh::CMeshBuild grid(bool skinned, bool reversed = false)
+{
+	NL3D::CMesh::CMeshBuild mb;
+	mb.VertexFlags = NL3D::CVertexBuffer::PositionFlag | NL3D::CVertexBuffer::NormalFlag | NL3D::CVertexBuffer::TexCoord0Flag;
+	const uint n = s_GridSquares;
+	for (uint y = 0; y <= n; ++y)
+		for (uint x = 0; x <= n; ++x)
+			mb.Vertices.push_back(NLMISC::CVector(x * 0.25f, y * 0.25f, 1.f));
+	if (skinned)
+	{
+		mb.VertexFlags |= NL3D::CVertexBuffer::PaletteSkinFlag;
+		mb.SkinWeights.resize(mb.Vertices.size());
+		for (uint y = 0; y <= n; ++y)
+			for (uint x = 0; x <= n; ++x)
+			{
+				NL3D::CMesh::CSkinWeight &skin = mb.SkinWeights[y * (n + 1) + x];
+				const uint bone = (x < n / 2 ? 0 : 1) + (y < n / 2 ? 0 : 2);
+				skin.MatrixId[0] = bone;
+				skin.Weights[0] = 0.75f;
+				skin.MatrixId[1] = (bone + 1) % 4;
+				skin.Weights[1] = 0.25f;
+			}
+		mb.BonesNames.push_back("Bip01 Pelvis");
+		mb.BonesNames.push_back("Bip01 Spine");
+		mb.BonesNames.push_back("Bip01 L Thigh");
+		mb.BonesNames.push_back("Bip01 R Thigh");
+	}
+	for (uint y = 0; y < n; ++y)
+		for (uint x = 0; x < n; ++x)
+		{
+			const sint32 v00 = (sint32)(y * (n + 1) + x), v10 = v00 + 1, v01 = v00 + (sint32)(n + 1), v11 = v01 + 1;
+			const sint32 corners[2][3] = { { v00, v10, v11 }, { v00, v11, v01 } };
+			for (uint t = 0; t < 2; ++t)
+			{
+				NL3D::CMesh::CFace face;
+				face.MaterialId = 0;
+				face.SmoothGroup = 1;
+				for (uint k = 0; k < 3; ++k)
+				{
+					const NLMISC::CVector &p = mb.Vertices[corners[t][k]];
+					face.Corner[k].Vertex = corners[t][k];
+					face.Corner[k].Normal = NLMISC::CVector(0.f, 0.f, 1.f);
+					face.Corner[k].Uvws[0] = NLMISC::CUVW(p.x, p.y, 0.f);
+				}
+				mb.Faces.push_back(face);
+			}
+		}
+	if (reversed)
+		std::reverse(mb.Faces.begin(), mb.Faces.end());
+	return mb;
+}
+
+/// The grid with the x of its middle vertex an ulp larger (its texture coordinates as they were): the edges from it are
+/// no longer as long as the others, whose costs were equal
+NL3D::CMesh::CMeshBuild gridMovedByAnUlp(bool skinned)
+{
+	NL3D::CMesh::CMeshBuild mb = grid(skinned);
+	mb.Vertices[s_MiddleVertex].x = nextafterf(mb.Vertices[s_MiddleVertex].x, 2.f);
+	return mb;
+}
+
+NL3D::CMeshBase::CMeshBaseBuild oneMaterial()
+{
+	NL3D::CMeshBase::CMeshBaseBuild base;
+	base.Materials.resize(1);
+	base.Materials[0].initLighted();
+	return base;
+}
+
+/// The MRM shape of a mesh: of the class of skinned MRMs for a skinned mesh, of the general class otherwise
+NL3D::IShape *mrmShape(NL3D::CMesh::CMeshBuild mb)
+{
+	NL3D::CMeshBase::CMeshBaseBuild base = oneMaterial();
+	NL3D::CMRMParameters params;
+	if (!mb.SkinWeights.empty())
+	{
+		NL3D::CMeshMRMSkinned *skinned = new NL3D::CMeshMRMSkinned();
+		skinned->build(base, mb, params);
+		return skinned;
+	}
+	NL3D::CMeshMRM *mrm = new NL3D::CMeshMRM();
+	std::vector<NL3D::CMesh::CMeshBuild *> blendShapes;
+	mrm->build(base, mb, blendShapes, params);
+	return mrm;
+}
+
+/// A multi-LOD shape of an MRM level and a plain one
+NL3D::IShape *multiLodWithAnMrmLevel(NL3D::CMesh::CMeshBuild mb)
+{
+	NL3D::CMeshMultiLod::CMeshMultiLodBuild build;
+	build.BaseMesh = oneMaterial();
+	build.LodMeshes.resize(2);
+	NL3D::CMeshMRMGeom *mrm = new NL3D::CMeshMRMGeom();
+	std::vector<NL3D::CMesh::CMeshBuild *> blendShapes;
+	mrm->build(mb, blendShapes, 1, NL3D::CMRMParameters());
+	build.LodMeshes[0].MeshGeom = mrm;
+	build.LodMeshes[0].DistMax = 50.f;
+	SLevel plain = { 2, 0.f, 0.f, 0, 0 };
+	build.LodMeshes[1].MeshGeom = levelGeom(plain);
+	build.LodMeshes[1].DistMax = 200.f;
+	NL3D::CMeshMultiLod *mesh = new NL3D::CMeshMultiLod();
+	mesh->build(build);
+	return mesh;
+}
+
 } // namespace
 
 // Two multi-LOD shapes of the same levels are equal: the levels are compared, as the mesh of a plain shape is
@@ -204,4 +325,67 @@ TEST(CUTMaxShapeCompare, ALevelWithOtherFlagsDiffers)
 	const SHAPECOMPARE::CComparison c = compared(multiLod(threeLevels()), multiLod(other));
 	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
 	EXPECT_TRUE(contains(c.Text, "  level 2: flags blend in vs coarse mesh\n")) << c.Text;
+}
+
+// Two skinned MRMs of one mesh, one coordinate of it an ulp larger, away from the border: the finest levels are equal,
+// the collapse differs (it reacts to the last bit of its input), and the class says so with what the collapse changed
+TEST(CUTMaxShapeCompare, AnMrmOfACoordinateAnUlpAwayDiffersByItsCollapseOnly)
+{
+	const SHAPECOMPARE::CComparison c = compared(mrmShape(grid(true)), mrmShape(gridMovedByAnUlp(true)));
+	ASSERT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << "the precondition: the collapse differs; " << c.Text;
+	EXPECT_EQ(SHAPECOMPARE::MrmCollapse, c.MrmClass) << c.Text << c.ClassLine;
+	EXPECT_EQ(0u, c.ClassLine.find("FINEST EQUAL, COLLAPSE DIFFERS: ")) << c.ClassLine;
+	EXPECT_TRUE(contains(c.Text, "  finest level: 81 vs 81 vertices, 128 vs 128 triangles\n")) << c.Text;
+	EXPECT_FALSE(contains(c.Text, "  finest level: 1 vertices")) << c.Text;
+}
+
+// Two MRMs of one mesh whose faces are given in the other order: the same finest level in another order, and another
+// collapse
+TEST(CUTMaxShapeCompare, AnMrmOfFacesInAnotherOrderDiffersByItsCollapseOnly)
+{
+	const SHAPECOMPARE::CComparison c = compared(mrmShape(grid(false)), mrmShape(grid(false, true)));
+	ASSERT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << "the precondition: the collapse differs; " << c.Text;
+	EXPECT_EQ(SHAPECOMPARE::MrmCollapse, c.MrmClass) << c.Text << c.ClassLine;
+	EXPECT_TRUE(contains(c.Text, "  finest level: 81 vs 81 vertices, 128 vs 128 triangles\n")) << c.Text;
+}
+
+// Two MRMs of one mesh but the normal of one vertex: the finest level differs in normals only, one vertex of 81, whatever
+// the collapse does
+TEST(CUTMaxShapeCompare, AnMrmOfAnotherNormalDiffersInNormalsOnly)
+{
+	NL3D::CMesh::CMeshBuild tilted = grid(false);
+	for (size_t f = 0; f < tilted.Faces.size(); ++f)
+		for (uint k = 0; k < 3; ++k)
+			if (tilted.Faces[f].Corner[k].Vertex == (sint32)s_MiddleVertex)
+				tilted.Faces[f].Corner[k].Normal = NLMISC::CVector(0.1f, 0.f, 1.f).normed();
+	const SHAPECOMPARE::CComparison c = compared(mrmShape(grid(false)), mrmShape(tilted));
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_EQ(SHAPECOMPARE::MrmFinestDiffers, c.MrmClass) << c.Text << c.ClassLine;
+	EXPECT_TRUE(c.NormalsOnly) << c.ClassLine;
+	EXPECT_EQ("FINEST DIFFERS: normals only (1 of 81 vertices)", c.ClassLine) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  finest level: 1 vertices differ in their normal only (largest difference 0.0995")) << c.Text;
+}
+
+// The same for a moved vertex of a skinned MRM: positions, not normals only
+TEST(CUTMaxShapeCompare, AnMrmOfAMovedVertexDiffersInPositions)
+{
+	NL3D::CMesh::CMeshBuild moved = grid(true);
+	moved.Vertices[s_MiddleVertex].z += 0.01f;
+	const SHAPECOMPARE::CComparison c = compared(mrmShape(grid(true)), mrmShape(moved));
+	EXPECT_EQ(SHAPECOMPARE::MrmFinestDiffers, c.MrmClass) << c.Text << c.ClassLine;
+	EXPECT_FALSE(c.NormalsOnly) << c.ClassLine;
+	EXPECT_EQ("FINEST DIFFERS: positions 1 (81 vs 81 vertices, 128 vs 128 triangles)", c.ClassLine) << c.Text;
+}
+
+// A multi-LOD shape whose MRM level differs by its collapse only (its faces given in the other order) is of the class of
+// the collapse, the level named; the polygon counts the build derives from the faces of that level's coarsest step are
+// no field of their own
+TEST(CUTMaxShapeCompare, AMultiLodShapeOfAnMrmLevelOfAnotherCollapseDiffersByItsCollapseOnly)
+{
+	const SHAPECOMPARE::CComparison c = compared(multiLodWithAnMrmLevel(grid(false)), multiLodWithAnMrmLevel(grid(false, true)));
+	ASSERT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << "the precondition: the collapse differs; " << c.Text;
+	ASSERT_TRUE(contains(c.Text, "  level 0: polygons ")) << "the precondition: the polygon counts differ; " << c.Text;
+	EXPECT_EQ(SHAPECOMPARE::MrmCollapse, c.MrmClass) << c.Text << c.ClassLine;
+	EXPECT_EQ(0u, c.ClassLine.find("FINEST EQUAL, COLLAPSE DIFFERS: level 0: ")) << c.ClassLine;
+	EXPECT_TRUE(contains(c.Text, "  level 0 (CMeshMRMGeom):\n")) << c.Text;
 }
