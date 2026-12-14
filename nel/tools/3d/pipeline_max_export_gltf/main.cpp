@@ -1325,8 +1325,13 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			else
 				continue;
 			unbuiltShapes = true;
-			named.insert(&node);
-			named.insert(leftNodes.begin(), leftNodes.end());
+			// what the line says is not said again with a SKIP line; the line about a name several nodes have says no
+			// level, and the levels not carried before it keep their SKIP lines (its own too)
+			if (refused.empty())
+			{
+				named.insert(&node);
+				named.insert(leftNodes.begin(), leftNodes.end());
+			}
 		}
 		for (uint i = 0; i < allNodes.size(); ++i)
 		{

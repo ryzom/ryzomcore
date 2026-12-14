@@ -171,6 +171,46 @@ private:
 	bool m_Had;
 };
 
+/// Renames a node of a .max file in place: its name, stored once as UTF-16, replaced by another of the same length. False
+/// with the reason when the name is not stored exactly once
+bool renameNode(const std::string &path, const std::string &from, const std::string &to, std::string &why)
+{
+	std::vector<uint8> bytes = readBytes(path);
+	std::vector<uint8> a, b;
+	for (size_t i = 0; i < from.size(); ++i)
+	{
+		a.push_back((uint8)from[i]);
+		a.push_back(0);
+	}
+	for (size_t i = 0; i < to.size(); ++i)
+	{
+		b.push_back((uint8)to[i]);
+		b.push_back(0);
+	}
+	if (a.size() != b.size())
+	{
+		why = "'" + to + "' is not of the length of '" + from + "'";
+		return false;
+	}
+	std::vector<uint8>::iterator at = std::search(bytes.begin(), bytes.end(), a.begin(), a.end());
+	if (at == bytes.end() || std::search(at + 1, bytes.end(), a.begin(), a.end()) != bytes.end())
+	{
+		why = "the name '" + from + "' is not stored once in " + path;
+		return false;
+	}
+	std::copy(b.begin(), b.end(), at);
+	FILE *f = NLMISC::nlfopen(path, "wb");
+	if (!f || fwrite(&bytes[0], 1, bytes.size(), f) != bytes.size())
+	{
+		if (f)
+			fclose(f);
+		why = "cannot write " + path;
+		return false;
+	}
+	fclose(f);
+	return true;
+}
+
 /// Whether a file of that path can be made (it is removed again)
 bool canMakeFile(const std::string &path)
 {
@@ -251,31 +291,15 @@ TEST(CUTMaxGltfConverter, ANodeWhoseObjectIsNotReadAsAMeshFailsTheRun)
 
 // A node whose name cannot name its shape file: the shape exporter fails its run, and so does the converter, which carries
 // the node, with the file, the node and why (a copy of the sample with a node renamed, the name stored once, as UTF-16, of
-// the same length)
+// the same length; Box02 fails the run as well, ANodeNameThatCannotNameItsShapeFileFailsAnotherwiseGoodRun has the exit code
+// of the rule alone)
 TEST(CUTMaxGltfConverter, ANodeNameThatCannotNameItsShapeFileFailsTheRun)
 {
 	CScratchDir scratch("max_gltf_converter_unusable_name");
-	std::vector<uint8> bytes = readBytes(s_Street);
-	ASSERT_FALSE(bytes.empty());
-	const char *from = "Sphere01", *to = "..\\..\\e1";
-	std::vector<uint8> a, b;
-	for (size_t i = 0; from[i]; ++i)
-	{
-		a.push_back((uint8)from[i]);
-		a.push_back(0);
-		b.push_back((uint8)to[i]);
-		b.push_back(0);
-	}
-	std::vector<uint8>::iterator at = std::search(bytes.begin(), bytes.end(), a.begin(), a.end());
-	ASSERT_TRUE(at != bytes.end());
-	std::copy(b.begin(), b.end(), at);
 	const std::string maxPath = scratch.dir() + "renamed.max";
-	{
-		FILE *f = NLMISC::nlfopen(maxPath, "wb");
-		ASSERT_TRUE(f != nullptr);
-		fwrite(&bytes[0], 1, bytes.size(), f);
-		fclose(f);
-	}
+	ASSERT_TRUE(NLMISC::CFile::copyFile(maxPath, s_Street));
+	std::string why;
+	ASSERT_TRUE(renameNode(maxPath, "Sphere01", "..\\..\\e1", why)) << why;
 	SConversion c;
 	convert("", maxPath, scratch, "out", c);
 	EXPECT_EQ(1, c.ExitCode) << c.Output;
@@ -383,6 +407,107 @@ TEST_F(CUTMaxGltfConverterCorpus, ALevelThatIsNotReadAsAMeshFailsTheRun)
 	EXPECT_TRUE(c.nodeExtras("Pr_Web")->getBool("nel_shape", false));
 }
 
+// pr_web.max converts without an error; with Pr_Web renamed with a '\' its shape file cannot be named: the shape exporter
+// fails its run, and so does the converter, for that alone
+TEST_F(CUTMaxGltfConverterCorpus, ANodeNameThatCannotNameItsShapeFileFailsAnOtherwiseGoodRun)
+{
+	CScratchDir scratch("max_gltf_converter_unusable_name_alone");
+	const std::string copy = scratch.dir() + "pr_web.max";
+	ASSERT_TRUE(NLMISC::CFile::copyFile(copy, m_Graphics + "landscape/microveget/primes_racines/pr_web.max"));
+	{
+		SConversion c;
+		convert(m_Graphics, copy, scratch, "before", c);
+		ASSERT_EQ(0, c.ExitCode) << c.Output;
+	}
+	std::string why;
+	ASSERT_TRUE(renameNode(copy, "Pr_Web", "Pr\\Web", why)) << why;
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + copy + ": node 'Pr\\Web': its name cannot name its shape file (it holds '\\', which a file name cannot hold "
+	                                                              "on every system): rename the node\n"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	EXPECT_TRUE(c.hasMesh("Pr\\Web"));
+}
+
+// Dummy01 of pr_web.max flagged for its default animation and renamed with a '\': the shape exporter fails its run on a
+// name that cannot name the file of that animation, and so does the converter, which carries the animation
+TEST_F(CUTMaxGltfConverterCorpus, ANodeNameThatCannotNameItsAnimationFileFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_unusable_anim_name");
+	const std::string copy = edited(scratch, "landscape/microveget/primes_racines/pr_web.max", "pr_web.max",
+	    std::vector<SPropEdit>(1, SPropEdit("Dummy01", "animation.automatic", CPropValue::fromBool(true))));
+	{
+		SConversion c;
+		convert(m_Graphics, copy, scratch, "before", c);
+		ASSERT_EQ(0, c.ExitCode) << c.Output;
+	}
+	std::string why;
+	ASSERT_TRUE(renameNode(copy, "Dummy01", "Dum\\y01", why)) << why;
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + copy + ": node 'Dum\\y01': its name cannot name the file of its default animation (it holds '\\', which a "
+	                                                              "file name cannot hold on every system): rename the node\n"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_TRUE(c.listNames("nel_shape_anims", names));
+	EXPECT_EQ(std::vector<std::string>(1, "Dum\\y01"), names);
+}
+
+// ma_annexe_debris1 of ma_mairie_annexe.max listing the Boolean object ma_annexe_col_int and then ma_annexe_Omni08, with
+// ma_annexe_Omni09 renamed ma_annexe_Omni08: a LOD list that names a name several nodes have; the shape exporter builds no
+// shape of the node and fails its run, and so does the converter, which carries the node; the LOD node before that name
+// whose mesh is not read keeps its SKIP line
+TEST_F(CUTMaxGltfConverterCorpus, ALodListThatNamesANameSeveralNodesHaveFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_ambiguous_lod");
+	std::vector<std::string> lods;
+	lods.push_back("ma_annexe_col_int");
+	lods.push_back("ma_annexe_Omni08");
+	std::vector<SPropEdit> edits;
+	edits.push_back(SPropEdit("ma_annexe_col_int", "collision.mesh", CPropValue::fromBool(false)));
+	edits.push_back(SPropEdit("ma_annexe_debris1", "lod.names", CPropValue::fromStringList(lods)));
+	const std::string copy = edited(scratch, "stuff/matis/decors/constructions/ma_mairie_annexe.max", "ma_mairie_annexe.max", edits);
+	std::string why;
+	ASSERT_TRUE(renameNode(copy, "ma_annexe_Omni09", "ma_annexe_Omni08", why)) << why;
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + copy + ": node 'ma_annexe_debris1': its shape is not built: its LOD list names 'ma_annexe_Omni08', and 2 "
+	                                                              "nodes of the scene have that name (the ASSET ERROR of this node says which); the glTF carries "
+	                                                              "the node as the .max file holds it\n"))
+	    << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("SKIP gltf 'ma_annexe_col_int': its object is not read as a mesh")) << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	EXPECT_TRUE(c.hasMesh("ma_annexe_debris1"));
+}
+
+// ma_annexe_col_int of ma_mairie_annexe.max, a Boolean object, as a mesh of its own (not a collision mesh, not flagged not
+// to export) with the light ma_annexe_Omni03 in its LOD list: the shape exporter reads neither as a mesh, builds no shape of
+// the node and fails its run; the converter carries no level of it, and fails as well, with each level and why
+TEST_F(CUTMaxGltfConverterCorpus, AMultiLodShapeWithNoLevelCarriedFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_no_level");
+	std::vector<SPropEdit> edits;
+	edits.push_back(SPropEdit("ma_annexe_col_int", "collision.mesh", CPropValue::fromBool(false)));
+	edits.push_back(SPropEdit("ma_annexe_col_int", "instance.dont_export", CPropValue::fromBool(false)));
+	edits.push_back(SPropEdit("ma_annexe_col_int", "lod.names", CPropValue::fromStringList(std::vector<std::string>(1, "ma_annexe_Omni03"))));
+	const std::string copy = edited(scratch, "stuff/matis/decors/constructions/ma_mairie_annexe.max", "ma_mairie_annexe.max", edits);
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + copy + ": node 'ma_annexe_col_int': its shape is not carried: no level of it is: its own level: its object "
+	                                                              "is not read as a mesh (object:(0x51db4f2f, 0x1c596b1a)); its LOD 'ma_annexe_Omni03': its object "
+	                                                              "is not read as a mesh"))
+	    << c.Output;
+	EXPECT_EQ(std::string::npos, c.Output.find("SKIP gltf 'ma_annexe_col_int'")) << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	EXPECT_FALSE(c.hasMesh("ma_annexe_col_int"));
+}
+
 // Pr_Web of pr_web.max as an MRM whose middle distance is below its finest: the builder does not take such numbers, the
 // shape exporter builds no shape of the node and fails its run, and so does the converter, which carries the node as the
 // .max file holds it (the build from the glTF refuses it as well)
@@ -427,6 +552,84 @@ TEST_F(CUTMaxGltfConverterCorpus, AVegetableThatIsNotBuiltFailsTheRun)
 	std::vector<std::string> names;
 	EXPECT_TRUE(c.listNames("nel_vegets", names));
 	EXPECT_EQ(std::vector<std::string>(1, "FY_S2_palmtreeA_X"), names);
+}
+
+// FY_S2_palmtreeA_X of fy_s2_palmtree_a.max flagged as a vegetable (and as an exterior collision mesh, which gives no
+// shape and no collision mesh) and renamed with a '\': the veget tool fails its run on a name that cannot name its file, and
+// so does the converter, which carries the vegetable, with the file, the name and why
+TEST_F(CUTMaxGltfConverterCorpus, AVegetableNameThatCannotNameItsFileFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_veget_name");
+	std::vector<SPropEdit> edits;
+	edits.push_back(SPropEdit("FY_S2_palmtreeA_X", "vegetable.enabled", CPropValue::fromBool(true)));
+	edits.push_back(SPropEdit("FY_S2_palmtreeA_X", "collision.exterior", CPropValue::fromBool(true)));
+	const std::string copy = edited(scratch, "stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max", "fy_s2_palmtree_a.max", edits);
+	{
+		SConversion c;
+		convert(m_Graphics, copy, scratch, "before", c);
+		ASSERT_EQ(0, c.ExitCode) << c.Output;
+	}
+	std::string why;
+	ASSERT_TRUE(renameNode(copy, "FY_S2_palmtreeA_X", "FY_S2_palm\\reeA_X", why)) << why;
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + copy + ": veget 'FY_S2_palm\\reeA_X': its name cannot name its file (it holds '\\', which a file name "
+	                                                              "cannot hold on every system): rename the node\n"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_TRUE(c.listNames("nel_vegets", names));
+	EXPECT_EQ(std::vector<std::string>(1, "FY_S2_palm\\reeA_X"), names);
+}
+
+// TR_MO_sagass_selle of tr_mo_sagass_selle_lod.max (its character LOD) flagged as an exterior collision mesh, which gives no
+// shape and no collision mesh, and renamed with a '\': the clod tool fails its run on a name that cannot name its file, and
+// so does the converter, which carries the character LOD, with the file, the name and why
+TEST_F(CUTMaxGltfConverterCorpus, ACharacterLodNameThatCannotNameItsFileFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_clod_name");
+	const std::string copy = edited(scratch, "stuff/lod_actors/lod_fauna/tr_mo_sagass_selle_lod.max", "tr_mo_sagass_selle_lod.max",
+	    std::vector<SPropEdit>(1, SPropEdit("TR_MO_sagass_selle", "collision.exterior", CPropValue::fromBool(true))));
+	{
+		SConversion c;
+		convert(m_Graphics, copy, scratch, "before", c);
+		ASSERT_EQ(0, c.ExitCode) << c.Output;
+	}
+	std::string why;
+	ASSERT_TRUE(renameNode(copy, "TR_MO_sagass_selle", "TR_MO_sa\\ass_selle", why)) << why;
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + copy + ": clod 'TR_MO_sa\\ass_selle': its name cannot name its file (it holds '\\', which a file name "
+	                                                              "cannot hold on every system): rename the node\n"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_TRUE(c.listNames("nel_clods", names));
+	EXPECT_EQ(std::vector<std::string>(1, "TR_MO_sa\\ass_selle"), names);
+}
+
+// Pr_Web of pr_web.max flagged as a collision mesh of the instance group 'pr\web': the collision tool fails its run on a
+// group name that cannot name its file, and so does the converter, which carries the collision mesh, with the file, the
+// name and why
+TEST_F(CUTMaxGltfConverterCorpus, ACollisionGroupNameThatCannotNameItsFileFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_cmb_name");
+	std::vector<SPropEdit> edits;
+	edits.push_back(SPropEdit("Pr_Web", "collision.mesh", CPropValue::fromBool(true)));
+	edits.push_back(SPropEdit("Pr_Web", "instance.group", CPropValue::fromString("pr\\web")));
+	const std::string copy = edited(scratch, "landscape/microveget/primes_racines/pr_web.max", "pr_web.max", edits);
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + copy + ": instance group 'pr\\web': its name cannot name its collision file (it holds '\\', which a file "
+	                                                              "name cannot hold on every system): rename it on its nodes\n"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_TRUE(c.listNames("nel_cmbs", names));
+	EXPECT_EQ(std::vector<std::string>(1, "pr\\web"), names);
 }
 
 // tr_mo_sagass_selle_lod.max with Bip01 flagged as a character LOD as well: Bip01 has no skinning, which the reference
@@ -551,6 +754,29 @@ TEST_F(CUTMaxGltfConverterCorpus, ALigoZoneFileThatIsNotWrittenFailsTheRun)
 	for (const char *brick : { "3", "6", "7", "8" })
 		expected.push_back(std::string("zones/desert-hautdesert-desert_hautdesert-") + brick + ".zone");
 	EXPECT_EQ(expected, names);
+}
+
+// The same transition with a temporary folder that does not exist: the zone flow of the converter cannot make the folder
+// of its run, says the path and the remedy, and the converter carries no zone and fails its run (a fault of the run, not
+// of the file)
+TEST_F(CUTMaxGltfConverterCorpus, ALigoZoneFlowWithoutAFolderOfItsRunFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_zone_no_folder");
+	const std::string temp = scratch.dir() + "missing/";
+	SConversion c;
+	{
+		CScopedEnvironment tempVariable("TEMP", temp), tmpVariable("TMP", temp);
+		convert(m_Graphics, m_Graphics + "landscape/ligo/desert/max/zonetransition-desert-hautdesert-desert_hautdesert.max", scratch, "out", c);
+	}
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: ligo zone flow: cannot create " + temp + "pipeline_max_export_gltf_zone.")) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find(": set TEMP to a folder that exists and that this account can write to\n")) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + m_Graphics + "landscape/ligo/desert/max/zonetransition-desert-hautdesert-desert_hautdesert.max: the ligo "
+	                                                                    "zones of the file are not in the glTF (the lines above say why)\n"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_FALSE(c.listNames("nel_zones", names));
 }
 
 // A ligo brick with two patches to export: the zone tool refuses the file and writes nothing; the converter carries no
