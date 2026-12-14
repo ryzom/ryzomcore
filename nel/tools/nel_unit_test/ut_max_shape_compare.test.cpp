@@ -296,6 +296,18 @@ NL3D::IShape *mrmWithABlendShape(float dz, bool reversed = false)
 	return mrm;
 }
 
+/// An MRM of the grid with a vertex program, the faces in their order or the other way round
+NL3D::IShape *mrmWithAVertexProgram(NL3D::IMeshVertexProgram *program, bool reversed)
+{
+	NL3D::CMeshBase::CMeshBaseBuild base = oneMaterial();
+	NL3D::CMesh::CMeshBuild mb = grid(false, reversed);
+	mb.MeshVertexProgram = program;
+	std::vector<NL3D::CMesh::CMeshBuild *> blendShapes;
+	NL3D::CMeshMRM *mrm = new NL3D::CMeshMRM();
+	mrm->build(base, mb, blendShapes, NL3D::CMRMParameters());
+	return mrm;
+}
+
 /// Saves two shapes and compares the files; returns the exit code of the compare mode
 int comparedFiles(NL3D::IShape *a, NL3D::IShape *b, const std::string &name, std::string &output)
 {
@@ -667,4 +679,43 @@ TEST(CUTMaxShapeCompare, AWaterShapeOfAnotherTransitionRatioDiffers)
 	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
 	EXPECT_TRUE(contains(c.Text, "  TransitionRatio: 0.6 vs 0.25\n")) << c.Text;
 	EXPECT_TRUE(contains(c.Text, "  dist max: ")) << c.Text;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The class of an MRM pair whose collapse differs
+
+// An MRM of the grid with a blend shape that moves its middle vertex up by 0.5, against the faces in the other order and
+// the vertex moved by 0.9: the collapse differs, and so do the deltas of the blend shape at a vertex of the finest level,
+// which the class says (the blend shapes follow the buffer and are values of its vertices)
+TEST(CUTMaxShapeCompare, AnMrmOfOtherBlendShapeDeltasDiffersInItsFinestLevel)
+{
+	const SHAPECOMPARE::CComparison c = compared(mrmWithABlendShape(0.5f), mrmWithABlendShape(0.9f, true));
+	ASSERT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_EQ(SHAPECOMPARE::MrmFinestDiffers, c.MrmClass) << c.Text << c.ClassLine;
+	EXPECT_EQ("FINEST DIFFERS: blend shapes 1 (81 vs 81 vertices, 128 vs 128 triangles)", c.ClassLine) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  finest level: 1 vertices differ in their blend shapes only (largest difference 0.4")) << c.Text;
+}
+
+// The same blend shape in both, the faces in the other order: the collapse alone differs, and the class line says that
+// the blend shapes of the coarser levels, which follow the collapse, are not compared
+TEST(CUTMaxShapeCompare, AnMrmOfTheSameBlendShapesDiffersByItsCollapseAndSaysWhatIsNotCompared)
+{
+	const SHAPECOMPARE::CComparison c = compared(mrmWithABlendShape(0.5f), mrmWithABlendShape(0.5f, true));
+	ASSERT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_EQ(SHAPECOMPARE::MrmCollapse, c.MrmClass) << c.Text << c.ClassLine;
+	EXPECT_EQ(0u, c.ClassLine.find("FINEST EQUAL, COLLAPSE DIFFERS: ")) << c.ClassLine;
+	EXPECT_TRUE(contains(c.ClassLine, " (not compared, as it follows the collapse: the blend shapes of the coarser levels)")) << c.ClassLine;
+}
+
+// An MRM whose vertex program has other parameters, the faces in the other order: the finest levels are equal, a field
+// that does not follow from the collapse differs, and the class says so
+TEST(CUTMaxShapeCompare, AnMrmOfAnotherVertexProgramIsOfTheClassOfOtherFields)
+{
+	NL3D::CMeshVPWindTree *program = new NL3D::CMeshVPWindTree();
+	program->Frequency[0] = 3.f;
+	const SHAPECOMPARE::CComparison c = compared(mrmWithAVertexProgram(new NL3D::CMeshVPWindTree(), false), mrmWithAVertexProgram(program, true));
+	ASSERT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_EQ(SHAPECOMPARE::MrmOtherFields, c.MrmClass) << c.Text << c.ClassLine;
+	EXPECT_EQ("FINEST EQUAL, OTHER FIELDS DIFFER", c.ClassLine) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  vertex program CMeshVPWindTree: its parameters differ\n")) << c.Text;
 }

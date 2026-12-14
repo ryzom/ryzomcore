@@ -228,13 +228,14 @@ enum TValueKind
 	KindUv,
 	KindColour,
 	KindWeights,
+	KindMorph,
 	KindOther,
 	NumKinds
 };
 
 /// The names of the kinds: in "differ in their ... only" and in the counts of the class line
-const char *s_KindName[NumKinds] = { "position", "normal", "UVs", "colours", "weights", "other values" };
-const char *s_KindCount[NumKinds] = { "positions", "normals", "UVs", "colours", "weights", "other values" };
+const char *s_KindName[NumKinds] = { "position", "normal", "UVs", "colours", "weights", "blend shapes", "other values" };
+const char *s_KindCount[NumKinds] = { "positions", "normals", "UVs", "colours", "weights", "blend shapes", "other values" };
 
 /// A vertex of the finest level by its values
 struct CFinestVertex
@@ -249,6 +250,9 @@ struct CFinestVertex
 	/// The weights by the name of their bone, sorted by name (the indices of the bones follow the order of the list of
 	/// bones, which follows the buffer)
 	std::vector<std::pair<std::string, float> > Weights;
+	/// What each blend shape moves the vertex by, the blend shapes in their order (each the components of the values it
+	/// moves: position, normal, tangent, UV, colour; 0 for a vertex it does not move)
+	std::vector<float> Morph;
 	/// The other values byte by byte: the weights and palette of the buffer when the skin weights are not used, the fog
 	std::vector<uint8> Other;
 };
@@ -274,7 +278,44 @@ void appendBytes(std::vector<uint8> &dest, const uint8 *bytes, uint size)
 	dest.insert(dest.end(), bytes, bytes + size);
 }
 
-void resolveFinest(const CMrmView &view, CFinestLevel &level)
+/// The deltas of the blend shapes at a wedge of the buffer, appended to morph (zeros where a blend shape does not move it)
+void appendMorph(const std::vector<NL3D::CBlendShape> &shapes, const std::vector<std::map<uint32, uint32> > &deltaOfWedge, uint32 wedge,
+    std::vector<float> &morph)
+{
+	for (size_t s = 0; s < shapes.size(); ++s)
+	{
+		const NL3D::CBlendShape &shape = shapes[s];
+		std::map<uint32, uint32>::const_iterator it = deltaOfWedge[s].find(wedge);
+		const bool moved = it != deltaOfWedge[s].end();
+		const uint32 d = moved ? it->second : 0;
+		const std::vector<NLMISC::CVector> *vectors[3] = { &shape.deltaPos, &shape.deltaNorm, &shape.deltaTgSpace };
+		for (uint k = 0; k < 3; ++k)
+		{
+			if (vectors[k]->empty())
+				continue;
+			const NLMISC::CVector v = moved && d < vectors[k]->size() ? (*vectors[k])[d] : NLMISC::CVector::Null;
+			morph.push_back(v.x);
+			morph.push_back(v.y);
+			morph.push_back(v.z);
+		}
+		if (!shape.deltaUV.empty())
+		{
+			morph.push_back(moved && d < shape.deltaUV.size() ? shape.deltaUV[d].U : 0.f);
+			morph.push_back(moved && d < shape.deltaUV.size() ? shape.deltaUV[d].V : 0.f);
+		}
+		if (!shape.deltaCol.empty())
+		{
+			const NLMISC::CRGBAF colour = moved && d < shape.deltaCol.size() ? shape.deltaCol[d] : NLMISC::CRGBAF(0.f, 0.f, 0.f, 0.f);
+			morph.push_back(colour.R);
+			morph.push_back(colour.G);
+			morph.push_back(colour.B);
+			morph.push_back(colour.A);
+		}
+	}
+}
+
+/// The finest level of an MRM view; with morph, the deltas of its blend shapes at each vertex (CFinestVertex::Morph)
+void resolveFinest(const CMrmView &view, CFinestLevel &level, bool morph)
 {
 	level.OutOfBuffer = 0;
 	if (view.Lods.empty())
@@ -308,6 +349,18 @@ void resolveFinest(const CMrmView &view, CFinestLevel &level)
 	}
 
 	level.Vertices.resize(wedges.size());
+	// (the delta of each wedge a blend shape moves, by the wedge)
+	std::vector<std::map<uint32, uint32> > deltaOfWedge;
+	if (morph && view.Morpher)
+	{
+		deltaOfWedge.resize(view.Morpher->BlendShapes.size());
+		for (size_t s = 0; s < deltaOfWedge.size(); ++s)
+		{
+			const std::vector<uint32> &refs = view.Morpher->BlendShapes[s].VertRefs;
+			for (size_t r = 0; r < refs.size(); ++r)
+				deltaOfWedge[s][refs[r]] = (uint32)r;
+		}
+	}
 	const NL3D::CVertexBuffer &vb = view.VB;
 	NL3D::CVertexBufferRead read;
 	if (vb.getNumVertices())
@@ -356,6 +409,8 @@ void resolveFinest(const CMrmView &view, CFinestLevel &level)
 				}
 			}
 		}
+		if (morph && view.Morpher)
+			appendMorph(view.Morpher->BlendShapes, deltaOfWedge, wedge, vertex.Morph);
 		if (wedge < view.SkinWeights.size())
 		{
 			std::map<std::string, float> byName;
@@ -434,6 +489,8 @@ uint differingKinds(const CFinestVertex &a, const CFinestVertex &b, const CFines
 		kinds |= 1 << KindColour;
 	if (weightsDifference(a.Weights, b.Weights) > (tolerance.Packed ? 1.5f / 255.f : 2e-4f))
 		kinds |= 1 << KindWeights;
+	if (!floatsEqual(a.Morph, b.Morph, 1e-4f, 0.f))
+		kinds |= 1 << KindMorph;
 	if (a.Other != b.Other)
 		kinds |= 1 << KindOther;
 	return kinds;
@@ -468,6 +525,8 @@ float kindDifference(const CFinestVertex &a, const CFinestVertex &b, uint kind)
 		return largestOf(a.Uv, b.Uv);
 	case KindWeights:
 		return weightsDifference(a.Weights, b.Weights);
+	case KindMorph:
+		return largestOf(a.Morph, b.Morph);
 	case KindColour:
 		return colourDifference(a.Colour, b.Colour);
 	default:
@@ -637,7 +696,7 @@ void compareFinest(const CFinestLevel &a, const CFinestLevel &b, const CFinestTo
 	for (uint j = 0; j < nb; ++j)
 		if (!paired[j])
 			restB.push_back(j);
-	static const uint order[NumKinds] = { KindNormal, KindPosition, KindUv, KindColour, KindWeights, KindOther };
+	static const uint order[NumKinds] = { KindNormal, KindPosition, KindUv, KindColour, KindWeights, KindMorph, KindOther };
 	for (uint i = 0; i < na; ++i)
 	{
 		if (pairOfA[i] >= 0)
@@ -2110,9 +2169,21 @@ void CComparer::compareMrmFields(const CMrmView &a, const CMrmView &b)
 // by the collapse when it is equal)
 void CComparer::compareMrmFinest(const CMrmView &a, const CMrmView &b)
 {
+	// The blend shapes follow the buffer: their deltas are values of the vertices of the finest level, when the two have
+	// the same blend shapes moving the same kinds of values (else their fields differ, which compareMrmFields said)
+	static const std::vector<NL3D::CBlendShape> none;
+	const std::vector<NL3D::CBlendShape> &shapesA = a.Morpher ? a.Morpher->BlendShapes : none, &shapesB = b.Morpher ? b.Morpher->BlendShapes : none;
+	bool morph = shapesA.size() == shapesB.size();
+	for (size_t i = 0; i < shapesA.size() && morph; ++i)
+		morph = shapesA[i].Name == shapesB[i].Name && shapesA[i].deltaPos.empty() == shapesB[i].deltaPos.empty()
+		    && shapesA[i].deltaNorm.empty() == shapesB[i].deltaNorm.empty() && shapesA[i].deltaTgSpace.empty() == shapesB[i].deltaTgSpace.empty()
+		    && shapesA[i].deltaUV.empty() == shapesB[i].deltaUV.empty() && shapesA[i].deltaCol.empty() == shapesB[i].deltaCol.empty();
+	// (the deltas of the wedges only the coarser levels draw follow the collapse: not compared)
+	if (morph && !shapesA.empty())
+		m_NotCompared.push_back("the blend shapes of the coarser levels");
 	CFinestLevel fa, fb;
-	resolveFinest(a, fa);
-	resolveFinest(b, fb);
+	resolveFinest(a, fa, morph);
+	resolveFinest(b, fb, morph);
 	CFinestTolerance tolerance;
 	tolerance.Packed = a.Packed;
 	tolerance.PositionStep = std::max(a.PositionStep, b.PositionStep);
