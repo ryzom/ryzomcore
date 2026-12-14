@@ -406,3 +406,52 @@ TEST(CUTMtledDependencies, aParticleSystemReplacedOnDiskIsTheNewOne)
 	EXPECT_TRUE(doc->particleSystems()[0].Stale.isEmpty());
 	EXPECT_FALSE(saidInMessages("")) << "the Messages tab follows";
 }
+
+// The particle system of a candle's flame whose .ps file is broken when the model is opened, then saved whole (written to another
+// name and renamed over it): the view draws none of it at first, which the problem mark of its node, its Export line, the Messages
+// tab and the count of View > Show say; once the file is whole, the view draws it, and none of them says anything any more
+TEST(CUTMtledDependencies, aParticleSystemFixedOnDiskIsDrawnAndNoLongerSaid)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	const QString ps = f.Project.file("sfx/buildings/fy_candle_flame.ps");
+	QFile in(ps);
+	ASSERT_TRUE(in.open(QIODevice::ReadOnly)) << ps.toStdString();
+	const QByteArray good = in.readAll();
+	in.close();
+	ASSERT_TRUE(writeInPlace(ps, good.left(good.size() / 3)));
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	CSceneBinding *binding = f.controller()->scene();
+	ASSERT_EQ(1u, doc->particleSystems().size());
+	const quint32 node = doc->particleSystems()[0].SceneNode;
+	const quint32 view = HelperViewNodeBase + node;
+	const auto said = [&]() {
+		for (const SLoadMessage &message : f.active()->loadMessages())
+			if (message.Text.contains("fy_candle_flame.ps", Qt::CaseInsensitive) && message.Text.contains("does not load"))
+				return true;
+		return false;
+	};
+	EXPECT_NE(0u, doc->sceneNode(node)->HelperProblems & NLMTLDOC::SceneHelperParticles);
+	EXPECT_TRUE(doc->sceneNode(node)->ExportText.contains("which does not load (")) << doc->sceneNode(node)->ExportText.toStdString();
+	EXPECT_TRUE(said());
+	EXPECT_TRUE(f.window()->showAction(ShowParticles)->text().endsWith("(1, 1 not drawn)")) << f.window()->showAction(ShowParticles)->text().toStdString();
+	EXPECT_EQ(0u, binding->particleInstance(view));
+
+	ASSERT_TRUE(writeAndReplace(ps, good));
+	ASSERT_TRUE(waitUntil([&]() { return doc->particleSystems()[0].Revision > 0; }, 5000)) << "the document did not read the file again";
+	f.settle(200);
+	EXPECT_EQ(0u, doc->sceneNode(node)->HelperProblems & NLMTLDOC::SceneHelperParticles) << "the problem mark goes";
+	EXPECT_TRUE(doc->sceneNode(node)->ExportText.contains("the view shows")) << doc->sceneNode(node)->ExportText.toStdString();
+	EXPECT_FALSE(said()) << "the Messages tab follows";
+	EXPECT_TRUE(f.window()->showAction(ShowParticles)->text().endsWith("(1)")) << f.window()->showAction(ShowParticles)->text().toStdString();
+	EXPECT_NE(0u, binding->particleInstance(view));
+	EXPECT_TRUE(binding->isParticleSystemDrawn(view));
+}

@@ -1899,14 +1899,17 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 				}
 				else
 				{
-					// what an instance group writes of it, the shape the game finds by its name, and the file the view shows
-					const SParticleFileLookup &found = particleLookup(m_ParticleFiles[i]);
+					// what an instance group writes of it, the shape the game finds by its name, and the file the view shows, as the
+					// state of the system decides
+					const SDocParticleSystem system = particleSystemNow(m_ParticleFiles[i]);
+					const SParticleFileLookup &found = system.Found;
+					const SParticleSystemState state = particleSystemState(system);
 					QString words = QString("a particle system of '%1', which an instance group places as an instance of the shape '%2'")
 					                    .arg(fromUtf8(m_ParticleFiles[i]), fromUtf8(MAXSCENE::instanceShapeName(*node)));
 					if (found.File.isEmpty())
-						words += QString(": that file is %1").arg(found.Problem);
-					else if (!found.Problem.isEmpty())
-						words += QString(": that file is '%1', %2").arg(pathInText(found.File), found.Problem);
+						words += QString(": that file is %1").arg(state.Problem);
+					else if (!state.Problem.isEmpty())
+						words += QString(": that file is '%1', %2").arg(pathInText(found.File), state.Problem);
 					else
 						words += QString(": the view shows '%1'%2")
 						             .arg(pathInText(found.File),
@@ -2287,7 +2290,7 @@ void CMaxBackend::readInstances()
 				m_ParticleFiles[i].clear();
 				m_InstanceProblems[i] |= SceneHelperParticles;
 			}
-			else if (!particleLookup(m_ParticleFiles[i]).Problem.isEmpty())
+			else if (!particleSystemState(particleSystemNow(m_ParticleFiles[i])).Drawn)
 			{
 				m_InstanceProblems[i] |= SceneHelperParticles;
 			}
@@ -2305,6 +2308,18 @@ const SParticleFileLookup &CMaxBackend::particleLookup(const std::string &author
 	if (!m_ParticleFolders)
 		m_ParticleFolders.reset(new CParticleFiles(m_Context.ParticleFolders ? *m_Context.ParticleFolders : particleFoldersOf(QString(), SWorkspace(), m_Context.Graphics)));
 	return m_ParticleLookups[authored] = lookUpParticleFile(*m_ParticleFolders, authored);
+}
+
+SDocParticleSystem CMaxBackend::particleSystemNow(const std::string &authored)
+{
+	// as the document holds it since it told it (particleSystemsChanged), else as the load found its file
+	std::map<std::string, SDocParticleSystem>::const_iterator known = m_ParticleSystemsNow.find(authored);
+	if (known != m_ParticleSystemsNow.end())
+		return known->second;
+	SDocParticleSystem system;
+	system.Authored = authored;
+	system.Found = particleLookup(authored);
+	return system;
 }
 
 void CMaxBackend::readParticleSystems(SLoadResult &result)
@@ -2332,35 +2347,87 @@ void CMaxBackend::readParticleSystems(SLoadResult &result)
 		system.Matrix.setRot(rot);
 		system.Matrix.scale(scale);
 		result.ParticleSystems.push_back(system);
-		// said with the load, as on its node
+	}
+	// said with the load, as on their nodes
+	m_ParticleMessages = particleMessages();
+	result.Messages.insert(result.Messages.end(), m_ParticleMessages.begin(), m_ParticleMessages.end());
+}
+
+std::vector<SProblem> CMaxBackend::particleMessages()
+{
+	std::vector<SProblem> messages;
+	for (size_t i = 0; i < m_SceneNodeObjects.size() && i < m_ParticleFiles.size(); ++i)
+	{
+		INode *node = m_SceneNodeObjects[i];
+		std::string at;
+		if (!node || m_ParticleFiles[i].empty() || !(m_InstanceMarks[i] & SceneHelperParticles) || !nodePlaceRead(*node, at))
+			continue;
+		const SDocParticleSystem system = particleSystemNow(m_ParticleFiles[i]);
+		const SParticleSystemState state = particleSystemState(system);
 		const QString name = fromUtf8(SCENELIB::nodeName(*node));
 		const QString file = fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)));
 		if (system.Found.File.isEmpty() && !system.Found.Uncopied.isEmpty())
-			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), system.Found.Problem),
+			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), state.Problem),
 			    QString("Put %1 into one of the particle folders, or list its folder '%2' in PsSourceDirectories of a project's directories.py in the "
 			            "build workspace.")
 			        .arg(file, pathInText(QFileInfo(system.Found.Uncopied.first()).absolutePath()))));
 		else if (system.Found.File.isEmpty())
-			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), system.Found.Problem),
+			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), state.Problem),
 			    QString("Put %1 into one of those folders, or give the node a .ps file of this project in 3ds Max.").arg(file)));
-		else if (!system.Found.Problem.isEmpty())
-			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
-			    QString("Node '%1': its particle system is '%2', %3.").arg(name, pathInText(system.Found.File), system.Found.Problem),
-			    QString("Save it again from the particle editor (Object Viewer).")));
+		else if (!state.Problem.isEmpty())
+			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': its particle system is '%2', %3.").arg(name, pathInText(system.Found.File), state.Problem),
+			    QFileInfo(system.Found.File).isFile() ? QString("Save it again from the particle editor (Object Viewer).")
+			                                          : QString("Put the file back, or give the node another .ps file in 3ds Max.")));
 		if (!system.Found.Others.isEmpty())
 		{
 			QStringList others;
 			for (const QString &other : system.Found.Others)
 				others << QString("'%1'").arg(pathInText(other));
-			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("Node '%1': several files of the particle folders are named %2: '%3' and %4. %5 The view shows '%3', of the folder listed "
 			            "first.")
 			        .arg(name, file, pathInText(system.Found.File), others.join(", "), particleCopiesText(*m_ParticleFolders, system.Found)),
 			    QString("Keep one file named %1 in the particle folders.").arg(file)));
 		}
 	}
+	return messages;
+}
+
+bool CMaxBackend::particleSystemsChanged(const CDocument &document, const std::vector<SDocParticleSystem> &systems, SRebuildResult &result)
+{
+	if (!m_Scene.Scene)
+		return false;
+	// the systems as the document holds them now: what the export makes of their nodes follows, as at a rebuild of the nodes
+	// (the markers and the Export lines of every node, of which those that changed are given)
+	m_ParticleSystemsNow.clear();
+	for (const SDocParticleSystem &system : systems)
+		m_ParticleSystemsNow[system.Authored] = system;
+	readInstances();
+	std::vector<NLSCENEPROPS::SNodeNameReference> refs;
+	nodeNameReferences(refs);
+	std::vector<SSceneNode> nodesNow;
+	describeSceneNodes(nodesNow, refs);
+	for (const SSceneNode &now : nodesNow)
+	{
+		const SSceneNode *had = document.sceneNode(now.Id);
+		if (!had || (had->ExportText == now.ExportText && had->Helpers == now.Helpers && had->HelperProblems == now.HelperProblems))
+			continue;
+		result.SceneNodes.push_back(now);
+		result.HelpersChanged = result.HelpersChanged || had->Helpers != now.Helpers || had->HelperProblems != now.HelperProblems;
+	}
+	// and what the load says of them
+	const std::vector<SProblem> said = particleMessages();
+	if (said != m_ParticleMessages)
+	{
+		result.MessagesChanged = true;
+		result.MessagesReplaced = m_ParticleMessages;
+		result.Messages = said;
+		m_ParticleMessages = said;
+	}
+	return !result.SceneNodes.empty() || result.MessagesChanged;
 }
 
 void CMaxBackend::nodeNameReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const

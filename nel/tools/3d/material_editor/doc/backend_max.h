@@ -468,9 +468,23 @@ private:
 	std::unique_ptr<CParticleFiles> m_ParticleFolders;
 	std::map<std::string, SParticleFileLookup> m_ParticleLookups;
 	const SParticleFileLookup &particleLookup(const std::string &authored);
+	/// The particle systems as the document holds them now (particleSystemsChanged), by the string the file stores; and the
+	/// system of a string as the document holds it, else as the load found its file: what particleSystemState decides of it
+	/// gives the problem mark, the Export line and the messages of its nodes.
+	std::map<std::string, SDocParticleSystem> m_ParticleSystemsNow;
+	SDocParticleSystem particleSystemNow(const std::string &authored);
 	/// The particle systems of the nodes (the load, after readInstances): their files, their shapes and where the instance
 	/// group export places them.
 	void readParticleSystems(SLoadResult &result);
+	/// What the load says of the particle systems of the nodes (not found, not loaded, several files of a name), as they are
+	/// now; and what it said last.
+	std::vector<SProblem> particleMessages();
+	std::vector<SProblem> m_ParticleMessages;
+
+public:
+	bool particleSystemsChanged(const CDocument &document, const std::vector<SDocParticleSystem> &systems, SRebuildResult &result) override;
+
+private:
 	/// Every reference by name the nodes hold, as the file stores them (NLSCENEPROPS::nodeNameReferences; node indices are
 	/// ids - 1).
 	void nodeNameReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const;

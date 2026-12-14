@@ -550,8 +550,13 @@ read-back, and the three kinds of test. What each needs beyond that:
   has no sound), a global vector its forces or emitters follow (the game sets "WIND" from its weather; the view sets none, so it is zero),
   a global value a user parameter takes (left at 0), the shape of a mesh particle (the editor does not read the shapes of mesh particles;
   NeL draws its stand-in, a cube), a texture the path rules find no file of, and a system that ends by its die condition. A system whose
-  file is not found or does not load is not drawn: its marker has the red question mark, its Export line and a warning of the load say
-  where the file was looked for or the reader's error, with the remedy; several files of the name in the particle folders are said, the
+  file is not found or does not load (its shape, or its system, which the document makes once on the thread of the window after each
+  read: `SDocParticleSystem::SystemError`) is not drawn: its marker has the red question mark, its Export line and a warning of the load
+  say where the file was looked for or the reader's error, with the remedy. One decision says what the view does with a system
+  (`particleSystemState`: drawn or not, and why), and every statement of it reads that decision, at the load and after each reading of
+  its file: the problem mark and the Export line of the node (the backend describes the nodes again, `IBackend::particleSystemsChanged`),
+  the warning of the load in the Messages tab, the count of the systems not drawn in View > Show, the helpers that start hidden, the
+  systems the view makes and `particles.problem` of the endpoint; several files of the name in the particle folders are said, the
   view showing the first by the order of the folders: the ps process of one project copies them into one folder, keeping the file of
   the folder it lists first until another of them changes after that copy (`copyFilesExtNoSubdirIfNeeded`, which replaces a copy only
   with a newer file), and the processes of several projects copy them into folders of their own. NeL reads the textures of an animated group by their names while it reads a system
@@ -579,8 +584,9 @@ read-back, and the three kinds of test. What each needs beyond that:
   texture file that is there again into the texture it shares among every texture of its name (`CViewportCore::reloadTexture`, the
   request to make a shared texture again), the stand-ins of the Textures switch are made again, and the panoply colors make their
   variants again. A texture that is gone shows the magenta checks, or the file the texture folders give for its name, and its material
-  says it is not found, until it is back; a particle system whose file is gone or does not load keeps the system it read last, and the
-  Messages tab says so until the file is back and loads (`SDocParticleSystem::Stale`). The log has a line for each file, with what it is
+  says it is not found, until it is back; a particle system whose file is gone or does not load (its shape or its system) keeps the
+  system it read last, which its Export line and the warning of the load in the Messages tab say until the file is back and loads
+  (`SDocParticleSystem::Stale`); a system that did not load is drawn once its file loads, and its node no longer has the problem mark. The log has a line for each file, with what it is
   to the model; the status bar says it, and a file gone or a system that does not load is an error line of the status bar (which the
   log has too). The endpoint has the event `files_changed` (`changed`, `vanished`). The work is done when a change has
   settled, never at a frame. Not watched: the model itself (its file is checked when the window is activated, before a save and

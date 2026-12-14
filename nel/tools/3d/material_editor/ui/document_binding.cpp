@@ -1965,24 +1965,16 @@ QVector<SLoadMessage> CDocumentBindingDocument::loadMessages() const
 		message.Node = problem.Node;
 		return message;
 	};
-	// what the view does not show of its particle systems as the game does, once for each file
+	// what the view does not show of its particle systems as the game does, once for each file (a system it draws none of, and a
+	// file changed on disk that was not read again, are said by the load's messages of their nodes: particleSystemState)
 	QVector<SLoadMessage> particles;
 	QSet<QString> particleFiles;
 	for (const NLMTLDOC::SDocParticleSystem &system : m_Document->particleSystems())
 	{
-		if (!system.Found.Shape || particleFiles.contains(system.Found.File))
+		if (!NLMTLDOC::particleSystemState(system).Drawn || particleFiles.contains(system.Found.File))
 			continue;
 		particleFiles.insert(system.Found.File);
 		particles += particleView(system).Messages;
-		// (a file changed on disk that was not read again)
-		if (!system.Stale.isEmpty())
-		{
-			SLoadMessage message;
-			message.Level = ProblemWarning;
-			message.Text = QString("'%1' %2: the view keeps the particle system it read last until the file is back and loads.")
-			                   .arg(NLMTLDOC::pathInText(system.Found.File), system.Stale);
-			particles.append(message);
-		}
 	}
 	for (int level = ProblemError; level >= ProblemInformation; --level)
 	{
@@ -2099,11 +2091,9 @@ const CDocumentBindingDocument::SParticleView &CDocumentBindingDocument::particl
 		message.Text = QString("Particle system '%1': %2").arg(file, sentence);
 		view.Messages.append(message);
 	};
+	// (a system that does not load is no system of the view, which the document says: particleSystemState)
 	if (!preview.Shape)
-	{
-		say(ProblemWarning, QString("its system does not load (%1), so the view draws none of it. Save it again from the particle editor (Object Viewer).").arg(preview.Error));
 		return view;
-	}
 	for (int k = 0; k < preview.MissingTextures.size(); ++k)
 		say(ProblemWarning, QString("its texture '%1' is not found (%2): the view shows magenta checks in its place.").arg(preview.MissingTextures[k], preview.MissingReasons[k]));
 	for (const std::string &mesh : preview.Needs.Meshes)
@@ -2131,7 +2121,7 @@ std::vector<SPreviewParticleSystem> CDocumentBindingDocument::previewParticles()
 		return systems;
 	for (const NLMTLDOC::SDocParticleSystem &system : m_Document->particleSystems())
 	{
-		if (!system.Found.Shape)
+		if (!NLMTLDOC::particleSystemState(system).Drawn)
 			continue;
 		const SParticleView &view = particleView(system);
 		if (!view.Shape)

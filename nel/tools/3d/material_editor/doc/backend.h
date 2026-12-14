@@ -405,6 +405,18 @@ public:
 		return tryRebuildShapes(document, request, result.Updates, error);
 	}
 
+	/// The particle systems of the document as they are now (read again, or their systems found not to load on the thread of
+	/// the window): what the export makes of their nodes and what the load said of them, as particleSystemState decides
+	/// (SRebuildResult::SceneNodes of the nodes that changed, HelpersChanged, MessagesChanged). False when nothing changed
+	/// (the default: a backend without particle systems).
+	virtual bool particleSystemsChanged(const CDocument &document, const std::vector<SDocParticleSystem> &systems, SRebuildResult &result)
+	{
+		(void)document;
+		(void)systems;
+		(void)result;
+		return false;
+	}
+
 	/// Whether a node of the scene (a primitive of it, -1: the node's material or every primitive of it)
 	/// can take a material of the document (NoNode: none), so that a save writes it; reason names what
 	/// the file cannot hold. The document checked its own rules before (the node takes materials, the

@@ -179,7 +179,8 @@ CJsonValue nodeJson(CEditorCtrl &ctrl, const NLMTLDOC::CDocument &model, const N
 		particles.set("names", toJson(QString::fromUtf8(system.Authored.c_str())));
 		particles.set("file", system.Found.File.isEmpty() ? CJsonValue() : windowJson(ctrl, NLMTLDOC::pathInText(system.Found.File)));
 		particles.set("other_files", others);
-		particles.set("problem", system.Found.Problem.isEmpty() ? CJsonValue() : windowJson(ctrl, system.Found.Problem));
+		const NLMTLDOC::SParticleSystemState state = NLMTLDOC::particleSystemState(system);
+		particles.set("problem", state.Problem.isEmpty() ? CJsonValue() : windowJson(ctrl, state.Problem));
 		particles.set("in_view", inView);
 		particles.set("notes", notes);
 		j.set("particles", particles);
@@ -814,7 +815,8 @@ void registerSceneMethods(CEditorCtrl &ctrl)
 	    "not, how many NeL properties it stores (stored_properties; node.get gives them) and whether an edit changed them (properties_edited), for a "
 	    "particle system that names a .ps file particles (names: the file as the node stores it; file: the file of the particle folders of the "
 	    "project the view draws, null when none has the name; other_files: the other files of that name there; problem: why the view draws none, "
-	    "null when it draws it; in_view: whether the view has it; notes: what the view does not show of it as the game does, a sentence each), and "
+	    "or what the file on disk is when the view keeps the system it read last, as the node's problem mark, its Export line and the Messages tab "
+	    "say it, null when it draws the file as it is; in_view: whether the view has it; notes: what the view does not show of it as the game does, a sentence each), and "
 	    "for a node renamed since the file was loaded or saved name_edited with the name the file has (saved_name; node.rename renames). Paged with "
 	    "offset and limit, filtered by a name part, a kind or a parent; the top level, the selection and the current material come with it.",
 	    documentArgs(CSchema()

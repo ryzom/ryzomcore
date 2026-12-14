@@ -1543,6 +1543,106 @@ TEST(CUTMtledDocParticles, ASystemThatDoesNotReadGivesItsReason)
 	}
 }
 
+// What the document and its node say of a particle system follows the one decision of particleSystemState, at the load and after
+// each reading of its file: a file whose shape reads while its system does not is drawn none of and has the problem mark, the Export
+// line and the load's message that say why; fixed on disk, it is drawn and none of them says anything; broken then, and gone, the
+// system read last stays drawn and the Export line and the message say what the file is now
+TEST_F(CUTMtledDocMaxCorpus, WhatANodeSaysOfItsParticleSystemFollowsTheSystem)
+{
+	const char *table = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CScratchProject project("doc_max_ps_state");
+	{
+		const QString workspace = QString::fromStdString(project.root()) + "/leveldesign/workspace/common/sfx/directories.py";
+		QDir().mkpath(QFileInfo(workspace).absolutePath());
+		QFile file(workspace);
+		ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+		file.write("PsSourceDirectories = [ \"sfx/aaa\" ]\n");
+	}
+	const QString ps = QString::fromStdString(project.graphics()) + "/sfx/aaa/inner.ps";
+	QDir().mkpath(QFileInfo(ps).absolutePath());
+	ASSERT_FALSE(writeParticleFile(ps, 2, new NL3D::CTextureFile("r26.tga")).isEmpty());
+	const std::string copy = project.graphics() + "/stuff/table.max";
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(m_Graphics + table, err)) << err;
+		PIPELINE::MAX::BUILTIN::CNelParticleSystem *object = nullptr;
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		for (uint32 i = 0; i < container->storageObjectCount() && !object; ++i)
+			object = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelParticleSystem *>(container->getByStorageIndex(i));
+		ASSERT_TRUE(object);
+		ASSERT_TRUE(object->setFileName("R:\\graphics\\sfx\\inner.ps", err)) << err;
+		NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(copy));
+		ASSERT_TRUE(file.saveCopy(copy, err)) << err;
+	}
+	CSession session;
+	ASSERT_TRUE(project.initSession(session));
+	CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	ASSERT_EQ(1u, doc->particleSystems().size());
+	const auto said = [&]() {
+		QStringList lines;
+		for (const SProblem &message : doc->messages())
+			if (message.Text.contains("particle system"))
+				lines << message.Text + " " + message.Remedy;
+		return lines;
+	};
+	const auto node = [&]() { return doc->sceneNode((TSceneNodeId)doc->particleSystems()[0].SceneNode); };
+	ASSERT_TRUE(node());
+
+	// the shape reads, its system does not
+	{
+		const SDocParticleSystem &system = doc->particleSystems()[0];
+		EXPECT_TRUE(system.Found.Shape);
+		EXPECT_TRUE(system.SystemError.contains("zones that collide")) << toUtf8(system.SystemError);
+		const SParticleSystemState state = particleSystemState(system);
+		EXPECT_FALSE(state.Drawn);
+		EXPECT_TRUE(state.Problem.startsWith("whose system does not load (")) << toUtf8(state.Problem);
+		EXPECT_NE(0u, node()->HelperProblems & SceneHelperParticles) << "the problem mark";
+		EXPECT_TRUE(node()->ExportText.contains(QString("that file is '%1', whose system does not load (").arg(pathInText(system.Found.File))))
+		    << toUtf8(node()->ExportText);
+		ASSERT_EQ(1, said().size()) << toUtf8(said().join("\n"));
+		EXPECT_TRUE(said()[0].contains("whose system does not load (")) << toUtf8(said()[0]);
+		EXPECT_TRUE(said()[0].contains("Save it again from the particle editor")) << toUtf8(said()[0]);
+	}
+
+	// fixed on disk: drawn, nothing said
+	QStringList notes;
+	ASSERT_FALSE(writeParticleFile(ps, 0, new NL3D::CTextureFile("r26.tga")).isEmpty());
+	EXPECT_TRUE(doc->rereadParticleSystems(QStringList() << ps, notes));
+	{
+		const SDocParticleSystem &system = doc->particleSystems()[0];
+		EXPECT_TRUE(system.SystemError.isEmpty()) << toUtf8(system.SystemError);
+		const SParticleSystemState state = particleSystemState(system);
+		EXPECT_TRUE(state.Drawn);
+		EXPECT_TRUE(state.Problem.isEmpty()) << toUtf8(state.Problem);
+		EXPECT_EQ(0u, node()->HelperProblems & SceneHelperParticles);
+		EXPECT_TRUE(node()->ExportText.contains(QString("the view shows '%1'").arg(pathInText(system.Found.File)))) << toUtf8(node()->ExportText);
+		EXPECT_TRUE(said().isEmpty()) << toUtf8(said().join("\n"));
+	}
+
+	// broken (its system), then gone: the system read last stays drawn, and what the file is now is said
+	ASSERT_FALSE(writeParticleFile(ps, 2, new NL3D::CTextureFile("r26.tga")).isEmpty());
+	EXPECT_FALSE(doc->rereadParticleSystems(QStringList() << ps, notes));
+	{
+		const SDocParticleSystem &system = doc->particleSystems()[0];
+		EXPECT_TRUE(system.Stale.startsWith("does not load (its system does not load: ")) << toUtf8(system.Stale);
+		const SParticleSystemState state = particleSystemState(system);
+		EXPECT_TRUE(state.Drawn);
+		EXPECT_EQ(0u, node()->HelperProblems & SceneHelperParticles) << "drawn: no problem mark";
+		EXPECT_TRUE(node()->ExportText.contains("which does not load (its system does not load: ")) << toUtf8(node()->ExportText);
+		EXPECT_TRUE(node()->ExportText.contains("the view keeps the particle system it read last")) << toUtf8(node()->ExportText);
+		ASSERT_EQ(1, said().size()) << toUtf8(said().join("\n"));
+		EXPECT_TRUE(said()[0].contains("the view keeps the particle system it read last")) << toUtf8(said()[0]);
+	}
+	ASSERT_TRUE(QFile::remove(ps));
+	EXPECT_FALSE(doc->rereadParticleSystems(QStringList() << ps, notes));
+	EXPECT_TRUE(node()->ExportText.contains("which is no longer on disk")) << toUtf8(node()->ExportText);
+	ASSERT_EQ(1, said().size()) << toUtf8(said().join("\n"));
+	EXPECT_TRUE(said()[0].contains("Put the file back")) << toUtf8(said()[0]);
+	session.close(doc);
+}
+
 // The particle folders are those of PsSourceDirectories of the workspace, whose files the ps process copies without their subfolders:
 // a file of a folder no list names is not found, and the lookup says where it is; files of one name in unlisted folders are no
 // duplicates of the listed one

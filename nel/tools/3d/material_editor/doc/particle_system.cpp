@@ -388,6 +388,22 @@ SParticleFileLookup lookUpParticleFile(const CParticleFiles &files, const std::s
 	return lookup;
 }
 
+SParticleSystemState particleSystemState(const SDocParticleSystem &system)
+{
+	SParticleSystemState state;
+	state.Drawn = system.Found.Shape && system.SystemError.isEmpty();
+	if (system.Found.File.isEmpty())
+		state.Problem = system.Found.Problem;
+	else if (!system.Stale.isEmpty())
+		state.Problem = state.Drawn ? QString("which %1: the view keeps the particle system it read last until the file is back and loads").arg(system.Stale)
+		                            : QString("which %1, so the view draws none").arg(system.Stale);
+	else if (!system.SystemError.isEmpty())
+		state.Problem = QString("whose system does not load (%1), so the view draws none").arg(system.SystemError);
+	else
+		state.Problem = system.Found.Problem;
+	return state;
+}
+
 QString particleCopiesText(const CParticleFiles &files, const SParticleFileLookup &lookup)
 {
 	const SParticleFolder *first = files.folderOf(lookup.File);

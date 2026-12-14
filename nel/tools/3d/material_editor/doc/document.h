@@ -42,6 +42,7 @@
 
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -389,7 +390,9 @@ public:
 	const std::vector<SDocParticleSystem> &particleSystems() const { return m_ParticleSystems; }
 	/// Files of the particle systems changed on disk: each system read from one of them reads it again, and has a new revision
 	/// when it reads. A file that is gone or does not read leaves the system as it was read last, with why in its Stale and in
-	/// notes ("'<file>' <why>", once for each file). True when a system was read again.
+	/// notes ("'<file>' <why>", once for each file). What the export makes of the nodes and what the load said of them follow
+	/// the systems as they are now (particleSystemState; sceneNodesChanged, sceneHelpersChanged, messagesChanged). True when a
+	/// system was read again.
 	bool rereadParticleSystems(const QStringList &files, QStringList &notes);
 	/// The problems of the textures of every material, found again by the path rules (files changed on disk: a texture may be
 	/// found now, or no longer). The materials whose problems changed.
@@ -669,6 +672,12 @@ private:
 	/// The end of a revert of startRevert: the new backend and its content, or the failure.
 	void finishReload(bool ok, SLoadResult &result);
 	void takeLoadResult(SLoadResult &result);
+	/// Whether the systems of the particle systems read from the files (each file once; every system with a shape when files is
+	/// null) load: their SystemError, made on this thread (instanciateParticleSystem). True when one changed.
+	bool checkParticleSystems(const QSet<QString> *files);
+	/// Tells the backend the particle systems as they are now and takes what it describes again of their nodes and says of them
+	/// (IBackend::particleSystemsChanged); signals it unless the load takes it.
+	void describeParticleSystems(bool signal);
 	/// A load in another thread ended (CSession::sharedBuildReleased): a queued rebuild runs again.
 	void retryQueuedRebuild();
 

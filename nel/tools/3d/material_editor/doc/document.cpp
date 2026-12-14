@@ -39,6 +39,8 @@
 #include <nel/misc/path.h>
 #include <nel/3d/material.h>
 #include <nel/3d/flare_shape.h>
+#include <nel/3d/particle_system.h>
+#include <nel/3d/particle_system_shape.h>
 #include <nel/3d/texture_cube.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
@@ -678,9 +680,26 @@ void plainFlareTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QStri
 
 } // namespace
 
+namespace {
+
+/// Why the system of a particle system shape does not load (instanciateParticleSystem: the thread of the window); empty when it
+/// does
+QString particleSystemError(NL3D::IShape &shape)
+{
+	NL3D::CParticleSystemShape *particles = dynamic_cast<NL3D::CParticleSystemShape *>(&shape);
+	if (!particles)
+		return QString("the shape is no particle system");
+	QString error;
+	std::unique_ptr<NL3D::CParticleSystem> system(instanciateParticleSystem(*particles, error));
+	return system ? QString() : error;
+}
+
+} // namespace
+
 bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &notes)
 {
 	bool read = false;
+	bool changed = false;
 	QSet<QString> said;
 	for (SDocParticleSystem &system : m_ParticleSystems)
 	{
@@ -697,22 +716,88 @@ bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &not
 			error = "is no longer on disk";
 		else if (!readParticleShape(system.Found.File, shape, error))
 			error = QString("does not load (%1)").arg(error);
+		else if (!(error = particleSystemError(*shape)).isEmpty())
+			error = QString("does not load (its system does not load: %1)").arg(error);
 		if (!error.isEmpty())
 		{
 			// (the system read last stays; once for the file however many nodes place it)
 			if (!said.contains(system.Found.File.toLower()))
 				notes << QString("'%1' %2").arg(pathInText(system.Found.File), error);
 			said.insert(system.Found.File.toLower());
+			changed = changed || system.Stale != error;
 			system.Stale = error;
 			continue;
 		}
 		system.Found.Shape = shape;
 		system.Found.Problem.clear();
 		system.Stale.clear();
+		system.SystemError.clear();
 		++system.Revision;
 		read = true;
 	}
+	// what the export makes of the nodes and what the load said of them, as the systems are now
+	if (read || changed)
+		describeParticleSystems(true);
 	return read;
+}
+
+bool CDocument::checkParticleSystems(const QSet<QString> *files)
+{
+	bool changed = false;
+	std::map<QString, QString> checked;
+	for (SDocParticleSystem &system : m_ParticleSystems)
+	{
+		const QString key = system.Found.File.toLower();
+		if (!system.Found.Shape || (files && !files->contains(key)))
+			continue;
+		std::map<QString, QString>::const_iterator known = checked.find(key);
+		const QString error = known != checked.end() ? known->second : (checked[key] = particleSystemError(*system.Found.Shape));
+		changed = changed || system.SystemError != error;
+		system.SystemError = error;
+	}
+	return changed;
+}
+
+void CDocument::describeParticleSystems(bool signal)
+{
+	SRebuildResult rebuilt;
+	if (!m_Backend || m_ParticleSystems.empty() || !m_Backend->particleSystemsChanged(*this, m_ParticleSystems, rebuilt))
+		return;
+	QList<quint32> described;
+	for (const SSceneNode &now : rebuilt.SceneNodes)
+	{
+		for (std::map<TSceneNodeId, SSceneNode> *nodes : { &m_SceneNodes, &m_LoadedSceneNodes })
+		{
+			// (the load takes them as it read them)
+			if (signal && nodes == &m_LoadedSceneNodes)
+				continue;
+			std::map<TSceneNodeId, SSceneNode>::iterator it = nodes->find(now.Id);
+			if (it == nodes->end())
+				continue;
+			it->second.ExportText = now.ExportText;
+			it->second.Helpers = now.Helpers;
+			it->second.HelperProblems = now.HelperProblems;
+		}
+		described.append(now.Id);
+	}
+	if (rebuilt.MessagesChanged)
+	{
+		for (const SProblem &replaced : rebuilt.MessagesReplaced)
+		{
+			std::vector<SProblem>::iterator it = std::find(m_Messages.begin(), m_Messages.end(), replaced);
+			if (it != m_Messages.end())
+				m_Messages.erase(it);
+		}
+		m_Messages.insert(m_Messages.end(), rebuilt.Messages.begin(), rebuilt.Messages.end());
+	}
+	if (!signal)
+		return;
+	if (!described.isEmpty())
+		emit sceneNodesChanged(described);
+	if (rebuilt.HelpersChanged)
+		emit sceneHelpersChanged();
+	if (rebuilt.MessagesChanged)
+		emit messagesChanged();
 }
 
 std::vector<TNodeId> CDocument::refreshTextureProblems()
@@ -4119,6 +4204,9 @@ void CDocument::takeLoadResult(SLoadResult &result)
 			}
 		}
 	}
+	// the systems of the particle systems, which load on this thread only: one that does not is said on its node and by the load
+	if (checkParticleSystems(nullptr))
+		describeParticleSystems(false);
 	m_LoadedNodes = m_Nodes;
 	m_LoadState = LoadLoaded;
 }

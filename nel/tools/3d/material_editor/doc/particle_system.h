@@ -172,7 +172,26 @@ struct SDocParticleSystem
 	/// Why the file changed on disk was not read again ("is no longer on disk", "does not load (...)"), while the shape is the one
 	/// read last; empty when the shape is the file as it is.
 	QString Stale;
+	/// Why the system of the shape read does not load (instanciateParticleSystem, which the document asks on the thread of the
+	/// window after each read); empty when it does or when no shape was read.
+	QString SystemError;
 };
+
+/// Whether the view draws a particle system, and why not or what is wrong with the file it draws.
+struct SParticleSystemState
+{
+	/// The view draws a system of the file: its shape was read and its system loads (the one read last when the file changed
+	/// on disk and does not load now).
+	bool Drawn = false;
+	/// Empty when the view draws the file as it is on disk; else words that follow "that file is" for a file not found, or
+	/// "that file is '<file>', " for one found ("which does not load (...), so the view draws none").
+	QString Problem;
+};
+
+/// The one decision of what the view does with a particle system, which every statement of it reads: the problem mark of its
+/// node and its Export line (the backend), the messages of the load, the count of the systems not drawn in View > Show, the
+/// helpers that start hidden, the systems the view makes (previewParticles) and particles.problem of the endpoint.
+SParticleSystemState particleSystemState(const SDocParticleSystem &system);
 
 /// Reads the shape of a .ps file: false with the reason (the file cannot be opened, the reader's error, a shape of
 /// another kind). Any thread: it copies the bytes of the system and makes none of its objects.
