@@ -673,6 +673,39 @@ TEST_F(CUTMaxGltfConverterCorpus, ACollisionGroupNameThatCannotNameItsFileFailsT
 	EXPECT_EQ(std::vector<std::string>(1, "pr\\web"), names);
 }
 
+// The instance groups of a ligo brick are those of the ligo process, whose export script names each in lower case:
+// zonematerial-converted-154_dz.max carries converted-154_dz and fy_oasis_inn_a, which its nodes name converted-154_DZ
+// and FY_Oasis_inn_A, and its collision mesh keeps the name of the nodes, as that process writes it. The ig process,
+// which takes no brick, names the groups of an ordinary scene as its nodes do, and so does the converter for a file that
+// is no brick (a copy of pr_web.max with Pr_Web in the group Pr_Web_Group)
+TEST_F(CUTMaxGltfConverterCorpus, TheInstanceGroupsOfALigoBrickHaveTheNamesTheLigoProcessGivesThem)
+{
+	CScratchDir scratch("max_gltf_converter_ig_names");
+	{
+		SConversion c;
+		convert(m_Graphics, m_Graphics + "landscape/ligo/desert/max/zonematerial-converted-154_dz.max", scratch, "brick", c);
+		ASSERT_TRUE(c.Written) << c.Output;
+		std::vector<std::string> names;
+		EXPECT_TRUE(c.listNames("nel_igs", names));
+		std::sort(names.begin(), names.end());
+		std::vector<std::string> expected;
+		expected.push_back("converted-154_dz");
+		expected.push_back("fy_oasis_inn_a");
+		EXPECT_EQ(expected, names);
+		EXPECT_TRUE(c.listNames("nel_cmbs", names));
+		EXPECT_EQ(std::vector<std::string>(1, "FY_Oasis_inn_A"), names);
+	}
+	const std::string copy = edited(scratch, "landscape/microveget/primes_racines/pr_web.max", "pr_web.max",
+	    std::vector<SPropEdit>(1, SPropEdit("Pr_Web", "instance.group", CPropValue::fromString("Pr_Web_Group"))));
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "scene", c);
+	EXPECT_EQ(0, c.ExitCode) << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_TRUE(c.listNames("nel_igs", names));
+	EXPECT_EQ(std::vector<std::string>(1, "Pr_Web_Group"), names);
+}
+
 // tr_mo_sagass_selle_lod.max with Bip01 flagged as a character LOD as well: Bip01 has no skinning, which the reference
 // plugin's character LOD build requires, and the clod tool fails its run with the character LOD of the skinned node; the
 // converter carries that one, says the file, and fails as well

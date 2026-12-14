@@ -13,6 +13,11 @@ an encoding leak). Shapes only the direct route produces are bucketed by the via
 classes (multilod, morpher-mrm, ... — staged coverage, tracked not failed); shapes only the via
 route produces are always failures.
 
+The other outputs of a file are compared the same way with those of the tool of their process. The instance groups
+and the collision meshes of a ligo brick are those of the ligo process, as the converter carries them: the direct
+tools run with --ligo on a brick (the ligo process names the instance groups of a brick in lower case, the ig
+process those of an ordinary scene as its nodes name them).
+
 Per-file outputs are deleted right after comparison (disk stays flat over the 2850-file
 corpus); pass --keep-diff to retain the artifacts of mismatching files for triage.
 
@@ -46,6 +51,17 @@ EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs 
 TOOL_RC = (("shape", "direct_rc"), ("gltf", "gltf_rc"), ("mesh_export", "import_rc"), ("ig", "ig_rc"), ("anim", "anim_rc"),
            ("zone", "zone_rc"), ("swt", "swt_rc"), ("pacs_prim", "pacs_rc"), ("veget", "veget_rc"), ("clod", "clod_rc"),
            ("cmb", "cmb_rc"), ("skel", "skel_rc"))
+
+
+def ligo_brick(path):
+    """Whether the file is a ligo brick by its name, as the converter knows one (MAXZONE::ligoProtocol:
+    zonematerial-<a>-<b>, zonetransition-<a>-<b>-<c>, zonespecial-<a>). The converter carries the instance groups and the
+    collision meshes of a brick as the ligo process builds them, the flow the tools run with --ligo: that process names
+    the instance groups in lower case, the ig process of an ordinary scene as its nodes name them, and no ig process
+    takes a brick."""
+    tokens = os.path.splitext(os.path.basename(path))[0].split("-")
+    return ((len(tokens) == 3 and tokens[0] == "zonematerial") or (len(tokens) == 4 and tokens[0] == "zonetransition")
+            or (len(tokens) == 2 and tokens[0] == "zonespecial"))
 
 
 def main():
@@ -289,7 +305,8 @@ def main():
         via_c = shapes_in(vc_dir)
 
         # IG differential: the direct .ig set vs the glTF nel_igs blob re-emission. Run the
-        # direct exporter for the ig-corpus files and for any file whose glTF carried igs.
+        # direct exporter for the ig-corpus files and for any file whose glTF carried igs, a ligo
+        # brick by the flow of the ligo process (--ligo), as the converter carries it.
         def igs_in(d):
             out = {}
             if os.path.isdir(d):
@@ -300,7 +317,8 @@ def main():
 
         via_igs = igs_in(vi_dir)
         if path in ig_paths or via_igs:
-            r = subprocess.run([ig_bin, "--db", args.graphics] + ps_args + [path, di_dir],
+            places = ["--ligo", di_dir, path] if ligo_brick(path) else [path, di_dir]
+            r = subprocess.run([ig_bin, "--db", args.graphics] + ps_args + places,
                                capture_output=True, text=True)
             # exit 3 = nothing to export (not an error)
             res["ig_rc"] = 0 if r.returncode in (0, 3) else r.returncode
@@ -412,7 +430,7 @@ def main():
             direct_clods = clods_in(dcl_dir)
 
         # Cmb differential: direct per-igname .cmb files vs the nel_cmbs blob re-emission.
-        # Ligo brick sources run the tool with --ligo (same filename protocol the writer uses).
+        # Ligo brick sources run the tool with --ligo (the name protocol the converter follows: ligo_brick).
         def cmbs_in(d):
             out = {}
             if os.path.isdir(d):
@@ -426,7 +444,7 @@ def main():
         if path in cmb_paths or path in zone_banks or via_cmbs:
             dcm_dir = os.path.join(base, "direct_cmb")
             os.makedirs(dcm_dir, exist_ok=True)
-            ligo_flag = ["--ligo"] if stem.startswith(("zonematerial-", "zonetransition-", "zonespecial-")) else []
+            ligo_flag = ["--ligo"] if ligo_brick(path) else []
             r = subprocess.run([cmb_bin, "--db", args.graphics] + ligo_flag + [path, dcm_dir],
                                capture_output=True, text=True, timeout=300)
             res["cmb_rc"] = 0 if r.returncode in (0, 3) else r.returncode
