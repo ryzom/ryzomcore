@@ -79,6 +79,7 @@
 #include "../pipeline_max_export_zone/zone_export.h"
 
 #include <nel/3d/shape.h>
+#include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/vertex_buffer.h>
 #include <nel/3d/index_buffer.h>
@@ -631,8 +632,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	std::vector<SMorphMeshNode> morphNodes;
 	// What the shape exporter would build of the nodes and the glTF does not carry, said after the nodes: the meshes the
 	// glTF does not carry, those it carries, the nodes whose material is not read (said here, with their error), the
-	// nodes of a special shape class, and the special shapes the glTF carries as the .max file holds them while the build
-	// of the shape refuses them (the build from the glTF refuses them as well), with why
+	// nodes of a special shape class, and the shapes the glTF carries as the .max file holds them while the build of the
+	// shape refuses them (a special shape, a skinned MRM; the build from the glTF refuses them as well), with why
 	std::map<INode *, SNotCarried> notCarried;
 	std::set<INode *> carriedMeshes;
 	std::set<INode *> unreadNodes;
@@ -1031,6 +1032,30 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 					size_t bsCount = bsList.size();
 					for (uint bi = 0; bi < bsList.size(); ++bi)
 						delete bsList[bi];
+					// The shape exporter builds an MRM of a single mesh in the vertex format of a skinned MRM and without
+					// morph targets as a CMeshMRMSkinned (NLGLTF::buildMeshShape), and refuses it when the mesh its MRM
+					// build gives has more vertices than the buffer of the skin manager holds, which only that build
+					// tells: built here on a copy for that answer (the build from the glTF refuses it as well; the glTF
+					// carries the node as the .max file holds it)
+					if (meshIdx >= 0 && !isSlave && lodCount == 0 && bsCount == 0 && getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0)
+					    && NL3D::CMeshMRMSkinned::isCompatible(mb))
+					{
+						NL3D::CMRMParameters parameters;
+						buildMRMParameters(n, parameters);
+						// (numbers the builder does not take are said after the nodes; it is not asked of them)
+						if (mrmParametersProblem(parameters).empty())
+						{
+							NL3D::CMeshBase::CMeshBaseBuild baseCopy = ctx->Bbm;
+							NL3D::CMesh::CMeshBuild meshCopy = mb;
+							std::vector<NL3D::CMesh::CMeshBuild *> noMorphTargets;
+							std::vector<sint> materialRemap;
+							std::string reason;
+							NL3D::CMeshBase *built = buildMeshShape(baseCopy, meshCopy, noMorphTargets, true, parameters, materialRemap, &reason);
+							if (!built && reason == "skinned-maxverts")
+								refusedShapes[&node] = "its skinned MRM mesh has more vertices than the buffer of the skin manager holds";
+							delete built;
+						}
+					}
 					if (meshIdx < 0)
 					{
 						extras->setString("nel_skip_class", "encode");
@@ -1254,12 +1279,16 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			}
 			if (lodCount == 0)
 			{
+				std::map<INode *, std::string>::const_iterator refused = refusedShapes.find(&node);
 				if (own != notCarried.end())
-				{
 					fprintf(stderr, "ERROR: %s: node '%s': its shape is not carried: %s\n", path, name.c_str(), own->second.Reason.c_str());
-					unbuiltShapes = true;
-					named.insert(&node);
-				}
+				else if (refused != refusedShapes.end())
+					fprintf(stderr, "ERROR: %s: node '%s': its shape is not built: %s; the glTF carries the node as the .max file holds it\n", path,
+					    name.c_str(), refused->second.c_str());
+				else
+					continue;
+				unbuiltShapes = true;
+				named.insert(&node);
 				continue;
 			}
 			// a multi-LOD shape: its own level, then the level of each LOD node it lists (a name no node has gives none, the
