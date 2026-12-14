@@ -621,6 +621,10 @@ signals:
 	/// The zones of the patch nodes (zones) were read again after the rename of a patch, with the rebuild that follows it:
 	/// the zone export takes the number of a zone from the name of its patch, and leaves a patch out for its name.
 	void zonesChanged();
+	/// The markers of the scene the backend gives (CMaxBackend::sceneHelpers) were read again with the rebuild that follows an edit
+	/// of the properties or the names of the nodes, and are others: a name of a LOD list, of a bone scale reference or of a radial
+	/// pivot finds another node now, or none.
+	void sceneHelpersChanged();
 
 private:
 	friend class CSession;

@@ -763,8 +763,11 @@ public:
 	/// The nodes the view shows.
 	virtual std::vector<SPreviewNode> previewNodes() const = 0;
 	/// What the view draws over the scene for the nodes of the model that are no shapes and no lights: its PACS
-	/// primitives, each with the view node HelperViewNodeBase plus its node. (The helpers of the lights are made from
-	/// the lights of the file the lighting reads, SLight::SceneNode.) None by default.
+	/// primitives, the markers of its nodes, the numbered marks of the levels of its multi-LOD shapes and the cells of
+	/// the ligo grid, each with the view node HelperViewNodeBase plus its node. They follow the edits: the view takes
+	/// them again when nodes are built again (nodesRebuilt), when the markers are others (helpersChanged) and when the
+	/// zones are (zonesChanged). (The helpers of the lights are made from the lights of the file the lighting reads,
+	/// SLight::SceneNode.) None by default.
 	virtual std::vector<SViewHelper> previewHelpers() const { return std::vector<SViewHelper>(); }
 	/// The view nodes of the helpers whose nodes the file hides (a light, a PACS primitive): the view starts with them
 	/// hidden, as the eye of the Scene panel hides a node, until their eyes show them, so that every category shown is
@@ -859,6 +862,9 @@ signals:
 	/// The landscape zones of the model (previewZones) are others: the rename of a patch changed what the zone export
 	/// makes of the patches.
 	void zonesChanged();
+	/// The markers of the nodes (previewHelpers) are others: an edit of the properties or the names of the nodes changed
+	/// what a name of a LOD list, of a bone scale reference or of a radial pivot finds.
+	void helpersChanged();
 };
 
 /**

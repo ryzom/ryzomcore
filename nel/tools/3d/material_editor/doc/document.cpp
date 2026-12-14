@@ -522,10 +522,11 @@ bool CDocument::flushRebuild(QString *error)
 		n.ShapeProcess = now.ShapeProcess;
 		n.PropKinds = now.PropKinds;
 		n.Shapes = now.Shapes;
-		// (the patch of a brick whose cells the view draws: they follow the zones)
-		n.Helpers = (n.Helpers & ~(uint32)(SceneHelperLigo | SceneHelperLodLevel)) | (now.Helpers & (uint32)(SceneHelperLigo | SceneHelperLodLevel));
-		// (a name of its LOD list that names no node or several: the counts of LOD Nodes follow the edit of the list)
-		n.HelperProblems = (n.HelperProblems & ~(uint32)SceneHelperLodLevel) | (now.HelperProblems & (uint32)SceneHelperLodLevel);
+		// the markers the view draws on it, as the markers of the scene are read again (sceneHelpersChanged): the cells of the patch of a
+		// brick follow the zones, a level and a name of a LOD list that names no node or several the edit of the list, a bone scale
+		// reference and a radial pivot the rename of the node they name
+		n.Helpers = now.Helpers;
+		n.HelperProblems = now.HelperProblems;
 		described.append(now.Id);
 	}
 	// the zones of the patch nodes as the zone export makes them now (the name of a patch changed)
@@ -546,6 +547,8 @@ bool CDocument::flushRebuild(QString *error)
 		emit sceneNodesChanged(described);
 	if (rebuilt.ZonesRead)
 		emit zonesChanged();
+	if (rebuilt.HelpersChanged)
+		emit sceneHelpersChanged();
 	if (!indices.isEmpty())
 		emit shapesRebuilt(indices);
 	if (topChanged)

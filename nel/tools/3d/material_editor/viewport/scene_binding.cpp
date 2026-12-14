@@ -216,6 +216,7 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 		connect(list, &IMaterialList::listChanged, this, &CSceneBinding::refreshMaterials);
 		connect(document, &IEditorDocument::nodesRebuilt, this, &CSceneBinding::onNodesRebuilt);
 		connect(document, &IEditorDocument::zonesChanged, this, &CSceneBinding::onZonesChanged);
+		connect(document, &IEditorDocument::helpersChanged, this, &CSceneBinding::refreshHelpers);
 		connect(document, &IEditorDocument::contentReplaced, this, &CSceneBinding::load);
 		connect(document, &IEditorDocument::animationsChanged, this, [this]() {
 			// taken again from the document, which read them again
@@ -1012,7 +1013,16 @@ void CSceneBinding::onNodesRebuilt(const QVector<quint32> &rebuilt)
 	}
 	if (m_Playing || !m_Animations.empty())
 		setupAnimations();
-	// the nodes built again show other instances
+	// the nodes built again show other instances; the numbered marks of the levels are those of the shapes as they are now
+	refreshHelpers();
+}
+
+void CSceneBinding::refreshHelpers()
+{
+	if (!m_Document)
+		return;
+	m_Core->setDocumentHelpers(m_Document->previewHelpers());
+	applyHelperState();
 	updateOutline();
 }
 
@@ -1046,9 +1056,7 @@ void CSceneBinding::onZonesChanged()
 	}
 	addZones(false);
 	// (the cells of the ligo grid of the bricks are read with the zones)
-	m_Core->setDocumentHelpers(m_Document->previewHelpers());
-	applyHelperState();
-	updateOutline();
+	refreshHelpers();
 }
 
 TMaterialId CSceneBinding::pick(int x, int y)

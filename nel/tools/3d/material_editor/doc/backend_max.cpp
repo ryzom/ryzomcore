@@ -3372,11 +3372,15 @@ TRebuildOutcome CMaxBackend::rebuild(const CDocument &document, const SRebuildRe
 				continue;
 			const bool sameExport = had->Export == now.Export && had->ExportText == now.ExportText && had->LodOf == now.LodOf && had->Lod == now.Lod;
 			const bool sameRest = had->InstanceGroup == now.InstanceGroup && had->ShapeProcess == now.ShapeProcess && had->PropKinds == now.PropKinds
-			    && (had->Helpers & (SceneHelperLigo | SceneHelperLodLevel)) == (now.Helpers & (SceneHelperLigo | SceneHelperLodLevel))
-			    && (had->HelperProblems & SceneHelperLodLevel) == (now.HelperProblems & SceneHelperLodLevel);
+			    && had->Helpers == now.Helpers && had->HelperProblems == now.HelperProblems;
 			if (!sameExport || !sameRest || had->Shapes != now.Shapes)
 				result.SceneNodes.push_back(now);
 		}
+		// the markers follow the names and the properties as the nodes do: a name of a LOD list, of a bone scale reference or of a
+		// radial pivot that finds another node now, or none, and the multi-LOD shape a LOD list gives now
+		const std::vector<SSceneHelper> had = m_SceneHelpers;
+		readSceneHelpers();
+		result.HelpersChanged = had != m_SceneHelpers;
 	}
 	return RebuildDone;
 }

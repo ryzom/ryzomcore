@@ -202,7 +202,8 @@ struct SRebuildResult
 	std::vector<SDocShape> NewShapes;
 	/// The nodes of the scene whose place in the export changed with the properties of the request: the document
 	/// takes of each what the export makes of it (Export, ExportText, LodOf, Lod, InstanceGroup, ShapeProcess,
-	/// PropKinds) and its Shapes, which count the new shapes from the end of the document's shapes.
+	/// PropKinds, the markers the view draws on it) and its Shapes, which count the new shapes from the end of the
+	/// document's shapes.
 	std::vector<SSceneNode> SceneNodes;
 	/// The lights of the file were read again (properties of a light changed): the document tells it
 	/// (CDocument::fileLightsChanged).
@@ -212,10 +213,14 @@ struct SRebuildResult
 	bool ZonesRead;
 	std::vector<SDocZone> Zones;
 	std::vector<SDocLigoCell> LigoCells;
+	/// The markers of the scene the backend gives were read again and are others (a name of a LOD list, of a bone scale
+	/// reference or of a radial pivot finds another node, or none): the document tells it (CDocument::sceneHelpersChanged).
+	bool HelpersChanged;
 
 	SRebuildResult()
 	    : FileLightsChanged(false)
 	    , ZonesRead(false)
+	    , HelpersChanged(false)
 	{
 	}
 };

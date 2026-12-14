@@ -1736,7 +1736,7 @@ TEST_F(CUTMtledDocNodeProps, ARenameResolvesANameTwoNodesShare)
 // (the red question mark, counted as a node that holds a name that names no node): one marker for each such name. A list with a
 // name no node has gives a shape with one level less (the view puts the mark at the end of its row); a list with a name two nodes
 // have gives no shape (the view puts the mark at the node). An edit of the list that takes the name out takes the problem of the
-// node away
+// node and its marker away, one that adds a second such name adds a second marker
 TEST_F(CUTMtledDocNodeProps, ALodListNameThatNamesNoNodeOrSeveralIsTheProblemMarkOfLodNodes)
 {
 	CSession session;
@@ -1787,9 +1787,23 @@ TEST_F(CUTMtledDocNodeProps, ALodListNameThatNamesNoNodeOrSeveralIsTheProblemMar
 		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 		EXPECT_TRUE(doc->sceneNode(tree)->Helpers & SceneHelperLodLevel);
 		EXPECT_FALSE(doc->sceneNode(tree)->HelperProblems & SceneHelperLodLevel);
+		EXPECT_EQ(0u, lodMarkers(doc, tree)) << "the marker follows the edit of the list";
 		doc->undoStack()->undo();
 		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 		EXPECT_TRUE(marked(doc, tree));
+		EXPECT_EQ(1u, lodMarkers(doc, tree));
+		// a second name no node has: a second marker
+		std::vector<std::string> two;
+		two.push_back("FY_S2_palmtreeA_X");
+		two.push_back("no_such_lod");
+		two.push_back("nor_this_one");
+		ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, tree), LodNames, CPropValue::fromStringList(two), 0, &error)) << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_TRUE(marked(doc, tree));
+		EXPECT_EQ(2u, lodMarkers(doc, tree));
+		doc->undoStack()->undo();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+		EXPECT_EQ(1u, lodMarkers(doc, tree));
 	}
 	session.close(doc);
 	NLMISC::CFile::deleteFile(listed);
@@ -1808,6 +1822,83 @@ TEST_F(CUTMtledDocNodeProps, ALodListNameThatNamesNoNodeOrSeveralIsTheProblemMar
 	}
 	session.close(doc);
 	NLMISC::CFile::deleteFile(twins);
+}
+
+// The marker of a radial pivot and the bits of the nodes follow an edit of the row and the rename of a node, as a load of the file
+// so edited gives them, and the document tells the change of the markers: the row of the mesh that names the helper of the tree
+// given a name no node has, the mesh holds the problem mark of Radial Pivots in place of the marker at the helper; the helper
+// renamed to that name, the marker is at the helper again, with its line to the mesh; the undo of each gives the marks before it
+TEST_F(CUTMtledDocNodeProps, TheMarkerOfARadialPivotFollowsAnEditOfTheRowAndARename)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_TREE, copy);
+	ASSERT_TRUE(doc);
+	const CMaxBackend *backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	const TSceneNodeId pivot = nodeNamed(doc, "Dummy01");
+	ASSERT_NE(NoSceneNode, pivot);
+	// the mesh whose radial normals name the helper, and the row
+	TSceneNodeId mesh = NoSceneNode;
+	TNodeProp row = RadialNormal28;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+		for (int r = RadialNormal28; r <= RadialNormal31; ++r)
+			if (NLMISC::toLowerAscii(doc->nodeProps(id)->value((TNodeProp)r).asString()) == "dummy01")
+			{
+				mesh = id;
+				row = (TNodeProp)r;
+			}
+	ASSERT_NE(NoSceneNode, mesh) << "no mesh names the helper as its pivot";
+	int told = 0;
+	QObject::connect(doc, &CDocument::sceneHelpersChanged, [&told]() { ++told; });
+	// the pivot marker at the helper with its line to the mesh, or (problem) the problem mark at the mesh
+	const auto expectMarks = [&](bool problem) {
+		uint markers = 0;
+		for (const SSceneHelper &helper : backend->sceneHelpers())
+		{
+			if (helper.Kind != SceneHelperPivot)
+				continue;
+			++markers;
+			EXPECT_EQ(problem, helper.Problem);
+			EXPECT_EQ((uint32)(problem ? mesh : pivot), helper.Node);
+			EXPECT_EQ(problem ? std::vector<uint32>() : std::vector<uint32>(1, (uint32)mesh), helper.LinkNodes);
+		}
+		EXPECT_EQ(1u, markers);
+		EXPECT_EQ(!problem, (doc->sceneNode(pivot)->Helpers & SceneHelperPivot) != 0);
+		EXPECT_EQ(problem, (doc->sceneNode(mesh)->Helpers & SceneHelperPivot) != 0);
+		EXPECT_EQ(problem, (doc->sceneNode(mesh)->HelperProblems & SceneHelperPivot) != 0);
+	};
+	expectMarks(false);
+	QString error;
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, mesh), row, CPropValue::fromString("pivot_elsewhere"), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		SCOPED_TRACE("a name no node has");
+		expectMarks(true);
+	}
+	EXPECT_EQ(1, told);
+	ASSERT_TRUE(doc->renameSceneNode(pivot, "pivot_elsewhere", &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		SCOPED_TRACE("the helper renamed to the name");
+		expectMarks(false);
+	}
+	EXPECT_EQ(2, told);
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		SCOPED_TRACE("the rename undone");
+		expectMarks(true);
+	}
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		SCOPED_TRACE("the edit of the row undone");
+		expectMarks(false);
+	}
+	EXPECT_EQ(4, told);
+	session.close(doc);
 }
 
 // The pivot of a radial normal group is the node of its name: a rename that gives a name no node had to a helper changes the

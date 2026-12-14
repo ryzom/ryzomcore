@@ -3586,6 +3586,140 @@ TEST(CUTMtledReviewDisplay, aLodListNameThatNamesNoNodeHasTheRedQuestionMark)
 	EXPECT_EQ(lister, scene->selectedNodes()[0]);
 }
 
+// The marks of the view follow the edits that the nodes follow, without the file opened again. The palm tree: a name no node has
+// added to its LOD list is a red question mark after the numbered marks of its row; the list of that name alone gives no second level,
+// so no numbered mark, and the question mark; the undo gives the marks of the load back. The radial normal row of the mesh that names
+// the helper given a name no node has: the problem mark of Radial Pivots at the mesh in place of the marker at the helper; the helper
+// renamed to that name: the marker at the helper again, with its line to the mesh
+TEST(CUTMtledReviewDisplay, theMarksFollowAnEditOfALodListAndARename)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	CViewportCore &core = f.window()->viewport()->core();
+	quint32 tree = 0, lod = 0, pivot = 0, mesh = 0;
+	NLSCENEPROPS::TNodeProp row = NLSCENEPROPS::RadialNormal28;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const QString name = doc->sceneNode(id)->Name;
+		tree = name == "FY_S2_palmtree_A" ? (quint32)id : tree;
+		lod = name == "FY_S2_palmtreeA_X" ? (quint32)id : lod;
+		pivot = name == "Dummy01" ? (quint32)id : pivot;
+		for (int r = NLSCENEPROPS::RadialNormal28; r <= NLSCENEPROPS::RadialNormal31; ++r)
+		{
+			if (NLMISC::toLowerAscii(doc->nodeProps(id)->value((NLSCENEPROPS::TNodeProp)r).asString()) != "dummy01")
+				continue;
+			mesh = (quint32)id;
+			row = (NLSCENEPROPS::TNodeProp)r;
+		}
+	}
+	ASSERT_NE(0u, tree);
+	ASSERT_NE(0u, lod);
+	ASSERT_NE(0u, pivot);
+	ASSERT_NE(0u, mesh) << "no mesh names the helper as its pivot";
+
+	// the LOD marks of the view: the numbered ones by level, and the question marks
+	const auto lodMarks = [&core](std::map<uint, quint32> &numbered, std::vector<SViewHelper> &questions) {
+		numbered.clear();
+		questions.clear();
+		for (const SViewHelper &h : core.helpers().helpers())
+		{
+			if (h.Kind != HelperLodLevel)
+				continue;
+			if (h.Problem)
+				questions.push_back(h);
+			else
+				numbered[h.Level] = h.ViewNode;
+		}
+	};
+	const auto setLods = [&](const std::vector<std::string> &names) {
+		ASSERT_TRUE(doc->setNodeProp(std::vector<NLMTLDOC::TSceneNodeId>(1, tree), NLSCENEPROPS::LodNames, NLSCENEPROPS::CPropValue::fromStringList(names), 0, &error))
+		    << error.toStdString();
+		ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	};
+	std::map<uint, quint32> numbered;
+	std::vector<SViewHelper> questions;
+	lodMarks(numbered, questions);
+	ASSERT_EQ(2u, numbered.size());
+	EXPECT_EQ(HelperViewNodeBase + tree, numbered[1]);
+	EXPECT_EQ(HelperViewNodeBase + lod, numbered[2]);
+	EXPECT_TRUE(questions.empty());
+	// a name no node has after the LOD node: the question mark after the two numbered marks
+	setLods({ "FY_S2_palmtreeA_X", "no_such_lod" });
+	lodMarks(numbered, questions);
+	EXPECT_EQ(2u, numbered.size());
+	ASSERT_EQ(1u, questions.size()) << "the question mark of the name is not drawn";
+	EXPECT_EQ(HelperViewNodeBase + tree, questions[0].ViewNode);
+	EXPECT_EQ(3u, questions[0].Level);
+	EXPECT_NE(0u, scene->nodeUnresolvedCategories(tree) & showBit(ShowLods));
+	// that name alone: no second level and no numbered mark; the question mark
+	setLods({ "no_such_lod" });
+	lodMarks(numbered, questions);
+	EXPECT_TRUE(numbered.empty()) << "the numbered marks of the levels the list had are drawn";
+	ASSERT_EQ(1u, questions.size());
+	EXPECT_EQ(HelperViewNodeBase + tree, questions[0].ViewNode);
+	EXPECT_EQ(1u, questions[0].Level);
+	// both undone: the marks of the load
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	lodMarks(numbered, questions);
+	EXPECT_EQ(2u, numbered.size());
+	EXPECT_EQ(HelperViewNodeBase + lod, numbered[2]);
+	EXPECT_TRUE(questions.empty());
+	EXPECT_EQ(0u, scene->nodeUnresolvedCategories(tree) & showBit(ShowLods));
+
+	// the marker of Radial Pivots: at the helper with its line to the mesh, or (problem) the problem mark at the mesh
+	const auto expectPivotMark = [&](bool problem) {
+		std::vector<SViewHelper> marks;
+		for (const SViewHelper &h : core.helpers().helpers())
+			if (h.Kind == HelperPivot)
+				marks.push_back(h);
+		ASSERT_EQ(1u, marks.size());
+		EXPECT_EQ(problem, marks[0].Problem);
+		EXPECT_EQ(HelperViewNodeBase + (problem ? mesh : pivot), marks[0].ViewNode);
+		EXPECT_EQ(problem ? 0u : 1u, marks[0].Links.size());
+		EXPECT_EQ(problem, (scene->nodeUnresolvedCategories(mesh) & showBit(ShowPivots)) != 0);
+		EXPECT_EQ(!problem, (scene->nodeShowCategories(pivot) & showBit(ShowPivots)) != 0);
+	};
+	expectPivotMark(false);
+	ASSERT_TRUE(doc->setNodeProp(std::vector<NLMTLDOC::TSceneNodeId>(1, mesh), row, NLSCENEPROPS::CPropValue::fromString("pivot_elsewhere"), 0, &error))
+	    << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		SCOPED_TRACE("the row names a name no node has");
+		expectPivotMark(true);
+	}
+	ASSERT_TRUE(doc->renameSceneNode(pivot, "pivot_elsewhere", &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		SCOPED_TRACE("the helper renamed to that name");
+		expectPivotMark(false);
+	}
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		SCOPED_TRACE("the rename undone");
+		expectPivotMark(true);
+	}
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	{
+		SCOPED_TRACE("the edit of the row undone");
+		expectPivotMark(false);
+	}
+}
+
 // The PACS primitives and the collision meshes of the view filter: a primitive is drawn as the game collides with it,
 // a collision mesh in the flat color of its kind and not with its material
 TEST(CUTMtledReviewDisplay, theViewFilterDrawsThePacsPrimitivesAndTheCollision)

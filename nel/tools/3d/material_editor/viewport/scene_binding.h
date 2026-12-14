@@ -375,6 +375,9 @@ private:
 	void onNodesRebuilt(const QVector<quint32> &nodes);
 	/// The zones of the document are others (IEditorDocument::zonesChanged): those of the view are made again from them.
 	void onZonesChanged();
+	/// The helpers the document gives are taken again (IEditorDocument::helpersChanged, and after nodes are built again: the rows
+	/// of the levels of a multi-LOD shape are its levels, a line of a pivot goes to the middle of the shape of its mesh).
+	void refreshHelpers();
 	void stopFlash();
 	/// The animations of the nodes a flash tints hold still while it lasts: an animated material of the
 	/// instance writes all its values when its animation moves, which would take the tint away.

@@ -180,6 +180,11 @@ struct SSceneHelper
 	    , Problem(false)
 	{
 	}
+	bool operator==(const SSceneHelper &o) const
+	{
+		return Node == o.Node && Kind == o.Kind && Position == o.Position && Links == o.Links && LinkNodes == o.LinkNodes && Axes == o.Axes && Problem == o.Problem;
+	}
+	bool operator!=(const SSceneHelper &o) const { return !(*this == o); }
 };
 /// The flags of an export mask by name ("shape", "lod", "collision", "pacs", "accelerator",
 /// "lightmap_light", "realtime_light", "sun", "skeleton", "zone", "particles", "flagged_off", "no_shape",
