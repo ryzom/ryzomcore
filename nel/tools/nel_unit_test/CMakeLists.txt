@@ -269,11 +269,13 @@ if (TARGET pipeline_max AND TARGET pipeline_max_export_common AND TARGET nel_glt
             ../3d/pipeline_max_export_shape/lm_scene_build.cpp
             ../3d/pipeline_max_export_shape/material_scene.cpp
             ../3d/pipeline_max_export_shape/max_shape_build.cpp
+            ../3d/pipeline_max_export_shape/shape_compare.cpp
     )
     add_test_executable(nel_max_shape_build_test
             ut_max_shape_build.test.cpp
             ut_max_shape_build_lod.test.cpp
             ut_max_gltf_converter.test.cpp
+            ut_max_shape_compare.test.cpp
             ut_max_node_matrix.test.cpp
             ut_max_transform_reader.test.cpp
             ut_pipeline_scratch.h

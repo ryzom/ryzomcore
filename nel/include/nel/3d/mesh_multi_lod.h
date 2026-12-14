@@ -158,6 +158,23 @@ public:
 		return _MeshVector[i].MeshGeom;
 	}
 
+	/// The distance up to which a slot is shown
+	float getSlotDistMax(uint i) const { return _MeshVector[i].DistMax; }
+
+	/// The length of the blend of a slot
+	float getSlotBlendLength(uint i) const { return _MeshVector[i].BlendLength; }
+
+	/// The flags of a slot, of the values of CMeshMultiLodBuild::CBuildSlot (BlendIn, BlendOut, CoarseMesh, IsOpaque, IsTransparent)
+	uint8 getSlotFlags(uint i) const { return _MeshVector[i].Flags; }
+
+	/// The polygons a slot asks for at a distance d are a * d + b, and endPolygonCount at its largest distance
+	void getSlotPolygonCount(uint i, float &a, float &b, float &endPolygonCount) const
+	{
+		a = _MeshVector[i].A;
+		b = _MeshVector[i].B;
+		endPolygonCount = _MeshVector[i].EndPolygonCount;
+	}
+
 	/// Is static mesh ?
 	bool isStatic () const
 	{
