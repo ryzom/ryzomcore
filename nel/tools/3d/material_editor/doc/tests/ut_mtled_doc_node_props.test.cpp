@@ -2125,6 +2125,42 @@ TEST_F(CUTMtledDocNodeProps, ARenameThatLeavesANameSeveralNodesHaveSaysThatTheEr
 	NLMISC::CFile::deleteFile(three);
 }
 
+// A name three nodes have, as the pivot of the radial normals of a mesh: the export takes the nearest of them. The rename of one
+// of them leaves two, the nearest of which may be another node than before: the rename says so
+TEST_F(CUTMtledDocNodeProps, ARenameThatLeavesAPivotNameSeveralNodesHaveSaysTheExportTakesTheNearestOfThem)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, PROPS_BUILDING, copy);
+	ASSERT_TRUE(doc);
+	const std::vector<TSceneNodeId> meshes = plainMeshes(doc, 4);
+	ASSERT_EQ(4u, meshes.size()) << PROPS_BUILDING << " has four meshes with a shape of their own";
+	const std::string nameA = toUtf8(doc->sceneNode(meshes[0])->Name), nameB = toUtf8(doc->sceneNode(meshes[1])->Name),
+	                  nameC = toUtf8(doc->sceneNode(meshes[2])->Name), nameD = toUtf8(doc->sceneNode(meshes[3])->Name);
+	const TSceneNodeId a = meshes[0], d = meshes[3];
+	session.close(doc);
+	// C and D have the name of B, as the library writes them, and A names it as its pivot
+	const std::string step = m_Scratch.dir() + "files/pivots1_" + NLMISC::CFile::getFilename(copy);
+	const std::string three = m_Scratch.dir() + "files/pivots_" + NLMISC::CFile::getFilename(copy);
+	ASSERT_TRUE(writeRenamed(copy, step, nameC, nameB));
+	ASSERT_TRUE(writeRenamed(step, three, nameD, nameB));
+	doc = session.open(QString::fromStdString(three), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+	ASSERT_EQ(fromUtf8(nameB), doc->sceneNode(d)->Name);
+	QString error;
+	ASSERT_TRUE(doc->setNodeProp(std::vector<TSceneNodeId>(1, a), RadialNormal28, CPropValue::fromString(nameB), 0, &error)) << error.toStdString();
+	const QStringList said = renameWithConsequences(doc, d, "free_again");
+	EXPECT_TRUE(said.contains(QString("'%1' names '%2' as the pivot of its radial normals (%3), a name 3 nodes have now, so that the export takes the nearest of "
+	                                  "them to '%1' as the pivot: renamed to 'free_again', '%2' is no longer one of them, and the export takes the nearest of the 2 "
+	                                  "nodes that still have the name.")
+	        .arg(fromUtf8(nameA), fromUtf8(nameB), nodePropLabel(RadialNormal28))))
+	    << said.join("\n").toStdString();
+	session.close(doc);
+	NLMISC::CFile::deleteFile(step);
+	NLMISC::CFile::deleteFile(three);
+}
+
 // Each refusal of a rename, by the check and by the rename with the same reason, and nothing changes: no name, the name of
 // another node in another case, a name that cannot name the shape file of the node, a LOD list that would name its own node
 // or close a ring; a name that cannot name a file for a node the export names none after is taken. A character a LOD list of

@@ -3471,6 +3471,14 @@ bool CDocument::planSceneNodeRename(TSceneNodeId id, const QString &name, SNodeR
 				                "error of the file stays%7.")
 				            .arg(head, QString::number(was.Named.size()), notFollowed, name, node->Name, QString::number(is.Named.size()), ownAgain);
 			}
+			else if (was.Prop != BoneScaleNameExt)
+			{
+				// a pivot: the nearest of the nodes that keep the name, which may be another node than before (no export follows a bone
+				// scale reference of a name several nodes have, before the rename or after it: nothing to say of it)
+				said << QString("%1, a name %2 nodes have now, %3: renamed to '%4', '%5' is no longer one of them, and the export takes the nearest of the "
+				                "%6 nodes that still have the name.")
+				            .arg(head, QString::number(was.Named.size()), notFollowed, name, node->Name, QString::number(is.Named.size()));
+			}
 		}
 	}
 
