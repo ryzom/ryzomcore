@@ -119,6 +119,15 @@ public:
 		return m_Icon;
 	}
 
+	/// The tree lists folders alone and hides the column of the type: one fixed word, without the lookup of the type of an entry
+	/// the toolkit makes otherwise (the MIME data of a file in the languages of the user interface, which it asks of the system),
+	/// which the model makes for every entry it reads, in its own thread
+	QString type(const QFileInfo &info) const override
+	{
+		Q_UNUSED(info);
+		return QStringLiteral("Folder");
+	}
+
 private:
 	QIcon m_Icon;
 };

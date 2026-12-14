@@ -38,6 +38,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
+#include <QFileIconProvider>
 #include <QFileInfo>
 #include <QFileSystemModel>
 #include <QLineEdit>
@@ -673,6 +674,25 @@ TEST(CUTMtlTextureSelectDialog, listsTheFoldersAndShowsTheFirst)
 	EXPECT_EQ(1, dialog.browser()->fileCount());
 	EXPECT_EQ(QStringLiteral("Select Texture"), dialog.windowTitle());
 	EXPECT_EQ(-1, dialog.browseRow());
+}
+
+// The tree of the folders asks the type of no entry of the system: its icon provider gives one fixed word for a folder, a file and a
+// drive alike (the column of the type is hidden)
+TEST(CUTMtlTextureSelectDialog, theFolderTreeAsksTheSystemNoTypeOfAnEntry)
+{
+	CScratchDir dir;
+	const QString a = makeFolder(dir, QStringLiteral("a"), QStringList() << QStringLiteral("a1.png"));
+	CThumbnailCache cache(dir.file(QStringLiteral("cache")));
+	CTextureSelectDialog dialog(&cache);
+	QFileSystemModel *model = nullptr;
+	for (QTreeView *tree : dialog.findChildren<QTreeView *>())
+		if (!model)
+			model = qobject_cast<QFileSystemModel *>(tree->model());
+	ASSERT_TRUE(model) << "the dialog has no tree of the folders of the system";
+	ASSERT_TRUE(model->iconProvider());
+	EXPECT_EQ(QStringLiteral("Folder"), model->iconProvider()->type(QFileInfo(a)));
+	EXPECT_EQ(QStringLiteral("Folder"), model->iconProvider()->type(QFileInfo(a + QStringLiteral("/a1.png"))));
+	EXPECT_EQ(QStringLiteral("Folder"), model->iconProvider()->type(QFileInfo(QDir::rootPath())));
 }
 
 TEST(CUTMtlTextureSelectDialog, splitRgbAndAlphaIsASwitchTheSettingsKeep)
