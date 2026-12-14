@@ -809,6 +809,52 @@ TEST(CUTMaxTransformReader, ALookAtUnderATurnedFatherLooksAtItsTargetLevelInTheW
 	freeLoaded(lm);
 }
 
+// The camera of an animation file hangs under Bip01 Head with a Look At controller, its target beside it under the head and
+// its roll keyed: in the skeleton walk (stored values, the head placed by the biped reconstruction) it looks at the place
+// the walk gives its target, with the roll of its stored value, and the walk says no gap for it. Before, it was the head's
+// rotation and said "not evaluated".
+TEST(CUTMaxTransformReader, ALookAtCameraOfASkeletonLooksAtItsTargetInTheWalk)
+{
+	std::string file, skip;
+	if (!graphicsFile("stuff/fyros/agents/actors/female/animation/anims/fy_hof_first_peche_loop.max", file, skip))
+		GTEST_SKIP() << skip;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+	std::vector<PMAX_RIG::Bone> bones;
+	ASSERT_TRUE(PMAX_RIG::walkSkeleton(*lm.Scene, *lm.Cd, bones));
+	const PMAX_RIG::Bone *camera = nullptr, *target = nullptr;
+	for (size_t i = 0; i < bones.size(); ++i)
+	{
+		if (bones[i].Name == "Camera01")
+			camera = &bones[i];
+		else if (bones[i].Name == "Camera01.Target")
+			target = &bones[i];
+	}
+	ASSERT_TRUE(camera && target);
+	ASSERT_EQ(bones[camera->FatherId].Name, "Bip01 Head");
+	EXPECT_TRUE(camera->Gaps.empty()) << MAXSCENE::transformGapText(camera->Gaps.front());
+	MAXSCENE::SLocalPRS prs;
+	std::vector<MAXSCENE::STransformGap> gaps;
+	MAXSCENE::localPRS(camera->Node, MAXSCENE::KeyValueStored, prs, gaps);
+	ASSERT_TRUE(prs.LookAtRead);
+	// the world matrices of the walk as rows: X, Y, Z, the position
+	MAXMATH::Matrix3M tm, targetTM;
+	const NLMISC::CMatrix &w = camera->WorldTM, &tw = target->WorldTM;
+	const NLMISC::CVector axes[4] = { w.getI(), w.getJ(), w.getK(), w.getPos() };
+	for (int i = 0; i < 4; ++i)
+	{
+		tm.m[i][0] = axes[i].x;
+		tm.m[i][1] = axes[i].y;
+		tm.m[i][2] = axes[i].z;
+	}
+	targetTM = MAXMATH::Matrix3M::identity();
+	targetTM.m[3][0] = tw.getPos().x;
+	targetTM.m[3][1] = tw.getPos().y;
+	targetTM.m[3][2] = tw.getPos().z;
+	expectLooksAt(tm, targetTM, prs.Roll, "Camera01");
+	freeLoaded(lm);
+}
+
 #ifdef PMB_ANIM_EXPORTER
 // The animation tool says of the Euler XYZ rotation of anim_euler what it always said (the plugin samples it, the tool
 // does not), and lists no other animated controller it gives no track: every animated controller of the test scene is
@@ -826,9 +872,10 @@ TEST(CUTMaxTransformReader, TheAnimationToolListsNoControllerOfTheTestSceneItDoe
 #endif
 
 #ifdef PMB_SKEL_EXPORTER
-// The camera of an animation file hangs on the skeleton's tree with a Look At controller, whose rotation the reader does
-// not evaluate: the skeleton tool says so for the node, once, and writes the skeleton
-TEST(CUTMaxTransformReader, ALookAtNodeOfASkeletonIsSaidAndTheSkeletonIsWritten)
+// The camera of an animation file hangs on the skeleton's tree under the COM with a Look At controller, its target beside
+// it, both animated: the walk turns it toward its target (the stored values of both), so the skeleton tool says nothing of
+// it and writes the skeleton. Before, it said the rotation was not evaluated.
+TEST(CUTMaxTransformReader, ALookAtNodeOfASkeletonIsTurnedTowardItsTargetAndTheSkeletonIsWritten)
 {
 	const char *graphics = getenv("NEL_GRAPHICS_DIR");
 	if (!graphics || !*graphics)
@@ -841,10 +888,7 @@ TEST(CUTMaxTransformReader, ALookAtNodeOfASkeletonIsSaidAndTheSkeletonIsWritten)
 	std::string output;
 	ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_SKEL_EXPORTER, "\"" + source + "\" \"" + skel + "\"", output)) << output;
 	EXPECT_TRUE(NLMISC::CFile::fileExists(skel)) << output;
-	const std::string said = "WARNING: node 'Camera01': its rotation follows the target of its Look At controller and is not evaluated; no rotation used";
-	const size_t first = output.find(said);
-	ASSERT_NE(first, std::string::npos) << output;
-	EXPECT_EQ(output.find(said, first + 1), std::string::npos) << "once: " << output;
+	EXPECT_EQ(output.find("node 'Camera01'"), std::string::npos) << output;
 }
 #endif
 

@@ -416,9 +416,23 @@ MAXMATH::ScaleValueM plainStretch(const NLMISC::CVector &scale);
 // holds the stored value). The rotation is in the convention of a NeL quat (inverted). What the reader did not read is
 // appended to gaps (none is said here: the callers say them once, sayBoneGaps). The controllers of the biped itself
 // (BipDriven, the COM's, the footsteps') are the biped reconstruction's: the footsteps node gives the identity here, as
-// the walk places it on the ground; the others go to the reader as any controller it does not read.
+// the walk places it on the ground; the others go to the reader as any controller it does not read. The rotation of a Look
+// At node needs the places of the node and its target, which this form does not have: it gives the identity, said as a gap.
 void getLocalTransform(PIPELINE::MAX::BUILTIN::INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, MAXMATH::ScaleValueM &scale,
     std::vector<MAXSCENE::STransformGap> *gaps);
+// What a walk has placed when it reads a node: the world matrix of the node's father and the bones walked so far
+struct SWalkPlaces
+{
+	NLMISC::CMatrix ParentWorld;
+	const std::vector<Bone> *Bones;
+};
+// The same, in a walk: the rotation of a Look At node is evaluated (MAXSCENE::lookAtMatrix) from the place of the node (its
+// position in its father's world) and the place of its target (where the walk placed it, else its position in the world of
+// its father where the walk placed that, or at the top of the scene). True when rot is such a rotation: it is in the frame
+// of the father, so the rule of the children of a COM (their stored rotation in the world's frame) does not apply to it. A
+// target the walk does not place gives the identity, said as a gap.
+bool getLocalTransform(PIPELINE::MAX::BUILTIN::INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, MAXMATH::ScaleValueM &scale,
+    std::vector<MAXSCENE::STransformGap> *gaps, const SWalkPlaces &places);
 // Says what the reader did not read of the bones of a walk, once per node and controller (MAXSCENE::sayTransformGaps)
 void sayBoneGaps(const std::vector<Bone> &bones);
 NLMISC::CMatrix makeLocalTM(const NLMISC::CVector &pos, const NLMISC::CQuat &rot, const NLMISC::CVector &scale);

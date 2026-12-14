@@ -167,21 +167,52 @@ bool isBipedFootstepsNode(INode *node)
 	return tmsc && tmsc->classDesc()->classId() == CLASSID_BIPED_FOOTSTEPS_CTRL;
 }
 
-void getLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, MAXMATH::ScaleValueM &scale,
-    std::vector<MAXSCENE::STransformGap> *gaps)
+// The place of the target of a Look At node in a walk: where the walk placed the target, else its position (stored value)
+// in the world of its father where the walk placed the father, or in the world of the scene for a target at the top of the
+// scene. False when the walk has placed neither the target nor its father. What the reader does not read of the target is
+// appended to gaps.
+static bool walkTargetPlace(INode *target, const SWalkPlaces &places, NLMISC::CVector &at, std::vector<MAXSCENE::STransformGap> &gaps)
+{
+	const std::vector<Bone> &bones = *places.Bones;
+	for (size_t i = 0; i < bones.size(); ++i)
+	{
+		if (bones[i].Node == target)
+		{
+			at = bones[i].WorldTM.getPos();
+			return true;
+		}
+	}
+	INode *father = target->parent();
+	const bool top = !father || !dynamic_cast<CNodeImpl *>(father);
+	size_t fatherBone = bones.size();
+	for (size_t i = 0; !top && i < bones.size(); ++i)
+		if (bones[i].Node == father)
+			fatherBone = i;
+	if (!top && fatherBone == bones.size())
+		return false;
+	MAXSCENE::SLocalPRS prs;
+	MAXSCENE::localPRS(target, MAXSCENE::KeyValueStored, prs, gaps);
+	const NLMISC::CVector local(prs.Pos.x, prs.Pos.y, prs.Pos.z);
+	at = top ? local : bones[fatherBone].WorldTM * local;
+	return true;
+}
+
+static bool readLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, MAXMATH::ScaleValueM &scale,
+    std::vector<MAXSCENE::STransformGap> *gaps, const SWalkPlaces *places)
 {
 	pos = NLMISC::CVector::Null;
 	rot = NLMISC::CQuat::Identity;
 	scale = plainStretch(NLMISC::CVector(1, 1, 1));
 
-	if (!node) return;
+	if (!node) return false;
 	// the footsteps are placed by the walk, at the ground: the identity local transform it starts from is no gap
-	if (isBipedFootstepsNode(node)) return;
+	if (isBipedFootstepsNode(node)) return false;
 
 	MAXSCENE::SLocalPRS prs;
 	std::vector<MAXSCENE::STransformGap> found;
 	MAXSCENE::localPRS(node, MAXSCENE::KeyValueStored, prs, found);
 	pos.set(prs.Pos.x, prs.Pos.y, prs.Pos.z);
+	bool lookAt = false;
 	if (prs.RotRead)
 	{
 		rot.set(prs.Rot.x, prs.Rot.y, prs.Rot.z, prs.Rot.w);
@@ -194,14 +225,54 @@ void getLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, MA
 	}
 	else if (prs.LookAt && prs.LookAtRead)
 	{
-		// the rotation of a Look At node toward its target, which the walk does not place
 		MAXSCENE::STransformGap gap;
-		gap.Kind = MAXSCENE::STransformGap::LookAtRotation;
 		gap.Node = ucstring(node->userName()).toUtf8();
-		found.push_back(gap);
+		gap.Target = ucstring(prs.Target->userName()).toUtf8();
+		NLMISC::CVector target;
+		if (!places || !walkTargetPlace(prs.Target, *places, target, found))
+		{
+			// the rotation toward a target this reading does not place
+			gap.Kind = MAXSCENE::STransformGap::LookAtRotation;
+			found.push_back(gap);
+		}
+		else
+		{
+			// the rotation in the world (the scale of the node is the bone's own scale), then in the frame of the father
+			const NLMISC::CVector eye = places->ParentWorld * pos;
+			const MAXMATH::Point3M e = { eye.x, eye.y, eye.z };
+			const MAXMATH::Point3M t = { target.x, target.y, target.z };
+			MAXMATH::Matrix3M world;
+			if (MAXSCENE::lookAtMatrix(e, t, prs.Roll, plainStretch(NLMISC::CVector(1, 1, 1)), world))
+			{
+				NLMISC::CMatrix m;
+				MAXSCENE::convertMatrix(m, world);
+				NLMISC::CQuat fatherRot = places->ParentWorld.getRot();
+				fatherRot.invert();
+				rot = fatherRot * m.getRot();
+				lookAt = true;
+			}
+			else
+			{
+				gap.Kind = MAXSCENE::STransformGap::LookAtDirection;
+				found.push_back(gap);
+			}
+		}
 	}
 	scale = prs.Scale;
 	if (gaps) gaps->insert(gaps->end(), found.begin(), found.end());
+	return lookAt;
+}
+
+void getLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, MAXMATH::ScaleValueM &scale,
+    std::vector<MAXSCENE::STransformGap> *gaps)
+{
+	readLocalTransform(node, pos, rot, scale, gaps, nullptr);
+}
+
+bool getLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, MAXMATH::ScaleValueM &scale,
+    std::vector<MAXSCENE::STransformGap> *gaps, const SWalkPlaces &places)
+{
+	return readLocalTransform(node, pos, rot, scale, gaps, &places);
 }
 
 void sayBoneGaps(const std::vector<Bone> &bones)
@@ -1554,19 +1625,26 @@ void walkNode(INode *node, sint32 fatherId, const NLMISC::CMatrix &parentWorld,
 		}
 		else
 		{
-			getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps);
+			SWalkPlaces places;
+			places.ParentWorld = parentWorld;
+			places.Bones = &bones;
+			getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps, places);
 			realScale = boneScale(realStretch);
 		}
 	}
 	else
 	{
-		getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps);
+		SWalkPlaces places;
+		places.ParentWorld = parentWorld;
+		places.Bones = &bones;
+		const bool lookAt = getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps, places);
 		realScale = boneScale(realStretch);
 		// PRS children of a biped COM node don't inherit the COM's rotation: their stored
 		// rotation value is world-frame (position stays parent-relative). Verified bit-exact on
-		// every corpus 'name' tag marker, including tilted-COM rigs (tr_mo_c03).
+		// every corpus 'name' tag marker, including tilted-COM rigs (tr_mo_c03). The rotation of
+		// a Look At node is already in the frame of the father.
 		INode *parent = node->parent();
-		if (parent && isBipedComNode(parent))
+		if (parent && isBipedComNode(parent) && !lookAt)
 		{
 			NLMISC::CQuat pinv = parentWorld.getRot(); pinv.invert();
 			realRot = pinv * realRot;
@@ -1793,7 +1871,12 @@ void walkNodeD(INode *node, sint32 fatherId, const Mat4D &parentWorld,
 	}
 	else
 	{
-		getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps);
+		SWalkPlaces places;
+		places.ParentWorld.identity();
+		places.ParentWorld.setRot(parentWorld.getI(), parentWorld.getJ(), parentWorld.getK());
+		places.ParentWorld.setPos(parentWorld.getPos());
+		places.Bones = &bones;
+		getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps, places);
 		realScale = boneScale(realStretch);
 	}
 	realRot.normalize();
@@ -1876,7 +1959,10 @@ static void walkNodeMaxRec(INode *node, sint32 fatherId, MAXSCENE::SNodeTMCache 
 	NLMISC::CVector realPos;
 	NLMISC::CQuat realRot;
 	MAXMATH::ScaleValueM realStretch;
-	getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps);
+	SWalkPlaces places;
+	places.ParentWorld = nelParentWorld;
+	places.Bones = &bones;
+	getLocalTransform(node, realPos, realRot, realStretch, &b.Gaps, places);
 	const NLMISC::CVector realScale = boneScale(realStretch);
 	realRot.normalize();
 	NLMISC::CMatrix localNel = makeLocalTM(realPos, realRot, realStretch);
