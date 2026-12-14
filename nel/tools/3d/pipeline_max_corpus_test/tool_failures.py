@@ -1,5 +1,6 @@
 """The tools expected to fail on files of the graphics folder: the list gltf_corpus_expected_failures.txt, read by
-gltf_corpus.py (--expected-tool-failures) and by clod_corpus.py.
+gltf_corpus.py (--expected-tool-failures), by clod_corpus.py (its clod entries) and by shape_corpus.py (its shape
+entries).
 
 One <tool>:<path> per line, the path relative to the graphics folder, '#' starts a comment. A tool name followed by '?'
 (<tool>?:<path>) is a file whose tool fails in one version of the graphics folder and builds in another: it may fail or

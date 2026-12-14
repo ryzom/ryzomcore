@@ -1,4 +1,4 @@
-# The tools gltf_corpus.py and clod_corpus.py expect to fail on files of the graphics folder
+# The tools gltf_corpus.py, clod_corpus.py and shape_corpus.py expect to fail on files of the graphics folder
 # (--expected-tool-failures, read by tool_failures.py): one <tool>:<path> per line, the path
 # relative to the graphics folder; '#' starts a comment. A tool name followed by '?'
 # (<tool>?:<path>) is for a file that fails in one version of the graphics folder and builds in

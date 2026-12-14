@@ -19,7 +19,13 @@ build_gamedata processes/shape/1_export.py drives), and runs test tiers:
       The MRM shapes that differ are counted again by the class line of the compare mode (their
       finest level equal and the collapse differing, or the finest level differing), and the
       multi-LOD shapes by their verdict, each on a line of its own; the gate counts them as before,
-      by the exit code of the compare mode.
+      by the exit code of the compare mode. The fields of a newer stream version than the older file
+      of a pair holds, which the compare mode says and does not compare (its "newer field:" lines),
+      are counted per field on a line of their own, and in no verdict.
+
+A file whose export is expected to fail is named by a shape entry of --expected-tool-failures (the list
+and its format are those of tool_failures.py): its failure is reported as expected and fails nothing; a
+failure of another file, or a listed file without '?' whose export does not fail, fails the run.
 
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
@@ -28,6 +34,7 @@ import argparse, os, re, subprocess, sys, collections, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import anim_corpus  # same-directory .anim reader (parsed comparison of the material animations)
+import tool_failures  # the list of the tools expected to fail on files
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -162,6 +169,8 @@ def main():
                     help="budgeted structural-diff count for --gate-t3 (milestone budget)")
     ap.add_argument("--only", default=None, help="substring filter on the .max path")
     ap.add_argument("--project", default=None, help="substring filter on the project")
+    ap.add_argument("--expected-tool-failures", metavar="FILE", default=None,
+                    help="the files whose export is expected to fail: the shape entries of the list of tool_failures.py")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
@@ -171,6 +180,13 @@ def main():
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
         args.t1 = args.t2 = True
+
+    expected_fail = {}
+    if args.expected_tool_failures:
+        expected_fail, error = tool_failures.read(args.expected_tool_failures)
+        if error:
+            print(error)
+            return 2
 
     corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_bin = os.path.join(args.bin, "pipeline_max_export_shape" + EXE)
@@ -197,6 +213,8 @@ def main():
     mapext_report = []
     lightmap_nodes = set()
     export_fail = []
+    expected_export_fail = []
+    export_not_failed = []
     produced = {}
     skip_classes = collections.Counter()
     warn_classes = collections.Counter()
@@ -289,10 +307,17 @@ def main():
                 t2_fail += 1
                 print("T2 FAIL %s" % res["path"])
         if args.t3:
+            listed = expected_fail.get(os.path.relpath(res["path"], args.graphics).replace("\\", "/").lower(), {}).get("shape")
             if res.get("t3rc") != 0:
-                export_fail.append(res["path"])
-                print("T3 EXPORT FAIL %s" % res["path"])
+                if listed is not None:
+                    expected_export_fail.append(res["path"])
+                else:
+                    export_fail.append(res["path"])
+                print("T3 EXPORT FAIL%s %s" % (" EXPECTED" if listed is not None else "", res["path"]))
                 sys.stdout.write((res.get("t3err") or "")[-500:])
+            elif listed is False:
+                export_not_failed.append(res["path"])
+                print("T3 EXPORT DID NOT FAIL (listed without '?') %s" % res["path"])
             for line in (res.get("t3out") or "").splitlines():
                 if line.startswith("SKIPCLASS "):
                     parts = line.split()
@@ -326,14 +351,19 @@ def main():
     diff_samples = []
     mrm_classes = collections.Counter()
     multilod = collections.Counter()
+    newer_fields = collections.Counter()
 
     def note_classes(r, data):
-        """The MRM class line and the multi-LOD verdict of a compare run, counted on lines of their own."""
+        """The MRM class line, the multi-LOD verdict and the fields of a newer stream version ("newer field: <field>: ...",
+        said once per field of a pair) of a compare run, counted on lines of their own."""
         for line in r.stdout.splitlines():
             for prefix, words in MRM_CLASSES:
                 if line.startswith(prefix):
                     mrm_classes[words] += 1
                     break
+            m = re.match(r"\s*newer field: (.*?): ", line)
+            if m:
+                newer_fields[m.group(1)] += 1
         if shape_class(data) == "CMeshMultiLod":
             multilod["equal" if r.returncode == 0 else "differ"] += 1
 
@@ -445,6 +475,10 @@ def main():
               % "; ".join("%d %s" % (mrm_classes[words], words) for prefix, words in MRM_CLASSES))
         print("    multi-LOD shapes (in the counts above): %d byte-identical, %d equal as parsed (float-noise-eq or verified "
               "under a mask), %d differ" % (multilod["byte-identical"], multilod["equal"], multilod["differ"]))
+        # Said by the compare mode and compared by none: a field of a newer stream version than the older file of a pair
+        # holds, whose value differs from the default that file reads
+        print("    fields of a newer stream version than the older file holds (not compared, in no count above): %s"
+              % ("; ".join("%d %s" % (n, field) for field, n in sorted(newer_fields.items())) or "none"))
         if mapext_report:
             report_path = os.path.join(args.out, "mapext_assets.txt")
             with open(report_path, "w") as fh:
@@ -458,7 +492,8 @@ def main():
             print("    warn classes: %s" % ", ".join("%s=%d" % kv for kv in warn_classes.most_common(20)))
         for s in diff_samples:
             print("    DIFF %s" % s)
-        print("    export failures: %d" % len(export_fail))
+        print("    export failures: %d (and %d expected, %d expected that did not happen)"
+              % (len(export_fail), len(expected_export_fail), len(export_not_failed)))
         print("    material anim (.anim): %d byte-identical, %d equal as parsed (bytes differ), %d differ as parsed, "
               "%d without reference, %d reference anims not produced"
               % (anim_ident, anim_parsed, anim_diff, anim_noref, anim_ref_missing))
@@ -467,7 +502,8 @@ def main():
         for bn in anim_missing[:20]:
             print("    ANIM NOT PRODUCED %s" % bn)
 
-    fails = t1_fail + t2_fail + len(export_fail)
+    # an export that fails and is not listed, and a listed one without '?' that does not fail
+    fails = t1_fail + t2_fail + len(export_fail) + len(export_not_failed)
     if args.gate_t3:
         fails += anim_diff  # material animations must be equal to the references as parsed
         if identical + floateq + lightmap_ok + mapext_ok < args.min_identical:
