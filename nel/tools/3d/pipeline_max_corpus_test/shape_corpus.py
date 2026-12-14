@@ -16,6 +16,10 @@ build_gamedata processes/shape/1_export.py drives), and runs test tiers:
       references the same way: equal bytes are equal, otherwise the tracks are parsed and walked
       (anim_corpus.compare_direct_nonbiped: track sets, classes, key counts exactly, values within
       5e-7), and only a parsed difference counts.
+      The MRM shapes that differ are counted again by the class line of the compare mode (their
+      finest level equal and the collapse differing, or the finest level differing), and the
+      multi-LOD shapes by their verdict, each on a line of its own; the gate counts them as before,
+      by the exit code of the compare mode.
 
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
@@ -91,6 +95,21 @@ def enumerate_corpus(graphics_dir, workspace_dir):
 def is_ole(path):
     with open(path, "rb") as f:
         return f.read(8) == OLE_MAGIC
+
+
+def shape_class(data):
+    """The class of the shape of .shape bytes, from the name the shape stream writes at their start ("" for another)."""
+    for name in (b"CMeshMultiLod", b"CMeshMRMSkinned", b"CMeshMRM"):
+        if name in data[:64]:
+            return name.decode()
+    return ""
+
+
+# The class lines of the compare mode for an MRM geometry that differs, and the words they are counted under
+MRM_CLASSES = (("FINEST EQUAL, COLLAPSE DIFFERS", "finest equal, collapse differs"),
+               ("FINEST DIFFERS: normals only", "finest differs in normals only"),
+               ("FINEST DIFFERS:", "finest differs otherwise"),
+               ("FINEST EQUAL, OTHER FIELDS DIFFER", "finest equal, other fields differ"))
 
 
 def project_refs(ref_dir, proj):
@@ -305,6 +324,19 @@ def main():
     identical = floateq = diff = us_only = mapext = mapext_ok = lightmap_ok = lightmap_diff = 0
     ref_missing = 0
     diff_samples = []
+    mrm_classes = collections.Counter()
+    multilod = collections.Counter()
+
+    def note_classes(r, data):
+        """The MRM class line and the multi-LOD verdict of a compare run, counted on lines of their own."""
+        for line in r.stdout.splitlines():
+            for prefix, words in MRM_CLASSES:
+                if line.startswith(prefix):
+                    mrm_classes[words] += 1
+                    break
+        if shape_class(data) == "CMeshMultiLod":
+            multilod["equal" if r.returncode == 0 else "differ"] += 1
+
     if args.t3:
         projs = sorted(set(p for p, _ in corpus))
         for proj in projs:
@@ -342,6 +374,8 @@ def main():
                 b = open(ref, "rb").read()
                 if a == b:
                     identical += 1
+                    if shape_class(a) == "CMeshMultiLod":
+                        multilod["byte-identical"] += 1
                 elif (proj, name) in mapext_nodes:
                     # custom UVW plugin (Map Extender): reference UVs are garbage by design-doc
                     # pre-triage (our recovered cache UVs are the correct ones since
@@ -349,6 +383,7 @@ def main():
                     # under the mapext mask (everything except UV values / vertex sets / index
                     # content), splitting the bucket into verified vs diff like lightmap's.
                     r = subprocess.run([export_bin, "--compare-mapext-mask", path, ref], capture_output=True, text=True)
+                    note_classes(r, a)
                     if r.returncode == 0:
                         mapext_ok += 1
                     else:
@@ -366,6 +401,7 @@ def main():
                     # Run --compare-lightmap-mask to promote from bucketed → structurally-verified
                     # when the base fields the lightmapper doesn't touch all match.
                     r = subprocess.run([export_bin, "--compare-lightmap-mask", path, ref], capture_output=True, text=True)
+                    note_classes(r, a)
                     if r.returncode == 0:
                         lightmap_ok += 1
                     else:
@@ -379,6 +415,7 @@ def main():
                             diff_samples.append("LM %s:%s%s" % (proj, name, summary[:220]))
                 else:
                     r = subprocess.run([export_bin, "--compare", path, ref], capture_output=True, text=True)
+                    note_classes(r, a)
                     if r.returncode == 0:
                         floateq += 1
                     else:
@@ -389,6 +426,10 @@ def main():
                                 ls = line.strip()
                                 if ls.startswith(("VB", "material", "DefaultPos", "DefaultRotQuat", "DefaultScale", "rdrpass", "class:", "matrix")) and ("differ" in ls or "vs" in ls):
                                     summary += "|" + ls[:60]
+                            # the class line of an MRM geometry that differs, first
+                            for line in r.stdout.splitlines():
+                                if line.startswith("FINEST"):
+                                    summary = "|" + line[:100] + summary
                             diff_samples.append("%s:%s%s" % (proj, name, summary[:220]))
             have = set(refs) | set(coarse_refs)
             missing = have - set(mine)
@@ -398,6 +439,12 @@ def main():
               "%d lightmap-verified + %d lightmap-diff, %d without reference; %d reference shapes not produced"
               % (identical + floateq + diff + mapext_ok + mapext + lightmap_ok + lightmap_diff + us_only,
                  identical, floateq, diff, mapext_ok, mapext, lightmap_ok, lightmap_diff, us_only, ref_missing))
+        # In the counts above already (the exit code of the compare mode is the strict verdict): the MRM shapes that
+        # differ by their finest level, and the multi-LOD shapes, which the compare mode compares level by level
+        print("    MRM shapes that differ (in the differ count): %s"
+              % "; ".join("%d %s" % (mrm_classes[words], words) for prefix, words in MRM_CLASSES))
+        print("    multi-LOD shapes (in the counts above): %d byte-identical, %d equal as parsed (float-noise-eq or verified "
+              "under a mask), %d differ" % (multilod["byte-identical"], multilod["equal"], multilod["differ"]))
         if mapext_report:
             report_path = os.path.join(args.out, "mapext_assets.txt")
             with open(report_path, "w") as fh:
