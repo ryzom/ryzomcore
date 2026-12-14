@@ -38,12 +38,14 @@ bool  CExportNel::buildLodCharacter (NL3D::CLodCharacterShapeBuild& lodBuild, IN
 	// Is it a tri object ?
 	bool res = false;
 
-	// If skinning, disable skin modifier
-	if (nodeMap)
-		enableSkinModifier (node, false);
 	// a lod character must have skinning
-	else
+	if (!nodeMap)
 		return false;
+
+	// Disable skin modifier: the mesh is built in its bind pose. The skin disabled here is enabled again when ownSkin
+	// goes out of scope, also on an exception
+	CSkinsDisabled ownSkin;
+	ownSkin.disable (node);
 
 	// Get a pointer on the object's node
     ObjectState os = node.EvalWorldState(time);
@@ -186,10 +188,6 @@ bool  CExportNel::buildLodCharacter (NL3D::CLodCharacterShapeBuild& lodBuild, IN
 			}
 		}
 	}
-
-	// If skinning, renable skin modifier
-	if (nodeMap)
-		enableSkinModifier (node, true);
 
 	return res;
 }

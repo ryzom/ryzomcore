@@ -144,9 +144,11 @@ NL3D::IShape *CExportNel::buildShape (INode& node, TimeValue time, const TInodeP
 	// For the time, just Triobj is supported.
 	NL3D::IShape *retShape = NULL;
 
-	// If skinning, disable skin modifier
+	// If skinning, disable skin modifier: the mesh is built in its bind pose. The skin disabled here is enabled again
+	// when ownSkin goes out of scope, from every return of this function, also on an exception
+	CSkinsDisabled ownSkin;
 	if (nodeMap)
-		enableSkinModifier (node, false);
+		ownSkin.disable (node);
 
 	// Get a pointer on the object's node
     ObjectState os = node.EvalWorldState(time);
@@ -477,10 +479,6 @@ NL3D::IShape *CExportNel::buildShape (INode& node, TimeValue time, const TInodeP
 			}
 		}
 	}
-
-	// If skinning, renable skin modifier
-	if (nodeMap)
-		enableSkinModifier (node, true);
 
 	// Set the dist max for this shape
 	if (retShape && !multiLodObject && buildLods)
@@ -1310,9 +1308,12 @@ IMeshGeom *CExportNel::buildMeshGeom (INode& node, TimeValue time, const TInodeP
 	if (!isSkin (node))
 		nodeMap=NULL;
 
-	// If skinning, disable skin modifier
+	// If skinning, disable skin modifier: the mesh is built in its bind pose. The skin disabled here is kept apart from
+	// nodeMap, which a coarse mesh sets to NULL below, and enabled again when ownSkin goes out of scope, also on an
+	// exception
+	CSkinsDisabled ownSkin;
 	if (nodeMap)
-		enableSkinModifier (node, false);
+		ownSkin.disable (node);
 
 	// Get a pointer on the object's node
 	ObjectState os = node.EvalWorldState(time);
@@ -1433,10 +1434,6 @@ IMeshGeom *CExportNel::buildMeshGeom (INode& node, TimeValue time, const TInodeP
 			}
 		}
 	}
-
-	// If skinning, renable skin modifier
-	if (nodeMap)
-		enableSkinModifier (node, true);
 
 	if (InfoLog)
 		InfoLog->display("buildMeshGeom : %d ms\n", timeGetTime()-t);
