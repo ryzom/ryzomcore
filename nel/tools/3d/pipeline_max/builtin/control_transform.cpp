@@ -47,13 +47,15 @@ namespace BUILTIN {
 // raw bytes stay authoritative):
 // - 0x7230 (4 B) + 0x7231 (4 B): on every PRS and LookAt instance, in that order (undecoded).
 // - 0x2535 (4 B): trailing, 5 PRS instances corpus-wide (undecoded).
-// - 0x0100 (4 B) + 0x0201 (1 B): LookAt only, after 0x7230/0x7231; read by axisSettings
-//   (2 and 0 on every instance of the corpus).
+// - 0x0100 (4 B, the axis) + 0x0201 (1 B, the target as the up node), and an empty 0x0110 after
+//   them when the axis is flipped: LookAt only, after 0x7230/0x7231; read by axisSettings (2 and 0
+//   and no 0x0110 on every instance of the corpus).
 #define PMB_CTRLTM_UNKNOWN7230_CHUNK_ID 0x7230
 #define PMB_CTRLTM_UNKNOWN7231_CHUNK_ID 0x7231
 #define PMB_CTRLTM_PRS_UNKNOWN2535_CHUNK_ID 0x2535
-#define PMB_CTRLTM_LOOKAT_UNKNOWN0100_CHUNK_ID 0x0100
-#define PMB_CTRLTM_LOOKAT_UNKNOWN0201_CHUNK_ID 0x0201
+#define PMB_CTRLTM_LOOKAT_AXIS_CHUNK_ID 0x0100
+#define PMB_CTRLTM_LOOKAT_UP_NODE_CHUNK_ID 0x0201
+#define PMB_CTRLTM_LOOKAT_FLIP_CHUNK_ID 0x0110
 
 ////////////////////////////////////////////////////////////////////////
 // CControlTransformBase
@@ -146,16 +148,20 @@ bool CControlTransformBase::slotFloatValueAt0(uint slot, float &out) const
 	return kf && kf->floatValueAt0(out);
 }
 
-const std::vector<uint8> *CControlTransformBase::claimedLeaf(uint16 id) const
+const IStorageObject *CControlTransformBase::claimedChunk(uint16 id) const
 {
 	for (TStorageObjectContainer::const_iterator it = m_Claimed.begin(), end = m_Claimed.end(); it != end; ++it)
 	{
-		if (it->first != id)
-			continue;
-		const CStorageRaw *raw = dynamic_cast<const CStorageRaw *>(it->second);
-		return raw ? &raw->Value : NULL;
+		if (it->first == id)
+			return it->second;
 	}
 	return NULL;
+}
+
+const std::vector<uint8> *CControlTransformBase::claimedLeaf(uint16 id) const
+{
+	const CStorageRaw *raw = dynamic_cast<const CStorageRaw *>(claimedChunk(id));
+	return raw ? &raw->Value : NULL;
 }
 
 IStorageObject *CControlTransformBase::createChunkById(uint16 id, bool container)
@@ -233,8 +239,9 @@ bool CControlLookAt::isKnownChunkId(uint16 id) const
 	{
 	case PMB_CTRLTM_UNKNOWN7230_CHUNK_ID:
 	case PMB_CTRLTM_UNKNOWN7231_CHUNK_ID:
-	case PMB_CTRLTM_LOOKAT_UNKNOWN0100_CHUNK_ID:
-	case PMB_CTRLTM_LOOKAT_UNKNOWN0201_CHUNK_ID:
+	case PMB_CTRLTM_LOOKAT_AXIS_CHUNK_ID:
+	case PMB_CTRLTM_LOOKAT_UP_NODE_CHUNK_ID:
+	case PMB_CTRLTM_LOOKAT_FLIP_CHUNK_ID:
 		return true;
 	}
 	return false;
@@ -251,14 +258,22 @@ const ISceneClassDesc *CControlLookAt::classDesc() const
 	return &ControlLookAtClassDesc;
 }
 
-bool CControlLookAt::axisSettings(uint32 &axis, uint8 &flip) const
+bool CControlLookAt::axisSettings(uint32 &axis, bool &flip, bool &upNode) const
 {
-	const std::vector<uint8> *a = claimedLeaf(PMB_CTRLTM_LOOKAT_UNKNOWN0100_CHUNK_ID);
-	const std::vector<uint8> *f = claimedLeaf(PMB_CTRLTM_LOOKAT_UNKNOWN0201_CHUNK_ID);
-	if (!a || a->size() != 4 || !f || f->size() != 1)
+	const std::vector<uint8> *a = claimedLeaf(PMB_CTRLTM_LOOKAT_AXIS_CHUNK_ID);
+	const std::vector<uint8> *u = claimedLeaf(PMB_CTRLTM_LOOKAT_UP_NODE_CHUNK_ID);
+	if (!a || a->size() != 4 || !u || u->size() != 1 || (*u)[0] > 1)
+		return false;
+	// the flip is the presence of its empty chunk
+	const IStorageObject *f = claimedChunk(PMB_CTRLTM_LOOKAT_FLIP_CHUNK_ID);
+	const std::vector<uint8> *fl = claimedLeaf(PMB_CTRLTM_LOOKAT_FLIP_CHUNK_ID);
+	if (f && (!fl || !fl->empty()))
+		return false;
+	if (!orphanedChunks().empty())
 		return false;
 	axis = (uint32)(*a)[0] | ((uint32)(*a)[1] << 8) | ((uint32)(*a)[2] << 16) | ((uint32)(*a)[3] << 24);
-	flip = (*f)[0];
+	upNode = (*u)[0] != 0;
+	flip = f != NULL;
 	return true;
 }
 

@@ -388,6 +388,14 @@ bool readObjectOffset(INode *node, Point3M &pos, QuatM &rot, ScaleValueM &scale)
 // ---------------------------------------------------------------------------------------------
 // The transform of a node.
 
+// The axis a Look At controller turns toward its target, as a gap says it: "X axis", "flipped Z axis"
+static std::string lookAtAxisName(const STransformGap &gap)
+{
+	static const char *const s_Names[] = { "X", "Y", "Z" };
+	const char *axis = gap.AxisOrder >= 0 && gap.AxisOrder < 3 ? s_Names[gap.AxisOrder] : "?";
+	return NLMISC::toString("%s%s axis", gap.Index ? "flipped " : "", axis);
+}
+
 std::string transformGapWhat(const STransformGap &gap)
 {
 	const unsigned a = gap.ClassId.a(), b = gap.ClassId.b();
@@ -421,9 +429,22 @@ std::string transformGapWhat(const STransformGap &gap)
 	case STransformGap::LookAtSettings:
 		if (gap.AxisOrder < 0)
 			return "the axis settings of its Look At controller are not stored as the reader knows them; no rotation used";
-		return NLMISC::toString("its Look At controller turns its axis %d (flip %u) toward the target, which is not read (only axis 2, "
-		                        "not flipped, is: the -Z axis toward the target); no rotation used",
-		    (int)gap.AxisOrder, (unsigned)gap.Index);
+		return NLMISC::toString("its Look At controller has the axis setting %d, which is not read (0, 1 and 2 are: the X, Y and Z axis); no "
+		                        "rotation used",
+		    (int)gap.AxisOrder);
+	case STransformGap::LookAtFlippedY:
+		return "its Look At controller turns its flipped Y axis toward the target, which is not read (how its X and Z axes turn then is not "
+		       "confirmed); no rotation used";
+	case STransformGap::LookAtAxisRoll:
+		return NLMISC::toString("its Look At controller turns its %s toward the target and has a roll or a scale, which are not read with that "
+		                        "axis (whether they come before or after the axis is turned is not confirmed); no rotation used",
+		    lookAtAxisName(gap).c_str());
+	case STransformGap::LookAtAxisVertical:
+		return NLMISC::toString("its Look At controller turns its %s toward the target, which is straight above or below the node (how the "
+		                        "node is turned about that axis then is not confirmed); no rotation used",
+		    lookAtAxisName(gap).c_str());
+	case STransformGap::LookAtUpNode:
+		return "its Look At controller takes its target as the up node, which is not read; no rotation used";
 	case STransformGap::LookAtCycle:
 		return "the target '" + gap.Target + "' of its Look At controller is placed through the node itself; no rotation used";
 	case STransformGap::LookAtDirection:
@@ -462,6 +483,30 @@ void sayTransformGaps(const std::vector<STransformGap> &gaps, ITransformGapSink 
 		if (s_Said.insert(text).second)
 			fprintf(stderr, "WARNING: %s\n", text.c_str());
 	}
+}
+
+// Whether lookAtMatrix evaluates the axis settings of a Look At controller with its roll and its scale; why not, as the kind of
+// the gap. The probe P_lookat asked for the axes X, Y and Z, and the flipped X and Z, without a roll and a scale, and for the
+// roll and the scale with the axis Z not flipped only.
+static bool lookAtEvaluates(uint32 axis, bool flip, float roll, const ScaleValueM &scale, STransformGap::TKind &why)
+{
+	if (axis > 2)
+	{
+		why = STransformGap::LookAtSettings;
+		return false;
+	}
+	if (axis == 1 && flip)
+	{
+		why = STransformGap::LookAtFlippedY;
+		return false;
+	}
+	const bool scaled = scale.s.x != 1.0f || scale.s.y != 1.0f || scale.s.z != 1.0f;
+	if ((axis != 2 || flip) && (roll != 0.0f || scaled))
+	{
+		why = STransformGap::LookAtAxisRoll;
+		return false;
+	}
+	return true;
 }
 
 void localPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STransformGap> &gaps)
@@ -506,16 +551,24 @@ void localPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STran
 		{
 			gaps.push_back(makeGap(STransformGap::LookAtRoll, roll));
 		}
-		uint32 axis = 0;
-		uint8 flip = 0;
-		const bool settings = la->axisSettings(axis, flip);
-		const bool understood = settings && axis == 2 && flip == 0;
-		if (!understood)
+		bool understood = false;
+		if (!la->axisSettings(prs.LookAtAxis, prs.LookAtFlip, prs.LookAtUpNode))
 		{
 			STransformGap gap = makeGap(STransformGap::LookAtSettings, la);
-			gap.AxisOrder = settings ? (sint32)axis : -1;
-			gap.Index = flip;
+			gap.AxisOrder = -1;
 			gaps.push_back(gap);
+		}
+		else
+		{
+			STransformGap gap = makeGap(STransformGap::LookAtSettings, la);
+			gap.AxisOrder = (sint32)prs.LookAtAxis;
+			gap.Index = prs.LookAtFlip ? 1 : 0;
+			if (!lookAtEvaluates(prs.LookAtAxis, prs.LookAtFlip, prs.Roll, prs.Scale, gap.Kind))
+				gaps.push_back(gap);
+			else if (prs.LookAtUpNode)
+				gaps.push_back(makeGap(STransformGap::LookAtUpNode, la));
+			else
+				understood = true;
 		}
 		prs.Target = dynamic_cast<INode *>(la->targetNode());
 		if (!prs.Target)
@@ -538,19 +591,34 @@ static QuatM unitRotation()
 	return q;
 }
 
-bool lookAtMatrix(const Point3M &eye, const Point3M &target, float roll, const ScaleValueM &scale, Matrix3M &out)
+bool lookAtMatrix(const Point3M &eye, const Point3M &target, uint32 axis, bool flip, float roll, const ScaleValueM &scale, Matrix3M &out,
+    STransformGap::TKind &why)
 {
+	if (!lookAtEvaluates(axis, flip, roll, scale, why))
+		return false;
 	// The Z axis points from the target to the eye. The length is taken and divided by in double, as the program's
 	// arithmetic keeps it before it stores a float: in float the test scene's tilted light gets 0x3f3504f4 where the
 	// program has 0x3f3504f3.
 	const float d[3] = { eye.x - target.x, eye.y - target.y, eye.z - target.z };
 	const double len = sqrt((double)d[0] * d[0] + (double)d[1] * d[1] + (double)d[2] * d[2]);
 	if (len == 0.0)
+	{
+		why = STransformGap::LookAtDirection;
 		return false;
+	}
 	Point3M z;
 	z.x = (float)(d[0] / len);
 	z.y = (float)(d[1] / len);
 	z.z = (float)(d[2] / len);
+	// For a flipped axis the axes are made from the look turned around (Z from the eye toward the target): the rows of the
+	// probe P_lookat's flipped nodes are those of the unflipped ones with X and Z negated, and the signs of their zeros are
+	// those of axes made so, not of negated rows
+	if (flip)
+	{
+		z.x = -z.x;
+		z.y = -z.y;
+		z.z = -z.z;
+	}
 	// The X axis is level: the world's Z axis crossed with the Z axis (written out, so that the signs of the zeros are the
 	// program's: its target camera has X = (1, 0, -0)). Looking straight up or down, the program gives the world's X axis
 	// (the test scene's two target lights above their targets, the probe P_lookat's nodes straight above and below their
@@ -562,6 +630,12 @@ bool lookAtMatrix(const Point3M &eye, const Point3M &target, float roll, const S
 	Point3M x;
 	if (clen == 0.0)
 	{
+		// the probe looked straight up and down with the axis Z, not flipped, only
+		if (axis != 2 || flip)
+		{
+			why = STransformGap::LookAtAxisVertical;
+			return false;
+		}
 		x.x = 1.0f;
 		x.y = 0.0f;
 		x.z = 0.0f;
@@ -580,16 +654,23 @@ bool lookAtMatrix(const Point3M &eye, const Point3M &target, float roll, const S
 	y.x = (float)(yc[0] / ylen);
 	y.y = (float)(yc[1] / ylen);
 	y.z = (float)(yc[2] / ylen);
+	// The axis setting names the axis of the node that these axes' Z stands for: the rows of the node are (X, Y, Z) for the
+	// axis Z, (Z, Y, -X) for the axis X and (X, Z, -Y) for the axis Y, so that the negative side of the axis looks at the
+	// target (its positive side when flipped), bit for bit with the probe P_lookat's nodes of each setting
+	Point3M rows[3] = { x, y, z };
+	if (axis != 2)
+	{
+		const Point3M minus = { -rows[axis].x, -rows[axis].y, -rows[axis].z };
+		rows[axis] = z;
+		rows[2] = minus;
+	}
 	Matrix3M m = Matrix3M::identity();
-	m.m[0][0] = x.x;
-	m.m[0][1] = x.y;
-	m.m[0][2] = x.z;
-	m.m[1][0] = y.x;
-	m.m[1][1] = y.y;
-	m.m[1][2] = y.z;
-	m.m[2][0] = z.x;
-	m.m[2][1] = z.y;
-	m.m[2][2] = z.z;
+	for (int i = 0; i < 3; ++i)
+	{
+		m.m[i][0] = rows[i].x;
+		m.m[i][1] = rows[i].y;
+		m.m[i][2] = rows[i].z;
+	}
 	// the roll turns the node about its own Z axis (a rotation of its local frame: the roll before the look), X toward Y for a
 	// positive roll; the scale of the node comes first, as in a Position/Rotation/Scale controller: S * Rz * R, as the probe
 	// P_lookat's rolled and scaled nodes have it (Rz * S * R is 0.008 off on the one both rolled and scaled)
@@ -646,10 +727,11 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 			at.x = targetTM.m[3][0];
 			at.y = targetTM.m[3][1];
 			at.z = targetTM.m[3][2];
-			placed = lookAtMatrix(eye, at, prs.Roll, prs.Scale, world);
+			placed = lookAtMatrix(eye, at, prs.LookAtAxis, prs.LookAtFlip, prs.Roll, prs.Scale, world, gap.Kind);
 			if (!placed)
 			{
-				gap.Kind = STransformGap::LookAtDirection;
+				gap.AxisOrder = (sint32)prs.LookAtAxis;
+				gap.Index = prs.LookAtFlip ? 1 : 0;
 				gaps.push_back(gap);
 			}
 		}

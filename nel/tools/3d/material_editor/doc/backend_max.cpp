@@ -573,8 +573,14 @@ void CMaxBackend::CTransformGapMessages::transformGap(const MAXSCENE::STransform
 		remedy = "In 3ds Max, give its Look At controller a target node, or give the node a Position/Rotation/Scale controller.";
 		break;
 	case MAXSCENE::STransformGap::LookAtSettings:
+	case MAXSCENE::STransformGap::LookAtFlippedY:
+	case MAXSCENE::STransformGap::LookAtAxisRoll:
+	case MAXSCENE::STransformGap::LookAtAxisVertical:
 		remedy = "In 3ds Max, set the axis of its Look At controller to Z, not flipped (the -Z axis toward the target), as every Look At of the "
 		         "graphics folders is set.";
+		break;
+	case MAXSCENE::STransformGap::LookAtUpNode:
+		remedy = "In 3ds Max, set its Look At controller not to take its target as the up node.";
 		break;
 	case MAXSCENE::STransformGap::LookAtCycle:
 		remedy = "In 3ds Max, link the target so that its place does not follow the node.";

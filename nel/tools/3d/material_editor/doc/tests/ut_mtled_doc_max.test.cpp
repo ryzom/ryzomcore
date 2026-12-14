@@ -911,9 +911,9 @@ TEST_F(CUTMtledDocMaxCorpus, TheTextureAnimationOfTheMaterialOfALevelOfAMultiLod
 
 // What the editor's own reads of a .max scene (the places of the markers, the lights, the PACS primitives) do not read of a transform
 // is a message of the load, with what to do, and not a line on the standard error: the tape measure of an animation file (a Look At
-// node outside the biped) with the axis of its Look At controller made X, in a copy. With the target of the tape made a bone of the
-// biped instead, the tape is not placed through getNodeTM, which places no part of a biped (the target's place is the walk's): no
-// message says a bone of the biped is placed without its transform
+// node outside the biped) with the axis setting of its Look At controller made 3, which the reader does not know, in a copy. With the
+// target of the tape made a bone of the biped instead, the tape is not placed through getNodeTM, which places no part of a biped (the
+// target's place is the walk's): no message says a bone of the biped is placed without its transform
 TEST_F(CUTMtledDocMaxCorpus, TheGapsOfTheTransformsTheEditorReadsAreMessagesOfTheLoad)
 {
 	const char *animation = "stuff/fyros/agents/actors/female/animation/anims/fy_hof_a_strafdroite.max";
@@ -949,7 +949,7 @@ TEST_F(CUTMtledDocMaxCorpus, TheGapsOfTheTransformsTheEditorReadsAreMessagesOfTh
 		{
 			std::vector<uint8> *leaf = const_cast<std::vector<uint8> *>(lookAt->claimedLeaf(0x0100));
 			ASSERT_TRUE(leaf && leaf->size() == 4);
-			(*leaf)[0] = 0;
+			(*leaf)[0] = 3;
 		}
 		else
 		{
@@ -967,12 +967,12 @@ TEST_F(CUTMtledDocMaxCorpus, TheGapsOfTheTransformsTheEditorReadsAreMessagesOfTh
 	CSession session;
 	ASSERT_TRUE(init(session));
 	{
-		SCOPED_TRACE("the axis of the Look At controller made X");
+		SCOPED_TRACE("the axis setting of the Look At controller made 3");
 		CDocument *doc = session.open(QString::fromStdString(settings), OpenBlocking);
 		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
 		const std::vector<SProblem> tape = said(doc, tapeName);
 		ASSERT_EQ(1u, tape.size()) << "the gap of the Look At node is no message of the load";
-		EXPECT_TRUE(tape[0].Text.contains("its Look At controller turns its axis 0 (flip 0) toward the target")) << toUtf8(tape[0].Text);
+		EXPECT_TRUE(tape[0].Text.contains("its Look At controller has the axis setting 3, which is not read")) << toUtf8(tape[0].Text);
 		EXPECT_EQ(SeverityWarning, tape[0].Severity);
 		EXPECT_TRUE(tape[0].Remedy.contains("set the axis of its Look At controller to Z, not flipped")) << toUtf8(tape[0].Remedy);
 		EXPECT_EQ(fromUtf8(tapeName), tape[0].Node);

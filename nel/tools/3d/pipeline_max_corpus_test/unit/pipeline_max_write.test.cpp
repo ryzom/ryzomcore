@@ -65,6 +65,7 @@
 #include "../../pipeline_max/builtin/reference_target.h"
 #include "../../pipeline_max/builtin/control_keyframer.h"
 #include "../../pipeline_max/builtin/control_on_off.h"
+#include "../../pipeline_max/builtin/control_transform.h"
 #include "../../pipeline_max/builtin/std_uv_gen.h"
 #include "../../pipeline_max/builtin/nel_mtl.h"
 #include "../../pipeline_max/builtin/geom_object.h"
@@ -548,6 +549,83 @@ TEST(PipelineMaxWrite, OnOffController)
 	EXPECT_FALSE(b.stateAt(0, state));
 	EXPECT_FALSE(b.setStateAt0(true, err));
 	EXPECT_EQ(writeObject(b), broken);
+}
+
+namespace {
+
+/// The chunks of a Look At controller (without its references) as the probe P_lookat's file A_axes.max holds them: 0x2045 and
+/// 0x2047 of every reference maker, 0x7230 and 0x7231, the axis (0x0100), the target as the up node (0x0201), the empty chunk
+/// 0x0110 when the axis is flipped, then the chunks given
+TBytes lookAtObject(uint32 axis, bool flip, uint8 upNode, const TBytes &after)
+{
+	TBytes zero4(4, 0), k0, k1, c0, a, u;
+	put32(k0, 4);
+	put32(k0, 0);
+	put32(k1, 4);
+	put32(k1, 0xf);
+	put32(c0, 0x1c0);
+	put32(a, axis);
+	u.push_back(upNode);
+	std::vector<TBytes> parts;
+	parts.push_back(leaf(0x2045, zero4));
+	parts.push_back(cont(0x2047, { cont(0x2048, { leaf(0x2700, k0) }), cont(0x2049, { leaf(0x2700, k1) }), leaf(0x204a, TBytes()) }));
+	parts.push_back(leaf(0x7230, c0));
+	parts.push_back(leaf(0x7231, c0));
+	parts.push_back(leaf(0x0100, a));
+	parts.push_back(leaf(0x0201, u));
+	if (flip)
+		parts.push_back(leaf(0x0110, TBytes()));
+	parts.push_back(after);
+	return concat(parts);
+}
+
+} /* anonymous namespace */
+
+// The settings of a Look At controller for each setting the probe P_lookat gave one (the axis X, Y and Z, the flipped X and Z,
+// the target as the up node) are read, and the controller is written back byte for byte. A flip chunk that is not empty, an up
+// node setting other than 0 and 1, or a chunk of its own the class does not know after them leaves the settings unread, and the
+// bytes still come back. Before, the claim stopped at the flip chunk, which was left unread: a flipped axis read as unflipped.
+TEST(PipelineMaxWrite, LookAtSettings)
+{
+	struct SCase
+	{
+		const char *Node;
+		uint32 Axis;
+		bool Flip;
+		uint8 UpNode;
+	};
+	const SCase cases[] = { { "A_default", 2, false, 0 }, { "A_x", 0, false, 0 }, { "A_y", 1, false, 0 }, { "A_z", 2, false, 0 }, { "A_xFlip", 0, true, 0 },
+		{ "A_zFlip", 2, true, 0 }, { "A_upNode", 2, false, 1 } };
+	for (const SCase &c : cases)
+	{
+		const TBytes bytes = lookAtObject(c.Axis, c.Flip, c.UpNode, TBytes());
+		CControlLookAt la(nullptr);
+		readObject(la, bytes);
+		uint32 axis = 99;
+		bool flip = !c.Flip, upNode = c.UpNode == 0;
+		ASSERT_TRUE(la.axisSettings(axis, flip, upNode)) << c.Node;
+		EXPECT_EQ(axis, c.Axis) << c.Node;
+		EXPECT_EQ(flip, c.Flip) << c.Node;
+		EXPECT_EQ(upNode, c.UpNode != 0) << c.Node;
+		EXPECT_TRUE(la.orphanedChunks().empty()) << c.Node;
+		EXPECT_EQ(writeObject(la), bytes) << c.Node;
+	}
+	struct SUnknown
+	{
+		const char *What;
+		TBytes Bytes;
+	};
+	const SUnknown unknown[] = { { "a flip chunk with a byte", lookAtObject(2, false, 0, leaf(0x0110, TBytes(1, 0))) },
+		{ "the up node setting 2", lookAtObject(2, false, 2, TBytes()) }, { "a chunk of its own after the settings", lookAtObject(2, true, 0, leaf(0x0120, TBytes(4, 0))) } };
+	for (const SUnknown &u : unknown)
+	{
+		CControlLookAt la(nullptr);
+		readObject(la, u.Bytes);
+		uint32 axis = 0;
+		bool flip = false, upNode = false;
+		EXPECT_FALSE(la.axisSettings(axis, flip, upNode)) << u.What;
+		EXPECT_EQ(writeObject(la), u.Bytes) << u.What;
+	}
 }
 
 TEST(PipelineMaxWrite, PlacementValues)

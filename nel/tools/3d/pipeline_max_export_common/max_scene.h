@@ -124,8 +124,8 @@ struct STransformGap
 		Footsteps,
 		// The Look At controller has no target node: no rotation
 		LookAtTarget,
-		// The Look At controller has settings the reader does not evaluate (AxisOrder: its axis setting, -1 when the two
-		// settings are not stored as the reader knows them; Index: its flip setting): no rotation
+		// The Look At controller has settings the reader does not know (AxisOrder: its axis setting, other than 0, 1 and 2; -1
+		// when the settings are not stored as the reader knows them): no rotation
 		LookAtSettings,
 		// The target of the Look At controller (Target) is placed through the node itself: no rotation
 		LookAtCycle,
@@ -138,13 +138,25 @@ struct STransformGap
 		LookAtTargetBiped,
 		// In a walk: neither the target of the Look At controller (Target) nor its father is placed when the walk reads the
 		// node, the walk reaching them after it: no rotation
-		LookAtTargetLater
+		LookAtTargetLater,
+		// The Look At controller turns its Y axis toward the target, flipped: how its other axes turn then is not confirmed,
+		// no rotation
+		LookAtFlippedY,
+		// The Look At controller turns its X or Y axis, or its flipped Z or X axis, toward the target (AxisOrder: the axis,
+		// Index: 1 when flipped) and has a roll or a scale: in what order they come with the axis is not confirmed, no rotation
+		LookAtAxisRoll,
+		// The same axis settings, and the target straight above or below the node: how the node is turned about the axis
+		// toward the target then is not confirmed, no rotation
+		LookAtAxisVertical,
+		// The Look At controller takes its target as the up node: no rotation
+		LookAtUpNode
 	};
 
 	TKind Kind;
 	// The name of the node (set by localPRS)
 	std::string Node;
-	// A component: the part the XYZ controller drives (Position, Rotation or Scale) and the index of the component
+	// A component: the part the XYZ controller drives (Position, Rotation or Scale) and the index of the component; Index is
+	// also 1 for a flipped axis of a Look At controller (LookAtAxisRoll, LookAtAxisVertical)
 	TKind Part;
 	uint Index;
 	// The controller that was not read (a component: the XYZ controller, and the component's own controller below)
@@ -152,7 +164,8 @@ struct STransformGap
 	std::string ClassName;
 	NLMISC::CClassId ComponentClassId;
 	std::string ComponentClassName;
-	// The axis order of an Euler XYZ controller (EulerOrder), the axis setting of a Look At controller (LookAtSettings)
+	// The axis order of an Euler XYZ controller (EulerOrder), the axis setting of a Look At controller (LookAtSettings,
+	// LookAtAxisRoll, LookAtAxisVertical)
 	sint32 AxisOrder;
 	// The name of the target node of a Look At controller (LookAtCycle, LookAtDirection, LookAtTargetBiped, LookAtTargetLater)
 	std::string Target;
@@ -197,10 +210,14 @@ struct SLocalPRS
 	// and its target evaluates (lookAtMatrix)
 	bool LookAt;
 	// A Look At node: the node it looks at, the roll about the look axis (radians, the value of its roll controller in the
-	// mode, 0 where it is not read), and whether its rotation can be evaluated (a target, and the settings lookAtMatrix
-	// evaluates)
+	// mode, 0 where it is not read), the settings of the controller (CControlLookAt::axisSettings: the axis toward the
+	// target, whether it is flipped, whether the target is the up node), and whether its rotation can be evaluated (a target,
+	// and settings, a roll and a scale lookAtMatrix evaluates)
 	PIPELINE::MAX::BUILTIN::INode *Target;
 	float Roll;
+	uint32 LookAtAxis;
+	bool LookAtFlip;
+	bool LookAtUpNode;
 	bool LookAtRead;
 
 	SLocalPRS()
@@ -208,6 +225,9 @@ struct SLocalPRS
 	    , LookAt(false)
 	    , Target(nullptr)
 	    , Roll(0.0f)
+	    , LookAtAxis(2)
+	    , LookAtFlip(false)
+	    , LookAtUpNode(false)
 	    , LookAtRead(false)
 	{
 	}
@@ -218,21 +238,28 @@ struct SLocalPRS
 // identity of its part and is appended to gaps, with the name of the node: a transform controller of another class, a
 // controller of a part that is no key controller and no XYZ controller, a component of an XYZ controller that is no key
 // controller, an Euler XYZ with an axis order it does not know; of a Look At controller a roll controller that is no key
-// controller (roll 0), settings other than those lookAtMatrix evaluates, and no target (no rotation). The rotation of a
-// Look At node needs the places of the node and its target: getNodeTM and the skeleton walk evaluate it. A node without a
-// transform controller reads as the identity, without a gap.
+// controller (roll 0), settings, a roll or a scale lookAtMatrix does not evaluate, the target as the up node, and no target
+// (no rotation). The rotation of a Look At node needs the places of the node and its target: getNodeTM and the skeleton walk
+// evaluate it. A node without a transform controller reads as the identity, without a gap.
 void localPRS(PIPELINE::MAX::BUILTIN::INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STransformGap> &gaps);
 
-// The matrix of a Look At node, as the Look At controller of the modelling program makes it for the settings of every Look At
-// of the graphics folders (axis Z, not flipped: the controller of target cameras, lights and tape measures): the node at eye,
-// its -Z axis toward target, its X axis level (the world's Z axis crossed with its Z axis; the world's X axis when it looks
-// straight up or down), its Y axis Z crossed with X, turned about its Z axis by the roll (X toward Y), the scale of its scale
-// controller first: S * Rz * R for row vectors. The rotation and the scale of the father do not enter (the father places only
-// the eye). Confirmed by the program's matrices of the test scene's target camera and target lights and of the probe P_lookat
-// (rolled, scaled, under a turned and under a scaled father, straight up and down and near it, a tape measure): bit for bit
-// on every node without a father, a few float steps off under a father (the arithmetic of the program's evaluation there is
-// not known). False, out untouched, when the target is at the eye.
-bool lookAtMatrix(const MAXMATH::Point3M &eye, const MAXMATH::Point3M &target, float roll, const MAXMATH::ScaleValueM &scale, MAXMATH::Matrix3M &out);
+// The matrix of a Look At node, as the Look At controller of the modelling program makes it. For the settings of every Look
+// At of the graphics folders (axis Z, not flipped: the controller of target cameras, lights and tape measures): the node at
+// eye, its -Z axis toward target, its X axis level (the world's Z axis crossed with its Z axis; the world's X axis when it
+// looks straight up or down), its Y axis Z crossed with X, turned about its Z axis by the roll (X toward Y), the scale of its
+// scale controller first: S * Rz * R for row vectors. The rotation and the scale of the father do not enter (the father
+// places only the eye). Confirmed by the program's matrices of the test scene's target camera and target lights and of the
+// probe P_lookat (rolled, scaled, under a turned and under a scaled father, straight up and down and near it, a tape
+// measure): bit for bit on every node without a father, a few float steps off under a father (the arithmetic of the
+// program's evaluation there is not known).
+// The other axis settings (axis 0 X, 1 Y, 2 Z; flip: the positive side of the axis toward the target) as the probe found
+// them, bit for bit: the axes are made as above from the look turned around for a flipped axis, and the rows of the node
+// are, with Xb, Yb, Zb those axes, (Zb, Yb, -Xb) for the X axis and (Xb, Zb, -Yb) for the Y axis. Not evaluated (false,
+// out untouched, why the gap): the flipped Y axis (LookAtFlippedY), a roll or a scale with any setting but Z not flipped
+// (LookAtAxisRoll), such a setting looking straight up or down (LookAtAxisVertical), an axis setting other than 0, 1 and 2
+// (LookAtSettings), and a target at the eye (LookAtDirection).
+bool lookAtMatrix(const MAXMATH::Point3M &eye, const MAXMATH::Point3M &target, uint32 axis, bool flip, float roll, const MAXMATH::ScaleValueM &scale,
+    MAXMATH::Matrix3M &out, STransformGap::TKind &why);
 
 // The value of the controller of a part, in the mode, for the callers that hold the controller and no node. The gaps the
 // controller has are appended without a node name.

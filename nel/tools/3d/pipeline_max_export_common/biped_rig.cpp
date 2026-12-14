@@ -254,7 +254,7 @@ static bool readLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat 
 			const MAXMATH::Point3M e = { eye.x, eye.y, eye.z };
 			const MAXMATH::Point3M t = { target.x, target.y, target.z };
 			MAXMATH::Matrix3M world;
-			if (MAXSCENE::lookAtMatrix(e, t, prs.Roll, plainStretch(NLMISC::CVector(1, 1, 1)), world))
+			if (MAXSCENE::lookAtMatrix(e, t, prs.LookAtAxis, prs.LookAtFlip, prs.Roll, plainStretch(NLMISC::CVector(1, 1, 1)), world, gap.Kind))
 			{
 				NLMISC::CMatrix m;
 				MAXSCENE::convertMatrix(m, world);
@@ -265,7 +265,8 @@ static bool readLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat 
 			}
 			else
 			{
-				gap.Kind = MAXSCENE::STransformGap::LookAtDirection;
+				gap.AxisOrder = (sint32)prs.LookAtAxis;
+				gap.Index = prs.LookAtFlip ? 1 : 0;
 				found.push_back(gap);
 			}
 		}
