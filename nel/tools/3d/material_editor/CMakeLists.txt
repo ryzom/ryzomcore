@@ -18,6 +18,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   script_runner.h
   theme.cpp
   theme.h
+  ui/dependency_watcher.cpp
+  ui/dependency_watcher.h
   ui/edit_interfaces.cpp
   ui/edit_interfaces.h
   ui/lighting_controller.cpp
