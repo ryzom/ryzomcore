@@ -856,18 +856,19 @@ TEST(CUTMtledWindow, theEditorsSeveritiesTakeTheirOwnColoursInBothThemes)
 }
 
 /// The disk of Save and of Save All is the same picture at every size of the icon: the picture of a larger size, brought down
-/// to 16 pixels, is close to the one painted at 16 pixels (the parts of the disk keep their place and size in it).
+/// to 16 pixels, is close to the one painted at 16 pixels (the parts of the disk keep their place and size in it). The pictures
+/// are asked at a device pixel ratio of 1, whatever the screen of the test has: a size is a size in pixels then.
 TEST(CUTMtledWindow, theDiskOfSaveIsTheSamePictureAtEverySize)
 {
 	CWindowFixture fixture;
 	const std::pair<const char *, QIcon> icons[] = { { "Save", Icons::save() }, { "Save All", Icons::saveAll() } };
 	for (const auto &entry : icons)
 	{
-		const QImage small = entry.second.pixmap(16, 16).toImage().convertToFormat(QImage::Format_ARGB32);
+		const QImage small = entry.second.pixmap(QSize(16, 16), 1.0).toImage().convertToFormat(QImage::Format_ARGB32);
 		ASSERT_EQ(16, small.width()) << entry.first;
 		for (int size : { 20, 24, 32, 48 })
 		{
-			const QImage large = entry.second.pixmap(size, size).toImage();
+			const QImage large = entry.second.pixmap(QSize(size, size), 1.0).toImage();
 			ASSERT_EQ(size, large.width()) << entry.first << " at " << size;
 			const QImage down = large.scaled(16, 16, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_ARGB32);
 			qint64 sum = 0;

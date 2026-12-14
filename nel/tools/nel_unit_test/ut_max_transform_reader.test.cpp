@@ -737,7 +737,7 @@ TEST(CUTMaxTransformReader, ARolledLookAtTurnsAboutItsLookAxis)
 	cache.Sink = &sink;
 	const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(spot, cache);
 	const MAXMATH::Matrix3M targetTM = MAXSCENE::getNodeTM(prs.Target, cache);
-	expectLooksAt(tm, targetTM, prs.Roll, "Spot01");
+	expectLooksAt(tm, targetTM, prs.Roll, "Spot02");
 	EXPECT_EQ(tm.m[3][0], prs.Pos.x);
 	EXPECT_EQ(tm.m[3][1], prs.Pos.y);
 	EXPECT_EQ(tm.m[3][2], prs.Pos.z);
@@ -746,9 +746,10 @@ TEST(CUTMaxTransformReader, ARolledLookAtTurnsAboutItsLookAxis)
 }
 
 // A target spot of a ligo brick whose Look At scale mirrors it (-1, 1, 1, on an axis system turned about X) and whose roll
-// is 2.35 radians: the scale comes first, as in a Position/Rotation/Scale controller, so the node's matrix is mirrored (its
-// determinant -1) while its -Z axis still looks at the target (the order of the scale and the roll is unconfirmed; it
-// does not matter for a scale whose X and Y factors are equal). Before, the scale of a Look At node was left out.
+// is 2.35 radians: the scale is composed, so the node's matrix is mirrored (its determinant -1) while its -Z axis still looks
+// at the target. The reader puts the scale first, as in a Position/Rotation/Scale controller; this test does not tell the
+// order of the scale and the roll, which is unconfirmed: the mirror and the look axis hold whichever comes first. Before, the
+// scale of a Look At node was left out.
 TEST(CUTMaxTransformReader, AMirroredLookAtKeepsItsScale)
 {
 	std::string file, skip;
@@ -893,6 +894,8 @@ TEST(CUTMaxTransformReader, ALookAtCameraOfASkeletonLooksAtItsTargetInTheWalk)
 			target = &bones[i];
 	}
 	ASSERT_TRUE(camera && target);
+	ASSERT_GE(camera->FatherId, 0);
+	ASSERT_LT((size_t)camera->FatherId, bones.size());
 	ASSERT_EQ(bones[camera->FatherId].Name, "Bip01 Head");
 	EXPECT_TRUE(camera->Gaps.empty()) << MAXSCENE::transformGapText(camera->Gaps.front());
 	MAXSCENE::SLocalPRS prs;
