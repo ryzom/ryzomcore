@@ -90,6 +90,9 @@ def main():
     ap.add_argument("--only", default=None)
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.gt, args.graphics, args.workspace, args.bin = (
+        os.path.normpath(p) for p in (args.gt, args.graphics, args.workspace, args.bin))
 
     manifest_path = os.path.join(args.gt, "manifest.txt")
     if not os.path.isfile(manifest_path):

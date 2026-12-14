@@ -23,6 +23,10 @@ def main():
     ap.add_argument("--bin", default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
     ap.add_argument("--out", default=None, help="dir for the per-case diff txts (default: <folder>/diffs)")
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.folder, args.bin = os.path.normpath(args.folder), os.path.normpath(args.bin)
+    if args.out:
+        args.out = os.path.normpath(args.out)
 
     from biped_coverage import DECODED
     diffrig = os.path.join(args.bin, "pipeline_max_export_anim" + (".exe" if os.name == "nt" else ""))

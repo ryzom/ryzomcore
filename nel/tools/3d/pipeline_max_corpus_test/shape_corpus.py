@@ -48,7 +48,7 @@ def load_dirs(path):
 def resolve_ci(root, rel):
     rel = rel.replace("\\", "/")
     for cand in (rel.lower(), rel):
-        p = os.path.join(root, cand)
+        p = os.path.normpath(os.path.join(root, cand))  # the separators of the system, not the '/' of the workspace
         if os.path.isdir(p):
             return p
     return None
@@ -145,6 +145,9 @@ def main():
     ap.add_argument("--project", default=None, help="substring filter on the project")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.graphics, args.workspace, args.ref, args.bin, args.out = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin, args.out))
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
@@ -162,7 +165,7 @@ def main():
 
     corpus = enumerate_corpus(args.graphics, args.workspace)
     if args.only:
-        corpus = [c for c in corpus if args.only in c[1]]
+        corpus = [c for c in corpus if args.only.replace("/", os.sep) in c[1]]
     if args.project:
         corpus = [c for c in corpus if args.project in c[0]]
     if not corpus:

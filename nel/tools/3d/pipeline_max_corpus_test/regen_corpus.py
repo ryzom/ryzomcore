@@ -118,6 +118,8 @@ def main():
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.regen, args.bin = (os.path.normpath(p) for p in (args.regen, args.bin))
     if args.all:
         args.t12 = args.gt = True
     if not (args.t12 or args.gt):

@@ -86,6 +86,9 @@ def main():
     ap.add_argument("--ref", default=os.path.join(home, "pipeline_export/common/characters/anim_export"))
     ap.add_argument("-j", "--jobs", type=int, default=12)
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.bin, args.graphics, args.workspace, args.ref = (
+        os.path.normpath(p) for p in (args.bin, args.graphics, args.workspace, args.ref))
 
     export_bin = os.path.join(args.bin, "pipeline_max_export_anim" + EXE)
     if not os.path.isfile(export_bin):

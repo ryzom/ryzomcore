@@ -61,8 +61,10 @@ def main():
             bindir = args[1]; args = args[2:]
         else:
             print("unknown arg %s" % args[0]); return 2
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    graphics, bindir = os.path.normpath(graphics), os.path.normpath(bindir)
     gltf_bin = os.path.join(bindir, "pipeline_max_export_gltf" + shape_corpus.EXE)
-    max_path = os.path.join(graphics, FIXTURE)
+    max_path = os.path.normpath(os.path.join(graphics, FIXTURE))
     if not os.path.isfile(max_path):
         print("SKIP: corpus fixture not present")
         return SKIP_CODE

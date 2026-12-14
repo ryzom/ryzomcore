@@ -49,8 +49,8 @@ def parse_manifest(path):
 
 
 def main():
-    binpath = os.path.join(sys.argv[sys.argv.index("--bin") + 1] if "--bin" in sys.argv else DEF_BIN,
-                           "pipeline_max_export_ig" + EXE)
+    binpath = os.path.normpath(os.path.join(sys.argv[sys.argv.index("--bin") + 1] if "--bin" in sys.argv else DEF_BIN,
+                                            "pipeline_max_export_ig" + EXE))
     dataset = DEF_DATASET
     if not os.path.isfile(dataset):
         print("SKIP: ~/prim_mesh_dataset not present")

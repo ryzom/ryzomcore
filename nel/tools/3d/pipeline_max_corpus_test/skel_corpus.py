@@ -47,7 +47,7 @@ def enumerate_corpus(graphics_dir, workspace_dir):
         all_dirs += parse_workspace(os.path.join(workspace_dir, "common", group, "directories.py"))
     files = []
     for d in all_dirs:
-        full_dir = os.path.join(graphics_dir, d)
+        full_dir = os.path.normpath(os.path.join(graphics_dir, d))  # d is written with '/'
         if not os.path.isdir(full_dir):
             continue
         for name in sorted(os.listdir(full_dir)):
@@ -472,6 +472,11 @@ def main():
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.graphics, args.workspace, args.bin, args.ref_biped, args.ref_nonbiped = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin, args.ref_biped, args.ref_nonbiped))
+    if args.output:
+        args.output = os.path.normpath(args.output)
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):

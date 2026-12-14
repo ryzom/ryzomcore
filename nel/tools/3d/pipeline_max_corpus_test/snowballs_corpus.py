@@ -129,6 +129,10 @@ def main():
     ap.add_argument("--skip-lighting", action="store_true")
     ap.add_argument("--gate", action="store_true", help="exit non-zero on T1/T2 fail or zone export fail")
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.src, args.ref, args.out = (os.path.normpath(p) for p in (args.src, args.ref, args.out))
+    if args.bin_dir:
+        args.bin_dir = os.path.normpath(args.bin_dir)
 
     if not os.path.isdir(args.src) or not os.path.isdir(args.ref):
         print("SKIP: snowballs_source or snowballs_reference missing", file=sys.stderr)

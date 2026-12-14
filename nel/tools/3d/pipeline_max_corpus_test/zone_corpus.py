@@ -315,6 +315,9 @@ def main():
     ap.add_argument("--filter", default=None)
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.graphics, args.ref, args.bin, args.workdir = (
+        os.path.normpath(p) for p in (args.graphics, args.ref, args.bin, args.workdir))
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
@@ -335,7 +338,7 @@ def main():
 
     corpus = enumerate_corpus(args.graphics)
     if args.filter:
-        corpus = [(e, p) for e, p in corpus if args.filter in p]
+        corpus = [(e, p) for e, p in corpus if args.filter.replace("/", os.sep) in p]
     if not corpus:
         print("SKIP: no corpus files found")
         return SKIP_CODE

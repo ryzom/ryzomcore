@@ -58,7 +58,7 @@ def enumerate_corpus(graphics_dir, workspace_dir):
     for group in ANIM_PROJECTS:
         cfg = os.path.join(workspace_dir, "common", group, "directories.py")
         for d in parse_workspace_dirs(cfg, "AnimSourceDirectories"):
-            full_dir = os.path.join(graphics_dir, d)
+            full_dir = os.path.normpath(os.path.join(graphics_dir, d))  # d is written with '/'
             if not os.path.isdir(full_dir):
                 continue
             for name in sorted(os.listdir(full_dir)):
@@ -678,12 +678,16 @@ def main():
                          "just has a longer exposure window).")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.graphics, args.workspace, args.bin = (os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin))
+    if args.output:
+        args.output = os.path.normpath(args.output)
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
         args.t1 = True
-    args.ref_direct = [d for d in args.ref_direct if os.path.isdir(d)]
-    args.ref_optimized = [d for d in args.ref_optimized if os.path.isdir(d)]
+    args.ref_direct = [os.path.normpath(d) for d in args.ref_direct if os.path.isdir(d)]
+    args.ref_optimized = [os.path.normpath(d) for d in args.ref_optimized if os.path.isdir(d)]
 
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
         print(f"SKIP: asset checkouts not present ({args.graphics}, {args.workspace})")

@@ -82,6 +82,8 @@ def main():
 	if not args.graphics or not os.path.isdir(args.graphics):
 		print('SKIP: no graphics folder (set NEL_GRAPHICS_DIR)')
 		return SKIP_CODE
+	# the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+	args.graphics, args.bin, args.scratch = (os.path.normpath(p) for p in (args.graphics, args.bin, args.scratch))
 	exe = os.path.join(args.bin, 'pipeline_max_corpus_test')
 	if os.name == 'nt':
 		exe += '.exe'

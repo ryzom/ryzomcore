@@ -71,6 +71,9 @@ def main():
                     help="the tools expected to fail on files: <tool>:<path> per line, '#' comments (see tool_failures.py)")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.graphics, args.workspace, args.bin, args.out = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin, args.out))
     expected_fail = {}
     if args.expected_tool_failures:
         expected_fail, error = tool_failures.read(args.expected_tool_failures, [t for t, _ in TOOL_RC])
@@ -127,8 +130,8 @@ def main():
     zone_banks = {}
     zone_extra = []
     for (eco, path) in zone_corpus.enumerate_corpus(args.graphics):
-        zone_banks[path] = os.path.join(zone_corpus.DEF_REF,
-                                        "ecosystems", eco, "smallbank", eco + ".smallbank")
+        zone_banks[path] = os.path.normpath(os.path.join(zone_corpus.DEF_REF,
+                                                         "ecosystems", eco, "smallbank", eco + ".smallbank"))
         if path not in seen_paths:
             seen_paths.add(path)
             zone_extra.append(("zone/" + eco, path))
@@ -140,7 +143,7 @@ def main():
     swt_cfg = os.path.join(args.workspace, "common", "characters", "directories.py")
     if os.path.isfile(swt_cfg):
         for d in swt_corpus.parse_workspace_dirs(swt_cfg, "SwtSourceDirectories"):
-            full = os.path.join(args.graphics, d)
+            full = os.path.normpath(os.path.join(args.graphics, d))  # d is written with '/'
             if not os.path.isdir(full):
                 continue
             for name in sorted(os.listdir(full)):
@@ -198,14 +201,14 @@ def main():
             skel_extra.append(("skel", p))
     corpus = corpus + skel_extra
     if args.only:
-        corpus = [c for c in corpus if args.only in c[1]]
+        corpus = [c for c in corpus if args.only.replace("/", os.sep) in c[1]]
     if args.project:
         corpus = [c for c in corpus if args.project in c[0]]
     if not corpus:
         print("SKIP: no corpus files found")
         return SKIP_CODE
 
-    ps_paths = [d for d in (os.path.expanduser("~/pipeline_export/common/sfx/ps"),) if os.path.isdir(d)]
+    ps_paths = [d for d in (os.path.normpath(os.path.expanduser("~/pipeline_export/common/sfx/ps")),) if os.path.isdir(d)]
 
     os.makedirs(args.out, exist_ok=True)
 

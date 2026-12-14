@@ -54,6 +54,8 @@ def main():
     ap.add_argument("--workspace", default=os.path.join(home, "ryzomcore_leveldesign/workspace"))
     ap.add_argument("--sample", type=int, default=0, help="cap at N biped files (0 = all)")
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.bin, args.graphics, args.workspace = (os.path.normpath(p) for p in (args.bin, args.graphics, args.workspace))
 
     from anim_corpus import enumerate_corpus, is_biped, is_git_lfs_stub, EXE
     dump = os.path.join(args.bin, "pipeline_max_export_anim" + EXE)

@@ -37,11 +37,12 @@ def main():
     ap.add_argument("--graphics", default=shape_corpus.DEF_GRAPHICS)
     ap.add_argument("--bin", default=shape_corpus.DEF_BIN)
     args = ap.parse_args()
-    graphics = args.graphics
-    bindir = args.bin
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    graphics = os.path.normpath(args.graphics)
+    bindir = os.path.normpath(args.bin)
     gltf_bin = os.path.join(bindir, "pipeline_max_export_gltf" + shape_corpus.EXE)
     import_bin = os.path.join(bindir, "mesh_export" + shape_corpus.EXE)
-    max_path = os.path.join(graphics, FIXTURE)
+    max_path = os.path.normpath(os.path.join(graphics, FIXTURE))
     if not os.path.isfile(max_path):
         print("SKIP: corpus fixture not present")
         return SKIP_CODE

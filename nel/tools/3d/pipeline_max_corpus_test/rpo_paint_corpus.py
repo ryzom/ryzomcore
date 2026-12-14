@@ -64,6 +64,8 @@ def main():
     ap.add_argument("--filter", default=None)
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.graphics, args.snowballs, args.bin = (os.path.normpath(p) for p in (args.graphics, args.snowballs, args.bin))
 
     if not os.path.isdir(args.graphics):
         print("SKIP: no graphics workspace at %s" % args.graphics)
@@ -75,7 +77,7 @@ def main():
 
     files = enumerate_corpus([args.graphics, args.snowballs])
     if args.filter:
-        files = [f for f in files if args.filter in f]
+        files = [f for f in files if args.filter.replace("/", os.sep) in f]
     print("%d ole .max files" % len(files), flush=True)
     if not files:
         return SKIP_CODE

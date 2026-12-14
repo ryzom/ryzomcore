@@ -45,7 +45,7 @@ def load_dirs(path):
 def resolve_ci(root, rel):
     rel = rel.replace("\\", "/")
     for cand in (rel.lower(), rel):
-        p = os.path.join(root, cand)
+        p = os.path.normpath(os.path.join(root, cand))  # the separators of the system, not the '/' of the workspace
         if os.path.isdir(p):
             return p
     return None
@@ -346,6 +346,9 @@ def main():
     ap.add_argument("--max-lm-fail", type=int, default=0)
     ap.add_argument("--max-harness-error", type=int, default=0)
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.graphics, args.workspace, args.ref, args.bin, args.scratch = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin, args.scratch))
 
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
         print("SKIP: private asset checkouts not present")

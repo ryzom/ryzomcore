@@ -83,7 +83,9 @@ def main():
 	ap.add_argument('--scratch', required=True)
 	ap.add_argument('--graphics', default=os.environ.get('NEL_GRAPHICS_DIR', ''))
 	args = ap.parse_args()
-	graphics = args.graphics if args.graphics and os.path.isdir(args.graphics) else ''
+	# the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+	args.bin, args.scratch = os.path.normpath(args.bin), os.path.normpath(args.scratch)
+	graphics = os.path.normpath(args.graphics) if args.graphics and os.path.isdir(args.graphics) else ''
 
 	fails = []
 	ran = 0
@@ -91,7 +93,7 @@ def main():
 		name = '%s %s' % (tool, os.path.basename(rel))
 		if props:
 			name += ' (%s)' % ', '.join('%s %s %s' % p for p in props)
-		source = os.path.join(graphics, rel) if graphics else ''
+		source = os.path.normpath(os.path.join(graphics, rel)) if graphics else ''
 		if not source or not os.path.isfile(source):
 			print('skip %s: not in the graphics folder' % name)
 			continue

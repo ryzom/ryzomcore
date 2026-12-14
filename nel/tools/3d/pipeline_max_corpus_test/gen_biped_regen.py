@@ -172,6 +172,8 @@ def main():
     ap.add_argument("--bin", default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
     ap.add_argument("--out", default="biped_regen_max9.ms")
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.graphics, args.workspace, args.bin = (os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin))
 
     export_skel = os.path.join(args.bin, "pipeline_max_export_skel" + EXE)
     if not os.path.isfile(export_skel):

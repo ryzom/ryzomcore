@@ -51,6 +51,9 @@ def main():
     ap.add_argument("--bin", default=os.path.join(home, "ryzomcore/build/nel-pipeline/bin"))
     ap.add_argument("--ref", default=os.path.join(home, "pipeline_export/common/characters/swt"))
     args = ap.parse_args()
+    # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
+    args.graphics, args.workspace, args.bin, args.ref = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin, args.ref))
 
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
         print("SKIP: asset checkouts not present")
@@ -65,7 +68,7 @@ def main():
     files = []
     cfg = os.path.join(args.workspace, "common", "characters", "directories.py")
     for d in parse_workspace_dirs(cfg, "SwtSourceDirectories"):
-        full = os.path.join(args.graphics, d)
+        full = os.path.normpath(os.path.join(args.graphics, d))  # d is written with '/'
         if not os.path.isdir(full): continue
         for name in sorted(os.listdir(full)):
             if name.lower().endswith(".max"):
