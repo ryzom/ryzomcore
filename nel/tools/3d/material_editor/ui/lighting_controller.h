@@ -136,7 +136,7 @@ private:
 	QString m_FileMessage;
 	QString m_FileLimits;
 	QString m_DocumentPath;
-	/// Per model of this run: the lights switched off, by "<index>|<name>".
+	/// Per model of this run: the lights switched off, by "node <id>" (the light of a node), else by "<index>|<name>".
 	QHash<QString, QSet<QString>> m_FileOff;
 	/// The lights read per open model, kept while its document shows the same load (showing another open
 	/// model and coming back reads nothing again; a revert or a reload reads the new load's lights).

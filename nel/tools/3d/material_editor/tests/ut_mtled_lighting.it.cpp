@@ -38,6 +38,7 @@
 #include <QFileInfo>
 #include <QSettings>
 #include <QToolButton>
+#include <QUndoStack>
 
 #include "editor_settings.h"
 #include "integration_support.h"
@@ -1061,6 +1062,64 @@ TEST(CUTMtledLighting, maxFileLights)
 	EXPECT_TRUE(without == before);
 #endif
 }
+
+#ifdef NL_MTLED_WITH_MAX
+// A light of the file switched off in the Lighting panel stays off through the rename of its node, its undo and its redo: each
+// reads the lights of the file again, and the panel keeps the switch by the node of the light, not by its name
+TEST(CUTMtledLighting, aFileLightSwitchedOffStaysOffThroughTheRenameOfItsNode)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "stuff/generique/decors/constructions/gen_bt_atelier.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CLightingController *lighting = f.window()->lighting();
+	NLMTLDOC::CDocument *doc = f.document();
+	uint32 node = 0;
+	std::string id;
+	for (const SLight *light : lighting->lighting().lightsOf(LightSetFile))
+	{
+		if (!light->Decoded || light->SceneNode == 0 || !light->Enabled)
+			continue;
+		node = light->SceneNode;
+		id = light->Id;
+		break;
+	}
+	ASSERT_NE(0u, node) << "no light of the file is the light of a node";
+	ASSERT_TRUE(lighting->setLightEnabled(id, false));
+	// the switch of the light of the node: 1 off, 0 on, -1 no such light
+	const auto switched = [&]() {
+		for (const SLight *light : lighting->lighting().lightsOf(LightSetFile))
+			if (light->SceneNode == node)
+				return light->Enabled ? 0 : 1;
+		return -1;
+	};
+	const auto lights = [&]() { return lighting->lighting().lightsOf(LightSetFile).size(); };
+	const size_t count = lights();
+	EXPECT_EQ(1, switched());
+	ASSERT_TRUE(doc->renameSceneNode((NLMTLDOC::TSceneNodeId)node, "renamed_light", &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	ASSERT_EQ(count, lights());
+	EXPECT_EQ("renamed_light", doc->sceneNode((NLMTLDOC::TSceneNodeId)node)->Name.toStdString());
+	EXPECT_EQ(1, switched()) << "renamed";
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ(1, switched()) << "the rename undone";
+	doc->undoStack()->redo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	EXPECT_EQ(1, switched()) << "the rename done again";
+	// the other lights as they were: on
+	for (const SLight *light : lighting->lighting().lightsOf(LightSetFile))
+		if (light->SceneNode != node && light->Decoded)
+			EXPECT_TRUE(light->Enabled) << light->Name;
+	doc->undoStack()->undo();
+}
+#endif
 
 // ---------------------------------------------------------------------------------------------
 // The panel, the menu and the settings

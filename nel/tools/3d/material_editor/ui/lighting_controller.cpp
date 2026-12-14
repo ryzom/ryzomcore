@@ -40,8 +40,13 @@
 
 namespace {
 
+/// What the switch of a light of the file is kept by for its model, through the reads of its lights (a rename of a light and an
+/// edit of the properties of a light read them again, the reload of the file too): the node of the light, which keeps its id
+/// through a rename, its undo and its redo; for a light the decode names no node of, its place among the lights and its name
 QString switchKey(const SLight &light)
 {
+	if (light.SceneNode != 0)
+		return QString("node %1").arg(light.SceneNode);
 	return QString("%1|%2").arg(QString::fromStdString(light.Id), QString::fromStdString(light.Name));
 }
 
@@ -330,7 +335,7 @@ void CLightingController::setDocument(IEditorDocument *document)
 	}
 	SLighting next = m_Lighting;
 	next.setFileLights(lights);
-	// the switches of this run for the model, matched by place and name
+	// the switches of this run for the model, matched by node (switchKey)
 	const QSet<QString> off = m_FileOff.value(m_DocumentPath);
 	for (SLight &light : next.Lights)
 	{
