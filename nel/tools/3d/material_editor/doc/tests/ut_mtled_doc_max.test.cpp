@@ -27,7 +27,9 @@
  * <http://www.gnu.org/licenses/>.
  */
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QPointer>
 #include <QTimer>
 #include <QUndoStack>
@@ -51,11 +53,16 @@
 #include <nel/misc/path.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
+#include <nel/3d/particle_system.h>
+#include <nel/3d/particle_system_shape.h>
 #include <nel/3d/seg_remanence_shape.h>
+#include <nel/3d/texture_file.h>
 #include <nel/3d/water_shape.h>
 #include <nel/pipeline/asset_paths.h>
 
 #include "doc/document.h"
+#include "doc/particle_system.h"
+#include "doc/path_text.h"
 #include "doc/session.h"
 #include "doc/sidecar.h"
 
@@ -1102,6 +1109,68 @@ TEST_F(CUTMtledDocMaxCorpus, TheInstancesAreThoseOfTheInstanceGroupExport)
 		loadSaid += message.Text.contains(QString("Node '%1': its particle system names no .ps file").arg(system->Name)) ? 1 : 0;
 	EXPECT_EQ(1u, loadSaid);
 	session.close(doc);
+}
+
+// Every particle system of the graphics folder reads, its system is made as NeL makes the system of an instance, and every texture file
+// its particles hold is replaced by the one given for it: a shape made from the system again holds the replacements alone, which the
+// system NeL makes of that shape reads back (the view gives exactly the files of the project's path rules this way)
+TEST_F(CUTMtledDocMaxCorpus, EveryParticleSystemTakesTheTexturesGivenForItsFiles)
+{
+	const QStringList folders = particleFolders(QString::fromStdString(m_Graphics));
+	ASSERT_FALSE(folders.isEmpty());
+	uint systems = 0, textures = 0, groups = 0;
+	QStringList failed;
+	for (const QString &folder : folders)
+	{
+		for (const QFileInfo &info : QDir(folder).entryInfoList(QStringList() << "*.ps", QDir::Files, QDir::Name))
+		{
+			NLMISC::CSmartPtr<NL3D::IShape> shape;
+			QString error;
+			if (!readParticleShape(info.absoluteFilePath(), shape, error))
+			{
+				failed << error;
+				continue;
+			}
+			NL3D::CParticleSystemShape *source = static_cast<NL3D::CParticleSystemShape *>((NL3D::IShape *)shape);
+			std::unique_ptr<NL3D::CParticleSystem> system(instanciateParticleSystem(*source, error));
+			if (!system)
+			{
+				failed << info.absoluteFilePath() + ": " + error;
+				continue;
+			}
+			++systems;
+			SParticleNeeds before;
+			describeParticleSystem(*system, before);
+			uint replaced = 0;
+			replaceParticleTextures(*system, [&replaced](NL3D::CTextureFile &file) -> NL3D::ITexture * {
+				++replaced;
+				NL3D::CTextureFile *other = new NL3D::CTextureFile(file);
+				other->setFileName("replaced/" + file.getFileName());
+				return other;
+			});
+			std::unique_ptr<NL3D::CParticleSystemShape> made(particleShapeFrom(*source, *system));
+			std::unique_ptr<NL3D::CParticleSystem> again(instanciateParticleSystem(*made, error));
+			ASSERT_TRUE(again) << toUtf8(info.absoluteFilePath()) << ": " << toUtf8(error);
+			SParticleNeeds after;
+			describeParticleSystem(*again, after);
+			ASSERT_EQ(before.Textures.size(), after.Textures.size()) << toUtf8(info.absoluteFilePath());
+			for (size_t t = 0; t < after.Textures.size(); ++t)
+				EXPECT_EQ("replaced/" + before.Textures[t], after.Textures[t]) << toUtf8(info.absoluteFilePath());
+			EXPECT_GE(replaced, (uint)before.Textures.size());
+			EXPECT_EQ(before.Meshes, after.Meshes);
+			EXPECT_EQ(before.Sounds, after.Sounds);
+			textures += (uint)before.Textures.size();
+			groups += (uint)(replaced > before.Textures.size() ? 1 : 0);
+			// the default tracks of the shape stay
+			EXPECT_EQ(source->getDefaultTriggerTrack()->getDefaultValue(), made->getDefaultTriggerTrack()->getDefaultValue());
+			for (uint k = 0; k < 4; ++k)
+				EXPECT_EQ(source->getUserParamDefaultTrack(k)->getDefaultValue(), made->getUserParamDefaultTrack(k)->getDefaultValue());
+		}
+	}
+	EXPECT_TRUE(failed.isEmpty()) << toUtf8(failed.join("\n"));
+	EXPECT_GT(systems, 700u);
+	EXPECT_GT(textures, systems);
+	std::cout << systems << " particle systems, " << textures << " texture names" << std::endl;
 }
 
 // A PACS primitive whose parameters the PACS primitive export cannot read (one of them is no stored value, as a

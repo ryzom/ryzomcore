@@ -31,12 +31,12 @@
 #include <nel/misc/path.h>
 
 #include <QDir>
-#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
 
 #include "document.h"
+#include "particle_system.h"
 #include "scene_node.h"
 #include "session.h"
 #include "sidecar.h"
@@ -88,22 +88,6 @@ bool isLigoFile(const QString &file)
 	(void)file;
 	return false;
 #endif
-}
-
-/// The folders below the graphics folder's sfx that hold particle systems, for the instance group tool (it checks
-/// the shapes of the FX instances there).
-QStringList particleFolders(const QString &graphics)
-{
-	QStringList folders;
-	QDirIterator it(graphics + "/sfx", QStringList() << "*.ps", QDir::Files, QDirIterator::Subdirectories);
-	while (it.hasNext())
-	{
-		const QString folder = QFileInfo(it.next()).absolutePath();
-		if (!folders.contains(folder))
-			folders << folder;
-	}
-	folders.sort();
-	return folders;
 }
 
 SStepOutput output(const QString &staged, const QString &kind, const QStringList &extensions = QStringList())

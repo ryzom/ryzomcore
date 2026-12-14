@@ -24,6 +24,8 @@ SET(NL_MATERIAL_EDITOR_DOC_SOURCES
   panoply.h
   param_diff.cpp
   param_diff.h
+  particle_system.cpp
+  particle_system.h
   path_text.cpp
   path_text.h
   probe.cpp
