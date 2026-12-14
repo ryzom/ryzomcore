@@ -686,7 +686,12 @@ bool CDriverGL3::setDisplay(nlWindow wnd, const GfxMode &mode, bool show, bool r
 
 	_win = EmptyWindow;
 
+	// The mode asked for, but the window is a window until setMode gives it that mode: the driver makes its window as
+	// one, and the window of an application stays one. setScreenMode and setWindowStyle go by what the window is to
+	// change it: told it was fullscreen already, they left a fullscreen mode with the frame and size of a window, and
+	// the resizes of that window were not followed.
 	_CurrentMode = mode;
+	_CurrentMode.Windowed = true;
 
 	_WindowVisible = false;
 	_Resizable = resizeable;
