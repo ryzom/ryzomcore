@@ -76,6 +76,7 @@
 #include "../../../pipeline_max/max_document.h"
 #include "../../../pipeline_max/scene.h"
 #include "../../../pipeline_max/scene_class.h"
+#include "../../../pipeline_max/builtin/control_transform.h"
 #include "../../../pipeline_max/builtin/derived_object.h"
 #include "../../../pipeline_max/builtin/nel_objects.h"
 #include "../../../pipeline_max/builtin/node_impl.h"
@@ -901,6 +902,86 @@ TEST_F(CUTMtledDocMaxCorpus, TheTextureAnimationOfTheMaterialOfALevelOfAMultiLod
 	doc->undoStack()->undo();
 	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
 	EXPECT_FALSE(doc->sceneNode(second)->Export & ExportLod);
+}
+
+// What the editor's own reads of a .max scene (the places of the markers, the lights, the PACS primitives) do not read of a transform
+// is a message of the load, with what to do, and not a line on the standard error: the tape measure of an animation file (a Look At
+// node outside the biped) with the axis of its Look At controller made X, in a copy. With the target of the tape made a bone of the
+// biped instead, the tape is not placed through getNodeTM, which places no part of a biped (the target's place is the walk's): no
+// message says a bone of the biped is placed without its transform
+TEST_F(CUTMtledDocMaxCorpus, TheGapsOfTheTransformsTheEditorReadsAreMessagesOfTheLoad)
+{
+	const char *animation = "stuff/fyros/agents/actors/female/animation/anims/fy_hof_a_strafdroite.max";
+	CScratchDir scratch("doc_max_transform_gaps");
+	const std::string settings = scratch.dir() + "settings.max", target = scratch.dir() + "target.max";
+	std::string tapeName, boneName;
+	for (int copy = 0; copy < 2; ++copy)
+	{
+		PIPELINE::MAX::CMaxDocument file;
+		std::string err;
+		ASSERT_TRUE(file.load(m_Graphics + animation, err)) << err;
+		PIPELINE::MAX::BUILTIN::CNodeImpl *tape = nullptr, *bone = nullptr;
+		PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+		for (uint32 i = 0; i < container->storageObjectCount(); ++i)
+		{
+			PIPELINE::MAX::BUILTIN::CNodeImpl *node = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(container->getByStorageIndex(i));
+			if (!node)
+				continue;
+			if (!bone && PMAX_RIG::isBipedBoneNode(node))
+				bone = node;
+			bool biped = false;
+			for (PIPELINE::MAX::BUILTIN::INode *p = node; p && dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(p); p = p->parent())
+				biped = biped || PMAX_RIG::isBipedBoneNode(p) || PMAX_RIG::isBipedComNode(p);
+			if (!tape && !biped && dynamic_cast<PIPELINE::MAX::BUILTIN::CControlLookAt *>(node->getReference(0)))
+				tape = node;
+		}
+		ASSERT_TRUE(tape) << "no Look At node outside the biped";
+		ASSERT_TRUE(bone);
+		tapeName = ucstring(tape->userName()).toUtf8();
+		boneName = ucstring(bone->userName()).toUtf8();
+		PIPELINE::MAX::BUILTIN::CControlLookAt *lookAt = dynamic_cast<PIPELINE::MAX::BUILTIN::CControlLookAt *>(tape->getReference(0));
+		if (copy == 0)
+		{
+			std::vector<uint8> *leaf = const_cast<std::vector<uint8> *>(lookAt->claimedLeaf(0x0100));
+			ASSERT_TRUE(leaf && leaf->size() == 4);
+			(*leaf)[0] = 0;
+		}
+		else
+		{
+			lookAt->setReference(0, bone);
+		}
+		ASSERT_TRUE(file.saveCopy(copy == 0 ? settings : target, err)) << err;
+	}
+	const auto said = [](const CDocument *doc, const std::string &node) {
+		std::vector<SProblem> found;
+		for (const SProblem &message : doc->messages())
+			if (message.Text.startsWith(QString("The node '%1' is placed without part of its transform: ").arg(fromUtf8(node))))
+				found.push_back(message);
+		return found;
+	};
+	CSession session;
+	ASSERT_TRUE(init(session));
+	{
+		SCOPED_TRACE("the axis of the Look At controller made X");
+		CDocument *doc = session.open(QString::fromStdString(settings), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+		const std::vector<SProblem> tape = said(doc, tapeName);
+		ASSERT_EQ(1u, tape.size()) << "the gap of the Look At node is no message of the load";
+		EXPECT_TRUE(tape[0].Text.contains("its Look At controller turns its axis 0 (flip 0) toward the target")) << toUtf8(tape[0].Text);
+		EXPECT_EQ(SeverityWarning, tape[0].Severity);
+		EXPECT_TRUE(tape[0].Remedy.contains("set the axis of its Look At controller to Z, not flipped")) << toUtf8(tape[0].Remedy);
+		EXPECT_EQ(fromUtf8(tapeName), tape[0].Node);
+		session.close(doc);
+	}
+	{
+		SCOPED_TRACE("the target made a bone of the biped");
+		CDocument *doc = session.open(QString::fromStdString(target), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+		EXPECT_TRUE(said(doc, boneName).empty()) << "the tape is placed through getNodeTM, which does not place the bone it looks at: "
+		                                         << toUtf8(said(doc, boneName).front().Text);
+		EXPECT_TRUE(said(doc, tapeName).empty()) << toUtf8(said(doc, tapeName).front().Text);
+		session.close(doc);
+	}
 }
 
 TEST_F(CUTMtledDocMaxCorpus, ANodeIsHiddenInTheFileAsTheProgramShowsIt)

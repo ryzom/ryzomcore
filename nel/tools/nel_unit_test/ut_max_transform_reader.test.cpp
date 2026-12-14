@@ -309,6 +309,16 @@ TEST(CUTMaxTransformReader, EveryKindOfGapSaysWhatWasNotReadAndWhatWasUsed)
 	gap.ClassName = "Noise Float";
 	EXPECT_EQ(MAXSCENE::transformGapText(gap),
 	    "node 'Rock 01': the roll controller Noise Float (0x87a6df24, 0x00000000) of its Look At controller is not read; roll 0 used");
+	gap.Kind = MAXSCENE::STransformGap::LookAtTargetBiped;
+	EXPECT_EQ(MAXSCENE::transformGapText(gap),
+	    "node 'Rock 01': the target 'Rock 01.Target' of its Look At controller is a part of the biped that the skeleton walk places after this node, so its "
+	    "place is not known when the node is read; no rotation used. Give the node a target the walk places before it: a node linked under the node's "
+	    "own father, or under a node above it");
+	gap.Kind = MAXSCENE::STransformGap::LookAtTargetLater;
+	EXPECT_EQ(MAXSCENE::transformGapText(gap),
+	    "node 'Rock 01': neither the target 'Rock 01.Target' of its Look At controller nor its father is placed when the skeleton walk reads this node "
+	    "(the walk reaches them after it); no rotation used. Link the target under the node's own father, or under a node above it, which the walk "
+	    "places first");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -924,6 +934,74 @@ MAXMATH::Matrix3M rowsOf(const NLMISC::CMatrix &w)
 }
 
 } // namespace
+
+// The camera under Bip01 Head of a first-person animation file given, in the loaded scene only, a target the skeleton walk reaches
+// after it: a bone of the biped, which the biped reconstruction places (no position of its own does), and a node that is no part of
+// the biped and whose father is walked after the camera too. The walk does not turn the camera then, and its gap says why and what to
+// do, for the target it names. Before, the target bone was placed at its father's origin with a gap saying its controller was not
+// read, and a target neither walked nor with a walked father gave the rotation gap without a reason
+TEST(CUTMaxTransformReader, ALookAtTargetTheWalkReachesAfterTheNodeIsSaidWithWhy)
+{
+	std::string file, skip;
+	if (!graphicsFile("stuff/fyros/agents/actors/female/animation/anims/fy_hof_first_peche_loop.max", file, skip))
+		GTEST_SKIP() << skip;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+	std::vector<PMAX_RIG::Bone> bones;
+	ASSERT_TRUE(PMAX_RIG::walkSkeleton(*lm.Scene, *lm.Cd, bones));
+	PMAX_RIG::clearRigState();
+	size_t camera = bones.size();
+	for (size_t i = 0; i < bones.size(); ++i)
+		if (bones[i].Name == "Camera01")
+			camera = i;
+	ASSERT_LT(camera, bones.size());
+	INode *cameraNode = bones[camera].Node;
+	CControlLookAt *lookAt = dynamic_cast<CControlLookAt *>(cameraNode->getReference(0));
+	ASSERT_TRUE(lookAt);
+	// the targets: a bone of the biped, and a node of no part of it whose father is a bone, both walked after the camera
+	INode *bone = nullptr, *later = nullptr;
+	for (size_t i = camera + 1; i < bones.size(); ++i)
+	{
+		INode *n = bones[i].Node;
+		if (!bone && PMAX_RIG::isBipedBoneNode(n))
+			bone = n;
+		if (!later && !PMAX_RIG::isBipedBoneNode(n) && !PMAX_RIG::isBipedComNode(n) && bones[i].FatherId > (sint32)camera)
+			later = n;
+	}
+	ASSERT_TRUE(bone) << "no bone of the biped is walked after the camera";
+	ASSERT_TRUE(later) << "no node of no part of the biped, under a node walked after the camera, is walked after it";
+	const struct
+	{
+		INode *Target;
+		MAXSCENE::STransformGap::TKind Kind;
+		const char *Why;
+	} cases[] = { { bone, MAXSCENE::STransformGap::LookAtTargetBiped, "is a part of the biped that the skeleton walk places after this node" },
+		{ later, MAXSCENE::STransformGap::LookAtTargetLater, "nor its father is placed when the skeleton walk reads this node" } };
+	for (size_t c = 0; c < 2; ++c)
+	{
+		const std::string target = SCENELIB::nodeName(*cases[c].Target);
+		SCOPED_TRACE(target);
+		lookAt->setReference(0, cases[c].Target);
+		std::vector<PMAX_RIG::Bone> walked;
+		ASSERT_TRUE(PMAX_RIG::walkSkeleton(*lm.Scene, *lm.Cd, walked));
+		PMAX_RIG::clearRigState();
+		ASSERT_LT(camera, walked.size());
+		ASSERT_EQ(walked[camera].Node, cameraNode);
+		ASSERT_EQ(walked[camera].Gaps.size(), 1u) << MAXSCENE::transformGapText(walked[camera].Gaps.front());
+		const MAXSCENE::STransformGap &gap = walked[camera].Gaps[0];
+		EXPECT_EQ(gap.Kind, cases[c].Kind) << MAXSCENE::transformGapText(gap);
+		EXPECT_EQ(gap.Target, target);
+		const std::string text = MAXSCENE::transformGapText(gap);
+		EXPECT_NE(text.find("node 'Camera01': "), std::string::npos) << text;
+		EXPECT_NE(text.find(cases[c].Why), std::string::npos) << text;
+		EXPECT_NE(text.find("no rotation used. "), std::string::npos) << "the remedy: " << text;
+		// unturned: the rotation of its father
+		const NLMISC::CMatrix &w = walked[camera].WorldTM, &father = walked[walked[camera].FatherId].WorldTM;
+		EXPECT_LT((w.getI() - father.getI()).norm(), 1.0e-5f);
+		EXPECT_LT((w.getK() - father.getK()).norm(), 1.0e-5f);
+	}
+	freeLoaded(lm);
+}
 
 // The camera of a first-person animation file that hangs on the COM with a Look At controller, its target under the COM too
 // (the child of a COM the walk reads apart: its stored rotation in the world's frame, which the rotation toward the target is

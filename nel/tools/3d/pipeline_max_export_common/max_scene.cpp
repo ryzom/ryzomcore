@@ -430,6 +430,15 @@ std::string transformGapWhat(const STransformGap &gap)
 		return "the target '" + gap.Target + "' of its Look At controller is where the node is, so it gives no direction; no rotation used";
 	case STransformGap::LookAtRoll:
 		return NLMISC::toString("the roll controller %s (0x%08x, 0x%08x) of its Look At controller is not read; roll 0 used", gap.ClassName.c_str(), a, b);
+	case STransformGap::LookAtTargetBiped:
+		return "the target '" + gap.Target
+		    + "' of its Look At controller is a part of the biped that the skeleton walk places after this node, so its place is not known when the "
+		      "node is read; no rotation used. Give the node a target the walk places before it: a node linked under the node's own father, or under "
+		      "a node above it";
+	case STransformGap::LookAtTargetLater:
+		return "neither the target '" + gap.Target
+		    + "' of its Look At controller nor its father is placed when the skeleton walk reads this node (the walk reaches them after it); no "
+		      "rotation used. Link the target under the node's own father, or under a node above it, which the walk places first";
 	}
 	return std::string();
 }

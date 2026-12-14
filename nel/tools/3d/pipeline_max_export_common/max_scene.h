@@ -115,8 +115,9 @@ struct STransformGap
 		Component,
 		// The Euler XYZ rotation controller has an axis order the reader does not know
 		EulerOrder,
-		// The rotation of a Look At node follows its target node, which this reader does not place (a caller that reads
-		// the local transform alone: getLocalTransform without the walk's places)
+		// The rotation of a Look At node follows its target node, which this reader does not place: a caller that reads the
+		// local transform alone (getLocalTransform without the walk's places). A walk says why it cannot place the target
+		// (LookAtTargetBiped, LookAtTargetLater)
 		LookAtRotation,
 		// The transform of the footsteps node of a biped is not read: the converter places the node at its COM (said by the
 		// converter, which does not hand the node to the reader)
@@ -131,7 +132,13 @@ struct STransformGap
 		// The target of the Look At controller (Target) is where the node is: no direction, no rotation
 		LookAtDirection,
 		// The roll controller of the Look At controller is not a key controller, or holds no value: roll 0
-		LookAtRoll
+		LookAtRoll,
+		// In a walk: the target of the Look At controller (Target) is a part of the biped that the walk places after the node
+		// (by the biped reconstruction, which no position of the target's own gives): no rotation
+		LookAtTargetBiped,
+		// In a walk: neither the target of the Look At controller (Target) nor its father is placed when the walk reads the
+		// node, the walk reaching them after it: no rotation
+		LookAtTargetLater
 	};
 
 	TKind Kind;
@@ -147,7 +154,7 @@ struct STransformGap
 	std::string ComponentClassName;
 	// The axis order of an Euler XYZ controller (EulerOrder), the axis setting of a Look At controller (LookAtSettings)
 	sint32 AxisOrder;
-	// The name of the target node of a Look At controller (LookAtCycle, LookAtDirection)
+	// The name of the target node of a Look At controller (LookAtCycle, LookAtDirection, LookAtTargetBiped, LookAtTargetLater)
 	std::string Target;
 
 	STransformGap()

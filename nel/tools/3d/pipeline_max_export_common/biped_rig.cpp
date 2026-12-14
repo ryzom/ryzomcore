@@ -169,9 +169,11 @@ bool isBipedFootstepsNode(INode *node)
 
 // The place of the target of a Look At node in a walk: where the walk placed the target, else its position (stored value)
 // in the world of its father where the walk placed the father, or in the world of the scene for a target at the top of the
-// scene. False when the walk has placed neither the target nor its father. What the reader does not read of the target is
-// appended to gaps.
-static bool walkTargetPlace(INode *target, const SWalkPlaces &places, NLMISC::CVector &at, std::vector<MAXSCENE::STransformGap> &gaps)
+// scene. False when the walk has not placed the target and cannot place it from its father, with why in unplaced: a part of
+// the biped not walked yet (the biped reconstruction places it, no position of its own does), or neither the target nor its
+// father walked yet. What the reader does not read of the target is appended to gaps.
+static bool walkTargetPlace(INode *target, const SWalkPlaces &places, NLMISC::CVector &at, std::vector<MAXSCENE::STransformGap> &gaps,
+    MAXSCENE::STransformGap::TKind &unplaced)
 {
 	const std::vector<Bone> &bones = *places.Bones;
 	for (size_t i = 0; i < bones.size(); ++i)
@@ -182,6 +184,11 @@ static bool walkTargetPlace(INode *target, const SWalkPlaces &places, NLMISC::CV
 			return true;
 		}
 	}
+	if (isBipedBoneNode(target) || isBipedComNode(target) || isBipedFootstepsNode(target))
+	{
+		unplaced = MAXSCENE::STransformGap::LookAtTargetBiped;
+		return false;
+	}
 	INode *father = target->parent();
 	const bool top = !father || !dynamic_cast<CNodeImpl *>(father);
 	size_t fatherBone = bones.size();
@@ -189,7 +196,10 @@ static bool walkTargetPlace(INode *target, const SWalkPlaces &places, NLMISC::CV
 		if (bones[i].Node == father)
 			fatherBone = i;
 	if (!top && fatherBone == bones.size())
+	{
+		unplaced = MAXSCENE::STransformGap::LookAtTargetLater;
 		return false;
+	}
 	MAXSCENE::SLocalPRS prs;
 	MAXSCENE::localPRS(target, MAXSCENE::KeyValueStored, prs, gaps);
 	const NLMISC::CVector local(prs.Pos.x, prs.Pos.y, prs.Pos.z);
@@ -229,10 +239,12 @@ static bool readLocalTransform(INode *node, NLMISC::CVector &pos, NLMISC::CQuat 
 		gap.Node = ucstring(node->userName()).toUtf8();
 		gap.Target = ucstring(prs.Target->userName()).toUtf8();
 		NLMISC::CVector target;
-		if (!places || !walkTargetPlace(prs.Target, *places, target, found))
+		// the rotation toward a target this reading does not place: a reading of the local transform alone, or a walk that has
+		// not reached the target (it says why)
+		MAXSCENE::STransformGap::TKind unplaced = MAXSCENE::STransformGap::LookAtRotation;
+		if (!places || !walkTargetPlace(prs.Target, *places, target, found, unplaced))
 		{
-			// the rotation toward a target this reading does not place
-			gap.Kind = MAXSCENE::STransformGap::LookAtRotation;
+			gap.Kind = unplaced;
 			found.push_back(gap);
 		}
 		else

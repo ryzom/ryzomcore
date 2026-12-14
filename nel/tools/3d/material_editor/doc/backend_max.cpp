@@ -560,6 +560,51 @@ const uint32 s_UnresolvedXRef = 0x92aab38c;
 
 } // namespace
 
+void CMaxBackend::CTransformGapMessages::transformGap(const MAXSCENE::STransformGap &gap)
+{
+	const std::string what = MAXSCENE::transformGapWhat(gap);
+	if (!m_Said.insert(gap.Node + "\t" + what).second)
+		return;
+	QString remedy;
+	switch (gap.Kind)
+	{
+	case MAXSCENE::STransformGap::LookAtTarget:
+		remedy = "In 3ds Max, give its Look At controller a target node, or give the node a Position/Rotation/Scale controller.";
+		break;
+	case MAXSCENE::STransformGap::LookAtSettings:
+		remedy = "In 3ds Max, set the axis of its Look At controller to Z, not flipped (the -Z axis toward the target), as every Look At of the "
+		         "graphics folders is set.";
+		break;
+	case MAXSCENE::STransformGap::LookAtCycle:
+		remedy = "In 3ds Max, link the target so that its place does not follow the node.";
+		break;
+	case MAXSCENE::STransformGap::LookAtDirection:
+		remedy = "In 3ds Max, move the target away from the node.";
+		break;
+	case MAXSCENE::STransformGap::LookAtRoll:
+		remedy = "In 3ds Max, give the roll of its Look At controller a Bezier Float or Linear Float controller.";
+		break;
+	case MAXSCENE::STransformGap::Transform:
+	case MAXSCENE::STransformGap::Position:
+	case MAXSCENE::STransformGap::Rotation:
+	case MAXSCENE::STransformGap::Scale:
+	case MAXSCENE::STransformGap::Component:
+	case MAXSCENE::STransformGap::EulerOrder:
+		remedy = "In 3ds Max, give it a Position/Rotation/Scale controller of key controllers, Position XYZ, Euler XYZ or Scale XYZ.";
+		break;
+	default:
+		// (the texts of the gaps of a walk hold their remedy; getNodeTM gives none of them)
+		break;
+	}
+	SProblem problem(SeverityWarning, ProblemLoad,
+	    QString("The node '%1' is placed without part of its transform: %2. The view places it so, as the exports that place nodes by this "
+	            "matrix (instance groups, PACS primitives, lights) do.")
+	        .arg(fromUtf8(gap.Node), fromUtf8(what)),
+	    remedy);
+	problem.Node = fromUtf8(gap.Node);
+	Problems.push_back(problem);
+}
+
 void CMaxBackend::readSceneData()
 {
 	readFileLights();
@@ -607,6 +652,7 @@ void CMaxBackend::readFileLights()
 			nodeByHandle[handle] = SCENELIB::nodeName(*node);
 	}
 	SCENELIB::SNodeTMCache tmCache;
+	tmCache.Sink = &m_TransformGaps;
 	// the nodes of the scene by their objects (readSceneNodes)
 	std::map<const INode *, TSceneNodeId> idOf;
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
@@ -660,6 +706,7 @@ void CMaxBackend::readPacsPrimitives()
 	if (!m_Scene.Scene)
 		return;
 	SCENELIB::SNodeTMCache tmCache;
+	tmCache.Sink = &m_TransformGaps;
 	for (size_t i = 0; i < m_SceneNodeObjects.size(); ++i)
 	{
 		INode *node = m_SceneNodeObjects[i];
@@ -860,12 +907,13 @@ struct SPacsExport
 	INode *StopsOn = nullptr;
 };
 
-SPacsExport pacsExportOf(PIPELINE::MAX::CSceneClassContainer *container)
+SPacsExport pacsExportOf(PIPELINE::MAX::CSceneClassContainer *container, MAXSCENE::ITransformGapSink *gaps)
 {
 	SPacsExport pacs;
 	std::vector<INode *> nodes;
 	MAXSCENE::pacsPrimitiveNodes(container, nodes);
 	SCENELIB::SNodeTMCache tmCache;
+	tmCache.Sink = gaps;
 	for (INode *node : nodes)
 	{
 		pacs.Taken.insert(node);
@@ -923,23 +971,33 @@ QString pacsProblemOf(INode &node, const SPacsExport &pacs, QString &words)
 }
 
 /// Whether MAXSCENE::getNodeTM evaluates the place of a node: every transform controller from the node up to the root of
-/// the scene is a Position/Rotation/Scale or a Look At controller. False with the name of the node whose controller is
+/// the scene is a Position/Rotation/Scale or a Look At controller, and so is every one from the target of each Look At node on
+/// the way up to the root (the node turns toward the place of its target). False with the name of the node whose controller is
 /// another (a part of a biped, whose place is the skeleton walk's to read)
 bool nodePlaceRead(INode &node, std::string &at)
 {
 	std::set<INode *> seen;
-	for (INode *n = &node; n && seen.insert(n).second;)
+	std::vector<INode *> chains(1, &node);
+	while (!chains.empty())
 	{
-		PIPELINE::MAX::BUILTIN::CNodeImpl *impl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(n);
-		if (!impl)
-			break;
-		PIPELINE::MAX::BUILTIN::CReferenceMaker *tm = dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(impl->getReference(0));
-		if (!dynamic_cast<PIPELINE::MAX::BUILTIN::CControlPRS *>(tm) && !dynamic_cast<PIPELINE::MAX::BUILTIN::CControlLookAt *>(tm))
+		INode *n = chains.back();
+		chains.pop_back();
+		for (; n && seen.insert(n).second;)
 		{
-			at = SCENELIB::nodeName(*n);
-			return false;
+			PIPELINE::MAX::BUILTIN::CNodeImpl *impl = dynamic_cast<PIPELINE::MAX::BUILTIN::CNodeImpl *>(n);
+			if (!impl)
+				break;
+			PIPELINE::MAX::BUILTIN::CReferenceMaker *tm = dynamic_cast<PIPELINE::MAX::BUILTIN::CReferenceMaker *>(impl->getReference(0));
+			PIPELINE::MAX::BUILTIN::CControlLookAt *lookAt = dynamic_cast<PIPELINE::MAX::BUILTIN::CControlLookAt *>(tm);
+			if (!dynamic_cast<PIPELINE::MAX::BUILTIN::CControlPRS *>(tm) && !lookAt)
+			{
+				at = SCENELIB::nodeName(*n);
+				return false;
+			}
+			if (lookAt)
+				chains.push_back(dynamic_cast<INode *>(lookAt->targetNode()));
+			n = impl->parent();
 		}
-		n = impl->parent();
 	}
 	return true;
 }
@@ -1619,7 +1677,7 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out, const std::ve
 	std::map<const INode *, std::vector<const INode *>> lodListers;
 	lodRelations(nodes, lodOf, lodListers);
 	// what the PACS primitive export does with the primitives of the file
-	const SPacsExport pacs = pacsExportOf(container);
+	const SPacsExport pacs = pacsExportOf(container, &m_TransformGaps);
 	// the bone of the skeleton the skeleton export writes, of each node that is one (readSkeleton)
 	std::vector<sint32> boneOf(m_SceneNodeObjects.size(), -1);
 	for (size_t b = 0; b < m_SkeletonBones.size(); ++b)
@@ -1957,6 +2015,7 @@ void CMaxBackend::readSceneHelpers(const std::vector<NLSCENEPROPS::SNodeNameRefe
 	if (!m_Scene.Scene)
 		return;
 	SCENELIB::SNodeTMCache tmCache;
+	tmCache.Sink = &m_TransformGaps;
 	std::vector<sint32> boneOf(m_SceneNodeObjects.size(), -1);
 	for (size_t b = 0; b < m_SkeletonBones.size(); ++b)
 		if (m_SkeletonBones[b].Node != NoSceneNode && m_SkeletonBones[b].Node <= boneOf.size())
@@ -2252,6 +2311,7 @@ void CMaxBackend::readParticleSystems(SLoadResult &result)
 	// into the place, the rotation and the scale of the instance); a node the editor cannot place has no marker either and
 	// says why (describeSceneNodes)
 	SCENELIB::SNodeTMCache tmCache;
+	tmCache.Sink = &m_TransformGaps;
 	for (size_t i = 0; i < m_SceneNodeObjects.size() && i < m_ParticleFiles.size(); ++i)
 	{
 		INode *node = m_SceneNodeObjects[i];
@@ -2947,10 +3007,13 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	}
 	// the nodes of the scene, and what the window takes from the scene, read here under the shared build
 	const NLMISC::TTime nodesStart = NLMISC::CTime::getLocalTime();
+	m_TransformGaps = CTransformGapMessages();
 	readZones(result);
 	readSceneNodes(result, shapes);
 	m_SceneReadSeconds = (double)(heldEnd - sceneReadStart + NLMISC::CTime::getLocalTime() - nodesStart) / 1000.0;
 	readSceneData();
+	// what the reads of the editor did not read of the transforms of the nodes they place
+	result.Messages.insert(result.Messages.end(), m_TransformGaps.Problems.begin(), m_TransformGaps.Problems.end());
 	result.Ok = true;
 	return true;
 }

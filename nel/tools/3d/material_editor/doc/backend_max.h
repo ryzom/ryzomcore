@@ -401,6 +401,20 @@ private:
 	/// that make a node an instance of an instance group with another shape (readInstances). A rename can too, and a node whose
 	/// shape became a multi-LOD shape or no longer is, or that gives a shape now or no longer.
 	static bool markersFollow(const std::vector<TNodePropRef> &props);
+	/// What getNodeTM does not read of the transforms of the editor's own reads of the scene (the lights of the file, the PACS
+	/// primitives, the places of the markers and of the particle systems), as warnings of the load, once per node and gap, with
+	/// what to do: the sink of the
+	/// caches of those reads (their gaps go nowhere else). Emptied at the start of a load, said with it.
+	class CTransformGapMessages : public MAXSCENE::ITransformGapSink
+	{
+	public:
+		void transformGap(const MAXSCENE::STransformGap &gap) override;
+		std::vector<SProblem> Problems;
+
+	private:
+		std::set<std::string> m_Said;
+	};
+	CTransformGapMessages m_TransformGaps;
 	/// The skeleton the skeleton export writes (m_SkeletonBones, m_SkeletonRoot), by the walk that export calls
 	/// (PMAX_RIG::walkSkeleton), under the shared build: the load before the nodes are described, the reload of a save, and
 	/// a rebuild with a rename (the root is the node named Bip01).

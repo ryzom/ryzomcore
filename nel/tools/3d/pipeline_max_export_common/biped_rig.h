@@ -430,7 +430,8 @@ struct SWalkPlaces
 // position in its father's world) and the place of its target (where the walk placed it, else its position in the world of
 // its father where the walk placed that, or at the top of the scene). True when rot is such a rotation: it is in the frame
 // of the father, so the rule of the children of a COM (their stored rotation in the world's frame) does not apply to it. A
-// target the walk does not place gives the identity, said as a gap.
+// target the walk does not place gives the identity, said as a gap with why: a part of the biped the walk places after the
+// node (LookAtTargetBiped), or a target whose father it has not placed either (LookAtTargetLater).
 bool getLocalTransform(PIPELINE::MAX::BUILTIN::INode *node, NLMISC::CVector &pos, NLMISC::CQuat &rot, MAXMATH::ScaleValueM &scale,
     std::vector<MAXSCENE::STransformGap> *gaps, const SWalkPlaces &places);
 // Says what the reader did not read of the bones of a walk, once per node and controller (MAXSCENE::sayTransformGaps)
