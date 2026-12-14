@@ -437,6 +437,13 @@ public:
 	void sendChatTranslation( const TDataSetRow &receiver, const CChatTranslationMsg &translation );
 
 	/**
+	 * Queue the translation of one chat line for its audience: group the receivers by target
+	 * language (enabled, supported, not opted out), cap the distinct targets, one job per target.
+	 * The original line has already been sent unchanged by the caller.
+	 */
+	void queueChatTranslation( const TDataSetRow &sender, CChatGroup::TGroupType mode, TChanID dynChanID, const ucstring &content, const std::vector<TDataSetRow> &receivers );
+
+	/**
 	 * Send a custom emote chat message
 	 * \param sender is the id of the sender
 	 * \param receiver is the id of the receiver

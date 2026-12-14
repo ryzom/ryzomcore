@@ -18,6 +18,9 @@
 #define RY_CHAT_TRANSLATOR_H
 
 #include "nel/misc/types_nl.h"
+#include "nel/misc/entity_id.h"
+
+#include "game_share/base_types.h"
 
 #include <string>
 #include <vector>
@@ -33,11 +36,29 @@ struct CTranslationJob
 	std::string Text;
 	std::string TargetLang; // lower-case whitelist code
 
-	CTranslationJob() { }
+	// Matching and delivery context, filled by the chat hooks: the result carries them back
+	// unchanged so the client can attach the translation to its displayed line by hash.
+	TDataSetIndex CompressedIndex;
+	uint8 ChatMode;
+	NLMISC::CEntityId DynChatChanID;
+	uint64 TextHash;
+	std::vector<TDataSetRow> Receivers; // snapshot taken at enqueue time, one job per target language
+
+	CTranslationJob()
+	    : CompressedIndex(INVALID_DATASET_INDEX)
+	    , ChatMode(0)
+	    , DynChatChanID(NLMISC::CEntityId::Unknown)
+	    , TextHash(0)
+	{
+	}
 	CTranslationJob(const std::string &senderKey, const std::string &text, const std::string &targetLang)
 	    : SenderKey(senderKey)
 	    , Text(text)
 	    , TargetLang(targetLang)
+	    , CompressedIndex(INVALID_DATASET_INDEX)
+	    , ChatMode(0)
+	    , DynChatChanID(NLMISC::CEntityId::Unknown)
+	    , TextHash(0)
 	{
 	}
 };
@@ -80,10 +101,21 @@ struct CTranslationResult
 	std::string Error; // plain reason, no message text
 	uint64 ElapsedMs;
 
+	// carried back from the job for the delivery callback (see CTranslationJob)
+	TDataSetIndex CompressedIndex;
+	uint8 ChatMode;
+	NLMISC::CEntityId DynChatChanID;
+	uint64 TextHash;
+	std::vector<TDataSetRow> Receivers;
+
 	CTranslationResult()
 	    : Status(Failed)
 	    , Reason(None)
 	    , ElapsedMs(0)
+	    , CompressedIndex(INVALID_DATASET_INDEX)
+	    , ChatMode(0)
+	    , DynChatChanID(NLMISC::CEntityId::Unknown)
+	    , TextHash(0)
 	{
 	}
 };

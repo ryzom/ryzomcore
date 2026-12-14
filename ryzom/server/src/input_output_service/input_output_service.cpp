@@ -313,6 +313,28 @@ bool CInputOutputService::update()
 
 
 /*
+ * Chat translation delivery: one finished result becomes one STRING:CHAT_TRANSLATION per receiver.
+ */
+static void onChatTranslationResult(const CTranslationResult &result)
+{
+	if (result.Status != CTranslationResult::Ok || result.Receivers.empty())
+		return;
+
+	CChatTranslationMsg msg;
+	msg.CompressedIndex = result.CompressedIndex;
+	msg.ChatMode = result.ChatMode;
+	msg.TargetLanguage = result.TargetLang;
+	msg.SourceLanguage = result.SourceLanguage;
+	msg.DynChatChanID = result.DynChatChanID;
+	msg.TextHash = result.TextHash;
+	msg.Translated.fromUtf8(result.Text);
+
+	for (std::vector<TDataSetRow>::const_iterator it = result.Receivers.begin(); it != result.Receivers.end(); ++it)
+		IOS->getChatManager().sendChatTranslation(*it, msg);
+}
+
+
+/*
  * Initialisation 2
  */
 void	cbMirrorIsReady( CMirror *mirror )
@@ -390,6 +412,7 @@ void CInputOutputService::init()
 
 	// init the chat translator (worker thread; stays inert while the feature cvar is off)
 	CChatTranslator::init();
+	CChatTranslator::setResultCallback(&onChatTranslationResult);
 
 	// Init the XML message manager
 	const string pathXmlMsg = CPath::lookup( "msg.xml" );

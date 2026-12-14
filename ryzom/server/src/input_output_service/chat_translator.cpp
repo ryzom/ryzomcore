@@ -52,6 +52,7 @@ CVariable<uint32>	ChatTranslationMinLength("ios", "ChatTranslationMinLength", "S
 CVariable<uint32>	ChatTranslationMaxJobsPerSender("ios", "ChatTranslationMaxJobsPerSender", "Max queued or running jobs per sender, 0 is no limit", 2, 0, true);
 CVariable<uint32>	ChatTranslationMaxErrors("ios", "ChatTranslationMaxErrors", "Consecutive provider failures that open the breaker, 0 disables the breaker", 5, 0, true);
 CVariable<uint32>	ChatTranslationCooldownSec("ios", "ChatTranslationCooldownSec", "Breaker cooldown in seconds before the next probe", 30, 0, true);
+CVariable<uint32>	ChatTranslationMaxTargetLangs("ios", "ChatTranslationMaxTargetLangs", "Max distinct target languages translated for one line (most receivers win), 0 is no limit", 4, 0, true);
 // clang-format on
 
 // defined in server_share/chat_translation_provider.cpp
@@ -239,6 +240,11 @@ CTranslationResult processJob(const CTranslationJob &job, uint64 enqueueMs)
 	CTranslationResult result;
 	result.SenderKey = job.SenderKey;
 	result.TargetLang = job.TargetLang;
+	result.CompressedIndex = job.CompressedIndex;
+	result.ChatMode = job.ChatMode;
+	result.DynChatChanID = job.DynChatChanID;
+	result.TextHash = job.TextHash;
+	result.Receivers = job.Receivers;
 
 	const std::string target = normaliseTargetLang(job.TargetLang);
 	const std::string trimmed = trimText(job.Text);
