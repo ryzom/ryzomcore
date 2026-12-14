@@ -580,7 +580,8 @@ void CMaxBackend::CTransformGapMessages::transformGap(const MAXSCENE::STransform
 		         "graphics folders is set.";
 		break;
 	case MAXSCENE::STransformGap::LookAtUpNode:
-		remedy = "In 3ds Max, set its Look At controller not to take its target as the up node.";
+		remedy = "In 3ds Max, set its Look At controller not to take its target as the up node, or give it a target that is neither turned nor "
+		         "scaled.";
 		break;
 	case MAXSCENE::STransformGap::LookAtCycle:
 		remedy = "In 3ds Max, link the target so that its place does not follow the node.";

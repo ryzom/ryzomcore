@@ -320,7 +320,14 @@ TEST(CUTMaxTransformReader, EveryKindOfGapSaysWhatWasNotReadAndWhatWasUsed)
 	    "node 'Rock 01': its Look At controller turns its flipped Z axis toward the target, which is straight above or below the node (how the node "
 	    "is turned about that axis then is not confirmed); no rotation used");
 	gap.Kind = MAXSCENE::STransformGap::LookAtUpNode;
-	EXPECT_EQ(MAXSCENE::transformGapText(gap), "node 'Rock 01': its Look At controller takes its target as the up node, which is not read; no rotation used");
+	EXPECT_EQ(MAXSCENE::transformGapText(gap),
+	    "node 'Rock 01': its Look At controller takes its target as the up node and has no target (what up axis it takes then is not confirmed); no "
+	    "rotation used");
+	gap.Target = "Rock 01.Target";
+	EXPECT_EQ(MAXSCENE::transformGapText(gap),
+	    "node 'Rock 01': its Look At controller takes its target 'Rock 01.Target' as the up node, and the target is turned or scaled (whether the up "
+	    "axis then follows the target is not confirmed); no rotation used");
+	gap.Target.clear();
 	gap.Kind = MAXSCENE::STransformGap::LookAtDirection;
 	EXPECT_EQ(MAXSCENE::transformGapText(gap),
 	    "node 'Rock 01': its Look At controller has no target node, so it turns toward the origin, and the node is at the origin, so it gives no "
@@ -1068,6 +1075,65 @@ TEST(CUTMaxTransformReader, ALookAtWithoutATargetTurnsTowardTheOrigin)
 	freeLoaded(lm);
 }
 
+// A Look At controller that takes its target as the up node turns its node as without it where the target is neither turned nor
+// scaled, as the probe P_lookat's teapot A_upNode is turned (its target a Point): the test scene's target camera given the
+// setting, in the loaded scene only, is placed as the program placed it, without a gap. With a turned and scaled target
+// (dflt_box), whether the up axis follows the target is not confirmed, and without a target there is no node to take: both are
+// gaps, the camera placed by its position. Before, the setting was read as the flip of the axis, a gap.
+TEST(CUTMaxTransformReader, ALookAtThatTakesItsTargetAsTheUpNodeIsTurnedAsWithoutWhereTheTargetIsUnturned)
+{
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(PIPELINE_MAX_TEST_SCENE, lm)) << PIPELINE_MAX_TEST_SCENE << ": the test scene is not read";
+	INode *camera = findNode(lm, "cam_target");
+	INode *box = findNode(lm, "dflt_box");
+	ASSERT_TRUE(camera && box);
+	const uint32 programBits[12] = { 0x3f800000, 0x00000000, 0x80000000, 0x00000000, 0x3f0e00d5, 0x3f550140, 0x00000000, 0xbf550140, 0x3f0e00d5, 0x42860000,
+		0x42700000, 0x40000000 };
+	MAXMATH::Matrix3M placed = MAXMATH::Matrix3M::identity();
+	placed.m[3][0] = 67.0f;
+	placed.m[3][1] = 60.0f;
+	placed.m[3][2] = 2.0f;
+	{
+		CSplicedLookAt spliced(camera, lookAtChunks(2, false, 1));
+		CCollectedGaps sink;
+		MAXSCENE::SNodeTMCache cache;
+		cache.Sink = &sink;
+		ASSERT_TRUE(spliced.lookAt()->targetNode());
+		ASSERT_TRUE(MAXSCENE::lookAtUpNodeUnturned(MAXSCENE::getNodeTM(dynamic_cast<INode *>(spliced.lookAt()->targetNode()), cache)));
+		const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(camera, cache);
+		EXPECT_TRUE(sink.Gaps.empty()) << MAXSCENE::transformGapText(sink.Gaps.front());
+		EXPECT_EQ(matrixText(tm), matrixText(matrixOf(programBits)));
+	}
+	{
+		CSplicedLookAt spliced(camera, lookAtChunks(2, false, 1));
+		spliced.lookAt()->setReference(0, box);
+		CCollectedGaps sink;
+		MAXSCENE::SNodeTMCache cache;
+		cache.Sink = &sink;
+		ASSERT_FALSE(MAXSCENE::lookAtUpNodeUnturned(MAXSCENE::getNodeTM(box, cache)));
+		const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(camera, cache);
+		ASSERT_EQ(sink.Gaps.size(), 1u);
+		EXPECT_EQ(MAXSCENE::transformGapText(sink.Gaps[0]),
+		    "node 'cam_target': its Look At controller takes its target 'dflt_box' as the up node, and the target is turned or scaled (whether the up "
+		    "axis then follows the target is not confirmed); no rotation used");
+		EXPECT_EQ(matrixText(tm), matrixText(placed));
+	}
+	{
+		CSplicedLookAt spliced(camera, lookAtChunks(2, false, 1));
+		spliced.lookAt()->setReference(0, nullptr);
+		CCollectedGaps sink;
+		MAXSCENE::SNodeTMCache cache;
+		cache.Sink = &sink;
+		const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(camera, cache);
+		ASSERT_EQ(sink.Gaps.size(), 1u);
+		EXPECT_EQ(MAXSCENE::transformGapText(sink.Gaps[0]),
+		    "node 'cam_target': its Look At controller takes its target as the up node and has no target (what up axis it takes then is not confirmed); "
+		    "no rotation used");
+		EXPECT_EQ(matrixText(tm), matrixText(placed));
+	}
+	freeLoaded(lm);
+}
+
 // The settings of the Look At controller of the test scene's camera are those of every Look At of the graphics folders
 // (axis 2, not flipped, the target not the up node). With an axis setting the reader does not know (3), the node is placed by
 // its position and its scale (1 for this camera), and the gap says which setting it holds; the roll is not composed then.
@@ -1425,6 +1491,35 @@ TEST(CUTMaxTransformReader, ALookAtCameraOfASkeletonWithoutATargetIsSaidInTheWal
 		EXPECT_EQ(MAXSCENE::transformGapText(camera->Gaps[0]),
 		    "node 'Camera01': its Look At controller has no target node, so it turns toward the origin, and its father is not at the origin of the "
 		    "world (whether the origin of the world or that of its father is not confirmed); no rotation used");
+	}
+	freeLoaded(lm);
+}
+
+// The same camera taking its target as the up node, in the loaded scene only: the target hangs under Bip01 Head, so the walk places
+// it turned with the head, and the walk does not turn the camera (whether the up axis follows a turned target is not confirmed)
+// and says why, as getNodeTM does. Before, the setting was read as the flip of the axis.
+TEST(CUTMaxTransformReader, ALookAtCameraOfASkeletonThatTakesItsTurnedTargetAsTheUpNodeIsSaidInTheWalk)
+{
+	std::string file, skip;
+	if (!graphicsFile("stuff/fyros/agents/actors/female/animation/anims/fy_hof_first_peche_loop.max", file, skip))
+		GTEST_SKIP() << skip;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+	INode *cameraNode = findNode(lm, "Camera01");
+	ASSERT_TRUE(cameraNode);
+	{
+		CSplicedLookAt spliced(cameraNode, lookAtChunks(2, false, 1));
+		std::vector<PMAX_RIG::Bone> bones;
+		ASSERT_TRUE(PMAX_RIG::walkSkeleton(*lm.Scene, *lm.Cd, bones));
+		const PMAX_RIG::Bone *camera = nullptr;
+		for (size_t i = 0; i < bones.size(); ++i)
+			if (bones[i].Name == "Camera01")
+				camera = &bones[i];
+		ASSERT_TRUE(camera);
+		ASSERT_EQ(camera->Gaps.size(), 1u);
+		EXPECT_EQ(MAXSCENE::transformGapText(camera->Gaps[0]),
+		    "node 'Camera01': its Look At controller takes its target 'Camera01.Target' as the up node, and the target is turned or scaled (whether "
+		    "the up axis then follows the target is not confirmed); no rotation used");
 	}
 	freeLoaded(lm);
 }

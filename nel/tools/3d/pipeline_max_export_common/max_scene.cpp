@@ -448,7 +448,12 @@ std::string transformGapWhat(const STransformGap &gap)
 		                        "node is turned about that axis then is not confirmed); no rotation used",
 		    lookAtAxisName(gap).c_str());
 	case STransformGap::LookAtUpNode:
-		return "its Look At controller takes its target as the up node, which is not read; no rotation used";
+		if (gap.Target.empty())
+			return "its Look At controller takes its target as the up node and has no target (what up axis it takes then is not confirmed); no "
+			       "rotation used";
+		return "its Look At controller takes its target '" + gap.Target
+		    + "' as the up node, and the target is turned or scaled (whether the up axis then follows the target is not confirmed); no rotation "
+		      "used";
 	case STransformGap::LookAtCycle:
 		return "the target '" + gap.Target + "' of its Look At controller is placed through the node itself; no rotation used";
 	case STransformGap::LookAtDirection:
@@ -570,10 +575,9 @@ void localPRS(INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STran
 			STransformGap gap = makeGap(STransformGap::LookAtSettings, la);
 			gap.AxisOrder = (sint32)prs.LookAtAxis;
 			gap.Index = prs.LookAtFlip ? 1 : 0;
+			// (the target as the up node is evaluated by the callers, which place the target)
 			if (!lookAtEvaluates(prs.LookAtAxis, prs.LookAtFlip, prs.Roll, prs.Scale, gap.Kind))
 				gaps.push_back(gap);
-			else if (prs.LookAtUpNode)
-				gaps.push_back(makeGap(STransformGap::LookAtUpNode, la));
 			else
 				understood = true;
 		}
@@ -695,6 +699,15 @@ bool lookAtMatrix(const Point3M &eye, const Point3M &target, uint32 axis, bool f
 	return true;
 }
 
+bool lookAtUpNodeUnturned(const Matrix3M &targetTM)
+{
+	for (int i = 0; i < 3; ++i)
+		for (int j = 0; j < 3; ++j)
+			if (targetTM.m[i][j] != (i == j ? 1.0f : 0.0f))
+				return false;
+	return true;
+}
+
 Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 {
 	if (!node || node == cache.SceneRoot) return Matrix3M::identity();
@@ -735,9 +748,21 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 				gaps.push_back(gap);
 				aimed = false;
 			}
+			else if (prs.LookAtUpNode && !lookAtUpNodeUnturned(targetTM))
+			{
+				gap.Kind = STransformGap::LookAtUpNode;
+				gaps.push_back(gap);
+				aimed = false;
+			}
 			at.x = targetTM.m[3][0];
 			at.y = targetTM.m[3][1];
 			at.z = targetTM.m[3][2];
+		}
+		else if (prs.LookAtUpNode)
+		{
+			gap.Kind = STransformGap::LookAtUpNode;
+			gaps.push_back(gap);
+			aimed = false;
 		}
 		else if (parentTM.m[3][0] != 0.0f || parentTM.m[3][1] != 0.0f || parentTM.m[3][2] != 0.0f)
 		{

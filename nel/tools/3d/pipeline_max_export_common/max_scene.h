@@ -150,7 +150,8 @@ struct STransformGap
 		// The same axis settings, and the target straight above or below the node: how the node is turned about the axis
 		// toward the target then is not confirmed, no rotation
 		LookAtAxisVertical,
-		// The Look At controller takes its target as the up node: no rotation
+		// The Look At controller takes its target (Target) as the up node, and the target is turned or scaled, or it has none:
+		// what up axis it gives then is not confirmed, no rotation
 		LookAtUpNode
 	};
 
@@ -241,11 +242,13 @@ struct SLocalPRS
 // identity of its part and is appended to gaps, with the name of the node: a transform controller of another class, a
 // controller of a part that is no key controller and no XYZ controller, a component of an XYZ controller that is no key
 // controller, an Euler XYZ with an axis order it does not know; of a Look At controller a roll controller that is no key
-// controller (roll 0), settings, a roll or a scale lookAtMatrix does not evaluate, the target as the up node, and a target
-// that is not a node (no rotation). The rotation of a Look At node needs the places of the node and its target: getNodeTM and
-// the skeleton walk evaluate it, toward the origin of the world for a node without a target (as the probe P_lookat's nodes
-// without a target turn) where its father is at that origin, a gap otherwise (whether the origin of the world or that of
-// the father is not confirmed). A node without a transform controller reads as the identity, without a gap.
+// controller (roll 0), settings, a roll or a scale lookAtMatrix does not evaluate, and a target that is not a node (no
+// rotation). The rotation of a Look At node needs the places of the node and its target: getNodeTM and the skeleton walk
+// evaluate it, toward the origin of the world for a node without a target (as the probe P_lookat's nodes without a target
+// turn) where its father is at that origin, a gap otherwise (whether the origin of the world or that of the father is not
+// confirmed). With the target as the up node they evaluate it as without, where the target is neither turned nor scaled (as
+// the probe's node with an unturned target is placed), a gap otherwise (LookAtUpNode). A node without a transform controller
+// reads as the identity, without a gap.
 void localPRS(PIPELINE::MAX::BUILTIN::INode *node, TKeyValue keyValue, SLocalPRS &prs, std::vector<STransformGap> &gaps);
 
 // The matrix of a Look At node, as the Look At controller of the modelling program makes it. For the settings of every Look
@@ -265,6 +268,11 @@ void localPRS(PIPELINE::MAX::BUILTIN::INode *node, TKeyValue keyValue, SLocalPRS
 // (LookAtSettings), and a target at the eye (LookAtDirection).
 bool lookAtMatrix(const MAXMATH::Point3M &eye, const MAXMATH::Point3M &target, uint32 axis, bool flip, float roll, const MAXMATH::ScaleValueM &scale,
     MAXMATH::Matrix3M &out, STransformGap::TKind &why);
+
+// Whether the target of a Look At controller that takes it as the up node is neither turned nor scaled (the rows X, Y and Z of
+// its matrix those of the identity). The node is turned as without the up node then, as the probe P_lookat's node with such a
+// target is, bit for bit; for a turned or scaled target, whether the up axis follows the target is not confirmed (LookAtUpNode).
+bool lookAtUpNodeUnturned(const MAXMATH::Matrix3M &targetTM);
 
 // The value of the controller of a part, in the mode, for the callers that hold the controller and no node. The gaps the
 // controller has are appended without a node name.
@@ -299,7 +307,8 @@ struct SNodeTMCache
 // controller (composePRS) with its parent's world TM (Max Matrix3 order: local * parent),
 // recursively and memoized. Nodes that are not CNodeImpl (the scene root) return identity. A Look At node is placed by
 // lookAtMatrix: the eye its position in the frame of its father, the target where getNodeTM places the target node (the
-// origin of the world for a node without a target, under no father or a father at that origin); a Look At node whose
+// origin of the world for a node without a target, under no father or a father at that origin; with the target as the up
+// node, a target neither turned nor scaled); a Look At node whose
 // rotation cannot be evaluated is placed by its position and the scale of its scale controller, as a node without rotation
 // under its father (as the skeleton walk places such a node). What the transform controller of a node does not give is said
 // once per node and per controller (localPRS).
