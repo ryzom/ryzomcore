@@ -1210,8 +1210,8 @@ void CMaxBackend::describeZones(const SZoneRun &run, std::vector<SDocZone> &zone
 		}
 		else
 		{
-			// the patches as authored, where the node is (the export of a brick it mirrors, rotates or places
-			// elsewhere does not lie there)
+			// the patches as authored, where the node is (the export of a brick it mirrors or rotates has its patches and their
+			// tiles turned, and a brick of the transition scheme lies elsewhere)
 			std::string error;
 			if (!MAXZONE::buildAuthoredPatches(patch.Node, 0, doc.Patches, error))
 			{
@@ -1236,7 +1236,7 @@ void CMaxBackend::describeZones(const SZoneRun &run, std::vector<SDocZone> &zone
 			}
 			if (zone->Transformed)
 				what.Text += protocol == MAXZONE::LigoTransition ? QString(", which the export mirrors, rotates and moves onto the transition scheme; shown as authored")
-				                                                 : QString(", which the export mirrors or rotates as its zone properties say; shown as authored; the cells of its mask are not drawn");
+				                                                 : QString(", which the export mirrors or rotates as its zone properties say; shown as authored");
 		}
 		else if (patch.Frozen && protocol != MAXZONE::LigoNone)
 		{
@@ -1281,9 +1281,10 @@ void CMaxBackend::describeZones(const SZoneRun &run, std::vector<SDocZone> &zone
 		if (doc.Patches.empty())
 			what.Text += QString(", not shown");
 		what.Zone = zones.size();
-		// the cells the view draws of a brick of the ligo export: the cells of its mask where the brick lies as the patch is shown
-		// (a brick the export mirrors, rotates or moves is not where its patch is shown: its mask is of the brick as the export
-		// builds it), the cell it stands on of the transition scheme with its number
+		// the cells the view draws of a brick of the ligo export: the cells of its mask, the cell it stands on of the transition scheme
+		// with its number. The mask is in the cells of the scene where the patch is shown, also for a brick its zone properties mirror
+		// or rotate: the export takes the mask from the vertices of the patch where the node places them (or from the box of the zone
+		// it builds, whose vertices the mirror and the rotation, which turn the patches and their tiles, do not move)
 		if (zone && zone->Ligo && !doc.Patches.empty())
 		{
 			const float height = patchesMiddleHeight(doc.Patches);
@@ -1304,7 +1305,7 @@ void CMaxBackend::describeZones(const SZoneRun &run, std::vector<SDocZone> &zone
 					what.LigoCells = true;
 				}
 			}
-			else if (!zone->Transformed)
+			else
 			{
 				for (uint y = 0; y < zone->MaskHeight; ++y)
 				{

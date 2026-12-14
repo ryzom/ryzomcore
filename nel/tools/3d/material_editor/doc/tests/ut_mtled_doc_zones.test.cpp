@@ -64,6 +64,9 @@ namespace {
 #define ZONE_CITY "landscape/ligo/jungle/max/zonematerial-foret-20_village_c.max"
 #define ZONE_SPECIAL "landscape/ligo/jungle/max/zonespecial-fj_3az.max"
 #define ZONE_TRANSITION "landscape/ligo/jungle/max/zonetransition-foret-jungle-1.max"
+// the two bricks of the graphics folder that their zone properties mirror or rotate
+#define ZONE_TURNED "landscape/ligo/jungle/max/zonespecial-gp_15br.max"
+#define ZONE_TURNED_2 "landscape/ligo/jungle/max/zonespecial-gj_26cv.max"
 #define ZONE_DIRECT "landscape/water/datasreusable/ecume/testzone.max"
 
 class CUTMtledDocZones : public testing::Test
@@ -326,24 +329,32 @@ TEST_F(CUTMtledDocZones, TheTransitionSchemeIsTheOneThePatchesAreClassifiedBy)
 	EXPECT_EQ(9u, bricks.size());
 }
 
-// The cells of the ligo grid the view draws for a brick of the ligo export of an unturned patch are the cells of its mask, where
-// the patch is shown: the cells are 160 m squares from the origin of the scene that cover the patches, the patch node has the
-// marker, a frozen neighbour brick (which the export does not write) has none
+// The cells of the ligo grid the view draws for a brick of the ligo export are the cells of its mask, where the patch is shown:
+// the cells are 160 m squares from the origin of the scene that cover the patches, the patch node has the marker, a frozen
+// neighbour brick (which the export does not write) has none. A brick its zone properties mirror or rotate (the last two files)
+// is shown as authored, its tiles not turned, and has the cells of its mask all the same: the export turns the patches and their
+// tiles without moving their vertices, and takes the mask from the vertices where the node places them
 TEST_F(CUTMtledDocZones, TheCellsOfABrickAreTheCellsOfItsMaskWhereThePatchesAre)
 {
-	const char *files[] = { ZONE_PLAIN, ZONE_CITY, ZONE_SPECIAL };
+	const char *files[] = { ZONE_PLAIN, ZONE_CITY, ZONE_SPECIAL, ZONE_TURNED, ZONE_TURNED_2 };
 	for (const char *file : files)
 	{
 		CSession session;
 		CDocument *doc = open(session, file);
 		ASSERT_TRUE(doc) << file;
+		const bool turned = std::string(file) == ZONE_TURNED || std::string(file) == ZONE_TURNED_2;
 		int brick = -1;
 		for (size_t z = 0; z < doc->zones().size(); ++z)
 		{
 			const SSceneNode *n = doc->sceneNode(doc->zones()[z].SceneNode);
 			ASSERT_TRUE(n);
-			if (doc->zones()[z].Exported)
+			if (n->Export & ExportZone)
 			{
+				// (the zone a turned brick is shown with is its patch as authored, not the zone the export writes)
+				EXPECT_EQ(!turned, doc->zones()[z].Exported) << file;
+				if (turned)
+					EXPECT_TRUE(n->ExportText.contains("mirrors or rotates as its zone properties say; shown as authored")) << file << ": " << n->ExportText.toStdString();
+				EXPECT_FALSE(n->ExportText.contains("not drawn")) << file << ": " << n->ExportText.toStdString();
 				EXPECT_EQ(-1, brick) << file << ": one brick";
 				brick = (int)z;
 				EXPECT_TRUE(n->Helpers & SceneHelperLigo) << file;
@@ -398,23 +409,6 @@ TEST_F(CUTMtledDocZones, TheCellsOfABrickAreTheCellsOfItsMaskWhereThePatchesAre)
 			EXPECT_NEAR(0.5f * (height[0] + height[1]), cell.Z, 1e-3f) << file;
 		EXPECT_EQ(doc->ligoCells().size(), cells.size());
 	}
-}
-
-// A brick the export mirrors or rotates as its zone properties say is not where its patch is shown: the view draws no cells of
-// it, and its node says so
-TEST_F(CUTMtledDocZones, ATurnedBrickHasNoCellsDrawn)
-{
-	CSession session;
-	CDocument *doc = open(session, "landscape/ligo/jungle/max/zonespecial-gp_15br.max");
-	ASSERT_TRUE(doc);
-	ASSERT_EQ(1u, doc->zones().size());
-	EXPECT_FALSE(doc->zones()[0].Exported) << "the brick the export writes is not the patch as it is shown";
-	const SSceneNode *n = doc->sceneNode(doc->zones()[0].SceneNode);
-	ASSERT_TRUE(n);
-	EXPECT_TRUE(n->Export & ExportZone);
-	EXPECT_FALSE(n->Helpers & SceneHelperLigo);
-	EXPECT_TRUE(doc->ligoCells().empty());
-	EXPECT_TRUE(n->ExportText.contains("mirrors or rotates as its zone properties say; shown as authored; the cells of its mask are not drawn")) << n->ExportText.toStdString();
 }
 
 // A file of the transition scheme has the nine cells of the scheme, each with the number of its brick; a cell the export writes
