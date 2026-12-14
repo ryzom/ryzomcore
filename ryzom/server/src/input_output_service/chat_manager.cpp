@@ -47,9 +47,7 @@ using namespace std;
 using namespace NLMISC;
 using namespace NLNET;
 
-// defined in chat_translator.cpp
-extern CVariable<bool>	EnableChatTranslation;
-extern CVariable<uint32> ChatTranslationMaxTargetLangs;
+// translator cvars are declared in chat_translator.h
 
 
 void	logChatDirChanged(IVariable &var)
@@ -1896,11 +1894,16 @@ void CChatManager::queueChatTranslation( const TDataSetRow &sender, CChatGroup::
 
 	const uint64 hash = chatTextHash( content );
 	const std::string text = content.toUtf8();
+	const std::string senderKey = TheDataset.getEntityId(sender).toString();
+	std::string senderLanguage = "en";
+	if( CCharacterInfos *senderInfos = IOS->getCharInfos( TheDataset.getEntityId(sender) ) )
+		senderLanguage = SM->getLanguageCodeString( senderInfos->Language );
 	for( std::map<std::string, std::vector<TDataSetRow> >::const_iterator it = byTarget.begin(); it != byTarget.end(); ++it )
 	{
 		CTranslationJob job;
-		job.SenderKey = TheDataset.getEntityId(sender).toString();
+		job.SenderKey = senderKey;
 		job.Text = text;
+		job.SenderLanguage = senderLanguage;
 		job.TargetLang = it->first;
 		job.CompressedIndex = sender.getCompressedIndex();
 		job.ChatMode = (uint8)mode;

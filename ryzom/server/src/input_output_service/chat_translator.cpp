@@ -14,6 +14,7 @@
 
 #include "chat_translator.h"
 #include "chat_client.h"
+#include "server_share/chat_translation_cvars.h"
 
 #include "nel/misc/thread.h"
 #include "nel/misc/ucstring.h"
@@ -53,10 +54,7 @@ CVariable<uint32>	ChatTranslationMaxTargetLangs("ios", "ChatTranslationMaxTarget
 // clang-format on
 
 // defined in server_share/chat_translation_provider.cpp
-extern CVariable<std::string> ChatTranslationProvider;
-extern CVariable<std::string> ChatTranslationBaseUrl;
-extern CVariable<std::string> ChatTranslationModel;
-extern CVariable<std::string> ChatTranslationKeepFile;
+// provider cvars are declared in server_share/chat_translation_cvars.h (included above)
 
 namespace /* anonymous */ {
 
@@ -86,7 +84,7 @@ std::string toLowerAscii(const std::string &text)
 
 bool isSupportedTargetLang(const std::string &targetLang)
 {
-	return TRANSLATION::isSupportedLanguageCode(targetLang);
+	return isSupportedChatTranslationLanguage(targetLang);
 }
 
 std::string normaliseTargetLang(const std::string &targetLang)
@@ -158,7 +156,7 @@ TRANSLATION::IProvider *_TestProvider = 0;
 bool _TestProviderSet = false;
 bool _ProviderFromTest = false; // a test provider stays owned by the test
 bool _Initialised = false;
-std::atomic<bool> _StopWorker{false}; // written by release() on the main thread, read by the worker loop
+std::atomic<bool> _StopWorker { false }; // written by release() on the main thread, read by the worker loop
 IThread *_WorkerThread = 0;
 CChatTranslator::TResultCallback _ResultCallback = 0;
 
@@ -447,6 +445,12 @@ CTranslationResult processJob(const CTranslationJob &job, uint64 enqueueMs)
 		sourceLanguage = providerResult.SourceLanguage;
 	}
 
+	// Source fallback: a model that reports no source (one-line models) gets the sender's login
+	// language as effective source. The cache stores the reported source (possibly empty), so the
+	// fallback is applied per job here and identical texts from different senders cannot mix it.
+	if (sourceLanguage.empty())
+		sourceLanguage = isSupportedTargetLang(job.SenderLanguage) ? normaliseTargetLang(job.SenderLanguage) : "en";
+
 	std::string restored;
 	if (!restoreTranslationTags(maskedTranslation, tags, restored))
 	{
@@ -590,7 +594,7 @@ bool maskTranslationTags(const std::string &text, std::string &masked, std::vect
 	tags.clear();
 	try
 	{
-		const std::regex zone("\\{[^}]*\\}|https?://\\S+", std::regex::icase);
+		static const std::regex zone("\\{[^}]*\\}|https?://\\S+", std::regex::icase);
 		std::string::size_type pos = 0;
 		std::sregex_iterator it(text.begin(), text.end(), zone);
 		const std::sregex_iterator end;
@@ -605,7 +609,7 @@ bool maskTranslationTags(const std::string &text, std::string &masked, std::vect
 		masked.append(text, pos, std::string::npos);
 		return true;
 	}
-	catch (...)
+	catch (const std::regex_error &)
 	{
 		masked = text;
 		tags.clear();
@@ -618,7 +622,7 @@ bool restoreTranslationTags(const std::string &maskedTranslation, const std::vec
 	restored.clear();
 	try
 	{
-		const std::regex placeholder("__\\s*tag\\s*_?\\s*([0-9]+)\\s*__", std::regex::icase);
+		static const std::regex placeholder("__\\s*tag\\s*_?\\s*([0-9]+)\\s*__", std::regex::icase);
 		std::vector<uint32> used(tags.size(), 0);
 		std::string::size_type pos = 0;
 		std::sregex_iterator it(maskedTranslation.begin(), maskedTranslation.end(), placeholder);
@@ -642,7 +646,7 @@ bool restoreTranslationTags(const std::string &maskedTranslation, const std::vec
 		}
 		return true;
 	}
-	catch (...)
+	catch (const std::regex_error &)
 	{
 		return false;
 	}
@@ -650,9 +654,8 @@ bool restoreTranslationTags(const std::string &maskedTranslation, const std::vec
 
 bool hasForbiddenTranslationMarkup(const std::string &maskedTranslation)
 {
-	if (maskedTranslation.find('{') != std::string::npos || maskedTranslation.find('}') != std::string::npos)
-		return true;
-	return maskedTranslation.find("@{") != std::string::npos;
+	// the colour opener "@{" is covered by the '{' test; a bare '@' (names, addresses) is allowed
+	return maskedTranslation.find('{') != std::string::npos || maskedTranslation.find('}') != std::string::npos;
 }
 
 //-----------------------------------------------
@@ -670,21 +673,25 @@ CFakeProvider::CFakeProvider()
 
 void CFakeProvider::setDelayMs(uint32 delayMs)
 {
+	CAutoMutex<CMutex> lock(_Mutex);
 	_DelayMs = delayMs;
 }
 
 void CFakeProvider::setFailEvery(uint32 calls)
 {
+	CAutoMutex<CMutex> lock(_Mutex);
 	_FailEvery = calls;
 }
 
 void CFakeProvider::setSourceLanguage(const std::string &code)
 {
+	CAutoMutex<CMutex> lock(_Mutex);
 	_SourceLanguage = code;
 }
 
 void CFakeProvider::setTransformPrefix(const std::string &prefix)
 {
+	CAutoMutex<CMutex> lock(_Mutex);
 	_Prefix = prefix;
 }
 
@@ -713,13 +720,19 @@ bool CFakeProvider::init(std::string &error)
 TRANSLATION::CResult CFakeProvider::translate(const TRANSLATION::CRequest &request)
 {
 	bool fail = false;
+	uint32 delayMs = 0;
+	std::string sourceLanguage;
+	std::string prefix;
 	{
 		CAutoMutex<CMutex> lock(_Mutex);
 		++_Calls;
 		fail = _FailEvery != 0 && (_Calls % _FailEvery) == 0;
+		delayMs = _DelayMs;
+		sourceLanguage = _SourceLanguage;
+		prefix = _Prefix;
 	}
-	if (_DelayMs != 0)
-		nlSleep(_DelayMs);
+	if (delayMs != 0)
+		nlSleep(delayMs);
 
 	TRANSLATION::CResult result;
 	if (fail)
@@ -731,9 +744,9 @@ TRANSLATION::CResult CFakeProvider::translate(const TRANSLATION::CRequest &reque
 	}
 	result.Status = TRANSLATION::CResult::Ok;
 	result.Reason = TRANSLATION::CResult::None;
-	result.SourceLanguage = _SourceLanguage;
-	result.Text = _Prefix + request.Text;
-	result.ElapsedMs = _DelayMs;
+	result.SourceLanguage = sourceLanguage;
+	result.Text = prefix + request.Text;
+	result.ElapsedMs = delayMs;
 	return result;
 }
 
@@ -837,7 +850,9 @@ void CChatTranslator::release()
 	}
 	{
 		CAutoMutex<CMutex> lock(_ProviderMutex);
-		_Provider.reset(); // owned provider is deleted (and released by its destructor); a test provider is not
+		if (_Provider)
+			_Provider->release(); // explicit teardown per the interface; the destructor (owned case) releases again idempotently
+		_Provider.reset(); // owned provider is deleted here; a test provider stays owned by the test
 	}
 	_ProviderFromTest = false;
 	if (_TestProvider)
@@ -982,8 +997,19 @@ bool validateChatTranslationSettings(const CChatTranslationSettingsMsg &msg, con
 		target = trimText(currentTarget);
 		for (std::string::iterator it = target.begin(); it != target.end(); ++it)
 			*it = (char)std::tolower((unsigned char)*it);
+		out.TargetLanguage = isSupportedChatTranslationLanguage(target) ? target : "en";
 	}
-	out.TargetLanguage = TRANSLATION::isSupportedLanguageCode(target) ? target : "en";
+	else
+	{
+		// an explicit target outside the shared whitelist is refused, never silently rewritten:
+		// the client validates with the same helper, so this only catches hand-written clients
+		if (!isSupportedChatTranslationLanguage(target))
+		{
+			error = "unsupported target language";
+			return false;
+		}
+		out.TargetLanguage = target;
+	}
 
 	if (msg.OptOut.size() > 6)
 	{
@@ -1007,7 +1033,7 @@ bool validateChatTranslationSettings(const CChatTranslationSettingsMsg &msg, con
 			if ((unsigned char)code[j] >= 128)
 				ascii = false;
 		}
-		if (code.empty() || !ascii || !TRANSLATION::isSupportedLanguageCode(code))
+		if (code.empty() || !ascii || !isSupportedChatTranslationLanguage(code))
 			continue;
 		if (std::find(out.OptOut.begin(), out.OptOut.end(), code) == out.OptOut.end())
 			out.OptOut.push_back(code);

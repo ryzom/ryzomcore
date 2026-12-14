@@ -19,8 +19,6 @@
 #include "chat_client.h"
 #include "input_output_service.h"
 
-#include "server_share/chat_translation_provider.h"
-
 #include <cctype>
 
 
@@ -575,9 +573,9 @@ void CChatClient::initChatTranslationSettings(const std::string &loginLanguage)
 {
 	_TranslationEnabled = false;
 	std::string code = normaliseCode(loginLanguage);
-	if (!TRANSLATION::isSupportedLanguageCode(code) && code.size() > 2)
+	if (!isSupportedChatTranslationLanguage(code) && code.size() > 2)
 		code = code.substr(0, 2); // a locale form like fr_FR still seeds its language
-	_TranslationTargetLanguage = TRANSLATION::isSupportedLanguageCode(code) ? code : "en";
+	_TranslationTargetLanguage = isSupportedChatTranslationLanguage(code) ? code : "en";
 	_TranslationOptOut.clear();
 }
 

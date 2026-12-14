@@ -26,7 +26,13 @@
 #include <string>
 #include <vector>
 
+#include "nel/misc/variable.h"
+
 #include "server_share/chat_translation_provider.h"
+
+// Translator cvars defined in chat_translator.cpp (declared here for the IOS files that read them)
+extern NLMISC::CVariable<bool> EnableChatTranslation;
+extern NLMISC::CVariable<uint32> ChatTranslationMaxTargetLangs;
 
 /// One unit of translation work for CChatTranslator. Text is the original line in UTF-8 (unmasked;
 /// masking, cache and guards happen inside the translator). SenderKey is the fairness identity
@@ -36,6 +42,7 @@ struct CTranslationJob
 	std::string SenderKey;
 	std::string Text;
 	std::string TargetLang; // lower-case whitelist code
+	std::string SenderLanguage; // sender's login language code; fallback source when the model reports none
 
 	// Matching and delivery context, filled by the chat hooks: the result carries them back
 	// unchanged so the client can attach the translation to its displayed line by hash.

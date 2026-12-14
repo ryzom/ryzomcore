@@ -18,7 +18,6 @@
 #define RY_CHAT_TRANSLATION_PROVIDER_H
 
 #include "nel/misc/types_nl.h"
-#include "nel/misc/mutex.h"
 #include "nel/web/http_client_curl.h"
 
 #include <string>
@@ -142,10 +141,6 @@ class CCurlTransport : public CHttpTransport
 {
 public:
 	bool postJson(const std::string &url, const std::string &body, const std::vector<std::string> &headers, uint32 timeoutMs, std::string &response, std::string &error) NL_OVERRIDE;
-
-private:
-	NLWEB::CCurlHttpClient _Client; // stateful: one post at a time (worker vs. translateDirect)
-	NLMISC::CMutex _Mutex;
 };
 
 /**
@@ -191,7 +186,7 @@ bool isSupportedLanguageCode(const std::string &code);
 /// Parses the two-line model answer ("DE\n<translation>" / "UNKNOWN\n...") into result:
 /// Ok with SourceLanguage/Text, or Skipped with Undetected/Unparsed/Empty. Anything that is not
 /// exactly a code line first is Unparsed; the text is never repaired, quoted or guessed at.
-bool parseTranslationContent(const std::string &content, CResult &result);
+void parseTranslationContent(const std::string &content, CResult &result);
 
 } // namespace TRANSLATION
 

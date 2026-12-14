@@ -254,6 +254,11 @@ public :
 	 */
 	void processChatTranslationString( NLMISC::CBitMemStream& bms);
 
+	/// Removes the display-only tokens `{no_bubble}` (first occurrence) and `{break}` (all) from a
+	/// chat content string, exactly as displayChat does for the rendered line. One helper so the
+	/// original-line and translation paths cannot drift apart.
+	void stripChatDisplayTokens(std::string &text);
+
 	/// How a translation is shown: 0 = replace the content, 1 = append it, 2 = translation only (client cvar)
 	uint32 getTranslationDisplayMode() const;
 

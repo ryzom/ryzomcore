@@ -20,6 +20,7 @@
 #include <gtest/gtest.h>
 
 #include "nel/misc/types_nl.h"
+#include "nel/misc/mem_stream.h"
 #include "nel/misc/variable.h"
 
 #include <algorithm>
@@ -29,20 +30,14 @@
 #include <vector>
 
 #include "server_share/chat_translation_provider.h"
+#include "server_share/chat_translation_cvars.h"
 #include "chat_translator.h"
 #include "chat_client.h"
 #include "game_share/chat_translation.h"
 
 using namespace TRANSLATION;
 
-extern NLMISC::CVariable<std::string> ChatTranslationBaseUrl;
-extern NLMISC::CVariable<std::string> ChatTranslationModel;
-extern NLMISC::CVariable<std::string> ChatTranslationApiKey;
-extern NLMISC::CVariable<std::string> ChatTranslationExtraHeader;
-extern NLMISC::CVariable<std::string> ChatTranslationKeepFile;
-extern NLMISC::CVariable<uint32> ChatTranslationTimeoutMs;
-
-extern NLMISC::CVariable<std::string> ChatTranslationProvider;
+// provider cvars are declared in server_share/chat_translation_cvars.h (included above)
 extern NLMISC::CVariable<bool> EnableChatTranslation;
 extern NLMISC::CVariable<uint32> ChatTranslationQueueSize;
 extern NLMISC::CVariable<uint32> ChatTranslationMaxQueueAgeMs;
@@ -106,7 +101,7 @@ bool hasHeader(const CFakeTransport &transport, const std::string &header)
 TEST(ChatTranslationParser, ValidTwoLineAnswer)
 {
 	CResult result;
-	EXPECT_TRUE(parseTranslationContent("DE\nComo se dice loot en espanol?", result));
+	parseTranslationContent("DE\nComo se dice loot en espanol?", result);
 	EXPECT_EQ(result.Status, CResult::Ok);
 	EXPECT_EQ(result.Reason, CResult::None);
 	EXPECT_EQ(result.SourceLanguage, "de");
@@ -116,7 +111,7 @@ TEST(ChatTranslationParser, ValidTwoLineAnswer)
 TEST(ChatTranslationParser, CrlfAndTrailingNewline)
 {
 	CResult result;
-	EXPECT_TRUE(parseTranslationContent("JA\r\nmixed line\r\n", result));
+	parseTranslationContent("JA\r\nmixed line\r\n", result);
 	EXPECT_EQ(result.Status, CResult::Ok);
 	EXPECT_EQ(result.SourceLanguage, "ja");
 	EXPECT_EQ(result.Text, "mixed line");
@@ -125,7 +120,7 @@ TEST(ChatTranslationParser, CrlfAndTrailingNewline)
 TEST(ChatTranslationParser, UnknownIsUndetected)
 {
 	CResult result;
-	EXPECT_TRUE(parseTranslationContent("UNKNOWN\nlol", result));
+	parseTranslationContent("UNKNOWN\nlol", result);
 	EXPECT_EQ(result.Status, CResult::Skipped);
 	EXPECT_EQ(result.Reason, CResult::Undetected);
 }
@@ -133,7 +128,7 @@ TEST(ChatTranslationParser, UnknownIsUndetected)
 TEST(ChatTranslationParser, FillerIsUnparsed)
 {
 	CResult result;
-	EXPECT_TRUE(parseTranslationContent("Sure! Here is the translation:\nHola", result));
+	parseTranslationContent("Sure! Here is the translation:\nHola", result);
 	EXPECT_EQ(result.Status, CResult::Skipped);
 	EXPECT_EQ(result.Reason, CResult::Unparsed);
 }
@@ -141,7 +136,7 @@ TEST(ChatTranslationParser, FillerIsUnparsed)
 TEST(ChatTranslationParser, QuoteIsUnparsed)
 {
 	CResult result;
-	EXPECT_TRUE(parseTranslationContent("\"Wie geht es?\"", result));
+	parseTranslationContent("\"Wie geht es?\"", result);
 	EXPECT_EQ(result.Status, CResult::Skipped);
 	EXPECT_EQ(result.Reason, CResult::Unparsed);
 }
@@ -149,7 +144,7 @@ TEST(ChatTranslationParser, QuoteIsUnparsed)
 TEST(ChatTranslationParser, CodeWithoutTextIsEmpty)
 {
 	CResult result;
-	EXPECT_TRUE(parseTranslationContent("FR\n", result));
+	parseTranslationContent("FR\n", result);
 	EXPECT_EQ(result.Status, CResult::Skipped);
 	EXPECT_EQ(result.Reason, CResult::Empty);
 	EXPECT_EQ(result.SourceLanguage, "fr");
@@ -158,7 +153,21 @@ TEST(ChatTranslationParser, CodeWithoutTextIsEmpty)
 TEST(ChatTranslationParser, LowerCaseCodeIsUnparsed)
 {
 	CResult result;
-	EXPECT_TRUE(parseTranslationContent("de\nHola", result));
+	parseTranslationContent("de\nHola", result);
+	EXPECT_EQ(result.Status, CResult::Skipped);
+	EXPECT_EQ(result.Reason, CResult::Unparsed);
+}
+
+TEST(ChatTranslationParser, MultiLineAnswerIsUnparsed)
+{
+	// the contract is exactly two lines; a remark appended as a third line must not become
+	// part of a chat line (the client widget only knows {break} as line-break token)
+	CResult result;
+	parseTranslationContent("DE\nHola\nmundo", result);
+	EXPECT_EQ(result.Status, CResult::Skipped);
+	EXPECT_EQ(result.Reason, CResult::Unparsed);
+
+	parseTranslationContent("DE\nHola\r\nmundo", result);
 	EXPECT_EQ(result.Status, CResult::Skipped);
 	EXPECT_EQ(result.Reason, CResult::Unparsed);
 }
@@ -408,7 +417,7 @@ TEST(ChatTranslationSettings, ValidMessageIsNormalised)
 	EXPECT_EQ(out.OptOut[0], "en");
 }
 
-TEST(ChatTranslationSettings, EmptyTargetKeepsCurrentBadTargetBecomesEn)
+TEST(ChatTranslationSettings, EmptyTargetKeepsCurrent)
 {
 	CChatTranslationSettingsMsg msg;
 	CChatTranslationSettingsState out;
@@ -417,10 +426,36 @@ TEST(ChatTranslationSettings, EmptyTargetKeepsCurrentBadTargetBecomesEn)
 	msg.TargetLanguage = "";
 	ASSERT_TRUE(validateChatTranslationSettings(msg, "de", out, error));
 	EXPECT_EQ(out.TargetLanguage, "de");
+}
 
-	msg.TargetLanguage = "xx";
-	ASSERT_TRUE(validateChatTranslationSettings(msg, "de", out, error));
-	EXPECT_EQ(out.TargetLanguage, "en");
+TEST(ChatTranslationSettings, UnsupportedTargetIsRefused)
+{
+	// explicit unsupported targets are refused, never silently rewritten to en:
+	// the client validates against the same game_share whitelist before sending
+	CChatTranslationSettingsMsg msg;
+	CChatTranslationSettingsState out;
+	std::string error;
+
+	msg.TargetLanguage = "it";
+	EXPECT_FALSE(validateChatTranslationSettings(msg, "de", out, error));
+	EXPECT_FALSE(error.empty());
+}
+
+TEST(ChatTranslationSettings, HostileStringLengthIsBoundedByStream)
+{
+	// A hand-written client can declare an absurd string length. NeL's bit stream refuses it
+	// (length past stream size) before allocating; our handler catches that exception.
+	NLMISC::CMemStream out;
+	bool enabled = true;
+	out.serial(enabled);
+	uint32 hugeLength = 0xFFFFFF;
+	out.serial(hugeLength);
+
+	NLMISC::CMemStream in(true);
+	in.fill(out.buffer(), out.length());
+
+	CChatTranslationSettingsMsg msg;
+	EXPECT_THROW(in.serial(msg), NLMISC::Exception);
 }
 
 TEST(ChatTranslationSettings, TooManyOrTooLongOptOutRefuses)
@@ -597,6 +632,41 @@ TEST(ChatTranslator, SameLanguageIsSkipped)
 	CTranslatorScope scope;
 	scope.Fake.setSourceLanguage("en");
 	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "Hello there", "en")));
+	ASSERT_TRUE(scope.waitResults(1));
+	EXPECT_EQ(g_Results[0].Status, CTranslationResult::Skipped);
+	EXPECT_EQ(g_Results[0].Reason, CTranslationResult::SameLanguage);
+}
+
+TEST(ChatTranslator, MissingSourceFallsBackToSenderLanguage)
+{
+	CTranslatorScope scope;
+	scope.Fake.setSourceLanguage(""); // one-line model: reports no source
+
+	CTranslationJob job("bob", "Hallo Welt", "en");
+	job.SenderLanguage = "fr";
+	ASSERT_TRUE(CChatTranslator::enqueue(job));
+	ASSERT_TRUE(scope.waitResults(1));
+	EXPECT_EQ(g_Results[0].Status, CTranslationResult::Ok);
+	EXPECT_EQ(g_Results[0].SourceLanguage, "fr");
+
+	// same masked text, different sender: cache hit, fallback applied per job, no new provider call
+	CTranslationJob job2("alice", "Hallo Welt", "en");
+	job2.SenderLanguage = "de";
+	ASSERT_TRUE(CChatTranslator::enqueue(job2));
+	ASSERT_TRUE(scope.waitResults(2));
+	EXPECT_EQ(g_Results[1].Status, CTranslationResult::Ok);
+	EXPECT_EQ(g_Results[1].SourceLanguage, "de");
+	EXPECT_EQ(scope.Fake.callCount(), 1u);
+}
+
+TEST(ChatTranslator, FallbackSourceEqualTargetSkips)
+{
+	CTranslatorScope scope;
+	scope.Fake.setSourceLanguage("");
+
+	CTranslationJob job("bob", "Hello there", "en");
+	job.SenderLanguage = "en";
+	ASSERT_TRUE(CChatTranslator::enqueue(job));
 	ASSERT_TRUE(scope.waitResults(1));
 	EXPECT_EQ(g_Results[0].Status, CTranslationResult::Skipped);
 	EXPECT_EQ(g_Results[0].Reason, CTranslationResult::SameLanguage);

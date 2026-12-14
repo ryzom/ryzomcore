@@ -54,6 +54,7 @@
 #include "game_share/player_visual_properties.h"
 #include "game_share/generic_xml_msg_mngr.h"
 #include "game_share/chat_group.h"
+#include "game_share/chat_translation.h"
 #include "game_share/visual_slot_manager.h"
 #include "game_share/mode_and_behaviour.h"
 #include "game_share/brick_types.h"
@@ -234,16 +235,11 @@ static std::string translationCodeToken(const std::string &token)
 	return code;
 }
 
-// true when the (lower-case) code is one of the client's languages
+// true when the (lower-case) code is a supported chat-translation language. This is the same
+// game_share whitelist the server validates against, so client and server cannot disagree.
 static bool isKnownLanguageCode(const std::string &code)
 {
-	const std::vector<std::string> &codes = CI18N::getLanguageCodes();
-	for (std::vector<std::string>::const_iterator it = codes.begin(); it != codes.end(); ++it)
-	{
-		if (*it == code)
-			return true;
-	}
-	return false;
+	return isSupportedChatTranslationLanguage(code);
 }
 
 NLMISC_COMMAND(translation, "Chat translation on/off, target language and opt-out languages (server answers with the stored state)", "[status|on|off|lang <code>|ignore <codes|none>]")

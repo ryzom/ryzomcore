@@ -18,6 +18,9 @@
 #include "stdpch.h"
 
 #include "chat_translation_provider.h"
+#include "chat_translation_cvars.h"
+
+#include "game_share/chat_translation.h"
 
 #include "nel/misc/json.h"
 #include "nel/misc/variable.h"
@@ -43,7 +46,7 @@ CVariable<std::string>	ChatTranslationModel("ios", "ChatTranslationModel", "Mode
 CVariable<std::string>	ChatTranslationApiKey("ios", "ChatTranslationApiKey", "Bearer token for the local endpoint, empty for none", "", 0, true);
 CVariable<std::string>	ChatTranslationExtraHeader("ios", "ChatTranslationExtraHeader", "One extra HTTP header line for a reverse proxy, e.g. X-Internal: 1", "", 0, true);
 CVariable<std::string>	ChatTranslationKeepFile("ios", "ChatTranslationKeepFile", "File with one never-translate proper noun per line, loaded at provider init (empty: built-in list only)", "", 0, true);
-CVariable<uint32>		ChatTranslationTimeoutMs("ios", "ChatTranslationTimeoutMs", "Timeout of one provider request in ms", 2000, 0, true);
+CVariable<uint32>		ChatTranslationTimeoutMs("ios", "ChatTranslationTimeoutMs", "Timeout of one provider request in ms (connect and receive timeouts separately, worst case about twice this)", 2000, 0, true);
 // clang-format on
 
 namespace TRANSLATION {
@@ -260,12 +263,11 @@ CHttpTransport::~CHttpTransport()
 
 bool CCurlTransport::postJson(const std::string &url, const std::string &body, const std::vector<std::string> &headers, uint32 timeoutMs, std::string &response, std::string &error)
 {
-	CAutoMutex<CMutex> lock(_Mutex); // the single _Client is connect-per-call state, never concurrent
 	response.clear();
 	error.clear();
-	_Client.disconnect();
+	NLWEB::CCurlHttpClient client; // per call: no shared state, worker and translateDirect run in parallel safely
 
-	if (!_Client.connect(url))
+	if (!client.connect(url))
 	{
 		error = "curl init failed";
 		return false;
@@ -279,29 +281,29 @@ bool CCurlTransport::postJson(const std::string &url, const std::string &body, c
 		connectSeconds = std::max<uint32>(1, timeoutMs / 1000);
 		requestSeconds = std::max<uint32>(1, (timeoutMs + 999) / 1000);
 	}
-	_Client.setTimeout((uint)connectSeconds, (uint)requestSeconds);
-	_Client.setMaxReceiveSize(s_MaxResponseBytes);
+	client.setTimeout((uint)connectSeconds, (uint)requestSeconds);
+	client.setMaxReceiveSize(s_MaxResponseBytes);
 
 	for (std::vector<std::string>::const_iterator it = headers.begin(); it != headers.end(); ++it)
 	{
-		if (!_Client.addHeader(*it))
+		if (!client.addHeader(*it))
 		{
 			error = "invalid HTTP header";
-			_Client.disconnect();
+			client.disconnect();
 			return false;
 		}
 	}
 
-	if (!_Client.sendPost(url, body))
+	if (!client.sendPost(url, body))
 	{
-		const char *curlError = _Client.lastError();
+		const char *curlError = client.lastError();
 		error = (curlError && curlError[0]) ? curlError : "curl transfer failed";
-		_Client.disconnect();
+		client.disconnect();
 		return false;
 	}
 
-	_Client.receive(response);
-	_Client.disconnect();
+	client.receive(response);
+	client.disconnect();
 	return true;
 }
 
@@ -581,10 +583,10 @@ IProvider *createProvider(const std::string &kind)
 
 bool isSupportedLanguageCode(const std::string &code)
 {
-	return isSupportedTargetLang(code);
+	return isSupportedChatTranslationLanguage(code);
 }
 
-bool parseTranslationContent(const std::string &content, CResult &result)
+void parseTranslationContent(const std::string &content, CResult &result)
 {
 	result.Status = CResult::Failed;
 	result.Reason = CResult::None;
@@ -613,30 +615,40 @@ bool parseTranslationContent(const std::string &content, CResult &result)
 		result.Status = CResult::Skipped;
 		result.Reason = CResult::Undetected;
 		result.Error = "model reported UNKNOWN";
-		return true;
+		return;
 	}
 	if (!isLanguageCodeLine(firstLine))
 	{
 		result.Status = CResult::Skipped;
 		result.Reason = CResult::Unparsed;
 		result.Error = "first line is not a language code";
-		return true;
+		return;
 	}
 
 	result.SourceLanguage = toLowerAscii(firstLine);
 	result.Text = trim(rest);
+	if (result.Text.find_first_of("\r\n") != std::string::npos)
+	{
+		// the contract is exactly two lines; a remark appended as a third line must not become
+		// part of a chat line (the client widget expects {break} as its only line-break token)
+		result.Status = CResult::Skipped;
+		result.Reason = CResult::Unparsed;
+		result.Error = "translation spans multiple lines";
+		result.Text.clear();
+		return;
+	}
 	if (result.Text.empty())
 	{
 		result.Status = CResult::Skipped;
 		result.Reason = CResult::Empty;
 		result.Error = "empty translation";
 		result.Text.clear();
-		return true;
+		return;
 	}
 
 	result.Status = CResult::Ok;
 	result.Reason = CResult::None;
-	return true;
+	return;
 }
 
 } // namespace TRANSLATION

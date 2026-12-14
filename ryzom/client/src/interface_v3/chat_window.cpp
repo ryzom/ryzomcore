@@ -297,7 +297,11 @@ bool CChatWindow::rewriteChatLine(CChatLineRecord &record, uint32 displayMode, c
 	else
 		newFinalString = record.FinalString.substr(0, contentPos) + translatedDisplayContent + record.FinalString.substr(contentPos + record.DisplayContent.size());
 
-	// keep the reading position: remember the scroll value, swap the child, relayout, restore
+	// keep the reading position: remember the scroll value, swap the child, relayout, restore.
+	// Known limitation (accepted, VERIFICATION-2 F-5): restoring the same absolute value is only
+	// layout-correct when the wrapped height is unchanged (the common replace case and at-bottom
+	// reading); in append mode an extra wrapped line shifts the visible window by that line.
+	// A height-delta adjustment needs the scroll widget's value semantics verified in game first.
 	CCtrlScroll *scroll = _Chat != nullptr ? dynamic_cast<CCtrlScroll *>(_Chat->getCtrl("channel_scroll")) : nullptr;
 	const sint32 scrollValue = scroll != nullptr ? scroll->getValue() : 0;
 
@@ -633,8 +637,14 @@ void CChatWindow::clearMessages(CChatGroup::TGroupType /* gt */, uint32 /* dynam
 	// get the group list
 	CGroupList *gl = dynamic_cast<CGroupList *>(_Chat->getGroup("cb:text_list"));
 	if (gl)	gl->deleteAllChildren();
-	// the deleted children are gone: their translation records would dangle
-	_ChatLineRecords.clear();
+	// the deleted children are gone: drop only this list's translation records (they would dangle)
+	for (std::deque<CChatLineRecord>::iterator it = _ChatLineRecords.begin(); it != _ChatLineRecords.end();)
+	{
+		if (it->List == gl)
+			it = _ChatLineRecords.erase(it);
+		else
+			++it;
+	}
 }
 
 
@@ -1145,9 +1155,14 @@ void CChatGroupWindow::clearMessages(CChatGroup::TGroupType gt, uint32 dynamicCh
 	{
 		gl->deleteAllChildren();
 	}
-	// records of every tab are kept together here; clearing one tab drops them all (a later
-	// translation for a cleared line is then simply unmatched, which is the safe outcome)
-	_ChatLineRecords.clear();
+	// drop only this tab list's records; other tabs keep theirs
+	for (std::deque<CChatLineRecord>::iterator it = _ChatLineRecords.begin(); it != _ChatLineRecords.end();)
+	{
+		if (it->List == gl)
+			it = _ChatLineRecords.erase(it);
+		else
+			++it;
+	}
 }
 
 //=================================================================================

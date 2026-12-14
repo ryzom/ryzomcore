@@ -19,6 +19,7 @@
 #include "game_share/chat_group.h"
 
 #include <algorithm>
+#include <cctype>
 
 using namespace NLMISC;
 
@@ -40,6 +41,19 @@ uint64 chatTextHash(const std::string &utf8)
 uint64 chatTextHash(const ucstring &text)
 {
 	return chatTextHash(text.toUtf8());
+}
+
+bool isSupportedChatTranslationLanguage(const std::string &code)
+{
+	std::string clean;
+	for (std::string::size_type i = 0; i < code.size(); ++i)
+	{
+		const unsigned char c = (unsigned char)code[i];
+		if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+			continue;
+		clean += (char)std::tolower(c);
+	}
+	return clean == "de" || clean == "en" || clean == "fr" || clean == "es" || clean == "ru" || clean == "ja";
 }
 
 //-----------------------------------------------

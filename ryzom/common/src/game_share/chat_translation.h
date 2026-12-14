@@ -34,6 +34,11 @@
 uint64 chatTextHash(const std::string &utf8);
 uint64 chatTextHash(const ucstring &text);
 
+/// The one supported-language whitelist for chat translation (de en fr es ru ja), shared by client
+/// and server so the two cannot disagree about what a valid target/opt-out code is. Case-insensitive;
+/// surrounding whitespace is ignored.
+bool isSupportedChatTranslationLanguage(const std::string &code);
+
 /**
  * CChatTranslationMsg
  * The translation of one chat line, sent by IOS to one client (STRING:CHAT_TRANSLATION).

@@ -571,6 +571,23 @@ void	CClientChatManager::processChatString( NLMISC::CBitMemStream& bms, IChatDis
 }
 
 
+void CClientChatManager::stripChatDisplayTokens(std::string &text)
+{
+	const std::string noBubble = "{no_bubble}";
+	const std::string::size_type index = text.find(noBubble);
+	if (index != std::string::npos)
+		text = text.substr(0, index) + text.substr(index + noBubble.size());
+	const std::string breakToken = "{break}";
+	for (;;)
+	{
+		const std::string::size_type at = text.find(breakToken);
+		if (at == std::string::npos)
+			break;
+		text = text.substr(0, at) + text.substr(at + breakToken.size());
+	}
+}
+
+
 // ***************************************************************************
 void CClientChatManager::processChatTranslationString( NLMISC::CBitMemStream& bms)
 {
@@ -581,18 +598,7 @@ void CClientChatManager::processChatTranslationString( NLMISC::CBitMemStream& bm
 
 	// the translated content goes through the same display transforms as the original content did
 	string translated = translationMsg.Translated.toUtf8();
-	{
-		string::size_type index = translated.find("{no_bubble}");
-		if (index != string::npos)
-			translated = translated.substr(0, index) + translated.substr(index + 11);
-		for (;;)
-		{
-			index = translated.find("{break}");
-			if (index == string::npos)
-				break;
-			translated = translated.substr(0, index) + translated.substr(index + 7);
-		}
-	}
+	stripChatDisplayTokens(translated);
 
 	// the filter whose listening windows own the matching mode, exactly as in displayChat's routing
 	CChatInputFilter *filter = nullptr;
@@ -607,10 +613,15 @@ void CClientChatManager::processChatTranslationString( NLMISC::CBitMemStream& bm
 		const sint32 dbIndex = getDynamicChannelDbIndexFromId(translationMsg.DynChatChanID);
 		if (dbIndex >= 0 && dbIndex < CChatGroup::MaxDynChanPerPlayer)
 			filter = &PeopleInterraction.ChatInput.DynamicChat[dbIndex];
+		else
+		{
+			nldebug("ChatTranslation: unknown dyn channel for hash %llx, dropped", translationMsg.TextHash);
+			return;
+		}
 		break;
 	}
 	case CChatGroup::system:
-		break; // system lines are never translated
+		return; // system lines are never translated: no miss to log every time
 	default: // say, shout, civilization, territory, tell and the rest land in the around-me window
 		filter = &PeopleInterraction.ChatInput.AroundMe;
 		break;

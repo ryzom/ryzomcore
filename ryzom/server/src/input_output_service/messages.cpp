@@ -49,7 +49,7 @@ using namespace NLNET;
 extern CGenericXmlMsgHeaderManager GenericXmlMsgHeaderMngr;
 
 extern CVariable<bool>	VerboseChatManagement;
-extern CVariable<bool>	EnableChatTranslation;
+// EnableChatTranslation is declared in chat_translator.h
 
 
 //-----------------------------------------------

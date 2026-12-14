@@ -827,18 +827,7 @@ void CInterfaceChatDisplayer::displayChat(TDataSetIndex compressedSenderIndex, c
 	CChatLineRecordContext recordContext;
 	recordContext.RawMessage = rawMessage;
 	getStringCategory(rawMessage, recordContext.DisplayContent);
-	{
-		string::size_type index = recordContext.DisplayContent.find("{no_bubble}");
-		if (index != string::npos)
-			recordContext.DisplayContent = recordContext.DisplayContent.substr(0, index) + recordContext.DisplayContent.substr(index + 11);
-		for (;;)
-		{
-			index = recordContext.DisplayContent.find("{break}");
-			if (index == string::npos)
-				break;
-			recordContext.DisplayContent = recordContext.DisplayContent.substr(0, index) + recordContext.DisplayContent.substr(index + 7);
-		}
-	}
+	ChatMngr.stripChatDisplayTokens(recordContext.DisplayContent);
 	recordContext.TextHash = chatTextHash(rawMessage);
 	recordContext.CompressedIndex = compressedSenderIndex;
 	recordContext.ChatMode = mode;
