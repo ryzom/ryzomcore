@@ -310,6 +310,28 @@ TEST(CUTMaxGltfConverter, ANodeNameThatCannotNameItsShapeFileFailsTheRun)
 	EXPECT_TRUE(c.hasMesh("..\\..\\e1"));
 }
 
+// The path of the file in another spelling the system takes, its folders separated by '/' and then by '\' (on Windows,
+// where both separate the folders of a path): the converter names the glTF after the file, as with one kind of
+// separator, and its lines name the file with '/'
+TEST(CUTMaxGltfConverter, APathThatMixesSeparatorsNamesTheGltfAfterTheFile)
+{
+#ifndef NL_OS_WINDOWS
+	GTEST_SKIP() << "a '\\' separates the folders of a path on Windows only";
+#else
+	CScratchDir scratch("max_gltf_converter_mixed_separators");
+	const std::string folder = scratch.mkdir("in");
+	ASSERT_TRUE(NLMISC::CFile::copyFile(folder + "street.max", s_Street));
+	const std::string outDir = scratch.mkdir("out");
+	std::string output;
+	const int exitCode = NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "\"" + scratch.dir() + "in\\street.max\" \"" + outDir + "\"", output);
+	// (Box02 of the sample fails the run: ANodeWhoseObjectIsNotReadAsAMeshFailsTheRun)
+	EXPECT_EQ(1, exitCode) << output;
+	EXPECT_EQ(std::string::npos, output.find("cannot write")) << output;
+	EXPECT_NE(std::string::npos, output.find("ERROR: " + folder + "street.max: node 'Box02': its shape is not carried")) << output;
+	EXPECT_FALSE(readBytes(outDir + "street.gltf").empty()) << output;
+#endif
+}
+
 // Box01 of road_flag.max is a Boolean object as well: flagged not to export, the shape exporter is not asked for it and
 // does not fail, and neither does the converter, which says with a SKIP line that the node's mesh is not carried
 TEST_F(CUTMaxGltfConverterCorpus, ANodeASwitchKeepsOutDoesNotFailTheRun)

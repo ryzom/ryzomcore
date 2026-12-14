@@ -1933,6 +1933,11 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: pipeline_max_export_gltf [--db <graphics-root>] [--no-lighting] [-v] <input.max> <outdir>\n");
 		return 2;
 	}
+#ifdef NL_OS_WINDOWS
+	// The path of the file in any spelling of the system: '\' and '/' both separate its folders here, and the name of the
+	// file (the glTF and the outputs carried are named after it, a ligo brick is known by it) follows the last of either
+	input = NLMISC::CPath::standardizePath(input, false);
+#endif
 
 	// Deduce the database root from the input path when not given (same as the shape exporter)
 	if (databaseRoot().empty())
