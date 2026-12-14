@@ -33,6 +33,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QLabel>
 #include <QPlainTextEdit>
@@ -2031,6 +2032,60 @@ TEST(MtledCtrl, TheParticleSystemsThroughTheEndpoint)
 		EXPECT_EQ(ok(client, "view.display").get("particle_systems").get("drawn").getInt(0), 0);
 		ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(id)).set("visible", true));
 		EXPECT_EQ(ok(client, "view.display").get("particle_systems").get("drawn").getInt(0), 1);
+	});
+}
+
+// The event of the files the view reads that changed on disk tells a file the view shows as it is now from one that changed and does
+// not load (the particle system of a candle written broken, then whole), and particles.problem says what the node says
+TEST(MtledCtrl, TheFilesChangedTellTheFilesThatDoNotLoad)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	const char *table = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	QString error;
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(table, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.Editor.viewReady())
+		GTEST_SKIP() << f.Editor.window()->viewport()->problem().toStdString();
+	const QString ps = f.Editor.Project.file("sfx/buildings/fy_candle_flame.ps");
+	QFile in(ps);
+	ASSERT_TRUE(in.open(QIODevice::ReadOnly));
+	const QByteArray good = in.readAll();
+	in.close();
+	const auto write = [&ps](const QByteArray &bytes) {
+		QSaveFile out(ps);
+		return out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() && out.commit();
+	};
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", std::string(table)).set("timeout_ms", 150000), 160000);
+		const auto changedEvent = [&](uint64 from) {
+			const CJsonValue list = events(client, std::vector<std::string> { "files_changed" }, from, 10000);
+			for (uint i = 0; i < list.size(); ++i)
+				if (list.at(i).get("kind").getString() == "files_changed")
+					return list.at(i).get("data");
+			return CJsonValue::null();
+		};
+		uint64 from = nextEvent(client);
+		ASSERT_TRUE(write(good.left(good.size() / 3)));
+		CJsonValue data = changedEvent(from);
+		ASSERT_FALSE(data.isNull()) << "no files_changed";
+		EXPECT_NE(data.get("changed").toString().find("fy_candle_flame.ps"), std::string::npos) << data.toString();
+		ASSERT_EQ(data.get("not_loaded").size(), 1u) << data.toString();
+		EXPECT_NE(data.get("not_loaded").at(0).get("file").getString().find("fy_candle_flame.ps"), std::string::npos) << data.toString();
+		EXPECT_EQ(data.get("not_loaded").at(0).get("why").getString().find("does not load"), 0u) << data.toString();
+		const CJsonValue scene = ok(client, "scene.nodes", json("{\"kind\": \"particles\"}"));
+		ASSERT_EQ(scene.get("nodes").size(), 1u) << scene.toString();
+		EXPECT_NE(scene.get("nodes").at(0).get("particles").get("problem").getString().find("the view keeps the particle system it read last"), std::string::npos)
+		    << scene.toString();
+
+		from = nextEvent(client);
+		ASSERT_TRUE(write(good));
+		data = changedEvent(from);
+		ASSERT_FALSE(data.isNull()) << "no files_changed";
+		EXPECT_NE(data.get("changed").toString().find("fy_candle_flame.ps"), std::string::npos) << data.toString();
+		EXPECT_EQ(data.get("not_loaded").size(), 0u) << data.toString();
+		EXPECT_TRUE(ok(client, "scene.nodes", json("{\"kind\": \"particles\"}")).get("nodes").at(0).get("particles").get("problem").isNull());
 	});
 }
 #endif
