@@ -19,6 +19,7 @@
 
 #include "nel/misc/types_nl.h"
 #include "nel/misc/entity_id.h"
+#include "nel/misc/mutex.h"
 
 #include "game_share/base_types.h"
 
@@ -205,6 +206,7 @@ private:
 	uint32 _DelayMs;
 	uint32 _FailEvery;
 	uint32 _Calls;
+	mutable NLMISC::CMutex _Mutex; // counter only; the delay itself runs unlocked
 	std::string _SourceLanguage;
 	std::string _Prefix;
 };

@@ -18,6 +18,7 @@
 #define RY_CHAT_TRANSLATION_PROVIDER_H
 
 #include "nel/misc/types_nl.h"
+#include "nel/misc/mutex.h"
 #include "nel/web/http_client_curl.h"
 
 #include <string>
@@ -143,7 +144,8 @@ public:
 	bool postJson(const std::string &url, const std::string &body, const std::vector<std::string> &headers, uint32 timeoutMs, std::string &response, std::string &error) NL_OVERRIDE;
 
 private:
-	NLWEB::CCurlHttpClient _Client;
+	NLWEB::CCurlHttpClient _Client; // stateful: one post at a time (worker vs. translateDirect)
+	NLMISC::CMutex _Mutex;
 };
 
 /**

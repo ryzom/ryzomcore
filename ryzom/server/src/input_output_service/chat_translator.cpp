@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <memory>
 #include <chrono>
 #include <cstdlib>
 #include <deque>
@@ -152,7 +153,7 @@ struct CQueueEntry
 	uint64 EnqueueMs;
 };
 
-TRANSLATION::IProvider *_Provider = 0;
+std::shared_ptr<TRANSLATION::IProvider> _Provider; // copies keep a swapped-out provider alive until its last call ends
 TRANSLATION::IProvider *_TestProvider = 0;
 bool _TestProviderSet = false;
 bool _ProviderFromTest = false; // a test provider stays owned by the test
@@ -162,7 +163,15 @@ IThread *_WorkerThread = 0;
 CChatTranslator::TResultCallback _ResultCallback = 0;
 
 CMutex _Mutex;
-CMutex _ProviderMutex; // serialises worker and translateDirect provider calls
+CMutex _ProviderMutex; // guards only the _Provider shared_ptr assignment/copy, never held across translate()
+
+// The current provider as a shared copy: callers use it without holding _ProviderMutex, so a swap
+// on the main thread never waits for a running provider call (up to the provider timeout).
+std::shared_ptr<TRANSLATION::IProvider> currentProvider()
+{
+	CAutoMutex<CMutex> lock(_ProviderMutex);
+	return _Provider;
+}
 std::deque<CQueueEntry> _Queue;
 std::deque<CTranslationResult> _Results;
 std::map<std::string, uint32> _InFlightBySender;
@@ -264,10 +273,10 @@ CTranslationResult processJob(const CTranslationJob &job, uint64 enqueueMs)
 		result.ElapsedMs = nowMs() - startMs;
 		return result;
 	}
-	// every _Provider access below (guard check, capabilities, translate) stays under this lock:
-	// swapProvider() may delete the old provider on the main thread, but only under the same mutex
-	CAutoMutex<CMutex> providerLock(_ProviderMutex);
-	if (!EnableChatTranslation.get() || !_Provider || dynamic_cast<TRANSLATION::CNullProvider *>(_Provider))
+	// own a copy of the current provider for the rest of this job: a swap on the main thread can
+	// replace _Provider at any time without waiting for this call to finish (or freeing it under us)
+	std::shared_ptr<TRANSLATION::IProvider> provider = currentProvider();
+	if (!EnableChatTranslation.get() || !provider || dynamic_cast<TRANSLATION::CNullProvider *>(provider.get()))
 	{
 		result.Status = CTranslationResult::Skipped;
 		result.Reason = CTranslationResult::Disabled;
@@ -284,7 +293,7 @@ CTranslationResult processJob(const CTranslationJob &job, uint64 enqueueMs)
 		return result;
 	}
 
-	const TRANSLATION::CCapabilities capabilities = _Provider->capabilities();
+	const TRANSLATION::CCapabilities capabilities = provider->capabilities();
 	if (capabilities.MaxTextLength != 0 && job.Text.size() > capabilities.MaxTextLength)
 	{
 		result.Status = CTranslationResult::Skipped;
@@ -371,7 +380,7 @@ CTranslationResult processJob(const CTranslationJob &job, uint64 enqueueMs)
 		}
 
 		incStat(_Stats.ProviderCalls);
-		const TRANSLATION::CResult providerResult = _Provider->translate(TRANSLATION::CRequest(masked, target)); // under providerLock above
+		const TRANSLATION::CResult providerResult = provider->translate(TRANSLATION::CRequest(masked, target));
 
 		if (providerResult.Status == TRANSLATION::CResult::Failed)
 		{
@@ -531,36 +540,23 @@ void workerLoop()
 // build and init the new one first; on any failure the current provider stays active.
 void swapProvider(const std::string &kind)
 {
-	TRANSLATION::IProvider *newProvider = TRANSLATION::createProvider(kind);
-	if (newProvider == 0)
+	std::shared_ptr<TRANSLATION::IProvider> newProvider(TRANSLATION::createProvider(kind));
+	if (!newProvider)
 	{
-		const char *currentName = "none";
-		{
-			CAutoMutex<CMutex> lock(_ProviderMutex);
-			if (_Provider != 0)
-				currentName = _Provider->name();
-		}
-		nlwarning("ChatTranslator: unknown provider kind '%s', keeping current provider '%s'", kind.c_str(), currentName);
+		std::shared_ptr<TRANSLATION::IProvider> current = currentProvider();
+		nlwarning("ChatTranslator: unknown provider kind '%s', keeping current provider '%s'", kind.c_str(), current ? current->name() : "none");
 		return;
 	}
 	std::string error;
 	if (!newProvider->init(error))
 	{
 		nlwarning("ChatTranslator: provider '%s' init failed: %s (keeping current provider)", kind.c_str(), error.c_str());
-		delete newProvider;
-		return;
+		return; // local shared_ptr deletes the failed candidate
 	}
 
-	TRANSLATION::IProvider *oldProvider = 0;
 	{
-		CAutoMutex<CMutex> lock(_ProviderMutex); // the worker reads _Provider only under this mutex
-		oldProvider = _Provider;
-		_Provider = newProvider;
-	}
-	if (oldProvider != 0)
-	{
-		oldProvider->release();
-		delete oldProvider;
+		CAutoMutex<CMutex> lock(_ProviderMutex);
+		_Provider = newProvider; // the old provider dies with its last shared copy (running call), never under a lock
 	}
 	{
 		CAutoMutex<CMutex> lock(_Mutex);
@@ -694,6 +690,7 @@ void CFakeProvider::setTransformPrefix(const std::string &prefix)
 
 uint32 CFakeProvider::callCount() const
 {
+	CAutoMutex<CMutex> lock(_Mutex);
 	return _Calls;
 }
 
@@ -715,12 +712,17 @@ bool CFakeProvider::init(std::string &error)
 
 TRANSLATION::CResult CFakeProvider::translate(const TRANSLATION::CRequest &request)
 {
-	++_Calls;
+	bool fail = false;
+	{
+		CAutoMutex<CMutex> lock(_Mutex);
+		++_Calls;
+		fail = _FailEvery != 0 && (_Calls % _FailEvery) == 0;
+	}
 	if (_DelayMs != 0)
 		nlSleep(_DelayMs);
 
 	TRANSLATION::CResult result;
-	if (_FailEvery != 0 && (_Calls % _FailEvery) == 0)
+	if (fail)
 	{
 		result.Status = TRANSLATION::CResult::Failed;
 		result.Reason = TRANSLATION::CResult::Transport;
@@ -791,18 +793,26 @@ bool CChatTranslator::init()
 	if (!provider->init(error))
 	{
 		nlwarning("ChatTranslator: provider init failed: %s", error.c_str());
-		delete provider;
+		if (!_ProviderFromTest)
+			delete provider;
 		return false;
 	}
 
-	_Provider = provider;
+	// owned providers are deleted by the deleter; a test provider stays owned by the test
+	const bool fromTest = _ProviderFromTest;
+	_Provider = std::shared_ptr<TRANSLATION::IProvider>(provider, [fromTest](TRANSLATION::IProvider *p) {
+		if (!fromTest)
+			delete p;
+	});
 	CWorkerRunnable *runnable = new CWorkerRunnable();
 	_WorkerThread = IThread::create(runnable);
 	if (!_WorkerThread)
 	{
 		delete runnable;
-		delete provider;
-		_Provider = 0;
+		{
+			CAutoMutex<CMutex> lock(_ProviderMutex);
+			_Provider.reset();
+		}
 		return false;
 	}
 	_WorkerThread->start();
@@ -825,14 +835,11 @@ void CChatTranslator::release()
 		_WorkerThread = 0;
 		delete runnable;
 	}
-	if (_Provider)
 	{
-		_Provider->release();
-		if (!_ProviderFromTest)
-			delete _Provider;
-		_Provider = 0;
-		_ProviderFromTest = false;
+		CAutoMutex<CMutex> lock(_ProviderMutex);
+		_Provider.reset(); // owned provider is deleted (and released by its destructor); a test provider is not
 	}
+	_ProviderFromTest = false;
 	if (_TestProvider)
 	{
 		delete _TestProvider;
@@ -926,15 +933,15 @@ bool CChatTranslator::enqueue(const CTranslationJob &job)
 TRANSLATION::CResult CChatTranslator::translateDirect(const TRANSLATION::CRequest &request)
 {
 	TRANSLATION::CResult result;
-	CAutoMutex<CMutex> lock(_ProviderMutex);
-	if (!_Provider)
+	std::shared_ptr<TRANSLATION::IProvider> provider = currentProvider();
+	if (!provider)
 	{
 		result.Status = TRANSLATION::CResult::Failed;
 		result.Reason = TRANSLATION::CResult::NotInitialised;
 		result.Error = "translator is not initialised";
 		return result;
 	}
-	return _Provider->translate(request);
+	return provider->translate(request);
 }
 
 void CChatTranslator::setResultCallback(TResultCallback callback)

@@ -260,6 +260,7 @@ CHttpTransport::~CHttpTransport()
 
 bool CCurlTransport::postJson(const std::string &url, const std::string &body, const std::vector<std::string> &headers, uint32 timeoutMs, std::string &response, std::string &error)
 {
+	CAutoMutex<CMutex> lock(_Mutex); // the single _Client is connect-per-call state, never concurrent
 	response.clear();
 	error.clear();
 	_Client.disconnect();
