@@ -39,6 +39,7 @@
 
 #include "string_manager.h"
 #include "messages.h"
+#include "chat_translator.h"
 //#include "ios_pd.h"
 
 /*
@@ -283,6 +284,9 @@ void iosSync()
 
 bool CInputOutputService::update()
 {
+	// drain finished translations on the main thread
+	CChatTranslator::update();
+
 	// clear old charactere names
 	NLMISC::TGameCycle now = CTickEventHandler::getGameCycle();
 
@@ -383,6 +387,9 @@ void CInputOutputService::init()
 
 	// init the chat manager
 	_ChatManager.init( /*CPath::lookup(staticDBFileName, false), CPath::lookup(dynamicDBFileName, false) */);
+
+	// init the chat translator (worker thread; stays inert while the feature cvar is off)
+	CChatTranslator::init();
 
 	// Init the XML message manager
 	const string pathXmlMsg = CPath::lookup( "msg.xml" );
@@ -964,6 +971,7 @@ void CInputOutputService::display(NLMISC::CLog &log)
 //-----------------------------------------------
 void CInputOutputService::release()
 {
+	CChatTranslator::release();
 	CMessages::release();
 
 	TIdToInfos::iterator itInfos;
