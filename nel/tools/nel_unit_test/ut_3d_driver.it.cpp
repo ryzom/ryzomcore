@@ -4478,8 +4478,9 @@ public:
 	/// The vertical field of view of the camera, in radians (a third of pi by default)
 	void setFieldOfView(float radians) { m_Camera->setPerspective(radians, 1.f, 0.1f, 1000.f); }
 
-	/// A frame with the camera at this distance from the instance, its picture read back when asked
-	void frame(float distance, CBitmap *picture = nullptr)
+	/// A frame with the camera at this distance from the instance, its picture read back when asked, and the number of
+	/// triangles the render of the scene gave the driver when asked
+	void frame(float distance, CBitmap *picture = nullptr, uint *triangles = nullptr)
 	{
 		CMatrix camera;
 		camera.identity();
@@ -4488,7 +4489,15 @@ public:
 		beginFrame(m_Driver);
 		m_Scene->animate(m_Time);
 		m_Time += 0.1;
+		CPrimitiveProfile before, beforeOut;
+		m_Driver->profileRenderedPrimitives(before, beforeOut);
 		m_Scene->render();
+		if (triangles)
+		{
+			CPrimitiveProfile after, afterOut;
+			m_Driver->profileRenderedPrimitives(after, afterOut);
+			*triangles = after.NTriangles - before.NTriangles;
+		}
 		if (picture)
 			m_Driver->getBuffer(*picture);
 		m_Driver->swapBuffers();
@@ -4859,9 +4868,9 @@ void testMultiLodFlatCount(CDriverIT<D> &)
 // its range and reaches zero further: an instance kept beyond that distance (no maximum distance of its own), alone in
 // a group of the load balancing whose budget no model reaches, asks for no faces, whatever the budget, and is at its
 // last level past the end of that level's blend zone, at a blend factor of 0. A last level that does not blend out is
-// drawn there, alone; one that blends out shows nothing (drawn in the transparent pass at an alpha of 0: a driver
-// without a blend constant alpha does not apply that alpha to an unlit material). A count below zero made the group's
-// total and ratio negative, and the first level was drawn.
+// drawn there, alone; one that blends out is in the transparent pass at an alpha of 0, and is not drawn: the driver is
+// given none of its triangles, and the profile of the render counts none. A count below zero made the group's total
+// and ratio negative, and the first level was drawn.
 template <TTestDriver D>
 void testMultiLodCountBeyondLastLevel(CDriverIT<D> &)
 {
@@ -4917,20 +4926,26 @@ void testMultiLodCountBeyondLastLevel(CDriverIT<D> &)
 		const size_t first = log.size();
 		CBitmap picture;
 		scene.frame(distance);
-		scene.frame(distance, &picture);
+		scene.scene().profileNextRender();
+		uint triangles = 0;
+		scene.frame(distance, &picture, &triangles);
 		uint left, right;
 		countDrawn(picture, left, right);
 		const float asked = scene.scene().getGroupNbFaceAsked("nl_3d_driver_it_lod_beyond");
+		const uint profiled = scene.scene().BenchRes.NumMeshTriRdrNormal + scene.scene().BenchRes.NumMeshTriRdrBlock
+		    + scene.scene().BenchRes.NumMeshTriRdrBlockWithVBHeap;
 		std::cout << "  last level blending out, camera at " << distance << " m: the group asks for " << asked << " faces; first level " << left
-		          << " pixels, second level " << right << " pixels" << std::endl;
+		          << " pixels, second level " << right << " pixels; " << triangles << " triangles given to the driver, " << profiled << " in the profile"
+		          << std::endl;
 		EXPECT_EQ(asked, 0.f) << "camera at " << distance << " m";
 		EXPECT_EQ(assertionsSince(log, first), 0u) << "camera at " << distance << " m";
 		EXPECT_EQ(left, 0u) << "camera at " << distance << " m: the first level is drawn";
-		// the last level blends at a factor of 0, in the transparent pass alone
+		// the last level blends at a factor of 0, in the transparent pass alone, and is not drawn
 		EXPECT_FALSE(scene.Instance->isOpaque()) << "camera at " << distance << " m";
 		EXPECT_TRUE(scene.Instance->isTransparent()) << "camera at " << distance << " m";
-		if (drv->supportBlendConstantAlpha())
-			EXPECT_EQ(right, 0u) << "camera at " << distance << " m: the last level shows at a blend factor of 0";
+		EXPECT_EQ(right, 0u) << "camera at " << distance << " m: the last level shows at a blend factor of 0";
+		EXPECT_EQ(triangles, 0u) << "camera at " << distance << " m: the last level is drawn at a blend factor of 0";
+		EXPECT_EQ(profiled, 0u) << "camera at " << distance << " m: the profile counts the last level at a blend factor of 0";
 	}
 }
 

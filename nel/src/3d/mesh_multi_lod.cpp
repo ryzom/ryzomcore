@@ -49,6 +49,16 @@ namespace NL3D
 
 // ***************************************************************************
 
+// A level that blends shows something at this global alpha: the alpha the meshes blend it with (CMeshGeom::render,
+// CMeshMRMGeom::render, CMeshBlender) is above 0. A level at 0 is not drawn, by any driver: it would show nothing, and
+// the first level, which keeps its depth writes while it blends, would still write its depth.
+static inline bool blendShows(float alpha)
+{
+	return (uint8)OptFastFloor(alpha * 255) != 0;
+}
+
+// ***************************************************************************
+
 void CMeshMultiLod::build(CMeshMultiLodBuild &mbuild)
 {
 	// Clear the mesh
@@ -240,8 +250,8 @@ void CMeshMultiLod::render(IDriver *drv, CTransformShape *trans, bool passOpaque
 
 	// *** Render Lods
 
-	// Second lod ?
-	if ( (instance->Lod1!=0xffffffff) && (passOpaque==false) )
+	// Second lod ? (not drawn at an alpha of 0)
+	if ((instance->Lod1 != 0xffffffff) && (passOpaque == false) && blendShows(1.f - instance->BlendFactor))
 	{
 		// build rdrFlags to rdr both transparent and opaque materials,
 		// use globalAlphaBlend, and disable ZWrite for Lod1
@@ -277,11 +287,11 @@ void CMeshMultiLod::render(IDriver *drv, CTransformShape *trans, bool passOpaque
 			renderMeshGeom (instance->Lod0, drv, instance, instance->PolygonCountLod0, rdrFlags, 1, manager);
 		}
 	}
-	else if (!passOpaque)
+	else if (!passOpaque && blendShows(instance->BlendFactor))
 	{
 		// The first lod blends: it is drawn whole in the transparent pass alone, as the second lod, and the opaque pass
 		// draws nothing of it. The LOD code keeps such an instance out of the opaque pass; an instance whose passes the
-		// user keeps (CTransform::getBypassLODOpacityFlag) may be in it.
+		// user keeps (CTransform::getBypassLODOpacityFlag) may be in it. At an alpha of 0 it is not drawn.
 
 		// build rdrFlags to rdr both transparent and opaque materials,
 		// use globalAlphaBlend, BUT Don't disable ZWrite for Lod0
@@ -705,8 +715,8 @@ void	CMeshMultiLod::profileSceneRender(CRenderTrav *rdrTrav, CTransformShape *tr
 	CMeshMultiLodInstance *instance=safe_cast<CMeshMultiLodInstance*>(trans);
 
 
-	// Second lod ?
-	if ( (instance->Lod1!=0xffffffff) && (passOpaque==false) )
+	// Second lod ? (not drawn at an alpha of 0, as in render())
+	if ((instance->Lod1 != 0xffffffff) && (passOpaque == false) && blendShows(1.f - instance->BlendFactor))
 	{
 		// build rdrFlags to rdr both transparent and opaque materials,
 		// use globalAlphaBlend, and disable ZWrite for Lod1
@@ -739,9 +749,9 @@ void	CMeshMultiLod::profileSceneRender(CRenderTrav *rdrTrav, CTransformShape *tr
 			profileMeshGeom (instance->Lod0, rdrTrav, instance, instance->PolygonCountLod0, rdrFlags);
 		}
 	}
-	else if (!passOpaque)
+	else if (!passOpaque && blendShows(instance->BlendFactor))
 	{
-		// The first lod blends: in the transparent pass alone, as in render()
+		// The first lod blends: in the transparent pass alone, and not at an alpha of 0, as in render()
 
 		// build rdrFlags to rdr both transparent and opaque materials,
 		// use globalAlphaBlend, BUT Don't disable ZWrite for Lod0
