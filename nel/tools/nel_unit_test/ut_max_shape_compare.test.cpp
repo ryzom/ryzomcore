@@ -42,6 +42,7 @@
 #include <nel/3d/meshvp_wind_tree.h>
 #include <nel/3d/index_buffer.h>
 #include <nel/3d/mrm_parameters.h>
+#include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/shadow_skin.h>
 #include <nel/3d/shape.h>
 #include <nel/3d/texture_file.h>
@@ -836,4 +837,46 @@ TEST(CUTMaxShapeCompare, TheClassCountsTrianglesOfOneLevelOnlyAndOfAnotherMateri
 	c = compared(a, b);
 	EXPECT_EQ(SHAPECOMPARE::MrmFinestDiffers, c.MrmClass) << c.Text << c.ClassLine;
 	EXPECT_TRUE(contains(c.ClassLine, "materials 1 (81 vs 81 vertices, 128 vs 128 triangles)")) << c.ClassLine;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Remanence
+
+/// A remanence of two corners, the second at the height given
+NL3D::CSegRemanenceShape *remanence(float height)
+{
+	NL3D::CSegRemanenceShape *shape = new NL3D::CSegRemanenceShape();
+	shape->setNumSlices(8);
+	shape->setSliceTime(0.02f);
+	shape->setNumCorners(2);
+	shape->setCorner(0, NLMISC::CVector(0.f, 0.f, 0.f));
+	shape->setCorner(1, NLMISC::CVector(0.f, 0.f, height));
+	NLMISC::CAABBox box;
+	box.setMinMax(NLMISC::CVector(0.f, 0.f, 0.f), NLMISC::CVector(0.f, 0.f, 1.f));
+	shape->setBBox(box);
+	// (a new remanence leaves its default transform and the fields of its material as they were in memory)
+	shape->getDefaultPos()->setDefaultValue(NLMISC::CVector::Null);
+	shape->getDefaultRotQuat()->setDefaultValue(NLMISC::CQuat::Identity);
+	shape->getDefaultScale()->setDefaultValue(NLMISC::CVector(1.f, 1.f, 1.f));
+	NL3D::CMaterial material;
+	material.initUnlit();
+	shape->setMaterial(material);
+	return shape;
+}
+
+// A remanence whose corner moved beyond float noise differs; moved by an ulp it is float noise
+TEST(CUTMaxShapeCompare, ARemanenceOfAMovedCornerDiffers)
+{
+	SHAPECOMPARE::CComparison c = compared(remanence(1.f), remanence(1.5f));
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  Corner[1] (0,0,1) vs (0,0,1.5)\n")) << c.Text;
+
+	c = compared(remanence(1.f), remanence(nextafterf(1.f, 2.f)));
+	EXPECT_EQ(SHAPECOMPARE::VerdictFloatNoise, c.Verdict) << c.Text;
+
+	NL3D::CSegRemanenceShape *slower = remanence(1.f);
+	slower->setSliceTime(0.05f);
+	c = compared(remanence(1.f), slower);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  SliceTime: 0.0199999996 vs 0.0500000007\n")) << c.Text;
 }

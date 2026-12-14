@@ -1651,35 +1651,35 @@ bool CComparer::bothHold(uint since, bool differs, const char *what, const std::
 	return false;
 }
 
+// The fields of a remanence: each equal, or within float noise where its kind has noise (the default transform, the
+// slice time, the rollup ratio, the corners, the bounding box); its material and its animated material as they are saved
 void CComparer::compareRemanence(NL3D::CSegRemanenceShape *ra, NL3D::CSegRemanenceShape *rb)
 {
 	// Default transform
 	{
-		NLMISC::CVector pa = ra->getDefaultPos()->getDefaultValue();
-		NLMISC::CVector pb = rb->getDefaultPos()->getDefaultValue();
-		if (!vectorNoise(pa, pb))
+		const NLMISC::CVector pa = ra->getDefaultPos()->getDefaultValue();
+		const NLMISC::CVector pb = rb->getDefaultPos()->getDefaultValue();
+		if (pa != pb)
 		{
-			line("  DefaultPos differs");
-			raiseVerdict(1);
+			line("  DefaultPos: (%.9g %.9g %.9g) vs (%.9g %.9g %.9g)", pa.x, pa.y, pa.z, pb.x, pb.y, pb.z);
+			raiseVerdict(vectorNoise(pa, pb) ? 1 : 2);
 		}
-		NLMISC::CQuat qa = ra->getDefaultRotQuat()->getDefaultValue();
-		NLMISC::CQuat qb = rb->getDefaultRotQuat()->getDefaultValue();
-		// double-cover aware
-		bool qSame = (floatNoise(qa.x, qb.x) && floatNoise(qa.y, qb.y)
-		                 && floatNoise(qa.z, qb.z) && floatNoise(qa.w, qb.w))
-		    || (floatNoise(qa.x, -qb.x) && floatNoise(qa.y, -qb.y)
-		        && floatNoise(qa.z, -qb.z) && floatNoise(qa.w, -qb.w));
-		if (!qSame)
+		const NLMISC::CQuat qa = ra->getDefaultRotQuat()->getDefaultValue();
+		const NLMISC::CQuat qb = rb->getDefaultRotQuat()->getDefaultValue();
+		if (qa.x != qb.x || qa.y != qb.y || qa.z != qb.z || qa.w != qb.w)
 		{
-			line("  DefaultRotQuat differs");
-			raiseVerdict(1);
+			// double-cover aware
+			const bool qSame = (floatNoise(qa.x, qb.x) && floatNoise(qa.y, qb.y) && floatNoise(qa.z, qb.z) && floatNoise(qa.w, qb.w))
+			    || (floatNoise(qa.x, -qb.x) && floatNoise(qa.y, -qb.y) && floatNoise(qa.z, -qb.z) && floatNoise(qa.w, -qb.w));
+			line("  DefaultRotQuat: (%.9g %.9g %.9g %.9g) vs (%.9g %.9g %.9g %.9g)", qa.x, qa.y, qa.z, qa.w, qb.x, qb.y, qb.z, qb.w);
+			raiseVerdict(qSame ? 1 : 2);
 		}
-		NLMISC::CVector sa2 = ra->getDefaultScale()->getDefaultValue();
-		NLMISC::CVector sb2 = rb->getDefaultScale()->getDefaultValue();
-		if (!vectorNoise(sa2, sb2))
+		const NLMISC::CVector sa = ra->getDefaultScale()->getDefaultValue();
+		const NLMISC::CVector sb = rb->getDefaultScale()->getDefaultValue();
+		if (sa != sb)
 		{
-			line("  DefaultScale differs");
-			raiseVerdict(1);
+			line("  DefaultScale: (%.9g %.9g %.9g) vs (%.9g %.9g %.9g)", sa.x, sa.y, sa.z, sb.x, sb.y, sb.z);
+			raiseVerdict(vectorNoise(sa, sb) ? 1 : 2);
 		}
 	}
 	if (ra->getNumSlices() != rb->getNumSlices())
@@ -1687,15 +1687,15 @@ void CComparer::compareRemanence(NL3D::CSegRemanenceShape *ra, NL3D::CSegRemanen
 		line("  NumSlices %u vs %u", ra->getNumSlices(), rb->getNumSlices());
 		raiseVerdict(2);
 	}
-	if (!floatNoise(ra->getSliceTime(), rb->getSliceTime()))
+	if (ra->getSliceTime() != rb->getSliceTime())
 	{
-		line("  SliceTime differs");
-		raiseVerdict(1);
+		line("  SliceTime: %.9g vs %.9g", ra->getSliceTime(), rb->getSliceTime());
+		raiseVerdict(floatNoise(ra->getSliceTime(), rb->getSliceTime()) ? 1 : 2);
 	}
-	if (!floatNoise(ra->getRollupRatio(), rb->getRollupRatio()))
+	if (ra->getRollupRatio() != rb->getRollupRatio())
 	{
-		line("  RollupRatio differs");
-		raiseVerdict(1);
+		line("  RollupRatio: %.9g vs %.9g", ra->getRollupRatio(), rb->getRollupRatio());
+		raiseVerdict(floatNoise(ra->getRollupRatio(), rb->getRollupRatio()) ? 1 : 2);
 	}
 	if (ra->getTextureShifting() != rb->getTextureShifting())
 	{
@@ -1711,19 +1711,35 @@ void CComparer::compareRemanence(NL3D::CSegRemanenceShape *ra, NL3D::CSegRemanen
 	{
 		for (uint i = 0; i < ra->getNumCorners(); ++i)
 		{
-			NLMISC::CVector ca = ra->getCorner(i), cb = rb->getCorner(i);
-			if (!vectorNoise(ca, cb))
+			const NLMISC::CVector ca = ra->getCorner(i), cb = rb->getCorner(i);
+			if (ca != cb)
 			{
-				line("  Corner[%u] (%.9g,%.9g,%.9g) vs (%.9g,%.9g,%.9g)",
-				    i, ca.x, ca.y, ca.z, cb.x, cb.y, cb.z);
-				raiseVerdict(1);
+				line("  Corner[%u] (%.9g,%.9g,%.9g) vs (%.9g,%.9g,%.9g)", i, ca.x, ca.y, ca.z, cb.x, cb.y, cb.z);
+				raiseVerdict(vectorNoise(ca, cb) ? 1 : 2);
 			}
 		}
 	}
-	// Material — structural (shader/blend); float noise on colors is FLOATEQ
-	if (ra->getMaterial().getShader() != rb->getMaterial().getShader())
 	{
-		line("  Material shader differs");
+		NLMISC::CAABBox ba, bb;
+		ra->getAABBox(ba);
+		rb->getAABBox(bb);
+		const NLMISC::CVector minA = ba.getMin(), maxA = ba.getMax(), minB = bb.getMin(), maxB = bb.getMax();
+		if (minA != minB || maxA != maxB)
+		{
+			line("  bounding box: (%.9g %.9g %.9g) to (%.9g %.9g %.9g) vs (%.9g %.9g %.9g) to (%.9g %.9g %.9g)", minA.x, minA.y, minA.z, maxA.x, maxA.y,
+			    maxA.z, minB.x, minB.y, minB.z, maxB.x, maxB.y, maxB.z);
+			raiseVerdict(vectorNoise(minA, minB) && vectorNoise(maxA, maxB) ? 1 : 2);
+		}
+	}
+	if (savedBytes(ra->getMaterial()) != savedBytes(rb->getMaterial()))
+	{
+		line("  material differs (shader %d vs %d)", (int)ra->getMaterial().getShader(), (int)rb->getMaterial().getShader());
+		raiseVerdict(2);
+	}
+	NL3D::CMaterialBase *animatedA = ra->getAnimatedMaterial(), *animatedB = rb->getAnimatedMaterial();
+	if ((animatedA != nullptr) != (animatedB != nullptr) || (animatedA && (animatedA->Name != animatedB->Name || savedBytes(*animatedA) != savedBytes(*animatedB))))
+	{
+		line("  animated material: %s vs %s", animatedA ? animatedA->Name.c_str() : "none", animatedB ? animatedB->Name.c_str() : "none");
 		raiseVerdict(2);
 	}
 }
