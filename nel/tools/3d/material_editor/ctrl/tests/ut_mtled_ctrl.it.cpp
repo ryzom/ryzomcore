@@ -2361,6 +2361,19 @@ TEST(MtledCtrl, WhatTheExportLeavesOutOfAPlacementIsSaid)
 	ASSERT_TRUE(f.start(error)) << error.toStdString();
 	f.run([&](CCtrlTestClient &client) {
 		ok(client, "doc.open", CJsonValue::object().set("path", file.toStdString()).set("timeout_ms", 150000), 160000);
+		// the view builds the materials its nodes show before the Messages tab is filled: their notes of the build are in it
+		{
+			const CJsonValue tab = ok(client, "app.messages", json("{\"max\": 5000}"));
+			bool noted = false;
+			for (uint i = 0; i < tab.get("messages").size(); ++i)
+			{
+				const CJsonValue &m = tab.get("messages").at(i);
+				noted = noted
+				    || (m.get("level").getString() == "note" && m.get("material").getInt(0) != 0
+				        && m.get("text").getString().find("its placement stores UVW axes WU, Environ mapping (screen), which is not exported") != std::string::npos);
+			}
+			EXPECT_TRUE(noted) << tab.toString().substr(0, 3000);
+		}
 		const CJsonValue list = ok(client, "material.tree");
 		std::vector<sint64> ids;
 		for (uint i = 0; i < list.get("materials").size(); ++i)
