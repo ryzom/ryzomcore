@@ -85,6 +85,7 @@
 #include <nel/3d/index_buffer.h>
 #include <nel/3d/bezier_patch.h>
 
+#include "../pipeline_max/builtin/control_transform.h"
 #include "../pipeline_max/builtin/scene_impl.h"
 #include "../pipeline_max/builtin/i_node.h"
 #include "../pipeline_max/builtin/node_impl.h"
@@ -231,8 +232,10 @@ static void embedBlobList(CGltfBuilder &b, const char *key,
 // exporter's figure-mode reconstruction (biped TM controllers are not PRS — the plain
 // getLocalMatrix path leaves the whole rig at identity, useless as a glTF rest pose): COM nodes
 // from the rig's COM record, biped bones via getBipedLocal, and the PRS-child-of-COM
-// world-frame-rotation rule replayed from walkNode (biped_rig.cpp). Every other node keeps the
-// established decompMatrix(getLocalMatrix(...)) path unchanged. Viewing tier only — the exact
+// world-frame-rotation rule replayed from walkNode (biped_rig.cpp). A Look At node under a part of
+// a biped turns toward its target as walkNode turns it (getNodeTM places no part of a biped, so its
+// father's world is not one getNodeTM has). Every other node keeps the established
+// decompMatrix(getLocalMatrix(...)) path unchanged. Viewing tier only — the exact
 // tier's mesh data never reads node TRS; the composed worlds feed the glTF skins' inverse bind
 // matrices, so viewers (which compose exactly these floats) cancel at bind pose.
 struct SNodeTRS
@@ -245,6 +248,31 @@ struct SNodeTRS
 	                  // nel_bones_names exactly; a third node of a name gets the suffix twice, and so on.
 	                  // The node keeps the name of the scene in nel_name.
 };
+
+// Whether a node hangs under a part of a biped (its COM or a bone of it), at any depth
+static bool underBipedPart(INode *node)
+{
+	for (INode *p = node ? node->parent() : NULL; p && dynamic_cast<CNodeImpl *>(p); p = p->parent())
+		if (isBipedComNode(p) || isBipedBoneNode(p))
+			return true;
+	return false;
+}
+
+// What the walk of the nodes has placed so far, as the skeleton walk's places (the node and its world): where the rotation of a
+// Look At node finds its target, or the father of its target
+static std::vector<Bone> placedNodes(const std::map<INode *, SNodeTRS> &out)
+{
+	std::vector<Bone> bones;
+	bones.reserve(out.size());
+	for (std::map<INode *, SNodeTRS>::const_iterator it = out.begin(); it != out.end(); ++it)
+	{
+		Bone b = Bone();
+		b.Node = it->first;
+		b.WorldTM = it->second.World;
+		bones.push_back(b);
+	}
+	return bones;
+}
 
 static void computeNodeTRS(INode *node, const NLMISC::CMatrix &parentWorld,
                            const std::map<INode *, std::vector<INode *> > &childrenOf,
@@ -281,10 +309,15 @@ static void computeNodeTRS(INode *node, const NLMISC::CMatrix &parentWorld,
 	else if (node->parent() && isBipedComNode(node->parent()))
 	{
 		// PRS child of a COM node: stored rotation is world-frame, position parent-relative
-		// (walkNode's rule, verified bit-exact on the corpus marker bones)
+		// (walkNode's rule, verified bit-exact on the corpus marker bones); a Look At node turns toward
+		// its target from the places walked so far, in the frame of its father, as walkNode turns it
 		std::vector<MAXSCENE::STransformGap> gaps;
 		MAXMATH::ScaleValueM stretch;
-		getLocalTransform(node, t.Pos, t.Rot, stretch, &gaps);
+		const std::vector<Bone> placed = placedNodes(out);
+		SWalkPlaces places;
+		places.ParentWorld = parentWorld;
+		places.Bones = &placed;
+		const bool lookAt = getLocalTransform(node, t.Pos, t.Rot, stretch, &gaps, places);
 		t.Scale = boneScale(stretch);
 		if (isBipedFootstepsNode(node))
 		{
@@ -295,9 +328,28 @@ static void computeNodeTRS(INode *node, const NLMISC::CMatrix &parentWorld,
 			gaps.push_back(footsteps);
 		}
 		MAXSCENE::sayTransformGaps(gaps, nullptr);
-		NLMISC::CQuat pinv = parentWorld.getRot();
-		pinv.invert();
-		t.Rot = pinv * t.Rot;
+		if (!lookAt)
+		{
+			NLMISC::CQuat pinv = parentWorld.getRot();
+			pinv.invert();
+			t.Rot = pinv * t.Rot;
+		}
+		t.Rot.normalize();
+	}
+	else if (dynamic_cast<CControlLookAt *>(node->getReference(0)) && underBipedPart(node))
+	{
+		// a Look At node deeper under a biped (a camera under the head): getNodeTM places no part of a biped, so it would
+		// measure the level of the node against the father's identity; it turns toward its target from the places walked so
+		// far, in the frame of its father, as walkNode turns it
+		std::vector<MAXSCENE::STransformGap> gaps;
+		MAXMATH::ScaleValueM stretch;
+		const std::vector<Bone> placed = placedNodes(out);
+		SWalkPlaces places;
+		places.ParentWorld = parentWorld;
+		places.Bones = &placed;
+		getLocalTransform(node, t.Pos, t.Rot, stretch, &gaps, places);
+		t.Scale = boneScale(stretch);
+		MAXSCENE::sayTransformGaps(gaps, nullptr);
 		t.Rot.normalize();
 	}
 	else

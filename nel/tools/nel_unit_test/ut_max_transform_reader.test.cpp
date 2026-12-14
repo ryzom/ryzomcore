@@ -55,6 +55,7 @@
 #include "../3d/pipeline_max/builtin/control_transform.h"
 #include "../3d/pipeline_max/builtin/i_node.h"
 #include "../3d/pipeline_max/builtin/node_impl.h"
+#include "../3d/nel_gltf/json_value.h"
 
 using namespace PIPELINE::MAX;
 using namespace PIPELINE::MAX::BUILTIN;
@@ -854,6 +855,156 @@ TEST(CUTMaxTransformReader, ALookAtCameraOfASkeletonLooksAtItsTargetInTheWalk)
 	expectLooksAt(tm, targetTM, prs.Roll, "Camera01");
 	freeLoaded(lm);
 }
+
+namespace {
+
+/// The rows of a world matrix of the walk: X, Y, Z, the position
+MAXMATH::Matrix3M rowsOf(const NLMISC::CMatrix &w)
+{
+	MAXMATH::Matrix3M tm;
+	const NLMISC::CVector axes[4] = { w.getI(), w.getJ(), w.getK(), w.getPos() };
+	for (int i = 0; i < 4; ++i)
+	{
+		tm.m[i][0] = axes[i].x;
+		tm.m[i][1] = axes[i].y;
+		tm.m[i][2] = axes[i].z;
+	}
+	return tm;
+}
+
+} // namespace
+
+// The camera of a first-person animation file that hangs on the COM with a Look At controller, its target under the COM too
+// (the child of a COM the walk reads apart: its stored rotation in the world's frame, which the rotation toward the target is
+// not): in the walk it looks at the place the walk gives its target, with the roll of its stored value, and the walk says no
+// gap for it
+TEST(CUTMaxTransformReader, ALookAtCameraOnTheComLooksAtItsTargetInTheWalk)
+{
+	std::string file, skip;
+	if (!graphicsFile("stuff/fyros/agents/actors/male/animation/anims/fy_hom_first_pioche_ramasse.max", file, skip))
+		GTEST_SKIP() << skip;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+	std::vector<PMAX_RIG::Bone> bones;
+	ASSERT_TRUE(PMAX_RIG::walkSkeleton(*lm.Scene, *lm.Cd, bones));
+	const PMAX_RIG::Bone *camera = nullptr, *target = nullptr;
+	for (size_t i = 0; i < bones.size(); ++i)
+	{
+		if (bones[i].Name == "Camera01")
+			camera = &bones[i];
+		else if (bones[i].Name == "Camera01.Target")
+			target = &bones[i];
+	}
+	ASSERT_TRUE(camera && target);
+	ASSERT_GE(camera->FatherId, 0);
+	ASSERT_LT((size_t)camera->FatherId, bones.size());
+	ASSERT_TRUE(PMAX_RIG::isBipedComNode(bones[camera->FatherId].Node)) << bones[camera->FatherId].Name;
+	EXPECT_TRUE(camera->Gaps.empty()) << MAXSCENE::transformGapText(camera->Gaps.front());
+	MAXSCENE::SLocalPRS prs;
+	std::vector<MAXSCENE::STransformGap> gaps;
+	MAXSCENE::localPRS(camera->Node, MAXSCENE::KeyValueStored, prs, gaps);
+	ASSERT_TRUE(prs.LookAtRead);
+	MAXMATH::Matrix3M targetTM = MAXMATH::Matrix3M::identity();
+	targetTM.m[3][0] = target->WorldTM.getPos().x;
+	targetTM.m[3][1] = target->WorldTM.getPos().y;
+	targetTM.m[3][2] = target->WorldTM.getPos().z;
+	expectLooksAt(rowsOf(camera->WorldTM), targetTM, prs.Roll, "Camera01");
+	PMAX_RIG::clearRigState();
+	freeLoaded(lm);
+}
+
+#ifdef PMB_GLTF_CONVERTER
+namespace {
+
+/// The world matrix of a node of a glTF of the converter: the translation, rotation and scale of the node and of each node
+/// above it, composed from the top as a viewer composes them
+bool gltfNodeWorld(const NLGLTF::CJsonValue &doc, const std::string &name, NLMISC::CMatrix &world)
+{
+	const NLGLTF::CJsonValue *nodes = doc.get("nodes");
+	if (!nodes || !nodes->isArray())
+		return false;
+	std::vector<sint> parent(nodes->size(), -1);
+	sint found = -1;
+	for (size_t i = 0; i < nodes->size(); ++i)
+	{
+		const NLGLTF::CJsonValue *children = nodes->at(i)->get("children");
+		for (size_t c = 0; children && c < children->size(); ++c)
+			if ((size_t)children->at(c)->asInt() < parent.size())
+				parent[(size_t)children->at(c)->asInt()] = (sint)i;
+		if (nodes->at(i)->getString("name", std::string()) == name)
+			found = (sint)i;
+	}
+	if (found < 0)
+		return false;
+	world.identity();
+	for (sint at = found; at >= 0; at = parent[at])
+	{
+		const NLGLTF::CJsonValue *n = nodes->at((size_t)at);
+		const NLGLTF::CJsonValue *t = n->get("translation"), *r = n->get("rotation"), *s = n->get("scale");
+		const NLMISC::CVector pos = t ? NLMISC::CVector(t->at(0)->asFloat(), t->at(1)->asFloat(), t->at(2)->asFloat()) : NLMISC::CVector::Null;
+		const NLMISC::CQuat rot = r ? NLMISC::CQuat(r->at(0)->asFloat(), r->at(1)->asFloat(), r->at(2)->asFloat(), r->at(3)->asFloat()) : NLMISC::CQuat::Identity;
+		const NLMISC::CVector scale = s ? NLMISC::CVector(s->at(0)->asFloat(), s->at(1)->asFloat(), s->at(2)->asFloat()) : NLMISC::CVector(1, 1, 1);
+		world = PMAX_RIG::makeLocalTM(pos, rot, scale) * world;
+	}
+	return true;
+}
+
+} // namespace
+
+// The Look At camera of a first-person animation file, under Bip01 Head or on the COM: in the converter's glTF the chain of its node
+// composed is the bone of the skeleton walk (the skeleton the file's .skel and the glTF's embedded skeleton hold), so its -Z axis
+// looks at its target and its X axis is level as the walk turns it. Before, the converter measured the camera under the head against
+// the head as the identity (getNodeTM places no part of a biped), and the camera came out rolled 90 degrees about its look axis; the
+// camera on the COM kept its unturned transform with a warning
+TEST(CUTMaxTransformReader, TheGltfOfALookAtCameraOnABipedIsTheBoneOfTheWalk)
+{
+	const char *const files[] = { "stuff/fyros/agents/actors/female/animation/anims/fy_hof_first_peche_loop.max",
+		"stuff/fyros/agents/actors/male/animation/anims/fy_hom_first_pioche_ramasse.max" };
+	NLUTPIPELINE::CScratchDir scratch("transform_reader_gltf_lookat");
+	for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); ++f)
+	{
+		SCOPED_TRACE(files[f]);
+		std::string file, skip;
+		if (!graphicsFile(files[f], file, skip))
+			GTEST_SKIP() << skip;
+		const std::string dir = scratch.dir() + NLMISC::toString("f%u/", (uint)f);
+		NLMISC::CFile::createDirectoryTree(dir);
+		const char *graphics = getenv("NEL_GRAPHICS_DIR");
+		std::string output;
+		ASSERT_EQ(0, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + std::string(graphics) + "\" \"" + file + "\" \"" + dir + "\"", output)) << output;
+		EXPECT_EQ(std::string::npos, output.find("node 'Camera01'")) << output;
+		NLMISC::CIFile in;
+		const std::string gltf = dir + NLMISC::CFile::getFilenameWithoutExtension(file) + ".gltf";
+		ASSERT_TRUE(in.open(gltf)) << gltf;
+		std::string text;
+		text.resize(in.getFileSize());
+		in.serialBuffer((uint8 *)&text[0], (uint)text.size());
+		NLGLTF::CJsonValue doc;
+		std::string error;
+		ASSERT_TRUE(doc.parse(text, &error)) << error;
+
+		PMAXLOAD::SLoadedMax lm;
+		ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+		std::vector<PMAX_RIG::Bone> bones;
+		ASSERT_TRUE(PMAX_RIG::walkSkeleton(*lm.Scene, *lm.Cd, bones));
+		const PMAX_RIG::Bone *camera = nullptr;
+		for (size_t i = 0; i < bones.size(); ++i)
+			if (bones[i].Name == "Camera01")
+				camera = &bones[i];
+		ASSERT_TRUE(camera);
+		NLMISC::CMatrix world;
+		ASSERT_TRUE(gltfNodeWorld(doc, "Camera01", world));
+		const NLMISC::CVector walked[4] = { camera->WorldTM.getI(), camera->WorldTM.getJ(), camera->WorldTM.getK(), camera->WorldTM.getPos() };
+		const NLMISC::CVector composed[4] = { world.getI(), world.getJ(), world.getK(), world.getPos() };
+		const char *const what[4] = { "X axis", "Y axis", "Z axis", "position" };
+		for (int a = 0; a < 4; ++a)
+			EXPECT_LT((walked[a] - composed[a]).norm(), 1.0e-4f) << what[a] << ": the walk (" << walked[a].x << ", " << walked[a].y << ", " << walked[a].z
+			                                                     << "), the glTF (" << composed[a].x << ", " << composed[a].y << ", " << composed[a].z << ")";
+		PMAX_RIG::clearRigState();
+		freeLoaded(lm);
+	}
+}
+#endif
 
 #ifdef PMB_ANIM_EXPORTER
 // The animation tool says of the Euler XYZ rotation of anim_euler what it always said (the plugin samples it, the tool
