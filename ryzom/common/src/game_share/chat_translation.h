@@ -49,7 +49,7 @@ public:
 	TDataSetIndex CompressedIndex; // sender, same keying as CChatMsg
 	uint8 ChatMode; // CChatGroup::TGroupType of the original line
 	std::string TargetLanguage; // target of this translation
-	std::string SourceLanguage; // code the model reported (whitelist, never UNKNOWN on the wire)
+	std::string SourceLanguage; // effective source: model-reported, or the sender-language fallback when none reported; always a whitelist code on the wire
 	NLMISC::CEntityId DynChatChanID; // serialised only for a dyn_chat line, exactly as CChatMsg
 	uint64 TextHash; // chatTextHash of the original line content
 	ucstring Translated;

@@ -281,9 +281,13 @@ bool CChatWindow::rewriteChatLine(CChatLineRecord &record, uint32 displayMode, c
 	if (index < 0)
 		return false; // the line scrolled out of the list (or the list was cleared)
 
-	const string::size_type contentPos = record.FinalString.find(record.DisplayContent);
-	if (contentPos == string::npos)
+	// the content is the tail of the rendered line (color tags are only inserted into the sender
+	// part), so anchor at the suffix: a forward search could hit the same text inside the sender
+	// name or an earlier repetition and rewrite the wrong place
+	if (record.FinalString.size() < record.DisplayContent.size()
+		|| record.FinalString.compare(record.FinalString.size() - record.DisplayContent.size(), record.DisplayContent.size(), record.DisplayContent) != 0)
 		return false;
+	const string::size_type contentPos = record.FinalString.size() - record.DisplayContent.size();
 
 	string newFinalString;
 	if (displayMode == 1)
@@ -629,6 +633,8 @@ void CChatWindow::clearMessages(CChatGroup::TGroupType /* gt */, uint32 /* dynam
 	// get the group list
 	CGroupList *gl = dynamic_cast<CGroupList *>(_Chat->getGroup("cb:text_list"));
 	if (gl)	gl->deleteAllChildren();
+	// the deleted children are gone: their translation records would dangle
+	_ChatLineRecords.clear();
 }
 
 
@@ -1139,6 +1145,9 @@ void CChatGroupWindow::clearMessages(CChatGroup::TGroupType gt, uint32 dynamicCh
 	{
 		gl->deleteAllChildren();
 	}
+	// records of every tab are kept together here; clearing one tab drops them all (a later
+	// translation for a cleared line is then simply unmatched, which is the safe outcome)
+	_ChatLineRecords.clear();
 }
 
 //=================================================================================

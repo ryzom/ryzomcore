@@ -6,11 +6,6 @@
 // published by the Free Software Foundation, either version 3 of the
 // License, or (at your option) any later version.
 //
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as
-// published by the Free Software Foundation, either version 3 of the
-// License, or (at your option) any later version.
-//
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
@@ -27,6 +22,7 @@
 #include "game_share/chat_group.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -161,7 +157,7 @@ TRANSLATION::IProvider *_TestProvider = 0;
 bool _TestProviderSet = false;
 bool _ProviderFromTest = false; // a test provider stays owned by the test
 bool _Initialised = false;
-bool _StopWorker = false;
+std::atomic<bool> _StopWorker{false}; // written by release() on the main thread, read by the worker loop
 IThread *_WorkerThread = 0;
 CChatTranslator::TResultCallback _ResultCallback = 0;
 
@@ -268,6 +264,9 @@ CTranslationResult processJob(const CTranslationJob &job, uint64 enqueueMs)
 		result.ElapsedMs = nowMs() - startMs;
 		return result;
 	}
+	// every _Provider access below (guard check, capabilities, translate) stays under this lock:
+	// swapProvider() may delete the old provider on the main thread, but only under the same mutex
+	CAutoMutex<CMutex> providerLock(_ProviderMutex);
 	if (!EnableChatTranslation.get() || !_Provider || dynamic_cast<TRANSLATION::CNullProvider *>(_Provider))
 	{
 		result.Status = CTranslationResult::Skipped;
@@ -372,11 +371,7 @@ CTranslationResult processJob(const CTranslationJob &job, uint64 enqueueMs)
 		}
 
 		incStat(_Stats.ProviderCalls);
-		TRANSLATION::CResult providerResult;
-		{
-			CAutoMutex<CMutex> providerLock(_ProviderMutex);
-			providerResult = _Provider->translate(TRANSLATION::CRequest(masked, target));
-		}
+		const TRANSLATION::CResult providerResult = _Provider->translate(TRANSLATION::CRequest(masked, target)); // under providerLock above
 
 		if (providerResult.Status == TRANSLATION::CResult::Failed)
 		{
@@ -539,7 +534,13 @@ void swapProvider(const std::string &kind)
 	TRANSLATION::IProvider *newProvider = TRANSLATION::createProvider(kind);
 	if (newProvider == 0)
 	{
-		nlwarning("ChatTranslator: unknown provider kind '%s', keeping current provider '%s'", kind.c_str(), _Provider != 0 ? _Provider->name() : "none");
+		const char *currentName = "none";
+		{
+			CAutoMutex<CMutex> lock(_ProviderMutex);
+			if (_Provider != 0)
+				currentName = _Provider->name();
+		}
+		nlwarning("ChatTranslator: unknown provider kind '%s', keeping current provider '%s'", kind.c_str(), currentName);
 		return;
 	}
 	std::string error;
@@ -747,6 +748,13 @@ bool CChatTranslator::init()
 	if (_Initialised)
 		return true;
 
+	// remember what configuration this attempt used, success or not: update() retries init()
+	// only when a provider cvar actually changes afterwards
+	_ProviderKindSnapshot = ChatTranslationProvider.get();
+	_ProviderBaseUrlSnapshot = ChatTranslationBaseUrl.get();
+	_ProviderModelSnapshot = ChatTranslationModel.get();
+	_ProviderKeepFileSnapshot = ChatTranslationKeepFile.get();
+
 	{
 		CAutoMutex<CMutex> lock(_Mutex);
 		_Queue.clear();
@@ -846,20 +854,26 @@ void CChatTranslator::release()
 void CChatTranslator::update()
 {
 	// runtime provider swap: poll the provider cvars (a changed base URL/model/keep file snapshots
-	// into the provider at init, so it needs the same swap as a changed kind)
-	if (_Initialised && !_ProviderFromTest)
+	// into the provider at init, so it needs the same swap as a changed kind). A failed init() at
+	// startup is retried the same way once a cvar actually changes — not every tick, so a bad
+	// configuration cannot spam provider construction and warnings.
+	if (!_ProviderFromTest)
 	{
 		const std::string kind = ChatTranslationProvider.get();
 		const std::string baseUrl = ChatTranslationBaseUrl.get();
 		const std::string model = ChatTranslationModel.get();
 		const std::string keepFile = ChatTranslationKeepFile.get();
-		if (kind != _ProviderKindSnapshot || baseUrl != _ProviderBaseUrlSnapshot || model != _ProviderModelSnapshot || keepFile != _ProviderKeepFileSnapshot)
+		const bool configChanged = kind != _ProviderKindSnapshot || baseUrl != _ProviderBaseUrlSnapshot || model != _ProviderModelSnapshot || keepFile != _ProviderKeepFileSnapshot;
+		if (configChanged)
 		{
 			_ProviderKindSnapshot = kind;
 			_ProviderBaseUrlSnapshot = baseUrl;
 			_ProviderModelSnapshot = model;
 			_ProviderKeepFileSnapshot = keepFile;
-			swapProvider(kind);
+			if (_Initialised)
+				swapProvider(kind);
+			else
+				init(); // failed startup init: retry with the corrected configuration (init() re-snapshots)
 		}
 	}
 
@@ -912,6 +926,7 @@ bool CChatTranslator::enqueue(const CTranslationJob &job)
 TRANSLATION::CResult CChatTranslator::translateDirect(const TRANSLATION::CRequest &request)
 {
 	TRANSLATION::CResult result;
+	CAutoMutex<CMutex> lock(_ProviderMutex);
 	if (!_Provider)
 	{
 		result.Status = TRANSLATION::CResult::Failed;
@@ -919,7 +934,6 @@ TRANSLATION::CResult CChatTranslator::translateDirect(const TRANSLATION::CReques
 		result.Error = "translator is not initialised";
 		return result;
 	}
-	CAutoMutex<CMutex> lock(_ProviderMutex);
 	return _Provider->translate(request);
 }
 

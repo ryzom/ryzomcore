@@ -38,6 +38,7 @@
 #include "nel/misc/cmd_args.h"
 
 #include <algorithm>
+#include <cctype>
 
 #include "nel/3d/u_particle_system_instance.h"
 #include "nel/3d/u_play_list_manager.h"

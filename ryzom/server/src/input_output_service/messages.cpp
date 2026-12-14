@@ -390,20 +390,31 @@ void cbImpulsionTranslationSettings( CMessage& msgin, const string &serviceName,
 		return;
 	}
 
-	const TDataSetRow receiver = TheDataset.getDataSetRow(sender);
-	CChatClient &client = IOS->getChatManager().getClient(receiver);
-
 	CChatTranslationSettingsState state;
 	string error;
-	if( !validateChatTranslationSettings( settings, client.chatTranslationTargetLanguage(), state, error ) )
+	TDataSetRow receiver;
+	try
 	{
-		nlwarning("<cbImpulsionTranslationSettings> settings from %s refused: %s", sender.toString().c_str(), error.c_str());
-		uint32 phraseId = STRING_MANAGER::sendStringToClient( receiver, "CHAT_TRANSLATION_REFUSED", TVectorParamCheck(), &IosLocalSender );
-		IOS->getChatManager().sendChat2Ex( CChatGroup::system, receiver, phraseId );
+		receiver = TheDataset.getDataSetRow(sender);
+		// getClient() throws EChatClient when the row has no chat client yet (hand-written clients
+		// can send this at any time); like cbImpulsionFilter, never let it escape the callback
+		CChatClient &client = IOS->getChatManager().getClient(receiver);
+
+		if( !validateChatTranslationSettings( settings, client.chatTranslationTargetLanguage(), state, error ) )
+		{
+			nlwarning("<cbImpulsionTranslationSettings> settings from %s refused: %s", sender.toString().c_str(), error.c_str());
+			uint32 phraseId = STRING_MANAGER::sendStringToClient( receiver, "CHAT_TRANSLATION_REFUSED", TVectorParamCheck(), &IosLocalSender );
+			IOS->getChatManager().sendChat2Ex( CChatGroup::system, receiver, phraseId );
+			return;
+		}
+
+		client.setChatTranslationSettings( state );
+	}
+	catch(const Exception &e)
+	{
+		nlwarning("<cbImpulsionTranslationSettings> %s",e.what());
 		return;
 	}
-
-	client.setChatTranslationSettings( state );
 
 	// answer with the stored state as one system line, like the /who answer
 	SM_STATIC_PARAMS_3( params, STRING_MANAGER::literal, STRING_MANAGER::literal, STRING_MANAGER::literal );
