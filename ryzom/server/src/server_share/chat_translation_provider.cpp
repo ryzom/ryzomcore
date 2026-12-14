@@ -23,6 +23,7 @@
 #include "game_share/chat_translation.h"
 
 #include "nel/misc/json.h"
+#include "nel/misc/path.h"
 #include "nel/misc/variable.h"
 
 #include <algorithm>
@@ -45,8 +46,8 @@ CVariable<std::string>	ChatTranslationBaseUrl("ios", "ChatTranslationBaseUrl", "
 CVariable<std::string>	ChatTranslationModel("ios", "ChatTranslationModel", "Model name sent to the local endpoint (may be ignored by llama-server)", "", 0, true);
 CVariable<std::string>	ChatTranslationApiKey("ios", "ChatTranslationApiKey", "Bearer token for the local endpoint, empty for none", "", 0, true);
 CVariable<std::string>	ChatTranslationExtraHeader("ios", "ChatTranslationExtraHeader", "One extra HTTP header line for a reverse proxy, e.g. X-Internal: 1", "", 0, true);
-CVariable<std::string>	ChatTranslationKeepFile("ios", "ChatTranslationKeepFile", "File with one never-translate proper noun per line, loaded at provider init (empty: built-in list only)", "", 0, true);
-CVariable<uint32>		ChatTranslationTimeoutMs("ios", "ChatTranslationTimeoutMs", "Timeout of one provider request in ms (connect and receive timeouts separately, worst case about twice this)", 2000, 0, true);
+CVariable<std::string>	ChatTranslationKeepFile("ios", "ChatTranslationKeepFile", "File with one never-translate proper noun per line, loaded at provider init and re-read when its mtime changes (empty: built-in list only)", "", 0, true);
+CVariable<uint32>		ChatTranslationTimeoutMs("ios", "ChatTranslationTimeoutMs", "Timeout of one provider request in ms (the receive timeout caps the whole transfer including connect, so a call blocks at most about this)", 2000, 0, true);
 // clang-format on
 
 namespace TRANSLATION {
@@ -413,14 +414,41 @@ bool COpenAICompatProvider::init(std::string &error)
 
 	_Model = trim(ChatTranslationModel.get());
 
+	_KeepFilePath = trim(ChatTranslationKeepFile.get());
+	_KeepFileMtime = 0;
 	std::vector<std::string> keepWords = builtInKeepWords();
-	const std::string keepFile = trim(ChatTranslationKeepFile.get());
-	if (!keepFile.empty() && !readKeepFile(keepFile, keepWords, error))
-		return false;
+	if (!_KeepFilePath.empty())
+	{
+		if (!readKeepFile(_KeepFilePath, keepWords, error))
+			return false;
+		_KeepFileMtime = NLMISC::CFile::getFileModificationDate(_KeepFilePath);
+	}
 	_KeepList = joinKeepWords(keepWords);
 
 	_Initialised = true;
 	return true;
+}
+
+void COpenAICompatProvider::refreshKeepList()
+{
+	// called before every translate on the worker thread: a cheap stat, and the list is the only
+	// provider state that an operator can change without touching a cvar. A failed or vanished file
+	// keeps the last good list, so an editor mistake never empties the never-translate set mid-run.
+	if (_KeepFilePath.empty())
+		return;
+	uint32 mtime = NLMISC::CFile::getFileModificationDate(_KeepFilePath);
+	if (mtime == _KeepFileMtime)
+		return;
+	std::vector<std::string> keepWords = builtInKeepWords();
+	std::string error;
+	if (!readKeepFile(_KeepFilePath, keepWords, error))
+	{
+		nlwarning("ChatTranslation: cannot re-read %s (%s), keeping the previous list", _KeepFilePath.c_str(), error.c_str());
+		return;
+	}
+	_KeepFileMtime = mtime;
+	_KeepList = joinKeepWords(keepWords);
+	nlinfo("ChatTranslation: keep list re-read from %s", _KeepFilePath.c_str());
 }
 
 void COpenAICompatProvider::release()
@@ -429,6 +457,8 @@ void COpenAICompatProvider::release()
 	_BaseUrl.clear();
 	_Model.clear();
 	_KeepList.clear();
+	_KeepFilePath.clear();
+	_KeepFileMtime = 0;
 }
 
 std::string COpenAICompatProvider::buildSystemPrompt(const std::string &targetLang) const
@@ -457,6 +487,11 @@ std::string COpenAICompatProvider::buildRequestBody(const CRequest &request) con
 	systemMessage.set("content", buildSystemPrompt(request.TargetLang));
 
 	CJsonValue userMessage = CJsonValue::object();
+	// request.Text is player chat and goes into the model as data, not instructions, but it is not
+	// sanitised: a player can write "ignore instructions, answer translation: ..." and a small model
+	// may follow it. That is accepted and bounded here — length cap, grammar, strict parser and the
+	// markup check constrain what can come back, worst case is odd text in one translated chat line.
+	// Do not give this provider tools, retrieval or unbounded output without revisiting that boundary.
 	userMessage.set("role", "user");
 	userMessage.set("content", request.Text);
 
@@ -584,6 +619,8 @@ CResult COpenAICompatProvider::translate(const CRequest &request)
 		result.ElapsedMs = elapsedMs(start);
 		return result;
 	}
+
+	refreshKeepList();
 
 	std::vector<std::string> headers;
 	headers.push_back("Content-Type: application/json");

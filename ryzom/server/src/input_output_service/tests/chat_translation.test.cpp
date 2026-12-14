@@ -543,6 +543,18 @@ TEST(ChatTranslationMasking, TagsAndUrlsBecomePlaceholders)
 	EXPECT_EQ(tags[1], "https://example.com/item");
 }
 
+TEST(ChatTranslationMasking, PlayerForgedPlaceholderIsMaskedToo)
+{
+	// a player literal must not reach the model, otherwise restore can splice a real tag where the
+	// model moved the forged token
+	std::string masked;
+	std::vector<std::string> tags;
+	ASSERT_TRUE(maskTranslationTags("sell __TAG_0__ {break} cheap", masked, tags));
+	EXPECT_EQ(masked, "sell __TAG_0__ __TAG_1__ cheap");
+	ASSERT_EQ(tags.size(), 2u);
+	EXPECT_EQ(tags[0], "__TAG_0__");
+}
+
 TEST(ChatTranslationMasking, RestoreIsCaseAndSpaceTolerant)
 {
 	const std::vector<std::string> tags = { "{break}", "https://x.y" };

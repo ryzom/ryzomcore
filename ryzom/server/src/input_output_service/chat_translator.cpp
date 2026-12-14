@@ -622,7 +622,10 @@ bool maskTranslationTags(const std::string &text, std::string &masked, std::vect
 	tags.clear();
 	try
 	{
-		static const std::regex zone("\\{[^}]*\\}|https?://\\S+", std::regex::icase);
+	// {braces} and URLs are markup the model must not rewrite; a placeholder-shaped literal typed by
+	// a player ("__TAG_0__") is masked the same way, so restore can never splice a real tag where
+	// the model moved a player-forged token.
+		static const std::regex zone("\\{[^}]*\\}|https?://\\S+|__\\s*tag\\s*_?\\s*[0-9]+\\s*__", std::regex::icase);
 		std::string::size_type pos = 0;
 		std::sregex_iterator it(text.begin(), text.end(), zone);
 		const std::sregex_iterator end;
@@ -1070,7 +1073,12 @@ bool validateChatTranslationSettings(const CChatTranslationSettingsMsg &msg, con
 				ascii = false;
 		}
 		if (code.empty() || !ascii || !isSupportedChatTranslationLanguage(code))
+		{
+			// deliberately not an error: an unknown extra code must not block the whole settings change,
+			// but say so, or "why do I never get FR" stays undebuggable
+			nldebug("ChatTranslation: dropping unsupported opt-out language '%s' from settings", code.c_str());
 			continue;
+		}
 		if (std::find(out.OptOut.begin(), out.OptOut.end(), code) == out.OptOut.end())
 			out.OptOut.push_back(code);
 	}

@@ -186,6 +186,7 @@ private:
 	std::string buildSystemPrompt(const std::string &targetLang) const;
 	std::string buildRequestBody(const CRequest &request) const;
 	bool extractContent(const std::string &response, std::string &content, CResult &result) const;
+	void refreshKeepList(); // re-reads the keep file when its mtime changed; worker thread only
 
 	CHttpTransport *_Transport;
 	bool _OwnsTransport;
@@ -193,6 +194,8 @@ private:
 	std::string _BaseUrl;
 	std::string _Model;
 	std::string _KeepList; // ", "-joined never-translate list for the system prompt
+	std::string _KeepFilePath; // empty: no file configured, _KeepList stays the built-in words
+	uint32 _KeepFileMtime; // 0 when the path is empty or unknown
 };
 
 /// kind: "none" | "openai". Unknown kind returns 0 and the caller keeps its current provider.
