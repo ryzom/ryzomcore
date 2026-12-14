@@ -141,13 +141,14 @@ TEST(ChatTranslationParser, UnknownSourceStaysEmpty)
 	EXPECT_TRUE(result.SourceLanguage.empty());
 }
 
-TEST(ChatTranslationParser, CodeFenceIsUnparsed)
+TEST(ChatTranslationParser, CodeFenceIsStripped)
 {
-	// the contract is exactly one object; a fenced reply is a format error, not something to repair
+	// an endpoint without grammar support may fence the object; the fence goes, prose does not
 	CResult result;
 	parseTranslationContent("```json\r\n{\"source\":\"FR\",\"translation\":\"Bonjour\"}\r\n```", result);
-	EXPECT_EQ(result.Status, CResult::Skipped);
-	EXPECT_EQ(result.Reason, CResult::Unparsed);
+	EXPECT_EQ(result.Status, CResult::Ok);
+	EXPECT_EQ(result.SourceLanguage, "fr");
+	EXPECT_EQ(result.Text, "Bonjour");
 }
 
 TEST(ChatTranslationParser, ProseAroundObjectIsUnparsed)

@@ -421,7 +421,7 @@ std::string COpenAICompatProvider::buildSystemPrompt(const std::string &targetLa
 	std::string prompt;
 	prompt += "You are a game chat translator for the MMORPG Ryzom, set on the planet Atys.\n";
 	prompt += "Translate the user message to " + targetLang + ". Keep it short and chat-like.\n";
-	prompt += "Never translate or alter player names, guild names, place names or these Ryzom terms; copy them exactly as written: " + _KeepList + ".\n";
+	prompt += "Never translate or alter player names, guild names, place names and these Ryzom terms; copy them exactly as written: " + _KeepList + ".\n";
 	prompt += "Reply with exactly one JSON object and nothing else:\n";
 	prompt += "{\"source\":\"<code>\",\"translation\":\"<text>\"}\n";
 	prompt += "<code> is the language the user message is written in: DE, EN, FR, ES, RU or JA.\n";
@@ -632,7 +632,20 @@ void parseTranslationContent(const std::string &content, CResult &result)
 		text.erase(0, 3);
 	text = trim(text);
 
-	// exactly one object, no prose or markdown fence around it: a reply that needs repair is
+	// some endpoints ignore the grammar field and a model may then wrap the object in a markdown
+	// fence; drop the fence, never prose around it
+	if (startsWith(text, "```"))
+	{
+		const std::string::size_type newline = text.find('\n');
+		text = newline == std::string::npos ? std::string() : text.substr(newline + 1);
+		text = trim(text);
+	}
+	if (text.size() >= 3 && text.compare(text.size() - 3, 3, "```") == 0)
+	{
+		text.erase(text.size() - 3);
+		text = trim(text);
+	}
+	// exactly one object, no prose around it: a reply that needs repair is
 	// Unparsed, never guessed at (the request pins the sampler to the object shape)
 	if (text.size() < 2 || text[0] != '{' || text[text.size() - 1] != '}')
 	{
