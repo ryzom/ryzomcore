@@ -314,6 +314,11 @@ typedef NL3D::CQuadGrid<CNodeFace> TNodeFaceQG;
   */ 
 static void AddNodeToQuadGrid(const NLMISC::CAABBox &delimiter, TNodeFaceQG &destQuadGrid, INode &node, TimeValue time)
 {	 
+	// The faces of a node are taken without its skin, as the mesh of the node that is exported is (its skin is disabled
+	// by then, and is left alone here): the normals of a seam are those of the bind pose of the nodes around it, whatever
+	// pose the scene has at the time of the export
+	bool skinDisabled = CExportNel::disableEnabledSkinModifier(node);
+
 	CAABBox nodeBBox;
 	if (CExportNel::buildMeshAABBox(node, nodeBBox, time))
 	{
@@ -372,6 +377,10 @@ static void AddNodeToQuadGrid(const NLMISC::CAABBox &delimiter, TNodeFaceQG &des
 			}
 		}
 	}
+
+	// The skin this call disabled is enabled again
+	if (skinDisabled)
+		CExportNel::enableSkinModifier(node, true);
 
 	// deals with sons
 	for(sint k = 0; k < node.NumberOfChildren(); ++k)

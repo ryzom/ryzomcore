@@ -505,6 +505,10 @@ public:
 	// Enable / disable the skin modifier
 	static void						enableSkinModifier (INode& node, bool enable);
 
+	// Disable the skin modifier of the node (the one enableSkinModifier takes) when the node has one that is enabled.
+	// Returns true when it disabled it: enableSkinModifier (node, true) then enables it again.
+	static bool						disableEnabledSkinModifier (INode& node);
+
 	/// return true if the bone must unherit his father scale. Special cases for biped, biped father etc...
 	bool							getNELUnHeritFatherScale(INode &node);
 

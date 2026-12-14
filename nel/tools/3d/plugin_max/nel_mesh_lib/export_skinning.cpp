@@ -1272,6 +1272,24 @@ void CExportNel::enableSkinModifier (INode& node, bool enable)
 }
 
 // ***************************************************************************
+
+bool CExportNel::disableEnabledSkinModifier (INode& node)
+{
+	// The modifier enableSkinModifier takes: the skin modifier, else the physique modifier
+	Modifier* skin=getModifier (&node, SKIN_CLASSID);
+	if (!skin)
+		skin=getModifier (&node, PHYSIQUE_CLASS_ID);
+
+	// Enabled ?
+	if (skin && skin->IsEnabled ())
+	{
+		skin->DisableMod ();
+		return true;
+	}
+	return false;
+}
+
+// ***************************************************************************
 #define TEMP_MAX_WEIGHT	8
 struct CTempSkinVertex
 {
