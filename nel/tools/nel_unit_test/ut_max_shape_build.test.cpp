@@ -52,6 +52,7 @@
 #include <nel/3d/mesh_lightmapper.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/texture_multi_file.h>
+#include <nel/3d/water_shape.h>
 
 #include <nel/pipeline/asset_paths.h>
 #include <nel/pipeline/project_config.h>
@@ -823,6 +824,110 @@ TEST_F(CUTMaxShapeCorpus, WaterfallAnimation)
 					++animated;
 	}
 	EXPECT_GT(animated, 0u);
+	freeScene(lm);
+}
+
+// The color map of a water shape comes with the matrix that takes the plane of the water, in the space of its node, to
+// the coordinates of the map (the reference exporter plugin's buildWaterShape), from three of its vertices and the
+// coordinates of their corners in the map channel 1, through the placement and the crop of the map. Of the three waters of
+// the oasis of a ligo brick, two are mapped flat, with map vertices numbered otherwise than their vertices: each vertex
+// lands on its coordinates (the reference export of 2019-2021 has a matrix of the map vertices of the numbers of the three
+// vertices, the lookup of the plugin of then). The third is not mapped flat: it has the matrix of that export, to float
+// noise.
+TEST_F(CUTMaxShapeCorpus, TheColorMapOfAWaterTakesEachCornerToItsCoordinates)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(m_Graphics + "landscape/ligo/desert/max/zonematerial-converted-154_dz.max", lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	SCENELIB::SNodeTMCache cache;
+	cache.SceneRoot = nullptr;
+	const char *const waters[3] = { "fy_oasis_w", "fy_oasis_w1", "fy_oasis_w2" };
+	for (uint w = 0; w < 3; ++w)
+	{
+		SCOPED_TRACE(waters[w]);
+		const MAXSHAPE::SBuiltShape *built = nullptr;
+		for (size_t i = 0; i < shapes.Shapes.size(); ++i)
+			if (NLMISC::toLowerAscii(shapes.Shapes[i].NodeName) == waters[w])
+				built = &shapes.Shapes[i];
+		ASSERT_TRUE(built != nullptr) << "no shape";
+		NL3D::CWaterShape *water = dynamic_cast<NL3D::CWaterShape *>((NL3D::IShape *)built->Shape);
+		ASSERT_TRUE(water != nullptr);
+		ASSERT_TRUE(water->getColorMap() != nullptr);
+		NLMISC::CVector2f mat[3];
+		water->getColorMapMat(mat[0], mat[1], mat[2]);
+
+		// the corners of the mesh in the space of the node, and their coordinates through the placement and the crop of
+		// the map of the slot 7
+		MESHEVAL::SEvalMesh mesh;
+		ASSERT_TRUE(MESHEVAL::evalNodeMesh(*built->Node, mesh, nullptr));
+		ASSERT_TRUE(mesh.mapSupport(1));
+		const MESHEVAL::SMapChannel &map = mesh.Maps.find(1)->second;
+		MAXMATH::Point3M opos;
+		MAXMATH::QuatM orot;
+		MAXMATH::ScaleValueM oscale;
+		MAXSCENE::readObjectOffset(dynamic_cast<CNodeImpl *>(built->Node), opos, orot, oscale);
+		const MAXMATH::Matrix3M nodeTM = MAXSCENE::getNodeTM(built->Node, cache);
+		const MAXMATH::Matrix3M objectToLocal = MAXMATH::composePRS(opos, orot, oscale) * nodeTM * MAXMATH::inverseM3(nodeTM);
+		NLMTL::CMaterialParams params;
+		ASSERT_TRUE(MATBUILD::nelMaterialParamsAt0(SCENELIB::materialOf(*built->Node), params));
+		const NLMTL::CTextureSlot &slot = params.Slots[6];
+		const NLMTL::CUVMatrix pm = NLMTL::placementMatrix(slot);
+		// (the coordinates of the corners of each vertex: a vertex on a seam of the mapping has several)
+		std::vector<std::vector<NLMISC::CVector2f>> ofVertex(mesh.Verts.size());
+		uint numbered = 0;
+		for (size_t f = 0; f < mesh.Faces.size(); ++f)
+		{
+			for (uint c = 0; c < 3; ++c)
+			{
+				const MAXMATH::Point3M &t = map.Verts[map.Faces[f].T[c]];
+				const float pu = t.x * pm.m[0][0] + t.y * pm.m[1][0] + t.z * pm.m[2][0] + pm.m[3][0];
+				const float pv = t.x * pm.m[0][1] + t.y * pm.m[1][1] + t.z * pm.m[2][1] + pm.m[3][1];
+				const float u = slot.CropApply ? pu * slot.CropW + slot.CropU : pu;
+				const float v = slot.CropApply ? (1.f - pv) * slot.CropH + slot.CropV : 1.f - pv;
+				ofVertex[mesh.Faces[f].V[c]].push_back(NLMISC::CVector2f(u, v));
+				numbered += map.Faces[f].T[c] != mesh.Faces[f].V[c] ? 1 : 0;
+			}
+		}
+		float worst = 0.f;
+		uint checked = 0, seams = 0;
+		for (size_t i = 0; i < mesh.Verts.size(); ++i)
+		{
+			if (ofVertex[i].empty())
+				continue;
+			bool one = true;
+			for (size_t k = 1; k < ofVertex[i].size(); ++k)
+				one = one && fabsf(ofVertex[i][k].x - ofVertex[i][0].x) < 1e-6f && fabsf(ofVertex[i][k].y - ofVertex[i][0].y) < 1e-6f;
+			if (!one)
+			{
+				++seams;
+				continue;
+			}
+			const MAXMATH::Point3M p = MAXMATH::transformPoint(mesh.Verts[i], objectToLocal);
+			const float mu = mat[0].x * p.x + mat[1].x * p.y + mat[2].x;
+			const float mv = mat[0].y * p.x + mat[1].y * p.y + mat[2].y;
+			worst = std::max(worst, std::max(fabsf(mu - ofVertex[i][0].x), fabsf(mv - ofVertex[i][0].y)));
+			++checked;
+		}
+		std::cout << "  " << waters[w] << ": " << checked << " vertices of one coordinate within " << worst << ", " << seams << " on a seam" << std::endl;
+		if (w < 2)
+		{
+			EXPECT_GT(checked, 3u);
+			EXPECT_LT(worst, 1e-4f) << "a vertex of the mesh is not at its texture coordinates through the matrix of the color map";
+			EXPECT_GT(numbered, 0u) << "the map vertices are numbered as the vertices";
+			continue;
+		}
+		// (the matrix of the reference export, as its compare prints it)
+		const float reference[3][2] = { { 0.00378848f, 1.4582e-05f }, { -0.000127294f, -0.00388166f }, { 0.486868f, 0.394253f } };
+		for (uint r = 0; r < 3; ++r)
+		{
+			// (six digits of the larger of the two)
+			const float tolerance = 1e-5f * std::max(fabsf(reference[r][0]), fabsf(reference[r][1]));
+			EXPECT_NEAR(reference[r][0], mat[r].x, tolerance) << r;
+			EXPECT_NEAR(reference[r][1], mat[r].y, tolerance) << r;
+		}
+	}
 	freeScene(lm);
 }
 

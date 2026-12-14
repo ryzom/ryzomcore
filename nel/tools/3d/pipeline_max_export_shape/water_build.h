@@ -57,15 +57,12 @@ using namespace SCENELIB;
 ///    bWaterEnvMapCalcReflectivity, fWaterFresnelBias/Scale/Power), and scene-envmap toggles.
 ///  - Sets default pos/rot/scale from the node's local matrix decompose (same convention as
 ///    the mesh path — decompMatrix into CTrackDefault*).
-///
-/// NOT implemented in this pass (documented open items for the next iteration):
-///  - Color map's texture-matrix (`setColorMapMat`) — a 2x3 affine derived from a chosen mesh
-///    triangle's world positions vs its UVs, plus the diffuse map's UVGen crop. The math is
-///    involved (see the reference at export_mesh.cpp:1957-2043) and only fires when the artist
-///    enables slot 7 with a diffuse map; most corpus water shapes don't use it. Water shapes
-///    without a color map are unaffected; ones with one will diff on the ColorMapMat.
-///  - Texture blend (`CTextureBlend`) for env-map pairs (day/night blend, `_EnvMap[0/1]`). The
-///    reference builds a CTextureBlend when both envmaps are present; we use the primary only.
+///  - With a color map, the matrix that takes the plane of the water to its coordinates
+///    (`setColorMapMat`): from three vertices of the mesh and their texture coordinates of the
+///    map channel 1, through the placement and the crop of the map (see colorMapMatrix in the
+///    implementation). A mesh without such coordinates gives no shape, as in the reference.
+///  - A pair of env maps is a CTextureBlend (the day/night blend, `_EnvMap[0/1]`), as the
+///    reference builds it.
 NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache);
 
 } /* namespace WATERBUILD */

@@ -152,6 +152,68 @@ static ITexture *waterTextureFromSlot(const NLMTL::CTextureSlot &slot, const std
 	return nullptr;
 }
 
+// The matrix of the color map of a water shape, as the reference exporter plugin computes it in buildWaterShape: it takes
+// the XY of a point of the plane of the water, in the space of the node, to its coordinates in the color map. Of the
+// vertices of the mesh, the three CPolygon2D::getBestTriplet picks on their projection (\a projected, the vertices of the
+// mesh in the space of the node, in their order), in the space of the node as the modelling program transforms a point; the
+// coordinates of each are those of the first corner of a face, in the order of the faces, that is the vertex, in the map
+// channel 1, through the placement of the map (NLMTL::placementMatrix: its value at frame 0, as the export takes every
+// placement), then with the crop of its bitmap and V turned as in the texture coordinates of a mesh; and the matrix is
+// C * inverse(A), A of the three XY and C of the three coordinates, each with a third component of 1. False when the mesh
+// has no coordinates of the map channel 1: the reference writes no shape then. (The exports of the reference export of
+// 2019-2021 took the coordinates of the map vertex of the same number as the vertex, and the placement of a map that
+// nothing had evaluated as the identity: this is the computation of the plugin of today.)
+static bool colorMapMatrix(const SEvalMesh &mesh, const Matrix3M &objectToLocal, CPolygon2D &projected, const NLMTL::CTextureSlot &slot,
+    NLMISC::CVector2f matrix[3])
+{
+	const std::map<int, SMapChannel>::const_iterator channel = mesh.Maps.find(1);
+	if (channel == mesh.Maps.end() || channel->second.Verts.empty())
+		return false;
+	const SMapChannel &map = channel->second;
+	uint index[3];
+	projected.getBestTriplet(index[0], index[1], index[2]);
+	const NLMTL::CUVMatrix placement = NLMTL::placementMatrix(slot);
+	float cropU = 0.f, cropV = 0.f, cropW = 1.f, cropH = 1.f;
+	if (slot.CropApply)
+	{
+		cropU = slot.CropU;
+		cropV = slot.CropV;
+		cropW = slot.CropW;
+		cropH = slot.CropH;
+	}
+	NLMISC::CVector a[3], c[3];
+	for (uint k = 0; k < 3; ++k)
+	{
+		const Point3M v = transformPoint(mesh.Verts[index[k]], objectToLocal);
+		a[k].set(v.x, v.y, 1.f);
+		Point3M uv = { 0.f, 0.f, 0.f };
+		bool found = false;
+		for (size_t f = 0; f < mesh.Faces.size() && f < map.Faces.size() && !found; ++f)
+		{
+			for (uint corner = 0; corner < 3 && !found; ++corner)
+			{
+				if (mesh.Faces[f].V[corner] != index[k])
+					continue;
+				found = true;
+				if (map.Faces[f].T[corner] < map.Verts.size())
+					uv = map.Verts[map.Faces[f].T[corner]];
+			}
+		}
+		// uv * placement (the modelling program's Point3 * Matrix3)
+		const float u = uv.x * placement.m[0][0] + uv.y * placement.m[1][0] + uv.z * placement.m[2][0] + placement.m[3][0];
+		const float w = uv.x * placement.m[0][1] + uv.y * placement.m[1][1] + uv.z * placement.m[2][1] + placement.m[3][1];
+		c[k].set(u * cropW + cropU, (1.f - w) * cropH + cropV, 1.f);
+	}
+	NLMISC::CMatrix ma, mc;
+	ma.setRot(a[0], a[1], a[2]);
+	mc.setRot(c[0], c[1], c[2]);
+	const NLMISC::CMatrix mb = mc * ma.inverted();
+	matrix[0].set(mb.getI().x, mb.getI().y);
+	matrix[1].set(mb.getJ().x, mb.getJ().y);
+	matrix[2].set(mb.getK().x, mb.getK().y);
+	return true;
+}
+
 NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 {
 	std::string nodeName = SCENELIB::nodeName(node);
@@ -261,6 +323,7 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	//   objectToLocal = objectTM * invNodeTM;
 	// Then convertMatrix into NeL space and transform the verts (v goes to node-local).
 	NLMISC::CMatrix toExportSpace;
+	Matrix3M objectToLocal;
 	{
 		Matrix3M nodeTM = MAXSCENE::getNodeTM(&node, tmCache);
 		Point3M opos;
@@ -269,7 +332,7 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 		MAXSCENE::readObjectOffset(n, opos, orot, oscale);
 		Matrix3M offsetTM = composePRS(opos, orot, oscale);
 		Matrix3M objectTM = offsetTM * nodeTM;
-		Matrix3M objectToLocal = objectTM * inverseM3(nodeTM);
+		objectToLocal = objectTM * inverseM3(nodeTM);
 		convertMatrix(toExportSpace, objectToLocal);
 	}
 
@@ -401,13 +464,35 @@ NL3D::IShape *buildWaterShape(INode &node, SNodeTMCache &tmCache)
 	ws->setUseSceneWaterEnvMap(0, false);
 	ws->setUseSceneWaterEnvMap(1, false);
 
-	// Color map: set only when a diffuse map is present (slot 7 enabled with a valid bitmap).
-	// setColorMapMat NOT computed this pass — see water_build.h for the open item; the reference's
-	// projection is a 2x3 affine from a chosen mesh triangle's world XY to its UVs+crop, and
-	// requires walking the mesh's map channels + the diffuse map's UVGen. Water shapes without
-	// a color map are unaffected; ones with one will diff on ColorMapMat until this lands.
+	// Color map: set only when a diffuse map is present (slot 7 enabled with a valid bitmap), with the matrix that
+	// takes the plane of the water to its coordinates (colorMapMatrix)
 	if (colorMap != nullptr)
+	{
+		NLMTL::CTextureSlot slot;
+		if (held)
+		{
+			slot = held->Slots[6];
+		}
+		else
+		{
+			std::vector<std::string> messages;
+			extractTexMapObject(texmap[6], slot, messages);
+			for (size_t i = 0; i < messages.size(); ++i)
+				fprintf(stderr, "WARNING: water '%s': its color map: %s\n", nodeName.c_str(), messages[i].c_str());
+		}
+		NLMISC::CVector2f colorMapMat[3];
+		if (!colorMapMatrix(mesh, objectToLocal, projDest, slot, colorMapMat))
+		{
+			const std::string source = MATBUILD::messageSource();
+			fprintf(stderr, "SKIP water '%s'%s: its color map (texture slot 7) has no mapping to take: the mesh has no texture coordinates in the map "
+			                "channel 1, and the reference export writes no shape then. Apply a mapping to the mesh, or take the map out of the slot\n",
+			    nodeName.c_str(), source.empty() ? "" : (" in " + source).c_str());
+			delete ws;
+			return nullptr;
+		}
 		ws->setColorMap((ITexture *)colorMap);
+		ws->setColorMapMat(colorMapMat[0], colorMapMat[1], colorMapMat[2]);
+	}
 
 	ws->setShape(convexPoly);
 
