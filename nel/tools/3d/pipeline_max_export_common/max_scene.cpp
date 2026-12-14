@@ -529,15 +529,6 @@ static QuatM unitRotation()
 	return q;
 }
 
-static ScaleValueM unitScale()
-{
-	ScaleValueM s;
-	s.s.x = s.s.y = s.s.z = 1.0f;
-	s.q.x = s.q.y = s.q.z = 0.0f;
-	s.q.w = 1.0f;
-	return s;
-}
-
 bool lookAtMatrix(const Point3M &eye, const Point3M &target, float roll, const ScaleValueM &scale, Matrix3M &out)
 {
 	// The Z axis points from the target to the eye. The length is taken and divided by in double, as the program's
@@ -648,7 +639,7 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 			}
 		}
 		if (!placed)
-			world = composePRS(prs.Pos, unitRotation(), unitScale()) * parentTM; // by its position alone, as below
+			world = composePRS(prs.Pos, unitRotation(), prs.Scale) * parentTM; // by its position and its scale, as below
 		if (!gaps.empty())
 		{
 			sayTransformGaps(gaps, cache.Sink);
@@ -659,10 +650,9 @@ Matrix3M getNodeTM(INode *node, SNodeTMCache &cache)
 	{
 		if (prs.LookAt)
 		{
-			// a Look At node whose rotation is not evaluated is placed by its position alone: its rotation and its scale
-			// are left out
+			// a Look At node whose rotation is not evaluated is placed by its position and the scale of its scale controller,
+			// as the skeleton walk places it: its rotation is left out
 			prs.Rot = unitRotation();
-			prs.Scale = unitScale();
 		}
 		if (!gaps.empty())
 		{

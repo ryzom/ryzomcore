@@ -259,8 +259,9 @@ struct SNodeTMCache
 // controller (composePRS) with its parent's world TM (Max Matrix3 order: local * parent),
 // recursively and memoized. Nodes that are not CNodeImpl (the scene root) return identity. A Look At node is placed by
 // lookAtMatrix: the eye its position in the frame of its father, the target where getNodeTM places the target node; a Look
-// At node whose rotation cannot be evaluated is placed by its position alone, as a node without rotation and scale under
-// its father. What the transform controller of a node does not give is said once per node and per controller (localPRS).
+// At node whose rotation cannot be evaluated is placed by its position and the scale of its scale controller, as a node
+// without rotation under its father (as the skeleton walk places such a node). What the transform controller of a node does
+// not give is said once per node and per controller (localPRS).
 MAXMATH::Matrix3M getNodeTM(PIPELINE::MAX::BUILTIN::INode *node, SNodeTMCache &cache);
 
 // CExportNel::getLocalMatrix: nodeTM * Inverse(parentTM) in Max Matrix3 math.

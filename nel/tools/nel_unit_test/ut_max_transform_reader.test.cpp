@@ -635,8 +635,8 @@ TEST(CUTMaxTransformReader, TheLookAtNodesOfTheTestSceneArePlacedAsTheProgramPla
 }
 
 // The settings of the Look At controller of the test scene's camera are those of every Look At of the graphics folders
-// (axis 2, no flip). With another axis, which the reader does not evaluate, the node is placed by its position alone as
-// before, and the gap says which setting it holds; the roll and the scale are not composed then.
+// (axis 2, no flip). With another axis, which the reader does not evaluate, the node is placed by its position and its scale
+// (1 for this camera), and the gap says which setting it holds; the roll is not composed then.
 TEST(CUTMaxTransformReader, ALookAtWithSettingsTheReaderDoesNotEvaluateIsPlacedByItsPositionAndSaid)
 {
 	PMAXLOAD::SLoadedMax lm;
@@ -769,6 +769,57 @@ TEST(CUTMaxTransformReader, AMirroredLookAtKeepsItsScale)
 	const float minusZ[3] = { -z[0], -z[1], -z[2] };
 	EXPECT_NEAR(dot3(minusZ, dir), 1.0, 1.0e-5) << "the -Z axis looks at the target";
 	EXPECT_TRUE(sink.Gaps.empty()) << MAXSCENE::transformGapText(sink.Gaps.front());
+	freeLoaded(lm);
+}
+
+// The same mirrored target spot with the axis setting of its Look At controller made X (in the loaded scene only), so that its
+// rotation is not evaluated: getNodeTM places it by its position and the scale of its scale controller, as the skeleton walk's
+// reader takes it (no rotation, the scale), so the two readers give it the same local matrix, mirrored, and the gap says that no
+// rotation is used. Before, getNodeTM left the scale out too
+TEST(CUTMaxTransformReader, ALookAtWhoseRotationIsNotEvaluatedKeepsItsScaleAsTheWalkDoes)
+{
+	std::string file, skip;
+	if (!graphicsFile("landscape/ligo/primes_racines/max/zonematerial-solprimer-01_terres_95_aq.max", file, skip))
+		GTEST_SKIP() << skip;
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(PMAXLOAD::loadMaxFile(file, lm)) << file;
+	INode *spot = findNode(lm, "Spot01");
+	ASSERT_TRUE(spot);
+	CControlLookAt *lookAt = dynamic_cast<CControlLookAt *>(spot->getReference(0));
+	ASSERT_TRUE(lookAt);
+	std::vector<uint8> *setting = const_cast<std::vector<uint8> *>(lookAt->claimedLeaf(0x0100));
+	ASSERT_TRUE(setting && setting->size() == 4);
+	(*setting)[0] = 0;
+	MAXSCENE::SLocalPRS prs;
+	std::vector<MAXSCENE::STransformGap> gaps;
+	MAXSCENE::localPRS(spot, MAXSCENE::KeyValueAt0, prs, gaps);
+	ASSERT_FALSE(prs.LookAtRead);
+	ASSERT_LT(prs.Scale.s.x, -0.99f);
+	CCollectedGaps sink;
+	MAXSCENE::SNodeTMCache cache;
+	cache.Sink = &sink;
+	const MAXMATH::Matrix3M tm = MAXSCENE::getNodeTM(spot, cache);
+	const float *x = tm.m[0], *y = tm.m[1], *z = tm.m[2];
+	const double det = x[0] * ((double)y[1] * z[2] - (double)y[2] * z[1]) - x[1] * ((double)y[0] * z[2] - (double)y[2] * z[0])
+	    + x[2] * ((double)y[0] * z[1] - (double)y[1] * z[0]);
+	EXPECT_NEAR(det, -1.0, 1.0e-5) << "the mirror of the scale is left out";
+	ASSERT_EQ(sink.Gaps.size(), 1u);
+	EXPECT_EQ(sink.Gaps[0].Kind, MAXSCENE::STransformGap::LookAtSettings);
+	EXPECT_NE(MAXSCENE::transformGapText(sink.Gaps[0]).find("no rotation used"), std::string::npos);
+	// the local matrix of each reader
+	NLMISC::CMatrix byNodeTM;
+	MAXSCENE::convertMatrix(byNodeTM, MAXSCENE::getLocalMatrix(*spot, cache));
+	NLMISC::CVector pos;
+	NLMISC::CQuat rot;
+	MAXMATH::ScaleValueM stretch;
+	std::vector<MAXSCENE::STransformGap> walkGaps;
+	PMAX_RIG::getLocalTransform(spot, pos, rot, stretch, &walkGaps);
+	const NLMISC::CMatrix byWalk = PMAX_RIG::makeLocalTM(pos, rot, stretch);
+	const NLMISC::CVector a[4] = { byNodeTM.getI(), byNodeTM.getJ(), byNodeTM.getK(), byNodeTM.getPos() };
+	const NLMISC::CVector b[4] = { byWalk.getI(), byWalk.getJ(), byWalk.getK(), byWalk.getPos() };
+	for (int i = 0; i < 4; ++i)
+		EXPECT_LT((a[i] - b[i]).norm(), 1.0e-4f) << "column " << i << ": getNodeTM (" << a[i].x << ", " << a[i].y << ", " << a[i].z << "), the walk ("
+		                                         << b[i].x << ", " << b[i].y << ", " << b[i].z << ")";
 	freeLoaded(lm);
 }
 
