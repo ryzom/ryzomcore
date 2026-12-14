@@ -1719,13 +1719,22 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		std::vector<SPmbZoneProxy> proxies;
 		int nZones = pmbExportZonesForGltf(maxPath, lm, g_zoneBank, g_zoneCellSize, g_zoneSnap,
 		                                   zoneFiles, &proxies);
-		if (nZones < 0)
-			fprintf(stderr, "WARNING: ligo zone flow failed for %s (nel_zones not emitted)\n",
-			        maxPath.c_str());
-		// (a folder of the run that cannot be made or removed is a fault of the run, not of the file)
-		if (nZones == -2)
+		// A file the flow refuses (its error lines say why) fails the run once the file is written, as it fails the zone
+		// tool's; the glTF carries the files of the bricks that were built, the files the tool writes (the other bricks of a
+		// transition). A folder of the run that cannot be made or removed is a fault of the run, not of the file (its error
+		// line says the path and the remedy): the run fails, and nel_zones is not written
+		if (nZones == -1)
+		{
+			fprintf(stderr, "ERROR: %s: not every ligo zone of the file is in the glTF (the lines above say which is not, and why): it carries %u files\n",
+			    maxPath.c_str(), (uint)zoneFiles.size());
+			unbuiltOutputs = true;
+		}
+		else if (nZones < 0)
+		{
+			fprintf(stderr, "ERROR: %s: the ligo zones of the file are not in the glTF (the lines above say why)\n", maxPath.c_str());
 			refusedFlows = true;
-		if (nZones > 0)
+		}
+		if (!zoneFiles.empty())
 		{
 			embedBlobList(b, "nel_zones", zoneFiles);
 			stats.Zones = (uint)zoneFiles.size();

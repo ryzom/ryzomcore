@@ -129,11 +129,13 @@ struct SConversion
 	}
 };
 
-/// Runs the converter on a file into a folder of the scratch (with the graphics folder as its database when given)
-void convert(const std::string &graphics, const std::string &maxPath, const CScratchDir &scratch, const std::string &sub, SConversion &out)
+/// Runs the converter on a file into a folder of the scratch (with the graphics folder as its database when given, and
+/// the arguments given before the file)
+void convert(const std::string &graphics, const std::string &maxPath, const CScratchDir &scratch, const std::string &sub, SConversion &out,
+    const std::string &arguments = std::string())
 {
 	const std::string outDir = scratch.mkdir(sub);
-	std::string args;
+	std::string args = arguments.empty() ? std::string() : arguments + " ";
 	if (!graphics.empty())
 		args += "--db \"" + graphics + "\" ";
 	args += "\"" + maxPath + "\" \"" + outDir + "\"";
@@ -371,6 +373,51 @@ TEST_F(CUTMaxGltfConverterCorpus, ACollisionNodeWhoseMeshIsNotReadFailsTheRun)
 	std::vector<std::string> names;
 	EXPECT_TRUE(c.listNames("nel_cmbs", names));
 	EXPECT_EQ(std::vector<std::string>(1, "unknown_ig"), names);
+}
+
+// A transition of the ligo zones with a tile bank that is not there: the zone tool builds the five bricks that need the bank
+// (turned or mirrored) without it, refuses them, writes the four others and fails its run; the converter carries the files
+// of those four, says the file, and fails as well
+TEST_F(CUTMaxGltfConverterCorpus, ALigoZoneThatIsNotBuiltFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_zone");
+	const std::string bank = scratch.dir() + "missing.smallbank";
+	SConversion c;
+	convert(m_Graphics, m_Graphics + "landscape/ligo/desert/max/zonetransition-desert-hautdesert-desert_hautdesert.max", scratch, "out", c,
+	    "--zone-bank \"" + bank + "\"");
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: desert-hautdesert-desert_hautdesert-0: cannot open bank " + bank + "\n")) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + m_Graphics + "landscape/ligo/desert/max/zonetransition-desert-hautdesert-desert_hautdesert.max: not "
+	                                                                    "every ligo zone of the file is in the glTF (the lines above say which is not, and why): "
+	                                                                    "it carries 8 files\n"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_TRUE(c.listNames("nel_zones", names));
+	std::vector<std::string> expected;
+	for (const char *brick : { "3", "6", "7", "8" })
+		expected.push_back(std::string("zones/desert-hautdesert-desert_hautdesert-") + brick + ".zone");
+	for (const char *brick : { "3", "6", "7", "8" })
+		expected.push_back(std::string("zoneligos/desert-hautdesert-desert_hautdesert-") + brick + ".ligozone");
+	EXPECT_EQ(expected, names);
+}
+
+// A ligo brick with two patches to export: the zone tool refuses the file and writes nothing; the converter carries no
+// zone, says the file, and fails as well
+TEST_F(CUTMaxGltfConverterCorpus, ALigoBrickTheZoneToolRefusesFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_zone_refused");
+	const std::string file = m_Graphics + "landscape/ligo/lacustre/max/zonematerial-converted-202_dy.max";
+	SConversion c;
+	convert(m_Graphics, file, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: zonematerial-converted-202_dy: multiple NelPatchMesh (2), can't export\n")) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: " + file + ": not every ligo zone of the file is in the glTF (the lines above say which is not, and why): it "
+	                                                              "carries 0 files\n"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_FALSE(c.listNames("nel_zones", names));
 }
 
 /* end of file */

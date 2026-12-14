@@ -1613,6 +1613,10 @@ TEST_F(CUTMtledDocExportCorpus, aGltfSavedFromALigoBrickExportsTheInstanceGroups
 	CToolJob convert(QFileInfo(target).absolutePath(), gltfConverterSteps(content));
 	convert.setSource(content.File, true);
 	convert.setKeepStaging(true);
+	// (staged outside the brick's folder, as Save As glTF stages it in the per-user cache: the zone flow of the converter
+	// writes its bricks in its temporary folder, and under the brick's folder of the scratch project the path of a
+	// .ligozone there is longer than the file streams open on Windows, which fails the conversion)
+	convert.setStagingParent(QString::fromStdString(project.scratch().mkdir("staging")));
 	ASSERT_TRUE(runJob(convert, 600000));
 	ASSERT_EQ(SStepResult::Written, convert.result().Steps[0].Status) << convert.result().Steps[0].Error.toStdString();
 	const QString staged = convert.stagePath(0, "gltf");

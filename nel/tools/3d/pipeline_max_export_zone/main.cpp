@@ -633,18 +633,21 @@ int pmbExportZonesForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 	SLigoOutputs out;
 	out.ZonesDir = tmpDir + "/zones";
 	out.ZoneLigosDir = tmpDir + "/zoneligos";
-	// 0 the flow made its files, -1 it refused the file, -2 a folder or a file of the run could not be made, read back
-	// or removed
+	// 0 the flow made its files, -1 it refused the file (with the files of the bricks it wrote all the same, as the tool
+	// writes them), -2 a folder or a file of the run could not be made, read back or removed
 	int result = 0;
 	std::vector<std::pair<std::string, std::vector<uint8> > > files;
 	try
 	{
 		if (!pmbMakeFolder(out.ZonesDir) || !pmbMakeFolder(out.ZoneLigosDir))
 			result = -2;
-		else if (exportLigoFile(inputBase, scene, config, bankPath, out) != 0)
-			result = -1;
-		else if (!pmbCollectFiles(out.ZoneFiles, "zones/", files) || !pmbCollectFiles(out.ZoneLigoFiles, "zoneligos/", files))
-			result = -2;
+		else
+		{
+			if (exportLigoFile(inputBase, scene, config, bankPath, out) != 0)
+				result = -1;
+			if (!pmbCollectFiles(out.ZoneFiles, "zones/", files) || !pmbCollectFiles(out.ZoneLigoFiles, "zoneligos/", files))
+				result = -2;
+		}
 	}
 	catch (...)
 	{
@@ -653,10 +656,10 @@ int pmbExportZonesForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 	}
 	if (!pmbRemoveRunFolder(tmpDir, out))
 		result = -2;
-	if (result != 0)
+	if (result == -2)
 		return result;
 	filesOut.insert(filesOut.end(), files.begin(), files.end());
-	return (int)filesOut.size();
+	return result == -1 ? -1 : (int)filesOut.size();
 }
 
 #ifndef PMB_ZONE_NO_MAIN
