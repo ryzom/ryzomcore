@@ -659,6 +659,12 @@ TEST_F(CUTMtledDocMaxCorpus, TheLevelsOfAMultiLodShapeAreTheNodesOfItsSlots)
 	EXPECT_TRUE(shape.LodLevels[1].Coarse) << "the LOD node of this plant is a coarse mesh";
 	EXPECT_GT(shape.LodLevels[0].DistMax, 0.f);
 	EXPECT_GT(shape.LodLevels[1].DistMax, shape.LodLevels[0].DistMax - 1e-3f);
+	// the Export line of the LOD node says that its level is a coarse mesh, after the words of its LOD; that of the node with the list
+	// does not
+	const QString lodWords = QString("LOD 1 of '%1'").arg(doc->sceneNode(owner)->Name);
+	EXPECT_TRUE(level->ExportText.startsWith(lodWords)) << level->ExportText.toStdString();
+	EXPECT_TRUE(level->ExportText.endsWith(", a coarse mesh level")) << level->ExportText.toStdString();
+	EXPECT_FALSE(doc->sceneNode(owner)->ExportText.contains("coarse")) << doc->sceneNode(owner)->ExportText.toStdString();
 	// the nodes of the levels, and no other node, are the nodes with the mark of a level (LOD Nodes)
 	for (TSceneNodeId id : doc->sceneNodeIds())
 	{

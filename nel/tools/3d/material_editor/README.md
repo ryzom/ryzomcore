@@ -475,7 +475,8 @@ read-back, and the three kinds of test. What each needs beyond that:
   distance and whether the slot is a coarse mesh). A level that is a coarse mesh is drawn as a mesh with the
   materials of its own node (`CMeshMultiLodInstance::setCoarseMeshAsMesh`, set on every multi-LOD instance): the
   game draws it from the coarse texture of the build, which the graphics folder does not have; its entry says
-  "(coarse mesh)" (or "in some shapes"). **A LOD node selected shows its level** in the shapes it is a slot of,
+  "(coarse mesh)" (or "in some shapes"), and the Export line of its LOD node ends the words of its LOD with ", a
+  coarse mesh level" (`SNodeBuild::LodCoarseNodes`). **A LOD node selected shows its level** in the shapes it is a slot of,
   until the selection changes, the selector staying where it is ("LOD: Finest (level 2 of the selection)";
   `CSceneBinding::setSelectionLod`, `IEditorScene::nodeLodSlots`); the framing and the outline are those of the level shown
   (`CViewportCore::instanceBounds`). The settings keep finest or distance (`viewport/lod`; a numbered level is of

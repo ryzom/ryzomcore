@@ -1518,14 +1518,22 @@ void CMaxBackend::recordBuilds(const MAXSHAPE::SSceneShapes &shapes)
 		b.ViewOnly = !shapes.Shapes[i].ExportedByShapeProcess;
 		b.NoVertex = hasNoVertex(shapes.Shapes[i].Shape);
 		b.LeftOut = evalWarningWords(m_Scene, shapes.Shapes[i].EvalWarnings);
-		// the nodes of the slots of a multi-LOD shape: each is a level, with a numbered mark in the view
+		// the nodes of the slots of a multi-LOD shape: each is a level, with a numbered mark in the view; a level the shape holds as a
+		// coarse mesh says so on the Export line of its node
 		if (shapes.Shapes[i].LodSlots.size() >= 2)
 		{
+			NL3D::CMeshMultiLod *multi = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shapes.Shapes[i].Shape);
 			for (size_t k = 0; k < shapes.Shapes[i].LodSlots.size(); ++k)
 			{
 				std::map<const INode *, size_t>::const_iterator slot = placeOf.find(shapes.Shapes[i].LodSlots[k]);
-				if (slot != placeOf.end())
-					b.LodSlotNodes.push_back((uint32)slot->second);
+				if (slot == placeOf.end())
+					continue;
+				b.LodSlotNodes.push_back((uint32)slot->second);
+				bool coarse = false;
+				if (multi && k < multi->getNumSlotMesh())
+					multi->getSlotMesh((uint)k, coarse);
+				if (coarse)
+					b.LodCoarseNodes.push_back((uint32)slot->second);
 			}
 		}
 		// the LOD nodes whose slot is in a shape the export writes: they give that shape their own materials
@@ -1710,6 +1718,12 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 			if (lodNodesInShapes.count(node))
 				lodWords += SCENELIB::materialOf(*node) != SCENELIB::materialOf(*(INode *)lod->second.first) ? QString(", with its own materials")
 				                                                                                             : QString(", with the same material");
+			// a level its shape holds as a coarse mesh (the game draws it from the coarse texture of the build)
+			bool coarse = false;
+			for (size_t b = 0; b < m_NodeBuilds.size() && !coarse; ++b)
+				coarse = std::find(m_NodeBuilds[b].LodCoarseNodes.begin(), m_NodeBuilds[b].LodCoarseNodes.end(), (uint32)i) != m_NodeBuilds[b].LodCoarseNodes.end();
+			if (coarse)
+				lodWords += QString(", a coarse mesh level");
 			const std::vector<const INode *> &listers = lodListers[node];
 			if (listers.size() > 1)
 				lodWords += QString(" (%1 nodes list it)").arg(listers.size());
