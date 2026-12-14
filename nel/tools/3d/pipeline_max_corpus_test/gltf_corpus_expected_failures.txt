@@ -135,3 +135,128 @@ cmb:landscape/ligo/desert/max/zonematerial-converted-brandon.max
 cmb:landscape/ligo/jungle/max/zonematerial-foret-ruines_newbieland.max
 # - a parametric primitive without its parameter block
 cmb:stuff/generique/decors/constructions/gen_bt_caravane.max
+
+# gltf: the converter fails its run where an export tool fails its own on the file (a node the tool is asked
+# to write and does not build, a file the zone tool refuses), once the glTF is written with what was built;
+# these are the files above, for the reasons given there, and a ligo brick the zone tool refuses
+# - clod: a character LOD without skinning (with '?' where the files differ by graphics folder)
+gltf:stuff/lod_actors/lod_fauna/tr_mo_sagass_lod.max
+gltf?:stuff/lod_actors/lod_fauna/tr_mo_kami_warlord_lod.max
+gltf?:stuff/lod_actors/lod_fauna/tr_mo_kitin_queen_lod.max
+gltf?:stuff/lod_actors/lod_fauna/tr_mo_mektoub_hom_lod.max
+# - shape: a Circle spline, an object kind not built yet
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente1.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente2.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente5.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup1.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup1_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup1_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup1_milieu.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup2.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup2_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup2_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup2_milieu.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup3.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup3_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup3_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup3_milieu.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_coup4_bashaut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_couplourd.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_couplourd_2.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_couplourd_3.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_couplourd_sw2.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_couplourd_sw3.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_toupie.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_toupie_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_toupie_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_toupie_milieu.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_tournedroite.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1m_tournegauche.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_coup1.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_coup2.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_coup2_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_coup2_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_coup2_milieu.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_coupelegant.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_coupelegant_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_coupelegant_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_couplourd.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_couplourd_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_couplourd_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_couplourd_milieu.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_couprotatif.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_epee_couplourd.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_epee_couplourd_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_epee_couplourd_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_toupie.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_toupie_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_toupie_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_tournedroite.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a1md_tournegauche.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a2m_tournedroite.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_a2m_tournegauche.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup1.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup1_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup1_diagonale.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup1_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup1_milieu.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup2.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup2_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup2_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup2_milieu.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup3.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup3_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup3_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup3_milieu.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_coup4_hautbas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_couplourd.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_couplourd_2.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_couplourd_3.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_magie_cur_end_fumble.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_magie_cur_end_ok.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_toupie.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_toupie_bas.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_toupie_haut.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_toupie_milieu.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_tournedroite.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_ab_tournegauche.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_engarde.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_idle_attente1.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_idle_attente2.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_mag_mix_end_echec.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_mag_mix_end_fumble.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_mag_mix_end_ok.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_mag_mix_end_ok_link.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_mag_mix_init.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_stun_end.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_stun_init.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_fu_stun_loop.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_grs_lancegrenade.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_mn_tournedroite.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_mn_tournegauche.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_p_demitour_dr.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_p_demitour_go.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_p_engarde.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_p_idle_attente.max
+gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_co_p_tir.max
+gltf:stuff/tryker/agents/monsters/aquatique/animation/anims/tr_mo_clapclap_occupation.max
+# - cmb: a collision mesh of an object kind not built yet
+gltf:stuff/matis/decors/constructions/ma_mairie_annexe.max
+gltf:landscape/ligo/jungle/max/zonematerial-foret-18_village_a.max
+gltf:landscape/ligo/jungle/max/zonematerial-foret-mz_ilot_butte_new.max
+gltf:stuff/fyros/decors/constructions/fy_cn_taverne_clusterized.max
+gltf:stuff/matis/decors/constructions/ma_bourgeon_atelier.max
+gltf:stuff/matis/decors/constructions/ma_module_commerce.max
+gltf:stuff/zorai/decors/constructions/zo_cn_mairie.max
+gltf:landscape/ligo/desert/max/zonematerial-converted-brandon.max
+gltf:landscape/ligo/jungle/max/zonematerial-foret-ruines_newbieland.max
+gltf:stuff/generique/decors/constructions/gen_bt_caravane.max
+# - zone: the brick holds two patch meshes to export ("multiple NelPatchMesh (2)"), which the zone tool refuses (it
+#   writes nothing for it, so the run of the zone tool is not counted as a failure of the test)
+gltf:landscape/ligo/lacustre/max/zonematerial-converted-202_dy.max
+
+# shape, gltf: five nodes of the file (MA_HOF_armor01_gilet and others) have a material (Material #25 and others)
+# whose stored data does not match the NeL Material definition the file stores: the material is not read, and
+# neither the shape export nor the converter writes those nodes
+shape:stuff/matis/agents/actors/female/ma_hof_armor01.max
+gltf:stuff/matis/agents/actors/female/ma_hof_armor01.max
