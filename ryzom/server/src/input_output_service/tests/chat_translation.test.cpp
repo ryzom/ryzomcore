@@ -23,10 +23,13 @@
 #include "nel/misc/variable.h"
 
 #include <algorithm>
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "server_share/chat_translation_provider.h"
+#include "chat_translator.h"
 
 using namespace TRANSLATION;
 
@@ -36,6 +39,15 @@ extern NLMISC::CVariable<std::string> ChatTranslationApiKey;
 extern NLMISC::CVariable<std::string> ChatTranslationExtraHeader;
 extern NLMISC::CVariable<std::string> ChatTranslationKeepFile;
 extern NLMISC::CVariable<uint32> ChatTranslationTimeoutMs;
+
+extern NLMISC::CVariable<bool> EnableChatTranslation;
+extern NLMISC::CVariable<uint32> ChatTranslationQueueSize;
+extern NLMISC::CVariable<uint32> ChatTranslationMaxQueueAgeMs;
+extern NLMISC::CVariable<uint32> ChatTranslationCacheSize;
+extern NLMISC::CVariable<uint32> ChatTranslationMinLength;
+extern NLMISC::CVariable<uint32> ChatTranslationMaxJobsPerSender;
+extern NLMISC::CVariable<uint32> ChatTranslationMaxErrors;
+extern NLMISC::CVariable<uint32> ChatTranslationCooldownSec;
 
 namespace /* anonymous */ {
 
@@ -355,4 +367,309 @@ TEST(ChatTranslationProvider, OpenAIUnsupportedTargetIsSkipped)
 	EXPECT_EQ(result.Reason, CResult::Unsupported);
 	EXPECT_EQ(transport.Calls, 0);
 	provider.release();
+}
+
+//-----------------------------------------------
+//	Masking and the output guard (translator side)
+//-----------------------------------------------
+
+TEST(ChatTranslationMasking, TagsAndUrlsBecomePlaceholders)
+{
+	std::string masked;
+	std::vector<std::string> tags;
+	ASSERT_TRUE(maskTranslationTags("WTS {no_bubble} see https://example.com/item now", masked, tags));
+	EXPECT_EQ(masked, "WTS __TAG_0__ see __TAG_1__ now");
+	ASSERT_EQ(tags.size(), 2u);
+	EXPECT_EQ(tags[0], "{no_bubble}");
+	EXPECT_EQ(tags[1], "https://example.com/item");
+}
+
+TEST(ChatTranslationMasking, RestoreIsCaseAndSpaceTolerant)
+{
+	const std::vector<std::string> tags = { "{break}", "https://x.y" };
+	std::string restored;
+	ASSERT_TRUE(restoreTranslationTags("go __tag_1__ __ TAG_0 __ end", tags, restored));
+	EXPECT_EQ(restored, "go https://x.y {break} end");
+}
+
+TEST(ChatTranslationMasking, LostOrInventedPlaceholderFails)
+{
+	const std::vector<std::string> tags = { "{break}" };
+	std::string restored;
+	EXPECT_FALSE(restoreTranslationTags("no placeholder here", tags, restored));
+	EXPECT_FALSE(restoreTranslationTags("__TAG_0__ __TAG_1__", tags, restored));
+	EXPECT_FALSE(restoreTranslationTags("__TAG_0__ __TAG_0__", tags, restored));
+}
+
+TEST(ChatTranslationMasking, OutputGuard)
+{
+	EXPECT_TRUE(hasForbiddenTranslationMarkup("hello {break}"));
+	EXPECT_TRUE(hasForbiddenTranslationMarkup("hello }"));
+	EXPECT_TRUE(hasForbiddenTranslationMarkup("@{FF0000}red"));
+	EXPECT_FALSE(hasForbiddenTranslationMarkup("mail me at home@example.org"));
+	EXPECT_FALSE(hasForbiddenTranslationMarkup("plain text"));
+}
+
+//-----------------------------------------------
+//	CChatTranslator (queue, cache, fairness, breaker)
+//-----------------------------------------------
+
+namespace /* anonymous */ {
+
+std::vector<CTranslationResult> g_Results;
+
+void collectResult(const CTranslationResult &result)
+{
+	g_Results.push_back(result);
+}
+
+/// A provider that always answers the same text, for the placeholder/markup failure paths.
+class CStaticProvider : public TRANSLATION::IProvider
+{
+public:
+	std::string AnswerText;
+	const char *name() const NL_OVERRIDE { return "static"; }
+	TRANSLATION::CCapabilities capabilities() const NL_OVERRIDE { return TRANSLATION::CCapabilities(4096); }
+	bool init(std::string &error) NL_OVERRIDE
+	{
+		error.clear();
+		return true;
+	}
+	TRANSLATION::CResult translate(const TRANSLATION::CRequest &) NL_OVERRIDE
+	{
+		TRANSLATION::CResult result;
+		result.Status = TRANSLATION::CResult::Ok;
+		result.Reason = TRANSLATION::CResult::None;
+		result.SourceLanguage = "de";
+		result.Text = AnswerText;
+		return result;
+	}
+	void release() NL_OVERRIDE { }
+};
+
+struct CTranslatorScope
+{
+	CFakeProvider Fake;
+
+	CTranslatorScope()
+	{
+		g_Results.clear();
+		EnableChatTranslation.set(true);
+		ChatTranslationQueueSize.set(64);
+		ChatTranslationMaxQueueAgeMs.set(20000);
+		ChatTranslationCacheSize.set(1024);
+		ChatTranslationMinLength.set(2);
+		ChatTranslationMaxJobsPerSender.set(2);
+		ChatTranslationMaxErrors.set(5);
+		ChatTranslationCooldownSec.set(30);
+		CChatTranslator::setResultCallback(&collectResult);
+		CChatTranslator::setProviderForTest(&Fake);
+		EXPECT_TRUE(CChatTranslator::init());
+	}
+
+	~CTranslatorScope()
+	{
+		CChatTranslator::release();
+	}
+
+	bool waitResults(uint32 count)
+	{
+		for (int i = 0; i < 500; ++i)
+		{
+			CChatTranslator::update();
+			if (g_Results.size() >= count)
+				return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		CChatTranslator::update();
+		return g_Results.size() >= count;
+	}
+};
+
+} // anonymous namespace
+
+TEST(ChatTranslator, BasicTranslationAndCacheHit)
+{
+	CTranslatorScope scope;
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("alice", "Hallo Welt", "en")));
+	ASSERT_TRUE(scope.waitResults(1));
+	EXPECT_EQ(g_Results[0].Status, CTranslationResult::Ok);
+	EXPECT_EQ(g_Results[0].Text, "translated: Hallo Welt");
+	EXPECT_EQ(g_Results[0].SourceLanguage, "de");
+	EXPECT_EQ(scope.Fake.callCount(), 1u);
+
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("alice", "Hallo Welt", "en")));
+	ASSERT_TRUE(scope.waitResults(2));
+	EXPECT_EQ(g_Results[1].Status, CTranslationResult::Ok);
+	EXPECT_EQ(scope.Fake.callCount(), 1u); // second time from the LRU cache
+	EXPECT_GE(CChatTranslator::getStats().CacheHits, 1u);
+}
+
+TEST(ChatTranslator, TagsSurviveTheRoundTrip)
+{
+	CTranslatorScope scope;
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "WTS {no_bubble} now", "fr")));
+	ASSERT_TRUE(scope.waitResults(1));
+	EXPECT_EQ(g_Results[0].Status, CTranslationResult::Ok) << g_Results[0].Error;
+	EXPECT_EQ(g_Results[0].Text, "translated: WTS {no_bubble} now");
+}
+
+TEST(ChatTranslator, GuardsSkipShortAndDigitLines)
+{
+	CTranslatorScope scope;
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "x", "en")));
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "12345", "en")));
+	ASSERT_TRUE(scope.waitResults(2));
+	EXPECT_EQ(g_Results[0].Reason, CTranslationResult::Guarded);
+	EXPECT_EQ(g_Results[1].Reason, CTranslationResult::Guarded);
+	EXPECT_EQ(scope.Fake.callCount(), 0u);
+}
+
+TEST(ChatTranslator, SameLanguageIsSkipped)
+{
+	CTranslatorScope scope;
+	scope.Fake.setSourceLanguage("en");
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "Hello there", "en")));
+	ASSERT_TRUE(scope.waitResults(1));
+	EXPECT_EQ(g_Results[0].Status, CTranslationResult::Skipped);
+	EXPECT_EQ(g_Results[0].Reason, CTranslationResult::SameLanguage);
+}
+
+TEST(ChatTranslator, DisabledFeatureSkips)
+{
+	CTranslatorScope scope;
+	EnableChatTranslation.set(false);
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "Hallo Welt", "en")));
+	ASSERT_TRUE(scope.waitResults(1));
+	EXPECT_EQ(g_Results[0].Reason, CTranslationResult::Disabled);
+	EXPECT_EQ(scope.Fake.callCount(), 0u);
+}
+
+TEST(ChatTranslator, PerSenderFairnessThrottles)
+{
+	CTranslatorScope scope;
+	scope.Fake.setDelayMs(300);
+	ChatTranslationMaxJobsPerSender.set(2);
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("spam", "first line here", "en")));
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("spam", "second line here", "en")));
+	EXPECT_FALSE(CChatTranslator::enqueue(CTranslationJob("spam", "third line here", "en")));
+	EXPECT_EQ(CChatTranslator::getStats().Throttled, 1u);
+	ASSERT_TRUE(scope.waitResults(2));
+}
+
+TEST(ChatTranslator, ZeroQueueSizeThrottlesEverything)
+{
+	CTranslatorScope scope;
+	ChatTranslationQueueSize.set(0);
+	EXPECT_FALSE(CChatTranslator::enqueue(CTranslationJob("bob", "Hallo Welt", "en")));
+	EXPECT_EQ(CChatTranslator::getStats().Throttled, 1u);
+}
+
+TEST(ChatTranslator, StaleJobIsDroppedAtDequeue)
+{
+	CTranslatorScope scope;
+	scope.Fake.setDelayMs(250);
+	ChatTranslationMaxQueueAgeMs.set(50);
+	ChatTranslationMaxJobsPerSender.set(8);
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "first line here", "en")));
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "second line here", "en")));
+	ASSERT_TRUE(scope.waitResults(2));
+	EXPECT_EQ(g_Results[0].Status, CTranslationResult::Ok);
+	EXPECT_EQ(g_Results[1].Status, CTranslationResult::Skipped);
+	EXPECT_EQ(g_Results[1].Reason, CTranslationResult::Stale);
+}
+
+TEST(ChatTranslator, BreakerOpensAfterMaxErrors)
+{
+	CTranslatorScope scope;
+	scope.Fake.setFailEvery(1);
+	ChatTranslationMaxErrors.set(2);
+	ChatTranslationCooldownSec.set(60);
+
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "first failing line", "en")));
+	ASSERT_TRUE(scope.waitResults(1));
+	EXPECT_EQ(g_Results[0].Status, CTranslationResult::Failed);
+
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "second failing line", "en")));
+	ASSERT_TRUE(scope.waitResults(2));
+	EXPECT_EQ(g_Results[1].Status, CTranslationResult::Failed);
+	EXPECT_EQ(CChatTranslator::getStats().BreakerOpens, 1u);
+
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "third line blocked", "en")));
+	ASSERT_TRUE(scope.waitResults(3));
+	EXPECT_EQ(g_Results[2].Status, CTranslationResult::Skipped);
+	EXPECT_EQ(g_Results[2].Reason, CTranslationResult::BreakerOpen);
+	EXPECT_EQ(scope.Fake.callCount(), 2u); // the third line never reached the provider
+}
+
+TEST(ChatTranslator, LruEvictsLeastRecentlyUsed)
+{
+	CTranslatorScope scope;
+	ChatTranslationCacheSize.set(2);
+	ChatTranslationMaxJobsPerSender.set(16);
+
+	const char *texts[5] = { "alpha line", "bravo line", "alpha line", "charlie line", "bravo line" };
+	for (uint32 i = 0; i < 5; ++i)
+	{
+		ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", texts[i], "en")));
+		ASSERT_TRUE(scope.waitResults(i + 1));
+	}
+	// alpha (miss, call 1), bravo (miss, call 2), alpha (hit), charlie (miss, call 3, evicts bravo), bravo (miss, call 4)
+	EXPECT_EQ(scope.Fake.callCount(), 4u);
+	EXPECT_EQ(CChatTranslator::getStats().CacheHits, 1u);
+	EXPECT_EQ(CChatTranslator::getStats().CacheMisses, 4u);
+}
+
+TEST(ChatTranslator, LostPlaceholderIsUnparsed)
+{
+	CStaticProvider *provider = new CStaticProvider();
+	provider->AnswerText = "nothing usable";
+
+	g_Results.clear();
+	EnableChatTranslation.set(true);
+	CChatTranslator::setResultCallback(&collectResult);
+	CChatTranslator::setProviderForTest(provider);
+	ASSERT_TRUE(CChatTranslator::init());
+
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "look {no_bubble} here", "en")));
+	bool drained = false;
+	for (int i = 0; i < 200 && !drained; ++i)
+	{
+		CChatTranslator::update();
+		drained = !g_Results.empty();
+		if (!drained)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	ASSERT_TRUE(drained);
+	EXPECT_EQ(g_Results[0].Status, CTranslationResult::Skipped);
+	EXPECT_EQ(g_Results[0].Reason, CTranslationResult::Unparsed);
+	CChatTranslator::release();
+	delete provider;
+}
+
+TEST(ChatTranslator, MarkupInAnswerIsUnparsed)
+{
+	CStaticProvider *provider = new CStaticProvider();
+	provider->AnswerText = "translated {break} text";
+
+	g_Results.clear();
+	EnableChatTranslation.set(true);
+	CChatTranslator::setResultCallback(&collectResult);
+	CChatTranslator::setProviderForTest(provider);
+	ASSERT_TRUE(CChatTranslator::init());
+
+	ASSERT_TRUE(CChatTranslator::enqueue(CTranslationJob("bob", "Hallo Welt", "en")));
+	bool drained = false;
+	for (int i = 0; i < 200 && !drained; ++i)
+	{
+		CChatTranslator::update();
+		drained = !g_Results.empty();
+		if (!drained)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	ASSERT_TRUE(drained);
+	EXPECT_EQ(g_Results[0].Status, CTranslationResult::Skipped);
+	EXPECT_EQ(g_Results[0].Reason, CTranslationResult::Unparsed);
+	CChatTranslator::release();
+	delete provider;
 }

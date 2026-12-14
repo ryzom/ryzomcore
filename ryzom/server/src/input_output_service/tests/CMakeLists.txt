@@ -3,6 +3,7 @@
 
 add_test_executable(ryzom_chat_translation_test
         chat_translation.test.cpp
+        ../chat_translator.cpp
 )
 target_link_libraries(ryzom_chat_translation_test
         PRIVATE
@@ -13,4 +14,5 @@ target_link_libraries(ryzom_chat_translation_test
 target_include_directories(ryzom_chat_translation_test
         PRIVATE
         ${RZ_SERVER_SRC_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
 )

@@ -1,0 +1,835 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  Winch Gate Property Limited
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+// pch
+#include "stdpch.h"
+
+#include "chat_translator.h"
+
+#include "nel/misc/thread.h"
+#include "nel/misc/ucstring.h"
+#include "nel/misc/variable.h"
+
+#include "game_share/chat_group.h"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstdlib>
+#include <deque>
+#include <list>
+#include <map>
+#include <regex>
+#include <utility>
+
+using namespace std;
+using namespace NLMISC;
+
+//-----------------------------------------------
+//	Runtime configuration (translator side; provider knobs live in chat_translation_provider.cpp)
+//-----------------------------------------------
+
+// clang-format off
+CVariable<bool>		EnableChatTranslation("ios", "EnableChatTranslation", "Enable chat translation (default off: no behaviour change)", false, 0, true);
+CVariable<uint32>	ChatTranslationQueueSize("ios", "ChatTranslationQueueSize", "Bounded translator queue size in jobs", 64, 0, true);
+CVariable<uint32>	ChatTranslationMaxQueueAgeMs("ios", "ChatTranslationMaxQueueAgeMs", "A job older than this (ms) is dropped as Stale at dequeue", 20000, 0, true);
+CVariable<uint32>	ChatTranslationCacheSize("ios", "ChatTranslationCacheSize", "LRU cache entries keyed on (masked text, target language), 0 disables", 1024, 0, true);
+CVariable<uint32>	ChatTranslationMinLength("ios", "ChatTranslationMinLength", "Shorter lines are not translated (bytes of the trimmed UTF-8 line)", 2, 0, true);
+CVariable<uint32>	ChatTranslationMaxJobsPerSender("ios", "ChatTranslationMaxJobsPerSender", "Max queued or running jobs per sender, 0 is no limit", 2, 0, true);
+CVariable<uint32>	ChatTranslationMaxErrors("ios", "ChatTranslationMaxErrors", "Consecutive provider failures that open the breaker, 0 disables the breaker", 5, 0, true);
+CVariable<uint32>	ChatTranslationCooldownSec("ios", "ChatTranslationCooldownSec", "Breaker cooldown in seconds before the next probe", 30, 0, true);
+// clang-format on
+
+// defined in server_share/chat_translation_provider.cpp
+extern CVariable<std::string> ChatTranslationProvider;
+
+namespace /* anonymous */ {
+
+uint64 nowMs()
+{
+	return (uint64)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::string trimText(const std::string &text)
+{
+	std::string::size_type begin = 0;
+	while (begin < text.size() && (text[begin] == ' ' || text[begin] == '\t' || text[begin] == '\r' || text[begin] == '\n'))
+		++begin;
+	std::string::size_type end = text.size();
+	while (end > begin && (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r' || text[end - 1] == '\n'))
+		--end;
+	return text.substr(begin, end - begin);
+}
+
+std::string toLowerAscii(const std::string &text)
+{
+	std::string result = text;
+	for (std::string::iterator it = result.begin(); it != result.end(); ++it)
+		*it = (char)std::tolower((unsigned char)*it);
+	return result;
+}
+
+bool isSupportedTargetLang(const std::string &targetLang)
+{
+	const std::string code = toLowerAscii(trimText(targetLang));
+	return code == "de" || code == "en" || code == "fr" || code == "es" || code == "ru" || code == "ja";
+}
+
+std::string normaliseTargetLang(const std::string &targetLang)
+{
+	return toLowerAscii(trimText(targetLang));
+}
+
+bool hasLetter(const std::string &text)
+{
+	for (std::string::const_iterator it = text.begin(); it != text.end(); ++it)
+	{
+		const unsigned char c = (unsigned char)*it;
+		if (c >= 128 || std::isalpha(c))
+			return true;
+	}
+	return false;
+}
+
+bool isForgeryShape(const std::string &text)
+{
+	bool colonInFirstTwo = false;
+	for (std::string::size_type i = 0; i < text.size() && i < 2; ++i)
+	{
+		if (text[i] == ':')
+			colonInFirstTwo = true;
+	}
+	return colonInFirstTwo && (text.find('{') != std::string::npos || text.find('}') != std::string::npos);
+}
+
+bool isOnlyPlaceholders(const std::string &masked, const std::vector<std::string> &tags)
+{
+	std::string rest = masked;
+	for (std::vector<std::string>::size_type i = 0; i < tags.size(); ++i)
+	{
+		const std::string placeholder = "__TAG_" + std::to_string((unsigned long long)i) + "__";
+		const std::string::size_type pos = rest.find(placeholder);
+		if (pos != std::string::npos)
+			rest.erase(pos, placeholder.size());
+	}
+	return trimText(rest).empty();
+}
+
+CTranslationResult::TReason mapProviderReason(TRANSLATION::CResult::TReason reason)
+{
+	switch (reason)
+	{
+	case TRANSLATION::CResult::Undetected: return CTranslationResult::Undetected;
+	case TRANSLATION::CResult::Unparsed: return CTranslationResult::Unparsed;
+	case TRANSLATION::CResult::Empty: return CTranslationResult::Empty;
+	case TRANSLATION::CResult::TooLong: return CTranslationResult::TooLong;
+	case TRANSLATION::CResult::Unsupported: return CTranslationResult::Unsupported;
+	case TRANSLATION::CResult::Disabled: return CTranslationResult::Disabled;
+	default: return CTranslationResult::Unparsed;
+	}
+}
+
+//-----------------------------------------------
+//	Translator state (statics in this file, like the other IOS managers)
+//-----------------------------------------------
+
+struct CQueueEntry
+{
+	CTranslationJob Job;
+	uint64 EnqueueMs;
+};
+
+TRANSLATION::IProvider *_Provider = 0;
+TRANSLATION::IProvider *_TestProvider = 0;
+bool _TestProviderSet = false;
+bool _ProviderFromTest = false; // a test provider stays owned by the test
+bool _Initialised = false;
+bool _StopWorker = false;
+IThread *_WorkerThread = 0;
+CChatTranslator::TResultCallback _ResultCallback = 0;
+
+CMutex _Mutex;
+std::deque<CQueueEntry> _Queue;
+std::deque<CTranslationResult> _Results;
+std::map<std::string, uint32> _InFlightBySender;
+CChatTranslatorStats _Stats;
+
+// LRU cache and breaker are worker-thread state only (Step 4's direct calls included: they run on the
+// caller's thread through the same processJob(), which is why the tests keep it single-threaded there).
+struct CCacheEntry
+{
+	TRANSLATION::CResult::TStatus ProviderStatus;
+	CTranslationResult::TReason Reason; // for a cached Skipped
+	std::string SourceLanguage;
+	std::string MaskedText; // masked translation for a cached Ok
+};
+
+typedef std::pair<std::string, std::string> CCacheKey; // (target language, masked text)
+std::list<CCacheKey> _CacheOrder; // front: most recently used
+std::map<CCacheKey, std::pair<CCacheEntry, std::list<CCacheKey>::iterator>> _Cache;
+
+uint32 _ConsecutiveFailures = 0;
+uint64 _BreakerOpenUntilMs = 0;
+
+void countReasonLocked(CTranslationResult::TReason reason)
+{
+	switch (reason)
+	{
+	case CTranslationResult::Disabled: ++_Stats.Disabled; break;
+	case CTranslationResult::Guarded: ++_Stats.Guarded; break;
+	case CTranslationResult::Throttled: ++_Stats.Throttled; break;
+	case CTranslationResult::Stale: ++_Stats.Stale; break;
+	case CTranslationResult::BreakerOpen: ++_Stats.BreakerOpen; break;
+	case CTranslationResult::Unsupported: ++_Stats.Unsupported; break;
+	case CTranslationResult::Undetected: ++_Stats.Undetected; break;
+	case CTranslationResult::Unparsed: ++_Stats.Unparsed; break;
+	case CTranslationResult::Empty: ++_Stats.Empty; break;
+	case CTranslationResult::TooLong: ++_Stats.TooLong; break;
+	case CTranslationResult::SameLanguage: ++_Stats.SameLanguage; break;
+	case CTranslationResult::ProviderFailed: ++_Stats.Failed; break;
+	case CTranslationResult::None: break;
+	}
+}
+
+void incStat(uint32 &counter)
+{
+	CAutoMutex<CMutex> lock(_Mutex);
+	++counter;
+}
+
+void cacheStore(const CCacheKey &key, const CCacheEntry &entry)
+{
+	const uint32 cacheSize = ChatTranslationCacheSize.get();
+	if (cacheSize == 0)
+		return;
+	std::map<CCacheKey, std::pair<CCacheEntry, std::list<CCacheKey>::iterator>>::iterator it = _Cache.find(key);
+	if (it != _Cache.end())
+	{
+		it->second.first = entry;
+		_CacheOrder.splice(_CacheOrder.begin(), _CacheOrder, it->second.second);
+		return;
+	}
+	_CacheOrder.push_front(key);
+	_Cache[key] = std::make_pair(entry, _CacheOrder.begin());
+	while (_Cache.size() > cacheSize)
+	{
+		const CCacheKey &victim = _CacheOrder.back();
+		_Cache.erase(victim);
+		_CacheOrder.pop_back();
+	}
+}
+
+CTranslationResult processJob(const CTranslationJob &job, uint64 enqueueMs)
+{
+	const uint64 startMs = nowMs();
+	CTranslationResult result;
+	result.SenderKey = job.SenderKey;
+	result.TargetLang = job.TargetLang;
+
+	const std::string target = normaliseTargetLang(job.TargetLang);
+	const std::string trimmed = trimText(job.Text);
+
+	// queue age first: a late line is worthless, whoever would translate it
+	const uint32 maxQueueAgeMs = ChatTranslationMaxQueueAgeMs.get();
+	if (maxQueueAgeMs != 0 && enqueueMs != 0 && nowMs() > enqueueMs && nowMs() - enqueueMs > maxQueueAgeMs)
+	{
+		result.Status = CTranslationResult::Skipped;
+		result.Reason = CTranslationResult::Stale;
+		result.ElapsedMs = nowMs() - startMs;
+		return result;
+	}
+	if (!EnableChatTranslation.get() || !_Provider || dynamic_cast<TRANSLATION::CNullProvider *>(_Provider))
+	{
+		result.Status = CTranslationResult::Skipped;
+		result.Reason = CTranslationResult::Disabled;
+		result.Error = "chat translation is not enabled";
+		result.ElapsedMs = nowMs() - startMs;
+		return result;
+	}
+	if (!isSupportedTargetLang(job.TargetLang))
+	{
+		result.Status = CTranslationResult::Skipped;
+		result.Reason = CTranslationResult::Unsupported;
+		result.Error = "unsupported target language";
+		result.ElapsedMs = nowMs() - startMs;
+		return result;
+	}
+
+	const TRANSLATION::CCapabilities capabilities = _Provider->capabilities();
+	if (capabilities.MaxTextLength != 0 && job.Text.size() > capabilities.MaxTextLength)
+	{
+		result.Status = CTranslationResult::Skipped;
+		result.Reason = CTranslationResult::TooLong;
+		result.Error = "line over provider limit";
+		result.ElapsedMs = nowMs() - startMs;
+		return result;
+	}
+	if (trimmed.size() < ChatTranslationMinLength.get() || !hasLetter(trimmed) || isForgeryShape(job.Text))
+	{
+		result.Status = CTranslationResult::Skipped;
+		result.Reason = CTranslationResult::Guarded;
+		result.Error = "line is guarded";
+		result.ElapsedMs = nowMs() - startMs;
+		return result;
+	}
+
+	std::string masked;
+	std::vector<std::string> tags;
+	if (!maskTranslationTags(job.Text, masked, tags) || isOnlyPlaceholders(masked, tags))
+	{
+		result.Status = CTranslationResult::Skipped;
+		result.Reason = CTranslationResult::Guarded;
+		result.Error = "line is markup only";
+		result.ElapsedMs = nowMs() - startMs;
+		return result;
+	}
+
+	const CCacheKey cacheKey = std::make_pair(target, masked);
+	std::string maskedTranslation;
+	std::string sourceLanguage;
+	bool haveTemplate = false;
+
+	std::map<CCacheKey, std::pair<CCacheEntry, std::list<CCacheKey>::iterator>>::iterator cacheIt = _Cache.find(cacheKey);
+	if (cacheIt != _Cache.end() && ChatTranslationCacheSize.get() != 0)
+	{
+		incStat(_Stats.CacheHits);
+		_CacheOrder.splice(_CacheOrder.begin(), _CacheOrder, cacheIt->second.second);
+		const CCacheEntry &entry = cacheIt->second.first;
+		if (entry.ProviderStatus == TRANSLATION::CResult::Skipped)
+		{
+			result.Status = CTranslationResult::Skipped;
+			result.Reason = entry.Reason;
+			result.SourceLanguage = entry.SourceLanguage;
+			result.Error = "cached provider skip";
+			result.ElapsedMs = nowMs() - startMs;
+			return result;
+		}
+		maskedTranslation = entry.MaskedText;
+		sourceLanguage = entry.SourceLanguage;
+		haveTemplate = true;
+	}
+	else
+	{
+		incStat(_Stats.CacheMisses);
+	}
+
+	if (!haveTemplate)
+	{
+		if (_BreakerOpenUntilMs != 0 && nowMs() < _BreakerOpenUntilMs)
+		{
+			result.Status = CTranslationResult::Skipped;
+			result.Reason = CTranslationResult::BreakerOpen;
+			result.Error = "provider breaker is open";
+			result.ElapsedMs = nowMs() - startMs;
+			return result;
+		}
+
+		incStat(_Stats.ProviderCalls);
+		const TRANSLATION::CResult providerResult = _Provider->translate(TRANSLATION::CRequest(masked, target));
+
+		if (providerResult.Status == TRANSLATION::CResult::Failed)
+		{
+			incStat(_Stats.ProviderFailures);
+			if (ChatTranslationMaxErrors.get() != 0)
+			{
+				++_ConsecutiveFailures;
+				if (_ConsecutiveFailures >= ChatTranslationMaxErrors.get())
+				{
+					_BreakerOpenUntilMs = nowMs() + (uint64)ChatTranslationCooldownSec.get() * 1000;
+					_ConsecutiveFailures = 0;
+					incStat(_Stats.BreakerOpens);
+				}
+			}
+			result.Status = CTranslationResult::Failed;
+			result.Reason = CTranslationResult::ProviderFailed;
+			result.Error = providerResult.Error;
+			result.ElapsedMs = nowMs() - startMs;
+			return result;
+		}
+
+		_ConsecutiveFailures = 0;
+
+		if (providerResult.Status == TRANSLATION::CResult::Skipped)
+		{
+			CCacheEntry entry;
+			entry.ProviderStatus = TRANSLATION::CResult::Skipped;
+			entry.Reason = mapProviderReason(providerResult.Reason);
+			entry.SourceLanguage = providerResult.SourceLanguage;
+			cacheStore(cacheKey, entry);
+			result.Status = CTranslationResult::Skipped;
+			result.Reason = entry.Reason;
+			result.SourceLanguage = providerResult.SourceLanguage;
+			result.Error = providerResult.Error;
+			result.ElapsedMs = nowMs() - startMs;
+			return result;
+		}
+
+		// provider Ok: output guard on the masked answer before it may enter cache or screen
+		if (hasForbiddenTranslationMarkup(providerResult.Text))
+		{
+			CCacheEntry entry;
+			entry.ProviderStatus = TRANSLATION::CResult::Skipped;
+			entry.Reason = CTranslationResult::Unparsed;
+			entry.SourceLanguage = providerResult.SourceLanguage;
+			cacheStore(cacheKey, entry);
+			result.Status = CTranslationResult::Skipped;
+			result.Reason = CTranslationResult::Unparsed;
+			result.SourceLanguage = providerResult.SourceLanguage;
+			result.Error = "model answer carries markup";
+			result.ElapsedMs = nowMs() - startMs;
+			return result;
+		}
+
+		{
+			CCacheEntry entry;
+			entry.ProviderStatus = TRANSLATION::CResult::Ok;
+			entry.Reason = CTranslationResult::None;
+			entry.SourceLanguage = providerResult.SourceLanguage;
+			entry.MaskedText = providerResult.Text;
+			cacheStore(cacheKey, entry);
+		}
+		maskedTranslation = providerResult.Text;
+		sourceLanguage = providerResult.SourceLanguage;
+	}
+
+	std::string restored;
+	if (!restoreTranslationTags(maskedTranslation, tags, restored))
+	{
+		result.Status = CTranslationResult::Skipped;
+		result.Reason = CTranslationResult::Unparsed;
+		result.SourceLanguage = sourceLanguage;
+		result.Error = "placeholder lost or invented";
+		result.ElapsedMs = nowMs() - startMs;
+		return result;
+	}
+	result.SourceLanguage = sourceLanguage;
+
+	if (sourceLanguage == target || toLowerAscii(trimText(restored)) == toLowerAscii(trimmed))
+	{
+		result.Status = CTranslationResult::Skipped;
+		result.Reason = CTranslationResult::SameLanguage;
+		result.Error = "source equals target or original";
+		result.ElapsedMs = nowMs() - startMs;
+		return result;
+	}
+
+	ucstring unicode;
+	unicode.fromUtf8(restored);
+	if (unicode.toUtf8() != restored)
+	{
+		result.Status = CTranslationResult::Skipped;
+		result.Reason = CTranslationResult::Empty;
+		result.Error = "translation is not valid UTF-8";
+		result.ElapsedMs = nowMs() - startMs;
+		return result;
+	}
+	if (unicode.size() > CChatGroup::MaxClientTextLength)
+	{
+		result.Status = CTranslationResult::Skipped;
+		result.Reason = CTranslationResult::TooLong;
+		result.Error = "translation over 255 UTF-16 units";
+		result.ElapsedMs = nowMs() - startMs;
+		return result;
+	}
+
+	result.Status = CTranslationResult::Ok;
+	result.Reason = CTranslationResult::None;
+	result.Text = restored;
+	result.ElapsedMs = nowMs() - startMs;
+	return result;
+}
+
+void workerLoop()
+{
+	for (;;)
+	{
+		CQueueEntry entry;
+		bool haveJob = false;
+		{
+			CAutoMutex<CMutex> lock(_Mutex);
+			if (!_Queue.empty())
+			{
+				entry = _Queue.front();
+				_Queue.pop_front();
+				haveJob = true;
+			}
+		}
+		if (!haveJob)
+		{
+			if (_StopWorker)
+				return;
+			nlSleep(10);
+			continue;
+		}
+
+		CTranslationResult result = processJob(entry.Job, entry.EnqueueMs);
+
+		{
+			CAutoMutex<CMutex> lock(_Mutex);
+			std::map<std::string, uint32>::iterator it = _InFlightBySender.find(entry.Job.SenderKey);
+			if (it != _InFlightBySender.end())
+			{
+				if (it->second > 0)
+					--it->second;
+				if (it->second == 0)
+					_InFlightBySender.erase(it);
+			}
+			++_Stats.CompletedJobs;
+			countReasonLocked(result.Reason);
+			_Results.push_back(result);
+		}
+	}
+}
+
+class CWorkerRunnable : public IRunnable
+{
+public:
+	void getName(std::string &result) const NL_OVERRIDE
+	{
+		result = "ChatTranslator";
+	}
+	void run() NL_OVERRIDE
+	{
+		workerLoop();
+	}
+};
+
+} // anonymous namespace
+
+//-----------------------------------------------
+//	Tag masking (free functions for the translator and its tests)
+//-----------------------------------------------
+
+bool maskTranslationTags(const std::string &text, std::string &masked, std::vector<std::string> &tags)
+{
+	masked.clear();
+	tags.clear();
+	try
+	{
+		const std::regex zone("\\{[^}]*\\}|https?://\\S+", std::regex::icase);
+		std::string::size_type pos = 0;
+		std::sregex_iterator it(text.begin(), text.end(), zone);
+		const std::sregex_iterator end;
+		for (; it != end; ++it)
+		{
+			const std::smatch &match = *it;
+			masked.append(text, pos, match.position() - (std::string::difference_type)pos);
+			tags.push_back(match.str());
+			masked += "__TAG_" + std::to_string((unsigned long long)tags.size() - 1) + "__";
+			pos = match.position() + match.length();
+		}
+		masked.append(text, pos, std::string::npos);
+		return true;
+	}
+	catch (...)
+	{
+		masked = text;
+		tags.clear();
+		return false;
+	}
+}
+
+bool restoreTranslationTags(const std::string &maskedTranslation, const std::vector<std::string> &tags, std::string &restored)
+{
+	restored.clear();
+	try
+	{
+		const std::regex placeholder("__\\s*tag\\s*_?\\s*([0-9]+)\\s*__", std::regex::icase);
+		std::vector<uint32> used(tags.size(), 0);
+		std::string::size_type pos = 0;
+		std::sregex_iterator it(maskedTranslation.begin(), maskedTranslation.end(), placeholder);
+		const std::sregex_iterator end;
+		for (; it != end; ++it)
+		{
+			const std::smatch &match = *it;
+			restored.append(maskedTranslation, pos, match.position() - (std::string::difference_type)pos);
+			const long index = std::atol(match[1].str().c_str());
+			if (index < 0 || (std::vector<std::string>::size_type)index >= tags.size())
+				return false;
+			++used[(std::vector<std::string>::size_type)index];
+			restored += tags[(std::vector<std::string>::size_type)index];
+			pos = match.position() + match.length();
+		}
+		restored.append(maskedTranslation, pos, std::string::npos);
+		for (std::vector<uint32>::size_type i = 0; i < used.size(); ++i)
+		{
+			if (used[i] != 1)
+				return false;
+		}
+		return true;
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
+
+bool hasForbiddenTranslationMarkup(const std::string &maskedTranslation)
+{
+	if (maskedTranslation.find('{') != std::string::npos || maskedTranslation.find('}') != std::string::npos)
+		return true;
+	return maskedTranslation.find("@{") != std::string::npos;
+}
+
+//-----------------------------------------------
+//	CFakeProvider
+//-----------------------------------------------
+
+CFakeProvider::CFakeProvider()
+    : _DelayMs(0)
+    , _FailEvery(0)
+    , _Calls(0)
+    , _SourceLanguage("de")
+    , _Prefix("translated: ")
+{
+}
+
+void CFakeProvider::setDelayMs(uint32 delayMs)
+{
+	_DelayMs = delayMs;
+}
+
+void CFakeProvider::setFailEvery(uint32 calls)
+{
+	_FailEvery = calls;
+}
+
+void CFakeProvider::setSourceLanguage(const std::string &code)
+{
+	_SourceLanguage = code;
+}
+
+void CFakeProvider::setTransformPrefix(const std::string &prefix)
+{
+	_Prefix = prefix;
+}
+
+uint32 CFakeProvider::callCount() const
+{
+	return _Calls;
+}
+
+const char *CFakeProvider::name() const
+{
+	return "fake";
+}
+
+TRANSLATION::CCapabilities CFakeProvider::capabilities() const
+{
+	return TRANSLATION::CCapabilities(4096);
+}
+
+bool CFakeProvider::init(std::string &error)
+{
+	error.clear();
+	return true;
+}
+
+TRANSLATION::CResult CFakeProvider::translate(const TRANSLATION::CRequest &request)
+{
+	++_Calls;
+	if (_DelayMs != 0)
+		nlSleep(_DelayMs);
+
+	TRANSLATION::CResult result;
+	if (_FailEvery != 0 && (_Calls % _FailEvery) == 0)
+	{
+		result.Status = TRANSLATION::CResult::Failed;
+		result.Reason = TRANSLATION::CResult::Transport;
+		result.Error = "fake transport failure";
+		return result;
+	}
+	result.Status = TRANSLATION::CResult::Ok;
+	result.Reason = TRANSLATION::CResult::None;
+	result.SourceLanguage = _SourceLanguage;
+	result.Text = _Prefix + request.Text;
+	result.ElapsedMs = _DelayMs;
+	return result;
+}
+
+void CFakeProvider::release()
+{
+}
+
+//-----------------------------------------------
+//	CChatTranslator (static manager)
+//-----------------------------------------------
+
+bool CChatTranslator::init()
+{
+	if (_Initialised)
+		return true;
+
+	{
+		CAutoMutex<CMutex> lock(_Mutex);
+		_Queue.clear();
+		_Results.clear();
+		_InFlightBySender.clear();
+		_Stats = CChatTranslatorStats();
+	}
+	_Cache.clear();
+	_CacheOrder.clear();
+	_ConsecutiveFailures = 0;
+	_BreakerOpenUntilMs = 0;
+	_StopWorker = false;
+
+	TRANSLATION::IProvider *provider = 0;
+	_ProviderFromTest = false;
+	if (_TestProviderSet)
+	{
+		provider = _TestProvider;
+		_TestProvider = 0;
+		_TestProviderSet = false;
+		_ProviderFromTest = true;
+	}
+	else
+	{
+		provider = TRANSLATION::createProvider(ChatTranslationProvider.get());
+	}
+	if (!provider)
+	{
+		nlwarning("ChatTranslator: unknown provider kind '%s', translation stays off", ChatTranslationProvider.get().c_str());
+		return false;
+	}
+
+	std::string error;
+	if (!provider->init(error))
+	{
+		nlwarning("ChatTranslator: provider init failed: %s", error.c_str());
+		delete provider;
+		return false;
+	}
+
+	_Provider = provider;
+	CWorkerRunnable *runnable = new CWorkerRunnable();
+	_WorkerThread = IThread::create(runnable);
+	if (!_WorkerThread)
+	{
+		delete runnable;
+		delete provider;
+		_Provider = 0;
+		return false;
+	}
+	_WorkerThread->start();
+	_Initialised = true;
+	return true;
+}
+
+void CChatTranslator::release()
+{
+	_StopWorker = true;
+	if (_WorkerThread)
+	{
+		IRunnable *runnable = _WorkerThread->getRunnable();
+		_WorkerThread->wait();
+		delete _WorkerThread;
+		_WorkerThread = 0;
+		delete runnable;
+	}
+	if (_Provider)
+	{
+		_Provider->release();
+		if (!_ProviderFromTest)
+			delete _Provider;
+		_Provider = 0;
+		_ProviderFromTest = false;
+	}
+	if (_TestProvider)
+	{
+		delete _TestProvider;
+		_TestProvider = 0;
+		_TestProviderSet = false;
+	}
+	{
+		CAutoMutex<CMutex> lock(_Mutex);
+		_Queue.clear();
+		_Results.clear();
+		_InFlightBySender.clear();
+	}
+	_Cache.clear();
+	_CacheOrder.clear();
+	_Initialised = false;
+	_StopWorker = false;
+}
+
+void CChatTranslator::update()
+{
+	std::vector<CTranslationResult> drained;
+	{
+		CAutoMutex<CMutex> lock(_Mutex);
+		drained.assign(_Results.begin(), _Results.end());
+		_Results.clear();
+	}
+	if (_ResultCallback)
+	{
+		for (std::vector<CTranslationResult>::const_iterator it = drained.begin(); it != drained.end(); ++it)
+			_ResultCallback(*it);
+	}
+}
+
+bool CChatTranslator::enqueue(const CTranslationJob &job)
+{
+	if (!_Initialised)
+		return false;
+
+	const uint32 queueSize = ChatTranslationQueueSize.get();
+	const uint32 maxPerSender = ChatTranslationMaxJobsPerSender.get();
+
+	CAutoMutex<CMutex> lock(_Mutex);
+	bool throttled = false;
+	if (queueSize == 0 || _Queue.size() >= queueSize)
+		throttled = true;
+	else if (maxPerSender != 0)
+	{
+		std::map<std::string, uint32>::const_iterator it = _InFlightBySender.find(job.SenderKey);
+		if (it != _InFlightBySender.end() && it->second >= maxPerSender)
+			throttled = true;
+	}
+	if (throttled)
+	{
+		++_Stats.Throttled;
+		return false;
+	}
+
+	CQueueEntry entry;
+	entry.Job = job;
+	entry.EnqueueMs = nowMs();
+	_Queue.push_back(entry);
+	++_InFlightBySender[job.SenderKey];
+	++_Stats.EnqueuedJobs;
+	return true;
+}
+
+void CChatTranslator::setResultCallback(TResultCallback callback)
+{
+	_ResultCallback = callback;
+}
+
+void CChatTranslator::setProviderForTest(TRANSLATION::IProvider *provider)
+{
+	if (_TestProvider)
+		delete _TestProvider;
+	_TestProvider = provider;
+	_TestProviderSet = provider != 0;
+}
+
+CChatTranslatorStats CChatTranslator::getStats()
+{
+	CAutoMutex<CMutex> lock(_Mutex);
+	return _Stats;
+}
+
+/* End of chat_translator.cpp */
