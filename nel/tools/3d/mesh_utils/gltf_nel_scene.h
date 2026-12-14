@@ -36,6 +36,7 @@
 #define NL_MESH_UTILS_GLTF_NEL_SCENE_H
 
 #include <nel/misc/types_nl.h>
+#include <nel/misc/smart_ptr.h>
 
 #include <string>
 #include <vector>
@@ -44,6 +45,11 @@
 
 struct CMeshUtilsSettings;
 class IMeshUtilsFileAccess;
+
+namespace NL3D {
+class CMaterial;
+class IShape;
+}
 
 namespace NLGLTF {
 class CJsonValue;
@@ -109,6 +115,76 @@ bool isNelGltfFile(const std::string &filePath);
 /// the route leaves out as the direct exporter does (the converter's nel_skip_class, a skinned mesh past the vertex
 /// limit, a node without a mesh) are said by the SKIP and SKIPCLASS lines and are not errors.
 int exportNelGltfScene(const CMeshUtilsSettings &settings);
+
+/// A caller of buildNelGltfShapes that gives the materials of the shapes itself (the material editor builds them from the
+/// parameters it holds, as they are edited): the material of a material of the file, by its index in the "materials" of the
+/// file. False: the material the NeL data of the file builds, as the export takes it.
+class INelGltfMaterialSource
+{
+public:
+	virtual ~INelGltfMaterialSource() { }
+	virtual bool nelGltfMaterial(uint fileMaterial, NL3D::CMaterial &material) = 0;
+};
+
+/// What buildNelGltfShapes builds the shapes of.
+struct SNelGltfBuild
+{
+	/// The file, absolute: the buffers it names are read beside it.
+	std::string Path;
+	/// Its bytes (a .gltf or a .glb); NULL: they are read from Path. Not owned.
+	const std::string *Bytes;
+	/// Build also the shape of a node whose own switches keep it out of the export (flagged not to export, a collision mesh, a
+	/// portal or a cluster: SNelGltfShape::Switch says which), as the export would build it without them, for a view that
+	/// shows the whole scene.
+	bool UnexportedShapes;
+	/// NULL: the materials of the file. Not owned.
+	INelGltfMaterialSource *Materials;
+
+	SNelGltfBuild()
+	    : Bytes(NULL)
+	    , UnexportedShapes(false)
+	    , Materials(NULL)
+	{
+	}
+};
+
+/// One shape of a node of such a file built in memory (buildNelGltfShapes).
+struct SNelGltfShape
+{
+	/// The node it is built from (its index in the "nodes" of the file), and the name of its shape file without ".shape".
+	uint Node;
+	std::string ShapeName;
+	/// The shape as the export builds it before it writes it: a shape the file holds as its bytes (nel_shape_blob) is read
+	/// from them.
+	NLMISC::CSmartPtr<NL3D::IShape> Shape;
+	/// Per material of the shape (a material index of a CMeshBase): the material of the file it is built from (its index in
+	/// "materials"), -1 for one no material of the file gives. Empty for a shape that is no CMeshBase (a water, a remanence, a
+	/// flare, which build their material of their own data).
+	std::vector<sint> Materials;
+	/// A multi-LOD shape: the node of each of its slots (indices in "nodes"), in the order of the slots, the node itself first
+	/// when its own mesh is a slot; and of each slot its place in the LOD list of the node, from 1 (0: the node itself).
+	std::vector<uint> Levels;
+	std::vector<uint> LevelLods;
+	/// The switch of the node that keeps it out of the export (NLSCENEPROPS::TNodeShapeSwitch); NodeGivesShape for a shape the
+	/// export writes.
+	NLSCENEPROPS::TNodeShapeSwitch Switch;
+	/// A shape the file holds as its bytes that the build in memory cannot read back (Shape is NULL then): why. The export
+	/// writes the bytes as they are.
+	std::string Unread;
+
+	SNelGltfShape()
+	    : Node(0)
+	    , Switch(NLSCENEPROPS::NodeGivesShape)
+	{
+	}
+};
+
+/// Builds the shapes of the nodes of a glTF of the .max converter in memory, each by the code exportNelGltfScene builds it with
+/// before it writes it, in the order of the nodes. A node whose shape the export does not write gives none here either.
+/// lines receives what the export says of the nodes (each of its WARNING, ERROR and SKIP lines of a node, as it prints it,
+/// without the end of line). False, with the refusal of the export in error (what its ERROR line says), when the export refuses
+/// the file whole: nothing of it is built then.
+bool buildNelGltfShapes(const SNelGltfBuild &build, std::vector<SNelGltfShape> &shapes, std::vector<std::string> &lines, std::string &error);
 
 /// The outputs of the export of a .max file that a nel-extras glTF holds as the bytes written at its conversion
 /// (a mask of NLSCENEPROPS::TKeptOutput), by the members of the asset extras of the file (\a root: its JSON). The

@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <list>
@@ -49,6 +50,7 @@
 #include <nel/misc/base64.h>
 #include <nel/misc/common.h>
 #include <nel/misc/file.h>
+#include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
@@ -1321,9 +1323,11 @@ bool nodePropChanged(const CJsonValue &extras, bool carriesProps, NLSCENEPROPS::
 
 /// (mesh: the mesh of the node, NULL for the node with the LOD list of a multi-LOD shape that has none; nodePlace and
 /// meshPlace: their places in the file. The members of the NeL data of the nodes are checked before, by checkNodes;
-/// those of the mesh and the materials it names here)
+/// those of the mesh and the materials it names here. fileMaterials, when given, receives the material of the file of each
+/// material of bbm; source, when given, gives the materials in place of those of the file, which are checked all the same)
 bool reconstructBaseBuild(const SGltfDoc &doc, const CJsonValue &node, const std::string &nodePlace, const CJsonValue *mesh, const std::string &meshPlace,
-    CMeshBase::CMeshBaseBuild &bbm, std::vector<std::string> &matNames, CJsonChecks &checks)
+    CMeshBase::CMeshBaseBuild &bbm, std::vector<std::string> &matNames, CJsonChecks &checks, std::vector<sint> *fileMaterials = NULL,
+    INelGltfMaterialSource *source = NULL)
 {
 	const CJsonValue *extras = checks.object(&node, nodePlace, "extras", true);
 	const CJsonValue *mex = mesh ? checks.object(mesh, meshPlace, "extras", true) : NULL;
@@ -1371,6 +1375,8 @@ bool reconstructBaseBuild(const SGltfDoc &doc, const CJsonValue &node, const std
 	const CJsonValue *gltfMats = doc.Json.get("materials");
 	bbm.Materials.resize(mats->size());
 	matNames.resize(mats->size());
+	if (fileMaterials)
+		fileMaterials->assign(mats->size(), -1);
 	for (size_t i = 0; i < mats->size(); ++i)
 	{
 		size_t gi = 0;
@@ -1384,6 +1390,10 @@ bool reconstructBaseBuild(const SGltfDoc &doc, const CJsonValue &node, const std
 		std::string err;
 		if (!materialFromExtras(*jex, bbm.Materials[i], &err))
 			return checks.fail(jsonPlace(place, "extras") + ": " + err);
+		if (source)
+			source->nelGltfMaterial((uint)gi, bbm.Materials[i]);
+		if (fileMaterials)
+			(*fileMaterials)[i] = (sint)gi;
 	}
 
 	return true;
@@ -1484,17 +1494,42 @@ bool materialsTakeVertexProgram(const std::vector<CMaterial> &materials, size_t 
 	return false;
 }
 
+// A line the build of the shapes of the nodes says (a format of printf that ends with a new line): printed to stderr as the
+// export prints it, or, for a build in memory (lines given), kept without its end of line
+void sayLine(std::vector<std::string> *lines, const char *format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	if (!lines)
+	{
+		vfprintf(stderr, format, args);
+		va_end(args);
+		return;
+	}
+	const int size = vsnprintf(NULL, 0, format, args);
+	va_end(args);
+	std::string line(size > 0 ? (size_t)size + 1 : (size_t)1, '\0');
+	va_start(args, format);
+	vsnprintf(&line[0], line.size(), format, args);
+	va_end(args);
+	line.resize(size > 0 ? (size_t)size : 0);
+	if (!line.empty() && line[line.size() - 1] == '\n')
+		line.erase(line.size() - 1);
+	lines->push_back(line);
+}
+
 // The vertex program of the mesh of a node, from the properties the node stores (NLGLTF::nodeVertexProgram, which the
 // build of the .max file reads them with), in a file whose properties a build reads (carriesProps: the layout 3 and later;
-// a file of before is refused for a node with a program, vertexProgramLayoutProblem). NULL for none.
-NLMISC::CSmartPtr<IMeshVertexProgram> nodeVertexProgramOf(const CMeshUtilsSettings &settings, const CJsonValue &node, bool carriesProps, bool materialProgram)
+// a file of before is refused for a node with a program, vertexProgramLayoutProblem). NULL for none. (lines: as sayLine)
+NLMISC::CSmartPtr<IMeshVertexProgram> nodeVertexProgramOf(const CMeshUtilsSettings &settings, std::vector<std::string> *lines, const CJsonValue &node,
+    bool carriesProps, bool materialProgram)
 {
 	if (!carriesProps)
 		return NLMISC::CSmartPtr<IMeshVertexProgram>();
 	std::string problem;
 	NLMISC::CSmartPtr<IMeshVertexProgram> program = NLGLTF::nodeVertexProgram(NLGLTF::CGltfNodeProps(node.get("extras")), materialProgram, &problem);
 	if (!problem.empty())
-		fprintf(stderr, "WARNING: %s: node '%s': %s\n", settings.SourceFilePath.c_str(), printableName(node.getString("name", "")).c_str(), problem.c_str());
+		sayLine(lines, "WARNING: %s: node '%s': %s\n", settings.SourceFilePath.c_str(), printableName(node.getString("name", "")).c_str(), problem.c_str());
 	return program;
 }
 
@@ -1673,24 +1708,82 @@ bool isWholeShape(const CJsonValue &extras)
 	return !extras.getString("nel_shape_blob", "").empty() || shapeClass == "water" || shapeClass == "remanence" || shapeClass == "flare";
 }
 
+// A build of the shapes of the nodes of a file (the export, a build in memory): the file and what is read of it once, what
+// it is asked to build, the summary and the exit code it adds to, and where what it says goes
+struct SNodeShapes
+{
+	const CMeshUtilsSettings &Settings;
+	const SGltfDoc &Doc;
+	const CJsonValue *Nodes;
+	const CJsonValue *Meshes;
+	int Layout;
+	bool CarriesProps;
+	// Per node: its properties whose value is not the one the file was converted with (changedNodeProps)
+	std::vector<std::vector<NLSCENEPROPS::TNodeProp> > ChangedOfNode;
+	// The nodes by the name they have in the scene (nel_name where the file writes the node under another name) in lower
+	// case, the last node of a name, and how many have each name
+	std::map<std::string, size_t> ByLowerName;
+	std::map<std::string, uint> OfLowerName;
+	CJsonChecks *Checks;
+	SStats &Stats;
+	int &Ret;
+	// NULL: printed as the export prints them (sayLine)
+	std::vector<std::string> *Lines;
+	// The materials in place of those of the file (INelGltfMaterialSource), NULL: those of the file
+	INelGltfMaterialSource *Materials;
+
+	SNodeShapes(const CMeshUtilsSettings &settings, const SGltfDoc &doc, SStats &stats, int &ret)
+	    : Settings(settings)
+	    , Doc(doc)
+	    , Nodes(NULL)
+	    , Meshes(NULL)
+	    , Layout(1)
+	    , CarriesProps(false)
+	    , Checks(NULL)
+	    , Stats(stats)
+	    , Ret(ret)
+	    , Lines(NULL)
+	    , Materials(NULL)
+	{
+	}
+
+	// The members of each node the build reads beside the node: the properties changed since the conversion, the names
+	void readNodes()
+	{
+		ChangedOfNode.assign(Nodes ? Nodes->size() : 0, std::vector<NLSCENEPROPS::TNodeProp>());
+		for (size_t ni = 0; CarriesProps && Nodes && ni < Nodes->size(); ++ni)
+			changedNodeProps(Nodes->at(ni)->get("extras"), ChangedOfNode[ni]);
+		ByLowerName.clear();
+		OfLowerName.clear();
+		for (size_t ni = 0; Nodes && ni < Nodes->size(); ++ni)
+		{
+			const CJsonValue *nodeExtras = Nodes->at(ni)->get("extras");
+			const std::string own = Nodes->at(ni)->getString("name", "");
+			const std::string lower = NLMISC::toLowerAscii(nodeExtras ? nodeExtras->getString("nel_name", own) : own);
+			ByLowerName[lower] = ni;
+			++OfLowerName[lower];
+		}
+	}
+};
+
 // A node whose shape the file's data cannot build (damaged or outdated data, not a class the route
 // leaves out on purpose): an error of the export, with the place
-void nodeNotBuilt(const CMeshUtilsSettings &settings, SStats &stats, int &ret, const char *kind, const std::string &name, const std::string &why)
+void nodeNotBuilt(SNodeShapes &b, const char *kind, const std::string &name, const std::string &why)
 {
-	stats.skip(kind);
-	fprintf(stderr, "ERROR: %s: the shape of the node '%s' cannot be built (%s): %s; write the file again with the converter\n",
-	    settings.SourceFilePath.c_str(), printableName(name).c_str(), kind, printableName(why).c_str());
-	ret = EXIT_FAILURE;
+	b.Stats.skip(kind);
+	sayLine(b.Lines, "ERROR: %s: the shape of the node '%s' cannot be built (%s): %s; write the file again with the converter\n",
+	    b.Settings.SourceFilePath.c_str(), printableName(name).c_str(), kind, printableName(why).c_str());
+	b.Ret = EXIT_FAILURE;
 }
 
 // A node whose shape is not built for numbers of its own that no build takes (kind: the numbers of an MRM, the trail
 // of a remanence): an error of the node with the file and the problem, which says where the numbers are, as the build
 // of the .max file says it of its node. The other outputs of the file are written.
-void nodeShapeNotBuilt(const CMeshUtilsSettings &settings, SStats &stats, int &ret, const char *kind, const std::string &name, const std::string &problem)
+void nodeShapeNotBuilt(SNodeShapes &b, const char *kind, const std::string &name, const std::string &problem)
 {
-	stats.skip(kind);
-	fprintf(stderr, "ERROR: %s: node '%s': its shape is not built: %s\n", settings.SourceFilePath.c_str(), printableName(name).c_str(), problem.c_str());
-	ret = EXIT_FAILURE;
+	b.Stats.skip(kind);
+	sayLine(b.Lines, "ERROR: %s: node '%s': its shape is not built: %s\n", b.Settings.SourceFilePath.c_str(), printableName(name).c_str(), problem.c_str());
+	b.Ret = EXIT_FAILURE;
 }
 
 // The limit of the steps of an MRM a file gives (MeshUtilsMaxMrmSteps)
@@ -2004,6 +2097,636 @@ bool usableOutputName(const std::string &source, const std::string &fileName, co
 	return false;
 }
 
+// The members of a file the export reads more than once, checked once: the arrays of the file, the asset and its layout, the
+// outputs the file holds, the nodes (false with the problem in checks; the members of a file of a layout above the one this
+// build reads are not checked)
+bool checkFileMembers(const SGltfDoc &doc, CJsonChecks &checks, const CJsonValue *&nodes, const CJsonValue *&meshes, const CJsonValue *&assetExtras,
+    int &layout)
+{
+	nodes = checks.arrayOfObjects(&doc.Json, "", "nodes", false);
+	meshes = checks.arrayOfObjects(&doc.Json, "", "meshes", false);
+	checks.arrayOfObjects(&doc.Json, "", "materials", false);
+	checks.arrayOfObjects(&doc.Json, "", "accessors", false);
+	checks.arrayOfObjects(&doc.Json, "", "bufferViews", false);
+	// (the mark, asset.extras.nel_source, makes the asset and its extras objects)
+	const CJsonValue *asset = doc.Json.get("asset");
+	assetExtras = asset ? asset->get("extras") : NULL;
+	sint64 layoutValue = 1;
+	if (checks.ok())
+		checks.integer(assetExtras, "asset.extras", "nel_layout", 1, 0x7FFFFFFF, layoutValue, false, "the layout of the NeL data is a whole number from 1");
+	layout = (int)layoutValue;
+	if (checks.ok() && layout <= NLGLTF::NelDataLayout)
+	{
+		checkKeptOutputs(assetExtras, checks);
+		checkNodes(nodes, meshes ? meshes->size() : 0, layout >= 3, checks);
+	}
+	return checks.ok();
+}
+
+// What the build of the shape of one node gives
+struct SNodeShape
+{
+	enum TKind
+	{
+		// No shape: the node gives none, or the build said why not (an error or a SKIP line)
+		KindNone,
+		// A mesh, a multi-LOD shape or an MRM (MeshBase), with the materials of the file of its materials (FileMaterials)
+		KindMesh,
+		// A water, a remanence or a flare built of its parameters (Special, of the class ShapeClass)
+		KindSpecial,
+		// A shape the file holds as the bytes of its file (Blob, nel_shape_blob)
+		KindBlob,
+		// A value of the file failed a check: the file is refused (Refusal)
+		KindRefused
+	};
+	TKind Kind;
+	// The name of the node and of its shape file
+	std::string Name;
+	std::string ShapeName;
+	// The export writes it among the shapes with a coarse mesh (nel_coarse)
+	bool Coarse;
+	// Owned by the caller
+	CMeshBase *MeshBase;
+	IShape *Special;
+	std::string ShapeClass;
+	std::vector<uint8> Blob;
+	std::vector<sint> FileMaterials;
+	// A multi-LOD shape: the node of each slot, and its place in the LOD list of the node (SNelGltfShape::LevelLods)
+	std::vector<uint> Levels;
+	std::vector<uint> LevelLods;
+	// The switch of the node that keeps it out of the export (NodeGivesShape: none)
+	NLSCENEPROPS::TNodeShapeSwitch Switch;
+	std::string Refusal;
+
+	SNodeShape()
+	    : Kind(KindNone)
+	    , Coarse(false)
+	    , MeshBase(NULL)
+	    , Special(NULL)
+	    , Switch(NLSCENEPROPS::NodeGivesShape)
+	{
+	}
+};
+
+// The shape of the node ni of the file as the export builds it before it writes it, the lines the export says of it said as
+// b says them. throughSwitch: build a node whose own switches keep it out of the export as if they did not (for a view; the
+// export does not).
+void buildNodeShape(SNodeShapes &b, size_t ni, bool throughSwitch, SNodeShape &out)
+{
+	const CMeshUtilsSettings &settings = b.Settings;
+	const SGltfDoc &doc = b.Doc;
+	const CJsonValue *nodes = b.Nodes;
+	const CJsonValue *meshes = b.Meshes;
+	const int layout = b.Layout;
+	const bool carriesProps = b.CarriesProps;
+	CJsonChecks &checks = *b.Checks;
+
+	out = SNodeShape();
+	const CJsonValue *node = nodes->at(ni);
+	const CJsonValue *extras = node->get("extras");
+	if (!extras)
+		return;
+	std::string name = node->getString("name", "");
+	out.Name = name;
+	const std::string nodePlace = jsonPlace("nodes", ni);
+	if (carriesProps)
+	{
+		// A node with the data of a shape gives one unless a switch of its own says otherwise, as the shape
+		// process selects a node of the .max file (SCENELIB::shapeProcessSwitchedOff)
+		if (!extras->get("nel_shape_name"))
+			return;
+		// (a node its switches keep out gives no shape whatever else changed on it: nothing of it is refused)
+		out.Switch = NLSCENEPROPS::nodeShapeSwitch(NLGLTF::CGltfNodeProps(extras));
+		if (out.Switch != NLSCENEPROPS::NodeGivesShape && !throughSwitch)
+			return;
+		const NLSCENEPROPS::TNodeProp notBuilt = firstChangeNotBuilt(b.ChangedOfNode[ni], isWholeShape(*extras));
+		if (notBuilt != NLSCENEPROPS::NodePropCount)
+		{
+			sayLine(b.Lines,
+			    "ERROR: %s: the shape of the node '%s' is not written: %s, and a build from the glTF does not read that property "
+			    "from the node yet (what it gave is in the data of the conversion): set it in the .max file and convert it again\n",
+			    settings.SourceFilePath.c_str(), printableName(name).c_str(), changedPropText(*node, notBuilt).c_str());
+			b.Stats.skip("property-changed");
+			b.Ret = EXIT_FAILURE;
+			return;
+		}
+	}
+	else if (!extras->getBool("nel_shape", false))
+		return;
+	std::string shapeName = extras->getString("nel_shape_name", NLMISC::toLowerAscii(name));
+	out.ShapeName = shapeName;
+	out.Coarse = extras->getBool("nel_coarse", false);
+	// the shape file is named after the node (its shape name): a name that cannot name it is an error of the node
+	{
+		std::string why;
+		if (!CFile::isUsableFileName(shapeName + ".shape", &why))
+		{
+			sayLine(b.Lines, "ERROR: %s: node '%s': its shape name '%s' cannot name its shape file, as %s\n", settings.SourceFilePath.c_str(),
+			    printableName(name).c_str(), printableName(shapeName).c_str(), why.c_str());
+			b.Ret = EXIT_FAILURE;
+			b.Stats.skip("unusable-name");
+			return;
+		}
+	}
+	// a value of the file that fails a check refuses the file: said with the node
+	const std::string ofNode = "the node '" + printableName(name) + "': ";
+
+	// Special IShape classes (water/remanence/flare): normally carried as STRUCTURAL
+	// nel_water_*/nel_rem_*/nel_flare_* extras (full parity — the writer self-checked
+	// them byte-exact against the directly-built shape before dropping the blob); rebuild
+	// through the same setter sequence and serialize with the direct exporter's patches.
+	// nel_shape_blob remains the writer's fallback carrier for a failed self-check — emit
+	// it verbatim when present.
+	{
+		std::string blobHex = extras->getString("nel_shape_blob", "");
+		std::string shapeClass = extras->getString("nel_shape_class", "");
+		if (!blobHex.empty())
+		{
+			if (!hexToBytes(blobHex, out.Blob) || out.Blob.empty())
+			{
+				out.Kind = SNodeShape::KindRefused;
+				out.Refusal = ofNode + jsonPlace(nodePlace, "extras.nel_shape_blob") + " is not the bytes of a shape in hexadecimal digits, two a byte";
+				return;
+			}
+			out.Kind = SNodeShape::KindBlob;
+			return;
+		}
+		else if (shapeClass == "water" || shapeClass == "remanence" || shapeClass == "flare")
+		{
+			std::string cerr;
+			NL3D::IShape *shape = NULL;
+			try
+			{
+				shape = specialShapeFromExtras(*extras, shapeClass, &cerr);
+				if (!shape)
+				{
+					out.Kind = SNodeShape::KindRefused;
+					out.Refusal = ofNode + jsonPlace(nodePlace, "extras") + ": " + cerr;
+					return;
+				}
+				// (a remanence whose trail its render does not draw: an error of the node, as the build of the .max file
+				// says it of its node)
+				const NL3D::CSegRemanenceShape *remanence = dynamic_cast<const NL3D::CSegRemanenceShape *>(shape);
+				const std::string trail = remanence ? remanenceTrailProblem(remanence->getNumCorners(), remanence->getNumSlices()) : std::string();
+				if (!trail.empty())
+				{
+					delete shape;
+					nodeShapeNotBuilt(b, "remanence-trail", name,
+					    trail + " (read from " + jsonPlace(nodePlace, "extras.nel_rem_corners") + " and " + jsonPlace(nodePlace, "extras.nel_rem_num_slices") + ")");
+					return;
+				}
+			}
+			catch (const std::exception &e)
+			{
+				// (the build cannot be made: what the engine throws, an allocation it cannot have included)
+				delete shape;
+				nodeNotBuilt(b, "build", name, e.what());
+				return;
+			}
+			out.Kind = SNodeShape::KindSpecial;
+			out.Special = shape;
+			out.ShapeClass = shapeClass;
+			return;
+		}
+	}
+
+	uint lodCount = (uint)extras->getInt("nel_lod_count", 0);
+	if (lodCount > 0 && layout < 2)
+	{
+		// The meshes of the LOD nodes of such a file name the materials of the node with the LOD list by number:
+		// the materials of the LOD nodes themselves are not in the file, and the shape built from it would have
+		// the wrong ones
+		nodeNotBuilt(b, "layout", name,
+		    NLMISC::toString("it is a multi-LOD shape, and the file has the layout %d of the NeL data, in which the LOD nodes do not carry their own materials "
+		                     "(the layouts from 2 have them). Convert the .max file again",
+		        layout));
+		return;
+	}
+
+	CMeshBase *meshBase = NULL;
+	std::vector<sint> materialRemap;
+	std::vector<std::string> matNames;
+	// the material of the file of each material of the base of the shape, before the remap
+	std::vector<sint> baseFileMaterials;
+
+	if (lodCount > 0)
+	{
+		// CMeshMultiLod assembly — mirrors buildShapeForNode's multilod branch: LOD 0 is
+		// this node's own mesh, LOD 1..count the slave nodes named by nel_lod_name_<i>
+		// (case-insensitive), every slot encoded with the materials of its own node by the
+		// writer. Slot order feeds CMeshMultiLod::build unchanged (it sorts by DistMax
+		// itself); no optimizeMaterialUsage (fixed shared material list — identity remap).
+
+		// Resolve the slot node+mesh pairs first, so a staged slave class skips the whole
+		// shape before any geometry is built. A slot whose mesh is absent because the
+		// writer's eval or Physique decode failed (nel_skip_class "mesh-eval"/
+		// "skinned-physique", or an unselected node) drops out silently — the direct route
+		// drops that slot the same way. (A node's mesh is an index of the meshes: checkNodes.)
+		std::vector<std::pair<const CJsonValue *, const CJsonValue *> > slots;
+		std::vector<size_t> slotNodes;
+		// (the place of each slot in the LOD list, from 1; 0 for the node itself)
+		std::vector<uint> slotLods;
+		std::string stagedSlot;
+		std::string changedSlot;
+		std::string ambiguousSlot;
+		std::string notCarriedSlot;
+		// the LOD nodes whose level the file does not carry for this node: a LOD node of several nodes has its mesh
+		// in the space of the first of them, and this node places it otherwise (the converter said so)
+		std::set<std::string> notCarried;
+		{
+			const CJsonValue *nc = extras->get("nel_lod_not_carried");
+			for (size_t k = 0; nc && nc->isArray() && k < nc->size(); ++k)
+				notCarried.insert(NLMISC::toLowerAscii(nc->at(k)->asString()));
+		}
+		{
+			const CJsonValue *jmesh = node->get("mesh");
+			const CJsonValue *mesh = jmesh ? meshes->at((size_t)jmesh->asInt()) : NULL;
+			if (mesh)
+			{
+				slots.push_back(std::make_pair(node, mesh));
+				slotNodes.push_back(ni);
+				slotLods.push_back(0);
+			}
+			else
+			{
+				std::string sc = extras->getString("nel_skip_class", "");
+				if (sc != "mesh-eval" && sc != "skinned-physique" && !sc.empty())
+					stagedSlot = sc;
+			}
+		}
+		for (uint l = 0; l < lodCount && l < 10 && stagedSlot.empty(); ++l)
+		{
+			char keyBuf[32];
+			snprintf(keyBuf, sizeof(keyBuf), "nel_lod_name_%u", l);
+			std::string slaveName = extras->getString(keyBuf, "");
+			if (slaveName.empty())
+				continue;
+			std::map<std::string, size_t>::const_iterator it = b.ByLowerName.find(NLMISC::toLowerAscii(slaveName));
+			if (it != b.ByLowerName.end() && b.OfLowerName[NLMISC::toLowerAscii(slaveName)] > 1)
+			{
+				ambiguousSlot = NLMISC::toString("its LOD list names '%s', and %u nodes of the scene have that name", printableName(slaveName).c_str(),
+				    b.OfLowerName[NLMISC::toLowerAscii(slaveName)]);
+				break;
+			}
+			if (it == b.ByLowerName.end())
+			{
+				sayLine(b.Lines, "WARNING: multilod '%s': slave LOD '%s' not found\n",
+				    printableName(name).c_str(), printableName(slaveName).c_str());
+				continue;
+			}
+			const CJsonValue *slave = nodes->at(it->second);
+			if (carriesProps && firstChangeNotBuilt(b.ChangedOfNode[it->second], false) != NLSCENEPROPS::NodePropCount)
+			{
+				changedSlot = changedPropText(*slave, firstChangeNotBuilt(b.ChangedOfNode[it->second], false));
+				break;
+			}
+			const CJsonValue *jmesh = slave->get("mesh");
+			const CJsonValue *mesh = jmesh ? meshes->at((size_t)jmesh->asInt()) : NULL;
+			if (!mesh)
+			{
+				const CJsonValue *sx = slave->get("extras");
+				std::string sc = sx ? sx->getString("nel_skip_class", "") : std::string();
+				if (sc != "mesh-eval" && sc != "skinned-physique" && !sc.empty())
+					stagedSlot = sc;
+				continue;
+			}
+			if (notCarried.count(NLMISC::toLowerAscii(slaveName)))
+			{
+				notCarriedSlot = slaveName;
+				break;
+			}
+			slots.push_back(std::make_pair(slave, mesh));
+			slotNodes.push_back(it->second);
+			slotLods.push_back(l + 1);
+		}
+		if (!notCarriedSlot.empty())
+		{
+			sayLine(b.Lines,
+			    "ERROR: %s: the shape of the node '%s' is not written: its LOD node '%s' is a LOD node of another node too, which places it "
+			    "otherwise, and the file carries its mesh in the space of that node alone. Build the shape from the .max file, or give each "
+			    "of the two a LOD node of its own\n",
+			    settings.SourceFilePath.c_str(), printableName(name).c_str(), printableName(notCarriedSlot).c_str());
+			b.Stats.skip("lod-not-carried");
+			b.Ret = EXIT_FAILURE;
+			return;
+		}
+		if (!changedSlot.empty())
+		{
+			sayLine(b.Lines,
+			    "ERROR: %s: the shape of the node '%s' is not written: %s, and a build from the glTF does not read that property "
+			    "from the node yet (what it gave is in the data of the conversion): set it in the .max file and convert it again\n",
+			    settings.SourceFilePath.c_str(), printableName(name).c_str(), changedSlot.c_str());
+			b.Stats.skip("property-changed");
+			b.Ret = EXIT_FAILURE;
+			return;
+		}
+		if (!ambiguousSlot.empty())
+		{
+			sayLine(b.Lines, "ERROR: %s: node '%s': its shape is not built: %s (the ASSET ERROR of this node says which)\n", settings.SourceFilePath.c_str(),
+			    printableName(name).c_str(), ambiguousSlot.c_str());
+			b.Stats.skip("ambiguous-lod-name");
+			b.Ret = EXIT_FAILURE;
+			return;
+		}
+		if (!stagedSlot.empty())
+		{
+			b.Stats.skip("multilod-" + printableName(stagedSlot));
+			sayLine(b.Lines, "SKIP gltf-import '%s': multilod slot class '%s' not carried yet\n",
+			    printableName(name).c_str(), printableName(stagedSlot).c_str());
+			return;
+		}
+		if (slots.empty())
+		{
+			// direct parity: no LOD came through -> no shape
+			b.Stats.skip("mesh-eval");
+			return;
+		}
+		// A file of a layout from before the meshes of LOD nodes were in the space of the node with the LOD list has
+		// the level of a LOD node in that node's own space, and does not say whether the node is placed otherwise:
+		// no shape with such a level (a shape whose LOD nodes give none is built as it was)
+		if (layout < NLGLTF::LodLevelsPlacedLayout)
+		{
+			std::string lodNode;
+			for (size_t s = 0; s < slots.size() && lodNode.empty(); ++s)
+				if (slots[s].first != node)
+					lodNode = slots[s].first->getString("name", "");
+			if (!lodNode.empty())
+			{
+				nodeNotBuilt(b, "layout", name,
+				    NLMISC::toString("it is a multi-LOD shape with a level of the LOD node '%s', and the file has the layout %d of the NeL data: it was "
+				                     "written before LOD levels were placed in the space of the node with the LOD list (the layouts from %d have them "
+				                     "there), so the level may stand elsewhere than in the game. Convert the .max file again",
+				        printableName(lodNode).c_str(), layout, NLGLTF::LodLevelsPlacedLayout));
+				return;
+			}
+		}
+		// (a level whose node has a vertex program by properties the build does not read of the file)
+		{
+			std::string problem;
+			for (size_t s = 0; s < slots.size() && problem.empty(); ++s)
+			{
+				problem = vertexProgramLayoutProblem(slots[s].first->get("extras"), carriesProps, layout);
+				if (!problem.empty() && slots[s].first != node)
+					problem = "its LOD '" + printableName(slots[s].first->getString("name", "")) + "': " + problem;
+			}
+			if (!problem.empty())
+			{
+				nodeNotBuilt(b, "layout", name, problem);
+				return;
+			}
+		}
+
+		try
+		{
+			CMeshMultiLod::CMeshMultiLodBuild mlBuild;
+			mlBuild.StaticLod = !nodeBool(*extras, carriesProps, NLSCENEPROPS::LodDynamicMesh, "nel_lod_dynamic_mesh", false);
+			// The base of the shape as the direct route builds it: that of the node with the LOD list, to which
+			// each LOD node adds its own materials, after those the base holds, for the faces of its slot. The
+			// node's own mesh carries its materials; a node without one (its mesh was not evaluated) carries them
+			// itself.
+			CMeshBase::CMeshBaseBuild &base = mlBuild.BaseMesh;
+			const bool ownMesh = slots[0].first == node;
+			const std::string ownMeshPlace = ownMesh ? jsonPlace("meshes", (size_t)node->get("mesh")->asInt()) : std::string();
+			if (!reconstructBaseBuild(doc, *node, nodePlace, ownMesh ? slots[0].second : NULL, ownMeshPlace, base, matNames, checks, &baseFileMaterials, b.Materials))
+			{
+				out.Kind = SNodeShape::KindRefused;
+				out.Refusal = ofNode + checks.problem();
+				return;
+			}
+			// what the shape keeps of the node with the LOD list, whatever a slot puts into the base after it
+			const CVector lod0Scale = base.DefaultScale;
+			const CQuat lod0RotQuat = base.DefaultRotQuat;
+			const CVector lod0Pos = base.DefaultPos;
+			const CMeshBase::TCameraCollisionGenerate lod0CollisionMeshGeneration = base.CollisionMeshGeneration;
+			uint numMaterials = (uint)base.Materials.size();
+			bool slotFail = false;
+			// (MRM numbers of a slot that the builder does not take: an error of the values, said of the node that
+			// holds them as the build of the .max file says it, and no file to write again)
+			std::string mrmProblem;
+			for (size_t s = 0; s < slots.size(); ++s)
+			{
+				const CJsonValue *sx = slots[s].first->get("extras");
+				const std::string slotPlace = jsonPlace("nodes", slotNodes[s]);
+				const std::string slotMeshPlace = jsonPlace("meshes", (size_t)slots[s].first->get("mesh")->asInt());
+				// the materials of the slot's node: those of the base for the node with the LOD list, its own
+				// after them for a LOD node, with the flags of its node over those of the slot before it
+				uint firstMaterial = 0;
+				if (slots[s].first != node)
+				{
+					CMeshBase::CMeshBaseBuild slotBase;
+					std::vector<std::string> slotNames;
+					std::vector<sint> slotFileMaterials;
+					if (!reconstructBaseBuild(doc, *slots[s].first, slotPlace, slots[s].second, slotMeshPlace, slotBase, slotNames, checks, &slotFileMaterials, b.Materials))
+					{
+						slotFail = true;
+						break;
+					}
+					firstMaterial = (uint)base.Materials.size();
+					base.Materials.insert(base.Materials.end(), slotBase.Materials.begin(), slotBase.Materials.end());
+					matNames.insert(matNames.end(), slotNames.begin(), slotNames.end());
+					baseFileMaterials.insert(baseFileMaterials.end(), slotFileMaterials.begin(), slotFileMaterials.end());
+					base.bCastShadows = slotBase.bCastShadows;
+					base.bRcvShadows = slotBase.bRcvShadows;
+					base.UseLightingLocalAttenuation = slotBase.UseLightingLocalAttenuation;
+					base.BSNames.insert(base.BSNames.end(), slotBase.BSNames.begin(), slotBase.BSNames.end());
+					base.DefaultBSFactors.insert(base.DefaultBSFactors.end(), slotBase.DefaultBSFactors.begin(), slotBase.DefaultBSFactors.end());
+					numMaterials = (uint)base.Materials.size();
+				}
+				const uint slotMaterials = numMaterials - firstMaterial;
+				CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
+				slot.DistMax = nodeFloat(*sx, carriesProps, NLSCENEPROPS::LodDistMax, "nel_lod_dist_max", 1000.0);
+				slot.BlendLength = nodeFloat(*sx, carriesProps, NLSCENEPROPS::LodBlendLength, "nel_lod_blend_length", 0.0);
+				slot.Flags = 0;
+				if (nodeBool(*sx, carriesProps, NLSCENEPROPS::LodBlendIn, "nel_lod_blend_in", false))
+					slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendIn;
+				if (nodeBool(*sx, carriesProps, NLSCENEPROPS::LodBlendOut, "nel_lod_blend_out", false))
+					slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
+				if (sx->getBool("nel_lod_coarse_mesh", false))
+				{
+					// (the build of a multi-LOD shape takes a coarse mesh of a plain mesh alone: CMeshMultiLod::build)
+					if (sx->getBool("nel_lod_mrm", false))
+					{
+						checks.fail(jsonPlace(slotPlace, "extras.nel_lod_coarse_mesh") + " is true, and " + jsonPlace(slotPlace, "extras.nel_lod_mrm")
+						    + " too: a coarse mesh of a multi-LOD shape is no MRM");
+						slotFail = true;
+						break;
+					}
+					slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
+				}
+				// the render passes of the slot, from the materials of its node as the direct route sets them
+				slot.Flags |= NLGLTF::lodSlotOpacityFlags(base.Materials, firstMaterial, slotMaterials);
+				if (sx->getBool("nel_lod_mrm", false))
+				{
+					CMRMParameters slotParameters;
+					mrmProblem = mrmNumbersProblem(*sx, slotPlace, carriesProps, slotParameters);
+					if (!mrmProblem.empty())
+					{
+						if (slots[s].first != node)
+							mrmProblem = "its LOD '" + printableName(slots[s].first->getString("name", "")) + "': " + mrmProblem;
+						slotFail = true;
+						break;
+					}
+				}
+				// (each level has the vertex program of its own node)
+				const NLMISC::CSmartPtr<IMeshVertexProgram> program = nodeVertexProgramOf(settings, b.Lines, *slots[s].first, carriesProps,
+				    materialsTakeVertexProgram(base.Materials, firstMaterial, slotMaterials));
+				slot.MeshGeom = buildGeomForSlot(doc, *sx, *slots[s].second, slotMeshPlace, numMaterials, firstMaterial, program, checks);
+				if (!slot.MeshGeom)
+				{
+					slotFail = true;
+					break;
+				}
+				mlBuild.LodMeshes.push_back(slot);
+			}
+			if (slotFail)
+			{
+				for (size_t s = 0; s < mlBuild.LodMeshes.size(); ++s)
+					delete mlBuild.LodMeshes[s].MeshGeom;
+				if (!checks.ok())
+				{
+					out.Kind = SNodeShape::KindRefused;
+					out.Refusal = ofNode + checks.problem();
+					return;
+				}
+				nodeShapeNotBuilt(b, "mrm-numbers", name, mrmProblem);
+				return;
+			}
+			base.DefaultScale = lod0Scale;
+			base.DefaultRotQuat = lod0RotQuat;
+			base.DefaultPos = lod0Pos;
+			base.CollisionMeshGeneration = lod0CollisionMeshGeneration;
+			CMeshMultiLod *ml = new CMeshMultiLod;
+			ml->build(mlBuild);
+			materialRemap.resize(numMaterials);
+			for (uint m = 0; m < numMaterials; ++m)
+				materialRemap[m] = (sint)m;
+			meshBase = ml;
+			for (size_t s = 0; s < slotNodes.size(); ++s)
+			{
+				out.Levels.push_back((uint)slotNodes[s]);
+				out.LevelLods.push_back(slotLods[s]);
+			}
+		}
+		catch (const std::exception &e)
+		{
+			// (the build cannot be made: what the engine throws, an allocation it cannot have included)
+			nodeNotBuilt(b, "build", name, e.what());
+			return;
+		}
+	}
+	else
+	{
+		bool wantMrm = extras->getBool("nel_lod_mrm", false);
+
+		const CJsonValue *jmesh = node->get("mesh");
+		const CJsonValue *mesh = jmesh ? meshes->at((size_t)jmesh->asInt()) : NULL;
+		if (!mesh)
+		{
+			b.Stats.skip("no-mesh");
+			return;
+		}
+		const std::string meshPlace = jsonPlace("meshes", (size_t)jmesh->asInt());
+		{
+			const std::string problem = vertexProgramLayoutProblem(extras, carriesProps, layout);
+			if (!problem.empty())
+			{
+				nodeNotBuilt(b, "layout", name, problem);
+				return;
+			}
+		}
+
+		std::vector<CMesh::CMeshBuild *> bsList;
+		try
+		{
+			CMeshBase::CMeshBaseBuild bbm;
+			CMesh::CMeshBuild mb;
+			// MRM morph targets (nel_bs_* streams — the direct route's buildBSList output)
+			if (!reconstructBaseBuild(doc, *node, nodePlace, mesh, meshPlace, bbm, matNames, checks, &baseFileMaterials, b.Materials)
+			    || !reconstructMeshBuild(doc, *mesh, meshPlace, mb, checks)
+			    || (wantMrm && !reconstructBsList(doc, *mesh->get("extras"), jsonPlace(meshPlace, "extras"), mb, bbm.BSNames.size(), bsList, checks)))
+			{
+				for (size_t k = 0; k < bsList.size(); ++k)
+					delete bsList[k];
+				out.Kind = SNodeShape::KindRefused;
+				out.Refusal = ofNode + checks.problem();
+				return;
+			}
+			mb.MeshVertexProgram = nodeVertexProgramOf(settings, b.Lines, *node, carriesProps, materialsTakeVertexProgram(bbm.Materials, 0, bbm.Materials.size()));
+
+			// Replay the shape build — the shared NLGLTF::buildMeshShape the direct route's
+			// buildShapeForNode mesh path calls too (identical inputs through identical code).
+			CMRMParameters parameters;
+			if (wantMrm)
+			{
+				// (numbers of an MRM its build does not take: no shape, as the build of the .max file)
+				const std::string problem = mrmNumbersProblem(*extras, nodePlace, carriesProps, parameters);
+				if (!problem.empty())
+				{
+					for (size_t k = 0; k < bsList.size(); ++k)
+						delete bsList[k];
+					nodeShapeNotBuilt(b, "mrm-numbers", name, problem);
+					return;
+				}
+			}
+			std::string skipReason;
+			meshBase = buildMeshShape(bbm, mb, bsList, wantMrm, parameters, materialRemap,
+			    &skipReason);
+			for (size_t k = 0; k < bsList.size(); ++k)
+				delete bsList[k];
+			bsList.clear();
+			if (!meshBase)
+			{
+				b.Stats.skip(skipReason.empty() ? "build" : skipReason);
+				return;
+			}
+		}
+		catch (const std::exception &e)
+		{
+			// (the build cannot be made: what the engine throws, an allocation it cannot have included)
+			for (size_t k = 0; k < bsList.size(); ++k)
+				delete bsList[k];
+			nodeNotBuilt(b, "build", name, e.what());
+			return;
+		}
+	}
+
+	if (nodeBool(*extras, carriesProps, NLSCENEPROPS::AnimatedMaterials, "nel_animated_materials", false))
+	{
+		for (uint i = 0; i < matNames.size(); ++i)
+		{
+			sint dstMatId = i < materialRemap.size() ? materialRemap[i] : (sint)i;
+			if (dstMatId < 0)
+				continue;
+			// (an animated material is found by its name: CMeshBase::setAnimatedMaterial takes no material without one)
+			if (matNames[i].empty())
+			{
+				delete meshBase;
+				out.Kind = SNodeShape::KindRefused;
+				out.Refusal = ofNode + NLMISC::toString("its material %u has no name, and the node animates its materials (nel_animated_materials, or the "
+				                                        "property animation.materials): each of its materials has a name",
+				                  i);
+				return;
+			}
+			meshBase->setAnimatedMaterial((uint)dstMatId, matNames[i]);
+		}
+	}
+	if (nodeBool(*extras, carriesProps, NLSCENEPROPS::AutomaticAnimation, "nel_auto_anim", false))
+		meshBase->setAutoAnim(true);
+	if (lodCount == 0) // a multi-lod shape keeps the dist max its build takes from the last lod
+		meshBase->setDistMax(nodeFloat(*extras, carriesProps, NLSCENEPROPS::LodDistMax, "nel_lod_dist_max", 1000.0));
+
+	// the material of the file of each material of the shape
+	out.FileMaterials.assign(meshBase->getNbMaterial(), -1);
+	for (size_t i = 0; i < baseFileMaterials.size(); ++i)
+	{
+		const sint to = i < materialRemap.size() ? materialRemap[i] : (sint)i;
+		if (to >= 0 && (uint)to < out.FileMaterials.size())
+			out.FileMaterials[to] = baseFileMaterials[i];
+	}
+	out.Kind = SNodeShape::KindMesh;
+	out.MeshBase = meshBase;
+}
+
 } // anonymous namespace
 
 void checkNelGltfBytes(const std::string &filePath, const std::string &bytes, SNelGltfCheck &check, const IMeshUtilsFileAccess *access)
@@ -2186,25 +2909,12 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	std::string refusal;
 	COutputs outputs;
 
-	// The members the export reads more than once, checked once: the arrays of the file, the asset and its layout, the
-	// outputs the file holds, the nodes
-	const CJsonValue *nodes = checks.arrayOfObjects(&doc.Json, "", "nodes", false);
-	const CJsonValue *meshes = checks.arrayOfObjects(&doc.Json, "", "meshes", false);
-	checks.arrayOfObjects(&doc.Json, "", "materials", false);
-	checks.arrayOfObjects(&doc.Json, "", "accessors", false);
-	checks.arrayOfObjects(&doc.Json, "", "bufferViews", false);
-	// (the mark, asset.extras.nel_source, makes the asset and its extras objects)
-	const CJsonValue *asset = doc.Json.get("asset");
-	const CJsonValue *assetExtras = asset ? asset->get("extras") : NULL;
-	sint64 layoutValue = 1;
-	if (checks.ok())
-		checks.integer(assetExtras, "asset.extras", "nel_layout", 1, 0x7FFFFFFF, layoutValue, false, "the layout of the NeL data is a whole number from 1");
-	const int layout = (int)layoutValue;
-	if (checks.ok() && layout <= NLGLTF::NelDataLayout)
-	{
-		checkKeptOutputs(assetExtras, checks);
-		checkNodes(nodes, meshes ? meshes->size() : 0, layout >= 3, checks);
-	}
+	// The members the export reads more than once, checked once
+	const CJsonValue *nodes = NULL;
+	const CJsonValue *meshes = NULL;
+	const CJsonValue *assetExtras = NULL;
+	int layout = 1;
+	checkFileMembers(doc, checks, nodes, meshes, assetExtras, layout);
 	if (!checks.ok())
 	{
 		fprintf(stderr, "ERROR: %s: %s\n", settings.SourceFilePath.c_str(), refusalOf(checks.problem()).c_str());
@@ -2534,542 +3244,65 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	if (!checks.ok())
 		refusal = checks.problem();
 
-	// Case-insensitive node lookup for multilod slave resolution, by the name the node has in the scene (nel_name
-	// where the file writes the node under another name). A LOD list that names a name several nodes have gives no
-	// shape, as in the build from the .max file (MAXSHAPE::buildNodeShape): which of them is meant is in neither file
-	std::map<std::string, size_t> nodesByLowerName;
-	std::map<std::string, uint> nodesOfLowerName;
-	for (size_t ni = 0; nodes && ni < nodes->size(); ++ni)
-	{
-		const CJsonValue *nodeExtras = nodes->at(ni)->get("extras");
-		const std::string own = nodes->at(ni)->getString("name", "");
-		const std::string lower = NLMISC::toLowerAscii(nodeExtras ? nodeExtras->getString("nel_name", own) : own);
-		nodesByLowerName[lower] = ni;
-		++nodesOfLowerName[lower];
-	}
-
+	// The shapes of the nodes, each built by buildNodeShape (the build in memory, buildNelGltfShapes, builds them by it too).
+	// (Its lookup of the nodes for the levels of a multi-LOD shape is by the name the node has in the scene, nel_name where the
+	// file writes the node under another name, the case of the letters aside. A LOD list that names a name several nodes have
+	// gives no shape, as in the build from the .max file (MAXSHAPE::buildNodeShape): which of them is meant is in neither file)
+	SNodeShapes build(settings, doc, stats, ret);
+	build.Nodes = nodes;
+	build.Meshes = meshes;
+	build.Layout = layout;
+	build.CarriesProps = carriesProps;
+	build.Checks = &checks;
+	build.readNodes();
 	for (size_t ni = 0; refusal.empty() && nodes && ni < nodes->size(); ++ni)
 	{
-		const CJsonValue *node = nodes->at(ni);
-		const CJsonValue *extras = node->get("extras");
-		if (!extras)
+		SNodeShape built;
+		buildNodeShape(build, ni, false, built);
+		const std::string &name = built.Name;
+		switch (built.Kind)
+		{
+		case SNodeShape::KindNone:
 			continue;
-		std::string name = node->getString("name", "");
-		const std::string nodePlace = jsonPlace("nodes", ni);
-		if (carriesProps)
-		{
-			// A node with the data of a shape gives one unless a switch of its own says otherwise, as the shape
-			// process selects a node of the .max file (SCENELIB::shapeProcessSwitchedOff)
-			if (!extras->get("nel_shape_name"))
-				continue;
-			// (a node its switches keep out gives no shape whatever else changed on it: nothing of it is refused)
-			if (NLSCENEPROPS::nodeShapeSwitch(NLGLTF::CGltfNodeProps(extras)) != NLSCENEPROPS::NodeGivesShape)
-				continue;
-			const NLSCENEPROPS::TNodeProp notBuilt = firstChangeNotBuilt(changedOfNode[ni], isWholeShape(*extras));
-			if (notBuilt != NLSCENEPROPS::NodePropCount)
-			{
-				fprintf(stderr, "ERROR: %s: the shape of the node '%s' is not written: %s, and a build from the glTF does not read that property "
-				                "from the node yet (what it gave is in the data of the conversion): set it in the .max file and convert it again\n",
-				    settings.SourceFilePath.c_str(), printableName(name).c_str(), changedPropText(*node, notBuilt).c_str());
-				stats.skip("property-changed");
-				ret = EXIT_FAILURE;
-				continue;
-			}
-		}
-		else if (!extras->getBool("nel_shape", false))
+		case SNodeShape::KindRefused:
+			refusal = built.Refusal;
 			continue;
-		std::string shapeName = extras->getString("nel_shape_name", NLMISC::toLowerAscii(name));
-		// the shape file is named after the node (its shape name): a name that cannot name it is an error of the node
-		{
-			std::string why;
-			if (!CFile::isUsableFileName(shapeName + ".shape", &why))
-			{
-				fprintf(stderr, "ERROR: %s: node '%s': its shape name '%s' cannot name its shape file, as %s\n", settings.SourceFilePath.c_str(),
-				    printableName(name).c_str(), printableName(shapeName).c_str(), why.c_str());
-				ret = EXIT_FAILURE;
-				stats.skip("unusable-name");
-				continue;
-			}
-		}
-		// a value of the file that fails a check refuses the file: said with the node
-		const std::string ofNode = "the node '" + printableName(name) + "': ";
-
-		// Special IShape classes (water/remanence/flare): normally carried as STRUCTURAL
-		// nel_water_*/nel_rem_*/nel_flare_* extras (full parity — the writer self-checked
-		// them byte-exact against the directly-built shape before dropping the blob); rebuild
-		// through the same setter sequence and serialize with the direct exporter's patches.
-		// nel_shape_blob remains the writer's fallback carrier for a failed self-check — emit
-		// it verbatim when present.
-		{
-			std::string blobHex = extras->getString("nel_shape_blob", "");
-			std::string shapeClass = extras->getString("nel_shape_class", "");
+		case SNodeShape::KindBlob:
+			outputs.add(outDir + built.ShapeName + ".shape", built.Blob, stats.Exported, outDir + built.ShapeName + ".shape", ret);
+			continue;
+		case SNodeShape::KindSpecial: {
+			// (serialized with the direct exporter's patches)
+			std::string cerr;
 			std::vector<uint8> blob;
-			if (!blobHex.empty())
+			bool serialized = false;
+			try
 			{
-				if (!hexToBytes(blobHex, blob) || blob.empty())
-				{
-					refusal = ofNode + jsonPlace(nodePlace, "extras.nel_shape_blob") + " is not the bytes of a shape in hexadecimal digits, two a byte";
-					break;
-				}
+				serialized = shapeToExportFileBytes(built.Special, blob, &cerr) && !blob.empty();
 			}
-			else if (shapeClass == "water" || shapeClass == "remanence" || shapeClass == "flare")
+			catch (const std::exception &e)
 			{
-				std::string cerr;
-				NL3D::IShape *shape = NULL;
-				try
-				{
-					shape = specialShapeFromExtras(*extras, shapeClass, &cerr);
-					if (!shape)
-					{
-						refusal = ofNode + jsonPlace(nodePlace, "extras") + ": " + cerr;
-						break;
-					}
-					// (a remanence whose trail its render does not draw: an error of the node, as the build of the .max file
-					// says it of its node)
-					const NL3D::CSegRemanenceShape *remanence = dynamic_cast<const NL3D::CSegRemanenceShape *>(shape);
-					const std::string trail = remanence ? remanenceTrailProblem(remanence->getNumCorners(), remanence->getNumSlices()) : std::string();
-					if (!trail.empty())
-					{
-						delete shape;
-						nodeShapeNotBuilt(settings, stats, ret, "remanence-trail", name,
-						    trail + " (read from " + jsonPlace(nodePlace, "extras.nel_rem_corners") + " and " + jsonPlace(nodePlace, "extras.nel_rem_num_slices") + ")");
-						continue;
-					}
-					if (!shapeToExportFileBytes(shape, blob, &cerr) || blob.empty())
-					{
-						fprintf(stderr, "ERROR: structural %s rebuild failed for '%s': %s\n", shapeClass.c_str(), printableName(name).c_str(), cerr.c_str());
-						delete shape;
-						ret = EXIT_FAILURE;
-						continue;
-					}
-				}
-				catch (const std::exception &e)
-				{
-					// (the build cannot be made: what the engine throws, an allocation it cannot have included)
-					delete shape;
-					nodeNotBuilt(settings, stats, ret, "build", name, e.what());
-					continue;
-				}
-				delete shape;
-			}
-			if (!blob.empty())
-			{
-				outputs.add(outDir + shapeName + ".shape", blob, stats.Exported, outDir + shapeName + ".shape", ret);
+				// (what the engine throws, an allocation it cannot have included)
+				delete built.Special;
+				nodeNotBuilt(build, "build", name, e.what());
 				continue;
 			}
-		}
-
-		uint lodCount = (uint)extras->getInt("nel_lod_count", 0);
-		if (lodCount > 0 && layout < 2)
-		{
-			// The meshes of the LOD nodes of such a file name the materials of the node with the LOD list by number:
-			// the materials of the LOD nodes themselves are not in the file, and the shape built from it would have
-			// the wrong ones
-			nodeNotBuilt(settings, stats, ret, "layout",
-			    name, NLMISC::toString("it is a multi-LOD shape, and the file has the layout %d of the NeL data, in which the LOD nodes do not carry their own materials "
-			                           "(the layouts from 2 have them). Convert the .max file again",
-			              layout));
+			delete built.Special;
+			if (!serialized)
+			{
+				fprintf(stderr, "ERROR: structural %s rebuild failed for '%s': %s\n", built.ShapeClass.c_str(), printableName(name).c_str(), cerr.c_str());
+				ret = EXIT_FAILURE;
+				continue;
+			}
+			outputs.add(outDir + built.ShapeName + ".shape", blob, stats.Exported, outDir + built.ShapeName + ".shape", ret);
 			continue;
 		}
-
-		CMeshBase *meshBase = NULL;
-		std::vector<sint> materialRemap;
-		std::vector<std::string> matNames;
-
-		if (lodCount > 0)
-		{
-			// CMeshMultiLod assembly — mirrors buildShapeForNode's multilod branch: LOD 0 is
-			// this node's own mesh, LOD 1..count the slave nodes named by nel_lod_name_<i>
-			// (case-insensitive), every slot encoded with the materials of its own node by the
-			// writer. Slot order feeds CMeshMultiLod::build unchanged (it sorts by DistMax
-			// itself); no optimizeMaterialUsage (fixed shared material list — identity remap).
-
-			// Resolve the slot node+mesh pairs first, so a staged slave class skips the whole
-			// shape before any geometry is built. A slot whose mesh is absent because the
-			// writer's eval or Physique decode failed (nel_skip_class "mesh-eval"/
-			// "skinned-physique", or an unselected node) drops out silently — the direct route
-			// drops that slot the same way. (A node's mesh is an index of the meshes: checkNodes.)
-			std::vector<std::pair<const CJsonValue *, const CJsonValue *> > slots;
-			std::vector<size_t> slotNodes;
-			std::string stagedSlot;
-			std::string changedSlot;
-			std::string ambiguousSlot;
-			std::string notCarriedSlot;
-			// the LOD nodes whose level the file does not carry for this node: a LOD node of several nodes has its mesh
-			// in the space of the first of them, and this node places it otherwise (the converter said so)
-			std::set<std::string> notCarried;
-			{
-				const CJsonValue *nc = extras->get("nel_lod_not_carried");
-				for (size_t k = 0; nc && nc->isArray() && k < nc->size(); ++k)
-					notCarried.insert(NLMISC::toLowerAscii(nc->at(k)->asString()));
-			}
-			{
-				const CJsonValue *jmesh = node->get("mesh");
-				const CJsonValue *mesh = jmesh ? meshes->at((size_t)jmesh->asInt()) : NULL;
-				if (mesh)
-				{
-					slots.push_back(std::make_pair(node, mesh));
-					slotNodes.push_back(ni);
-				}
-				else
-				{
-					std::string sc = extras->getString("nel_skip_class", "");
-					if (sc != "mesh-eval" && sc != "skinned-physique" && !sc.empty())
-						stagedSlot = sc;
-				}
-			}
-			for (uint l = 0; l < lodCount && l < 10 && stagedSlot.empty(); ++l)
-			{
-				char keyBuf[32];
-				snprintf(keyBuf, sizeof(keyBuf), "nel_lod_name_%u", l);
-				std::string slaveName = extras->getString(keyBuf, "");
-				if (slaveName.empty())
-					continue;
-				std::map<std::string, size_t>::const_iterator it = nodesByLowerName.find(NLMISC::toLowerAscii(slaveName));
-				if (it != nodesByLowerName.end() && nodesOfLowerName[NLMISC::toLowerAscii(slaveName)] > 1)
-				{
-					ambiguousSlot = NLMISC::toString("its LOD list names '%s', and %u nodes of the scene have that name", printableName(slaveName).c_str(),
-					    nodesOfLowerName[NLMISC::toLowerAscii(slaveName)]);
-					break;
-				}
-				if (it == nodesByLowerName.end())
-				{
-					fprintf(stderr, "WARNING: multilod '%s': slave LOD '%s' not found\n",
-					    printableName(name).c_str(), printableName(slaveName).c_str());
-					continue;
-				}
-				const CJsonValue *slave = nodes->at(it->second);
-				if (carriesProps && firstChangeNotBuilt(changedOfNode[it->second], false) != NLSCENEPROPS::NodePropCount)
-				{
-					changedSlot = changedPropText(*slave, firstChangeNotBuilt(changedOfNode[it->second], false));
-					break;
-				}
-				const CJsonValue *jmesh = slave->get("mesh");
-				const CJsonValue *mesh = jmesh ? meshes->at((size_t)jmesh->asInt()) : NULL;
-				if (!mesh)
-				{
-					const CJsonValue *sx = slave->get("extras");
-					std::string sc = sx ? sx->getString("nel_skip_class", "") : std::string();
-					if (sc != "mesh-eval" && sc != "skinned-physique" && !sc.empty())
-						stagedSlot = sc;
-					continue;
-				}
-				if (notCarried.count(NLMISC::toLowerAscii(slaveName)))
-				{
-					notCarriedSlot = slaveName;
-					break;
-				}
-				slots.push_back(std::make_pair(slave, mesh));
-				slotNodes.push_back(it->second);
-			}
-			if (!notCarriedSlot.empty())
-			{
-				fprintf(stderr, "ERROR: %s: the shape of the node '%s' is not written: its LOD node '%s' is a LOD node of another node too, which places it "
-				                "otherwise, and the file carries its mesh in the space of that node alone. Build the shape from the .max file, or give each "
-				                "of the two a LOD node of its own\n",
-				    settings.SourceFilePath.c_str(), printableName(name).c_str(), printableName(notCarriedSlot).c_str());
-				stats.skip("lod-not-carried");
-				ret = EXIT_FAILURE;
-				continue;
-			}
-			if (!changedSlot.empty())
-			{
-				fprintf(stderr, "ERROR: %s: the shape of the node '%s' is not written: %s, and a build from the glTF does not read that property "
-				                "from the node yet (what it gave is in the data of the conversion): set it in the .max file and convert it again\n",
-				    settings.SourceFilePath.c_str(), printableName(name).c_str(), changedSlot.c_str());
-				stats.skip("property-changed");
-				ret = EXIT_FAILURE;
-				continue;
-			}
-			if (!ambiguousSlot.empty())
-			{
-				fprintf(stderr, "ERROR: %s: node '%s': its shape is not built: %s (the ASSET ERROR of this node says which)\n", settings.SourceFilePath.c_str(),
-				    printableName(name).c_str(), ambiguousSlot.c_str());
-				stats.skip("ambiguous-lod-name");
-				ret = EXIT_FAILURE;
-				continue;
-			}
-			if (!stagedSlot.empty())
-			{
-				stats.skip("multilod-" + printableName(stagedSlot));
-				fprintf(stderr, "SKIP gltf-import '%s': multilod slot class '%s' not carried yet\n",
-				    printableName(name).c_str(), printableName(stagedSlot).c_str());
-				continue;
-			}
-			if (slots.empty())
-			{
-				// direct parity: no LOD came through -> no shape
-				stats.skip("mesh-eval");
-				continue;
-			}
-			// A file of a layout from before the meshes of LOD nodes were in the space of the node with the LOD list has
-			// the level of a LOD node in that node's own space, and does not say whether the node is placed otherwise:
-			// no shape with such a level (a shape whose LOD nodes give none is built as it was)
-			if (layout < NLGLTF::LodLevelsPlacedLayout)
-			{
-				std::string lodNode;
-				for (size_t s = 0; s < slots.size() && lodNode.empty(); ++s)
-					if (slots[s].first != node)
-						lodNode = slots[s].first->getString("name", "");
-				if (!lodNode.empty())
-				{
-					nodeNotBuilt(settings, stats, ret, "layout", name,
-					    NLMISC::toString("it is a multi-LOD shape with a level of the LOD node '%s', and the file has the layout %d of the NeL data: it was "
-					                     "written before LOD levels were placed in the space of the node with the LOD list (the layouts from %d have them "
-					                     "there), so the level may stand elsewhere than in the game. Convert the .max file again",
-					        printableName(lodNode).c_str(), layout, NLGLTF::LodLevelsPlacedLayout));
-					continue;
-				}
-			}
-			// (a level whose node has a vertex program by properties the build does not read of the file)
-			{
-				std::string problem;
-				for (size_t s = 0; s < slots.size() && problem.empty(); ++s)
-				{
-					problem = vertexProgramLayoutProblem(slots[s].first->get("extras"), carriesProps, layout);
-					if (!problem.empty() && slots[s].first != node)
-						problem = "its LOD '" + printableName(slots[s].first->getString("name", "")) + "': " + problem;
-				}
-				if (!problem.empty())
-				{
-					nodeNotBuilt(settings, stats, ret, "layout", name, problem);
-					continue;
-				}
-			}
-
-			try
-			{
-				CMeshMultiLod::CMeshMultiLodBuild mlBuild;
-				mlBuild.StaticLod = !nodeBool(*extras, carriesProps, NLSCENEPROPS::LodDynamicMesh, "nel_lod_dynamic_mesh", false);
-				// The base of the shape as the direct route builds it: that of the node with the LOD list, to which
-				// each LOD node adds its own materials, after those the base holds, for the faces of its slot. The
-				// node's own mesh carries its materials; a node without one (its mesh was not evaluated) carries them
-				// itself.
-				CMeshBase::CMeshBaseBuild &base = mlBuild.BaseMesh;
-				const bool ownMesh = slots[0].first == node;
-				const std::string ownMeshPlace = ownMesh ? jsonPlace("meshes", (size_t)node->get("mesh")->asInt()) : std::string();
-				if (!reconstructBaseBuild(doc, *node, nodePlace, ownMesh ? slots[0].second : NULL, ownMeshPlace, base, matNames, checks))
-				{
-					refusal = ofNode + checks.problem();
-					break;
-				}
-				// what the shape keeps of the node with the LOD list, whatever a slot puts into the base after it
-				const CVector lod0Scale = base.DefaultScale;
-				const CQuat lod0RotQuat = base.DefaultRotQuat;
-				const CVector lod0Pos = base.DefaultPos;
-				const CMeshBase::TCameraCollisionGenerate lod0CollisionMeshGeneration = base.CollisionMeshGeneration;
-				uint numMaterials = (uint)base.Materials.size();
-				bool slotFail = false;
-				// (MRM numbers of a slot that the builder does not take: an error of the values, said of the node that
-				// holds them as the build of the .max file says it, and no file to write again)
-				std::string mrmProblem;
-				for (size_t s = 0; s < slots.size(); ++s)
-				{
-					const CJsonValue *sx = slots[s].first->get("extras");
-					const std::string slotPlace = jsonPlace("nodes", slotNodes[s]);
-					const std::string slotMeshPlace = jsonPlace("meshes", (size_t)slots[s].first->get("mesh")->asInt());
-					// the materials of the slot's node: those of the base for the node with the LOD list, its own
-					// after them for a LOD node, with the flags of its node over those of the slot before it
-					uint firstMaterial = 0;
-					if (slots[s].first != node)
-					{
-						CMeshBase::CMeshBaseBuild slotBase;
-						std::vector<std::string> slotNames;
-						if (!reconstructBaseBuild(doc, *slots[s].first, slotPlace, slots[s].second, slotMeshPlace, slotBase, slotNames, checks))
-						{
-							slotFail = true;
-							break;
-						}
-						firstMaterial = (uint)base.Materials.size();
-						base.Materials.insert(base.Materials.end(), slotBase.Materials.begin(), slotBase.Materials.end());
-						matNames.insert(matNames.end(), slotNames.begin(), slotNames.end());
-						base.bCastShadows = slotBase.bCastShadows;
-						base.bRcvShadows = slotBase.bRcvShadows;
-						base.UseLightingLocalAttenuation = slotBase.UseLightingLocalAttenuation;
-						base.BSNames.insert(base.BSNames.end(), slotBase.BSNames.begin(), slotBase.BSNames.end());
-						base.DefaultBSFactors.insert(base.DefaultBSFactors.end(), slotBase.DefaultBSFactors.begin(), slotBase.DefaultBSFactors.end());
-						numMaterials = (uint)base.Materials.size();
-					}
-					const uint slotMaterials = numMaterials - firstMaterial;
-					CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
-					slot.DistMax = nodeFloat(*sx, carriesProps, NLSCENEPROPS::LodDistMax, "nel_lod_dist_max", 1000.0);
-					slot.BlendLength = nodeFloat(*sx, carriesProps, NLSCENEPROPS::LodBlendLength, "nel_lod_blend_length", 0.0);
-					slot.Flags = 0;
-					if (nodeBool(*sx, carriesProps, NLSCENEPROPS::LodBlendIn, "nel_lod_blend_in", false))
-						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendIn;
-					if (nodeBool(*sx, carriesProps, NLSCENEPROPS::LodBlendOut, "nel_lod_blend_out", false))
-						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
-					if (sx->getBool("nel_lod_coarse_mesh", false))
-					{
-						// (the build of a multi-LOD shape takes a coarse mesh of a plain mesh alone: CMeshMultiLod::build)
-						if (sx->getBool("nel_lod_mrm", false))
-						{
-							checks.fail(jsonPlace(slotPlace, "extras.nel_lod_coarse_mesh") + " is true, and " + jsonPlace(slotPlace, "extras.nel_lod_mrm")
-							    + " too: a coarse mesh of a multi-LOD shape is no MRM");
-							slotFail = true;
-							break;
-						}
-						slot.Flags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
-					}
-					// the render passes of the slot, from the materials of its node as the direct route sets them
-					slot.Flags |= NLGLTF::lodSlotOpacityFlags(base.Materials, firstMaterial, slotMaterials);
-					if (sx->getBool("nel_lod_mrm", false))
-					{
-						CMRMParameters slotParameters;
-						mrmProblem = mrmNumbersProblem(*sx, slotPlace, carriesProps, slotParameters);
-						if (!mrmProblem.empty())
-						{
-							if (slots[s].first != node)
-								mrmProblem = "its LOD '" + printableName(slots[s].first->getString("name", "")) + "': " + mrmProblem;
-							slotFail = true;
-							break;
-						}
-					}
-					// (each level has the vertex program of its own node)
-					const NLMISC::CSmartPtr<IMeshVertexProgram> program
-					    = nodeVertexProgramOf(settings, *slots[s].first, carriesProps, materialsTakeVertexProgram(base.Materials, firstMaterial, slotMaterials));
-					slot.MeshGeom = buildGeomForSlot(doc, *sx, *slots[s].second, slotMeshPlace, numMaterials, firstMaterial, program, checks);
-					if (!slot.MeshGeom)
-					{
-						slotFail = true;
-						break;
-					}
-					mlBuild.LodMeshes.push_back(slot);
-				}
-				if (slotFail)
-				{
-					for (size_t s = 0; s < mlBuild.LodMeshes.size(); ++s)
-						delete mlBuild.LodMeshes[s].MeshGeom;
-					if (!checks.ok())
-					{
-						refusal = ofNode + checks.problem();
-						break;
-					}
-					nodeShapeNotBuilt(settings, stats, ret, "mrm-numbers", name, mrmProblem);
-					continue;
-				}
-				base.DefaultScale = lod0Scale;
-				base.DefaultRotQuat = lod0RotQuat;
-				base.DefaultPos = lod0Pos;
-				base.CollisionMeshGeneration = lod0CollisionMeshGeneration;
-				CMeshMultiLod *ml = new CMeshMultiLod;
-				ml->build(mlBuild);
-				materialRemap.resize(numMaterials);
-				for (uint m = 0; m < numMaterials; ++m)
-					materialRemap[m] = (sint)m;
-				meshBase = ml;
-			}
-			catch (const std::exception &e)
-			{
-				// (the build cannot be made: what the engine throws, an allocation it cannot have included)
-				nodeNotBuilt(settings, stats, ret, "build", name, e.what());
-				continue;
-			}
+		case SNodeShape::KindMesh:
+			break;
 		}
-		else
-		{
-			bool wantMrm = extras->getBool("nel_lod_mrm", false);
+		CMeshBase *meshBase = built.MeshBase;
 
-			const CJsonValue *jmesh = node->get("mesh");
-			const CJsonValue *mesh = jmesh ? meshes->at((size_t)jmesh->asInt()) : NULL;
-			if (!mesh)
-			{
-				stats.skip("no-mesh");
-				continue;
-			}
-			const std::string meshPlace = jsonPlace("meshes", (size_t)jmesh->asInt());
-			{
-				const std::string problem = vertexProgramLayoutProblem(extras, carriesProps, layout);
-				if (!problem.empty())
-				{
-					nodeNotBuilt(settings, stats, ret, "layout", name, problem);
-					continue;
-				}
-			}
-
-			std::vector<CMesh::CMeshBuild *> bsList;
-			try
-			{
-				CMeshBase::CMeshBaseBuild bbm;
-				CMesh::CMeshBuild mb;
-				// MRM morph targets (nel_bs_* streams — the direct route's buildBSList output)
-				if (!reconstructBaseBuild(doc, *node, nodePlace, mesh, meshPlace, bbm, matNames, checks) || !reconstructMeshBuild(doc, *mesh, meshPlace, mb, checks)
-				    || (wantMrm && !reconstructBsList(doc, *mesh->get("extras"), jsonPlace(meshPlace, "extras"), mb, bbm.BSNames.size(), bsList, checks)))
-				{
-					for (size_t k = 0; k < bsList.size(); ++k)
-						delete bsList[k];
-					refusal = ofNode + checks.problem();
-					break;
-				}
-				mb.MeshVertexProgram = nodeVertexProgramOf(settings, *node, carriesProps, materialsTakeVertexProgram(bbm.Materials, 0, bbm.Materials.size()));
-
-				// Replay the shape build — the shared NLGLTF::buildMeshShape the direct route's
-				// buildShapeForNode mesh path calls too (identical inputs through identical code).
-				CMRMParameters parameters;
-				if (wantMrm)
-				{
-					// (numbers of an MRM its build does not take: no shape, as the build of the .max file)
-					const std::string problem = mrmNumbersProblem(*extras, nodePlace, carriesProps, parameters);
-					if (!problem.empty())
-					{
-						for (size_t k = 0; k < bsList.size(); ++k)
-							delete bsList[k];
-						nodeShapeNotBuilt(settings, stats, ret, "mrm-numbers", name, problem);
-						continue;
-					}
-				}
-				std::string skipReason;
-				meshBase = buildMeshShape(bbm, mb, bsList, wantMrm, parameters, materialRemap,
-				                          &skipReason);
-				for (size_t k = 0; k < bsList.size(); ++k)
-					delete bsList[k];
-				bsList.clear();
-				if (!meshBase)
-				{
-					stats.skip(skipReason.empty() ? "build" : skipReason);
-					continue;
-				}
-			}
-			catch (const std::exception &e)
-			{
-				// (the build cannot be made: what the engine throws, an allocation it cannot have included)
-				for (size_t k = 0; k < bsList.size(); ++k)
-					delete bsList[k];
-				nodeNotBuilt(settings, stats, ret, "build", name, e.what());
-				continue;
-			}
-		}
-
-		if (nodeBool(*extras, carriesProps, NLSCENEPROPS::AnimatedMaterials, "nel_animated_materials", false))
-		{
-			for (uint i = 0; i < matNames.size(); ++i)
-			{
-				sint dstMatId = i < materialRemap.size() ? materialRemap[i] : (sint)i;
-				if (dstMatId < 0)
-					continue;
-				// (an animated material is found by its name: CMeshBase::setAnimatedMaterial takes no material without one)
-				if (matNames[i].empty())
-				{
-					refusal = ofNode + NLMISC::toString("its material %u has no name, and the node animates its materials (nel_animated_materials, or the "
-					                                    "property animation.materials): each of its materials has a name",
-					              i);
-					break;
-				}
-				meshBase->setAnimatedMaterial((uint)dstMatId, matNames[i]);
-			}
-			if (!refusal.empty())
-			{
-				delete meshBase;
-				break;
-			}
-		}
-		if (nodeBool(*extras, carriesProps, NLSCENEPROPS::AutomaticAnimation, "nel_auto_anim", false))
-			meshBase->setAutoAnim(true);
-		if (lodCount == 0) // a multi-lod shape keeps the dist max its build takes from the last lod
-			meshBase->setDistMax(nodeFloat(*extras, carriesProps, NLSCENEPROPS::LodDistMax, "nel_lod_dist_max", 1000.0));
-
-		std::string outPath = (extras->getBool("nel_coarse", false) ? coarseDir : outDir)
-			+ shapeName + ".shape";
+		std::string outPath = (built.Coarse ? coarseDir : outDir)
+		    + built.ShapeName + ".shape";
 		std::vector<uint8> bytes;
 		bool serialized = false;
 		try
@@ -3080,7 +3313,7 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 		{
 			// (what the engine throws, an allocation it cannot have included)
 			delete meshBase;
-			nodeNotBuilt(settings, stats, ret, "build", name, e.what());
+			nodeNotBuilt(build, "build", name, e.what());
 			continue;
 		}
 		if (!serialized)
@@ -3109,6 +3342,127 @@ int exportNelGltfScene(const CMeshUtilsSettings &settings)
 	for (std::map<std::string, uint>::iterator it = stats.SkipReasons.begin(); it != stats.SkipReasons.end(); ++it)
 		printf("SKIPCLASS %s %u\n", it->first.c_str(), it->second);
 	return ret;
+}
+
+bool buildNelGltfShapes(const SNelGltfBuild &build, std::vector<SNelGltfShape> &shapes, std::vector<std::string> &lines, std::string &error)
+{
+	shapes.clear();
+	lines.clear();
+	error.clear();
+	// (the messages name the file as the export names it)
+	CMeshUtilsSettings settings;
+	settings.SourceFilePath = build.Path;
+	SGltfDoc doc;
+	std::string err;
+	bool loaded = false;
+	if (build.Bytes)
+	{
+		doc.Path = build.Path;
+		doc.Bytes = *build.Bytes;
+		loaded = doc.read(doc.Bytes, true, &err);
+	}
+	else
+	{
+		loaded = doc.load(build.Path, &err);
+	}
+	for (size_t i = 0; i < doc.Warnings.size(); ++i)
+		sayLine(&lines, "WARNING: %s: %s\n", settings.SourceFilePath.c_str(), doc.Warnings[i].c_str());
+	if (!loaded)
+	{
+		error = err;
+		return false;
+	}
+	// the checks of the export, which refuse the file whole
+	CJsonChecks checks;
+	const CJsonValue *nodes = NULL;
+	const CJsonValue *meshes = NULL;
+	const CJsonValue *assetExtras = NULL;
+	int layout = 1;
+	if (!checkFileMembers(doc, checks, nodes, meshes, assetExtras, layout))
+	{
+		error = refusalOf(checks.problem());
+		return false;
+	}
+	if (layout > NLGLTF::NelDataLayout)
+	{
+		error = NLMISC::toString("the file has the layout %d of the NeL data, and this build reads up to the layout %d: it is written by a newer converter "
+		                         "than this tool. Nothing of it is written",
+		    layout, NLGLTF::NelDataLayout);
+		return false;
+	}
+	SStats stats;
+	int ret = EXIT_SUCCESS;
+	SNodeShapes b(settings, doc, stats, ret);
+	b.Nodes = nodes;
+	b.Meshes = meshes;
+	b.Layout = layout;
+	b.CarriesProps = layout >= 3;
+	b.Checks = &checks;
+	b.Lines = &lines;
+	b.Materials = build.Materials;
+	b.readNodes();
+	for (size_t ni = 0; nodes && ni < nodes->size(); ++ni)
+	{
+		SNodeShape built;
+		buildNodeShape(b, ni, false, built);
+		if (built.Kind == SNodeShape::KindNone && build.UnexportedShapes && built.Switch != NLSCENEPROPS::NodeGivesShape)
+		{
+			// A node its own switches keep out of the export, built for the view alone: the export does not read it, so what its
+			// build says is no line of the export, and a value of it that fails a check refuses nothing
+			CJsonChecks viewChecks;
+			std::vector<std::string> viewLines;
+			b.Checks = &viewChecks;
+			b.Lines = &viewLines;
+			buildNodeShape(b, ni, true, built);
+			b.Checks = &checks;
+			b.Lines = &lines;
+			if (built.Kind == SNodeShape::KindRefused)
+				continue;
+		}
+		if (built.Kind == SNodeShape::KindRefused)
+		{
+			shapes.clear();
+			error = refusalOf(built.Refusal);
+			return false;
+		}
+		if (built.Kind == SNodeShape::KindNone)
+			continue;
+		SNelGltfShape shape;
+		shape.Node = (uint)ni;
+		shape.ShapeName = built.ShapeName;
+		shape.Switch = built.Switch;
+		switch (built.Kind)
+		{
+		case SNodeShape::KindMesh:
+			shape.Shape = built.MeshBase;
+			shape.Materials = built.FileMaterials;
+			shape.Levels = built.Levels;
+			shape.LevelLods = built.LevelLods;
+			break;
+		case SNodeShape::KindSpecial:
+			shape.Shape = built.Special;
+			break;
+		case SNodeShape::KindBlob:
+			try
+			{
+				// (the bytes of the file of the shape, as the export writes them)
+				NLMISC::CMemStream stream(true);
+				stream.fill(&built.Blob[0], (uint32)built.Blob.size());
+				CShapeStream read;
+				read.serial(stream);
+				shape.Shape = read.getShapePointer();
+			}
+			catch (const NLMISC::Exception &e)
+			{
+				shape.Unread = e.what();
+			}
+			break;
+		default:
+			break;
+		}
+		shapes.push_back(shape);
+	}
+	return true;
 }
 
 /* end of file */
