@@ -9,9 +9,14 @@ has lightmapped receivers (an .lmscene appears), run shape_lightmapper on it and
     (pipeline_max_export_shape --compare): identical / floateq / diff
   - generated lightmap TGAs vs the reference shape_lightmap_not_optimized, pixel-wise:
     tga-identical / tga-near (mean abs channel diff <= --tga-mean-tol and max channel
-    diff <= --tga-max-tol) / tga-diff; plus missing/extra accounting per receiver
+    diff <= --tga-max-tol) / tga-diff; plus missing/extra accounting per receiver geometry
+    (each level of a multi-LOD shape has the lightmaps of its own node)
   - the per-lightmap light-list logs vs the reference .txt: layer count + ordered
     (light name, group, animation) entries per layer
+
+The shapes, lightmaps and logs of the multi-LOD receivers are counted again under ml-*.
+The lightmapper runs with the project's oversampling, lumel size, shadows and lighting
+limit (ShapeExportOpt* of its process.py, as the export of the reference had them).
 
 Per-file scratch directories (no shared-outdir races — the veget_corpus lesson).
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
@@ -74,6 +79,7 @@ def enumerate_corpus(graphics_dir, workspace_dir):
                 "oversampling": int(pns.get("ShapeExportOptOversampling", 1) or 1),
                 "lumel": str(pns.get("ShapeExportOptLumelSize", "0.25") or "0.25"),
                 "shadow": str(pns.get("ShapeExportOptShadow", "true")).lower() == "true",
+                "limit": int(pns.get("ShapeExportOptLightingLimit", 0) or 0),
             }
             PROJECT_OPTS[root + "/" + name] = opts
             for dd in ns.get("ShapeSourceDirectories") or []:
@@ -170,6 +176,20 @@ def _only_lightmap_uv_diff(details):
     return saw_uv1
 
 
+def _equal_but_lightmap_uvs(exporter, ours, ref, details):
+    """A DIFF whose materials (their lightmap stages, names and colours) and light infos are equal and which is equal
+    under the lightmap mask: the lightmap UVs differ, and the vertices the meshes keep for them (each level of a
+    multi-LOD shape is reported in lines of its own, which _only_lightmap_uv_diff does not read)."""
+    for d in details:
+        if d.startswith("material") or d.startswith("light infos"):
+            return False
+    rc = subprocess.run([exporter, "--compare-lightmap-mask", ours, ref], capture_output=True, text=True, timeout=300)
+    for l in (rc.stdout or "").splitlines():
+        if l.startswith("VERDICT"):
+            return l.split()[-1] in ("IDENTICAL", "FLOATEQ")
+    return False
+
+
 LOG_ENTRY = re.compile(r'^\t(.+) \(group (\d+), animation "(.*)"\)')
 
 
@@ -234,6 +254,8 @@ def run_file(args, proj, path, refdirs):
         optargs += ["--lumel-size", opts["lumel"]]
     if not opts.get("shadow", True):
         optargs += ["--no-shadow"]
+    if opts.get("limit", 0) != 0:
+        optargs += ["--lighting-limit", str(opts["limit"])]
     r = subprocess.run([lmtool, "--lightmap-log", "--lightmaps", lmdir] + texargs + optargs + [scene, out],
                        capture_output=True, text=True, timeout=3600)
     if r.returncode != 0:
@@ -243,22 +265,49 @@ def run_file(args, proj, path, refdirs):
             shutil.rmtree(scratch, ignore_errors=True)
         return st, lines
 
+    # The geometries of the receivers (the tool's dump of the scene): the node each lightmap is named after, by
+    # receiver; a multi-LOD receiver has a geometry per level
+    geoms = collections.OrderedDict()
+    env = dict(os.environ)
+    env["SLM_DUMP_SCENE"] = "1"
+    dump = subprocess.run([lmtool, scene, out], capture_output=True, text=True, timeout=600, env=env)
+    for l in (dump.stdout or "").splitlines():
+        m = re.match(r"^RECV '(.*)' geom '(.*)' verts=", l)
+        if m:
+            geoms.setdefault(m.group(1), []).append(m.group(2))
+    def lm_node(name):
+        return name.lower().replace(" ", "_")
+    multi_shapes = set(lm_node(r) + ".shape" for r, g in geoms.items() if len(g) > 1)
+    multi_nodes = set(lm_node(n) for r, g in geoms.items() if len(g) > 1 for n in g)
+    all_nodes = set(lm_node(n) for g in geoms.values() for n in g)
+    prefix = stem[0].lower() + "_"
+
+    def tga_node(f):
+        m = re.match(r"^%s(.+)_(\d+)\.tga$" % re.escape(prefix), f)
+        return m.group(1) if m else None
+
+    def count(key, multi):
+        st[key] += 1
+        if multi:
+            st["ml-" + key] += 1
+
     refdir, coarsedir, lmrefdir = refdirs
 
     # Shapes
     for f in sorted(os.listdir(out)):
         if not f.endswith(".shape"):
             continue
-        st["receivers"] += 1
+        multi = f in multi_shapes
+        count("receivers", multi)
         ref = os.path.join(refdir, f)
         if not os.path.isfile(ref):
             ref = os.path.join(coarsedir, f)
         if not os.path.isfile(ref):
-            st["shape-no-ref"] += 1
+            count("shape-no-ref", multi)
             continue
         ours = os.path.join(out, f)
         if open(ours, "rb").read() == open(ref, "rb").read():
-            st["shape-identical"] += 1
+            count("shape-identical", multi)
             continue
         rc = subprocess.run([exporter, "--compare", ours, ref], capture_output=True, text=True, timeout=300)
         verdict = "DIFF"
@@ -269,55 +318,55 @@ def run_file(args, proj, path, refdirs):
             elif l.startswith("  "):
                 details.append(l.strip())
         if verdict == "FLOATEQ":
-            st["shape-floateq"] += 1
-        elif verdict == "DIFF" and _only_lightmap_uv_diff(details):
+            count("shape-floateq", multi)
+        elif verdict == "DIFF" and (_only_lightmap_uv_diff(details) or _equal_but_lightmap_uvs(exporter, ours, ref, details)):
             # UV1 (the lightmap atlas channel) is the only non-noise difference — the
             # repacked-atlas class, shape-side.
-            st["shape-repacked"] += 1
+            count("shape-repacked", multi)
         else:
-            st["shape-diff"] += 1
-            lines.append("SHAPE DIFF %s (%s): %s" % (f, proj, "; ".join(details[:4])))
+            count("shape-diff", multi)
+            lines.append("SHAPE DIFF %s (%s, %s.max): %s" % (f, proj, stem, "; ".join(details[:4])))
 
     # TGAs (ours vs reference) + reference TGAs we did not produce
     ours_tgas = set(f for f in os.listdir(lmdir) if f.endswith(".tga"))
     for f in sorted(ours_tgas):
+        multi = tga_node(f) in multi_nodes
         ref = os.path.join(lmrefdir, f)
         if not os.path.isfile(ref):
-            st["tga-no-ref"] += 1
+            count("tga-no-ref", multi)
             lines.append("TGA NO-REF %s (%s)" % (f, proj))
             continue
         verdict, detail = cmp_tga(os.path.join(lmdir, f), ref, args.tga_mean_tol, args.tga_max_tol)
-        st[verdict] += 1
+        count(verdict, multi)
         if verdict == "tga-diff":
             lines.append("TGA DIFF %s (%s): %s" % (f, proj, detail))
-    # expected reference TGAs for this scene's receivers: <stem[0]>_<node>_<n>.tga
+    # expected reference TGAs for the geometries of this scene's receivers: <stem[0]>_<node>_<n>.tga
     if os.path.isdir(lmrefdir):
-        prefix = stem[0].lower() + "_"
-        our_nodes = set(os.path.splitext(f)[0] for f in os.listdir(out) if f.endswith(".shape"))
         for f in os.listdir(lmrefdir):
             if not f.endswith(".tga") or not f.startswith(prefix):
                 continue
-            m = re.match(r"^%s(.+)_(\d+)\.tga$" % re.escape(prefix), f)
-            if not m or m.group(1) not in our_nodes:
+            node = tga_node(f)
+            if node is None or node not in all_nodes:
                 continue
             if f not in ours_tgas:
-                st["tga-missing"] += 1
+                count("tga-missing", node in multi_nodes)
                 lines.append("TGA MISSING %s (%s)" % (f, proj))
 
     # Logs
     for f in sorted(os.listdir(lmdir)):
         if not f.endswith(".txt"):
             continue
+        multi = any(f.lower() == ("%s_%s.txt" % (stem, n)).lower() for r, g in geoms.items() if len(g) > 1 for n in g)
         ref = os.path.join(lmrefdir, f)
         if not os.path.isfile(ref):
-            st["log-no-ref"] += 1
+            count("log-no-ref", multi)
             continue
         a = parse_lm_log(os.path.join(lmdir, f))
         b = parse_lm_log(ref)
         if a == b:
-            st["log-match"] += 1
+            count("log-match", multi)
         else:
-            st["log-diff"] += 1
+            count("log-diff", multi)
             lines.append("LOG DIFF %s (%s): %d vs %d layers" % (f, proj, len(a), len(b)))
 
     if not args.keep:
