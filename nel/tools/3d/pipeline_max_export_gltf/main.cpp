@@ -79,6 +79,7 @@
 #include "../pipeline_max_export_zone/zone_export.h"
 
 #include <nel/3d/shape.h>
+#include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/vertex_buffer.h>
 #include <nel/3d/index_buffer.h>
 #include <nel/3d/bezier_patch.h>
@@ -90,6 +91,7 @@
 #include "gltf_build.h"
 #include "../nel_gltf/gltf_special_shape.h"
 #include "../nel_gltf/gltf_node_props.h"
+#include "../nel_gltf/mesh_shape_build.h"
 #include "../nel_gltf/shape_export_bytes.h"
 #include "../nel_gltf/hex_blob.h"
 
@@ -353,8 +355,9 @@ static bool isIdentityMatrix(const NLMISC::CMatrix &m)
 	return sameMatrix(m, NLMISC::CMatrix::Identity);
 }
 
+// The base context of a node; NULL when a material of the node is not carried, with why in error
 static SBaseCtx *baseCtxFor(INode *node, SNodeTMCache &tmCache, bool exportLighting,
-                            CGltfBuilder &b, TBaseCtxCache &cache)
+    CGltfBuilder &b, TBaseCtxCache &cache, std::string &error)
 {
 	TBaseCtxCache::iterator it = cache.find(node);
 	if (it != cache.end())
@@ -370,7 +373,7 @@ static SBaseCtx *baseCtxFor(INode *node, SNodeTMCache &tmCache, bool exportLight
 		sint mi = b.addMaterial(ctx.Bbm.Materials[i], ctx.MaxBB.MaterialInfo[i].MaterialName, &err);
 		if (mi < 0)
 		{
-			fprintf(stderr, "SKIP gltf '%s': %s\n", nodeName(*node).c_str(), err.c_str());
+			error = "its material is not carried: " + err;
 			return nullptr;
 		}
 		ctx.GltfMats.push_back(mi);
@@ -403,6 +406,39 @@ static TLodListerKind lodListerKind(INode &node, const std::set<std::string> &lo
 	return shapeProcessSwitchedOff(node) ? LodListerSwitchedOff : LodListerGivesShape;
 }
 
+// A mesh the glTF does not carry: why, in the words of the shape exporter's error lines (with what the build said), and
+// whether the shape of its node is lost with it where the node has a LOD list (a skinning that is not read, a material
+// that is not carried: the shape exporter builds no shape of such a node then; an object that is not read as a mesh
+// leaves its level out)
+struct SNotCarried
+{
+	std::string Reason;
+	bool WholeShape;
+	SNotCarried()
+	    : WholeShape(false)
+	{
+	}
+	SNotCarried(const std::string &reason, bool wholeShape)
+	    : Reason(reason)
+	    , WholeShape(wholeShape)
+	{
+	}
+};
+
+// Why the mesh of a node is not read, with what its evaluation said (as the shape exporter says it)
+static std::string notReadAsMesh(const std::vector<std::string> &warnings)
+{
+	std::string text = "its object is not read as a mesh";
+	if (!warnings.empty())
+	{
+		text += " (";
+		for (size_t i = 0; i < warnings.size(); ++i)
+			text += (i ? ", " : "") + warnings[i];
+		text += ")";
+	}
+	return text;
+}
+
 static int exportFile(const std::string &maxPath, const std::string &outPath, bool exportLighting,
                       SExportStats &stats)
 {
@@ -421,6 +457,9 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	bool refusedFlows = false;
 	// And a level of a LOD node the glTF cannot carry for a node that lists it (lodNotCarried below)
 	bool notCarriedLevels = false;
+	// And a node the shape exporter is asked to write whose shape, or a level of whose shape, it does not build (after the
+	// nodes, below)
+	bool unbuiltShapes = false;
 
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
@@ -428,6 +467,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 
 	// Node collection (storage order — the same enumeration the direct exporters walk)
 	std::map<std::string, INode *> nodesByName;
+	// (the nodes of each name, as the shape exporter counts them: MAXSHAPE::SSceneNodes::NodesOfName)
+	std::map<std::string, uint> nodesOfName;
 	std::vector<INode *> allNodes;
 	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
 	{
@@ -435,6 +476,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		if (!node) continue;
 		allNodes.push_back(node);
 		nodesByName[NLMISC::toLowerAscii(nodeName(*node))] = node;
+		++nodesOfName[NLMISC::toLowerAscii(nodeName(*node))];
 	}
 	// A property that names a node by a name several nodes have: a mistake in the file. The glTF carries the
 	// property as it is written, and no build follows the reference (MAXSHAPE::buildNodeShape, exportNelGltfScene)
@@ -583,6 +625,15 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	// the entries of the nodes that are no value of a row of the property table: (entry, row or NodePropCount) -> count
 	std::map<std::pair<uint32, uint>, uint> rawEntries;
 	std::vector<SMorphMeshNode> morphNodes;
+	// What the shape exporter would build of the nodes and the glTF does not carry, said after the nodes: the meshes the
+	// glTF does not carry, those it carries, the nodes whose material is not read (said here, with their error), the
+	// nodes of a special shape class, and the special shapes the glTF carries as the .max file holds them while the build
+	// of the shape refuses them (the build from the glTF refuses them as well), with why
+	std::map<INode *, SNotCarried> notCarried;
+	std::set<INode *> carriedMeshes;
+	std::set<INode *> unreadNodes;
+	std::set<INode *> specialNodes;
+	std::map<INode *, std::string> refusedShapes;
 	for (uint i = 0; i < allNodes.size(); ++i)
 	{
 		INode &node = *allNodes[i];
@@ -692,21 +743,23 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 				fprintf(stderr, "ERROR: node '%s': it is not carried: it is a LOD of the node '%s', which gives no shape: %s\n", name.c_str(),
 				    nodeName(*owner).c_str(), unreadMaterialText(unreadMaterial, mismatch).c_str());
 				unreadMaterials = true;
+				unreadNodes.insert(&node);
 				continue;
 			}
 			if (nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
 			{
 				bool givesMesh = true;
+				std::vector<std::string> probeWarnings;
 				if (isSlave)
 				{
 					SEvalMesh probe;
-					std::vector<std::string> probeWarnings;
 					givesMesh = evalNodeMesh(node, probe, &probeWarnings);
 				}
 				if (!givesMesh)
 				{
 					extras->setString("nel_skip_class", "mesh-eval");
 					stats.skip("mesh-eval");
+					notCarried[&node] = SNotCarried(notReadAsMesh(probeWarnings), false);
 					continue;
 				}
 				extras->setString("nel_skip_class", "unread-material");
@@ -714,6 +767,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 				fprintf(stderr, "ERROR: node '%s': it is not carried: %s\n", name.c_str(),
 				    unreadMaterialText(unreadMaterial, mismatch).c_str());
 				unreadMaterials = true;
+				unreadNodes.insert(&node);
 				continue;
 			}
 		}
@@ -755,11 +809,15 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 		const bool coarseSlot = (isSlave || lodCount > 0) && isCoarseMeshSlot(n);
 		if (coarseSlot)
 			hasPhysique = false;
+		if (skipClass || specialShape)
+			specialNodes.insert(&node);
 		if (skipClass)
 		{
 			extras->setString("nel_skip_class", skipClass);
 			stats.skip(skipClass);
-			fprintf(stderr, "SKIP gltf '%s': %s not carried\n", name.c_str(), skipClass);
+			notCarried[&node] = SNotCarried(std::string(skipClass) == "wavemaker" ? std::string("it is a wave maker, which the export does not build")
+			                                                                      : "its " + std::string(skipClass) + " is not built",
+			    true);
 			continue;
 		}
 		if (specialShape)
@@ -772,8 +830,16 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 				delete specialShape;
 				extras->setString("nel_skip_class", "shape-serial");
 				stats.skip("shape-serial");
-				fprintf(stderr, "SKIP gltf '%s': %s\n", name.c_str(), serr.c_str());
+				notCarried[&node] = SNotCarried("its shape is not serialized: " + serr, true);
 				continue;
+			}
+			// (a remanence whose trail its render does not draw: the shape exporter builds no shape of it, and the build
+			// from the glTF refuses it; the glTF carries it as the .max file holds it)
+			if (const NL3D::CSegRemanenceShape *remanence = dynamic_cast<const NL3D::CSegRemanenceShape *>(specialShape))
+			{
+				const std::string trail = remanenceTrailProblem(remanence->getNumCorners(), remanence->getNumSlices());
+				if (!trail.empty())
+					refusedShapes[&node] = trail;
 			}
 			extras->setBool("nel_shape", exported);
 			extras->setString("nel_shape_name", NLMISC::toLowerAscii(name));
@@ -835,11 +901,13 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			stats.skip("slave-orphan");
 			continue;
 		}
-		SBaseCtx *ctx = baseCtxFor(&node, tmCache, exportLighting, b, ctxCache);
+		std::string ctxError;
+		SBaseCtx *ctx = baseCtxFor(&node, tmCache, exportLighting, b, ctxCache, ctxError);
 		if (!ctx)
 		{
 			extras->setString("nel_skip_class", "material");
 			stats.skip("material");
+			notCarried[&node] = SNotCarried(ctxError, true);
 			continue;
 		}
 
@@ -859,6 +927,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			{
 				extras->setString("nel_skip_class", "mesh-eval");
 				stats.skip("mesh-eval");
+				notCarried[&node] = SNotCarried(notReadAsMesh(warnings), false);
 			}
 			else
 			{
@@ -886,8 +955,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 					{
 						extras->setString("nel_skip_class", "skinned-physique");
 						stats.skip("skinned-physique");
-						fprintf(stderr, "SKIP gltf '%s': skinning failed: %s\n",
-						        name.c_str(), err.c_str());
+						notCarried[&node] = SNotCarried("its skinning is not read: " + err, !isSlave);
 						physOk = false;
 						if (!isSlave)
 							shapeSuppressed = true;
@@ -954,11 +1022,12 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 					{
 						extras->setString("nel_skip_class", "encode");
 						stats.skip("encode");
-						fprintf(stderr, "SKIP gltf '%s': %s\n", name.c_str(), err.c_str());
+						notCarried[&node] = SNotCarried("its mesh is not carried: " + err, false);
 					}
 					else
 					{
 						b.attachMesh(nodeIdx[&node], meshIdx);
+						carriedMeshes.insert(&node);
 						if (skinInterop)
 						{
 							std::vector<float> ibms(skinJoints.size() * 16);
@@ -1094,6 +1163,168 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			extras->setBool("nel_auto_anim", true);
 	}
 
+	// The shape exporter fails its run for a node it is asked to write whose shape, or a level of whose shape, it does not
+	// build (its exportFile and MAXSHAPE::buildNodeShape, in their order): so does the conversion, once the file is
+	// written, for such a node whose shape or level the glTF does not carry, and for one the glTF carries as the .max file
+	// holds it whose shape that build refuses (the build from the glTF refuses it as well). An error line names the file,
+	// the node and why; a node whose mesh is not carried and that no such line names (a switch of its own keeps it out, or
+	// no node that lists it gives a shape) is said with a SKIP line. A node whose material is not read is said above.
+	{
+		std::set<INode *> named;
+		for (uint i = 0; i < allNodes.size(); ++i)
+		{
+			INode &node = *allNodes[i];
+			CNodeImpl *n = dynamic_cast<CNodeImpl *>(&node);
+			const std::string name = nodeName(node);
+			CSceneClass *base = baseObjectOf(node);
+			if (!isGeometryOrShape(base) || lodNames.count(NLMISC::toLowerAscii(name)) || !shapeProcessSelectsNode(node, base->classDesc()->classId())
+			    || unreadNodes.count(&node))
+				continue;
+			const char *path = maxPath.c_str();
+			// the shape file is named after the node
+			std::string unusable;
+			if (!NLMISC::CFile::isUsableFileName(NLMISC::toLowerAscii(name) + ".shape", &unusable))
+			{
+				fprintf(stderr, "ERROR: %s: node '%s': its name cannot name its shape file (%s): rename the node\n", path, name.c_str(), unusable.c_str());
+				unbuiltShapes = true;
+				named.insert(&node);
+				continue;
+			}
+			std::map<INode *, SNotCarried>::const_iterator own = notCarried.find(&node);
+			if (specialNodes.count(&node))
+			{
+				std::map<INode *, std::string>::const_iterator refused = refusedShapes.find(&node);
+				if (own != notCarried.end())
+					fprintf(stderr, "ERROR: %s: node '%s': its shape is not carried: %s\n", path, name.c_str(), own->second.Reason.c_str());
+				else if (refused != refusedShapes.end())
+					fprintf(stderr, "ERROR: %s: node '%s': its shape is not built: %s; the glTF carries the node as the .max file holds it\n", path,
+					    name.c_str(), refused->second.c_str());
+				else
+					continue;
+				unbuiltShapes = true;
+				named.insert(&node);
+				continue;
+			}
+			// the numbers of an MRM the builder does not take, of the node and of each of its LOD nodes that gives an MRM
+			const uint lodCount = (uint)getScriptAppDataInt(n, NEL3D_APPDATA_LOD_NAME_COUNT, 0);
+			{
+				std::vector<CNodeImpl *> mrmNodes;
+				if (getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0 && (lodCount == 0 || !isCoarseMeshSlot(n)))
+					mrmNodes.push_back(n);
+				for (uint l = 0; l < lodCount && l < 10; ++l)
+				{
+					std::map<std::string, INode *>::const_iterator it = nodesByName.find(NLMISC::toLowerAscii(getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "")));
+					CNodeImpl *sn = it != nodesByName.end() ? dynamic_cast<CNodeImpl *>(it->second) : NULL;
+					if (sn && getScriptAppDataInt(sn, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !isCoarseMeshSlot(sn))
+						mrmNodes.push_back(sn);
+				}
+				std::string problem;
+				for (size_t m = 0; m < mrmNodes.size() && problem.empty(); ++m)
+				{
+					NL3D::CMRMParameters parameters;
+					buildMRMParameters(mrmNodes[m], parameters);
+					problem = mrmParametersProblem(parameters);
+					if (!problem.empty() && mrmNodes[m] != n)
+						problem = "its LOD '" + nodeName(*mrmNodes[m]) + "': " + problem;
+				}
+				if (!problem.empty())
+				{
+					fprintf(stderr, "ERROR: %s: node '%s': its shape is not built: %s; the glTF carries the node as the .max file holds it\n", path, name.c_str(),
+					    problem.c_str());
+					unbuiltShapes = true;
+					named.insert(&node);
+					continue;
+				}
+			}
+			if (lodCount == 0)
+			{
+				if (own != notCarried.end())
+				{
+					fprintf(stderr, "ERROR: %s: node '%s': its shape is not carried: %s\n", path, name.c_str(), own->second.Reason.c_str());
+					unbuiltShapes = true;
+					named.insert(&node);
+				}
+				continue;
+			}
+			// a multi-LOD shape: its own level, then the level of each LOD node it lists (a name no node has gives none, the
+			// shape exporter warns of it; a name several nodes have gives no shape)
+			std::string whole, refused;
+			std::vector<std::string> left;
+			std::vector<INode *> leftNodes;
+			bool anyCarried = carriedMeshes.count(&node) != 0, said = false;
+			if (own != notCarried.end())
+			{
+				if (own->second.WholeShape)
+					whole = own->second.Reason;
+				else
+					left.push_back("its own level: " + own->second.Reason);
+			}
+			for (uint l = 0; l < lodCount && l < 10 && whole.empty() && refused.empty() && !said; ++l)
+			{
+				const std::string lodName = getScriptAppDataStr(n, NEL3D_APPDATA_LOD_NAME + l, "");
+				const std::string key = NLMISC::toLowerAscii(lodName);
+				std::map<std::string, uint>::const_iterator count = nodesOfName.find(key);
+				if (lodName.empty() || count == nodesOfName.end())
+					continue;
+				if (count->second > 1)
+				{
+					refused = NLMISC::toString("its LOD list names '%s', and %u nodes of the scene have that name (the ASSET ERROR of this node says which)",
+					    lodName.c_str(), count->second);
+					break;
+				}
+				INode *lod = nodesByName[key];
+				// (a LOD node whose material is not read, or that a node with such a material lists, is said above)
+				if (unreadNodes.count(lod))
+					said = true;
+				else if (!carriedMeshes.count(lod))
+				{
+					std::map<INode *, SNotCarried>::const_iterator nc = notCarried.find(lod);
+					std::string reason;
+					if (nc != notCarried.end())
+						reason = nc->second.Reason;
+					else
+					{
+						// (a node that is no geometry, which the glTF carries without a mesh: the shape exporter evaluates
+						// it as a level, and its object is not read as a mesh)
+						SEvalMesh probe;
+						std::vector<std::string> warnings;
+						reason = evalNodeMesh(*lod, probe, &warnings) ? std::string("its object is not carried as a mesh") : notReadAsMesh(warnings);
+					}
+					left.push_back("its LOD '" + nodeName(*lod) + "': " + reason);
+					leftNodes.push_back(lod);
+				}
+				else
+					anyCarried = true;
+			}
+			if (said && whole.empty())
+				continue;
+			std::string levels;
+			for (size_t k = 0; k < left.size(); ++k)
+				levels += (k ? "; " : "") + left[k];
+			if (!whole.empty())
+				fprintf(stderr, "ERROR: %s: node '%s': its shape is not carried: %s\n", path, name.c_str(), whole.c_str());
+			else if (!refused.empty())
+				fprintf(stderr, "ERROR: %s: node '%s': its shape is not built: %s; the glTF carries the node as the .max file holds it\n", path, name.c_str(),
+				    refused.c_str());
+			else if (!left.empty() && !anyCarried)
+				fprintf(stderr, "ERROR: %s: node '%s': its shape is not carried: no level of it is: %s\n", path, name.c_str(), levels.c_str());
+			else if (!left.empty())
+				fprintf(stderr, "ERROR: %s: node '%s': a level of its shape is not carried: %s; the glTF carries its shape without it\n", path, name.c_str(),
+				    levels.c_str());
+			else
+				continue;
+			unbuiltShapes = true;
+			named.insert(&node);
+			named.insert(leftNodes.begin(), leftNodes.end());
+		}
+		for (uint i = 0; i < allNodes.size(); ++i)
+		{
+			std::map<INode *, SNotCarried>::const_iterator nc = notCarried.find(allNodes[i]);
+			if (nc != notCarried.end() && !named.count(allNodes[i]))
+				fprintf(stderr, "SKIP gltf '%s': %s\n", nodeName(*allNodes[i]).c_str(), nc->second.Reason.c_str());
+		}
+	}
+
 	// What the nodes hold that no tool reads through the property table, by kind: carried in nel_props_raw
 	for (std::map<std::pair<uint32, uint>, uint>::const_iterator it = rawEntries.begin(); it != rawEntries.end(); ++it)
 	{
@@ -1140,6 +1371,15 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 			if (!SHAPEANIM::isAnimToBeExported(node))
 				continue;
 			const std::string name = nodeName(node);
+			// (the shape exporter names the file of the animation after the node as it is: a name that cannot name it fails
+			// its run, and the build from the glTF refuses it as well; the glTF carries it)
+			std::string unusable;
+			if (!NLMISC::CFile::isUsableFileName(name + ".anim", &unusable))
+			{
+				fprintf(stderr, "ERROR: %s: node '%s': its name cannot name the file of its default animation (%s): rename the node\n", maxPath.c_str(),
+				    name.c_str(), unusable.c_str());
+				unbuiltShapes = true;
+			}
 			// (the material tracks are read from the material's blocks: none of a material that is not read)
 			std::string unreadMaterial, mismatch;
 			if (nodeMaterialBlocksMismatch(node, unreadMaterial, mismatch))
@@ -1475,7 +1715,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	}
 	if (g_verbose)
 		printf("OK %s\n", outPath.c_str());
-	return (unreadMaterials || missingIgs || refusedFlows || notCarriedLevels) ? 1 : 0;
+	return (unreadMaterials || missingIgs || refusedFlows || notCarriedLevels || unbuiltShapes) ? 1 : 0;
 }
 
 int main(int argc, char **argv)
