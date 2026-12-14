@@ -162,6 +162,7 @@ IThread *_WorkerThread = 0;
 CChatTranslator::TResultCallback _ResultCallback = 0;
 
 CMutex _Mutex;
+CMutex _ProviderMutex; // serialises worker and translateDirect provider calls
 std::deque<CQueueEntry> _Queue;
 std::deque<CTranslationResult> _Results;
 std::map<std::string, uint32> _InFlightBySender;
@@ -338,7 +339,11 @@ CTranslationResult processJob(const CTranslationJob &job, uint64 enqueueMs)
 		}
 
 		incStat(_Stats.ProviderCalls);
-		const TRANSLATION::CResult providerResult = _Provider->translate(TRANSLATION::CRequest(masked, target));
+		TRANSLATION::CResult providerResult;
+		{
+			CAutoMutex<CMutex> providerLock(_ProviderMutex);
+			providerResult = _Provider->translate(TRANSLATION::CRequest(masked, target));
+		}
 
 		if (providerResult.Status == TRANSLATION::CResult::Failed)
 		{
@@ -811,6 +816,20 @@ bool CChatTranslator::enqueue(const CTranslationJob &job)
 	++_InFlightBySender[job.SenderKey];
 	++_Stats.EnqueuedJobs;
 	return true;
+}
+
+TRANSLATION::CResult CChatTranslator::translateDirect(const TRANSLATION::CRequest &request)
+{
+	TRANSLATION::CResult result;
+	if (!_Provider)
+	{
+		result.Status = TRANSLATION::CResult::Failed;
+		result.Reason = TRANSLATION::CResult::NotInitialised;
+		result.Error = "translator is not initialised";
+		return result;
+	}
+	CAutoMutex<CMutex> lock(_ProviderMutex);
+	return _Provider->translate(request);
 }
 
 void CChatTranslator::setResultCallback(TResultCallback callback)

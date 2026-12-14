@@ -37,6 +37,7 @@
 #include "game_share/power_types.h"
 #include "input_output_service.h"
 #include "string_manager.h"
+#include "chat_translator.h"
 
 using namespace NLMISC;
 using namespace NLNET;
@@ -50,6 +51,50 @@ NLMISC_COMMAND(smReload, "reload all translation files in string manager", "")
 
 	log.displayNL("reload done.");
 
+	return true;
+}
+
+static const char *translationReasonName(TRANSLATION::CResult::TReason reason)
+{
+	switch (reason)
+	{
+	case TRANSLATION::CResult::None: return "none";
+	case TRANSLATION::CResult::Disabled: return "disabled";
+	case TRANSLATION::CResult::NotInitialised: return "not-initialised";
+	case TRANSLATION::CResult::Unsupported: return "unsupported";
+	case TRANSLATION::CResult::Undetected: return "undetected";
+	case TRANSLATION::CResult::Unparsed: return "unparsed";
+	case TRANSLATION::CResult::Empty: return "empty";
+	case TRANSLATION::CResult::TooLong: return "too-long";
+	case TRANSLATION::CResult::Transport: return "transport";
+	case TRANSLATION::CResult::HttpError: return "http-error";
+	case TRANSLATION::CResult::BadEnvelope: return "bad-envelope";
+	}
+	return "unknown";
+}
+
+NLMISC_COMMAND(translateTest, "translate one line through the chat translation provider directly", "<targetLang> <text...>")
+{
+	if (args.size() < 2)
+		return false;
+
+	std::string text;
+	for (uint i = 1; i < args.size(); ++i)
+	{
+		if (!text.empty())
+			text += " ";
+		text += args[i];
+	}
+
+	const TRANSLATION::CResult result = CChatTranslator::translateDirect(TRANSLATION::CRequest(text, args[0]));
+	const char *status = result.Status == TRANSLATION::CResult::Ok ? "ok" : (result.Status == TRANSLATION::CResult::Skipped ? "skipped" : "failed");
+	log.displayNL("translateTest: status=%s reason=%s source=%s elapsedMs=%u text=%s error=%s",
+		status,
+		translationReasonName(result.Reason),
+		result.SourceLanguage.empty() ? "-" : result.SourceLanguage.c_str(),
+		(uint)result.ElapsedMs,
+		result.Text.c_str(),
+		result.Error.c_str());
 	return true;
 }
 
