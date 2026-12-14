@@ -203,6 +203,9 @@ CDriverD3D::CDriverD3D()
 	_CurrentMaterial = NULL;
 	_CurrentMaterialInfo = NULL;
 	_CurrentShader = NULL;
+	// (as the blend color of OpenGL starts)
+	_BlendConstantAlphaSupported = false;
+	_BlendConstantColor = CRGBA(0, 0, 0, 0);
 	_BackBuffer = NULL;
 	m_ZeroAreaRenderTargetReported = false;
 	m_MinimizedPictureMode = false;
@@ -1698,6 +1701,7 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 		_NbNeLTextureStages = (caps.MaxSimultaneousTextures<IDRV_MAT_MAXTEXTURES)?caps.MaxSimultaneousTextures:IDRV_MAT_MAXTEXTURES;
 		_MADOperatorSupported = (caps.TextureOpCaps & D3DTEXOPCAPS_MULTIPLYADD) != 0;
 		_EMBMSupported = (caps.TextureOpCaps &  D3DTOP_BUMPENVMAP) != 0;
+		_BlendConstantAlphaSupported = (caps.SrcBlendCaps & D3DPBLENDCAPS_BLENDFACTOR) != 0 && (caps.DestBlendCaps & D3DPBLENDCAPS_BLENDFACTOR) != 0;
 		_PixelShaderVersion = caps.PixelShaderVersion;
 		_CubbedMipMapSupported = (caps.TextureCaps & D3DPTEXTURECAPS_MIPCUBEMAP) != 0;
 		_MaxPrimitiveCount = caps.MaxPrimitiveCount;
@@ -1716,6 +1720,7 @@ bool CDriverD3D::setDisplay(nlWindow wnd, const GfxMode& mode, bool show, bool r
 		_NbNeLTextureStages = 1;
 		_MADOperatorSupported = false;
 		_EMBMSupported = false;
+		_BlendConstantAlphaSupported = false;
 		_CubbedMipMapSupported = false;
 		_PixelShaderVersion = 0;
 		_MaxPrimitiveCount = 0xffff;

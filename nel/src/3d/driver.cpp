@@ -48,7 +48,7 @@ namespace NL3D
 {
 
 // ***************************************************************************
-const uint32 IDriver::InterfaceVersion = 0x80; // flushTextureUploads (renderRawLines and renderRawTriangles start at a vertex, getDriverReport, CProgramStats::HeldPrograms, CProgramIndex::NlMaterialAmbient, setLights attenuationInFactors, profileSetupedLights, setDiagnostics, getProgramStats before it)
+const uint32 IDriver::InterfaceVersion = 0x81; // supportBlendConstantAlpha (flushTextureUploads, renderRawLines and renderRawTriangles start at a vertex, getDriverReport, CProgramStats::HeldPrograms, CProgramIndex::NlMaterialAmbient, setLights attenuationInFactors, profileSetupedLights, setDiagnostics, getProgramStats before it)
 
 // ***************************************************************************
 IDriver::IDriver() : _SyncTexDrvInfos( "IDriver::_SyncTexDrvInfos" )
@@ -834,6 +834,7 @@ void IDriver::getDriverReport(CDriverReport &report)
 		report.addYesNo(CDriverReportEntry::Capability, "embm", "Environment map bump mapping", supportEMBM());
 		report.addYesNo(CDriverReportEntry::Capability, "mad_operator", "Multiply-add texture operator", supportMADOperator());
 		report.addYesNo(CDriverReportEntry::Capability, "blend_constant_color", "Constant blend colour", supportBlendConstantColor());
+		report.addYesNo(CDriverReportEntry::Capability, "blend_constant_alpha", "Constant blend alpha (the fade of a level of detail)", supportBlendConstantAlpha());
 		report.addYesNo(CDriverReportEntry::Capability, "vertex_program_double_sided_color", "Two-sided colours from vertex programs", supportVertexProgramDoubleSidedColor());
 		report.addYesNo(CDriverReportEntry::Capability, "vertex_buffer_hard", "Vertex buffers in the memory of the device", supportVertexBufferHard());
 		report.addYesNo(CDriverReportEntry::Capability, "volatile_vertex_buffers", "Volatile vertex buffers", supportVolatileVertexBuffer());

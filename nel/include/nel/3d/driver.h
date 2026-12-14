@@ -1523,6 +1523,7 @@ public:
 
 
 
+	// clang-format off
 	/// \name Misc
 	// @{
 	/**	Does the driver support Blend Constant Color ??? If yes CMaterial::blendConstant* enum can be used
@@ -1530,7 +1531,14 @@ public:
 	 */
 	virtual	bool			supportBlendConstantColor() const = 0;
 
-	/**	see supportBlendConstantColor(). Set the current Blend Constant Color.
+	/**	Does the driver support CMaterial::blendConstantAlpha and blendConstantInvAlpha as blend Src or Dst factor: the
+	 *	alpha of the Blend Constant Color (setBlendConstantColor())? A driver that supports the Blend Constant Color
+	 *	supports them; the Direct3D driver supports these two alone. If no, using these enums will have undefined
+	 *	results. CMeshBlender fades a material with them (the global alpha of a level of a multi lod mesh).
+	 */
+	virtual	bool			supportBlendConstantAlpha() const { return supportBlendConstantColor(); }
+
+	/**	see supportBlendConstantColor() and supportBlendConstantAlpha(). Set the current Blend Constant Color.
 	 */
 	virtual	void			setBlendConstantColor(NLMISC::CRGBA col) = 0;
 
@@ -1555,6 +1563,7 @@ public:
 	/// see enablePolygonSmoothing()
 	virtual	bool			isPolygonSmoothingEnabled() const = 0;
 	// @}
+	// clang-format on
 
 
 

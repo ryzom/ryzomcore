@@ -62,6 +62,22 @@ const D3DBLEND RemapBlendTypeNeL2D3D[CMaterial::blendCount]=
 
 // ***************************************************************************
 
+// The blend of Direct3D for a blend factor of a material. Direct3D has no constant alpha: the constant alpha factors
+// take the blend factor of the device, which then holds the alpha of the Blend Constant Color in its four channels (see
+// setupMaterial), and say so in blendConstantAlpha. The constant color factors, and every constant factor on a device
+// without the blend factor, blend with one (RemapBlendTypeNeL2D3D).
+static D3DBLEND remapBlendFactor(CMaterial::TBlend blend, bool blendFactorSupported, bool &blendConstantAlpha)
+{
+	if (blendFactorSupported && (blend == CMaterial::blendConstantAlpha || blend == CMaterial::blendConstantInvAlpha))
+	{
+		blendConstantAlpha = true;
+		return blend == CMaterial::blendConstantAlpha ? D3DBLEND_BLENDFACTOR : D3DBLEND_INVBLENDFACTOR;
+	}
+	return RemapBlendTypeNeL2D3D[blend];
+}
+
+// ***************************************************************************
+
 const D3DCMPFUNC RemapZFuncTypeNeL2D3D[CMaterial::zfuncCount]=
 {
 	D3DCMP_ALWAYS,		// always
@@ -444,8 +460,9 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 				// Convert Material to driver shader.
 				if (touched & IDRV_TOUCHED_BLENDFUNC)
 				{
-					pShader->SrcBlend = RemapBlendTypeNeL2D3D[mat.getSrcBlend()];
-					pShader->DstBlend = RemapBlendTypeNeL2D3D[mat.getDstBlend()];
+					pShader->BlendConstantAlpha = false;
+					pShader->SrcBlend = remapBlendFactor(mat.getSrcBlend(), _BlendConstantAlphaSupported, pShader->BlendConstantAlpha);
+					pShader->DstBlend = remapBlendFactor(mat.getDstBlend(), _BlendConstantAlphaSupported, pShader->BlendConstantAlpha);
 				}
 				if (touched & IDRV_TOUCHED_ZFUNC)
 				{
@@ -1381,6 +1398,14 @@ bool CDriverD3D::setupMaterial(CMaterial &mat)
 		_CurrentMaterialInfo = pShader;
 	}
 
+	// A material that blends with the constant alpha: the blend factor holds the alpha of the Blend Constant Color, which
+	// may have changed since the material was set up (a mesh fades the same material at another alpha)
+	if (pShader->BlendConstantAlpha && mat.getBlend())
+	{
+		const DWORD alpha = _BlendConstantColor.A;
+		setRenderState(D3DRS_BLENDFACTOR, D3DCOLOR_ARGB(alpha, alpha, alpha, alpha));
+	}
+
 	return true;
 }
 
@@ -2039,23 +2064,32 @@ void CDriverD3D::endSpecularBatch()
 
 bool CDriverD3D::supportBlendConstantColor() const
 {
-	/* Not supported in D3D */
+	// The constant color factors blend with one (remapBlendFactor). CMaterial::isSupportedByDriver takes this answer
+	// for a texture environment that interpolates with its constant: such a material counts as not supported here
 	return false;
 };
 
 // ***************************************************************************
 
-void CDriverD3D::setBlendConstantColor(NLMISC::CRGBA /* col */)
+bool CDriverD3D::supportBlendConstantAlpha() const
 {
-	/* Not supported in D3D */
+	// The constant alpha factors are the blend factor of the device (remapBlendFactor, setupMaterial)
+	return _BlendConstantAlphaSupported;
+};
+
+// ***************************************************************************
+
+void CDriverD3D::setBlendConstantColor(NLMISC::CRGBA col)
+{
+	// set into the blend factor when a material that blends with the constant alpha is set up
+	_BlendConstantColor = col;
 };
 
 // ***************************************************************************
 
 NLMISC::CRGBA CDriverD3D::getBlendConstantColor() const
 {
-	/* Not supported in D3D */
-	return CRGBA::White;
+	return _BlendConstantColor;
 };
 
 // ***************************************************************************
