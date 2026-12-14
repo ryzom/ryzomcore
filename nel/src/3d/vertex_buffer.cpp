@@ -861,7 +861,8 @@ void		CVertexBuffer::serialHeader(NLMISC::IStream &f)
 	Version 0:
 		- base verison of the header serialisation.
 	*/
-	sint	ver= f.serialVersion(SerialOldPreferredMemory ? 3 : 4);
+	// (the switch chooses the version written; a reader takes every version of the class, whatever the switch)
+	sint ver = f.serialVersion((SerialOldPreferredMemory && !f.isReading()) ? 3 : 4);
 
 	// Serial VBuffers format/size.
 	//=============================

@@ -39,8 +39,10 @@
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/index_buffer.h>
 #include <nel/3d/mrm_parameters.h>
 #include <nel/3d/shape.h>
+#include <nel/3d/vertex_buffer.h>
 
 #include <algorithm>
 #include <cmath>
@@ -326,6 +328,34 @@ TEST(CUTMaxShapeCompare, AShapeThatCannotBeReadDiffers)
 		EXPECT_FALSE(contains(output, "  " + a + ": its shape cannot be read")) << output;
 		EXPECT_TRUE(contains(output, "VERDICT DIFF\n")) << output;
 	}
+}
+
+// A shape of the current stream versions (a vertex buffer of version 4, an index buffer of version 3) is read by the
+// compare mode with the switches of the old versions set, as the shape tool sets them for the files it writes
+TEST(CUTMaxShapeCompare, AShapeOfTheCurrentStreamVersionsIsRead)
+{
+	NLUTPIPELINE::CScratchDir scratch("shape_compare_current_versions");
+	const bool oldVertices = NL3D::CVertexBuffer::SerialOldPreferredMemory, oldIndices = NL3D::CIndexBuffer::SerialOldPreferredMemory;
+	NL3D::CVertexBuffer::SerialOldPreferredMemory = false;
+	NL3D::CIndexBuffer::SerialOldPreferredMemory = false;
+	std::vector<SLevel> moved = threeLevels();
+	moved[1].MoveUlp = 1;
+	NL3D::IShape *a = multiLod(threeLevels());
+	NL3D::IShape *b = multiLod(moved);
+	save(a, scratch.dir() + "a.shape");
+	save(b, scratch.dir() + "b.shape");
+	delete a;
+	delete b;
+	NL3D::CVertexBuffer::SerialOldPreferredMemory = true;
+	NL3D::CIndexBuffer::SerialOldPreferredMemory = true;
+	std::string output;
+	const int result = SHAPECOMPARE::compareShapeFiles(scratch.dir() + "a.shape", scratch.dir() + "b.shape", SHAPECOMPARE::MaskNone, output);
+	NL3D::CVertexBuffer::SerialOldPreferredMemory = oldVertices;
+	NL3D::CIndexBuffer::SerialOldPreferredMemory = oldIndices;
+	EXPECT_EQ(0, result) << output;
+	EXPECT_FALSE(contains(output, "cannot be read")) << output;
+	EXPECT_TRUE(contains(output, "  class: CMeshMultiLod vs CMeshMultiLod\n")) << output;
+	EXPECT_TRUE(contains(output, "    VB value 0: 1 comps differ (first vert 0), maxUlp 1")) << output;
 }
 
 // A level that ends at another distance differs, and the line says which level, its distances and the range it is drawn

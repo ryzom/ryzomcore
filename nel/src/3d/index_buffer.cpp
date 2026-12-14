@@ -448,7 +448,8 @@ void CIndexBuffer::serial(NLMISC::IStream &f)
 	  * Version 0 : primitive block
 	  */
 
-	sint ver = f.serialVersion(SerialOldPreferredMemory ? 2 : 3);
+	// (the switch chooses the version written; a reader takes every version of the class, whatever the switch)
+	sint ver = f.serialVersion((SerialOldPreferredMemory && !f.isReading()) ? 2 : 3);
 
 	// A resident index buffer that is read into leaves the driver first. At the end of
 	// the read it would take back the indices that the driver has, over the ones read.
