@@ -331,6 +331,14 @@ int main(int argc, char **argv)
 		return 0; // dump-only mode
 	}
 
+	// Geometries whose lightmaps are named alike: written as the export plugin wrote them, said here
+	{
+		std::vector<CLightmapNameClash> clashes;
+		findLightmapNameClashes(scene, clashes);
+		for (size_t i = 0; i < clashes.size(); ++i)
+			fprintf(stderr, "WARNING: %s: %s\n", scenePath.c_str(), lightmapNameClashText(scene, clashes[i]).c_str());
+	}
+
 	// The calculation, in memory; the files are written here as each receiver's result comes
 	CLightmapContext context;
 	if (!context.swapScene(scene))

@@ -234,6 +234,28 @@ public:
 	void fromBytes(const std::vector<uint8> &bytes);
 };
 
+/** Geometries of a scene's receivers whose lightmaps are named alike. The lightmaps of a geometry are named after its
+ *	node, in lower case with the spaces made '_' (<the first letter of the project>_<name>_<n>.tga, as the export plugin
+ *	named them), and its log after the node too: the same node as a level of two receivers, or twice a level of one, or
+ *	two nodes whose names differ in case or spaces only, give files of the same names. The files written last replace
+ *	the others, as in the export plugin, and the removal of the older lightmaps of a shape may remove layers that a shape
+ *	written before uses.
+ */
+struct CLightmapNameClash
+{
+	/// The part of the names of the lightmaps the geometries share (the node's name in lower case, spaces as '_')
+	std::string Name;
+	/// The geometries, as (receiver, geometry) indices, in the order of the scene
+	std::vector<std::pair<uint32, uint32> > Geoms;
+};
+
+/// The geometries of the scene's receivers whose lightmaps are named alike, a clash per shared name (coarse levels,
+/// which have no lightmaps, left out)
+void findLightmapNameClashes(const CLightmapScene &scene, std::vector<CLightmapNameClash> &out);
+
+/// A clash in words: the nodes, the shapes they are levels of, the names of the files, what happens and the remedy
+std::string lightmapNameClashText(const CLightmapScene &scene, const CLightmapNameClash &clash);
+
 } // NL3D
 
 #endif // NL_LIGHTMAP_SCENE_H

@@ -20,12 +20,14 @@
 #include "std3d.h"
 
 #include "nel/3d/lightmap_scene.h"
+#include "nel/3d/mesh_multi_lod.h"
 
 #include "nel/misc/common.h"
 #include "nel/misc/file.h"
 #include "nel/misc/mem_stream.h"
 
 #include <algorithm>
+#include <map>
 
 using namespace NLMISC;
 
@@ -364,6 +366,71 @@ void CLightmapScene::fromBytes(const std::vector<uint8> &bytes)
 	if (pos < 0 || (uint32)pos != (uint32)bytes.size())
 		throw NLMISC::EStream(NLMISC::toString("lightmap scene: %u bytes follow the scene (%u of %u read)",
 		    (uint32)bytes.size() - (uint32)std::max(pos, (sint32)0), (uint32)std::max(pos, (sint32)0), (uint32)bytes.size()));
+}
+
+// ***************************************************************************
+// The part of the names of a geometry's lightmaps that is its node (CMeshLightmapper names them so)
+static std::string lightmapNodeName(const std::string &node)
+{
+	std::string name = NLMISC::toLowerAscii(node);
+	for (std::string::size_type i = 0; i < name.size(); ++i)
+	{
+		if (name[i] == ' ')
+			name[i] = '_';
+	}
+	return name;
+}
+
+void findLightmapNameClashes(const CLightmapScene &scene, std::vector<CLightmapNameClash> &out)
+{
+	out.clear();
+	std::map<std::string, uint32> clashOfName;
+	std::vector<CLightmapNameClash> all;
+	for (uint32 r = 0; r < scene.Receivers.size(); ++r)
+	{
+		const CLightmapReceiver &receiver = scene.Receivers[r];
+		for (uint32 g = 0; g < receiver.Geoms.size(); ++g)
+		{
+			// (a coarse level has no lightmaps)
+			if (receiver.Geoms[g].SlotFlags & CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh)
+				continue;
+			const std::string name = lightmapNodeName(receiver.Geoms[g].NodeName);
+			std::map<std::string, uint32>::const_iterator it = clashOfName.find(name);
+			if (it == clashOfName.end())
+			{
+				it = clashOfName.insert(std::make_pair(name, (uint32)all.size())).first;
+				all.push_back(CLightmapNameClash());
+				all.back().Name = name;
+			}
+			all[it->second].Geoms.push_back(std::make_pair(r, g));
+		}
+	}
+	for (uint32 i = 0; i < all.size(); ++i)
+	{
+		if (all[i].Geoms.size() > 1)
+			out.push_back(all[i]);
+	}
+}
+
+std::string lightmapNameClashText(const CLightmapScene &scene, const CLightmapNameClash &clash)
+{
+	std::string geoms;
+	for (uint32 i = 0; i < clash.Geoms.size(); ++i)
+	{
+		const CLightmapReceiver &receiver = scene.Receivers[clash.Geoms[i].first];
+		const CLightmapReceiverGeom &geom = receiver.Geoms[clash.Geoms[i].second];
+		if (i)
+			geoms += i + 1 == clash.Geoms.size() ? " and " : ", ";
+		if (receiver.MultiLod)
+			geoms += NLMISC::toString("'%s' (level %u of '%s')", geom.NodeName.c_str(), clash.Geoms[i].second + 1, receiver.NodeName.c_str());
+		else
+			geoms += NLMISC::toString("'%s'", geom.NodeName.c_str());
+	}
+	const std::string prefix = scene.ProjectName.empty() ? std::string() : NLMISC::toLowerAscii(scene.ProjectName.substr(0, 1));
+	return NLMISC::toString("the lightmaps of %s are named alike (%s_%s_<n>.tga), and so are their logs: the files written last replace the "
+	                        "others, and the removal of the older lightmaps of a shape may remove layers another of them uses. Give each level "
+	                        "a node of its own",
+	    geoms.c_str(), prefix.c_str(), clash.Name.c_str());
 }
 
 } // NL3D

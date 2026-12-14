@@ -714,6 +714,8 @@ void CLightmapPreview::lightmapMessage(uint64 work, const std::shared_ptr<SLight
 				for (const std::string &note : message->Source->notes())
 					doc->Notes << fromStd(note);
 			}
+			for (const std::string &note : message->SceneNotes)
+				doc->Notes << fromStd(note);
 		}
 		if (current && !message->Ok && !message->Cancelled)
 		{

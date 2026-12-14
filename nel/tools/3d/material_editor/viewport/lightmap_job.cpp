@@ -358,6 +358,14 @@ void CLightmapWork::run()
 			key.AnimatedLight = light.AnimatedLight;
 			collected->SceneLights.push_back(std::make_pair(light.Name, key));
 		}
+		// geometries whose lightmaps are named alike: the view shows each with its own, the export writes one set
+		{
+			std::vector<NL3D::CLightmapNameClash> clashes;
+			NL3D::findLightmapNameClashes(scene, clashes);
+			for (const NL3D::CLightmapNameClash &clash : clashes)
+				collected->SceneNotes.push_back("In the export, " + NL3D::lightmapNameClashText(scene, clash)
+				    + ". The view shows each with the lightmaps calculated for it.");
+		}
 		m_Receivers.clear();
 		for (const NL3D::CLightmapReceiver &receiver : scene.Receivers)
 		{

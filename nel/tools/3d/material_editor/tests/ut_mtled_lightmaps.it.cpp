@@ -843,6 +843,30 @@ TEST(CUTMtledLightmaps, multiLodLevelsDirect3d)
 	checkMultiLodLevels(ViewportDirect3d);
 }
 
+// A node twice a level of a multi-LOD shape: the export writes one set of lightmaps for both, the view shows each level
+// with its own; the panel's notes say it, naming the node, the shape and the remedy
+TEST(CUTMtledLightmaps, levelsWhoseLightmapsAreNamedAlikeAreANote)
+{
+	CCodeView v(ViewportOpenGl, true);
+	if (!v.Ready)
+	{
+		if (v.Error.find("cannot be loaded") != std::string::npos)
+			GTEST_SKIP() << v.Error;
+		FAIL() << v.Error;
+	}
+	ASSERT_EQ(std::string(s_TableLevels[0]), v.Scene.Receivers.back().NodeName);
+	v.Scene.Receivers.back().Geoms[1].NodeName = s_TableLevels[0];
+	v.Lighting->setLightmaps(true);
+	ASSERT_TRUE(v.waitDone()) << v.Preview->status().Text.toStdString();
+	const QStringList notes = v.Preview->status().Notes;
+	ASSERT_EQ(1, notes.size()) << notes.join("\n").toStdString();
+	EXPECT_TRUE(notes[0].startsWith("In the export, the lightmaps of 'table' (level 1 of 'table') and 'table' (level 2 of 'table') are named "
+	                                "alike (r_table_<n>.tga)"))
+	    << notes[0].toStdString();
+	EXPECT_TRUE(notes[0].contains("Give each level a node of its own. The view shows each with the lightmaps calculated for it."))
+	    << notes[0].toStdString();
+}
+
 TEST(CUTMtledLightmaps, codeSceneOpenGl3)
 {
 	checkCodeScene(ViewportOpenGl3);

@@ -211,6 +211,9 @@ struct SLightmapMessage
 	std::shared_ptr<NLMTLDOC::ILightmapSceneSource> Source;
 	/// Collected: the lights of the scene, name and key, in order.
 	std::vector<std::pair<std::string, SLightmapLayerKey>> SceneLights;
+	/// Collected: what the export writes otherwise than the view shows it, one line each (geometries whose lightmaps
+	/// are named alike).
+	std::vector<std::string> SceneNotes;
 	/// Layers: the layer rule as applied, the layer keys of the file it counted, the first group of the
 	/// editor's lights.
 	TLightmapEditorMode EditorMode = EditorLayersUnknown;
