@@ -64,6 +64,10 @@ namespace NLPIPELINE {
 class CAssetPaths;
 }
 
+namespace NLMTL {
+struct SMaterialInfo;
+}
+
 namespace NLMTLDOC {
 
 class CDocument;
@@ -341,6 +345,15 @@ public:
 	{
 		(void)id;
 		(void)material;
+		return false;
+	}
+	/// What the mesh build takes of such a material where its parameters do not hold it (a Standard material shown
+	/// read-only, whose parameters are those of the material as built: no placement, no crop): the UV channel of each
+	/// stage, with the placement and the crop of its map. False where the parameters hold it, or there is none.
+	virtual bool fixedMaterialInfo(TNodeId id, NLMTL::SMaterialInfo &info) const
+	{
+		(void)id;
+		(void)info;
 		return false;
 	}
 

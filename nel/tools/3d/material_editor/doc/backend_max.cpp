@@ -257,16 +257,19 @@ struct CNodeMaker
 	std::map<CSceneClass *, TNodeId> &NodeOf;
 	std::map<TNodeId, CSceneClass *> &MaterialOf;
 	std::map<TNodeId, NL3D::CMaterial> &Fixed;
+	std::map<TNodeId, NLMTL::SMaterialInfo> &FixedInfo;
 	const std::map<const CSceneClass *, uint32> &IndexOf;
 	/// The writer of the file as loaded, NULL when the file cannot be saved: which Standard materials take edits
 	const CMaxMaterialWriter *Writer;
 
 	CNodeMaker(SLoadResult &result, std::map<CSceneClass *, TNodeId> &nodeOf, std::map<TNodeId, CSceneClass *> &materialOf,
-	    std::map<TNodeId, NL3D::CMaterial> &fixed, const std::map<const CSceneClass *, uint32> &indexOf, const CMaxMaterialWriter *writer)
+	    std::map<TNodeId, NL3D::CMaterial> &fixed, std::map<TNodeId, NLMTL::SMaterialInfo> &fixedInfo, const std::map<const CSceneClass *, uint32> &indexOf,
+	    const CMaxMaterialWriter *writer)
 	    : Result(result)
 	    , NodeOf(nodeOf)
 	    , MaterialOf(materialOf)
 	    , Fixed(fixed)
+	    , FixedInfo(fixedInfo)
 	    , IndexOf(indexOf)
 	    , Writer(writer)
 	{
@@ -331,6 +334,9 @@ struct CNodeMaker
 		}
 		node.setParams(params);
 		node.setName(node.name());
+		// (the material as built has its map without the placement and the crop, which its build gives the meshes: the
+		// sample takes them from there)
+		FixedInfo[node.id()] = info;
 		// why this Standard material takes no edit, in the library's words, after the artist's
 		node.setReadOnlyReason(editable && standard && !why.empty() ? QString("%1 (%2)").arg(reason, fromUtf8(why)) : reason);
 	}
@@ -2406,6 +2412,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_NodeOf.clear();
 	m_MaterialOf.clear();
 	m_Fixed.clear();
+	m_FixedInfo.clear();
 	m_ShapeNodes.clear();
 	m_LoadedWriter.reset();
 	m_Loaded.reset();
@@ -2551,7 +2558,7 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	// them or says why not, and the LOD nodes whose slots it builds into the shape of another node) are the top
 	// level. A NeL Material is read when its blocks match the definition the file stores.
 	MATBUILD::CMaterialConfigScope configScope(m_Scene.Config);
-	CNodeMaker maker(result, m_NodeOf, m_MaterialOf, m_Fixed, indexOf, m_SaveUnavailable.isEmpty() ? m_LoadedWriter.get() : nullptr);
+	CNodeMaker maker(result, m_NodeOf, m_MaterialOf, m_Fixed, m_FixedInfo, indexOf, m_SaveUnavailable.isEmpty() ? m_LoadedWriter.get() : nullptr);
 	result.TopLevelFromNodes = true;
 	// the nodes the shape process does not write, which the build for the view tried too and gave no shape of
 	std::vector<bool> skippedUnexported(shapes.Skipped.size(), false);
@@ -2749,6 +2756,15 @@ bool CMaxBackend::fixedMaterial(TNodeId id, NL3D::CMaterial &material) const
 	if (it == m_Fixed.end())
 		return false;
 	material = it->second;
+	return true;
+}
+
+bool CMaxBackend::fixedMaterialInfo(TNodeId id, NLMTL::SMaterialInfo &info) const
+{
+	std::map<TNodeId, NLMTL::SMaterialInfo>::const_iterator it = m_FixedInfo.find(id);
+	if (it == m_FixedInfo.end())
+		return false;
+	info = it->second;
 	return true;
 }
 

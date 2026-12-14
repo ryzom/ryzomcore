@@ -145,6 +145,7 @@ public:
 	SBackendCapabilities capabilities() const override;
 	bool load(const SLoadContext &context, SLoadResult &result) override;
 	bool fixedMaterial(TNodeId id, NL3D::CMaterial &material) const override;
+	bool fixedMaterialInfo(TNodeId id, NLMTL::SMaterialInfo &info) const override;
 	void meshCarries(bool &crop, bool &placement) const override
 	{
 		crop = true;
@@ -461,6 +462,8 @@ private:
 	std::map<PIPELINE::MAX::CSceneClass *, TNodeId> m_NodeOf;
 	std::map<TNodeId, PIPELINE::MAX::CSceneClass *> m_MaterialOf;
 	std::map<TNodeId, NL3D::CMaterial> m_Fixed;
+	/// The UV channels the build of a Standard material shown read-only gives its meshes (fixedMaterialInfo).
+	std::map<TNodeId, NLMTL::SMaterialInfo> m_FixedInfo;
 	/// Per shape of the document: the scene node it was built from.
 	std::vector<PIPELINE::MAX::BUILTIN::INode *> m_ShapeNodes;
 	/// Per node of the scene (id - 1): its object in the loaded scene, its storage index, and its material as

@@ -415,9 +415,10 @@ public:
 	/// coordinates of a map channel: buildMaterial, and on each stage that takes its coordinates from a mesh a
 	/// texture matrix that gives the sample what the meshes of the document carry in theirs
 	/// (IBackend::meshCarries, NLMTL::meshSideMatrix: the crop of the map, and its placement where the material
-	/// does not export its texture matrix), under the texture matrix the material exports. So a tiled, turned or
-	/// cropped map shows on the sample as it shows on the objects. Not a material to draw a mesh of the scene with:
-	/// its meshes have these in their coordinates already.
+	/// does not export its texture matrix), under the texture matrix the material exports; for a Standard material
+	/// shown read-only, whose parameters have neither, from what its build gives the meshes
+	/// (IBackend::fixedMaterialInfo). So a tiled, turned or cropped map shows on the sample as it shows on the
+	/// objects. Not a material to draw a mesh of the scene with: its meshes have these in their coordinates already.
 	bool buildSampleMaterial(TNodeId id, TTextureNames names, NL3D::CMaterial &material, QString *error = nullptr);
 	/// The same material as the exporter builds it for the lightmapper (export lighting on): a LightMap
 	/// material keeps its shader, unlit, without its lightmaps (the lightmap preview gives them). The

@@ -823,6 +823,11 @@ bool CDocument::buildSampleMaterial(TNodeId id, TTextureNames names, NL3D::CMate
 		if (!NLMTL::buildMaterial(n->params(), CBaseNameResolver(), options, built, info))
 			return true;
 	}
+	else if (n->kind() == NodeStandard && m_Backend && m_Backend->fixedMaterialInfo(id, info))
+	{
+		// (a Standard material shown read-only: its parameters are those of the material as built, without the placement
+		// and the crop that its build gives the meshes, which the backend kept)
+	}
 	else if (n->kind() == NodeStandard)
 	{
 		// (the Diffuse map is the texture of the first stage, on its map channel; no texture matrix is exported)

@@ -2450,6 +2450,68 @@ TEST_F(CUTMtledDocMaxSave, TheSampleOfAMaterialCarriesWhatTheMeshesCarry)
 	session.close(doc);
 }
 
+// The same for a Standard material shown read-only, whose parameters are those of the material as built (no placement,
+// no crop): its sample shows its Diffuse map as its meshes carry it, as the sample of the same material edited in place
+// does. Here a tiled and cropped Diffuse map, saved, and the file opened again read-only on disk
+TEST_F(CUTMtledDocMaxSave, TheSampleOfAReadOnlyStandardMaterialCarriesWhatTheMeshesCarry)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	std::string copy;
+	CDocument *doc = openCopy(session, "stuff/tryker/vegetations/tr_tr_fleurcollier_a.max", copy);
+	ASSERT_TRUE(doc);
+	TNodeId id = NoNode;
+	for (TNodeId n : doc->nodeIds())
+	{
+		const CMaterialNode *m = doc->node(n);
+		if (m->kind() == NodeStandard && doc->canEdit(n) && m->params().Slots[0].Kind == TexMapBitmap && m->params().Slots[0].Enabled
+		    && doc->canEditParam(n, CParamKey(textureParam(0), TexFieldUTiling)) && doc->canEditParam(n, CParamKey(textureParam(0), TexFieldCropApply))
+		    && doc->canEditParam(n, CParamKey(textureParam(0), TexFieldCropW)) && !doc->shapesUsing(n).empty())
+		{
+			id = n;
+			break;
+		}
+	}
+	ASSERT_NE(NoNode, id) << "no Standard material with a Diffuse Bitmap whose tiling and crop take edits";
+	const QString name = doc->node(id)->name();
+	QString error;
+	const CTextureSlot diffuse = doc->node(id)->params().Slots[0];
+	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldUTiling), CParamValue::fromFloat(diffuse.UTiling * 2.f + 1.f), 0, &error))
+	    << error.toStdString();
+	if (!diffuse.CropApply)
+		ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldCropApply), CParamValue::fromBool(true), 0, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->setParam(id, CParamKey(textureParam(0), TexFieldCropW), CParamValue::fromFloat(diffuse.CropW == 0.5f ? 0.25f : 0.5f), 0, &error))
+	    << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	NL3D::CMaterial edited;
+	ASSERT_TRUE(doc->buildSampleMaterial(id, TexturesAsExported, edited, &error)) << error.toStdString();
+	ASSERT_TRUE(edited.isUserTexMatEnabled(0)) << "the sample of the Standard material edited in place shows its map unplaced";
+	float want[16];
+	edited.getUserTexMat(0).get(want);
+	expectSaveOk(doc);
+	session.close(doc);
+
+	QFile(QString::fromStdString(copy)).setPermissions(QFileDevice::ReadOwner | QFileDevice::ReadUser | QFileDevice::ReadGroup | QFileDevice::ReadOther);
+	doc = session.open(QString::fromStdString(copy), OpenBlocking);
+	ASSERT_TRUE(doc && doc->isLoaded());
+	EXPECT_TRUE(doc->readOnly());
+	TNodeId shown = NoNode;
+	for (TNodeId n : doc->nodeIds())
+		if (doc->node(n)->name() == name && doc->node(n)->kind() == NodeStandard)
+			shown = n;
+	ASSERT_NE(NoNode, shown) << toUtf8(name);
+	EXPECT_FALSE(doc->node(shown)->readOnlyReason().isEmpty());
+	NL3D::CMaterial sample;
+	ASSERT_TRUE(doc->buildSampleMaterial(shown, TexturesAsExported, sample, &error)) << error.toStdString();
+	ASSERT_TRUE(sample.isUserTexMatEnabled(0)) << "the sample of the read-only Standard material shows its map without its placement and crop";
+	float has[16];
+	sample.getUserTexMat(0).get(has);
+	for (uint k = 0; k < 16; ++k)
+		EXPECT_FLOAT_EQ(has[k], want[k]) << "entry " << k << " of the texture matrix";
+	session.close(doc);
+	QFile(QString::fromStdString(copy)).setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+}
+
 // What the shape exporter says of a placement it does not export as the file has it: a warning per map with the
 // file, the material, the texture slot, the map and what is exported instead, once per map and file, as the converter
 // says it; a note in place of the warning where it leaves a setting out as the reference exporter plugin does
