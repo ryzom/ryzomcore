@@ -124,10 +124,9 @@ public:
 
 	enum TStatus
 	{
-		StatusLit = 0, ///< lightmaps computed
+		StatusLit = 0, ///< lightmaps computed (a multi-LOD receiver: for at least one of its levels)
 		StatusNoLightmapFaces, ///< no face has a LightMap material: the shape builds unlit
 		StatusNoMapping, ///< the lightmap UVs are missing or out of range: the shape builds unlit
-		StatusMultiLodDeferred, ///< a multi-LOD receiver: not lightmapped yet
 		StatusNoGeometry, ///< the receiver has no geometry
 		StatusCancelled, ///< the calculation was cancelled
 		StatusFailed ///< the calculation failed, Error says why
@@ -205,6 +204,33 @@ public:
 
 		CStats();
 		static const char *name(TStat stat);
+		/// Adds the times and the counts of another calculation (the largest atlas is kept)
+		void add(const CStats &other);
+	};
+
+	/** A level of a multi-LOD receiver: the geometry of one slot of its shape (a CLightmapReceiverGeom),
+	 *	calculated as the export plugin calculated each slot of such a shape: on its own, its lightmaps
+	 *	named after the node of the slot, its LightMap materials those of its span of the receiver's base.
+	 */
+	struct CLevelResult
+	{
+		/// Index in CLightmapReceiver::Geoms: the slot of the shape
+		uint32 Geom;
+		/// The node of the slot (CLightmapReceiverGeom::NodeName)
+		std::string NodeName;
+		/// StatusLit, StatusNoLightmapFaces or StatusNoMapping; the receiver's status when it was
+		/// cancelled or failed
+		TStatus Status;
+		/// The geometry of the slot, lightmapped when Status is StatusLit, else as in the scene
+		CMesh::CMeshBuild MeshBuild;
+		/// Kept layers, in stage order
+		std::vector<CLayer> Layers;
+		/// The span of the level's materials in the base (CLightmapReceiverGeom::FirstMaterial and NumMaterials)
+		uint32 FirstMaterial;
+		uint32 NumMaterials;
+		CStats Stats;
+
+		CLevelResult();
 	};
 
 	/// The result of one receiver
@@ -216,20 +242,27 @@ public:
 		TStatus Status;
 		std::string Error;
 		/// The receiver's geometry (its first geom), lightmapped when Status is StatusLit, else as
-		/// in the scene: the mesh build of the shape
+		/// in the scene: the mesh build of the shape. Empty for a multi-LOD receiver (Levels).
 		CMesh::CMeshBuild MeshBuild;
-		/// Kept layers, in stage order
+		/// Kept layers, in stage order. Empty for a multi-LOD receiver (Levels).
 		std::vector<CLayer> Layers;
 		/// First material of the geometry's span (CLightmapReceiverGeom::FirstMaterial) and their number
 		/// (CLightmapReceiverGeom::NumMaterials; 0: to the end of the base)
 		uint32 FirstMaterial;
 		uint32 NumMaterials;
+		/** A multi-LOD receiver (CLightmapReceiver::MultiLod): its levels, one per geometry of the receiver,
+		 *	in the order of its Geoms (the slots of the shape). Status is then StatusLit when a level is lit,
+		 *	else the status of the first level, and Stats holds the levels' added up. A cancelled or failed
+		 *	receiver's levels hold the geometries as in the scene. Empty for any other receiver.
+		 */
+		std::vector<CLevelResult> Levels;
 		CStats Stats;
 
 		CReceiverResult();
 		/** Sets up the LightMap materials of a copy of the receiver's base build as the export
-		 *	did (lightmap stages, compression colours, light info map, unlit and white). Does
-		 *	nothing unless Status is StatusLit.
+		 *	did (lightmap stages, compression colours, light info map, unlit and white); for a
+		 *	multi-LOD receiver those of each lit level, each in its span, in the order of the
+		 *	levels. Does nothing unless Status is StatusLit.
 		 */
 		void applyToBaseBuild(CMeshBase::CMeshBaseBuild &baseBuild) const;
 	};
@@ -373,8 +406,8 @@ public:
 	 *	ambient or directional light, or a point or spot light whose range meets the receiver's
 	 *	box. A receiver's result depends on these lights only, with the occluders and the options:
 	 *	when another light of the scene is added, removed or changed, its result stays the same.
-	 *	Empty for a receiver the calculation does not light (no geometry, multi-LOD). Needs no
-	 *	prepare; not while the context calculates.
+	 *	For a multi-LOD receiver, the lights that reach any of its levels. Empty for a receiver
+	 *	without geometry. Needs no prepare; not while the context calculates.
 	 */
 	void receiverLights(uint32 receiver, std::vector<uint32> &lights) const;
 

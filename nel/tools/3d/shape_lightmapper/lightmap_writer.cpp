@@ -32,8 +32,10 @@
 #include <nel/misc/common.h>
 
 #include <nel/3d/shape.h>
+#include <nel/3d/coarse_mesh_manager.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/mrm_parameters.h>
 
 #include <cstdio>
@@ -88,17 +90,53 @@ static void appendLightmapLog(COFile &outputLog, const char *lightmapName, const
 }
 
 // ---------------------------------------------------------------------------------------------
+// The lightmapped geometries of a result: the receiver's, or each lit level of a multi-LOD receiver, each with the node its
+// lightmaps and its log are named after (the export plugin lightmapped each slot of such a shape as a node of its own)
+
+struct CLitGeometry
+{
+	const std::string *NodeName;
+	const std::vector<CMeshLightmapper::CLayer> *Layers;
+};
+
+static std::vector<CLitGeometry> litGeometries(const CMeshLightmapper::CReceiverResult &result)
+{
+	std::vector<CLitGeometry> lit;
+	if (result.Status != CMeshLightmapper::StatusLit)
+		return lit;
+	if (result.Levels.empty())
+	{
+		CLitGeometry g;
+		g.NodeName = &result.NodeName;
+		g.Layers = &result.Layers;
+		lit.push_back(g);
+		return lit;
+	}
+	for (uint l = 0; l < result.Levels.size(); ++l)
+	{
+		if (result.Levels[l].Status != CMeshLightmapper::StatusLit)
+			continue;
+		CLitGeometry g;
+		g.NodeName = &result.Levels[l].NodeName;
+		g.Layers = &result.Levels[l].Layers;
+		lit.push_back(g);
+	}
+	return lit;
+}
+
+// ---------------------------------------------------------------------------------------------
 bool usableReceiverNames(const CLightmapReceiver &recv, const CMeshLightmapper::CReceiverResult &result,
     const std::string &projectName, bool log, std::string &error)
 {
 	std::vector<std::string> files;
 	files.push_back(NLMISC::toLowerAscii(recv.NodeName) + ".shape");
-	if (result.Status == CMeshLightmapper::StatusLit)
+	const std::vector<CLitGeometry> lit = litGeometries(result);
+	for (uint g = 0; g < lit.size(); ++g)
 	{
-		for (uint l = 0; l < result.Layers.size(); ++l)
-			files.push_back(result.Layers[l].TextureName);
+		for (uint l = 0; l < lit[g].Layers->size(); ++l)
+			files.push_back((*lit[g].Layers)[l].TextureName);
 		if (log)
-			files.push_back(projectName + "_" + result.NodeName + ".txt");
+			files.push_back(projectName + "_" + *lit[g].NodeName + ".txt");
 	}
 	for (uint i = 0; i < files.size(); ++i)
 	{
@@ -116,44 +154,47 @@ bool usableReceiverNames(const CLightmapReceiver &recv, const CMeshLightmapper::
 bool writeLightmapFiles(const CMeshLightmapper::CReceiverResult &result, const std::string &lightmapDir,
     const std::string &projectName, bool log, std::string &error)
 {
-	if (result.Status != CMeshLightmapper::StatusLit)
-		return true;
-
-	// Add lightmap information in the lightmap log
-	COFile outputLog;
-	if (log)
-		createLightmapLog(outputLog, lightmapDir.c_str(), projectName.c_str(), result.NodeName.c_str());
-
-	for (uint l = 0; l < result.Layers.size(); ++l)
+	const std::vector<CLitGeometry> lit = litGeometries(result);
+	for (uint g = 0; g < lit.size(); ++g)
 	{
-		const CMeshLightmapper::CLayer &layer = result.Layers[l];
-		std::string sSaveName = CPath::standardizePath(lightmapDir, true);
-		sSaveName += layer.TextureName;
-
-		// Write
-		COFile f;
-		if (!f.open(sSaveName))
-		{
-			error = toString("the lightmap %s cannot be opened for writing", sSaveName.c_str());
-			return false;
-		}
-		try
-		{
-			nlinfo("SAVE %s", sSaveName.c_str());
-			// With compression too the output is 32 bits: the alpha channel tells where the
-			// lightmap parts are
-			const_cast<CBitmap &>(layer.Bitmap).writeTGA(f, 32);
-			f.close();
-		}
-		catch (const Exception &e)
-		{
-			error = toString("the lightmap %s cannot be written: %s", sSaveName.c_str(), e.what());
-			return false;
-		}
+		const std::vector<CMeshLightmapper::CLayer> &layers = *lit[g].Layers;
 
 		// Add lightmap information in the lightmap log
+		COFile outputLog;
 		if (log)
-			appendLightmapLog(outputLog, sSaveName.c_str(), layer);
+			createLightmapLog(outputLog, lightmapDir.c_str(), projectName.c_str(), lit[g].NodeName->c_str());
+
+		for (uint l = 0; l < layers.size(); ++l)
+		{
+			const CMeshLightmapper::CLayer &layer = layers[l];
+			std::string sSaveName = CPath::standardizePath(lightmapDir, true);
+			sSaveName += layer.TextureName;
+
+			// Write
+			COFile f;
+			if (!f.open(sSaveName))
+			{
+				error = toString("the lightmap %s cannot be opened for writing", sSaveName.c_str());
+				return false;
+			}
+			try
+			{
+				nlinfo("SAVE %s", sSaveName.c_str());
+				// With compression too the output is 32 bits: the alpha channel tells where the
+				// lightmap parts are
+				const_cast<CBitmap &>(layer.Bitmap).writeTGA(f, 32);
+				f.close();
+			}
+			catch (const Exception &e)
+			{
+				error = toString("the lightmap %s cannot be written: %s", sSaveName.c_str(), e.what());
+				return false;
+			}
+
+			// Add lightmap information in the lightmap log
+			if (log)
+				appendLightmapLog(outputLog, sSaveName.c_str(), layer);
+		}
 	}
 	return true;
 }
@@ -161,37 +202,122 @@ bool writeLightmapFiles(const CMeshLightmapper::CReceiverResult &result, const s
 // ---------------------------------------------------------------------------------------------
 void removeOlderLightmaps(const CMeshLightmapper::CReceiverResult &result, const std::string &lightmapDir)
 {
-	if (result.Status != CMeshLightmapper::StatusLit || result.Layers.empty())
-		return;
-	// The lightmaps of a receiver are <prefix>_<node>_<n>.tga, n counting its layers from 0: the base is the name of
-	// one of them up to its last '_'
-	const std::string &first = result.Layers[0].TextureName;
-	const std::string::size_type underscore = first.rfind('_');
-	if (underscore == std::string::npos || underscore == 0)
-		return;
-	const std::string base = first.substr(0, underscore + 1);
-	std::set<std::string> written;
-	for (uint l = 0; l < result.Layers.size(); ++l)
-		written.insert(NLMISC::toLowerAscii(result.Layers[l].TextureName));
+	const std::vector<CLitGeometry> lit = litGeometries(result);
 	const std::string dir = CPath::standardizePath(lightmapDir, true);
-	for (uint i = 0; i < 256; ++i)
+	for (uint g = 0; g < lit.size(); ++g)
 	{
-		const std::string name = base + NLMISC::toString(i) + ".tga";
-		if (written.count(NLMISC::toLowerAscii(name)))
+		const std::vector<CMeshLightmapper::CLayer> &layers = *lit[g].Layers;
+		if (layers.empty())
 			continue;
-		const std::string path = dir + name;
-		if (CFile::fileExists(path))
+		// The lightmaps of a geometry are <prefix>_<node>_<n>.tga, n counting its layers from 0: the base is the name of
+		// one of them up to its last '_'
+		const std::string &first = layers[0].TextureName;
+		const std::string::size_type underscore = first.rfind('_');
+		if (underscore == std::string::npos || underscore == 0)
+			continue;
+		const std::string base = first.substr(0, underscore + 1);
+		std::set<std::string> written;
+		for (uint l = 0; l < layers.size(); ++l)
+			written.insert(NLMISC::toLowerAscii(layers[l].TextureName));
+		for (uint i = 0; i < 256; ++i)
 		{
-			nlinfo("DELETE %s", path.c_str());
-			if (!CFile::deleteFile(path))
-				nlwarning("Failed to delete file %s", path.c_str());
+			const std::string name = base + NLMISC::toString(i) + ".tga";
+			if (written.count(NLMISC::toLowerAscii(name)))
+				continue;
+			const std::string path = dir + name;
+			if (CFile::fileExists(path))
+			{
+				nlinfo("DELETE %s", path.c_str());
+				if (!CFile::deleteFile(path))
+					nlwarning("Failed to delete file %s", path.c_str());
+			}
 		}
 	}
 }
 
 // ---------------------------------------------------------------------------------------------
+// The shape of a multi-LOD receiver: the base set up for the lightmaps of every lit level, a slot per level as the export builds
+// the slots (export_mesh.cpp buildShape and buildMeshGeom), no material dropped (the slots share the base)
+static IShape *buildMultiLodShape(const CLightmapReceiver &recv, const CMeshLightmapper::CReceiverResult &result, std::string &error)
+{
+	if (result.Levels.size() != recv.Geoms.size())
+	{
+		error = toString("the result has %u levels and the receiver %u", (uint)result.Levels.size(), (uint)recv.Geoms.size());
+		return nullptr;
+	}
+	CMeshMultiLod::CMeshMultiLodBuild build;
+	build.BaseMesh = recv.BaseBuild;
+	result.applyToBaseBuild(build.BaseMesh);
+	build.StaticLod = recv.StaticLod;
+	try
+	{
+		for (uint g = 0; g < recv.Geoms.size(); ++g)
+		{
+			const CLightmapReceiverGeom &geom = recv.Geoms[g];
+			CMesh::CMeshBuild meshBuild = result.Levels[g].MeshBuild;
+			// a coarse mesh has the vertex format of the coarse meshes, without lightmap UVs: the export set it after the
+			// lightmaps of the slot
+			if (geom.SlotFlags & CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh)
+				meshBuild.VertexFlags = NL3D_COARSEMESH_VERTEX_FORMAT_EXPORT;
+			// the geometry of a slot is built for the materials the base held when the slot was built: up to the end of its span
+			const uint numMaterials = geom.NumMaterials ? std::min((uint)build.BaseMesh.Materials.size(), (uint)(geom.FirstMaterial + geom.NumMaterials))
+			                                            : (uint)build.BaseMesh.Materials.size();
+			CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot slot;
+			slot.DistMax = geom.DistMax;
+			slot.BlendLength = geom.BlendLength;
+			slot.Flags = geom.SlotFlags;
+			slot.MeshGeom = nullptr;
+			build.LodMeshes.push_back(slot);
+			if (geom.GeomMrm)
+			{
+				CMRMParameters parameters;
+				parameters.NLods = geom.MrmNLods;
+				parameters.Divisor = geom.MrmDivisor;
+				parameters.SkinReduction = (CMRMParameters::TSkinReduction)geom.MrmSkinReduction;
+				parameters.DistanceFinest = geom.MrmDistanceFinest;
+				parameters.DistanceMiddle = geom.MrmDistanceMiddle;
+				parameters.DistanceCoarsest = geom.MrmDistanceCoarsest;
+				std::vector<CMesh::CMeshBuild *> bsList; // morph targets: never on the slots of a multi-LOD shape
+				CMeshMRMGeom *mrmGeom = new CMeshMRMGeom;
+				build.LodMeshes.back().MeshGeom = mrmGeom;
+				mrmGeom->build(meshBuild, bsList, numMaterials, parameters);
+			}
+			else
+			{
+				CMeshGeom *meshGeom = new CMeshGeom;
+				build.LodMeshes.back().MeshGeom = meshGeom;
+				meshGeom->build(meshBuild, numMaterials);
+			}
+		}
+	}
+	catch (const Exception &e)
+	{
+		error = e.what();
+		for (uint s = 0; s < build.LodMeshes.size(); ++s)
+			delete build.LodMeshes[s].MeshGeom;
+		return nullptr;
+	}
+	CMeshMultiLod *multiLod = new CMeshMultiLod;
+	multiLod->build(build);
+
+	// Animated materials: every material of the base by the name its node gave it (pre-remap names carried in the recipe)
+	if (recv.AnimatedMaterials)
+	{
+		for (uint i = 0; i < recv.MaterialNames.size() && i < multiLod->getNbMaterial(); ++i)
+			multiLod->setAnimatedMaterial(i, recv.MaterialNames[i]);
+	}
+	if (recv.AutoAnim)
+		multiLod->setAutoAnim(true);
+	// (a multi-lod shape keeps the dist max its build takes from the last lod)
+	return multiLod;
+}
+
+// ---------------------------------------------------------------------------------------------
 IShape *buildReceiverShape(const CLightmapReceiver &recv, const CMeshLightmapper::CReceiverResult &result, std::string &error)
 {
+	if (recv.MultiLod)
+		return buildMultiLodShape(recv, result, error);
+
 	// The receiver's materials, set up for its lightmaps (the export set them up in place)
 	CMeshBase::CMeshBaseBuild baseBuild = recv.BaseBuild;
 	result.applyToBaseBuild(baseBuild);
@@ -245,8 +371,7 @@ IShape *buildReceiverShape(const CLightmapReceiver &recv, const CMeshLightmapper
 	}
 	if (recv.AutoAnim)
 		meshBase->setAutoAnim(true);
-	if (!recv.MultiLod) // a multi-lod shape keeps the dist max its build takes from the last lod
-		meshBase->setDistMax(recv.DistMax);
+	meshBase->setDistMax(recv.DistMax);
 	return meshBase;
 }
 

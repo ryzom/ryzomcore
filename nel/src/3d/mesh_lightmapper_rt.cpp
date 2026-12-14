@@ -1000,7 +1000,7 @@ bool CRTWorld::meshNearCylinder(uint32 mesh, const SLightBuild &rLight) const
 void CRTWorld::build(vector<SLightBuild> &AllLights, const CVector &trans,
     const set<string> &excludeNames,
     const string &includeName,
-    const CMesh::CMeshBuild &includeMB, const CMeshBase::CMeshBaseBuild &includeMBB)
+    const CMesh::CMeshBuild &includeMB, const CMeshBase::CMeshBaseBuild &includeMBB, bool includeCastShadows)
 {
 	uint32 i, j, k;
 
@@ -1053,7 +1053,7 @@ void CRTWorld::build(vector<SLightBuild> &AllLights, const CVector &trans,
 		}
 	}
 	_SelfAdmitted = false;
-	if (includeMBB.bCastShadows && !includeMB.Vertices.empty())
+	if (includeCastShadows && !includeMB.Vertices.empty())
 	{
 		CAABBox aabbox;
 		aabbox.setCenter(_SelfToWorld * includeMB.Vertices[0]);

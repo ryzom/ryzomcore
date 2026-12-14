@@ -841,8 +841,10 @@ void CLightmapPreview::applyResults(SDoc &doc)
 		if (!result.Shape)
 		{
 			view.Applied = true;
-			if (result.Status == NL3D::CMeshLightmapper::StatusMultiLodDeferred)
-				view.Problem = "a multi-LOD receiver: the lightmapper does not lightmap these yet, the view shows its stand-in";
+			if (it->first < doc.Receivers.size() && doc.Receivers[it->first].MultiLod
+			    && (result.Status == NL3D::CMeshLightmapper::StatusLit || result.Status == NL3D::CMeshLightmapper::StatusNoLightmapFaces
+			        || result.Status == NL3D::CMeshLightmapper::StatusNoMapping))
+				view.Problem = "a multi-LOD receiver: the view does not show the lightmaps of its levels yet, it shows its stand-in";
 			else
 				view.Problem = result.Error.empty() ? statusOf(result.Status) : fromStd(result.Error);
 			continue;
@@ -1288,6 +1290,15 @@ void CLightmapPreview::updateStatus(SDoc &doc)
 	s.Lit = s.Unlit = s.Deferred = s.Failed = 0;
 	for (std::map<uint32, SResultView>::const_iterator it = doc.Results.begin(); it != doc.Results.end(); ++it)
 	{
+		// (the stand-in of a multi-LOD receiver)
+		const NL3D::CMeshLightmapper::TStatus status = it->second.Result->Status;
+		if (it->first < doc.Receivers.size() && doc.Receivers[it->first].MultiLod && !it->second.Result->Shape
+		    && (status == NL3D::CMeshLightmapper::StatusLit || status == NL3D::CMeshLightmapper::StatusNoLightmapFaces
+		        || status == NL3D::CMeshLightmapper::StatusNoMapping))
+		{
+			++s.Deferred;
+			continue;
+		}
 		switch (it->second.Result->Status)
 		{
 		case NL3D::CMeshLightmapper::StatusLit:
@@ -1297,9 +1308,6 @@ void CLightmapPreview::updateStatus(SDoc &doc)
 		case NL3D::CMeshLightmapper::StatusNoMapping:
 		case NL3D::CMeshLightmapper::StatusNoGeometry:
 			++s.Unlit;
-			break;
-		case NL3D::CMeshLightmapper::StatusMultiLodDeferred:
-			++s.Deferred;
 			break;
 		default:
 			++s.Failed;

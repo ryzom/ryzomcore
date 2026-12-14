@@ -594,9 +594,12 @@ void CLightmapWork::buildResult(NL3D::CMeshLightmapper::CReceiverResult &result,
 	case NL3D::CMeshLightmapper::StatusNoMapping:
 		break;
 	default:
-		// no shape: multi-LOD (deferred), no geometry, cancelled, failed
+		// no shape: no geometry, cancelled, failed
 		return;
 	}
+	// a multi-LOD receiver: the view keeps its stand-in
+	if (!result.Levels.empty())
+		return;
 	const NL3D::CLightmapScene &scene = m_Lightmapper.scene();
 	if (result.Receiver >= scene.Receivers.size())
 	{

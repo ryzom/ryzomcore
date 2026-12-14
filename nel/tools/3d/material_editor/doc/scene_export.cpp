@@ -920,12 +920,8 @@ QString exportResultText(const QString &source, const SExportPlan &plan, const S
 			head += r.Error.isEmpty() ? QString("not run.") : QString("not run: %1").arg(r.Error);
 			break;
 		}
-		// what the step left undone (the objects with LODs, which the lightmapper does not calculate)
-		if (!r.Undone.isEmpty() && step.LightmapFiles)
-			head += QString(" %1 left without lightmaps: the lightmapper does not calculate objects with LODs, so their shapes stay without "
-			                "lightmaps.")
-			            .arg(r.Undone.size() == 1 ? QString("1 object with LODs is") : QString("%1 objects with LODs are").arg(r.Undone.size()));
-		else if (!r.Undone.isEmpty())
+		// what the step left undone
+		if (!r.Undone.isEmpty())
 			head += QString(" %1 (below).").arg(count(r.Undone.size(), "thing was left undone", "things were left undone"));
 		if (!r.Undone.isEmpty() && headSeverity == SeverityInfo)
 			headSeverity = SeverityWarning;

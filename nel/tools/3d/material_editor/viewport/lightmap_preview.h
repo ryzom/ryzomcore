@@ -91,7 +91,7 @@ struct SLightmapStatus
 	/// The done part of the phase, 0 to 1.
 	float Fraction = 0.f;
 	/// The receivers lit, those without lightmaps (no LightMap face, no lightmap UVs), the multi-LOD ones
-	/// the lightmapper defers, and those that failed.
+	/// the view shows as their stand-ins, and those that failed.
 	uint32 Lit = 0;
 	uint32 Unlit = 0;
 	uint32 Deferred = 0;
@@ -187,7 +187,7 @@ struct SLightmapReceiverState
 	QString Node;
 	/// The node of the view showing it; 0 when none was found.
 	quint32 ViewNode = 0;
-	/// "pending", "lit", "no-lightmap-faces", "no-mapping", "multi-lod-deferred", "failed"...
+	/// "pending", "lit", "no-lightmap-faces", "no-mapping", "failed"...
 	QString Status;
 	QString Reason;
 	bool Shown = false;
