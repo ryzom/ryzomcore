@@ -709,7 +709,9 @@ bool buildCollisionMesh(const std::vector<SCandidate *> &group, MAXSCENE::SNodeT
 // other groups all the same: the tool writes them and fails its run, and so does the glTF
 // writer, which carries them. notRead counts the nodes whose mesh is not read (their groups are
 // built without them): the tool fails its run on them, and so does the glTF writer, which keeps
-// the collision meshes that were built.
+// the collision meshes that were built. A scene without collision geometry is said by the tool,
+// which was asked for its collision meshes, not by the flow: the conversion of a file to a glTF
+// takes every kind of output, and a kind the file has none of is no warning of it.
 int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm, bool ligoMode,
     std::vector<std::pair<std::string, std::vector<uint8> > > &filesOut, uint &notRead)
 {
@@ -791,10 +793,7 @@ int pmbExportCmbsForGltf(const std::string &inputPath, PMAXLOAD::SLoadedMax &lm,
 	}
 
 	if (groupOrder.empty())
-	{
-		std::cerr << "WARNING: no collision geometry in " << inputPath << "\n";
 		return 3;
-	}
 
 	MAXSCENE::SNodeTMCache tmCache;
 	bool hadError = false;
@@ -866,6 +865,8 @@ int main(int argc, char **argv)
 		return 1;
 	uint notRead = 0;
 	int rc = pmbExportCmbsForGltf(inputPath, lm, ligoMode, files, notRead);
+	if (rc == 3)
+		std::cerr << "WARNING: no collision geometry in " << inputPath << "\n";
 	if (rc != 0 && rc != 1) return rc;
 	// a group that is not built and a node of a group whose mesh is not read (their error lines say why) fail the run once
 	// the files of the other groups are written (exit code 1, an error), as a node the other export tools do not write

@@ -148,9 +148,8 @@ int pmbExportAnimForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
                          std::vector<std::string> *bareNodesOut = nullptr);
 
 // From ../pipeline_max_export_swt/main.cpp and ../pipeline_max_export_pacs_prim/main.cpp:
-// single-output whole-file flows — 1 = produced, 3 = nothing to export, -1 = error.
-int pmbExportSwtForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
-                        std::vector<uint8> &out);
+// single-output whole-file flows — 1 = produced, 3 = nothing to export (said by no line), -1 = error.
+int pmbExportSwtForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out);
 int pmbExportPacsPrimForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out);
 
 // From ../pipeline_max_export_veget/main.cpp: the veget process's whole-file flow, one
@@ -1656,10 +1655,11 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	// processes — the shared flows (also the standalone tools' only code path) serialize into
 	// asset-level blobs; mesh_export re-emits <stem>.swt / <stem>.pacs_prim. Full-parity rule:
 	// every artifact the .max pipeline produces must be producible from the .gltf. An output the flow does not make
-	// (-1, its error line says why) fails the run, as it fails the tool's; 3 is a file with nothing of the kind.
+	// (-1, its error line says why) fails the run, as it fails the tool's; 3 is a file with nothing of the kind, which is
+	// no warning of the conversion (the tool asked for that kind alone says it).
 	{
 		std::vector<uint8> bytes;
-		const int swtResult = pmbExportSwtForGltf(maxPath, lm, bytes);
+		const int swtResult = pmbExportSwtForGltf(lm, bytes);
 		if (swtResult < 0)
 		{
 			fprintf(stderr, "ERROR: %s: the skeleton weights of the file are not in the glTF (the line above says why)\n", maxPath.c_str());
@@ -1749,7 +1749,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	// Collision mesh builds (.cmb): per-igname outputs from the cmb process, in the nel_cmbs
 	// list. A ligo brick goes through the flow of a brick (the tool's --ligo). A collision node whose mesh is not read
 	// (the collision mesh of its group is built without it), a collision mesh the flow does not build (1; 3 is a file
-	// without collision geometry) and a group whose name cannot name its file fail the run once the file is written, as
+	// without collision geometry, said by no line) and a group whose name cannot name its file fail the run once the file is written, as
 	// they fail the collision tool's (the flow's error lines say which and why); the list holds the collision meshes
 	// that were built.
 	{

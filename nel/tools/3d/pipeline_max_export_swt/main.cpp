@@ -88,9 +88,11 @@ static bool getNodeScriptAppDataString(CNodeImpl *node, uint32 subId, std::strin
 
 // Whole-file flow shared by the standalone tool and the max2gltf writer (PMB_SWT_NO_MAIN +
 // nel_swt blob): returns 1 with the serialized CSkeletonWeight bytes, 3 when nothing is
-// flagged, -1 on error. One code path — the tool's file and the blob cannot drift.
-int pmbExportSwtForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
-                        std::vector<uint8> &out)
+// flagged, -1 on error. One code path — the tool's file and the blob cannot drift. A file with no
+// node flagged is said by the tool, which was asked for its skeleton weights, not by the flow: the
+// conversion of a file to a glTF takes every kind of output, and a kind the file has none of is no
+// warning of it.
+int pmbExportSwtForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 {
 	// Walk nodes in scene-container order (the `max select all` enumeration) and collect the
 	// flagged ones, three channels each: rotquat, pos, scale (reference emission order).
@@ -132,10 +134,7 @@ int pmbExportSwtForGltf(const std::string &maxPath, PMAXLOAD::SLoadedMax &lm,
 	}
 
 	if (nodes.empty())
-	{
-		std::cerr << "WARNING: no node flagged for swt export in " << maxPath << "\n";
 		return 3;
-	}
 
 	try
 	{
@@ -169,8 +168,12 @@ int main(int argc, char **argv)
 	PMAXLOAD::SLoadedMax lm;
 	if (!PMAXLOAD::loadMaxFile(argv[1], lm))
 		return 1;
-	int rc = pmbExportSwtForGltf(argv[1], lm, bytes);
-	if (rc == 3) return 3;
+	int rc = pmbExportSwtForGltf(lm, bytes);
+	if (rc == 3)
+	{
+		std::cerr << "WARNING: no node flagged for swt export in " << argv[1] << "\n";
+		return 3;
+	}
 	if (rc != 1) return 1;
 	NLMISC::COFile file;
 	if (!file.open(argv[2])) { std::cerr << "ERROR: cannot open output " << argv[2] << "\n"; return 1; }

@@ -152,7 +152,10 @@ bool decodePrimitive(INode &node, MAXSCENE::SNodeTMCache &tmCache, NLPACS::CPrim
 
 // Whole-file flow shared by the standalone tool and the max2gltf writer (PMB_PACS_PRIM_NO_MAIN
 // + nel_pacs_prim blob): returns 1 with the serialized XML bytes, 3 when the scene has no PACS
-// primitives, -1 on error. One code path — the tool's file and the blob cannot drift.
+// primitives, -1 on error. One code path — the tool's file and the blob cannot drift. A scene
+// without PACS primitives is said by the tool, which was asked for them, not by the flow: the
+// conversion of a file to a glTF takes every kind of output, and a kind the file has none of is no
+// warning of it.
 int pmbExportPacsPrimForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 {
 	// Walk nodes in scene-container order (the `geometry` MaxScript category enumeration,
@@ -162,10 +165,7 @@ int pmbExportPacsPrimForGltf(PMAXLOAD::SLoadedMax &lm, std::vector<uint8> &out)
 	MAXSCENE::pacsPrimitiveNodes(lm.Scene->container(), candidates);
 
 	if (candidates.empty())
-	{
-		std::cerr << "WARNING: no PACS primitives in scene\n";
 		return 3;
-	}
 
 	MAXSCENE::SNodeTMCache tmCache;
 	NLPACS::CPrimitiveBlock primitiveBlock;
@@ -214,7 +214,11 @@ int main(int argc, char **argv)
 	if (!PMAXLOAD::loadMaxFile(argv[1], lm))
 		return 1;
 	int rc = pmbExportPacsPrimForGltf(lm, bytes);
-	if (rc == 3) return 3;
+	if (rc == 3)
+	{
+		std::cerr << "WARNING: no PACS primitives in scene\n";
+		return 3;
+	}
 	if (rc != 1) return 1;
 	NLMISC::COFile file;
 	if (!file.open(argv[2])) { std::cerr << "ERROR: cannot open output " << argv[2] << "\n"; return 1; }

@@ -310,6 +310,48 @@ TEST(CUTMaxGltfConverter, ANodeNameThatCannotNameItsShapeFileFailsTheRun)
 	EXPECT_TRUE(c.hasMesh("..\\..\\e1"));
 }
 
+// The sample has no node flagged for skeleton weights, no collision geometry and no PACS primitive: a file that has nothing
+// of a kind is no warning of the conversion, which takes every kind (the editor shows the warnings of the converter as
+// those of the file), and the converter says nothing of it; each tool asked for that kind says so, and ends with its exit
+// code 3 (nothing to export)
+TEST(CUTMaxGltfConverter, NothingOfAKindIsNoWarningOfTheConversion)
+{
+	CScratchDir scratch("max_gltf_converter_nothing_of_a_kind");
+	SConversion c;
+	convert("", s_Street, scratch, "out", c);
+	ASSERT_TRUE(c.Written) << c.Output;
+	for (const char *words : { "no node flagged for swt export", "no collision geometry", "no PACS primitives" })
+		EXPECT_EQ(std::string::npos, c.Output.find(words)) << c.Output;
+	std::string output;
+	EXPECT_EQ(3, NLUTPIPELINE::runProgram(PMB_PACS_EXPORTER, "\"" + s_Street + "\" \"" + scratch.dir() + "street.pacs_prim\"", output)) << output;
+	EXPECT_NE(std::string::npos, output.find("WARNING: no PACS primitives in scene\n")) << output;
+#ifdef PMB_SWT_EXPORTER
+	output.clear();
+	EXPECT_EQ(3, NLUTPIPELINE::runProgram(PMB_SWT_EXPORTER, "\"" + s_Street + "\" \"" + scratch.dir() + "street.swt\"", output)) << output;
+	EXPECT_NE(std::string::npos, output.find("WARNING: no node flagged for swt export in " + s_Street + "\n")) << output;
+#endif
+#ifdef PMB_CMB_EXPORTER
+	output.clear();
+	EXPECT_EQ(3, NLUTPIPELINE::runProgram(PMB_CMB_EXPORTER, "\"" + s_Street + "\" \"" + scratch.mkdir("cmb") + "\"", output)) << output;
+	EXPECT_NE(std::string::npos, output.find("WARNING: no collision geometry in " + s_Street + "\n")) << output;
+#endif
+}
+
+// pr_web.max, a mesh and a helper, converts without a line the editor would show as a warning of the file (WARNING or
+// SKIP): it has nothing of most kinds of output, which is no warning of the conversion
+TEST_F(CUTMaxGltfConverterCorpus, AFileWithNothingOfMostKindsConvertsWithoutAWarning)
+{
+	CScratchDir scratch("max_gltf_converter_no_warning");
+	SConversion c;
+	convert(m_Graphics, m_Graphics + "landscape/microveget/primes_racines/pr_web.max", scratch, "out", c);
+	EXPECT_EQ(0, c.ExitCode) << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> lines;
+	NLMISC::explode(c.Output, std::string("\n"), lines, true);
+	for (size_t i = 0; i < lines.size(); ++i)
+		EXPECT_TRUE(lines[i].compare(0, 7, "WARNING") != 0 && lines[i].compare(0, 4, "SKIP") != 0) << lines[i];
+}
+
 // The path of the file in another spelling the system takes, its folders separated by '/' and then by '\' (on Windows,
 // where both separate the folders of a path): the converter names the glTF after the file, as with one kind of
 // separator, and its lines name the file with '/'
