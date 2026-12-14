@@ -1095,4 +1095,79 @@ TEST(CUTMtledNodePage, theRowsOfTheWindTreeSayWhatTheExportOfEachKindOfFileMakes
 	}
 }
 
+// The note of Export animated materials of a level of a multi-LOD shape follows an assignment to the node with the LOD list: the
+// growth of the aura with its second node made a LOD of the first, both showing the keyed material, the level selected on the
+// Node page; another material assigned to the first node, the scene tells that the notes of the level may have changed
+// (nodeNotesChanged names it, as for an edit of the material of the first node), and the level's note says at once that its
+// texture animation does not play there; the assignment undone, the note goes
+TEST(CUTMtledNodePage, theNoteOfALevelFollowsAnAssignmentToTheNodeWithTheLodList)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "sfx/3dsmax_projects/aura_divinity_growth.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	CMainWindow *window = f.window();
+	CNodePage *page = window->nodePage();
+	const quint32 first = nodeNamed(doc, "aura_divinity_growth01");
+	const quint32 second = nodeNamed(doc, "aura_divinity_growth02");
+	ASSERT_NE(0u, first);
+	ASSERT_NE(0u, second);
+	const NLMTLDOC::TNodeId keyed = doc->sceneNode(second)->Material;
+	ASSERT_EQ(keyed, doc->sceneNode(first)->Material);
+	NLMTLDOC::TNodeId other = NLMTLDOC::NoNode, third = NLMTLDOC::NoNode;
+	for (NLMTLDOC::TNodeId id : doc->nodeIds())
+	{
+		if (id == keyed || doc->node(id)->kind() == NLMTLDOC::NodeMultiSub)
+			continue;
+		if (other == NLMTLDOC::NoNode)
+			other = id;
+		else if (third == NLMTLDOC::NoNode)
+			third = id;
+	}
+	ASSERT_NE(NLMTLDOC::NoNode, other) << "the file has no second material";
+	ASSERT_NE(NLMTLDOC::NoNode, third) << "the file has no third material";
+	ASSERT_TRUE(doc->setNodeProp(std::vector<NLMTLDOC::TSceneNodeId>(1, first), LodNames,
+	    CPropValue::fromStringList(std::vector<std::string>(1, "aura_divinity_growth02")), 0, &error))
+	    << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	ASSERT_TRUE(doc->sceneNode(second)->Export & NLMTLDOC::ExportLod);
+	f.controller()->selectNodes(std::vector<quint32>(1, second));
+	window->setEditPage(CMainWindow::PageNode);
+	f.settle(300);
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+	QList<quint32> told;
+	QObject::connect(f.controller()->activeScene(), &IEditorScene::nodeNotesChanged, page, [&told](const QList<quint32> &nodes) { told += nodes; });
+	// another material on the node with the list
+	ASSERT_TRUE(doc->assignMaterial(std::vector<NLMTLDOC::TSceneNodeId>(1, first), other, -1, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_TRUE(told.contains(first));
+	EXPECT_TRUE(told.contains(second)) << "the notes of the level are not told after the assignment to the node with the list";
+	ASSERT_FALSE(doc->nodePropNote(second, AnimatedMaterials).isEmpty());
+	EXPECT_EQ(doc->nodePropNote(second, AnimatedMaterials).toStdString(), page->rowState(AnimatedMaterials).Note.toStdString())
+	    << "the note of the level is not that of its document after the assignment to the node with the list";
+	EXPECT_TRUE(page->messageText().contains("the export of this file does not follow a change of it")) << page->messageText().toStdString();
+	// a third material on it: neither the one it had nor the one it has now is the level's, which is told all the same
+	told.clear();
+	ASSERT_TRUE(doc->assignMaterial(std::vector<NLMTLDOC::TSceneNodeId>(1, first), third, -1, &error)) << error.toStdString();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_TRUE(told.contains(second)) << "the notes of the level are not told after an assignment between two materials it does not show";
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	told.clear();
+	doc->undoStack()->undo();
+	ASSERT_TRUE(doc->flushRebuild(&error)) << error.toStdString();
+	f.settle(300);
+	EXPECT_TRUE(told.contains(second)) << "the notes of the level are not told after the undo of the assignment";
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+}
+
 /* end of file */
