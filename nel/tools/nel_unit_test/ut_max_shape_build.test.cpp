@@ -2267,6 +2267,17 @@ TEST_F(CUTMaxShapeCorpus, ThePacsExportStopsOnAPrimitiveWhoseParametersItCannotR
 	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_PACS_EXPORTER, "\"" + copy + "\" \"" + written + "\"", output)) << output;
 	EXPECT_NE(std::string::npos, output.find("ERROR: \"" + unread[1].Name + "\": " + unread[1].Why)) << output;
 	EXPECT_FALSE(NLMISC::CFile::fileExists(written)) << output;
+
+	// The converter carries no PACS primitive of the file either: it says the reason of the flow and the file, writes the
+	// glTF without them, and fails its run as the export does
+	const std::string gltfDir = scratch.mkdir("gltf");
+	output.clear();
+	EXPECT_EQ(1, NLUTPIPELINE::runProgram(PMB_GLTF_CONVERTER, "--db \"" + m_Graphics + "\" \"" + copy + "\" \"" + gltfDir + "\"", output)) << output;
+	EXPECT_NE(std::string::npos, output.find("ERROR: \"" + unread[1].Name + "\": " + unread[1].Why)) << output;
+	EXPECT_NE(std::string::npos, output.find("ERROR: " + copy + ": the PACS primitives of the file are not in the glTF (the line above says why)\n")) << output;
+	const std::vector<uint8> gltf = fileBytes(gltfDir + "unread.gltf");
+	ASSERT_FALSE(gltf.empty()) << output;
+	EXPECT_EQ(std::string::npos, std::string(gltf.begin(), gltf.end()).find("\"nel_pacs_prim\""));
 }
 
 // ---------------------------------------------------------------------------------------------

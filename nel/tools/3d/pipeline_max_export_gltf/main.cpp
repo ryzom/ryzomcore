@@ -1573,11 +1573,18 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	// lightmapper, as produced by the direct exporter's --lm-scene run — receivers as pre-build
 	// mesh data, occluders, and source-fidelity lights. Rides as an asset blob (the pre-build
 	// intermediate is its own versioned NeL contract; the glTF mesh accessors feed the SHAPE
-	// build, not the lightmapper's unwrap).
+	// build, not the lightmapper's unwrap). A lightmap scene that is not made (-1, its error line says why) fails the run, as
+	// it fails the shape exporter's --lm-scene run; 3 is a scene without lightmap receivers.
 	{
 		std::string lmName;
 		std::vector<uint8> bytes;
-		if (pmbExportLmSceneForGltf(maxPath, lm, exportLighting, lmName, bytes) == 1 && !bytes.empty())
+		const int lmResult = pmbExportLmSceneForGltf(maxPath, lm, exportLighting, lmName, bytes);
+		if (lmResult < 0)
+		{
+			fprintf(stderr, "ERROR: %s: the lightmap scene of the file is not in the glTF (the line above says why)\n", maxPath.c_str());
+			unbuiltOutputs = true;
+		}
+		if (lmResult == 1 && !bytes.empty())
 		{
 			embedBlob(b, "nel_lmscene", lmName, bytes);
 			++stats.Others;
@@ -1587,10 +1594,17 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	// Skeleton weight (.swt) and PACS primitives (.pacs_prim): single-output whole-file
 	// processes — the shared flows (also the standalone tools' only code path) serialize into
 	// asset-level blobs; mesh_export re-emits <stem>.swt / <stem>.pacs_prim. Full-parity rule:
-	// every artifact the .max pipeline produces must be producible from the .gltf.
+	// every artifact the .max pipeline produces must be producible from the .gltf. An output the flow does not make
+	// (-1, its error line says why) fails the run, as it fails the tool's; 3 is a file with nothing of the kind.
 	{
 		std::vector<uint8> bytes;
-		if (pmbExportSwtForGltf(maxPath, lm, bytes) == 1 && !bytes.empty())
+		const int swtResult = pmbExportSwtForGltf(maxPath, lm, bytes);
+		if (swtResult < 0)
+		{
+			fprintf(stderr, "ERROR: %s: the skeleton weights of the file are not in the glTF (the line above says why)\n", maxPath.c_str());
+			unbuiltOutputs = true;
+		}
+		if (swtResult == 1 && !bytes.empty())
 		{
 			embedBlob(b, "nel_swt", NLMISC::toLowerAscii(NLMISC::CFile::getFilenameWithoutExtension(maxPath)), bytes);
 			++stats.Others;
@@ -1598,7 +1612,13 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	}
 	{
 		std::vector<uint8> bytes;
-		if (pmbExportPacsPrimForGltf(lm, bytes) == 1 && !bytes.empty())
+		const int pacsResult = pmbExportPacsPrimForGltf(lm, bytes);
+		if (pacsResult < 0)
+		{
+			fprintf(stderr, "ERROR: %s: the PACS primitives of the file are not in the glTF (the line above says why)\n", maxPath.c_str());
+			unbuiltOutputs = true;
+		}
+		if (pacsResult == 1 && !bytes.empty())
 		{
 			embedBlob(b, "nel_pacs_prim", NLMISC::toLowerAscii(NLMISC::CFile::getFilenameWithoutExtension(maxPath)), bytes);
 			++stats.Others;
