@@ -1579,7 +1579,9 @@ static int prsSelfTest(const char *maxFile, CStorageOleIn &in, CSceneClassRegist
 // every script AppData entry (the NEL3D_APPDATA_* MAXSCRIPT-keyed, null-terminated-string
 // entries), read the string through the typed getScriptString, write the SAME value back
 // through setScriptString, then rebuild the whole Scene stream and require byte-identity with
-// the source — the idempotent-set proof that the write path reproduces the stored layout.
+// the source — the idempotent-set proof that the write path reproduces the stored layout. An
+// entry whose value holds a NUL, which setScriptString refuses, is written back as its bytes
+// (setScriptBytes) and counted apart.
 static int appDataSelfTest(CStorageOleIn &in, CSceneClassRegistry *reg, bool verbose)
 {
 	CDllDirectory dll;
@@ -1600,7 +1602,7 @@ static int appDataSelfTest(CStorageOleIn &in, CSceneClassRegistry *reg, bool ver
 		if (!in.readStream("Scene", sceneBytes)) { std::cerr << "no Scene\n"; return 2; }
 		CStorageStream ss(sceneBytes); try { scene.serial(ss); scene.parse(VersionUnknown); } catch (std::exception &e) { std::cerr << "scene: " << e.what() << "\n"; return 2; }
 	}
-	uint nObj = 0, nEntries = 0, nNonString = 0, nSetFail = 0, nReadbackFail = 0;
+	uint nObj = 0, nEntries = 0, nNonString = 0, nWithNul = 0, nSetFail = 0, nReadbackFail = 0;
 	CSceneClassContainer *ssc = scene.container();
 	for (CStorageContainer::TStorageObjectConstIt it = ssc->chunks().begin(); it != ssc->chunks().end(); ++it)
 	{
@@ -1630,6 +1632,25 @@ static int appDataSelfTest(CStorageOleIn &in, CSceneClassRegistry *reg, bool ver
 				++nNonString;
 				continue;
 			}
+			if (value.find('\0') != std::string::npos)
+			{
+				// A value with a NUL in it (the reference dialog wrote some entries from a fixed buffer: the text, a NUL and what
+				// the buffer held behind it), which setScriptString refuses by its rule: such an entry is written back as its
+				// bytes, as the editor takes an edit of it back (getScriptBytes, setScriptBytes), and counted apart
+				std::vector<uint8> bytes, back;
+				uint32 position = 0;
+				std::string why;
+				if (!ad->getScriptBytes(subIds[i], bytes, &position) || !ad->setScriptBytes(subIds[i], bytes, position, why))
+				{
+					++nSetFail;
+					if (verbose)
+						std::cout << "S setfail subid=" << subIds[i] << " why=" << (why.empty() ? std::string("the entry is not stored") : why) << "\n";
+					continue;
+				}
+				++nWithNul;
+				if (!ad->getScriptBytes(subIds[i], back) || back != bytes) ++nReadbackFail;
+				continue;
+			}
 			if (!ad->setScriptString(subIds[i], value))
 			{
 				++nSetFail;
@@ -1657,7 +1678,7 @@ static int appDataSelfTest(CStorageOleIn &in, CSceneClassRegistry *reg, bool ver
 	catch (std::exception &e) { std::cerr << "rebuild: " << e.what() << "\n"; }
 	bool fail = nSetFail || nReadbackFail || !byteIdentical;
 	std::cout << (fail ? "FAIL" : "OK") << " appdata-selftest: " << nObj << " objects, "
-	          << nEntries << " script entries, " << nNonString << " non-string, "
+	          << nEntries << " script entries, " << nNonString << " non-string, " << nWithNul << " with a NUL written back as bytes, "
 	          << nSetFail << " set-fail, " << nReadbackFail << " readback-fail, rebuild "
 	          << (byteIdentical ? "byte-identical" : "DIFFERS") << "\n";
 	if (verbose && !fail)
