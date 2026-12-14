@@ -10,6 +10,9 @@ an in-order subset of ours and every extra node is in the documented era list be
 
 import argparse, os, struct, subprocess, sys, tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the reference folder, required
+
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
@@ -56,9 +59,15 @@ def main():
         os.path.normpath(p) for p in (args.graphics, args.workspace, args.bin, args.ref))
 
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
-        print("SKIP: asset checkouts not present")
+        print("SKIP: asset checkouts not present: %s (--graphics), %s (--workspace)" % (args.graphics, args.workspace))
         sys.exit(SKIP_CODE)
-    corpus_test = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
+    try:
+        args.ref = corpus_folders.require_dir(args.ref, "--ref")
+    except corpus_folders.FolderError as e:
+        print(e)
+        sys.exit(2)
+    print("reference: %s (--ref)" % args.ref)
+    corpus_test =os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_swt = os.path.join(args.bin, "pipeline_max_export_swt" + EXE)
     for b in (corpus_test, export_swt):
         if not os.path.isfile(b):

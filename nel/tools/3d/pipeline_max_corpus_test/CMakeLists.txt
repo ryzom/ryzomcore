@@ -289,6 +289,13 @@ IF (Python3_Interpreter_FOUND)
 		COMMAND ${Python3_EXECUTABLE} lightmap_corpus_test.py
 		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
+	# corpus_folders_test.py: the particle folders of a workspace, the smallbanks, and a reference folder given that is
+	# not there, which every gate script refuses (exit 2, naming the folder and the option), on folders the test makes
+	# (needs neither binaries nor an asset checkout).
+	ADD_TEST(NAME pipeline_max_corpus_folders
+		COMMAND ${Python3_EXECUTABLE} corpus_folders_test.py
+		WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 	# anim_skel_compare_test.py: the parsed comparisons of .anim files (anim_corpus.py) and .skel files
 	# (skel_corpus.py), on files the test builds (needs neither binaries nor an asset checkout).
 	ADD_TEST(NAME pipeline_max_anim_skel_compare

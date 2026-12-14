@@ -13,7 +13,8 @@ build_gamedata processes/shape/1_export.py drives), and runs test tiers:
       SKIP lines from the exporter are bucketed per feature class; reference shapes not
       produced by us are reported per skip class (coverage accounting).
       The material .anim files the shape process writes beside its shapes are compared with their
-      references the same way: equal bytes are equal, otherwise the tracks are parsed and walked
+      references in the project's shape_anim folder of --ref the same way: equal bytes are equal,
+      otherwise the tracks are parsed and walked
       (anim_corpus.compare_direct_nonbiped: track sets, classes, key counts exactly, values within
       5e-7), and only a parsed difference counts.
       The MRM shapes that differ are counted again by the class line of the compare mode (their
@@ -26,6 +27,7 @@ build_gamedata processes/shape/1_export.py drives), and runs test tiers:
 A file whose export is expected to fail is named by a shape entry of --expected-tool-failures (the list
 and its format are those of tool_failures.py): its failure is reported as expected and fails nothing; a
 failure of another file, or a listed file without '?' whose export does not fail, fails the run.
+A --ref that is not there is an error (exit 2) for T3.
 
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
@@ -35,6 +37,7 @@ import argparse, os, re, subprocess, sys, collections, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import anim_corpus  # same-directory .anim reader (parsed comparison of the material animations)
 import tool_failures  # the list of the tools expected to fail on files
+import corpus_folders  # the reference folder, required
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -139,8 +142,8 @@ def project_refs(ref_dir, proj):
 
 def project_anim_refs(ref_dir, proj):
     """anim name (verbatim) -> path from the project's raw shape_anim reference dir — the
-    authoritative per-project tier for the shape process's per-node NelExportAnimation output
-    (the core4_data global index stays as fallback for names outside it)."""
+    references of the shape process's per-node NelExportAnimation output; a name it does not
+    hold has no reference."""
     grp, leaf = proj.split("/")
     refs = {}
     d = os.path.join(ref_dir, grp, leaf, "shape_anim")
@@ -191,8 +194,15 @@ def main():
     corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_bin = os.path.join(args.bin, "pipeline_max_export_shape" + EXE)
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
-        print("SKIP: asset checkouts not present")
+        print("SKIP: asset checkouts not present: %s (--graphics), %s (--workspace)" % (args.graphics, args.workspace))
         return SKIP_CODE
+    if args.t3:
+        try:
+            args.ref = corpus_folders.require_dir(args.ref, "--ref")
+        except corpus_folders.FolderError as e:
+            print(e)
+            return 2
+        print("reference: %s (--ref)" % args.ref)
     for b in [corpus_bin] + ([export_bin] if args.t3 else []):
         if not os.path.isfile(b):
             print("SKIP: binaries not built: no %s" % b)
@@ -222,14 +232,6 @@ def main():
     os.makedirs(args.out, exist_ok=True)
 
     from concurrent.futures import ThreadPoolExecutor
-
-    # Reference material-animation (.anim) index: the shape process writes a per-node <node>.anim
-    # (texture-matrix tracks); the final client references live under ~/core4_data/*_shapes.
-    import glob as _glob
-    g_animRefIdx = {}
-    if args.t3:
-        for r in _glob.glob(os.path.expanduser("~/core4_data") + "/**/*.anim", recursive=True):
-            g_animRefIdx.setdefault(os.path.basename(r), r)
 
     def run_file(item):
         proj, path = item
@@ -269,7 +271,7 @@ def main():
             res["t3new"] = new
             # Material/node animation (.anim) — the shape process's per-node NelExportAnimation
             # step; record what was produced, comparison happens per-project in the aggregate
-            # phase (per-project shape_anim refs + core4_data fallback).
+            # phase (per-project shape_anim refs).
             newanims = []
             for f in os.listdir(animdir):
                 if f.endswith(".anim") and f not in animbefore:
@@ -371,13 +373,12 @@ def main():
         projs = sorted(set(p for p, _ in corpus))
         for proj in projs:
             # Per-node .anim tier: compare produced anims against the project's raw shape_anim
-            # references (core4_data global index as fallback), and account for every reference
-            # anim we did NOT produce — a reference without a producer is a coverage gap, not
-            # a silent pass.
+            # references, and account for every reference anim we did NOT produce — a reference
+            # without a producer is a coverage gap, not a silent pass.
             arefs = project_anim_refs(args.ref, proj)
             amine = proj_anims.get(proj, {})
             for f, p in sorted(amine.items()):
-                ref = arefs.get(f) or g_animRefIdx.get(f)
+                ref = arefs.get(f)
                 if not ref:
                     anim_noref += 1
                 elif open(p, "rb").read() == open(ref, "rb").read():

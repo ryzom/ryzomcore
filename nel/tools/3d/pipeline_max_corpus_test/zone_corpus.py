@@ -8,8 +8,11 @@ zonetransition-*/zonespecial-* protocol files like the maxscript), and runs test
 
   T1  structural roundtrip:  the pipeline_max_corpus_test binary, no --parse.
   T2  parse/build roundtrip: the pipeline_max_corpus_test binary with --parse.
-  T3  zone export:           pipeline_max_export_zone --ligo per file, then per brick:
-        - .ligozone: against ~/pipeline_export/ecosystems/<eco>/ligo_es/zoneligos/; equal bytes
+  T3  zone export:           pipeline_max_export_zone --ligo per file with the smallbank of its
+                             ecosystem (<--smallbanks>/ecosystems/<eco>/smallbank/<eco>.smallbank;
+                             the export made by the modelling program keeps them in its _inputs
+                             folder, an export of the pipeline beside the bricks), then per brick:
+        - .ligozone: against <--ref>/ecosystems/<eco>/ligo_es/zoneligos/; equal bytes
           are equal, otherwise the XML trees are compared (xml_compare.py) and only a parsed
           difference fails.
         - .zone: masked byte-compare against .../ligo_es/zones/ — masks cover the
@@ -39,6 +42,7 @@ import argparse, collections, concurrent.futures, os, struct, subprocess, sys, t
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
 import xml_compare  # same-directory parsed XML comparison
+import corpus_folders  # the reference and the smallbank folders
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -250,7 +254,7 @@ def run_t3(args, eco, path):
     {'exact', 'x87', 'budget', 'fail', 'nozone'}."""
     base = os.path.splitext(os.path.basename(path))[0]
     outdir = os.path.join(args.workdir, eco)
-    bank = os.path.join(args.ref, "ecosystems", eco, "smallbank", eco + ".smallbank")
+    bank = corpus_folders.smallbank_path(args.smallbanks, eco)
     refdir = os.path.join(args.ref, "ecosystems", eco, "ligo_es")
     r = subprocess.run([os.path.join(args.bin, "pipeline_max_export_zone" + EXE),
                         "--ligo", outdir, "--bank", bank, path],
@@ -304,7 +308,10 @@ def run_t3(args, eco, path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--graphics", default=DEF_GRAPHICS)
-    ap.add_argument("--ref", default=DEF_REF)
+    ap.add_argument("--ref", default=DEF_REF, help="the reference export")
+    ap.add_argument("--smallbanks", default=DEF_REF,
+                    help="the folder holding ecosystems/<eco>/smallbank/<eco>.smallbank (the _inputs folder of an export "
+                         "made by the modelling program)")
     ap.add_argument("--bin", default=DEF_BIN)
     ap.add_argument("--workdir", default=os.path.join(tempfile.gettempdir(), "pipeline_max_zone_corpus.%d" % os.getpid()))
     ap.add_argument("--t1", action="store_true")
@@ -316,16 +323,24 @@ def main():
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.ref, args.bin, args.workdir = (
-        os.path.normpath(p) for p in (args.graphics, args.ref, args.bin, args.workdir))
+    args.graphics, args.ref, args.smallbanks, args.bin, args.workdir = (
+        os.path.normpath(p) for p in (args.graphics, args.ref, args.smallbanks, args.bin, args.workdir))
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
         args.t1 = args.t2 = True
 
-    if not os.path.isdir(args.graphics) or not os.path.isdir(args.ref):
-        print("SKIP: asset checkouts not present")
+    if not os.path.isdir(args.graphics):
+        print("SKIP: asset checkout not present: %s (--graphics)" % args.graphics)
         return SKIP_CODE
+    if args.t3:
+        try:
+            args.ref = corpus_folders.require_dir(args.ref, "--ref")
+            banks = corpus_folders.require_smallbanks(args.smallbanks, sorted(set(e for e, p in enumerate_corpus(args.graphics))))
+        except corpus_folders.FolderError as e:
+            print(e)
+            return 2
+        print("reference: %s (--ref); smallbanks: %s" % (args.ref, ", ".join(banks[e] for e in sorted(banks))))
     tools = []
     if args.t1 or args.t2:
         tools.append(os.path.join(args.bin, "pipeline_max_corpus_test" + EXE))

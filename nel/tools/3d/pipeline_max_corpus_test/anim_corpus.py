@@ -26,11 +26,17 @@ non-biped by scanning for the "Biped Object" UTF-16 marker, filters git-lfs stub
         optimizer tolerance) because the in-between frames of IK intervals are approximated
         (see pipeline_max_design.md §10c open work) — byte-identity is not yet expected.
 
+Every reference folder given (--ref-direct, --ref-optimized; either list may be empty) is read; one that is not there
+is an error (exit 2).
+
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
 import argparse, os, re, struct, subprocess, sys, collections, bisect, math, shutil, tempfile
 from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the reference folders, required
 
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
@@ -686,12 +692,19 @@ def main():
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
         args.t1 = True
-    args.ref_direct = [os.path.normpath(d) for d in args.ref_direct if os.path.isdir(d)]
-    args.ref_optimized = [os.path.normpath(d) for d in args.ref_optimized if os.path.isdir(d)]
-
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
         print(f"SKIP: asset checkouts not present ({args.graphics}, {args.workspace})")
         sys.exit(SKIP_CODE)
+    # every reference folder given is read; one that is not there is an error, not a folder passed over
+    try:
+        args.ref_direct = [corpus_folders.require_dir(d, "--ref-direct") for d in args.ref_direct]
+        args.ref_optimized = [corpus_folders.require_dir(d, "--ref-optimized") for d in args.ref_optimized]
+    except corpus_folders.FolderError as e:
+        print(e)
+        sys.exit(2)
+    if args.t3:
+        print("references: direct %s (--ref-direct); optimized %s (--ref-optimized)"
+              % (", ".join(args.ref_direct) or "none", ", ".join(args.ref_optimized) or "none"))
 
     files = enumerate_corpus(args.graphics, args.workspace)
     print(f"corpus: {len(files)} anim-source .max files across {len(set(d for _, d, _, _ in files))} dirs")

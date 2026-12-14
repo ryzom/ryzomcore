@@ -27,6 +27,9 @@ Defaults are the layout on Kaetemi's machine; override via CLI when running else
 import argparse, os, re, shutil, struct, subprocess, sys, collections, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders  # the reference folder, required
+
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
@@ -488,8 +491,14 @@ def main():
         os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin, args.scratch))
 
     if not os.path.isdir(args.graphics) or not os.path.isdir(args.workspace):
-        print("SKIP: private asset checkouts not present")
+        print("SKIP: private asset checkouts not present: %s (--graphics), %s (--workspace)" % (args.graphics, args.workspace))
         sys.exit(SKIP_CODE)
+    try:
+        args.ref = corpus_folders.require_dir(args.ref, "--ref")
+    except corpus_folders.FolderError as e:
+        print(e)
+        sys.exit(2)
+    print("reference: %s (--ref)" % args.ref)
     for b in (os.path.join(args.bin, "pipeline_max_export_shape" + EXE), os.path.join(args.bin, "shape_lightmapper" + EXE)):
         if not os.path.isfile(b):
             print("SKIP: binaries not built: no %s" % b)

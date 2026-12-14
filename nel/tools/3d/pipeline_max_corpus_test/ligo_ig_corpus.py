@@ -43,16 +43,25 @@ Known open diff classes (--gate-t3 budgets these; not silently passed — see DI
     clusterize link test producing a different containment verdict for a small number of
     borderline meshes; not yet root-caused.
 
+The export reads the particle systems of the FX instances from the particle folders: those given by
+--ps-path, or else the folders of PsSourceDirectories of the workspace's projects (--workspace) in
+the graphics folder, from which the ps process copies them (corpus_folders.py). A folder given that
+is not there is an error (exit 2), as is a missing --ref for T3.
+
 Defaults are the layout on Kaetemi's machine; override via CLI when running elsewhere.
 """
 
 import argparse, collections, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the folder of the script, which not every Python puts there
+import corpus_folders
+
 SKIP_CODE = 77
 EXE = ".exe" if os.name == "nt" else ""  # the file name suffix of the programs in --bin
 
 DEF_GRAPHICS = os.path.expanduser("~/ryzomcore_graphics")
+DEF_WORKSPACE = os.path.expanduser("~/ryzomcore_leveldesign/workspace")
 DEF_REF = os.path.expanduser("~/pipeline_export")
 DEF_BIN = os.path.expanduser("~/ryzomcore/build/nel-pipeline/bin")
 
@@ -102,7 +111,10 @@ def enumerate_corpus(graphics_dir):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--graphics", default=DEF_GRAPHICS)
-    ap.add_argument("--ref", default=DEF_REF)
+    ap.add_argument("--workspace", default=DEF_WORKSPACE, help="the workspace whose PsSourceDirectories give the particle folders")
+    ap.add_argument("--ref", default=DEF_REF, help="the reference export")
+    ap.add_argument("--ps-path", action="append", default=None,
+                    help="a particle folder (repeatable); default: PsSourceDirectories of the workspace's projects")
     ap.add_argument("--bin", default=DEF_BIN)
     ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "ligo_ig_corpus_out.%d" % os.getpid()))
     ap.add_argument("--t1", action="store_true")
@@ -114,8 +126,8 @@ def main():
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     args = ap.parse_args()
     # the separators of the system: a tool reads a path that mixes '/' and '\' as another folder and file name
-    args.graphics, args.ref, args.bin, args.out = (
-        os.path.normpath(p) for p in (args.graphics, args.ref, args.bin, args.out))
+    args.graphics, args.workspace, args.ref, args.bin, args.out = (
+        os.path.normpath(p) for p in (args.graphics, args.workspace, args.ref, args.bin, args.out))
     if args.all:
         args.t1 = args.t2 = args.t3 = True
     if not (args.t1 or args.t2 or args.t3):
@@ -124,8 +136,20 @@ def main():
     corpus_bin = os.path.join(args.bin, "pipeline_max_corpus_test" + EXE)
     export_bin = os.path.join(args.bin, "pipeline_max_export_ig" + EXE)
     if not os.path.isdir(args.graphics):
-        print("SKIP: asset checkout not present")
+        print("SKIP: asset checkout not present: %s (--graphics)" % args.graphics)
         return SKIP_CODE
+    ps_paths = []
+    if args.t3:
+        try:
+            args.ref = corpus_folders.require_dir(args.ref, "--ref")
+            if not args.ps_path:
+                corpus_folders.require_dir(args.workspace, "--workspace")
+            ps_paths, ps_text = corpus_folders.particle_paths(args.ps_path, args.graphics, args.workspace)
+        except corpus_folders.FolderError as e:
+            print(e)
+            return 2
+        print("reference: %s (--ref)" % args.ref)
+        print("particles: %s" % ps_text)
     for b in (corpus_bin, export_bin):
         if not os.path.isfile(b):
             print("SKIP: binaries not built: no %s" % b)
@@ -138,11 +162,7 @@ def main():
         print("SKIP: no corpus files found")
         return SKIP_CODE
 
-    have_ref = os.path.isdir(args.ref)
-
-    # .ps shape dirs for the clusterize FX-bbox path (export-era shapes first — same convention
-    # as ig_corpus.py's direct tier).
-    ps_paths = [d for d in (os.path.join(args.ref, "common", "sfx", "ps"),) if os.path.isdir(d)]
+    have_ref = args.t3  # T3 requires --ref (checked above)
 
     t1_pass = t1_fail = t2_pass = t2_fail = 0
     exported = export_fail_n = nothing = 0
