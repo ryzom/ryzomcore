@@ -255,6 +255,12 @@ struct CFinestVertex
 	std::vector<float> Morph;
 	/// The other values byte by byte: the weights and palette of the buffer when the skin weights are not used, the fog
 	std::vector<uint8> Other;
+
+	/// (a vertex whose wedge is not in the buffer keeps this position)
+	CFinestVertex()
+	    : Pos(0.f, 0.f, 0.f)
+	{
+	}
 };
 
 struct CFinestTriangle
@@ -646,6 +652,16 @@ struct CFinestComparison
 	}
 };
 
+/// The order of the vertices by their x, a strict weak order with NaN too: a NaN after every number, the vertices of a NaN
+/// by their index (a NaN pairs with no vertex in the first pass, and differs in its position from every number)
+bool lessByX(const std::pair<float, uint32> &a, const std::pair<float, uint32> &b)
+{
+	const bool nanA = a.first != a.first, nanB = b.first != b.first;
+	if (nanA || nanB)
+		return nanA == nanB ? a.second < b.second : nanB;
+	return a.first != b.first ? a.first < b.first : a.second < b.second;
+}
+
 void compareFinest(const CFinestLevel &a, const CFinestLevel &b, const CFinestTolerance &tolerance, CFinestComparison &c)
 {
 	const uint na = (uint)a.Vertices.size(), nb = (uint)b.Vertices.size();
@@ -661,13 +677,13 @@ void compareFinest(const CFinestLevel &a, const CFinestLevel &b, const CFinestTo
 	std::vector<std::pair<float, uint32> > byX(nb);
 	for (uint j = 0; j < nb; ++j)
 		byX[j] = std::make_pair(b.Vertices[j].Pos.x, j);
-	std::sort(byX.begin(), byX.end());
+	std::sort(byX.begin(), byX.end(), lessByX);
 	for (uint i = 0; i < na; ++i)
 	{
 		const float x = a.Vertices[i].Pos.x;
 		// wider than any tolerance of a coordinate: 2e-6, 32 ulp of x, one step of the packed positions
 		const float window = std::max(std::max(4e-6f, fabsf(x) * 8e-6f), tolerance.PositionStep * 2.f);
-		std::vector<std::pair<float, uint32> >::const_iterator it = std::lower_bound(byX.begin(), byX.end(), std::make_pair(x - window, (uint32)0));
+		std::vector<std::pair<float, uint32> >::const_iterator it = std::lower_bound(byX.begin(), byX.end(), std::make_pair(x - window, (uint32)0), lessByX);
 		sint32 best = -1;
 		float bestDistance = 0.f;
 		for (; it != byX.end() && it->first <= x + window; ++it)
@@ -2313,8 +2329,9 @@ uint CComparer::compareLevel(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb, u
 	// A level is drawn from the distance of the level before it, less its own blend length, to its own distance
 	const float distA = ma->getSlotDistMax(level), distB = mb->getSlotDistMax(level);
 	const float blendA = ma->getSlotBlendLength(level), blendB = mb->getSlotBlendLength(level);
-	const float startA = (level ? ma->getSlotDistMax(level - 1) : 0.f) - blendA;
-	const float startB = (level ? mb->getSlotDistMax(level - 1) : 0.f) - blendB;
+	// (the first level is drawn from the camera on, whatever its blend)
+	const float startA = level ? std::max(0.f, ma->getSlotDistMax(level - 1) - blendA) : 0.f;
+	const float startB = level ? std::max(0.f, mb->getSlotDistMax(level - 1) - blendB) : 0.f;
 	if (distA != distB)
 	{
 		line("  level %u: distance %g vs %g (drawn from %g to %g vs from %g to %g)", level, distA, distB,

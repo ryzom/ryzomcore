@@ -51,6 +51,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -879,4 +880,48 @@ TEST(CUTMaxShapeCompare, ARemanenceOfAMovedCornerDiffers)
 	c = compared(remanence(1.f), slower);
 	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
 	EXPECT_TRUE(contains(c.Text, "  SliceTime: 0.0199999996 vs 0.0500000007\n")) << c.Text;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The edges of the values
+
+// The first level of a multi-LOD shape is drawn from the camera on, whatever its blend length: the line of a distance that
+// differs says it is drawn from 0
+TEST(CUTMaxShapeCompare, TheFirstLevelIsDrawnFromTheCameraOn)
+{
+	std::vector<SLevel> blended = threeLevels(), farther = threeLevels();
+	blended[0].BlendLength = 2.f;
+	farther[0].BlendLength = 2.f;
+	farther[0].DistMax = 12.f;
+	const SHAPECOMPARE::CComparison c = compared(multiLod(blended), multiLod(farther));
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  level 0: distance 10 vs 12 (drawn from 0 to 10 vs from 0 to 12)\n")) << c.Text;
+}
+
+// A vertex of a set at a position that is not a number (a shadow skin of a vertex at NaN) differs from a vertex at a
+// number in its position, whichever file holds it, and the vertices are sorted and paired all the same
+TEST(CUTMaxShapeCompare, AVertexAtNaNDiffersInItsPosition)
+{
+	std::vector<NL3D::CShadowVertex> vertices(3);
+	for (uint v = 0; v < 3; ++v)
+	{
+		vertices[v].Vertex = NLMISC::CVector((float)v, (float)(v % 2), 1.f);
+		vertices[v].MatrixId = v % 2;
+	}
+	std::vector<NL3D::CShadowVertex> notANumber = vertices;
+	notANumber[0].Vertex.x = std::numeric_limits<float>::quiet_NaN();
+	std::vector<uint32> triangles;
+	triangles.push_back(0);
+	triangles.push_back(1);
+	triangles.push_back(2);
+	for (uint side = 0; side < 2; ++side)
+	{
+		NL3D::CMeshMRMSkinned *a = static_cast<NL3D::CMeshMRMSkinned *>(mrmShape(grid(true)));
+		NL3D::CMeshMRMSkinned *b = static_cast<NL3D::CMeshMRMSkinned *>(mrmShape(grid(true)));
+		const_cast<NL3D::CMeshMRMSkinnedGeom &>(a->getMeshGeom()).setShadowMesh(side ? notANumber : vertices, triangles);
+		const_cast<NL3D::CMeshMRMSkinnedGeom &>(b->getMeshGeom()).setShadowMesh(side ? vertices : notANumber, triangles);
+		const SHAPECOMPARE::CComparison c = compared(a, b);
+		EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+		EXPECT_TRUE(contains(c.Text, "  shadow skin: positions 1 (3 vs 3 vertices, 1 vs 1 triangles)\n")) << c.Text;
+	}
 }
