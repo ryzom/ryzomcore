@@ -238,6 +238,8 @@ public:
 	std::vector<SPreviewCaster> zoneCasters() const override;
 	std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const override;
 	std::vector<SPreviewParticleSystem> previewParticles() const override;
+	SDependencies viewDependencies() const override;
+	QStringList dependenciesChanged(const QStringList &changed, const QStringList &vanished) override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
 	QVector<SLoadMessage> loadMessages() const override;
@@ -258,6 +260,7 @@ private:
 
 	friend class CDocumentEditTarget;
 	friend class CDocumentBindingScene;
+	friend class CDocumentMaterialList;
 
 	NLMTLDOC::CSession *m_Session;
 	QPointer<NLMTLDOC::CDocument> m_Document;
@@ -304,6 +307,21 @@ private:
 	};
 	mutable std::map<QString, SParticleView> m_ParticleViews;
 	const SParticleView &particleView(const NLMTLDOC::SDocParticleSystem &system) const;
+	/// The texture files a material reads, as the path rules find them now (every texture set of a multi bitmap, the faces of
+	/// a cube); and the files each read when viewDependencies was last asked, so that the materials of a file that is gone are
+	/// known.
+	QStringList materialTextureFiles(NLMTLDOC::TNodeId id) const;
+	struct SMaterialFiles
+	{
+		uint32 Revision = 0;
+		QStringList Files;
+	};
+	/// (found again for a material whose revision changed: an edit, not each time the view builds materials)
+	mutable QHash<NLMTLDOC::TNodeId, SMaterialFiles> m_MaterialFiles;
+	/// The texture files of a flare of the document, as the path rules find them.
+	QStringList flareTextureFiles(int shape) const;
+	/// Per material, how many times a texture file it reads changed on disk: its sample is drawn again (SMaterialEntry::Revision).
+	QHash<NLMTLDOC::TNodeId, quint64> m_DiskRevisions;
 };
 
 /**

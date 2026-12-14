@@ -381,6 +381,13 @@ public:
 	/// The particle systems the nodes place (a .max file): the file of the particle folders each names, its shape as the load
 	/// read it, or why the view draws none.
 	const std::vector<SDocParticleSystem> &particleSystems() const { return m_ParticleSystems; }
+	/// Files of the particle systems changed on disk: each system read from one of them reads it again, and has a new revision
+	/// when it reads. A file that is gone or does not read leaves the system as it was read last, with why in its Stale and in
+	/// notes ("'<file>' <why>", once for each file). True when a system was read again.
+	bool rereadParticleSystems(const QStringList &files, QStringList &notes);
+	/// The problems of the textures of every material, found again by the path rules (files changed on disk: a texture may be
+	/// found now, or no longer). The materials whose problems changed.
+	std::vector<TNodeId> refreshTextureProblems();
 	/// The file of each of their alpha-test textures, found as the view finds textures (the project's texture
 	/// folders); missing lists those not found ("'texture' of 'mesh'").
 	std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const;

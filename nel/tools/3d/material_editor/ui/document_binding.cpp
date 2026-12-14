@@ -766,12 +766,12 @@ bool CDocumentMaterialList::entry(TMaterialId id, SMaterialEntry &out) const
 		out.Kind = SMaterialEntry::KindStandard;
 		break;
 	}
-	// the sample of a Multi/Sub-Object shows its sub-materials
-	out.Revision = node->revision();
+	// the sample of a Multi/Sub-Object shows its sub-materials; a texture file changed on disk draws the sample again
+	out.Revision = node->revision() + m_Owner->m_DiskRevisions.value((NLMTLDOC::TNodeId)id);
 	for (const NLMTLDOC::SSubSlot &slot : node->subSlots())
 	{
 		if (const NLMTLDOC::CMaterialNode *child = doc->node(slot.Child))
-			out.Revision += child->revision();
+			out.Revision += child->revision() + m_Owner->m_DiskRevisions.value(slot.Child);
 	}
 	QString reason;
 	if (node->kind() != NLMTLDOC::NodeMultiSub && !doc->canEdit(node->id(), &reason))
@@ -1960,6 +1960,15 @@ QVector<SLoadMessage> CDocumentBindingDocument::loadMessages() const
 			continue;
 		particleFiles.insert(system.Found.File);
 		particles += particleView(system).Messages;
+		// (a file changed on disk that was not read again)
+		if (!system.Stale.isEmpty())
+		{
+			SLoadMessage message;
+			message.Level = ProblemWarning;
+			message.Text = QString("'%1' %2: the view keeps the particle system it read last until the file is back and loads.")
+			                   .arg(NLMTLDOC::pathInText(system.Found.File), system.Stale);
+			particles.append(message);
+		}
 	}
 	for (int level = ProblemError; level >= ProblemInformation; --level)
 	{
@@ -2126,6 +2135,196 @@ std::vector<SPreviewParticleSystem> CDocumentBindingDocument::previewParticles()
 	return systems;
 }
 
+namespace {
+
+/// A path as the system compares paths
+QString dependencyKey(const QString &path)
+{
+	const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
+#ifdef Q_OS_WIN
+	return clean.toLower();
+#else
+	return clean;
+#endif
+}
+
+} // namespace
+
+QStringList CDocumentBindingDocument::materialTextureFiles(NLMTLDOC::TNodeId id) const
+{
+	QStringList files;
+	const NLMTLDOC::CMaterialNode *node = m_Document ? m_Document->node(id) : nullptr;
+	if (!node || (node->kind() != NLMTLDOC::NodeNel && node->kind() != NLMTLDOC::NodeStandard))
+		return files;
+	const NLMTL::CMaterialParams &params = node->params();
+	for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
+	{
+		const NLMTL::CTextureSlot &slot = params.Slots[s];
+		std::vector<std::string> strings;
+		if (slot.Kind == NLMTL::TexMapBitmap)
+			strings.push_back(slot.File);
+		else if (slot.Kind == NLMTL::TexMapMultiBitmap)
+			strings.assign(slot.MultiFiles, slot.MultiFiles + NLMTL::NumMultiBitmapFiles);
+		else if (slot.Kind == NLMTL::TexMapCube)
+			strings.assign(slot.CubeFiles, slot.CubeFiles + NLMTL::NumCubeFaces);
+		for (const std::string &authored : strings)
+		{
+			if (authored.empty())
+				continue;
+			const NLPIPELINE::CAssetPathResult found = m_Document->resolveTexture(authored);
+			if (found.ok())
+				files << QDir::cleanPath(QString::fromUtf8(found.Path.c_str()));
+		}
+	}
+	files.removeDuplicates();
+	return files;
+}
+
+QStringList CDocumentBindingDocument::flareTextureFiles(int shape) const
+{
+	QStringList files;
+	const NL3D::CFlareShape *flare = dynamic_cast<const NL3D::CFlareShape *>((NL3D::IShape *)m_Document->shapes()[shape].Shape);
+	for (uint k = 0; flare && k < NL3D::MaxFlareNum; ++k)
+	{
+		const NL3D::CTextureFile *file = dynamic_cast<const NL3D::CTextureFile *>(flare->getTexture(k));
+		if (!file || file->getFileName().empty())
+			continue;
+		const NLPIPELINE::CAssetPathResult found = m_Document->resolveTexture(file->getFileName());
+		if (found.ok())
+			files << QDir::cleanPath(QString::fromUtf8(found.Path.c_str()));
+	}
+	return files;
+}
+
+IEditorDocument::SDependencies CDocumentBindingDocument::viewDependencies() const
+{
+	SDependencies dependencies;
+	if (!m_Document)
+		return dependencies;
+	const auto use = [&dependencies](const QString &file, const QString &what) {
+		if (!dependencies.Uses.contains(file))
+			dependencies.Files << file;
+		if (!dependencies.Uses[file].contains(what))
+			dependencies.Uses[file] << what;
+	};
+	// the texture files of every material, and of the flares
+	QHash<NLMTLDOC::TNodeId, SMaterialFiles> known;
+	for (NLMTLDOC::TNodeId id : m_Document->nodeIds())
+	{
+		SMaterialFiles files = m_MaterialFiles.value(id);
+		if (!m_MaterialFiles.contains(id) || files.Revision != m_Document->node(id)->revision())
+		{
+			files.Revision = m_Document->node(id)->revision();
+			files.Files = materialTextureFiles(id);
+		}
+		known.insert(id, files);
+		for (const QString &file : files.Files)
+			use(file, QString("a texture of '%1'").arg(m_Document->node(id)->name()));
+	}
+	m_MaterialFiles.swap(known);
+	for (size_t s = 0; s < m_Document->shapes().size(); ++s)
+		for (const QString &file : flareTextureFiles((int)s))
+			use(file, QString("a texture of the flare '%1'").arg(m_Document->shapes()[s].Name));
+	// the particle systems and the texture files of their particles
+	for (const NLMTLDOC::SDocParticleSystem &system : m_Document->particleSystems())
+	{
+		if (system.Found.File.isEmpty())
+			continue;
+		const NLMTLDOC::SSceneNode *node = m_Document->sceneNode((NLMTLDOC::TSceneNodeId)system.SceneNode);
+		use(system.Found.File, QString("the particle system of '%1'").arg(node ? node->Name : QString()));
+		if (!system.Found.Shape)
+			continue;
+		for (const QString &file : particleView(system).TextureFiles)
+			use(QDir::cleanPath(file), QString("a texture of the particle system '%1'").arg(QFileInfo(system.Found.File).fileName()));
+	}
+	return dependencies;
+}
+
+QStringList CDocumentBindingDocument::dependenciesChanged(const QStringList &changed, const QStringList &vanished)
+{
+	QStringList said;
+	if (!m_Document)
+		return said;
+	QSet<QString> keys;
+	for (const QString &file : changed + vanished)
+		keys.insert(dependencyKey(file));
+	const auto reads = [&keys](const QStringList &files) {
+		for (const QString &file : files)
+			if (keys.contains(dependencyKey(file)))
+				return true;
+		return false;
+	};
+	// the path rules list the folders again: a file gone, or there again
+	if (m_Session)
+		m_Session->forgetListings();
+	// the particle systems: a file read again; a system whose textures changed made again for the view (a system whose file is
+	// gone or does not load stays as it was read)
+	bool particles = m_Document->rereadParticleSystems(changed + vanished, said);
+	for (std::map<QString, SParticleView>::iterator it = m_ParticleViews.begin(); it != m_ParticleViews.end();)
+	{
+		if (reads(it->second.TextureFiles))
+		{
+			it = m_ParticleViews.erase(it);
+			particles = true;
+		}
+		else
+		{
+			++it;
+		}
+	}
+	// the materials that read one of the files, by the files they read before and now (a file gone, one found again): their
+	// problems found again, their samples drawn again, the view's material built again
+	const std::vector<NLMTLDOC::TNodeId> problems = m_Document->refreshTextureProblems();
+	QSet<NLMTLDOC::TNodeId> materials(problems.begin(), problems.end());
+	for (NLMTLDOC::TNodeId id : m_Document->nodeIds())
+	{
+		const QStringList now = materialTextureFiles(id);
+		if (reads(m_MaterialFiles.value(id).Files) || reads(now))
+			materials.insert(id);
+		m_MaterialFiles[id].Revision = m_Document->node(id)->revision();
+		m_MaterialFiles[id].Files = now;
+	}
+	// a water shape of such a material and a flare that reads a file are made again
+	QVector<quint32> rebuilt;
+	for (std::map<int, SWaterView>::iterator it = m_Water.begin(); it != m_Water.end();)
+	{
+		if (materials.contains(m_Document->waterMaterial(it->first)))
+		{
+			rebuilt << (quint32)it->first + 1;
+			it = m_Water.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+	for (std::map<int, SFlareView>::iterator it = m_Flares.begin(); it != m_Flares.end();)
+	{
+		if (reads(flareTextureFiles(it->first)))
+		{
+			rebuilt << (quint32)it->first + 1;
+			it = m_Flares.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+	for (NLMTLDOC::TNodeId id : materials)
+	{
+		++m_DiskRevisions[id];
+		emit m_List->materialChanged((TMaterialId)id, false);
+		std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>>::iterator target = m_Targets.find(id);
+		if (target != m_Targets.end())
+			emit target->second->stateChanged();
+	}
+	if (!rebuilt.isEmpty())
+		emit nodesRebuilt(rebuilt);
+	if (particles)
+		emit particlesChanged();
+	return said;
+}
+
 NL3D::CAnimation *CDocumentBindingDocument::buildNodeAnimation(quint32 node) const
 {
 	// the node ids of previewNodes are the shape indices + 1
@@ -2241,6 +2440,7 @@ void CDocumentBindingDocument::onReverted()
 	m_Water.clear();
 	m_Flares.clear();
 	m_ParticleViews.clear();
+	m_MaterialFiles.clear();
 	m_List->forgetUses();
 	++m_ContentRevision;
 	checkDisk();

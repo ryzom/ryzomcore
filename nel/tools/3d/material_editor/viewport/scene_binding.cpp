@@ -34,14 +34,25 @@
 #include <nel/misc/bitmap.h>
 #include <nel/misc/common.h>
 #include <nel/misc/debug.h>
+#include <nel/misc/path.h>
+
+#include <QFileInfo>
+
+#include <set>
 
 #include <nel/3d/animation.h>
 #include <nel/3d/animation_set.h>
 #include <nel/3d/channel_mixer.h>
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/mesh_base_instance.h>
+#include <nel/3d/flare_shape.h>
 #include <nel/3d/mesh_multi_lod_instance.h>
 #include <nel/3d/particle_system_model.h>
+#include <nel/3d/particle_system_shape.h>
+#include <nel/3d/texture_blend.h>
+#include <nel/3d/texture_bump.h>
+#include <nel/3d/texture_cube.h>
+#include <nel/3d/texture_grouped.h>
 #include <nel/3d/texture_mem.h>
 #include <nel/3d/transform_shape.h>
 #include <nel/3d/water_shape.h>
@@ -218,6 +229,7 @@ void CSceneBinding::setDocument(IEditorDocument *document)
 		connect(document, &IEditorDocument::nodesRebuilt, this, &CSceneBinding::onNodesRebuilt);
 		connect(document, &IEditorDocument::zonesChanged, this, &CSceneBinding::onZonesChanged);
 		connect(document, &IEditorDocument::helpersChanged, this, &CSceneBinding::refreshHelpers);
+		connect(document, &IEditorDocument::particlesChanged, this, &CSceneBinding::onParticlesChanged);
 		connect(document, &IEditorDocument::contentReplaced, this, &CSceneBinding::load);
 		connect(document, &IEditorDocument::animationsChanged, this, [this]() {
 			// taken again from the document, which read them again
@@ -362,6 +374,135 @@ void CSceneBinding::applyParticleVisibility(quint32 node)
 	if (entry.Instance)
 		m_Core->removeInstance(entry.Instance);
 	entry.Instance = drawn ? m_Core->addInstance(entry.Source.Shape, entry.Source.Matrix) : 0;
+}
+
+void CSceneBinding::onParticlesChanged()
+{
+	if (!m_Document)
+		return;
+	// the instances go and come back with the systems as they are now; the eyes and the filter stay
+	for (std::map<quint32, SParticleInstance>::iterator it = m_Particles.begin(); it != m_Particles.end(); ++it)
+		m_Core->removeInstance(it->second.Instance);
+	m_Particles.clear();
+	addParticles();
+}
+
+namespace {
+
+/// The key of a texture file as the view's textures name it (CPreviewTextureFile::getShareName)
+std::string textureFileKey(const std::string &path)
+{
+	return NLMISC::toLowerAscii(NLMISC::CPath::standardizePath(path, false));
+}
+
+/// The textures of files a texture is made of: itself, the faces of a cube, the parts of a blend, the textures of an animated
+/// group, the height map of a bump texture
+void collectTextureFiles(NL3D::ITexture *texture, std::map<std::string, NLMISC::CSmartPtr<NL3D::ITexture>> &found)
+{
+	if (!texture)
+		return;
+	if (CPreviewTextureFile *file = dynamic_cast<CPreviewTextureFile *>(texture))
+	{
+		if (!file->path().empty())
+			found.insert(std::make_pair(textureFileKey(file->path()), NLMISC::CSmartPtr<NL3D::ITexture>(file)));
+	}
+	else if (NL3D::CTextureCube *cube = dynamic_cast<NL3D::CTextureCube *>(texture))
+	{
+		for (uint face = 0; face < 6; ++face)
+			collectTextureFiles(cube->getTexture((NL3D::CTextureCube::TFace)face), found);
+	}
+	else if (NL3D::CTextureBlend *blend = dynamic_cast<NL3D::CTextureBlend *>(texture))
+	{
+		for (uint k = 0; k < 2; ++k)
+			collectTextureFiles(blend->getBlendtexture(k), found);
+	}
+	else if (NL3D::CTextureGrouped *group = dynamic_cast<NL3D::CTextureGrouped *>(texture))
+	{
+		std::vector<NLMISC::CSmartPtr<NL3D::ITexture>> parts(group->getNbTextures());
+		if (!parts.empty())
+			group->getTextures(&parts[0]);
+		for (const NLMISC::CSmartPtr<NL3D::ITexture> &part : parts)
+			collectTextureFiles(part, found);
+	}
+	else if (NL3D::CTextureBump *bump = dynamic_cast<NL3D::CTextureBump *>(texture))
+	{
+		collectTextureFiles(bump->getHeightMap(), found);
+	}
+}
+
+void collectMaterialTextureFiles(const NL3D::CMaterial &material, std::map<std::string, NLMISC::CSmartPtr<NL3D::ITexture>> &found)
+{
+	for (uint stage = 0; stage < NL3D::IDRV_MAT_MAXTEXTURES; ++stage)
+		collectTextureFiles(material.getTexture((uint8)stage), found);
+}
+
+} // namespace
+
+void CSceneBinding::reloadTextures(const QStringList &files)
+{
+	// (the .ps file of a particle system is no texture: its system is made again from the document)
+	std::set<std::string> systems;
+	for (std::map<quint32, SParticleInstance>::const_iterator it = m_Particles.begin(); it != m_Particles.end(); ++it)
+		systems.insert(textureFileKey(it->second.Source.File.toUtf8().constData()));
+	std::set<std::string> wanted;
+	for (const QString &file : files)
+	{
+		const std::string key = textureFileKey(file.toUtf8().constData());
+		if (QFileInfo(file).isFile() && !systems.count(key))
+			wanted.insert(key);
+	}
+	if (!wanted.empty())
+	{
+		// a texture of each file as the view has it (with the settings its material or particle gave it), else one made for the
+		// file: the driver reads the file again into the texture they all share by their name
+		std::map<std::string, NLMISC::CSmartPtr<NL3D::ITexture>> found;
+		for (const QMap<TMaterialId, NL3D::CMaterial> *built : { &m_Built, &m_BuiltLightmap })
+			for (QMap<TMaterialId, NL3D::CMaterial>::const_iterator it = built->constBegin(); it != built->constEnd(); ++it)
+				collectMaterialTextureFiles(it.value(), found);
+		for (uint32 id : m_Core->instanceIds())
+		{
+			if (NL3D::CMeshBaseInstance *mesh = meshInstance(id))
+			{
+				for (const NL3D::CMaterial &material : mesh->Materials)
+					collectMaterialTextureFiles(material, found);
+			}
+			NL3D::IShape *shape = m_Core->shape(id);
+			if (NL3D::CParticleSystemShape *particles = dynamic_cast<NL3D::CParticleSystemShape *>(shape))
+			{
+				for (uint k = 0; k < particles->getNumCachedTextures(); ++k)
+					collectTextureFiles(particles->getCachedTexture(k), found);
+			}
+			else if (NL3D::CWaterShape *water = dynamic_cast<NL3D::CWaterShape *>(shape))
+			{
+				for (uint k = 0; k < 2; ++k)
+				{
+					collectTextureFiles(water->getEnvMap(k), found);
+					collectTextureFiles(water->getHeightMap(k), found);
+				}
+				collectTextureFiles(water->getColorMap(), found);
+			}
+			else if (NL3D::CFlareShape *flare = dynamic_cast<NL3D::CFlareShape *>(shape))
+			{
+				for (uint k = 0; k < NL3D::MaxFlareNum; ++k)
+					collectTextureFiles(flare->getTexture(k), found);
+			}
+		}
+		for (const QString &file : files)
+		{
+			const std::string key = textureFileKey(file.toUtf8().constData());
+			if (!wanted.count(key))
+				continue;
+			std::map<std::string, NLMISC::CSmartPtr<NL3D::ITexture>>::const_iterator texture = found.find(key);
+			NLMISC::CSmartPtr<NL3D::ITexture> reloaded = texture != found.end() ? texture->second : NLMISC::CSmartPtr<NL3D::ITexture>(new CPreviewTextureFile(file.toUtf8().constData()));
+			m_Core->reloadTexture(*reloaded);
+			++m_TextureReloads;
+			wanted.erase(key);
+		}
+	}
+	// the stand-ins of the Textures switch keep what they read of the textures (their sizes, their alpha): made again
+	m_TextureModes.clear();
+	if (m_ShownTextures != TexturesShown)
+		reassignAll();
 }
 
 std::vector<quint32> CSceneBinding::particleNodes() const

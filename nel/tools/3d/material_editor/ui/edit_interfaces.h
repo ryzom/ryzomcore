@@ -32,6 +32,7 @@
 
 #include <QHash>
 #include <QList>
+#include <QMap>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -805,6 +806,30 @@ public:
 	/// The particle systems the view draws, those whose files are found and read (a system the view draws none of has the
 	/// problem mark of its marker, and its Export line says why). None by default.
 	virtual std::vector<SPreviewParticleSystem> previewParticles() const { return std::vector<SPreviewParticleSystem>(); }
+	/// What the files the view reads besides the model are to the model, for the watch of them on disk (ui/dependency_watcher.h).
+	struct SDependencies
+	{
+		/// Every file, absolute.
+		QStringList Files;
+		/// What each is, in words ("a texture of 'Rock'", "the particle system of 'Splash'"), by the file as Files has it.
+		QMap<QString, QStringList> Uses;
+	};
+	/// The files the view reads besides the model: the texture files of every material as the path rules find them (every
+	/// texture set of a multi bitmap, the faces of a cube), of the flares, the .ps files of the particle systems and the
+	/// texture files of their particles. None by default.
+	virtual SDependencies viewDependencies() const { return SDependencies(); }
+	/// Files of viewDependencies changed on disk (changed: written, replaced or there again; vanished: gone): what reads them
+	/// reads them again, so that the view, the samples, the panels and the Messages tab follow (a material whose textures
+	/// name one is told as changed, IMaterialList::materialChanged without shapes to build, its problems found again; a
+	/// particle system reads its file again, particlesChanged; a flare is built again, nodesRebuilt). Nothing of the model
+	/// changes and no undo step is made. Returns the files the view could not take, whose particle system stays as it was read
+	/// last, a line each ("'<file>' does not load (...)", "'<file>' is no longer on disk"). Nothing by default.
+	virtual QStringList dependenciesChanged(const QStringList &changed, const QStringList &vanished)
+	{
+		Q_UNUSED(changed);
+		Q_UNUSED(vanished);
+		return QStringList();
+	}
 	/// The files of their alpha-test textures by the names the shapes give them; missing: those not found.
 	virtual std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const
 	{
@@ -885,6 +910,8 @@ signals:
 	/// The markers of the nodes (previewHelpers) are others: an edit of the properties or the names of the nodes changed
 	/// what a name of a LOD list, of a bone scale reference or of a radial pivot finds.
 	void helpersChanged();
+	/// The particle systems the view draws (previewParticles) are others: a file they read changed on disk.
+	void particlesChanged();
 };
 
 /**

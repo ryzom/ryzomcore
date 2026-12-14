@@ -120,6 +120,9 @@ struct SDocParticleSystem
 	SParticleFileLookup Found;
 	/// Increases whenever the file is read again.
 	uint32 Revision = 0;
+	/// Why the file changed on disk was not read again ("is no longer on disk", "does not load (...)"), while the shape is the one
+	/// read last; empty when the shape is the file as it is.
+	QString Stale;
 };
 
 /// Reads the shape of a .ps file: false with the reason (the file cannot be opened, the reader's error, a shape of

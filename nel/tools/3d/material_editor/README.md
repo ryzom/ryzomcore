@@ -22,7 +22,7 @@ Material script. The panels and the view work on the interfaces of
 | `app_log.*` | the log file in the editor's per-user folder (`doc/user_folders.h`) |
 | `script_runner.*` | `--script`: commands on the real window without showing it |
 | `doc/` | the documents: `CSession` (open files, project paths, the probe), `CDocument` (material tree, shapes, undo stack, saving), the backends `CMaxBackend` (`.max` through the shape exporter's code, with its check of the values of the NeL materials on, `SSceneBuildOptions::CheckMaterialValues`: a material whose stored values NeL would stop on, such as an item outside its list, is built as the default material and marked with the value and the remedy, where the exporters stop; a NeL Material whose blocks do not match the definition the file stores is not read, built as the default material, shown without values and marked, and the exporters write no file of a node with it) and `CAssimpBackend` (generic models and their sidecar, `sidecar.*`), the probe child (`probe.*`), the water preview (`water_preview.*`), the build workspace (`workspace.*`) and its panoply (`panoply.*`), the export tools run as child processes (`export_tools.*`: `CToolJob`), what an export of a file runs (`scene_export.*`), the files a glTF names besides itself and its copy under another name (`gltf_files.*`); library `nl_material_editor_doc` |
-| `ui/` | `CMainWindow` (the menus, the start page, File > Open and Open Recent, drops), `CPanelFrame`, the Scene panel (`CScenePanel`, `CSceneTreeView`, `CSceneTreeModel`), the Materials panel (`CMaterialsPanel`, `CSampleGridView`, `CSampleSlotDelegate`, `CMaterialListModel`), the Node page (`CNodePage`: the NeL properties of the selected nodes, the other page of the panel at the right), the Material panel (`CMaterialPanel`, `CMaterialRollouts`), the Multi/Sub-Object panel (`CMultiSubPanel`), the samples (`CSampleCache`), the scene in the window (`CSessionController`: opening, the selection, the assignments, saving), the binding to `doc/` (`document_binding.*`), the file types (`model_formats`), the Lighting panel (`CLightingPanel` in its `CLightingPopup`) and the lighting state it edits (`CLightingController`), the Panoply drop-down (`CPanoplySelector`), the File commands Save As glTF, Save NeL Data in Sidecar / in Model File, Export Scene and Export Scene and Lightmaps with their progress and result (`CSceneFileCommands`, `scene_file_commands.*`) |
+| `ui/` | `CMainWindow` (the menus, the start page, File > Open and Open Recent, drops), `CPanelFrame`, the Scene panel (`CScenePanel`, `CSceneTreeView`, `CSceneTreeModel`), the Materials panel (`CMaterialsPanel`, `CSampleGridView`, `CSampleSlotDelegate`, `CMaterialListModel`), the Node page (`CNodePage`: the NeL properties of the selected nodes, the other page of the panel at the right), the Material panel (`CMaterialPanel`, `CMaterialRollouts`), the Multi/Sub-Object panel (`CMultiSubPanel`), the samples (`CSampleCache`), the scene in the window (`CSessionController`: opening, the selection, the assignments, saving), the binding to `doc/` (`document_binding.*`), the file types (`model_formats`), the Lighting panel (`CLightingPanel` in its `CLightingPopup`) and the lighting state it edits (`CLightingController`), the Panoply drop-down (`CPanoplySelector`), the watch of the files the view reads besides the model (`CDependencyWatcher`, `dependency_watcher.*`), the File commands Save As glTF, Save NeL Data in Sidecar / in Model File, Export Scene and Export Scene and Lightmaps with their progress and result (`CSceneFileCommands`, `scene_file_commands.*`) |
 | `ui/edit_interfaces.h` | what the panels and the view need from a document: `IMaterialEditTarget` (one material), `IMaterialList` (the materials, their uses and the Multi/Sub-Object slots), `IEditorScene` (the node tree, the selection, the assignments, the NeL properties and the names of the nodes), `IEditorDocument` (one model), `IDocumentSession` (the models of the session) |
 | `viewport/` | `CViewportCore` (driver, scene, camera, lights, navigation; no Qt), `CViewportWidget` (the native widget, or a hidden native window on the offscreen platform), `CHiddenWindow`, `CNavInput` (Qt input to `NL3D::CNavMouseListener`), `CSampleRenderer`, `CSceneBinding` (a document in the view, picking, the default animations, the outlined nodes), `buildPreviewMaterial` (textures from exactly the resolved files), the Textures switch (`display_modes.*`: `CCheckerTexture`, `CWhiteTexture`, `CTileStandInTexture`, `CTextureModes`), the test sphere, the lighting (`lighting.*`: the lights, their sets, the presets and how they map onto NeL), the lights of a model (`file_lights.h`: `IFileLights`; `file_lights_max.*`, `file_lights_assimp.*`), the lightmap preview (`lightmap_preview.*`: `CLightmapPreview`; `lightmap_job.*`: the calculation of one model in a thread of its own; `lightmap_source.*`: the lightmap scene of a document), the panoply colors (`panoply_view.*`: `CPanoplyView`) |
 | `viewport/nav_cube*` | the navigation cube of the view (see The view): `nav_cube.*` its 26 views and their names, how a camera is turned (`SCubeOrientation`), the turns between orientations and the cube in its box with what a point hits (`CNavCubeLayout`), without Qt; `nav_cube_control.*` its picture, the pointer on it and the animated turns (`CNavCubeControl`) |
@@ -553,6 +553,36 @@ read-back, and the three kinds of test. What each needs beyond that:
   system: a converter's glTF has the node of each (its class, its place, its rows) but not the file it names, which is in the instance
   groups the file holds; another model has none. The endpoint has `particle_systems` in `view.display` (`count`, `drawn`, `nodes`) and
   `particles` on the node of a particle system in `scene.nodes`.
+- The files the view reads besides the model are watched on disk, and what reads them takes them again when they change, while the
+  model stays open with its edits, its undo history, the camera, the selection and the eyes (`ui/dependency_watcher.h`,
+  `CSessionController::updateDependencies`, `onDependenciesChanged`; on by default, no setting). They are
+  `IEditorDocument::viewDependencies`: the texture files of every material as the path rules find them (every texture set of a multi
+  bitmap, the faces of a cube; the materials of the water shapes among them), the texture files of the flares, the `.ps` file of each
+  particle system and the texture files of its particles. The watch is the system's (`QFileSystemWatcher`: on Windows one change
+  handle per folder of the watched files, whose files it compares at each notification; a file that is gone has its folder watched
+  until it is back), so no file is polled while nothing happens; a network drive may give no notifications, and then nothing is
+  taken. A notified file is taken once it has settled: the same size and time at two checks 250 ms apart and readable, so that a file
+  being written is never taken half written and several writes in a row are one change; a file replaced by a rename (as image editors
+  save) or deleted and created again is watched again. Then (`IEditorDocument::dependenciesChanged`, `CSceneBinding::reloadTextures`):
+  the path rules list their folders again; a particle system reads its file again (`CDocument::rereadParticleSystems`) and the view
+  makes its system and its instances again, as does a system whose textures changed; the problems of the textures of every material
+  are found again (`CDocument::refreshTextureProblems`), and each material that reads a changed file is told as changed without shapes
+  to build (`IMaterialList::materialChanged`): the view builds it again, its sample is drawn again, the Material panel and the Messages
+  tab follow; a water shape of such a material and a flare that reads a file are made again (`nodesRebuilt`); the driver reads each
+  texture file that is there again into the texture it shares among every texture of its name (`CViewportCore::reloadTexture`, the
+  request to make a shared texture again), the stand-ins of the Textures switch are made again, and the panoply colors make their
+  variants again. A texture that is gone shows the magenta checks, or the file the texture folders give for its name, and its material
+  says it is not found, until it is back; a particle system whose file is gone or does not load keeps the system it read last, and the
+  Messages tab says so until the file is back and loads (`SDocParticleSystem::Stale`). The log has a line for each file, with what it is
+  to the model; the status bar says it, and a file gone or a system that does not load is an error line of the status bar (which the
+  log has too). The endpoint has the event `files_changed` (`changed`, `vanished`). The work is done when a change has
+  settled, never at a frame. Not watched: the model itself (its file is checked when the window is activated, before a save and
+  when it is shown, and a change offers to reload or overwrite it, as before), the `.max` files its XRef objects show, the tile bank
+  and the tile textures of the landscape (made at the load: Revert reads them again), the textures of the casters of the landscape
+  lighting, the masks of the panoply colors (a variant is named after their stamps: a mask changed is taken at the next change of a
+  texture or of the colors), and the shapes of mesh particles (not read). A material only the Materials panel shows is watched as
+  well. Whether the cache of the size of the textures of an animated group of particles follows a change of their size is NeL's
+  (`CTextureGrouped` keeps the size of a group by its name for the process).
 - The background color is in View > Background Color; the lights are in the Lighting panel.
 - The nodes of the scene (`CSceneBinding`): `setNodeVisible` hides a node's shapes without building
   anything again (not drawn, not picked); `flashNodes` flashes every material of the given nodes, as the
@@ -1068,7 +1098,8 @@ nl_material_editor --offscreen --root=<root> --settings=<ini> --ctrl-listen[=<na
 `no_project` and `quitting`. The events (`ctrl.events`, nel_mcp's `get_events`, a long poll with
 `wait_ms`): `load_started`, `load_progress`, `document_opened` (the scene), `document_failed`, `document_activated`,
 `document_closed`, `document_saved` (with the model's NeL metadata sidecar), `document_reloaded`, `rebuild_failed`,
-`dirty_changed`, `undo_changed`, `material_changed`, `materials_changed`, `disk_changed`, `lightmaps_finished`,
+`dirty_changed`, `undo_changed`, `material_changed`, `materials_changed`, `disk_changed`, `files_changed` (files the view reads
+besides the model changed on disk and were taken again: `changed`, `vanished`), `lightmaps_finished`,
 `landscape_lighting` (the state of the lighting of the landscape zones: off, waiting, calculating, done,
 failed, none), `landscape_lighting_finished` (its end: state, zones done and total, seconds, failures, the
 shadow textures not found),
@@ -1078,7 +1109,7 @@ shadow textures not found),
 root, graphics folder, stated), `animation_changed` (View > Play Animation or a check of View > While
 Playing: playing, and each check by its name), `program_not_started`, `export_started`, `export_progress` (one per step),
 `export_finished` (an export or the converter of a Save As), `saved_as`, `save_as_failed`, `messages_changed` (the Messages tab was replaced
-by a load or emptied by a close: the scene, the counts), `exit`, `exit_refused`, and the endpoint's own
+by a load, emptied by a close, or listed again after files the view reads changed on disk: the scene, the counts), `exit`, `exit_refused`, and the endpoint's own
 `state`. Paths are relative to the graphics folder of the project in use.
 
 ### Methods

@@ -288,6 +288,10 @@ public:
 	/// The lightmaps a material of this view's driver draws at once: Direct3D 4 (its lightmap effects
 	/// take 1 to 4), OpenGL and OpenGL 3 256 (NL3D_DRV_MAX_LIGHTMAP).
 	uint lightmapsPerMaterial() const;
+	/// Reads a texture again into the driver's texture it shares with every texture of its share name (its file changed on
+	/// disk): those that use it show the new picture at the next frame, the instances and the samples drawn with this driver.
+	/// Nothing without a driver.
+	void reloadTexture(NL3D::ITexture &texture);
 	/// Texture set (multi bitmap) 0..7 on every instance, and on the ones added later.
 	void selectTextureSet(uint index);
 	uint textureSet() const { return m_TextureSet; }

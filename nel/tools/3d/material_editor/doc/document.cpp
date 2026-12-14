@@ -30,6 +30,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 #include <QUndoStack>
 
@@ -664,6 +665,56 @@ void plainFlareTextureProblem(const NLPIPELINE::CAssetPathResult &r, const QStri
 }
 
 } // namespace
+
+bool CDocument::rereadParticleSystems(const QStringList &files, QStringList &notes)
+{
+	bool read = false;
+	QSet<QString> said;
+	for (SDocParticleSystem &system : m_ParticleSystems)
+	{
+		if (system.Found.File.isEmpty())
+			continue;
+		bool named = false;
+		for (const QString &file : files)
+			named = named || QDir::cleanPath(QDir::fromNativeSeparators(file)).compare(system.Found.File, Qt::CaseInsensitive) == 0;
+		if (!named)
+			continue;
+		NLMISC::CSmartPtr<NL3D::IShape> shape;
+		QString error;
+		if (!QFileInfo(system.Found.File).isFile())
+			error = "is no longer on disk";
+		else if (!readParticleShape(system.Found.File, shape, error))
+			error = QString("does not load (%1)").arg(error);
+		if (!error.isEmpty())
+		{
+			// (the system read last stays; once for the file however many nodes place it)
+			if (!said.contains(system.Found.File.toLower()))
+				notes << QString("'%1' %2").arg(pathInText(system.Found.File), error);
+			said.insert(system.Found.File.toLower());
+			system.Stale = error;
+			continue;
+		}
+		system.Found.Shape = shape;
+		system.Found.Problem.clear();
+		system.Stale.clear();
+		++system.Revision;
+		read = true;
+	}
+	return read;
+}
+
+std::vector<TNodeId> CDocument::refreshTextureProblems()
+{
+	std::vector<TNodeId> changed;
+	for (std::map<TNodeId, CMaterialNode>::iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
+	{
+		const std::vector<SProblem> before = it->second.problems();
+		refreshTextureProblems(it->second);
+		if (it->second.problems() != before)
+			changed.push_back(it->first);
+	}
+	return changed;
+}
 
 void CDocument::refreshTextureProblems(CMaterialNode &n)
 {
