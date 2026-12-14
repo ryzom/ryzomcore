@@ -44,6 +44,7 @@
 #include "doc_types.h"
 #include "material_node.h"
 #include "node_props.h"
+#include "particle_system.h"
 #include "scene_node.h"
 
 #include "../../nel_material/material_catalogue.h"
@@ -141,6 +142,9 @@ struct SLoadResult
 	QString ZoneBankProblem;
 	/// The meshes that cast shadows on them when they are lit (SDocZoneCaster).
 	std::vector<SDocZoneCaster> ZoneCasters;
+	/// The particle systems the nodes place (a .max file), in the order of the nodes: each with the file of the particle
+	/// folders it names and its shape, or why the view draws none.
+	std::vector<SDocParticleSystem> ParticleSystems;
 	/// The files the document depends on (the model, the sidecar even when it does not exist yet): the
 	/// document compares their stamps before it saves.
 	QStringList Files;

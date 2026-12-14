@@ -191,6 +191,14 @@ public:
 	uint lodShownOfNode(quint32 node) const;
 	/// A view node of a helper (a light, a PACS primitive: CViewportCore::helpers), not of a shape or a zone.
 	static bool isHelperNode(quint32 node) { return node >= HelperViewNodeBase && node < ZoneViewNodeBase; }
+	/// The particle systems the view has (IEditorDocument::previewParticles), by the view nodes of the helpers of their
+	/// nodes: an instance each, which NeL runs with the real time whenever the view draws it.
+	std::vector<quint32> particleNodes() const;
+	/// The instance of the particle system of a view node; 0 when it has none, or the view does not draw it (a system the view
+	/// does not draw is no instance of its scene).
+	uint32 particleInstance(quint32 node) const;
+	/// Whether the view draws the particle system of a view node: Particle Systems is shown and the eye of its node is open.
+	bool isParticleSystemDrawn(quint32 node) const;
 	/// The material drawn at every pixel of the view, row by row from the top, from one drawing;
 	/// empty without a driver.
 	std::vector<TMaterialId> pickAll();
@@ -356,6 +364,11 @@ private:
 	void applyRoleLook(const SNodeInstance &entry);
 	void stopNodeFlash();
 	void addNode(const SPreviewNode &node);
+	/// The particle systems of the document, an instance each where the instance group export places it.
+	void addParticles();
+	/// Makes the instance of a particle system or takes it out of the scene by the filter and the eye of its node: a system
+	/// shown again plays from its start (one that ended by its die condition too).
+	void applyParticleVisibility(quint32 node);
 	/// The landscape zones of the document: in the view's landscape with the document's tile bank, else as the
 	/// mesh of their patches in the checks of a texture not found. withBank: the landscape of the view takes the tile
 	/// bank of the document (a load); without it the landscape stays as it is, with the bank it has.
@@ -400,6 +413,14 @@ private:
 	CViewportCore *m_Core;
 	QPointer<IEditorDocument> m_Document;
 	std::map<quint32, SNodeInstance> m_Nodes;
+	/// A particle system in the view: what the document gave, its instance, and whether the view draws it.
+	struct SParticleInstance
+	{
+		SPreviewParticleSystem Source;
+		uint32 Instance = 0;
+		bool Drawn = false;
+	};
+	std::map<quint32, SParticleInstance> m_Particles;
 	/// The built material of each document material, before the texture set.
 	QMap<TMaterialId, NL3D::CMaterial> m_Built;
 	/// Their lightmap builds (previewLightmapMaterial), for the places of lightmapped nodes; a failed

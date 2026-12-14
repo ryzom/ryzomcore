@@ -83,6 +83,8 @@ SET(NL_MATERIAL_EDITOR_SOURCES
   viewport/nav_input.h
   viewport/panoply_view.cpp
   viewport/panoply_view.h
+  viewport/particle_preview.cpp
+  viewport/particle_preview.h
   viewport/preview_material.cpp
   viewport/preview_material.h
   viewport/sample_renderer.cpp

@@ -59,6 +59,7 @@
 #include "landscape.h"
 #include "max_writer.h"
 #include "param_diff.h"
+#include "path_text.h"
 
 #include "../../pipeline_max/max_document.h"
 #include "../../pipeline_max/stored_text.h"
@@ -1826,12 +1827,26 @@ void CMaxBackend::describeSceneNodes(std::vector<SSceneNode> &out)
 			if (s.Kind == SceneNodeParticles)
 			{
 				s.Export |= ExportParticles;
-				if (m_InstanceProblems[i] & SceneHelperParticles)
+				if (m_ParticleFiles[i].empty())
+				{
 					what << "a particle system that names no .ps file (the instance group export names its instance after the node)";
-				else if (!m_ParticleFiles[i].empty())
-					what << QString("a particle system of '%1'").arg(fromUtf8(m_ParticleFiles[i]));
+				}
 				else
-					what << "a particle system";
+				{
+					// what an instance group writes of it, the shape the game finds by its name, and the file the view shows
+					const SParticleFileLookup &found = particleLookup(m_ParticleFiles[i]);
+					QString words = QString("a particle system of '%1', which an instance group places as an instance of the shape '%2'")
+					                    .arg(fromUtf8(m_ParticleFiles[i]), fromUtf8(MAXSCENE::instanceShapeName(*node)));
+					if (found.File.isEmpty())
+						words += QString(": that file is %1").arg(found.Problem);
+					else if (!found.Problem.isEmpty())
+						words += QString(": that file is '%1', %2").arg(pathInText(found.File), found.Problem);
+					else
+						words += QString(": the view shows '%1'%2")
+						             .arg(pathInText(found.File),
+						                 found.Others.isEmpty() ? QString() : QString(" (the first of %1 files of that name in the particle folders)").arg(found.Others.size() + 1));
+					what << words;
+				}
 			}
 			if (object && (object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_BOX || object->classDesc()->classId() == PMAX_EXPORT_IDS::CLASSID_PACS_CYL))
 			{
@@ -2169,9 +2184,77 @@ void CMaxBackend::readInstances()
 		if (MAXSCENE::isParticleSystemObject(object))
 		{
 			m_InstanceMarks[i] |= SceneHelperParticles;
-			// (the instance group export names the instance of a particle system without a file after its node)
+			// (the instance group export names the instance of a particle system without a file after its node; the view draws
+			// none of a system whose file is not in the particle folders or does not read either)
 			if (!MAXSCENE::particleSystemFile(object, m_ParticleFiles[i]) || m_ParticleFiles[i].empty())
+			{
+				m_ParticleFiles[i].clear();
 				m_InstanceProblems[i] |= SceneHelperParticles;
+			}
+			else if (!particleLookup(m_ParticleFiles[i]).Problem.isEmpty())
+			{
+				m_InstanceProblems[i] |= SceneHelperParticles;
+			}
+		}
+	}
+}
+
+const SParticleFileLookup &CMaxBackend::particleLookup(const std::string &authored)
+{
+	// the same string, the same file: what the load found stays for the rebuilds of the model
+	std::map<std::string, SParticleFileLookup>::const_iterator found = m_ParticleLookups.find(authored);
+	if (found != m_ParticleLookups.end())
+		return found->second;
+	if (!m_ParticleFolders)
+		m_ParticleFolders.reset(new CParticleFiles(m_Context.Graphics));
+	return m_ParticleLookups[authored] = lookUpParticleFile(*m_ParticleFolders, authored);
+}
+
+void CMaxBackend::readParticleSystems(SLoadResult &result)
+{
+	// each particle system that names a file, where the instance group export places its instance (the matrix it decomposes
+	// into the place, the rotation and the scale of the instance); a node the editor cannot place has no marker either and
+	// says why (describeSceneNodes)
+	SCENELIB::SNodeTMCache tmCache;
+	for (size_t i = 0; i < m_SceneNodeObjects.size() && i < m_ParticleFiles.size(); ++i)
+	{
+		INode *node = m_SceneNodeObjects[i];
+		std::string at;
+		if (!node || m_ParticleFiles[i].empty() || !(m_InstanceMarks[i] & SceneHelperParticles) || !nodePlaceRead(*node, at))
+			continue;
+		SDocParticleSystem system;
+		system.SceneNode = (uint32)i + 1;
+		system.Authored = m_ParticleFiles[i];
+		system.Found = particleLookup(m_ParticleFiles[i]);
+		NLMISC::CVector scale, pos;
+		NLMISC::CQuat rot;
+		MAXSCENE::decompMatrix(scale, rot, pos, MAXSCENE::getNodeTM(node, tmCache));
+		system.Matrix.identity();
+		system.Matrix.setPos(pos);
+		system.Matrix.setRot(rot);
+		system.Matrix.scale(scale);
+		result.ParticleSystems.push_back(system);
+		// said with the load, as on its node
+		const QString name = fromUtf8(SCENELIB::nodeName(*node));
+		const QString file = fromUtf8(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)));
+		if (system.Found.File.isEmpty())
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': its particle system '%2' is %3.").arg(name, fromUtf8(system.Authored), system.Found.Problem),
+			    QString("Put %1 into one of those folders, or give the node a .ps file of this project in 3ds Max.").arg(file)));
+		else if (!system.Found.Problem.isEmpty())
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': its particle system is '%2', %3.").arg(name, pathInText(system.Found.File), system.Found.Problem),
+			    QString("Save it again from the particle editor (Object Viewer).")));
+		if (!system.Found.Others.isEmpty())
+		{
+			QStringList others;
+			for (const QString &other : system.Found.Others)
+				others << QString("'%1'").arg(pathInText(other));
+			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
+			    QString("Node '%1': several files of the particle folders are named %2: '%3' and %4. The ps process copies them into one folder of the "
+			            "game data, where one replaces the others; the view shows the first, '%3'.")
+			        .arg(name, file, pathInText(system.Found.File), others.join(", ")),
+			    QString("Keep one file named %1 below graphics/sfx.").arg(file)));
 		}
 	}
 }
@@ -2282,6 +2365,7 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 	readSkeleton();
 	readInstances();
 	describeSceneNodes(result.SceneNodes);
+	readParticleSystems(result);
 	// nodes named as parts of a skeleton in a file without the root the skeleton export starts from
 	if (!m_SkeletonRoot)
 	{
@@ -2321,10 +2405,11 @@ void CMaxBackend::readSceneNodes(SLoadResult &result, const MAXSHAPE::SSceneShap
 				        .arg(node, caption, fromUtf8(ref.Name), QString::number(ref.Named.size()))));
 		}
 	}
-	// a particle system that names no .ps file: said with the load, as on its node
+	// a particle system that names no .ps file: said with the load, as on its node (one whose file is not found or does not load is
+	// said by readParticleSystems)
 	for (size_t i = 0; i < m_InstanceProblems.size() && i < m_SceneNodeObjects.size(); ++i)
 	{
-		if ((m_InstanceProblems[i] & SceneHelperParticles) && m_SceneNodeObjects[i])
+		if ((m_InstanceProblems[i] & SceneHelperParticles) && m_ParticleFiles[i].empty() && m_SceneNodeObjects[i])
 			result.Messages.push_back(SProblem(SeverityWarning, ProblemLoad,
 			    QString("Node '%1': its particle system names no .ps file, so the instance group export names its instance after the node: give it "
 			            "its .ps file in 3ds Max.")
@@ -2513,6 +2598,8 @@ bool CMaxBackend::load(const SLoadContext &context, SLoadResult &result)
 	m_OverChecks.clear();
 	m_DirectoriesChecked = false;
 	m_DirectoriesError.clear();
+	m_ParticleFolders.reset();
+	m_ParticleLookups.clear();
 	m_Context = context;
 	result = SLoadResult();
 	result.Files << context.Path;

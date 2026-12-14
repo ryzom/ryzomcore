@@ -1111,6 +1111,146 @@ TEST_F(CUTMtledDocMaxCorpus, TheInstancesAreThoseOfTheInstanceGroupExport)
 	session.close(doc);
 }
 
+// The particle systems at the foot and at the top of a waterfall of the jungle: each node names its .ps file, which the editor finds by
+// its name in the particle folders of the project (the folders below sfx that hold .ps files, which the instance group tool is given
+// too) and reads; the Export line of the node says what an instance group writes of it (an instance of the shape the file name is) and
+// which file the view shows; each is placed where the instance group export places its instance (the place of its marker)
+TEST_F(CUTMtledDocMaxCorpus, TheParticleSystemsOfAWaterfallAreFoundInTheParticleFolders)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, CORPUS_WATERFALL);
+	ASSERT_TRUE(doc);
+	const CMaxBackend *backend = dynamic_cast<const CMaxBackend *>(doc->backend());
+	ASSERT_TRUE(backend);
+	const std::vector<SDocParticleSystem> &systems = doc->particleSystems();
+	ASSERT_FALSE(systems.empty());
+	std::set<QString> files;
+	uint marked = 0;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+		marked += (doc->sceneNode(id)->Helpers & SceneHelperParticles) ? 1 : 0;
+	EXPECT_EQ(marked, (uint)systems.size()) << "every particle system of the file names a file, and is placed";
+	for (const SDocParticleSystem &system : systems)
+	{
+		const SSceneNode *n = doc->sceneNode((TSceneNodeId)system.SceneNode);
+		ASSERT_TRUE(n);
+		EXPECT_EQ(SceneNodeParticles, n->Kind) << toUtf8(n->Name);
+		EXPECT_NE(0u, n->Export & ExportParticles);
+		EXPECT_EQ(0u, n->HelperProblems & SceneHelperParticles) << toUtf8(n->Name);
+		// the file of the particle folders of its name, read
+		const QFileInfo found(system.Found.File);
+		EXPECT_TRUE(found.isFile()) << toUtf8(system.Found.File);
+		EXPECT_TRUE(system.Found.File.startsWith(QString::fromStdString(m_Graphics) + "sfx/", Qt::CaseInsensitive)) << toUtf8(system.Found.File);
+		EXPECT_EQ(QString::fromStdString(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false))).toLower(), found.fileName().toLower());
+		EXPECT_TRUE(system.Found.Problem.isEmpty()) << toUtf8(system.Found.Problem);
+		EXPECT_TRUE(system.Found.Others.isEmpty());
+		EXPECT_TRUE(dynamic_cast<NL3D::CParticleSystemShape *>((NL3D::IShape *)system.Found.Shape) != nullptr);
+		files.insert(found.fileName().toLower());
+		// the Export line: the instance an instance group writes of it, and the file the view shows
+		const QString shapeName = QString::fromStdString(NLMISC::CFile::getFilename(NLMISC::CPath::standardizePath(system.Authored, false)));
+		EXPECT_TRUE(n->ExportText.contains(QString("a particle system of '%1', which an instance group places as an instance of the shape '%2'")
+		        .arg(QString::fromStdString(system.Authored), shapeName)))
+		    << toUtf8(n->ExportText);
+		EXPECT_TRUE(n->ExportText.contains(QString("the view shows '%1'").arg(pathInText(system.Found.File)))) << toUtf8(n->ExportText);
+		// where the export places it: the place of its marker
+		bool placed = false;
+		for (const SSceneHelper &helper : backend->sceneHelpers())
+		{
+			if (helper.Kind != SceneHelperParticles || helper.Node != system.SceneNode)
+				continue;
+			placed = true;
+			EXPECT_LT((system.Matrix.getPos() - helper.Position).norm(), 0.001f);
+		}
+		EXPECT_TRUE(placed);
+	}
+	EXPECT_EQ(1u, files.count("ju_waterfall_base.ps")) << "the splash at the foot of the waterfall";
+	EXPECT_EQ(1u, files.count("ju_waterfall_source.ps"));
+	session.close(doc);
+}
+
+// A particle system whose file is in none of the particle folders: the view draws none of it, which its Export line says with where the
+// file was looked for, its marker has the problem mark, and the load says it with the remedy; and one whose file does not load (the
+// reader's error), and a name two files of the particle folders have (the view shows the first by the order of the folders, and the
+// load says which), in a project of their own
+TEST_F(CUTMtledDocMaxCorpus, AParticleSystemNotFoundOrNotLoadedIsAProblemOfItsNode)
+{
+	const char *table = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	CScratchProject project("doc_max_ps_files");
+	const std::string candle = m_Graphics + "sfx/buildings/fy_candle_flame.ps";
+	ASSERT_TRUE(NLMISC::CFile::fileExists(candle));
+	project.write("sfx/aaa/twice.ps", fileText(candle));
+	project.write("sfx/bbb/twice.ps", fileText(candle));
+	project.write("sfx/aaa/broken.ps", "this is no particle system");
+	const char *names[] = { "R:\\graphics\\sfx\\buildings\\no_such_system.ps", "R:\\graphics\\sfx\\broken.ps", "W:\\database\\sfx\\TWICE.ps" };
+	for (uint k = 0; k < 3; ++k)
+	{
+		const std::string copy = project.graphics() + NLMISC::toString("/stuff/table_%u.max", k);
+		{
+			PIPELINE::MAX::CMaxDocument file;
+			std::string err;
+			ASSERT_TRUE(file.load(m_Graphics + table, err)) << err;
+			PIPELINE::MAX::BUILTIN::CNelParticleSystem *object = nullptr;
+			PIPELINE::MAX::CSceneClassContainer *container = file.scene()->container();
+			for (uint32 i = 0; i < container->storageObjectCount() && !object; ++i)
+				object = dynamic_cast<PIPELINE::MAX::BUILTIN::CNelParticleSystem *>(container->getByStorageIndex(i));
+			ASSERT_TRUE(object);
+			ASSERT_TRUE(object->setFileName(names[k], err)) << err;
+			NLMISC::CFile::createDirectoryTree(NLMISC::CFile::getPath(copy));
+			ASSERT_TRUE(file.saveCopy(copy, err)) << err;
+		}
+		CSession session;
+		ASSERT_TRUE(project.initSession(session));
+		CDocument *doc = session.open(QString::fromStdString(copy), OpenBlocking);
+		ASSERT_TRUE(doc && doc->isLoaded()) << (doc ? doc->lastMessage().toStdString() : std::string());
+		ASSERT_EQ(1u, doc->particleSystems().size());
+		const SDocParticleSystem &system = doc->particleSystems()[0];
+		const SSceneNode *n = doc->sceneNode((TSceneNodeId)system.SceneNode);
+		ASSERT_TRUE(n);
+		EXPECT_EQ(names[k], system.Authored);
+		QStringList said;
+		for (const SProblem &message : doc->messages())
+			if (message.Text.startsWith(QString("Node '%1': ").arg(n->Name)))
+				said << message.Text + " " + message.Remedy;
+		if (k == 0)
+		{
+			EXPECT_TRUE(system.Found.File.isEmpty());
+			EXPECT_TRUE(!system.Found.Shape);
+			EXPECT_NE(0u, n->HelperProblems & SceneHelperParticles) << "the problem mark";
+			EXPECT_TRUE(n->ExportText.contains(QString("that file is in none of the 2 folders below '%1' that hold .ps files, so the view draws none")
+			        .arg(pathInText(QString::fromStdString(project.graphics()) + "/sfx"))))
+			    << toUtf8(n->ExportText);
+			ASSERT_EQ(1, said.size()) << toUtf8(said.join("\n"));
+			EXPECT_TRUE(said[0].contains("its particle system 'R:\\graphics\\sfx\\buildings\\no_such_system.ps' is in none of the 2 folders below"));
+			EXPECT_TRUE(said[0].contains("Put no_such_system.ps into one of those folders")) << toUtf8(said[0]);
+		}
+		else if (k == 1)
+		{
+			EXPECT_TRUE(system.Found.File.endsWith("sfx/aaa/broken.ps")) << toUtf8(system.Found.File);
+			EXPECT_TRUE(!system.Found.Shape);
+			EXPECT_TRUE(system.Found.Problem.startsWith("which does not load (")) << toUtf8(system.Found.Problem);
+			EXPECT_NE(0u, n->HelperProblems & SceneHelperParticles) << "the problem mark";
+			EXPECT_TRUE(n->ExportText.contains(QString("that file is '%1', which does not load (").arg(pathInText(system.Found.File)))) << toUtf8(n->ExportText);
+			ASSERT_EQ(1, said.size()) << toUtf8(said.join("\n"));
+			EXPECT_TRUE(said[0].contains("Save it again from the particle editor")) << toUtf8(said[0]);
+		}
+		else
+		{
+			// the first by the order of the folders, the case of the letters aside; the other named
+			EXPECT_TRUE(system.Found.File.endsWith("sfx/aaa/twice.ps")) << toUtf8(system.Found.File);
+			ASSERT_EQ(1, system.Found.Others.size());
+			EXPECT_TRUE(system.Found.Others[0].endsWith("sfx/bbb/twice.ps")) << toUtf8(system.Found.Others[0]);
+			EXPECT_TRUE(system.Found.Problem.isEmpty());
+			EXPECT_TRUE(system.Found.Shape);
+			EXPECT_EQ(0u, n->HelperProblems & SceneHelperParticles);
+			EXPECT_TRUE(n->ExportText.contains("(the first of 2 files of that name in the particle folders)")) << toUtf8(n->ExportText);
+			ASSERT_EQ(1, said.size()) << toUtf8(said.join("\n"));
+			EXPECT_TRUE(said[0].contains("several files of the particle folders are named TWICE.ps")) << toUtf8(said[0]);
+			EXPECT_TRUE(said[0].contains(QString("the view shows the first, '%1'").arg(pathInText(system.Found.File)))) << toUtf8(said[0]);
+		}
+		session.close(doc);
+	}
+}
+
 // Every particle system of the graphics folder reads, its system is made as NeL makes the system of an instance, and every texture file
 // its particles hold is replaced by the one given for it: a shape made from the system again holds the replacements alone, which the
 // system NeL makes of that shape reads back (the view gives exactly the files of the project's path rules this way)

@@ -424,6 +424,15 @@ private:
 	std::vector<uint32> m_InstanceMarks;
 	std::vector<uint32> m_InstanceProblems;
 	std::vector<std::string> m_ParticleFiles;
+	/// The particle folders of the project, listed at the first particle system a load meets, and what was found of each file
+	/// a particle system names, by the string the file stores (particleLookup): a particle system the view draws none of has
+	/// the problem mark too.
+	std::unique_ptr<CParticleFiles> m_ParticleFolders;
+	std::map<std::string, SParticleFileLookup> m_ParticleLookups;
+	const SParticleFileLookup &particleLookup(const std::string &authored);
+	/// The particle systems of the nodes (the load, after readInstances): their files, their shapes and where the instance
+	/// group export places them.
+	void readParticleSystems(SLoadResult &result);
 	/// Every reference by name the nodes hold, as the file stores them (NLSCENEPROPS::nodeNameReferences; node indices are
 	/// ids - 1).
 	void nodeNameReferences(std::vector<NLSCENEPROPS::SNodeNameReference> &refs) const;

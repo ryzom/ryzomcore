@@ -1822,15 +1822,17 @@ void CMainWindow::setShowCounts(const std::vector<uint> &counts, const std::vect
 			m_ShowActions[i]->setToolTip(QString("%1. The open file has none.").arg(toolTip));
 			continue;
 		}
-		// (and how many of them hold a name that names no node, or several, or are a particle system that names no file: each
+		// (and how many of them hold a name that names no node, or several, or are a particle system the view draws none of: each
 		// has the problem mark)
 		const uint wrong = (size_t)i < unresolved.size() ? unresolved[i] : 0;
 		const bool files = i == ShowParticles;
 		QString counted = QString::number(count);
 		if (hidden != 0)
 			counted += QString(", %1 hidden in the file").arg(hidden);
-		if (wrong != 0)
-			counted += QString(", %1 %2 no %3").arg(wrong).arg(wrong == 1 ? QString("names") : QString("name"), files ? QString(".ps file") : QString("node"));
+		if (wrong != 0 && files)
+			counted += QString(", %1 not drawn").arg(wrong);
+		else if (wrong != 0)
+			counted += QString(", %1 %2 no node").arg(wrong).arg(wrong == 1 ? QString("names") : QString("name"));
 		m_ShowActions[i]->setText(QString("%1\t(%2)").arg(text, counted));
 		QString tip = hidden == 0 ? toolTip
 		                          : QString("%1. %2 of these %3 %4 hidden in the file and %5 hidden in the view: the eye of a node in the Scene "
@@ -1840,10 +1842,11 @@ void CMainWindow::setShowCounts(const std::vector<uint> &counts, const std::vect
 		                                .arg(count)
 		                                .arg(hidden == 1 ? QString("is") : QString("are"), hidden == 1 ? QString("starts") : QString("start"));
 		if (wrong != 0 && files)
-			tip += QString("%1%2 of these %3 no .ps file: a red question mark is drawn on each, and its Export line says so.")
+			tip += QString("%1%2 of these %3 not drawn: %4 no .ps file, or %4 a file that is in none of the particle folders or does not load. A red "
+			               "question mark is drawn on each, and its Export line says which.")
 			           .arg(hidden == 0 ? QString(". ") : QString(" "))
 			           .arg(wrong)
-			           .arg(wrong == 1 ? QString("names") : QString("name"));
+			           .arg(wrong == 1 ? QString("is") : QString("are"), wrong == 1 ? QString("it names") : QString("they name"));
 		else if (wrong != 0)
 			tip += QString("%1%2 of these %3 a name that names no node of the scene, or several: a red question mark is drawn on each, and the Node "
 			               "page says which name.")

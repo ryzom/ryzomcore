@@ -237,6 +237,7 @@ public:
 	QString landscapeBankFile() const override;
 	std::vector<SPreviewCaster> zoneCasters() const override;
 	std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const override;
+	std::vector<SPreviewParticleSystem> previewParticles() const override;
 	NL3D::CAnimation *buildNodeAnimation(quint32 node) const override;
 	QString loadSummary() const override;
 	QVector<SLoadMessage> loadMessages() const override;
@@ -289,6 +290,20 @@ private:
 	};
 	mutable std::map<int, SFlareView> m_Flares;
 	NLMISC::CSmartPtr<NL3D::IShape> flareShape(int shape) const;
+	/// The view's particle system of each file the particle systems of the document read (viewport/particle_preview.h), by the
+	/// file, made again when the document reads the file again; what the view does not show of it as the game does, and the
+	/// messages of the Messages tab about it.
+	struct SParticleView
+	{
+		bool Made = false;
+		uint32 Revision = 0;
+		NLMISC::CSmartPtr<NL3D::IShape> Shape;
+		QStringList Notes;
+		QVector<SLoadMessage> Messages;
+		QStringList TextureFiles;
+	};
+	mutable std::map<QString, SParticleView> m_ParticleViews;
+	const SParticleView &particleView(const NLMTLDOC::SDocParticleSystem &system) const;
 };
 
 /**

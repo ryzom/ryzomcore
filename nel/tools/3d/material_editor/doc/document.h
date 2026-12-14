@@ -378,6 +378,9 @@ public:
 	const QString &zoneBankFile() const { return m_ZoneBankFile; }
 	/// The meshes that cast shadows on the zones when the zone lighter lights them, as the load built them.
 	const std::vector<SDocZoneCaster> &zoneCasters() const { return m_ZoneCasters; }
+	/// The particle systems the nodes place (a .max file): the file of the particle folders each names, its shape as the load
+	/// read it, or why the view draws none.
+	const std::vector<SDocParticleSystem> &particleSystems() const { return m_ParticleSystems; }
 	/// The file of each of their alpha-test textures, found as the view finds textures (the project's texture
 	/// folders); missing lists those not found ("'texture' of 'mesh'").
 	std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const;
@@ -757,6 +760,7 @@ private:
 	QString m_ZoneBankProblem;
 	QString m_ZoneBankFile;
 	std::vector<SDocZoneCaster> m_ZoneCasters;
+	std::vector<SDocParticleSystem> m_ParticleSystems;
 	TNodeId m_LastId;
 	/// The scene, as it is now and as the load or the last save had it
 	std::map<TSceneNodeId, SSceneNode> m_SceneNodes;

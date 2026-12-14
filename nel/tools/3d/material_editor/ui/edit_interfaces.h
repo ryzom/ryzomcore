@@ -481,6 +481,23 @@ struct SPreviewCaster
 	std::shared_ptr<const std::vector<uint8>> Shape;
 };
 
+/// A particle system of the model in the view (a .max file): the shape the view draws of the file its node names
+/// (viewport/particle_preview.h), where the instance group export places its instance.
+struct SPreviewParticleSystem
+{
+	/// The view node of the helpers of its node (HelperViewNodeBase plus the node): the eye of the node hides the system with
+	/// its icon.
+	quint32 ViewNode = 0;
+	quint32 Node = 0;
+	NLMISC::CSmartPtr<NL3D::IShape> Shape;
+	NLMISC::CMatrix Matrix;
+	/// The file it is read from, absolute.
+	QString File;
+	/// What the view does not show of it as the game does, a sentence each (its sounds, the wind, the files it names that are
+	/// not found).
+	QStringList Notes;
+};
+
 /**
  * The scene of an open model, for the Scene panel and the view: the node tree of the file
  * (NLMTLDOC::SSceneNode: kind, class, what the export makes of it, its material or the materials of
@@ -785,6 +802,9 @@ public:
 	virtual QString landscapeBankFile() const { return QString(); }
 	/// The meshes that cast shadows on the zones when they are lit.
 	virtual std::vector<SPreviewCaster> zoneCasters() const { return std::vector<SPreviewCaster>(); }
+	/// The particle systems the view draws, those whose files are found and read (a system the view draws none of has the
+	/// problem mark of its marker, and its Export line says why). None by default.
+	virtual std::vector<SPreviewParticleSystem> previewParticles() const { return std::vector<SPreviewParticleSystem>(); }
 	/// The files of their alpha-test textures by the names the shapes give them; missing: those not found.
 	virtual std::map<std::string, std::string> zoneCasterTextureFiles(QStringList &missing) const
 	{

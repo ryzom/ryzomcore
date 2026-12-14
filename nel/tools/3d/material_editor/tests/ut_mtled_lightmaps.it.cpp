@@ -975,6 +975,10 @@ bool openCorpus(CEditorFixture &f, const char *file, QString &error)
 		error = "no view: " + f.window()->viewport()->problem();
 		return false;
 	}
+	// (the particle systems of the file left out from the start: they run, the lights they emit light the scene while they
+	// do, and the pictures are compared pixel for pixel)
+	if (f.window()->viewportOptions().Shown & showBit(ShowParticles))
+		f.window()->showAction(ShowParticles)->trigger();
 	if (!f.open(file, error))
 		return false;
 	f.settle();

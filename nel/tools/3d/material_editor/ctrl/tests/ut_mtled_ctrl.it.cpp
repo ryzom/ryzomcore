@@ -1680,10 +1680,11 @@ TEST(MtledCtrl, SceneNodesSelectionAndAssignment)
 		ok(client, "view.display", json("{\"surface\": \"shaded\", \"textures\": \"textured\", \"outline\": true}"));
 		// what of the scene the view shows, the view filter: every shape of this model is an exported one
 		EXPECT_EQ(display.get("show").getString(), "exported") << display.toString();
-		// (the preset of what the game draws: the exported shapes and the landscape zones)
-		ASSERT_EQ(display.get("shown").size(), 2u) << display.toString();
+		// (the preset of what the game draws: the exported shapes, the particle systems and the landscape zones)
+		ASSERT_EQ(display.get("shown").size(), 3u) << display.toString();
 		EXPECT_EQ(display.get("shown").at(0).getString(), "exported");
-		EXPECT_EQ(display.get("shown").at(1).getString(), "zones");
+		EXPECT_EQ(display.get("shown").at(1).getString(), "particles");
+		EXPECT_EQ(display.get("shown").at(2).getString(), "zones");
 		ASSERT_EQ(display.get("show_categories").size(), (uint)ShowCategoryCount) << display.toString();
 		EXPECT_EQ(display.get("show_categories").at(0).get("name").getString(), "exported");
 		EXPECT_TRUE(display.get("show_categories").at(0).get("shown").getBool(false));
@@ -1980,6 +1981,56 @@ TEST(MtledCtrl, APacsPrimitiveThatIsNotDrawnHasNoHelperThroughTheEndpoint)
 		EXPECT_EQ(ok(client, "view.display").get("helpers").get("drawn_in_last_frame").getInt(0), 1);
 		EXPECT_EQ(ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(drawn[0])).set("visible", false)).get("hidden").size(), hiddenAtStart);
 		EXPECT_FALSE(f.Editor.controller()->isNodeShown((quint32)drawn[0]));
+	});
+}
+
+// The particle systems through the endpoint: scene.nodes says of a particle system the file it names, the file of the particle folders the
+// view draws and what the view does not show of it as the game does (the sound of a candle's flame); view.display counts the systems
+// the view has and draws, which the category and the eye of the node follow
+TEST(MtledCtrl, TheParticleSystemsThroughTheEndpoint)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR does not name the graphics checkout";
+	CCtrlFixture f;
+	const char *table = "stuff/fyros/decors/constructions/fy_acc_table_b.max";
+	QString error;
+	ASSERT_TRUE(f.Editor.Project.copyCorpusFile(table, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.Editor.viewReady())
+		GTEST_SKIP() << f.Editor.window()->viewport()->problem().toStdString();
+	f.run([&](CCtrlTestClient &client) {
+		ok(client, "doc.open", CJsonValue::object().set("path", std::string(table)).set("timeout_ms", 150000), 160000);
+		const CJsonValue scene = ok(client, "scene.nodes", json("{\"kind\": \"particles\"}"));
+		ASSERT_EQ(scene.get("nodes").size(), 1u) << scene.toString();
+		const CJsonValue &n = scene.get("nodes").at(0);
+		const sint64 id = n.get("id").getInt(0);
+		const CJsonValue &particles = n.get("particles");
+		EXPECT_NE(NLMISC::toLowerAscii(particles.get("names").getString()).find("fy_candle_flame.ps"), std::string::npos) << n.toString();
+		EXPECT_NE(NLMISC::toLowerAscii(particles.get("file").getString()).find("fy_candle_flame.ps"), std::string::npos) << n.toString();
+		EXPECT_EQ(particles.get("other_files").size(), 0u);
+		EXPECT_TRUE(particles.get("problem").isNull()) << n.toString();
+		EXPECT_TRUE(particles.get("in_view").getBool()) << n.toString();
+		bool sound = false;
+		for (uint k = 0; k < particles.get("notes").size(); ++k)
+			sound = sound || particles.get("notes").at(k).getString().find("the view plays none of its sound") != std::string::npos;
+		EXPECT_TRUE(sound) << n.toString();
+		EXPECT_NE(n.get("export_text").getString().find("which an instance group places as an instance of the shape"), std::string::npos) << n.toString();
+
+		const CJsonValue display = ok(client, "view.display");
+		EXPECT_EQ(display.get("particle_systems").get("count").getInt(0), 1) << display.toString();
+		EXPECT_EQ(display.get("particle_systems").get("drawn").getInt(0), 1) << display.toString();
+		ASSERT_EQ(display.get("particle_systems").get("nodes").size(), 1u);
+		EXPECT_EQ(display.get("particle_systems").get("nodes").at(0).getInt(0), id);
+		EXPECT_EQ(display.get("show_categories").at((uint)ShowParticles).get("nodes").getInt(0), 1) << display.toString();
+		EXPECT_EQ(display.get("show_categories").at((uint)ShowParticles).get("unresolved").getInt(0), 0) << display.toString();
+		EXPECT_TRUE(display.get("show_categories").at((uint)ShowParticles).get("shown").getBool()) << "shown by default";
+		// the category off, then back with the preset of what the game draws; the eye of its node hides it
+		EXPECT_EQ(ok(client, "view.display", json("{\"shown\": [\"exported\", \"zones\"]}")).get("particle_systems").get("drawn").getInt(0), 0);
+		EXPECT_EQ(ok(client, "view.display", json("{\"show\": \"exported\"}")).get("particle_systems").get("drawn").getInt(0), 1);
+		ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(id)).set("visible", false));
+		EXPECT_EQ(ok(client, "view.display").get("particle_systems").get("drawn").getInt(0), 0);
+		ok(client, "view.visibility", CJsonValue::object().set("nodes", idList(id)).set("visible", true));
+		EXPECT_EQ(ok(client, "view.display").get("particle_systems").get("drawn").getInt(0), 1);
 	});
 }
 #endif
@@ -2541,11 +2592,11 @@ TEST(MtledCtrl, AnimationKeys)
 		ok(client, "view.animation", json("{\"play\": false}"));
 		EXPECT_DOUBLE_EQ(ok(client, "view.animation", json("{\"time\": 0.5}")).get("animation").get("time").getNumber(), 0.5);
 
-		// what moves with the real time: the flares and the fades of the shadows while nothing plays, what moves by itself
-		// while the animation plays, the water as View > While Playing > Water says; the settings keep the check
+		// what moves with the real time: the flares, the fades of the shadows and the particle systems while nothing plays, what
+		// moves by itself while the animation plays, the water as View > While Playing > Water says; the settings keep the check
 		CJsonValue animation = ok(client, "view.state").get("animation");
 		EXPECT_TRUE(animation.get("water").getBool());
-		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\"]");
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\",\"particles\"]");
 		const uint64 from = nextEvent(client);
 		animation = ok(client, "view.animation", json("{\"play\": true}")).get("animation");
 		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\",\"particles\",\"water\",\"wind\",\"lightmaps\",\"trails\"]");
@@ -2559,7 +2610,7 @@ TEST(MtledCtrl, AnimationKeys)
 		animation = ok(client, "view.animation", json("{\"play\": false, \"water\": true}")).get("animation");
 		EXPECT_TRUE(animation.get("water").getBool());
 		EXPECT_FALSE(animation.get("playing").getBool());
-		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\"]");
+		EXPECT_EQ(animation.get("moving").toString(), "[\"flares\",\"shadow_fades\",\"particles\"]");
 		EXPECT_TRUE(ok(client, "app.settings").get("while_playing").get("water").getBool());
 		ok(client, "view.animation", json("{\"time\": 0.5}"));
 

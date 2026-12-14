@@ -32,6 +32,7 @@
 
 #include "ui/document_binding.h"
 #include "doc/path_text.h"
+#include "viewport/particle_preview.h"
 #include "viewport/preview_material.h"
 
 #include "doc/backend_max.h"
@@ -1227,6 +1228,14 @@ uint32 helperCategories(const NLMTLDOC::SSceneNode &node)
 	return categories;
 }
 
+/// The helpers of a node the file hides start hidden, but those of a particle system the view draws: the instance group export
+/// writes its instance whether the file hides its node or not, as an exported shape is shown either way.
+bool helpersStartHidden(const NLMTLDOC::SSceneNode &node)
+{
+	const bool drawsSystem = (node.Helpers & NLMTLDOC::SceneHelperParticles) && !(node.HelperProblems & NLMTLDOC::SceneHelperParticles);
+	return node.Hidden && !drawsSystem;
+}
+
 } // namespace
 
 uint32 CDocumentBindingScene::nodeShowCategories(quint32 node) const
@@ -1267,7 +1276,7 @@ uint32 CDocumentBindingScene::nodeStartsHiddenCategories(quint32 node) const
 			categories |= showBit(showCategoryOfRole(doc->shapes()[shape].Role));
 	}
 	// the helpers of a node the file hides start hidden too, its markers among them (previewHiddenHelpers)
-	if (n->Hidden)
+	if (helpersStartHidden(*n))
 		categories |= helperCategories(*n);
 	return categories;
 }
@@ -1817,7 +1826,7 @@ std::vector<quint32> CDocumentBindingDocument::previewHiddenHelpers() const
 	for (NLMTLDOC::TSceneNodeId id : m_Document->sceneNodeIds())
 	{
 		const NLMTLDOC::SSceneNode *node = m_Document->sceneNode(id);
-		if (node && node->Hidden && helperCategories(*node) != 0)
+		if (node && helpersStartHidden(*node) && helperCategories(*node) != 0)
 			hidden.push_back(HelperViewNodeBase + (quint32)id);
 	}
 	return hidden;
@@ -1942,12 +1951,25 @@ QVector<SLoadMessage> CDocumentBindingDocument::loadMessages() const
 		message.Node = problem.Node;
 		return message;
 	};
+	// what the view does not show of its particle systems as the game does, once for each file
+	QVector<SLoadMessage> particles;
+	QSet<QString> particleFiles;
+	for (const NLMTLDOC::SDocParticleSystem &system : m_Document->particleSystems())
+	{
+		if (!system.Found.Shape || particleFiles.contains(system.Found.File))
+			continue;
+		particleFiles.insert(system.Found.File);
+		particles += particleView(system).Messages;
+	}
 	for (int level = ProblemError; level >= ProblemInformation; --level)
 	{
-		// the model as a whole, then each material
+		// the model as a whole, its particle systems, then each material
 		for (const NLMTLDOC::SProblem &problem : m_Document->messages())
 			if (levelOf(problem) == level)
 				messages.append(messageOf(problem));
+		for (const SLoadMessage &message : particles)
+			if (message.Level == level)
+				messages.append(message);
 		for (NLMTLDOC::TNodeId id : m_Document->nodeIds())
 		{
 			const NLMTLDOC::CMaterialNode *node = m_Document->node(id);
@@ -2020,6 +2042,88 @@ NLMISC::CSmartPtr<NL3D::IShape> CDocumentBindingDocument::flareShape(int shape) 
 	view.Shape = copy;
 	view.ShapeRevision = source.Revision;
 	return view.Shape;
+}
+
+const CDocumentBindingDocument::SParticleView &CDocumentBindingDocument::particleView(const NLMTLDOC::SDocParticleSystem &system) const
+{
+	SParticleView &view = m_ParticleViews[system.Found.File];
+	if (view.Made && view.Revision == system.Revision)
+		return view;
+	view = SParticleView();
+	view.Made = true;
+	view.Revision = system.Revision;
+	if (!system.Found.Shape)
+		return view;
+	// its textures exactly as the path rules find them, the placeholder for a miss
+	const QString file = NLMTLDOC::pathInText(system.Found.File);
+	const SParticlePreview preview = buildParticlePreview(*system.Found.Shape, [this](const std::string &name, std::string &path, QString &message) {
+		const NLPIPELINE::CAssetPathResult found = m_Document->resolveTexture(name);
+		if (!found.ok())
+		{
+			message = QString::fromUtf8(found.Message.c_str());
+			return false;
+		}
+		path = found.Path;
+		return true;
+	});
+	view.Shape = preview.Shape;
+	view.TextureFiles = preview.TextureFiles;
+	// what the view does not show of it as the game does, once for the file however many nodes place it
+	const auto say = [&view, &file](TProblemLevel level, const QString &sentence) {
+		view.Notes << sentence;
+		SLoadMessage message;
+		message.Level = level;
+		message.Text = QString("Particle system '%1': %2").arg(file, sentence);
+		view.Messages.append(message);
+	};
+	if (!preview.Shape)
+	{
+		say(ProblemWarning, QString("its system does not load (%1), so the view draws none of it. Save it again from the particle editor (Object Viewer).").arg(preview.Error));
+		return view;
+	}
+	for (int k = 0; k < preview.MissingTextures.size(); ++k)
+		say(ProblemWarning, QString("its texture '%1' is not found (%2): the view shows magenta checks in its place.").arg(preview.MissingTextures[k], preview.MissingReasons[k]));
+	for (const std::string &mesh : preview.Needs.Meshes)
+		say(ProblemInformation, QString("its mesh particles draw the shape '%1', which the editor does not read (the shape process writes the shapes of meshes from "
+		                                "their .max files): NeL draws its stand-in in its place, a cube.")
+		                            .arg(QString::fromUtf8(mesh.c_str())));
+	if (preview.Needs.Sounds != 0)
+		say(ProblemInformation, QString("the view plays none of its %1: the editor has no sound.").arg(preview.Needs.Sounds == 1 ? QString("sound") : QString("%1 sounds").arg(preview.Needs.Sounds)));
+	for (const std::string &vector : preview.Needs.GlobalVectors)
+		say(ProblemInformation, QString("its forces or emitters follow the global vector '%1', which the game sets (the wind of its weather); the view sets "
+		                                "none, so it is zero.")
+		                            .arg(QString::fromUtf8(vector.c_str())));
+	for (const std::string &value : preview.Needs.GlobalValues)
+		say(ProblemInformation, QString("a user parameter of it takes the global value '%1', which the view leaves at 0.").arg(QString::fromUtf8(value.c_str())));
+	if (preview.Needs.Dies)
+		say(ProblemInformation, QString("it ends once its particles are gone (its die condition), as in the game: uncheck and check Particle Systems in Show to "
+		                                "play it again."));
+	return view;
+}
+
+std::vector<SPreviewParticleSystem> CDocumentBindingDocument::previewParticles() const
+{
+	std::vector<SPreviewParticleSystem> systems;
+	if (!m_Document)
+		return systems;
+	for (const NLMTLDOC::SDocParticleSystem &system : m_Document->particleSystems())
+	{
+		if (!system.Found.Shape)
+			continue;
+		const SParticleView &view = particleView(system);
+		if (!view.Shape)
+			continue;
+		SPreviewParticleSystem preview;
+		// under the view node of the helpers of its node, so that its eye hides the system with its icon
+		preview.ViewNode = HelperViewNodeBase + system.SceneNode;
+		preview.Node = system.SceneNode;
+		preview.Shape = view.Shape;
+		preview.Matrix = system.Matrix;
+		preview.File = system.Found.File;
+		preview.Notes = view.Notes;
+		systems.push_back(preview);
+	}
+	return systems;
 }
 
 NL3D::CAnimation *CDocumentBindingDocument::buildNodeAnimation(quint32 node) const
@@ -2136,6 +2240,7 @@ void CDocumentBindingDocument::onReverted()
 	m_Targets.clear();
 	m_Water.clear();
 	m_Flares.clear();
+	m_ParticleViews.clear();
 	m_List->forgetUses();
 	++m_ContentRevision;
 	checkDisk();

@@ -88,7 +88,7 @@ class UScene;
  * the frame lightingReport() tells which point lights the engine gave each model drawn.
  *
  * Every frame animates the scene with the real time; the kinds of animation it moves are named by
- * setAnimateFlags (a flare fades in in a still view, what moves by itself waits for Play).
+ * setAnimateFlags (a flare fades in in a still view, a particle system runs, what else moves by itself waits for Play).
  */
 class CViewportCore
 {
@@ -293,8 +293,9 @@ public:
 	uint textureSet() const { return m_TextureSet; }
 	/// The kinds of animation that move when nothing plays (NL3D::UScene::TAnimateFlag): those that answer what the
 	/// view shows rather than move by themselves, a flare that fades in as it comes into view, a shadow as its caster
-	/// comes near.
-	static constexpr uint32 StillKinds = NL3D::UScene::AnimateFlares | NL3D::UScene::AnimateShadowFades;
+	/// comes near; and the particle systems, which run whenever the view draws them, played or not, so that the splash
+	/// at the foot of a waterfall is seen with the material of the waterfall as it is edited.
+	static constexpr uint32 StillKinds = NL3D::UScene::AnimateFlares | NL3D::UScene::AnimateShadowFades | NL3D::UScene::AnimateParticles;
 	/// The kinds of animation the scene's time moves (NL3D::UScene::TAnimateFlag). Every frame animates the scene with
 	/// the real time: the kinds left out stand still, and go on from there when they are named again. StillKinds by
 	/// default; what plays sets them (CSceneBinding).

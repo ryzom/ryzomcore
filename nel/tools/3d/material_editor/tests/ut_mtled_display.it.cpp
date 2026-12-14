@@ -42,6 +42,7 @@
 #include <QUndoStack>
 
 #include "doc/document.h"
+#include "doc/particle_system.h"
 #include "doc/scene_node.h"
 #include "editor_settings.h"
 #include "integration_support.h"
@@ -78,6 +79,8 @@
 #include <nel/3d/material.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base_instance.h>
+#include <nel/3d/particle_system_model.h>
+#include <nel/3d/particle_system_shape.h>
 #include <nel/3d/texture_cube.h>
 #include <nel/3d/texture_mem.h>
 
@@ -1948,8 +1951,8 @@ TEST(CUTMtledReviewDisplay, theViewFilterShowsTheOtherShapes)
 	const NLMISC::CVector camera = window->viewport()->core().navigation().getViewMatrix().getPos();
 	window->showAction(ShowOther)->trigger();
 	EXPECT_EQ(ShowExportedOnly | showBit(ShowOther), window->viewportOptions().Shown);
-	// (the exported shapes, the landscape zones and the other shapes)
-	EXPECT_EQ(QString("Show: 3 of %1").arg((int)ShowCategoryCount), window->showButton()->text());
+	// (the exported shapes, the particle systems, the landscape zones and the other shapes)
+	EXPECT_EQ(QString("Show: 4 of %1").arg((int)ShowCategoryCount), window->showButton()->text());
 	EXPECT_EQ(window->viewportOptions().Shown, binding->shown()) << "the view follows at once";
 	EXPECT_TRUE(binding->isNodeDrawn(views[0]));
 	EXPECT_GT(panel->model()->rowsShown(), rowsExported);
@@ -2403,6 +2406,9 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheLights)
 	CSceneBinding *binding = f.controller()->scene();
 	CViewportCore &core = window->viewport()->core();
 	CScenePanel *panel = window->scenePanel();
+	// (the smokes of the smokehouse left out: the icons of the particle systems are helpers too)
+	window->showAction(ShowParticles)->trigger();
+	ASSERT_EQ(0u, window->viewportOptions().Shown & showBit(ShowParticles));
 	// the lights of the file; one of them is an Omni light of the file itself
 	std::vector<quint32> lights;
 	quint32 machine = 0;
@@ -2530,6 +2536,9 @@ TEST(CUTMtledReviewDisplay, theHelpersOfWhatTheFileHidesStartHidden)
 	CSceneBinding *binding = f.controller()->scene();
 	CViewportCore &core = window->viewport()->core();
 	CScenePanel *panel = window->scenePanel();
+	// (the fireflies of the lamp left out: the icon of a particle system is a helper too)
+	window->showAction(ShowParticles)->trigger();
+	ASSERT_EQ(0u, window->viewportOptions().Shown & showBit(ShowParticles));
 	// the light and the primitive of the lamp, both hidden in the file
 	quint32 light = 0, primitive = 0;
 	uint lights = 0, primitives = 0;
@@ -3205,7 +3214,8 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheInstancesAndTheParticleSystems)
 		if (n->Helpers & NLMTLDOC::SceneHelperInstance)
 		{
 			instances.push_back((quint32)id);
-			if (!n->Hidden)
+			// (the helpers of a node the file hides start hidden, but those of a particle system the view draws)
+			if (!n->Hidden || (n->Helpers & NLMTLDOC::SceneHelperParticles))
 				shownInstances.push_back((quint32)id);
 		}
 		if (n->Helpers & NLMTLDOC::SceneHelperParticles)
@@ -3219,7 +3229,9 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheInstancesAndTheParticleSystems)
 	    << window->showAction(ShowInstances)->text().toStdString();
 	EXPECT_TRUE(window->showAction(ShowParticles)->text().contains("(1")) << window->showAction(ShowParticles)->text().toStdString();
 
-	// not drawn until the category is checked
+	// the particle systems are shown by default, with what the game draws; the instances not until their category is checked
+	EXPECT_NE(0u, window->viewportOptions().Shown & showBit(ShowParticles));
+	window->showAction(ShowParticles)->trigger();
 	f.settle(300);
 	const QImage exported = f.frame();
 	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
@@ -3267,9 +3279,10 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheInstancesAndTheParticleSystems)
 	f.settle(300);
 	const QImage withParticles = f.frame();
 	EXPECT_TRUE(withParticles.save(QString("%1/show_particles.png").arg(reviewDisplayDir())));
-	const bool particleHidden = doc->sceneNode(particles[0])->Hidden;
-	EXPECT_EQ(particleHidden ? 0u : 1u, core.helpersDrawn().Helpers);
-	EXPECT_EQ(particleHidden ? 0u : 1u, core.helpersDrawn().Icons);
+	// (whether the file hides its node or not: the instance group export writes it either way, as an exported shape is shown)
+	EXPECT_EQ(1u, core.helpersDrawn().Helpers);
+	EXPECT_EQ(1u, core.helpersDrawn().Icons);
+	EXPECT_TRUE(f.controller()->scene()->isParticleSystemDrawn(HelperViewNodeBase + particles[0]));
 	EXPECT_EQ(0u, core.helpersDrawn().Lines);
 	for (const SViewHelper &h : core.helpers().helpers())
 	{
@@ -3284,6 +3297,149 @@ TEST(CUTMtledReviewDisplay, theViewFilterDrawsTheInstancesAndTheParticleSystems)
 	f.settle(100);
 	f.frame();
 	EXPECT_EQ(0u, core.helpersDrawn().Helpers);
+}
+
+// The particle systems of a waterfall of the jungle (the splash at its foot, the spray at its top), each read from its .ps file of the
+// particle folders of the project and an instance of NeL's particle system model in the view's scene where the instance group export
+// places it: shown by default and counted by the entry, running with the real time while nothing plays (two frames apart differ),
+// drawn while the category is checked (the frame without it differs where they are, the icons left out of both), hidden by the eye of
+// the node, picked by its icon; a picture for the review
+TEST(CUTMtledReviewDisplay, theViewRunsTheParticleSystemsOfAWaterfall)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = NLMTLCORPUS::Waterfall;
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CMainWindow *window = f.window();
+	NLMTLDOC::CDocument *doc = f.document();
+	CSceneBinding *binding = f.controller()->scene();
+	CViewportCore &core = window->viewport()->core();
+	IEditorScene *scene = f.controller()->activeScene();
+
+	const std::vector<NLMTLDOC::SDocParticleSystem> &systems = doc->particleSystems();
+	ASSERT_FALSE(systems.empty());
+	const std::vector<quint32> views = binding->particleNodes();
+	ASSERT_EQ(systems.size(), views.size()) << "every particle system of the file is in the view";
+	for (const NLMTLDOC::SDocParticleSystem &system : systems)
+	{
+		const quint32 view = HelperViewNodeBase + system.SceneNode;
+		EXPECT_TRUE(system.Found.File.startsWith(f.Project.graphics() + "/sfx/", Qt::CaseInsensitive)) << system.Found.File.toStdString();
+		ASSERT_NE(0u, binding->particleInstance(view));
+		NL3D::UInstance instance = core.instance(binding->particleInstance(view));
+		ASSERT_FALSE(instance.empty());
+		const NL3D::CParticleSystemModel *model = dynamic_cast<const NL3D::CParticleSystemModel *>(instance.getObjectPtr());
+		ASSERT_TRUE(model != nullptr) << "an instance of NeL's particle system model";
+		EXPECT_TRUE(dynamic_cast<const NL3D::CParticleSystemShape *>((const NL3D::IShape *)model->Shape) != nullptr);
+		EXPECT_LT((instance.getMatrix().getPos() - system.Matrix.getPos()).norm(), 0.001f) << "where the instance group export places it";
+		EXPECT_TRUE(binding->isParticleSystemDrawn(view)) << "shown by default";
+		EXPECT_NE(0u, scene->nodeShowCategories(system.SceneNode) & showBit(ShowParticles));
+	}
+	EXPECT_TRUE(window->showAction(ShowParticles)->text().endsWith(QString("(%1)").arg(systems.size()))) << window->showAction(ShowParticles)->text().toStdString();
+	EXPECT_FALSE(binding->isAnimationPlaying());
+
+	// the splash at the foot of the waterfall from a few metres, the icons left out (the difference is that of the systems)
+	NLMISC::CVector splash = systems[0].Matrix.getPos();
+	for (const NLMTLDOC::SDocParticleSystem &system : systems)
+		if (QFileInfo(system.Found.File).fileName().toLower() == "ju_waterfall_base.ps")
+			splash = system.Matrix.getPos();
+	{
+		const NLMISC::CVector eye = splash + NLMISC::CVector(0.f, -9.f, 4.f);
+		NLMISC::CVector j = splash - eye;
+		j.normalize();
+		NLMISC::CVector i = j ^ NLMISC::CVector::K;
+		i.normalize();
+		NLMISC::CMatrix camera;
+		camera.identity();
+		camera.setRot(i, j, i ^ j, true);
+		camera.setPos(eye);
+		core.navigation().setMatrix(camera);
+		core.navigation().setTarget(splash);
+	}
+	core.setHelpersEnabled(false);
+	f.settle(1500);
+	const QImage running = f.frame();
+	f.settle(700);
+	const QImage later = f.frame();
+	window->showAction(ShowParticles)->trigger();
+	f.settle(200);
+	for (quint32 view : views)
+		EXPECT_FALSE(binding->isParticleSystemDrawn(view));
+	const QImage without = f.frame();
+	window->showAction(ShowParticles)->trigger();
+	core.setHelpersEnabled(true);
+	f.settle(1500);
+	const QImage shown = f.frame();
+	ASSERT_FALSE(running.isNull());
+	EXPECT_TRUE(shown.save(QString("%1/particles_waterfall.png").arg(reviewDisplayDir())));
+	EXPECT_TRUE(running.save(QString("%1/particles_waterfall_no_icons.png").arg(reviewDisplayDir())));
+	EXPECT_TRUE(without.save(QString("%1/particles_waterfall_off.png").arg(reviewDisplayDir())));
+	EXPECT_GT(differingPixels(running, without), 200) << "the particle systems are drawn";
+	EXPECT_GT(differingPixels(running, later), 50) << "they run while nothing plays";
+
+	// the eye of the node hides its system with its icon
+	binding->setNodeVisible(views[0], false);
+	EXPECT_FALSE(binding->isParticleSystemDrawn(views[0]));
+	binding->setNodeVisible(views[0], true);
+	EXPECT_TRUE(binding->isParticleSystemDrawn(views[0]));
+
+	// a click on the icon selects the node
+	const SViewHelper *icon = nullptr;
+	for (const SViewHelper &h : core.helpers().helpers())
+		if (h.Kind == HelperParticles && h.ViewNode == views[0])
+			icon = &h;
+	ASSERT_TRUE(icon != nullptr);
+	f.frame();
+	float x = 0.f, y = 0.f, depth = 0.f;
+	ASSERT_TRUE(core.helpers().project(icon->Position, x, y, depth));
+	f.controller()->selectNodes(std::vector<quint32>());
+	f.controller()->clickView(QPoint((int)x, (int)y));
+	ASSERT_EQ(1u, scene->selectedNodes().size());
+	EXPECT_EQ(views[0] - HelperViewNodeBase, scene->selectedNodes()[0]);
+}
+
+// Particle systems the view draws none of: a waterfall whose two systems name files that are in none of the particle folders. Each node
+// has the problem mark, the entry counts them, the Export line and the Messages tab say where the file was looked for
+TEST(CUTMtledReviewDisplay, aParticleSystemNotFoundIsCountedAndSaid)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "landscape/water/datasreusable/waterfall_jungle/waterfall.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	IEditorScene *scene = f.controller()->activeScene();
+	uint systems = 0, unresolved = 0;
+	for (NLMTLDOC::TSceneNodeId id : doc->sceneNodeIds())
+	{
+		const NLMTLDOC::SSceneNode *n = doc->sceneNode(id);
+		if (!(n->Helpers & NLMTLDOC::SceneHelperParticles))
+			continue;
+		++systems;
+		if (scene->nodeUnresolvedCategories((quint32)id) & showBit(ShowParticles))
+		{
+			++unresolved;
+			EXPECT_TRUE(n->ExportText.contains("that file is in none of the folders below")) << n->ExportText.toStdString();
+		}
+	}
+	ASSERT_GT(systems, 0u);
+	EXPECT_EQ(systems, unresolved) << "neither file is in the graphics folder";
+	EXPECT_TRUE(f.controller()->scene()->particleNodes().empty());
+	const QString entry = f.window()->showAction(ShowParticles)->text();
+	EXPECT_TRUE(entry.endsWith(QString("(%1, %2 not drawn)").arg(systems).arg(unresolved))) << entry.toStdString();
+	EXPECT_TRUE(f.window()->showAction(ShowParticles)->toolTip().contains("not drawn")) << f.window()->showAction(ShowParticles)->toolTip().toStdString();
+	uint said = 0;
+	for (const SLoadMessage &message : f.active()->loadMessages())
+		said += message.Text.contains("is in none of the folders below") && message.Text.contains("Put ") ? 1 : 0;
+	EXPECT_EQ(unresolved, said);
 }
 
 // The level selector of the view: the menu offers the levels of the deepest shape of the scene shown (the plant here has two, the

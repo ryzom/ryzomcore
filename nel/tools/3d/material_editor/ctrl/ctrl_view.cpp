@@ -1379,8 +1379,8 @@ void registerViewMethods(CEditorCtrl &ctrl)
 	addMethod(ctrl, "view.animation",
 	    "Plays or stops the default animations of the scene and what moves by itself in it as View > Play Animation (refused with the reason when it has "
 	    "nothing to move), or evaluates the animations at a time in seconds while they do not play; the name of a check of View > While Playing (water) "
-	    "turns it on or off. The scene moves with the real time: its flares and the fades of its shadows always, what moves by itself (water, particles, "
-	    "wind, animated lightmaps, trails) while the animation plays, each kind with a check when its check is on; view.state says which "
+	    "turns it on or off. The scene moves with the real time: its flares, the fades of its shadows and its particle systems always, what else moves "
+	    "by itself (water, wind, animated lightmaps, trails) while the animation plays, each kind with a check when its check is on; view.state says which "
 	    "(animation.moving). The event animation_changed tells a change of Play or of a check.",
 	    animationSchema, 0, [c](CCtrlCall &call) { methodAnimation(*c, call); });
 	addMethod(ctrl, "view.highlight", "Turns View > Highlight Selection on or off, and flashes a material of the shown model as a selection does.",

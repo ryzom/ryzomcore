@@ -41,6 +41,7 @@
 #include <nel/3d/mesh_base.h>
 #include <nel/3d/mesh_base_instance.h>
 #include <nel/3d/mesh_multi_lod_instance.h>
+#include <nel/3d/particle_system_model.h>
 #include <nel/3d/texture_mem.h>
 #include <nel/3d/transform_shape.h>
 #include <nel/3d/water_shape.h>
@@ -249,6 +250,7 @@ void CSceneBinding::unload()
 	m_HeldHighlight = false;
 	m_HeldAnimations.clear();
 	m_Nodes.clear();
+	m_Particles.clear();
 	m_SelectionLod.clear();
 	m_Built.clear();
 	m_BuiltLightmap.clear();
@@ -284,6 +286,8 @@ void CSceneBinding::load()
 	// of a node the file hides starts hidden, until its eye shows it
 	for (quint32 helper : m_Document->previewHiddenHelpers())
 		m_HiddenNodes.insert(helper);
+	// (a particle system is under the view node of the helpers of its node: hidden with them)
+	addParticles();
 	m_Core->setDocumentHelpers(m_Document->previewHelpers());
 	applyHelperState();
 	applyLod();
@@ -326,6 +330,58 @@ void CSceneBinding::addNode(const SPreviewNode &node)
 	}
 	applyVisibility(node.Id);
 	applyLodOf(node.Id);
+}
+
+void CSceneBinding::addParticles()
+{
+	for (const SPreviewParticleSystem &system : m_Document->previewParticles())
+	{
+		if (!system.Shape)
+			continue;
+		SParticleInstance &entry = m_Particles[system.ViewNode];
+		entry.Source = system;
+		entry.Instance = 0;
+		entry.Drawn = false;
+		applyParticleVisibility(system.ViewNode);
+	}
+}
+
+void CSceneBinding::applyParticleVisibility(quint32 node)
+{
+	std::map<quint32, SParticleInstance>::iterator it = m_Particles.find(node);
+	if (it == m_Particles.end())
+		return;
+	SParticleInstance &entry = it->second;
+	const bool drawn = (m_Shown & showBit(ShowParticles)) != 0 && !m_HiddenNodes.count(node);
+	if (drawn == entry.Drawn)
+		return;
+	entry.Drawn = drawn;
+	// A system the view does not draw is no instance of its scene: a hidden system would stand still with the lights it
+	// emitted lighting the scene (they follow the visibility of their system as it runs). One drawn again is made again, and
+	// plays from its start (also one that ended by its die condition, which NeL never runs again).
+	if (entry.Instance)
+		m_Core->removeInstance(entry.Instance);
+	entry.Instance = drawn ? m_Core->addInstance(entry.Source.Shape, entry.Source.Matrix) : 0;
+}
+
+std::vector<quint32> CSceneBinding::particleNodes() const
+{
+	std::vector<quint32> nodes;
+	for (std::map<quint32, SParticleInstance>::const_iterator it = m_Particles.begin(); it != m_Particles.end(); ++it)
+		nodes.push_back(it->first);
+	return nodes;
+}
+
+uint32 CSceneBinding::particleInstance(quint32 node) const
+{
+	std::map<quint32, SParticleInstance>::const_iterator it = m_Particles.find(node);
+	return it == m_Particles.end() ? 0 : it->second.Instance;
+}
+
+bool CSceneBinding::isParticleSystemDrawn(quint32 node) const
+{
+	std::map<quint32, SParticleInstance>::const_iterator it = m_Particles.find(node);
+	return it != m_Particles.end() && it->second.Drawn;
 }
 
 void CSceneBinding::addZones(bool withBank)
@@ -396,7 +452,10 @@ void CSceneBinding::setNodeVisible(quint32 node, bool visible)
 	else
 		m_HiddenNodes.insert(node);
 	if (isHelperNode(node))
+	{
 		applyHelperState();
+		applyParticleVisibility(node);
+	}
 	applyVisibility(node);
 	// a hidden node has no outline
 	updateOutline();
@@ -545,6 +604,8 @@ void CSceneBinding::applyShown()
 	stopNodeFlash();
 	for (std::map<quint32, SNodeInstance>::const_iterator it = m_Nodes.begin(); it != m_Nodes.end(); ++it)
 		applyVisibility(it->first);
+	for (const quint32 node : particleNodes())
+		applyParticleVisibility(node);
 	applyHelperState();
 	// (the levels the shapes shown have)
 	applyLod();
@@ -1137,6 +1198,15 @@ bool CSceneBinding::boundsOfNodes(const QVector<quint32> &nodes, NLMISC::CAABBox
 		box = any ? NLMISC::CAABBox::computeAABBoxUnion(box, own) : own;
 		any = true;
 	}
+	// a particle system: the box of its shape (the one it was saved with, else a cube of two metres) where it is
+	for (quint32 id : nodes)
+	{
+		NLMISC::CAABBox own;
+		if (!isParticleSystemDrawn(id) || !m_Core->instanceBounds(std::vector<uint32>(1, particleInstance(id)), own))
+			continue;
+		box = any ? NLMISC::CAABBox::computeAABBoxUnion(box, own) : own;
+		any = true;
+	}
 	return any;
 }
 
@@ -1212,6 +1282,16 @@ bool CSceneBinding::drawPickFrame(NLMISC::CBitmap &frame, std::vector<SPickCode>
 		}
 		// the pick colours are opaque: a mesh whose materials all blend is drawn in the opaque pass too
 		updatePasses(instance);
+	}
+	// a particle system is picked by its icon, as a helper (pickPlace): its particles are no part of a frame of codes
+	for (std::map<quint32, SParticleInstance>::const_iterator it = m_Particles.begin(); it != m_Particles.end(); ++it)
+	{
+		NL3D::UInstance handle = it->second.Drawn ? m_Core->instance(it->second.Instance) : NL3D::UInstance();
+		if (!handle.empty())
+		{
+			handle.hide();
+			hidden.push_back(handle);
+		}
 	}
 	// the view of the drawing as the user sees it, on black, without the grid, the edges of the wireframe and the outline:
 	// the faces are picked in every display mode
