@@ -939,7 +939,9 @@ and `unavailable`.
   (it comes in with the calculation that runs), dynamic, reaches LM, not used, no room.
 - **What calculates again.** A material edit that changes what the lightmapper reads (shader, blend,
   alpha test, opacity, diffuse, double sided, stained glass, the texture of stage 0) or the shapes,
-  a revert or a reload collect the scene again; a change of the baked lights prepares it again and
+  the file of the texture of stage 0 of a blended or alpha tested occluder changed on disk (its alpha
+  makes the shadow; the key of such a material holds the size and time of the file:
+  `CLightmapPreview::materialFingerprint`), a revert or a reload collect the scene again; a change of the baked lights prepares it again and
   calculates the receivers it reaches (all of them when the layers change, or for a directional
   light, which reaches every receiver), the others keeping their lightmaps shown;
   edits that change only how a lightmapped material is drawn show at once. A calculation starts when

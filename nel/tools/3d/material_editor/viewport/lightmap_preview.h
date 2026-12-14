@@ -50,6 +50,10 @@
 #include <string>
 #include <vector>
 
+namespace NL3D {
+class CMaterial;
+}
+
 class CLightingController;
 class CSceneBinding;
 class CViewportCore;
@@ -241,6 +245,12 @@ public:
 	CLightmapPreview(CLightingController *lighting, CSceneBinding *scene, CViewportCore *core, QObject *parent = nullptr);
 	/// Cancels every calculation and waits for their threads.
 	~CLightmapPreview() override;
+
+	/// What the lightmapper reads of a material as the preview builds it: of a receiver its shader, diffuse and double side, of an
+	/// occluder its blend, alpha test, opacity, diffuse, stained glass and the texture of stage 0, with the size and time of its file
+	/// when the occluder blends or is alpha tested (the alpha of the texture makes its shadow): a material whose fingerprint
+	/// changed is collected again (onMaterialChanged), also when the texture file changed on disk.
+	static QByteArray materialFingerprint(const NL3D::CMaterial &built);
 
 	/// The model the view shows (CSceneBinding::documentShown).
 	void setDocument(IEditorDocument *document);

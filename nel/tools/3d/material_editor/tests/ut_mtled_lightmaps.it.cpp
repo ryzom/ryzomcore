@@ -29,6 +29,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -72,6 +73,8 @@
 #include <nel/misc/path.h>
 
 #include <nel/3d/driver_user.h>
+#include <nel/3d/material.h>
+#include <nel/3d/texture_file.h>
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base_instance.h>
@@ -773,6 +776,44 @@ void checkMultiLodLevels(TViewportDriver driver)
 #endif
 
 } // namespace
+
+// What the preview keys a material by holds the size and time of the texture file of a blended or alpha tested occluder, whose alpha
+// makes its shadow: a texture changed on disk (the materials that read it are told as changed) has the scene collected again, the
+// ray tracer reading the textures of the new scene; an opaque material's key does not follow its texture's file
+TEST(CUTMtledLightmaps, theKeyOfABlendedOccluderFollowsItsTextureFile)
+{
+	CScratchDir dir;
+	ASSERT_TRUE(dir.isValid());
+	const QString path = dir.filePath("leaf.tga");
+	const auto write = [&path](const QByteArray &bytes) {
+		QFile out(path);
+		ASSERT_TRUE(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		out.write(bytes);
+	};
+	write(QByteArray(64, 'a'));
+	{
+		// (an hour ago: the file written again below has another time)
+		QFile old(path);
+		ASSERT_TRUE(old.open(QIODevice::ReadWrite));
+		ASSERT_TRUE(old.setFileTime(QDateTime::currentDateTime().addSecs(-3600), QFileDevice::FileModificationTime));
+	}
+	NL3D::CMaterial tested, blended, opaque;
+	for (NL3D::CMaterial *material : { &tested, &blended, &opaque })
+	{
+		material->initUnlit();
+		material->setTexture(0, new NL3D::CTextureFile(path.toUtf8().constData()));
+	}
+	tested.setAlphaTest(true);
+	blended.setBlend(true);
+	const QByteArray testedBefore = CLightmapPreview::materialFingerprint(tested);
+	const QByteArray blendedBefore = CLightmapPreview::materialFingerprint(blended);
+	const QByteArray opaqueBefore = CLightmapPreview::materialFingerprint(opaque);
+	EXPECT_EQ(testedBefore, CLightmapPreview::materialFingerprint(tested)) << "the same file, the same key";
+	write(QByteArray(96, 'b'));
+	EXPECT_NE(testedBefore, CLightmapPreview::materialFingerprint(tested));
+	EXPECT_NE(blendedBefore, CLightmapPreview::materialFingerprint(blended));
+	EXPECT_EQ(opaqueBefore, CLightmapPreview::materialFingerprint(opaque));
+}
 
 #ifdef NL_OS_WINDOWS
 
