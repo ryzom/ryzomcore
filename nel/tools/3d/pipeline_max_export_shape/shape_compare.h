@@ -35,6 +35,7 @@
 #include <nel/misc/types_nl.h>
 
 #include <string>
+#include <vector>
 
 namespace NL3D {
 class IShape;
@@ -109,8 +110,14 @@ struct CComparison
 
 /// Compares two loaded shapes field by field, every field each class saves (the mesh base, the geometry, the levels of
 /// a multi-LOD shape) by its kind: equal, or within the float noise of two builds where the kind has noise. The shapes
-/// are not changed.
-void compareShapes(NL3D::IShape *a, NL3D::IShape *b, TMask mask, CComparison &comparison);
+/// are not changed. The stream versions of the class of the shapes, when their files are known (shapeStreamVersion):
+/// a field of a later version of the class than one of the files holds is no difference of the pair, a line says it
+/// differs ("newer field"); ~0u for a version not known.
+void compareShapes(NL3D::IShape *a, NL3D::IShape *b, TMask mask, CComparison &comparison, uint versionA = ~0u, uint versionB = ~0u);
+
+/// The stream version of the class of the shape a shape file holds (the version its serial writes first), from the
+/// bytes of the file; ~0u when the bytes are not those of a shape file
+uint shapeStreamVersion(const std::vector<uint8> &bytes);
 
 /// The shape of a file, or nullptr when it cannot be read (the reason on stderr); the caller deletes it
 NL3D::IShape *loadShapeFile(const std::string &path);
@@ -120,9 +127,11 @@ NL3D::IShape *loadShapeFile(const std::string &path, std::string &error);
 
 /** The compare mode of the tool: the bytes of the files, then the fields of their shapes. The output is the line
  *	IDENTICAL, or the line DIFF with the sizes, the lines of the fields that differ, the line of the MRM class when an
- *	MRM geometry differs (CComparison::ClassLine) and the line VERDICT FLOATEQ or VERDICT DIFF, the strict verdict.
- *	A file whose shape cannot be read is VERDICT DIFF, with a line that names it and says what the reader said, under a
- *	mask too. Returns 0 for identical bytes and for VERDICT FLOATEQ, 1 for VERDICT DIFF, 2 when a file cannot be opened.
+ *	MRM geometry differs (CComparison::ClassLine) and the line VERDICT FLOATEQ or VERDICT DIFF, the strict verdict,
+ *	which is that of the parsed fields: the sizes of the files are no field (two stream versions of a class hold the
+ *	same fields in another number of bytes). A file whose shape cannot be read is VERDICT DIFF, with a line that names it
+ *	and says what the reader said, under a mask too. Returns 0 for identical bytes and for VERDICT FLOATEQ, 1 for VERDICT
+ *	DIFF, 2 when a file cannot be opened.
  */
 int compareShapeFiles(const std::string &a, const std::string &b, TMask mask, std::string &output);
 

@@ -862,8 +862,10 @@ std::string slotFlagsText(uint8 flags)
 class CComparer
 {
 public:
-	CComparer(TMask mask)
+	CComparer(TMask mask, uint versionA, uint versionB)
 	    : m_Mask(mask)
+	    , m_VersionA(versionA)
+	    , m_VersionB(versionB)
 	    , m_Verdict(VerdictEqual)
 	    , m_OtherVerdict(VerdictEqual)
 	    , m_MrmVerdict(VerdictEqual)
@@ -891,6 +893,11 @@ private:
 	/// A field that does not follow from the collapse differs, which a line of the strict comparison said
 	void otherDiffers() { m_OtherVerdict = VerdictDiffers; }
 	bool uvMask() const { return m_Mask != MaskNone; }
+	/** Whether both files hold a field of the class of the shape that its stream holds from that version on. Else a
+	 *	field that differs is said with the versions, as a field that the file of the older version does not hold (it
+	 *	reads as the default of the class there), and is no difference of the pair; false then.
+	 */
+	bool bothHold(uint since, bool differs, const char *what, const std::string &values);
 
 	void compareVB(const NL3D::CVertexBuffer &va, const NL3D::CVertexBuffer &vb);
 	void compareMeshBase(NL3D::CMeshBase *ma, NL3D::CMeshBase *mb);
@@ -913,6 +920,8 @@ private:
 	uint compareLevel(NL3D::CMeshMultiLod *ma, NL3D::CMeshMultiLod *mb, uint level);
 
 	TMask m_Mask;
+	/// The stream versions of the class of the shapes, as their files hold them (~0u when not known)
+	uint m_VersionA, m_VersionB;
 	TVerdict m_Verdict;
 	/// The verdict of the fields that do not follow from the collapse of an MRM
 	TVerdict m_OtherVerdict;
@@ -1509,6 +1518,78 @@ void CComparer::compareWaterShape(NL3D::CWaterShape *wa, NL3D::CWaterShape *wb)
 	compareTexture("HeightMap[0]", wa->getHeightMap(0), wb->getHeightMap(0));
 	compareTexture("HeightMap[1]", wa->getHeightMap(1), wb->getHeightMap(1));
 	compareTexture("ColorMap", wa->getColorMap(), wb->getColorMap());
+
+	// The other fields: the matrix of the colour map, the transition ratio and the dist max within float noise, the
+	// lightmap switch equal; and those of the later versions of the class (5: the realtime reflection, 6: the Fresnel
+	// terms of its reflectivity, 7: the reflectivity of the environment maps) where both files hold them
+	{
+		NLMISC::CVector2f a[3], b[3];
+		wa->getColorMapMat(a[0], a[1], a[2]);
+		wb->getColorMapMat(b[0], b[1], b[2]);
+		for (uint i = 0; i < 3; ++i)
+		{
+			if (a[i].x != b[i].x || a[i].y != b[i].y)
+			{
+				line("  ColorMapMat[%u]: (%g %g) vs (%g %g)", i, a[i].x, a[i].y, b[i].x, b[i].y);
+				raiseVerdict(floatNoise(a[i].x, b[i].x) && floatNoise(a[i].y, b[i].y) ? 1 : 2);
+			}
+		}
+	}
+	if (wa->getTransitionRatio() != wb->getTransitionRatio())
+	{
+		line("  TransitionRatio: %g vs %g", wa->getTransitionRatio(), wb->getTransitionRatio());
+		raiseVerdict(floatNoise(wa->getTransitionRatio(), wb->getTransitionRatio()) ? 1 : 2);
+	}
+	if (wa->getDistMax() != wb->getDistMax())
+	{
+		line("  dist max: %g vs %g", wa->getDistMax(), wb->getDistMax());
+		raiseVerdict(floatNoise(wa->getDistMax(), wb->getDistMax()) ? 1 : 2);
+	}
+	if (wa->isLightMappingEnabled() != wb->isLightMappingEnabled())
+	{
+		line("  lightmap: %d vs %d", (int)wa->isLightMappingEnabled(), (int)wb->isLightMappingEnabled());
+		raiseVerdict(2);
+	}
+	{
+		const bool differs = wa->isRealtimeReflectionEnabled() != wb->isRealtimeReflectionEnabled();
+		if (bothHold(5, differs, "realtime reflection", NLMISC::toString("%d vs %d", (int)wa->isRealtimeReflectionEnabled(), (int)wb->isRealtimeReflectionEnabled())) && differs)
+		{
+			line("  realtime reflection: %d vs %d", (int)wa->isRealtimeReflectionEnabled(), (int)wb->isRealtimeReflectionEnabled());
+			raiseVerdict(2);
+		}
+	}
+	{
+		const float ba = wa->getReflectivityFresnelBias(), sa = wa->getReflectivityFresnelScale(), pa2 = wa->getReflectivityFresnelPower();
+		const float bb = wb->getReflectivityFresnelBias(), sb = wb->getReflectivityFresnelScale(), pb2 = wb->getReflectivityFresnelPower();
+		const bool differs = ba != bb || sa != sb || pa2 != pb2;
+		const std::string values = NLMISC::toString("bias %g, scale %g, power %g vs bias %g, scale %g, power %g", ba, sa, pa2, bb, sb, pb2);
+		if (bothHold(6, differs, "reflectivity Fresnel terms", values) && differs)
+		{
+			line("  reflectivity Fresnel terms: %s", values.c_str());
+			raiseVerdict(floatNoise(ba, bb) && floatNoise(sa, sb) && floatNoise(pa2, pb2) ? 1 : 2);
+		}
+	}
+	{
+		const bool differs = wa->isEnvMapCalcReflectivityEnabled() != wb->isEnvMapCalcReflectivityEnabled();
+		if (bothHold(7, differs, "reflectivity of the environment maps",
+		        NLMISC::toString("%d vs %d", (int)wa->isEnvMapCalcReflectivityEnabled(), (int)wb->isEnvMapCalcReflectivityEnabled()))
+		    && differs)
+		{
+			line("  reflectivity of the environment maps: %d vs %d", (int)wa->isEnvMapCalcReflectivityEnabled(), (int)wb->isEnvMapCalcReflectivityEnabled());
+			raiseVerdict(2);
+		}
+	}
+}
+
+bool CComparer::bothHold(uint since, bool differs, const char *what, const std::string &values)
+{
+	if (m_VersionA >= since && m_VersionB >= since)
+		return true;
+	if (differs)
+		line("  newer field: %s: %s (a field of version %u and later of the class; the files are of versions %u and %u, the older one "
+		     "does not hold it and reads the default of the class: not compared)",
+		    what, values.c_str(), since, m_VersionA, m_VersionB);
+	return false;
 }
 
 void CComparer::compareRemanence(NL3D::CSegRemanenceShape *ra, NL3D::CSegRemanenceShape *rb)
@@ -2324,11 +2405,31 @@ void CComparer::result(CComparison &comparison) const
 
 } /* anonymous namespace */
 
-void compareShapes(NL3D::IShape *a, NL3D::IShape *b, TMask mask, CComparison &comparison)
+void compareShapes(NL3D::IShape *a, NL3D::IShape *b, TMask mask, CComparison &comparison, uint versionA, uint versionB)
 {
-	CComparer comparer(mask);
+	CComparer comparer(mask, versionA, versionB);
 	comparer.compareShapes(a, b);
 	comparer.result(comparison);
+}
+
+uint shapeStreamVersion(const std::vector<uint8> &bytes)
+{
+	// "SHAP", the id of the pointer of the shape (8 bytes), the name of its class (its length on 4 bytes, then its
+	// characters), then the version its serial writes first: one byte, or 0xFF and 4 bytes (IStream::serialVersion)
+	if (bytes.size() < 16 || memcmp(&bytes[0], "SHAP", 4) != 0)
+		return ~0u;
+	uint32 length;
+	memcpy(&length, &bytes[12], 4);
+	const size_t at = 16 + (size_t)length;
+	if (length > 1024 || at >= bytes.size())
+		return ~0u;
+	if (bytes[at] != 0xFF)
+		return bytes[at];
+	if (at + 5 > bytes.size())
+		return ~0u;
+	uint32 version;
+	memcpy(&version, &bytes[at + 1], 4);
+	return version;
 }
 
 NL3D::IShape *loadShapeFile(const std::string &path, std::string &error)
@@ -2391,9 +2492,12 @@ int compareShapeFiles(const std::string &a, const std::string &b, TMask mask, st
 	size_t diff = 0;
 	while (diff < n && da[diff] == db[diff]) ++diff;
 	output = NLMISC::toString("DIFF size %u vs %u, first mismatch at 0x%x\n", (uint)da.size(), (uint)db.size(), (uint)diff);
-	// Under lightmap mask the sizes ALWAYS differ (calc-lm adds textures + a UV set) — don't
-	// let the size-differs alone prevent the FLOATEQ verdict.
-	uint verdict = (da.size() == db.size() || mask != MaskNone) ? 0 : 2;
+	// The verdict is that of the parsed fields, every field each class saves: the sizes of the files are none (two
+	// stream versions of a class hold the same fields in another number of bytes, and a lightmapped reference holds more)
+	uint verdict = 0;
+	const uint versionA = shapeStreamVersion(da), versionB = shapeStreamVersion(db);
+	if (versionA != versionB)
+		output += NLMISC::toString("  stream version of the class of the shape: %d vs %d\n", (int)versionA, (int)versionB);
 	// A file whose shape cannot be read is compared by nothing: the pair differs, whatever the mask
 	std::string errorA, errorB;
 	NL3D::IShape *sa = loadShapeFile(a, errorA);
@@ -2407,7 +2511,7 @@ int compareShapeFiles(const std::string &a, const std::string &b, TMask mask, st
 	if (sa && sb)
 	{
 		CComparison comparison;
-		compareShapes(sa, sb, mask, comparison);
+		compareShapes(sa, sb, mask, comparison, versionA, versionB);
 		output += comparison.Text;
 		if (!comparison.ClassLine.empty())
 			output += comparison.ClassLine + "\n";

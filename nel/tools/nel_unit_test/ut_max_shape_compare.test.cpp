@@ -44,13 +44,16 @@
 #include <nel/3d/mrm_parameters.h>
 #include <nel/3d/shadow_skin.h>
 #include <nel/3d/shape.h>
+#include <nel/3d/texture_file.h>
 #include <nel/3d/vertex_buffer.h>
+#include <nel/3d/water_shape.h>
 
 #include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
 
+#include "../3d/nel_gltf/shape_export_bytes.h"
 #include "../3d/pipeline_max_export_shape/shape_compare.h"
 
 #include "ut_pipeline_scratch.h"
@@ -590,4 +593,78 @@ TEST(CUTMaxShapeCompare, AnMrmOfTheSameCollapseWithAnotherShadowSkinDiffers)
 	c = compared(a2, c2);
 	EXPECT_EQ(SHAPECOMPARE::VerdictFloatNoise, c.Verdict) << c.Text;
 	EXPECT_TRUE(contains(c.Text, "  shadow skin: equal as sets within float noise (3 vertices, 1 triangles)\n")) << c.Text;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stream versions
+
+/// A water shape over a square, with height maps
+NL3D::CWaterShape *waterShape()
+{
+	NL3D::CWaterShape *water = new NL3D::CWaterShape();
+	NLMISC::CPolygon2D square;
+	square.Vertices.push_back(NLMISC::CVector2f(0.f, 0.f));
+	square.Vertices.push_back(NLMISC::CVector2f(4.f, 0.f));
+	square.Vertices.push_back(NLMISC::CVector2f(4.f, 4.f));
+	square.Vertices.push_back(NLMISC::CVector2f(0.f, 4.f));
+	water->setShape(square);
+	// (the comparison reads the height maps, which a water shape of the export always has)
+	for (uint k = 0; k < 2; ++k)
+		water->setHeightMap(k, new NL3D::CTextureFile(NLMISC::toString("water_height_%u.tga", k)));
+	return water;
+}
+
+/// Saves a water shape as the current serializer writes it (its stream version 7), and as the export tools write it
+/// (version 4, the version of the reference exports)
+void saveWater(NL3D::CWaterShape *current, NL3D::CWaterShape *exported, const std::string &currentPath, const std::string &exportedPath)
+{
+	save(current, currentPath);
+	std::string error;
+	EXPECT_TRUE(NLGLTF::writeShapeExportFile(exported, exportedPath, &error)) << error;
+	delete current;
+	delete exported;
+}
+
+// A water shape of version 7 and the same of version 4 are of other sizes and are equal: the verdict is that of the
+// fields, and a line says the versions
+TEST(CUTMaxShapeCompare, TwoStreamVersionsOfTheSameShapeAreEqual)
+{
+	NLUTPIPELINE::CScratchDir scratch("shape_compare_water_versions");
+	saveWater(waterShape(), waterShape(), scratch.dir() + "a.shape", scratch.dir() + "b.shape");
+	std::string output;
+	EXPECT_EQ(0, SHAPECOMPARE::compareShapeFiles(scratch.dir() + "a.shape", scratch.dir() + "b.shape", SHAPECOMPARE::MaskNone, output)) << output;
+	EXPECT_TRUE(contains(output, "DIFF size ")) << output;
+	EXPECT_TRUE(contains(output, "  stream version of the class of the shape: 7 vs 4\n")) << output;
+	EXPECT_TRUE(contains(output, "VERDICT FLOATEQ\n")) << output;
+}
+
+// A field of version 5 of the water shape (its realtime reflection) set in the file of version 7: the file of version 4
+// does not hold it, a line says that it differs and the pair does not; between two files of version 7 it differs
+TEST(CUTMaxShapeCompare, AFieldOfANewerVersionThanAFileHoldsIsSaidAndNoDifference)
+{
+	NLUTPIPELINE::CScratchDir scratch("shape_compare_water_newer_field");
+	NL3D::CWaterShape *reflecting = waterShape();
+	reflecting->enableRealtimeReflection(true);
+	saveWater(reflecting, waterShape(), scratch.dir() + "a.shape", scratch.dir() + "b.shape");
+	std::string output;
+	EXPECT_EQ(0, SHAPECOMPARE::compareShapeFiles(scratch.dir() + "a.shape", scratch.dir() + "b.shape", SHAPECOMPARE::MaskNone, output)) << output;
+	EXPECT_TRUE(contains(output, "  newer field: realtime reflection: 1 vs 0 (a field of version 5 and later of the class; the files are of versions 7 and 4")) << output;
+
+	NL3D::CWaterShape *a = waterShape(), *b = waterShape();
+	b->enableRealtimeReflection(true);
+	const SHAPECOMPARE::CComparison c = compared(a, b);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  realtime reflection: 0 vs 1\n")) << c.Text;
+}
+
+// A water shape of another transition ratio, or another dist max, differs
+TEST(CUTMaxShapeCompare, AWaterShapeOfAnotherTransitionRatioDiffers)
+{
+	NL3D::CWaterShape *a = waterShape(), *b = waterShape();
+	b->setTransitionRatio(0.25f);
+	b->setDistMax(80.f);
+	const SHAPECOMPARE::CComparison c = compared(a, b);
+	EXPECT_EQ(SHAPECOMPARE::VerdictDiffers, c.Verdict) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  TransitionRatio: 0.6 vs 0.25\n")) << c.Text;
+	EXPECT_TRUE(contains(c.Text, "  dist max: ")) << c.Text;
 }
