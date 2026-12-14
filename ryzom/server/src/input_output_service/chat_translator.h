@@ -20,13 +20,12 @@
 #include "nel/misc/types_nl.h"
 #include "nel/misc/entity_id.h"
 #include "nel/misc/mutex.h"
+#include "nel/misc/variable.h"
 
 #include "game_share/base_types.h"
 
 #include <string>
 #include <vector>
-
-#include "nel/misc/variable.h"
 
 #include "server_share/chat_translation_provider.h"
 
@@ -190,7 +189,14 @@ bool restoreTranslationTags(const std::string &maskedTranslation, const std::vec
 /// A bare `@` (names, addresses) is fine.
 bool hasForbiddenTranslationMarkup(const std::string &maskedTranslation);
 
-/// Deterministic provider for tests: configurable delay and failure cadence, no network.
+/**
+ * CFakeProvider
+ * Deterministic provider for tests: configurable delay and failure cadence, no network.
+ * Thread-safe counter/configuration; the configured delay itself runs outside the lock.
+ *
+ * \author bierdosenhalter
+ * \date 2026
+ */
 class CFakeProvider : public TRANSLATION::IProvider
 {
 public:

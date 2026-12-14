@@ -89,12 +89,12 @@ NLMISC_COMMAND(translateTest, "translate one line through the chat translation p
 	const TRANSLATION::CResult result = CChatTranslator::translateDirect(TRANSLATION::CRequest(text, args[0]));
 	const char *status = result.Status == TRANSLATION::CResult::Ok ? "ok" : (result.Status == TRANSLATION::CResult::Skipped ? "skipped" : "failed");
 	log.displayNL("translateTest: status=%s reason=%s source=%s elapsedMs=%u text=%s error=%s",
-		status,
-		translationReasonName(result.Reason),
-		result.SourceLanguage.empty() ? "-" : result.SourceLanguage.c_str(),
-		(uint)result.ElapsedMs,
-		result.Text.c_str(),
-		result.Error.c_str());
+	    status,
+	    translationReasonName(result.Reason),
+	    result.SourceLanguage.empty() ? "-" : result.SourceLanguage.c_str(),
+	    (uint)result.ElapsedMs,
+	    result.Text.c_str(),
+	    result.Error.c_str());
 	return true;
 }
 

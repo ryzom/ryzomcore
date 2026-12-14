@@ -113,7 +113,13 @@ public:
 	virtual void release() = 0;
 };
 
-/// The provider that does nothing: every request is Skipped/Disabled. The default while the feature is off.
+/**
+ * CNullProvider
+ * The provider that does nothing: every request is Skipped/Disabled. The default while the feature is off.
+ *
+ * \author bierdosenhalter
+ * \date 2026
+ */
 class CNullProvider : public IProvider
 {
 public:
@@ -124,8 +130,14 @@ public:
 	void release() NL_OVERRIDE;
 };
 
-/// One JSON POST. Shared by every HTTP provider kind so URL, headers, timeout and the
-/// connect/receive cycle exist once; a kind only builds the body and reads its envelope.
+/**
+ * CHttpTransport
+ * One JSON POST. Shared by every HTTP provider kind so URL, headers, timeout and the
+ * connect/receive cycle exist once; a kind only builds the body and reads its envelope.
+ *
+ * \author bierdosenhalter
+ * \date 2026
+ */
 class CHttpTransport
 {
 public:
@@ -135,8 +147,15 @@ public:
 	virtual bool postJson(const std::string &url, const std::string &body, const std::vector<std::string> &headers, uint32 timeoutMs, std::string &response, std::string &error) = 0;
 };
 
-/// CHttpTransport on NLWEB::CCurlHttpClient. One instance per provider, used from the worker thread only;
-/// the global NLWEB::CurlHttpClient is never touched.
+/**
+ * CCurlTransport
+ * CHttpTransport on NLWEB::CCurlHttpClient, stateless per call (one client per post) so the worker
+ * and translateDirect can use the same provider concurrently. The global NLWEB::CurlHttpClient is
+ * never touched.
+ *
+ * \author bierdosenhalter
+ * \date 2026
+ */
 class CCurlTransport : public CHttpTransport
 {
 public:
