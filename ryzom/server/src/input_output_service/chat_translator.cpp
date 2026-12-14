@@ -622,9 +622,9 @@ bool maskTranslationTags(const std::string &text, std::string &masked, std::vect
 	tags.clear();
 	try
 	{
-	// {braces} and URLs are markup the model must not rewrite; a placeholder-shaped literal typed by
-	// a player ("__TAG_0__") is masked the same way, so restore can never splice a real tag where
-	// the model moved a player-forged token.
+		// {braces} and URLs are markup the model must not rewrite; a placeholder-shaped literal typed by
+		// a player ("__TAG_0__") is masked the same way, so restore can never splice a real tag where
+		// the model moved a player-forged token.
 		static const std::regex zone("\\{[^}]*\\}|https?://\\S+|__\\s*tag\\s*_?\\s*[0-9]+\\s*__", std::regex::icase);
 		std::string::size_type pos = 0;
 		std::sregex_iterator it(text.begin(), text.end(), zone);

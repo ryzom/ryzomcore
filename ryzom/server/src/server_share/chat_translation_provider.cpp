@@ -444,6 +444,9 @@ void COpenAICompatProvider::refreshKeepList()
 	if (!readKeepFile(_KeepFilePath, keepWords, error))
 	{
 		nlwarning("ChatTranslation: cannot re-read %s (%s), keeping the previous list", _KeepFilePath.c_str(), error.c_str());
+		// remember the failed state too (0 when the file vanished): a missing file would otherwise
+		// retry the failed read and warn on every single message
+		_KeepFileMtime = mtime;
 		return;
 	}
 	_KeepFileMtime = mtime;
