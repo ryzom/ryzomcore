@@ -141,13 +141,13 @@ TEST(ChatTranslationParser, UnknownSourceStaysEmpty)
 	EXPECT_TRUE(result.SourceLanguage.empty());
 }
 
-TEST(ChatTranslationParser, CodeFenceIsStripped)
+TEST(ChatTranslationParser, CodeFenceIsUnparsed)
 {
+	// the contract is exactly one object; a fenced reply is a format error, not something to repair
 	CResult result;
 	parseTranslationContent("```json\r\n{\"source\":\"FR\",\"translation\":\"Bonjour\"}\r\n```", result);
-	EXPECT_EQ(result.Status, CResult::Ok);
-	EXPECT_EQ(result.SourceLanguage, "fr");
-	EXPECT_EQ(result.Text, "Bonjour");
+	EXPECT_EQ(result.Status, CResult::Skipped);
+	EXPECT_EQ(result.Reason, CResult::Unparsed);
 }
 
 TEST(ChatTranslationParser, ProseAroundObjectIsUnparsed)
@@ -282,6 +282,10 @@ TEST(ChatTranslationProvider, OpenAINormalRoundTrip)
 	EXPECT_NE(transport.Body.find("\"grammar\":"), std::string::npos);
 	EXPECT_NE(transport.Body.find("exactly one JSON object"), std::string::npos);
 	EXPECT_NE(transport.Body.find("\"chat_template_kwargs\":{\"enable_thinking\":false}"), std::string::npos);
+	// the built-in v1 vocabulary reaches the prompt (the keep file is empty in this test)
+	EXPECT_NE(transport.Body.find("player names, guild names, place names"), std::string::npos);
+	EXPECT_NE(transport.Body.find("Ma-Duk"), std::string::npos);
+	EXPECT_NE(transport.Body.find("Fairhaven"), std::string::npos);
 	EXPECT_NE(transport.Body.find("Wie sagt man loot auf Spanisch?"), std::string::npos);
 	provider.release();
 }

@@ -121,17 +121,29 @@ void addKeepWord(std::vector<std::string> &words, const std::string &word)
 		words.push_back(clean);
 }
 
+// Stable core vocabulary of the game: world, factions, deities, homin peoples, creatures, currency
+// and the homin capitals. The deployment extends it with ChatTranslationKeepFile; player and guild
+// names are not enumerable and stay with the prompt sentence instead of a list.
 std::vector<std::string> builtInKeepWords()
 {
 	std::vector<std::string> words;
+	addKeepWord(words, "Ryzom");
+	addKeepWord(words, "Atys");
 	addKeepWord(words, "Kami");
 	addKeepWord(words, "Karavan");
-	addKeepWord(words, "Tryker");
-	addKeepWord(words, "Zorai");
-	addKeepWord(words, "Matis");
+	addKeepWord(words, "Jena");
+	addKeepWord(words, "Ma-Duk");
 	addKeepWord(words, "Fyros");
+	addKeepWord(words, "Matis");
+	addKeepWord(words, "Tryker");
+	addKeepWord(words, "Zoraï");
 	addKeepWord(words, "homin");
 	addKeepWord(words, "kitin");
+	addKeepWord(words, "dapper");
+	addKeepWord(words, "Pyr");
+	addKeepWord(words, "Yrkanis");
+	addKeepWord(words, "Zora");
+	addKeepWord(words, "Fairhaven");
 	return words;
 }
 
@@ -409,7 +421,7 @@ std::string COpenAICompatProvider::buildSystemPrompt(const std::string &targetLa
 	std::string prompt;
 	prompt += "You are a game chat translator for the MMORPG Ryzom, set on the planet Atys.\n";
 	prompt += "Translate the user message to " + targetLang + ". Keep it short and chat-like.\n";
-	prompt += "Never translate these proper nouns, copy them as-is: " + _KeepList + ".\n";
+	prompt += "Never translate or alter player names, guild names, place names or these Ryzom terms; copy them exactly as written: " + _KeepList + ".\n";
 	prompt += "Reply with exactly one JSON object and nothing else:\n";
 	prompt += "{\"source\":\"<code>\",\"translation\":\"<text>\"}\n";
 	prompt += "<code> is the language the user message is written in: DE, EN, FR, ES, RU or JA.\n";
@@ -606,8 +618,10 @@ bool isSupportedLanguageCode(const std::string &code)
 
 void parseTranslationContent(const std::string &content, CResult &result)
 {
-	result.Status = CResult::Failed;
-	result.Reason = CResult::None;
+	// default: anything the parser does not positively recognise is Unparsed, so the caller keeps
+	// the original line; only Ok and Empty are assigned explicitly below
+	result.Status = CResult::Skipped;
+	result.Reason = CResult::Unparsed;
 	result.SourceLanguage.clear();
 	result.Text.clear();
 	result.Error.clear();
@@ -618,24 +632,10 @@ void parseTranslationContent(const std::string &content, CResult &result)
 		text.erase(0, 3);
 	text = trim(text);
 
-	// some models wrap the object in a markdown fence; drop the fence, nothing else
-	if (startsWith(text, "```"))
-	{
-		const std::string::size_type newline = text.find('\n');
-		text = newline == std::string::npos ? std::string() : text.substr(newline + 1);
-		text = trim(text);
-	}
-	if (text.size() >= 3 && text.compare(text.size() - 3, 3, "```") == 0)
-	{
-		text.erase(text.size() - 3);
-		text = trim(text);
-	}
-
-	// exactly one object, no prose around it: a reply that needs repair is Unparsed, never guessed at
+	// exactly one object, no prose or markdown fence around it: a reply that needs repair is
+	// Unparsed, never guessed at (the request pins the sampler to the object shape)
 	if (text.size() < 2 || text[0] != '{' || text[text.size() - 1] != '}')
 	{
-		result.Status = CResult::Skipped;
-		result.Reason = CResult::Unparsed;
 		result.Error = "answer is not one JSON object";
 		return;
 	}
@@ -644,8 +644,6 @@ void parseTranslationContent(const std::string &content, CResult &result)
 	std::string parseError;
 	if (!root.parse(text, parseError) || !root.isObject())
 	{
-		result.Status = CResult::Skipped;
-		result.Reason = CResult::Unparsed;
 		result.Error = "answer is not valid JSON";
 		return;
 	}
@@ -654,8 +652,6 @@ void parseTranslationContent(const std::string &content, CResult &result)
 	const CJsonValue &translation = root.get("translation");
 	if (!source.isString() || !translation.isString())
 	{
-		result.Status = CResult::Skipped;
-		result.Reason = CResult::Unparsed;
 		result.Error = "JSON answer lacks the source/translation strings";
 		return;
 	}
@@ -667,15 +663,12 @@ void parseTranslationContent(const std::string &content, CResult &result)
 	{
 		// a chat line is one line; a remark appended by the model must not become part of it
 		// (the client widget only knows {break} as line-break token)
-		result.Status = CResult::Skipped;
-		result.Reason = CResult::Unparsed;
 		result.Error = "translation spans multiple lines";
 		result.Text.clear();
 		return;
 	}
 	if (result.Text.empty())
 	{
-		result.Status = CResult::Skipped;
 		result.Reason = CResult::Empty;
 		result.Error = "empty translation";
 		return;
