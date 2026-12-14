@@ -37,6 +37,8 @@
 #include "nel/misc/async_file_manager.h"
 #include "nel/misc/cmd_args.h"
 
+#include <algorithm>
+
 #include "nel/3d/u_particle_system_instance.h"
 #include "nel/3d/u_play_list_manager.h"
 #include "nel/3d/u_animation_set.h"
@@ -219,6 +221,90 @@ NLMISC_COMMAND(who, "Display all players currently in region","[<options (GM, ch
 	}
 	out.serial(opt);
 	NetMngr.push(out);
+	return true;
+}
+
+// lower-case copy of a language code token, as typed after /translation
+static std::string translationCodeToken(const std::string &token)
+{
+	std::string code = token;
+	for (std::string::iterator it = code.begin(); it != code.end(); ++it)
+		*it = (char)std::tolower((unsigned char)*it);
+	return code;
+}
+
+// true when the (lower-case) code is one of the client's languages
+static bool isKnownLanguageCode(const std::string &code)
+{
+	const std::vector<std::string> &codes = CI18N::getLanguageCodes();
+	for (std::vector<std::string>::const_iterator it = codes.begin(); it != codes.end(); ++it)
+	{
+		if (*it == code)
+			return true;
+	}
+	return false;
+}
+
+NLMISC_COMMAND(translation, "Chat translation on/off, target language and opt-out languages (server answers with the stored state)", "[status|on|off|lang <code>|ignore <codes|none>]")
+{
+	CChatTranslationSettingsMsg settings = ChatMngr.getTranslationSettings();
+
+	if (args.empty() || (args.size() == 1 && args[0] == "status"))
+	{
+		// push the cached state unchanged; the server answers it as one system line
+	}
+	else if (args.size() == 1 && args[0] == "on")
+	{
+		settings.Enabled = true;
+	}
+	else if (args.size() == 1 && args[0] == "off")
+	{
+		settings.Enabled = false;
+	}
+	else if (args.size() == 2 && args[0] == "lang")
+	{
+		const std::string code = translationCodeToken(args[1]);
+		if (!isKnownLanguageCode(code))
+			return false;
+		settings.TargetLanguage = code;
+	}
+	else if (args.size() >= 2 && args[0] == "ignore")
+	{
+		std::vector<std::string> optOut;
+		for (uint i = 1; i < args.size(); ++i)
+		{
+			// one argument may carry several comma-separated codes
+			std::string::size_type pos = 0;
+			for (;;)
+			{
+				const std::string::size_type comma = args[i].find(',', pos);
+				const std::string token = translationCodeToken(args[i].substr(pos, comma == std::string::npos ? std::string::npos : comma - pos));
+				if (token == "none")
+				{
+					optOut.clear();
+				}
+				else if (!token.empty())
+				{
+					if (!isKnownLanguageCode(token))
+						return false;
+					if (std::find(optOut.begin(), optOut.end(), token) == optOut.end())
+						optOut.push_back(token);
+				}
+				if (comma == std::string::npos)
+					break;
+				pos = comma + 1;
+			}
+		}
+		if (optOut.size() > 6)
+			return false;
+		settings.OptOut = optOut;
+	}
+	else
+	{
+		return false;
+	}
+
+	ChatMngr.setTranslationSettings(settings);
 	return true;
 }
 

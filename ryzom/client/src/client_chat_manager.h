@@ -29,6 +29,7 @@
 // game share
 //#include "game_share/chat_static_database.h"
 #include "game_share/chat_group.h"
+#include "game_share/chat_translation.h"
 #include "game_share/dyn_chat.h"
 
 
@@ -217,6 +218,16 @@ public :
 	/// Reset the chat mode to force the client to resend it. Used during far TP.
 	void resetChatMode();
 
+	/// The cached chat translation settings (full state, as last sent by /translation)
+	const CChatTranslationSettingsMsg &getTranslationSettings() const { return _TranslationSettings; }
+
+	/// Cache the settings and push the complete state to IOS (STRING:CHAT_TRANSLATION_SETTINGS)
+	void setTranslationSettings(const CChatTranslationSettingsMsg &settings);
+
+	/// Forget the cached translation settings. Used during far TP, like resetChatMode():
+	/// the new IOS starts from its defaults until the next /translation command.
+	void resetTranslationSettings();
+
 	/**
 	 * update chat mode button
      */
@@ -292,6 +303,9 @@ public :
 private :
 
 	uint8				_ChatMode;
+
+	/// cached chat translation settings, resent whole by every /translation command
+	CChatTranslationSettingsMsg	_TranslationSettings;
 
 	/// static database
 //	CChatStaticDatabase _StaticDB;

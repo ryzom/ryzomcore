@@ -447,6 +447,37 @@ void CClientChatManager::resetChatMode()
 	_ChatMode = (uint8)CChatGroup::nbChatMode;
 }
 
+//-----------------------------------------------
+//	setTranslationSettings
+//
+//-----------------------------------------------
+void CClientChatManager::setTranslationSettings(const CChatTranslationSettingsMsg &settings)
+{
+	_TranslationSettings = settings;
+
+	CBitMemStream bms;
+	const char *msgType = "STRING:CHAT_TRANSLATION_SETTINGS";
+	if( GenericMsgHeaderMngr.pushNameToStream(msgType,bms) )
+	{
+		CChatTranslationSettingsMsg msg = settings;
+		bms.serial( msg );
+		NetMngr.push( bms );
+	}
+	else
+	{
+		nlwarning("<CClientChatManager::setTranslationSettings> unknown message name : STRING:CHAT_TRANSLATION_SETTINGS");
+	}
+}
+
+//-----------------------------------------------
+//	resetTranslationSettings
+//
+//-----------------------------------------------
+void CClientChatManager::resetTranslationSettings()
+{
+	_TranslationSettings = CChatTranslationSettingsMsg();
+}
+
 
 // ***************************************************************************
 void CClientChatManager::processTellString(NLMISC::CBitMemStream& bms, IChatDisplayer &chatDisplayer)
