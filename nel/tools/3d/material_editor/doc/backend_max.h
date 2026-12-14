@@ -145,6 +145,8 @@ public:
 
 	TDocumentKind kind() const override { return DocumentMax; }
 	SBackendCapabilities capabilities() const override;
+	/// Every marker of the scene (readSceneHelpers, describeSceneNodes).
+	uint32 markersRead() const override { return ~(uint32)0; }
 	bool load(const SLoadContext &context, SLoadResult &result) override;
 	bool fixedMaterial(TNodeId id, NL3D::CMaterial &material) const override;
 	bool fixedMaterialInfo(TNodeId id, NLMTL::SMaterialInfo &info) const override;

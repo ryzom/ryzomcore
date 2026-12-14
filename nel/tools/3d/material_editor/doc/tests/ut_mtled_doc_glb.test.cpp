@@ -191,11 +191,15 @@ std::string withRawBuffer(const std::string &json)
 /// Turns Two Sided of the first material that takes the edit, in the document; false for none
 bool toggleAMaterial(CDocument *doc)
 {
-	for (TNodeId id : doc->topLevel())
+	// a material the view shows on a shape; of a file the export refuses, whose shapes the view does not show, any
+	for (bool shown : { true, false })
 	{
-		QString reason;
-		if (doc->canEdit(id, &reason) && !doc->places(id).empty())
-			return doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided));
+		for (TNodeId id : doc->topLevel())
+		{
+			QString reason;
+			if (doc->canEdit(id, &reason) && (!shown || !doc->places(id).empty()))
+				return doc->setParam(id, CParamKey(P_bTwoSided), CParamValue::fromBool(!doc->node(id)->params().bTwoSided));
+		}
 	}
 	return false;
 }

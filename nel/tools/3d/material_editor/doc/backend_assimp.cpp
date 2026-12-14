@@ -39,10 +39,17 @@
 #include <nel/misc/string_common.h>
 #include <nel/3d/animated_material.h>
 #include <nel/3d/animation.h>
+#include <nel/3d/flare_shape.h>
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/material.h>
+#include <nel/3d/mesh.h>
 #include <nel/3d/mesh_base.h>
+#include <nel/3d/mesh_mrm.h>
+#include <nel/3d/mesh_mrm_skinned.h>
+#include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/texture_file.h>
+#include <nel/3d/water_shape.h>
 #include <nel/3d/track_keyframer.h>
 #include <nel/pipeline/tool_logger.h>
 
@@ -277,6 +284,103 @@ QString fileNameOf(const std::string &path)
 
 /// The ticks of the key times of CParamTrack in a second.
 const float s_TicksPerSecond = 4800.f;
+
+/// The class of a built shape in the words of SDocShape::ClassName, as the .max backend names the classes of its build
+QString shapeClassWords(NL3D::IShape *shape)
+{
+	if (dynamic_cast<NL3D::CMeshMultiLod *>(shape))
+		return "multi_lod";
+	if (dynamic_cast<NL3D::CMeshMRMSkinned *>(shape))
+		return "mrm_skinned";
+	if (dynamic_cast<NL3D::CMeshMRM *>(shape))
+		return "mrm";
+	if (dynamic_cast<NL3D::CMesh *>(shape))
+		return "mesh";
+	if (dynamic_cast<NL3D::CWaterShape *>(shape))
+		return "water";
+	if (dynamic_cast<NL3D::CFlareShape *>(shape))
+		return "flare";
+	if (dynamic_cast<NL3D::CSegRemanenceShape *>(shape))
+		return "remanence";
+	return "other";
+}
+
+bool geomSkinned(const NL3D::IMeshGeom *geom)
+{
+	if (const NL3D::CMeshGeom *g = dynamic_cast<const NL3D::CMeshGeom *>(geom))
+		return g->isSkinned();
+	if (const NL3D::CMeshMRMGeom *g = dynamic_cast<const NL3D::CMeshMRMGeom *>(geom))
+		return g->isSkinned();
+	return dynamic_cast<const NL3D::CMeshMRMSkinnedGeom *>(geom) != nullptr;
+}
+
+/// A built shape carries skin weights: its vertices are in the space of the skeleton (SDocShape::Skinned)
+bool shapeSkinned(NL3D::IShape *shape)
+{
+	if (dynamic_cast<NL3D::CMeshMRMSkinned *>(shape))
+		return true;
+	if (NL3D::CMesh *m = dynamic_cast<NL3D::CMesh *>(shape))
+		return m->getMeshGeom().isSkinned();
+	if (NL3D::CMeshMRM *m = dynamic_cast<NL3D::CMeshMRM *>(shape))
+		return m->getMeshGeom().isSkinned();
+	if (NL3D::CMeshMultiLod *m = dynamic_cast<NL3D::CMeshMultiLod *>(shape))
+		for (uint i = 0; i < m->getNumSlotMesh(); ++i)
+			if (geomSkinned(&m->getMeshGeom(i)))
+				return true;
+	return false;
+}
+
+bool geomHasColors(const NL3D::IMeshGeom *geom)
+{
+	if (const NL3D::CMeshGeom *g = dynamic_cast<const NL3D::CMeshGeom *>(geom))
+		return (g->getVertexBuffer().getVertexFormat() & NL3D::CVertexBuffer::PrimaryColorFlag) != 0;
+	if (const NL3D::CMeshMRMGeom *g = dynamic_cast<const NL3D::CMeshMRMGeom *>(geom))
+		return (g->getVertexBuffer().getVertexFormat() & NL3D::CVertexBuffer::PrimaryColorFlag) != 0;
+	return false;
+}
+
+/// The vertices of a built shape carry colours (SDocShape::VertexColors)
+bool shapeHasVertexColors(NL3D::IShape *shape)
+{
+	if (NL3D::CMesh *m = dynamic_cast<NL3D::CMesh *>(shape))
+		return geomHasColors(&m->getMeshGeom());
+	if (NL3D::CMeshMRM *m = dynamic_cast<NL3D::CMeshMRM *>(shape))
+		return geomHasColors(&m->getMeshGeom());
+	if (NL3D::CMeshMultiLod *m = dynamic_cast<NL3D::CMeshMultiLod *>(shape))
+		for (uint i = 0; i < m->getNumSlotMesh(); ++i)
+			if (geomHasColors(&m->getMeshGeom(i)))
+				return true;
+	return false;
+}
+
+/// The role of a shape the export's own build gives a node (a glTF of the converter) by the switch of the node that keeps it
+/// out of the export; a portal and a cluster are told by the rows of the node (acceleratorRole)
+TShapeRole roleOfSwitch(NLSCENEPROPS::TNodeShapeSwitch sw, const CNodePropValues *rows)
+{
+	switch (sw)
+	{
+	case NLSCENEPROPS::NodeGivesShape:
+		return ShapeExported;
+	case NLSCENEPROPS::NodeCollisionMesh:
+		return ShapeCollision;
+	case NLSCENEPROPS::NodeCollisionMeshExterior:
+		return ShapeCollisionExterior;
+	case NLSCENEPROPS::NodeAccelerator:
+		return acceleratorRole(rows ? rows->value(NLSCENEPROPS::AccelType).asInt() : 0);
+	default:
+		return ShapeNotExported;
+	}
+}
+
+/// A line the export says of a node (its ERROR, WARNING or SKIP line) as a message of the load
+SProblem exportLineProblem(const std::string &line)
+{
+	if (line.compare(0, 7, "ERROR: ") == 0)
+		return SProblem(SeverityError, ProblemLoad, QString("The export: %1").arg(fromUtf8(line.substr(7))));
+	if (line.compare(0, 9, "WARNING: ") == 0)
+		return SProblem(SeverityWarning, ProblemLoad, QString("The export: %1").arg(fromUtf8(line.substr(9))));
+	return SProblem(SeverityInfo, ProblemLoad, QString("The export: %1").arg(fromUtf8(line)));
+}
 
 /// The shape has a material the channel mixer animates (the model's node asked for animated
 /// materials).
@@ -1364,6 +1468,62 @@ bool CAssimpBackend::load(const SLoadContext &context, SLoadResult &result)
 	}
 
 	const std::vector<CMeshUtilsShape> &shapes = scene.shapes();
+	m_ConverterShapeNodes.clear();
+	m_ConverterNodes.clear();
+	if (m_NelSource)
+	{
+		// A glTF of the converter: the shapes the export builds, by its own build (the view shows what it writes, not what the
+		// import of another tool's model makes of the meshes). What it says of the nodes is said with the messages
+		for (size_t i = 0; i < scene.nodes().size(); ++i)
+		{
+			const CMeshUtilsNode &n = scene.nodes()[i];
+			if (n.FileNode < 0)
+				continue;
+			if ((size_t)n.FileNode >= m_ConverterNodes.size())
+				m_ConverterNodes.resize((size_t)n.FileNode + 1);
+			SConverterNode &c = m_ConverterNodes[n.FileNode];
+			c.Scene = (sint)i;
+			c.Name = fromUtf8(n.SceneName.empty() ? n.Name : n.SceneName);
+			c.World = n.WorldMatrix;
+		}
+		std::vector<SNelGltfShape> converter;
+		std::vector<std::string> lines;
+		QString refused;
+		if (!buildConverterShapes(nullptr, converter, lines, refused))
+			result.Messages.push_back(SProblem(SeverityError, ProblemLoad, QString("The export refuses this glTF, so the view shows none of its shapes: %1").arg(refused)));
+		for (const std::string &line : lines)
+			result.Messages.push_back(exportLineProblem(line));
+		for (const SNelGltfShape &c : converter)
+		{
+			SDocShape d;
+			takeConverterShape(c, nullptr, d);
+			result.Shapes.push_back(d);
+			m_ConverterShapeNodes.push_back((sint)c.Node);
+		}
+		std::vector<std::string> words;
+		convertedWords(words, &result.Messages);
+		std::vector<int> docShape(converter.size());
+		for (size_t i = 0; i < docShape.size(); ++i)
+			docShape[i] = (int)i;
+		for (size_t i = 0; i < scene.nodes().size(); ++i)
+		{
+			SSceneNode s;
+			describeNode(scene, i, docShape, words, s, &converter);
+			if (s.Parent == NoSceneNode)
+				result.SceneTopLevel.push_back(s.Id);
+			result.SceneNodes.push_back(s);
+		}
+		loadNodeProps(scene, result);
+		// a portal and a cluster are told by the rows of the node, which are read now
+		for (size_t s = 0; s < converter.size() && s < result.Shapes.size(); ++s)
+		{
+			std::map<sint, TSceneNodeId>::const_iterator node = m_NodeOfFileNode.find((sint)converter[s].Node);
+			if (converter[s].Switch == NLSCENEPROPS::NodeAccelerator && node != m_NodeOfFileNode.end() && node->second <= result.NodeProps.size())
+				result.Shapes[s].Role = roleOfSwitch(converter[s].Switch, &result.NodeProps[node->second - 1]);
+		}
+		result.Ok = true;
+		return true;
+	}
 	for (size_t s = 0; s < shapes.size(); ++s)
 	{
 		SDocShape d;
@@ -1435,6 +1595,137 @@ void CAssimpBackend::takeShape(const CMeshUtilsShape &ms, SDocShape &d) const
 	d.HasAnimation = hasAnimatedMaterial(d.Shape);
 }
 
+TNodeId CAssimpBackend::documentMaterialOfFile(uint fileMaterial) const
+{
+	for (size_t i = 0; i < m_Materials.size(); ++i)
+	{
+		if (m_Materials[i].FileIndex != (sint)fileMaterial)
+			continue;
+		// (the slot of a duplicate name gets the first material of the name, as the import gives it: takeShape)
+		if (m_Materials[i].Binding == MeshUtilsMaterialDuplicate && m_Materials[i].DuplicateOf >= 0)
+			return nodeIdOf((uint)m_Materials[i].DuplicateOf);
+		return nodeIdOf((uint)i);
+	}
+	// a material of the file no primitive uses (the import leaves it out), which a node without a mesh carries for its shape
+	for (const std::pair<const TNodeId, uint> &f : m_FileOnlyMaterials)
+		if (f.second == fileMaterial)
+			return f.first;
+	return NoNode;
+}
+
+bool CAssimpBackend::nelGltfMaterial(uint fileMaterial, NL3D::CMaterial &material)
+{
+	if (!m_Building)
+		return false;
+	const TNodeId id = documentMaterialOfFile(fileMaterial);
+	const CMaterialNode *node = id != NoNode ? m_Building->node(id) : nullptr;
+	// (a material nobody edited is the material of the file, as the view shows it: bindMaterial)
+	if (!node || node->kind() != NodeNel || !m_Building->isEditedSinceLoad(id))
+		return false;
+	std::vector<std::string> errors;
+	NL3D::CMaterial built;
+	if (!buildForShapes(node->params(), built, errors))
+		return false;
+	material = built;
+	return true;
+}
+
+bool CAssimpBackend::buildConverterShapes(const CDocument *document, std::vector<SNelGltfShape> &shapes, std::vector<std::string> &lines, QString &error)
+{
+	shapes.clear();
+	lines.clear();
+	// a file whose container or buffers the export does not read (load() said why)
+	if (!m_NelGltfProblem.empty())
+	{
+		error = fromUtf8(m_NelGltfProblem);
+		return false;
+	}
+	std::string bytes = m_ModelBytes;
+	if (document)
+	{
+		// the properties the document gives the nodes, as a save writes them into the file
+		std::vector<TSceneNodeId> toFile, toSidecar;
+		if (!changedNodeProps(*document, false, toFile, toSidecar, error))
+			return false;
+		if (!toFile.empty())
+		{
+			NLGLTF::CGltfExtrasPatch patch;
+			TMovedKeys moved;
+			std::string err;
+			if (!patch.init(m_ModelBytes, err))
+			{
+				error = QString("The properties of the nodes cannot be put into '%1' for the view (%2).").arg(fromUtf8(m_Path), fromUtf8(err));
+				return false;
+			}
+			if (!patchNodeProps(*document, toFile, patch, moved, error))
+				return false;
+			if (!patch.apply(bytes, err))
+			{
+				error = QString("The properties of the nodes cannot be put into '%1' for the view (%2).").arg(fromUtf8(m_Path), fromUtf8(err));
+				return false;
+			}
+		}
+	}
+	SNelGltfBuild build;
+	build.Path = m_Path;
+	build.Bytes = &bytes;
+	// the shapes of the nodes the model's own switches keep out of the export, for a view that shows everything
+	build.UnexportedShapes = m_Context.Options.AllGeometryNodes;
+	build.Materials = this;
+	std::string why;
+	try
+	{
+		if (buildNelGltfShapes(build, shapes, lines, why))
+			return true;
+	}
+	catch (const NLMISC::Exception &e)
+	{
+		why = e.what();
+	}
+	error = fromUtf8(why);
+	shapes.clear();
+	return false;
+}
+
+void CAssimpBackend::takeConverterShape(const SNelGltfShape &shape, const CNodePropValues *rows, SDocShape &d) const
+{
+	// the node of the import of the node of the file
+	const SConverterNode *node = shape.Node < m_ConverterNodes.size() && m_ConverterNodes[shape.Node].Scene >= 0 ? &m_ConverterNodes[shape.Node] : nullptr;
+	// (named after its node as the scene of the .max file names it, as the shapes of a .max file are)
+	d.Name = node ? node->Name : fromUtf8(shape.ShapeName);
+	d.Role = roleOfSwitch(shape.Switch, rows);
+	d.Shape = shape.Shape;
+	d.Skinned = shapeSkinned(shape.Shape);
+	// (a skinned shape has its vertices in the space of the skeleton: an identity matrix)
+	d.WorldMatrix = d.Skinned || !node ? NLMISC::CMatrix::Identity : node->World;
+	d.ClassName = shapeClassWords(shape.Shape);
+	d.VertexColors = shapeHasVertexColors(shape.Shape);
+	d.SkipReason = shape.Shape ? QString() : fromUtf8(shape.Unread);
+	d.Materials.clear();
+	d.UsedNodes.clear();
+	for (size_t m = 0; m < shape.Materials.size(); ++m)
+	{
+		const TNodeId id = shape.Materials[m] >= 0 ? documentMaterialOfFile((uint)shape.Materials[m]) : NoNode;
+		d.Materials.push_back(id);
+		if (id != NoNode)
+			d.UsedNodes.push_back(id);
+	}
+	std::sort(d.UsedNodes.begin(), d.UsedNodes.end());
+	d.UsedNodes.erase(std::unique(d.UsedNodes.begin(), d.UsedNodes.end()), d.UsedNodes.end());
+	d.LodLevels.clear();
+	NL3D::CMeshMultiLod *multi = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)shape.Shape);
+	for (size_t l = 0; multi && l < shape.Levels.size() && l < multi->getNumSlotMesh(); ++l)
+	{
+		SDocLodLevel level;
+		const uint of = shape.Levels[l];
+		level.Node = of < m_ConverterNodes.size() && m_ConverterNodes[of].Scene >= 0 ? (quint32)m_ConverterNodes[of].Scene + 1 : 0u;
+		level.DistMax = multi->getSlotDistMax((uint)l);
+		multi->getSlotMesh((uint)l, level.Coarse);
+		d.LodLevels.push_back(level);
+	}
+	d.HasAnimation = hasAnimatedMaterial(d.Shape);
+}
+
 void CAssimpBackend::convertedWords(std::vector<std::string> &converted, std::vector<SProblem> *messages) const
 {
 	// a glTF of the .max converter: what the extras of its nodes say of the shape process
@@ -1489,7 +1780,7 @@ void CAssimpBackend::readSceneNodes(const CMeshUtilsScene &scene, SLoadResult &r
 }
 
 void CAssimpBackend::describeNode(const CMeshUtilsScene &scene, size_t i, const std::vector<int> &docShape, const std::vector<std::string> &converted,
-    SSceneNode &s) const
+    SSceneNode &s, const std::vector<SNelGltfShape> *converter) const
 {
 	const std::vector<CMeshUtilsNode> &nodes = scene.nodes();
 	const std::vector<CMeshUtilsShape> &shapes = scene.shapes();
@@ -1547,7 +1838,9 @@ void CAssimpBackend::describeNode(const CMeshUtilsScene &scene, size_t i, const 
 		}
 		QStringList what;
 		bool built = false;
-		for (size_t sh = 0; sh < shapes.size(); ++sh)
+		// a level of the multi-LOD shape of another node (a glTF of the converter)
+		bool level = false;
+		for (size_t sh = 0; !converter && sh < shapes.size(); ++sh)
 		{
 			// the shape built from this node (a later node of the same name builds none); a node the model's own
 			// switches keep out of the export has one for the view that shows everything only
@@ -1561,6 +1854,75 @@ void CAssimpBackend::describeNode(const CMeshUtilsScene &scene, size_t i, const 
 					s.Export |= ExportShape;
 					what << "a shape";
 				}
+			}
+		}
+		// A glTF of the converter: the shapes of the export's own build. The node builds its shape, or is a level of the multi-LOD
+		// shape of the node whose LOD list names it, as the .max backend says it of the node of the .max file
+		for (size_t sh = 0; converter && n.FileNode >= 0 && sh < converter->size(); ++sh)
+		{
+			const SNelGltfShape &c = (*converter)[sh];
+			const int doc = sh < docShape.size() ? docShape[sh] : -1;
+			if (c.Node == (uint)n.FileNode)
+			{
+				built = true;
+				if (doc >= 0)
+					s.Shapes.push_back(doc);
+				if (c.Switch == NLSCENEPROPS::NodeGivesShape)
+				{
+					s.Export |= ExportShape;
+					what << "a shape";
+				}
+				// the first level of a multi-LOD shape of two levels or more has its numbered mark
+				if (c.Levels.size() >= 2 && c.Levels[0] == c.Node)
+					s.Helpers |= SceneHelperLodLevel;
+			}
+		}
+		for (size_t sh = 0; converter && n.FileNode >= 0 && sh < converter->size(); ++sh)
+		{
+			const SNelGltfShape &c = (*converter)[sh];
+			const int doc = sh < docShape.size() ? docShape[sh] : -1;
+			for (size_t l = 0; l < c.Levels.size(); ++l)
+			{
+				if (c.Levels[l] != (uint)n.FileNode || c.Levels[l] == c.Node)
+					continue;
+				// (the node with the list, and the place of this node in it: the build takes the levels in the order of the list)
+				const CMeshUtilsNode *lister = nullptr;
+				size_t listerIndex = 0;
+				for (size_t k = 0; k < nodes.size() && !lister; ++k)
+					if (nodes[k].FileNode == (sint)c.Node)
+					{
+						lister = &nodes[k];
+						listerIndex = k;
+					}
+				if (!level && lister)
+				{
+					level = true;
+					s.Export |= ExportLod;
+					s.LodOf = (TSceneNodeId)listerIndex + 1;
+					s.Lod = c.LevelLods.size() > l ? c.LevelLods[l] : (uint)l;
+					QString lodWords = QString("LOD %1 of '%2'").arg(s.Lod).arg(fromUtf8(lister->SceneName.empty() ? lister->Name : lister->SceneName));
+					// its slot has the materials of its own primitives; the same as the node with the list, or others
+					std::set<uint> own(n.MeshMaterials.begin(), n.MeshMaterials.end()), of(lister->MeshMaterials.begin(), lister->MeshMaterials.end());
+					lodWords += std::includes(of.begin(), of.end(), own.begin(), own.end()) ? QString(", with the same material") : QString(", with its own materials");
+					bool coarse = false;
+					if (NL3D::CMeshMultiLod *multi = dynamic_cast<NL3D::CMeshMultiLod *>((NL3D::IShape *)c.Shape))
+						if (l < multi->getNumSlotMesh())
+							multi->getSlotMesh((uint)l, coarse);
+					if (coarse)
+						lodWords += QString(", a coarse mesh level");
+					// (the multi-LOD shapes of the nodes whose lists name it)
+					uint listers = 0;
+					for (const SNelGltfShape &other : *converter)
+						for (size_t k = 0; k < other.Levels.size(); ++k)
+							listers += other.Levels[k] == (uint)n.FileNode && other.Node != (uint)n.FileNode ? 1 : 0;
+					if (listers > 1)
+						lodWords += QString(" (%1 nodes list it)").arg(listers);
+					what << lodWords;
+				}
+				if (doc >= 0 && std::find(s.Shapes.begin(), s.Shapes.end(), doc) == s.Shapes.end())
+					s.Shapes.push_back(doc);
+				if (c.Levels.size() >= 2)
+					s.Helpers |= SceneHelperLodLevel;
 			}
 		}
 		// what keeps a node with meshes out of the export, as the node's NeL properties say it (the same words
@@ -1583,7 +1945,7 @@ void CAssimpBackend::describeNode(const CMeshUtilsScene &scene, size_t i, const 
 		default:
 			break;
 		}
-		if (!n.Meshes.empty() && !built && !n.NotExported)
+		if (!n.Meshes.empty() && !built && !level && !n.NotExported)
 		{
 			s.Export |= ExportNoShape;
 			// why, as the import says it of the node of this name (an unusable or repeated name, meshes a NeL mesh
@@ -1599,7 +1961,8 @@ void CAssimpBackend::describeNode(const CMeshUtilsScene &scene, size_t i, const 
 			s.Export |= ExportSkeleton;
 			what << "a bone of the skeleton";
 		}
-		if (n.FileNode >= 0 && (size_t)n.FileNode < converted.size() && !converted[n.FileNode].empty())
+		// what the .max file gave the node, where the export's own build gives it nothing of a shape to say it
+		if (n.FileNode >= 0 && (size_t)n.FileNode < converted.size() && !converted[n.FileNode].empty() && !(converter && (built || level)))
 			what << QString::fromUtf8(converted[n.FileNode].c_str());
 		s.ExportText = what.isEmpty() ? QString("not exported") : what.join(", ");
 		s.TakesMaterial = !n.Meshes.empty();
@@ -2044,6 +2407,36 @@ bool CAssimpBackend::rebuildShapes(const CDocument &document, const SRebuildRequ
 	}
 	if (indices.empty())
 		return true;
+
+	if (m_NelSource)
+	{
+		// A glTF of the converter: the export's own build, with the materials the document edited
+		std::vector<SNelGltfShape> converter;
+		std::vector<std::string> lines;
+		m_Building = &document;
+		const bool built = buildConverterShapes(&document, converter, lines, error);
+		m_Building = nullptr;
+		if (!built)
+			return false;
+		for (int index : indices)
+		{
+			SDocShape d = current[index];
+			d.Shape = nullptr;
+			d.SkipReason = "no-shape";
+			d.HasAnimation = false;
+			const sint fileNode = (size_t)index < m_ConverterShapeNodes.size() ? m_ConverterShapeNodes[index] : -1;
+			for (const SNelGltfShape &c : converter)
+			{
+				if ((sint)c.Node != fileNode)
+					continue;
+				std::map<sint, TSceneNodeId>::const_iterator node = m_NodeOfFileNode.find(fileNode);
+				takeConverterShape(c, node != m_NodeOfFileNode.end() ? document.nodeProps(node->second) : nullptr, d);
+				break;
+			}
+			updates.push_back(TShapeUpdate(index, d));
+		}
+		return true;
+	}
 
 	// the import, built with the materials the document gives its meshes
 	CMeshUtilsScene scene;

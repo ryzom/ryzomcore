@@ -4098,6 +4098,11 @@ QString CDocument::pacsPrimitivesNotShown() const
 	return m_Backend && isLoaded() ? m_Backend->pacsPrimitivesNotShown() : QString();
 }
 
+uint32 CDocument::markersRead() const
+{
+	return m_Backend && isLoaded() ? m_Backend->markersRead() : 0u;
+}
+
 void CDocument::setFailed(const QString &message, const std::vector<SProblem> &messages)
 {
 	// a revert that fails ends as an open that fails: the content of the last load goes too

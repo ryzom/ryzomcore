@@ -1208,13 +1208,24 @@ uint32 markerCategories(uint32 helpers)
 	return categories;
 }
 
-/// Whether a category is one of markers, which the editor reads of a .max file only
+/// Whether a category is one of markers, which the editor reads of a .max file (and those of the levels of multi-LOD shapes of a
+/// glTF of the converter)
 bool isMarkerCategory(TShowCategory category)
 {
 	for (const SMarkerKind &marker : s_MarkerKinds)
 		if (helperShowCategory(marker.Kind) == category)
 			return true;
 	return false;
+}
+
+/// The markers a category shows (TSceneHelperKind bits)
+uint32 markerBitsOf(TShowCategory category)
+{
+	uint32 bits = 0;
+	for (const SMarkerKind &marker : s_MarkerKinds)
+		if (helperShowCategory(marker.Kind) == category)
+			bits |= marker.Bit;
+	return bits;
 }
 
 /// A shape the export does not write whose node the file hides starts hidden in the view, until its eye shows it
@@ -1330,8 +1341,9 @@ QString CDocumentBindingScene::showCategoryNotShown(TShowCategory category) cons
 		return doc->lightsNotShown();
 	if (category == ShowPacs)
 		return doc->pacsPrimitivesNotShown();
-	// the markers and the landscape zones are read of a .max file only
-	if ((isMarkerCategory(category) || category == ShowZones) && doc->kind() != NLMTLDOC::DocumentMax)
+	// the landscape zones are read of a .max file only, the markers of a category where the load of the file reads them (of a
+	// glTF of the converter the levels of its multi-LOD shapes, which the export's own build makes)
+	if ((isMarkerCategory(category) && !(doc->markersRead() & markerBitsOf(category))) || (category == ShowZones && doc->kind() != NLMTLDOC::DocumentMax))
 		return QString("The editor shows these for a .max file only.");
 	return QString();
 }
@@ -1666,9 +1678,14 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 	// the PACS primitives of a .max file, as the PACS primitive export places them
 	std::vector<SViewHelper> helpers;
 	const NLMTLDOC::CMaxBackend *backend = m_Document ? dynamic_cast<const NLMTLDOC::CMaxBackend *>(m_Document->backend()) : nullptr;
-	if (!backend)
+	if (!m_Document)
 		return helpers;
-	for (const NLMTLDOC::CMaxBackend::SPacsPrimitive &primitive : backend->pacsPrimitives())
+	// (the primitives and the markers of the scene are read of a .max file; the rows of the levels of the multi-LOD shapes and the
+	// cells of the ligo grid, below, are of the document, whatever its file)
+	static const std::vector<NLMTLDOC::CMaxBackend::SPacsPrimitive> s_NoPrimitives;
+	static const std::vector<NLMTLDOC::SSceneHelper> s_NoMarkers;
+	const std::vector<NLMTLDOC::SSceneHelper> &markers = backend ? backend->sceneHelpers() : s_NoMarkers;
+	for (const NLMTLDOC::CMaxBackend::SPacsPrimitive &primitive : backend ? backend->pacsPrimitives() : s_NoPrimitives)
 	{
 		SViewHelper helper;
 		helper.ViewNode = HelperViewNodeBase + (quint32)primitive.Node;
@@ -1681,7 +1698,7 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 		helpers.push_back(helper);
 	}
 	// the markers of the scene, each as the helper of its kind (the problem marks of the LOD lists go into the rows of the levels, below)
-	for (const NLMTLDOC::SSceneHelper &marker : backend->sceneHelpers())
+	for (const NLMTLDOC::SSceneHelper &marker : markers)
 	{
 		if (marker.Kind == NLMTLDOC::SceneHelperLodLevel)
 			continue;
@@ -1762,7 +1779,7 @@ std::vector<SViewHelper> CDocumentBindingDocument::previewHelpers() const
 	// multi-LOD shape of the node with the list, else (the node gives no such shape: a name several nodes have builds none) at the
 	// node; under the view node of the node with the list, whose Node page says which name
 	std::map<quint32, uint> problemsOf;
-	for (const NLMTLDOC::SSceneHelper &marker : backend->sceneHelpers())
+	for (const NLMTLDOC::SSceneHelper &marker : markers)
 	{
 		if (marker.Kind != NLMTLDOC::SceneHelperLodLevel)
 			continue;

@@ -346,6 +346,9 @@ struct CMeshUtilsNode
 	/// The name the node has in the scene a converter made the file from, where it is not Name
 	/// (CNodeProperties::SceneName); empty else
 	std::string SceneName;
+	/// The transform of the node and those of all its parents, as a viewer displays what the node shows
+	/// (CMeshUtilsShape::WorldMatrix of its shape)
+	NLMISC::CMatrix WorldMatrix;
 
 	CMeshUtilsNode()
 	    : Parent(-1)

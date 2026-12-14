@@ -66,6 +66,7 @@
 #include "backend.h"
 #include "sidecar.h"
 
+#include "../../mesh_utils/gltf_nel_scene.h"
 #include "../../mesh_utils/mesh_utils.h"
 
 namespace NLGLTF {
@@ -74,7 +75,7 @@ class CGltfExtrasPatch;
 
 namespace NLMTLDOC {
 
-class CAssimpBackend : public IBackend, public IMeshUtilsMaterialHook, public IMeshUtilsNodePropsHook
+class CAssimpBackend : public IBackend, public IMeshUtilsMaterialHook, public IMeshUtilsNodePropsHook, public INelGltfMaterialSource
 {
 public:
 	CAssimpBackend();
@@ -84,6 +85,9 @@ public:
 	SBackendCapabilities capabilities() const override;
 	QString lightsNotShown() const override;
 	QString pacsPrimitivesNotShown() const override;
+	/// A glTF of the converter: the levels of its multi-LOD shapes, as the export's own build makes them (SceneHelperLodLevel).
+	/// Another model: none.
+	uint32 markersRead() const override { return m_NelSource ? (uint32)SceneHelperLodLevel : 0u; }
 	bool load(const SLoadContext &context, SLoadResult &result) override;
 	uint32 refineRebuild(const CDocument &document, const SMaterialChange &change, uint32 generic) const override;
 	void meshCarries(bool &crop, bool &placement) const override;
@@ -173,6 +177,9 @@ public:
 	void bindMaterial(const CMeshUtilsMaterial &info, NL3D::CMaterial &material) override;
 	// IMeshUtilsNodePropsHook: during a rebuild, the properties the document has for a node that takes edits
 	const NLSCENEPROPS::INodePropSource *nodeProps(sint fileNode, const std::string &name) override;
+	// INelGltfMaterialSource: during a rebuild of the shapes of a glTF of the converter, a material the document edited since the
+	// load, as its parameters build it for the shapes (the others are the materials of the file, as the view shows them)
+	bool nelGltfMaterial(uint fileMaterial, NL3D::CMaterial &material) override;
 
 	/// The node id of an assimp material index.
 	static TNodeId nodeIdOf(uint materialIndex) { return (TNodeId)(materialIndex + 1); }
@@ -464,9 +471,36 @@ private:
 	/// After a save: the files hold what the document has.
 	void nodePropsSaved(const CDocument &document);
 	/// A node of the import as the document describes it (readSceneNodes), with the shapes of the document it
-	/// builds (docShape: per shape of the import, its index in the document's shapes, -1: none).
+	/// builds (docShape: per shape of the import, its index in the document's shapes, -1: none). A glTF of the converter
+	/// (converter given): the shapes are those of the export's own build (docShape: per shape of converter), the node one
+	/// it builds a shape of, or a level of the multi-LOD shape of another node, as the export builds them.
 	void describeNode(const CMeshUtilsScene &scene, size_t index, const std::vector<int> &docShape, const std::vector<std::string> &converted,
-	    SSceneNode &s) const;
+	    SSceneNode &s, const std::vector<SNelGltfShape> *converter = nullptr) const;
+
+	//! \name The shapes of a glTF of the converter: built by the export's own build (buildNelGltfShapes), not by the import
+	//@{
+	/// The shapes the export builds of the file as loaded or last saved; with a document, of the file as a save would write
+	/// the properties of its nodes, and with the materials it edited (m_Building set to it, nelGltfMaterial). lines: what the
+	/// export says of the nodes. False with the reason when the export refuses the file, or does not read it.
+	bool buildConverterShapes(const CDocument *document, std::vector<SNelGltfShape> &shapes, std::vector<std::string> &lines, QString &error);
+	/// A shape of that build as the document holds it: named after its node, placed where the import places the node, its
+	/// materials those of the document the materials of the file are, its levels the nodes of the scene (m_ConverterNodes;
+	/// rows: the properties of its node, which tell a portal from a cluster).
+	void takeConverterShape(const SNelGltfShape &shape, const CNodePropValues *rows, SDocShape &d) const;
+	/// The material of the document of a material of the file (its index in "materials"); NoNode for one it does not have.
+	TNodeId documentMaterialOfFile(uint fileMaterial) const;
+	/// Per node of the file (its index in "nodes"), the node of the import it is (as the load read it): its index in the
+	/// nodes of the import (-1: none), the name it has in the scene, and where the import places it.
+	struct SConverterNode
+	{
+		sint Scene = -1;
+		QString Name;
+		NLMISC::CMatrix World;
+	};
+	std::vector<SConverterNode> m_ConverterNodes;
+	/// Per shape of the document of a glTF of the converter: the node of the file it is built from.
+	std::vector<sint> m_ConverterShapeNodes;
+	//@}
 	/// A glTF of the converter, after describeNode: what the export makes of a node whose object the file does not
 	/// carry on the node (a light, a PACS primitive, a particle system, a member of an instance group), said from the
 	/// rows the node stores as the .max backend says it of the same node, with the outputs the file holds as they

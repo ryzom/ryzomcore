@@ -1196,6 +1196,84 @@ TRebuildOutcome CAssimpBackend::tryRebuild(const CDocument &document, const SReb
 		m_ImportToLoaded.clear();
 		return RebuildFailed;
 	}
+	if (m_NelSource)
+	{
+		// A glTF of the converter: the shapes of the export's own build of the file as a save would write the properties of the
+		// nodes, against those of the document by the node of the file each is built from (m_ConverterShapeNodes). A shape of a
+		// node whose properties changed, or with a level of such a node, is taken again, and so is the shape of a node the
+		// properties bring back or keep out
+		std::vector<SNelGltfShape> converter;
+		std::vector<std::string> lines;
+		m_Building = &document;
+		const bool built = buildConverterShapes(&document, converter, lines, error);
+		m_Building = nullptr;
+		m_ImportToLoaded.clear();
+		if (!built)
+			return RebuildFailed;
+		std::set<sint> changedFileNodes;
+		for (TSceneNodeId id : propNodes)
+			if (id <= m_NodeStores.size() && m_NodeStores[id - 1].FileNode >= 0)
+				changedFileNodes.insert(m_NodeStores[id - 1].FileNode);
+		std::vector<int> docShape(converter.size(), -1);
+		std::set<int> given;
+		for (size_t s = 0; s < converter.size(); ++s)
+		{
+			const SNelGltfShape &c = converter[s];
+			int index = -1;
+			for (size_t k = 0; k < m_ConverterShapeNodes.size() && k < current.size() && index < 0; ++k)
+				if (m_ConverterShapeNodes[k] == (sint)c.Node)
+					index = (int)k;
+			std::map<sint, TSceneNodeId>::const_iterator node = m_NodeOfFileNode.find((sint)c.Node);
+			const CNodePropValues *rows = node != m_NodeOfFileNode.end() ? document.nodeProps(node->second) : nullptr;
+			if (index < 0)
+			{
+				SDocShape d;
+				takeConverterShape(c, rows, d);
+				docShape[s] = (int)(current.size() + result.NewShapes.size());
+				result.NewShapes.push_back(d);
+				// (the document appends the new shapes in this order)
+				m_ConverterShapeNodes.push_back((sint)c.Node);
+				continue;
+			}
+			docShape[s] = index;
+			given.insert(index);
+			bool changed = changedFileNodes.count((sint)c.Node) != 0;
+			for (size_t l = 0; l < c.Levels.size() && !changed; ++l)
+				changed = changedFileNodes.count((sint)c.Levels[l]) != 0;
+			if (!again.count(index) && !changed && current[index].Shape)
+				continue;
+			SDocShape d = current[index];
+			takeConverterShape(c, rows, d);
+			result.Updates.push_back(TShapeUpdate(index, d));
+		}
+		for (size_t i = 0; i < current.size(); ++i)
+		{
+			if (given.count((int)i) || !current[i].Shape)
+				continue;
+			SDocShape d = current[i];
+			d.Shape = nullptr;
+			d.SkipReason = "no-shape";
+			d.HasAnimation = false;
+			result.Updates.push_back(TShapeUpdate((int)i, d));
+		}
+		// what the export makes of the nodes now
+		std::vector<std::string> converted;
+		convertedWords(converted, nullptr);
+		for (size_t i = 0; i < scene.nodes().size(); ++i)
+		{
+			SSceneNode now;
+			describeNode(scene, i, docShape, converted, now, &converter);
+			describeKeptData(now, scene.nodes()[i].ObjectKind, document.nodeProps(now.Id));
+			const SSceneNode *had = document.sceneNode(now.Id);
+			if (!had)
+				continue;
+			if (had->Export != now.Export || had->ExportText != now.ExportText || had->ShapeProcess != now.ShapeProcess || had->PropKinds != now.PropKinds
+			    || had->Shapes != now.Shapes || had->InstanceGroup != now.InstanceGroup || had->HelperProblem != now.HelperProblem || had->LodOf != now.LodOf
+			    || had->Lod != now.Lod || had->Helpers != now.Helpers)
+				result.SceneNodes.push_back(now);
+		}
+		return RebuildDone;
+	}
 	// The shapes of the import against those of the document, by their names (a shape is named after its node): a
 	// node the properties keep out or bring back changes the role of its shape, loses it or gets one
 	const std::vector<CMeshUtilsShape> &shapes = scene.shapes();

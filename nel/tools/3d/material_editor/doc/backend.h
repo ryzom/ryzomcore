@@ -340,6 +340,9 @@ public:
 	/// file of the .max converter the node of a primitive is there without its shape and its size, which the file
 	/// keeps in a block of the export, and another model file holds none. Empty: a .max file.
 	virtual QString pacsPrimitivesNotShown() const { return QString(); }
+	/// The markers of the scene the load reads of a file of this kind (a mask of TSceneHelperKind bits): the view filter says
+	/// of the category of another marker that the view shows none for this kind of file. The default: none.
+	virtual uint32 markersRead() const { return 0; }
 	//@}
 
 	/// Reads and builds the file. A revert calls it again; it then drops everything an earlier load

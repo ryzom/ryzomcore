@@ -436,8 +436,8 @@ struct SPreviewNode
 	/// the Scene panel hides a node, so that every category shown is the scene as the modelling program shows it. (The export
 	/// writes the shape of a hidden node like any other: an exported node is shown whether the file hides it or not.)
 	bool StartsHidden = false;
-	/// The levels of a multi-LOD shape, in the order of its slots; empty for a shape that is none, and for a model file, whose import
-	/// does not join the nodes of a LOD list.
+	/// The levels of a multi-LOD shape, in the order of its slots; empty for a shape that is none, and for a model of another tool,
+	/// whose import does not join the nodes of a LOD list (a glTF of the converter has those of the export's own build).
 	std::vector<SPreviewLodLevel> LodLevels;
 };
 

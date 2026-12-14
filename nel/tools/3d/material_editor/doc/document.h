@@ -150,6 +150,8 @@ public:
 	/// (IBackend::lightsNotShown, pacsPrimitivesNotShown); empty when it draws them.
 	QString lightsNotShown() const;
 	QString pacsPrimitivesNotShown() const;
+	/// The markers of the scene the load of a file of this kind reads (IBackend::markersRead); 0 before a load.
+	uint32 markersRead() const;
 
 	// -----------------------------------------------------------------------------------------
 	// The material tree

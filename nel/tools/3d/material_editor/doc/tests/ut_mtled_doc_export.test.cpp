@@ -1330,16 +1330,15 @@ TEST_F(CUTMtledDocExportCorpus, aGltfSavedFromAMaxFileHasTheSameExportedAndEvery
 		if (!doc)
 			GTEST_SKIP() << files[f] << " is not in the graphics checkout";
 		// what each shape of the .max file is to the export, by the name of its node. A water shape, a flare and
-		// a remanence are in the glTF as their parameters, without a mesh a viewer reads: the editor, which reads a
-		// glTF through the import, has no shape of them (a known limit of its view of a glTF, counted here).
+		// a remanence are in the glTF as their parameters, without a mesh a viewer reads: the editor builds the shapes
+		// of the glTF by the export's own build, which builds them of their parameters (counted here).
 		std::map<std::string, TShapeRole> ofMax;
 		uint withoutMesh = 0;
 		for (const SDocShape &shape : doc->shapes())
 		{
 			if (shape.ClassName == "water" || shape.ClassName == "flare" || shape.ClassName == "remanence")
 				++withoutMesh;
-			else
-				ofMax[NLMISC::toLowerAscii(shape.Name.toStdString())] = shape.Role;
+			ofMax[NLMISC::toLowerAscii(shape.Name.toStdString())] = shape.Role;
 		}
 		// and what each node is, by its name (a name two nodes have is left out: the glTF renames the second)
 		std::map<std::string, TSceneNodeKind> kindOfMax;
@@ -1401,7 +1400,7 @@ TEST_F(CUTMtledDocExportCorpus, aGltfSavedFromAMaxFileHasTheSameExportedAndEvery
 		EXPECT_GT(exported, 0u);
 		EXPECT_GT(others, 0u) << "the file has no node its switches keep out of the export: it shows nothing here";
 		std::cout << files[f] << ": " << exported << " exported shapes, " << others << " for Everything alone, " << withoutMesh
-		          << " shapes without a mesh in the glTF (water, flare, remanence)" << std::endl;
+		          << " of them without a mesh in the glTF (water, flare, remanence)" << std::endl;
 		// and the words of a node the export leaves out say why
 		bool flaggedOrCollision = false;
 		for (TSceneNodeId id : gltf->sceneNodeIds())
