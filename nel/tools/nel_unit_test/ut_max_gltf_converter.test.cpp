@@ -303,4 +303,30 @@ TEST_F(CUTMaxGltfConverterCorpus, NumbersOfAnMrmTheBuilderDoesNotTakeFailTheRun)
 	EXPECT_TRUE(c.hasMesh("Pr_Web"));
 }
 
+// ---------------------------------------------------------------------------------------------
+// The outputs of the other processes
+
+// The two meshes of fy_s2_palmtree_a.max flagged as vegetables: FY_S2_palmtree_A, whose three materials give three render
+// passes, is not built (the reference plugin refuses it as well) and the veget tool fails its run with the file of the
+// other; the converter carries the vegetable of the other, says the file, and fails as well
+TEST_F(CUTMaxGltfConverterCorpus, AVegetableThatIsNotBuiltFailsTheRun)
+{
+	CScratchDir scratch("max_gltf_converter_veget");
+	std::vector<SPropEdit> edits;
+	edits.push_back(SPropEdit("FY_S2_palmtree_A", "vegetable.enabled", CPropValue::fromBool(true)));
+	edits.push_back(SPropEdit("FY_S2_palmtreeA_X", "vegetable.enabled", CPropValue::fromBool(true)));
+	const std::string copy = edited(scratch, "stuff/fyros/decors/vegetations/fy_s2_palmtree_a.max", "fy_s2_palmtree_a.max", edits);
+	SConversion c;
+	convert(m_Graphics, copy, scratch, "out", c);
+	EXPECT_EQ(1, c.ExitCode) << c.Output;
+	EXPECT_NE(std::string::npos, c.Output.find("ERROR: veget 'FY_S2_palmtree_A' must have exactly 1 render pass (has 3)\n")) << c.Output;
+	EXPECT_NE(std::string::npos,
+	    c.Output.find("ERROR: " + copy + ": not every node flagged as a vegetable is in the glTF (the lines above say which is not, and why): it carries 1\n"))
+	    << c.Output;
+	ASSERT_TRUE(c.Written) << c.Output;
+	std::vector<std::string> names;
+	EXPECT_TRUE(c.listNames("nel_vegets", names));
+	EXPECT_EQ(std::vector<std::string>(1, "FY_S2_palmtreeA_X"), names);
+}
+
 /* end of file */

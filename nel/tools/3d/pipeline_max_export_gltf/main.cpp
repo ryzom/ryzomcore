@@ -460,6 +460,8 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	// And a node the shape exporter is asked to write whose shape, or a level of whose shape, it does not build (after the
 	// nodes, below)
 	bool unbuiltShapes = false;
+	// And an output of another process that its tool does not build or write for this file (its flow says why)
+	bool unbuiltOutputs = false;
 
 	CSceneClassContainer *ssc = lm.Scene->container();
 	SNodeTMCache tmCache;
@@ -1604,11 +1606,29 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	}
 
 	// Vegetables (.veget): per-node outputs from the veget process's whole-file flow, in the
-	// nel_vegets blob list (names as authored — the process writes <node>.veget).
+	// nel_vegets blob list (names as authored — the process writes <node>.veget). A node flagged as a vegetable that is
+	// not built (the flow's error line says which and why), and one whose name cannot name its file, fail the run once
+	// the file is written, as they fail the veget tool's; the list holds the vegetables that were built.
 	{
 		std::vector<std::pair<std::string, std::vector<uint8> > > vegets;
 		uint vskipped = 0;
-		if (pmbExportVegetsForGltf(lm, exportLighting, vegets, vskipped) == 0 && !vegets.empty())
+		if (pmbExportVegetsForGltf(lm, exportLighting, vegets, vskipped) != 0 || vskipped != 0)
+		{
+			fprintf(stderr, "ERROR: %s: not every node flagged as a vegetable is in the glTF (the lines above say which is not, and why): it carries %u\n",
+			    maxPath.c_str(), (uint)vegets.size());
+			unbuiltOutputs = true;
+		}
+		for (size_t i = 0; i < vegets.size(); ++i)
+		{
+			std::string unusable;
+			if (!NLMISC::CFile::isUsableFileName(vegets[i].first + ".veget", &unusable))
+			{
+				fprintf(stderr, "ERROR: %s: veget '%s': its name cannot name its file (%s): rename the node\n", maxPath.c_str(), vegets[i].first.c_str(),
+				    unusable.c_str());
+				unbuiltOutputs = true;
+			}
+		}
+		if (!vegets.empty())
 		{
 			embedBlobList(b, "nel_vegets", vegets);
 			stats.Others += (uint)vegets.size();
@@ -1715,7 +1735,7 @@ static int exportFile(const std::string &maxPath, const std::string &outPath, bo
 	}
 	if (g_verbose)
 		printf("OK %s\n", outPath.c_str());
-	return (unreadMaterials || missingIgs || refusedFlows || notCarriedLevels || unbuiltShapes) ? 1 : 0;
+	return (unreadMaterials || missingIgs || refusedFlows || notCarriedLevels || unbuiltShapes || unbuiltOutputs) ? 1 : 0;
 }
 
 int main(int argc, char **argv)
