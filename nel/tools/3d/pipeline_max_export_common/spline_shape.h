@@ -63,9 +63,12 @@ namespace SPLINESHAPE {
 /// SuperClassId for all Shape objects (SplineShape, Line, Rectangle, Circle, …).
 const PIPELINE::MAX::TSClassId SCLASS_SHAPE = 0x00000040;
 
+// clang-format off
 extern const NLMISC::CClassId CLASSID_SPLINESHAPE; // (0x0000000a, 0)
 extern const NLMISC::CClassId CLASSID_LINE;        // (0x00001040, 0)
 extern const NLMISC::CClassId CLASSID_RECTANGLE;   // (0x00001065, 0)
+extern const NLMISC::CClassId CLASSID_CIRCLE;      // (0x00001999, 0)
+// clang-format on
 
 /// True when the scene class is a Shape-superclass object (spline geometry) — rides the typed
 /// CShapeObject class registration.

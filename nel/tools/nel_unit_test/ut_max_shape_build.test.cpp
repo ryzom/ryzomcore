@@ -384,6 +384,29 @@ TEST(CUTMaxShapeBuild, StreetSampleIsWhatTheExporterWrites)
 	expectSameAsExporter(s_Street, "", scratch, "out", 1, "ERROR: node 'Box02': its shape is not built: its object is not read as a mesh");
 }
 
+TEST(CUTMaxShapeBuild, ACircleSplineIsNotBuiltAndItsWarningSaysWhy)
+{
+	// The Circles of the test scene: Circle01 (radius 0.5, 6 interpolation steps) and spline_edit (the same under an
+	// Edit Spline modifier). The reference exporter plugin writes each capped, but chooses the triangles of the cap among
+	// equal ones by the last bits of the modelling program's arithmetic, which the export does not reproduce: the node is
+	// not built, its warning says so with the parameters read, and the run fails with the node's error line
+	CScratchDir scratch("max_shape_build_circle");
+	const std::string outDir = scratch.mkdir("out");
+	std::string output;
+	EXPECT_EQ(1, runExporter(PIPELINE_MAX_TEST_SCENE, outDir, "", output));
+	for (const char *node : { "Circle01", "spline_edit" })
+	{
+		SCOPED_TRACE(node);
+		const std::string warning = std::string("WARNING: shape-class '") + node
+		    + "' \xe2\x80\x94 a Circle (radius 0.5, 6 interpolation steps) is not built: the modelling program chooses the triangles of its cap among equal ones";
+		EXPECT_NE(std::string::npos, output.find(warning)) << output;
+		EXPECT_NE(std::string::npos, output.find(std::string("ERROR: node '") + node + "': its shape is not built: its object is not read as a mesh")) << output;
+		EXPECT_FALSE(NLMISC::CFile::fileExists(outDir + NLMISC::toLowerAscii(std::string(node)) + ".shape"));
+	}
+	// the other closed spline of the scene is capped as before
+	EXPECT_TRUE(NLMISC::CFile::fileExists(outDir + "line06.shape")) << output;
+}
+
 TEST(CUTMaxShapeBuild, TheExporterRefusesANodeNameThatCannotNameItsFile)
 {
 	// A copy of the sample with a node renamed (the name is stored once, as UTF-16, of the same length) so that its

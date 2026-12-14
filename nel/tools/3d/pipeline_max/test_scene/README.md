@@ -73,8 +73,11 @@ The messages, by case:
 - **ASSET ERROR, two cases of a name that two nodes have.** These are ERROR lines that set no exit code.
   - `rn_mesh_c` names `casetwin` in its radial normals; two nodes have that name by case.
   - `Bip01 Head`'s bone scale reference names `Bip01 Head_ref_scale`, which two nodes have by case.
-- **Splines.** `shape-class 'Circle01' / 'spline_edit' / 'line_empty' — no spline data decoded`: what the mesh
-  evaluation leaves out. The open lines give empty shapes and the closed `Line06` a capped one, without a message.
+- **Splines.** `shape-class 'Circle01' / 'spline_edit' — a Circle (radius 0.5, 6 interpolation steps) is not built`,
+  with the reason (the triangles of the cap the reference exporter plugin writes are chosen among equal ones by the
+  last bits of the program's arithmetic, which the export does not reproduce), and `shape-class 'line_empty' — no spline
+  data decoded`: what the mesh evaluation leaves out. The open lines give empty shapes and the closed `Line06` a capped
+  one, without a message.
 - **Materials:**
   - `std_spec`: specular texture cube not implemented;
   - `multi_a` with 6/7 sub materials: the empty slot;

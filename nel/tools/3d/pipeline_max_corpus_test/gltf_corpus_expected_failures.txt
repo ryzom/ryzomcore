@@ -20,9 +20,11 @@ clod?:stuff/lod_actors/lod_fauna/tr_mo_kami_warlord_lod.max
 clod?:stuff/lod_actors/lod_fauna/tr_mo_kitin_queen_lod.max
 clod?:stuff/lod_actors/lod_fauna/tr_mo_mektoub_hom_lod.max
 
-# shape: the files with a Circle spline, an object kind the reference plugin builds as a mesh and the
-# shape export does not read yet; these are object kinds not built yet, and a file leaves this list
-# when its objects are built
+# shape: the files with a Circle spline, which the reference plugin builds as a capped disc and the
+# shape export does not build: the plugin chooses the triangles of the cap among equal ones by the
+# last bits of the modelling program's arithmetic, which the export does not reproduce (the warning
+# of the node says so); these are object kinds not built yet, and a file leaves this list when its
+# objects are built
 shape:stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente1.max
 shape:stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente2.max
 shape:stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente5.max
@@ -144,7 +146,7 @@ gltf:stuff/lod_actors/lod_fauna/tr_mo_sagass_lod.max
 gltf?:stuff/lod_actors/lod_fauna/tr_mo_kami_warlord_lod.max
 gltf?:stuff/lod_actors/lod_fauna/tr_mo_kitin_queen_lod.max
 gltf?:stuff/lod_actors/lod_fauna/tr_mo_mektoub_hom_lod.max
-# - shape: a Circle spline, an object kind not built yet
+# - shape: a Circle spline, an object kind not built yet (the triangles of its cap are not reproduced)
 gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente1.max
 gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente2.max
 gltf:stuff/fyros/agents/actors/male/animation/anims/fy_hom_ad_idle_attente5.max

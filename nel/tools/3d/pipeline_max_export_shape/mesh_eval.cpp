@@ -2773,6 +2773,46 @@ static bool extractSplineMesh(CSceneClass *base, SEvalMesh &out, const std::stri
 	SPLINESHAPE::SShape shape;
 	if (!SPLINESHAPE::decodeShapeObject(base, shape))
 	{
+		// Circle (0x1999): its radius and its interpolation are in old ParamBlocks beside the block of its rendering
+		// settings, told apart by content (one float; the steps with the optimize and adaptive switches). The reference
+		// exporter plugin writes it capped as a closed curve, but the circle is symmetric: at several steps of the cap two
+		// ears, mirror images, have the same angle, and the program picks one by the last bits of its interpolated points
+		// and of its arithmetic. Measured on the test scene's Circle01 (radius 0.5, 6 steps) against the plugin's shape of
+		// it: the knots are exact and the interpolated points within an ulp, but 192 evaluations within that ulp give 42
+		// different triangulations of the cap, and 4 of the evaluations the plugin's. The node is not built, and the
+		// warning says why.
+		if (base->classDesc()->classId() == SPLINESHAPE::CLASSID_CIRCLE)
+		{
+			CReferenceMaker *rm = dynamic_cast<CReferenceMaker *>(base);
+			float radius = 0.f;
+			sint steps = 0;
+			bool haveRadius = false, haveSteps = false;
+			for (uint r = 0; rm && r < rm->nbReferences(); ++r)
+			{
+				CSceneClass *ref = dynamic_cast<CSceneClass *>(rm->getReference(r));
+				if (!ref || ref->classDesc()->superClassId() != SCLASS_PBLOCK) continue;
+				std::map<sint32, OLDPBLOCK::SParam> params;
+				OLDPBLOCK::readOldParamBlock(ref, params);
+				if (params.size() == 1 && params.count(0) && !params[0].IsInt && !params[0].IsPoint3)
+				{
+					radius = OLDPBLOCK::paramFloat(params, 0);
+					haveRadius = true;
+				}
+				else if (params.size() == 3 && params.count(0) && params[0].IsInt)
+				{
+					steps = OLDPBLOCK::paramInt(params, 0);
+					haveSteps = true;
+				}
+			}
+			std::string what = "a Circle";
+			if (haveRadius && haveSteps)
+				what = NLMISC::toString("a Circle (radius %g, %d interpolation steps)", radius, steps);
+			fprintf(stderr, "WARNING: shape-class '%s' — %s is not built: the modelling program chooses the triangles of its cap "
+			                "among equal ones by the last bits of its arithmetic, which this export does not reproduce; flag the "
+			                "node not to export if it is a helper, or convert it to an editable mesh\n",
+			    name.c_str(), what.c_str());
+			return false;
+		}
 		// Parametric shape classes store no BezierShape chunks — generate. Rectangle (0x1065):
 		// knots from pblock length/width/fillet per the SDK sample source (SimpleSpline carries
 		// TWO old pblocks: the interpolation block {steps int, optimize bool, adaptive bool} and
