@@ -49,6 +49,8 @@
 #include "ui/session_controller.h"
 #include "viewport/helper_overlay.h"
 #include "viewport/scene_binding.h"
+#include "viewport/viewport_core.h"
+#include "viewport/viewport_widget.h"
 
 namespace {
 
@@ -219,4 +221,48 @@ TEST(CUTMtledGltfView, TheParticleSystemsOfAConvertedFileAreThoseOfItsMaxFile)
 	// (the building places one system the view reads)
 	EXPECT_EQ(1, std::count_if(max.begin(), max.end(), [](const std::string &l) { return l.compare(0, 10, "system of ") == 0; }));
 	EXPECT_EQ(max, converted);
+}
+
+// A skinned character piece: the view of the glTF the converter makes of its .max file draws the shapes the export builds, skinned
+// shapes with their skin weights, without a skeleton at the pose they were skinned in, about where the view of the .max file draws
+// its rigid build of them
+TEST(CUTMtledGltfView, TheSkinnedShapesOfAConvertedFileAreDrawnWithoutASkeleton)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const char *file = "stuff/fyros/agents/actors/male/fy_hom_armor01.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	CViewportCore &core = f.window()->viewport()->core();
+	core.frameAll();
+	f.settle(300);
+	const NLMISC::CRGBA back = core.options().Background;
+	const int maxPixels = foregroundPixels(f.frame(), QColor(back.R, back.G, back.B));
+	NLMISC::CAABBox maxBox;
+	ASSERT_TRUE(core.sceneBounds(maxBox));
+	QString said;
+	const QString gltf = convertShown(f, said);
+	ASSERT_FALSE(gltf.isEmpty()) << said.toStdString();
+	ASSERT_TRUE(f.openFile(gltf, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	ASSERT_EQ(NLMTLDOC::DocumentAssimp, doc->kind());
+	uint skinned = 0;
+	for (const NLMTLDOC::SDocShape &shape : doc->shapes())
+		skinned += shape.Skinned && shape.Shape ? 1 : 0;
+	EXPECT_LT(0u, skinned) << "the piece has no skinned shape the export builds";
+	core.frameAll();
+	f.settle(300);
+	const int gltfPixels = foregroundPixels(f.frame(), QColor(back.R, back.G, back.B));
+	EXPECT_GT(gltfPixels, 2000) << "the skinned shapes are drawn";
+	NLMISC::CAABBox gltfBox;
+	ASSERT_TRUE(core.sceneBounds(gltfBox));
+	// (the same piece, about the same size and place: the bind pose of the skin and the rigid build of the .max file)
+	EXPECT_LT((gltfBox.getCenter() - maxBox.getCenter()).norm(), 0.1f * maxBox.getRadius());
+	EXPECT_NEAR(gltfBox.getRadius(), maxBox.getRadius(), 0.1f * maxBox.getRadius());
+	EXPECT_GT(maxPixels, 2000);
 }
