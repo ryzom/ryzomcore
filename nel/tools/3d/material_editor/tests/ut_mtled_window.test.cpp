@@ -55,6 +55,7 @@
 #include <QUrl>
 
 #include "editor_settings.h"
+#include "icons.h"
 #include "memory_document.h"
 #include "project.h"
 #include "test_events.h"
@@ -852,4 +853,39 @@ TEST(CUTMtledWindow, theEditorsSeveritiesTakeTheirOwnColoursInBothThemes)
 	processEvents();
 	window.setSession(nullptr);
 	window.close();
+}
+
+/// The disk of Save and of Save All is the same picture at every size of the icon: the picture of a larger size, brought down
+/// to 16 pixels, is close to the one painted at 16 pixels (the parts of the disk keep their place and size in it).
+TEST(CUTMtledWindow, theDiskOfSaveIsTheSamePictureAtEverySize)
+{
+	CWindowFixture fixture;
+	const std::pair<const char *, QIcon> icons[] = { { "Save", Icons::save() }, { "Save All", Icons::saveAll() } };
+	for (const auto &entry : icons)
+	{
+		const QImage small = entry.second.pixmap(16, 16).toImage().convertToFormat(QImage::Format_ARGB32);
+		ASSERT_EQ(16, small.width()) << entry.first;
+		for (int size : { 20, 24, 32, 48 })
+		{
+			const QImage large = entry.second.pixmap(size, size).toImage();
+			ASSERT_EQ(size, large.width()) << entry.first << " at " << size;
+			const QImage down = large.scaled(16, 16, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_ARGB32);
+			qint64 sum = 0;
+			for (int y = 0; y < 16; ++y)
+			{
+				for (int x = 0; x < 16; ++x)
+				{
+					const QColor a = small.pixelColor(x, y), b = down.pixelColor(x, y);
+					sum += std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue()) + std::abs(a.alpha() - b.alpha());
+				}
+			}
+			// the lines of one pixel of the small picture blur when a picture of 20 pixels is brought down (a mean difference
+			// near 24 for Save); a disk whose parts are out of place is above 33 at every size
+			const double mean = (double)sum / (16 * 16 * 4);
+			EXPECT_LT(mean, 30.0) <<"the picture of " << entry.first << " at " << size << " pixels is another one than at 16 pixels (mean difference of a channel "
+			                      << mean << ")";
+			large.save(QString("%1/icon_%2_%3.png").arg(testOutputDir(), QString(entry.first).toLower().replace(' ', '_')).arg(size));
+		}
+		small.save(QString("%1/icon_%2_16.png").arg(testOutputDir(), QString(entry.first).toLower().replace(' ', '_')));
+	}
 }

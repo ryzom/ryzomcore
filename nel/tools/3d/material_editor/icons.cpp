@@ -191,26 +191,28 @@ QPixmap paintRevert(int size)
 	return pixmap;
 }
 
-/// A floppy disk in a square of the given side, at the given place, in icon units.
+/// A floppy disk in a square of the given side, at the given place; the place and the side in pixels, the parts of the
+/// disk in thirteenths of the side, the outlines by the icon unit.
 void paintDisk(QPainter &painter, qreal x, qreal y, qreal side, qreal unit)
 {
+	// a thirteenth of the side, in pixels (the side already has the size of the icon in it)
 	const qreal s = side / 13.0;
 	QPainterPath body;
-	body.addRoundedRect(QRectF(x, y, side, side), 1.2 * s * unit, 1.2 * s * unit);
+	body.addRoundedRect(QRectF(x, y, side, side), 1.2 * s, 1.2 * s);
 	paintGlossy(painter, body, s_DiskBlue, unit);
 
 	QPainterPath shutter;
-	shutter.addRect(QRectF(x + 3 * s * unit, y + 0.6 * s * unit, 7 * s * unit, 4.2 * s * unit));
+	shutter.addRect(QRectF(x + 3 * s, y + 0.6 * s, 7 * s, 4.2 * s));
 	paintGlossy(painter, shutter, s_Metal, unit * 0.7);
 	painter.setBrush(shade(s_DiskBlue, -20));
-	painter.drawRect(QRectF(x + 7.6 * s * unit, y + 1.4 * s * unit, 1.5 * s * unit, 2.6 * s * unit));
+	painter.drawRect(QRectF(x + 7.6 * s, y + 1.4 * s, 1.5 * s, 2.6 * s));
 
 	QPainterPath label;
-	label.addRoundedRect(QRectF(x + 2 * s * unit, y + 6.6 * s * unit, 9 * s * unit, 5.6 * s * unit), 0.6 * s * unit, 0.6 * s * unit);
+	label.addRoundedRect(QRectF(x + 2 * s, y + 6.6 * s, 9 * s, 5.6 * s), 0.6 * s, 0.6 * s);
 	paintGlossy(painter, label, s_Paper, unit * 0.7);
 	painter.setBrush(QColor(0x9A, 0xA6, 0xB8));
-	painter.drawRect(QRectF(x + 3.2 * s * unit, y + 8.2 * s * unit, 6.6 * s * unit, 0.7 * s * unit));
-	painter.drawRect(QRectF(x + 3.2 * s * unit, y + 10.0 * s * unit, 6.6 * s * unit, 0.7 * s * unit));
+	painter.drawRect(QRectF(x + 3.2 * s, y + 8.2 * s, 6.6 * s, 0.7 * s));
+	painter.drawRect(QRectF(x + 3.2 * s, y + 10.0 * s, 6.6 * s, 0.7 * s));
 }
 
 QPixmap paintSave(int size)
