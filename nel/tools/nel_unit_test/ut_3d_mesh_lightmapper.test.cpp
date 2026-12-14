@@ -39,10 +39,12 @@
 #include <nel/misc/mem_stream.h>
 #include <nel/misc/path.h>
 
+#include <nel/3d/coarse_mesh_manager.h>
 #include <nel/3d/index_buffer.h>
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_lightmapper.h>
+#include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/meshvp_wind_tree.h>
 #include <nel/3d/register_3d.h>
 #include <nel/3d/shape.h>
@@ -54,6 +56,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -210,10 +213,13 @@ CLightmapLight pointLight(const std::string &name, const CVector &pos, uint32 gr
 	return l;
 }
 
+void addTable(CLightmapScene &scene);
+
 /// The test room: a floor and two walls (one receiver each), a pillar and a pane of red stained
 /// glass above the floor, a lamp in group 0, a lamp and the sun in group 1 above the glass, an
-/// animated light in group 0. stainedGlass false makes the pane plain transparent.
-CLightmapScene makeRoom(bool stainedGlass = true)
+/// animated light in group 0. stainedGlass false makes the pane plain transparent; table adds the
+/// multi-LOD receiver of addTable after the others.
+CLightmapScene makeRoom(bool stainedGlass = true, bool table = false)
 {
 	CLightmapScene scene;
 	scene.ProjectName = "room";
@@ -274,7 +280,79 @@ CLightmapScene makeRoom(bool stainedGlass = true)
 		scene.Lights.push_back(sun);
 	}
 	scene.Lights.push_back(pointLight("flame", CVector(0.5f, 3.5f, 1.f), 0, "flicker", 5.f, CRGBA(255, 160, 60)));
+	if (table)
+		addTable(scene);
 	return scene;
+}
+
+/// The levels of the multi-LOD receiver "table" (addTable)
+const char *const s_TableLevels[3] = { "table", "table_lod1", "table_lod2" };
+
+/** A multi-LOD receiver over the floor around the pillar, as the export writes one: level 1 "table" (two quads, its
+ *	node's material), level 2 "table_lod1" (one quad a centimetre under the first level: it is lit only when the first
+ *	level is out of its raytrace world, as the export's LOD exclusions say), level 3 "table_lod2" (a coarse mesh in the
+ *	coarse mesh vertex format, with a material that takes no lightmaps). Each level's material follows those of the
+ *	level before it in the base. Each level is an occluder of the scene too.
+ */
+void addTable(CLightmapScene &scene)
+{
+	CLightmapReceiver recv;
+	recv.NodeName = s_TableLevels[0];
+	recv.MultiLod = true;
+	recv.StaticLod = true;
+	recv.BaseBuild.Materials.push_back(lightmapMaterial());
+	recv.BaseBuild.Materials.push_back(lightmapMaterial());
+	recv.BaseBuild.Materials.push_back(opaqueMaterial());
+	recv.BaseBuild.bCastShadows = true;
+	recv.BaseBuild.bRcvShadows = true;
+	recv.MaterialNames = { "table_top", "table_top_far", "table_coarse" };
+	for (uint32 l = 0; l < 3; ++l)
+	{
+		CLightmapReceiverGeom geom;
+		geom.NodeName = s_TableLevels[l];
+		initMeshBuild(geom.MeshBuild);
+		const float z = l == 1 ? 0.04f : 0.05f;
+		if (l == 0)
+		{
+			addQuad(geom.MeshBuild, CVector(1, 1, z), CVector(2, 1, z), CVector(2, 3, z), CVector(1, 3, z), CUV(0.f, 0.f), CUV(0.5f, 1.f), 0);
+			addQuad(geom.MeshBuild, CVector(2, 1, z), CVector(3, 1, z), CVector(3, 3, z), CVector(2, 3, z), CUV(0.5f, 0.f), CUV(1.f, 1.f), 0);
+		}
+		else
+		{
+			addQuad(geom.MeshBuild, CVector(1, 1, z), CVector(3, 1, z), CVector(3, 3, z), CVector(1, 3, z), CUV(0.f, 0.f), CUV(1.f, 1.f), (sint32)l);
+		}
+		geom.DistMax = l == 0 ? 10.f : (l == 1 ? 30.f : 100.f);
+		geom.BlendLength = 2.f;
+		geom.SlotFlags = CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::IsOpaque;
+		if (l == 2)
+		{
+			geom.SlotFlags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh;
+			geom.MeshBuild.VertexFlags = NL3D_COARSEMESH_VERTEX_FORMAT_EXPORT;
+		}
+		else
+		{
+			geom.SlotFlags |= CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendIn | CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::BlendOut;
+		}
+		geom.LumelSizeMul = 1.f;
+		geom.FirstMaterial = l;
+		geom.NumMaterials = 1;
+		geom.CastShadows = true;
+		geom.RcvShadows = true;
+		// the other levels: LOD nodes of the scene, or the node this one is a LOD of
+		for (uint32 o = 0; o < 3; ++o)
+		{
+			if (o != l)
+				geom.ExcludeOccluders.insert(s_TableLevels[o]);
+		}
+		recv.Geoms.push_back(geom);
+
+		CLightmapSceneMesh occ;
+		occ.NodeName = s_TableLevels[l];
+		occ.BaseBuild = recv.BaseBuild;
+		occ.MeshBuild = geom.MeshBuild;
+		scene.Occluders.push_back(occ);
+	}
+	scene.Receivers.push_back(recv);
 }
 
 /// The stained glass texture the scene's pane samples (the tool and the in-memory calculation
@@ -922,6 +1000,44 @@ TEST_F(CUTLightmapper, TheToolRemovesOnlyTheOlderLightmapsOfTheShapesItReplaced)
 		EXPECT_FALSE(CFile::fileExists(lightmaps + older[i])) << older[i];
 	for (size_t i = 0; i < sizeof(kept) / sizeof(kept[0]); ++i)
 		EXPECT_TRUE(CFile::fileExists(lightmaps + kept[i])) << kept[i];
+}
+
+TEST_F(CUTLightmapper, AReceiverRecordKeepsTheShadowFlagsOfItsGeometries)
+{
+	// From its version 1; a receiver record of version 0 has none: they are those of its base
+	const CLightmapScene scene = makeRoom(true, true);
+	CLightmapReceiver recv = scene.Receivers.back();
+	recv.BaseBuild.bCastShadows = true;
+	recv.BaseBuild.bRcvShadows = false;
+	recv.Geoms[2].CastShadows = false;
+	NLMISC::CMemStream out(false);
+	recv.serial(out);
+	std::vector<uint8> bytes(out.buffer(), out.buffer() + out.length());
+	{
+		// (version 1 keeps them)
+		NLMISC::CMemStream in(true);
+		in.fill(&bytes[0], (uint32)bytes.size());
+		CLightmapReceiver read;
+		read.serial(in);
+		ASSERT_EQ(3u, read.Geoms.size());
+		EXPECT_TRUE(read.Geoms[0].RcvShadows);
+		EXPECT_TRUE(read.Geoms[0].CastShadows);
+		EXPECT_FALSE(read.Geoms[2].CastShadows);
+	}
+	ASSERT_EQ(1, bytes[0]);
+	bytes[0] = 0;
+	bytes.resize(bytes.size() - 2 * recv.Geoms.size());
+	NLMISC::CMemStream in(true);
+	in.fill(&bytes[0], (uint32)bytes.size());
+	CLightmapReceiver old;
+	old.serial(in);
+	EXPECT_EQ((sint32)bytes.size(), in.getPos());
+	ASSERT_EQ(3u, old.Geoms.size());
+	for (size_t g = 0; g < old.Geoms.size(); ++g)
+	{
+		EXPECT_TRUE(old.Geoms[g].CastShadows) << g;
+		EXPECT_FALSE(old.Geoms[g].RcvShadows) << g;
+	}
 }
 
 TEST_F(CUTLightmapper, UnpreparedOrUnknownReceiverFails)

@@ -48,6 +48,7 @@
 #include <nel/3d/index_buffer.h>
 #include <nel/3d/lightmap_scene.h>
 #include <nel/3d/mesh_lightmapper.h>
+#include <nel/3d/mesh_multi_lod.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -324,10 +325,12 @@ int main(int argc, char **argv)
 					for (uint v = 1; v < geom.MeshBuild.Vertices.size(); ++v)
 						box.extend(m * geom.MeshBuild.Vertices[v]);
 				}
-				printf("RECV '%s' geom '%s' verts=%u bbox=(%g %g %g)-(%g %g %g)\n",
-				       recv.NodeName.c_str(), geom.NodeName.c_str(), (uint)geom.MeshBuild.Vertices.size(),
-				       box.getMin().x, box.getMin().y, box.getMin().z,
-				       box.getMax().x, box.getMax().y, box.getMax().z);
+				printf("RECV '%s' geom '%s' verts=%u bbox=(%g %g %g)-(%g %g %g) cast=%d rcv=%d base_cast=%d base_rcv=%d coarse=%d\n",
+				    recv.NodeName.c_str(), geom.NodeName.c_str(), (uint)geom.MeshBuild.Vertices.size(),
+				    box.getMin().x, box.getMin().y, box.getMin().z,
+				    box.getMax().x, box.getMax().y, box.getMax().z, (int)geom.CastShadows, (int)geom.RcvShadows,
+				    (int)recv.BaseBuild.bCastShadows, (int)recv.BaseBuild.bRcvShadows,
+				    (geom.SlotFlags & CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh) ? 1 : 0);
 			}
 		}
 		fflush(stdout);

@@ -2917,6 +2917,60 @@ TEST_F(CUTMaxShapeCorpus, LightmapsDoNotDependOnReceiverOrderOrThreads)
 	EXPECT_TRUE(runs[0] == runs[2]) << "the receiver order changes the results";
 }
 
+namespace {
+
+/// A file with a lightmapped multi-LOD shape: ZO_exterieur_immeuble_nb_05, whose two levels have LightMap materials
+const char *const s_LightmapMultiLodFile = "landscape/ligo/jungle/max/zonematerial-jungle-village_nb_05.max";
+const char *const s_LightmapMultiLodNode = "ZO_exterieur_immeuble_nb_05";
+
+}
+
+// The lightmap scene of a multi-LOD shape has a geometry for each slot of the shape the export builds, in its order, each of
+// the node of the slot and with the shadow flags of that node (the export plugin lightmapped each slot so)
+TEST_F(CUTMaxShapeCorpus, TheLightmapSceneHasEachLevelOfAMultiLodShape)
+{
+	MAXSHAPE::setDatabaseRoot(m_Graphics);
+	const std::string maxPath = m_Graphics + s_LightmapMultiLodFile;
+	NL3D::CLightmapScene scene;
+	ASSERT_TRUE(collectedLightmapScene(maxPath, scene));
+	PMAXLOAD::SLoadedMax lm;
+	ASSERT_TRUE(load(maxPath, lm));
+	MAXSHAPE::SSceneShapes shapes;
+	MAXSHAPE::buildSceneShapes(lm, MAXSHAPE::SSceneBuildOptions(), shapes);
+	const uint32 castShadow = 0x00000200, rcvShadow = 0x00000400; // the rendering-control flags of a node
+	uint multi = 0;
+	for (size_t r = 0; r < scene.Receivers.size(); ++r)
+	{
+		const NL3D::CLightmapReceiver &recv = scene.Receivers[r];
+		if (!recv.MultiLod)
+			continue;
+		++multi;
+		SCOPED_TRACE(recv.NodeName);
+		EXPECT_EQ(std::string(s_LightmapMultiLodNode), recv.NodeName);
+		const MAXSHAPE::SBuiltShape *built = nullptr;
+		for (size_t s = 0; s < shapes.Shapes.size(); ++s)
+		{
+			if (shapes.Shapes[s].Node && SCENELIB::nodeName(*shapes.Shapes[s].Node) == recv.NodeName)
+				built = &shapes.Shapes[s];
+		}
+		ASSERT_TRUE(built);
+		ASSERT_EQ(MAXSHAPE::ShapeMultiLod, built->Class);
+		ASSERT_EQ(built->LodSlots.size(), recv.Geoms.size());
+		for (size_t g = 0; g < recv.Geoms.size(); ++g)
+		{
+			EXPECT_EQ(SCENELIB::nodeName(*built->LodSlots[g]), recv.Geoms[g].NodeName) << g;
+			uint32 flags = 0;
+			CNodeImpl *node = dynamic_cast<CNodeImpl *>(built->LodSlots[g]);
+			if (!node || !node->renderFlags(flags))
+				flags = castShadow | rcvShadow;
+			EXPECT_EQ((flags & castShadow) != 0, recv.Geoms[g].CastShadows) << g;
+			EXPECT_EQ((flags & rcvShadow) != 0, recv.Geoms[g].RcvShadows) << g;
+		}
+	}
+	EXPECT_EQ(1u, multi);
+	freeScene(lm);
+}
+
 TEST_F(CUTMaxShapeCorpus, LightmapSceneLoadsBackAsCollected)
 {
 	CScratchDir scratch("max_shape_build_lmscene_back");

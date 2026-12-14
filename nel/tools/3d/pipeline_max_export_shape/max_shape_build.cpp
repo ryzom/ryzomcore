@@ -656,6 +656,9 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 					lmGeom.SlotFlags = slot.Flags;
 					lmGeom.FirstMaterial = maxBaseBuild.FirstMaterial;
 					lmGeom.NumMaterials = (uint32)maxBaseBuild.MaterialInfo.size();
+					// (the base holds the flags of this node until the slots of the LOD nodes put theirs into it)
+					lmGeom.CastShadows = buildBaseMesh.bCastShadows;
+					lmGeom.RcvShadows = buildBaseMesh.bRcvShadows;
 					lmGeom.GeomMrm = getScriptAppDataInt(n, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !coarse0;
 					if (lmGeom.GeomMrm)
 					{
@@ -780,7 +783,16 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			// the render passes of the slot are those of the materials of its own node
 			slot.Flags = lodSlotFlags(sn)
 			    | NLGLTF::lodSlotOpacityFlags(buildBaseMesh.Materials, slaveBase.FirstMaterial, (uint)slaveBase.MaterialInfo.size());
-			if (lmCollect && !slavePhys)
+			if (lmCollect && slavePhys)
+			{
+				// The lightmapper builds the shape from the geometries of all its slots, and a skinned one is never collected
+				// (the rule of a skinned node with the LOD list, above)
+				fprintf(stderr, "WARNING: '%s' is lightmapped AND its LOD '%s' is skinned — not collected as a lightmap receiver\n", name.c_str(),
+				    nodeName(*slave).c_str());
+				lmCollect = false;
+				lmRecv.Geoms.clear();
+			}
+			if (lmCollect)
 			{
 				NL3D::CLightmapReceiverGeom lmGeom;
 				lmGeom.NodeName = nodeName(*slave);
@@ -790,6 +802,9 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 				lmGeom.SlotFlags = slot.Flags;
 				lmGeom.FirstMaterial = slaveBase.FirstMaterial;
 				lmGeom.NumMaterials = (uint32)slaveBase.MaterialInfo.size();
+				// the flags of the LOD node: the export plugin calculated the slot with them
+				lmGeom.CastShadows = buildBaseMesh.bCastShadows;
+				lmGeom.RcvShadows = buildBaseMesh.bRcvShadows;
 				lmGeom.GeomMrm = getScriptAppDataInt(sn, NEL3D_APPDATA_LOD_MRM, 0) != 0 && !slaveCoarse;
 				if (lmGeom.GeomMrm)
 				{
@@ -862,6 +877,8 @@ NL3D::IShape *buildNodeShape(INode &node, SNodeTMCache &tmCache, const SSceneNod
 			lmGeom.MeshBuild = buildMesh; // pre-build copy (CMesh::build mutates VertLink etc.)
 			lmGeom.FirstMaterial = maxBaseBuild.FirstMaterial;
 			lmGeom.NumMaterials = (uint32)maxBaseBuild.MaterialInfo.size();
+			lmGeom.CastShadows = buildBaseMesh.bCastShadows;
+			lmGeom.RcvShadows = buildBaseMesh.bRcvShadows;
 			LMSCENE::fillGeomAppData(lmGeom, n, *lmc, name);
 			lmRecv.Geoms.push_back(lmGeom);
 		}

@@ -154,6 +154,13 @@ public:
 	// geometry is a LOD of — never the geometry's own node).
 	std::set<std::string>		ExcludeOccluders;
 
+	// The shadow flags of the geometry's node (as CMeshBase::CMeshBaseBuild::bCastShadows and
+	// bRcvShadows): the export plugin calculated each slot of a multi-lod shape with those of its own
+	// node, while the base of the shape keeps those of its last slot. Stored by the receiver record from its
+	// version 1; read from an earlier one, they are the receiver's base's.
+	bool CastShadows;
+	bool RcvShadows;
+
 	CLightmapReceiverGeom();
 
 	void serial(NLMISC::IStream &f);
@@ -169,7 +176,8 @@ public:
 	std::string						NodeName;
 	CMeshBase::CMeshBaseBuild		BaseBuild;
 
-	// Geoms[0] = the receiver node itself; further entries = multi-lod slave slots.
+	// Geoms[0] = the receiver node itself; further entries = multi-lod slave slots. A multi-lod
+	// receiver has one for every slot of its shape, in the order of the slots.
 	std::vector<CLightmapReceiverGeom>	Geoms;
 
 	// Shape-build recipe
