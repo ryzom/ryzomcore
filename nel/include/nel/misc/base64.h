@@ -115,7 +115,8 @@ struct base64 {
 			out.resize(outLength);
 			while(iRead < inLength && in[iRead] != padChar)
 			{
-				buf[iBuf] = (uint8)tbl[in[iRead]];
+				// (the byte as an index of the table: a char may be signed)
+				buf[iBuf] = (uint8)tbl[(uint8)in[iRead]];
 				// invalid byte in input
 				if (buf[iBuf] == 0xFF)
 					break;

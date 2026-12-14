@@ -70,3 +70,15 @@ TEST_F(CUTMiscBase64, testDecodeInvalid)
 	ASSERT_TRUE("" == NLMISC::base64::decode("A"));
 	ASSERT_TRUE("" == NLMISC::base64::decode("A==="));
 }
+
+// A byte above 0x7F is no character of base64, as any other the table does not have: the decode ends before it
+TEST_F(CUTMiscBase64, testDecodeByteAbove7F)
+{
+	for (uint b = 0x80; b <= 0xFF; ++b)
+	{
+		std::string in = "YWJj";
+		in += (char)b;
+		in += "ZGVm";
+		EXPECT_EQ(std::string("abc"), NLMISC::base64::decode(in)) << "byte " << b;
+	}
+}
