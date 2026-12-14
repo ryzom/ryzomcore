@@ -153,7 +153,6 @@ CJsonValue lightmapPreviewJson(CEditorCtrl &ctrl, CJsonValue &lightmaps)
 	lightmaps.set("fraction", rounded(status.Fraction));
 	lightmaps.set("lit", (uint32)status.Lit);
 	lightmaps.set("without_lightmaps", (uint32)status.Unlit);
-	lightmaps.set("multi_lod_deferred", (uint32)status.Deferred);
 	lightmaps.set("failed", (uint32)status.Failed);
 	if (status.FirstSeconds >= 0.0)
 		lightmaps.set("first_receiver_seconds", QString::number(status.FirstSeconds, 'f', 3).toDouble());

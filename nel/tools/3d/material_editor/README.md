@@ -926,8 +926,12 @@ and `unavailable`.
   nodes). The window that goes cancels every calculation first, then waits for a load
   that runs (it runs to its end; one that waits for the shared shape build gets it once the cancelled
   collection lets go of it), then waits for the threads of the calculations to end.
-- **Not lightmapped.** Multi-LOD receivers (the view does not show the lightmaps of their levels yet:
-  their stand-in stays), receivers without LightMap faces or with lightmap UVs out of range (drawn without lightmaps, black
+- **Multi-LOD receivers** are lightmapped level by level, as the export plugin lightmapped each slot of
+  such a shape: each level with the lightmaps of its own node, on the LightMap materials of its node, so
+  that the LOD level selector shows each level with its own lightmaps. A level that is a coarse mesh has
+  no lightmap UVs: when its materials take lightmaps, the receiver's note says that its picture is not the
+  game's (the game draws coarse meshes without lightmaps).
+- **Not lightmapped.** Receivers without LightMap faces or with lightmap UVs out of range (drawn without lightmaps, black
   but for the camera light, as in the game), skinned meshes (never receivers): the endpoint's
   `receiver_notes` and the panel's state name them.
 - **Failures.** A receiver whose calculation fails (the lightmapper gives a failed result with the

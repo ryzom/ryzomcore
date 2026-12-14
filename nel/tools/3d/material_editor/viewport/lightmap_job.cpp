@@ -39,6 +39,7 @@
 
 #include <nel/3d/material.h>
 #include <nel/3d/mesh_base.h>
+#include <nel/3d/mesh_multi_lod.h>
 #include <nel/3d/shape.h>
 
 #include "../../shape_lightmapper/lightmap_writer.h"
@@ -597,9 +598,6 @@ void CLightmapWork::buildResult(NL3D::CMeshLightmapper::CReceiverResult &result,
 		// no shape: no geometry, cancelled, failed
 		return;
 	}
-	// a multi-LOD receiver: the view keeps its stand-in
-	if (!result.Levels.empty())
-		return;
 	const NL3D::CLightmapScene &scene = m_Lightmapper.scene();
 	if (result.Receiver >= scene.Receivers.size())
 	{
@@ -610,29 +608,59 @@ void CLightmapWork::buildResult(NL3D::CMeshLightmapper::CReceiverResult &result,
 	const NL3D::CLightmapReceiver &receiver = scene.Receivers[result.Receiver];
 
 	// The layers by their place in the layer table: the view switches and tints a layer through the
-	// light group of that number (no animated light of the view binds to them)
-	for (NL3D::CMeshLightmapper::CLayer &layer : result.Layers)
+	// light group of that number (no animated light of the view binds to them). Those of a level of a
+	// multi-LOD receiver go to the materials of the level.
+	const auto addLayers = [this, &out](std::vector<NL3D::CMeshLightmapper::CLayer> &layers, uint32 firstMaterial, uint32 numMaterials) {
+		for (NL3D::CMeshLightmapper::CLayer &layer : layers)
+		{
+			uint32 index = 0;
+			SLightmapLayerKey key;
+			key.Group = layer.LightGroup;
+			key.AnimatedLight = layer.AnimatedLight;
+			while (index < m_Layers.size() && !(m_Layers[index].Key == key))
+				++index;
+			SLightmapResultLayer view;
+			view.Stage = layer.Stage;
+			view.Layer = index;
+			view.Compressed = layer.Compressed;
+			view.Bitmap = layer.Bitmap;
+			view.FirstMaterial = firstMaterial;
+			view.NumMaterials = numMaterials;
+			out.Layers.push_back(view);
+			layer.LightGroup = index;
+			layer.AnimatedLight.clear();
+		}
+	};
+	// the vertex programs of the receiver are shared with the scene's mesh builds: the view gets none
+	bool program = false;
+	if (result.Levels.empty())
 	{
-		uint32 index = 0;
-		SLightmapLayerKey key;
-		key.Group = layer.LightGroup;
-		key.AnimatedLight = layer.AnimatedLight;
-		while (index < m_Layers.size() && !(m_Layers[index].Key == key))
-			++index;
-		SLightmapResultLayer view;
-		view.Stage = layer.Stage;
-		view.Layer = index;
-		view.Compressed = layer.Compressed;
-		view.Bitmap = layer.Bitmap;
-		out.Layers.push_back(view);
-		layer.LightGroup = index;
-		layer.AnimatedLight.clear();
-	}
-	// the vertex program of the receiver is shared with the scene's mesh build: the view gets none
-	if (result.MeshBuild.MeshVertexProgram)
-	{
+		addLayers(result.Layers, 0, 0);
+		program = result.MeshBuild.MeshVertexProgram != nullptr;
 		result.MeshBuild.MeshVertexProgram = nullptr;
+	}
+	std::vector<uint32> coarseLit;
+	for (NL3D::CMeshLightmapper::CLevelResult &level : result.Levels)
+	{
+		// (the span of a level always ends: the materials after it are those of the later levels)
+		const uint32 count = level.NumMaterials ? level.NumMaterials : (uint32)receiver.BaseBuild.Materials.size() - std::min(level.FirstMaterial, (uint32)receiver.BaseBuild.Materials.size());
+		addLayers(level.Layers, level.FirstMaterial, count);
+		program = program || level.MeshBuild.MeshVertexProgram != nullptr;
+		level.MeshBuild.MeshVertexProgram = nullptr;
+		if (level.Status == NL3D::CMeshLightmapper::StatusLit && level.Geom < receiver.Geoms.size()
+		    && (receiver.Geoms[level.Geom].SlotFlags & NL3D::CMeshMultiLod::CMeshMultiLodBuild::CBuildSlot::CoarseMesh))
+			coarseLit.push_back(level.Geom + 1);
+	}
+	if (program)
 		out.Note = "its vertex program is not shown in the lightmap preview";
+	// a coarse mesh has no lightmap UVs: the game draws it without the lightmaps its LightMap materials name, the view as a
+	// mesh with them
+	for (uint32 level : coarseLit)
+	{
+		out.Note += (out.Note.empty() ? "" : "; ")
+		    + NLMISC::toString("its level %u is a coarse mesh, which has no lightmap UVs: the game draws it with the coarse meshes, without "
+		                       "lightmaps, and the view's picture of its lightmaps is not the game's",
+		        level);
 	}
 
 	// The shape as the standalone lightmapper builds it, from the recipe of the receiver
@@ -653,6 +681,28 @@ void CLightmapWork::buildResult(NL3D::CMeshLightmapper::CReceiverResult &result,
 	recipe.AutoAnim = receiver.AutoAnim;
 	recipe.DistMax = receiver.DistMax;
 	recipe.CoarseOutput = receiver.CoarseOutput;
+	// the slots of a multi-LOD receiver, without their geometries: those are the result's levels
+	if (receiver.MultiLod)
+	{
+		for (const NL3D::CLightmapReceiverGeom &geom : receiver.Geoms)
+		{
+			recipe.Geoms.push_back(NL3D::CLightmapReceiverGeom());
+			NL3D::CLightmapReceiverGeom &slot = recipe.Geoms.back();
+			slot.NodeName = geom.NodeName;
+			slot.DistMax = geom.DistMax;
+			slot.BlendLength = geom.BlendLength;
+			slot.SlotFlags = geom.SlotFlags;
+			slot.GeomMrm = geom.GeomMrm;
+			slot.MrmNLods = geom.MrmNLods;
+			slot.MrmDivisor = geom.MrmDivisor;
+			slot.MrmSkinReduction = geom.MrmSkinReduction;
+			slot.MrmDistanceFinest = geom.MrmDistanceFinest;
+			slot.MrmDistanceMiddle = geom.MrmDistanceMiddle;
+			slot.MrmDistanceCoarsest = geom.MrmDistanceCoarsest;
+			slot.FirstMaterial = geom.FirstMaterial;
+			slot.NumMaterials = geom.NumMaterials;
+		}
+	}
 	std::string error;
 	NL3D::IShape *shape = SLMWRITER::buildReceiverShape(recipe, result, error);
 	// the recipe's copies of the scene's materials go here, on the thread of the run

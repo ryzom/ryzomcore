@@ -90,11 +90,10 @@ struct SLightmapStatus
 	uint32 Total = 0;
 	/// The done part of the phase, 0 to 1.
 	float Fraction = 0.f;
-	/// The receivers lit, those without lightmaps (no LightMap face, no lightmap UVs), the multi-LOD ones
-	/// the view shows as their stand-ins, and those that failed.
+	/// The receivers lit (a multi-LOD one: when a level is), those without lightmaps (no LightMap face, no
+	/// lightmap UVs), and those that failed.
 	uint32 Lit = 0;
 	uint32 Unlit = 0;
-	uint32 Deferred = 0;
 	uint32 Failed = 0;
 	/// From the start of the calculation: to the first receiver shown, to the last; -1 before.
 	double FirstSeconds = -1.0;
@@ -193,7 +192,7 @@ struct SLightmapReceiverState
 	bool Shown = false;
 	uint32 Faces = 0;
 	double Seconds = 0.0;
-	/// The lightmaps the view holds, by stage.
+	/// The lightmaps the view holds, by stage (of a multi-LOD receiver, those of each level, a level after the other).
 	std::vector<const NLMISC::CBitmap *> Bitmaps;
 	std::vector<uint32> Layers;
 };
@@ -316,6 +315,7 @@ private:
 	struct SResultView
 	{
 		std::shared_ptr<SLightmapResult> Result;
+		/// The lightmap texture of each layer of the result, in its order
 		std::vector<NLMISC::CSmartPtr<NL3D::ITexture>> Textures;
 		quint32 Node = 0;
 		bool Applied = false;
