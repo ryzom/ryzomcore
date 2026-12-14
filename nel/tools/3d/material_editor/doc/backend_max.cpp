@@ -3467,6 +3467,73 @@ bool CMaxBackend::nodePropEdit(const CDocument &document, TSceneNodeId node, NLS
 	return false;
 }
 
+namespace {
+
+/// The names of the materials a node shows (its material, and the sub-materials of a Multi/Sub-Object at any depth) whose
+/// texture the default animation of a node moves (SHAPEANIM::buildNodeAnim with Export animated materials): a NeL Material that
+/// exports its texture matrix, with keys on an offset, a tiling or the W angle of the map of an enabled slot, as edited
+void textureAnimatedMaterials(const CDocument &document, TNodeId id, QStringList &names, std::set<TNodeId> &seen)
+{
+	const CMaterialNode *material = id != NoNode && seen.insert(id).second ? document.node(id) : nullptr;
+	if (!material)
+		return;
+	if (material->kind() == NodeMultiSub)
+	{
+		for (const SSubSlot &sub : material->subSlots())
+			textureAnimatedMaterials(document, sub.Child, names, seen);
+		return;
+	}
+	if (material->kind() != NodeNel || !material->params().bExportTextureMatrix)
+		return;
+	for (uint s = 0; s < NLMTL::NumTextureSlots; ++s)
+	{
+		const NLMTL::CTextureSlot &slot = material->params().Slots[s];
+		float value;
+		for (uint c = 0; c < NLMTL::NumTexMatCoords && slot.Enabled; ++c)
+		{
+			if (!NLMTL::trackValueAt0(slot.Tracks[c], value))
+				continue;
+			names << QString("'%1'").arg(material->name());
+			return;
+		}
+	}
+}
+
+} // namespace
+
+QString CMaxBackend::nodePropNote(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const
+{
+	using namespace NLSCENEPROPS;
+	const SSceneNode *s = document.sceneNode(node);
+	const CNodePropValues *rows = document.nodeProps(node);
+	// (a node that gives no shape of the shape process has no animated material to play)
+	if (prop != AnimatedMaterials || !s || !rows || !(s->Export & ExportShape))
+		return QString();
+	QStringList names;
+	std::set<TNodeId> seen;
+	textureAnimatedMaterials(document, s->Material, names, seen);
+	if (names.isEmpty())
+		return QString();
+	const QString animation = QString("The texture animation of %1").arg(wordList(names));
+	if (!rows->value(AnimatedMaterials).asBool())
+		return QString("%1 does not play on this node until Export animated materials is on: the shape process writes the tracks of the texture "
+		               "matrix of a material into the animation of a node with this switch alone. Until then the texture stays at its value at frame 0.")
+		    .arg(animation);
+	// the shape process writes the animation of a node with Allow automatic animation that is not flagged not to export nor a collision
+	// mesh (SHAPEANIM::isAnimToBeExported)
+	QString why;
+	if (!rows->value(AutomaticAnimation).asBool())
+		why = "Allow automatic animation is off";
+	else if (rows->value(DontExport).asBool())
+		why = "the node is flagged not to export";
+	else if (rows->value(Collision).asBool() || rows->value(CollisionExterior).asBool())
+		why = "the node is a collision mesh";
+	if (why.isEmpty())
+		return QString();
+	return QString("%1 does not play on this node: %2, so the shape process writes no animation of it, and the texture stays at its value at frame 0.")
+	    .arg(animation, why);
+}
+
 void CMaxBackend::nodePropsChanged(const CDocument &document, const std::vector<TNodePropRef> &changed)
 {
 	static const CNodePropValues s_None;

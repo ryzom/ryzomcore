@@ -312,6 +312,18 @@ void CNodePage::setScene(IEditorScene *scene)
 				}
 			}
 		});
+		// a material the nodes show was edited or assigned: the notes of the rows (and the line that counts them)
+		connect(scene, &IEditorScene::nodeNotesChanged, this, [this](const QList<quint32> &nodes) {
+			for (quint32 id : nodes)
+			{
+				if (std::find(m_Nodes.begin(), m_Nodes.end(), id) != m_Nodes.end())
+				{
+					refreshHeader();
+					refreshRows();
+					return;
+				}
+			}
+		});
 	}
 	refresh();
 }

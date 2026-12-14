@@ -724,6 +724,69 @@ TEST_F(CUTMtledDocMaxCorpus, ALodListNameThatNamesNoNodeIsTheProblemMarkOfLodNod
 	EXPECT_EQ(unresolved, markers) << "a marker for each name that names no node";
 }
 
+// The note of Export animated materials on a node that shows a NeL Material that exports its texture matrix with keys on its
+// placement (the growth of the aura of the graphics folder: both switches of the node on, the shape process writes its animation with
+// the tracks of the material): none while the animation plays; with the switch off, that the texture animation of the material does
+// not play on the node until it is on; with Allow automatic animation off, that the shape process writes no animation of the node;
+// none when the material no longer exports its texture matrix, or on another row
+TEST_F(CUTMtledDocMaxCorpus, TheNoteOfExportAnimatedMaterialsSaysWhenTheTextureAnimationDoesNotPlay)
+{
+	CSession session;
+	ASSERT_TRUE(init(session));
+	CDocument *doc = open(session, "sfx/3dsmax_projects/aura_divinity_growth.max");
+	ASSERT_TRUE(doc);
+	TSceneNodeId node = NoSceneNode;
+	for (TSceneNodeId id : doc->sceneNodeIds())
+		if (doc->sceneNode(id)->Name == "aura_divinity_growth01")
+			node = id;
+	ASSERT_NE(NoSceneNode, node);
+	ASSERT_TRUE(doc->sceneNode(node)->Export & ExportShape) << doc->sceneNode(node)->ExportText.toStdString();
+	ASSERT_TRUE(doc->nodeProps(node)->value(NLSCENEPROPS::AnimatedMaterials).asBool());
+	ASSERT_TRUE(doc->nodeProps(node)->value(NLSCENEPROPS::AutomaticAnimation).asBool());
+	// the material of the node that exports its texture matrix, with keys on its placement
+	TNodeId animated = NoNode;
+	std::vector<TNodeId> pending(1, doc->sceneNode(node)->Material);
+	while (!pending.empty() && animated == NoNode)
+	{
+		const CMaterialNode *m = doc->node(pending.back());
+		pending.pop_back();
+		if (!m)
+			continue;
+		for (const SSubSlot &sub : m->subSlots())
+			pending.push_back(sub.Child);
+		if (m->kind() == NodeNel && m->params().bExportTextureMatrix)
+			animated = m->id();
+	}
+	ASSERT_NE(NoNode, animated) << "no material of the node exports its texture matrix";
+	const QString name = doc->node(animated)->name();
+	const auto note = [&]() { return doc->nodePropNote(node, NLSCENEPROPS::AnimatedMaterials); };
+	EXPECT_TRUE(note().isEmpty()) << note().toStdString();
+	EXPECT_TRUE(doc->nodePropNote(node, NLSCENEPROPS::AutomaticAnimation).isEmpty());
+	QString error;
+	const std::vector<TSceneNodeId> only(1, node);
+
+	// Export animated materials off
+	ASSERT_TRUE(doc->setNodeProp(only, NLSCENEPROPS::AnimatedMaterials, NLSCENEPROPS::CPropValue::fromBool(false), 0, &error)) << error.toStdString();
+	EXPECT_TRUE(note().startsWith(QString("The texture animation of '%1'").arg(name))) << note().toStdString();
+	EXPECT_TRUE(note().contains("does not play on this node until Export animated materials is on")) << note().toStdString();
+	// the material without its texture matrix: nothing of it is animated on any node
+	ASSERT_TRUE(doc->setParam(animated, CParamKey(P_bExportTextureMatrix), CParamValue::fromBool(false), 0, &error)) << error.toStdString();
+	EXPECT_TRUE(note().isEmpty()) << note().toStdString();
+	doc->undoStack()->undo();
+	EXPECT_FALSE(note().isEmpty());
+	doc->undoStack()->undo();
+	EXPECT_TRUE(note().isEmpty()) << note().toStdString();
+
+	// Allow automatic animation off: the shape process writes no animation of the node
+	ASSERT_TRUE(doc->setNodeProp(only, NLSCENEPROPS::AutomaticAnimation, NLSCENEPROPS::CPropValue::fromBool(false), 0, &error)) << error.toStdString();
+	const QString notWritten = QString("The texture animation of '%1' does not play on this node: Allow automatic animation is off, so the shape process "
+	                                   "writes no animation of it")
+	                               .arg(name);
+	EXPECT_TRUE(note().startsWith(notWritten)) << note().toStdString();
+	doc->undoStack()->undo();
+	EXPECT_TRUE(note().isEmpty()) << note().toStdString();
+}
+
 TEST_F(CUTMtledDocMaxCorpus, ANodeIsHiddenInTheFileAsTheProgramShowsIt)
 {
 	CSession session;

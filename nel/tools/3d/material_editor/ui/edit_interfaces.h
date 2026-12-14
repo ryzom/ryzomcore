@@ -702,6 +702,9 @@ signals:
 	/// A node was renamed (an edit, its undo or redo): the node, and the nodes whose NeL properties named it and follow it
 	/// (no nodePropsChanged for the step).
 	void nodeRenamed(quint32 node, const QList<quint32> &referrers);
+	/// A material these nodes show was edited (an edit, its undo or redo): what the notes of their properties say may have
+	/// changed (nodePropNote).
+	void nodeNotesChanged(const QList<quint32> &nodes);
 };
 
 /**

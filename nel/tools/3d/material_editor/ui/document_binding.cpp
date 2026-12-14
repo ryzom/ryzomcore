@@ -1372,6 +1372,8 @@ CDocumentBindingDocument::CDocumentBindingDocument(NLMTLDOC::CSession *session, 
 		for (std::map<NLMTLDOC::TNodeId, std::unique_ptr<CDocumentEditTarget>>::iterator it = m_Targets.begin(); it != m_Targets.end(); ++it)
 			emit it->second->stateChanged();
 		emit m_Scene->assignmentChanged(nodes);
+		// (the notes of their properties follow the material they show)
+		emit m_Scene->nodeNotesChanged(nodes);
 	});
 	connect(document, &NLMTLDOC::CDocument::nodePropsChanged, m_Scene, [this](const QList<quint32> &nodes) { emit m_Scene->nodePropsChanged(nodes); });
 	connect(document, &NLMTLDOC::CDocument::sceneNodesChanged, m_Scene, &IEditorScene::nodesChanged);
@@ -2053,6 +2055,28 @@ void CDocumentBindingDocument::onMaterialChanged(const NLMTLDOC::SMaterialChange
 		}
 		if (!waters.isEmpty())
 			emit nodesRebuilt(waters);
+		// the nodes that show the material, itself or in a Multi/Sub-Object: the notes of their properties (the texture animation of a
+		// material that exports its texture matrix)
+		std::set<NLMTLDOC::TNodeId> holders;
+		std::vector<NLMTLDOC::TNodeId> pending(1, change.Node);
+		while (!pending.empty())
+		{
+			const NLMTLDOC::TNodeId at = pending.back();
+			pending.pop_back();
+			if (!holders.insert(at).second)
+				continue;
+			for (NLMTLDOC::TNodeId parent : m_Document->parents(at))
+				pending.push_back(parent);
+		}
+		QList<quint32> showing;
+		for (NLMTLDOC::TSceneNodeId id : m_Document->sceneNodeIds())
+		{
+			const NLMTLDOC::SSceneNode *n = m_Document->sceneNode(id);
+			if (n && holders.count(n->Material))
+				showing.append((quint32)id);
+		}
+		if (!showing.isEmpty())
+			emit m_Scene->nodeNotesChanged(showing);
 	}
 	if (change.NameChanged)
 		emit m_List->listChanged();

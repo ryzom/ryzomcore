@@ -202,6 +202,11 @@ public:
 	/// The nodes of the file as loaded take the entries of the document's values: an entry whose properties are all
 	/// as the file was loaded gets the bytes it was loaded with, so that undoing an edit leaves the file as it was.
 	void nodePropsChanged(const CDocument &document, const std::vector<TNodePropRef> &changed) override;
+	/// The texture animation of the materials a node shows (a NeL Material that exports its texture matrix, with keys on an
+	/// offset, a tiling or the W angle of a map): on Export animated materials, that it does not play on the node while the
+	/// switch is off, and that the shape process writes no animation of the node while Allow automatic animation is off (or
+	/// the node is flagged not to export, or a collision mesh). Empty for another row, and when nothing is animated.
+	QString nodePropNote(const CDocument &document, TSceneNodeId node, NLSCENEPROPS::TNodeProp prop) const override;
 	/// The properties and the names of the request are put into the scene the build reads, the shapes that depend on them
 	/// are built again (a node may gain a shape or lose its own), the shapes of a renamed node take its name, and what the
 	/// export makes of every node is read again.

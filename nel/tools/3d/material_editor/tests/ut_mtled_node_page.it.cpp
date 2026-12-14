@@ -862,4 +862,65 @@ TEST(CUTMtledNodePage, theLevelsOfAWindTreeValueAreResetTogether)
 	EXPECT_FALSE(doc->isDirty());
 }
 
+// The note of Export animated materials on the Node page follows the material the node shows: with the switch off on a node whose
+// material exports its texture matrix and has keys on its placement (the growth of the aura of the graphics folder), the row says
+// that the texture animation does not play on the node, and its caption has the color of a note; an edit of the material that takes
+// its texture matrix out takes the note away at once, its undo gives it back, and the switch on again takes it away
+TEST(CUTMtledNodePage, theNoteOfExportAnimatedMaterialsFollowsTheMaterial)
+{
+	if (corpusGraphics().isEmpty())
+		GTEST_SKIP() << "NEL_GRAPHICS_DIR is not set: the graphics checkout is needed";
+	const QString file = "sfx/3dsmax_projects/aura_divinity_growth.max";
+	CEditorFixture f;
+	QString error;
+	ASSERT_TRUE(f.Project.copyCorpusFile(file, error)) << error.toStdString();
+	ASSERT_TRUE(f.start(error)) << error.toStdString();
+	if (!f.viewReady())
+		GTEST_SKIP() << f.window()->viewport()->problem().toStdString();
+	ASSERT_TRUE(f.open(file, error)) << error.toStdString();
+	NLMTLDOC::CDocument *doc = f.document();
+	CMainWindow *window = f.window();
+	CNodePage *page = window->nodePage();
+	window->setEditPage(CMainWindow::PageNode);
+	const quint32 node = nodeNamed(doc, "aura_divinity_growth01");
+	ASSERT_NE(0u, node);
+	f.controller()->selectNodes(std::vector<quint32>(1, node));
+	f.settle(300);
+	ASSERT_TRUE(page->control(AnimatedMaterials) != nullptr);
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+	// the material that exports its texture matrix
+	NLMTLDOC::TNodeId animated = NLMTLDOC::NoNode;
+	std::vector<NLMTLDOC::TNodeId> pending(1, doc->sceneNode(node)->Material);
+	while (!pending.empty() && animated == NLMTLDOC::NoNode)
+	{
+		const NLMTLDOC::CMaterialNode *m = doc->node(pending.back());
+		pending.pop_back();
+		if (!m)
+			continue;
+		for (const NLMTLDOC::SSubSlot &sub : m->subSlots())
+			pending.push_back(sub.Child);
+		if (m->kind() == NLMTLDOC::NodeNel && m->params().bExportTextureMatrix)
+			animated = m->id();
+	}
+	ASSERT_NE(NLMTLDOC::NoNode, animated);
+
+	page->requestValue(AnimatedMaterials, CPropValue::fromBool(false));
+	f.settle(100);
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.contains("does not play on this node until Export animated materials is on"))
+	    << page->rowState(AnimatedMaterials).Note.toStdString();
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).ToolTip.contains(QString("The texture animation of '%1'").arg(doc->node(animated)->name())))
+	    << page->rowState(AnimatedMaterials).ToolTip.toStdString();
+	// the material no longer exports its texture matrix: no note
+	ASSERT_TRUE(doc->setParam(animated, NLMTL::CParamKey(NLMTL::P_bExportTextureMatrix), NLMTL::CParamValue::fromBool(false), 0, &error)) << error.toStdString();
+	f.settle(100);
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+	doc->undoStack()->undo();
+	f.settle(100);
+	EXPECT_FALSE(page->rowState(AnimatedMaterials).Note.isEmpty()) << "the undo of the material gives the note back";
+	doc->undoStack()->undo();
+	f.settle(100);
+	EXPECT_TRUE(page->rowState(AnimatedMaterials).Note.isEmpty()) << page->rowState(AnimatedMaterials).Note.toStdString();
+	EXPECT_FALSE(doc->isDirty());
+}
+
 /* end of file */
