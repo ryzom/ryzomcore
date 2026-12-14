@@ -174,11 +174,11 @@ const std::vector<SScene> &scenes()
 		    { Light, Marker, Node, NodeAssign, NodeExport, NodeHelpers, NodeMaterials, NodeText, Scene, ShapeMaterial, ShapePlace, MaterialParams } },
 		{ "landscape/water/meshes/desert/waterfyrosoasis.max", "water over zones", { NodeAssign, NodeExport, NodeMaterials, NodeText, Scene, Zone } },
 		{ "landscape/ligo/jungle/max/zonematerial-jungle-2_waterfall.max", "a ligo brick with a waterfall and particle systems",
-		    { Ligo, Marker, Node, NodeAssign, NodeExport, NodeHelpers, NodeLod, NodeMaterials, NodeProps, NodeShapes, NodeText, Scene, ShapeAnimation,
-		        ShapeMaterial, Zone, MaterialParams } },
+		    { Ligo, Marker, Node, NodeAssign, NodeExport, NodeHelpers, NodeLod, NodeMaterials, NodeProps, NodeShapes, NodeText, Scene, ShapeMaterial,
+		        Zone, MaterialParams } },
 		{ "landscape/ligo/jungle/max/zonematerial-jungle-1.max", "a ligo brick",
 		    { Ligo, Node, NodeAssign, NodeExport, NodeHelpers, NodeLod, NodeMaterials, NodeProps, NodeShapes, NodeText, Scene, Zone } },
-		{ "sfx/3dsmax_projects/aura_divinity_growth.max", "an animated material", { Scene, ShapeAnimation, ShapeMaterial, MaterialParams } },
+		{ "sfx/3dsmax_projects/aura_divinity_growth.max", "an animated material", { Scene, ShapeMaterial, MaterialParams } },
 	};
 	return s_Scenes;
 }

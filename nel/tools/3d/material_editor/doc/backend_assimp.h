@@ -500,6 +500,9 @@ private:
 	std::vector<SConverterNode> m_ConverterNodes;
 	/// Per shape of the document of a glTF of the converter: the node of the file it is built from.
 	std::vector<sint> m_ConverterShapeNodes;
+	/// The default animations of the shapes a glTF of the converter holds as the shape process wrote them (nel_shape_anims), by the
+	/// names of their nodes: the bytes of each NL3D::CAnimation (readModelFile).
+	std::map<std::string, std::vector<uint8>> m_ShapeAnims;
 	//@}
 	/// A glTF of the converter, after describeNode: what the export makes of a node whose object the file does not
 	/// carry on the node (a light, a PACS primitive, a particle system, a member of an instance group), said from the

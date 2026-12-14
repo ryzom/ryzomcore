@@ -47,6 +47,7 @@
 #include <nel/3d/mesh_mrm.h>
 #include <nel/3d/mesh_mrm_skinned.h>
 #include <nel/3d/mesh_multi_lod.h>
+#include <nel/3d/register_3d.h>
 #include <nel/3d/seg_remanence_shape.h>
 #include <nel/3d/texture_file.h>
 #include <nel/3d/water_shape.h>
@@ -594,6 +595,20 @@ void CAssimpBackend::readModelFile()
 	}
 	if (m_NelSource)
 		lightmapMaterialsOf(root, m_LightmapMaterials);
+	// the default animations of the shapes the file holds as the shape process wrote them (nel_shape_anims), by the names of their
+	// nodes (an entry that is not the bytes of a file refuses the file: the export and its build of the shapes for the view say so)
+	m_ShapeAnims.clear();
+	const NLGLTF::CJsonValue *asset = m_NelSource ? root.get("asset") : nullptr;
+	const NLGLTF::CJsonValue *assetExtras = asset && asset->isObject() ? asset->get("extras") : nullptr;
+	const NLGLTF::CJsonValue *anims = assetExtras && assetExtras->isObject() ? assetExtras->get("nel_shape_anims") : nullptr;
+	for (size_t i = 0; anims && anims->isArray() && i < anims->size(); ++i)
+	{
+		const NLGLTF::CJsonValue *entry = anims->at(i);
+		const NLGLTF::CJsonValue *data = entry && entry->isObject() ? entry->get("data") : nullptr;
+		std::vector<uint8> bytes;
+		if (data && data->isString() && NLGLTF::hexToBytes(data->asString(), bytes) && !bytes.empty())
+			m_ShapeAnims[entry->getString("name", std::string())] = bytes;
+	}
 }
 
 std::unique_ptr<ILightmapSceneSource> CAssimpBackend::lightmapSceneSource(const CDocument &document, const std::shared_ptr<IBackend> &self,
@@ -1723,7 +1738,8 @@ void CAssimpBackend::takeConverterShape(const SNelGltfShape &shape, const CNodeP
 		multi->getSlotMesh((uint)l, level.Coarse);
 		d.LodLevels.push_back(level);
 	}
-	d.HasAnimation = hasAnimatedMaterial(d.Shape);
+	// the default animation the shape process writes of the node, which the file holds (buildAnimation)
+	d.HasAnimation = d.Shape && shape.Switch == NLSCENEPROPS::NodeGivesShape && m_ShapeAnims.count(toUtf8(d.Name)) != 0;
 }
 
 void CAssimpBackend::convertedWords(std::vector<std::string> &converted, std::vector<SProblem> *messages) const
@@ -3610,6 +3626,31 @@ NL3D::CAnimation *CAssimpBackend::buildAnimation(const CDocument &document, int 
 	if (shape < 0 || shape >= (int)document.shapes().size())
 		return nullptr;
 	const SDocShape &d = document.shapes()[shape];
+	if (m_NelSource)
+	{
+		// A glTF of the converter: the default animation of the node as the shape process wrote it, which the file holds
+		std::map<std::string, std::vector<uint8>>::const_iterator bytes = d.HasAnimation ? m_ShapeAnims.find(toUtf8(d.Name)) : m_ShapeAnims.end();
+		if (bytes == m_ShapeAnims.end())
+			return nullptr;
+		NL3D::CAnimation *animation = new NL3D::CAnimation();
+		try
+		{
+			// the classes of the tracks
+			NL3D::registerSerial3d();
+			NLMISC::CMemStream stream(true);
+			stream.fill(&bytes->second[0], (uint32)bytes->second.size());
+			animation->serial(stream);
+		}
+		catch (const NLMISC::Exception &e)
+		{
+			// a stream error, a class of track not registered
+			nlwarning("Material editor: the default animation of '%s' that '%s' holds (nel_shape_anims) does not read back (%s): it does not play.",
+			    toUtf8(d.Name).c_str(), m_Path.c_str(), e.what());
+			delete animation;
+			return nullptr;
+		}
+		return animation;
+	}
 	NL3D::CMeshBase *mesh = dynamic_cast<NL3D::CMeshBase *>((NL3D::IShape *)d.Shape);
 	if (!mesh)
 		return nullptr;
