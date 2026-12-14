@@ -1302,7 +1302,10 @@ void prelogInit()
 			{
 				nlwarning("The client runs in a window on the virtual desktop '%s' (--desktop): a full screen mode would take the monitor of the desktop shown",
 				    WindowDesktop::getRequested().c_str());
+				// the size of the screen is no size for a window (its frame would be beyond the screen): the window has
+				// the default window size, and the configuration keeps its full screen mode for a start without --desktop
 				mode.Windowed = true;
+				getDefaultWindowSize(Driver, mode.Width, mode.Height);
 			}
 		}
 
