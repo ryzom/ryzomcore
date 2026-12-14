@@ -205,20 +205,27 @@ bool CChatWindow::isVisible() const
 }
 
 //=================================================================================
-void CChatWindow::displayMessage(const string &msg, NLMISC::CRGBA col, CChatGroup::TGroupType gt, uint32 dynamicChatDbIndex, uint numBlinks /* = 0*/, bool *windowVisible /*= NULL*/)
+NLGUI::CViewBase *CChatWindow::displayMessage(const string &msg, NLMISC::CRGBA col, CChatGroup::TGroupType gt, uint32 dynamicChatDbIndex, uint numBlinks /* = 0*/, bool *windowVisible /*= NULL*/, const CChatLineRecordContext *recordContext /*= nullptr*/)
 {
 	if (!_Chat)
 	{
 		if (msg != "WRN: <CChatWindow::displayMessage> There's no global chat")
 			nlwarning("<CChatWindow::displayMessage> There's no global chat");
-		return;
+		return nullptr;
 	}
 	CGroupList *gl;
 
 	CChatTextManager &ctm = getChatTextMngr();
 
 	gl = dynamic_cast<CGroupList *>(_Chat->getGroup("cb:text_list"));
-	if (gl)	gl->addChild(ctm.createMsgText(msg, col));
+	NLGUI::CViewBase *child = nullptr;
+	if (gl)
+	{
+		child = ctm.createMsgText(msg, col);
+		gl->addChild(child);
+		if (recordContext != nullptr)
+			registerChatLine(child, gl, msg, col, *recordContext);
+	}
 
 	// if the group is closed, make it blink
 	if (!_Chat->isOpen())
@@ -241,6 +248,103 @@ void CChatWindow::displayMessage(const string &msg, NLMISC::CRGBA col, CChatGrou
 	{
 		(*it)->displayMessage(this, msg, col, numBlinks);
 	}*/
+	return child;
+}
+
+
+//=================================================================================
+void CChatWindow::registerChatLine(NLGUI::CViewBase *child, NLGUI::CGroupList *list, const string &finalString, const NLMISC::CRGBA &col, const CChatLineRecordContext &context)
+{
+	CChatLineRecord record;
+	record.Child = child;
+	record.List = list;
+	record.FinalString = finalString;
+	record.DisplayContent = context.DisplayContent;
+	record.Color = col;
+	record.TextHash = context.TextHash;
+	record.CompressedIndex = context.CompressedIndex;
+	record.ChatMode = context.ChatMode;
+	record.DynChatChanID = context.DynChatChanID;
+	record.LineSerial = context.LineSerial;
+	_ChatLineRecords.push_back(record);
+	while (_ChatLineRecords.size() > 32)
+		_ChatLineRecords.pop_front();
+}
+
+
+//=================================================================================
+bool CChatWindow::rewriteChatLine(CChatLineRecord &record, uint32 displayMode, const string &translatedDisplayContent)
+{
+	if (record.Child == nullptr || record.List == nullptr)
+		return false;
+	const sint32 index = record.List->getElementIndex(record.Child);
+	if (index < 0)
+		return false; // the line scrolled out of the list (or the list was cleared)
+
+	const string::size_type contentPos = record.FinalString.find(record.DisplayContent);
+	if (contentPos == string::npos)
+		return false;
+
+	string newFinalString;
+	if (displayMode == 1)
+		newFinalString = record.FinalString + " " + translatedDisplayContent;
+	else if (displayMode == 2)
+		newFinalString = translatedDisplayContent;
+	else
+		newFinalString = record.FinalString.substr(0, contentPos) + translatedDisplayContent + record.FinalString.substr(contentPos + record.DisplayContent.size());
+
+	// keep the reading position: remember the scroll value, swap the child, relayout, restore
+	CCtrlScroll *scroll = _Chat != nullptr ? dynamic_cast<CCtrlScroll *>(_Chat->getCtrl("channel_scroll")) : nullptr;
+	const sint32 scrollValue = scroll != nullptr ? scroll->getValue() : 0;
+
+	CChatTextManager &ctm = getChatTextMngr();
+	NLGUI::CViewBase *newChild = ctm.createMsgText(newFinalString, record.Color);
+	record.List->delChild((uint)index);
+	record.List->addChildAtIndex(newChild, (uint)index);
+	record.List->updateCoords();
+	if (scroll != nullptr)
+		scroll->setValue(scrollValue);
+
+	record.Child = newChild;
+	record.FinalString = newFinalString;
+	if (displayMode != 1)
+		record.DisplayContent = translatedDisplayContent;
+	record.Claimed = true;
+	return true;
+}
+
+
+//=================================================================================
+bool CChatWindow::applyChatTranslation(const CChatTranslationMsg &msg, uint32 displayMode, const string &translatedDisplayContent)
+{
+	// newest unclaimed matching line first; repeated identical lines resolve against the newest
+	sint32 found = -1;
+	for (sint32 i = (sint32)_ChatLineRecords.size() - 1; i >= 0; --i)
+	{
+		const CChatLineRecord &record = _ChatLineRecords[(std::deque<CChatLineRecord>::size_type)i];
+		if (record.Claimed)
+			continue;
+		if (record.CompressedIndex == msg.CompressedIndex
+			&& (uint8)record.ChatMode == msg.ChatMode
+			&& record.DynChatChanID == msg.DynChatChanID
+			&& record.TextHash == msg.TextHash)
+		{
+			found = i;
+			break;
+		}
+	}
+	if (found < 0)
+		return false;
+
+	// every copy of that same line in this window (tab list and user chat list) is rewritten too
+	const uint64 serial = _ChatLineRecords[(std::deque<CChatLineRecord>::size_type)found].LineSerial;
+	bool rewritten = false;
+	for (std::deque<CChatLineRecord>::iterator it = _ChatLineRecords.begin(); it != _ChatLineRecords.end(); ++it)
+	{
+		if (!it->Claimed && it->LineSerial == serial)
+			rewritten = rewriteChatLine(*it, displayMode, translatedDisplayContent) || rewritten;
+	}
+	return rewritten;
 }
 
 //=================================================================================
@@ -532,19 +636,19 @@ void CChatWindow::clearMessages(CChatGroup::TGroupType /* gt */, uint32 /* dynam
 // CChatGroupWindow //
 //////////////////////
 
-void CChatGroupWindow::displayMessage(const string &msg, NLMISC::CRGBA col, CChatGroup::TGroupType gt, uint32 dynamicChatDbIndex, uint numBlinks, bool *windowVisible)
+NLGUI::CViewBase *CChatGroupWindow::displayMessage(const string &msg, NLMISC::CRGBA col, CChatGroup::TGroupType gt, uint32 dynamicChatDbIndex, uint numBlinks, bool *windowVisible, const CChatLineRecordContext *recordContext)
 {
 	if (!_Chat)
 	{
 		if (msg != "WRN: <CChatGroupWindow::displayMessage> There's no global chat")
 			nlwarning("<CChatGroupWindow::displayMessage> There's no global chat");
-		return;
+		return nullptr;
 	}
 
 	CChatTextManager &ctm = getChatTextMngr();
 
 	if (_Chat->getHeaderOpened() == nullptr)
-		return;
+		return nullptr;
 
 
 	// *** Display the message in the correct tab window
@@ -560,9 +664,13 @@ void CChatGroupWindow::displayMessage(const string &msg, NLMISC::CRGBA col, CCha
 	string newmsg = msg;
 	string prefix;
 
+	NLGUI::CViewBase *createdChild = nullptr;
 	if (gl != nullptr)
 	{
-		gl->addChild(ctm.createMsgText(newmsg, col));
+		createdChild = ctm.createMsgText(newmsg, col);
+		gl->addChild(createdChild);
+		if (recordContext != nullptr)
+			registerChatLine(createdChild, gl, newmsg, col, *recordContext);
 		if (!gl->getParent()->getActive())
 			if (tab != nullptr)
 				tab->setTextColorNormal(newMsgColor);
@@ -632,7 +740,10 @@ void CChatGroupWindow::displayMessage(const string &msg, NLMISC::CRGBA col, CCha
 
 		if (gl != nullptr)
 		{
-			gl->addChild(ctm.createMsgText(newmsg, col));
+			NLGUI::CViewBase *userChild = ctm.createMsgText(newmsg, col);
+			gl->addChild(userChild);
+			if (recordContext != nullptr)
+				registerChatLine(userChild, gl, newmsg, col, *recordContext);
 			if (!gl->getParent()->getActive())
 				if (tab != nullptr)
 					tab->setTextColorNormal(newMsgColor);
@@ -658,6 +769,7 @@ void CChatGroupWindow::displayMessage(const string &msg, NLMISC::CRGBA col, CCha
 	{
 		*windowVisible = isVisible();
 	}
+	return createdChild;
 }
 
 //=================================================================================

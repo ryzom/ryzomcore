@@ -64,6 +64,10 @@ extern CClientChatManager	ChatMngr;
 extern CLog					g_log;
 extern CEntityManager		EntitiesMngr;
 
+// clang-format off
+CVariable<uint32>	ChatTranslationDisplayMode("client", "ChatTranslationDisplayMode", "Chat translation display: 0 replace the line content, 1 append the translation, 2 show the translation only", 0, 0, true);
+// clang-format on
+
 
 //#ifdef OLD_STRING_SYSTEM
 //
@@ -564,6 +568,75 @@ void	CClientChatManager::processChatString( NLMISC::CBitMemStream& bms, IChatDis
 	string	ucstr;
 	buildChatSentence(chatMsg.CompressedIndex, senderStr, chatMsg.Content.toUtf8(), type, ucstr);
 	chatDisplayer.displayChat(chatMsg.CompressedIndex, ucstr, chatMsg.Content.toUtf8(), type, chatMsg.DynChatChanID, senderStr);
+}
+
+
+// ***************************************************************************
+void CClientChatManager::processChatTranslationString( NLMISC::CBitMemStream& bms)
+{
+	CChatTranslationMsg translationMsg;
+	bms.serial( translationMsg );
+
+	const CChatGroup::TGroupType type = static_cast<CChatGroup::TGroupType>(translationMsg.ChatMode);
+
+	// the translated content goes through the same display transforms as the original content did
+	string translated = translationMsg.Translated.toUtf8();
+	{
+		string::size_type index = translated.find("{no_bubble}");
+		if (index != string::npos)
+			translated = translated.substr(0, index) + translated.substr(index + 11);
+		for (;;)
+		{
+			index = translated.find("{break}");
+			if (index == string::npos)
+				break;
+			translated = translated.substr(0, index) + translated.substr(index + 7);
+		}
+	}
+
+	// the filter whose listening windows own the matching mode, exactly as in displayChat's routing
+	CChatInputFilter *filter = nullptr;
+	switch (type)
+	{
+	case CChatGroup::guild:		filter = &PeopleInterraction.ChatInput.Guild; break;
+	case CChatGroup::team:		filter = &PeopleInterraction.ChatInput.Team; break;
+	case CChatGroup::region:	filter = &PeopleInterraction.ChatInput.Region; break;
+	case CChatGroup::universe:	filter = &PeopleInterraction.ChatInput.Universe; break;
+	case CChatGroup::dyn_chat:
+	{
+		const sint32 dbIndex = getDynamicChannelDbIndexFromId(translationMsg.DynChatChanID);
+		if (dbIndex >= 0 && dbIndex < CChatGroup::MaxDynChanPerPlayer)
+			filter = &PeopleInterraction.ChatInput.DynamicChat[dbIndex];
+		break;
+	}
+	case CChatGroup::system:
+		break; // system lines are never translated
+	default: // say, shout, civilization, territory, tell and the rest land in the around-me window
+		filter = &PeopleInterraction.ChatInput.AroundMe;
+		break;
+	}
+
+	bool rewritten = false;
+	if (filter != nullptr)
+	{
+		for (uint i = 0; i < filter->getNumListeningWindows(); ++i)
+		{
+			CChatWindow *window = filter->getListeningWindow(i);
+			if (window != nullptr && window->applyChatTranslation(translationMsg, getTranslationDisplayMode(), translated))
+				rewritten = true;
+		}
+	}
+
+	if (!rewritten)
+	{
+		// hash only in the log: the hash is the matching key, never message text
+		nldebug("ChatTranslation: no displayed line for hash %llx (mode %u)", translationMsg.TextHash, (uint)type);
+	}
+}
+
+uint32 CClientChatManager::getTranslationDisplayMode() const
+{
+	return ChatTranslationDisplayMode.get();
 }
 
 

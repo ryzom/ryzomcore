@@ -249,6 +249,15 @@ public :
 	void processChatString( NLMISC::CBitMemStream& bms, IChatDisplayer &chatDisplayer);
 
 	/**
+	 * A chat translation (STRING:CHAT_TRANSLATION): match it against the line records kept by the
+	 * listening windows of its mode and rewrite that line in place. No match: silent drop, hash logged.
+	 */
+	void processChatTranslationString( NLMISC::CBitMemStream& bms);
+
+	/// How a translation is shown: 0 = replace the content, 1 = append it, 2 = translation only (client cvar)
+	uint32 getTranslationDisplayMode() const;
+
+	/**
 	 * Extract and decode the chat string from the stream. display now if ready or delay in flushBuffer()
 	 *	Difference with processTellString() is that processTellString2() receive a DynamicString for the message
 	 */

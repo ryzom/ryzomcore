@@ -24,13 +24,18 @@
 #define CL_CHAT_WINDOW_H
 
 #include "nel/misc/smart_ptr.h"
+#include "nel/misc/entity_id.h"
 
 #include "game_share/chat_group.h"
+#include "game_share/chat_translation.h"
+
+#include <deque>
 
 
 namespace NLGUI
 {
 	class CCtrlBase;
+	class CViewBase;
 	class CViewText;
 	class CGroupList;
 	class CGroupEditBox;
@@ -50,6 +55,30 @@ struct IChatWindowListener
 	// true when every line of the chat box is a command line: msgEntered then gets the line as it was
 	// written, with its chat tokens, which go into the commands once the line is split
 	virtual bool msgIsCommandLine() const { return false; }
+};
+
+
+// What displayChat knows about a line that displayMessage alone does not: the bare content as it
+// arrived, its hash and its matching key. Handed through the filters so the window that actually
+// creates the text child can keep the record a later translation will be matched against.
+struct CChatLineRecordContext
+{
+	std::string					RawMessage;		// content as it arrived (hash input, kept for the original display)
+	std::string					DisplayContent;	// RawMessage as it appears inside the displayed string (category/{no_bubble}/{break} removed)
+	uint64						TextHash;		// chatTextHash(RawMessage)
+	TDataSetIndex				CompressedIndex;
+	CChatGroup::TGroupType		ChatMode;
+	NLMISC::CEntityId			DynChatChanID;
+	uint64						LineSerial;		// distinguishes copies of one line from repeated identical lines
+
+	CChatLineRecordContext()
+		: TextHash(0)
+		, CompressedIndex(INVALID_DATASET_INDEX)
+		, ChatMode(CChatGroup::say)
+		, DynChatChanID(NLMISC::CEntityId::Unknown)
+		, LineSerial(0)
+	{
+	}
 };
 
 
@@ -99,8 +128,14 @@ public:
 		//virtual void displayMessage(CChatWindow *cw, const std::string &msg, NLMISC::CRGBA col, uint numBlinks = 0) {}
 	};
 public:
-	// display a message in this chat box with the given color
-	virtual void displayMessage(const std::string &msg, NLMISC::CRGBA col, CChatGroup::TGroupType gt, uint32 dynamicChatDbIndex, uint numBlinks = 0, bool *windowVisible = nullptr);
+	// display a message in this chat box with the given color; returns the created child (or NULL).
+	// With a record context the displayed line is kept (last 32) for a later chat translation.
+	virtual NLGUI::CViewBase *displayMessage(const std::string &msg, NLMISC::CRGBA col, CChatGroup::TGroupType gt, uint32 dynamicChatDbIndex, uint numBlinks = 0, bool *windowVisible = nullptr, const CChatLineRecordContext *recordContext = nullptr);
+
+	// Rewrite the newest unclaimed displayed line matching the translation (same line copies in
+	// this window included). displayMode: 0 = replace the content, 1 = append, 2 = translation only.
+	// Returns false when nothing matched.
+	virtual bool applyChatTranslation(const CChatTranslationMsg &msg, uint32 displayMode, const std::string &translatedDisplayContent);
 	virtual void displayTellMessage(const std::string &/* msg */, NLMISC::CRGBA /* col */, const std::string &/* sender */) {}
 	virtual void clearMessages(CChatGroup::TGroupType gt, uint32 dynamicChatDbIndex);
 	// Test if the window is visible
@@ -172,6 +207,37 @@ protected:
 	bool 				 _ParentBlink;
 	static CChatWindow  *_ChatWindowLaunchingCommand;
 	std::vector<IObserver *> _Observers;
+
+	// one displayed line kept for translation matching (newest last, last 32 kept)
+	struct CChatLineRecord
+	{
+		NLGUI::CViewBase			*Child;
+		NLGUI::CGroupList			*List;
+		std::string					FinalString;	// text as displayed (sender prefix included)
+		std::string					DisplayContent;	// the content segment inside FinalString
+		NLMISC::CRGBA				Color;
+		uint64						TextHash;
+		TDataSetIndex				CompressedIndex;
+		CChatGroup::TGroupType		ChatMode;
+		NLMISC::CEntityId			DynChatChanID;
+		uint64						LineSerial;
+		bool						Claimed;
+
+		CChatLineRecord()
+			: Child(nullptr)
+			, List(nullptr)
+			, TextHash(0)
+			, CompressedIndex(INVALID_DATASET_INDEX)
+			, ChatMode(CChatGroup::say)
+			, DynChatChanID(NLMISC::CEntityId::Unknown)
+			, LineSerial(0)
+			, Claimed(false)
+		{
+		}
+	};
+	std::deque<CChatLineRecord> _ChatLineRecords;
+	void registerChatLine(NLGUI::CViewBase *child, NLGUI::CGroupList *list, const std::string &finalString, const NLMISC::CRGBA &col, const CChatLineRecordContext &context);
+	bool rewriteChatLine(CChatLineRecord &record, uint32 displayMode, const std::string &translatedDisplayContent);
 protected:
 	friend class CChatWindowManager;
 	friend class CHandlerChatBoxEntry;
@@ -189,7 +255,7 @@ class CChatGroupWindow : public CChatWindow
 public:
 	CChatGroupWindow() {}
 	// display a message in this chat box with the given color (callback from chat input filter)
-	virtual void displayMessage(const std::string &msg, NLMISC::CRGBA col, CChatGroup::TGroupType gt, uint32 dynamicChatDbIndex, uint numBlinks = 0, bool *windowVisible = nullptr) NL_OVERRIDE;
+	virtual NLGUI::CViewBase *displayMessage(const std::string &msg, NLMISC::CRGBA col, CChatGroup::TGroupType gt, uint32 dynamicChatDbIndex, uint numBlinks = 0, bool *windowVisible = nullptr, const CChatLineRecordContext *recordContext = nullptr) NL_OVERRIDE;
 	virtual void displayTellMessage(const std::string &msg, NLMISC::CRGBA col, const std::string &sender) NL_OVERRIDE;
 	virtual void clearMessages(CChatGroup::TGroupType gt, uint32 dynamicChatDbIndex) NL_OVERRIDE;
 	sint32 getTabIndex();
