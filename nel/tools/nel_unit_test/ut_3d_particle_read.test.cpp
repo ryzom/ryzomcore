@@ -38,6 +38,8 @@
 #include <nel/3d/particle_system.h>
 #include <nel/3d/particle_system_model.h>
 #include <nel/3d/particle_system_shape.h>
+#include <nel/3d/ps_color.h>
+#include <nel/3d/ps_dot.h>
 #include <nel/3d/ps_force.h>
 #include <nel/3d/ps_located.h>
 #include <nel/3d/ps_zone.h>
@@ -126,6 +128,26 @@ std::string systemBytes(uint extraCollisions = 0)
 	s.serialPtr(system);
 	for (uint k = 0; k < extraCollisions; ++k)
 		first->releaseCollisionInfo();
+	delete system;
+	return std::string((const char *)s.buffer(), s.length());
+}
+
+/// The bytes of a system of a located whose dots take their color from the user parameter of the index userParam
+std::string userParamSystemBytes(uint32 userParam)
+{
+	NL3D::CParticleSystem *system = new NL3D::CParticleSystem;
+	NL3D::CPSLocated *located = new NL3D::CPSLocated;
+	system->attach(located);
+	NL3D::CPSDot *dot = new NL3D::CPSDot;
+	located->bind(dot);
+	NL3D::CPSColorBlender *color = new NL3D::CPSColorBlender(NLMISC::CRGBA::Black, NLMISC::CRGBA::White);
+	NL3D::CPSInputType input;
+	input.InputType = NL3D::CPSInputType::attrUserParam;
+	input.UserParamNum = userParam;
+	color->setInput(input);
+	dot->setColorScheme(color);
+	NLMISC::CMemStream s(false);
+	s.serialPtr(system);
 	delete system;
 	return std::string((const char *)s.buffer(), s.length());
 }
@@ -257,6 +279,25 @@ TEST(CUTParticleRead, AForceThatFollowsAGlobalVectorOfNoNameIsAStreamError)
 {
 	const std::string bytes = replaced(systemBytes(), stringBytes("R26WIND"), rawBytes((uint32)0));
 	EXPECT_NE(std::string::npos, readError(bytes).find("global vector of no name")) << readError(bytes);
+}
+
+// An input of an attribute that reads a user parameter a system does not have (the running system reads the user parameter of
+// the index, CParticleSystem::getUserParam)
+TEST(CUTParticleRead, AnInputOfAUserParameterASystemDoesNotHaveIsAStreamError)
+{
+	// (the index: the one byte where the systems of two indices differ)
+	const std::string one = userParamSystemBytes(1), two = userParamSystemBytes(2);
+	ASSERT_EQ(one.size(), two.size());
+	std::vector<size_t> differ;
+	for (size_t k = 0; k < one.size(); ++k)
+		if (one[k] != two[k])
+			differ.push_back(k);
+	ASSERT_EQ(1u, differ.size());
+	std::string bytes = one;
+	bytes[differ[0]] = (char)(NL3D::MaxPSUserParam - 1);
+	EXPECT_EQ(std::string(), readError(bytes)) << "the last user parameter";
+	bytes[differ[0]] = (char)NL3D::MaxPSUserParam;
+	EXPECT_NE(std::string::npos, readError(bytes).find("the user parameter 4, and a system has 4")) << readError(bytes);
 }
 
 // A shape whose system does not read: its instanciation gives none, told once by an asset error with the name of the shape,

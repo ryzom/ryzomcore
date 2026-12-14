@@ -60,19 +60,9 @@ struct CPSInputType
 		uint32 UserParamNum;
 	};
 
-	void serial(NLMISC::IStream &f)
-	{
-		f.serialEnum(InputType);
-		if (f.isReading())
-			checkPSReadEnum(f, (uint32)InputType, (uint32)attrClampedSquareLOD + 1, "an input of an attribute");
-		switch(InputType)
-		{
-			case attrUserParam:
-				f.serial(UserParamNum);
-				break;
-			default: break;
-		}
-	}
+	/// A read input that is not one of its kind, or of a user parameter that a system does not have (MaxPSUserParam), throws
+	/// NLMISC::EStream.
+	void serial(NLMISC::IStream &f);
 };
 
 
